@@ -18,7 +18,7 @@ L caps modes (--caps-mode):
   large   CONDITIONAL legacy: L<=16 A / L<=19 B (unverified)
 --assume-large-L-caps kept as alias for --caps-mode large.
 """
-import argparse, concurrent.futures, hashlib, json, os, time
+import argparse, concurrent.futures, datetime, hashlib, json, os, socket, subprocess, time, uuid
 import q_search
 from stage1 import A_poly, write_progress
 from q_search import (run_case, amgm_filter, ceiling, degree_d,
@@ -58,6 +58,87 @@ def shard_bucket(case, t, delta, L, total):
     tag = 'A1B0' if (case == 'A' and delta == 1) or (case == 'B' and delta == 0) else f'{case}{delta}'
     h = hashlib.sha256(f'{t}:{L}:{tag}'.encode()).hexdigest()[:8]
     return int(h, 16) % total
+
+class ShadowLedger:
+    """Append-only timing/provenance events (shadow_ledger.jsonl), written only
+    by this parent process.  Measurement only: nothing here feeds split state,
+    the results ledger or any proof decision.  Never raises into the worker;
+    on a write error it prints once and disables itself.
+    Kill-switch: PISOT_SHADOW_LEDGER=0.  Path override: PISOT_SHADOW_LEDGER_PATH."""
+
+    def __init__(self, path, enabled=True):
+        self.path = path
+        self.run_id = uuid.uuid4().hex
+        self.f = None
+        if not enabled:
+            return
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+            self.f = open(path, 'a', buffering=1)
+        except OSError as e:
+            print(f'shadow ledger disabled (open failed: {e!r})', flush=True)
+
+    def emit(self, event, **fields):
+        if self.f is None:
+            return
+        rec = {'event': event, 'event_id': uuid.uuid4().hex, 'run_id': self.run_id,
+               'ts_wall': datetime.datetime.now(datetime.timezone.utc)
+                          .isoformat(timespec='milliseconds').replace('+00:00', 'Z'),
+               'ts_mono': round(time.monotonic(), 3)}
+        rec.update(fields)
+        try:
+            self.f.write(json.dumps(rec, default=str) + '\n')
+        except Exception as e:  # never let measurement break the search
+            print(f'shadow ledger disabled (write failed: {e!r})', flush=True)
+            self.close()
+
+    def close(self):
+        if self.f is not None:
+            try:
+                self.f.close()
+            except Exception:
+                pass
+            self.f = None
+
+
+def _git_state(path):
+    """(HEAD sha, dirty tracked files?) for the checkout holding `path`, or (None, None)."""
+    try:
+        sha = subprocess.run(['git', '-C', path, 'rev-parse', 'HEAD'], capture_output=True,
+                             text=True, timeout=5).stdout.strip() or None
+        dirty = subprocess.run(['git', '-C', path, 'status', '--porcelain',
+                                '--untracked-files=no'], capture_output=True,
+                               text=True, timeout=5).stdout.strip() != ''
+        return sha, (dirty if sha else None)
+    except Exception:
+        return None, None
+
+
+def _file_sha256(path):
+    try:
+        h = hashlib.sha256()
+        with open(path, 'rb') as f:
+            for chunk in iter(lambda: f.read(1 << 20), b''):
+                h.update(chunk)
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
+def _cpu_model():
+    try:
+        for ln in open('/proc/cpuinfo'):
+            if ln.startswith('model name'):
+                return ln.split(':', 1)[1].strip()
+    except OSError:
+        pass
+    return None
+
+
+def _task_fields(key):
+    case, t, delta, L = key
+    return {'case': case, 't': t, 'delta': delta, 'L': L}
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -238,6 +319,26 @@ def main():
     print(f'pending_tasks={len(pending)} done={tasks_done} '
           f'window={window} workers={workers} sub_timeout={args.sub_timeout}',
           flush=True)
+    shadow_path = os.environ.get('PISOT_SHADOW_LEDGER_PATH') or \
+        os.path.join(os.path.dirname(os.path.abspath(results_path)), 'shadow_ledger.jsonl')
+    shadow = ShadowLedger(shadow_path,
+                          enabled=os.environ.get('PISOT_SHADOW_LEDGER', '1') != '0')
+    git_sha, git_dirty = _git_state(BASE)
+    caps_version = hashlib.sha256(json.dumps(
+        [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items())],
+        sort_keys=True).encode()).hexdigest()[:12]
+    shadow.emit('run_start', host=socket.gethostname(), vcpus=os.cpu_count(),
+                cpu_model=_cpu_model(), git_sha=git_sha, git_dirty=git_dirty,
+                enum_q_sha256=_file_sha256(q_search.ENUM_Q),
+                enum_q_version=q_search.ENUM_Q_VERSION,
+                workers=workers, window=window, sub_timeout=args.sub_timeout,
+                caps_mode=caps_mode, caps_version=caps_version, trace_k=trace_k,
+                t_min=t_min, t_max=t_max, d_max=d_max, shard=args.shard or None,
+                s3_queue=bool(args.s3_queue), isolated=bool(args.ckpt_dir),
+                pending_tasks=len(pending), done_tasks=tasks_done,
+                max_subtasks=args.max_subtasks or None,
+                inline_lll=os.environ.get('STAGE2_INLINE_LLL', '1') != '0')
+    submit_info = {}   # Future -> (submit wall time, eff_timeout, atomic_round)
     subtasks_run = 0
     active = []        # keys currently admitted into the active window
     states = {}        # key -> loaded split state dict
@@ -269,6 +370,7 @@ def main():
             in_flight_specs.pop(key, None)
         print(key, 'QUARANTINED (3 consecutive errors; other workers continue):',
               reason, flush=True)
+        shadow.emit('task_quarantined', **_task_fields(key), reason=str(reason)[:500])
         try:
             import urllib.request
             topic = os.environ.get('NTFY_TOPIC', 'pisot-search')
@@ -285,6 +387,7 @@ def main():
     def _finish_task(key, state):
         nonlocal tasks_done, total_candidates
         case, t, delta, L = key
+        c_fin = time.perf_counter()
         r = split_result(state, trace_k=trace_k)
         total_candidates += len(r['survivors'])
         with open(results_path, 'a') as f:
@@ -304,6 +407,13 @@ def main():
                            mode=cmode, trace_k=trace_k)
         print(key, 'COMPLETE Q', r['Q_count'], 'surv',
               len(r['survivors']), r['stderr'], flush=True)
+        shadow.emit('task_finish', **_task_fields(key), Q_count=r['Q_count'],
+                    survivors=len(r['survivors']), nodes_total=state.get('nodes_total', 0),
+                    elapsed=state.get('elapsed', 0.0),
+                    subtasks_done=state.get('subtasks_done', 0),
+                    splits=state.get('splits', 0), timeouts=state.get('timeouts', 0),
+                    qcache_hit=bool(state.get('qcache_hit')),
+                    finish_sec=round(time.perf_counter() - c_fin, 6))
 
     def _refill_active():
         while pending and len(active) < window:
@@ -331,7 +441,15 @@ def main():
                     b0_key = ('B', t, 0, L)
                     if b0_key in pending and s3q.try_claim(f'B_{t}_d0_L{L}'):
                         claimed_b0_twins.add(b0_key)
+            c_load = time.perf_counter()
             st = load_or_init_split(case, t, delta, L, trace_k=trace_k)
+            shadow.emit('task_claim', **_task_fields(nxt),
+                        resumed=bool(st.get('subtasks_done') or st.get('nodes_total')),
+                        subtasks_done=st.get('subtasks_done', 0),
+                        nodes_total=st.get('nodes_total', 0),
+                        queue_len=len(st.get('queue', [])),
+                        load_sec=round(time.perf_counter() - c_load, 6),
+                        b0_preclaimed=nxt in claimed_b0_twins)
             active.append(nxt)
             states[nxt] = st
             in_flight_specs[nxt] = set()
@@ -396,18 +514,23 @@ def main():
                         continue
                     if kind == 'qcache':
                         in_flight_specs[k].add('__qcache__')
-                        in_flight[ex.submit(
+                        fut_new = ex.submit(
                             process_one_subtask, case, t, delta, L,
                             args.sub_timeout, trace_k
-                        )] = (k, 'qcache', '__qcache__')
+                        )
+                        in_flight[fut_new] = (k, 'qcache', '__qcache__')
+                        submit_info[fut_new] = (time.time(), args.sub_timeout, 0)
                     else:
                         sp, sp_key = payload
                         eff_timeout = args.sub_timeout * (2 ** min(st.get('atomic_round', 0), 4))
                         in_flight_specs[k].add(sp_key)
-                        in_flight[ex.submit(
+                        fut_new = ex.submit(
                             run_spec_isolated, case, t, delta, L, sp,
                             eff_timeout, trace_k
-                        )] = (k, 'spec', sp_key)
+                        )
+                        in_flight[fut_new] = (k, 'spec', sp_key)
+                        submit_info[fut_new] = (time.time(), eff_timeout,
+                                                st.get('atomic_round', 0))
             if not in_flight:
                 break
             write_progress(f'stage2_parallel_{len(in_flight)}',
@@ -419,6 +542,7 @@ def main():
             )
             for fut in done_futs:
                 key, kind, sp_key = in_flight.pop(fut)
+                sub_ts, sub_timeout_eff, sub_round = submit_info.pop(fut, (None, None, None))
                 if key in in_flight_specs:
                     in_flight_specs[key].discard(sp_key)
                 if key in quarantined:
@@ -432,6 +556,10 @@ def main():
                     task_errors[key] = task_errors.get(key, 0) + 1
                     print(key, f'ERROR {task_errors[key]}/3 (subtask left queued):',
                           repr(e), flush=True)
+                    shadow.emit('subtask_attempt', **_task_fields(key), kind=kind,
+                                status='exception', error=repr(e)[:500],
+                                attempt_wall_sec=(round(time.time() - sub_ts, 6)
+                                                  if sub_ts else None))
                     if task_errors[key] >= 3:
                         _quarantine_task(key, repr(e))
                     continue
@@ -445,13 +573,37 @@ def main():
                         continue
                 else:
                     task_errors[key] = 0
+                t_done = time.time()
                 if kind == 'qcache':
                     status, st = res
                     states[key] = st
+                    shadow.emit('subtask_attempt', **_task_fields(key), kind='qcache',
+                                status=status, Q_count=st.get('Q_count', 0),
+                                survivors=st.get('surv_count'), stats=st.get('stats'),
+                                attempt_wall_sec=(round(t_done - sub_ts, 6)
+                                                  if sub_ts else None),
+                                eff_timeout=sub_timeout_eff)
                 else:
                     st = states[key]
+                    c_apply = time.perf_counter()
                     status, st = apply_spec_outcome(st, res, trace_k=trace_k)
+                    ckpt_sec = time.perf_counter() - c_apply
                     states[key] = st
+                    if shadow.f is not None:
+                        ph = dict(res.get('phases') or {})
+                        t_end = ph.pop('t_end', None)
+                        shadow.emit(
+                            'subtask_attempt', **_task_fields(key), kind='spec',
+                            spec_hash=hashlib.sha256(sp_key.encode()).hexdigest()[:16],
+                            status=status, outcome=res.get('status'),
+                            nodes=res.get('nodes', 0), Q_count=res.get('Q_count', 0),
+                            survivors=len(res.get('survivors') or []),
+                            stats=res.get('stats'), elapsed=res.get('elapsed'),
+                            phases={k2: round(v2, 6) for k2, v2 in ph.items()},
+                            checkpoint_sec=round(ckpt_sec, 6),
+                            result_lag_sec=(round(t_done - t_end, 6) if t_end else None),
+                            attempt_wall_sec=(round(t_done - sub_ts, 6) if sub_ts else None),
+                            eff_timeout=sub_timeout_eff, atomic_round=sub_round)
                 subtasks_run += 1
                 print(key, status,
                       f"queue={len(st['queue'])} "
@@ -470,9 +622,15 @@ def main():
                                f'active={active}\n')
                 print('paused after', subtasks_run, 'subtasks; '
                       'state checkpointed, rerun to resume', flush=True)
+                shadow.emit('run_end', reason='max_subtasks', subtasks_run=subtasks_run,
+                            tasks_done=tasks_done, wall_sec=round(time.time() - t0, 3))
+                shadow.close()
                 return
     write_progress('pipeline_done', time.time() - t0, tasks_done, 0,
                    total_candidates, '')
+    shadow.emit('run_end', reason='done', subtasks_run=subtasks_run,
+                tasks_done=tasks_done, wall_sec=round(time.time() - t0, 3))
+    shadow.close()
 
 if __name__ == '__main__':
     main()

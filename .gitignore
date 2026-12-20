@@ -43,3 +43,6 @@ docs/CONTROL_HISTORY_2.md
 docs/handoff/
 docs/operational_secrets.md
 cluster/all_shards_watchdog.log
+
+# Shadow timing ledger (measurement only; written beside the results file)
+muse-resume/pipeline/shadow_ledger.jsonl
