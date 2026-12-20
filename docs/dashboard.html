@@ -119,6 +119,9 @@
   .task-row:first-child { border-top: none; }
   .task-row.gcp { border-left-color: var(--gcp); background: rgba(56, 189, 248, 0.03); }
   .task-row.aws { border-left-color: var(--aws); background: rgba(245, 158, 11, 0.045); }
+  .task-row.frozen { border-left-color: #f43f5e; background: rgba(244, 63, 94, 0.10); animation: frozenPulse 1.6s ease-in-out infinite; }
+  @keyframes frozenPulse { 50% { background: rgba(244, 63, 94, 0.18); } }
+  .frozen-badge { color: #fda4af; font-weight: 700; white-space: nowrap; }
   .tag-short { display: none; }
   @media (max-width: 560px) {
     .task-row { grid-template-columns: 36px 1fr 98px; gap: 6px; padding: 6px 4px; }
@@ -475,6 +478,21 @@ const DEFAULT_AWS_LIST = [
 const params = new URLSearchParams(location.search);
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
 const POLL_MS = Math.max(3000, parseInt(params.get('ms') || '10000', 10));
+// Frozen-checkpoint detection: no change in nodes/subtasks for this long
+// while the feed is live. Override with ?frozenMin=N.
+const FROZEN_MS = Math.max(1, parseFloat(params.get('frozenMin') || '10')) * 60000;
+let frozenTrack = {};
+try { frozenTrack = JSON.parse(localStorage.getItem('pisotFrozenTrackV1') || '{}'); } catch (e) { frozenTrack = {}; }
+function frozenMinsFor(a) {
+  const key = (a.svcTag || a.svc) + '|' + a.label;
+  const sig = [a.nodes || 0, a.done || 0, a.total || 0].join('|');
+  const now = Date.now();
+  const prev = frozenTrack[key];
+  if (!prev || prev.sig !== sig) frozenTrack[key] = { sig, since: now };
+  try { localStorage.setItem('pisotFrozenTrackV1', JSON.stringify(frozenTrack)); } catch (e) {}
+  const age = now - frozenTrack[key].since;
+  return age >= FROZEN_MS ? Math.floor(age / 60000) : 0;
+}
 
 function fmtNodes(n) {
   if (n >= 1e12) return (n / 1e12).toFixed(2) + 'T';
@@ -710,7 +728,9 @@ function renderAll(gcp, aws) {
 
   const nGcp = tagged.filter(x => x.svc === 'gcp').length;
   const nAws = tagged.filter(x => x.svc === 'aws').length;
-  document.getElementById('actMeta').textContent = `${tagged.length} active (GCP ${nGcp} · AWS ${nAws})`;
+  for (const a of tagged) a.frozenMins = frozenMinsFor(a);
+  const nFrozen = tagged.filter(x => x.frozenMins > 0).length;
+  document.getElementById('actMeta').textContent = `${tagged.length} active (GCP ${nGcp} · AWS ${nAws})` + (nFrozen ? ` · ⚠ ${nFrozen} frozen` : '');
 
   const actEl = document.getElementById('actList');
   if (!tagged.length) {
@@ -735,12 +755,13 @@ function renderAll(gcp, aws) {
         : (a.svcTag === 'AWS-E1' ? 'A-1' : a.svcTag === 'AWS-E2' ? 'A-2' : a.svcTag === 'AWS-W2' ? 'A-W' : 'A');
       const fullTag = a.svc === 'gcp' ? 'GCP' : (a.svcTag || 'AWS');
       const tag = `<span class="svc-tag ${a.svc} tag-full">${fullTag}</span><span class="svc-tag ${a.svc} tag-short">${shortTag}</span>`;
+      const frozenBadge = a.frozenMins > 0 ? ` <span class="frozen-badge">⚠ no progress ${a.frozenMins}m</span>` : '';
       return `
-      <div class="task-row ${a.svc}" title="${fullTag} · ${a.label} · ${fmtNodes(a.nodes)} nodes">
+      <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}" title="${fullTag} · ${a.label} · ${fmtNodes(a.nodes)} nodes${a.frozenMins > 0 ? ` · no progress for ${a.frozenMins}m` : ''}">
         <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span></div>
         <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}" style="width:${a.pct.toFixed(1)}%"></div></div>
         <div class="mono" style="text-align:right">
-          ${a.pct.toFixed(0)}%<span class="task-nodes"> · ${fmtNodes(a.nodes)}</span> ${badge}
+          ${a.pct.toFixed(0)}%<span class="task-nodes"> · ${fmtNodes(a.nodes)}</span> ${badge}${frozenBadge}
         </div>
       </div>`;
     }).join('');
