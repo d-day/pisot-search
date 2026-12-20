@@ -1,0 +1,141 @@
+{
+  "Q_count_total": 183410,
+  "caps_mode": "certified",
+  "caps_version": "de925b37bcbc",
+  "caveats": [
+    "Units |c0|=1, L>=2 enumeration; L=1 handled by proof.",
+    "Conditional on certified Smyth LP L-caps + Astra whole-branch exclusions (caps_version above).",
+    "enum_q is exploration-grade double precision with conservative margins; survivors are exact-checked.",
+    "BUDGET_EXCEEDED/ERROR/missing LLL status = undecided, never counted as ruled out.",
+    "Live PISOT_EXCLUSIONS runtime state is not baked into the universe; extra/missing lists make drift visible."
+  ],
+  "complete": false,
+  "completed_tasks": 10,
+  "duplicate_survivor_Q": 127,
+  "extra_tasks_outside_universe": [],
+  "git_head": "a70fe820ca749e3f3db1be715c6cea99b9e983d8",
+  "kind": "trace2_half_degree_certificate",
+  "ledger": "muse-resume/pipeline/q_search_results.jsonl",
+  "ledger_sha256": "644a131e61616ec27f116e00c9f063800bd713ab5176ba6394013bc2a6be3798",
+  "missing_tasks": [
+    [
+      "A",
+      13,
+      0,
+      5
+    ],
+    [
+      "A",
+      13,
+      0,
+      6
+    ],
+    [
+      "A",
+      13,
+      0,
+      7
+    ],
+    [
+      "A",
+      13,
+      0,
+      8
+    ],
+    [
+      "A",
+      13,
+      1,
+      4
+    ],
+    [
+      "A",
+      13,
+      1,
+      5
+    ],
+    [
+      "A",
+      13,
+      1,
+      6
+    ],
+    [
+      "A",
+      13,
+      1,
+      7
+    ],
+    [
+      "A",
+      13,
+      1,
+      8
+    ],
+    [
+      "B",
+      13,
+      0,
+      4
+    ],
+    [
+      "B",
+      13,
+      0,
+      5
+    ],
+    [
+      "B",
+      13,
+      0,
+      6
+    ],
+    [
+      "B",
+      13,
+      0,
+      7
+    ],
+    [
+      "B",
+      13,
+      0,
+      8
+    ],
+    [
+      "B",
+      13,
+      1,
+      5
+    ],
+    [
+      "B",
+      13,
+      1,
+      6
+    ],
+    [
+      "B",
+      13,
+      1,
+      7
+    ],
+    [
+      "B",
+      13,
+      1,
+      8
+    ]
+  ],
+  "nodes_total": 8005619623,
+  "survivors_by_lll_status": {
+    "BUDGET_EXCEEDED": 1099,
+    "EMPTY": 139221
+  },
+  "survivors_total": 140320,
+  "t": 13,
+  "trace": -2,
+  "undecided_survivors": 1099,
+  "universe_tasks": 28,
+  "valid_pisots": 0
+}
