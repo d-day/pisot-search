@@ -654,9 +654,11 @@ static inline int smode_prune(int n, double Q0_max, double Q4_max){
 // bounded terms, so it affects the strength of the bound but not its validity.
 // The penalty is evaluated per candidate in O(1), before any other per-candidate work.
 // ENUM_Q_TAIL=0 switches it off (v0.4 tree).
-int tp_on=1, tp_nm=0, tp_mem_[4];
+int tp_on=1, tp_nm=0, tp_mem_[4], tp_min_w=1;
+double toep_gate=0.80;
 __int128 HZ_[64], AZL_[64];   // H_m = L^m h_m (fixed by A_1..A_m);  AZL_i = A_i L^{i-1}
 double hzm_[64], azlm_[64], azm_[64], szm_[64], lpd_[64];   // magnitudes (double)
+long double inv_ipowL_[64];   // precomputed 1/L^k to avoid long-double division in tp_build
 int hz_ok_[64];
 long double tp_B_[64];        // |A_j| <= L*C(2t,j)
 long double tp_sw_[4][64];    // sqrt(|kappa_k|) per member
@@ -730,10 +732,10 @@ static int tp_build(int n, __int128 x0, long double *gb, long double *gx, long d
     }
     if(bad) break;
     { double gm = i128_absd(g[0])*x0m; if(gm > 1e35 || cm + gm > 1e36) break; cst += g[0]*x0; }
-    long double pk = (long double)ipowL_[k];
-    gb[R] = i128_ld(cst)/pk;
-    gx[R] = i128_ld(g[0])/pk;
-    for(int i=0;i<u;i++) G[R][i] = i128_ld(g[i+1])/pk;
+    long double inv_pk = inv_ipowL_[k];
+    gb[R] = i128_ld(cst) * inv_pk;
+    gx[R] = i128_ld(g[0]) * inv_pk;
+    for(int i=0;i<u;i++) G[R][i] = i128_ld(g[i+1]) * inv_pk;
     R++;
   }
   return R;
@@ -773,25 +775,39 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
       if(nrm0 <= 0.0) continue;
       double rr[TPU];
       for(int z=0;z<nq;z++) rr[z]=0.0;
-      for(int pass=0;pass<2;pass++) for(int z=0;z<nq;z++){
+      for(int z=0;z<nq;z++){
         double d=0.0; for(int a=0;a<nr;a++) d+=Qd[z][a]*col[a];
         for(int a=0;a<nr;a++) col[a]-=d*Qd[z][a];
-        rr[z]+=d;
+        rr[z]=d;
       }
       double nrm=0.0; for(int a=0;a<nr;a++) nrm+=col[a]*col[a];
+      if(nrm < 0.25*nrm0 && nrm > 1e-24*nrm0){
+        for(int z=0;z<nq;z++){
+          double d=0.0; for(int a=0;a<nr;a++) d+=Qd[z][a]*col[a];
+          for(int a=0;a<nr;a++) col[a]-=d*Qd[z][a];
+          rr[z]+=d;
+        }
+        nrm=0.0; for(int a=0;a<nr;a++) nrm+=col[a]*col[a];
+      }
       if(nrm <= 1e-20*nrm0) continue;            // numerically dependent column: leave it out
       nrm=sqrt(nrm);
-      for(int a=0;a<nr;a++) Qd[nq][a]=col[a]/nrm;
+      double inv_nrm = 1.0 / nrm;
+      for(int a=0;a<nr;a++) Qd[nq][a]=col[a]*inv_nrm;
       for(int z=0;z<nq;z++) Rd[z][nq]=rr[z];
       Rd[nq][nq]=nrm; qi[nq]=i; nq++;
     }
     long double rg[64];
     #define TP_PROJECT(SRC, DST) do{ \
-      double w_[64]; \
-      for(int a=0;a<nr;a++) w_[a]=(double)(SRC)[a]; \
-      for(int pass=0;pass<2;pass++) for(int z=0;z<nq;z++){ \
+      double w_[64], wn0_=0.0; \
+      for(int a=0;a<nr;a++){ w_[a]=(double)(SRC)[a]; wn0_+=w_[a]*w_[a]; } \
+      for(int z=0;z<nq;z++){ \
         double d=0.0; for(int a=0;a<nr;a++) d+=Qd[z][a]*w_[a]; \
         for(int a=0;a<nr;a++) w_[a]-=d*Qd[z][a]; } \
+      double wn1_=0.0; for(int a=0;a<nr;a++) wn1_+=w_[a]*w_[a]; \
+      if(wn1_ < 0.25*wn0_ && wn1_ > 0.0){ \
+        for(int z=0;z<nq;z++){ \
+          double d=0.0; for(int a=0;a<nr;a++) d+=Qd[z][a]*w_[a]; \
+          for(int a=0;a<nr;a++) w_[a]-=d*Qd[z][a]; } } \
       for(int a=0;a<nr;a++) (DST)[a]=(long double)w_[a]; \
       /* refinement: DST -= C y,  R^T R y = C^T DST */ \
       double g_[TPU], y_[TPU]; \
@@ -803,7 +819,7 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
     { long double src_[64]; for(int a=0;a<nr;a++) src_[a]=sw[a]*gx[rows[a]]; TP_PROJECT(src_, rg); }
     for(int v=0;v<nv;v++){
       int vv = vars[v];
-      long double bb[64], rb[64];
+      long double bb[64], rb[64], lb_a[64], lg_a[64];
       { long double src_[64];
         for(int a=0;a<nr;a++){ bb[a]=gb[rows[a]]+(long double)ck_offt_[vv][n+1+rows[a]]; src_[a]=sw[a]*bb[a]; }
         TP_PROJECT(src_, rb); }
@@ -812,6 +828,7 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
       c.n0=c.n1=c.n2=c.d0=c.d1=c.d2=c.d1a=0.0L;
       for(int a=0;a<nr;a++){
         long double lb_=sw[a]*rb[a], lg_=sw[a]*rg[a], gxa=gx[rows[a]];
+        lb_a[a]=lb_; lg_a[a]=lg_;
         c.n0 += lb_*bb[a]; c.n1 += lb_*gxa + lg_*bb[a]; c.n2 += lg_*gxa;
         a0 += fabsl(lb_*bb[a]); a1 += fabsl(lb_*gxa) + fabsl(lg_*bb[a]); a2 += fabsl(lg_*gxa);
         c.d0 += rb[a]*rb[a]; c.d1 += rb[a]*rg[a]; c.d1a += fabsl(rb[a]*rg[a]); c.d2 += rg[a]*rg[a];
@@ -820,7 +837,7 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
       for(int i=0;i<u;i++){
         long double eb=0,eg=0,sb=0,sg=0;
         for(int a=0;a<nr;a++){
-          long double gi=G[rows[a]][i], pb=sw[a]*rb[a]*gi, pg=sw[a]*rg[a]*gi;
+          long double gi=G[rows[a]][i], pb=lb_a[a]*gi, pg=lg_a[a]*gi;
           eb+=pb; eg+=pg; sb+=fabsl(pb); sg+=fabsl(pg);
         }
         c.e0 += (fabsl(eb) + gam*sb)*tp_B_[n+1+i];
@@ -842,27 +859,45 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
         long double col[64], n0 = 0.0L;
         for(int a=0;a<nr;a++){ col[a] = U[i][a]; n0 += col[a]*col[a]; }
         if(n0 <= 0.0L) continue;
-        for(int pass=0;pass<2;pass++) for(int z=0;z<nm;z++){
+        for(int z=0;z<nm;z++){
           long double d = 0.0L;
           for(int a=0;a<nr;a++) d += Qm[z][a]*col[a];
           for(int a=0;a<nr;a++) col[a] -= d*Qm[z][a];
         }
         long double n1 = 0.0L;
         for(int a=0;a<nr;a++) n1 += col[a]*col[a];
+        if(n1 < 0.25L * n0 && n1 > 1e-28L * n0){
+          for(int z=0;z<nm;z++){
+            long double d = 0.0L;
+            for(int a=0;a<nr;a++) d += Qm[z][a]*col[a];
+            for(int a=0;a<nr;a++) col[a] -= d*Qm[z][a];
+          }
+          n1 = 0.0L;
+          for(int a=0;a<nr;a++) n1 += col[a]*col[a];
+        }
         if(n1 <= 1e-24L * n0) continue;
-        n1 = sqrtl(n1);
-        for(int a=0;a<nr;a++) Qm[nm][a] = col[a] / n1;
+        long double inv_n1 = 1.0L / sqrtl(n1);
+        for(int a=0;a<nr;a++) Qm[nm][a] = col[a] * inv_n1;
         nm++;
       }
       long double vend[64], c0 = 0.0L;
       for(int a=0;a<nr;a++){ vend[a] = C[u-1][a]; c0 += vend[a]*vend[a]; }
-      for(int pass=0;pass<2;pass++) for(int z=0;z<nm;z++){
+      for(int z=0;z<nm;z++){
         long double d = 0.0L;
         for(int a=0;a<nr;a++) d += Qm[z][a]*vend[a];
         for(int a=0;a<nr;a++) vend[a] -= d*Qm[z][a];
       }
       long double r2 = 0.0L;
       for(int a=0;a<nr;a++) r2 += vend[a]*vend[a];
+      if(r2 < 0.25L * c0 && r2 > 1e-28L * c0){
+        for(int z=0;z<nm;z++){
+          long double d = 0.0L;
+          for(int a=0;a<nr;a++) d += Qm[z][a]*vend[a];
+          for(int a=0;a<nr;a++) vend[a] -= d*Qm[z][a];
+        }
+        r2 = 0.0L;
+        for(int a=0;a<nr;a++) r2 += vend[a]*vend[a];
+      }
       if(c0 > 0.0L && r2 > 1e-20L * c0){
         long double r = sqrtl(r2), qend[64], e_orth = 0.0L, d0 = 0.0L, d1 = 0.0L;
         for(int a=0;a<nr;a++) qend[a] = vend[a] / r;
@@ -1019,7 +1054,7 @@ static inline void emit_solution(void){
     long long c = (i==0)? L : ((i%2)? -E_[i] : E_[i]);
     printf("%s%lld", i?" ":"", c);
   }
-  printf("\n"); fflush(stdout);
+  printf("\n");
 }
 
 void rec(int k,double *g,double *roots){
@@ -1160,7 +1195,7 @@ void rec(int k,double *g,double *roots){
   // v0.5: per-node tail-penalty preparation (A_n = azb + (-1)^n E, centred at E = Emin)
   long long tp_E0 = Emin; int tp_nv = 0, tp_vars[2], tp_vA[2], tp_vD[2]; double tp_req[2] = {-1e300, -1e300};
   tp_ready_[n] = 0;
-  if(tp_on && vb_use && !smode && n <= t - 2 && Emax >= Emin && 2*n - 1 > t){
+  if(tp_on && vb_use && !smode && n <= t - 2 && (Emax - Emin + 1) >= tp_min_w && 2*n - 1 > t){
     if(mode==MODE_A0){ tp_vars[0]=1; tp_vA[0]=1; tp_vD[0]=0; tp_nv=1; }
     else if(mode==MODE_A1){ tp_vars[0]=1; tp_vA[0]=1; tp_vD[0]=1; tp_nv=1; }
     else if(mode==MODE_B0){ tp_vars[0]=0; tp_vA[0]=0; tp_vD[0]=0; tp_nv=1; }
@@ -1337,7 +1372,7 @@ void rec(int k,double *g,double *roots){
             if(dead){ tp_prunes++; continue; }
           }
           if(vb_levinson(n)){ vb_infeasible++; continue; }
-          if(tz_ok_[n]){
+          if(tz_ok_[n] && lb_ck >= toep_gate * cur_F0){
             double lb_tp = vb_toep_mode_lb(n, Q0_max, Q4_max, ck0, ck1);
             if(lb_tp > cur_F0 * (1.0 + 1e-6)){ vb_prunes++; continue; }
           }
@@ -1454,6 +1489,7 @@ void rec(int k,double *g,double *roots){
 }
 
 int main(int argc,char**argv){
+  setvbuf(stdout, NULL, _IOFBF, 1 << 20);
   // B7: validate argv before dereferencing / indexing fixed [64] arrays.
   if(argc < 5 || argc == 7 || argc == 8 || argc == 9 || argc == 10){
     fprintf(stderr, "usage: enum_q t L ceiling_num ceiling_den [max_nodes | "
@@ -1496,6 +1532,10 @@ int main(int argc,char**argv){
     if(vb && vb[0]=='0') vb_on = 0;
     const char *tpe=getenv("ENUM_Q_TAIL");
     if(tpe && tpe[0]=='0') tp_on = 0;
+    const char *tpw=getenv("ENUM_Q_TP_MIN_W");
+    if(tpw && tpw[0]) tp_min_w = atoi(tpw);
+    const char *tg=getenv("ENUM_Q_TOEP_GATE");
+    if(tg && tg[0]) toep_gate = atof(tg);
     const char *epe=getenv("ENUM_Q_EP_CUT");
     if(epe && epe[0]=='0') ep_on = 0;
     const char *mse=getenv("ENUM_Q_MAX_SEC");
@@ -1771,6 +1811,7 @@ int main(int argc,char**argv){
       for(int q=0;q<tp_nm;q++) for(int k=0;k<64;k++){ double w=-ck_kap_T_[k][tp_mem_[q]]; tp_sw_[q][k] = (w > 1e-300) ? sqrtl((long double)w) : 0.0L; }
     }
     lpd_[0]=1.0; for(int i=1;i<64;i++) lpd_[i]=lpd_[i-1]*(double)L;
+    for(int i=0;i<64;i++) inv_ipowL_[i] = ipowL_[i] ? (1.0L / (long double)ipowL_[i]) : 0.0L;
     for(int j=0;j<64;j++) tp_B_[j] = (j <= 2*t) ? (long double)L*(long double)binom_[2*t][j] : 0.0L;
   }
 
