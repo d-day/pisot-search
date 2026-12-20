@@ -14,10 +14,10 @@ GCP_ZONE="us-central1-a"
 GCP_STATUS_URL="https://storage.googleapis.com/pisot-search-status-982643161449/status.json"
 GCP_BUDGET_USD="${GCP_BUDGET_USD:-12.0}"
 
+# AWS-e1 (us-east-1) and AWS-w2 (us-west-2) unwound & retired on 2026-12-20;
+# re-add replacement instance IDs here after redeploy.
 AWS_SHARDS=(
-  "us-east-1:i-0a4379e24c48dfb42:https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_aws.json:8.0"
   "us-east-2:i-0bf46810b9a3ff206:https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_aws_east2.json:8.0"
-  "us-west-2:i-0a7399bfb4daa402b:https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_aws_west2.json:8.0"
 )
 
 notify() {
@@ -147,7 +147,7 @@ check_aws() {
   fi
 }
 
-echo "[$(date -u +%H:%M:%SZ)] 4-shard watchdog started (GCP + 3 AWS regions, check=${CHECK_INTERVAL}s)"
+echo "[$(date -u +%H:%M:%SZ)] Cluster watchdog started (GCP + ${#AWS_SHARDS[@]} AWS shard(s), check=${CHECK_INTERVAL}s)"
 while true; do
   check_gcp
   for s in "${AWS_SHARDS[@]}"; do
