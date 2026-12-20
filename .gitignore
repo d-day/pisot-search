@@ -46,3 +46,6 @@ cluster/all_shards_watchdog.log
 
 # Shadow timing ledger (measurement only; written beside the results file)
 muse-resume/pipeline/shadow_ledger.jsonl
+
+# Real cluster definitions (account ids, buckets, key paths); only *.env.example is committed
+cluster/ops/clusters/*.env

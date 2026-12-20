@@ -1,0 +1,25 @@
+# User-level variant of pisot-node.service, for a machine you own (your PC / WSL):
+# no root, no dedicated user, everything under ~/.pisot. Installed by
+# `cluster/ops/deploy.sh <cluster>` when the cluster file says PROVIDER=local.
+[Unit]
+Description=Pisot search node (user service)
+After=network-online.target
+StartLimitIntervalSec=900
+StartLimitBurst=10
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.pisot/node.env
+WorkingDirectory=%h/.pisot/src/muse-resume/pipeline
+ExecStartPre=-%h/.pisot/src/cluster/node/update.sh
+ExecStart=%h/.pisot/src/cluster/node/run.sh
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStartSec=1800
+TimeoutStopSec=75
+SuccessExitStatus=75
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target
