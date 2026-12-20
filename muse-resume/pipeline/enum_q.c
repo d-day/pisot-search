@@ -107,6 +107,7 @@ double astra_base_[ASTRA_NS][64];   // log(R) - E_K(rho)
 double astra_coeff_[ASTRA_NS][64];  // (-1)^(r-1) * rho^r / (r * t)
 int ck_nb=0;                      // bank size
 int ck_M_[512];                   // M value per bank member (B5)
+int tp_fast=0;                    // ENUM_Q_TP_FAST=1: double-only tail projection/penalty (S1/S4)
 double cur_logQ0=0.0, cur_logQ4=0.0; // per-candidate log(Q0_max)/log(Q4_max), set in rec (S5)
 double ck_kap_T_[64][CKB] __attribute__((aligned(64))); // transposed kappa_k^{(M)} for stride-1 SIMD
 // A "variant" is a vector of fixed point charges q_w >= 0 on the unit circle (closed under
@@ -754,7 +755,14 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
     href += (n&1) ? -2*x0 : 2*x0;
     ep_href0_[n] = href;
   }
-  const long double gam = 256.0L*1.0842021724855044e-19L;
+  // S1 (ENUM_Q_TP_FAST): double-only projection.  Certificate validity:
+  // ANY lambda is admissible in the dual bound; skipping the long-double
+  // refinement only changes lambda's quality, and the e0/e1/e2 error terms
+  // (which already absorb projection inexactness, incl. the exact
+  // fabsl(eb)/fabsl(eg) column-residual terms below) are widened via gam
+  // from long-double to double rounding scale.  Default off until A/B'd.
+  const long double gam = tp_fast ? 256.0L*2.220446049250313e-16L
+                                  : 256.0L*1.0842021724855044e-19L;
   for(int q=0;q<tp_nm;q++){
     int rows[64], nr=0;
     long double sw[64];
@@ -793,12 +801,13 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
         double d=0.0; for(int a=0;a<nr;a++) d+=Qd[z][a]*w_[a]; \
         for(int a=0;a<nr;a++) w_[a]-=d*Qd[z][a]; } \
       for(int a=0;a<nr;a++) (DST)[a]=(long double)w_[a]; \
-      /* refinement: DST -= C y,  R^T R y = C^T DST */ \
+      if(tp_fast){} else { /* refinement: DST -= C y,  R^T R y = C^T DST */ \
       double g_[TPU], y_[TPU]; \
       for(int z=0;z<nq;z++){ long double s_=0.0L; for(int a=0;a<nr;a++) s_+=C[qi[z]][a]*(DST)[a]; g_[z]=(double)s_; } \
       for(int z=0;z<nq;z++){ double s_=g_[z]; for(int y=0;y<z;y++) s_-=Rd[y][z]*y_[y]; y_[z]=s_/Rd[z][z]; } \
       for(int z=nq-1;z>=0;z--){ double s_=y_[z]; for(int y=z+1;y<nq;y++) s_-=Rd[z][y]*y_[y]; y_[z]=s_/Rd[z][z]; } \
       for(int z=0;z<nq;z++){ long double yz=(long double)y_[z]; for(int a=0;a<nr;a++) (DST)[a]-=yz*C[qi[z]][a]; } \
+      } \
     }while(0)
     { long double src_[64]; for(int a=0;a<nr;a++) src_[a]=sw[a]*gx[rows[a]]; TP_PROJECT(src_, rg); }
     for(int v=0;v<nv;v++){
@@ -892,6 +901,22 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
 // Certified tail penalty for candidate offset X = A_n - x0 (small exact integer).
 static inline double tp_pen(int n, int q, int v, long double X){
   const tp_coef_t *c = &tp_cf_[n][q][v];
+  if(tp_fast){
+    // S4: double evaluation; coefficients rounded to double and error
+    // terms padded by double-eps relative magnitude so the returned
+    // penalty never exceeds the long-double value by more than the
+    // existing (1-1e-12) shrink absorbs... padded explicitly below.
+    double xd = (double)X, ax = fabs(xd), x2 = xd*xd;
+    double n0=(double)c->n0, n1=(double)c->n1, n2=(double)c->n2;
+    double pad = 1e-12*(fabs(n0)+fabs(n1)*ax+fabs(n2)*x2+1.0);
+    double num = fabs(n0 + n1*xd + n2*x2)
+               - ((double)c->e0 + (double)c->e1*ax + (double)c->e2*x2 + pad);
+    double den = (double)c->d0 + 2.0*(double)c->d1*xd + (double)c->d2*x2
+               + 2.7755575615628914e-17*((double)c->d0 + 2.0*(double)c->d1a*ax + (double)c->d2*x2)
+               + 1e-12*(fabs((double)c->d0)+fabs((double)c->d2)*x2+1.0);
+    if(num <= 0.0 || den <= 0.0) return 0.0;
+    return num*num/den*(1.0-1e-9);
+  }
   long double ax = fabsl(X), X2 = X*X;
   long double num = fabsl(c->n0 + c->n1*X + c->n2*X2) - (c->e0 + c->e1*ax + c->e2*X2);
   // upper bound on den = sum_k (rb_k + X rg_k)^2, including the rounding of its three sums
@@ -1281,6 +1306,9 @@ void rec(int k,double *g,double *roots){
       if(Ewn > Ewn1_nd * Ewn1_nd / Ewn2_nd + 1e-12) continue;
       double Q4_max = (n<t) ? (L * Ewn * pow_int(Ewn / Ewn1_nd, t - n)) : ((double)ew_int);
       if(Q4_max < cur_q4_floor - 1e-12) continue;
+      // S5: log once per candidate; vb_ck_logD/vb_toep_logD/calc_whole_lb/
+      // smode_prune previously each recomputed log(Q0_max)/log(Q4_max).
+      // Identical values/formulas, so decisions are unchanged.
       cur_logQ0 = log(Q0_max); cur_logQ4 = log(Q4_max);
 
       // 3. Variance V, Schur [0,4] disc cap, and shifted u = 2 - y magnitude + tail bounds (O(1) via au_base!)
@@ -1496,6 +1524,8 @@ int main(int argc,char**argv){
     if(vb && vb[0]=='0') vb_on = 0;
     const char *tpe=getenv("ENUM_Q_TAIL");
     if(tpe && tpe[0]=='0') tp_on = 0;
+    const char *tpf=getenv("ENUM_Q_TP_FAST");
+    if(tpf && tpf[0]=='1') tp_fast = 1;
     const char *epe=getenv("ENUM_Q_EP_CUT");
     if(epe && epe[0]=='0') ep_on = 0;
     const char *mse=getenv("ENUM_Q_MAX_SEC");
@@ -1763,7 +1793,8 @@ int main(int argc,char**argv){
     if(ck_nb == 0){ vb_on = 0; if(smode){ fprintf(stderr,"S-mode needs the energy bank\n"); return 2; } }
     // tail-penalty member: M ~ 2N (any bank member gives a valid bound; one is enough in practice)
     tp_nm = 0;
-    { // B5: bank is sparse (M step 1/2/4); select by actual M closest to 2N.
+    { // B5: bank is sparse (M step 1/2/4); select by actual M closest to
+      // 2N, not by index arithmetic (old idx=N landed near M~3N).
       int idx = 0;
       for(int i=1;i<ck_nb;i++)
         if(abs(ck_M_[i] - 2*N) < abs(ck_M_[idx] - 2*N)) idx = i;
