@@ -64,7 +64,7 @@ Computational and analytic research into **minimal-degree irreducible Pisot poly
 
 ## Documentation & Quick Start
 
-- **Active Docs:** [`ASTRA-branches.md`](docs/ASTRA-branches.md) · [`ASTRA-early.md`](docs/ASTRA-early.md) · [`ASTRA-tree.md`](docs/ASTRA-tree.md) · [`ASTRA-Round-2.md`](docs/ASTRA-Round-2.md) · [`ASTRA_ROUND2_BRIEF.md`](docs/ASTRA_ROUND2_BRIEF.md) · [`ASTRA_RESULTS.md`](docs/ASTRA_RESULTS.md) · [`Pisot-family-conjecture.md`](docs/Pisot-family-conjecture.md) · [`Pisot-prime-family-proof.md`](docs/Pisot-prime-family-proof.md) · [`trace-minus-1-proof/`](docs/trace-minus-1-proof/README.md) · [`FABLE_OPTIMIZATION_RESULTS.md`](docs/FABLE_OPTIMIZATION_RESULTS.md) · [`CLUSTER_PILOT.md`](docs/CLUSTER_PILOT.md)
+- **Active Docs:** [`PLASTIC_SEED_AND_UPWARD_DESCENT.md`](docs/PLASTIC_SEED_AND_UPWARD_DESCENT.md) · [`ASTRA-branches.md`](docs/ASTRA-branches.md) · [`ASTRA-early.md`](docs/ASTRA-early.md) · [`ASTRA-tree.md`](docs/ASTRA-tree.md) · [`ASTRA-Round-2.md`](docs/ASTRA-Round-2.md) · [`ASTRA_ROUND2_BRIEF.md`](docs/ASTRA_ROUND2_BRIEF.md) · [`ASTRA_RESULTS.md`](docs/ASTRA_RESULTS.md) · [`Pisot-family-conjecture.md`](docs/Pisot-family-conjecture.md) · [`Pisot-prime-family-proof.md`](docs/Pisot-prime-family-proof.md) · [`trace-minus-1-proof/`](docs/trace-minus-1-proof/README.md) · [`FABLE_OPTIMIZATION_RESULTS.md`](docs/FABLE_OPTIMIZATION_RESULTS.md) · [`CLUSTER_PILOT.md`](docs/CLUSTER_PILOT.md)
 - **Archive (Dead Ends & Old Handoffs):** [`docs/archive/README.md`](docs/archive/README.md)
 
 ```bash
