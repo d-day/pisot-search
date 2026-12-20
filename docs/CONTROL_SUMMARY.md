@@ -2,7 +2,7 @@
 
 *Prepared 2026-12-20 for incoming AI sessions. Repository: `d-day/pisot-search` (`main` at `02c8a00`).*
 *Redaction note: Sensitive operational identifiers (AWS account ID, EC2 instance IDs, S3/GCS bucket names & feed URLs, SSH key paths, `ntfy` topic name, and hostnames/IPs) were intentionally stripped by Drew before committing this summary to git.*
-*Note: A full timestamped conversation history (`docs/CONTROL_HISTORY.md`, 91 turns, including unredacted ops details) exists locally on Drew's machine (excluded from git via `.gitignore`) if deeper context or historical timing comparisons are ever needed.*
+*Note: Full timestamped conversation histories (`docs/CONTROL_HISTORY.md`, 91 turns from `1a429f4a`; and `docs/CONTROL_HISTORY_2.md`, 27 turns from original session `05b6c72d`, including unredacted ops details) exist locally on Drew's machine (excluded from git via `.gitignore`) if deeper context or historical timing comparisons are ever needed.*
 
 ---
 
@@ -22,11 +22,11 @@
   - `cluster/s3_queue.py` auto-falls back to `awscli` on Ubuntu 24.04 (apt `botocore` lacks `IfNoneMatch`/`IfMatch`).
   - `muse-resume/pipeline/worker.py` honors `--window` in `--s3-queue` mode (`4ac74eb`) and pre-claims `B0` twins alongside `A1` for local `qcache` dedupe.
 
-## 2. Current State (as of 2026-12-20 08:35 EST)
-- **Progress:** `t = 12` is **~95% done** (`35+/38` cleared); `t = 13` is **~20% done** (`44` total `t=12..13` tasks in S3 `done/`, `483` synced on GCP, `~120B` nodes in-flight, **`0` valid Pisots**, `$10.36` cumulative spend).
+## 2. Current State (as of 2026-12-20 09:04 EST)
+- **Progress:** `t = 12` is **~95% done** (`35+/38` cleared); `t = 13` is **~20% done** (`484` synced on GCP, `470–480` on AWS shards, **`0` valid Pisots**, `$11.05` cumulative spend).
 - **Expected Remaining Wall-Clock:** `t = 12` clears within ~30–60 min; full `t = 13` (`~500–800B` nodes total) projects to **~10–15 hrs (~`$16–$24` total)** at ~12–15M/s fleet rate.
-- **Active Nodes:** GCP, `AWS-e2`, and `AWS-w2` are running (`v0.8` + PGO, `02c8a00`). `AWS-e1` cleanly finished `B13 d1 L4` + `B12 d1 L8` and hit a transient `MaxSpotInstanceCountExceeded` on immediate restart; the local 4-shard watchdog (`cluster/all_shards_watchdog.sh`) retries every 120s.
-- **Local Watchdog:** `wsl -d Ubuntu -- bash <repo>/cluster/all_shards_watchdog.sh` — checks each shard's live `status*.json` before restarting so cleanly finished (`active_tasks == 0 & completed_tasks > 0`) or budget-capped (`>= 95%`) VMs are **never** restarted in an idle-billing loop. Exits cleanly once all 4 shards finish/cap.
+- **Active Nodes:** GCP (`81.9%` CPU) and `AWS-e2` (`100%` CPU) are running (`v0.8` + PGO, `02c8a00`). `AWS-e1` is stopped with `MaxSpotInstanceCountExceeded` on restart (likely a stale open Spot request or quota limit); `AWS-w2` was Spot-preempted at `13:50Z` and currently returns `InsufficientInstanceCapacity`.
+- **Local Watchdog:** Running under Windows Task Scheduler (`PisotCloudWatchdog` -> `cluster/all_shards_watchdog.sh`, logging to `cluster/all_shards_watchdog.log`). Checks each shard's live `status*.json` every 120s before restarting so cleanly finished (`active_tasks == 0 & completed_tasks > 0`) or budget-capped (`>= 95%`) VMs are **never** restarted in an idle-billing loop. Exits cleanly once all 4 shards finish/cap.
 
 ## 3. Standard Operating Procedures (SOPs)
 
@@ -50,6 +50,8 @@ Never wipe `q_search_checkpoint/` unless explicitly asked (in-flight checkpoints
 ### C. Push Notifications (`ntfy`) — Strict 5-Event Policy
 User only wants alerts for: (1) startup benchmark, (2) valid Pisot found (`urgent`), (3) job done, (4) watchdog/budget failure, (5) shard imbalance. All notification titles include region/hostname (`02c8a00`).
 
-### D. Windows PowerShell 5.1 Caveats
+### D. Windows PowerShell 5.1 & WSL2 Persistence Caveats
 - No `&&`, `||`, `<`, or nested `\"` inside `"..."` in PowerShell. Put multi-line WSL/SSH/Python scripts in a `.sh`/`.py` file and invoke `wsl -d Ubuntu -- bash /mnt/c/...`.
+- **WSL2 idle shutdown (`vmIdleTimeout`) & Antigravity Job Object:** Background `setsid` Linux daemons inside WSL2 get killed when no `wsl.exe` client remains attached (default idle timeout), and Windows child processes spawned from agent `run_command` die on Job Object close / server restart. Always launch persistent local watchdogs (`PisotCloudWatchdog` for `cluster/all_shards_watchdog.sh`, or `PisotPipelineWatchdog` via `muse-resume/pipeline/start_watchdog.ps1`) as a **user-level Windows Scheduled Task** (`ExecutionTimeLimit = PT0S`, `MultipleInstances = IgnoreNew`, 5-min repeat trigger) so an active hidden `wsl.exe` client stays attached and survives server restarts and sleep/wake.
+- **Compact mobile notifications:** Keep `watch_status.py` notification lines `<= 28` chars for iPhone 13 Pro without line-wrapping.
 - No `gh` CLI installed locally; push branches and give Drew the `https://github.com/d-day/pisot-search/pull/new/<branch>` link.
