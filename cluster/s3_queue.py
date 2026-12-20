@@ -233,6 +233,28 @@ class S3WorkQueue:
         self._stop.set()
 
     # ---- public API ------------------------------------------------------
+    def verify_access(self):
+        """Raise RuntimeError unless the queue prefix can be listed.
+
+        Without this, an unreachable queue (wrong bucket, missing permission, no
+        credentials) looks like a queue where every task is already claimed by
+        someone else: reads return "not done", writes fail, and the worker would
+        report the whole job finished.
+        """
+        pfx = f'{self.prefix}/' if self.prefix else ''
+        if self.s3 is not None:
+            try:
+                self.s3.list_objects_v2(Bucket=self.bucket, Prefix=pfx, MaxKeys=1)
+            except Exception as e:
+                raise RuntimeError(f's3://{self.bucket}/{pfx} is not readable: {e}') from e
+            return
+        p = subprocess.run([self.aws, 's3api', 'list-objects-v2', '--bucket', self.bucket,
+                            '--prefix', pfx, '--max-items', '1', '--output', 'json'],
+                           capture_output=True, text=True, timeout=60, check=False)
+        if p.returncode != 0:
+            raise RuntimeError(f's3://{self.bucket}/{pfx} is not readable: '
+                               f'{(p.stderr or "").strip()[:300]}')
+
     def list_done(self):
         return set(self._list_keys('done').keys())
 

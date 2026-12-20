@@ -356,6 +356,13 @@ def main():
         sys.path.insert(0, os.path.abspath(os.path.join(BASE, '..', '..', 'cluster')))
         from s3_queue import S3WorkQueue
         s3q = S3WorkQueue(args.s3_queue, lease_ttl=args.lease_ttl)
+        try:
+            s3q.verify_access()
+        except RuntimeError as e:
+            # Exit as a crash, never as "job finished": an unreadable queue would
+            # otherwise look like every task is taken, and the node would power off.
+            print(f'FATAL: work queue unusable: {e}', flush=True)
+            raise SystemExit(2)
         done.update(remote_done(s3q))
     live_caps = Exclusions(os.environ.get('PISOT_EXCLUSIONS')
                            if caps_mode in ('certified', 'claimed') and trace_k == 2 else None)
