@@ -44,7 +44,6 @@ ASTRA_EXCL_L = {
     (17, 'B', 0): 12, (17, 'B', 1): 11, (17, 'A', 0): 12,
 }
 
-
 def _l_cap(case, t, delta, d):
     """L cap for --caps-mode certified: claimed table, then Astra exclusions
     (same logic as worker.py l_cap)."""
@@ -98,7 +97,17 @@ def collect_state():
     rows = []
     if os.path.exists(RESULTS):
         with open(RESULTS) as f:
-            rows = [json.loads(l) for l in f if l.strip()]
+            # Worker appends rows concurrently; a tick can read a partial
+            # final line (huge survivor rows). Skip unparseable lines --
+            # the next tick sees the completed row. Never crash the watcher.
+            rows = []
+            for l in f:
+                if not l.strip():
+                    continue
+                try:
+                    rows.append(json.loads(l))
+                except ValueError:
+                    continue
     done_keys = {(r['case'], r['t'], r['delta'], r['L']) for r in rows}
     def _count_lll(surv_list):
         dead = valid = pend = 0
