@@ -116,6 +116,15 @@ class UpdateTest(unittest.TestCase):
         with open(os.path.join(self.src, QS)) as f:
             self.assertIn("local edit", f.read())
 
+    def test_runtime_written_progress_file_does_not_block_update(self):
+        prog = "muse-resume/pipeline/progress_pipeline.txt"
+        self.write_origin(prog, "v1\n"); self.commit("progress file")
+        sh(["git", "pull", "-q", "--ff-only"], cwd=self.src)  # shallow clone: fetch it
+        put(os.path.join(self.src, prog), "written by the worker\n")
+        self.write_origin("README.md", "hi\n"); self.commit("docs")
+        self.assertIn("updated", self.run_update())
+        self.assertEqual(self.head(), self.origin_head())
+
     def test_fetch_failure_keeps_running(self):
         old = self.head()
         shutil.rmtree(self.origin)

@@ -34,6 +34,11 @@ fi
 OLD=$(git rev-parse HEAD); NEW=$(git rev-parse FETCH_HEAD)
 if [ "$OLD" = "$NEW" ]; then log "up to date at ${OLD:0:7}"; exit 0; fi
 
+# The worker rewrites a few tracked files while it runs (a progress report). They are
+# regenerated output, not edits worth protecting, and they must not block updates.
+for f in muse-resume/pipeline/progress_pipeline.txt; do
+  git ls-files --error-unmatch "$f" >/dev/null 2>&1 && git checkout --quiet -- "$f" 2>/dev/null
+done
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   log "HOLD: tracked files were modified on this node; not touching them"; exit 0
 fi
