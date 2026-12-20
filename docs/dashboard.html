@@ -227,10 +227,13 @@
 
 <script>
 const DEFAULT_GCP = 'https://storage.googleapis.com/pisot-search-status-982643161449/status.json';
-const DEFAULT_AWS = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_aws.json';
+const DEFAULT_AWS_LIST = [
+  { tag: 'AWS-E1', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_aws.json' },
+  { tag: 'AWS-E2', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_aws_east2.json' },
+  { tag: 'AWS-W2', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_aws_west2.json' },
+];
 const params = new URLSearchParams(location.search);
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
-const SRC_AWS = params.get('aws') || DEFAULT_AWS;
 const POLL_MS = Math.max(3000, parseInt(params.get('ms') || '10000', 10));
 
 function fmtNodes(n) {
@@ -455,7 +458,9 @@ function renderAll(gcp, aws) {
       } else {
         badge = `<span class="dead-badge" style="opacity:0.55">🟢0 ☠0</span>`;
       }
-      const tag = a.svc === 'gcp' ? '<span class="svc-tag gcp">GCP</span>' : '<span class="svc-tag aws">AWS</span>';
+      const tag = a.svc === 'gcp'
+        ? '<span class="svc-tag gcp">GCP</span>'
+        : `<span class="svc-tag aws">${a.svcTag || 'AWS'}</span>`;
       return `
       <div class="task-row ${a.svc}">
         <div class="mono" style="font-weight:600">${tag} ${a.label}</div>
@@ -478,9 +483,68 @@ async function fetchOpt(url) {
   }
 }
 
+function mergeAwsFeeds(feeds) {
+  const valid = feeds.filter(x => x.data);
+  if (!valid.length) return null;
+  const live = valid.filter(x => isLive(x.data));
+  const use = live.length ? live : valid;
+  const maxTs = Math.max(...valid.map(x => x.data.updated_ts || 0));
+  const vcpus = use.reduce((s, x) => s + (x.data.vcpus || 0), 0);
+  const cpus = use.map(x => x.data.cpu_pct).filter(v => v != null);
+  const cpu_pct = cpus.length ? cpus.reduce((a, b) => a + b, 0) / cpus.length : null;
+  const active_tasks = [];
+  for (const x of live) {
+    for (const a of (x.data.active_tasks || [])) active_tasks.push({ ...a, svcTag: x.tag });
+  }
+  // Sum aligned history sparkline across live AWS shards
+  const maxLen = Math.max(0, ...use.map(x => (x.data.history || []).length));
+  const history = [];
+  for (let i = 0; i < maxLen; i++) {
+    let nps = 0, ts = 0;
+    for (const x of use) {
+      const h = x.data.history || [];
+      const idx = h.length - maxLen + i;
+      if (idx >= 0 && h[idx]) { nps += (h[idx].nps || 0); ts = Math.max(ts, h[idx].ts || 0); }
+    }
+    history.push({ ts, nps });
+  }
+  // Merge coverage_by_t (sum done across shards up to total)
+  const covMap = new Map();
+  for (const x of valid) {
+    for (const r of (x.data.coverage_by_t || [])) {
+      const prev = covMap.get(r.t);
+      if (!prev) covMap.set(r.t, { ...r });
+      else prev.done = Math.min(prev.total, prev.done + r.done);
+    }
+  }
+  return {
+    host: `${use.length} AWS node${use.length > 1 ? 's' : ''}`,
+    vcpus,
+    cpu_pct,
+    updated_ts: maxTs,
+    current_nps: live.reduce((s, x) => s + (x.data.current_nps || 0), 0),
+    active_nodes: live.reduce((s, x) => s + (x.data.active_nodes || 0), 0),
+    completed_tasks: valid.reduce((s, x) => s + (x.data.completed_tasks || 0), 0),
+    session_completed: valid.reduce((s, x) => s + (x.data.session_completed || 0), 0),
+    surv_done: valid.reduce((s, x) => s + (x.data.surv_done || 0), 0),
+    surv_active: valid.reduce((s, x) => s + (x.data.surv_active || 0), 0),
+    dead_pisots: valid.reduce((s, x) => s + (x.data.dead_pisots || 0), 0),
+    valid_pisots: valid.reduce((s, x) => s + (x.data.valid_pisots || 0), 0),
+    cum_usd: valid.reduce((s, x) => s + (x.data.cum_usd != null ? x.data.cum_usd : (x.data.est_usd || 0)), 0),
+    est_usd: valid.reduce((s, x) => s + (x.data.est_usd || 0), 0),
+    cum_elapsed_sec: Math.max(0, ...valid.map(x => x.data.cum_elapsed_sec ?? x.data.elapsed_sec ?? 0)),
+    coverage_by_t: [...covMap.values()],
+    active_tasks,
+    history,
+  };
+}
+
 async function poll() {
-  const [gcp, aws] = await Promise.all([fetchOpt(SRC_GCP), fetchOpt(SRC_AWS)]);
-  renderAll(gcp, aws);
+  const [gcp, ...awsRes] = await Promise.all([
+    fetchOpt(SRC_GCP),
+    ...DEFAULT_AWS_LIST.map(async item => ({ tag: item.tag, data: await fetchOpt(item.url) })),
+  ]);
+  renderAll(gcp, mergeAwsFeeds(awsRes));
 }
 
 poll();

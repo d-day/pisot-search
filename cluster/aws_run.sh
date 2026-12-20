@@ -29,7 +29,8 @@ SSH_KEY="$HOME/.ssh/aws_${KEY_NAME}_${REGION}.pem"
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 STATUS_BUCKET="${STATUS_BUCKET:-pisot-search-status-${ACCOUNT_ID}}"
-STATUS_S3_URI="s3://${STATUS_BUCKET}/status_aws.json"
+STATUS_KEY="${STATUS_KEY:-status_aws.json}"
+STATUS_S3_URI="s3://${STATUS_BUCKET}/${STATUS_KEY}"
 PROFILE_NAME="pisot-s3-status-profile"
 ROLE_NAME="pisot-s3-status-role"
 
@@ -166,8 +167,9 @@ echo "=== Building v0.5 on $VM_NAME ($CHOSEN_TYPE, $WORKERS vCPUs) and launching
 ssh $SSH_OPTS "ubuntu@${PUBLIC_IP}" "
 set -euo pipefail
 sudo apt-get update -qq
-sudo apt-get install -y -qq gcc git python3 python3-pip awscli >/dev/null
+sudo apt-get install -y -qq gcc git python3 python3-pip >/dev/null
 python3 -c 'import sympy, mpmath' 2>/dev/null || pip3 install --break-system-packages -q sympy mpmath
+which aws >/dev/null 2>&1 || pip3 install --break-system-packages -q awscli
 
 if [ ! -d ~/pisot-search/.git ]; then
   git clone --depth 1 '$REPO_URL' ~/pisot-search
@@ -181,6 +183,7 @@ bash cluster/build_linux.sh
 cat > ~/run_job.sh <<'INNER'
 #!/usr/bin/env bash
 set -u
+export PATH="\$HOME/.local/bin:\$PATH"
 PIPE_DIR=\"\$HOME/pisot-search/muse-resume/pipeline\"
 cd \"\$PIPE_DIR\" || exit 1
 NTFY_TOPIC=\"$NTFY_TOPIC\"
@@ -199,7 +202,7 @@ elif [ -f startup_bench.txt ]; then
   BENCH_SUMMARY=\"Resumed from checkpoint (prior bench cached)\"
 fi
 
-notify 'AWS Pisot Started' \"$CHOSEN_TYPE ($WORKERS vCPUs, v0.5, budget=\$$MAX_BUDGET_USD) t=$T_MIN..$T_MAX $SHARD_FLAG.
+notify 'AWS Pisot Started' \"$CHOSEN_TYPE ($WORKERS vCPUs, v0.6.1, budget=$MAX_BUDGET_USD USD) t=$T_MIN..$T_MAX $SHARD_FLAG.
 \$BENCH_SUMMARY
 Live dashboard: https://d-day.github.io/pisot-search/dashboard.html\"
 
