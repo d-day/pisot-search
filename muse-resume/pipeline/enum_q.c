@@ -1051,6 +1051,66 @@ void rec(int k,double *g,double *roots){
       if(cut > 0) ck_range_cut += cut;
     }
   }
+  // v0.6.2 (#2): lift O(n) EW_n / AU_n / ph2 / ph4 base sums out of E-loop and tighten [Emin, Emax]
+  __int128 ew_base = 0, au_base = 0;
+  double En1_nd = 0.0, Ewn1_nd = 0.0, Ewn2_nd = 1.0, ph2_base = 0.0, ph4_base = 0.0;
+  if(n >= 2 && Emax >= Emin){
+    En1_nd = (double)E_[n-1] / L / binom_[t][n-1];
+    Ewn1_nd = (double)EW_[n-1] / L / binom_[t][n-1];
+    Ewn2_nd = (n==2) ? 1.0 : ((double)EW_[n-2] / L / binom_[t][n-2]);
+    for(int i=0;i<n;i++){
+      __int128 tw = ibinom_[t-i][n-i] * ipow4_[n-i] * (__int128)E_[i];
+      if(i&1) ew_base -= tw; else ew_base += tw;
+      __int128 tu = ibinom_[t-i][n-i] * ipow2_[n-i] * (__int128)E_[i];
+      if(i&1) au_base -= tu; else au_base += tu;
+    }
+    if(n & 1) au_base = -au_base; // so AU_[n] = au_base + E for both parities!
+    // Pre-loop interval tightening: ew_int >= 1 and Ewn <= Ewn1^2/Ewn2 + 1e-12
+    long double ew_max_ld = (long double)L * (long double)binom_[t][n] * ((long double)(Ewn1_nd * Ewn1_nd / Ewn2_nd) + 1e-9L);
+    long double ewb_ld = i128_ld(ew_base);
+    if(n & 1){ // ew_int = ew_base - E in [1, ew_max] => E in [ew_base - ew_max, ew_base - 1]
+      long double lo_d = ewb_ld - ew_max_ld, hi_d = ewb_ld - 1.0L;
+      if(lo_d > (long double)Emin) Emin = (long long)ceill(lo_d - 1.0L);
+      if(hi_d < (long double)Emax) Emax = (long long)floorl(hi_d + 1.0L);
+    } else {   // ew_int = ew_base + E in [1, ew_max] => E in [1 - ew_base, ew_max - ew_base]
+      long double lo_d = 1.0L - ewb_ld, hi_d = ew_max_ld - ewb_ld;
+      if(lo_d > (long double)Emin) Emin = (long long)ceill(lo_d - 1.0L);
+      if(hi_d < (long double)Emax) Emax = (long long)floorl(hi_d + 1.0L);
+    }
+    if(n >= 3 && Emax >= Emin){
+      long double aub_ld = i128_ld(au_base);
+      long double umag_ld = (long double)L * ((long double)u_mag_[n] + 1e-5L);
+      long double lo_u = -umag_ld - aub_ld, hi_u = umag_ld - aub_ld;
+      if(lo_u > (long double)Emin) Emin = (long long)ceill(lo_u - 1.0L);
+      if(hi_u < (long double)Emax) Emax = (long long)floorl(hi_u + 1.0L);
+    }
+    if(n < t && Emax >= Emin){
+      for(int j=0;j<n;j++){
+        double aj = (double)AU_[j] / L;
+        double w2 = pow2_[t - j];
+        ph2_base += aj * w2;
+        ph4_base += ((j&1) ? -aj : aj) * w2;
+      }
+      if(n >= 3){
+        long double aub_ld = i128_ld(au_base);
+        long double scale = (long double)L / (long double)pow2_[t - n];
+        // ph2_base + (au_base + E)/scale + u_tail_[n] >= req0
+        long double lo_p2 = ((long double)(req0 - ph2_base - u_tail_[n]) - 1e-7L) * scale - aub_ld;
+        if(lo_p2 > (long double)Emin) Emin = (long long)ceill(lo_p2 - 1.0L);
+        // ph4_base + sgn*(au_base + E)/scale + u_tail_[n] >= req4
+        long double rhs4 = ((long double)(req4 - ph4_base - u_tail_[n]) - 1e-7L) * scale;
+        if(n & 1){
+          long double hi_p4 = -rhs4 - aub_ld;
+          if(hi_p4 < (long double)Emax) Emax = (long long)floorl(hi_p4 + 1.0L);
+        } else {
+          long double lo_p4 = rhs4 - aub_ld;
+          if(lo_p4 > (long double)Emin) Emin = (long long)ceill(lo_p4 - 1.0L);
+        }
+      }
+    }
+    if(Emax < Emin) return;
+  }
+
   // v0.5: per-node tail-penalty preparation (A_n = azb + (-1)^n E, centred at E = Emin)
   long long tp_E0 = Emin; int tp_nv = 0, tp_vars[2], tp_vA[2], tp_vD[2]; double tp_req[2] = {-1e300, -1e300};
   tp_ready_[n] = 0;
@@ -1076,22 +1136,26 @@ void rec(int k,double *g,double *roots){
 
     // v0.5 early tail test (before any per-candidate work): necessary condition
     //   const + s_{n-1} + kappa_n (c_n + off)^2 - tail_penalty(X) >= req0   for some variant.
+    double tp_p[4][2]; int tp_has_p = 0;
     if(tp_ready_[n]){
       double cn = (double)((n&1) ? (nd_cb + nd_sl*(long double)E) : (nd_cb - nd_sl*(long double)E));
       long double X = (n&1) ? -(long double)(E - tp_E0) : (long double)(E - tp_E0);
       int dead = 1;
-      for(int v=0; v<tp_nv && dead; v++){
+      for(int v=0; v<tp_nv; v++){
         int vv = tp_vars[v], vdead = 0;
         double x = cn + ck_offt_[vv][n], x2 = x*x;
-        for(int q=0;q<tp_nm && !vdead;q++){
+        for(int q=0;q<tp_nm;q++){
           double pen = tp_pen(n, q, v, X);
-          if(pen <= 0.0) continue;
-          int m = tp_mem_[q];
-          double bnd = ck_const_[vv][m] + ck_s_[vv][n-1][m] + ck_kap_T_[n][m]*x2 - pen;
-          if(bnd < tp_req[v] - 1e-6*(1.0 + fabs(bnd))) vdead = 1;
+          tp_p[q][v] = pen;
+          if(!vdead && pen > 0.0){
+            int m = tp_mem_[q];
+            double bnd = ck_const_[vv][m] + ck_s_[vv][n-1][m] + ck_kap_T_[n][m]*x2 - pen;
+            if(bnd < tp_req[v] - 1e-6*(1.0 + fabs(bnd))) vdead = 1;
+          }
         }
         if(!vdead) dead = 0;
       }
+      tp_has_p = 1;
       if(dead){ tp_prunes++; continue; }
       // Astra Round-2.5 endpoint-first 1D integer + B1 parity-penalty cut (u = t-n in {2,3,4})
       if(ep_ready_[n]){
@@ -1102,7 +1166,7 @@ void rec(int k,double *g,double *roots){
         int ep_dead = 0;
         for(int q=0;q<tp_nm;q++){
           if(!ep_cf_[n][q].ok) continue;
-          double pen = tp_pen(n, q, 0, X);
+          double pen = tp_p[q][0];
           int m = tp_mem_[q];
           double bnd = ck_const_[1][m] + ck_s_[1][n-1][m] + ck_kap_T_[n][m]*x2 - pen;
           double S = bnd - tp_req[0] + 1e-5*(1.0 + fabs(bnd));
@@ -1145,33 +1209,21 @@ void rec(int k,double *g,double *roots){
     if(n>=2){
       // 1. y future-product bound on |Q(0)| = L*e_t(y) >= cur_q0_floor
       double En = (double)E / L / binom_[t][n];
-      double En1 = (double)E_[n-1] / L / binom_[t][n-1];
-      double Q0_max = (n<t) ? (L * En * pow_int(En / En1, t - n)) : (double)E;
+      double Q0_max = (n<t) ? (L * En * pow_int(En / En1_nd, t - n)) : (double)E;
       if(Q0_max < cur_q0_floor - 1e-12) continue;
 
-      // 2. Exact __int128 w = 4 - y symmetric polynomial EW_n = L * e_n(w)
-      __int128 ew_int = 0;
-      for(int i=0;i<=n;i++){
-        __int128 term = ibinom_[t-i][n-i] * ipow4_[n-i] * (__int128)E_[i];
-        if(i&1) ew_int -= term; else ew_int += term;
-      }
+      // 2. Exact __int128 w = 4 - y symmetric polynomial EW_n = L * e_n(w) (O(1) via lifted ew_base!)
+      __int128 ew_int = ew_base + ((n&1) ? -(__int128)E : (__int128)E);
       if(ew_int < 1) continue;
       if(n==t && par_B0 && (ew_int & 1)) continue;
       EW_[n] = ew_int;
       Ewn = (double)ew_int / L / binom_[t][n];
-      double Ewn1 = (double)EW_[n-1] / L / binom_[t][n-1];
-      double Ewn2 = (n==2) ? 1.0 : ((double)EW_[n-2] / L / binom_[t][n-2]);
-      if(Ewn > Ewn1 * Ewn1 / Ewn2 + 1e-12) continue;
-      double Q4_max = (n<t) ? (L * Ewn * pow_int(Ewn / Ewn1, t - n)) : ((double)ew_int);
+      if(Ewn > Ewn1_nd * Ewn1_nd / Ewn2_nd + 1e-12) continue;
+      double Q4_max = (n<t) ? (L * Ewn * pow_int(Ewn / Ewn1_nd, t - n)) : ((double)ew_int);
       if(Q4_max < cur_q4_floor - 1e-12) continue;
 
-      // 3. Variance V, Schur [0,4] disc cap, and shifted u = 2 - y magnitude + tail bounds
-      __int128 au_sum = 0;
-      for(int i=0;i<=n;i++){
-        __int128 term = ibinom_[t-i][n-i] * ipow2_[n-i] * (__int128)E_[i];
-        if(i&1) au_sum -= term; else au_sum += term;
-      }
-      AU_[n] = (n&1) ? -au_sum : au_sum; // exact L * a_n(u)
+      // 3. Variance V, Schur [0,4] disc cap, and shifted u = 2 - y magnitude + tail bounds (O(1) via au_base!)
+      AU_[n] = au_base + (__int128)E; // exact L * a_n(u)
       if(n==2){
         double e1 = (double)E_[1] / L;
         double e2 = (double)E / L;
@@ -1189,15 +1241,11 @@ void rec(int k,double *g,double *roots){
         double abs_au = fabs((double)AU_[n]) / L;
         if(abs_au > u_mag_[n] + 1e-6) continue;
       }
-      // Symmetric u-space tail prunes: h(2)=|Q(0)|/L >= q0_floor/L and (-1)^t h(-2)=|Q(4)|/L >= q4_floor/L
+      // Symmetric u-space tail prunes (O(1) via lifted ph2_base/ph4_base!)
       if(n < t){
-        double ph2 = 0.0, ph4 = 0.0;
-        for(int j=0;j<=n;j++){
-          double aj = (double)AU_[j] / L;
-          double w2 = pow2_[t - j];
-          ph2 += aj * w2;
-          ph4 += ((j&1) ? -aj : aj) * w2;
-        }
+        double an_w2 = ((double)AU_[n] / L) * pow2_[t - n];
+        double ph2 = ph2_base + an_w2;
+        double ph4 = ph4_base + ((n&1) ? -an_w2 : an_w2);
         if(ph2 + u_tail_[n] < req0 || ph4 + u_tail_[n] < req4) continue;
       }
 
@@ -1213,12 +1261,11 @@ void rec(int k,double *g,double *roots){
           if(lb_ck > cur_F0 * (1.0 + 1e-6)){ vb_prunes++; continue; }
           if(ed_mode && ed_cut(n)) continue;
           if(tp_ready_[n]){
-            long double X = (n&1) ? -(long double)(E - tp_E0) : (long double)(E - tp_E0);
             int dead = 1;
             for(int v=0; v<tp_nv && dead; v++){
               int vv = tp_vars[v], ia = tp_vA[v], dl = tp_vD[v], vdead = 0;
               for(int q=0;q<tp_nm && !vdead;q++){
-                double pen = tp_pen(n, q, v, X);
+                double pen = tp_has_p ? tp_p[q][v] : 0.0;
                 if(pen <= 0.0) continue;
                 int m = tp_mem_[q];
                 double lb = vb_whole_lb(ia, dl, ck_const_[vv][m] + ck_s_[vv][n][m] - pen, Q0_max, Q4_max);
