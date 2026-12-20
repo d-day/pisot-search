@@ -4,6 +4,12 @@ Computational and analytic research into **minimal-degree irreducible Pisot poly
 
 > **Live Cluster Dashboard:** https://d-day.github.io/pisot-search/dashboard.html
 
+## The Search Landscape
+
+![Coverage heatmap in 3D](docs/assets/coverage-heatmap-3d.svg)
+
+*The trace −2 unit search as terrain: each bar is a (half-degree $t$, leading coefficient $L$) cell, with height = predicted enumeration work (exaggerated log scale). The cost concentrates in a ridge at $L = 4$–$7$ that grows steeply with $t$ — this peak band is where essentially all remaining compute will be spent. Green plateau ($t = 8$–$11$): cleared. Flat ✕ plain at high $L$: branches excluded outright by the certified $L$-caps. Small $L$ is cheap because the endpoint bounds bite; large $L$ is excluded; the middle is the mountain.*
+
 ---
 
 ## Project Goal
