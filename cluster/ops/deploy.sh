@@ -68,13 +68,15 @@ deploy_local() {
   say "Plan for $CLUSTER (this machine, user-level service, no sudo)"
   say "  code        $home/src   <- $PISOT_REPO_URL @ $PISOT_REF"
   say "  state       $home/data  (results, checkpoints, logs)"
-  say "  workers     ${PISOT_WORKERS:-$(nproc) (all cores)}  -- set PISOT_WORKERS in the cluster file to leave some free"
+  local workers="${PISOT_WORKERS:-$(( $(nproc) / 4 ))}"; [ "$workers" -ge 1 ] 2>/dev/null || workers=1
+  say "  workers     $workers of $(nproc) cores, lowest CPU/disk priority  (change: PISOT_WORKERS in the cluster file)"
   say "  cost        none (never powers this machine off)"
   confirm "Install it and start working?" || die "aborted"
   run mkdir -p "$home/data" "$(dirname "$unit")"
   if [ "$DRY_RUN" = 1 ]; then echo "[dry-run] write $home/node.env, clone repo, build enum_q, install unit, enable --now"; return 0; fi
   local envtext; envtext="$(render_node_env)" || exit 1
-  { echo "$envtext"
+  { echo "$envtext" | grep -v '^PISOT_WORKERS='
+    echo "PISOT_WORKERS=$workers"
     echo "PISOT_SRC=$home/src"; echo "PISOT_DATA=$home/data"
     [ -n "${PISOT_POWEROFF_WHEN_DONE:-}" ] || echo "PISOT_POWEROFF_WHEN_DONE=0"
   } > "$home/node.env"

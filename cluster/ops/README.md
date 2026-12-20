@@ -33,8 +33,8 @@ where money is spent and what is deleted.
 * `PROVIDER=gcp`: Spot instance, stop on preemption. SSH via `gcloud compute ssh`.
 * `PROVIDER=local`: this machine. A user-level systemd service under `~/.pisot`; no sudo, no
   cost, never powers the machine off. Needs `systemd=true` in WSL. "Stop" is the service, so
-  shutting WSL down also stops it (cleanly, within the drain time). Use `PISOT_WORKERS` to leave
-  cores free.
+  shutting WSL down also stops it (cleanly, within the drain time). It runs at the lowest CPU and disk priority and uses a quarter of the cores unless
+  `PISOT_WORKERS` says otherwise.
 
 Every `PISOT_*` line in a cluster file is written to the node's `node.env`
 (values must be plain: no spaces or quotes). See `../node/node.env.example` for what each means.

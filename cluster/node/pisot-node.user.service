@@ -13,6 +13,11 @@ EnvironmentFile=%h/.pisot/node.env
 WorkingDirectory=%h/.pisot/src/muse-resume/pipeline
 ExecStartPre=-/usr/bin/bash %h/.pisot/src/cluster/node/update.sh
 ExecStart=/usr/bin/bash %h/.pisot/src/cluster/node/run.sh
+# This is your own computer: run at the lowest CPU and disk priority so it stays usable.
+# How many cores the search uses is PISOT_WORKERS in ~/.pisot/node.env.
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=10
 KillMode=mixed
 KillSignal=SIGTERM
 TimeoutStartSec=1800
