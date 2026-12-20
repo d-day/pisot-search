@@ -17,6 +17,7 @@ widening, which dwarfs 80-digit rounding).  Leaf points are checked exactly
 (integer P, resultants, numeric Pisot root test).
 """
 import json, math, os, time
+import tempfile
 import mpmath as mp
 from sympy import Poly, symbols, cyclotomic_poly, resultant, ZZ
 
@@ -280,8 +281,26 @@ def enumerate_case(case, time_budget=120, resume=True, log=print):
         complete = True
     if not stack:
         complete = True
-    json.dump({'case': case.name, 'complete': complete, 'stack': stack,
-               'points': points, 'boxes': boxes}, open(ckpt_file, 'w'))
+    # Atomic checkpoint (unique tmp + fsync + replace + dir fsync): a kill
+    # mid-write must not corrupt resume state.
+    _d = os.path.dirname(os.path.abspath(ckpt_file))
+    _fd, _tmp = tempfile.mkstemp(dir=_d, prefix='.tmp_', suffix='.part')
+    try:
+        with os.fdopen(_fd, 'w') as _f:
+            json.dump({'case': case.name, 'complete': complete, 'stack': stack,
+                       'points': points, 'boxes': boxes}, _f)
+            _f.flush(); os.fsync(_f.fileno())
+        os.replace(_tmp, ckpt_file)
+    except BaseException:
+        try: os.remove(_tmp)
+        except OSError: pass
+        raise
+    try:
+        _dfd = os.open(_d, os.O_RDONLY)
+        try: os.fsync(_dfd)
+        finally: os.close(_dfd)
+    except OSError:
+        pass
     return {'case': case.name, 'complete': complete, 'boxes': boxes,
             'points': points, 'F0': F0, 'stack_remaining': len(stack),
             'elapsed': time.time() - t0}

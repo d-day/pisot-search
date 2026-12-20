@@ -25,6 +25,7 @@ from q_search import (run_case, amgm_filter, ceiling, degree_d,
                     cleanup_qcache, process_one_subtask, split_result,
                     cleanup_split, load_or_init_split, EnumTimeout,
                     run_spec_isolated, apply_spec_outcome, _qcache_path,
+                    _enum_q_mode,
                     _save_split, filter_lines)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -217,6 +218,19 @@ def main():
     in_flight = {}     # Future -> (key, kind, spec_json)
     claimed_b0_twins = set()  # B0 keys pre-claimed alongside their A1 twin for local qcache dedupe
     rr_idx = 0
+    # S8: cache json spec-keys by object identity (spec objects persist in
+    # state['queue'] across picks; holding a ref prevents id reuse).
+    _spec_key_cache = {}
+    def _spec_key(sp):
+        ent = _spec_key_cache.get(id(sp))
+        if ent is None or ent[0] is not sp:
+            if len(_spec_key_cache) > 200000:
+                _spec_key_cache.clear()
+            ent = (sp, json.dumps(sp, sort_keys=True))
+            _spec_key_cache[id(sp)] = ent
+        return ent[1]
+    # B2: per-spec deterministic-failure counter; quarantine after 3.
+    spec_failures = {}
 
     def _finish_task(key, state):
         nonlocal tasks_done, total_candidates
@@ -235,7 +249,10 @@ def main():
         in_flight_specs.pop(key, None)
         cleanup_split(case, t, delta, L)
         if not (case == 'A' and delta == 1):
-            cleanup_qcache(t, L, ceiling(case, t, delta, L, trace_k=trace_k))
+            # B0 consumed the shared A1B0 cache; others their own mode's.
+            cmode = 'A1B0' if (case, delta) == ('B', 0) else _enum_q_mode(case, delta)
+            cleanup_qcache(t, L, ceiling(case, t, delta, L, trace_k=trace_k),
+                           mode=cmode, trace_k=trace_k)
         print(key, 'COMPLETE Q', r['Q_count'], 'surv',
               len(r['survivors']), r['stderr'], flush=True)
 
@@ -283,7 +300,7 @@ def main():
             case, t, delta, L = k
             # Check for A1/B0 qcache hit or already-complete state
             ceil = ceiling(case, t, delta, L, trace_k=trace_k)
-            qp = _qcache_path(t, L, ceil)
+            qp = _qcache_path(t, L, ceil, mode='A1B0', trace_k=trace_k)
             if not in_flight_specs[k]:
                 if st['complete']:
                     rr_idx = (rr_idx + offset + 1) % max(len(active), 1)
@@ -305,7 +322,7 @@ def main():
             # Find first spec in st['queue'] not already in flight
             busy = in_flight_specs[k]
             for sp in st['queue']:
-                sp_key = json.dumps(sp)
+                sp_key = _spec_key(sp)
                 if sp_key not in busy:
                     rr_idx = (rr_idx + offset + 1) % n
                     return k, 'spec', (sp, sp_key)
@@ -356,8 +373,27 @@ def main():
                 try:
                     res = fut.result()
                 except Exception as e:
-                    print(key, 'ERROR (subtask left queued, continuing):', repr(e), flush=True)
+                    fk = (key, sp_key)
+                    spec_failures[fk] = spec_failures.get(fk, 0) + 1
+                    print(key, f"ERROR {spec_failures[fk]}/3 (subtask left queued):",
+                          repr(e), flush=True)
+                    if spec_failures[fk] >= 3:
+                        raise RuntimeError(
+                            f'spec failed 3 times deterministically, '
+                            f'quarantining task {key} spec={sp_key}: {e!r}') from e
                     continue
+                if kind == 'spec' and isinstance(res, dict) and \
+                        res.get('status') == 'error':
+                    # enum_q crash (B1): apply_spec_outcome splits it like a
+                    # timeout, but bound deterministic crashes per spec.
+                    fk = (key, sp_key)
+                    spec_failures[fk] = spec_failures.get(fk, 0) + 1
+                    print(key, f"ENUM_ERROR {spec_failures[fk]}/3:",
+                          res.get('error'), flush=True)
+                    if spec_failures[fk] >= 3:
+                        raise RuntimeError(
+                            f'enum_q crashed 3 times on spec {sp_key} '
+                            f'of task {key}: {res.get("error")}')
                 if kind == 'qcache':
                     status, st = res
                     states[key] = st
