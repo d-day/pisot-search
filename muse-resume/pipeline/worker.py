@@ -89,6 +89,10 @@ def main():
     ap.add_argument('--shard', type=str, default='',
                     help='disjoint shard spec I/N or I,J/N (e.g. 0,1/3 on laptop '
                          'and 2/3 on MUSE); deterministic & keeps A1/B0 twins paired')
+    ap.add_argument('--s3-queue', type=str, default='',
+                    help='optional S3 URI (e.g. s3://bucket/queue/t13/) for atomic dynamic work-stealing')
+    ap.add_argument('--lease-ttl', type=int, default=1800,
+                    help='S3 work-stealing lease TTL in seconds before stale-lease takeover (default 1800)')
     ap.add_argument('--results-file', type=str, default='',
                     help='override output JSONL results path (optional)')
     ap.add_argument('--max-subtasks', type=int, default=0,
@@ -165,8 +169,18 @@ def main():
             if excl is not None and excl - 1 < cap:
                 cap = excl - 1
         return cap
+    s3q = None
+    if args.s3_queue:
+        import sys
+        sys.path.insert(0, os.path.abspath(os.path.join(BASE, '..', '..', 'cluster')))
+        from s3_queue import S3WorkQueue
+        s3q = S3WorkQueue(args.s3_queue, lease_ttl=args.lease_ttl)
+        for dk in s3q.list_done():
+            parts = dk.split('_')
+            if len(parts) == 4:
+                done.add((parts[0], int(parts[1]), int(parts[2][1:]), int(parts[3][1:])))
     print(f'trace_k={trace_k} d_max={d_max} t_range=[{t_min},{t_max}] caps_mode={caps_mode} '
-          f'shard={args.shard or "all"}', flush=True)
+          f'shard={args.shard or "all"} s3_queue={args.s3_queue or "none"}', flush=True)
     tasks_done = len(done)
     total_candidates = 0
     # Task order (t, L, (case, delta)): B1 first (largest ceiling/F0, highest
@@ -211,6 +225,8 @@ def main():
         with open(results_path, 'a') as f:
             f.write(json.dumps(r) + '\n'); f.flush()
             os.fsync(f.fileno())
+        if s3q is not None:
+            s3q.mark_done(f'{case}_{t}_d{delta}_L{L}', r)
         tasks_done += 1
         active.remove(key)
         states.pop(key, None)
@@ -236,6 +252,8 @@ def main():
             if nxt is None:
                 break
             case, t, delta, L = nxt
+            if s3q is not None and not s3q.try_claim(f'{case}_{t}_d{delta}_L{L}'):
+                continue
             st = load_or_init_split(case, t, delta, L, trace_k=trace_k)
             active.append(nxt)
             states[nxt] = st

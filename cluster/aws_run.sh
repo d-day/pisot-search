@@ -17,6 +17,7 @@ VM_NAME="${VM_NAME:-pisot-aws-t13}"
 T_MIN="${T_MIN:-13}"
 T_MAX="${T_MAX:-13}"
 SHARD="${SHARD:-}"
+S3_QUEUE="${S3_QUEUE:-}"
 AUTO_BENCH="${AUTO_BENCH:-1}"
 REPO_URL="${REPO_URL:-https://github.com/d-day/pisot-search.git}"
 NTFY_TOPIC="${NTFY_TOPIC:-pisot-search}"
@@ -157,7 +158,9 @@ echo "=== $VM_NAME ($INSTANCE_ID) live at $PUBLIC_IP; waiting 25s for SSH ==="
 sleep 25
 
 SHARD_FLAG=""
-if [ -n "$SHARD" ]; then
+if [ -n "$S3_QUEUE" ]; then
+  SHARD_FLAG="--s3-queue $S3_QUEUE"
+elif [ -n "$SHARD" ]; then
   SHARD_FLAG="--shard $SHARD"
 fi
 
