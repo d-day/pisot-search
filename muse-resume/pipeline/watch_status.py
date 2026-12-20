@@ -16,6 +16,7 @@ import glob
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import time
@@ -31,11 +32,48 @@ CLAIMED = [(22, 6, 9), (25, 9, 10), (28, 9, 12), (30, 11, 13), (32, 11, 13),
            (34, 12, 14), (35, 13, 14), (36, 13, 15), (37, 14, 15)]
 
 
-def _l_cap(case, d):
+# Astra PR #7 whole-branch exclusions (first excluded L, inclusive). Must stay
+# identical to ASTRA_EXCL_L in worker.py (checked by analysis/test_quickfix.py),
+# so coverage denominators match the certified universe the workers enumerate.
+ASTRA_EXCL_L = {
+    (12, 'B', 0): 9,  (12, 'B', 1): 8,  (12, 'A', 0): 9,  (12, 'A', 1): 8,
+    (13, 'B', 0): 9,  (13, 'B', 1): 9,  (13, 'A', 0): 9,  (13, 'A', 1): 9,
+    (14, 'B', 0): 10, (14, 'B', 1): 10, (14, 'A', 0): 10, (14, 'A', 1): 10,
+    (15, 'B', 0): 11, (15, 'B', 1): 10, (15, 'A', 0): 11, (15, 'A', 1): 10,
+    (16, 'B', 0): 11, (16, 'B', 1): 11, (16, 'A', 0): 11, (16, 'A', 1): 11,
+    (17, 'B', 0): 12, (17, 'B', 1): 11, (17, 'A', 0): 12,
+}
+
+
+def _l_cap(case, t, delta, d):
+    """L cap for --caps-mode certified: claimed table, then Astra exclusions
+    (same logic as worker.py l_cap)."""
+    cap = 60
     for dmax, ca, cb in CLAIMED:
         if d <= dmax:
-            return ca if case == 'A' else cb
-    return 60
+            cap = ca if case == 'A' else cb
+            break
+    excl = ASTRA_EXCL_L.get((t, case, delta))
+    if excl is not None and excl - 1 < cap:
+        cap = excl - 1
+    return cap
+
+
+_NODES_RE = re.compile(r'nodes_total=(\d+)')
+
+
+def _row_nodes(r):
+    """Enumeration nodes for one result row.  Split-mode rows carry
+    split.nodes_total; legacy rows only have nodes_total=N in stderr;
+    qcache-hit rows have none (0)."""
+    sp = r.get('split')
+    if isinstance(sp, dict) and sp.get('nodes_total') is not None:
+        return int(sp['nodes_total'])
+    for k in ('nodes_total', 'nodes'):
+        if r.get(k) is not None:
+            return int(r[k])
+    m = _NODES_RE.findall(r.get('stderr') or '')
+    return sum(int(x) for x in m) if m else 0
 
 
 def _ceiling(case, t, delta, L):
@@ -89,7 +127,7 @@ def collect_state():
             pass
 
     tot_nodes = sum(d.get('nodes_total', 0) for _, d in cks)
-    done_nodes = sum(int(r.get('nodes_total', r.get('nodes', 0)) or 0) for r in rows)
+    done_nodes = sum(_row_nodes(r) for r in rows)
     tot_surv_active = 0
     dead_active = valid_active = pend_active = 0
 
@@ -129,7 +167,7 @@ def collect_state():
             for case in ('A', 'B'):
                 for delta in (0, 1):
                     deg = _degree_d(case, t, delta)
-                    if L <= _l_cap(case, deg) and _ceiling(case, t, delta, L) > 0 and deg <= 37:
+                    if L <= _l_cap(case, t, delta, deg) and _ceiling(case, t, delta, L) > 0 and deg <= 37:
                         expected += 1
                         if (case, t, delta, L) in done_keys:
                             done_t += 1

@@ -523,6 +523,30 @@ def _load_all_survivors(state):
                     out.append(json.loads(ln))
     return out
 
+def _archive_split(case, t, delta, L, reason):
+    """Move a task's split state, survivor sidecar and qparts dir into
+    CKPT_DIR/archived/<task>_<reason>_<utc>/.  Returns the archive dir, or
+    None if there was nothing to move.  Raises if a move fails, so a fresh
+    run never starts on top of state that could not be set aside."""
+    srcs = [p for p in (_split_state_path(case, t, delta, L),
+                        _surv_path(case, t, delta, L),
+                        _parts_dir(case, t, delta, L)) if os.path.exists(p)]
+    if not srcs:
+        return None
+    stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
+    base = os.path.join(CKPT_DIR, 'archived',
+                        f'{case}_t{t}_d{delta}_L{L}_{reason}_{stamp}')
+    dest, n = base, 1
+    while os.path.exists(dest):
+        n += 1
+        dest = f'{base}_{n}'
+    os.makedirs(dest)
+    for src in srcs:
+        shutil.move(src, os.path.join(dest, os.path.basename(src)))
+    print(f'archived {case}{t} d{delta} L{L} checkpoint ({reason}) -> {dest}',
+          flush=True)
+    return dest
+
 def load_or_init_split(case, t, delta, L, trace_k=2):
     """Checkpointed split-task state.  Initial queue: E1 exact
     (descending, heavy end first) x E2 chunks."""
@@ -539,12 +563,16 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
                     st.get('trace_k', trace_k) == trace_k and \
                     st.get('mode', _enum_q_mode(case, delta)) == _enum_q_mode(case, delta):
                 return st
-            for pth in (path, _surv_path(case, t, delta, L)):
-                try: os.remove(pth)
-                except OSError: pass
-            shutil.rmtree(_parts_dir(case, t, delta, L), ignore_errors=True)
+            reason = 'incompatible'
         except (ValueError, OSError, AttributeError):
-            pass
+            reason = 'unreadable'
+        # Never delete in-flight state: move the split file, survivor sidecar
+        # and Q parts aside so they can be inspected or resumed later, then
+        # start the task fresh.  (Previously these were deleted, so bumping
+        # ENUM_Q_VERSION would have wiped every live checkpoint on restart,
+        # and an unreadable split file left stale survivors/parts behind to
+        # be mixed into the fresh run.)
+        _archive_split(case, t, delta, L, reason)
     ceil = ceiling(case, t, delta, L, trace_k=trace_k)
     e1max = _emax(t, L, ceil, 1) - 1  # E1/L < ceiling strictly
     # Elementary AM-GM lower bound: sum y_j >= t * (q_floor / L)^(1/t)

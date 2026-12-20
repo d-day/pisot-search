@@ -95,6 +95,11 @@ def main():
                     help='S3 work-stealing lease TTL in seconds before stale-lease takeover (default 1800)')
     ap.add_argument('--results-file', type=str, default='',
                     help='override output JSONL results path (optional)')
+    ap.add_argument('--ckpt-dir', type=str, default='',
+                    help='override checkpoint directory (split state, survivor '
+                         'sidecars, Q parts, qcache) and the progress file, so '
+                         'isolated re-runs/benchmarks never touch the live '
+                         'q_search_checkpoint/; requires --results-file and no --s3-queue')
     ap.add_argument('--max-subtasks', type=int, default=0,
                     help='stop after N subtasks (0=run to completion; '
                          'for bounded tests)')
@@ -112,6 +117,26 @@ def main():
         stage1.PROGRESS = os.path.join(BASE, f'progress_pipeline_tr{trace_k}.txt')
     else:
         results_path = args.results_file or RESULTS
+    if args.ckpt_dir:
+        ckpt_dir = os.path.abspath(args.ckpt_dir)
+        live_ckpt = os.path.abspath(os.path.join(BASE, 'q_search_checkpoint'))
+        if not args.results_file or \
+                os.path.abspath(results_path) == os.path.abspath(RESULTS):
+            raise SystemExit('ERROR: --ckpt-dir needs its own --results-file '
+                             '(not the live q_search_results.jsonl), so an '
+                             'isolated run cannot append to the live ledger.')
+        if args.s3_queue:
+            raise SystemExit('ERROR: --ckpt-dir is for isolated runs and cannot '
+                             'be combined with --s3-queue (it would claim and '
+                             'mark done tasks in a shared queue).')
+        if ckpt_dir == live_ckpt:
+            raise SystemExit('ERROR: --ckpt-dir points at the live '
+                             'q_search_checkpoint/; use a separate directory.')
+        import stage1
+        q_search.CKPT_DIR = ckpt_dir
+        stage1.PROGRESS = os.path.join(ckpt_dir, 'progress_pipeline.txt')
+        os.makedirs(ckpt_dir, exist_ok=True)
+        print(f'isolated run: ckpt_dir={ckpt_dir} results={results_path}', flush=True)
     t0 = time.time()
     # Stage A exact check
     if trace_k == 2:
