@@ -48,8 +48,22 @@ class S3WorkQueue:
             self.s3 = client
             self.aws = None
         elif boto3 is not None:
-            self.s3 = boto3.client('s3')
-            self.aws = None
+            cand = boto3.client('s3')
+            # Ubuntu 24.04's apt botocore predates S3 conditional writes
+            # (IfNoneMatch / IfMatch on PutObject); fall back to aws CLI if missing.
+            try:
+                members = cand._service_model.operation_model('PutObject').input_shape.members
+                has_cond = ('IfNoneMatch' in members) and ('IfMatch' in members)
+            except Exception:
+                has_cond = False
+            if has_cond:
+                self.s3 = cand
+                self.aws = None
+            else:
+                self.s3 = None
+                self.aws = _aws_bin()
+                if not (self.aws and os.path.exists(self.aws)):
+                    raise RuntimeError('botocore lacks IfNoneMatch/IfMatch and aws CLI unavailable')
         else:
             self.s3 = None
             self.aws = _aws_bin()
