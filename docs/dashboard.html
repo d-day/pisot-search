@@ -140,24 +140,6 @@
   .eta-table th { color: var(--muted); font-weight: 600; border-top: none; font-size: 0.70rem; text-transform: uppercase; }
   .eta-table th:first-child, .eta-table td:first-child { text-align: left; }
   .hidden { display: none !important; }
-  /* Coverage Heatmap / Live ETA / Survivor Funnel (ported from PR #8 + label parser fix) */
-  .heat-wrap { overflow-x: auto; }
-  table.heat { border-collapse: separate; border-spacing: 3px; font-variant-numeric: tabular-nums; }
-  table.heat th { font-size: .66rem; color: var(--muted); font-weight: 600; padding: 2px; }
-  .cell { width: 32px; height: 32px; border-radius: 6px; background: #0c1326; border: 1px solid var(--border); display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; overflow: hidden; cursor: pointer; }
-  .quad { background: #16223d; }
-  .quad.done { background: var(--green); }
-  .quad.active { background: var(--gcp); animation: pulseSeg 1.4s ease-in-out infinite; }
-  .quad.active.aws { background: var(--aws); }
-  .quad.excluded { background: repeating-linear-gradient(45deg, #1e2a4a 0 4px, #121a2f 4px 8px); }
-  .eta-row { display: grid; grid-template-columns: 58px 1fr auto; gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid rgba(30,42,74,.6); font-size: .79rem; font-variant-numeric: tabular-nums; }
-  .eta-row:first-child { border-top: none; }
-  .funnel-row { display: grid; grid-template-columns: 138px 1fr 92px; gap: 10px; align-items: center; margin: 7px 0; font-size: .79rem; font-variant-numeric: tabular-nums; }
-  .funnel-bar { height: 16px; border-radius: 6px; background: linear-gradient(90deg, #0284c7, #38bdf8); min-width: 2px; transition: width .4s; }
-  .funnel-bar.dead { background: linear-gradient(90deg, #475569, #94a3b8); }
-  .funnel-bar.valid { background: var(--green); }
-  #validBanner { display: none; background: rgba(52,211,153,.18); border: 1px solid var(--green); color: var(--green); border-radius: 12px; padding: 12px; margin-bottom: 12px; font-weight: 700; text-align: center; }
-  @media (max-width: 560px) { .funnel-row { grid-template-columns: 94px 1fr 68px; } .cell { width: 26px; height: 26px; } }
 
   .surv-badge {
     display: inline-block; padding: 1px 5px; border-radius: 6px; font-size: 0.70rem;
@@ -192,7 +174,6 @@
   </header>
 
   <div id="viewLive">
-  <div id="validBanner"></div>
 
   <!-- Combined Totals -->
   <section class="kpis">
@@ -260,39 +241,13 @@
     <svg id="spark" class="chart" viewBox="0 0 400 115" preserveAspectRatio="none"></svg>
   </section>
 
-  <!-- Coverage Heatmap (replaces plain bar list; t x L with A0/A1/B0/B1 quadrants) -->
+  <!-- Coverage by t -->
   <section class="card">
     <div class="sec-title">
-      <span>Coverage Heatmap (t × L · A0 A1 / B0 B1)</span>
-      <span id="heatMeta" class="mono">—</span>
+      <span>Coverage by Half-Degree t (caps_mode=certified)</span>
+      <span id="covMeta">t = 8..13</span>
     </div>
-    <div class="heat-wrap"><table class="heat" id="heatTable"></table></div>
-    <div class="legend" style="margin-top:8px;font-size:0.71rem;">
-      <span class="leg-item" style="color:var(--green)">■ done</span>
-      <span class="leg-item" style="color:var(--gcp)">■ GCP active</span>
-      <span class="leg-item" style="color:var(--aws)">■ AWS active</span>
-      <span class="leg-item" style="color:var(--muted)">■ pending</span>
-      <span class="leg-item" style="color:var(--muted)">▨ Astra-excluded</span>
-    </div>
-    <div id="heatDetail" style="font-size:0.74rem;color:var(--muted);margin-top:6px;">Tap any cell for quadrant details.</div>
-  </section>
-
-  <!-- Live Extrapolated ETA & Cost to Finish -->
-  <section class="card">
-    <div class="sec-title">
-      <span>Live ETA &amp; Cost to Finish (extrapolated)</span>
-      <span id="etaMeta" class="mono">—</span>
-    </div>
-    <div id="etaList" style="color:var(--muted);font-size:0.80rem;">No active tasks to extrapolate from.</div>
-  </section>
-
-  <!-- Survivor Funnel -->
-  <section class="card">
-    <div class="sec-title">
-      <span>Survivor Funnel</span>
-      <span id="funnelMeta" class="mono">log scale</span>
-    </div>
-    <div id="funnelList"></div>
+    <div id="covList"></div>
   </section>
 
   <!-- Active Checkpoints (styled by service) -->
@@ -559,112 +514,56 @@ function renderAll(gcp, aws) {
     for (const a of (aws.active_tasks || [])) tagged.push({ svc: 'aws', ...a });
   }
 
-  // Parse active tasks into (t, L, case+delta) map for Heatmap & Live ETA
-  const actMap = new Map();
-  const remByT = new Map();
+  // Group active tasks by half-degree t and cluster tag (parsed from label like "B12 d1 L4" or "A12...")
+  const actByT = new Map();
   for (const a of tagged) {
-    const m = String(a.label || '').match(/^([AB])(\d+)\s+d(\d+)\s+L(\d+)/i);
-    if (m) {
-      const key = `${parseInt(m[2],10)}|${parseInt(m[4],10)}|${m[1].toUpperCase()}${m[3]}`;
-      actMap.set(key, a);
-      if (a.pct > 0) {
-        const tVal = parseInt(m[2], 10);
-        remByT.set(tVal, (remByT.get(tVal) || 0) + (a.nodes || 0) * (100 - a.pct) / a.pct);
-      }
-    }
+    const m = String(a.label || '').match(/^[AB](\d+)/i);
+    if (!m) continue;
+    const tVal = parseInt(m[1], 10);
+    if (!actByT.has(tVal)) actByT.set(tVal, new Map());
+    const key = a.svc === 'gcp' ? 'GCP' : (a.svcTag || 'AWS');
+    const prev = actByT.get(tVal).get(key) || { svc: a.svc, tag: key, count: 0 };
+    prev.count += 1;
+    actByT.get(tVal).set(key, prev);
   }
 
-  // Valid Pisot banner + tab title
-  const banner = document.getElementById('validBanner');
-  if (totValid > 0) {
-    banner.style.display = 'block';
-    banner.textContent = `🏆 VALID PISOT FOUND: ${totValid} — check survivor list now!`;
-  } else {
-    banner.style.display = 'none';
-  }
-  document.title = (totNps > 0 ? `${(totNps / 1e6).toFixed(2)}M/s · ` : '') + 'Pisot Trace −2 Dashboard';
-
-  // Coverage by t (merged)
+  // Coverage by t (merge across services + flashing active cluster segments)
   const covMap = new Map();
   for (const d of svcs) {
     for (const r of (d.coverage_by_t || [])) {
       const prev = covMap.get(r.t);
-      if (!prev) covMap.set(r.t, { t: r.t, deg: r.deg, done: r.done, total: r.total });
-      else prev.done = Math.min(prev.total, Math.max(prev.done, r.done));
+      if (!prev) {
+        covMap.set(r.t, { t: r.t, deg: r.deg, done: r.done, total: r.total });
+      } else {
+        prev.done = Math.min(prev.total, Math.max(prev.done, r.done));
+      }
     }
   }
   const cov = [...covMap.values()].sort((a, b) => a.t - b.t);
-
-  // Astra PR #7 exact rational whole-branch exclusions (first excluded L)
-  const ASTRA_EXCL = {
-    '12|B0':9,'12|B1':8,'12|A0':9,'12|A1':8,
-    '13|B0':9,'13|B1':9,'13|A0':9,'13|A1':9,
-    '14|B0':10,'14|B1':10,'14|A0':10,'14|A1':10,
-    '15|B0':11,'15|B1':10,'15|A0':11,'15|A1':10,
-    '16|B0':11,'16|B1':11,'16|A0':11,'16|A1':11,
-    '17|B0':12,'17|B1':11,'17|A0':12,'17|A1':2,
-  };
-  const Ls = []; for (let L = 2; L <= 12; L++) Ls.push(L);
-  const quads = ['A0', 'A1', 'B0', 'B1'];
-  let hHtml = '<tr><th></th>' + Ls.map(L => `<th>L${L}</th>`).join('') + '</tr>';
-  for (const r of cov) {
-    hHtml += `<tr><th>t=${r.t}</th>`;
-    for (const L of Ls) {
-      const qs = quads.map(q => {
-        const a = actMap.get(`${r.t}|${L}|${q}`);
-        const ex = ASTRA_EXCL[`${r.t}|${q}`];
-        let cls = 'pending', tip = 'pending';
-        if (ex && L >= ex) { cls = 'excluded'; tip = 'excluded (Astra PR #7)'; }
-        else if (a) { cls = `active ${a.svc}`; tip = `${a.svcTag || 'GCP'} ${a.pct.toFixed(0)}%`; }
-        else if (r.done >= r.total) { cls = 'done'; tip = 'done'; }
-        return `<div class="quad ${cls}" title="t=${r.t} L=${L} ${q}: ${tip}"></div>`;
+  document.getElementById('covList').innerHTML = cov.map(r => {
+    const donePct = r.total ? Math.min(100, (100 * r.done / r.total)) : 100;
+    const remPct = Math.max(0, 100 - donePct);
+    const activeMap = actByT.get(r.t);
+    let segsHtml = '';
+    if (activeMap && remPct > 0.5) {
+      const entries = [...activeMap.values()];
+      const totAct = entries.reduce((s, e) => s + e.count, 0) || 1;
+      // Allocate up to min(remPct, proportional share with 4% min per active cluster)
+      const rawW = entries.map(e => Math.max(4, Math.min(remPct, (100 * e.count / Math.max(r.total, totAct)))));
+      const sumW = rawW.reduce((a, b) => a + b, 0);
+      const scale = sumW > remPct ? (remPct / sumW) : 1;
+      segsHtml = entries.map((e, idx) => {
+        const w = (rawW[idx] * scale).toFixed(1);
+        const delay = (idx * 0.28).toFixed(2);
+        return `<div class="bar-seg ${e.svc}" style="width:${w}%;animation-delay:${delay}s" title="${e.tag}: ${e.count} active task${e.count>1?'s':''} at t=${r.t}"></div>`;
       }).join('');
-      hHtml += `<td><div class="cell" data-t="${r.t}" data-l="${L}">${qs}</div></td>`;
     }
-    hHtml += '</tr>';
-  }
-  document.getElementById('heatTable').innerHTML = hHtml;
-  document.getElementById('heatMeta').textContent = cov.length ? `t=${cov[0].t}..${cov[cov.length-1].t} · L=2..12` : '—';
-  document.querySelectorAll('.cell').forEach(el => el.onclick = () => {
-    const t = el.dataset.t, L = el.dataset.l;
-    const parts = quads.map(q => {
-      const a = actMap.get(`${t}|${L}|${q}`);
-      const ex = ASTRA_EXCL[`${t}|${q}`];
-      if (ex && Number(L) >= ex) return `${q}: excluded`;
-      if (a) return `${q}: ${a.svcTag || 'GCP'} ${a.pct.toFixed(0)}% (${fmtNodes(a.nodes)})`;
-      const cr = covMap.get(Number(t));
-      return `${q}: ${cr && cr.done >= cr.total ? 'done' : 'pending'}`;
-    });
-    document.getElementById('heatDetail').textContent = `t=${t} L=${L} — ` + parts.join(' · ');
-  });
-
-  // Live Extrapolated ETA & Cost
-  const burn = (gcp && isLive(gcp) ? 0.32 : 0) + (aws && isLive(aws) ? Math.round((aws.vcpus || 32) / 32) * 0.40 : 0);
-  const etaEl = document.getElementById('etaList');
-  if (remByT.size && totNps > 0) {
-    etaEl.innerHTML = [...remByT.entries()].sort((a, b) => a[0] - b[0]).map(([t, rem]) => {
-      const hrs = rem / totNps / 3600, lo = hrs * 0.5, hi = hrs * 2.0;
-      const fmtH = h => h < 1 ? `${Math.max(1, Math.round(h * 60))}m` : (h < 48 ? `${h.toFixed(1)}h` : `${(h / 24).toFixed(1)}d`);
-      return `<div class="eta-row"><div class="mono">t=${t}</div><div>~${fmtNodes(rem)} nodes left</div><div class="mono">ETA ${fmtH(lo)}–${fmtH(hi)} · $${(burn * lo).toFixed(2)}–$${(burn * hi).toFixed(2)}</div></div>`;
-    }).join('');
-    document.getElementById('etaMeta').textContent = `$${burn.toFixed(2)}/hr · ${(totNps / 1e6).toFixed(2)}M/s`;
-  } else {
-    etaEl.textContent = 'No active tasks to extrapolate from.';
-    document.getElementById('etaMeta').textContent = '—';
-  }
-
-  // Survivor Funnel (log scale)
-  const pendLll = svcs.reduce((s, d) => s + (d.pending_lll || 0), 0);
-  const stages = [
-    ['AM-GM survivors', totSurv, ''],
-    ['Dead (excluded)', totDead, 'dead'],
-    ['Pending LLL', pendLll, ''],
-    ['Valid Pisot', totValid, 'valid'],
-  ];
-  const mxF = Math.max(1, ...stages.map(x => x[1]));
-  document.getElementById('funnelList').innerHTML = stages.map(([n, v, cls]) =>
-    `<div class="funnel-row"><div>${n}</div><div class="funnel-bar ${cls}" style="width:${Math.max(0.8, 100 * Math.log10(v + 1) / Math.log10(mxF + 1)).toFixed(1)}%"></div><div class="mono" style="text-align:right">${v.toLocaleString()}</div></div>`
-  ).join('');
+    return `<div class="bar-row">
+      <div class="mono">t=${r.t} (d${r.deg})</div>
+      <div class="bar-track"><div class="bar-fill ${donePct >= 99.9 ? 'done' : ''}" style="width:${donePct.toFixed(1)}%"></div>${segsHtml}</div>
+      <div class="mono" style="text-align:right">${r.done}/${r.total}</div>
+    </div>`;
+  }).join('');
 
   const nGcp = tagged.filter(x => x.svc === 'gcp').length;
   const nAws = tagged.filter(x => x.svc === 'aws').length;
