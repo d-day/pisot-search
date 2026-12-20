@@ -205,7 +205,7 @@ elif [ -f startup_bench.txt ]; then
   BENCH_SUMMARY=\"Resumed from checkpoint (prior bench cached)\"
 fi
 
-notify 'AWS Pisot Started' \"$CHOSEN_TYPE ($WORKERS vCPUs, v0.6.1, budget=$MAX_BUDGET_USD USD) t=$T_MIN..$T_MAX $SHARD_FLAG.
+notify "AWS $REGION Pisot Started" "$CHOSEN_TYPE ($WORKERS vCPUs, v0.8, budget=$MAX_BUDGET_USD USD) t=$T_MIN..$T_MAX $SHARD_FLAG.
 \$BENCH_SUMMARY
 Live dashboard: https://d-day.github.io/pisot-search/dashboard.html\"
 
@@ -232,9 +232,10 @@ python3 -u watch_status.py --once --s3-uri \"$STATUS_S3_URI\" --hourly-usd $HOUR
 kill \"\$WATCH_PID\" \"\$GUARD_PID\" 2>/dev/null || true
 
 SNAP=\"\$(python3 watch_status.py --once 2>&1 | head -n 15)\"
-notify \"AWS Pisot t=$T_MIN..$T_MAX DONE (rc=\$RC)\" \"\$SNAP
+notify "AWS $REGION Pisot t=$T_MIN..$T_MAX DONE (rc=\$RC)" "Node: $VM_NAME ($REGION, $INSTANCE_ID)
+\$SNAP
 
-Powering off $VM_NAME ($INSTANCE_ID) now to stop billing.\"
+Powering off $VM_NAME ($INSTANCE_ID) now to stop billing."
 
 sleep 5
 sudo poweroff

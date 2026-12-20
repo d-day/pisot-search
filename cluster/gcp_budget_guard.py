@@ -18,6 +18,7 @@ Two modes:
 import argparse
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -114,11 +115,12 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
                       _read_cost_state_usd(cost_state_path))
         frac = est_usd / budget_usd if budget_usd > 0 else 1.0
 
+        host = socket.gethostname()
         if frac >= 0.95:
             _ntfy(
                 ntfy_topic,
-                f'Watchdog: Budget Cap Hit (${est_usd:.2f})',
-                f'Powering off {machine_type} cleanly at 95% of ${budget_usd:.2f} cap.',
+                f'Watchdog: Budget Cap Hit ({host}, ${est_usd:.2f})',
+                f'Powering off {host} ({machine_type}) cleanly at 95% of ${budget_usd:.2f} cap.',
             )
             subprocess.run(['pkill', '-TERM', '-f', 'worker\\.py'], check=False)
             time.sleep(5)
@@ -133,8 +135,8 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
             elif (time.time() - idle_since) >= idle_kill_min * 60:
                 _ntfy(
                     ntfy_topic,
-                    'GCP Idle Guard Poweroff',
-                    f'No worker alive for {idle_kill_min}m; powering off {machine_type} to save credit.',
+                    f'Idle Guard Poweroff ({host})',
+                    f'No worker alive for {idle_kill_min}m; powering off {host} ({machine_type}) to save credit.',
                 )
                 subprocess.run(['sudo', 'poweroff'], check=False)
                 return
