@@ -19,13 +19,13 @@ do_update() {
     *) die "$CLUSTER: state is '$st'; try again when it is running or stopped" ;;
   esac
   if [ "$CHECK" = 1 ]; then
-    node_ssh "$NODE_ENV_LOAD$RUN_AS $NODE_SRC/cluster/node/update.sh --check"; return
+    node_ssh "$NODE_ENV_LOAD$RUN_AS bash $NODE_SRC/cluster/node/update.sh --check"; return
   fi
   if [ "$FORCE" = 1 ]; then
     confirm "$CLUSTER: --force restarts in-flight tasks if the checkpoint format changed. Continue?" || die "aborted"
     say "$CLUSTER: draining, then forcing the update"
     drain_node patient
-    node_ssh "$NODE_ENV_LOAD$RUN_AS $NODE_SRC/cluster/node/update.sh --force; $SYSTEMCTL start pisot-node" || die "$CLUSTER: forced update failed"
+    node_ssh "$NODE_ENV_LOAD$RUN_AS bash $NODE_SRC/cluster/node/update.sh --force; $SYSTEMCTL start pisot-node" || die "$CLUSTER: forced update failed"
   else
     say "$CLUSTER: draining, then restarting (start-up runs the safe updater)"
     drain_node patient

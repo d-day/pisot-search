@@ -195,10 +195,12 @@ wait_ssh() {
 }
 wait_service() {
   [ "$DRY_RUN" = 1 ] && return 0
-  local end=$(( SECONDS + ${1:-900} )) st
+  local end=$(( SECONDS + ${1:-900} )) st n
   while [ "$SECONDS" -lt "$end" ]; do
     st="$(node_ssh "$SYSTEMCTL is-active pisot-node" 2>/dev/null)"
     case "$st" in active) return 0 ;; failed) return 1 ;; esac
+    n="$(node_ssh "$SYSTEMCTL show -p NRestarts --value pisot-node" 2>/dev/null)"
+    [ "${n:-0}" -ge 3 ] 2>/dev/null && { warn "$CLUSTER: the service keeps failing and restarting"; return 1; }
     sleep "$POLL"
   done
   return 1

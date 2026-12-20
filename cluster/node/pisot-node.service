@@ -11,8 +11,8 @@ User=pisot
 EnvironmentFile=/etc/pisot/node.env
 WorkingDirectory=/opt/pisot/src/muse-resume/pipeline
 # Update first (a failure here never blocks the start), then run.
-ExecStartPre=-/opt/pisot/src/cluster/node/update.sh
-ExecStart=/opt/pisot/src/cluster/node/run.sh
+ExecStartPre=-/usr/bin/bash /opt/pisot/src/cluster/node/update.sh
+ExecStart=/usr/bin/bash /opt/pisot/src/cluster/node/run.sh
 # SIGTERM goes to run.sh only; it forwards it to the worker, which drains and exits.
 # Anything still running after TimeoutStopSec is then killed.
 KillMode=mixed
