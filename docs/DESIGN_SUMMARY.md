@@ -1,17 +1,23 @@
 # DESIGN Handoff Summary — Pisot Trace `-2` Search (`d-day/pisot-search`)
 
 *Prepared 2026-12-20 for incoming AI sessions. Repository: `d-day/pisot-search` (`main` at `02c8a00`).*
-*Note: A full timestamped conversation history (`docs/DESIGN_HISTORY.md`, 106 turns) exists locally on Drew's machine (excluded from git via `.gitignore`) if deeper context or historical timing comparisons are ever needed.*
+*Note: Full timestamped conversation histories (`docs/DESIGN_HISTORY.md`, 106 turns from `1a429f4a`; and `docs/DESIGN_HISTORY_2.md`, 30 turns from original session `05b6c72d`) exist locally on Drew's machine (excluded from git via `.gitignore`) if deeper context or historical timing comparisons are ever needed.*
 
 ---
 
 ## 1. Mathematical Goal & Current Proof Frontier
 - **Conjecture:** $D(2) = 38$ — no irreducible monic Pisot polynomial of trace $-2$ exists for degree $d \le 37$, and $P_2(z)$ ($d = 38$) is minimal (and unique at $d = 38$).
+- **General Prime-Recurrence Conjecture Refuted ($k \ge 29$):** The original formula $D(k) = 3 + \sum_{j=1}^{2k+2}(p_j - 1)$ was disproved in the original session (`05b6c72d`) via exact Herglotz closed form $F(z) = -2/z + 2z + \sum_{j=1}^r \frac{1+z^{p_j}}{1-z^{p_j}} - m\frac{1+z}{1-z}$ ($r+m$ odd, $\sum 1/p_j > m$): at $r=59, m=2$ ($\sum 1/p_j = 2.00235 > 2$), this yields an irreducible Pisot unit of trace $-29$ and degree $7{,}362 < 7{,}642 = d_{29}$.
+- **$L = 1$ Units Proved Impossible for $d \le 37$:** Exhaustive cyclotomic AM-GM kills all $c_0 = +1, L = 1$ for $d \le 37$ (unique survivor at $d = 38$: $[2][3][5][7][11][13]$), and exact $\mathbb{Z}[\omega]$ integrality at $\omega = e^{2\pi i/3}$ ($\omega S'(\omega) = 1-\omega \implies 2r_\omega \ge 2$) kills the sole $c_0 = -1, L = 1$ survivor at $d = 37$ (`LB = 7.680 > 7.0`).
+- **Certified Smyth LP $L$-Caps (`analysis/subagent1_cap_lp.py`):** 39-polynomial strict-convexity Smyth LP + mod-2 resultant theorem caps $L \le 14$ ($c_0=+1$) and $L \le 15$ ($c_0=-1$) for $d \le 37$.
 - **Certified Empty:** All $t \le 11$ ($d \le 26$) are 100% certified empty (`0` valid Pisots).
 - **In Progress:** `t = 12` ($d = 26\text{–}28$) is **~95% done** (`35+/38`, `0` valid Pisots); `t = 13` ($d = 28\text{–}30$) is **~20% done** (`9/43` done + `~116B` in-flight nodes, `0` valid Pisots). Total merged in `muse-resume/pipeline/q_search_results.jsonl`: `470+` tasks, `63,476+` survivors, `0` valid Pisots.
 
 ## 2. Engine Evolution (Currently `enum_q v0.8` + PGO)
-All major speedups verified with **100% byte-for-byte Q parity**:
+All major speedups verified with **100% byte-for-byte Q parity** (anchored by the 222-task trace $-1$ `bench_trace1.py` 420/420 survivor gate):
+- **`v0.1`–`v0.3` (Original Session `05b6c72d`):**
+  - Ledger-compatible in-tree `whole_lb` (Schur–Hermite + exact Schur 1918 $[0,4]$ discriminant cap), exact `__int128` $w = 4-y$ & $u = 2-y$ tail bounds, exact `n = t` algebraic leaf discriminant $\operatorname{disc}(f) = t^t \prod |h(r_i) + c|$ with zero leaf root-finding, and `F₀`-coupled `Q(0)`/`Q(4)` integer floors (`ENUM_Q_MODE` + `ENUM_Q_TRACE=1`).
+  - Continuous `FIRST_COMPLETED` work-stealing dispatch + twin-safe weighted `--shard` in `worker.py`, `pending_atomic` silent-completion bugfix in `stage2.py`, 3-member Pareto Smyth `factor_branch.py` (`t_rem == 0, L_rem >= 1` content fix), and `stage1_lll.py` LLL + interval branch-and-bound Stage-1 certifier (eliminates AM-GM survivors in ~0.2s each; recovers `d16A` in 1.6s).
 - **`v0.6` / `v0.6.1` (Astra PR #4–#6):** Odd Case B (`B1`) endpoint parity rule + 1D endpoint-first QR (`ep_on`) + endpoint-dual (`ed_cut`) → **4.3×–6.4× fewer nodes on `B1`**.
 - **Astra PR #7 (`worker.py`):** Exact rational `ASTRA_EXCL_L` caps removing **78 of 263 tasks** across $t = 12\text{–}17$.
 - **`v0.6.2` / `v0.6.3` (MUSE #1/#2):** Lifted `O(n)` `EW_n`/`AU_n`/`ph2`/`ph4` bases out of the `E` loop, tightened `[Emin, Emax]` pre-loop, depth-1 $\Phi_3$ multi-site charged CK forcing `Q(1) = 0` on `B1`.
