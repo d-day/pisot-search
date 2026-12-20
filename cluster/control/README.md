@@ -1,6 +1,6 @@
 # Pisot fleet control
 
-> **Disabled until further notice (2026-12-20).** Setup was not completed and the dashboard no longer links to the panel. Do not rely on anything below.
+> **Disabled until further notice (2026-12-20).** Setup was not completed and the dashboard link is marked "(soon)". Do not rely on anything below.
 
 Run the watchdog and private queue consumer on **one dedicated standard Google VM**. It operates one Google Spot worker and three EC2 workers. GitHub Pages serves [the control panel](https://d-day.github.io/pisot-search/control.html) after merge and Pages publication. The HTML is public. Google Cloud IAM protects the state and command queue. No incoming web ports, DNS name, certificate, static IP or local watchdog are required.
 
