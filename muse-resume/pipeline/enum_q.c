@@ -1697,6 +1697,31 @@ int main(int argc,char**argv){
       ck_nb++;
     }
     if(ck_nb == 0){ vb_on = 0; if(smode){ fprintf(stderr,"S-mode needs the energy bank\n"); return 2; } }
+    // Prototype (ENUM_Q_CK_SUBSET=k, default off): compact the bank to k evenly
+    // spaced members (always keeping index 0 = M=N for endpoint-dual/Phi3).
+    // ck_level then evaluates k members/variant/candidate instead of ck_nb.
+    // Bound stays valid (min over a subset >= min over the full bank, i.e. a
+    // weaker log-D upper bound); tp_mem is selected after compaction below.
+    { const char *cs = getenv("ENUM_Q_CK_SUBSET");
+      int want = cs ? atoi(cs) : 0;
+      if(want >= 2 && want < ck_nb){
+        int keep[CKB], nk = 0;
+        for(int i=0;i<want;i++){
+          int idx = (int)((long long)i * (ck_nb - 1) / (want - 1));
+          if(nk == 0 || keep[nk-1] != idx) keep[nk++] = idx;
+        }
+        for(int i=0;i<nk;i++){
+          int src = keep[i]; if(src == i) continue;
+          for(int k=0;k<64;k++) ck_kap_T_[k][i] = ck_kap_T_[k][src];
+          for(int vv=0; vv<ck_nvar; vv++){
+            ck_const_[vv][i] = ck_const_[vv][src];
+            ck_s_[vv][0][i] = ck_s_[vv][0][src];
+          }
+        }
+        fprintf(stderr, "ck_subset: bank %d -> %d members\n", ck_nb, nk);
+        ck_nb = nk;
+      }
+    }
     // tail-penalty member: M ~ 2N (any bank member gives a valid bound; one is enough in practice)
     tp_nm = 0;
     { int want[1] = {2*N};
