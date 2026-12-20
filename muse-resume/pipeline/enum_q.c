@@ -133,6 +133,34 @@ static void ed_init(int N){
   ed_z[N-1]=0;
   for(int j=N-1;j>0;j--) ed_z[j-1]=ed_z[j]-0.25*ck_kap_T_[j][0];
 }
+// MUSE #1: depth-1 Phi_3 (y0=1) multi-site charged CK test for B1 (trace_k==2).
+// If |Q(1)| >= 1 is impossible for all tested (lam, mu > 0), then Q(1) = 0 is FORCED
+// throughout this E_1 subtree, fixing E_t uniquely at n == t!
+static int force_q1_zero = 0;
+static long long phi3_forced_e1 = 0;
+static double ed_p0 = 0.0, ed_v0 = 0.0;
+static int phi3_forces_q1_zero(double c1, double f){
+  if(!ed_ready || mode!=MODE_B1 || trace_k!=2) return 0;
+  const double N=2.0*t, F=f*(1.0+1e-6), w1 = -ck_kap_T_[1][0];
+  if(!(F>0) || !isfinite(F) || w1<=0.0) return 0;
+  const double base=(2*N+3)*log((double)L)+N*log(F/N);
+  static const double mus[]={0.25,0.5,1.0,2.0,4.0,6.0,8.0};
+  for(size_t li=0;li<=ED_COUNT;li++){
+    const double lam = (li==0) ? 0.0 : ed_lam[li-1];
+    const double J = (lam>0.0) ? (lam*log(L*F*lam/(N+lam)) - N*log1p(lam/N)) : 0.0;
+    const double a = 1.0 + lam;
+    for(size_t mi=0;mi<sizeof(mus)/sizeof(mus[0]);mi++){
+      const double b = mus[mi];
+      const double T = N + 0.5*a + 0.5*b;
+      const double S = 0.25*a*a + 0.125*b*b;
+      const double q1 = -0.5*a - 0.25*b;
+      const double U1 = ed_p0*T*T - (N+S)*ed_v0 - w1*(c1+q1)*(c1+q1);
+      const double val = U1 + base + J + 0.5*b*log((double)L);
+      if(isfinite(val) && val < -1e-5) return 1;
+    }
+  }
+  return 0;
+}
 static void ed_prepare(double f){
   const double N=2.0*t, F=f*(1.0+1e-6);
   ed_ready=0;
@@ -1024,6 +1052,14 @@ void rec(int k,double *g,double *roots){
   }
   if(n<=3){ if(Emin<elo[n])Emin=elo[n]; if(ehi[n]&&Emax>ehi[n])Emax=ehi[n]; }
   if(n==t && Emin < (long long)cur_q0_floor) Emin = (long long)cur_q0_floor;
+  // MUSE #1: if Phi_3 charged CK forced Q(1)=0 on this E_1 subtree, E_t is uniquely fixed!
+  if(n==t && force_q1_zero && Emax >= Emin){
+    long long s = L;
+    for(int j=1;j<t;j++) s += (j&1) ? -E_[j] : E_[j];
+    long long et_req = (t&1) ? s : -s;
+    if(et_req < Emin || et_req > Emax) return;
+    Emin = Emax = et_req;
+  }
 
   double req0 = cur_q0_floor / L - 1e-9;
   double req4 = cur_q4_floor / L - 1e-9;
@@ -1657,7 +1693,7 @@ int main(int argc,char**argv){
         ck_const_[vv][ck_nb] = (double)(kap0*Nq*Nq - (N + sq2)*v0 - cross);
         ck_s_[vv][0][ck_nb] = 0.0;
       }
-      if(!smode && M==N && ck_nb==0 && ck_nvar==2) ed_init(N);
+      if(!smode && M==N && ck_nb==0 && ck_nvar==2){ ed_p0=(double)kap0; ed_v0=(double)v0; ed_init(N); }
       ck_nb++;
     }
     if(ck_nb == 0){ vb_on = 0; if(smode){ fprintf(stderr,"S-mode needs the energy bank\n"); return 2; } }
@@ -1769,9 +1805,11 @@ int main(int argc,char**argv){
           }
         }
         if(dead){ vb_prunes++; continue; }
+        force_q1_zero = 0;
         if(ed_mode){
           ed_prepare(cur_F0);
           if(ed_cut(1)) continue;
+          if(phi3_forces_q1_zero((double)vb_c_[1], cur_F0)){ force_q1_zero = 1; phi3_forced_e1++; }
         }
         hz_extend(1);
       } else { vb_ok_[1] = 0; tz_ok_[1] = 0; }
@@ -1786,7 +1824,7 @@ int main(int argc,char**argv){
   if(vb_on && mode!=MODE_RAW) fprintf(stderr," vb_prunes=%lld vb_infeasible=%lld ck_range_cut=%lld bank=%d",vb_prunes,vb_infeasible,ck_range_cut,ck_nb);
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
   if(astra_on && mode!=MODE_RAW && !smode) fprintf(stderr," astra_calls=%lld astra_prunes=%lld astra_bhits=%lld",astra_calls,astra_prunes,astra_budget_hits);
-  if(ed_mode){ long long ed_tot=0; for(int n=1;n<t;n++) ed_tot+=ed_hits[n]; fprintf(stderr," ed_prunes=%lld",ed_tot); }
+  if(ed_mode){ long long ed_tot=0; for(int n=1;n<t;n++) ed_tot+=ed_hits[n]; fprintf(stderr," ed_prunes=%lld phi3_forced_e1=%lld",ed_tot,phi3_forced_e1); }
   if(tp_on && vb_on && mode!=MODE_RAW && !smode) fprintf(stderr," tail_nodes=%lld tail_prunes=%lld ep_prunes=%lld",tp_nodes,tp_prunes,ep_prunes);
   if(smode) fprintf(stderr," smode nS=%d nF=%d t_full=%d sm_prunes=%lld sm_leaf_rej=%lld",sm_nS,sm_nF,sm_tfull,sm_prunes,sm_leaf_rej);
   fprintf(stderr,"\n");
