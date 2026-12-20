@@ -18,7 +18,7 @@ Otherwise fall through to exact sympy factored filter (incl. Phi_3
 integrality).  Pre-filter therefore never rejects a true survivor
 up to the stated margin, which is >> float log/exp error (~1e-12).
 """
-import hashlib, json, math, os, re, shutil, subprocess, time
+import hashlib, json, math, os, re, shutil, subprocess, tempfile, time
 from fractions import Fraction
 from math import comb, exp, gcd, log
 import mpmath as mp
@@ -28,6 +28,7 @@ z, y = symbols('z y')
 BASE = os.path.dirname(os.path.abspath(__file__))
 ENUM_Q = os.path.join(BASE, 'enum_q')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
+ENUM_Q_VERSION = 1
 
 def ceiling(case, t, delta, L, trace_k=2):
     if case == 'A':
@@ -227,6 +228,15 @@ def prefilter_rejects(Qc, case, delta, L, d, trace_k=2):
         return True
     return gap ** E < Fraction(E ** E, L ** d) / P_rest
 
+class EnumError(Exception):
+    """enum_q exited nonzero (crash/OOM/bad input). Partial stdout must
+    never be checkpointed as a complete enumeration."""
+    def __init__(self, t, L, ceil, returncode, stderr='', spec=None):
+        super().__init__(f'enum_q t={t} L={L} ceiling={ceil} spec={spec} '
+                         f'exited {returncode}: {stderr[-500:]}')
+        self.t, self.L, self.ceil = t, L, ceil
+        self.returncode, self.stderr, self.spec = returncode, stderr, spec
+
 class EnumTimeout(Exception):
     """enum_q exceeded its timeout; caller should split/record pending,
     never crash.  Carries the (sub)task spec that timed out."""
@@ -272,18 +282,33 @@ def filter_lines(case, t, delta, L, lines, trace_k=2):
     return survivors, stats
 
 # ---------- enumeration with Q-cache dedupe + checkpoint ----------
-def _qcache_path(t, L, ceil):
-    return os.path.join(CKPT_DIR,
-                        f'q_t{t}_L{L}_c{ceil.numerator}_{ceil.denominator}.txt')
+def _qcache_path(t, L, ceil, mode='A1B0', trace_k=2):
+    return os.path.join(
+        CKPT_DIR,
+        f'q_t{t}_L{L}_c{ceil.numerator}_{ceil.denominator}'
+        f'_{mode}_tr{trace_k}_v{ENUM_Q_VERSION}.txt')
 
 def _ckpt_path(case, t, delta, L):
     return os.path.join(CKPT_DIR, f'ckpt_{case}_t{t}_d{delta}_L{L}.json')
 
 def _atomic_write(path, text):
-    tmp = path + '.tmp'
-    with open(tmp, 'w') as f:
-        f.write(text); f.flush(); os.fsync(f.fileno())
-    os.replace(tmp, path)
+    d = os.path.dirname(os.path.abspath(path))
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=d, prefix='.tmp_', suffix='.part')
+    try:
+        with os.fdopen(fd, 'w') as f:
+            f.write(text); f.flush(); os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try: os.remove(tmp)
+        except OSError: pass
+        raise
+    try:
+        dfd = os.open(d, os.O_RDONLY)
+        try: os.fsync(dfd)
+        finally: os.close(dfd)
+    except OSError:
+        pass
 
 def _enum_q_mode(case, delta):
     """Mode passed via ENUM_Q_MODE to enum_q for sound in-tree whole_lb pruning.
@@ -295,9 +320,9 @@ def _enum_q_mode(case, delta):
 def _get_Q_lines(t, L, ceil, timeout, use_cache, mode=None, trace_k=2):
     """Q lines for (t,L,ceiling); A1 and B0 share identical enumeration.
     Returns (lines, stderr, from_cache)."""
+    qp = _qcache_path(t, L, ceil, mode=mode or 'RAW', trace_k=trace_k)
     if use_cache:
         os.makedirs(CKPT_DIR, exist_ok=True)
-        qp = _qcache_path(t, L, ceil)
         if os.path.exists(qp):
             with open(qp) as f:
                 lines = [ln for ln in f.read().splitlines() if ln.strip()]
@@ -312,14 +337,16 @@ def _get_Q_lines(t, L, ceil, timeout, use_cache, mode=None, trace_k=2):
                               env=env, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as e:
         raise EnumTimeout(t, L, ceil, timeout) from e
+    if proc.returncode != 0:
+        raise EnumError(t, L, ceil, proc.returncode, proc.stderr.strip())
     lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
     if use_cache:
         _atomic_write(qp, '\n'.join(lines) + ('\n' if lines else ''))
     return lines, proc.stderr.strip(), False
 
-def cleanup_qcache(t, L, ceil):
+def cleanup_qcache(t, L, ceil, mode='A1B0', trace_k=2):
     try:
-        os.remove(_qcache_path(t, L, ceil))
+        os.remove(_qcache_path(t, L, ceil, mode=mode, trace_k=trace_k))
     except OSError:
         pass
 
@@ -441,6 +468,8 @@ def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None, trace_k=2):
                               timeout=timeout)
     except subprocess.TimeoutExpired as e:
         raise EnumTimeout(t, L, ceil, timeout, spec) from e
+    if proc.returncode != 0:
+        raise EnumError(t, L, ceil, proc.returncode, proc.stderr.strip(), spec)
     lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
     m = re.search(r'nodes_total=(\d+)', proc.stderr)
     rc_m = re.search(r'RESUME_CURSOR((?:\s+-?\d+)+)', proc.stderr)
@@ -501,8 +530,20 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
     path = _split_state_path(case, t, delta, L)
     if os.path.exists(path):
         try:
-            return json.load(open(path))
-        except (ValueError, OSError):
+            st = json.load(open(path))
+            # Backward-compatible version check: legacy v0.7 checkpoints without
+            # enum_version default to 1 so live cluster progress is preserved.
+            if (st.get('case'), st.get('t'), st.get('delta'), st.get('L')) == \
+                    (case, t, delta, L) and \
+                    st.get('enum_version', 1) == ENUM_Q_VERSION and \
+                    st.get('trace_k', trace_k) == trace_k and \
+                    st.get('mode', _enum_q_mode(case, delta)) == _enum_q_mode(case, delta):
+                return st
+            for pth in (path, _surv_path(case, t, delta, L)):
+                try: os.remove(pth)
+                except OSError: pass
+            shutil.rmtree(_parts_dir(case, t, delta, L), ignore_errors=True)
+        except (ValueError, OSError, AttributeError):
             pass
     ceil = ceiling(case, t, delta, L, trace_k=trace_k)
     e1max = _emax(t, L, ceil, 1) - 1  # E1/L < ceiling strictly
@@ -525,10 +566,17 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
     sweet = [e1 for e1 in all_e1 if 0.4 <= _e1_F0(e1) <= 2.0]
     rest = [e1 for e1 in all_e1 if not (0.4 <= _e1_F0(e1) <= 2.0)]
     ordered_e1 = sweet + rest
-    queue = [[[e1, e1], [lo, min(lo + width - 1, e2max)], [1, None]]
-             for e1 in ordered_e1
-             for lo in range(1, e2max + 1, width)]
+    # S7: drop provably-empty specs via Maclaurin e2 <= C(t,2)*(e1/t)^2.
+    queue = []
+    for e1 in ordered_e1:
+        e2cap = int(comb(t, 2) * e1 * e1 / (L * t * t)) + 1
+        for lo in range(1, min(e2max, e2cap) + 1, width):
+            queue.append([[e1, e1],
+                          [lo, min(lo + width - 1, e2max, e2cap)],
+                          [1, None]])
     state = {'case': case, 't': t, 'delta': delta, 'L': L,
+             'enum_version': ENUM_Q_VERSION, 'trace_k': trace_k,
+             'mode': _enum_q_mode(case, delta),
              'queue': queue, 'subtasks_done': 0, 'splits': 0,
              'timeouts': 0, 'Q_count': 0, 'nodes_total': 0,
              'survivors': [], 'surv_count': 0,
@@ -554,8 +602,9 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
     if state['complete']:
         return 'complete', state
     # A1/B0 dedupe: complete Q-cache from the twin task -> filter only.
-    qp = _qcache_path(t, L, ceil)
-    if state['subtasks_done'] == 0 and state['Q_count'] == 0 and \
+    qp = _qcache_path(t, L, ceil, mode='A1B0', trace_k=trace_k)
+    if (case, delta) in (('A', 1), ('B', 0)) and \
+            state['subtasks_done'] == 0 and state['Q_count'] == 0 and \
             os.path.exists(qp) and not state.get('cache_checked'):
         state['cache_checked'] = True
         lines = [ln for ln in open(qp).read().splitlines() if ln.strip()]
@@ -589,7 +638,7 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
     try:
         lines, stderr, nodes, _rc = _run_enum_q(
             t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k)
-    except EnumTimeout:
+    except (EnumTimeout, EnumError):
         state['timeouts'] += 1
         state['elapsed'] += time.time() - t0
         children = None if _spec_resume(spec) else _split_spec(_spec_ranges(spec), t, L, ceil)
@@ -639,6 +688,9 @@ def run_spec_isolated(case, t, delta, L, spec, eff_timeout, trace_k=2):
             t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k)
     except EnumTimeout:
         return {'status': 'timeout', 'spec': spec, 'elapsed': time.time() - t0}
+    except EnumError as e:
+        return {'status': 'error', 'spec': spec, 'elapsed': time.time() - t0,
+                'error': repr(e)}
     pdir = _parts_dir(case, t, delta, L)
     os.makedirs(pdir, exist_ok=True)
     tag = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:16]
@@ -669,7 +721,9 @@ def apply_spec_outcome(state, outcome, trace_k=2):
     except ValueError:
         pass
     state['elapsed'] += outcome['elapsed']
-    if outcome['status'] == 'timeout':
+    if outcome['status'] in ('timeout', 'error'):
+        if outcome['status'] == 'error':
+            state['enum_errors'] = state.get('enum_errors', 0) + 1
         state['timeouts'] += 1
         children = None if _spec_resume(spec) else _split_spec(_spec_ranges(spec), t, L, ceil)
         if children is None:
@@ -710,7 +764,8 @@ def _assemble_qcache(case, t, delta, L, trace_k=2):
         if fn.endswith('.txt'):
             lines += [ln for ln in open(os.path.join(pdir, fn))
                       .read().splitlines() if ln.strip()]
-    _atomic_write(_qcache_path(t, L, ceil),
+    cache_mode = 'A1B0' if (case, delta) == ('A', 1) else _enum_q_mode(case, delta)
+    _atomic_write(_qcache_path(t, L, ceil, mode=cache_mode, trace_k=trace_k),
                   '\n'.join(lines) + ('\n' if lines else ''))
 
 def split_result(state, trace_k=2):

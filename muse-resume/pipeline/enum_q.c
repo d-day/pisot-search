@@ -106,6 +106,8 @@ static const double astra_s_vals[ASTRA_NS] = {1.08, 1.32, 1.90, 3.30, 7.50};
 double astra_base_[ASTRA_NS][64];   // log(R) - E_K(rho)
 double astra_coeff_[ASTRA_NS][64];  // (-1)^(r-1) * rho^r / (r * t)
 int ck_nb=0;                      // bank size
+int ck_M_[512];                   // M value per bank member (B5)
+double cur_logQ0=0.0, cur_logQ4=0.0; // per-candidate log(Q0_max)/log(Q4_max), set in rec (S5)
 double ck_kap_T_[64][CKB] __attribute__((aligned(64))); // transposed kappa_k^{(M)} for stride-1 SIMD
 // A "variant" is a vector of fixed point charges q_w >= 0 on the unit circle (closed under
 // conjugation).  For N unit atoms z_j and any variant,
@@ -300,13 +302,15 @@ static inline double vb_whole_lb(int is_A, int delta, double logD, double Q0_max
 
 // Energy-LP-only upper bound on log D (skips Levinson if this already prunes).
 static inline double vb_ck_logD(int is_A, int delta, double ckv, double ck0, double Q0_max, double Q4_max){
-  double ext = (delta ? (log(Q0_max) - logL) : 0.0) + (is_A ? (log(Q4_max) - logL) : 0.0);
+  (void)Q0_max; (void)Q4_max;  // logs precomputed per candidate (S5)
+  double ext = (delta ? (cur_logQ0 - logL) : 0.0) + (is_A ? (cur_logQ4 - logL) : 0.0);
   return fmin(ckv, ck0 + ext);
 }
 
 // Toeplitz/Verblunsky upper bound on log D (called only when tz_ok_[n] is true).
 static inline double vb_toep_logD(int n, int is_A, int delta, double Q0_max, double Q4_max){
-  double ext = (delta ? (log(Q0_max) - logL) : 0.0) + (is_A ? (log(Q4_max) - logL) : 0.0);
+  (void)Q0_max; (void)Q4_max;
+  double ext = (delta ? (cur_logQ0 - logL) : 0.0) + (is_A ? (cur_logQ4 - logL) : 0.0);
   double toep_joint = vb_base_ + (double)vb_sD_[n] + (delta ? (double)vb_s0_[n] : 0.0)
                     + (is_A ? (double)vb_s4_[n] : 0.0) + vb_tail_[delta][is_A][n];
   double toep_split = vb_base_ + (double)vb_sD_[n] + vb_tail_[0][0][n] + ext;
@@ -593,7 +597,7 @@ static inline int smode_prune(int n, double Q0_max, double Q4_max){
   for(int v=0; v<ck_nvar; v++) Bv[v] = ck_level(v, n);
   double smax = Bv[0];
   if(sm_vns >= 0){
-    double ext = (sm_delta ? (log(Q0_max) - logL) : 0.0) + (sm_isA ? (log(Q4_max) - logL) : 0.0);
+    double ext = (sm_delta ? (cur_logQ0 - logL) : 0.0) + (sm_isA ? (cur_logQ4 - logL) : 0.0);
     if(Bv[sm_vns] + ext < smax) smax = Bv[sm_vns] + ext;
   }
   for(int i=0;i<sm_nF;i++){
@@ -913,7 +917,8 @@ static inline double calc_whole_lb(int is_A, int delta, double log_disc_max,
   int a_exp = delta ? 2 : 1;
   int b_exp = 1 + (is_A ? 1 : 0);
   int c_exp = (2*t - 2) + delta + (is_A ? 1 : 0);
-  double logP_max = 2.0*log_disc_max + a_exp*log(Q0_max) + b_exp*log(Q4_max) - c_exp*logL;
+  (void)Q0_max; (void)Q4_max;
+  double logP_max = 2.0*log_disc_max + a_exp*cur_logQ0 + b_exp*cur_logQ4 - c_exp*logL;
   double extra_min = 0.0;
   if(delta) extra_min += is_A ? (0.5 / Q0_max) : (1.0 / Q0_max);
   if(is_A)  extra_min += delta ? (0.5 / Q4_max) : (1.0 / Q4_max);
@@ -1276,6 +1281,7 @@ void rec(int k,double *g,double *roots){
       if(Ewn > Ewn1_nd * Ewn1_nd / Ewn2_nd + 1e-12) continue;
       double Q4_max = (n<t) ? (L * Ewn * pow_int(Ewn / Ewn1_nd, t - n)) : ((double)ew_int);
       if(Q4_max < cur_q4_floor - 1e-12) continue;
+      cur_logQ0 = log(Q0_max); cur_logQ4 = log(Q4_max);
 
       // 3. Variance V, Schur [0,4] disc cap, and shifted u = 2 - y magnitude + tail bounds (O(1) via au_base!)
       AU_[n] = au_base + (__int128)E; // exact L * a_n(u)
@@ -1448,10 +1454,33 @@ void rec(int k,double *g,double *roots){
 }
 
 int main(int argc,char**argv){
-  t=atoi(argv[1]); L=atoi(argv[2]);
-  ceiling=(double)atoll(argv[3])/(double)atoll(argv[4]);
+  // B7: validate argv before dereferencing / indexing fixed [64] arrays.
+  if(argc < 5 || argc == 7 || argc == 8 || argc == 9 || argc == 10){
+    fprintf(stderr, "usage: enum_q t L ceiling_num ceiling_den [max_nodes | "
+                    "e1lo e1hi e2lo e2hi e3lo e3hi]\n");
+    return 2;
+  }
+  {
+    char *endp = NULL;
+    long long tv = strtoll(argv[1], &endp, 10);
+    if(!endp || *endp || tv < 2 || tv > 30){
+      fprintf(stderr, "enum_q: t must be in [2,30]\n"); return 2; }
+    long long Lv = strtoll(argv[2], &endp, 10);
+    if(!endp || *endp || Lv < 1 || Lv > 100000){
+      fprintf(stderr, "enum_q: L must be >= 1\n"); return 2; }
+    long long cnum = strtoll(argv[3], &endp, 10);
+    if(!endp || *endp){ fprintf(stderr, "enum_q: bad ceiling_num\n"); return 2; }
+    long long cden = strtoll(argv[4], &endp, 10);
+    if(!endp || *endp || cden <= 0){
+      fprintf(stderr, "enum_q: ceiling_den must be > 0\n"); return 2; }
+    t = (int)tv; L = (int)Lv;
+    ceiling = (double)cnum / (double)cden;
+  }
   if(argc==6) max_nodes=atoll(argv[5]);
-  if(argc>=11){ for(int k=1;k<=3;k++){ elo[k]=atoll(argv[3+2*k]); ehi[k]=atoll(argv[4+2*k]); } }
+  if(argc>=11){ for(int k=1;k<=3;k++){ elo[k]=atoll(argv[3+2*k]); ehi[k]=atoll(argv[4+2*k]);
+    if(elo[k] < 0 || ehi[k] < 0 || (ehi[k] && ehi[k] < elo[k])){
+      fprintf(stderr, "enum_q: bad E%d range [%lld,%lld]\n", k, elo[k], ehi[k]);
+      return 2; } } }
   { const char *mv=getenv("ENUM_Q_MODE");
     if(mv && mv[0]){
       if(strcmp(mv,"A0")==0) mode=MODE_A0;
@@ -1728,13 +1757,17 @@ int main(int argc,char**argv){
         ck_s_[vv][0][ck_nb] = 0.0;
       }
       if(!smode && M==N && ck_nb==0 && ck_nvar==2){ ed_p0=(double)kap0; ed_v0=(double)v0; ed_init(N); }
+      ck_M_[ck_nb] = M;
       ck_nb++;
     }
     if(ck_nb == 0){ vb_on = 0; if(smode){ fprintf(stderr,"S-mode needs the energy bank\n"); return 2; } }
     // tail-penalty member: M ~ 2N (any bank member gives a valid bound; one is enough in practice)
     tp_nm = 0;
-    { int want[1] = {2*N};
-      for(int q=0;q<1;q++){ int idx = want[q] - Mlo; if(idx >= ck_nb) idx = ck_nb-1; if(idx >= 0){ int dup=0; for(int z=0;z<tp_nm;z++) if(tp_mem_[z]==idx) dup=1; if(!dup) tp_mem_[tp_nm++] = idx; } }
+    { // B5: bank is sparse (M step 1/2/4); select by actual M closest to 2N.
+      int idx = 0;
+      for(int i=1;i<ck_nb;i++)
+        if(abs(ck_M_[i] - 2*N) < abs(ck_M_[idx] - 2*N)) idx = i;
+      if(ck_nb > 0) tp_mem_[tp_nm++] = idx;
       for(int q=0;q<tp_nm;q++) for(int k=0;k<64;k++){ double w=-ck_kap_T_[k][tp_mem_[q]]; tp_sw_[q][k] = (w > 1e-300) ? sqrtl((long double)w) : 0.0L; }
     }
     lpd_[0]=1.0; for(int i=1;i<64;i++) lpd_[i]=lpd_[i-1]*(double)L;

@@ -25,7 +25,7 @@ from q_search import (run_case, amgm_filter, ceiling, degree_d,
                     cleanup_qcache, process_one_subtask, split_result,
                     cleanup_split, load_or_init_split, EnumTimeout,
                     run_spec_isolated, apply_spec_outcome, _qcache_path,
-                    _save_split, filter_lines)
+                    _enum_q_mode, _save_split, filter_lines)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RESULTS = os.path.join(BASE, 'q_search_results.jsonl')
@@ -217,6 +217,15 @@ def main():
     in_flight = {}     # Future -> (key, kind, spec_json)
     claimed_b0_twins = set()  # B0 keys pre-claimed alongside their A1 twin for local qcache dedupe
     rr_idx = 0
+    _spec_key_cache = {}
+    def _spec_key(sp):
+        ent = _spec_key_cache.get(id(sp))
+        if ent is None or ent[0] is not sp:
+            if len(_spec_key_cache) > 200000:
+                _spec_key_cache.clear()
+            ent = (sp, json.dumps(sp, sort_keys=True))
+            _spec_key_cache[id(sp)] = ent
+        return ent[1]
 
     def _finish_task(key, state):
         nonlocal tasks_done, total_candidates
@@ -235,7 +244,9 @@ def main():
         in_flight_specs.pop(key, None)
         cleanup_split(case, t, delta, L)
         if not (case == 'A' and delta == 1):
-            cleanup_qcache(t, L, ceiling(case, t, delta, L, trace_k=trace_k))
+            cmode = 'A1B0' if (case, delta) == ('B', 0) else _enum_q_mode(case, delta)
+            cleanup_qcache(t, L, ceiling(case, t, delta, L, trace_k=trace_k),
+                           mode=cmode, trace_k=trace_k)
         print(key, 'COMPLETE Q', r['Q_count'], 'surv',
               len(r['survivors']), r['stderr'], flush=True)
 
@@ -283,12 +294,13 @@ def main():
             case, t, delta, L = k
             # Check for A1/B0 qcache hit or already-complete state
             ceil = ceiling(case, t, delta, L, trace_k=trace_k)
-            qp = _qcache_path(t, L, ceil)
+            qp = _qcache_path(t, L, ceil, mode='A1B0', trace_k=trace_k)
             if not in_flight_specs[k]:
                 if st['complete']:
                     rr_idx = (rr_idx + offset + 1) % max(len(active), 1)
                     return k, 'finish', None
-                if st['subtasks_done'] == 0 and st['Q_count'] == 0 and \
+                if (case, delta) in (('A', 1), ('B', 0)) and \
+                        st['subtasks_done'] == 0 and st['Q_count'] == 0 and \
                         os.path.exists(qp) and not st.get('cache_checked'):
                     rr_idx = (rr_idx + offset + 1) % max(len(active), 1)
                     return k, 'qcache', None
@@ -305,7 +317,7 @@ def main():
             # Find first spec in st['queue'] not already in flight
             busy = in_flight_specs[k]
             for sp in st['queue']:
-                sp_key = json.dumps(sp)
+                sp_key = _spec_key(sp)
                 if sp_key not in busy:
                     rr_idx = (rr_idx + offset + 1) % n
                     return k, 'spec', (sp, sp_key)

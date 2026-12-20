@@ -114,6 +114,18 @@ class S3WorkQueue:
             capture_output=True, text=True, timeout=15, check=False)
         return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else None
 
+    def _get_json_with_etag(self, s3_key):
+        """(json_or_None, etag_or_None) read as one observation, so a
+        conditional write can be made against exactly what was read."""
+        if self.s3 is not None:
+            try:
+                r = self.s3.get_object(Bucket=self.bucket, Key=s3_key)
+                return json.loads(r['Body'].read()), r.get('ETag')
+            except Exception:
+                return None, None
+        etag = self._head(s3_key)
+        return self._get_json(s3_key), etag
+
     def _get_json(self, s3_key):
         if self.s3 is not None:
             try:
@@ -182,13 +194,16 @@ class S3WorkQueue:
             with self._lock:
                 owned = list(self._owned.items())
             for task_key, claim_key in owned:
-                # Renew only if the claim is still ours (not stolen).
-                cur = self._get_json(claim_key)
-                if cur and cur.get('host') == self.host:
-                    self._put(claim_key, self._payload(task_key))
-                else:
-                    with self._lock:
-                        self._owned.pop(task_key, None)
+                # Renew only if the claim is still ours, conditional on the
+                # ETag just observed: if mark_done deleted it or a stealer
+                # replaced it in between, IfMatch fails instead of resurrecting.
+                cur, etag = self._get_json_with_etag(claim_key)
+                if cur and cur.get('host') == self.host and etag and \
+                        self._put(claim_key, self._payload(task_key),
+                                  if_match=etag):
+                    continue
+                with self._lock:
+                    self._owned.pop(task_key, None)
 
     def _own(self, task_key, claim_key):
         with self._lock:
@@ -216,8 +231,7 @@ class S3WorkQueue:
             return True
         # Already claimed: steal only if stale, conditional on observed ETag
         # so two stealers racing the same stale lease cannot both win.
-        etag = self._head(claim_key)
-        existing = self._get_json(claim_key)
+        existing, etag = self._get_json_with_etag(claim_key)
         if existing and (time.time() - float(existing.get('ts', 0))) > self.lease_ttl:
             if self._put(claim_key, self._payload(task_key), if_match=etag):
                 self._own(task_key, claim_key)
@@ -225,8 +239,13 @@ class S3WorkQueue:
         return False
 
     def mark_done(self, task_key, result_dict):
-        """Upload completed task record and release the lease."""
-        self._put(self._k('done', task_key), json.dumps(result_dict).encode('utf-8'))
+        """Upload completed task record and release the lease.  If the
+        done-record write fails, keep the claim (heartbeat keeps renewing)
+        and raise, rather than releasing a task nobody recorded."""
+        if not self._put(self._k('done', task_key),
+                         json.dumps(result_dict).encode('utf-8')):
+            raise RuntimeError(
+                f's3 mark_done put failed for {task_key}; claim retained')
         with self._lock:
             claim_key = self._owned.pop(task_key, None)
         if claim_key:
