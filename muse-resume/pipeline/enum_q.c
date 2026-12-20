@@ -115,6 +115,46 @@ int ck_nvar=0;
 double ck_offt_[VMAX][64];        // sum_w q_w w^k
 double ck_const_[VMAX][CKB] __attribute__((aligned(64)));
 double ck_s_[VMAX][64][CKB] __attribute__((aligned(64)));      // running sums per level
+
+// Astra PR #6: Endpoint dual for ordinary trace -2 B1 (M=N bank index 0).
+// Default ON (ed_mode=2); set ENUM_Q_ENDPOINT_DUAL=0 to disable or =1 for counters only.
+static int ed_mode, ed_ready;
+static long long ed_hits[64];
+static const double ed_lam[]={0.125,0.25,0.5,1,1.5,2,3,4,6,8,12};
+#define ED_COUNT (sizeof(ed_lam)/sizeof(ed_lam[0]))
+static double ed_bias[64][ED_COUNT], ed_z[64];
+
+static void ed_init(int N){
+  if(N>=64 || trace_k!=2 || mode!=MODE_B1) return;
+  const char *flag=getenv("ENUM_Q_ENDPOINT_DUAL");
+  ed_mode = flag ? atoi(flag) : 2;
+  if(ed_mode!=1 && ed_mode!=2){ ed_mode=0; return; }
+  // Bank index zero has M=N. Z is a quarter of the unused weight.
+  ed_z[N-1]=0;
+  for(int j=N-1;j>0;j--) ed_z[j-1]=ed_z[j]-0.25*ck_kap_T_[j][0];
+}
+static void ed_prepare(double f){
+  const double N=2.0*t, F=f*(1.0+1e-6);
+  ed_ready=0;
+  if(!(F>0) || !isfinite(F)) return;
+  const double base=(2*N+3)*log((double)L)+N*log(F/N);
+  for(size_t i=0;i<ED_COUNT;i++){
+    const double l=ed_lam[i];
+    const double cost=base+l*log(L*F*l/(N+l))-N*log1p(l/N);
+    for(int n=1;n<t;n++) ed_bias[n][i]=cost+l*(1+l)*ed_z[n];
+  }
+  ed_ready=1;
+}
+static inline int ed_cut(int n){
+  if(!ed_ready || n>=t) return 0;
+  double b0=ck_const_[0][0]+ck_s_[0][n][0];
+  double b1=ck_const_[1][0]+ck_s_[1][n][0];
+  for(size_t i=0;i<ED_COUNT;i++){
+    double val=b1+ed_lam[i]*(b1-b0)+ed_bias[n][i];
+    if(isfinite(val) && val < -1e-6){ ed_hits[n]++; return ed_mode==2; }
+  }
+  return 0;
+}
 // necessary-interval constraints: alternatives (OR) of conjunctions (AND) of  bound_v >= req
 int ci_nalt=0, ci_n_[2], ci_v_[2][VMAX];
 double ci_req_[2][VMAX];
@@ -1171,6 +1211,7 @@ void rec(int k,double *g,double *roots){
           double ck0, ck1;
           double lb_ck = vb_ck_mode_lb(n, Q0_max, Q4_max, &ck0, &ck1);
           if(lb_ck > cur_F0 * (1.0 + 1e-6)){ vb_prunes++; continue; }
+          if(ed_mode && ed_cut(n)) continue;
           if(tp_ready_[n]){
             long double X = (n&1) ? -(long double)(E - tp_E0) : (long double)(E - tp_E0);
             int dead = 1;
@@ -1569,6 +1610,7 @@ int main(int argc,char**argv){
         ck_const_[vv][ck_nb] = (double)(kap0*Nq*Nq - (N + sq2)*v0 - cross);
         ck_s_[vv][0][ck_nb] = 0.0;
       }
+      if(!smode && M==N && ck_nb==0 && ck_nvar==2) ed_init(N);
       ck_nb++;
     }
     if(ck_nb == 0){ vb_on = 0; if(smode){ fprintf(stderr,"S-mode needs the energy bank\n"); return 2; } }
@@ -1680,6 +1722,10 @@ int main(int argc,char**argv){
           }
         }
         if(dead){ vb_prunes++; continue; }
+        if(ed_mode){
+          ed_prepare(cur_F0);
+          if(ed_cut(1)) continue;
+        }
         hz_extend(1);
       } else { vb_ok_[1] = 0; tz_ok_[1] = 0; }
     }
@@ -1693,6 +1739,7 @@ int main(int argc,char**argv){
   if(vb_on && mode!=MODE_RAW) fprintf(stderr," vb_prunes=%lld vb_infeasible=%lld ck_range_cut=%lld bank=%d",vb_prunes,vb_infeasible,ck_range_cut,ck_nb);
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
   if(astra_on && mode!=MODE_RAW && !smode) fprintf(stderr," astra_calls=%lld astra_prunes=%lld astra_bhits=%lld",astra_calls,astra_prunes,astra_budget_hits);
+  if(ed_mode){ long long ed_tot=0; for(int n=1;n<t;n++) ed_tot+=ed_hits[n]; fprintf(stderr," ed_prunes=%lld",ed_tot); }
   if(tp_on && vb_on && mode!=MODE_RAW && !smode) fprintf(stderr," tail_nodes=%lld tail_prunes=%lld ep_prunes=%lld",tp_nodes,tp_prunes,ep_prunes);
   if(smode) fprintf(stderr," smode nS=%d nF=%d t_full=%d sm_prunes=%lld sm_leaf_rej=%lld",sm_nS,sm_nF,sm_tfull,sm_prunes,sm_leaf_rej);
   fprintf(stderr,"\n");
