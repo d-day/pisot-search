@@ -414,16 +414,28 @@ def _split_spec(spec, t, L, ceil):
             return [a, b]
     return None
 
+def _spec_ranges(spec):
+    return spec['ranges'] if isinstance(spec, dict) else spec
+
+def _spec_resume(spec):
+    return spec.get('resume') if isinstance(spec, dict) else None
+
 def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None, trace_k=2):
     args = [ENUM_Q, str(t), str(L), str(ceil.numerator),
             str(ceil.denominator)]
-    if spec is not None:
-        for lo, hi in spec:
+    ranges = _spec_ranges(spec) if spec is not None else None
+    resume = _spec_resume(spec) if spec is not None else None
+    if ranges is not None:
+        for lo, hi in ranges:
             args += [str(lo), str(hi or 0)]
     env = dict(os.environ)
     if mode:
         env['ENUM_Q_MODE'] = mode
     env['ENUM_Q_TRACE'] = str(trace_k)
+    if timeout and timeout >= 20:
+        env['ENUM_Q_MAX_SEC'] = str(max(10, int(timeout) - 10))
+    if resume:
+        env['ENUM_Q_RESUME'] = ','.join(str(x) for x in resume)
     try:
         proc = subprocess.run(args, env=env, capture_output=True, text=True,
                               timeout=timeout)
@@ -431,7 +443,9 @@ def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None, trace_k=2):
         raise EnumTimeout(t, L, ceil, timeout, spec) from e
     lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
     m = re.search(r'nodes_total=(\d+)', proc.stderr)
-    return lines, proc.stderr.strip(), int(m.group(1)) if m else 0
+    rc_m = re.search(r'RESUME_CURSOR((?:\s+-?\d+)+)', proc.stderr)
+    resume_cursor = [int(x) for x in rc_m.group(1).split()] if rc_m else None
+    return lines, proc.stderr.strip(), int(m.group(1)) if m else 0, resume_cursor
 
 def _split_state_path(case, t, delta, L):
     return os.path.join(CKPT_DIR, f'split_{case}_t{t}_d{delta}_L{L}.json')
@@ -531,7 +545,7 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
     mode = _enum_q_mode(case, delta)
     t0 = time.time()
     try:
-        lines, stderr, nodes = _run_enum_q(
+        lines, stderr, nodes, _rc = _run_enum_q(
             t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k)
     except EnumTimeout:
         state['timeouts'] += 1
@@ -574,18 +588,19 @@ def run_spec_isolated(case, t, delta, L, spec, eff_timeout, trace_k=2):
     mode = _enum_q_mode(case, delta)
     t0 = time.time()
     try:
-        lines, stderr, nodes = _run_enum_q(
+        lines, stderr, nodes, resume_cursor = _run_enum_q(
             t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k)
     except EnumTimeout:
         return {'status': 'timeout', 'spec': spec, 'elapsed': time.time() - t0}
     pdir = _parts_dir(case, t, delta, L)
     os.makedirs(pdir, exist_ok=True)
-    tag = hashlib.sha256(json.dumps(spec).encode()).hexdigest()[:16]
+    tag = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:16]
     _atomic_write(os.path.join(pdir, tag + '.txt'),
                   '\n'.join(lines) + ('\n' if lines else ''))
     surv, stats = filter_lines(case, t, delta, L, lines, trace_k=trace_k)
     return {
-        'status': 'done',
+        'status': 'resumed' if resume_cursor else 'done',
+        'resume_cursor': resume_cursor,
         'spec': spec,
         'Q_count': len(lines),
         'nodes': nodes,
@@ -623,6 +638,12 @@ def apply_spec_outcome(state, outcome, trace_k=2):
         state['stats'][k] += outcome['stats'][k]
     state['Q_count'] += outcome['Q_count']
     state['nodes_total'] += outcome['nodes']
+    if outcome['status'] == 'resumed':
+        # Zero-waste frontier resume: keep all Q/nodes/survivors and continue from exact cursor
+        next_spec = {'ranges': _spec_ranges(spec), 'resume': outcome['resume_cursor']}
+        state['queue'].append(next_spec)
+        _save_split(state)
+        return 'resumed', state
     state['subtasks_done'] += 1
     if not state['queue'] and not state['pending_atomic']:
         state['complete'] = True

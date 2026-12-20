@@ -46,6 +46,10 @@ int t, L, mode=MODE_RAW, trace_k=2;
 double ceiling, logL=0.0, herm_const=0.0, schur04_log=1e100, t_log_t=0.0;
 int m_pairs=0;
 long long nodes[64]={0}, solutions=0, max_nodes=0;
+static long long max_sec=0, time_chk=0;
+static time_t t_start_run=0;
+static int timed_out=0, resuming=0, resume_in_len=0, resume_out_len=0;
+static long long resume_in[64], resume_out[64];
 double binom_[64][64], pow2_[64];
 __int128 ibinom_[64][64];
 __int128 ipow4_[64], ipow2_[64];
@@ -1014,6 +1018,7 @@ static inline void emit_solution(void){
 }
 
 void rec(int k,double *g,double *roots){
+  if(timed_out) return;
   nodes[k]++;
   if(max_nodes && nodes[k]>max_nodes) return;
   if(k==t){
@@ -1164,7 +1169,21 @@ void rec(int k,double *g,double *roots){
     }
   }
 
-  for(long long E=Emin;E<=Emax;E++){
+  long long E_start = Emin;
+  if(resuming && n <= resume_in_len && resume_in[n] > E_start) E_start = resume_in[n];
+  for(long long E=E_start;E<=Emax;E++){
+    if(timed_out) return;
+    if(resuming && n <= resume_in_len){
+      if(E > resume_in[n]) resuming = 0;
+      else if(n == resume_in_len && E == resume_in[n]) resuming = 0;
+    }
+    if(max_sec > 0 && (++time_chk & 4095) == 0 && (time(NULL) - t_start_run) >= max_sec){
+      timed_out = 1;
+      resume_out_len = n;
+      for(int ri=1;ri<n;ri++) resume_out[ri] = E_[ri];
+      resume_out[n] = E;
+      return;
+    }
     if(n==t && par_B0 && (E&1)) continue;
     E_[n]=E;
     double c=((n%2==0)?1.0:-1.0)*((double)E/L);
@@ -1450,6 +1469,21 @@ int main(int argc,char**argv){
     if(tpe && tpe[0]=='0') tp_on = 0;
     const char *epe=getenv("ENUM_Q_EP_CUT");
     if(epe && epe[0]=='0') ep_on = 0;
+    const char *mse=getenv("ENUM_Q_MAX_SEC");
+    if(mse) max_sec = atoll(mse);
+    const char *rse=getenv("ENUM_Q_RESUME");
+    if(rse && rse[0]){
+      const char *p = rse;
+      while(*p && resume_in_len < 60){
+        char *endp = NULL;
+        long long v = strtoll(p, &endp, 10);
+        if(endp == p) break;
+        resume_in[++resume_in_len] = v;
+        p = (*endp == ',') ? endp + 1 : endp;
+      }
+      if(resume_in_len > 0) resuming = 1;
+    }
+    t_start_run = time(NULL);
     const char *lfe=getenv("ENUM_Q_LEAF_FACTORED");
     if(lfe && lfe[0]=='0') lf_on = 0;
     const char *ae=getenv("ENUM_Q_ASTRA");
@@ -1714,6 +1748,9 @@ int main(int argc,char**argv){
   long long e1_start = (elo[1] > e1_amgm_base) ? elo[1] : e1_amgm_base;
 
   for(long long E1=e1_start; (double)E1/L < ceiling-1e-12 && (!ehi[1]||E1<=ehi[1]); E1++){
+    if(timed_out) break;
+    if(resuming && E1 < resume_in[1]) continue;
+    if(resuming && (E1 > resume_in[1] || resume_in_len == 1)) resuming = 0;
     double S=(double)E1/L;
     if(S>=4.0*t) break;
     E_[1]=E1;
@@ -1828,5 +1865,10 @@ int main(int argc,char**argv){
   if(tp_on && vb_on && mode!=MODE_RAW && !smode) fprintf(stderr," tail_nodes=%lld tail_prunes=%lld ep_prunes=%lld",tp_nodes,tp_prunes,ep_prunes);
   if(smode) fprintf(stderr," smode nS=%d nF=%d t_full=%d sm_prunes=%lld sm_leaf_rej=%lld",sm_nS,sm_nF,sm_tfull,sm_prunes,sm_leaf_rej);
   fprintf(stderr,"\n");
+  if(timed_out && resume_out_len > 0){
+    fprintf(stderr,"RESUME_CURSOR");
+    for(int i=1;i<=resume_out_len;i++) fprintf(stderr," %lld",resume_out[i]);
+    fprintf(stderr,"\n");
+  }
   return 0;
 }
