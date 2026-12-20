@@ -226,6 +226,33 @@ def main():
             ent = (sp, json.dumps(sp, sort_keys=True))
             _spec_key_cache[id(sp)] = ent
         return ent[1]
+    task_errors = {}   # key -> consecutive deterministic error count (B2)
+    quarantined = set()
+
+    def _quarantine_task(key, reason):
+        if key in quarantined:
+            return
+        quarantined.add(key)
+        if key in active:
+            active.remove(key)
+        claimed_b0_twins.discard(key)
+        if not in_flight_specs.get(key):
+            states.pop(key, None)
+            in_flight_specs.pop(key, None)
+        print(key, 'QUARANTINED (3 consecutive errors; other workers continue):',
+              reason, flush=True)
+        try:
+            import urllib.request
+            topic = os.environ.get('NTFY_TOPIC', 'pisot-search')
+            req = urllib.request.Request(
+                f'https://ntfy.sh/{topic}',
+                data=f'Task {key} quarantined after 3 consecutive errors: {reason}'.encode('utf-8'),
+                headers={'Title': f'Watchdog: Task Quarantined {key}'},
+                method='POST',
+            )
+            urllib.request.urlopen(req, timeout=10).read()
+        except Exception:
+            pass
 
     def _finish_task(key, state):
         nonlocal tasks_done, total_candidates
@@ -364,12 +391,32 @@ def main():
             )
             for fut in done_futs:
                 key, kind, sp_key = in_flight.pop(fut)
-                in_flight_specs[key].discard(sp_key)
+                if key in in_flight_specs:
+                    in_flight_specs[key].discard(sp_key)
+                if key in quarantined:
+                    if not in_flight_specs.get(key):
+                        states.pop(key, None)
+                        in_flight_specs.pop(key, None)
+                    continue
                 try:
                     res = fut.result()
                 except Exception as e:
-                    print(key, 'ERROR (subtask left queued, continuing):', repr(e), flush=True)
+                    task_errors[key] = task_errors.get(key, 0) + 1
+                    print(key, f'ERROR {task_errors[key]}/3 (subtask left queued):',
+                          repr(e), flush=True)
+                    if task_errors[key] >= 3:
+                        _quarantine_task(key, repr(e))
                     continue
+                if kind == 'spec' and isinstance(res, dict) and \
+                        res.get('status') == 'error':
+                    task_errors[key] = task_errors.get(key, 0) + 1
+                    print(key, f'ENUM_ERROR {task_errors[key]}/3:',
+                          res.get('error'), flush=True)
+                    if task_errors[key] >= 3:
+                        _quarantine_task(key, str(res.get('error')))
+                        continue
+                else:
+                    task_errors[key] = 0
                 if kind == 'qcache':
                     status, st = res
                     states[key] = st
@@ -382,8 +429,8 @@ def main():
                       f"queue={len(st['queue'])} "
                       f"subtasks_done={st['subtasks_done']} "
                       f"splits={st['splits']} Q={st['Q_count']} "
-                      f"surv={len(st['survivors'])}", flush=True)
-                if st['complete'] and not in_flight_specs[key]:
+                      f"surv={st.get('surv_count', len(st['survivors']))}", flush=True)
+                if st['complete'] and not in_flight_specs.get(key):
                     _finish_task(key, st)
                 if args.max_subtasks and subtasks_run >= args.max_subtasks:
                     stop_requested = True
