@@ -255,7 +255,7 @@
         <button id="btnBench" class="tab-btn" onclick="setView('bench')">Bench &amp; ETA</button>
         <a class="tab-btn" href="atlas.html" style="text-decoration:none;display:inline-flex;align-items:center;">System Atlas ↗</a>
       </div>
-      <button class="pill" id="controlLink" title="Shift-click to change the private hostname" style="cursor:pointer">🔒 Control ↗</button>
+      <a class="pill" href="control.html" style="text-decoration:none">🔒 Control ↗</a>
       <div class="pill gcp"><span id="dotGcp" class="dot"></span><span id="statusGcp">GCP: Loading</span></div>
       <div class="pill aws"><span id="dotAws" class="dot"></span><span id="statusAws">AWS: Loading</span></div>
     </div>
@@ -1119,20 +1119,6 @@ async function poll() {
 
 poll();
 setInterval(poll, POLL_MS);
-</script>
-<script>
-document.getElementById('controlLink').addEventListener('click', event => {
-  const key = 'pisot.control.hostname';
-  let host = localStorage.getItem(key);
-  if (!host || event.shiftKey || event.altKey) {
-    host = prompt('Enter your private orchestrator hostname (saved on this browser)', host || '');
-    if (!host) return;
-    host = host.trim().toLowerCase().replace(/^https:\/\//,'').replace(/\/$/,'');
-    if (!/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/.test(host)) return alert('Use a DNS hostname only.');
-    localStorage.setItem(key,host);
-  }
-  if (/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/.test(host)) window.open('https://'+host,'_blank','noopener,noreferrer');
-});
 </script>
 </body>
 </html>

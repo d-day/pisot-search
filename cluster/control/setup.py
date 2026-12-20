@@ -2,7 +2,6 @@
 import json
 import os
 import re
-import secrets
 from pathlib import Path
 
 root=Path('/etc/pisot')
@@ -16,10 +15,7 @@ def ask(label, pattern, default=''):
         raise SystemExit('Invalid '+label)
     return value
 
-host=ask('DNS name pointing at this VM',r'[a-z0-9][a-z0-9.-]*[.][a-z]{2,}')
-print('Google OAuth web client authorized JavaScript origin: https://'+host)
-client=ask('Google web client ID',r'[A-Za-z0-9-]+[.]apps[.]googleusercontent[.]com')
-email=ask('Allowed Gmail account',r'[A-Za-z0-9.+_-]+@gmail[.]com').lower()
+bucket=ask('Private command bucket name',r'pisot-queue-[a-f0-9]{24}')
 role=ask('AWS role ARN',r'arn:aws:iam::[0-9]{12}:role/[a-zA-Z0-9_+=,.@/-]+')
 project=ask('GCP compute project ID',r'[a-z][a-z0-9-]+')
 old=(Path(__file__).parent.parent/'all_shards_watchdog.sh').read_text()
@@ -37,8 +33,7 @@ for name,node in nodes.items():
         if not re.fullmatch(r'[0-9]+(?:[.][0-9]+)?',amount):
             raise SystemExit('Invalid spend')
         node['opening']=float(amount)
-config=dict(host=host,email=email,client=client,secret=secrets.token_hex(32),
+config=dict(bucket=bucket,
             role=role,nodes=nodes,enabled=False,limit=36)
 target.write_text(json.dumps(config,indent=2))
-(root/'Caddyfile').write_text(host+' {\n reverse_proxy 127.0.0.1:8080\n}\n')
-print('Read-only panel: https://'+host)
+print('Read only. Open https://d-day.github.io/pisot-search/control.html after publication.')

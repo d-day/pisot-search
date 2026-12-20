@@ -1,26 +1,15 @@
-"""One process on a dedicated Debian VM behind Caddy."""
+"""Outbound only. Run exactly one systemd instance."""
 import json
-import secrets
-import threading
 import time
-from datetime import timedelta
 from pathlib import Path
 
 import boto3
 import requests
-from flask import Flask, abort, jsonify, request, session, render_template
-from google.auth.transport.requests import Request
-from google.oauth2 import id_token
+from google.cloud import storage
 from engine import Fleet
+from mailbox_gcs import Mailbox
 
 cfg=json.loads(Path('/etc/pisot/control.json').read_text())
-origin='https://'+cfg['host']
-app=Flask(__name__)
-app.config.update(SECRET_KEY=cfg['secret'], SESSION_COOKIE_NAME='__Host-pisot',
-                  SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True,
-                  SESSION_COOKIE_SAMESITE='Lax', PERMANENT_SESSION_LIFETIME=timedelta(hours=4),
-                  MAX_CONTENT_LENGTH=16384)
-lock=threading.Lock()
 
 
 class Cloud:
@@ -73,90 +62,35 @@ class Cloud:
 fleet=Fleet(cfg,Cloud(),'/var/lib/pisot/control.json')
 
 
-@app.after_request
-def headers(r):
-    r.headers.update({'Cache-Control':'no-store','X-Frame-Options':'DENY',
-                      'Referrer-Policy':'strict-origin-when-cross-origin',
-                      'X-Content-Type-Options':'nosniff'})
-    return r
-
-
-@app.before_request
-def gate():
-    if request.host != cfg['host']:
-        abort(400)
-    if request.method=='POST' and (request.headers.get('Origin')!=origin or not request.is_json):
-        abort(403)
-    if request.path not in ('/','/login'):
-        if session.get('email')!=cfg['email']:
-            abort(401)
-        if request.method=='POST' and request.headers.get('X-CSRF')!=session.get('csrf'):
-            abort(403)
-
-
-@app.get('/')
-def panel():
-    if session.get('email')!=cfg['email']:
-        session['nonce']=secrets.token_urlsafe()
-        return render_template('login.html',client=cfg['client'],nonce=session['nonce'])
-    return render_template('panel.html',csrf=session['csrf'])
-
-
-@app.post('/login')
-def login():
-    nonce=session.pop('nonce',None)
-    try:
-        claims=id_token.verify_oauth2_token(request.json['credential'],Request(),cfg['client'])
-    except Exception:
-        abort(403)
-    if not (nonce and claims.get('nonce')==nonce and claims.get('email_verified') is True
-            and claims.get('email','').lower()==cfg['email']):
-        abort(403)
-    session.clear()
-    session.permanent=True
-    session.update(email=cfg['email'],csrf=secrets.token_urlsafe())
-    return jsonify(ok=True)
-
-
-@app.get('/state')
-def state():
-    with lock:
-        return jsonify(**fleet.state,view=fleet.view,enabled=cfg['enabled'])
-
-
-@app.post('/action')
-def action():
-    body=request.json
-    if body.get('op')=='logout':
-        session.clear()
-        return jsonify(ok=True)
-    with lock:
-        try:
-            ok=fleet.command(body.get('op'),body.get('key',''),body.get('amount'))
-        except ValueError as exc:
-            return jsonify(error=str(exc)),400
-        if ok is False:
-            return jsonify(error='Provider rejected request. Check activity.'),502
-    return jsonify(ok=True)
-
-
 def loop():
-    previous=None
+    client = storage.Client(project=cfg['nodes']['GCP']['project'])
+    box = Mailbox(fleet,client.bucket(cfg['bucket']))
+    previous = None
+    next_tick = 0
     while True:
+        online = False
         try:
-            with lock:
-                fleet.tick()
-                latest=fleet.state['log'][:1]
-            if latest and latest!=previous and cfg.get('alert_url'):
-                previous=latest
-                requests.post(cfg['alert_url'],data=latest[0][1].encode(),timeout=5,
-                              allow_redirects=False).raise_for_status()
+            changed = box.poll()
+            online = True
+            if changed:
+                box.publish()
         except Exception as exc:
-            print('Tick failed',type(exc).__name__,flush=True)
-        time.sleep(30)
+            online = False
+            print('Queue unavailable', type(exc).__name__, flush=True)
+        if time.monotonic() >= next_tick:
+            try:
+                fleet.tick(allow_recovery=online)
+                box.publish()
+                latest = fleet.state['log'][:1]
+                if latest and latest != previous and cfg.get('alert_url'):
+                    previous = latest
+                    requests.post(cfg['alert_url'],data=latest[0][1].encode(),timeout=5,
+                                  allow_redirects=False).raise_for_status()
+            except Exception as exc:
+                print('Tick failed',type(exc).__name__,flush=True)
+            next_tick = time.monotonic()+30
+        time.sleep(5)
 
 
 if __name__=='__main__':
-    from waitress import serve
-    threading.Thread(target=loop,daemon=True).start()
-    serve(app,host='127.0.0.1',port=8080)
+    loop()

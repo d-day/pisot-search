@@ -78,7 +78,7 @@ class Fleet:
                  and self.state['nodes'][name]['sig'] is not None)
                 for name,x in self.view.items()) and v['fresh'] and v['active'])
 
-    def tick(self):
+    def tick(self, allow_recovery=True):
         now = int(time.time())
         for k in self.nodes:
             self.sample(k,now)
@@ -102,7 +102,7 @@ class Fleet:
             if s['mode']=='paused':
                 if v['power']=='running':
                     self.act(k,'stop')
-            elif (self.state['watch'] and v['power']=='stopped' and self.startable(k)
+            elif (allow_recovery and self.state['watch'] and v['power']=='stopped' and self.startable(k)
                   and s['tries']<3 and now-s['start']>=120):
                 s.update(start=now, tries=s['tries']+1)
                 self.act(k,'start')
@@ -116,9 +116,7 @@ class Fleet:
             for s in ns.values():
                 s['mode']='paused'
             self.save('Stop all latched')
-            for name in ns:
-                self.act(name,'stop')
-            return
+            return all([self.act(name,'stop') for name in ns])
         if op in ('arm','disarm'):
             self.state['watch']=op=='arm'
         elif op=='budget' and number(amount) and amount>0:
