@@ -197,7 +197,8 @@ check "local deploy writes node.env with paths"   grep -q "PISOT_DATA=$T/home/.p
 check "local deploy never powers off"             grep -q 'PISOT_POWEROFF_WHEN_DONE=0' "$T/home/.pisot/node.env"
 check "local deploy clones and builds"            test -x "$T/home/.pisot/src/muse-resume/pipeline/enum_q"
 check "local deploy installs the user unit"       test -f "$T/home/.config/systemd/user/pisot-node.service"
-check "local deploy enables and starts it"        logged 'systemctl --user start --no-block pisot-node'
+check "local deploy starts it"                     logged 'systemctl --user start --no-block pisot-node'
+check "local deploy does not enable auto-start"   not_logged 'systemctl --user enable'
 check "local deploy ends working"                 grep -q 't-local: working' <<<"$out"
 out="$(ops deploy.sh t-local --yes)"
 check "local deploy refuses a second time"        grep -q 'already exists' <<<"$out"

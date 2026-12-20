@@ -32,7 +32,7 @@ where money is spent and what is deleted.
   (or set `AWS_NODE_ID` to manage an existing machine). SSH as `ubuntu` with `AWS_SSH_KEY`.
 * `PROVIDER=gcp`: Spot instance, stop on preemption. SSH via `gcloud compute ssh`.
 * `PROVIDER=local`: this machine. A user-level systemd service under `~/.pisot`; no sudo, no
-  cost, never powers the machine off. Needs `systemd=true` in WSL. "Stop" is the service, so
+  cost, never powers the machine off, and does not start by itself when WSL or the PC boots (`LOCAL_AUTOSTART=1` in the cluster file turns that on). Needs `systemd=true` in WSL. "Stop" is the service, so
   shutting WSL down also stops it (cleanly, within the drain time). It runs at the lowest CPU and disk priority and uses a quarter of the cores unless
   `PISOT_WORKERS` says otherwise.
 

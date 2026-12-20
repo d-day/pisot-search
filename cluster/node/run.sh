@@ -62,8 +62,9 @@ log "starting at $(git -C "$SRC" rev-parse --short HEAD): $WORKERS workers, t=${
 python3 -u worker.py "${ARGS[@]}" >>"$DATA/worker.log" 2>&1 &
 WPID=$!
 # Forward stop requests; the worker drains and exits 75.
-trap 'kill -TERM "$WPID" 2>/dev/null' TERM INT
-trap 'kill -USR1 "$WPID" 2>/dev/null' USR1
+STOP_ASKED=0
+trap 'STOP_ASKED=1; kill -TERM "$WPID" 2>/dev/null' TERM INT
+trap 'STOP_ASKED=1; kill -USR1 "$WPID" 2>/dev/null' USR1
 rc=0
 while :; do
   wait "$WPID"; rc=$?
@@ -71,6 +72,9 @@ while :; do
 done
 trap - TERM INT USR1
 stop_sidecars
+# A stop that lands before the worker has installed its signal handlers kills it with
+# the default action (130/143/138). Nothing was lost; treat it as a stop on request.
+if [ "$STOP_ASKED" = 1 ] && { [ "$rc" = 143 ] || [ "$rc" = 130 ] || [ "$rc" = 138 ]; }; then rc=75; fi
 
 case "$rc" in
   0)  log "job finished"

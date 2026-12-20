@@ -84,7 +84,10 @@ deploy_local() {
   [ -x "$home/src/muse-resume/pipeline/enum_q" ] || bash "$home/src/cluster/build_linux.sh" >"$home/build.log" 2>&1 \
     || die "build failed; see $home/build.log"
   install -m 644 "$home/src/cluster/node/pisot-node.user.service" "$unit"
-  systemctl --user daemon-reload && systemctl --user enable pisot-node >/dev/null 2>&1
+  systemctl --user daemon-reload
+  # Not enabled: on WSL the user manager starts whenever WSL does, which would start a
+  # CPU-heavy search by itself. Start it with start.sh (or set LOCAL_AUTOSTART=1).
+  [ "${LOCAL_AUTOSTART:-0}" = 1 ] && systemctl --user enable pisot-node >/dev/null 2>&1
   systemctl --user start --no-block pisot-node
 }
 
