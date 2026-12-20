@@ -13,6 +13,7 @@ Usage:
 """
 import argparse
 import glob
+from reconcile import Exclusions
 import json
 import os
 import platform
@@ -93,7 +94,19 @@ def _fmt_nodes(n):
     return str(n)
 
 
+live_caps = Exclusions(os.environ.get('PISOT_EXCLUSIONS'))
+
+
 def collect_state():
+    try:
+        live_caps.refresh()
+    except (ValueError, OSError) as exc:
+        print('Keeping last accepted exclusions:', exc, flush=True)
+
+    def capped(case, t, delta, L):
+        return ((case, t, delta, L) in live_caps.keys or
+                L > _l_cap(case, t, delta, _degree_d(case, t, delta)))
+
     rows = []
     if os.path.exists(RESULTS):
         with open(RESULTS) as f:
@@ -128,10 +141,18 @@ def collect_state():
         dead_done += d_; valid_done += v_; pend_done += p_
 
     cks = []
+    inactive = []
     for p in sorted(glob.glob(os.path.join(CKPT_DIR, 'split_*.json'))):
         try:
-            d = json.load(open(p))
-            cks.append((os.path.basename(p), d))
+            with open(p) as src:
+                d = json.load(src)
+            key = d['case'], d['t'], d['delta'], d['L']
+            reason = ('done' if key in done_keys else
+                      'capped' if capped(*key) else None)
+            if reason:
+                inactive.append({'file': os.path.basename(p), 'reason': reason})
+            else:
+                cks.append((os.path.basename(p), d))
         except (ValueError, OSError):
             pass
 
@@ -176,7 +197,7 @@ def collect_state():
             for case in ('A', 'B'):
                 for delta in (0, 1):
                     deg = _degree_d(case, t, delta)
-                    if L <= _l_cap(case, t, delta, deg) and _ceiling(case, t, delta, L) > 0 and deg <= 37:
+                    if not capped(case, t, delta, L) and _ceiling(case, t, delta, L) > 0 and deg <= 37:
                         expected += 1
                         if (case, t, delta, L) in done_keys:
                             done_t += 1
@@ -205,6 +226,7 @@ def collect_state():
         'done_nodes': done_nodes,
         'total_nodes': done_nodes + tot_nodes,
         'active_tasks': active_tasks,
+        'inactive_checkpoints': inactive,
         'coverage_by_t': cov_by_t,
         'coverage_cells': coverage_cells,
     }
@@ -428,6 +450,7 @@ def main():
             'coverage_by_t': st['coverage_by_t'],
             'coverage_cells': st.get('coverage_cells', []),
             'active_tasks': st['active_tasks'],
+            'inactive_checkpoints': st['inactive_checkpoints'],
             'history': history,
         }
         payload_text = json.dumps(payload)

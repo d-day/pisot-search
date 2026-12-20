@@ -14,6 +14,7 @@ process owns it, so long tasks are never mistaken for dead ones. A lease whose
 ts is older than lease_ttl (owner preempted / crashed) may be stolen; the
 steal is conditional on the ETag observed, so two stealers cannot both win.
 """
+import uuid
 import argparse, json, os, shutil, socket, subprocess, threading, time
 
 try:
@@ -40,6 +41,7 @@ class S3WorkQueue:
         self.bucket, self.prefix = parse_s3_uri(s3_uri)
         self.lease_ttl = int(lease_ttl)
         self.host = host or socket.gethostname()
+        self._session = uuid.uuid4().hex
         self._owned = {}            # task_key -> claim s3 key
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -75,7 +77,7 @@ class S3WorkQueue:
         return f'{self.prefix}/{sub}/{key}.json' if self.prefix else f'{sub}/{key}.json'
 
     def _payload(self, task_key):
-        return json.dumps({'host': self.host, 'ts': int(time.time()),
+        return json.dumps({'session': self._session, 'host': self.host, 'ts': int(time.time()),
                            'task': task_key}).encode('utf-8')
 
     # ---- transport -------------------------------------------------------
@@ -212,7 +214,7 @@ class S3WorkQueue:
                 # ETag just observed: if mark_done deleted it or a stealer
                 # replaced it in between, IfMatch fails instead of resurrecting.
                 cur, etag = self._get_json_with_etag(claim_key)
-                if cur and cur.get('host') == self.host and etag and \
+                if cur and cur.get('session') == self._session and etag and \
                         self._put(claim_key, self._payload(task_key),
                                   if_match=etag):
                     continue
@@ -251,6 +253,22 @@ class S3WorkQueue:
                 self._own(task_key, claim_key)
                 return True
         return False
+
+    def owns(self, task_key):
+        with self._lock:
+            return task_key in self._owned
+
+    def release(self, task_key):
+        """Stop renewal and expire only our own generation. Never delete a successor."""
+        with self._lock:
+            claim = self._owned.pop(task_key, None)
+        if not claim:
+            return
+        current, etag = self._get_json_with_etag(claim)
+        if current and etag and current.get('session') == self._session:
+            current['ts'] = 0
+            current['session'] = None
+            self._put(claim, json.dumps(current).encode('utf8'), if_match=etag)
 
     def mark_done(self, task_key, result_dict):
         """Upload completed task record and release the lease.  If the
