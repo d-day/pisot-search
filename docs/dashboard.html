@@ -92,23 +92,13 @@
   }
   .bar-track {
     height: 10px; background: #0c1326; border-radius: 999px; overflow: hidden;
-    border: 1px solid var(--border); display: flex; align-items: stretch;
+    border: 1px solid var(--border);
   }
   .bar-track.aws { border-style: dashed; border-color: rgba(245, 158, 11, 0.45); }
-  .bar-fill { height: 100%; background: linear-gradient(90deg, #0ea5e9, #34d399); transition: width 0.4s ease; flex-shrink: 0; }
+  .bar-fill { height: 100%; background: linear-gradient(90deg, #0ea5e9, #34d399); transition: width 0.4s ease; }
   .bar-fill.gcp { background: linear-gradient(90deg, #0284c7, #38bdf8); }
   .bar-fill.aws { background: linear-gradient(90deg, #ea580c, #fbbf24); }
   .bar-fill.done { background: var(--green); }
-  @keyframes pulseSeg {
-    0%, 100% { opacity: 0.35; filter: brightness(0.9); }
-    50%      { opacity: 1.0;  filter: brightness(1.35); }
-  }
-  .bar-seg {
-    height: 100%; flex-shrink: 0; border-left: 1px solid #0b1020;
-    animation: pulseSeg 1.4s ease-in-out infinite;
-  }
-  .bar-seg.gcp { background: var(--gcp); box-shadow: 0 0 6px rgba(56, 189, 248, 0.7); }
-  .bar-seg.aws { background: var(--aws); box-shadow: 0 0 6px rgba(245, 158, 11, 0.7); }
 
   .task-row {
     display: grid; grid-template-columns: 128px 1fr 165px; align-items: center;
@@ -119,27 +109,6 @@
   .task-row:first-child { border-top: none; }
   .task-row.gcp { border-left-color: var(--gcp); background: rgba(56, 189, 248, 0.03); }
   .task-row.aws { border-left-color: var(--aws); background: rgba(245, 158, 11, 0.045); }
-  .tag-short { display: none; }
-  @media (max-width: 560px) {
-    .task-row { grid-template-columns: 36px 1fr 98px; gap: 6px; padding: 6px 4px; }
-    .tag-full, .task-lbl, .task-nodes { display: none; }
-    .tag-short { display: inline-block; }
-  }
-  .view-tabs {
-    display: inline-flex; background: #0f172a; border: 1px solid var(--border);
-    border-radius: 999px; padding: 2px; gap: 2px;
-  }
-  .tab-btn {
-    background: transparent; border: none; color: var(--muted); cursor: pointer;
-    font-size: 0.74rem; font-weight: 600; padding: 4px 11px; border-radius: 999px;
-    transition: all 0.15s ease;
-  }
-  .tab-btn.active { background: #1e3a5f; color: var(--text); }
-  .eta-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; font-variant-numeric: tabular-nums; }
-  .eta-table th, .eta-table td { padding: 6px 6px; text-align: right; border-top: 1px solid rgba(30,42,74,0.6); }
-  .eta-table th { color: var(--muted); font-weight: 600; border-top: none; font-size: 0.70rem; text-transform: uppercase; }
-  .eta-table th:first-child, .eta-table td:first-child { text-align: left; }
-  .hidden { display: none !important; }
 
   .surv-badge {
     display: inline-block; padding: 1px 5px; border-radius: 6px; font-size: 0.70rem;
@@ -155,6 +124,24 @@
   }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   footer { font-size: 0.72rem; color: var(--muted); text-align: center; margin-top: 10px; }
+
+  /* --- Hanna additions: heatmap / ETA / funnel --- */
+  .heat-wrap{overflow-x:auto}
+  table.heat{border-collapse:separate;border-spacing:3px;font-variant-numeric:tabular-nums}
+  table.heat th{font-size:.66rem;color:var(--muted);font-weight:600;padding:2px}
+  .cell{width:34px;height:34px;border-radius:6px;background:#0c1326;border:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;overflow:hidden}
+  .quad{background:#16223d}
+  .quad.done{background:var(--green)} .quad.active{background:var(--gcp);animation:pulse 1.6s infinite}
+  .quad.active.aws{background:var(--aws)} .quad.pending{background:#16223d}
+  .quad.excluded{background:repeating-linear-gradient(45deg,#1e2a4a 0 4px,#121a2f 4px 8px)}
+  @keyframes pulse{50%{opacity:.45}}
+  .eta-row{display:grid;grid-template-columns:64px 1fr auto;gap:10px;align-items:center;padding:7px 0;border-top:1px solid rgba(30,42,74,.6);font-size:.8rem;font-variant-numeric:tabular-nums}
+  .eta-row:first-child{border-top:none}
+  .funnel-row{display:grid;grid-template-columns:150px 1fr 110px;gap:10px;align-items:center;margin:8px 0;font-size:.8rem;font-variant-numeric:tabular-nums}
+  .funnel-bar{height:18px;border-radius:6px;background:linear-gradient(90deg,#0284c7,#38bdf8);min-width:2px;transition:width .4s}
+  .funnel-bar.dead{background:linear-gradient(90deg,#475569,#94a3b8)} .funnel-bar.valid{background:var(--green)}
+  #validBanner{display:none;background:rgba(52,211,153,.18);border:1px solid var(--green);color:var(--green);border-radius:12px;padding:14px;margin-bottom:12px;font-weight:700;text-align:center}
+  @media(max-width:560px){.funnel-row{grid-template-columns:96px 1fr 76px}.cell{width:28px;height:28px}}
 </style>
 </head>
 <body>
@@ -163,17 +150,11 @@
       <h1>Pisot Trace −2 · Multi-Cloud Search</h1>
       <div id="hostLine" style="font-size:0.76rem;color:var(--muted);margin-top:2px;">Connecting to GCP &amp; AWS…</div>
     </div>
-    <div class="pills" style="align-items:center;">
-      <div class="view-tabs">
-        <button id="btnLive" class="tab-btn active" onclick="setView('live')">Live</button>
-        <button id="btnBench" class="tab-btn" onclick="setView('bench')">Bench &amp; ETA</button>
-      </div>
+    <div class="pills">
       <div class="pill gcp"><span id="dotGcp" class="dot"></span><span id="statusGcp">GCP: Loading</span></div>
       <div class="pill aws"><span id="dotAws" class="dot"></span><span id="statusAws">AWS: Loading</span></div>
     </div>
   </header>
-
-  <div id="viewLive">
 
   <!-- Combined Totals -->
   <section class="kpis">
@@ -229,6 +210,24 @@
     </div>
   </section>
 
+
+  <div id="validBanner"></div>
+  <section class="card">
+    <div class="sec-title"><span>Coverage Heatmap (t × L, quadrants A0 A1 / B0 B1)</span><span id="heatMeta">—</span></div>
+    <div class="heat-wrap"><table class="heat" id="heatTable"></table></div>
+    <div class="legend" style="margin-top:8px"><span class="leg-item">■ done</span><span class="leg-item" style="color:var(--gcp)">■ active</span><span class="leg-item">■ pending</span><span class="leg-item">▨ excluded (feed-reported)</span></div>
+    <div id="heatDetail" style="font-size:.76rem;color:var(--muted);margin-top:6px">Tap a cell for detail. Per-cell state comes from coverage_cells when the feed provides it; otherwise derived from coverage_by_t + active_tasks.</div>
+  </section>
+  <section class="card">
+    <div class="sec-title"><span>ETA &amp; Cost to Finish (active t, extrapolated)</span><span id="etaMeta">—</span></div>
+    <div id="etaList" style="color:var(--muted);font-size:.82rem">No active tasks to extrapolate from.</div>
+    <div style="font-size:.72rem;color:var(--muted);margin-top:6px">Remaining nodes extrapolated per active task as nodes·(100−pct)/pct; range = ×0.5–×2. Future t needs a cost model in the feed (see PR notes).</div>
+  </section>
+  <section class="card">
+    <div class="sec-title"><span>Survivor Funnel</span><span id="funnelMeta">—</span></div>
+    <div id="funnelList"></div>
+  </section>
+
   <!-- Overlapping Dual-Service Sparkline -->
   <section class="card">
     <div class="sec-title">
@@ -258,67 +257,6 @@
     </div>
     <div id="actList" style="color:var(--muted);font-size:0.82rem;">No active tasks</div>
   </section>
-  </div> <!-- /viewLive -->
-
-  <div id="viewBench" class="hidden">
-    <section class="kpis">
-      <div class="card kpi">
-        <div class="kpi-label">Active Fleet</div>
-        <div id="bVcpus" class="kpi-val">—</div>
-        <div id="bRatePerCore" class="kpi-sub">—</div>
-      </div>
-      <div class="card kpi">
-        <div class="kpi-label">t=12 Wall ETA</div>
-        <div id="bT12Wall" class="kpi-val">—</div>
-        <div id="bT12Sub" class="kpi-sub">remaining</div>
-      </div>
-      <div class="card kpi">
-        <div class="kpi-label">t=12 Core-Hrs Left</div>
-        <div id="bT12Core" class="kpi-val">—</div>
-        <div id="bT12Cost" class="kpi-sub">—</div>
-      </div>
-      <div class="card kpi">
-        <div class="kpi-label">Engine Version</div>
-        <div class="kpi-val" style="color:var(--green)">v0.6.1</div>
-        <div class="kpi-sub">~5× over v0.5 (B1)</div>
-      </div>
-    </section>
-
-    <section class="card">
-      <div class="sec-title">
-        <span>Projected Compute &amp; Wall Clock (v0.6.1 @ Current Fleet)</span>
-        <span id="bFleetMeta" class="mono">—</span>
-      </div>
-      <table class="eta-table mono">
-        <thead>
-          <tr><th>Half-deg t</th><th>Est Nodes (v0.6.1)</th><th>Core-Hours</th><th>Wall ETA</th><th>Est Spot $</th></tr>
-        </thead>
-        <tbody id="bEtaBody"></tbody>
-      </table>
-      <div style="font-size:0.71rem;color:var(--muted);margin-top:8px;">
-        Based on v0.6.1 calibrated B1 speedup (4.3×–6.4× over v0.5) + Astra PR #7 rational L-caps (78/263 tasks removed for t=12..17).
-      </div>
-    </section>
-
-    <section class="card">
-      <div class="sec-title">
-        <span>Verified Engine Benchmarks (v0.5 → v0.6.1)</span>
-        <span class="mono">100% exact Q parity</span>
-      </div>
-      <table class="eta-table mono">
-        <thead>
-          <tr><th>Benchmark Case</th><th>v0.5 Nodes</th><th>v0.6.1 Nodes</th><th>Node Cut</th><th>Wall Cut</th></tr>
-        </thead>
-        <tbody>
-          <tr><td>B9 d1 L=4</td><td>4.26M</td><td>0.86M</td><td style="color:var(--green)">4.96×</td><td style="color:var(--green)">5.25×</td></tr>
-          <tr><td>B10 d1 L=2</td><td>387.5K</td><td>91.0K</td><td style="color:var(--green)">4.26×</td><td style="color:var(--green)">2.00×</td></tr>
-          <tr><td>B10 d1 L=3</td><td>8.82M</td><td>1.91M</td><td style="color:var(--green)">4.62×</td><td style="color:var(--green)">3.82×</td></tr>
-          <tr><td>B10 d1 L=5</td><td>88.28M</td><td>13.77M</td><td style="color:var(--green)">6.41×</td><td style="color:var(--green)">5.46×</td></tr>
-          <tr><td>AWS c7i.8xlarge (32c)</td><td colspan="4" style="text-align:right;color:var(--aws)">9.50M nodes/s (0.30M/vCPU) · B9 d1 L4 in 2.9s</td></tr>
-        </tbody>
-      </table>
-    </section>
-  </div>
 
   <footer>
     Auto-refreshes in place every 10s · <a href="https://github.com/d-day/pisot-search" style="color:var(--gcp);text-decoration:none;">d-day/pisot-search</a>
@@ -504,30 +442,9 @@ function renderAll(gcp, aws) {
   document.getElementById('kpiElapsed').textContent = totElap ? `wall ${fmtDur(totElap)}` : 'GCP + AWS';
 
   drawDualSpark(gcp ? gcp.history : [], aws ? aws.history : []);
+  renderExtras(svcs, liveSvcs, totNps);
 
-  // Active checkpoints tagged by service (needed both for coverage flashing segments & active list)
-  const tagged = [];
-  if (gcp && isLive(gcp)) {
-    for (const a of (gcp.active_tasks || [])) tagged.push({ svc: 'gcp', svcTag: 'GCP', ...a });
-  }
-  if (aws && isLive(aws)) {
-    for (const a of (aws.active_tasks || [])) tagged.push({ svc: 'aws', ...a });
-  }
-
-  // Group active tasks by half-degree t and cluster tag (parsed from label like "B12 d1 L4" or "A12...")
-  const actByT = new Map();
-  for (const a of tagged) {
-    const m = String(a.label || '').match(/^[AB](\d+)/i);
-    if (!m) continue;
-    const tVal = parseInt(m[1], 10);
-    if (!actByT.has(tVal)) actByT.set(tVal, new Map());
-    const key = a.svc === 'gcp' ? 'GCP' : (a.svcTag || 'AWS');
-    const prev = actByT.get(tVal).get(key) || { svc: a.svc, tag: key, count: 0 };
-    prev.count += 1;
-    actByT.get(tVal).set(key, prev);
-  }
-
-  // Coverage by t (merge across services + flashing active cluster segments)
+  // Coverage by t (merge across services)
   const covMap = new Map();
   for (const d of svcs) {
     for (const r of (d.coverage_by_t || [])) {
@@ -541,30 +458,22 @@ function renderAll(gcp, aws) {
   }
   const cov = [...covMap.values()].sort((a, b) => a.t - b.t);
   document.getElementById('covList').innerHTML = cov.map(r => {
-    const donePct = r.total ? Math.min(100, (100 * r.done / r.total)) : 100;
-    const remPct = Math.max(0, 100 - donePct);
-    const activeMap = actByT.get(r.t);
-    let segsHtml = '';
-    if (activeMap && remPct > 0.5) {
-      const entries = [...activeMap.values()];
-      const totAct = entries.reduce((s, e) => s + e.count, 0) || 1;
-      // Allocate up to min(remPct, proportional share with 4% min per active cluster)
-      const rawW = entries.map(e => Math.max(4, Math.min(remPct, (100 * e.count / Math.max(r.total, totAct)))));
-      const sumW = rawW.reduce((a, b) => a + b, 0);
-      const scale = sumW > remPct ? (remPct / sumW) : 1;
-      segsHtml = entries.map((e, idx) => {
-        const w = (rawW[idx] * scale).toFixed(1);
-        const delay = (idx * 0.28).toFixed(2);
-        return `<div class="bar-seg ${e.svc}" style="width:${w}%;animation-delay:${delay}s" title="${e.tag}: ${e.count} active task${e.count>1?'s':''} at t=${r.t}"></div>`;
-      }).join('');
-    }
+    const pct = r.total ? (100 * r.done / r.total) : 100;
     return `<div class="bar-row">
       <div class="mono">t=${r.t} (d${r.deg})</div>
-      <div class="bar-track"><div class="bar-fill ${donePct >= 99.9 ? 'done' : ''}" style="width:${donePct.toFixed(1)}%"></div>${segsHtml}</div>
+      <div class="bar-track"><div class="bar-fill ${pct >= 99.9 ? 'done' : ''}" style="width:${pct.toFixed(1)}%"></div></div>
       <div class="mono" style="text-align:right">${r.done}/${r.total}</div>
     </div>`;
   }).join('');
 
+  // Active checkpoints tagged by service
+  const tagged = [];
+  if (gcp && isLive(gcp)) {
+    for (const a of (gcp.active_tasks || [])) tagged.push({ svc: 'gcp', ...a });
+  }
+  if (aws && isLive(aws)) {
+    for (const a of (aws.active_tasks || [])) tagged.push({ svc: 'aws', ...a });
+  }
   const nGcp = tagged.filter(x => x.svc === 'gcp').length;
   const nAws = tagged.filter(x => x.svc === 'aws').length;
   document.getElementById('actMeta').textContent = `${tagged.length} active (GCP ${nGcp} · AWS ${nAws})`;
@@ -587,68 +496,88 @@ function renderAll(gcp, aws) {
       } else {
         badge = `<span class="dead-badge" style="opacity:0.55">🟢0 ☠0</span>`;
       }
-      const shortTag = a.svc === 'gcp'
-        ? 'G'
-        : (a.svcTag === 'AWS-E1' ? 'A-1' : a.svcTag === 'AWS-E2' ? 'A-2' : a.svcTag === 'AWS-W2' ? 'A-W' : 'A');
-      const fullTag = a.svc === 'gcp' ? 'GCP' : (a.svcTag || 'AWS');
-      const tag = `<span class="svc-tag ${a.svc} tag-full">${fullTag}</span><span class="svc-tag ${a.svc} tag-short">${shortTag}</span>`;
+      const tag = a.svc === 'gcp'
+        ? '<span class="svc-tag gcp">GCP</span>'
+        : `<span class="svc-tag aws">${a.svcTag || 'AWS'}</span>`;
       return `
-      <div class="task-row ${a.svc}" title="${fullTag} · ${a.label} · ${fmtNodes(a.nodes)} nodes">
-        <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span></div>
+      <div class="task-row ${a.svc}">
+        <div class="mono" style="font-weight:600">${tag} ${a.label}</div>
         <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}" style="width:${a.pct.toFixed(1)}%"></div></div>
         <div class="mono" style="text-align:right">
-          ${a.pct.toFixed(0)}%<span class="task-nodes"> · ${fmtNodes(a.nodes)}</span> ${badge}
+          ${a.pct.toFixed(0)}% · ${fmtNodes(a.nodes)} ${badge}
         </div>
       </div>`;
     }).join('');
   }
-
-  // Update Bench & ETA view
-  const liveVcpus = liveSvcs.reduce((s, d) => s + (d.vcpus || 0), 0) || 128;
-  // Use live throughput if > 0.5M/s, else fall back to calibrated 0.30M/vCPU-s (v0.6.1)
-  const effNps = Math.max(totNps, liveVcpus * 0.25e6);
-  const hourlyFleetUsd = (gcp && isLive(gcp) ? 0.32 : 0) + (aws && isLive(aws) ? Math.round((aws.vcpus || 32) / 32) * 0.40 : 0) || 1.52;
-  document.getElementById('bVcpus').textContent = `${liveVcpus} vCPUs`;
-  document.getElementById('bRatePerCore').textContent = `${(effNps / 1e6).toFixed(1)}M/s (${(effNps / 1e6 / liveVcpus).toFixed(2)}M/c)`;
-  document.getElementById('bFleetMeta').textContent = `${liveVcpus} vCPUs · ~$${hourlyFleetUsd.toFixed(2)}/hr`;
-
-  // Calibrated v0.6.1 node budgets (t=12 ~35B after 4.5x v0.6.1 + PR #7 L-caps; ~10x/t growth)
-  const v061Nodes = [
-    { t: 12, deg: '26–28', nodes: 35e9 },
-    { t: 13, deg: '28–30', nodes: 350e9 },
-    { t: 14, deg: '30–32', nodes: 3.5e12 },
-    { t: 15, deg: '32–34', nodes: 35e12 },
-  ];
-  const t12Row = cov.find(r => r.t === 12);
-  const t12FracRem = t12Row && t12Row.total ? Math.max(0.05, 1 - t12Row.done / t12Row.total) : 0.85;
-  const t12RemSec = (v061Nodes[0].nodes * t12FracRem) / effNps;
-  const t12RemCoreHrs = (t12RemSec / 3600) * liveVcpus;
-  const t12RemUsd = (t12RemSec / 3600) * hourlyFleetUsd;
-  document.getElementById('bT12Wall').textContent = fmtDur(t12RemSec);
-  document.getElementById('bT12Sub').textContent = `${(100 * (1 - t12FracRem)).toFixed(0)}% done`;
-  document.getElementById('bT12Core').textContent = `${t12RemCoreHrs.toFixed(1)}h`;
-  document.getElementById('bT12Cost').textContent = `est ~$${t12RemUsd.toFixed(2)} left`;
-
-  document.getElementById('bEtaBody').innerHTML = v061Nodes.map(row => {
-    const sec = row.nodes / effNps;
-    const coreH = (sec / 3600) * liveVcpus;
-    const usd = (sec / 3600) * hourlyFleetUsd;
-    return `<tr>
-      <td>t=${row.t} (d${row.deg})</td>
-      <td>~${fmtNodes(row.nodes)}</td>
-      <td>${coreH >= 100 ? Math.round(coreH) + 'h' : coreH.toFixed(1) + 'h'}</td>
-      <td>${fmtDur(sec)}</td>
-      <td>~$${usd < 10 ? usd.toFixed(2) : Math.round(usd)}</td>
-    </tr>`;
-  }).join('');
 }
 
-function setView(v) {
-  const isLiveV = (v === 'live');
-  document.getElementById('viewLive').classList.toggle('hidden', !isLiveV);
-  document.getElementById('viewBench').classList.toggle('hidden', isLiveV);
-  document.getElementById('btnLive').classList.toggle('active', isLiveV);
-  document.getElementById('btnBench').classList.toggle('active', !isLiveV);
+
+/* --- Hanna additions --- */
+function renderExtras(svcs, liveSvcs, totNps){
+  const totValid=svcs.reduce((s,d)=>s+(d.valid_pisots||0),0);
+  const banner=document.getElementById('validBanner');
+  if(totValid>0){banner.style.display='block';banner.textContent=`🏆 VALID PISOT FOUND: ${totValid} — check the survivor list now!`;
+    if(window.Notification&&Notification.permission==='granted'&&!window._validNotified){window._validNotified=1;new Notification('Valid Pisot found!',{body:`${totValid} valid survivor(s) reported by the search feed.`});}}
+  else banner.style.display='none';
+  document.title=(totNps>0?`${(totNps/1e6).toFixed(2)}M/s · `:'')+'Pisot Trace −2 Dashboard';
+  // Heatmap
+  const cells=new Map(); let feedCells=false;
+  for(const d of svcs) for(const c of (d.coverage_cells||[])){feedCells=true;cells.set(`${c.t}|${c.L}|${c.case}${c.delta}`,c);}
+  const cov=new Map();
+  for(const d of svcs) for(const r of (d.coverage_by_t||[])){const p=cov.get(r.t);if(!p)cov.set(r.t,{...r});else p.done=Math.min(p.total,Math.max(p.done,r.done));}
+  const act=new Map();
+  for(const d of liveSvcs) for(const a of (d.active_tasks||[])) act.set(`${a.t}|${a.L}|${a.case}${a.delta}`,a);
+  const ts=[...cov.keys()].sort((a,b)=>a-b); const Ls=[];for(let L=2;L<=15;L++)Ls.push(L);
+  const quads=['A0','A1','B0','B1'];
+  let html='<tr><th></th>'+Ls.map(L=>`<th>L${L}</th>`).join('')+'</tr>';
+  for(const t of ts){html+=`<tr><th>t=${t}</th>`;
+    for(const L of Ls){const qs=quads.map(q=>{const key=`${t}|${L}|${q}`;const c=cells.get(key);const a=act.get(key);
+      let st='pending',pct=null;
+      if(c){st=c.state||'pending';pct=c.pct;}
+      else if(a){st='active';pct=a.pct;}
+      else if(cov.get(t)&&cov.get(t).done>=cov.get(t).total)st='done';
+      return `<div class="quad ${st}" title="t=${t} L=${L} ${q}: ${st}${pct!=null?' '+pct.toFixed(0)+'%':''}"></div>`;}).join('');
+      html+=`<td><div class="cell" data-t="${t}" data-l="${L}">${qs}</div></td>`;}
+    html+='</tr>';}
+  document.getElementById('heatTable').innerHTML=html;
+  document.getElementById('heatMeta').textContent=feedCells?'feed cells':'derived (no coverage_cells in feed yet)';
+  document.querySelectorAll('.cell').forEach(el=>el.onclick=()=>{
+    const t=el.dataset.t,L=el.dataset.l;const parts=quads.map(q=>{const a=act.get(`${t}|${L}|${q}`);const c=cells.get(`${t}|${L}|${q}`);
+      return `${q}: ${c?c.state:(a?'active '+a.pct.toFixed(0)+'% · '+fmtNodes(a.nodes)+' nodes':'—')}`;});
+    document.getElementById('heatDetail').textContent=`t=${t} L=${L} — `+parts.join(' · ');});
+  // ETA
+  const byT=new Map();
+  for(const d of liveSvcs) for(const a of (d.active_tasks||[])){
+    if(!a.pct||a.pct<=0)continue;const rem=a.nodes*(100-a.pct)/a.pct;
+    byT.set(a.t,(byT.get(a.t)||0)+rem);}
+  const burn=liveSvcs.reduce((s,d)=>s+((d.elapsed_sec>0)?(d.est_usd||0)/(d.elapsed_sec/3600):0),0);
+  const etaEl=document.getElementById('etaList');
+  if(byT.size&&totNps>0){etaEl.innerHTML=[...byT.entries()].sort((a,b)=>a[0]-b[0]).map(([t,rem])=>{
+    const hrs=rem/totNps/3600,lo=hrs/2,hi=hrs*2;
+    const fmtH=h=>h<1?(h*60).toFixed(0)+'m':h<48?h.toFixed(1)+'h':(h/24).toFixed(1)+'d';
+    return `<div class="eta-row"><div class="mono">t=${t}</div><div>~${fmtNodes(rem)} nodes left</div><div class="mono">ETA ${fmtH(lo)}–${fmtH(hi)} · $${(burn*lo).toFixed(0)}–$${(burn*hi).toFixed(0)}</div></div>`;}).join('');
+    document.getElementById('etaMeta').textContent=`burn $${burn.toFixed(2)}/hr · ${(totNps/1e6).toFixed(2)}M nodes/s`;
+  } else {etaEl.textContent='No active tasks to extrapolate from.';document.getElementById('etaMeta').textContent='—';}
+  // Funnel
+  const surv=svcs.reduce((s,d)=>s+(d.surv_done||0)+(d.surv_active||0),0);
+  const dead=svcs.reduce((s,d)=>s+(d.dead_pisots||0),0);
+  const pend=svcs.reduce((s,d)=>s+(d.pending_lll||0),0);
+  const qTot=svcs.reduce((s,d)=>s+(d.q_total||0),0);
+  const qAct=liveSvcs.reduce((s,d)=>s+(d.active_tasks||[]).reduce((x,a)=>x+(a.Q||0),0),0);
+  const stages=[];
+  if(qTot>0)stages.push(['Q emitted (total)',qTot,'']);
+  else if(qAct>0)stages.push(['Q emitted (active tasks)',qAct,'']);
+  stages.push(['AM-GM survivors',surv,''],['Dead (excluded)',dead,'dead'],['Pending LLL',pend,''],['Valid Pisot',totValid,'valid']);
+  const mx=Math.max(1,...stages.map(x=>x[1]));
+  document.getElementById('funnelList').innerHTML=stages.map(([n,v,cls])=>
+    `<div class="funnel-row"><div>${n}</div><div class="funnel-bar ${cls}" style="width:${Math.max(0.5,100*Math.log10(v+1)/Math.log10(mx+1)).toFixed(1)}%"></div><div class="mono" style="text-align:right">${v.toLocaleString()}</div></div>`).join('');
+  document.getElementById('funnelMeta').textContent='log scale'+(qTot>0?'':' · q_total not in feed yet');
+  // Idle last-known snapshot
+  try{
+    if(liveSvcs.length)localStorage.setItem('pisot-last-known',JSON.stringify({ts:Date.now(),done:document.getElementById('kpiDone').textContent,cost:document.getElementById('kpiCost').textContent}));
+    else{const lk=JSON.parse(localStorage.getItem('pisot-last-known')||'null');
+      if(lk)document.getElementById('hostLine').textContent=`Idle · last known ${new Date(lk.ts).toLocaleString()}: ${lk.done} tasks done, ${lk.cost} spent`;}
+  }catch(e){}
 }
 
 async function fetchOpt(url) {
