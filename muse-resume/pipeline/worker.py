@@ -20,6 +20,7 @@ L caps modes (--caps-mode):
 """
 import argparse, concurrent.futures, datetime, hashlib, json, os, socket, subprocess, time, uuid
 import q_search
+from reconcile import Exclusions, Results, Poll, label, remote_done
 from stage1 import A_poly, write_progress
 from q_search import (run_case, amgm_filter, ceiling, degree_d,
                     cleanup_qcache, process_one_subtask, split_result,
@@ -234,12 +235,8 @@ def main():
         kill1 = amgm_filter('B', A1, 15, 1, trace_k=1)
         print('trace -1 d16A control (F0,LB,survivor):', ctrl1, flush=True)
         print('trace -1 d15B check   (F0,LB,survivor):', kill1, flush=True)
-    done = set()
-    if os.path.exists(results_path):
-        for ln in open(results_path):
-            if ln.strip():
-                r = json.loads(ln)
-                done.add((r['case'], r['t'], r['delta'], r['L']))
+    ledger = Results(results_path)
+    done = ledger.read()
     caps_mode = 'large' if args.assume_large_L_caps else args.caps_mode
     if trace_k != 2 and caps_mode != 'none':
         raise SystemExit(
@@ -281,10 +278,10 @@ def main():
         sys.path.insert(0, os.path.abspath(os.path.join(BASE, '..', '..', 'cluster')))
         from s3_queue import S3WorkQueue
         s3q = S3WorkQueue(args.s3_queue, lease_ttl=args.lease_ttl)
-        for dk in s3q.list_done():
-            parts = dk.split('_')
-            if len(parts) == 4:
-                done.add((parts[0], int(parts[1]), int(parts[2][1:]), int(parts[3][1:])))
+        done.update(remote_done(s3q))
+    live_caps = Exclusions(os.environ.get('PISOT_EXCLUSIONS')
+                           if caps_mode in ('certified', 'claimed') and trace_k == 2 else None)
+    live_caps.refresh()
     print(f'trace_k={trace_k} d_max={d_max} t_range=[{t_min},{t_max}] caps_mode={caps_mode} '
           f'shard={args.shard or "all"} s3_queue={args.s3_queue or "none"}', flush=True)
     tasks_done = len(done)
@@ -294,14 +291,13 @@ def main():
     # then A0. Exact same complete task set, faster survivor discovery.
     CASE_DELTA_ORDER = (('B', 1), ('A', 1), ('B', 0), ('A', 0))
     pending = []
+    skipped = []
     if args.interleave_t:
         outer = ((t, L) for L in range(2, 61) for t in range(t_min, t_max + 1))
     else:
         outer = ((t, L) for t in range(t_min, t_max + 1) for L in range(2, 61))
     for t, L in outer:
         for case, delta in CASE_DELTA_ORDER:
-            if L > l_cap(case, t, delta, degree_d(case, t, delta)):
-                continue
             if ceiling(case, t, delta, L, trace_k=trace_k) <= 0 or \
                     degree_d(case, t, delta) > d_max:
                 continue
@@ -309,7 +305,11 @@ def main():
                     shard_bucket(case, t, delta, L, shard_total) not in shard_indices:
                 continue
             key = (case, t, delta, L)
-            if key not in done:
+            if L > l_cap(case, t, delta, degree_d(case, t, delta)) or key in live_caps.keys:
+                skipped.append((key, 'capped'))
+            elif key in done:
+                skipped.append((key, 'done_elsewhere'))
+            else:
                 pending.append(key)
     workers = max(1, args.workers)
     # In --s3-queue mode, honor --window so one node doesn't greedily lease all
@@ -332,7 +332,7 @@ def main():
                 enum_q_sha256=_file_sha256(q_search.ENUM_Q),
                 enum_q_version=q_search.ENUM_Q_VERSION,
                 workers=workers, window=window, sub_timeout=args.sub_timeout,
-                caps_mode=caps_mode, caps_version=caps_version, trace_k=trace_k,
+                caps_mode=caps_mode, caps_version=caps_version, exclusions_version=live_caps.version, trace_k=trace_k,
                 t_min=t_min, t_max=t_max, d_max=d_max, shard=args.shard or None,
                 s3_queue=bool(args.s3_queue), isolated=bool(args.ckpt_dir),
                 pending_tasks=len(pending), done_tasks=tasks_done,
@@ -386,6 +386,10 @@ def main():
 
     def _finish_task(key, state):
         nonlocal tasks_done, total_candidates
+        reason = _reason(key)
+        if reason:
+            _abandon(key, reason)
+            return
         case, t, delta, L = key
         c_fin = time.perf_counter()
         r = split_result(state, trace_k=trace_k)
@@ -397,6 +401,7 @@ def main():
             s3q.mark_done(f'{case}_{t}_d{delta}_L{L}', r)
         claimed_b0_twins.discard(key)
         tasks_done += 1
+        done.add(key)
         active.remove(key)
         states.pop(key, None)
         in_flight_specs.pop(key, None)
@@ -415,6 +420,84 @@ def main():
                     qcache_hit=bool(state.get('qcache_hit')),
                     finish_sec=round(time.perf_counter() - c_fin, 6))
 
+    draining = {}
+
+    def _report(event, **fields):
+        print(event, fields, flush=True)
+        shadow.emit(event, **fields)
+
+    def _archive(key, reason):
+        path = q_search._archive_split(*key, reason)
+        if path:
+            _report('checkpoint_archived', **_task_fields(key), reason=reason, path=path)
+
+    # Scope startup cleanup to this worker's trace, range and shard.
+    for key, reason in skipped:
+        path = q_search._split_state_path(*key)
+        if os.path.exists(path):
+            try:
+                with open(path) as src:
+                    state = json.load(src)
+                if state.get('trace_k', 2) == trace_k:
+                    _archive(key, reason)
+            except (ValueError, OSError) as exc:
+                _report('archive_error', error=str(exc))
+
+    def _reason(key):
+        if key in live_caps.keys:
+            return 'capped'
+        if key in done:
+            return 'done_elsewhere'
+        if s3q and (key in states or key in claimed_b0_twins) and not s3q.owns(label(key)):
+            return 'lease_lost'
+        return None
+
+    def _retire(key):
+        reason = draining.pop(key)
+        if reason == 'lease_lost':
+            # A failed heartbeat is not proof of completion. Preserve the
+            # resumable state and go through the normal claim gate again.
+            pending.append(key)
+        else:
+            _archive(key, reason)
+        states.pop(key, None)
+        in_flight_specs.pop(key, None)
+        if s3q and s3q.owns(label(key)):
+            io.submit(_release, label(key))
+
+    def _release(name):
+        try:
+            s3q.release(name)
+        except Exception as exc:
+            print('lease release failed, falling back to expiry', name, exc, flush=True)
+
+    def _abandon(key, reason):
+        if key in active:
+            active.remove(key)
+        if key in pending:
+            pending.remove(key)
+        claimed_b0_twins.discard(key)
+        draining[key] = reason
+        _report('task_abandoned', **_task_fields(key), reason=reason,
+                caps_version=caps_version, exclusions_version=live_caps.version)
+        if not in_flight_specs.get(key):
+            _retire(key)
+
+    def _reconcile():
+        nonlocal tasks_done
+        before = len(done), live_caps.version
+        poll.update(done, _report)
+        tasks_done = len(done)
+        if before != (len(done), live_caps.version):
+            for key in pending[:]:
+                reason = _reason(key)
+                if reason:
+                    _abandon(key, reason)
+        for key in active[:]:
+            reason = _reason(key)
+            if reason:
+                _abandon(key, reason)
+
     def _refill_active():
         while pending and len(active) < window:
             # B-delta0 shares Q enumeration with A-delta1 (same t,L):
@@ -424,11 +507,15 @@ def main():
             for i, k in enumerate(pending):
                 twin = ('A', k[1], 1, k[3])
                 if k[0] == 'B' and k[2] == 0 and \
-                        (twin in active or twin in pending):
+                        (twin in active or twin in pending or twin in draining):
                     continue
                 nxt = pending.pop(i); break
             if nxt is None:
                 break
+            reason = _reason(nxt)
+            if reason:
+                _abandon(nxt, reason)
+                continue
             case, t, delta, L = nxt
             if s3q is not None:
                 if nxt in claimed_b0_twins:
@@ -439,7 +526,7 @@ def main():
                 # same node so B0 gets a 100% local qcache hit instead of 2x work.
                 if case == 'A' and delta == 1:
                     b0_key = ('B', t, 0, L)
-                    if b0_key in pending and s3q.try_claim(f'B_{t}_d0_L{L}'):
+                    if b0_key in pending and not _reason(b0_key) and s3q.try_claim(f'B_{t}_d0_L{L}'):
                         claimed_b0_twins.add(b0_key)
             c_load = time.perf_counter()
             st = load_or_init_split(case, t, delta, L, trace_k=trace_k)
@@ -497,11 +584,15 @@ def main():
         return None
 
     stop_requested = False
-    with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as io, \
+            concurrent.futures.ProcessPoolExecutor(max_workers=workers) as ex:
+        poll = Poll(ledger, s3q, live_caps, io)
         while pending or active or in_flight:
+            _reconcile()
             if not stop_requested:
                 _refill_active()
                 while len(in_flight) < workers:
+                    _reconcile()
                     picked = _pick_next_spec()
                     if picked is None:
                         break
@@ -532,19 +623,28 @@ def main():
                         submit_info[fut_new] = (time.time(), eff_timeout,
                                                 st.get('atomic_round', 0))
             if not in_flight:
+                if pending and not stop_requested:
+                    continue
                 break
             write_progress(f'stage2_parallel_{len(in_flight)}',
                            time.time() - t0, tasks_done, 0,
                            total_candidates,
                            f'workers={workers} in_flight={[v[0] for v in in_flight.values()]}\n')
             done_futs, _ = concurrent.futures.wait(
-                in_flight.keys(), return_when=concurrent.futures.FIRST_COMPLETED
+                in_flight.keys(), timeout=2, return_when=concurrent.futures.FIRST_COMPLETED
             )
+            _reconcile()
             for fut in done_futs:
+                _reconcile()
                 key, kind, sp_key = in_flight.pop(fut)
                 sub_ts, sub_timeout_eff, sub_round = submit_info.pop(fut, (None, None, None))
                 if key in in_flight_specs:
                     in_flight_specs[key].discard(sp_key)
+                if key in draining:
+                    shadow.emit('subtask_discarded', **_task_fields(key), reason=draining[key])
+                    if not in_flight_specs.get(key):
+                        _retire(key)
+                    continue
                 if key in quarantined:
                     if not in_flight_specs.get(key):
                         states.pop(key, None)
