@@ -34,3 +34,8 @@ slurm-*.out
 slurm-*.err
 
 muse-resume/pipeline/cost_state.json
+
+# Local full conversation histories (kept on Drew's machine, excluded from public git)
+docs/DESIGN_HISTORY.md
+docs/CONTROL_HISTORY.md
+docs/handoff/
