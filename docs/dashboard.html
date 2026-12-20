@@ -227,7 +227,7 @@
 
 <script>
 const DEFAULT_GCP = 'https://storage.googleapis.com/pisot-search-status-982643161449/status.json';
-const DEFAULT_AWS = 'https://storage.googleapis.com/pisot-search-status-982643161449/status_aws.json';
+const DEFAULT_AWS = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_aws.json';
 const params = new URLSearchParams(location.search);
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
 const SRC_AWS = params.get('aws') || DEFAULT_AWS;

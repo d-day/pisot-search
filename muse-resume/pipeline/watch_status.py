@@ -195,6 +195,18 @@ def upload_gcs(local_path, gcs_uri):
     return True
 
 
+def upload_s3(local_path, s3_uri):
+    aws = shutil.which('aws') or os.path.expanduser('~/.local/bin/aws')
+    if not (aws and os.path.exists(aws)):
+        return False
+    subprocess.run(
+        [aws, 's3', 'cp', local_path, s3_uri,
+         '--cache-control', 'no-cache, max-age=0', '--content-type', 'application/json', '--only-show-errors'],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False,
+    )
+    return True
+
+
 def upload_gist(payload_text, gist_id, token):
     if not (gist_id and token):
         return False
@@ -229,6 +241,8 @@ def main():
                     help='local path to write live dashboard JSON')
     ap.add_argument('--gcs-uri', type=str, default='',
                     help='optional GCS URI (e.g. gs://bucket/status.json) to overwrite every tick')
+    ap.add_argument('--s3-uri', type=str, default='',
+                    help='optional S3 URI (e.g. s3://bucket/status_aws.json) to overwrite every tick')
     ap.add_argument('--gist-id', type=str, default='',
                     help='optional GitHub Gist ID to PATCH in place (uses GITHUB_TOKEN)')
     ap.add_argument('--hourly-usd', type=float, default=0.0,
@@ -355,6 +369,8 @@ def main():
             os.replace(tmp, args.status_json)
             if args.gcs_uri:
                 upload_gcs(args.status_json, args.gcs_uri)
+            if args.s3_uri:
+                upload_s3(args.status_json, args.s3_uri)
         if args.gist_id and gh_token:
             try:
                 upload_gist(payload_text, args.gist_id, gh_token)
@@ -362,7 +378,7 @@ def main():
                 pass
 
         msg = format_snapshot(st)
-        if args.once or not args.gcs_uri:
+        if args.once or not (args.gcs_uri or args.s3_uri):
             print('\n' + msg, flush=True)
 
         cur_surv = st['surv_done'] + st['surv_active']
