@@ -206,7 +206,10 @@ def main():
             if key not in done:
                 pending.append(key)
     workers = max(1, args.workers)
-    window = max(args.window, workers if workers == 1 else workers + 2)
+    # In --s3-queue mode, honor --window so one node doesn't greedily lease all
+    # remaining tasks in S3 (32 cores stay saturated by dispatching multiple
+    # specs per task across a smaller task window like --window 8).
+    window = max(1, args.window) if s3q is not None else max(args.window, workers if workers == 1 else workers + 2)
     print(f'pending_tasks={len(pending)} done={tasks_done} '
           f'window={window} workers={workers} sub_timeout={args.sub_timeout}',
           flush=True)
