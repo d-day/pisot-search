@@ -754,6 +754,7 @@ function renderAll(gcp, aws) {
   document.getElementById('bVcpus').textContent = `${liveVcpus} vCPUs`;
   document.getElementById('bRatePerCore').textContent = `${(effNps / 1e6).toFixed(1)}M/s (${(effNps / 1e6 / liveVcpus).toFixed(2)}M/c)`;
   document.getElementById('bFleetMeta').textContent = `${liveVcpus} vCPUs · ~$${hourlyFleetUsd.toFixed(2)}/hr`;
+  etaCovMap = new Map(cov.map(r => [r.t, r]));
   if (totNps > 0) {
     etaSpeed = totNps / 1e6; etaBurn = hourlyFleetUsd;
     document.getElementById('eSpeed').textContent = etaSpeed.toFixed(2);
@@ -811,8 +812,14 @@ function renderAll(gcp, aws) {
    others are named in tooltip/detail. Excluded staircase: branch-cap
    thresholds THR[t], quadrants excluded Bδ1, Bδ0, Aδ1, Aδ0; live active/done
    state overrides the staircase. coverage_cells in a feed overrides all. */
-const HEAT_THR = {8:5,9:5,10:6,11:6,12:7,13:7,14:8,15:8,16:9,17:9};
-const HEAT_EXCL_ORDER = ['B1','B0','A1','A0'];
+const HEAT_ASTRA_EXCL = {
+  '12|B0':9,'12|B1':8,'12|A0':9,'12|A1':8,
+  '13|B0':9,'13|B1':9,'13|A0':9,'13|A1':9,
+  '14|B0':10,'14|B1':10,'14|A0':10,'14|A1':10,
+  '15|B0':11,'15|B1':10,'15|A0':11,'15|A1':10,
+  '16|B0':11,'16|B1':11,'16|A0':11,'16|A1':11,
+  '17|B0':12,'17|B1':11,'17|A0':12,'17|A1':2,
+};
 const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
   'AWS-E1':{name:'AWS1',cls:'active-aws1',color:'#fbbf24'},
   'AWS-E2':{name:'AWS2',cls:'active-aws2',color:'#f5a623'},
@@ -823,8 +830,13 @@ function renderHeatmap(gcp, aws, cov) {
   const qLabel = q => q[0] + 'δ' + q[1];
   const act = new Map();
   const addAct = (tasks, tag) => { for (const a of (tasks || [])) {
-    if (a.t == null || a.L == null || !a.case) continue;
-    const k = `${a.t}|${a.L}|${a.case}${a.delta}`;
+    let t = a.t, L = a.L, cs = a.case, dl = a.delta;
+    if (t == null || L == null || !cs) {
+      const m = String(a.label || '').match(/^([AB])(\d+)\s+d(\d+)\s+L(\d+)/i);
+      if (!m) continue;
+      cs = m[1].toUpperCase(); t = parseInt(m[2], 10); dl = parseInt(m[3], 10); L = parseInt(m[4], 10);
+    }
+    const k = `${t}|${L}|${cs}${dl}`;
     if (!act.has(k)) act.set(k, []);
     act.get(k).push({ tag: a.svcTag || tag, pct: a.pct || 0, nodes: a.nodes || 0 });
   }};
@@ -839,8 +851,8 @@ function renderHeatmap(gcp, aws, cov) {
     if (a && a.length) { const o = [...a].sort((x,y) => y.pct - x.pct)[0];
       return { st:'active', owner:o, others:a.filter(x => x !== o) }; }
     if (c && c.state) return { st:c.state };
-    const nExcl = Math.max(0, Math.min(4, L - (HEAT_THR[t] ?? 99) + 1));
-    if (HEAT_EXCL_ORDER.slice(0, nExcl).includes(q)) return { st:'excluded' };
+    const ex = HEAT_ASTRA_EXCL[`${t}|${q}`];
+    if (ex != null && L >= ex) return { st:'excluded' };
     if (covByT.get(t) && covByT.get(t).done >= covByT.get(t).total) return { st:'done' };
     return { st:'pending' };
   };
@@ -905,60 +917,70 @@ function renderHeatmap(gcp, aws, cov) {
 addEventListener('scroll', () => { const tip = document.getElementById('heatTooltip'); if (tip) tip.style.opacity = 0; }, { passive:true });
 
 
-/* ETA + cost by half-degree — mockup-exact rendering/formulas.
-   Ranges are the ledger cost model's predicted remaining nodes per t
-   (calibrated at 6.62M nodes/s, $1.88/hr); live combined speed and burn
-   rescale ETA/cost into the same slots. Fleet divides ETA only; a 2x cull
-   halves remaining, ETA and cost; verdicts/work are static. */
+/* ETA + cost by half-degree — calibrated to v0.6.1 + Astra PR #7 L-caps.
+   Direct calculation from remaining nodes, live combined speed (etaSpeed M/s)
+   and live burn rate (etaBurn $/hr). */
 const ETA_ROWS = [
-  { t:12, work:30, tasks:'11/26', rem:[1.2,2.3], unit:'T', days:[2,4], cost:[90,180], verdict:'On track', cls:'v-ok' },
-  { t:13, work:0, tasks:'0/26', rem:[6,12], unit:'T', days:[11,23], cost:[500,1040], verdict:'Feasible', cls:'v-mid' },
-  { t:14, work:0, tasks:'0/30', rem:[30,65], unit:'T', days:[52,114], cost:[2300,5100], verdict:'Expensive', cls:'v-warn' },
-  { t:15, work:0, tasks:'0/30', rem:[160,360], unit:'T', days:[280,630], cost:[12700,28600], verdict:'Needs new culls', cls:'v-warn' },
-  { t:16, work:0, tasks:'0/34', rem:[0.85,2.0], unit:'P', days:[1500,3500], cost:[67000,158000], verdict:'Needs a breakthrough', cls:'v-bad' },
-  { t:17, work:0, tasks:'0/34', rem:[4.5,11], unit:'P', days:[8000,19000], cost:[363000,874000], verdict:'⚠ Infeasible as-is', cls:'v-bad' },
+  { t:12, totalTasks:26, nodes:[25e9, 55e9],   verdict:'On track',            cls:'v-ok' },
+  { t:13, totalTasks:28, nodes:[250e9, 550e9], verdict:'Feasible',            cls:'v-mid' },
+  { t:14, totalTasks:32, nodes:[2.5e12, 5.5e12], verdict:'Expensive',         cls:'v-warn' },
+  { t:15, totalTasks:34, nodes:[25e12, 55e12], verdict:'Needs new culls',     cls:'v-warn' },
+  { t:16, totalTasks:36, nodes:[250e12, 550e12], verdict:'Needs breakthrough',cls:'v-bad' },
+  { t:17, totalTasks:36, nodes:[2.5e15, 5.5e15], verdict:'⚠ Infeasible as-is',cls:'v-bad' },
 ];
-let etaFleet = 1, etaCull = false, etaSpeed = 6.62, etaBurn = 1.88;
+let etaFleet = 1, etaCull = false, etaSpeed = 5.0, etaBurn = 1.52, etaCovMap = new Map();
 function fmtDays(d) {
+  if (d < 1/24) return Math.max(1, Math.round(d * 1440)) + 'm';
+  if (d < 2) return (d * 24).toFixed(1).replace(/\.0$/, '') + 'h';
   if (d < 30) return (Math.round(d * 10) / 10).toString().replace(/\.0$/, '') + 'd';
   if (d < 90) return Math.round(d / 7) + 'wk';
   if (d < 365) return (d / 30.4).toFixed(1) + 'mo';
   return (d / 365).toFixed(1) + 'yr';
 }
 function fmtCost(c) {
-  if (c < 1000) return '$' + Math.round(c / 5) * 5;
+  if (c < 10) return '$' + c.toFixed(2);
+  if (c < 1000) return '$' + Math.round(c);
   if (c < 10000) return '$' + (Math.round(c / 100) / 10).toString().replace(/\.0$/, '') + 'k';
   return '$' + Math.round(c / 1000) + 'k';
 }
 function renderEta() {
-  const speedUp = etaFleet * (etaCull ? 2 : 1);
-  const dayScale = (6.62 / etaSpeed) / speedUp;
-  const costScale = dayScale * etaFleet * (etaBurn / 1.88);
+  const npsEff = Math.max(0.5, etaSpeed) * 1e6 * etaFleet;
+  const burnEff = Math.max(0.1, etaBurn) * etaFleet;
   const remDiv = etaCull ? 2 : 1;
   let html = `<div class="eta-row head"><div>Half-degree</div><div>Work-weighted progress</div>` +
     `<div class="col-nodes">Remaining</div><div>ETA at current burn</div>` +
     `<div class="col-cost">Cost to finish</div><div>Verdict</div></div>`;
   for (const r of ETA_ROWS) {
-    const rem = r.rem.map(v => v / remDiv);
-    const remStr = rem[0].toFixed(rem[0] < 10 ? 1 : 0) + '–' + rem[1].toFixed(rem[1] < 10 ? 1 : 0) + r.unit;
-    const note = r.work > 0
-      ? `<b>${r.work}%</b> of predicted work · ${r.tasks} tasks`
-      : `<b>0%</b> · ${r.tasks} tasks · not started`;
-    html += `<div class="eta-row${r.t === 17 && speedUp < 8 ? ' infeasible' : ''}">
+    const cr = etaCovMap.get(r.t);
+    const doneT = cr ? (cr.done || 0) : 0;
+    const totT = cr ? (cr.total || r.totalTasks) : r.totalTasks;
+    const workPct = totT > 0 ? Math.min(100, Math.round(100 * doneT / totT)) : 0;
+    const remFrac = Math.max(0.05, 1 - workPct / 100);
+    const remLo = (r.nodes[0] * remFrac) / remDiv;
+    const remHi = (r.nodes[1] * remFrac) / remDiv;
+    const daysLo = (remLo / npsEff) / 86400;
+    const daysHi = (remHi / npsEff) / 86400;
+    const costLo = (daysLo * 24) * burnEff;
+    const costHi = (daysHi * 24) * burnEff;
+    const remStr = `${fmtNodes(remLo)}–${fmtNodes(remHi)}`;
+    const note = workPct > 0
+      ? `<b>${workPct}%</b> done · ${doneT}/${totT} tasks`
+      : `<b>0%</b> · 0/${totT} tasks · not started`;
+    html += `<div class="eta-row${r.t === 17 && (etaFleet * (etaCull ? 2 : 1)) < 8 ? ' infeasible' : ''}">
       <div class="eta-t">t=${r.t}<small>d=${2 * r.t + 3}</small></div>
-      <div><div class="work-bar"><div class="work-fill" style="width:${r.work}%"></div></div><div class="work-note">${note}</div></div>
+      <div><div class="work-bar"><div class="work-fill" style="width:${workPct}%"></div></div><div class="work-note">${note}</div></div>
       <div class="eta-num col-nodes">${remStr}<small>nodes remaining</small></div>
-      <div class="eta-num">${fmtDays(r.days[0] * dayScale)} – ${fmtDays(r.days[1] * dayScale)}<small>at ${(etaSpeed * etaFleet).toFixed(1)}M nodes/s</small></div>
-      <div class="eta-num col-cost">${fmtCost(r.cost[0] * costScale)} – ${fmtCost(r.cost[1] * costScale)}<small>at $${(etaBurn * etaFleet).toFixed(2)}/hr burn</small></div>
+      <div class="eta-num">${fmtDays(daysLo)} – ${fmtDays(daysHi)}<small>at ${(npsEff / 1e6).toFixed(1)}M nodes/s</small></div>
+      <div class="eta-num col-cost">${fmtCost(costLo)} – ${fmtCost(costHi)}<small>at $${burnEff.toFixed(2)}/hr burn</small></div>
       <div class="verdict ${r.cls}">${r.verdict}</div>
     </div>`;
   }
   document.getElementById('etaRows').innerHTML = html;
   document.getElementById('etaFoot').innerHTML =
-    `ETA = predicted remaining nodes ÷ combined speed; cost = ETA × burn. Ranges come from the ledger cost model's spread per (case, δ, L) cell — task-count % flatters progress, so the bars are weighted by predicted nodes. ` +
-    (etaFleet > 1 ? `<b>Bigger fleet:</b> ETA divides by ${etaFleet}, total cost roughly unchanged (burn rises, wall-clock falls). ` : '') +
-    (etaCull ? `<b>2× cull assumed:</b> remaining nodes, ETA and cost all halve — that's why new cuts beat new instances. ` : '') +
-    `<b>t=17 is the wall:</b> at the current fleet it's decades; closing the proof needs better mathematics, not just more cloud.`;
+    `ETA = calibrated v0.6.1 remaining nodes ÷ live combined speed; cost = ETA × live burn. ` +
+    (etaFleet > 1 ? `<b>Bigger fleet:</b> ETA divides by ${etaFleet}, total cost unchanged. ` : '') +
+    (etaCull ? `<b>2× cull assumed:</b> remaining nodes, ETA and cost all halve. ` : '') +
+    `<b>t=17 is the wall:</b> closing the full proof needs better mathematics, not just more cloud.`;
 }
 document.querySelectorAll('.seg button[data-fleet]').forEach(b => b.addEventListener('click', () => {
   etaFleet = parseInt(b.dataset.fleet, 10);
