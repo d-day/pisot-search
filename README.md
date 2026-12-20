@@ -3,6 +3,8 @@
 Computational and analytic research into **minimal-degree irreducible Pisot polynomials of negative trace** ($-1, -2, -3, \dots$).
 
 > **Live Cluster Dashboard:** https://d-day.github.io/pisot-search/dashboard.html
+>
+> **System Atlas:** https://d-day.github.io/pisot-search/atlas.html — interactive diagrams of the search & verification pipeline and the multi-cloud infrastructure/control architecture. Click any node for what it does, why it exists, and how it fails.
 
 ## The Search Landscape
 
