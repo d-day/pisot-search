@@ -1,17 +1,27 @@
 #!/usr/bin/env python3
 """Lock-free atomic S3 work-stealing queue for multi-node Pisot cluster runs.
 
-Uses AWS S3 conditional PutObject (--if-none-match "*") to atomically claim tasks
+Uses S3 conditional PutObject (IfNoneMatch="*") to atomically claim tasks
 across any number of concurrent EC2 / GCP nodes with zero central coordinator.
+boto3 is used when available; otherwise the aws CLI is shelled out to.
 
 Layout under s3://<bucket>/<prefix>/:
   done/<key>.json     completed task record
-  claims/<key>.json   active lease {"host": ..., "ts": ...}
+  claims/<key>.json   active lease {"host": ..., "ts": ..., "task": ...}
 
-Stale leases older than `lease_ttl` (default 1800s) are automatically stolen if
-the owning Spot instance was preempted before finishing.
+Leases: a claim is renewed by a heartbeat thread every lease_ttl/3 while this
+process owns it, so long tasks are never mistaken for dead ones. A lease whose
+ts is older than lease_ttl (owner preempted / crashed) may be stolen; the
+steal is conditional on the ETag observed, so two stealers cannot both win.
 """
-import argparse, json, os, shutil, socket, subprocess, time
+import argparse, json, os, shutil, socket, subprocess, threading, time
+
+try:
+    import boto3
+    from botocore.exceptions import ClientError
+except Exception:  # pragma: no cover - CLI fallback
+    boto3 = None
+    ClientError = Exception
 
 
 def _aws_bin():
@@ -22,48 +32,98 @@ def parse_s3_uri(uri):
     assert uri.startswith('s3://'), f'Invalid S3 URI: {uri}'
     rest = uri[5:].rstrip('/')
     parts = rest.split('/', 1)
-    bucket = parts[0]
-    prefix = parts[1] if len(parts) > 1 else ''
-    return bucket, prefix
+    return parts[0], (parts[1] if len(parts) > 1 else '')
 
 
 class S3WorkQueue:
-    def __init__(self, s3_uri, lease_ttl=1800, host=None):
+    def __init__(self, s3_uri, lease_ttl=1800, host=None, client=None):
         self.bucket, self.prefix = parse_s3_uri(s3_uri)
         self.lease_ttl = int(lease_ttl)
         self.host = host or socket.gethostname()
-        self.aws = _aws_bin()
-        if not (self.aws and os.path.exists(self.aws)):
-            raise RuntimeError('aws CLI not found for --s3-queue')
+        self._owned = {}            # task_key -> claim s3 key
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._hb = None
+        if client is not None:
+            self.s3 = client
+            self.aws = None
+        elif boto3 is not None:
+            self.s3 = boto3.client('s3')
+            self.aws = None
+        else:
+            self.s3 = None
+            self.aws = _aws_bin()
+            if not (self.aws and os.path.exists(self.aws)):
+                raise RuntimeError('neither boto3 nor aws CLI available for --s3-queue')
 
+    # ---- key helpers -----------------------------------------------------
     def _k(self, sub, key):
         return f'{self.prefix}/{sub}/{key}.json' if self.prefix else f'{sub}/{key}.json'
 
-    def _list_keys(self, sub):
-        pfx = f'{self.prefix}/{sub}/' if self.prefix else f'{sub}/'
-        p = subprocess.run(
-            [self.aws, 's3api', 'list-objects-v2', '--bucket', self.bucket, '--prefix', pfx,
-             '--query', 'Contents[].[Key,LastModified]', '--output', 'json'],
-            capture_output=True, text=True, timeout=20, check=False,
-        )
-        if p.returncode != 0 or not p.stdout.strip() or p.stdout.strip() == 'null':
-            return {}
-        rows = json.loads(p.stdout)
-        out = {}
-        for full_k, lm in rows:
-            name = os.path.basename(full_k)
-            if name.endswith('.json'):
-                out[name[:-5]] = lm
-        return out
+    def _payload(self, task_key):
+        return json.dumps({'host': self.host, 'ts': int(time.time()),
+                           'task': task_key}).encode('utf-8')
 
-    def list_done(self):
-        return set(self._list_keys('done').keys())
+    # ---- transport -------------------------------------------------------
+    def _list_keys(self, sub):
+        """{task_key: last_modified} for sub/, paginated (no 1000-key cap)."""
+        pfx = f'{self.prefix}/{sub}/' if self.prefix else f'{sub}/'
+        out = {}
+        if self.s3 is not None:
+            token = None
+            while True:
+                kw = {'Bucket': self.bucket, 'Prefix': pfx}
+                if token:
+                    kw['ContinuationToken'] = token
+                r = self.s3.list_objects_v2(**kw)
+                for o in r.get('Contents', []):
+                    name = os.path.basename(o['Key'])
+                    if name.endswith('.json'):
+                        out[name[:-5]] = o.get('LastModified')
+                if not r.get('IsTruncated'):
+                    return out
+                token = r.get('NextContinuationToken')
+        token = None
+        while True:
+            cmd = [self.aws, 's3api', 'list-objects-v2', '--bucket', self.bucket,
+                   '--prefix', pfx, '--output', 'json']
+            if token:
+                cmd += ['--continuation-token', token]
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+            if p.returncode != 0 or not p.stdout.strip():
+                return out
+            r = json.loads(p.stdout)
+            for o in r.get('Contents', []):
+                name = os.path.basename(o['Key'])
+                if name.endswith('.json'):
+                    out[name[:-5]] = o.get('LastModified')
+            if not r.get('IsTruncated'):
+                return out
+            token = r.get('NextContinuationToken')
+
+    def _head(self, s3_key):
+        """ETag if object exists, else None."""
+        if self.s3 is not None:
+            try:
+                return self.s3.head_object(Bucket=self.bucket, Key=s3_key).get('ETag')
+            except ClientError:
+                return None
+        p = subprocess.run(
+            [self.aws, 's3api', 'head-object', '--bucket', self.bucket, '--key', s3_key,
+             '--query', 'ETag', '--output', 'text'],
+            capture_output=True, text=True, timeout=15, check=False)
+        return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else None
 
     def _get_json(self, s3_key):
+        if self.s3 is not None:
+            try:
+                body = self.s3.get_object(Bucket=self.bucket, Key=s3_key)['Body'].read()
+                return json.loads(body)
+            except Exception:
+                return None
         p = subprocess.run(
             [self.aws, 's3', 'cp', f's3://{self.bucket}/{s3_key}', '-', '--only-show-errors'],
-            capture_output=True, text=True, timeout=15, check=False,
-        )
+            capture_output=True, text=True, timeout=15, check=False)
         if p.returncode != 0:
             return None
         try:
@@ -71,71 +131,113 @@ class S3WorkQueue:
         except Exception:
             return None
 
-    def try_claim(self, task_key):
-        """Atomically claim `task_key`. Returns True iff this worker now owns the lease."""
-        done_key = self._k('done', task_key)
-        # Fast check: already done?
-        chk = subprocess.run(
-            [self.aws, 's3api', 'head-object', '--bucket', self.bucket, '--key', done_key],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False,
-        )
-        if chk.returncode == 0:
-            return False
-
-        claim_key = self._k('claims', task_key)
-        payload = json.dumps({'host': self.host, 'ts': int(time.time()), 'task': task_key}).encode('utf-8')
-        tmp = f'/tmp/s3claim_{os.getpid()}.json'
-        with open(tmp, 'wb') as f:
-            f.write(payload)
-        try:
-            # Atomic conditional create: succeeds ONLY if claim_key does not exist!
-            p = subprocess.run(
-                [self.aws, 's3api', 'put-object', '--bucket', self.bucket, '--key', claim_key,
-                 '--body', tmp, '--if-none-match', '*', '--content-type', 'application/json'],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False,
-            )
-            if p.returncode == 0:
+    def _put(self, s3_key, body, if_none_match=False, if_match=None):
+        """Conditional put. Returns True iff written."""
+        if self.s3 is not None:
+            kw = {'Bucket': self.bucket, 'Key': s3_key, 'Body': body,
+                  'ContentType': 'application/json'}
+            if if_none_match:
+                kw['IfNoneMatch'] = '*'
+            if if_match:
+                kw['IfMatch'] = if_match
+            try:
+                self.s3.put_object(**kw)
                 return True
-            # Already claimed: check if lease is stale (> lease_ttl seconds old)
-            existing = self._get_json(claim_key)
-            if existing and (time.time() - float(existing.get('ts', 0))) > self.lease_ttl:
-                # Steal stale lease
-                p2 = subprocess.run(
-                    [self.aws, 's3api', 'put-object', '--bucket', self.bucket, '--key', claim_key,
-                     '--body', tmp, '--content-type', 'application/json'],
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False,
-                )
-                return p2.returncode == 0
-            return False
+            except ClientError:
+                return False
+        tmp = f'/tmp/s3put_{os.getpid()}_{threading.get_ident()}.json'
+        with open(tmp, 'wb') as f:
+            f.write(body)
+        try:
+            cmd = [self.aws, 's3api', 'put-object', '--bucket', self.bucket,
+                   '--key', s3_key, '--body', tmp, '--content-type', 'application/json']
+            if if_none_match:
+                cmd += ['--if-none-match', '*']
+            if if_match:
+                cmd += ['--if-match', if_match]
+            p = subprocess.run(cmd, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=20, check=False)
+            return p.returncode == 0
         finally:
             try:
                 os.remove(tmp)
             except OSError:
                 pass
+
+    def _delete(self, s3_key):
+        if self.s3 is not None:
+            try:
+                self.s3.delete_object(Bucket=self.bucket, Key=s3_key)
+            except Exception:
+                pass
+            return
+        subprocess.run([self.aws, 's3api', 'delete-object', '--bucket', self.bucket,
+                        '--key', s3_key], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=15, check=False)
+
+    # ---- heartbeat -------------------------------------------------------
+    def _heartbeat(self):
+        interval = max(1.0, min(300.0, self.lease_ttl / 3.0))
+        while not self._stop.wait(interval):
+            with self._lock:
+                owned = list(self._owned.items())
+            for task_key, claim_key in owned:
+                # Renew only if the claim is still ours (not stolen).
+                cur = self._get_json(claim_key)
+                if cur and cur.get('host') == self.host:
+                    self._put(claim_key, self._payload(task_key))
+                else:
+                    with self._lock:
+                        self._owned.pop(task_key, None)
+
+    def _own(self, task_key, claim_key):
+        with self._lock:
+            self._owned[task_key] = claim_key
+            if self._hb is None:
+                self._hb = threading.Thread(target=self._heartbeat, daemon=True,
+                                            name='s3-lease-heartbeat')
+                self._hb.start()
+
+    def close(self):
+        self._stop.set()
+
+    # ---- public API ------------------------------------------------------
+    def list_done(self):
+        return set(self._list_keys('done').keys())
+
+    def try_claim(self, task_key):
+        """Atomically claim `task_key`. Returns True iff this worker now owns
+        the lease (and will heartbeat it until mark_done/close)."""
+        if self._head(self._k('done', task_key)) is not None:
+            return False
+        claim_key = self._k('claims', task_key)
+        if self._put(claim_key, self._payload(task_key), if_none_match=True):
+            self._own(task_key, claim_key)
+            return True
+        # Already claimed: steal only if stale, conditional on observed ETag
+        # so two stealers racing the same stale lease cannot both win.
+        etag = self._head(claim_key)
+        existing = self._get_json(claim_key)
+        if existing and (time.time() - float(existing.get('ts', 0))) > self.lease_ttl:
+            if self._put(claim_key, self._payload(task_key), if_match=etag):
+                self._own(task_key, claim_key)
+                return True
+        return False
 
     def mark_done(self, task_key, result_dict):
-        """Upload completed task record to done/<task_key>.json."""
-        done_key = self._k('done', task_key)
-        tmp = f'/tmp/s3done_{os.getpid()}.json'
-        with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(result_dict, f)
-        try:
-            subprocess.run(
-                [self.aws, 's3api', 'put-object', '--bucket', self.bucket, '--key', done_key,
-                 '--body', tmp, '--content-type', 'application/json'],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, check=False,
-            )
-        finally:
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
+        """Upload completed task record and release the lease."""
+        self._put(self._k('done', task_key), json.dumps(result_dict).encode('utf-8'))
+        with self._lock:
+            claim_key = self._owned.pop(task_key, None)
+        if claim_key:
+            self._delete(claim_key)
 
     def status_summary(self):
         done = self._list_keys('done')
         claims = self._list_keys('claims')
         active = set(claims.keys()) - set(done.keys())
-        return {'done': len(done), 'active_claims': len(active), 'active_keys': sorted(active)}
+        return {'done': len(done), 'active_claims': len(active),
+                'active_keys': sorted(active)}
 
 
 if __name__ == '__main__':
