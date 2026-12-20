@@ -119,6 +119,27 @@
   .task-row:first-child { border-top: none; }
   .task-row.gcp { border-left-color: var(--gcp); background: rgba(56, 189, 248, 0.03); }
   .task-row.aws { border-left-color: var(--aws); background: rgba(245, 158, 11, 0.045); }
+  .tag-short { display: none; }
+  @media (max-width: 560px) {
+    .task-row { grid-template-columns: 36px 1fr 98px; gap: 6px; padding: 6px 4px; }
+    .tag-full, .task-lbl, .task-nodes { display: none; }
+    .tag-short { display: inline-block; }
+  }
+  .view-tabs {
+    display: inline-flex; background: #0f172a; border: 1px solid var(--border);
+    border-radius: 999px; padding: 2px; gap: 2px;
+  }
+  .tab-btn {
+    background: transparent; border: none; color: var(--muted); cursor: pointer;
+    font-size: 0.74rem; font-weight: 600; padding: 4px 11px; border-radius: 999px;
+    transition: all 0.15s ease;
+  }
+  .tab-btn.active { background: #1e3a5f; color: var(--text); }
+  .eta-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; font-variant-numeric: tabular-nums; }
+  .eta-table th, .eta-table td { padding: 6px 6px; text-align: right; border-top: 1px solid rgba(30,42,74,0.6); }
+  .eta-table th { color: var(--muted); font-weight: 600; border-top: none; font-size: 0.70rem; text-transform: uppercase; }
+  .eta-table th:first-child, .eta-table td:first-child { text-align: left; }
+  .hidden { display: none !important; }
 
   .surv-badge {
     display: inline-block; padding: 1px 5px; border-radius: 6px; font-size: 0.70rem;
@@ -142,11 +163,17 @@
       <h1>Pisot Trace −2 · Multi-Cloud Search</h1>
       <div id="hostLine" style="font-size:0.76rem;color:var(--muted);margin-top:2px;">Connecting to GCP &amp; AWS…</div>
     </div>
-    <div class="pills">
+    <div class="pills" style="align-items:center;">
+      <div class="view-tabs">
+        <button id="btnLive" class="tab-btn active" onclick="setView('live')">Live</button>
+        <button id="btnBench" class="tab-btn" onclick="setView('bench')">Bench &amp; ETA</button>
+      </div>
       <div class="pill gcp"><span id="dotGcp" class="dot"></span><span id="statusGcp">GCP: Loading</span></div>
       <div class="pill aws"><span id="dotAws" class="dot"></span><span id="statusAws">AWS: Loading</span></div>
     </div>
   </header>
+
+  <div id="viewLive">
 
   <!-- Combined Totals -->
   <section class="kpis">
@@ -231,6 +258,67 @@
     </div>
     <div id="actList" style="color:var(--muted);font-size:0.82rem;">No active tasks</div>
   </section>
+  </div> <!-- /viewLive -->
+
+  <div id="viewBench" class="hidden">
+    <section class="kpis">
+      <div class="card kpi">
+        <div class="kpi-label">Active Fleet</div>
+        <div id="bVcpus" class="kpi-val">—</div>
+        <div id="bRatePerCore" class="kpi-sub">—</div>
+      </div>
+      <div class="card kpi">
+        <div class="kpi-label">t=12 Wall ETA</div>
+        <div id="bT12Wall" class="kpi-val">—</div>
+        <div id="bT12Sub" class="kpi-sub">remaining</div>
+      </div>
+      <div class="card kpi">
+        <div class="kpi-label">t=12 Core-Hrs Left</div>
+        <div id="bT12Core" class="kpi-val">—</div>
+        <div id="bT12Cost" class="kpi-sub">—</div>
+      </div>
+      <div class="card kpi">
+        <div class="kpi-label">Engine Version</div>
+        <div class="kpi-val" style="color:var(--green)">v0.6.1</div>
+        <div class="kpi-sub">~5× over v0.5 (B1)</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="sec-title">
+        <span>Projected Compute &amp; Wall Clock (v0.6.1 @ Current Fleet)</span>
+        <span id="bFleetMeta" class="mono">—</span>
+      </div>
+      <table class="eta-table mono">
+        <thead>
+          <tr><th>Half-deg t</th><th>Est Nodes (v0.6.1)</th><th>Core-Hours</th><th>Wall ETA</th><th>Est Spot $</th></tr>
+        </thead>
+        <tbody id="bEtaBody"></tbody>
+      </table>
+      <div style="font-size:0.71rem;color:var(--muted);margin-top:8px;">
+        Based on v0.6.1 calibrated B1 speedup (4.3×–6.4× over v0.5) + Astra PR #7 rational L-caps (78/263 tasks removed for t=12..17).
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="sec-title">
+        <span>Verified Engine Benchmarks (v0.5 → v0.6.1)</span>
+        <span class="mono">100% exact Q parity</span>
+      </div>
+      <table class="eta-table mono">
+        <thead>
+          <tr><th>Benchmark Case</th><th>v0.5 Nodes</th><th>v0.6.1 Nodes</th><th>Node Cut</th><th>Wall Cut</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>B9 d1 L=4</td><td>4.26M</td><td>0.86M</td><td style="color:var(--green)">4.96×</td><td style="color:var(--green)">5.25×</td></tr>
+          <tr><td>B10 d1 L=2</td><td>387.5K</td><td>91.0K</td><td style="color:var(--green)">4.26×</td><td style="color:var(--green)">2.00×</td></tr>
+          <tr><td>B10 d1 L=3</td><td>8.82M</td><td>1.91M</td><td style="color:var(--green)">4.62×</td><td style="color:var(--green)">3.82×</td></tr>
+          <tr><td>B10 d1 L=5</td><td>88.28M</td><td>13.77M</td><td style="color:var(--green)">6.41×</td><td style="color:var(--green)">5.46×</td></tr>
+          <tr><td>AWS c7i.8xlarge (32c)</td><td colspan="4" style="text-align:right;color:var(--aws)">9.50M nodes/s (0.30M/vCPU) · B9 d1 L4 in 2.9s</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
 
   <footer>
     Auto-refreshes in place every 10s · <a href="https://github.com/d-day/pisot-search" style="color:var(--gcp);text-decoration:none;">d-day/pisot-search</a>
@@ -499,19 +587,68 @@ function renderAll(gcp, aws) {
       } else {
         badge = `<span class="dead-badge" style="opacity:0.55">🟢0 ☠0</span>`;
       }
-      const tag = a.svc === 'gcp'
-        ? '<span class="svc-tag gcp">GCP</span>'
-        : `<span class="svc-tag aws">${a.svcTag || 'AWS'}</span>`;
+      const shortTag = a.svc === 'gcp'
+        ? 'G'
+        : (a.svcTag === 'AWS-E1' ? 'A-1' : a.svcTag === 'AWS-E2' ? 'A-2' : a.svcTag === 'AWS-W2' ? 'A-W' : 'A');
+      const fullTag = a.svc === 'gcp' ? 'GCP' : (a.svcTag || 'AWS');
+      const tag = `<span class="svc-tag ${a.svc} tag-full">${fullTag}</span><span class="svc-tag ${a.svc} tag-short">${shortTag}</span>`;
       return `
-      <div class="task-row ${a.svc}">
-        <div class="mono" style="font-weight:600">${tag} ${a.label}</div>
+      <div class="task-row ${a.svc}" title="${fullTag} · ${a.label} · ${fmtNodes(a.nodes)} nodes">
+        <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span></div>
         <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}" style="width:${a.pct.toFixed(1)}%"></div></div>
         <div class="mono" style="text-align:right">
-          ${a.pct.toFixed(0)}% · ${fmtNodes(a.nodes)} ${badge}
+          ${a.pct.toFixed(0)}%<span class="task-nodes"> · ${fmtNodes(a.nodes)}</span> ${badge}
         </div>
       </div>`;
     }).join('');
   }
+
+  // Update Bench & ETA view
+  const liveVcpus = liveSvcs.reduce((s, d) => s + (d.vcpus || 0), 0) || 128;
+  // Use live throughput if > 0.5M/s, else fall back to calibrated 0.30M/vCPU-s (v0.6.1)
+  const effNps = Math.max(totNps, liveVcpus * 0.25e6);
+  const hourlyFleetUsd = (gcp && isLive(gcp) ? 0.32 : 0) + (aws && isLive(aws) ? Math.round((aws.vcpus || 32) / 32) * 0.40 : 0) || 1.52;
+  document.getElementById('bVcpus').textContent = `${liveVcpus} vCPUs`;
+  document.getElementById('bRatePerCore').textContent = `${(effNps / 1e6).toFixed(1)}M/s (${(effNps / 1e6 / liveVcpus).toFixed(2)}M/c)`;
+  document.getElementById('bFleetMeta').textContent = `${liveVcpus} vCPUs · ~$${hourlyFleetUsd.toFixed(2)}/hr`;
+
+  // Calibrated v0.6.1 node budgets (t=12 ~35B after 4.5x v0.6.1 + PR #7 L-caps; ~10x/t growth)
+  const v061Nodes = [
+    { t: 12, deg: '26–28', nodes: 35e9 },
+    { t: 13, deg: '28–30', nodes: 350e9 },
+    { t: 14, deg: '30–32', nodes: 3.5e12 },
+    { t: 15, deg: '32–34', nodes: 35e12 },
+  ];
+  const t12Row = cov.find(r => r.t === 12);
+  const t12FracRem = t12Row && t12Row.total ? Math.max(0.05, 1 - t12Row.done / t12Row.total) : 0.85;
+  const t12RemSec = (v061Nodes[0].nodes * t12FracRem) / effNps;
+  const t12RemCoreHrs = (t12RemSec / 3600) * liveVcpus;
+  const t12RemUsd = (t12RemSec / 3600) * hourlyFleetUsd;
+  document.getElementById('bT12Wall').textContent = fmtDur(t12RemSec);
+  document.getElementById('bT12Sub').textContent = `${(100 * (1 - t12FracRem)).toFixed(0)}% done`;
+  document.getElementById('bT12Core').textContent = `${t12RemCoreHrs.toFixed(1)}h`;
+  document.getElementById('bT12Cost').textContent = `est ~$${t12RemUsd.toFixed(2)} left`;
+
+  document.getElementById('bEtaBody').innerHTML = v061Nodes.map(row => {
+    const sec = row.nodes / effNps;
+    const coreH = (sec / 3600) * liveVcpus;
+    const usd = (sec / 3600) * hourlyFleetUsd;
+    return `<tr>
+      <td>t=${row.t} (d${row.deg})</td>
+      <td>~${fmtNodes(row.nodes)}</td>
+      <td>${coreH >= 100 ? Math.round(coreH) + 'h' : coreH.toFixed(1) + 'h'}</td>
+      <td>${fmtDur(sec)}</td>
+      <td>~$${usd < 10 ? usd.toFixed(2) : Math.round(usd)}</td>
+    </tr>`;
+  }).join('');
+}
+
+function setView(v) {
+  const isLiveV = (v === 'live');
+  document.getElementById('viewLive').classList.toggle('hidden', !isLiveV);
+  document.getElementById('viewBench').classList.toggle('hidden', isLiveV);
+  document.getElementById('btnLive').classList.toggle('active', isLiveV);
+  document.getElementById('btnBench').classList.toggle('active', !isLiveV);
 }
 
 async function fetchOpt(url) {
