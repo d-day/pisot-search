@@ -23,7 +23,7 @@
   - `muse-resume/pipeline/worker.py` honors `--window` in `--s3-queue` mode (`4ac74eb`) and pre-claims `B0` twins alongside `A1` for local `qcache` dedupe.
 
 ## 2. Current State (as of 2026-12-20 09:55 EST)
-- **Progress:** `t = 12` is **~95% done** (`34+/38` cleared on GCP, `47` completed `t=12..13` objects in S3 `done/`); GCP has `483` synced rows (`t=12: 34`, `t=13: 10`), **`0` valid Pisots**.
+- **Progress:** `t = 12` is **complete**: all `26/26` tasks under certified caps are in the ledger (merged `a37c3b9`, 11:59 EST). `22` of its survivors are marked `BUDGET_EXCEEDED`, so they are still undecided. **`0` valid Pisots** found.
 - **Active Nodes (64 vCPUs):** GCP (`us-central1-a`) and `AWS-e2` (`us-east-2`) are running untouched (`v0.8` + PGO).
 - **Unwound Shards (2026-12-20):** `AWS-e1` (`480` rows, `22` splits, `1.05B` in-flight nodes) and `AWS-w2` (`470` rows, `10` splits, `39.77B` in-flight nodes) were snapshotted, extracted read-only via `AWS-e2`, archived with verified SHA-256 to S3 + local PC, synced into S3 `done/` (`+3` rows), and cleanly torn down (Spot requests cancelled, instances terminated, root volumes deleted; EBS snapshots retained pending redeploy). All `7` stale E1/W2 claims in S3 `claims/` were released while leaving `AWS-e2`'s `7` active claims untouched.
 - **Local Watchdog:** `PisotCloudWatchdog` (`cluster/all_shards_watchdog.sh`) updated to monitor only the live shards (`GCP` + `AWS-e2`). Checks each shard's live `status*.json` every 120s before restarting so cleanly finished (`active_tasks == 0 & completed_tasks > 0`) or budget-capped (`>= 95%`) VMs are **never** restarted in an idle-billing loop. Exits cleanly once all monitored shards finish/cap.
