@@ -182,6 +182,7 @@
         <span><span class="svc-tag aws">AWS</span> <span id="awsHost" class="mono" style="font-weight:500;color:var(--muted)">idle</span></span>
         <span id="awsCpu" class="mono" style="color:var(--aws)">—</span>
       </div>
+      <div id="awsNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
       <div class="svc-metrics">
         <div><div class="sm-lbl">Throughput</div><div id="awsNps" class="sm-val">—</div><div id="awsActNodes" class="sm-sub">—</div></div>
         <div><div class="sm-lbl">Run Cost</div><div id="awsCost" class="sm-val">—</div><div id="awsElapsed" class="sm-sub">—</div></div>
@@ -517,8 +518,18 @@ function mergeAwsFeeds(feeds) {
       else prev.done = Math.min(prev.total, prev.done + r.done);
     }
   }
+  const awsNodesEl = document.getElementById('awsNodesRow');
+  if (awsNodesEl) {
+    awsNodesEl.innerHTML = feeds.map(x => {
+      const liveNode = x.data && isLive(x.data);
+      const cls = liveNode ? 'live' : (x.data ? 'stale' : '');
+      const cpu = (liveNode && x.data.cpu_pct != null) ? ` ${x.data.cpu_pct.toFixed(0)}%` : '';
+      const vc = x.data ? `${x.data.vcpus || '?'}c` : 'off';
+      return `<span class="pill aws" style="padding:2px 7px;font-size:0.68rem;"><span class="dot ${cls}" style="width:6px;height:6px;"></span>${x.tag.replace('AWS-','')} ${vc}${cpu}</span>`;
+    }).join('');
+  }
   return {
-    host: `${use.length} AWS node${use.length > 1 ? 's' : ''}`,
+    host: `${use.length} instances (${vcpus} vCPUs)`,
     vcpus,
     cpu_pct,
     updated_ts: maxTs,
