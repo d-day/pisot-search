@@ -155,6 +155,46 @@
   }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   footer { font-size: 0.72rem; color: var(--muted); text-align: center; margin-top: 10px; }
+
+
+  /* Coverage heatmap (mockup-exact) */
+  .heat-card{background:linear-gradient(180deg,rgba(255,255,255,.025),transparent 40%) #111830;border:1px solid #1f2b4d;border-radius:14px;padding:18px;margin-bottom:12px}
+  .heat-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:6px 16px;margin-bottom:14px}
+  .heat-head h2{font-size:15px;font-weight:650}
+  .heat-hint{font-family:ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;color:#5f6f94}
+  .heat-legend{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;font-size:12px;color:#8d9cbd;margin-bottom:12px}
+  .heat-legend .li{display:inline-flex;align-items:center;gap:7px}
+  .heat-legend .sw{width:14px;height:14px;border-radius:4px;display:inline-block;text-align:center;font-size:10px;font-weight:700;line-height:14px}
+  .sw.done{background:#2ee6a8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}
+  .sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}
+  .quad-note{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:#5f6f94}
+  .heat-grid{display:grid;grid-template-columns:76px repeat(14,minmax(0,1fr)) 52px;gap:3px;align-items:stretch}
+  .colhead,.corner,.donehead{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#5f6f94;padding:2px 0 4px;text-align:center}
+  .corner{text-align:left}.donehead{text-align:right}
+  .colhead.peak{color:#2ee6a8;font-weight:700;border-top:2px solid rgba(46,230,168,.55)}
+  .rowlabel{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#c4d2ee;line-height:1.25;align-self:center}
+  .rowlabel small{display:block;font-size:10.5px;color:#5f6f94}
+  .rowpct{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#8d9cbd;text-align:right;align-self:center}
+  .rowpct.full{color:#2ee6a8;font-weight:700}
+  .hcell{position:relative;width:100%;aspect-ratio:1.25;min-height:34px;padding:2px;border:1px solid transparent;border-radius:7px;background:transparent;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:2px;cursor:pointer}
+  .hcell.peak{background:rgba(46,230,168,.07);border-color:rgba(46,230,168,.16)}
+  .hcell:hover,.hcell.selected{border-color:#38bdf8;background:rgba(56,189,248,.10)}
+  .hcell:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
+  .hquad{border-radius:3px}
+  .hquad.done{background:linear-gradient(145deg,#3df0b4,#1db982)}
+  .hquad.pending{background:#18223e;box-shadow:inset 0 0 0 1px #232f52}
+  .hquad.excluded{background:repeating-linear-gradient(45deg,#333c57 0 4px,#2a3350 4px 8px)}
+  .hquad.active-gcp{background:#38bdf8;box-shadow:0 0 9px rgba(56,189,248,.65);animation:heatPulse 1.6s infinite}
+  .hquad.active-aws1{background:#fbbf24;box-shadow:0 0 9px rgba(251,191,36,.65);animation:heatPulse 1.6s infinite}
+  .hquad.active-aws2{background:#f5a623;box-shadow:0 0 9px rgba(245,166,35,.65);animation:heatPulse 1.6s infinite}
+  .hquad.active-aws3{background:#ea580c;box-shadow:0 0 9px rgba(234,88,12,.65);animation:heatPulse 1.6s infinite}
+  @keyframes heatPulse{50%{opacity:.35}}
+  @media(prefers-reduced-motion:reduce){.hquad{animation:none!important}}
+  .hcell .x{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;color:#c7d2ea;text-shadow:0 1px 4px #000;pointer-events:none}
+  .peak-caption{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#2ee6a8;opacity:.85;text-align:center;margin-top:8px}
+  .cell-detail{background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:11px 14px;margin-top:12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.7;color:#c4d2ee;min-height:44px}
+  #heatTooltip{position:fixed;z-index:50;pointer-events:none;background:#0d1428;border:1px solid #2a3a66;border-radius:10px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.65;color:#c4d2ee;box-shadow:0 12px 32px rgba(0,0,0,.55);max-width:280px;opacity:0;transition:opacity .12s}
+  @media(max-width:640px){.heat-card{padding:14px 12px}.heat-grid{grid-template-columns:40px repeat(14,minmax(0,1fr)) 34px;gap:2px}.rowlabel{font-size:11px}.rowlabel small{display:none}.rowpct{font-size:10.5px}.colhead{font-size:9.5px}.hcell{min-height:24px;padding:1px;gap:1px;border-radius:4px}.hcell .x{font-size:11px}.quad-note{margin-left:0;width:100%}}
 </style>
 </head>
 <body>
@@ -240,6 +280,29 @@
     </div>
     <svg id="spark" class="chart" viewBox="0 0 400 115" preserveAspectRatio="none"></svg>
   </section>
+
+
+  <!-- Coverage Heatmap: t x L, quadrants Aδ0 Aδ1 / Bδ0 Bδ1 -->
+  <section class="heat-card">
+    <div class="heat-head">
+      <h2>Coverage heatmap — where the proof stands</h2>
+      <span class="heat-hint">t = half-degree · d = 2t+3 · caps_mode=certified</span>
+    </div>
+    <div class="heat-legend">
+      <span class="li"><span class="sw done"></span>done</span>
+      <span class="li"><span class="sw gcp"></span>active · GCP</span>
+      <span class="li"><span class="sw aws1"></span>active · AWS1</span>
+      <span class="li"><span class="sw aws2"></span>active · AWS2</span>
+      <span class="li"><span class="sw aws3"></span>active · AWS3</span>
+      <span class="li"><span class="sw pending"></span>pending</span>
+      <span class="li"><span class="sw excluded">✕</span>excluded by branch caps</span>
+      <span class="quad-note">each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1</span>
+    </div>
+    <div class="heat-grid" id="heatGrid" role="grid" aria-label="Coverage by half-degree t and L"></div>
+    <div class="peak-caption">▲ L = 4–7 is the peak-cost band — most of the remaining work lives in those four columns</div>
+    <div class="cell-detail" id="heatDetail" aria-live="polite"></div>
+  </section>
+  <div id="heatTooltip"></div>
 
   <!-- Coverage by t -->
   <section class="card">
@@ -565,6 +628,8 @@ function renderAll(gcp, aws) {
     </div>`;
   }).join('');
 
+  renderHeatmap(gcp, aws, cov);
+
   const nGcp = tagged.filter(x => x.svc === 'gcp').length;
   const nAws = tagged.filter(x => x.svc === 'aws').length;
   document.getElementById('actMeta').textContent = `${tagged.length} active (GCP ${nGcp} · AWS ${nAws})`;
@@ -642,6 +707,107 @@ function renderAll(gcp, aws) {
     </tr>`;
   }).join('');
 }
+
+
+/* Coverage heatmap — mockup-exact rendering, live data.
+   Clusters: GCP (one feed) + AWS1/AWS2/AWS3 = AWS-E1/E2/W2 (three feeds,
+   merged by mergeAwsFeeds with svcTag per active_task). One quadrant shows one
+   owner color: if several clusters work it, the highest-pct one wins and the
+   others are named in tooltip/detail. Excluded staircase: branch-cap
+   thresholds THR[t], quadrants excluded Bδ1, Bδ0, Aδ1, Aδ0; live active/done
+   state overrides the staircase. coverage_cells in a feed overrides all. */
+const HEAT_THR = {8:5,9:5,10:6,11:6,12:7,13:7,14:8,15:8,16:9,17:9};
+const HEAT_EXCL_ORDER = ['B1','B0','A1','A0'];
+const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
+  'AWS-E1':{name:'AWS1',cls:'active-aws1',color:'#fbbf24'},
+  'AWS-E2':{name:'AWS2',cls:'active-aws2',color:'#f5a623'},
+  'AWS-W2':{name:'AWS3',cls:'active-aws3',color:'#ea580c'} };
+let heatSelected = '12|5';
+function renderHeatmap(gcp, aws, cov) {
+  const quads = ['A0','A1','B0','B1'];
+  const qLabel = q => q[0] + 'δ' + q[1];
+  const act = new Map();
+  const addAct = (tasks, tag) => { for (const a of (tasks || [])) {
+    if (a.t == null || a.L == null || !a.case) continue;
+    const k = `${a.t}|${a.L}|${a.case}${a.delta}`;
+    if (!act.has(k)) act.set(k, []);
+    act.get(k).push({ tag: a.svcTag || tag, pct: a.pct || 0, nodes: a.nodes || 0 });
+  }};
+  if (gcp && isLive(gcp)) addAct(gcp.active_tasks, 'GCP');
+  if (aws && isLive(aws)) addAct(aws.active_tasks, 'AWS-E1');
+  const cells = new Map();
+  for (const d of [gcp, aws].filter(Boolean))
+    for (const c of (d.coverage_cells || [])) cells.set(`${c.t}|${c.L}|${c.case}${c.delta}`, c);
+  const covByT = new Map(cov.map(r => [r.t, r]));
+  const stateOf = (t, L, q) => {
+    const k = `${t}|${L}|${q}`, c = cells.get(k), a = act.get(k);
+    if (a && a.length) { const o = [...a].sort((x,y) => y.pct - x.pct)[0];
+      return { st:'active', owner:o, others:a.filter(x => x !== o) }; }
+    if (c && c.state) return { st:c.state };
+    const nExcl = Math.max(0, Math.min(4, L - (HEAT_THR[t] ?? 99) + 1));
+    if (HEAT_EXCL_ORDER.slice(0, nExcl).includes(q)) return { st:'excluded' };
+    if (covByT.get(t) && covByT.get(t).done >= covByT.get(t).total) return { st:'done' };
+    return { st:'pending' };
+  };
+  const statusHtml = (t, L, q) => {
+    const s = stateOf(t, L, q);
+    if (s.st === 'done') return `<span style="color:#2ee6a8">done</span>`;
+    if (s.st === 'active') { const cl = HEAT_CLUSTER[s.owner.tag] || HEAT_CLUSTER['AWS-E1'];
+      let h = `<span style="color:${cl.color}">active ${cl.name} · ${s.owner.pct.toFixed(0)}% · ${fmtNodes(s.owner.nodes)} nodes</span>`;
+      if (s.others.length) h += ' (+ ' + s.others.map(o => `${(HEAT_CLUSTER[o.tag]||{}).name || o.tag} ${o.pct.toFixed(0)}%`).join(', ') + ')';
+      return h; }
+    if (s.st === 'excluded') return `<span style="color:#9aa8c7">excluded ✕ (branch cap)</span>`;
+    return `<span style="color:#8d9cbd">pending</span>`;
+  };
+  const detailHtml = (t, L) =>
+    `<b style="color:#e7edf9">t=${t} (d=${2*t+3}) · L=${L}</b> · ` +
+    quads.map(q => `${qLabel(q)} ${statusHtml(t, L, q)}`).join(' · ');
+  let html = '<div class="corner">t \ L</div>' +
+    Array.from({length:14}, (_, i) => i + 2).map(L =>
+      `<div class="colhead${L>=4&&L<=7?' peak':''}">${L}</div>`).join('') +
+    '<div class="donehead">done</div>';
+  for (let t = 8; t <= 17; t++) {
+    let doneQ = 0, liveQ = 0, row = '';
+    for (let L = 2; L <= 15; L++) {
+      const sts = quads.map(q => stateOf(t, L, q));
+      const excl = sts.filter(s => s.st === 'excluded').length;
+      doneQ += sts.filter(s => s.st === 'done').length;
+      liveQ += 4 - excl;
+      const qs = sts.map(s => {
+        const cls = s.st === 'active' ? (HEAT_CLUSTER[s.owner.tag] || HEAT_CLUSTER['AWS-E1']).cls : s.st;
+        return `<div class="hquad ${cls}"></div>`;
+      }).join('');
+      row += `<button type="button" class="hcell${L>=4&&L<=7?' peak':''}${heatSelected===t+'|'+L?' selected':''}" data-t="${t}" data-l="${L}" aria-label="t ${t}, L ${L} coverage cell">${qs}${excl===4?'<span class="x">✕</span>':''}</button>`;
+    }
+    const pct = liveQ ? Math.round(100 * doneQ / liveQ) : 100;
+    html += `<div class="rowlabel">t=${t}<small>d=${2*t+3}</small></div>` + row +
+      `<div class="rowpct${pct>=100?' full':''}">${pct}%</div>`;
+  }
+  const grid = document.getElementById('heatGrid');
+  grid.innerHTML = html;
+  const tip = document.getElementById('heatTooltip');
+  const showDetail = (t, L) => { document.getElementById('heatDetail').innerHTML = detailHtml(t, L); };
+  const [st, sl] = heatSelected.split('|').map(Number);
+  showDetail(st, sl);
+  grid.querySelectorAll('.hcell').forEach(el => {
+    const t = +el.dataset.t, L = +el.dataset.l;
+    el.addEventListener('click', () => {
+      heatSelected = t + '|' + L;
+      grid.querySelectorAll('.hcell.selected').forEach(x => x.classList.remove('selected'));
+      el.classList.add('selected'); showDetail(t, L); tip.style.opacity = 0;
+    });
+    el.addEventListener('focus', () => showDetail(t, L));
+    el.addEventListener('mousemove', e => {
+      tip.innerHTML = `<b style="color:#e7edf9">t=${t} (d=${2*t+3}) · L=${L}</b><br>` +
+        quads.map(q => `${qLabel(q)} ${statusHtml(t, L, q)}`).join('<br>');
+      tip.style.left = Math.min(e.clientX + 16, innerWidth - 296) + 'px';
+      tip.style.top = Math.min(e.clientY + 16, innerHeight - 150) + 'px';
+      tip.style.opacity = 1;
+    });
+    el.addEventListener('mouseleave', () => tip.style.opacity = 0);
+  });
+}
+addEventListener('scroll', () => { const tip = document.getElementById('heatTooltip'); if (tip) tip.style.opacity = 0; }, { passive:true });
 
 function setView(v) {
   const isLiveV = (v === 'live');
@@ -722,6 +888,7 @@ function mergeAwsFeeds(feeds) {
     est_usd: valid.reduce((s, x) => s + (x.data.est_usd || 0), 0),
     cum_elapsed_sec: Math.max(0, ...valid.map(x => x.data.cum_elapsed_sec ?? x.data.elapsed_sec ?? 0)),
     coverage_by_t: [...covMap.values()],
+    coverage_cells: valid.flatMap(x => (x.data.coverage_cells || []).map(c => ({ ...c, svcTag: x.tag }))),
     active_tasks,
     history,
   };
