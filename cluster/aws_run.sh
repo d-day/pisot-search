@@ -12,7 +12,7 @@ set -euo pipefail
 
 export PATH="$HOME/.local/bin:$PATH"
 
-REGION="${REGION:-us-east-2}"
+REGION="${REGION:-us-east-1}"
 VM_NAME="${VM_NAME:-pisot-aws-t13}"
 T_MIN="${T_MIN:-13}"
 T_MAX="${T_MAX:-13}"
@@ -25,7 +25,7 @@ MAX_BUDGET_USD="${MAX_BUDGET_USD:-12}"
 INSTANCE_TYPE="${INSTANCE_TYPE:-}"
 KEY_NAME="${KEY_NAME:-pisot-ssh}"
 SG_NAME="${SG_NAME:-pisot-sg}"
-SSH_KEY="$HOME/.ssh/aws_${KEY_NAME}.pem"
+SSH_KEY="$HOME/.ssh/aws_${KEY_NAME}_${REGION}.pem"
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 STATUS_BUCKET="${STATUS_BUCKET:-pisot-search-status-${ACCOUNT_ID}}"

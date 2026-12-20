@@ -584,7 +584,12 @@ double hzm_[64], azlm_[64], azm_[64], szm_[64], lpd_[64];   // magnitudes (doubl
 int hz_ok_[64];
 long double tp_B_[64];        // |A_j| <= L*C(2t,j)
 long double tp_sw_[4][64];    // sqrt(|kappa_k|) per member
-long long tp_prunes=0, tp_nodes=0;
+long long tp_prunes=0, tp_nodes=0, ep_prunes=0;
+int ep_on=1;
+typedef struct { int ok; double r, d0, d1, err; } ep_coef_t;
+ep_coef_t ep_cf_[64][4];
+int ep_ready_[64];
+__int128 ep_href0_[64];
 #define TPU 8
 typedef struct { long double n0,n1,n2,d0,d1,d2,d1a,e0,e1,e2; } tp_coef_t;
 // exact-or-correctly-rounded __int128 -> long double without the libgcc call on the fast path
@@ -662,9 +667,17 @@ static int tp_build(int n, __int128 x0, long double *gb, long double *gx, long d
 // X = A_n - x0:  P(X) >= ( |n0 + n1 X + n2 X^2| - (e0 + e1|X| + e2 X^2) )_+^2 / ((d0 + 2 d1 X + d2 X^2)(1+gam)).
 static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
   tp_ready_[n]=0;
+  ep_ready_[n]=0;
+  for(int q=0;q<4;q++) ep_cf_[n][q].ok=0;
   long double gb[64], gx[64], G[64][TPU];
   int u = t-n, R = tp_build(n, x0, gb, gx, G);
   if(R <= u) return;
+  if(ep_on && mode==MODE_B1 && u>=2 && u<=4){
+    __int128 href = 0;
+    for(int j=0;j<n;j++) href += (j&1) ? -2*AZ_[j] : 2*AZ_[j];
+    href += (n&1) ? -2*x0 : 2*x0;
+    ep_href0_[n] = href;
+  }
   const long double gam = 256.0L*1.0842021724855044e-19L;
   for(int q=0;q<tp_nm;q++){
     int rows[64], nr=0;
@@ -738,6 +751,63 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
         c.e1 += (fabsl(eg) + gam*sg)*tp_B_[n+1+i];
       }
       tp_cf_[n][q][v]=c;
+    }
+    // Astra Round-2.5 endpoint-first 1D QR projection for Odd Case B (B1), u = t-n in {2,3,4}.
+    // Orthogonalize C[u-1] (A_t column, delta H(-1) = (-1)^t) against the (u-1)-dim zero-endpoint
+    // subspace U[i] = C[i] + 2*(-1)^{u-1-i}*C[u-1] in long double; shared across all sibling E!
+    if(ep_on && mode==MODE_B1 && u>=2 && u<=4){
+      long double U[4][64], Qm[4][64];
+      for(int i=0;i<u-1;i++){
+        long double sgn = ((u - 1 - i) & 1) ? 2.0L : -2.0L;
+        for(int a=0;a<nr;a++) U[i][a] = C[i][a] + sgn * C[u-1][a];
+      }
+      int nm = 0;
+      for(int i=0;i<u-1;i++){
+        long double col[64], n0 = 0.0L;
+        for(int a=0;a<nr;a++){ col[a] = U[i][a]; n0 += col[a]*col[a]; }
+        if(n0 <= 0.0L) continue;
+        for(int pass=0;pass<2;pass++) for(int z=0;z<nm;z++){
+          long double d = 0.0L;
+          for(int a=0;a<nr;a++) d += Qm[z][a]*col[a];
+          for(int a=0;a<nr;a++) col[a] -= d*Qm[z][a];
+        }
+        long double n1 = 0.0L;
+        for(int a=0;a<nr;a++) n1 += col[a]*col[a];
+        if(n1 <= 1e-24L * n0) continue;
+        n1 = sqrtl(n1);
+        for(int a=0;a<nr;a++) Qm[nm][a] = col[a] / n1;
+        nm++;
+      }
+      long double vend[64], c0 = 0.0L;
+      for(int a=0;a<nr;a++){ vend[a] = C[u-1][a]; c0 += vend[a]*vend[a]; }
+      for(int pass=0;pass<2;pass++) for(int z=0;z<nm;z++){
+        long double d = 0.0L;
+        for(int a=0;a<nr;a++) d += Qm[z][a]*vend[a];
+        for(int a=0;a<nr;a++) vend[a] -= d*Qm[z][a];
+      }
+      long double r2 = 0.0L;
+      for(int a=0;a<nr;a++) r2 += vend[a]*vend[a];
+      if(c0 > 0.0L && r2 > 1e-20L * c0){
+        long double r = sqrtl(r2), qend[64], e_orth = 0.0L, d0 = 0.0L, d1 = 0.0L;
+        for(int a=0;a<nr;a++) qend[a] = vend[a] / r;
+        for(int i=0;i<u-1;i++){
+          long double d = 0.0L;
+          for(int a=0;a<nr;a++) d += qend[a]*U[i][a];
+          e_orth += fabsl(d) * tp_B_[n+1+i];
+        }
+        int vv = vars[0];
+        for(int a=0;a<nr;a++){
+          long double bba = gb[rows[a]] + (long double)ck_offt_[vv][n+1+rows[a]];
+          d0 += qend[a] * sw[a] * bba;
+          d1 += qend[a] * sw[a] * gx[rows[a]];
+        }
+        ep_cf_[n][q].ok = 1;
+        ep_cf_[n][q].r = (double)r;
+        ep_cf_[n][q].d0 = (double)d0;
+        ep_cf_[n][q].d1 = (double)d1;
+        ep_cf_[n][q].err = (double)e_orth + 1e-9;
+        ep_ready_[n] = 1;
+      }
     }
   }
   tp_ready_[n]=1; tp_nodes++;
@@ -983,6 +1053,52 @@ void rec(int k,double *g,double *roots){
         if(!vdead) dead = 0;
       }
       if(dead){ tp_prunes++; continue; }
+      // Astra Round-2.5 endpoint-first 1D integer + B1 parity-penalty cut (u = t-n in {2,3,4})
+      if(ep_ready_[n]){
+        double x = cn + ck_offt_[1][n], x2 = x*x;
+        double F = cur_F0 * (1.0 + 1e-6), N = 2.0 * (double)t;
+        double Sq[4], yq[4]; int act_q[4], nact = 0;
+        long long blo = -9000000000000000000LL, bhi = 9000000000000000000LL;
+        int ep_dead = 0;
+        for(int q=0;q<tp_nm;q++){
+          if(!ep_cf_[n][q].ok) continue;
+          double pen = tp_pen(n, q, 0, X);
+          int m = tp_mem_[q];
+          double bnd = ck_const_[1][m] + ck_s_[1][n-1][m] + ck_kap_T_[n][m]*x2 - pen;
+          double S = bnd - tp_req[0] + 1e-5*(1.0 + fabs(bnd));
+          if(S < 0.0){ ep_dead = 1; break; }
+          double y = ep_cf_[n][q].d0 + ep_cf_[n][q].d1 * (double)X;
+          double h = sqrt(S) + ep_cf_[n][q].err;
+          double r = ep_cf_[n][q].r;
+          long long lq = (long long)ceil((-h - y) / r);
+          long long hq = (long long)floor((h - y) / r);
+          if(lq > blo) blo = lq;
+          if(hq < bhi) bhi = hq;
+          Sq[nact] = S; yq[nact] = y; act_q[nact] = q; nact++;
+        }
+        if(ep_dead || (nact > 0 && blo > bhi)){ ep_prunes++; continue; }
+        if(nact > 0 && (bhi - blo) <= 512){
+          __int128 href = ep_href0_[n] + 2*(__int128)(E - tp_E0);
+          int alive = 0;
+          for(long long b0 = blo; b0 <= bhi; b0++){
+            __int128 m128 = href + ((t&1) ? -(__int128)b0 : (__int128)b0);
+            if(m128 < 1) continue;
+            double mv = (double)m128;
+            double pv = ((m128 & 1) ? 1.0 : 2.0);
+            if(mv * F <= pv) continue;
+            double epen = -N * log1p(-pv / (mv * F));
+            int ok = 1;
+            for(int j=0;j<nact;j++){
+              int q = act_q[j];
+              double dv = fabs(yq[j] + ep_cf_[n][q].r * (double)b0) - ep_cf_[n][q].err;
+              double cost = (dv > 0.0) ? (dv * dv) : 0.0;
+              if(cost + epen > Sq[j]){ ok = 0; break; }
+            }
+            if(ok){ alive = 1; break; }
+          }
+          if(!alive){ ep_prunes++; continue; }
+        }
+      }
     }
 
     // --- Pre-root-finding exact in-tree prunes (n >= 2) ---
@@ -1208,6 +1324,8 @@ int main(int argc,char**argv){
     if(vb && vb[0]=='0') vb_on = 0;
     const char *tpe=getenv("ENUM_Q_TAIL");
     if(tpe && tpe[0]=='0') tp_on = 0;
+    const char *epe=getenv("ENUM_Q_EP_CUT");
+    if(epe && epe[0]=='0') ep_on = 0;
     const char *lfe=getenv("ENUM_Q_LEAF_FACTORED");
     if(lfe && lfe[0]=='0') lf_on = 0;
     const char *ae=getenv("ENUM_Q_ASTRA");
@@ -1575,7 +1693,7 @@ int main(int argc,char**argv){
   if(vb_on && mode!=MODE_RAW) fprintf(stderr," vb_prunes=%lld vb_infeasible=%lld ck_range_cut=%lld bank=%d",vb_prunes,vb_infeasible,ck_range_cut,ck_nb);
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
   if(astra_on && mode!=MODE_RAW && !smode) fprintf(stderr," astra_calls=%lld astra_prunes=%lld astra_bhits=%lld",astra_calls,astra_prunes,astra_budget_hits);
-  if(tp_on && vb_on && mode!=MODE_RAW && !smode) fprintf(stderr," tail_nodes=%lld tail_prunes=%lld",tp_nodes,tp_prunes);
+  if(tp_on && vb_on && mode!=MODE_RAW && !smode) fprintf(stderr," tail_nodes=%lld tail_prunes=%lld ep_prunes=%lld",tp_nodes,tp_prunes,ep_prunes);
   if(smode) fprintf(stderr," smode nS=%d nF=%d t_full=%d sm_prunes=%lld sm_leaf_rej=%lld",sm_nS,sm_nF,sm_tfull,sm_prunes,sm_leaf_rej);
   fprintf(stderr,"\n");
   return 0;
