@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% block content %}
+<section class="card" style="max-width:390px;margin:15vh auto;border-top:3px solid var(--gcp)">
+<small class="blue">PISOT TRACE −2 &nbsp; / &nbsp; PRIVATE</small><h1>Fleet control</h1>
+<p>Sign in with your authorized Google account.</p>
+<div id="g_id_onload" data-client_id="{{client}}" data-nonce="{{nonce}}" data-callback="login" data-auto_prompt="false"></div>
+<div class="g_id_signin" data-theme="filled_blue"></div><p id="msg"></p>
+<a href="https://d-day.github.io/pisot-search/dashboard.html">← Live dashboard</a></section>
+<script>async function login({credential}){const r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({credential})});if(r.ok)location.reload();else document.querySelector('#msg').textContent='Access denied. Reload to try again.'}</script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>{% endblock %}
