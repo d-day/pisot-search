@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+# Shared helpers for the cluster/ops scripts. Source this file; do not run it.
+# Run the scripts from WSL or Linux with `aws` and `gcloud` installed and signed in.
+
+OPS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$OPS_DIR/../.." && pwd)"
+export PATH="$HOME/.local/bin:$HOME/google-cloud-sdk/bin:$PATH"
+export AWS_PAGER=""
+
+DRY_RUN="${DRY_RUN:-0}"; YES=0; NO_WAIT=0; NOW=0; FORCE=0; CHECK=0; NO_ARCHIVE=0
+DRAIN_WAIT="${DRAIN_WAIT:-210}"        # seconds to let a planned stop finish in-flight work
+SSH_WAIT="${SSH_WAIT:-600}"            # seconds to wait for a node to accept SSH
+POLL="${POLL:-5}"
+SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15
+          -o ServerAliveInterval=15 -o LogLevel=ERROR)
+
+die()  { echo "error: $*" >&2; exit 1; }
+warn() { echo "warning: $*" >&2; }
+say()  { echo "$*"; }
+
+# Mutating commands go through run(); with --dry-run they are only printed.
+run() {
+  if [ "$DRY_RUN" = 1 ]; then printf '[dry-run]'; printf ' %q' "$@"; printf '\n'; return 0; fi
+  "$@"
+}
+
+confirm() {
+  [ "$YES" = 1 ] && return 0
+  [ -t 0 ] || die "confirmation needed but input is not interactive; pass --yes"
+  local a; read -r -p "$1 [y/N] " a; [[ "$a" == [yY]* ]]
+}
+confirm_typed() {
+  [ "$YES" = 1 ] && return 0
+  [ -t 0 ] || die "confirmation needed but input is not interactive; pass --yes"
+  local a; read -r -p "$1 Type '$CLUSTER' to confirm: " a; [ "$a" = "$CLUSTER" ]
+}
+
+# ---- cluster files ---------------------------------------------------------
+list_clusters() { local f; for f in "$OPS_DIR"/clusters/*.env; do [ -e "$f" ] && basename "$f" .env; done; }
+
+load_cluster() {
+  CLUSTER="$1"
+  local f="$OPS_DIR/clusters/$CLUSTER.env"
+  [ -r "$f" ] || die "no cluster file clusters/$CLUSTER.env (copy clusters/$CLUSTER.env.example and fill it in)"
+  set -a; . "$f"; set +a
+  : "${PISOT_NODE_NAME:=$CLUSTER}" "${PISOT_REPO_URL:=https://github.com/d-day/pisot-search.git}" "${PISOT_REF:=main}"
+  export PISOT_NODE_NAME PISOT_REPO_URL PISOT_REF
+  case "${PROVIDER:-}" in
+    aws) : "${AWS_REGION:?set AWS_REGION in $f}" "${AWS_INSTANCE_TYPE:?set AWS_INSTANCE_TYPE in $f}" ;;
+    gcp) : "${GCP_PROJECT:?set GCP_PROJECT in $f}" "${GCP_ZONE:?set GCP_ZONE in $f}" \
+           "${GCP_INSTANCE:?set GCP_INSTANCE in $f}" "${GCP_MACHINE_TYPE:?set GCP_MACHINE_TYPE in $f}" ;;
+    local) ;;
+    *) die "PROVIDER must be aws, gcp or local in $f" ;;
+  esac
+  # How to talk to the node's service. Strings are run by a shell ON the node
+  # (over ssh, or locally for PROVIDER=local), so $HOME below expands there.
+  case "$PROVIDER" in
+    local) SYSTEMCTL="systemctl --user"; JOURNAL="journalctl --user -u pisot-node"
+           NODE_SRC='$HOME/.pisot/src'; NODE_HOME='$HOME/.pisot'; RUN_AS=""; SUDO=""
+           NODE_ENV_LOAD='set -a; . "$HOME/.pisot/node.env"; set +a; ' ;;
+    *)     SYSTEMCTL="sudo systemctl"; JOURNAL="journalctl -u pisot-node"
+           NODE_SRC=/opt/pisot/src; NODE_HOME=/var/lib/pisot; RUN_AS="sudo -u pisot"; SUDO="sudo"
+           NODE_ENV_LOAD="" ;;
+  esac
+}
+
+# Render every PISOT_* variable of the cluster file as /etc/pisot/node.env.
+render_node_env() {
+  local v val
+  for v in $(compgen -v PISOT_ | sort); do
+    val="${!v}"
+    [[ "$val" =~ [[:space:]\'\"\$\`\\] ]] && die "$v contains a space or quote; node.env values must be plain"
+    printf '%s=%s\n' "$v" "$val"
+  done
+}
+
+# First-boot script: write the config, fetch the code, hand over to bootstrap.sh.
+make_userdata() {
+  local envtext; envtext="$(render_node_env)" || exit 1
+  cat <<EOF
+#!/bin/bash
+set -eu
+[ -f /var/lib/pisot/.bootstrapped ] && exit 0
+export DEBIAN_FRONTEND=noninteractive
+command -v git >/dev/null 2>&1 || { apt-get update -qq; apt-get install -y -qq git; }
+mkdir -p /etc/pisot /opt/pisot
+cat > /etc/pisot/node.env <<'PISOT_NODE_ENV_EOF'
+$envtext
+PISOT_NODE_ENV_EOF
+[ -d /opt/pisot/src/.git ] || git clone --quiet --depth 1 --branch "$PISOT_REF" "$PISOT_REPO_URL" /opt/pisot/src
+bash /opt/pisot/src/cluster/node/bootstrap.sh >> /var/log/pisot-bootstrap.log 2>&1
+EOF
+}
+
+# ---- provider layer --------------------------------------------------------
+aws_cli() { aws --region "$AWS_REGION" "$@"; }
+
+aws_id() {
+  if [ -n "${AWS_NODE_ID:-}" ]; then echo "$AWS_NODE_ID"; return; fi
+  aws_cli ec2 describe-instances --filters "Name=tag:pisot-cluster,Values=$CLUSTER" \
+    "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+    --query 'Reservations[].Instances[].InstanceId' --output text | awk '{print $1}'
+}
+
+# none | pending | running | stopping | stopped | terminated | (gcp: PROVISIONING STAGING SUSPENDING ...)
+node_state() {
+  local id st
+  case "$PROVIDER" in
+    aws) id="$(aws_id)"; [ -z "$id" ] && { echo none; return; }
+         st="$(aws_cli ec2 describe-instances --instance-ids "$id" \
+               --query 'Reservations[0].Instances[0].State.Name' --output text 2>/dev/null)" || st=none
+         echo "${st:-none}" ;;
+    local) local a; a="$(systemctl --user is-active pisot-node 2>/dev/null)"
+           if [ "$a" = inactive ] || [ "$a" = failed ] || [ -z "$a" ]; then
+             systemctl --user cat pisot-node >/dev/null 2>&1 || { echo none; return; }
+           fi
+           case "$a" in active|activating|reloading) echo running ;; deactivating) echo stopping ;; *) echo stopped ;; esac ;;
+    gcp) st="$(gcloud compute instances describe "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" \
+               --format='value(status)' 2>/dev/null)" || st=""
+         case "$st" in "") echo none ;; RUNNING) echo running ;; TERMINATED) echo stopped ;;
+                       PROVISIONING|STAGING) echo pending ;; STOPPING|SUSPENDING) echo stopping ;; *) echo "$st" ;; esac ;;
+  esac
+}
+node_exists() { case "$(node_state)" in none|terminated) return 1 ;; *) return 0 ;; esac; }
+
+node_start() {
+  case "$PROVIDER" in
+    aws) run aws_cli ec2 start-instances --instance-ids "$(aws_id)" >/dev/null ;;
+    gcp) run gcloud compute instances start "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet ;;
+    local) run systemctl --user start --no-block pisot-node ;;
+  esac
+}
+node_stop_cloud() {
+  case "$PROVIDER" in
+    aws) run aws_cli ec2 stop-instances --instance-ids "$(aws_id)" >/dev/null ;;
+    gcp) run gcloud compute instances stop "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet ;;
+    local) run systemctl --user stop pisot-node ;;   # no machine to power off; the service is the node
+  esac
+}
+node_terminate() {
+  case "$PROVIDER" in
+    aws) local id sir; id="$(aws_id)"
+         sir="$(aws_cli ec2 describe-instances --instance-ids "$id" \
+                --query 'Reservations[0].Instances[0].SpotInstanceRequestId' --output text 2>/dev/null)"
+         if [ -n "$sir" ] && [ "$sir" != None ]; then
+           run aws_cli ec2 cancel-spot-instance-requests --spot-instance-request-ids "$sir" >/dev/null
+         fi
+         run aws_cli ec2 terminate-instances --instance-ids "$id" >/dev/null ;;
+    gcp) run gcloud compute instances delete "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" \
+           --delete-disks=all --quiet ;;
+    local) run systemctl --user disable --now pisot-node
+           run rm -f "$HOME/.config/systemd/user/pisot-node.service"
+           run systemctl --user daemon-reload
+           case "$HOME/.pisot" in /*/.pisot) run rm -rf "$HOME/.pisot" ;; *) die "refusing to delete odd path" ;; esac ;;
+  esac
+}
+
+node_ssh() {   # node_ssh 'shell command' -- runs as the admin user (ubuntu / your gcloud user)
+  case "$PROVIDER" in
+    local) bash -c "$1" ;;
+    aws) local ip; ip="$(aws_cli ec2 describe-instances --instance-ids "$(aws_id)" \
+                     --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)"
+         [ -n "$ip" ] && [ "$ip" != None ] || return 255
+         : "${AWS_SSH_KEY:?set AWS_SSH_KEY (path to the private key) in the cluster file}"
+         ssh "${SSH_OPTS[@]}" -i "$AWS_SSH_KEY" "ubuntu@$ip" "$1" ;;
+    gcp) gcloud compute ssh "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet \
+           --command "$1" -- "${SSH_OPTS[@]}" ;;
+  esac
+}
+node_scp_from() {   # node_scp_from /remote/file /local/dir
+  case "$PROVIDER" in
+    local) cp "$(bash -c "echo $1")" "$2" ;;
+    aws) local ip; ip="$(aws_cli ec2 describe-instances --instance-ids "$(aws_id)" \
+                     --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)"
+         scp "${SSH_OPTS[@]}" -i "$AWS_SSH_KEY" "ubuntu@$ip:$1" "$2" ;;
+    gcp) gcloud compute scp --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet "$GCP_INSTANCE:$1" "$2" ;;
+  esac
+}
+
+# ---- waiting ---------------------------------------------------------------
+wait_state() {  # wait_state running 300
+  [ "$DRY_RUN" = 1 ] && return 0
+  local want="$1" secs="$2" end=$(( SECONDS + $2 )) st
+  while [ "$SECONDS" -lt "$end" ]; do
+    st="$(node_state)"; [ "$st" = "$want" ] && return 0
+    sleep "$POLL"
+  done
+  return 1
+}
+wait_ssh() {
+  [ "$DRY_RUN" = 1 ] && return 0
+  local end=$(( SECONDS + SSH_WAIT ))
+  while [ "$SECONDS" -lt "$end" ]; do node_ssh true >/dev/null 2>&1 && return 0; sleep "$POLL"; done
+  return 1
+}
+wait_service() {
+  [ "$DRY_RUN" = 1 ] && return 0
+  local end=$(( SECONDS + ${1:-900} )) st n
+  while [ "$SECONDS" -lt "$end" ]; do
+    st="$(node_ssh "$SYSTEMCTL is-active pisot-node" 2>/dev/null)"
+    case "$st" in active) return 0 ;; failed) return 1 ;; esac
+    n="$(node_ssh "$SYSTEMCTL show -p NRestarts --value pisot-node" 2>/dev/null)"
+    [ "${n:-0}" -ge 3 ] 2>/dev/null && { warn "$CLUSTER: the service keeps failing and restarting"; return 1; }
+    sleep "$POLL"
+  done
+  return 1
+}
+
+# Ask the worker to finish what it is doing, then stop the service.
+#   patient (default): up to DRAIN_WAIT seconds for in-flight subtasks to finish.
+#   short:             the normal 30s drain (same as a cloud preemption).
+drain_node() {  # drain_node patient|short
+  [ "$DRY_RUN" = 1 ] && { echo "[dry-run] drain $CLUSTER ($1)"; return 0; }
+  if [ "$1" = patient ]; then
+    node_ssh "$SYSTEMCTL kill --kill-whom=main -s USR1 pisot-node 2>/dev/null; \
+              for i in \$(seq 1 $(( DRAIN_WAIT / 3 ))); do $SYSTEMCTL is-active --quiet pisot-node || exit 0; sleep 3; done; exit 1" \
+      || warn "$CLUSTER: patient drain did not finish in ${DRAIN_WAIT}s; falling back to a normal stop"
+  fi
+  node_ssh "$SYSTEMCTL stop pisot-node" || warn "$CLUSTER: could not confirm the service stopped"
+}
+
+show_update_line() {
+  [ "$DRY_RUN" = 1 ] && return 0
+  node_ssh "$JOURNAL -n 200 --no-pager 2>/dev/null | grep '\[update\]' | tail -n 1" 2>/dev/null || true
+}
+
+# ---- argument handling and running several clusters ------------------------
+NAMES=()
+parse_args() {
+  local a
+  for a in "$@"; do
+    case "$a" in
+      --yes|-y) YES=1 ;;         --dry-run) DRY_RUN=1 ;;     --no-wait) NO_WAIT=1 ;;
+      --now) NOW=1 ;;            --force) FORCE=1 ;;         --check) CHECK=1 ;;
+      --no-archive) NO_ARCHIVE=1 ;;
+      -h|--help) usage; exit 0 ;;
+      -*) usage >&2; die "unknown option $a" ;;
+      all) mapfile -t NAMES < <(list_clusters) ;;
+      *) NAMES+=("$a") ;;
+    esac
+  done
+  [ "${#NAMES[@]}" -gt 0 ] || { usage >&2; die "name at least one cluster ($(list_clusters | paste -sd' ' -))"; }
+}
+
+# dispatch FUNCTION: run it for each named cluster (in parallel, output prefixed, when several).
+dispatch() {
+  local fn="$1" n rc=0 tmp
+  if [ "${#NAMES[@]}" -eq 1 ]; then load_cluster "${NAMES[0]}"; "$fn"; return; fi
+  [ "$YES" = 1 ] || [ "$DRY_RUN" = 1 ] || die "several clusters at once need --yes (prompts cannot be shared); or name one cluster"
+  tmp="$(mktemp -d)"
+  for n in "${NAMES[@]}"; do
+    ( ( load_cluster "$n"; "$fn" ) </dev/null 2>&1; echo $? > "$tmp/$n.rc" ) | sed -u "s/^/[$n] /" &
+  done
+  wait
+  for n in "${NAMES[@]}"; do [ "$(cat "$tmp/$n.rc" 2>/dev/null || echo 1)" = 0 ] || { echo "[$n] FAILED" >&2; rc=1; }; done
+  rm -rf "$tmp"; return $rc
+}

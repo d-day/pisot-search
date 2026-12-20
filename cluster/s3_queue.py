@@ -270,6 +270,13 @@ class S3WorkQueue:
             current['session'] = None
             self._put(claim, json.dumps(current).encode('utf8'), if_match=etag)
 
+    def release_all(self):
+        """Release every claim this session holds (clean shutdown)."""
+        with self._lock:
+            names = list(self._owned)
+        for name in names:
+            self.release(name)
+
     def mark_done(self, task_key, result_dict):
         """Upload completed task record and release the lease.  If the
         done-record write fails, keep the claim (heartbeat keeps renewing)

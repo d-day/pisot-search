@@ -18,7 +18,7 @@ L caps modes (--caps-mode):
   large   CONDITIONAL legacy: L<=16 A / L<=19 B (unverified)
 --assume-large-L-caps kept as alias for --caps-mode large.
 """
-import argparse, concurrent.futures, datetime, hashlib, json, os, socket, subprocess, sys, time, uuid
+import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, os, signal, socket, subprocess, sys, time, uuid
 import q_search
 from reconcile import Exclusions, Results, Poll, label, remote_done
 from stage1 import A_poly, write_progress
@@ -30,6 +30,72 @@ from q_search import (run_case, amgm_filter, ceiling, degree_d,
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RESULTS = os.path.join(BASE, 'q_search_results.jsonl')
+
+# Exit status when stopped by a signal with work left. 0 still means "all done",
+# so callers can tell a clean pause (resume later) from a finished job.
+EXIT_STOPPED = 75
+
+# Graceful stop. SIGTERM/SIGINT drain briefly (cloud preemption gives ~30s);
+# SIGUSR1 drains patiently so nearly every in-flight subtask finishes and is
+# checkpointed. A later SIGTERM shortens a patient drain. No signal handler runs
+# anything heavy: the main loop reads this dict.
+_STOP = {'sig': None, 'deadline': None, 'short': 30.0, 'patient': 180.0}
+
+
+def _on_stop_signal(signum, frame):
+    now = time.time()
+    patient = hasattr(signal, 'SIGUSR1') and signum == signal.SIGUSR1
+    limit = _STOP['patient'] if patient else _STOP['short']
+    deadline = now + limit
+    if _STOP['sig'] is None:
+        _STOP['sig'], _STOP['deadline'] = signum, deadline
+    elif _STOP['deadline'] is not None and deadline < _STOP['deadline']:
+        _STOP['deadline'] = deadline
+
+
+def _descendants(root):
+    """All descendant pids of root (pool helper, pool workers, enum_q)."""
+    try:
+        out = subprocess.run(['ps', '-eo', 'pid=,ppid='], capture_output=True,
+                             text=True, timeout=5).stdout
+    except Exception:
+        return []
+    kids = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            kids.setdefault(int(parts[1]), []).append(int(parts[0]))
+    found, todo = [], [root]
+    while todo:
+        for child in kids.get(todo.pop(), []):
+            found.append(child)
+            todo.append(child)
+    return found
+
+
+def _kill_pool_children():
+    """Stop the subtask pool and every enum_q it started."""
+    victims = _descendants(os.getpid())
+    for p in multiprocessing.active_children():
+        try:
+            p.terminate()
+        except Exception:
+            pass
+    for pid in victims:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    time.sleep(0.5)
+    # Only enum_q (a leaf C program) is force-killed; the Python helpers have
+    # already exited on SIGTERM and killing them hard litters the log.
+    for pid in victims:
+        try:
+            with open(f'/proc/{pid}/comm') as f:
+                if f.read().strip() == 'enum_q':
+                    os.kill(pid, getattr(signal, 'SIGKILL', signal.SIGTERM))
+        except OSError:
+            pass
 
 
 def parse_shard_spec(spec):
@@ -185,7 +251,19 @@ def main():
     ap.add_argument('--max-subtasks', type=int, default=0,
                     help='stop after N subtasks (0=run to completion; '
                          'for bounded tests)')
+    ap.add_argument('--drain-seconds', type=float,
+                    default=float(os.environ.get('PISOT_DRAIN_SECONDS', '30')),
+                    help='on SIGTERM/SIGINT: stop taking work and give in-flight '
+                         'subtasks this long to finish and checkpoint (default 30, '
+                         'or $PISOT_DRAIN_SECONDS)')
+    ap.add_argument('--patient-drain-seconds', type=float,
+                    default=float(os.environ.get('PISOT_PATIENT_DRAIN_SECONDS', '180')),
+                    help='same, for SIGUSR1 (planned stops; default 180)')
     args = ap.parse_args()
+    _STOP['short'], _STOP['patient'] = args.drain_seconds, args.patient_drain_seconds
+    for _name in ('SIGTERM', 'SIGINT', 'SIGUSR1'):
+        if hasattr(signal, _name):
+            signal.signal(getattr(signal, _name), _on_stop_signal)
     shard_indices, shard_total = parse_shard_spec(args.shard)
     trace_k = args.trace_k
     d_max = args.d_max or (37 if trace_k == 2 else (15 if trace_k == 1 else 37))
@@ -612,12 +690,47 @@ def main():
                     return k, 'spec', (sp, sp_key)
         return None
 
+    def _release_leases():
+        """Hand every queue claim back so a restarted node (or another node)
+        can take the task at once instead of waiting out the 30-minute lease."""
+        if s3q is None:
+            return
+        try:
+            s3q.release_all()
+        except Exception as exc:
+            print('lease release failed, falling back to expiry', exc, flush=True)
+        s3q.close()
+
+    def _stopped_exit(reason):
+        write_progress(f'pipeline_paused_{reason}', time.time() - t0, tasks_done, 0,
+                       total_candidates, f'active={active}\n')
+        shadow.emit('run_end', reason=reason, subtasks_run=subtasks_run,
+                    tasks_done=tasks_done, wall_sec=round(time.time() - t0, 3))
+        shadow.close()
+        _release_leases()
+        raise SystemExit(EXIT_STOPPED)
+
     stop_requested = False
+    abandoned = False
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as io, \
             concurrent.futures.ProcessPoolExecutor(max_workers=workers) as ex:
         poll = Poll(ledger, s3q, live_caps, io)
         while pending or active or in_flight:
             _reconcile()
+            if _STOP['sig'] is not None:
+                if not stop_requested:
+                    stop_requested = True
+                    print(f"stop signal {_STOP['sig']}: taking no new work; draining "
+                          f"{len(in_flight)} in-flight subtask(s) for up to "
+                          f"{max(0.0, _STOP['deadline'] - time.time()):.0f}s", flush=True)
+                if in_flight and time.time() >= _STOP['deadline']:
+                    print(f'drain deadline reached: abandoning {len(in_flight)} in-flight '
+                          'subtask(s); they stay queued in their checkpoints', flush=True)
+                    _kill_pool_children()
+                    ex.shutdown(wait=False, cancel_futures=True)
+                    in_flight.clear()
+                    abandoned = True
+                    break
             if not stop_requested:
                 _refill_active()
                 while len(in_flight) < workers:
@@ -744,6 +857,9 @@ def main():
                 if args.max_subtasks and subtasks_run >= args.max_subtasks:
                     stop_requested = True
             if stop_requested and not in_flight:
+                if _STOP['sig'] is not None:
+                    print('drained cleanly; state checkpointed, rerun to resume', flush=True)
+                    _stopped_exit('signal')
                 write_progress('pipeline_paused_max_subtasks',
                                time.time() - t0, tasks_done, 0,
                                total_candidates,
@@ -754,7 +870,13 @@ def main():
                 shadow.emit('run_end', reason='max_subtasks', subtasks_run=subtasks_run,
                             tasks_done=tasks_done, wall_sec=round(time.time() - t0, 3))
                 shadow.close()
+                _release_leases()
                 return
+    if _STOP['sig'] is not None and (abandoned or pending or active):
+        # Signal arrived with nothing in flight (or the drain was cut short).
+        print('stopped by signal with work remaining; state checkpointed, '
+              'rerun to resume', flush=True)
+        _stopped_exit('signal_abandoned' if abandoned else 'signal')
     write_progress('pipeline_done', time.time() - t0, tasks_done, 0,
                    total_candidates, '')
     shadow.emit('run_end', reason='done', subtasks_run=subtasks_run,

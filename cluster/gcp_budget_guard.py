@@ -123,7 +123,12 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
                 f'Powering off {host} ({machine_type}) cleanly at 95% of ${budget_usd:.2f} cap.',
             )
             subprocess.run(['pkill', '-TERM', '-f', 'worker\\.py'], check=False)
-            time.sleep(5)
+            # worker.py drains in-flight subtasks on SIGTERM (default 30s):
+            # wait for it to exit instead of powering off after a fixed 5s.
+            for _ in range(45):
+                if not _worker_alive():
+                    break
+                time.sleep(1)
             subprocess.run(['sudo', 'poweroff'], check=False)
             return
 

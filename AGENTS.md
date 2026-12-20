@@ -24,6 +24,7 @@ Start with [README.md](README.md) for the problem, what is proven and what is op
 
 - Before launching or restarting anything, show the available resources and their current costs, and let the user choose where to deploy.
 - On a worker, stop `run_job.sh` before `worker.py`, or the machine powers itself off.
+- New nodes run the generic agent in `cluster/node/` and are managed with the scripts in `cluster/ops/` (deploy, start, stop, update, teardown). A node stops by draining (exit 75) and updates only when that loses no work. Real cluster files (`cluster/ops/clusters/*.env`) are gitignored.
 - The operating procedures are in [docs/CONTROL_SUMMARY.md](docs/CONTROL_SUMMARY.md).
 
 ## Git
