@@ -1036,13 +1036,13 @@ function mergeAwsFeeds(feeds) {
     }
     history.push({ ts, nps });
   }
-  // Merge coverage_by_t (sum done across shards up to total)
+  // Merge coverage_by_t (max done across shards — each shard shares the baseline jsonl)
   const covMap = new Map();
   for (const x of valid) {
     for (const r of (x.data.coverage_by_t || [])) {
       const prev = covMap.get(r.t);
       if (!prev) covMap.set(r.t, { ...r });
-      else prev.done = Math.min(prev.total, prev.done + r.done);
+      else prev.done = Math.min(prev.total, Math.max(prev.done, r.done));
     }
   }
   const awsNodesEl = document.getElementById('awsNodesRow');
