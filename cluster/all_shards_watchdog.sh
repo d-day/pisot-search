@@ -51,8 +51,18 @@ print("restart")
 PY
 }
 
-declare -A FAILS
-declare -A STOPPED
+declare -A FAILS=()
+declare -A STOPPED=()
+STOPPED_COUNT=0
+
+mark_stopped() {
+  local key="$1"
+  local reason="$2"
+  if [ -z "${STOPPED[$key]:-}" ]; then
+    STOPPED[$key]="$reason"
+    STOPPED_COUNT=$(( STOPPED_COUNT + 1 ))
+  fi
+}
 
 check_gcp() {
   if [ -n "${STOPPED[gcp]:-}" ]; then
@@ -62,7 +72,7 @@ check_gcp() {
   st="$(gcloud compute instances describe "$GCP_VM" --zone="$GCP_ZONE" --format='value(status)' 2>/dev/null || echo 'GONE')"
   if [ "$st" = "GONE" ]; then
     echo "[$(date -u +%H:%M:%SZ)] GCP $GCP_VM is GONE — marking retired."
-    STOPPED[gcp]="gone"
+    mark_stopped gcp "gone"
     return
   fi
   if [ "$st" = "RUNNING" ] || [ "$st" = "PROVISIONING" ] || [ "$st" = "STAGING" ]; then
@@ -73,13 +83,13 @@ check_gcp() {
   reason="$(shard_stop_reason "$GCP_STATUS_URL" "$GCP_BUDGET_USD")"
   if [[ "$reason" == done:* ]]; then
     echo "[$(date -u +%H:%M:%SZ)] GCP $GCP_VM cleanly finished ($reason) — NOT restarting."
-    STOPPED[gcp]="$reason"
+    mark_stopped gcp "$reason"
     return
   fi
   if [[ "$reason" == budget:* ]]; then
     echo "[$(date -u +%H:%M:%SZ)] GCP $GCP_VM hit budget cap ($reason / \$$GCP_BUDGET_USD) — NOT restarting."
     notify "Watchdog: Budget Cap (GCP $GCP_VM)" "Stopped $GCP_VM at $reason (cap \$$GCP_BUDGET_USD); auto-restart disabled."
-    STOPPED[gcp]="$reason"
+    mark_stopped gcp "$reason"
     return
   fi
   echo "[$(date -u +%H:%M:%SZ)] GCP $GCP_VM is $st — starting..."
@@ -106,7 +116,7 @@ check_aws() {
   st="$(aws ec2 describe-instances --region "$reg" --instance-ids "$id" --query 'Reservations[0].Instances[0].State.Name' --output text 2>/dev/null || echo 'GONE')"
   if [ "$st" = "GONE" ] || [ "$st" = "terminated" ] || [ "$st" = "None" ]; then
     echo "[$(date -u +%H:%M:%SZ)] AWS $reg ($id) is $st — marking retired."
-    STOPPED[$reg]="gone"
+    mark_stopped "$reg" "gone"
     return
   fi
   if [ "$st" = "running" ] || [ "$st" = "pending" ] || [ "$st" = "stopping" ]; then
@@ -117,13 +127,13 @@ check_aws() {
   reason="$(shard_stop_reason "$url" "$budget")"
   if [[ "$reason" == done:* ]]; then
     echo "[$(date -u +%H:%M:%SZ)] AWS $reg ($id) cleanly finished ($reason) — NOT restarting."
-    STOPPED[$reg]="$reason"
+    mark_stopped "$reg" "$reason"
     return
   fi
   if [[ "$reason" == budget:* ]]; then
     echo "[$(date -u +%H:%M:%SZ)] AWS $reg ($id) hit budget cap ($reason / \$$budget) — NOT restarting."
     notify "Watchdog: Budget Cap (AWS $reg)" "Stopped $id ($reg) at $reason (cap \$$budget); auto-restart disabled."
-    STOPPED[$reg]="$reason"
+    mark_stopped "$reg" "$reason"
     return
   fi
   echo "[$(date -u +%H:%M:%SZ)] AWS $reg ($id) is $st — starting..."
@@ -143,7 +153,7 @@ while true; do
   for s in "${AWS_SHARDS[@]}"; do
     check_aws "$s"
   done
-  if [ "${#STOPPED[@]}" -ge $(( 1 + ${#AWS_SHARDS[@]} )) ]; then
+  if [ "$STOPPED_COUNT" -ge $(( 1 + ${#AWS_SHARDS[@]} )) ]; then
     echo "[$(date -u +%H:%M:%SZ)] All shards finished/capped/retired — watchdog exiting cleanly."
     exit 0
   fi
