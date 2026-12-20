@@ -141,13 +141,30 @@ def main():
                (34,12,14),(35,13,14),(36,13,15),(37,14,15)]
     WEAKER = [(22,14,17),(25,15,19),(28,17,19),(30,17,20),(32,18,21),
               (34,19,21),(35,19,22),(36,20,22),(37,20,23)]
-    def l_cap(case, d):
+    # Astra PR #7 exact rational whole-branch exclusions (first excluded L, inclusive;
+    # 48/48 machine-checked Fraction certificates in docs/ASTRA-branches.zip/check_branches.py).
+    ASTRA_EXCL_L = {
+        (12, 'B', 0): 9,  (12, 'B', 1): 8,  (12, 'A', 0): 9,  (12, 'A', 1): 8,
+        (13, 'B', 0): 9,  (13, 'B', 1): 9,  (13, 'A', 0): 9,  (13, 'A', 1): 9,
+        (14, 'B', 0): 10, (14, 'B', 1): 10, (14, 'A', 0): 10, (14, 'A', 1): 10,
+        (15, 'B', 0): 11, (15, 'B', 1): 10, (15, 'A', 0): 11, (15, 'A', 1): 10,
+        (16, 'B', 0): 11, (16, 'B', 1): 11, (16, 'A', 0): 11, (16, 'A', 1): 11,
+        (17, 'B', 0): 12, (17, 'B', 1): 11, (17, 'A', 0): 12,
+    }
+    def l_cap(case, t, delta, d):
         if caps_mode == 'none': return 60
         if caps_mode == 'large': return 16 if case=='A' else 19
         table = CLAIMED if caps_mode in ('claimed', 'certified') else WEAKER
+        cap = 60
         for dmax,ca,cb in table:
-            if d <= dmax: return ca if case=='A' else cb
-        return 60
+            if d <= dmax:
+                cap = ca if case=='A' else cb
+                break
+        if caps_mode in ('claimed', 'certified'):
+            excl = ASTRA_EXCL_L.get((t, case, delta))
+            if excl is not None and excl - 1 < cap:
+                cap = excl - 1
+        return cap
     print(f'trace_k={trace_k} d_max={d_max} t_range=[{t_min},{t_max}] caps_mode={caps_mode} '
           f'shard={args.shard or "all"}', flush=True)
     tasks_done = len(done)
@@ -163,7 +180,7 @@ def main():
         outer = ((t, L) for t in range(t_min, t_max + 1) for L in range(2, 61))
     for t, L in outer:
         for case, delta in CASE_DELTA_ORDER:
-            if L > l_cap(case, degree_d(case, t, delta)):
+            if L > l_cap(case, t, delta, degree_d(case, t, delta)):
                 continue
             if ceiling(case, t, delta, L, trace_k=trace_k) <= 0 or \
                     degree_d(case, t, delta) > d_max:
