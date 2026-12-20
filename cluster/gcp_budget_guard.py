@@ -16,6 +16,7 @@ Two modes:
      (prevents paying for an idle/crashed VM).
 """
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -89,16 +90,28 @@ def _worker_alive():
         return False
 
 
-def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0, idle_kill_min=10):
+def _read_cost_state_usd(cost_state_path):
+    if not cost_state_path or not os.path.exists(cost_state_path):
+        return 0.0
+    try:
+        with open(cost_state_path) as f:
+            return float(json.load(f).get('cum_usd', 0.0) or 0.0)
+    except Exception:
+        return 0.0
+
+
+def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
+                 idle_kill_min=10, cost_state_path=''):
     rate = conservative_rate(machine_type, override_hourly)
+    prior_usd = _read_cost_state_usd(cost_state_path)
     t0 = time.time()
-    warned = set()
     idle_since = None
 
     while True:
         time.sleep(60)
         elapsed_hr = (time.time() - t0) / 3600.0
-        est_usd = elapsed_hr * rate
+        est_usd = max(prior_usd + elapsed_hr * rate,
+                      _read_cost_state_usd(cost_state_path))
         frac = est_usd / budget_usd if budget_usd > 0 else 1.0
 
         if frac >= 0.95:
@@ -136,6 +149,13 @@ def main():
     ap.add_argument('--hourly-usd', type=float, default=0.0)
     ap.add_argument('--ntfy-topic', type=str, default='pisot-search')
     ap.add_argument('--idle-kill-min', type=int, default=10)
+    default_cs = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        '..', 'muse-resume', 'pipeline', 'cost_state.json'
+    )
+    ap.add_argument('--cost-state', type=str,
+                    default=default_cs if os.path.exists(default_cs) else 'cost_state.json',
+                    help='persistent cost_state.json so Spot reboots preserve cumulative spend')
     args = ap.parse_args()
 
     if args.calc:
@@ -148,7 +168,7 @@ def main():
     elif args.watch:
         calc_max_minutes(args.machine_type, args.budget_usd, args.hourly_usd)  # enforce ceiling
         watch_budget(args.machine_type, args.budget_usd, args.ntfy_topic,
-                     args.hourly_usd, args.idle_kill_min)
+                     args.hourly_usd, args.idle_kill_min, args.cost_state)
     else:
         ap.error('Specify --calc or --watch')
 

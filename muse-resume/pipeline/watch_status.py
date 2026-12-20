@@ -90,7 +90,7 @@ def collect_state():
 
     tot_nodes = sum(d.get('nodes_total', 0) for _, d in cks)
     done_nodes = sum(int(r.get('nodes_total', r.get('nodes', 0)) or 0) for r in rows)
-    tot_surv_active = sum(len(d.get('survivors', [])) for _, d in cks)
+    tot_surv_active = 0
     dead_active = valid_active = pend_active = 0
 
     active_tasks = []
@@ -99,7 +99,16 @@ def collect_state():
         rem = len(d.get('queue', []))
         tot = done + rem
         pct = (100.0 * done / tot) if tot else 100.0
-        d_, v_, p_ = _count_lll(d.get('survivors', []))
+        if 'surv_count' in d:
+            s_cnt = int(d.get('surv_count', 0))
+            d_ = int(d.get('dead_pisots', 0))
+            v_ = int(d.get('valid_pisots', 0))
+            p_ = int(d.get('pending_lll', max(0, s_cnt - d_ - v_)))
+        else:
+            s_list = d.get('survivors', [])
+            s_cnt = len(s_list)
+            d_, v_, p_ = _count_lll(s_list)
+        tot_surv_active += s_cnt
         dead_active += d_; valid_active += v_; pend_active += p_
         active_tasks.append({
             'label': f"{d['case']}{d['t']} d{d['delta']} L{d['L']}",
@@ -107,7 +116,7 @@ def collect_state():
             'done': done, 'total': tot, 'pct': round(pct, 1),
             'nodes': d.get('nodes_total', 0),
             'Q': d.get('Q_count', 0),
-            'surv': len(d.get('survivors', [])),
+            'surv': s_cnt,
             'dead_pisots': d_,
             'valid_pisots': v_,
         })

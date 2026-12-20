@@ -215,6 +215,7 @@ def main():
     states = {}        # key -> loaded split state dict
     in_flight_specs = {}  # key -> set of json-encoded specs currently running
     in_flight = {}     # Future -> (key, kind, spec_json)
+    claimed_b0_twins = set()  # B0 keys pre-claimed alongside their A1 twin for local qcache dedupe
     rr_idx = 0
 
     def _finish_task(key, state):
@@ -227,6 +228,7 @@ def main():
             os.fsync(f.fileno())
         if s3q is not None:
             s3q.mark_done(f'{case}_{t}_d{delta}_L{L}', r)
+        claimed_b0_twins.discard(key)
         tasks_done += 1
         active.remove(key)
         states.pop(key, None)
@@ -252,8 +254,17 @@ def main():
             if nxt is None:
                 break
             case, t, delta, L = nxt
-            if s3q is not None and not s3q.try_claim(f'{case}_{t}_d{delta}_L{L}'):
-                continue
+            if s3q is not None:
+                if nxt in claimed_b0_twins:
+                    claimed_b0_twins.discard(nxt)
+                elif not s3q.try_claim(f'{case}_{t}_d{delta}_L{L}'):
+                    continue
+                # Paired A1+B0 claim in S3-queue mode: reserve B0 twin on the
+                # same node so B0 gets a 100% local qcache hit instead of 2x work.
+                if case == 'A' and delta == 1:
+                    b0_key = ('B', t, 0, L)
+                    if b0_key in pending and s3q.try_claim(f'B_{t}_d0_L{L}'):
+                        claimed_b0_twins.add(b0_key)
             st = load_or_init_split(case, t, delta, L, trace_k=trace_k)
             active.append(nxt)
             states[nxt] = st

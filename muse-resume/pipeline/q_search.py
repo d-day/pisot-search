@@ -450,8 +450,49 @@ def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None, trace_k=2):
 def _split_state_path(case, t, delta, L):
     return os.path.join(CKPT_DIR, f'split_{case}_t{t}_d{delta}_L{L}.json')
 
+def _surv_path(case, t, delta, L):
+    return os.path.join(CKPT_DIR, f'surv_{case}_t{t}_d{delta}_L{L}.jsonl')
+
 def _parts_dir(case, t, delta, L):
     return os.path.join(CKPT_DIR, f'qparts_{case}_t{t}_d{delta}_L{L}')
+
+def _append_survivors(state, surv):
+    """Append survivors to an O(1) JSONL sidecar and update lightweight counters
+    in state, avoiding O(S^2) re-serialization of split_*.json on every subtask."""
+    if 'surv_count' not in state:
+        legacy = state.get('survivors', [])
+        state['surv_count'] = len(legacy)
+        state['dead_pisots'] = sum(1 for s in legacy if s.get('lll_status') == 'EMPTY')
+        state['valid_pisots'] = sum(1 for s in legacy if s.get('lll_status') == 'FOUND')
+        state['pending_lll'] = len(legacy) - state['dead_pisots'] - state['valid_pisots']
+    if not surv:
+        return
+    os.makedirs(CKPT_DIR, exist_ok=True)
+    sp = _surv_path(state['case'], state['t'], state['delta'], state['L'])
+    with open(sp, 'a') as f:
+        for s in surv:
+            f.write(json.dumps(s) + '\n')
+        f.flush()
+    state['surv_count'] += len(surv)
+    for s in surv:
+        st = s.get('lll_status')
+        if st == 'EMPTY':
+            state['dead_pisots'] += 1
+        elif st == 'FOUND':
+            state['valid_pisots'] += 1
+        else:
+            state['pending_lll'] += 1
+
+def _load_all_survivors(state):
+    """Combine any legacy in-JSON survivors with the append-only JSONL sidecar."""
+    out = list(state.get('survivors', []))
+    sp = _surv_path(state['case'], state['t'], state['delta'], state['L'])
+    if os.path.exists(sp):
+        with open(sp) as f:
+            for ln in f:
+                if ln.strip():
+                    out.append(json.loads(ln))
+    return out
 
 def load_or_init_split(case, t, delta, L, trace_k=2):
     """Checkpointed split-task state.  Initial queue: E1 exact
@@ -490,7 +531,8 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
     state = {'case': case, 't': t, 'delta': delta, 'L': L,
              'queue': queue, 'subtasks_done': 0, 'splits': 0,
              'timeouts': 0, 'Q_count': 0, 'nodes_total': 0,
-             'survivors': [],
+             'survivors': [], 'surv_count': 0,
+             'dead_pisots': 0, 'valid_pisots': 0, 'pending_lll': 0,
              'stats': {'prefilter_rejected': 0, 'mod2_rejected': 0,
                        'exact_checked': 0},
              'elapsed': 0.0, 'complete': False, 'pending_atomic': []}
@@ -519,7 +561,7 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
         lines = [ln for ln in open(qp).read().splitlines() if ln.strip()]
         t0 = time.time()
         surv, stats = filter_lines(case, t, delta, L, lines, trace_k=trace_k)
-        state['survivors'] += surv
+        _append_survivors(state, surv)
         for k in stats: state['stats'][k] += stats[k]
         state['Q_count'] = len(lines)
         state['queue'] = []
@@ -550,10 +592,10 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
     except EnumTimeout:
         state['timeouts'] += 1
         state['elapsed'] += time.time() - t0
-        children = _split_spec(spec, t, L, ceil)
+        children = None if _spec_resume(spec) else _split_spec(_spec_ranges(spec), t, L, ceil)
         if children is None:
-            # Atomic (E1,E2,E3 all exact) yet timed out: record pending and
-            # retry on next atomic_round with doubled timeout (never drop).
+            # Atomic or mid-resume spec timed out: record pending and retry on
+            # next atomic_round with doubled timeout (preserves exact cursor).
             state['pending_atomic'].append(spec)
             _save_split(state)
             return 'pending_atomic', state
@@ -564,16 +606,21 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
     # success: persist Q part (for A1->B0 cache), filter, aggregate
     pdir = _parts_dir(case, t, delta, L)
     os.makedirs(pdir, exist_ok=True)
-    tag = hashlib.sha256(json.dumps(spec).encode()).hexdigest()[:16]
+    tag = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:16]
     _atomic_write(os.path.join(pdir, tag + '.txt'),
                   '\n'.join(lines) + ('\n' if lines else ''))
     surv, stats = filter_lines(case, t, delta, L, lines, trace_k=trace_k)
-    state['survivors'] += surv
+    _append_survivors(state, surv)
     for k in stats: state['stats'][k] += stats[k]
     state['Q_count'] += len(lines)
     state['nodes_total'] += nodes
-    state['subtasks_done'] += 1
     state['elapsed'] += time.time() - t0
+    if _rc:
+        next_spec = {'ranges': _spec_ranges(spec), 'resume': _rc}
+        state['queue'].insert(0, next_spec)
+        _save_split(state)
+        return 'resumed', state
+    state['subtasks_done'] += 1
     if not state['queue'] and not state['pending_atomic']:
         state['complete'] = True
         _assemble_qcache(case, t, delta, L, trace_k=trace_k)
@@ -624,7 +671,7 @@ def apply_spec_outcome(state, outcome, trace_k=2):
     state['elapsed'] += outcome['elapsed']
     if outcome['status'] == 'timeout':
         state['timeouts'] += 1
-        children = _split_spec(spec, t, L, ceil)
+        children = None if _spec_resume(spec) else _split_spec(_spec_ranges(spec), t, L, ceil)
         if children is None:
             state['pending_atomic'].append(spec)
             _save_split(state)
@@ -633,15 +680,16 @@ def apply_spec_outcome(state, outcome, trace_k=2):
         state['queue'] = children + state['queue']
         _save_split(state)
         return 'split', state
-    state['survivors'] += outcome['survivors']
+    _append_survivors(state, outcome['survivors'])
     for k in outcome['stats']:
         state['stats'][k] += outcome['stats'][k]
     state['Q_count'] += outcome['Q_count']
     state['nodes_total'] += outcome['nodes']
     if outcome['status'] == 'resumed':
-        # Zero-waste frontier resume: keep all Q/nodes/survivors and continue from exact cursor
+        # Zero-waste frontier resume: keep all Q/nodes/survivors and continue
+        # immediately at the front of the queue so qparts don't pile up.
         next_spec = {'ranges': _spec_ranges(spec), 'resume': outcome['resume_cursor']}
-        state['queue'].append(next_spec)
+        state['queue'].insert(0, next_spec)
         _save_split(state)
         return 'resumed', state
     state['subtasks_done'] += 1
@@ -671,7 +719,7 @@ def split_result(state, trace_k=2):
     return {'case': case, 't': t, 'delta': delta, 'L': L,
             'd': degree_d(case, t, delta),
             'ceiling': float(ceiling(case, t, delta, L, trace_k=trace_k)),
-            'Q_count': state['Q_count'], 'survivors': state['survivors'],
+            'Q_count': state['Q_count'], 'survivors': _load_all_survivors(state),
             'stderr': (f"split subtasks_done={state['subtasks_done']} "
                        f"splits={state['splits']} "
                        f"timeouts={state['timeouts']} "
@@ -685,7 +733,7 @@ def split_result(state, trace_k=2):
                       'nodes_total': state['nodes_total']}}
 
 def cleanup_split(case, t, delta, L):
-    for p in [_split_state_path(case, t, delta, L)]:
+    for p in [_split_state_path(case, t, delta, L), _surv_path(case, t, delta, L)]:
         try: os.remove(p)
         except OSError: pass
     shutil.rmtree(_parts_dir(case, t, delta, L), ignore_errors=True)
