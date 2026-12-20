@@ -246,23 +246,39 @@ class EnumTimeout(Exception):
         self.t, self.L, self.ceil = t, L, ceil
         self.timeout, self.spec = timeout, spec
 
-def filter_lines(case, t, delta, L, lines, trace_k=2):
-    """AM-GM filter a batch of Q lines -> (survivors, stats)."""
+def filter_lines(case, t, delta, L, lines, trace_k=2, timing=None):
+    """AM-GM filter a batch of Q lines -> (survivors, stats).
+
+    If `timing` is a dict, wall seconds are added to it per phase
+    (measurement only; survivors and stats are unaffected):
+      prefilter_sec  parse + mod-2 + prefilter_rejects (incl. disc_Q)
+      amgm_sec       reconstruct_A + exact factored amgm_filter
+      lll_sec        inline LLL certification of survivors
+    """
     d = degree_d(case, t, delta)
     survivors = []
     stats = {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
+    clock = time.perf_counter
+    t_pre = t_amgm = t_lll = 0.0
     for ln in lines:
+        c0 = clock()
         Qc = [int(x) for x in ln.split()]
         # Exact mod-2 theorem: case B, even d (delta==0) => 2|Q(0) (and Q(4)==Q(0) mod 4).
         if case == 'B' and d % 2 == 0 and Qc[-1] % 2 != 0:
             stats['mod2_rejected'] += 1
+            t_pre += clock() - c0
         elif prefilter_rejects(Qc, case, delta, L, d, trace_k=trace_k):
             stats['prefilter_rejected'] += 1
+            t_pre += clock() - c0
         else:
             stats['exact_checked'] += 1
+            c1 = clock()
+            t_pre += c1 - c0
             A = reconstruct_A(Qc, delta)
             assert int(A.LC()) == L, (Qc, A)
             F0, lb, surv = amgm_filter(case, A, d, L, trace_k=trace_k)
+            c2 = clock()
+            t_amgm += c2 - c1
             if surv:
                 rec = {'Q': Qc,
                        'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
@@ -278,7 +294,12 @@ def filter_lines(case, t, delta, L, lines, trace_k=2):
                             rec['pisot_solutions'] = lres['pisot_solutions']
                     except Exception:
                         rec['lll_status'] = 'ERROR'
+                    t_lll += clock() - c2
                 survivors.append(rec)
+    if timing is not None:
+        timing['prefilter_sec'] = timing.get('prefilter_sec', 0.0) + t_pre
+        timing['amgm_sec'] = timing.get('amgm_sec', 0.0) + t_amgm
+        timing['lll_sec'] = timing.get('lll_sec', 0.0) + t_lll
     return survivors, stats
 
 # ---------- enumeration with Q-cache dedupe + checkpoint ----------
@@ -711,20 +732,33 @@ def run_spec_isolated(case, t, delta, L, spec, eff_timeout, trace_k=2):
     ceil = ceiling(case, t, delta, L, trace_k=trace_k)
     mode = _enum_q_mode(case, delta)
     t0 = time.time()
+    c0 = time.perf_counter()
+    # 'phases' is measurement only (read by worker.py's shadow ledger); it is
+    # never merged into split state or the results ledger.
     try:
         lines, stderr, nodes, resume_cursor = _run_enum_q(
             t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k)
     except EnumTimeout:
-        return {'status': 'timeout', 'spec': spec, 'elapsed': time.time() - t0}
+        return {'status': 'timeout', 'spec': spec, 'elapsed': time.time() - t0,
+                'phases': {'enum_sec': time.perf_counter() - c0,
+                           't_end': time.time()}}
     except EnumError as e:
         return {'status': 'error', 'spec': spec, 'elapsed': time.time() - t0,
-                'error': repr(e)}
+                'error': repr(e),
+                'phases': {'enum_sec': time.perf_counter() - c0,
+                           't_end': time.time()}}
+    c1 = time.perf_counter()
     pdir = _parts_dir(case, t, delta, L)
     os.makedirs(pdir, exist_ok=True)
     tag = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:16]
     _atomic_write(os.path.join(pdir, tag + '.txt'),
                   '\n'.join(lines) + ('\n' if lines else ''))
-    surv, stats = filter_lines(case, t, delta, L, lines, trace_k=trace_k)
+    c2 = time.perf_counter()
+    phases = {'enum_sec': c1 - c0, 'qparts_sec': c2 - c1}
+    surv, stats = filter_lines(case, t, delta, L, lines, trace_k=trace_k,
+                               timing=phases)
+    phases['filter_sec'] = time.perf_counter() - c2
+    phases['t_end'] = time.time()
     return {
         'status': 'resumed' if resume_cursor else 'done',
         'resume_cursor': resume_cursor,
@@ -734,6 +768,7 @@ def run_spec_isolated(case, t, delta, L, spec, eff_timeout, trace_k=2):
         'survivors': surv,
         'stats': stats,
         'elapsed': time.time() - t0,
+        'phases': phases,
     }
 
 
