@@ -654,8 +654,20 @@ static inline int smode_prune(int n, double Q0_max, double Q4_max){
 // bounded terms, so it affects the strength of the bound but not its validity.
 // The penalty is evaluated per candidate in O(1), before any other per-candidate work.
 // ENUM_Q_TAIL=0 switches it off (v0.4 tree).
+#define TPU 8
 int tp_on=1, tp_nm=0, tp_mem_[4], tp_min_w=1;
 double toep_gate=0.80;
+int lat_on=1, lat_max_u=3, lat_quad=1, lat_budget=64;
+double lat_slack=15.0;
+long long lat_prunes=0, lat_quad_prunes=0;
+typedef struct {
+  int ok, u, m, vv;
+  double R[TPU][TPU], y0[TPU], y1[TPU], err[TPU];
+} lat_coef_t;
+lat_coef_t lat_cf_[64][2];
+int lat_ready_[64];
+long double lat_a_[64][64];   // precomputed A_j / L for j=1..n-1 at level n
+long double lat_x0_[64];      // x0 as long double at level n
 __int128 HZ_[64], AZL_[64];   // H_m = L^m h_m (fixed by A_1..A_m);  AZL_i = A_i L^{i-1}
 double hzm_[64], azlm_[64], azm_[64], szm_[64], lpd_[64];   // magnitudes (double)
 long double inv_ipowL_[64];   // precomputed 1/L^k to avoid long-double division in tp_build
@@ -668,7 +680,6 @@ typedef struct { int ok; double r, d0, d1, err; } ep_coef_t;
 ep_coef_t ep_cf_[64][4];
 int ep_ready_[64];
 __int128 ep_href0_[64];
-#define TPU 8
 typedef struct { long double n0,n1,n2,d0,d1,d2,d1a,e0,e1,e2; } tp_coef_t;
 // exact-or-correctly-rounded __int128 -> long double without the libgcc call on the fast path
 static inline long double i128_ld(__int128 v){
@@ -746,6 +757,8 @@ static int tp_build(int n, __int128 x0, long double *gb, long double *gx, long d
 static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
   tp_ready_[n]=0;
   ep_ready_[n]=0;
+  lat_ready_[n]=0;
+  for(int v=0;v<2;v++) lat_cf_[n][v].ok=0;
   for(int q=0;q<4;q++) ep_cf_[n][q].ok=0;
   long double gb[64], gx[64], G[64][TPU];
   int u = t-n, R = tp_build(n, x0, gb, gx, G);
@@ -844,6 +857,35 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
         c.e1 += (fabsl(eg) + gam*sg)*tp_B_[n+1+i];
       }
       tp_cf_[n][q][v]=c;
+      // PR #20 §1+§2: capture QR factor for integer-lattice sphere decoding (u <= lat_max_u)
+      if(q == 0 && lat_on && u >= 2 && u <= lat_max_u && nq == u){
+        lat_coef_t *lc = &lat_cf_[n][v];
+        lc->ok = 1; lc->u = u; lc->m = tp_mem_[0]; lc->vv = vv;
+        for(int z=0;z<u;z++){
+          for(int i=0;i<u;i++) lc->R[z][i] = (i >= z) ? Rd[z][i] : 0.0;
+          long double s0=0.0L, s1=0.0L, ez=0.0L;
+          for(int a=0;a<nr;a++){
+            long double qza = (long double)Qd[z][a];
+            s0 += qza * sw[a] * bb[a];
+            s1 += qza * sw[a] * gx[rows[a]];
+          }
+          lc->y0[z] = (double)s0;
+          lc->y1[z] = (double)s1;
+          for(int i=0;i<u;i++){
+            long double dot=0.0L;
+            for(int a=0;a<nr;a++) dot += (long double)Qd[z][a] * C[i][a];
+            double rzi = (i >= z) ? Rd[z][i] : 0.0;
+            ez += fabsl(dot - (long double)rzi) * tp_B_[n+1+i];
+          }
+          lc->err[z] = (double)ez + 1e-7;
+        }
+        lat_ready_[n] = 1;
+      }
+    }
+    if(q == 0 && lat_ready_[n]){
+      long double invL = 1.0L / (long double)L;
+      for(int j=1;j<n;j++) lat_a_[n][j] = i128_ld(AZ_[j]) * invL;
+      lat_x0_[n] = i128_ld(x0);
     }
     // Astra Round-2.5 endpoint-first 1D QR projection for Odd Case B (B1), u = t-n in {2,3,4}.
     // Orthogonalize C[u-1] (A_t column, delta H(-1) = (-1)^t) against the (u-1)-dim zero-endpoint
@@ -934,6 +976,135 @@ static inline double tp_pen(int n, int q, int v, long double X){
                   + 2.7755575615628914e-17L*(c->d0 + 2.0L*c->d1a*ax + c->d2*X2);
   if(num <= 0.0L || den <= 0.0L) return 0.0;
   return (double)(num*num/den*(1.0L-1e-12L));
+}
+
+// PR #20 §1+§2: Rigorous Fincke-Pohst sphere decoding over integer A_{n+1..t}
+// + exact quadratic tail rows k = n+1..2t-1 at each surviving lattice point.
+// Returns 1 if an integer completion survives (or budget hit), 0 if PROVED dead.
+typedef struct {
+  const lat_coef_t *lc;
+  int n, u, m, vv, budget;
+  double y[TPU], bnd_no_tp, req, cn;
+  long double an_ld, cn_ld;
+  long long x[TPU];
+  int quad_killed;
+} lat_ctx_t;
+
+static int lat_check_leaf(lat_ctx_t *ctx){
+  int n = ctx->n, u = ctx->u, m = ctx->m, vv = ctx->vv;
+  for(int i=0;i<u;i++){
+    if(fabs((double)ctx->x[i]) > (double)tp_B_[n+1+i] + 1.0) return 0;
+  }
+  if(!lat_quad) return 1;
+  // Exact Newton power-sum recursion for c_k (k = n+1 .. 2t-1) in double with
+  // certified running magnitude error bound + early exit as soon as pen kills it.
+  double a[64], c[64], mag[64];
+  double invL = 1.0 / (double)L;
+  for(int j=1;j<n;j++) a[j] = (double)lat_a_[n][j];
+  a[n] = (double)ctx->an_ld;
+  for(int i=0;i<u;i++) a[n+1+i] = (double)ctx->x[i] * invL;
+  for(int j=t+1;j<2*t;j++) a[j] = a[2*t - j];
+  for(int k=1;k<n;k++){ c[k] = (double)vb_c_[k]; mag[k] = fabs(c[k]); }
+  c[n] = ctx->cn; mag[n] = fabs(c[n]);
+  double pen = 0.0;
+  double max_pen = ctx->bnd_no_tp - ctx->req + 1e-5 * (1.0 + fabs(ctx->bnd_no_tp));
+  int klim = 2*t - 1;
+  if(klim > 63) klim = 63;
+  for(int k=n+1;k<=klim;k++){
+    double sk = -(double)k * a[k];
+    double mk = (double)k * fabs(a[k]);
+    for(int j=1;j<k;j++){
+      sk -= a[j] * c[k-j];
+      mk += fabs(a[j]) * mag[k-j];
+    }
+    c[k] = sk;
+    mag[k] = mk;
+    double w = -ck_kap_T_[k][m];
+    if(w > 0.0){
+      double eps = 1e-11 * (mk + 1.0);
+      double dv = fabs(sk + ck_offt_[vv][k]) - eps;
+      if(dv > 0.0){
+        pen += w * dv * dv;
+        if(pen > max_pen){
+          ctx->quad_killed = 1;
+          return 0;
+        }
+      }
+    }
+  }
+  return 1;
+}
+
+static int lat_dfs(lat_ctx_t *ctx, int z, double S_rem){
+  if(--ctx->budget <= 0) return 1;  // budget exceeded -> conservative abort (alive)
+  const lat_coef_t *lc = ctx->lc;
+  double s = ctx->y[z];
+  for(int i=z+1;i<ctx->u;i++) s += lc->R[z][i] * (double)ctx->x[i];
+  double ez = lc->err[z] + 1e-7 * (fabs(ctx->y[z]) + 1.0);
+  double rzz = lc->R[z][z];
+  double rad = sqrt(S_rem > 0.0 ? S_rem : 0.0) + ez;
+  long long lo = (long long)ceil((-rad - s) / rzz);
+  long long hi = (long long)floor((rad - s) / rzz);
+  if(lo > hi) return 0;
+  // Schnorr-Euchner outward ordering from nearest integer x0
+  long long x0 = (long long)llround(-s / rzz);
+  if(x0 < lo) x0 = lo;
+  if(x0 > hi) x0 = hi;
+  for(long long step = 0; ; step++){
+    long long cands[2]; int nc = 0;
+    if(step == 0){ cands[nc++] = x0; }
+    else {
+      if(x0 + step <= hi) cands[nc++] = x0 + step;
+      if(x0 - step >= lo) cands[nc++] = x0 - step;
+    }
+    if(nc == 0) break;
+    for(int ci=0;ci<nc;ci++){
+      long long xv = cands[ci];
+      double dv = fabs(s + rzz * (double)xv) - ez;
+      double cost = (dv > 0.0) ? (dv * dv) : 0.0;
+      if(cost > S_rem) continue;
+      ctx->x[z] = xv;
+      if(z == 0){
+        if(lat_check_leaf(ctx)) return 1;
+      } else {
+        if(lat_dfs(ctx, z - 1, S_rem - cost)) return 1;
+      }
+      if(ctx->budget <= 0) return 1;
+    }
+  }
+  return 0;
+}
+
+static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *tp_req,
+                            double tp_p[4][2], long double X, double cn, long double cn_ld){
+  int dead = 1, any_quad = 0;
+  long double an_ld = (lat_x0_[n] + X) / (long double)L;
+  for(int v=0; v<tp_nv; v++){
+    const lat_coef_t *lc = &lat_cf_[n][v];
+    if(!lc->ok){ dead = 0; break; }
+    int vv = tp_vars[v], m = lc->m;
+    double x = cn + ck_offt_[vv][n];
+    double bnd_no_tp = ck_const_[vv][m] + ck_s_[vv][n-1][m] + ck_kap_T_[n][m]*x*x;
+    double bnd = bnd_no_tp - tp_p[0][v];
+    double S = bnd - tp_req[v] + 1e-5*(1.0 + fabs(bnd)) + 1e-4;
+    if(S >= lat_slack){ dead = 0; break; }
+    if(S < 0.0) continue;  // already dead
+    lat_ctx_t ctx;
+    ctx.lc = lc; ctx.n = n; ctx.u = lc->u; ctx.m = m; ctx.vv = vv;
+    ctx.budget = lat_budget;
+    ctx.bnd_no_tp = bnd_no_tp; ctx.req = tp_req[v];
+    ctx.cn = cn; ctx.an_ld = an_ld; ctx.cn_ld = cn_ld;
+    ctx.quad_killed = 0;
+    for(int z=0;z<lc->u;z++) ctx.y[z] = lc->y0[z] + lc->y1[z] * (double)X;
+    if(lat_dfs(&ctx, lc->u - 1, S)){ dead = 0; break; }
+    if(ctx.quad_killed) any_quad = 1;
+  }
+  if(dead){
+    lat_prunes++;
+    if(any_quad) lat_quad_prunes++;
+    return 1;
+  }
+  return 0;
 }
 
 static inline double eval_poly(double *g,int deg,double x){
@@ -1232,9 +1403,13 @@ void rec(int k,double *g,double *roots){
     // v0.5 early tail test (before any per-candidate work): necessary condition
     //   const + s_{n-1} + kappa_n (c_n + off)^2 - tail_penalty(X) >= req0   for some variant.
     double tp_p[4][2]; int tp_has_p = 0;
+    long double tp_X = 0.0L, tp_cn_ld = 0.0L; double tp_cn = 0.0;
     if(tp_ready_[n]){
-      double cn = (double)((n&1) ? (nd_cb + nd_sl*(long double)E) : (nd_cb - nd_sl*(long double)E));
+      tp_cn_ld = (n&1) ? (nd_cb + nd_sl*(long double)E) : (nd_cb - nd_sl*(long double)E);
+      tp_cn = (double)tp_cn_ld;
+      double cn = tp_cn;
       long double X = (n&1) ? -(long double)(E - tp_E0) : (long double)(E - tp_E0);
+      tp_X = X;
       int dead = 1;
       for(int v=0; v<tp_nv; v++){
         int vv = tp_vars[v], vdead = 0;
@@ -1371,6 +1546,9 @@ void rec(int k,double *g,double *roots){
             }
             if(dead){ tp_prunes++; continue; }
           }
+          // PR #20 §1+§2: run sphere decoding + quadratic tail ONLY on candidates
+          // that survived all cheap O(1) prunes (Q0/Q4, u-space, CK, ED, tail-whole)!
+          if(lat_ready_[n] && lat_prune(n, tp_nv, tp_vars, tp_req, tp_p, tp_X, tp_cn, tp_cn_ld)) continue;
           if(vb_levinson(n)){ vb_infeasible++; continue; }
           if(tz_ok_[n] && lb_ck >= toep_gate * cur_F0){
             double lb_tp = vb_toep_mode_lb(n, Q0_max, Q4_max, ck0, ck1);
@@ -1536,6 +1714,16 @@ int main(int argc,char**argv){
     if(tpw && tpw[0]) tp_min_w = atoi(tpw);
     const char *tg=getenv("ENUM_Q_TOEP_GATE");
     if(tg && tg[0]) toep_gate = atof(tg);
+    const char *lat_e=getenv("ENUM_Q_LAT");
+    if(lat_e && lat_e[0]=='0') lat_on = 0;
+    const char *lat_u=getenv("ENUM_Q_LAT_U");
+    if(lat_u && lat_u[0]) lat_max_u = atoi(lat_u);
+    const char *lat_q=getenv("ENUM_Q_LAT_QUAD");
+    if(lat_q && lat_q[0]=='0') lat_quad = 0;
+    const char *lat_s=getenv("ENUM_Q_LAT_SLACK");
+    if(lat_s && lat_s[0]) lat_slack = atof(lat_s);
+    const char *lat_b=getenv("ENUM_Q_LAT_BUDGET");
+    if(lat_b && lat_b[0]) lat_budget = atoi(lat_b);
     const char *epe=getenv("ENUM_Q_EP_CUT");
     if(epe && epe[0]=='0') ep_on = 0;
     const char *mse=getenv("ENUM_Q_MAX_SEC");
@@ -1936,7 +2124,7 @@ int main(int argc,char**argv){
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
   if(astra_on && mode!=MODE_RAW && !smode) fprintf(stderr," astra_calls=%lld astra_prunes=%lld astra_bhits=%lld",astra_calls,astra_prunes,astra_budget_hits);
   if(ed_mode){ long long ed_tot=0; for(int n=1;n<t;n++) ed_tot+=ed_hits[n]; fprintf(stderr," ed_prunes=%lld phi3_forced_e1=%lld",ed_tot,phi3_forced_e1); }
-  if(tp_on && vb_on && mode!=MODE_RAW && !smode) fprintf(stderr," tail_nodes=%lld tail_prunes=%lld ep_prunes=%lld",tp_nodes,tp_prunes,ep_prunes);
+  if(tp_on && vb_on && mode!=MODE_RAW && !smode) fprintf(stderr," tail_nodes=%lld tail_prunes=%lld ep_prunes=%lld lat_prunes=%lld lat_quad=%lld",tp_nodes,tp_prunes,ep_prunes,lat_prunes,lat_quad_prunes);
   if(smode) fprintf(stderr," smode nS=%d nF=%d t_full=%d sm_prunes=%lld sm_leaf_rej=%lld",sm_nS,sm_nF,sm_tfull,sm_prunes,sm_leaf_rej);
   fprintf(stderr,"\n");
   if(timed_out && resume_out_len > 0){
