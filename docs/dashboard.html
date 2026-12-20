@@ -567,7 +567,7 @@ function renderServiceCard(prefix, d) {
   document.getElementById(p + 'SurvSub').textContent = `${validP} valid · ${deadP} dead`;
 }
 
-function drawDualSpark(hGcp, hAws) {
+function drawDualSpark(hGcp, hAws, gcpLive = true, awsLive = true) {
   const svg = document.getElementById('spark');
   const legGcp = document.getElementById('legGcp');
   const legAws = document.getElementById('legAws');
@@ -575,14 +575,17 @@ function drawDualSpark(hGcp, hAws) {
   const gPts = (hGcp || []).map(h => ({ ts: h.ts || 0, v: (h.nps || 0) / 1e6 }));
   const aPts = (hAws || []).map(h => ({ ts: h.ts || 0, v: (h.nps || 0) / 1e6 }));
 
-  const fmtLeg = (name, pts) => {
+  const fmtLeg = (name, pts, live) => {
     if (!pts.length) return `${name} idle`;
     const cur = pts[pts.length - 1].v;
     const avg = pts.reduce((s, p) => s + p.v, 0) / pts.length;
-    return `${name} ${cur.toFixed(2)}M (avg ${avg.toFixed(2)}M)`;
+    return live ? `${name} ${cur.toFixed(2)}M (avg ${avg.toFixed(2)}M)`
+                : `${name} offline (last ${cur.toFixed(2)}M)`;
   };
-  legGcp.textContent = fmtLeg('GCP', gPts);
-  legAws.textContent = fmtLeg('AWS', aPts);
+  legGcp.textContent = fmtLeg('GCP', gPts, gcpLive);
+  legAws.textContent = fmtLeg('AWS', aPts, awsLive);
+  legGcp.style.opacity = gcpLive ? '' : '0.45';
+  legAws.style.opacity = awsLive ? '' : '0.45';
 
   const allVals = [...gPts.map(p => p.v), ...aPts.map(p => p.v)];
   if (gPts.length < 2 && aPts.length < 2) {
@@ -614,15 +617,18 @@ function drawDualSpark(hGcp, hAws) {
     <text x="4" y="13" fill="#64748b" font-size="9" font-family="monospace">${vmax.toFixed(1)}M/s</text>
   `;
 
-  if (gPts.length >= 2) {
-    const c = toCoords(gPts);
-    layers += `<polygon points="0,${H} ${c.join(' ')} ${W},${H}" fill="url(#gGcp)"/>`;
-    layers += `<polyline points="${c.join(' ')}" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linejoin="round"/>`;
-  }
-  if (aPts.length >= 2) {
-    const c = toCoords(aPts);
-    layers += `<polygon points="0,${H} ${c.join(' ')} ${W},${H}" fill="url(#gAws)"/>`;
-    layers += `<polyline points="${c.join(' ')}" fill="none" stroke="#f59e0b" stroke-width="2.2" stroke-dasharray="6,3" stroke-linejoin="round"/>`;
+  // Stale series first (greyed, behind); live series last so it renders in front.
+  const series = [
+    { pts: gPts, live: gcpLive, fill: 'url(#gGcp)', stroke: '#38bdf8', dash: '' },
+    { pts: aPts, live: awsLive, fill: 'url(#gAws)', stroke: '#f59e0b', dash: ' stroke-dasharray="6,3"' },
+  ].sort((a, b) => (a.live === b.live ? 0 : a.live ? 1 : -1));
+  for (const sr of series) {
+    if (sr.pts.length < 2) continue;
+    const c = toCoords(sr.pts);
+    const op = sr.live ? '' : ' opacity="0.35"';
+    const stroke = sr.live ? sr.stroke : '#64748b';
+    layers += `<polygon points="0,${H} ${c.join(' ')} ${W},${H}" fill="${sr.fill}"${op}/>`;
+    layers += `<polyline points="${c.join(' ')}" fill="none" stroke="${stroke}" stroke-width="2.2"${sr.dash} stroke-linejoin="round"${op}/>`;
   }
   svg.innerHTML = layers;
 }
@@ -662,7 +668,7 @@ function renderAll(gcp, aws) {
   document.getElementById('kpiCost').textContent = '$' + totCost.toFixed(2);
   document.getElementById('kpiElapsed').textContent = totElap ? `wall ${fmtDur(totElap)}` : 'GCP + AWS';
 
-  drawDualSpark(gcp ? gcp.history : [], aws ? aws.history : []);
+  drawDualSpark(gcp ? gcp.history : [], aws ? aws.history : [], !!(gcp && isLive(gcp)), !!(aws && isLive(aws)));
 
   // Active checkpoints tagged by service (needed both for coverage flashing segments & active list)
   const tagged = [];
