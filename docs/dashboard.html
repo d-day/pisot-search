@@ -155,22 +155,6 @@
   }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   footer { font-size: 0.72rem; color: var(--muted); text-align: center; margin-top: 10px; }
-
-  /* Coverage heatmap */
-  .heat-wrap{overflow-x:auto}
-  table.heat{border-collapse:separate;border-spacing:3px;font-variant-numeric:tabular-nums;margin:0 auto}
-  table.heat th{font-size:.66rem;color:var(--muted);font-weight:600;padding:2px;text-align:center}
-  .hcell{width:36px;height:36px;border-radius:6px;background:#0c1326;border:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;overflow:hidden;cursor:pointer}
-  .hquad{background:#16223d;position:relative}
-  .hquad.done{background:var(--green)}
-  .hquad.pending{background:#16223d}
-  .hquad.excluded{background:repeating-linear-gradient(45deg,#1e2a4a 0 4px,#121a2f 4px 8px)}
-  .hquad.active{animation:pulseSeg 1.4s ease-in-out infinite}
-  .hpips{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:2px}
-  .hpip{width:6px;height:6px;border-radius:50%;border:1px solid rgba(0,0,0,.45)}
-  .hpip.gcp{background:var(--gcp)} .hpip.aws-e1{background:var(--aws)}
-  .hpip.aws-e2{background:#fb7185} .hpip.aws-w2{background:#facc15}
-  @media(max-width:560px){.hcell{width:29px;height:29px}.hpip{width:5px;height:5px}}
 </style>
 </head>
 <body>
@@ -255,26 +239,6 @@
       </div>
     </div>
     <svg id="spark" class="chart" viewBox="0 0 400 115" preserveAspectRatio="none"></svg>
-  </section>
-
-
-  <!-- Coverage Heatmap: t x L, quadrants A0 A1 / B0 B1, pips = cluster(s) active -->
-  <section class="card">
-    <div class="sec-title">
-      <span>Coverage Heatmap (t × L)</span>
-      <span id="heatMeta">—</span>
-    </div>
-    <div class="heat-wrap"><table class="heat" id="heatTable"></table></div>
-    <div class="legend" style="margin-top:8px;justify-content:center">
-      <span class="leg-item"><span class="hpip" style="background:var(--green)"></span>done</span>
-      <span class="leg-item"><span class="hpip gcp"></span>GCP</span>
-      <span class="leg-item"><span class="hpip aws-e1"></span>AWS-E1</span>
-      <span class="leg-item"><span class="hpip aws-e2"></span>AWS-E2</span>
-      <span class="leg-item"><span class="hpip aws-w2"></span>AWS-W2</span>
-      <span class="leg-item">▨ excluded</span>
-      <span class="leg-item">quadrants A0 A1 / B0 B1</span>
-    </div>
-    <div id="heatDetail" style="font-size:.76rem;color:var(--muted);margin-top:6px;text-align:center">Tap a cell for per-quadrant detail.</div>
   </section>
 
   <!-- Coverage by t -->
@@ -601,8 +565,6 @@ function renderAll(gcp, aws) {
     </div>`;
   }).join('');
 
-  renderHeatmap(gcp, aws, cov);
-
   const nGcp = tagged.filter(x => x.svc === 'gcp').length;
   const nAws = tagged.filter(x => x.svc === 'aws').length;
   document.getElementById('actMeta').textContent = `${tagged.length} active (GCP ${nGcp} · AWS ${nAws})`;
@@ -679,77 +641,6 @@ function renderAll(gcp, aws) {
       <td>~$${usd < 10 ? usd.toFixed(2) : Math.round(usd)}</td>
     </tr>`;
   }).join('');
-}
-
-
-/* Coverage heatmap. Cluster identity is preserved end-to-end:
-   GCP is one feed; AWS is three feeds (AWS-E1/E2/W2) merged by mergeAwsFeeds,
-   which tags every active_task with svcTag. A quadrant may be active on several
-   clusters at once (shards overlap), so active quadrants carry one pip per
-   cluster rather than a single service color.
-   Per-cell done/pending/excluded inside a partially-done t is not in today's
-   feeds; if a feed emits coverage_cells [{t,L,case,delta,state,pct}] it is
-   used verbatim (mergeAwsFeeds forwards it with svcTag). */
-function renderHeatmap(gcp, aws, cov) {
-  const quads = ['A0','A1','B0','B1'];
-  const pipCls = tag => tag === 'GCP' ? 'gcp' : String(tag || 'AWS-E1').toLowerCase();
-  // active quadrants: key -> [{tag,pct,nodes,label}]
-  const act = new Map();
-  const addAct = (tasks, defaultTag) => {
-    for (const a of (tasks || [])) {
-      if (a.t == null || a.L == null || !a.case) continue;
-      const key = `${a.t}|${a.L}|${a.case}${a.delta}`;
-      if (!act.has(key)) act.set(key, []);
-      act.get(key).push({ tag: a.svcTag || defaultTag, pct: a.pct, nodes: a.nodes, label: a.label });
-    }
-  };
-  if (gcp && isLive(gcp)) addAct(gcp.active_tasks, 'GCP');
-  if (aws && isLive(aws)) addAct(aws.active_tasks, 'AWS-E1'); // svcTag set per shard in mergeAwsFeeds
-  // explicit per-cell states, if any feed provides them
-  const cells = new Map();
-  for (const d of [gcp, aws].filter(Boolean))
-    for (const c of (d.coverage_cells || []))
-      cells.set(`${c.t}|${c.L}|${c.case}${c.delta}`, c);
-  const covByT = new Map(cov.map(r => [r.t, r]));
-  const ts = cov.map(r => r.t);
-  let lMax = 13;
-  for (const key of [...act.keys(), ...cells.keys()]) lMax = Math.max(lMax, parseInt(key.split('|')[1], 10));
-  const Ls = []; for (let L = 2; L <= lMax; L++) Ls.push(L);
-  let html = '<tr><th></th>' + Ls.map(L => `<th>L${L}</th>`).join('') + '</tr>';
-  for (const t of ts) {
-    html += `<tr><th>t=${t}</th>`;
-    for (const L of Ls) {
-      const qs = quads.map(q => {
-        const key = `${t}|${L}|${q}`;
-        const c = cells.get(key), a = act.get(key);
-        let st = 'pending';
-        if (c && c.state) st = c.state;
-        else if (a) st = 'active';
-        else if (covByT.get(t) && covByT.get(t).done >= covByT.get(t).total) st = 'done';
-        const pips = a ? `<span class="hpips">${a.map(x => `<span class="hpip ${pipCls(x.tag)}"></span>`).join('')}</span>` : '';
-        const bg = st === 'active' && a
-          ? ` style="background:rgba(56,189,248,${(0.18 + 0.5 * Math.max(...a.map(x => x.pct || 0)) / 100).toFixed(2)})"` : '';
-        const title = `t=${t} L=${L} ${q}: ${st}` + (a ? ' · ' + a.map(x => `${x.tag} ${(x.pct||0).toFixed(0)}%`).join(', ') : '');
-        return `<div class="hquad ${st}"${bg} title="${title}">${pips}</div>`;
-      }).join('');
-      html += `<td><div class="hcell" data-t="${t}" data-l="${L}">${qs}</div></td>`;
-    }
-    html += '</tr>';
-  }
-  document.getElementById('heatTable').innerHTML = html;
-  const nAct = [...act.values()].reduce((s, v) => s + v.length, 0);
-  document.getElementById('heatMeta').textContent =
-    `${nAct} active task${nAct === 1 ? '' : 's'} · ${cells.size ? 'feed cells' : 'derived from active_tasks'}`;
-  document.querySelectorAll('.hcell').forEach(el => el.onclick = () => {
-    const t = el.dataset.t, L = el.dataset.l;
-    const parts = quads.map(q => {
-      const key = `${t}|${L}|${q}`, c = cells.get(key), a = act.get(key);
-      if (a) return `${q}: ` + a.map(x => `${x.tag} ${(x.pct||0).toFixed(0)}% · ${fmtNodes(x.nodes)} nodes`).join(' + ');
-      if (c) return `${q}: ${c.state}`;
-      return `${q}: ${covByT.get(+t) && covByT.get(+t).done >= covByT.get(+t).total ? 'done' : 'pending'}`;
-    });
-    document.getElementById('heatDetail').textContent = `t=${t} L=${L} — ` + parts.join(' · ');
-  });
 }
 
 function setView(v) {
@@ -831,7 +722,6 @@ function mergeAwsFeeds(feeds) {
     est_usd: valid.reduce((s, x) => s + (x.data.est_usd || 0), 0),
     cum_elapsed_sec: Math.max(0, ...valid.map(x => x.data.cum_elapsed_sec ?? x.data.elapsed_sec ?? 0)),
     coverage_by_t: [...covMap.values()],
-    coverage_cells: valid.flatMap(x => (x.data.coverage_cells || []).map(c => ({ ...c, svcTag: x.tag }))),
     active_tasks,
     history,
   };
