@@ -119,9 +119,8 @@
   .task-row:first-child { border-top: none; }
   .task-row.gcp { border-left-color: var(--gcp); background: rgba(56, 189, 248, 0.03); }
   .task-row.aws { border-left-color: var(--aws); background: rgba(245, 158, 11, 0.045); }
-  .task-row.frozen { border-left-color: #f43f5e; background: rgba(244, 63, 94, 0.10); animation: frozenPulse 1.6s ease-in-out infinite; }
-  @keyframes frozenPulse { 50% { background: rgba(244, 63, 94, 0.18); } }
-  .frozen-badge { color: #fda4af; font-weight: 700; white-space: nowrap; }
+  .task-row.frozen .bar-fill { background: repeating-linear-gradient(45deg, #7dd3fc 0 6px, #475569 6px 12px); }
+  .frozen-badge { border: 1px solid #38bdf8; background: rgba(125, 211, 252, 0.14); border-radius: 999px; padding: 0 7px; white-space: nowrap; }
   .tag-short { display: none; }
   @media (max-width: 560px) {
     .task-row { grid-template-columns: 36px 1fr 98px; gap: 6px; padding: 6px 4px; }
@@ -730,7 +729,7 @@ function renderAll(gcp, aws) {
   const nAws = tagged.filter(x => x.svc === 'aws').length;
   for (const a of tagged) a.frozenMins = frozenMinsFor(a);
   const nFrozen = tagged.filter(x => x.frozenMins > 0).length;
-  document.getElementById('actMeta').textContent = `${tagged.length} active (GCP ${nGcp} · AWS ${nAws})` + (nFrozen ? ` · ⚠ ${nFrozen} frozen` : '');
+  document.getElementById('actMeta').textContent = `${tagged.length} active (GCP ${nGcp} · AWS ${nAws})` + (nFrozen ? ` · 🧊 ${nFrozen} frozen` : '');
 
   const actEl = document.getElementById('actList');
   if (!tagged.length) {
@@ -755,7 +754,7 @@ function renderAll(gcp, aws) {
         : (a.svcTag === 'AWS-E1' ? 'A-1' : a.svcTag === 'AWS-E2' ? 'A-2' : a.svcTag === 'AWS-W2' ? 'A-W' : 'A');
       const fullTag = a.svc === 'gcp' ? 'GCP' : (a.svcTag || 'AWS');
       const tag = `<span class="svc-tag ${a.svc} tag-full">${fullTag}</span><span class="svc-tag ${a.svc} tag-short">${shortTag}</span>`;
-      const frozenBadge = a.frozenMins > 0 ? ` <span class="frozen-badge">⚠ no progress ${a.frozenMins}m</span>` : '';
+      const frozenBadge = a.frozenMins > 0 ? ` <span class="frozen-badge">🧊 ${a.frozenMins}m</span>` : '';
       return `
       <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}" title="${fullTag} · ${a.label} · ${fmtNodes(a.nodes)} nodes${a.frozenMins > 0 ? ` · no progress for ${a.frozenMins}m` : ''}">
         <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span></div>
