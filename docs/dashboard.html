@@ -847,6 +847,9 @@ function renderHeatmap(gcp, aws, cov) {
   const covByT = new Map(cov.map(r => [r.t, r]));
   const stateOf = (t, L, q) => {
     const k = `${t}|${L}|${q}`, c = cells.get(k), a = act.get(k);
+    // A completed quadrant is done even if another shard is redundantly
+    // working it or it sits past the branch-cap staircase.
+    if (c && c.state === 'done') return { st:'done' };
     if (a && a.length) { const o = [...a].sort((x,y) => y.pct - x.pct)[0];
       return { st:'active', owner:o, others:a.filter(x => x !== o) }; }
     if (c && c.state) return { st:c.state };
@@ -885,7 +888,13 @@ function renderHeatmap(gcp, aws, cov) {
       }).join('');
       row += `<button type="button" class="hcell${L>=4&&L<=7?' peak':''}${heatSelected===t+'|'+L?' selected':''}" data-t="${t}" data-l="${L}" aria-label="t ${t}, L ${L} coverage cell">${qs}${excl===4?'<span class="x">✕</span>':''}</button>`;
     }
-    const pct = liveQ ? Math.round(100 * doneQ / liveQ) : 100;
+    // Row % from the merged coverage_by_t counts when available: the
+    // grid denominator (non-excluded quadrants at L=2..15) is not the
+    // task universe, so doneQ/liveQ understates partial rows.
+    const covRow = covByT.get(t);
+    const pct = (covRow && covRow.total)
+      ? Math.round(100 * covRow.done / covRow.total)
+      : (liveQ ? Math.round(100 * doneQ / liveQ) : 100);
     html += `<div class="rowlabel">t=${t}<small>d=${2*t+3}</small></div>` + row +
       `<div class="rowpct${pct>=100?' full':''}">${pct}%</div>`;
   }

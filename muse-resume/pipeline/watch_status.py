@@ -135,6 +135,17 @@ def collect_state():
                             done_t += 1
         cov_by_t.append({'t': t, 'deg': f'{2*t+2}-{2*t+4}', 'done': done_t, 'total': expected})
 
+    # Per-quadrant completion for the dashboard coverage heatmap. Without
+    # this the dashboard only knows aggregate done/total per t and can
+    # only colour a quadrant green once the whole t row is complete.
+    # Restricted to the heatmap grid (t=8..17, L=2..15) to keep the
+    # status payload small.
+    coverage_cells = [
+        {'case': case, 't': t, 'delta': delta, 'L': L, 'state': 'done'}
+        for (case, t, delta, L) in sorted(done_keys)
+        if 8 <= t <= 17 and 2 <= L <= 15
+    ]
+
     return {
         'rows': rows,
         'completed_tasks': len(rows),
@@ -148,6 +159,7 @@ def collect_state():
         'total_nodes': done_nodes + tot_nodes,
         'active_tasks': active_tasks,
         'coverage_by_t': cov_by_t,
+        'coverage_cells': coverage_cells,
     }
 
 
@@ -367,6 +379,7 @@ def main():
             'pending_lll': st['pending_lll'],
             'active_nodes': st['active_nodes'],
             'coverage_by_t': st['coverage_by_t'],
+            'coverage_cells': st.get('coverage_cells', []),
             'active_tasks': st['active_tasks'],
             'history': history,
         }
