@@ -18,7 +18,7 @@ L caps modes (--caps-mode):
   large   CONDITIONAL legacy: L<=16 A / L<=19 B (unverified)
 --assume-large-L-caps kept as alias for --caps-mode large.
 """
-import argparse, concurrent.futures, datetime, hashlib, json, os, socket, subprocess, time, uuid
+import argparse, concurrent.futures, datetime, hashlib, json, os, socket, subprocess, sys, time, uuid
 import q_search
 from reconcile import Exclusions, Results, Poll, label, remote_done
 from stage1 import A_poly, write_progress
@@ -384,6 +384,31 @@ def main():
         except Exception:
             pass
 
+    recert_procs = []
+
+    def _start_recertify(key, n_undecided):
+        """Hand survivors the inline LLL check left undecided to recertify.py,
+        as a separate nice'd process so the search keeps its cores and slots.
+        It only appends to recert_results.jsonl; the results row is unchanged."""
+        if os.environ.get('PISOT_RECERTIFY', '1') == '0':
+            return
+        recert_procs[:] = [p for p in recert_procs if p.poll() is None]
+        case, t, delta, L = key
+        cmd = [sys.executable, os.path.join(BASE, 'recertify.py'),
+               '--results', results_path, '--task', f'{case},{t},{delta},{L}',
+               '--procs', os.environ.get('PISOT_RECERTIFY_PROCS', '2')]
+        log_path = os.path.join(os.path.dirname(os.path.abspath(results_path)),
+                                'recert.log')
+        try:
+            with open(log_path, 'a') as lf:
+                recert_procs.append(subprocess.Popen(
+                    cmd, stdout=lf, stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL, start_new_session=True))
+        except OSError as e:
+            print(f'recertify launch failed for {key}: {e!r}', flush=True)
+            return
+        shadow.emit('recertify_start', **_task_fields(key), undecided=n_undecided)
+
     def _finish_task(key, state):
         nonlocal tasks_done, total_candidates
         reason = _reason(key)
@@ -412,6 +437,10 @@ def main():
                            mode=cmode, trace_k=trace_k)
         print(key, 'COMPLETE Q', r['Q_count'], 'surv',
               len(r['survivors']), r['stderr'], flush=True)
+        n_undecided = sum(1 for s in r['survivors']
+                          if s.get('lll_status') in ('BUDGET_EXCEEDED', 'ERROR'))
+        if n_undecided:
+            _start_recertify(key, n_undecided)
         shadow.emit('task_finish', **_task_fields(key), Q_count=r['Q_count'],
                     survivors=len(r['survivors']), nodes_total=state.get('nodes_total', 0),
                     elapsed=state.get('elapsed', 0.0),

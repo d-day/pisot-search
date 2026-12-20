@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Re-certify Stage-1 survivors that the inline check left undecided.
+
+The worker certifies each AM-GM survivor inline with a small LLL budget
+(max_nodes=50000, see q_search.filter_lines) so a hard simplex cannot stall a
+time-sliced subtask. Survivors that run past it are stored with
+lll_status 'BUDGET_EXCEEDED' (or 'ERROR') and are undecided: not ruled out.
+
+This script reruns those survivors with rising budgets and appends one line per
+attempt to recert_results.jsonl beside the results file. It never rewrites
+q_search_results.jsonl. A survivor counts as resolved once any attempt returns
+EMPTY or FOUND; FOUND is a valid Pisot and is reported loudly.
+
+  python3 recertify.py                 # everything undecided, default budgets
+  python3 recertify.py --task B,13,1,4 # one task
+  python3 recertify.py --summary       # counts only, no work
+  python3 recertify.py --budgets 2000000,20000000 --procs 8
+
+Runs at low priority (nice 19) so it can share a host with the search.
+"""
+import argparse, concurrent.futures, datetime, json, os, socket, sys, time
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+UNDECIDED = ('BUDGET_EXCEEDED', 'ERROR')
+DEFAULT_BUDGETS = (2_000_000, 20_000_000)
+
+
+def surv_key(case, t, delta, L, Q):
+    return f'{case}|{t}|{delta}|{L}|' + ','.join(str(int(c)) for c in Q)
+
+
+def load_recert(path):
+    """key -> {'resolved': status or None, 'max_budget': int}"""
+    out = {}
+    if not os.path.exists(path):
+        return out
+    for ln in open(path):
+        if not ln.strip():
+            continue
+        try:
+            r = json.loads(ln)
+        except ValueError:
+            continue  # torn last line
+        e = out.setdefault(r['key'], {'resolved': None, 'max_budget': 0})
+        if r['status'] in ('EMPTY', 'FOUND'):
+            e['resolved'] = r['status']
+        e['max_budget'] = max(e['max_budget'], int(r.get('max_nodes', 0)))
+    return out
+
+
+def undecided_survivors(results_path, task=None):
+    """[(case, t, delta, L, Q, inline_status)] from the results ledger, deduped."""
+    seen, out = set(), []
+    if not os.path.exists(results_path):
+        return out
+    for ln in open(results_path):
+        if not ln.strip():
+            continue
+        try:
+            r = json.loads(ln)
+        except ValueError:
+            continue
+        key = (r.get('case'), r.get('t'), r.get('delta'), r.get('L'))
+        if task is not None and key != task:
+            continue
+        for s in r.get('survivors') or []:
+            st = s.get('lll_status')
+            if st not in UNDECIDED:
+                continue
+            k = surv_key(*key, s['Q'])
+            if k in seen:
+                continue
+            seen.add(k)
+            out.append((*key, list(s['Q']), st))
+    return out
+
+
+def _work(args):
+    case, t, delta, L, Q, max_nodes, trace_k = args
+    import pisot_solver
+    t0 = time.time()
+    try:
+        res = pisot_solver.certify_Q_simplex(case, delta, Q, trace_k=trace_k,
+                                             max_nodes=max_nodes)
+        return {'status': res['status'], 'method': res.get('method'),
+                'bb_nodes': res.get('bb_nodes'), 'lll_box': res.get('lll_box'),
+                'leaves_checked': res.get('leaves_checked'),
+                'pisot_solutions': res.get('pisot_solutions') or [],
+                'elapsed': round(time.time() - t0, 3)}
+    except Exception as e:  # keep going; the survivor stays undecided
+        return {'status': 'ERROR', 'error': repr(e)[:300],
+                'elapsed': round(time.time() - t0, 3)}
+
+
+def summarize(survs, recert):
+    by_task, unresolved, found = {}, 0, 0
+    for case, t, delta, L, Q, _ in survs:
+        e = recert.get(surv_key(case, t, delta, L, Q))
+        st = e['resolved'] if e else None
+        if st == 'FOUND':
+            found += 1
+        if st is None:
+            unresolved += 1
+            k = f'{case}{t} d{delta} L{L}'
+            by_task[k] = by_task.get(k, 0) + 1
+    return unresolved, found, by_task
+
+
+def notify(msg, title):
+    topic = os.environ.get('NTFY_TOPIC')
+    if not topic:
+        return
+    try:
+        import urllib.request
+        urllib.request.urlopen(urllib.request.Request(
+            f'https://ntfy.sh/{topic}', data=msg.encode(), method='POST',
+            headers={'Title': title, 'Priority': 'urgent'}), timeout=10).read()
+    except Exception:
+        pass
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--results', default=os.path.join(BASE, 'q_search_results.jsonl'))
+    ap.add_argument('--out', default=None, help='default: recert_results.jsonl beside --results')
+    ap.add_argument('--task', default=None, help='CASE,t,delta,L e.g. B,13,1,4')
+    ap.add_argument('--budgets', default=','.join(map(str, DEFAULT_BUDGETS)))
+    ap.add_argument('--procs', type=int, default=max(1, (os.cpu_count() or 2) // 4))
+    ap.add_argument('--trace-k', type=int, default=2)
+    ap.add_argument('--summary', action='store_true')
+    ap.add_argument('--no-nice', action='store_true')
+    a = ap.parse_args(argv)
+
+    out_path = a.out or os.path.join(os.path.dirname(os.path.abspath(a.results)),
+                                     'recert_results.jsonl')
+    task = None
+    if a.task:
+        c, t, d, L = a.task.split(',')
+        task = (c, int(t), int(d), int(L))
+    budgets = [int(b) for b in a.budgets.split(',') if b]
+
+    survs = undecided_survivors(a.results, task)
+    recert = load_recert(out_path)
+    unresolved, found, by_task = summarize(survs, recert)
+    print(f'undecided inline: {len(survs)}  still unresolved: {unresolved}  '
+          f'FOUND: {found}', flush=True)
+    for k, n in sorted(by_task.items()):
+        print(f'  {k}: {n}', flush=True)
+    if a.summary or unresolved == 0:
+        return 0 if found == 0 else 2
+
+    if not a.no_nice:
+        try:
+            os.nice(19)
+        except (AttributeError, OSError):
+            pass
+
+    host = socket.gethostname()
+    with open(out_path, 'a') as out, \
+            concurrent.futures.ProcessPoolExecutor(max_workers=a.procs) as ex:
+        for budget in budgets:
+            todo = []
+            for case, t, delta, L, Q, _ in survs:
+                e = recert.get(surv_key(case, t, delta, L, Q))
+                if e and (e['resolved'] or e['max_budget'] >= budget):
+                    continue
+                todo.append((case, t, delta, L, Q, budget, a.trace_k))
+            if not todo:
+                continue
+            print(f'budget {budget:,}: {len(todo)} survivors on {a.procs} procs', flush=True)
+            futs = {ex.submit(_work, w): w for w in todo}
+            done_n = 0
+            for fut in concurrent.futures.as_completed(futs):
+                case, t, delta, L, Q, _, _ = futs[fut]
+                res = fut.result()
+                k = surv_key(case, t, delta, L, Q)
+                rec = {'key': k, 'case': case, 't': t, 'delta': delta, 'L': L, 'Q': Q,
+                       'max_nodes': budget, 'host': host,
+                       'ts': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+                       **res}
+                out.write(json.dumps(rec) + '\n'); out.flush()
+                e = recert.setdefault(k, {'resolved': None, 'max_budget': 0})
+                e['max_budget'] = max(e['max_budget'], budget)
+                if res['status'] in ('EMPTY', 'FOUND'):
+                    e['resolved'] = res['status']
+                if res['status'] == 'FOUND':
+                    msg = f'VALID PISOT {case}{t} d{delta} L{L} Q={Q} {res["pisot_solutions"]}'
+                    print(msg, flush=True)
+                    notify(msg, f'PISOT FOUND (recertify, {host})')
+                done_n += 1
+                if done_n % 50 == 0 or done_n == len(todo):
+                    print(f'  {done_n}/{len(todo)}', flush=True)
+
+    unresolved, found, by_task = summarize(survs, recert)
+    print(f'final: still unresolved {unresolved}  FOUND {found}', flush=True)
+    for k, n in sorted(by_task.items()):
+        print(f'  {k}: {n}', flush=True)
+    return 2 if found else (1 if unresolved else 0)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
