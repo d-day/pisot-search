@@ -595,8 +595,25 @@ function drawDualSpark(hGcp, hAws, gcpLive = true, awsLive = true) {
 
   const vmax = Math.max(0.1, ...allVals) * 1.15;
   const W = 400, H = 105, pad = 6;
-  const toCoords = (pts) => pts.map((p, i) => {
-    const x = pts.length > 1 ? (i / (pts.length - 1)) * W : W;
+  // Time-aligned axis: a sparkline scrolls right-to-left. An offline series
+  // drops to zero after its last sample and scrolls out of the window;
+  // it never sits frozen at its last shape.
+  const now = Date.now() / 1000;
+  const livePts = [...(gcpLive ? gPts : []), ...(awsLive ? aPts : [])];
+  const span = livePts.length > 1
+    ? Math.max(60, Math.max(...livePts.map(p => p.ts)) - Math.min(...livePts.map(p => p.ts)))
+    : 600;
+  const t0 = now - span;
+  const prep = (pts, live) => {
+    let out = pts.filter(p => p.ts >= t0 - span);
+    if (!live && out.length) {
+      const last = out[out.length - 1];
+      out = [...out, { ts: Math.min(now, last.ts + 60), v: 0 }, { ts: now, v: 0 }];
+    }
+    return out.filter(p => p.ts >= t0);
+  };
+  const toCoords = (pts) => pts.map(p => {
+    const x = Math.min(W, Math.max(0, ((p.ts - t0) / span) * W));
     const y = H - pad - (p.v / vmax) * (H - 2 * pad);
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   });
@@ -617,18 +634,16 @@ function drawDualSpark(hGcp, hAws, gcpLive = true, awsLive = true) {
     <text x="4" y="13" fill="#64748b" font-size="9" font-family="monospace">${vmax.toFixed(1)}M/s</text>
   `;
 
-  // Stale series first (greyed, behind); live series last so it renders in front.
   const series = [
-    { pts: gPts, live: gcpLive, fill: 'url(#gGcp)', stroke: '#38bdf8', dash: '' },
-    { pts: aPts, live: awsLive, fill: 'url(#gAws)', stroke: '#f59e0b', dash: ' stroke-dasharray="6,3"' },
-  ].sort((a, b) => (a.live === b.live ? 0 : a.live ? 1 : -1));
+    { pts: prep(gPts, gcpLive), live: gcpLive, fill: 'url(#gGcp)', stroke: '#38bdf8', dash: '' },
+    { pts: prep(aPts, awsLive), live: awsLive, fill: 'url(#gAws)', stroke: '#f59e0b', dash: ' stroke-dasharray="6,3"' },
+  ];
   for (const sr of series) {
     if (sr.pts.length < 2) continue;
     const c = toCoords(sr.pts);
-    const op = sr.live ? '' : ' opacity="0.35"';
-    const stroke = sr.live ? sr.stroke : '#64748b';
-    layers += `<polygon points="0,${H} ${c.join(' ')} ${W},${H}" fill="${sr.fill}"${op}/>`;
-    layers += `<polyline points="${c.join(' ')}" fill="none" stroke="${stroke}" stroke-width="2.2"${sr.dash} stroke-linejoin="round"${op}/>`;
+    const x0 = c[0].split(',')[0], x1 = c[c.length - 1].split(',')[0];
+    layers += `<polygon points="${x0},${H} ${c.join(' ')} ${x1},${H}" fill="${sr.fill}"/>`;
+    layers += `<polyline points="${c.join(' ')}" fill="none" stroke="${sr.stroke}" stroke-width="2.2"${sr.dash} stroke-linejoin="round"/>`;
   }
   svg.innerHTML = layers;
 }
