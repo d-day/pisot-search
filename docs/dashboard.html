@@ -297,6 +297,7 @@
         <span><span class="svc-tag gcp">GCP</span> <span id="gcpHost" class="mono" style="font-weight:500;color:var(--muted)">—</span></span>
         <span id="gcpCpu" class="mono" style="color:var(--gcp)">—</span>
       </div>
+      <div id="gcpNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
       <div class="svc-metrics">
         <div><div class="sm-lbl">Throughput</div><div id="gcpNps" class="sm-val">—</div><div id="gcpActNodes" class="sm-sub">—</div></div>
         <div><div class="sm-lbl">Run Cost</div><div id="gcpCost" class="sm-val">—</div><div id="gcpElapsed" class="sm-sub">—</div></div>
@@ -565,6 +566,30 @@ function isLive(d) {
   return (Date.now() / 1000 - d.updated_ts) <= LIVE_SEC;
 }
 
+// Small per-instance bubble, e.g. "E2 32c 100%". CPU only while live.
+function nodePill(svc, name, d) {
+  const live = isLive(d);
+  const cls = live ? 'live' : (d ? 'stale' : '');
+  const cpu = (live && d.cpu_pct != null) ? ` ${d.cpu_pct.toFixed(0)}%` : '';
+  const vc = d ? `${d.vcpus || '?'}c` : 'off';
+  return `<span class="pill ${svc}" style="padding:2px 7px;font-size:0.68rem;"><span class="dot ${cls}" style="width:6px;height:6px;"></span>${name} ${vc}${cpu}</span>`;
+}
+
+// A stopped node's feed keeps its last history forever. Once it is no longer
+// live, continue it with zero samples up to now, at the feed's own cadence,
+// so the sparkline falls to 0 and is flat after a full window offline.
+const HIST_MAX = 60;  // watch_status keeps the last 60 samples
+function historyToNow(d) {
+  const h = (d && d.history) || [];
+  if (!h.length || isLive(d)) return h;
+  const last = h[h.length - 1].ts || d.updated_ts || 0;
+  const gaps = h.slice(1).map((x, i) => x.ts - h[i].ts).filter(g => g > 0).sort((a, b) => a - b);
+  const step = gaps.length ? gaps[gaps.length >> 1] : 45;
+  const n = Math.min(HIST_MAX, Math.floor((Date.now() / 1000 - last) / step));
+  const zeros = Array.from({ length: n }, (_, i) => ({ ts: last + (i + 1) * step, nps: 0 }));
+  return [...h, ...zeros].slice(-HIST_MAX);
+}
+
 function renderServiceCard(prefix, d) {
   const card = document.getElementById('card' + prefix);
   const dot = document.getElementById('dot' + prefix);
@@ -596,7 +621,7 @@ function renderServiceCard(prefix, d) {
   stEl.textContent = live ? `${label}: LIVE · ${ageSec}s` : `${label}: STALE · ${fmtDur(ageSec)}`;
 
   document.getElementById(p + 'Host').textContent = `${d.host || label} (${d.vcpus || '?'}c)`;
-  document.getElementById(p + 'Cpu').textContent = d.cpu_pct != null ? `CPU ${d.cpu_pct.toFixed(1)}%` : '—';
+  document.getElementById(p + 'Cpu').textContent = (live && d.cpu_pct != null) ? `CPU ${d.cpu_pct.toFixed(1)}%` : '—';
   const nps = live ? (d.current_nps || 0) : 0;
   document.getElementById(p + 'Nps').textContent = (nps / 1e6).toFixed(2) + 'M/s';
   document.getElementById(p + 'ActNodes').textContent = `${fmtNodes(d.active_nodes || 0)} active`;
@@ -631,6 +656,7 @@ function drawDualSpark(hGcp, hAws) {
   const fmtLeg = (name, pts) => {
     if (!pts.length) return `${name} idle`;
     const cur = pts[pts.length - 1].v;
+    if (pts.every(p => p.v === 0)) return `${name} idle`;
     const avg = pts.reduce((s, p) => s + p.v, 0) / pts.length;
     return `${name} ${cur.toFixed(2)}M (avg ${avg.toFixed(2)}M)`;
   };
@@ -682,6 +708,7 @@ function drawDualSpark(hGcp, hAws) {
 
 function renderAll(gcp, aws) {
   renderServiceCard('Gcp', gcp);
+  document.getElementById('gcpNodesRow').innerHTML = nodePill('gcp', 'C1', gcp);
   renderServiceCard('Aws', aws);
 
   const svcs = [gcp, aws].filter(Boolean);
@@ -715,7 +742,7 @@ function renderAll(gcp, aws) {
   document.getElementById('kpiCost').textContent = '$' + totCost.toFixed(2);
   document.getElementById('kpiElapsed').textContent = totElap ? `wall ${fmtDur(totElap)}` : 'GCP + AWS';
 
-  drawDualSpark(gcp ? gcp.history : [], aws ? aws.history : []);
+  drawDualSpark(historyToNow(gcp), aws ? aws.history : []);
 
   // Active checkpoints tagged by service (needed both for coverage flashing segments & active list)
   const tagged = [];
@@ -1132,13 +1159,14 @@ function mergeAwsFeeds(feeds) {
   for (const x of live) {
     for (const a of (x.data.active_tasks || [])) active_tasks.push({ ...a, svcTag: x.tag });
   }
-  // Sum aligned history sparkline across live AWS shards
-  const maxLen = Math.max(0, ...use.map(x => (x.data.history || []).length));
+  // Sum history across all AWS shards, aligned at the newest sample. Stopped
+  // shards are continued with zeros (historyToNow).
+  const hists = valid.map(x => historyToNow(x.data));
+  const maxLen = Math.max(0, ...hists.map(h => h.length));
   const history = [];
   for (let i = 0; i < maxLen; i++) {
     let nps = 0, ts = 0;
-    for (const x of use) {
-      const h = x.data.history || [];
+    for (const h of hists) {
       const idx = h.length - maxLen + i;
       if (idx >= 0 && h[idx]) { nps += (h[idx].nps || 0); ts = Math.max(ts, h[idx].ts || 0); }
     }
@@ -1155,13 +1183,7 @@ function mergeAwsFeeds(feeds) {
   }
   const awsNodesEl = document.getElementById('awsNodesRow');
   if (awsNodesEl) {
-    awsNodesEl.innerHTML = feeds.map(x => {
-      const liveNode = x.data && isLive(x.data);
-      const cls = liveNode ? 'live' : (x.data ? 'stale' : '');
-      const cpu = (liveNode && x.data.cpu_pct != null) ? ` ${x.data.cpu_pct.toFixed(0)}%` : '';
-      const vc = x.data ? `${x.data.vcpus || '?'}c` : 'off';
-      return `<span class="pill aws" style="padding:2px 7px;font-size:0.68rem;"><span class="dot ${cls}" style="width:6px;height:6px;"></span>${x.tag.replace('AWS-','')} ${vc}${cpu}</span>`;
-    }).join('');
+    awsNodesEl.innerHTML = feeds.map(x => nodePill('aws', x.tag.replace('AWS-', ''), x.data)).join('');
   }
   return {
     host: `${use.length} instances (${vcpus} vCPUs)`,
