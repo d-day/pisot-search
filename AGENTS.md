@@ -8,6 +8,10 @@ In detail: while verifying candidates, `muse-resume/pipeline/pisot_solver.py` us
 
 Start with [README.md](README.md) for the problem, what is proven and what is open. Code is in `muse-resume/pipeline/`, cluster scripts in `cluster/`, tests in `analysis/` and `cluster/control/`.
 
+## Development environment
+
+Before running commands on the operator's Windows/WSL laptop or on cloud nodes, read [docs/DEV_ENVIRONMENT.md](docs/DEV_ENVIRONMENT.md). It lists traps already paid for: which shell has `aws`, Python and git, quoting through `wsl.exe`, worktrees that WSL git cannot read, and reading cloud timestamps. When you hit a new environment problem and work around it, add it there in the same symptom / cause / fix form.
+
 ## Reporting results
 
 - Check progress against `muse-resume/pipeline/q_search_results.jsonl` on an up-to-date `origin/main`. Summaries in `docs/` are dated snapshots and go stale.
