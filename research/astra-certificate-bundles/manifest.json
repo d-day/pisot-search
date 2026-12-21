@@ -1,0 +1,62 @@
+[
+  {
+    "name": "T19-empty.zip",
+    "sha256": "19e7162b50fb36fafb9f8fd48b7c6a2e05b93821f89ae03219701a03ff053ff2",
+    "size": 6112,
+    "parts": 1
+  },
+  {
+    "name": "ASTRA-production.zip",
+    "sha256": "891fafc378953369f8a141b3172b3eaaa22bf50e9caf1c93669cddca4aaad354",
+    "size": 12063832,
+    "parts": 4
+  },
+  {
+    "name": "ASTRA-batch1.zip",
+    "sha256": "00d1ab2f4ad62a763d7735c7c5a75e1437e6602cac2655988246c4d1a475f2a6",
+    "size": 17159486,
+    "parts": 5
+  },
+  {
+    "name": "ASTRA-t17-higher.zip",
+    "sha256": "23eebd0b1a6c46558b9131609ffa99ba67f29e5146f3e879f400f7df099a3f73",
+    "size": 461225,
+    "parts": 1
+  },
+  {
+    "name": "ASTRA-t17-interval.zip",
+    "sha256": "79988bb441c78254645d60c61fb69517cca696898ee104e0740b698d023dba13",
+    "size": 531604,
+    "parts": 1
+  },
+  {
+    "name": "ASTRA-t17-refined.zip",
+    "sha256": "6f1f48b24c9d5f83e7e70ba76534e7862aa639d73416600c0ef85be2e0282dee",
+    "size": 1349251,
+    "parts": 1
+  },
+  {
+    "name": "ASTRA-projection.zip",
+    "sha256": "5839261fc45edb18b1c43f6e9eba2a0b24ebaf4841a3d524403c4ec098491a9a",
+    "size": 749892,
+    "parts": 1
+  },
+  {
+    "name": "ASTRA-A2.zip",
+    "sha256": "bfac1c5c483d89b6e866b92058e741a484a24c630146955c1ef4352edd0c92b0",
+    "size": 1006942,
+    "parts": 1
+  },
+  {
+    "name": "Trace-2-factors.zip",
+    "sha256": "ec8ab23a0e20d08fdfdc534939f0f346e14dcd7d523ebb50e3032634ab38380f",
+    "size": 299437,
+    "parts": 1
+  },
+  {
+    "name": "Trace-2-457.zip",
+    "sha256": "4c415830f31bf2d4bbdb0f943a04b58dfc685f86ad0dbde02d3b535ff63bae9b",
+    "size": 817694,
+    "parts": 1
+  }
+]
