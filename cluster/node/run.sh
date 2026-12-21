@@ -12,6 +12,7 @@ SRC="${PISOT_SRC:-/opt/pisot/src}"
 DATA="${PISOT_DATA:-/var/lib/pisot/data}"
 PIPE="$SRC/muse-resume/pipeline"
 NAME="${PISOT_NODE_NAME:-node}"
+export PISOT_RUN_MODE="${PISOT_RUN_MODE:-proof}"
 cd "$PIPE" || exit 1
 mkdir -p "$DATA"
 # All mutable state lives in $DATA so code updates never touch it.

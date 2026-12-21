@@ -258,23 +258,36 @@ class S3WorkQueue:
     def list_done(self):
         return set(self._list_keys('done').keys())
 
-    def try_claim(self, task_key):
-        """Atomically claim `task_key`. Returns True iff this worker now owns
-        the lease (and will heartbeat it until mark_done/close)."""
+    def try_claim_info(self, task_key):
+        """Atomically claim `task_key`, reporting how ownership was won.
+
+        Returns {'claimed': bool, 'kind': 'claim'|'steal'|None,
+        'previous_host': str|None}. A steal is only a successful
+        conditional takeover of an expired lease; a fresh conditional
+        create is a claim. The dashboard must not guess this distinction
+        from snapshots, so the queue reports it at the atomic write.
+        """
         if self._head(self._k('done', task_key)) is not None:
-            return False
+            return {'claimed': False, 'kind': None, 'previous_host': None}
         claim_key = self._k('claims', task_key)
         if self._put(claim_key, self._payload(task_key), if_none_match=True):
             self._own(task_key, claim_key)
-            return True
+            return {'claimed': True, 'kind': 'claim', 'previous_host': None}
         # Already claimed: steal only if stale, conditional on observed ETag
         # so two stealers racing the same stale lease cannot both win.
         existing, etag = self._get_json_with_etag(claim_key)
         if existing and (time.time() - float(existing.get('ts', 0))) > self.lease_ttl:
             if self._put(claim_key, self._payload(task_key), if_match=etag):
                 self._own(task_key, claim_key)
-                return True
-        return False
+                return {'claimed': True, 'kind': 'steal',
+                        'previous_host': existing.get('host')}
+        return {'claimed': False, 'kind': None,
+                'previous_host': existing.get('host') if existing else None}
+
+    def try_claim(self, task_key):
+        """Atomically claim `task_key`. Returns True iff this worker now owns
+        the lease (and will heartbeat it until mark_done/close)."""
+        return self.try_claim_info(task_key)['claimed']
 
     def owns(self, task_key):
         with self._lock:

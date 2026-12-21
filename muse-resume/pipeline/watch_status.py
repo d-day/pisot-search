@@ -13,6 +13,7 @@ Usage:
 """
 import argparse
 import glob
+import hashlib
 from reconcile import Exclusions
 import json
 import os
@@ -133,6 +134,254 @@ def _queue_done_keys():
             keys.add((m[1], int(m[2]), int(m[3]), int(m[4])))
     _queue_done['keys'] = keys
     return keys
+
+
+# Dashboard action taxonomy. These names are the contract between the
+# shadow-ledger events workers actually emit, the status feed, and the
+# emoji key in docs/dashboard.html. CI checks every mapping below against
+# representative emitted records and checks the dashboard key has exactly
+# these actions.
+ACTION_NAMES = ('claim', 'steal', 'split', 'timeout', 'qcache', 'waiting',
+                'release', 'complete', 'recertify', 'fault')
+
+
+def normalize_run_mode(value=None):
+    """Canonical run mode shared by worker, watcher and dashboard.
+
+    Proof is the only mode whose results may close a certificate row.
+    Smoke/rapid/cluster tests and speculative runs are displayed on a
+    duplicate test row instead of overwriting proof state.
+    """
+    mode = str(value if value is not None else
+               os.environ.get('PISOT_RUN_MODE', 'proof')).strip().lower()
+    if mode in ('', 'proof', 'production', 'prod'):
+        return 'proof'
+    if mode in ('test', 'testing', 'smoke', 'rapid', 'cluster-test',
+                'cluster_test'):
+        return 'test'
+    if mode in ('speculative', 'speculation'):
+        return 'speculative'
+    return 'unknown'
+
+
+def normalize_shadow_action(rec):
+    """Map one worker shadow-ledger record to a dashboard action.
+
+    Returns None for measurement/provenance records that are not queue
+    actions (run_start, ordinary subtask_done, checkpoint archival, ...).
+    The mapping deliberately keys off fields worker.py emits today:
+    task_claim.claim_kind, subtask_attempt.kind/status/outcome, and the
+    task_* lifecycle events.
+    """
+    if not isinstance(rec, dict):
+        return None
+    event = rec.get('event')
+    if event == 'task_claim':
+        return 'steal' if rec.get('claim_kind') == 'steal' else 'claim'
+    if event == 'task_waiting':
+        return 'waiting'
+    if event in ('task_abandoned', 'subtask_discarded'):
+        return 'release'
+    if event == 'task_finish':
+        return 'complete'
+    if event == 'recertify_start':
+        return 'recertify'
+    if event == 'task_quarantined':
+        return 'fault'
+    if event == 'subtask_attempt':
+        if rec.get('kind') == 'qcache':
+            return 'qcache'
+        if rec.get('status') == 'exception' or rec.get('outcome') == 'error':
+            return 'fault'
+        if rec.get('outcome') == 'timeout':
+            return 'timeout'
+        if rec.get('status') == 'split':
+            return 'split'
+    return None
+
+
+def _expected_keys(t, capped):
+    keys = set()
+    for L in range(2, 61):
+        for case in ('A', 'B'):
+            for delta in (0, 1):
+                deg = _degree_d(case, t, delta)
+                if (deg <= 37 and not capped(case, t, delta, L)
+                        and _ceiling(case, t, delta, L) > 0):
+                    keys.add((case, t, delta, L))
+    return keys
+
+
+def certificate_by_t(rows, done_keys, capped):
+    """Per-t certificate evidence from this node's ledger + done markers.
+
+    A row is not certified merely because enumeration reached 100%. The
+    dashboard merges `records` across feeds (identical records dedupe by
+    fingerprint; conflicting records block certification) and certifies
+    only when every expected task is done, every expected task has a
+    ledger record, and undecided/valid/duplicate counts are zero
+    (including unresolved survivors in rows outside the universe).
+    Missing/BUDGET_EXCEEDED/ERROR LLL statuses are undecided, never dead.
+    """
+    out = []
+    for t in range(8, 18):
+        expected = _expected_keys(t, capped)
+        records = {}
+        duplicate_rows = 0
+        outside_rows = 0
+        outside_undecided = 0
+        outside_valid = 0
+        for r in rows:
+            if r.get('t') != t:
+                continue
+            key = (r.get('case'), t, r.get('delta'), r.get('L'))
+            if key not in expected:
+                # Extra rows beyond the certified universe do not block a
+                # certificate by existing; only unresolved/valid survivors
+                # in them do.
+                outside_rows += 1
+                for surv in r.get('survivors', []):
+                    status = surv.get('lll_status')
+                    if status == 'FOUND':
+                        outside_valid += 1
+                    elif status != 'EMPTY':
+                        outside_undecided += 1
+                continue
+            statuses = [str(s.get('lll_status') or 'MISSING')
+                        for s in r.get('survivors', [])]
+            label = f'{key[0]}_{t}_d{key[2]}_L{key[3]}'
+            rec = records.get(label)
+            if rec is None:
+                fingerprint = hashlib.sha256(json.dumps(
+                    {'Q_count': r.get('Q_count'), 'statuses': statuses},
+                    sort_keys=True).encode()).hexdigest()[:16]
+                records[label] = {
+                    'undecided': sum(1 for x in statuses
+                                     if x not in ('EMPTY', 'FOUND')),
+                    'valid': sum(1 for x in statuses if x == 'FOUND'),
+                    'rows': 1,
+                    'fingerprint': fingerprint,
+                }
+            else:
+                rec['rows'] += 1
+                duplicate_rows += 1
+        out.append({
+            't': t,
+            'total': len(expected),
+            'done': len(expected & set(done_keys)),
+            'records': records,
+            'duplicate_rows': duplicate_rows,
+            'outside_rows': outside_rows,
+            'outside_undecided': outside_undecided,
+            'outside_valid': outside_valid,
+        })
+    return out
+
+
+class ActionFeed:
+    """Tail the worker shadow ledger into dashboard action counts/events.
+
+    State (offset + counts + recent events) persists beside the ledger so
+    watcher restarts do not recount. On first sight of a long ledger only
+    the last megabyte seeds the counters; after that every appended
+    complete line is counted once. Never raises into the watcher.
+    """
+
+    def __init__(self, ledger_path=None, state_path=None,
+                 seed_bytes=1024 * 1024, recent_limit=64):
+        self.path = ledger_path or os.environ.get(
+            'PISOT_SHADOW_LEDGER_PATH') or os.path.join(BASE, 'shadow_ledger.jsonl')
+        self.state_path = state_path or os.environ.get(
+            'PISOT_ACTION_FEED_STATE') or (self.path + '.actions.json')
+        self.seed_bytes = max(1024, int(seed_bytes))
+        self.recent_limit = max(1, int(recent_limit))
+        self.state = {'dev': None, 'ino': None, 'offset': None,
+                      'counts': {name: 0 for name in ACTION_NAMES},
+                      'recent': []}
+        try:
+            with open(self.state_path) as f:
+                saved = json.load(f)
+            if isinstance(saved, dict):
+                for k in self.state:
+                    if k in saved:
+                        self.state[k] = saved[k]
+                counts = {name: 0 for name in ACTION_NAMES}
+                counts.update({k: int(v) for k, v in
+                               (self.state.get('counts') or {}).items()
+                               if k in counts})
+                self.state['counts'] = counts
+                self.state['recent'] = list(self.state.get('recent') or [])[-self.recent_limit:]
+        except (OSError, ValueError, TypeError):
+            pass
+
+    def _save(self):
+        try:
+            tmp = self.state_path + '.tmp'
+            with open(tmp, 'w') as f:
+                json.dump(self.state, f)
+            os.replace(tmp, self.state_path)
+        except OSError:
+            pass
+
+    def _ingest(self, chunk, skip_partial_first=False):
+        lines = chunk.splitlines()
+        if skip_partial_first and lines:
+            lines = lines[1:]
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            action = normalize_shadow_action(rec)
+            if action is None:
+                continue
+            self.state['counts'][action] += 1
+            self.state['recent'].append({
+                'id': rec.get('event_id'),
+                'ts': rec.get('ts_wall'),
+                'action': action,
+                'case': rec.get('case'), 't': rec.get('t'),
+                'delta': rec.get('delta'), 'L': rec.get('L'),
+                'mode': normalize_run_mode(rec.get('run_mode') or 'proof'),
+            })
+        self.state['recent'] = self.state['recent'][-self.recent_limit:]
+
+    def snapshot(self):
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            return {'counts': dict(self.state['counts']),
+                    'recent': list(self.state['recent'])}
+        offset = self.state.get('offset')
+        seed = False
+        if offset is None:
+            offset = max(0, st.st_size - self.seed_bytes)
+            seed = offset > 0
+        elif ((self.state.get('ino') is not None and
+               (st.st_dev, st.st_ino) != (self.state.get('dev'),
+                                          self.state.get('ino')))
+              or st.st_size < int(offset)):
+            offset = 0
+        offset = int(offset)
+        if st.st_size > offset:
+            try:
+                with open(self.path, 'rb') as f:
+                    f.seek(offset)
+                    data = f.read(16 * 1024 * 1024)
+                cut = data.rfind(b'\n')
+                if cut >= 0:
+                    chunk = data[:cut + 1]
+                    self._ingest(chunk, skip_partial_first=seed)
+                    offset += len(chunk)
+            except OSError:
+                pass
+        self.state.update({'dev': st.st_dev, 'ino': st.st_ino,
+                           'offset': offset})
+        self._save()
+        return {'counts': dict(self.state['counts']),
+                'recent': list(self.state['recent'])}
 
 
 def _checkpoint_state(key, ck_keys, done_keys):
@@ -309,6 +558,8 @@ def collect_state():
         'inactive_checkpoints': inactive,
         'coverage_by_t': cov_by_t,
         'coverage_cells': coverage_cells,
+        'certificate_by_t': certificate_by_t(rows, done_keys, capped),
+        'run_mode': normalize_run_mode(),
     }
 
 
@@ -671,6 +922,7 @@ def main():
             lambda p, u: upload_gcs(p, u, content_type='application/x-ndjson', timeout=60)
     else:
         shadow_root, shadow_upload = '', None
+    action_feed = ActionFeed()
     shadow_egress = ShadowEgress(
         os.environ.get('PISOT_SHADOW_LEDGER_PATH')
         or os.path.join(BASE, 'shadow_ledger.jsonl'),
@@ -759,6 +1011,9 @@ def main():
             'active_nodes': st['active_nodes'],
             'coverage_by_t': st['coverage_by_t'],
             'coverage_cells': st.get('coverage_cells', []),
+            'certificate_by_t': st.get('certificate_by_t', []),
+            'run_mode': st.get('run_mode', 'proof'),
+            'action_feed': action_feed.snapshot(),
             'active_tasks': st['active_tasks'],
             'inactive_checkpoints': st['inactive_checkpoints'],
             'history': history,
