@@ -97,6 +97,14 @@ def _fmt_nodes(n):
 live_caps = Exclusions(os.environ.get('PISOT_EXCLUSIONS'))
 
 
+# A checkpoint the worker is running is rewritten after every subtask
+# (seconds to a few minutes apart). One untouched for longer is a leftover:
+# a task this node released, lost to another node, or held from before a
+# restart. Reporting leftovers as active made idle or held nodes show work
+# they were not doing. Override with PISOT_ACTIVE_STALE_SEC.
+ACTIVE_STALE_SEC = float(os.environ.get('PISOT_ACTIVE_STALE_SEC', '900'))
+
+
 def _checkpoint_state(key, ck_keys, done_keys):
     """Best-known state for a checkpoint file, for dashboard labels.
 
@@ -166,10 +174,13 @@ def collect_state():
 
     cks = []
     inactive = []
+    fresh = set()
+    now = time.time()
     for p in sorted(glob.glob(os.path.join(CKPT_DIR, 'split_*.json'))):
         try:
             with open(p) as src:
                 d = json.load(src)
+            age = now - os.path.getmtime(p)
             key = d['case'], d['t'], d['delta'], d['L']
             reason = ('done' if key in done_keys else
                       'capped' if capped(*key) else None)
@@ -177,6 +188,8 @@ def collect_state():
                 inactive.append({'file': os.path.basename(p), 'reason': reason})
             else:
                 cks.append((os.path.basename(p), d))
+                if age <= ACTIVE_STALE_SEC:
+                    fresh.add(key)
         except (ValueError, OSError):
             pass
 
@@ -187,7 +200,16 @@ def collect_state():
 
     ck_keys = {(d['case'], d['t'], d['delta'], d['L']) for _, d in cks}
     active_tasks = []
-    for _, d in cks:
+    active_nodes = 0
+    for fname, d in cks:
+        key = (d['case'], d['t'], d['delta'], d['L'])
+        state, waiting_on = _checkpoint_state(key, ck_keys, done_keys)
+        # A waiting B-delta0 is untouched by design while its twin runs here.
+        if key not in fresh and not (state == 'waiting_twin' and
+                                     ('A', key[1], 1, key[3]) in fresh):
+            inactive.append({'file': fname, 'reason': 'idle'})
+            continue
+        active_nodes += d.get('nodes_total', 0)
         done = d.get('subtasks_done', 0)
         rem = len(d.get('queue', []))
         tot = done + rem
@@ -203,8 +225,6 @@ def collect_state():
             d_, v_, p_ = _count_lll(s_list)
         tot_surv_active += s_cnt
         dead_active += d_; valid_active += v_; pend_active += p_
-        state, waiting_on = _checkpoint_state(
-            (d['case'], d['t'], d['delta'], d['L']), ck_keys, done_keys)
         active_tasks.append({
             'label': f"{d['case']}{d['t']} d{d['delta']} L{d['L']}",
             'case': d['case'], 't': d['t'], 'delta': d['delta'], 'L': d['L'],
@@ -251,7 +271,7 @@ def collect_state():
         'dead_pisots': dead_done + dead_active,
         'valid_pisots': valid_done + valid_active,
         'pending_lll': pend_done + pend_active,
-        'active_nodes': tot_nodes,
+        'active_nodes': active_nodes,
         'done_nodes': done_nodes,
         'total_nodes': done_nodes + tot_nodes,
         'active_tasks': active_tasks,

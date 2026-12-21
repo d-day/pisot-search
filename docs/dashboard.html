@@ -342,9 +342,9 @@
     <div class="heat-legend">
       <span class="li"><span class="sw done"></span>done</span>
       <span class="li"><span class="sw gcp"></span>active · GCP</span>
-      <span class="li"><span class="sw aws1"></span>active · AWS1</span>
-      <span class="li"><span class="sw aws2"></span>active · AWS2</span>
-      <span class="li"><span class="sw aws3"></span>active · AWS3</span>
+      <span class="li"><span class="sw aws1"></span>active · AWS-E1</span>
+      <span class="li"><span class="sw aws2"></span>active · AWS-E2</span>
+      <span class="li"><span class="sw aws3"></span>active · AWS-W2</span>
       <span class="li"><span class="sw pending"></span>pending</span>
       <span class="li"><span class="sw excluded">✕</span>excluded by branch caps</span>
       <span class="quad-note">each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1</span>
@@ -468,7 +468,7 @@
   </div>
 
   <footer>
-    Auto-refreshes in place every 10s · <a href="https://github.com/d-day/pisot-search" style="color:var(--gcp);text-decoration:none;">d-day/pisot-search</a>
+    Auto-refreshes in place every 10s · <span id="pageBuilt" title="When this copy of the page was published. If it is old, hard-reload (Ctrl+Shift+R)."></span> · <a href="https://github.com/d-day/pisot-search" style="color:var(--gcp);text-decoration:none;">d-day/pisot-search</a>
   </footer>
 
 <script>
@@ -556,9 +556,13 @@ function fmtDur(s) {
   return (s / 3600).toFixed(2) + 'h';
 }
 
+// A node feed uploads every ~30-50s. Allow a couple of missed or slow
+// uploads before calling a node offline, so a busy node does not flicker
+// between LIVE and STALE. Override with ?liveSec=N.
+const LIVE_SEC = Math.max(30, parseInt(params.get('liveSec') || '150', 10));
 function isLive(d) {
   if (!d || !d.updated_ts) return false;
-  return (Date.now() / 1000 - d.updated_ts) <= 60;
+  return (Date.now() / 1000 - d.updated_ts) <= LIVE_SEC;
 }
 
 function renderServiceCard(prefix, d) {
@@ -586,7 +590,7 @@ function renderServiceCard(prefix, d) {
 
   const p = prefix.toLowerCase();
   const ageSec = d.updated_ts ? Math.max(0, Math.round(Date.now() / 1000 - d.updated_ts)) : 999;
-  const live = ageSec <= 60;
+  const live = ageSec <= LIVE_SEC;
   card.classList.toggle('offline', !live);
   dot.className = 'dot ' + (live ? 'live' : 'stale');
   stEl.textContent = live ? `${label}: LIVE · ${ageSec}s` : `${label}: STALE · ${fmtDur(ageSec)}`;
@@ -901,9 +905,9 @@ const HEAT_ASTRA_EXCL = {
   '17|B0':12,'17|B1':11,'17|A0':12,'17|A1':2,
 };
 const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
-  'AWS-E1':{name:'AWS1',cls:'active-aws1',color:'#fbbf24'},
-  'AWS-E2':{name:'AWS2',cls:'active-aws2',color:'#f5a623'},
-  'AWS-W2':{name:'AWS3',cls:'active-aws3',color:'#ea580c'} };
+  'AWS-E1':{name:'AWS-E1',cls:'active-aws1',color:'#fbbf24'},
+  'AWS-E2':{name:'AWS-E2',cls:'active-aws2',color:'#f5a623'},
+  'AWS-W2':{name:'AWS-W2',cls:'active-aws3',color:'#ea580c'} };
 let heatSelected = '12|5';
 function renderHeatmap(gcp, aws, cov) {
   const quads = ['A0','A1','B0','B1'];
@@ -1176,6 +1180,7 @@ async function poll() {
   renderAll(gcp, mergeAwsFeeds(awsRes));
 }
 
+document.getElementById('pageBuilt').textContent = 'page published ' + new Date(document.lastModified).toLocaleString();
 poll();
 setInterval(poll, POLL_MS);
 </script>

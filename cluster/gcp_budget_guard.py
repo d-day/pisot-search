@@ -132,7 +132,7 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
             subprocess.run(['sudo', 'poweroff'], check=False)
             return
 
-        if _worker_alive():
+        if idle_kill_min <= 0 or _worker_alive():
             idle_since = None
         else:
             if idle_since is None:
@@ -155,7 +155,8 @@ def main():
     ap.add_argument('--budget-usd', type=float, required=True)
     ap.add_argument('--hourly-usd', type=float, default=0.0)
     ap.add_argument('--ntfy-topic', type=str, default='pisot-search')
-    ap.add_argument('--idle-kill-min', type=int, default=10)
+    ap.add_argument('--idle-kill-min', type=int, default=10,
+                    help='power off after this many minutes with no worker; 0 disables (hold mode)')
     default_cs = os.path.join(
         os.path.dirname(os.path.abspath(__file__)),
         '..', 'muse-resume', 'pipeline', 'cost_state.json'
