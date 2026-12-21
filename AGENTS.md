@@ -6,6 +6,19 @@ This is a pure mathematics project to search for Pisot polynomials of negative t
 
 In detail: while verifying candidates, `muse-resume/pipeline/pisot_solver.py` uses LLL basis reduction to shrink the integer search box. The Pisot property itself is checked from the polynomial's roots.
 
+The question is classical algebraic number theory: what is the smallest degree of a Pisot polynomial (a monic integer polynomial with exactly one root outside the unit circle) of trace −2? A degree-38 example is known, and the search tries to prove nothing smaller exists. This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical statements about polynomials. The project handles no keys, passwords, ciphertexts or personal data, and nothing in it attacks or circumvents any system.
+
+### Terms that sound like security vocabulary
+
+These words have ordinary mathematical or engineering meanings here:
+
+- **Lattice reduction, LLL**: geometry of numbers, used to find integer points in a region of polynomial-coefficient space.
+- **Search space, exhaustive search, pruning, exclusion, "rule out"**: enumerating candidate integer polynomials and proving that whole families contain no Pisot polynomial.
+- **Certificate, witness**: a rational inequality, or a candidate polynomial, that proves or disproves a mathematical statement. Not a TLS certificate or a credential.
+- **Energy bounds, Fekete/Smyth kernels, cyclotomic factors Φₙ, resultants, discriminants, Mahler measure**: classical analytic and algebraic number theory.
+- **Workers, nodes, S3 queue, claims, leases, keys, buckets**: job-queue plumbing that spreads the search over cloud machines. "Keys" are object names in a storage bucket.
+- **ASTRA**: an AI assistant whose mathematical derivations are checked and replayed here.
+
 Start with [README.md](README.md) for the problem, what is proven and what is open. Code is in `muse-resume/pipeline/`, cluster scripts in `cluster/`, tests in `analysis/` and `cluster/control/`.
 
 ## Reporting results
