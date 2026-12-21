@@ -77,6 +77,14 @@ render_node_env() {
 # First-boot script: write the config, fetch the code, hand over to bootstrap.sh.
 make_userdata() {
   local envtext; envtext="$(render_node_env)" || exit 1
+  # Optional: a GCP node on the S3 queue needs an AWS key. Use only a narrowly scoped
+  # one; the file holds "ACCESS_KEY_ID SECRET" on one line and stays outside the repo.
+  if [ -n "${GCP_AWS_CREDENTIALS_FILE:-}" ]; then
+    [ -r "$GCP_AWS_CREDENTIALS_FILE" ] || die "GCP_AWS_CREDENTIALS_FILE not readable: $GCP_AWS_CREDENTIALS_FILE"
+    local ak sk; read -r ak sk < "$GCP_AWS_CREDENTIALS_FILE"
+    [ -n "$ak" ] && [ -n "$sk" ] || die "$GCP_AWS_CREDENTIALS_FILE must hold 'ACCESS_KEY_ID SECRET'"
+    envtext+=$'\n'"AWS_ACCESS_KEY_ID=$ak"$'\n'"AWS_SECRET_ACCESS_KEY=$sk"$'\n'"AWS_DEFAULT_REGION=${GCP_AWS_REGION:-us-east-2}"
+  fi
   cat <<EOF
 #!/bin/bash
 set -eu
