@@ -170,34 +170,34 @@
   .heat-legend{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;font-size:12px;color:#8d9cbd;margin-bottom:12px}
   .heat-legend .li{display:inline-flex;align-items:center;gap:7px}
   .heat-legend .sw{width:14px;height:14px;border-radius:4px;display:inline-block;text-align:center;font-size:10px;font-weight:700;line-height:14px}
-  .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}
+  .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}
   .sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}.heat-legend .emoji-fixed{display:inline-block;width:14px;min-width:14px;max-width:14px;text-align:center;overflow:hidden}
   .quad-note{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:#5f6f94}
-  .heat-grid{display:grid;gap:3px}.heat-row{display:grid;grid-template-columns:76px repeat(14,minmax(0,1fr)) 52px;gap:3px;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed rgba(56,189,248,.55);outline-offset:-1px;border-radius:7px;background:rgba(56,189,248,.045)}.heat-row.test-row::before{background:#38bdf8}.heat-row.idle .hcell{opacity:.42;filter:saturate(.45) brightness(.72)}
+  .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 52px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed rgba(56,189,248,.55);outline-offset:-1px;border-radius:7px;background:rgba(56,189,248,.045)}.heat-row.test-row::before{background:#38bdf8}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
   .colhead,.corner,.donehead{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#5f6f94;padding:2px 0 4px;text-align:center}
   .corner{text-align:left}.donehead{text-align:right}
   .colhead.peak{color:#2ee6a8;font-weight:700;border-top:2px solid rgba(46,230,168,.55)}
-  .rowlabel{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#c4d2ee;line-height:1.25;align-self:center;min-width:0;padding-left:6px}.rowlabel .cert{display:block;font-size:8.5px;font-weight:800;letter-spacing:.04em;color:#4ade80;margin-top:2px;white-space:nowrap}.emoji-fixed{display:inline-block;width:14px;min-width:14px;max-width:14px;text-align:center;overflow:hidden;vertical-align:-1px}.action-slots{display:grid;grid-template-columns:repeat(4,16px);gap:2px;margin-top:3px;width:70px;min-width:70px;max-width:70px}.action-slot{width:16px;min-width:16px;max-width:16px;height:16px;display:flex;align-items:center;justify-content:center;border-radius:4px;background:rgba(15,23,42,.72);border:1px solid rgba(51,65,85,.65);border-bottom:2px solid var(--slot);font-size:11px;line-height:1;overflow:hidden}.action-slot span{display:block;width:14px;min-width:14px;max-width:14px;text-align:center;overflow:hidden}
+  .rowlabel{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#c4d2ee;line-height:1.25;align-self:center;min-width:0;padding-left:6px}.rowlabel .cert{display:block;font-size:8.5px;font-weight:800;letter-spacing:.04em;color:#4ade80;margin-top:2px;white-space:nowrap}.emoji-fixed{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-2px;font-size:14px;line-height:1}.action-slots{display:grid;grid-template-columns:repeat(4,17px);gap:2px;margin-top:3px;width:74px;min-width:74px;max-width:74px}.action-slot{width:17px;min-width:17px;max-width:17px;height:17px;display:flex;align-items:center;justify-content:center;border-radius:4px;background:rgba(15,23,42,.72);border:1px solid rgba(51,65,85,.65);border-bottom:2px solid var(--slot);font-size:14px;line-height:1;overflow:hidden}.action-slot span{display:block;width:17px;min-width:17px;max-width:17px;text-align:center;overflow:hidden;opacity:1;transform:scale(1.12);transition:opacity 1.1s ease,transform 1.1s ease}.action-slot span.pop{animation:heatActionPop .16s ease-out}.action-slot span.fade{opacity:0;transform:scale(.88)}@keyframes heatActionPop{from{transform:scale(1.45)}to{transform:scale(1.12)}}
   .rowlabel small{display:block;font-size:10.5px;color:#5f6f94}
-  .rowpct{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#8d9cbd;text-align:right;align-self:center;line-height:1.25;white-space:nowrap}.rowpct .pct{display:block}.rowpct .pct.full{color:#2ee6a8;font-weight:700}.rowpct .undecided{display:block;color:#fbbf24;font-weight:800}
-  .hcell{position:relative;width:100%;aspect-ratio:1.25;min-height:34px;padding:2px;border:1px solid transparent;border-radius:7px;background:transparent;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:2px;cursor:pointer}
+  .rowpct{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#8d9cbd;text-align:right;align-self:center;line-height:1.25;white-space:nowrap}.rowpct .pct{display:block}.rowpct .pct.full{color:#2ee6a8;font-weight:700}.rowpct .undecided{display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;color:#5eead4;font-weight:800}.undbox{display:inline-block;width:12px;height:12px;border-radius:3px;background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}
+  .hcell{position:relative;width:100%;min-width:0;aspect-ratio:1.12;padding:2px;overflow:hidden;border:1px solid transparent;border-radius:7px;background:transparent;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:2px;cursor:pointer}
   .hcell.peak{background:rgba(46,230,168,.07);border-color:rgba(46,230,168,.16)}
   .hcell:hover,.hcell.selected{border-color:#38bdf8;background:rgba(56,189,248,.10)}
   .hcell:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
-  .hquad{border-radius:3px}
-  .hquad.done{background:linear-gradient(145deg,#3df0b4,#1db982)}.hquad.cert{background:#14532d}.hquad.cert2{background:#166534}.hquad.undecided{background:#134e4a}.hquad.undecided2{background:#115e59}.hquad.testdone{background:#dbeafe}
-  .hquad.pending{background:#18223e;box-shadow:inset 0 0 0 1px #232f52}
+  .hquad{min-width:0;min-height:0;border-radius:3px}
+  .hquad.done{background:linear-gradient(145deg,#3df0b4,#1db982)}.hquad.cert{background:#14532d}.hquad.cert2{background:#166534}.hquad.undspot{background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}.hquad.testdone{background:#dbeafe}
+  .hquad.pending{background:#263354;box-shadow:inset 0 0 0 1px #232f52}
   .hquad.excluded{background:repeating-linear-gradient(45deg,#333c57 0 4px,#2a3350 4px 8px)}
-  .hquad.active-gcp{background:#38bdf8;box-shadow:0 0 9px rgba(56,189,248,.65);animation:heatPulse 1.6s infinite}
-  .hquad.active-aws1{background:#fbbf24;box-shadow:0 0 9px rgba(251,191,36,.65);animation:heatPulse 1.6s infinite}
-  .hquad.active-aws2{background:#f5a623;box-shadow:0 0 9px rgba(245,166,35,.65);animation:heatPulse 1.6s infinite}
-  .hquad.active-aws3{background:#ea580c;box-shadow:0 0 9px rgba(234,88,12,.65);animation:heatPulse 1.6s infinite}
-  @keyframes heatPulse{50%{opacity:.35}}
+  .hquad.active-gcp{background:#38bdf8;box-shadow:0 0 9px rgba(56,189,248,.65);animation:heatPulse 3.4s ease-in-out infinite}
+  .hquad.active-aws1{background:#fbbf24;box-shadow:0 0 9px rgba(251,191,36,.65);animation:heatPulse 3.4s ease-in-out infinite}
+  .hquad.active-aws2{background:#f5a623;box-shadow:0 0 9px rgba(245,166,35,.65);animation:heatPulse 3.4s ease-in-out infinite}
+  .hquad.active-aws3{background:#ea580c;box-shadow:0 0 9px rgba(234,88,12,.65);animation:heatPulse 3.4s ease-in-out infinite}
+  @keyframes heatPulse{50%{opacity:.55}}
   .hcell .x{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;color:#c7d2ea;text-shadow:0 1px 4px #000;pointer-events:none}
-  .peak-caption{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#2ee6a8;opacity:.85;text-align:center;margin-top:8px}.event-key{display:flex;flex-wrap:wrap;justify-content:center;gap:3px 11px;margin-top:7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.35;color:#8d9cbd}.event-key .ev{white-space:nowrap}.event-key .emo{display:inline-block;width:14px;min-width:14px;max-width:14px;text-align:center;overflow:hidden;vertical-align:-2px}.event-key b{color:#c4d2ee}
+  .peak-caption{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#2ee6a8;opacity:.85;text-align:center;margin-top:8px}.event-key{display:flex;flex-wrap:wrap;justify-content:center;gap:3px 11px;margin-top:7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.35;color:#8d9cbd}.event-key .ev{white-space:nowrap}.event-key .emo{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-3px;font-size:13px;line-height:1}.event-key b{color:#c4d2ee}
   .cell-detail{background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:11px 14px;margin-top:12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.7;color:#c4d2ee;min-height:44px}
   #heatTooltip{position:fixed;z-index:50;pointer-events:none;background:#0d1428;border:1px solid #2a3a66;border-radius:10px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.65;color:#c4d2ee;box-shadow:0 12px 32px rgba(0,0,0,.55);max-width:280px;opacity:0;transition:opacity .12s}
-  @media(max-width:640px){.heat-card{padding:14px 12px}.heat-row{grid-template-columns:64px repeat(14,minmax(0,1fr)) 38px;gap:2px}.rowlabel{font-size:11px;padding-left:5px}.rowlabel small{display:none}.rowlabel .cert{font-size:7.5px}.emoji-fixed{width:11px;min-width:11px;max-width:11px}.action-slots{grid-template-columns:repeat(4,14px);gap:1px;width:59px;min-width:59px;max-width:59px}.action-slot{width:14px;min-width:14px;max-width:14px;height:14px;font-size:10px}.action-slot span{width:12px;min-width:12px;max-width:12px}.rowpct{font-size:10.5px}.event-key{font-size:9.5px;gap:3px 8px}.colhead{font-size:9.5px}.hcell{min-height:24px;padding:1px;gap:1px;border-radius:4px}.hcell .x{font-size:11px}.quad-note{margin-left:0;width:100%}}
+  @media(max-width:640px){.heat-card{padding:14px 12px}.heat-row{grid-template-columns:68px repeat(14,minmax(0,1fr)) 44px;gap:2px}.rowlabel{font-size:11px;padding-left:5px}.rowlabel small{display:none}.rowlabel .cert{font-size:7.5px}.emoji-fixed{width:13px;min-width:13px;max-width:13px;font-size:12px}.action-slots{grid-template-columns:repeat(4,15px);gap:1px;width:63px;min-width:63px;max-width:63px}.action-slot{width:15px;min-width:15px;max-width:15px;height:15px;font-size:12px}.action-slot span{width:15px;min-width:15px;max-width:15px}.rowpct{font-size:10.5px}.event-key{font-size:9.5px;gap:3px 8px}.colhead{font-size:9.5px}.hcell{padding:1px;gap:1px;border-radius:4px}.hcell .x{font-size:11px}.quad-note{margin-left:0;width:100%}}
 
   /* ETA + cost by half-degree (mockup-exact) */
   .eta-card{background:linear-gradient(180deg,rgba(255,255,255,.025),transparent 40%) #111830;border:1px solid #1f2b4d;border-radius:14px;padding:18px;margin-bottom:12px}
@@ -346,6 +346,7 @@
       <span class="li"><span class="sw aws1"></span>active · AWS-E1</span>
       <span class="li"><span class="sw aws2"></span>active · AWS-E2</span>
       <span class="li"><span class="sw aws3"></span>active · AWS-W2</span>
+      <span class="li"><span class="sw undspot"></span>undecided</span>
       <span class="li"><span class="sw test"></span>test</span>
       <span class="li"><span class="sw pending"></span>pending</span>
       <span class="li"><span class="sw excluded">✕</span>excluded by branch caps</span>
@@ -1051,7 +1052,7 @@ function heatActionSlotHtml(mode, t) {
       const emoji = ev ? (ACTION_EMOJI[ev.action] || '') : '';
       return `<span class="action-slot" style="--slot:${color}" ` +
         `data-action-slot="${mode}|${t}|${node}" ` +
-        `title="${ev ? ev.action : ''}"><span>${emoji}</span></span>`;
+        `title="${ev ? ev.action : ''}"><span class="${ev ? 'pop' : ''}">${emoji}</span></span>`;
     }).join('') + '</span>';
 }
 function updateHeatActionSlot(key) {
@@ -1059,7 +1060,11 @@ function updateHeatActionSlot(key) {
   document.querySelectorAll(`[data-action-slot="${key}"]`).forEach(el => {
     el.title = ev ? ev.action : '';
     const span = el.querySelector('span');
-    if (span) span.textContent = ev ? (ACTION_EMOJI[ev.action] || '') : '';
+    if (span) {
+      span.textContent = ev ? (ACTION_EMOJI[ev.action] || '') : '';
+      span.classList.remove('fade', 'pop');
+      if (ev) { void span.offsetWidth; span.classList.add('pop'); }
+    }
   });
 }
 function startHeatAction(key) {
@@ -1070,13 +1075,17 @@ function startHeatAction(key) {
   heatActionQueues.set(key, queue);
   heatActionActive.set(key, ev);
   updateHeatActionSlot(key);
-  // Transient only: remove on completion of the display interval; never
+  // Pop in instantly, hold, then fade out back to an empty slot. Never
   // retain the emoji as a last-action marker.
+  setTimeout(() => {
+    document.querySelectorAll(`[data-action-slot="${key}"] span`)
+      .forEach(span => span.classList.add('fade'));
+  }, 2600);
   setTimeout(() => {
     heatActionActive.delete(key);
     updateHeatActionSlot(key);
     startHeatAction(key);
-  }, 2800);
+  }, 3800);
 }
 function ingestHeatActions(feeds) {
   const now = Date.now();
@@ -1191,10 +1200,12 @@ function renderHeatmap(gcp, aws, cov) {
     const qs = sts.map((s, qi) => {
       let cls = s.st === 'active'
         ? (HEAT_CLUSTER[s.owner.tag] || HEAT_CLUSTER['AWS-E1']).cls : s.st;
-      if (mode === 'proof' && s.st === 'done' && rowState === 'certified') {
-        cls = (L + qi) % 3 === 0 ? 'cert2' : 'cert';
-      } else if (mode === 'proof' && s.st === 'done' && rowState === 'undecided') {
-        cls = (L + qi) % 3 === 0 ? 'undecided2' : 'undecided';
+      if (mode === 'proof' && s.st === 'done' &&
+          (rowState === 'certified' || rowState === 'undecided')) {
+        const q = quads[qi];
+        const rec = certByT.get(t)?.records.get(`${q[0]}_${t}_d${q[1]}_L${L}`);
+        cls = (rowState === 'undecided' && rec && rec.undecided > 0)
+          ? 'undspot' : ((L + qi) % 3 === 0 ? 'cert2' : 'cert');
       }
       return `<div class="hquad ${cls}"></div>`;
     }).join('');
@@ -1233,7 +1244,7 @@ function renderHeatmap(gcp, aws, cov) {
         ? `<div class="rowlabel">t=${t}${heatActionSlotHtml('proof', t)}</div>`
         : `<div class="rowlabel">t=${t}<small>d=${2*t+3}</small></div>`;
     const undecided = rowState === 'undecided'
-      ? `<span class="undecided">${cert.undecided}<span class="emoji-fixed">❔</span></span>` : '';
+      ? `<span class="undecided"><span class="undbox"></span>${cert.undecided}</span>` : '';
     html += `<div class="heat-row${rowState === 'certified' ? ' certified' : ''}${idle ? ' idle' : ''}">` +
       label + row +
       `<div class="rowpct"><span class="pct${pct>=100?' full':''}">${pct}%</span>${undecided}</div></div>`;

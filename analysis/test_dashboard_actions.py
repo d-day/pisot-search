@@ -284,11 +284,14 @@ def test_dashboard_contract():
     html = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
     # Labels/layout invariants from the approved mockup.
     assert 'CERTIFIED <span class="emoji-fixed">🔒</span>' in html
-    assert "${cert.undecided}<span class=\"emoji-fixed\">❔</span>" in html
+    assert '<span class="undbox"></span>${cert.undecided}' in html
+    assert '❔' not in html and '❓' not in html
+    assert '.hquad.undspot{background:#0f766e' in html
+    assert 'heatActionPop' in html and "span.classList.add('fade')" in html
     assert '.heat-row.certified::before' in html
     assert '.heat-row.test-row::before' in html
-    assert '.heat-row.idle .hcell{opacity:.42' in html
-    assert '.action-slot{width:16px;min-width:16px;max-width:16px' in html
+    assert '.heat-row.idle .hcell{opacity:.68' in html
+    assert '.action-slot{width:17px;min-width:17px;max-width:17px' in html
     # Test rows reuse the production .hcell height; no shrunken override.
     assert '.test-row .hcell' not in html
     # Compact key/counter sits below the chart caption.
