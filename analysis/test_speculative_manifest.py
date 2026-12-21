@@ -37,6 +37,21 @@ def test_example_manifest_valid():
     print("[ok] example Astra t=17 manifest validates")
 
 
+def test_purpose_tags():
+    for purpose in sm.PURPOSES:
+        m = load_example()
+        m["purpose"] = purpose
+        sm.validate_manifest(m)
+    m = load_example()
+    m["purpose"] = "audit"
+    expect_invalid(m, "purpose must be one of")
+    m = load_example()
+    del m["purpose"]
+    expect_invalid(m, "purpose must be one of")
+    print("[ok] purpose tags: spotlight/benchmark/litmus/scout accepted, "
+          "invalid/missing rejected")
+
+
 def test_proof_mode_rejected():
     m = load_example()
     m["mode"] = "proof"

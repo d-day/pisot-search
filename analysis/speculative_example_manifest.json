@@ -46,7 +46,8 @@
         "wall_sec": 0
     },
     "mode": "speculative",
-    "notes": "Worked example only, using the bundle's published sample numbers; wall_sec 0 means not measured as a worker benchmark. Sample cut, speculative, unverified: excludes nothing. Premises (pole representation/mass formula, B0 even-x, B1 parity mass floor, x/y bounds, claimed-cap coverage) not yet tied to production case definitions. Next steps before any promotion discussion: generalise to t=12/13, old-space survivor parity on identical shards, degree-38 (and degree-16 trace -1) positive controls, per-prefix cost with certified bounds.",
+    "purpose": "spotlight",
+    "notes": "Worked example only, using the bundle's published sample numbers; wall_sec 0 means not measured as a worker benchmark. Purpose is spotlight, not benchmark: the run's intent is concentrating a hunt in the unexplored t=17 space and pricing retained regions, whereas benchmark would require old-space identical-shard parity plus node/wall measurements, which do not exist yet. Sample cut, speculative, unverified: excludes nothing. Premises (pole representation/mass formula, B0 even-x, B1 parity mass floor, x/y bounds, claimed-cap coverage) not yet tied to production case definitions. Next steps before any promotion discussion: generalise to t=12/13, old-space survivor parity on identical shards, degree-38 (and degree-16 trace -1) positive controls, per-prefix cost with certified bounds.",
     "outputs": {
         "ckpt_dir": "speculative/example-astra-t17-joint-spotlight/ckpt",
         "dir": "speculative/example-astra-t17-joint-spotlight",

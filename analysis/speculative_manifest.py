@@ -9,7 +9,9 @@ Usage:
   python3 analysis/speculative_manifest.py parity BASELINE.jsonl CANDIDATE.jsonl
 
 `validate` enforces the checkable hard invariants: mode stamped
-speculative, cluster provisioned speculative and quarantined (never shared
+speculative with a purpose tag (spotlight/benchmark/litmus/scout — labels
+for why the run exists, not separate modes), cluster provisioned
+speculative and quarantined (never shared
 with a proof cluster), explicit per-service budget, outputs inside a
 speculative namespace and never at proof-ledger / live-checkpoint / queue
 paths, trust tier declared, parity recorded for old/mixed spaces, finds
@@ -28,6 +30,7 @@ from collections import Counter
 
 SCHEMA_VERSION = 1
 TRUST_TIERS = ("unverified", "parity-tested", "proof-grade")
+PURPOSES = ("spotlight", "benchmark", "litmus", "scout")
 SPACE_KINDS = ("old", "new", "mixed")
 SERVICES = ("google", "amazon", "oracle", "local")
 PROOF_BASENAMES = ("q_search_results.jsonl",)
@@ -87,6 +90,13 @@ def validate_manifest(m):
              "borrow this one's authority)")
     _require(isinstance(m.get("run_id"), str) and m["run_id"],
              "run_id must be a non-empty string")
+    _require(m.get("purpose") in PURPOSES,
+             f"purpose must be one of {PURPOSES}: a tag saying why this "
+             "speculative run exists (spotlight = hunt for Pisots in a "
+             "huge space; benchmark = is a cut fast/worth it at scale; "
+             "litmus = does it preserve inclusion/exclusion properties; "
+             "scout = measure unknown space size/cost/ETA). Purposes are "
+             "labels, not separate modes, lifecycles, or code paths")
 
     algo = m.get("algorithm")
     _require(isinstance(algo, dict), "algorithm must be an object")
@@ -266,7 +276,8 @@ def main(argv):
             print(f"INVALID: {e}")
             return 1
         print(f"ok: speculative manifest {manifest['run_id']} "
-              f"({manifest['algorithm']['name']} "
+              f"(purpose={manifest['purpose']}, "
+              f"{manifest['algorithm']['name']} "
               f"{manifest['algorithm']['version']}, "
               f"tier={manifest['algorithm']['trust_tier']}, "
               f"space={manifest['space']['kind']}, "

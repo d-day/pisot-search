@@ -6,7 +6,20 @@
 behaviour; it defines the contract a speculative run must satisfy before any
 of its numbers are quoted.*
 
-## Why a second mode
+## Two modes, and that is the whole system
+
+There are exactly two modes, separated by one question: **does this run
+count toward the proof, or not?**
+
+- **Proof mode** counts: it writes the results ledger, closes cells, and
+  may use only proof-grade cuts.
+- **Speculative mode** does not count: it runs on a quarantined, disposable
+  cluster, writes only its own namespace, and may use any cut, verified or
+  not. Its results never exclude anything.
+
+Everything else in this document — purpose tags, trust tiers, quarantine,
+the promotion gate — is labelling and guardrails around that one
+distinction, not additional modes, lifecycles, or code paths.
 
 Everything the fleet has run so far is **proof / exclusion mode**: a completed
 task in `muse-resume/pipeline/q_search_results.jsonl` is a claim that a cell
@@ -16,9 +29,9 @@ That mode rightly demands that every prune be verified before it runs. The
 cost is that a promising but unverified cut cannot be benchmarked on the real
 search spaces at all: the only way to measure it is to first prove it.
 
-**Speculative (shadow / benchmark) mode** removes that bottleneck without
-weakening the proof. A speculative run may use any algorithm, cut, or
-heuristic — verified or not — on a mixture of
+**Speculative mode** removes that bottleneck without weakening the proof.
+A speculative run may use any algorithm, cut, or heuristic — verified or
+not — on a mixture of
 
 - **old spaces**: cells already exhausted in proof mode (e.g. t = 11, t = 12,
   completed t = 13 tasks), where the proof ledger is ground truth; and
@@ -37,11 +50,50 @@ as exclusion. The asymmetry is the point:
 
 | Term | Meaning |
 |---|---|
-| Proof / exclusion mode | The existing fleet operation. Writes the results ledger; completed cells are exclusion claims. |
-| Speculative mode | Benchmark/exploration operation under this contract. Writes only speculative outputs; makes no exclusion claim. |
-| Shadow run | One speculative run of one algorithm version over a declared space. |
+| Proof mode | The existing fleet operation. Counts toward the proof: writes the results ledger, closes cells, proof-grade cuts only. |
+| Speculative mode | Does not count toward the proof. Quarantined disposable cluster, separate namespace, any cut allowed; makes no exclusion claim. |
+| Purpose tag | Why a speculative run exists: `spotlight`, `benchmark`, `litmus`, or `scout` (below). A label in the manifest, not a mode. |
 | Trust tier | How much a cut is believed: `unverified`, `parity-tested`, or `proof-grade` (below). |
 | Promotion | Moving a cut from speculative use into proof mode. Gated, explicit, human-decided. |
+
+## Purpose tags: vocabulary, not modes
+
+Every speculative run declares one `purpose` in its manifest, saying which
+question it answers. The four purposes share the same quarantine,
+namespace, lifecycle, and budget rules; they differ only in intent and in
+what numbers make the run a success. They are labels for talking and
+labelling — "that's a litmus question, not a benchmark question" — not
+separate systems to build or operate.
+
+| Purpose | Question | Success looks like |
+|---|---|---|
+| `spotlight` | If a Pisot exists in this huge space, where would it hide? | Careful hunt concentrated on retained regions; any find exact-verified independently (then it is real); a non-find proves nothing. |
+| `benchmark` | Is this cut/algorithm fast and worth it at cluster scale? | A/B on identical shards: survivor parity, nodes, wall, candidates removed — including effects only visible on large datasets, not a laptop. |
+| `litmus` | Does a fast new algorithm still have the correct properties? | Inclusion preserved (known/planted Pisots and their prefixes retained, survivor set a superset of baseline) and exclusion sound (rejections independently checked, scope guards refuse out-of-scope inputs, errors/timeouts retain). Small, adversarial, edge-case-heavy spaces; pass/fail per property. |
+| `scout` | How big and expensive is this unexplored space? | Sampling/calibration estimate of size, cost, and ETA with honest uncertainty; output is an estimate, not candidates or exclusions. |
+
+A new cut's path is benchmark (fast enough to matter?) → litmus (correct
+properties?) → promotion gate → proof. Spotlight may use a cut before
+litmus, since any find is exact-verified anyway. Scout may run any time a
+space needs pricing before committing proof clusters to it.
+
+Independent replay/recertification of already-claimed results (e.g. the
+solution-integrity tool in PR #39) is **not a mode**: it is a tool run when
+wanted, outside this two-mode system.
+
+### Related practice
+
+This taxonomy is a synthesis; no standard named set of exhaustive-search
+modes was found in the literature. The pieces have established analogues:
+complete vs incomplete search (constraint programming); empirical
+algorithmics and solver-competition benchmarking; differential, fuzz, and
+property-based testing of solvers and checkers (the word "litmus" comes
+from memory-model compliance tests); Knuth's random probing for
+search-tree size estimation (1975); proof logging with independent
+checkers (DRAT and successors); and shadow deployment in software, where a
+new system runs quarantined on real inputs with outputs logged, never
+used, until a promotion decision. We borrow the ideas; the assembly into
+proof-vs-speculative with purpose tags is ours.
 
 ## Trust tiers for cuts
 
@@ -127,7 +179,7 @@ safe to run aggressively; fast lifecycle is what makes quarantine cheap.
   enforced by construction, not just by path discipline). There is no
   in-place mode switch: to change mode, drain/tear down and re-provision.
 - **Speculative clusters are ephemeral.** They are provisioned for a
-  declared shadow run (algorithm + space + budget), and torn down when it
+  declared speculative run (algorithm + purpose + space + budget), and torn down when it
   finishes, fails, or is killed. Killing a speculative cluster loses
   nothing proof-relevant: no proof checkpoints, no leases, no ledger rows
   exist on it. The only loss is the speculative run's own partial metrics,
@@ -148,7 +200,7 @@ safe to run aggressively; fast lifecycle is what makes quarantine cheap.
     metrics, survivor/parity outputs, and any candidate finds are copied
     out (or already live in the speculative namespace), then the cluster,
     its checkpoints, and its scratch state are discarded. Speculative
-    checkpoints exist only to resume the same shadow run cheaply; they are
+    checkpoints exist only to resume the same speculative run cheaply; they are
     never restored into a proof cluster and never merged anywhere.
 - **Budget caps still apply, per service — as a total-spend limit only.**
   Speculative spend counts toward the same per-service cap as proof spend
@@ -166,11 +218,16 @@ safe to run aggressively; fast lifecycle is what makes quarantine cheap.
   run uses its own speculative namespace and notional budget, and does not
   share checkpoint/results state with a local proof run.
 
-## Benchmark protocol
+## Protocols by purpose
 
-### Old spaces: differential / parity benchmarking
+The protocols below are how each purpose tag earns its numbers; they run
+under identical quarantine and manifest rules.
 
-Purpose: measure speed and detect over-pruning against ground truth.
+### Old spaces: benchmark and litmus against ground truth
+
+Purpose tags: `benchmark` (measure speed) and `litmus` (detect
+inclusion/exclusion property violations). Both use the same runs; they
+read different verdicts off them.
 
 - Pick completed proof-mode tasks (identical `(case, t, delta, L)` cells).
 - Run baseline (cut off) and candidate (cut on) on identical shards, same
@@ -187,9 +244,11 @@ Purpose: measure speed and detect over-pruning against ground truth.
 - Parity failure on any old-space task blocks promotion and must be
   explained before the cut's new-space numbers are quoted.
 
-### New spaces: exploration / spotlight
+### New spaces: spotlight and scout
 
-Purpose: learn where retained candidates concentrate and what the cut costs,
+Purpose tags: `spotlight` (learn where retained candidates concentrate
+and hunt there) and `scout` (price the space: what the cut costs and
+what the remaining tree likely costs).
 in spaces proof mode cannot yet reach.
 
 - Declare the space and sampling method exactly (cells, depth, seed, how
@@ -207,7 +266,7 @@ in spaces proof mode cannot yet reach.
 ### Positive controls
 
 Parity on old spaces cannot detect a cut that would remove a true Pisot,
-because those spaces contain none. Every cut benchmarked for eventual
+because those spaces contain none. Every cut put through benchmark/litmus for eventual
 promotion must therefore also retain, at every depth the cut acts:
 
 - the degree-16 trace −1 Pisot polynomial's prefixes (in the generalised
@@ -219,7 +278,7 @@ its parity numbers say.
 
 ## Run manifest
 
-One JSON manifest per shadow run, validated before the run's numbers are
+One JSON manifest per speculative run, validated before the run's numbers are
 quoted:
 
 ```sh
@@ -229,7 +288,9 @@ python3 analysis/speculative_manifest.py validate speculative/<run_id>/manifest.
 Required content (see `analysis/speculative_example_manifest.json` for a
 filled example):
 
-- `schema_version`, `mode` (must be `"speculative"`), `run_id`
+- `schema_version`, `mode` (must be `"speculative"`), `purpose` (one of
+  `spotlight`, `benchmark`, `litmus`, `scout` — a label, not a mode),
+  `run_id`
 - `algorithm`: `name`, `version`, `git_sha`, `git_dirty`, `trust_tier`,
   `config` (every flag/env var that affects the search), `fail_safe`
 - `space`: `kind` (`old`, `new`, or `mixed`), `trace_k`, and the cells or
@@ -254,8 +315,10 @@ filled example):
 
 ## Promotion gate (speculative → proof)
 
-A cut enters proof mode only when **all** of the following hold, recorded in
-the promoting PR:
+The path is benchmark → litmus → this gate → proof (spotlight may use a
+cut before litmus; a find is exact-verified regardless). A cut enters
+proof mode only when **all** of the following hold, recorded in the
+promoting PR:
 
 1. Survivor-set parity byte-identical on identical old shards that complete
    and emit survivors, across the cases/L range the cut will act on.
@@ -284,7 +347,11 @@ Trust tier today: **`unverified`** (premises not yet tied to production case
 definitions). Nothing from the bundle — in particular not its generated
 header or patch — is imported by this PR.
 
-Under this contract, benchmarking it would look like:
+Under this contract, running it speculatively would look like (the
+worked-example manifest is tagged `spotlight`: its intent is
+concentrating a hunt in unexplored t = 17 and pricing retained regions;
+`benchmark` would require the old-space parity and node/wall numbers
+below, which do not exist yet):
 
 - **Old-space parity:** generalise the test to t = 12/13 (the method is
   t-generic; constants, L caps, and kernel orders are not), run identical
@@ -309,10 +376,13 @@ Under this contract, benchmarking it would look like:
    cases, t/L ranges, branches it does *not* cover.
 2. Declare trust tier honestly; `unverified` is a fine starting point and
    needs no apology or pre-verification.
-3. Write the manifest (copy the example), validate it, provision a
+3. Choose the purpose tag (`spotlight` / `benchmark` / `litmus` /
+   `scout`), write the manifest (copy the example), validate it,
+   provision a
    disposable speculative cluster (or local speculative namespace) with an
    explicit budget (counting toward that service's total cap), run
-   old-space parity and/or new-space spotlight there, fill in metrics,
+   the declared purpose there (old-space benchmark/litmus and/or
+   new-space spotlight/scout), fill in metrics,
    then drain the run record out and tear the cluster down.
 4. Quote results with mode + tier. Promotion, if ever, goes through the
    gate above as its own PR.
