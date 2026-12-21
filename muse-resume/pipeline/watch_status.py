@@ -105,6 +105,36 @@ live_caps = Exclusions(os.environ.get('PISOT_EXCLUSIONS'))
 ACTIVE_STALE_SEC = float(os.environ.get('PISOT_ACTIVE_STALE_SEC', '900'))
 
 
+# Cells finished on other nodes (including retired ones) are recorded only
+# as done markers in the shared S3 queue, never in this node's ledger.
+# Without them the per-t coverage undercounts. Listed at most every
+# QUEUE_DONE_SEC; a failed listing keeps the last good set.
+QUEUE_DONE_SEC = float(os.environ.get('PISOT_QUEUE_DONE_SEC', '300'))
+_QUEUE_DONE_RE = re.compile(r'([AB])_(\d+)_d(\d+)_L(\d+)\.json$')
+_queue_done = {'ts': 0.0, 'keys': set()}
+
+
+def _queue_done_keys():
+    q = os.environ.get('PISOT_S3_QUEUE', '').rstrip('/')
+    if not q:
+        return set()
+    if time.time() - _queue_done['ts'] < QUEUE_DONE_SEC:
+        return _queue_done['keys']
+    _queue_done['ts'] = time.time()
+    try:
+        out = subprocess.run(['aws', 's3', 'ls', q + '/done/'], capture_output=True,
+                             text=True, timeout=30, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return _queue_done['keys']
+    keys = set()
+    for line in out.splitlines():
+        m = _QUEUE_DONE_RE.search(line.strip())
+        if m:
+            keys.add((m[1], int(m[2]), int(m[3]), int(m[4])))
+    _queue_done['keys'] = keys
+    return keys
+
+
 def _checkpoint_state(key, ck_keys, done_keys):
     """Best-known state for a checkpoint file, for dashboard labels.
 
@@ -154,6 +184,7 @@ def collect_state():
                 except ValueError:
                     continue
     done_keys = {(r['case'], r['t'], r['delta'], r['L']) for r in rows}
+    done_keys |= _queue_done_keys()
     def _count_lll(surv_list):
         dead = valid = pend = 0
         for s in surv_list:
