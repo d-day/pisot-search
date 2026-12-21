@@ -232,4 +232,12 @@ printf 'onlyonefield\n' > "$T/badkey"
 sed -i "s#GCP_AWS_CREDENTIALS_FILE=.*#GCP_AWS_CREDENTIALS_FILE=$T/badkey#" "$T/ops/clusters/t-gcp.env"
 check "a malformed key file is rejected"             bash -c "$(declare -f gcp_ud); T='$T'; gcp_ud 2>&1 | grep -q 'ACCESS_KEY_ID SECRET'"
 
+# --- hold by default; release lifts it ---
+sed '/PISOT_BAD/d' "$T/ops/clusters/t-aws.env" > "$T/ops/clusters/t-hold.env"
+hold_ud() { PATH="$T/bin:$PATH" bash -c ". '$T/ops/lib.sh'; load_cluster t-hold; make_userdata"; }
+check "new nodes are written held by default"       bash -c "$(declare -f hold_ud); T='$T'; hold_ud | grep -q '^PISOT_HOLD=1$'"
+echo 'PISOT_HOLD=0' >> "$T/ops/clusters/t-hold.env"
+check "an explicit PISOT_HOLD=0 is respected"        bash -c "$(declare -f hold_ud); T='$T'; hold_ud | grep -q '^PISOT_HOLD=0$'"
+check "release.sh exists and parses"                 bash -n "$T/ops/release.sh"
+
 echo; echo "passed $PASS, failed $FAIL"; [ "$FAIL" = 0 ]

@@ -7,6 +7,7 @@ and what it runs.
 ```
 cp clusters/aws-east2.env.example clusters/aws-east2.env    # then fill it in
 ./deploy.sh   aws-east2            # create a new node (shows the plan and Spot price, asks first)
+./release.sh aws-east2             # start work on a held node (drains nothing if idle)
 ./stop.sh     aws-east2            # drain cleanly, then power off (billing stops)
 ./start.sh    aws-east2            # power on; it updates itself, then resumes from checkpoints
 ./update.sh   aws-east2            # drain, restart on the newest code (held if it would lose work)
