@@ -429,7 +429,13 @@ def main():
     states = {}        # key -> loaded split state dict
     in_flight_specs = {}  # key -> set of json-encoded specs currently running
     in_flight = {}     # Future -> (key, kind, spec_json)
-    claimed_b0_twins = set()  # B0 keys pre-claimed alongside their A1 twin for local qcache dedupe
+    # Keys this node already holds the S3 claim for before they are activated:
+    # B0 twins claimed together with their A1, and A1 twins re-claimed when idle.
+    preclaimed = set()
+    # A1/B0 dedupe across nodes: A1 keys whose claim failed because another node
+    # holds them -> next time (when this node is idle) to retry the claim.
+    a1_elsewhere = {}
+    A1_RECLAIM_SEC = 60
     rr_idx = 0
     _spec_key_cache = {}
     def _spec_key(sp):
@@ -449,7 +455,7 @@ def main():
         quarantined.add(key)
         if key in active:
             active.remove(key)
-        claimed_b0_twins.discard(key)
+        preclaimed.discard(key)
         if not in_flight_specs.get(key):
             states.pop(key, None)
             in_flight_specs.pop(key, None)
@@ -509,7 +515,7 @@ def main():
             os.fsync(f.fileno())
         if s3q is not None:
             s3q.mark_done(f'{case}_{t}_d{delta}_L{L}', r)
-        claimed_b0_twins.discard(key)
+        preclaimed.discard(key)
         tasks_done += 1
         done.add(key)
         active.remove(key)
@@ -562,7 +568,7 @@ def main():
             return 'capped'
         if key in done:
             return 'done_elsewhere'
-        if s3q and (key in states or key in claimed_b0_twins) and not s3q.owns(label(key)):
+        if s3q and (key in states or key in preclaimed) and not s3q.owns(label(key)):
             return 'lease_lost'
         return None
 
@@ -590,7 +596,7 @@ def main():
             active.remove(key)
         if key in pending:
             pending.remove(key)
-        claimed_b0_twins.discard(key)
+        preclaimed.discard(key)
         draining[key] = reason
         _report('task_abandoned', **_task_fields(key), reason=reason,
                 caps_version=caps_version, exclusions_version=live_caps.version)
@@ -612,36 +618,81 @@ def main():
             if reason:
                 _abandon(key, reason)
 
+    def _b0_waits(k):
+        """A1/B0 dedupe.  B-delta0 shares its Q enumeration with A-delta1 at
+        the same (t, L): A1 runs enum_q in mode A1B0 and leaves the Q lines in
+        the shared qcache, and a B0 task that starts after that only filters
+        them (process_one_subtask, 'cache_complete').  So B0 waits while its
+        A1 twin is incomplete and in progress anywhere:
+          * locally: A1 pending, active or draining on this node;
+          * on another node: A1's claim failed here (a1_elsewhere).  The A1
+            owner normally claims B0 together with A1 and filters it from its
+            own qcache; taking B0 here would enumerate the standalone B0 tree
+            a second time.
+        B0 runs once A1 is done (here: qcache hit; elsewhere: this node only
+        gets B0 if the A1 owner did not hold it, and then enumerates the
+        standalone B0 tree, which is a valid, harder-pruned alternative with
+        the same results).  A B0 task that already started standalone (a
+        resumed checkpoint) keeps that path."""
+        if not (k[0] == 'B' and k[2] == 0):
+            return False
+        twin = ('A', k[1], 1, k[3])
+        if twin in done or twin in quarantined or twin in live_caps.keys:
+            return False
+        return twin in active or twin in pending or twin in draining or \
+            twin in a1_elsewhere
+
+    def _reclaim_a1_twins():
+        """Idle node with only B0 tasks waiting on remote A1 twins: retry the
+        A1 claims (a dead owner's stale lease is stolen by try_claim), at most
+        once per A1_RECLAIM_SEC each.  True if an A1 was claimed here."""
+        now = time.time()
+        for twin, due in list(a1_elsewhere.items()):
+            if twin in done or twin in live_caps.keys:
+                a1_elsewhere.pop(twin, None)
+                continue
+            if now < due:
+                continue
+            a1_elsewhere[twin] = now + A1_RECLAIM_SEC
+            if _reason(twin) or not s3q.try_claim(label(twin)):
+                continue
+            a1_elsewhere.pop(twin, None)
+            preclaimed.add(twin)
+            pending.insert(0, twin)
+            return True
+        return False
+
     def _refill_active():
         while pending and len(active) < window:
-            # B-delta0 shares Q enumeration with A-delta1 (same t,L):
-            # don't activate it until its twin completes (qcache hit),
-            # else both enumerate the same Q set concurrently.
             nxt = None
             for i, k in enumerate(pending):
-                twin = ('A', k[1], 1, k[3])
-                if k[0] == 'B' and k[2] == 0 and \
-                        (twin in active or twin in pending or twin in draining):
+                if _b0_waits(k):
                     continue
                 nxt = pending.pop(i); break
             if nxt is None:
+                if s3q is not None and not active and not in_flight and \
+                        _reclaim_a1_twins():
+                    continue
                 break
             reason = _reason(nxt)
             if reason:
                 _abandon(nxt, reason)
                 continue
             case, t, delta, L = nxt
+            was_preclaimed = nxt in preclaimed
             if s3q is not None:
-                if nxt in claimed_b0_twins:
-                    claimed_b0_twins.discard(nxt)
+                if was_preclaimed:
+                    preclaimed.discard(nxt)
                 elif not s3q.try_claim(f'{case}_{t}_d{delta}_L{L}'):
+                    if case == 'A' and delta == 1:
+                        a1_elsewhere[nxt] = time.time() + A1_RECLAIM_SEC
                     continue
                 # Paired A1+B0 claim in S3-queue mode: reserve B0 twin on the
                 # same node so B0 gets a 100% local qcache hit instead of 2x work.
                 if case == 'A' and delta == 1:
                     b0_key = ('B', t, 0, L)
                     if b0_key in pending and not _reason(b0_key) and s3q.try_claim(f'B_{t}_d0_L{L}'):
-                        claimed_b0_twins.add(b0_key)
+                        preclaimed.add(b0_key)
             c_load = time.perf_counter()
             st = load_or_init_split(case, t, delta, L, trace_k=trace_k)
             shadow.emit('task_claim', **_task_fields(nxt),
@@ -650,7 +701,7 @@ def main():
                         nodes_total=st.get('nodes_total', 0),
                         queue_len=len(st.get('queue', [])),
                         load_sec=round(time.perf_counter() - c_load, 6),
-                        b0_preclaimed=nxt in claimed_b0_twins)
+                        b0_preclaimed=was_preclaimed)
             active.append(nxt)
             states[nxt] = st
             in_flight_specs[nxt] = set()
@@ -685,6 +736,10 @@ def main():
                     _save_split(st)
                 if not st['queue'] and not st.get('pending_atomic'):
                     st['complete'] = True
+                    if (case, delta) == ('A', 1):
+                        # Publish the shared qcache for the B0 twin, as
+                        # apply_spec_outcome does when the last spec lands.
+                        q_search._assemble_qcache(case, t, delta, L, trace_k=trace_k)
                     _save_split(st)
                     rr_idx = (rr_idx + offset + 1) % max(len(active), 1)
                     return k, 'finish', None
@@ -773,6 +828,10 @@ def main():
                                                 st.get('atomic_round', 0))
             if not in_flight:
                 if pending and not stop_requested:
+                    if not active:
+                        # Only B0 tasks waiting on A1 twins held elsewhere:
+                        # don't spin on the S3 queue while they finish.
+                        time.sleep(2)
                     continue
                 break
             write_progress(f'stage2_parallel_{len(in_flight)}',

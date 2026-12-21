@@ -45,7 +45,7 @@ enum { MODE_RAW=0, MODE_A0=1, MODE_A1=2, MODE_B0=3, MODE_B1=4, MODE_A1B0=5 };
 int t, L, mode=MODE_RAW, trace_k=2;
 double ceiling, logL=0.0, herm_const=0.0, schur04_log=1e100, t_log_t=0.0;
 int m_pairs=0;
-long long nodes[64]={0}, solutions=0, max_nodes=0;
+long long nodes[64]={0}, nodes_own[64]={0}, solutions=0, max_nodes=0;
 static long long max_sec=0, time_chk=0;
 static time_t t_start_run=0;
 static int timed_out=0, resuming=0, resume_in_len=0, resume_out_len=0;
@@ -56,7 +56,15 @@ __int128 ipow4_[64], ipow2_[64];
 long long E_[64]; // E_k = L*e_k integer, E_[0] = L
 __int128 EW_[64]; // EW_k = L*e_k(4-y) exact positive integer, EW_[0] = L
 __int128 AU_[64]; // AU_k = L*a_k(u) exact signed integer for u = 2 - y
-long long elo[4]={0,1,1,1}, ehi[4]={0,0,0,0}; // prefix ranges, hi=0=inf
+// Prefix ranges on E_1..E_npre (hi=0 = inf).  argv carries npre (lo,hi) pairs;
+// the classic form has npre=3.  E_k >= 1 always, so lo<=1 means "unrestricted below".
+long long elo[64], ehi[64];
+int npre = 3;
+// own_lvl[k] = 1 iff every prefix range below level k (E_{k+1}..E_npre) starts at
+// its minimum (lo<=1).  When disjoint specs partition the prefix box, exactly one
+// spec containing a level-k node has this property, so summing nodes_own[] over
+// the specs reproduces the unsplit run's per-level node counts exactly.
+static int own_lvl[64];
 double cur_F0=0.0, cur_log_disc_max=0.0;
 double cur_q0_floor=1.0, cur_q4_floor=1.0;
 double u_mag_[64], u_tail_[64]; // precomputed at n=2
@@ -1230,7 +1238,9 @@ static inline void emit_solution(void){
 
 void rec(int k,double *g,double *roots){
   if(timed_out) return;
-  nodes[k]++;
+  // While still `resuming`, this node is on the cursor path: the interrupted run
+  // already entered (and counted) it, so do not count it twice.
+  if(!resuming){ nodes[k]++; if(own_lvl[k]) nodes_own[k]++; }
   if(max_nodes && nodes[k]>max_nodes) return;
   if(k==t){
     if(roots[t-1]>=4.0-1e-10) return;
@@ -1266,7 +1276,7 @@ void rec(int k,double *g,double *roots){
     Emax=(long long)ceil(-low*L-1e-7)-1;
     Emin=fmax(Emin,(long long)floor(-high*L+1e-7)+1);
   }
-  if(n<=3){ if(Emin<elo[n])Emin=elo[n]; if(ehi[n]&&Emax>ehi[n])Emax=ehi[n]; }
+  if(n<=npre){ if(Emin<elo[n])Emin=elo[n]; if(ehi[n]&&Emax>ehi[n])Emax=ehi[n]; }
   if(n==t && Emin < (long long)cur_q0_floor) Emin = (long long)cur_q0_floor;
   // MUSE #1: if Phi_3 charged CK forced Q(1)=0 on this E_1 subtree, E_t is uniquely fixed!
   if(n==t && force_q1_zero && Emax >= Emin){
@@ -1632,7 +1642,7 @@ void rec(int k,double *g,double *roots){
         }
         if(ok_leaf && lf_on && leaf_ld_ok && lf_reject(leaf_ld, E, ew_int)){ lf_rejects++; ok_leaf = 0; }
         if(ok_leaf){
-          nodes[t]++;
+          nodes[t]++; nodes_own[t]++;
           emit_solution();
         }
         continue;
@@ -1669,11 +1679,13 @@ void rec(int k,double *g,double *roots){
 int main(int argc,char**argv){
   setvbuf(stdout, NULL, _IOFBF, 1 << 20);
   // B7: validate argv before dereferencing / indexing fixed [64] arrays.
-  if(argc < 5 || argc == 7 || argc == 8 || argc == 9 || argc == 10){
+  // argc 5: no ranges; 6: max_nodes; 5+2K (K>=1): K prefix ranges E_1..E_K.
+  if(argc < 5 || (argc > 6 && ((argc - 5) & 1))){
     fprintf(stderr, "usage: enum_q t L ceiling_num ceiling_den [max_nodes | "
-                    "e1lo e1hi e2lo e2hi e3lo e3hi]\n");
+                    "e1lo e1hi [e2lo e2hi [... eKlo eKhi]]]\n");
     return 2;
   }
+  for(int k=0;k<64;k++){ elo[k] = k ? 1 : 0; ehi[k] = 0; }
   {
     char *endp = NULL;
     long long tv = strtoll(argv[1], &endp, 10);
@@ -1691,10 +1703,20 @@ int main(int argc,char**argv){
     ceiling = (double)cnum / (double)cden;
   }
   if(argc==6) max_nodes=atoll(argv[5]);
-  if(argc>=11){ for(int k=1;k<=3;k++){ elo[k]=atoll(argv[3+2*k]); ehi[k]=atoll(argv[4+2*k]);
-    if(elo[k] < 0 || ehi[k] < 0 || (ehi[k] && ehi[k] < elo[k])){
-      fprintf(stderr, "enum_q: bad E%d range [%lld,%lld]\n", k, elo[k], ehi[k]);
-      return 2; } } }
+  if(argc>=7){
+    int K = (argc - 5) / 2;
+    // Levels beyond t never occur and are ignored, as with the classic 3 ranges at t=2.
+    if(K > 63){ fprintf(stderr, "enum_q: at most 63 prefix ranges\n"); return 2; }
+    npre = K;
+    for(int k=1;k<=K;k++){ elo[k]=atoll(argv[3+2*k]); ehi[k]=atoll(argv[4+2*k]);
+      if(elo[k] < 0 || ehi[k] < 0 || (ehi[k] && ehi[k] < elo[k])){
+        fprintf(stderr, "enum_q: bad E%d range [%lld,%lld]\n", k, elo[k], ehi[k]);
+        return 2; } }
+  }
+  for(int k=0;k<64;k++){
+    own_lvl[k] = 1;
+    for(int j=k+1;j<=npre && j<=t;j++) if(elo[j] > 1) own_lvl[k] = 0;
+  }
   { const char *mv=getenv("ENUM_Q_MODE");
     if(mv && mv[0]){
       if(strcmp(mv,"A0")==0) mode=MODE_A0;
@@ -2120,12 +2142,15 @@ int main(int argc,char**argv){
   long long tot=0; for(int k=1;k<=t;k++) tot+=nodes[k];
   fprintf(stderr,"t=%d L=%d ceiling=%.6f mode=%d solutions=%lld nodes_total=%lld elapsed=%lld nodes:",t,L,ceiling,mode,solutions,tot,(long long)(time(NULL)-start_time));
   for(int k=1;k<=t;k++) fprintf(stderr," %lld",nodes[k]);
+  fprintf(stderr," npre=%d",npre);
   if(vb_on && mode!=MODE_RAW) fprintf(stderr," vb_prunes=%lld vb_infeasible=%lld ck_range_cut=%lld bank=%d",vb_prunes,vb_infeasible,ck_range_cut,ck_nb);
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
   if(astra_on && mode!=MODE_RAW && !smode) fprintf(stderr," astra_calls=%lld astra_prunes=%lld astra_bhits=%lld",astra_calls,astra_prunes,astra_budget_hits);
   if(ed_mode){ long long ed_tot=0; for(int n=1;n<t;n++) ed_tot+=ed_hits[n]; fprintf(stderr," ed_prunes=%lld phi3_forced_e1=%lld",ed_tot,phi3_forced_e1); }
   if(tp_on && vb_on && mode!=MODE_RAW && !smode) fprintf(stderr," tail_nodes=%lld tail_prunes=%lld ep_prunes=%lld lat_prunes=%lld lat_quad=%lld",tp_nodes,tp_prunes,ep_prunes,lat_prunes,lat_quad_prunes);
   if(smode) fprintf(stderr," smode nS=%d nF=%d t_full=%d sm_prunes=%lld sm_leaf_rej=%lld",sm_nS,sm_nF,sm_tfull,sm_prunes,sm_leaf_rej);
+  fprintf(stderr," nodes_owned:");
+  for(int k=1;k<=t;k++) fprintf(stderr," %lld",nodes_own[k]);
   fprintf(stderr,"\n");
   if(timed_out && resume_out_len > 0){
     fprintf(stderr,"RESUME_CURSOR");
