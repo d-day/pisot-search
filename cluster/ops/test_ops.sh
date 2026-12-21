@@ -221,4 +221,15 @@ check "user-data writes the cluster settings"   bash -c "$(declare -f user_data)
 echo 'PISOT_BAD="has space"' >> "$T/ops/clusters/t-aws.env"
 check "values with spaces are rejected"         bash -c "PATH='$T/bin:$PATH' bash -c \". '$T/ops/lib.sh'; load_cluster t-aws; make_userdata\" 2>&1 | grep -q 'plain'"
 
+# --- optional AWS key for a GCP node on the S3 queue ---
+printf 'AKIATESTKEY0000000 secretvalue123\n' > "$T/awskey"
+gcp_ud() { PATH="$T/bin:$PATH" bash -c ". '$T/ops/lib.sh'; load_cluster t-gcp; make_userdata"; }
+check "gcp user-data has no AWS key unless asked" bash -c "$(declare -f gcp_ud); T='$T'; ! gcp_ud | grep -q AWS_ACCESS_KEY_ID"
+echo "GCP_AWS_CREDENTIALS_FILE=$T/awskey" >> "$T/ops/clusters/t-gcp.env"
+check "gcp user-data carries the AWS key when configured" bash -c "$(declare -f gcp_ud); T='$T'; gcp_ud | grep -q '^AWS_ACCESS_KEY_ID=AKIATESTKEY0000000$'"
+check "gcp user-data sets the key's region"          bash -c "$(declare -f gcp_ud); T='$T'; gcp_ud | grep -q '^AWS_DEFAULT_REGION=us-east-2$'"
+printf 'onlyonefield\n' > "$T/badkey"
+sed -i "s#GCP_AWS_CREDENTIALS_FILE=.*#GCP_AWS_CREDENTIALS_FILE=$T/badkey#" "$T/ops/clusters/t-gcp.env"
+check "a malformed key file is rejected"             bash -c "$(declare -f gcp_ud); T='$T'; gcp_ud 2>&1 | grep -q 'ACCESS_KEY_ID SECRET'"
+
 echo; echo "passed $PASS, failed $FAIL"; [ "$FAIL" = 0 ]
