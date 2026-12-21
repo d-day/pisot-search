@@ -1,0 +1,30 @@
+ const long Q=1L<<32;
+ long[,] coef=new long[66,66];
+ long[] rad=new long[66], E=new long[66], er=new long[66], moments=new long[66];
+ bool psd(int k){
+  checked{
+   long h=rad[k-1],d=E[k-1],r=er[k-1];
+   if(h<0 || d<=r){rad[k]=-1;return true;}
+   long v=moments[k]=(long)(((Int128)C[k]*Q)/P[k]),b=1;
+   for(int i=1;i<k;i++){
+    long a=coef[k-1,i],p=moments[k-i];
+    v+=(long)(((Int128)a*p)>>32);
+    b+=(long)((((Int128)h*(Math.Abs(p)+1)+Math.Abs(a))>>32)+2);
+   }
+   if(Math.Abs(v)-b>=d+r)return false;
+   if(Math.Abs(v)+b>=d-r || d-r<16){rad[k]=-1;return true;}
+   long z=(long)(-(Int128)v*Q/d);
+   long w=(long)(((Int128)b*Q+(Int128)Math.Abs(z)*r)/(d-r))+2;
+   coef[k,k]=z;
+   E[k]=d+(long)(((Int128)v*z)>>32);
+   er[k]=r+(long)((((Int128)Math.Abs(z)*b+(Int128)w*(Math.Abs(v)+b))>>32)+2);
+   long m=w;
+   for(int i=1;i<k;i++){
+    long u=coef[k-1,k-i];
+    coef[k,i]=coef[k-1,i]+(long)(((Int128)z*u)>>32);
+    m=Math.Max(m,h+(long)((((Int128)h*Math.Abs(z)+(Int128)w*(Math.Abs(u)+h))>>32)+2));
+   }
+   rad[k]=m;
+   return true;
+  }
+ }
