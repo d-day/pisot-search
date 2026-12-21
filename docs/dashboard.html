@@ -755,6 +755,20 @@ function renderAll(gcp, aws) {
       }
     }
   }
+  // Each node only knows the cells finished in its own ledger, so the max
+  // of per-node counts undercounts. Count the union of done cells across
+  // every feed (live or stale -- done is permanent) and keep the larger.
+  const unionDone = new Map();
+  for (const d of svcs)
+    for (const c of (d.coverage_cells || []))
+      if (c.state === 'done') {
+        if (!unionDone.has(c.t)) unionDone.set(c.t, new Set());
+        unionDone.get(c.t).add(`${c.case}${c.delta}|${c.L}`);
+      }
+  for (const r of covMap.values()) {
+    const u = unionDone.get(r.t);
+    if (u) r.done = Math.min(r.total, Math.max(r.done, u.size));
+  }
   const cov = [...covMap.values()].sort((a, b) => a.t - b.t);
   document.getElementById('covList').innerHTML = cov.map(r => {
     const donePct = r.total ? Math.min(100, (100 * r.done / r.total)) : 100;
