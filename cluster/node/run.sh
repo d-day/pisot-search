@@ -50,7 +50,9 @@ if [ -n "${PISOT_STATUS_S3_URI:-}${PISOT_STATUS_GCS_URI:-}" ]; then
   SIDECARS+=($!)
 fi
 if [ -n "${PISOT_BUDGET_USD:-}" ] && [ -n "${PISOT_MACHINE_TYPE:-}" ]; then
-  python3 -u "$SRC/cluster/gcp_budget_guard.py" --watch --machine-type "$PISOT_MACHINE_TYPE" \
+  # A held node has no worker on purpose: keep the budget cap, drop the idle poweroff.
+  IDLE=10; [ "${PISOT_HOLD:-0}" = 1 ] && IDLE=0
+  python3 -u "$SRC/cluster/gcp_budget_guard.py" --watch --machine-type "$PISOT_MACHINE_TYPE" --idle-kill-min "$IDLE" \
     --hourly-usd "${PISOT_HOURLY_USD:-0}" --budget-usd "$PISOT_BUDGET_USD" \
     --ntfy-topic "${PISOT_NTFY_TOPIC:-}" --cost-state "$DATA/cost_state.json" \
     </dev/null >>"$DATA/budget.log" 2>&1 &
