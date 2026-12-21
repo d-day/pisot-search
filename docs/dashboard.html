@@ -575,13 +575,17 @@ function runningText(svc, d) {
   return `${n} of ${N_INSTANCES[svc]} running (${live ? (d.vcpus || 0) : 0} vCPUs)`;
 }
 
-// Small per-instance bubble, e.g. "E2 32c 100%". CPU only while live.
+// Small per-instance bubble, e.g. "E2 32c 100%", filled left to right by
+// that node's own CPU. No CPU text or fill unless live.
 function nodePill(svc, name, d) {
   const live = isLive(d);
   const cls = live ? 'live' : (d ? 'stale' : '');
   const cpu = (live && d.cpu_pct != null) ? ` ${d.cpu_pct.toFixed(0)}%` : '';
   const vc = d ? `${d.vcpus || '?'}c` : 'off';
-  return `<span class="pill ${svc}" style="padding:2px 7px;font-size:0.68rem;"><span class="dot ${cls}" style="width:6px;height:6px;"></span>${name} ${vc}${cpu}</span>`;
+  const pct = cpu ? Math.max(0, Math.min(100, d.cpu_pct)).toFixed(0) : 0;
+  const rgb = svc === 'gcp' ? '56,189,248' : '245,158,11';
+  const fill = `background-image:linear-gradient(90deg,rgba(${rgb},0.38) ${pct}%,transparent ${pct}%);`;
+  return `<span class="pill ${svc}" style="padding:2px 7px;font-size:0.68rem;${fill}"><span class="dot ${cls}" style="width:6px;height:6px;"></span>${name} ${vc}${cpu}</span>`;
 }
 
 // A stopped node's feed keeps its last history forever. Once it is no longer
@@ -1159,8 +1163,10 @@ function mergeAwsFeeds(feeds) {
   const use = live.length ? live : valid;
   const maxTs = Math.max(...valid.map(x => x.data.updated_ts || 0));
   const vcpus = use.reduce((s, x) => s + (x.data.vcpus || 0), 0);
-  const cpus = use.map(x => x.data.cpu_pct).filter(v => v != null);
-  const cpu_pct = cpus.length ? cpus.reduce((a, b) => a + b, 0) / cpus.length : null;
+  // Overall CPU across the nodes, weighted by core count.
+  const withCpu = use.map(x => x.data).filter(d => d.cpu_pct != null);
+  const cpuCores = withCpu.reduce((s, d) => s + (d.vcpus || 1), 0);
+  const cpu_pct = cpuCores ? withCpu.reduce((s, d) => s + d.cpu_pct * (d.vcpus || 1), 0) / cpuCores : null;
   const active_tasks = [];
   for (const x of live) {
     for (const a of (x.data.active_tasks || [])) active_tasks.push({ ...a, svcTag: x.tag });
