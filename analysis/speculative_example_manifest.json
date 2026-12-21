@@ -1,0 +1,68 @@
+{
+    "algorithm": {
+        "config": {
+            "charges_lambda_mu": [
+                0,
+                4,
+                8,
+                12,
+                16,
+                20,
+                24,
+                28,
+                36,
+                44
+            ],
+            "depth": 11,
+            "kernel_orders_M": [
+                34,
+                48,
+                68,
+                90
+            ],
+            "scope": "ordinary units, t=17, B1 L=2..10, A0/B0 L=2..11, claimed caps; no shared A1B0, fixed-factor, nonunit, or other degree"
+        },
+        "fail_safe": true,
+        "git_dirty": false,
+        "git_sha": "fc196994f6b527cfdaf76b6f0e36119d95793091",
+        "name": "astra-joint-xy-projection",
+        "trust_tier": "unverified",
+        "version": "t17-bundle-2026-12-20"
+    },
+    "cluster": {
+        "budget_usd": 0,
+        "lifecycle": "ephemeral",
+        "mode": "speculative",
+        "proof_cluster_shared": false,
+        "service": "local"
+    },
+    "finds": [],
+    "metrics": {
+        "candidates_in": 23200,
+        "candidates_out": 265,
+        "cost_usd": 0,
+        "cut_pct": 98.86,
+        "nodes": 23200,
+        "wall_sec": 0
+    },
+    "mode": "speculative",
+    "notes": "Worked example only, using the bundle's published sample numbers; wall_sec 0 means not measured as a worker benchmark. Sample cut, speculative, unverified: excludes nothing. Premises (pole representation/mass formula, B0 even-x, B1 parity mass floor, x/y bounds, claimed-cap coverage) not yet tied to production case definitions. Next steps before any promotion discussion: generalise to t=12/13, old-space survivor parity on identical shards, degree-38 (and degree-16 trace -1) positive controls, per-prefix cost with certified bounds.",
+    "outputs": {
+        "ckpt_dir": "speculative/example-astra-t17-joint-spotlight/ckpt",
+        "dir": "speculative/example-astra-t17-joint-spotlight",
+        "results_path": "speculative/example-astra-t17-joint-spotlight/results.jsonl",
+        "shadow_ledger_path": "speculative/example-astra-t17-joint-spotlight/shadow_ledger.jsonl"
+    },
+    "parity": null,
+    "positive_controls": null,
+    "run_id": "example-astra-t17-joint-spotlight",
+    "schema_version": 1,
+    "space": {
+        "kind": "new",
+        "spec": {
+            "sampling": "second draw, cap 800 per cell, seed 271828, prefixes at depth 11 sampled from a reference enumerator that omits residue DFS, lattice/parity filters, dynamic exclusions, and shard scheduling; equal weight per cell, not uniform over worker nodes",
+            "t": 17
+        },
+        "trace_k": 2
+    }
+}
