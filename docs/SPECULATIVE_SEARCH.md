@@ -150,16 +150,18 @@ safe to run aggressively; fast lifecycle is what makes quarantine cheap.
     its checkpoints, and its scratch state are discarded. Speculative
     checkpoints exist only to resume the same shadow run cheaply; they are
     never restored into a proof cluster and never merged anywhere.
-- **Budget caps still apply, per service.** Speculative spend counts
-  against the same per-service caps as proof spend (Google, Amazon, Oracle
-  when it exists, Local notional) — quarantine is about correctness, not
-  free compute. Every speculative cluster/run records its service and
-  budget, labelled speculative, so cap accounting can always answer "how
-  much of this service's cap went to benchmarking vs proof". A speculative
-  cluster must have its own explicit budget at provision time and must
-  stop at it; it must never silently consume a proof cluster's remaining
-  budget. (Whether speculative gets a sub-cap within each service cap is
-  an open question for Drew.)
+- **Budget caps still apply, per service — as a total-spend limit only.**
+  Speculative spend counts toward the same per-service cap as proof spend
+  (Google, Amazon, Oracle when it exists, Local notional), because the
+  cap's only purpose is to not spend more money than allocated. There is
+  **no speculative sub-cap, no mode allocation, and no speculative
+  fraction limit**: how total search cost splits between modes/purposes is
+  not something the accounting needs to enforce or optimise. Labelling
+  speculative spend as speculative is fine for visibility, but it is
+  visibility only. A speculative cluster still declares an explicit budget
+  at provision time and stops at it — that is simply how a run avoids
+  blowing the service's total cap, not an allocation of the cap between
+  modes.
 - **Local node:** the same rule applies in miniature — a local speculative
   run uses its own speculative namespace and notional budget, and does not
   share checkpoint/results state with a local proof run.
@@ -236,8 +238,9 @@ filled example):
   (all inside the speculative namespace)
 - `cluster`: `mode` (must be `"speculative"` — the cluster was provisioned
   speculative for its whole life), `service` (`google`, `amazon`,
-  `oracle`, or `local`), `budget_usd` (explicit, charged to that service's
-  cap as speculative spend), `lifecycle` (`ephemeral`), and
+  `oracle`, or `local`), `budget_usd` (explicit run budget; counts toward
+  that service's total cap — there is no speculative sub-cap or mode
+  allocation), `lifecycle` (`ephemeral`), and
   `proof_cluster_shared` (must be `false`)
 - `metrics`: nodes, wall seconds, candidates in/out, cut % (checked for
   arithmetic consistency), cost where applicable
@@ -308,9 +311,9 @@ Under this contract, benchmarking it would look like:
    needs no apology or pre-verification.
 3. Write the manifest (copy the example), validate it, provision a
    disposable speculative cluster (or local speculative namespace) with an
-   explicit per-service budget, run old-space parity and/or new-space
-   spotlight there, fill in metrics, then drain the run record out and tear
-   the cluster down.
+   explicit budget (counting toward that service's total cap), run
+   old-space parity and/or new-space spotlight there, fill in metrics,
+   then drain the run record out and tear the cluster down.
 4. Quote results with mode + tier. Promotion, if ever, goes through the
    gate above as its own PR.
 
@@ -327,5 +330,5 @@ speculative clusters ephemeral with budget stop and record-only drain);
 a `--mode speculative` worker flag that forces isolated paths and stamps
 shadow-ledger `run_start` with mode/algorithm/tier; dashboard rendering of
 speculative runs/clusters as a visually distinct, non-coverage series with
-speculative spend broken out per service; automatic manifest generation
-from shadow-ledger events.
+speculative spend labelled for visibility (no sub-cap/allocation
+accounting); automatic manifest generation from shadow-ledger events.
