@@ -69,3 +69,50 @@ User only wants alerts for: (1) startup benchmark, (2) valid Pisot found (`urgen
 4. **Never `git reset --hard` on an instance:** Because `q_search_results.jsonl` is git-tracked, a hard reset wipes local progress. Always update scripts with single-file checkout (`git fetch origin main && git checkout origin/main -- muse-resume/pipeline/watch_status.py`).
 5. **Post-redeploy cleanup:** Once replacement instances are verified running and reporting green, delete the 4 retained EBS snapshots (listed in local `docs/operational_secrets.md`) and add the new instance IDs to `cluster/all_shards_watchdog.sh`.
 6. **Prefer the node agent for new nodes:** `cluster/ops/deploy.sh <cluster>` creates a node that installs `cluster/node/` itself, and `stop.sh` / `start.sh` / `update.sh` / `teardown.sh` manage it. Restore the unwind archive into the node's `/var/lib/pisot/data` before its first worker start (the same checkpoint rules apply).
+
+## 4. Operational Timings and Process Notes (measured 2026-12-20/21)
+
+Timings come from the cloud records and node logs, not from wall-clock wrappers. Costs are at the Spot prices seen during the tests.
+
+### Measured timings
+
+| Operation | Time | Source |
+|---|---|---|
+| Deploy (AWS us-east-1), EC2 launch to node service started | about 67 s | EC2 LaunchTime; bootstrap marker and service start |
+| Stop, `stop.sh` request to powered off (AWS us-east-1) | about 57 s | stop log; EC2 `StateTransitionReason` |
+| Stop, `stop.sh` on an idle node (AWS us-west-2) | 74 s | `time` on the command |
+| Start, request to EC2 running | about 18 s | EC2 `LaunchTime` |
+| Start, EC2 running to OS booted | about 8 s | `uptime -s` |
+| Start, OS booted to service active | about 7 s | `systemctl show -p ActiveEnterTimestamp` |
+| **Start, request to service active** | **about 33 s** | sum of the above |
+| Status feed interval (`watch_status.py -i 30`) | about 48 s observed between writes | `updated_ts` in the status object |
+
+### Procedures
+
+- **Read timings from the machine.** For EC2, use `LaunchTime` and `StateTransitionReason`. On the node, use `uptime -s`, `systemctl show -p ActiveEnterTimestamp pisot-node` and the bootstrap marker. Don't rely on `time` around a pipeline; a pipeline gave "0 s" for a 57 s stop.
+- **Confirm a start or stop from the cloud side,** not from the script's exit code. A tool result can go missing mid-run, so check the instance state again before repeating a step.
+- **Verify a deploy with four checks:** service active, `PISOT_HOLD` set as intended, no `enum_q` processes, and `node.env` byte-identical to what `render_node_env` produces from the cluster file (matching SHA-256).
+- **Config values go in the cluster file.** Each node's file must set its own name, its own status object, and its own `PISOT_REF`. Copied files need those lines changed.
+
+### Dashboard
+
+- The dashboard shows a node as **LIVE** when its status object is under 60 s old. An idle node therefore appears live only if it keeps writing its status.
+- The feed interval was 120 s, which made an idle node flicker to STALE for about half of each cycle. It is now 30 s (PR #47 merged).
+- An idle held node reads as LIVE with 0 active nodes, which is the intended behaviour.
+
+### Process notes
+
+- **Hold mode (`PISOT_HOLD=1`)** keeps the status feed and cost guard running but starts no worker: no search, no queue claims, no power-off. It is the right way to test deploy, start, stop and teardown. Setting `PISOT_WORKERS=0` is not equivalent, because the worker clamps the count to at least one and still searches.
+- **Stop drains and releases.** A patient drain writes checkpoints and releases queue leases. Released leases show `session: null` and `ts: 0`, and any node can claim those tasks after that.
+- **Checkpoints stay on the disk that wrote them.** A node resumes only the checkpoints on its own disk. Restore checkpoints to the node that will run the task before it starts.
+- **Leases expire by timestamp.** A node that stops without draining leaves claims that another node can take over after the lease TTL. The `gcs-cent1` deploy took over seven tasks whose checkpoints were on another node's disk.
+- **Spot quota and key pairs:**
+  - `MaxSpotInstanceCountExceeded` appeared once, right after a termination. A retry about 90 s later succeeded.
+  - Key pairs are per region, and a name can point to different key material. The local key matches the us-east-2 `pisot-ssh` but not the us-west-2 one, so it was imported under its own name in us-west-2 and us-east-1.
+  - Security groups are per region. Look up the group ID in each region.
+- **Cost settings need checking.** `PISOT_HOURLY_USD` is a fixed value that the cost guard uses. The `aws-east1` config still has 0.40, while the observed Spot price was about 0.60 in us-east-1. Set it per node from the price seen at deploy time.
+- **Shell pitfalls on this machine:**
+  - Nested quoting across `wsl bash -c` and `git commit -F -` broke more than once. Put multi-line commands and messages in script files.
+  - `git push --force-with-lease` needs an explicit `=<branch>:<sha>` when the remote has no tracking ref.
+  - `deploy.sh --dry-run` needs `--yes` when it isn't interactive.
+  - Nodes running as root can't read a repo owned by the service user without `git -c safe.directory='*'`.
