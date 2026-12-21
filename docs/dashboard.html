@@ -566,6 +566,15 @@ function isLive(d) {
   return (Date.now() / 1000 - d.updated_ts) <= LIVE_SEC;
 }
 
+// "2 of 3 running (64 vCPUs)": counts only instances with a live feed.
+// Same wording for both clouds. A merged AWS feed carries its live_count.
+const N_INSTANCES = { gcp: 1, aws: DEFAULT_AWS_LIST.length };
+function runningText(svc, d) {
+  const live = isLive(d);
+  const n = live ? (d.live_count ?? 1) : 0;
+  return `${n} of ${N_INSTANCES[svc]} running (${live ? (d.vcpus || 0) : 0} vCPUs)`;
+}
+
 // Small per-instance bubble, e.g. "E2 32c 100%". CPU only while live.
 function nodePill(svc, name, d) {
   const live = isLive(d);
@@ -600,7 +609,7 @@ function renderServiceCard(prefix, d) {
     card.classList.add('offline');
     dot.className = 'dot';
     stEl.textContent = `${label}: Offline`;
-    document.getElementById(prefix.toLowerCase() + 'Host').textContent = 'idle';
+    document.getElementById(prefix.toLowerCase() + 'Host').textContent = runningText(prefix.toLowerCase(), null);
     document.getElementById(prefix.toLowerCase() + 'Cpu').textContent = '—';
     document.getElementById(prefix.toLowerCase() + 'Nps').textContent = '—';
     document.getElementById(prefix.toLowerCase() + 'ActNodes').textContent = 'not running';
@@ -620,7 +629,7 @@ function renderServiceCard(prefix, d) {
   dot.className = 'dot ' + (live ? 'live' : 'stale');
   stEl.textContent = live ? `${label}: LIVE · ${ageSec}s` : `${label}: STALE · ${fmtDur(ageSec)}`;
 
-  document.getElementById(p + 'Host').textContent = `${d.host || label} (${d.vcpus || '?'}c)`;
+  document.getElementById(p + 'Host').textContent = runningText(p, d);
   document.getElementById(p + 'Cpu').textContent = (live && d.cpu_pct != null) ? `CPU ${d.cpu_pct.toFixed(1)}%` : '—';
   const nps = live ? (d.current_nps || 0) : 0;
   document.getElementById(p + 'Nps').textContent = (nps / 1e6).toFixed(2) + 'M/s';
@@ -714,10 +723,7 @@ function renderAll(gcp, aws) {
   const svcs = [gcp, aws].filter(Boolean);
   const liveSvcs = svcs.filter(isLive);
 
-  const hostParts = [];
-  if (gcp) hostParts.push(`GCP: ${gcp.host || 'worker'} (${gcp.vcpus || '?'}vCPU)`);
-  if (aws) hostParts.push(`AWS: ${aws.host || 'worker'} (${aws.vcpus || '?'}vCPU)`);
-  document.getElementById('hostLine').textContent = hostParts.length ? hostParts.join('  ·  ') : 'No active cloud feeds';
+  document.getElementById('hostLine').textContent = `GCP: ${runningText('gcp', gcp)}  ·  AWS: ${runningText('aws', aws)}`;
 
   const totNps = liveSvcs.reduce((s, d) => s + (d.current_nps || 0), 0);
   const totActNodes = liveSvcs.reduce((s, d) => s + (d.active_nodes || 0), 0);
@@ -1186,7 +1192,7 @@ function mergeAwsFeeds(feeds) {
     awsNodesEl.innerHTML = feeds.map(x => nodePill('aws', x.tag.replace('AWS-', ''), x.data)).join('');
   }
   return {
-    host: `${use.length} instances (${vcpus} vCPUs)`,
+    live_count: live.length,
     vcpus,
     cpu_pct,
     updated_ts: maxTs,
