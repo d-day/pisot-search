@@ -5,12 +5,12 @@
 # the VM (whose @reboot cron immediately resumes ~/run_job.sh from saved checkpoints).
 #
 # Usage:
-#   VM_NAME=pisot-t12 MAX_BUDGET_USD=8 bash cluster/gcp_spot_watchdog.sh
+#   VM_NAME=gcs-cent1 MAX_BUDGET_USD=8 bash cluster/gcp_spot_watchdog.sh
 set -euo pipefail
 
 export PATH="$HOME/google-cloud-sdk/bin:$PATH"
 
-VM_NAME="${VM_NAME:-pisot-t12}"
+VM_NAME="${VM_NAME:-gcs-cent1}"
 ZONE="${ZONE:-us-central1-a}"
 CHECK_INTERVAL="${CHECK_INTERVAL:-120}"
 MAX_BUDGET_USD="${MAX_BUDGET_USD:-8}"

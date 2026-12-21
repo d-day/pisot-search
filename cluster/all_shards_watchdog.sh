@@ -9,7 +9,7 @@ export PATH="$HOME/google-cloud-sdk/bin:$HOME/.local/bin:$PATH"
 
 CHECK_INTERVAL="${CHECK_INTERVAL:-120}"
 NTFY_TOPIC="${NTFY_TOPIC:-pisot-search}"
-GCP_VM="pisot-t12"
+GCP_VM="gcs-cent1"
 GCP_ZONE="us-central1-a"
 GCP_STATUS_URL="https://storage.googleapis.com/pisot-search-status-982643161449/status.json"
 GCP_BUDGET_USD="${GCP_BUDGET_USD:-12.0}"
