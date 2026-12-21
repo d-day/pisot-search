@@ -302,28 +302,222 @@ def send_ntfy(topic, text, title=None, priority='default'):
         return resp.status
 
 
-def upload_gcs(local_path, gcs_uri):
+def upload_gcs(local_path, gcs_uri, content_type='application/json', timeout=15):
     gcloud = shutil.which('gcloud') or os.path.expanduser('~/google-cloud-sdk/bin/gcloud')
     if not (gcloud and os.path.exists(gcloud)):
         return False
-    subprocess.run(
+    r = subprocess.run(
         [gcloud, 'storage', 'cp', local_path, gcs_uri,
-         '--cache-control=no-cache, max-age=0', '--content-type=application/json', '--quiet'],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False,
+         '--cache-control=no-cache, max-age=0', f'--content-type={content_type}', '--quiet'],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout, check=False,
     )
-    return True
+    return r.returncode == 0
 
 
-def upload_s3(local_path, s3_uri):
+def upload_s3(local_path, s3_uri, content_type='application/json', timeout=15):
     aws = shutil.which('aws') or os.path.expanduser('~/.local/bin/aws')
     if not (aws and os.path.exists(aws)):
         return False
-    subprocess.run(
+    r = subprocess.run(
         [aws, 's3', 'cp', local_path, s3_uri,
-         '--cache-control', 'no-cache, max-age=0', '--content-type', 'application/json', '--only-show-errors'],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False,
+         '--cache-control', 'no-cache, max-age=0', '--content-type', content_type, '--only-show-errors'],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout, check=False,
     )
-    return True
+    return r.returncode == 0
+
+
+# ---------------------------------------------------------------------------
+# Shadow-ledger egress.
+#
+# worker.py appends timing/provenance events to shadow_ledger.jsonl on the
+# shard's local disk (measurement only). Without egress that data never
+# leaves the box, so phase timing / timeout waste cannot be aggregated for
+# honest ETAs. ShadowEgress tail-syncs new complete lines to the same
+# status bucket the dashboard JSON already goes to (S3 on AWS, GCS on GCP),
+# reusing upload_s3/upload_gcs and their existing credentials. It never
+# blocks or crashes the watcher: every failure logs once per attempt and
+# leaves the offset untouched for the next cadence tick.
+#
+# Key layout (deterministic, so a re-upload after a crash overwrites the
+# identical chunk instead of duplicating it):
+#   shadow/<shard>/gen<NNNN>/part-<start:012d>-<end:012d>.jsonl
+# <start>/<end> are byte offsets in that generation of the local file.
+# Generation increments when the file identity changes (rotation/replace)
+# or it shrinks below the synced offset (truncation), so offsets from
+# different incarnations of the file never collide. The aggregator
+# (analysis/shadow_aggregate.py) orders by shard/gen/start and dedupes by
+# event_id.
+# ---------------------------------------------------------------------------
+
+def _sanitize_shard(name):
+    s = re.sub(r'[^A-Za-z0-9_.-]+', '-', str(name or '')).strip('-.')
+    return s or 'shard'
+
+
+def _bucket_root(uri):
+    """'s3://bucket/status_x.json' -> 's3://bucket'; '' if not bucket-like."""
+    m = re.match(r'^((?:s3|gs)://[^/]+)(?:/.*)?$', uri or '')
+    return m.group(1) if m else ''
+
+
+class ShadowEgress:
+    def __init__(self, ledger_path, shard, dest_root, uploader,
+                 interval_sec=60, max_bytes=4 * 1024 * 1024,
+                 state_path=None, enabled=True):
+        self.path = ledger_path
+        self.shard = _sanitize_shard(shard)
+        self.dest_root = (dest_root or '').rstrip('/')
+        self.uploader = uploader  # (local_path, uri) -> bool
+        self.interval = max(0, int(interval_sec))
+        self.max_bytes = max(1024, int(max_bytes))
+        self.state_path = state_path or (ledger_path + '.egress.json')
+        self.enabled = bool(enabled and self.dest_root and uploader
+                            and self.interval > 0)
+        self._last_attempt = None
+        self._samples = []  # (ts, events) synced, for events/min
+        self.state = {'dev': None, 'ino': None, 'generation': 0, 'offset': 0,
+                      'events_total': 0, 'last_event_ts': None,
+                      'last_sync_ts': None}
+        if self.enabled:
+            try:
+                with open(self.state_path) as f:
+                    saved = json.load(f)
+                for k in self.state:
+                    if k in saved:
+                        self.state[k] = saved[k]
+            except (OSError, ValueError):
+                pass
+
+    def _save_state(self):
+        tmp = self.state_path + '.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(self.state, f)
+        os.replace(tmp, self.state_path)
+
+    def _chunk_uri(self, start, end):
+        return (f"{self.dest_root}/shadow/{self.shard}/"
+                f"gen{self.state['generation']:04d}/"
+                f"part-{start:012d}-{end:012d}.jsonl")
+
+    def maybe_sync(self, now=None, force=False):
+        """Sync at most once per interval. Returns summary dict or None.
+        Never raises."""
+        if not self.enabled:
+            return None
+        now = time.time() if now is None else now
+        if (not force and self._last_attempt is not None
+                and now - self._last_attempt < self.interval):
+            return self.summary(now)
+        self._last_attempt = now
+        try:
+            self._sync_once(now)
+        except Exception as e:  # measurement must never break the watcher
+            print(f'  [warn] shadow egress failed: {e!r}', flush=True)
+        return self.summary(now)
+
+    def _sync_once(self, now):
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            return  # worker hasn't created it (or kill-switch is on)
+        offset = int(self.state['offset'])
+        if (self.state['ino'] is not None
+                and (st.st_dev, st.st_ino) != (self.state['dev'], self.state['ino'])):
+            offset = 0
+            self.state['generation'] += 1
+        elif st.st_size < offset:
+            offset = 0
+            self.state['generation'] += 1
+        self.state['dev'], self.state['ino'] = st.st_dev, st.st_ino
+        if st.st_size == offset:
+            self.state['offset'] = offset
+            self._save_state()
+            return
+        with open(self.path, 'rb') as f:
+            if offset > 0:
+                # Guard against same-inode replacement: the byte before the
+                # synced offset must be the newline we stopped at.
+                f.seek(offset - 1)
+                if f.read(1) != b'\n':
+                    offset = 0
+                    self.state['generation'] += 1
+            f.seek(offset)
+            data = f.read(self.max_bytes)
+            # Only complete lines; a partial last line waits for the worker
+            # to finish it. A single line longer than the cap is read
+            # through (bounded) rather than stalling egress forever.
+            while b'\n' not in data and len(data) < 16 * 1024 * 1024:
+                more = f.read(self.max_bytes)
+                if not more:
+                    break
+                data += more
+        cut = data.rfind(b'\n')
+        if cut < 0:
+            self.state['offset'] = offset
+            self._save_state()
+            return
+        chunk = data[:cut + 1]
+        end = offset + len(chunk)
+        tmp = self.path + '.egress.tmp'
+        with open(tmp, 'wb') as f:
+            f.write(chunk)
+        try:
+            ok = self.uploader(tmp, self._chunk_uri(offset, end))
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        if not ok:
+            print('  [warn] shadow egress upload failed; will retry', flush=True)
+            self.state['offset'] = offset
+            self._save_state()
+            return
+        n_events = 0
+        last_ts = self.state['last_event_ts']
+        for line in chunk.splitlines():
+            if not line.strip():
+                continue
+            n_events += 1
+            try:
+                ts = json.loads(line).get('ts_wall')
+                if ts and (last_ts is None or ts > last_ts):
+                    last_ts = ts
+            except ValueError:
+                pass
+        self.state['offset'] = end
+        self.state['events_total'] = int(self.state['events_total']) + n_events
+        self.state['last_event_ts'] = last_ts
+        self.state['last_sync_ts'] = int(now)
+        self._samples.append((now, n_events))
+        self._samples = [(t, n) for t, n in self._samples if now - t <= 600]
+        self._save_state()
+
+    def summary(self, now=None):
+        if not self.enabled:
+            return None
+        now = time.time() if now is None else now
+        try:
+            size = os.path.getsize(self.path)
+        except OSError:
+            size = None
+        window = [(t, n) for t, n in self._samples if now - t <= 600]
+        epm = None
+        if len(window) >= 2:
+            span_min = (window[-1][0] - window[0][0]) / 60.0
+            if span_min > 0:
+                epm = round(sum(n for _, n in window[1:]) / span_min, 2)
+        return {
+            'shard': self.shard,
+            'events_total': int(self.state['events_total']),
+            'events_per_min': epm,
+            'last_event_ts': self.state['last_event_ts'],
+            'last_sync_age_sec': (round(now - self.state['last_sync_ts'], 1)
+                                  if self.state['last_sync_ts'] else None),
+            'pending_bytes': (max(0, size - int(self.state['offset']))
+                              if size is not None else None),
+            'generation': int(self.state['generation']),
+        }
 
 
 def upload_gist(payload_text, gist_id, token):
@@ -370,6 +564,19 @@ def main():
                     help='override prior cumulative USD (default: auto-load from cost_state.json)')
     ap.add_argument('--cost-state', type=str, default=os.path.join(BASE, 'cost_state.json'),
                     help='persistent file tracking cumulative cost across restarts/preemptions')
+    ap.add_argument('--shadow-shard', type=str,
+                    default=os.environ.get('PISOT_SHARD_ID', ''),
+                    help='shard id for shadow-ledger egress keys '
+                         '(default: PISOT_SHARD_ID or hostname)')
+    ap.add_argument('--shadow-egress-interval', type=int,
+                    default=int(os.environ.get('PISOT_SHADOW_EGRESS_INTERVAL', '60')),
+                    help='seconds between shadow-ledger tail-syncs to the status '
+                         'bucket; 0 disables (also PISOT_SHADOW_EGRESS=0, or the '
+                         'worker kill-switch PISOT_SHADOW_LEDGER=0)')
+    ap.add_argument('--shadow-egress-max-bytes', type=int,
+                    default=int(os.environ.get('PISOT_SHADOW_EGRESS_MAX_BYTES',
+                                               str(4 * 1024 * 1024))),
+                    help='cap on bytes uploaded per shadow-ledger sync')
     args = ap.parse_args()
 
     prior_usd = 0.0
@@ -402,6 +609,28 @@ def main():
         except Exception:
             pass
         return None
+
+    # Shadow-ledger egress: same bucket as the status JSON (S3 preferred if
+    # both are configured, so chunks land in exactly one place).
+    if args.s3_uri:
+        shadow_root, shadow_upload = _bucket_root(args.s3_uri), \
+            lambda p, u: upload_s3(p, u, content_type='application/x-ndjson', timeout=60)
+    elif args.gcs_uri:
+        shadow_root, shadow_upload = _bucket_root(args.gcs_uri), \
+            lambda p, u: upload_gcs(p, u, content_type='application/x-ndjson', timeout=60)
+    else:
+        shadow_root, shadow_upload = '', None
+    shadow_egress = ShadowEgress(
+        os.environ.get('PISOT_SHADOW_LEDGER_PATH')
+        or os.path.join(BASE, 'shadow_ledger.jsonl'),
+        shard=args.shadow_shard or platform.node(),
+        dest_root=shadow_root,
+        uploader=shadow_upload,
+        interval_sec=args.shadow_egress_interval,
+        max_bytes=args.shadow_egress_max_bytes,
+        enabled=(os.environ.get('PISOT_SHADOW_EGRESS', '1') != '0'
+                 and os.environ.get('PISOT_SHADOW_LEDGER', '1') != '0'),
+    )
 
     t_start = time.time()
     init_st = collect_state()
@@ -457,6 +686,7 @@ def main():
                 os.replace(tmp_c, args.cost_state)
             except Exception:
                 pass
+        shadow_summary = shadow_egress.maybe_sync(now, force=first)
         payload = {
             'updated_ts': int(now),
             'updated_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now)),
@@ -481,6 +711,8 @@ def main():
             'active_tasks': st['active_tasks'],
             'inactive_checkpoints': st['inactive_checkpoints'],
             'history': history,
+            # Additive/backward-compatible: absent consumers ignore it.
+            'shadow': shadow_summary,
         }
         payload_text = json.dumps(payload)
         if args.status_json:
