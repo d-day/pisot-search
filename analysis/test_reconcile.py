@@ -123,6 +123,61 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(events.count('task_abandoned'), 1)
         self.assertEqual(events.count('subtask_discarded'), 1)
 
+    def test_b0_waits_for_remote_a1_twin(self):
+        """A1 held by another node: this node must not claim the B0 twin until
+        A1 is done (the A1 owner pairs B0 with it and filters it from its
+        qcache).  Afterwards a failed B0 claim just drops it."""
+        self.caps(1, [])
+        a1, b0 = ('A', 13, 1, 2), ('B', 13, 0, 2)
+        events = []
+        remote = {'done_calls': 0}
+
+        class FakeQueue:
+            def __init__(self, *a, **kw): pass
+            def verify_access(self): pass
+            def list_done(self):
+                remote['done_calls'] += 1
+                done = ['A_13_d1_L2'] if remote['done_calls'] >= 3 else []
+                events.append(('list_done', tuple(done)))
+                return done
+            def try_claim(self, name):
+                events.append(('claim', name))
+                return False      # A1: held elsewhere; B0: owner pre-claimed it
+            def owns(self, name): return False
+            def release(self, name): pass
+            def release_all(self): pass
+            def close(self): pass
+
+        fake_s3 = MagicMock(S3WorkQueue=FakeQueue)
+        q = MagicMock()
+        q.ENUM_Q = str(self.base / 'missing')
+        q.ENUM_Q_VERSION = 1
+        q.degree_d.return_value = 29
+        q.ceiling.side_effect = lambda *args, **kw: int(args[:4] in (a1, b0))
+        q._qcache_path.return_value = str(self.base / 'not-cached')
+        spec = importlib.util.spec_from_file_location('test_worker_b0', PIPE / 'worker.py')
+        worker = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, q_search=q, stage1=MagicMock()):
+            spec.loader.exec_module(worker)
+        worker.Poll = lambda *a: reconcile.Poll(*a, interval=0)
+        args = ['worker', '--workers', '1', '--t-min', '13', '--t-max', '13',
+                '--caps-mode', 'certified', '--results-file', str(self.path),
+                '--s3-queue', 's3://bucket/test']
+        with patch.object(sys, 'argv', args), patch.dict(sys.modules, s3_queue=fake_s3), \
+                patch.dict(os.environ, PISOT_EXCLUSIONS=str(self.cfg),
+                           PISOT_SHADOW_LEDGER='0'), \
+                patch.object(cf, 'ProcessPoolExecutor', cf.ThreadPoolExecutor), \
+                patch.object(worker.time, 'sleep', lambda s: None):
+            worker.main()
+        claims = [e[1] for e in events if e[0] == 'claim']
+        self.assertEqual(claims[0], 'A_13_d1_L2')
+        self.assertIn('B_13_d0_L2', claims)
+        first_b0 = events.index(('claim', 'B_13_d0_L2'))
+        first_a1_done = events.index(('list_done', ('A_13_d1_L2',)))
+        self.assertLess(first_a1_done, first_b0,
+                        'B0 was claimed while its A1 twin was still running elsewhere')
+        q.load_or_init_split.assert_not_called()
+
     def test_watcher(self):
         self.path.write_text(json.dumps(self.row)+'\n')
         for L in (6,7,9):
