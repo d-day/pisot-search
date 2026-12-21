@@ -58,6 +58,13 @@ if [ -n "${PISOT_BUDGET_USD:-}" ] && [ -n "${PISOT_MACHINE_TYPE:-}" ]; then
 fi
 stop_sidecars() { [ "${#SIDECARS[@]}" -gt 0 ] && kill "${SIDECARS[@]}" 2>/dev/null; return 0; }
 
+# PISOT_HOLD=1: keep the status feed and cost guard running, but start no worker
+# (for testing deploy and teardown). Off by default. Stop requests end it cleanly.
+if [ "${PISOT_HOLD:-0}" = 1 ]; then
+  log "PISOT_HOLD=1: idle, status feed running, no search will start"
+  trap 'stop_sidecars; exit 0' TERM INT USR1
+  while :; do sleep 60 & wait $!; done
+fi
 log "starting at $(git -C "$SRC" rev-parse --short HEAD): $WORKERS workers, t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0}"
 python3 -u worker.py "${ARGS[@]}" >>"$DATA/worker.log" 2>&1 &
 WPID=$!
