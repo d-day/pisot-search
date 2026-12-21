@@ -164,6 +164,7 @@ Each of these has cost a powered-off node, a duplicate run or an idle bill at le
 - **Ubuntu 24.04's apt `botocore` predates S3 conditional writes**, so on nodes `s3_queue.py` falls back to the `aws` CLI. The CLI path is the one that runs in production: test it, and remember its per-call timeouts (15–30 s).
 - **A watchdog that restarts stopped VMs** also restarts finished ones, which then sit idle and billing because the job-done marker stops the worker. A finished node needs its watchdog entry removed, not just a poweroff.
 - **`@reboot`/startup scripts that fail** have fallen through to poweroff (a double-escaped `\$VAR` in a launch heredoc once meant the startup step never ran). After editing a launch script, read the rendered user-data on the node.
+- **The budget guard fires below the number you set.** `gcp_budget_guard.py` runs on AWS nodes too. It counts uptime at 1.35x `PISOT_HOURLY_USD` and stops the worker at 95% of `PISOT_BUDGET_USD`, so logged spend looks well under the cap. `run.sh` then kills its sidecars, including the guard, before the guard reaches `sudo poweroff`, so the node can sit idle and keep billing. A worker that stops with "stopped on request" when nobody asked is probably this.
 - **Quotas.** GCP has a global `CPUS_ALL_REGIONS` cap (32 on new accounts) on top of the regional per-family quota, so a regional increase alone does not help. AWS Spot vCPU quotas are per region. `MaxSpotInstanceCountExceeded` right after a stop is usually a stale open Spot request still counting against the limit.
 - **Dashboards lie in two known ways.** Leftover `split_*.json` files for finished cells show up as "active", and merging shard feeds by summing `done` (instead of a set union) over-counts. Check coverage against S3 `done/` markers.
 
@@ -185,4 +186,5 @@ Each of these has cost a powered-off node, a duplicate run or an idle bill at le
 ## Before destructive cloud actions
 
 - Spot root volumes have `DeleteOnTermination=true`. Snapshot them (and wait for `completed`) before cancelling a Spot request or terminating, so no checkpoint can be lost.
+- **Cancelling a persistent Spot request while its instance is stopped terminates the instance,** and the root volume goes with it. On 2026-12-21 this happened to one shard 14 minutes after the cancel. Only a snapshot taken beforehand kept its best checkpoint. To pause a node, stop its service and leave the request alone.
 - To read a stopped node's disk without starting it (which would start its worker), make a volume from a snapshot, attach it to a throwaway stock-Ubuntu helper in the same availability zone, and mount it `-o ro,noload`. Then tear the helper and the copy volume down.
