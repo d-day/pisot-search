@@ -111,7 +111,7 @@
   .bar-seg.aws { background: var(--aws); box-shadow: 0 0 6px rgba(245, 158, 11, 0.7); }
 
   .task-row {
-    display: grid; grid-template-columns: 128px 1fr 165px; align-items: center;
+    display: grid; grid-template-columns: 128px 1fr 205px; align-items: center;
     gap: 8px; padding: 6px 6px; border-top: 1px solid rgba(30,42,74,0.6);
     border-left: 3px solid transparent; border-radius: 4px;
     font-size: 0.77rem; font-variant-numeric: tabular-nums;
@@ -121,10 +121,13 @@
   .task-row.aws { border-left-color: var(--aws); background: rgba(245, 158, 11, 0.045); }
   .task-row.frozen .bar-fill { background: repeating-linear-gradient(45deg, #7dd3fc 0 6px, #475569 6px 12px); }
   .frozen-badge { border: 1px solid #38bdf8; background: rgba(125, 211, 252, 0.14); border-radius: 999px; padding: 0 7px; white-space: nowrap; }
+  .task-row.waiting { opacity: 0.72; }
+  .task-row.waiting .bar-fill { background: repeating-linear-gradient(45deg, #64748b 0 6px, #334155 6px 12px); }
+  .waiting-badge { border: 1px solid #64748b; background: rgba(100, 116, 139, 0.16); color: #cbd5e1; border-radius: 999px; padding: 0 7px; white-space: nowrap; }
   .tag-short { display: none; }
   @media (max-width: 560px) {
     .task-row { grid-template-columns: 36px 1fr 98px; gap: 6px; padding: 6px 4px; }
-    .tag-full, .task-lbl, .task-nodes { display: none; }
+    .tag-full, .task-lbl, .task-nodes, .task-subtasks { display: none; }
     .tag-short { display: inline-block; }
   }
   .view-tabs {
@@ -479,19 +482,65 @@ const params = new URLSearchParams(location.search);
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
 const POLL_MS = Math.max(3000, parseInt(params.get('ms') || '10000', 10));
 // Frozen-checkpoint detection: no change in nodes/subtasks for this long
-// while the feed is live. Override with ?frozenMin=N.
+// of *continuously live* feed time. Override with ?frozenMin=N.
+// Age accumulates only between consecutive live polls: gaps longer than
+// ~2 poll intervals (feed stale/offline, shard stopped, dashboard closed)
+// pause the timer instead of counting toward it, so a checkpoint cannot
+// read "frozen 617m" for time the shard was not even running. V2 storage
+// deliberately discards V1 wall-clock ages.
 const FROZEN_MS = Math.max(1, parseFloat(params.get('frozenMin') || '10')) * 60000;
 let frozenTrack = {};
-try { frozenTrack = JSON.parse(localStorage.getItem('pisotFrozenTrackV1') || '{}'); } catch (e) { frozenTrack = {}; }
-function frozenMinsFor(a) {
+try { frozenTrack = JSON.parse(localStorage.getItem('pisotFrozenTrackV2') || '{}'); } catch (e) { frozenTrack = {}; }
+function frozenMinsFor(a, now) {
+  now = now || Date.now();
   const key = (a.svcTag || a.svc) + '|' + a.label;
   const sig = [a.nodes || 0, a.done || 0, a.total || 0].join('|');
-  const now = Date.now();
   const prev = frozenTrack[key];
-  if (!prev || prev.sig !== sig) frozenTrack[key] = { sig, since: now };
-  try { localStorage.setItem('pisotFrozenTrackV1', JSON.stringify(frozenTrack)); } catch (e) {}
-  const age = now - frozenTrack[key].since;
-  return age >= FROZEN_MS ? Math.floor(age / 60000) : 0;
+  let accumMs = 0;
+  if (prev && prev.sig === sig) {
+    accumMs = prev.accumMs || 0;
+    const gap = now - (prev.lastSeen || now);
+    if (gap > 0 && gap <= POLL_MS * 2 + 5000) accumMs += gap;
+  }
+  frozenTrack[key] = { sig, accumMs, lastSeen: now };
+  try { localStorage.setItem('pisotFrozenTrackV2', JSON.stringify(frozenTrack)); } catch (e) {}
+  return accumMs >= FROZEN_MS ? Math.floor(accumMs / 60000) : 0;
+}
+
+// Honest checkpoint percentage: one decimal near completion and the
+// done/total subtask count, so 526/527 reads "99.8% · 526/527", never
+// "100%". 100% is shown only when done == total.
+function fmtCheckpointPct(a) {
+  const done = a.done, total = a.total;
+  if (total > 0 && done != null) {
+    if (done >= total) return `100%<span class="task-subtasks"> · ${done}/${total}</span>`;
+    const pct = 100 * done / total;
+    const shown = pct >= 99 ? pct.toFixed(1) : pct.toFixed(0);
+    return `${shown}%<span class="task-subtasks"> · ${done}/${total}</span>`;
+  }
+  const pct = Math.min(99.9, a.pct || 0);
+  return (pct >= 99 ? pct.toFixed(1) : pct.toFixed(0)) + '%';
+}
+
+// Checkpoint state: prefer the feed's state field (watch_status); for old
+// feeds without it, infer waiting_twin when a B-delta0 row's A-delta1 twin
+// (same t, L, same shard) is also listed. Anything else stays unknown --
+// the dashboard does not know the worker's active window.
+function classifyCheckpoint(a, tagged) {
+  if (a.state) return a;
+  const m = String(a.label || '').match(/^([AB])(\d+) d(\d) L(\d+)$/);
+  const case_ = a.case || (m && m[1]);
+  const t = a.t != null ? a.t : (m && parseInt(m[2], 10));
+  const delta = a.delta != null ? a.delta : (m && parseInt(m[3], 10));
+  const L = a.L != null ? a.L : (m && parseInt(m[4], 10));
+  if (case_ === 'B' && delta === 0) {
+    const twinLabel = `A${t} d1 L${L}`;
+    const twinPresent = tagged.some(x => x !== a && x.label === twinLabel &&
+      (x.svcTag || x.svc) === (a.svcTag || a.svc));
+    if (twinPresent) { a.state = 'waiting_twin'; a.waiting_on = twinLabel; return a; }
+  }
+  a.state = 'unknown';
+  return a;
 }
 
 function fmtNodes(n) {
@@ -673,9 +722,13 @@ function renderAll(gcp, aws) {
     for (const a of (aws.active_tasks || [])) tagged.push({ svc: 'aws', ...a });
   }
 
+  for (const a of tagged) classifyCheckpoint(a, tagged);
+
   // Group active tasks by half-degree t and cluster tag (parsed from label like "B12 d1 L4" or "A12...")
+  // Waiting checkpoints are not active work, so they do not flash coverage.
   const actByT = new Map();
   for (const a of tagged) {
+    if (a.state === 'waiting_twin') continue;
     const m = String(a.label || '').match(/^[AB](\d+)/i);
     if (!m) continue;
     const tVal = parseInt(m[1], 10);
@@ -726,17 +779,21 @@ function renderAll(gcp, aws) {
 
   renderHeatmap(gcp, aws, cov);
 
-  const nGcp = tagged.filter(x => x.svc === 'gcp').length;
-  const nAws = tagged.filter(x => x.svc === 'aws').length;
-  for (const a of tagged) a.frozenMins = frozenMinsFor(a);
+  const waiting = tagged.filter(x => x.state === 'waiting_twin');
+  const active = tagged.filter(x => x.state !== 'waiting_twin');
+  const nGcp = active.filter(x => x.svc === 'gcp').length;
+  const nAws = active.filter(x => x.svc === 'aws').length;
+  for (const a of tagged) a.frozenMins = a.state === 'waiting_twin' ? 0 : frozenMinsFor(a);
   const nFrozen = tagged.filter(x => x.frozenMins > 0).length;
-  document.getElementById('actMeta').textContent = `${tagged.length} active (GCP ${nGcp} · AWS ${nAws})` + (nFrozen ? ` · 🧊 ${nFrozen} frozen` : '');
+  document.getElementById('actMeta').textContent = `${active.length} active (GCP ${nGcp} · AWS ${nAws})` +
+    (waiting.length ? ` · ${waiting.length} waiting` : '') +
+    (nFrozen ? ` · 🧊 ${nFrozen} frozen` : '');
 
   const actEl = document.getElementById('actList');
   if (!tagged.length) {
     actEl.innerHTML = '<div style="color:var(--muted)">No active checkpoints</div>';
   } else {
-    actEl.innerHTML = tagged.map(a => {
+    actEl.innerHTML = [...active, ...waiting].map(a => {
       const dead = a.dead_pisots || 0;
       const valid = a.valid_pisots || 0;
       const living = Math.max(0, (a.surv || 0) - dead - valid);
@@ -756,12 +813,14 @@ function renderAll(gcp, aws) {
       const fullTag = a.svc === 'gcp' ? 'GCP' : (a.svcTag || 'AWS');
       const tag = `<span class="svc-tag ${a.svc} tag-full">${fullTag}</span><span class="svc-tag ${a.svc} tag-short">${shortTag}</span>`;
       const frozenBadge = a.frozenMins > 0 ? ` <span class="frozen-badge">🧊 ${a.frozenMins}m</span>` : '';
+      const waitingBadge = a.state === 'waiting_twin'
+        ? ` <span class="waiting-badge">⏳ waiting on ${a.waiting_on || 'twin'}</span>` : '';
       return `
-      <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}" title="${fullTag} · ${a.label} · ${fmtNodes(a.nodes)} nodes${a.frozenMins > 0 ? ` · no progress for ${a.frozenMins}m` : ''}">
+      <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${fullTag} · ${a.label} · ${fmtNodes(a.nodes)} nodes${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'} (Q-cache twin; not frozen)` : ''}${a.frozenMins > 0 ? ` · no progress for ${a.frozenMins}m of live feed time` : ''}">
         <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span></div>
         <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}" style="width:${a.pct.toFixed(1)}%"></div></div>
         <div class="mono" style="text-align:right">
-          ${a.pct.toFixed(0)}%<span class="task-nodes"> · ${fmtNodes(a.nodes)}</span> ${badge}${frozenBadge}
+          ${fmtCheckpointPct(a)}<span class="task-nodes"> · ${fmtNodes(a.nodes)}</span> ${badge}${frozenBadge}${waitingBadge}
         </div>
       </div>`;
     }).join('');

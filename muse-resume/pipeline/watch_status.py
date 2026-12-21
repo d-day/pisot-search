@@ -97,6 +97,30 @@ def _fmt_nodes(n):
 live_caps = Exclusions(os.environ.get('PISOT_EXCLUSIONS'))
 
 
+def _checkpoint_state(key, ck_keys, done_keys):
+    """Best-known state for a checkpoint file, for dashboard labels.
+
+    watch_status only sees checkpoint files and the local ledger; it does
+    not know the worker's active window or in-flight specs, so anything it
+    cannot determine is 'unknown', never fabricated as running.
+
+    The one state it can determine: a B-delta0 checkpoint whose A-delta1
+    twin (same t, L) still has a checkpoint and is not done locally. The
+    worker deliberately does not activate B0 until its twin completes, so
+    B0 hits the A1 Q-cache instead of duplicating enumeration
+    (worker.py _refill_active). Such a checkpoint is waiting, not frozen.
+    Capped/done checkpoints never reach active_tasks (they are reported
+    in inactive_checkpoints), so no capped/done_elsewhere state is emitted
+    here; done-elsewhere is not knowable from local files alone.
+    """
+    case, t, delta, L = key
+    if case == 'B' and delta == 0:
+        twin = ('A', t, 1, L)
+        if twin in ck_keys and twin not in done_keys:
+            return 'waiting_twin', f'A{t} d1 L{L}'
+    return 'unknown', None
+
+
 def collect_state():
     try:
         live_caps.refresh()
@@ -161,6 +185,7 @@ def collect_state():
     tot_surv_active = 0
     dead_active = valid_active = pend_active = 0
 
+    ck_keys = {(d['case'], d['t'], d['delta'], d['L']) for _, d in cks}
     active_tasks = []
     for _, d in cks:
         done = d.get('subtasks_done', 0)
@@ -178,6 +203,8 @@ def collect_state():
             d_, v_, p_ = _count_lll(s_list)
         tot_surv_active += s_cnt
         dead_active += d_; valid_active += v_; pend_active += p_
+        state, waiting_on = _checkpoint_state(
+            (d['case'], d['t'], d['delta'], d['L']), ck_keys, done_keys)
         active_tasks.append({
             'label': f"{d['case']}{d['t']} d{d['delta']} L{d['L']}",
             'case': d['case'], 't': d['t'], 'delta': d['delta'], 'L': d['L'],
@@ -187,6 +214,8 @@ def collect_state():
             'surv': s_cnt,
             'dead_pisots': d_,
             'valid_pisots': v_,
+            'state': state,
+            'waiting_on': waiting_on,
         })
 
     cov_by_t = []
