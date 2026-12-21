@@ -5,7 +5,7 @@ project=$(gcloud config get-value project)
 zone=${ZONE:-us-central1-a}
 name=pisot-orchestrator
 sa="$name@$project.iam.gserviceaccount.com"
-worker=${WORKER:-pisot-t12}
+worker=${WORKER:-gcs-cent1}
 wzone=${WORKER_ZONE:-us-central1-a}
 gcloud compute instances describe "$worker" --zone "$wzone" >/dev/null
 echo "Project $project. Standard e2-small in $zone. Target worker $worker in $wzone."

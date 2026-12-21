@@ -12,7 +12,7 @@
 
 | Shard | Provider / Region | Spec | Budget Cap | Status / Mode |
 |---|---|---|---:|---|
-| **GCP** | GCP `us-central1-a`, instance `pisot-t12` | `c4-highcpu-32` (32 vCPUs) | `$12` | **RUNNING (billing)** — old-style `run_job.sh`, `--shard 0/4`, no S3 access |
+| **GCP** | GCP `us-central1-a`, instance `gcs-cent1` | `c4-highcpu-32` (32 vCPUs, Spot) | `$8` | **STOPPED** — new node agent on the shared S3 queue (`PR #45` adds its scoped AWS key); the old `pisot-t12` was retired after a backup snapshot |
 | **AWS-e2** | AWS `us-east-2` | `c7i.8xlarge` (32 vCPUs) | `$8` | **STOPPED** — instance kept (Spot, stop on interruption); only its 30 GB volume bills |
 | **AWS-e1** | AWS `us-east-1` | `c7i.8xlarge` | `$8` (`~$5.17` rem) | **TERMINATED 2026-12-20** — archived (S3 + local), awaiting redeploy |
 | **AWS-w2** | AWS `us-west-2` | `c7i.8xlarge` | `$8` (`~$4.97` rem) | **TERMINATED 2026-12-20** — archived (S3 + local), awaiting redeploy |

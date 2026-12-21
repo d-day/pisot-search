@@ -9,7 +9,7 @@ set -euo pipefail
 
 export PATH="$HOME/google-cloud-sdk/bin:$PATH"
 
-VM_NAME="${VM_NAME:-pisot-t12}"
+VM_NAME="${VM_NAME:-gcs-cent1}"
 ZONE="${ZONE:-us-central1-a}"
 T_MIN="${T_MIN:-12}"
 T_MAX="${T_MAX:-12}"

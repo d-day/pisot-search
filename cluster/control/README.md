@@ -16,7 +16,7 @@ Use an account with permission to provision the resources and grant IAM roles. R
 git clone -b fleet/google-control https://github.com/d-day/pisot-search.git
 cd pisot-search
 gcloud config get-value project
-WORKER=pisot-t12 WORKER_ZONE=us-central1-a bash cluster/control/provision.sh
+WORKER=gcs-cent1 WORKER_ZONE=us-central1-a bash cluster/control/provision.sh
 ```
 
 The helper asks before creating an e2-small, private uniform-access Cloud Storage bucket with public access prevention, firewall rules, dedicated service account and custom role bound only on the worker. If the CPU quota is full, request capacity or choose another region with ZONE. Do not convert the orchestrator to Spot. Check inherited network rules for unintended access. Restrict SSH to trusted admins with IAP tunnel access and OS Admin Login. Local administrators can use the VM identity.
