@@ -49,3 +49,11 @@ muse-resume/pipeline/shadow_ledger.jsonl
 
 # Real cluster definitions (account ids, buckets, key paths); only *.env.example is committed
 cluster/ops/clusters/*.env
+
+# Worker checkpoints and speculative runs (runtime state, never source;
+# checkpoints can hold hours of paid compute and must stay out of git so
+# `git status` on a node shows only real edits and updates stay small)
+**/q_search_checkpoint/
+**/q_search_checkpoint_tr*/
+muse-resume/pipeline/stage2_results_shard*.jsonl
+speculative/

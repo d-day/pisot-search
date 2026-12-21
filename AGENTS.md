@@ -6,7 +6,7 @@ This is a pure mathematics project to search for Pisot polynomials of negative t
 
 In detail: while verifying candidates, `muse-resume/pipeline/pisot_solver.py` uses LLL basis reduction to shrink the integer search box. The Pisot property itself is checked from the polynomial's roots.
 
-Start with [README.md](README.md) for the problem, what is proven and what is open. Code is in `muse-resume/pipeline/`, cluster scripts in `cluster/`, tests in `analysis/` and `cluster/control/`.
+Start with [README.md](README.md) for the problem, what is proven and what is open. Code is in `muse-resume/pipeline/`, cluster scripts in `cluster/`, tests in `analysis/` and `cluster/control/`. Run every test with `make test`. The fleet direction — granular work sharing, fast git updates, and proof/speculative mode switching — is in [docs/NIMBLE_FLEET_CLEANUP.md](docs/NIMBLE_FLEET_CLEANUP.md): a node's mode is `PISOT_MODE` in its `node.env`, changed only while drained.
 
 ## Reporting results
 
