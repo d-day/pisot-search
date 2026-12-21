@@ -127,7 +127,14 @@ For queue behaviour, point `--s3-queue` at a throwaway prefix under `test/` in t
 
 **Symptom:** a long WSL job dies after about an hour, or when the agent's turn ends.
 **Cause:** background tasks started through the agent have a time limit, and WSL processes die when the `wsl.exe` client that started them exits (and WSL itself idles out).
-**Do this:** for anything long, use a detached session that outlives the client (`setsid nohup ... &` inside a WSL session kept alive by a scheduled task), or run it on a cloud node. Write progress to a log file and have the job write partial results as it goes, so it can resume.
+**Do this:** run persistent local jobs as a **user-level Windows Scheduled Task** (`ExecutionTimeLimit = PT0S`, `MultipleInstances = IgnoreNew`, 5-minute repeat trigger) that keeps a hidden `wsl.exe` client attached. That is how `PisotCloudWatchdog` and `PisotPipelineWatchdog` survive server restarts and sleep. A bare `setsid nohup` inside WSL is not enough. Or run the job on a cloud node. Either way, write progress to a log and partial results as you go, so the job can resume.
+
+**Symptom:** `git clone` over HTTPS from WSL hangs forever.
+**Do this:** `export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=20` and wrap it in `timeout` with a retry, so a stalled clone fails fast.
+
+**PowerShell versions:** the agent's PowerShell tool is PowerShell 7 (`&&` and `||` work). Scripts or people using Windows PowerShell 5.1 have no `&&`, `||` or `<`, and break on nested `\"`. Use script files for both.
+
+**First-time WSL setup** needed `build-essential` (gcc failed with `stdio.h: No such file or directory` until `libc6-dev` was installed), plus `python3-sympy`/`python3-mpmath`. `gcloud auth login` in WSL cannot open a browser (`xdg-open: Operation not supported`); use `gcloud auth login --no-launch-browser`. `gh` is installed on Windows only, not in WSL.
 
 ## Cloud nodes
 
@@ -146,6 +153,26 @@ For queue behaviour, point `--s3-queue` at a throwaway prefix under `test/` in t
 **Symptom:** `gcloud compute ssh` exits 255 (IAP/ssh error).
 **Cause:** usually the VM is not running (TERMINATED or held).
 **Do this:** check `gcloud compute instances describe` status before debugging SSH.
+
+## Node lifecycle traps (from the operations history)
+
+Each of these has cost a powered-off node, a duplicate run or an idle bill at least once.
+
+- **Kill order.** On a legacy worker, killing `worker.py` before `run_job.sh` makes `run_job.sh` fall through to `sudo poweroff`. Kill the wrapper first. Generic `cluster/node/` nodes: stop with `cluster/ops/stop.sh` (drain, exit 75).
+- **Any unexpected worker exit 0 means poweroff.** Several nodes powered themselves off on boot because stale S3 claims had not expired yet: the worker could claim nothing, exited 0 ("job finished"), and the wrapper powered off. Once the duplicate-prevention change (worker exit 76) is merged, this no longer marks the job done, but check `worker.log` before assuming a node that powered off had finished.
+- **A self-poweroff disables a persistent Spot request** (`instance-stopped-by-user`), so AWS never restarts that node. A Spot interruption leaves it open, so AWS restarts the node by itself when capacity returns, with no human involved.
+- **Ubuntu 24.04's apt `botocore` predates S3 conditional writes**, so on nodes `s3_queue.py` falls back to the `aws` CLI. The CLI path is the one that runs in production: test it, and remember its per-call timeouts (15–30 s).
+- **A watchdog that restarts stopped VMs** also restarts finished ones, which then sit idle and billing because the job-done marker stops the worker. A finished node needs its watchdog entry removed, not just a poweroff.
+- **`@reboot`/startup scripts that fail** have fallen through to poweroff (a double-escaped `\$VAR` in a launch heredoc once meant the startup step never ran). After editing a launch script, read the rendered user-data on the node.
+- **Quotas.** GCP has a global `CPUS_ALL_REGIONS` cap (32 on new accounts) on top of the regional per-family quota, so a regional increase alone does not help. AWS Spot vCPU quotas are per region. `MaxSpotInstanceCountExceeded` right after a stop is usually a stale open Spot request still counting against the limit.
+- **Dashboards lie in two known ways.** Leftover `split_*.json` files for finished cells show up as "active", and merging shard feeds by summing `done` (instead of a set union) over-counts. Check coverage against S3 `done/` markers.
+
+## Pipeline and research lessons
+
+- **Nothing is "complete" by absence of failure.** Past bugs marked work done when it was not: a nonzero `enum_q` exit checkpointed truncated output as complete, a task with `pending_atomic` specs was marked complete, a resumed spec's `resume_cursor` was dropped, and a node with only claimed-elsewhere cells reported "job finished". Every completion path needs a positive proof.
+- **Every pruning or speed change needs an exact cross-check** before it touches results. That means set equality of Q lines and survivors against RAW enumeration on trace −1 tasks, plus the witness controls (the degree-16 trace −1 Pisot must still be found). A factor-branch check once showed `RAW=441 vs FB=438`, which traced to `L_rem == 1` where `>= 1` was meant, silently dropping non-primitive polynomials.
+- **Keep exact arithmetic exact.** In the verifier, `sum(...)/2` produced float `0.0` instead of `Fraction(0)` and tripped an integrality assert. Use `Fraction`/integers end to end in certification code.
+- **`BUDGET_EXCEEDED` is undecided,** not ruled out (also in AGENTS.md). A larger LLL budget rarely helps, because the boxes run to 10^10–10^13 points. Exact leftover enumeration plus a root test is the way to close them.
 
 ## Reading cloud evidence correctly
 
