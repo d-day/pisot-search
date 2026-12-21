@@ -2,7 +2,7 @@
 
 Run:  python3 -m unittest cluster/test_s3_queue.py -v
 """
-import os, stat, sys, tempfile, unittest
+import io, json, os, stat, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from s3_queue import S3WorkQueue
@@ -47,6 +47,118 @@ class VerifyAccess(unittest.TestCase):
         with self.assertRaises(RuntimeError) as cm:
             q.verify_access()
         self.assertIn('NoSuchBucket', str(cm.exception))
+
+
+class Bucket:
+    """In-memory S3 with ETags and conditional puts; `fail` makes every call
+    raise like a network timeout."""
+    def __init__(self):
+        self.objs, self.n, self.fail = {}, 0, False
+
+    def _chk(self):
+        if self.fail:
+            raise TimeoutError('read timed out')
+
+    def put_object(self, Bucket, Key, Body, IfNoneMatch=None, IfMatch=None, **kw):
+        self._chk()
+        cur = self.objs.get(Key)
+        if IfNoneMatch and cur is not None:
+            raise PreconditionFailed()
+        if IfMatch and (cur is None or cur[1] != IfMatch):
+            raise PreconditionFailed()
+        self.n += 1
+        self.objs[Key] = (bytes(Body), f'"{self.n}"')
+
+    def get_object(self, Bucket, Key):
+        self._chk()
+        if Key not in self.objs:
+            raise PreconditionFailed()
+        body, etag = self.objs[Key]
+        return {'Body': io.BytesIO(body), 'ETag': etag}
+
+    def head_object(self, Bucket, Key):
+        self._chk()
+        if Key not in self.objs:
+            raise PreconditionFailed()
+        return {'ETag': self.objs[Key][1]}
+
+    def delete_object(self, Bucket, Key):
+        self._chk()
+        self.objs.pop(Key, None)
+
+    def list_objects_v2(self, **kw):
+        return {'Contents': []}
+
+
+try:
+    from botocore.exceptions import ClientError as _CE
+
+    class PreconditionFailed(_CE):
+        def __init__(self):
+            super().__init__({'Error': {'Code': '412'}}, 'op')
+except Exception:  # boto3 absent: s3_queue treats every exception as ClientError
+    class PreconditionFailed(Exception):
+        pass
+
+
+class LeaseRobustness(unittest.TestCase):
+    """2026-12-21: a timed-out S3 call killed E1's heartbeat thread; its leases
+    lapsed while it kept running, W2 took the same cells, and both ran them."""
+
+    def setUp(self):
+        self.b = Bucket()
+        self.a = S3WorkQueue('s3://b/q', lease_ttl=1800, client=self.b, host='a')
+        self.c = S3WorkQueue('s3://b/q', lease_ttl=1800, client=self.b, host='c')
+        self.a._hb = self.c._hb = object()   # keep tests single-threaded
+
+    def test_transient_failure_keeps_lease_inside_window(self):
+        self.assertTrue(self.a.try_claim('A_13_d0_L7'))
+        self.b.fail = True
+        self.a._renew_once()                     # must not raise
+        self.assertTrue(self.a.owns('A_13_d0_L7'))
+
+    def test_unconfirmed_renewal_gives_lease_up_before_it_can_be_stolen(self):
+        self.assertTrue(self.a.try_claim('A_13_d0_L7'))
+        self.b.fail = True
+        self.a._renewed['A_13_d0_L7'] -= 1800 * 2 / 3 + 1
+        self.a._renew_once()
+        self.assertFalse(self.a.owns('A_13_d0_L7'))  # worker now sees lease_lost
+
+    def test_stolen_lease_is_dropped_at_once(self):
+        self.assertTrue(self.a.try_claim('A_13_d0_L7'))
+        key = 'q/claims/A_13_d0_L7.json'
+        body = json.loads(self.b.objs[key][0])
+        body['ts'] = 0                            # looks stale to c
+        self.b.objs[key] = (json.dumps(body).encode(), '"stale"')
+        self.assertTrue(self.c.try_claim('A_13_d0_L7'))
+        self.a._renew_once()
+        self.assertFalse(self.a.owns('A_13_d0_L7'))
+        self.assertTrue(self.c.owns('A_13_d0_L7'))
+
+    def test_renewal_success_refreshes(self):
+        self.assertTrue(self.a.try_claim('A_13_d0_L7'))
+        self.a._renewed['A_13_d0_L7'] = 0
+        self.a._renew_once()
+        self.assertTrue(self.a.owns('A_13_d0_L7'))
+        self.assertGreater(self.a._renewed['A_13_d0_L7'], 0)
+
+    def test_try_claim_never_raises_on_timeout(self):
+        self.b.fail = True
+        self.assertFalse(self.a.try_claim('A_13_d0_L7'))
+
+    def test_own_session_claim_is_taken_back(self):
+        self.assertTrue(self.a.try_claim('A_13_d0_L7'))
+        with self.a._lock:                        # heartbeat gave up on it
+            self.a._owned.clear()
+        self.assertTrue(self.a.try_claim('A_13_d0_L7'))
+        self.assertFalse(self.c.try_claim('A_13_d0_L7'))
+
+    def test_released_claim_is_free_to_others(self):
+        self.assertTrue(self.a.try_claim('A_13_d1_L8'))
+        self.a.release('A_13_d1_L8')
+        body = json.loads(self.b.objs['q/claims/A_13_d1_L8.json'][0])
+        self.assertEqual((body['session'], body['ts']), (None, 0))
+        self.assertTrue(self.c.try_claim('A_13_d1_L8'))
 
 
 if __name__ == '__main__':

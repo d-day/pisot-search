@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""Portable task checkpoints for the S3 work queue.
+
+Why: a task's split checkpoint used to live only on the disk of the node that
+ran it. When that node stopped (Spot reclaim, idle poweroff), its lease was
+released or expired and the next claimant started the cell over from zero,
+while the 95-99% copy sat stranded on a stopped volume (2026-12-21: E1 held
+four t=13 cells at 95-99% while E2 re-ran them from 13-45%).
+
+Now the lease holder uploads its checkpoint periodically and before it
+releases the lease, and a claimant pulls the remote copy first when it is
+further along than its own. A stopped node therefore strands at most one sync
+interval of work, never a whole cell.
+
+Layout under the queue prefix:
+  ckpt/<task>.tar.gz  split_*.json + surv_*.jsonl + qparts_*/  (q_search layout)
+  ckpt/<task>.json    {"nodes_total", "subtasks_done", "complete", "sha256", ...}
+
+Safety rules:
+  * The snapshot is self-consistent: the survivor sidecar is cut to exactly the
+    count recorded in the split state it ships with, and a sidecar shorter than
+    that count is refused (never ship state that has lost survivors).
+  * Push never overwrites a remote copy that is further along.
+  * Pull never replaces a local copy that is as far along or further, checks the
+    tarball's sha256 and member names, and archives (never deletes) the local
+    copy it supersedes, via q_search._archive_split.
+  * Incompatible copies (enum_version / trace_k / mode) are ignored.
+"""
+import hashlib, io, json, os, shutil, socket, tarfile, time
+
+PREFIX = 'ckpt'
+
+
+def task_name(key):
+    case, t, delta, L = key
+    return f'{case}_{t}_d{delta}_L{L}'
+
+
+def progress(d):
+    """Comparable progress of a split state or a metadata record. nodes_total
+    counts only completed enumeration (timeouts add nothing), so it is
+    comparable between copies that split their queues differently."""
+    return (bool(d.get('complete')), int(d.get('nodes_total', 0) or 0),
+            int(d.get('subtasks_done', 0) or 0))
+
+
+class CheckpointSync:
+    def __init__(self, queue, qs, trace_k=2, host=None):
+        """queue: S3WorkQueue (put_blob/get_blob). qs: the q_search module
+        (path helpers, _archive_split, ENUM_Q_VERSION, _enum_q_mode)."""
+        self.q = queue
+        self.qs = qs
+        self.trace_k = trace_k
+        self.host = host or socket.gethostname()
+
+    # ---- names ----------------------------------------------------------
+    def _meta_name(self, key):
+        return f'{PREFIX}/{task_name(key)}.json'
+
+    def _tar_name(self, key):
+        return f'{PREFIX}/{task_name(key)}.tar.gz'
+
+    def _paths(self, key):
+        return (self.qs._split_state_path(*key), self.qs._surv_path(*key),
+                self.qs._parts_dir(*key))
+
+    # ---- reads ----------------------------------------------------------
+    def remote_meta(self, key):
+        raw = self.q.get_blob(self._meta_name(key))
+        if not raw:
+            return None
+        try:
+            m = json.loads(raw)
+        except ValueError:
+            return None
+        return m if isinstance(m, dict) else None
+
+    def local_state(self, key):
+        try:
+            with open(self._paths(key)[0]) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+    def _expected_compat(self, key):
+        case, _, delta, _ = key
+        return (self.qs.ENUM_Q_VERSION, self.trace_k, self.qs._enum_q_mode(case, delta))
+
+    def _compat_of(self, key, d):
+        case, _, delta, _ = key
+        return (d.get('enum_version', 1), d.get('trace_k', self.trace_k),
+                d.get('mode') or self.qs._enum_q_mode(case, delta))
+
+    # ---- snapshot / push --------------------------------------------------
+    def snapshot(self, key):
+        """(tar.gz bytes, meta) for the local checkpoint, or None if there is
+        none or it is inconsistent. Call from the thread that writes the split
+        file so the state read is the state on disk."""
+        split_p, surv_p, parts_d = self._paths(key)
+        try:
+            with open(split_p, 'rb') as f:
+                raw = f.read()
+            st = json.loads(raw)
+        except (OSError, ValueError):
+            return None
+        if (st.get('case'), st.get('t'), st.get('delta'), st.get('L')) != tuple(key):
+            return None
+        legacy = len(st.get('survivors', []) or [])
+        n_side = int(st.get('surv_count', legacy)) - legacy
+        side = []
+        if n_side > 0:
+            try:
+                with open(surv_p) as f:
+                    for ln in f:
+                        if ln.strip():
+                            side.append(ln if ln.endswith('\n') else ln + '\n')
+                            if len(side) == n_side:
+                                break
+            except OSError:
+                pass
+            if len(side) < n_side:
+                return None   # sidecar lost survivors: never ship it
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode='w:gz') as tf:
+            def add(name, data):
+                ti = tarfile.TarInfo(name)
+                ti.size = len(data)
+                ti.mtime = int(time.time())
+                tf.addfile(ti, io.BytesIO(data))
+            add(os.path.basename(split_p), raw)
+            if n_side > 0:
+                add(os.path.basename(surv_p), ''.join(side).encode())
+            if os.path.isdir(parts_d):
+                pbase = os.path.basename(parts_d)
+                for fn in sorted(os.listdir(parts_d)):
+                    if not fn.endswith('.txt') or fn.startswith('.'):
+                        continue
+                    try:
+                        with open(os.path.join(parts_d, fn), 'rb') as f:
+                            add(f'{pbase}/{fn}', f.read())
+                    except OSError:
+                        continue   # removed by a concurrent finish
+        blob = buf.getvalue()
+        enum_version, trace_k, mode = self._compat_of(key, st)
+        meta = {'task': task_name(key), 'host': self.host, 'ts': int(time.time()),
+                'complete': bool(st.get('complete')),
+                'nodes_total': int(st.get('nodes_total', 0) or 0),
+                'subtasks_done': int(st.get('subtasks_done', 0) or 0),
+                'queue_len': len(st.get('queue', []) or []),
+                'surv_count': int(st.get('surv_count', legacy)),
+                'enum_version': enum_version, 'trace_k': trace_k, 'mode': mode,
+                'sha256': hashlib.sha256(blob).hexdigest(), 'bytes': len(blob)}
+        return blob, meta
+
+    def push(self, key, snap=None):
+        """Upload the local checkpoint. Returns 'pushed', 'nothing',
+        'remote_ahead' (a further copy is already there) or 'failed'."""
+        snap = snap or self.snapshot(key)
+        if not snap:
+            return 'nothing'
+        blob, meta = snap
+        rm = self.remote_meta(key)
+        if rm and self._compat_of(key, rm) == self._compat_of(key, meta) and \
+                progress(rm) > progress(meta):
+            return 'remote_ahead'
+        # Tarball first, metadata second: a reader that sees new metadata finds
+        # the matching tarball; one that races sees a sha mismatch and skips.
+        if not self.q.put_blob(self._tar_name(key), blob, 'application/gzip'):
+            return 'failed'
+        if not self.q.put_blob(self._meta_name(key), json.dumps(meta).encode(),
+                               'application/json'):
+            return 'failed'
+        return 'pushed'
+
+    # ---- pull ------------------------------------------------------------
+    def pull_if_further(self, key):
+        """Replace the local checkpoint with the remote one iff the remote is
+        compatible and strictly further along. Returns 'pulled', 'no_remote',
+        'kept_local', 'incompatible' or 'bad_blob'."""
+        rm = self.remote_meta(key)
+        if not rm:
+            return 'no_remote'
+        if self._compat_of(key, rm) != self._expected_compat(key):
+            return 'incompatible'
+        local = self.local_state(key)
+        if local is not None and progress(local) >= progress(rm):
+            return 'kept_local'
+        blob = self.q.get_blob(self._tar_name(key))
+        if not blob or hashlib.sha256(blob).hexdigest() != rm.get('sha256'):
+            return 'bad_blob'
+        split_p, surv_p, parts_d = self._paths(key)
+        ckpt_dir = os.path.dirname(split_p)
+        allowed = {os.path.basename(split_p), os.path.basename(surv_p)}
+        pbase = os.path.basename(parts_d)
+        stage = os.path.join(ckpt_dir, f'.incoming_{task_name(key)}_{os.getpid()}')
+        shutil.rmtree(stage, ignore_errors=True)
+        os.makedirs(stage)
+        try:
+            try:
+                with tarfile.open(fileobj=io.BytesIO(blob), mode='r:gz') as tf:
+                    for m in tf.getmembers():
+                        name = m.name
+                        ok = m.isfile() and (name in allowed or (
+                            name.startswith(pbase + '/') and name.count('/') == 1 and
+                            name.endswith('.txt') and '..' not in name))
+                        if not ok:
+                            return 'bad_blob'
+                        dest = os.path.join(stage, *name.split('/'))
+                        os.makedirs(os.path.dirname(dest), exist_ok=True)
+                        with open(dest, 'wb') as out:
+                            out.write(tf.extractfile(m).read())
+            except (tarfile.TarError, OSError, EOFError):
+                return 'bad_blob'
+            try:
+                with open(os.path.join(stage, os.path.basename(split_p))) as f:
+                    st = json.load(f)
+            except (OSError, ValueError):
+                return 'bad_blob'
+            if (st.get('case'), st.get('t'), st.get('delta'), st.get('L')) != tuple(key) \
+                    or progress(st) != progress(rm):
+                return 'bad_blob'
+            # Set the local copy aside (never delete), then move the remote in.
+            # The split file goes last: an interrupted move can then only leave
+            # extra survivor rows (rechecked, harmless), never lose any.
+            if any(os.path.exists(p) for p in (split_p, surv_p, parts_d)):
+                self.qs._archive_split(*key, 'superseded_by_remote')
+            for name in (os.path.basename(surv_p), pbase, os.path.basename(split_p)):
+                src = os.path.join(stage, name)
+                if os.path.exists(src):
+                    shutil.move(src, os.path.join(ckpt_dir, name))
+            return 'pulled'
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)

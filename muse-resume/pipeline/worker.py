@@ -34,6 +34,9 @@ RESULTS = os.path.join(BASE, 'q_search_results.jsonl')
 # Exit status when stopped by a signal with work left. 0 still means "all done",
 # so callers can tell a clean pause (resume later) from a finished job.
 EXIT_STOPPED = 75
+# Exit status when this node is idle but the job is not finished: every remaining
+# cell is leased by another node. run.sh must not mark the job done for it.
+EXIT_HELD_ELSEWHERE = 76
 
 # Graceful stop. SIGTERM/SIGINT drain briefly (cloud preemption gives ~30s);
 # SIGUSR1 drains patiently so nearly every in-flight subtask finishes and is
@@ -364,6 +367,13 @@ def main():
             print(f'FATAL: work queue unusable: {e}', flush=True)
             raise SystemExit(2)
         done.update(remote_done(s3q))
+    # Portable checkpoints: the lease holder uploads its split state, and a new
+    # claimant resumes from the furthest copy instead of starting over.
+    ckpt_sync = None
+    ckpt_sync_sec = float(os.environ.get('PISOT_CKPT_SYNC_SEC', '600'))
+    if s3q is not None and os.environ.get('PISOT_CKPT_SYNC', '1') != '0':
+        from ckpt_sync import CheckpointSync
+        ckpt_sync = CheckpointSync(s3q, q_search, trace_k=trace_k)
     live_caps = Exclusions(os.environ.get('PISOT_EXCLUSIONS')
                            if caps_mode in ('certified', 'claimed') and trace_k == 2 else None)
     live_caps.refresh()
@@ -611,6 +621,84 @@ def main():
             reason = _reason(key)
             if reason:
                 _abandon(key, reason)
+        for key in list(held_elsewhere):
+            if key in done or key in live_caps.keys:
+                held_elsewhere.discard(key)
+
+    # Cells another node holds a lease on. They used to be dropped on a failed
+    # claim, so a node whose remaining cells were all leased elsewhere exited 0
+    # ("job finished"), powered off, and stranded its own further-along
+    # checkpoints (E1, 2026-12-21). Now they are retried until done.
+    held_elsewhere = set()
+    held = {'last_retry': time.time(), 'idle_since': None}
+    held_poll_sec = float(os.environ.get('PISOT_HELD_POLL_SEC', '60'))
+    held_wait_sec = float(os.environ.get('PISOT_HELD_WAIT_SEC', str(2 * args.lease_ttl)))
+
+    def _retry_held(force=False):
+        if not held_elsewhere:
+            return
+        if not force and time.time() - held['last_retry'] < held_poll_sec:
+            return
+        held['last_retry'] = time.time()
+        for key in sorted(held_elsewhere):
+            if key not in done and key not in pending and key not in active:
+                pending.append(key)
+        held_elsewhere.clear()
+
+    def _sleep_unless_stopped(sec):
+        end = time.time() + sec
+        while time.time() < end and _STOP['sig'] is None:
+            time.sleep(min(1.0, max(0.0, end - time.time())))
+
+    last_push = {}   # key -> wall time of the last checkpoint upload attempt
+
+    def _ckpt_pull(key):
+        """Before (re)starting a claimed cell, resume from the furthest copy."""
+        try:
+            local = ckpt_sync.local_state(key)
+            r = ckpt_sync.pull_if_further(key)
+        except Exception as exc:
+            _report('checkpoint_pull_error', **_task_fields(key), error=repr(exc)[:300])
+            return
+        if r != 'no_remote':
+            _report('checkpoint_pull', **_task_fields(key), result=r,
+                    local_nodes=(local or {}).get('nodes_total'))
+
+    def _ckpt_upload(key, snap):
+        try:
+            r = ckpt_sync.push(key, snap)
+        except Exception as exc:
+            r = f'error {exc!r}'[:200]
+        if r != 'pushed':
+            print('checkpoint push', label(key), r, flush=True)
+        shadow.emit('checkpoint_push', **_task_fields(key), result=r,
+                    nodes_total=snap[1]['nodes_total'], bytes=snap[1]['bytes'])
+
+    def _ckpt_push_due(force=False):
+        """Upload checkpoints of the cells this node holds leases on, every
+        PISOT_CKPT_SYNC_SEC (default 600 s), and synchronously when forced
+        (before leases are released). Snapshots are taken on this thread,
+        the only writer of split files; uploads go to the io pool."""
+        if ckpt_sync is None:
+            return
+        now = time.time()
+        for key in list(active):
+            if key in draining or key in quarantined or not s3q.owns(label(key)):
+                continue
+            if not force and now - last_push.get(key, 0) < ckpt_sync_sec:
+                continue
+            last_push[key] = now
+            try:
+                snap = ckpt_sync.snapshot(key)
+            except Exception as exc:
+                print('checkpoint snapshot failed', label(key), repr(exc), flush=True)
+                continue
+            if snap is None:
+                continue
+            if force:
+                _ckpt_upload(key, snap)
+            else:
+                io.submit(_ckpt_upload, key, snap)
 
     def _refill_active():
         while pending and len(active) < window:
@@ -635,13 +723,18 @@ def main():
                 if nxt in claimed_b0_twins:
                     claimed_b0_twins.discard(nxt)
                 elif not s3q.try_claim(f'{case}_{t}_d{delta}_L{L}'):
+                    held_elsewhere.add(nxt)   # leased elsewhere (or S3 slow): retry later
                     continue
+                held['idle_since'] = None
                 # Paired A1+B0 claim in S3-queue mode: reserve B0 twin on the
                 # same node so B0 gets a 100% local qcache hit instead of 2x work.
                 if case == 'A' and delta == 1:
                     b0_key = ('B', t, 0, L)
                     if b0_key in pending and not _reason(b0_key) and s3q.try_claim(f'B_{t}_d0_L{L}'):
                         claimed_b0_twins.add(b0_key)
+                if ckpt_sync is not None:
+                    _ckpt_pull(nxt)
+                    last_push[nxt] = time.time()
             c_load = time.perf_counter()
             st = load_or_init_split(case, t, delta, L, trace_k=trace_k)
             shadow.emit('task_claim', **_task_fields(nxt),
@@ -702,6 +795,11 @@ def main():
         can take the task at once instead of waiting out the 30-minute lease."""
         if s3q is None:
             return
+        # Upload first: whoever takes a released cell resumes from this copy.
+        try:
+            _ckpt_push_due(force=True)
+        except Exception as exc:
+            print('final checkpoint push failed', exc, flush=True)
         try:
             s3q.release_all()
         except Exception as exc:
@@ -722,8 +820,11 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as io, \
             concurrent.futures.ProcessPoolExecutor(max_workers=workers) as ex:
         poll = Poll(ledger, s3q, live_caps, io)
-        while pending or active or in_flight:
+        while pending or active or in_flight or held_elsewhere:
             _reconcile()
+            _ckpt_push_due()
+            if not stop_requested:
+                _retry_held()
             if _STOP['sig'] is not None:
                 if not stop_requested:
                     stop_requested = True
@@ -774,6 +875,19 @@ def main():
             if not in_flight:
                 if pending and not stop_requested:
                     continue
+                if held_elsewhere and not active and not stop_requested:
+                    # Every remaining cell is leased elsewhere. Wait for one to
+                    # be released or for its lease to lapse (a crashed holder's
+                    # lease expires within lease_ttl) rather than call it done.
+                    if held['idle_since'] is None:
+                        held['idle_since'] = time.time()
+                        _report('held_elsewhere_wait',
+                                cells=[label(k) for k in sorted(held_elsewhere)],
+                                wait_sec=held_wait_sec)
+                    if time.time() - held['idle_since'] < held_wait_sec:
+                        _sleep_unless_stopped(held_poll_sec)
+                        _retry_held(force=True)
+                        continue
                 break
             write_progress(f'stage2_parallel_{len(in_flight)}',
                            time.time() - t0, tasks_done, 0,
@@ -879,11 +993,25 @@ def main():
                 shadow.close()
                 _release_leases()
                 return
-    if _STOP['sig'] is not None and (abandoned or pending or active):
+    if _STOP['sig'] is not None and (abandoned or pending or active or held_elsewhere):
         # Signal arrived with nothing in flight (or the drain was cut short).
         print('stopped by signal with work remaining; state checkpointed, '
               'rerun to resume', flush=True)
         _stopped_exit('signal_abandoned' if abandoned else 'signal')
+    if held_elsewhere:
+        # Not finished: other nodes still hold cells. Exit distinctly so the node
+        # never writes job_done for a job that is still running elsewhere.
+        cells = [label(k) for k in sorted(held_elsewhere)]
+        print(f'idle {held_wait_sec:.0f}s: remaining cells are leased by other nodes '
+              f'{cells}; job NOT finished', flush=True)
+        write_progress('pipeline_idle_held_elsewhere', time.time() - t0, tasks_done, 0,
+                       total_candidates, f'held_elsewhere={cells}\n')
+        shadow.emit('run_end', reason='held_elsewhere', cells=cells,
+                    subtasks_run=subtasks_run, tasks_done=tasks_done,
+                    wall_sec=round(time.time() - t0, 3))
+        shadow.close()
+        _release_leases()
+        raise SystemExit(EXIT_HELD_ELSEWHERE)
     write_progress('pipeline_done', time.time() - t0, tasks_done, 0,
                    total_candidates, '')
     shadow.emit('run_end', reason='done', subtasks_run=subtasks_run,

@@ -4,6 +4,8 @@
 # forwards stop signals so the worker can drain cleanly, and reports how it ended:
 #   worker exit 0   whole job finished -> mark done, optionally power off
 #   worker exit 75  stopped on request, work remains -> resume at next start
+#   worker exit 76  idle, remaining cells leased by other nodes -> NOT done
+#                   (power off if PISOT_POWEROFF_WHEN_IDLE=1, the default)
 #   anything else   crash -> exit non-zero so systemd restarts it
 set -u
 [ -z "${PISOT_NODE_NAME:-}" ] && [ -r /etc/pisot/node.env ] && { set -a; . /etc/pisot/node.env; set +a; }
@@ -95,5 +97,11 @@ case "$rc" in
       if [ "${PISOT_POWEROFF_WHEN_DONE:-1}" = 1 ]; then sleep 5; sudo poweroff; fi
       exit 0 ;;
   75) log "stopped on request; progress is checkpointed and resumes at next start"; exit 75 ;;
+  76) # Idle, but the job is NOT finished: every remaining cell is leased by
+      # another node. Never write job_done here. Checkpoints were uploaded before
+      # leases were released, so whoever runs a cell resumes from the furthest copy.
+      log "idle: remaining cells are leased by other nodes; job not finished"
+      if [ "${PISOT_POWEROFF_WHEN_IDLE:-1}" = 1 ]; then sleep 5; sudo poweroff; exit 0; fi
+      exit 76 ;;   # systemd Restart=on-failure retries the claims in 30 s
   *)  log "worker exited with status $rc"; exit "$rc" ;;
 esac
