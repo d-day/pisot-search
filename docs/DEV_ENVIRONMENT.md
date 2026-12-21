@@ -80,6 +80,10 @@ path syntax.
 **Cause:** Windows git converts line endings. A shell script with CRLF fails in WSL or on a node (`$'\r': command not found`).
 **Do this:** commit scripts with LF (the warning alone is harmless), and strip `\r` (`tr -d '\r'`) from any file list or script that Windows produced before WSL reads it.
 
+**Symptom:** `git show HEAD:f | grep -c $'\r'` in Git Bash reports CRs on every line of a file that has none.
+**Cause:** in that pipeline the `$'\r'` pattern effectively matches every line, so you get the line count.
+**Do this:** count bytes: `git cat-file -p HEAD:f | tr -cd '\r' | wc -c` (0 means LF only). With `core.autocrlf=true` the working copy may show CRLF even though the commit is LF.
+
 **Opening pull requests:** use `gh` (installed in `C:\Program Files\GitHub CLI\`, already authenticated). Driving github.com through the browser extension fails on the PR form with `Cannot access a chrome-extension:// URL of different extension`.
 
 **Symptom:** a cancelled or rejected tool call, such as a job restart, turns out to have run anyway.
