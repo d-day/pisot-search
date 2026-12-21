@@ -53,7 +53,7 @@ class Bucket:
     """In-memory S3 with ETags and conditional puts; `fail` makes every call
     raise like a network timeout."""
     def __init__(self):
-        self.objs, self.n, self.fail = {}, 0, False
+        self.objs, self.n, self.fail, self.mtime = {}, 0, False, {}
 
     def _chk(self):
         if self.fail:
@@ -86,8 +86,12 @@ class Bucket:
         self._chk()
         self.objs.pop(Key, None)
 
-    def list_objects_v2(self, **kw):
-        return {'Contents': []}
+    def list_objects_v2(self, Bucket=None, Prefix='', **kw):
+        import datetime
+        return {'Contents': [
+            {'Key': k, 'LastModified': self.mtime.get(
+                k, datetime.datetime.now(datetime.timezone.utc))}
+            for k in sorted(self.objs) if k.startswith(Prefix)]}
 
 
 try:
@@ -152,6 +156,17 @@ class LeaseRobustness(unittest.TestCase):
             self.a._owned.clear()
         self.assertTrue(self.a.try_claim('A_13_d0_L7'))
         self.assertFalse(self.c.try_claim('A_13_d0_L7'))
+
+    def test_claim_ages_from_one_listing(self):
+        import datetime
+        self.assertTrue(self.a.try_claim('A_13_d0_L7'))
+        self.assertTrue(self.a.try_claim('B_13_d1_L8'))
+        old = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=2)
+        self.b.mtime['q/claims/B_13_d1_L8.json'] = old
+        ages = self.c.claim_ages()
+        self.assertLess(ages['A_13_d0_L7'], 60)
+        self.assertGreater(ages['B_13_d1_L8'], 7000)
+        self.assertNotIn('A_13_d1_L6', ages)
 
     def test_released_claim_is_free_to_others(self):
         self.assertTrue(self.a.try_claim('A_13_d1_L8'))

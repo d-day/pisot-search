@@ -365,6 +365,26 @@ class S3WorkQueue:
     def list_done(self):
         return set(self._list_keys('done').keys())
 
+    def claim_ages(self):
+        """{task_key: seconds since its claim object was last written, or None
+        if unknown}, from ONE listing call. Lets a worker skip retrying cells
+        whose leases are plainly live without a per-cell round trip (on the
+        aws CLI path each try_claim costs several seconds)."""
+        out = {}
+        now = time.time()
+        for key, lm in self._list_keys('claims').items():
+            try:
+                if hasattr(lm, 'timestamp'):
+                    ts = lm.timestamp()
+                else:
+                    import datetime
+                    ts = datetime.datetime.fromisoformat(
+                        str(lm).replace('Z', '+00:00')).timestamp()
+                out[key] = max(0.0, now - ts)
+            except Exception:
+                out[key] = None
+        return out
+
     def try_claim(self, task_key):
         """Atomically claim `task_key`. Returns True iff this worker now owns
         the lease (and will heartbeat it until mark_done/close). A timed-out

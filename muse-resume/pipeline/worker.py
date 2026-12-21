@@ -630,20 +630,45 @@ def main():
     # ("job finished"), powered off, and stranded its own further-along
     # checkpoints (E1, 2026-12-21). Now they are retried until done.
     held_elsewhere = set()
-    held = {'last_retry': time.time(), 'idle_since': None}
+    held = {'last_retry': time.time(), 'last_full': time.time(), 'idle_since': None}
     held_poll_sec = float(os.environ.get('PISOT_HELD_POLL_SEC', '60'))
+    held_full_sec = float(os.environ.get('PISOT_HELD_FULL_SEC', '300'))
     held_wait_sec = float(os.environ.get('PISOT_HELD_WAIT_SEC', str(2 * args.lease_ttl)))
 
     def _retry_held(force=False):
+        """Put held cells back in pending so _refill_active tries them again.
+        Claim attempts run on this (dispatch) thread and cost seconds each on
+        the aws CLI path, so: never while the window is full, and between full
+        retries only for cells whose claim is absent or older than the lease
+        TTL according to one listing. A full retry (which also catches
+        released claims) runs every PISOT_HELD_FULL_SEC, or when forced
+        because the node is otherwise idle."""
         if not held_elsewhere:
             return
-        if not force and time.time() - held['last_retry'] < held_poll_sec:
-            return
-        held['last_retry'] = time.time()
-        for key in sorted(held_elsewhere):
+        now = time.time()
+        if not force:
+            if now - held['last_retry'] < held_poll_sec or len(active) >= window:
+                return
+        held['last_retry'] = now
+        keys = sorted(held_elsewhere)
+        if force or now - held['last_full'] >= held_full_sec:
+            held['last_full'] = now
+        else:
+            try:
+                ages = s3q.claim_ages()
+            except Exception:
+                ages = None
+            if ages is not None:
+                def _worth_trying(k):
+                    if label(k) not in ages:
+                        return True            # no claim object at all
+                    age = ages[label(k)]
+                    return age is None or age > args.lease_ttl
+                keys = [k for k in keys if _worth_trying(k)]
+        for key in keys:
+            held_elsewhere.discard(key)
             if key not in done and key not in pending and key not in active:
                 pending.append(key)
-        held_elsewhere.clear()
 
     def _sleep_unless_stopped(sec):
         end = time.time() + sec
