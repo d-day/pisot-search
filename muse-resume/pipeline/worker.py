@@ -18,7 +18,7 @@ L caps modes (--caps-mode):
   large   CONDITIONAL legacy: L<=16 A / L<=19 B (unverified)
 --assume-large-L-caps kept as alias for --caps-mode large.
 """
-import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, os, signal, socket, subprocess, sys, time, uuid
+import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, os, re, signal, socket, subprocess, sys, time, uuid
 import q_search
 from reconcile import Exclusions, Results, Poll, label, remote_done
 from stage1 import A_poly, write_progress
@@ -129,6 +129,57 @@ def shard_bucket(case, t, delta, L, total):
     h = hashlib.sha256(f'{t}:{L}:{tag}'.encode()).hexdigest()[:8]
     return int(h, 16) % total
 
+# A test run's shared queue is <any queue>/test-runs/<run id>: its claims, done
+# markers and checkpoints sit under the run's own prefix, so no proof worker
+# ever lists them and a test worker cannot reach a proof queue.
+_RUN_ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
+
+
+def check_test_run_args(test_run, s3_queue, results_file, ckpt_dir):
+    """Refusal message for an unsafe mix of test-run and proof locations, or
+    None. The rule in both directions: test work only in places named after
+    the run, proof work never in a test run's places."""
+    segments = s3_queue.rstrip('/').split('/') if s3_queue else []
+    if not test_run:
+        if 'test-runs' in segments:
+            return ('--s3-queue is a test run\'s queue (…/test-runs/…); a proof '
+                    'worker would take its done markers for finished cells. '
+                    'Pass --test-run, or the proof queue.')
+        return None
+    if not _RUN_ID_RE.fullmatch(test_run):
+        return (f'--test-run {test_run!r}: use 1-64 letters, digits, ".", "_" '
+                'or "-", starting with a letter or digit.')
+    if not (results_file and ckpt_dir):
+        return '--test-run needs its own --results-file and --ckpt-dir.'
+    run_dir = os.path.dirname(os.path.realpath(results_file))
+    if os.path.basename(run_dir) != test_run:
+        return (f'--test-run {test_run}: --results-file must be in a folder '
+                f'named {test_run}, not {run_dir}.')
+    if os.path.dirname(os.path.realpath(ckpt_dir)) != run_dir:
+        return f'--test-run {test_run}: --ckpt-dir must be inside {run_dir}.'
+    if s3_queue and segments[-2:] != ['test-runs', test_run]:
+        return (f'--test-run {test_run}: --s3-queue must end in '
+                f'/test-runs/{test_run}, so it cannot be a proof queue.')
+    return None
+
+
+def _child_paths(ckpt_dir):
+    """Runs first in every pool process. Python 3.14 no longer forks them, so
+    they would import q_search afresh and write an isolated run's Q parts to
+    the live q_search_checkpoint/."""
+    q_search.CKPT_DIR = ckpt_dir
+
+
+def write_run_file(path, info):
+    """run.json: what this test run is, including the exact cell list this
+    worker enumerated. The status feed's test row is drawn from this list, so
+    it cannot drift from what the worker really does."""
+    tmp = path + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(info, f)
+    os.replace(tmp, path)
+
+
 class ShadowLedger:
     """Append-only timing/provenance events (shadow_ledger.jsonl), written only
     by this parent process.  Measurement only: nothing here feeds split state,
@@ -136,10 +187,13 @@ class ShadowLedger:
     on a write error it prints once and disables itself.
     Kill-switch: PISOT_SHADOW_LEDGER=0.  Path override: PISOT_SHADOW_LEDGER_PATH."""
 
-    def __init__(self, path, enabled=True):
+    def __init__(self, path, enabled=True, test_run=''):
         self.path = path
         self.run_id = uuid.uuid4().hex
+        self.test_run = test_run  # test run id: never recorded as proof work
         mode = os.environ.get('PISOT_RUN_MODE', 'proof').strip().lower()
+        if test_run and mode in ('', 'proof', 'production', 'prod'):
+            mode = 'speculative'
         self.run_mode = ('proof' if mode in ('', 'proof', 'production', 'prod')
                          else 'test' if mode in ('test', 'testing', 'smoke',
                                                  'rapid', 'cluster-test',
@@ -164,6 +218,8 @@ class ShadowLedger:
                'ts_wall': datetime.datetime.now(datetime.timezone.utc)
                           .isoformat(timespec='milliseconds').replace('+00:00', 'Z'),
                'ts_mono': round(time.monotonic(), 3)}
+        if self.test_run:
+            rec['test_run'] = self.test_run
         rec.update(fields)
         try:
             self.f.write(json.dumps(rec, default=str) + '\n')
@@ -259,7 +315,12 @@ def main():
                     help='override checkpoint directory (split state, survivor '
                          'sidecars, Q parts, qcache) and the progress file, so '
                          'isolated re-runs/benchmarks never touch the live '
-                         'q_search_checkpoint/; requires --results-file and no --s3-queue')
+                         'q_search_checkpoint/; requires --results-file, and '
+                         '--test-run if combined with --s3-queue')
+    ap.add_argument('--test-run', type=str, default='',
+                    help='id of a test run: results count toward nothing. Needs '
+                         '--results-file and --ckpt-dir in a folder of that name; '
+                         'an --s3-queue must end in /test-runs/<id>')
     ap.add_argument('--max-subtasks', type=int, default=0,
                     help='stop after N subtasks (0=run to completion; '
                          'for bounded tests)')
@@ -289,6 +350,10 @@ def main():
         stage1.PROGRESS = os.path.join(BASE, f'progress_pipeline_tr{trace_k}.txt')
     else:
         results_path = args.results_file or RESULTS
+    refusal = check_test_run_args(args.test_run, args.s3_queue,
+                                  args.results_file, args.ckpt_dir)
+    if refusal:
+        raise SystemExit('ERROR: ' + refusal)
     if args.ckpt_dir:
         ckpt_dir = os.path.abspath(args.ckpt_dir)
         live_ckpt = os.path.abspath(os.path.join(BASE, 'q_search_checkpoint'))
@@ -297,11 +362,12 @@ def main():
             raise SystemExit('ERROR: --ckpt-dir needs its own --results-file '
                              '(not the live q_search_results.jsonl), so an '
                              'isolated run cannot append to the live ledger.')
-        if args.s3_queue:
+        if args.s3_queue and not args.test_run:
             raise SystemExit('ERROR: --ckpt-dir is for isolated runs and cannot '
                              'be combined with --s3-queue (it would claim and '
-                             'mark done tasks in a shared queue).')
-        if ckpt_dir == live_ckpt:
+                             'mark done tasks in a shared queue) unless '
+                             '--test-run names a test queue.')
+        if os.path.realpath(ckpt_dir) == os.path.realpath(live_ckpt):
             raise SystemExit('ERROR: --ckpt-dir points at the live '
                              'q_search_checkpoint/; use a separate directory.')
         import stage1
@@ -364,7 +430,6 @@ def main():
         return cap
     s3q = None
     if args.s3_queue:
-        import sys
         sys.path.insert(0, os.path.abspath(os.path.join(BASE, '..', '..', 'cluster')))
         from s3_queue import S3WorkQueue
         s3q = S3WorkQueue(args.s3_queue, lease_ttl=args.lease_ttl)
@@ -396,6 +461,7 @@ def main():
     CASE_DELTA_ORDER = (('B', 1), ('A', 1), ('B', 0), ('A', 0))
     pending = []
     skipped = []
+    universe = []      # every cell this run covers, done or not (test runs)
     if args.interleave_t:
         outer = ((t, L) for L in range(2, 61) for t in range(t_min, t_max + 1))
     else:
@@ -411,7 +477,9 @@ def main():
             key = (case, t, delta, L)
             if L > l_cap(case, t, delta, degree_d(case, t, delta)) or key in live_caps.keys:
                 skipped.append((key, 'capped'))
-            elif key in done:
+                continue
+            universe.append(key)
+            if key in done:
                 skipped.append((key, 'done_elsewhere'))
             else:
                 pending.append(key)
@@ -426,11 +494,24 @@ def main():
     shadow_path = os.environ.get('PISOT_SHADOW_LEDGER_PATH') or \
         os.path.join(os.path.dirname(os.path.abspath(results_path)), 'shadow_ledger.jsonl')
     shadow = ShadowLedger(shadow_path,
-                          enabled=os.environ.get('PISOT_SHADOW_LEDGER', '1') != '0')
+                          enabled=os.environ.get('PISOT_SHADOW_LEDGER', '1') != '0',
+                          test_run=args.test_run)
     git_sha, git_dirty = _git_state(BASE)
     caps_version = hashlib.sha256(json.dumps(
         [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items())],
         sort_keys=True).encode()).hexdigest()[:12]
+
+    def _write_run_file():
+        if not args.test_run:
+            return
+        write_run_file(os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json'), {
+            'v': 1, 'run_id': args.test_run, 't_min': t_min, 't_max': t_max,
+            'caps_mode': caps_mode, 'caps_version': caps_version,
+            'exclusions_version': live_caps.version, 'sub_timeout': args.sub_timeout,
+            'workers': workers, 'window': window, 'git_sha': git_sha,
+            'git_dirty': git_dirty, 'shared': bool(args.s3_queue),
+            'cells': [list(k) for k in universe if k not in live_caps.keys]})
+    _write_run_file()
     shadow.emit('run_start', host=socket.gethostname(), vcpus=os.cpu_count(),
                 cpu_model=_cpu_model(), git_sha=git_sha, git_dirty=git_dirty,
                 enum_q_sha256=_file_sha256(q_search.ENUM_Q),
@@ -616,6 +697,8 @@ def main():
         before = len(done), live_caps.version
         poll.update(done, _report)
         tasks_done = len(done)
+        if before[1] != live_caps.version:
+            _write_run_file()
         if before != (len(done), live_caps.version):
             for key in pending[:]:
                 reason = _reason(key)
@@ -903,7 +986,9 @@ def main():
     stop_requested = False
     abandoned = False
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as io, \
-            concurrent.futures.ProcessPoolExecutor(max_workers=workers) as ex:
+            concurrent.futures.ProcessPoolExecutor(
+                max_workers=workers, initializer=_child_paths,
+                initargs=(q_search.CKPT_DIR,)) as ex:
         poll = Poll(ledger, s3q, live_caps, io)
         while pending or active or in_flight or held_elsewhere:
             _reconcile()

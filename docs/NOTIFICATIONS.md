@@ -33,8 +33,10 @@ The operator later added: the out-of-work notice, spot interruption, fleet finis
 | 1. Started, with benchmark | `started` | default | `run.sh`, once per boot and configuration |
 | 2. Valid Pisot in a result | `valid Pisot found` | urgent | `watch_status.py` |
 | 2. Valid Pisot on recheck | `Pisot found` | urgent | `recertify.py` |
+| 2. Valid Pisot in a test run | `test run: valid Pisot` | high | `watch_status.py` |
 | 3. Job done, powering off | `job done` | default | `wind_down.py` |
 | 3. Job done, staying up | `job done` (`FLEET DONE` for the first node) | default (high) | `run.sh` (`PISOT_POWEROFF_WHEN_DONE=0`) |
+| 3. Test run done | `test run done` | default | `wind_down.py`, or `run.sh` when staying up |
 | 3. Whole fleet finished | `FLEET DONE` | high | `run.sh` via `wind_down.py`, first node only |
 | 4. Budget 50% and 80% | `50% budget alert`, `80% budget alert` | default | `gcp_budget_guard.py`, once per budget value |
 | 4. Budget cap (95%) | `budget cap` | high | `gcp_budget_guard.py` |
@@ -140,6 +142,15 @@ B13 d1 L4 task
 
 found by the recheck (recertify.py)
 
+--- 2. valid Pisot in a test run
+aws-east2   [high]
+⚠️
+TEST RUN: VALID PISOT
+1 valid Pisot result in test run smoke-1
+
+a test run counts toward nothing
+speculative/smoke-1/results.jsonl has the details
+
 --- 3. job done, powering off
 aws-east2   [default]
 ⌛
@@ -176,6 +187,13 @@ aws-east2   [default]
 ✅
 JOB DONE
 t=12..13 finished
+staying up: power-off is turned off
+
+--- 3. test run done, power-off turned off
+aws-east2   [default]
+✅
+TEST RUN DONE
+smoke-1: t=9..9 finished
 staying up: power-off is turned off
 
 --- 4. budget 50% / 80%

@@ -29,6 +29,7 @@ These words have ordinary mathematical or engineering meanings here:
 - **Cluster scripts:** `cluster/`.
 - **Tests:** `analysis/` and `cluster/control/`. Run them all with `make test`.
 - **Fleet direction:** granular work sharing, fast git updates and proof/speculative mode switching are in [docs/NIMBLE_FLEET_CLEANUP.md](docs/NIMBLE_FLEET_CLEANUP.md). A node's mode is `PISOT_MODE` in its `node.env`, changed only while it is drained.
+- **Test runs:** to try a performance or fleet change on real nodes without touching the proof, use a test run ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)). Starting cloud nodes for one still needs Drew's approval.
 
 ## How to work
 

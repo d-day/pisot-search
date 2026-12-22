@@ -39,6 +39,14 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 RESULTS = os.path.join(BASE, 'q_search_results.jsonl')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
 
+# A node in a test run (PISOT_MODE=speculative; run.sh sets these three) reports
+# the run's own results, checkpoints and queue in a separate 'test_run' block.
+# The proof fields keep describing the proof, read from the same places as
+# always, so nothing a test run does can move a proof total.
+TEST_DIR = os.environ.get('PISOT_TEST_DIR', '').strip()
+TEST_RUN_ID = os.environ.get('PISOT_TEST_RUN_ID', '').strip()
+TEST_QUEUE = os.environ.get('PISOT_TEST_QUEUE', '').strip().rstrip('/')
+
 CLAIMED = [(22, 6, 9), (25, 9, 10), (28, 9, 12), (30, 11, 13), (32, 11, 13),
            (34, 12, 14), (35, 13, 14), (36, 13, 15), (37, 14, 15)]
 
@@ -124,7 +132,7 @@ ACTIVE_STALE_SEC = float(os.environ.get('PISOT_ACTIVE_STALE_SEC', '900'))
 # which uses the last good set meanwhile.
 QUEUE_DONE_SEC = float(os.environ.get('PISOT_QUEUE_DONE_SEC', '30'))
 _QUEUE_DONE_RE = re.compile(r'([AB])_(\d+)_d(\d+)_L(\d+)\.json$')
-_queue_done = {'ts': 0.0, 'keys': set(), 'fetched': False, 'thread': None}
+_queue_done = {}  # queue URI -> {'ts', 'keys', 'fetched', 'thread'}
 
 
 def _list_queue_done(q):
@@ -144,24 +152,27 @@ def _list_queue_done(q):
 def _refresh_queue_done(q):
     keys = _list_queue_done(q)
     if keys is not None:
-        _queue_done['keys'] = keys  # one reference swap: readers see old or new
-    _queue_done['fetched'] = True
+        _queue_done[q]['keys'] = keys  # one reference swap: readers see old or new
+    _queue_done[q]['fetched'] = True
 
 
-def _queue_done_keys():
-    q = os.environ.get('PISOT_S3_QUEUE', '').rstrip('/')
+def _queue_done_keys(queue=None):
+    """Done markers of the proof queue (PISOT_S3_QUEUE), or of queue."""
+    q = (os.environ.get('PISOT_S3_QUEUE', '') if queue is None else queue).rstrip('/')
     if not q:
         return set()
-    th = _queue_done['thread']
-    if time.time() - _queue_done['ts'] >= QUEUE_DONE_SEC and not (th and th.is_alive()):
-        _queue_done['ts'] = time.time()
-        if not _queue_done['fetched']:
+    qd = _queue_done.setdefault(q, {'ts': 0.0, 'keys': set(), 'fetched': False,
+                                    'thread': None})
+    th = qd['thread']
+    if time.time() - qd['ts'] >= QUEUE_DONE_SEC and not (th and th.is_alive()):
+        qd['ts'] = time.time()
+        if not qd['fetched']:
             _refresh_queue_done(q)
         else:
             th = threading.Thread(target=_refresh_queue_done, args=(q,), daemon=True)
-            _queue_done['thread'] = th
+            qd['thread'] = th
             th.start()
-    return _queue_done['keys']
+    return qd['keys']
 
 
 # Dashboard action taxonomy. These names are the contract between the
@@ -259,10 +270,13 @@ def normalize_shadow_action(rec):
             return 'qcache'
         if rec.get('status') == 'exception' or rec.get('outcome') == 'error':
             return 'fault'
-        if rec.get('outcome') == 'timeout':
-            return 'timeout'
+        # Splitting is what the worker does with a timed-out subtask, so nearly
+        # every split carries outcome=timeout. 'timeout' is only the one that
+        # could not be split (queued to retry with a doubled limit).
         if rec.get('status') == 'split':
             return 'split'
+        if rec.get('outcome') == 'timeout':
+            return 'timeout'
     return None
 
 
@@ -765,12 +779,74 @@ def collect_state():
     valid_done = sum(r['n_found'] for r in rows)
     pend_done = tot_surv_done - dead_done - valid_done
 
+    # What this node is working on: the test run's cells if it is in one, else
+    # the proof's. Only proof work adds to the proof totals below.
+    test = _test_run_state() if TEST_DIR else None
+    work = test['work'] if test else _scan_checkpoints(CKPT_DIR, done_keys, capped)
+    none = {'surv': 0, 'dead': 0, 'valid': 0, 'pending': 0}
+    mine = none if test else work
+
+    cov_by_t = []
+    for t in range(8, 14):
+        expected = expected_for(t)
+        cov_by_t.append({'t': t, 'deg': f'{2*t+2}-{2*t+4}',
+                         'done': len(expected & done_keys),
+                         'total': len(expected)})
+
+    # Per-quadrant completion for the dashboard coverage heatmap. Without
+    # this the dashboard only knows aggregate done/total per t and can
+    # only colour a quadrant green once the whole t row is complete.
+    # Restricted to the heatmap grid (t=8..17, L=2..15) to keep the
+    # status payload small.
+    coverage_cells = [
+        {'case': case, 't': t, 'delta': delta, 'L': L, 'state': 'done'}
+        for (case, t, delta, L) in sorted(done_keys, key=_cell_sort_key)
+        if isinstance(t, int) and isinstance(L, int)
+        and 8 <= t <= 17 and 2 <= L <= 15
+    ]
+
+    done_nodes = test['done_nodes'] if test else sum(r['nodes'] for r in rows)
+    return {
+        # Compact rows (see _compact_row): cell key, Q_count, n_surv, nodes,
+        # split.nodes_total; survivor bodies are not kept.
+        'rows': rows,
+        'completed_tasks': len(rows),
+        'surv_done': tot_surv_done,
+        'surv_active': mine['surv'],
+        'dead_pisots': dead_done + mine['dead'],
+        'valid_pisots': valid_done + mine['valid'],
+        'valid_cells': valid_cells,
+        'pending_lll': pend_done + mine['pending'],
+        'active_nodes': work['active_nodes'],
+        'done_nodes': done_nodes,
+        'total_nodes': done_nodes + work['tot_nodes'],
+        'active_tasks': work['active_tasks'],
+        'inactive_checkpoints': work['inactive'],
+        'coverage_by_t': cov_by_t,
+        'coverage_cells': coverage_cells,
+        'certificate_by_t': _certificate_from_compact(
+            rows, done_keys, capped, resolved, expected_for),
+        'run_mode': _feed_run_mode(),
+        'test_run': test['run'] if test else None,
+        'test_certificate_by_t': test['certificate_by_t'] if test else None,
+    }
+
+
+def _feed_run_mode():
+    """This node's mode. A node in a test run never reports itself as proof."""
+    mode = normalize_run_mode()
+    return 'speculative' if TEST_DIR and mode == 'proof' else mode
+
+
+def _scan_checkpoints(ckpt_dir, done_keys, capped):
+    """Read the split checkpoints in ckpt_dir: the cells being worked on now
+    (active_tasks) and the leftovers (inactive), with their counts."""
     cks = []
     inactive = []
     fresh = set()
     now = time.time()
     seen = set()
-    for p in sorted(glob.glob(os.path.join(CKPT_DIR, 'split_*.json'))):
+    for p in sorted(glob.glob(os.path.join(ckpt_dir, 'split_*.json'))):
         seen.add(p)
         try:
             d, mtime = _read_checkpoint(p)
@@ -790,7 +866,6 @@ def collect_state():
         del _ckpt_cache[p]  # checkpoint archived/removed
 
     tot_nodes = sum(d.get('nodes_total', 0) for _, d, _ in cks)
-    done_nodes = sum(r['nodes'] for r in rows)
     tot_surv_active = 0
     dead_active = valid_active = pend_active = 0
 
@@ -834,47 +909,135 @@ def collect_state():
             'state': state,
             'waiting_on': waiting_on,
         })
+    return {'active_tasks': active_tasks, 'inactive': inactive,
+            'active_nodes': active_nodes, 'tot_nodes': tot_nodes,
+            'surv': tot_surv_active, 'dead': dead_active,
+            'valid': valid_active, 'pending': pend_active}
 
-    cov_by_t = []
-    for t in range(8, 14):
-        expected = expected_for(t)
-        cov_by_t.append({'t': t, 'deg': f'{2*t+2}-{2*t+4}',
-                         'done': len(expected & done_keys),
-                         'total': len(expected)})
 
-    # Per-quadrant completion for the dashboard coverage heatmap. Without
-    # this the dashboard only knows aggregate done/total per t and can
-    # only colour a quadrant green once the whole t row is complete.
-    # Restricted to the heatmap grid (t=8..17, L=2..15) to keep the
-    # status payload small.
-    coverage_cells = [
-        {'case': case, 't': t, 'delta': delta, 'L': L, 'state': 'done'}
-        for (case, t, delta, L) in sorted(done_keys, key=_cell_sort_key)
-        if isinstance(t, int) and isinstance(L, int)
-        and 8 <= t <= 17 and 2 <= L <= 15
-    ]
+GRID_L = range(2, 16)  # the heatmap's columns
+_run_file = {'sig': None, 'data': None}
 
+
+def _read_run_file(path):
+    """The worker's run.json (cached), or None before the worker wrote it. A
+    failed read keeps the last good copy."""
+    try:
+        st = os.stat(path)
+        sig = (path, st.st_mtime_ns, st.st_size)
+        if sig != _run_file['sig']:
+            with open(path) as f:
+                data = json.load(f)
+            data['keys'] = frozenset((c, int(t), int(d), int(L))
+                                     for c, t, d, L in data['cells'])
+            _run_file['sig'], _run_file['data'] = sig, data
+    except (OSError, ValueError, KeyError, TypeError):
+        if (_run_file['sig'] or (None,))[0] != path:
+            return None
+    return _run_file['data']
+
+
+def _test_file(name):
+    try:
+        with open(os.path.join(TEST_DIR, name)) as f:
+            return f.read().strip()
+    except OSError:
+        return ''
+
+
+def _test_finished_ts(complete):
+    """When every cell of the run was first seen done, kept in the run folder
+    so a watcher restart or a page reload does not show a finished run again."""
+    if not complete:
+        return None
+    saved = _test_file('finished')
+    if saved.isdigit():
+        return int(saved)
+    now = int(time.time())
+    try:
+        with open(os.path.join(TEST_DIR, 'finished'), 'w') as f:
+            f.write(str(now))
+    except OSError:
+        pass
+    return now
+
+
+def _test_run_state():
+    """The test run as the dashboard draws it.
+
+    The cell list comes from the worker's own run.json, never from a copy of
+    the caps here, so the row shows exactly the cells the run covers. Done
+    cells are this node's results plus the shared test queue's done markers
+    (cells other nodes finished). One character per cell of the L=2..15 grid:
+    d done, p in the run and not done, x not part of the run (excluded).
+    """
+    run = _read_run_file(os.path.join(TEST_DIR, 'run.json')) or {}
+    keys = run.get('keys', frozenset())
+    path = os.path.join(TEST_DIR, 'results.jsonl')
+    index = _ledgers.get(path)
+    if index is None:
+        index = _ledgers[path] = LedgerIndex(path)
+    rows = index.refresh()
+    done = {(r['case'], r['t'], r['delta'], r['L']) for r in rows}
+    if TEST_QUEUE:
+        done |= _queue_done_keys(TEST_QUEUE)
+    resolved = recert_resolved([os.path.join(TEST_DIR, 'recert_results.jsonl')])
+
+    def outside(case, t, delta, L):
+        return (case, t, delta, L) not in keys
+    work = _scan_checkpoints(os.path.join(TEST_DIR, 'ckpt'), done, outside)
+    # run.sh writes why this node stopped working on the run (failed, stopped,
+    # idle). The dashboard drops a run once no node is working on it.
+    ended = _test_file('ended')[:40] or None
+    if ended:
+        work.update(active_tasks=[], active_nodes=0)
+    for a in work['active_tasks']:
+        a['test_run'] = TEST_RUN_ID
+
+    by_t = {}
+    for k in keys:
+        by_t.setdefault(k[1], set()).add(k)
+    grid = []
+    for t in sorted(by_t):
+        if not 8 <= t <= 17:
+            continue
+        cells = {}
+        for case in ('A', 'B'):
+            for delta in (0, 1):
+                cells[f'{case}{delta}'] = ''.join(
+                    'x' if (case, t, delta, L) not in by_t[t]
+                    else 'd' if (case, t, delta, L) in done else 'p'
+                    for L in GRID_L)
+        fin = by_t[t] & done
+        grid.append({'t': t, 'total': len(by_t[t]), 'done': len(fin),
+                     'off_grid_done': sum(1 for k in fin if k[3] not in GRID_L),
+                     'cells': cells})
+    cert = [c for c in _certificate_from_compact(
+        rows, done, outside, resolved, lambda t: by_t.get(t, set()))
+        if c['t'] in by_t]
     return {
-        # Compact rows (see _compact_row): cell key, Q_count, n_surv, nodes,
-        # split.nodes_total; survivor bodies are not kept.
-        'rows': rows,
-        'completed_tasks': len(rows),
-        'surv_done': tot_surv_done,
-        'surv_active': tot_surv_active,
-        'dead_pisots': dead_done + dead_active,
-        'valid_pisots': valid_done + valid_active,
-        'valid_cells': valid_cells,
-        'pending_lll': pend_done + pend_active,
-        'active_nodes': active_nodes,
-        'done_nodes': done_nodes,
-        'total_nodes': done_nodes + tot_nodes,
-        'active_tasks': active_tasks,
-        'inactive_checkpoints': inactive,
-        'coverage_by_t': cov_by_t,
-        'coverage_cells': coverage_cells,
-        'certificate_by_t': _certificate_from_compact(
-            rows, done_keys, capped, resolved, expected_for),
-        'run_mode': normalize_run_mode(),
+        'work': work,
+        'done_nodes': sum(r['nodes'] for r in rows),
+        'certificate_by_t': cert,
+        'run': {
+            'id': TEST_RUN_ID,
+            'shared': bool(TEST_QUEUE),
+            # Nodes in one run must cover the same cells; the dashboard says
+            # so if these differ.
+            'cells_sha': hashlib.sha256(json.dumps(sorted(keys)).encode())
+                         .hexdigest()[:12] if keys else None,
+            'caps_mode': run.get('caps_mode'),
+            'sub_timeout': run.get('sub_timeout'),
+            'git_sha': (run.get('git_sha') or '')[:12] or None,
+            'total': len(keys), 'done': len(keys & done),
+            'finished_ts': _test_finished_ts(bool(keys) and keys <= done),
+            'ended': ended,
+            'rows': grid,
+            'surv': sum(r['n_surv'] for r in rows) + work['surv'],
+            'dead': sum(r['n_empty'] for r in rows) + work['dead'],
+            'valid': len(_valid_cells(rows, resolved)) + work['valid'],
+            'valid_cells': _valid_cells(rows, resolved),
+        },
     }
 
 
@@ -1304,8 +1467,25 @@ PULSE_FIELDS = (
     'cum_elapsed_sec', 'est_usd', 'cum_usd', 'current_nps', 'cpu_pct',
     'completed_tasks', 'session_completed', 'surv_done', 'surv_active',
     'dead_pisots', 'valid_pisots', 'valid_cells', 'budget_cap_usd',
-    'pending_lll', 'active_nodes', 'run_mode', 'active_tasks', 'tick_ms')
+    'pending_lll', 'active_nodes', 'run_mode', 'active_tasks', 'tick_ms',
+    'test_run')
 PULSE_RECENT = 8
+
+
+def _pulse_recent(recent):
+    """The last PULSE_RECENT events, but with the newest of each action first
+    in line for a slot: a burst of splits must not hide the one steal."""
+    recent = list(recent or [])
+    newest = {}
+    for i, ev in enumerate(recent):
+        newest[ev.get('action')] = i
+    keep = sorted(newest.values())[-PULSE_RECENT:]
+    for i in range(len(recent) - 1, -1, -1):
+        if len(keep) >= PULSE_RECENT:
+            break
+        if i not in keep:
+            keep.append(i)
+    return [recent[i] for i in sorted(keep)]
 
 
 def pulse_payload(full, feed, interval, period):
@@ -1313,7 +1493,7 @@ def pulse_payload(full, feed, interval, period):
     p = {k: full[k] for k in PULSE_FIELDS if k in full}
     af = full.get('action_feed') or {}
     p['action_feed'] = {'counts': af.get('counts', {}),
-                        'recent': list(af.get('recent') or [])[-PULSE_RECENT:],
+                        'recent': _pulse_recent(af.get('recent')),
                         'since_ts': af.get('since_ts')}
     p.update({'v': 1, 'kind': 'pulse', 'feed': feed,
               'publish_interval_sec': interval,
@@ -1694,7 +1874,8 @@ def main():
     shadow_egress = ShadowEgress(
         os.environ.get('PISOT_SHADOW_LEDGER_PATH')
         or os.path.join(BASE, 'shadow_ledger.jsonl'),
-        shard=args.shadow_shard or platform.node(),
+        shard=(f'test-{TEST_RUN_ID}-' if TEST_DIR else '')
+        + (args.shadow_shard or platform.node()),
         dest_root=shadow_root,
         uploader=shadow_upload,
         interval_sec=args.shadow_egress_interval,
@@ -1771,6 +1952,7 @@ def main():
     init_st = collect_state()
     base_done = init_st['completed_tasks']
     prev_valid = init_st['valid_pisots']
+    prev_test_valid = (init_st['test_run'] or {}).get('valid', 0)
     node_samples = [(t_start, init_st['total_nodes'])]
     cpu_samples = []
     first_cpu = _read_proc_cpu()
@@ -1784,7 +1966,7 @@ def main():
     err_gate = RateLimit(60)
 
     def tick(first=False):
-        nonlocal prev_valid
+        nonlocal prev_valid, prev_test_valid
         t0 = time.perf_counter()
         now = time.time()
         st = collect_state()
@@ -1880,6 +2062,9 @@ def main():
         # carries the 1s ones.
         full_interval = args.full_interval if sinks else args.interval
         payload['feed_id'] = feed_id
+        if st['test_run']:
+            payload['test_run'] = st['test_run']
+            payload['test_certificate_by_t'] = st['test_certificate_by_t']
         if pulse_view_url:
             payload['pulse_url'] = pulse_view_url
         payload['publish_interval_sec'] = full_interval
@@ -1896,7 +2081,9 @@ def main():
             [payload.get(k) for k in ('coverage_by_t', 'coverage_cells',
                                       'certificate_by_t', 'valid_cells',
                                       'inactive_checkpoints', 'completed_tasks',
-                                      'run_mode', 'budget_cap_usd')],
+                                      'run_mode', 'budget_cap_usd',
+                                      'test_certificate_by_t')]
+            + [(st['test_run'] or {}).get(k) for k in ('rows', 'finished_ts', 'ended')],
             sort_keys=True, default=str).encode()).hexdigest()
         since_full = (time.monotonic() - full_state['at']) if full_state['at'] else None
         full_due = (first or args.once or since_full is None
@@ -1924,6 +2111,9 @@ def main():
         cur_valid = st['valid_pisots']
         new_valid = cur_valid > prev_valid
         prev_valid = cur_valid
+        cur_test_valid = (st['test_run'] or {}).get('valid', 0)
+        new_test_valid = cur_test_valid > prev_test_valid
+        prev_test_valid = cur_test_valid
         msg = None
         if args.once or (not (args.gcs_uri or args.s3_uri) and print_gate.ready(force=first)):
             msg = format_snapshot(st)
@@ -1935,14 +2125,19 @@ def main():
         alert_body = None
         if args.ntfy_alerts_only:
             # Strict alerts-only policy: ONLY ping ntfy on a newly discovered valid Pisot
-            should_notify = new_valid
+            should_notify = new_valid or new_test_valid
         else:
             # Periodic snapshots at --notify-sec, not every 1s tick; a new
             # valid Pisot is sent at once.
-            should_notify = new_valid or notify_gate.ready(force=first)
+            should_notify = (new_valid or new_test_valid
+                             or notify_gate.ready(force=first))
         if new_valid:
             import pisot_ntfy   # wording and layout of the alert live there
             n = pisot_ntfy.pisot_found(cur_valid)
+            alert_title, alert_prio, alert_tags, alert_body = n.text, n.priority, n.tags, n.body
+        elif new_test_valid:
+            import pisot_ntfy
+            n = pisot_ntfy.pisot_found_test(cur_test_valid, TEST_RUN_ID)
             alert_title, alert_prio, alert_tags, alert_body = n.text, n.priority, n.tags, n.body
         if not should_notify:
             return
