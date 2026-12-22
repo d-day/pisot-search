@@ -170,4 +170,7 @@ Anything that changes or judges what the search excludes:
 
 - **Sonnet never certifies** a proof step or prune on its own; it relays the subagent's verdict and gaps unchanged.
 - **Independence:** Fable wrote items 6, 9 and 10 in `docs/FABLE_REVIEW.md`, so `math-fable` cannot be their independent reviewer. Use `hard-opus` or ASTRA.
-- **Safety redirects:** retry once on the next model down, with the vocabulary note at the top of this file in the brief. Never retry on a stronger model.
+- **Safety stops:** retry the same task once on the previous revision of the model, with the vocabulary note at the top of this file in the brief. Never retry on a stronger model or a newer revision.
+  - **Opus 5.6:** retry on Opus 5.5 (subagent `hard-opus-5-5`).
+  - **Sonnet 5.6:** retry on Sonnet 5.5. The main session cannot switch itself, so it asks Drew to switch.
+  - **Fable:** no earlier revision; retry on Opus 5.5.
