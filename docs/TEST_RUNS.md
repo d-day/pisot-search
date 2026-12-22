@@ -71,7 +71,8 @@ The same script runs a test on a held cloud node (`PISOT_HOLD=1`), from WSL:
 * **Budget:** `--budget` (default $2) is what one run may spend. The node's budget guard stops
   it there.
 * **Settings:** they go in `/var/lib/pisot/data/test.env`, on top of `node.env`, which is not
-  edited. `--set` adds others, such as `PISOT_TEST_VERIFIER=<commit>` or `PISOT_REF=<branch>`.
+  edited. `--set` adds others, such as `PISOT_TEST_VERIFIER=<commit>` or `PISOT_REF=<branch>`,
+  or a searcher switch such as `ENUM_Q_SPOT_MARGIN=0.34` (`docs/SPOTLIGHT.md`).
 * **Refused:** a node doing its normal work, a proof node that would start work as it powers
   on, or a node whose test is still running.
 * **Job nodes:** a node with `PISOT_JOBS` takes its work from the job list instead

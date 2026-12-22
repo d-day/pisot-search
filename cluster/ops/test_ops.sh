@@ -248,9 +248,10 @@ for bad in "--t x" "--t 12-11" "--t 11 --kind proof" "--t 11 --run-id a/b" "--t 
 done
 reset; out="$(ops test.sh t-local start "${ABOUT[@]}" --t 11 --dry-run)"
 check "test.sh --dry-run changes nothing"         bash -c "! grep -q ' start' '$LOG' && test ! -e '$OV'"
-reset; out="$(ops test.sh t-local start "${ABOUT[@]}" --t 11 --run-id t11-x --by Drew --workers 3)"; echo "$out" | tail -2
+reset; out="$(ops test.sh t-local start "${ABOUT[@]}" --t 11 --run-id t11-x --by Drew --workers 3 --set ENUM_Q_SPOT_MARGIN=0.34)"; echo "$out" | tail -2
 check "test.sh updates the node's code first"     logged "update $L/src main"
 check "test.sh writes a speculative run"          bash -c "grep -q '^PISOT_MODE=speculative$' '$OV' && grep -q '^PISOT_SPECULATIVE_RUN_ID=t11-x$' '$OV' && grep -q '^PISOT_T_MIN=11$' '$OV' && grep -q '^PISOT_T_MAX=11$' '$OV'"
+check "test.sh passes a searcher switch on"       grep -q '^ENUM_Q_SPOT_MARGIN=0.34$' "$OV"
 check "test.sh labels it"                         bash -c "grep -q '^PISOT_TEST_KIND=verification$' '$OV' && grep -q '^PISOT_TEST_BY=Drew$' '$OV'"
 check "test.sh passes the description on"         bash -c "sed -n 's/^PISOT_TEST_ABOUT=//p' '$OV' | base64 -d | grep -q \"It isn't a real test\""
 check "test.sh runs alone by default"             grep -q '^PISOT_TEST_SHARED=0$' "$OV"
@@ -289,7 +290,7 @@ OS="$T/overlay_sent"; RL="$T/remote.log"
 has() { grep -qx -- "$1" "$OS"; }
 echo stopped > "$T/state"; echo '1||0|0.5' > "$T/cinfo"; : > "$RL"
 reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --survivors analysis/x.jsonl --per-cell 3 --run-id chk-1 --by Drew \
-               --keep 15 --set PISOT_TEST_WALK_CAP_B=0 --set PISOT_REF=feat/x)"; echo "$out" | tail -2
+               --keep 15 --set PISOT_TEST_WALK_CAP_B=0 --set PISOT_REF=feat/x --set ENUM_Q_SPOT_MARGIN=0.34)"; echo "$out" | tail -2
 check "cloud test powers on a stopped node"        logged 'instances start'
 check "cloud test: a checker run"                  bash -c "grep -qx PISOT_SPECULATIVE_RUN_ID=chk-1 '$OS' && grep -qx PISOT_TEST_SURVIVORS=analysis/x.jsonl '$OS' && grep -qx PISOT_TEST_PER_CELL=3 '$OS'"
 check "cloud test: speculative, not held"          bash -c "grep -qx PISOT_MODE=speculative '$OS' && grep -qx PISOT_HOLD=0 '$OS' && grep -qx PISOT_TEST_BY=Drew '$OS'"
@@ -297,6 +298,7 @@ check "cloud test: on --keep minutes, then off"    bash -c "grep -qx PISOT_IDLE_
 check "cloud test: budget = spent so far + \$2"     has PISOT_BUDGET_USD=2.50
 check "cloud test: the overlay names itself"       has PISOT_TEST_OVERLAY=/var/lib/pisot/data/test.env
 check "cloud test: --set settings"                 bash -c "grep -qx PISOT_TEST_WALK_CAP_B=0 '$OS' && grep -qx PISOT_REF=feat/x '$OS'"
+check "cloud test: --set a searcher switch"        has ENUM_Q_SPOT_MARGIN=0.34
 check "cloud test: no search lines for a checker"  bash -c "grep -qx PISOT_T_MIN=1 '$OS' && grep -qx PISOT_T_MAX=0 '$OS'"
 check "cloud test: overlay owned by the service"   grep -q 'chown pisot:pisot' "$RL"
 check "cloud test: drop-in tolerates no overlay"   grep -q 'EnvironmentFile=-%s' "$RL"
@@ -318,7 +320,7 @@ check "a node doing its normal work is refused"    bash -c "grep -q 'normal work
 sed '/^GCP_AWS_CREDENTIALS_FILE/d' "$T/ops/clusters/t-gcp.env" > "$T/ops/clusters/t-gcp0.env"; echo PISOT_HOLD=0 >> "$T/ops/clusters/t-gcp0.env"
 echo stopped > "$T/state"; reset; out="$(ops test.sh t-gcp0 start "${ABOUT[@]}" --t 9)"
 check "a stopped proof node is not powered on"     bash -c "grep -q 'PISOT_HOLD=0' <<<'$out' && ! grep -q 'instances start' '$LOG'"
-for bad in "--set PISOT_MODE=proof" "--set PISOT_TEST_X=a;b" "--set PISOT_TEST_OVERLAY=/x" "--set PISOT_TEST_ABOUT=x" "--budget 50" "--survivors /etc/x.jsonl" "--survivors ../x.jsonl" "--keep x"; do
+for bad in "--set PISOT_MODE=proof" "--set ENUM_Q_spot=1" "--set ENUM_QX=1" "--set PISOT_TEST_X=a;b" "--set PISOT_TEST_OVERLAY=/x" "--set PISOT_TEST_ABOUT=x" "--budget 50" "--survivors /etc/x.jsonl" "--survivors ../x.jsonl" "--keep x"; do
   out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 $bad)"; check "cloud test rejects $bad" grep -q ^error <<<"$out"
 done
 reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --dry-run)"

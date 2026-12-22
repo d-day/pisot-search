@@ -182,6 +182,44 @@ def check_research_env(test_run, env=None):
     return None
 
 
+# SPOTLIGHT (docs/SPOTLIGHT.md): the most searcher nodes one run may use. The
+# worker reads it, enum_q ignores it. It is a research switch like the other
+# ENUM_Q_SPOT_* settings, so check_research_env already keeps it out of proof work.
+SPOT_NODES_ENV = 'ENUM_Q_SPOT_NODES'
+SPOT_NODES_FILE = 'spot_nodes.json'      # in the run's checkpoint folder
+
+
+def spot_node_budget(s3_queue, env=None):
+    """(budget, refusal): the run's node budget (0 = none), or why it is refused.
+    Nodes are counted on this machine only, so a shared run cannot have one."""
+    env = os.environ if env is None else env
+    raw = env.get(SPOT_NODES_ENV, '').strip()
+    if raw in ('', '0'):
+        return 0, None
+    if not raw.isdigit():
+        return 0, f'{SPOT_NODES_ENV} must be a whole number of nodes, not {raw!r}.'
+    if s3_queue:
+        return 0, (f'{SPOT_NODES_ENV} counts the nodes of one machine. Give the run to '
+                   'one node (an --alone job), not to a shared queue.')
+    return int(raw), None
+
+
+def spot_nodes_read(ckpt_dir):
+    """Nodes this run has used so far on this machine (0 for a new run)."""
+    try:
+        with open(os.path.join(ckpt_dir, SPOT_NODES_FILE)) as f:
+            return max(0, int(json.load(f)['nodes']))
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
+def spot_nodes_write(ckpt_dir, nodes, budget, stopped=False):
+    """`stopped` records that the budget ended the run; run.sh reports that."""
+    q_search._atomic_write(os.path.join(ckpt_dir, SPOT_NODES_FILE),
+                           json.dumps({'nodes': nodes, 'budget': budget,
+                                       'stopped': bool(stopped)}) + '\n')
+
+
 def check_test_run_args(test_run, s3_queue, results_file, ckpt_dir):
     """Refusal message for an unsafe mix of test-run and proof locations, or
     None. The rule in both directions: test work only in places named after
@@ -499,6 +537,9 @@ def main():
     refusal = check_test_run_args(args.test_run, args.s3_queue,
                                   args.results_file, args.ckpt_dir) \
         or check_research_env(args.test_run)
+    if refusal:
+        raise SystemExit('ERROR: ' + refusal)
+    spot_budget, refusal = spot_node_budget(args.s3_queue)
     if refusal:
         raise SystemExit('ERROR: ' + refusal)
     if args.ckpt_dir:
@@ -1167,6 +1208,20 @@ def main():
             print('could not write last_drain.json', exc, flush=True)
         raise SystemExit(EXIT_STOPPED)
 
+    # SPOTLIGHT node budget: counted across restarts of this run on this machine.
+    spot_used = spot_nodes_read(q_search.CKPT_DIR) if spot_budget else 0
+    spot_stop = False
+    if spot_budget:
+        print(f'SPOTLIGHT node budget: {spot_used:,} of {spot_budget:,} used', flush=True)
+        if spot_used >= spot_budget:
+            print('node budget already used: nothing more is searched in this run', flush=True)
+            spot_nodes_write(q_search.CKPT_DIR, spot_used, spot_budget, stopped=True)
+            shadow.emit('run_end', reason='node_budget', nodes_used=spot_used,
+                        node_budget=spot_budget, subtasks_run=0, tasks_done=tasks_done,
+                        wall_sec=round(time.time() - t0, 3))
+            shadow.close()
+            _release_leases()
+            return
     stop_requested = False
     abandoned = False
     paused_at = 0.0
@@ -1324,6 +1379,9 @@ def main():
                     status, st = apply_spec_outcome(st, res, trace_k=trace_k)
                     ckpt_sec = time.perf_counter() - c_apply
                     states[key] = st
+                    if spot_budget:
+                        spot_used += int(res.get('nodes') or 0)
+                        spot_nodes_write(q_search.CKPT_DIR, spot_used, spot_budget, stopped=spot_stop)
                     if shadow.f is not None:
                         ph = dict(res.get('phases') or {})
                         t_end = ph.pop('t_end', None)
@@ -1353,18 +1411,27 @@ def main():
                     _finish_task(key, st)
                 if args.max_subtasks and subtasks_run >= args.max_subtasks:
                     stop_requested = True
+                if spot_budget and spot_used >= spot_budget and not spot_stop:
+                    # Pieces already running finish; no new piece is started.
+                    stop_requested = spot_stop = True
+                    spot_nodes_write(q_search.CKPT_DIR, spot_used, spot_budget, stopped=True)
+                    print(f'SPOTLIGHT node budget reached: {spot_used:,} of '
+                          f'{spot_budget:,} nodes; taking no new work', flush=True)
             if stop_requested and not in_flight:
                 if _STOP['sig'] is not None:
                     print('drained cleanly; state checkpointed, rerun to resume', flush=True)
                     _stopped_exit('signal')
-                write_progress('pipeline_paused_max_subtasks',
+                why = 'node_budget' if spot_stop else 'max_subtasks'
+                write_progress(f'pipeline_paused_{why}',
                                time.time() - t0, tasks_done, 0,
                                total_candidates,
                                f'subtasks_run={subtasks_run} '
                                f'active={active}\n')
                 print('paused after', subtasks_run, 'subtasks; '
                       'state checkpointed, rerun to resume', flush=True)
-                shadow.emit('run_end', reason='max_subtasks', subtasks_run=subtasks_run,
+                shadow.emit('run_end', reason=why, subtasks_run=subtasks_run,
+                            **({'nodes_used': spot_used, 'node_budget': spot_budget}
+                               if spot_budget else {}),
                             tasks_done=tasks_done, wall_sec=round(time.time() - t0, 3))
                 shadow.close()
                 _release_leases()

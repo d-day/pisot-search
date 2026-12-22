@@ -30,6 +30,12 @@
 //   ENUM_Q_F=3,4,5,7  cyclotomic indices m: Q_rem coprime to every h_m
 //   ENUM_Q_S=3,5      subset of F: Q = h_S * Q_rem; argv t, ceiling refer to Q_rem
 //   ENUM_Q_QF=0.5     test charge used for the coprimality prunes
+// SPOTLIGHT research switches (docs/SPOTLIGHT.md).  They narrow the search on purpose, so the
+// output is NOT a complete enumeration and proves nothing; worker.py refuses proof work while
+// one is set.  Unset (the default) leaves every result unchanged.  Modes A0/A1/B0/B1/A1B0 only.
+//   ENUM_Q_SPOT_MARGIN=0.25  every test against the mass budget F0 uses F0 - margin instead:
+//                            only Q that keep at least this much room under F0 stay in the tree
+//   ENUM_Q_SPOT_LMAX=3       a cell with L above this is outside the beam: nothing is searched
 //
 // Output: one line per Q: integer coefficients L, -L e1, L e2, ... (descending)
 // Stderr: nodes by level, solutions, elapsed, prune counters.
@@ -72,6 +78,10 @@ int npre = 3;
 // the specs reproduces the unsplit run's per-level node counts exactly.
 static int own_lvl[64];
 double cur_F0=0.0, cur_log_disc_max=0.0;
+// SPOTLIGHT (research, off by default): see the header and docs/SPOTLIGHT.md.
+static double spot_margin=0.0;      // mass margin subtracted from F0 in every E_1 slice
+static int spot_lmax=0, spot_dark=0; // L lens; spot_dark = this cell is outside the beam
+static long long spot_e1_dark=0;    // E_1 slices with F0 > 0 dropped because F0 <= margin
 double cur_q0_floor=1.0, cur_q4_floor=1.0;
 double u_mag_[64], u_tail_[64]; // precomputed at n=2
 time_t start_time;
@@ -1875,6 +1885,14 @@ int main(int argc,char**argv){
     if(am && am[0]) astra_min_n = atoi(am);
     const char *ar=getenv("ENUM_Q_ASTRA_RATIO");
     if(ar && ar[0]) astra_min_ratio = atof(ar);
+    const char *spm=getenv("ENUM_Q_SPOT_MARGIN"), *spl=getenv("ENUM_Q_SPOT_LMAX");
+    if(spm && spm[0]) spot_margin = atof(spm);
+    if(spl && spl[0]) spot_lmax = atoi(spl);
+    if(!(spot_margin >= 0.0) || !isfinite(spot_margin) || spot_lmax < 0){
+      fprintf(stderr,"ENUM_Q_SPOT_MARGIN must be a number >= 0 and ENUM_Q_SPOT_LMAX a whole number >= 0\n"); return 2; }
+    if((spot_margin > 0.0 || spot_lmax > 0) && mode==MODE_RAW){
+      fprintf(stderr,"ENUM_Q_SPOT_* needs ENUM_Q_MODE A0, A1, B0, B1 or A1B0 (the mass budget F0 is undefined in RAW mode)\n"); return 2; }
+    spot_dark = (spot_lmax > 0 && L > spot_lmax);
     // S-mode: ENUM_Q_F = coprime set (cyclotomic indices m >= 3, comma separated),
     //         ENUM_Q_S = fixed factors (subset of F; may be empty).  Requires A0/A1/B0/B1.
     const char *fs=getenv("ENUM_Q_F"), *ss=getenv("ENUM_Q_S");
@@ -2133,7 +2151,7 @@ int main(int argc,char**argv){
   long long e1_start = (elo[1] > e1_amgm_base) ? elo[1] : e1_amgm_base;
 
   for(long long E1=e1_start; (double)E1/L < ceiling-1e-12 && (!ehi[1]||E1<=ehi[1]); E1++){
-    if(timed_out) break;
+    if(timed_out || spot_dark) break;
     if(resuming && E1 < resume_in[1]) continue;
     if(resuming && (E1 > resume_in[1] || resume_in_len == 1)) resuming = 0;
     double S=(double)E1/L;
@@ -2153,6 +2171,8 @@ int main(int argc,char**argv){
                            : (2LL*t*L - E1 + (delta ? L : 0));
       cur_F0 = 2.0*(double)a1/((double)L*L) - (is_A ? 2.0*(trace_k+1) : 2.0*trace_k)/L - 1.0;
       if(cur_F0 <= 0.0) continue;
+      // SPOTLIGHT: every budget test below sees F0 - margin (research switch, default 0).
+      if(spot_margin > 0.0){ cur_F0 -= spot_margin; if(cur_F0 <= 0.0){ spot_e1_dark++; continue; } }
       // Exact F0-coupled integer floors on |Q(0)| and |Q(4)| from extra_min < F0:
       if(smode){
         // residue at -1 is 1/(cm1 |Q_rem(0)|) < F0, residue at +1 is 1/(cp1 |Q_rem(4)|) < F0
@@ -2256,6 +2276,8 @@ int main(int argc,char**argv){
   if(ed_mode){ long long ed_tot=0; for(int n=1;n<t;n++) ed_tot+=ed_hits[n]; fprintf(stderr," ed_prunes=%lld phi3_forced_e1=%lld",ed_tot,phi3_forced_e1); }
   if(tp_on && vb_on && mode!=MODE_RAW && !smode) fprintf(stderr," tail_nodes=%lld tail_prunes=%lld ep_prunes=%lld lat_prunes=%lld lat_quad=%lld",tp_nodes,tp_prunes,ep_prunes,lat_prunes,lat_quad_prunes);
   if(smode) fprintf(stderr," smode nS=%d nF=%d t_full=%d sm_prunes=%lld sm_leaf_rej=%lld",sm_nS,sm_nF,sm_tfull,sm_prunes,sm_leaf_rej);
+  if(spot_margin > 0.0 || spot_lmax > 0)
+    fprintf(stderr," spot_margin=%g spot_lmax=%d spot_dark=%d spot_e1_dark=%lld",spot_margin,spot_lmax,spot_dark,spot_e1_dark);
   fprintf(stderr," nodes_owned:");
   for(int k=1;k<=t;k++) fprintf(stderr," %lld",nodes_own[k]);
   fprintf(stderr,"\n");

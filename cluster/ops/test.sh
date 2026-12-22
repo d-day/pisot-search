@@ -16,7 +16,8 @@
 # KIND: smoke, benchmark, verification (default) or eta. Counts toward nothing: see
 # docs/TEST_RUNS.md. --survivors gives saved survivors (a JSONL file in the repository)
 # to the verifier instead of searching. --set adds a setting: PISOT_TEST_*, PISOT_REF,
-# PISOT_POST, PISOT_POST_T_MAX, PISOT_CAPS_MODE or PISOT_SUB_TIMEOUT.
+# PISOT_POST, PISOT_POST_T_MAX, PISOT_CAPS_MODE, PISOT_SUB_TIMEOUT, or a searcher switch
+# ENUM_Q_* (the worker takes a research switch in a test run only).
 # The node's own settings are never edited: the run's go in test.env, which overrides
 # them until the run is over. The same --run-id resumes that run. --shared joins the
 # run's S3 test queue; without it the node runs alone.
@@ -40,7 +41,7 @@ C_DATA=/var/lib/pisot/data
 C_OVERLAY="$C_DATA/test.env"
 C_DROPIN=/etc/systemd/system/pisot-node.service.d/test-run.conf
 TEST_RUNS_DIR="${TEST_RUNS_DIR:-$HOME/pisot-test-runs}"
-SET_OK='^PISOT_(TEST_[A-Z0-9_]+|REF|POST|POST_T_MAX|CAPS_MODE|SUB_TIMEOUT)$'
+SET_OK='^(PISOT_(TEST_[A-Z0-9_]+|REF|POST|POST_T_MAX|CAPS_MODE|SUB_TIMEOUT)|ENUM_Q_[A-Z0-9_]+)$'
 
 # "<done> <total>" cells, from the worker's own files.
 progress() {
@@ -94,7 +95,7 @@ prepare() {
   [ -n "$PER_CELL" ] && PISOT_TEST_PER_CELL="$PER_CELL"
   for kv in "${SETS[@]}"; do
     k="${kv%%=*}" v="${kv#*=}"
-    [[ "$kv" == *=* ]] && [[ "$k" =~ $SET_OK ]] || die "--set $kv: use PISOT_TEST_*, PISOT_REF, PISOT_POST, PISOT_POST_T_MAX, PISOT_CAPS_MODE or PISOT_SUB_TIMEOUT"
+    [[ "$kv" == *=* ]] && [[ "$k" =~ $SET_OK ]] || die "--set $kv: use PISOT_TEST_*, PISOT_REF, PISOT_POST, PISOT_POST_T_MAX, PISOT_CAPS_MODE, PISOT_SUB_TIMEOUT or ENUM_Q_*"
     [[ "$v" =~ ^[A-Za-z0-9._/:-]*$ ]] || die "--set $kv: plain values only (letters, digits, . _ / : -)"
     [ "$k" = PISOT_TEST_ABOUT ] && die "--set: describe the test with --what, --learn and --series"
     [ "$k" = PISOT_TEST_OVERLAY ] && die "--set: PISOT_TEST_OVERLAY is set by test.sh"
@@ -119,6 +120,8 @@ do_start() {
   PISOT_POWEROFF_WHEN_DONE=0 PISOT_POWEROFF_WHEN_IDLE=0
   export PISOT_POWEROFF_WHEN_DONE PISOT_POWEROFF_WHEN_IDLE
   local envtext; envtext="$(render_local_env)" || exit 1
+  # render_local_env carries PISOT_* only; a searcher switch from --set is added here.
+  local kv; for kv in "${SETS[@]}"; do [[ "$kv" == ENUM_Q_* ]] && envtext+=$'\n'"$kv"; done
   say "$CLUSTER: test run $RUN ($KIND), $(what), $(sed -n 's/^PISOT_WORKERS=//p' <<<"$envtext") workers"
   [ -n "${PISOT_STATUS_S3_URI:-}" ] || warn "PISOT_STATUS_S3_URI is not in the cluster file: the dashboard will not show this run"
   if [ "$DRY_RUN" = 1 ]; then echo "[dry-run] update $src, write $OVERLAY, start pisot-node"; return 0; fi

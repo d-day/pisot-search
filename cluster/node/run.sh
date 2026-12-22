@@ -238,6 +238,12 @@ end_test() {  # reason
   echo "$1" > "$SPEC_DIR/ended"
   final_status
 }
+# SPOTLIGHT (docs/SPOTLIGHT.md): the worker also exits 0 when a test run has used its
+# node budget (ENUM_Q_SPOT_NODES). That run is over but not finished, and must not say
+# it is: the worker leaves this mark and the run ends as "node budget".
+spot_stopped() {
+  [ "$MODE" = speculative ] && grep -q '"stopped": true' "$SPEC_DIR/ckpt/spot_nodes.json" 2>/dev/null
+}
 # A test run's report (analysis/test_run_report.py) in its folder, when it ends.
 test_report() {
   [ "$MODE" = speculative ] || return 0
@@ -366,6 +372,7 @@ DETAIL_DONE="t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0} finished"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SURVIVORS:-}" ] && DETAIL_DONE="survivors from $(basename "$PISOT_TEST_SURVIVORS") checked"
 if [ "$ALREADY_DONE" = 1 ]; then
   log "job already finished for this configuration; nothing to do"
+  spot_stopped && echo "node budget" > "$SPEC_DIR/ended"
   if [ "${PISOT_POWEROFF_WHEN_DONE:-1}" = 1 ]; then
     power_off_after_grace "job done earlier" "$DETAIL_DONE"
     exit 0
@@ -396,6 +403,11 @@ case "$rc" in
       echo "$SIG" > "$JOB_DONE"
       HEAD_DONE="job done"; PRIO=default; TAGS=white_check_mark; FLEET_DONE=0
       [ "$MODE" = speculative ] && HEAD_DONE="test run done" && DETAIL_DONE="$RUN_ID: $DETAIL_DONE"
+      if spot_stopped; then
+        HEAD_DONE="test run stopped at its node budget"
+        DETAIL_DONE="$RUN_ID: node budget used; the cells it did not reach were not searched"
+        echo "node budget" > "$SPEC_DIR/ended"
+      fi
       test_report
       # Exit 0 means every cell in the queue is done, so several nodes can get here.
       # The first to claim <queue>/fleet/finished.json announces the whole fleet.

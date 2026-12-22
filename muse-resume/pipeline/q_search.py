@@ -32,7 +32,8 @@ ENUM_Q_VERSION = 1
 # Research switches in enum_q.c: unproven cuts, for test runs only. worker.py
 # refuses proof work while one is on, and ckpt_sync never resumes a checkpoint
 # made with other settings.
-RESEARCH_ENV = ('ENUM_Q_CUBE_PAIR',)
+RESEARCH_ENV = ('ENUM_Q_CUBE_PAIR', 'ENUM_Q_SPOT_MARGIN', 'ENUM_Q_SPOT_LMAX',
+                'ENUM_Q_SPOT_NODES')
 
 
 def research_settings(env=None):
@@ -40,6 +41,19 @@ def research_settings(env=None):
     env = os.environ if env is None else env
     return ','.join(f'{k}={env[k].strip()}' for k in RESEARCH_ENV
                     if env.get(k, '').strip() not in ('', '0'))
+
+def spot_margin(env=None):
+    """SPOTLIGHT mass margin (docs/SPOTLIGHT.md): 0.0 unless ENUM_Q_SPOT_MARGIN is
+    set. enum_q.c then tests every bound against F0 - margin, and filter_lines
+    keeps a survivor only if F0 - LB >= margin. Never set for proof work."""
+    env = os.environ if env is None else env
+    raw = env.get('ENUM_Q_SPOT_MARGIN', '').strip()
+    if not raw:
+        return 0.0
+    m = float(raw)
+    if not (m >= 0.0 and math.isfinite(m)):
+        raise ValueError(f'ENUM_Q_SPOT_MARGIN must be a number >= 0, not {raw!r}')
+    return m
 
 # Node budget for the inline Stage-1 check of each AM-GM survivor. Survivors
 # that exceed it are stored BUDGET_EXCEEDED (undecided) and settled later by
@@ -277,6 +291,9 @@ def filter_lines(case, t, delta, L, lines, trace_k=2, timing=None):
     stats = {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
     clock = time.perf_counter
     t_pre = t_amgm = t_lll = 0.0
+    spot = spot_margin()
+    if spot > 0:
+        stats['spot_rejected'] = 0      # passed AM-GM, but with less room than the margin
     for ln in lines:
         c0 = clock()
         Qc = [int(x) for x in ln.split()]
@@ -296,6 +313,9 @@ def filter_lines(case, t, delta, L, lines, trace_k=2, timing=None):
             F0, lb, surv = amgm_filter(case, A, d, L, trace_k=trace_k)
             c2 = clock()
             t_amgm += c2 - c1
+            if surv and spot > 0 and F0 - lb < spot:
+                stats['spot_rejected'] += 1
+                surv = False
             if surv:
                 rec = {'Q': Qc,
                        'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
@@ -427,6 +447,9 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
             A = reconstruct_A(Qc, delta)
             assert int(A.LC()) == L, (Qc, A)
             F0, lb, surv = amgm_filter(case, A, d, L, trace_k=trace_k)
+            if surv and F0 - lb < spot_margin():
+                stats['spot_rejected'] = stats.get('spot_rejected', 0) + 1
+                surv = False
             if surv:
                 rec = {'Q': Qc,
                        'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
@@ -803,7 +826,7 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
         t0 = time.time()
         surv, stats = filter_lines(case, t, delta, L, lines, trace_k=trace_k)
         _append_survivors(state, surv)
-        for k in stats: state['stats'][k] += stats[k]
+        for k in stats: state['stats'][k] = state['stats'].get(k, 0) + stats[k]
         state['Q_count'] = len(lines)
         state['queue'] = []
         state['complete'] = True
@@ -852,7 +875,7 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
                   '\n'.join(lines) + ('\n' if lines else ''))
     surv, stats = filter_lines(case, t, delta, L, lines, trace_k=trace_k)
     _append_survivors(state, surv)
-    for k in stats: state['stats'][k] += stats[k]
+    for k in stats: state['stats'][k] = state['stats'].get(k, 0) + stats[k]
     state['Q_count'] += len(lines)
     state['nodes_total'] += nodes
     state['elapsed'] += time.time() - t0
@@ -947,7 +970,7 @@ def apply_spec_outcome(state, outcome, trace_k=2):
         return 'split', state
     _append_survivors(state, outcome['survivors'])
     for k in outcome['stats']:
-        state['stats'][k] += outcome['stats'][k]
+        state['stats'][k] = state['stats'].get(k, 0) + outcome['stats'][k]
     state['Q_count'] += outcome['Q_count']
     state['nodes_total'] += outcome['nodes']
     if outcome['status'] == 'resumed':

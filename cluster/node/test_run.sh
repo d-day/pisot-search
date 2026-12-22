@@ -106,6 +106,23 @@ run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=bench-a >/dev/null
 run_node STUB_WORKER_RC=75 >/dev/null
 [ -n "$(find "$TMP/data" -name ended)" ] && fail "a proof run wrote a test run's end marker"
 
+# 3e2. SPOTLIGHT: a run the worker stopped at its node budget exits 0 but is not
+# finished. It ends as "node budget", also when the node is started again.
+SPOT="$TMP/data/speculative/spot-a"; mkdir -p "$SPOT/ckpt"
+run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=spot-a PISOT_TEST_SHARED=0 >/dev/null
+[ -f "$SPOT/ended" ] && fail "a finished test run says it ended early"
+echo '{"nodes": 12, "budget": 10, "stopped": true}' > "$SPOT/ckpt/spot_nodes.json"
+rm -f "$STUB_ARGS_LOG.runs"
+run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=spot-a PISOT_TEST_SHARED=0 PISOT_NTFY_TOPIC=on | grep -q 'exit=0' || fail "node-budget stop did not exit 0"
+[ "$(cat "$SPOT/ended" 2>/dev/null)" = "node budget" ] || fail "a run stopped at its node budget does not say so"
+grep -q 'notice.*node budget used' "$STUB_ARGS_LOG.runs" || fail "the notice of a node-budget stop calls the run finished"
+: > "$STUB_ARGS_LOG"; env PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=spot-a PISOT_TEST_SHARED=0 \
+  bash "$ROOT/cluster/node/run.sh" >"$TMP/run.log" 2>&1     # started again: job_done is still there
+[ "$(cat "$SPOT/ended" 2>/dev/null)" = "node budget" ] || fail "a restart forgot the node-budget stop"
+echo '{"nodes": 5, "budget": 10, "stopped": false}' > "$SPOT/ckpt/spot_nodes.json"
+run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=spot-a PISOT_TEST_SHARED=0 >/dev/null
+[ -f "$SPOT/ended" ] && fail "a run under its node budget says it stopped at it"
+
 # 3f. A checker run: survivors go to the verifier, no search and no queue. Proof runs ignore it.
 run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=chk PISOT_TEST_SURVIVORS=a/b.jsonl PISOT_T_MAX=0 |
   grep -q 'exit=0' || fail "checker run did not exit 0"
