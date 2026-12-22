@@ -1,6 +1,7 @@
 """Run once in AWS CloudShell. No permanent AWS credentials on the VM."""
 import boto3
 import json
+import os
 import re
 from pathlib import Path
 
@@ -11,7 +12,11 @@ uid=input('Google service account numeric ID: ').strip()
 if not re.fullmatch('[0-9]{15,25}',uid):
     raise SystemExit('Invalid ID')
 resources=[]
-source=(Path(__file__).parent.parent/'all_shards_watchdog.sh').read_text()
+# Instance IDs live in the private watchdog config, not in the public repo.
+cfg=Path(os.environ.get('PISOT_WATCHDOG_ENV',Path.home()/'.config/pisot/watchdog.env'))
+if not cfg.exists():
+    raise SystemExit(f'Missing {cfg}: copy cluster/watchdog.env.example there and fill it in')
+source=cfg.read_text()
 for region,instance in re.findall(r'"(us-[a-z]+-\d):(i-[0-9a-f]+):',source):
     target=input(f'{region} [{instance}]: ').strip() or instance
     if not re.fullmatch('i-[0-9a-f]+',target):
