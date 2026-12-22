@@ -1,0 +1,120 @@
+== python3 analysis/astra/caps_check.py witnesses
+48 certificates recomputed, all negative with the slope condition;
+largest difference from the shipped bounds: 9.83e-07
+least negative bound: -0.065917
+23 cells, identical to ASTRA_EXCL_L in worker.py
+
+real	0m1.293s
+user	0m0.921s
+sys	0m0.105s
+exit 0
+== python3 analysis/astra/caps_check.py kernel
+M = 6..60: constant term, K(0), first weight, the weight lower bounds and
+K_M >= log|2 sin(theta/2)| on 4,000 points all agree with section 5
+largest slack in a weight lower bound: 1.68e-04
+
+real	5m7.489s
+user	5m0.801s
+sys	0m1.317s
+exit 0
+== python3 analysis/astra/caps_check.py premises
+... 250 Pisot polynomials so far
+... 500 Pisot polynomials so far
+... 750 Pisot polynomials so far
+... 1000 Pisot polynomials so far
+... 1250 Pisot polynomials so far
+... 1500 Pisot polynomials so far
+... 1750 Pisot polynomials so far
+... 2000 Pisot polynomials so far
+... 2250 Pisot polynomials so far
+... 2500 Pisot polynomials so far
+... 2750 Pisot polynomials so far
+... 3000 Pisot polynomials so far
+... 3250 Pisot polynomials so far
+... 3500 Pisot polynomials so far
+... 3750 Pisot polynomials so far
+... 4000 Pisot polynomials so far
+... 4250 Pisot polynomials so far
+... 4500 Pisot polynomials so far
+... 4750 Pisot polynomials so far
+... 5000 Pisot polynomials so far
+    5113  checked (plain)
+    1444  checked (split)
+    5147  pisot
+      49  skipped: no pole left
+  248903  tried
+       0  FAILED
+    1060  L = 1
+    4034  L = 2..5
+      53  L > 5
+     934  family degree 13-20
+    1806  family degree 21-38
+     308  family degree 4-6
+     836  family degree 7-12
+       1  known  degree 13-20
+       1  known  degree 21-38
+       3  known  degree 72
+      64  random degree 7-12
+    1194  small  degree 4-6
+       5  trace < 0
+    5142  trace >= 0
+smallest value seen, and how often the floor is met exactly:
+  certificate expression (>= 0)          min 4.99258 over 13114
+  energy inequality slack (>= 0)         min -7.34684e-40 over 6557
+  mass at -1 / floor                     min 1 over 2824, equal to 1 in 561
+  mass at cube roots / floor             min 1 over 721, equal to 1 in 145
+  mass at fourth roots / floor           min 1 over 204, equal to 1 in 92
+  resultant |Res(R0, P*)| (>= 1)         min 1 over 6557, equal to 1 in 216
+  |R0(-1)| / floor                       min 1 over 3733, equal to 1 in 1444
+  |R0(cube root)| / floor                min 1 over 5836, equal to 1 in 2233
+  |R0(i)| / floor (split)                min 1 over 1240, equal to 1 in 461
+
+real	32m52.609s
+user	32m46.732s
+sys	0m1.954s
+exit 0
+== python3 analysis/astra/caps_check.py low
+81 certificates for t = 2..11, all negative with the slope condition
+t  case  degree  first excluded L  bound       older cap  older cap is implied
+2  A0    7       3                 -141.146    6          yes
+2  A1    8       2                 -32.664     6          yes
+2  B0    6       2                 -299.656    9          yes
+2  B1    7       2                 -24.046     9          yes
+3  A0    9       4                 -38.835     6          yes
+3  A1    10      2                 -19.774     6          yes
+3  B0    8       3                 -251.717    9          yes
+3  B1    9       2                 -16.645     9          yes
+4  A0    11      4                 -27.388     6          yes
+4  A1    12      2                 -10.551     6          yes
+4  B0    10      3                 -21.443     9          yes
+4  B1    11      2                 -10.412     9          yes
+5  A0    13      4                 -19.519     6          yes
+5  A1    14      2                 -5.188      6          yes
+5  B0    12      4                 -16.574     9          yes
+5  B1    13      2                 -6.381      9          yes
+6  A0    15      4                 -13.183     6          yes
+6  A1    16      3                 -4.255      6          yes
+6  B0    14      4                 -10.555     9          yes
+6  B1    15      3                 -3.083      9          yes
+7  A0    17      4                 -7.393      6          yes
+7  A1    18      3                 -0.051      6          yes
+7  B0    16      4                 -5.457      9          yes
+7  B1    17      4                 -1.850      9          yes
+8  A0    19      4                 -2.365      6          yes
+8  A1    20      5                 -3.518      6          yes
+8  B0    18      4                 -0.619      9          yes
+8  B1    19      5                 -1.999      9          yes
+9  A0    21      6                 -4.201      6          yes
+9  A1    22      6                 -4.783      6          yes
+9  B0    20      6                 -2.628      9          yes
+9  B1    21      6                 -3.490      9          yes
+10 A0    23      7                 -4.485      9          yes
+10 A1    24      7                 -7.920      9          yes
+10 B0    22      7                 -3.137      9          yes
+10 B1    23      7                 -5.754      10         yes
+11 A0    25      8                 -6.000      9          yes
+11 A1    26      7                 -0.400      9          yes
+11 B0    24      8                 -4.423      10         yes
+11 B1    25      8                 -9.556      10         yes
+every L the worker skips at t = 2..11 because of the older claimed caps is excluded by a certificate
+exit 0

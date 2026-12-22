@@ -22,9 +22,9 @@ Review these first. If one is wrong, the search may have skipped a real Pisot po
 - **Claim:** for t = 12–17, some (t, case, δ, L) cells contain no Pisot unit, proved by rational energy inequalities.
 - **Used:** the worker skips **78 of 263** tasks (`ASTRA_EXCL_L` in `muse-resume/pipeline/worker.py`, commit `f04d000`).
 - **Read:** [docs/ASTRA-branches.md](ASTRA-branches.md).
-- **Check:** `python check_branches.py` inside `docs/ASTRA-branches.zip` (48 witnesses).
+- **Check:** `python check_branches.py` inside `docs/ASTRA-branches.zip` (48 witnesses), and `python3 analysis/astra/caps_check.py witnesses`, `kernel`, `premises` (the certificates recomputed by separate code, the kernel facts, and the premises tested on real Pisot polynomials).
 - **Gap:** the arithmetic is machine-checked. ASTRA's own note says the pole representation and factor cases still need review before relying on the caps.
-- **Status:** not reviewed.
+- **Status:** reviewed 2026-12-22 by Fable, no gap found: [reviews/A1_astra_L_caps.md](reviews/A1_astra_L_caps.md). The pole representation and the factor cases are correct. A second reviewer from another model is still wanted.
 
 ### 2. ASTRA exact residue-simplex verifier — PR [#3](https://github.com/d-day/pisot-search/pull/3)
 
@@ -93,6 +93,17 @@ Review these first. If one is wrong, the search may have skipped a real Pisot po
 - **Note:** written by Fable. Needs a reviewer from another model.
 - **Status:** not reviewed.
 
+### 10. Older claimed L caps, the only caps for t ≤ 11 — `CLAIMED` in `worker.py` (initial commit, no PR)
+
+- **Claim:** above a degree-dependent cap on L (6 to 14 in case A, 9 to 15 in case B) there is no Pisot unit of trace −2.
+- **Used:** `--caps-mode certified`, the production setting. For t = 12–17 item 1 is tighter, so this table only decides what is skipped at t ≤ 11, which is reported as closed.
+- **Read:** `muse-resume/handoff_verify2/caps/REPORT.md`, which found all nine caps "unproven as stated"; the source is `analysis/subagent1_cap_lp.py`.
+- **Found 2026-12-22 during the review of item 1.** This table was missing from this list.
+- **Replacement:** 81 certificates of the kind in item 1, for every cell with t = 2–11 (`analysis/astra/caps_low_witnesses.json`). Each proves a threshold at or below the older cap + 1, so everything the search skipped at t ≤ 11 is excluded. `worker.py` is unchanged.
+- **Check:** `python3 analysis/astra/caps_check.py low`.
+- **Note:** the 81 certificates were produced by Fable with ASTRA's optimiser. Needs a reviewer from another model.
+- **Status:** the original claim is unproven. The replacement is not independently reviewed: [reviews/A1_astra_L_caps.md](reviews/A1_astra_L_caps.md).
+
 ## B. Proposed, not used yet
 
 Review before any of these is switched on for proof nodes.
@@ -118,3 +129,4 @@ Lower priority. These are unrefereed results, not inputs to the search.
 | Date | Item | Reviewer | Outcome | Link |
 |---|---|---|---|---|
 | 2026-12-22 | A.2 ASTRA exact verifier | Fable | No gap found. Two assertion-dependent checks hardened. Second reviewer still wanted | [reviews/A2_astra_exact_verifier.md](reviews/A2_astra_exact_verifier.md) |
+| 2026-12-22 | A.1 ASTRA whole-branch L caps | Fable | No gap found. Found that the older caps used at t ≤ 11 are unproven (new item 10) and replaced them with 81 certificates. Second reviewer still wanted | [reviews/A1_astra_L_caps.md](reviews/A1_astra_L_caps.md) |
