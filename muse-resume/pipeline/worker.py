@@ -228,9 +228,19 @@ def pick_order(active, start, interleave_t=False):
     return sorted(offsets, key=lambda o: active[(start + o) % n][1])
 
 
+def _run_about():
+    """cluster/run_about.py: the plain-English description every test run needs."""
+    folder = os.path.abspath(os.path.join(BASE, '..', '..', 'cluster'))
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    import run_about
+    return run_about
+
+
 def test_run_details(path, run_id, env=None):
     """What kind of test this is and who started it, for the dashboard's box
-    (PISOT_TEST_KIND, PISOT_TEST_BY), a swapped searcher or verifier (set by
+    (PISOT_TEST_KIND, PISOT_TEST_BY), its description (PISOT_TEST_ABOUT), a
+    swapped searcher or verifier (set by
     cluster/node/test_code.sh), and when: a resumed run keeps its start."""
     env = os.environ if env is None else env
     out = {'started_ts': int(time.time())}
@@ -242,9 +252,14 @@ def test_run_details(path, run_id, env=None):
             out[key] = v
         elif v:
             print(f'{name} ignored: use 1-24 letters, digits, . _ or -', flush=True)
+    about = _run_about().decode(env.get('PISOT_TEST_ABOUT'))
+    if about:
+        out['about'] = about
     try:
         with open(path) as f:
             old = json.load(f)
+        if old.get('run_id') == run_id and old.get('about') and not about:
+            out['about'] = old['about']
         if old.get('run_id') == run_id and old.get('started_ts'):
             out['started_ts'] = int(old['started_ts'])
     except (OSError, ValueError, TypeError, AttributeError):
@@ -641,7 +656,8 @@ def main():
 
     run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')
     if args.test_run:
-        refusal = check_resume_env(run_file, args.test_run)
+        refusal = check_resume_env(run_file, args.test_run) \
+            or _run_about().refusal(run_file, args.test_run)
         if refusal:
             raise SystemExit('ERROR: ' + refusal)
     run_details = test_run_details(run_file, args.test_run) if args.test_run else {}

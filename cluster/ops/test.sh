@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Start, follow and end a test run on a node: this machine's own (PROVIDER=local) or a
 # cloud node (aws, gcp).
-#   test.sh <cluster> start (--t N[-M] | --survivors FILE) [--run-id ID] [--kind KIND]
+#   test.sh <cluster> start (--t N[-M] | --cells CELL[,CELL...] | --survivors FILE)
+#                     --what TEXT --learn TEXT --series TEXT [--run-id ID] [--kind KIND]
 #                     [--by NAME] [--workers N] [--sub-timeout SEC] [--shared]
 #                     [--per-cell N] [--set PISOT_X=value]... [--keep MIN] [--budget USD]
 #                     [--dry-run]
@@ -9,6 +10,9 @@
 #                             then copy its folder here and print its report
 #   test.sh <cluster> end     drain if still working, put the node back as it was;
 #                             a cloud node is then powered off
+# --what, --learn, --series: what is going on, what we will learn, and the larger set of
+#   tests this belongs to (or that it stands alone). Plain English, shown on the dashboard;
+#   cluster/run_about.py refuses code words and jargon.
 # KIND: smoke, benchmark, verification (default) or eta. Counts toward nothing: see
 # docs/TEST_RUNS.md. --survivors gives saved survivors (a JSONL file in the repository)
 # to the verifier instead of searching. --set adds a setting: PISOT_TEST_*, PISOT_REF,
@@ -25,7 +29,7 @@
 #   (default ~/pisot-test-runs)/<run id>/.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-usage() { sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 NODE="$HOME/.pisot"
 OVERLAY="$NODE/test.env"
@@ -67,9 +71,24 @@ prepare() {
       || die "--survivors: a .jsonl path inside the repository, like analysis/survivor_budgets/x.jsonl"
     [ -n "$T_RANGE" ] || T_RANGE="1-0"
   fi
-  [[ "$T_RANGE" =~ ^([0-9]+)(-([0-9]+))?$ ]] || die "say which half-degrees: --t 11 or --t 10-11 (or --survivors FILE)"
+  if [ -n "$CELLS" ]; then
+    # Only these cells: B13.1.7 is case B, t=13, delta 1, L=7. Without --t they say which lines.
+    [ -z "$SURVIVORS" ] || die "--cells and --survivors: a checker run takes its cells from the file"
+    [[ "$CELLS" =~ ^[AB][1-9][0-9]?\.[01]\.[1-9][0-9]?(,[AB][1-9][0-9]?\.[01]\.[1-9][0-9]?)*$ ]] \
+      || die "--cells: write cells as B13.1.7,B13.1.8 (case, t, delta, L)"
+    if [ -z "$T_RANGE" ]; then
+      n="$(tr ',' '\n' <<<"$CELLS" | sed -E 's/^[AB]([0-9]+)\..*/\1/' | sort -n)"
+      T_RANGE="$(head -n 1 <<<"$n")"; k="$(tail -n 1 <<<"$n")"
+      [ "$k" = "$T_RANGE" ] || T_RANGE="$T_RANGE-$k"
+    fi
+  fi
+  [[ "$T_RANGE" =~ ^([0-9]+)(-([0-9]+))?$ ]] || die "say which half-degrees: --t 11 or --t 10-11 (or --cells B13.1.7, or --survivors FILE)"
   LO="${BASH_REMATCH[1]}" HI="${BASH_REMATCH[3]:-${BASH_REMATCH[1]}}"
   [ "$LO" -le "$HI" ] || [ -n "$SURVIVORS" ] || die "--t $T_RANGE: the first number must not be the larger"
+  for k in ${CELLS//,/ }; do
+    k="${k#[AB]}"; k="${k%%.*}"
+    [ "$k" -ge "$LO" ] && [ "$k" -le "$HI" ] || die "--cells: a cell with t=$k is outside --t $T_RANGE"
+  done
   case "$KIND" in smoke|benchmark|verification|eta) ;; *) die "--kind must be smoke, benchmark, verification or eta" ;; esac
   RUN="$RUN_ID"
   if [ -z "$RUN" ]; then
@@ -88,13 +107,18 @@ prepare() {
   [ -n "$SUB_TIMEOUT" ] && PISOT_SUB_TIMEOUT="$SUB_TIMEOUT"
   [ -n "$SURVIVORS" ] && PISOT_TEST_SURVIVORS="$SURVIVORS"
   [ -n "$PER_CELL" ] && PISOT_TEST_PER_CELL="$PER_CELL"
+  [ -n "$CELLS" ] && PISOT_TEST_CELLS="$CELLS"
   for kv in "${SETS[@]}"; do
     k="${kv%%=*}" v="${kv#*=}"
     [[ "$kv" == *=* ]] && [[ "$k" =~ $SET_OK ]] || die "--set $kv: use PISOT_TEST_*, PISOT_REF, PISOT_POST, PISOT_POST_T_MAX, PISOT_CAPS_MODE or PISOT_SUB_TIMEOUT"
     [[ "$v" =~ ^[A-Za-z0-9._/:-]*$ ]] || die "--set $kv: plain values only (letters, digits, . _ / : -)"
+    [ "$k" = PISOT_TEST_ABOUT ] && die "--set: describe the test with --what, --learn and --series"
     [ "$k" = PISOT_TEST_OVERLAY ] && die "--set: PISOT_TEST_OVERLAY is set by test.sh"
     printf -v "$k" '%s' "$v"; export "$k"
   done
+  PISOT_TEST_ABOUT="$(python3 "$OPS_DIR/../run_about.py" --id "$RUN" --what "$WHAT" --learn "$LEARN" --series "$SERIES")" || exit 1
+  PISOT_TEST_ABOUT="${PISOT_TEST_ABOUT#*=}"
+  export PISOT_TEST_ABOUT
   export PISOT_MODE PISOT_SPECULATIVE_RUN_ID PISOT_TEST_KIND PISOT_TEST_SHARED PISOT_T_MIN PISOT_T_MAX PISOT_HOLD
 }
 
@@ -270,12 +294,13 @@ c_start() {
   # The node's own POST setting applies to test runs too, unless --set says otherwise.
   text="$(for k in PISOT_MODE PISOT_SPECULATIVE_RUN_ID PISOT_TEST_KIND PISOT_TEST_SHARED PISOT_T_MIN PISOT_T_MAX \
                    PISOT_HOLD PISOT_POWEROFF_WHEN_DONE PISOT_POWEROFF_WHEN_IDLE PISOT_IDLE_GRACE_MIN \
-                   PISOT_BUDGET_USD PISOT_STARTUP_BENCH PISOT_TEST_OVERLAY; do echo "$k=${!k}"; done
+                   PISOT_BUDGET_USD PISOT_STARTUP_BENCH PISOT_TEST_OVERLAY PISOT_TEST_ABOUT; do echo "$k=${!k}"; done
           [ -n "$BY" ] && echo "PISOT_TEST_BY=$BY"
           [ -n "$WORKERS" ] && echo "PISOT_WORKERS=$WORKERS"
           [ -n "$SUB_TIMEOUT" ] && echo "PISOT_SUB_TIMEOUT=$SUB_TIMEOUT"
           [ -n "$SURVIVORS" ] && echo "PISOT_TEST_SURVIVORS=$SURVIVORS"
           [ -n "$PER_CELL" ] && echo "PISOT_TEST_PER_CELL=$PER_CELL"
+          [ -n "$CELLS" ] && echo "PISOT_TEST_CELLS=$CELLS"
           for kv in "${SETS[@]}"; do echo "$kv"; done)"
   node_ssh 'sudo bash -s' <<EOF || die "$CLUSTER: could not write the test settings"
 set -e
@@ -347,20 +372,23 @@ c_end() {
 [ "${1:-}" = -h ] || [ "${1:-}" = --help ] && { usage; exit 0; }
 [ $# -ge 2 ] || { usage >&2; exit 2; }
 NAME="$1" ACTION="$2"; shift 2
-T_RANGE="" RUN_ID="" KIND=verification BY="" WORKERS="" SUB_TIMEOUT="" SHARED=0
-SURVIVORS="" PER_CELL="" KEEP=20 BUDGET=2 SETS=()
+WHAT="" LEARN="" SERIES="" T_RANGE="" RUN_ID="" KIND=verification BY="" WORKERS="" SUB_TIMEOUT="" SHARED=0
+SURVIVORS="" PER_CELL="" CELLS="" KEEP=20 BUDGET=2 SETS=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --t|--run-id|--kind|--by|--workers|--sub-timeout|--survivors|--per-cell|--set|--keep|--budget)
+    --what|--learn|--series|--t|--run-id|--kind|--by|--workers|--sub-timeout|--survivors|--per-cell|--cells|--set|--keep|--budget)
       [ $# -ge 2 ] || die "$1 needs a value" ;;
   esac
   case "$1" in
     --t) T_RANGE="$2"; shift ;;       --run-id) RUN_ID="$2"; shift ;;
+    --what) WHAT="$2"; shift ;;       --learn) LEARN="$2"; shift ;;
+    --series) SERIES="$2"; shift ;;
     --kind) KIND="$2"; shift ;;       --by) BY="$2"; shift ;;
     --workers) WORKERS="$2"; shift ;; --sub-timeout) SUB_TIMEOUT="$2"; shift ;;
     --survivors) SURVIVORS="$2"; shift ;; --per-cell) PER_CELL="$2"; shift ;;
     --set) SETS+=("$2"); shift ;;     --keep) KEEP="$2"; shift ;;
     --budget) BUDGET="$2"; shift ;;
+    --cells) CELLS="${CELLS:+$CELLS,}$2"; shift ;;
     --shared) SHARED=1 ;;             --dry-run) DRY_RUN=1 ;;
     *) usage >&2; die "unknown option $1" ;;
   esac

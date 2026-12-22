@@ -2,7 +2,9 @@
 // tests can render feeds and read back the grid. No network, no timers.
 //   node -e "$(cat dashboard_page.js)" < {"html": <the page>,
 //     "steps": [{"now": ms, "gcp": feed, "aws": {tag: feed}, "local": feed,
-//     "hover": run id}, ...]}   hover: the mouse goes onto that run's about button after the render
+//     "hover": run id, "notes": test_notes.json, "pulse": feed}, ...]}
+// hover: the mouse goes onto that run's about button after the render
+// pulse: laid over the gcp feed, as from the relay
 // prints one JSON line per step: rows of the grid with each cell's classes.
 const { html, steps } = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const script = /<script>([\s\S]*?)<\/script>/.exec(html)[1];
@@ -17,7 +19,7 @@ function el(id) {
         contains: c => classes.has(c) },
       querySelector: () => null, querySelectorAll: () => [], addEventListener() {},
       setAttribute() {}, getAttribute: () => null, getBoundingClientRect: () => ({ width: 900 }),
-      offsetWidth: 900, clientWidth: 900, clientHeight: 100 },
+      offsetWidth: id === 'heatTooltip' ? 262 : 900, offsetHeight: 300, clientWidth: 900, clientHeight: 100 },
       { get: (t, k) => (k in t ? t[k] : undefined) }));
   }
   return els.get(id);
@@ -28,23 +30,25 @@ class FakeDate extends Date {
   static now() { return NOW; }
 }
 const docOn = {};  // what the page listens to on the document
-const document = { hidden: true, lastModified: '2026-01-01', getElementById: el,
+const document = { hidden: true, body: { getBoundingClientRect: () => ({ left: 290 }) }, lastModified: '2026-01-01', getElementById: el,
   querySelector: () => el('q'), querySelectorAll: () => [], addEventListener(type, fn) { docOn[type] = fn; },
   createElement: () => el('new') };
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, DEFAULT_AWS_LIST, HEAT_NODE_ORDER };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, DEFAULT_AWS_LIST, HEAT_NODE_ORDER, setTestNotes, withPulse };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem() {} }, FakeDate, async () => ({ ok: false }),
   () => 0, () => 0, () => {}, class {}, 1400, 900, {});
 
 for (const step of steps) {
   NOW = step.now;
+  page.setTestNotes(step.notes);
+  if (step.pulse) step.gcp = page.withPulse(step.gcp, step.pulse);
   const aws = page.DEFAULT_AWS_LIST.map(x => ({ tag: x.tag, data: (step.aws || {})[x.tag] || null }));
   page.renderAll(step.gcp || null, page.mergeAwsFeeds(aws), step.local || null);
   if (step.hover) {
     const target = { dataset: { testAbout: step.hover }, closest: () => target,
-      getBoundingClientRect: () => ({ left: 50, top: 100, bottom: 120 }) };
+      getBoundingClientRect: () => ({ left: 50, top: 100, right: 100, bottom: 120 }) };
     docOn.mouseover({ target });
   }
   const rows = [];
@@ -78,12 +82,14 @@ for (const step of steps) {
     spark: el('spark').innerHTML, bench: ['bVcpus', 'bRatePerCore', 'bFleetMeta', 'eSpeed', 'eBurn']
       .map(i => el(i).textContent + el(i).innerHTML),
     tip: el('heatTooltip').style.opacity ? el('heatTooltip').innerHTML : '',
+    tipBox: [el('heatTooltip').style.left, el('heatTooltip').style.maxWidth],
     banner: el('foundBanner').innerHTML, active: el('actList').innerHTML,
     detail: el('heatDetail').innerHTML,
     boxes: el('testBoxes').innerHTML.split('<section ').slice(1).map(b => ({
       html: b, name: /class="test-name">([^<]*)</.exec(b)[1],
       color: /--rc:([^"]*)"/.exec(b)[1],
       info: [...(/class="test-info">(.*?)<\/div>/.exec(b)[1]).matchAll(/<span[^>]*>([^<]*)</g)].map(m => m[1]),
+      first: /class="test-info"><(\w+)/.exec(b)[1],
       about: (/data-test-about="([^"]*)"/.exec(/class="test-info">(.*?)<\/div>/.exec(b)[1]) || [])[1] || null,
       meta: /<\/span> [^<]*<\/span><span>([^<]*)</.exec(b)[1],
       ts: [...b.matchAll(/aria-label="test run [^"]*, t=(\d+)"/g)].map(m => Number(m[1])),

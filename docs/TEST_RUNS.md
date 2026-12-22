@@ -8,6 +8,30 @@ It is the `speculative` mode of `cluster/node/run.sh`. There is no third mode.
 On nodes that take jobs, `cluster/ops/job.py start <id> --t 9` does all of this without touching
 `node.env` (`docs/JOBS.md`).
 
+## Say what the test is for
+
+Every test run needs three answers in plain English. The dashboard shows them behind the run's
+`‹ about` button, and a run without them does not start.
+
+| Option | Answers | Example |
+|---|---|---|
+| `--what` | What is going on, and why now? | "Seven pieces of the t=12 row are searched with only 16 searches at once instead of 32." |
+| `--learn` | What will we know afterwards? | "Whether the second half of the processors really adds speed. If not, smaller machines would do." |
+| `--series` | Which larger set of tests is it part of? | "Run 3 of 9 in a comparison of machine settings." or "This test stands alone." |
+
+* **Write about this run,** not about its kind: name the one thing that differs from the run
+  before it, and what each outcome would mean.
+* **Refused:** a missing answer, sentences over 30 words, names from the code, file names, cell
+  codes, jargon such as "survivor" or "ledger", and the `--what` text of another run. The message
+  says what to write instead. The rules are in `cluster/run_about.py`.
+* **Checked twice:** by `test.sh`, `job.py` and `deploy.sh`, and again by the worker for a run
+  started in another way. A run that already began goes on.
+* **What it cannot check:** whether the text is true or useful. Read it once as Drew would.
+* **Corrections:** `docs/test_notes.json` holds the texts of the self-tests and of runs from before
+  this rule. An entry there under a run's id replaces the run's own text.
+
+The commands below leave the three options out to stay short.
+
 ## On your own PC
 
 `cluster/ops/test.sh` starts and ends a run on this machine's node (`PROVIDER=local`). It
@@ -25,6 +49,9 @@ costs nothing and starts no cloud machine. In WSL, from `cluster/ops/`:
 * **Code:** `start` first updates the node to `PISOT_REF`. It refuses if the code is still too
   old to know test runs, because such code would do the cells as proof work.
 * **Alone:** the node uses no S3 queue unless you add `--shared`.
+* **Only some cells:** `--cells B13.1.7,B13.1.8` instead of `--t` (or with it) searches just
+  those. `B13.1.7` is case B, t=13, δ=1, L=7. The dashboard then shows only these cells.
+  It works the same on a cloud node, and in jobs (`docs/JOBS.md`).
 * **Keep `wait` open:** WSL shuts down, and stops the node with it, when nothing in it is open.
   Nothing is lost; `start.sh local-pc` resumes.
 * **Dashboard:** the cluster file needs `PISOT_STATUS_S3_URI` ending in `/status_local_pc.json`.
@@ -75,6 +102,7 @@ PISOT_MODE=speculative
 PISOT_SPECULATIVE_RUN_ID=t10-steal-1
 PISOT_TEST_KIND=smoke
 PISOT_TEST_BY=Drew
+PISOT_TEST_ABOUT=<printed by python3 cluster/run_about.py --what ... --learn ... --series ...>
 PISOT_T_MIN=10
 PISOT_T_MAX=10
 PISOT_SUB_TIMEOUT=2
@@ -246,9 +274,9 @@ A `TEST 1` row under the normal one, for each t of the run. A second run at the 
 `TEST 2`, in its own color.
 
 Each run also has a Testing Checkpoints box, with what kind of test it is, its rows again,
-the cells it is working on and its own event counts. Point at `‹ about` next to
-the kind (or tap it) to read what the run tests, on which cells, and how its answers are judged.
-The texts are `TEST_ABOUT` in `docs/dashboard.html`. Production
+the cells it is working on and its own event counts. Point at `‹ about` left of
+the kind (or tap it) to read what is going on, what we will learn and what larger set of tests it
+belongs to. The text opens left of the page, or below the button in a narrow window. Production
 Checkpoints and the counts under the heatmap are proof work only.
 
 A row is drawn by the same code, so colors, exclusions,

@@ -1037,7 +1037,7 @@ def _test_run_state():
             # so if these differ.
             'cells_sha': hashlib.sha256(json.dumps(sorted(keys)).encode())
                          .hexdigest()[:12] if keys else None,
-            'kind': run.get('kind'), 'by': run.get('by'),
+            'kind': run.get('kind'), 'by': run.get('by'), 'about': run.get('about'),
             'searcher': run.get('searcher'), 'verifier': run.get('verifier'),
             'started_ts': run.get('started_ts'),
             # 'survivors' for a checker run (check_run.py), and its totals.
@@ -1519,6 +1519,8 @@ def _pulse_recent(recent):
 def pulse_payload(full, feed, interval, period):
     """The per-second pulse for the relay: a subset of the full status."""
     p = {k: full[k] for k in PULSE_FIELDS if k in full}
+    if isinstance(p.get('test_run'), dict):       # the page keeps the description from the full file
+        p['test_run'] = {k: v for k, v in p['test_run'].items() if k != 'about'}
     af = full.get('action_feed') or {}
     p['action_feed'] = {'counts': af.get('counts', {}),
                         'recent': _pulse_recent(af.get('recent')),

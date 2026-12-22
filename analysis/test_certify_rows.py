@@ -109,7 +109,8 @@ def test_check_mode_and_committed_file():
         with open(ledger, 'w') as f:
             for k in keys:
                 f.write(json.dumps(_row(k, [((1, 2), 'ERROR')])) + '\n')
-        args = ['--ledger', ledger, '--recheck', recert, '--out', out]
+        args = ['--ledger', ledger, '--recheck', recert, '--out', out,
+                '--archive', os.path.join(tmp, 'archive')]
         assert cr.main(args) == 0
         assert T not in [r['t'] for r in json.load(open(out))['certified']]
         assert cr.main(args + ['--check']) == 0
@@ -124,6 +125,52 @@ def test_check_mode_and_committed_file():
     # The committed docs/certified_rows.json must match the committed data.
     assert cr.main(['--check']) == 0
     print('[ok] --check detects stale output; committed file is current')
+
+
+def test_archived_cells_count_as_ledger_records():
+    import ledger_archive as la
+    tmp = tempfile.mkdtemp()
+    try:
+        keys = sorted(ws._expected_keys(T, cr.capped))
+        ledger = os.path.join(tmp, 'ledger.jsonl')
+        archive = os.path.join(tmp, 'archive')
+        out = os.path.join(tmp, 'rows.json')
+        recs = [_row(k, [((1, 2), 'EMPTY')]) for k in keys]
+        with open(ledger, 'w') as f:          # all but two cells in the main file
+            for r in recs[2:]:
+                f.write(json.dumps(r) + '\n')
+        args = ['--ledger', ledger, '--recheck', os.path.join(tmp, 'none'),
+                '--archive', archive, '--out', out]
+        assert cr.main(args) == 0
+        assert T not in [r['t'] for r in json.load(open(out))['certified']]
+        done = []
+        for r in recs[:2]:                    # the other two as S3 done records
+            p = os.path.join(tmp, la.cell_name(r['case'], r['t'], r['delta'], r['L']) + '.json')
+            with open(p, 'w') as f:
+                json.dump(r, f)
+            done.append(p)
+        # A done record already in the main file is skipped, not archived.
+        p = os.path.join(tmp, 'dup.json')
+        with open(p, 'w') as f:
+            json.dump(recs[2], f)
+        assert la.add(done + [p], ledger, archive) == 0
+        assert len(la.archive_files(archive)) == 2
+        assert la.read_text(la.archive_files(archive)[0]) == json.dumps(la.read_record(la.archive_files(archive)[0]))
+        assert la.add(done, ledger, archive) == 0           # idempotent
+        assert cr.main(args + ['--check']) == 1              # archive changed: stale
+        assert cr.main(args) == 0
+        doc = json.load(open(out))
+        assert T in [r['t'] for r in doc['certified']], doc['not_certified']
+        assert len(doc['inputs']['ledger_archive']) == 2
+        # Same bytes every time: no timestamp or file name in the gzip header.
+        assert la.encode(recs[0]) == la.encode(json.loads(json.dumps(recs[0])))
+        # A different record for an archived cell is refused.
+        with open(done[0], 'w') as f:
+            json.dump(_row(keys[0], [((9, 9), 'EMPTY')]), f)
+        assert la.add(done[:1], ledger, archive) == 1
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print('[ok] archived cells count as ledger records')
 
 
 def test_watch_status_uses_recheck_evidence():
@@ -152,5 +199,6 @@ def test_watch_status_uses_recheck_evidence():
 if __name__ == '__main__':
     test_rules()
     test_check_mode_and_committed_file()
+    test_archived_cells_count_as_ledger_records()
     test_watch_status_uses_recheck_evidence()
     print('all certify_rows checks passed')

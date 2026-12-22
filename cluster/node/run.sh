@@ -92,6 +92,25 @@ case "$MODE" in
       WORKER="$CODE/muse-resume/pipeline/worker.py"
       log "searcher ${PISOT_TEST_SEARCHER_LABEL:-as checked out}, verifier ${PISOT_TEST_VERIFIER_LABEL:-as checked out}"
     fi
+    # Only some cells (PISOT_TEST_CELLS=B13.1.7,B13.1.8): the worker is given a list that
+    # excludes every other cell of the range, so the run plans, shows and finishes just
+    # these. Test runs only; a proof worker with such a list would skip the rest of the
+    # search and still look finished.
+    if [ -n "${PISOT_TEST_CELLS:-}" ] && [ -z "${PISOT_TEST_SURVIVORS:-}" ]; then
+      case "$PISOT_TEST_CELLS" in *[!AB0-9.,]*) log "bad PISOT_TEST_CELLS: write cells as B13.1.7,B13.1.8"; exit 2 ;; esac
+      case "${PISOT_CAPS_MODE:-certified}" in
+        certified|claimed) ;;
+        *) log "PISOT_TEST_CELLS needs PISOT_CAPS_MODE certified or claimed; ${PISOT_CAPS_MODE} would search every cell"; exit 2 ;;
+      esac
+      # shellcheck disable=SC2086  # the list is split on purpose; its characters were checked above
+      if ! python3 "$SRC/analysis/only_cells.py" --t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" \
+             ${PISOT_TEST_CELLS//,/ } > "$SPEC_DIR/only_cells.json.tmp" 2>>"$DATA/worker.log"; then
+        log "could not make the list for PISOT_TEST_CELLS=$PISOT_TEST_CELLS (see $DATA/worker.log)"; exit 2
+      fi
+      mv -f "$SPEC_DIR/only_cells.json.tmp" "$SPEC_DIR/only_cells.json"
+      export PISOT_EXCLUSIONS="$SPEC_DIR/only_cells.json"
+      log "only these cells: ${PISOT_TEST_CELLS//,/ }"
+    fi
     # A checker run: survivors from a file go to the verifier, no search. One node.
     if [ -n "${PISOT_TEST_SURVIVORS:-}" ]; then
       WORKER="${WORKER%worker.py}check_run.py"
@@ -102,6 +121,7 @@ esac
 
 SIG="${PISOT_T_MIN:-1}-${PISOT_T_MAX:-0}|${PISOT_S3_QUEUE:-}|${PISOT_SHARD:-}|${PISOT_CAPS_MODE:-certified}|mode=$MODE"
 [ "$MODE" = speculative ] && SIG="$SIG|run=${PISOT_SPECULATIVE_RUN_ID}"
+[ "$MODE" = speculative ] && [ -n "${PISOT_TEST_CELLS:-}" ] && SIG="$SIG|cells=${PISOT_TEST_CELLS}"
 ALREADY_DONE=0
 [ -f "$JOB_DONE" ] && [ "$(cat "$JOB_DONE")" = "$SIG" ] && ALREADY_DONE=1
 
@@ -163,7 +183,7 @@ self_test() {
     PISOT_TEST_KIND="post-$kind" PISOT_TEST_BY="$(printf %s "$NAME" | cut -c1-24)" \
     PISOT_T_MIN=8 PISOT_T_MAX="$tmax" PISOT_CAPS_MODE="$caps" PISOT_SUB_TIMEOUT="$timer" \
     PISOT_HOLD=0 PISOT_POWEROFF_WHEN_DONE=0 PISOT_NTFY_TOPIC= PISOT_TEST_SEARCHER= PISOT_TEST_VERIFIER= \
-    PISOT_TEST_SURVIVORS= \
+    PISOT_TEST_SURVIVORS= PISOT_TEST_ABOUT= \
     bash "$SELF" >>"$DATA/post.log" 2>&1 &
   pid=$!
   trap 'stop=1; kill -TERM "$pid" 2>/dev/null' TERM INT

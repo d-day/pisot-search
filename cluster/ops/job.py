@@ -2,14 +2,16 @@
 """Start, stop and list jobs for the nodes (docs/JOBS.md).
 
   job.py list                              jobs and nodes
-  job.py start bench-1 --t 9               a test job on any node
+  job.py start bench-1 --t 9 --what TEXT --learn TEXT --series TEXT
+                                           a test job on any node
   job.py start t14 --t 14 --proof --queue s3://<bucket>/queue/t14
   job.py start bench-1                     start a stopped job again, where it was
   job.py start bench-1 --priority 5        change its priority
   job.py stop bench-1                      nodes save their place and move on
   job.py show bench-1
 
-A job is a test unless you say --proof. The list's address comes from --jobs,
+A job is a test unless you say --proof. A new test job needs --what, --learn and
+--series in plain English: the dashboard shows them (cluster/run_about.py). The list's address comes from --jobs,
 $PISOT_JOBS or the file ~/.config/pisot/jobs_uri. This starts no machine: use
 cluster/ops/start.sh for that.
 """
@@ -21,12 +23,13 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import jobs as J  # noqa: E402
+import run_about  # noqa: E402
 
 URI_FILE = '~/.config/pisot/jobs_uri'
 FRESH_SEC = 900     # nodes report every 5 minutes
 # Settings of a job. Changing them halfway would mix two kinds of work in one run.
 FIXED = ('t_min', 't_max', 'proof', 'queue', 'caps_mode', 'sub_timeout', 'shared',
-         'kind', 'by', 'searcher', 'verifier', 'survivors', 'per_cell', 'enum_q')
+         'kind', 'by', 'searcher', 'verifier', 'survivors', 'per_cell', 'enum_q', 'cells')
 
 
 def jobs_uri(arg):
@@ -65,6 +68,12 @@ def enum_q(text):
 def wanted(a):
     """The settings given on the command line."""
     out = {}
+    cells = sorted({c for group in a.cells or [] for part in group for c in part.split(',') if c},
+                   key=J.cell_key)
+    if cells:
+        out['cells'] = cells
+        ts = [J.cell_key(c)[1] for c in cells]     # without --t the cells say which lines
+        out['t_min'], out['t_max'] = min(ts), max(ts)
     if a.t:
         out['t_min'], out['t_max'] = a.t
     for name in ('queue', 'caps_mode', 'sub_timeout', 'priority', 'kind', 'by',
@@ -77,6 +86,9 @@ def wanted(a):
         out['shared'] = False
     if a.node:
         out['nodes'] = sorted(set(a.node))
+    about = {k: getattr(a, k) for k in run_about.LIMITS if getattr(a, k) is not None}
+    if about:
+        out['about'] = about
     if a.enum_q:
         out['enum_q'] = dict(a.enum_q)
     return out
@@ -87,8 +99,11 @@ def start(store, a, now):
     old = store.get(a.id)
     if old is None:
         if 't_min' not in want:
-            sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9 or --t 12-13')
-        job = J.check(dict(want, id=a.id, created_ts=now, started_ts=now))
+            sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9, --t 12-13 or --cells B13.1.7')
+        job = J.check(dict(want, id=a.id, created_ts=now, started_ts=now, about={}))
+        if not job['proof']:
+            others = [(k, j['about']) for k, j in store.jobs()[0].items() if j['about']]
+            job['about'] = run_about.check(want.get('about', {}), others + run_about.noted(a.id))
         if not store.add(job):
             sys.exit(f'error: could not add {a.id}: S3 refused the write, or the id was just taken')
         print(f'{a.id}: added as a {"PROOF" if job["proof"] else "test"} job')
@@ -100,6 +115,8 @@ def start(store, a, now):
         if old['state'] == 'done':
             sys.exit(f'error: {a.id} is done. To run the same work again, use a new id.')
         extra = {k: v for k, v in want.items() if k not in FIXED}
+        if 'about' in extra:        # one answer can be corrected on its own
+            extra['about'] = run_about.check(dict(old['about'], **extra['about']))
 
         def edit(j):
             if j['state'] == 'done':
@@ -136,6 +153,7 @@ def listing(jobs, bad, nodes, now, everything=False):
             gave_up = sorted(n for n, r in nodes.items() if j['id'] in (r.get('given_up') or {}))
             out.append(f'{state:<8} {"PROOF" if j["proof"] else "test":<6} {j["id"]:<28} {t:<9} '
                        f'priority {j["priority"]:<4}'
+                       + (f' {len(j["cells"])} cell(s) only' if j['cells'] else '')
                        + (f' on {", ".join(on)}' if on else ' waiting' if state == 'on' else '')
                        + (f' only for {", ".join(j["nodes"])}' if j['nodes'] else '')
                        + (f' GIVEN UP by {", ".join(gave_up)}' if gave_up else ''))
@@ -166,6 +184,9 @@ def parser():
     p = sub.add_parser('start', help='add a job, start it again, or change its priority')
     p.add_argument('id')
     p.add_argument('--t', type=t_range, help='what to search: 9 or 12-13')
+    p.add_argument('--cells', nargs='+', action='append', metavar='CELL',
+                   help='only these cells, test jobs only: B13.1.7 is case B, t=13, delta 1, L=7. '
+                        'Without --t the lines come from the cells')
     p.add_argument('--proof', action='store_true', help='counts toward the proof (needs --queue)')
     p.add_argument('--queue', help='the proof queue of a proof job')
     p.add_argument('--priority', type=int, help='higher goes first and interrupts lower (default 0)')
@@ -175,6 +196,9 @@ def parser():
     p.add_argument('--sub-timeout', type=int, help='seconds before a piece is split (default 120)')
     p.add_argument('--kind', help='dashboard label: smoke, benchmark, verification, eta')
     p.add_argument('--by', help='who started it, for the dashboard')
+    p.add_argument('--what', help='a new test: what is going on and why, in plain English')
+    p.add_argument('--learn', help='a new test: what we will know afterwards')
+    p.add_argument('--series', help='a new test: the larger set of tests it belongs to, or that it stands alone')
     p.add_argument('--searcher', help='enum_q.c of this commit')
     p.add_argument('--verifier', help='pisot_solver.py of this commit')
     p.add_argument('--survivors', help='checker run: give the survivors in this file (path in the repository) '
@@ -210,14 +234,14 @@ def main(argv=None):
             if job is None:
                 sys.exit(f'error: no job {a.id}, or it cannot be read')
             print(json.dumps(dict(job, owner=None if job['shared'] else store.owner(a.id),
-                                  cells=J.queue_of(store.uri, job) or 'on its node'), indent=2))
+                                  cells_kept=J.queue_of(store.uri, job) or 'on its node'), indent=2))
         elif a.cmd == 'release':
             job = store.get(a.id)
             if job is None or job['shared'] or job['state'] == 'on':
                 sys.exit(f'error: {a.id} must be an --alone job that is stopped first')
             store.release(a.id)
             print(f'{a.id}: any node may take it now, starting from zero')
-    except (J.BadJob, J.S3Transient, RuntimeError) as e:
+    except (J.BadJob, run_about.BadAbout, J.S3Transient, RuntimeError) as e:
         sys.exit(f'error: {e}')
     return 0
 

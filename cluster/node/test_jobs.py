@@ -60,6 +60,24 @@ class Format(unittest.TestCase):
             with self.subTest(kw), self.assertRaises(J.BadJob):
                 J.check(job(**dict(good, **kw)))
 
+    def test_a_job_for_some_cells(self):
+        cells = ['B9.1.3', 'A10.0.2']
+        good = J.check(job(t_max=10, cells=cells))
+        self.assertEqual(good['cells'], cells)
+        env = J.job_env({'PISOT_TEST_CELLS': 'A8.0.2'}, 'n1', URI, good)
+        self.assertEqual(env['PISOT_TEST_CELLS'], 'B9.1.3,A10.0.2')
+        self.assertEqual(J.job_env({'PISOT_TEST_CELLS': 'A8.0.2'}, 'n1', URI, J.check(job()))['PISOT_TEST_CELLS'], '')
+        self.assertNotIn('PISOT_TEST_CELLS', J.job_env({}, 'n1', URI, J.check(job(proof=True, queue=PROOF_Q))))
+        for kw in (dict(cells='B9.1.3'), dict(cells=['B9.1']), dict(cells=['C9.1.3']), dict(cells=['B9.2.3']),
+                   dict(cells=['B9.1.1']), dict(cells=['B9.1.61']), dict(cells=['B09.1.3']), dict(cells=[['B', 9, 1, 3]]),
+                   dict(cells=['B9.1.3', 'B9.1.3']), dict(cells=['B10.1.3']), dict(cells=['B9.1.3 ']),
+                   dict(cells=['B9.1.3'], caps_mode='none'), dict(cells=['B9.1.3'], caps_mode='large'),
+                   dict(cells=['B9.1.3'], shared=False, survivors='analysis/s.jsonl'),
+                   dict(cells=['B9.1.3'], proof=True, queue=PROOF_Q),
+                   dict(cells=['B9.1.%d' % L for L in range(2, 61)] * 7)):
+            with self.subTest(kw), self.assertRaises(J.BadJob):
+                J.check(job(**kw))
+
     def test_environment_comes_from_the_job_alone(self):
         left_over = {'PISOT_MODE': 'speculative', 'PISOT_SPECULATIVE_RUN_ID': 'old', 'PISOT_T_MIN': '3',
                      'PISOT_TEST_SEARCHER': 'old', 'PISOT_SHARD': '0/2', 'PISOT_HOLD': '1', 'PISOT_JOBS': URI,
@@ -176,6 +194,10 @@ class Nodes(unittest.TestCase):
         return p
 
     def job(self, *args):
+        if args[0] == 'start' and ('--t' in args or '--cells' in args) and '--proof' not in args and '--what' not in args:
+            args += ('--what', f'The small rows are searched for the job called {args[1]}, to try out the job list.',
+                     '--learn', 'Whether the machines take the jobs in the right order and finish every one.',
+                     '--series', 'This test stands alone and has no follow-up.')
         return subprocess.run([sys.executable, os.path.join(REPO, 'cluster', 'ops', 'job.py'), '--jobs', URI, *args],
                               capture_output=True, text=True, env=self.env, check=False)
 
@@ -222,6 +244,7 @@ class Nodes(unittest.TestCase):
         test, proof = self.seen('n1', 'one'), self.seen('n1', 'two')
         self.assertIn('s3://bucket/queue/test-runs/one', test['argv'])
         self.assertIn('--test-run', test['argv'])
+        self.assertIn('job called one', J.run_about.decode(test['env']['PISOT_TEST_ABOUT'])['what'])
         self.assertEqual(test['env']['PISOT_RUN_MODE'], 'speculative')
         self.assertIn(PROOF_Q, proof['argv'])
         self.assertNotIn('--test-run', proof['argv'])
@@ -385,6 +408,32 @@ class Nodes(unittest.TestCase):
             self.assertEqual(f.read().count("new code: starting again"), 1)
         self.assertIsNone(n.poll())                      # the same process: systemd sees no restart
 
+    def test_a_job_for_some_cells_gives_the_worker_only_those(self):
+        os.makedirs(os.path.join(self.t, 'src', 'analysis'))
+        shutil.copy(os.path.join(REPO, 'analysis', 'only_cells.py'), os.path.join(self.t, 'src', 'analysis'))
+        out = self.ok('start', 'c1', '--cells', 'B10.1.3', 'A9.0.2,B9.1.4', '--kind', 'smoke')
+        self.assertIn('added as a test job', out)
+        j = self.store.get('c1')
+        self.assertEqual((j['cells'], j['t_min'], j['t_max']), (['A9.0.2', 'B9.1.4', 'B10.1.3'], 9, 10))
+        self.assertIn('3 cell(s) only', self.ok('list'))
+        self.assertNotEqual(self.job('start', 'c1', '--cells', 'A9.0.2').returncode, 0)      # settings are fixed
+        self.assertNotEqual(self.job('start', 'c2', '--cells', 'B9.1.4', '--t', '10').returncode, 0)
+        self.assertNotEqual(self.job('start', 'c3', '--cells', 'B9.1.4', '--proof', '--queue', PROOF_Q).returncode, 0)
+        self.node()
+        self.until('n1 c1 started')
+        seen = self.seen('n1', 'c1')
+        self.assertEqual(seen['argv'][seen['argv'].index('--t-min') + 1], '9')
+        with open(seen['env']['PISOT_EXCLUSIONS']) as f:
+            excluded = {tuple(c) for c in json.load(f)['exclude']}
+        kept = {(c, t, d, L) for t in (9, 10) for L in range(2, 61) for c in 'AB' for d in (0, 1)} - excluded
+        self.assertEqual(kept, {('A', 9, 0, 2), ('B', 9, 1, 4), ('B', 10, 1, 3)})
+        self.assertIn('speculative/c1/', seen['env']['PISOT_EXCLUSIONS'])
+        # A job without cells on the same node afterwards gets no such list.
+        self.ok('start', 'all', '--t', '9')
+        self.write('end.c1', '0')
+        self.until('n1 all started')
+        self.assertNotIn('PISOT_EXCLUSIONS', self.seen('n1', 'all')['env'])
+
     def test_hold_still_means_no_work(self):
         self.ok('start', 'a', '--t', '9')
         n = self.node(PISOT_HOLD='1')
@@ -407,6 +456,14 @@ class Nodes(unittest.TestCase):
             self.assertIn(why, p.stderr)
         self.store.finish('a', self.store.get('a')['started_ts'])
         self.assertIn('is done', self.job('start', 'a').stderr)
+        # A new test needs its description; the text of another job will not do.
+        p = self.job('start', 'q', '--t', '9', '--what', 'Runs enum_q.')
+        self.assertIn('what: "enum_q" is a name from the code', p.stderr)
+        self.assertIn('learn: missing', p.stderr)
+        a = self.store.get('a')['about']
+        p = self.job('start', 'q', '--t', '9', '--what', a['what'], '--learn', a['learn'], '--series', a['series'])
+        self.assertIn('the same text as run a', p.stderr)
+        self.assertIsNone(self.store.get('q'))
 
 
 class Rules(unittest.TestCase):

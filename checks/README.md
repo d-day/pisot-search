@@ -1,21 +1,23 @@
 # Repository checks
 
-Four checks that turn rules in [AGENTS.md](../AGENTS.md) into automated tests. They use only the Python standard library and git.
+Five checks that turn rules in [AGENTS.md](../AGENTS.md) into automated tests. They use only the Python standard library and git.
 
 | Check | Command | On failure |
 |---|---|---|
 | **Secret scan** | `make check-secrets` | Fails the build |
 | **Results ledger guard** | `make check-results` | Fails the build |
 | **Survivor check** | `make check-survivors` | Fails the build |
+| **Test descriptions** | `make check-test-notes` | Fails the build |
 | **Docs lint** | `make check-docs` | Warns only |
 
-Run all four with `make check`. GitHub Actions runs them on every pull request and every push to `main`, alongside `make test`.
+Run all five with `make check`. GitHub Actions runs them on every pull request and every push to `main`, alongside `make test`.
 
 ## What each one checks
 
 - **Secret scan:** lines added since the base. It catches cloud keys, tokens, private keys, real-looking EC2 instance IDs, AWS account IDs in ARNs or bucket URLs, literal ntfy topics, and files such as `*.pem` or real `cluster/ops/clusters/*.env`. Placeholders like `i-0123456789abcdef0` pass.
-- **Results ledger guard:** `muse-resume/pipeline/q_search_results.jsonl`. Every line must be exactly as `json.dumps` writes it, with no repeated task. Against the base, no task may disappear and no existing survivor set may change.
+- **Results ledger guard:** `muse-resume/pipeline/q_search_results.jsonl`. Every line must be exactly as `json.dumps` writes it, with no repeated task. Against the base, no task may disappear and no existing survivor set may change. Cells archived in `muse-resume/pipeline/ledger/` (one gzip file per cell, `cluster/ledger_archive.py`) must hold one such line for the cell their name says, may not also be in the main file, and are never changed or removed.
 - **Survivor check:** every survivor in the ledger. The saved polynomial must be exactly the one its $Q$ gives, tested without the pipeline's code. Degree, bounds and LLL status must fit too. Repeated survivors are only noted. It does not show that the search found every candidate, and it does not redo the LLL step.
+- **Test descriptions:** `docs/test_notes.json`, by the rules every test run's description must meet (`cluster/run_about.py`): three answers, short sentences, no code words, no text copied from another run.
 - **Docs lint:** Markdown files added or changed since the base. It warns about prose paragraphs over 3 sentences or 50 words.
 
 ## Choosing the base

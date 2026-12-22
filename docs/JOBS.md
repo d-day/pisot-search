@@ -12,6 +12,7 @@ without it, the node works from `PISOT_MODE` and `PISOT_T_MIN`/`PISOT_T_MAX` as 
 ```
 python3 cluster/ops/job.py list
 python3 cluster/ops/job.py start bench-1 --t 9 --kind benchmark --by Drew --alone
+python3 cluster/ops/job.py start redo-1 --cells B13.1.7 B13.1.8 --kind verification --by Drew
 python3 cluster/ops/job.py start t14 --t 14 --proof --queue s3://<bucket>/queue/t14
 python3 cluster/ops/job.py start bench-1 --priority 5    # interrupts anything lower
 python3 cluster/ops/job.py stop bench-1                  # its place is saved
@@ -21,13 +22,19 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
 * **A job is a test unless you say `--proof`.** A proof job also has to name its queue.
 * **Starting a job starts no machine.** Use `cluster/ops/start.sh`. The command says when no
   node that could take the job has reported lately.
+* **A new test job needs `--what`, `--learn` and `--series`,** in plain English for the dashboard
+  (`docs/TEST_RUNS.md`). The examples here leave them out.
 * **`--alone`** gives the whole job to one node, for benchmarks. Otherwise nodes share the cells.
+* **`--cells B13.1.7 B13.1.8`** searches only those cells, in test jobs only. A cell is written
+  CASE T.DELTA.L: `B13.1.7` is case B, t=13, δ=1, L=7. Without `--t` the cells say which lines.
+  A cell the search would skip anyway (one past the L cap) is still skipped. Put the options
+  after the id. A proof job cannot name cells: it would skip the rest and still look finished.
 * **`--node aws-east1`** limits a job to that node. Repeat it for more nodes.
 * **`--searcher`, `--verifier` and `--enum-q`** swap code or searcher switches, in test jobs only
   (`docs/TEST_RUNS.md`).
 * **`--survivors <file>`** makes a checker run: known survivors go to the verifier, no search.
 * **Settings are fixed once a job exists.** To search something else, use a new id. Priority,
-  nodes and the note can change.
+  nodes, the note and the description can change.
 
 ## What a node does
 

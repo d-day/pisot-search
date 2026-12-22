@@ -14,13 +14,19 @@ pipeline guarantee when they write the file:
   * no existing row's survivor set changes (merge_results.py refuses that too).
 
 Other fields of an existing row may change (merge order); those are reported, not failed.
+
+Cells too large for that file live beside it, one gzip file per cell
+(muse-resume/pipeline/ledger/t<t>/<cell>.json.gz, see cluster/ledger_archive.py).
+Each must hold one json.dumps line for the cell its name says, a cell may not be in
+both places or archived twice, and an archived file is never changed or removed.
 Exit 1 on any failure.
 """
-import argparse, json, os, sys
+import argparse, glob, gzip, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gitdiff import annotate, changed_files, resolve_base, show
 
 PATH = 'muse-resume/pipeline/q_search_results.jsonl'
+ARCHIVE = 'muse-resume/pipeline/ledger'
 REQUIRED = ('case', 't', 'delta', 'L', 'survivors')
 
 
@@ -72,6 +78,43 @@ def compare(base_rows, head_rows):
     return errors, notes
 
 
+def archive_files(archive=ARCHIVE):
+    return sorted(glob.glob(os.path.join(archive, 't*', '*.json.gz')))
+
+
+def check_archive(head_rows, archive=ARCHIVE):
+    """Return ([(path, message)], number of archived cells)."""
+    problems, seen = [], {}
+    files = archive_files(archive)
+    for path in files:
+        path = path.replace(os.sep, '/')
+        try:
+            with gzip.open(path, 'rt', encoding='utf-8', newline='') as f:
+                text = f.read()
+        except (OSError, EOFError, UnicodeDecodeError) as e:
+            problems.append((path, f'not a readable gzip file ({e})'))
+            continue
+        if text.endswith('\n'):
+            text = text[:-1]
+        rows, bad = parse(text)
+        problems += [(path, msg) for _, msg in bad]
+        if '\n' in text or len(rows) != 1:
+            if not bad:
+                problems.append((path, 'must hold exactly one ledger line'))
+            continue
+        (key, _), = rows.items()
+        case, t, delta, L = key
+        want = f'{archive}/t{t}/{case}_{t}_d{delta}_L{L}.json.gz'
+        if os.path.normpath(path) != os.path.normpath(want):
+            problems.append((path, f'holds task {key}; it belongs in {want}'))
+        if key in head_rows:
+            problems.append((path, f'task {key} is also in {PATH}'))
+        if key in seen:
+            problems.append((path, f'task {key} is archived twice (also {seen[key]})'))
+        seen[key] = path
+    return problems, len(files)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--base', default='')
@@ -84,7 +127,15 @@ def main(argv=None):
     for line, msg in problems:
         fails += 1
         annotate('error', PATH, line, msg)
+    archive_problems, n_archived = check_archive(head_rows)
+    for path, msg in archive_problems:
+        fails += 1
+        annotate('error', path, 0, msg)
     base = resolve_base(a.base)
+    for path in changed_files(base, 'DMRT'):
+        if path.startswith(ARCHIVE + '/'):
+            fails += 1
+            annotate('error', path, 0, 'archived ledger files are never changed, moved or removed')
     if base and PATH in changed_files(base, 'MD'):
         old = show(base, PATH)
         if old is not None:
@@ -96,7 +147,7 @@ def main(argv=None):
             for line, msg in notes[:20]:
                 annotate('notice', PATH, line, msg)
             print(f'results guard: {len(head_rows) - len(base_rows):+d} task(s) since {base}')
-    print(f'results guard: {len(head_rows)} task(s), {fails} problem(s)')
+    print(f'results guard: {len(head_rows)} task(s) + {n_archived} archived, {fails} problem(s)')
     return 1 if fails else 0
 
 

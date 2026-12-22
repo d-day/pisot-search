@@ -88,6 +88,9 @@ deploy_local() {
 }
 
 do_deploy() {
+  # The worker refuses a test without a description; say so before a machine is paid for.
+  [ "${PISOT_MODE:-}" != speculative ] || [ -n "${PISOT_TEST_ABOUT:-}" ] \
+    || die "a test run needs a plain-English description, PISOT_TEST_ABOUT: make the line with cluster/run_about.py (docs/TEST_RUNS.md)"
   node_exists && die "$CLUSTER: a node already exists (state: $(node_state)); use start.sh, or teardown.sh first"
   case "$PROVIDER" in aws) deploy_aws ;; gcp) deploy_gcp ;; local) deploy_local ;; esac
   [ "$NO_WAIT" = 1 ] && return 0
