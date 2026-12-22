@@ -62,6 +62,10 @@ Anything that runs the searcher or the verifier on cells, slices or survivors. T
 
 Run these as a test run ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)) or a job ([docs/JOBS.md](docs/JOBS.md)), on the PC's own node or on cluster nodes. Do not run them with one-off scripts in a shell. If neither a test run nor a job can express the work, stop and tell Drew what is missing; do not fall back to a script.
 
+- **Start every test run with `cluster/ops/test.sh`** (jobs: `cluster/ops/job.py`). Never put a node in test mode yourself, by writing its `test.env` or a systemd drop-in or by running your own driver script. A node in test mode does show on the dashboard, but that route skips the harness's answer check, `report.md` and result copy.
+- **Re-read this section before every new test,** also when continuing earlier work. A driver script left over from an earlier run is not a reason to skip the harness.
+- **Stops and restarts:** stop with `test.sh <node> end`, then `test.sh <node> start` again with the same `--run-id`: the run resumes where it stopped. Repeat for several stops.
+
 ### Before you start: propose, then wait
 
 Give Drew one proposal and wait for his choice. It has four parts:
