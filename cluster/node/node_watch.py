@@ -78,22 +78,11 @@ class Cloud:
 
 
 def interruption_notice(ev):
-    when = ev['time'][11:16] + ' UTC' if len(ev['time']) >= 16 else 'now'
-    if ev['cloud'] == 'aws':
-        lines = [f"AWS will {ev['action']} it", f'at {when}', 'Progress is checkpointed']
-        if ev['action'] in ('stop', 'hibernate'):
-            lines += ['AWS restarts it when', 'capacity returns']
-        else:
-            lines += ['It will not come back']
-    else:
-        lines = ['GCP is preempting it', 'Progress is checkpointed', 'It stays stopped:',
-                 'restart with ops/start.sh']
-    return 'spot interruption', '\n'.join(lines)
+    return pisot_ntfy.spot_interruption(ev['cloud'], ev['action'], ev['time'])
 
 
 def disk_notice(path, free, total):
-    return 'disk nearly full', (f'{free / 2**30:.1f} GB free ({100 * free / total:.0f}%)\n'
-                                f'on {path}\nThe worker may fail soon')
+    return pisot_ntfy.disk_nearly_full(free, total, path)
 
 
 class DiskWatch:
@@ -102,7 +91,7 @@ class DiskWatch:
         self.sent = os.path.exists(marker)
 
     def check(self, usage=shutil.disk_usage):
-        """A (title, body) notice to send, or None."""
+        """A pisot_ntfy.Notice to send, or None."""
         u = usage(self.path)
         frac = u.free / u.total if u.total else 1.0
         if frac >= 1.5 * self.warn and self.sent:
@@ -135,15 +124,15 @@ def run(a, cloud=None, disk=None, notify=pisot_ntfy.send, sleep=time.sleep, now=
             ev = cloud.interruption()
             if ev:
                 warned_spot = True
-                title, body = interruption_notice(ev)
-                print(f'{title}: {body!r}', flush=True)
-                notify(title, body, priority='high', tags='warning')
+                n = interruption_notice(ev)
+                print(f'{n.text}: {n.body!r}', flush=True)
+                notify(n.text, n.body, priority=n.priority, tags=n.tags)
         if now() >= next_disk:
             next_disk = now() + a.disk_every
             n = disk.check()
             if n:
-                print(f'{n[0]}: {n[1]!r}', flush=True)
-                notify(n[0], n[1], priority='high', tags='floppy_disk')
+                print(f'{n.text}: {n.body!r}', flush=True)
+                notify(n.text, n.body, priority=n.priority, tags=n.tags)
         sleep(a.spot_every)
     return 0
 

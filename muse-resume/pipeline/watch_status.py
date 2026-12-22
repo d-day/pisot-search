@@ -1087,14 +1087,14 @@ def send_telegram(token, chat_id, text):
         return json.loads(resp.read().decode('utf-8'))
 
 
-def send_ntfy(topic, text, title=None, priority='default'):
+def send_ntfy(topic, text, title=None, priority='default', tags=''):
     url = f'https://ntfy.sh/{urllib.parse.quote(topic)}'
-    import pisot_ntfy  # titles name the node: "<node>: <title>"
-    t_str = pisot_ntfy.title_for(title or f"Pisot [{time.strftime('%H:%M')}]")
+    import pisot_ntfy  # the node is the title; emoji and headline lead the body
+    data = pisot_ntfy.layout(title or f"status {time.strftime('%H:%M')}", text, tags)
     req = urllib.request.Request(
         url,
-        data=text.encode('utf-8'),
-        headers={'Title': t_str, 'Priority': priority},
+        data=data.encode('utf-8'),
+        headers={'Title': pisot_ntfy.node_name(), 'Priority': priority},
         method='POST',
     )
     with urllib.request.urlopen(req, timeout=15) as resp:
@@ -2121,6 +2121,8 @@ def main():
 
         alert_title = None
         alert_prio = 'default'
+        alert_tags = ''
+        alert_body = None
         if args.ntfy_alerts_only:
             # Strict alerts-only policy: ONLY ping ntfy on a newly discovered valid Pisot
             should_notify = new_valid or new_test_valid
@@ -2130,11 +2132,13 @@ def main():
             should_notify = (new_valid or new_test_valid
                              or notify_gate.ready(force=first))
         if new_valid:
-            alert_title = f"!!! VALID PISOT FOUND ({cur_valid}) !!!"
-            alert_prio = 'urgent'
+            import pisot_ntfy   # wording and layout of the alert live there
+            n = pisot_ntfy.pisot_found(cur_valid)
+            alert_title, alert_prio, alert_tags, alert_body = n.text, n.priority, n.tags, n.body
         elif new_test_valid:
-            alert_title = f'test run {TEST_RUN_ID}: valid Pisot reported ({cur_test_valid})'
-            alert_prio = 'high'
+            import pisot_ntfy
+            n = pisot_ntfy.pisot_found_test(cur_test_valid, TEST_RUN_ID)
+            alert_title, alert_prio, alert_tags, alert_body = n.text, n.priority, n.tags, n.body
         if not should_notify:
             return
         msg = msg or format_snapshot(st)
@@ -2145,7 +2149,8 @@ def main():
                 print(f'  [warn] telegram send failed: {e}', flush=True)
         if args.ntfy_topic:
             try:
-                send_ntfy(args.ntfy_topic, msg, title=alert_title, priority=alert_prio)
+                send_ntfy(args.ntfy_topic, alert_body or msg, title=alert_title,
+                          priority=alert_prio, tags=alert_tags)
             except Exception as e:
                 print(f'  [warn] ntfy send failed: {e}', flush=True)
 
