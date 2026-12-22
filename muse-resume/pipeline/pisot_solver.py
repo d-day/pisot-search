@@ -92,7 +92,7 @@ def roots_outside_unit_circle(P):
         # (2z + 1) adds one root at -1/2, inside the circle, and breaks the
         # |leading| == |constant| tie that every unit polynomial has.
         return _astra_verify.outside(_astra_verify.mul(list(P), [2, 1]))
-    except (AssertionError, ZeroDivisionError):
+    except ArithmeticError:   # a tie, or a zero polynomial from one
         return None
 
 

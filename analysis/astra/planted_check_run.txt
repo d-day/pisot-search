@@ -1,0 +1,101 @@
+... 500 Pisot polynomials so far
+... 1000 Pisot polynomials so far
+... 1500 Pisot polynomials so far
+... 2000 Pisot polynomials so far
+... 2500 Pisot polynomials so far
+... 3000 Pisot polynomials so far
+... 3500 Pisot polynomials so far
+... 4000 Pisot polynomials so far
+... 4500 Pisot polynomials so far
+... 5000 Pisot polynomials so far
+... 500 Pisot polynomials so far
+... 1000 Pisot polynomials so far
+... 1500 Pisot polynomials so far
+... 2000 Pisot polynomials so far
+... 2500 Pisot polynomials so far
+... 500 Pisot polynomials so far
+... 1000 Pisot polynomials so far
+... 1500 Pisot polynomials so far
+... 2000 Pisot polynomials so far
+... 2500 Pisot polynomials so far
+... 500 Pisot polynomials so far
+... 1000 Pisot polynomials so far
+... 1500 Pisot polynomials so far
+... 2000 Pisot polynomials so far
+... 2500 Pisot polynomials so far
+... 500 Pisot polynomials so far
+... 1000 Pisot polynomials so far
+... 1500 Pisot polynomials so far
+... 2000 Pisot polynomials so far
+... 2500 Pisot polynomials so far
+... 500 Pisot polynomials so far
+... 1000 Pisot polynomials so far
+... 1500 Pisot polynomials so far
+... 2000 Pisot polynomials so far
+... 2500 Pisot polynomials so far
+... 500 Pisot polynomials so far
+... 1000 Pisot polynomials so far
+... 1500 Pisot polynomials so far
+... 2000 Pisot polynomials so far
+... 2500 Pisot polynomials so far
+... 500 Pisot polynomials so far
+... 1000 Pisot polynomials so far
+... 1500 Pisot polynomials so far
+... 2000 Pisot polynomials so far
+... 2500 Pisot polynomials so far
+... 500 Pisot polynomials so far
+... 1000 Pisot polynomials so far
+... 1500 Pisot polynomials so far
+... 2000 Pisot polynomials so far
+... 2500 Pisot polynomials so far
+    1330  full: kept
+     541  full: no answer (no free pole)
+    4599  path: kept
+     543  path: no answer (no free pole)
+    5142  pisot
+   25073  skipped: root count tie
+  248898  tried
+kept on its own path, by source / degree / case / delta:
+     149  family degree 13-20 case A delta 0
+     173  family degree 13-20 case A delta 1
+     257  family degree 13-20 case B delta 0
+     355  family degree 13-20 case B delta 1
+     303  family degree 21-38 case A delta 0
+     319  family degree 21-38 case A delta 1
+     478  family degree 21-38 case B delta 0
+     706  family degree 21-38 case B delta 1
+      14  family degree 4-6   case A delta 0
+      25  family degree 4-6   case A delta 1
+     100  family degree 4-6   case B delta 0
+      42  family degree 4-6   case B delta 1
+     143  family degree 7-12  case A delta 0
+     131  family degree 7-12  case A delta 1
+     225  family degree 7-12  case B delta 0
+     298  family degree 7-12  case B delta 1
+      12  random degree 7-12  case A delta 0
+       9  random degree 7-12  case A delta 1
+      13  random degree 7-12  case B delta 0
+      30  random degree 7-12  case B delta 1
+      54  small  degree 4-6   case A delta 0
+     201  small  degree 4-6   case A delta 1
+     459  small  degree 4-6   case B delta 0
+     103  small  degree 4-6   case B delta 1
+     792  L = 1
+    3756  L = 2..5
+      51  L > 5
+    1132  Q has a root at 1, 2 or 3
+    4599  trace >= 0
+negative trace: the walk keeps the known trace -1 (degree 16), -2 (degree 38) and -3 (degree 72, three polynomials) Pisot polynomials on their own paths
+deliberately broken walks (each should lose some P):
+     171  lost with: mass at -1 doubled
+     179  lost with: mass at +1 doubled
+     175  lost with: cyclotomic pair mass doubled
+     158  lost with: AM-GM bound doubled
+      47  lost with: mass product bound without the L^2
+    1679  lost with: moment matrix shift subtracted
+    1192  lost with: moment range halved
+    1758  lost with: trace term off by one
+
+real	41m50.462s
+user	38m35.995s
+sys	0m17.760s

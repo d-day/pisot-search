@@ -54,6 +54,8 @@ def test_exact_root_count():
     assert count([1, -5, 5]) == 2              # roots 3.62 and 1.38
     assert count([1, 0, 0, 3]) == 3            # all roots at 3^(1/3)
     assert count([3, 0, 0, 1]) == 0
+    # A tie the recursion cannot break is "no answer", also under python -O.
+    assert count([1, 0, 2]) is None
     assert pisot_solver.decide_astra_candidates([[1, -5, 5], [3, 0, 0, 1]]) == ('EMPTY', [])
     status, sols = pisot_solver.decide_astra_candidates([[1, -5, 5], [1, 0, -1, -1]])
     assert status == 'FOUND' and sols[0]['P_desc'] == [1, 0, -1, -1]
