@@ -10,7 +10,7 @@ BASE ?=
 # imports them but runs nothing, so they are started one by one. Not listed:
 # test_construct (a 5-minute search), test_patches and test_v04_bounds (need a
 # built enum_q and numpy).
-SCRIPT_TESTS = certify_rows dashboard_actions dashboard_labels quickfix recertify \
+SCRIPT_TESTS = certify_rows dashboard_actions dashboard_eta dashboard_labels quickfix recertify \
                shadow_egress shadow_ledger split_deep test_runs watch_speed
 
 .PHONY: test test-python test-scripts test-shell check check-secrets check-results check-docs audit-secrets
