@@ -398,7 +398,7 @@ def test_dashboard_contract():
     assert '⏱️ ${budget}' in html
     assert 'Math.max(live?.undecided || 0, committed?.undecided || 0)' in html
     # Any-row undecided spots/count; ⏱️ hardspot distinction.
-    assert "cls = budget >= und ? 'hardspot' : 'undspot'" in html
+    assert "cls = und.budget >= und.und ? 'hardspot' : 'undspot'" in html
     assert '.hquad.hardspot{background:#134e4a' in html
     assert 'rgba(251,191,36,.55)' in html
     assert '⏱️' in html
@@ -418,6 +418,38 @@ def test_dashboard_contract():
     assert '.action-slot{width:17px;min-width:17px;max-width:17px' in html
     # Test rows reuse the production .hcell height; no shrunken override.
     assert '.test-row .hcell' not in html
+    # Test quadrants behave exactly like production (Drew, 2026-12-22):
+    # pending dark, then the working node's own color, green only after
+    # the simulated work completes. No pale test-done color anywhere.
+    assert '#dbeafe' not in html and 'testdone' not in html
+    assert "if (heatTestDoneCells.has(k)) return { st:'done', test:true };" in html
+    # Test-done reuses production greens: cert checker on a certified or
+    # undecided row, plain done gradient otherwise; proof undecided
+    # spots never leak into the test row.
+    assert "cellHtml('test', t, L, rowState)" in html
+    assert "mode === 'proof' ? quadUndecided(t, L, quads[qi]) : null" in html
+    assert "cls = (L + qi) % 3 === 0 ? 'cert2' : 'cert';" in html
+    # Test-active takes the working node's color from the feed it
+    # arrived on, never a guessed cluster.
+    assert 'HEAT_CLUSTER[a.svcTag] ? a.svcTag : feed.tag' in html
+    for cls in ('active-gcp', 'active-aws1', 'active-aws2', 'active-aws3'):
+        assert f'.hquad.{cls}' in html, cls
+    # Test row label: t= aligned left, TEST aligned right in the label
+    # column, slots stay fixed-width (Drew, 2026-12-22).
+    assert ('<span class="test-label"><span>t=${t}</span>'
+            '<span class="test-tag">TEST</span></span>') in html
+    assert '.rowlabel .test-label{display:flex;justify-content:space-between' in html
+    # Exclusions stay in on the test row: excluded quadrants are
+    # resolved before test done/active, so 1-cell and 4-cell exclusion
+    # markers render exactly like production.
+    test_state = html[html.index('const testStateOf'):html.index('const quadUndecided')]
+    assert test_state.index("st:'excluded'") < test_state.index("st:'done'")
+    assert test_state.index("st:'excluded'") < test_state.index("st:'active'")
+    assert "excl===4?'<span class=\"x\">✕</span>':''" in html
+    # Test row keeps the right-side % marker (100% when test complete),
+    # denominator excluding excluded quadrants.
+    assert 'test ${testDoneQ}/${testLiveQ} quadrants' in html
+    assert "${testPct}%" in html and "testPct>=100?' full'" in html
     # Compact key/counter sits below the chart caption.
     assert html.index('peak-caption') < html.index('id="heatEventKey"')
     # Existing details remain.
