@@ -222,7 +222,7 @@ def staying_up(headline, stay_file, grace_min, detail='', cap=None, priority='lo
         '', f'rm {stay_file} starts a {grace_min}-minute countdown'), priority, tags)
 
 
-def powered_off(reason, spent=None, budget=None, headline='powered off', priority='low',
+def powered_off(reason, spent=None, budget=None, headline='powered off', priority='default',
                 tags='zzz'):
     # run.sh passes "<why>, off now" as the headline when there is no grace period.
     headline, off_now, _ = headline.partition(', off now')
@@ -274,7 +274,7 @@ def disk_nearly_full(free, total, path):
 def code_updated(old, new, subject=''):
     return Notice('code updated', body(
         f'{new} new version', f'{old} old version', subject[:80] if subject else None),
-        'low', 'arrows_counterclockwise')
+        'default', 'arrows_counterclockwise')
 
 
 HELD_REASONS = {

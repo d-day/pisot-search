@@ -743,7 +743,16 @@ function renderServiceCard(prefix, d) {
   } else capBar.classList.add('hidden');
 
   document.getElementById(p + 'Done').textContent = d.completed_tasks ?? '—';
-  document.getElementById(p + 'DoneSub').textContent = `+${d.session_completed || 0} this session`;
+  // last_drain: how the node's last requested stop went (worker.py last_drain.json).
+  const ld = d.last_drain, doneSub = document.getElementById(p + 'DoneSub');
+  const hasDrain = ld && Number.isFinite(ld.drain_sec);
+  doneSub.textContent = `+${d.session_completed || 0} this session` +
+    (hasDrain ? ` · drain ${ld.drain_sec.toFixed(1)}s` : '');
+  doneSub.title = hasDrain
+    ? `Last stop: ${ld.drain_sec.toFixed(1)}s to drain ${ld.in_flight} pieces ` +
+      `(${ld.paused} saved, ${ld.finished} finished, ${ld.abandoned} abandoned), ` +
+      `${ld.lost_core_sec} core-s lost, ${ld.release_sec}s to upload and release`
+    : '';
 
   const totSurv = (d.surv_done || 0) + (d.surv_active || 0);
   const deadP = d.dead_pisots || 0;

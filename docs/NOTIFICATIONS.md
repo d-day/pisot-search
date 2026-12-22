@@ -46,8 +46,8 @@ The operator later added: the out-of-work notice, spot interruption, fleet finis
 | 4. Disk nearly full | `disk nearly full` | high | `node_watch.py`, once until it recovers |
 | 5. Idle, others still working | `idle` | default | `wind_down.py` |
 | Grace period paused | `staying up` | low | `wind_down.py` |
-| Powered off | `powered off` | low | `run.sh` |
-| Code updated | `code updated` | low | `update.sh` |
+| Powered off | `powered off` | default | `run.sh` |
+| Code updated | `code updated` | default | `update.sh` |
 | Update held back | `update held` | default | `update.sh`, once per held commit |
 | Update build failed | `update failed` | high | `update.sh` |
 
@@ -315,7 +315,7 @@ $14.25 the budget guard still stops it here
 rm /var/lib/pisot/data/stay_up starts a 30-minute countdown
 
 --- powered off
-aws-east2   [low]
+aws-east2   [default]
 💤
 POWERED OFF
 grace period over
@@ -326,7 +326,7 @@ $15.00 total budget
 compute billing stops
 
 --- powered off (machine shut down)
-aws-east2   [low]
+aws-east2   [default]
 💤
 POWERED OFF
 machine shut down
@@ -337,7 +337,7 @@ $15.00 total budget
 compute billing stops
 
 --- code updated
-aws-east2   [low]
+aws-east2   [default]
 🔄
 CODE UPDATED
 a09135f new version

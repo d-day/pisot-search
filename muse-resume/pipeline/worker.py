@@ -42,7 +42,10 @@ EXIT_HELD_ELSEWHERE = 76
 # SIGUSR1 drains patiently so nearly every in-flight subtask finishes and is
 # checkpointed. A later SIGTERM shortens a patient drain. No signal handler runs
 # anything heavy: the main loop reads this dict.
-_STOP = {'sig': None, 'deadline': None, 'short': 30.0, 'patient': 180.0}
+# Either way the drain normally takes seconds: the worker asks every running enum_q
+# to save its place and stop (_pause_enum_q). The limits above are only the fallback.
+_STOP = {'sig': None, 'at': None, 'deadline': None, 'short': 30.0, 'patient': 180.0}
+PAUSE_EVERY_SEC = 0.5
 
 
 def _on_stop_signal(signum, frame):
@@ -51,7 +54,7 @@ def _on_stop_signal(signum, frame):
     limit = _STOP['patient'] if patient else _STOP['short']
     deadline = now + limit
     if _STOP['sig'] is None:
-        _STOP['sig'], _STOP['deadline'] = signum, deadline
+        _STOP['sig'], _STOP['at'], _STOP['deadline'] = signum, now, deadline
     elif _STOP['deadline'] is not None and deadline < _STOP['deadline']:
         _STOP['deadline'] = deadline
 
@@ -74,6 +77,26 @@ def _descendants(root):
             found.append(child)
             todo.append(child)
     return found
+
+
+def _pool_init():
+    """Pool processes ignore SIGUSR2, and so does each enum_q they start until it
+    installs its handler: a pause request can arrive too early but never kill one."""
+    if hasattr(signal, 'SIGUSR2'):
+        signal.signal(signal.SIGUSR2, signal.SIG_IGN)
+
+
+def _pause_enum_q():
+    """Ask every running enum_q to print its resume cursor and exit (SIGUSR2)."""
+    if not hasattr(signal, 'SIGUSR2'):
+        return
+    for pid in _descendants(os.getpid()):
+        try:
+            with open(f'/proc/{pid}/comm') as f:
+                if f.read().strip() == 'enum_q':
+                    os.kill(pid, signal.SIGUSR2)
+        except OSError:
+            pass
 
 
 def _kill_pool_children():
@@ -891,19 +914,43 @@ def main():
             print('lease release failed, falling back to expiry', exc, flush=True)
         s3q.close()
 
+    drain = {'in_flight': 0, 'finished': 0, 'paused': 0, 'abandoned': 0,
+             'busy_core_sec': 0.0, 'lost_core_sec': 0.0, 'end': None}
+
+    def _drain_metrics():
+        """What this stop cost. lost = work thrown away; idle = cores left waiting."""
+        sec = max(0.0, (drain['end'] or time.time()) - _STOP['at'])
+        return {'drain_sec': round(sec, 2), 'in_flight': drain['in_flight'],
+                'finished': drain['finished'], 'paused': drain['paused'],
+                'abandoned': drain['abandoned'],
+                'lost_core_sec': round(drain['lost_core_sec'], 1),
+                'idle_core_sec': round(max(0.0, workers * sec - drain['busy_core_sec']), 1)}
+
     def _stopped_exit(reason):
         write_progress(f'pipeline_paused_{reason}', time.time() - t0, tasks_done, 0,
                        total_candidates, f'active={active}\n')
+        m = _drain_metrics()
         shadow.emit('run_end', reason=reason, subtasks_run=subtasks_run,
-                    tasks_done=tasks_done, wall_sec=round(time.time() - t0, 3))
+                    tasks_done=tasks_done, wall_sec=round(time.time() - t0, 3), drain=m)
         shadow.close()
+        t_rel = time.time()
         _release_leases()
+        m.update(release_sec=round(time.time() - t_rel, 2), ts=int(_STOP['at']),
+                 signal=signal.Signals(_STOP['sig']).name)
+        print('drain metrics ' + json.dumps(m), flush=True)
+        try:   # the status feed shows this (watch_status.py)
+            q_search._atomic_write(os.path.join(os.path.dirname(os.path.abspath(shadow_path)),
+                                                'last_drain.json'), json.dumps(m) + '\n')
+        except OSError as exc:
+            print('could not write last_drain.json', exc, flush=True)
         raise SystemExit(EXIT_STOPPED)
 
     stop_requested = False
     abandoned = False
+    paused_at = 0.0
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as io, \
-            concurrent.futures.ProcessPoolExecutor(max_workers=workers) as ex:
+            concurrent.futures.ProcessPoolExecutor(max_workers=workers,
+                                                   initializer=_pool_init) as ex:
         poll = Poll(ledger, s3q, live_caps, io)
         while pending or active or in_flight or held_elsewhere:
             _reconcile()
@@ -913,17 +960,26 @@ def main():
             if _STOP['sig'] is not None:
                 if not stop_requested:
                     stop_requested = True
+                    drain['in_flight'] = len(in_flight)
                     print(f"stop signal {_STOP['sig']}: taking no new work; draining "
                           f"{len(in_flight)} in-flight subtask(s) for up to "
                           f"{max(0.0, _STOP['deadline'] - time.time()):.0f}s", flush=True)
                 if in_flight and time.time() >= _STOP['deadline']:
                     print(f'drain deadline reached: abandoning {len(in_flight)} in-flight '
                           'subtask(s); they stay queued in their checkpoints', flush=True)
+                    drain['end'] = now = time.time()
+                    drain['abandoned'] = len(in_flight)
+                    drain['busy_core_sec'] += len(in_flight) * (now - _STOP['at'])
+                    drain['lost_core_sec'] = sum(now - submit_info[f][0] for f in in_flight)
                     _kill_pool_children()
                     ex.shutdown(wait=False, cancel_futures=True)
                     in_flight.clear()
                     abandoned = True
                     break
+                # Repeated: one may have started just now, or not be listening yet.
+                if in_flight and time.time() - paused_at >= PAUSE_EVERY_SEC:
+                    _pause_enum_q()
+                    paused_at = time.time()
             if not stop_requested:
                 _refill_active()
                 while len(in_flight) < workers:
@@ -983,13 +1039,17 @@ def main():
                            total_candidates,
                            f'workers={workers} in_flight={[v[0] for v in in_flight.values()]}\n')
             done_futs, _ = concurrent.futures.wait(
-                in_flight.keys(), timeout=2, return_when=concurrent.futures.FIRST_COMPLETED
+                in_flight.keys(), timeout=PAUSE_EVERY_SEC if stop_requested else 2,
+                return_when=concurrent.futures.FIRST_COMPLETED
             )
             _reconcile()
             for fut in done_futs:
                 _reconcile()
                 key, kind, sp_key = in_flight.pop(fut)
                 sub_ts, sub_timeout_eff, sub_round = submit_info.pop(fut, (None, None, None))
+                if _STOP['at'] is not None and stop_requested:
+                    drain['end'] = time.time()
+                    drain['busy_core_sec'] += max(0.0, drain['end'] - _STOP['at'])
                 if key in in_flight_specs:
                     in_flight_specs[key].discard(sp_key)
                 if key in draining:
@@ -1057,6 +1117,8 @@ def main():
                             attempt_wall_sec=(round(t_done - sub_ts, 6) if sub_ts else None),
                             eff_timeout=sub_timeout_eff, atomic_round=sub_round)
                 subtasks_run += 1
+                if _STOP['at'] is not None and stop_requested:
+                    drain['paused' if status == 'resumed' else 'finished'] += 1
                 print(key, status,
                       f"queue={len(st['queue'])} "
                       f"subtasks_done={st['subtasks_done']} "
