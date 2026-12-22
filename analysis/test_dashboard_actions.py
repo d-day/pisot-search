@@ -380,6 +380,63 @@ def test_dashboard_contract():
     print('[ok] dashboard labels, fixed emoji slots, key placement')
 
 
+def test_queued_dashboard_decisions():
+    """Drew-approved 2026-12-21 decisions 1,2,3,4,7,10,11,12,13.
+
+    Skipped 5/6/8/9 must stay unbuilt: no OPEN tag, no proof strip,
+    no burn-down."""
+    html = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
+    # 4: coverage-by-t deleted entirely.
+    assert 'covList' not in html and 'Coverage by Half-Degree' not in html
+    # 1: shared-ledger totals take max, never sum across feeds.
+    assert "sharedMax('completed_tasks')" in html
+    assert 'completed_tasks: Math.max(0,' in html
+    assert 'valid.reduce((s, x) => s + (x.data.completed_tasks' not in html
+    # 2: stale card shows no live throughput/active claim.
+    assert "'offline'" in html and "live ? (nps / 1e6)" in html
+    # 3: event counts carry the counting window.
+    assert 'since watcher start' in html and 'since_ts' in html
+    # 7+12: frontier default, deep link, copy ID.
+    assert 'Frontier default' in html
+    assert "searchParams.set('t', t)" in html
+    assert 'copy-cell' in html and 'data-copy' in html
+    # 11: cap bar only from a real feed cap; none invented in the page.
+    assert 'budget_cap_usd' in html and 'No cap is invented' in html
+    # Skipped decisions stay out.
+    assert '>OPEN<' not in html and 'proof-status strip' not in html
+    assert 'burn-down' not in html and 'burndown' not in html
+    # Watcher/run.sh contract for 3 and 13.
+    run_sh = open(os.path.join(REPO, 'cluster', 'node', 'run.sh')).read()
+    assert 'PISOT_SHADOW_LEDGER_PATH:-$DATA/shadow_ledger.jsonl' in run_sh
+    watch = open(os.path.join(PIPE, 'watch_status.py')).read()
+    assert "'valid_cells'" in watch and 'PISOT_SERVICE_BUDGET_USD' in watch
+    if not shutil.which('node'):
+        print('[skip] node unavailable; found-state JS checks skipped')
+        return
+    funcs = []
+    m = re.search(r'const EXPECTED_WITNESS = \{.*?\};', html, re.S)
+    assert m; funcs.append(m.group(0))
+    for name in ('isExpectedWitness', 'foundState'):
+        m = re.search(r'function %s\(.*?^\}\n' % name, html, re.S | re.M)
+        assert m, name; funcs.append(m.group(0))
+    script = '\n'.join(funcs) + """
+const assert = require('assert');
+const exp = {case:'A', t:17, delta:1, L:1, degree:38, beta:3.001386942833};
+assert.strictEqual(foundState([{valid_cells:[exp]}], 1), 'expected');
+assert.strictEqual(foundState([{valid_cells:[exp]}], 0), 'none');
+// Degree < 38, second degree-38 elsewhere, wrong beta, or no identity
+// evidence are all the alarm, never calm.
+assert.strictEqual(foundState([{valid_cells:[{case:'B',t:13,delta:1,L:3,degree:29}]}], 1), 'unexpected');
+assert.strictEqual(foundState([{valid_cells:[exp,{case:'B',t:17,delta:1,L:2,degree:38}]}], 2), 'unexpected');
+assert.strictEqual(foundState([{valid_cells:[{...exp, beta:3.5}]}], 1), 'unexpected');
+assert.strictEqual(foundState([{}], 1), 'unexpected');
+console.log('[ok] queued decisions: totals/stale/events/frontier/cap/found');
+"""
+    r = subprocess.run(['node', '-e', script], capture_output=True, text=True)
+    sys.stdout.write(r.stdout)
+    assert r.returncode == 0, r.stderr
+
+
 if __name__ == '__main__':
     test_shadow_action_mapping_covers_emitted_states()
     test_run_mode_contract()
@@ -387,4 +444,5 @@ if __name__ == '__main__':
     test_action_feed_tail_counts_once()
     test_queue_claim_vs_steal()
     test_dashboard_contract()
+    test_queued_dashboard_decisions()
     print('all dashboard action/certificate checks passed')

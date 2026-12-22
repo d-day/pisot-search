@@ -17,6 +17,10 @@ NAME="${PISOT_NODE_NAME:-node}"
 export PISOT_RUN_MODE="${PISOT_RUN_MODE:-proof}"
 # Recheck evidence written by the worker's recertify; watch_status reads it.
 export PISOT_RECERT_RESULTS="${PISOT_RECERT_RESULTS:-$DATA/recert_results.jsonl}"
+# Worker appends the shadow ledger beside its results file ($DATA);
+# watch_status must tail that path, not the repo copy, or the dashboard
+# action counts stay zero while work runs.
+export PISOT_SHADOW_LEDGER_PATH="${PISOT_SHADOW_LEDGER_PATH:-$DATA/shadow_ledger.jsonl}"
 cd "$PIPE" || exit 1
 mkdir -p "$DATA"
 # All mutable state lives in $DATA so code updates never touch it.
