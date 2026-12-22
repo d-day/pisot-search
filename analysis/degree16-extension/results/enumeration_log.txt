@@ -1,0 +1,20 @@
+N=9 S=10 leaves=0 leaves_f4neg=0 nodes=15396 sec=0.23 flags=92
+S=10 wall=0.24 s maxrss=2304 KB
+N=9 S=11 leaves=0 leaves_f4neg=0 nodes=55502 sec=0.76 flags=305
+S=11 wall=0.77 s maxrss=2420 KB
+N=9 S=12 leaves=0 leaves_f4neg=0 nodes=204431 sec=4.06 flags=964
+S=12 wall=4.07 s maxrss=2436 KB
+N=9 S=13 leaves=2 leaves_f4neg=1 nodes=768488 sec=12.91 flags=3056
+S=13 wall=12.91 s maxrss=2440 KB
+N=9 S=14 leaves=38 leaves_f4neg=20 nodes=2934533 sec=39.69 flags=10227
+S=14 wall=39.71 s maxrss=2424 KB
+N=9 S=15 leaves=459 leaves_f4neg=385 nodes=11318675 sec=239.19 flags=34259
+S=15 wall=239.19 s maxrss=2400 KB
+N=9 S=16 leaves=4275 leaves_f4neg=4089 nodes=43498540 sec=921.34 flags=118574
+S=16 wall=921.35 s maxrss=2428 KB
+N=9 S=17 leaves=34021 leaves_f4neg=33581 nodes=162358372 sec=2948.19 flags=414401
+S=17 wall=2948.20 s maxrss=2400 KB
+N=9 S=18 leaves=231801 leaves_f4neg=230460 nodes=572021743 sec=9500.02 flags=1406686
+S=18 wall=9500.03 s maxrss=2452 KB
+N=9 S=9 leaves=0 leaves_f4neg=0 nodes=4403 sec=0.06 flags=34
+S=9 wall=0.07 s maxrss=2428 KB

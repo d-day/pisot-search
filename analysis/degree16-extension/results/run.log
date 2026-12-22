@@ -1,0 +1,47 @@
+start 2026-12-22T12:24:18Z 32 cpus
+S_a=13 {"list_a": "exact_deg8_S13.txt", "sha256_a": "7f2e008d26c54d4220815de72753f0dc2ef891486ac906294c8acc108fd26a9d", "n_a": 10, "list_b": "exactB_deg8_S15.txt", "sha256_b": "7634e34f690a93bd8fb49499f18176bfd42f6488a863bf396b0057d6e0288e63", "n_b": 2792, "counts": {"pairs": 722, "P_outside=circle?": 721, "common": 721, "P_outside=9": 1, "bad_order": 1}, "wall_s": 0.5, "cpu_s": 0.8, "ms_per_pair_cpu": 1.072}
+S_a=14 4000/82315 pairs, 1s
+S_a=14 8000/82315 pairs, 1s
+S_a=14 12000/82315 pairs, 1s
+S_a=14 16000/82315 pairs, 1s
+S_a=14 20000/82315 pairs, 2s
+S_a=14 24000/82315 pairs, 2s
+S_a=14 28000/82315 pairs, 2s
+S_a=14 32000/82315 pairs, 2s
+S_a=14 36000/82315 pairs, 3s
+S_a=14 40000/82315 pairs, 3s
+S_a=14 44000/82315 pairs, 3s
+S_a=14 48000/82315 pairs, 3s
+S_a=14 52000/82315 pairs, 4s
+S_a=14 56000/82315 pairs, 4s
+S_a=14 60000/82315 pairs, 4s
+S_a=14 64000/82315 pairs, 4s
+S_a=14 68000/82315 pairs, 5s
+S_a=14 72000/82315 pairs, 5s
+S_a=14 76000/82315 pairs, 5s
+S_a=14 80000/82315 pairs, 5s
+S_a=14 80315/82315 pairs, 5s
+S_a=14 {"list_a": "exact_deg8_S14.txt", "sha256_a": "09ac3542a1fe2cceee7d69bba75127adb366b6a4f8e82095a339850d0030f266", "n_a": 227, "list_b": "exactB_deg8_S16.txt", "sha256_b": "eecc7998b8de152a87ec874d4474b52b4a961d1e2f16b499d15ada9c9d71321a", "n_b": 25338, "counts": {"pairs": 82315, "P_outside=circle?": 76623, "common": 76623, "P_outside=9": 1818, "bad_order": 5692, "P_outside=7": 2007, "P_outside=5": 990, "P_outside=11": 651, "P_outside=13": 76, "P_outside=3": 150}, "wall_s": 5.2, "cpu_s": 153.1, "ms_per_pair_cpu": 1.86}
+S_a=15 {"list_a": "exact_deg9_S15.txt", "sha256_a": "701020730e76bd1d232d33166bbb3c2dee1db10e0aafdf2b2f2521bc56337bc7", "n_a": 36, "list_b": "exactB_deg9_S17.txt", "sha256_b": "bcad91f7b779429434571a915dd40841a8003a3288744b650e0e6a1e28ebfdab", "n_b": 12147, "counts": {"pairs": 6167, "P_outside=circle?": 6159, "common": 6159, "P_outside=11": 3, "bad_order": 8, "P_outside=9": 2, "P_outside=7": 3}, "wall_s": 0.7, "cpu_s": 8.4, "ms_per_pair_cpu": 1.364}
+S_a=16 41000/826030 pairs, 3s
+S_a=16 82000/826030 pairs, 7s
+S_a=16 123000/826030 pairs, 9s
+S_a=16 164000/826030 pairs, 13s
+S_a=16 205000/826030 pairs, 15s
+S_a=16 246000/826030 pairs, 18s
+S_a=16 287000/826030 pairs, 21s
+S_a=16 328000/826030 pairs, 24s
+S_a=16 369000/826030 pairs, 27s
+S_a=16 410000/826030 pairs, 30s
+S_a=16 451000/826030 pairs, 33s
+S_a=16 492000/826030 pairs, 36s
+S_a=16 533000/826030 pairs, 39s
+S_a=16 574000/826030 pairs, 42s
+S_a=16 615000/826030 pairs, 45s
+S_a=16 656000/826030 pairs, 48s
+S_a=16 697000/826030 pairs, 51s
+S_a=16 738000/826030 pairs, 54s
+S_a=16 779000/826030 pairs, 57s
+S_a=16 820030/826030 pairs, 60s
+S_a=16 {"list_a": "exact_deg9_S16.txt", "sha256_a": "743387a076e6a32e740fa31342428202b50ae4a0fa369732a9298dc33dfa1474", "n_a": 850, "list_b": "exactB_deg9_S18.txt", "sha256_b": "6adba6821a9c07450ae864b807df7c4adccb45a9efd90cbbfeac3665f2416b37", "n_b": 124365, "counts": {"pairs": 826030, "P_outside=circle?": 779073, "common": 779073, "P_outside=11": 10566, "bad_order": 46955, "P_outside=7": 12080, "P_outside=5": 4140, "P_outside=9": 16266, "P_outside=3": 465, "P_outside=13": 3120, "P_outside=15": 315, "P_outside=17": 3, "P_outside=1": 2, "SURVIVOR": 2}, "wall_s": 59.9, "cpu_s": 1896.2, "ms_per_pair_cpu": 2.296}
+end 2026-12-22T12:25:27Z
