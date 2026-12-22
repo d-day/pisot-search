@@ -573,6 +573,12 @@ def test_checker_run_bookkeeping():
     import check_run
     items = check_run.load_survivors(os.path.join(REPO, SURV), t_max=12, per_cell=2)
     assert len(check_run.load_survivors(os.path.join(REPO, SURV))) == 1167
+    caps = check_run.walk_caps_from({'PISOT_TEST_WALK_CAP_B': '0'})
+    assert caps['B'] == 0 and caps['A'] > 0, caps
+    assert check_run.walk_caps_from({'PISOT_TEST_WALK_CAP_B': '0'}, cap_b=50)['B'] == 50
+    kw = check_run.solver_kwargs('B', 20, 300, caps)
+    assert kw['use_astra'] is False and kw['astra_cap'] is None, kw
+    assert 'use_astra' not in check_run.solver_kwargs('A', 20, 300, caps)
     assert [i['t'] for i in items] == sorted(i['t'] for i in items)
     seen = []
 
@@ -716,6 +722,25 @@ def test_checker_finds_differences():
             live = Node(tmp, f'n8{status}', cells[:1])
             live.finish(cells[0], statuses=('EMPTY', status))
             one('missing from the ledger', dirs=[live.dir])
+        # The ledger left a survivor undecided and the test does not list it: a
+        # difference, unless a later recheck proved it EMPTY.
+        row = _row(cells[0], statuses=('EMPTY', 'BUDGET_EXCEEDED'))
+        old, rechecks = os.path.join(tmp, 'old.jsonl'), os.path.join(tmp, 'rechecks.jsonl')
+        with open(old, 'w') as f:
+            f.write(json.dumps(row) + '\n')
+        lost = Node(tmp, 'n11', cells[:1])
+        lost.finish(cells[0], statuses=('EMPTY',))
+        one('missing from the test', dirs=[lost.dir], ledger=old)
+        for status, text in (('EMPTY', None), ('FOUND', 'FOUND in the ledger, missing from the test'),
+                             ('BUDGET_EXCEEDED', 'missing from the test')):
+            with open(rechecks, 'w') as f:
+                f.write(json.dumps({'key': ws._surv_key(cells[0], row['survivors'][1]['Q']),
+                                    'status': status}) + '\n')
+            ws._recert_cache.clear()
+            if text:
+                one(text, dirs=[lost.dir], ledger=old, rechecks=rechecks)
+            else:
+                assert ctr.check([lost.dir], (), old, rechecks=rechecks)[0] == []
         # Cells the search leaves out (long self-test): the ledger has no row to
         # compare with, but the exclusions say nothing is FOUND there.
         past = ('A', 10, 0, 13)

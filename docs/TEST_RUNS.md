@@ -31,6 +31,41 @@ costs nothing and starts no cloud machine. In WSL, from `cluster/ops/`:
 
 `end` prints the command that checks the results.
 
+## On a cloud node
+
+The same script runs a test on a held cloud node (`PISOT_HOLD=1`), from WSL:
+
+```
+./test.sh gcs-cent1 start --t 9 --kind smoke --by Drew       # powers it on if it is off
+./test.sh gcs-cent1 wait                                     # progress, then copies the results and prints the report
+./test.sh gcs-cent1 start --survivors <file> --run-id next   # within --keep minutes: the same node, no boot
+./test.sh gcs-cent1 end                                      # drain if needed, power off
+```
+
+* **Stays on:** after a run the node waits `--keep` minutes (default 20) for the next test.
+  Then it drops the test settings and powers itself off, so its next start is a normal one.
+* **Budget:** `--budget` (default $2) is what one run may spend. The node's budget guard stops
+  it there.
+* **Settings:** they go in `/var/lib/pisot/data/test.env`, on top of `node.env`, which is not
+  edited. `--set` adds others, such as `PISOT_TEST_VERIFIER=<commit>` or `PISOT_REF=<branch>`.
+* **Refused:** a node doing its normal work, a proof node that would start work as it powers
+  on, or a node whose test is still running.
+* **Job nodes:** a node with `PISOT_JOBS` takes its work from the job list instead
+  (`docs/JOBS.md`), so `test.sh` refuses it. Use `cluster/ops/job.py` there.
+* **Results:** `wait` copies the run's folder to `~/pisot-test-runs/<run id>/`.
+
+## Report
+
+Every test run ends with `report.md` in its folder (`analysis/test_run_report.py`): what
+ran, whether the answers are right, how fast it went and what it cost. `test.sh wait`
+prints it.
+
+* **Answers:** a search run against the committed ledger, a checker run against the answers
+  known before.
+* **Speed:** compared with the latest run of the same work in `benchmarks/history.jsonl`, on
+  the cells both finished.
+* **Cost:** the node's spend from the start of the run, while it worked.
+
 ## On any other node
 
 Set these in `node.env` while the node is stopped, then start it:
@@ -117,6 +152,9 @@ PISOT_T_MAX=0
 
 * That file has 1,167 survivors in 14 cells of t=11-13, with the answers known so far.
 * `PISOT_TEST_PER_CELL=4` takes only the first four of each cell.
+* `PISOT_TEST_WALK_CAP_A` and `PISOT_TEST_WALK_CAP_B` change the short walk's cap for that
+  case; 0 skips the walk, so LLL goes first. The proof's own caps are not changed.
+* With `test.sh`: `--survivors <file>`, `--per-cell 4`, `--set PISOT_TEST_WALK_CAP_B=0`.
 * It runs on one node, whatever `PISOT_TEST_SHARED` says. A stopped run resumes with the same id.
 * The box shows how many survivors each stage settled: short walk, LLL, long walk. "Max budget"
   counts those that used up the LLL budget. A verifier without these stages shows one, "Check".
@@ -151,6 +189,19 @@ A second run on the same machine type took 4 min 21 s and 8,236 s, with the same
 seconds only within one run.
 
 ![The checker run's box on the dashboard, 8 times real speed](assets/checker-run.gif)
+
+### Without the short walk in case B
+
+Two runs back to back on one node: the caps above, then no short walk in case B
+(`PISOT_TEST_WALK_CAP_B=0`). Both settled all 1,167 EMPTY with no disagreement. LLL also settled
+the 4 case B survivors the walk used to settle.
+
+| Same node, same session | Caps as in recertify.py | No walk in case B |
+|---|---|---|
+| Seconds, all cores | 8,243 | 2,720 |
+| Wall time | 4 min 21 s | 1 min 55 s |
+
+The proof's caps are unchanged; changing them is a separate decision.
 
 ## Benchmark history
 
@@ -229,5 +280,6 @@ python3 analysis/check_test_run.py --run-dir <node 1 folder> --run-dir <node 2 f
 ```
 
 It checks that every cell was done, that the answers match the committed ledger, and that the
-feed showed the same thing. To compare a changed enumerator with an earlier run, pass that
+feed showed the same thing. A survivor the ledger left undecided counts as settled if a later
+recheck in `certificates/recert_results.jsonl` settled it. To compare a changed enumerator with an earlier run, pass that
 run's results as `--ledger` with `--strict`.

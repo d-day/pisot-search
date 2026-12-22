@@ -12,7 +12,7 @@ cp clusters/aws-east2.env.example clusters/aws-east2.env    # then fill it in
 ./start.sh    aws-east2            # power on; it updates itself, then resumes from checkpoints
 ./update.sh   aws-east2            # drain, restart on the newest code (held if it would lose work)
 ./teardown.sh aws-east2            # save its data locally, then delete everything
-./test.sh     local-pc start --t 11  # a test run on this machine; then `wait`, then `end`
+./test.sh     local-pc start --t 11  # a test run; then `wait`, then `end` (also on a held cloud node)
 ```
 
 Common options: `--yes` (no prompts), `--dry-run` (print the mutating commands, run nothing),
@@ -26,7 +26,7 @@ where money is spent and what is deleted.
 | `stop.sh [--now]` | `SIGUSR1` patient drain (up to 210s), stop service, power off. `--now` = 30s drain like a preemption. | If SSH is unreachable, the cloud stop still shuts down gracefully. |
 | `start.sh` | Powers on, waits until the service is active, shows the `[update]` result. | |
 | `update.sh [--check\|--force]` | Running node: drain and restart so the safe updater runs. Stopped node: updates at next start. | `--check` only reports. `--force` restarts in-flight tasks. |
-| `test.sh <cluster> start\|wait\|end` | Test run on this machine's own node ([docs/TEST_RUNS.md](../../docs/TEST_RUNS.md)). | `PROVIDER=local` only. Leaves `node.env` alone. |
+| `test.sh <cluster> start\|wait\|end` | Test run on this machine's node or a held cloud node ([docs/TEST_RUNS.md](../../docs/TEST_RUNS.md)). | Leaves `node.env` alone. A cloud node stays on `--keep` minutes after a run. |
 | `teardown.sh [--no-archive]` | Typed confirmation; drains; copies `data/` to `$ARCHIVE_DIR` (default `~/pisot-archives`) with a verified sha256; then deletes. | AWS also cancels the persistent Spot request. |
 
 ## Providers

@@ -93,7 +93,7 @@ The labels below (A, B, δ, $t$, $L$, …) look like codes, but each marks one w
 | $t = 9$ | $20\text{–}22$ | **26 / 26** (100%) | 29 | **0** (all excluded) |
 | $t = 10$ | $22\text{–}24$ | **33 / 33** (100%) | 220 | **0** (all excluded; independently replicated in PR #2) |
 | $t = 11$ | $24\text{–}26$ | **34 / 34** (100%, GCP Spot, `$0.62`) | 4,837 | **0** (all 4,837 excluded) |
-| $t = 12$ | $26\text{–}28$ | Running across 128 vCPUs (GCP + 3 AWS regions, `v0.6.1`) | — | — |
+| $t = 12$ | $26\text{–}28$ | **26 / 26** cells recorded in the ledger; not certified (see [`docs/certified_rows.json`](docs/certified_rows.json)) | 51,471 | **0** found; **22 undecided** (`BUDGET_EXCEEDED`), the rest excluded |
 
 *Scope notes:* $t \le 11$ (`254 / 254` tasks, **`5,086 / 5,086` survivors excluded**) closes **all unit degrees $d \le 25$** (plus `A11 d1` at $d = 26$). Non-units ($|c_0| \ge 2$) are a separate branch (`branch_b.py`); $L$-caps are conditional on `analysis/subagent1_cap_lp.py`. Pipeline modules: **Phase 1 `q_search.py`** (`enum_q.c` + `q_search_results.jsonl`) → **Phase 2 `pisot_solver.py`** (Astra exact verifier + LLL fallback).
 
@@ -102,6 +102,7 @@ The labels below (A, B, δ, $t$, $L$, …) look like codes, but each marks one w
 ## Documentation & Quick Start
 
 - **Active Docs:** [`PLASTIC_SEED_AND_UPWARD_DESCENT.md`](docs/PLASTIC_SEED_AND_UPWARD_DESCENT.md) · [`ASTRA-branches.md`](docs/ASTRA-branches.md) · [`ASTRA-early.md`](docs/ASTRA-early.md) · [`ASTRA-tree.md`](docs/ASTRA-tree.md) · [`ASTRA-Round-2.md`](docs/ASTRA-Round-2.md) · [`ASTRA_ROUND2_BRIEF.md`](docs/ASTRA_ROUND2_BRIEF.md) · [`ASTRA_RESULTS.md`](docs/ASTRA_RESULTS.md) · [`Pisot-family-conjecture.md`](docs/Pisot-family-conjecture.md) · [`Pisot-prime-family-proof.md`](docs/Pisot-prime-family-proof.md) · [`trace-minus-1-proof/`](docs/trace-minus-1-proof/README.md) · [`FABLE_OPTIMIZATION_RESULTS.md`](docs/FABLE_OPTIMIZATION_RESULTS.md) · [`CLUSTER_PILOT.md`](docs/CLUSTER_PILOT.md)
+- **Review, operations and checks:** [`FABLE_REVIEW.md`](docs/FABLE_REVIEW.md) (claims awaiting review) · [`CONTROL_SUMMARY.md`](docs/CONTROL_SUMMARY.md) · [`JOBS.md`](docs/JOBS.md) · [`TEST_RUNS.md`](docs/TEST_RUNS.md) · [`SMOKE_TESTS.md`](docs/SMOKE_TESTS.md) · [`NOTIFICATIONS.md`](docs/NOTIFICATIONS.md) · [`SURVIVOR_BUDGETS.md`](docs/SURVIVOR_BUDGETS.md) · [`DEV_ENVIRONMENT.md`](docs/DEV_ENVIRONMENT.md) · [`certificates/`](certificates/README.md) · [`checks/`](checks/README.md) · [`AGENTS.md`](AGENTS.md)
 - **Archive (Dead Ends & Old Handoffs):** [`docs/archive/README.md`](docs/archive/README.md)
 
 ```bash
