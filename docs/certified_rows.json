@@ -76,8 +76,8 @@
   ],
   "recheck": {
    "path": "certificates/recert_results.jsonl",
-   "sha256": "469957354f2717cf7cf194ab27169df604fbddab4d48a3885d1f7fc03bc0b1be",
-   "records": 1195
+   "sha256": "4822cb11c7ce181fcd39efdd27e83e45c36014074a1ddb1f4c856595428ec1a3",
+   "records": 1300
   }
  },
  "certified": [
@@ -220,9 +220,7 @@
    "undecided_cells": [],
    "conflicting_cells": [],
    "cells_sha256": "6921ddcb488be5a691a0cfb1655343b58142d857b59b5cebeda81283ce9f1586"
-  }
- ],
- "not_certified": [
+  },
   {
    "t": 12,
    "degrees": "26-28",
@@ -230,21 +228,15 @@
    "cells_with_records": 26,
    "survivors": 51471,
    "empty_inline": 51449,
-   "empty_recheck": 19,
-   "undecided": 3,
+   "empty_recheck": 22,
+   "undecided": 0,
    "found": 0,
-   "undecided_cells": [
-    {
-     "case": "A",
-     "delta": 1,
-     "L": 2,
-     "undecided": 3,
-     "budget_exceeded": 3
-    }
-   ],
+   "undecided_cells": [],
    "conflicting_cells": [],
-   "reason": "3 survivors undecided"
-  },
+   "cells_sha256": "213541d22c2dff753068c1fc92c86f94439dc1572be992db90f105f1a3c2834f"
+  }
+ ],
+ "not_certified": [
   {
    "t": 13,
    "degrees": "28-30",
@@ -252,48 +244,12 @@
    "cells_with_records": 26,
    "survivors": 447701,
    "empty_inline": 446561,
-   "empty_recheck": 1038,
-   "undecided": 102,
+   "empty_recheck": 1140,
+   "undecided": 0,
    "found": 0,
-   "undecided_cells": [
-    {
-     "case": "A",
-     "delta": 1,
-     "L": 2,
-     "undecided": 19,
-     "budget_exceeded": 19
-    },
-    {
-     "case": "A",
-     "delta": 1,
-     "L": 3,
-     "undecided": 68,
-     "budget_exceeded": 68
-    },
-    {
-     "case": "A",
-     "delta": 1,
-     "L": 4,
-     "undecided": 11,
-     "budget_exceeded": 11
-    },
-    {
-     "case": "B",
-     "delta": 1,
-     "L": 2,
-     "undecided": 1,
-     "budget_exceeded": 1
-    },
-    {
-     "case": "B",
-     "delta": 1,
-     "L": 3,
-     "undecided": 3,
-     "budget_exceeded": 3
-    }
-   ],
+   "undecided_cells": [],
    "conflicting_cells": [],
-   "reason": "2 cells without a ledger record; 102 survivors undecided"
+   "reason": "2 cells without a ledger record"
   },
   {
    "t": 14,
