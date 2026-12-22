@@ -48,7 +48,7 @@ def test_four_columns():
     order = [html.index(f'id="card{p}"') for p in ('Gcp', 'Aws', 'Ora', 'Local')]
     assert order == sorted(order), 'columns out of order'
     assert html.index('id="orchBar"') < order[0], 'orchestrator bar sits above the columns'
-    assert 'repeat(4, minmax(0, 1fr))' in html
+    assert 'repeat(var(--svc-cols, 4), minmax(0, 1fr))' in html  # 4 by default; fewer when a provider is switched off
     assert 'class="card svc-card local offline hidden"' not in html, 'LOC always stands'
     assert '/status_oci_prod.json' in html and '/status_orchestrator.json' in html
     # No buttons on the orchestrator bar (actions need sign-in; not built yet).
