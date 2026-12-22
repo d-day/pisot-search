@@ -79,10 +79,13 @@ def _descendants(root):
     return found
 
 
-def _pool_init(ckpt_dir):
+def _pool_init(ckpt_dir, filter_stop=None):
     """Pool processes ignore SIGUSR2, and so does each enum_q they start until it
-    installs its handler: a pause request can arrive too early but never kill one."""
+    installs its handler: a pause request can arrive too early but never kill one.
+    A survivor check in progress is stopped through filter_stop instead: the
+    worker sets it when it drains, and the check saves its place and returns."""
     _child_paths(ckpt_dir)
+    q_search.FILTER_STOP = filter_stop
     # test_reconcile.py swaps in a thread pool; only a main thread may set signals.
     if hasattr(signal, 'SIGUSR2') and threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGUSR2, signal.SIG_IGN)
@@ -1298,10 +1301,11 @@ def main():
     share_asked, share_at, pieces_shared = set(), 0.0, 0
     if share_sec:
         print(f'sharing pieces older than {share_sec:g}s when cores are idle', flush=True)
+    filter_stop = multiprocessing.Event()
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as io, \
             concurrent.futures.ProcessPoolExecutor(
                 max_workers=workers, initializer=_pool_init,
-                initargs=(q_search.CKPT_DIR,)) as ex:
+                initargs=(q_search.CKPT_DIR, filter_stop)) as ex:
         poll = Poll(ledger, s3q, live_caps, io)
         while pending or active or in_flight or held_elsewhere:
             _reconcile()
@@ -1311,6 +1315,7 @@ def main():
             if _STOP['sig'] is not None:
                 if not stop_requested:
                     stop_requested = True
+                    filter_stop.set()
                     drain['in_flight'] = len(in_flight)
                     print(f"stop signal {_STOP['sig']}: taking no new work; draining "
                           f"{len(in_flight)} in-flight subtask(s) for up to "
@@ -1476,10 +1481,14 @@ def main():
                             attempt_wall_sec=(round(t_done - sub_ts, 6) if sub_ts else None),
                             eff_timeout=sub_timeout_eff, atomic_round=sub_round,
                             **({'cube_pair': res['cube_pair']}
-                               if res.get('cube_pair') else {}))
+                               if res.get('cube_pair') else {}),
+                            # Continued work: search reused from a stopped run,
+                            # survivor check resumed at this line.
+                            **{k2: res[k2] for k2 in ('enum_reused', 'filter_from')
+                               if res.get(k2)})
                 subtasks_run += 1
                 if _STOP['at'] is not None and stop_requested:
-                    drain['paused' if status == 'resumed' else 'finished'] += 1
+                    drain['paused' if status in ('resumed', 'paused') else 'finished'] += 1
                 print(key, status,
                       f"queue={len(st['queue'])} "
                       f"subtasks_done={st['subtasks_done']} "
