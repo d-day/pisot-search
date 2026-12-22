@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>Bench &amp; honest ETA t=15–17</title>
+<style>body{background:#0b1120;color:#dbe4f5;font-family:system-ui;margin:24px}table{border-collapse:collapse}td,th{padding:8px 14px;border-top:1px solid #24304f;text-align:right}td:first-child,th:first-child{text-align:left}.basis{color:#fbbf24}</style>
+<h2>Benchmark samples &amp; honest ETA — t=15,16,17</h2><p id="note"></p><table id="t"><tr><th>t</th><th>Basis</th><th>Sampled</th><th>Nodes (range)</th></tr></table>
+<script>fetch('bench_eta_samples.json').then(r=>r.json()).then(d=>{note.textContent=d.note;
+for(const e of Object.values(d.estimates)){const tr=document.createElement('tr');
+tr.innerHTML=`<td>t=${e.t}</td><td class="basis">${e.basis}</td><td>${e.sampled_tasks}/${e.total_tasks} tasks</td><td>${e.nodes.map(n=>(n/1e12).toFixed(1)+'T').join(' – ')}</td>`;t.append(tr)}})</script>
