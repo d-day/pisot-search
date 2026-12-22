@@ -104,6 +104,8 @@ class Ops:
         args += ['--cells', a.cells] if a.cells else []
         for kv in a.set or []:
             args += ['--set', kv]
+        if a.lease_ttl != 1800:
+            args += ['--set', f'PISOT_TEST_LEASE_TTL={a.lease_ttl}']
         return args
 
     def record(self, kind, node):
@@ -232,7 +234,8 @@ class Ops:
             return 0
         rep = os.path.join(self.root, 'report.md')
         r = subprocess.run([sys.executable, os.path.join(REPO, 'analysis', 'readiness_report.py'),
-                            '--runs-dir', self.root, '--out', rep])
+                            '--runs-dir', self.root, '--out', rep,
+                            '--lease-ttl', str(self.a.lease_ttl)])
         log(f'report: {rep} ({"passed" if r.returncode == 0 else "FAILED"}), '
             f'{(time.time() - t0) / 60:.0f} min in all')
         return r.returncode
@@ -256,6 +259,9 @@ def main(argv=None):
     ap.add_argument('--preempt-for', type=float, default=5)
     ap.add_argument('--stop-at', type=float, default=30)
     ap.add_argument('--crash-at', type=float, default=20)
+    ap.add_argument('--lease-ttl', type=int, default=1800,
+                    help='seconds a claim lasts without a heartbeat (default 1800, the real value); '
+                         'a shorter one tests the mechanism only, not the measured value')
     ap.add_argument('--poll', type=float, default=60)
     ap.add_argument('--max-hours', type=float, default=6)
     ap.add_argument('--runs-dir', default=os.environ.get('TEST_RUNS_DIR', '~/pisot-test-runs'))

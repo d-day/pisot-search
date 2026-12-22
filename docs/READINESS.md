@@ -76,3 +76,17 @@ t=13 cells (`--cells`) to make it longer. Each node's `--budget` (default $4) ca
 * The crashed node is parked, so the orchestrator's watchdog does not bring it back. In
   real use the watchdog restarts a preempted node; this run brings it back itself.
 * The crash node must be a cloud machine, not this PC.
+
+## Short mechanics check
+
+To see that the steps work without measuring anything, shorten the lease and the plan:
+
+```
+python3 cluster/ops/readiness.py --nodes steady,preempted,crashed --t 10 --run-id ready-quick-1 \
+    --lease-ttl 60 --preempt-at 2 --preempt-for 1 --crash-at 3 --stop-at 6 --budget 1 --keep 10
+```
+
+`--lease-ttl` is passed to the nodes as `PISOT_TEST_LEASE_TTL` (test runs only; proof runs always use 1800 s)
+and to the report, whose allowed wait becomes the lease plus twice the lease, at most 10 minutes. This shows that
+cells are shared, a reclaimed node drains and resumes, and a crashed node's cells are claimed again. It does
+**not** show that 30 minutes is a good lease, how much a real node loses, or speed. Only the full plan above does.
