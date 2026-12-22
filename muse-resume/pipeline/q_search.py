@@ -314,6 +314,8 @@ def filter_lines(case, t, delta, L, lines, trace_k=2, timing=None):
                         rec['lll_sec'] = round(time.perf_counter() - c_l, 3)
                         if lres['pisot_solutions']:
                             rec['pisot_solutions'] = lres['pisot_solutions']
+                        if lres.get('search_complete') is False:
+                            rec['lll_search_complete'] = False   # the list above may be short
                     except Exception:
                         rec['lll_status'] = 'ERROR'
                     t_lll += clock() - c2
@@ -445,6 +447,8 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
                         rec['lll_sec'] = round(time.perf_counter() - c_l, 3)
                         if lres['pisot_solutions']:
                             rec['pisot_solutions'] = lres['pisot_solutions']
+                        if lres.get('search_complete') is False:
+                            rec['lll_search_complete'] = False   # the list above may be short
                     except Exception:
                         rec['lll_status'] = 'ERROR'
                 survivors.append(rec)

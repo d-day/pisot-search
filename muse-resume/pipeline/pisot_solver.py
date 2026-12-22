@@ -377,7 +377,8 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, f
     if F0 <= 0:
         return {'status': 'EMPTY', 'd': d, 'L': L, 'F0': float(F0), 'lat_vol': 0.0,
                 'lll_box': 0, 'bb_nodes': 0, 'leaves_checked': 0,
-                'pisot_solutions': [], 'simplex_points': 0, 'elapsed': time.time() - t0}
+                'pisot_solutions': [], 'simplex_points': 0, 'search_complete': True,
+                'elapsed': time.time() - t0}
 
     r_const, M = [], []
     weights = [w for _, w in orbits]
@@ -428,7 +429,8 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, f
     if box_pts == 0:
         return {'status': 'EMPTY', 'd': d, 'L': L, 'F0': float(F0), 'lat_vol': lat_vol,
                 'lll_box': 0, 'bb_nodes': 0, 'leaves_checked': 0,
-                'pisot_solutions': [], 'simplex_points': 0, 'elapsed': time.time() - t0}
+                'pisot_solutions': [], 'simplex_points': 0, 'search_complete': True,
+                'elapsed': time.time() - t0}
 
     # Order coordinates narrowest-first for fastest branch-and-bound pruning
     order = sorted(range(dim), key=lambda k: (ranges[k][1] - ranges[k][0], k))
@@ -453,7 +455,12 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, f
     pisot_solutions = []
     budget_hit = False
     stopped = False             # first_hit: a Pisot solution was found, stop
-    cur = list(c_flt)
+    # rows[k][j]: the running sum of constraint j with the first k coordinates set. Each
+    # row is written from the row above by one addition and never subtracted back, so
+    # its rounding error is at most k additions' worth, however many nodes are walked.
+    # (Adding and subtracting on one shared row lets the error grow with the node count,
+    # and the pruning line below has only 1e-6 of room.)
+    rows = [list(c_flt)] + [[0.0] * (dim + 1) for _ in range(dim)]
     mv_ord = [0] * dim
 
     def check_leaf(mv_ord):
@@ -506,6 +513,7 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, f
             return
 
         lo, hi = ord_ranges[k]
+        cur, nxt = rows[k], rows[k + 1]
         for val in range(lo, hi + 1):
             ok = True
             for j in range(dim + 1):
@@ -515,10 +523,8 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, f
             if ok:
                 mv_ord[k] = val
                 for j in range(dim + 1):
-                    cur[j] += G_flt[j][k] * val
+                    nxt[j] = cur[j] + G_flt[j][k] * val
                 rec(k + 1)
-                for j in range(dim + 1):
-                    cur[j] -= G_flt[j][k] * val
 
     if bb_engine == 'c':
         bb_nodes, budget_hit, stopped, leaves_checked = _bb_walk_c(

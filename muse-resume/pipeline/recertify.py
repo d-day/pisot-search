@@ -106,6 +106,7 @@ def _work(args):
                 'lll_nodes_spent': res.get('lll_nodes_spent'),
                 'bb_nodes': res.get('bb_nodes'), 'lll_box': res.get('lll_box'),
                 'leaves_checked': res.get('leaves_checked'),
+                'search_complete': res.get('search_complete'),
                 'pisot_solutions': res.get('pisot_solutions') or [],
                 'elapsed': round(time.time() - t0, 3)}
     except Exception as e:  # keep going; the survivor stays undecided
