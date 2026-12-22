@@ -1089,8 +1089,8 @@ function renderAll(gcp, aws) {
       document.getElementById('foGcpVal').style.cssText = gB >= aB ? 'color:#2ee6a8;font-weight:700' : '';
       document.getElementById('foAwsVal').style.cssText = aB > gB ? 'color:#2ee6a8;font-weight:700' : '';
     }
-    renderEta();
   }
+  renderEta();  // also with the fleet off, so finished rows still read as done
 
   // Calibrated v0.6.1 node budgets (t=12 ~35B after 4.5x v0.6.1 + PR #7 L-caps; ~10x/t growth)
   const v061Nodes = [
@@ -1100,16 +1100,20 @@ function renderAll(gcp, aws) {
     { t: 15, deg: '32–34', nodes: 35e12 },
   ];
   const t12Row = cov.find(r => r.t === 12);
-  const t12FracRem = t12Row && t12Row.total ? Math.max(0.05, 1 - t12Row.done / t12Row.total) : 0.85;
+  const t12Done = searchDone(t12Row);
+  const t12FracRem = t12Row && t12Row.total ? remainingFrac(t12Row.done, t12Row.total) : 0.85;
   const t12RemSec = (v061Nodes[0].nodes * t12FracRem) / effNps;
   const t12RemCoreHrs = (t12RemSec / 3600) * liveVcpus;
   const t12RemUsd = (t12RemSec / 3600) * hourlyFleetUsd;
-  document.getElementById('bT12Wall').textContent = fmtDur(t12RemSec);
+  document.getElementById('bT12Wall').textContent = t12Done ? 'Done' : fmtDur(t12RemSec);
   document.getElementById('bT12Sub').textContent = `${(100 * (1 - t12FracRem)).toFixed(0)}% done`;
   document.getElementById('bT12Core').textContent = `${t12RemCoreHrs.toFixed(1)}h`;
-  document.getElementById('bT12Cost').textContent = `est ~$${t12RemUsd.toFixed(2)} left`;
+  document.getElementById('bT12Cost').textContent = t12Done ? 'nothing left' : `est ~$${t12RemUsd.toFixed(2)} left`;
 
   document.getElementById('bEtaBody').innerHTML = v061Nodes.map(row => {
+    if (searchDone(etaCovMap.get(row.t))) {
+      return `<tr><td>t=${row.t} (d${row.deg})</td><td>Search done</td><td>–</td><td>–</td><td>–</td></tr>`;
+    }
     const sec = row.nodes / effNps;
     const coreH = (sec / 3600) * liveVcpus;
     const usd = (sec / 3600) * hourlyFleetUsd;
@@ -1785,6 +1789,13 @@ function fmtCost(c) {
   if (c < 10000) return '$' + (Math.round(c / 100) / 10).toString().replace(/\.0$/, '') + 'k';
   return '$' + Math.round(c / 1000) + 'k';
 }
+/* Every task in the row has been searched. Not the same as certified. */
+function searchDone(row) { return !!row && row.total > 0 && row.done >= row.total; }
+/* Share of a row still to do. The last tasks are often the heaviest, so an
+   unfinished row never drops below 5%; a finished one is exactly 0. */
+function remainingFrac(done, total) {
+  return done >= total ? 0 : Math.max(0.05, 1 - done / total);
+}
 function renderEta() {
   const npsEff = Math.max(0.5, etaSpeed) * 1e6 * etaFleet;
   const burnEff = Math.max(0.1, etaBurn) * etaFleet;
@@ -1797,6 +1808,17 @@ function renderEta() {
     const doneT = cr ? (cr.done || 0) : 0;
     const totT = cr ? (cr.total || r.totalTasks) : r.totalTasks;
     const workPct = totT > 0 ? Math.min(100, Math.round(100 * doneT / totT)) : 0;
+    if (searchDone(cr)) {
+      html += `<div class="eta-row" title="t=${r.t}: all ${totT} tasks searched">
+      <div class="eta-t">t=${r.t}<small>d=${2 * r.t + 3}</small></div>
+      <div><div class="work-bar"><div class="work-fill" style="width:100%"></div></div><div class="work-note"><b>100%</b> done · ${doneT}/${totT} tasks</div></div>
+      <div class="eta-num col-nodes">0<small>nodes remaining</small></div>
+      <div class="eta-num">–</div>
+      <div class="eta-num col-cost">–</div>
+      <div class="verdict v-ok" title="Every task searched; certification is separate">Search done</div>
+    </div>`;
+      continue;
+    }
     const remFrac = Math.max(0.05, 1 - workPct / 100);
     const remLo = (r.nodes[0] * remFrac) / remDiv;
     const remHi = (r.nodes[1] * remFrac) / remDiv;

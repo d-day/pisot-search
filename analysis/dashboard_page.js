@@ -58,6 +58,8 @@ for (const step of steps) {
     rows, events: Object.fromEntries([...el('heatEventKey').innerHTML
       .matchAll(/<\/span>(\w+) <b>(\d+)<\/b>/g)].map(m => [m[1], Number(m[2])])),
     kpi: { done: el('kpiDone').textContent, surv: el('kpiSurv').title, speed: el('kpiNps').textContent },
+    eta: { rows: el('etaRows').innerHTML, table: el('bEtaBody').innerHTML,
+      t12: ['bT12Wall', 'bT12Sub', 'bT12Core', 'bT12Cost'].map(i => el(i).textContent) },
     banner: el('foundBanner').innerHTML, active: el('actList').innerHTML,
     detail: el('heatDetail').innerHTML,
     boxes: el('testBoxes').innerHTML.split('<section ').slice(1).map(b => ({
