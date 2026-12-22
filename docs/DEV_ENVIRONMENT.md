@@ -68,9 +68,12 @@ path syntax.
 **Cause:** WSL `/tmp`, Git Bash `/tmp` and Windows temp are three different directories.
 **Do this:** exchange files through `/mnt/c/...` (WSL view) = `C:\...` (Windows view), for example the session scratchpad.
 
-**Symptom:** `gh pr view N --json body > /tmp/b.md`, then a Python edit of `/tmp/b.md` fails with `FileNotFoundError`, and the following `gh pr edit --body-file /tmp/b.md` succeeds but changes nothing.
-**Cause:** Git Bash maps `/tmp` to its own temp folder, but Windows Python reads `/tmp` as `C:\tmp`. So `gh` saw the old body, Python saw no file, and the PR kept its old text.
-**Do this:** give both programs a drive path such as `C:/Users/<user>/.../scratchpad/b.md`, and read the result back (`gh pr view N --json body`).
+**Symptom:** Python cannot find a file that `gh` just wrote to `/tmp`, yet `gh pr edit --body-file /tmp/b.md` succeeds and changes nothing.
+**Cause:** Git Bash's `/tmp` is its own folder; Windows Python reads `/tmp` as `C:\tmp`.
+**Do this:**
+
+- Give both programs a drive path, such as the scratchpad `C:/Users/<user>/.../b.md`.
+- Read the result back with `gh pr view N --json body`.
 
 **Symptom:** `wsl -e bash ...` fails with `CreateProcessCommon: execvpe(bash) failed: No such file or directory`.
 **Cause:** installing Docker Desktop made `docker-desktop` the default WSL distro (`wsl -l -v` shows the `*`), and it has no bash.
@@ -100,13 +103,16 @@ path syntax.
 **Cause:** in that pipeline the `$'\r'` pattern effectively matches every line, so you get the line count.
 **Do this:** count bytes: `git cat-file -p HEAD:f | tr -cd '\r' | wc -c` (0 means LF only). With `core.autocrlf=true` the working copy may show CRLF even though the commit is LF.
 
-**Symptom:** `python3 cluster/certify_rows.py --check` passes on the laptop but fails in CI, and the only difference in `docs/certified_rows.json` is the ledger's `sha256`.
-**Cause:** a working copy checked out before `.gitattributes` gained `*.jsonl text eol=lf` keeps CRLF, and git never rewrites it. Anything that hashes the file on disk then hashes the wrong bytes.
-**Do this:** before hashing committed data on Windows, run `git ls-files --eol <file>`. If it shows `w/crlf` with `eol=lf`, run `rm <file> && git checkout -- <file>` to get LF.
+**Symptom:** `cluster/certify_rows.py --check` passes on the laptop but fails in CI on the ledger's `sha256`.
+**Cause:** a working copy checked out before the `eol=lf` rule keeps CRLF, so hashing it on disk hashes the wrong bytes.
+**Do this:**
+
+- Before hashing committed data on Windows, run `git ls-files --eol <file>`.
+- If it shows `w/crlf` with `eol=lf`, run `rm <file> && git checkout -- <file>`.
 
 **Symptom:** a push to a PR's branch never shows up in any open PR.
-**Cause:** that PR was already merged. Its branch still accepts pushes, but they go nowhere.
-**Do this:** check `gh pr view N --json state` before adding to an existing PR. If it is merged, branch from `origin/main` and open a new PR.
+**Cause:** that PR was already merged; its branch still accepts pushes.
+**Do this:** check `gh pr view N --json state` first; if merged, branch from `origin/main` and open a new PR.
 
 **Symptom:** after `git add -A && git commit -m tmp && git reset --soft HEAD~1`, the next commit takes every file, not only the ones just added.
 **Cause:** `reset --soft` keeps everything staged.
@@ -160,9 +166,9 @@ PYTHONPATH=/tmp/bt python3 -m unittest cluster/test_s3_queue.py
 `gcc -O2 -o enum_q enum_q.c -lm` in a WSL copy of the tree (see Git and worktrees).
 For queue behaviour, point `--s3-queue` at a throwaway prefix under `test/` in the status bucket, never at a live queue prefix, and delete the prefix afterwards.
 
-**Symptom:** a PR's `test` job fails in a test the PR never touched (for example `test_jobs`, "never saw 'n1 slow started'").
-**Cause:** the test was flaky or broken on main when the branch was made, and main may have fixed it since.
-**Do this:** compare against main's latest CI run, then merge `origin/main` into the branch and push before debugging it.
+**Symptom:** a PR's `test` job fails in a test the PR never touched (for example `test_jobs`).
+**Cause:** the test was flaky on main when the branch was made, and main may have fixed it since.
+**Do this:** merge `origin/main` into the branch and push before debugging.
 
 ## Long-running jobs on the laptop
 
@@ -173,9 +179,12 @@ For queue behaviour, point `--s3-queue` at a throwaway prefix under `test/` in t
 **Symptom:** `git clone` over HTTPS from WSL hangs forever.
 **Do this:** `export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=20` and wrap it in `timeout` with a retry, so a stalled clone fails fast.
 
-**Symptom:** a `nice 19` laptop job (for example `recertify.py`) takes many times longer than its measured time.
-**Cause:** other threads run test runs and self-tests on the same laptop (`enum_q_w`, `worker.py`, `/tmp/*_check_*/enum_q`) at normal priority. Starting WSL can also start a power-on self-test.
-**Do this:** check `ps -eo ni,etime,args | grep -E 'enum_q|worker.py'` before starting a job or promising an ETA, and mention the competition.
+**Symptom:** a `nice 19` laptop job, such as `recertify.py`, runs many times slower than measured.
+**Cause:** other threads' test runs and self-tests (`enum_q_w`, `worker.py`) share the laptop at normal priority.
+**Do this:**
+
+- Before starting a job or promising an ETA, run `ps -eo ni,etime,args | grep -E 'enum_q|worker.py'`.
+- Say so when other work is competing.
 
 **PowerShell versions:** the agent's PowerShell tool is PowerShell 7 (`&&` and `||` work). Scripts or people using Windows PowerShell 5.1 have no `&&`, `||` or `<`, and break on nested `\"`. Use script files for both.
 
@@ -200,8 +209,11 @@ For queue behaviour, point `--s3-queue` at a throwaway prefix under `test/` in t
 **Do this:** check `gcloud compute instances describe` status before debugging SSH.
 
 **Symptom:** `ssh` to an AWS node gives `Permission denied (publickey)` with the key file named for its region.
-**Cause:** a node can be launched with a different key pair than its region's file name suggests.
-**Do this:** read the node's `KeyName` (`aws ec2 describe-instances ... --query '...KeyName'`). Match `aws ec2 describe-key-pairs` fingerprints against `ssh-keygen -lf ~/.ssh/<file>`; for ed25519 keys both are `SHA256:` values.
+**Cause:** the node was launched with a different key pair than the file name suggests.
+**Do this:**
+
+- Read the node's `KeyName` from `aws ec2 describe-instances`.
+- Match `aws ec2 describe-key-pairs` fingerprints against `ssh-keygen -lf ~/.ssh/<file>` (both `SHA256:` for ed25519).
 
 ## Node lifecycle traps (from the operations history)
 
