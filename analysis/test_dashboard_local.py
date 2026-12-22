@@ -1,5 +1,5 @@
-"""The local PC on the dashboard: drawn as a node of its own while its feed is
-recent, and nothing of it otherwise.
+"""The local PC on the dashboard: drawn as a node of its own while a run is
+going on it, and nothing of it otherwise.
 
 Run: python3 analysis/test_dashboard_local.py
 
@@ -16,12 +16,7 @@ import watch_status as ws  # noqa: E402
 
 NOW = tr.NOW
 RUN = tr.RUN
-MIN = 60 * 1000
 HIST = [{'ts': NOW // 1000 - 60, 'nps': 1e6}, {'ts': NOW // 1000 - 30, 'nps': 2e6}]
-
-
-def _dash(page):
-    return {k: v for k, v in page.items() if k not in ('localCard', 'status')}
 
 
 def test_local_node():
@@ -39,19 +34,32 @@ def test_local_node():
         def later(ms):
             fresh = dict(proof, updated_ms=NOW + ms, updated_ts=(NOW + ms) // 1000)
             return {'now': NOW + ms, 'gcp': fresh, 'aws': {'AWS-E1': fresh}}
+
+        def run(**fields):
+            return dict(pc, test_run=dict(pc['test_run'], **fields))
         pages = tr.render(
             dict(cloud, now=NOW), dict(cloud, now=NOW, local=pc),
             {'now': NOW, 'local': pc}, {'now': NOW},
-            later(30 * MIN), dict(later(30 * MIN), local=pc),
-            later(62 * MIN), dict(later(62 * MIN), local=pc))
+            dict(cloud, now=NOW, local=run(finished_ts=NOW // 1000 - 10)),
+            # stopped or paused; finished over 30 s ago; the PC went silent
+            dict(cloud, now=NOW, local=run(ended='stopped')),
+            dict(cloud, now=NOW, local=run(finished_ts=NOW // 1000 - 31)),
+            later(60000), dict(later(60000), local=pc),
+            {'now': NOW, 'gcp': pc, 'local': pc})
     if pages is None:
         return
-    without, both, alone, nothing, off30, stale, off62, gone = pages
+    without, both, alone, nothing, just_done, stopped, finished, off, silent, shared = pages
 
-    # Off, or silent for over an hour: exactly the page without it.
+    # No run going on it: exactly the page without it. (The hidden card's own
+    # text is left out: nobody sees it.)
     assert not any(without['local'].values()), without['local']
-    assert gone == dict(off62, localCard=gone['localCard'], status=gone['status'])
-    assert 'LOCAL' not in without['status']['host'] + gone['status']['host']
+    for name, page, plain in (('stopped', stopped, without), ('finished', finished, without),
+                              ('silent', silent, off)):
+        same = dict(plain, localCard=page['localCard'],
+                    status=dict(plain['status'], local=page['status']['local']))
+        assert page == same, name
+    assert all(just_done['local'].values()), 'stays for the 30 s its finished row does'
+    assert 'LOCAL' not in without['status']['host']
     assert 'a78bfa' not in without['spark'] and 'a78bfa' in both['spark']
 
     # Live: its card, color, tag and test row.
@@ -65,6 +73,8 @@ def test_local_node():
     assert tr._quad(row, cells[0]) == 'done' and tr._quad(row, cells[1]) == 'active-local', row
     assert row['markers'] == 5, row
     (box,) = both['boxes']
+    assert box['color'] == '#a78bfa', box['color']      # row, tag and box: the PC's violet
+    assert shared['boxes'][0]['color'] == '#22d3ee'     # with a cloud node: a test color
     assert box['meta'] == f'1 active (LOCAL 1) · 1/{len(cells)} cells', box['meta']
     assert box['events']['split'] == 3 and 'svc-tag local tag-short">PC<' in box['html']
 
@@ -81,12 +91,8 @@ def test_local_node():
     assert alone['kpi']['speed'] == '0.40M/s'
     # (The ETA rows do differ: the feed's copy of the ledger says what is done.)
     assert alone['bench'] == nothing['bench'], (alone['bench'], nothing['bench'])
-
-    # Just switched off: the card stays, marked stale, the test row goes.
-    assert all(stale['local'].values()) and stale['status']['local'].startswith('LOCAL: STALE')
-    assert not stale['boxes'] and _dash(stale)['rows'] == off30['rows']
-    print('[ok] local PC: own card, color, tag and test row while live; page '
-          'unchanged when it is off')
+    print('[ok] local PC: own card, color, tag and test row during a run; page '
+          'unchanged when none is going')
 
 
 def test_feed_name_matches_the_ops_example():

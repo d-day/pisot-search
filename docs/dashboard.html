@@ -528,11 +528,9 @@ const DEFAULT_AWS_LIST = [
   { tag: 'AWS-E2', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_aws_east2.json' },
   { tag: 'AWS-W2', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_aws_west2.json' },
 ];
-// The operator's own PC (PROVIDER=local). It is off most of the time, so it is
-// on the page only while its feed is live and for LOCAL_KEEP_MS after that;
-// otherwise nothing of it is drawn.
+// The operator's own PC (PROVIDER=local). It is off most of the time, so
+// nothing of it is drawn unless a run is going on it (runningLocal).
 const DEFAULT_LOCAL = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_local_pc.json';
-const LOCAL_KEEP_MS = 60 * 60 * 1000;
 const params = new URLSearchParams(location.search);
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
 // Watchers publish every 1s; poll at the same cadence. ?ms=N overrides,
@@ -653,8 +651,14 @@ function liveUntilMs(d) {
 function isLive(d) {
   return !!d && Date.now() <= liveUntilMs(d);
 }
-function recentLocal(d) {
-  return d && Date.now() - liveUntilMs(d) <= LOCAL_KEEP_MS ? d : null;
+// The local feed while a run is going on that PC, else null: not when it is off,
+// and not once its test run was stopped or its finished row has been cleared.
+function runningLocal(d) {
+  if (!isLive(d)) return null;
+  const run = d.test_run;
+  if (run && (run.ended || (run.finished_ts &&
+      Date.now() - run.finished_ts * 1000 > TEST_CLEAR_MS))) return null;
+  return d;
 }
 
 // Live pulses (cluster/relay): each node pushes a ~2 KB pulse every second
@@ -1032,7 +1036,7 @@ function checkpointRows(tasks) {
 }
 let localShown = false;  // the local PC is on the page: set by renderAll
 function renderAll(gcp, aws, localFeed = null) {
-  const local = recentLocal(localFeed);
+  const local = runningLocal(localFeed);
   localShown = !!local;
   for (const id of ['pillLocal', 'cardLocal', 'legLocalItem', 'heatLegLocal'])
     document.getElementById(id).classList.toggle('hidden', !local);
@@ -1301,7 +1305,8 @@ const TEST_CLEAR_MS = 30 * 1000;
 const testFinishedAt = new Map();  // run id -> when this page saw it complete
 // Several runs can be on the page at once, also on the same t. Each gets a
 // number and a color that tie its lines to its box; it keeps them until it ends.
-// None of these is a node color: cells always show the node's color.
+// None of these is a node color: cells always show the node's color. A run on
+// the local PC alone is drawn in that PC's own color instead.
 const TEST_COLORS = ['#22d3ee', '#f472b6', '#a3e635', '#e2e8f0'];
 const testSlots = new Map();       // run id -> 0, 1, 2, ...
 const TEST_KINDS = { smoke: 'Smoke', benchmark: 'Benchmark', verification: 'Verification', eta: 'ETA sample',
@@ -1373,7 +1378,8 @@ function mergeTestRuns(feeds) {
       testSlots.set(m.id, slot);
     }
     m.name = `TEST ${testSlots.get(m.id) + 1}`;
-    m.color = TEST_COLORS[testSlots.get(m.id) % TEST_COLORS.length];
+    m.color = m.feeds.every(f => f.tag === 'LOCAL') ? HEAT_CLUSTER.LOCAL.color
+      : TEST_COLORS[testSlots.get(m.id) % TEST_COLORS.length];
   }
   return new Map([...runs].sort(([a], [b]) => testSlots.get(a) - testSlots.get(b)));
 }
