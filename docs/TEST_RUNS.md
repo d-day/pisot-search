@@ -229,5 +229,6 @@ python3 analysis/check_test_run.py --run-dir <node 1 folder> --run-dir <node 2 f
 ```
 
 It checks that every cell was done, that the answers match the committed ledger, and that the
-feed showed the same thing. To compare a changed enumerator with an earlier run, pass that
+feed showed the same thing. A survivor the ledger left undecided counts as settled if a later
+recheck in `certificates/recert_results.jsonl` settled it. To compare a changed enumerator with an earlier run, pass that
 run's results as `--ledger` with `--strict`.
