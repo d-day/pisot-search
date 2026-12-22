@@ -21,13 +21,15 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
 * **A job is a test unless you say `--proof`.** A proof job also has to name its queue.
 * **Starting a job starts no machine.** Use `cluster/ops/start.sh`. The command says when no
   node that could take the job has reported lately.
+* **A new test job needs `--what`, `--learn` and `--series`,** in plain English for the dashboard
+  (`docs/TEST_RUNS.md`). The examples here leave them out.
 * **`--alone`** gives the whole job to one node, for benchmarks. Otherwise nodes share the cells.
 * **`--node aws-east1`** limits a job to that node. Repeat it for more nodes.
 * **`--searcher`, `--verifier` and `--enum-q`** swap code or searcher switches, in test jobs only
   (`docs/TEST_RUNS.md`).
 * **`--survivors <file>`** makes a checker run: known survivors go to the verifier, no search.
 * **Settings are fixed once a job exists.** To search something else, use a new id. Priority,
-  nodes and the note can change.
+  nodes, the note and the description can change.
 
 ## What a node does
 

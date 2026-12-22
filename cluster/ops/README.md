@@ -12,7 +12,7 @@ cp clusters/aws-east2.env.example clusters/aws-east2.env    # then fill it in
 ./start.sh    aws-east2            # power on; it updates itself, then resumes from checkpoints
 ./update.sh   aws-east2            # drain, restart on the newest code (held if it would lose work)
 ./teardown.sh aws-east2            # save its data locally, then delete everything
-./test.sh     local-pc start --t 11  # a test run; then `wait`, then `end` (also on a held cloud node)
+./test.sh     local-pc start --t 11 --what ... --learn ... --series ...  # a test run; then `wait`, then `end` (also on a held cloud node)
 ```
 
 Common options: `--yes` (no prompts), `--dry-run` (print the mutating commands, run nothing),

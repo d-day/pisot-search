@@ -2,14 +2,16 @@
 """Start, stop and list jobs for the nodes (docs/JOBS.md).
 
   job.py list                              jobs and nodes
-  job.py start bench-1 --t 9               a test job on any node
+  job.py start bench-1 --t 9 --what TEXT --learn TEXT --series TEXT
+                                           a test job on any node
   job.py start t14 --t 14 --proof --queue s3://<bucket>/queue/t14
   job.py start bench-1                     start a stopped job again, where it was
   job.py start bench-1 --priority 5        change its priority
   job.py stop bench-1                      nodes save their place and move on
   job.py show bench-1
 
-A job is a test unless you say --proof. The list's address comes from --jobs,
+A job is a test unless you say --proof. A new test job needs --what, --learn and
+--series in plain English: the dashboard shows them (cluster/run_about.py). The list's address comes from --jobs,
 $PISOT_JOBS or the file ~/.config/pisot/jobs_uri. This starts no machine: use
 cluster/ops/start.sh for that.
 """
@@ -21,6 +23,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import jobs as J  # noqa: E402
+import run_about  # noqa: E402
 
 URI_FILE = '~/.config/pisot/jobs_uri'
 FRESH_SEC = 900     # nodes report every 5 minutes
@@ -77,6 +80,9 @@ def wanted(a):
         out['shared'] = False
     if a.node:
         out['nodes'] = sorted(set(a.node))
+    about = {k: getattr(a, k) for k in run_about.LIMITS if getattr(a, k) is not None}
+    if about:
+        out['about'] = about
     if a.enum_q:
         out['enum_q'] = dict(a.enum_q)
     return out
@@ -88,7 +94,10 @@ def start(store, a, now):
     if old is None:
         if 't_min' not in want:
             sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9 or --t 12-13')
-        job = J.check(dict(want, id=a.id, created_ts=now, started_ts=now))
+        job = J.check(dict(want, id=a.id, created_ts=now, started_ts=now, about={}))
+        if not job['proof']:
+            others = [(k, j['about']) for k, j in store.jobs()[0].items() if j['about']]
+            job['about'] = run_about.check(want.get('about', {}), others + run_about.noted(a.id))
         if not store.add(job):
             sys.exit(f'error: could not add {a.id}: S3 refused the write, or the id was just taken')
         print(f'{a.id}: added as a {"PROOF" if job["proof"] else "test"} job')
@@ -100,6 +109,8 @@ def start(store, a, now):
         if old['state'] == 'done':
             sys.exit(f'error: {a.id} is done. To run the same work again, use a new id.')
         extra = {k: v for k, v in want.items() if k not in FIXED}
+        if 'about' in extra:        # one answer can be corrected on its own
+            extra['about'] = run_about.check(dict(old['about'], **extra['about']))
 
         def edit(j):
             if j['state'] == 'done':
@@ -175,6 +186,9 @@ def parser():
     p.add_argument('--sub-timeout', type=int, help='seconds before a piece is split (default 120)')
     p.add_argument('--kind', help='dashboard label: smoke, benchmark, verification, eta')
     p.add_argument('--by', help='who started it, for the dashboard')
+    p.add_argument('--what', help='a new test: what is going on and why, in plain English')
+    p.add_argument('--learn', help='a new test: what we will know afterwards')
+    p.add_argument('--series', help='a new test: the larger set of tests it belongs to, or that it stands alone')
     p.add_argument('--searcher', help='enum_q.c of this commit')
     p.add_argument('--verifier', help='pisot_solver.py of this commit')
     p.add_argument('--survivors', help='checker run: give the survivors in this file (path in the repository) '
@@ -217,7 +231,7 @@ def main(argv=None):
                 sys.exit(f'error: {a.id} must be an --alone job that is stopped first')
             store.release(a.id)
             print(f'{a.id}: any node may take it now, starting from zero')
-    except (J.BadJob, J.S3Transient, RuntimeError) as e:
+    except (J.BadJob, run_about.BadAbout, J.S3Transient, RuntimeError) as e:
         sys.exit(f'error: {e}')
     return 0
 

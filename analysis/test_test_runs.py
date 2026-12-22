@@ -29,6 +29,9 @@ import watch_status as ws  # noqa: E402
 from reconcile import Exclusions  # noqa: E402
 
 RUN = 't10-a'
+ABOUT = {'what': 'The small t=10 row is searched again to try out the way several machines share work.',
+         'learn': 'Whether two machines working together get the same answers as one machine alone.',
+         'series': 'This test stands alone and has no follow-up.'}
 Q_ORDER = ('A0', 'A1', 'B0', 'B1')
 NOW = 1_800_000_000_000
 
@@ -440,7 +443,7 @@ def test_two_runs_at_once():
         b = Node(tmp, 'n2', more, run='bench-1')
         t0 = NOW // 1000
         a.write_run(kind='smoke', by='Drew', started_ts=t0 - 90, git_sha='2cfc1ef8f68b')
-        b.write_run(kind='benchmark', by='<b>x', started_ts=t0 - 30)
+        b.write_run(kind='benchmark', by='<b>x', started_ts=t0 - 30, about=dict(ABOUT, learn='Is <i>it</i> faster?'))
         a.finish(ten[0])
         a.working(ten[1])
         b.working(ten[2])
@@ -477,10 +480,24 @@ def test_two_runs_at_once():
         assert second['about'] == 'bench-1' != first['about'], (first['about'], second['about'])
         assert not both['tip'] and not ended['tip'], (both['tip'], ended['tip'])
         assert hovered['tip'] == redrawn['tip'], redrawn['tip']
-        for text in ('TEST 2 · Benchmark', 'Measures speed', 'on t=8-10', '<b>Runs on:</b> GCP<',
-                     'Counts toward nothing'):
+        for text in ('TEST 2 · Benchmark', ABOUT['what'], ABOUT['series'], 'on t=8-10', 'Runs on GCP ',
+                     'Is &#60;i&#62;it&#60;/i&#62; faster?', 'does not change the proof'):
             assert text in hovered['tip'], (text, hovered['tip'])
         assert '<b>x' not in hovered['tip']
+        # The button is left of the kind; the description is left of the whole page (which
+        # starts at 290 in the stand-in page) and no wider than the space there.
+        assert first['first'] == 'button', first['first']
+        assert hovered['tipBox'] == ['20px', '274px'], hovered['tipBox']
+        # A run without its own text says so, unless the notes file has one for it.
+        notes = {'runs': {'smoke-1': dict(ABOUT, what='From the notes file.')}, 'self_tests': {}}
+        bare, noted = render(feeds(NOW, hover='smoke-1'), feeds(NOW, hover='smoke-1', notes=notes))
+        assert 'Nobody wrote down' in bare['tip'] and 'From the notes file.' in noted['tip'], (bare, noted)
+        # Pulses leave the text out to stay small; the page keeps the one from the full file.
+        full = b.feed(NOW)
+        pulse = json.loads(json.dumps(ws.pulse_payload(dict(full, updated_ms=NOW + 1000), 'status_x', 1.0, 1.0)))
+        assert full['test_run']['about'] and 'about' not in pulse['test_run'], pulse['test_run']
+        live, = render({'now': NOW + 1000, 'gcp': full, 'pulse': pulse, 'hover': 'bench-1'})
+        assert ABOUT['what'] in live['tip'], live['tip']
     print('[ok] two runs at once: own rows, box, counts and color; numbers stay put')
 
 
@@ -496,6 +513,11 @@ def test_run_details_are_kept():
         w.write_run_file(path, {'run_id': RUN, 'started_ts': 123})
         assert w.test_run_details(path, RUN, {}) == {'started_ts': 123}
         assert w.test_run_details(path, 'other', {})['started_ts'] > 123
+        ra = w._run_about()
+        w.write_run_file(path, {'run_id': RUN, 'about': ABOUT})
+        assert w.test_run_details(path, RUN, {})['about'] == ABOUT
+        assert 'about' not in w.test_run_details(path, 'other', {})
+        assert w.test_run_details(path, 'other', {'PISOT_TEST_ABOUT': ra.encode(ABOUT)})['about'] == ABOUT
     print('[ok] run details: kind and starter checked, a resumed run keeps its start time')
 
 
@@ -778,7 +800,7 @@ class Fleet:
             if name.endswith('.py'):
                 shutil.copy(os.path.join(PIPE, name), self.pipe)
         os.makedirs(os.path.join(self.tmp, 'cluster'))
-        for name in ('s3_queue.py', 'ckpt_sync.py'):
+        for name in ('s3_queue.py', 'ckpt_sync.py', 'run_about.py'):
             shutil.copy(os.path.join(REPO, 'cluster', name), os.path.join(self.tmp, 'cluster'))
         subprocess.run(['gcc', '-O2', '-o', os.path.join(self.pipe, 'enum_q'),
                         os.path.join(PIPE, 'enum_q.c'), '-lm'], check=True)
@@ -796,7 +818,8 @@ class Fleet:
         with open(excl, 'w') as f:               # a small run: only SMALL is left
             json.dump({'version': 1, 'trace_k': 2,
                        'exclude': [list(k) for k in _universe(8) if k not in SMALL]}, f)
-        self.env = {'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'HOME': self.tmp,
+        about = _worker()._run_about().encode(ABOUT)
+        self.env = {'PISOT_TEST_ABOUT': about, 'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'HOME': self.tmp,
                     'PYTHONPATH': stub, 'FAKE_AWS_ROOT': self.bucket, 'PISOT_EXCLUSIONS': excl,
                     'PISOT_HELD_POLL_SEC': '1', 'PISOT_HELD_FULL_SEC': '1',
                     'PISOT_CKPT_SYNC_SEC': '1', 'PISOT_RECERTIFY': '0'}

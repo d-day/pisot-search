@@ -38,6 +38,9 @@ jobs:
       - name: Survivor check (fails if a saved survivor is inconsistent)
         if: success() || failure()
         run: make check-survivors
+      - name: Test descriptions (fails if one is not plain English)
+        if: success() || failure()
+        run: make check-test-notes
       - name: Docs lint (warnings only)
         if: success() || failure()
         run: make check-docs BASE="$BASE"

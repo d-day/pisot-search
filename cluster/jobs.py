@@ -20,6 +20,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import run_about  # noqa: E402
 import s3_queue  # noqa: E402
 from s3_queue import S3Transient, S3WorkQueue  # noqa: E402
 
@@ -40,6 +41,7 @@ DEFAULTS = {
     'shared': True, 'queue': '', 'kind': '', 'by': '', 'searcher': '', 'verifier': '',
     'survivors': '', 'per_cell': 0,
     'enum_q': {}, 'created_ts': 0, 'started_ts': 0, 'note': '',
+    'about': {},     # what, learn, series: run_about.py
 }
 
 
@@ -92,6 +94,10 @@ def check(raw):
             raise BadJob(f'bad {name}: {job[name]!r}')
     if not isinstance(job['note'], str) or len(job['note']) > 200:
         raise BadJob('note must be text of at most 200 characters')
+    if job['about']:
+        bad = run_about.problems(job['about'])
+        if bad:
+            raise BadJob('about: ' + '; '.join(bad))
     if not isinstance(job['enum_q'], dict) or not all(
             ENUM_Q_RE.fullmatch(str(k)) and isinstance(v, str)
             and re.fullmatch(r'[A-Za-z0-9._-]{0,40}', v) for k, v in job['enum_q'].items()):
@@ -160,6 +166,8 @@ def job_env(env, node, jobs_uri, job):
                PISOT_TEST_KIND=job['kind'], PISOT_TEST_BY=job['by'],
                PISOT_TEST_SEARCHER=job['searcher'], PISOT_TEST_VERIFIER=job['verifier'],
                PISOT_TEST_SURVIVORS=job['survivors'], PISOT_TEST_PER_CELL=str(job['per_cell']))
+    if job['about']:
+        out[run_about.ENV] = run_about.encode(job['about'])
     out.update(job['enum_q'])
     return out
 

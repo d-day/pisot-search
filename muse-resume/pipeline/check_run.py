@@ -304,7 +304,8 @@ def main(argv=None):
     ap.add_argument('--walk-cap-b', type=int, help='the same for case B')
     a = ap.parse_args(argv)
     refusal = worker.check_test_run_args(a.test_run, '', os.path.join(a.run_dir, 'results.jsonl'),
-                                         os.path.join(a.run_dir, 'ckpt'))
+                                         os.path.join(a.run_dir, 'ckpt')) \
+        or worker._run_about().refusal(os.path.join(a.run_dir, 'run.json'), a.test_run)
     if refusal:
         raise SystemExit('ERROR: ' + refusal)
     walk_caps = walk_caps_from(os.environ, a.walk_cap_a, a.walk_cap_b)
