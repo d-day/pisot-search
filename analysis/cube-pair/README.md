@@ -109,8 +109,14 @@ python3 analysis/check_test_run.py --run-dir $HOME/pisot-data/speculative/cp-on 
 
 The check must report identical survivors. Each run's `shadow_ledger.jsonl` sits next to its
 `results.jsonl`; compare `enum_sec` and `nodes` summed over its `subtask_attempt` events.
-On a fleet, give every node of a run the same `ENUM_Q_CUBE_PAIR` in `node.env`, and never
-set it on a proof node.
+
+**On a fleet:**
+
+- Give every node of a run the same `ENUM_Q_CUBE_PAIR` in `node.env`. Never set it on a proof node.
+- Nodes can join a run partway. The first node stores the run's settings in its queue folder,
+  and a node with other settings refuses to start.
+- Timing still adds up across nodes, because it is recorded per subtask. Sum it per cell
+  rather than using wall time.
 
 Making the cut part of the proof still needs the steps above: exact arithmetic or a
 written assumption, an `ENUM_Q_VERSION` bump, and Drew's approval.
