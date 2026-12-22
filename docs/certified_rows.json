@@ -25,6 +25,7 @@
    "empty_recheck": 0,
    "undecided": 0,
    "found": 0,
+   "undecided_cells": [],
    "conflicting_cells": [],
    "cells_sha256": "e52df3c8523a89b401917ae8e8be2855f123bfc154c06eda625e297833cec67f"
   },
@@ -38,6 +39,7 @@
    "empty_recheck": 0,
    "undecided": 0,
    "found": 0,
+   "undecided_cells": [],
    "conflicting_cells": [],
    "cells_sha256": "0f1ac0e365aae3bfa9afa6b0db4c160c1ce430cabd32dd99048474de7d4fa5fd"
   },
@@ -51,6 +53,7 @@
    "empty_recheck": 0,
    "undecided": 0,
    "found": 0,
+   "undecided_cells": [],
    "conflicting_cells": [],
    "cells_sha256": "88ab4d58457784a0fc917e97fc40fd9ef899e604ff65f7305858f6a2287c65a5"
   },
@@ -64,6 +67,7 @@
    "empty_recheck": 0,
    "undecided": 0,
    "found": 0,
+   "undecided_cells": [],
    "conflicting_cells": [],
    "cells_sha256": "6eeb59a3b35c990038da4495996b62802df2ca207234a36ccd7c73659bb48375"
   },
@@ -77,6 +81,7 @@
    "empty_recheck": 0,
    "undecided": 0,
    "found": 0,
+   "undecided_cells": [],
    "conflicting_cells": [],
    "cells_sha256": "940f5b1c88f2932b5e3194a86c122c368893993601427c452893fdbbd83a936c"
   },
@@ -90,6 +95,7 @@
    "empty_recheck": 0,
    "undecided": 0,
    "found": 0,
+   "undecided_cells": [],
    "conflicting_cells": [],
    "cells_sha256": "6eceb56eb5ec6977b1e06e64eb768f404d9dfbbb91101d4b9314f66e0ec2fa20"
   },
@@ -103,6 +109,7 @@
    "empty_recheck": 0,
    "undecided": 0,
    "found": 0,
+   "undecided_cells": [],
    "conflicting_cells": [],
    "cells_sha256": "fb44034e02a18cfaf9bd09c47da0cd9d47127f9839733fc7bb1c61b03bf7553c"
   },
@@ -116,6 +123,7 @@
    "empty_recheck": 0,
    "undecided": 0,
    "found": 0,
+   "undecided_cells": [],
    "conflicting_cells": [],
    "cells_sha256": "d7378f9cd2d4ff0b41e0e1e5e14bfa7b6152e152eb9caaaddb438daa43fdff2a"
   },
@@ -129,6 +137,7 @@
    "empty_recheck": 0,
    "undecided": 0,
    "found": 0,
+   "undecided_cells": [],
    "conflicting_cells": [],
    "cells_sha256": "a61ac81fdb72feb11241adf875c7baef6a1b820cdc4e6190f4ad18706392799d"
   },
@@ -142,6 +151,7 @@
    "empty_recheck": 5,
    "undecided": 0,
    "found": 0,
+   "undecided_cells": [],
    "conflicting_cells": [],
    "cells_sha256": "6921ddcb488be5a691a0cfb1655343b58142d857b59b5cebeda81283ce9f1586"
   }
@@ -157,6 +167,32 @@
    "empty_recheck": 0,
    "undecided": 22,
    "found": 0,
+   "undecided_cells": [
+    {
+     "case": "A",
+     "delta": 1,
+     "L": 2,
+     "undecided": 3
+    },
+    {
+     "case": "A",
+     "delta": 1,
+     "L": 3,
+     "undecided": 3
+    },
+    {
+     "case": "B",
+     "delta": 1,
+     "L": 2,
+     "undecided": 3
+    },
+    {
+     "case": "B",
+     "delta": 1,
+     "L": 3,
+     "undecided": 13
+    }
+   ],
    "conflicting_cells": [],
    "reason": "22 survivors undecided"
   },
@@ -170,6 +206,38 @@
    "empty_recheck": 0,
    "undecided": 1099,
    "found": 0,
+   "undecided_cells": [
+    {
+     "case": "A",
+     "delta": 1,
+     "L": 2,
+     "undecided": 19
+    },
+    {
+     "case": "A",
+     "delta": 1,
+     "L": 3,
+     "undecided": 69
+    },
+    {
+     "case": "B",
+     "delta": 1,
+     "L": 2,
+     "undecided": 20
+    },
+    {
+     "case": "B",
+     "delta": 1,
+     "L": 3,
+     "undecided": 357
+    },
+    {
+     "case": "B",
+     "delta": 1,
+     "L": 4,
+     "undecided": 634
+    }
+   ],
    "conflicting_cells": [],
    "reason": "18 cells without a ledger record; 1099 survivors undecided"
   },
@@ -183,6 +251,7 @@
    "empty_recheck": 0,
    "undecided": 0,
    "found": 0,
+   "undecided_cells": [],
    "conflicting_cells": [],
    "reason": "32 cells without a ledger record"
   },
@@ -196,6 +265,7 @@
    "empty_recheck": 0,
    "undecided": 0,
    "found": 0,
+   "undecided_cells": [],
    "conflicting_cells": [],
    "reason": "34 cells without a ledger record"
   },
@@ -209,6 +279,7 @@
    "empty_recheck": 0,
    "undecided": 0,
    "found": 0,
+   "undecided_cells": [],
    "conflicting_cells": [],
    "reason": "36 cells without a ledger record"
   },
@@ -222,6 +293,7 @@
    "empty_recheck": 0,
    "undecided": 0,
    "found": 0,
+   "undecided_cells": [],
    "conflicting_cells": [],
    "reason": "29 cells without a ledger record"
   }

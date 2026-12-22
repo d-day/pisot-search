@@ -53,6 +53,9 @@ def test_rules():
     und[0] = _row(keys[0], [((1, 2, 3), 'BUDGET_EXCEEDED'), ((4, 5), None)])
     entry, ok = _state(und)
     assert not ok and entry['undecided'] == 2, entry
+    assert entry['undecided_cells'] == [
+        {'case': keys[0][0], 'delta': keys[0][2], 'L': keys[0][3],
+         'undecided': 2}], entry['undecided_cells']
     entry, ok = _state(und, [_recert(keys[0], (1, 2, 3), 'EMPTY')])
     assert not ok and entry['undecided'] == 1 and entry['empty_recheck'] == 1
     entry, ok = _state(und, [_recert(keys[0], (1, 2, 3), 'EMPTY'),

@@ -269,6 +269,21 @@ const testFeed = certFeed(clean);
 testFeed.data.run_mode = 'test';
 assert.strictEqual(mergeCertificateByT([testFeed]).size, 0);
 
+// Committed-evidence fallback: old live feeds without certificate_by_t
+// still render a complete undecided row (spots + green-box count).
+const undDoc = {not_certified: [
+  {t: 12, cells: 26, cells_with_records: 26, undecided: 22, found: 0,
+   conflicting_cells: [],
+   undecided_cells: [{case: 'B', delta: 1, L: 5, undecided: 3}]},
+  {t: 13, cells: 28, cells_with_records: 10, undecided: 1099, found: 0,
+   conflicting_cells: [], undecided_cells: []},
+]};
+const undRows = undecidedRowsMap(undDoc);
+assert.strictEqual(undRows.get(12).undecided, 22);
+assert.strictEqual(undRows.has(13), false);
+assert.strictEqual(certificateState(null, null, undRows.get(12)), 'undecided');
+assert.strictEqual(certificateState(null, {t: 12}, undRows.get(12)), 'certified');
+
 const counts = mergeActionCounts([
   {data: {action_feed: {counts: {claim: 2, steal: 1}}}},
   {data: {action_feed: {counts: {claim: 3, fault: 4}}}},
@@ -286,7 +301,7 @@ def test_dashboard_contract():
     html = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
     # Labels/layout invariants from the approved mockup.
     assert 'CERTIFIED <span class="emoji-fixed">🔒</span>' in html
-    assert '<span class="undbox"></span>${cert.undecided}' in html
+    assert '<span class="undbox"></span>${undecidedCount}' in html
     assert '❔' not in html and '❓' not in html
     assert '.hquad.undspot{background:#0f766e' in html
     assert 'heatActionPop' in html and "span.classList.add('fade')" in html
@@ -310,7 +325,7 @@ def test_dashboard_contract():
     assert defs, 'ACTION_DEFS not found'
     funcs = []
     for name in ('mergeCertificateByT', 'certificateState',
-                 'certifiedRowsMap', 'mergeActionCounts'):
+                 'certifiedRowsMap', 'undecidedRowsMap', 'mergeActionCounts'):
         m = re.search(r'function %s\(.*?^\}\n' % name, html, re.S | re.M)
         assert m, f'{name} not found in dashboard.html'
         funcs.append(m.group(0))

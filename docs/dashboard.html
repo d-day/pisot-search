@@ -975,7 +975,8 @@ const ACTION_DEFS = [
 ];
 const ACTION_EMOJI = Object.fromEntries(ACTION_DEFS.map(([name, emoji]) => [name, emoji]));
 let heatSelected = 'proof|12|5';
-let certifiedRows = new Map();  // t -> entry from certified_rows.json
+let certifiedRows = new Map();  // t -> certified entry from certified_rows.json
+let undecidedRows = new Map();  // t -> complete-but-undecided entry from certified_rows.json
 const heatActionSeen = new Set();
 const heatActionQueues = new Map();  // mode|t|node -> queued events
 const heatActionActive = new Map();  // mode|t|node -> event shown now
@@ -1030,17 +1031,31 @@ function mergeCertificateByT(feeds) {
 // cluster/certify_rows.py builds from the committed ledger and recheck
 // evidence (and --check rebuilds byte for byte). Live feeds never certify a
 // row; they only report how many survivors are still undecided.
-function certificateState(cert, certRow) {
+function certificateState(cert, certRow, undRow) {
   if (certRow) return 'certified';
-  if (!cert || !cert.total) return 'unknown';
-  if (cert.done >= cert.total && cert.undecided > 0) return 'undecided';
-  return 'open';
+  if (cert && cert.total && cert.done >= cert.total && cert.undecided > 0) {
+    return 'undecided';
+  }
+  // Fallback to committed evidence when live feeds predate certificate_by_t
+  // (or have not been redeployed): a complete row with undecided survivors
+  // still shows its spots and green-box count.
+  if (undRow) return 'undecided';
+  return cert && cert.total ? 'open' : 'unknown';
 }
 function certifiedRowsMap(doc) {
   const m = new Map();
   for (const r of ((doc && doc.certified) || [])) {
     if (Number.isInteger(r.t) && r.cells > 0 && r.cells_with_records === r.cells &&
         r.undecided === 0 && r.found === 0 && r.cells_sha256) m.set(r.t, r);
+  }
+  return m;
+}
+function undecidedRowsMap(doc) {
+  const m = new Map();
+  for (const r of ((doc && doc.not_certified) || [])) {
+    if (Number.isInteger(r.t) && r.cells > 0 &&
+        r.cells_with_records === r.cells && r.undecided > 0 &&
+        r.found === 0 && !(r.conflicting_cells || []).length) m.set(r.t, r);
   }
   return m;
 }
@@ -1215,7 +1230,11 @@ function renderHeatmap(gcp, aws, cov) {
           (rowState === 'certified' || rowState === 'undecided')) {
         const q = quads[qi];
         const rec = certByT.get(t)?.records.get(`${q[0]}_${t}_d${q[1]}_L${L}`);
-        cls = (rowState === 'undecided' && rec && rec.undecided > 0)
+        const docSpot = (undecidedRows.get(t)?.undecided_cells || []).some(
+          c => c.case === q[0] && c.delta === Number(q[1]) && c.L === L &&
+               c.undecided > 0);
+        cls = (rowState === 'undecided' &&
+               ((rec && rec.undecided > 0) || docSpot))
           ? 'undspot' : ((L + qi) % 3 === 0 ? 'cert2' : 'cert');
       }
       return `<div class="hquad ${cls}"></div>`;
@@ -1232,7 +1251,8 @@ function renderHeatmap(gcp, aws, cov) {
     let doneQ = 0, liveQ = 0, row = '';
     const cert = certByT.get(t);
     const certRow = certifiedRows.get(t);
-    const rowState = certificateState(cert, certRow);
+    const undRow = undecidedRows.get(t);
+    const rowState = certificateState(cert, certRow, undRow);
     for (let L = 2; L <= 15; L++) {
       const sts = quads.map(q => stateOf(t, L, q));
       const excl = sts.filter(s => s.st === 'excluded').length;
@@ -1255,8 +1275,9 @@ function renderHeatmap(gcp, aws, cov) {
       : isOperating
         ? `<div class="rowlabel">t=${t}${heatActionSlotHtml('proof', t)}</div>`
         : `<div class="rowlabel">t=${t}<small>d=${2*t+3}</small></div>`;
+    const undecidedCount = (cert && cert.undecided) || undRow?.undecided || 0;
     const undecided = rowState === 'undecided'
-      ? `<span class="undecided"><span class="undbox"></span>${cert.undecided}</span>` : '';
+      ? `<span class="undecided"><span class="undbox"></span>${undecidedCount}</span>` : '';
     html += `<div class="heat-row${rowState === 'certified' ? ' certified' : ''}${idle ? ' idle' : ''}">` +
       label + row +
       `<div class="rowpct"><span class="pct${pct>=100?' full':''}">${pct}%</span>${undecided}</div></div>`;
@@ -1462,7 +1483,7 @@ let certRowsAt = 0;
 async function poll() {
   if (Date.now() - certRowsAt > 5 * 60 * 1000) {
     const doc = await fetchOpt('certified_rows.json');
-    if (doc) { certifiedRows = certifiedRowsMap(doc); certRowsAt = Date.now(); }
+    if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); }
   }
   const [gcp, ...awsRes] = await Promise.all([
     fetchOpt(SRC_GCP),
