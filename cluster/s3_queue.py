@@ -260,6 +260,11 @@ class S3WorkQueue:
             except OSError:
                 pass
 
+    def put_blob_once(self, name, body):
+        """Create <prefix>/<name> only if it does not exist yet (S3 If-None-Match).
+        Returns True iff this call created it."""
+        return self._put(self._blob_key(name), body, if_none_match=True)
+
     def get_blob(self, name):
         """Bytes of <prefix>/<name>, or None if absent/unreadable."""
         s3_key = self._blob_key(name)

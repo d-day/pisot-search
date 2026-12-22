@@ -162,7 +162,8 @@ _RUN_ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
 
 # Research switches in enum_q.c that change which branches are searched. They
 # are recorded with every run, and a worker refuses proof work while one is on.
-RESEARCH_ENV = ('ENUM_Q_CUBE_PAIR',)
+RESEARCH_ENV = q_search.RESEARCH_ENV
+RUN_SETTINGS = 'run_settings.json'   # in a shared test run's queue folder
 
 
 def enum_q_env(env=None):
@@ -268,6 +269,36 @@ def check_resume_env(path, run_id, env=None):
                 f'{old["enum_q_env"]}, not {now}. Use the same settings, or a '
                 'new run id.')
     return None
+
+
+def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
+    """Refusal message when this node's ENUM_Q_* settings differ from the ones
+    the shared test run was started with, or None. The first node to start
+    writes them to the run's queue folder (create-only, so two first nodes
+    cannot both win); every later node, including one added partway, compares."""
+    now = enum_q_env(env)
+    body = json.dumps({'run_id': run_id, 'enum_q_env': now,
+                       'host': socket.gethostname(), 'ts': int(time.time())},
+                      sort_keys=True).encode()
+    for attempt in range(tries):
+        if queue.put_blob_once(RUN_SETTINGS, body):
+            return None
+        raw = queue.get_blob(RUN_SETTINGS)
+        if raw:
+            try:
+                old = json.loads(raw)
+            except ValueError:
+                old = None
+            if not isinstance(old, dict) or not isinstance(old.get('enum_q_env'), dict):
+                return f'test run {run_id}: its {RUN_SETTINGS} in the queue is unreadable.'
+            if old['enum_q_env'] != now:
+                return (f'test run {run_id} was started (on {old.get("host", "?")}) '
+                        f'with ENUM_Q settings {old["enum_q_env"]}, not {now}. '
+                        'Use the same settings on every node of a run, or a new run id.')
+            return None
+        time.sleep(wait * (attempt + 1))
+    return (f'test run {run_id}: could not write or read {RUN_SETTINGS} in the queue, '
+            'so this node cannot check its settings match the run.')
 
 
 def write_run_file(path, info):
@@ -541,6 +572,10 @@ def main():
             # otherwise look like every task is taken, and the node would power off.
             print(f'FATAL: work queue unusable: {e}', flush=True)
             raise SystemExit(2)
+        if args.test_run:
+            refusal = check_shared_run_env(s3q, args.test_run)
+            if refusal:
+                raise SystemExit('ERROR: ' + refusal)
         done.update(remote_done(s3q))
     # Portable checkpoints: the lease holder uploads its split state, and a new
     # claimant resumes from the furthest copy instead of starting over.

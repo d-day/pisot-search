@@ -82,14 +82,23 @@ class CheckpointSync:
         except (OSError, ValueError):
             return None
 
+    def _research(self):
+        """This node's research switches ('' when none, as on every proof node).
+        A checkpoint made with a cut on is a different tree from one made with
+        it off, so the two never resume each other."""
+        fn = getattr(self.qs, 'research_settings', None)
+        return fn() if fn else ''
+
     def _expected_compat(self, key):
         case, _, delta, _ = key
-        return (self.qs.ENUM_Q_VERSION, self.trace_k, self.qs._enum_q_mode(case, delta))
+        return (self.qs.ENUM_Q_VERSION, self.trace_k, self.qs._enum_q_mode(case, delta),
+                self._research())
 
     def _compat_of(self, key, d):
         case, _, delta, _ = key
         return (d.get('enum_version', 1), d.get('trace_k', self.trace_k),
-                d.get('mode') or self.qs._enum_q_mode(case, delta))
+                d.get('mode') or self.qs._enum_q_mode(case, delta),
+                d.get('research', ''))
 
     # ---- snapshot / push --------------------------------------------------
     def snapshot(self, key):
@@ -141,7 +150,10 @@ class CheckpointSync:
                     except OSError:
                         continue   # removed by a concurrent finish
         blob = buf.getvalue()
-        enum_version, trace_k, mode = self._compat_of(key, st)
+        enum_version, trace_k, mode, _ = self._compat_of(key, st)
+        # The local split state does not record research switches; it was made
+        # with this node's own (a test run refuses to resume with others).
+        research = self._research()
         meta = {'task': task_name(key), 'host': self.host, 'ts': int(time.time()),
                 'complete': bool(st.get('complete')),
                 'nodes_total': int(st.get('nodes_total', 0) or 0),
@@ -149,6 +161,7 @@ class CheckpointSync:
                 'queue_len': len(st.get('queue', []) or []),
                 'surv_count': int(st.get('surv_count', legacy)),
                 'enum_version': enum_version, 'trace_k': trace_k, 'mode': mode,
+                **({'research': research} if research else {}),
                 'sha256': hashlib.sha256(blob).hexdigest(), 'bytes': len(blob)}
         return blob, meta
 

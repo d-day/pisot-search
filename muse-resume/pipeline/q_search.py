@@ -29,6 +29,18 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 ENUM_Q = os.path.join(BASE, 'enum_q')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
 ENUM_Q_VERSION = 1
+# Research switches in enum_q.c: unproven cuts, for test runs only. worker.py
+# refuses proof work while one is on, and ckpt_sync never resumes a checkpoint
+# made with other settings.
+RESEARCH_ENV = ('ENUM_Q_CUBE_PAIR',)
+
+
+def research_settings(env=None):
+    """The research switches that are on, as 'NAME=value,...' ('' when none)."""
+    env = os.environ if env is None else env
+    return ','.join(f'{k}={env[k].strip()}' for k in RESEARCH_ENV
+                    if env.get(k, '').strip() not in ('', '0'))
+
 # Node budget for the inline Stage-1 check of each AM-GM survivor. Survivors
 # that exceed it are stored BUDGET_EXCEEDED (undecided) and settled later by
 # recertify.py. 2026-12-22 data (docs/SURVIVOR_BUDGETS.md): 50k left ~0.24% of

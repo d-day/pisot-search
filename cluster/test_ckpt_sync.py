@@ -5,6 +5,7 @@ Run:  python3 -m unittest cluster/test_ckpt_sync.py -v
 import io, json, os, shutil, sys, tempfile, time, types, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import s3_queue  # noqa: E402
 from s3_queue import S3WorkQueue
 from ckpt_sync import CheckpointSync
 
@@ -45,6 +46,14 @@ def fake_qs(ckpt_dir):
         return dest
     qs._archive_split = archive
     return qs
+
+
+class OnceS3(FakeS3):
+    """FakeS3 that honours IfNoneMatch='*' like S3 conditional writes."""
+    def put_object(self, Bucket, Key, Body, **kw):
+        if kw.get('IfNoneMatch') == '*' and Key in self.objs:
+            raise s3_queue.ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
+        self.objs[Key] = bytes(Body)
 
 
 class Node:
@@ -132,6 +141,39 @@ class CheckpointSyncTest(unittest.TestCase):
             f.write('{"q": 0}\n')
         self.assertIsNone(self.e1.sync.snapshot(KEY))
         self.assertEqual(self.e1.sync.push(KEY), 'nothing')
+
+    def test_research_switch_checkpoints_never_mix(self):
+        # A checkpoint made with a cut on is a different tree: a node with the
+        # cut off must not resume it, and the other way round.
+        self.e1.qs.research_settings = lambda: 'ENUM_Q_CUBE_PAIR=2'
+        self.e1.write(nodes=900, subtasks=321, surv_rows=4)
+        self.assertEqual(self.e1.sync.push(KEY), 'pushed')
+        self.assertEqual(self.e1.sync.remote_meta(KEY)['research'], 'ENUM_Q_CUBE_PAIR=2')
+        self.assertEqual(self.e2.sync.pull_if_further(KEY), 'incompatible')
+        self.assertIsNone(self.e2.state())
+        e3 = Node(self.bucket, 'e3')
+        e3.qs.research_settings = lambda: 'ENUM_Q_CUBE_PAIR=2'
+        self.assertEqual(e3.sync.pull_if_further(KEY), 'pulled')
+        e4 = Node(self.bucket, 'e4')
+        e4.qs.research_settings = lambda: 'ENUM_Q_CUBE_PAIR=1'
+        self.assertEqual(e4.sync.pull_if_further(KEY), 'incompatible')
+
+    def test_checkpoints_without_research_field_stay_compatible(self):
+        # Every checkpoint pushed before this field existed was made with no
+        # research switch, and proof nodes keep resuming them.
+        self.e1.write(nodes=900, subtasks=321, surv_rows=4)
+        self.e1.sync.push(KEY)
+        self.assertNotIn('research', self.e1.sync.remote_meta(KEY))
+        self.e2.qs.research_settings = lambda: ''
+        self.assertEqual(self.e2.sync.pull_if_further(KEY), 'pulled')
+
+    def test_put_blob_once_creates_only_once(self):
+        bucket = OnceS3()
+        a = S3WorkQueue('s3://b/queue/t12-13/test-runs/r1', client=bucket, host='a')
+        b = S3WorkQueue('s3://b/queue/t12-13/test-runs/r1', client=bucket, host='b')
+        self.assertTrue(a.put_blob_once('run_settings.json', b'{"x": 1}'))
+        self.assertFalse(b.put_blob_once('run_settings.json', b'{"x": 2}'))
+        self.assertEqual(b.get_blob('run_settings.json'), b'{"x": 1}')
 
     def test_incompatible_remote_is_ignored(self):
         self.e1.write(nodes=900, subtasks=321, surv_rows=4, enum_version=2)
