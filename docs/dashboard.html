@@ -530,7 +530,7 @@
         <tbody id="bEtaBody"></tbody>
       </table>
       <div style="font-size:0.71rem;color:var(--muted);margin-top:8px;">
-        Based on v0.6.1 calibrated B1 speedup (4.3×–6.4× over v0.5) + Astra PR #7 rational L-caps (78/263 tasks removed for t=12..17).
+        Based on v0.6.1 calibrated B1 speedup (4.3×–6.4× over v0.5) + Astra PR #7 rational L-caps (78/263 tasks removed for t=12..17) + root-bound caps from PR #146 (15 more tasks; t=14–15 nodes scaled by an estimate from the t=13 ledger).
       </div>
     </section>
 
@@ -1263,12 +1263,14 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   }
   renderEta();  // also with the fleet off, so finished rows still read as done
 
-  // Calibrated v0.6.1 node budgets (t=12 ~35B after 4.5x v0.6.1 + PR #7 L-caps; ~10x/t growth)
+  // Calibrated v0.6.1 node budgets (t=12 ~35B after 4.5x v0.6.1 + PR #7 L-caps; ~10x/t growth),
+  // t>=14 scaled by the middle of ROOT_CAP_KEEP for the root-bound caps (PR #146).
+  const rootMid = t => ROOT_CAP_KEEP[t] ? (ROOT_CAP_KEEP[t][0] + ROOT_CAP_KEEP[t][1]) / 2 : 1;
   const v061Nodes = [
     { t: 12, deg: '26–28', nodes: 35e9 },
     { t: 13, deg: '28–30', nodes: 350e9 },
-    { t: 14, deg: '30–32', nodes: 3.5e12 },
-    { t: 15, deg: '32–34', nodes: 35e12 },
+    { t: 14, deg: '30–32', nodes: 3.5e12 * rootMid(14) },
+    { t: 15, deg: '32–34', nodes: 35e12 * rootMid(15) },
   ];
   const t12Row = cov.find(r => r.t === 12);
   const t12Done = searchDone(t12Row);
@@ -2049,16 +2051,25 @@ document.addEventListener('click', e => {  // a tap on a phone
 document.addEventListener('keydown', e => { if (e.key === 'Escape') hideTestAbout(); });
 
 
-/* ETA + cost by half-degree — calibrated to v0.6.1 + Astra PR #7 L-caps.
+/* ETA + cost by half-degree — calibrated to v0.6.1 + Astra PR #7 L-caps,
+   then scaled by ROOT_CAP_KEEP for the root-bound caps (PR #146).
    Direct calculation from remaining nodes, live combined speed (etaSpeed M/s)
    and live burn rate (etaBurn $/hr). */
+/* Share of a row's nodes left after the root-bound caps: [low end, high end].
+   An estimate, not a measurement. Basis: production's t=13 ledger, where the top
+   cell of every case (L=8) took 38% of the row's time and the joint A1/B0 tree
+   28%; a standalone B0 tree costs about half the joint one. t=14, 15 and 17 lose
+   the top cell of every case they have (keep 62-75%). t=16 keeps B0 at L=10,
+   which then runs its own tree (keep 76-85%). */
+const ROOT_CAP_KEEP = { 14: [0.62, 0.75], 15: [0.62, 0.75], 16: [0.76, 0.85], 17: [0.62, 0.75] };
+const rootKept = (t, nodes, i) => nodes * ((ROOT_CAP_KEEP[t] || [1, 1])[i]);
 const ETA_ROWS = [
   { t:12, totalTasks:26, nodes:[25e9, 55e9],   verdict:'On track',            cls:'v-ok' },
   { t:13, totalTasks:28, nodes:[250e9, 550e9], verdict:'Feasible',            cls:'v-mid' },
-  { t:14, totalTasks:32, nodes:[2.5e12, 5.5e12], verdict:'Expensive',         cls:'v-warn' },
-  { t:15, totalTasks:34, nodes:[25e12, 55e12], verdict:'Needs new culls',     cls:'v-warn' },
-  { t:16, totalTasks:36, nodes:[250e12, 550e12], verdict:'Needs breakthrough',cls:'v-bad' },
-  { t:17, totalTasks:29, nodes:[2.5e15, 5.5e15], verdict:'⚠ Infeasible as-is',cls:'v-bad' },
+  { t:14, totalTasks:27, nodes:[rootKept(14, 2.5e12, 0), rootKept(14, 5.5e12, 1)], verdict:'Expensive',         cls:'v-warn' },
+  { t:15, totalTasks:30, nodes:[rootKept(15, 25e12, 0), rootKept(15, 55e12, 1)],   verdict:'Needs new culls',   cls:'v-warn' },
+  { t:16, totalTasks:33, nodes:[rootKept(16, 250e12, 0), rootKept(16, 550e12, 1)], verdict:'Needs breakthrough',cls:'v-bad' },
+  { t:17, totalTasks:26, nodes:[rootKept(17, 2.5e15, 0), rootKept(17, 5.5e15, 1)], verdict:'⚠ Infeasible as-is',cls:'v-bad' },
 ];
 let etaFleet = 1, etaCull = false, etaSpeed = 5.0, etaBurn = 1.52, etaCovMap = new Map();
 function fmtDays(d) {
@@ -2128,6 +2139,7 @@ function renderEta() {
   document.getElementById('etaRows').innerHTML = html;
   document.getElementById('etaFoot').innerHTML =
     `ETA = calibrated v0.6.1 remaining nodes ÷ live combined speed; cost = ETA × live burn. ` +
+    `<b>Root-bound caps:</b> t=14–17 nodes cut to 62–85% for the 15 cells PR #146 removes (estimated from the t=13 ledger, not measured). ` +
     (etaFleet > 1 ? `<b>Bigger fleet:</b> ETA divides by ${etaFleet}, total cost unchanged. ` : '') +
     (etaCull ? `<b>2× cull assumed:</b> remaining nodes, ETA and cost all halve. ` : '') +
     `<b>t=17 is the wall:</b> closing the full proof needs better mathematics, not just more cloud.`;
