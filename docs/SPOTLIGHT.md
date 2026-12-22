@@ -39,7 +39,7 @@ After the mass budget, the mod-2 rule and the pipeline's AM-GM filter, one candi
 | B, $\delta = 0$ | 36 | 936 | 0 |
 | B, $\delta = 1$ | 37 | 3,377 | 0 |
 
-The same command at $t = 6$, trace $-1$, returns $P_1$ and nothing else. The candidate goes to a checker run (`docs/TEST_RUNS.md`), which should answer FOUND with $P_2$. That run is the positive control for the rest of SPOTLIGHT.
+The same command at $t = 6$, trace $-1$, returns $P_1$ and nothing else. The candidate is saved in `analysis/spotlight_t17_L1.jsonl`. It goes to a checker run (`docs/TEST_RUNS.md`), which should answer FOUND with $P_2$. That run is the positive control for the rest of SPOTLIGHT.
 
 ### The margin beam: $L \ge 2$
 
@@ -77,7 +77,7 @@ The budget is enforced, not hoped for. A rung is started with `ENUM_Q_SPOT_NODES
 
 Pieces that are already running finish, so a run can go a little over its number. A rung runs with `--sub-timeout 20`, which makes a piece stop itself after 10 seconds.
 
-The ledger's rate is roughly $10^5$ nodes per second of searcher time (an estimate). At that rate 32 workers add at most $3 \times 10^{7}$ nodes, under 1% of the budget, and the whole budget is about 10 core-hours.
+A 32-core cloud node was reporting about $9 \times 10^{6}$ nodes per second on $t = 12$ cells on 2026-12-22. At that rate 32 workers add at most $10^{8}$ nodes, about 3% of the budget, and the whole budget is about seven minutes of search. The rate at $t = 17$ is not measured.
 
 `spotlight.py report` adds up what the runs really used and says plainly if the total is over budget.
 
@@ -119,7 +119,7 @@ The node budget counts the nodes of one machine. The worker refuses it on a run 
 Every step that runs the searcher or the verifier is a test run on the dashboard, chosen by Drew from a proposal (`AGENTS.md`). The commands below only print or do arithmetic.
 
 ```bash
-python3 analysis/spotlight.py cyclotomic --t 17 --out spot-t17-L1.jsonl   # beam 0: the list for a checker run
+python3 analysis/spotlight.py cyclotomic --t 17 --out analysis/spotlight_t17_L1.jsonl   # beam 0: the list for a checker run
 python3 analysis/spotlight.py plan --cluster local-pc                     # the rungs, as test-run commands
 python3 analysis/spotlight.py report ~/.pisot/data/speculative/spot-t17-r1   # nodes used, against the budget
 python3 analysis/spotlight.py plan --used 1200000000                      # the next rung gets what is left
