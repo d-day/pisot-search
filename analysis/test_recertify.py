@@ -112,6 +112,66 @@ def test_checker_first_hit_setting():
             assert 'PISOT_TEST_FIRST_HIT' in str(e)
 
 
+def _lll(Q, case, delta, k, **kw):
+    import pisot_solver
+    r = pisot_solver.certify_Q_simplex(case, delta, Q, trace_k=k, use_astra=False, **kw)
+    keep = ('status', 'bb_nodes', 'leaves_checked', 'simplex_points', 'search_complete')
+    return {x: r[x] for x in keep}, sorted(tuple(s['P_desc']) for s in r['pisot_solutions'])
+
+
+def test_c_loop_matches_python():
+    """bb_walk.c with one thread is the Python loop step for step: same nodes, leaves
+    and answers, also when the budget cuts the walk. With several threads a finished
+    walk agrees, and a cut walk passes the budget by at most a batch per thread."""
+    import shutil
+    if not (shutil.which('gcc') or shutil.which('cc')):
+        print('skip: no C compiler')
+        return
+    Q1 = [1, -9, 30, -46, 33, -10, 1]
+    Q_b9 = [3, -43, 253, -792, 1432, -1523, 934, -313, 51, -3]
+    Q_b10 = [2, -33, 228, -860, 1937, -2679, 2258, -1119, 306, -41, 2]
+    cases = [(Q1, 'A', 1, 1), (Q_b9, 'B', 1, 2), (Q_b10, 'B', 1, 2), (Q_HARD, 'A', 1, 2), (Q, 'A', 0, 2)]
+    finished = cut = 0
+    for Qc, case, delta, k in cases:
+        for budget in (3000, 60000):
+            py = _lll(Qc, case, delta, k, max_nodes=budget)
+            c1 = _lll(Qc, case, delta, k, max_nodes=budget, bb_engine='c')
+            assert py == c1, (case, Qc[0], budget, py, c1)
+            for th in (2, 4, 7):
+                ct = _lll(Qc, case, delta, k, max_nodes=budget, bb_engine='c', bb_threads=th)
+                if py[0]['search_complete']:
+                    assert ct == py, (case, Qc[0], budget, th, py, ct)
+                    finished += 1
+                else:
+                    assert ct[0]['search_complete'] is False, (budget, th, ct)
+                    assert budget < ct[0]['bb_nodes'] <= budget + th * max(1, budget // (16 * th)) + th, (budget, th, ct)
+                    assert set(ct[1]) >= set() and ct[0]['status'] in ('BUDGET_EXCEEDED', 'FOUND'), ct
+                    cut += 1
+    assert finished and cut, (finished, cut)
+    # first_hit through the C loop stops at P_1, as the Python loop does.
+    py = _lll(Q1, 'A', 1, 1, first_hit=True)
+    c1 = _lll(Q1, 'A', 1, 1, first_hit=True, bb_engine='c')
+    assert py == c1 and py[0]['status'] == 'FOUND', (py, c1)
+    c4 = _lll(Q1, 'A', 1, 1, first_hit=True, bb_engine='c', bb_threads=4)
+    assert c4[0]['status'] == 'FOUND' and c4[1] == py[1], c4
+
+
+def test_checker_bb_setting():
+    import check_run
+    assert check_run.bb_engine_from({}) == ('python', 1)
+    assert check_run.bb_engine_from({'PISOT_TEST_BB': 'c', 'PISOT_TEST_BB_THREADS': '8'}) == ('c', 8)
+    kw = check_run.solver_kwargs('A', 10, 20, {'A': 5, 'B': 5}, False, ('c', 8))
+    assert (kw['bb_engine'], kw['bb_threads']) == ('c', 8)
+    assert 'bb_engine' not in check_run.solver_kwargs('A', 10, 20, {'A': 5, 'B': 5})
+    for env in ({'PISOT_TEST_BB': 'rust'}, {'PISOT_TEST_BB': 'c', 'PISOT_TEST_BB_THREADS': '0'},
+                {'PISOT_TEST_BB_THREADS': '4'}):
+        try:
+            check_run.bb_engine_from(env)
+            raise AssertionError(env)
+        except SystemExit:
+            pass
+
+
 if __name__ == '__main__':
     test_recertify_resolves_and_is_idempotent()
     test_astra_candidates_settles_without_lll()
@@ -119,4 +179,6 @@ if __name__ == '__main__':
     test_attempts_by_an_older_solver_are_retried()
     test_found_settles_even_when_the_budget_runs_out()
     test_checker_first_hit_setting()
+    test_c_loop_matches_python()
+    test_checker_bb_setting()
     print('ok')
