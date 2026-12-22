@@ -122,17 +122,19 @@ class Nodes(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.t, ignore_errors=True)
         t, self.procs = self.t, []
         self.addCleanup(self.kill)
-        for d in ('bin', 'src/muse-resume/pipeline', 'src/cluster/node', 'home'):
+        for d in ('home/.local/bin', 'src/muse-resume/pipeline', 'src/cluster/node'):
             os.makedirs(os.path.join(t, d))
+        # Stand-ins go in ~/.local/bin: run.sh puts that and /usr/local/bin first on PATH,
+        # and a real aws in /usr/local/bin (GitHub's runners) must not win.
         self.write('src/muse-resume/pipeline/worker.py', WORKER)
         self.write('src/cluster/node/wind_down.py', GRACE)
-        self.write('bin/aws', f'#!/bin/sh\nexec "{sys.executable}" "{REPO}/analysis/fake_aws.py" "$@"\n', 0o755)
-        self.write('bin/sudo', '#!/bin/sh\necho "$PISOT_NODE_NAME sudo $*" >> "$T/events"\n', 0o755)
-        self.write('bin/systemctl', '#!/bin/sh\necho running\n', 0o755)
+        self.write('home/.local/bin/aws', f'#!/bin/sh\nexec "{sys.executable}" "{REPO}/analysis/fake_aws.py" "$@"\n', 0o755)
+        self.write('home/.local/bin/sudo', '#!/bin/sh\necho "$PISOT_NODE_NAME sudo $*" >> "$T/events"\n', 0o755)
+        self.write('home/.local/bin/systemctl', '#!/bin/sh\necho running\n', 0o755)
         self.write('events', '')
         subprocess.run(['git', 'init', '-q', os.path.join(t, 'src')], check=True)
         self.env = dict({k: v for k, v in os.environ.items() if not k.startswith(('PISOT_', 'ENUM_Q_'))},
-                        T=t, HOME=os.path.join(t, 'home'), PATH=f'{t}/bin:{os.environ["PATH"]}',
+                        T=t, HOME=os.path.join(t, 'home'), PATH=f'{t}/home/.local/bin:{os.environ["PATH"]}',
                         FAKE_AWS_ROOT=os.path.join(t, 's3'))
         # The CLI transport everywhere, as on nodes whose boto3 is too old.
         real_boto, J.s3_queue.boto3 = J.s3_queue.boto3, None
@@ -142,6 +144,9 @@ class Nodes(unittest.TestCase):
         old = dict(os.environ)
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
         os.environ.update({k: self.env[k] for k in ('PATH', 'HOME', 'FAKE_AWS_ROOT')})
+        found = subprocess.run(['bash', '-c', 'PATH="$HOME/.local/bin:/usr/local/bin:$PATH"; command -v aws sudo'],
+                               env=self.env, capture_output=True, text=True, check=False).stdout.split()
+        self.assertEqual(found, [f'{t}/home/.local/bin/{n}' for n in ('aws', 'sudo')])
         self.store = J.JobStore(URI)
 
     def write(self, name, text, mode=0o644):
@@ -302,7 +307,7 @@ class Nodes(unittest.TestCase):
         self.ok('start', 'a', '--t', '9')
         self.node()
         self.until('n1 a started')
-        self.write('bin/aws', '#!/bin/sh\nexit 255\n', 0o755)
+        self.write('home/.local/bin/aws', '#!/bin/sh\nexit 255\n', 0o755)
         time.sleep(2)
         self.assertEqual(self.events(), ['n1 a started'])
         with open(os.path.join(self.t, 'log.n1')) as f:
