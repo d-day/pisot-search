@@ -45,7 +45,8 @@ STAY="$DATA/stay_up"
 
 MODE="${PISOT_MODE:-proof}"
 # Set only below, for a speculative run; never inherited from node.env.
-unset PISOT_TEST_DIR PISOT_TEST_RUN_ID
+unset PISOT_TEST_DIR PISOT_TEST_RUN_ID PISOT_TEST_SEARCHER_LABEL PISOT_TEST_VERIFIER_LABEL PISOT_TEST_GIT_SHA
+WORKER=worker.py
 JOB_DONE="$DATA/job_done"
 case "$MODE" in
   proof)
@@ -74,7 +75,17 @@ case "$MODE" in
     fi
     export PISOT_RUN_MODE=speculative PISOT_TEST_RUN_ID="$RUN_ID" PISOT_TEST_DIR="$SPEC_DIR" PISOT_TEST_QUEUE="$TEST_QUEUE"
     export PISOT_SHADOW_LEDGER_PATH="$SPEC_DIR/shadow_ledger.jsonl"
-    unset PISOT_ACTION_FEED_STATE ;;
+    unset PISOT_ACTION_FEED_STATE
+    # Another searcher or verifier for this run only, in its own copy of the code.
+    if [ -n "${PISOT_TEST_SEARCHER:-}${PISOT_TEST_VERIFIER:-}" ]; then
+      CODE="$SPEC_DIR/code"
+      if ! bash "$(dirname "$SELF")/test_code.sh" "$SRC" "$CODE" "${PISOT_TEST_SEARCHER:-}" "${PISOT_TEST_VERIFIER:-}" >>"$DATA/worker.log" 2>&1; then
+        log "could not prepare the swapped searcher/verifier (see $DATA/worker.log)"; exit 2
+      fi
+      set -a; . "$CODE/swap.env"; set +a
+      WORKER="$CODE/muse-resume/pipeline/worker.py"
+      log "searcher ${PISOT_TEST_SEARCHER_LABEL:-as checked out}, verifier ${PISOT_TEST_VERIFIER_LABEL:-as checked out}"
+    fi ;;
   *) log "unknown PISOT_MODE=$MODE (expected proof or speculative)"; exit 2 ;;
 esac
 
@@ -135,7 +146,7 @@ self_test() {
   env PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID="$id" PISOT_TEST_SHARED=0 \
     PISOT_TEST_KIND="post-$kind" PISOT_TEST_BY="$(printf %s "$NAME" | cut -c1-24)" \
     PISOT_T_MIN=8 PISOT_T_MAX="$tmax" PISOT_CAPS_MODE="$caps" PISOT_SUB_TIMEOUT="$timer" \
-    PISOT_HOLD=0 PISOT_POWEROFF_WHEN_DONE=0 PISOT_NTFY_TOPIC= \
+    PISOT_HOLD=0 PISOT_POWEROFF_WHEN_DONE=0 PISOT_NTFY_TOPIC= PISOT_TEST_SEARCHER= PISOT_TEST_VERIFIER= \
     bash "$SELF" >>"$DATA/post.log" 2>&1 &
   pid=$!
   trap 'stop=1; kill -TERM "$pid" 2>/dev/null' TERM INT
@@ -311,7 +322,7 @@ if [ "$ALREADY_DONE" = 1 ]; then
 fi
 startup_notice
 log "starting at $COMMIT: $WORKERS workers, t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0}, mode=$MODE"
-python3 -u worker.py "${ARGS[@]}" >>"$DATA/worker.log" 2>&1 &
+python3 -u "$WORKER" "${ARGS[@]}" >>"$DATA/worker.log" 2>&1 &
 WPID=$!
 # Forward stop requests; the worker drains and exits 75.
 STOP_ASKED=0

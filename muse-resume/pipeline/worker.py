@@ -197,10 +197,13 @@ def _child_paths(ckpt_dir):
 
 def test_run_details(path, run_id, env=None):
     """What kind of test this is and who started it, for the dashboard's box
-    (PISOT_TEST_KIND, PISOT_TEST_BY), and when: a resumed run keeps its start."""
+    (PISOT_TEST_KIND, PISOT_TEST_BY), a swapped searcher or verifier (set by
+    cluster/node/test_code.sh), and when: a resumed run keeps its start."""
     env = os.environ if env is None else env
     out = {'started_ts': int(time.time())}
-    for key, name in (('kind', 'PISOT_TEST_KIND'), ('by', 'PISOT_TEST_BY')):
+    for key, name in (('kind', 'PISOT_TEST_KIND'), ('by', 'PISOT_TEST_BY'),
+                      ('searcher', 'PISOT_TEST_SEARCHER_LABEL'),
+                      ('verifier', 'PISOT_TEST_VERIFIER_LABEL')):
         v = env.get(name, '').strip()
         if re.fullmatch(r'[A-Za-z0-9._-]{1,24}', v):
             out[key] = v
@@ -543,6 +546,8 @@ def main():
                           enabled=os.environ.get('PISOT_SHADOW_LEDGER', '1') != '0',
                           test_run=args.test_run)
     git_sha, git_dirty = _git_state(BASE)
+    if args.test_run and not git_sha:     # a test run's own copy of the code
+        git_sha = os.environ.get('PISOT_TEST_GIT_SHA') or None
     caps_version = hashlib.sha256(json.dumps(
         [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items())],
         sort_keys=True).encode()).hexdigest()[:12]

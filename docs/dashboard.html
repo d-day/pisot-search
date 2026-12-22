@@ -1225,7 +1225,7 @@ function mergeTestRuns(feeds) {
     let m = runs.get(run.id);
     if (!m) { m = { id: run.id, feeds: [], rows: new Map(), shas: new Set(), valid: 0,
                    working: false, finishedMs: Infinity, startedMs: Infinity,
-                   kind: '', by: '', timer: 0, code: new Set() }; runs.set(run.id, m); }
+                   kind: '', by: '', searcher: '', verifier: '', timer: 0, code: new Set() }; runs.set(run.id, m); }
     m.feeds.push(feed);
     if (isLive(feed.data) && !run.ended) m.working = true;
     if (run.finished_ts) m.finishedMs = Math.min(m.finishedMs, run.finished_ts * 1000);
@@ -1233,6 +1233,8 @@ function mergeTestRuns(feeds) {
     if (run.started_ts) m.startedMs = Math.min(m.startedMs, run.started_ts * 1000);
     m.kind = m.kind || testWord(run.kind);
     m.by = m.by || testWord(run.by);
+    m.searcher = m.searcher || testWord(run.searcher);
+    m.verifier = m.verifier || testWord(run.verifier);
     m.timer = m.timer || Number(run.sub_timeout) || 0;
     if (/^[0-9a-f]{7,40}$/.test(run.git_sha || '')) m.code.add(run.git_sha.slice(0, 7));
     if (run.cells_sha) m.shas.add(run.cells_sha);
@@ -1383,6 +1385,8 @@ function testBoxHtml(run, headHtml, linesHtml) {
   const info = [
     [TEST_KINDS[run.kind] || run.kind || 'Test', 'kind'],
     [run.by && `started by ${run.by}`],
+    [run.searcher && `searcher from ${run.searcher.replace('.', ' · ')}`],
+    [run.verifier && `verifier from ${run.verifier.replace('.', ' · ')}`],
     [run.timer && `${run.timer} s split timer`],
     [took && (over ? `finished in ${took}` : `running ${took}`)],
     [run.code.size && `code ${[...run.code].join(', ')}`],
