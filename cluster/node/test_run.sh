@@ -116,6 +116,10 @@ grep -q -- 'worker.py\|--s3-queue' "$STUB_ARGS_LOG" && fail "a checker run must 
 has_env PISOT_TEST_KIND=verification
 run_node PISOT_TEST_SURVIVORS=a/b.jsonl | grep -q 'exit=0' || fail "proof run did not exit 0"
 grep -q 'check_run.py' "$STUB_ARGS_LOG" && fail "a proof run became a checker run"
+rm -f "$STUB_ARGS_LOG.runs"
+run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=chk2 PISOT_TEST_SURVIVORS=a/b.jsonl PISOT_POWEROFF_WHEN_DONE=1 \
+  PISOT_IDLE_GRACE_MIN=1 PISOT_NTFY_TOPIC=on >/dev/null
+grep -q 'survivors from b.jsonl checked' "$STUB_ARGS_LOG.runs" || fail "a checker run's notice must not speak of lines"
 
 # 3g. A test run ends with a report in its folder. Test settings from test.sh
 # (PISOT_TEST_OVERLAY) go away before the machine powers off, so it starts normally.

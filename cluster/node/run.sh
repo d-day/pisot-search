@@ -363,6 +363,7 @@ if [ "${PISOT_JOB_IDLE:-0}" = 1 ]; then
   exit 0
 fi
 DETAIL_DONE="t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0} finished"
+[ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SURVIVORS:-}" ] && DETAIL_DONE="survivors from $(basename "$PISOT_TEST_SURVIVORS") checked"
 if [ "$ALREADY_DONE" = 1 ]; then
   log "job already finished for this configuration; nothing to do"
   if [ "${PISOT_POWEROFF_WHEN_DONE:-1}" = 1 ]; then
