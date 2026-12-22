@@ -2,7 +2,7 @@
 import json, os, subprocess, sys, tempfile, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import check_docs, check_results, check_secrets
+import check_docs, check_results, check_secrets, check_survivors
 
 FAKE_AWS_KEY = 'AKIA' + 'ABCDEFGHIJKLMNOP'           # split so this file never matches itself
 FAKE_GH = 'ghp_' + 'a' * 18 + 'B' * 18
@@ -80,6 +80,70 @@ class Results(unittest.TestCase):
         errors, notes = check_results.compare(base, head)
         self.assertEqual(errors, [])
         self.assertEqual(len(notes), 1)
+
+
+class Survivors(unittest.TestCase):
+    # Worked by hand. t=1, Q = 2y - 3: A = 2(z+1)^2 - 3z = 2z^2 + z + 2; delta=1 times (z+1).
+    GOOD = {0: [2, 1, 2], 1: [2, 3, 3, 2]}
+
+    def row(self, delta=0, statuses=('EMPTY',), **change):
+        s = {'Q': [2, -3], 'A_coeffs_asc': self.GOOD[delta], 'F0': 1.5, 'LB': 1.0}
+        s.update(change)
+        # d = 4 + delta. Case B at t=1, L=2 has no positive ceiling, so problems() drops that.
+        return {'case': 'B', 't': 1, 'delta': delta, 'L': 2, 'd': 4 + delta,
+                'survivors': [dict(s, lll_status=st) for st in statuses]}
+
+    def problems(self, r):
+        return [p for p in check_survivors.check_row(r)[0] if 'ceiling' not in p]
+
+    def test_hand_worked_polynomials_pass(self):
+        for delta in (0, 1):
+            self.assertEqual(self.problems(self.row(delta)), [], delta)
+        # t=2, Q = y^2 - 5y + 7: (z+1)^4 - 5z(z+1)^2 + 7z^2 = z^4 - z^3 + 3z^2 - z + 1
+        self.assertTrue(check_survivors.matches([1, -5, 7], [1, -1, 3, -1, 1], 0))
+
+    def test_any_changed_coefficient_is_caught(self):
+        A = [1, -1, 3, -1, 1]
+        for i in range(5):
+            for step in (1, -1, 10 ** 30):
+                wrong = A[:i] + [A[i] + step] + A[i + 1:]
+                self.assertFalse(check_survivors.matches([1, -5, 7], wrong, 0), (i, step))
+        self.assertFalse(check_survivors.matches([1, -5, 7], A + [0], 0))
+        self.assertIn('A_coeffs_asc', self.problems(self.row(A_coeffs_asc=[2, 2, 2]))[0])
+        self.assertIn('A_coeffs_asc', self.problems(self.row(A_coeffs_asc=None))[0])
+
+    def test_row_and_status_rules(self):
+        for change, text in (({'LB': 2.0}, 'LB'), ({'LB': float('nan')}, 'LB'), ({'F0': None}, 'LB'),
+                             ({'Q': [3, -3]}, 'leading'), ({'Q': [2, -3, 1]}, 'integers'),
+                             ({'Q': [2, -3.0]}, 'integers'),
+                             ({'pisot_solutions': [1]}, 'EMPTY with')):
+            self.assertTrue(any(text in p for p in self.problems(self.row(**change))), change)
+        self.assertIn('FOUND without', self.problems(self.row(statuses=('FOUND',)))[0])
+        self.assertIn('unknown', self.problems(self.row(statuses=('DONE',)))[0])
+        self.assertIn('degree', self.problems(dict(self.row(), d=9))[0])
+        self.assertIn('ceiling', check_survivors.check_row(dict(self.row(1), L=2))[0][0])
+        self.assertTrue(check_survivors.check_row([])[0] and check_survivors.check_row({})[0])
+
+    def test_repeats_are_notes_unless_they_disagree(self):
+        r = self.row(statuses=('EMPTY', 'EMPTY', 'BUDGET_EXCEEDED', None))
+        _, repeats, undecided = check_survivors.check_row(r)
+        self.assertEqual((self.problems(r), repeats, undecided), ([], 3, 2))
+        r = self.row(statuses=('EMPTY', None, 'FOUND'), )
+        r['survivors'][2]['pisot_solutions'] = [1]
+        self.assertEqual(self.problems(r), ['survivor 2: EMPTY in one copy of this Q, FOUND in another'])
+
+    def test_exit_codes(self):
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, 'ledger.jsonl')
+        self.assertEqual(check_survivors.main(['--ledger', p]), 1)      # nothing checked
+        good = {'case': 'B', 't': 2, 'delta': 0, 'L': 1, 'd': 6, 'survivors': [
+            {'Q': [1, -5, 7], 'A_coeffs_asc': [1, -1, 3, -1, 1], 'F0': 1.5, 'LB': 1.0,
+             'lll_status': 'EMPTY'}]}
+        for text, code in ((json.dumps(good) + '\n', 0), (json.dumps(good) + '\n{"case"\n', 1),
+                           (json.dumps(dict(good, d=7)) + '\n', 1)):
+            with open(p, 'w', encoding='utf-8') as f:
+                f.write(text)
+            self.assertEqual(check_survivors.main(['--ledger', p]), code, text)
 
 
 class Docs(unittest.TestCase):
