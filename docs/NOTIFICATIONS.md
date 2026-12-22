@@ -26,7 +26,7 @@ The out-of-work notice (below) was added at the operator's request.
 | Event | Title (after `<node>: `) | Priority | Sent by |
 |---|---|---|---|
 | 1. Started, with benchmark | `started` | default | `run.sh`, once per boot and configuration |
-| 2. Valid Pisot in a result | `PISOT FOUND (n)!` | urgent | `watch_status.py` |
+| 2. Valid Pisot in a result | `!!! VALID PISOT FOUND (n) !!!` | urgent | `watch_status.py` |
 | 2. Valid Pisot on recheck | `PISOT FOUND (recheck)` | urgent | `recertify.py` |
 | 3. Job done, powering off | `job done, off in 30m` | default | `wind_down.py` |
 | 3. Job done, staying up | `job done` | default | `run.sh` (`PISOT_POWEROFF_WHEN_DONE=0`) |

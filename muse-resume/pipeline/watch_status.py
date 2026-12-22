@@ -671,7 +671,8 @@ def send_telegram(token, chat_id, text):
 
 def send_ntfy(topic, text, title=None, priority='default'):
     url = f'https://ntfy.sh/{urllib.parse.quote(topic)}'
-    t_str = title or f"Pisot [{time.strftime('%H:%M')}]"
+    import pisot_ntfy  # titles name the node: "<node>: <title>"
+    t_str = pisot_ntfy.title_for(title or f"Pisot [{time.strftime('%H:%M')}]")
     req = urllib.request.Request(
         url,
         data=text.encode('utf-8'),
@@ -1133,8 +1134,7 @@ def main():
             # Strict alerts-only policy: ONLY ping ntfy on a newly discovered valid Pisot
             should_notify = cur_valid > prev_valid
             if should_notify:
-                import pisot_ntfy
-                alert_title = pisot_ntfy.title_for(f'PISOT FOUND ({cur_valid})!')
+                alert_title = f"!!! VALID PISOT FOUND ({cur_valid}) !!!"
                 alert_prio = 'urgent'
         prev_valid = cur_valid
         prev_done = st['completed_tasks']
