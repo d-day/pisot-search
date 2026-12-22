@@ -544,6 +544,16 @@ def test_checker_finds_differences():
             live = Node(tmp, f'n8{status}', cells[:1])
             live.finish(cells[0], statuses=('EMPTY', status))
             one('missing from the ledger', dirs=[live.dir])
+        # Cells the search leaves out (long self-test): the ledger has no row to
+        # compare with, but the exclusions say nothing is FOUND there.
+        past = ('A', 10, 0, 13)
+        audit = Node(tmp, 'n9', [past])
+        audit.finish(past, statuses=('EMPTY', 'BUDGET_EXCEEDED'))
+        problems, s = ctr.check([audit.dir], (), ledger)
+        assert problems == [] and s['excluded_cells'] == 1 and len(s['notes']) == 1, (problems, s)
+        broken = Node(tmp, 'n10', [past])
+        broken.finish(past, statuses=('FOUND',))
+        one('FOUND in an excluded cell', dirs=[broken.dir])
         fewer = Node(tmp, 'n6', cells[:5])
         one('covers different cells', dirs=dirs + [fewer.dir])
         with open(ledger, 'a') as f:
@@ -651,6 +661,33 @@ def _can_run_workers():
         print('[skip] real-worker test needs Linux, gcc and the maths packages')
         return False
     return True
+
+
+def test_earlier_rows_go_first():
+    """A later t gets a core only when no earlier t has a piece to give, and the
+    cells of one t take turns."""
+    worker = _worker()
+    if worker is None:
+        return
+    cells = [('B', 9, 1, 3), ('A', 8, 1, 9), ('B', 9, 1, 4), ('A', 8, 0, 9), ('B', 8, 1, 9)]
+    n = len(cells)
+    left = {k: 3 for k in cells}
+    start, served = 0, []
+    while any(left.values()):
+        for o in worker.pick_order(cells, start):
+            k = cells[(start + o) % n]
+            if left[k]:
+                left[k] -= 1
+                served.append(k)
+                start = (start + o + 1) % n
+                break
+    assert [k[1] for k in served] == [8] * 9 + [9] * 6, served
+    for i in range(0, 9, 3):
+        assert len(set(served[i:i + 3])) == 3, served
+    for start in range(n):
+        assert sorted(worker.pick_order(cells, start)) == list(range(n))
+        assert worker.pick_order(cells, start, interleave_t=True) == list(range(n))
+    print('[ok] earlier rows are served first, and cells of a row take turns')
 
 
 def test_two_nodes_share_a_run():

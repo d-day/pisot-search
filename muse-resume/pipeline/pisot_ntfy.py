@@ -245,6 +245,12 @@ def worker_crashed(rc, recent, log):
         '30 s until systemd restarts it', f'{log} has the details'), 'high', 'warning')
 
 
+def self_test_failed(kind, why):
+    """The power-on self-test (PISOT_POST) failed on a held node, which stays up."""
+    return Notice('self-test failed', body(
+        f'{kind} self-test at power-on', why, 'staying up: the node is on hold'), 'high', 'warning')
+
+
 def idle_backstop(minutes):
     return Notice('idle backstop', body(
         f'{minutes} min with no worker', 'the normal power-off did not happen',
@@ -341,7 +347,7 @@ KINDS = {f.__name__: f for f in (
     started, budget_warning, budget_cap, countdown, staying_up, powered_off, job_done,
     worker_crashed, idle_backstop, spot_interruption, disk_nearly_full, code_updated,
     update_held, update_failed, task_quarantined, pisot_found, pisot_found_test,
-    pisot_found_recheck)}
+    pisot_found_recheck, self_test_failed)}
 
 
 def spent_so_far(data_dir, now=None):
@@ -384,6 +390,10 @@ EXAMPLES = [
     ('4. worker crashed', worker_crashed(9, 2, '/var/lib/pisot/data/worker.log')),
     ('4. crash loop', countdown('crash loop', 30, '14:35 UTC', STAY, '9 crashes in the last 15 min',
                                 0.20, 0.40, 9.29, 15, priority='high', tags='warning')),
+    ('4. self-test failed', countdown('self-test failed', 30, '14:35 UTC', STAY,
+                                      'the search exited with status 1', 0.20, 0.40, 9.29, 15,
+                                      priority='high', tags='warning')),
+    ('4. self-test failed on a held node', self_test_failed('fast', 'the search exited with status 1')),
     ('4. task quarantined', task_quarantined(('A', 13, 1, 8),
                                              'Traceback ...\nTimeoutExpired: enum_q timed out after 120 s')),
     ('4. idle backstop', idle_backstop(40)),

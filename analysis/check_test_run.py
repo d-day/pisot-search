@@ -17,6 +17,10 @@ Usage (one --run-dir per node that took part):
   python3 analysis/check_test_run.py --run-dir $DATA/speculative/<run id> \\
       [--run-dir ...] [--feed status.json ...] [--ledger reference.jsonl] [--strict]
 
+A run of every cell (--caps-mode none, the long self-test) also covers cells the
+search excludes. The ledger has no row for most of them. The exclusions say they
+hold no Pisot polynomial, so a FOUND there is a problem and an undecided one a note.
+
 Exit status 0 = all agree, 1 = a difference was found. Read-only.
 """
 import argparse
@@ -26,6 +30,8 @@ import os
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO, 'muse-resume', 'pipeline'))
+import watch_status as ws  # noqa: E402  (the search's limits)
 LEDGER = os.path.join(REPO, 'muse-resume', 'pipeline', 'q_search_results.jsonl')
 
 
@@ -54,6 +60,12 @@ def survivors(row):
     """{Q coefficients: lll_status}"""
     return {tuple(int(c) for c in s['Q']): s.get('lll_status')
             for s in row.get('survivors') or []}
+
+
+def excluded(key):
+    """Is this a cell the search leaves out?"""
+    case, t, delta, L = key
+    return L > ws._l_cap(case, t, delta, ws._degree_d(case, t, delta))
 
 
 def compare_answers(row, ref, one='the test', other='the ledger'):
@@ -121,6 +133,14 @@ def check(run_dirs, feeds=(), ledger=LEDGER, partial=False, strict=False):
         compared += 1
         compare(key, results[key][0], ref[key][-1])
 
+    beyond = sorted(k for k in results if excluded(k))
+    for key in beyond:
+        for q, status in sorted(survivors(results[key][0]).items()):
+            if status == 'FOUND':
+                problems.append(f'{name(key)}: survivor {q} is FOUND in an excluded cell')
+            elif status != 'EMPTY':
+                notes.append(f'{name(key)}: survivor {q} is undecided in an excluded cell')
+
     for label, feed in feeds:
         run = feed.get('test_run') or {}
         if run.get('id') != runs[0]['run_id']:
@@ -149,7 +169,7 @@ def check(run_dirs, feeds=(), ledger=LEDGER, partial=False, strict=False):
         'run_id': runs[0]['run_id'], 'nodes': len(runs), 'cells': len(cells),
         'finished': len(set(results) & cells), 'done_twice': len(repeated),
         'per_node': [len(read_rows(os.path.join(d, 'results.jsonl'))) for d in run_dirs],
-        'compared_with_ledger': compared,
+        'compared_with_ledger': compared, 'excluded_cells': len(beyond),
         'survivors': sum(len(rows[0].get('survivors') or []) for rows in results.values()),
         'feeds': len(feeds), 'notes': notes}
 

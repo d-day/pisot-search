@@ -42,6 +42,7 @@ The operator later added: the out-of-work notice, spot interruption, fleet finis
 | 4. Budget cap (95%) | `budget cap` | high | `gcp_budget_guard.py` |
 | 4. Worker crashed | `worker crashed` | high | `run.sh`, at most every 30 min |
 | 4. Crash loop | `crash loop` | high | `run.sh` via `wind_down.py` |
+| 4. Self-test failed | `self-test failed` | high | `run.sh`, with `wind_down.py` unless the node is on hold |
 | 4. Task quarantined | `task quarantined` | high | `worker.py` |
 | 4. Idle backstop | `idle backstop` | high | `gcp_budget_guard.py` |
 | 4. Spot interruption | `spot interruption` | high | `node_watch.py` |
@@ -243,6 +244,30 @@ $15.00 total budget
 
 touch /var/lib/pisot/data/stay_up keeps it up
 sudo poweroff powers off now
+
+--- 4. self-test failed
+aws-east2   [high]
+⚠️
+SELF-TEST FAILED
+the search exited with status 1
+
+30m until power-off
+14:35 UTC power-off time
+
+$00.20 for the 30-minute wait at $0.40/h
+$09.29 spent so far (est.)
+$15.00 total budget
+
+touch /var/lib/pisot/data/stay_up keeps it up
+sudo poweroff powers off now
+
+--- 4. self-test failed on a held node
+aws-east2   [high]
+⚠️
+SELF-TEST FAILED
+fast self-test at power-on
+the search exited with status 1
+staying up: the node is on hold
 
 --- 4. task quarantined
 aws-east2   [high]

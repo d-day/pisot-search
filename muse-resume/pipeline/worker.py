@@ -195,12 +195,26 @@ def _child_paths(ckpt_dir):
     q_search.CKPT_DIR = ckpt_dir
 
 
+def pick_order(active, start, interleave_t=False):
+    """Offsets from start in the order to look for the next subtask: cells of the
+    lowest t first, taking turns within a t. A later t only gets the cores the
+    earlier ones cannot use, so rows finish in order and no core waits."""
+    n = len(active)
+    offsets = range(n)
+    if interleave_t:                      # asked to probe several t at once
+        return list(offsets)
+    return sorted(offsets, key=lambda o: active[(start + o) % n][1])
+
+
 def test_run_details(path, run_id, env=None):
     """What kind of test this is and who started it, for the dashboard's box
-    (PISOT_TEST_KIND, PISOT_TEST_BY), and when: a resumed run keeps its start."""
+    (PISOT_TEST_KIND, PISOT_TEST_BY), a swapped searcher or verifier (set by
+    cluster/node/test_code.sh), and when: a resumed run keeps its start."""
     env = os.environ if env is None else env
     out = {'started_ts': int(time.time())}
-    for key, name in (('kind', 'PISOT_TEST_KIND'), ('by', 'PISOT_TEST_BY')):
+    for key, name in (('kind', 'PISOT_TEST_KIND'), ('by', 'PISOT_TEST_BY'),
+                      ('searcher', 'PISOT_TEST_SEARCHER_LABEL'),
+                      ('verifier', 'PISOT_TEST_VERIFIER_LABEL')):
         v = env.get(name, '').strip()
         if re.fullmatch(r'[A-Za-z0-9._-]{1,24}', v):
             out[key] = v
@@ -342,8 +356,8 @@ def main():
                     help='per-subtask enum_q timeout; on expiry the '
                          'subtask splits in half and re-queues')
     ap.add_argument('--window', type=int, default=4,
-                    help='tasks interleaved round-robin, one subtask '
-                         'each per cycle (no head-of-line blocking)')
+                    help='tasks open at once. The lowest t is served first, '
+                         'round-robin within it (no head-of-line blocking)')
     ap.add_argument('--workers', type=int,
                     default=int(os.environ.get('PIPELINE_WORKERS', '1')),
                     help='parallel worker threads running distinct active '
@@ -543,6 +557,8 @@ def main():
                           enabled=os.environ.get('PISOT_SHADOW_LEDGER', '1') != '0',
                           test_run=args.test_run)
     git_sha, git_dirty = _git_state(BASE)
+    if args.test_run and not git_sha:     # a test run's own copy of the code
+        git_sha = os.environ.get('PISOT_TEST_GIT_SHA') or None
     caps_version = hashlib.sha256(json.dumps(
         [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items())],
         sort_keys=True).encode()).hexdigest()[:12]
@@ -963,10 +979,10 @@ def main():
         nonlocal rr_idx
         if not active:
             return None
-        # Round-robin across active keys; if fewer active keys than workers,
+        # The lowest open t first, round-robin within it; if fewer active keys than workers,
         # naturally dispatches multiple distinct specs from the same task!
         n = len(active)
-        for offset in range(n):
+        for offset in pick_order(active, rr_idx, args.interleave_t):
             k = active[(rr_idx + offset) % n]
             st = states[k]
             case, t, delta, L = k
