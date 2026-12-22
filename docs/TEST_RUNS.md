@@ -294,8 +294,9 @@ undecided spots and % work the same way.
 
 The local node is drawn as `LOCAL`, in violet, with its own card, sparkline and event marker.
 
-* It is on the page only while a run is going on it. When the run is stopped, or 30 s after it
-  finishes, the page looks as if the PC did not exist.
+* Its card, the `LOC` column, always stands and is dimmed while the PC is idle. Its pill,
+  sparkline and marker appear only while a run is going on it. When the run is stopped, or 30 s
+  after it finishes, the rest of the page looks as if the PC did not exist.
 * A test run on it alone has its row, `TEST` tag and box in the same violet.
 * Its speed counts in Combined Speed. It is left out of Bench & ETA, which projects the rented
   machines.

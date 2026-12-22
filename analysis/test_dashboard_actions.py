@@ -509,7 +509,7 @@ def test_queued_dashboard_decisions():
     assert 'repeat(14,minmax(0,1fr)) 86px' in html
     assert 'function fmtCount(n, dec = 1)' in html
     assert '${fmtCount(undecidedCount)}' in html
-    assert 'fmtCount(totSurv, 2)' in html and 'fmtCount(totDead, 2)' in html
+    assert 'fmtShort(totSurv)' in html and 'fmtShort(totDead)' in html
     # Skipped decisions stay out.
     assert '>OPEN<' not in html and 'proof-status strip' not in html
     assert 'burn-down' not in html and 'burndown' not in html

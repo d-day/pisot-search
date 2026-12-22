@@ -10,7 +10,7 @@
   :root {
     --bg: #0b1020; --card: #121a2f; --border: #1e2a4a;
     --text: #e6edf7; --muted: #8ea0c2;
-    --gcp: #38bdf8; --aws: #f59e0b; --local: #a78bfa;
+    --gcp: #38bdf8; --aws: #f59e0b; --ora: #fb7185; --local: #a78bfa;
     --green: #34d399; --amber: #fbbf24; --red: #f87171;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -32,6 +32,7 @@
   }
   .pill.gcp { border-color: rgba(56, 189, 248, 0.45); }
   .pill.aws { border-color: rgba(245, 158, 11, 0.45); }
+  .pill.ora { border-color: rgba(251, 113, 133, 0.45); }
   .pill.local { border-color: rgba(167, 139, 250, 0.5); }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
   .dot.live { background: var(--green); box-shadow: 0 0 8px var(--green); }
@@ -45,7 +46,9 @@
   .svc-grid {
     display: grid; grid-template-columns: 1fr; gap: 10px; margin-bottom: 12px;
   }
-  @media (min-width: 600px) { .svc-grid { grid-template-columns: repeat(2, 1fr); } }
+  /* One column per provider, always in this order: GCP AWS ORA LOC. */
+  @media (min-width: 440px) { .svc-grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (min-width: 700px) { .svc-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; } }
 
   .card {
     background: var(--card); border: 1px solid var(--border);
@@ -59,11 +62,20 @@
   .svc-card { margin-bottom: 0; border-top-width: 3px; }
   .svc-card.gcp { border-top-color: var(--gcp); }
   .svc-card.aws { border-top-color: var(--aws); }
+  .svc-card.ora { border-top-color: var(--ora); }
   .svc-card.local { border-top-color: var(--local); }
-  @media (min-width: 600px) {  /* a third card gets its own full-width line */
-    .svc-card.local { grid-column: 1 / -1; }
-    .svc-card.local .svc-metrics { grid-template-columns: repeat(4, 1fr); }
+  @media (min-width: 700px) {  /* four narrow columns: tighter boxes */
+    .svc-card { padding: 9px 10px; min-width: 0; }
+    .svc-card .svc-hdr { font-size: 0.74rem; flex-wrap: wrap; gap: 2px 6px; }
+    .svc-card .svc-hdr > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .svc-card .svc-metrics { gap: 6px 8px; }
+    .svc-card .sm-val { font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .svc-card .sm-sub { font-size: 0.64rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   }
+  .orch-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;padding:8px 12px;margin-bottom:10px;border-left:3px solid #64748b;font-size:0.74rem;color:var(--muted);font-variant-numeric:tabular-nums}
+  .orch-bar.live{border-left-color:var(--green)}.orch-bar.stale{border-left-color:var(--amber)}.orch-bar.alert{border-left-color:var(--red)}
+  .orch-bar b{color:var(--text);font-weight:600}.orch-bar .orch-tag{font-weight:700;letter-spacing:.05em;color:var(--text);font-size:0.68rem}
+  .orch-bar .orch-hold{color:var(--amber)}.orch-bar .orch-alert{color:var(--red)}
   .svc-card.offline { opacity: 0.55; }
   .cap-bar{height:5px;border-radius:3px;background:#1a2440;overflow:hidden;margin-top:4px}.cap-bar i{display:block;height:100%;background:#2ee6a8}.cap-bar i.near{background:#fbbf24}.cap-bar i.over{background:#f87171}
   .found-banner{border:1px solid #22c55e;background:#0c2418;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:0.9rem}.found-banner.alarm{border-color:#f87171;background:#2a1020}.found-banner small{display:block;color:var(--muted);margin-top:2px}
@@ -78,6 +90,7 @@
   }
   .svc-tag.gcp { background: rgba(56, 189, 248, 0.18); color: var(--gcp); }
   .svc-tag.aws { background: rgba(245, 158, 11, 0.20); color: var(--aws); }
+  .svc-tag.ora { background: rgba(251, 113, 133, 0.18); color: var(--ora); }
   .svc-tag.local { background: rgba(167, 139, 250, 0.20); color: var(--local); }
   .svc-metrics {
     display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 10px;
@@ -134,6 +147,7 @@
   .task-row:first-child { border-top: none; }
   .task-row.gcp { border-left-color: var(--gcp); background: rgba(56, 189, 248, 0.03); }
   .task-row.aws { border-left-color: var(--aws); background: rgba(245, 158, 11, 0.045); }
+  .task-row.ora { border-left-color: var(--ora); background: rgba(251, 113, 133, 0.04); }
   .task-row.local { border-left-color: var(--local); background: rgba(167, 139, 250, 0.045); }
   .task-row.frozen .bar-fill { background: repeating-linear-gradient(45deg, #7dd3fc 0 6px, #475569 6px 12px); }
   .frozen-badge { border: 1px solid #38bdf8; background: rgba(125, 211, 252, 0.14); border-radius: 999px; padding: 0 7px; white-space: nowrap; }
@@ -215,6 +229,7 @@
   .hquad.active-aws1{background:#fbbf24;box-shadow:0 0 9px rgba(251,191,36,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-aws2{background:#f5a623;box-shadow:0 0 9px rgba(245,166,35,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-aws3{background:#ea580c;box-shadow:0 0 9px rgba(234,88,12,.65);animation:heatPulse 3.4s ease-in-out infinite}
+  .hquad.active-ora{background:#fb7185;box-shadow:0 0 9px rgba(251,113,133,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-local{background:#a78bfa;box-shadow:0 0 9px rgba(167,139,250,.65);animation:heatPulse 3.4s ease-in-out infinite}
   /* Five markers (the local PC is on the page) in the width of four. */
   .action-slots.five{grid-template-columns:repeat(5,13px)}.action-slots.five .action-slot,.action-slots.five .action-slot span{width:13px;min-width:13px;max-width:13px}.action-slots.five .action-slot{font-size:10.5px}
@@ -294,6 +309,7 @@
       <span class="heartbeat-wrap" title="Last publish age · ring beats on each fresh feed publish"><span id="heartbeat" class="ping-ring" role="img" aria-label="feed heartbeat"></span><span id="heartbeat-age" class="heartbeat-age">—</span></span>
       <div class="pill gcp" id="pillGcp" title="GCP feed"><span id="dotGcp" class="dot"></span><span id="statusGcp">GCP: Loading</span></div>
       <div class="pill aws" id="pillAws" title="AWS feed"><span id="dotAws" class="dot"></span><span id="statusAws">AWS: Loading</span></div>
+      <div class="pill ora" id="pillOra" title="Oracle feed"><span id="dotOra" class="dot"></span><span id="statusOra">ORA: Loading</span></div>
       <div class="pill local hidden" id="pillLocal" title="Local PC feed"><span id="dotLocal" class="dot"></span><span id="statusLocal">LOCAL</span></div>
     </div>
   </header>
@@ -325,7 +341,12 @@
     </div>
   </section>
 
-  <!-- Per-Service Duplicated Widgets -->
+  <!-- Orchestrator: the always-on machine that watches the nodes (status_orchestrator.json) -->
+  <section id="orchBar" class="card orch-bar" title="Orchestrator: the always-on machine that runs the watchdog">
+    <span class="orch-tag">ORCH</span><span id="orchState">not set up</span>
+  </section>
+
+  <!-- One column per provider: GCP AWS ORA LOC -->
   <section class="svc-grid">
     <div id="cardGcp" class="card svc-card gcp">
       <div class="svc-hdr">
@@ -355,7 +376,21 @@
       </div>
     </div>
 
-    <div id="cardLocal" class="card svc-card local offline hidden">
+    <div id="cardOra" class="card svc-card ora offline">
+      <div class="svc-hdr">
+        <span><span class="svc-tag ora">ORA</span> <span id="oraHost" class="mono" style="font-weight:500;color:var(--muted)">idle</span></span>
+        <span id="oraCpu" class="mono" style="color:var(--ora)">—</span>
+      </div>
+      <div id="oraNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
+      <div class="svc-metrics">
+        <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="oraNps" class="sm-val">—</div><div id="oraActNodes" class="sm-sub">—</div></div>
+        <div title="Cumulative spend; session/elapsed below"><div class="sm-lbl">Run Cost</div><div id="oraCost" class="sm-val">—</div><div id="oraElapsed" class="sm-sub">—</div><div id="oraCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
+        <div title="Tasks finished; session count below"><div class="sm-lbl">Completed</div><div id="oraDone" class="sm-val">—</div><div id="oraDoneSub" class="sm-sub">—</div></div>
+        <div title="Survivors / proven EMPTY; valid = FOUND"><div class="sm-lbl">Surv / Dead</div><div id="oraSurv" class="sm-val">—</div><div id="oraSurvSub" class="sm-sub">—</div></div>
+      </div>
+    </div>
+
+    <div id="cardLocal" class="card svc-card local offline">
       <div class="svc-hdr">
         <span><span class="svc-tag local">LOCAL</span> <span id="localHost" class="mono" style="font-weight:500;color:var(--muted)">idle</span></span>
         <span id="localCpu" class="mono" style="color:var(--local)">—</span>
@@ -533,6 +568,14 @@ const DEFAULT_AWS_LIST = [
 // The operator's own PC (PROVIDER=local). It is off most of the time, so
 // nothing of it is drawn unless a run is going on it (runningLocal).
 const DEFAULT_LOCAL = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_local_pc.json';
+// Oracle (PROVIDER=oci) nodes: same status bucket. The card reads offline
+// until a node publishes. cluster/ops/clusters/oci-*.env.example name these.
+const DEFAULT_ORA_LIST = [
+  { tag: 'ORA-1', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_prod.json' },
+];
+// The orchestrator (cluster/orchestrator): the always-on machine running the
+// watchdog. Optional: without the file the bar says "not set up".
+const DEFAULT_ORCH = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_orchestrator.json';
 const params = new URLSearchParams(location.search);
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
 // Watchers publish every 1s; poll at the same cadence. ?ms=N overrides,
@@ -614,6 +657,22 @@ function fmtCount(n, dec = 1) {
   if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(dec) + 'M';
   return n.toLocaleString('en-US');
 }
+// Small boxes: 3 significant figures, rounded down so a box never shows more
+// than there is (200956 -> 200k, 12345 -> 12.3k, 1234567 -> 1.23M). Below
+// 1000 the exact number. Put the exact value in the element's title.
+function fmtShort(n) {
+  n = Math.round(Number(n) || 0);
+  const a = Math.abs(n), sign = n < 0 ? '-' : '';
+  if (a < 1000) return String(n);
+  for (const [v, sfx] of [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'k']]) {
+    if (a < v) continue;
+    const dec = a >= 100 * v ? 0 : a >= 10 * v ? 1 : 2;
+    const step = v / Math.pow(10, dec);           // a whole number: exact division
+    const shown = (Math.floor(a / step) / Math.pow(10, dec)).toFixed(dec);
+    return sign + (dec ? shown.replace(/\.?0+$/, '') : shown) + sfx;
+  }
+}
+function exact(n) { return Math.round(Number(n) || 0).toLocaleString('en-US'); }
 function fmtDur(s) {
   if (s < 60) return Math.round(s) + 's';
   if (s < 3600) return (s / 60).toFixed(1) + 'm';
@@ -701,7 +760,7 @@ function fullPollMs(datas) {
 
 // "2 of 3 running (64 vCPUs)": counts only instances with a live feed.
 // Same wording for every service. A merged AWS feed carries its live_count.
-const N_INSTANCES = { gcp: 1, aws: DEFAULT_AWS_LIST.length, local: 1 };
+const N_INSTANCES = { gcp: 1, aws: DEFAULT_AWS_LIST.length, ora: DEFAULT_ORA_LIST.length, local: 1 };
 function runningText(svc, d) {
   const live = isLive(d);
   const n = live ? (d.live_count ?? 1) : 0;
@@ -716,7 +775,7 @@ function nodePill(svc, name, d) {
   const cpu = (live && d.cpu_pct != null) ? ` ${d.cpu_pct.toFixed(0)}%` : '';
   const vc = d ? `${d.vcpus || '?'}c` : 'off';
   const pct = cpu ? Math.max(0, Math.min(100, d.cpu_pct)).toFixed(0) : 0;
-  const rgb = { gcp: '56,189,248', local: '167,139,250' }[svc] || '245,158,11';
+  const rgb = { gcp: '56,189,248', local: '167,139,250', ora: '251,113,133' }[svc] || '245,158,11';
   const fill = `background-image:linear-gradient(90deg,rgba(${rgb},0.38) ${pct}%,transparent ${pct}%);`;
   const age = feedAgeSec(d) != null ? Math.round(feedAgeSec(d)) : null;
   const tip = `${name}: ${live ? 'live' : d ? 'stale' : 'offline'}${age != null ? ` · feed ${age}s old` : ''}${cpu ? ` · CPU${cpu}` : ''}`;
@@ -759,6 +818,7 @@ function renderServiceCard(prefix, d) {
     document.getElementById(prefix.toLowerCase() + 'DoneSub').textContent = '—';
     document.getElementById(prefix.toLowerCase() + 'Surv').textContent = '—';
     document.getElementById(prefix.toLowerCase() + 'SurvSub').textContent = '—';
+    for (const k of ['Done', 'Surv', 'SurvSub']) document.getElementById(prefix.toLowerCase() + k).title = '';
     document.getElementById(prefix.toLowerCase() + 'CapBar').classList.add('hidden');
     return;
   }
@@ -799,11 +859,13 @@ function renderServiceCard(prefix, d) {
     fill.className = frac >= 1 ? 'over' : frac >= 0.75 ? 'near' : '';
   } else capBar.classList.add('hidden');
 
-  document.getElementById(p + 'Done').textContent = d.completed_tasks ?? '—';
+  const doneEl = document.getElementById(p + 'Done');
+  doneEl.textContent = d.completed_tasks != null ? fmtShort(d.completed_tasks) : '—';
+  doneEl.title = d.completed_tasks != null ? `${exact(d.completed_tasks)} tasks finished` : '';
   // last_drain: how the node's last requested stop went (worker.py last_drain.json).
   const ld = d.last_drain, doneSub = document.getElementById(p + 'DoneSub');
   const hasDrain = ld && Number.isFinite(ld.drain_sec);
-  doneSub.textContent = `+${d.session_completed || 0} this session` +
+  doneSub.textContent = `+${fmtShort(d.session_completed || 0)} this session` +
     (hasDrain ? ` · drain ${ld.drain_sec.toFixed(1)}s` : '');
   doneSub.title = hasDrain
     ? `Last stop: ${ld.drain_sec.toFixed(1)}s to drain ${ld.in_flight} pieces ` +
@@ -815,9 +877,12 @@ function renderServiceCard(prefix, d) {
   const deadP = d.dead_pisots || 0;
   const validP = d.valid_pisots || 0;
   const sEl = document.getElementById(p + 'Surv');
-  sEl.textContent = `${totSurv} / ${deadP}☠`;
+  sEl.textContent = `${fmtShort(totSurv)} / ${fmtShort(deadP)}☠`;
+  sEl.title = `${exact(totSurv)} survivors / ${exact(deadP)} dead`;
   sEl.style.color = '';
-  document.getElementById(p + 'SurvSub').textContent = `${validP} valid · ${deadP} dead`;
+  const ssEl = document.getElementById(p + 'SurvSub');
+  ssEl.textContent = `${fmtShort(validP)} valid · ${fmtShort(deadP)} dead`;
+  ssEl.title = `${exact(validP)} valid · ${exact(deadP)} dead`;
 }
 
 function drawSpark(hGcp, hAws, hLocal) {
@@ -1022,7 +1087,7 @@ function checkpointRows(tasks) {
       badge = `<span class="dead-badge" style="opacity:0.55">🟢0 ☠0</span>`;
     }
     const shortTag = a.svc === 'gcp'
-      ? 'G' : a.svc === 'local' ? 'PC'
+      ? 'G' : a.svc === 'local' ? 'PC' : a.svc === 'ora' ? 'O' + String(a.svcTag || '').replace(/^ORA-?/, '')
       : (a.svcTag === 'AWS-E1' ? 'A-1' : a.svcTag === 'AWS-E2' ? 'A-2' : a.svcTag === 'AWS-W2' ? 'A-W' : 'A');
     const fullTag = a.svc === 'gcp' ? 'GCP' : (a.svcTag || 'AWS');
     const tag = `<span class="svc-tag ${a.svc} tag-full">${fullTag}</span><span class="svc-tag ${a.svc} tag-short">${shortTag}</span>`;
@@ -1040,24 +1105,27 @@ function checkpointRows(tasks) {
   }).join('');
 }
 let localShown = false;  // the local PC is on the page: set by renderAll
-function renderAll(gcp, aws, localFeed = null) {
+function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   const local = runningLocal(localFeed);
   localShown = !!local;
-  for (const id of ['pillLocal', 'cardLocal', 'legLocalItem', 'heatLegLocal'])
+  // The LOC column always stands (dimmed when the PC is idle); the rest of
+  // the PC's marks appear only while a run is going on it.
+  for (const id of ['pillLocal', 'legLocalItem', 'heatLegLocal'])
     document.getElementById(id).classList.toggle('hidden', !local);
+  renderOrch(orch);
   renderServiceCard('Gcp', gcp);
   document.getElementById('gcpNodesRow').innerHTML = nodePill('gcp', 'C1', gcp);
   renderServiceCard('Aws', aws);
-  if (local) {
-    renderServiceCard('Local', local);
-    document.getElementById('localNodesRow').innerHTML = nodePill('local', 'PC', local);
-  }
+  renderServiceCard('Ora', ora);
+  renderServiceCard('Local', local);
+  document.getElementById('localNodesRow').innerHTML = local ? nodePill('local', 'PC', local) : '';
 
-  const svcs = [gcp, aws, local].filter(Boolean);
+  const svcs = [gcp, aws, ora, local].filter(Boolean);
   const liveSvcs = svcs.filter(isLive);
   beatHeartbeat(svcs);
 
   document.getElementById('hostLine').textContent = `GCP: ${runningText('gcp', gcp)}  ·  AWS: ${runningText('aws', aws)}` +
+    (ora ? `  ·  ORA: ${runningText('ora', ora)}` : '') +
     (local ? `  ·  LOCAL: ${runningText('local', local)}` : '');
 
   const totNps = liveSvcs.reduce((s, d) => s + (d.current_nps || 0), 0);
@@ -1073,7 +1141,8 @@ function renderAll(gcp, aws, localFeed = null) {
   const sharedMax = key => Math.max(0, ...svcs.map(d => d[key] || 0));
   const totDone = sharedMax('completed_tasks');
   const totSesDone = sharedMax('session_completed');
-  document.getElementById('kpiDone').textContent = svcs.length ? totDone : '—';
+  document.getElementById('kpiDone').textContent = svcs.length ? fmtShort(totDone) : '—';
+  document.getElementById('kpiDone').title = svcs.length ? `${exact(totDone)} tasks finished` : '';
   document.getElementById('kpiDoneSub').textContent = `+${totSesDone} this session`;
 
   const totSurv = sharedMax('surv_done') +
@@ -1081,12 +1150,12 @@ function renderAll(gcp, aws, localFeed = null) {
   const totDead = sharedMax('dead_pisots');
   const totValid = sharedMax('valid_pisots');
   const kpiSurvEl = document.getElementById('kpiSurv');
-  kpiSurvEl.textContent = `${fmtCount(totSurv, 2)} / ${fmtCount(totDead, 2)}☠`;
+  kpiSurvEl.textContent = `${fmtShort(totSurv)} / ${fmtShort(totDead)}☠`;
   kpiSurvEl.title = `${totSurv.toLocaleString('en-US')} survivors / ${totDead.toLocaleString('en-US')} dead`;
   renderFoundBanner(svcs, totValid);
   kpiSurvEl.style.color = foundState(svcs, totValid) === 'unexpected' ? 'var(--red)' : '';
   const kpiSurvSubEl = document.getElementById('kpiSurvSub');
-  kpiSurvSubEl.textContent = `${fmtCount(totSurv, 2)} AM-GM · ${fmtCount(totDead, 2)} dead · ${totValid} valid`;
+  kpiSurvSubEl.textContent = `${fmtShort(totSurv)} AM-GM · ${fmtShort(totDead)} dead · ${totValid} valid`;
   kpiSurvSubEl.title = `${totSurv.toLocaleString('en-US')} AM-GM · ${totDead.toLocaleString('en-US')} dead · ${totValid} valid`;
 
   const totCost = svcs.reduce((s, d) => s + (d.cum_usd != null ? d.cum_usd : (d.est_usd || 0)), 0);
@@ -1103,6 +1172,9 @@ function renderAll(gcp, aws, localFeed = null) {
   }
   if (aws && isLive(aws)) {
     for (const a of (aws.active_tasks || [])) tagged.push({ svc: 'aws', ...a });
+  }
+  if (ora && isLive(ora)) {
+    for (const a of (ora.active_tasks || [])) tagged.push({ svc: 'ora', ...a });
   }
   if (local && isLive(local)) {
     for (const a of (local.active_tasks || [])) tagged.push({ svc: 'local', svcTag: 'LOCAL', ...a });
@@ -1154,7 +1226,7 @@ function renderAll(gcp, aws, localFeed = null) {
   const cov = [...covMap.values()].sort((a, b) => a.t - b.t);
   for (const a of tagged) a.frozenMins = a.state === 'waiting_twin' ? 0 : frozenMinsFor(a);
   checkpointTasks = tagged;
-  renderHeatmap(gcp, aws, cov, local);  // also draws each test run's box
+  renderHeatmap(gcp, aws, cov, local, ora);  // also draws each test run's box
 
   const production = tagged.filter(x => !x.test_run);
   document.getElementById('actMeta').textContent = checkpointMeta(production);
@@ -1251,7 +1323,9 @@ const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
   'AWS-E1':{name:'AWS-E1',cls:'active-aws1',color:'#fbbf24'},
   'AWS-E2':{name:'AWS-E2',cls:'active-aws2',color:'#f5a623'},
   'AWS-W2':{name:'AWS-W2',cls:'active-aws3',color:'#ea580c'},
-  'LOCAL':{name:'LOCAL',cls:'active-local',color:'#a78bfa'} };
+  'LOCAL':{name:'LOCAL',cls:'active-local',color:'#a78bfa'},
+  // Oracle nodes color their cells but have no marker slot (not in HEAT_NODE_ORDER).
+  ...Object.fromEntries(DEFAULT_ORA_LIST.map(x => [x.tag, { name: x.tag, cls: 'active-ora', color: '#fb7185' }])) };
 const HEAT_NODE_ORDER = ['GCP', 'AWS-E1', 'AWS-E2', 'AWS-W2', 'LOCAL'];
 // One status marker per node, in this order: adding a node here (and to
 // HEAT_CLUSTER) adds its marker to every row. LOCAL is last and has one only
@@ -1620,12 +1694,13 @@ function ingestHeatActions(feeds) {
     }
   }
 }
-function renderHeatmap(gcp, aws, cov, local) {
+function renderHeatmap(gcp, aws, cov, local, ora = null) {
   const quads = ['A0','A1','B0','B1'];
   const qLabel = q => q[0] + 'δ' + q[1];
   const feeds = [
     ...(gcp ? [{ tag: 'GCP', data: gcp }] : []),
     ...((aws && aws._feeds) || (aws ? [{ tag: 'AWS-E1', data: aws }] : [])),
+    ...((ora && ora._feeds) || []),
     ...(local ? [{ tag: 'LOCAL', data: local }] : []),
   ].filter(feed => feed.data);
   const expectedFound = feeds.some(feed =>
@@ -2088,9 +2163,16 @@ async function fetchOpt(url) {
   }
 }
 
-function mergeAwsFeeds(feeds) {
+function mergeAwsFeeds(feeds) { return mergeFeeds(feeds, 'aws', 'AWS-'); }
+function mergeOraFeeds(feeds) { return mergeFeeds(feeds, 'ora', 'ORA-'); }
+// Several nodes of one provider as one feed for its column.
+function mergeFeeds(feeds, svc, tagPrefix) {
   const valid = feeds.filter(x => x.data);
-  if (!valid.length) return null;
+  if (!valid.length) {
+    const el = document.getElementById(svc + 'NodesRow');
+    if (el) el.innerHTML = feeds.map(x => nodePill(svc, x.tag.replace(tagPrefix, ''), null)).join('');
+    return null;
+  }
   const live = valid.filter(x => isLive(x.data));
   const use = live.length ? live : valid;
   const maxTs = Math.max(...valid.map(x => x.data.updated_ts || 0));
@@ -2126,9 +2208,9 @@ function mergeAwsFeeds(feeds) {
       else prev.done = Math.min(prev.total, Math.max(prev.done, r.done));
     }
   }
-  const awsNodesEl = document.getElementById('awsNodesRow');
-  if (awsNodesEl) {
-    awsNodesEl.innerHTML = feeds.map(x => nodePill('aws', x.tag.replace('AWS-', ''), x.data)).join('');
+  const nodesEl = document.getElementById(svc + 'NodesRow');
+  if (nodesEl) {
+    nodesEl.innerHTML = feeds.map(x => nodePill(svc, x.tag.replace(tagPrefix, ''), x.data)).join('');
   }
   return {
     live_count: live.length,
@@ -2163,8 +2245,51 @@ function mergeAwsFeeds(feeds) {
   };
 }
 
+// Orchestrator bar. Feed (cluster/orchestrator/publish_status.py):
+//   {updated_ts, host, shape, check_interval_sec,
+//    watchdog: {state: running|stopped|exited, last_check_ts, started_ts},
+//    nodes: [{name, provider, state, hold}], spend_usd, budget_usd, alerts: [..]}
+// Missing file: "not set up". Old file (5 missed checks): stale.
+function renderOrch(o) {
+  const bar = document.getElementById('orchBar'), st = document.getElementById('orchState');
+  if (!bar || !st) return;
+  for (const c of ['live', 'stale', 'alert']) bar.classList.remove(c);
+  if (!o) {
+    st.innerHTML = 'not set up <span style="opacity:.7">· no status_orchestrator.json yet</span>';
+    bar.title = 'Orchestrator: nothing published yet (see docs/ORACLE.md)';
+    return;
+  }
+  const nowS = Date.now() / 1000;
+  const age = o.updated_ts ? Math.max(0, nowS - o.updated_ts) : null;
+  const every = Math.max(30, Number(o.check_interval_sec) || 120);
+  const fresh = age != null && age <= 5 * every;
+  const wd = o.watchdog || {};
+  const nodes = Array.isArray(o.nodes) ? o.nodes : [];
+  const up = nodes.filter(n => n.state === 'running' || n.state === 'pending');
+  const held = nodes.filter(n => n.hold);
+  const alerts = Array.isArray(o.alerts) ? o.alerts : [];
+  bar.classList.add(alerts.length ? 'alert' : fresh ? 'live' : 'stale');
+  const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const ago = ts => ts ? fmtDur(Math.max(0, nowS - ts)) + ' ago' : '—';
+  const parts = [
+    `<span class="dot ${fresh ? 'live' : 'stale'}"></span> <b>${esc(o.host || 'orchestrator')}</b>` +
+      (o.shape ? ` <span style="opacity:.75">${esc(o.shape)}</span>` : ''),
+    `watchdog <b>${esc(wd.state || 'unknown')}</b>`,
+    `last check <b>${ago(wd.last_check_ts)}</b>`,
+    `nodes <b>${up.length}</b> up / ${nodes.length}`,
+  ];
+  if (held.length) parts.push(`<span class="orch-hold" title="${esc(held.map(n => `${n.name}: ${n.hold}`).join('\n'))}">${held.length} held</span>`);
+  if (o.spend_usd != null) parts.push(`spend <b>$${Number(o.spend_usd).toFixed(2)}</b>` +
+    (o.budget_usd ? ` / $${Number(o.budget_usd).toFixed(0)}` : ''));
+  if (alerts.length) parts.push(`<span class="orch-alert" title="${esc(alerts.join('\n'))}">⚠ ${alerts.length} alert${alerts.length > 1 ? 's' : ''}</span>`);
+  if (!fresh) parts.push(`<span class="orch-hold">feed ${age != null ? fmtDur(age) : '?'} old</span>`);
+  st.innerHTML = parts.join(' · ');
+  bar.title = nodes.map(n => `${n.name} (${n.provider || '?'}): ${n.state || '?'}${n.hold ? ' · held: ' + n.hold : ''}`).join('\n') || 'no nodes listed';
+}
+
 let certRowsAt = 0;
-let lastFull = { gcp: null, local: null, aws: DEFAULT_AWS_LIST.map(item => ({ tag: item.tag, data: null })) };
+let lastFull = { gcp: null, local: null, orch: null, aws: DEFAULT_AWS_LIST.map(item => ({ tag: item.tag, data: null })),
+  ora: DEFAULT_ORA_LIST.map(item => ({ tag: item.tag, data: null })) };
 let fullAt = 0;
 async function pollFull() {
   if (Date.now() - certRowsAt > 5 * 60 * 1000) {
@@ -2172,14 +2297,18 @@ async function pollFull() {
     setTestNotes(await fetchOpt('test_notes.json'));
     if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); }
   }
-  const [gcp, local, ...awsRes] = await Promise.all([
+  const nAws = DEFAULT_AWS_LIST.length;
+  const [gcp, local, orch, ...rest] = await Promise.all([
     fetchOpt(SRC_GCP),
     fetchOpt(DEFAULT_LOCAL),
+    fetchOpt(DEFAULT_ORCH),
     ...DEFAULT_AWS_LIST.map(async item => ({ tag: item.tag, data: await fetchOpt(item.url) })),
+    ...DEFAULT_ORA_LIST.map(async item => ({ tag: item.tag, data: await fetchOpt(item.url) })),
   ]);
-  lastFull = { gcp, local, aws: awsRes };
+  const awsRes = rest.slice(0, nAws), oraRes = rest.slice(nAws);
+  lastFull = { gcp, local, orch, aws: awsRes, ora: oraRes };
   fullAt = Date.now();
-  ensureRelay(relayUrlFrom([gcp, ...awsRes.map(x => x.data), local]));
+  ensureRelay(relayUrlFrom([gcp, ...awsRes.map(x => x.data), ...oraRes.map(x => x.data), local]));
 }
 
 // Pulse relay client: newest pulse per feed; reconnects with backoff.
@@ -2214,8 +2343,12 @@ function render() {
     tag: item.tag,
     data: withPulse((lastFull.aws[i] || {}).data, pulses.get(feedIdOf(item.url))),
   }));
+  const oraRes = DEFAULT_ORA_LIST.map((item, i) => ({
+    tag: item.tag,
+    data: withPulse((lastFull.ora[i] || {}).data, pulses.get(feedIdOf(item.url))),
+  }));
   const local = withPulse(lastFull.local, pulses.get(feedIdOf(DEFAULT_LOCAL)));
-  renderAll(gcp, mergeAwsFeeds(awsRes), local);
+  renderAll(gcp, mergeAwsFeeds(awsRes), local, mergeOraFeeds(oraRes), lastFull.orch);
   lastRender = Date.now();
 }
 // About one render a second: pulses from several nodes arrive at different
@@ -2230,7 +2363,7 @@ function scheduleRender() {
 }
 async function uiTick() {
   if (document.hidden) return;   // hidden tab: no polls, no renders
-  if (!polling && Date.now() - fullAt >= fullPollMs([lastFull.gcp, ...lastFull.aws.map(x => x.data)])) {
+  if (!polling && Date.now() - fullAt >= fullPollMs([lastFull.gcp, ...lastFull.aws.map(x => x.data), ...lastFull.ora.map(x => x.data)])) {
     polling = true;              // one poll at a time on a slow network
     try { await pollFull(); } finally { polling = false; }
   }
