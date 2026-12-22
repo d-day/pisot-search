@@ -195,6 +195,17 @@ def _child_paths(ckpt_dir):
     q_search.CKPT_DIR = ckpt_dir
 
 
+def pick_order(active, start, interleave_t=False):
+    """Offsets from start in the order to look for the next subtask: cells of the
+    lowest t first, taking turns within a t. A later t only gets the cores the
+    earlier ones cannot use, so rows finish in order and no core waits."""
+    n = len(active)
+    offsets = range(n)
+    if interleave_t:                      # asked to probe several t at once
+        return list(offsets)
+    return sorted(offsets, key=lambda o: active[(start + o) % n][1])
+
+
 def test_run_details(path, run_id, env=None):
     """What kind of test this is and who started it, for the dashboard's box
     (PISOT_TEST_KIND, PISOT_TEST_BY), a swapped searcher or verifier (set by
@@ -345,8 +356,8 @@ def main():
                     help='per-subtask enum_q timeout; on expiry the '
                          'subtask splits in half and re-queues')
     ap.add_argument('--window', type=int, default=4,
-                    help='tasks interleaved round-robin, one subtask '
-                         'each per cycle (no head-of-line blocking)')
+                    help='tasks open at once. The lowest t is served first, '
+                         'round-robin within it (no head-of-line blocking)')
     ap.add_argument('--workers', type=int,
                     default=int(os.environ.get('PIPELINE_WORKERS', '1')),
                     help='parallel worker threads running distinct active '
@@ -968,10 +979,10 @@ def main():
         nonlocal rr_idx
         if not active:
             return None
-        # Round-robin across active keys; if fewer active keys than workers,
+        # The lowest open t first, round-robin within it; if fewer active keys than workers,
         # naturally dispatches multiple distinct specs from the same task!
         n = len(active)
-        for offset in range(n):
+        for offset in pick_order(active, rr_idx, args.interleave_t):
             k = active[(rr_idx + offset) % n]
             st = states[k]
             case, t, delta, L = k

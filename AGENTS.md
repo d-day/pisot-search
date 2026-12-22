@@ -58,6 +58,8 @@ Exceptions, where there is nothing to choose:
 - **Always local:** unit tests, `make test` and `make check`. Just run them.
 - **Already answered:** Drew named the place in the request.
 
+Record benchmarks in the history file (`analysis/bench_history.py`), so later versions have something to be compared with. A test run can also swap in another commit's searcher or verifier.
+
 Choosing remote is approval for that one test, on the nodes and at the cost you showed.
 
 ## Human approval

@@ -8,10 +8,13 @@
 run. `show` prints the table. With two runs it compares only the cells both
 finished, so a run that was stopped early can still be compared.
 
-Per line: date, versions, processor, cores, wall time, and for each finished cell
-its search nodes and seconds. Nodes do not depend on the machine, so they compare
-the searchers. Seconds do. `search_sec` is time inside the searcher, summed over all
-cores. `lost_sec` is time in searcher calls that ran out of time and were thrown away.
+Per line: date, versions, processor, cores, wall time, totals per t, and for each
+cell [nodes, search seconds, pieces, candidates found, longest piece in seconds].
+Cells the run did not finish are kept apart, in `unfinished`.
+ Nodes do not depend on the machine, so they compare
+the searchers. Seconds do. `search_sec` is time in the searcher and its
+filters, summed over all cores. `filter_sec` is the filters' and verifier's part of it.
+`lost_sec` is time in searcher calls that hit the timer and were thrown away.
 Hostnames are left out: the repository is public.
 """
 import argparse
@@ -49,21 +52,39 @@ def summarize(run_dir, machine=''):
     with open(os.path.join(run_dir, 'run.json')) as f:
         run = json.load(f)
     done = {cell_name(r): r for r in _lines(os.path.join(run_dir, 'results.jsonl'))}
-    work = collections.defaultdict(lambda: [0, 0.0])
-    start, first, last, pieces, lost = {}, None, None, 0, 0.0
+    work = collections.defaultdict(lambda: [0, 0.0, 0, 0, 0.0])
+    per_t = collections.defaultdict(lambda: collections.Counter())
+    start, first, last = {}, None, None
     for e in _lines(os.path.join(run_dir, 'shadow_ledger.jsonl')):
         when = _ts(e['ts_wall'])
         first, last = when if first is None else first, when
         if e['event'] == 'run_start':
             start = start or e
         elif e['event'] == 'subtask_attempt':
-            pieces += 1
-            w = work[cell_name(e)]
+            sec, w, t = e.get('elapsed') or 0, work[cell_name(e)], per_t[e['t']]
             w[0] += e.get('nodes') or 0
-            w[1] += e.get('elapsed') or 0
-            if e.get('outcome') not in ('done', 'resumed'):
-                lost += e.get('elapsed') or 0
-    cells = {k: [work[k][0], round(work[k][1], 3)] for k in sorted(done)}
+            w[1] += sec
+            w[2] += 1
+            w[3] += e.get('Q_count') or 0
+            w[4] = max(w[4], sec)
+            t['nodes'] += e.get('nodes') or 0
+            t['search_sec'] += sec
+            t['pieces'] += 1
+            t['candidates'] += e.get('Q_count') or 0
+            t['filter_sec'] += (e.get('phases') or {}).get('filter_sec') or 0
+            if e.get('outcome') == 'timeout':
+                t['timeouts'] += 1
+                t['lost_sec'] += sec
+        elif e['event'] == 'task_finish':
+            per_t[e['t']]['last_finish_sec'] = round(when - first, 1)
+
+    def tidy(w):
+        return [w[0], round(w[1], 3), w[2], w[3], round(w[4], 3)]
+    cells = {k: tidy(work[k]) for k in sorted(done)}
+    total = sum(per_t.values(), collections.Counter())
+    for t, c in per_t.items():
+        c['cells'] = sum(1 for k in run['cells'] if k[1] == t)
+        c['cells_done'] = sum(1 for r in done.values() if r['t'] == t)
     return {
         'run': run['run_id'],
         'date': datetime.datetime.fromtimestamp(first or run['started_ts'], datetime.timezone.utc)
@@ -75,11 +96,14 @@ def summarize(run_dir, machine=''):
         't': [run['t_min'], run['t_max']], 'caps': run.get('caps_mode'),
         'cells': len(run['cells']), 'cells_done': len(cells),
         'complete': len(cells) >= len(run['cells']),
-        'wall_sec': round((last or 0) - (first or 0), 1), 'pieces': pieces,
-        'nodes': sum(w[0] for w in work.values()),
-        'search_sec': round(sum(w[1] for w in work.values()), 1), 'lost_sec': round(lost, 1),
+        'wall_sec': round((last or 0) - (first or 0), 1),
+        **{k: round(total[k], 1) for k in ('pieces', 'nodes', 'candidates', 'search_sec',
+                                           'filter_sec', 'timeouts', 'lost_sec')},
         'survivors': sum(len(r.get('survivors') or []) for r in done.values()),
+        'per_t': {str(t): {k: round(v, 1) for k, v in sorted(c.items())}
+                  for t, c in sorted(per_t.items())},
         'per_cell': cells,
+        'unfinished': {k: tidy(w) for k, w in sorted(work.items()) if k not in done},
     }
 
 

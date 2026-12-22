@@ -58,6 +58,47 @@ A node can test itself when it powers on, before it does any search work. Set `P
   grace period. The evidence stays in `$DATA/speculative/post-.../`, with the check in `check.txt`.
 * A held node (`PISOT_HOLD=1`) runs the test too, and stays up whatever the result.
 
+## Try another searcher or verifier
+
+A test run can use the searcher (`enum_q.c`) or the verifier (`pisot_solver.py`) from any
+commit, for example an old one to measure progress or a new one from a branch:
+
+```
+PISOT_TEST_SEARCHER=<full commit sha, branch or tag>
+PISOT_TEST_VERIFIER=<full commit sha, branch or tag>
+```
+
+* `cluster/node/test_code.sh` copies the code into the run's folder and swaps the file there.
+  The node's own code is not touched, and proof runs ignore both settings.
+* The dashboard box shows the date and commit of what was swapped.
+* The rest is today's code: how work is cut into pieces, the filters after the searcher, and
+  the checks. So this measures the swapped part, not the whole old program.
+* A swapped searcher is built without the profiling step, which costs it a little speed.
+
+## Benchmark history
+
+`benchmarks/history.jsonl` has one line per benchmark: versions, processor, wall time, and the
+search nodes and seconds of every cell. Add a run after collecting its folder:
+
+```
+python3 analysis/bench_history.py add --run-dir <run folder> --machine c4-highcpu-32
+python3 analysis/bench_history.py show
+python3 analysis/bench_history.py show --base <run> --other <run>
+```
+
+The last form compares only cells both runs finished, so a run stopped early still counts.
+Compare nodes across machines; compare seconds only on the same machine type.
+
+First entries, both on one `c4-highcpu-32` node, every cell of t=8 including excluded ones:
+
+| t=8, 104 cells | Day-1 searcher (`70ded57`) | December 22 (`b529d4f`) | Ratio |
+|---|---|---|---|
+| Search nodes | 1,802,668,729 | 643,076 | 2,803x |
+| Seconds, all cores | 2,194 | 52 | 42x |
+
+Most of the 52 s is starting the searcher 6,236 times. The day-1 run was stopped with 8 of 120
+cells of t=9 finished.
+
 ## What keeps it apart from the proof
 
 | | Proof | Test run |
