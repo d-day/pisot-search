@@ -188,6 +188,19 @@ seconds only within one run.
 
 ![The checker run's box on the dashboard, 8 times real speed](assets/checker-run.gif)
 
+### Without the short walk in case B
+
+Two runs back to back on one node: the caps above, then no short walk in case B
+(`PISOT_TEST_WALK_CAP_B=0`). Both settled all 1,167 EMPTY with no disagreement. LLL also settled
+the 4 case B survivors the walk used to settle.
+
+| Same node, same session | Caps as in recertify.py | No walk in case B |
+|---|---|---|
+| Seconds, all cores | 8,243 | 2,720 |
+| Wall time | 4 min 21 s | 1 min 55 s |
+
+The proof's caps are unchanged; changing them is a separate decision.
+
 ## Benchmark history
 
 `benchmarks/history.jsonl` has one line per benchmark: versions, processor, wall time, and the
