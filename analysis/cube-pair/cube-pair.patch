@@ -1,0 +1,91 @@
+diff --git a/muse-resume/pipeline/enum_q.c b/muse-resume/pipeline/enum_q.c
+--- a/muse-resume/pipeline/enum_q.c
++++ b/muse-resume/pipeline/enum_q.c
+@@ -179,6 +179,62 @@
+   }
+   ed_ready=1;
+ }
++// Optional trace -2 B1 two-case prefix bound. No central-root assumption.
++// ENUM_Q_CUBE_PAIR=1 counts first hits, 2 prunes (experimental).
++static int cp_mode, cp_mask[64];
++static long long cp_hits[64];
++static double cp_cross[64], cp_bias[2][4][64];
++static const int cp_grid[2][4][2] = {
++  {{10,28},{20,0},{16,16},{4,32}},
++  {{12,20},{16,10},{6,24},{24,4}}
++};
++static const double cp_cos[6]={1,.5,-.5,-1,-.5,.5};
++
++static void cp_prepare(double F){
++  cp_mode=0;
++  if(!ed_ready || !(F>0) || !isfinite(F) || t<13 || t>17 ||
++     L<4 || L>7 || mode!=MODE_B1 || trace_k!=2) return;
++  const char *opt=getenv("ENUM_Q_CUBE_PAIR");
++  if(!opt || (atoi(opt)!=1 && atoi(opt)!=2)) return;
++  cp_mode=atoi(opt);
++  cp_mask[0]=3;
++  cp_cross[0]=0;
++  double base=ck_const_[0][0], diff=ck_const_[1][0]-base;
++  for(int f=0;f<2;f++)for(int i=0;i<4;i++){
++    double l=cp_grid[f][i][0],u=cp_grid[f][i][1],a=(1+l)/2;
++    double b=f+u/2, B=b-2*f, N=2*t-2*f, J=N+l+f*u;
++    double T=N+a+b, S=a*a+b*b/2;
++    double v=ed_p0*T*T-(N+S)*ed_v0-b*b*log(3.)/4+
++      (N+2*t+3)*log((double)L)+J*log(F*(1+1e-6)/J)+l*log(L*l);
++    if(f && u>0) v+=u*log(L*u*sqrt(3.)/2);
++    if(!f) v+=u*log((double)L);
++    v-=base+2*a*diff;
++    for(int k=1;k<t;k++){
++      double w=-ck_kap_T_[k][0], q=a+B*cp_cos[k%6];
++      v+=w*(a/2-q*q);
++      cp_bias[f][i][k]=v;
++    }
++  }
++}
++
++static inline int cp_cut(int n){
++  if(!cp_mode || n>=t) return 0;
++  int mask=cp_mask[n-1];
++  double m=(n&1)?-(double)vb_c_[n]:(double)vb_c_[n];
++  double cross=cp_cross[n]=cp_cross[n-1]-ck_kap_T_[n][0]*m*cp_cos[n%6];
++  double b0=ck_const_[0][0]+ck_s_[0][n][0];
++  double diff=ck_const_[1][0]+ck_s_[1][n][0]-b0;
++  for(int f=0;f<2;f++)if(mask & (1<<f)){
++    for(int i=0;i<4;i++){
++      double value=b0+(1+cp_grid[f][i][0])*diff-
++        (cp_grid[f][i][1]-2*f)*cross+cp_bias[f][i][n];
++      if(isfinite(value) && value < -1e-5){mask&=~(1<<f); break;}
++    }
++  }
++  cp_mask[n]=mask;
++  if(mask==0 && cp_mask[n-1]!=0) cp_hits[n]++;
++  return !mask && cp_mode==2;
++}
+ static inline int ed_cut(int n){
+   if(!ed_ready || n>=t) return 0;
+   double b0=ck_const_[0][0]+ck_s_[0][n][0];
+@@ -1530,6 +1586,7 @@
+           double ck0, ck1;
+           double lb_ck = vb_ck_mode_lb(n, Q0_max, Q4_max, &ck0, &ck1);
+           if(lb_ck > cur_F0 * (1.0 + 1e-6)){ vb_prunes++; continue; }
++          if(cp_mode && cp_cut(n)) continue;
+           if(ed_mode && ed_cut(n)) continue;
+           if(tp_ready_[n]){
+             int dead = 1;
+@@ -2107,6 +2164,8 @@
+         force_q1_zero = 0;
+         if(ed_mode){
+           ed_prepare(cur_F0);
++          cp_prepare(cur_F0);
++          if(cp_mode && cp_cut(1)) continue;
+           if(ed_cut(1)) continue;
+           if(phi3_forces_q1_zero((double)vb_c_[1], cur_F0)){ force_q1_zero = 1; phi3_forced_e1++; }
+         }
+@@ -2123,6 +2182,7 @@
+   if(vb_on && mode!=MODE_RAW) fprintf(stderr," vb_prunes=%lld vb_infeasible=%lld ck_range_cut=%lld bank=%d",vb_prunes,vb_infeasible,ck_range_cut,ck_nb);
+   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
+   if(astra_on && mode!=MODE_RAW && !smode) fprintf(stderr," astra_calls=%lld astra_prunes=%lld astra_bhits=%lld",astra_calls,astra_prunes,astra_budget_hits);
++  for(int n=1;n<t;n++) if(cp_hits[n]) fprintf(stderr," cube_pair_%d=%lld",n,cp_hits[n]);
+   if(ed_mode){ long long ed_tot=0; for(int n=1;n<t;n++) ed_tot+=ed_hits[n]; fprintf(stderr," ed_prunes=%lld phi3_forced_e1=%lld",ed_tot,phi3_forced_e1); }
+   if(tp_on && vb_on && mode!=MODE_RAW && !smode) fprintf(stderr," tail_nodes=%lld tail_prunes=%lld ep_prunes=%lld lat_prunes=%lld lat_quad=%lld",tp_nodes,tp_prunes,ep_prunes,lat_prunes,lat_quad_prunes);
+   if(smode) fprintf(stderr," smode nS=%d nF=%d t_full=%d sm_prunes=%lld sm_leaf_rej=%lld",sm_nS,sm_nF,sm_tfull,sm_prunes,sm_leaf_rej);
