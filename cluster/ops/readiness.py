@@ -123,6 +123,18 @@ class Ops:
     def start(self, node):
         self.test_sh(node, 'start', *self.start_args())
 
+    def step(self, what, node):
+        """One planned step. A step that fails is written down and the run goes on, so the
+        nodes still get collected and powered off, and the report says what failed."""
+        fn = {'preempt': self.preempt, 'back': self.power_on_and_resume, 'stop': self.clean_stop,
+              'resume': self.start, 'crash': self.crash}[what]
+        try:
+            fn(node)
+        except SystemExit as e:
+            log(f'STEP FAILED: {what} {node}: {e}')
+            self.plan.setdefault('failed_steps', []).append({'step': what, 'node': node, 'why': str(e)})
+            self.save()
+
     def power_on_and_resume(self, node):
         """After a preemption or crash: power on. A node whose test settings survived
         takes the run up again by itself; otherwise test.sh starts it again."""
@@ -191,8 +203,7 @@ class Ops:
         self.save()
         if self.dry:
             for _, what, n in plan:
-                {'preempt': self.preempt, 'back': self.power_on_and_resume, 'stop': self.clean_stop,
-                 'resume': self.start, 'crash': self.crash}[what](n)
+                self.step(what, n)
             self.finish(t0)
             return 0
         last, deadline = None, t0 + a.max_hours * 3600
@@ -200,8 +211,7 @@ class Ops:
             now = (time.time() - t0) / 60
             while plan and plan[0][0] <= now:
                 _, what, n = plan.pop(0)
-                {'preempt': self.preempt, 'back': self.power_on_and_resume, 'stop': self.clean_stop,
-                 'resume': self.start, 'crash': self.crash}[what](n)
+                self.step(what, n)
             d, t = self.progress([steady, pre])
             if (d, t) != last:
                 log(f'{d}/{t} cells done')
@@ -236,9 +246,12 @@ class Ops:
         r = subprocess.run([sys.executable, os.path.join(REPO, 'analysis', 'readiness_report.py'),
                             '--runs-dir', self.root, '--out', rep,
                             '--lease-ttl', str(self.a.lease_ttl)])
-        log(f'report: {rep} ({"passed" if r.returncode == 0 else "FAILED"}), '
+        failed = self.plan.get('failed_steps', [])
+        for f in failed:
+            log(f"FAILED STEP: {f['step']} {f['node']}: {f['why']}")
+        log(f'report: {rep} ({"passed" if r.returncode == 0 and not failed else "FAILED"}), '
             f'{(time.time() - t0) / 60:.0f} min in all')
-        return r.returncode
+        return 1 if (r.returncode or failed) else 0
 
 
 def main(argv=None):
@@ -254,7 +267,9 @@ def main(argv=None):
     ap.add_argument('--series', default=SERIES)
     ap.add_argument('--set', action='append', help='passed to test.sh --set')
     ap.add_argument('--budget', type=float, default=4.0, help='dollars per node (test.sh --budget)')
-    ap.add_argument('--keep', type=int, default=30, help='test.sh --keep minutes')
+    ap.add_argument('--keep', type=int, default=90,
+                    help='test.sh --keep minutes: a node powers itself off this long after its work is done; '
+                         'longer than the whole run, so nothing is off before it is collected')
     ap.add_argument('--preempt-at', type=float, default=10)
     ap.add_argument('--preempt-for', type=float, default=5)
     ap.add_argument('--stop-at', type=float, default=30)

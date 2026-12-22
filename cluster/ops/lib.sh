@@ -179,7 +179,17 @@ node_exists() { case "$(node_state)" in none|terminated) return 1 ;; *) return 0
 
 node_start() {
   case "$PROVIDER" in
-    aws) run aws_cli ec2 start-instances --instance-ids "$(aws_id)" >/dev/null ;;
+    aws) # A spot machine stopped a moment ago cannot be started until its request has settled
+         # (IncorrectSpotRequestState); try again for up to five minutes.
+         local i out
+         for i in 1 2 3 4 5 6 7 8 9 10; do
+           out="$(run aws_cli ec2 start-instances --instance-ids "$(aws_id)" 2>&1 >/dev/null)" && return 0
+           case "$out" in
+             *IncorrectSpotRequestState*) warn "$CLUSTER: spot request not ready to start yet (try $i of 10); waiting 30 s"; sleep 30 ;;
+             *) echo "$out" >&2; return 1 ;;
+           esac
+         done
+         echo "$out" >&2; return 1 ;;
     gcp) run gcloud compute instances start "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet ;;
     oci) run oci_cli compute instance action --instance-id "$(oci_id)" --action START >/dev/null ;;
     local) run systemctl --user start --no-block pisot-node ;;

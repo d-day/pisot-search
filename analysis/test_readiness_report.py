@@ -195,6 +195,15 @@ class ReadinessArgsTest(unittest.TestCase):
         ops.a.lease_ttl = 1800
         self.assertNotIn('PISOT_TEST_LEASE_TTL=1800', ops.start_args())
 
+    def test_a_failed_step_is_written_down_and_the_run_goes_on(self):
+        ops = readiness.Ops.__new__(readiness.Ops)
+        ops.plan = {'events': []}
+        ops.dry = True
+        ops.save = lambda: None
+        ops.start = lambda node: (_ for _ in ()).throw(SystemExit(f'{node}: did not start'))
+        ops.step('resume', 'n1')
+        self.assertEqual(ops.plan['failed_steps'][0]['node'], 'n1')
+
 
 class ShortLeaseReportTest(ReadinessReportTest):
     def test_short_lease_scales_the_allowed_wait(self):
