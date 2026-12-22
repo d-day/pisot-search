@@ -170,7 +170,7 @@
   .heat-legend{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;font-size:12px;color:#8d9cbd;margin-bottom:12px}
   .heat-legend .li{display:inline-flex;align-items:center;gap:7px}
   .heat-legend .sw{width:14px;height:14px;border-radius:4px;display:inline-block;text-align:center;font-size:10px;font-weight:700;line-height:14px}
-  .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}
+  .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}
   .sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}.heat-legend .emoji-fixed{display:inline-block;width:14px;min-width:14px;max-width:14px;text-align:center;overflow:hidden}
   .quad-note{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:#5f6f94}
   .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 52px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed rgba(56,189,248,.55);outline-offset:-1px;border-radius:7px;background:rgba(56,189,248,.045)}.heat-row.test-row::before{background:#38bdf8}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
@@ -185,7 +185,7 @@
   .hcell:hover,.hcell.selected{border-color:#38bdf8;background:rgba(56,189,248,.10)}
   .hcell:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
   .hquad{min-width:0;min-height:0;border-radius:3px}
-  .hquad.done{background:linear-gradient(145deg,#3df0b4,#1db982)}.hquad.cert{background:#14532d}.hquad.cert2{background:#166534}.hquad.undspot{background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}.hquad.testdone{background:#dbeafe}
+  .hquad.done{background:linear-gradient(145deg,#3df0b4,#1db982)}.hquad.cert{background:#14532d}.hquad.cert2{background:#166534}.hquad.undspot{background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}.hquad.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.hquad.testdone{background:#dbeafe}
   .hquad.pending{background:#263354;box-shadow:inset 0 0 0 1px #232f52}
   .hquad.excluded{background:repeating-linear-gradient(45deg,#333c57 0 4px,#2a3350 4px 8px)}
   .hquad.active-gcp{background:#38bdf8;box-shadow:0 0 9px rgba(56,189,248,.65);animation:heatPulse 3.4s ease-in-out infinite}
@@ -352,6 +352,7 @@
       <span class="li" title="Running on AWS-E2 now"><span class="sw aws2"></span>active · AWS-E2</span>
       <span class="li" title="Running on AWS-W2 now"><span class="sw aws3"></span>active · AWS-W2</span>
       <span class="li" title="Survivor neither EMPTY nor FOUND; blocks certification"><span class="sw undspot"></span>undecided</span>
+      <span class="li" title="⏱️ = hit max LLL budget"><span class="sw hardspot"></span>max-budget</span>
       <span class="li" title="Test/speculative run; never certifies"><span class="sw test"></span>test</span>
       <span class="li" title="Not started"><span class="sw pending"></span>pending</span>
       <span class="li" title="Branch cap: no candidate possible; not enumerated"><span class="sw excluded">✕</span>excluded by branch caps</span>
@@ -1010,7 +1011,7 @@ function actionTip(ev) {
 }
 let heatSelected = 'proof|12|5';
 let certifiedRows = new Map();  // t -> certified entry from certified_rows.json
-let undecidedRows = new Map();  // t -> complete-but-undecided entry from certified_rows.json
+let undecidedRows = new Map();  // t -> undecided entry from certified_rows.json (any completeness)
 const heatActionSeen = new Set();
 const heatActionQueues = new Map();  // mode|t|node -> queued events
 const heatActionActive = new Map();  // mode|t|node -> event shown now
@@ -1073,7 +1074,7 @@ function certificateState(cert, certRow, undRow) {
   // Fallback to committed evidence when live feeds predate certificate_by_t
   // (or have not been redeployed): a complete row with undecided survivors
   // still shows its spots and green-box count.
-  if (undRow) return 'undecided';
+  if (undRow && undRow.cells_with_records === undRow.cells) return 'undecided';
   return cert && cert.total ? 'open' : 'unknown';
 }
 function certifiedRowsMap(doc) {
@@ -1087,8 +1088,7 @@ function certifiedRowsMap(doc) {
 function undecidedRowsMap(doc) {
   const m = new Map();
   for (const r of ((doc && doc.not_certified) || [])) {
-    if (Number.isInteger(r.t) && r.cells > 0 &&
-        r.cells_with_records === r.cells && r.undecided > 0 &&
+    if (Number.isInteger(r.t) && r.cells > 0 && r.undecided > 0 &&
         r.found === 0 && !(r.conflicting_cells || []).length) m.set(r.t, r);
   }
   return m;
@@ -1243,17 +1243,24 @@ function renderHeatmap(gcp, aws, cov) {
     return { st:'pending' };
   };
   const quadUndecided = (t, L, q) => {
-    const live = certByT.get(t)?.records.get(`${q[0]}_${t}_d${q[1]}_L${L}`)?.undecided || 0;
+    const live = certByT.get(t)?.records.get(`${q[0]}_${t}_d${q[1]}_L${L}`);
     const committed = (undecidedRows.get(t)?.undecided_cells || [])
-      .find(c => c.case === q[0] && c.delta === Number(q[1]) && c.L === L)?.undecided || 0;
-    return Math.max(live, committed);
+      .find(c => c.case === q[0] && c.delta === Number(q[1]) && c.L === L);
+    const und = Math.max(live?.undecided || 0, committed?.undecided || 0);
+    const budget = Math.min(und, Math.max(live?.budget_exceeded || 0,
+                                          committed?.budget_exceeded || 0));
+    return { und, budget };
   };
   const statusHtml = (s, t, L, q) => {
     if (s.st === 'done') {
-      const und = quadUndecided(t, L, q);
-      return und > 0
-        ? `<span style="color:#5eead4">done · ${und} undecided</span>`
-        : `<span style="color:#2ee6a8">done</span>`;
+      const { und, budget } = quadUndecided(t, L, q);
+      if (!und) return `<span style="color:#2ee6a8">done</span>`;
+      const hard = budget > 0
+        ? ` <span style="color:#fbbf24">⏱️ ${budget}</span>` : '';
+      return `<span style="color:#2ee6a8">done</span> ` +
+        `<span style="display:inline-block;width:10px;height:10px;` +
+        `border-radius:3px;background:#0f766e"></span> ` +
+        `<span style="color:#5eead4;font-weight:700">${und}</span>${hard}`;
     }
     if (s.st === 'testdone') return `<span style="color:#dbeafe">test complete</span>`;
     if (s.st === 'active') { const cl = HEAT_CLUSTER[s.owner.tag] || HEAT_CLUSTER['AWS-E1'];
@@ -1278,16 +1285,12 @@ function renderHeatmap(gcp, aws, cov) {
     const qs = sts.map((s, qi) => {
       let cls = s.st === 'active'
         ? (HEAT_CLUSTER[s.owner.tag] || HEAT_CLUSTER['AWS-E1']).cls : s.st;
-      if (mode === 'proof' && s.st === 'done' &&
-          (rowState === 'certified' || rowState === 'undecided')) {
-        const q = quads[qi];
-        const rec = certByT.get(t)?.records.get(`${q[0]}_${t}_d${q[1]}_L${L}`);
-        const docSpot = (undecidedRows.get(t)?.undecided_cells || []).some(
-          c => c.case === q[0] && c.delta === Number(q[1]) && c.L === L &&
-               c.undecided > 0);
-        cls = (rowState === 'undecided' &&
-               ((rec && rec.undecided > 0) || docSpot))
-          ? 'undspot' : ((L + qi) % 3 === 0 ? 'cert2' : 'cert');
+      if (mode === 'proof' && s.st === 'done') {
+        const { und, budget } = quadUndecided(t, L, quads[qi]);
+        if (und > 0) cls = budget >= und ? 'hardspot' : 'undspot';
+        else if (rowState === 'certified' || rowState === 'undecided') {
+          cls = (L + qi) % 3 === 0 ? 'cert2' : 'cert';
+        }
       }
       return `<div class="hquad ${cls}"></div>`;
     }).join('');
@@ -1342,7 +1345,7 @@ function renderHeatmap(gcp, aws, cov) {
       : isOperating
         ? `<div class="rowlabel" title="${rowTip}">t=${t}${heatActionSlotHtml('proof', t)}</div>`
         : `<div class="rowlabel" title="${rowTip}">t=${t}<small>d=${2*t+3}</small></div>`;
-    const undecided = rowState === 'undecided'
+    const undecided = undecidedCount > 0
       ? `<span class="undecided" title="${undecidedCount} undecided: ${undBreakdown}"><span class="undbox"></span>${undecidedCount}</span>` : '';
     html += `<div class="heat-row${rowState === 'certified' ? ' certified' : ''}${idle ? ' idle' : ''}">` +
       label + row +

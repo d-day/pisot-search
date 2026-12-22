@@ -313,6 +313,8 @@ def certificate_by_t(rows, done_keys, capped, resolved=None):
                 records[label] = {
                     'undecided': sum(1 for x in statuses
                                      if x not in ('EMPTY', 'FOUND')),
+                    'budget_exceeded': sum(
+                        1 for x in statuses if x == 'BUDGET_EXCEEDED'),
                     'valid': sum(1 for x in statuses if x == 'FOUND'),
                     'rows': 1,
                     'fingerprint': fingerprint,

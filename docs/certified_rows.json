@@ -172,25 +172,29 @@
      "case": "A",
      "delta": 1,
      "L": 2,
-     "undecided": 3
+     "undecided": 3,
+     "budget_exceeded": 3
     },
     {
      "case": "A",
      "delta": 1,
      "L": 3,
-     "undecided": 3
+     "undecided": 3,
+     "budget_exceeded": 3
     },
     {
      "case": "B",
      "delta": 1,
      "L": 2,
-     "undecided": 3
+     "undecided": 3,
+     "budget_exceeded": 3
     },
     {
      "case": "B",
      "delta": 1,
      "L": 3,
-     "undecided": 13
+     "undecided": 13,
+     "budget_exceeded": 13
     }
    ],
    "conflicting_cells": [],
@@ -211,31 +215,36 @@
      "case": "A",
      "delta": 1,
      "L": 2,
-     "undecided": 19
+     "undecided": 19,
+     "budget_exceeded": 19
     },
     {
      "case": "A",
      "delta": 1,
      "L": 3,
-     "undecided": 69
+     "undecided": 69,
+     "budget_exceeded": 69
     },
     {
      "case": "B",
      "delta": 1,
      "L": 2,
-     "undecided": 20
+     "undecided": 20,
+     "budget_exceeded": 20
     },
     {
      "case": "B",
      "delta": 1,
      "L": 3,
-     "undecided": 357
+     "undecided": 357,
+     "budget_exceeded": 357
     },
     {
      "case": "B",
      "delta": 1,
      "L": 4,
-     "undecided": 634
+     "undecided": 634,
+     "budget_exceeded": 634
     }
    ],
    "conflicting_cells": [],
