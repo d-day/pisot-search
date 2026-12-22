@@ -114,3 +114,21 @@ python3 analysis/astra/verify.py certificates/trace2_partial_certificate.json
 # Run trace -1 parity benchmark (420/420 exact parity)
 cd muse-resume/pipeline && python3 bench_trace1.py
 ```
+
+---
+
+## Test Runs and Staged Verification
+
+Besides the proof search itself, the cluster can do test runs. A test run uses the same nodes and the same code, and shows on the live dashboard like real work. Its results are kept apart and never count toward the proof.
+
+There are several kinds:
+
+- **Verification:** saved survivors go straight to the checker, without searching for them again.
+- **Smoke tests and benchmarks:** try a change on real nodes, or compare old and new versions.
+- **Self-tests:** every node checks its own answers when it powers on, before it does real work.
+
+Verification is staged. Each survivor first gets a quick check (the short walk), then a heavier one (LLL), then a long search if LLL runs out of budget. The dashboard counts how many survivors each stage settles.
+
+Below, all 1,167 survivors of $t = 11$–$13$ are checked on one 32-core node in under five minutes, at 8 times real speed. Every one came back with no valid polynomial. Details: [`docs/TEST_RUNS.md`](docs/TEST_RUNS.md).
+
+![A verification test run on the live dashboard](docs/assets/checker-run.gif)
