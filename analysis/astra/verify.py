@@ -119,7 +119,8 @@ def check(case,delta,q,k=2,verbose=False,control=None,max_prefixes=None,info=Non
                 den=L**(n+2)*2
                 for z,w in fixed:den*=w.denominator
                 mat=[[int(v*den) for v in [ys[abs(i-j)] for i in range(n+1)]] for j in range(n+1)]
-                assert all((v*den).denominator==1 for v in ys)
+                # Not an assert: under python -O a missed denominator would be truncated silently.
+                if any((v*den).denominator!=1 for v in ys):raise ArithmeticError('moment denominator')
                 if det([[x*2**48+int(i==j)*den for j,x in enumerate(row)] for i,row in enumerate(mat)])>0:out.append(p)
         paths=out
         if verbose: print("level",n,"remaining",len(paths))
@@ -173,7 +174,8 @@ def controls():
 
 def outside(p):
     if len(p)==1:return 0
-    assert abs(p[0])!=abs(p[-1])
+    # Not an assert: under python -O a tie would recurse on a wrong polynomial.
+    if abs(p[0])==abs(p[-1]):raise ArithmeticError('Schur-Cohn tie')
     if abs(p[0])<abs(p[-1]):return len(p)-1-outside(p[::-1])
     q=[p[0]*x-p[-1]*y for x,y in zip(p,p[::-1])][:-1]
     g=gcd(*q)

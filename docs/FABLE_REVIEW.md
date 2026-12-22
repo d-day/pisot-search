@@ -31,8 +31,8 @@ Review these first. If one is wrong, the search may have skipped a real Pisot po
 - **Claim:** `verify.py` proves a survivor's residue simplex is empty using exact necessary conditions.
 - **Used:** default first step when certifying a survivor EMPTY (`astra_exact` in `muse-resume/pipeline/pisot_solver.py`, commit `d6d1918`). It closed t=11 in PR #69.
 - **Read:** [docs/ASTRA_RESULTS.md](ASTRA_RESULTS.md) §4 and [analysis/astra/verify.py](../analysis/astra/verify.py).
-- **Check:** `python3 analysis/astra/verify.py certificates/trace2_partial_certificate.json`.
-- **Status:** not reviewed.
+- **Check:** `python3 analysis/astra/verify.py certificates/trace2_partial_certificate.json`, and `python3 analysis/astra/planted_check.py` (runs the walk on real Pisot polynomials and checks none is lost).
+- **Status:** reviewed 2026-12-22 by Fable, no gap found: [reviews/A2_astra_exact_verifier.md](reviews/A2_astra_exact_verifier.md). Two assertion-dependent checks were hardened. Fable is not independent here (item 9 is built on this file), so a second reviewer from another model is still wanted.
 
 ### 3. ASTRA endpoint-dual cut for B1 — PR [#6](https://github.com/d-day/pisot-search/pull/6)
 
@@ -84,6 +84,15 @@ Review these first. If one is wrong, the search may have skipped a real Pisot po
 - **Gap:** no write-up found.
 - **Status:** not reviewed.
 
+### 9. Direct test of the polynomials ASTRA's walk leaves — PR [#103](https://github.com/d-day/pisot-search/pull/103)
+
+- **Claim:** when the walk of item 2 runs to full depth, the polynomials it leaves are the only ones in the simplex that can be Pisot, and each is decided by an exact Schur–Cohn count of its roots outside the unit circle.
+- **Used:** method `astra_candidates` in `muse-resume/pipeline/pisot_solver.py`, on by default since PR #103. It settles the survivors that block certifying t=12 and t=13.
+- **Read:** [docs/SURVIVOR_BUDGETS.md](SURVIVOR_BUDGETS.md) §5 and `decide_astra_candidates` in `pisot_solver.py`.
+- **Check:** `python3 analysis/test_recertify.py`; cross-check data in `analysis/survivor_budgets/`.
+- **Note:** written by Fable. Needs a reviewer from another model.
+- **Status:** not reviewed.
+
 ## B. Proposed, not used yet
 
 Review before any of these is switched on for proof nodes.
@@ -108,4 +117,4 @@ Lower priority. These are unrefereed results, not inputs to the search.
 
 | Date | Item | Reviewer | Outcome | Link |
 |---|---|---|---|---|
-| | | | | |
+| 2026-12-22 | A.2 ASTRA exact verifier | Fable | No gap found. Two assertion-dependent checks hardened. Second reviewer still wanted | [reviews/A2_astra_exact_verifier.md](reviews/A2_astra_exact_verifier.md) |
