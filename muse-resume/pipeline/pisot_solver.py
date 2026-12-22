@@ -385,7 +385,12 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, f
     pisot_solutions = []
     budget_hit = False
     stopped = False             # first_hit: a Pisot solution was found, stop
-    cur = list(c_flt)
+    # rows[k][j]: the running sum of constraint j with the first k coordinates set. Each
+    # row is written from the row above by one addition and never subtracted back, so
+    # its rounding error is at most k additions' worth, however many nodes are walked.
+    # (Adding and subtracting on one shared row lets the error grow with the node count,
+    # and the pruning line below has only 1e-6 of room.)
+    rows = [list(c_flt)] + [[0.0] * (dim + 1) for _ in range(dim)]
     mv_ord = [0] * dim
 
     def rec(k):
@@ -432,6 +437,7 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, f
             return
 
         lo, hi = ord_ranges[k]
+        cur, nxt = rows[k], rows[k + 1]
         for val in range(lo, hi + 1):
             ok = True
             for j in range(dim + 1):
@@ -441,10 +447,8 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, f
             if ok:
                 mv_ord[k] = val
                 for j in range(dim + 1):
-                    cur[j] += G_flt[j][k] * val
+                    nxt[j] = cur[j] + G_flt[j][k] * val
                 rec(k + 1)
-                for j in range(dim + 1):
-                    cur[j] -= G_flt[j][k] * val
 
     rec(0)
     # A verified solution settles the survivor whether or not the box was finished.
