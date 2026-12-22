@@ -354,7 +354,7 @@ class ActionFeed:
         self.recent_limit = max(1, int(recent_limit))
         self.state = {'dev': None, 'ino': None, 'offset': None,
                       'counts': {name: 0 for name in ACTION_NAMES},
-                      'recent': []}
+                      'recent': [], 'since_ts': int(time.time())}
         try:
             with open(self.state_path) as f:
                 saved = json.load(f)
@@ -410,7 +410,8 @@ class ActionFeed:
             st = os.stat(self.path)
         except OSError:
             return {'counts': dict(self.state['counts']),
-                    'recent': list(self.state['recent'])}
+                    'recent': list(self.state['recent']),
+                    'since_ts': self.state.get('since_ts')}
         offset = self.state.get('offset')
         seed = False
         if offset is None:
@@ -438,7 +439,8 @@ class ActionFeed:
                            'offset': offset})
         self._save()
         return {'counts': dict(self.state['counts']),
-                'recent': list(self.state['recent'])}
+                'recent': list(self.state['recent']),
+                'since_ts': self.state.get('since_ts')}
 
 
 def _checkpoint_state(key, ck_keys, done_keys):
@@ -503,6 +505,23 @@ def collect_state():
                 pend += 1
         return dead, valid, pend
 
+    # Identity of FOUND survivors, so the dashboard can tell the expected
+    # degree-38 witness (A17 d1 L1) from an unexpected valid Pisot.
+    resolved = recert_resolved()
+    valid_cells = []
+    for r in rows:
+        key = (r.get('case'), r.get('t'), r.get('delta'), r.get('L'))
+        for surv in r.get('survivors', []):
+            st_ = surv.get('lll_status')
+            if st_ != 'FOUND':
+                st_ = resolved.get(_surv_key(key, surv.get('Q') or ()), st_)
+            if st_ == 'FOUND':
+                valid_cells.append({
+                    'case': key[0], 't': key[1], 'delta': key[2],
+                    'L': key[3],
+                    'degree': r.get('d') or _degree_d(key[0], key[1], key[2]),
+                    'beta': surv.get('beta'),
+                })
     tot_surv_done = sum(len(r.get('survivors', [])) for r in rows)
     dead_done = valid_done = pend_done = 0
     for r in rows:
@@ -607,6 +626,7 @@ def collect_state():
         'surv_active': tot_surv_active,
         'dead_pisots': dead_done + dead_active,
         'valid_pisots': valid_done + valid_active,
+        'valid_cells': valid_cells,
         'pending_lll': pend_done + pend_active,
         'active_nodes': active_nodes,
         'done_nodes': done_nodes,
@@ -1065,6 +1085,12 @@ def main():
             'surv_active': st['surv_active'],
             'dead_pisots': st['dead_pisots'],
             'valid_pisots': st['valid_pisots'],
+            'valid_cells': st.get('valid_cells', []),
+            # Per-service budget cap, set by ops (same value on every node
+            # of the service). Absent = unknown; dashboard shows no bar.
+            'budget_cap_usd': (float(os.environ['PISOT_SERVICE_BUDGET_USD'])
+                               if os.environ.get('PISOT_SERVICE_BUDGET_USD')
+                               else None),
             'pending_lll': st['pending_lll'],
             'active_nodes': st['active_nodes'],
             'coverage_by_t': st['coverage_by_t'],

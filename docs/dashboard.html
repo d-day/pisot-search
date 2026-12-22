@@ -58,7 +58,10 @@
   .svc-card { margin-bottom: 0; border-top-width: 3px; }
   .svc-card.gcp { border-top-color: var(--gcp); }
   .svc-card.aws { border-top-color: var(--aws); }
-  .svc-card.offline { opacity: 0.62; }
+  .svc-card.offline { opacity: 0.55; }
+  .cap-bar{height:5px;border-radius:3px;background:#1a2440;overflow:hidden;margin-top:4px}.cap-bar i{display:block;height:100%;background:#2ee6a8}.cap-bar i.near{background:#fbbf24}.cap-bar i.over{background:#f87171}
+  .found-banner{border:1px solid #22c55e;background:#0c2418;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:0.9rem}.found-banner.alarm{border-color:#f87171;background:#2a1020}.found-banner small{display:block;color:var(--muted);margin-top:2px}
+  .copy-cell{float:right;background:transparent;border:1px solid #2a3a66;border-radius:6px;color:#c7d2fe;padding:2px 8px;font:inherit;font-size:11px;cursor:pointer}
   .svc-hdr {
     display: flex; justify-content: space-between; align-items: center;
     margin-bottom: 8px; font-size: 0.80rem; font-weight: 700;
@@ -270,6 +273,7 @@
     </div>
   </header>
 
+  <div id="foundBanner" class="found-banner hidden" role="alert"></div>
   <div id="viewLive">
 
   <!-- Combined Totals -->
@@ -306,7 +310,7 @@
       <div id="gcpNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
       <div class="svc-metrics">
         <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="gcpNps" class="sm-val">—</div><div id="gcpActNodes" class="sm-sub">—</div></div>
-        <div title="Cumulative spend; session/elapsed below"><div class="sm-lbl">Run Cost</div><div id="gcpCost" class="sm-val">—</div><div id="gcpElapsed" class="sm-sub">—</div></div>
+        <div title="Cumulative spend; session/elapsed below"><div class="sm-lbl">Run Cost</div><div id="gcpCost" class="sm-val">—</div><div id="gcpElapsed" class="sm-sub">—</div><div id="gcpCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
         <div title="Tasks finished; session count below"><div class="sm-lbl">Completed</div><div id="gcpDone" class="sm-val">—</div><div id="gcpDoneSub" class="sm-sub">—</div></div>
         <div title="Survivors / proven EMPTY; valid = FOUND"><div class="sm-lbl">Surv / Dead</div><div id="gcpSurv" class="sm-val">—</div><div id="gcpSurvSub" class="sm-sub">—</div></div>
       </div>
@@ -320,7 +324,7 @@
       <div id="awsNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
       <div class="svc-metrics">
         <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="awsNps" class="sm-val">—</div><div id="awsActNodes" class="sm-sub">—</div></div>
-        <div title="Cumulative spend; session/elapsed below"><div class="sm-lbl">Run Cost</div><div id="awsCost" class="sm-val">—</div><div id="awsElapsed" class="sm-sub">—</div></div>
+        <div title="Cumulative spend; session/elapsed below"><div class="sm-lbl">Run Cost</div><div id="awsCost" class="sm-val">—</div><div id="awsElapsed" class="sm-sub">—</div><div id="awsCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
         <div title="Tasks finished; session count below"><div class="sm-lbl">Completed</div><div id="awsDone" class="sm-val">—</div><div id="awsDoneSub" class="sm-sub">—</div></div>
         <div title="Survivors / proven EMPTY; valid = FOUND"><div class="sm-lbl">Surv / Dead</div><div id="awsSurv" class="sm-val">—</div><div id="awsSurvSub" class="sm-sub">—</div></div>
       </div>
@@ -366,15 +370,6 @@
     <div class="cell-detail" id="heatDetail" aria-live="polite"></div>
   </section>
   <div id="heatTooltip"></div>
-
-  <!-- Coverage by t -->
-  <section class="card">
-    <div class="sec-title">
-      <span>Coverage by Half-Degree t (caps_mode=certified)</span>
-      <span id="covMeta">t = 8..13</span>
-    </div>
-    <div id="covList"></div>
-  </section>
 
   <!-- Active Checkpoints (styled by service) -->
   <section class="card">
@@ -590,7 +585,7 @@ function runningText(svc, d) {
 // that node's own CPU. No CPU text or fill unless live.
 function nodePill(svc, name, d) {
   const live = isLive(d);
-  const cls = live ? 'live' : (d ? 'stale' : '');
+  const cls = live ? 'live' : '';
   const cpu = (live && d.cpu_pct != null) ? ` ${d.cpu_pct.toFixed(0)}%` : '';
   const vc = d ? `${d.vcpus || '?'}c` : 'off';
   const pct = cpu ? Math.max(0, Math.min(100, d.cpu_pct)).toFixed(0) : 0;
@@ -637,6 +632,7 @@ function renderServiceCard(prefix, d) {
     document.getElementById(prefix.toLowerCase() + 'DoneSub').textContent = '—';
     document.getElementById(prefix.toLowerCase() + 'Surv').textContent = '—';
     document.getElementById(prefix.toLowerCase() + 'SurvSub').textContent = '—';
+    document.getElementById(prefix.toLowerCase() + 'CapBar').classList.add('hidden');
     return;
   }
 
@@ -652,8 +648,8 @@ function renderServiceCard(prefix, d) {
   document.getElementById(p + 'Host').textContent = runningText(p, d);
   document.getElementById(p + 'Cpu').textContent = (live && d.cpu_pct != null) ? `CPU ${d.cpu_pct.toFixed(1)}%` : '—';
   const nps = live ? (d.current_nps || 0) : 0;
-  document.getElementById(p + 'Nps').textContent = (nps / 1e6).toFixed(2) + 'M/s';
-  document.getElementById(p + 'ActNodes').textContent = `${fmtNodes(d.active_nodes || 0)} active`;
+  document.getElementById(p + 'Nps').textContent = live ? (nps / 1e6).toFixed(2) + 'M/s' : '—';
+  document.getElementById(p + 'ActNodes').textContent = live ? `${fmtNodes(d.active_nodes || 0)} active` : 'offline';
 
   const cumUsd = (d.cum_usd != null) ? d.cum_usd : (d.est_usd || 0);
   const sesUsd = d.est_usd || 0;
@@ -661,6 +657,20 @@ function renderServiceCard(prefix, d) {
   const elStr = d.cum_elapsed_sec != null ? fmtDur(d.cum_elapsed_sec) : (d.elapsed_sec != null ? fmtDur(d.elapsed_sec) : '—');
   document.getElementById(p + 'Elapsed').textContent =
     (d.cum_usd != null && Math.abs(cumUsd - sesUsd) > 0.005) ? `ses $${sesUsd.toFixed(2)} · ${elStr}` : elStr;
+  // Per-service budget cap: rendered only when the feed carries a real
+  // cap (watch_status budget_cap_usd from PISOT_SERVICE_BUDGET_USD).
+  // No cap is invented here; unknown cap = no bar, spend only.
+  const cap = d.budget_cap_usd > 0 ? d.budget_cap_usd : null;
+  const capBar = document.getElementById(p + 'CapBar');
+  if (cap) {
+    document.getElementById(p + 'Cost').textContent = `$${cumUsd.toFixed(2)} / $${cap.toFixed(0)}`;
+    const frac = cumUsd / cap;
+    capBar.classList.remove('hidden');
+    capBar.title = `${label} spend $${cumUsd.toFixed(2)} of $${cap.toFixed(2)} per-service cap (${Math.round(100 * frac)}%)`;
+    const fill = capBar.querySelector('i');
+    fill.style.width = Math.min(100, 100 * frac).toFixed(1) + '%';
+    fill.className = frac >= 1 ? 'over' : frac >= 0.75 ? 'near' : '';
+  } else capBar.classList.add('hidden');
 
   document.getElementById(p + 'Done').textContent = d.completed_tasks ?? '—';
   document.getElementById(p + 'DoneSub').textContent = `+${d.session_completed || 0} this session`;
@@ -669,8 +679,8 @@ function renderServiceCard(prefix, d) {
   const deadP = d.dead_pisots || 0;
   const validP = d.valid_pisots || 0;
   const sEl = document.getElementById(p + 'Surv');
-  sEl.textContent = validP > 0 ? `FOUND ${validP}!` : `${totSurv} / ${deadP}☠`;
-  sEl.style.color = validP > 0 ? 'var(--green)' : '';
+  sEl.textContent = `${totSurv} / ${deadP}☠`;
+  sEl.style.color = '';
   document.getElementById(p + 'SurvSub').textContent = `${validP} valid · ${deadP} dead`;
 }
 
@@ -744,6 +754,49 @@ function beatHeartbeat(svcs) {
   el.title = `Last publish ${Math.max(0, Math.round(Date.now() / 1000 - newest))}s ago · beats on fresh publish`;
   el.classList.remove('beat'); void el.offsetWidth; el.classList.add('beat');
 }
+// Expected witness: the known degree-38 trace-2 Pisot polynomial
+// (A17 delta1, L=1, beta ~ 3.001386942833). Finding it is calm
+// confirmation; the open questions are minimality and uniqueness.
+// Any other valid Pisot -- degree < 38, a second degree-38, or a valid
+// count with no identity evidence -- is the alarm.
+const EXPECTED_WITNESS = { case: 'A', t: 17, delta: 1, L: 1, degree: 38,
+                           beta: 3.001386942833 };
+function isExpectedWitness(cell) {
+  if (!cell) return false;
+  if (cell.case !== EXPECTED_WITNESS.case || cell.t !== EXPECTED_WITNESS.t ||
+      cell.delta !== EXPECTED_WITNESS.delta || cell.L !== EXPECTED_WITNESS.L) {
+    return false;
+  }
+  if (cell.degree != null && cell.degree !== EXPECTED_WITNESS.degree) return false;
+  if (cell.beta != null &&
+      Math.abs(cell.beta - EXPECTED_WITNESS.beta) > 1e-6) return false;
+  return true;
+}
+function foundState(svcs, totValid) {
+  if (!totValid) return 'none';
+  const cells = (svcs || []).flatMap(d => d.valid_cells || []);
+  const uniq = [...new Map(cells.map(c =>
+    [`${c.case}${c.t}d${c.delta}L${c.L}`, c])).values()];
+  if (totValid === 1 && uniq.length === 1 && isExpectedWitness(uniq[0])) {
+    return 'expected';
+  }
+  return 'unexpected';
+}
+function renderFoundBanner(svcs, totValid) {
+  const el = document.getElementById('foundBanner');
+  const state = foundState(svcs, totValid);
+  if (state === 'none') { el.className = 'found-banner hidden'; el.innerHTML = ''; return; }
+  if (state === 'expected') {
+    el.className = 'found-banner';
+    el.innerHTML = '✓ <b>Expected witness found — degree 38, trace −2</b>' +
+      '<small>A17 δ1 · L=1 · β ≈ 3.001386942833 · uniqueness still open</small>';
+  } else {
+    el.className = 'found-banner alarm';
+    el.innerHTML = '⚠️ <b>Unexpected valid Pisot — not the degree-38 witness</b>' +
+      '<small>Degree &lt; 38 refutes minimality; a second degree-38 refutes ' +
+      'uniqueness. Verify by hand before celebrating.</small>';
+  }
+}
 function renderAll(gcp, aws) {
   renderServiceCard('Gcp', gcp);
   document.getElementById('gcpNodesRow').innerHTML = nodePill('gcp', 'C1', gcp);
@@ -760,17 +813,25 @@ function renderAll(gcp, aws) {
   document.getElementById('kpiNps').textContent = (totNps / 1e6).toFixed(2) + 'M/s';
   document.getElementById('kpiNodes').textContent = `${fmtNodes(totActNodes)} active (${liveSvcs.length} live)`;
 
-  const totDone = svcs.reduce((s, d) => s + (d.completed_tasks || 0), 0);
-  const totSesDone = svcs.reduce((s, d) => s + (d.session_completed || 0), 0);
+  // completed/survivors/dead/valid describe the SHARED ledger every feed
+  // carries a copy of: take the max (freshest copy), never the sum --
+  // summing counted GCP's 483 rows once per AWS feed plus GCP again.
+  // Cost is per-node spend, so it sums. surv_active is per-node live
+  // checkpoint work, so it sums over live feeds only.
+  const sharedMax = key => Math.max(0, ...svcs.map(d => d[key] || 0));
+  const totDone = sharedMax('completed_tasks');
+  const totSesDone = sharedMax('session_completed');
   document.getElementById('kpiDone').textContent = svcs.length ? totDone : '—';
   document.getElementById('kpiDoneSub').textContent = `+${totSesDone} this session`;
 
-  const totSurv = svcs.reduce((s, d) => s + (d.surv_done || 0) + (d.surv_active || 0), 0);
-  const totDead = svcs.reduce((s, d) => s + (d.dead_pisots || 0), 0);
-  const totValid = svcs.reduce((s, d) => s + (d.valid_pisots || 0), 0);
+  const totSurv = sharedMax('surv_done') +
+    liveSvcs.reduce((s, d) => s + (d.surv_active || 0), 0);
+  const totDead = sharedMax('dead_pisots');
+  const totValid = sharedMax('valid_pisots');
   const kpiSurvEl = document.getElementById('kpiSurv');
-  kpiSurvEl.textContent = totValid > 0 ? `FOUND ${totValid}!` : `${totSurv} / ${totDead}☠`;
-  kpiSurvEl.style.color = totValid > 0 ? 'var(--green)' : '';
+  kpiSurvEl.textContent = `${totSurv} / ${totDead}☠`;
+  renderFoundBanner(svcs, totValid);
+  kpiSurvEl.style.color = foundState(svcs, totValid) === 'unexpected' ? 'var(--red)' : '';
   document.getElementById('kpiSurvSub').textContent = `${totSurv} AM-GM · ${totDead} dead · ${totValid} valid`;
 
   const totCost = svcs.reduce((s, d) => s + (d.cum_usd != null ? d.cum_usd : (d.est_usd || 0)), 0);
@@ -833,31 +894,6 @@ function renderAll(gcp, aws) {
     if (u) r.done = Math.min(r.total, Math.max(r.done, u.size));
   }
   const cov = [...covMap.values()].sort((a, b) => a.t - b.t);
-  document.getElementById('covList').innerHTML = cov.map(r => {
-    const donePct = r.total ? Math.min(100, (100 * r.done / r.total)) : 100;
-    const remPct = Math.max(0, 100 - donePct);
-    const activeMap = actByT.get(r.t);
-    let segsHtml = '';
-    if (activeMap && remPct > 0.5) {
-      const entries = [...activeMap.values()];
-      const totAct = entries.reduce((s, e) => s + e.count, 0) || 1;
-      // Allocate up to min(remPct, proportional share with 4% min per active cluster)
-      const rawW = entries.map(e => Math.max(4, Math.min(remPct, (100 * e.count / Math.max(r.total, totAct)))));
-      const sumW = rawW.reduce((a, b) => a + b, 0);
-      const scale = sumW > remPct ? (remPct / sumW) : 1;
-      segsHtml = entries.map((e, idx) => {
-        const w = (rawW[idx] * scale).toFixed(1);
-        const delay = (idx * 0.28).toFixed(2);
-        return `<div class="bar-seg ${e.svc}" style="width:${w}%;animation-delay:${delay}s" title="${e.tag}: ${e.count} active task${e.count>1?'s':''} at t=${r.t}"></div>`;
-      }).join('');
-    }
-    return `<div class="bar-row">
-      <div class="mono">t=${r.t} (d${r.deg})</div>
-      <div class="bar-track"><div class="bar-fill ${donePct >= 99.9 ? 'done' : ''}" style="width:${donePct.toFixed(1)}%"></div>${segsHtml}</div>
-      <div class="mono" style="text-align:right">${r.done}/${r.total}</div>
-    </div>`;
-  }).join('');
-
   renderHeatmap(gcp, aws, cov);
 
   const waiting = tagged.filter(x => x.state === 'waiting_twin');
@@ -1011,7 +1047,10 @@ function actionTip(ev) {
   const age = Number.isFinite(ts) ? ` · ${Math.max(0, Math.round((Date.now() - ts) / 1000))}s ago` : '';
   return `${ev.action}${task}${age}`;
 }
-let heatSelected = 'proof|12|5';
+const _selT = parseInt(params.get('t') || '', 10);
+const _selL = parseInt(params.get('L') || '', 10);
+let heatSelected = (_selT >= 8 && _selT <= 17 && _selL >= 2 && _selL <= 15)
+  ? `proof|${_selT}|${_selL}` : null;  // null: frontier default, first render
 let certifiedRows = new Map();  // t -> certified entry from certified_rows.json
 let undecidedRows = new Map();  // t -> undecided entry from certified_rows.json (any completeness)
 const heatActionSeen = new Set();
@@ -1183,10 +1222,15 @@ function renderHeatmap(gcp, aws, cov) {
   ingestHeatActions(feeds);
   const certByT = mergeCertificateByT(feeds);
   const counts = mergeActionCounts(feeds);
+  const sinceTs = Math.min(...feeds.map(f =>
+    (f.data.action_feed || {}).since_ts || Infinity));
+  const sinceLabel = Number.isFinite(sinceTs)
+    ? `since watcher start ${new Date(sinceTs * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`
+    : 'since watcher start';
   document.getElementById('heatEventKey').innerHTML = ACTION_DEFS.map(
     ([name, emoji, label]) =>
-      `<span class="ev" title="${ACTION_TIPS[name]} · count since watcher start"><span class="emo">${emoji}</span>${label} <b>${counts[name]}</b></span>`
-  ).join('');
+      `<span class="ev" title="${ACTION_TIPS[name]} · count ${sinceLabel}"><span class="emo">${emoji}</span>${label} <b>${counts[name]}</b></span>`
+  ).join('') + `<span class="ev" title="Action counts reset when a watcher restarts; zero means none since then">· ${sinceLabel}</span>`;
 
   const addAct = (map, feed) => { for (const a of (feed.data.active_tasks || [])) {
     let t = a.t, L = a.L, cs = a.case, dl = a.delta;
@@ -1364,15 +1408,42 @@ function renderHeatmap(gcp, aws, cov) {
   grid.innerHTML = html;
   for (const key of [...heatActionQueues.keys()]) startHeatAction(key);
   const tip = document.getElementById('heatTooltip');
+  if (!heatSelected) {
+    // Frontier default: first cell with active work or undecided
+    // survivors, scanning t then L; else the first incomplete row.
+    let pick = null;
+    outer: for (let t = 8; t <= 17; t++) for (let L = 2; L <= 15; L++) {
+      const hot = quads.some(q => stateOf(t, L, q).st === 'active' ||
+        quadUndecided(t, L, q).und > 0);
+      if (hot) { pick = `proof|${t}|${L}`; break outer; }
+    }
+    heatSelected = pick || 'proof|13|3';
+    // Re-render once so the selected outline matches the detail bar.
+    if (pick) { renderHeatmap(gcp, aws, cov); return; }
+  }
   const showDetail = (mode, t, L) => {
-    document.getElementById('heatDetail').innerHTML = detailHtml(mode, t, L);
+    // Copy ID: first undecided/active quadrant, else A-delta1.
+    const q = quads.find(qq => quadUndecided(t, L, qq).und > 0) ||
+      quads.find(qq => stateOf(t, L, qq).st === 'active') || 'A1';
+    const cellId = `${q[0]}_${t}_d${q[1]}_L${L}`;
+    document.getElementById('heatDetail').innerHTML = detailHtml(mode, t, L) +
+      ` <button type="button" class="copy-cell" data-copy="${cellId}" ` +
+      `title="Copy cell ID ${cellId}">⧉ ${cellId}</button>`;
+    const btn = document.querySelector('#heatDetail .copy-cell');
+    if (btn) btn.addEventListener('click', () => {
+      if (navigator.clipboard) navigator.clipboard.writeText(cellId);
+      btn.textContent = '✓ ' + cellId;
+    });
   };
   const [smode, st, sl] = heatSelected.split('|');
-  showDetail(smode || 'proof', Number(st || 12), Number(sl || 5));
+  showDetail(smode || 'proof', Number(st || 13), Number(sl || 3));
   grid.querySelectorAll('.hcell').forEach(el => {
     const mode = el.dataset.mode, t = +el.dataset.t, L = +el.dataset.l;
     el.addEventListener('click', () => {
       heatSelected = `${mode}|${t}|${L}`;
+      const u = new URL(location.href);
+      u.searchParams.set('t', t); u.searchParams.set('L', L);
+      history.replaceState(null, '', u);
       grid.querySelectorAll('.hcell.selected').forEach(x => x.classList.remove('selected'));
       el.classList.add('selected'); showDetail(mode, t, L); tip.style.opacity = 0;
     });
@@ -1533,12 +1604,17 @@ function mergeAwsFeeds(feeds) {
     updated_ts: maxTs,
     current_nps: live.reduce((s, x) => s + (x.data.current_nps || 0), 0),
     active_nodes: live.reduce((s, x) => s + (x.data.active_nodes || 0), 0),
-    completed_tasks: valid.reduce((s, x) => s + (x.data.completed_tasks || 0), 0),
-    session_completed: valid.reduce((s, x) => s + (x.data.session_completed || 0), 0),
-    surv_done: valid.reduce((s, x) => s + (x.data.surv_done || 0), 0),
-    surv_active: valid.reduce((s, x) => s + (x.data.surv_active || 0), 0),
-    dead_pisots: valid.reduce((s, x) => s + (x.data.dead_pisots || 0), 0),
-    valid_pisots: valid.reduce((s, x) => s + (x.data.valid_pisots || 0), 0),
+    // Shared-ledger fields: every AWS feed carries a copy of the same
+    // ledger, so max (freshest copy), never sum. surv_active is live
+    // per-node checkpoint work and sums over live feeds only.
+    completed_tasks: Math.max(0, ...valid.map(x => x.data.completed_tasks || 0)),
+    session_completed: Math.max(0, ...valid.map(x => x.data.session_completed || 0)),
+    surv_done: Math.max(0, ...valid.map(x => x.data.surv_done || 0)),
+    surv_active: live.reduce((s, x) => s + (x.data.surv_active || 0), 0),
+    dead_pisots: Math.max(0, ...valid.map(x => x.data.dead_pisots || 0)),
+    valid_pisots: Math.max(0, ...valid.map(x => x.data.valid_pisots || 0)),
+    valid_cells: valid.flatMap(x => x.data.valid_cells || []),
+    budget_cap_usd: Math.max(0, ...valid.map(x => x.data.budget_cap_usd || 0)) || null,
     cum_usd: valid.reduce((s, x) => s + (x.data.cum_usd != null ? x.data.cum_usd : (x.data.est_usd || 0)), 0),
     est_usd: valid.reduce((s, x) => s + (x.data.est_usd || 0), 0),
     cum_elapsed_sec: Math.max(0, ...valid.map(x => x.data.cum_elapsed_sec ?? x.data.elapsed_sec ?? 0)),
