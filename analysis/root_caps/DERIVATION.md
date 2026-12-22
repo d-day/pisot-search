@@ -212,7 +212,8 @@ be tested on real Pisot unit polynomials of any trace, with the trace as a param
 the script checks, from the polynomial itself:
 
 - the range of the first coefficient (section 1) and the total mass;
-- identity (3), the endpoint table and the parity relations, in exact integers;
+- identity (3), the endpoint table and the parity relations, in exact integers (in the saved
+  run $n>1$ on 3,004 of the 3,343 polynomials, so the test is not vacuous);
 - the conjugate-pair product and identity (2), to 10 digits or better;
 - inequality (4) and its pair-reduced form, at the true moments, with random charges;
 - **the bound taken apart.** For random witnesses of each variant, the value $\mathcal B$ that
@@ -229,9 +230,10 @@ exactly) and it cannot test a step that is wrong only for polynomials unlike the
 
 **The tight unit.** For $P=z^8-z^7-z^6+z^2-1$ (trace $+1$, $H_0=z^6+1$) and the witnesses stored
 in `tight_unit.jsonl`, the exact value of $\mathcal B$ is between $0$ and $3\times10^{-6}$ for
-`old` and `circ`: the inequality holds with equality. Inequality (4) and its pair-reduced form
-are also met with equality on this unit. `disc` is never tight on a real unit, because the step
-$m_{2k}\le N$ always loses; its smallest value on this unit is $+0.11$.
+`old` and `circ`: the inequality holds with equality. `disc` is never tight on a real unit,
+because the step $m_{2k}\le N$ always loses; its smallest value on this unit is $+0.11$.
+Inequality (4) and its pair-reduced form are also met with equality on some of the test
+polynomials: their smallest slack is $-3\times10^{-14}$, which is rounding.
 
 What is **not** covered by a test: the majorant property of $K_M$ beyond the sampled check, and
 any step that fails only for configurations unlike the units tried. Real Pisot units of trace

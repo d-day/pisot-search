@@ -128,7 +128,7 @@ Review these first. If one is wrong, the search may have skipped a real Pisot po
 - **Fix needed:** compute the leaf discriminant with an error bound, or exactly from integers, then re-run the cells with t ≥ 14. For t = 13 a proved error bound below the margin would settle it without a rerun. Not done yet.
 - **Status:** gap found: [reviews/A5_integer_lattice_tail.md](reviews/A5_integer_lattice_tail.md). Open.
 
-### 13. Root-bound caps just below ASTRA's — `ROOT_EXCL_L` in `worker.py`
+### 13. Root-bound caps just below ASTRA's — PR [#146](https://github.com/d-day/pisot-search/pull/146)
 
 - **Claim:** fifteen more (t, case, L) cells at t = 14–17 contain no Pisot unit of trace −2. Each is excluded for every first coefficient and every vanishing pattern of Q(1), Q(2), Q(3), by 140 rational certificates.
 - **Used:** the worker skips 15 more tasks (`ROOT_EXCL_L` in `muse-resume/pipeline/worker.py`). With item 1 that is 93 of 263.

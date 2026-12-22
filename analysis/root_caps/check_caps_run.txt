@@ -1,0 +1,115 @@
+Saved output of the three checks. Run on 2026-12-22 with Python 3.15.3 and mpmath 1.4.1.
+
+== python3 analysis/root_caps/check_caps.py witnesses
+140 certificates, all negative in exact arithmetic (33 circ, 61 disc, 46 old)
+least negative bound: -0.003694
+cell         masks  first coefficients  certificates  least negative bound
+t=14 A0 L=9   8      68..251           9             -0.516331
+t=14 A1 L=8   8      49..223           8             -1.163827
+t=14 A1 L=9   8      59..251           11            -0.018179
+t=14 B0 L=9   8      59..251           10            -0.882226
+t=14 B1 L=9   8      50..251           8             -12.403197
+t=15 A0 L=10  8      81..299           10            -0.338894
+t=15 A1 L=9   8      59..269           12            -0.003694
+t=15 B0 L=10  8      71..299           8             -5.206577
+t=15 B1 L=9   8      50..269           8             -3.321710
+t=16 A0 L=10  8      81..319           10            -0.102561
+t=16 A1 L=10  8      71..319           14            -0.286475
+t=16 B1 L=10  8      61..319           8             -8.770037
+t=17 A0 L=11  8      94..373           8             -4.793532
+t=17 B0 L=11  8      83..373           8             -0.736018
+t=17 B1 L=10  8      61..339           8             -0.392673
+t   case  ASTRA first excluded L  with these certificates
+14  A0    10                      9
+14  A1    10                      8
+14  B0    10                      9
+14  B1    10                      9
+15  A0    11                      10
+15  A1    10                      9
+15  B0    11                      10
+15  B1    10                      9
+16  A0    11                      10
+16  A1    11                      10
+16  B1    11                      10
+17  A0    12                      11
+17  B0    12                      11
+17  B1    11                      10
+15 cells excluded; the thresholds are identical to ROOT_EXCL_L in worker.py
+
+real	0m4.578s
+exit 0
+== python3 analysis/root_caps/check_caps.py kernel
+M = 12, 24, 36, 44, 48, 52, 56, 60: p, K_M(0) and all weights from the definition lie inside
+the enclosures of certify.py (widest enclosure 7.9e-13); K_M >= log|2 sin(theta/2)| on 4,000 points
+
+real	0m35.993s
+exit 0
+== python3 analysis/root_caps/check_caps.py premises
+... 250 so far
+... 500 so far
+... 750 so far
+... 1000 so far
+... 1250 so far
+... 1500 so far
+... 1750 so far
+... 2000 so far
+... 2250 so far
+... 2500 so far
+... 2750 so far
+... 3000 so far
+... 3250 so far
+    3343  Pisot unit polynomials
+   79032  bound taken apart
+    2330  checked in full (mask 0)
+     300  checked in full (mask 1)
+     395  checked in full (mask 2)
+      39  checked in full (mask 3)
+     127  checked in full (mask 4)
+      52  checked in full (mask 5)
+       7  checked in full (mask 6)
+      43  checked in full (mask 7)
+    3293  conjugate-pair product
+    3293  identity (2)
+    3343  resultant identity, exact
+    3004  resultant identity, exact, with n > 1
+      50  skipped after the exact checks: fewer than two poles left
+     360  skipped: no Q of degree >= 2
+       0  FAILED
+     725  L = 1
+    2618  L = 2..5
+     534  case A0
+     572  case A1
+    1021  case B0
+    1216  case B1
+     935  degree 13-20
+    1379  degree 21-38
+       3  degree 39 and up
+    1026  degree 6-12
+       5  trace < 0
+    3338  trace >= 0
+smallest value seen (largest, for the differences that must vanish):
+  bound (circ)                                     min 0.735165 over 26344
+  bound (disc)                                     min 1.5952 over 26344
+  bound (old)                                      min 0.551419 over 26344
+  energy inequality (4), slack                     min -3.05621e-14 over 6586
+  n = prod (1 - a_i a_j)                           min 1 over 3343
+  pair-reduced energy inequality, slack            min -3.04764e-14 over 6586
+  slack of the energy step                         min -2.80964e-14 over 79032
+  slack of the free step                           min 0 over 79032
+  slack of the high step                           min 0 over 79032
+  slack of the resultant step                      min 0 over 79032
+  slack of the squares step                        min 0 over 79032
+  slack of the supremum step                       min -9.18355e-41 over 79032
+  |bound - (G + slacks)| (circ)                    max 8.66287e-11 over 26344
+  |bound - (G + slacks)| (disc)                    max 2.00341e-10 over 26344
+  |bound - (G + slacks)| (old)                     max 8.63392e-11 over 26344
+the unit z^8 - z^7 - z^6 + z^2 - 1, stored witnesses, exact value of the bound:
+  old  M=12  2.745e-06
+  old  M=24  4.813e-07
+  circ M=12  1.410e-10
+  circ M=24  2.273e-07
+  disc M=12  1.075e-01
+  disc M=24  1.578e-01
+
+real	24m13.476s
+exit 0

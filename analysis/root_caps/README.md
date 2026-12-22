@@ -68,7 +68,8 @@ The last two are new and are the part most in need of review. Certificates that 
 
 - **Exact check:** all 140 certificates are negative. The least negative is −0.0037 (t = 15, A1, L = 9). Several cells have margins below 1, so there is no room for an error in a constant.
 - **Kernel:** for every size used (M = 44 to 60), the constants from the definition lie inside the checker's enclosures.
-- **Premises on real polynomials:** 3,343 Pisot unit polynomials of degree 6 to 72, none failed. The resultant identity holds in exact integers on every one.
+- **Premises on real polynomials:** 3,343 Pisot unit polynomials, none failed. 1,379 of them have degree 21 to 38.
+- **The resultant identity:** it holds in exact integers on every one. On 3,004 of them the square factor is larger than 1, so the identity says more there than ASTRA's bound does.
 - **The bound taken apart:** in 79,032 trials the checker's value equals a quantity that is at least 0 plus six slacks, to within 2 × 10⁻¹⁰. Every slack is at least 0, up to rounding of 3 × 10⁻¹⁴.
 - **A tight case:** for the unit $z^8-z^7-z^6+z^2-1$ the bound is 0 to within $3\times10^{-6}$ in variants `old` and `circ`. A checker constant that was too small would make it negative there.
 
