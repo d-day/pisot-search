@@ -165,6 +165,18 @@ def test_worker_refuses_research_cut_outside_test_run():
         assert w.check_research_env(RUN, env) is None, on
     env = {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_X': 'y', 'PATH': '/bin'}
     assert w.enum_q_env(env) == {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_X': 'y'}
+    # A test run cannot be finished with other settings than it began with.
+    path = os.path.join(tempfile.mkdtemp(), 'run.json')
+    assert w.check_resume_env(path, RUN, {}) is None                 # new run
+    with open(path, 'w') as f:
+        json.dump({'run_id': RUN}, f)                                 # older run.json
+    assert w.check_resume_env(path, RUN, env) is None
+    with open(path, 'w') as f:
+        json.dump({'run_id': RUN, 'enum_q_env': {'ENUM_Q_CUBE_PAIR': '2'}}, f)
+    assert w.check_resume_env(path, RUN, {'ENUM_Q_CUBE_PAIR': '2'}) is None
+    assert 'new run id' in w.check_resume_env(path, RUN, {})
+    assert 'new run id' in w.check_resume_env(path, RUN, {'ENUM_Q_CUBE_PAIR': '1'})
+    assert w.check_resume_env(path, 'other', {}) is None
 
 
 def test_only_cells_leaves_just_the_named_cells():

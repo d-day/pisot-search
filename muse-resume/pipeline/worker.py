@@ -237,6 +237,25 @@ def test_run_details(path, run_id, env=None):
     return out
 
 
+def check_resume_env(path, run_id, env=None):
+    """Refusal message when this test run was started with other ENUM_Q_*
+    settings, or None: its checkpoints hold a tree searched one way, and
+    finishing it another way would mix the two."""
+    try:
+        with open(path) as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(old, dict) or old.get('run_id') != run_id or 'enum_q_env' not in old:
+        return None
+    now = enum_q_env(env)
+    if old['enum_q_env'] != now:
+        return (f'test run {run_id} was started with ENUM_Q settings '
+                f'{old["enum_q_env"]}, not {now}. Use the same settings, or a '
+                'new run id.')
+    return None
+
+
 def write_run_file(path, info):
     """run.json: what this test run is, including the exact cell list this
     worker enumerated. The status feed's test row is drawn from this list, so
@@ -570,6 +589,10 @@ def main():
         sort_keys=True).encode()).hexdigest()[:12]
 
     run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')
+    if args.test_run:
+        refusal = check_resume_env(run_file, args.test_run)
+        if refusal:
+            raise SystemExit('ERROR: ' + refusal)
     run_details = test_run_details(run_file, args.test_run) if args.test_run else {}
 
     def _write_run_file():
