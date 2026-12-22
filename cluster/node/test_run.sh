@@ -13,7 +13,14 @@ cat > "$TMP/bin/python3" <<'EOF'
 printf '%s\n' "$@" >> "$STUB_ARGS_LOG"
 case " $* " in *worker.py*)
   env | grep '^PISOT_' | sort > "$STUB_ARGS_LOG.env"
+  echo "$PISOT_RUN_MODE t=$PISOT_T_MIN-$PISOT_T_MAX caps=${PISOT_CAPS_MODE:-} kind=${PISOT_TEST_KIND:-} queue=${PISOT_TEST_QUEUE:-}" >> "$STUB_ARGS_LOG.runs"
+  [ "$PISOT_RUN_MODE" = speculative ] && exit "${STUB_TEST_RC:-${STUB_WORKER_RC:-0}}"
   exit "${STUB_WORKER_RC:-0}" ;;
+*check_test_run.py*)
+  [ -n "${STUB_WRONG:-}" ] && { echo "DIFFERENCE: B9 d1 L4: wrong"; exit 1; }
+  exit 0 ;;
+*wind_down.py*) echo "wind_down $*" >> "$STUB_ARGS_LOG.runs" ;;
+*pisot_ntfy.py*) echo "notice $*" >> "$STUB_ARGS_LOG.runs" ;;
 esac
 exit 0
 EOF
@@ -26,6 +33,7 @@ cat > "$TMP/bin/nproc" <<'EOF'
 #!/usr/bin/env bash
 echo 2
 EOF
+printf '#!/bin/sh\necho "sudo $*" >> "$STUB_ARGS_LOG.runs"\n' > "$TMP/bin/sudo"   # never the real one
 chmod +x "$TMP/bin/"*
 export PATH="$TMP/bin:$PATH"
 export PISOT_NODE_NAME=test PISOT_SRC="$TMP/src" PISOT_DATA="$TMP/data"
@@ -99,5 +107,35 @@ run_node STUB_WORKER_RC=75 >/dev/null
 
 # 4. Unknown mode is refused.
 run_node PISOT_MODE=bogus | grep -q 'exit=2' || fail "unknown mode must exit 2"
+
+# 5. Power-on self-test: off by default; once per boot and version, before the
+# work, as a private test run; a wrong answer or a crash means no work at all.
+RUNS="$STUB_ARGS_LOG.runs"
+post_node() { rm -f "$RUNS"; run_node PISOT_NTFY_TOPIC=on PISOT_STARTUP_BENCH=0 PISOT_IDLE_GRACE_MIN=1 "$@"; }
+starts() { grep -c "^$1 " "$RUNS" 2>/dev/null || true; }
+fresh() { rm -rf "$TMP/data/post_passed" "$TMP/data/speculative/"post-*; }
+post_node >/dev/null
+[ "$(starts speculative)" = 0 ] || fail "a self-test ran without PISOT_POST"
+post_node PISOT_POST=fast | grep -q 'exit=0' || fail "fast self-test: node did not finish"
+[ "$(grep -E '^(proof|speculative) ' "$RUNS")" = "speculative t=8-9 caps=certified kind=post-fast queue=
+proof t=12-12 caps= kind= queue=" ] || fail "fast self-test must run t=8-9 alone, then the proof work"
+ls "$TMP/data/speculative/"post-fast-test-*/passed >/dev/null 2>&1 || fail "passed self-test left no marker"
+grep -q self_test "$RUNS" && fail "a passed self-test must send no failure notice"
+post_node PISOT_POST=fast >/dev/null
+[ "$(starts speculative)" = 0 ] || fail "self-test ran twice in one boot"
+post_node PISOT_POST=long >/dev/null
+grep -qx 'speculative t=8-10 caps=none kind=post-long queue=' "$RUNS" || fail "long self-test must cover every cell of t=8-10"
+[ "$(ls -d "$TMP/data/speculative/"post-* | wc -l)" = 1 ] || fail "older passed self-tests were not cleaned up"
+for bad in STUB_WRONG=1 STUB_TEST_RC=1; do
+  fresh; post_node PISOT_POST=fast "$bad" | grep -q 'exit=0' || fail "$bad: failed self-test must end in the grace period"
+  [ "$(starts proof)" = 0 ] || fail "$bad: proof work started after a failed self-test"
+  [ -f "$TMP/data/post_passed" ] && fail "$bad: a failed self-test was recorded as passed"
+  grep -q 'headline self-test failed' "$RUNS" || fail "$bad: no failure notice"
+  grep -qx 'sudo poweroff' "$RUNS" || fail "$bad: the node did not power off after the grace period"
+done
+fresh; post_node PISOT_POST=fast STUB_TEST_RC=75 | grep -q 'exit=75' || fail "a stopped self-test must exit 75"
+[ "$(starts proof)" = 0 ] || fail "proof work started after a stop request"
+grep -q 'headline self-test failed' "$RUNS" && fail "a stopped self-test is not a failed one"
+fresh; post_node PISOT_POST=bogus | grep -q 'exit=2' || fail "unknown PISOT_POST must exit 2"
 
 echo "test_run.sh: all passed"

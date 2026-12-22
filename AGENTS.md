@@ -29,7 +29,7 @@ These words have ordinary mathematical or engineering meanings here:
 - **Cluster scripts:** `cluster/`.
 - **Tests:** `analysis/` and `cluster/control/`. Run them all with `make test`.
 - **Fleet direction:** granular work sharing, fast git updates and proof/speculative mode switching are in [docs/NIMBLE_FLEET_CLEANUP.md](docs/NIMBLE_FLEET_CLEANUP.md). A node's mode is `PISOT_MODE` in its `node.env`, changed only while it is drained.
-- **Test runs:** to try a performance or fleet change on real nodes without touching the proof, use a test run ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)). Starting cloud nodes for one still needs Drew's approval.
+- **Test runs:** to try a performance or fleet change on real nodes without touching the proof, use a test run ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)). Offer Drew remote or local first (see below).
 
 ## How to work
 
@@ -39,6 +39,26 @@ These words have ordinary mathematical or engineering meanings here:
 - **Build in diagnostics from the start.** New code paths report counters or logs that show whether they ran and what they did.
 - **Turn requirements into automated checks** where possible, so a rule is enforced by a test instead of by memory.
 - **Keep only instructions that help.** When a rule in this file prevents or causes a problem, note it in the pull request. Remove rules that nobody needs.
+
+## Testing and benchmarking: remote or local
+
+Real cluster nodes are available for tests and benchmarks, and Drew watches them on the dashboard. Results count toward nothing, so a test cannot harm the proof.
+
+**Always offer Drew the choice of remote or local before you start a test or benchmark.** Do this even when local looks good enough. In the question, give for each option the expected time, the cost and what it can show, and say which you recommend.
+
+| | Local (laptop or your own machine) | Remote (cluster nodes) |
+|---|---|---|
+| Good for | correctness, small A/B timings | real speed on many cores, stealing, splitting, timers, the dashboard |
+| Limits | shared cores make timings noisy | costs money; a stopped node takes about a minute to come up |
+| How | `make test`, `docs/SMOKE_TESTS.md` tiers, `worker.py --test-run` | a test run or a self-test: [docs/TEST_RUNS.md](docs/TEST_RUNS.md) |
+
+Exceptions, where there is nothing to choose:
+
+- **Must be remote:** work that only exists on the cluster, such as node boot, deploy, spot interruption or several nodes sharing a queue. Say so, then get approval as below.
+- **Always local:** unit tests, `make test` and `make check`. Just run them.
+- **Already answered:** Drew named the place in the request.
+
+Choosing remote is approval for that one test, on the nodes and at the cost you showed.
 
 ## Human approval
 

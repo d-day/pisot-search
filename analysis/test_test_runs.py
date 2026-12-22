@@ -544,6 +544,16 @@ def test_checker_finds_differences():
             live = Node(tmp, f'n8{status}', cells[:1])
             live.finish(cells[0], statuses=('EMPTY', status))
             one('missing from the ledger', dirs=[live.dir])
+        # Cells the search leaves out (long self-test): the ledger has no row to
+        # compare with, but the exclusions say nothing is FOUND there.
+        past = ('A', 10, 0, 13)
+        audit = Node(tmp, 'n9', [past])
+        audit.finish(past, statuses=('EMPTY', 'BUDGET_EXCEEDED'))
+        problems, s = ctr.check([audit.dir], (), ledger)
+        assert problems == [] and s['excluded_cells'] == 1 and len(s['notes']) == 1, (problems, s)
+        broken = Node(tmp, 'n10', [past])
+        broken.finish(past, statuses=('FOUND',))
+        one('FOUND in an excluded cell', dirs=[broken.dir])
         fewer = Node(tmp, 'n6', cells[:5])
         one('covers different cells', dirs=dirs + [fewer.dir])
         with open(ledger, 'a') as f:

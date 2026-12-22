@@ -1209,7 +1209,8 @@ const testFinishedAt = new Map();  // run id -> when this page saw it complete
 // None of these is a node color: cells always show the node's color.
 const TEST_COLORS = ['#22d3ee', '#f472b6', '#a3e635', '#e2e8f0'];
 const testSlots = new Map();       // run id -> 0, 1, 2, ...
-const TEST_KINDS = { smoke: 'Smoke', benchmark: 'Benchmark', verification: 'Verification', eta: 'ETA sample' };
+const TEST_KINDS = { smoke: 'Smoke', benchmark: 'Benchmark', verification: 'Verification', eta: 'ETA sample',
+  'post-fast': 'Fast self-test', 'post-long': 'Long self-test' };
 const TEST_WORD_RE = /^[A-Za-z0-9._-]{1,24}$/;  // free text from a feed goes into HTML
 const testWord = s => TEST_WORD_RE.test(s || '') ? s : '';
 function testRunOf(data) {
