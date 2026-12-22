@@ -55,7 +55,7 @@ def test_rules():
     assert not ok and entry['undecided'] == 2, entry
     assert entry['undecided_cells'] == [
         {'case': keys[0][0], 'delta': keys[0][2], 'L': keys[0][3],
-         'undecided': 2}], entry['undecided_cells']
+         'undecided': 2, 'budget_exceeded': 1}], entry['undecided_cells']
     entry, ok = _state(und, [_recert(keys[0], (1, 2, 3), 'EMPTY')])
     assert not ok and entry['undecided'] == 1 and entry['empty_recheck'] == 1
     entry, ok = _state(und, [_recert(keys[0], (1, 2, 3), 'EMPTY'),
@@ -140,8 +140,10 @@ def test_watch_status_uses_recheck_evidence():
         rows = [_row(key, [((1, 2), 'BUDGET_EXCEEDED'), ((3, 4), 'BUDGET_EXCEEDED')])]
         rec = {r['t']: r for r in ws.certificate_by_t(rows, set(), capped)}[13]
         assert rec['records']['B_13_d1_L4']['undecided'] == 2
+        assert rec['records']['B_13_d1_L4']['budget_exceeded'] == 2
         rec = {r['t']: r for r in ws.certificate_by_t(rows, set(), capped, resolved)}[13]
         assert rec['records']['B_13_d1_L4']['undecided'] == 1, rec
+        assert rec['records']['B_13_d1_L4']['budget_exceeded'] == 1, rec
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print('[ok] watch_status counts rechecked survivors as settled')

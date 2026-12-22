@@ -113,6 +113,7 @@ def test_certificate_evidence():
     cert = {r['t']: r for r in ws.certificate_by_t(rows, expected, _capped)}[8]
     first = cert['records'][f'{keys[0][0]}_8_d{keys[0][2]}_L{keys[0][3]}']
     assert first['undecided'] == 3 and first['valid'] == 1, first
+    assert first['budget_exceeded'] == 1, first
     assert cert['duplicate_rows'] == 1 and cert['outside_rows'] == 1
     assert cert['outside_undecided'] == 1 and cert['outside_valid'] == 1
     print('[ok] certificate evidence counts undecided/valid/duplicate/outside')
@@ -280,7 +281,10 @@ const undDoc = {not_certified: [
 ]};
 const undRows = undecidedRowsMap(undDoc);
 assert.strictEqual(undRows.get(12).undecided, 22);
-assert.strictEqual(undRows.has(13), false);
+// Incomplete rows keep their undecided evidence (spots + count)...
+assert.strictEqual(undRows.get(13).undecided, 1099);
+// ...but do not become a complete 'undecided' row state.
+assert.strictEqual(certificateState(null, null, undRows.get(13)), 'unknown');
 assert.strictEqual(certificateState(null, null, undRows.get(12)), 'undecided');
 assert.strictEqual(certificateState(null, {t: 12}, undRows.get(12)), 'certified');
 
@@ -326,8 +330,14 @@ def test_dashboard_contract():
         assert tip in html, tip
     # Cell tooltip: exact per-quadrant undecided, live vs committed max.
     assert 'quadUndecided' in html
-    assert 'done · ${und} undecided' in html
-    assert 'Math.max(live, committed)' in html
+    assert '⏱️ ${budget}' in html
+    assert 'Math.max(live?.undecided || 0, committed?.undecided || 0)' in html
+    # Any-row undecided spots/count; ⏱️ hardspot distinction.
+    assert "cls = budget >= und ? 'hardspot' : 'undspot'" in html
+    assert '.hquad.hardspot{background:#134e4a' in html
+    assert 'rgba(251,191,36,.55)' in html
+    assert '⏱️' in html
+    assert 'const undecided = undecidedCount > 0' in html
     assert 'cap from L=${ex}' in html
     assert 'subtasks' in html and 'pending' in html
     # Row/green-box/% titles carry the breakdown and done/total.
