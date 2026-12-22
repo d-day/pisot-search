@@ -11,7 +11,7 @@ export STUB_ARGS_LOG="$TMP/args.log"
 cat > "$TMP/bin/python3" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >> "$STUB_ARGS_LOG"
-case " $* " in *worker.py*)
+case " $* " in *worker.py*|*check_run.py*)
   env | grep '^PISOT_' | sort > "$STUB_ARGS_LOG.env"
   echo "$PISOT_RUN_MODE t=$PISOT_T_MIN-$PISOT_T_MAX caps=${PISOT_CAPS_MODE:-} kind=${PISOT_TEST_KIND:-} queue=${PISOT_TEST_QUEUE:-}" >> "$STUB_ARGS_LOG.runs"
   [ "$PISOT_RUN_MODE" = speculative ] && exit "${STUB_TEST_RC:-${STUB_WORKER_RC:-0}}"
@@ -105,6 +105,17 @@ run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=bench-a >/dev/null
 [ -f "$SPEC/ended" ] && fail "a restarted test run still says it ended"
 run_node STUB_WORKER_RC=75 >/dev/null
 [ -n "$(find "$TMP/data" -name ended)" ] && fail "a proof run wrote a test run's end marker"
+
+# 3f. A checker run: survivors go to the verifier, no search and no queue. Proof runs ignore it.
+run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=chk PISOT_TEST_SURVIVORS=a/b.jsonl PISOT_T_MAX=0 |
+  grep -q 'exit=0' || fail "checker run did not exit 0"
+for want in check_run.py a/b.jsonl "$TMP/data/speculative/chk"; do
+  grep -qx -- "$want" "$STUB_ARGS_LOG" || fail "checker run lacks $want"
+done
+grep -q -- 'worker.py\|--s3-queue' "$STUB_ARGS_LOG" && fail "a checker run must not search or use a queue"
+has_env PISOT_TEST_KIND=verification
+run_node PISOT_TEST_SURVIVORS=a/b.jsonl | grep -q 'exit=0' || fail "proof run did not exit 0"
+grep -q 'check_run.py' "$STUB_ARGS_LOG" && fail "a proof run became a checker run"
 
 # 4. Unknown mode is refused.
 run_node PISOT_MODE=bogus | grep -q 'exit=2' || fail "unknown mode must exit 2"

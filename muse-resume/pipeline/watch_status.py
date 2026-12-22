@@ -909,6 +909,8 @@ def _scan_checkpoints(ckpt_dir, done_keys, capped):
             'state': state,
             'waiting_on': waiting_on,
         })
+        if isinstance(d.get('stage'), dict):  # checker run: survivors per stage now
+            active_tasks[-1]['stage'] = d['stage']
     return {'active_tasks': active_tasks, 'inactive': inactive,
             'active_nodes': active_nodes, 'tot_nodes': tot_nodes,
             'surv': tot_surv_active, 'dead': dead_active,
@@ -943,6 +945,15 @@ def _test_file(name):
             return f.read().strip()
     except OSError:
         return ''
+
+
+def _test_stages():
+    """A checker run's totals (check_run.py writes stages.json), or None."""
+    try:
+        data = json.loads(_test_file('stages.json') or 'null')
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def _test_finished_ts(complete):
@@ -1029,6 +1040,9 @@ def _test_run_state():
             'kind': run.get('kind'), 'by': run.get('by'),
             'searcher': run.get('searcher'), 'verifier': run.get('verifier'),
             'started_ts': run.get('started_ts'),
+            # 'survivors' for a checker run (check_run.py), and its totals.
+            'work': run.get('work'),
+            'stages': _test_stages() if run.get('work') == 'survivors' else None,
             'caps_mode': run.get('caps_mode'),
             'sub_timeout': run.get('sub_timeout'),
             'git_sha': (run.get('git_sha') or '')[:12] or None,

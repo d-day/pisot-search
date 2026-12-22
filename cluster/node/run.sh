@@ -85,6 +85,11 @@ case "$MODE" in
       set -a; . "$CODE/swap.env"; set +a
       WORKER="$CODE/muse-resume/pipeline/worker.py"
       log "searcher ${PISOT_TEST_SEARCHER_LABEL:-as checked out}, verifier ${PISOT_TEST_VERIFIER_LABEL:-as checked out}"
+    fi
+    # A checker run: survivors from a file go to the verifier, no search. One node.
+    if [ -n "${PISOT_TEST_SURVIVORS:-}" ]; then
+      WORKER="${WORKER%worker.py}check_run.py"
+      TEST_QUEUE=""; export PISOT_TEST_QUEUE="" PISOT_TEST_KIND="${PISOT_TEST_KIND:-verification}"
     fi ;;
   *) log "unknown PISOT_MODE=$MODE (expected proof or speculative)"; exit 2 ;;
 esac
@@ -107,6 +112,10 @@ if [ "$MODE" = speculative ]; then
         --workers "$WORKERS" --window "$WINDOW" --sub-timeout "${PISOT_SUB_TIMEOUT:-120}"
         --results-file "$SPEC_DIR/results.jsonl" --ckpt-dir "$SPEC_DIR/ckpt" --test-run "$RUN_ID")
   [ -n "$TEST_QUEUE" ] && ARGS+=(--s3-queue "$TEST_QUEUE")
+  if [ -n "${PISOT_TEST_SURVIVORS:-}" ]; then
+    ARGS=(--test-run "$RUN_ID" --run-dir "$SPEC_DIR" --survivors "$PISOT_TEST_SURVIVORS" --workers "$WORKERS"
+          --t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" --per-cell "${PISOT_TEST_PER_CELL:-0}")
+  fi
 elif [ -n "${PISOT_S3_QUEUE:-}" ]; then ARGS+=(--s3-queue "$PISOT_S3_QUEUE")
 elif [ -n "${PISOT_SHARD:-}" ]; then ARGS+=(--shard "$PISOT_SHARD"); fi
 export PISOT_DRAIN_SECONDS="${PISOT_DRAIN_SECONDS:-30}" PISOT_PATIENT_DRAIN_SECONDS="${PISOT_PATIENT_DRAIN_SECONDS:-180}"
@@ -148,6 +157,7 @@ self_test() {
     PISOT_TEST_KIND="post-$kind" PISOT_TEST_BY="$(printf %s "$NAME" | cut -c1-24)" \
     PISOT_T_MIN=8 PISOT_T_MAX="$tmax" PISOT_CAPS_MODE="$caps" PISOT_SUB_TIMEOUT="$timer" \
     PISOT_HOLD=0 PISOT_POWEROFF_WHEN_DONE=0 PISOT_NTFY_TOPIC= PISOT_TEST_SEARCHER= PISOT_TEST_VERIFIER= \
+    PISOT_TEST_SURVIVORS= \
     bash "$SELF" >>"$DATA/post.log" 2>&1 &
   pid=$!
   trap 'stop=1; kill -TERM "$pid" 2>/dev/null' TERM INT
