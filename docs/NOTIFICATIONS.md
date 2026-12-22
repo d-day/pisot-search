@@ -1,6 +1,6 @@
 # Phone notifications (ntfy)
 
-Nodes send push notices through [ntfy.sh](https://ntfy.sh). This page lists every notice, what changed in the review of 2026-12-21, and ideas for more.
+Nodes send push notices through [ntfy.sh](https://ntfy.sh). This page lists every notice, shows an example of each, records what changed in the review of 2026-12-21, and lists ideas for more.
 
 ## The policy
 
@@ -16,31 +16,34 @@ The operator later added: the out-of-work notice, spot interruption, fleet finis
 
 ## Format
 
-- **Title:** `<node>: <short text>`. `<node>` is `PISOT_NODE_NAME`, the cluster name, which includes the region (for example `aws-east2`). Without it the hostname is used.
-- **Body:** short lines, because phone notifications wrap past about 28 characters.
+- **Title:** `<headline> - <node>`, with the tag's emoji in front. `<node>` is `PISOT_NODE_NAME`, the cluster name, which includes the region (for example `aws-east2`). Without it the hostname is used.
+- **Body, left-aligned:** phones show notices in a proportional font, so nothing is lined up with spaces. Each line starts with the value (an amount, a count, a time, a version) and its meaning follows: `$14.25 will stop here`.
+- **Dollar amounts line up anyway:** within one block they are zero-padded to the same width, so `$09.81` sits above `$14.25`.
+- **Only figures that can be trusted:** spend is estimated from the hourly price, so it says "(est.)". The `started` notice keeps the measured speed and drops the benchmark's time and cost projection, which assumed one node does the whole job alone.
+- **One place for the wording:** every notice is built in `muse-resume/pipeline/pisot_ntfy.py`. `python3 muse-resume/pipeline/pisot_ntfy.py --examples` prints them all, and the tests check that this page shows the same examples.
 - **Topic:** `PISOT_NTFY_TOPIC` in `/etc/pisot/node.env`. `NTFY_TOPIC` is accepted for older scripts.
-- **No default topic.** With neither variable set, nothing is sent. All node senders use `muse-resume/pipeline/pisot_ntfy.py`.
+- **No default topic.** With neither variable set, nothing is sent.
 
 ## What a node sends now
 
-| Event | Title (after `<node>: `) | Priority | Sent by |
+| Event | Title (before ` - <node>`) | Priority | Sent by |
 |---|---|---|---|
 | 1. Started, with benchmark | `started` | default | `run.sh`, once per boot and configuration |
-| 2. Valid Pisot in a result | `!!! VALID PISOT FOUND (n) !!!` | urgent | `watch_status.py` |
+| 2. Valid Pisot in a result | `VALID PISOT FOUND (n)` | urgent | `watch_status.py` |
 | 2. Valid Pisot on recheck | `PISOT FOUND (recheck)` | urgent | `recertify.py` |
 | 3. Job done, powering off | `job done, off in 30m` | default | `wind_down.py` |
-| 3. Job done, staying up | `job done` | default | `run.sh` (`PISOT_POWEROFF_WHEN_DONE=0`) |
+| 3. Job done, staying up | `job done` (`FLEET DONE` for the first node) | default (high) | `run.sh` (`PISOT_POWEROFF_WHEN_DONE=0`) |
 | 3. Whole fleet finished | `FLEET DONE, off in 30m` | high | `run.sh` via `wind_down.py`, first node only |
-| 4. Budget 50% and 80% | `budget 50%`, `budget 80%` | default | `gcp_budget_guard.py`, once per budget value |
+| 4. Budget 50% and 80% | `50% budget alert`, `80% budget alert` | default | `gcp_budget_guard.py`, once per budget value |
 | 4. Budget cap (95%) | `budget cap, off now` | high | `gcp_budget_guard.py` |
 | 4. Worker crashed | `worker crashed` | high | `run.sh`, at most every 30 min |
-| 4. Crash loop | `crash loop, off in 30m` | default | `run.sh` via `wind_down.py` |
+| 4. Crash loop | `crash loop, off in 30m` | high | `run.sh` via `wind_down.py` |
 | 4. Task quarantined | `task quarantined` | high | `worker.py` |
 | 4. Idle backstop | `idle backstop, off now` | high | `gcp_budget_guard.py` |
 | 4. Spot interruption | `spot interruption` | high | `node_watch.py` |
 | 4. Disk nearly full | `disk nearly full` | high | `node_watch.py`, once until it recovers |
 | 5. Idle, others still working | `idle, off in 30m` | default | `wind_down.py` |
-| Grace period paused | `staying up` | low | `wind_down.py` |
+| Grace period paused | `job done, staying up` or `staying up` | low | `wind_down.py` |
 | Powered off | `powered off` | low | `run.sh` |
 | Code updated | `code updated` | low | `update.sh` |
 | Update held back | `update held` | default | `update.sh`, once per held commit |
@@ -53,15 +56,16 @@ The operator later added: the out-of-work notice, spot interruption, fleet finis
 A node with no work left no longer powers off 5 seconds later. It stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 30), so it can be used for tests, and sends one notice:
 
 ```
-aws-east2: job done, off in 30m
+⌛ job done, off in 30m - aws-east2   [default]
 t=12..13 finished
-Off at 14:35 UTC
-30m buffer ~ $0.20
-(at $0.40/h)
-Spent ~ $9.29 of $15.00
-Keep it up:
-touch /var/lib/pisot/data/stay_up
-Off now: sudo poweroff
+14:35 UTC power-off time
+
+$00.20 for the 30-minute wait at $0.40/h
+$09.29 spent so far (est.)
+$15.00 total budget
+
+touch /var/lib/pisot/data/stay_up keeps it up
+sudo poweroff powers off now
 ```
 
 - **Cost:** the buffer costs `minutes / 60 × PISOT_HOURLY_USD`. At $0.40/h, 30 minutes is $0.20.
@@ -83,6 +87,206 @@ A node without `PISOT_BUDGET_USD` has no budget guard. With `stay_up` it stays u
 - **Powered off:** sent just before `run.sh` powers off after a grace period. It is also sent when the machine itself shuts down: a spot interruption, a stop from the console or `ops/stop.sh`, or a manual poweroff. After a budget-cap stop the guard's notice is the last one.
 - **Code updated:** `update.sh` runs before each start. It reports an applied update, an update held back (once per commit), and a failed build that was rolled back.
 - **Disk nearly full:** below `PISOT_DISK_WARN_PCT` (default 10%) free on the data disk. It is sent again only after the disk recovers above 1.5 times that.
+
+## Examples
+
+Every notice, with sample values for a node named `aws-east2`. The first line is the title as the phone shows it, with the priority in brackets. The rest is the body.
+
+```
+--- 1. started
+🚀 started - aws-east2   [default]
+a09135f code version
+proof mode
+t=12..13 search range
+32 workers
+c7i.8xlarge machine
+$0.40/h configured price
+
+$09.80 spent so far (est.)
+$15.00 total budget
+
+6.51M nodes/s speed test (32 cores, 2.8 s)
+
+--- 2. valid Pisot in a result
+🚨 VALID PISOT FOUND (1) - aws-east2   [urgent]
+1 valid Pisot result on this node
+q_search_results.jsonl has the details
+
+--- 2. valid Pisot on recheck
+🚨 PISOT FOUND (recheck) - aws-east2   [urgent]
+B13 d1 L4 task
+17 Q value
+[1, 2, -1, 0, 3, 1] polynomial
+2.618033988 beta
+
+found by the recheck (recertify.py)
+
+--- 3. job done, powering off
+⌛ job done, off in 30m - aws-east2   [default]
+t=12..13 finished
+14:35 UTC power-off time
+
+$00.20 for the 30-minute wait at $0.40/h
+$09.29 spent so far (est.)
+$15.00 total budget
+
+touch /var/lib/pisot/data/stay_up keeps it up
+sudo poweroff powers off now
+
+--- 3. whole fleet finished
+🎉 FLEET DONE, off in 30m - aws-east2   [high]
+263 cells finished (t=12..13)
+14:35 UTC power-off time
+
+$00.20 for the 30-minute wait at $0.40/h
+$09.29 spent so far (est.)
+$15.00 total budget
+
+touch /var/lib/pisot/data/stay_up keeps it up
+sudo poweroff powers off now
+
+--- 3. job done, power-off turned off
+✅ job done - aws-east2   [default]
+t=12..13 finished
+staying up: power-off is turned off
+
+--- 4. budget 50% / 80%
+💲 50% budget alert - aws-east2   [default]
+$09.81 spent so far (est.)
+$14.25 will stop here
+$15.00 total budget
+
+~8.2h until it stops, at $0.54/h (cautious)
+
+--- 4. budget cap
+💸 budget cap, off now - aws-east2   [high]
+$14.26 spent so far (est.)
+$14.25 stop point
+$15.00 total budget
+
+progress is saved
+no 30-minute wait at the cap
+
+--- 4. worker crashed
+⚠️ worker crashed - aws-east2   [high]
+9 exit status
+2 crashes in the last 15 min
+30 s until systemd restarts it
+/var/lib/pisot/data/worker.log has the details
+
+--- 4. crash loop
+⚠️ crash loop, off in 30m - aws-east2   [high]
+9 crashes in the last 15 min
+14:35 UTC power-off time
+
+$00.20 for the 30-minute wait at $0.40/h
+$09.29 spent so far (est.)
+$15.00 total budget
+
+touch /var/lib/pisot/data/stay_up keeps it up
+sudo poweroff powers off now
+
+--- 4. task quarantined
+⚠️ task quarantined - aws-east2   [high]
+A13 d1 L8 task
+3 errors in a row; other tasks continue
+
+TimeoutExpired: enum_q timed out after 120 s
+
+--- 4. idle backstop
+⚠️ idle backstop, off now - aws-east2   [high]
+40 min with no worker
+the normal power-off did not happen
+powering off now
+
+--- 4. spot interruption (AWS)
+⚠️ spot interruption - aws-east2   [high]
+14:35 UTC AWS stops it
+progress is saved
+AWS restarts it when capacity returns
+
+--- 4. spot interruption (GCP)
+⚠️ spot interruption - aws-east2   [high]
+now GCP preempts it
+progress is saved
+cluster/ops/start.sh restarts it
+
+--- 4. disk nearly full
+💾 disk nearly full - aws-east2   [high]
+5.0 GB free (5%)
+/var/lib/pisot/data folder
+the worker may fail soon
+
+--- 5. idle, others still working
+💤 idle, off in 30m - aws-east2   [default]
+3 cells still held by other nodes
+14:35 UTC power-off time
+
+$00.20 for the 30-minute wait at $0.40/h
+$09.29 spent so far (est.)
+$15.00 total budget
+
+touch /var/lib/pisot/data/stay_up keeps it up
+sudo poweroff powers off now
+
+--- grace: cut short by the cap
+⌛ job done, off in 12m - aws-east2   [default]
+t=12..13 finished
+14:17 UTC power-off time
+cut short by the budget cap
+
+$00.08 for the 12-minute wait at $0.40/h
+$13.95 spent so far (est.)
+$15.00 total budget
+
+touch /var/lib/pisot/data/stay_up keeps it up
+sudo poweroff powers off now
+
+--- grace: staying up
+⏸️ staying up - aws-east2   [low]
+stay_up file found
+$14.25 the budget guard still stops it here
+
+rm /var/lib/pisot/data/stay_up starts a 30-minute countdown
+
+--- powered off
+💤 powered off - aws-east2   [low]
+grace period over
+
+$09.49 spent so far (est.)
+$15.00 total budget
+
+compute billing stops
+
+--- powered off (machine shut down)
+💤 powered off - aws-east2   [low]
+machine shut down
+
+$09.49 spent so far (est.)
+$15.00 total budget
+
+compute billing stops
+
+--- code updated
+🔄 code updated - aws-east2   [low]
+a09135f new version
+14c0979 old version
+Merge pull request #85 from d-day/feat/dashboard-speed
+
+--- update held
+⏸️ update held - aws-east2   [default]
+a09135f not applied
+14c0979 still running
+
+3 tasks in flight, and the checkpoint format changes
+drain the node, then restart it
+
+--- update failed
+❌ update failed - aws-east2   [high]
+a09135f failed to build
+14c0979 still running (rolled back)
+/tmp/pisot-build.log has the details
+```
 
 ## Review: where notices were dropped
 

@@ -188,9 +188,8 @@ class UpdateNoticeTest(RepoCase):
         self.write_origin("README.md", "hi\n"); self.commit("docs: say hi")
         self.run_update()
         [n] = self.notices()
-        self.assertIn("--title code updated", n)
-        self.assertIn("docs: say hi", n)
-        self.assertIn("--priority low", n)
+        self.assertTrue(n.startswith("code_updated "), n)
+        self.assertIn("subject=docs: say hi", n)
 
     def test_up_to_date_sends_nothing(self):
         self.run_update()
@@ -201,8 +200,9 @@ class UpdateNoticeTest(RepoCase):
         self.write_origin(QS, "ENUM_Q_VERSION = 2\n"); self.commit("v2")
         self.run_update(); self.run_update()
         [n] = self.notices()
-        self.assertIn("--title update held", n)
-        self.assertIn("2 task(s) in flight", n)
+        self.assertTrue(n.startswith("update_held "), n)
+        self.assertIn("reason=version", n)
+        self.assertIn("inflight=2", n)
         self.write_origin(QS, "ENUM_Q_VERSION = 3\n"); self.commit("v3")
         self.run_update()
         self.assertEqual(len(self.notices()), 2)   # a new held commit is announced
@@ -218,8 +218,8 @@ class UpdateNoticeTest(RepoCase):
         self.write_origin(ENUM_C, "int main(){return 2;}\n"); self.commit("bad")
         self.run_update()
         [n] = self.notices()
-        self.assertIn("--title update failed", n)
-        self.assertIn("--priority high", n)
+        self.assertTrue(n.startswith("update_failed "), n)
+        self.assertIn("log=/tmp/pisot-build.log", n)
 
     def test_no_topic_sends_nothing(self):
         self.env["PISOT_NTFY_TOPIC"] = ""
