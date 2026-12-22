@@ -573,6 +573,12 @@ def test_checker_run_bookkeeping():
     import check_run
     items = check_run.load_survivors(os.path.join(REPO, SURV), t_max=12, per_cell=2)
     assert len(check_run.load_survivors(os.path.join(REPO, SURV))) == 1167
+    caps = check_run.walk_caps_from({'PISOT_TEST_WALK_CAP_B': '0'})
+    assert caps['B'] == 0 and caps['A'] > 0, caps
+    assert check_run.walk_caps_from({'PISOT_TEST_WALK_CAP_B': '0'}, cap_b=50)['B'] == 50
+    kw = check_run.solver_kwargs('B', 20, 300, caps)
+    assert kw['use_astra'] is False and kw['astra_cap'] is None, kw
+    assert 'use_astra' not in check_run.solver_kwargs('A', 20, 300, caps)
     assert [i['t'] for i in items] == sorted(i['t'] for i in items)
     seen = []
 

@@ -245,7 +245,9 @@ class Nodes(unittest.TestCase):
         self.ok('start', 'slow', '--t', '12-13', '--proof', '--queue', PROOF_Q)
         self.node()
         self.until('n1 slow started')
-        self.ok('start', 'equal', '--t', '9')          # same priority: waits its turn
+        # Same priority: waits its turn. The name sorts after "slow", because jobs made in the
+        # same second go by name.
+        self.ok('start', 'waits', '--t', '9')
         time.sleep(1.5)
         self.assertNotIn('n1 slow stopped-SIGUSR1', self.events())
         self.ok('start', 'urgent', '--t', '9', '--priority', '5')
@@ -253,7 +255,7 @@ class Nodes(unittest.TestCase):
         self.until('n1 urgent started')
         self.write('end.urgent', '0')
         self.until('n1 slow started', 2)
-        self.assertNotIn('n1 equal started', self.events())
+        self.assertNotIn('n1 waits started', self.events())
         self.assertEqual(self.store.get('slow')['state'], 'on')
 
     def test_stop_and_start_again_and_stop_again(self):

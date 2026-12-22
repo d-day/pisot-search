@@ -31,6 +31,10 @@ These words have ordinary mathematical or engineering meanings here:
 - **Fleet direction:** granular work sharing, fast git updates and proof/speculative mode switching are in [docs/NIMBLE_FLEET_CLEANUP.md](docs/NIMBLE_FLEET_CLEANUP.md). A node's mode is `PISOT_MODE` in its `node.env`, changed only while it is drained.
 - **Jobs:** nodes with `PISOT_JOBS` set take work from a shared list, and each job says whether it counts toward the proof ([docs/JOBS.md](docs/JOBS.md)). Off by default.
 - **Test runs:** to try a performance or fleet change on real nodes without touching the proof, use a test run ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)). Offer Drew remote or local first (see below).
+- **Checks:** `make check` runs the secret scan, results guard, survivor check and docs lint ([checks/README.md](checks/README.md)).
+- **Certificates and certified rows:** [certificates/README.md](certificates/README.md). The rows the dashboard shows as certified are in [docs/certified_rows.json](docs/certified_rows.json).
+- **Claims awaiting review:** [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md) lists mathematics nobody has independently reviewed yet.
+- **Other cluster docs:** [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md), [docs/SURVIVOR_BUDGETS.md](docs/SURVIVOR_BUDGETS.md), [docs/RUNTIME_RECONCILIATION.md](docs/RUNTIME_RECONCILIATION.md), and the READMEs in `cluster/node/`, `cluster/ops/` and `cluster/relay/`.
 
 ## How to work
 
@@ -51,7 +55,7 @@ Real cluster nodes are available for tests and benchmarks, and Drew watches them
 |---|---|---|
 | Good for | correctness, small A/B timings | real speed on many cores, stealing, splitting, timers, the dashboard |
 | Limits | shared cores make timings noisy | costs money; a stopped node takes about a minute to come up |
-| How | `make test`, `docs/SMOKE_TESTS.md` tiers, `worker.py --test-run` | a test run or a self-test: [docs/TEST_RUNS.md](docs/TEST_RUNS.md) |
+| How | `make test`, `docs/SMOKE_TESTS.md` tiers, `worker.py --test-run` | `cluster/ops/test.sh <node> start\|wait\|end`: [docs/TEST_RUNS.md](docs/TEST_RUNS.md) |
 
 Exceptions, where there is nothing to choose:
 
