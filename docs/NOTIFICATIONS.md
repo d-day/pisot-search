@@ -39,7 +39,7 @@ The out-of-work notice (below) was added at the operator's request.
 | 5. Idle, others still working | `idle, off in 30m` | default | `wind_down.py` |
 | Grace period paused | `staying up` | low | `wind_down.py` |
 
-**Shard imbalance.** With the S3 queue there are no fixed shards, so a node never falls behind on its own share. What is left is the end of the job: one node runs out of work while others still hold cells. The `idle` notice reports that, with the number of cells the others hold.
+**Shard imbalance:** the S3 queue has no fixed shards, so no node falls behind on its own share. The imbalance left is at the end of a job: one node is out of work while others still hold cells. The `idle` notice reports that, with the count of cells held.
 
 ## Out of work: the grace period
 
