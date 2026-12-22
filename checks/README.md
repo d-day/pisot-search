@@ -14,7 +14,7 @@ Run all four with `make check`. GitHub Actions runs them on every pull request a
 ## What each one checks
 
 - **Secret scan:** lines added since the base. It catches cloud keys, tokens, private keys, real-looking EC2 instance IDs, AWS account IDs in ARNs or bucket URLs, literal ntfy topics, and files such as `*.pem` or real `cluster/ops/clusters/*.env`. Placeholders like `i-0123456789abcdef0` pass.
-- **Results ledger guard:** `muse-resume/pipeline/q_search_results.jsonl`. Every line must be exactly as `json.dumps` writes it, with no repeated task. Against the base, no task may disappear and no existing survivor set may change.
+- **Results ledger guard:** `muse-resume/pipeline/q_search_results.jsonl`. Every line must be exactly as `json.dumps` writes it, with no repeated task. Against the base, no task may disappear and no existing survivor set may change. Cells archived in `muse-resume/pipeline/ledger/` (one gzip file per cell, `cluster/ledger_archive.py`) must hold one such line for the cell their name says, may not also be in the main file, and are never changed or removed.
 - **Survivor check:** every survivor in the ledger. The saved polynomial must be exactly the one its $Q$ gives, tested without the pipeline's code. Degree, bounds and LLL status must fit too. Repeated survivors are only noted. It does not show that the search found every candidate, and it does not redo the LLL step.
 - **Docs lint:** Markdown files added or changed since the base. It warns about prose paragraphs over 3 sentences or 50 words.
 

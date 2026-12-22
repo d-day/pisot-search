@@ -3,7 +3,8 @@
 
 A row t is CERTIFIED when all four hold:
   1. every cell (case, t, delta, L) in the search universe has a record in the
-     committed ledger (muse-resume/pipeline/q_search_results.jsonl);
+     committed ledger: muse-resume/pipeline/q_search_results.jsonl plus the
+     per-cell files under muse-resume/pipeline/ledger/ (cluster/ledger_archive.py);
   2. duplicate records of a cell agree (same Q_count, same survivor set);
   3. every survivor of those cells is EMPTY, either inline in the ledger or
      by an EMPTY record in the committed recheck evidence
@@ -30,6 +31,8 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PIPE = os.path.join(REPO, 'muse-resume', 'pipeline')
 sys.path.insert(0, PIPE)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ledger_archive  # noqa: E402
 import watch_status as ws  # noqa: E402
 
 LEDGER = os.path.join(PIPE, 'q_search_results.jsonl')
@@ -164,10 +167,15 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
     return rows, not_certified
 
 
-def build(ledger=LEDGER, recert_path=RECERT):
+def build(ledger=LEDGER, recert_path=RECERT, archive=ledger_archive.ARCHIVE):
     ledger_rows = _jsonl(ledger)
+    archived = []  # (path, sha256 of the stored line, record)
+    for p in ledger_archive.archive_files(archive):
+        text = ledger_archive.read_text(p)
+        archived.append((p, hashlib.sha256(text.encode('utf-8')).hexdigest(), json.loads(text)))
     recert_rows = _jsonl(recert_path)
-    rows, not_certified = certify(ledger_rows, load_recert(recert_rows))
+    rows, not_certified = certify(ledger_rows + [r for _, _, r in archived],
+                                  load_recert(recert_rows))
     rel = lambda p: os.path.relpath(p, REPO).replace(os.sep, '/')
     return {
         'generated_by': 'cluster/certify_rows.py',
@@ -175,6 +183,8 @@ def build(ledger=LEDGER, recert_path=RECERT):
         'scope': SCOPE,
         'inputs': {
             'ledger': {'path': rel(ledger), 'sha256': _sha256(ledger), 'records': len(ledger_rows)},
+            # sha256 of each archived line (not of the gzip bytes, which depend on zlib)
+            'ledger_archive': [{'path': rel(p), 'line_sha256': h} for p, h, _ in archived],
             'recheck': ({'path': rel(recert_path), 'sha256': _sha256(recert_path),
                          'records': len(recert_rows)} if os.path.exists(recert_path)
                         else {'path': rel(recert_path), 'sha256': None, 'records': 0}),
@@ -189,9 +199,11 @@ def main(argv=None):
     ap.add_argument('--check', action='store_true', help='fail if the output is out of date')
     ap.add_argument('--ledger', default=LEDGER)
     ap.add_argument('--recheck', default=RECERT)
+    ap.add_argument('--archive', default=ledger_archive.ARCHIVE,
+                    help='per-cell ledger files (default: muse-resume/pipeline/ledger)')
     ap.add_argument('--out', default=OUT)
     a = ap.parse_args(argv)
-    text = json.dumps(build(a.ledger, a.recheck), indent=1) + '\n'
+    text = json.dumps(build(a.ledger, a.recheck, a.archive), indent=1) + '\n'
     if a.check:
         cur = open(a.out).read() if os.path.exists(a.out) else ''
         if cur != text:
