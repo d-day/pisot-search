@@ -43,7 +43,18 @@ STUB
 cat > "$T/bin/ssh" <<STUB
 #!/bin/bash
 cmd="\${@: -1}"; echo "ssh \$cmd" >> "$LOG"
+# Scripts sent on stdin (test.sh on a cloud node): keep them, answer from files.
+if [ "\$cmd" = "sudo bash -s" ]; then
+  in="\$(cat)"; echo "\$in" >> "$T/remote.log"
+  case "\$in" in
+    *PISOT_TEST_ENV*) echo "\$in" > "$T/overlay_sent" ;;
+    *stages.json*) cat "$T/cprog" 2>/dev/null ;;
+    *"PISOT_HOLD="*) cat "$T/cinfo" 2>/dev/null ;;
+  esac
+  exit 0
+fi
 case "\$cmd" in
+  "sudo tar "*) cat "$T/run.tgz" 2>/dev/null ;;
   *"is-active pisot-node"*) [ -f "$T/inactive" ] && echo inactive || echo active ;;
   *sha256sum*) echo "$DATA_SUM  /tmp/x" ;;
   *journalctl*) echo "[update] up to date at abc1234" ;;
@@ -218,8 +229,6 @@ check "local update restarts the user service"    logged 'systemctl --user start
 # --- test runs on the local node ---
 L="$T/home/.pisot"; OV="$L/test.env"; DROP="$T/home/.config/systemd/user/pisot-node.service.d/test-run.conf"
 RD="$L/data/speculative/t11-x"; mkdir -p "$T/node"; printf '#!/bin/bash\necho "update $PISOT_SRC $PISOT_REF" >> "%s"\n' "$LOG" > "$T/node/update.sh"
-out="$(ops test.sh t-aws start --t 11)"
-check "test.sh refuses a cloud node"              grep -q 'only runs on this machine' <<<"$out"
 out="$(ops test.sh t-local start --t 11)"
 check "test.sh refuses a running node"            grep -q 'stop it first' <<<"$out"
 ops stop.sh t-local >/dev/null; cp "$L/node.env" "$T/node.env.before"
@@ -264,6 +273,58 @@ check "local teardown archives data"              bash -c "ls '$T/arch'/t-local-
 check "local teardown removes the service"        logged 'systemctl --user disable --now pisot-node'
 check "local teardown removes ~/.pisot"           test ! -e "$T/home/.pisot"
 check "local teardown leaves other files alone"   test -d "$T/home"
+
+# --- test runs on a cloud node ---
+OS="$T/overlay_sent"; RL="$T/remote.log"
+has() { grep -qx -- "$1" "$OS"; }
+echo stopped > "$T/state"; echo '1||0|0.5' > "$T/cinfo"; : > "$RL"
+reset; out="$(ops test.sh t-gcp start --survivors analysis/x.jsonl --per-cell 3 --run-id chk-1 --by Drew \
+               --keep 15 --set PISOT_TEST_WALK_CAP_B=0 --set PISOT_REF=feat/x)"; echo "$out" | tail -2
+check "cloud test powers on a stopped node"        logged 'instances start'
+check "cloud test: a checker run"                  bash -c "grep -qx PISOT_SPECULATIVE_RUN_ID=chk-1 '$OS' && grep -qx PISOT_TEST_SURVIVORS=analysis/x.jsonl '$OS' && grep -qx PISOT_TEST_PER_CELL=3 '$OS'"
+check "cloud test: speculative, not held"          bash -c "grep -qx PISOT_MODE=speculative '$OS' && grep -qx PISOT_HOLD=0 '$OS' && grep -qx PISOT_TEST_BY=Drew '$OS'"
+check "cloud test: on --keep minutes, then off"    bash -c "grep -qx PISOT_IDLE_GRACE_MIN=15 '$OS' && grep -qx PISOT_POWEROFF_WHEN_DONE=1 '$OS'"
+check "cloud test: budget = spent so far + \$2"     has PISOT_BUDGET_USD=2.50
+check "cloud test: the overlay names itself"       has PISOT_TEST_OVERLAY=/var/lib/pisot/data/test.env
+check "cloud test: --set settings"                 bash -c "grep -qx PISOT_TEST_WALK_CAP_B=0 '$OS' && grep -qx PISOT_REF=feat/x '$OS'"
+check "cloud test: no search lines for a checker"  bash -c "grep -qx PISOT_T_MIN=1 '$OS' && grep -qx PISOT_T_MAX=0 '$OS'"
+check "cloud test: overlay owned by the service"   grep -q 'chown pisot:pisot' "$RL"
+check "cloud test: drop-in tolerates no overlay"   grep -q 'EnvironmentFile=-%s' "$RL"
+check "cloud test: restarts the service"           grep -q 'systemctl restart --no-block pisot-node' "$RL"
+check "cloud test reports the run"                 grep -q 'chk-1 is running' <<<"$out"
+echo running > "$T/state"; echo '1|chk-1|1|0.7' > "$T/cinfo"
+reset; out="$(ops test.sh t-gcp start --t 9 --run-id t9-a)"
+check "a node still on after a test is reused"     bash -c "grep -q 'still on after chk-1' <<<'$out' && ! grep -q 'instances start' '$LOG' && grep -qx PISOT_SPECULATIVE_RUN_ID=t9-a '$OS'"
+check "...with its budget from what it spent"      has PISOT_BUDGET_USD=2.70
+echo '1|t9-a|0|0.7' > "$T/cinfo"; : > "$OS"
+out="$(ops test.sh t-gcp start --t 9 --run-id t9-b)"
+check "a running test is not replaced"             bash -c "grep -q 't9-a is still running' <<<'$out' && test ! -s '$OS'"
+echo '1||0|0.7|s3://bucket/queue/jobs' > "$T/cinfo"
+out="$(ops test.sh t-gcp start --t 9)"
+check "a node on the job list is refused"          bash -c "grep -q 'job.py' <<<'$out' && test ! -s '$OS'"
+echo '0||0|0.7' > "$T/cinfo"
+out="$(ops test.sh t-gcp start --t 9)"
+check "a node doing its normal work is refused"    bash -c "grep -q 'normal work' <<<'$out' && test ! -s '$OS'"
+sed '/^GCP_AWS_CREDENTIALS_FILE/d' "$T/ops/clusters/t-gcp.env" > "$T/ops/clusters/t-gcp0.env"; echo PISOT_HOLD=0 >> "$T/ops/clusters/t-gcp0.env"
+echo stopped > "$T/state"; reset; out="$(ops test.sh t-gcp0 start --t 9)"
+check "a stopped proof node is not powered on"     bash -c "grep -q 'PISOT_HOLD=0' <<<'$out' && ! grep -q 'instances start' '$LOG'"
+for bad in "--set PISOT_MODE=proof" "--set PISOT_TEST_X=a;b" "--set PISOT_TEST_OVERLAY=/x" "--budget 50" "--survivors /etc/x.jsonl" "--survivors ../x.jsonl" "--keep x"; do
+  out="$(ops test.sh t-gcp start --t 9 $bad)"; check "cloud test rejects $bad" grep -q ^error <<<"$out"
+done
+reset; out="$(ops test.sh t-gcp start --t 9 --dry-run)"
+check "cloud test --dry-run changes nothing"       bash -c "grep -q dry-run <<<'$out' && ! grep -q 'instances start' '$LOG'"
+echo running > "$T/state"; echo '1|chk-1|0|0.7' > "$T/cinfo"; echo '3 3 1 1' > "$T/cprog"
+mkdir -p "$T/rundir"; echo '# Test run chk-1' > "$T/rundir/report.md"; tar -czf "$T/run.tgz" -C "$T/rundir" .
+out="$(ops test.sh t-gcp wait)"; rc=$?
+check "wait copies the run here and prints its report" bash -c "[ $rc = 0 ] && grep -q '# Test run chk-1' <<<'$out' && test -s '$T/home/pisot-test-runs/chk-1/report.md'"
+echo '2 3 1 1' > "$T/cprog"; out="$(ops test.sh t-gcp wait)"; rc=$?
+check "wait fails if the run ended unfinished"     bash -c "[ $rc != 0 ] && grep -q '2/3' <<<'$out'"
+reset; out="$(ops test.sh t-gcp end)"
+check "end drains the run"                         logged 'USR1 pisot-node'
+check "end removes the test settings"              logged 'rm -f /var/lib/pisot/data/test.env /etc/systemd/system/pisot-node.service.d/test-run.conf'
+check "end powers the node off"                    logged 'instances stop'
+reset; out="$(ops test.sh t-gcp end)"
+check "end on a stopped node does nothing"         bash -c "grep -q 'already stopped' <<<'$out' && ! grep -q ssh '$LOG'"
 
 # --- node.env rendering / safety ---
 user_data() { PATH="$T/bin:$PATH" bash -c ". '$T/ops/lib.sh'; load_cluster t-aws; make_userdata"; }
