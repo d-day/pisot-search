@@ -122,6 +122,7 @@
     font-size: 0.77rem; font-variant-numeric: tabular-nums;
   }
   .task-row:first-child { border-top: none; }
+  @media (min-width: 561px) { .task-row.test { grid-template-columns: 172px 1fr 205px; } }
   .task-row.gcp { border-left-color: var(--gcp); background: rgba(56, 189, 248, 0.03); }
   .task-row.aws { border-left-color: var(--aws); background: rgba(245, 158, 11, 0.045); }
   .task-row.frozen .bar-fill { background: repeating-linear-gradient(45deg, #7dd3fc 0 6px, #475569 6px 12px); }
@@ -1033,7 +1034,7 @@ function renderAll(gcp, aws) {
       const waitingBadge = a.state === 'waiting_twin'
         ? ` <span class="waiting-badge">⏳ waiting on ${a.waiting_on || 'twin'}</span>` : '';
       return `
-      <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${ckAge}${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${a.frozenMins > 0 ? ` · frozen ${a.frozenMins}m` : ''}">
+      <div class="task-row ${a.svc}${a.test_run ? ' test' : ''}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${ckAge}${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${a.frozenMins > 0 ? ` · frozen ${a.frozenMins}m` : ''}">
         <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span>${testBadge}</div>
         <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}" style="width:${a.pct.toFixed(1)}%"></div></div>
         <div class="mono" style="text-align:right">
