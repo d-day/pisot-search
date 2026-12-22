@@ -230,6 +230,24 @@ echo running > "$T/state"; reset
 out="$(ops teardown.sh t-aws --no-archive --yes)"
 check "teardown --no-archive skips the tarball" not_logged 'tar -C'
 
+# --- disk size (docs/DISK_SIZE.md) ---
+echo none > "$T/state"; reset
+out="$(ops deploy.sh t-aws --yes --dry-run)"
+check "aws deploy asks for a 50 GB disk"          grep -q 'VolumeSize=50' <<<"$out"
+out="$(ops deploy.sh t-gcp --yes --dry-run)"
+check "gcp deploy asks for a 50 GB disk"          grep -q 'boot-disk-size 50GB' <<<"$out"
+out="$(ops deploy.sh t-oci --yes --dry-run)"
+check "oci deploy asks for a 50 GB boot volume"   grep -q 'boot-volume-size-in-gbs 50' <<<"$out"
+cp "$T/ops/clusters/t-aws.env" "$T/aws.env.saved"
+echo AWS_VOLUME_GB=100 >> "$T/ops/clusters/t-aws.env"; reset
+out="$(ops deploy.sh t-aws --yes)"
+check "a disk over the limit is refused"          grep -q 'more than a node needs' <<<"$out"
+check "a refused disk creates nothing"            not_logged 'run-instances'
+echo ALLOW_BIG_DISK=1 >> "$T/ops/clusters/t-aws.env"
+out="$(ops deploy.sh t-aws --yes --dry-run)"
+check "ALLOW_BIG_DISK=1 allows a bigger disk"     grep -q 'VolumeSize=100' <<<"$out"
+cp "$T/aws.env.saved" "$T/ops/clusters/t-aws.env"
+
 # --- GCP + dry-run ---
 echo none > "$T/state"; reset
 out="$(ops deploy.sh t-gcp --yes --dry-run)"; echo "$out" | tail -3

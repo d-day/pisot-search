@@ -14,9 +14,18 @@ aws_price() {
     --query 'sort_by(SpotPriceHistory,&SpotPrice)[0].[SpotPrice,AvailabilityZone]' --output text 2>/dev/null
 }
 
+# Disk for a new node, GB. docs/DISK_SIZE.md says where the figure comes from.
+DISK_GB=50
+check_disk() {  # check_disk SETTING GB: stop before creating a bigger disk than a node needs
+  case "$2" in ''|*[!0-9]*) die "$1 must be a whole number of GB (got '$2')" ;; esac
+  [ "$2" -le "$DISK_GB" ] || [ "${ALLOW_BIG_DISK:-0}" = 1 ] \
+    || die "$1=$2 is more than a node needs ($DISK_GB GB, docs/DISK_SIZE.md). Lower it in the cluster file, or set ALLOW_BIG_DISK=1 there"
+}
+
 deploy_aws() {
   : "${AWS_KEY_NAME:?set AWS_KEY_NAME}" "${AWS_SECURITY_GROUP:?set AWS_SECURITY_GROUP}"
-  local ami="${AWS_AMI:-}" price spot="${AWS_SPOT:-1}" vol="${AWS_VOLUME_GB:-100}" ud id mkt=()
+  local ami="${AWS_AMI:-}" price spot="${AWS_SPOT:-1}" vol="${AWS_VOLUME_GB:-$DISK_GB}" ud id mkt=()
+  check_disk AWS_VOLUME_GB "$vol"
   [ -n "$ami" ] || ami="$(aws_cli ssm get-parameter --name /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id \
                           --query Parameter.Value --output text)" || die "could not look up the Ubuntu AMI"
   price="$(aws_price)"
@@ -41,7 +50,8 @@ deploy_aws() {
 }
 
 deploy_gcp() {
-  local disk="${GCP_DISK_GB:-100}" spot="${GCP_SPOT:-1}" dtype="${GCP_DISK_TYPE:-hyperdisk-balanced}" ud flags=()
+  local disk="${GCP_DISK_GB:-$DISK_GB}" spot="${GCP_SPOT:-1}" dtype="${GCP_DISK_TYPE:-hyperdisk-balanced}" ud flags=()
+  check_disk GCP_DISK_GB "$disk"
   say "Plan for $CLUSTER (GCP $GCP_PROJECT / $GCP_ZONE)"
   say "  machine     $GCP_MACHINE_TYPE   instance $GCP_INSTANCE   ($([ "$spot" = 1 ] && echo 'Spot, stops when preempted' || echo on-demand))"
   say "  disk        ${disk} GB $dtype"
@@ -77,7 +87,8 @@ oci_hourly() {  # oci_hourly OCPUS MEM_GB PREEMPTIBLE
 deploy_oci() {
   : "${OCI_SUBNET_ID:?set OCI_SUBNET_ID (a public subnet) in the cluster file}"
   : "${OCI_SSH_KEY:?set OCI_SSH_KEY (path to the private key) in the cluster file}"
-  local pub="${OCI_SSH_PUBKEY:-$OCI_SSH_KEY.pub}" ocpus="${OCI_OCPUS:-}" mem="${OCI_MEMORY_GB:-}" boot="${OCI_BOOT_GB:-100}"
+  local pub="${OCI_SSH_PUBKEY:-$OCI_SSH_KEY.pub}" ocpus="${OCI_OCPUS:-}" mem="${OCI_MEMORY_GB:-}" boot="${OCI_BOOT_GB:-$DISK_GB}"
+  check_disk OCI_BOOT_GB "$boot"
   local pre="${OCI_PREEMPTIBLE:-0}" ad="${OCI_AD:-}" img="${OCI_IMAGE_ID:-}" ud id shapecfg=() preopt=() arch=x86_64
   [ -r "$pub" ] || [ "$DRY_RUN" = 1 ] || die "public key not readable: $pub (set OCI_SSH_PUBKEY)"
   oci_is_arm && arch=aarch64

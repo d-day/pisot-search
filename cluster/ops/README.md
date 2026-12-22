@@ -22,7 +22,7 @@ where money is spent and what is deleted.
 
 | Script | Does | Notes |
 |---|---|---|
-| `deploy.sh` | Creates the machine; first boot installs the agent from the repo at `PISOT_REF`. | Refuses if the node exists. |
+| `deploy.sh` | Creates the machine; first boot installs the agent from the repo at `PISOT_REF`. | Refuses if the node exists, or for a disk over 50 GB ([docs/DISK_SIZE.md](../../docs/DISK_SIZE.md)). |
 | `stop.sh [--now]` | `SIGUSR1` patient drain (up to 210s), stop service, power off. `--now` = 30s drain like a preemption. | If SSH is unreachable, the cloud stop still shuts down gracefully. |
 | `start.sh` | Powers on, waits until the service is active, shows the `[update]` result. | |
 | `update.sh [--check\|--force]` | Running node: drain and restart so the safe updater runs. Stopped node: updates at next start. | `--check` only reports. `--force` restarts in-flight tasks. |
