@@ -247,6 +247,8 @@
   .eta-foot b{color:#8d9cbd}
   @media(max-width:900px){.eta-row{grid-template-columns:76px 1.4fr 104px 116px}.eta-row .col-cost{display:none}}
   @media(max-width:640px){.eta-card{padding:14px 12px}.eta-row{grid-template-columns:64px 1fr 104px;gap:10px}.eta-row .col-nodes{display:none}.eta-row .col-cost{display:block;grid-column:2/4}.eta-row .col-cost small{display:inline;margin-left:8px}.eta-row.head{display:none}.eta-row .verdict{grid-column:2/4;justify-self:start}}
+  .heartbeat-wrap{display:inline-flex;align-items:center;gap:6px;flex:none}
+  .heartbeat-age{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#8d9cbd;font-variant-numeric:tabular-nums;min-width:4.2ch}
   .ping-ring{position:relative;width:14px;height:14px;border-radius:50%;border:2px solid #2ee6a8;flex:none;opacity:.35}
   .ping-ring.beat{opacity:1}
   .ping-ring.beat:after{content:'';position:absolute;inset:-2px;border-radius:50%;border:2px solid #2ee6a8;animation:pingRing .9s ease-out}
@@ -267,7 +269,7 @@
         <a class="tab-btn" href="atlas.html" style="text-decoration:none;display:inline-flex;align-items:center;">System Atlas ↗</a>
       </div>
       <a class="pill" href="control.html" style="text-decoration:none">🔒 Control (soon) ↗</a>
-      <span id="heartbeat" class="ping-ring" role="img" aria-label="feed heartbeat" title="Beats on each fresh feed publish"></span>
+      <span class="heartbeat-wrap" title="Last publish age · ring beats on each fresh feed publish"><span id="heartbeat" class="ping-ring" role="img" aria-label="feed heartbeat"></span><span id="heartbeat-age" class="heartbeat-age">—</span></span>
       <div class="pill gcp" id="pillGcp" title="GCP feed"><span id="dotGcp" class="dot"></span><span id="statusGcp">GCP: Loading</span></div>
       <div class="pill aws" id="pillAws" title="AWS feed"><span id="dotAws" class="dot"></span><span id="statusAws">AWS: Loading</span></div>
     </div>
@@ -814,18 +816,26 @@ function drawDualSpark(hGcp, hAws) {
 }
 
 let lastBeatTs = 0;
+function tickHeartbeatAge() {
+  const el = document.getElementById('heartbeat-age');
+  if (!el) return;
+  el.textContent = lastBeatTs
+    ? `${Math.max(0, (Date.now() - lastBeatTs) / 1000).toFixed(1)}s`
+    : '—';
+}
 function beatHeartbeat(svcs) {
   // Millisecond publish time when the feed has it: at a 1s cadence two
   // publishes can share an updated_ts second.
   const newest = Math.max(0, ...svcs.filter(isLive).map(feedMs));
   if (!newest || newest <= lastBeatTs) return false;  // stalled feed: no beat
   lastBeatTs = newest;
+  tickHeartbeatAge();
   const el = document.getElementById('heartbeat');
   if (!el) return true;
-  el.title = `Last publish ${Math.max(0, Math.round((Date.now() - newest) / 1000))}s ago · beats on fresh publish`;
   el.classList.remove('beat'); void el.offsetWidth; el.classList.add('beat');
   return true;
 }
+setInterval(tickHeartbeatAge, 100);
 // Expected witness: the known degree-38 trace-2 Pisot polynomial
 // (A17 delta1, L=1, beta ~ 3.001386942833). Finding it is calm
 // confirmation; the open questions are minimality and uniqueness.

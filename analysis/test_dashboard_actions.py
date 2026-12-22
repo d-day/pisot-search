@@ -370,9 +370,13 @@ def test_dashboard_contract():
     # Partial live ledger must not understate the committed count:
     # per-cell max of live vs committed undecided evidence.
     assert 'committedCells.get(k) || 0' in html
-    # Heartbeat: ping ring, beats only on a fresh publish timestamp,
-    # no poll label and no counter.
+    # Heartbeat: ping ring plus age counter, beats only on a fresh
+    # publish timestamp, and no poll label.
     assert 'id="heartbeat" class="ping-ring"' in html
+    assert 'id="heartbeat-age" class="heartbeat-age"' in html
+    assert 'font-variant-numeric:tabular-nums' in html
+    assert 'setInterval(tickHeartbeatAge, 100)' in html
+    assert 'LIVE · poll' not in html and '>poll<' not in html
     assert 'newest <= lastBeatTs' in html
     assert 'pingRing' in html
     # Mouseovers: terse titles everywhere, no box-size changes.
