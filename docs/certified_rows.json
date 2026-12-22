@@ -8,10 +8,76 @@
    "sha256": "644a131e61616ec27f116e00c9f063800bd713ab5176ba6394013bc2a6be3798",
    "records": 483
   },
+  "ledger_archive": [
+   {
+    "path": "muse-resume/pipeline/ledger/t13/A_13_d0_L5.json.gz",
+    "line_sha256": "d2fc282d05728acfaf3acafbca8a7aa432f65dab3264b8650e6183ecf09c20a1"
+   },
+   {
+    "path": "muse-resume/pipeline/ledger/t13/A_13_d0_L6.json.gz",
+    "line_sha256": "95a9d43687aadad1e83c476f77cb38ac08754e6082a00acd0a0ddfe214e94458"
+   },
+   {
+    "path": "muse-resume/pipeline/ledger/t13/A_13_d0_L7.json.gz",
+    "line_sha256": "15bed4d7552f1ecc93c365841769f5c6f28a2808a6a9f45d16c8673c1e0ef569"
+   },
+   {
+    "path": "muse-resume/pipeline/ledger/t13/A_13_d0_L8.json.gz",
+    "line_sha256": "085fe07044e065ae8ee7beba09909250daf17c98f9ccb74291798017af64ea93"
+   },
+   {
+    "path": "muse-resume/pipeline/ledger/t13/A_13_d1_L4.json.gz",
+    "line_sha256": "56885345f7165b6b76301b4ec14fa2ceb080d6774c74a7cd4f8551f4a62516cf"
+   },
+   {
+    "path": "muse-resume/pipeline/ledger/t13/A_13_d1_L5.json.gz",
+    "line_sha256": "65f929ef0608903c2ee103e8cfe448287a0da3a7be375fd44e3145617cc0ca84"
+   },
+   {
+    "path": "muse-resume/pipeline/ledger/t13/A_13_d1_L6.json.gz",
+    "line_sha256": "d2b03cef3015e7f7e092fc564736efe8bb40868e766fb580d46f186e17684a1b"
+   },
+   {
+    "path": "muse-resume/pipeline/ledger/t13/A_13_d1_L8.json.gz",
+    "line_sha256": "8b2c795a521212784e41483d7d19decd8177c87b6ab3ce36571c12bd3e306ddc"
+   },
+   {
+    "path": "muse-resume/pipeline/ledger/t13/B_13_d0_L4.json.gz",
+    "line_sha256": "4db6423e5660261f7047452d16a68acc1bf5156f9c3716a143ebfc58d99dc6f2"
+   },
+   {
+    "path": "muse-resume/pipeline/ledger/t13/B_13_d0_L5.json.gz",
+    "line_sha256": "7ad20d8ccd2fb39ee87f571acef88e6f450d7576d3ecd23563241cfa90835015"
+   },
+   {
+    "path": "muse-resume/pipeline/ledger/t13/B_13_d0_L6.json.gz",
+    "line_sha256": "a6241709d503feff27b2c52cf7c0a64b518873b31881d91672a6d857295a2436"
+   },
+   {
+    "path": "muse-resume/pipeline/ledger/t13/B_13_d0_L8.json.gz",
+    "line_sha256": "03b6982cfbe761042d13e33b0c9db5c1f9c9ec890ebfe0037ab759be5929f039"
+   },
+   {
+    "path": "muse-resume/pipeline/ledger/t13/B_13_d1_L5.json.gz",
+    "line_sha256": "8fbd9e2218f9cc1ccf1e440907bdde48596fba7b45273fe51a0a3edfe803f76f"
+   },
+   {
+    "path": "muse-resume/pipeline/ledger/t13/B_13_d1_L6.json.gz",
+    "line_sha256": "3fda4aa74c4c180751a2bbed1509f212e50ae5cbbdc7d2f089966806c1e76b30"
+   },
+   {
+    "path": "muse-resume/pipeline/ledger/t13/B_13_d1_L7.json.gz",
+    "line_sha256": "126dc79a5bc9c4fb52ba34b5b864b0a792ba9d983a34f028b8f9d2738fd13961"
+   },
+   {
+    "path": "muse-resume/pipeline/ledger/t13/B_13_d1_L8.json.gz",
+    "line_sha256": "05d6d8fd29eea8dec60b000367165acea78ecfb2e8c2574f3cdec278a3e65d6c"
+   }
+  ],
   "recheck": {
    "path": "certificates/recert_results.jsonl",
-   "sha256": "87eb65673d5ece48123bff44ccacb3d2848d8fce4d1f8d1e3893680f4dff8875",
-   "records": 5
+   "sha256": "4822cb11c7ce181fcd39efdd27e83e45c36014074a1ddb1f4c856595428ec1a3",
+   "records": 1300
   }
  },
  "certified": [
@@ -154,9 +220,7 @@
    "undecided_cells": [],
    "conflicting_cells": [],
    "cells_sha256": "6921ddcb488be5a691a0cfb1655343b58142d857b59b5cebeda81283ce9f1586"
-  }
- ],
- "not_certified": [
+  },
   {
    "t": 12,
    "degrees": "26-28",
@@ -164,91 +228,28 @@
    "cells_with_records": 26,
    "survivors": 51471,
    "empty_inline": 51449,
-   "empty_recheck": 0,
-   "undecided": 22,
+   "empty_recheck": 22,
+   "undecided": 0,
    "found": 0,
-   "undecided_cells": [
-    {
-     "case": "A",
-     "delta": 1,
-     "L": 2,
-     "undecided": 3,
-     "budget_exceeded": 3
-    },
-    {
-     "case": "A",
-     "delta": 1,
-     "L": 3,
-     "undecided": 3,
-     "budget_exceeded": 3
-    },
-    {
-     "case": "B",
-     "delta": 1,
-     "L": 2,
-     "undecided": 3,
-     "budget_exceeded": 3
-    },
-    {
-     "case": "B",
-     "delta": 1,
-     "L": 3,
-     "undecided": 13,
-     "budget_exceeded": 13
-    }
-   ],
+   "undecided_cells": [],
    "conflicting_cells": [],
-   "reason": "22 survivors undecided"
-  },
+   "cells_sha256": "213541d22c2dff753068c1fc92c86f94439dc1572be992db90f105f1a3c2834f"
+  }
+ ],
+ "not_certified": [
   {
    "t": 13,
    "degrees": "28-30",
    "cells": 28,
-   "cells_with_records": 10,
-   "survivors": 140193,
-   "empty_inline": 139094,
-   "empty_recheck": 0,
-   "undecided": 1099,
+   "cells_with_records": 26,
+   "survivors": 447701,
+   "empty_inline": 446561,
+   "empty_recheck": 1140,
+   "undecided": 0,
    "found": 0,
-   "undecided_cells": [
-    {
-     "case": "A",
-     "delta": 1,
-     "L": 2,
-     "undecided": 19,
-     "budget_exceeded": 19
-    },
-    {
-     "case": "A",
-     "delta": 1,
-     "L": 3,
-     "undecided": 69,
-     "budget_exceeded": 69
-    },
-    {
-     "case": "B",
-     "delta": 1,
-     "L": 2,
-     "undecided": 20,
-     "budget_exceeded": 20
-    },
-    {
-     "case": "B",
-     "delta": 1,
-     "L": 3,
-     "undecided": 357,
-     "budget_exceeded": 357
-    },
-    {
-     "case": "B",
-     "delta": 1,
-     "L": 4,
-     "undecided": 634,
-     "budget_exceeded": 634
-    }
-   ],
+   "undecided_cells": [],
    "conflicting_cells": [],
-   "reason": "18 cells without a ledger record; 1099 survivors undecided"
+   "reason": "2 cells without a ledger record"
   },
   {
    "t": 14,

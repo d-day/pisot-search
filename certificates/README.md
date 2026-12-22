@@ -21,7 +21,7 @@ python3 cluster/generate_certificates.py
 
 ## Row certification (dashboard CERTIFIED lock)
 
-[`docs/certified_rows.json`](../docs/certified_rows.json) lists which half-degree rows $t$ are certified. [`cluster/certify_rows.py`](../cluster/certify_rows.py) builds it from two committed files only: the ledger (`muse-resume/pipeline/q_search_results.jsonl`) and the recheck evidence (`certificates/recert_results.jsonl`, lines written by `muse-resume/pipeline/recertify.py`). A row is certified when:
+[`docs/certified_rows.json`](../docs/certified_rows.json) lists which half-degree rows $t$ are certified. [`cluster/certify_rows.py`](../cluster/certify_rows.py) builds it from committed files only: the ledger (`muse-resume/pipeline/q_search_results.jsonl` plus the per-cell gzip files in `muse-resume/pipeline/ledger/`, for cells too large for one file) and the recheck evidence (`certificates/recert_results.jsonl`, lines written by `muse-resume/pipeline/recertify.py`). A row is certified when:
 
 1. every cell in the search universe for that $t$ has a ledger record;
 2. duplicate records of a cell agree (same `Q_count`, same survivor set);
