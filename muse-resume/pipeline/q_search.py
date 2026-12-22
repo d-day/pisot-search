@@ -272,12 +272,35 @@ def filter_lines(case, t, delta, L, lines, trace_k=2, timing=None):
       amgm_sec       reconstruct_A + exact factored amgm_filter
       lll_sec        inline LLL certification of survivors
     """
+    survivors, stats, _ = _filter_from(case, t, delta, L, lines, trace_k=trace_k,
+                                       timing=timing)
+    return survivors, stats
+
+
+def _filter_from(case, t, delta, L, lines, trace_k=2, timing=None, start=0,
+                 stats=None, after_line=None, should_stop=None):
+    """filter_lines from line `start` on, adding to `stats`.
+
+    Lines are checked one at a time and each one's result depends on that line
+    alone, so a check stopped after line i and continued from i+1 gives exactly
+    the survivors and counts of an unbroken one.  after_line(i, new_survivors,
+    stats) runs after each line (i is the next line to check); should_stop() is
+    asked before each line.  Returns (survivors, stats, next_line):
+    next_line == len(lines) means every line was checked.
+    """
     d = degree_d(case, t, delta)
     survivors = []
-    stats = {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
+    stats = dict(stats) if stats else {'prefilter_rejected': 0, 'mod2_rejected': 0,
+                                       'exact_checked': 0}
     clock = time.perf_counter
     t_pre = t_amgm = t_lll = 0.0
-    for ln in lines:
+    i = start
+    while i < len(lines):
+        if should_stop is not None and should_stop():
+            break
+        ln = lines[i]
+        i += 1
+        n_before = len(survivors)
         c0 = clock()
         Qc = [int(x) for x in ln.split()]
         # Exact mod-2 theorem: case B, even d (delta==0) => 2|Q(0) (and Q(4)==Q(0) mod 4).
@@ -318,11 +341,178 @@ def filter_lines(case, t, delta, L, lines, trace_k=2, timing=None):
                         rec['lll_status'] = 'ERROR'
                     t_lll += clock() - c2
                 survivors.append(rec)
+        if after_line is not None:
+            after_line(i, survivors[n_before:], stats)
     if timing is not None:
         timing['prefilter_sec'] = timing.get('prefilter_sec', 0.0) + t_pre
         timing['amgm_sec'] = timing.get('amgm_sec', 0.0) + t_amgm
         timing['lll_sec'] = timing.get('lll_sec', 0.0) + t_lll
-    return survivors, stats
+    return survivors, stats, i
+
+
+# ---------- resumable survivor check ----------
+# A stop used to throw away every survivor check in progress: the piece's result
+# reached the split state only when all its Q lines were checked, and the pool
+# process doing it could not be told to stop.  The 2026-12-22 test runs lost
+# 135-1,300 core-seconds per stop that way and ran past systemd's 75 s stop limit.
+# Now the check saves its place as it goes and stops between two lines.
+#
+# Set in each pool process by worker.py: a multiprocessing.Event the worker sets
+# when it drains.  None (scripts, tests) means a check never stops early.
+FILTER_STOP = None
+# How often a running check appends its progress (seconds).  A crash loses at
+# most this much checking plus the line in hand; a stop loses only that line.
+FILTER_SAVE_SEC = 1.0
+FILTER_PROGRESS_VERSION = 1
+_CODE_ID = None
+
+
+def _code_id():
+    """Fingerprint of the code that produces Q lines and survivor results:
+    enum_q, this file and pisot_solver.py.  Saved progress made by any other
+    version is never reused."""
+    global _CODE_ID
+    if _CODE_ID is None:
+        h = hashlib.sha256()
+        for p in (ENUM_Q, os.path.abspath(__file__), os.path.join(BASE, 'pisot_solver.py')):
+            h.update(os.path.basename(p).encode() + b'\0')
+            try:
+                with open(p, 'rb') as f:
+                    h.update(f.read())
+            except OSError:
+                h.update(b'missing')
+        _CODE_ID = h.hexdigest()[:16]
+    return _CODE_ID
+
+
+def _check_settings(trace_k):
+    """Everything besides the Q lines that decides a survivor check's result."""
+    return {'code': _code_id(), 'trace_k': trace_k, 'research': research_settings(),
+            'inline_lll': os.environ.get('STAGE2_INLINE_LLL', '1') != '0',
+            'lll_nodes': INLINE_LLL_NODES}
+
+
+def _stop_requested():
+    ev = FILTER_STOP
+    return ev is not None and ev.is_set()
+
+
+def _load_filter_progress(path, ident):
+    """(next_line, stats, survivors) saved by an earlier check with the same
+    ident, else None.  A torn last line (crash mid-write) is ignored."""
+    try:
+        with open(path) as f:
+            raw = f.read().split('\n')
+    except OSError:
+        return None
+    try:
+        head = json.loads(raw[0])
+    except (ValueError, IndexError):
+        return None
+    if head.get('v') != FILTER_PROGRESS_VERSION or head.get('ident') != ident:
+        return None
+    nxt, stats, surv = 0, None, []
+    for ln in raw[1:]:
+        if not ln.strip():
+            continue
+        try:
+            rec = json.loads(ln)
+            rec_i, rec_stats, rec_surv = int(rec['i']), dict(rec['stats']), list(rec['surv'])
+        except (ValueError, KeyError, TypeError):
+            break
+        if rec_i < nxt:
+            break
+        nxt, stats = rec_i, rec_stats
+        surv += rec_surv
+    return nxt, stats, surv
+
+
+def filter_lines_resumable(case, t, delta, L, lines, progress_path, ident,
+                           trace_k=2, timing=None):
+    """filter_lines that continues from, and keeps up, a progress file.
+
+    Returns (survivors, stats, done, resumed_from).  done is False when the
+    worker asked it to stop (FILTER_STOP); the progress file then holds every
+    line checked so far, and the next call with the same ident picks up at the
+    next line.  ident must cover everything the result depends on, including
+    the exact Q lines; saved progress for any other ident is discarded.
+    """
+    ident = dict(ident, n_lines=len(lines),
+                 lines_sha=hashlib.sha256('\n'.join(lines).encode()).hexdigest()[:16])
+    got = _load_filter_progress(progress_path, ident)
+    start, stats, prior = got if got else (0, None, [])
+    if start > len(lines):
+        start, stats, prior = 0, None, []
+    # Rewrite compactly (header + one record), so later appends never follow a
+    # torn line and the file stays small however often the check is resumed.
+    text = json.dumps({'v': FILTER_PROGRESS_VERSION, 'ident': ident}) + '\n'
+    if start:
+        text += json.dumps({'i': start, 'stats': stats, 'surv': prior}) + '\n'
+    _atomic_write(progress_path, text)
+    pend = {'i': start, 'surv': [], 'at': time.monotonic()}
+    f = open(progress_path, 'a')
+
+    def save(i, stats_now):
+        f.write(json.dumps({'i': i, 'stats': stats_now, 'surv': pend['surv']}) + '\n')
+        f.flush()
+        pend['i'], pend['surv'], pend['at'] = i, [], time.monotonic()
+
+    def after_line(i, new, stats_now):
+        pend['surv'] += new
+        if time.monotonic() - pend['at'] >= FILTER_SAVE_SEC:
+            save(i, stats_now)
+
+    try:
+        surv, stats, nxt = _filter_from(case, t, delta, L, lines, trace_k=trace_k,
+                                        timing=timing, start=start, stats=stats,
+                                        after_line=after_line,
+                                        should_stop=_stop_requested)
+        if nxt > pend['i'] or pend['surv']:
+            save(nxt, stats)
+    finally:
+        f.close()
+    return prior + surv, stats, nxt >= len(lines), start
+
+
+def _enum_meta_path(pdir, tag):
+    return os.path.join(pdir, tag + '.enum.json')
+
+
+def _filter_progress_path(pdir, tag):
+    return os.path.join(pdir, tag + '.filter.jsonl')
+
+
+def _spec_tag(spec):
+    return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _saved_enum(pdir, tag, ident):
+    """Q lines and enum_q results of a piece whose search already finished
+    with the same settings (it was stopped during its survivor check), or None."""
+    try:
+        with open(_enum_meta_path(pdir, tag)) as f:
+            meta = json.load(f)
+        if meta.get('ident') != ident:
+            return None
+        with open(os.path.join(pdir, tag + '.txt')) as f:
+            lines = [ln for ln in f.read().splitlines() if ln.strip()]
+    except (OSError, ValueError):
+        return None
+    if len(lines) != meta.get('Q_count'):
+        return None
+    return lines, meta.get('stderr', ''), int(meta.get('nodes', 0)), meta.get('resume_cursor')
+
+
+def clear_saved_check(case, t, delta, L, spec):
+    """Remove a merged piece's saved search results and check progress.  Its Q
+    lines (<tag>.txt) stay: the A1 qcache is built from them."""
+    pdir = _parts_dir(case, t, delta, L)
+    tag = _spec_tag(spec)
+    for p in (_enum_meta_path(pdir, tag), _filter_progress_path(pdir, tag)):
+        try:
+            os.remove(p)
+        except OSError:
+            pass
 
 # ---------- enumeration with Q-cache dedupe + checkpoint ----------
 def _qcache_path(t, L, ceil, mode='A1B0', trace_k=2):
@@ -798,10 +988,23 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
     if (case, delta) in (('A', 1), ('B', 0)) and \
             state['subtasks_done'] == 0 and state['Q_count'] == 0 and \
             os.path.exists(qp) and not state.get('cache_checked'):
-        state['cache_checked'] = True
         lines = [ln for ln in open(qp).read().splitlines() if ln.strip()]
         t0 = time.time()
-        surv, stats = filter_lines(case, t, delta, L, lines, trace_k=trace_k)
+        # This checks a whole cell's Q lines in one go, often the longest
+        # survivor check of all, so it saves its place and stops the same way.
+        pdir = _parts_dir(case, t, delta, L)
+        os.makedirs(pdir, exist_ok=True)
+        prog = os.path.join(pdir, 'qcache.filter.jsonl')
+        ident = dict(_check_settings(trace_k), qcache=os.path.basename(qp),
+                     case=case, delta=delta)
+        surv, stats, done, _ = filter_lines_resumable(
+            case, t, delta, L, lines, prog, ident, trace_k=trace_k)
+        if not done:
+            # Nothing merged and nothing saved to the split state: the next
+            # run takes the qcache path again and continues from `prog`.
+            state['elapsed'] += time.time() - t0
+            return 'paused', state
+        state['cache_checked'] = True
         _append_survivors(state, surv)
         for k in stats: state['stats'][k] += stats[k]
         state['Q_count'] = len(lines)
@@ -810,6 +1013,10 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
         state['qcache_hit'] = True
         state['elapsed'] += time.time() - t0
         _save_split(state)
+        try:
+            os.remove(prog)
+        except OSError:
+            pass
         return 'cache_complete', state
     if not state['queue']:
         if state.get('pending_atomic'):
@@ -875,32 +1082,53 @@ def run_spec_isolated(case, t, delta, L, spec, eff_timeout, trace_k=2):
     mode = _enum_q_mode(case, delta)
     t0 = time.time()
     c0 = time.perf_counter()
+    pdir = _parts_dir(case, t, delta, L)
+    tag = _spec_tag(spec)
+    # Same piece, same search settings: a saved search result can stand in for
+    # running enum_q again (the piece was stopped during its survivor check).
+    ident = dict(_check_settings(trace_k), spec=spec, mode=mode, ceil=str(ceil),
+                 enum_q_version=ENUM_Q_VERSION)
+    saved = _saved_enum(pdir, tag, ident)
     # 'phases' is measurement only (read by worker.py's shadow ledger); it is
     # never merged into split state or the results ledger.
-    try:
-        lines, stderr, nodes, resume_cursor = _run_enum_q(
-            t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k)
-    except EnumTimeout:
-        return {'status': 'timeout', 'spec': spec, 'elapsed': time.time() - t0,
-                'phases': {'enum_sec': time.perf_counter() - c0,
-                           't_end': time.time()}}
-    except EnumError as e:
-        return {'status': 'error', 'spec': spec, 'elapsed': time.time() - t0,
-                'error': repr(e),
-                'phases': {'enum_sec': time.perf_counter() - c0,
-                           't_end': time.time()}}
-    c1 = time.perf_counter()
-    pdir = _parts_dir(case, t, delta, L)
-    os.makedirs(pdir, exist_ok=True)
-    tag = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:16]
-    _atomic_write(os.path.join(pdir, tag + '.txt'),
-                  '\n'.join(lines) + ('\n' if lines else ''))
-    c2 = time.perf_counter()
+    if saved is not None:
+        lines, stderr, nodes, resume_cursor = saved
+        c1 = c2 = time.perf_counter()
+    else:
+        try:
+            lines, stderr, nodes, resume_cursor = _run_enum_q(
+                t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k)
+        except EnumTimeout:
+            return {'status': 'timeout', 'spec': spec, 'elapsed': time.time() - t0,
+                    'phases': {'enum_sec': time.perf_counter() - c0,
+                               't_end': time.time()}}
+        except EnumError as e:
+            return {'status': 'error', 'spec': spec, 'elapsed': time.time() - t0,
+                    'error': repr(e),
+                    'phases': {'enum_sec': time.perf_counter() - c0,
+                               't_end': time.time()}}
+        c1 = time.perf_counter()
+        os.makedirs(pdir, exist_ok=True)
+        _atomic_write(os.path.join(pdir, tag + '.txt'),
+                      '\n'.join(lines) + ('\n' if lines else ''))
+        # Written after the Q lines, so its presence means they are complete.
+        _atomic_write(_enum_meta_path(pdir, tag), json.dumps(
+            {'ident': ident, 'Q_count': len(lines), 'nodes': nodes,
+             'resume_cursor': resume_cursor, 'stderr': stderr[-4000:]}))
+        c2 = time.perf_counter()
     phases = {'enum_sec': c1 - c0, 'qparts_sec': c2 - c1}
-    surv, stats = filter_lines(case, t, delta, L, lines, trace_k=trace_k,
-                               timing=phases)
+    surv, stats, done, filter_from = filter_lines_resumable(
+        case, t, delta, L, lines, _filter_progress_path(pdir, tag), ident,
+        trace_k=trace_k, timing=phases)
     phases['filter_sec'] = time.perf_counter() - c2
     phases['t_end'] = time.time()
+    resumed = {**({'enum_reused': True} if saved is not None else {}),
+               **({'filter_from': filter_from} if filter_from else {})}
+    if not done:
+        # Stopped between two lines; everything checked so far is saved.  The
+        # piece stays queued and its next run continues from here.
+        return {'status': 'paused', 'spec': spec, 'Q_count': len(lines),
+                'elapsed': time.time() - t0, 'phases': phases, **resumed}
     # Research counters (measurement only, like 'phases'): present only when a
     # research switch such as ENUM_Q_CUBE_PAIR was on in enum_q.
     cp = re.search(r'cube_pair_mode=(\d+) cube_pair_cuts=(\d+)', stderr)
@@ -908,6 +1136,7 @@ def run_spec_isolated(case, t, delta, L, spec, eff_timeout, trace_k=2):
              if cp else {})
     return {
         **extra,
+        **resumed,
         'status': 'resumed' if resume_cursor else 'done',
         'resume_cursor': resume_cursor,
         'spec': spec,
@@ -926,6 +1155,12 @@ def apply_spec_outcome(state, outcome, trace_k=2):
     case, t, delta, L = state['case'], state['t'], state['delta'], state['L']
     ceil = ceiling(case, t, delta, L, trace_k=trace_k)
     spec = outcome['spec']
+    if outcome['status'] == 'paused':
+        # Stopped mid survivor check: nothing to merge yet.  The spec stays
+        # queued; its saved search and check progress are picked up next time.
+        state['elapsed'] += outcome['elapsed']
+        _save_split(state)
+        return 'paused', state
     # Remove the completed/timed-out spec from state['queue']
     try:
         state['queue'].remove(spec)
@@ -958,12 +1193,16 @@ def apply_spec_outcome(state, outcome, trace_k=2):
         state['queue'][0:0] = _continue_specs(spec, outcome['resume_cursor'],
                                               t, L, ceil)
         _save_split(state)
+        # Only after the merge is saved: a crash before this line reruns
+        # nothing, as the spec has already left the saved queue.
+        clear_saved_check(case, t, delta, L, spec)
         return 'resumed', state
     state['subtasks_done'] += 1
     if not state['queue'] and not state['pending_atomic']:
         state['complete'] = True
         _assemble_qcache(case, t, delta, L, trace_k=trace_k)
     _save_split(state)
+    clear_saved_check(case, t, delta, L, spec)
     return ('complete' if state['complete'] else 'subtask_done'), state
 
 def _assemble_qcache(case, t, delta, L, trace_k=2):
