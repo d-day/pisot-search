@@ -481,9 +481,7 @@ def main():
         shadow.emit('task_quarantined', **_task_fields(key), reason=str(reason)[:500])
         # Topic from PISOT_NTFY_TOPIC or NTFY_TOPIC; unset sends nothing. Never raises.
         import pisot_ntfy
-        pisot_ntfy.send('task quarantined',
-                        f'{key}\n3 errors in a row;\nother tasks continue\n{str(reason)[:200]}',
-                        priority='high', tags='warning')
+        pisot_ntfy.send_notice(pisot_ntfy.task_quarantined(key, reason))
 
     recert_procs = []
 

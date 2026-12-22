@@ -61,18 +61,19 @@ run budget
 check "budget stop exits 75" "$RC" 75
 check "budget stop powers off" "$(cat "$T/sudo.log")" poweroff
 check "budget stop has no grace period" "$(has wind_down)" 0
-check "budget stop: the guard's notice is the last word" "$(has '--title powered off')" 0
+check "budget stop: the guard's notice is the last word" "$(has 'pisot_ntfy.py powered_off')" 0
 check "budget stop never marks the job done" "$([ -f "$PISOT_DATA/job_done" ] && echo yes)" ""
 
 run operator
 check "operator stop exits 75" "$RC" 75
 check "operator stop does not power off" "$(cat "$T/sudo.log")" ""
-check "operator stop sends no powered-off notice" "$(has '--title powered off')" 0
+check "operator stop sends no powered-off notice" "$(has 'pisot_ntfy.py powered_off')" 0
 
 run operator op_shutdown SYSTEM_STATE=stopping
 check "machine shutdown exits 75" "$RC" 75
-check "machine shutdown sends powered off" "$(has '--title powered off')" 1
-check "it says why" "$(has 'Machine shut down')" 1
+check "machine shutdown sends powered off" "$(has 'pisot_ntfy.py powered_off')" 1
+check "it says why" "$(has 'reason=machine shut down headline=powered off')" 1
+check "with the spend and budget" "$(has "data=$PISOT_DATA budget=15")" 1
 
 run done done WORKER_RC=0
 check "job done exits 0" "$RC" 0
@@ -80,45 +81,53 @@ check "job done is marked" "$([ -f "$PISOT_DATA/job_done" ] && echo yes)" yes
 check "job done waits out the grace period" "$(has '--headline job done --detail')" 1
 check "grace period is 30 min by default" "$(has '--grace-min 30 ')" 1
 check "job done then powers off" "$(cat "$T/sudo.log")" poweroff
-check "one notice, not two (grace notice doubles as job done)" "$(has '--title job done')" 0
-check "powered off after the grace period" "$(has '--title powered off')" 1
-check "it says the grace period is over" "$(has 'Grace period over')" 1
+check "one notice, not two (grace notice doubles as job done)" "$(has 'pisot_ntfy.py job_done')" 0
+check "powered off after the grace period" "$(has 'pisot_ntfy.py powered_off')" 1
+check "it says the grace period is over" "$(has 'reason=grace period over')" 1
 check "no fleet claim without a queue" "$(has 'FLEET DONE')" 0
-check "startup notice sent" "$(has '--title started')" 1
+check "startup notice sent" "$(has 'pisot_ntfy.py started commit=')" 1
+check "startup notice: range, workers, budget" "$(has 'tmin=1 tmax=0 workers=1 machine=x rate= budget=15')" 1
 
 run done done
 check "restarted done node exits 0" "$RC" 0
 check "restarted done node waits out a grace period" "$(has '--headline job done earlier')" 1
 check "restarted done node powers off" "$(cat "$T/sudo.log")" poweroff
-check "no second startup notice" "$(has '--title started')" 0
+check "no second startup notice" "$(has 'pisot_ntfy.py started')" 0
 
 run done done_nopower WORKER_RC=0 PISOT_POWEROFF_WHEN_DONE=0
 check "done without poweroff exits 0" "$RC" 0
-check "done without poweroff sends job done" "$(has '--title job done ')" 1
+check "done without poweroff sends job done" "$(has 'pisot_ntfy.py job_done detail=t=1..0 finished fleet=0')" 1
 check "done without poweroff stays up" "$(cat "$T/sudo.log")" ""
 
 run done done_nograce WORKER_RC=0 PISOT_IDLE_GRACE_MIN=0
 check "grace 0 skips the wait" "$(has wind_down)" 0
-check "grace 0 says off now" "$(has '--title job done, off now')" 1
+check "grace 0 says off now" "$(has 'reason=t=1..0 finished headline=job done, off now priority=default')" 1
 check "grace 0 powers off" "$(cat "$T/sudo.log")" poweroff
-check "grace 0: one notice" "$(grep -c -- '--title' "$T/calls.log")" 2   # started + off now
+check "grace 0: one notice" "$(grep -c -- 'pisot_ntfy.py' "$T/calls.log")" 2   # started + off now
 
 run done fleet WORKER_RC=0 PISOT_S3_QUEUE=s3://b/q FLEET=won
 check "first node to finish announces the fleet" \
-  "$(has '--headline FLEET DONE --detail t=1..0: all 263 cells --grace-min 30 --priority high --tags tada')" 1
+  "$(has '--headline FLEET DONE --detail 263 cells finished (t=1..0) --grace-min 30 --priority high --tags tada')" 1
 run done fleet_lost WORKER_RC=0 PISOT_S3_QUEUE=s3://b/q
 check "other nodes just say job done" \
   "$(has '--headline job done --detail t=1..0 finished --grace-min 30 --priority default')" 1
 
 run grace_cap grace_cap WORKER_RC=0
 check "budget cap during the grace period powers off" "$(cat "$T/sudo.log")" poweroff
-check "budget cap during the grace period: no extra notice" "$(has '--title powered off')" 0
+check "budget cap during the grace period: no extra notice" "$(has 'pisot_ntfy.py powered_off')" 0
 
 run idle idle WORKER_RC=76
 check "idle exits 0 after the grace period" "$RC" 0
-check "idle waits out the grace period" "$(has '--headline idle --detail Others hold')" 1
+check "idle waits out the grace period" \
+  "$(has '--headline idle --detail other nodes hold the remaining cells --grace-min 30 --priority default --tags zzz')" 1
 check "idle powers off" "$(cat "$T/sudo.log")" poweroff
 check "idle never marks the job done" "$([ -f "$PISOT_DATA/job_done" ] && echo yes)" ""
+
+mkdir -p "$T/data_idle3"
+echo "idle 600s: remaining cells are leased by other nodes ['A13 d1 L7', 'B13 d1 L4', 'B13 d1 L5']; job NOT finished" \
+  > "$T/data_idle3/worker.log"
+run idle idle3 WORKER_RC=76
+check "idle says how many cells others hold" "$(has '--detail 3 cells still held by other nodes')" 1
 
 run idle idle_keep WORKER_RC=76 PISOT_POWEROFF_WHEN_IDLE=0
 check "idle without poweroff exits 76" "$RC" 76
@@ -128,21 +137,21 @@ check "idle without poweroff stays up" "$(cat "$T/sudo.log")" ""
 run grace_stop grace_stop WORKER_RC=0
 check "stop during the grace period exits 0" "$RC" 0
 check "stop during the grace period does not power off" "$(cat "$T/sudo.log")" ""
-check "service stop during the grace period: no off notice" "$(has '--title powered off')" 0
+check "service stop during the grace period: no off notice" "$(has 'pisot_ntfy.py powered_off')" 0
 run grace_stop grace_shutdown WORKER_RC=0 SYSTEM_STATE=stopping
-check "machine shutdown during the grace period sends powered off" "$(has '--title powered off')" 1
+check "machine shutdown during the grace period sends powered off" "$(has 'pisot_ntfy.py powered_off reason=machine shut down')" 1
 
 run crash crash WORKER_RC=9
 check "crash exits with the worker's status" "$RC" 9
-check "crash sends a notice" "$(has '--title worker crashed')" 1
+check "crash sends a notice" "$(has "pisot_ntfy.py worker_crashed rc=9 recent=1 log=$PISOT_DATA/worker.log")" 1
 check "crash does not power off" "$(cat "$T/sudo.log")" ""
 run crash crash WORKER_RC=9
-check "second crash within 30 min sends no notice" "$(has '--title worker crashed')" 0
+check "second crash within 30 min sends no notice" "$(has 'pisot_ntfy.py worker_crashed')" 0
 
 mkdir -p "$T/data_loop"; now=$(date +%s)
 for _ in 1 2 3 4 5 6 7 8; do echo "$now 9"; done > "$T/data_loop/crashes.log"   # 8 recent crashes
 run crash loop WORKER_RC=9
-check "crash loop waits out the grace period" "$(has '--headline crash loop')" 1
+check "crash loop waits out the grace period" "$(has '--headline crash loop --detail 9 crashes in the last 15 min')" 1
 check "crash loop powers off" "$(cat "$T/sudo.log")" poweroff
 
 [ $FAIL = 0 ] && echo "all passed" || { cat "$T/out"; exit 1; }

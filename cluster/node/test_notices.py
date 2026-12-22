@@ -1,6 +1,7 @@
 """Tests for the node's phone notices and its grace period before poweroff.
 
-Covers muse-resume/pipeline/pisot_ntfy.py (topic, titles, requests),
+Covers muse-resume/pipeline/pisot_ntfy.py (topic, titles, requests, the
+wording and layout of every notice, and that run.sh/update.sh call it right),
 cluster/node/wind_down.py (countdown, cost, budget cap, stay_up) and the budget
 warnings in cluster/gcp_budget_guard.py. Nothing touches the network: senders
 are replaced with recorders and time is simulated.
@@ -53,27 +54,156 @@ class TestPisotNtfy(unittest.TestCase):
         self.assertFalse(pisot_ntfy.send('x', 'y', env={'PISOT_NTFY_TOPIC': 't'}, opener=op, to=''))
         self.assertEqual(op.requests, [])
 
-    def test_title_names_the_node(self):
-        self.assertEqual(pisot_ntfy.title_for('job done', {'PISOT_NODE_NAME': 'aws-east2'}),
-                         'aws-east2: job done')
+    def test_title_is_the_node(self):
+        self.assertEqual(pisot_ntfy.node_name({'PISOT_NODE_NAME': 'aws-east2'}), 'aws-east2')
         with mock.patch('socket.gethostname', return_value='ip-10-0-0-1'):
-            self.assertEqual(pisot_ntfy.title_for('x', {}), 'ip-10-0-0-1: x')
+            self.assertEqual(pisot_ntfy.node_name({}), 'ip-10-0-0-1')
+
+    def test_emoji_then_headline_then_details(self):
+        self.assertEqual(pisot_ntfy.layout('Fleet done', '263 cells', 'tada'),
+                         '\U0001F389\nFLEET DONE\n263 cells')
+
+    def test_blank_line_between_number_rows_and_word_rows(self):
+        self.assertEqual(
+            pisot_ntfy.space_out('30 s until restart\nlog has details\nfree\n$09.00 spent\n\n5 left'),
+            '30 s until restart\n\nlog has details\nfree\n\n$09.00 spent\n\n5 left')
+        hashes = 'a09135f new version\n14c0979 old version'     # hashes are not numbers
+        self.assertEqual(pisot_ntfy.space_out(hashes), hashes)
 
     def test_request_shape(self):
         op = FakeOpener()
-        env = {'PISOT_NTFY_TOPIC': 'a b', 'PISOT_NODE_NAME': 'n1'}
-        self.assertTrue(pisot_ntfy.send('budget 50% \u2248', 'body \u2248', 'bogus', 'moneybag',
+        env = {'PISOT_NTFY_TOPIC': 'a b', 'PISOT_NODE_NAME': 'n1 \u2248'}
+        self.assertTrue(pisot_ntfy.send('spot interruption', 'body \u2248', 'bogus', 'warning',
                                         env=env, opener=op))
         req = op.requests[0]
         self.assertEqual(req.full_url, 'https://ntfy.sh/a%20b')
-        self.assertEqual(req.get_header('Title'), 'n1: budget 50% ?')   # ASCII-safe
-        self.assertEqual(req.get_header('Priority'), 'default')        # unknown -> default
-        self.assertEqual(req.get_header('Tags'), 'moneybag')
-        self.assertEqual(req.data.decode('utf-8'), 'body \u2248')
+        self.assertEqual(req.get_header('Title'), 'n1 ?')           # ASCII-safe
+        self.assertEqual(req.get_header('Priority'), 'default')    # unknown -> default
+        self.assertIsNone(req.get_header('Tags'))     # would put the emoji in the title
+        self.assertEqual(req.data.decode('utf-8'),
+                         '\u26a0\ufe0f\nSPOT INTERRUPTION\nbody \u2248')
 
     def test_failure_is_swallowed(self):
         self.assertFalse(pisot_ntfy.send('x', 'y', env={'PISOT_NTFY_TOPIC': 't'},
                                          opener=FakeOpener(fail=True)))
+
+
+class TestCatalog(unittest.TestCase):
+    """The wording and layout of every notice (pisot_ntfy's builders)."""
+
+    def test_usd_pads_amounts_to_one_width(self):
+        self.assertEqual(pisot_ntfy.usd([(9.81, 'spent'), (14.25, 'cap'), (None, 'x')]),
+                         ['$09.81 spent', '$14.25 cap'])
+        self.assertEqual(pisot_ntfy.usd([(0.2, 'wait'), (115, 'budget')]),
+                         ['$000.20 wait', '$115.00 budget'])
+        self.assertEqual(pisot_ntfy.usd([(None, 'x')]), [])
+
+    def test_body_drops_none_and_extra_blank_lines(self):
+        self.assertEqual(pisot_ntfy.body('', 'a', None, '', '', ['b', None], '', ''), 'a\n\nb')
+
+    def test_every_example_is_left_aligned_value_first(self):
+        for label, n in pisot_ntfy.EXAMPLES:
+            with self.subTest(label):
+                self.assertTrue(n.body)
+                self.assertEqual(n.text, n.text.encode('ascii').decode())    # titles are ASCII
+                self.assertIn(n.priority, pisot_ntfy.PRIORITIES)
+                for tag in n.tags.split(','):
+                    self.assertIn(tag, pisot_ntfy.EMOJI)
+                for line in n.body.splitlines():
+                    self.assertEqual(line, line.strip())                     # no indents
+                    self.assertNotIn('None', line)
+                    self.assertNotIn('?', line)
+                    self.assertNotRegex(line, r'^\$[0-9.]+$')                # $ always explained
+                    if line.startswith('$') and '/h' not in line.split(' ')[0]:
+                        self.assertRegex(line, r'^\$\d+\.\d\d ')
+
+    def test_dollar_amounts_in_a_block_line_up(self):
+        for label, n in pisot_ntfy.EXAMPLES:
+            for block in n.body.split('\n\n'):
+                widths = {len(l.split(' ')[0]) for l in block.splitlines()
+                          if l.startswith('$') and '/h' not in l.split(' ')[0]}
+                with self.subTest(label):
+                    self.assertLessEqual(len(widths), 1, block)
+
+    def test_started_keeps_only_the_measured_speed(self):
+        bench = ('Bench (32 cores, 2.8s): 6.51M nodes/s (0.20M/vCPU) | '
+                 'ETA ~4.48d | est ~$43.00 (@ $0.40/hr)')
+        n = pisot_ntfy.started('a09135f', 'proof', 12, 13, 32, 'c7i.8xlarge', '0.40', '9.8', '15', bench)
+        self.assertIn('6.51M nodes/s speed test (32 cores, 2.8 s)', n.body)
+        self.assertIn('$09.80 spent so far (est.)', n.body)
+        self.assertNotIn('ETA', n.body)
+        self.assertNotIn('43', n.body)
+        self.assertIn('speed test failed', pisot_ntfy.started('x', 'proof', 1, 0, 4, bench='failed').body)
+        self.assertNotIn('speed test', pisot_ntfy.started('x', 'proof', 1, 0, 4).body)
+
+    def test_update_held_without_inflight(self):
+        n = pisot_ntfy.update_held('aaaaaaa', 'bbbbbbb', 'edited', '')
+        self.assertIn('tracked files were edited on the node', n.body)
+        self.assertNotIn('drain', n.body)
+        self.assertIn('3 tasks in flight', pisot_ntfy.update_held('a', 'b', 'version', '3').body)
+
+    def test_cli_sends_from_key_value_args(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        with open(os.path.join(d, 'cost_state.json'), 'w') as f:
+            json.dump({'cum_usd': 9.494}, f)
+        sent = []
+        with mock.patch.object(pisot_ntfy, 'send_notice', sent.append):
+            self.assertEqual(pisot_ntfy.main(['powered_off', 'reason=grace period over',
+                                              f'data={d}', 'budget=15']), 0)
+            self.assertEqual(pisot_ntfy.main(['no_such_kind']), 2)
+            self.assertEqual(pisot_ntfy.main(['worker_crashed', 'rc=9']), 2)   # missing args
+        [n] = sent
+        self.assertEqual(n.text, 'powered off')
+        self.assertIn('$09.49 spent so far (est.)', n.body)
+        now = pisot_ntfy.powered_off('t=1..2 finished', headline='job done, off now')
+        self.assertEqual(now.text, 'job done')
+        self.assertIn('powering off now', now.body)
+
+    def test_cli_still_takes_the_old_form(self):
+        # A node's old update.sh calls the new file once, right after the checkout.
+        sent = []
+        with mock.patch.object(pisot_ntfy, 'send', lambda *a, **k: sent.append(a)):
+            self.assertEqual(pisot_ntfy.main(['--title', 'code updated', '--priority', 'low',
+                                              '--tags', 'x', 'a -> b']), 0)
+        self.assertEqual(sent, [('code updated', 'a -> b', 'low', 'x')])
+
+    def test_spent_prefers_a_fresh_guard_estimate(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        with open(os.path.join(d, 'cost_state.json'), 'w') as f:
+            json.dump({'cum_usd': 9.0}, f)
+        self.assertEqual(pisot_ntfy.spent_so_far(d), 9.0)
+        with open(os.path.join(d, 'budget_est.json'), 'w') as f:
+            json.dump({'ts': 1000, 'est_usd': 11.0}, f)
+        self.assertEqual(pisot_ntfy.spent_so_far(d, now=1100), 11.0)
+        self.assertEqual(pisot_ntfy.spent_so_far(d, now=5000), 9.0)   # stale estimate
+        self.assertIsNone(pisot_ntfy.spent_so_far(os.path.join(d, 'none')))
+
+    def test_shell_callers_match_the_catalog(self):
+        """Every `notify KIND key=...` in run.sh and update.sh names a builder and
+        only its parameters (plus data=, which fills in the spend)."""
+        import inspect
+        import re
+        found = 0
+        for rel in ('cluster/node/run.sh', 'cluster/node/update.sh'):
+            with open(os.path.join(ROOT, rel)) as f:
+                text = f.read().replace('\\\n', ' ')
+            for kind, rest in re.findall(r'(?m)^[ \t]*notify ([a-z_]+)(.*)$', text):
+                found += 1
+                with self.subTest(f'{rel}: {kind}'):
+                    self.assertIn(kind, pisot_ntfy.KINDS)
+                    params = set(inspect.signature(pisot_ntfy.KINDS[kind]).parameters)
+                    for key in re.findall(r'(?:^|\s)([a-z_]+)=', rest):
+                        self.assertIn(key, params | {'data'})
+        self.assertGreaterEqual(found, 7)
+
+    def test_docs_show_every_example(self):
+        with open(os.path.join(ROOT, 'docs', 'NOTIFICATIONS.md'), encoding='utf-8') as f:
+            docs = f.read()
+        for label, n in pisot_ntfy.EXAMPLES:
+            with self.subTest(label):
+                self.assertIn(pisot_ntfy.render(n), docs)
 
 
 class Clock:
@@ -127,10 +257,14 @@ class TestWindDown(unittest.TestCase):
         self.assertAlmostEqual(c.elapsed_min(), 30, places=2)
         self.assertEqual(len(self.sent), 1)
         title, body, _ = self.sent[0]
-        self.assertEqual(title, 'job done, off in 30m')
-        for want in ('t=12..13 finished', 'Off at ', '30m buffer ~ $0.20', '(at $0.40/h)',
-                     'Spent ~ $9.29 of $15.00', f'touch {self.stay}', 'sudo poweroff'):
+        self.assertEqual(title, 'job done')
+        self.assertIn('30m until power-off', body)
+        for want in ('t=12..13 finished', ' UTC power-off time',
+                     '$00.20 for the 30-minute wait at $0.40/h', '$09.29 spent so far (est.)',
+                     '$15.00 total budget', f'touch {self.stay} keeps it up',
+                     'sudo poweroff powers off now'):
             self.assertIn(want, body)
+        self.assertEqual(body.splitlines()[0], 't=12..13 finished')
 
     def test_budget_cap_shortens_the_grace(self):
         c = Clock()
@@ -140,9 +274,11 @@ class TestWindDown(unittest.TestCase):
         self.assertEqual(self.run_wd(self.args(), c), wind_down.EXIT_GRACE_OVER)
         self.assertAlmostEqual(c.elapsed_min(), 27, places=2)
         title, body, _ = self.sent[0]
-        self.assertEqual(title, 'job done, off in 27m')
-        self.assertIn('27m buffer ~ $0.18', body)
-        self.assertIn('Cut short by budget cap', body)
+        self.assertEqual(title, 'job done')
+        self.assertIn('27m until power-off', body)
+        self.assertIn('$00.18 for the 27-minute wait at $0.40/h', body)
+        self.assertIn('$14.00 spent so far (est.)', body)   # the guard's figure
+        self.assertIn('cut short by the budget cap', body)
 
     def test_stale_or_missing_estimate_is_ignored(self):
         c = Clock()
@@ -159,18 +295,19 @@ class TestWindDown(unittest.TestCase):
             json.dump({'ts': c.now(), 'est_usd': 14.3, 'cap_usd': 14.25, 'rate_usd_h': 0.54}, f)
         self.assertEqual(self.run_wd(self.args(), c), wind_down.EXIT_GRACE_OVER)
         self.assertEqual(c.elapsed_min(), 0)
-        self.assertEqual(self.sent[0][0], 'job done, off now')
+        self.assertEqual(self.sent[0][0], 'job done')
+        self.assertIn('powering off now', self.sent[0][1])
 
     def test_unknown_rate(self):
         self.run_wd(self.args(hourly_usd=0.0), Clock())
-        self.assertIn('30m buffer: cost unknown', self.sent[0][1])
+        self.assertIn('30-minute wait: cost unknown', self.sent[0][1])
 
     def test_stay_up_pauses_then_removal_restarts(self):
         c = Clock(at={5 * 60: lambda: open(self.stay, 'w').close(),
                       65 * 60: lambda: os.remove(self.stay)})
         self.assertEqual(self.run_wd(self.args(), c), wind_down.EXIT_GRACE_OVER)
         self.assertEqual([s[0] for s in self.sent],
-                         ['job done, off in 30m', 'staying up', 'off in 30m'])
+                         ['job done', 'staying up', 'powering off'])
         self.assertEqual(self.sent[1][2], 'low')
         self.assertAlmostEqual(c.elapsed_min(), 95, delta=0.5)
 
@@ -179,9 +316,10 @@ class TestWindDown(unittest.TestCase):
         c = Clock(at={10 * 60: lambda: os.remove(self.stay)})
         self.run_wd(self.args(budget_usd=0.0), c)
         title, body, _ = self.sent[0]
-        self.assertEqual(title, 'job done, staying up')
+        self.assertEqual(title, 'staying up')
+        self.assertIn('job done', body)
         self.assertIn('t=12..13 finished', body)
-        self.assertIn('No budget cap here:', body)
+        self.assertIn('no budget guard: power off by hand', body)
 
     def test_budget_hit_during_grace(self):
         c = Clock(at={12 * 60: lambda: open(self.hit, 'w').close()})
@@ -241,7 +379,7 @@ class TestBudgetGuard(unittest.TestCase):
              mock.patch.object(guard, '_worker_alive', lambda: worker_alive), \
              mock.patch.object(guard.subprocess, 'run', lambda cmd, **k: runs.append(cmd)), \
              mock.patch.object(guard.pisot_ntfy, 'send',
-                               lambda text, body, **k: sent.append((text, k.get('to')))):
+                               lambda text, body, *a, **k: sent.append((text, k.get('to')))):
             try:
                 guard.watch_budget('c7i.8xlarge', 15.0, 'topic', override_hourly=0.40,
                                    idle_kill_min=idle_kill_min, cost_state_path=self.cost,
@@ -254,7 +392,8 @@ class TestBudgetGuard(unittest.TestCase):
     def test_warns_at_50_and_80_once_then_caps(self):
         self.set_cost(1.0)
         sent, runs = self.watch([7.6, 7.7, 12.1, 12.2, 14.3])
-        self.assertEqual([s[0] for s in sent], ['budget 50%', 'budget 80%', 'budget cap, off now'])
+        self.assertEqual([s[0] for s in sent],
+                         ['50% budget alert', '80% budget alert', 'budget cap'])
         self.assertTrue(all(s[1] == 'topic' for s in sent))
         self.assertIn(['sudo', 'poweroff'], runs)
         self.assertTrue(os.path.exists(self.hit))
@@ -271,7 +410,7 @@ class TestBudgetGuard(unittest.TestCase):
     def test_already_past_80_sends_one_warning(self):
         self.set_cost(1.0)
         sent, _ = self.watch([12.5, 12.6], max_ticks=2)
-        self.assertEqual([s[0] for s in sent], ['budget 80%'])
+        self.assertEqual([s[0] for s in sent], ['80% budget alert'])
 
     def test_idle_backstop_waits_while_stay_file_exists(self):
         self.set_cost(1.0)
@@ -281,7 +420,7 @@ class TestBudgetGuard(unittest.TestCase):
             if i == 5 and os.path.exists(self.stay):
                 os.remove(self.stay)
         sent, runs = self.watch([1.0] * 20, worker_alive=False, idle_kill_min=2, on_tick=on_tick)
-        self.assertEqual([s[0] for s in sent], ['idle backstop, off now'])
+        self.assertEqual([s[0] for s in sent], ['idle backstop'])
         self.assertEqual(runs, [['sudo', 'poweroff']])
 
     def test_no_topic_default(self):
@@ -333,7 +472,8 @@ class TestNodeWatch(unittest.TestCase):
         self.assertEqual(len(sent), 1)   # once, though later polls still see it
         title, body, prio = sent[0]
         self.assertEqual((title, prio), ('spot interruption', 'high'))
-        for want in ('AWS will stop it', 'at 14:35 UTC', 'restarts it when'):
+        for want in ('14:35 UTC AWS stops it', 'progress is saved',
+                     'AWS restarts it when capacity returns'):
             self.assertIn(want, body)
 
     def test_aws_terminate(self):
@@ -341,7 +481,7 @@ class TestNodeWatch(unittest.TestCase):
         routes[('GET', '/spot/instance-action')] = [
             (200, '{"action": "terminate", "time": "2026-12-22T14:35:00Z"}')]
         _, sent = self.watch(routes)
-        self.assertIn('It will not come back', sent[0][1])
+        self.assertIn('it will not come back', sent[0][1])
 
     def test_gcp_preempted(self):
         routes = {('GET', '/instance/id'): [(200, '123')],
@@ -349,7 +489,7 @@ class TestNodeWatch(unittest.TestCase):
         cloud, sent = self.watch(routes)
         self.assertEqual(cloud.kind, 'gcp')
         self.assertEqual([s[0] for s in sent], ['spot interruption'])
-        self.assertIn('GCP is preempting it', sent[0][1])
+        self.assertIn('now GCP preempts it', sent[0][1])
 
     def test_no_cloud_no_spot_polling(self):
         meta = FakeMetadata({})
@@ -366,9 +506,9 @@ class TestNodeWatch(unittest.TestCase):
         dw = node_watch.DiskWatch(d, 10, marker)
         use = lambda pct: (lambda path: SimpleNamespace(total=100 * 2**30, free=pct * 2**30))
         self.assertIsNone(dw.check(use(50)))
-        title, body = dw.check(use(5))
-        self.assertEqual(title, 'disk nearly full')
-        self.assertIn('5.0 GB free (5%)', body)
+        n = dw.check(use(5))
+        self.assertEqual(n.text, 'disk nearly full')
+        self.assertIn('5.0 GB free (5%)', n.body)
         self.assertIsNone(dw.check(use(8)))      # still low: no repeat
         self.assertTrue(os.path.exists(marker))
         # a restart remembers it was sent

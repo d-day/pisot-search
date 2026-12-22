@@ -21,7 +21,6 @@ Two modes:
 import argparse
 import json
 import os
-import socket
 import subprocess
 import sys
 import time
@@ -75,9 +74,9 @@ def calc_max_minutes(machine_type, budget_usd, override_hourly=0.0):
     return mins, rate
 
 
-def _ntfy(topic, title, body, priority='default', tags=''):
-    """Title becomes '<node>: <title>'. An empty topic sends nothing."""
-    pisot_ntfy.send(title, body, priority=priority, tags=tags, to=topic or '')
+def _ntfy(topic, notice):
+    """Send a pisot_ntfy notice (wording lives there). An empty topic sends nothing."""
+    pisot_ntfy.send_notice(notice, to=topic or '')
 
 
 def warnings_due(frac, budget_usd, sent):
@@ -157,12 +156,7 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
                         f.write(f'{est_usd:.4f} of {budget_usd:.2f}\n')
                 except OSError as e:
                     print(f'cannot write {hit_file}: {e}', flush=True)
-            _ntfy(
-                ntfy_topic, 'budget cap, off now',
-                f'Spent ~ ${est_usd:.2f}\n95% of ${budget_usd:.2f}\n'
-                f'Progress is checkpointed\nNo grace period at the cap',
-                priority='high', tags='money_with_wings',
-            )
+            _ntfy(ntfy_topic, pisot_ntfy.budget_cap(est_usd, cap_usd, budget_usd))
             subprocess.run(['pkill', '-TERM', '-f', 'worker\\.py'], check=False)
             # worker.py drains in-flight subtasks on SIGTERM (default 30s) and then
             # uploads its checkpoints: wait for it instead of a fixed 5s.
@@ -175,13 +169,7 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
 
         due = warnings_due(frac, budget_usd, sent)
         if due:
-            hours_left = (cap_usd - est_usd) / rate if rate > 0 else 0.0
-            _ntfy(
-                ntfy_topic, f'budget {round(max(due) * 100)}%',
-                f'Spent ~ ${est_usd:.2f}\nof ${budget_usd:.2f} budget\n'
-                f'Stops at ${cap_usd:.2f} (95%)\nin ~{hours_left:.1f}h at ${rate:.2f}/h',
-                tags='moneybag',
-            )
+            _ntfy(ntfy_topic, pisot_ntfy.budget_warning(max(due), est_usd, cap_usd, budget_usd, rate))
             sent.setdefault(f'{budget_usd:.2f}', []).extend(due)
             _write_json(alert_state, sent)
 
@@ -192,12 +180,7 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
             if idle_since is None:
                 idle_since = time.time()
             elif (time.time() - idle_since) >= idle_kill_min * 60:
-                _ntfy(
-                    ntfy_topic, 'idle backstop, off now',
-                    f'No worker for {idle_kill_min}m\nand run.sh did not\n'
-                    f'power off; doing it now\n({socket.gethostname()})',
-                    priority='high', tags='warning',
-                )
+                _ntfy(ntfy_topic, pisot_ntfy.idle_backstop(idle_kill_min))
                 subprocess.run(['sudo', 'poweroff'], check=False)
                 return
 
