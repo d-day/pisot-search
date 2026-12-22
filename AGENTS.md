@@ -99,7 +99,7 @@ Apply the style to new documents, and to living documents (this file, `README.md
 
 ## Reporting results
 
-- **Ground truth:** check progress against `muse-resume/pipeline/q_search_results.jsonl` on an up-to-date `origin/main`. Summaries in `docs/` are dated snapshots and go stale.
+- **Ground truth:** check progress against the committed ledger on an up-to-date `origin/main`: `muse-resume/pipeline/q_search_results.jsonl` plus the per-cell files in `muse-resume/pipeline/ledger/` (cells too large for the main file; `cluster/ledger_archive.py`). Summaries in `docs/` are dated snapshots and go stale.
 - **Undecided survivors:** a survivor marked `BUDGET_EXCEEDED` is undecided. Do not count it as ruled out.
 - **Claim levels:** keep proven, computer-assisted and exploratory claims distinct, as the README does.
 

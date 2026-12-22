@@ -1,5 +1,5 @@
 """Tests for the repository checks. Synthetic data only; no real identifiers."""
-import json, os, subprocess, sys, tempfile, unittest
+import gzip, json, os, subprocess, sys, tempfile, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import check_docs, check_results, check_secrets, check_survivors
@@ -80,6 +80,41 @@ class Results(unittest.TestCase):
         errors, notes = check_results.compare(base, head)
         self.assertEqual(errors, [])
         self.assertEqual(len(notes), 1)
+
+
+def archive(text, name, root=check_results.ARCHIVE):
+    """Write one archived cell file, as cluster/ledger_archive.py does."""
+    t = name.split('_')[1]
+    path = f'{root}/t{t}/{name}.json.gz'
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'wb') as f:
+        f.write(gzip.compress(text.encode('utf-8'), mtime=0))
+    return path
+
+
+class Archive(unittest.TestCase):
+    def setUp(self):
+        self.root = os.path.join(tempfile.mkdtemp(), 'ledger')
+
+    def msgs(self, head=()):
+        rows, _ = check_results.parse('\n'.join(head))
+        problems, _ = check_results.check_archive(rows, self.root)
+        return ' '.join(m for _, m in problems)
+
+    def test_good_cell_passes(self):
+        archive(row(L=5) + '\n', 'B_12_d1_L5', self.root)
+        self.assertEqual(self.msgs([row(L=4)]), '')
+
+    def test_wrong_name_hand_edit_and_overlap(self):
+        archive(row(L=5) + '\n', 'B_12_d1_L6', self.root)                    # wrong file name
+        archive(row(L=7).replace(', ', ',', 1), 'B_12_d1_L7', self.root)     # hand edit
+        archive(row(L=4), 'B_12_d1_L4', self.root)                           # also in the main file
+        archive(row(L=8) + '\n' + row(L=9), 'B_12_d1_L8', self.root)         # two lines
+        with open(f'{self.root}/t12/B_12_d1_L9.json.gz', 'wb') as f:
+            f.write(b'not gzip')
+        m = self.msgs([row(L=4)])
+        for want in ('belongs in', 'json.dumps', 'also in', 'exactly one', 'gzip'):
+            self.assertIn(want, m)
 
 
 class Survivors(unittest.TestCase):
@@ -209,6 +244,18 @@ class EndToEnd(unittest.TestCase):
         open(check_results.PATH, 'w').write(row(L=5) + '\n')
         self.commit('bad')
         self.assertEqual(check_secrets.main(['--base', 'HEAD~1']), 1)
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 1)
+
+    def test_archived_cell_may_be_added_never_changed(self):
+        archive(row(L=5) + '\n', 'B_12_d1_L5')
+        self.commit('archive a cell')
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 0)
+        self.assertEqual(check_survivors.main([]), 1)   # synthetic rows have no A, LB: checked
+        archive(row(L=5, surv=((9, 9),)) + '\n', 'B_12_d1_L5')
+        self.commit('change it')
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 1)
+        subprocess.run(['git', 'rm', '-q', '-r', check_results.ARCHIVE], check=True)
+        self.commit('remove it')
         self.assertEqual(check_results.main(['--base', 'HEAD~1']), 1)
 
     def test_old_secret_not_reported_as_new(self):

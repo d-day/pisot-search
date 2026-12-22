@@ -19,14 +19,18 @@ The same Q saved twice in a row is a note, not a failure, unless the two copies
 disagree about EMPTY and FOUND. Undecided survivors (BUDGET_EXCEEDED, ERROR, no
 status) are counted, never treated as ruled out.
 
+Archived cells (one gzip file per cell under muse-resume/pipeline/ledger/, see
+cluster/ledger_archive.py) are part of the ledger and are checked the same way.
+
 This does not show that the search found every candidate, and it does not redo the
 LLL step. Exit 1 on any failure.
 """
-import argparse, json, os, sys
+import argparse, glob, gzip, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gitdiff import annotate
 
 PATH = 'muse-resume/pipeline/q_search_results.jsonl'
+ARCHIVE = 'muse-resume/pipeline/ledger'
 STATUSES = ('EMPTY', 'FOUND', 'BUDGET_EXCEEDED', 'ERROR', None)
 SHOWN = 20
 
@@ -107,32 +111,45 @@ def check_row(r):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--ledger', default=PATH)
+    ap.add_argument('--archive', default=ARCHIVE, help='per-cell gzip files (skipped if absent)')
     a = ap.parse_args(argv)
     if not os.path.exists(a.ledger):
         print(f'survivor check: {a.ledger} not found; nothing was checked')
         return 1
     rows = total = undecided = fails = 0
-    with open(a.ledger, encoding='utf-8') as f:
-        for line, text in enumerate(f, 1):
-            if not text.strip():
-                continue
-            rows += 1
+
+    def lines():
+        with open(a.ledger, encoding='utf-8') as f:
+            for line, text in enumerate(f, 1):
+                yield a.ledger, line, text
+        for path in sorted(glob.glob(os.path.join(a.archive, 't*', '*.json.gz'))):
             try:
-                r = json.loads(text)
-            except ValueError:
-                problems, repeats, open_ = ['not valid JSON'], 0, 0
-            else:
-                problems, repeats, open_ = check_row(r)
-                if isinstance(r, dict) and isinstance(r.get('survivors'), list):
-                    total += len(r['survivors'])
-            undecided += open_
-            for p in problems:
-                fails += 1
-                if fails <= SHOWN:
-                    annotate('error', a.ledger, line, p)
-            if repeats:
-                name = f'{r["case"]}{r["t"]} d{r["delta"]} L{r["L"]}'
-                print(f'NOTE: {a.ledger}:{line}: {name} lists {repeats} survivors more than once')
+                with gzip.open(path, 'rt', encoding='utf-8') as f:
+                    text = f.read()
+            except (OSError, EOFError, UnicodeDecodeError):
+                text = '<unreadable gzip>'
+            yield path.replace(os.sep, '/'), 1, text
+
+    for where, line, text in lines():
+        if not text.strip():
+            continue
+        rows += 1
+        try:
+            r = json.loads(text)
+        except ValueError:
+            problems, repeats, open_ = ['not valid JSON'], 0, 0
+        else:
+            problems, repeats, open_ = check_row(r)
+            if isinstance(r, dict) and isinstance(r.get('survivors'), list):
+                total += len(r['survivors'])
+        undecided += open_
+        for p in problems:
+            fails += 1
+            if fails <= SHOWN:
+                annotate('error', where, line, p)
+        if repeats:
+            name = f'{r["case"]}{r["t"]} d{r["delta"]} L{r["L"]}'
+            print(f'NOTE: {where}:{line}: {name} lists {repeats} survivors more than once')
     if fails > SHOWN:
         print(f'... and {fails - SHOWN} more')
     print(f'survivor check: {rows} task(s), {total} survivors, {undecided} without a verdict '
