@@ -686,7 +686,7 @@ assert.strictEqual(mk('?ms=5000').POLL_MS, 5000);        // override
 assert.strictEqual(LIVE_SEC_FIXED, null);
 assert.strictEqual(mk('?liveSec=40').LIVE_SEC_FIXED, 40);
 __FUNCS__
-const NOW = 1766300000000;
+let NOW = 1766300000000;
 Date.now = () => NOW;
 const feed = (ageSec, extra) => Object.assign(
   { updated_ms: NOW - ageSec * 1000, updated_ts: Math.floor((NOW - ageSec * 1000) / 1000) }, extra || {});
@@ -705,16 +705,24 @@ assert(isLive({ updated_ts: NOW / 1000 - 120 }));
 assert(!isLive(null) && !isLive({}));
 // Heartbeat beats only on a fresher live publish.
 let lastBeatTs = 0;
-const document = { getElementById: () => null };
+const hbAge = { textContent: '—' };
+const hbRing = { classList: { remove() {}, add() {} }, offsetWidth: 14 };
+const document = { getElementById: id =>
+  id === 'heartbeat-age' ? hbAge : id === 'heartbeat' ? hbRing : null };
 __BEAT__
 const a = feed(1, fast);
 assert.strictEqual(beatHeartbeat([a]), true);
+assert.strictEqual(hbAge.textContent, '1.0s');
 assert.strictEqual(beatHeartbeat([a]), false);            // same publish
 const b = Object.assign({}, a, { updated_ms: a.updated_ms + 400 });
 assert.strictEqual(b.updated_ts, a.updated_ts);           // same second
 assert.strictEqual(beatHeartbeat([b]), true);             // still fresh: beat
+assert.strictEqual(hbAge.textContent, '0.6s');             // counter reset
 assert.strictEqual(beatHeartbeat([feed(60, fast)]), false); // stale: no beat
 assert.strictEqual(beatHeartbeat([]), false);
+NOW += 5000; tickHeartbeatAge();
+assert.strictEqual(hbAge.textContent, '5.6s');             // stall: keeps counting
+NOW -= 5000;
 // Pulse overlay: newer pulse fields win; liveness = later of both windows.
 const full30 = feed(20, { publish_interval_sec: 30, coverage_cells: [1], active_tasks: ['old'] });
 const pl = feed(1, { publish_interval_sec: 1, active_tasks: ['new'], feed: 'status_aws_east2' });
@@ -837,11 +845,13 @@ def test_dashboard_cadence_js():
         m = re.search(r'^function %s\(.*?^\}\n' % name, html, re.S | re.M)
         assert m, name
         funcs.append(m.group(0))
+    tick = re.search(r'^function tickHeartbeatAge\(.*?^\}\n', html, re.S | re.M)
     beat = re.search(r'^function beatHeartbeat\(.*?^\}\n', html, re.S | re.M)
-    assert beat
+    assert tick and beat
+    beat_js = tick.group(0) + beat.group(0)
     script = (JS_TEST.replace('__CONSTS__', '\n  '.join(consts))
               .replace('__FUNCS__', '\n'.join(funcs))
-              .replace('__BEAT__', beat.group(0)))
+              .replace('__BEAT__', beat_js))
     # Top-level `let` bindings from mk('') are the page constants that
     # liveSecFor reads.
     r = subprocess.run(['node', '-e', script], capture_output=True, text=True)
