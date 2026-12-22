@@ -35,6 +35,9 @@ jobs:
       - name: Results ledger guard (fails on hand edits or lost rows)
         if: success() || failure()
         run: make check-results BASE="$BASE"
+      - name: Survivor check (fails if a saved survivor is inconsistent)
+        if: success() || failure()
+        run: make check-survivors
       - name: Docs lint (warnings only)
         if: success() || failure()
         run: make check-docs BASE="$BASE"
