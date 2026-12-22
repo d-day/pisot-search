@@ -5,11 +5,14 @@ Every node sender goes through here, so they agree on the topic, the title and
 the layout. The topic comes from PISOT_NTFY_TOPIC (NTFY_TOPIC is accepted for
 older scripts). There is no default topic: with neither set, nothing is sent.
 
-Layout. Phones show notices in a proportional font, so nothing is lined up with
-spaces. Every body line is left-aligned with the value first and its meaning
+Layout. The title is just <node>. The body starts with the emoji on its own
+line, then the headline in capitals on its own line, then the details. The emoji
+is not sent as an ntfy tag, which would glue it onto the title.
+
+Phones show notices in a proportional font, so nothing is lined up with
+spaces. Every detail line is left-aligned with the value first and its meaning
 after it ("$14.25 will stop here"). Dollar amounts in one block are zero-padded
-to the same width ($09.81 above $14.25) so they line up anyway. The title is
-"<headline> - <node>", and the tag's emoji appears in front of it. <node> is
+to the same width ($09.81 above $14.25) so they line up anyway. <node> is
 PISOT_NODE_NAME (the cluster name, which includes the region) or the hostname.
 
 Only figures that can be trusted go in. Spend is an estimate from the hourly
@@ -31,7 +34,7 @@ from collections import namedtuple
 
 PRIORITIES = ('min', 'low', 'default', 'high', 'urgent')
 
-# What ntfy shows for each tag used here (for --examples).
+# The emoji for each tag used here.
 EMOJI = {'rocket': '\U0001F680', 'heavy_dollar_sign': '\U0001F4B2', 'money_with_wings': '\U0001F4B8',
          'hourglass': '\u231B', 'pause_button': '\u23F8\uFE0F', 'zzz': '\U0001F4A4',
          'white_check_mark': '\u2705', 'tada': '\U0001F389', 'warning': '\u26A0\uFE0F',
@@ -51,29 +54,29 @@ def node_name(env=None):
     return (env.get('PISOT_NODE_NAME') or '').strip() or socket.gethostname()
 
 
-def title_for(text, env=None):
-    return f'{text} - {node_name(env)}'
+def layout(text, body, tags=''):
+    """The message as the phone shows it: emoji, HEADLINE, details."""
+    icons = ' '.join(EMOJI[t] for t in tags.split(',') if t in EMOJI)
+    return '\n'.join(x for x in (icons, text.upper(), body) if x)
 
 
-def build_request(topic_, title, body, priority='default', tags=''):
+def build_request(topic_, title, body, priority='default'):
     # HTTP headers are latin-1; keep titles ASCII so a stray symbol cannot
     # make the whole send fail. The body is UTF-8 and may hold anything.
     headers = {'Title': title.encode('ascii', 'replace').decode('ascii'),
                'Priority': priority if priority in PRIORITIES else 'default'}
-    if tags:
-        headers['Tags'] = tags
     return urllib.request.Request(
         'https://ntfy.sh/' + urllib.parse.quote(topic_, safe=''),
         data=body.encode('utf-8'), headers=headers, method='POST')
 
 
 def send(text, body, priority='default', tags='', env=None, opener=None, to=None):
-    """Send a notice titled '<text> - <node>'. True if sent. Never raises.
+    """Send a notice titled '<node>', laid out by layout(). True if sent. Never raises.
     `to` overrides the topic from the environment (an empty string sends nothing)."""
     t = topic(env) if to is None else to.strip()
     if not t:
         return False
-    req = build_request(t, title_for(text, env), body, priority, tags)
+    req = build_request(t, node_name(env), layout(text, body, tags), priority)
     try:
         (opener or urllib.request.urlopen)(req, timeout=15).read()
         return True
@@ -139,7 +142,7 @@ def _plural(n, word):
 
 
 # ---- the notices ----------------------------------------------------------------
-# Each returns a Notice; send_notice() adds " - <node>" to the title.
+# Each returns a Notice; send_notice() lays it out and titles it with the node.
 
 def started(commit, mode, tmin, tmax, workers, machine='', rate=None, spent=None, budget=None,
             bench=''):
@@ -170,7 +173,8 @@ def budget_warning(level, spent, cap, budget, rate):
 
 
 def budget_cap(spent, cap, budget):
-    return Notice('budget cap, off now', body(
+    return Notice('budget cap', body(
+        'powering off now',
         usd([(float(spent), 'spent so far (est.)'), (float(cap), 'stop point'),
              (float(budget), 'total budget')]),
         '', 'progress is saved', 'no 30-minute wait at the cap'), 'high', 'money_with_wings')
@@ -180,13 +184,13 @@ def countdown(headline, mins, off_at, stay_file, detail='', cost=None, rate=None
               budget=None, capped=False, priority='default', tags='hourglass'):
     """Out of work: the node powers off after `mins` minutes unless kept up."""
     mins = int(mins)
-    off = 'off now' if mins <= 0 else f'off in {mins}m'
     cost_line = None
     if cost is None and mins > 0:
         cost_line = f'{mins}-minute wait: cost unknown'
     wait = f'for the {mins}-minute wait' + (f' at ${float(rate):.2f}/h' if rate else '')
-    return Notice(f'{headline}, {off}' if headline else off, body(
-        detail or None, f'{off_at} power-off time',
+    return Notice(headline or 'powering off', body(
+        detail or None,
+        [f'{mins}m until power-off', f'{off_at} power-off time'] if mins > 0 else 'powering off now',
         'cut short by the budget cap' if capped else None,
         '', usd([(cost if mins > 0 else None, wait), (spent, 'spent so far (est.)'),
                  (budget, 'total budget')]), cost_line,
@@ -196,16 +200,18 @@ def countdown(headline, mins, off_at, stay_file, detail='', cost=None, rate=None
 
 def staying_up(headline, stay_file, grace_min, detail='', cap=None, priority='low',
                tags='pause_button'):
-    return Notice(f'{headline}, staying up' if headline else 'staying up', body(
-        detail or None, 'stay_up file found',
+    return Notice('staying up', body(
+        headline or None, detail or None, 'stay_up file found',
         usd([(cap, 'the budget guard still stops it here')]) or 'no budget guard: power off by hand',
         '', f'rm {stay_file} starts a {grace_min}-minute countdown'), priority, tags)
 
 
 def powered_off(reason, spent=None, budget=None, headline='powered off', priority='low',
                 tags='zzz'):
+    # run.sh passes "<why>, off now" as the headline when there is no grace period.
+    headline, off_now, _ = headline.partition(', off now')
     return Notice(headline, body(
-        reason, '', usd([(_num(spent), 'spent so far (est.)'), (_num(budget), 'total budget')]),
+        'powering off now' if off_now else None, reason, '', usd([(_num(spent), 'spent so far (est.)'), (_num(budget), 'total budget')]),
         '', 'compute billing stops'), priority, tags)
 
 
@@ -224,7 +230,7 @@ def worker_crashed(rc, recent, log):
 
 
 def idle_backstop(minutes):
-    return Notice('idle backstop, off now', body(
+    return Notice('idle backstop', body(
         f'{minutes} min with no worker', 'the normal power-off did not happen',
         'powering off now'), 'high', 'warning')
 
@@ -288,7 +294,7 @@ def task_quarantined(task, reason=''):
 
 def pisot_found(count):
     count = int(count)
-    return Notice(f'VALID PISOT FOUND ({count})', body(
+    return Notice('valid Pisot found', body(
         f'{_plural(count, "valid Pisot result")} on this node',
         'q_search_results.jsonl has the details'), 'urgent', 'rotating_light')
 
@@ -304,7 +310,7 @@ def pisot_found_recheck(task, q, solutions=()):
     if len(sols) > 2:
         lines.append(f'{len(sols) - 2} more solution(s)')
     lines += ['', 'found by the recheck (recertify.py)']
-    return Notice('PISOT FOUND (recheck)', body(lines), 'urgent', 'rotating_light')
+    return Notice('Pisot found', body(lines), 'urgent', 'rotating_light')
 
 
 KINDS = {f.__name__: f for f in (
@@ -372,8 +378,7 @@ EXAMPLES = [
 
 
 def render(n, node='aws-east2'):
-    emoji = ' '.join(EMOJI.get(t, t) for t in n.tags.split(',') if t)
-    return f'{emoji} {n.text} - {node}   [{n.priority}]\n{n.body}'
+    return f'{node}   [{n.priority}]\n{layout(n.text, n.body, n.tags)}'
 
 
 def _old_form(argv):

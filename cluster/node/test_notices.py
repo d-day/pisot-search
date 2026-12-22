@@ -54,23 +54,27 @@ class TestPisotNtfy(unittest.TestCase):
         self.assertFalse(pisot_ntfy.send('x', 'y', env={'PISOT_NTFY_TOPIC': 't'}, opener=op, to=''))
         self.assertEqual(op.requests, [])
 
-    def test_title_names_the_node(self):
-        self.assertEqual(pisot_ntfy.title_for('job done', {'PISOT_NODE_NAME': 'aws-east2'}),
-                         'job done - aws-east2')
+    def test_title_is_the_node(self):
+        self.assertEqual(pisot_ntfy.node_name({'PISOT_NODE_NAME': 'aws-east2'}), 'aws-east2')
         with mock.patch('socket.gethostname', return_value='ip-10-0-0-1'):
-            self.assertEqual(pisot_ntfy.title_for('x', {}), 'x - ip-10-0-0-1')
+            self.assertEqual(pisot_ntfy.node_name({}), 'ip-10-0-0-1')
+
+    def test_emoji_then_headline_then_details(self):
+        self.assertEqual(pisot_ntfy.layout('Fleet done', '263 cells', 'tada'),
+                         '\U0001F389\nFLEET DONE\n263 cells')
 
     def test_request_shape(self):
         op = FakeOpener()
-        env = {'PISOT_NTFY_TOPIC': 'a b', 'PISOT_NODE_NAME': 'n1'}
-        self.assertTrue(pisot_ntfy.send('budget 50% \u2248', 'body \u2248', 'bogus', 'moneybag',
+        env = {'PISOT_NTFY_TOPIC': 'a b', 'PISOT_NODE_NAME': 'n1 \u2248'}
+        self.assertTrue(pisot_ntfy.send('spot interruption', 'body \u2248', 'bogus', 'warning',
                                         env=env, opener=op))
         req = op.requests[0]
         self.assertEqual(req.full_url, 'https://ntfy.sh/a%20b')
-        self.assertEqual(req.get_header('Title'), 'budget 50% ? - n1')   # ASCII-safe
-        self.assertEqual(req.get_header('Priority'), 'default')        # unknown -> default
-        self.assertEqual(req.get_header('Tags'), 'moneybag')
-        self.assertEqual(req.data.decode('utf-8'), 'body \u2248')
+        self.assertEqual(req.get_header('Title'), 'n1 ?')           # ASCII-safe
+        self.assertEqual(req.get_header('Priority'), 'default')    # unknown -> default
+        self.assertIsNone(req.get_header('Tags'))     # would put the emoji in the title
+        self.assertEqual(req.data.decode('utf-8'),
+                         '\u26a0\ufe0f\nSPOT INTERRUPTION\nbody \u2248')
 
     def test_failure_is_swallowed(self):
         self.assertFalse(pisot_ntfy.send('x', 'y', env={'PISOT_NTFY_TOPIC': 't'},
@@ -145,6 +149,9 @@ class TestCatalog(unittest.TestCase):
         [n] = sent
         self.assertEqual(n.text, 'powered off')
         self.assertIn('$09.49 spent so far (est.)', n.body)
+        now = pisot_ntfy.powered_off('t=1..2 finished', headline='job done, off now')
+        self.assertEqual(now.text, 'job done')
+        self.assertIn('powering off now', now.body)
 
     def test_cli_still_takes_the_old_form(self):
         # A node's old update.sh calls the new file once, right after the checkout.
@@ -243,7 +250,8 @@ class TestWindDown(unittest.TestCase):
         self.assertAlmostEqual(c.elapsed_min(), 30, places=2)
         self.assertEqual(len(self.sent), 1)
         title, body, _ = self.sent[0]
-        self.assertEqual(title, 'job done, off in 30m')
+        self.assertEqual(title, 'job done')
+        self.assertIn('30m until power-off', body)
         for want in ('t=12..13 finished', ' UTC power-off time',
                      '$00.20 for the 30-minute wait at $0.40/h', '$09.29 spent so far (est.)',
                      '$15.00 total budget', f'touch {self.stay} keeps it up',
@@ -259,7 +267,8 @@ class TestWindDown(unittest.TestCase):
         self.assertEqual(self.run_wd(self.args(), c), wind_down.EXIT_GRACE_OVER)
         self.assertAlmostEqual(c.elapsed_min(), 27, places=2)
         title, body, _ = self.sent[0]
-        self.assertEqual(title, 'job done, off in 27m')
+        self.assertEqual(title, 'job done')
+        self.assertIn('27m until power-off', body)
         self.assertIn('$00.18 for the 27-minute wait at $0.40/h', body)
         self.assertIn('$14.00 spent so far (est.)', body)   # the guard's figure
         self.assertIn('cut short by the budget cap', body)
@@ -279,7 +288,8 @@ class TestWindDown(unittest.TestCase):
             json.dump({'ts': c.now(), 'est_usd': 14.3, 'cap_usd': 14.25, 'rate_usd_h': 0.54}, f)
         self.assertEqual(self.run_wd(self.args(), c), wind_down.EXIT_GRACE_OVER)
         self.assertEqual(c.elapsed_min(), 0)
-        self.assertEqual(self.sent[0][0], 'job done, off now')
+        self.assertEqual(self.sent[0][0], 'job done')
+        self.assertIn('powering off now', self.sent[0][1])
 
     def test_unknown_rate(self):
         self.run_wd(self.args(hourly_usd=0.0), Clock())
@@ -290,7 +300,7 @@ class TestWindDown(unittest.TestCase):
                       65 * 60: lambda: os.remove(self.stay)})
         self.assertEqual(self.run_wd(self.args(), c), wind_down.EXIT_GRACE_OVER)
         self.assertEqual([s[0] for s in self.sent],
-                         ['job done, off in 30m', 'staying up', 'off in 30m'])
+                         ['job done', 'staying up', 'powering off'])
         self.assertEqual(self.sent[1][2], 'low')
         self.assertAlmostEqual(c.elapsed_min(), 95, delta=0.5)
 
@@ -299,7 +309,8 @@ class TestWindDown(unittest.TestCase):
         c = Clock(at={10 * 60: lambda: os.remove(self.stay)})
         self.run_wd(self.args(budget_usd=0.0), c)
         title, body, _ = self.sent[0]
-        self.assertEqual(title, 'job done, staying up')
+        self.assertEqual(title, 'staying up')
+        self.assertIn('job done', body)
         self.assertIn('t=12..13 finished', body)
         self.assertIn('no budget guard: power off by hand', body)
 
@@ -375,7 +386,7 @@ class TestBudgetGuard(unittest.TestCase):
         self.set_cost(1.0)
         sent, runs = self.watch([7.6, 7.7, 12.1, 12.2, 14.3])
         self.assertEqual([s[0] for s in sent],
-                         ['50% budget alert', '80% budget alert', 'budget cap, off now'])
+                         ['50% budget alert', '80% budget alert', 'budget cap'])
         self.assertTrue(all(s[1] == 'topic' for s in sent))
         self.assertIn(['sudo', 'poweroff'], runs)
         self.assertTrue(os.path.exists(self.hit))
@@ -402,7 +413,7 @@ class TestBudgetGuard(unittest.TestCase):
             if i == 5 and os.path.exists(self.stay):
                 os.remove(self.stay)
         sent, runs = self.watch([1.0] * 20, worker_alive=False, idle_kill_min=2, on_tick=on_tick)
-        self.assertEqual([s[0] for s in sent], ['idle backstop, off now'])
+        self.assertEqual([s[0] for s in sent], ['idle backstop'])
         self.assertEqual(runs, [['sudo', 'poweroff']])
 
     def test_no_topic_default(self):

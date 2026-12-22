@@ -926,12 +926,12 @@ def send_telegram(token, chat_id, text):
 
 def send_ntfy(topic, text, title=None, priority='default', tags=''):
     url = f'https://ntfy.sh/{urllib.parse.quote(topic)}'
-    import pisot_ntfy  # titles name the node: "<node>: <title>"
-    t_str = pisot_ntfy.title_for(title or f"Pisot [{time.strftime('%H:%M')}]")
+    import pisot_ntfy  # the node is the title; emoji and headline lead the body
+    data = pisot_ntfy.layout(title or f"status {time.strftime('%H:%M')}", text, tags)
     req = urllib.request.Request(
         url,
-        data=text.encode('utf-8'),
-        headers={'Title': t_str, 'Priority': priority, **({'Tags': tags} if tags else {})},
+        data=data.encode('utf-8'),
+        headers={'Title': pisot_ntfy.node_name(), 'Priority': priority},
         method='POST',
     )
     with urllib.request.urlopen(req, timeout=15) as resp:
