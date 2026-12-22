@@ -10,7 +10,9 @@
    survivor listed on one side only and EMPTY there is a note, not a failure:
    newer enumerators cut dead candidates earlier than the ledger's did. Use
    --strict to fail on those too, to compare two runs of the same enumerator.
-   Q_count is not compared, for the same reason.
+   Q_count is not compared, for the same reason. The ledger's rows are never
+   rewritten, so a survivor it left undecided counts as the later recheck in
+   certificates/recert_results.jsonl settled it.
 3. Display: does each status feed's test row say the same as the results?
 
 Usage (one --run-dir per node that took part):
@@ -33,6 +35,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, 'muse-resume', 'pipeline'))
 import watch_status as ws  # noqa: E402  (the search's limits)
 LEDGER = os.path.join(REPO, 'muse-resume', 'pipeline', 'q_search_results.jsonl')
+RECHECKS = os.path.join(REPO, 'certificates', 'recert_results.jsonl')
 
 
 def name(key):
@@ -62,6 +65,14 @@ def survivors(row):
             for s in row.get('survivors') or []}
 
 
+def with_rechecks(key, row, resolved):
+    """The row, with each survivor it left undecided settled by a recheck, if any."""
+    return dict(row, survivors=[
+        s if s.get('lll_status') in ('EMPTY', 'FOUND')
+        else dict(s, lll_status=resolved.get(ws._surv_key(key, s['Q']), s.get('lll_status')))
+        for s in row.get('survivors') or []])
+
+
 def excluded(key):
     """Is this a cell the search leaves out?"""
     case, t, delta, L = key
@@ -86,7 +97,7 @@ def compare_answers(row, ref, one='the test', other='the ledger'):
     return problems, notes
 
 
-def check(run_dirs, feeds=(), ledger=LEDGER, partial=False, strict=False):
+def check(run_dirs, feeds=(), ledger=LEDGER, partial=False, strict=False, rechecks=RECHECKS):
     """(problems, summary). partial: the run may still be going, so missing
     cells are not a problem."""
     problems, notes, runs = [], [], []
@@ -129,9 +140,10 @@ def check(run_dirs, feeds=(), ledger=LEDGER, partial=False, strict=False):
 
     compared = 0
     ref = read_rows(ledger, only=set(results)) if ledger else {}
+    resolved = ws.recert_resolved([rechecks]) if rechecks else {}
     for key in sorted(ref):
         compared += 1
-        compare(key, results[key][0], ref[key][-1])
+        compare(key, results[key][0], with_rechecks(key, ref[key][-1], resolved))
 
     beyond = sorted(k for k in results if excluded(k))
     for key in beyond:

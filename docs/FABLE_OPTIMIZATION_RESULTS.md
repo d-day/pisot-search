@@ -1,6 +1,6 @@
 # Stage-2 optimization results (`enum_q.c` v0.4): moment and energy bounds on the unit circle
 
-Response to [`FABLE_OPTIMIZATION_HANDOFF.md`](FABLE_OPTIMIZATION_HANDOFF.md). Date: 2026-12-20.
+Response to [`FABLE_OPTIMIZATION_HANDOFF.md`](archive/FABLE_OPTIMIZATION_HANDOFF.md). Date: 2026-12-20.
 
 ## 1. Summary
 

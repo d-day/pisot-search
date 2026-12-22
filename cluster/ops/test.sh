@@ -1,23 +1,42 @@
 #!/usr/bin/env bash
-# Start, follow and end a test run on this machine's own node (PROVIDER=local).
-#   test.sh <cluster> start --t N[-M] [--run-id ID] [--kind KIND] [--by NAME]
-#                     [--workers N] [--sub-timeout SEC] [--shared] [--dry-run]
-#   test.sh <cluster> wait    print progress until the node stops working on the run
-#   test.sh <cluster> end     drain if still working, then put the node back as it was
+# Start, follow and end a test run on a node: this machine's own (PROVIDER=local) or a
+# cloud node (aws, gcp).
+#   test.sh <cluster> start (--t N[-M] | --survivors FILE) [--run-id ID] [--kind KIND]
+#                     [--by NAME] [--workers N] [--sub-timeout SEC] [--shared]
+#                     [--per-cell N] [--set PISOT_X=value]... [--keep MIN] [--budget USD]
+#                     [--dry-run]
+#   test.sh <cluster> wait    print progress until the run is over; for a cloud node,
+#                             then copy its folder here and print its report
+#   test.sh <cluster> end     drain if still working, put the node back as it was;
+#                             a cloud node is then powered off
 # KIND: smoke, benchmark, verification (default) or eta. Counts toward nothing: see
-# docs/TEST_RUNS.md. The node must be stopped. Its own settings (~/.pisot/node.env) are
-# never edited: the run's settings go in ~/.pisot/test.env, which overrides them until
-# `end` removes it. The same --run-id resumes that run. --shared joins the run's S3 test
-# queue; without it the node runs alone and writes nothing to a queue.
-# In WSL keep `wait` running: WSL stops the node when its last window closes.
+# docs/TEST_RUNS.md. --survivors gives saved survivors (a JSONL file in the repository)
+# to the verifier instead of searching. --set adds a setting: PISOT_TEST_*, PISOT_REF,
+# PISOT_POST, PISOT_POST_T_MAX, PISOT_CAPS_MODE or PISOT_SUB_TIMEOUT.
+# The node's own settings are never edited: the run's go in test.env, which overrides
+# them until the run is over. The same --run-id resumes that run. --shared joins the
+# run's S3 test queue; without it the node runs alone.
+# Local node: it must be stopped. In WSL keep `wait` running: WSL stops the node when
+#   its last window closes.
+# Cloud node: it must be held (PISOT_HOLD=1), or still on after an earlier test. After
+#   the run it stays on for --keep minutes (default 20), so another test starts at once;
+#   then it drops the test settings and powers itself off. --budget (default 2) is what
+#   this run may spend, in dollars. `wait` copies the run's folder to $TEST_RUNS_DIR
+#   (default ~/pisot-test-runs)/<run id>/.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-usage() { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 NODE="$HOME/.pisot"
 OVERLAY="$NODE/test.env"
 run_dir() { echo "$NODE/data/speculative/$1"; }
 overlay_id() { sed -n 's/^PISOT_SPECULATIVE_RUN_ID=//p' "$OVERLAY" 2>/dev/null; }
+# On a cloud node: the service user's folder, where run.sh can remove the overlay itself.
+C_DATA=/var/lib/pisot/data
+C_OVERLAY="$C_DATA/test.env"
+C_DROPIN=/etc/systemd/system/pisot-node.service.d/test-run.conf
+TEST_RUNS_DIR="${TEST_RUNS_DIR:-$HOME/pisot-test-runs}"
+SET_OK='^PISOT_(TEST_[A-Z0-9_]+|REF|POST|POST_T_MAX|CAPS_MODE|SUB_TIMEOUT)$'
 
 # "<done> <total>" cells, from the worker's own files.
 progress() {
@@ -39,15 +58,49 @@ print(len(done & cells), len(cells))
 PY
 }
 
-do_start() {
-  [[ "$T_RANGE" =~ ^([0-9]+)(-([0-9]+))?$ ]] || die "say which half-degrees: --t 11 or --t 10-11"
-  local lo="${BASH_REMATCH[1]}" hi="${BASH_REMATCH[3]:-${BASH_REMATCH[1]}}" id="$RUN_ID" st end src="$NODE/src"
-  [ "$lo" -le "$hi" ] || die "--t $T_RANGE: the first number must not be the larger"
+# Checks the options and puts the run's settings in the environment (PISOT_*), where
+# the overlay is rendered from. Sets RUN, LO, HI.
+prepare() {
+  local n kv k v
+  if [ -n "$SURVIVORS" ]; then
+    [[ "$SURVIVORS" =~ ^[A-Za-z0-9._/-]+\.jsonl$ ]] && [[ "$SURVIVORS" != /* ]] && [[ "$SURVIVORS" != *..* ]] \
+      || die "--survivors: a .jsonl path inside the repository, like analysis/survivor_budgets/x.jsonl"
+    [ -n "$T_RANGE" ] || T_RANGE="1-0"
+  fi
+  [[ "$T_RANGE" =~ ^([0-9]+)(-([0-9]+))?$ ]] || die "say which half-degrees: --t 11 or --t 10-11 (or --survivors FILE)"
+  LO="${BASH_REMATCH[1]}" HI="${BASH_REMATCH[3]:-${BASH_REMATCH[1]}}"
+  [ "$LO" -le "$HI" ] || [ -n "$SURVIVORS" ] || die "--t $T_RANGE: the first number must not be the larger"
   case "$KIND" in smoke|benchmark|verification|eta) ;; *) die "--kind must be smoke, benchmark, verification or eta" ;; esac
-  [ -n "$id" ] || id="t$T_RANGE-$KIND-$(date -u +%Y%m%d-%H%M)"
-  [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || die "bad --run-id: 1-64 letters, digits, . _ or -"
+  RUN="$RUN_ID"
+  if [ -z "$RUN" ]; then
+    if [ -n "$SURVIVORS" ]; then RUN="check-$(date -u +%Y%m%d-%H%M)"; else RUN="t$T_RANGE-$KIND-$(date -u +%Y%m%d-%H%M)"; fi
+  fi
+  [[ "$RUN" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || die "bad --run-id: 1-64 letters, digits, . _ or -"
   [ -z "$BY" ] || [[ "$BY" =~ ^[A-Za-z0-9._-]{1,24}$ ]] || die "bad --by: letters, digits, . _ or -"
-  local n; for n in "$WORKERS" "$SUB_TIMEOUT"; do [[ "$n" =~ ^([1-9][0-9]*)?$ ]] || die "not a whole number: $n"; done
+  for n in "$WORKERS" "$SUB_TIMEOUT" "$PER_CELL" "$KEEP"; do [[ "$n" =~ ^([1-9][0-9]*|0)?$ ]] || die "not a whole number: $n"; done
+  [ "$WORKERS" != 0 ] || die "not a whole number: --workers 0"
+  [[ "$BUDGET" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v b="$BUDGET" 'BEGIN { exit !(b > 0 && b <= 15) }' \
+    || die "--budget: dollars, more than 0 and at most 15"
+  PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID="$RUN" PISOT_TEST_KIND="$KIND" PISOT_TEST_SHARED="$SHARED"
+  PISOT_T_MIN="$LO" PISOT_T_MAX="$HI" PISOT_HOLD=0
+  [ -n "$BY" ] && PISOT_TEST_BY="$BY"
+  [ -n "$WORKERS" ] && PISOT_WORKERS="$WORKERS"
+  [ -n "$SUB_TIMEOUT" ] && PISOT_SUB_TIMEOUT="$SUB_TIMEOUT"
+  [ -n "$SURVIVORS" ] && PISOT_TEST_SURVIVORS="$SURVIVORS"
+  [ -n "$PER_CELL" ] && PISOT_TEST_PER_CELL="$PER_CELL"
+  for kv in "${SETS[@]}"; do
+    k="${kv%%=*}" v="${kv#*=}"
+    [[ "$kv" == *=* ]] && [[ "$k" =~ $SET_OK ]] || die "--set $kv: use PISOT_TEST_*, PISOT_REF, PISOT_POST, PISOT_POST_T_MAX, PISOT_CAPS_MODE or PISOT_SUB_TIMEOUT"
+    [[ "$v" =~ ^[A-Za-z0-9._/:-]*$ ]] || die "--set $kv: plain values only (letters, digits, . _ / : -)"
+    [ "$k" = PISOT_TEST_OVERLAY ] && die "--set: PISOT_TEST_OVERLAY is set by test.sh"
+    printf -v "$k" '%s' "$v"; export "$k"
+  done
+  export PISOT_MODE PISOT_SPECULATIVE_RUN_ID PISOT_TEST_KIND PISOT_TEST_SHARED PISOT_T_MIN PISOT_T_MAX PISOT_HOLD
+}
+
+# ---- this machine's own node --------------------------------------------------
+do_start() {
+  local st end src="$NODE/src"
   [ -e "$OVERLAY" ] && die "$CLUSTER: test run $(overlay_id) is still set up; resume it with start.sh $CLUSTER, or: test.sh $CLUSTER end"
   st="$(node_state)"
   case "$st" in
@@ -55,15 +108,10 @@ do_start() {
     none) die "$CLUSTER: no node (deploy.sh $CLUSTER first)" ;;
     *) die "$CLUSTER: the node is $st; stop it first (stop.sh $CLUSTER)" ;;
   esac
-
-  # The run's settings, on top of the cluster file's.
-  PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID="$id" PISOT_TEST_KIND="$KIND" PISOT_TEST_SHARED="$SHARED"
-  PISOT_T_MIN="$lo" PISOT_T_MAX="$hi" PISOT_HOLD=0 PISOT_POWEROFF_WHEN_DONE=0 PISOT_POWEROFF_WHEN_IDLE=0
-  [ -n "$BY" ] && PISOT_TEST_BY="$BY"
-  [ -n "$WORKERS" ] && PISOT_WORKERS="$WORKERS"
-  [ -n "$SUB_TIMEOUT" ] && PISOT_SUB_TIMEOUT="$SUB_TIMEOUT"
+  PISOT_POWEROFF_WHEN_DONE=0 PISOT_POWEROFF_WHEN_IDLE=0
+  export PISOT_POWEROFF_WHEN_DONE PISOT_POWEROFF_WHEN_IDLE
   local envtext; envtext="$(render_local_env)" || exit 1
-  say "$CLUSTER: test run $id ($KIND), t=$lo..$hi, $(sed -n 's/^PISOT_WORKERS=//p' <<<"$envtext") workers"
+  say "$CLUSTER: test run $RUN ($KIND), $(what), $(sed -n 's/^PISOT_WORKERS=//p' <<<"$envtext") workers"
   [ -n "${PISOT_STATUS_S3_URI:-}" ] || warn "PISOT_STATUS_S3_URI is not in the cluster file: the dashboard will not show this run"
   if [ "$DRY_RUN" = 1 ]; then echo "[dry-run] update $src, write $OVERLAY, start pisot-node"; return 0; fi
 
@@ -83,14 +131,14 @@ do_start() {
   systemctl --user daemon-reload
   node_start
   end=$(( SECONDS + 900 ))
-  until [ -s "$(run_dir "$id")/run.json" ]; do
+  until [ -s "$(run_dir "$RUN")/run.json" ]; do
     sleep "$POLL"
     case "$(node_state)" in
       stopped) die "$CLUSTER: the node stopped before the run began; see $JOURNAL and $NODE/data/worker.log" ;;
     esac
     [ "$SECONDS" -lt "$end" ] || die "$CLUSTER: the run did not begin in 15 minutes; see $NODE/data/worker.log"
   done
-  say "$CLUSTER: working at $(git -C "$src" rev-parse --short HEAD). Results: $(run_dir "$id")"
+  say "$CLUSTER: working at $(git -C "$src" rev-parse --short HEAD). Results: $(run_dir "$RUN")"
   say "Follow it: test.sh $CLUSTER wait     Finish: test.sh $CLUSTER end"
 }
 
@@ -106,6 +154,7 @@ do_wait() {
     sleep "$POLL"
   done
   [ "${p#* }" -gt 0 ] && [ "${p% *}" = "${p#* }" ] || die "$id: the node stopped before the run was complete; see $NODE/data/worker.log"
+  [ -s "$(run_dir "$id")/report.md" ] && cat "$(run_dir "$id")/report.md"
   say "$id: complete"
 }
 
@@ -125,26 +174,204 @@ do_end() {
   say "Check it: python3 analysis/check_test_run.py --run-dir $(run_dir "$id")"
 }
 
+what() {
+  if [ -n "$SURVIVORS" ]; then echo "survivors from $SURVIVORS"; else echo "t=$LO..$HI"; fi
+}
+
+# ---- a cloud node ---------------------------------------------------------------
+# "<hold>|<test run id or empty>|<1 if that run is over>|<spend so far, dollars>|<PISOT_JOBS>"
+c_info() {
+  node_ssh 'sudo bash -s' <<EOF
+D=$C_DATA; O=$C_OVERLAY
+hold=\$(sed -n 's/^PISOT_HOLD=//p' /etc/pisot/node.env | tail -n 1)
+id=\$(sed -n 's/^PISOT_SPECULATIVE_RUN_ID=//p' "\$O" 2>/dev/null | tail -n 1)
+over=0
+if [ -n "\$id" ]; then
+  R="\$D/speculative/\$id"
+  { [ -e "\$R/finished" ] || [ -e "\$R/ended" ] || [ -e "\$R/job_done" ] || ! systemctl is-active --quiet pisot-node; } && over=1
+fi
+cum=\$(python3 -c "import json; print(json.load(open('\$D/cost_state.json')).get('cum_usd', 0))" 2>/dev/null || echo 0)
+jobs=\$(sed -n 's/^PISOT_JOBS=//p' /etc/pisot/node.env | tail -n 1)
+echo "\${hold:-0}|\$id|\$over|\$cum|\$jobs"
+EOF
+}
+
+# "<done> <total> <over: 0|1> <report: 0|1>" for the run on the node.
+c_progress() {
+  node_ssh 'sudo bash -s' <<EOF 2>/dev/null || echo "0 0 0 0"
+R=$C_DATA/speculative/$1
+over=0; { [ -e "\$R/finished" ] || [ -e "\$R/ended" ] || [ -e "\$R/job_done" ] || ! systemctl is-active --quiet pisot-node; } && over=1
+rep=0; [ -s "\$R/report.md" ] && rep=1
+python3 - "\$R" "\$over" "\$rep" <<'PY' || echo "0 0 \$over \$rep"
+import json, os, sys
+d, over, rep = sys.argv[1:]
+try:
+    s = json.load(open(os.path.join(d, 'stages.json')))
+    print(s.get('done', 0), s.get('total', 0), over, rep)
+    raise SystemExit
+except (OSError, ValueError):
+    pass
+cells = {tuple(c) for c in json.load(open(os.path.join(d, 'run.json')))['cells']}
+done = set()
+for line in open(os.path.join(d, 'results.jsonl')) if os.path.exists(os.path.join(d, 'results.jsonl')) else ():
+    try:
+        r = json.loads(line)
+        done.add((r['case'], r['t'], r['delta'], r['L']))
+    except (ValueError, KeyError):
+        pass
+print(len(done & cells), len(cells), over, rep)
+PY
+EOF
+}
+
+c_collect() {  # id: copy the run's folder here, without code and checkpoints
+  local to="$TEST_RUNS_DIR/$1"
+  mkdir -p "$to"
+  node_ssh "sudo tar -C $C_DATA/speculative/$1 --exclude=./code --exclude=./ckpt -cz ." > "$to/.run.tgz" \
+    && tar -xzf "$to/.run.tgz" -C "$to" && rm -f "$to/.run.tgz" || { warn "$1: could not copy the run's folder"; return 1; }
+  say "$1: results copied to $to"
+}
+
+c_start() {
+  local st info hold oid over cum jobs cap text
+  st="$(node_state)"
+  case "$st" in
+    none|terminated) die "$CLUSTER: no node (deploy.sh $CLUSTER first)" ;;
+    stopped) [ "$CLUSTER_HOLD" = 1 ] || die "$CLUSTER: its cluster file has PISOT_HOLD=0, so it starts proof work when it powers on; test runs use a held node" ;;
+    running) ;;
+    *) die "$CLUSTER: the node is $st; try again when it is running or stopped" ;;
+  esac
+  say "$CLUSTER: test run $RUN ($KIND), $(what); node is $st; stays on ${KEEP} min after; up to \$$BUDGET"
+  if [ "$DRY_RUN" = 1 ]; then
+    echo "[dry-run] $([ "$st" = stopped ] && echo 'power on, ')write $C_OVERLAY, restart pisot-node"; return 0
+  fi
+  if [ "$st" = stopped ]; then
+    say "$CLUSTER: powering on"
+    node_start; wait_state running 300 || die "$CLUSTER: did not start"
+    wait_ssh || die "$CLUSTER: no SSH"
+    wait_service 900 || warn "$CLUSTER: the service is not active yet"
+  else
+    wait_ssh || die "$CLUSTER: no SSH"
+  fi
+  info="$(c_info)" || die "$CLUSTER: could not read the node's state"
+  IFS='|' read -r hold oid over cum jobs <<<"$info"
+  # A node on the job list (docs/JOBS.md) would ignore these settings.
+  [ -z "$jobs" ] || die "$CLUSTER: the node takes jobs (PISOT_JOBS); start a test job with cluster/ops/job.py instead"
+  if [ -n "$oid" ] && [ "$over" != 1 ]; then
+    die "$CLUSTER: test run $oid is still running; follow it with test.sh $CLUSTER wait, or stop it with test.sh $CLUSTER end"
+  fi
+  if [ -z "$oid" ] && [ "$hold" != 1 ]; then
+    die "$CLUSTER: the node is doing its normal work (PISOT_HOLD=$hold in its node.env); stop it or hold it first"
+  fi
+  [ -n "$oid" ] && say "$CLUSTER: still on after $oid; using it for $RUN"
+  cap="$(awk -v c="${cum:-0}" -v b="$BUDGET" 'BEGIN { printf "%.2f", c + b }')"
+  PISOT_POWEROFF_WHEN_DONE=1 PISOT_POWEROFF_WHEN_IDLE=1 PISOT_IDLE_GRACE_MIN="$KEEP" PISOT_BUDGET_USD="$cap"
+  PISOT_STARTUP_BENCH=0 PISOT_TEST_OVERLAY="$C_OVERLAY"
+  # The node's own POST setting applies to test runs too, unless --set says otherwise.
+  text="$(for k in PISOT_MODE PISOT_SPECULATIVE_RUN_ID PISOT_TEST_KIND PISOT_TEST_SHARED PISOT_T_MIN PISOT_T_MAX \
+                   PISOT_HOLD PISOT_POWEROFF_WHEN_DONE PISOT_POWEROFF_WHEN_IDLE PISOT_IDLE_GRACE_MIN \
+                   PISOT_BUDGET_USD PISOT_STARTUP_BENCH PISOT_TEST_OVERLAY; do echo "$k=${!k}"; done
+          [ -n "$BY" ] && echo "PISOT_TEST_BY=$BY"
+          [ -n "$WORKERS" ] && echo "PISOT_WORKERS=$WORKERS"
+          [ -n "$SUB_TIMEOUT" ] && echo "PISOT_SUB_TIMEOUT=$SUB_TIMEOUT"
+          [ -n "$SURVIVORS" ] && echo "PISOT_TEST_SURVIVORS=$SURVIVORS"
+          [ -n "$PER_CELL" ] && echo "PISOT_TEST_PER_CELL=$PER_CELL"
+          for kv in "${SETS[@]}"; do echo "$kv"; done)"
+  node_ssh 'sudo bash -s' <<EOF || die "$CLUSTER: could not write the test settings"
+set -e
+umask 077
+cat > $C_OVERLAY.tmp <<'PISOT_TEST_ENV'
+# Written by cluster/ops/test.sh. run.sh removes it before the machine powers off.
+$text
+PISOT_TEST_ENV
+chown pisot:pisot $C_OVERLAY.tmp; mv $C_OVERLAY.tmp $C_OVERLAY
+mkdir -p $(dirname "$C_DROPIN")
+printf '# Written by cluster/ops/test.sh.\n[Service]\nEnvironmentFile=-%s\n' $C_OVERLAY > $C_DROPIN
+systemctl daemon-reload
+systemctl restart --no-block pisot-node
+EOF
+  local end=$(( SECONDS + 900 ))
+  until node_ssh "sudo test -s $C_DATA/speculative/$RUN/run.json" 2>/dev/null; do
+    [ "$SECONDS" -lt "$end" ] || die "$CLUSTER: the run did not begin in 15 minutes; see $C_DATA/worker.log on the node"
+    sleep "$POLL"
+  done
+  say "$CLUSTER: $RUN is running; it is on the dashboard as a test box. Budget cap \$$cap (spent so far \$${cum:-0})."
+  say "Follow it: test.sh $CLUSTER wait     Stop it and power off: test.sh $CLUSTER end"
+}
+
+c_wait() {
+  local info hold id over cum p last="" n=0
+  info="$(c_info)" || die "$CLUSTER: cannot reach the node"
+  IFS='|' read -r hold id over cum <<<"$info"
+  [ -n "$id" ] || die "$CLUSTER: no test run is set up"
+  while :; do
+    p="$(c_progress "$id")"
+    read -r d t o r <<<"$p"
+    [ "$d $t" = "$last" ] || say "$(date +%H:%M:%S) $id: $d/$t done"
+    last="$d $t"
+    if [ "$o" = 1 ]; then
+      # The report is written as the run ends; give it a moment.
+      [ "$r" = 1 ] || [ "$n" -ge 12 ] && break
+      n=$((n + 1))
+    fi
+    sleep "$POLL"
+  done
+  c_collect "$id"
+  [ -s "$TEST_RUNS_DIR/$id/report.md" ] && { echo; cat "$TEST_RUNS_DIR/$id/report.md"; echo; }
+  say "$CLUSTER: stays on for the minutes --keep gave, so another test.sh $CLUSTER start begins at once; then it powers itself off with its own settings. To power it off now: test.sh $CLUSTER end"
+  [ "$d" -gt 0 ] && [ "$d" = "$t" ] || die "$id: the run ended before it was complete ($d/$t); see report.md and worker.log"
+}
+
+c_end() {
+  local st info hold id over cum
+  st="$(node_state)"
+  case "$st" in
+    none|terminated) say "$CLUSTER: no node"; return 0 ;;
+    stopped) say "$CLUSTER: already stopped; nothing to end"; return 0 ;;
+  esac
+  if [ "$DRY_RUN" = 1 ]; then echo "[dry-run] drain, copy the results, remove $C_OVERLAY, power off"; return 0; fi
+  info="$(c_info)" || die "$CLUSTER: cannot reach the node; nothing changed"
+  IFS='|' read -r hold id over cum <<<"$info"
+  if [ -n "$id" ]; then
+    say "$CLUSTER: draining $id"
+    drain_node patient
+    c_collect "$id"
+  fi
+  node_ssh "sudo rm -f $C_OVERLAY $C_DROPIN; sudo systemctl daemon-reload" || die "$CLUSTER: could not remove the test settings"
+  say "$CLUSTER: powering off"
+  node_stop_cloud
+  wait_state stopped 300 || die "$CLUSTER: did not reach stopped"
+  say "$CLUSTER: stopped, with its own settings${id:+; $id ended}"
+}
+
 [ "${1:-}" = -h ] || [ "${1:-}" = --help ] && { usage; exit 0; }
 [ $# -ge 2 ] || { usage >&2; exit 2; }
 NAME="$1" ACTION="$2"; shift 2
 T_RANGE="" RUN_ID="" KIND=verification BY="" WORKERS="" SUB_TIMEOUT="" SHARED=0
+SURVIVORS="" PER_CELL="" KEEP=20 BUDGET=2 SETS=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --t|--run-id|--kind|--by|--workers|--sub-timeout) [ $# -ge 2 ] || die "$1 needs a value" ;;
+    --t|--run-id|--kind|--by|--workers|--sub-timeout|--survivors|--per-cell|--set|--keep|--budget)
+      [ $# -ge 2 ] || die "$1 needs a value" ;;
   esac
   case "$1" in
     --t) T_RANGE="$2"; shift ;;       --run-id) RUN_ID="$2"; shift ;;
     --kind) KIND="$2"; shift ;;       --by) BY="$2"; shift ;;
     --workers) WORKERS="$2"; shift ;; --sub-timeout) SUB_TIMEOUT="$2"; shift ;;
+    --survivors) SURVIVORS="$2"; shift ;; --per-cell) PER_CELL="$2"; shift ;;
+    --set) SETS+=("$2"); shift ;;     --keep) KEEP="$2"; shift ;;
+    --budget) BUDGET="$2"; shift ;;
     --shared) SHARED=1 ;;             --dry-run) DRY_RUN=1 ;;
     *) usage >&2; die "unknown option $1" ;;
   esac
   shift
 done
 load_cluster "$NAME"
-[ "$PROVIDER" = local ] || die "$CLUSTER is a $PROVIDER node; test.sh only runs on this machine's own node (docs/TEST_RUNS.md has the settings for others)"
+CLUSTER_HOLD="${PISOT_HOLD:-1}"   # before prepare() sets the run's own
 case "$ACTION" in
-  start) do_start ;; wait) do_wait ;; end) do_end ;;
+  start) prepare
+         if [ "$PROVIDER" = local ]; then do_start; else c_start; fi ;;
+  wait) if [ "$PROVIDER" = local ]; then do_wait; else c_wait; fi ;;
+  end) if [ "$PROVIDER" = local ]; then do_end; else c_end; fi ;;
   *) usage >&2; die "unknown action $ACTION" ;;
 esac

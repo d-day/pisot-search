@@ -102,15 +102,36 @@ def _init_child(queue):
     _child['staged'] = staged
 
 
-def _check(index, it, max_nodes, late_cap):
+def solver_kwargs(case, max_nodes, late_cap, walk_caps):
+    """certify_Q_simplex's settings for one survivor. walk_caps[case] is the short
+    walk's cap; 0 skips the walk, so LLL comes first."""
+    cap = walk_caps[case]
+    kw = {'trace_k': 2, 'max_nodes': max_nodes, 'astra_late_cap': late_cap, 'astra_cap': cap}
+    if cap == 0:
+        kw.update(use_astra=False, astra_cap=None)
+    return kw
+
+
+def walk_caps_from(env, cap_a=None, cap_b=None):
+    """The short walk's cap per case: options first, then PISOT_TEST_WALK_CAP_A/_B,
+    then recertify.py's. For trying other caps in a test run only."""
     import recertify
+    out = {}
+    for case, opt, default in (('A', cap_a, recertify.ASTRA_CAP_A), ('B', cap_b, recertify.ASTRA_CAP_B)):
+        v = opt if opt is not None else env.get(f'PISOT_TEST_WALK_CAP_{case}', '').strip()
+        out[case] = int(v) if str(v) != '' else default
+        if out[case] < 0:
+            raise SystemExit(f'ERROR: the walk cap for case {case} must be 0 or more')
+    return out
+
+
+def _check(index, it, max_nodes, late_cap, walk_caps):
     _child.update(index=index, secs={})
     t0 = time.time()
     if not _child['staged']:
         _child['queue'].put((index, 'check'))
     fn = _child['solver'].certify_Q_simplex
-    kw = {'trace_k': 2, 'max_nodes': max_nodes, 'astra_late_cap': late_cap,
-          'astra_cap': recertify.ASTRA_CAP_A if it['case'] == 'A' else recertify.ASTRA_CAP_B}
+    kw = solver_kwargs(it['case'], max_nodes, late_cap, walk_caps)
     known = inspect.signature(fn).parameters
     try:
         r = fn(it['case'], it['delta'], it['Q'], **{k: v for k, v in kw.items() if k in known})
@@ -278,11 +299,15 @@ def main(argv=None):
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
     ap.add_argument('--max-nodes', type=int, default=recertify.DEFAULT_BUDGETS[-1])
     ap.add_argument('--late-cap', type=int, default=recertify.ASTRA_LATE_CAP)
+    ap.add_argument('--walk-cap-a', type=int, help='short walk cap, case A (0: no walk); default '
+                    'PISOT_TEST_WALK_CAP_A or recertify.py\'s')
+    ap.add_argument('--walk-cap-b', type=int, help='the same for case B')
     a = ap.parse_args(argv)
     refusal = worker.check_test_run_args(a.test_run, '', os.path.join(a.run_dir, 'results.jsonl'),
                                          os.path.join(a.run_dir, 'ckpt'))
     if refusal:
         raise SystemExit('ERROR: ' + refusal)
+    walk_caps = walk_caps_from(os.environ, a.walk_cap_a, a.walk_cap_b)
     items = load_survivors(os.path.join(REPO, a.survivors), a.t_min, a.t_max or 99, a.per_cell)
     if not items:
         raise SystemExit(f'ERROR: no survivors for t={a.t_min}..{a.t_max} in {a.survivors}')
@@ -302,11 +327,11 @@ def main(argv=None):
         'v': 1, 'run_id': a.test_run, 'work': 'survivors', **details,
         't_min': min(i['t'] for i in items), 't_max': max(i['t'] for i in items),
         'workers': a.workers, 'git_sha': git_sha, 'shared': False, 'max_nodes': a.max_nodes,
-        'late_cap': a.late_cap, 'survivors': a.survivors, 'cells': [list(c) for c in run.cells]})
+        'late_cap': a.late_cap, 'walk_caps': walk_caps, 'survivors': a.survivors, 'cells': [list(c) for c in run.cells]})
     shadow.emit('run_start', cpu_model=worker._cpu_model(), vcpus=os.cpu_count(), git_sha=git_sha,
                 workers=a.workers, work='survivors', survivors=len(items), cells=len(run.cells))
     print(f'checker run {a.test_run}: {len(items)} survivors in {len(run.cells)} cells, '
-          f'{len(run.answer)} already done, {a.workers} workers', flush=True)
+          f'{len(run.answer)} already done, {a.workers} workers, short walk caps {walk_caps}', flush=True)
     for cell in run.cells:
         run.close_if_done(cell)
 
@@ -323,7 +348,7 @@ def main(argv=None):
         while todo and len(live) < a.workers and not stopping:
             i = todo.popleft()
             run.open_cell(cell_of(items[i]))
-            live[ex.submit(_check, i, items[i], a.max_nodes, a.late_cap)] = i
+            live[ex.submit(_check, i, items[i], a.max_nodes, a.late_cap, walk_caps)] = i
         done, _ = concurrent.futures.wait(live, timeout=0.5,
                                           return_when=concurrent.futures.FIRST_COMPLETED)
         while not queue.empty():
