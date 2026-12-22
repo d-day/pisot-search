@@ -123,38 +123,54 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(events.count('task_abandoned'), 1)
         self.assertEqual(events.count('subtask_discarded'), 1)
 
-    def test_b0_waits_for_remote_a1_twin(self):
-        """A1 held by another node: this node must not claim the B0 twin until
-        A1 is done (the A1 owner pairs B0 with it and filters it from its
-        qcache).  Afterwards a failed B0 claim just drops it."""
+    A1, B0 = ('A', 13, 1, 2), ('B', 13, 0, 2)
+
+    def run_twins(self, done_at=None, a1_free_at=None, qcache=False, sync=None, wait='0.3'):
+        """Run the worker over one A1/B0 pair on a fake queue. A1 is held by
+        another node; it appears in done/ at the done_at-th listing, or its lease
+        lapses at the a1_free_at-th claim attempt. Returns (events, exit code, q)."""
         self.caps(1, [])
-        a1, b0 = ('A', 13, 1, 2), ('B', 13, 0, 2)
         events = []
-        remote = {'done_calls': 0}
+        n = {'done': 0, 'a1': 0}
+        cache = self.base / 'qcache'
 
         class FakeQueue:
-            def __init__(self, *a, **kw): pass
+            def __init__(self, *a, **kw): self.mine = set()
             def verify_access(self): pass
             def list_done(self):
-                remote['done_calls'] += 1
-                done = ['A_13_d1_L2'] if remote['done_calls'] >= 3 else []
+                n['done'] += 1
+                done = ['A_13_d1_L2'] if done_at and n['done'] >= done_at else []
                 events.append(('list_done', tuple(done)))
                 return done
+            def claim_ages(self): return {}
             def try_claim(self, name):
                 events.append(('claim', name))
-                return False      # A1: held elsewhere; B0: owner pre-claimed it
-            def owns(self, name): return False
+                if name.startswith('A'):
+                    n['a1'] += 1
+                ok = bool(a1_free_at) and (name.startswith('B') or n['a1'] >= a1_free_at)
+                if ok:
+                    self.mine.add(name)
+                return ok
+            def owns(self, name): return name in self.mine
+            def mark_done(self, name, row):
+                events.append(('mark_done', name))
+                if qcache:
+                    cache.write_text('')
             def release(self, name): pass
-            def release_all(self): pass
+            def release_all(self): events.append(('release_all',))
             def close(self): pass
 
-        fake_s3 = MagicMock(S3WorkQueue=FakeQueue)
         q = MagicMock()
         q.ENUM_Q = str(self.base / 'missing')
         q.ENUM_Q_VERSION = 1
         q.degree_d.return_value = 29
-        q.ceiling.side_effect = lambda *args, **kw: int(args[:4] in (a1, b0))
-        q._qcache_path.return_value = str(self.base / 'not-cached')
+        q.ceiling.side_effect = lambda *args, **kw: int(args[:4] in (self.A1, self.B0))
+        q._qcache_path.return_value = str(cache)
+        q.load_or_init_split.side_effect = lambda case, t, delta, L, **kw: dict(
+            case=case, t=t, delta=delta, L=L, queue=[], complete=True)
+        q.split_result.side_effect = lambda st, **kw: dict(
+            case=st['case'], t=st['t'], delta=st['delta'], L=st['L'],
+            survivors=[], Q_count=0, stderr='')
         spec = importlib.util.spec_from_file_location('test_worker_b0', PIPE / 'worker.py')
         worker = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, q_search=q, stage1=MagicMock()):
@@ -163,20 +179,102 @@ class ReconcileTest(unittest.TestCase):
         args = ['worker', '--workers', '1', '--t-min', '13', '--t-max', '13',
                 '--caps-mode', 'certified', '--results-file', str(self.path),
                 '--s3-queue', 's3://bucket/test']
-        with patch.object(sys, 'argv', args), patch.dict(sys.modules, s3_queue=fake_s3), \
-                patch.dict(os.environ, PISOT_EXCLUSIONS=str(self.cfg),
-                           PISOT_SHADOW_LEDGER='0'), \
-                patch.object(cf, 'ProcessPoolExecutor', cf.ThreadPoolExecutor), \
-                patch.object(worker.time, 'sleep', lambda s: None):
-            worker.main()
-        claims = [e[1] for e in events if e[0] == 'claim']
-        self.assertEqual(claims[0], 'A_13_d1_L2')
-        self.assertIn('B_13_d0_L2', claims)
+        code = 0
+        with patch.object(sys, 'argv', args), patch.dict(sys.modules,
+                s3_queue=MagicMock(S3WorkQueue=FakeQueue),
+                ckpt_sync=MagicMock(CheckpointSync=lambda *a, **kw: sync)), \
+                patch.dict(os.environ, PISOT_EXCLUSIONS=str(self.cfg), PISOT_SHADOW_LEDGER='0',
+                           PISOT_CKPT_SYNC='1' if sync else '0', PISOT_HELD_POLL_SEC='0.01',
+                           PISOT_HELD_WAIT_SEC=wait), \
+                patch.object(cf, 'ProcessPoolExecutor', cf.ThreadPoolExecutor):
+            try:
+                worker.main()
+            except SystemExit as e:
+                code = e.code
+        return events, code, q
+
+    def test_b0_waits_for_remote_a1_twin(self):
+        """A1 held by another node: B0 is not tried until A1 is done. If the A1
+        owner still holds B0 then, this node idles out with 76, not 0."""
+        events, code, q = self.run_twins(done_at=3)
         first_b0 = events.index(('claim', 'B_13_d0_L2'))
         first_a1_done = events.index(('list_done', ('A_13_d1_L2',)))
         self.assertLess(first_a1_done, first_b0,
                         'B0 was claimed while its A1 twin was still running elsewhere')
+        self.assertEqual(code, 76)
         q.load_or_init_split.assert_not_called()
+
+    def test_b0_waiting_on_held_a1_still_idles_out(self):
+        """A waiting B0 must not keep an idle node alive for ever, or let it
+        report the job finished."""
+        events, code, q = self.run_twins()
+        claims = [e[1] for e in events if e[0] == 'claim']
+        self.assertEqual(code, 76)
+        self.assertEqual(set(claims), {'A_13_d1_L2'})
+        self.assertGreater(len(claims), 1)
+        q.load_or_init_split.assert_not_called()
+
+    def test_lapsed_a1_is_taken_once_and_b0_follows(self):
+        events, code, q = self.run_twins(a1_free_at=3)
+        self.assertEqual(code, 0)
+        self.assertEqual([e for e in events if e[0] == 'claim'],
+                         [('claim', 'A_13_d1_L2')] * 3 + [('claim', 'B_13_d0_L2')])
+        self.assertEqual([c.args for c in q.load_or_init_split.call_args_list],
+                         [self.A1, self.B0])
+        self.assertEqual([e[1] for e in events if e[0] == 'mark_done'],
+                         ['A_13_d1_L2', 'B_13_d0_L2'])
+
+    def test_b0_checkpoint_not_pulled_over_ready_qcache(self):
+        for qcache, pulled in ((True, [self.A1]), (False, [self.A1, self.B0])):
+            with self.subTest(qcache=qcache):
+                self.path.unlink(missing_ok=True)
+                (self.base / 'qcache').unlink(missing_ok=True)
+                sync = MagicMock()
+                sync.local_state.return_value = None
+                sync.pull_if_further.return_value = 'no_remote'
+                sync.snapshot.return_value = None
+                _, code, _ = self.run_twins(a1_free_at=1, qcache=qcache, sync=sync)
+                self.assertEqual(code, 0)
+                self.assertEqual([c.args[0] for c in sync.pull_if_further.call_args_list], pulled)
+
+    def test_qcache_filter_is_not_raced_by_plain_specs(self):
+        """While a B0 cell is being filtered from the A1 qcache, idle workers must
+        not also enumerate its specs (seen on E2, 2026-12-21, B13 d0 L6)."""
+        self.caps(1, [])
+        key = self.B0
+        cache = self.base / 'qcache'
+        cache.write_text('')
+        def state(complete):
+            return dict(case='B', t=13, delta=0, L=2, queue=[] if complete else [[1], [2], [3]],
+                        complete=complete, subtasks_done=0, splits=0, Q_count=0, survivors=[])
+        q = MagicMock()
+        q.ENUM_Q = str(self.base / 'missing')
+        q.ENUM_Q_VERSION = 1
+        q.degree_d.return_value = 29
+        q.ceiling.side_effect = lambda *args, **kw: int(args[:4] == key)
+        q._qcache_path.return_value = str(cache)
+        q.load_or_init_split.side_effect = lambda *a, **kw: state(False)
+        q.split_result.side_effect = lambda st, **kw: dict(
+            case='B', t=13, delta=0, L=2, survivors=[], Q_count=0, stderr='')
+        spec = importlib.util.spec_from_file_location('test_worker_qc', PIPE / 'worker.py')
+        worker = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, q_search=q, stage1=MagicMock()):
+            spec.loader.exec_module(worker)
+        def slow_filter(*a):
+            worker.time.sleep(0.3)
+            return 'cache_complete', state(True)
+        worker.process_one_subtask = slow_filter
+        plain = []
+        worker.run_spec_isolated = lambda *a: plain.append(a) or {'discard': True}
+        q.apply_spec_outcome.side_effect = lambda st, res, **kw: ('subtask_done', st)
+        args = ['worker', '--workers', '4', '--t-min', '13', '--t-max', '13',
+                '--caps-mode', 'certified', '--results-file', str(self.path)]
+        with patch.object(sys, 'argv', args), patch.dict(os.environ,
+                PISOT_EXCLUSIONS=str(self.cfg), PISOT_SHADOW_LEDGER='0'), \
+                patch.object(cf, 'ProcessPoolExecutor', cf.ThreadPoolExecutor):
+            worker.main()
+        self.assertEqual(plain, [])
+        self.assertEqual(len(self.path.read_text().splitlines()), 1)
 
     def test_watcher(self):
         self.path.write_text(json.dumps(self.row)+'\n')

@@ -8,6 +8,8 @@ boto3 is used when available; otherwise the aws CLI is shelled out to.
 Layout under s3://<bucket>/<prefix>/:
   done/<key>.json     completed task record
   claims/<key>.json   active lease {"host": ..., "ts": ..., "task": ...}
+  ckpt/<key>.tar.gz   portable checkpoint of an unfinished task (ckpt_sync.py)
+  ckpt/<key>.json     its progress metadata, written after the tarball
 
 Leases: a claim is renewed by a heartbeat thread every lease_ttl/3 while this
 process owns it, so long tasks are never mistaken for dead ones. A lease whose
@@ -23,6 +25,11 @@ try:
 except Exception:  # pragma: no cover - CLI fallback
     boto3 = None
     ClientError = Exception
+
+
+class S3Transient(Exception):
+    """An S3 call timed out or failed in a way that says nothing about the
+    object. Callers must not read it as "absent" or "not ours"."""
 
 
 def _aws_bin():
@@ -43,6 +50,7 @@ class S3WorkQueue:
         self.host = host or socket.gethostname()
         self._session = uuid.uuid4().hex
         self._owned = {}            # task_key -> claim s3 key
+        self._renewed = {}          # task_key -> wall time of last confirmed renewal
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._hb = None
@@ -105,7 +113,10 @@ class S3WorkQueue:
                    '--prefix', pfx, '--output', 'json']
             if token:
                 cmd += ['--continuation-token', token]
-            p = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+            try:
+                p = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+            except subprocess.TimeoutExpired:
+                return out
             if p.returncode != 0 or not p.stdout.strip():
                 return out
             r = json.loads(p.stdout)
@@ -124,10 +135,15 @@ class S3WorkQueue:
                 return self.s3.head_object(Bucket=self.bucket, Key=s3_key).get('ETag')
             except ClientError:
                 return None
-        p = subprocess.run(
-            [self.aws, 's3api', 'head-object', '--bucket', self.bucket, '--key', s3_key,
-             '--query', 'ETag', '--output', 'text'],
-            capture_output=True, text=True, timeout=15, check=False)
+            except Exception as e:   # endpoint/read timeouts are not ClientError
+                raise S3Transient(f'head {s3_key}: {e!r}') from e
+        try:
+            p = subprocess.run(
+                [self.aws, 's3api', 'head-object', '--bucket', self.bucket, '--key', s3_key,
+                 '--query', 'ETag', '--output', 'text'],
+                capture_output=True, text=True, timeout=15, check=False)
+        except subprocess.TimeoutExpired as e:
+            raise S3Transient(f'head {s3_key}: timed out') from e
         return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else None
 
     def _get_json_with_etag(self, s3_key):
@@ -149,9 +165,12 @@ class S3WorkQueue:
                 return json.loads(body)
             except Exception:
                 return None
-        p = subprocess.run(
-            [self.aws, 's3', 'cp', f's3://{self.bucket}/{s3_key}', '-', '--only-show-errors'],
-            capture_output=True, text=True, timeout=15, check=False)
+        try:
+            p = subprocess.run(
+                [self.aws, 's3', 'cp', f's3://{self.bucket}/{s3_key}', '-', '--only-show-errors'],
+                capture_output=True, text=True, timeout=15, check=False)
+        except subprocess.TimeoutExpired:
+            return None
         if p.returncode != 0:
             return None
         try:
@@ -183,8 +202,11 @@ class S3WorkQueue:
                 cmd += ['--if-none-match', '*']
             if if_match:
                 cmd += ['--if-match', if_match]
-            p = subprocess.run(cmd, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=20, check=False)
+            try:
+                p = subprocess.run(cmd, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=20, check=False)
+            except subprocess.TimeoutExpired:
+                return False
             return p.returncode == 0
         finally:
             try:
@@ -199,31 +221,116 @@ class S3WorkQueue:
             except Exception:
                 pass
             return
-        subprocess.run([self.aws, 's3api', 'delete-object', '--bucket', self.bucket,
-                        '--key', s3_key], stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=15, check=False)
+        try:
+            subprocess.run([self.aws, 's3api', 'delete-object', '--bucket', self.bucket,
+                            '--key', s3_key], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=15, check=False)
+        except subprocess.TimeoutExpired:
+            pass
+
+    # ---- arbitrary objects (task checkpoints) ----------------------------
+    def _blob_key(self, name):
+        return f'{self.prefix}/{name}' if self.prefix else name
+
+    def put_blob(self, name, body, content_type='application/octet-stream'):
+        """Unconditional write of <prefix>/<name>. Returns True iff written."""
+        s3_key = self._blob_key(name)
+        if self.s3 is not None:
+            try:
+                self.s3.put_object(Bucket=self.bucket, Key=s3_key, Body=body,
+                                   ContentType=content_type)
+                return True
+            except Exception:
+                return False
+        tmp = f'/tmp/s3blob_{os.getpid()}_{threading.get_ident()}'
+        with open(tmp, 'wb') as f:
+            f.write(body)
+        try:
+            p = subprocess.run([self.aws, 's3api', 'put-object', '--bucket', self.bucket,
+                                '--key', s3_key, '--body', tmp,
+                                '--content-type', content_type],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=300, check=False)
+            return p.returncode == 0
+        except subprocess.TimeoutExpired:
+            return False
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+    def get_blob(self, name):
+        """Bytes of <prefix>/<name>, or None if absent/unreadable."""
+        s3_key = self._blob_key(name)
+        if self.s3 is not None:
+            try:
+                return self.s3.get_object(Bucket=self.bucket, Key=s3_key)['Body'].read()
+            except Exception:
+                return None
+        tmp = f'/tmp/s3blob_get_{os.getpid()}_{threading.get_ident()}'
+        try:
+            p = subprocess.run([self.aws, 's3', 'cp', f's3://{self.bucket}/{s3_key}', tmp,
+                                '--only-show-errors'],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=300, check=False)
+            if p.returncode != 0:
+                return None
+            with open(tmp, 'rb') as f:
+                return f.read()
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
     # ---- heartbeat -------------------------------------------------------
     def _heartbeat(self):
         interval = max(1.0, min(300.0, self.lease_ttl / 3.0))
         while not self._stop.wait(interval):
-            with self._lock:
-                owned = list(self._owned.items())
-            for task_key, claim_key in owned:
-                # Renew only if the claim is still ours, conditional on the
-                # ETag just observed: if mark_done deleted it or a stealer
-                # replaced it in between, IfMatch fails instead of resurrecting.
+            # This thread must never die: a dead heartbeat let leases lapse
+            # while the owner kept running, so a second node took the same
+            # cells and both ran them (E1/W2, 2026-12-21).
+            try:
+                self._renew_once()
+            except Exception as exc:  # pragma: no cover - belt and braces
+                print('lease heartbeat error (will retry):', repr(exc), flush=True)
+
+    def _renew_once(self):
+        with self._lock:
+            owned = list(self._owned.items())
+        for task_key, claim_key in owned:
+            # Renew only if the claim is still ours, conditional on the
+            # ETag just observed: if mark_done deleted it or a stealer
+            # replaced it in between, IfMatch fails instead of resurrecting.
+            try:
                 cur, etag = self._get_json_with_etag(claim_key)
                 if cur and cur.get('session') == self._session and etag and \
                         self._put(claim_key, self._payload(task_key),
                                   if_match=etag):
+                    with self._lock:
+                        self._renewed[task_key] = time.time()
                     continue
-                with self._lock:
-                    self._owned.pop(task_key, None)
+                transient = cur is None   # unreadable, not proof it is gone
+            except Exception:
+                transient = True
+            # A transient failure keeps the lease for now, but once renewal has
+            # been unconfirmed for 2/3 of the TTL another node may soon steal
+            # it: give it up here, so the worker stops the cell (lease_lost)
+            # rather than running alongside the next owner.
+            with self._lock:
+                last = self._renewed.get(task_key, 0.0)
+                if transient and time.time() - last < self.lease_ttl * 2.0 / 3.0:
+                    continue
+                self._owned.pop(task_key, None)
+                self._renewed.pop(task_key, None)
 
     def _own(self, task_key, claim_key):
         with self._lock:
             self._owned[task_key] = claim_key
+            self._renewed[task_key] = time.time()
             if self._hb is None:
                 self._hb = threading.Thread(target=self._heartbeat, daemon=True,
                                             name='s3-lease-heartbeat')
@@ -258,31 +365,57 @@ class S3WorkQueue:
     def list_done(self):
         return set(self._list_keys('done').keys())
 
+    def claim_ages(self):
+        """{task_key: seconds since its claim object was last written, or None
+        if unknown}, from ONE listing call. Lets a worker skip retrying cells
+        whose leases are plainly live without a per-cell round trip (on the
+        aws CLI path each try_claim costs several seconds)."""
+        out = {}
+        now = time.time()
+        for key, lm in self._list_keys('claims').items():
+            try:
+                if hasattr(lm, 'timestamp'):
+                    ts = lm.timestamp()
+                else:
+                    import datetime
+                    ts = datetime.datetime.fromisoformat(
+                        str(lm).replace('Z', '+00:00')).timestamp()
+                out[key] = max(0.0, now - ts)
+            except Exception:
+                out[key] = None
+        return out
+
     def try_claim_info(self, task_key):
         """Atomically claim `task_key`, reporting how ownership was won.
 
         Returns {'claimed': bool, 'kind': 'claim'|'steal'|None,
-        'previous_host': str|None}. A steal is only a successful
-        conditional takeover of an expired lease; a fresh conditional
-        create is a claim. The dashboard must not guess this distinction
-        from snapshots, so the queue reports it at the atomic write.
-        """
-        if self._head(self._k('done', task_key)) is not None:
-            return {'claimed': False, 'kind': None, 'previous_host': None}
-        claim_key = self._k('claims', task_key)
-        if self._put(claim_key, self._payload(task_key), if_none_match=True):
-            self._own(task_key, claim_key)
-            return {'claimed': True, 'kind': 'claim', 'previous_host': None}
-        # Already claimed: steal only if stale, conditional on observed ETag
-        # so two stealers racing the same stale lease cannot both win.
-        existing, etag = self._get_json_with_etag(claim_key)
-        if existing and (time.time() - float(existing.get('ts', 0))) > self.lease_ttl:
-            if self._put(claim_key, self._payload(task_key), if_match=etag):
+        'previous_host': str|None}. A steal is a successful conditional
+        takeover of an expired lease (or of this session's own claim); a fresh
+        conditional create is a claim. The queue reports it at the atomic write
+        so the dashboard need not guess from snapshots. A timed-out S3 call
+        means "not claimed this time", never a crash."""
+        no = {'claimed': False, 'kind': None, 'previous_host': None}
+        try:
+            if self._head(self._k('done', task_key)) is not None:
+                return no
+            claim_key = self._k('claims', task_key)
+            if self._put(claim_key, self._payload(task_key), if_none_match=True):
                 self._own(task_key, claim_key)
-                return {'claimed': True, 'kind': 'steal',
-                        'previous_host': existing.get('host')}
-        return {'claimed': False, 'kind': None,
-                'previous_host': existing.get('host') if existing else None}
+                return {'claimed': True, 'kind': 'claim', 'previous_host': None}
+            # Already claimed: steal only if stale, conditional on observed ETag
+            # so two stealers racing the same stale lease cannot both win. Our
+            # own session's claim (a renewal we stopped trusting) is taken back.
+            existing, etag = self._get_json_with_etag(claim_key)
+            if existing and etag and (
+                    existing.get('session') == self._session or
+                    (time.time() - float(existing.get('ts', 0) or 0)) > self.lease_ttl):
+                if self._put(claim_key, self._payload(task_key), if_match=etag):
+                    self._own(task_key, claim_key)
+                    return {'claimed': True, 'kind': 'steal',
+                            'previous_host': existing.get('host')}
+            return dict(no, previous_host=existing.get('host') if existing else None)
+        except Exception:
+            return no
 
     def try_claim(self, task_key):
         """Atomically claim `task_key`. Returns True iff this worker now owns
@@ -297,6 +430,7 @@ class S3WorkQueue:
         """Stop renewal and expire only our own generation. Never delete a successor."""
         with self._lock:
             claim = self._owned.pop(task_key, None)
+            self._renewed.pop(task_key, None)
         if not claim:
             return
         current, etag = self._get_json_with_etag(claim)
@@ -322,6 +456,7 @@ class S3WorkQueue:
                 f's3 mark_done put failed for {task_key}; claim retained')
         with self._lock:
             claim_key = self._owned.pop(task_key, None)
+            self._renewed.pop(task_key, None)
         if claim_key:
             self._delete(claim_key)
 

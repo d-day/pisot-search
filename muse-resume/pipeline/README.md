@@ -158,7 +158,8 @@ docs/FABLE_OPTIMIZATION_RESULTS.md section 9.
   this node (as before), or claimed by another node (new; the owner pairs B0 with A1 and
   filters it from its qcache). Paths: B0 after a local A1 = qcache hit (`qcache_hit: true`,
   filter only); B0 that this node gets after A1 finished elsewhere, or with A1 capped, or a
-  resumed B0 checkpoint = standalone B0 tree (valid and harder-pruned; same results). An idle
-  node retries the remote A1 claim every 60 s, so a dead owner's stale lease is taken over.
+  resumed B0 checkpoint = standalone B0 tree (valid and harder-pruned; same results). Cells
+  leased elsewhere (A1 included) are retried, so a dead owner's stale lease is taken over; a node
+  with nothing else to do for PISOT_HELD_WAIT_SEC exits 76, not 0.
 - Checks: analysis/test_split_deep.py (partition + bound soundness), analysis/test_reconcile.py
   (B0 waits for a remote A1).
