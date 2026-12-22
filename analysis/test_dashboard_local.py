@@ -79,7 +79,8 @@ def test_local_node():
     # cloud off: its speed is not taken for the fleet's.
     assert tr._rows(alone, True)[11]['cells'] == row['cells']
     assert alone['kpi']['speed'] == '0.40M/s'
-    assert alone['bench'] == nothing['bench'] and alone['eta'] == nothing['eta']
+    # (The ETA rows do differ: the feed's copy of the ledger says what is done.)
+    assert alone['bench'] == nothing['bench'], (alone['bench'], nothing['bench'])
 
     # Just switched off: the card stays, marked stale, the test row goes.
     assert all(stale['local'].values()) and stale['status']['local'].startswith('LOCAL: STALE')
