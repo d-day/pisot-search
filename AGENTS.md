@@ -75,11 +75,11 @@ Drew's choice approves that one test, on the nodes and at the cost you showed. A
 
 If a run grows past its estimate, say so when you notice. Do not let a five-minute check turn into hours unannounced.
 
-### What the dashboard cannot show
+### What runs locally without a proposal
 
 These run locally without a proposal:
 
-- **Unit tests and repository checks:** `make test` and `make check`.
+- **Unit tests and repository checks:** `make test` and `make check`. That includes the tests inside `make test` that build `enum_q` and run it for a few seconds.
 - **Work with no searcher or verifier in it:** for example a Python script that checks an inequality.
 
 ### Records
