@@ -196,7 +196,9 @@
   .rowlabel{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#c4d2ee;line-height:1.25;align-self:center;min-width:0;padding-left:6px}.rowlabel .cert{display:block;font-size:8.5px;font-weight:800;letter-spacing:.04em;color:#4ade80;margin-top:2px;white-space:nowrap}.emoji-fixed{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-2px;font-size:14px;line-height:1}.action-slots{display:grid;grid-template-columns:repeat(4,17px);gap:2px;margin-top:3px;width:74px;min-width:74px;max-width:74px}.action-slot{width:17px;min-width:17px;max-width:17px;height:17px;display:flex;align-items:center;justify-content:center;border-radius:4px;background:rgba(15,23,42,.72);border:1px solid rgba(51,65,85,.65);border-bottom:2px solid var(--slot);font-size:14px;line-height:1;overflow:hidden}.action-slot span{display:block;width:17px;min-width:17px;max-width:17px;text-align:center;overflow:hidden;opacity:1;transform:scale(1.12);transition:opacity 1.1s ease,transform 1.1s ease}.action-slot span.pop{animation:heatActionPop .16s ease-out}.action-slot span.fade{opacity:0;transform:scale(.88)}@keyframes heatActionPop{from{transform:scale(1.45)}to{transform:scale(1.12)}}
   .exp-star{color:#fbbf24}.rowlabel .exp-sub{color:#fbbf24}.rowlabel small{display:block;font-size:10.5px;color:#5f6f94}.rowlabel .test-label{display:flex;justify-content:space-between;align-items:center;width:74px;max-width:100%}.test-tag{color:var(--rc);font-size:9px;font-weight:800;letter-spacing:.04em;border:1px dashed var(--rc);border-radius:3px;padding:0 3px;text-align:right;white-space:nowrap}
   .test-box{border-color:color-mix(in srgb,var(--rc) 45%,transparent);border-left:3px solid var(--rc)}.test-box .test-name{color:var(--rc);font-weight:700}.test-box .heat-grid{margin-bottom:10px}.test-box .task-list{color:var(--muted);font-size:.82rem}.test-box .event-key{border-top:1px solid #1f2b4d;margin-top:10px;padding-top:9px}
-  .test-info{display:flex;flex-wrap:wrap;gap:5px 7px;margin:2px 0 10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#a9b7d6}.test-info span{border:1px solid #26345c;border-radius:6px;padding:2px 8px;background:#0e1528}.test-info .kind{border-color:var(--rc);color:var(--rc);font-weight:700}
+  .test-info{display:flex;flex-wrap:wrap;gap:5px 7px;margin:2px 0 10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#a9b7d6}.test-info span{border:1px solid #26345c;border-radius:6px;padding:2px 8px;background:#0e1528}
+  .test-info .kind{border-color:var(--rc);color:var(--rc);font-weight:700}.test-info button{font:inherit;border:1px dashed var(--rc);border-radius:6px;padding:2px 8px;background:none;color:var(--rc);cursor:help}
+  #heatTooltip.about{max-width:min(400px,calc(100vw - 16px));font-family:inherit;font-size:12.5px;line-height:1.5}#heatTooltip.about p{margin:6px 0 0}#heatTooltip.about ul{margin:6px 0 0;padding-left:17px}#heatTooltip.about b{color:#e7edf9}
   .rowpct{font-family:ui-monospace,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;font-size:12px;color:#8d9cbd;text-align:right;align-self:center;line-height:1.25;white-space:nowrap}.rowpct .pct{display:block}.rowpct .pct.full{color:#2ee6a8;font-weight:700}.rowpct .undecided{display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;color:#5eead4;font-weight:800}.undbox{display:inline-block;width:12px;height:12px;border-radius:3px;background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}
   .hcell{position:relative;width:100%;min-width:0;aspect-ratio:1.12;padding:2px;overflow:hidden;border:1px solid transparent;border-radius:7px;background:transparent;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:2px;cursor:pointer}
   .hcell.peak{background:rgba(46,230,168,.07);border-color:rgba(46,230,168,.16)}
@@ -1311,6 +1313,24 @@ const TEST_COLORS = ['#22d3ee', '#f472b6', '#a3e635', '#e2e8f0'];
 const testSlots = new Map();       // run id -> 0, 1, 2, ...
 const TEST_KINDS = { smoke: 'Smoke', benchmark: 'Benchmark', verification: 'Verification', eta: 'ETA sample',
   'post-fast': 'Fast self-test', 'post-long': 'Long self-test' };
+// The "about" button next to a run's kind: what this kind of run is for, and how
+// its answers are judged. The facts of the run itself come from the feed (testAboutHtml).
+const TEST_ABOUT = {
+  smoke: ['A quick try-out on real cells, to see that the whole system works: search, survivor checks, saving and this page.',
+    'It passes if every cell finishes and the answers agree with the results already saved.'],
+  benchmark: ['Measures speed. The same cells are timed so that versions of the code, or machines, can be compared.',
+    'What counts is the time and the number of search nodes per cell.'],
+  verification: ['Does cells again from the beginning, to check that the code gives the right answers. Nothing is copied from earlier results.',
+    'Afterwards check_test_run.py compares every survivor with the results already saved. One that was ruled out in one and found in the other, or that is missing without being ruled out, is an error.'],
+  eta: ['Does a sample of real cells to measure how fast they go. That speed is used to estimate how long a larger search will take.',
+    'What counts is the measured time.'],
+  'post-fast': ['The short check a node does on itself when it powers on, before any search work.',
+    'Its answers are compared with the results already saved. If one is wrong, the node does no search work and powers off.'],
+  'post-long': ['The long check a node does on itself when it powers on, before any search work. It includes the cells the search leaves out.',
+    'Its answers are compared with the results already saved, and nothing may be found in a left-out cell. If the check fails, the node does no search work and powers off.'],
+};
+const CHECKER_ABOUT = ['Tests only the second half of the work. No search is done: survivors saved from earlier runs go straight to the verifier, which has to settle each one.',
+  'An answer that differs from the known one is counted as "Disagree".'];
 const TEST_WORD_RE = /^[A-Za-z0-9._-]{1,24}$/;  // free text from a feed goes into HTML
 const testWord = s => TEST_WORD_RE.test(s || '') ? s : '';
 function testRunOf(data) {
@@ -1326,7 +1346,7 @@ function mergeTestRuns(feeds) {
     if (!m) { m = { id: run.id, feeds: [], rows: new Map(), shas: new Set(), valid: 0,
                    working: false, finishedMs: Infinity, startedMs: Infinity,
                    kind: '', by: '', searcher: '', verifier: '', timer: 0, code: new Set(),
-                   work: '', stages: null }; runs.set(run.id, m); }
+                   work: '', caps: '', stages: null }; runs.set(run.id, m); }
     m.feeds.push(feed);
     if (isLive(feed.data) && !run.ended) m.working = true;
     if (run.finished_ts) m.finishedMs = Math.min(m.finishedMs, run.finished_ts * 1000);
@@ -1337,6 +1357,7 @@ function mergeTestRuns(feeds) {
     m.searcher = m.searcher || testWord(run.searcher);
     m.verifier = m.verifier || testWord(run.verifier);
     m.timer = m.timer || Number(run.sub_timeout) || 0;
+    m.caps = m.caps || testWord(run.caps_mode);
     if (run.work === 'survivors') m.work = 'survivors';
     if (run.stages && stageNum(run.stages.done) >= stageNum((m.stages || {}).done)) m.stages = run.stages;
     if (/^[0-9a-f]{7,40}$/.test(run.git_sha || '')) m.code.add(run.git_sha.slice(0, 7));
@@ -1479,6 +1500,35 @@ function eventKeyHtml(feeds, note, noteTip) {
 }
 // One box per test run: what it is, its lines as in the heatmap, the cells it
 // is working on, and the events of this run only.
+const testKindName = run => Object.hasOwn(TEST_KINDS, run.kind) ? TEST_KINDS[run.kind] : run.kind || 'Test';
+// "t=8-9, 11"
+function testLinesText(run) {
+  const parts = [];
+  for (const t of [...run.rows.keys()].sort((a, b) => a - b)) {
+    const last = parts[parts.length - 1];
+    if (last && last[1] === t - 1) last[1] = t; else parts.push([t, t]);
+  }
+  return parts.length ? `t=${parts.map(([a, b]) => a === b ? a : `${a}-${b}`).join(', ')}` : '';
+}
+function testAboutHtml(run) {
+  const checker = run.work === 'survivors';
+  const [what, judged] = checker ? CHECKER_ABOUT
+    : Object.hasOwn(TEST_ABOUT, run.kind) ? TEST_ABOUT[run.kind] : ['A trial run on real cells.', ''];
+  const total = [...run.rows.values()].reduce((n, r) => n + r.total, 0);
+  const commit = label => label.replace('.', ' · ');
+  const which = checker ? ' that have saved survivors'
+    : run.caps === 'none' ? ', including the ones the search leaves out as already ruled out'
+      : run.caps === 'certified' ? ': all that the search itself covers there' : '';
+  const facts = [
+    total && `<b>Cells:</b> ${total.toLocaleString('en-US')} on ${testLinesText(run)}${which}`,
+    !checker && '<b>In each cell:</b> the searcher lists every candidate that passes its filters (the survivors), then the verifier rules each one out, finds a Pisot number, or leaves it undecided',
+    `<b>Runs on:</b> ${run.feeds.map(f => f.tag).join(', ')}`,
+    run.searcher && `<b>Under test:</b> the searcher from ${commit(run.searcher)}`,
+    run.verifier && `<b>Under test:</b> the verifier from ${commit(run.verifier)}`,
+  ].filter(Boolean);
+  return `<b>${run.name} · ${testKindName(run)}</b><p>${what}</p><ul>${facts.map(f => `<li>${f}</li>`).join('')}</ul>` +
+    `${judged ? `<p>${judged}</p>` : ''}<p>Counts toward nothing: the proof's own results are not changed.</p>`;
+}
 function testBoxHtml(run, headHtml, linesHtml) {
   const tasks = checkpointTasks.filter(a => a.test_run === run.id);
   const rows = [...run.rows.values()];
@@ -1487,7 +1537,6 @@ function testBoxHtml(run, headHtml, linesHtml) {
   const took = Number.isFinite(run.startedMs)
     ? fmtDur(Math.max(0, ((over ? run.doneMs : Date.now()) - run.startedMs) / 1000)) : '';
   const info = [
-    [TEST_KINDS[run.kind] || run.kind || 'Test', 'kind'],
     [run.by && `started by ${run.by}`],
     [run.searcher && `searcher from ${run.searcher.replace('.', ' · ')}`],
     [run.verifier && `verifier from ${run.verifier.replace('.', ' · ')}`],
@@ -1501,7 +1550,7 @@ function testBoxHtml(run, headHtml, linesHtml) {
   return `<section class="card test-box" style="--rc:${run.color}">` +
     `<div class="sec-title"><span>Testing Checkpoints · <span class="test-name">${run.name}</span> ${run.id}</span>` +
     `<span>${checkpointMeta(tasks)} · ${sum('done')}/${sum('total')} cells${settled}</span></div>` +
-    `<div class="test-info">${info.map(([text, cls]) => `<span${cls ? ` class="${cls}"` : ''}>${text}</span>`).join('')}</div>` +
+    `<div class="test-info"><span class="kind">${testKindName(run)}</span><button type="button" data-test-about="${run.id}" aria-describedby="heatTooltip">‹ about</button>${info.map(([text]) => `<span>${text}</span>`).join('')}</div>` +
     stagesHtml(run.stages) +
     `<div class="heat-grid">${headHtml}${linesHtml}</div>` +
     `<div class="task-list">${checkpointRows(tasks)}</div>` +
@@ -1816,6 +1865,8 @@ function renderHeatmap(gcp, aws, cov, local) {
   boxes.innerHTML = [...testRuns.values()].map(run =>
     testBoxHtml(run, headHtml, testLines.get(run.id) || '')).join('');
   for (const key of [...heatActionQueues.keys()]) startHeatAction(key);
+  testAbout = new Map([...testRuns.values()].map(run => [run.id, testAboutHtml(run)]));
+  refreshTestAbout();
   const tip = document.getElementById('heatTooltip');
   if (!heatSelected) {
     // Frontier default: first cell with active work or undecided
@@ -1861,6 +1912,7 @@ function renderHeatmap(gcp, aws, cov, local) {
     });
     el.addEventListener('focus', () => showDetail(mode, t, L));
     el.addEventListener('mousemove', e => {
+      hideTestAbout();
       tip.innerHTML = `<b style="color:#e7edf9">${viewOf(mode).tag}t=${t} (d=${2*t+3}) · L=${L}</b><br>` +
         quads.map(q => `${qLabel(q)} ${statusHtml(viewOf(mode), t, L, q)}`).join('<br>') +
         (mode === 'proof' && t === 17 && L === 2
@@ -1872,7 +1924,54 @@ function renderHeatmap(gcp, aws, cov, local) {
     el.addEventListener('mouseleave', () => tip.style.opacity = 0);
   });
 }
-addEventListener('scroll', () => { const tip = document.getElementById('heatTooltip'); if (tip) tip.style.opacity = 0; }, { passive:true });
+addEventListener('scroll', () => { hideTestAbout(); const tip = document.getElementById('heatTooltip'); if (tip) tip.style.opacity = 0; }, { passive:true });
+// The description of a test run. The page redraws the boxes every second, so the
+// listeners are on the document and the open description is kept by run id.
+let testAbout = new Map();   // run id -> html
+let testAboutOpen = '';      // run id
+function hideTestAbout() {
+  if (!testAboutOpen) return;
+  testAboutOpen = '';
+  const tip = document.getElementById('heatTooltip');
+  tip.classList.remove('about'); tip.style.opacity = 0;
+}
+function showTestAbout(target) {
+  const id = target.dataset.testAbout, html = testAbout.get(id);
+  if (!html) return;
+  const tip = document.getElementById('heatTooltip'), r = target.getBoundingClientRect();
+  testAboutOpen = id;
+  tip.classList.add('about');
+  tip.innerHTML = html;
+  tip.style.left = '8px';  // its width depends on the room to its right
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  // To the right of the button, moved up if the window ends. On a narrow screen: below or above it.
+  const beside = r.right + 8 + w <= innerWidth - 8;
+  const top = beside ? Math.min(r.top, innerHeight - h - 8)
+    : r.bottom + 8 + h > innerHeight - 8 ? r.top - h - 8 : r.bottom + 8;
+  tip.style.left = (beside ? r.right + 8 : Math.max(8, Math.min(r.left, innerWidth - w - 8))) + 'px';
+  tip.style.top = Math.max(8, top) + 'px';
+  tip.style.opacity = 1;
+}
+function refreshTestAbout() {  // after a redraw: new numbers, or gone with its run
+  if (!testAboutOpen) return;
+  const html = testAbout.get(testAboutOpen);
+  if (html) document.getElementById('heatTooltip').innerHTML = html; else hideTestAbout();
+}
+const testAboutTarget = e => e.target && e.target.closest ? e.target.closest('[data-test-about]') : null;
+document.addEventListener('mouseover', e => {
+  const target = testAboutTarget(e);
+  if (target) showTestAbout(target); else hideTestAbout();
+});
+document.addEventListener('mouseleave', hideTestAbout);
+document.addEventListener('focusin', e => {
+  const target = testAboutTarget(e);
+  if (target) showTestAbout(target); else hideTestAbout();
+});
+document.addEventListener('click', e => {  // a tap on a phone
+  const target = testAboutTarget(e);
+  if (target) showTestAbout(target); else hideTestAbout();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') hideTestAbout(); });
 
 
 /* ETA + cost by half-degree — calibrated to v0.6.1 + Astra PR #7 L-caps.

@@ -1,7 +1,8 @@
 // Runs the real docs/dashboard.html script in node with a stand-in page, so
 // tests can render feeds and read back the grid. No network, no timers.
 //   node -e "$(cat dashboard_page.js)" < {"html": <the page>,
-//     "steps": [{"now": ms, "gcp": feed, "aws": {tag: feed}, "local": feed}, ...]}
+//     "steps": [{"now": ms, "gcp": feed, "aws": {tag: feed}, "local": feed,
+//     "hover": run id}, ...]}   hover: the mouse goes onto that run's about button after the render
 // prints one JSON line per step: rows of the grid with each cell's classes.
 const { html, steps } = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const script = /<script>([\s\S]*?)<\/script>/.exec(html)[1];
@@ -26,8 +27,9 @@ class FakeDate extends Date {
   constructor(...a) { if (a.length) super(...a); else super(NOW); }
   static now() { return NOW; }
 }
+const docOn = {};  // what the page listens to on the document
 const document = { hidden: true, lastModified: '2026-01-01', getElementById: el,
-  querySelector: () => el('q'), querySelectorAll: () => [], addEventListener() {},
+  querySelector: () => el('q'), querySelectorAll: () => [], addEventListener(type, fn) { docOn[type] = fn; },
   createElement: () => el('new') };
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
@@ -40,6 +42,11 @@ for (const step of steps) {
   NOW = step.now;
   const aws = page.DEFAULT_AWS_LIST.map(x => ({ tag: x.tag, data: (step.aws || {})[x.tag] || null }));
   page.renderAll(step.gcp || null, page.mergeAwsFeeds(aws), step.local || null);
+  if (step.hover) {
+    const target = { dataset: { testAbout: step.hover }, closest: () => target,
+      getBoundingClientRect: () => ({ left: 50, top: 100, bottom: 120 }) };
+    docOn.mouseover({ target });
+  }
   const rows = [];
   for (const part of el('heatGrid').innerHTML.split('<div class="heat-row').slice(1)) {
     const label = /<div class="rowlabel" title="([^"]*)"/.exec(part);
@@ -70,12 +77,14 @@ for (const step of steps) {
     status: { local: el('statusLocal').textContent, host: el('hostLine').textContent },
     spark: el('spark').innerHTML, bench: ['bVcpus', 'bRatePerCore', 'bFleetMeta', 'eSpeed', 'eBurn']
       .map(i => el(i).textContent + el(i).innerHTML),
+    tip: el('heatTooltip').style.opacity ? el('heatTooltip').innerHTML : '',
     banner: el('foundBanner').innerHTML, active: el('actList').innerHTML,
     detail: el('heatDetail').innerHTML,
     boxes: el('testBoxes').innerHTML.split('<section ').slice(1).map(b => ({
       html: b, name: /class="test-name">([^<]*)</.exec(b)[1],
       color: /--rc:([^"]*)"/.exec(b)[1],
       info: [...(/class="test-info">(.*?)<\/div>/.exec(b)[1]).matchAll(/<span[^>]*>([^<]*)</g)].map(m => m[1]),
+      about: (/data-test-about="([^"]*)"/.exec(/class="test-info">(.*?)<\/div>/.exec(b)[1]) || [])[1] || null,
       meta: /<\/span> [^<]*<\/span><span>([^<]*)</.exec(b)[1],
       ts: [...b.matchAll(/aria-label="test run [^"]*, t=(\d+)"/g)].map(m => Number(m[1])),
       tasks: [...b.matchAll(/class="task-lbl">([^<]*)</g)].map(m => m[1]),
