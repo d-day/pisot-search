@@ -152,6 +152,17 @@ def walk_caps_from(env, cap_a=None, cap_b=None):
     return out
 
 
+def budget_from(env, name, default):
+    """A whole number from PISOT_TEST_<name> (a test run's --set), else the default.
+    For trying a larger LLL budget or long-walk cap in a test run only."""
+    v = env.get(f'PISOT_TEST_{name}', '').strip()
+    if v == '':
+        return default
+    if not v.isdigit() or int(v) < 1:
+        raise SystemExit(f'ERROR: PISOT_TEST_{name} must be a whole number of 1 or more, not {v!r}')
+    return int(v)
+
+
 def _check(index, it, max_nodes, late_cap, walk_caps, first_hit=False, bb=('python', 1)):
     _child.update(index=index, secs={})
     t0 = time.time()
@@ -325,8 +336,10 @@ def main(argv=None):
     ap.add_argument('--t-max', type=int, default=99)
     ap.add_argument('--per-cell', type=int, default=0, help='at most this many per cell (0: all)')
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
-    ap.add_argument('--max-nodes', type=int, default=recertify.DEFAULT_BUDGETS[-1])
-    ap.add_argument('--late-cap', type=int, default=recertify.ASTRA_LATE_CAP)
+    ap.add_argument('--max-nodes', type=int, help='LLL budget in nodes; default '
+                    'PISOT_TEST_MAX_NODES or recertify.py\'s')
+    ap.add_argument('--late-cap', type=int, help='long walk cap; default '
+                    'PISOT_TEST_LATE_CAP or recertify.py\'s')
     ap.add_argument('--walk-cap-a', type=int, help='short walk cap, case A (0: no walk); default '
                     'PISOT_TEST_WALK_CAP_A or recertify.py\'s')
     ap.add_argument('--walk-cap-b', type=int, help='the same for case B')
@@ -339,6 +352,10 @@ def main(argv=None):
     walk_caps = walk_caps_from(os.environ, a.walk_cap_a, a.walk_cap_b)
     first_hit = first_hit_from(os.environ)
     bb = bb_engine_from(os.environ)
+    if a.max_nodes is None:
+        a.max_nodes = budget_from(os.environ, 'MAX_NODES', recertify.DEFAULT_BUDGETS[-1])
+    if a.late_cap is None:
+        a.late_cap = budget_from(os.environ, 'LATE_CAP', recertify.ASTRA_LATE_CAP)
     items = load_survivors(os.path.join(REPO, a.survivors), a.t_min, a.t_max or 99, a.per_cell)
     if not items:
         raise SystemExit(f'ERROR: no survivors for t={a.t_min}..{a.t_max} in {a.survivors}')
