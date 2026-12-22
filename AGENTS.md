@@ -30,7 +30,7 @@ These words have ordinary mathematical or engineering meanings here:
 - **Tests:** `analysis/` and `cluster/control/`. Run them all with `make test`.
 - **Fleet direction:** granular work sharing, fast git updates and proof/speculative mode switching are in [docs/NIMBLE_FLEET_CLEANUP.md](docs/NIMBLE_FLEET_CLEANUP.md). A node's mode is `PISOT_MODE` in its `node.env`, changed only while it is drained.
 - **Jobs:** nodes with `PISOT_JOBS` set take work from a shared list, and each job says whether it counts toward the proof ([docs/JOBS.md](docs/JOBS.md)). Off by default.
-- **Test runs:** to try a performance or fleet change on real nodes without touching the proof, use a test run ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)). Offer Drew remote or local first (see below).
+- **Test runs:** to try a performance or fleet change on real nodes without touching the proof, use a test run ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)). It must show on the dashboard, and Drew gets a proposal first (see below).
 - **Checks:** `make check` runs the secret scan, results guard, survivor check and docs lint ([checks/README.md](checks/README.md)).
 - **Certificates and certified rows:** [certificates/README.md](certificates/README.md). The rows the dashboard shows as certified are in [docs/certified_rows.json](docs/certified_rows.json).
 - **Claims awaiting review:** [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md) lists mathematics nobody has independently reviewed yet.
@@ -45,27 +45,46 @@ These words have ordinary mathematical or engineering meanings here:
 - **Turn requirements into automated checks** where possible, so a rule is enforced by a test instead of by memory.
 - **Keep only instructions that help.** When a rule in this file prevents or causes a problem, note it in the pull request. Remove rules that nobody needs.
 
-## Testing and benchmarking: remote or local
+## Testing and benchmarking: on the dashboard, after a proposal
 
-Real cluster nodes are available for tests and benchmarks, and Drew watches them on the dashboard. Results count toward nothing, so a test cannot harm the proof.
+Drew follows all work on the dashboard. A test he cannot see there is a test he cannot follow, stop or compare.
 
-**Always offer Drew the choice of remote or local before you start a test or benchmark.** Do this even when local looks good enough. In the question, give for each option the expected time, the cost and what it can show, and say which you recommend.
+**The rule: every test or benchmark that the dashboard can show runs where the dashboard shows it.** Only Drew makes exceptions, and he will say why. Do not decide for yourself that a run is too small, too quick or too awkward to count.
 
-| | Local (laptop or your own machine) | Remote (cluster nodes) |
-|---|---|---|
-| Good for | correctness, small A/B timings | real speed on many cores, stealing, splitting, timers, the dashboard |
-| Limits | shared cores make timings noisy | costs money; a stopped node takes about a minute to come up |
-| How | `make test`, `docs/SMOKE_TESTS.md` tiers, `worker.py --test-run` | `cluster/ops/test.sh <node> start\|wait\|end`: [docs/TEST_RUNS.md](docs/TEST_RUNS.md) |
+### What the dashboard can show
 
-Exceptions, where there is nothing to choose:
+Anything that runs the searcher or the verifier on cells, slices or survivors. That covers:
 
-- **Must be remote:** work that only exists on the cluster, such as node boot, deploy, spot interruption or several nodes sharing a queue. Say so, then get approval as below.
-- **Always local:** unit tests, `make test` and `make check`. Just run them.
-- **Already answered:** Drew named the place in the request.
+- **Searches and reruns:** any `enum_q` or `worker.py` run, including a rerun of a few slices to check a fix.
+- **Comparisons:** output parity between two builds, and node-count or speed comparisons.
+- **Benchmarks and timing:** anything that measures nodes per second, wall time or an ETA.
+- **Fleet behaviour:** stealing, splitting, timers, draining and updates.
+
+Run these as a test run ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)) or a job ([docs/JOBS.md](docs/JOBS.md)), on the PC's own node or on cluster nodes. Do not run them with one-off scripts in a shell. If neither a test run nor a job can express the work, stop and tell Drew what is missing; do not fall back to a script.
+
+### Before you start: propose, then wait
+
+Give Drew one proposal and wait for his choice. It has four parts:
+
+1. **Available nodes.** List every node that could take the work now, including the PC's own node: its state (running, stopped, busy with what), cores and cost per hour. Read the current state; do not list from memory.
+2. **Time estimates.** For each option, the expected wall time and what the estimate is based on (a measured run, the benchmark history, or a guess, said as such).
+3. **Cost and what it shows.** For each option, the cost in dollars and what the result can and cannot show.
+4. **A recommendation.** Say which option you would pick and why, from the three parts above.
+
+Drew's choice approves that one test, on the nodes and at the cost you showed. A larger or longer test needs a new proposal.
+
+If a run grows past its estimate, say so when you notice. Do not let a five-minute check turn into hours unannounced.
+
+### What runs locally without a proposal
+
+These run locally without a proposal:
+
+- **Unit tests and repository checks:** `make test` and `make check`. That includes the tests inside `make test` that build `enum_q` and run it for a few seconds.
+- **Work with no searcher or verifier in it:** for example a Python script that checks an inequality.
+
+### Records
 
 Record benchmarks in the history file (`analysis/bench_history.py`), so later versions have something to be compared with. A test run can also swap in another commit's searcher or verifier.
-
-Choosing remote is approval for that one test, on the nodes and at the cost you showed.
 
 ## Human approval
 
