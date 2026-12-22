@@ -49,6 +49,9 @@ costs nothing and starts no cloud machine. In WSL, from `cluster/ops/`:
 * **Code:** `start` first updates the node to `PISOT_REF`. It refuses if the code is still too
   old to know test runs, because such code would do the cells as proof work.
 * **Alone:** the node uses no S3 queue unless you add `--shared`.
+* **Only some cells:** `--cells B13.1.7,B13.1.8` instead of `--t` (or with it) searches just
+  those. `B13.1.7` is case B, t=13, δ=1, L=7. The dashboard then shows only these cells.
+  It works the same on a cloud node, and in jobs (`docs/JOBS.md`).
 * **Keep `wait` open:** WSL shuts down, and stops the node with it, when nothing in it is open.
   Nothing is lost; `start.sh local-pc` resumes.
 * **Dashboard:** the cluster file needs `PISOT_STATUS_S3_URI` ending in `/status_local_pc.json`.
