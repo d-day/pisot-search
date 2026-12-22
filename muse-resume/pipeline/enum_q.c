@@ -37,6 +37,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+#include <signal.h>
 #include <string.h>
 #include <time.h>
 
@@ -50,6 +51,11 @@ static long long max_sec=0, time_chk=0;
 static time_t t_start_run=0;
 static int timed_out=0, resuming=0, resume_in_len=0, resume_out_len=0;
 static long long resume_in[64], resume_out[64];
+// "Save your place and stop now" (SIGUSR2): the same exit as ENUM_Q_MAX_SEC, early.
+// Handled only when ENUM_Q_MAX_SEC is set, i.e. when the caller reads RESUME_CURSOR;
+// any other caller would take the partial output for a complete one.
+static volatile sig_atomic_t stop_asked=0;
+static void on_stop_asked(int sig){ (void)sig; stop_asked=1; }
 double binom_[64][64], pow2_[64];
 __int128 ibinom_[64][64];
 __int128 ipow4_[64], ipow2_[64];
@@ -1423,7 +1429,10 @@ void rec(int k,double *g,double *roots){
       if(E > resume_in[n]) resuming = 0;
       else if(n == resume_in_len && E == resume_in[n]) resuming = 0;
     }
-    if(max_sec > 0 && (++time_chk & 4095) == 0 && (time(NULL) - t_start_run) >= max_sec){
+    // Never stop while still walking down the old cursor path (resuming): that would
+    // write a shorter cursor and redo, i.e. duplicate, work finished before it.
+    if(!resuming && (stop_asked ||
+       (max_sec > 0 && (++time_chk & 4095) == 0 && (time(NULL) - t_start_run) >= max_sec))){
       timed_out = 1;
       resume_out_len = n;
       for(int ri=1;ri<n;ri++) resume_out[ri] = E_[ri];
@@ -1777,6 +1786,9 @@ int main(int argc,char**argv){
     if(epe && epe[0]=='0') ep_on = 0;
     const char *mse=getenv("ENUM_Q_MAX_SEC");
     if(mse) max_sec = atoll(mse);
+#ifdef SIGUSR2
+    if(max_sec > 0) signal(SIGUSR2, on_stop_asked);
+#endif
     const char *rse=getenv("ENUM_Q_RESUME");
     if(rse && rse[0]){
       const char *p = rse;

@@ -145,7 +145,7 @@ end_test() {  # reason
 # cloud or ops/stop.sh, poweroff), not just this service being stopped.
 shutting_down() { [ "$(systemctl is-system-running 2>/dev/null)" = stopping ]; }
 off_notice() {  # reason [headline] [priority] [tags]: the last notice before the machine goes off
-  notify powered_off reason="$1" headline="${2:-powered off}" priority="${3:-low}" tags="${4:-zzz}" \
+  notify powered_off reason="$1" headline="${2:-powered off}" priority="${3:-default}" tags="${4:-zzz}" \
     data="$DATA" budget="${PISOT_BUDGET_USD:-}"
 }
 

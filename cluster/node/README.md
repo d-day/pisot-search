@@ -40,11 +40,17 @@ on a running node. See `docs/NIMBLE_FLEET_CLEANUP.md`.
 ## Stopping and starting
 
 * `SIGTERM` (what systemd and a cloud preemption send): the worker stops handing out new
-  subtasks, waits up to `PISOT_DRAIN_SECONDS` (30) for running ones to checkpoint, releases its
+  subtasks, asks each running `enum_q` to save its place and stop (`SIGUSR2`, repeated every
+  0.5 s), waits up to `PISOT_DRAIN_SECONDS` (30) for the results to be checkpointed, releases its
   queue leases, and exits **75**. Anything still running at the deadline is abandoned; it stays
   queued in its checkpoint and restarts from the last checkpoint.
-* `SIGUSR1` (planned stop): same, but waits up to `PISOT_PATIENT_DRAIN_SECONDS` (180) so
-  running subtasks finish.
+* `SIGUSR1` (planned stop): same, but waits up to `PISOT_PATIENT_DRAIN_SECONDS` (180). The
+  drain normally takes seconds either way. It takes longer when a piece has already finished
+  searching and is checking many Q's in Python: that step is not interrupted (24 s at worst on
+  aws-east2, nearly always instant).
+* Drain metrics: time, pieces saved, finished and abandoned, and core time lost and idle. They
+  go to `worker.log`, the shadow ledger's `run_end` event, and `last_drain.json` in the data
+  folder. The dashboard shows them on the node's card.
 * Exit codes: `0` whole job done, `75` stopped on request with work remaining, `76` idle
   because every remaining cell is leased by another node (never marks the job done), other = crash
   (systemd restarts it).

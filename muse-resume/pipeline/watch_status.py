@@ -1472,6 +1472,17 @@ PULSE_FIELDS = (
 PULSE_RECENT = 8
 
 
+def read_last_drain(ledger_path):
+    """How the last requested stop went (worker.py writes it), or None."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(ledger_path)),
+                               'last_drain.json')) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
 def _pulse_recent(recent):
     """The last PULSE_RECENT events, but with the newest of each action first
     in line for a slot: a burst of splits must not hide the one steal."""
@@ -2056,6 +2067,9 @@ def main():
             'tick_ms': round((time.perf_counter() - t0) * 1000, 1),
             # Additive/backward-compatible: absent consumers ignore it.
             'shadow': shadow_summary,
+            'last_drain': read_last_drain(
+                os.environ.get('PISOT_SHADOW_LEDGER_PATH')
+                or os.path.join(BASE, 'shadow_ledger.jsonl')),
         }
         # Cadence fields let the dashboard judge staleness honestly: the
         # full upload's own interval and measured period here; the pulse

@@ -115,11 +115,10 @@ def test_continue_specs_partition_remainder():
             stop = rng.choice(todo)
             n = rng.randint(1, DEPTH)
             cursor = list(stop[:n])
-            # A resumed run stops strictly past its own cursor: enum_q checks
-            # the clock every 4096 loop steps counted from 0 per process, so
-            # it cannot stop while still walking down the old cursor path.
+            # A resumed run stops at or past its own cursor: enum_q never stops
+            # (clock or SIGUSR2) while still walking down the old cursor path.
             if prior and (tuple(cursor) < tuple(prior[:n]) or
-                          (n <= len(prior) and tuple(cursor) == tuple(prior[:n]))):
+                          (n < len(prior) and tuple(cursor) == tuple(prior[:n]))):
                 continue
             remainder = {p for p in todo if tuple(p[:n]) >= tuple(cursor)}
             for depth in (0, 3, 4, 6):
