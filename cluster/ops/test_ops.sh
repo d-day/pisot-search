@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline test of the ops scripts: aws, gcloud, ssh, scp and sleep are replaced by stubs
+# Offline test of the ops scripts: aws, gcloud, oci, ssh, scp and sleep are replaced by stubs
 # that log their calls, so nothing touches a real account or machine.
 #   bash cluster/ops/test_ops.sh
 set -u
@@ -38,6 +38,21 @@ case "\$*" in
   *"instances start"*) echo running > "$T/state" ;;
   *"instances stop"*) echo stopped > "$T/state" ;;
   *"instances delete"*) echo none > "$T/state" ;;
+esac
+STUB
+cat > "$T/bin/oci" <<STUB
+#!/bin/bash
+echo "oci \$*" >> "$LOG"
+case "\$*" in
+  *"compute instance list-vnics"*) echo 5.6.7.8 ;;
+  *"compute instance list"*) [ "\$(cat "$T/state")" = none ] && echo null || echo ocid1.instance.test ;;
+  *"compute instance get"*) case "\$(cat "$T/state")" in none) exit 1 ;; running) echo RUNNING ;; stopped) echo STOPPED ;; esac ;;
+  *"compute instance launch"*) echo running > "$T/state"; echo ocid1.instance.test ;;
+  *"--action START"*) echo running > "$T/state" ;;
+  *"--action SOFTSTOP"*) echo stopped > "$T/state" ;;
+  *"compute instance terminate"*) echo none > "$T/state" ;;
+  *"availability-domain list"*) echo AD-TEST-1 ;;
+  *"compute image list"*) echo ocid1.image.test ;;
 esac
 STUB
 cat > "$T/bin/ssh" <<STUB
@@ -124,6 +139,27 @@ GCP_MACHINE_TYPE=c4-highcpu-32
 GCP_SCOPES=storage-rw
 ARCHIVE_DIR=$T/arch
 PISOT_SHARD=0/4
+EOF2
+printf 'k\n' > "$T/okey"; printf 'ssh-ed25519 AAAA test\n' > "$T/okey.pub"
+cat > "$T/ops/clusters/t-oci.env" <<EOF2
+PROVIDER=oci
+OCI_COMPARTMENT_ID=ocid1.compartment.test
+OCI_SUBNET_ID=ocid1.subnet.test
+OCI_SHAPE=VM.Standard.E5.Flex
+OCI_OCPUS=16
+OCI_MEMORY_GB=32
+OCI_SSH_KEY=$T/okey
+ARCHIVE_DIR=$T/arch
+PISOT_T_MIN=12
+EOF2
+cat > "$T/ops/clusters/t-arm.env" <<EOF2
+PROVIDER=oci
+OCI_COMPARTMENT_ID=ocid1.compartment.test
+OCI_SUBNET_ID=ocid1.subnet.test
+OCI_SHAPE=VM.Standard.A1.Flex
+OCI_OCPUS=2
+OCI_MEMORY_GB=12
+OCI_SSH_KEY=$T/okey
 EOF2
 
 PASS=0; FAIL=0
@@ -364,5 +400,52 @@ check "new nodes are written held by default"       bash -c "$(declare -f hold_u
 echo 'PISOT_HOLD=0' >> "$T/ops/clusters/t-hold.env"
 check "an explicit PISOT_HOLD=0 is respected"        bash -c "$(declare -f hold_ud); T='$T'; hold_ud | grep -q '^PISOT_HOLD=0$'"
 check "release.sh exists and parses"                 bash -n "$T/ops/release.sh"
+
+# --- Oracle (PROVIDER=oci) ---
+echo none > "$T/state"; reset
+out="$(ops deploy.sh t-oci --yes)"; echo "$out" | tail -3
+check "oci deploy launches the Flex shape"          logged 'compute instance launch .*--shape VM.Standard.E5.Flex --shape-config {"ocpus":16,"memoryInGBs":32}'
+check "oci deploy passes key and first-boot script" bash -c "grep -q -- '--ssh-authorized-keys-file $T/okey.pub --user-data-file' '$LOG'"
+check "oci deploy tags the cluster"                 logged '"pisot-cluster":"t-oci"'
+check "oci deploy is on demand by default"          not_logged 'preemptible-instance-config'
+check "oci deploy looks up Ubuntu 24.04 for the shape" logged 'image list .*--operating-system-version 24.04 --shape VM.Standard.E5.Flex'
+check "oci deploy plan shows vCPUs and a price"     bash -c "grep -q '16 OCPU (32 vCPU, x86_64)' <<<'$out' && grep -q '0.544/h list price (unverified' <<<'$out'"
+check "oci deploy ends working"                     grep -q 't-oci: working' <<<"$out"
+out="$(ops deploy.sh t-oci --yes)"
+check "oci deploy refuses when a node exists"       grep -q 'already exists' <<<"$out"
+reset; out="$(ops stop.sh t-oci)"
+check "oci stop drains first"                       logged 'USR1'
+check "oci stop is a soft (ACPI) stop"              logged 'instance action --instance-id ocid1.instance.test --action SOFTSTOP'
+check "oci stop reports stopped"                    grep -q 'stopped' <<<"$out"
+reset; out="$(ops start.sh t-oci)"
+check "oci start starts the instance"               logged 'action START'
+check "oci start reaches the node over ssh"         grep -q 'up to date at abc1234' <<<"$out"
+echo running > "$T/state"; reset
+out="$(ops teardown.sh t-oci --yes)"; echo "$out" | tail -2
+check "oci teardown archives through scp"           bash -c "grep -q 'scp .*ubuntu@5.6.7.8:/tmp/t-oci-' '$LOG' && ls '$T/arch'/t-oci-*.tgz >/dev/null 2>&1"
+check "oci teardown deletes the boot volume too"    logged 'instance terminate --instance-id ocid1.instance.test --preserve-boot-volume false --force'
+check "oci node with no instance reads none"        bash -c "PATH='$T/bin:$PATH' bash -c \". '$T/ops/lib.sh'; load_cluster t-oci; node_state\" | grep -qx none"
+echo none > "$T/state"
+{ cat "$T/ops/clusters/t-oci.env"; echo OCI_PREEMPTIBLE=1; } > "$T/ops/clusters/t-ocip.env"
+out="$(ops deploy.sh t-ocip --yes --dry-run)"
+check "oci preemptible needs the shared queue"      grep -q 'needs PISOT_S3_QUEUE' <<<"$out"
+echo PISOT_S3_QUEUE=s3://bucket/queue >> "$T/ops/clusters/t-ocip.env"
+out="$(ops deploy.sh t-ocip --yes --dry-run)"
+check "oci preemptible: deleted when reclaimed, half price" bash -c "grep -q 'preemptionAction' <<<'$out' && grep -q 'DELETED when reclaimed' <<<'$out' && grep -q '0.272/h' <<<'$out'"
+out="$(ops deploy.sh t-arm --yes --dry-run)"
+check "oci Arm node held by default may deploy"     bash -c "grep -q 'aarch64' <<<'$out' && grep -q 'test runs only' <<<'$out' && grep -q 'Always Free' <<<'$out'"
+check "oci Arm counts cores, not vCPU pairs"        grep -q '2 OCPU (2 vCPU, aarch64)' <<<"$out"
+echo PISOT_HOLD=0 >> "$T/ops/clusters/t-arm.env"
+out="$(ops deploy.sh t-arm --yes --dry-run)"
+check "oci Arm refuses proof work"                  grep -q 'parity test first' <<<"$out"
+echo PISOT_MODE=speculative >> "$T/ops/clusters/t-arm.env"; echo PISOT_TEST_ABOUT=eA== >> "$T/ops/clusters/t-arm.env"
+out="$(ops deploy.sh t-arm --yes --dry-run)"
+check "oci Arm allows a test run"                   bash -c "! grep -q 'parity test first' <<<'$out' && grep -q 'compute instance launch' <<<'$out'"
+printf 'AKIAOCITEST0000000 secretoci\n' > "$T/ocikey"
+oci_ud() { PATH="$T/bin:$PATH" bash -c ". '$T/ops/lib.sh'; load_cluster t-oci; make_userdata"; }
+check "oci user-data has no AWS key unless asked"   bash -c "$(declare -f oci_ud); T='$T'; ! oci_ud | grep -q AWS_ACCESS_KEY_ID"
+printf 'OCI_AWS_CREDENTIALS_FILE=%s\nOCI_AWS_REGION=us-east-1\n' "$T/ocikey" >> "$T/ops/clusters/t-oci.env"
+check "oci user-data carries the AWS key when configured" bash -c "$(declare -f oci_ud); T='$T'; oci_ud | grep -q '^AWS_ACCESS_KEY_ID=AKIAOCITEST0000000$' && oci_ud | grep -q '^AWS_DEFAULT_REGION=us-east-1$'"
+check "an unknown provider is refused"              bash -c "printf 'PROVIDER=azure\n' > '$T/ops/clusters/t-bad.env'; PATH='$T/bin:$PATH' bash '$T/ops/start.sh' t-bad 2>&1 | grep -q 'aws, gcp, oci or local'"
 
 echo; echo "passed $PASS, failed $FAIL"; [ "$FAIL" = 0 ]

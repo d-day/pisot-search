@@ -84,14 +84,14 @@ def test_cards_and_bar():
     assert c['Done'] == '1.23k' and c['SurvSub'] == '0 valid · 199k dead', c
     # Missing ORA feed and idle PC: both columns stand, dimmed.
     assert plain['cards']['ora']['offline'] and plain['cards']['local']['offline']
-    assert plain['cards']['ora']['Host'] == '0 of 1 running (0 vCPUs)'
+    assert plain['cards']['ora']['Host'] == '0 of 2 running (0 vCPUs)'
     assert 'ORA-1' not in plain['status']['host'] and 'ORA: ' not in plain['status']['host']
     assert plain['orch']['html'].startswith('not set up') and plain['orch']['cls'] == []
 
     o = full['cards']['ora']
-    assert not o['offline'] and o['Host'] == '1 of 1 running (16 vCPUs)', o
+    assert not o['offline'] and o['Host'] == '1 of 2 running (16 vCPUs)', o
     assert o['Surv'] == '201k / 199k☠' and o['Cost'] == '$0.25' and '1 16c 90%' in o['NodesRow'], o
-    assert 'ORA: 1 of 1 running' in full['status']['host']
+    assert 'ORA: 1 of 2 running' in full['status']['host']
     assert 'svc-tag ora' in full['active'], 'Oracle work is listed with its own tag'
     assert full['kpi']['speed'] == '4.00M/s'
     row = tr._rows(full, False)[12]
@@ -109,8 +109,19 @@ def test_cards_and_bar():
           'live / stale / alert / not set up')
 
 
+def test_feed_names_match_the_ops_examples():
+    with open(HTML, encoding='utf-8') as f:
+        html = f.read()
+    for name, feed in (('oci-prod', 'status_oci_prod.json'), ('oci-free-a1', 'status_oci_free_a1.json')):
+        assert f'/{feed}' in html, feed
+        with open(os.path.join(tr.REPO, 'cluster', 'ops', 'clusters', f'{name}.env.example')) as f:
+            assert f'/{feed}\n' in f.read(), name
+    print('[ok] the Oracle example cluster files publish to the objects the ORA column reads')
+
+
 if __name__ == '__main__':
     test_short_counts()
     test_four_columns()
     test_cards_and_bar()
+    test_feed_names_match_the_ops_examples()
     print('all compact dashboard checks passed')
