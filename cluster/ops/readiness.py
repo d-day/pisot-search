@@ -220,6 +220,9 @@ class Ops:
             log(f'{cra}: powering on again to hand in its files')
             self.power_on_and_resume(cra)
         for n in a.nodes:
+            if self.dry:     # test.sh wait has no dry run: it would try to reach the node
+                log(f'[dry-run] {n}: test.sh wait (copies its folder to {self.root}/{n})')
+                continue
             self.test_sh(n, 'wait', check=False)
         for n in a.nodes:
             self.test_sh(n, 'end', check=False)
