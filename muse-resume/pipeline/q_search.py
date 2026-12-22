@@ -29,6 +29,11 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 ENUM_Q = os.path.join(BASE, 'enum_q')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
 ENUM_Q_VERSION = 1
+# Node budget for the inline Stage-1 check of each AM-GM survivor. Survivors
+# that exceed it are stored BUDGET_EXCEEDED (undecided) and settled later by
+# recertify.py. 2026-12-22 data (docs/SURVIVOR_BUDGETS.md): 50k left ~0.24% of
+# survivors undecided, and 97% of those settled under 1M nodes in ~6-13 s.
+INLINE_LLL_NODES = int(os.environ.get('PISOT_INLINE_LLL_NODES', '1000000'))
 
 def ceiling(case, t, delta, L, trace_k=2):
     if case == 'A':
@@ -286,10 +291,15 @@ def filter_lines(case, t, delta, L, lines, trace_k=2, timing=None):
                 if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
                     try:
                         import pisot_solver
+                        c_l = time.perf_counter()
                         lres = pisot_solver.certify_Q_simplex(
-                            case, delta, Qc, trace_k=trace_k, max_nodes=50000
+                            case, delta, Qc, trace_k=trace_k, max_nodes=INLINE_LLL_NODES
                         )
                         rec['lll_status'] = lres['status']
+                        # How hard the check was, so budgets can be tuned from data.
+                        rec['lll_method'] = lres.get('method')
+                        rec['lll_nodes'] = lres.get('bb_nodes')
+                        rec['lll_sec'] = round(time.perf_counter() - c_l, 3)
                         if lres['pisot_solutions']:
                             rec['pisot_solutions'] = lres['pisot_solutions']
                     except Exception:
@@ -412,10 +422,15 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
                 if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
                     try:
                         import pisot_solver
+                        c_l = time.perf_counter()
                         lres = pisot_solver.certify_Q_simplex(
-                            case, delta, Qc, trace_k=trace_k, max_nodes=50000
+                            case, delta, Qc, trace_k=trace_k, max_nodes=INLINE_LLL_NODES
                         )
                         rec['lll_status'] = lres['status']
+                        # How hard the check was, so budgets can be tuned from data.
+                        rec['lll_method'] = lres.get('method')
+                        rec['lll_nodes'] = lres.get('bb_nodes')
+                        rec['lll_sec'] = round(time.perf_counter() - c_l, 3)
                         if lres['pisot_solutions']:
                             rec['pisot_solutions'] = lres['pisot_solutions']
                     except Exception:

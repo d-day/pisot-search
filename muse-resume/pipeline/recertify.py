@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Re-certify Stage-1 survivors that the inline check left undecided.
 
-The worker certifies each AM-GM survivor inline with a small LLL budget
-(max_nodes=50000, see q_search.filter_lines) so a hard simplex cannot stall a
+The worker certifies each AM-GM survivor inline with a bounded LLL budget
+(q_search.INLINE_LLL_NODES, default 1M) so a hard simplex cannot stall a
 time-sliced subtask. Survivors that run past it are stored with
 lll_status 'BUDGET_EXCEEDED' (or 'ERROR') and are undecided: not ruled out.
 
-This script reruns those survivors with rising budgets and appends one line per
+This script reruns those survivors (default: one pass at 20M nodes) and appends one line per
 attempt to recert_results.jsonl beside the results file. It never rewrites
 q_search_results.jsonl. A survivor counts as resolved once any attempt returns
 EMPTY or FOUND; FOUND is a valid Pisot and is reported loudly.
@@ -22,7 +22,10 @@ import argparse, concurrent.futures, datetime, json, os, socket, sys, time
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 UNDECIDED = ('BUDGET_EXCEEDED', 'ERROR')
-DEFAULT_BUDGETS = (2_000_000, 20_000_000)
+# One pass: a budget is only a ceiling, so survivors that settle stop early,
+# and a 2M step only added a wasted attempt for the hard ones (2026-12-22
+# data, docs/SURVIVOR_BUDGETS.md). Beyond 20M, more budget rarely helps.
+DEFAULT_BUDGETS = (20_000_000,)
 
 
 def surv_key(case, t, delta, L, Q):
