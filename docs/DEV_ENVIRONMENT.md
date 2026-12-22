@@ -76,6 +76,14 @@ path syntax.
 **Do this:** run all git commands from Git Bash. If WSL needs a copy of the tracked tree (to build or test), list files in Git Bash
 (`git ls-files > files.txt`) and copy in WSL with `tr -d '\r' < files.txt | tar -cf - -T - | tar -xf - -C /tmp/copy`.
 
+**Symptom:** WSL keeps warning that git on Windows drives is slow and suggests moving the project to Linux.
+**Cause:** a Linux program is using files under `/mnt/c`, reached through a slow bridge.
+**Do this:** ignore it; it is a performance tip, not an error. Do not move the working copies:
+
+- They stay at `C:\Users\<user>\pisot-*`, and git runs from Git Bash, which is fast on C:.
+- Moving them would slow the Windows-side tools (agent file tools, Git Bash, `gh`, editors), which would reach the files through `\\wsl.localhost\...`. It would also break the paths in scripts and notes.
+- For a heavy WSL job, such as building `enum_q` or a full test suite, use the clone in WSL's home directory (`~/pisot-search`). Fetch the branch there and run at native speed. It is an ordinary clone of GitHub, so it never conflicts with the Windows copies.
+
 **Symptom:** `warning: in the working copy of 'X', LF will be replaced by CRLF`.
 **Cause:** Windows git converts line endings. A shell script with CRLF fails in WSL or on a node (`$'\r': command not found`).
 **Do this:** commit scripts with LF (the warning alone is harmless), and strip `\r` (`tr -d '\r'`) from any file list or script that Windows produced before WSL reads it.
