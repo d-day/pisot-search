@@ -26,6 +26,20 @@ UNDECIDED = ('BUDGET_EXCEEDED', 'ERROR')
 # and a 2M step only added a wasted attempt for the hard ones (2026-12-22
 # data, docs/SURVIVOR_BUDGETS.md). Beyond 20M, more budget rarely helps.
 DEFAULT_BUDGETS = (20_000_000,)
+# Astra walk caps for a recheck (prefixes). Measured 2026-12-22,
+# docs/SURVIVOR_BUDGETS.md section 5:
+# - Case A walks are short (at most 9,589 prefixes) and settle what LLL cannot,
+#   so they get 20,000 before LLL.
+# - Case B walks are long (minutes) where LLL takes seconds, so they keep the
+#   search's 2,000 before LLL.
+# - If LLL still runs out, the walk is repeated up to 200,000.
+ASTRA_CAP_A = 20_000
+ASTRA_CAP_B = 2_000
+ASTRA_LATE_CAP = 200_000
+# Bump when the solver gains a method that can settle survivors an older run
+# gave up on. Attempts recorded under an older version do not count as tried.
+# 2: astra_candidates (2026-12-22).
+SOLVER_VERSION = 2
 
 
 def surv_key(case, t, delta, L, Q):
@@ -47,7 +61,8 @@ def load_recert(path):
         e = out.setdefault(r['key'], {'resolved': None, 'max_budget': 0})
         if r['status'] in ('EMPTY', 'FOUND'):
             e['resolved'] = r['status']
-        e['max_budget'] = max(e['max_budget'], int(r.get('max_nodes', 0)))
+        if int(r.get('solver', 1)) >= SOLVER_VERSION:
+            e['max_budget'] = max(e['max_budget'], int(r.get('max_nodes', 0)))
     return out
 
 
@@ -79,13 +94,16 @@ def undecided_survivors(results_path, task=None):
 
 
 def _work(args):
-    case, t, delta, L, Q, max_nodes, trace_k = args
+    case, t, delta, L, Q, max_nodes, trace_k, late_cap = args
     import pisot_solver
     t0 = time.time()
     try:
-        res = pisot_solver.certify_Q_simplex(case, delta, Q, trace_k=trace_k,
-                                             max_nodes=max_nodes)
+        res = pisot_solver.certify_Q_simplex(
+            case, delta, Q, trace_k=trace_k, max_nodes=max_nodes,
+            astra_cap=ASTRA_CAP_A if case == 'A' else ASTRA_CAP_B, astra_late_cap=late_cap)
         return {'status': res['status'], 'method': res.get('method'),
+                'astra_prefixes': res.get('astra_prefixes'),
+                'lll_nodes_spent': res.get('lll_nodes_spent'),
                 'bb_nodes': res.get('bb_nodes'), 'lll_box': res.get('lll_box'),
                 'leaves_checked': res.get('leaves_checked'),
                 'pisot_solutions': res.get('pisot_solutions') or [],
@@ -121,6 +139,8 @@ def main(argv=None):
     ap.add_argument('--out', default=None, help='default: recert_results.jsonl beside --results')
     ap.add_argument('--task', default=None, help='CASE,t,delta,L e.g. B,13,1,4')
     ap.add_argument('--budgets', default=','.join(map(str, DEFAULT_BUDGETS)))
+    ap.add_argument('--astra-late-cap', type=int, default=ASTRA_LATE_CAP,
+                    help='prefix cap for the Astra walk repeated after LLL runs out (0: off)')
     ap.add_argument('--procs', type=int, default=max(1, (os.cpu_count() or 2) // 4))
     ap.add_argument('--trace-k', type=int, default=2)
     ap.add_argument('--summary', action='store_true')
@@ -160,18 +180,18 @@ def main(argv=None):
                 e = recert.get(surv_key(case, t, delta, L, Q))
                 if e and (e['resolved'] or e['max_budget'] >= budget):
                     continue
-                todo.append((case, t, delta, L, Q, budget, a.trace_k))
+                todo.append((case, t, delta, L, Q, budget, a.trace_k, a.astra_late_cap))
             if not todo:
                 continue
             print(f'budget {budget:,}: {len(todo)} survivors on {a.procs} procs', flush=True)
             futs = {ex.submit(_work, w): w for w in todo}
             done_n = 0
             for fut in concurrent.futures.as_completed(futs):
-                case, t, delta, L, Q, _, _ = futs[fut]
+                case, t, delta, L, Q = futs[fut][:5]
                 res = fut.result()
                 k = surv_key(case, t, delta, L, Q)
                 rec = {'key': k, 'case': case, 't': t, 'delta': delta, 'L': L, 'Q': Q,
-                       'max_nodes': budget, 'host': host,
+                       'max_nodes': budget, 'solver': SOLVER_VERSION, 'host': host,
                        'ts': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
                        **res}
                 out.write(json.dumps(rec) + '\n'); out.flush()
