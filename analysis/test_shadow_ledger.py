@@ -40,7 +40,10 @@ def test_filter_timing_is_measurement_only():
         a = q_search.filter_lines(case, t, delta, L, lines)
         timing = {}
         b = q_search.filter_lines(case, t, delta, L, lines, timing=timing)
-        assert a == b, f'filter output changed with timing on for {case}{t} d{delta} L{L}'
+        # lll_sec is wall time (differs run to run); everything else must match.
+        strip = lambda res: (json.dumps([{k: v for k, v in r.items() if k != 'lll_sec'}
+                                         for r in res[0]], sort_keys=True), res[1])
+        assert strip(a) == strip(b), f'filter output changed with timing on for {case}{t} d{delta} L{L}'
         assert set(timing) == PHASE_KEYS and all(v >= 0 for v in timing.values()), timing
         n += len(lines)
     print(f'[ok] filter_lines output identical with timing on ({n} real Q lines); phases {sorted(PHASE_KEYS)}')
