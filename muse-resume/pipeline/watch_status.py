@@ -63,17 +63,27 @@ ASTRA_EXCL_L = {
     (17, 'B', 0): 12, (17, 'B', 1): 11, (17, 'A', 0): 12,
 }
 
+# Root-bound whole-cell exclusions (analysis/root_caps/). Must stay identical to
+# ROOT_EXCL_L in worker.py (checked by analysis/test_quickfix.py).
+ROOT_EXCL_L = {
+    (14, 'B', 0): 9,  (14, 'B', 1): 9,  (14, 'A', 0): 9,  (14, 'A', 1): 8,
+    (15, 'B', 0): 10, (15, 'B', 1): 9,  (15, 'A', 0): 10, (15, 'A', 1): 9,
+    (16, 'B', 1): 10, (16, 'A', 0): 10, (16, 'A', 1): 10,
+    (17, 'B', 0): 11, (17, 'B', 1): 10, (17, 'A', 0): 11,
+}
+
 def _l_cap(case, t, delta, d):
-    """L cap for --caps-mode certified: claimed table, then Astra exclusions
-    (same logic as worker.py l_cap)."""
+    """L cap for --caps-mode certified: claimed table, then Astra exclusions,
+    then the root-bound exclusions (same logic as worker.py l_cap)."""
     cap = 60
     for dmax, ca, cb in CLAIMED:
         if d <= dmax:
             cap = ca if case == 'A' else cb
             break
-    excl = ASTRA_EXCL_L.get((t, case, delta))
-    if excl is not None and excl - 1 < cap:
-        cap = excl - 1
+    for excl_table in (ASTRA_EXCL_L, ROOT_EXCL_L):
+        excl = excl_table.get((t, case, delta))
+        if excl is not None and excl - 1 < cap:
+            cap = excl - 1
     return cap
 
 

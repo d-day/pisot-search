@@ -128,6 +128,17 @@ Review these first. If one is wrong, the search may have skipped a real Pisot po
 - **Fix needed:** compute the leaf discriminant with an error bound, or exactly from integers, then re-run the cells with t ≥ 14. For t = 13 a proved error bound below the margin would settle it without a rerun. Not done yet.
 - **Status:** gap found: [reviews/A5_integer_lattice_tail.md](reviews/A5_integer_lattice_tail.md). Open.
 
+### 13. Root-bound caps just below ASTRA's — PR [#146](https://github.com/d-day/pisot-search/pull/146)
+
+- **Claim:** fifteen more (t, case, L) cells at t = 14–17 contain no Pisot unit of trace −2. Each is excluded for every first coefficient and every vanishing pattern of Q(1), Q(2), Q(3), by 140 rational certificates.
+- **Used:** the worker skips 15 more tasks (`ROOT_EXCL_L` in `muse-resume/pipeline/worker.py`). With item 1 that is 93 of 263.
+- **Read:** [analysis/root_caps/DERIVATION.md](../analysis/root_caps/DERIVATION.md) for the inequality, [analysis/root_caps/README.md](../analysis/root_caps/README.md) for the cells and the evidence.
+- **Check:** `python3 analysis/root_caps/check_caps.py witnesses`, `kernel`, `premises` (the certificates in exact arithmetic with full coverage of each cell, the kernel constants, and each step of the bound on real Pisot polynomials).
+- **New in the argument:** an exact identity for the resultant of H₀ and P* (a known factor times a perfect square), and an energy inequality with the conjugate pairs taken out. 94 of the 140 certificates use one or both. Item 1 uses neither. The rest of the argument is item 1's, with five sites and eight vanishing patterns.
+- **Evidence so far:** every certificate is negative in exact arithmetic, and every step of the bound has the right sign on the real Pisot polynomials tried. That is a test, not a proof of the two new steps.
+- **Written by Fable.** A review by Fable would not be independent. The reviewer should be another model or a person.
+- **Status:** not reviewed.
+
 ## B. Proposed, not used yet
 
 Review before any of these is switched on for proof nodes.

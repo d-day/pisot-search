@@ -582,7 +582,17 @@ def main():
         (16, 'B', 0): 11, (16, 'B', 1): 11, (16, 'A', 0): 11, (16, 'A', 1): 11,
         (17, 'B', 0): 12, (17, 'B', 1): 11, (17, 'A', 0): 12,
     }
-    def l_cap(case, t, delta, d):
+    # Root-bound whole-cell exclusions (first excluded L, inclusive). Each entry lowers
+    # ASTRA's threshold above: every L from this value up to ASTRA's is excluded, for all
+    # eight vanishing patterns of Q(1), Q(2), Q(3) and every first coefficient, by the exact
+    # certificates in analysis/root_caps/ (python3 analysis/root_caps/check_caps.py witnesses).
+    ROOT_EXCL_L = {
+        (14, 'B', 0): 9,  (14, 'B', 1): 9,  (14, 'A', 0): 9,  (14, 'A', 1): 8,
+        (15, 'B', 0): 10, (15, 'B', 1): 9,  (15, 'A', 0): 10, (15, 'A', 1): 9,
+        (16, 'B', 1): 10, (16, 'A', 0): 10, (16, 'A', 1): 10,
+        (17, 'B', 0): 11, (17, 'B', 1): 10, (17, 'A', 0): 11,
+    }
+    def l_cap(case, t, delta, d, root=True):
         if caps_mode == 'none': return 60
         if caps_mode == 'large': return 16 if case=='A' else 19
         table = CLAIMED if caps_mode in ('claimed', 'certified') else WEAKER
@@ -592,9 +602,10 @@ def main():
                 cap = ca if case=='A' else cb
                 break
         if caps_mode in ('claimed', 'certified'):
-            excl = ASTRA_EXCL_L.get((t, case, delta))
-            if excl is not None and excl - 1 < cap:
-                cap = excl - 1
+            for excl_table in (ASTRA_EXCL_L, ROOT_EXCL_L) if root else (ASTRA_EXCL_L,):
+                excl = excl_table.get((t, case, delta))
+                if excl is not None and excl - 1 < cap:
+                    cap = excl - 1
         return cap
     s3q = None
     if args.s3_queue:
@@ -634,6 +645,7 @@ def main():
     only = parse_only_cells(args.only_cells)
     pending = []
     skipped = []
+    root_capped = []   # cells only ROOT_EXCL_L removes: reported once, below
     universe = []      # every cell this run covers, done or not (test runs)
     if args.interleave_t:
         outer = ((t, L) for L in range(2, 61) for t in range(t_min, t_max + 1))
@@ -651,6 +663,9 @@ def main():
             if only is not None and key not in only:
                 continue        # not this worker's: left pending for other nodes
             if L > l_cap(case, t, delta, degree_d(case, t, delta)) or key in live_caps.keys:
+                if key not in live_caps.keys and \
+                        L <= l_cap(case, t, delta, degree_d(case, t, delta), root=False):
+                    root_capped.append(key)
                 skipped.append((key, 'capped'))
                 continue
             universe.append(key)
@@ -687,6 +702,9 @@ def main():
     print(f'pending_tasks={len(pending)} done={tasks_done} '
           f'window={window} workers={workers} sub_timeout={args.sub_timeout}',
           flush=True)
+    print(f'root_caps_skipped={len(root_capped)}'
+          + (' ' + ','.join(f'{c}{t}.{d}.{L}' for c, t, d, L in sorted(root_capped)) if root_capped else ''),
+          flush=True)
     shadow_path = os.environ.get('PISOT_SHADOW_LEDGER_PATH') or \
         os.path.join(os.path.dirname(os.path.abspath(results_path)), 'shadow_ledger.jsonl')
     shadow = ShadowLedger(shadow_path,
@@ -696,7 +714,8 @@ def main():
     if args.test_run and not git_sha:     # a test run's own copy of the code
         git_sha = os.environ.get('PISOT_TEST_GIT_SHA') or None
     caps_version = hashlib.sha256(json.dumps(
-        [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items())],
+        [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items()),
+         sorted((list(k), v) for k, v in ROOT_EXCL_L.items())],
         sort_keys=True).encode()).hexdigest()[:12]
 
     run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')

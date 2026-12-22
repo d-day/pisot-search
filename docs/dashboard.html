@@ -1306,8 +1306,9 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
    others are named in tooltip/detail. Excluded staircase: branch-cap
    thresholds THR[t], quadrants excluded Bδ1, Bδ0, Aδ1, Aδ0; live active/done
    state overrides the staircase. coverage_cells in a feed overrides all. */
-// First excluded L. t=8-11: branch-cap table; t>=12: Astra's exclusions. The
-// same limits the workers use (checked in analysis/test_test_runs.py).
+// First excluded L. t=8-11: branch-cap table; t>=12: Astra's exclusions,
+// lowered at t=14-17 by the root-bound caps (analysis/root_caps/). The same
+// limits the workers use (checked in analysis/test_test_runs.py).
 const HEAT_ASTRA_EXCL = {
   '8|B0':10,'8|B1':10,'8|A0':7,'8|A1':7,
   '9|B0':10,'9|B1':10,'9|A0':7,'9|A1':7,
@@ -1315,10 +1316,10 @@ const HEAT_ASTRA_EXCL = {
   '11|B0':11,'11|B1':11,'11|A0':10,'11|A1':10,
   '12|B0':9,'12|B1':8,'12|A0':9,'12|A1':8,
   '13|B0':9,'13|B1':9,'13|A0':9,'13|A1':9,
-  '14|B0':10,'14|B1':10,'14|A0':10,'14|A1':10,
-  '15|B0':11,'15|B1':10,'15|A0':11,'15|A1':10,
-  '16|B0':11,'16|B1':11,'16|A0':11,'16|A1':11,
-  '17|B0':12,'17|B1':11,'17|A0':12,'17|A1':2,
+  '14|B0':9,'14|B1':9,'14|A0':9,'14|A1':8,
+  '15|B0':10,'15|B1':9,'15|A0':10,'15|A1':9,
+  '16|B0':11,'16|B1':10,'16|A0':10,'16|A1':10,
+  '17|B0':11,'17|B1':10,'17|A0':11,'17|A1':2,
 };
 const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
   'AWS-E1':{name:'AWS-E1',cls:'active-aws1',color:'#fbbf24'},
