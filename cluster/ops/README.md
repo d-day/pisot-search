@@ -1,6 +1,6 @@
 # Cluster scripts (local use)
 
-Bash scripts you run from your own machine (WSL or Linux with `aws` / `gcloud` signed in) to
+Bash scripts you run from your own machine (WSL or Linux with `aws` / `gcloud` / `oci` signed in) to
 manage the compute nodes. One **cluster file** per node under `clusters/` says where it lives
 and what it runs.
 
@@ -34,12 +34,21 @@ where money is spent and what is deleted.
 * `PROVIDER=aws`: persistent Spot instance, stop on interruption, found by tag `pisot-cluster=<name>`
   (or set `AWS_NODE_ID` to manage an existing machine). SSH as `ubuntu` with `AWS_SSH_KEY`.
 * `PROVIDER=gcp`: Spot instance, stop on preemption. SSH via `gcloud compute ssh`.
-* `PROVIDER=local`: this machine. A user-level systemd service under `~/.pisot`; no sudo, no
-  cost, never powers the machine off, and does not start by itself when WSL or the PC boots (`LOCAL_AUTOSTART=1` in the cluster file turns that on). Needs `systemd=true` in WSL. "Stop" is the service, so
-  shutting WSL down also stops it (cleanly, within the drain time). It runs at the lowest CPU and disk priority and uses a quarter of the cores unless
-  `PISOT_WORKERS` says otherwise. With `PISOT_STATUS_S3_URI` set to `status_local_pc.json` in the
-  status bucket, the dashboard shows it as `LOCAL`. A node deployed without that line needs it
-  added to `~/.pisot/node.env` as well.
+* `PROVIDER=oci`: Oracle Cloud. Setup, sizes and prices are in [docs/ORACLE.md](../../docs/ORACLE.md).
+  * **Shape:** any; Flex shapes also take `OCI_OCPUS` and `OCI_MEMORY_GB`.
+  * **Market:** on demand by default. `OCI_PREEMPTIBLE=1` halves the price, but a reclaimed node is
+    deleted, so it needs `PISOT_S3_QUEUE`.
+  * **Finding it:** by display name (default `pisot-<cluster>`), or set `OCI_NODE_ID`. SSH as
+    `ubuntu` with `OCI_SSH_KEY`.
+  * **Arm shapes (A1, A2, A4):** test runs only until the parity test passes.
+* `PROVIDER=local`: this machine, as a user-level systemd service under `~/.pisot`.
+  * **Safe by default:** no sudo, no cost, and it never powers the machine off.
+  * **No autostart:** it does not start when WSL or the PC boots; `LOCAL_AUTOSTART=1` in the
+    cluster file turns that on. Needs `systemd=true` in WSL.
+  * **Stopping:** "stop" stops the service, so shutting WSL down also stops it (cleanly, within the drain time).
+  * **Load:** lowest CPU and disk priority, a quarter of the cores unless `PISOT_WORKERS` says otherwise.
+  * **Dashboard:** with `PISOT_STATUS_S3_URI` set to `status_local_pc.json` in the status bucket, it
+    shows as `LOCAL`. A node deployed without that line needs it added to `~/.pisot/node.env` too.
 
 Every `PISOT_*` line in a cluster file is written to the node's `node.env`
 (values must be plain: no spaces or quotes). See `../node/node.env.example` for what each means.
@@ -52,5 +61,5 @@ Every `PISOT_*` line in a cluster file is written to the node's `node.env`
 
 ## Tests
 
-`bash test_ops.sh` runs everything against stub `aws`/`gcloud`/`ssh`/`systemctl` programs: no
+`bash test_ops.sh` runs everything against stub `aws`/`gcloud`/`oci`/`ssh`/`systemctl` programs: no
 account, no machine, no cost.

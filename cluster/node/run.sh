@@ -55,7 +55,14 @@ JOB_DONE="$DATA/job_done"
 case "$MODE" in
   proof)
     # The label follows the mode: proof work is never tagged as a test, or the reverse.
-    export PISOT_RUN_MODE=proof ;;
+    export PISOT_RUN_MODE=proof
+    # enum_q's long double bounds are 80-bit on x86-64 and differ elsewhere (Arm: 128-bit
+    # software). Until a parity test passes, proof work runs on x86-64 only. A held node
+    # starts no worker, so it may stay up (docs/ORACLE.md).
+    if [ "$(uname -m)" != x86_64 ] && [ "${PISOT_ALLOW_ARM_PROOF:-0}" != 1 ] && [ "${PISOT_HOLD:-0}" != 1 ]; then
+      log "proof work on $(uname -m) needs the parity test first (docs/ORACLE.md); use a test run, or PISOT_ALLOW_ARM_PROOF=1 after it passes"
+      exit 2
+    fi ;;
   speculative)
     RUN_ID="${PISOT_SPECULATIVE_RUN_ID:-}"
     [ -n "$RUN_ID" ] || { log "PISOT_MODE=speculative needs PISOT_SPECULATIVE_RUN_ID (its output namespace)"; exit 2; }

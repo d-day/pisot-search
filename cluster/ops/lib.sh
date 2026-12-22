@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Shared helpers for the cluster/ops scripts. Source this file; do not run it.
-# Run the scripts from WSL or Linux with `aws` and `gcloud` installed and signed in.
+# Run the scripts from WSL or Linux with `aws`, `gcloud` and (for Oracle) `oci` installed and signed in.
 
 OPS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$OPS_DIR/../.." && pwd)"
-export PATH="$HOME/.local/bin:$HOME/google-cloud-sdk/bin:$PATH"
+export PATH="$HOME/.local/bin:$HOME/google-cloud-sdk/bin:$HOME/bin:$PATH"
 export AWS_PAGER=""
 
 DRY_RUN="${DRY_RUN:-0}"; YES=0; NO_WAIT=0; NOW=0; FORCE=0; CHECK=0; NO_ARCHIVE=0
@@ -50,8 +50,10 @@ load_cluster() {
     aws) : "${AWS_REGION:?set AWS_REGION in $f}" "${AWS_INSTANCE_TYPE:?set AWS_INSTANCE_TYPE in $f}" ;;
     gcp) : "${GCP_PROJECT:?set GCP_PROJECT in $f}" "${GCP_ZONE:?set GCP_ZONE in $f}" \
            "${GCP_INSTANCE:?set GCP_INSTANCE in $f}" "${GCP_MACHINE_TYPE:?set GCP_MACHINE_TYPE in $f}" ;;
+    oci) : "${OCI_COMPARTMENT_ID:?set OCI_COMPARTMENT_ID in $f}" "${OCI_SHAPE:?set OCI_SHAPE in $f}"
+         : "${OCI_INSTANCE:=pisot-$CLUSTER}" ;;
     local) ;;
-    *) die "PROVIDER must be aws, gcp or local in $f" ;;
+    *) die "PROVIDER must be aws, gcp, oci or local in $f" ;;
   esac
   # How to talk to the node's service. Strings are run by a shell ON the node
   # (over ssh, or locally for PROVIDER=local), so $HOME below expands there.
@@ -91,13 +93,17 @@ render_local_env() {
 # First-boot script: write the config, fetch the code, hand over to bootstrap.sh.
 make_userdata() {
   local envtext; envtext="$(render_node_env)" || exit 1
-  # Optional: a GCP node on the S3 queue needs an AWS key. Use only a narrowly scoped
-  # one; the file holds "ACCESS_KEY_ID SECRET" on one line and stays outside the repo.
-  if [ -n "${GCP_AWS_CREDENTIALS_FILE:-}" ]; then
-    [ -r "$GCP_AWS_CREDENTIALS_FILE" ] || die "GCP_AWS_CREDENTIALS_FILE not readable: $GCP_AWS_CREDENTIALS_FILE"
-    local ak sk; read -r ak sk < "$GCP_AWS_CREDENTIALS_FILE"
-    [ -n "$ak" ] && [ -n "$sk" ] || die "$GCP_AWS_CREDENTIALS_FILE must hold 'ACCESS_KEY_ID SECRET'"
-    envtext+=$'\n'"AWS_ACCESS_KEY_ID=$ak"$'\n'"AWS_SECRET_ACCESS_KEY=$sk"$'\n'"AWS_DEFAULT_REGION=${GCP_AWS_REGION:-us-east-2}"
+  # Optional: a GCP or Oracle node on the S3 queue or status bucket needs an AWS key. Use
+  # only a narrowly scoped one; the file holds "ACCESS_KEY_ID SECRET" on one line and
+  # stays outside the repo. GCP_AWS_* or OCI_AWS_*, by provider.
+  local keyvar=GCP_AWS_CREDENTIALS_FILE regvar=GCP_AWS_REGION
+  [ "${PROVIDER:-}" = oci ] && { keyvar=OCI_AWS_CREDENTIALS_FILE; regvar=OCI_AWS_REGION; }
+  local keyfile="${!keyvar:-}"
+  if [ -n "$keyfile" ]; then
+    [ -r "$keyfile" ] || die "$keyvar not readable: $keyfile"
+    local ak sk; read -r ak sk < "$keyfile"
+    [ -n "$ak" ] && [ -n "$sk" ] || die "$keyfile must hold 'ACCESS_KEY_ID SECRET'"
+    envtext+=$'\n'"AWS_ACCESS_KEY_ID=$ak"$'\n'"AWS_SECRET_ACCESS_KEY=$sk"$'\n'"AWS_DEFAULT_REGION=${!regvar:-us-east-2}"
   fi
   cat <<EOF
 #!/bin/bash
@@ -116,6 +122,26 @@ EOF
 
 # ---- provider layer --------------------------------------------------------
 aws_cli() { aws --region "$AWS_REGION" "$@"; }
+
+# Oracle Cloud: the `oci` CLI, signed in through ~/.oci/config (OCI_PROFILE picks a profile).
+oci_cli() {
+  local o=(); [ -n "${OCI_PROFILE:-}" ] && o+=(--profile "$OCI_PROFILE"); [ -n "${OCI_REGION:-}" ] && o+=(--region "$OCI_REGION")
+  oci "${o[@]}" "$@"
+}
+oci_id() {   # the node's instance OCID, found by its display name; empty if none
+  if [ -n "${OCI_NODE_ID:-}" ]; then echo "$OCI_NODE_ID"; return; fi
+  local id
+  id="$(oci_cli compute instance list --compartment-id "$OCI_COMPARTMENT_ID" --display-name "$OCI_INSTANCE" --all \
+        --query 'data[?"lifecycle-state"!=`TERMINATED` && "lifecycle-state"!=`TERMINATING`].id | [0]' --raw-output 2>/dev/null)"
+  [ "$id" = null ] && id=""; echo "$id"
+}
+oci_ip() {
+  local ip; ip="$(oci_cli compute instance list-vnics --instance-id "$(oci_id)" --query 'data[0]."public-ip"' --raw-output 2>/dev/null)"
+  [ "$ip" = null ] && ip=""; echo "$ip"
+}
+# Arm shapes (Ampere A1/A2/A4). enum_q's long double maths differs there: test runs only
+# until a parity test passes (docs/ORACLE.md).
+oci_is_arm() { case "$OCI_SHAPE" in VM.Standard.A*|BM.Standard.A*) return 0 ;; *) return 1 ;; esac; }
 
 aws_id() {
   if [ -n "${AWS_NODE_ID:-}" ]; then echo "$AWS_NODE_ID"; return; fi
@@ -137,6 +163,11 @@ node_state() {
              systemctl --user cat pisot-node >/dev/null 2>&1 || { echo none; return; }
            fi
            case "$a" in active|activating|reloading) echo running ;; deactivating) echo stopping ;; *) echo stopped ;; esac ;;
+    oci) id="$(oci_id)"; [ -z "$id" ] && { echo none; return; }
+         st="$(oci_cli compute instance get --instance-id "$id" --query 'data."lifecycle-state"' --raw-output 2>/dev/null)" || st=""
+         case "$st" in "") echo none ;; RUNNING) echo running ;; STOPPED) echo stopped ;;
+                       PROVISIONING|STARTING) echo pending ;; STOPPING) echo stopping ;;
+                       TERMINATING|TERMINATED) echo terminated ;; *) echo "$st" ;; esac ;;
     gcp) st="$(gcloud compute instances describe "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" \
                --format='value(status)' 2>/dev/null)" || st=""
          case "$st" in "") echo none ;; RUNNING) echo running ;; TERMINATED) echo stopped ;;
@@ -149,6 +180,7 @@ node_start() {
   case "$PROVIDER" in
     aws) run aws_cli ec2 start-instances --instance-ids "$(aws_id)" >/dev/null ;;
     gcp) run gcloud compute instances start "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet ;;
+    oci) run oci_cli compute instance action --instance-id "$(oci_id)" --action START >/dev/null ;;
     local) run systemctl --user start --no-block pisot-node ;;
   esac
 }
@@ -156,6 +188,7 @@ node_stop_cloud() {
   case "$PROVIDER" in
     aws) run aws_cli ec2 stop-instances --instance-ids "$(aws_id)" >/dev/null ;;
     gcp) run gcloud compute instances stop "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet ;;
+    oci) run oci_cli compute instance action --instance-id "$(oci_id)" --action SOFTSTOP >/dev/null ;;  # ACPI: graceful
     local) run systemctl --user stop pisot-node ;;   # no machine to power off; the service is the node
   esac
 }
@@ -170,6 +203,7 @@ node_terminate() {
          run aws_cli ec2 terminate-instances --instance-ids "$id" >/dev/null ;;
     gcp) run gcloud compute instances delete "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" \
            --delete-disks=all --quiet ;;
+    oci) run oci_cli compute instance terminate --instance-id "$(oci_id)" --preserve-boot-volume false --force ;;
     local) run systemctl --user disable --now pisot-node
            run rm -f "$HOME/.config/systemd/user/pisot-node.service" "$LOCAL_DROPIN/test-run.conf"
            run systemctl --user daemon-reload
@@ -187,6 +221,9 @@ node_ssh() {   # node_ssh 'shell command' -- runs as the admin user (ubuntu / yo
          ssh "${SSH_OPTS[@]}" -i "$AWS_SSH_KEY" "ubuntu@$ip" "$1" ;;
     gcp) gcloud compute ssh "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet \
            --command "$1" -- "${SSH_OPTS[@]}" ;;
+    oci) local ip; ip="$(oci_ip)"; [ -n "$ip" ] || return 255
+         : "${OCI_SSH_KEY:?set OCI_SSH_KEY (path to the private key) in the cluster file}"
+         ssh "${SSH_OPTS[@]}" -i "$OCI_SSH_KEY" "ubuntu@$ip" "$1" ;;
   esac
 }
 node_scp_from() {   # node_scp_from /remote/file /local/dir
@@ -196,6 +233,7 @@ node_scp_from() {   # node_scp_from /remote/file /local/dir
                      --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)"
          scp "${SSH_OPTS[@]}" -i "$AWS_SSH_KEY" "ubuntu@$ip:$1" "$2" ;;
     gcp) gcloud compute scp --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet "$GCP_INSTANCE:$1" "$2" ;;
+    oci) scp "${SSH_OPTS[@]}" -i "$OCI_SSH_KEY" "ubuntu@$(oci_ip):$1" "$2" ;;
   esac
 }
 
