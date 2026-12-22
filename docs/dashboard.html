@@ -2246,7 +2246,7 @@ function mergeFeeds(feeds, svc, tagPrefix) {
   };
 }
 
-// Orchestrator bar. Feed (cluster/orchestrator/publish_status.py):
+// Orchestrator bar. Feed (cluster/orchestrator/watchdog.py, docs/ORCHESTRATOR.md):
 //   {updated_ts, host, shape, check_interval_sec,
 //    watchdog: {state: running|stopped|exited, last_check_ts, started_ts},
 //    nodes: [{name, provider, state, hold}], spend_usd, budget_usd, alerts: [..]}
@@ -2257,7 +2257,7 @@ function renderOrch(o) {
   for (const c of ['live', 'stale', 'alert']) bar.classList.remove(c);
   if (!o) {
     st.innerHTML = 'not set up <span style="opacity:.7">· no status_orchestrator.json yet</span>';
-    bar.title = 'Orchestrator: nothing published yet (see docs/ORACLE.md)';
+    bar.title = 'Orchestrator: nothing published yet (see docs/ORCHESTRATOR.md)';
     return;
   }
   const nowS = Date.now() / 1000;
@@ -2279,13 +2279,13 @@ function renderOrch(o) {
     `last check <b>${ago(wd.last_check_ts)}</b>`,
     `nodes <b>${up.length}</b> up / ${nodes.length}`,
   ];
-  if (held.length) parts.push(`<span class="orch-hold" title="${esc(held.map(n => `${n.name}: ${n.hold}`).join('\n'))}">${held.length} held</span>`);
+  if (held.length) parts.push(`<span class="orch-hold" title="${esc(held.map(n => `${n.name}: ${n.hold}`).join('\n'))}">${held.length} parked</span>`);
   if (o.spend_usd != null) parts.push(`spend <b>$${Number(o.spend_usd).toFixed(2)}</b>` +
     (o.budget_usd ? ` / $${Number(o.budget_usd).toFixed(0)}` : ''));
   if (alerts.length) parts.push(`<span class="orch-alert" title="${esc(alerts.join('\n'))}">⚠ ${alerts.length} alert${alerts.length > 1 ? 's' : ''}</span>`);
   if (!fresh) parts.push(`<span class="orch-hold">feed ${age != null ? fmtDur(age) : '?'} old</span>`);
   st.innerHTML = parts.join(' · ');
-  bar.title = nodes.map(n => `${n.name} (${n.provider || '?'}): ${n.state || '?'}${n.hold ? ' · held: ' + n.hold : ''}`).join('\n') || 'no nodes listed';
+  bar.title = nodes.map(n => `${n.name} (${n.provider || '?'}): ${n.state || '?'}${n.hold ? ' · parked: ' + n.hold : ''}`).join('\n') || 'no nodes listed';
 }
 
 let certRowsAt = 0;

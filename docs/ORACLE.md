@@ -6,7 +6,7 @@ Its Always Free Arm allowance suits the small, always-on jobs. The paid x86 shap
 
 ## What to run where
 
-* **Always Free A1 (Arm, 2 OCPU, 12 GB):** the orchestrator (watchdog, status feed, data copies), smoke tests and quick test runs. See `cluster/orchestrator/` for the orchestrator.
+* **Always Free A1 (Arm, 2 OCPU, 12 GB):** the orchestrator (watchdog, status feed, data copies), smoke tests and quick test runs. See [ORCHESTRATOR.md](ORCHESTRATOR.md).
 * **E5/E6 Flex (x86, paid):** proof work and large test runs. 16 OCPU is 32 vCPU, about the size of an AWS `c7i.8xlarge`.
 * **Bare metal (E5.192, E6.256, A1.160):** only after a quota increase, and only if a large burst pays for itself.
 

@@ -31,6 +31,7 @@
 - **Stop / start behaviour (node agent):** SIGTERM = 30 s drain, SIGUSR1 = patient drain (180 s); in-flight subtasks checkpoint, leases are released, exit code `75` means "stopped, work remains". Before every start `update.sh` applies the newest code **unless** tasks are in flight and `ENUM_Q_VERSION` changed (then it holds). Measured on Drew's PC: stop about 3 s, start about 6 s, restart-with-update about 5 s.
 - **Local node:** Drew's PC can run as a node (`PROVIDER=local`, user-level service in `~/.pisot`, 2 workers, lowest priority, no auto-start). It is currently stopped and only has t=9 test data.
 - **Unwound shards:** `AWS-e1` (`480` rows, `22` splits, `1.05B` in-flight nodes) and `AWS-w2` (`470` rows, `10` splits, `39.77B` in-flight nodes) were archived with verified SHA-256 (S3 + local PC), synced into S3 `done/`, and torn down (Spot requests cancelled, instances terminated, root volumes deleted; EBS snapshots retained).
+- **Orchestrator:** its replacement, `cluster/orchestrator/watchdog.py`, leaves parked nodes (stopped on purpose) off; see `docs/ORCHESTRATOR.md`. It is not deployed yet.
 - **Local Watchdog:** the `PisotCloudWatchdog` scheduled task (`cluster/all_shards_watchdog.sh`) is **Disabled** as of 2026-12-20. If enabled it would restart `AWS-e2` and `GCP` whenever they are stopped (it skips a shard that finished or hit the 95% budget cap), so leave it off while e2 is intentionally stopped.
 
 ## 3. Standard Operating Procedures (SOPs)

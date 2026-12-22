@@ -5,7 +5,8 @@
 #   subtasks finish and their progress is checkpointed; fall back to a normal stop.
 # --now: short drain only (30s), like a cloud preemption.
 # If the node cannot be reached over SSH, the cloud stop (ACPI shutdown) still lets
-# systemd stop the service gracefully.
+# systemd stop the service gracefully. The node is then parked: the orchestrator's
+# watchdog leaves it off until start.sh.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 usage() { sed -n '2,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
@@ -14,7 +15,7 @@ do_stop() {
   local st; st="$(node_state)"
   case "$st" in
     none|terminated) say "$CLUSTER: no node"; return 0 ;;
-    stopped) say "$CLUSTER: already stopped"; return 0 ;;
+    stopped) say "$CLUSTER: already stopped"; park_node "stopped by stop.sh"; return 0 ;;
     stopping) say "$CLUSTER: already stopping" ;;
     running|pending)
       if [ "$st" = running ] && node_ssh true >/dev/null 2>&1; then
@@ -24,7 +25,8 @@ do_stop() {
         warn "$CLUSTER: cannot reach the node over SSH; using the cloud stop (graceful via ACPI)"
       fi
       say "$CLUSTER: powering off"
-      node_stop_cloud ;;
+      node_stop_cloud
+      park_node "stopped by stop.sh" ;;
     *) die "$CLUSTER: unexpected state '$st'" ;;
   esac
   [ "$NO_WAIT" = 1 ] && return 0

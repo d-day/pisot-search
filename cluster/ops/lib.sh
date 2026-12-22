@@ -126,6 +126,7 @@ aws_cli() { aws --region "$AWS_REGION" "$@"; }
 # Oracle Cloud: the `oci` CLI, signed in through ~/.oci/config (OCI_PROFILE picks a profile).
 oci_cli() {
   local o=(); [ -n "${OCI_PROFILE:-}" ] && o+=(--profile "$OCI_PROFILE"); [ -n "${OCI_REGION:-}" ] && o+=(--region "$OCI_REGION")
+  [ -n "${OCI_AUTH:-}" ] && o+=(--auth "$OCI_AUTH")   # instance_principal on the orchestrator: no key file
   oci "${o[@]}" "$@"
 }
 oci_id() {   # the node's instance OCID, found by its display name; empty if none
@@ -235,6 +236,30 @@ node_scp_from() {   # node_scp_from /remote/file /local/dir
     gcp) gcloud compute scp --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet "$GCP_INSTANCE:$1" "$2" ;;
     oci) scp "${SSH_OPTS[@]}" -i "$OCI_SSH_KEY" "ubuntu@$(oci_ip):$1" "$2" ;;
   esac
+}
+
+# ---- parked: stopped on purpose ---------------------------------------------
+# A node stopped with stop.sh (or test.sh end) is "parked": a marker in the status bucket,
+# s3://<bucket>/parked/<cluster>.json, tells the orchestrator's watchdog not to start it
+# again. start.sh and teardown.sh remove it. Needs PISOT_STATUS_S3_URI (the bucket).
+parked_uri() {
+  local u="${PISOT_STATUS_S3_URI:-}"; [ -n "$u" ] || return 1
+  u="${u#s3://}"; echo "s3://${u%%/*}/parked/$CLUSTER.json"
+}
+park_node() {  # park_node "why"
+  [ "$PROVIDER" = local ] && return 0
+  local u; u="$(parked_uri)" || { warn "$CLUSTER: no PISOT_STATUS_S3_URI, so no parked marker: a watchdog may start it again"; return 0; }
+  local body; body="$(printf '{"cluster":"%s","parked_ts":%s,"reason":"%s","by":"%s"}' "$CLUSTER" "$(date -u +%s)" "$1" "$(id -un 2>/dev/null || echo ops)")"
+  if [ "$DRY_RUN" = 1 ]; then echo "[dry-run] park $CLUSTER: $u"; return 0; fi
+  printf '%s\n' "$body" | aws s3 cp - "$u" --content-type application/json --only-show-errors \
+    && say "$CLUSTER: parked (the orchestrator leaves it off until start.sh)" \
+    || warn "$CLUSTER: could not write the parked marker $u: a watchdog may start it again"
+}
+unpark_node() {
+  [ "$PROVIDER" = local ] && return 0
+  local u; u="$(parked_uri)" || return 0
+  if [ "$DRY_RUN" = 1 ]; then echo "[dry-run] unpark $CLUSTER: $u"; return 0; fi
+  aws s3 rm "$u" --only-show-errors >/dev/null 2>&1 || true
 }
 
 # ---- waiting ---------------------------------------------------------------

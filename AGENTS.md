@@ -34,7 +34,7 @@ These words have ordinary mathematical or engineering meanings here:
 - **Checks:** `make check` runs the secret scan, results guard, survivor check and docs lint ([checks/README.md](checks/README.md)).
 - **Certificates and certified rows:** [certificates/README.md](certificates/README.md). The rows the dashboard shows as certified are in [docs/certified_rows.json](docs/certified_rows.json).
 - **Claims awaiting review:** [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md) lists mathematics nobody has independently reviewed yet.
-- **Other cluster docs:** [docs/ORACLE.md](docs/ORACLE.md) (Oracle Cloud), [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md), [docs/SURVIVOR_BUDGETS.md](docs/SURVIVOR_BUDGETS.md), [docs/RUNTIME_RECONCILIATION.md](docs/RUNTIME_RECONCILIATION.md), and the READMEs in `cluster/node/`, `cluster/ops/` and `cluster/relay/`.
+- **Other cluster docs:** [docs/ORACLE.md](docs/ORACLE.md) (Oracle Cloud), [docs/ORCHESTRATOR.md](docs/ORCHESTRATOR.md) (the always-on watchdog), [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md), [docs/SURVIVOR_BUDGETS.md](docs/SURVIVOR_BUDGETS.md), [docs/RUNTIME_RECONCILIATION.md](docs/RUNTIME_RECONCILIATION.md), and the READMEs in `cluster/node/`, `cluster/ops/` and `cluster/relay/`.
 
 ## How to work
 
