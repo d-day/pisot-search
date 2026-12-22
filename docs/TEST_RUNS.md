@@ -61,6 +61,68 @@ To run again from zero, use a new run id. The same id resumes.
 
 `docs/SMOKE_TESTS.md` has the measured cost of each.
 
+## Power-on self-test (POST)
+
+A proof node tests itself when it powers on, before it does any search work. `PISOT_POST` in
+`node.env` picks the test; the default is `fast`. `off` skips it, which is also the default for a
+node started for a test run.
+
+| `PISOT_POST` | Covers |
+|---|---|
+| `fast` | t=8-9, the cells the search covers |
+| `long` | t=8-10, every cell, the excluded ones too |
+
+* `PISOT_POST_T_MAX` (8 to 11) stops either one at another line.
+* It is a test run on that node alone, so it shows on the dashboard as a "Fast self-test" or
+  "Long self-test" with its own row and box.
+* When it finishes, `check_test_run.py` compares its answers with the committed ledger. In
+  excluded cells, which mostly have no ledger row, a FOUND survivor fails the test.
+* **Pass:** the node goes on to its normal work. The test runs once per boot and code version.
+* **Fail:** the node does no search work, sends `self-test failed` and powers off after the
+  grace period. The evidence stays in `$DATA/speculative/post-.../`, with the check in `check.txt`.
+* A held node (`PISOT_HOLD=1`) runs the test too, and stays up whatever the result.
+
+## Try another searcher or verifier
+
+A test run can use the searcher (`enum_q.c`) or the verifier (`pisot_solver.py`) from any
+commit, for example an old one to measure progress or a new one from a branch:
+
+```
+PISOT_TEST_SEARCHER=<full commit sha, branch or tag>
+PISOT_TEST_VERIFIER=<full commit sha, branch or tag>
+```
+
+* `cluster/node/test_code.sh` copies the code into the run's folder and swaps the file there.
+  The node's own code is not touched, and proof runs ignore both settings.
+* The dashboard box shows the date and commit of what was swapped.
+* The rest is today's code: how work is cut into pieces, the filters after the searcher, and
+  the checks. So this measures the swapped part, not the whole old program.
+* A swapped searcher is built without the profiling step, which costs it a little speed.
+
+## Benchmark history
+
+`benchmarks/history.jsonl` has one line per benchmark: versions, processor, wall time, and the
+search nodes and seconds of every cell. Add a run after collecting its folder:
+
+```
+python3 analysis/bench_history.py add --run-dir <run folder> --machine c4-highcpu-32
+python3 analysis/bench_history.py show
+python3 analysis/bench_history.py show --base <run> --other <run>
+```
+
+The last form compares only cells both runs finished, so a run stopped early still counts.
+Compare nodes across machines; compare seconds only on the same machine type.
+
+First entries, both on one `c4-highcpu-32` node, every cell of t=8 including excluded ones:
+
+| t=8, 104 cells | Day-1 searcher (`70ded57`) | December 22 (`b529d4f`) | Ratio |
+|---|---|---|---|
+| Search nodes | 1,802,668,729 | 643,076 | 2,803x |
+| Seconds, all cores | 2,194 | 52 | 42x |
+
+Most of the 52 s is starting the searcher 6,236 times. The day-1 run was stopped with 8 of 120
+cells of t=9 finished.
+
 ## What keeps it apart from the proof
 
 | | Proof | Test run |
@@ -77,8 +139,10 @@ the proof skip cells.
 ## What the dashboard shows
 
 A `TEST 1` row under the normal one, for each t of the run. A second run at the same time is
-`TEST 2`, in its own color. Each run also has a Testing Checkpoints box, with what kind of
-test it is, its rows again, the cells it is working on and its own event counts. Production
+`TEST 2`, in its own color.
+
+Each run also has a Testing Checkpoints box, with what kind of test it is, its rows again,
+the cells it is working on and its own event counts. Production
 Checkpoints and the counts under the heatmap are proof work only.
 
 A row is drawn by the same code, so colors, exclusions,

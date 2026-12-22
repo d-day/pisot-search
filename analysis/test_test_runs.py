@@ -153,6 +153,56 @@ def _quad(row, key):
 
 # --- the worker's refusals -------------------------------------------------
 
+def test_worker_refuses_research_cut_outside_test_run():
+    w = _worker()
+    if w is None:
+        return
+    for off in ({}, {'ENUM_Q_CUBE_PAIR': ''}, {'ENUM_Q_CUBE_PAIR': '0'}):
+        assert w.check_research_env('', off) is None, off
+    for on in ('1', '2', ' 2 '):
+        env = {'ENUM_Q_CUBE_PAIR': on}
+        assert 'ENUM_Q_CUBE_PAIR' in w.check_research_env('', env), on
+        assert w.check_research_env(RUN, env) is None, on
+    env = {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_X': 'y', 'PATH': '/bin'}
+    assert w.enum_q_env(env) == {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_X': 'y'}
+    # A test run cannot be finished with other settings than it began with.
+    path = os.path.join(tempfile.mkdtemp(), 'run.json')
+    assert w.check_resume_env(path, RUN, {}) is None                 # new run
+    with open(path, 'w') as f:
+        json.dump({'run_id': RUN}, f)                                 # older run.json
+    assert w.check_resume_env(path, RUN, env) is None
+    with open(path, 'w') as f:
+        json.dump({'run_id': RUN, 'enum_q_env': {'ENUM_Q_CUBE_PAIR': '2'}}, f)
+    assert w.check_resume_env(path, RUN, {'ENUM_Q_CUBE_PAIR': '2'}) is None
+    assert 'new run id' in w.check_resume_env(path, RUN, {})
+    assert 'new run id' in w.check_resume_env(path, RUN, {'ENUM_Q_CUBE_PAIR': '1'})
+    assert w.check_resume_env(path, 'other', {}) is None
+
+
+def test_only_cells_leaves_just_the_named_cells():
+    import only_cells as oc
+    keep = [oc.parse_cell('B13.1.5'), oc.parse_cell('A13.0.4')]
+    data = oc.exclusions(keep, 13, 13)
+    path = os.path.join(tempfile.mkdtemp(), 'only.json')
+    with open(path, 'w') as f:
+        json.dump(data, f)
+    ex = Exclusions(path)
+    ex.refresh()                       # the worker's own loader accepts it
+    assert [k for k in _universe(13) if k not in ex.keys] == sorted(keep)
+    for bad in ('B13.2.5', 'C13.1.5', 'B13.1.1', 'B18.1.5', 'B13.1'):
+        try:
+            oc.parse_cell(bad)
+        except Exception:
+            continue
+        raise AssertionError(bad)
+    try:
+        oc.exclusions(keep, 14, 14)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('a cell outside the t range was accepted')
+
+
 def test_worker_refuses_mixed_locations():
     w = _worker()
     if w is None:
@@ -544,6 +594,16 @@ def test_checker_finds_differences():
             live = Node(tmp, f'n8{status}', cells[:1])
             live.finish(cells[0], statuses=('EMPTY', status))
             one('missing from the ledger', dirs=[live.dir])
+        # Cells the search leaves out (long self-test): the ledger has no row to
+        # compare with, but the exclusions say nothing is FOUND there.
+        past = ('A', 10, 0, 13)
+        audit = Node(tmp, 'n9', [past])
+        audit.finish(past, statuses=('EMPTY', 'BUDGET_EXCEEDED'))
+        problems, s = ctr.check([audit.dir], (), ledger)
+        assert problems == [] and s['excluded_cells'] == 1 and len(s['notes']) == 1, (problems, s)
+        broken = Node(tmp, 'n10', [past])
+        broken.finish(past, statuses=('FOUND',))
+        one('FOUND in an excluded cell', dirs=[broken.dir])
         fewer = Node(tmp, 'n6', cells[:5])
         one('covers different cells', dirs=dirs + [fewer.dir])
         with open(ledger, 'a') as f:
@@ -651,6 +711,33 @@ def _can_run_workers():
         print('[skip] real-worker test needs Linux, gcc and the maths packages')
         return False
     return True
+
+
+def test_earlier_rows_go_first():
+    """A later t gets a core only when no earlier t has a piece to give, and the
+    cells of one t take turns."""
+    worker = _worker()
+    if worker is None:
+        return
+    cells = [('B', 9, 1, 3), ('A', 8, 1, 9), ('B', 9, 1, 4), ('A', 8, 0, 9), ('B', 8, 1, 9)]
+    n = len(cells)
+    left = {k: 3 for k in cells}
+    start, served = 0, []
+    while any(left.values()):
+        for o in worker.pick_order(cells, start):
+            k = cells[(start + o) % n]
+            if left[k]:
+                left[k] -= 1
+                served.append(k)
+                start = (start + o + 1) % n
+                break
+    assert [k[1] for k in served] == [8] * 9 + [9] * 6, served
+    for i in range(0, 9, 3):
+        assert len(set(served[i:i + 3])) == 3, served
+    for start in range(n):
+        assert sorted(worker.pick_order(cells, start)) == list(range(n))
+        assert worker.pick_order(cells, start, interleave_t=True) == list(range(n))
+    print('[ok] earlier rows are served first, and cells of a row take turns')
 
 
 def test_two_nodes_share_a_run():

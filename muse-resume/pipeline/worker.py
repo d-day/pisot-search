@@ -160,6 +160,27 @@ def shard_bucket(case, t, delta, L, total):
 _RUN_ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
 
 
+# Research switches in enum_q.c that change which branches are searched. They
+# are recorded with every run, and a worker refuses proof work while one is on.
+RESEARCH_ENV = ('ENUM_Q_CUBE_PAIR',)
+
+
+def enum_q_env(env=None):
+    """The ENUM_Q_* settings enum_q will see, for the run record."""
+    env = os.environ if env is None else env
+    return {k: env[k] for k in sorted(env) if k.startswith('ENUM_Q_')}
+
+
+def check_research_env(test_run, env=None):
+    """Refusal message when a research switch is on outside a test run, or None."""
+    env = os.environ if env is None else env
+    on = [k for k in RESEARCH_ENV if env.get(k, '').strip() not in ('', '0')]
+    if on and not test_run:
+        return (f'{", ".join(on)} is set: that is an unproven search cut, for '
+                'test runs only. Pass --test-run, or unset it for proof work.')
+    return None
+
+
 def check_test_run_args(test_run, s3_queue, results_file, ckpt_dir):
     """Refusal message for an unsafe mix of test-run and proof locations, or
     None. The rule in both directions: test work only in places named after
@@ -195,12 +216,26 @@ def _child_paths(ckpt_dir):
     q_search.CKPT_DIR = ckpt_dir
 
 
+def pick_order(active, start, interleave_t=False):
+    """Offsets from start in the order to look for the next subtask: cells of the
+    lowest t first, taking turns within a t. A later t only gets the cores the
+    earlier ones cannot use, so rows finish in order and no core waits."""
+    n = len(active)
+    offsets = range(n)
+    if interleave_t:                      # asked to probe several t at once
+        return list(offsets)
+    return sorted(offsets, key=lambda o: active[(start + o) % n][1])
+
+
 def test_run_details(path, run_id, env=None):
     """What kind of test this is and who started it, for the dashboard's box
-    (PISOT_TEST_KIND, PISOT_TEST_BY), and when: a resumed run keeps its start."""
+    (PISOT_TEST_KIND, PISOT_TEST_BY), a swapped searcher or verifier (set by
+    cluster/node/test_code.sh), and when: a resumed run keeps its start."""
     env = os.environ if env is None else env
     out = {'started_ts': int(time.time())}
-    for key, name in (('kind', 'PISOT_TEST_KIND'), ('by', 'PISOT_TEST_BY')):
+    for key, name in (('kind', 'PISOT_TEST_KIND'), ('by', 'PISOT_TEST_BY'),
+                      ('searcher', 'PISOT_TEST_SEARCHER_LABEL'),
+                      ('verifier', 'PISOT_TEST_VERIFIER_LABEL')):
         v = env.get(name, '').strip()
         if re.fullmatch(r'[A-Za-z0-9._-]{1,24}', v):
             out[key] = v
@@ -214,6 +249,25 @@ def test_run_details(path, run_id, env=None):
     except (OSError, ValueError, TypeError, AttributeError):
         pass
     return out
+
+
+def check_resume_env(path, run_id, env=None):
+    """Refusal message when this test run was started with other ENUM_Q_*
+    settings, or None: its checkpoints hold a tree searched one way, and
+    finishing it another way would mix the two."""
+    try:
+        with open(path) as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(old, dict) or old.get('run_id') != run_id or 'enum_q_env' not in old:
+        return None
+    now = enum_q_env(env)
+    if old['enum_q_env'] != now:
+        return (f'test run {run_id} was started with ENUM_Q settings '
+                f'{old["enum_q_env"]}, not {now}. Use the same settings, or a '
+                'new run id.')
+    return None
 
 
 def write_run_file(path, info):
@@ -342,8 +396,8 @@ def main():
                     help='per-subtask enum_q timeout; on expiry the '
                          'subtask splits in half and re-queues')
     ap.add_argument('--window', type=int, default=4,
-                    help='tasks interleaved round-robin, one subtask '
-                         'each per cycle (no head-of-line blocking)')
+                    help='tasks open at once. The lowest t is served first, '
+                         'round-robin within it (no head-of-line blocking)')
     ap.add_argument('--workers', type=int,
                     default=int(os.environ.get('PIPELINE_WORKERS', '1')),
                     help='parallel worker threads running distinct active '
@@ -397,7 +451,8 @@ def main():
     else:
         results_path = args.results_file or RESULTS
     refusal = check_test_run_args(args.test_run, args.s3_queue,
-                                  args.results_file, args.ckpt_dir)
+                                  args.results_file, args.ckpt_dir) \
+        or check_research_env(args.test_run)
     if refusal:
         raise SystemExit('ERROR: ' + refusal)
     if args.ckpt_dir:
@@ -543,11 +598,17 @@ def main():
                           enabled=os.environ.get('PISOT_SHADOW_LEDGER', '1') != '0',
                           test_run=args.test_run)
     git_sha, git_dirty = _git_state(BASE)
+    if args.test_run and not git_sha:     # a test run's own copy of the code
+        git_sha = os.environ.get('PISOT_TEST_GIT_SHA') or None
     caps_version = hashlib.sha256(json.dumps(
         [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items())],
         sort_keys=True).encode()).hexdigest()[:12]
 
     run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')
+    if args.test_run:
+        refusal = check_resume_env(run_file, args.test_run)
+        if refusal:
+            raise SystemExit('ERROR: ' + refusal)
     run_details = test_run_details(run_file, args.test_run) if args.test_run else {}
 
     def _write_run_file():
@@ -559,12 +620,13 @@ def main():
             'exclusions_version': live_caps.version, 'sub_timeout': args.sub_timeout,
             'workers': workers, 'window': window, 'git_sha': git_sha,
             'git_dirty': git_dirty, 'shared': bool(args.s3_queue),
+            'enum_q_env': enum_q_env(),
             'cells': [list(k) for k in universe if k not in live_caps.keys]})
     _write_run_file()
     shadow.emit('run_start', host=socket.gethostname(), vcpus=os.cpu_count(),
                 cpu_model=_cpu_model(), git_sha=git_sha, git_dirty=git_dirty,
                 enum_q_sha256=_file_sha256(q_search.ENUM_Q),
-                enum_q_version=q_search.ENUM_Q_VERSION,
+                enum_q_version=q_search.ENUM_Q_VERSION, enum_q_env=enum_q_env(),
                 workers=workers, window=window, sub_timeout=args.sub_timeout,
                 caps_mode=caps_mode, caps_version=caps_version, exclusions_version=live_caps.version, trace_k=trace_k,
                 t_min=t_min, t_max=t_max, d_max=d_max, shard=args.shard or None,
@@ -963,10 +1025,10 @@ def main():
         nonlocal rr_idx
         if not active:
             return None
-        # Round-robin across active keys; if fewer active keys than workers,
+        # The lowest open t first, round-robin within it; if fewer active keys than workers,
         # naturally dispatches multiple distinct specs from the same task!
         n = len(active)
-        for offset in range(n):
+        for offset in pick_order(active, rr_idx, args.interleave_t):
             k = active[(rr_idx + offset) % n]
             st = states[k]
             case, t, delta, L = k
@@ -1225,7 +1287,9 @@ def main():
                             checkpoint_sec=round(ckpt_sec, 6),
                             result_lag_sec=(round(t_done - t_end, 6) if t_end else None),
                             attempt_wall_sec=(round(t_done - sub_ts, 6) if sub_ts else None),
-                            eff_timeout=sub_timeout_eff, atomic_round=sub_round)
+                            eff_timeout=sub_timeout_eff, atomic_round=sub_round,
+                            **({'cube_pair': res['cube_pair']}
+                               if res.get('cube_pair') else {}))
                 subtasks_run += 1
                 if _STOP['at'] is not None and stop_requested:
                     drain['paused' if status == 'resumed' else 'finished'] += 1

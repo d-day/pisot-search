@@ -15,6 +15,7 @@
 # and the cost of the wait; `touch $DATA/stay_up` keeps the node up. Notices:
 # docs/NOTIFICATIONS.md.
 set -u
+SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run.sh"   # the self-test starts it again
 [ -z "${PISOT_NODE_NAME:-}" ] && [ -r /etc/pisot/node.env ] && { set -a; . /etc/pisot/node.env; set +a; }
 
 SRC="${PISOT_SRC:-/opt/pisot/src}"
@@ -44,7 +45,8 @@ STAY="$DATA/stay_up"
 
 MODE="${PISOT_MODE:-proof}"
 # Set only below, for a speculative run; never inherited from node.env.
-unset PISOT_TEST_DIR PISOT_TEST_RUN_ID
+unset PISOT_TEST_DIR PISOT_TEST_RUN_ID PISOT_TEST_SEARCHER_LABEL PISOT_TEST_VERIFIER_LABEL PISOT_TEST_GIT_SHA
+WORKER=worker.py
 JOB_DONE="$DATA/job_done"
 case "$MODE" in
   proof)
@@ -73,7 +75,17 @@ case "$MODE" in
     fi
     export PISOT_RUN_MODE=speculative PISOT_TEST_RUN_ID="$RUN_ID" PISOT_TEST_DIR="$SPEC_DIR" PISOT_TEST_QUEUE="$TEST_QUEUE"
     export PISOT_SHADOW_LEDGER_PATH="$SPEC_DIR/shadow_ledger.jsonl"
-    unset PISOT_ACTION_FEED_STATE ;;
+    unset PISOT_ACTION_FEED_STATE
+    # Another searcher or verifier for this run only, in its own copy of the code.
+    if [ -n "${PISOT_TEST_SEARCHER:-}${PISOT_TEST_VERIFIER:-}" ]; then
+      CODE="$SPEC_DIR/code"
+      if ! bash "$(dirname "$SELF")/test_code.sh" "$SRC" "$CODE" "${PISOT_TEST_SEARCHER:-}" "${PISOT_TEST_VERIFIER:-}" >>"$DATA/worker.log" 2>&1; then
+        log "could not prepare the swapped searcher/verifier (see $DATA/worker.log)"; exit 2
+      fi
+      set -a; . "$CODE/swap.env"; set +a
+      WORKER="$CODE/muse-resume/pipeline/worker.py"
+      log "searcher ${PISOT_TEST_SEARCHER_LABEL:-as checked out}, verifier ${PISOT_TEST_VERIFIER_LABEL:-as checked out}"
+    fi ;;
   *) log "unknown PISOT_MODE=$MODE (expected proof or speculative)"; exit 2 ;;
 esac
 
@@ -99,6 +111,66 @@ elif [ -n "${PISOT_S3_QUEUE:-}" ]; then ARGS+=(--s3-queue "$PISOT_S3_QUEUE")
 elif [ -n "${PISOT_SHARD:-}" ]; then ARGS+=(--shard "$PISOT_SHARD"); fi
 export PISOT_DRAIN_SECONDS="${PISOT_DRAIN_SECONDS:-30}" PISOT_PATIENT_DRAIN_SECONDS="${PISOT_PATIENT_DRAIN_SECONDS:-180}"
 export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+
+COMMIT=$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null)
+
+# Power-on self-test (PISOT_POST=fast|long|off; fast for proof nodes, off for a node
+# started for a test run, unless node.env says otherwise): once per boot and code
+# version, before any other work. It is this same script as a private one-node test
+# run, so it shows on the dashboard like any test, under the same budget guard. Its
+# answers are then compared with the committed ledger. A node that fails does no work.
+#   fast  t=8-9, the cells the search covers
+#   long  t=8-10, the excluded cells too
+# PISOT_POST_T_MAX (8-11) stops either at another line.
+POST_FAIL=""
+self_test() {
+  local kind="$1" key id dir t0 rc pid stop=0 tmax caps timer
+  case "$kind" in
+    fast) tmax=9; caps=certified; timer=2 ;;
+    long) tmax=10; caps=none; timer=10 ;;
+    *) log "unknown PISOT_POST=$kind (expected fast, long or off)"; exit 2 ;;
+  esac
+  case "${PISOT_POST_T_MAX:-}" in
+    '') ;;
+    8|9|10|11) tmax=$PISOT_POST_T_MAX ;;
+    *) log "bad PISOT_POST_T_MAX=$PISOT_POST_T_MAX (expected 8 to 11)"; exit 2 ;;
+  esac
+  key="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo noboot)|$COMMIT|$kind|$tmax"
+  [ "$(cat "$DATA/post_passed" 2>/dev/null)" = "$key" ] && return 0
+  for dir in "$DATA"/speculative/post-*/; do   # keep only failed ones, as evidence
+    [ -f "$dir/passed" ] && rm -rf "$dir"
+  done
+  t0=$(date +%s)
+  id="post-$kind-$(printf %s "$NAME" | tr -c 'A-Za-z0-9._-' - | cut -c1-32)-$t0"
+  dir="$DATA/speculative/$id"
+  log "self-test ($kind): t=8..$tmax, run $id"
+  env PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID="$id" PISOT_TEST_SHARED=0 \
+    PISOT_TEST_KIND="post-$kind" PISOT_TEST_BY="$(printf %s "$NAME" | cut -c1-24)" \
+    PISOT_T_MIN=8 PISOT_T_MAX="$tmax" PISOT_CAPS_MODE="$caps" PISOT_SUB_TIMEOUT="$timer" \
+    PISOT_HOLD=0 PISOT_POWEROFF_WHEN_DONE=0 PISOT_NTFY_TOPIC= PISOT_TEST_SEARCHER= PISOT_TEST_VERIFIER= \
+    bash "$SELF" >>"$DATA/post.log" 2>&1 &
+  pid=$!
+  trap 'stop=1; kill -TERM "$pid" 2>/dev/null' TERM INT
+  trap 'stop=1; kill -USR1 "$pid" 2>/dev/null' USR1
+  while :; do wait "$pid"; rc=$?; kill -0 "$pid" 2>/dev/null || break; done
+  trap - TERM INT USR1
+  # Stopped on request, or by the budget guard: not a verdict on the node.
+  if [ "$stop" = 1 ] || [ "$rc" = 75 ]; then log "self-test stopped"; exit 75; fi
+  if [ "$rc" != 0 ]; then POST_FAIL="the search exited with status $rc"
+  elif ! python3 "$SRC/analysis/check_test_run.py" --run-dir "$dir" >"$dir/check.txt" 2>&1; then
+    POST_FAIL="$(grep -m1 DIFFERENCE "$dir/check.txt" 2>/dev/null || echo 'the check did not run')"
+  fi
+  if [ -n "$POST_FAIL" ]; then log "self-test FAILED: $POST_FAIL (see $dir)"; return 0; fi
+  touch "$dir/passed"; echo "$key" > "$DATA/post_passed"
+  log "self-test ($kind) passed in $(( $(date +%s) - t0 )) s"
+}
+if [ -z "${PISOT_POST:-}" ]; then
+  PISOT_POST=fast; [ "$MODE" = speculative ] && PISOT_POST=off
+fi
+case "$PISOT_POST" in
+  off|0) ;;
+  *) if [ "$ALREADY_DONE" = 0 ] || [ "${PISOT_HOLD:-0}" = 1 ]; then self_test "$PISOT_POST"; fi ;;
+esac
 
 SIDECARS=()
 if [ -n "${PISOT_STATUS_S3_URI:-}${PISOT_STATUS_GCS_URI:-}" ]; then
@@ -227,6 +299,15 @@ startup_notice() {
     budget="${PISOT_BUDGET_USD:-}" data="$DATA" bench="$bench"
 }
 
+if [ -n "$POST_FAIL" ]; then
+  if [ "${PISOT_HOLD:-0}" = 1 ]; then
+    notify self_test_failed kind="$PISOT_POST" why="$POST_FAIL"
+  else   # the grace notice doubles as the failure notice
+    power_off_after_grace "self-test failed" "$POST_FAIL" high warning
+    exit 0
+  fi
+fi
+
 # PISOT_HOLD=1: keep the status feed and cost guard running, but start no worker
 # (for testing deploy and teardown). Off by default. Stop requests end it cleanly.
 if [ "${PISOT_HOLD:-0}" = 1 ]; then
@@ -234,7 +315,6 @@ if [ "${PISOT_HOLD:-0}" = 1 ]; then
   trap 'stop_sidecars; shutting_down && off_notice "machine shut down"; exit 0' TERM INT USR1
   while :; do sleep 60 & wait $!; done
 fi
-COMMIT=$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null)
 DETAIL_DONE="t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0} finished"
 if [ "$ALREADY_DONE" = 1 ]; then
   log "job already finished for this configuration; nothing to do"
@@ -246,7 +326,7 @@ if [ "$ALREADY_DONE" = 1 ]; then
 fi
 startup_notice
 log "starting at $COMMIT: $WORKERS workers, t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0}, mode=$MODE"
-python3 -u worker.py "${ARGS[@]}" >>"$DATA/worker.log" 2>&1 &
+python3 -u "$WORKER" "${ARGS[@]}" >>"$DATA/worker.log" 2>&1 &
 WPID=$!
 # Forward stop requests; the worker drains and exits 75.
 STOP_ASKED=0
