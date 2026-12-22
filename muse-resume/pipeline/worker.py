@@ -182,6 +182,23 @@ def check_research_env(test_run, env=None):
     return None
 
 
+_ONLY_CELL_RE = re.compile(r'([AB])([1-9][0-9]?)\.([01])\.([1-9][0-9]?)')
+
+
+def parse_only_cells(text):
+    """{(case, t, delta, L)} for "B13.1.7,B13.1.8", or None when no list is given."""
+    if not text:
+        return None
+    keys = set()
+    for part in text.split(','):
+        m = _ONLY_CELL_RE.fullmatch(part)
+        if not m:
+            raise SystemExit(f'ERROR: --only-cells {part!r}: write cells as CASE T.DELTA.L, '
+                             'like B13.1.7 (case B, t=13, delta 1, L=7).')
+        keys.add((m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))))
+    return keys
+
+
 def check_test_run_args(test_run, s3_queue, results_file, ckpt_dir):
     """Refusal message for an unsafe mix of test-run and proof locations, or
     None. The rule in both directions: test work only in places named after
@@ -467,6 +484,10 @@ def main():
                     help='id of a test run: results count toward nothing. Needs '
                          '--results-file and --ckpt-dir in a folder of that name; '
                          'an --s3-queue must end in /test-runs/<id>')
+    ap.add_argument('--only-cells', type=str, default='',
+                    help='take only these cells, e.g. B13.1.7,B13.1.8 (CASE T.DELTA.L). '
+                         'Every other cell is left alone: not claimed, not marked, '
+                         'still pending for other nodes. Works in proof and test runs')
     ap.add_argument('--max-subtasks', type=int, default=0,
                     help='stop after N subtasks (0=run to completion; '
                          'for bounded tests)')
@@ -610,6 +631,7 @@ def main():
     # survivor density), then A1 immediately followed by its B0 qcache twin,
     # then A0. Exact same complete task set, faster survivor discovery.
     CASE_DELTA_ORDER = (('B', 1), ('A', 1), ('B', 0), ('A', 0))
+    only = parse_only_cells(args.only_cells)
     pending = []
     skipped = []
     universe = []      # every cell this run covers, done or not (test runs)
@@ -626,6 +648,8 @@ def main():
                     shard_bucket(case, t, delta, L, shard_total) not in shard_indices:
                 continue
             key = (case, t, delta, L)
+            if only is not None and key not in only:
+                continue        # not this worker's: left pending for other nodes
             if L > l_cap(case, t, delta, degree_d(case, t, delta)) or key in live_caps.keys:
                 skipped.append((key, 'capped'))
                 continue
@@ -634,6 +658,27 @@ def main():
                 skipped.append((key, 'done_elsewhere'))
             else:
                 pending.append(key)
+    if only is not None:
+        # Say what became of each named cell: a typo or a capped cell must not pass
+        # for work done.
+        planned = set(universe)
+        for key in sorted(only - planned):
+            case, t, delta, L = key
+            if not t_min <= t <= t_max:
+                why = 'outside --t-min/--t-max'
+            elif ceiling(case, t, delta, L, trace_k=trace_k) <= 0 or degree_d(case, t, delta) > d_max:
+                why = 'not a cell of this search'
+            elif shard_indices is not None and \
+                    shard_bucket(case, t, delta, L, shard_total) not in shard_indices:
+                why = 'in another shard'
+            else:
+                why = 'excluded by a cap, so not searched'
+            print(f'only_cells: {case}{t}.{delta}.{L} is {why}', flush=True)
+        if not planned:
+            raise SystemExit('ERROR: --only-cells names no cell this worker can search '
+                             '(see the lines above).')
+        print('only_cells=' + ','.join(f'{c}{t}.{d}.{L}' for c, t, d, L in universe)
+              + ': every other cell is left pending for other nodes', flush=True)
     workers = max(1, args.workers)
     # In --s3-queue mode, honor --window so one node doesn't greedily lease all
     # remaining tasks in S3 (32 cores stay saturated by dispatching multiple

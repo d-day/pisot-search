@@ -122,6 +122,8 @@ esac
 SIG="${PISOT_T_MIN:-1}-${PISOT_T_MAX:-0}|${PISOT_S3_QUEUE:-}|${PISOT_SHARD:-}|${PISOT_CAPS_MODE:-certified}|mode=$MODE"
 [ "$MODE" = speculative ] && SIG="$SIG|run=${PISOT_SPECULATIVE_RUN_ID}"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_CELLS:-}" ] && SIG="$SIG|cells=${PISOT_TEST_CELLS}"
+# Proof work on some cells only is not the whole range done: it gets its own mark.
+[ "$MODE" = proof ] && [ -n "${PISOT_ONLY_CELLS:-}" ] && SIG="$SIG|only=${PISOT_ONLY_CELLS}"
 ALREADY_DONE=0
 [ -f "$JOB_DONE" ] && [ "$(cat "$JOB_DONE")" = "$SIG" ] && ALREADY_DONE=1
 
@@ -144,6 +146,14 @@ if [ "$MODE" = speculative ]; then
   fi
 elif [ -n "${PISOT_S3_QUEUE:-}" ]; then ARGS+=(--s3-queue "$PISOT_S3_QUEUE")
 elif [ -n "${PISOT_SHARD:-}" ]; then ARGS+=(--shard "$PISOT_SHARD"); fi
+# Only some cells of the proof (PISOT_ONLY_CELLS=B13.1.7,B13.1.8): the worker claims just
+# these. Every other cell stays as it is in the queue, pending for other nodes; nothing is
+# marked excluded or done on its behalf. (A test run names its cells with PISOT_TEST_CELLS.)
+if [ "$MODE" = proof ] && [ -n "${PISOT_ONLY_CELLS:-}" ]; then
+  case "$PISOT_ONLY_CELLS" in *[!AB0-9.,]*) log "bad PISOT_ONLY_CELLS: write cells as B13.1.7,B13.1.8"; exit 2 ;; esac
+  ARGS+=(--only-cells "$PISOT_ONLY_CELLS")
+  log "proof work on these cells only: ${PISOT_ONLY_CELLS//,/ }"
+fi
 export PISOT_DRAIN_SECONDS="${PISOT_DRAIN_SECONDS:-30}" PISOT_PATIENT_DRAIN_SECONDS="${PISOT_PATIENT_DRAIN_SECONDS:-180}"
 export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
 
@@ -383,6 +393,7 @@ if [ "${PISOT_JOB_IDLE:-0}" = 1 ]; then
   exit 0
 fi
 DETAIL_DONE="t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0} finished"
+[ "$MODE" = proof ] && [ -n "${PISOT_ONLY_CELLS:-}" ] && DETAIL_DONE="cells ${PISOT_ONLY_CELLS//,/ } finished; the other cells were not this job's"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SURVIVORS:-}" ] && DETAIL_DONE="survivors from $(basename "$PISOT_TEST_SURVIVORS") checked"
 if [ "$ALREADY_DONE" = 1 ]; then
   log "job already finished for this configuration; nothing to do"
@@ -419,7 +430,8 @@ case "$rc" in
       test_report
       # Exit 0 means every cell in the queue is done, so several nodes can get here.
       # The first to claim <queue>/fleet/finished.json announces the whole fleet.
-      if [ -n "${PISOT_NTFY_TOPIC:-}" ] && [ "$MODE" = proof ] && [ -n "${PISOT_S3_QUEUE:-}" ] &&
+      # Not with PISOT_ONLY_CELLS: this node finished its cells, not the queue.
+      if [ -n "${PISOT_NTFY_TOPIC:-}" ] && [ "$MODE" = proof ] && [ -n "${PISOT_S3_QUEUE:-}" ] && [ -z "${PISOT_ONLY_CELLS:-}" ] &&
          CELLS=$(timeout 60 python3 "$SRC/cluster/node/fleet_done.py" --s3-queue "$PISOT_S3_QUEUE" \
                  </dev/null 2>>"$DATA/worker.log"); then
         HEAD_DONE="FLEET DONE"; PRIO=high; TAGS=tada; FLEET_DONE=1
