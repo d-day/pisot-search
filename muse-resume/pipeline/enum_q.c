@@ -1689,8 +1689,8 @@ int main(int argc,char**argv){
   {
     char *endp = NULL;
     long long tv = strtoll(argv[1], &endp, 10);
-    if(!endp || *endp || tv < 2 || tv > 30){
-      fprintf(stderr, "enum_q: t must be in [2,30]\n"); return 2; }
+    if(!endp || *endp || tv < 1 || tv > 30){
+      fprintf(stderr, "enum_q: t must be in [1,30]\n"); return 2; }
     long long Lv = strtoll(argv[2], &endp, 10);
     if(!endp || *endp || Lv < 1 || Lv > 100000){
       fprintf(stderr, "enum_q: L must be >= 1\n"); return 2; }
