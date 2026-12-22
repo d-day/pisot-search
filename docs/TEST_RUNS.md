@@ -115,8 +115,10 @@ the proof skip cells.
 ## What the dashboard shows
 
 A `TEST 1` row under the normal one, for each t of the run. A second run at the same time is
-`TEST 2`, in its own color. Each run also has a Testing Checkpoints box, with what kind of
-test it is, its rows again, the cells it is working on and its own event counts. Production
+`TEST 2`, in its own color.
+
+Each run also has a Testing Checkpoints box, with what kind of test it is, its rows again,
+the cells it is working on and its own event counts. Production
 Checkpoints and the counts under the heatmap are proof work only.
 
 A row is drawn by the same code, so colors, exclusions,
