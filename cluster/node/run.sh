@@ -4,6 +4,8 @@
 # forwards stop signals so the worker can drain cleanly, and reports how it ended:
 #   worker exit 0   whole job finished -> mark done, optionally power off
 #   worker exit 75  stopped on request, work remains -> resume at next start
+#   worker exit 76  idle, remaining cells leased by other nodes -> NOT done
+#                   (power off if PISOT_POWEROFF_WHEN_IDLE=1, the default)
 #   anything else   crash -> exit non-zero so systemd restarts it
 set -u
 [ -z "${PISOT_NODE_NAME:-}" ] && [ -r /etc/pisot/node.env ] && { set -a; . /etc/pisot/node.env; set +a; }
@@ -49,12 +51,13 @@ if [ -n "${PISOT_STATUS_S3_URI:-}${PISOT_STATUS_GCS_URI:-}" ]; then
     </dev/null >>"$DATA/status.log" 2>&1 &
   SIDECARS+=($!)
 fi
+BUDGET_HIT="$DATA/budget_hit"; rm -f "$BUDGET_HIT"
 if [ -n "${PISOT_BUDGET_USD:-}" ] && [ -n "${PISOT_MACHINE_TYPE:-}" ]; then
   # A held node has no worker on purpose: keep the budget cap, drop the idle poweroff.
   IDLE=10; [ "${PISOT_HOLD:-0}" = 1 ] && IDLE=0
   python3 -u "$SRC/cluster/gcp_budget_guard.py" --watch --machine-type "$PISOT_MACHINE_TYPE" --idle-kill-min "$IDLE" \
     --hourly-usd "${PISOT_HOURLY_USD:-0}" --budget-usd "$PISOT_BUDGET_USD" \
-    --ntfy-topic "${PISOT_NTFY_TOPIC:-}" --cost-state "$DATA/cost_state.json" \
+    --ntfy-topic "${PISOT_NTFY_TOPIC:-}" --cost-state "$DATA/cost_state.json" --hit-file "$BUDGET_HIT" \
     </dev/null >>"$DATA/budget.log" 2>&1 &
   SIDECARS+=($!)
 fi
@@ -94,6 +97,18 @@ case "$rc" in
       notify "Pisot $NAME: job done" "t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0} finished on $NAME."
       if [ "${PISOT_POWEROFF_WHEN_DONE:-1}" = 1 ]; then sleep 5; sudo poweroff; fi
       exit 0 ;;
-  75) log "stopped on request; progress is checkpointed and resumes at next start"; exit 75 ;;
+  75) if [ "$STOP_ASKED" = 0 ] && [ -f "$BUDGET_HIT" ]; then
+        # The budget guard stopped the worker. It was just killed with the other
+        # sidecars, so power off here or the node idles and keeps billing.
+        log "budget cap reached ($(cat "$BUDGET_HIT")); progress is checkpointed; powering off"
+        sleep 5; sudo poweroff; exit 75
+      fi
+      log "stopped on request; progress is checkpointed and resumes at next start"; exit 75 ;;
+  76) # Idle, but the job is NOT finished: every remaining cell is leased by
+      # another node. Never write job_done here. Checkpoints were uploaded before
+      # leases were released, so whoever runs a cell resumes from the furthest copy.
+      log "idle: remaining cells are leased by other nodes; job not finished"
+      if [ "${PISOT_POWEROFF_WHEN_IDLE:-1}" = 1 ]; then sleep 5; sudo poweroff; exit 0; fi
+      exit 76 ;;   # systemd Restart=on-failure retries the claims in 30 s
   *)  log "worker exited with status $rc"; exit "$rc" ;;
 esac
