@@ -889,7 +889,13 @@ def run_spec_isolated(case, t, delta, L, spec, eff_timeout, trace_k=2):
                                timing=phases)
     phases['filter_sec'] = time.perf_counter() - c2
     phases['t_end'] = time.time()
+    # Research counters (measurement only, like 'phases'): present only when a
+    # research switch such as ENUM_Q_CUBE_PAIR was on in enum_q.
+    cp = re.search(r'cube_pair_mode=(\d+) cube_pair_cuts=(\d+)', stderr)
+    extra = ({'cube_pair': {'mode': int(cp.group(1)), 'cuts': int(cp.group(2))}}
+             if cp else {})
     return {
+        **extra,
         'status': 'resumed' if resume_cursor else 'done',
         'resume_cursor': resume_cursor,
         'spec': spec,

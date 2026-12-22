@@ -160,6 +160,27 @@ def shard_bucket(case, t, delta, L, total):
 _RUN_ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
 
 
+# Research switches in enum_q.c that change which branches are searched. They
+# are recorded with every run, and a worker refuses proof work while one is on.
+RESEARCH_ENV = ('ENUM_Q_CUBE_PAIR',)
+
+
+def enum_q_env(env=None):
+    """The ENUM_Q_* settings enum_q will see, for the run record."""
+    env = os.environ if env is None else env
+    return {k: env[k] for k in sorted(env) if k.startswith('ENUM_Q_')}
+
+
+def check_research_env(test_run, env=None):
+    """Refusal message when a research switch is on outside a test run, or None."""
+    env = os.environ if env is None else env
+    on = [k for k in RESEARCH_ENV if env.get(k, '').strip() not in ('', '0')]
+    if on and not test_run:
+        return (f'{", ".join(on)} is set: that is an unproven search cut, for '
+                'test runs only. Pass --test-run, or unset it for proof work.')
+    return None
+
+
 def check_test_run_args(test_run, s3_queue, results_file, ckpt_dir):
     """Refusal message for an unsafe mix of test-run and proof locations, or
     None. The rule in both directions: test work only in places named after
@@ -397,7 +418,8 @@ def main():
     else:
         results_path = args.results_file or RESULTS
     refusal = check_test_run_args(args.test_run, args.s3_queue,
-                                  args.results_file, args.ckpt_dir)
+                                  args.results_file, args.ckpt_dir) \
+        or check_research_env(args.test_run)
     if refusal:
         raise SystemExit('ERROR: ' + refusal)
     if args.ckpt_dir:
@@ -559,12 +581,13 @@ def main():
             'exclusions_version': live_caps.version, 'sub_timeout': args.sub_timeout,
             'workers': workers, 'window': window, 'git_sha': git_sha,
             'git_dirty': git_dirty, 'shared': bool(args.s3_queue),
+            'enum_q_env': enum_q_env(),
             'cells': [list(k) for k in universe if k not in live_caps.keys]})
     _write_run_file()
     shadow.emit('run_start', host=socket.gethostname(), vcpus=os.cpu_count(),
                 cpu_model=_cpu_model(), git_sha=git_sha, git_dirty=git_dirty,
                 enum_q_sha256=_file_sha256(q_search.ENUM_Q),
-                enum_q_version=q_search.ENUM_Q_VERSION,
+                enum_q_version=q_search.ENUM_Q_VERSION, enum_q_env=enum_q_env(),
                 workers=workers, window=window, sub_timeout=args.sub_timeout,
                 caps_mode=caps_mode, caps_version=caps_version, exclusions_version=live_caps.version, trace_k=trace_k,
                 t_min=t_min, t_max=t_max, d_max=d_max, shard=args.shard or None,
@@ -1225,7 +1248,9 @@ def main():
                             checkpoint_sec=round(ckpt_sec, 6),
                             result_lag_sec=(round(t_done - t_end, 6) if t_end else None),
                             attempt_wall_sec=(round(t_done - sub_ts, 6) if sub_ts else None),
-                            eff_timeout=sub_timeout_eff, atomic_round=sub_round)
+                            eff_timeout=sub_timeout_eff, atomic_round=sub_round,
+                            **({'cube_pair': res['cube_pair']}
+                               if res.get('cube_pair') else {}))
                 subtasks_run += 1
                 if _STOP['at'] is not None and stop_requested:
                     drain['paused' if status == 'resumed' else 'finished'] += 1

@@ -153,6 +153,44 @@ def _quad(row, key):
 
 # --- the worker's refusals -------------------------------------------------
 
+def test_worker_refuses_research_cut_outside_test_run():
+    w = _worker()
+    if w is None:
+        return
+    for off in ({}, {'ENUM_Q_CUBE_PAIR': ''}, {'ENUM_Q_CUBE_PAIR': '0'}):
+        assert w.check_research_env('', off) is None, off
+    for on in ('1', '2', ' 2 '):
+        env = {'ENUM_Q_CUBE_PAIR': on}
+        assert 'ENUM_Q_CUBE_PAIR' in w.check_research_env('', env), on
+        assert w.check_research_env(RUN, env) is None, on
+    env = {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_X': 'y', 'PATH': '/bin'}
+    assert w.enum_q_env(env) == {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_X': 'y'}
+
+
+def test_only_cells_leaves_just_the_named_cells():
+    import only_cells as oc
+    keep = [oc.parse_cell('B13.1.5'), oc.parse_cell('A13.0.4')]
+    data = oc.exclusions(keep, 13, 13)
+    path = os.path.join(tempfile.mkdtemp(), 'only.json')
+    with open(path, 'w') as f:
+        json.dump(data, f)
+    ex = Exclusions(path)
+    ex.refresh()                       # the worker's own loader accepts it
+    assert [k for k in _universe(13) if k not in ex.keys] == sorted(keep)
+    for bad in ('B13.2.5', 'C13.1.5', 'B13.1.1', 'B18.1.5', 'B13.1'):
+        try:
+            oc.parse_cell(bad)
+        except Exception:
+            continue
+        raise AssertionError(bad)
+    try:
+        oc.exclusions(keep, 14, 14)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('a cell outside the t range was accepted')
+
+
 def test_worker_refuses_mixed_locations():
     w = _worker()
     if w is None:
