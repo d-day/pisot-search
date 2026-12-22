@@ -1,7 +1,7 @@
 // Runs the real docs/dashboard.html script in node with a stand-in page, so
 // tests can render feeds and read back the grid. No network, no timers.
 //   node -e "$(cat dashboard_page.js)" < {"html": <the page>,
-//     "steps": [{"now": ms, "gcp": feed, "aws": {tag: feed}}, ...]}
+//     "steps": [{"now": ms, "gcp": feed, "aws": {tag: feed}, "local": feed}, ...]}
 // prints one JSON line per step: rows of the grid with each cell's classes.
 const { html, steps } = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const script = /<script>([\s\S]*?)<\/script>/.exec(html)[1];
@@ -9,8 +9,11 @@ const script = /<script>([\s\S]*?)<\/script>/.exec(html)[1];
 const els = new Map();
 function el(id) {
   if (!els.has(id)) {
+    const classes = new Set();
     els.set(id, new Proxy({ id, innerHTML: '', textContent: '', title: '', className: '',
-      style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      style: {}, dataset: {}, classList: { add: c => classes.add(c), remove: c => classes.delete(c),
+        toggle: (c, on) => (on ?? !classes.has(c) ? classes.add(c) : classes.delete(c)),
+        contains: c => classes.has(c) },
       querySelector: () => null, querySelectorAll: () => [], addEventListener() {},
       setAttribute() {}, getAttribute: () => null, getBoundingClientRect: () => ({ width: 900 }),
       offsetWidth: 900, clientWidth: 900, clientHeight: 100 },
@@ -36,7 +39,7 @@ const page = new Function('document', 'location', 'history', 'localStorage', 'Da
 for (const step of steps) {
   NOW = step.now;
   const aws = page.DEFAULT_AWS_LIST.map(x => ({ tag: x.tag, data: (step.aws || {})[x.tag] || null }));
-  page.renderAll(step.gcp || null, page.mergeAwsFeeds(aws));
+  page.renderAll(step.gcp || null, page.mergeAwsFeeds(aws), step.local || null);
   const rows = [];
   for (const part of el('heatGrid').innerHTML.split('<div class="heat-row').slice(1)) {
     const label = /<div class="rowlabel" title="([^"]*)"/.exec(part);
@@ -60,6 +63,13 @@ for (const step of steps) {
     kpi: { done: el('kpiDone').textContent, surv: el('kpiSurv').title, speed: el('kpiNps').textContent },
     eta: { rows: el('etaRows').innerHTML, table: el('bEtaBody').innerHTML,
       t12: ['bT12Wall', 'bT12Sub', 'bT12Core', 'bT12Cost'].map(i => el(i).textContent) },
+    local: Object.fromEntries(['cardLocal', 'pillLocal', 'legLocalItem', 'heatLegLocal']
+      .map(i => [i, !el(i).classList.contains('hidden')])),
+    localCard: Object.fromEntries(['Host', 'Nps', 'Cost', 'Elapsed', 'NodesRow'].map(k =>
+      [k, el('local' + k)[k === 'NodesRow' ? 'innerHTML' : 'textContent']])),
+    status: { local: el('statusLocal').textContent, host: el('hostLine').textContent },
+    spark: el('spark').innerHTML, bench: ['bVcpus', 'bRatePerCore', 'bFleetMeta', 'eSpeed', 'eBurn']
+      .map(i => el(i).textContent + el(i).innerHTML),
     banner: el('foundBanner').innerHTML, active: el('actList').innerHTML,
     detail: el('heatDetail').innerHTML,
     boxes: el('testBoxes').innerHTML.split('<section ').slice(1).map(b => ({

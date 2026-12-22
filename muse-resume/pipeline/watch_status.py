@@ -2051,7 +2051,8 @@ def main():
             'updated_ts': int(now),
             'updated_ms': int(now * 1000),
             'updated_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now)),
-            'host': platform.node(),
+            # The feed is public: a personal PC is named by its cluster name.
+            'host': os.environ.get('PISOT_NODE_NAME', '').strip() or platform.node(),
             'vcpus': os.cpu_count() or 1,
             'elapsed_sec': round(elapsed, 1),
             'cum_elapsed_sec': round(cum_elapsed, 1),

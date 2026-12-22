@@ -10,7 +10,7 @@
   :root {
     --bg: #0b1020; --card: #121a2f; --border: #1e2a4a;
     --text: #e6edf7; --muted: #8ea0c2;
-    --gcp: #38bdf8; --aws: #f59e0b;
+    --gcp: #38bdf8; --aws: #f59e0b; --local: #a78bfa;
     --green: #34d399; --amber: #fbbf24; --red: #f87171;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -32,6 +32,7 @@
   }
   .pill.gcp { border-color: rgba(56, 189, 248, 0.45); }
   .pill.aws { border-color: rgba(245, 158, 11, 0.45); }
+  .pill.local { border-color: rgba(167, 139, 250, 0.5); }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
   .dot.live { background: var(--green); box-shadow: 0 0 8px var(--green); }
   .dot.stale { background: var(--amber); }
@@ -58,6 +59,11 @@
   .svc-card { margin-bottom: 0; border-top-width: 3px; }
   .svc-card.gcp { border-top-color: var(--gcp); }
   .svc-card.aws { border-top-color: var(--aws); }
+  .svc-card.local { border-top-color: var(--local); }
+  @media (min-width: 600px) {  /* a third card gets its own full-width line */
+    .svc-card.local { grid-column: 1 / -1; }
+    .svc-card.local .svc-metrics { grid-template-columns: repeat(4, 1fr); }
+  }
   .svc-card.offline { opacity: 0.55; }
   .cap-bar{height:5px;border-radius:3px;background:#1a2440;overflow:hidden;margin-top:4px}.cap-bar i{display:block;height:100%;background:#2ee6a8}.cap-bar i.near{background:#fbbf24}.cap-bar i.over{background:#f87171}
   .found-banner{border:1px solid #22c55e;background:#0c2418;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:0.9rem}.found-banner.alarm{border-color:#f87171;background:#2a1020}.found-banner small{display:block;color:var(--muted);margin-top:2px}
@@ -72,6 +78,7 @@
   }
   .svc-tag.gcp { background: rgba(56, 189, 248, 0.18); color: var(--gcp); }
   .svc-tag.aws { background: rgba(245, 158, 11, 0.20); color: var(--aws); }
+  .svc-tag.local { background: rgba(167, 139, 250, 0.20); color: var(--local); }
   .svc-metrics {
     display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 10px;
     font-variant-numeric: tabular-nums;
@@ -89,6 +96,7 @@
   .leg-swatch { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
   .leg-swatch.gcp { background: var(--gcp); }
   .leg-swatch.aws { background: var(--aws); border-top: 2px dashed var(--aws); background: none; height: 0; }
+  .leg-swatch.local { border-top: 2px dotted var(--local); height: 0; }
 
   svg.chart { width: 100%; height: 130px; display: block; overflow: visible; }
   .bar-row {
@@ -100,9 +108,11 @@
     border: 1px solid var(--border); display: flex; align-items: stretch;
   }
   .bar-track.aws { border-style: dashed; border-color: rgba(245, 158, 11, 0.45); }
+  .bar-track.local { border-color: rgba(167, 139, 250, 0.45); }
   .bar-fill { height: 100%; background: linear-gradient(90deg, #0ea5e9, #34d399); transition: width 0.4s ease; flex-shrink: 0; }
   .bar-fill.gcp { background: linear-gradient(90deg, #0284c7, #38bdf8); }
   .bar-fill.aws { background: linear-gradient(90deg, #ea580c, #fbbf24); }
+  .bar-fill.local { background: linear-gradient(90deg, #7c3aed, #a78bfa); }
   .bar-fill.done { background: var(--green); }
   @keyframes pulseSeg {
     0%, 100% { opacity: 0.35; filter: brightness(0.9); }
@@ -124,6 +134,7 @@
   .task-row:first-child { border-top: none; }
   .task-row.gcp { border-left-color: var(--gcp); background: rgba(56, 189, 248, 0.03); }
   .task-row.aws { border-left-color: var(--aws); background: rgba(245, 158, 11, 0.045); }
+  .task-row.local { border-left-color: var(--local); background: rgba(167, 139, 250, 0.045); }
   .task-row.frozen .bar-fill { background: repeating-linear-gradient(45deg, #7dd3fc 0 6px, #475569 6px 12px); }
   .frozen-badge { border: 1px solid #38bdf8; background: rgba(125, 211, 252, 0.14); border-radius: 999px; padding: 0 7px; white-space: nowrap; }
   .task-row.waiting { opacity: 0.72; }
@@ -175,7 +186,7 @@
   .heat-legend{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;font-size:12px;color:#8d9cbd;margin-bottom:12px}
   .heat-legend .li{display:inline-flex;align-items:center;gap:7px}
   .heat-legend .sw{width:14px;height:14px;border-radius:4px;display:inline-block;text-align:center;font-size:10px;font-weight:700;line-height:14px}
-  .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}
+  .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}.sw.local{background:#a78bfa}
   .sw.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24;color:#fbbf24}.sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}.heat-legend .emoji-fixed{display:inline-block;width:14px;min-width:14px;max-width:14px;text-align:center;overflow:hidden}
   .quad-note{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:#5f6f94}
   .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 86px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed var(--rc);outline-offset:-1px;border-radius:7px;background:color-mix(in srgb,var(--rc) 6%,transparent)}.heat-row.test-row::before{background:var(--rc)}.heat-row.test-row .rowpct{padding-right:6px}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
@@ -202,6 +213,10 @@
   .hquad.active-aws1{background:#fbbf24;box-shadow:0 0 9px rgba(251,191,36,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-aws2{background:#f5a623;box-shadow:0 0 9px rgba(245,166,35,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-aws3{background:#ea580c;box-shadow:0 0 9px rgba(234,88,12,.65);animation:heatPulse 3.4s ease-in-out infinite}
+  .hquad.active-local{background:#a78bfa;box-shadow:0 0 9px rgba(167,139,250,.65);animation:heatPulse 3.4s ease-in-out infinite}
+  /* Five markers (the local PC is on the page) in the width of four. */
+  .action-slots.five{grid-template-columns:repeat(5,13px)}.action-slots.five .action-slot,.action-slots.five .action-slot span{width:13px;min-width:13px;max-width:13px}.action-slots.five .action-slot{font-size:10.5px}
+  @media(max-width:640px){.action-slots.five{grid-template-columns:repeat(5,11px)}.action-slots.five .action-slot,.action-slots.five .action-slot span{width:11px;min-width:11px;max-width:11px}.action-slots.five .action-slot{font-size:9px}}
   @keyframes heatPulse{50%{opacity:.55}}
   .hcell .x{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;color:#c7d2ea;text-shadow:0 1px 4px #000;pointer-events:none}
   .peak-caption{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#2ee6a8;opacity:.85;text-align:center;margin-top:8px}.event-key{display:flex;flex-wrap:wrap;justify-content:center;gap:3px 11px;margin-top:7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.35;color:#8d9cbd}.event-key .ev{white-space:nowrap}.event-key .emo{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-3px;font-size:13px;line-height:1}.event-key b{color:#c4d2ee}
@@ -277,6 +292,7 @@
       <span class="heartbeat-wrap" title="Last publish age · ring beats on each fresh feed publish"><span id="heartbeat" class="ping-ring" role="img" aria-label="feed heartbeat"></span><span id="heartbeat-age" class="heartbeat-age">—</span></span>
       <div class="pill gcp" id="pillGcp" title="GCP feed"><span id="dotGcp" class="dot"></span><span id="statusGcp">GCP: Loading</span></div>
       <div class="pill aws" id="pillAws" title="AWS feed"><span id="dotAws" class="dot"></span><span id="statusAws">AWS: Loading</span></div>
+      <div class="pill local hidden" id="pillLocal" title="Local PC feed"><span id="dotLocal" class="dot"></span><span id="statusLocal">LOCAL</span></div>
     </div>
   </header>
 
@@ -336,15 +352,30 @@
         <div title="Survivors / proven EMPTY; valid = FOUND"><div class="sm-lbl">Surv / Dead</div><div id="awsSurv" class="sm-val">—</div><div id="awsSurvSub" class="sm-sub">—</div></div>
       </div>
     </div>
+
+    <div id="cardLocal" class="card svc-card local offline hidden">
+      <div class="svc-hdr">
+        <span><span class="svc-tag local">LOCAL</span> <span id="localHost" class="mono" style="font-weight:500;color:var(--muted)">idle</span></span>
+        <span id="localCpu" class="mono" style="color:var(--local)">—</span>
+      </div>
+      <div id="localNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
+      <div class="svc-metrics">
+        <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="localNps" class="sm-val">—</div><div id="localActNodes" class="sm-sub">—</div></div>
+        <div title="Cumulative spend; session/elapsed below"><div class="sm-lbl">Run Cost</div><div id="localCost" class="sm-val">—</div><div id="localElapsed" class="sm-sub">—</div><div id="localCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
+        <div title="Tasks finished; session count below"><div class="sm-lbl">Completed</div><div id="localDone" class="sm-val">—</div><div id="localDoneSub" class="sm-sub">—</div></div>
+        <div title="Survivors / proven EMPTY; valid = FOUND"><div class="sm-lbl">Surv / Dead</div><div id="localSurv" class="sm-val">—</div><div id="localSurvSub" class="sm-sub">—</div></div>
+      </div>
+    </div>
   </section>
 
-  <!-- Overlapping Dual-Service Sparkline -->
+  <!-- Overlapping per-service sparklines -->
   <section class="card">
     <div class="sec-title">
       <span title="Rolling throughput; flat at 0 = offline">Throughput Sparklines (60s rolling M nodes/s)</span>
       <div class="legend mono">
         <span class="leg-item" title="GCP throughput, current (avg)"><span class="leg-swatch gcp"></span><span id="legGcp" style="color:var(--gcp)">GCP —</span></span>
         <span class="leg-item" title="AWS throughput, current (avg)"><span class="leg-swatch aws"></span><span id="legAws" style="color:var(--aws)">AWS —</span></span>
+        <span id="legLocalItem" class="leg-item hidden" title="Local PC throughput, current (avg)"><span class="leg-swatch local"></span><span id="legLocal" style="color:var(--local)">LOCAL —</span></span>
       </div>
     </div>
     <svg id="spark" class="chart" title="Throughput, M nodes/s; flat at 0 = offline" viewBox="0 0 400 115" preserveAspectRatio="none"></svg>
@@ -364,6 +395,7 @@
       <span class="li" title="Running on AWS-E1 now"><span class="sw aws1"></span>active · AWS-E1</span>
       <span class="li" title="Running on AWS-E2 now"><span class="sw aws2"></span>active · AWS-E2</span>
       <span class="li" title="Running on AWS-W2 now"><span class="sw aws3"></span>active · AWS-W2</span>
+      <span id="heatLegLocal" class="li hidden" title="Running on the local PC now"><span class="sw local"></span>active · LOCAL</span>
       <span class="li" title="Survivor neither EMPTY nor FOUND; blocks certification"><span class="sw undspot"></span>undecided</span>
       <span class="li" title="⏱️ = hit max LLL budget"><span class="sw hardspot"></span>max-budget</span>
       <span class="li" title="Test/speculative run; never certifies"><span class="sw test"></span>test</span>
@@ -496,6 +528,11 @@ const DEFAULT_AWS_LIST = [
   { tag: 'AWS-E2', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_aws_east2.json' },
   { tag: 'AWS-W2', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_aws_west2.json' },
 ];
+// The operator's own PC (PROVIDER=local). It is off most of the time, so it is
+// on the page only while its feed is live and for LOCAL_KEEP_MS after that;
+// otherwise nothing of it is drawn.
+const DEFAULT_LOCAL = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_local_pc.json';
+const LOCAL_KEEP_MS = 60 * 60 * 1000;
 const params = new URLSearchParams(location.search);
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
 // Watchers publish every 1s; poll at the same cadence. ?ms=N overrides,
@@ -616,6 +653,9 @@ function liveUntilMs(d) {
 function isLive(d) {
   return !!d && Date.now() <= liveUntilMs(d);
 }
+function recentLocal(d) {
+  return d && Date.now() - liveUntilMs(d) <= LOCAL_KEEP_MS ? d : null;
+}
 
 // Live pulses (cluster/relay): each node pushes a ~2 KB pulse every second
 // (speed, CPU, active rows, counts, events) over a WebSocket relay; the full
@@ -651,8 +691,8 @@ function fullPollMs(datas) {
 }
 
 // "2 of 3 running (64 vCPUs)": counts only instances with a live feed.
-// Same wording for both clouds. A merged AWS feed carries its live_count.
-const N_INSTANCES = { gcp: 1, aws: DEFAULT_AWS_LIST.length };
+// Same wording for every service. A merged AWS feed carries its live_count.
+const N_INSTANCES = { gcp: 1, aws: DEFAULT_AWS_LIST.length, local: 1 };
 function runningText(svc, d) {
   const live = isLive(d);
   const n = live ? (d.live_count ?? 1) : 0;
@@ -667,7 +707,7 @@ function nodePill(svc, name, d) {
   const cpu = (live && d.cpu_pct != null) ? ` ${d.cpu_pct.toFixed(0)}%` : '';
   const vc = d ? `${d.vcpus || '?'}c` : 'off';
   const pct = cpu ? Math.max(0, Math.min(100, d.cpu_pct)).toFixed(0) : 0;
-  const rgb = svc === 'gcp' ? '56,189,248' : '245,158,11';
+  const rgb = { gcp: '56,189,248', local: '167,139,250' }[svc] || '245,158,11';
   const fill = `background-image:linear-gradient(90deg,rgba(${rgb},0.38) ${pct}%,transparent ${pct}%);`;
   const age = feedAgeSec(d) != null ? Math.round(feedAgeSec(d)) : null;
   const tip = `${name}: ${live ? 'live' : d ? 'stale' : 'offline'}${age != null ? ` · feed ${age}s old` : ''}${cpu ? ` · CPU${cpu}` : ''}`;
@@ -771,13 +811,14 @@ function renderServiceCard(prefix, d) {
   document.getElementById(p + 'SurvSub').textContent = `${validP} valid · ${deadP} dead`;
 }
 
-function drawDualSpark(hGcp, hAws) {
+function drawSpark(hGcp, hAws, hLocal) {
   const svg = document.getElementById('spark');
   const legGcp = document.getElementById('legGcp');
   const legAws = document.getElementById('legAws');
 
   const gPts = (hGcp || []).map(h => ({ ts: h.ts || 0, v: (h.nps || 0) / 1e6 }));
   const aPts = (hAws || []).map(h => ({ ts: h.ts || 0, v: (h.nps || 0) / 1e6 }));
+  const lPts = (hLocal || []).map(h => ({ ts: h.ts || 0, v: (h.nps || 0) / 1e6 }));
 
   const fmtLeg = (name, pts) => {
     if (!pts.length) return `${name} idle`;
@@ -788,9 +829,10 @@ function drawDualSpark(hGcp, hAws) {
   };
   legGcp.textContent = fmtLeg('GCP', gPts);
   legAws.textContent = fmtLeg('AWS', aPts);
+  document.getElementById('legLocal').textContent = fmtLeg('LOCAL', lPts);
 
-  const allVals = [...gPts.map(p => p.v), ...aPts.map(p => p.v)];
-  if (gPts.length < 2 && aPts.length < 2) {
+  const allVals = [...gPts.map(p => p.v), ...aPts.map(p => p.v), ...lPts.map(p => p.v)];
+  if (gPts.length < 2 && aPts.length < 2 && lPts.length < 2) {
     svg.innerHTML = '<text x="200" y="60" text-anchor="middle" fill="#64748b" font-size="12">Collecting throughput samples…</text>';
     return;
   }
@@ -828,6 +870,9 @@ function drawDualSpark(hGcp, hAws) {
     const c = toCoords(aPts);
     layers += `<polygon points="0,${H} ${c.join(' ')} ${W},${H}" fill="url(#gAws)"/>`;
     layers += `<polyline points="${c.join(' ')}" fill="none" stroke="#f59e0b" stroke-width="2.2" stroke-dasharray="6,3" stroke-linejoin="round"/>`;
+  }
+  if (lPts.length >= 2) {
+    layers += `<polyline points="${toCoords(lPts).join(' ')}" fill="none" stroke="#a78bfa" stroke-width="2.2" stroke-dasharray="2,3" stroke-linejoin="round"/>`;
   }
   svg.innerHTML = layers;
 }
@@ -881,8 +926,8 @@ function foundState(svcs, totValid) {
   }
   return 'unexpected';
 }
-// The first test run reporting a valid Pisot, or null. svcs[1] is the merged
-// AWS card, so look at each node's own feed.
+// The first test run reporting a valid Pisot, or null. The AWS entry is a merged
+// card, so look at each node's own feed.
 function testFound(svcs) {
   const feeds = (svcs || []).flatMap(d => d._feeds || [{ data: d }]);
   return [...mergeTestRuns(feeds).values()].find(run => run.valid > 0) || null;
@@ -968,7 +1013,7 @@ function checkpointRows(tasks) {
       badge = `<span class="dead-badge" style="opacity:0.55">🟢0 ☠0</span>`;
     }
     const shortTag = a.svc === 'gcp'
-      ? 'G'
+      ? 'G' : a.svc === 'local' ? 'PC'
       : (a.svcTag === 'AWS-E1' ? 'A-1' : a.svcTag === 'AWS-E2' ? 'A-2' : a.svcTag === 'AWS-W2' ? 'A-W' : 'A');
     const fullTag = a.svc === 'gcp' ? 'GCP' : (a.svcTag || 'AWS');
     const tag = `<span class="svc-tag ${a.svc} tag-full">${fullTag}</span><span class="svc-tag ${a.svc} tag-short">${shortTag}</span>`;
@@ -985,16 +1030,26 @@ function checkpointRows(tasks) {
     </div>`;
   }).join('');
 }
-function renderAll(gcp, aws) {
+let localShown = false;  // the local PC is on the page: set by renderAll
+function renderAll(gcp, aws, localFeed = null) {
+  const local = recentLocal(localFeed);
+  localShown = !!local;
+  for (const id of ['pillLocal', 'cardLocal', 'legLocalItem', 'heatLegLocal'])
+    document.getElementById(id).classList.toggle('hidden', !local);
   renderServiceCard('Gcp', gcp);
   document.getElementById('gcpNodesRow').innerHTML = nodePill('gcp', 'C1', gcp);
   renderServiceCard('Aws', aws);
+  if (local) {
+    renderServiceCard('Local', local);
+    document.getElementById('localNodesRow').innerHTML = nodePill('local', 'PC', local);
+  }
 
-  const svcs = [gcp, aws].filter(Boolean);
+  const svcs = [gcp, aws, local].filter(Boolean);
   const liveSvcs = svcs.filter(isLive);
   beatHeartbeat(svcs);
 
-  document.getElementById('hostLine').textContent = `GCP: ${runningText('gcp', gcp)}  ·  AWS: ${runningText('aws', aws)}`;
+  document.getElementById('hostLine').textContent = `GCP: ${runningText('gcp', gcp)}  ·  AWS: ${runningText('aws', aws)}` +
+    (local ? `  ·  LOCAL: ${runningText('local', local)}` : '');
 
   const totNps = liveSvcs.reduce((s, d) => s + (d.current_nps || 0), 0);
   const totActNodes = liveSvcs.reduce((s, d) => s + (d.active_nodes || 0), 0);
@@ -1030,7 +1085,7 @@ function renderAll(gcp, aws) {
   document.getElementById('kpiCost').textContent = '$' + totCost.toFixed(2);
   document.getElementById('kpiElapsed').textContent = totElap ? `wall ${fmtDur(totElap)}` : 'GCP + AWS';
 
-  drawDualSpark(historyToNow(gcp), aws ? aws.history : []);
+  drawSpark(historyToNow(gcp), aws ? aws.history : [], historyToNow(local));
 
   // Active checkpoints tagged by service (needed both for coverage flashing segments & active list)
   const tagged = [];
@@ -1039,6 +1094,9 @@ function renderAll(gcp, aws) {
   }
   if (aws && isLive(aws)) {
     for (const a of (aws.active_tasks || [])) tagged.push({ svc: 'aws', ...a });
+  }
+  if (local && isLive(local)) {
+    for (const a of (local.active_tasks || [])) tagged.push({ svc: 'local', svcTag: 'LOCAL', ...a });
   }
 
   for (const a of tagged) classifyCheckpoint(a, tagged);
@@ -1087,23 +1145,26 @@ function renderAll(gcp, aws) {
   const cov = [...covMap.values()].sort((a, b) => a.t - b.t);
   for (const a of tagged) a.frozenMins = a.state === 'waiting_twin' ? 0 : frozenMinsFor(a);
   checkpointTasks = tagged;
-  renderHeatmap(gcp, aws, cov);  // also draws each test run's box
+  renderHeatmap(gcp, aws, cov, local);  // also draws each test run's box
 
   const production = tagged.filter(x => !x.test_run);
   document.getElementById('actMeta').textContent = checkpointMeta(production);
   document.getElementById('actList').innerHTML = checkpointRows(production);
 
-  // Update Bench & ETA view
-  const liveVcpus = liveSvcs.reduce((s, d) => s + (d.vcpus || 0), 0) || 128;
+  // Update Bench & ETA view. It projects the rented fleet (nodes per dollar,
+  // cost to finish), so the local PC, which costs nothing, is left out.
+  const cloudLive = [gcp, aws].filter(isLive);
+  const cloudNps = cloudLive.reduce((s, d) => s + (d.current_nps || 0), 0);
+  const liveVcpus = cloudLive.reduce((s, d) => s + (d.vcpus || 0), 0) || 128;
   // Use live throughput if > 0.5M/s, else fall back to calibrated 0.30M/vCPU-s (v0.6.1)
-  const effNps = Math.max(totNps, liveVcpus * 0.25e6);
+  const effNps = Math.max(cloudNps, liveVcpus * 0.25e6);
   const hourlyFleetUsd = (gcp && isLive(gcp) ? 0.32 : 0) + (aws && isLive(aws) ? Math.round((aws.vcpus || 32) / 32) * 0.40 : 0) || 1.52;
   document.getElementById('bVcpus').textContent = `${liveVcpus} vCPUs`;
   document.getElementById('bRatePerCore').textContent = `${(effNps / 1e6).toFixed(1)}M/s (${(effNps / 1e6 / liveVcpus).toFixed(2)}M/c)`;
   document.getElementById('bFleetMeta').textContent = `${liveVcpus} vCPUs · ~$${hourlyFleetUsd.toFixed(2)}/hr`;
   etaCovMap = new Map(cov.map(r => [r.t, r]));
-  if (totNps > 0) {
-    etaSpeed = totNps / 1e6; etaBurn = hourlyFleetUsd;
+  if (cloudNps > 0) {
+    etaSpeed = cloudNps / 1e6; etaBurn = hourlyFleetUsd;
     document.getElementById('eSpeed').textContent = etaSpeed.toFixed(2);
     document.getElementById('eBurn').innerHTML = `$${etaBurn.toFixed(2)}<small>/hr</small>`;
     const gB = (gcp && isLive(gcp)) ? (gcp.current_nps || 0) * 3600 / 0.32 / 1e9 : 0;
@@ -1180,10 +1241,12 @@ const HEAT_ASTRA_EXCL = {
 const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
   'AWS-E1':{name:'AWS-E1',cls:'active-aws1',color:'#fbbf24'},
   'AWS-E2':{name:'AWS-E2',cls:'active-aws2',color:'#f5a623'},
-  'AWS-W2':{name:'AWS-W2',cls:'active-aws3',color:'#ea580c'} };
-const HEAT_NODE_ORDER = ['GCP', 'AWS-E1', 'AWS-E2', 'AWS-W2'];
+  'AWS-W2':{name:'AWS-W2',cls:'active-aws3',color:'#ea580c'},
+  'LOCAL':{name:'LOCAL',cls:'active-local',color:'#a78bfa'} };
+const HEAT_NODE_ORDER = ['GCP', 'AWS-E1', 'AWS-E2', 'AWS-W2', 'LOCAL'];
 // One status marker per node, in this order: adding a node here (and to
-// HEAT_CLUSTER) adds its marker to every row.
+// HEAT_CLUSTER) adds its marker to every row. LOCAL is last and has one only
+// while the local PC is on the page.
 const HEAT_SLOT_COLORS = HEAT_NODE_ORDER.map(tag => HEAT_CLUSTER[tag].color);
 // Contract with watch_status.ACTION_NAMES / normalize_shadow_action.
 // CI checks this key has exactly the actions clusters can emit.
@@ -1439,8 +1502,9 @@ function testBoxHtml(run, headHtml, linesHtml) {
     `<div class="event-key">${eventKeyHtml(run.feeds, 'this test only', 'Events of this test run since its watchers started')}</div></section>`;
 }
 function heatActionSlotHtml(mode, t) {
-  return '<span class="action-slots" aria-label="in-flight node actions">' +
-    HEAT_SLOT_COLORS.map((color, node) => {
+  const colors = HEAT_SLOT_COLORS.slice(0, HEAT_NODE_ORDER.length - (localShown ? 0 : 1));
+  return `<span class="action-slots${localShown ? ' five' : ''}" aria-label="in-flight node actions">` +
+    colors.map((color, node) => {
       const ev = heatActionActive.get(`${mode}|${t}|${node}`);
       const emoji = ev ? (ACTION_EMOJI[ev.action] || '') : '';
       return `<span class="action-slot" style="--slot:${color}" ` +
@@ -1504,12 +1568,13 @@ function ingestHeatActions(feeds) {
     }
   }
 }
-function renderHeatmap(gcp, aws, cov) {
+function renderHeatmap(gcp, aws, cov, local) {
   const quads = ['A0','A1','B0','B1'];
   const qLabel = q => q[0] + 'δ' + q[1];
   const feeds = [
     ...(gcp ? [{ tag: 'GCP', data: gcp }] : []),
     ...((aws && aws._feeds) || (aws ? [{ tag: 'AWS-E1', data: aws }] : [])),
+    ...(local ? [{ tag: 'LOCAL', data: local }] : []),
   ].filter(feed => feed.data);
   const expectedFound = feeds.some(feed =>
     (feed.data.valid_cells || []).some(isExpectedWitness));
@@ -1757,7 +1822,7 @@ function renderHeatmap(gcp, aws, cov) {
     }
     heatSelected = pick || 'proof|13|3';
     // Re-render once so the selected outline matches the detail bar.
-    if (pick) { renderHeatmap(gcp, aws, cov); return; }
+    if (pick) { renderHeatmap(gcp, aws, cov, local); return; }
   }
   const showDetail = (mode, t, L) => {
     // Copy ID: first undecided/active quadrant, else A-delta1.
@@ -1996,20 +2061,21 @@ function mergeAwsFeeds(feeds) {
 }
 
 let certRowsAt = 0;
-let lastFull = { gcp: null, aws: DEFAULT_AWS_LIST.map(item => ({ tag: item.tag, data: null })) };
+let lastFull = { gcp: null, local: null, aws: DEFAULT_AWS_LIST.map(item => ({ tag: item.tag, data: null })) };
 let fullAt = 0;
 async function pollFull() {
   if (Date.now() - certRowsAt > 5 * 60 * 1000) {
     const doc = await fetchOpt('certified_rows.json');
     if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); }
   }
-  const [gcp, ...awsRes] = await Promise.all([
+  const [gcp, local, ...awsRes] = await Promise.all([
     fetchOpt(SRC_GCP),
+    fetchOpt(DEFAULT_LOCAL),
     ...DEFAULT_AWS_LIST.map(async item => ({ tag: item.tag, data: await fetchOpt(item.url) })),
   ]);
-  lastFull = { gcp, aws: awsRes };
+  lastFull = { gcp, local, aws: awsRes };
   fullAt = Date.now();
-  ensureRelay(relayUrlFrom([gcp, ...awsRes.map(x => x.data)]));
+  ensureRelay(relayUrlFrom([gcp, ...awsRes.map(x => x.data), local]));
 }
 
 // Pulse relay client: newest pulse per feed; reconnects with backoff.
@@ -2044,7 +2110,8 @@ function render() {
     tag: item.tag,
     data: withPulse((lastFull.aws[i] || {}).data, pulses.get(feedIdOf(item.url))),
   }));
-  renderAll(gcp, mergeAwsFeeds(awsRes));
+  const local = withPulse(lastFull.local, pulses.get(feedIdOf(DEFAULT_LOCAL)));
+  renderAll(gcp, mergeAwsFeeds(awsRes), local);
   lastRender = Date.now();
 }
 // About one render a second: pulses from several nodes arrive at different

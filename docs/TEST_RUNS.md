@@ -5,7 +5,30 @@ changed enumerator or verifier, work stealing, the subtask timer, or the dashboa
 
 It is the `speculative` mode of `cluster/node/run.sh`. There is no third mode.
 
-## Start one
+## On your own PC
+
+`cluster/ops/test.sh` starts and ends a run on this machine's node (`PROVIDER=local`). It
+costs nothing and starts no cloud machine. In WSL, from `cluster/ops/`:
+
+```
+./test.sh local-pc start --t 11 --kind verification --by Drew   # the node must be stopped
+./test.sh local-pc wait                                         # progress, until it is complete
+./test.sh local-pc end                                          # drain if needed, put the node back
+```
+
+* **Settings:** the run's settings come from the cluster file plus the options, in
+  `~/.pisot/test.env`. They override `~/.pisot/node.env`, which is not edited, until `end`
+  removes them. `start.sh local-pc` before `end` resumes the run.
+* **Code:** `start` first updates the node to `PISOT_REF`. It refuses if the code is still too
+  old to know test runs, because such code would do the cells as proof work.
+* **Alone:** the node uses no S3 queue unless you add `--shared`.
+* **Keep `wait` open:** WSL shuts down, and stops the node with it, when nothing in it is open.
+  Nothing is lost; `start.sh local-pc` resumes.
+* **Dashboard:** the cluster file needs `PISOT_STATUS_S3_URI` ending in `/status_local_pc.json`.
+
+`end` prints the command that checks the results.
+
+## On any other node
 
 Set these in `node.env` while the node is stopped, then start it:
 
@@ -162,6 +185,15 @@ undecided spots and % work the same way.
   because the node really is busy.
 * The row goes away 30 s after the last cell finishes, or as soon as no node is working on
   the run (failed, stopped, offline).
+
+### The local PC
+
+The local node is drawn as `LOCAL`, in violet, with its own card, sparkline and event marker.
+
+* It is on the page while its feed is live and for one hour after its last update. The rest of
+  the time the page looks as if it did not exist.
+* Its speed counts in Combined Speed. It is left out of Bench & ETA, which projects the rented
+  machines.
 
 ## Check the results
 
