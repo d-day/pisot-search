@@ -102,7 +102,7 @@ def _read_cost_state_usd(cost_state_path):
 
 
 def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
-                 idle_kill_min=10, cost_state_path=''):
+                 idle_kill_min=10, cost_state_path='', hit_file=''):
     rate = conservative_rate(machine_type, override_hourly)
     prior_usd = _read_cost_state_usd(cost_state_path)
     t0 = time.time()
@@ -117,15 +117,23 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
 
         host = socket.gethostname()
         if frac >= 0.95:
+            # Tell run.sh first: once the worker exits, run.sh stops its sidecars,
+            # this guard included, so the poweroff below may never be reached.
+            if hit_file:
+                try:
+                    with open(hit_file, 'w') as f:
+                        f.write(f'{est_usd:.4f} of {budget_usd:.2f}\n')
+                except OSError as e:
+                    print(f'cannot write {hit_file}: {e}', flush=True)
             _ntfy(
                 ntfy_topic,
                 f'Watchdog: Budget Cap Hit ({host}, ${est_usd:.2f})',
                 f'Powering off {host} ({machine_type}) cleanly at 95% of ${budget_usd:.2f} cap.',
             )
             subprocess.run(['pkill', '-TERM', '-f', 'worker\\.py'], check=False)
-            # worker.py drains in-flight subtasks on SIGTERM (default 30s):
-            # wait for it to exit instead of powering off after a fixed 5s.
-            for _ in range(45):
+            # worker.py drains in-flight subtasks on SIGTERM (default 30s) and then
+            # uploads its checkpoints: wait for it instead of a fixed 5s.
+            for _ in range(120):
                 if not _worker_alive():
                     break
                 time.sleep(1)
@@ -161,6 +169,8 @@ def main():
         os.path.dirname(os.path.abspath(__file__)),
         '..', 'muse-resume', 'pipeline', 'cost_state.json'
     )
+    ap.add_argument('--hit-file', default='',
+                    help='written just before the worker is stopped for budget')
     ap.add_argument('--cost-state', type=str,
                     default=default_cs if os.path.exists(default_cs) else 'cost_state.json',
                     help='persistent cost_state.json so Spot reboots preserve cumulative spend')
@@ -176,7 +186,7 @@ def main():
     elif args.watch:
         calc_max_minutes(args.machine_type, args.budget_usd, args.hourly_usd)  # enforce ceiling
         watch_budget(args.machine_type, args.budget_usd, args.ntfy_topic,
-                     args.hourly_usd, args.idle_kill_min, args.cost_state)
+                     args.hourly_usd, args.idle_kill_min, args.cost_state, args.hit_file)
     else:
         ap.error('Specify --calc or --watch')
 

@@ -148,6 +148,22 @@ class CheckpointSyncTest(unittest.TestCase):
         self.assertEqual(self.e2.sync.pull_if_further(KEY), 'bad_blob')
         self.assertEqual(self.e2.state()['nodes_total'], 100)
 
+    def test_deep_specs_move_intact(self):
+        # Specs deeper than E1..E3, plain and with a resume cursor (PISOT_SPLIT_DEPTH).
+        deep = [[[9, 9], [30, 30], [50, 50], [40, 44], [1, None]],
+                {'ranges': [[9, 9], [30, 30], [50, 50], [45, 45], [12, 12], [3, 3]],
+                 'resume': [9, 30, 50, 45, 12, 3, 1]}]
+        self.e1.write(nodes=900, subtasks=700, surv_rows=2)
+        p = self.e1.qs._split_state_path(*KEY)
+        with open(p) as f:
+            st = json.load(f)
+        st['queue'] = deep
+        with open(p, 'w') as f:
+            json.dump(st, f)
+        self.assertEqual(self.e1.sync.push(KEY), 'pushed')
+        self.assertEqual(self.e2.sync.pull_if_further(KEY), 'pulled')
+        self.assertEqual(self.e2.state()['queue'], deep)
+
     def test_no_remote(self):
         self.assertEqual(self.e2.sync.pull_if_further(KEY), 'no_remote')
 
