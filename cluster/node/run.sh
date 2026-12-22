@@ -114,7 +114,8 @@ export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
 
 COMMIT=$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null)
 
-# Power-on self-test (PISOT_POST=fast|long, off by default): once per boot and code
+# Power-on self-test (PISOT_POST=fast|long|off; fast for proof nodes, off for a node
+# started for a test run, unless node.env says otherwise): once per boot and code
 # version, before any other work. It is this same script as a private one-node test
 # run, so it shows on the dashboard like any test, under the same budget guard. Its
 # answers are then compared with the committed ledger. A node that fails does no work.
@@ -163,8 +164,11 @@ self_test() {
   touch "$dir/passed"; echo "$key" > "$DATA/post_passed"
   log "self-test ($kind) passed in $(( $(date +%s) - t0 )) s"
 }
-case "${PISOT_POST:-off}" in
-  off|0|'') ;;
+if [ -z "${PISOT_POST:-}" ]; then
+  PISOT_POST=fast; [ "$MODE" = speculative ] && PISOT_POST=off
+fi
+case "$PISOT_POST" in
+  off|0) ;;
   *) if [ "$ALREADY_DONE" = 0 ] || [ "${PISOT_HOLD:-0}" = 1 ]; then self_test "$PISOT_POST"; fi ;;
 esac
 

@@ -39,6 +39,7 @@ printf '#!/bin/bash\nexit 0\n' > "$T/bin/sleep"
 printf '#!/bin/bash\necho "${SYSTEM_STATE:-running}"\n' > "$T/bin/systemctl"
 chmod +x "$T"/bin/*
 export T HOME="$T/home" PISOT_SRC="$T/src" PISOT_BUDGET_USD=15 PISOT_MACHINE_TYPE=x PISOT_WORKERS=1
+export PISOT_POST=off   # tested in test_run.sh
 export PISOT_NTFY_TOPIC=on PISOT_NODE_NAME=test   # any non-empty topic; the stub sends nothing
 FAIL=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got '$2', want '$3'"; FAIL=1; fi; }

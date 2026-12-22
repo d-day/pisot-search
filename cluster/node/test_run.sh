@@ -37,6 +37,7 @@ printf '#!/bin/sh\necho "sudo $*" >> "$STUB_ARGS_LOG.runs"\n' > "$TMP/bin/sudo" 
 chmod +x "$TMP/bin/"*
 export PATH="$TMP/bin:$PATH"
 export PISOT_NODE_NAME=test PISOT_SRC="$TMP/src" PISOT_DATA="$TMP/data"
+export PISOT_POST=off   # section 5 tests it
 export PISOT_POWEROFF_WHEN_DONE=0 PISOT_T_MIN=12 PISOT_T_MAX=12
 export PISOT_S3_QUEUE="s3://bucket/queue/t12-13" PISOT_SHARD=""
 
@@ -108,14 +109,18 @@ run_node STUB_WORKER_RC=75 >/dev/null
 # 4. Unknown mode is refused.
 run_node PISOT_MODE=bogus | grep -q 'exit=2' || fail "unknown mode must exit 2"
 
-# 5. Power-on self-test: off by default; once per boot and version, before the
+# 5. Power-on self-test: fast by default on proof nodes; once per boot and version, before the
 # work, as a private test run; a wrong answer or a crash means no work at all.
 RUNS="$STUB_ARGS_LOG.runs"
 post_node() { rm -f "$RUNS"; run_node PISOT_NTFY_TOPIC=on PISOT_STARTUP_BENCH=0 PISOT_IDLE_GRACE_MIN=1 "$@"; }
 starts() { grep -c "^$1 " "$RUNS" 2>/dev/null || true; }
 fresh() { rm -rf "$TMP/data/post_passed" "$TMP/data/speculative/"post-*; }
 post_node >/dev/null
-[ "$(starts speculative)" = 0 ] || fail "a self-test ran without PISOT_POST"
+[ "$(starts speculative)" = 0 ] || fail "a self-test ran with PISOT_POST=off"
+post_node PISOT_POST= >/dev/null
+[ "$(grep -c 'kind=post-fast' "$RUNS")" = 1 ] || fail "a proof node must run the fast self-test by default"
+fresh; post_node PISOT_POST= PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=bench-a >/dev/null
+[ "$(grep -c 'kind=post-' "$RUNS")" = 0 ] || fail "a test-run node must not self-test unless asked"
 post_node PISOT_POST=fast | grep -q 'exit=0' || fail "fast self-test: node did not finish"
 [ "$(grep -E '^(proof|speculative) ' "$RUNS")" = "speculative t=8-9 caps=certified kind=post-fast queue=
 proof t=12-12 caps= kind= queue=" ] || fail "fast self-test must run t=8-9 alone, then the proof work"
