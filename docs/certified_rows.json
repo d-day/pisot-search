@@ -1,0 +1,301 @@
+{
+ "generated_by": "cluster/certify_rows.py",
+ "rule": "every universe cell has a ledger record; duplicate records agree; every survivor EMPTY inline or by recheck evidence; no FOUND in the row",
+ "scope": "trace -2, units (|c0| = 1), d <= 37, caps_mode=certified (claimed L-cap table + ASTRA exclusions), double-precision enum_q with conservative margins. Same scope as certificates/trace2_partial_certificate.json.",
+ "inputs": {
+  "ledger": {
+   "path": "muse-resume/pipeline/q_search_results.jsonl",
+   "sha256": "644a131e61616ec27f116e00c9f063800bd713ab5176ba6394013bc2a6be3798",
+   "records": 483
+  },
+  "recheck": {
+   "path": "certificates/recert_results.jsonl",
+   "sha256": "87eb65673d5ece48123bff44ccacb3d2848d8fce4d1f8d1e3893680f4dff8875",
+   "records": 5
+  }
+ },
+ "certified": [
+  {
+   "t": 2,
+   "degrees": "6-8",
+   "cells": 8,
+   "cells_with_records": 8,
+   "survivors": 0,
+   "empty_inline": 0,
+   "empty_recheck": 0,
+   "undecided": 0,
+   "found": 0,
+   "undecided_cells": [],
+   "conflicting_cells": [],
+   "cells_sha256": "e52df3c8523a89b401917ae8e8be2855f123bfc154c06eda625e297833cec67f"
+  },
+  {
+   "t": 3,
+   "degrees": "8-10",
+   "cells": 23,
+   "cells_with_records": 23,
+   "survivors": 0,
+   "empty_inline": 0,
+   "empty_recheck": 0,
+   "undecided": 0,
+   "found": 0,
+   "undecided_cells": [],
+   "conflicting_cells": [],
+   "cells_sha256": "0f1ac0e365aae3bfa9afa6b0db4c160c1ce430cabd32dd99048474de7d4fa5fd"
+  },
+  {
+   "t": 4,
+   "degrees": "10-12",
+   "cells": 26,
+   "cells_with_records": 26,
+   "survivors": 0,
+   "empty_inline": 0,
+   "empty_recheck": 0,
+   "undecided": 0,
+   "found": 0,
+   "undecided_cells": [],
+   "conflicting_cells": [],
+   "cells_sha256": "88ab4d58457784a0fc917e97fc40fd9ef899e604ff65f7305858f6a2287c65a5"
+  },
+  {
+   "t": 5,
+   "degrees": "12-14",
+   "cells": 26,
+   "cells_with_records": 26,
+   "survivors": 0,
+   "empty_inline": 0,
+   "empty_recheck": 0,
+   "undecided": 0,
+   "found": 0,
+   "undecided_cells": [],
+   "conflicting_cells": [],
+   "cells_sha256": "6eeb59a3b35c990038da4495996b62802df2ca207234a36ccd7c73659bb48375"
+  },
+  {
+   "t": 6,
+   "degrees": "14-16",
+   "cells": 26,
+   "cells_with_records": 26,
+   "survivors": 0,
+   "empty_inline": 0,
+   "empty_recheck": 0,
+   "undecided": 0,
+   "found": 0,
+   "undecided_cells": [],
+   "conflicting_cells": [],
+   "cells_sha256": "940f5b1c88f2932b5e3194a86c122c368893993601427c452893fdbbd83a936c"
+  },
+  {
+   "t": 7,
+   "degrees": "16-18",
+   "cells": 26,
+   "cells_with_records": 26,
+   "survivors": 0,
+   "empty_inline": 0,
+   "empty_recheck": 0,
+   "undecided": 0,
+   "found": 0,
+   "undecided_cells": [],
+   "conflicting_cells": [],
+   "cells_sha256": "6eceb56eb5ec6977b1e06e64eb768f404d9dfbbb91101d4b9314f66e0ec2fa20"
+  },
+  {
+   "t": 8,
+   "degrees": "18-20",
+   "cells": 26,
+   "cells_with_records": 26,
+   "survivors": 0,
+   "empty_inline": 0,
+   "empty_recheck": 0,
+   "undecided": 0,
+   "found": 0,
+   "undecided_cells": [],
+   "conflicting_cells": [],
+   "cells_sha256": "fb44034e02a18cfaf9bd09c47da0cd9d47127f9839733fc7bb1c61b03bf7553c"
+  },
+  {
+   "t": 9,
+   "degrees": "20-22",
+   "cells": 26,
+   "cells_with_records": 26,
+   "survivors": 29,
+   "empty_inline": 29,
+   "empty_recheck": 0,
+   "undecided": 0,
+   "found": 0,
+   "undecided_cells": [],
+   "conflicting_cells": [],
+   "cells_sha256": "d7378f9cd2d4ff0b41e0e1e5e14bfa7b6152e152eb9caaaddb438daa43fdff2a"
+  },
+  {
+   "t": 10,
+   "degrees": "22-24",
+   "cells": 33,
+   "cells_with_records": 33,
+   "survivors": 220,
+   "empty_inline": 220,
+   "empty_recheck": 0,
+   "undecided": 0,
+   "found": 0,
+   "undecided_cells": [],
+   "conflicting_cells": [],
+   "cells_sha256": "a61ac81fdb72feb11241adf875c7baef6a1b820cdc4e6190f4ad18706392799d"
+  },
+  {
+   "t": 11,
+   "degrees": "24-26",
+   "cells": 34,
+   "cells_with_records": 34,
+   "survivors": 4837,
+   "empty_inline": 4832,
+   "empty_recheck": 5,
+   "undecided": 0,
+   "found": 0,
+   "undecided_cells": [],
+   "conflicting_cells": [],
+   "cells_sha256": "6921ddcb488be5a691a0cfb1655343b58142d857b59b5cebeda81283ce9f1586"
+  }
+ ],
+ "not_certified": [
+  {
+   "t": 12,
+   "degrees": "26-28",
+   "cells": 26,
+   "cells_with_records": 26,
+   "survivors": 51471,
+   "empty_inline": 51449,
+   "empty_recheck": 0,
+   "undecided": 22,
+   "found": 0,
+   "undecided_cells": [
+    {
+     "case": "A",
+     "delta": 1,
+     "L": 2,
+     "undecided": 3
+    },
+    {
+     "case": "A",
+     "delta": 1,
+     "L": 3,
+     "undecided": 3
+    },
+    {
+     "case": "B",
+     "delta": 1,
+     "L": 2,
+     "undecided": 3
+    },
+    {
+     "case": "B",
+     "delta": 1,
+     "L": 3,
+     "undecided": 13
+    }
+   ],
+   "conflicting_cells": [],
+   "reason": "22 survivors undecided"
+  },
+  {
+   "t": 13,
+   "degrees": "28-30",
+   "cells": 28,
+   "cells_with_records": 10,
+   "survivors": 140193,
+   "empty_inline": 139094,
+   "empty_recheck": 0,
+   "undecided": 1099,
+   "found": 0,
+   "undecided_cells": [
+    {
+     "case": "A",
+     "delta": 1,
+     "L": 2,
+     "undecided": 19
+    },
+    {
+     "case": "A",
+     "delta": 1,
+     "L": 3,
+     "undecided": 69
+    },
+    {
+     "case": "B",
+     "delta": 1,
+     "L": 2,
+     "undecided": 20
+    },
+    {
+     "case": "B",
+     "delta": 1,
+     "L": 3,
+     "undecided": 357
+    },
+    {
+     "case": "B",
+     "delta": 1,
+     "L": 4,
+     "undecided": 634
+    }
+   ],
+   "conflicting_cells": [],
+   "reason": "18 cells without a ledger record; 1099 survivors undecided"
+  },
+  {
+   "t": 14,
+   "degrees": "30-32",
+   "cells": 32,
+   "cells_with_records": 0,
+   "survivors": 0,
+   "empty_inline": 0,
+   "empty_recheck": 0,
+   "undecided": 0,
+   "found": 0,
+   "undecided_cells": [],
+   "conflicting_cells": [],
+   "reason": "32 cells without a ledger record"
+  },
+  {
+   "t": 15,
+   "degrees": "32-34",
+   "cells": 34,
+   "cells_with_records": 0,
+   "survivors": 0,
+   "empty_inline": 0,
+   "empty_recheck": 0,
+   "undecided": 0,
+   "found": 0,
+   "undecided_cells": [],
+   "conflicting_cells": [],
+   "reason": "34 cells without a ledger record"
+  },
+  {
+   "t": 16,
+   "degrees": "34-36",
+   "cells": 36,
+   "cells_with_records": 0,
+   "survivors": 0,
+   "empty_inline": 0,
+   "empty_recheck": 0,
+   "undecided": 0,
+   "found": 0,
+   "undecided_cells": [],
+   "conflicting_cells": [],
+   "reason": "36 cells without a ledger record"
+  },
+  {
+   "t": 17,
+   "degrees": "36-38",
+   "cells": 29,
+   "cells_with_records": 0,
+   "survivors": 0,
+   "empty_inline": 0,
+   "empty_recheck": 0,
+   "undecided": 0,
+   "found": 0,
+   "undecided_cells": [],
+   "conflicting_cells": [],
+   "reason": "29 cells without a ledger record"
+  }
+ ]
+}

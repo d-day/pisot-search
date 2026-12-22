@@ -170,35 +170,34 @@
   .heat-legend{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;font-size:12px;color:#8d9cbd;margin-bottom:12px}
   .heat-legend .li{display:inline-flex;align-items:center;gap:7px}
   .heat-legend .sw{width:14px;height:14px;border-radius:4px;display:inline-block;text-align:center;font-size:10px;font-weight:700;line-height:14px}
-  .sw.done{background:#2ee6a8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}
-  .sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}
+  .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}
+  .sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}.heat-legend .emoji-fixed{display:inline-block;width:14px;min-width:14px;max-width:14px;text-align:center;overflow:hidden}
   .quad-note{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:#5f6f94}
-  .heat-grid{display:grid;grid-template-columns:76px repeat(14,minmax(0,1fr)) 52px;gap:3px;align-items:stretch}
+  .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 52px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed rgba(56,189,248,.55);outline-offset:-1px;border-radius:7px;background:rgba(56,189,248,.045)}.heat-row.test-row::before{background:#38bdf8}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
   .colhead,.corner,.donehead{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#5f6f94;padding:2px 0 4px;text-align:center}
   .corner{text-align:left}.donehead{text-align:right}
   .colhead.peak{color:#2ee6a8;font-weight:700;border-top:2px solid rgba(46,230,168,.55)}
-  .rowlabel{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#c4d2ee;line-height:1.25;align-self:center}
+  .rowlabel{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#c4d2ee;line-height:1.25;align-self:center;min-width:0;padding-left:6px}.rowlabel .cert{display:block;font-size:8.5px;font-weight:800;letter-spacing:.04em;color:#4ade80;margin-top:2px;white-space:nowrap}.emoji-fixed{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-2px;font-size:14px;line-height:1}.action-slots{display:grid;grid-template-columns:repeat(4,17px);gap:2px;margin-top:3px;width:74px;min-width:74px;max-width:74px}.action-slot{width:17px;min-width:17px;max-width:17px;height:17px;display:flex;align-items:center;justify-content:center;border-radius:4px;background:rgba(15,23,42,.72);border:1px solid rgba(51,65,85,.65);border-bottom:2px solid var(--slot);font-size:14px;line-height:1;overflow:hidden}.action-slot span{display:block;width:17px;min-width:17px;max-width:17px;text-align:center;overflow:hidden;opacity:1;transform:scale(1.12);transition:opacity 1.1s ease,transform 1.1s ease}.action-slot span.pop{animation:heatActionPop .16s ease-out}.action-slot span.fade{opacity:0;transform:scale(.88)}@keyframes heatActionPop{from{transform:scale(1.45)}to{transform:scale(1.12)}}
   .rowlabel small{display:block;font-size:10.5px;color:#5f6f94}
-  .rowpct{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#8d9cbd;text-align:right;align-self:center}
-  .rowpct.full{color:#2ee6a8;font-weight:700}
-  .hcell{position:relative;width:100%;aspect-ratio:1.25;min-height:34px;padding:2px;border:1px solid transparent;border-radius:7px;background:transparent;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:2px;cursor:pointer}
+  .rowpct{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#8d9cbd;text-align:right;align-self:center;line-height:1.25;white-space:nowrap}.rowpct .pct{display:block}.rowpct .pct.full{color:#2ee6a8;font-weight:700}.rowpct .undecided{display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;color:#5eead4;font-weight:800}.undbox{display:inline-block;width:12px;height:12px;border-radius:3px;background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}
+  .hcell{position:relative;width:100%;min-width:0;aspect-ratio:1.12;padding:2px;overflow:hidden;border:1px solid transparent;border-radius:7px;background:transparent;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:2px;cursor:pointer}
   .hcell.peak{background:rgba(46,230,168,.07);border-color:rgba(46,230,168,.16)}
   .hcell:hover,.hcell.selected{border-color:#38bdf8;background:rgba(56,189,248,.10)}
   .hcell:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
-  .hquad{border-radius:3px}
-  .hquad.done{background:linear-gradient(145deg,#3df0b4,#1db982)}
-  .hquad.pending{background:#18223e;box-shadow:inset 0 0 0 1px #232f52}
+  .hquad{min-width:0;min-height:0;border-radius:3px}
+  .hquad.done{background:linear-gradient(145deg,#3df0b4,#1db982)}.hquad.cert{background:#14532d}.hquad.cert2{background:#166534}.hquad.undspot{background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}.hquad.testdone{background:#dbeafe}
+  .hquad.pending{background:#263354;box-shadow:inset 0 0 0 1px #232f52}
   .hquad.excluded{background:repeating-linear-gradient(45deg,#333c57 0 4px,#2a3350 4px 8px)}
-  .hquad.active-gcp{background:#38bdf8;box-shadow:0 0 9px rgba(56,189,248,.65);animation:heatPulse 1.6s infinite}
-  .hquad.active-aws1{background:#fbbf24;box-shadow:0 0 9px rgba(251,191,36,.65);animation:heatPulse 1.6s infinite}
-  .hquad.active-aws2{background:#f5a623;box-shadow:0 0 9px rgba(245,166,35,.65);animation:heatPulse 1.6s infinite}
-  .hquad.active-aws3{background:#ea580c;box-shadow:0 0 9px rgba(234,88,12,.65);animation:heatPulse 1.6s infinite}
-  @keyframes heatPulse{50%{opacity:.35}}
+  .hquad.active-gcp{background:#38bdf8;box-shadow:0 0 9px rgba(56,189,248,.65);animation:heatPulse 3.4s ease-in-out infinite}
+  .hquad.active-aws1{background:#fbbf24;box-shadow:0 0 9px rgba(251,191,36,.65);animation:heatPulse 3.4s ease-in-out infinite}
+  .hquad.active-aws2{background:#f5a623;box-shadow:0 0 9px rgba(245,166,35,.65);animation:heatPulse 3.4s ease-in-out infinite}
+  .hquad.active-aws3{background:#ea580c;box-shadow:0 0 9px rgba(234,88,12,.65);animation:heatPulse 3.4s ease-in-out infinite}
+  @keyframes heatPulse{50%{opacity:.55}}
   .hcell .x{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;color:#c7d2ea;text-shadow:0 1px 4px #000;pointer-events:none}
-  .peak-caption{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#2ee6a8;opacity:.85;text-align:center;margin-top:8px}
+  .peak-caption{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#2ee6a8;opacity:.85;text-align:center;margin-top:8px}.event-key{display:flex;flex-wrap:wrap;justify-content:center;gap:3px 11px;margin-top:7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.35;color:#8d9cbd}.event-key .ev{white-space:nowrap}.event-key .emo{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-3px;font-size:13px;line-height:1}.event-key b{color:#c4d2ee}
   .cell-detail{background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:11px 14px;margin-top:12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.7;color:#c4d2ee;min-height:44px}
   #heatTooltip{position:fixed;z-index:50;pointer-events:none;background:#0d1428;border:1px solid #2a3a66;border-radius:10px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.65;color:#c4d2ee;box-shadow:0 12px 32px rgba(0,0,0,.55);max-width:280px;opacity:0;transition:opacity .12s}
-  @media(max-width:640px){.heat-card{padding:14px 12px}.heat-grid{grid-template-columns:40px repeat(14,minmax(0,1fr)) 34px;gap:2px}.rowlabel{font-size:11px}.rowlabel small{display:none}.rowpct{font-size:10.5px}.colhead{font-size:9.5px}.hcell{min-height:24px;padding:1px;gap:1px;border-radius:4px}.hcell .x{font-size:11px}.quad-note{margin-left:0;width:100%}}
+  @media(max-width:640px){.heat-card{padding:14px 12px}.heat-row{grid-template-columns:68px repeat(14,minmax(0,1fr)) 44px;gap:2px}.rowlabel{font-size:11px;padding-left:5px}.rowlabel small{display:none}.rowlabel .cert{font-size:7.5px}.emoji-fixed{width:13px;min-width:13px;max-width:13px;font-size:12px}.action-slots{grid-template-columns:repeat(4,15px);gap:1px;width:63px;min-width:63px;max-width:63px}.action-slot{width:15px;min-width:15px;max-width:15px;height:15px;font-size:12px}.action-slot span{width:15px;min-width:15px;max-width:15px}.rowpct{font-size:10.5px}.event-key{font-size:9.5px;gap:3px 8px}.colhead{font-size:9.5px}.hcell{padding:1px;gap:1px;border-radius:4px}.hcell .x{font-size:11px}.quad-note{margin-left:0;width:100%}}
 
   /* ETA + cost by half-degree (mockup-exact) */
   .eta-card{background:linear-gradient(180deg,rgba(255,255,255,.025),transparent 40%) #111830;border:1px solid #1f2b4d;border-radius:14px;padding:18px;margin-bottom:12px}
@@ -297,6 +296,7 @@
         <span><span class="svc-tag gcp">GCP</span> <span id="gcpHost" class="mono" style="font-weight:500;color:var(--muted)">—</span></span>
         <span id="gcpCpu" class="mono" style="color:var(--gcp)">—</span>
       </div>
+      <div id="gcpNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
       <div class="svc-metrics">
         <div><div class="sm-lbl">Throughput</div><div id="gcpNps" class="sm-val">—</div><div id="gcpActNodes" class="sm-sub">—</div></div>
         <div><div class="sm-lbl">Run Cost</div><div id="gcpCost" class="sm-val">—</div><div id="gcpElapsed" class="sm-sub">—</div></div>
@@ -341,16 +341,20 @@
     </div>
     <div class="heat-legend">
       <span class="li"><span class="sw done"></span>done</span>
+      <span class="li"><span class="sw cert"></span>CERTIFIED <span class="emoji-fixed">🔒</span></span>
       <span class="li"><span class="sw gcp"></span>active · GCP</span>
       <span class="li"><span class="sw aws1"></span>active · AWS-E1</span>
       <span class="li"><span class="sw aws2"></span>active · AWS-E2</span>
       <span class="li"><span class="sw aws3"></span>active · AWS-W2</span>
+      <span class="li"><span class="sw undspot"></span>undecided</span>
+      <span class="li"><span class="sw test"></span>test</span>
       <span class="li"><span class="sw pending"></span>pending</span>
       <span class="li"><span class="sw excluded">✕</span>excluded by branch caps</span>
       <span class="quad-note">each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1</span>
     </div>
     <div class="heat-grid" id="heatGrid" role="grid" aria-label="Coverage by half-degree t and L"></div>
     <div class="peak-caption">▲ L = 4–7 is the peak-cost band — most of the remaining work lives in those four columns</div>
+    <div class="event-key" id="heatEventKey" aria-label="Action emoji key and event counts"></div>
     <div class="cell-detail" id="heatDetail" aria-live="polite"></div>
   </section>
   <div id="heatTooltip"></div>
@@ -565,6 +569,43 @@ function isLive(d) {
   return (Date.now() / 1000 - d.updated_ts) <= LIVE_SEC;
 }
 
+// "2 of 3 running (64 vCPUs)": counts only instances with a live feed.
+// Same wording for both clouds. A merged AWS feed carries its live_count.
+const N_INSTANCES = { gcp: 1, aws: DEFAULT_AWS_LIST.length };
+function runningText(svc, d) {
+  const live = isLive(d);
+  const n = live ? (d.live_count ?? 1) : 0;
+  return `${n} of ${N_INSTANCES[svc]} running (${live ? (d.vcpus || 0) : 0} vCPUs)`;
+}
+
+// Small per-instance bubble, e.g. "E2 32c 100%", filled left to right by
+// that node's own CPU. No CPU text or fill unless live.
+function nodePill(svc, name, d) {
+  const live = isLive(d);
+  const cls = live ? 'live' : (d ? 'stale' : '');
+  const cpu = (live && d.cpu_pct != null) ? ` ${d.cpu_pct.toFixed(0)}%` : '';
+  const vc = d ? `${d.vcpus || '?'}c` : 'off';
+  const pct = cpu ? Math.max(0, Math.min(100, d.cpu_pct)).toFixed(0) : 0;
+  const rgb = svc === 'gcp' ? '56,189,248' : '245,158,11';
+  const fill = `background-image:linear-gradient(90deg,rgba(${rgb},0.38) ${pct}%,transparent ${pct}%);`;
+  return `<span class="pill ${svc}" style="padding:2px 7px;font-size:0.68rem;${fill}"><span class="dot ${cls}" style="width:6px;height:6px;"></span>${name} ${vc}${cpu}</span>`;
+}
+
+// A stopped node's feed keeps its last history forever. Once it is no longer
+// live, continue it with zero samples up to now, at the feed's own cadence,
+// so the sparkline falls to 0 and is flat after a full window offline.
+const HIST_MAX = 60;  // watch_status keeps the last 60 samples
+function historyToNow(d) {
+  const h = (d && d.history) || [];
+  if (!h.length || isLive(d)) return h;
+  const last = h[h.length - 1].ts || d.updated_ts || 0;
+  const gaps = h.slice(1).map((x, i) => x.ts - h[i].ts).filter(g => g > 0).sort((a, b) => a - b);
+  const step = gaps.length ? gaps[gaps.length >> 1] : 45;
+  const n = Math.min(HIST_MAX, Math.floor((Date.now() / 1000 - last) / step));
+  const zeros = Array.from({ length: n }, (_, i) => ({ ts: last + (i + 1) * step, nps: 0 }));
+  return [...h, ...zeros].slice(-HIST_MAX);
+}
+
 function renderServiceCard(prefix, d) {
   const card = document.getElementById('card' + prefix);
   const dot = document.getElementById('dot' + prefix);
@@ -575,7 +616,7 @@ function renderServiceCard(prefix, d) {
     card.classList.add('offline');
     dot.className = 'dot';
     stEl.textContent = `${label}: Offline`;
-    document.getElementById(prefix.toLowerCase() + 'Host').textContent = 'idle';
+    document.getElementById(prefix.toLowerCase() + 'Host').textContent = runningText(prefix.toLowerCase(), null);
     document.getElementById(prefix.toLowerCase() + 'Cpu').textContent = '—';
     document.getElementById(prefix.toLowerCase() + 'Nps').textContent = '—';
     document.getElementById(prefix.toLowerCase() + 'ActNodes').textContent = 'not running';
@@ -595,8 +636,8 @@ function renderServiceCard(prefix, d) {
   dot.className = 'dot ' + (live ? 'live' : 'stale');
   stEl.textContent = live ? `${label}: LIVE · ${ageSec}s` : `${label}: STALE · ${fmtDur(ageSec)}`;
 
-  document.getElementById(p + 'Host').textContent = `${d.host || label} (${d.vcpus || '?'}c)`;
-  document.getElementById(p + 'Cpu').textContent = d.cpu_pct != null ? `CPU ${d.cpu_pct.toFixed(1)}%` : '—';
+  document.getElementById(p + 'Host').textContent = runningText(p, d);
+  document.getElementById(p + 'Cpu').textContent = (live && d.cpu_pct != null) ? `CPU ${d.cpu_pct.toFixed(1)}%` : '—';
   const nps = live ? (d.current_nps || 0) : 0;
   document.getElementById(p + 'Nps').textContent = (nps / 1e6).toFixed(2) + 'M/s';
   document.getElementById(p + 'ActNodes').textContent = `${fmtNodes(d.active_nodes || 0)} active`;
@@ -631,6 +672,7 @@ function drawDualSpark(hGcp, hAws) {
   const fmtLeg = (name, pts) => {
     if (!pts.length) return `${name} idle`;
     const cur = pts[pts.length - 1].v;
+    if (pts.every(p => p.v === 0)) return `${name} idle`;
     const avg = pts.reduce((s, p) => s + p.v, 0) / pts.length;
     return `${name} ${cur.toFixed(2)}M (avg ${avg.toFixed(2)}M)`;
   };
@@ -682,15 +724,13 @@ function drawDualSpark(hGcp, hAws) {
 
 function renderAll(gcp, aws) {
   renderServiceCard('Gcp', gcp);
+  document.getElementById('gcpNodesRow').innerHTML = nodePill('gcp', 'C1', gcp);
   renderServiceCard('Aws', aws);
 
   const svcs = [gcp, aws].filter(Boolean);
   const liveSvcs = svcs.filter(isLive);
 
-  const hostParts = [];
-  if (gcp) hostParts.push(`GCP: ${gcp.host || 'worker'} (${gcp.vcpus || '?'}vCPU)`);
-  if (aws) hostParts.push(`AWS: ${aws.host || 'worker'} (${aws.vcpus || '?'}vCPU)`);
-  document.getElementById('hostLine').textContent = hostParts.length ? hostParts.join('  ·  ') : 'No active cloud feeds';
+  document.getElementById('hostLine').textContent = `GCP: ${runningText('gcp', gcp)}  ·  AWS: ${runningText('aws', aws)}`;
 
   const totNps = liveSvcs.reduce((s, d) => s + (d.current_nps || 0), 0);
   const totActNodes = liveSvcs.reduce((s, d) => s + (d.active_nodes || 0), 0);
@@ -715,7 +755,7 @@ function renderAll(gcp, aws) {
   document.getElementById('kpiCost').textContent = '$' + totCost.toFixed(2);
   document.getElementById('kpiElapsed').textContent = totElap ? `wall ${fmtDur(totElap)}` : 'GCP + AWS';
 
-  drawDualSpark(gcp ? gcp.history : [], aws ? aws.history : []);
+  drawDualSpark(historyToNow(gcp), aws ? aws.history : []);
 
   // Active checkpoints tagged by service (needed both for coverage flashing segments & active list)
   const tagged = [];
@@ -922,12 +962,198 @@ const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
   'AWS-E1':{name:'AWS-E1',cls:'active-aws1',color:'#fbbf24'},
   'AWS-E2':{name:'AWS-E2',cls:'active-aws2',color:'#f5a623'},
   'AWS-W2':{name:'AWS-W2',cls:'active-aws3',color:'#ea580c'} };
-let heatSelected = '12|5';
+const HEAT_NODE_ORDER = ['GCP', 'AWS-E1', 'AWS-E2', 'AWS-W2'];
+const HEAT_SLOT_COLORS = ['#38bdf8', '#fbbf24', '#f59e0b', '#ea580c'];
+// Contract with watch_status.ACTION_NAMES / normalize_shadow_action.
+// CI checks this key has exactly the actions clusters can emit.
+const ACTION_DEFS = [
+  ['claim', '📌', 'claim'], ['steal', '🔄', 'steal'],
+  ['split', '✂️', 'split'], ['timeout', '⏱️', 'timeout'],
+  ['qcache', '♻️', 'qcache'], ['waiting', '⏳', 'waiting'],
+  ['release', '↩️', 'release'], ['complete', '✅', 'complete'],
+  ['recertify', '🔍', 'recertify'], ['fault', '⚠️', 'fault'],
+];
+const ACTION_EMOJI = Object.fromEntries(ACTION_DEFS.map(([name, emoji]) => [name, emoji]));
+let heatSelected = 'proof|12|5';
+let certifiedRows = new Map();  // t -> certified entry from certified_rows.json
+let undecidedRows = new Map();  // t -> complete-but-undecided entry from certified_rows.json
+const heatActionSeen = new Set();
+const heatActionQueues = new Map();  // mode|t|node -> queued events
+const heatActionActive = new Map();  // mode|t|node -> event shown now
+const heatTestDoneCells = new Set();
+
+function heatFeedMode(data) {
+  const mode = String((data && data.run_mode) || 'proof').toLowerCase();
+  return mode === 'proof' || mode === 'production' ? 'proof' : 'test';
+}
+function mergeCertificateByT(feeds) {
+  const byT = new Map();
+  for (const feed of feeds || []) {
+    if (heatFeedMode(feed.data) !== 'proof') continue;
+    for (const row of (feed.data.certificate_by_t || [])) {
+      let cert = byT.get(row.t);
+      if (!cert) {
+        cert = { t: row.t, total: 0, done: 0, records: new Map(),
+                 duplicate_rows: 0, outside_rows: 0, outside_undecided: 0,
+                 outside_valid: 0, conflicts: 0 };
+        byT.set(row.t, cert);
+      }
+      cert.total = Math.max(cert.total, row.total || 0);
+      cert.done = Math.max(cert.done, row.done || 0);
+      cert.duplicate_rows = Math.max(cert.duplicate_rows, row.duplicate_rows || 0);
+      cert.outside_rows = Math.max(cert.outside_rows, row.outside_rows || 0);
+      cert.outside_undecided = Math.max(cert.outside_undecided, row.outside_undecided || 0);
+      cert.outside_valid = Math.max(cert.outside_valid, row.outside_valid || 0);
+      for (const [label, rec] of Object.entries(row.records || {})) {
+        const prev = cert.records.get(label);
+        if (!prev) cert.records.set(label, rec);
+        else if (prev.fingerprint !== rec.fingerprint ||
+                 prev.undecided !== rec.undecided || prev.valid !== rec.valid) {
+          cert.conflicts += 1;
+        } else if ((rec.rows || 1) > (prev.rows || 1)) {
+          cert.records.set(label, rec);
+        }
+      }
+    }
+  }
+  for (const cert of byT.values()) {
+    cert.record_count = cert.records.size;
+    cert.undecided = [...cert.records.values()]
+      .reduce((sum, r) => sum + (r.undecided || 0), 0);
+    cert.valid = [...cert.records.values()]
+      .reduce((sum, r) => sum + (r.valid || 0), 0);
+    cert.duplicate_records = [...cert.records.values()]
+      .filter(r => (r.rows || 1) > 1).length;
+  }
+  return byT;
+}
+// CERTIFIED comes only from docs/certified_rows.json, which
+// cluster/certify_rows.py builds from the committed ledger and recheck
+// evidence (and --check rebuilds byte for byte). Live feeds never certify a
+// row; they only report how many survivors are still undecided.
+function certificateState(cert, certRow, undRow) {
+  if (certRow) return 'certified';
+  if (cert && cert.total && cert.done >= cert.total && cert.undecided > 0) {
+    return 'undecided';
+  }
+  // Fallback to committed evidence when live feeds predate certificate_by_t
+  // (or have not been redeployed): a complete row with undecided survivors
+  // still shows its spots and green-box count.
+  if (undRow) return 'undecided';
+  return cert && cert.total ? 'open' : 'unknown';
+}
+function certifiedRowsMap(doc) {
+  const m = new Map();
+  for (const r of ((doc && doc.certified) || [])) {
+    if (Number.isInteger(r.t) && r.cells > 0 && r.cells_with_records === r.cells &&
+        r.undecided === 0 && r.found === 0 && r.cells_sha256) m.set(r.t, r);
+  }
+  return m;
+}
+function undecidedRowsMap(doc) {
+  const m = new Map();
+  for (const r of ((doc && doc.not_certified) || [])) {
+    if (Number.isInteger(r.t) && r.cells > 0 &&
+        r.cells_with_records === r.cells && r.undecided > 0 &&
+        r.found === 0 && !(r.conflicting_cells || []).length) m.set(r.t, r);
+  }
+  return m;
+}
+function certTitle(r) {
+  return `t=${r.t}: ${r.cells} cells, ${r.survivors} survivors all EMPTY ` +
+    `(${r.empty_inline} inline, ${r.empty_recheck} rechecked) · cells ${r.cells_sha256.slice(0, 12)}`;
+}
+function mergeActionCounts(feeds) {
+  const counts = Object.fromEntries(ACTION_DEFS.map(([name]) => [name, 0]));
+  for (const feed of feeds || []) {
+    const feedCounts = (feed.data.action_feed || {}).counts || {};
+    for (const name of Object.keys(counts)) counts[name] += feedCounts[name] || 0;
+  }
+  return counts;
+}
+function heatActionSlotHtml(mode, t) {
+  return '<span class="action-slots" aria-label="in-flight node actions">' +
+    HEAT_SLOT_COLORS.map((color, node) => {
+      const ev = heatActionActive.get(`${mode}|${t}|${node}`);
+      const emoji = ev ? (ACTION_EMOJI[ev.action] || '') : '';
+      return `<span class="action-slot" style="--slot:${color}" ` +
+        `data-action-slot="${mode}|${t}|${node}" ` +
+        `title="${ev ? ev.action : ''}"><span class="${ev ? 'pop' : ''}">${emoji}</span></span>`;
+    }).join('') + '</span>';
+}
+function updateHeatActionSlot(key) {
+  const ev = heatActionActive.get(key);
+  document.querySelectorAll(`[data-action-slot="${key}"]`).forEach(el => {
+    el.title = ev ? ev.action : '';
+    const span = el.querySelector('span');
+    if (span) {
+      span.textContent = ev ? (ACTION_EMOJI[ev.action] || '') : '';
+      span.classList.remove('fade', 'pop');
+      if (ev) { void span.offsetWidth; span.classList.add('pop'); }
+    }
+  });
+}
+function startHeatAction(key) {
+  if (heatActionActive.has(key)) return;
+  const queue = heatActionQueues.get(key) || [];
+  const ev = queue.shift();
+  if (!ev) { heatActionQueues.delete(key); return; }
+  heatActionQueues.set(key, queue);
+  heatActionActive.set(key, ev);
+  updateHeatActionSlot(key);
+  // Pop in instantly, hold, then fade out back to an empty slot. Never
+  // retain the emoji as a last-action marker.
+  setTimeout(() => {
+    document.querySelectorAll(`[data-action-slot="${key}"] span`)
+      .forEach(span => span.classList.add('fade'));
+  }, 2600);
+  setTimeout(() => {
+    heatActionActive.delete(key);
+    updateHeatActionSlot(key);
+    startHeatAction(key);
+  }, 3800);
+}
+function ingestHeatActions(feeds) {
+  const now = Date.now();
+  for (const feed of feeds) {
+    const node = Math.max(0, HEAT_NODE_ORDER.indexOf(feed.tag));
+    const mode = heatFeedMode(feed.data);
+    for (const ev of ((feed.data.action_feed || {}).recent || [])) {
+      const seenKey = `${feed.tag}|${ev.id || `${ev.ts}|${ev.action}|${ev.t}`}`;
+      if (heatActionSeen.has(seenKey)) continue;
+      heatActionSeen.add(seenKey);
+      if (!ACTION_EMOJI[ev.action] || ev.t < 8 || ev.t > 17) continue;
+      const ts = Date.parse(ev.ts || '');
+      if (Number.isFinite(ts) && now - ts > 15 * 60 * 1000) continue;
+      const eventMode = ev.mode && ev.mode !== 'proof' ? 'test' : mode;
+      if (eventMode === 'test' && ev.action === 'complete') {
+        heatTestDoneCells.add(`${ev.t}|${ev.L}|${ev.case}${ev.delta}`);
+      }
+      const key = `${eventMode}|${ev.t}|${node}`;
+      const queue = heatActionQueues.get(key) || [];
+      queue.push(ev);
+      heatActionQueues.set(key, queue.slice(-3));
+    }
+  }
+}
 function renderHeatmap(gcp, aws, cov) {
   const quads = ['A0','A1','B0','B1'];
   const qLabel = q => q[0] + 'δ' + q[1];
-  const act = new Map();
-  const addAct = (tasks, tag) => { for (const a of (tasks || [])) {
+  const feeds = [
+    ...(gcp ? [{ tag: 'GCP', data: gcp }] : []),
+    ...((aws && aws._feeds) || (aws ? [{ tag: 'AWS-E1', data: aws }] : [])),
+  ].filter(feed => feed.data);
+  const proofFeeds = feeds.filter(feed => heatFeedMode(feed.data) === 'proof');
+  const testFeeds = feeds.filter(feed => heatFeedMode(feed.data) === 'test');
+  ingestHeatActions(feeds);
+  const certByT = mergeCertificateByT(feeds);
+  const counts = mergeActionCounts(feeds);
+  document.getElementById('heatEventKey').innerHTML = ACTION_DEFS.map(
+    ([name, emoji, label]) =>
+      `<span class="ev"><span class="emo">${emoji}</span>${label} <b>${counts[name]}</b></span>`
+  ).join('');
+
+  const addAct = (map, feed) => { for (const a of (feed.data.active_tasks || [])) {
     let t = a.t, L = a.L, cs = a.case, dl = a.delta;
     if (t == null || L == null || !cs) {
       const m = String(a.label || '').match(/^([AB])(\d+)\s+d(\d+)\s+L(\d+)/i);
@@ -935,15 +1161,30 @@ function renderHeatmap(gcp, aws, cov) {
       cs = m[1].toUpperCase(); t = parseInt(m[2], 10); dl = parseInt(m[3], 10); L = parseInt(m[4], 10);
     }
     const k = `${t}|${L}|${cs}${dl}`;
-    if (!act.has(k)) act.set(k, []);
-    act.get(k).push({ tag: a.svcTag || tag, pct: a.pct || 0, nodes: a.nodes || 0 });
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push({ tag: a.svcTag || feed.tag, pct: a.pct || 0, nodes: a.nodes || 0 });
   }};
-  if (gcp && isLive(gcp)) addAct(gcp.active_tasks, 'GCP');
-  if (aws && isLive(aws)) addAct(aws.active_tasks, 'AWS-E1');
+  const act = new Map(), testAct = new Map();
+  for (const feed of proofFeeds) if (isLive(feed.data)) addAct(act, feed);
+  for (const feed of testFeeds) if (isLive(feed.data)) addAct(testAct, feed);
   const cells = new Map();
-  for (const d of [gcp, aws].filter(Boolean))
-    for (const c of (d.coverage_cells || [])) cells.set(`${c.t}|${c.L}|${c.case}${c.delta}`, c);
+  for (const feed of proofFeeds)
+    for (const c of (feed.data.coverage_cells || [])) cells.set(`${c.t}|${c.L}|${c.case}${c.delta}`, c);
   const covByT = new Map(cov.map(r => [r.t, r]));
+  const operating = new Set();
+  for (const k of act.keys()) operating.add(Number(k.split('|')[0]));
+  for (const key of [...heatActionActive.keys(), ...heatActionQueues.keys()]) {
+    const [mode, t] = key.split('|');
+    if (mode === 'proof') operating.add(Number(t));
+  }
+  const testRows = new Set();
+  for (const k of testAct.keys()) testRows.add(Number(k.split('|')[0]));
+  for (const k of heatTestDoneCells) testRows.add(Number(k.split('|')[0]));
+  for (const key of [...heatActionActive.keys(), ...heatActionQueues.keys()]) {
+    const [mode, t] = key.split('|');
+    if (mode === 'test') testRows.add(Number(t));
+  }
+
   const stateOf = (t, L, q) => {
     const k = `${t}|${L}|${q}`, c = cells.get(k), a = act.get(k);
     // A completed quadrant is done even if another shard is redundantly
@@ -957,9 +1198,18 @@ function renderHeatmap(gcp, aws, cov) {
     if (covByT.get(t) && covByT.get(t).done >= covByT.get(t).total) return { st:'done' };
     return { st:'pending' };
   };
-  const statusHtml = (t, L, q) => {
-    const s = stateOf(t, L, q);
+  const testStateOf = (t, L, q) => {
+    const k = `${t}|${L}|${q}`, a = testAct.get(k);
+    if (a && a.length) { const o = [...a].sort((x,y) => y.pct - x.pct)[0];
+      return { st:'active', owner:o, others:a.filter(x => x !== o) }; }
+    if (heatTestDoneCells.has(k)) return { st:'testdone' };
+    const ex = HEAT_ASTRA_EXCL[`${t}|${q}`];
+    if (ex != null && L >= ex) return { st:'excluded' };
+    return { st:'pending' };
+  };
+  const statusHtml = (s) => {
     if (s.st === 'done') return `<span style="color:#2ee6a8">done</span>`;
+    if (s.st === 'testdone') return `<span style="color:#dbeafe">test complete</span>`;
     if (s.st === 'active') { const cl = HEAT_CLUSTER[s.owner.tag] || HEAT_CLUSTER['AWS-E1'];
       let h = `<span style="color:${cl.color}">active ${cl.name} · ${s.owner.pct.toFixed(0)}% · ${fmtNodes(s.owner.nodes)} nodes</span>`;
       if (s.others.length) h += ' (+ ' + s.others.map(o => `${(HEAT_CLUSTER[o.tag]||{}).name || o.tag} ${o.pct.toFixed(0)}%`).join(', ') + ')';
@@ -967,25 +1217,48 @@ function renderHeatmap(gcp, aws, cov) {
     if (s.st === 'excluded') return `<span style="color:#9aa8c7">excluded ✕ (branch cap)</span>`;
     return `<span style="color:#8d9cbd">pending</span>`;
   };
-  const detailHtml = (t, L) =>
-    `<b style="color:#e7edf9">t=${t} (d=${2*t+3}) · L=${L}</b> · ` +
-    quads.map(q => `${qLabel(q)} ${statusHtml(t, L, q)}`).join(' · ');
-  let html = '<div class="corner">t \ L</div>' +
+  const detailHtml = (mode, t, L) =>
+    `<b style="color:#e7edf9">${mode === 'test' ? 'TEST · ' : ''}t=${t} (d=${2*t+3}) · L=${L}</b> · ` +
+    quads.map(q => `${qLabel(q)} ${statusHtml(mode === 'test' ? testStateOf(t, L, q) : stateOf(t, L, q))}`).join(' · ');
+  const cellHtml = (mode, t, L, rowState) => {
+    const sts = quads.map(q => mode === 'test' ? testStateOf(t, L, q) : stateOf(t, L, q));
+    const excl = sts.filter(s => s.st === 'excluded').length;
+    const qs = sts.map((s, qi) => {
+      let cls = s.st === 'active'
+        ? (HEAT_CLUSTER[s.owner.tag] || HEAT_CLUSTER['AWS-E1']).cls : s.st;
+      if (mode === 'proof' && s.st === 'done' &&
+          (rowState === 'certified' || rowState === 'undecided')) {
+        const q = quads[qi];
+        const rec = certByT.get(t)?.records.get(`${q[0]}_${t}_d${q[1]}_L${L}`);
+        const docSpot = (undecidedRows.get(t)?.undecided_cells || []).some(
+          c => c.case === q[0] && c.delta === Number(q[1]) && c.L === L &&
+               c.undecided > 0);
+        cls = (rowState === 'undecided' &&
+               ((rec && rec.undecided > 0) || docSpot))
+          ? 'undspot' : ((L + qi) % 3 === 0 ? 'cert2' : 'cert');
+      }
+      return `<div class="hquad ${cls}"></div>`;
+    }).join('');
+    const selected = heatSelected === `${mode}|${t}|${L}` ? ' selected' : '';
+    return `<button type="button" class="hcell${L>=4&&L<=7?' peak':''}${selected}" data-mode="${mode}" data-t="${t}" data-l="${L}" aria-label="${mode} t ${t}, L ${L} coverage cell">${qs}${excl===4?'<span class="x">✕</span>':''}</button>`;
+  };
+
+  let html = '<div class="heat-row"><div class="corner">t \\ L</div>' +
     Array.from({length:14}, (_, i) => i + 2).map(L =>
       `<div class="colhead${L>=4&&L<=7?' peak':''}">${L}</div>`).join('') +
-    '<div class="donehead">done</div>';
+    '<div class="donehead">done</div></div>';
   for (let t = 8; t <= 17; t++) {
     let doneQ = 0, liveQ = 0, row = '';
+    const cert = certByT.get(t);
+    const certRow = certifiedRows.get(t);
+    const undRow = undecidedRows.get(t);
+    const rowState = certificateState(cert, certRow, undRow);
     for (let L = 2; L <= 15; L++) {
       const sts = quads.map(q => stateOf(t, L, q));
       const excl = sts.filter(s => s.st === 'excluded').length;
       doneQ += sts.filter(s => s.st === 'done').length;
       liveQ += 4 - excl;
-      const qs = sts.map(s => {
-        const cls = s.st === 'active' ? (HEAT_CLUSTER[s.owner.tag] || HEAT_CLUSTER['AWS-E1']).cls : s.st;
-        return `<div class="hquad ${cls}"></div>`;
-      }).join('');
-      row += `<button type="button" class="hcell${L>=4&&L<=7?' peak':''}${heatSelected===t+'|'+L?' selected':''}" data-t="${t}" data-l="${L}" aria-label="t ${t}, L ${L} coverage cell">${qs}${excl===4?'<span class="x">✕</span>':''}</button>`;
+      row += cellHtml('proof', t, L, rowState);
     }
     // Row % from the merged coverage_by_t counts when available: the
     // grid denominator (non-excluded quadrants at L=2..15) is not the
@@ -994,26 +1267,55 @@ function renderHeatmap(gcp, aws, cov) {
     const pct = (covRow && covRow.total)
       ? Math.round(100 * covRow.done / covRow.total)
       : (liveQ ? Math.round(100 * doneQ / liveQ) : 100);
-    html += `<div class="rowlabel">t=${t}<small>d=${2*t+3}</small></div>` + row +
-      `<div class="rowpct${pct>=100?' full':''}">${pct}%</div>`;
+    const isOperating = operating.has(t);
+    const idle = !isOperating && rowState !== 'certified' &&
+      rowState !== 'undecided' && pct < 100;
+    const label = rowState === 'certified'
+      ? `<div class="rowlabel" title="${certTitle(certRow)}">t=${t}<span class="cert">CERTIFIED <span class="emoji-fixed">🔒</span></span></div>`
+      : isOperating
+        ? `<div class="rowlabel">t=${t}${heatActionSlotHtml('proof', t)}</div>`
+        : `<div class="rowlabel">t=${t}<small>d=${2*t+3}</small></div>`;
+    // A live feed can know every cell is done (S3 done markers) while its
+    // local ledger holds only some cells' records, understating undecided.
+    // Trust the live count only when it has a record for every cell;
+    // otherwise the committed complete-row count is the floor.
+    const liveComplete = cert && cert.total &&
+      cert.records.size >= cert.total;
+    const undecidedCount = liveComplete ? cert.undecided
+      : Math.max(cert?.undecided || 0, undRow?.undecided || 0);
+    const undecided = rowState === 'undecided'
+      ? `<span class="undecided"><span class="undbox"></span>${undecidedCount}</span>` : '';
+    html += `<div class="heat-row${rowState === 'certified' ? ' certified' : ''}${idle ? ' idle' : ''}">` +
+      label + row +
+      `<div class="rowpct"><span class="pct${pct>=100?' full':''}">${pct}%</span>${undecided}</div></div>`;
+    if (testRows.has(t)) {
+      let testRow = '';
+      for (let L = 2; L <= 15; L++) testRow += cellHtml('test', t, L, 'test');
+      html += `<div class="heat-row test-row" aria-label="test duplicate for t=${t}">` +
+        `<div class="rowlabel">${heatActionSlotHtml('test', t)}</div>` +
+        testRow + '<div></div></div>';
+    }
   }
   const grid = document.getElementById('heatGrid');
   grid.innerHTML = html;
+  for (const key of [...heatActionQueues.keys()]) startHeatAction(key);
   const tip = document.getElementById('heatTooltip');
-  const showDetail = (t, L) => { document.getElementById('heatDetail').innerHTML = detailHtml(t, L); };
-  const [st, sl] = heatSelected.split('|').map(Number);
-  showDetail(st, sl);
+  const showDetail = (mode, t, L) => {
+    document.getElementById('heatDetail').innerHTML = detailHtml(mode, t, L);
+  };
+  const [smode, st, sl] = heatSelected.split('|');
+  showDetail(smode || 'proof', Number(st || 12), Number(sl || 5));
   grid.querySelectorAll('.hcell').forEach(el => {
-    const t = +el.dataset.t, L = +el.dataset.l;
+    const mode = el.dataset.mode, t = +el.dataset.t, L = +el.dataset.l;
     el.addEventListener('click', () => {
-      heatSelected = t + '|' + L;
+      heatSelected = `${mode}|${t}|${L}`;
       grid.querySelectorAll('.hcell.selected').forEach(x => x.classList.remove('selected'));
-      el.classList.add('selected'); showDetail(t, L); tip.style.opacity = 0;
+      el.classList.add('selected'); showDetail(mode, t, L); tip.style.opacity = 0;
     });
-    el.addEventListener('focus', () => showDetail(t, L));
+    el.addEventListener('focus', () => showDetail(mode, t, L));
     el.addEventListener('mousemove', e => {
-      tip.innerHTML = `<b style="color:#e7edf9">t=${t} (d=${2*t+3}) · L=${L}</b><br>` +
-        quads.map(q => `${qLabel(q)} ${statusHtml(t, L, q)}`).join('<br>');
+      tip.innerHTML = `<b style="color:#e7edf9">${mode === 'test' ? 'TEST · ' : ''}t=${t} (d=${2*t+3}) · L=${L}</b><br>` +
+        quads.map(q => `${qLabel(q)} ${statusHtml(mode === 'test' ? testStateOf(t, L, q) : stateOf(t, L, q))}`).join('<br>');
       tip.style.left = Math.min(e.clientX + 16, innerWidth - 296) + 'px';
       tip.style.top = Math.min(e.clientY + 16, innerHeight - 150) + 'px';
       tip.style.opacity = 1;
@@ -1126,19 +1428,22 @@ function mergeAwsFeeds(feeds) {
   const use = live.length ? live : valid;
   const maxTs = Math.max(...valid.map(x => x.data.updated_ts || 0));
   const vcpus = use.reduce((s, x) => s + (x.data.vcpus || 0), 0);
-  const cpus = use.map(x => x.data.cpu_pct).filter(v => v != null);
-  const cpu_pct = cpus.length ? cpus.reduce((a, b) => a + b, 0) / cpus.length : null;
+  // Overall CPU across the nodes, weighted by core count.
+  const withCpu = use.map(x => x.data).filter(d => d.cpu_pct != null);
+  const cpuCores = withCpu.reduce((s, d) => s + (d.vcpus || 1), 0);
+  const cpu_pct = cpuCores ? withCpu.reduce((s, d) => s + d.cpu_pct * (d.vcpus || 1), 0) / cpuCores : null;
   const active_tasks = [];
   for (const x of live) {
     for (const a of (x.data.active_tasks || [])) active_tasks.push({ ...a, svcTag: x.tag });
   }
-  // Sum aligned history sparkline across live AWS shards
-  const maxLen = Math.max(0, ...use.map(x => (x.data.history || []).length));
+  // Sum history across all AWS shards, aligned at the newest sample. Stopped
+  // shards are continued with zeros (historyToNow).
+  const hists = valid.map(x => historyToNow(x.data));
+  const maxLen = Math.max(0, ...hists.map(h => h.length));
   const history = [];
   for (let i = 0; i < maxLen; i++) {
     let nps = 0, ts = 0;
-    for (const x of use) {
-      const h = x.data.history || [];
+    for (const h of hists) {
       const idx = h.length - maxLen + i;
       if (idx >= 0 && h[idx]) { nps += (h[idx].nps || 0); ts = Math.max(ts, h[idx].ts || 0); }
     }
@@ -1155,16 +1460,10 @@ function mergeAwsFeeds(feeds) {
   }
   const awsNodesEl = document.getElementById('awsNodesRow');
   if (awsNodesEl) {
-    awsNodesEl.innerHTML = feeds.map(x => {
-      const liveNode = x.data && isLive(x.data);
-      const cls = liveNode ? 'live' : (x.data ? 'stale' : '');
-      const cpu = (liveNode && x.data.cpu_pct != null) ? ` ${x.data.cpu_pct.toFixed(0)}%` : '';
-      const vc = x.data ? `${x.data.vcpus || '?'}c` : 'off';
-      return `<span class="pill aws" style="padding:2px 7px;font-size:0.68rem;"><span class="dot ${cls}" style="width:6px;height:6px;"></span>${x.tag.replace('AWS-','')} ${vc}${cpu}</span>`;
-    }).join('');
+    awsNodesEl.innerHTML = feeds.map(x => nodePill('aws', x.tag.replace('AWS-', ''), x.data)).join('');
   }
   return {
-    host: `${use.length} instances (${vcpus} vCPUs)`,
+    live_count: live.length,
     vcpus,
     cpu_pct,
     updated_ts: maxTs,
@@ -1181,12 +1480,18 @@ function mergeAwsFeeds(feeds) {
     cum_elapsed_sec: Math.max(0, ...valid.map(x => x.data.cum_elapsed_sec ?? x.data.elapsed_sec ?? 0)),
     coverage_by_t: [...covMap.values()],
     coverage_cells: valid.flatMap(x => (x.data.coverage_cells || []).map(c => ({ ...c, svcTag: x.tag }))),
+    _feeds: valid,
     active_tasks,
     history,
   };
 }
 
+let certRowsAt = 0;
 async function poll() {
+  if (Date.now() - certRowsAt > 5 * 60 * 1000) {
+    const doc = await fetchOpt('certified_rows.json');
+    if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); }
+  }
   const [gcp, ...awsRes] = await Promise.all([
     fetchOpt(SRC_GCP),
     ...DEFAULT_AWS_LIST.map(async item => ({ tag: item.tag, data: await fetchOpt(item.url) })),
