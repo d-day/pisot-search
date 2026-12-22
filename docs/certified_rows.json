@@ -5,13 +5,13 @@
  "inputs": {
   "ledger": {
    "path": "muse-resume/pipeline/q_search_results.jsonl",
-   "sha256": "644a131e61616ec27f116e00c9f063800bd713ab5176ba6394013bc2a6be3798",
+   "sha256": "a8379f8bfcf6479cdefa9d018f3dc1f80c5a25eb5bcb6012805786e933cfa921",
    "records": 483
   },
   "recheck": {
    "path": "certificates/recert_results.jsonl",
-   "sha256": "87eb65673d5ece48123bff44ccacb3d2848d8fce4d1f8d1e3893680f4dff8875",
-   "records": 5
+   "sha256": "469957354f2717cf7cf194ab27169df604fbddab4d48a3885d1f7fc03bc0b1be",
+   "records": 1195
   }
  },
  "certified": [
@@ -164,8 +164,8 @@
    "cells_with_records": 26,
    "survivors": 51471,
    "empty_inline": 51449,
-   "empty_recheck": 0,
-   "undecided": 22,
+   "empty_recheck": 19,
+   "undecided": 3,
    "found": 0,
    "undecided_cells": [
     {
@@ -174,31 +174,10 @@
      "L": 2,
      "undecided": 3,
      "budget_exceeded": 3
-    },
-    {
-     "case": "A",
-     "delta": 1,
-     "L": 3,
-     "undecided": 3,
-     "budget_exceeded": 3
-    },
-    {
-     "case": "B",
-     "delta": 1,
-     "L": 2,
-     "undecided": 3,
-     "budget_exceeded": 3
-    },
-    {
-     "case": "B",
-     "delta": 1,
-     "L": 3,
-     "undecided": 13,
-     "budget_exceeded": 13
     }
    ],
    "conflicting_cells": [],
-   "reason": "22 survivors undecided"
+   "reason": "3 survivors undecided"
   },
   {
    "t": 13,
@@ -207,8 +186,8 @@
    "cells_with_records": 10,
    "survivors": 140193,
    "empty_inline": 139094,
-   "empty_recheck": 0,
-   "undecided": 1099,
+   "empty_recheck": 1008,
+   "undecided": 91,
    "found": 0,
    "undecided_cells": [
     {
@@ -222,33 +201,26 @@
      "case": "A",
      "delta": 1,
      "L": 3,
-     "undecided": 69,
-     "budget_exceeded": 69
+     "undecided": 68,
+     "budget_exceeded": 68
     },
     {
      "case": "B",
      "delta": 1,
      "L": 2,
-     "undecided": 20,
-     "budget_exceeded": 20
+     "undecided": 1,
+     "budget_exceeded": 1
     },
     {
      "case": "B",
      "delta": 1,
      "L": 3,
-     "undecided": 357,
-     "budget_exceeded": 357
-    },
-    {
-     "case": "B",
-     "delta": 1,
-     "L": 4,
-     "undecided": 634,
-     "budget_exceeded": 634
+     "undecided": 3,
+     "budget_exceeded": 3
     }
    ],
    "conflicting_cells": [],
-   "reason": "18 cells without a ledger record; 1099 survivors undecided"
+   "reason": "18 cells without a ledger record; 91 survivors undecided"
   },
   {
    "t": 14,
