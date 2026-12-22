@@ -5,6 +5,9 @@ changed enumerator or verifier, work stealing, the subtask timer, or the dashboa
 
 It is the `speculative` mode of `cluster/node/run.sh`. There is no third mode.
 
+On nodes that take jobs, `cluster/ops/job.py start <id> --t 9` does all of this without touching
+`node.env` (`docs/JOBS.md`).
+
 ## On your own PC
 
 `cluster/ops/test.sh` starts and ends a run on this machine's node (`PROVIDER=local`). It

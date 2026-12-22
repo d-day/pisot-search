@@ -1,0 +1,93 @@
+# Jobs
+
+A node is on or off. While it is on, it takes the most important job from a shared list, does
+it, and takes the next one. Whether work counts toward the proof is a property of the job, not
+of the node.
+
+This is off by default. A node takes jobs only when `PISOT_JOBS` is set in its `node.env`;
+without it, the node works from `PISOT_MODE` and `PISOT_T_MIN`/`PISOT_T_MAX` as before.
+
+## Use it
+
+```
+python3 cluster/ops/job.py list
+python3 cluster/ops/job.py start bench-1 --t 9 --kind benchmark --by Drew --alone
+python3 cluster/ops/job.py start t14 --t 14 --proof --queue s3://<bucket>/queue/t14
+python3 cluster/ops/job.py start bench-1 --priority 5    # interrupts anything lower
+python3 cluster/ops/job.py stop bench-1                  # its place is saved
+python3 cluster/ops/job.py start bench-1                 # goes on from there
+```
+
+* **A job is a test unless you say `--proof`.** A proof job also has to name its queue.
+* **Starting a job starts no machine.** Use `cluster/ops/start.sh`. The command says when no
+  node that could take the job has reported lately.
+* **`--alone`** gives the whole job to one node, for benchmarks. Otherwise nodes share the cells.
+* **`--node aws-east1`** limits a job to that node. Repeat it for more nodes.
+* **`--searcher`, `--verifier` and `--enum-q`** swap code or searcher switches, in test jobs only
+  (`docs/TEST_RUNS.md`).
+* **`--survivors <file>`** makes a checker run: known survivors go to the verifier, no search.
+* **Settings are fixed once a job exists.** To search something else, use a new id. Priority,
+  nodes and the note can change.
+
+## What a node does
+
+1. **Start:** it updates its code and runs the self-test, as every proof node does.
+2. **Choose:** highest priority first, then oldest. It looks at the list every 30 s.
+3. **Switch:** if its job is stopped, or a job of higher priority appears, running searches save
+   their place and the node moves on. Equal priority waits its turn.
+4. **Between jobs:** it looks for new code, at most every 10 minutes, by the rules of `update.sh`.
+5. **No job left:** the usual grace period and notice, then it powers off. A new job in that time
+   is taken at once.
+
+| A job ends because | The node |
+|---|---|
+| every cell is done | marks the job done |
+| other nodes hold the remaining cells | does other jobs; comes back when a cell is finished or freed |
+| it crashed 3 times in a row | leaves it alone; `list` shows `GIVEN UP`; `start <id> --retry` clears that |
+| its settings are refused | leaves it alone |
+| the node's budget cap is reached | powers off |
+
+If S3 cannot be read, a running job goes on. `PISOT_HOLD=1` still means no work at all.
+
+## What keeps tests out of the proof
+
+* **Places:** a test job's cells are in `<bucket>/queue/test-runs/<id>`, its files in
+  `$DATA/speculative/<id>/`. Only a proof job can name a proof queue.
+* **Proof jobs are plain:** certified caps, today's searcher and verifier, no `ENUM_Q_*` switches.
+* **Checked twice:** by the command that writes the job and by the node that reads it
+  (`check` in `cluster/jobs.py`). `worker.py` still makes its own checks after that.
+
+## Set up a node
+
+1. **Address:** put the list next to the queues, and the same line on your own machine:
+
+   ```
+   PISOT_JOBS=s3://<bucket>/queue/jobs                          # node.env
+   echo 's3://<bucket>/queue/jobs' > ~/.config/pisot/jobs_uri   # your machine
+   ```
+
+2. **Permission:** the node needs get, put, delete and list on `queue/jobs/*`, on
+   `queue/test-runs/*` and on each proof queue it may be given. A role that covers `queue/*`
+   has this. An access key limited to one proof queue does not.
+3. **Restart** the node's service.
+
+`PISOT_MODE`, `PISOT_T_MIN`, `PISOT_T_MAX`, `PISOT_CAPS_MODE` and the `PISOT_TEST_*` lines are then
+ignored. The budget, price, notices, feed and relay lines still count. To go back, remove
+`PISOT_JOBS` and restart.
+
+## How it is built
+
+* **`cluster/jobs.py`:** the job format, the safety checks and the list in S3.
+* **`cluster/node/job_loop.py`:** the node's loop. `run.sh` hands over to it, and it starts
+  `run.sh` again once per job, so jobs share all of today's code for the feed, budget, notices
+  and draining.
+* **`cluster/ops/job.py`:** the commands.
+* **Tests:** `python3 -m unittest cluster.node.test_jobs -v`.
+
+## Limits
+
+* **Budget:** it belongs to the node, not the job. There is no spending limit per job.
+* **Dashboard:** it shows a job as the test or proof work it is, but has no view of the list.
+* **`--alone` jobs** keep their progress on one node's disk. `release` lets another node start
+  such a job from zero.
+* **Finished jobs** stay in the list, hidden unless you pass `--all`.

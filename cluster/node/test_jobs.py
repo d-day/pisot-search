@@ -1,0 +1,466 @@
+"""Jobs (docs/JOBS.md): the job format, the list in S3, and nodes taking jobs.
+
+  python3 -m unittest cluster.node.test_jobs -v
+
+The node tests run the real job_loop.py and run.sh against a local stand-in for S3
+(analysis/fake_aws.py). Only the worker, the budget guard, the grace-period wait and
+`sudo` are stubs, so nothing here searches, sends or powers off anything.
+"""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(REPO, 'cluster'))
+sys.path.insert(0, os.path.join(REPO, 'cluster', 'ops'))
+sys.path.insert(0, HERE)
+import job as cli  # noqa: E402
+import job_loop  # noqa: E402
+import jobs as J  # noqa: E402
+
+URI = 's3://bucket/queue/jobs'
+PROOF_Q = 's3://bucket/queue/t12-13'
+
+
+def job(jid='a', **kw):
+    return dict({'id': jid, 't_min': 9, 't_max': 9, 'created_ts': 1, 'started_ts': 1}, **kw)
+
+
+class Format(unittest.TestCase):
+    def test_a_job_is_a_test_unless_it_says_proof(self):
+        self.assertFalse(J.check(job())['proof'])
+
+    def test_refused(self):
+        bad = [
+            dict(jid='../x'), dict(jid='a/b'), dict(jid=''), dict(jid='x' * 65), dict(t_min=0), dict(t_min=10),
+            dict(t_max=99), dict(t_min='9'), dict(t_min=True), dict(state='paused'), dict(proof='yes'),
+            dict(shared=1), dict(caps_mode='x'), dict(sub_timeout=0), dict(nodes='a'), dict(nodes=['a b']),
+            dict(searcher='-x'), dict(searcher='$(id)'), dict(kind='a b'), dict(surprise=1), dict(v=2),
+            dict(survivors='a.jsonl'), dict(survivors='/etc/x', shared=False),
+            dict(survivors='a/../../x', shared=False), dict(enum_q={'PATH': 'x'}), dict(enum_q={'ENUM_Q_A': 'a b'}), dict(queue=PROOF_Q),
+        ]
+        for kw in bad:
+            with self.subTest(kw), self.assertRaises(J.BadJob):
+                J.check(job(**kw))
+
+    def test_a_proof_job_cannot_carry_test_settings(self):
+        good = dict(proof=True, queue=PROOF_Q)
+        J.check(job(**good))
+        for kw in (dict(queue=''), dict(queue=PROOF_Q + '/test-runs/a'), dict(queue='https://x/y'),
+                   dict(caps_mode='none'), dict(searcher='main'), dict(verifier='main'),
+                   dict(enum_q={'ENUM_Q_CUBE_PAIR': '1'}), dict(shared=False)):
+            with self.subTest(kw), self.assertRaises(J.BadJob):
+                J.check(job(**dict(good, **kw)))
+
+    def test_environment_comes_from_the_job_alone(self):
+        left_over = {'PISOT_MODE': 'speculative', 'PISOT_SPECULATIVE_RUN_ID': 'old', 'PISOT_T_MIN': '3',
+                     'PISOT_TEST_SEARCHER': 'old', 'PISOT_SHARD': '0/2', 'PISOT_HOLD': '1', 'PISOT_JOBS': URI,
+                     'PISOT_CAPS_MODE': 'none', 'PISOT_S3_QUEUE': 's3://bucket/queue/other',
+                     'PISOT_BUDGET_USD': '8'}
+        env = J.job_env(left_over, 'n1', URI, J.check(job(proof=True, queue=PROOF_Q)))
+        self.assertEqual((env['PISOT_MODE'], env['PISOT_S3_QUEUE'], env['PISOT_CAPS_MODE'], env['PISOT_T_MIN']),
+                         ('proof', PROOF_Q, 'certified', '9'))
+        for gone in ('PISOT_SPECULATIVE_RUN_ID', 'PISOT_TEST_SEARCHER', 'PISOT_SHARD', 'PISOT_HOLD'):
+            self.assertNotIn(gone, env)
+        self.assertEqual((env['PISOT_JOBS'], env['PISOT_BUDGET_USD']), ('', '8'))
+        left_over['ENUM_Q_OLD'] = '1'
+        env = J.job_env(left_over, 'n1', URI, J.check(job(shared=False, survivors='analysis/s.jsonl', per_cell=3)))
+        self.assertEqual((env['PISOT_TEST_SURVIVORS'], env['PISOT_TEST_PER_CELL'], env['PISOT_TEST_SHARED']),
+                         ('analysis/s.jsonl', '3', '0'))
+        self.assertNotIn('ENUM_Q_OLD', env)
+        env = J.job_env(left_over, 'n1', URI, J.check(job(enum_q={'ENUM_Q_CUBE_PAIR': '1'})))
+        self.assertEqual((env['PISOT_MODE'], env['PISOT_TEST_QUEUE'], env['ENUM_Q_CUBE_PAIR']),
+                         ('speculative', 's3://bucket/queue/test-runs/a', '1'))
+
+
+WORKER = '''
+import json, os, signal, sys, time
+D = os.environ['T']
+name = os.environ['PISOT_NODE_NAME']
+jid = os.environ['PISOT_JOB_ID']
+def note(what):
+    with open(D + '/events', 'a') as f:
+        f.write(f"{name} {jid} {what}\\n")
+def stop(sig, frame):
+    note('stopped-' + signal.Signals(sig).name)
+    sys.exit(75)
+for s in (signal.SIGTERM, signal.SIGUSR1):
+    signal.signal(s, stop)
+with open(f'{D}/env.{name}.{jid}', 'w') as f:
+    json.dump({'env': dict(os.environ), 'argv': sys.argv[1:]}, f)
+note('started')
+while True:
+    for path in (f'{D}/end.{name}.{jid}', f'{D}/end.{jid}'):
+        if os.path.exists(path):
+            rc = int(open(path).read())
+            note(f'exit-{rc}')
+            sys.exit(rc)
+    time.sleep(0.05)
+'''
+GRACE = '''
+import os, sys, time
+D, name = os.environ['T'], os.environ['PISOT_NODE_NAME']
+with open(D + '/events', 'a') as f:
+    f.write(f"{name} idle {sys.argv[sys.argv.index('--detail') + 1]}\\n")
+while not os.path.exists(f'{D}/grace_over'):
+    time.sleep(0.05)
+'''
+
+
+@unittest.skipUnless(os.name == 'posix' and shutil.which('bash') and shutil.which('git'), 'needs bash and git')
+class Nodes(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.t, ignore_errors=True)
+        t, self.procs = self.t, []
+        self.addCleanup(self.kill)
+        for d in ('bin', 'src/muse-resume/pipeline', 'src/cluster/node', 'home'):
+            os.makedirs(os.path.join(t, d))
+        self.write('src/muse-resume/pipeline/worker.py', WORKER)
+        self.write('src/cluster/node/wind_down.py', GRACE)
+        self.write('bin/aws', f'#!/bin/sh\nexec "{sys.executable}" "{REPO}/analysis/fake_aws.py" "$@"\n', 0o755)
+        self.write('bin/sudo', '#!/bin/sh\necho "$PISOT_NODE_NAME sudo $*" >> "$T/events"\n', 0o755)
+        self.write('bin/systemctl', '#!/bin/sh\necho running\n', 0o755)
+        self.write('events', '')
+        subprocess.run(['git', 'init', '-q', os.path.join(t, 'src')], check=True)
+        self.env = dict({k: v for k, v in os.environ.items() if not k.startswith(('PISOT_', 'ENUM_Q_'))},
+                        T=t, HOME=os.path.join(t, 'home'), PATH=f'{t}/bin:{os.environ["PATH"]}',
+                        FAKE_AWS_ROOT=os.path.join(t, 's3'))
+        # The CLI transport everywhere, as on nodes whose boto3 is too old.
+        real_boto, J.s3_queue.boto3 = J.s3_queue.boto3, None
+        self.addCleanup(setattr, J.s3_queue, 'boto3', real_boto)
+        self.write('nob/boto3.py', 'raise ImportError("tests use the aws command")\n')
+        self.env['PYTHONPATH'] = os.path.join(t, 'nob')
+        old = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
+        os.environ.update({k: self.env[k] for k in ('PATH', 'HOME', 'FAKE_AWS_ROOT')})
+        self.store = J.JobStore(URI)
+
+    def write(self, name, text, mode=0o644):
+        path = os.path.join(self.t, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + '.new', 'w') as f:
+            f.write(text)
+        os.chmod(path + '.new', mode)
+        os.replace(path + '.new', path)
+
+    def kill(self):
+        for p in self.procs:
+            if p.poll() is None:
+                os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+
+    def node(self, name='n1', **env):
+        log = open(os.path.join(self.t, f'log.{name}'), 'a')
+        self.addCleanup(log.close)
+        p = subprocess.Popen(['bash', os.path.join(HERE, 'run.sh')], stdout=log, stderr=log,
+                             start_new_session=True, env=dict(
+                                 self.env, PISOT_NODE_NAME=name, PISOT_SRC=os.path.join(self.t, 'src'),
+                                 PISOT_DATA=os.path.join(self.t, 'data', name), PISOT_JOBS=URI,
+                                 PISOT_POST='off', PISOT_WORKERS='1', PISOT_IDLE_GRACE_MIN='1',
+                                 PISOT_JOBS_POLL_SEC='0.3', PISOT_JOBS_CRASH_WAIT_SEC='0.1', **env))
+        self.procs.append(p)
+        return p
+
+    def job(self, *args):
+        return subprocess.run([sys.executable, os.path.join(REPO, 'cluster', 'ops', 'job.py'), '--jobs', URI, *args],
+                              capture_output=True, text=True, env=self.env, check=False)
+
+    def ok(self, *args):
+        p = self.job(*args)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
+    def events(self):
+        with open(os.path.join(self.t, 'events')) as f:
+            return f.read().splitlines()
+
+    def until(self, want, count=1, timeout=30):
+        end = time.time() + timeout
+        while time.time() < end:
+            if self.events().count(want) >= count:
+                return
+            time.sleep(0.05)
+        logs = ''.join(open(os.path.join(self.t, n)).read() for n in sorted(os.listdir(self.t)) if n.startswith('log.'))
+        self.fail(f'never saw {want!r} x{count}\nevents: {self.events()}\n{logs}')
+
+    def state(self, jid, want, timeout=20):
+        end = time.time() + timeout
+        while time.time() < end:
+            j = self.store.get(jid)
+            if j and j['state'] == want:
+                return
+            time.sleep(0.1)
+        self.fail(f'{jid} is {j and j["state"]}, not {want}')
+
+    def seen(self, node, jid):
+        with open(os.path.join(self.t, f'env.{node}.{jid}')) as f:
+            return json.load(f)
+
+    # ---- the tests -------------------------------------------------------
+    def test_jobs_run_one_after_another_then_the_node_powers_off(self):
+        self.ok('start', 'one', '--t', '9', '--kind', 'smoke')
+        self.ok('start', 'two', '--t', '12-13', '--proof', '--queue', PROOF_Q, '--priority', '-1')
+        n = self.node(PISOT_MODE='speculative', PISOT_SPECULATIVE_RUN_ID='left-over', PISOT_T_MIN='3')
+        self.until('n1 one started')
+        self.write('end.one', '0')
+        self.until('n1 two started')
+        self.state('one', 'done')
+        test, proof = self.seen('n1', 'one'), self.seen('n1', 'two')
+        self.assertIn('s3://bucket/queue/test-runs/one', test['argv'])
+        self.assertIn('--test-run', test['argv'])
+        self.assertEqual(test['env']['PISOT_RUN_MODE'], 'speculative')
+        self.assertIn(PROOF_Q, proof['argv'])
+        self.assertNotIn('--test-run', proof['argv'])
+        self.assertEqual(proof['env']['PISOT_RUN_MODE'], 'proof')
+        self.assertFalse([k for k in proof['env'] if k.startswith('PISOT_TEST_') and proof['env'][k]])
+        self.write('end.two', '0')
+        self.until('n1 idle no job for this node')
+        self.write('grace_over', '')
+        self.until('n1 sudo poweroff')
+        self.assertEqual(n.wait(20), 0)
+
+    def test_an_idle_node_takes_a_new_job_at_once(self):
+        n = self.node()
+        self.until('n1 idle no job for this node')
+        self.ok('start', 'late', '--t', '9')
+        self.until('n1 late started')
+        self.assertIsNone(n.poll())
+        self.assertNotIn('n1 sudo poweroff', self.events())
+
+    def test_an_urgent_job_interrupts_and_the_other_goes_on_afterwards(self):
+        self.ok('start', 'slow', '--t', '12-13', '--proof', '--queue', PROOF_Q)
+        self.node()
+        self.until('n1 slow started')
+        self.ok('start', 'equal', '--t', '9')          # same priority: waits its turn
+        time.sleep(1.5)
+        self.assertNotIn('n1 slow stopped-SIGUSR1', self.events())
+        self.ok('start', 'urgent', '--t', '9', '--priority', '5')
+        self.until('n1 slow stopped-SIGUSR1')
+        self.until('n1 urgent started')
+        self.write('end.urgent', '0')
+        self.until('n1 slow started', 2)
+        self.assertNotIn('n1 equal started', self.events())
+        self.assertEqual(self.store.get('slow')['state'], 'on')
+
+    def test_stop_and_start_again_and_stop_again(self):
+        self.ok('start', 'a', '--t', '9')
+        self.node()
+        for i in (1, 2):
+            self.until('n1 a started', i)
+            self.ok('stop', 'a')
+            self.until('n1 a stopped-SIGUSR1', i)
+            time.sleep(0.6)
+            self.assertEqual(self.events().count('n1 a started'), i)
+            self.ok('start', 'a')
+        self.until('n1 a started', 3)
+
+    def test_a_stop_request_drains_the_job_and_ends_the_node(self):
+        for sig, name in ((signal.SIGTERM, 'SIGTERM'), (signal.SIGUSR1, 'SIGUSR1')):
+            self.write('events', '')
+            if name == 'SIGTERM':
+                self.ok('start', 'a', '--t', '9')
+            n = self.node()
+            self.until('n1 a started')
+            os.kill(n.pid, sig)                         # systemd signals the main process only
+            self.assertEqual(n.wait(20), 75)
+            self.assertIn(f'n1 a stopped-{name}', self.events())
+            self.assertNotIn('n1 sudo poweroff', self.events())
+            self.assertEqual(self.store.get('a')['state'], 'on')
+
+    def test_a_stop_request_while_idle(self):
+        n = self.node()
+        self.until('n1 idle no job for this node')
+        os.kill(n.pid, signal.SIGTERM)
+        self.assertEqual(n.wait(20), 75)
+        self.assertNotIn('n1 sudo poweroff', self.events())
+
+    def test_a_crashing_job_is_left_alone_after_three_tries(self):
+        self.ok('start', 'bad', '--t', '9', '--priority', '1')
+        self.ok('start', 'good', '--t', '9')
+        self.write('end.bad', '1')
+        self.node()
+        self.until('n1 bad exit-1', 3)
+        self.until('n1 good started')
+        time.sleep(1)
+        self.assertEqual(self.events().count('n1 bad started'), 3)
+        self.assertIn('GIVEN UP by n1', self.ok('list'))
+        self.write('end.bad', '0')
+        self.ok('start', 'bad', '--retry')              # someone fixed it
+        self.until('n1 bad exit-0')
+        self.state('bad', 'done')
+
+    def test_s3_trouble_never_stops_a_job(self):
+        self.ok('start', 'a', '--t', '9')
+        self.node()
+        self.until('n1 a started')
+        self.write('bin/aws', '#!/bin/sh\nexit 255\n', 0o755)
+        time.sleep(2)
+        self.assertEqual(self.events(), ['n1 a started'])
+        with open(os.path.join(self.t, 'log.n1')) as f:
+            self.assertEqual(f.read().count('cannot be read'), 1)
+
+    def test_a_damaged_job_is_refused_and_the_rest_go_on(self):
+        self.store._write('spec', 'evil', job('evil', proof=True, queue=PROOF_Q, caps_mode='none', priority=9))
+        self.ok('start', 'fine', '--t', '9')
+        self.node()
+        self.until('n1 fine started')
+        self.assertFalse([e for e in self.events() if 'evil' in e])
+        self.assertRegex(self.ok('list'), r'refused +evil: a proof job cannot change caps_mode')
+
+    def test_a_job_alone_stays_with_its_first_node(self):
+        self.ok('start', 'bench', '--t', '9', '--alone')
+        self.node('n1')
+        self.until('n1 bench started')
+        self.node('n2')
+        self.until('n2 idle no job for this node')
+        self.assertNotIn('--s3-queue', self.seen('n1', 'bench')['argv'])
+        self.assertIn('stopped first', self.job('release', 'bench').stderr)
+        self.ok('stop', 'bench')
+        self.until('n1 bench stopped-SIGUSR1')
+        self.ok('start', 'bench')
+        self.until('n1 bench started', 2)
+        self.assertNotIn('n2 bench started', self.events())
+
+    def test_nodes_share_a_job_and_named_nodes_only(self):
+        self.ok('start', 'both', '--t', '9')
+        self.ok('start', 'mine', '--t', '9', '--node', 'n2', '--priority', '3')
+        self.node('n1')
+        self.node('n2')
+        self.until('n1 both started')
+        self.until('n2 mine started')
+        self.write('end.mine', '0')
+        self.until('n2 both started')
+        self.assertNotIn('n1 mine started', self.events())
+        self.assertRegex(self.ok('list'), r'both .* on n1(, n2)?')
+
+    def test_node_stopped_at_its_budget_cap_takes_no_more_jobs(self):
+        self.ok('start', 'a', '--t', '9')
+        self.ok('start', 'b', '--t', '9')
+        self.write('end.a', '75')                       # the guard stopped the worker
+        n = self.node()
+        self.assertEqual(n.wait(30), 75)
+        self.assertNotIn('n1 b started', self.events())
+
+    def test_new_code_is_picked_up_between_jobs(self):
+        src, origin = os.path.join(self.t, "src"), os.path.join(self.t, "origin")
+        self.write("src/muse-resume/pipeline/enum_q", "#!/bin/sh\n", 0o755)
+        self.write("src/.gitignore", "enum_q\nq_search_checkpoint\n__pycache__\n")
+
+        def git(where, *args):
+            subprocess.run(["git", "-C", where, "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                           check=True, capture_output=True)
+        git(src, "add", "-A")
+        git(src, "commit", "-qm", "one")
+        git(src, "branch", "-M", "main")
+        subprocess.run(["git", "clone", "-q", src, origin], check=True)
+        git(src, "remote", "add", "origin", origin)
+        self.ok("start", "a", "--t", "9")
+        n = self.node(PISOT_JOBS_UPDATE_SEC="0.1")
+        self.until("n1 a started")
+        self.write("origin/new_file", "x")
+        git(origin, "add", "-A")
+        git(origin, "commit", "-qm", "two")
+        self.ok("start", "b", "--t", "9")
+        self.assertFalse(os.path.exists(os.path.join(src, "new_file")))   # never during a job
+        self.write("end.a", "0")
+        self.until("n1 b started")
+        self.assertTrue(os.path.exists(os.path.join(src, "new_file")))
+        with open(os.path.join(self.t, "log.n1")) as f:
+            self.assertEqual(f.read().count("new code: starting again"), 1)
+        self.assertIsNone(n.poll())                      # the same process: systemd sees no restart
+
+    def test_hold_still_means_no_work(self):
+        self.ok('start', 'a', '--t', '9')
+        n = self.node(PISOT_HOLD='1')
+        time.sleep(1.5)
+        self.assertEqual(self.events(), [])
+        os.kill(n.pid, signal.SIGTERM)
+        self.assertEqual(n.wait(20), 0)
+
+    def test_the_command_refuses_unsafe_changes(self):
+        self.ok('start', 'a', '--t', '9')
+        for args, why in (((('start', 'new')), 'say what to search'),
+                          (('start', 'a', '--t', '10'), 'other settings'),
+                          (('start', 'a', '--proof', '--queue', PROOF_Q), 'other settings'),
+                          (('start', 'p', '--t', '12', '--proof'), 'needs its proof queue'),
+                          (('start', 'p', '--t', '12', '--proof', '--queue', PROOF_Q, '--caps-mode', 'none'),
+                           'cannot change caps_mode'),
+                          (('stop', 'nope'), 'no job nope')):
+            p = self.job(*args)
+            self.assertNotEqual(p.returncode, 0, args)
+            self.assertIn(why, p.stderr)
+        self.store.finish('a', self.store.get('a')['started_ts'])
+        self.assertIn('is done', self.job('start', 'a').stderr)
+
+
+class Rules(unittest.TestCase):
+    """Decisions that are hard to time with real processes."""
+
+    class Store:
+        uri = URI
+
+        def __init__(self, jobs):
+            self.now, self.owners = {j['id']: J.check(j) for j in jobs}, {}
+
+        def jobs(self):
+            return dict(self.now), {}
+
+        def owner(self, jid):
+            return self.owners.get(jid)
+
+    def loop(self, *jobs, **kw):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.now = [1000.0]
+        x = job_loop.Loop(self.Store(jobs), 'n1', {}, d, d, clock=lambda: self.now[0], **kw)
+        x.refresh()
+        return x
+
+    def test_order(self):
+        x = self.loop(job('new', created_ts=9), job('old', created_ts=2), job('top', created_ts=10, priority=1),
+                      job('off', state='stopped', priority=9), job('else', nodes=['n2'], priority=9))
+        self.assertEqual(x.best()['id'], 'top')
+        self.assertIsNone(x.best(above=1))
+        x.store.now.pop('top')
+        x.refresh()
+        self.assertEqual(x.best()['id'], 'old')
+
+    def test_a_held_job_is_tried_again_only_when_its_cells_change(self):
+        state = [(5, False)]
+        real, J.queue_state = J.queue_state, lambda q: state[0]
+        self.addCleanup(setattr, J, 'queue_state', real)
+        x = self.loop(job('a'))
+        x.job, x.asked = x.best(), False
+        self.assertIsNone(x.ended(76))
+        for change, taken in ((None, False), ((5, False), False), ((5, True), True), ((6, False), True)):
+            self.now[0] += 100
+            state[0] = change or state[0]
+            self.assertEqual(x.best() is not None, taken, change)
+
+    def test_no_interruption_for_a_job_another_node_owns(self):
+        x = self.loop(job('a'), job('b', shared=False, priority=5))
+        x.job = x.jobs['a']
+        x.store.owners['b'] = 'n2'
+        self.assertIsNone(x.reason_to_leave())
+        x.store.owners['b'] = 'n1'
+        self.assertIn('b is more important', x.reason_to_leave())
+
+    def test_list_shows_silent_nodes(self):
+        text = cli.listing({}, {}, {'n1': {'ts': 1000, 'state': 'idle'}, 'n2': {'ts': 9000, 'job': 'a'}}, 9100)
+        self.assertRegex(text, r'n1 +silent \(last: idle\)')
+        self.assertRegex(text, r'n2 +a, 100 s ago')
+
+
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -22,6 +22,7 @@ test-python:
 	$(PYTHON) -m unittest discover -s cluster/control -p 'test_*.py' -v
 	$(PYTHON) -m unittest cluster.node.test_update -v
 	$(PYTHON) -m unittest cluster.node.test_notices -v
+	$(PYTHON) -m unittest cluster.node.test_jobs -v
 	$(PYTHON) -m unittest discover -s checks -p 'test_*.py' -v
 
 test-scripts:

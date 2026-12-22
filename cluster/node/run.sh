@@ -43,7 +43,11 @@ GRACE="${PISOT_IDLE_GRACE_MIN:-30}"
 case "$GRACE" in ''|*[!0-9]*) GRACE=30 ;; esac
 STAY="$DATA/stay_up"
 
+# PISOT_JOBS: this node takes jobs from a shared list (job_loop.py, docs/JOBS.md). What to
+# search comes with each job, so the mode and range in node.env are not used.
+JOBS="${PISOT_JOBS:-}"; [ "${PISOT_HOLD:-0}" = 1 ] && JOBS=""
 MODE="${PISOT_MODE:-proof}"
+[ -n "$JOBS" ] && MODE=proof
 # Set only below, for a speculative run; never inherited from node.env.
 unset PISOT_TEST_DIR PISOT_TEST_RUN_ID PISOT_TEST_SEARCHER_LABEL PISOT_TEST_VERIFIER_LABEL PISOT_TEST_GIT_SHA
 WORKER=worker.py
@@ -153,7 +157,7 @@ self_test() {
   id="post-$kind-$(printf %s "$NAME" | tr -c 'A-Za-z0-9._-' - | cut -c1-32)-$t0"
   dir="$DATA/speculative/$id"
   log "self-test ($kind): t=8..$tmax, run $id"
-  env PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID="$id" PISOT_TEST_SHARED=0 \
+  env PISOT_JOBS= PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID="$id" PISOT_TEST_SHARED=0 \
     PISOT_TEST_KIND="post-$kind" PISOT_TEST_BY="$(printf %s "$NAME" | cut -c1-24)" \
     PISOT_T_MIN=8 PISOT_T_MAX="$tmax" PISOT_CAPS_MODE="$caps" PISOT_SUB_TIMEOUT="$timer" \
     PISOT_HOLD=0 PISOT_POWEROFF_WHEN_DONE=0 PISOT_NTFY_TOPIC= PISOT_TEST_SEARCHER= PISOT_TEST_VERIFIER= \
@@ -179,10 +183,19 @@ if [ -z "${PISOT_POST:-}" ]; then
 fi
 case "$PISOT_POST" in
   off|0) ;;
-  *) if [ "$ALREADY_DONE" = 0 ] || [ "${PISOT_HOLD:-0}" = 1 ]; then self_test "$PISOT_POST"; fi ;;
+  *) if [ "$ALREADY_DONE" = 0 ] || [ "${PISOT_HOLD:-0}" = 1 ] || [ -n "$JOBS" ]; then self_test "$PISOT_POST"; fi ;;
 esac
 
+# The job loop starts this script again for each job, and once without work while there
+# is none. Those runs have PISOT_JOB_ID set and PISOT_JOBS empty.
+if [ -n "$JOBS" ] && [ -z "$POST_FAIL" ]; then
+  exec python3 -u "$(dirname "$SELF")/job_loop.py"
+fi
+
 SIDECARS=()
+# The job loop may stop this run at any moment and start another at once, so nothing it
+# started may be left behind. Replaced below once there is a worker or a grace period.
+[ -n "${PISOT_JOB_ID:-}" ] && trap 'kill $(jobs -p) 2>/dev/null; wait; exit 75' TERM INT USR1
 if [ -n "${PISOT_STATUS_S3_URI:-}${PISOT_STATUS_GCS_URI:-}" ]; then
   FEED=(--s3-uri "${PISOT_STATUS_S3_URI:-}"); [ -n "${PISOT_STATUS_GCS_URI:-}" ] && FEED=(--gcs-uri "$PISOT_STATUS_GCS_URI")
   python3 -u watch_status.py -i "${PISOT_STATUS_INTERVAL:-1}" "${FEED[@]}" --cost-state "$DATA/cost_state.json" \
@@ -277,7 +290,8 @@ handle_crash() {  # rc
   echo "$now $1" >> "$DATA/crashes.log"
   tail -n 50 "$DATA/crashes.log" > "$DATA/crashes.log.tmp" && mv "$DATA/crashes.log.tmp" "$DATA/crashes.log"
   recent=$(awk -v t=$((now - 900)) '$1 >= t' "$DATA/crashes.log" | wc -l)
-  if [ "$recent" -ge "$CRASH_LOOP" ]; then
+  # The job loop counts crashes per job itself and moves on to another job.
+  if [ -z "${PISOT_JOB_ID:-}" ] && [ "$recent" -ge "$CRASH_LOOP" ]; then
     log "crash loop: $recent crashes in 15 min"
     [ "$MODE" = speculative ] && echo failed > "$SPEC_DIR/ended"  # the feed still runs
     power_off_after_grace "crash loop" "$recent crashes in the last 15 min" high warning
@@ -324,6 +338,12 @@ if [ "${PISOT_HOLD:-0}" = 1 ]; then
   log "PISOT_HOLD=1: idle, status feed running, no search will start"
   trap 'stop_sidecars; shutting_down && off_notice "machine shut down"; exit 0' TERM INT USR1
   while :; do sleep 60 & wait $!; done
+fi
+# The job loop has no job for this node: the usual grace period, then off.
+if [ "${PISOT_JOB_IDLE:-0}" = 1 ]; then
+  log "no job: status feed and budget guard only"
+  power_off_after_grace "out of work" "${PISOT_JOB_IDLE_WHY:-no job}" default zzz || exit 75
+  exit 0
 fi
 DETAIL_DONE="t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0} finished"
 if [ "$ALREADY_DONE" = 1 ]; then
