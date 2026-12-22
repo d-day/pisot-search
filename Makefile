@@ -13,7 +13,7 @@ BASE ?=
 SCRIPT_TESTS = certify_rows dashboard_actions dashboard_eta dashboard_labels quickfix recertify \
                shadow_egress shadow_ledger split_deep test_runs watch_speed
 
-.PHONY: test test-python test-scripts test-shell check check-secrets check-results check-docs audit-secrets
+.PHONY: test test-python test-scripts test-shell check check-secrets check-results check-survivors check-docs audit-secrets
 test: test-python test-scripts test-shell
 
 test-python:
@@ -33,11 +33,12 @@ test-shell:
 	bash cluster/node/test_run.sh
 	bash cluster/node/test_run_budget.sh
 
-# Repository checks (see checks/README.md). Secrets and results fail; docs only warn.
+# Repository checks (see checks/README.md). Docs only warn; the others fail.
 check:
 	@rc=0; \
 	$(MAKE) --no-print-directory check-secrets || rc=1; \
 	$(MAKE) --no-print-directory check-results || rc=1; \
+	$(MAKE) --no-print-directory check-survivors || rc=1; \
 	$(MAKE) --no-print-directory check-docs; \
 	exit $$rc
 
@@ -46,6 +47,9 @@ check-secrets:
 
 check-results:
 	$(PYTHON) checks/check_results.py --base "$(BASE)"
+
+check-survivors:
+	$(PYTHON) checks/check_survivors.py
 
 check-docs:
 	$(PYTHON) checks/check_docs.py --base "$(BASE)"
