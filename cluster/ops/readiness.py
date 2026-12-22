@@ -32,9 +32,8 @@ REPO = os.path.dirname(os.path.dirname(OPS))
 WHAT = ('Three machines share one job from the same list of work. One is shut down the way '
         'a cloud provider takes back a cheap machine and then comes back, and is later '
         'stopped and started again. One fails without warning and stays off.')
-LEARN = ('Whether the machines pass work between them, carry on after each of these '
-         'events and still give exactly the right answers, with the settings we would '
-         'use for the next, larger stage.')
+LEARN = ('Whether the machines pass work between them and carry on after each event, '
+         'with exactly the right answers and the settings planned for the next stage.')
 SERIES = 'The check that the system is ready for the next stage of the search, December 2026.'
 
 # Prints "<done keys as JSON> <total>" for a run folder on a node.
