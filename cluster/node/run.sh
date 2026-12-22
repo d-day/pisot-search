@@ -80,7 +80,7 @@ export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
 SIDECARS=()
 if [ -n "${PISOT_STATUS_S3_URI:-}${PISOT_STATUS_GCS_URI:-}" ]; then
   FEED=(--s3-uri "${PISOT_STATUS_S3_URI:-}"); [ -n "${PISOT_STATUS_GCS_URI:-}" ] && FEED=(--gcs-uri "$PISOT_STATUS_GCS_URI")
-  python3 -u watch_status.py -i 30 "${FEED[@]}" --cost-state "$DATA/cost_state.json" \
+  python3 -u watch_status.py -i "${PISOT_STATUS_INTERVAL:-1}" "${FEED[@]}" --cost-state "$DATA/cost_state.json" \
     --hourly-usd "${PISOT_HOURLY_USD:-0}" ${PISOT_NTFY_TOPIC:+--ntfy-topic "$PISOT_NTFY_TOPIC" --ntfy-alerts-only} \
     </dev/null >>"$DATA/status.log" 2>&1 &
   SIDECARS+=($!)

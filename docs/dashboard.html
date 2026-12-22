@@ -488,7 +488,9 @@ const DEFAULT_AWS_LIST = [
 ];
 const params = new URLSearchParams(location.search);
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
-const POLL_MS = Math.max(3000, parseInt(params.get('ms') || '10000', 10));
+// Watchers publish every 1s; poll at the same cadence. ?ms=N overrides,
+// with a 1000ms floor.
+const POLL_MS = Math.max(1000, parseInt(params.get('ms') || '1000', 10));
 // Frozen-checkpoint detection: no change in nodes/subtasks for this long
 // of *continuously live* feed time. Override with ?frozenMin=N.
 // Age accumulates only between consecutive live polls: gaps longer than
@@ -571,13 +573,71 @@ function fmtDur(s) {
   return (s / 3600).toFixed(2) + 'h';
 }
 
-// A node feed uploads every ~30-50s. Allow a couple of missed or slow
-// uploads before calling a node offline, so a busy node does not flicker
-// between LIVE and STALE. Override with ?liveSec=N.
-const LIVE_SEC = Math.max(30, parseInt(params.get('liveSec') || '150', 10));
+// A feed is stale once it has missed a few expected publishes: 5x its own
+// cadence (the watcher's configured publish interval or its measured upload
+// period, whichever is longer), never under 10s. Feeds from watchers that
+// predate the cadence fields published every ~30-50s and keep the old 150s
+// window. ?liveSec=N forces one fixed window for every feed.
+const LIVE_SEC_FIXED = params.get('liveSec') != null
+  ? Math.max(1, parseInt(params.get('liveSec'), 10) || 150) : null;
+const MISSED_PUBLISHES = 5;
+function liveSecFor(d) {
+  if (LIVE_SEC_FIXED != null) return LIVE_SEC_FIXED;
+  if (!d || d.publish_interval_sec == null) return 150;
+  const cadence = Math.max(Number(d.publish_interval_sec) || 0,
+                           Number(d.publish_period_sec) || 0);
+  return Math.max(10, MISSED_PUBLISHES * cadence);
+}
+function feedMs(d) {
+  return (d && (d.updated_ms || (d.updated_ts || 0) * 1000)) || 0;
+}
+function feedAgeSec(d) {
+  const ms = feedMs(d);
+  return ms ? Math.max(0, (Date.now() - ms) / 1000) : null;
+}
+// A feed built from a full file plus a live pulse (withPulse) is live while
+// either source is: it carries _liveUntilMs, the later of the two windows.
+function liveUntilMs(d) {
+  if (!d) return 0;
+  if (d._liveUntilMs) return d._liveUntilMs;
+  const ms = feedMs(d);
+  return ms ? ms + liveSecFor(d) * 1000 : 0;
+}
 function isLive(d) {
-  if (!d || !d.updated_ts) return false;
-  return (Date.now() / 1000 - d.updated_ts) <= LIVE_SEC;
+  return !!d && Date.now() <= liveUntilMs(d);
+}
+
+// Live pulses (cluster/relay): each node pushes a ~2 KB pulse every second
+// (speed, CPU, active rows, counts, events) over a WebSocket relay; the full
+// status file (heatmap cells, certificates, history) comes from S3 every
+// ~30s, or at once when a cell, certificate or FOUND changes. The relay URL
+// is advertised in the feeds themselves (pulse_url), so no relay hostname
+// lives in this page; ?relay=wss://.../ws overrides.
+const RELAY_PARAM = params.get('relay');
+const RELAY_RE = /^wss?:\/\/[A-Za-z0-9.-]+(:\d+)?(\/[A-Za-z0-9._-]+)*\/ws$/;
+function feedIdOf(url) {
+  return String(url || '').split('?')[0].split('/').pop().replace(/\.json$/, '');
+}
+function relayUrlFrom(datas) {
+  const u = RELAY_PARAM || (datas.find(d => d && d.pulse_url) || {}).pulse_url;
+  return u && RELAY_RE.test(u) ? u : null;
+}
+// Overlay a pulse on its full file when the pulse is newer; the merged feed
+// stays live while either source is fresh, so a relay outage falls back to
+// the full file's own (slower) cadence instead of flashing STALE.
+function withPulse(full, pulse) {
+  if (!pulse) return full;
+  const base = full || {};
+  const merged = feedMs(pulse) > feedMs(base) ? { ...base, ...pulse } : { ...base };
+  merged._liveUntilMs = Math.max(liveUntilMs(full), liveUntilMs(pulse));
+  return merged;
+}
+// Full files: poll at the feeds' own upload interval (1s floor, 10s cap);
+// feeds that predate the field are polled every 10s.
+function fullPollMs(datas) {
+  const ints = datas.filter(Boolean).map(d => Number(d.publish_interval_sec) || 30);
+  const base = ints.length ? Math.min(...ints) * 1000 : 10000;
+  return Math.max(POLL_MS, Math.min(10000, base));
 }
 
 // "2 of 3 running (64 vCPUs)": counts only instances with a live feed.
@@ -599,7 +659,7 @@ function nodePill(svc, name, d) {
   const pct = cpu ? Math.max(0, Math.min(100, d.cpu_pct)).toFixed(0) : 0;
   const rgb = svc === 'gcp' ? '56,189,248' : '245,158,11';
   const fill = `background-image:linear-gradient(90deg,rgba(${rgb},0.38) ${pct}%,transparent ${pct}%);`;
-  const age = d && d.updated_ts ? Math.max(0, Math.round(Date.now() / 1000 - d.updated_ts)) : null;
+  const age = feedAgeSec(d) != null ? Math.round(feedAgeSec(d)) : null;
   const tip = `${name}: ${live ? 'live' : d ? 'stale' : 'offline'}${age != null ? ` · feed ${age}s old` : ''}${cpu ? ` · CPU${cpu}` : ''}`;
   return `<span class="pill ${svc}" title="${tip}" style="padding:2px 7px;font-size:0.68rem;${fill}"><span class="dot ${cls}" style="width:6px;height:6px;"></span>${name} ${vc}${cpu}</span>`;
 }
@@ -645,8 +705,8 @@ function renderServiceCard(prefix, d) {
   }
 
   const p = prefix.toLowerCase();
-  const ageSec = d.updated_ts ? Math.max(0, Math.round(Date.now() / 1000 - d.updated_ts)) : 999;
-  const live = ageSec <= LIVE_SEC;
+  const ageSec = feedAgeSec(d) != null ? Math.round(feedAgeSec(d)) : 999;
+  const live = isLive(d);
   card.classList.toggle('offline', !live);
   dot.className = 'dot ' + (live ? 'live' : 'stale');
   stEl.textContent = live ? `${label}: LIVE · ${ageSec}s` : `${label}: STALE · ${fmtDur(ageSec)}`;
@@ -755,12 +815,16 @@ function drawDualSpark(hGcp, hAws) {
 
 let lastBeatTs = 0;
 function beatHeartbeat(svcs) {
-  const newest = Math.max(0, ...svcs.filter(isLive).map(d => d.updated_ts || 0));
-  if (!newest || newest <= lastBeatTs) return;  // stalled feed: no beat
+  // Millisecond publish time when the feed has it: at a 1s cadence two
+  // publishes can share an updated_ts second.
+  const newest = Math.max(0, ...svcs.filter(isLive).map(feedMs));
+  if (!newest || newest <= lastBeatTs) return false;  // stalled feed: no beat
   lastBeatTs = newest;
   const el = document.getElementById('heartbeat');
-  el.title = `Last publish ${Math.max(0, Math.round(Date.now() / 1000 - newest))}s ago · beats on fresh publish`;
+  if (!el) return true;
+  el.title = `Last publish ${Math.max(0, Math.round((Date.now() - newest) / 1000))}s ago · beats on fresh publish`;
   el.classList.remove('beat'); void el.offsetWidth; el.classList.add('beat');
+  return true;
 }
 // Expected witness: the known degree-38 trace-2 Pisot polynomial
 // (A17 delta1, L=1, beta ~ 3.001386942833). Finding it is calm
@@ -924,7 +988,8 @@ function renderAll(gcp, aws) {
     actEl.innerHTML = [...active, ...waiting].map(a => {
       const dead = a.dead_pisots || 0;
       const valid = a.valid_pisots || 0;
-      const living = Math.max(0, (a.surv || 0) - dead - valid);
+      const living = a.pending_lll != null ? a.pending_lll : Math.max(0, (a.surv || 0) - dead - valid);
+      const ckAge = a.ckpt_age_sec != null ? ` · checkpoint written ${fmtDur(a.ckpt_age_sec)} ago` : '';
       let badge = '';
       if (valid > 0) {
         badge = `<span class="valid-badge">🏆${valid}</span> <span class="dead-badge">☠${dead}</span>`;
@@ -944,7 +1009,7 @@ function renderAll(gcp, aws) {
       const waitingBadge = a.state === 'waiting_twin'
         ? ` <span class="waiting-badge">⏳ waiting on ${a.waiting_on || 'twin'}</span>` : '';
       return `
-      <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${a.frozenMins > 0 ? ` · frozen ${a.frozenMins}m` : ''}">
+      <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${ckAge}${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${a.frozenMins > 0 ? ` · frozen ${a.frozenMins}m` : ''}">
         <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span></div>
         <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}" style="width:${a.pct.toFixed(1)}%"></div></div>
         <div class="mono" style="text-align:right">
@@ -1207,7 +1272,7 @@ function ingestHeatActions(feeds) {
       const seenKey = `${feed.tag}|${ev.id || `${ev.ts}|${ev.action}|${ev.t}`}`;
       if (heatActionSeen.has(seenKey)) continue;
       heatActionSeen.add(seenKey);
-      if (!ACTION_EMOJI[ev.action] || ev.t < 8 || ev.t > 17) continue;
+      if (!ACTION_EMOJI[ev.action] || !(ev.t >= 8 && ev.t <= 17)) continue;  // no cell: count only
       const ts = Date.parse(ev.ts || '');
       if (Number.isFinite(ts) && now - ts > 15 * 60 * 1000) continue;
       const eventMode = ev.mode && ev.mode !== 'proof' ? 'test' : mode;
@@ -1567,7 +1632,10 @@ function setView(v) {
 
 async function fetchOpt(url) {
   try {
-    const res = await fetch(`${url}?ts=${Date.now()}`, { cache: 'no-store' });
+    // Revalidate instead of re-downloading: S3 answers 304 Not Modified
+    // (no body) for unchanged files, e.g. a stopped node's last status.
+    // Status files are stored gzipped; the browser decompresses them.
+    const res = await fetch(url, { cache: 'no-cache' });
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -1581,6 +1649,7 @@ function mergeAwsFeeds(feeds) {
   const live = valid.filter(x => isLive(x.data));
   const use = live.length ? live : valid;
   const maxTs = Math.max(...valid.map(x => x.data.updated_ts || 0));
+  const newestFeed = valid.reduce((a, b) => feedMs(b.data) > feedMs(a.data) ? b : a).data;
   const vcpus = use.reduce((s, x) => s + (x.data.vcpus || 0), 0);
   // Overall CPU across the nodes, weighted by core count.
   const withCpu = use.map(x => x.data).filter(d => d.cpu_pct != null);
@@ -1621,6 +1690,9 @@ function mergeAwsFeeds(feeds) {
     vcpus,
     cpu_pct,
     updated_ts: maxTs,
+    updated_ms: newestFeed.updated_ms,
+    publish_interval_sec: newestFeed.publish_interval_sec,
+    publish_period_sec: newestFeed.publish_period_sec,
     current_nps: live.reduce((s, x) => s + (x.data.current_nps || 0), 0),
     active_nodes: live.reduce((s, x) => s + (x.data.active_nodes || 0), 0),
     // Shared-ledger fields: every AWS feed carries a copy of the same
@@ -1640,13 +1712,16 @@ function mergeAwsFeeds(feeds) {
     coverage_by_t: [...covMap.values()],
     coverage_cells: valid.flatMap(x => (x.data.coverage_cells || []).map(c => ({ ...c, svcTag: x.tag }))),
     _feeds: valid,
+    _liveUntilMs: Math.max(0, ...valid.map(x => liveUntilMs(x.data))),
     active_tasks,
     history,
   };
 }
 
 let certRowsAt = 0;
-async function poll() {
+let lastFull = { gcp: null, aws: DEFAULT_AWS_LIST.map(item => ({ tag: item.tag, data: null })) };
+let fullAt = 0;
+async function pollFull() {
   if (Date.now() - certRowsAt > 5 * 60 * 1000) {
     const doc = await fetchOpt('certified_rows.json');
     if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); }
@@ -1655,12 +1730,71 @@ async function poll() {
     fetchOpt(SRC_GCP),
     ...DEFAULT_AWS_LIST.map(async item => ({ tag: item.tag, data: await fetchOpt(item.url) })),
   ]);
-  renderAll(gcp, mergeAwsFeeds(awsRes));
+  lastFull = { gcp, aws: awsRes };
+  fullAt = Date.now();
+  ensureRelay(relayUrlFrom([gcp, ...awsRes.map(x => x.data)]));
 }
 
+// Pulse relay client: newest pulse per feed; reconnects with backoff.
+const pulses = new Map();
+let relayWs = null, relayUrl = null, relayRetryMs = 2000, relayTimer = null;
+function ensureRelay(url) {
+  if (!url || relayTimer) return;
+  if (relayWs && relayUrl === url && relayWs.readyState <= 1) return;
+  if (relayWs) { try { relayWs.close(); } catch (e) {} }
+  relayUrl = url;
+  try { relayWs = new WebSocket(url); } catch (e) { relayWs = null; retryRelay(); return; }
+  relayWs.onopen = () => { relayRetryMs = 2000; };
+  relayWs.onmessage = ev => {
+    let pl;
+    try { pl = JSON.parse(ev.data); } catch (e) { return; }
+    if (!pl || typeof pl.feed !== 'string') return;
+    const prev = pulses.get(pl.feed);
+    if (!prev || feedMs(pl) >= feedMs(prev)) pulses.set(pl.feed, pl);
+    scheduleRender();
+  };
+  relayWs.onclose = () => { relayWs = null; retryRelay(); };
+}
+function retryRelay() {
+  if (relayTimer) return;
+  relayTimer = setTimeout(() => { relayTimer = null; ensureRelay(relayUrl); }, relayRetryMs);
+  relayRetryMs = Math.min(60000, relayRetryMs * 2);
+}
+
+function render() {
+  const gcp = withPulse(lastFull.gcp, pulses.get(feedIdOf(SRC_GCP)));
+  const awsRes = DEFAULT_AWS_LIST.map((item, i) => ({
+    tag: item.tag,
+    data: withPulse((lastFull.aws[i] || {}).data, pulses.get(feedIdOf(item.url))),
+  }));
+  renderAll(gcp, mergeAwsFeeds(awsRes));
+  lastRender = Date.now();
+}
+// About one render a second: pulses from several nodes arrive at different
+// moments; each is shown within ~1s without re-rendering per message.
+const RENDER_GAP_MS = 900;
+let lastRender = 0, renderQueued = false, polling = false;
+function scheduleRender() {
+  if (document.hidden || renderQueued) return;
+  renderQueued = true;
+  setTimeout(() => { renderQueued = false; if (!document.hidden) render(); },
+             Math.max(0, RENDER_GAP_MS - (Date.now() - lastRender)));
+}
+async function uiTick() {
+  if (document.hidden) return;   // hidden tab: no polls, no renders
+  if (!polling && Date.now() - fullAt >= fullPollMs([lastFull.gcp, ...lastFull.aws.map(x => x.data)])) {
+    polling = true;              // one poll at a time on a slow network
+    try { await pollFull(); } finally { polling = false; }
+  }
+  if (Date.now() - lastRender >= RENDER_GAP_MS) render();
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { fullAt = 0; uiTick(); }
+});
+
 document.getElementById('pageBuilt').textContent = 'page published ' + new Date(document.lastModified).toLocaleString();
-poll();
-setInterval(poll, POLL_MS);
+uiTick();
+setInterval(uiTick, POLL_MS);
 </script>
 </body>
 </html>

@@ -16,8 +16,11 @@ import argparse, json, sys, time, urllib.parse, urllib.request
 def load_status(src):
     if src.startswith('http://') or src.startswith('https://'):
         sep = '&' if '?' in src else '?'
-        raw = urllib.request.urlopen(f'{src}{sep}ts={int(time.time())}', timeout=15).read().decode('utf-8-sig')
-        return json.loads(raw)
+        raw = urllib.request.urlopen(f'{src}{sep}ts={int(time.time())}', timeout=15).read()
+        if raw[:2] == b'\x1f\x8b':  # status files are uploaded gzipped
+            import gzip
+            raw = gzip.decompress(raw)
+        return json.loads(raw.decode('utf-8-sig'))
     with open(src, 'r', encoding='utf-8-sig') as f:
         return json.load(f)
 
