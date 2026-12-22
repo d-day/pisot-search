@@ -87,25 +87,27 @@ def test_F(primes, m, a, b, c, verbose=False):
             if verbose or tr <= -1:
                 print(f"   P = {poly}")
 
-# Scan!
-prime_sets = [
-    [2], [2, 3], [2, 3, 5], [2, 3, 5, 7], [2, 3, 5, 7, 11], [2, 3, 5, 7, 13],
-    [3, 5, 7], [2, 5, 7], [2, 3, 7], [2, 3, 5, 11], [2, 3, 5, 7, 11, 13]
-]
-for primes in prime_sets:
-    s_inv = sum(1.0/p for p in primes)
-    r = len(primes)
-    for m in [0, 1]:
-        if s_inv <= m + 1e-9:
-            continue
-        for a in range(1, 6):
-            # We need P*(0) = +-1 or P(0) = +-1, so c = a*(r - m +- 1) +- 2 (or +- 1)
-            c_cands = set()
-            for shift in [-1, 1]:
-                for delta in [-2, -1, 1, 2]:
-                    cv = a * (r - m + shift) + delta
-                    if cv > 0:
-                        c_cands.add(cv)
-            for b in list(range(-12, -2*a)) + list(range(2*a + 1, 13)):
-                for c in c_cands:
-                    test_F(primes, m, a, b, c)
+# Scan! A search of several minutes with no assertions, so it runs only by hand:
+# `make test` imports this file and must not start it.
+if __name__ == '__main__':
+    prime_sets = [
+        [2], [2, 3], [2, 3, 5], [2, 3, 5, 7], [2, 3, 5, 7, 11], [2, 3, 5, 7, 13],
+        [3, 5, 7], [2, 5, 7], [2, 3, 7], [2, 3, 5, 11], [2, 3, 5, 7, 11, 13]
+    ]
+    for primes in prime_sets:
+        s_inv = sum(1.0/p for p in primes)
+        r = len(primes)
+        for m in [0, 1]:
+            if s_inv <= m + 1e-9:
+                continue
+            for a in range(1, 6):
+                # We need P*(0) = +-1 or P(0) = +-1, so c = a*(r - m +- 1) +- 2 (or +- 1)
+                c_cands = set()
+                for shift in [-1, 1]:
+                    for delta in [-2, -1, 1, 2]:
+                        cv = a * (r - m + shift) + delta
+                        if cv > 0:
+                            c_cands.add(cv)
+                for b in list(range(-12, -2*a)) + list(range(2*a + 1, 13)):
+                    for c in c_cands:
+                        test_F(primes, m, a, b, c)
