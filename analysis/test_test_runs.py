@@ -179,6 +179,39 @@ def test_worker_refuses_research_cut_outside_test_run():
     assert w.check_resume_env(path, 'other', {}) is None
 
 
+class _OnceQueue:
+    """Stand-in for S3WorkQueue's create-only blob, shared by 'nodes'."""
+    def __init__(self, store=None, broken=False):
+        self.store, self.broken = ({} if store is None else store), broken
+
+    def put_blob_once(self, name, body):
+        if self.broken or name in self.store:
+            return False
+        self.store[name] = body
+        return True
+
+    def get_blob(self, name):
+        return None if self.broken else self.store.get(name)
+
+
+def test_nodes_joining_a_shared_run_must_match_its_settings():
+    w = _worker()
+    if w is None:
+        return
+    store = {}
+    on, off = {'ENUM_Q_CUBE_PAIR': '2'}, {}
+    assert w.check_shared_run_env(_OnceQueue(store), RUN, on) is None     # first node
+    assert json.loads(store[w.RUN_SETTINGS])['enum_q_env'] == on
+    assert w.check_shared_run_env(_OnceQueue(store), RUN, on) is None     # added later
+    for other in (off, {'ENUM_Q_CUBE_PAIR': '1'}, dict(on, ENUM_Q_X='y')):
+        assert 'same settings' in w.check_shared_run_env(_OnceQueue(store), RUN, other)
+    store[w.RUN_SETTINGS] = b'not json'
+    assert 'unreadable' in w.check_shared_run_env(_OnceQueue(store), RUN, on)
+    # A queue it can neither write nor read: refuse rather than guess.
+    msg = w.check_shared_run_env(_OnceQueue(broken=True), RUN, on, tries=2, wait=0)
+    assert 'could not' in msg
+
+
 def test_only_cells_leaves_just_the_named_cells():
     import only_cells as oc
     keep = [oc.parse_cell('B13.1.5'), oc.parse_cell('A13.0.4')]
@@ -662,7 +695,7 @@ class Fleet:
         with open(os.path.join(self.tmp, node + '.log')) as f:
             return f.read()[-2000:]
 
-    def start(self, node, *extra, shared=True):
+    def start(self, node, *extra, shared=True, env=None):
         d = self.dir(node)
         os.makedirs(os.path.join(d, 'ckpt'), exist_ok=True)
         with open(os.path.join(self.tmp, node + '.log'), 'a') as log:
@@ -672,7 +705,8 @@ class Fleet:
                  '--results-file', os.path.join(d, 'results.jsonl'), '--ckpt-dir',
                  os.path.join(d, 'ckpt'), '--test-run', RUN, *extra,
                  *(['--s3-queue', f'{self.QUEUE}/test-runs/{RUN}'] if shared else [])],
-                env=self.env, cwd=self.tmp, stdout=log, stderr=subprocess.STDOUT)
+                env=dict(self.env, **(env or {})), cwd=self.tmp, stdout=log,
+                stderr=subprocess.STDOUT)
 
     def feed(self, node):
         out = os.path.join(self.tmp, node + '.json')
@@ -767,6 +801,30 @@ def test_two_nodes_share_a_run():
               f'{s["per_node"][1]}), answers match the ledger, proof places untouched')
     finally:
         fleet.close()
+
+
+def test_a_node_added_with_other_settings_is_refused():
+    """A node joining a shared run partway must use the run's ENUM_Q settings,
+    so a run never mixes a tree searched with a cut and one searched without."""
+    if not _can_run_workers():
+        return
+    fleet = Fleet()
+    try:
+        p = fleet.start('n1', '--max-subtasks', '1')
+        assert p.wait(timeout=300) == 0, fleet.log('n1')
+        settings = os.path.join(fleet.bucket, 'bucket', 'queue', 't12-13', 'test-runs',
+                                RUN, 'run_settings.json')
+        with open(settings) as f:
+            assert json.load(f)['enum_q_env'] == {}
+        late = fleet.start('n2', env={'ENUM_Q_CUBE_PAIR': '2'})
+        assert late.wait(timeout=120) != 0, fleet.log('n2')
+        assert 'same settings on every node' in fleet.log('n2'), fleet.log('n2')
+        assert not os.path.exists(os.path.join(fleet.dir('n2'), 'results.jsonl'))
+        ok = fleet.start('n3', '--max-subtasks', '1')
+        assert ok.wait(timeout=300) == 0, fleet.log('n3')
+    finally:
+        fleet.close()
+    print('[ok] a node added to a shared run with other ENUM_Q settings is refused')
 
 
 def test_one_node_alone():
