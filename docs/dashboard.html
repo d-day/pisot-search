@@ -176,14 +176,14 @@
   .heat-legend .li{display:inline-flex;align-items:center;gap:7px}
   .heat-legend .sw{width:14px;height:14px;border-radius:4px;display:inline-block;text-align:center;font-size:10px;font-weight:700;line-height:14px}
   .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}
-  .sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}.heat-legend .emoji-fixed{display:inline-block;width:14px;min-width:14px;max-width:14px;text-align:center;overflow:hidden}
+  .sw.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24;color:#fbbf24}.sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}.heat-legend .emoji-fixed{display:inline-block;width:14px;min-width:14px;max-width:14px;text-align:center;overflow:hidden}
   .quad-note{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:#5f6f94}
   .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 52px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed rgba(56,189,248,.55);outline-offset:-1px;border-radius:7px;background:rgba(56,189,248,.045)}.heat-row.test-row::before{background:#38bdf8}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
   .colhead,.corner,.donehead{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#5f6f94;padding:2px 0 4px;text-align:center}
   .corner{text-align:left}.donehead{text-align:right}
   .colhead.peak{color:#2ee6a8;font-weight:700;border-top:2px solid rgba(46,230,168,.55)}
   .rowlabel{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#c4d2ee;line-height:1.25;align-self:center;min-width:0;padding-left:6px}.rowlabel .cert{display:block;font-size:8.5px;font-weight:800;letter-spacing:.04em;color:#4ade80;margin-top:2px;white-space:nowrap}.emoji-fixed{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-2px;font-size:14px;line-height:1}.action-slots{display:grid;grid-template-columns:repeat(4,17px);gap:2px;margin-top:3px;width:74px;min-width:74px;max-width:74px}.action-slot{width:17px;min-width:17px;max-width:17px;height:17px;display:flex;align-items:center;justify-content:center;border-radius:4px;background:rgba(15,23,42,.72);border:1px solid rgba(51,65,85,.65);border-bottom:2px solid var(--slot);font-size:14px;line-height:1;overflow:hidden}.action-slot span{display:block;width:17px;min-width:17px;max-width:17px;text-align:center;overflow:hidden;opacity:1;transform:scale(1.12);transition:opacity 1.1s ease,transform 1.1s ease}.action-slot span.pop{animation:heatActionPop .16s ease-out}.action-slot span.fade{opacity:0;transform:scale(.88)}@keyframes heatActionPop{from{transform:scale(1.45)}to{transform:scale(1.12)}}
-  .rowlabel small{display:block;font-size:10.5px;color:#5f6f94}
+  .exp-star{color:#fbbf24}.rowlabel .exp-sub{color:#fbbf24}.rowlabel small{display:block;font-size:10.5px;color:#5f6f94}
   .rowpct{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#8d9cbd;text-align:right;align-self:center;line-height:1.25;white-space:nowrap}.rowpct .pct{display:block}.rowpct .pct.full{color:#2ee6a8;font-weight:700}.rowpct .undecided{display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;color:#5eead4;font-weight:800}.undbox{display:inline-block;width:12px;height:12px;border-radius:3px;background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}
   .hcell{position:relative;width:100%;min-width:0;aspect-ratio:1.12;padding:2px;overflow:hidden;border:1px solid transparent;border-radius:7px;background:transparent;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:2px;cursor:pointer}
   .hcell.peak{background:rgba(46,230,168,.07);border-color:rgba(46,230,168,.16)}
@@ -191,7 +191,7 @@
   .hcell:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
   .hquad{min-width:0;min-height:0;border-radius:3px}
   .hquad.done{background:linear-gradient(145deg,#3df0b4,#1db982)}.hquad.cert{background:#14532d}.hquad.cert2{background:#166534}.hquad.undspot{background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}.hquad.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.hquad.testdone{background:#dbeafe}
-  .hquad.pending{background:#263354;box-shadow:inset 0 0 0 1px #232f52}
+  .hquad.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24}.hquad.pending{background:#263354;box-shadow:inset 0 0 0 1px #232f52}
   .hquad.excluded{background:repeating-linear-gradient(45deg,#333c57 0 4px,#2a3350 4px 8px)}
   .hquad.active-gcp{background:#38bdf8;box-shadow:0 0 9px rgba(56,189,248,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-aws1{background:#fbbf24;box-shadow:0 0 9px rgba(251,191,36,.65);animation:heatPulse 3.4s ease-in-out infinite}
@@ -362,6 +362,7 @@
       <span class="li" title="Test/speculative run; never certifies"><span class="sw test"></span>test</span>
       <span class="li" title="Not started"><span class="sw pending"></span>pending</span>
       <span class="li" title="Branch cap: no candidate possible; not enumerated"><span class="sw excluded">✕</span>excluded by branch caps</span>
+      <span class="li" title="Expected witness A17 δ1 L=1 · degree 38 · β≈3.001386942833"><span class="sw expected">★</span>expected witness (A17 δ1 L=1, degree 38)</span>
       <span class="quad-note" title="Quadrant = case A/B × delta 0/1">each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1</span>
     </div>
     <div class="heat-grid" id="heatGrid" role="grid" aria-label="Coverage by half-degree t and L"></div>
@@ -1217,6 +1218,8 @@ function renderHeatmap(gcp, aws, cov) {
     ...(gcp ? [{ tag: 'GCP', data: gcp }] : []),
     ...((aws && aws._feeds) || (aws ? [{ tag: 'AWS-E1', data: aws }] : [])),
   ].filter(feed => feed.data);
+  const expectedFound = feeds.some(feed =>
+    (feed.data.valid_cells || []).some(isExpectedWitness));
   const proofFeeds = feeds.filter(feed => heatFeedMode(feed.data) === 'proof');
   const testFeeds = feeds.filter(feed => heatFeedMode(feed.data) === 'test');
   ingestHeatActions(feeds);
@@ -1338,6 +1341,8 @@ function renderHeatmap(gcp, aws, cov) {
           cls = (L + qi) % 3 === 0 ? 'cert2' : 'cert';
         }
       }
+      if (mode === 'proof' && t === 17 && L === 2 && quads[qi] === 'A1')
+        cls = expectedFound ? 'cert' : 'expected';
       return `<div class="hquad ${cls}"></div>`;
     }).join('');
     const selected = heatSelected === `${mode}|${t}|${L}` ? ' selected' : '';
@@ -1389,8 +1394,10 @@ function renderHeatmap(gcp, aws, cov) {
     const label = rowState === 'certified'
       ? `<div class="rowlabel" title="${rowTip}">t=${t}<span class="cert">CERTIFIED <span class="emoji-fixed">🔒</span></span></div>`
       : isOperating
-        ? `<div class="rowlabel" title="${rowTip}">t=${t}${heatActionSlotHtml('proof', t)}</div>`
-        : `<div class="rowlabel" title="${rowTip}">t=${t}<small>d=${2*t+3}</small></div>`;
+        ? `<div class="rowlabel" title="${rowTip}">t=${t}${t===17?' <span class="exp-star">★</span>':''}${heatActionSlotHtml('proof', t)}</div>`
+        : t === 17
+          ? `<div class="rowlabel" title="${rowTip}">t=17 <span class="exp-star">★</span><small class="exp-sub">expected β here</small></div>`
+          : `<div class="rowlabel" title="${rowTip}">t=${t}<small>d=${2*t+3}</small></div>`;
     const undecided = undecidedCount > 0
       ? `<span class="undecided" title="${undecidedCount} undecided: ${undBreakdown}"><span class="undbox"></span>${undecidedCount}</span>` : '';
     html += `<div class="heat-row${rowState === 'certified' ? ' certified' : ''}${idle ? ' idle' : ''}">` +
@@ -1450,7 +1457,9 @@ function renderHeatmap(gcp, aws, cov) {
     el.addEventListener('focus', () => showDetail(mode, t, L));
     el.addEventListener('mousemove', e => {
       tip.innerHTML = `<b style="color:#e7edf9">${mode === 'test' ? 'TEST · ' : ''}t=${t} (d=${2*t+3}) · L=${L}</b><br>` +
-        quads.map(q => `${qLabel(q)} ${statusHtml(mode === 'test' ? testStateOf(t, L, q) : stateOf(t, L, q), t, L, q)}`).join('<br>');
+        quads.map(q => `${qLabel(q)} ${statusHtml(mode === 'test' ? testStateOf(t, L, q) : stateOf(t, L, q), t, L, q)}`).join('<br>') +
+        (mode === 'proof' && t === 17 && L === 2
+          ? '<br><span style="color:#fbbf24">★ expected witness A17 δ1 L=1 · degree 38 · β≈3.001386942833</span>' : '');
       tip.style.left = Math.min(e.clientX + 16, innerWidth - 296) + 'px';
       tip.style.top = Math.min(e.clientY + 16, innerHeight - 150) + 'px';
       tip.style.opacity = 1;

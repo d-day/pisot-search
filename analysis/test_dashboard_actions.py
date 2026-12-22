@@ -402,6 +402,11 @@ def test_queued_dashboard_decisions():
     assert 'copy-cell' in html and 'data-copy' in html
     # 11: cap bar only from a real feed cap; none invented in the page.
     assert 'budget_cap_usd' in html and 'No cap is invented' in html
+    # Expected-witness marker A+D: gold quadrant, row star, legend.
+    assert '.hquad.expected{background:#3b2f0b' in html
+    assert 'expected witness (A17 δ1 L=1, degree 38)' in html
+    assert 'expected β here' in html and 'exp-star' in html
+    assert "cls = expectedFound ? 'cert' : 'expected'" in html
     # Skipped decisions stay out.
     assert '>OPEN<' not in html and 'proof-status strip' not in html
     assert 'burn-down' not in html and 'burndown' not in html
