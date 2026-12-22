@@ -242,7 +242,11 @@
   .eta-foot b{color:#8d9cbd}
   @media(max-width:900px){.eta-row{grid-template-columns:76px 1.4fr 104px 116px}.eta-row .col-cost{display:none}}
   @media(max-width:640px){.eta-card{padding:14px 12px}.eta-row{grid-template-columns:64px 1fr 104px;gap:10px}.eta-row .col-nodes{display:none}.eta-row .col-cost{display:block;grid-column:2/4}.eta-row .col-cost small{display:inline;margin-left:8px}.eta-row.head{display:none}.eta-row .verdict{grid-column:2/4;justify-self:start}}
-  @media(prefers-reduced-motion:reduce){.work-fill{transition:none}}
+  .ping-ring{position:relative;width:14px;height:14px;border-radius:50%;border:2px solid #2ee6a8;flex:none;opacity:.35}
+  .ping-ring.beat{opacity:1}
+  .ping-ring.beat:after{content:'';position:absolute;inset:-2px;border-radius:50%;border:2px solid #2ee6a8;animation:pingRing .9s ease-out}
+  @keyframes pingRing{0%{transform:scale(.6);opacity:1}100%{transform:scale(1.9);opacity:0}}
+  @media(prefers-reduced-motion:reduce){.work-fill{transition:none}.ping-ring.beat:after{animation:none}}
 </style>
 </head>
 <body>
@@ -258,6 +262,7 @@
         <a class="tab-btn" href="atlas.html" style="text-decoration:none;display:inline-flex;align-items:center;">System Atlas ↗</a>
       </div>
       <a class="pill" href="control.html" style="text-decoration:none">🔒 Control (soon) ↗</a>
+      <span id="heartbeat" class="ping-ring" role="img" aria-label="feed heartbeat" title="Beats on each fresh feed publish"></span>
       <div class="pill gcp"><span id="dotGcp" class="dot"></span><span id="statusGcp">GCP: Loading</span></div>
       <div class="pill aws"><span id="dotAws" class="dot"></span><span id="statusAws">AWS: Loading</span></div>
     </div>
@@ -722,6 +727,14 @@ function drawDualSpark(hGcp, hAws) {
   svg.innerHTML = layers;
 }
 
+let lastBeatTs = 0;
+function beatHeartbeat(svcs) {
+  const newest = Math.max(0, ...svcs.filter(isLive).map(d => d.updated_ts || 0));
+  if (!newest || newest <= lastBeatTs) return;  // stalled feed: no beat
+  lastBeatTs = newest;
+  const el = document.getElementById('heartbeat');
+  el.classList.remove('beat'); void el.offsetWidth; el.classList.add('beat');
+}
 function renderAll(gcp, aws) {
   renderServiceCard('Gcp', gcp);
   document.getElementById('gcpNodesRow').innerHTML = nodePill('gcp', 'C1', gcp);
@@ -729,6 +742,7 @@ function renderAll(gcp, aws) {
 
   const svcs = [gcp, aws].filter(Boolean);
   const liveSvcs = svcs.filter(isLive);
+  beatHeartbeat(svcs);
 
   document.getElementById('hostLine').textContent = `GCP: ${runningText('gcp', gcp)}  ·  AWS: ${runningText('aws', aws)}`;
 
@@ -1275,14 +1289,16 @@ function renderHeatmap(gcp, aws, cov) {
       : isOperating
         ? `<div class="rowlabel">t=${t}${heatActionSlotHtml('proof', t)}</div>`
         : `<div class="rowlabel">t=${t}<small>d=${2*t+3}</small></div>`;
-    // A live feed can know every cell is done (S3 done markers) while its
-    // local ledger holds only some cells' records, understating undecided.
-    // Trust the live count only when it has a record for every cell;
-    // otherwise the committed complete-row count is the floor.
-    const liveComplete = cert && cert.total &&
-      cert.records.size >= cert.total;
-    const undecidedCount = liveComplete ? cert.undecided
-      : Math.max(cert?.undecided || 0, undRow?.undecided || 0);
+    // A live feed's local ledger can hold records for every cell yet still
+    // understate undecided (its rows carry fewer survivors than the
+    // committed ledger). Committed evidence is the floor, per cell: take
+    // the max of live and committed undecided for each quadrant.
+    const committedCells = new Map((undRow?.undecided_cells || []).map(
+      c => [`${c.case}_${t}_d${c.delta}_L${c.L}`, c.undecided]));
+    const cellKeys = new Set([...committedCells.keys(),
+                              ...(cert ? cert.records.keys() : [])]);
+    const undecidedCount = [...cellKeys].reduce((sum, k) => sum + Math.max(
+      cert?.records.get(k)?.undecided || 0, committedCells.get(k) || 0), 0);
     const undecided = rowState === 'undecided'
       ? `<span class="undecided"><span class="undbox"></span>${undecidedCount}</span>` : '';
     html += `<div class="heat-row${rowState === 'certified' ? ' certified' : ''}${idle ? ' idle' : ''}">` +
