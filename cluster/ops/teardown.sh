@@ -44,6 +44,7 @@ do_teardown() {
   fi
   say "$CLUSTER: deleting"
   node_terminate
+  unpark_node
   [ "$NO_WAIT" = 1 ] && return 0
   [ "$DRY_RUN" = 1 ] || while node_exists; do sleep "$POLL"; [ "$(node_state)" = terminated ] && break; done
   say "$CLUSTER: gone"

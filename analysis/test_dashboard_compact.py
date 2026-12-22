@@ -100,9 +100,9 @@ def test_cards_and_bar():
     b = full['orch']
     assert b['cls'] == ['live'], b
     for bit in ('orch-a1', 'watchdog <b>running</b>', 'last check <b>30s ago</b>',
-                'nodes <b>2</b> up / 3', '1 held', 'spend <b>$12.35</b> / $80'):
+                'nodes <b>2</b> up / 3', '1 parked', 'spend <b>$12.35</b> / $80'):
         assert bit in b['html'], (bit, b['html'])
-    assert 'aws-east1 (aws): stopped · held: stopped by stop.sh' in b['title'], b['title']
+    assert 'aws-east1 (aws): stopped · parked: stopped by stop.sh' in b['title'], b['title']
     assert late['orch']['cls'] == ['stale'] and 'old</span>' in late['orch']['html']
     assert alert['orch']['cls'] == ['alert'] and '1 alert' in alert['orch']['html']
     print('[ok] cards: short counts with exact titles; ORA column and work; orchestrator bar '

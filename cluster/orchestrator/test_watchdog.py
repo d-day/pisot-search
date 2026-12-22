@@ -1,0 +1,215 @@
+"""Offline test of the orchestrator watchdog: aws, gcloud and oci are stubs that
+keep state in a temp folder, so no account or machine is touched.
+
+    python3 -m unittest cluster.orchestrator.test_watchdog -v
+
+Needs bash (the watchdog drives cluster/ops/lib.sh). Skipped where bash is missing.
+"""
+import gzip
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+WATCHDOG = os.path.join(HERE, 'watchdog.py')
+
+AWS = r'''#!/bin/bash
+echo "aws $*" >> "$T/calls.log"
+if [ "$1 $2" = "s3 cp" ]; then
+  src="$3" dst="$4"
+  if [ "$dst" = - ]; then
+    [ -f "$T/s3err" ] && { echo "fatal error: An error occurred (403) when calling the HeadObject operation: Forbidden" >&2; exit 1; }
+    f="$T/s3/${src#s3://}"
+    [ -f "$f" ] || { echo "fatal error: An error occurred (404) when calling the HeadObject operation: Key \"${src#s3://*/}\" does not exist" >&2; exit 1; }
+    cat "$f"; exit 0
+  fi
+  mkdir -p "$(dirname "$T/s3/${dst#s3://}")"; cp "$src" "$T/s3/${dst#s3://}"; exit 0
+fi
+case "$*" in
+  *"State.Name"*) cat "$T/state_aws" ;;
+  *"start-instances"*) echo running > "$T/state_aws" ;;
+esac
+'''
+GCLOUD = r'''#!/bin/bash
+echo "gcloud $*" >> "$T/calls.log"
+case "$*" in
+  *"instances describe"*) case "$(cat "$T/state_gcp")" in running) echo RUNNING ;; stopped) echo TERMINATED ;; *) exit 1 ;; esac ;;
+  *"instances start"*) echo running > "$T/state_gcp" ;;
+esac
+'''
+OCI = r'''#!/bin/bash
+echo "oci $*" >> "$T/calls.log"
+case "$*" in
+  *"compute instance get"*) case "$(cat "$T/state_oci")" in running) echo RUNNING ;; stopped) echo STOPPED ;; *) exit 1 ;; esac ;;
+  *"--action START"*) echo running > "$T/state_oci" ;;
+esac
+'''
+
+CLUSTERS = {
+    'g1': 'PROVIDER=gcp\nGCP_PROJECT=p\nGCP_ZONE=z\nGCP_INSTANCE=g1\nGCP_MACHINE_TYPE=c4-highcpu-32\n'
+          'PISOT_STATUS_S3_URI=s3://bkt/status_g1.json\nPISOT_BUDGET_USD=8\n',
+    'o1': 'PROVIDER=oci\nOCI_COMPARTMENT_ID=ocid1.compartment.x\nOCI_SHAPE=VM.Standard.E5.Flex\n'
+          'OCI_NODE_ID=ocid1.instance.x\nPISOT_STATUS_S3_URI=s3://bkt/status_oci_prod.json\nPISOT_BUDGET_USD=8\n',
+    'a1': 'PROVIDER=aws\nAWS_REGION=us-east-1\nAWS_INSTANCE_TYPE=c7i.8xlarge\nAWS_NODE_ID=i-x\n'
+          'PISOT_STATUS_S3_URI=s3://bkt/status_a1.json\n',
+    'nofeed': 'PROVIDER=gcp\nGCP_PROJECT=p\nGCP_ZONE=z\nGCP_INSTANCE=g1\nGCP_MACHINE_TYPE=c4-highcpu-32\n',
+}
+WORKING = {'cum_usd': 1.25, 'completed_tasks': 10, 'active_tasks': [{'label': 'A13 d1 L7'}]}
+
+
+@unittest.skipUnless(shutil.which('bash'), 'needs bash')
+class WatchdogTest(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.t, 'bin'))
+        os.makedirs(os.path.join(self.t, 'ops', 'clusters'))
+        shutil.copy(os.path.join(REPO, 'cluster', 'ops', 'lib.sh'), os.path.join(self.t, 'ops'))
+        for name, body in (('aws', AWS), ('gcloud', GCLOUD), ('oci', OCI)):
+            p = os.path.join(self.t, 'bin', name)
+            with open(p, 'w', newline='\n') as f:
+                f.write(body)
+            os.chmod(p, 0o755)
+        for name, body in CLUSTERS.items():
+            with open(os.path.join(self.t, 'ops', 'clusters', name + '.env'), 'w', newline='\n') as f:
+                f.write(body)
+        for p in ('gcp', 'oci', 'aws'):
+            self.state(p, 'running')
+
+    def tearDown(self):
+        shutil.rmtree(self.t, ignore_errors=True)
+
+    def state(self, provider, st):
+        with open(os.path.join(self.t, f'state_{provider}'), 'w') as f:
+            f.write(st + '\n')
+
+    def put(self, key, doc, gz=False):
+        p = os.path.join(self.t, 's3', 'bkt', key)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        raw = json.dumps(doc).encode()
+        with open(p, 'wb') as f:
+            f.write(gzip.compress(raw) if gz else raw)
+
+    def run_once(self, clusters, *args, **env):
+        e = dict(os.environ, T=self.t, HOME=self.t, PISOT_OPS_DIR=os.path.join(self.t, 'ops'),
+                 PISOT_ORCH_ENV=os.path.join(self.t, 'none.env'), ORCH_CLUSTERS=clusters,
+                 ORCH_STATUS_S3_URI='s3://bkt/status_orchestrator.json', ORCH_HOST='orch-test',
+                 PATH=os.path.join(self.t, 'bin') + os.pathsep + os.environ['PATH'], POLL='0', **env)
+        for k in ('NTFY_TOPIC', 'OCI_AUTH'):
+            e.setdefault(k, '')
+        open(os.path.join(self.t, 'calls.log'), 'w').close()
+        r = subprocess.run([sys.executable, WATCHDOG, '--once', *args], env=e, capture_output=True, text=True,
+                           timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        with open(os.path.join(self.t, 'calls.log')) as f:
+            calls = f.read()
+        with open(os.path.join(self.t, '.cache', 'pisot', 'status_orchestrator.json')) as f:
+            status = json.load(f)
+        return calls, status, r.stdout
+
+    def row(self, status, name):
+        return next(n for n in status['nodes'] if n['name'] == name)
+
+    def test_preempted_node_is_started(self):
+        self.state('gcp', 'stopped')
+        self.put('status_g1.json', WORKING, gz=True)
+        calls, status, _ = self.run_once('g1')
+        self.assertIn('gcloud compute instances start g1', calls)
+        row = self.row(status, 'g1')
+        self.assertEqual((row['state'], row['note'], row['provider']), ('pending', 'started by the watchdog', 'gcp'))
+        self.assertEqual(row['spend_usd'], 1.25)
+
+    def test_parked_node_stays_off(self):
+        self.state('gcp', 'stopped')
+        self.put('status_g1.json', WORKING)
+        self.put('parked/g1.json', {'cluster': 'g1', 'reason': 'stopped by stop.sh'})
+        calls, status, _ = self.run_once('g1')
+        self.assertNotIn('instances start', calls)
+        self.assertEqual(self.row(status, 'g1')['hold'], 'stopped by stop.sh')
+
+    def test_reasons_to_stay_off(self):
+        self.state('gcp', 'stopped')
+        for feed, why in ((dict(WORKING, cum_usd=7.7), 'budget $7.70 of $8.00'),
+                          ({'cum_usd': 1, 'completed_tasks': 26, 'active_tasks': []}, 'finished (26 tasks)'),
+                          (dict(WORKING, test_run={'id': 't9-a'}), 'test run t9-a')):
+            self.put('status_g1.json', feed)
+            calls, status, _ = self.run_once('g1')
+            self.assertNotIn('instances start', calls, why)
+            self.assertTrue(self.row(status, 'g1')['note'].startswith(why), self.row(status, 'g1'))
+
+    def test_budget_cap_alerts(self):
+        self.state('gcp', 'stopped')
+        self.put('status_g1.json', dict(WORKING, cum_usd=7.7))
+        _, status, _ = self.run_once('g1')
+        self.assertTrue(any(a.startswith('Orchestrator: budget cap (g1)') for a in status['alerts']), status['alerts'])
+
+    def test_unreadable_means_do_not_start(self):
+        self.state('gcp', 'stopped')
+        calls, status, _ = self.run_once('g1')        # no feed at all
+        self.assertNotIn('instances start', calls)
+        self.assertIn('feed unreadable', self.row(status, 'g1')['note'])
+        self.put('status_g1.json', WORKING)
+        open(os.path.join(self.t, 's3err'), 'w').close()   # every read refused
+        calls, status, _ = self.run_once('g1')
+        self.assertNotIn('instances start', calls)
+        self.assertTrue(status['alerts'], 'an unreadable marker is an alert')
+
+    def test_watch_only_and_no_feed(self):
+        self.state('gcp', 'stopped')
+        self.put('status_g1.json', WORKING)
+        calls, status, _ = self.run_once('g1:watch nofeed')
+        self.assertNotIn('instances start', calls)
+        self.assertEqual(self.row(status, 'g1')['mode'], 'watch')
+        self.assertEqual(self.row(status, 'nofeed')['note'], 'no status feed: watch only')
+
+    def test_oracle_with_instance_principal(self):
+        self.state('oci', 'stopped')
+        self.put('status_oci_prod.json', WORKING)
+        calls, status, _ = self.run_once('o1', OCI_AUTH='instance_principal')
+        self.assertIn('oci --auth instance_principal compute instance action --instance-id ocid1.instance.x --action START', calls)
+        self.assertEqual(self.row(status, 'o1')['provider'], 'oci')
+
+    def test_aws_and_running_nodes(self):
+        self.state('aws', 'stopped')
+        self.put('status_a1.json', WORKING)
+        self.put('status_g1.json', dict(WORKING, cum_usd=2.0))
+        calls, status, _ = self.run_once('a1 g1')
+        self.assertIn('start-instances --instance-ids i-x', calls)
+        self.assertNotIn('instances start', calls)        # g1 is running
+        self.assertEqual(status['spend_usd'], 3.25)
+
+    def test_dry_run_starts_nothing_publishes_nothing(self):
+        self.state('gcp', 'stopped')
+        self.put('status_g1.json', WORKING)
+        calls, status, _ = self.run_once('g1', '--dry-run')
+        self.assertNotIn('instances start', calls)
+        self.assertEqual(self.row(status, 'g1')['note'], 'started by the watchdog (dry run)')
+        self.assertNotIn('status_orchestrator.json', calls)
+
+    def test_status_file_for_the_dashboard(self):
+        self.put('status_g1.json', WORKING)
+        calls, status, _ = self.run_once('g1', ORCH_BUDGET_USD='80', ORCH_SHAPE='A1 2c/12GB')
+        self.assertIn('s3://bkt/status_orchestrator.json', calls)
+        with open(os.path.join(self.t, 's3', 'bkt', 'status_orchestrator.json')) as f:
+            self.assertEqual(json.load(f), status)
+        self.assertEqual(status['host'], 'orch-test')
+        self.assertEqual(status['watchdog']['state'], 'running')
+        self.assertIsInstance(status['watchdog']['last_check_ts'], int)
+        self.assertEqual((status['budget_usd'], status['shape']), (80.0, 'A1 2c/12GB'))
+        self.assertEqual(self.row(status, 'g1')['state'], 'running')
+
+    def test_never_stops_deploys_or_deletes(self):
+        with open(WATCHDOG) as f:
+            src = f.read()
+        for word in ('node_stop_cloud', 'node_terminate', 'deploy.sh', 'teardown.sh', 'stop.sh'):
+            self.assertNotIn(f"'{word}'", src)
+            self.assertNotIn(f'ops(name, "{word}', src)
+        self.assertNotIn("ops(name, 'node_stop", src)
+
+
+if __name__ == '__main__':
+    unittest.main()

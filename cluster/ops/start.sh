@@ -9,6 +9,7 @@ usage() { sed -n '2,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 do_start() {
   local st; st="$(node_state)"
+  [ "$st" = none ] || unpark_node   # wanted on again: the watchdog may restart it after a preemption
   case "$st" in
     none)    die "$CLUSTER: no node found (deploy it first: deploy.sh $CLUSTER)" ;;
     running) say "$CLUSTER: already running"; return 0 ;;
