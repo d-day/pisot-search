@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Start, follow and end a test run on a node: this machine's own (PROVIDER=local) or a
 # cloud node (aws, gcp).
-#   test.sh <cluster> start (--t N[-M] | --survivors FILE)
+#   test.sh <cluster> start (--t N[-M] | --cells CELL[,CELL...] | --survivors FILE)
 #                     --what TEXT --learn TEXT --series TEXT [--run-id ID] [--kind KIND]
 #                     [--by NAME] [--workers N] [--sub-timeout SEC] [--shared]
 #                     [--per-cell N] [--set PISOT_X=value]... [--keep MIN] [--budget USD]
@@ -72,9 +72,24 @@ prepare() {
       || die "--survivors: a .jsonl path inside the repository, like analysis/survivor_budgets/x.jsonl"
     [ -n "$T_RANGE" ] || T_RANGE="1-0"
   fi
-  [[ "$T_RANGE" =~ ^([0-9]+)(-([0-9]+))?$ ]] || die "say which half-degrees: --t 11 or --t 10-11 (or --survivors FILE)"
+  if [ -n "$CELLS" ]; then
+    # Only these cells: B13.1.7 is case B, t=13, delta 1, L=7. Without --t they say which lines.
+    [ -z "$SURVIVORS" ] || die "--cells and --survivors: a checker run takes its cells from the file"
+    [[ "$CELLS" =~ ^[AB][1-9][0-9]?\.[01]\.[1-9][0-9]?(,[AB][1-9][0-9]?\.[01]\.[1-9][0-9]?)*$ ]] \
+      || die "--cells: write cells as B13.1.7,B13.1.8 (case, t, delta, L)"
+    if [ -z "$T_RANGE" ]; then
+      n="$(tr ',' '\n' <<<"$CELLS" | sed -E 's/^[AB]([0-9]+)\..*/\1/' | sort -n)"
+      T_RANGE="$(head -n 1 <<<"$n")"; k="$(tail -n 1 <<<"$n")"
+      [ "$k" = "$T_RANGE" ] || T_RANGE="$T_RANGE-$k"
+    fi
+  fi
+  [[ "$T_RANGE" =~ ^([0-9]+)(-([0-9]+))?$ ]] || die "say which half-degrees: --t 11 or --t 10-11 (or --cells B13.1.7, or --survivors FILE)"
   LO="${BASH_REMATCH[1]}" HI="${BASH_REMATCH[3]:-${BASH_REMATCH[1]}}"
   [ "$LO" -le "$HI" ] || [ -n "$SURVIVORS" ] || die "--t $T_RANGE: the first number must not be the larger"
+  for k in ${CELLS//,/ }; do
+    k="${k#[AB]}"; k="${k%%.*}"
+    [ "$k" -ge "$LO" ] && [ "$k" -le "$HI" ] || die "--cells: a cell with t=$k is outside --t $T_RANGE"
+  done
   case "$KIND" in smoke|benchmark|verification|eta) ;; *) die "--kind must be smoke, benchmark, verification or eta" ;; esac
   RUN="$RUN_ID"
   if [ -z "$RUN" ]; then
@@ -93,6 +108,7 @@ prepare() {
   [ -n "$SUB_TIMEOUT" ] && PISOT_SUB_TIMEOUT="$SUB_TIMEOUT"
   [ -n "$SURVIVORS" ] && PISOT_TEST_SURVIVORS="$SURVIVORS"
   [ -n "$PER_CELL" ] && PISOT_TEST_PER_CELL="$PER_CELL"
+  [ -n "$CELLS" ] && PISOT_TEST_CELLS="$CELLS"
   for kv in "${SETS[@]}"; do
     k="${kv%%=*}" v="${kv#*=}"
     [[ "$kv" == *=* ]] && [[ "$k" =~ $SET_OK ]] || die "--set $kv: use PISOT_TEST_*, PISOT_REF, PISOT_POST, PISOT_POST_T_MAX, PISOT_CAPS_MODE, PISOT_SUB_TIMEOUT or ENUM_Q_*"
@@ -287,6 +303,7 @@ c_start() {
           [ -n "$SUB_TIMEOUT" ] && echo "PISOT_SUB_TIMEOUT=$SUB_TIMEOUT"
           [ -n "$SURVIVORS" ] && echo "PISOT_TEST_SURVIVORS=$SURVIVORS"
           [ -n "$PER_CELL" ] && echo "PISOT_TEST_PER_CELL=$PER_CELL"
+          [ -n "$CELLS" ] && echo "PISOT_TEST_CELLS=$CELLS"
           for kv in "${SETS[@]}"; do echo "$kv"; done)"
   node_ssh 'sudo bash -s' <<EOF || die "$CLUSTER: could not write the test settings"
 set -e
@@ -359,10 +376,10 @@ c_end() {
 [ $# -ge 2 ] || { usage >&2; exit 2; }
 NAME="$1" ACTION="$2"; shift 2
 WHAT="" LEARN="" SERIES="" T_RANGE="" RUN_ID="" KIND=verification BY="" WORKERS="" SUB_TIMEOUT="" SHARED=0
-SURVIVORS="" PER_CELL="" KEEP=20 BUDGET=2 SETS=()
+SURVIVORS="" PER_CELL="" CELLS="" KEEP=20 BUDGET=2 SETS=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --what|--learn|--series|--t|--run-id|--kind|--by|--workers|--sub-timeout|--survivors|--per-cell|--set|--keep|--budget)
+    --what|--learn|--series|--t|--run-id|--kind|--by|--workers|--sub-timeout|--survivors|--per-cell|--cells|--set|--keep|--budget)
       [ $# -ge 2 ] || die "$1 needs a value" ;;
   esac
   case "$1" in
@@ -374,6 +391,7 @@ while [ $# -gt 0 ]; do
     --survivors) SURVIVORS="$2"; shift ;; --per-cell) PER_CELL="$2"; shift ;;
     --set) SETS+=("$2"); shift ;;     --keep) KEEP="$2"; shift ;;
     --budget) BUDGET="$2"; shift ;;
+    --cells) CELLS="${CELLS:+$CELLS,}$2"; shift ;;
     --shared) SHARED=1 ;;             --dry-run) DRY_RUN=1 ;;
     *) usage >&2; die "unknown option $1" ;;
   esac

@@ -50,9 +50,11 @@ def test_local_node():
         return
     without, both, alone, nothing, just_done, stopped, finished, off, silent, shared = pages
 
-    # No run going on it: exactly the page without it. (The hidden card's own
-    # text is left out: nobody sees it.)
-    assert not any(without['local'].values()), without['local']
+    # No run going on it: exactly the page without it. The LOC column always
+    # stands, dimmed; its pill, legends and markers do not. (The idle card's
+    # own text is left out of the comparison.)
+    assert without['local'] == {'cardLocal': True, 'pillLocal': False, 'legLocalItem': False,
+                                'heatLegLocal': False}, without['local']
     for name, page, plain in (('stopped', stopped, without), ('finished', finished, without),
                               ('silent', silent, off)):
         same = dict(plain, localCard=page['localCard'],

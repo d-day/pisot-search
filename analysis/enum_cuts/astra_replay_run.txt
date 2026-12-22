@@ -1,0 +1,18 @@
+t=9 L=7 B1: calls, prunes, budget hits = ('104380', '10656', '0'); replayed 410: confirmed 410, path found 0, undecided 0
+t=10 L=7 B1: calls, prunes, budget hits = ('4126192', '103167', '0'); replayed 503: confirmed 503, path found 0, undecided 0
+t=10 L=7 A1B0: calls, prunes, budget hits = ('5303273', '80953', '0'); replayed 3501: confirmed 3501, path found 0, undecided 0
+t=10 L=7 A0: calls, prunes, budget hits = ('4914913', '443814', '0'); replayed 845: confirmed 845, path found 0, undecided 0
+t=10 L=8 B0: calls, prunes, budget hits = ('6336541', '334467', '0'); replayed 735: confirmed 735, path found 0, undecided 0
+t=11 L=5 B1: calls, prunes, budget hits = ('4979866', '27352', '0'); replayed 427: confirmed 427, path found 0, undecided 0
+t=11 L=7 A1B0: calls, prunes, budget hits = ('5440801', '104542', '0'); replayed 2572: confirmed 2572, path found 0, undecided 0
+t=12 L=7 B1: calls, prunes, budget hits = ('5853378', '26698', '0'); replayed 426: confirmed 426, path found 0, undecided 0
+t=12 L=8 A0: calls, prunes, budget hits = ('6654047', '132308', '0'); replayed 532: confirmed 532, path found 0, undecided 0
+t=13 L=7 B1: calls, prunes, budget hits = ('5709271', '23578', '0'); replayed 423: confirmed 423, path found 0, undecided 0
+t=13 L=8 A1B0: calls, prunes, budget hits = ('10770619', '197056', '0'); replayed 5580: confirmed 5580, path found 0, undecided 0
+t=14 L=9 B1: calls, prunes, budget hits = ('4828237', '27340', '0'); replayed 427: confirmed 427, path found 0, undecided 0
+t=15 L=9 A1B0: calls, prunes, budget hits = ('8276524', '140272', '0'); replayed 4544: confirmed 4544, path found 0, undecided 0
+t=16 L=10 B1: calls, prunes, budget hits = ('3118518', '4578', '1'); replayed 404: confirmed 404, path found 0, undecided 0
+t=17 L=10 A1B0: calls, prunes, budget hits = ('5431933', '124554', '0'); replayed 2504: confirmed 2504, path found 0, undecided 0
+t=17 L=9 B0: calls, prunes, budget hits = ('9408533', '91850', '0'); replayed 492: confirmed 492, path found 0, undecided 0
+total replayed 24325: confirmed 24325, path found 0, undecided 0
+largest rounding error in base, as a fraction of the smallest slack enum_q allows: 1.75e-05 at (t, L, mode, error) = (16, 10, 'B1', 1.9208528101444244e-09)

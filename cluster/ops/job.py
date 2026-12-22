@@ -29,7 +29,7 @@ URI_FILE = '~/.config/pisot/jobs_uri'
 FRESH_SEC = 900     # nodes report every 5 minutes
 # Settings of a job. Changing them halfway would mix two kinds of work in one run.
 FIXED = ('t_min', 't_max', 'proof', 'queue', 'caps_mode', 'sub_timeout', 'shared',
-         'kind', 'by', 'searcher', 'verifier', 'survivors', 'per_cell', 'enum_q')
+         'kind', 'by', 'searcher', 'verifier', 'survivors', 'per_cell', 'enum_q', 'cells')
 
 
 def jobs_uri(arg):
@@ -68,6 +68,12 @@ def enum_q(text):
 def wanted(a):
     """The settings given on the command line."""
     out = {}
+    cells = sorted({c for group in a.cells or [] for part in group for c in part.split(',') if c},
+                   key=J.cell_key)
+    if cells:
+        out['cells'] = cells
+        ts = [J.cell_key(c)[1] for c in cells]     # without --t the cells say which lines
+        out['t_min'], out['t_max'] = min(ts), max(ts)
     if a.t:
         out['t_min'], out['t_max'] = a.t
     for name in ('queue', 'caps_mode', 'sub_timeout', 'priority', 'kind', 'by',
@@ -93,7 +99,7 @@ def start(store, a, now):
     old = store.get(a.id)
     if old is None:
         if 't_min' not in want:
-            sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9 or --t 12-13')
+            sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9, --t 12-13 or --cells B13.1.7')
         job = J.check(dict(want, id=a.id, created_ts=now, started_ts=now, about={}))
         if not job['proof']:
             others = [(k, j['about']) for k, j in store.jobs()[0].items() if j['about']]
@@ -147,6 +153,7 @@ def listing(jobs, bad, nodes, now, everything=False):
             gave_up = sorted(n for n, r in nodes.items() if j['id'] in (r.get('given_up') or {}))
             out.append(f'{state:<8} {"PROOF" if j["proof"] else "test":<6} {j["id"]:<28} {t:<9} '
                        f'priority {j["priority"]:<4}'
+                       + (f' {len(j["cells"])} cell(s) only' if j['cells'] else '')
                        + (f' on {", ".join(on)}' if on else ' waiting' if state == 'on' else '')
                        + (f' only for {", ".join(j["nodes"])}' if j['nodes'] else '')
                        + (f' GIVEN UP by {", ".join(gave_up)}' if gave_up else ''))
@@ -177,6 +184,9 @@ def parser():
     p = sub.add_parser('start', help='add a job, start it again, or change its priority')
     p.add_argument('id')
     p.add_argument('--t', type=t_range, help='what to search: 9 or 12-13')
+    p.add_argument('--cells', nargs='+', action='append', metavar='CELL',
+                   help='only these cells: B13.1.7 is case B, t=13, delta 1, L=7. '
+                        'Without --t the lines come from the cells')
     p.add_argument('--proof', action='store_true', help='counts toward the proof (needs --queue)')
     p.add_argument('--queue', help='the proof queue of a proof job')
     p.add_argument('--priority', type=int, help='higher goes first and interrupts lower (default 0)')
@@ -224,7 +234,7 @@ def main(argv=None):
             if job is None:
                 sys.exit(f'error: no job {a.id}, or it cannot be read')
             print(json.dumps(dict(job, owner=None if job['shared'] else store.owner(a.id),
-                                  cells=J.queue_of(store.uri, job) or 'on its node'), indent=2))
+                                  cells_kept=J.queue_of(store.uri, job) or 'on its node'), indent=2))
         elif a.cmd == 'release':
             job = store.get(a.id)
             if job is None or job['shared'] or job['state'] == 'on':

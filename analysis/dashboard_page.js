@@ -2,7 +2,8 @@
 // tests can render feeds and read back the grid. No network, no timers.
 //   node -e "$(cat dashboard_page.js)" < {"html": <the page>,
 //     "steps": [{"now": ms, "gcp": feed, "aws": {tag: feed}, "local": feed,
-//     "hover": run id, "notes": test_notes.json, "pulse": feed}, ...]}
+//     "hover": run id, "notes": test_notes.json, "pulse": feed,
+//     "ora": {tag: feed}, "orch": status_orchestrator.json}, ...]}
 // hover: the mouse goes onto that run's about button after the render
 // pulse: laid over the gcp feed, as from the relay
 // prints one JSON line per step: rows of the grid with each cell's classes.
@@ -35,7 +36,7 @@ const document = { hidden: true, body: { getBoundingClientRect: () => ({ left: 2
   createElement: () => el('new') };
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, DEFAULT_AWS_LIST, HEAT_NODE_ORDER, setTestNotes, withPulse };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, withPulse, fmtShort };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem() {} }, FakeDate, async () => ({ ok: false }),
   () => 0, () => 0, () => {}, class {}, 1400, 900, {});
@@ -45,7 +46,9 @@ for (const step of steps) {
   page.setTestNotes(step.notes);
   if (step.pulse) step.gcp = page.withPulse(step.gcp, step.pulse);
   const aws = page.DEFAULT_AWS_LIST.map(x => ({ tag: x.tag, data: (step.aws || {})[x.tag] || null }));
-  page.renderAll(step.gcp || null, page.mergeAwsFeeds(aws), step.local || null);
+  const ora = page.DEFAULT_ORA_LIST.map(x => ({ tag: x.tag, data: (step.ora || {})[x.tag] || null }));
+  page.renderAll(step.gcp || null, page.mergeAwsFeeds(aws), step.local || null,
+                 page.mergeOraFeeds(ora), step.orch || null);
   if (step.hover) {
     const target = { dataset: { testAbout: step.hover }, closest: () => target,
       getBoundingClientRect: () => ({ left: 50, top: 100, right: 100, bottom: 120 }) };
@@ -78,7 +81,15 @@ for (const step of steps) {
       .map(i => [i, !el(i).classList.contains('hidden')])),
     localCard: Object.fromEntries(['Host', 'Nps', 'Cost', 'Elapsed', 'NodesRow'].map(k =>
       [k, el('local' + k)[k === 'NodesRow' ? 'innerHTML' : 'textContent']])),
-    status: { local: el('statusLocal').textContent, host: el('hostLine').textContent },
+    status: { local: el('statusLocal').textContent, host: el('hostLine').textContent,
+      ora: el('statusOra').textContent },
+    cards: Object.fromEntries(['gcp', 'aws', 'ora', 'local'].map(p => [p, Object.fromEntries(
+      ['Host', 'Done', 'Surv', 'SurvSub', 'Cost', 'NodesRow'].map(k => [k,
+        k === 'NodesRow' ? el(p + k).innerHTML : el(p + k).textContent]).concat(
+      [['survTitle', el(p + 'Surv').title], ['offline', el('card' + p[0].toUpperCase() + p.slice(1)).classList.contains('offline')]]))])),
+    orch: { html: el('orchState').innerHTML, title: el('orchBar').title,
+      cls: ['live', 'stale', 'alert'].filter(c => el('orchBar').classList.contains(c)) },
+    short: (step.short || []).map(page.fmtShort),
     spark: el('spark').innerHTML, bench: ['bVcpus', 'bRatePerCore', 'bFleetMeta', 'eSpeed', 'eBurn']
       .map(i => el(i).textContent + el(i).innerHTML),
     tip: el('heatTooltip').style.opacity ? el('heatTooltip').innerHTML : '',

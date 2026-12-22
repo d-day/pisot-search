@@ -55,7 +55,14 @@ JOB_DONE="$DATA/job_done"
 case "$MODE" in
   proof)
     # The label follows the mode: proof work is never tagged as a test, or the reverse.
-    export PISOT_RUN_MODE=proof ;;
+    export PISOT_RUN_MODE=proof
+    # enum_q's long double bounds are 80-bit on x86-64 and differ elsewhere (Arm: 128-bit
+    # software). Until a parity test passes, proof work runs on x86-64 only. A held node
+    # starts no worker, so it may stay up (docs/ORACLE.md).
+    if [ "$(uname -m)" != x86_64 ] && [ "${PISOT_ALLOW_ARM_PROOF:-0}" != 1 ] && [ "${PISOT_HOLD:-0}" != 1 ]; then
+      log "proof work on $(uname -m) needs the parity test first (docs/ORACLE.md); use a test run, or PISOT_ALLOW_ARM_PROOF=1 after it passes"
+      exit 2
+    fi ;;
   speculative)
     RUN_ID="${PISOT_SPECULATIVE_RUN_ID:-}"
     [ -n "$RUN_ID" ] || { log "PISOT_MODE=speculative needs PISOT_SPECULATIVE_RUN_ID (its output namespace)"; exit 2; }
@@ -92,6 +99,25 @@ case "$MODE" in
       WORKER="$CODE/muse-resume/pipeline/worker.py"
       log "searcher ${PISOT_TEST_SEARCHER_LABEL:-as checked out}, verifier ${PISOT_TEST_VERIFIER_LABEL:-as checked out}"
     fi
+    # Only some cells (PISOT_TEST_CELLS=B13.1.7,B13.1.8): the worker is given a list that
+    # excludes every other cell of the range, so the run plans, shows and finishes just
+    # these. Test runs only; a proof worker with such a list would skip the rest of the
+    # search and still look finished.
+    if [ -n "${PISOT_TEST_CELLS:-}" ] && [ -z "${PISOT_TEST_SURVIVORS:-}" ]; then
+      case "$PISOT_TEST_CELLS" in *[!AB0-9.,]*) log "bad PISOT_TEST_CELLS: write cells as B13.1.7,B13.1.8"; exit 2 ;; esac
+      case "${PISOT_CAPS_MODE:-certified}" in
+        certified|claimed) ;;
+        *) log "PISOT_TEST_CELLS needs PISOT_CAPS_MODE certified or claimed; ${PISOT_CAPS_MODE} would search every cell"; exit 2 ;;
+      esac
+      # shellcheck disable=SC2086  # the list is split on purpose; its characters were checked above
+      if ! python3 "$SRC/analysis/only_cells.py" --t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" \
+             ${PISOT_TEST_CELLS//,/ } > "$SPEC_DIR/only_cells.json.tmp" 2>>"$DATA/worker.log"; then
+        log "could not make the list for PISOT_TEST_CELLS=$PISOT_TEST_CELLS (see $DATA/worker.log)"; exit 2
+      fi
+      mv -f "$SPEC_DIR/only_cells.json.tmp" "$SPEC_DIR/only_cells.json"
+      export PISOT_EXCLUSIONS="$SPEC_DIR/only_cells.json"
+      log "only these cells: ${PISOT_TEST_CELLS//,/ }"
+    fi
     # A checker run: survivors from a file go to the verifier, no search. One node.
     if [ -n "${PISOT_TEST_SURVIVORS:-}" ]; then
       WORKER="${WORKER%worker.py}check_run.py"
@@ -102,6 +128,9 @@ esac
 
 SIG="${PISOT_T_MIN:-1}-${PISOT_T_MAX:-0}|${PISOT_S3_QUEUE:-}|${PISOT_SHARD:-}|${PISOT_CAPS_MODE:-certified}|mode=$MODE"
 [ "$MODE" = speculative ] && SIG="$SIG|run=${PISOT_SPECULATIVE_RUN_ID}"
+[ "$MODE" = speculative ] && [ -n "${PISOT_TEST_CELLS:-}" ] && SIG="$SIG|cells=${PISOT_TEST_CELLS}"
+# Proof work on some cells only is not the whole range done: it gets its own mark.
+[ "$MODE" = proof ] && [ -n "${PISOT_ONLY_CELLS:-}" ] && SIG="$SIG|only=${PISOT_ONLY_CELLS}"
 ALREADY_DONE=0
 [ -f "$JOB_DONE" ] && [ "$(cat "$JOB_DONE")" = "$SIG" ] && ALREADY_DONE=1
 
@@ -124,6 +153,14 @@ if [ "$MODE" = speculative ]; then
   fi
 elif [ -n "${PISOT_S3_QUEUE:-}" ]; then ARGS+=(--s3-queue "$PISOT_S3_QUEUE")
 elif [ -n "${PISOT_SHARD:-}" ]; then ARGS+=(--shard "$PISOT_SHARD"); fi
+# Only some cells of the proof (PISOT_ONLY_CELLS=B13.1.7,B13.1.8): the worker claims just
+# these. Every other cell stays as it is in the queue, pending for other nodes; nothing is
+# marked excluded or done on its behalf. (A test run names its cells with PISOT_TEST_CELLS.)
+if [ "$MODE" = proof ] && [ -n "${PISOT_ONLY_CELLS:-}" ]; then
+  case "$PISOT_ONLY_CELLS" in *[!AB0-9.,]*) log "bad PISOT_ONLY_CELLS: write cells as B13.1.7,B13.1.8"; exit 2 ;; esac
+  ARGS+=(--only-cells "$PISOT_ONLY_CELLS")
+  log "proof work on these cells only: ${PISOT_ONLY_CELLS//,/ }"
+fi
 export PISOT_DRAIN_SECONDS="${PISOT_DRAIN_SECONDS:-30}" PISOT_PATIENT_DRAIN_SECONDS="${PISOT_PATIENT_DRAIN_SECONDS:-180}"
 export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
 
@@ -369,6 +406,7 @@ if [ "${PISOT_JOB_IDLE:-0}" = 1 ]; then
   exit 0
 fi
 DETAIL_DONE="t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0} finished"
+[ "$MODE" = proof ] && [ -n "${PISOT_ONLY_CELLS:-}" ] && DETAIL_DONE="cells ${PISOT_ONLY_CELLS//,/ } finished; the other cells were not this job's"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SURVIVORS:-}" ] && DETAIL_DONE="survivors from $(basename "$PISOT_TEST_SURVIVORS") checked"
 if [ "$ALREADY_DONE" = 1 ]; then
   log "job already finished for this configuration; nothing to do"
@@ -411,7 +449,8 @@ case "$rc" in
       test_report
       # Exit 0 means every cell in the queue is done, so several nodes can get here.
       # The first to claim <queue>/fleet/finished.json announces the whole fleet.
-      if [ -n "${PISOT_NTFY_TOPIC:-}" ] && [ "$MODE" = proof ] && [ -n "${PISOT_S3_QUEUE:-}" ] &&
+      # Not with PISOT_ONLY_CELLS: this node finished its cells, not the queue.
+      if [ -n "${PISOT_NTFY_TOPIC:-}" ] && [ "$MODE" = proof ] && [ -n "${PISOT_S3_QUEUE:-}" ] && [ -z "${PISOT_ONLY_CELLS:-}" ] &&
          CELLS=$(timeout 60 python3 "$SRC/cluster/node/fleet_done.py" --s3-queue "$PISOT_S3_QUEUE" \
                  </dev/null 2>>"$DATA/worker.log"); then
         HEAD_DONE="FLEET DONE"; PRIO=high; TAGS=tada; FLEET_DONE=1

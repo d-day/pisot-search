@@ -197,4 +197,14 @@ fresh; post_node PISOT_POST=fast STUB_TEST_RC=75 | grep -q 'exit=75' || fail "a 
 grep -q 'headline self-test failed' "$RUNS" && fail "a stopped self-test is not a failed one"
 fresh; post_node PISOT_POST=bogus | grep -q 'exit=2' || fail "unknown PISOT_POST must exit 2"
 
+# 6. Off x86-64 (Oracle Arm) proof work waits for the parity test; test runs go ahead.
+printf '#!/bin/sh\necho "${STUB_UNAME:-x86_64}"\n' > "$TMP/bin/uname"; chmod +x "$TMP/bin/uname"
+fresh; run_node PISOT_POST=off STUB_UNAME=aarch64 | grep -q 'exit=2' || fail "proof on aarch64 must exit 2"
+grep -q 'parity test' "$TMP/run.log" || fail "the Arm refusal does not say why"
+grep -q -- '--s3-queue' "$STUB_ARGS_LOG" && fail "a refused Arm node still started the worker"
+fresh; run_node PISOT_POST=off STUB_UNAME=aarch64 PISOT_ALLOW_ARM_PROOF=1 | grep -q 'exit=0' || fail "PISOT_ALLOW_ARM_PROOF=1 must allow proof on aarch64"
+fresh; run_node PISOT_POST=off STUB_UNAME=aarch64 PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=arm-a | grep -q 'exit=0' \
+  || fail "a test run on aarch64 must go ahead"
+fresh; run_node PISOT_POST=off | grep -q 'exit=0' || fail "proof on x86_64 must still run"
+
 echo "test_run.sh: all passed"
