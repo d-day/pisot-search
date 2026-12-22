@@ -50,11 +50,13 @@ uncompressed uploads every second.
    ```
 
 3. **Node token.** Nodes need it to publish; dashboards don't. It never goes
-   in git or on a command line:
+   in git or on a command line. Keep it outside every git checkout (the ops
+   directory is a checkout of this public repo):
 
    ```sh
-   umask 077; openssl rand -hex 24 > ~/pisot-ops/pulse_token
-   npx wrangler@4 secret put PULSE_TOKEN < ~/pisot-ops/pulse_token
+   mkdir -p ~/.config/pisot && chmod 700 ~/.config/pisot
+   (umask 077; openssl rand -hex 24 > ~/.config/pisot/pulse_token)
+   npx wrangler@4 secret put PULSE_TOKEN < ~/.config/pisot/pulse_token
    ```
 
 4. **Point the nodes at it.** Add these to each cluster file under
@@ -64,8 +66,12 @@ uncompressed uploads every second.
 
    ```sh
    PISOT_PULSE_URL=https://pisot-relay.<subdomain>.workers.dev
-   PISOT_PULSE_TOKEN=<contents of ~/pisot-ops/pulse_token>
+   # cluster files are sourced by bash, so this reads the one token file:
+   PISOT_PULSE_TOKEN=$(cat "$HOME/.config/pisot/pulse_token" 2>/dev/null)
    ```
+
+   In `/etc/pisot/node.env` write the token itself: systemd does not expand
+   `$(...)`.
 
    The watcher reads them at start, so on a running node restart it with
    `sudo systemctl restart pisot-node`. That costs one drain: in-flight
