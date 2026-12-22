@@ -11,16 +11,20 @@ Behaviour comes from one config file, `/etc/pisot/node.env`
 | `pisot-node.user.service` | Same, as a user service under `~/.pisot` (no sudo). |
 | `update.sh` | Safe self-update. Holds back an update that would discard in-flight work. |
 | `run.sh` | Starts the worker, status feed and cost guard; forwards stop signals; reports how it ended. |
+| `job_loop.py` | Takes jobs from the shared list when `PISOT_JOBS` is set, and starts `run.sh` for each (`docs/JOBS.md`). |
 | `wind_down.py` | Grace period before an out-of-work node powers off; sends the notice with the time and cost. |
 | `node_watch.py` | Sidecar: spot interruption and disk-space notices. |
 | `fleet_done.py` | Picks the one node that announces the whole fleet's job is finished. |
 | `test_update.py` | Tests for `update.sh` using throw-away git repos. |
 | `test_run.sh`, `test_run_budget.sh` | Tests for how `run.sh` starts and ends, with stub commands. |
+| `test_jobs.py` | Tests for jobs: the format, the list and nodes taking them. |
 | `test_notices.py` | Tests for the phone notices, the grace period and the budget warnings. |
 
 Phone notices are listed in `docs/NOTIFICATIONS.md`.
 
 ## Mode: proof vs speculative
+
+A node with `PISOT_JOBS` set ignores this section: each job says what it is (`docs/JOBS.md`).
 
 `PISOT_MODE` in `node.env` selects what the node is for. `proof` (default)
 is the production search: it claims work from the queue and writes the

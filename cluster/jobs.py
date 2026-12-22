@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""The shared job list: what a job is, and where jobs are kept in S3.
+
+A job says what to search and whether it counts toward the proof. Nodes with
+PISOT_JOBS set take jobs from the list (cluster/node/job_loop.py); people add and
+stop them with cluster/ops/job.py. See docs/JOBS.md.
+
+Layout under PISOT_JOBS, e.g. s3://<bucket>/queue/jobs:
+  spec/<job id>.json      the job and its state: on, stopped or done
+  claims/<job id>.json    the one node that owns a job with "shared": false
+  nodes/<node>.json       what each node was doing when it last wrote
+A test job's cells are in <parent of PISOT_JOBS>/test-runs/<job id>, never in a
+proof queue. A proof job names its proof queue itself.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import s3_queue  # noqa: E402
+from s3_queue import S3Transient, S3WorkQueue  # noqa: E402
+
+STATES = ('on', 'stopped', 'done')
+CAPS = ('none', 'claimed', 'certified', 'weaker', 'large')
+ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
+LABEL_RE = re.compile(r'[A-Za-z0-9._-]{1,24}')
+COMMIT_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,99}')
+QUEUE_RE = re.compile(r's3://[A-Za-z0-9.-]+(/[A-Za-z0-9._-]+)+')
+PATH_RE = re.compile(r'[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*')
+ENUM_Q_RE = re.compile(r'ENUM_Q_[A-Z0-9_]{1,40}')
+T_LIMIT = 20
+
+# Everything a job may contain, with the value used when it is left out.
+DEFAULTS = {
+    'v': 1, 'id': None, 'state': 'on', 'proof': False, 't_min': None, 't_max': None,
+    'caps_mode': 'certified', 'sub_timeout': 120, 'priority': 0, 'nodes': [],
+    'shared': True, 'queue': '', 'kind': '', 'by': '', 'searcher': '', 'verifier': '',
+    'survivors': '', 'per_cell': 0,
+    'enum_q': {}, 'created_ts': 0, 'started_ts': 0, 'note': '',
+}
+
+
+class BadJob(ValueError):
+    pass
+
+
+def _int(job, name, lo, hi):
+    v = job[name]
+    if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+        raise BadJob(f'{name} must be a whole number from {lo} to {hi}, not {v!r}')
+
+
+def check(raw):
+    """The job with defaults filled in, or BadJob. Both the command that writes a
+    job and the node that reads it call this, so a hand-edited or damaged object
+    cannot start anything the command would have refused."""
+    if not isinstance(raw, dict):
+        raise BadJob('a job must be a JSON object')
+    extra = sorted(set(raw) - set(DEFAULTS))
+    if extra:
+        raise BadJob(f'unknown field(s): {", ".join(extra)}')
+    job = dict(DEFAULTS, **raw)
+    if job['v'] != 1:
+        raise BadJob(f'job format {job["v"]!r} is not known here')
+    if not isinstance(job['id'], str) or not ID_RE.fullmatch(job['id']):
+        raise BadJob(f'id {job["id"]!r}: use 1-64 letters, digits, . _ or -, '
+                     'starting with a letter or digit')
+    if job['state'] not in STATES:
+        raise BadJob(f'state must be one of {", ".join(STATES)}')
+    for name in ('proof', 'shared'):
+        if not isinstance(job[name], bool):
+            raise BadJob(f'{name} must be true or false')
+    _int(job, 't_min', 1, T_LIMIT)
+    _int(job, 't_max', job['t_min'], T_LIMIT)
+    _int(job, 'sub_timeout', 1, 86400)
+    _int(job, 'priority', -100, 100)
+    _int(job, 'per_cell', 0, 10 ** 6)
+    _int(job, 'created_ts', 0, 2 ** 40)
+    _int(job, 'started_ts', 0, 2 ** 40)
+    if job['caps_mode'] not in CAPS:
+        raise BadJob(f'caps_mode must be one of {", ".join(CAPS)}')
+    if not isinstance(job['nodes'], list) or \
+            not all(isinstance(n, str) and ID_RE.fullmatch(n) for n in job['nodes']):
+        raise BadJob('nodes must be a list of node names')
+    for name, rx in (('kind', LABEL_RE), ('by', LABEL_RE),
+                     ('searcher', COMMIT_RE), ('verifier', COMMIT_RE),
+                     ('survivors', PATH_RE)):
+        if not isinstance(job[name], str) or (job[name] and not rx.fullmatch(job[name])):
+            raise BadJob(f'bad {name}: {job[name]!r}')
+    if not isinstance(job['note'], str) or len(job['note']) > 200:
+        raise BadJob('note must be text of at most 200 characters')
+    if not isinstance(job['enum_q'], dict) or not all(
+            ENUM_Q_RE.fullmatch(str(k)) and isinstance(v, str)
+            and re.fullmatch(r'[A-Za-z0-9._-]{0,40}', v) for k, v in job['enum_q'].items()):
+        raise BadJob('enum_q must map ENUM_Q_... names to short plain values')
+
+    # What keeps test work out of the proof, whatever the rest of the job says.
+    if job['proof']:
+        if not isinstance(job['queue'], str) or not QUEUE_RE.fullmatch(job['queue']):
+            raise BadJob('a proof job needs its proof queue: s3://<bucket>/queue/<name>')
+        if 'test-runs' in job['queue'].split('/'):
+            raise BadJob('a proof job cannot use a test queue: its done marks would '
+                         'make the proof skip cells')
+        for name, want in (('caps_mode', 'certified'), ('searcher', ''), ('verifier', ''),
+                           ('enum_q', {}), ('survivors', ''), ('shared', True)):
+            if job[name] != want:
+                raise BadJob(f'a proof job cannot change {name}; use a test job')
+    elif job['queue']:
+        raise BadJob('a test job has its own queue; only a proof job names one')
+    if job['survivors'] and job['shared']:
+        raise BadJob('a checker run is done by one node: it needs "shared": false')
+    return job
+
+
+def test_queue(jobs_uri, job_id):
+    return f'{jobs_uri.rstrip("/").rsplit("/", 1)[0]}/test-runs/{job_id}'
+
+
+def queue_of(jobs_uri, job):
+    """The queue holding the job's cells, or '' for a job one node does alone."""
+    if job['proof']:
+        return job['queue']
+    return test_queue(jobs_uri, job['id']) if job['shared'] else ''
+
+
+# node.env settings that a job replaces. Dropped first, so nothing left over from
+# an earlier use of the node reaches the job.
+REPLACED = ('PISOT_MODE', 'PISOT_RUN_MODE', 'PISOT_SPECULATIVE_RUN_ID', 'PISOT_T_MIN', 'PISOT_T_MAX',
+            'PISOT_CAPS_MODE', 'PISOT_SUB_TIMEOUT', 'PISOT_SHARD', 'PISOT_HOLD', 'PISOT_JOBS')
+
+
+def child_env(env, node, job_id):
+    out = {k: v for k, v in env.items() if k not in REPLACED and not k.startswith('PISOT_TEST_')}
+    # The node name is always set: without it run.sh would read node.env again and
+    # undo everything below.
+    out.update(PISOT_NODE_NAME=node, PISOT_JOBS='', PISOT_POST='off', PISOT_JOB_ID=job_id,
+               PISOT_POWEROFF_WHEN_DONE='0', PISOT_POWEROFF_WHEN_IDLE='0')
+    return out
+
+
+def job_env(env, node, jobs_uri, job):
+    """The environment in which run.sh does this job and then exits."""
+    out = child_env(env, node, job['id'])
+    for k in [k for k in out if k.startswith('ENUM_Q_')]:
+        del out[k]              # every node must search a job the same way
+    out.update(PISOT_T_MIN=str(job['t_min']), PISOT_T_MAX=str(job['t_max']),
+               PISOT_CAPS_MODE=job['caps_mode'], PISOT_SUB_TIMEOUT=str(job['sub_timeout']),
+               PISOT_STARTUP_BENCH='0',
+               # Other jobs may be waiting: do not sit an hour on cells other nodes hold.
+               PISOT_HELD_WAIT_SEC='60')
+    if job['proof']:
+        out.update(PISOT_MODE='proof', PISOT_S3_QUEUE=job['queue'])
+        return out
+    out.update(PISOT_MODE='speculative', PISOT_SPECULATIVE_RUN_ID=job['id'],
+               PISOT_TEST_SHARED='1' if job['shared'] else '0',
+               PISOT_TEST_QUEUE=queue_of(jobs_uri, job),
+               PISOT_TEST_KIND=job['kind'], PISOT_TEST_BY=job['by'],
+               PISOT_TEST_SEARCHER=job['searcher'], PISOT_TEST_VERIFIER=job['verifier'],
+               PISOT_TEST_SURVIVORS=job['survivors'], PISOT_TEST_PER_CELL=str(job['per_cell']))
+    out.update(job['enum_q'])
+    return out
+
+
+def order(job):
+    """Highest priority first, then oldest."""
+    return (-job['priority'], job['created_ts'], job['id'])
+
+
+class JobStore:
+    """The job list in S3. Changes are conditional on what was read, so two
+    writers cannot undo each other."""
+
+    def __init__(self, uri, client=None):
+        if not QUEUE_RE.fullmatch(uri.rstrip('/')):
+            raise BadJob(f'PISOT_JOBS must look like s3://<bucket>/queue/jobs, not {uri!r}')
+        self.uri = uri.rstrip('/')
+        self.q = S3WorkQueue(self.uri, client=client)
+        self._cache = {}     # job id -> (etag, job or BadJob)
+
+    def _list(self, sub):
+        """{name: etag}. Raises S3Transient when S3 cannot be read: an outage must
+        never look like an empty list, which would stop every running job."""
+        prefix, out, token = f'{self.q.prefix}/{sub}/', {}, None
+        while True:
+            try:
+                if self.q.s3 is not None:
+                    kw = {'ContinuationToken': token} if token else {}
+                    r = self.q.s3.list_objects_v2(Bucket=self.q.bucket, Prefix=prefix, **kw)
+                else:
+                    cmd = [self.q.aws, 's3api', 'list-objects-v2', '--bucket', self.q.bucket,
+                           '--prefix', prefix, '--output', 'json']
+                    p = subprocess.run(cmd + (['--continuation-token', token] if token else []),
+                                       capture_output=True, text=True, timeout=30, check=False)
+                    if p.returncode != 0:
+                        raise S3Transient((p.stderr or '').strip()[:200] or 'list failed')
+                    r = json.loads(p.stdout) if p.stdout.strip() else {}
+            except S3Transient:
+                raise
+            except Exception as e:
+                raise S3Transient(f'list {sub}: {e!r}'[:200]) from e
+            for o in r.get('Contents') or []:
+                name = o['Key'][len(prefix):]
+                if name.endswith('.json') and '/' not in name:
+                    out[name[:-5]] = o.get('ETag')
+            token = r.get('NextContinuationToken') if r.get('IsTruncated') else None
+            if not token:
+                return out
+
+    def _key(self, sub, name):
+        return f'{self.q.prefix}/{sub}/{name}.json'
+
+    def _read(self, sub, name):
+        return self.q._get_json_with_etag(self._key(sub, name))
+
+    def _write(self, sub, name, obj, **cond):
+        return self.q._put(self._key(sub, name), json.dumps(obj, indent=1).encode(), **cond)
+
+    def jobs(self):
+        """({id: job}, {id: why it was refused}). Reads only what changed. A job that
+        cannot be read just now is reported as last seen."""
+        good, bad = {}, {}
+        for name, tag in self._list('spec').items():
+            old = self._cache.get(name)
+            if old is None or tag is None or old[0] != tag:
+                raw, _ = self._read('spec', name)
+                if raw is not None:
+                    try:
+                        job = check(raw)
+                        if job['id'] != name:
+                            raise BadJob(f'the file is named {name}, the job {job["id"]}')
+                    except BadJob as e:
+                        job = e
+                    old = self._cache[name] = (tag, job)
+            if old is None:
+                bad[name] = 'could not be read'
+            elif isinstance(old[1], BadJob):
+                bad[name] = str(old[1])
+            else:
+                good[name] = old[1]
+        return good, bad
+
+    def get(self, job_id):
+        raw, _ = self._read('spec', job_id)
+        return None if raw is None else check(raw)
+
+    def add(self, job):
+        """Create the job. False if the id is taken (or S3 refused the write)."""
+        return self._write('spec', job['id'], check(job), if_none_match=True)
+
+    def change(self, job_id, edit, tries=5):
+        """edit(job) -> changed job, or None for no change. Returns the job as it is
+        afterwards; raises S3Transient if it cannot be read or written."""
+        for _ in range(tries):
+            raw, etag = self._read('spec', job_id)
+            if raw is not None and etag:
+                new = edit(check(raw))
+                if new is None:
+                    return check(raw)
+                if self._write('spec', job_id, check(new), if_match=etag):
+                    return check(new)
+            time.sleep(0.2)
+        raise S3Transient(f'job {job_id} could not be read or changed')
+
+    def finish(self, job_id, started_ts):
+        """Mark done, unless someone stopped or restarted the job meanwhile."""
+        return self.change(job_id, lambda j: dict(j, state='done')
+                           if j['state'] == 'on' and j['started_ts'] == started_ts else None)
+
+    # A job with "shared": false keeps its progress on one node, so the first node to
+    # take it keeps it, also when it is stopped and started again.
+    def owner(self, job_id):
+        raw, _ = self._read('claims', job_id)
+        return raw.get('node') if isinstance(raw, dict) else None
+
+    def claim(self, job_id, node):
+        if self._write('claims', job_id, {'node': node, 'ts': int(time.time())}, if_none_match=True):
+            return True
+        return self.owner(job_id) == node
+
+    def release(self, job_id):
+        self.q._delete(self._key('claims', job_id))
+
+    def report(self, node, info):
+        return self._write('nodes', node, dict(info, node=node, ts=int(time.time())))
+
+    def nodes(self):
+        out = {}
+        for name in self._list('nodes'):
+            raw, _ = self._read('nodes', name)
+            if isinstance(raw, dict):
+                out[name] = raw
+        return out
+
+
+def queue_state(queue_uri, lease_ttl=1800, client=None, now=None):
+    """(finished cells, is a claimed cell free to take?) for a job whose remaining
+    cells were all held by other nodes. Freed cells have a lease that was released
+    (ts 0) or has run out."""
+    q = S3WorkQueue(queue_uri, lease_ttl=lease_ttl, client=client)
+    now = time.time() if now is None else now
+    done = q.list_done()
+    for name in q._list_keys('claims'):
+        if name in done:
+            continue
+        lease = q._get_json(q._k('claims', name))
+        if lease and now - float(lease.get('ts', 0) or 0) > lease_ttl:
+            return len(done), True
+    return len(done), False
+
+
+__all__ = ['BadJob', 'JobStore', 'S3Transient', 'check', 'child_env', 'job_env', 'order',
+           'queue_of', 'queue_state', 's3_queue', 'test_queue']

@@ -71,7 +71,8 @@ def main(argv):
                     if key.startswith(prefix) and not name.endswith('.tmp'):
                         ts = datetime.datetime.fromtimestamp(os.path.getmtime(p),
                                                              datetime.timezone.utc)
-                        found.append({'Key': key, 'LastModified': ts.isoformat()})
+                        found.append({'Key': key, 'LastModified': ts.isoformat(),
+                                      'ETag': etag(p)})
             print(json.dumps({'Contents': found} if found else {}))
             return 0
         if cmd == ['s3', 'cp']:
