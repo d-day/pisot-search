@@ -337,15 +337,21 @@ def _compact_row(r):
     raw = [s.get('lll_status') for s in surv]
     key = (r.get('case'), r.get('t'), r.get('delta'), r.get('L'))
     und = []
+    und_beta = []
+    found = []
     for i, s in enumerate(surv):
-        if raw[i] not in ('EMPTY', 'FOUND'):
+        if raw[i] == 'FOUND':
+            found.append((i, s.get('beta')))
+        elif raw[i] != 'EMPTY':
             try:
                 und.append((i, _surv_key(key, s.get('Q') or ())))
             except (TypeError, ValueError):
                 und.append((i, None))  # malformed row: no recheck can match
+            und_beta.append(s.get('beta'))
     out = {'case': key[0], 't': key[1], 'delta': key[2], 'L': key[3],
            'Q_count': r.get('Q_count'), 'n_surv': len(surv),
            'nodes': _row_nodes(r), 'raw': raw, 'und': und,
+           'und_beta': und_beta, 'found': found, 'd': r.get('d'),
            'n_empty': sum(1 for x in raw if x == 'EMPTY'),
            'n_found': sum(1 for x in raw if x == 'FOUND')}
     sp = r.get('split')
@@ -359,6 +365,22 @@ def _compact_row(r):
         # Nothing left to resolve: the fingerprint is final, drop the list.
         _row_fingerprint(out, ())
         out['raw'] = None
+    return out
+
+
+def _valid_cells(crows, resolved):
+    """FOUND survivors (inline, or settled FOUND by recheck evidence) with
+    their cell, degree and beta, in ledger and survivor order."""
+    out = []
+    for cr in crows:
+        hits = list(cr['found'])
+        hits += [(i, beta) for (i, k), beta in zip(cr['und'], cr['und_beta'])
+                 if resolved.get(k) == 'FOUND']
+        degree = cr['d'] or _degree_d(cr['case'], cr['t'], cr['delta'])
+        for _, beta in sorted(hits, key=lambda h: h[0]):
+            out.append({'case': cr['case'], 't': cr['t'],
+                        'delta': cr['delta'], 'L': cr['L'],
+                        'degree': degree, 'beta': beta})
     return out
 
 
@@ -573,7 +595,7 @@ class ActionFeed:
         self.recent_limit = max(1, int(recent_limit))
         self.state = {'dev': None, 'ino': None, 'offset': None,
                       'counts': {name: 0 for name in ACTION_NAMES},
-                      'recent': []}
+                      'recent': [], 'since_ts': int(time.time())}
         try:
             with open(self.state_path) as f:
                 saved = json.load(f)
@@ -629,7 +651,8 @@ class ActionFeed:
             st = os.stat(self.path)
         except OSError:
             return {'counts': dict(self.state['counts']),
-                    'recent': list(self.state['recent'])}
+                    'recent': list(self.state['recent']),
+                    'since_ts': self.state.get('since_ts')}
         offset = self.state.get('offset')
         seed = False
         if offset is None:
@@ -660,7 +683,8 @@ class ActionFeed:
             self.state.update(where)
             self._save()
         return {'counts': dict(self.state['counts']),
-                'recent': list(self.state['recent'])}
+                'recent': list(self.state['recent']),
+                'since_ts': self.state.get('since_ts')}
 
 
 def _checkpoint_state(key, ck_keys, done_keys):
@@ -727,6 +751,10 @@ def collect_state():
     done_keys = {(r['case'], r['t'], r['delta'], r['L']) for r in rows}
     done_keys |= _queue_done_keys()
 
+    resolved = recert_resolved()
+    # Identity of FOUND survivors, so the dashboard can tell the expected
+    # degree-38 witness (A17 d1 L1) from an unexpected valid Pisot.
+    valid_cells = _valid_cells(rows, resolved)
     tot_surv_done = sum(r['n_surv'] for r in rows)
     dead_done = sum(r['n_empty'] for r in rows)
     valid_done = sum(r['n_found'] for r in rows)
@@ -830,6 +858,7 @@ def collect_state():
         'surv_active': tot_surv_active,
         'dead_pisots': dead_done + dead_active,
         'valid_pisots': valid_done + valid_active,
+        'valid_cells': valid_cells,
         'pending_lll': pend_done + pend_active,
         'active_nodes': active_nodes,
         'done_nodes': done_nodes,
@@ -839,7 +868,7 @@ def collect_state():
         'coverage_by_t': cov_by_t,
         'coverage_cells': coverage_cells,
         'certificate_by_t': _certificate_from_compact(
-            rows, done_keys, capped, recert_resolved(), expected_for),
+            rows, done_keys, capped, resolved, expected_for),
         'run_mode': normalize_run_mode(),
     }
 
@@ -1508,6 +1537,12 @@ def main():
             'surv_active': st['surv_active'],
             'dead_pisots': st['dead_pisots'],
             'valid_pisots': st['valid_pisots'],
+            'valid_cells': st.get('valid_cells', []),
+            # Per-service budget cap, set by ops (same value on every node
+            # of the service). Absent = unknown; dashboard shows no bar.
+            'budget_cap_usd': (float(os.environ['PISOT_SERVICE_BUDGET_USD'])
+                               if os.environ.get('PISOT_SERVICE_BUDGET_USD')
+                               else None),
             'pending_lll': st['pending_lll'],
             'active_nodes': st['active_nodes'],
             'coverage_by_t': st['coverage_by_t'],
