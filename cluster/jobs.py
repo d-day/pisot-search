@@ -138,8 +138,7 @@ def check(raw):
             raise BadJob('a proof job cannot use a test queue: its done marks would '
                          'make the proof skip cells')
         for name, want in (('caps_mode', 'certified'), ('searcher', ''), ('verifier', ''),
-                           ('enum_q', {}), ('survivors', ''), ('shared', True),
-                           ('cells', [])):
+                           ('enum_q', {}), ('survivors', ''), ('shared', True)):
             if job[name] != want:
                 raise BadJob(f'a proof job cannot change {name}; use a test job')
     elif job['queue']:
@@ -163,7 +162,8 @@ def queue_of(jobs_uri, job):
 # node.env settings that a job replaces. Dropped first, so nothing left over from
 # an earlier use of the node reaches the job.
 REPLACED = ('PISOT_MODE', 'PISOT_RUN_MODE', 'PISOT_SPECULATIVE_RUN_ID', 'PISOT_T_MIN', 'PISOT_T_MAX',
-            'PISOT_CAPS_MODE', 'PISOT_SUB_TIMEOUT', 'PISOT_SHARD', 'PISOT_HOLD', 'PISOT_JOBS')
+            'PISOT_CAPS_MODE', 'PISOT_SUB_TIMEOUT', 'PISOT_SHARD', 'PISOT_HOLD', 'PISOT_JOBS',
+            'PISOT_ONLY_CELLS')
 
 
 def child_env(env, node, job_id):
@@ -187,6 +187,10 @@ def job_env(env, node, jobs_uri, job):
                PISOT_HELD_WAIT_SEC='60')
     if job['proof']:
         out.update(PISOT_MODE='proof', PISOT_S3_QUEUE=job['queue'])
+        if job['cells']:
+            # A filter on what this node claims; the queue's other cells are not touched.
+            # (A test job instead gives its worker a list that excludes them.)
+            out['PISOT_ONLY_CELLS'] = ','.join(job['cells'])
         return out
     out.update(PISOT_MODE='speculative', PISOT_SPECULATIVE_RUN_ID=job['id'],
                PISOT_TEST_SHARED='1' if job['shared'] else '0',

@@ -67,13 +67,19 @@ class Format(unittest.TestCase):
         env = J.job_env({'PISOT_TEST_CELLS': 'A8.0.2'}, 'n1', URI, good)
         self.assertEqual(env['PISOT_TEST_CELLS'], 'B9.1.3,A10.0.2')
         self.assertEqual(J.job_env({'PISOT_TEST_CELLS': 'A8.0.2'}, 'n1', URI, J.check(job()))['PISOT_TEST_CELLS'], '')
-        self.assertNotIn('PISOT_TEST_CELLS', J.job_env({}, 'n1', URI, J.check(job(proof=True, queue=PROOF_Q))))
+        # A proof job: a filter on what the node claims, never the list that excludes cells.
+        old = {'PISOT_ONLY_CELLS': 'A8.0.2', 'PISOT_EXCLUSIONS': ''}
+        env = J.job_env(old, 'n1', URI, J.check(job(proof=True, queue=PROOF_Q, cells=['B9.1.3'])))
+        self.assertEqual((env['PISOT_ONLY_CELLS'], env['PISOT_MODE']), ('B9.1.3', 'proof'))
+        self.assertNotIn('PISOT_TEST_CELLS', env)
+        for plain in (job(proof=True, queue=PROOF_Q), job()):
+            self.assertNotIn('PISOT_ONLY_CELLS', J.job_env(old, 'n1', URI, J.check(plain)))
         for kw in (dict(cells='B9.1.3'), dict(cells=['B9.1']), dict(cells=['C9.1.3']), dict(cells=['B9.2.3']),
                    dict(cells=['B9.1.1']), dict(cells=['B9.1.61']), dict(cells=['B09.1.3']), dict(cells=[['B', 9, 1, 3]]),
                    dict(cells=['B9.1.3', 'B9.1.3']), dict(cells=['B10.1.3']), dict(cells=['B9.1.3 ']),
                    dict(cells=['B9.1.3'], caps_mode='none'), dict(cells=['B9.1.3'], caps_mode='large'),
                    dict(cells=['B9.1.3'], shared=False, survivors='analysis/s.jsonl'),
-                   dict(cells=['B9.1.3'], proof=True, queue=PROOF_Q),
+                   dict(cells=['B9.1.3'], proof=True, queue=PROOF_Q, caps_mode='none'),
                    dict(cells=['B9.1.%d' % L for L in range(2, 61)] * 7)):
             with self.subTest(kw), self.assertRaises(J.BadJob):
                 J.check(job(**kw))
@@ -418,7 +424,6 @@ class Nodes(unittest.TestCase):
         self.assertIn('3 cell(s) only', self.ok('list'))
         self.assertNotEqual(self.job('start', 'c1', '--cells', 'A9.0.2').returncode, 0)      # settings are fixed
         self.assertNotEqual(self.job('start', 'c2', '--cells', 'B9.1.4', '--t', '10').returncode, 0)
-        self.assertNotEqual(self.job('start', 'c3', '--cells', 'B9.1.4', '--proof', '--queue', PROOF_Q).returncode, 0)
         self.node()
         self.until('n1 c1 started')
         seen = self.seen('n1', 'c1')
@@ -433,6 +438,29 @@ class Nodes(unittest.TestCase):
         self.write('end.c1', '0')
         self.until('n1 all started')
         self.assertNotIn('PISOT_EXCLUSIONS', self.seen('n1', 'all')['env'])
+
+    def test_a_proof_job_for_some_cells_only_limits_what_the_node_claims(self):
+        self.ok('start', 'p1', '--cells', 'B13.1.7', 'A12.1.3', '--proof', '--queue', PROOF_Q)
+        self.assertEqual(self.store.get('p1')['cells'], ['A12.1.3', 'B13.1.7'])
+        self.node()
+        self.until('n1 p1 started')
+        seen = self.seen('n1', 'p1')
+        argv = seen['argv']
+        self.assertEqual(argv[argv.index('--only-cells') + 1], 'A12.1.3,B13.1.7')
+        self.assertIn(PROOF_Q, argv)
+        self.assertNotIn('--test-run', argv)
+        self.assertEqual(seen['env']['PISOT_RUN_MODE'], 'proof')
+        # Nothing tells the worker that the other cells are excluded.
+        self.assertNotIn('PISOT_EXCLUSIONS', seen['env'])
+        self.assertFalse([k for k in seen['env'] if k.startswith('PISOT_TEST_') and seen['env'][k]])
+        # Its cells done is not the lines done: the whole t=12-13 still runs afterwards.
+        self.ok('start', 'whole', '--t', '12-13', '--proof', '--queue', PROOF_Q)
+        self.write('end.p1', '0')
+        self.state('p1', 'done')
+        with open(os.path.join(self.t, 'data', 'n1', 'job_done')) as f:
+            self.assertIn('|only=A12.1.3,B13.1.7', f.read())
+        self.until('n1 whole started')
+        self.assertNotIn('--only-cells', self.seen('n1', 'whole')['argv'])
 
     def test_hold_still_means_no_work(self):
         self.ok('start', 'a', '--t', '9')

@@ -940,6 +940,50 @@ def test_two_nodes_share_a_run():
         fleet.close()
 
 
+def test_a_worker_told_only_some_cells_leaves_the_rest_pending():
+    """--only-cells is a filter on what a worker claims. The cells it does not name
+    stay in the queue untouched: no claim, no done mark, not excluded. Another worker
+    without the filter then does exactly those."""
+    if not _can_run_workers():
+        return
+    fleet = Fleet()
+    try:
+        mine = {('A', 8, 0, 2), ('B', 8, 1, 2)}
+        names = {f'{c}_{t}_d{d}_L{L}' for c, t, d, L in mine}
+        queue = os.path.join(fleet.bucket, 'bucket', 'queue', 't12-13', 'test-runs', RUN)
+
+        def marks(sub):
+            d = os.path.join(queue, sub)
+            return {n[:-5] for n in os.listdir(d) if n.endswith('.json')} if os.path.isdir(d) else set()
+
+        def finished(node):
+            with open(os.path.join(fleet.dir(node), 'results.jsonl')) as f:
+                return {(r['case'], r['t'], r['delta'], r['L']) for r in map(json.loads, f)}
+
+        p = fleet.start('n1', '--only-cells', 'A8.0.2,B8.1.2,B8.1.59')
+        assert p.wait(timeout=300) == 0, fleet.log('n1')
+        assert finished('n1') == mine, finished('n1')
+        assert marks('done') == names, marks('done')
+        assert marks('claims') <= names, marks('claims')          # nothing else was ever claimed
+        claimed = {(e['case'], e['t'], e['delta'], e['L']) for e in fleet.events('n1') if e['event'] == 'task_claim'}
+        assert claimed == mine, claimed
+        with open(os.path.join(fleet.tmp, 'n1.log')) as f:
+            assert 'only_cells: B8.1.59 is' in f.read()     # a named cell it cannot do is said
+
+        p = fleet.start('n2')
+        assert p.wait(timeout=300) == 0, fleet.log('n2')
+        assert finished('n2') == set(SMALL) - mine, finished('n2')
+        assert len(marks('done')) == len(SMALL), marks('done')
+
+        bad = fleet.start('n3', '--only-cells', 'B8.1', shared=False)
+        assert bad.wait(timeout=60) != 0 and 'CASE T.DELTA.L' in fleet.log('n3'), fleet.log('n3')
+        fleet.assert_proof_untouched()
+        print('[ok] a worker told 2 cells did those 2 and claimed nothing else; '
+              f'a second worker did the other {len(SMALL) - 2}')
+    finally:
+        fleet.close()
+
+
 def test_a_node_added_with_other_settings_is_refused():
     """A node joining a shared run partway must use the run's ENUM_Q settings,
     so a run never mixes a tree searched with a cut and one searched without."""

@@ -185,7 +185,7 @@ def parser():
     p.add_argument('id')
     p.add_argument('--t', type=t_range, help='what to search: 9 or 12-13')
     p.add_argument('--cells', nargs='+', action='append', metavar='CELL',
-                   help='only these cells, test jobs only: B13.1.7 is case B, t=13, delta 1, L=7. '
+                   help='only these cells: B13.1.7 is case B, t=13, delta 1, L=7. '
                         'Without --t the lines come from the cells')
     p.add_argument('--proof', action='store_true', help='counts toward the proof (needs --queue)')
     p.add_argument('--queue', help='the proof queue of a proof job')
