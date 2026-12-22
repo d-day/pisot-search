@@ -73,16 +73,21 @@ Review these first. If one is wrong, the search may have skipped a real Pisot po
 - **Claim:** in B1, if a charged Cohn–Kumar test shows |Q(1)| ≥ 1 is impossible at depth 1, then Q(1) = 0 throughout that subtree, which fixes E_t.
 - **Used:** `enum_q` v0.6.3, on by default in B1 (`phi3_forces_q1_zero`).
 - **Read:** the code and comments around `phi3_forces_q1_zero` in `enum_q.c`; summary in [docs/DESIGN_SUMMARY.md](DESIGN_SUMMARY.md).
-- **Gap:** no write-up of the argument exists. Floating-point test with a margin.
-- **Status:** not reviewed.
+- **Read:** the argument is now written up in [reviews/A7_phi3_forced_q1.md](reviews/A7_phi3_forced_q1.md).
+- **Check:** `python3 analysis/enum_cuts/phi3_check.py`.
+- **Gap found:** one term of the test is (μ/2) log L where the argument gives μ log L, so the test fires on slices where nothing is proved. Fixed in PR [#128](https://github.com/d-day/pisot-search/pull/128), merged 2026-12-22.
+- **Open:** 98 slices in the uncapped cells for t = 12 to 17 were forced without proof. 25 were rerun and gave no Q, including all those in cells already in the ledger. 73 are open; the review lists them.
+- **Status:** reviewed 2026-12-22 (Fable), gap found. A second reviewer for the corrected inequality would help.
 
 ### 8. ASTRA mass-moment prefix prune — commit `55702cd` (no PR)
 
 - **Claim:** a Fourier-minorant bound on mass moments excludes prefixes.
 - **Used:** `enum_q` v0.5, on automatically at L ≥ 7 (`astra_dfs`, `astra_mode_prune`; `ENUM_Q_ASTRA` controls it).
 - **Read:** the code around `astra_dfs` in `enum_q.c`.
-- **Gap:** no write-up found.
-- **Status:** not reviewed.
+- **Read:** the argument is now written up in [reviews/A8_astra_mass_moment.md](reviews/A8_astra_mass_moment.md).
+- **Check:** `python3 analysis/enum_cuts/astra_moment_check.py planted` and `... replay`.
+- **Gap:** none found in the argument. The walk runs in double precision with fixed tolerances; those margins are measured, not proved.
+- **Status:** reviewed 2026-12-22 (Fable), no gap found in the argument.
 
 ### 9. Direct test of the polynomials ASTRA's walk leaves — PR [#103](https://github.com/d-day/pisot-search/pull/103)
 
@@ -118,3 +123,5 @@ Lower priority. These are unrefereed results, not inputs to the search.
 | Date | Item | Reviewer | Outcome | Link |
 |---|---|---|---|---|
 | 2026-12-22 | A.2 ASTRA exact verifier | Fable | No gap found. Two assertion-dependent checks hardened. Second reviewer still wanted | [reviews/A2_astra_exact_verifier.md](reviews/A2_astra_exact_verifier.md) |
+| 2026-12-22 | A.7 MUSE Φ₃ forced Q(1) = 0 | Fable | **Gap found:** wrong constant in the test, fixed in PR #128. 25 of 98 affected slices rerun, no Q lost; 73 open | [reviews/A7_phi3_forced_q1.md](reviews/A7_phi3_forced_q1.md) |
+| 2026-12-22 | A.8 ASTRA mass-moment prune | Fable | No gap found in the argument. Floating-point margins measured, not proved | [reviews/A8_astra_mass_moment.md](reviews/A8_astra_mass_moment.md) |
