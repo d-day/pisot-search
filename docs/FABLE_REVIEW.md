@@ -48,8 +48,8 @@ Review these first. If one is wrong, the search may have skipped a real Pisot po
 - **Claim:** every monic (L = 1) unit denominator is covered by the exact cyclotomic sieve, so L = 1 needs no search.
 - **Used:** the worker searches only L ≥ 2 (`worker.py`, `range(2, 61)`).
 - **Read:** [docs/ASTRA-Round-2.md](ASTRA-Round-2.md) §3.
-- **Check:** `cyclo2.py` inside `docs/ASTRA-Round-2.zip`.
-- **Status:** not reviewed.
+- **Check:** `cyclo2.py` inside `docs/ASTRA-Round-2.zip`, and `python3 analysis/astra/l1_check.py formulas`, `sieve`, `premises` (the formulas against exact values, the enumeration redone separately, and the lemma tested on real Pisot polynomials).
+- **Status:** reviewed 2026-12-22 by Fable, no gap found: [reviews/A4_L1_uniqueness.md](reviews/A4_L1_uniqueness.md). For trace −2 up to degree 37 the sieve alone is enough. The worker skips L = 1 for any trace and degree it is given, which is only justified for its defaults. A second reviewer from another model is still wanted.
 
 ### 5. Integer-lattice tail — PR [#20](https://github.com/d-day/pisot-search/pull/20)
 
@@ -130,3 +130,4 @@ Lower priority. These are unrefereed results, not inputs to the search.
 |---|---|---|---|---|
 | 2026-12-22 | A.2 ASTRA exact verifier | Fable | No gap found. Two assertion-dependent checks hardened. Second reviewer still wanted | [reviews/A2_astra_exact_verifier.md](reviews/A2_astra_exact_verifier.md) |
 | 2026-12-22 | A.1 ASTRA whole-branch L caps | Fable | No gap found. Found that the older caps used at t ≤ 11 are unproven (new item 10) and replaced them with 81 certificates. Second reviewer still wanted | [reviews/A1_astra_L_caps.md](reviews/A1_astra_L_caps.md) |
+| 2026-12-22 | A.4 L = 1 uniqueness | Fable | No gap found. Enumeration redone separately, same result on all 16,085 cases. Second reviewer still wanted | [reviews/A4_L1_uniqueness.md](reviews/A4_L1_uniqueness.md) |
