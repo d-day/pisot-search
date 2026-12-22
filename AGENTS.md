@@ -149,35 +149,25 @@ Apply the style to new documents, and to living documents (this file, `README.md
 - **Public repository:** never commit credentials, account or instance identifiers, private notification topics or personal details.
 - **Branches:** make changes on a branch and open a pull request. Do not push to `main` directly.
 
-## Model routing (DRAFT — do not treat as final)
+## Model routing
 
-> Draft only, added 2026-12-22 at Drew's request. Fable will consider
-> the entire project and provide the exact difficulty matrix; Drew will
-> then push the final version and set all defaults to Sonnet. Until
-> then this section is a proposal, not a standing rule.
+Drew keeps the main session on Sonnet to save credits. Hard work goes to a subagent on a stronger model; the main session does not switch model.
 
-Default to Sonnet 5.6 at medium effort. Sonnet is capable; do not
-escalate by habit.
+- **Where the rules live:** Drew's user-level `~/.claude/CLAUDE.md` and the subagents `math-fable` (Fable) and `hard-opus` (Opus) in `~/.claude/agents/`. They load in every session, also outside this repository. This section is the in-repo summary.
+- **Sonnet:** implementation from a clear spec, dashboard, tests, docs, ops checks, PR preparation and mechanical edits.
+- **`hard-opus`:** ambiguous debugging, design decisions, code review, and planning anything irreversible or fleet-affecting.
+- **`math-fable`:** new cuts, proof steps, judging a prune, survivor characterisation, and the items in [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md).
 
-Before starting a non-trivial task, briefly classify it and, only if
-the mismatch is large, offer to switch model/effort. Do not ask on
-every prompt.
+### Always delegate to `math-fable` here
 
-Stay on Sonnet for: implementation from a clear spec, dashboard/UI
-work, tests, docs, ops checks, summaries, mechanical edits, running
-known commands, PR preparation.
+Anything that changes or judges what the search excludes:
 
-Escalate to Opus 5.6 (5.5 if a safeguard redirects) for: ambiguous
-debugging, architecture/design decisions, reviewing another model's
-work, anything irreversible or fleet-affecting.
+- **Caps and exclusions:** `ASTRA_EXCL_L`, `CLAIMED` and `range(2, 61)` in `worker.py`, and `analysis/root_caps/`.
+- **Cuts in `enum_q.c`:** endpoint-dual, endpoint-first, Φ₃ forcing, ASTRA moment prune, lattice tail, energy-LP and Toeplitz bounds.
+- **Verifiers and certificates:** `analysis/astra/`, `certificates/`, and `decide_astra_candidates` and `astra_exact` in `pisot_solver.py`.
 
-Escalate to Astra 6.3 / Fable for: new mathematical cuts, proof
-steps, independent verification of a claimed result, survivor/
-undecided characterization, judging whether a prune is sound.
+### Rules for delegated work
 
-Never burn Astra/Fable on mechanical work. Never ask Sonnet to
-certify a proof step alone.
-
-When escalating, say in one line: task class, recommended model,
-effort, and why. Then proceed on the user's answer; if they say
-just do it, do it on the current model.
+- **Sonnet never certifies** a proof step or prune on its own; it relays the subagent's verdict and gaps unchanged.
+- **Independence:** Fable wrote items 6, 9 and 10 in `docs/FABLE_REVIEW.md`, so `math-fable` cannot be their independent reviewer. Use `hard-opus` or ASTRA.
+- **Safety redirects:** retry once on the next model down, with the vocabulary note at the top of this file in the brief. Never retry on a stronger model.
