@@ -263,8 +263,8 @@
       </div>
       <a class="pill" href="control.html" style="text-decoration:none">🔒 Control (soon) ↗</a>
       <span id="heartbeat" class="ping-ring" role="img" aria-label="feed heartbeat" title="Beats on each fresh feed publish"></span>
-      <div class="pill gcp"><span id="dotGcp" class="dot"></span><span id="statusGcp">GCP: Loading</span></div>
-      <div class="pill aws"><span id="dotAws" class="dot"></span><span id="statusAws">AWS: Loading</span></div>
+      <div class="pill gcp" id="pillGcp" title="GCP feed"><span id="dotGcp" class="dot"></span><span id="statusGcp">GCP: Loading</span></div>
+      <div class="pill aws" id="pillAws" title="AWS feed"><span id="dotAws" class="dot"></span><span id="statusAws">AWS: Loading</span></div>
     </div>
   </header>
 
@@ -272,22 +272,22 @@
 
   <!-- Combined Totals -->
   <section class="kpis">
-    <div class="card kpi">
+    <div class="card kpi" title="Live nodes/sec, GCP + AWS">
       <div class="kpi-label">Combined Speed</div>
       <div id="kpiNps" class="kpi-val">—</div>
       <div id="kpiNodes" class="kpi-sub">0 nodes active</div>
     </div>
-    <div class="card kpi">
+    <div class="card kpi" title="Enumeration tasks finished, GCP + AWS">
       <div class="kpi-label">Tasks Done</div>
       <div id="kpiDone" class="kpi-val">—</div>
       <div id="kpiDoneSub" class="kpi-sub">GCP + AWS</div>
     </div>
-    <div class="card kpi">
+    <div class="card kpi" title="Survivors / proven EMPTY; valid = FOUND">
       <div class="kpi-label">Survivors / Dead</div>
       <div id="kpiSurv" class="kpi-val">—</div>
       <div id="kpiSurvSub" class="kpi-sub">AM-GM · dead · valid</div>
     </div>
-    <div class="card kpi">
+    <div class="card kpi" title="Cumulative GCP + AWS spend">
       <div class="kpi-label">Total Run Cost</div>
       <div id="kpiCost" class="kpi-val">—</div>
       <div id="kpiElapsed" class="kpi-sub">GCP + AWS</div>
@@ -303,10 +303,10 @@
       </div>
       <div id="gcpNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
       <div class="svc-metrics">
-        <div><div class="sm-lbl">Throughput</div><div id="gcpNps" class="sm-val">—</div><div id="gcpActNodes" class="sm-sub">—</div></div>
-        <div><div class="sm-lbl">Run Cost</div><div id="gcpCost" class="sm-val">—</div><div id="gcpElapsed" class="sm-sub">—</div></div>
-        <div><div class="sm-lbl">Completed</div><div id="gcpDone" class="sm-val">—</div><div id="gcpDoneSub" class="sm-sub">—</div></div>
-        <div><div class="sm-lbl">Surv / Dead</div><div id="gcpSurv" class="sm-val">—</div><div id="gcpSurvSub" class="sm-sub">—</div></div>
+        <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="gcpNps" class="sm-val">—</div><div id="gcpActNodes" class="sm-sub">—</div></div>
+        <div title="Cumulative spend; session/elapsed below"><div class="sm-lbl">Run Cost</div><div id="gcpCost" class="sm-val">—</div><div id="gcpElapsed" class="sm-sub">—</div></div>
+        <div title="Tasks finished; session count below"><div class="sm-lbl">Completed</div><div id="gcpDone" class="sm-val">—</div><div id="gcpDoneSub" class="sm-sub">—</div></div>
+        <div title="Survivors / proven EMPTY; valid = FOUND"><div class="sm-lbl">Surv / Dead</div><div id="gcpSurv" class="sm-val">—</div><div id="gcpSurvSub" class="sm-sub">—</div></div>
       </div>
     </div>
 
@@ -317,10 +317,10 @@
       </div>
       <div id="awsNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
       <div class="svc-metrics">
-        <div><div class="sm-lbl">Throughput</div><div id="awsNps" class="sm-val">—</div><div id="awsActNodes" class="sm-sub">—</div></div>
-        <div><div class="sm-lbl">Run Cost</div><div id="awsCost" class="sm-val">—</div><div id="awsElapsed" class="sm-sub">—</div></div>
-        <div><div class="sm-lbl">Completed</div><div id="awsDone" class="sm-val">—</div><div id="awsDoneSub" class="sm-sub">—</div></div>
-        <div><div class="sm-lbl">Surv / Dead</div><div id="awsSurv" class="sm-val">—</div><div id="awsSurvSub" class="sm-sub">—</div></div>
+        <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="awsNps" class="sm-val">—</div><div id="awsActNodes" class="sm-sub">—</div></div>
+        <div title="Cumulative spend; session/elapsed below"><div class="sm-lbl">Run Cost</div><div id="awsCost" class="sm-val">—</div><div id="awsElapsed" class="sm-sub">—</div></div>
+        <div title="Tasks finished; session count below"><div class="sm-lbl">Completed</div><div id="awsDone" class="sm-val">—</div><div id="awsDoneSub" class="sm-sub">—</div></div>
+        <div title="Survivors / proven EMPTY; valid = FOUND"><div class="sm-lbl">Surv / Dead</div><div id="awsSurv" class="sm-val">—</div><div id="awsSurvSub" class="sm-sub">—</div></div>
       </div>
     </div>
   </section>
@@ -328,13 +328,13 @@
   <!-- Overlapping Dual-Service Sparkline -->
   <section class="card">
     <div class="sec-title">
-      <span>Throughput Sparklines (60s rolling M nodes/s)</span>
+      <span title="Rolling throughput; flat at 0 = offline">Throughput Sparklines (60s rolling M nodes/s)</span>
       <div class="legend mono">
-        <span class="leg-item"><span class="leg-swatch gcp"></span><span id="legGcp" style="color:var(--gcp)">GCP —</span></span>
-        <span class="leg-item"><span class="leg-swatch aws"></span><span id="legAws" style="color:var(--aws)">AWS —</span></span>
+        <span class="leg-item" title="GCP throughput, current (avg)"><span class="leg-swatch gcp"></span><span id="legGcp" style="color:var(--gcp)">GCP —</span></span>
+        <span class="leg-item" title="AWS throughput, current (avg)"><span class="leg-swatch aws"></span><span id="legAws" style="color:var(--aws)">AWS —</span></span>
       </div>
     </div>
-    <svg id="spark" class="chart" viewBox="0 0 400 115" preserveAspectRatio="none"></svg>
+    <svg id="spark" class="chart" title="Throughput, M nodes/s; flat at 0 = offline" viewBox="0 0 400 115" preserveAspectRatio="none"></svg>
   </section>
 
 
@@ -342,23 +342,23 @@
   <section class="heat-card">
     <div class="heat-head">
       <h2>Coverage heatmap — where the proof stands</h2>
-      <span class="heat-hint">t = half-degree · d = 2t+3 · caps_mode=certified</span>
+      <span class="heat-hint" title="Certified caps: excluded cells need no enumeration">t = half-degree · d = 2t+3 · caps_mode=certified</span>
     </div>
     <div class="heat-legend">
-      <span class="li"><span class="sw done"></span>done</span>
-      <span class="li"><span class="sw cert"></span>CERTIFIED <span class="emoji-fixed">🔒</span></span>
-      <span class="li"><span class="sw gcp"></span>active · GCP</span>
-      <span class="li"><span class="sw aws1"></span>active · AWS-E1</span>
-      <span class="li"><span class="sw aws2"></span>active · AWS-E2</span>
-      <span class="li"><span class="sw aws3"></span>active · AWS-W2</span>
-      <span class="li"><span class="sw undspot"></span>undecided</span>
-      <span class="li"><span class="sw test"></span>test</span>
-      <span class="li"><span class="sw pending"></span>pending</span>
-      <span class="li"><span class="sw excluded">✕</span>excluded by branch caps</span>
-      <span class="quad-note">each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1</span>
+      <span class="li" title="Enumerated; not yet certified"><span class="sw done"></span>done</span>
+      <span class="li" title="All cells recorded; every survivor EMPTY"><span class="sw cert"></span>CERTIFIED <span class="emoji-fixed">🔒</span></span>
+      <span class="li" title="Running on GCP now"><span class="sw gcp"></span>active · GCP</span>
+      <span class="li" title="Running on AWS-E1 now"><span class="sw aws1"></span>active · AWS-E1</span>
+      <span class="li" title="Running on AWS-E2 now"><span class="sw aws2"></span>active · AWS-E2</span>
+      <span class="li" title="Running on AWS-W2 now"><span class="sw aws3"></span>active · AWS-W2</span>
+      <span class="li" title="Survivor neither EMPTY nor FOUND; blocks certification"><span class="sw undspot"></span>undecided</span>
+      <span class="li" title="Test/speculative run; never certifies"><span class="sw test"></span>test</span>
+      <span class="li" title="Not started"><span class="sw pending"></span>pending</span>
+      <span class="li" title="Branch cap: no candidate possible; not enumerated"><span class="sw excluded">✕</span>excluded by branch caps</span>
+      <span class="quad-note" title="Quadrant = case A/B × delta 0/1">each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1</span>
     </div>
     <div class="heat-grid" id="heatGrid" role="grid" aria-label="Coverage by half-degree t and L"></div>
-    <div class="peak-caption">▲ L = 4–7 is the peak-cost band — most of the remaining work lives in those four columns</div>
+    <div class="peak-caption" title="Peak-cost columns">▲ L = 4–7 is the peak-cost band — most of the remaining work lives in those four columns</div>
     <div class="event-key" id="heatEventKey" aria-label="Action emoji key and event counts"></div>
     <div class="cell-detail" id="heatDetail" aria-live="polite"></div>
   </section>
@@ -389,7 +389,7 @@
     <section class="eta-card" aria-label="ETA and cost to finish">
       <div class="eta-head">
         <h2>ETA + cost to finish, by half-degree</h2>
-        <span class="eta-hint">work-weighted · ranges, not point estimates</span>
+        <span class="eta-hint" title="Calibrated node ranges ÷ live speed/burn">work-weighted · ranges, not point estimates</span>
       </div>
       <div class="eta-top">
         <div class="burn-stats">
@@ -406,34 +406,34 @@
       <div class="scenario">
         <span class="whatif">What if:</span>
         <div class="seg" role="group" aria-label="Fleet size">
-          <button type="button" data-fleet="1" aria-label="Fleet size 1 times" aria-pressed="true">fleet 1×</button>
-          <button type="button" data-fleet="2" aria-label="Fleet size 2 times" aria-pressed="false">2×</button>
-          <button type="button" data-fleet="4" aria-label="Fleet size 4 times" aria-pressed="false">4×</button>
-          <button type="button" data-fleet="8" aria-label="Fleet size 8 times" aria-pressed="false">8×</button>
+          <button type="button" data-fleet="1" title="Fleet 1×: ETA ÷1, cost unchanged" aria-label="Fleet size 1 times" aria-pressed="true">fleet 1×</button>
+          <button type="button" data-fleet="2" title="Fleet 2×: ETA ÷2, cost unchanged" aria-label="Fleet size 2 times" aria-pressed="false">2×</button>
+          <button type="button" data-fleet="4" title="Fleet 4×: ETA ÷4, cost unchanged" aria-label="Fleet size 4 times" aria-pressed="false">4×</button>
+          <button type="button" data-fleet="8" title="Fleet 8×: ETA ÷8, cost unchanged" aria-label="Fleet size 8 times" aria-pressed="false">8×</button>
         </div>
-        <button type="button" class="cull-btn" id="cullToggle" aria-pressed="false">+ assume a new 2× cull</button>
+        <button type="button" class="cull-btn" id="cullToggle" title="Assume a new cut halves remaining nodes" aria-pressed="false">+ assume a new 2× cull</button>
       </div>
       <div id="etaRows"></div>
       <div class="eta-foot" id="etaFoot"></div>
     </section>
 
     <section class="kpis">
-      <div class="card kpi">
+      <div class="card kpi" title="Live vCPUs and speed per core">
         <div class="kpi-label">Active Fleet</div>
         <div id="bVcpus" class="kpi-val">—</div>
         <div id="bRatePerCore" class="kpi-sub">—</div>
       </div>
-      <div class="card kpi">
+      <div class="card kpi" title="Estimated wall time left for t=12">
         <div class="kpi-label">t=12 Wall ETA</div>
         <div id="bT12Wall" class="kpi-val">—</div>
         <div id="bT12Sub" class="kpi-sub">remaining</div>
       </div>
-      <div class="card kpi">
+      <div class="card kpi" title="Estimated core-hours and spot cost left">
         <div class="kpi-label">t=12 Core-Hrs Left</div>
         <div id="bT12Core" class="kpi-val">—</div>
         <div id="bT12Cost" class="kpi-sub">—</div>
       </div>
-      <div class="card kpi">
+      <div class="card kpi" title="Enumeration engine; speedup vs v0.5">
         <div class="kpi-label">Engine Version</div>
         <div class="kpi-val" style="color:var(--green)">v0.6.1</div>
         <div class="kpi-sub">~5× over v0.5 (B1)</div>
@@ -593,7 +593,9 @@ function nodePill(svc, name, d) {
   const pct = cpu ? Math.max(0, Math.min(100, d.cpu_pct)).toFixed(0) : 0;
   const rgb = svc === 'gcp' ? '56,189,248' : '245,158,11';
   const fill = `background-image:linear-gradient(90deg,rgba(${rgb},0.38) ${pct}%,transparent ${pct}%);`;
-  return `<span class="pill ${svc}" style="padding:2px 7px;font-size:0.68rem;${fill}"><span class="dot ${cls}" style="width:6px;height:6px;"></span>${name} ${vc}${cpu}</span>`;
+  const age = d && d.updated_ts ? Math.max(0, Math.round(Date.now() / 1000 - d.updated_ts)) : null;
+  const tip = `${name}: ${live ? 'live' : d ? 'stale' : 'offline'}${age != null ? ` · feed ${age}s old` : ''}${cpu ? ` · CPU${cpu}` : ''}`;
+  return `<span class="pill ${svc}" title="${tip}" style="padding:2px 7px;font-size:0.68rem;${fill}"><span class="dot ${cls}" style="width:6px;height:6px;"></span>${name} ${vc}${cpu}</span>`;
 }
 
 // A stopped node's feed keeps its last history forever. Once it is no longer
@@ -621,6 +623,7 @@ function renderServiceCard(prefix, d) {
     card.classList.add('offline');
     dot.className = 'dot';
     stEl.textContent = `${label}: Offline`;
+    document.getElementById('pill' + prefix).title = `${label} feed offline`;
     document.getElementById(prefix.toLowerCase() + 'Host').textContent = runningText(prefix.toLowerCase(), null);
     document.getElementById(prefix.toLowerCase() + 'Cpu').textContent = '—';
     document.getElementById(prefix.toLowerCase() + 'Nps').textContent = '—';
@@ -640,6 +643,8 @@ function renderServiceCard(prefix, d) {
   card.classList.toggle('offline', !live);
   dot.className = 'dot ' + (live ? 'live' : 'stale');
   stEl.textContent = live ? `${label}: LIVE · ${ageSec}s` : `${label}: STALE · ${fmtDur(ageSec)}`;
+  document.getElementById('pill' + prefix).title =
+    `${label} feed ${ageSec}s old · ${live ? 'live' : 'stale'}`;
 
   document.getElementById(p + 'Host').textContent = runningText(p, d);
   document.getElementById(p + 'Cpu').textContent = (live && d.cpu_pct != null) ? `CPU ${d.cpu_pct.toFixed(1)}%` : '—';
@@ -733,6 +738,7 @@ function beatHeartbeat(svcs) {
   if (!newest || newest <= lastBeatTs) return;  // stalled feed: no beat
   lastBeatTs = newest;
   const el = document.getElementById('heartbeat');
+  el.title = `Last publish ${Math.max(0, Math.round(Date.now() / 1000 - newest))}s ago · beats on fresh publish`;
   el.classList.remove('beat'); void el.offsetWidth; el.classList.add('beat');
 }
 function renderAll(gcp, aws) {
@@ -888,7 +894,7 @@ function renderAll(gcp, aws) {
       const waitingBadge = a.state === 'waiting_twin'
         ? ` <span class="waiting-badge">⏳ waiting on ${a.waiting_on || 'twin'}</span>` : '';
       return `
-      <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${fullTag} · ${a.label} · ${fmtNodes(a.nodes)} nodes${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'} (Q-cache twin; not frozen)` : ''}${a.frozenMins > 0 ? ` · no progress for ${a.frozenMins}m of live feed time` : ''}">
+      <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${a.frozenMins > 0 ? ` · frozen ${a.frozenMins}m` : ''}">
         <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span></div>
         <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}" style="width:${a.pct.toFixed(1)}%"></div></div>
         <div class="mono" style="text-align:right">
@@ -988,6 +994,20 @@ const ACTION_DEFS = [
   ['recertify', '🔍', 'recertify'], ['fault', '⚠️', 'fault'],
 ];
 const ACTION_EMOJI = Object.fromEntries(ACTION_DEFS.map(([name, emoji]) => [name, emoji]));
+const ACTION_TIPS = {
+  claim: 'Task claimed', steal: 'Stale lease taken over',
+  split: 'Task split', timeout: 'Subtask timed out, will retry/split',
+  qcache: 'Q-cache hit', waiting: 'Waiting on twin',
+  release: 'Task released', complete: 'Task finished',
+  recertify: 'Rechecking undecided survivors', fault: 'Error/quarantine',
+};
+function actionTip(ev) {
+  if (!ev) return 'Normal — no unusual action';
+  const task = ev.case != null && ev.L != null ? ` · ${ev.case}${ev.t} d${ev.delta} L${ev.L}` : '';
+  const ts = Date.parse(ev.ts || '');
+  const age = Number.isFinite(ts) ? ` · ${Math.max(0, Math.round((Date.now() - ts) / 1000))}s ago` : '';
+  return `${ev.action}${task}${age}`;
+}
 let heatSelected = 'proof|12|5';
 let certifiedRows = new Map();  // t -> certified entry from certified_rows.json
 let undecidedRows = new Map();  // t -> complete-but-undecided entry from certified_rows.json
@@ -1074,8 +1094,7 @@ function undecidedRowsMap(doc) {
   return m;
 }
 function certTitle(r) {
-  return `t=${r.t}: ${r.cells} cells, ${r.survivors} survivors all EMPTY ` +
-    `(${r.empty_inline} inline, ${r.empty_recheck} rechecked) · cells ${r.cells_sha256.slice(0, 12)}`;
+  return `t=${r.t}: ${r.cells}/${r.cells} cells · ${r.survivors} survivors EMPTY · ${r.cells_sha256.slice(0, 12)}`;
 }
 function mergeActionCounts(feeds) {
   const counts = Object.fromEntries(ACTION_DEFS.map(([name]) => [name, 0]));
@@ -1092,13 +1111,13 @@ function heatActionSlotHtml(mode, t) {
       const emoji = ev ? (ACTION_EMOJI[ev.action] || '') : '';
       return `<span class="action-slot" style="--slot:${color}" ` +
         `data-action-slot="${mode}|${t}|${node}" ` +
-        `title="${ev ? ev.action : ''}"><span class="${ev ? 'pop' : ''}">${emoji}</span></span>`;
+        `title="${actionTip(ev)}"><span class="${ev ? 'pop' : ''}">${emoji}</span></span>`;
     }).join('') + '</span>';
 }
 function updateHeatActionSlot(key) {
   const ev = heatActionActive.get(key);
   document.querySelectorAll(`[data-action-slot="${key}"]`).forEach(el => {
-    el.title = ev ? ev.action : '';
+    el.title = actionTip(ev);
     const span = el.querySelector('span');
     if (span) {
       span.textContent = ev ? (ACTION_EMOJI[ev.action] || '') : '';
@@ -1164,7 +1183,7 @@ function renderHeatmap(gcp, aws, cov) {
   const counts = mergeActionCounts(feeds);
   document.getElementById('heatEventKey').innerHTML = ACTION_DEFS.map(
     ([name, emoji, label]) =>
-      `<span class="ev"><span class="emo">${emoji}</span>${label} <b>${counts[name]}</b></span>`
+      `<span class="ev" title="${ACTION_TIPS[name]} · count since watcher start"><span class="emo">${emoji}</span>${label} <b>${counts[name]}</b></span>`
   ).join('');
 
   const addAct = (map, feed) => { for (const a of (feed.data.active_tasks || [])) {
@@ -1176,7 +1195,9 @@ function renderHeatmap(gcp, aws, cov) {
     }
     const k = `${t}|${L}|${cs}${dl}`;
     if (!map.has(k)) map.set(k, []);
-    map.get(k).push({ tag: a.svcTag || feed.tag, pct: a.pct || 0, nodes: a.nodes || 0 });
+    map.get(k).push({ tag: a.svcTag || feed.tag, pct: a.pct || 0, nodes: a.nodes || 0,
+                      done: a.done, total: a.total, surv: a.surv,
+                      dead: a.dead_pisots || 0, valid: a.valid_pisots || 0 });
   }};
   const act = new Map(), testAct = new Map();
   for (const feed of proofFeeds) if (isLive(feed.data)) addAct(act, feed);
@@ -1221,19 +1242,36 @@ function renderHeatmap(gcp, aws, cov) {
     if (ex != null && L >= ex) return { st:'excluded' };
     return { st:'pending' };
   };
-  const statusHtml = (s) => {
-    if (s.st === 'done') return `<span style="color:#2ee6a8">done</span>`;
+  const quadUndecided = (t, L, q) => {
+    const live = certByT.get(t)?.records.get(`${q[0]}_${t}_d${q[1]}_L${L}`)?.undecided || 0;
+    const committed = (undecidedRows.get(t)?.undecided_cells || [])
+      .find(c => c.case === q[0] && c.delta === Number(q[1]) && c.L === L)?.undecided || 0;
+    return Math.max(live, committed);
+  };
+  const statusHtml = (s, t, L, q) => {
+    if (s.st === 'done') {
+      const und = quadUndecided(t, L, q);
+      return und > 0
+        ? `<span style="color:#5eead4">done · ${und} undecided</span>`
+        : `<span style="color:#2ee6a8">done</span>`;
+    }
     if (s.st === 'testdone') return `<span style="color:#dbeafe">test complete</span>`;
     if (s.st === 'active') { const cl = HEAT_CLUSTER[s.owner.tag] || HEAT_CLUSTER['AWS-E1'];
-      let h = `<span style="color:${cl.color}">active ${cl.name} · ${s.owner.pct.toFixed(0)}% · ${fmtNodes(s.owner.nodes)} nodes</span>`;
-      if (s.others.length) h += ' (+ ' + s.others.map(o => `${(HEAT_CLUSTER[o.tag]||{}).name || o.tag} ${o.pct.toFixed(0)}%`).join(', ') + ')';
+      const o = s.owner;
+      const sub = o.total != null ? ` · ${o.done ?? '?'}/${o.total} subtasks` : '';
+      const pend = o.surv != null ? ` · ${Math.max(0, o.surv - o.dead - o.valid)} pending` : '';
+      let h = `<span style="color:${cl.color}">active ${cl.name} · ${o.pct.toFixed(0)}%${sub}${pend}</span>`;
+      if (s.others.length) h += ' (+ ' + s.others.map(x => `${(HEAT_CLUSTER[x.tag]||{}).name || x.tag} ${x.pct.toFixed(0)}%`).join(', ') + ')';
       return h; }
-    if (s.st === 'excluded') return `<span style="color:#9aa8c7">excluded ✕ (branch cap)</span>`;
+    if (s.st === 'excluded') {
+      const ex = HEAT_ASTRA_EXCL[`${t}|${q}`];
+      return `<span style="color:#9aa8c7">excluded ✕${ex != null ? ` (cap from L=${ex})` : ' (branch cap)'}</span>`;
+    }
     return `<span style="color:#8d9cbd">pending</span>`;
   };
   const detailHtml = (mode, t, L) =>
     `<b style="color:#e7edf9">${mode === 'test' ? 'TEST · ' : ''}t=${t} (d=${2*t+3}) · L=${L}</b> · ` +
-    quads.map(q => `${qLabel(q)} ${statusHtml(mode === 'test' ? testStateOf(t, L, q) : stateOf(t, L, q))}`).join(' · ');
+    quads.map(q => `${qLabel(q)} ${statusHtml(mode === 'test' ? testStateOf(t, L, q) : stateOf(t, L, q), t, L, q)}`).join(' · ');
   const cellHtml = (mode, t, L, rowState) => {
     const sts = quads.map(q => mode === 'test' ? testStateOf(t, L, q) : stateOf(t, L, q));
     const excl = sts.filter(s => s.st === 'excluded').length;
@@ -1257,10 +1295,10 @@ function renderHeatmap(gcp, aws, cov) {
     return `<button type="button" class="hcell${L>=4&&L<=7?' peak':''}${selected}" data-mode="${mode}" data-t="${t}" data-l="${L}" aria-label="${mode} t ${t}, L ${L} coverage cell">${qs}${excl===4?'<span class="x">✕</span>':''}</button>`;
   };
 
-  let html = '<div class="heat-row"><div class="corner">t \\ L</div>' +
+  let html = '<div class="heat-row"><div class="corner" title="Half-degree t × L">t \\ L</div>' +
     Array.from({length:14}, (_, i) => i + 2).map(L =>
-      `<div class="colhead${L>=4&&L<=7?' peak':''}">${L}</div>`).join('') +
-    '<div class="donehead">done</div></div>';
+      `<div class="colhead${L>=4&&L<=7?' peak':''}" title="L=${L}${L>=4&&L<=7?' · peak-cost band':''}">${L}</div>`).join('') +
+    '<div class="donehead" title="Tasks done / total">done</div></div>';
   for (let t = 8; t <= 17; t++) {
     let doneQ = 0, liveQ = 0, row = '';
     const cert = certByT.get(t);
@@ -1281,29 +1319,34 @@ function renderHeatmap(gcp, aws, cov) {
     const pct = (covRow && covRow.total)
       ? Math.round(100 * covRow.done / covRow.total)
       : (liveQ ? Math.round(100 * doneQ / liveQ) : 100);
-    const isOperating = operating.has(t);
-    const idle = !isOperating && rowState !== 'certified' &&
-      rowState !== 'undecided' && pct < 100;
-    const label = rowState === 'certified'
-      ? `<div class="rowlabel" title="${certTitle(certRow)}">t=${t}<span class="cert">CERTIFIED <span class="emoji-fixed">🔒</span></span></div>`
-      : isOperating
-        ? `<div class="rowlabel">t=${t}${heatActionSlotHtml('proof', t)}</div>`
-        : `<div class="rowlabel">t=${t}<small>d=${2*t+3}</small></div>`;
-    // A live feed's local ledger can hold records for every cell yet still
-    // understate undecided (its rows carry fewer survivors than the
-    // committed ledger). Committed evidence is the floor, per cell: take
-    // the max of live and committed undecided for each quadrant.
     const committedCells = new Map((undRow?.undecided_cells || []).map(
       c => [`${c.case}_${t}_d${c.delta}_L${c.L}`, c.undecided]));
     const cellKeys = new Set([...committedCells.keys(),
                               ...(cert ? cert.records.keys() : [])]);
-    const undecidedCount = [...cellKeys].reduce((sum, k) => sum + Math.max(
-      cert?.records.get(k)?.undecided || 0, committedCells.get(k) || 0), 0);
+    const undByCell = [...cellKeys].map(k => [k, Math.max(
+      cert?.records.get(k)?.undecided || 0, committedCells.get(k) || 0)])
+      .filter(([, n]) => n > 0);
+    const undecidedCount = undByCell.reduce((sum, [, n]) => sum + n, 0);
+    const undBreakdown = undByCell.map(([k, n]) => {
+      const m = k.match(/^([AB])_\d+_d(\d)_L(\d+)$/);
+      return m ? `${m[1]}δ${m[2]} L${m[3]} (${n})` : `${k} (${n})`;
+    }).join(', ');
+    const rowTip = certRow ? certTitle(certRow)
+      : `t=${t}: ${covRow ? `${covRow.done}/${covRow.total} tasks` : `${pct}%`}` +
+        (undecidedCount ? ` · ${undecidedCount} undecided: ${undBreakdown}` : '');
+    const isOperating = operating.has(t);
+    const idle = !isOperating && rowState !== 'certified' &&
+      rowState !== 'undecided' && pct < 100;
+    const label = rowState === 'certified'
+      ? `<div class="rowlabel" title="${rowTip}">t=${t}<span class="cert">CERTIFIED <span class="emoji-fixed">🔒</span></span></div>`
+      : isOperating
+        ? `<div class="rowlabel" title="${rowTip}">t=${t}${heatActionSlotHtml('proof', t)}</div>`
+        : `<div class="rowlabel" title="${rowTip}">t=${t}<small>d=${2*t+3}</small></div>`;
     const undecided = rowState === 'undecided'
-      ? `<span class="undecided"><span class="undbox"></span>${undecidedCount}</span>` : '';
+      ? `<span class="undecided" title="${undecidedCount} undecided: ${undBreakdown}"><span class="undbox"></span>${undecidedCount}</span>` : '';
     html += `<div class="heat-row${rowState === 'certified' ? ' certified' : ''}${idle ? ' idle' : ''}">` +
       label + row +
-      `<div class="rowpct"><span class="pct${pct>=100?' full':''}">${pct}%</span>${undecided}</div></div>`;
+      `<div class="rowpct" title="${covRow ? `${covRow.done}/${covRow.total} tasks` : `${pct}% done`}"><span class="pct${pct>=100?' full':''}">${pct}%</span>${undecided}</div></div>`;
     if (testRows.has(t)) {
       let testRow = '';
       for (let L = 2; L <= 15; L++) testRow += cellHtml('test', t, L, 'test');
@@ -1331,7 +1374,7 @@ function renderHeatmap(gcp, aws, cov) {
     el.addEventListener('focus', () => showDetail(mode, t, L));
     el.addEventListener('mousemove', e => {
       tip.innerHTML = `<b style="color:#e7edf9">${mode === 'test' ? 'TEST · ' : ''}t=${t} (d=${2*t+3}) · L=${L}</b><br>` +
-        quads.map(q => `${qLabel(q)} ${statusHtml(mode === 'test' ? testStateOf(t, L, q) : stateOf(t, L, q))}`).join('<br>');
+        quads.map(q => `${qLabel(q)} ${statusHtml(mode === 'test' ? testStateOf(t, L, q) : stateOf(t, L, q), t, L, q)}`).join('<br>');
       tip.style.left = Math.min(e.clientX + 16, innerWidth - 296) + 'px';
       tip.style.top = Math.min(e.clientY + 16, innerHeight - 150) + 'px';
       tip.style.opacity = 1;
@@ -1391,13 +1434,13 @@ function renderEta() {
     const note = workPct > 0
       ? `<b>${workPct}%</b> done · ${doneT}/${totT} tasks`
       : `<b>0%</b> · 0/${totT} tasks · not started`;
-    html += `<div class="eta-row${r.t === 17 && (etaFleet * (etaCull ? 2 : 1)) < 8 ? ' infeasible' : ''}">
+    html += `<div class="eta-row${r.t === 17 && (etaFleet * (etaCull ? 2 : 1)) < 8 ? ' infeasible' : ''}" title="t=${r.t}: ${remStr} nodes left · ${(npsEff / 1e6).toFixed(1)}M/s · $${burnEff.toFixed(2)}/hr">
       <div class="eta-t">t=${r.t}<small>d=${2 * r.t + 3}</small></div>
       <div><div class="work-bar"><div class="work-fill" style="width:${workPct}%"></div></div><div class="work-note">${note}</div></div>
       <div class="eta-num col-nodes">${remStr}<small>nodes remaining</small></div>
       <div class="eta-num">${fmtDays(daysLo)} – ${fmtDays(daysHi)}<small>at ${(npsEff / 1e6).toFixed(1)}M nodes/s</small></div>
       <div class="eta-num col-cost">${fmtCost(costLo)} – ${fmtCost(costHi)}<small>at $${burnEff.toFixed(2)}/hr burn</small></div>
-      <div class="verdict ${r.cls}">${r.verdict}</div>
+      <div class="verdict ${r.cls}" title="Calibrated nodes ÷ live speed/burn">${r.verdict}</div>
     </div>`;
   }
   document.getElementById('etaRows').innerHTML = html;
