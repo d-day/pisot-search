@@ -1,0 +1,7 @@
+     3363  Pisot unit polynomials with t >= 3
+     3363  all checks passed
+   137362  moment bounds tested
+   110732  moment bounds that are not the trivial |moment| <= mass
+closest AM-GM: pair mass / A_pair - 1 = -4.44e-16
+closest moment bound: 0.000966 of the mass
+0 failures
