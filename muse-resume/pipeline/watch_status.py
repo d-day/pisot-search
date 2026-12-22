@@ -671,7 +671,8 @@ def send_telegram(token, chat_id, text):
 
 def send_ntfy(topic, text, title=None, priority='default'):
     url = f'https://ntfy.sh/{urllib.parse.quote(topic)}'
-    t_str = title or f"Pisot [{time.strftime('%H:%M')}]"
+    import pisot_ntfy  # titles name the node: "<node>: <title>"
+    t_str = pisot_ntfy.title_for(title or f"Pisot [{time.strftime('%H:%M')}]")
     req = urllib.request.Request(
         url,
         data=text.encode('utf-8'),

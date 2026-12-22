@@ -10,10 +10,13 @@ Two modes:
      margin below a $310 credit balance.
 
   2. In-VM live watchdog (`--watch`):
-     Runs alongside worker.py inside the VM, sends ntfy alerts at 50%, 80%, 95%
-     of budget, and triggers clean checkpoint + `sudo poweroff` at 95% of budget
-     OR if no `enum_q`/`worker.py` process is alive for 10 consecutive minutes
-     (prevents paying for an idle/crashed VM).
+     Runs alongside worker.py inside the VM. Sends one ntfy warning when the
+     estimated spend passes 50% and 80% of the budget (once per budget value,
+     remembered in --alert-state across restarts), and at 95% stops the worker
+     cleanly and runs `sudo poweroff`. Writes its estimate to --est-file every
+     minute so run.sh's grace period can end before the cap. Also powers off
+     after --idle-kill-min minutes with no worker, unless --stay-file exists:
+     a backstop for when run.sh itself fails to power off an idle node.
 """
 import argparse
 import json
@@ -22,9 +25,13 @@ import socket
 import subprocess
 import sys
 import time
-import urllib.parse
-import urllib.request
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                '..', 'muse-resume', 'pipeline'))
+import pisot_ntfy  # noqa: E402
+
+BUDGET_WARN_LEVELS = (0.50, 0.80)
+CAP_FRACTION = 0.95
 HARD_ACCOUNT_CEILING_USD = 250.0  # $60 safety margin below $310 free credit
 
 # Conservative hourly USD estimates (Spot * 1.35x safety buffer, incl. 30GB hyperdisk)
@@ -68,19 +75,35 @@ def calc_max_minutes(machine_type, budget_usd, override_hourly=0.0):
     return mins, rate
 
 
-def _ntfy(topic, title, body):
-    if not topic:
+def _ntfy(topic, title, body, priority='default', tags=''):
+    """Title becomes '<node>: <title>'. An empty topic sends nothing."""
+    pisot_ntfy.send(title, body, priority=priority, tags=tags, to=topic or '')
+
+
+def warnings_due(frac, budget_usd, sent):
+    """Warning levels reached and not yet sent for this budget value."""
+    done = set(sent.get(f'{budget_usd:.2f}', ()))
+    return [lv for lv in BUDGET_WARN_LEVELS if frac >= lv and lv not in done]
+
+
+def _load_json(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def _write_json(path, obj):
+    if not path:
         return
     try:
-        req = urllib.request.Request(
-            f'https://ntfy.sh/{urllib.parse.quote(topic)}',
-            data=body.encode('utf-8'),
-            headers={'Title': title},
-            method='POST',
-        )
-        urllib.request.urlopen(req, timeout=10).read()
-    except Exception:
-        pass
+        tmp = f'{path}.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(obj, f)
+        os.replace(tmp, path)
+    except OSError as e:
+        print(f'cannot write {path}: {e}', flush=True)
 
 
 def _worker_alive():
@@ -102,21 +125,30 @@ def _read_cost_state_usd(cost_state_path):
 
 
 def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
-                 idle_kill_min=10, cost_state_path='', hit_file=''):
+                 idle_kill_min=10, cost_state_path='', hit_file='',
+                 alert_state='', est_file='', stay_file=''):
     rate = conservative_rate(machine_type, override_hourly)
     prior_usd = _read_cost_state_usd(cost_state_path)
+    cap_usd = CAP_FRACTION * budget_usd
     t0 = time.time()
     idle_since = None
+    sent = _load_json(alert_state, {}) if alert_state else {}
 
+    def write_est(est_usd):
+        _write_json(est_file, {'ts': time.time(), 'est_usd': round(est_usd, 4),
+                               'rate_usd_h': rate, 'budget_usd': budget_usd,
+                               'cap_usd': round(cap_usd, 4)})
+
+    write_est(prior_usd)
     while True:
         time.sleep(60)
         elapsed_hr = (time.time() - t0) / 3600.0
         est_usd = max(prior_usd + elapsed_hr * rate,
                       _read_cost_state_usd(cost_state_path))
         frac = est_usd / budget_usd if budget_usd > 0 else 1.0
+        write_est(est_usd)
 
-        host = socket.gethostname()
-        if frac >= 0.95:
+        if frac >= CAP_FRACTION:
             # Tell run.sh first: once the worker exits, run.sh stops its sidecars,
             # this guard included, so the poweroff below may never be reached.
             if hit_file:
@@ -126,9 +158,10 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
                 except OSError as e:
                     print(f'cannot write {hit_file}: {e}', flush=True)
             _ntfy(
-                ntfy_topic,
-                f'Watchdog: Budget Cap Hit ({host}, ${est_usd:.2f})',
-                f'Powering off {host} ({machine_type}) cleanly at 95% of ${budget_usd:.2f} cap.',
+                ntfy_topic, 'budget cap, off now',
+                f'Spent ~ ${est_usd:.2f}\n95% of ${budget_usd:.2f}\n'
+                f'Progress is checkpointed\nNo grace period at the cap',
+                priority='high', tags='money_with_wings',
             )
             subprocess.run(['pkill', '-TERM', '-f', 'worker\\.py'], check=False)
             # worker.py drains in-flight subtasks on SIGTERM (default 30s) and then
@@ -140,16 +173,30 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
             subprocess.run(['sudo', 'poweroff'], check=False)
             return
 
-        if idle_kill_min <= 0 or _worker_alive():
+        due = warnings_due(frac, budget_usd, sent)
+        if due:
+            hours_left = (cap_usd - est_usd) / rate if rate > 0 else 0.0
+            _ntfy(
+                ntfy_topic, f'budget {round(max(due) * 100)}%',
+                f'Spent ~ ${est_usd:.2f}\nof ${budget_usd:.2f} budget\n'
+                f'Stops at ${cap_usd:.2f} (95%)\nin ~{hours_left:.1f}h at ${rate:.2f}/h',
+                tags='moneybag',
+            )
+            sent.setdefault(f'{budget_usd:.2f}', []).extend(due)
+            _write_json(alert_state, sent)
+
+        staying = bool(stay_file) and os.path.exists(stay_file)
+        if idle_kill_min <= 0 or staying or _worker_alive():
             idle_since = None
         else:
             if idle_since is None:
                 idle_since = time.time()
             elif (time.time() - idle_since) >= idle_kill_min * 60:
                 _ntfy(
-                    ntfy_topic,
-                    f'Idle Guard Poweroff ({host})',
-                    f'No worker alive for {idle_kill_min}m; powering off {host} ({machine_type}) to save credit.',
+                    ntfy_topic, 'idle backstop, off now',
+                    f'No worker for {idle_kill_min}m\nand run.sh did not\n'
+                    f'power off; doing it now\n({socket.gethostname()})',
+                    priority='high', tags='warning',
                 )
                 subprocess.run(['sudo', 'poweroff'], check=False)
                 return
@@ -162,9 +209,16 @@ def main():
     ap.add_argument('--machine-type', required=True)
     ap.add_argument('--budget-usd', type=float, required=True)
     ap.add_argument('--hourly-usd', type=float, default=0.0)
-    ap.add_argument('--ntfy-topic', type=str, default='pisot-search')
+    ap.add_argument('--ntfy-topic', type=str, default=os.environ.get('PISOT_NTFY_TOPIC', ''),
+                    help='ntfy topic; empty sends nothing (no default topic)')
     ap.add_argument('--idle-kill-min', type=int, default=10,
                     help='power off after this many minutes with no worker; 0 disables (hold mode)')
+    ap.add_argument('--alert-state', default='',
+                    help='remembers which budget warnings were sent, across restarts')
+    ap.add_argument('--est-file', default='',
+                    help='spend estimate rewritten every minute (read by wind_down.py)')
+    ap.add_argument('--stay-file', default='',
+                    help='while this file exists the idle poweroff is suspended')
     default_cs = os.path.join(
         os.path.dirname(os.path.abspath(__file__)),
         '..', 'muse-resume', 'pipeline', 'cost_state.json'
@@ -186,7 +240,8 @@ def main():
     elif args.watch:
         calc_max_minutes(args.machine_type, args.budget_usd, args.hourly_usd)  # enforce ceiling
         watch_budget(args.machine_type, args.budget_usd, args.ntfy_topic,
-                     args.hourly_usd, args.idle_kill_min, args.cost_state, args.hit_file)
+                     args.hourly_usd, args.idle_kill_min, args.cost_state, args.hit_file,
+                     args.alert_state, args.est_file, args.stay_file)
     else:
         ap.error('Specify --calc or --watch')
 

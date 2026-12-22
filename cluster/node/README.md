@@ -11,7 +11,14 @@ Behaviour comes from one config file, `/etc/pisot/node.env`
 | `pisot-node.user.service` | Same, as a user service under `~/.pisot` (no sudo). |
 | `update.sh` | Safe self-update. Holds back an update that would discard in-flight work. |
 | `run.sh` | Starts the worker, status feed and cost guard; forwards stop signals; reports how it ended. |
+| `wind_down.py` | Grace period before an out-of-work node powers off; sends the notice with the time and cost. |
+| `node_watch.py` | Sidecar: spot interruption and disk-space notices. |
+| `fleet_done.py` | Picks the one node that announces the whole fleet's job is finished. |
 | `test_update.py` | Tests for `update.sh` using throw-away git repos. |
+| `test_run.sh`, `test_run_budget.sh` | Tests for how `run.sh` starts and ends, with stub commands. |
+| `test_notices.py` | Tests for the phone notices, the grace period and the budget warnings. |
+
+Phone notices are listed in `docs/NOTIFICATIONS.md`.
 
 ## Mode: proof vs speculative
 
@@ -47,6 +54,21 @@ on a running node. See `docs/NIMBLE_FLEET_CLEANUP.md`.
   `PISOT_CKPT_SYNC=0` turns this off.
 * Released leases mean another node can pick the tasks up at once instead of after the
   30-minute lease timeout.
+
+## Running out of work
+
+A node with nothing left to do stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 30) before
+it powers off, so it can be used for tests. This covers exit 0, exit 76, a crash loop, and a
+restart after the job was already done.
+
+* **The notice:** one ntfy message gives the poweroff time and the cost of the wait
+  (minutes / 60 × `PISOT_HOURLY_USD`).
+* **Keep it up:** `touch /var/lib/pisot/data/stay_up`. Removing the file starts a new countdown.
+* **Power off now:** `sudo poweroff`.
+* **Budget:** the cost guard keeps running, so the 95% cap still applies. A budget-cap stop
+  powers off at once, with no grace period.
+
+See `docs/NOTIFICATIONS.md`.
 
 ## Updating
 

@@ -53,7 +53,7 @@ Never wipe `q_search_checkpoint/` unless explicitly asked (in-flight checkpoints
 4. Deduplicate/merge by `(case, t, delta, L)` into `muse-resume/pipeline/q_search_results.jsonl` on `main`, verify `valid_pisots == 0`, commit & push.
 
 ### C. Push Notifications (`ntfy`) — Strict 5-Event Policy
-User only wants alerts for: (1) startup benchmark, (2) valid Pisot found (`urgent`), (3) job done, (4) watchdog/budget failure, (5) shard imbalance. All notification titles include region/hostname (`02c8a00`).
+User only wants alerts for: (1) startup benchmark, (2) valid Pisot found (`urgent`), (3) job done, (4) watchdog/budget failure, (5) shard imbalance. All notification titles include region/hostname (`02c8a00`). The current list, and the 30-minute out-of-work notice, are in `docs/NOTIFICATIONS.md`.
 
 ### D. Windows PowerShell 5.1 & WSL2 Persistence Caveats
 - No `&&`, `||`, `<`, or nested `\"` inside `"..."` in PowerShell. Put multi-line WSL/SSH/Python scripts in a `.sh`/`.py` file and invoke `wsl -d Ubuntu -- bash /mnt/c/...`.

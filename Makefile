@@ -14,11 +14,13 @@ test-python:
 	$(PYTHON) -m unittest cluster.test_s3_queue -v
 	$(PYTHON) -m unittest discover -s cluster/control -p 'test_*.py' -v
 	$(PYTHON) -m unittest cluster.node.test_update -v
+	$(PYTHON) -m unittest cluster.node.test_notices -v
 	$(PYTHON) -m unittest discover -s checks -p 'test_*.py' -v
 
 test-shell:
 	bash cluster/ops/test_ops.sh
 	bash cluster/node/test_run.sh
+	bash cluster/node/test_run_budget.sh
 
 # Repository checks (see checks/README.md). Secrets and results fail; docs only warn.
 check:
