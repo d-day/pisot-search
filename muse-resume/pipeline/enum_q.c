@@ -30,6 +30,8 @@
 //   ENUM_Q_F=3,4,5,7  cyclotomic indices m: Q_rem coprime to every h_m
 //   ENUM_Q_S=3,5      subset of F: Q = h_S * Q_rem; argv t, ceiling refer to Q_rem
 //   ENUM_Q_QF=0.5     test charge used for the coprimality prunes
+// Experimental ASTRA integer walk (opt-in, research only): ENUM_Q_AWALK=depth,
+//   ENUM_Q_AWALK_BANK=tables (awalk_tables.py), ENUM_Q_AWALK_CAP=48.  See docs/ASTRA_WALK.md.
 //
 // Output: one line per Q: integer coefficients L, -L e1, L e2, ... (descending)
 // Stderr: nodes by level, solutions, elapsed, prune counters.
@@ -1227,6 +1229,78 @@ static int lf_reject(double ld_Q, long long E, __int128 ew){
   return (lb > cur_F0*(1.0 + 1e-7));
 }
 
+// ---- ASTRA batch-1 integer walk (opt-in, default off; see docs/ASTRA_WALK.md) ----
+// ENUM_Q_AWALK=j        try the cut at every node with E_1..E_j fixed (1 <= j < t)
+// ENUM_Q_AWALK_BANK=f   tables from awalk_tables.py for this t, L, mode (required)
+// ENUM_Q_AWALK_CAP=c    visit cap per bank (default 48, 0 = known moments only)
+// Unset: the tree is unchanged.  Any unsupported input, missing bank, size limit or cap
+// hit retains the prefix.  Research only until the ASTRA premises are reviewed.
+#include "astra_walk.h"
+static int aw_depth=0, aw_cap=48, aw_cmode=0, aw_nsub=0, aw_amax=0;
+static aw_bank *aw_tab=NULL;          // [A1][sub][f], contiguous per A1 in aw_cut order
+static unsigned char *aw_have=NULL;   // same indexing
+static long long aw_calls=0, aw_cuts=0, aw_nobank=0, aw_big=0;
+
+static int aw_load(const char *path, const char *mstr){
+  FILE *fp=fopen(path,"r");
+  if(!fp){ fprintf(stderr,"enum_q: cannot open ENUM_Q_AWALK_BANK %s\n",path); return 0; }
+  char tag[16], hm[16]; int ver, ht, hL;
+  if(fscanf(fp,"%15s %d %d %d %15s",tag,&ver,&ht,&hL,hm)!=5 || strcmp(tag,"AWALK") || ver!=1 ||
+     ht!=t || hL!=L || strcmp(hm,mstr)){
+    fprintf(stderr,"enum_q: ENUM_Q_AWALK_BANK header does not match t=%d L=%d mode=%s\n",t,L,mstr);
+    fclose(fp); return 0; }
+  const char *subs[2]; int subm[2];
+  if(!strcmp(mstr,"A1B0")){ aw_nsub=2; subs[0]="A1"; subm[0]=AW_A1; subs[1]="B0"; subm[1]=AW_B0; aw_cmode=AW_SHARED; }
+  else { aw_nsub=1; subs[0]=mstr;
+    subm[0]= !strcmp(mstr,"A0")?AW_A0 : !strcmp(mstr,"A1")?AW_A1 : !strcmp(mstr,"B0")?AW_B0 : AW_B1;
+    aw_cmode=subm[0]; }
+  aw_amax=2*t*L;
+  size_t nslot=(size_t)(aw_amax+1)*aw_nsub*2;
+  aw_tab=calloc(nslot,sizeof(aw_bank)); aw_have=calloc(nslot,1);
+  if(!aw_tab || !aw_have){ fclose(fp); return 0; }
+  int bt,bL,a1,f,cnt; char bm[16];
+  while(fscanf(fp,"%d %15s %d %d %d %d",&bt,bm,&bL,&a1,&f,&cnt)==6){
+    int sub=-1; for(int u=0;u<aw_nsub;u++) if(!strcmp(bm,subs[u])) sub=u;
+    if(bt!=t || bL!=L || sub<0 || a1<1 || a1>aw_amax || (f!=0 && f!=1) || cnt<1 || cnt>16) goto bad;
+    size_t ix=((size_t)a1*aw_nsub+sub)*2+f;
+    if(aw_have[ix]) goto bad;
+    aw_bank *b=&aw_tab[ix];
+    b->t=t; b->L=L; b->first=a1; b->mode=subm[sub]; b->f=f; b->count=cnt;
+    for(int r=0;r<cnt;r++){
+      long long z; if(fscanf(fp,"%lld",&z)!=1) goto bad;
+      if(z < -(1LL<<50) || z > (1LL<<50)) goto bad;
+      b->row[r].z=z;
+      for(int i=0;i<2*t;i++){ long long w; if(fscanf(fp,"%lld",&w)!=1 || w<0 || w>65536) goto bad; b->row[r].w[i]=(int32_t)w; }
+      for(int i=0;i<2*t;i++){ long long s; if(fscanf(fp,"%lld",&s)!=1 || s<-128 || s>128) goto bad; b->row[r].s[i]=(int32_t)s; }
+    }
+    aw_have[ix]=1;
+  }
+  if(!feof(fp)) goto bad;
+  fclose(fp); return 1;
+bad:
+  fprintf(stderr,"enum_q: malformed ENUM_Q_AWALK_BANK %s\n",path); fclose(fp); return 0;
+}
+
+// Node with E_1..E_k fixed.  Returns 1 if every required mode/cube state is excluded.
+static int aw_try(int k){
+  aw_calls++;
+  int64_t A[40];
+  for(int r=0;r<=k;r++){
+    __int128 v=0;
+    for(int j=0;j<=r;j++){
+      __int128 term=ibinom_[2*(t-j)][r-j]*(__int128)E_[j];
+      v += (j&1) ? -term : term;
+    }
+    if(v > ((__int128)1<<40) || v < -((__int128)1<<40)){ aw_big++; return 0; }
+    A[r]=(int64_t)v;
+  }
+  if(A[1]<1 || A[1]>aw_amax){ aw_nobank++; return 0; }
+  size_t base=((size_t)A[1]*aw_nsub)*2;
+  for(int u=0;u<2*aw_nsub;u++) if(!aw_have[base+u]){ aw_nobank++; return 0; }
+  if(aw_cut(t,aw_cmode,k,A,aw_tab+base,(size_t)(2*aw_nsub),aw_cap)){ aw_cuts++; return 1; }
+  return 0;
+}
+
 static inline void emit_solution(void){
   solutions++;
   for(int i=0;i<=t;i++){
@@ -1242,6 +1316,7 @@ void rec(int k,double *g,double *roots){
   // already entered (and counted) it, so do not count it twice.
   if(!resuming){ nodes[k]++; if(own_lvl[k]) nodes_own[k]++; }
   if(max_nodes && nodes[k]>max_nodes) return;
+  if(aw_depth==k && !resuming && aw_try(k)) return;
   if(k==t){
     if(roots[t-1]>=4.0-1e-10) return;
     if(par_B0 && (E_[t]&1)) return;
@@ -1791,6 +1866,18 @@ int main(int argc,char**argv){
       sm_isA = (mode==MODE_A0 || mode==MODE_A1); sm_delta = (mode==MODE_A1 || mode==MODE_B1);
     }
     par_B0 = (mode==MODE_B0 && !(smode && sm_nS>0));
+    const char *awe=getenv("ENUM_Q_AWALK");
+    if(awe && awe[0] && atoi(awe)>0){
+      const char *awb=getenv("ENUM_Q_AWALK_BANK"), *awc=getenv("ENUM_Q_AWALK_CAP");
+      int dep=atoi(awe);
+      if(awc && awc[0]) aw_cap=atoi(awc);
+      if(mode==MODE_RAW || trace_k!=2 || smode || dep>=t || t>19 || L<2 || L>7 || aw_cap<0 || aw_cap>512){
+        fprintf(stderr,"enum_q: ENUM_Q_AWALK needs mode A0/A1/B0/B1/A1B0, trace 2, no S-mode, "
+                       "depth < t <= 19, 2 <= L <= 7, 0 <= cap <= 512\n"); return 2; }
+      if(!awb || !awb[0]){ fprintf(stderr,"enum_q: ENUM_Q_AWALK needs ENUM_Q_AWALK_BANK\n"); return 2; }
+      if(!aw_load(awb,mv)) return 2;
+      aw_depth=dep;
+    }
   }
   start_time=time(NULL);
   logL = log((double)L);
@@ -2149,6 +2236,7 @@ int main(int argc,char**argv){
   if(ed_mode){ long long ed_tot=0; for(int n=1;n<t;n++) ed_tot+=ed_hits[n]; fprintf(stderr," ed_prunes=%lld phi3_forced_e1=%lld",ed_tot,phi3_forced_e1); }
   if(tp_on && vb_on && mode!=MODE_RAW && !smode) fprintf(stderr," tail_nodes=%lld tail_prunes=%lld ep_prunes=%lld lat_prunes=%lld lat_quad=%lld",tp_nodes,tp_prunes,ep_prunes,lat_prunes,lat_quad_prunes);
   if(smode) fprintf(stderr," smode nS=%d nF=%d t_full=%d sm_prunes=%lld sm_leaf_rej=%lld",sm_nS,sm_nF,sm_tfull,sm_prunes,sm_leaf_rej);
+  if(aw_depth) fprintf(stderr," awalk_depth=%d awalk_cap=%d awalk_calls=%lld awalk_cuts=%lld awalk_nobank=%lld awalk_big=%lld",aw_depth,aw_cap,aw_calls,aw_cuts,aw_nobank,aw_big);
   fprintf(stderr," nodes_owned:");
   for(int k=1;k<=t;k++) fprintf(stderr," %lld",nodes_own[k]);
   fprintf(stderr,"\n");
