@@ -176,6 +176,10 @@ class Nodes(unittest.TestCase):
         return p
 
     def job(self, *args):
+        if args[0] == 'start' and '--t' in args and '--proof' not in args and '--what' not in args:
+            args += ('--what', f'The small rows are searched for the job called {args[1]}, to try out the job list.',
+                     '--learn', 'Whether the machines take the jobs in the right order and finish every one.',
+                     '--series', 'This test stands alone and has no follow-up.')
         return subprocess.run([sys.executable, os.path.join(REPO, 'cluster', 'ops', 'job.py'), '--jobs', URI, *args],
                               capture_output=True, text=True, env=self.env, check=False)
 
@@ -222,6 +226,7 @@ class Nodes(unittest.TestCase):
         test, proof = self.seen('n1', 'one'), self.seen('n1', 'two')
         self.assertIn('s3://bucket/queue/test-runs/one', test['argv'])
         self.assertIn('--test-run', test['argv'])
+        self.assertIn('job called one', J.run_about.decode(test['env']['PISOT_TEST_ABOUT'])['what'])
         self.assertEqual(test['env']['PISOT_RUN_MODE'], 'speculative')
         self.assertIn(PROOF_Q, proof['argv'])
         self.assertNotIn('--test-run', proof['argv'])
@@ -407,6 +412,14 @@ class Nodes(unittest.TestCase):
             self.assertIn(why, p.stderr)
         self.store.finish('a', self.store.get('a')['started_ts'])
         self.assertIn('is done', self.job('start', 'a').stderr)
+        # A new test needs its description; the text of another job will not do.
+        p = self.job('start', 'q', '--t', '9', '--what', 'Runs enum_q.')
+        self.assertIn('what: "enum_q" is a name from the code', p.stderr)
+        self.assertIn('learn: missing', p.stderr)
+        a = self.store.get('a')['about']
+        p = self.job('start', 'q', '--t', '9', '--what', a['what'], '--learn', a['learn'], '--series', a['series'])
+        self.assertIn('the same text as run a', p.stderr)
+        self.assertIsNone(self.store.get('q'))
 
 
 class Rules(unittest.TestCase):

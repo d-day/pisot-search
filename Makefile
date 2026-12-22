@@ -13,7 +13,7 @@ BASE ?=
 SCRIPT_TESTS = certify_rows dashboard_actions dashboard_eta dashboard_labels dashboard_local quickfix recertify \
                shadow_egress shadow_ledger split_deep test_runs watch_speed
 
-.PHONY: test test-python test-scripts test-shell check check-secrets check-results check-survivors check-docs audit-secrets
+.PHONY: test test-python test-scripts test-shell check check-secrets check-results check-survivors check-test-notes check-docs audit-secrets
 test: test-python test-scripts test-shell
 
 test-python:
@@ -23,6 +23,7 @@ test-python:
 	$(PYTHON) -m unittest cluster.node.test_update -v
 	$(PYTHON) -m unittest cluster.node.test_notices -v
 	$(PYTHON) -m unittest cluster.node.test_jobs -v
+	$(PYTHON) -m unittest cluster.test_run_about -v
 	$(PYTHON) -m unittest discover -s checks -p 'test_*.py' -v
 
 test-scripts:
@@ -40,6 +41,7 @@ check:
 	$(MAKE) --no-print-directory check-secrets || rc=1; \
 	$(MAKE) --no-print-directory check-results || rc=1; \
 	$(MAKE) --no-print-directory check-survivors || rc=1; \
+	$(MAKE) --no-print-directory check-test-notes || rc=1; \
 	$(MAKE) --no-print-directory check-docs; \
 	exit $$rc
 
@@ -51,6 +53,9 @@ check-results:
 
 check-survivors:
 	$(PYTHON) checks/check_survivors.py
+
+check-test-notes:
+	$(PYTHON) cluster/run_about.py --check-notes
 
 check-docs:
 	$(PYTHON) checks/check_docs.py --base "$(BASE)"
