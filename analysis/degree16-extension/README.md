@@ -27,6 +27,16 @@ This folder holds the code, the exact candidate lists and the results of running
 Details: [`results/survivors.txt`](results/survivors.txt), [`results/summary_deg9.json`](results/summary_deg9.json), [`results/run.log`](results/run.log).
 The pair test ran on a cloud machine (c4-highcpu-32, 32 workers, 60 s for S_a = 16) in test mode. It is separate from the trace −2 proof ledger.
 
+## Is P17 new? (literature check, 2026-12-22)
+
+P17 is a degree-17 Pisot unit of trace −1 (θ ≈ 2.3457267151).
+A literature search (McKee–Smyth 2012, McKee 2000, LMFDB, web search) found no mention of a negative-trace Pisot number of degree 17.
+McKee and Smyth (Canad. J. Math. 64 (2012), 345–367, arXiv 1008.0731) wrote that the smallest degree of a negative-trace Pisot number ("perhaps 16?") remains a challenge.
+No refereed proof of that minimality, or of the uniqueness of P₁, was found.
+Not every source could be read in full. So P17 is described as not found in the literature, not as proven new.
+
+To settle it: read McKee–Smyth §9 and its follow-ups, and search LMFDB for the polynomial.
+
 ## What is not proved yet
 
 - The degree-9 conditions (C.1) are unreviewed.
