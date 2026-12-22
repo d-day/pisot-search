@@ -55,6 +55,9 @@ Every `PISOT_*` line in a cluster file is written to the node's `node.env`
 
 ## Safety
 
+* `./check_setup.sh [cluster...]` checks sign-ins, keys and cluster files without changing anything
+  (checklist: [docs/CREDENTIALS.md](../../docs/CREDENTIALS.md)).
+
 * `clusters/*.env` is gitignored: it holds account ids, bucket names and key paths. Never commit
   it; only `*.env.example` files (placeholders) are tracked.
 * Nothing here runs by itself. `deploy` and `teardown` always ask unless you pass `--yes`.

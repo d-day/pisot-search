@@ -67,7 +67,7 @@ The parity test is still to be proposed. It would run the same small rows (t = 9
 4. **Status key:** give the node a narrowly scoped AWS key for the status bucket (`OCI_AWS_CREDENTIALS_FILE`), so it shows on the dashboard.
 5. **Deploy:** run `./deploy.sh oci-prod`. It shows the plan and the price, and asks first.
 
-The credentials checklist PR has each step in detail, with a check script.
+[CREDENTIALS.md](CREDENTIALS.md) has each step in detail; `cluster/ops/check_setup.sh` checks them.
 
 ## Dashboard
 
