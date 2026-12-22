@@ -19,7 +19,7 @@ muse-resume/optimization2/enum_r
 muse-resume/optimization2/enum_u
 muse-resume/pipeline/enum_q
 muse-resume/pipeline/enum_q.exe
-muse-resume/pipeline/bb_walk
+muse-resume/pipeline/bb_walk-*
 
 # Local runtime logs, watchdog files, and shard transfer bundles
 muse-resume/pipeline/laptop_worker.log

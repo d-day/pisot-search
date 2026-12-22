@@ -37,33 +37,47 @@ if os.path.isdir(_ASTRA_DIR):
 
 # ---- the branch-and-bound loop in C (bb_walk.c), opt-in -----------------------------
 BB_SRC = os.path.join(BASE, 'bb_walk.c')
-BB_BIN = os.path.join(BASE, 'bb_walk')
+BB_FLAGS = ['-O2', '-ffp-contract=off', '-pthread']
 
 
 def bb_binary():
-    """Path of bb_walk, built from bb_walk.c when missing or older. RuntimeError if it
-    cannot be built: the C loop was asked for, so it is not silently replaced."""
-    import shutil, subprocess, tempfile
-    if os.path.exists(BB_BIN) and os.path.getmtime(BB_BIN) >= os.path.getmtime(BB_SRC):
-        return BB_BIN
+    """Path of bb_walk, built from bb_walk.c when missing. The file name carries a hash
+    of the source and the build flags, so a binary built from other source or flags is
+    never run. RuntimeError if it cannot be built: the C loop was asked for, so it is
+    not silently replaced."""
+    import glob, hashlib, shutil, subprocess, tempfile
+    with open(BB_SRC, 'rb') as f:
+        tag = hashlib.sha256(f.read() + ' '.join(BB_FLAGS).encode()).hexdigest()[:16]
+    binary = os.path.join(BASE, 'bb_walk-' + tag)
+    if os.path.exists(binary):
+        return binary
     cc = shutil.which('gcc') or shutil.which('cc')
     if not cc:
         raise RuntimeError('bb_engine c needs gcc to build bb_walk.c')
-    fd, tmp = tempfile.mkstemp(prefix='bb_walk.', dir=BASE)
+    fd, tmp = tempfile.mkstemp(prefix='bb_walk-tmp.', dir=BASE)
     os.close(fd)
-    p = subprocess.run([cc, '-O2', '-ffp-contract=off', '-pthread', '-o', tmp, BB_SRC, '-lm'],
+    p = subprocess.run([cc] + BB_FLAGS + ['-o', tmp, BB_SRC, '-lm'],
                        capture_output=True, text=True)
     if p.returncode != 0:
         os.unlink(tmp)
         raise RuntimeError('building bb_walk.c failed: ' + p.stderr.strip()[-300:])
-    os.replace(tmp, BB_BIN)
-    return BB_BIN
+    os.replace(tmp, binary)
+    for old in glob.glob(os.path.join(BASE, 'bb_walk-' + '[0-9a-f]' * 16)):
+        if old != binary:          # a binary of earlier source: no longer used
+            try:
+                os.unlink(old)
+            except OSError:
+                pass
+    return binary
 
 
 def _bb_walk_c(dim, max_nodes, threads, first_hit, ranges, G_flt, c_flt, rem_max, on_leaf):
     """Run bb_walk on the tables. on_leaf(mv_ord) is called for every leaf, in the
     order they arrive, and returns True for a Pisot solution. With first_hit the walk
-    is stopped at the first one. Returns (bb_nodes, budget_hit, stopped, leaves)."""
+    is stopped at the first one. Returns (bb_nodes, budget_hit, stopped, leaves).
+
+    RuntimeError unless the output is well formed to the end: leaf lines, then exactly
+    one end line, and exit code 0. A walk that broke off is never read as finished."""
     import subprocess
     hx = float.hex
     lines = [f'{dim} {max_nodes} {threads}',
@@ -73,27 +87,37 @@ def _bb_walk_c(dim, max_nodes, threads, first_hit, ranges, G_flt, c_flt, rem_max
     lines += [' '.join(hx(float(x)) for x in row) for row in rem_max]
     proc = subprocess.Popen([bb_binary()], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True)
-    leaves, nodes, hit, stopped, ended = 0, 0, False, False, False
+    leaves, nodes, hit, stopped, ended, bad = 0, 0, False, False, False, None
     try:
         proc.stdin.write('\n'.join(lines) + '\n')   # bb_walk reads it all before it writes
         proc.stdin.close()
         for ln in proc.stdout:
             parts = ln.split()
-            if parts[0] == 'L':
+            if ended:
+                bad = 'output after the end line'
+            elif len(parts) == dim + 2 and parts[0] == 'L':
                 leaves += 1
                 nodes = int(parts[1])
                 if on_leaf([int(x) for x in parts[2:]]) and first_hit:
                     stopped = True
                     break
-            elif parts[0] == 'E':
+            elif len(parts) == 3 and parts[0] == 'E' and parts[2] in ('0', '1'):
                 nodes, hit, ended = int(parts[1]), parts[2] == '1', True
+            else:
+                bad = 'a line that is neither a leaf nor the end: ' + ln.strip()[:80]
+            if bad:
+                break
+    except BrokenPipeError:        # bb_walk refused the input and left; its message follows
+        bad = 'bb_walk closed its input'
     finally:
-        if proc.poll() is None and (stopped or not ended):
+        if proc.poll() is None and (stopped or bad or not ended):
             proc.kill()
         err = proc.stderr.read()
         proc.stdout.close()
         proc.stderr.close()
         proc.wait()
+    if bad:
+        raise RuntimeError(f'bb_walk failed ({bad}; exit {proc.returncode}): {err.strip()[-300:]}')
     if not stopped and (proc.returncode != 0 or not ended):
         raise RuntimeError(f'bb_walk failed (exit {proc.returncode}): {err.strip()[-300:]}')
     return nodes, hit, stopped, leaves

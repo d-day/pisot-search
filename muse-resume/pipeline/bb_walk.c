@@ -5,23 +5,25 @@
 // then does the exact leaf check and the root test, as before. Nothing here decides a
 // survivor on its own: a leaf that is printed is only a leaf to check.
 //
+// Running sums. Each depth has its own row: row k+1 is row k plus one product, and
+// nothing is ever subtracted back. The value at a node therefore depends only on the
+// path to it (at most dim additions), not on how many nodes were walked before or on
+// which thread walks it. This is the same rule as the Python loop.
+//
 // One thread. The walk is the Python loop step for step: the same double arithmetic in
 // the same order (build with -ffp-contract=off, so no fused multiply-add), the same node
 // count, the same budget rule (stop when the count passes max_nodes) and the same leaf
 // order.
 //
 // Several threads. A thread that walks a node hands a child subtree to the shared stack
-// when another thread is waiting for work, instead of walking it itself. Every node is
-// still counted once. Two things differ from one thread:
+// when another thread is waiting for work, instead of walking it itself. It hands over
+// the child's row as it is, so every node is kept or cut exactly as with one thread, and
+// every node is counted once. A walk that finishes visits the same nodes and leaves as
+// one thread does, in another order. One thing differs:
 //   * Each thread adds its count to the shared total in batches (at most 4096 nodes, and
 //     at most max_nodes / (16 * threads)), so a walk that is cut by the budget can pass it
 //     by up to a batch per thread. A walk that finishes reports the exact total, and the
 //     budget is said to be hit exactly when that total is above max_nodes, as in Python.
-//   * The running sums of a handed-over subtree start from one addition, not from the
-//     chain of additions and subtractions the single walk has behind it. The sums can
-//     differ in the last bits, so a node that sits within rounding of the pruning line
-//     (-1e-6) can be kept by one and cut by the other. No point of the simplex is lost
-//     either way: the line leaves 1e-6 of room and rounding is far smaller.
 //
 // Input on stdin, whitespace separated (doubles as C99 hex floats, from float.hex()):
 //   dim max_nodes threads
@@ -33,6 +35,7 @@
 //   L <nodes so far> m_0 ... m_{dim-1}    one line per leaf
 //   E <nodes> <budget_hit>                at the end
 // The caller may kill the process after any leaf (pisot_solver's first_hit).
+#include <float.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -42,6 +45,10 @@
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/prctl.h>
+#endif
+
+#if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD != 0
+#error "bb_walk needs plain double arithmetic (FLT_EVAL_METHOD 0), as Python has"
 #endif
 
 typedef long long ll;
@@ -58,7 +65,7 @@ static pthread_mutex_t out_mu = PTHREAD_MUTEX_INITIALIZER;
 typedef struct {
     ll count;    // one thread: nodes so far. Several: nodes not yet in shared_nodes
     ll *mv;
-    double *cur;
+    double *rows; // rows[k*D1 + j]: running sum j with the first k coordinates set
 } walker;
 
 // ---- the shared stack of subtrees (several threads only) ----
@@ -126,7 +133,8 @@ static void rec(walker *w, int k) {
         emit_leaf(single ? n : atomic_load(&shared_nodes) + w->count, w->mv);
         return;
     }
-    double *cur = w->cur;
+    const double *cur = w->rows + (size_t)k * D1;
+    double *nxt = w->rows + (size_t)(k + 1) * D1;
     const double *g = G + k;             // G[j][k] = g[j*dim]
     const double *r = rem + k + 1;       // rem[j][k+1] = r[j*D1]
     const int may_split = !single && k < split_below;
@@ -140,19 +148,18 @@ static void rec(walker *w, int k) {
         }
         if (!ok) continue;
         w->mv[k] = val;
-        for (int j = 0; j < D1; j++) cur[j] += g[j * dim] * v;
+        for (int j = 0; j < D1; j++) nxt[j] = cur[j] + g[j * dim] * v;
         if (may_split && atomic_load_explicit(&idle_now, memory_order_relaxed) > 0
                 && atomic_load_explicit(&q_len, memory_order_relaxed) < threads)
-            push(k + 1, w->mv, cur);     // a waiting thread walks this child
+            push(k + 1, w->mv, nxt);     // a waiting thread walks this child
         else
             rec(w, k + 1);
-        for (int j = 0; j < D1; j++) cur[j] -= g[j * dim] * v;
     }
 }
 
 static void *worker(void *arg) {
     (void)arg;
-    walker w = {0, xmalloc(dim * sizeof(ll)), xmalloc(D1 * sizeof(double))};
+    walker w = {0, xmalloc(dim * sizeof(ll)), xmalloc((size_t)D1 * D1 * sizeof(double))};
     pthread_mutex_lock(&q_mu);
     for (;;) {
         while (q_n == 0 && !q_done) {
@@ -172,7 +179,7 @@ static void *worker(void *arg) {
         atomic_store(&q_len, q_n);
         pthread_mutex_unlock(&q_mu);
         memcpy(w.mv, it.mv, dim * sizeof(ll));
-        memcpy(w.cur, it.cur, D1 * sizeof(double));
+        memcpy(w.rows + (size_t)it.depth * D1, it.cur, D1 * sizeof(double));
         free(it.mv);
         free(it.cur);
         rec(&w, it.depth);
@@ -181,7 +188,7 @@ static void *worker(void *arg) {
     pthread_mutex_unlock(&q_mu);
     atomic_fetch_add(&shared_nodes, w.count);
     free(w.mv);
-    free(w.cur);
+    free(w.rows);
     return NULL;
 }
 
@@ -229,7 +236,8 @@ int main(void) {
     ll d = rd_ll();
     max_nodes = rd_ll();
     ll th = rd_ll();
-    if (d < 1 || d > 512 || max_nodes < 0 || th < 1 || th > 1024) die("bad first line");
+    if (d < 0 || d > 512 || max_nodes < 0 || max_nodes > (1LL << 62) || th < 1 || th > 1024)
+        die("bad first line");
     dim = (int)d;
     D1 = dim + 1;
     threads = (int)th;
@@ -247,18 +255,22 @@ int main(void) {
     for (int j = 0; j < D1; j++) for (int k = 0; k < dim; k++) G[j * dim + k] = rd_d();
     for (int j = 0; j < D1; j++) c0[j] = rd_d();
     for (int j = 0; j < D1; j++) for (int k = 0; k < D1; k++) rem[j * D1 + k] = rd_d();
+    while (*pos == ' ' || *pos == '\n' || *pos == '\r' || *pos == '\t') pos++;
+    if (*pos) die("the input has more numbers than the first line says");
 
     ll total;
     int hit;
     split_below = dim - 4;               // a subtree handed on is at least 4 levels deep
     if (threads == 1 || split_below < 1) {
         single = 1;
-        walker w = {0, xmalloc(dim * sizeof(ll)), xmalloc(D1 * sizeof(double))};
+        walker w = {0, xmalloc(dim * sizeof(ll)), xmalloc((size_t)D1 * D1 * sizeof(double))};
         memset(w.mv, 0, dim * sizeof(ll));
-        memcpy(w.cur, c0, D1 * sizeof(double));
+        memcpy(w.rows, c0, D1 * sizeof(double));
         rec(&w, 0);
         total = w.count;
         hit = atomic_load(&budget_hit);
+        free(w.mv);
+        free(w.rows);
     } else {
         batch = max_nodes / (16LL * threads);
         if (batch < 1) batch = 1;
@@ -266,10 +278,16 @@ int main(void) {
         ll *mv0 = xmalloc(dim * sizeof(ll));
         memset(mv0, 0, dim * sizeof(ll));
         push(0, mv0, c0);
+        free(mv0);
         pthread_t *tid = xmalloc(threads * sizeof(pthread_t));
         for (int i = 0; i < threads; i++)
             if (pthread_create(&tid[i], NULL, worker, NULL)) die("cannot start a thread");
         for (int i = 0; i < threads; i++) pthread_join(tid[i], NULL);
+        free(tid);
+        for (ll i = 0; i < q_n; i++) {   // subtrees left on the stack when the budget cut the walk
+            free(q[i].mv);
+            free(q[i].cur);
+        }
         total = atomic_load(&shared_nodes);
         // A finished walk: the budget was passed exactly when the total says so.
         hit = atomic_load(&budget_hit) || total > max_nodes;
