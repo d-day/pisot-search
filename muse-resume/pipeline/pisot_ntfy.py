@@ -6,7 +6,8 @@ the layout. The topic comes from PISOT_NTFY_TOPIC (NTFY_TOPIC is accepted for
 older scripts). There is no default topic: with neither set, nothing is sent.
 
 Layout. The title is just <node>. The body starts with the emoji on its own
-line, then the headline in capitals on its own line, then the details. The emoji
+line, then the headline in capitals on its own line, then the details. In the
+details a blank line separates rows that start with a number from rows that don't. The emoji
 is not sent as an ntfy tag, which would glue it onto the title.
 
 Phones show notices in a proportional font, so nothing is lined up with
@@ -54,10 +55,25 @@ def node_name(env=None):
     return (env.get('PISOT_NODE_NAME') or '').strip() or socket.gethostname()
 
 
+def _starts_with_number(line):
+    """"30 s ...", "$14.25 ...", "~8.2h ..." do; a commit hash such as 14c0979 does not."""
+    return bool(re.match(r'[$~]?\d', line)) and not re.match(r'[0-9a-f]{7,40} ', line)
+
+
+def space_out(body):
+    """A blank line wherever rows that start with a number meet rows that do not."""
+    out = []
+    for line in body.split('\n'):
+        if line and out and out[-1] and _starts_with_number(line) != _starts_with_number(out[-1]):
+            out.append('')
+        out.append(line)
+    return '\n'.join(out)
+
+
 def layout(text, body, tags=''):
     """The message as the phone shows it: emoji, HEADLINE, details."""
     icons = ' '.join(EMOJI[t] for t in tags.split(',') if t in EMOJI)
-    return '\n'.join(x for x in (icons, text.upper(), body) if x)
+    return '\n'.join(x for x in (icons, text.upper(), space_out(body)) if x)
 
 
 def build_request(topic_, title, body, priority='default'):

@@ -19,6 +19,7 @@ The operator later added: the out-of-work notice, spot interruption, fleet finis
 - **Title:** `<node>`. It is `PISOT_NODE_NAME`, the cluster name, which includes the region (for example `aws-east2`). Without it the hostname is used.
 - **Body:** the emoji on its own line, then the headline in capitals on its own line, then the details. The emoji is not sent as an ntfy tag, because ntfy would put it in the title.
 - **Details, left-aligned:** phones show notices in a proportional font, so nothing is lined up with spaces. Each line starts with the value (an amount, a count, a time, a version) and its meaning follows: `$14.25 will stop here`.
+- **Blank lines:** one separates rows that start with a number from rows that don't.
 - **Dollar amounts line up anyway:** within one block they are zero-padded to the same width, so `$09.81` sits above `$14.25`.
 - **Only figures that can be trusted:** spend is estimated from the hourly price, so it says "(est.)". The `started` notice keeps the measured speed and drops the benchmark's time and cost projection, which assumed one node does the whole job alone.
 - **One place for the wording:** every notice is built in `muse-resume/pipeline/pisot_ntfy.py`. `python3 muse-resume/pipeline/pisot_ntfy.py --examples` prints them all, and the tests check that this page shows the same examples.
@@ -61,6 +62,7 @@ aws-east2   [default]
 ⌛
 JOB DONE
 t=12..13 finished
+
 30m until power-off
 14:35 UTC power-off time
 
@@ -104,8 +106,11 @@ STARTED
 a09135f code version
 proof mode
 t=12..13 search range
+
 32 workers
+
 c7i.8xlarge machine
+
 $0.40/h configured price
 
 $09.80 spent so far (est.)
@@ -118,6 +123,7 @@ aws-east2   [urgent]
 🚨
 VALID PISOT FOUND
 1 valid Pisot result on this node
+
 q_search_results.jsonl has the details
 
 --- 2. valid Pisot on recheck
@@ -125,8 +131,11 @@ aws-east2   [urgent]
 🚨
 PISOT FOUND
 B13 d1 L4 task
+
 17 Q value
+
 [1, 2, -1, 0, 3, 1] polynomial
+
 2.618033988 beta
 
 found by the recheck (recertify.py)
@@ -136,6 +145,7 @@ aws-east2   [default]
 ⌛
 JOB DONE
 t=12..13 finished
+
 30m until power-off
 14:35 UTC power-off time
 
@@ -183,6 +193,7 @@ aws-east2   [high]
 💸
 BUDGET CAP
 powering off now
+
 $14.26 spent so far (est.)
 $14.25 stop point
 $15.00 total budget
@@ -197,6 +208,7 @@ WORKER CRASHED
 9 exit status
 2 crashes in the last 15 min
 30 s until systemd restarts it
+
 /var/lib/pisot/data/worker.log has the details
 
 --- 4. crash loop
@@ -219,6 +231,7 @@ aws-east2   [high]
 ⚠️
 TASK QUARANTINED
 A13 d1 L8 task
+
 3 errors in a row; other tasks continue
 
 TimeoutExpired: enum_q timed out after 120 s
@@ -228,6 +241,7 @@ aws-east2   [high]
 ⚠️
 IDLE BACKSTOP
 40 min with no worker
+
 the normal power-off did not happen
 powering off now
 
@@ -236,6 +250,7 @@ aws-east2   [high]
 ⚠️
 SPOT INTERRUPTION
 14:35 UTC AWS stops it
+
 progress is saved
 AWS restarts it when capacity returns
 
@@ -252,6 +267,7 @@ aws-east2   [high]
 💾
 DISK NEARLY FULL
 5.0 GB free (5%)
+
 /var/lib/pisot/data folder
 the worker may fail soon
 
@@ -275,8 +291,10 @@ aws-east2   [default]
 ⌛
 JOB DONE
 t=12..13 finished
+
 12m until power-off
 14:17 UTC power-off time
+
 cut short by the budget cap
 
 $00.08 for the 12-minute wait at $0.40/h
@@ -291,6 +309,7 @@ aws-east2   [low]
 ⏸️
 STAYING UP
 stay_up file found
+
 $14.25 the budget guard still stops it here
 
 rm /var/lib/pisot/data/stay_up starts a 30-minute countdown
@@ -333,6 +352,7 @@ a09135f not applied
 14c0979 still running
 
 3 tasks in flight, and the checkpoint format changes
+
 drain the node, then restart it
 
 --- update failed

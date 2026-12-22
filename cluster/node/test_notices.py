@@ -63,6 +63,13 @@ class TestPisotNtfy(unittest.TestCase):
         self.assertEqual(pisot_ntfy.layout('Fleet done', '263 cells', 'tada'),
                          '\U0001F389\nFLEET DONE\n263 cells')
 
+    def test_blank_line_between_number_rows_and_word_rows(self):
+        self.assertEqual(
+            pisot_ntfy.space_out('30 s until restart\nlog has details\nfree\n$09.00 spent\n\n5 left'),
+            '30 s until restart\n\nlog has details\nfree\n\n$09.00 spent\n\n5 left')
+        hashes = 'a09135f new version\n14c0979 old version'     # hashes are not numbers
+        self.assertEqual(pisot_ntfy.space_out(hashes), hashes)
+
     def test_request_shape(self):
         op = FakeOpener()
         env = {'PISOT_NTFY_TOPIC': 'a b', 'PISOT_NODE_NAME': 'n1 \u2248'}
