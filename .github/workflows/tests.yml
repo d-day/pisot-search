@@ -17,3 +17,24 @@ jobs:
         run: pip install -r cluster/requirements.txt
       - name: Run every test suite
         run: make test
+
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      # Pull request: its base commit. Push to main: the commit before the push.
+      BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Secret scan (fails on new credentials or private identifiers)
+        run: make check-secrets BASE="$BASE"
+      - name: Results ledger guard (fails on hand edits or lost rows)
+        if: success() || failure()
+        run: make check-results BASE="$BASE"
+      - name: Docs lint (warnings only)
+        if: success() || failure()
+        run: make check-docs BASE="$BASE"

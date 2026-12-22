@@ -8,10 +8,12 @@ The dashboard gets its numbers in two parts:
 | full  | everything, including heatmap, certificate and coverage maps | ~30 KB (3.5)  | every 30 s, and as soon as a cell finishes (at most one upload per 2 s) | node → S3/GCS object, gzipped |
 
 The relay is one Worker and one Durable Object. It keeps the newest pulse of
-each feed in memory and pushes every pulse to every open dashboard. Nothing is
-stored per pulse. Usage counters are saved once a minute per UTC day
-(`GET /stats`), so `analysis/feed_meter.py` can tell later whether the traffic
-justifies any of this.
+each feed in memory and pushes every pulse to every open dashboard; nothing is
+stored per pulse.
+
+Usage counters are saved once a minute per UTC day (`GET /stats`), so
+`analysis/feed_meter.py` can tell later whether the traffic justifies any of
+this.
 
 If the relay is down, or a node has no token, the dashboard reads the full
 feed as before, so it falls back to 30 s updates and never shows STALE because
