@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="150" viewBox="0 0 640 150">
+<rect width="640" height="150" rx="12" fill="#0b1020"/>
+<rect x="12" y="12" width="616" height="126" rx="10" fill="#111830" stroke="#1f2b4d"/>
+<text x="24" y="38" fill="#e7edf9" font-family="monospace" font-size="14">t=17 ★</text>
+<text x="24" y="56" fill="#fbbf24" font-family="monospace" font-size="11">expected β here</text>
+<g>
+<rect x="150" y="24" width="52" height="34" rx="5" fill="#0b1020"/>
+<rect x="153" y="27" width="22" height="13" rx="2" fill="#263354"/>
+<rect x="177" y="27" width="22" height="13" rx="2" fill="#3b2f0b" stroke="#fbbf24" stroke-width="1.5"/>
+<rect x="153" y="42" width="22" height="13" rx="2" fill="#263354"/>
+<rect x="177" y="42" width="22" height="13" rx="2" fill="#333c57"/>
+</g>
+<text x="150" y="76" fill="#8d9cbd" font-family="monospace" font-size="11">L=2 cell · gold Aδ1 quadrant</text>
+<text x="24" y="108" fill="#fbbf24" font-size="13">★</text>
+<text x="44" y="108" fill="#8d9cbd" font-family="sans-serif" font-size="12">expected witness (A17 δ1 L=1, degree 38)</text>
+<text x="24" y="130" fill="#8d9cbd" font-family="sans-serif" font-size="11">Gold quadrant turns certified green when the expected witness is found; star stays.</text>
+</svg>
