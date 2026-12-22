@@ -520,6 +520,85 @@ def test_test_row_equals_normal_row():
 
 # --- the accuracy checker --------------------------------------------------
 
+SURV = 'analysis/survivor_budgets/recert_results_2026-12-22.jsonl'
+
+
+def test_checker_run_bookkeeping():
+    """check_run.Run: stage totals, files, events and resume, without solving."""
+    if _worker() is None:
+        return
+    import check_run
+    items = check_run.load_survivors(os.path.join(REPO, SURV), t_max=12, per_cell=2)
+    assert len(check_run.load_survivors(os.path.join(REPO, SURV))) == 1167
+    assert [i['t'] for i in items] == sorted(i['t'] for i in items)
+    seen = []
+
+    class Shadow:
+        def emit(self, event, **kw):
+            seen.append(event)
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, 'ckpt'))
+        run = check_run.Run(tmp, items, Shadow())
+        first = check_run.cell_of(items[0])
+        run.open_cell(first)
+        run.enter(0, 'walk')
+        run.enter(0, 'lll')
+        run.enter(0, 'late')
+        run.write()
+        t = run.totals()
+        assert t['late'] == {'entered': 1, 'settled': 0, 'now': 1, 'sec': 0}, t
+        ck, = os.listdir(os.path.join(tmp, 'ckpt'))
+        with open(os.path.join(tmp, 'ckpt', ck)) as f:
+            assert json.load(f)['stage'] == {'late': 1}
+        other = {'EMPTY': 'FOUND', 'FOUND': 'EMPTY'}
+        items[0]['known'] = 'EMPTY'
+        run.finish(0, {'status': other['EMPTY'], 'sec': 3, 'stage_sec': {'walk': 1, 'lll': 1, 'late': 1}})
+        for i in run.cells[first][1:]:
+            run.finish(i, {'status': 'EMPTY', 'sec': 1, 'stage_sec': {'walk': 1}})
+        t = run.totals()
+        assert t['disagree'] == 1 and t['found'] == 1 and t['late']['settled'] == 1, t
+        assert not os.listdir(os.path.join(tmp, 'ckpt')) and first in run.finished
+        assert seen[:2] == ['task_claim', 'recertify_start'] and seen[-1] == 'task_finish', seen
+        with open(run.path, 'a') as f:
+            f.write('{"torn')
+        again = check_run.Run(tmp, items)
+        assert again.totals() == t and again.finished == run.finished
+        again.close_if_done(first)
+        with open(os.path.join(tmp, 'results.jsonl')) as f:
+            assert len(f.readlines()) == 1             # not written twice
+    print('[ok] checker run: stages, events, files and resume add up')
+
+
+def test_dashboard_draws_a_checker_run():
+    cells = [('B', 13, 1, 3), ('A', 13, 1, 4)]
+    with ProofDir() as tmp:
+        n = Node(tmp, 'n1', cells, run='chk')
+        n.write_run(work='survivors', kind='verification')
+        n.finish(cells[0])
+        n.working(cells[1])
+        path = os.path.join(n.dir, 'ckpt', 'split_A_13_1_4.json')
+        with open(path) as f:
+            ck = json.load(f)
+        with open(path, 'w') as f:
+            json.dump(dict(ck, stage={'walk': 2, 'lll': 1}), f)
+        with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+            json.dump({'total': 1167, 'cells': 2, 'done': 816, 'empty': 816, 'found': 0, 'open': 0,
+                       'disagree': 0, 'walk': {'entered': 819, 'settled': 205, 'now': 2, 'sec': 1},
+                       'lll': {'entered': 612, 'settled': 611, 'now': 1, 'sec': 1}}, f)
+        feed = n.feed(NOW)
+        assert feed['test_run']['stages']['walk']['settled'] == 205
+        assert feed['active_tasks'][0]['stage'] == {'walk': 2, 'lll': 1}
+        page, = render({'now': NOW, 'gcp': feed}) or [None]
+        if page is None:
+            return
+        row = _rows(page, True)[13]
+        assert _quad(row, cells[0]) == 'done' and _quad(row, cells[1]) == 'active-gcp'
+        assert _quad(row, ('A', 13, 0, 9)) == 'faint', row
+        (box,) = page['boxes']
+        assert box['meta'].endswith('1/2 cells · 816/1,167 settled'), box['meta']
+    print('[ok] dashboard: a checker run shows its stages, and faint cells where nothing is to check')
+
+
 def test_excluded_cells_show_excluded():
     """The page's limits are the workers' limits, on every line. An excluded
     cell shows excluded even on a finished line, unless it really ran."""

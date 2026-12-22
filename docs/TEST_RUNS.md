@@ -76,6 +76,36 @@ PISOT_TEST_VERIFIER=<full commit sha, branch or tag>
   the checks. So this measures the swapped part, not the whole old program.
 * A swapped searcher is built without the profiling step, which costs it a little speed.
 
+## Try the checker on known survivors
+
+A checker run skips the search and gives saved survivors straight to the verifier:
+
+```
+PISOT_MODE=speculative
+PISOT_SPECULATIVE_RUN_ID=check-1
+PISOT_TEST_SURVIVORS=analysis/survivor_budgets/recert_results_2026-12-22.jsonl
+PISOT_TEST_VERIFIER=<commit, to try another verifier>
+PISOT_T_MIN=1
+PISOT_T_MAX=0
+```
+
+* That file has 1,167 survivors in 14 cells of t=11-13, with the answers known so far.
+* `PISOT_TEST_PER_CELL=4` takes only the first four of each cell.
+* It runs on one node, whatever `PISOT_TEST_SHARED` says. A stopped run resumes with the same id.
+* The box shows how many survivors each stage settled: short walk, LLL, long walk. "Max budget"
+  counts those that used up the LLL budget. A verifier without these stages shows one, "Check".
+* The grid shows only cells that have survivors. The others are drawn faint, not excluded.
+* A result that differs from the known answer shows as "Disagree", and as `LOOK:` in
+  `worker.log`. The run goes on.
+
+`survivors.jsonl` in the run's folder has the answer and the seconds per stage of every
+survivor; `stages.json` has the totals. To run it without a node:
+
+```
+python3 muse-resume/pipeline/check_run.py --test-run check-1 --run-dir <folder>/check-1 \
+    --survivors analysis/survivor_budgets/recert_results_2026-12-22.jsonl --per-cell 4
+```
+
 ## Benchmark history
 
 `benchmarks/history.jsonl` has one line per benchmark: versions, processor, wall time, and the

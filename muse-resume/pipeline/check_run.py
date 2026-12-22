@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+"""Checker run: a test run that hands survivors, not cells, to the verifier.
+
+  python3 check_run.py --test-run ID --run-dir .../speculative/ID --survivors FILE.jsonl
+
+Started by cluster/node/run.sh when PISOT_TEST_SURVIVORS is set (docs/TEST_RUNS.md).
+FILE has one survivor or one earlier attempt per line: {"case", "t", "delta", "L", "Q"}
+and optionally "status" or "lll" (EMPTY or FOUND), the answer known so far. Lines for
+one survivor are merged.
+
+Each survivor goes through pisot_solver.certify_Q_simplex exactly as in recertify.py.
+The stages it passes are recorded by wrapping two functions of that module; the solver
+itself is not changed:
+
+  walk   Astra's walk with the small cap
+  lll    LLL and branch-and-bound
+  late   the long walk, for survivors that used up the LLL budget ("max budget")
+
+A verifier without those functions (an old one) shows as one stage, 'check'.
+
+Everything is written to the run folder, in the files the status feed already reads:
+run.json (the cells), ckpt/split_*.json (cells in progress), results.jsonl (finished
+cells) and shadow_ledger.jsonl (events). New: survivors.jsonl, one line per survivor
+with its answer and the seconds of each stage, and stages.json, the totals.
+Nothing here counts toward the proof. Exit codes are the worker's: 0 done, 75 stopped.
+"""
+import argparse
+import collections
+import concurrent.futures
+import inspect
+import json
+import multiprocessing
+import os
+import sys
+import time
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(BASE))
+if BASE not in sys.path:
+    sys.path.insert(0, BASE)
+STAGES = ('walk', 'lll', 'late', 'check')
+SETTLED = ('EMPTY', 'FOUND')
+_child = {}
+
+
+def load_survivors(path, t_min=1, t_max=99, per_cell=0):
+    """[{case, t, delta, L, Q, known}], lowest t first. known is EMPTY, FOUND or None."""
+    items = {}
+    with open(path) as f:
+        for line in f:
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            key = (r['t'], r['L'], r['case'], r['delta'], tuple(int(c) for c in r['Q']))
+            if not t_min <= r['t'] <= t_max:
+                continue
+            it = items.setdefault(key, {'case': r['case'], 't': r['t'], 'delta': r['delta'],
+                                        'L': r['L'], 'Q': list(key[4]), 'known': None})
+            for answer in (r.get('status'), r.get('lll')):
+                if answer in SETTLED:
+                    it['known'] = answer
+    out, taken = [], collections.Counter()
+    for key in sorted(items):
+        cell = key[:4]
+        if per_cell and taken[cell] >= per_cell:
+            continue
+        taken[cell] += 1
+        out.append(items[key])
+    return out
+
+
+def cell_of(it):
+    return it['case'], it['t'], it['delta'], it['L']
+
+
+def _init_child(queue):
+    """Import the verifier once per process and wrap its stages."""
+    import signal
+    for name in ('SIGTERM', 'SIGINT', 'SIGUSR1'):
+        if hasattr(signal, name):       # the parent decides when to stop
+            signal.signal(getattr(signal, name), signal.SIG_IGN)
+    import pisot_solver
+    _child.update(queue=queue, solver=pisot_solver, index=None, secs={})
+
+    def wrap(name, stage_of):
+        inner = getattr(pisot_solver, name, None)
+        if inner is None:
+            return False
+
+        def timed(*a, **kw):
+            stage = stage_of()
+            queue.put((_child['index'], stage))
+            t0 = time.time()
+            try:
+                return inner(*a, **kw)
+            finally:
+                _child['secs'][stage] = _child['secs'].get(stage, 0) + time.time() - t0
+        setattr(pisot_solver, name, timed)
+        return True
+    staged = wrap('_lll_certify', lambda: 'lll')
+    wrap('_astra_attempt', lambda: 'late' if 'lll' in _child['secs'] else 'walk')
+    _child['staged'] = staged
+
+
+def _check(index, it, max_nodes, late_cap):
+    import recertify
+    _child.update(index=index, secs={})
+    t0 = time.time()
+    if not _child['staged']:
+        _child['queue'].put((index, 'check'))
+    fn = _child['solver'].certify_Q_simplex
+    kw = {'trace_k': 2, 'max_nodes': max_nodes, 'astra_late_cap': late_cap,
+          'astra_cap': recertify.ASTRA_CAP_A if it['case'] == 'A' else recertify.ASTRA_CAP_B}
+    known = inspect.signature(fn).parameters
+    try:
+        r = fn(it['case'], it['delta'], it['Q'], **{k: v for k, v in kw.items() if k in known})
+        out = {'status': r['status'], 'method': r.get('method'), 'bb_nodes': r.get('bb_nodes'),
+               'prefixes': r.get('astra_prefixes'), 'pisot_solutions': r.get('pisot_solutions') or []}
+    except Exception as e:                  # stays undecided; the others go on
+        out = {'status': 'ERROR', 'error': repr(e)[:300]}
+    out['sec'] = round(time.time() - t0, 3)
+    out['stage_sec'] = {k: round(v, 3) for k, v in _child['secs'].items()} or {'check': out['sec']}
+    return out
+
+
+class Run:
+    """The run's state on disk and the totals the dashboard shows."""
+
+    def __init__(self, run_dir, items, shadow=None):
+        self.dir, self.items, self.shadow = run_dir, items, shadow
+        self.cells = collections.OrderedDict()
+        for i, it in enumerate(items):
+            self.cells.setdefault(cell_of(it), []).append(i)
+        self.answer = {}                    # index -> record
+        self.stage = {}                     # index -> stage it is in now
+        self.entered = collections.Counter()
+        self.settled = collections.Counter()
+        self.sec = collections.Counter()
+        self.opened, self.dirty = set(), set()
+        self.path = os.path.join(run_dir, 'survivors.jsonl')
+        self.finished = set()
+        self._resume()
+
+    def _resume(self):
+        index = {(*cell_of(it), tuple(it['Q'])): i for i, it in enumerate(self.items)}
+        results = os.path.join(self.dir, 'results.jsonl')
+        for path, take in ((results, self._take_cell), (self.path, None)):
+            if not os.path.exists(path):
+                continue
+            with open(path) as f:
+                for line in f:
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        continue            # torn last line of a stopped run
+                    if take:
+                        take(r)
+                        continue
+                    i = index.get((*cell_of(r), tuple(r['Q'])))
+                    if i is not None and i not in self.answer:
+                        self._count(i, r)
+
+    def _take_cell(self, r):
+        self.finished.add(cell_of(r))
+
+    def _count(self, i, rec):
+        self.answer[i] = rec
+        stages = [s for s in STAGES if s in rec.get('stage_sec', {})]
+        for s in stages:
+            self.entered[s] += 1
+            self.sec[s] += rec['stage_sec'][s]
+        if rec['status'] in SETTLED and stages:
+            self.settled[stages[-1]] += 1
+
+    def _emit(self, event, cell, **kw):
+        if self.shadow:
+            self.shadow.emit(event, case=cell[0], t=cell[1], delta=cell[2], L=cell[3], **kw)
+
+    def enter(self, i, stage):
+        """Survivor i reached a stage (reported by the process checking it)."""
+        if i in self.answer:
+            return
+        cell = cell_of(self.items[i])
+        self.stage[i] = stage
+        self.dirty.add(cell)
+        if stage == 'late':                 # out of LLL budget: the recheck event
+            self._emit('recertify_start', cell, undecided=1)
+
+    def open_cell(self, cell):
+        if cell not in self.opened:
+            self.opened.add(cell)
+            self.dirty.add(cell)
+            self._emit('task_claim', cell, claim_kind='claim', queue_len=len(self.cells[cell]))
+
+    def finish(self, i, res):
+        it = self.items[i]
+        rec = {**{k: it[k] for k in ('case', 't', 'delta', 'L', 'Q', 'known')}, **res}
+        with open(self.path, 'a') as f:
+            f.write(json.dumps(rec) + '\n')
+        self.stage.pop(i, None)
+        self._count(i, rec)
+        cell = cell_of(it)
+        self.dirty.add(cell)
+        self._emit('survivor_check', cell, status=rec['status'], method=rec.get('method'),
+                   elapsed=rec['sec'], stage_sec=rec['stage_sec'])
+        self.close_if_done(cell)
+
+    def close_if_done(self, cell):
+        idx = self.cells[cell]
+        if cell in self.finished or any(i not in self.answer for i in idx):
+            return
+        recs = [self.answer[i] for i in idx]
+        row = {'case': cell[0], 't': cell[1], 'delta': cell[2], 'L': cell[3], 'Q_count': len(recs),
+               'split': {'nodes_total': 0, 'subtasks_done': len(recs)},
+               'elapsed': round(sum(r['sec'] for r in recs), 3),
+               'survivors': [{'Q': r['Q'], 'lll_status': r['status'],
+                              **({'pisot_solutions': r['pisot_solutions']}
+                                 if r.get('pisot_solutions') else {})} for r in recs]}
+        with open(os.path.join(self.dir, 'results.jsonl'), 'a') as f:
+            f.write(json.dumps(row) + '\n')
+        self.finished.add(cell)
+        try:
+            os.remove(self._ckpt(cell))
+        except OSError:
+            pass
+        self._emit('task_finish', cell, survivors=len(recs), elapsed=row['elapsed'])
+
+    def _ckpt(self, cell):
+        return os.path.join(self.dir, 'ckpt', 'split_%s_%d_%d_%d.json' % cell)
+
+    def write(self):
+        """Checkpoint files of changed cells, and the totals."""
+        for cell in self.dirty & self.opened - self.finished:
+            idx = self.cells[cell]
+            done = [self.answer[i]['status'] for i in idx if i in self.answer]
+            now = collections.Counter(self.stage[i] for i in idx if i in self.stage)
+            _write(self._ckpt(cell), {
+                'case': cell[0], 't': cell[1], 'delta': cell[2], 'L': cell[3],
+                'subtasks_done': len(done), 'queue': [0] * (len(idx) - len(done)),
+                'nodes_total': 0, 'surv_count': len(idx), 'dead_pisots': done.count('EMPTY'),
+                'valid_pisots': done.count('FOUND'), 'stage': dict(now)})
+        self.dirty.clear()
+        _write(os.path.join(self.dir, 'stages.json'), self.totals())
+
+    def totals(self):
+        status = collections.Counter(r['status'] for r in self.answer.values())
+        now = collections.Counter(self.stage.values())
+        known = [r for r in self.answer.values() if r.get('known') and r['status'] in SETTLED]
+        out = {'total': len(self.items), 'cells': len(self.cells), 'done': len(self.answer),
+               'empty': status['EMPTY'], 'found': status['FOUND'],
+               'open': len(self.answer) - status['EMPTY'] - status['FOUND'],
+               'agree': sum(r['known'] == r['status'] for r in known),
+               'disagree': sum(r['known'] != r['status'] for r in known)}
+        for s in STAGES:
+            if self.entered[s] or now[s]:
+                out[s] = {'entered': self.entered[s] + now[s], 'settled': self.settled[s],
+                          'now': now[s], 'sec': round(self.sec[s], 1)}
+        return out
+
+
+def _write(path, data):
+    with open(path + '.tmp', 'w') as f:
+        json.dump(data, f)
+    os.replace(path + '.tmp', path)
+
+
+def main(argv=None):
+    import recertify
+    import signal
+    import worker
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument('--test-run', required=True)
+    ap.add_argument('--run-dir', required=True)
+    ap.add_argument('--survivors', required=True, help='JSONL; a relative path starts at the repository')
+    ap.add_argument('--t-min', type=int, default=1)
+    ap.add_argument('--t-max', type=int, default=99)
+    ap.add_argument('--per-cell', type=int, default=0, help='at most this many per cell (0: all)')
+    ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
+    ap.add_argument('--max-nodes', type=int, default=recertify.DEFAULT_BUDGETS[-1])
+    ap.add_argument('--late-cap', type=int, default=recertify.ASTRA_LATE_CAP)
+    a = ap.parse_args(argv)
+    refusal = worker.check_test_run_args(a.test_run, '', os.path.join(a.run_dir, 'results.jsonl'),
+                                         os.path.join(a.run_dir, 'ckpt'))
+    if refusal:
+        raise SystemExit('ERROR: ' + refusal)
+    items = load_survivors(os.path.join(REPO, a.survivors), a.t_min, a.t_max or 99, a.per_cell)
+    if not items:
+        raise SystemExit(f'ERROR: no survivors for t={a.t_min}..{a.t_max} in {a.survivors}')
+    os.makedirs(os.path.join(a.run_dir, 'ckpt'), exist_ok=True)
+
+    for name in ('SIGTERM', 'SIGINT', 'SIGUSR1'):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), worker._on_stop_signal)
+    worker._STOP['short'] = worker._STOP['patient'] = 5.0   # an unfinished survivor is just redone
+    shadow = worker.ShadowLedger(os.environ.get('PISOT_SHADOW_LEDGER_PATH') or
+                                 os.path.join(a.run_dir, 'shadow_ledger.jsonl'), test_run=a.test_run)
+    git_sha = worker._git_state(BASE)[0] or os.environ.get('PISOT_TEST_GIT_SHA') or None
+    run_file = os.path.join(a.run_dir, 'run.json')
+    details = worker.test_run_details(run_file, a.test_run)
+    run = Run(a.run_dir, items, shadow)
+    worker.write_run_file(run_file, {
+        'v': 1, 'run_id': a.test_run, 'work': 'survivors', **details,
+        't_min': min(i['t'] for i in items), 't_max': max(i['t'] for i in items),
+        'workers': a.workers, 'git_sha': git_sha, 'shared': False, 'max_nodes': a.max_nodes,
+        'late_cap': a.late_cap, 'survivors': a.survivors, 'cells': [list(c) for c in run.cells]})
+    shadow.emit('run_start', cpu_model=worker._cpu_model(), vcpus=os.cpu_count(), git_sha=git_sha,
+                workers=a.workers, work='survivors', survivors=len(items), cells=len(run.cells))
+    print(f'checker run {a.test_run}: {len(items)} survivors in {len(run.cells)} cells, '
+          f'{len(run.answer)} already done, {a.workers} workers', flush=True)
+    for cell in run.cells:
+        run.close_if_done(cell)
+
+    ctx = multiprocessing.get_context('spawn')
+    queue = ctx.SimpleQueue()
+    todo = collections.deque(i for i in range(len(items)) if i not in run.answer)
+    live, t0, last = {}, time.time(), 0.0
+    ex = concurrent.futures.ProcessPoolExecutor(a.workers, mp_context=ctx,
+                                                initializer=_init_child, initargs=(queue,))
+    while todo or live:
+        stopping = worker._STOP['sig'] is not None
+        if stopping and (not live or time.time() >= worker._STOP['deadline']):
+            break
+        while todo and len(live) < a.workers and not stopping:
+            i = todo.popleft()
+            run.open_cell(cell_of(items[i]))
+            live[ex.submit(_check, i, items[i], a.max_nodes, a.late_cap)] = i
+        done, _ = concurrent.futures.wait(live, timeout=0.5,
+                                          return_when=concurrent.futures.FIRST_COMPLETED)
+        while not queue.empty():
+            run.enter(*queue.get())
+        for fut in done:
+            i = live.pop(fut)
+            res = fut.result()
+            run.finish(i, res)
+            it = items[i]
+            if res['status'] == 'FOUND' or (it['known'] and res['status'] in SETTLED
+                                            and res['status'] != it['known']):
+                print(f"LOOK: {it['case']}{it['t']} d{it['delta']} L{it['L']} Q={it['Q']} is "
+                      f"{res['status']}, known {it['known']}", flush=True)
+        if time.time() - last >= 1:
+            # Long checks report nothing for minutes: keep their cells fresh.
+            run.dirty.update(cell_of(items[i]) for i in live.values())
+            run.write()
+            last = time.time()
+    run.write()
+    stopped = bool(todo or live)
+    totals = run.totals()
+    shadow.emit('run_end', reason='stopped' if stopped else 'done', wall_sec=round(time.time() - t0, 3),
+                stages=totals)
+    shadow.close()
+    print('checker run ' + ('stopped' if stopped else 'done') + ': ' + json.dumps(totals), flush=True)
+    if stopped:
+        worker._kill_pool_children()
+        for p in list((ex._processes or {}).values()):
+            p.kill()
+        ex.shutdown(wait=False, cancel_futures=True)
+        return worker.EXIT_STOPPED
+    ex.shutdown()
+    return 0
+
+
+if __name__ == '__main__':
+    rc = main()
+    sys.stdout.flush()
+    os._exit(rc)        # do not wait for killed children

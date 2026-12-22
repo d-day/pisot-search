@@ -16,6 +16,9 @@ the searchers. Seconds do. `search_sec` is time in the searcher and its
 filters, summed over all cores. `filter_sec` is the filters' and verifier's part of it.
 `lost_sec` is time in searcher calls that hit the timer and were thrown away.
 Hostnames are left out: the repository is public.
+
+A checker run (check_run.py) has no search: a piece is one survivor, `search_sec` is
+the verifier's time, and `stages` has the totals of each stage.
 """
 import argparse
 import collections
@@ -75,6 +78,13 @@ def summarize(run_dir, machine=''):
             if e.get('outcome') == 'timeout':
                 t['timeouts'] += 1
                 t['lost_sec'] += sec
+        elif e['event'] == 'survivor_check':
+            sec, w, t = e.get('elapsed') or 0, work[cell_name(e)], per_t[e['t']]
+            w[1] += sec
+            w[2] += 1
+            w[4] = max(w[4], sec)
+            t['search_sec'] += sec
+            t['pieces'] += 1
         elif e['event'] == 'task_finish':
             per_t[e['t']]['last_finish_sec'] = round(when - first, 1)
 
@@ -85,8 +95,12 @@ def summarize(run_dir, machine=''):
     for t, c in per_t.items():
         c['cells'] = sum(1 for k in run['cells'] if k[1] == t)
         c['cells_done'] = sum(1 for r in done.values() if r['t'] == t)
+    extra = {}
+    if run.get('work'):
+        with open(os.path.join(run_dir, 'stages.json')) as f:
+            extra = {'work': run['work'], 'stages': json.load(f)}
     return {
-        'run': run['run_id'],
+        'run': run['run_id'], **extra,
         'date': datetime.datetime.fromtimestamp(first or run['started_ts'], datetime.timezone.utc)
                 .strftime('%Y-%m-%d'),
         'code': (run.get('git_sha') or '')[:7] or None,

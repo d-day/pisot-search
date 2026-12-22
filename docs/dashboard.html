@@ -194,6 +194,9 @@
   .hquad{min-width:0;min-height:0;border-radius:3px}
   .hquad.done{background:linear-gradient(145deg,#3df0b4,#1db982)}.hquad.cert{background:#14532d}.hquad.cert2{background:#166534}.hquad.undspot{background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}.hquad.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}
   .hquad.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24}.hquad.pending{background:#263354;box-shadow:inset 0 0 0 1px #232f52}
+  .hquad.faint{box-shadow:inset 0 0 0 1px rgba(38,51,84,.6)}
+  .stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:8px;margin:2px 0 12px}.stage{background:#0e1528;border:1px solid #26345c;border-radius:8px;padding:8px 10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#8d9cbd}.stage b{display:block;font-size:17px;color:#e7edf9;margin:2px 0}.stage em{font-style:normal;color:#2ee6a8}.stage.hot{border-color:#fbbf24}.stage.hot b,.stage.hot em{color:#fbbf24}.stage.bad{border-color:#f87171}.stage.bad b,.stage.bad em{color:#f87171}
+  .test-box .how{display:block;color:#8d9cbd;font-weight:400;font-size:.7rem}
   .hquad.excluded{background:repeating-linear-gradient(45deg,#333c57 0 4px,#2a3350 4px 8px)}
   .hquad.active-gcp{background:#38bdf8;box-shadow:0 0 9px rgba(56,189,248,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-aws1{background:#fbbf24;box-shadow:0 0 9px rgba(251,191,36,.65);animation:heatPulse 3.4s ease-in-out infinite}
@@ -921,6 +924,31 @@ function checkpointMeta(tasks) {
     (nWaiting ? ` · ${nWaiting} waiting` : '') +
     (nFrozen ? ` · 🧊 ${nFrozen} frozen` : '');
 }
+// Checker runs (check_run.py): the stages a survivor passes through.
+const CHECK_STAGES = [['walk', 'Short walk'], ['lll', 'LLL'], ['late', 'Long walk'], ['check', 'Check']];
+const stageNum = v => Math.max(0, Math.floor(Number(v)) || 0);
+function stageNowHtml(stage) {  // "short walk 3 · LLL 2": where a cell's survivors are now
+  const parts = CHECK_STAGES.filter(([k]) => stage && stageNum(stage[k]))
+    .map(([k, name]) => `${name === 'LLL' ? name : name.toLowerCase()} ${stageNum(stage[k])}`);
+  return parts.length ? `<span class="how">${parts.join(' · ')}</span>` : '';
+}
+function stagesHtml(s) {
+  if (!s) return '';
+  const n = v => stageNum(v).toLocaleString('en-US');
+  const box = (name, big, small, cls) =>
+    `<div class="stage${cls ? ' ' + cls : ''}">${name}<b>${big}</b><em>${small}</em></div>`;
+  const out = [box('Survivors', n(s.total), `${n(s.cells)} cells`)];
+  for (const [k, name] of CHECK_STAGES) {
+    const st = s[k];
+    if (!st) continue;
+    if (k === 'late') out.push(box('Max budget', n(st.entered), 'LLL ran out', 'hot'));
+    out.push(box(name, n(st.settled), `settled${stageNum(st.now) ? ` · ${n(st.now)} now` : ''}`));
+  }
+  if (stageNum(s.found)) out.push(box('Found', n(s.found), 'valid Pisot', 'hot'));
+  if (stageNum(s.open)) out.push(box('Undecided', n(s.open), 'no answer', 'hot'));
+  if (stageNum(s.disagree)) out.push(box('Disagree', n(s.disagree), 'with the known answer', 'bad'));
+  return `<div class="stages">${out.join('')}</div>`;
+}
 function checkpointRows(tasks) {
   if (!tasks.length) return '<div style="color:var(--muted)">No active checkpoints</div>';
   return [...tasks.filter(x => x.state !== 'waiting_twin'),
@@ -949,10 +977,10 @@ function checkpointRows(tasks) {
       ? ` <span class="waiting-badge">⏳ waiting on ${a.waiting_on || 'twin'}</span>` : '';
     return `
     <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${ckAge}${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${a.frozenMins > 0 ? ` · frozen ${a.frozenMins}m` : ''}">
-      <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span></div>
+      <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span>${stageNowHtml(a.stage)}</div>
       <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}" style="width:${a.pct.toFixed(1)}%"></div></div>
       <div class="mono" style="text-align:right">
-        ${fmtCheckpointPct(a)}<span class="task-nodes"> · ${fmtNodes(a.nodes)}</span> ${badge}${frozenBadge}${waitingBadge}
+        ${fmtCheckpointPct(a)}${a.stage ? '' : `<span class="task-nodes"> · ${fmtNodes(a.nodes)}</span>`} ${badge}${frozenBadge}${waitingBadge}
       </div>
     </div>`;
   }).join('');
@@ -1229,7 +1257,8 @@ function mergeTestRuns(feeds) {
     let m = runs.get(run.id);
     if (!m) { m = { id: run.id, feeds: [], rows: new Map(), shas: new Set(), valid: 0,
                    working: false, finishedMs: Infinity, startedMs: Infinity,
-                   kind: '', by: '', searcher: '', verifier: '', timer: 0, code: new Set() }; runs.set(run.id, m); }
+                   kind: '', by: '', searcher: '', verifier: '', timer: 0, code: new Set(),
+                   work: '', stages: null }; runs.set(run.id, m); }
     m.feeds.push(feed);
     if (isLive(feed.data) && !run.ended) m.working = true;
     if (run.finished_ts) m.finishedMs = Math.min(m.finishedMs, run.finished_ts * 1000);
@@ -1240,6 +1269,8 @@ function mergeTestRuns(feeds) {
     m.searcher = m.searcher || testWord(run.searcher);
     m.verifier = m.verifier || testWord(run.verifier);
     m.timer = m.timer || Number(run.sub_timeout) || 0;
+    if (run.work === 'survivors') m.work = 'survivors';
+    if (run.stages && stageNum(run.stages.done) >= stageNum((m.stages || {}).done)) m.stages = run.stages;
     if (/^[0-9a-f]{7,40}$/.test(run.git_sha || '')) m.code.add(run.git_sha.slice(0, 7));
     if (run.cells_sha) m.shas.add(run.cells_sha);
     for (const r of (run.rows || [])) {
@@ -1395,10 +1426,14 @@ function testBoxHtml(run, headHtml, linesHtml) {
     [took && (over ? `finished in ${took}` : `running ${took}`)],
     [run.code.size && `code ${[...run.code].join(', ')}`],
   ].filter(([text]) => text);
+  const settled = run.stages
+    ? ` · ${(stageNum(run.stages.empty) + stageNum(run.stages.found)).toLocaleString('en-US')}/` +
+      `${stageNum(run.stages.total).toLocaleString('en-US')} settled` : '';
   return `<section class="card test-box" style="--rc:${run.color}">` +
     `<div class="sec-title"><span>Testing Checkpoints · <span class="test-name">${run.name}</span> ${run.id}</span>` +
-    `<span>${checkpointMeta(tasks)} · ${sum('done')}/${sum('total')} cells</span></div>` +
+    `<span>${checkpointMeta(tasks)} · ${sum('done')}/${sum('total')} cells${settled}</span></div>` +
     `<div class="test-info">${info.map(([text, cls]) => `<span${cls ? ` class="${cls}"` : ''}>${text}</span>`).join('')}</div>` +
+    stagesHtml(run.stages) +
     `<div class="heat-grid">${headHtml}${linesHtml}</div>` +
     `<div class="task-list">${checkpointRows(tasks)}</div>` +
     `<div class="event-key">${eventKeyHtml(run.feeds, 'this test only', 'Events of this test run since its watchers started')}</div></section>`;
@@ -1551,7 +1586,8 @@ function renderHeatmap(gcp, aws, cov) {
     if (st === 'done') return { st:'done' };
     if (a && a.length) { const o = [...a].sort((x,y) => y.pct - x.pct)[0];
       return { st:'active', owner:o, others:a.filter(x => x !== o) }; }
-    return { st };
+    // A checker run lists only cells with survivors: the rest are not excluded.
+    return { st: st === 'excluded' && run.work === 'survivors' ? 'faint' : st };
   };
   const quadUndecided = (t, L, q) => {
     const live = certByT.get(t)?.records.get(`${q[0]}_${t}_d${q[1]}_L${L}`);
@@ -1599,7 +1635,7 @@ function renderHeatmap(gcp, aws, cov) {
       const ex = HEAT_ASTRA_EXCL[`${t}|${q}`];
       return `<span style="color:#9aa8c7">excluded ✕${ex != null ? ` (cap from L=${ex})` : ' (branch cap)'}</span>`;
     }
-    return `<span style="color:#8d9cbd">pending</span>`;
+    return `<span style="color:#8d9cbd">${s.st === 'faint' ? 'no survivors to check' : 'pending'}</span>`;
   };
   const detailHtml = (mode, t, L) =>
     `<b style="color:#e7edf9">${viewOf(mode).tag}t=${t} (d=${2*t+3}) · L=${L}</b> · ` +
