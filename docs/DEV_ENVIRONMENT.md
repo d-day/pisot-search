@@ -20,7 +20,7 @@ path syntax.
 | `unzip` | Not in Git Bash. Use Windows `tar -xf file.zip` (bsdtar reads zip), PowerShell `Expand-Archive`, or WSL. |
 | Public status feeds | Plain HTTPS: `curl` from Git Bash works without the AWS CLI. |
 | SSH keys for cloud nodes | WSL `~/.ssh/`. Which key file belongs to which AWS key pair is in the local operational secrets file, not in the repo. |
-| Python | Use WSL (currently 3.14, with mpmath and sympy). On Windows, `python`/`python3` is either the Microsoft Store stub (fails with exit 49) or, in some agent workspaces, a bare install without numpy/scipy/matplotlib. Do not rely on it. |
+| Python | Use WSL (currently 3.14, with mpmath and sympy). On Windows, `python`/`python3` is either the Microsoft Store stub (fails with exit 49) or, in some agent workspaces, a bare install without numpy/scipy/matplotlib. Since 2026-12-22 the Git Bash `python` is 3.15 and runs the repo checks and `cluster/certify_rows.py`; check before relying on it elsewhere. |
 | `pip`, `venv`, `boto3` | Not installed in WSL (no `ensurepip`). See "Testing with boto3". |
 | C compiler for `enum_q` | WSL `gcc`. |
 
@@ -68,6 +68,14 @@ path syntax.
 **Cause:** WSL `/tmp`, Git Bash `/tmp` and Windows temp are three different directories.
 **Do this:** exchange files through `/mnt/c/...` (WSL view) = `C:\...` (Windows view), for example the session scratchpad.
 
+**Symptom:** `gh pr view N --json body > /tmp/b.md`, then a Python edit of `/tmp/b.md` fails with `FileNotFoundError`, and the following `gh pr edit --body-file /tmp/b.md` succeeds but changes nothing.
+**Cause:** Git Bash maps `/tmp` to its own temp folder, but Windows Python reads `/tmp` as `C:\tmp`. So `gh` saw the old body, Python saw no file, and the PR kept its old text.
+**Do this:** give both programs a drive path such as `C:/Users/<user>/.../scratchpad/b.md`, and read the result back (`gh pr view N --json body`).
+
+**Symptom:** `wsl -e bash ...` fails with `CreateProcessCommon: execvpe(bash) failed: No such file or directory`.
+**Cause:** installing Docker Desktop made `docker-desktop` the default WSL distro (`wsl -l -v` shows the `*`), and it has no bash.
+**Do this:** always name the distro: `wsl -d Ubuntu -e bash -l script.sh`.
+
 ## Git and worktrees
 
 **Symptom:** inside WSL, `git` in a worktree fails with
@@ -92,6 +100,18 @@ path syntax.
 **Cause:** in that pipeline the `$'\r'` pattern effectively matches every line, so you get the line count.
 **Do this:** count bytes: `git cat-file -p HEAD:f | tr -cd '\r' | wc -c` (0 means LF only). With `core.autocrlf=true` the working copy may show CRLF even though the commit is LF.
 
+**Symptom:** `python3 cluster/certify_rows.py --check` passes on the laptop but fails in CI, and the only difference in `docs/certified_rows.json` is the ledger's `sha256`.
+**Cause:** a working copy checked out before `.gitattributes` gained `*.jsonl text eol=lf` keeps CRLF, and git never rewrites it. Anything that hashes the file on disk then hashes the wrong bytes.
+**Do this:** before hashing committed data on Windows, run `git ls-files --eol <file>`. If it shows `w/crlf` with `eol=lf`, run `rm <file> && git checkout -- <file>` to get LF.
+
+**Symptom:** a push to a PR's branch never shows up in any open PR.
+**Cause:** that PR was already merged. Its branch still accepts pushes, but they go nowhere.
+**Do this:** check `gh pr view N --json state` before adding to an existing PR. If it is merged, branch from `origin/main` and open a new PR.
+
+**Symptom:** after `git add -A && git commit -m tmp && git reset --soft HEAD~1`, the next commit takes every file, not only the ones just added.
+**Cause:** `reset --soft` keeps everything staged.
+**Do this:** follow it with `git reset` (unstage), or check `git status` before committing.
+
 **Opening pull requests:** use `gh` (installed in `C:\Program Files\GitHub CLI\`, already authenticated). Driving github.com through the browser extension fails on the PR form with `Cannot access a chrome-extension:// URL of different extension`.
 
 **Symptom:** a cancelled or rejected tool call, such as a job restart, turns out to have run anyway.
@@ -115,6 +135,7 @@ path syntax.
 - **Background task output can be huge** (one run wrote 46 MB). Do not Read it whole. Use `tail`, `grep`, or Read with `offset`/`limit`.
 - **`t3_background_wait` returns `task_not_found`** when the task has already finished. Read its output file instead of waiting.
 - **Changing the priority of the WSL VM** (`vmmem`) from PowerShell fails with "Access is denied" without admin rights. To keep the laptop responsive, run heavy WSL jobs under `nice -n 10` instead.
+- **Redacting output:** the private ntfy topic appears as `PISOT_NTFY_TOPIC=<topic>` in `node.env` files and diffs, not only in `ntfy.sh/<topic>` URLs. A filter for the URL alone misses it. Filter env lines too, or do not print those files.
 
 ## Testing
 
@@ -139,6 +160,10 @@ PYTHONPATH=/tmp/bt python3 -m unittest cluster/test_s3_queue.py
 `gcc -O2 -o enum_q enum_q.c -lm` in a WSL copy of the tree (see Git and worktrees).
 For queue behaviour, point `--s3-queue` at a throwaway prefix under `test/` in the status bucket, never at a live queue prefix, and delete the prefix afterwards.
 
+**Symptom:** a PR's `test` job fails in a test the PR never touched (for example `test_jobs`, "never saw 'n1 slow started'").
+**Cause:** the test was flaky or broken on main when the branch was made, and main may have fixed it since.
+**Do this:** compare against main's latest CI run, then merge `origin/main` into the branch and push before debugging it.
+
 ## Long-running jobs on the laptop
 
 **Symptom:** a long WSL job dies after about an hour, or when the agent's turn ends.
@@ -147,6 +172,10 @@ For queue behaviour, point `--s3-queue` at a throwaway prefix under `test/` in t
 
 **Symptom:** `git clone` over HTTPS from WSL hangs forever.
 **Do this:** `export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=20` and wrap it in `timeout` with a retry, so a stalled clone fails fast.
+
+**Symptom:** a `nice 19` laptop job (for example `recertify.py`) takes many times longer than its measured time.
+**Cause:** other threads run test runs and self-tests on the same laptop (`enum_q_w`, `worker.py`, `/tmp/*_check_*/enum_q`) at normal priority. Starting WSL can also start a power-on self-test.
+**Do this:** check `ps -eo ni,etime,args | grep -E 'enum_q|worker.py'` before starting a job or promising an ETA, and mention the competition.
 
 **PowerShell versions:** the agent's PowerShell tool is PowerShell 7 (`&&` and `||` work). Scripts or people using Windows PowerShell 5.1 have no `&&`, `||` or `<`, and break on nested `\"`. Use script files for both.
 
@@ -170,6 +199,10 @@ For queue behaviour, point `--s3-queue` at a throwaway prefix under `test/` in t
 **Cause:** usually the VM is not running (TERMINATED or held).
 **Do this:** check `gcloud compute instances describe` status before debugging SSH.
 
+**Symptom:** `ssh` to an AWS node gives `Permission denied (publickey)` with the key file named for its region.
+**Cause:** a node can be launched with a different key pair than its region's file name suggests.
+**Do this:** read the node's `KeyName` (`aws ec2 describe-instances ... --query '...KeyName'`). Match `aws ec2 describe-key-pairs` fingerprints against `ssh-keygen -lf ~/.ssh/<file>`; for ed25519 keys both are `SHA256:` values.
+
 ## Node lifecycle traps (from the operations history)
 
 Each of these has cost a powered-off node, a duplicate run or an idle bill at least once.
@@ -183,6 +216,8 @@ Each of these has cost a powered-off node, a duplicate run or an idle bill at le
 - **The budget guard fires below the number you set.** `gcp_budget_guard.py` runs on AWS nodes too. It counts uptime at 1.35x `PISOT_HOURLY_USD` and stops the worker at 95% of `PISOT_BUDGET_USD`, so logged spend looks well under the cap. `run.sh` then kills its sidecars, including the guard, before the guard reaches `sudo poweroff`, so the node can sit idle and keep billing. A worker that stops with "stopped on request" when nobody asked is probably this.
 - **Quotas.** GCP has a global `CPUS_ALL_REGIONS` cap (32 on new accounts) on top of the regional per-family quota, so a regional increase alone does not help. AWS Spot vCPU quotas are per region. `MaxSpotInstanceCountExceeded` right after a stop is usually a stale open Spot request still counting against the limit.
 - **Dashboards lie in two known ways.** Leftover `split_*.json` files for finished cells show up as "active", and merging shard feeds by summing `done` (instead of a set union) over-counts. Check coverage against S3 `done/` markers.
+
+- **A running node can be on hold.** `PISOT_HOLD=1` in `/etc/pisot/node.env` takes effect at the next service restart. The node then runs only its status feed and budget guard, with no search, and keeps billing. Check the journal for `PISOT_HOLD=1: idle` before assuming a running node is working. Changing hold state is the operator's decision.
 
 ## Pipeline and research lessons
 
@@ -198,6 +233,7 @@ Each of these has cost a powered-off node, a duplicate run or an idle bill at le
 - **`LaunchTime`** changes on every start, including automatic Spot restarts. To find who stopped or started an instance, use `aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventName,AttributeValue=StopInstances` (and `StartInstances`). `AWSServiceRoleForEC2Spot` means a Spot interruption or automatic restart, not a person.
 - **Instance IDs change** when Spot or a redeploy replaces a node, so docs go stale. Confirm with `aws ec2 describe-instances` before you act on an ID from a document.
 - **A claim with `session: null, ts: 0`** is a lease released by a clean worker shutdown (`S3WorkQueue.release`), not a placeholder or a bug. Anyone may take it at once.
+- **A B δ=0 cell that never starts is usually waiting for its twin.** In mode `A1B0`, the A δ=1 cell at the same (t, L) searches and caches its candidates, and the B δ=0 cell only filters that cache. B finishes seconds after A (B13 δ0 L8 took 2 s), and a second node cannot speed it up. The wait is the A cell's queue.
 
 ## Before destructive cloud actions
 
