@@ -1,5 +1,10 @@
 # Negative-Trace Pisot Minimality Search
 
+[![tests](https://img.shields.io/github/actions/workflow/status/d-day/pisot-search/tests.yml?branch=main&label=tests)](https://github.com/d-day/pisot-search/actions/workflows/tests.yml)
+[![pages](https://img.shields.io/github/actions/workflow/status/d-day/pisot-search/pages/pages-build-deployment?label=pages)](https://github.com/d-day/pisot-search/actions/workflows/pages-build-deployment)
+[![dashboard live](https://img.shields.io/website?url=https%3A%2F%2Fd-day.github.io%2Fpisot-search%2Fdashboard.html&label=dashboard&up_message=live)](https://d-day.github.io/pisot-search/dashboard.html)
+[![certified rows](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fd-day%2Fpisot-search%2Fmain%2Fdocs%2Fcertified_rows.json&query=%24.certified.length&label=certified%20rows)](docs/certified_rows.json)
+
 Computational and analytic research into **minimal-degree irreducible Pisot polynomials of negative trace** ($-1, -2, -3, \dots$).
 
 > **Live Cluster Dashboard:** https://d-day.github.io/pisot-search/dashboard.html
@@ -47,6 +52,30 @@ Computational and analytic research into **minimal-degree irreducible Pisot poly
 | **Fable** | `enum_q` **v0.4** + **v0.5 certified affine tail penalty** ([`docs/FABLE_OPTIMIZATION_RESULTS.md`](docs/FABLE_OPTIMIZATION_RESULTS.md)): unit-circle Toeplitz/Verblunsky bounds, Cohn–Kumar Energy-LP majorants, leaf factored AM-GM, and an $O(1)$ Cauchy–Schwarz dual least-squares penalty on the dropped energy-LP tail ($k = n+1 \dots 2n-1$). | **~45× fewer nodes at $t=10$** (`v0.4`), plus an additional **`2.1×–3.2×` fewer nodes / `2.0×–2.2×` faster wall clock** (`v0.5` tail penalty; `B10 d1 L4: 112.2M → 40.1M` nodes), cutting per-$t$ growth from ~39× to ~10× (804/804 trace −1 parity). |
 | **GPT-6.3-Astra** | [`ASTRA_RESULTS.md`](docs/ASTRA_RESULTS.md), [`ASTRA-Round-2.md`](docs/ASTRA-Round-2.md), [`ASTRA-tree.md`](docs/ASTRA-tree.md), [`ASTRA-early.md`](docs/ASTRA-early.md), & [`ASTRA-branches.md`](docs/ASTRA-branches.md): exact prime-product criterion, **full $L=1$ uniqueness** (1 / 1 / 3 at $d\le 16, 38, 72$ with two new $d=72$ trace −3 units), direct degree bound $d > k^2/(2\log(k+1))$, centered-conjugate Blaschke theorem, exact residue-moment Stage-1 verifier, `B1` endpoint parity rule, `u=2..4` endpoint-first QR cut, depth-1..$t-1$ `B1` endpoint-dual, and **48 exact rational whole-branch $L$-caps** ($t=12\text{–}17$). | Proved full $L=1$ uniqueness of $P_2$ through $d=38$, **effectively solved Stage 1** (all 5,086 trace −2 survivors excluded in **9.3s**), delivered a **`4.3×–6.4×` node / `3.8×–5.5×` wall-clock speedup** on `B1` (`v0.6.1`) on top of `v0.5`, and unconditionally removed **78 of 263 tasks** (`25/75` `(t, L)` pairs) for $t=12\text{–}17$. |
 | **Gemini** | `v0.4.1` SIMD/cache hot-loop speedup (`1.34×`), `v0.5` Fourier-minorant mass-moment prefix prune, C integration of Astra `v0.6`/`v0.6.1` + MUSE `v0.6.2`/`v0.6.3`, multi-cloud GCP + 3-region AWS Spot orchestration (`128 vCPUs`), lock-free S3 work-stealing queue (`cluster/s3_queue.py`), budget guards, and dual-cloud mobile dashboard. | Enabled low-cost multi-cloud Spot clearing (`t = 11` for `$0.62`, `t = 12` running across 128 vCPUs) with live dual-cloud sparklines, flashing progress segments, Bench & ETA view, and exact inline certification. |
+
+---
+
+## Glossary: How the Search Is Organised
+
+The labels below (A, B, δ, $t$, $L$, …) look like codes, but each marks one way the search is split into pieces.
+
+**The idea.** We look for a monic integer polynomial $P$ of degree $d$ and trace −2 with exactly one root outside the unit circle. Searching $P$'s coefficients directly is hopeless. Instead, following Smyth and Boyd, $P$ is combined with its reversal $P^*$. The result is a symmetric polynomial whose roots lie on the unit circle in conjugate pairs. The substitution $y = z + 1/z + 2$ folds it in half into a smaller polynomial $Q(y)$ whose roots are all real and positive. The search enumerates candidate $Q$s and then asks whether any genuine $P$ folds down to each one.
+
+| Label | Meaning |
+|---|---|
+| $d$ | Degree of the polynomial $P$ being hunted. The trace −2 search covers $d \le 37$. |
+| $t$ (half-degree) | Degree of the folded polynomial $Q$, about $d/2$. One dashboard row per $t$. |
+| Case A / Case B | The two shapes the folded combination can take. In case A it has a forced root at $z = 1$ (a factor $z - 1$); in case B it does not. That factor costs one degree: $d = 2t + \delta + 3$ in case A, $d = 2t + \delta + 2$ in case B. |
+| δ (0 or 1) | Whether there is also a forced root at $z = -1$ (a factor $z + 1$). δ = 1 adds one to the degree. Together, case and δ cover both odd and even $d$ for each $t$. |
+| $L$ | Leading coefficient of $Q$, a positive integer. Larger $L$ means a larger enumeration. Above the certified $L$-caps (✕ on the dashboard) it is excluded outright. |
+| Ceiling | Bound on the size of $Q$'s other coefficients, determined by $t$, $L$, the case, δ and the trace. It limits the enumeration. |
+| Cell (task) | One combination (case, $t$, δ, $L$), for example **A13 δ1 L2**. The unit of work a node claims and completes. |
+| Quadrant | Each dashboard square is one ($t$, $L$) pair split into its four (case, δ) cells: Aδ0, Aδ1, Bδ0, Bδ1. |
+| Survivor | A candidate $Q$ that passes the fast (AM-GM and parity) filters, so it cannot be discarded cheaply. |
+| EMPTY / FOUND / undecided | Result of checking a survivor for a genuine $P$. **EMPTY**: none exists, so the survivor is ruled out. **FOUND**: a valid Pisot polynomial, which would disprove the conjecture (none has been found). **Undecided** (`BUDGET_EXCEEDED`): the check ran out of budget, so nothing is ruled out yet. |
+| Certified row | A value of $t$ where every cell is done and every survivor is EMPTY. Listed in [`docs/certified_rows.json`](docs/certified_rows.json), built by `cluster/certify_rows.py` (see [`certificates/README.md`](certificates/README.md)). |
+
+**Example, $t = 13$.** Cells give degree 28 (B δ0), 29 (A δ0 and B δ1) and 30 (A δ1). So **A13 δ1 L2** means: degree-30 candidates whose folded polynomial has both forced roots (at 1 and −1) and the smallest leading coefficient, 2.
 
 ---
 

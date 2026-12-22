@@ -18,7 +18,11 @@ def ask(label, pattern, default=''):
 bucket=ask('Private command bucket name',r'pisot-queue-[a-f0-9]{24}')
 role=ask('AWS role ARN',r'arn:aws:iam::[0-9]{12}:role/[a-zA-Z0-9_+=,.@/-]+')
 project=ask('GCP compute project ID',r'[a-z][a-z0-9-]+')
-old=(Path(__file__).parent.parent/'all_shards_watchdog.sh').read_text()
+# VM names, instance IDs and feeds live in the private watchdog config, not in the public repo.
+cfg=Path(os.environ.get('PISOT_WATCHDOG_ENV',Path.home()/'.config/pisot/watchdog.env'))
+if not cfg.exists():
+    raise SystemExit(f'Missing {cfg}: copy cluster/watchdog.env.example there and fill it in')
+old=cfg.read_text()
 def param(name):
     return re.search('^'+name+'="([^"]+)"',old,re.M)[1]
 def feed(url):

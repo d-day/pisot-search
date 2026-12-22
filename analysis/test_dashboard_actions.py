@@ -35,7 +35,9 @@ def test_shadow_action_mapping_covers_emitted_states():
         ({'event': 'subtask_attempt', 'kind': 'spec', 'status': 'split',
           'outcome': 'done'}, 'split'),
         ({'event': 'subtask_attempt', 'kind': 'spec', 'status': 'split',
-          'outcome': 'timeout'}, 'timeout'),
+          'outcome': 'timeout'}, 'split'),   # a timed-out subtask that was split
+        ({'event': 'subtask_attempt', 'kind': 'spec', 'status': 'pending_atomic',
+          'outcome': 'timeout'}, 'timeout'),   # could not be split: retried
         ({'event': 'subtask_attempt', 'kind': 'qcache',
           'status': 'cache_complete'}, 'qcache'),
         ({'event': 'task_waiting', 'waiting_on': 'A13 d1 L5'}, 'waiting'),
@@ -48,6 +50,10 @@ def test_shadow_action_mapping_covers_emitted_states():
           'status': 'exception'}, 'fault'),
         ({'event': 'subtask_attempt', 'kind': 'spec', 'status': 'split',
           'outcome': 'error'}, 'fault'),
+        ({'event': 'checkpoint_push', 'result': 'failed'}, 'fault'),
+        ({'event': 'checkpoint_pull', 'result': 'bad_blob'}, 'fault'),
+        ({'event': 'checkpoint_pull_error', 'error': 'x'}, 'fault'),
+        ({'event': 'archive_error', 'error': 'x'}, 'fault'),
     ]
     for rec, expected in cases:
         got = ws.normalize_shadow_action(rec)
@@ -56,6 +62,9 @@ def test_shadow_action_mapping_covers_emitted_states():
     # Measurement/provenance and ordinary progress are not queue actions.
     for rec in ({'event': 'run_start'}, {'event': 'run_end'},
                 {'event': 'checkpoint_archived'},
+                {'event': 'held_elsewhere_wait'},
+                {'event': 'checkpoint_push', 'result': 'pushed'},
+                {'event': 'checkpoint_pull', 'result': 'kept_local'},
                 {'event': 'subtask_attempt', 'kind': 'spec',
                  'status': 'subtask_done', 'outcome': 'done'},
                 {'event': 'subtask_attempt', 'kind': 'spec',
@@ -69,6 +78,61 @@ def test_shadow_action_mapping_covers_emitted_states():
                   "shadow.emit('task_quarantined'", "'run_mode': self.run_mode"):
         assert token in worker, token
     print('[ok] shadow records map to exactly the dashboard action taxonomy')
+
+
+_EMIT_RE = re.compile(r"(?:shadow\.emit|_report)\(\s*'([a-z_]+)'")
+
+
+def test_emit_sites_contract():
+    """Every worker emit site is in SHADOW_EVENTS and vice versa, and every
+    dashboard action has an emitting event. A new event type fails here
+    until it is mapped to an action or given an explicit non-action reason.
+    """
+    src = open(os.path.join(PIPE, 'worker.py')).read()
+    literal = _EMIT_RE.findall(src)
+    emitted = set(literal)
+    assert emitted, 'no emit sites found in worker.py'
+    # The only non-literal emit calls are the _report pass-through and its
+    # definition; a new dynamic emit would dodge the audit, so it fails.
+    assert src.count('shadow.emit(') == sum(
+        1 for m in re.finditer(r"shadow\.emit\(\s*'", src)) + 1, \
+        'dynamic shadow.emit call besides _report'
+    assert len(re.findall(r'\b_report\(', src)) == sum(
+        1 for m in re.finditer(r"\b_report\(\s*'", src)) + 1, \
+        'dynamic _report call'
+    missing = emitted - set(ws.SHADOW_EVENTS)
+    assert not missing, f'worker emits unmapped events: {sorted(missing)}'
+    stale = set(ws.SHADOW_EVENTS) - emitted
+    assert not stale, f'SHADOW_EVENTS lists events nothing emits: {sorted(stale)}'
+    for event, (actions, reason) in ws.SHADOW_EVENTS.items():
+        assert reason, event
+        assert set(actions) <= set(ws.ACTION_NAMES), (event, actions)
+    covered = {a for actions, _ in ws.SHADOW_EVENTS.values() for a in actions}
+    assert covered == set(ws.ACTION_NAMES), set(ws.ACTION_NAMES) - covered
+    # normalize_shadow_action agrees with the table for field variations.
+    variants = [{}, {'claim_kind': 'steal'}, {'claim_kind': 'claim'},
+                {'kind': 'qcache', 'status': 'cache_complete'},
+                {'kind': 'spec', 'status': 'split', 'outcome': 'done'},
+                {'kind': 'spec', 'status': 'split', 'outcome': 'timeout'},
+                {'kind': 'spec', 'status': 'pending_atomic', 'outcome': 'timeout'},
+                {'kind': 'spec', 'status': 'exception'},
+                {'kind': 'spec', 'status': 'subtask_done', 'outcome': 'error'},
+                {'kind': 'spec', 'status': 'resumed', 'outcome': 'done'},
+                {'result': 'failed'}, {'result': 'error: boom'},
+                {'result': 'pushed'}, {'result': 'remote_ahead'},
+                {'result': 'bad_blob'}, {'result': 'pulled'},
+                {'result': 'incompatible'}]
+    seen = set()
+    for event, (actions, _) in ws.SHADOW_EVENTS.items():
+        for v in variants:
+            got = ws.normalize_shadow_action(dict(v, event=event))
+            assert got is None or got in actions, (event, v, got)
+            if got:
+                seen.add((event, got))
+        for a in actions:
+            assert (event, a) in seen, f'{event} never yields {a}'
+    print(f'[ok] {len(emitted)} worker event types audited: each maps to an '
+          'action or a stated non-action; every action has an emitter')
 
 
 def test_run_mode_contract():
@@ -113,6 +177,7 @@ def test_certificate_evidence():
     cert = {r['t']: r for r in ws.certificate_by_t(rows, expected, _capped)}[8]
     first = cert['records'][f'{keys[0][0]}_8_d{keys[0][2]}_L{keys[0][3]}']
     assert first['undecided'] == 3 and first['valid'] == 1, first
+    assert first['budget_exceeded'] == 1, first
     assert cert['duplicate_rows'] == 1 and cert['outside_rows'] == 1
     assert cert['outside_undecided'] == 1 and cert['outside_valid'] == 1
     print('[ok] certificate evidence counts undecided/valid/duplicate/outside')
@@ -139,9 +204,9 @@ def test_action_feed_tail_counts_once():
         feed = ws.ActionFeed(ledger, state)
         snap = feed.snapshot()
         assert snap['counts']['steal'] == 1, snap
-        assert snap['counts']['timeout'] == 1, snap
+        assert snap['counts']['split'] == 1, snap
         assert snap['counts']['complete'] == 0, snap
-        assert [e['action'] for e in snap['recent']] == ['steal', 'timeout']
+        assert [e['action'] for e in snap['recent']] == ['steal', 'split']
 
         with open(ledger, 'a') as f:
             f.write(', "event_id":"3", "case":"B", "t":13, "delta":1, "L":5}\n')
@@ -280,7 +345,10 @@ const undDoc = {not_certified: [
 ]};
 const undRows = undecidedRowsMap(undDoc);
 assert.strictEqual(undRows.get(12).undecided, 22);
-assert.strictEqual(undRows.has(13), false);
+// Incomplete rows keep their undecided evidence (spots + count)...
+assert.strictEqual(undRows.get(13).undecided, 1099);
+// ...but do not become a complete 'undecided' row state.
+assert.strictEqual(certificateState(null, null, undRows.get(13)), 'unknown');
 assert.strictEqual(certificateState(null, null, undRows.get(12)), 'undecided');
 assert.strictEqual(certificateState(null, {t: 12}, undRows.get(12)), 'certified');
 
@@ -301,10 +369,49 @@ def test_dashboard_contract():
     html = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
     # Labels/layout invariants from the approved mockup.
     assert 'CERTIFIED <span class="emoji-fixed">🔒</span>' in html
-    assert '<span class="undbox"></span>${undecidedCount}' in html
-    # Partial live ledger must not understate the committed count.
-    assert 'cert.records.size >= cert.total' in html
-    assert 'Math.max(cert?.undecided || 0, undRow?.undecided || 0)' in html
+    assert '<span class="undbox"></span>${fmtCount(undecidedCount)}' in html
+    # Partial live ledger must not understate the committed count:
+    # per-cell max of live vs committed undecided evidence.
+    assert 'committedCells.get(k) || 0' in html
+    # Heartbeat: ping ring plus age counter, beats only on a fresh
+    # publish timestamp, and no poll label.
+    assert 'id="heartbeat" class="ping-ring"' in html
+    assert 'id="heartbeat-age" class="heartbeat-age"' in html
+    assert 'font-variant-numeric:tabular-nums' in html
+    assert 'setInterval(tickHeartbeatAge, 100)' in html
+    assert 'LIVE · poll' not in html and '>poll<' not in html
+    assert 'newest <= lastBeatTs' in html
+    assert 'pingRing' in html
+    # Mouseovers: terse titles everywhere, no box-size changes.
+    for tip in ('Enumerated; not yet certified',
+                'Survivor neither EMPTY nor FOUND; blocks certification',
+                'Certified caps: excluded cells need no enumeration',
+                'Live nodes/sec, GCP + AWS',
+                'Survivors / proven EMPTY; valid = FOUND',
+                'flat at 0 = offline',
+                'Assume a new cut halves remaining nodes',
+                'Calibrated nodes ÷ live speed/burn',
+                'Normal — no unusual action',
+                'Stale lease taken over',
+                'peak-cost band',
+                'Last publish'):
+        assert tip in html, tip
+    # Cell tooltip: exact per-quadrant undecided, live vs committed max.
+    assert 'quadUndecided' in html
+    assert '⏱️ ${budget}' in html
+    assert 'Math.max(live?.undecided || 0, committed?.undecided || 0)' in html
+    # Any-row undecided spots/count; ⏱️ hardspot distinction.
+    assert "cls = und.budget >= und.und ? 'hardspot' : 'undspot'" in html
+    assert '.hquad.hardspot{background:#134e4a' in html
+    assert 'rgba(251,191,36,.55)' in html
+    assert '⏱️' in html
+    assert 'const undecided = undecidedCount > 0' in html
+    assert 'cap from L=${ex}' in html
+    assert 'subtasks' in html and 'pending' in html
+    # Row/green-box/% titles carry the breakdown and done/total.
+    assert 'undBreakdown' in html
+    assert "${undecidedCount.toLocaleString('en-US')} undecided: ${undBreakdown}" in html
+    assert '${covRow.done}/${covRow.total} tasks' in html
     assert '❔' not in html and '❓' not in html
     assert '.hquad.undspot{background:#0f766e' in html
     assert 'heatActionPop' in html and "span.classList.add('fade')" in html
@@ -314,6 +421,36 @@ def test_dashboard_contract():
     assert '.action-slot{width:17px;min-width:17px;max-width:17px' in html
     # Test rows reuse the production .hcell height; no shrunken override.
     assert '.test-row .hcell' not in html
+    # Test quadrants behave exactly like production (Drew, 2026-12-22):
+    # pending dark, then the working node's own color, green only after
+    # the simulated work completes. No pale test-done color anywhere.
+    assert '#dbeafe' not in html and 'testdone' not in html
+    # One renderer draws proof and test cells; only the view differs, so a
+    # test row cannot drift from a normal one. Its undecided spots are the
+    # run's own (analysis/test_test_runs.py renders both and compares).
+    assert 'cellHtml(mode, t, i + 2, rowState)' in html
+    assert 'const und = view.undecided(t, L, quads[qi]);' in html
+    assert 'heatTestDoneCells' not in html
+    assert "cls = (L + qi) % 3 === 0 ? 'cert2' : 'cert';" in html
+    # Test-active takes the working node's color from the feed it
+    # arrived on, never a guessed cluster.
+    assert 'HEAT_CLUSTER[a.svcTag] ? a.svcTag : feed.tag' in html
+    for cls in ('active-gcp', 'active-aws1', 'active-aws2', 'active-aws3'):
+        assert f'.hquad.{cls}' in html, cls
+    # Test row label: t= aligned left, TEST aligned right in the label
+    # column, slots stay fixed-width (Drew, 2026-12-22).
+    assert ('<span class="test-label"><span>t=${t}</span>'
+            '<span class="test-tag">${run.name}${differ ? \'!\' : \'\'}</span></span>') in html
+    assert '.rowlabel .test-label{display:flex;justify-content:space-between' in html
+    # Exclusions stay in on the test row, taken from the run's own cell list
+    # (behaviour checked in analysis/test_test_runs.py).
+    assert 'testCellState(run.rows.get(t), L, q)' in html
+    assert "excl===4?'<span class=\"x\">✕</span>':''" in html
+    # Test row keeps the right-side % marker: the run's done / total tasks,
+    # like a normal row.
+    assert 'Math.round(100 * testRow.done / testRow.total)' in html
+    # Always the same green as a full row (Drew, 2026-12-22).
+    assert '<span class="pct full">${testPct}%</span>' in html
     # Compact key/counter sits below the chart caption.
     assert html.index('peak-caption') < html.index('id="heatEventKey"')
     # Existing details remain.
@@ -341,11 +478,87 @@ def test_dashboard_contract():
     print('[ok] dashboard labels, fixed emoji slots, key placement')
 
 
+def test_queued_dashboard_decisions():
+    """Drew-approved 2026-12-21 decisions 1,2,3,4,7,10,11,12,13.
+
+    Skipped 5/6/8/9 must stay unbuilt: no OPEN tag, no proof strip,
+    no burn-down."""
+    html = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
+    # 4: coverage-by-t deleted entirely.
+    assert 'covList' not in html and 'Coverage by Half-Degree' not in html
+    # 1: shared-ledger totals take max, never sum across feeds.
+    assert "sharedMax('completed_tasks')" in html
+    assert 'completed_tasks: Math.max(0,' in html
+    assert 'valid.reduce((s, x) => s + (x.data.completed_tasks' not in html
+    # 2: stale card shows no live throughput/active claim.
+    assert "'offline'" in html and "live ? (nps / 1e6)" in html
+    # 3: event counts carry the counting window.
+    assert 'since watcher start' in html and 'since_ts' in html
+    # 7+12: frontier default, deep link, copy ID.
+    assert 'Frontier default' in html
+    assert "searchParams.set('t', t)" in html
+    assert 'copy-cell' in html and 'data-copy' in html
+    # 11: cap bar only from a real feed cap; none invented in the page.
+    assert 'budget_cap_usd' in html and 'No cap is invented' in html
+    # Expected-witness marker A+D: gold quadrant, row star, legend.
+    assert '.hquad.expected{background:#3b2f0b' in html
+    assert 'expected witness (A17 δ1 L=1, degree 38)' in html
+    assert 'expected β here' in html and 'exp-star' in html
+    assert "cls = expectedFound ? 'cert' : 'expected'" in html
+    # Number space: right column fits exact counts to 999,999; >=1M abbreviates.
+    assert 'repeat(14,minmax(0,1fr)) 86px' in html
+    assert 'function fmtCount(n, dec = 1)' in html
+    assert '${fmtCount(undecidedCount)}' in html
+    assert 'fmtCount(totSurv, 2)' in html and 'fmtCount(totDead, 2)' in html
+    # Skipped decisions stay out.
+    assert '>OPEN<' not in html and 'proof-status strip' not in html
+    assert 'burn-down' not in html and 'burndown' not in html
+    # Watcher/run.sh contract for 3 and 13.
+    run_sh = open(os.path.join(REPO, 'cluster', 'node', 'run.sh')).read()
+    assert 'PISOT_SHADOW_LEDGER_PATH:-$DATA/shadow_ledger.jsonl' in run_sh
+    watch = open(os.path.join(PIPE, 'watch_status.py')).read()
+    assert "'valid_cells'" in watch and 'PISOT_SERVICE_BUDGET_USD' in watch
+    if not shutil.which('node'):
+        print('[skip] node unavailable; found-state JS checks skipped')
+        return
+    funcs = []
+    m = re.search(r'const EXPECTED_WITNESS = \{.*?\};', html, re.S)
+    assert m; funcs.append(m.group(0))
+    for name in ('isExpectedWitness', 'foundState', 'fmtCount'):
+        m = re.search(r'function %s\(.*?^\}\n' % name, html, re.S | re.M)
+        assert m, name; funcs.append(m.group(0))
+    script = '\n'.join(funcs) + """
+const assert = require('assert');
+const exp = {case:'A', t:17, delta:1, L:1, degree:38, beta:3.001386942833};
+assert.strictEqual(foundState([{valid_cells:[exp]}], 1), 'expected');
+assert.strictEqual(foundState([{valid_cells:[exp]}], 0), 'none');
+// Degree < 38, second degree-38 elsewhere, wrong beta, or no identity
+// evidence are all the alarm, never calm.
+assert.strictEqual(foundState([{valid_cells:[{case:'B',t:13,delta:1,L:3,degree:29}]}], 1), 'unexpected');
+assert.strictEqual(foundState([{valid_cells:[exp,{case:'B',t:17,delta:1,L:2,degree:38}]}], 2), 'unexpected');
+assert.strictEqual(foundState([{valid_cells:[{...exp, beta:3.5}]}], 1), 'unexpected');
+assert.strictEqual(foundState([{}], 1), 'unexpected');
+assert.strictEqual(fmtCount(22), '22');
+assert.strictEqual(fmtCount(1099), '1,099');
+assert.strictEqual(fmtCount(612408), '612,408');
+assert.strictEqual(fmtCount(999999), '999,999');
+assert.strictEqual(fmtCount(1000000), '1.0M');
+assert.strictEqual(fmtCount(4208119), '4.2M');
+assert.strictEqual(fmtCount(5104882, 2), '5.10M');
+console.log('[ok] queued decisions: totals/stale/events/frontier/cap/found/numspace');
+"""
+    r = subprocess.run(['node', '-e', script], capture_output=True, text=True)
+    sys.stdout.write(r.stdout)
+    assert r.returncode == 0, r.stderr
+
+
 if __name__ == '__main__':
     test_shadow_action_mapping_covers_emitted_states()
+    test_emit_sites_contract()
     test_run_mode_contract()
     test_certificate_evidence()
     test_action_feed_tail_counts_once()
     test_queue_claim_vs_steal()
     test_dashboard_contract()
+    test_queued_dashboard_decisions()
     print('all dashboard action/certificate checks passed')

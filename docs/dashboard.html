@@ -4,6 +4,8 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>Pisot Trace −2 · Multi-Cloud Live Dashboard</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAIAAACyr5FlAAADjklEQVR4nO3dMWoVURTH4YmkkSCksEhplY3YCxZuwd6VpHcLFoK9G3EFFhaCiE0Ki9uEF/+BN++emfPk+xaQe5QfZ4aIcy+url8t8C/P9h6AvsRBJA4icRCJg0gcROIgEgeROIjEQSQOInEQiYNIHETiIBIHkTiIxEEkDiJxEImDSBxE4iASB5E4iC63Oeb56xfbHPTYn6+/6n745fs3dT/8Cfcfv2xwykX1f4fcMYuH5iayVxMHqhOpfaw0KWOZOkmTMpb6Sao2R58sDpy4QvqU8VDRCvFCeoSeZdQpiaPt2lhOmK1zGUWzzY+jcxnDigk7lzFUTOixQjQ5jv5rYzhqzv5rY5g+p81BJA4icRCJg0gcROIgEgeROIjEQSQOInEQiYNIHETiIBIHkTiIxEEkDiJxEImDSBxE4iASB5E4iMRBJA4icRCJg0gcROIgEgeROIjEQSQOInEQiYNIHETiIBIHkTiIJsdRevPNREfNuc3NN6ebPqfNQTQ/jv7LY8WE/ZdHxYQlm6NzH6tn69yHy3j217mPCrUXALa6RGHWPmt1iUJpr7Wbo8/zZeIkffZH9STlV4cO7pWd6z+5V5bz5YWUSBxE4iASB5E4iMRBJA4icRCJg0gcROIgEgeROIgutznm6t3LbQ567PenH3U//Ofnjf4CD1y/vd/glPJ/st8xi4fmJrJXEweqE6l9rDQpY5k6SZMylvpJCuPoU8YwZZ4+ZQyl81TF0a2M4cSpupUx1E1VEkfPMobVs/UsYyiabX4cncsYVkzYuYyhYsLuf+b+bu5uNz7x+4dv2xzkl2Dr3dzdbl/GsmGOk+Po/0wZjpqz/zNlmD6nzbHSLjtj49PFQSQOInEQiYNIHETiIBIHkTiIxEEkDiJxEImDSBxE4iASB5E4iMRBJA4icRCJg0gcROIgEgeROIjEQSQOInEQiYNIHETiIBIHkTiIxEEkDiJxEImDSBxE4lhpsy/F7nj6/PtWzuJTpMdev/LEJz77fMF4+vUr5/H51c72XSGl5j9WSq/NmmLFhNtcm3WKiglL3jk697F6ts59FM3mhfQInfuoUHsBYKuX01n7rNV38kt7rd0cfZ4vEyfpsz+qJym/OnRwr+xc/8m9spwvL6RE4iASB5E4iMRBJA4icRCJg0gcROIgEgeROIjEQSQOInEQiYNIHETiIBIHkTiIxEEkDiJxEImDSBxEfwFS5rVwm8IXBQAAAABJRU5ErkJggg==">
 <style>
   :root {
     --bg: #0b1020; --card: #121a2f; --border: #1e2a4a;
@@ -56,7 +58,10 @@
   .svc-card { margin-bottom: 0; border-top-width: 3px; }
   .svc-card.gcp { border-top-color: var(--gcp); }
   .svc-card.aws { border-top-color: var(--aws); }
-  .svc-card.offline { opacity: 0.62; }
+  .svc-card.offline { opacity: 0.55; }
+  .cap-bar{height:5px;border-radius:3px;background:#1a2440;overflow:hidden;margin-top:4px}.cap-bar i{display:block;height:100%;background:#2ee6a8}.cap-bar i.near{background:#fbbf24}.cap-bar i.over{background:#f87171}
+  .found-banner{border:1px solid #22c55e;background:#0c2418;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:0.9rem}.found-banner.alarm{border-color:#f87171;background:#2a1020}.found-banner small{display:block;color:var(--muted);margin-top:2px}
+  .copy-cell{float:right;background:transparent;border:1px solid #2a3a66;border-radius:6px;color:#c7d2fe;padding:2px 8px;font:inherit;font-size:11px;cursor:pointer}
   .svc-hdr {
     display: flex; justify-content: space-between; align-items: center;
     margin-bottom: 8px; font-size: 0.80rem; font-weight: 700;
@@ -170,23 +175,25 @@
   .heat-legend{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;font-size:12px;color:#8d9cbd;margin-bottom:12px}
   .heat-legend .li{display:inline-flex;align-items:center;gap:7px}
   .heat-legend .sw{width:14px;height:14px;border-radius:4px;display:inline-block;text-align:center;font-size:10px;font-weight:700;line-height:14px}
-  .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}
-  .sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}.heat-legend .emoji-fixed{display:inline-block;width:14px;min-width:14px;max-width:14px;text-align:center;overflow:hidden}
+  .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}
+  .sw.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24;color:#fbbf24}.sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}.heat-legend .emoji-fixed{display:inline-block;width:14px;min-width:14px;max-width:14px;text-align:center;overflow:hidden}
   .quad-note{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:#5f6f94}
-  .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 52px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed rgba(56,189,248,.55);outline-offset:-1px;border-radius:7px;background:rgba(56,189,248,.045)}.heat-row.test-row::before{background:#38bdf8}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
+  .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 86px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed var(--rc);outline-offset:-1px;border-radius:7px;background:color-mix(in srgb,var(--rc) 6%,transparent)}.heat-row.test-row::before{background:var(--rc)}.heat-row.test-row .rowpct{padding-right:6px}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
   .colhead,.corner,.donehead{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#5f6f94;padding:2px 0 4px;text-align:center}
   .corner{text-align:left}.donehead{text-align:right}
   .colhead.peak{color:#2ee6a8;font-weight:700;border-top:2px solid rgba(46,230,168,.55)}
   .rowlabel{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#c4d2ee;line-height:1.25;align-self:center;min-width:0;padding-left:6px}.rowlabel .cert{display:block;font-size:8.5px;font-weight:800;letter-spacing:.04em;color:#4ade80;margin-top:2px;white-space:nowrap}.emoji-fixed{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-2px;font-size:14px;line-height:1}.action-slots{display:grid;grid-template-columns:repeat(4,17px);gap:2px;margin-top:3px;width:74px;min-width:74px;max-width:74px}.action-slot{width:17px;min-width:17px;max-width:17px;height:17px;display:flex;align-items:center;justify-content:center;border-radius:4px;background:rgba(15,23,42,.72);border:1px solid rgba(51,65,85,.65);border-bottom:2px solid var(--slot);font-size:14px;line-height:1;overflow:hidden}.action-slot span{display:block;width:17px;min-width:17px;max-width:17px;text-align:center;overflow:hidden;opacity:1;transform:scale(1.12);transition:opacity 1.1s ease,transform 1.1s ease}.action-slot span.pop{animation:heatActionPop .16s ease-out}.action-slot span.fade{opacity:0;transform:scale(.88)}@keyframes heatActionPop{from{transform:scale(1.45)}to{transform:scale(1.12)}}
-  .rowlabel small{display:block;font-size:10.5px;color:#5f6f94}
-  .rowpct{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#8d9cbd;text-align:right;align-self:center;line-height:1.25;white-space:nowrap}.rowpct .pct{display:block}.rowpct .pct.full{color:#2ee6a8;font-weight:700}.rowpct .undecided{display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;color:#5eead4;font-weight:800}.undbox{display:inline-block;width:12px;height:12px;border-radius:3px;background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}
+  .exp-star{color:#fbbf24}.rowlabel .exp-sub{color:#fbbf24}.rowlabel small{display:block;font-size:10.5px;color:#5f6f94}.rowlabel .test-label{display:flex;justify-content:space-between;align-items:center;width:74px;max-width:100%}.test-tag{color:var(--rc);font-size:9px;font-weight:800;letter-spacing:.04em;border:1px dashed var(--rc);border-radius:3px;padding:0 3px;text-align:right;white-space:nowrap}
+  .test-box{border-color:color-mix(in srgb,var(--rc) 45%,transparent);border-left:3px solid var(--rc)}.test-box .test-name{color:var(--rc);font-weight:700}.test-box .heat-grid{margin-bottom:10px}.test-box .task-list{color:var(--muted);font-size:.82rem}.test-box .event-key{border-top:1px solid #1f2b4d;margin-top:10px;padding-top:9px}
+  .test-info{display:flex;flex-wrap:wrap;gap:5px 7px;margin:2px 0 10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#a9b7d6}.test-info span{border:1px solid #26345c;border-radius:6px;padding:2px 8px;background:#0e1528}.test-info .kind{border-color:var(--rc);color:var(--rc);font-weight:700}
+  .rowpct{font-family:ui-monospace,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;font-size:12px;color:#8d9cbd;text-align:right;align-self:center;line-height:1.25;white-space:nowrap}.rowpct .pct{display:block}.rowpct .pct.full{color:#2ee6a8;font-weight:700}.rowpct .undecided{display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;color:#5eead4;font-weight:800}.undbox{display:inline-block;width:12px;height:12px;border-radius:3px;background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}
   .hcell{position:relative;width:100%;min-width:0;aspect-ratio:1.12;padding:2px;overflow:hidden;border:1px solid transparent;border-radius:7px;background:transparent;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:2px;cursor:pointer}
   .hcell.peak{background:rgba(46,230,168,.07);border-color:rgba(46,230,168,.16)}
   .hcell:hover,.hcell.selected{border-color:#38bdf8;background:rgba(56,189,248,.10)}
   .hcell:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
   .hquad{min-width:0;min-height:0;border-radius:3px}
-  .hquad.done{background:linear-gradient(145deg,#3df0b4,#1db982)}.hquad.cert{background:#14532d}.hquad.cert2{background:#166534}.hquad.undspot{background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}.hquad.testdone{background:#dbeafe}
-  .hquad.pending{background:#263354;box-shadow:inset 0 0 0 1px #232f52}
+  .hquad.done{background:linear-gradient(145deg,#3df0b4,#1db982)}.hquad.cert{background:#14532d}.hquad.cert2{background:#166534}.hquad.undspot{background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}.hquad.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}
+  .hquad.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24}.hquad.pending{background:#263354;box-shadow:inset 0 0 0 1px #232f52}
   .hquad.excluded{background:repeating-linear-gradient(45deg,#333c57 0 4px,#2a3350 4px 8px)}
   .hquad.active-gcp{background:#38bdf8;box-shadow:0 0 9px rgba(56,189,248,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-aws1{background:#fbbf24;box-shadow:0 0 9px rgba(251,191,36,.65);animation:heatPulse 3.4s ease-in-out infinite}
@@ -197,7 +204,7 @@
   .peak-caption{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#2ee6a8;opacity:.85;text-align:center;margin-top:8px}.event-key{display:flex;flex-wrap:wrap;justify-content:center;gap:3px 11px;margin-top:7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.35;color:#8d9cbd}.event-key .ev{white-space:nowrap}.event-key .emo{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-3px;font-size:13px;line-height:1}.event-key b{color:#c4d2ee}
   .cell-detail{background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:11px 14px;margin-top:12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.7;color:#c4d2ee;min-height:44px}
   #heatTooltip{position:fixed;z-index:50;pointer-events:none;background:#0d1428;border:1px solid #2a3a66;border-radius:10px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.65;color:#c4d2ee;box-shadow:0 12px 32px rgba(0,0,0,.55);max-width:280px;opacity:0;transition:opacity .12s}
-  @media(max-width:640px){.heat-card{padding:14px 12px}.heat-row{grid-template-columns:68px repeat(14,minmax(0,1fr)) 44px;gap:2px}.rowlabel{font-size:11px;padding-left:5px}.rowlabel small{display:none}.rowlabel .cert{font-size:7.5px}.emoji-fixed{width:13px;min-width:13px;max-width:13px;font-size:12px}.action-slots{grid-template-columns:repeat(4,15px);gap:1px;width:63px;min-width:63px;max-width:63px}.action-slot{width:15px;min-width:15px;max-width:15px;height:15px;font-size:12px}.action-slot span{width:15px;min-width:15px;max-width:15px}.rowpct{font-size:10.5px}.event-key{font-size:9.5px;gap:3px 8px}.colhead{font-size:9.5px}.hcell{padding:1px;gap:1px;border-radius:4px}.hcell .x{font-size:11px}.quad-note{margin-left:0;width:100%}}
+  @media(max-width:640px){.heat-card{padding:14px 12px}.heat-row{grid-template-columns:68px repeat(14,minmax(0,1fr)) 64px;gap:2px}.rowlabel{font-size:11px;padding-left:5px}.rowlabel small{display:none}.rowlabel .cert{font-size:7.5px}.emoji-fixed{width:13px;min-width:13px;max-width:13px;font-size:12px}.action-slots{grid-template-columns:repeat(4,15px);gap:1px;width:63px;min-width:63px;max-width:63px}.action-slot{width:15px;min-width:15px;max-width:15px;height:15px;font-size:12px}.action-slot span{width:15px;min-width:15px;max-width:15px}.rowpct{font-size:10.5px}.event-key{font-size:9.5px;gap:3px 8px}.colhead{font-size:9.5px}.hcell{padding:1px;gap:1px;border-radius:4px}.hcell .x{font-size:11px}.quad-note{margin-left:0;width:100%}}
 
   /* ETA + cost by half-degree (mockup-exact) */
   .eta-card{background:linear-gradient(180deg,rgba(255,255,255,.025),transparent 40%) #111830;border:1px solid #1f2b4d;border-radius:14px;padding:18px;margin-bottom:12px}
@@ -242,7 +249,13 @@
   .eta-foot b{color:#8d9cbd}
   @media(max-width:900px){.eta-row{grid-template-columns:76px 1.4fr 104px 116px}.eta-row .col-cost{display:none}}
   @media(max-width:640px){.eta-card{padding:14px 12px}.eta-row{grid-template-columns:64px 1fr 104px;gap:10px}.eta-row .col-nodes{display:none}.eta-row .col-cost{display:block;grid-column:2/4}.eta-row .col-cost small{display:inline;margin-left:8px}.eta-row.head{display:none}.eta-row .verdict{grid-column:2/4;justify-self:start}}
-  @media(prefers-reduced-motion:reduce){.work-fill{transition:none}}
+  .heartbeat-wrap{display:inline-flex;align-items:center;gap:6px;flex:none}
+  .heartbeat-age{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#8d9cbd;font-variant-numeric:tabular-nums;min-width:4.2ch}
+  .ping-ring{position:relative;width:14px;height:14px;border-radius:50%;border:2px solid #2ee6a8;flex:none;opacity:.35}
+  .ping-ring.beat{opacity:1}
+  .ping-ring.beat:after{content:'';position:absolute;inset:-2px;border-radius:50%;border:2px solid #2ee6a8;animation:pingRing .9s ease-out}
+  @keyframes pingRing{0%{transform:scale(.6);opacity:1}100%{transform:scale(1.9);opacity:0}}
+  @media(prefers-reduced-motion:reduce){.work-fill{transition:none}.ping-ring.beat:after{animation:none}}
 </style>
 </head>
 <body>
@@ -258,31 +271,33 @@
         <a class="tab-btn" href="atlas.html" style="text-decoration:none;display:inline-flex;align-items:center;">System Atlas ↗</a>
       </div>
       <a class="pill" href="control.html" style="text-decoration:none">🔒 Control (soon) ↗</a>
-      <div class="pill gcp"><span id="dotGcp" class="dot"></span><span id="statusGcp">GCP: Loading</span></div>
-      <div class="pill aws"><span id="dotAws" class="dot"></span><span id="statusAws">AWS: Loading</span></div>
+      <span class="heartbeat-wrap" title="Last publish age · ring beats on each fresh feed publish"><span id="heartbeat" class="ping-ring" role="img" aria-label="feed heartbeat"></span><span id="heartbeat-age" class="heartbeat-age">—</span></span>
+      <div class="pill gcp" id="pillGcp" title="GCP feed"><span id="dotGcp" class="dot"></span><span id="statusGcp">GCP: Loading</span></div>
+      <div class="pill aws" id="pillAws" title="AWS feed"><span id="dotAws" class="dot"></span><span id="statusAws">AWS: Loading</span></div>
     </div>
   </header>
 
+  <div id="foundBanner" class="found-banner hidden" role="alert"></div>
   <div id="viewLive">
 
   <!-- Combined Totals -->
   <section class="kpis">
-    <div class="card kpi">
+    <div class="card kpi" title="Live nodes/sec, GCP + AWS">
       <div class="kpi-label">Combined Speed</div>
       <div id="kpiNps" class="kpi-val">—</div>
       <div id="kpiNodes" class="kpi-sub">0 nodes active</div>
     </div>
-    <div class="card kpi">
+    <div class="card kpi" title="Enumeration tasks finished, GCP + AWS">
       <div class="kpi-label">Tasks Done</div>
       <div id="kpiDone" class="kpi-val">—</div>
       <div id="kpiDoneSub" class="kpi-sub">GCP + AWS</div>
     </div>
-    <div class="card kpi">
+    <div class="card kpi" title="Survivors / proven EMPTY; valid = FOUND">
       <div class="kpi-label">Survivors / Dead</div>
       <div id="kpiSurv" class="kpi-val">—</div>
       <div id="kpiSurvSub" class="kpi-sub">AM-GM · dead · valid</div>
     </div>
-    <div class="card kpi">
+    <div class="card kpi" title="Cumulative GCP + AWS spend">
       <div class="kpi-label">Total Run Cost</div>
       <div id="kpiCost" class="kpi-val">—</div>
       <div id="kpiElapsed" class="kpi-sub">GCP + AWS</div>
@@ -298,10 +313,10 @@
       </div>
       <div id="gcpNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
       <div class="svc-metrics">
-        <div><div class="sm-lbl">Throughput</div><div id="gcpNps" class="sm-val">—</div><div id="gcpActNodes" class="sm-sub">—</div></div>
-        <div><div class="sm-lbl">Run Cost</div><div id="gcpCost" class="sm-val">—</div><div id="gcpElapsed" class="sm-sub">—</div></div>
-        <div><div class="sm-lbl">Completed</div><div id="gcpDone" class="sm-val">—</div><div id="gcpDoneSub" class="sm-sub">—</div></div>
-        <div><div class="sm-lbl">Surv / Dead</div><div id="gcpSurv" class="sm-val">—</div><div id="gcpSurvSub" class="sm-sub">—</div></div>
+        <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="gcpNps" class="sm-val">—</div><div id="gcpActNodes" class="sm-sub">—</div></div>
+        <div title="Cumulative spend; session/elapsed below"><div class="sm-lbl">Run Cost</div><div id="gcpCost" class="sm-val">—</div><div id="gcpElapsed" class="sm-sub">—</div><div id="gcpCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
+        <div title="Tasks finished; session count below"><div class="sm-lbl">Completed</div><div id="gcpDone" class="sm-val">—</div><div id="gcpDoneSub" class="sm-sub">—</div></div>
+        <div title="Survivors / proven EMPTY; valid = FOUND"><div class="sm-lbl">Surv / Dead</div><div id="gcpSurv" class="sm-val">—</div><div id="gcpSurvSub" class="sm-sub">—</div></div>
       </div>
     </div>
 
@@ -312,10 +327,10 @@
       </div>
       <div id="awsNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
       <div class="svc-metrics">
-        <div><div class="sm-lbl">Throughput</div><div id="awsNps" class="sm-val">—</div><div id="awsActNodes" class="sm-sub">—</div></div>
-        <div><div class="sm-lbl">Run Cost</div><div id="awsCost" class="sm-val">—</div><div id="awsElapsed" class="sm-sub">—</div></div>
-        <div><div class="sm-lbl">Completed</div><div id="awsDone" class="sm-val">—</div><div id="awsDoneSub" class="sm-sub">—</div></div>
-        <div><div class="sm-lbl">Surv / Dead</div><div id="awsSurv" class="sm-val">—</div><div id="awsSurvSub" class="sm-sub">—</div></div>
+        <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="awsNps" class="sm-val">—</div><div id="awsActNodes" class="sm-sub">—</div></div>
+        <div title="Cumulative spend; session/elapsed below"><div class="sm-lbl">Run Cost</div><div id="awsCost" class="sm-val">—</div><div id="awsElapsed" class="sm-sub">—</div><div id="awsCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
+        <div title="Tasks finished; session count below"><div class="sm-lbl">Completed</div><div id="awsDone" class="sm-val">—</div><div id="awsDoneSub" class="sm-sub">—</div></div>
+        <div title="Survivors / proven EMPTY; valid = FOUND"><div class="sm-lbl">Surv / Dead</div><div id="awsSurv" class="sm-val">—</div><div id="awsSurvSub" class="sm-sub">—</div></div>
       </div>
     </div>
   </section>
@@ -323,13 +338,13 @@
   <!-- Overlapping Dual-Service Sparkline -->
   <section class="card">
     <div class="sec-title">
-      <span>Throughput Sparklines (60s rolling M nodes/s)</span>
+      <span title="Rolling throughput; flat at 0 = offline">Throughput Sparklines (60s rolling M nodes/s)</span>
       <div class="legend mono">
-        <span class="leg-item"><span class="leg-swatch gcp"></span><span id="legGcp" style="color:var(--gcp)">GCP —</span></span>
-        <span class="leg-item"><span class="leg-swatch aws"></span><span id="legAws" style="color:var(--aws)">AWS —</span></span>
+        <span class="leg-item" title="GCP throughput, current (avg)"><span class="leg-swatch gcp"></span><span id="legGcp" style="color:var(--gcp)">GCP —</span></span>
+        <span class="leg-item" title="AWS throughput, current (avg)"><span class="leg-swatch aws"></span><span id="legAws" style="color:var(--aws)">AWS —</span></span>
       </div>
     </div>
-    <svg id="spark" class="chart" viewBox="0 0 400 115" preserveAspectRatio="none"></svg>
+    <svg id="spark" class="chart" title="Throughput, M nodes/s; flat at 0 = offline" viewBox="0 0 400 115" preserveAspectRatio="none"></svg>
   </section>
 
 
@@ -337,41 +352,37 @@
   <section class="heat-card">
     <div class="heat-head">
       <h2>Coverage heatmap — where the proof stands</h2>
-      <span class="heat-hint">t = half-degree · d = 2t+3 · caps_mode=certified</span>
+      <span class="heat-hint" title="Certified caps: excluded cells need no enumeration">t = half-degree · d = 2t+3 · caps_mode=certified</span>
     </div>
     <div class="heat-legend">
-      <span class="li"><span class="sw done"></span>done</span>
-      <span class="li"><span class="sw cert"></span>CERTIFIED <span class="emoji-fixed">🔒</span></span>
-      <span class="li"><span class="sw gcp"></span>active · GCP</span>
-      <span class="li"><span class="sw aws1"></span>active · AWS-E1</span>
-      <span class="li"><span class="sw aws2"></span>active · AWS-E2</span>
-      <span class="li"><span class="sw aws3"></span>active · AWS-W2</span>
-      <span class="li"><span class="sw undspot"></span>undecided</span>
-      <span class="li"><span class="sw test"></span>test</span>
-      <span class="li"><span class="sw pending"></span>pending</span>
-      <span class="li"><span class="sw excluded">✕</span>excluded by branch caps</span>
-      <span class="quad-note">each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1</span>
+      <span class="li" title="Enumerated; not yet certified"><span class="sw done"></span>done</span>
+      <span class="li" title="All cells recorded; every survivor EMPTY"><span class="sw cert"></span>CERTIFIED <span class="emoji-fixed">🔒</span></span>
+      <span class="li" title="Running on GCP now"><span class="sw gcp"></span>active · GCP</span>
+      <span class="li" title="Running on AWS-E1 now"><span class="sw aws1"></span>active · AWS-E1</span>
+      <span class="li" title="Running on AWS-E2 now"><span class="sw aws2"></span>active · AWS-E2</span>
+      <span class="li" title="Running on AWS-W2 now"><span class="sw aws3"></span>active · AWS-W2</span>
+      <span class="li" title="Survivor neither EMPTY nor FOUND; blocks certification"><span class="sw undspot"></span>undecided</span>
+      <span class="li" title="⏱️ = hit max LLL budget"><span class="sw hardspot"></span>max-budget</span>
+      <span class="li" title="Test/speculative run; never certifies"><span class="sw test"></span>test</span>
+      <span class="li" title="Not started"><span class="sw pending"></span>pending</span>
+      <span class="li" title="Branch cap: no candidate possible; not enumerated"><span class="sw excluded">✕</span>excluded by branch caps</span>
+      <span class="li" title="Expected witness A17 δ1 L=1 · degree 38 · β≈3.001386942833"><span class="sw expected">★</span>expected witness (A17 δ1 L=1, degree 38)</span>
+      <span class="quad-note" title="Quadrant = case A/B × delta 0/1">each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1</span>
     </div>
     <div class="heat-grid" id="heatGrid" role="grid" aria-label="Coverage by half-degree t and L"></div>
-    <div class="peak-caption">▲ L = 4–7 is the peak-cost band — most of the remaining work lives in those four columns</div>
+    <div class="peak-caption" title="Peak-cost columns">▲ L = 4–7 is the peak-cost band — most of the remaining work lives in those four columns</div>
     <div class="event-key" id="heatEventKey" aria-label="Action emoji key and event counts"></div>
     <div class="cell-detail" id="heatDetail" aria-live="polite"></div>
   </section>
   <div id="heatTooltip"></div>
 
-  <!-- Coverage by t -->
-  <section class="card">
-    <div class="sec-title">
-      <span>Coverage by Half-Degree t (caps_mode=certified)</span>
-      <span id="covMeta">t = 8..13</span>
-    </div>
-    <div id="covList"></div>
-  </section>
+  <!-- One box per test run on the page: its lines, its cells, its event counts -->
+  <div id="testBoxes"></div>
 
-  <!-- Active Checkpoints (styled by service) -->
+  <!-- Production Checkpoints (styled by service) -->
   <section class="card">
     <div class="sec-title">
-      <span>Active Checkpoints</span>
+      <span>Production Checkpoints</span>
       <span id="actMeta">0 active</span>
     </div>
     <div id="actList" style="color:var(--muted);font-size:0.82rem;">No active tasks</div>
@@ -384,7 +395,7 @@
     <section class="eta-card" aria-label="ETA and cost to finish">
       <div class="eta-head">
         <h2>ETA + cost to finish, by half-degree</h2>
-        <span class="eta-hint">work-weighted · ranges, not point estimates</span>
+        <span class="eta-hint" title="Calibrated node ranges ÷ live speed/burn">work-weighted · ranges, not point estimates</span>
       </div>
       <div class="eta-top">
         <div class="burn-stats">
@@ -401,34 +412,34 @@
       <div class="scenario">
         <span class="whatif">What if:</span>
         <div class="seg" role="group" aria-label="Fleet size">
-          <button type="button" data-fleet="1" aria-label="Fleet size 1 times" aria-pressed="true">fleet 1×</button>
-          <button type="button" data-fleet="2" aria-label="Fleet size 2 times" aria-pressed="false">2×</button>
-          <button type="button" data-fleet="4" aria-label="Fleet size 4 times" aria-pressed="false">4×</button>
-          <button type="button" data-fleet="8" aria-label="Fleet size 8 times" aria-pressed="false">8×</button>
+          <button type="button" data-fleet="1" title="Fleet 1×: ETA ÷1, cost unchanged" aria-label="Fleet size 1 times" aria-pressed="true">fleet 1×</button>
+          <button type="button" data-fleet="2" title="Fleet 2×: ETA ÷2, cost unchanged" aria-label="Fleet size 2 times" aria-pressed="false">2×</button>
+          <button type="button" data-fleet="4" title="Fleet 4×: ETA ÷4, cost unchanged" aria-label="Fleet size 4 times" aria-pressed="false">4×</button>
+          <button type="button" data-fleet="8" title="Fleet 8×: ETA ÷8, cost unchanged" aria-label="Fleet size 8 times" aria-pressed="false">8×</button>
         </div>
-        <button type="button" class="cull-btn" id="cullToggle" aria-pressed="false">+ assume a new 2× cull</button>
+        <button type="button" class="cull-btn" id="cullToggle" title="Assume a new cut halves remaining nodes" aria-pressed="false">+ assume a new 2× cull</button>
       </div>
       <div id="etaRows"></div>
       <div class="eta-foot" id="etaFoot"></div>
     </section>
 
     <section class="kpis">
-      <div class="card kpi">
+      <div class="card kpi" title="Live vCPUs and speed per core">
         <div class="kpi-label">Active Fleet</div>
         <div id="bVcpus" class="kpi-val">—</div>
         <div id="bRatePerCore" class="kpi-sub">—</div>
       </div>
-      <div class="card kpi">
+      <div class="card kpi" title="Estimated wall time left for t=12">
         <div class="kpi-label">t=12 Wall ETA</div>
         <div id="bT12Wall" class="kpi-val">—</div>
         <div id="bT12Sub" class="kpi-sub">remaining</div>
       </div>
-      <div class="card kpi">
+      <div class="card kpi" title="Estimated core-hours and spot cost left">
         <div class="kpi-label">t=12 Core-Hrs Left</div>
         <div id="bT12Core" class="kpi-val">—</div>
         <div id="bT12Cost" class="kpi-sub">—</div>
       </div>
-      <div class="card kpi">
+      <div class="card kpi" title="Enumeration engine; speedup vs v0.5">
         <div class="kpi-label">Engine Version</div>
         <div class="kpi-val" style="color:var(--green)">v0.6.1</div>
         <div class="kpi-sub">~5× over v0.5 (B1)</div>
@@ -484,7 +495,9 @@ const DEFAULT_AWS_LIST = [
 ];
 const params = new URLSearchParams(location.search);
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
-const POLL_MS = Math.max(3000, parseInt(params.get('ms') || '10000', 10));
+// Watchers publish every 1s; poll at the same cadence. ?ms=N overrides,
+// with a 1000ms floor.
+const POLL_MS = Math.max(1000, parseInt(params.get('ms') || '1000', 10));
 // Frozen-checkpoint detection: no change in nodes/subtasks for this long
 // of *continuously live* feed time. Override with ?frozenMin=N.
 // Age accumulates only between consecutive live polls: gaps longer than
@@ -554,19 +567,84 @@ function fmtNodes(n) {
   if (n >= 1e3)  return (n / 1e3).toFixed(0) + 'K';
   return String(Math.round(n || 0));
 }
+// Counts: exact with separators below 1M; abbreviated at/above 1M
+// (exact value stays in the element title). Detail bar/tooltips keep exact.
+function fmtCount(n, dec = 1) {
+  n = Math.round(n || 0);
+  if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(dec) + 'M';
+  return n.toLocaleString('en-US');
+}
 function fmtDur(s) {
   if (s < 60) return Math.round(s) + 's';
   if (s < 3600) return (s / 60).toFixed(1) + 'm';
   return (s / 3600).toFixed(2) + 'h';
 }
 
-// A node feed uploads every ~30-50s. Allow a couple of missed or slow
-// uploads before calling a node offline, so a busy node does not flicker
-// between LIVE and STALE. Override with ?liveSec=N.
-const LIVE_SEC = Math.max(30, parseInt(params.get('liveSec') || '150', 10));
+// A feed is stale once it has missed a few expected publishes: 5x its own
+// cadence (the watcher's configured publish interval or its measured upload
+// period, whichever is longer), never under 10s. Feeds from watchers that
+// predate the cadence fields published every ~30-50s and keep the old 150s
+// window. ?liveSec=N forces one fixed window for every feed.
+const LIVE_SEC_FIXED = params.get('liveSec') != null
+  ? Math.max(1, parseInt(params.get('liveSec'), 10) || 150) : null;
+const MISSED_PUBLISHES = 5;
+function liveSecFor(d) {
+  if (LIVE_SEC_FIXED != null) return LIVE_SEC_FIXED;
+  if (!d || d.publish_interval_sec == null) return 150;
+  const cadence = Math.max(Number(d.publish_interval_sec) || 0,
+                           Number(d.publish_period_sec) || 0);
+  return Math.max(10, MISSED_PUBLISHES * cadence);
+}
+function feedMs(d) {
+  return (d && (d.updated_ms || (d.updated_ts || 0) * 1000)) || 0;
+}
+function feedAgeSec(d) {
+  const ms = feedMs(d);
+  return ms ? Math.max(0, (Date.now() - ms) / 1000) : null;
+}
+// A feed built from a full file plus a live pulse (withPulse) is live while
+// either source is: it carries _liveUntilMs, the later of the two windows.
+function liveUntilMs(d) {
+  if (!d) return 0;
+  if (d._liveUntilMs) return d._liveUntilMs;
+  const ms = feedMs(d);
+  return ms ? ms + liveSecFor(d) * 1000 : 0;
+}
 function isLive(d) {
-  if (!d || !d.updated_ts) return false;
-  return (Date.now() / 1000 - d.updated_ts) <= LIVE_SEC;
+  return !!d && Date.now() <= liveUntilMs(d);
+}
+
+// Live pulses (cluster/relay): each node pushes a ~2 KB pulse every second
+// (speed, CPU, active rows, counts, events) over a WebSocket relay; the full
+// status file (heatmap cells, certificates, history) comes from S3 every
+// ~30s, or at once when a cell, certificate or FOUND changes. The relay URL
+// is advertised in the feeds themselves (pulse_url), so no relay hostname
+// lives in this page; ?relay=wss://.../ws overrides.
+const RELAY_PARAM = params.get('relay');
+const RELAY_RE = /^wss?:\/\/[A-Za-z0-9.-]+(:\d+)?(\/[A-Za-z0-9._-]+)*\/ws$/;
+function feedIdOf(url) {
+  return String(url || '').split('?')[0].split('/').pop().replace(/\.json$/, '');
+}
+function relayUrlFrom(datas) {
+  const u = RELAY_PARAM || (datas.find(d => d && d.pulse_url) || {}).pulse_url;
+  return u && RELAY_RE.test(u) ? u : null;
+}
+// Overlay a pulse on its full file when the pulse is newer; the merged feed
+// stays live while either source is fresh, so a relay outage falls back to
+// the full file's own (slower) cadence instead of flashing STALE.
+function withPulse(full, pulse) {
+  if (!pulse) return full;
+  const base = full || {};
+  const merged = feedMs(pulse) > feedMs(base) ? { ...base, ...pulse } : { ...base };
+  merged._liveUntilMs = Math.max(liveUntilMs(full), liveUntilMs(pulse));
+  return merged;
+}
+// Full files: poll at the feeds' own upload interval (1s floor, 10s cap);
+// feeds that predate the field are polled every 10s.
+function fullPollMs(datas) {
+  const ints = datas.filter(Boolean).map(d => Number(d.publish_interval_sec) || 30);
+  const base = ints.length ? Math.min(...ints) * 1000 : 10000;
+  return Math.max(POLL_MS, Math.min(10000, base));
 }
 
 // "2 of 3 running (64 vCPUs)": counts only instances with a live feed.
@@ -582,13 +660,15 @@ function runningText(svc, d) {
 // that node's own CPU. No CPU text or fill unless live.
 function nodePill(svc, name, d) {
   const live = isLive(d);
-  const cls = live ? 'live' : (d ? 'stale' : '');
+  const cls = live ? 'live' : '';
   const cpu = (live && d.cpu_pct != null) ? ` ${d.cpu_pct.toFixed(0)}%` : '';
   const vc = d ? `${d.vcpus || '?'}c` : 'off';
   const pct = cpu ? Math.max(0, Math.min(100, d.cpu_pct)).toFixed(0) : 0;
   const rgb = svc === 'gcp' ? '56,189,248' : '245,158,11';
   const fill = `background-image:linear-gradient(90deg,rgba(${rgb},0.38) ${pct}%,transparent ${pct}%);`;
-  return `<span class="pill ${svc}" style="padding:2px 7px;font-size:0.68rem;${fill}"><span class="dot ${cls}" style="width:6px;height:6px;"></span>${name} ${vc}${cpu}</span>`;
+  const age = feedAgeSec(d) != null ? Math.round(feedAgeSec(d)) : null;
+  const tip = `${name}: ${live ? 'live' : d ? 'stale' : 'offline'}${age != null ? ` · feed ${age}s old` : ''}${cpu ? ` · CPU${cpu}` : ''}`;
+  return `<span class="pill ${svc}" title="${tip}" style="padding:2px 7px;font-size:0.68rem;${fill}"><span class="dot ${cls}" style="width:6px;height:6px;"></span>${name} ${vc}${cpu}</span>`;
 }
 
 // A stopped node's feed keeps its last history forever. Once it is no longer
@@ -616,6 +696,7 @@ function renderServiceCard(prefix, d) {
     card.classList.add('offline');
     dot.className = 'dot';
     stEl.textContent = `${label}: Offline`;
+    document.getElementById('pill' + prefix).title = `${label} feed offline`;
     document.getElementById(prefix.toLowerCase() + 'Host').textContent = runningText(prefix.toLowerCase(), null);
     document.getElementById(prefix.toLowerCase() + 'Cpu').textContent = '—';
     document.getElementById(prefix.toLowerCase() + 'Nps').textContent = '—';
@@ -626,21 +707,24 @@ function renderServiceCard(prefix, d) {
     document.getElementById(prefix.toLowerCase() + 'DoneSub').textContent = '—';
     document.getElementById(prefix.toLowerCase() + 'Surv').textContent = '—';
     document.getElementById(prefix.toLowerCase() + 'SurvSub').textContent = '—';
+    document.getElementById(prefix.toLowerCase() + 'CapBar').classList.add('hidden');
     return;
   }
 
   const p = prefix.toLowerCase();
-  const ageSec = d.updated_ts ? Math.max(0, Math.round(Date.now() / 1000 - d.updated_ts)) : 999;
-  const live = ageSec <= LIVE_SEC;
+  const ageSec = feedAgeSec(d) != null ? Math.round(feedAgeSec(d)) : 999;
+  const live = isLive(d);
   card.classList.toggle('offline', !live);
   dot.className = 'dot ' + (live ? 'live' : 'stale');
   stEl.textContent = live ? `${label}: LIVE · ${ageSec}s` : `${label}: STALE · ${fmtDur(ageSec)}`;
+  document.getElementById('pill' + prefix).title =
+    `${label} feed ${ageSec}s old · ${live ? 'live' : 'stale'}`;
 
   document.getElementById(p + 'Host').textContent = runningText(p, d);
   document.getElementById(p + 'Cpu').textContent = (live && d.cpu_pct != null) ? `CPU ${d.cpu_pct.toFixed(1)}%` : '—';
   const nps = live ? (d.current_nps || 0) : 0;
-  document.getElementById(p + 'Nps').textContent = (nps / 1e6).toFixed(2) + 'M/s';
-  document.getElementById(p + 'ActNodes').textContent = `${fmtNodes(d.active_nodes || 0)} active`;
+  document.getElementById(p + 'Nps').textContent = live ? (nps / 1e6).toFixed(2) + 'M/s' : '—';
+  document.getElementById(p + 'ActNodes').textContent = live ? `${fmtNodes(d.active_nodes || 0)} active` : 'offline';
 
   const cumUsd = (d.cum_usd != null) ? d.cum_usd : (d.est_usd || 0);
   const sesUsd = d.est_usd || 0;
@@ -648,16 +732,39 @@ function renderServiceCard(prefix, d) {
   const elStr = d.cum_elapsed_sec != null ? fmtDur(d.cum_elapsed_sec) : (d.elapsed_sec != null ? fmtDur(d.elapsed_sec) : '—');
   document.getElementById(p + 'Elapsed').textContent =
     (d.cum_usd != null && Math.abs(cumUsd - sesUsd) > 0.005) ? `ses $${sesUsd.toFixed(2)} · ${elStr}` : elStr;
+  // Per-service budget cap: rendered only when the feed carries a real
+  // cap (watch_status budget_cap_usd from PISOT_SERVICE_BUDGET_USD).
+  // No cap is invented here; unknown cap = no bar, spend only.
+  const cap = d.budget_cap_usd > 0 ? d.budget_cap_usd : null;
+  const capBar = document.getElementById(p + 'CapBar');
+  if (cap) {
+    document.getElementById(p + 'Cost').textContent = `$${cumUsd.toFixed(2)} / $${cap.toFixed(0)}`;
+    const frac = cumUsd / cap;
+    capBar.classList.remove('hidden');
+    capBar.title = `${label} spend $${cumUsd.toFixed(2)} of $${cap.toFixed(2)} per-service cap (${Math.round(100 * frac)}%)`;
+    const fill = capBar.querySelector('i');
+    fill.style.width = Math.min(100, 100 * frac).toFixed(1) + '%';
+    fill.className = frac >= 1 ? 'over' : frac >= 0.75 ? 'near' : '';
+  } else capBar.classList.add('hidden');
 
   document.getElementById(p + 'Done').textContent = d.completed_tasks ?? '—';
-  document.getElementById(p + 'DoneSub').textContent = `+${d.session_completed || 0} this session`;
+  // last_drain: how the node's last requested stop went (worker.py last_drain.json).
+  const ld = d.last_drain, doneSub = document.getElementById(p + 'DoneSub');
+  const hasDrain = ld && Number.isFinite(ld.drain_sec);
+  doneSub.textContent = `+${d.session_completed || 0} this session` +
+    (hasDrain ? ` · drain ${ld.drain_sec.toFixed(1)}s` : '');
+  doneSub.title = hasDrain
+    ? `Last stop: ${ld.drain_sec.toFixed(1)}s to drain ${ld.in_flight} pieces ` +
+      `(${ld.paused} saved, ${ld.finished} finished, ${ld.abandoned} abandoned), ` +
+      `${ld.lost_core_sec} core-s lost, ${ld.release_sec}s to upload and release`
+    : '';
 
   const totSurv = (d.surv_done || 0) + (d.surv_active || 0);
   const deadP = d.dead_pisots || 0;
   const validP = d.valid_pisots || 0;
   const sEl = document.getElementById(p + 'Surv');
-  sEl.textContent = validP > 0 ? `FOUND ${validP}!` : `${totSurv} / ${deadP}☠`;
-  sEl.style.color = validP > 0 ? 'var(--green)' : '';
+  sEl.textContent = `${totSurv} / ${deadP}☠`;
+  sEl.style.color = '';
   document.getElementById(p + 'SurvSub').textContent = `${validP} valid · ${deadP} dead`;
 }
 
@@ -722,6 +829,134 @@ function drawDualSpark(hGcp, hAws) {
   svg.innerHTML = layers;
 }
 
+let lastBeatTs = 0;
+function tickHeartbeatAge() {
+  const el = document.getElementById('heartbeat-age');
+  if (!el) return;
+  el.textContent = lastBeatTs
+    ? `${Math.max(0, (Date.now() - lastBeatTs) / 1000).toFixed(1)}s`
+    : '—';
+}
+function beatHeartbeat(svcs) {
+  // Millisecond publish time when the feed has it: at a 1s cadence two
+  // publishes can share an updated_ts second.
+  const newest = Math.max(0, ...svcs.filter(isLive).map(feedMs));
+  if (!newest || newest <= lastBeatTs) return false;  // stalled feed: no beat
+  lastBeatTs = newest;
+  tickHeartbeatAge();
+  const el = document.getElementById('heartbeat');
+  if (!el) return true;
+  el.classList.remove('beat'); void el.offsetWidth; el.classList.add('beat');
+  return true;
+}
+setInterval(tickHeartbeatAge, 100);
+// Expected witness: the known degree-38 trace-2 Pisot polynomial
+// (A17 delta1, L=1, beta ~ 3.001386942833). Finding it is calm
+// confirmation; the open questions are minimality and uniqueness.
+// Any other valid Pisot -- degree < 38, a second degree-38, or a valid
+// count with no identity evidence -- is the alarm.
+const EXPECTED_WITNESS = { case: 'A', t: 17, delta: 1, L: 1, degree: 38,
+                           beta: 3.001386942833 };
+function isExpectedWitness(cell) {
+  if (!cell) return false;
+  if (cell.case !== EXPECTED_WITNESS.case || cell.t !== EXPECTED_WITNESS.t ||
+      cell.delta !== EXPECTED_WITNESS.delta || cell.L !== EXPECTED_WITNESS.L) {
+    return false;
+  }
+  if (cell.degree != null && cell.degree !== EXPECTED_WITNESS.degree) return false;
+  if (cell.beta != null &&
+      Math.abs(cell.beta - EXPECTED_WITNESS.beta) > 1e-6) return false;
+  return true;
+}
+function foundState(svcs, totValid) {
+  if (!totValid) return 'none';
+  const cells = (svcs || []).flatMap(d => d.valid_cells || []);
+  const uniq = [...new Map(cells.map(c =>
+    [`${c.case}${c.t}d${c.delta}L${c.L}`, c])).values()];
+  if (totValid === 1 && uniq.length === 1 && isExpectedWitness(uniq[0])) {
+    return 'expected';
+  }
+  return 'unexpected';
+}
+// The first test run reporting a valid Pisot, or null. svcs[1] is the merged
+// AWS card, so look at each node's own feed.
+function testFound(svcs) {
+  const feeds = (svcs || []).flatMap(d => d._feeds || [{ data: d }]);
+  return [...mergeTestRuns(feeds).values()].find(run => run.valid > 0) || null;
+}
+function renderFoundBanner(svcs, totValid) {
+  const el = document.getElementById('foundBanner');
+  const state = foundState(svcs, totValid);
+  const testHit = state === 'none' ? testFound(svcs) : null;
+  if (testHit) {
+    el.className = 'found-banner alarm';
+    el.innerHTML = `⚠️ <b>Test run ${testHit.id} reported a valid Pisot</b>` +
+      '<small>Not counted in the proof. Verify by hand.</small>';
+    return;
+  }
+  if (state === 'none') { el.className = 'found-banner hidden'; el.innerHTML = ''; return; }
+  if (state === 'expected') {
+    el.className = 'found-banner';
+    el.innerHTML = '✓ <b>Expected witness found — degree 38, trace −2</b>' +
+      '<small>A17 δ1 · L=1 · β ≈ 3.001386942833 · uniqueness still open</small>';
+  } else {
+    el.className = 'found-banner alarm';
+    el.innerHTML = '⚠️ <b>Unexpected valid Pisot — not the degree-38 witness</b>' +
+      '<small>Degree &lt; 38 refutes minimality; a second degree-38 refutes ' +
+      'uniqueness. Verify by hand before celebrating.</small>';
+  }
+}
+// The checkpoint list: production work in its own box, each test run's in the
+// run's box (renderTestBoxes). One set of functions draws both.
+let checkpointTasks = [];  // every live node's active cells, set by renderAll
+const nodeTagOf = a => a.svc === 'gcp' ? 'GCP' : (a.svcTag || 'AWS');
+function checkpointMeta(tasks) {
+  const active = tasks.filter(x => x.state !== 'waiting_twin');
+  const nWaiting = tasks.length - active.length;
+  const nFrozen = tasks.filter(x => x.frozenMins > 0).length;
+  const byNode = new Map();
+  for (const a of active) byNode.set(nodeTagOf(a), (byNode.get(nodeTagOf(a)) || 0) + 1);
+  return `${active.length} active` +
+    (byNode.size ? ` (${[...byNode].map(([tag, n]) => `${tag} ${n}`).join(' · ')})` : '') +
+    (nWaiting ? ` · ${nWaiting} waiting` : '') +
+    (nFrozen ? ` · 🧊 ${nFrozen} frozen` : '');
+}
+function checkpointRows(tasks) {
+  if (!tasks.length) return '<div style="color:var(--muted)">No active checkpoints</div>';
+  return [...tasks.filter(x => x.state !== 'waiting_twin'),
+          ...tasks.filter(x => x.state === 'waiting_twin')].map(a => {
+    const dead = a.dead_pisots || 0;
+    const valid = a.valid_pisots || 0;
+    const living = a.pending_lll != null ? a.pending_lll : Math.max(0, (a.surv || 0) - dead - valid);
+    const ckAge = a.ckpt_age_sec != null ? ` · checkpoint written ${fmtDur(a.ckpt_age_sec)} ago` : '';
+    let badge = '';
+    if (valid > 0) {
+      badge = `<span class="valid-badge">🏆${valid}</span> <span class="dead-badge">☠${dead}</span>`;
+    } else if (living > 0) {
+      badge = `<span class="surv-badge">🟢${living}</span> <span class="dead-badge">☠${dead}</span>`;
+    } else if (dead > 0) {
+      badge = `<span class="dead-badge">🟢0 ☠${dead}</span>`;
+    } else {
+      badge = `<span class="dead-badge" style="opacity:0.55">🟢0 ☠0</span>`;
+    }
+    const shortTag = a.svc === 'gcp'
+      ? 'G'
+      : (a.svcTag === 'AWS-E1' ? 'A-1' : a.svcTag === 'AWS-E2' ? 'A-2' : a.svcTag === 'AWS-W2' ? 'A-W' : 'A');
+    const fullTag = a.svc === 'gcp' ? 'GCP' : (a.svcTag || 'AWS');
+    const tag = `<span class="svc-tag ${a.svc} tag-full">${fullTag}</span><span class="svc-tag ${a.svc} tag-short">${shortTag}</span>`;
+    const frozenBadge = a.frozenMins > 0 ? ` <span class="frozen-badge">🧊 ${a.frozenMins}m</span>` : '';
+    const waitingBadge = a.state === 'waiting_twin'
+      ? ` <span class="waiting-badge">⏳ waiting on ${a.waiting_on || 'twin'}</span>` : '';
+    return `
+    <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${ckAge}${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${a.frozenMins > 0 ? ` · frozen ${a.frozenMins}m` : ''}">
+      <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span></div>
+      <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}" style="width:${a.pct.toFixed(1)}%"></div></div>
+      <div class="mono" style="text-align:right">
+        ${fmtCheckpointPct(a)}<span class="task-nodes"> · ${fmtNodes(a.nodes)}</span> ${badge}${frozenBadge}${waitingBadge}
+      </div>
+    </div>`;
+  }).join('');
+}
 function renderAll(gcp, aws) {
   renderServiceCard('Gcp', gcp);
   document.getElementById('gcpNodesRow').innerHTML = nodePill('gcp', 'C1', gcp);
@@ -729,6 +964,7 @@ function renderAll(gcp, aws) {
 
   const svcs = [gcp, aws].filter(Boolean);
   const liveSvcs = svcs.filter(isLive);
+  beatHeartbeat(svcs);
 
   document.getElementById('hostLine').textContent = `GCP: ${runningText('gcp', gcp)}  ·  AWS: ${runningText('aws', aws)}`;
 
@@ -737,18 +973,29 @@ function renderAll(gcp, aws) {
   document.getElementById('kpiNps').textContent = (totNps / 1e6).toFixed(2) + 'M/s';
   document.getElementById('kpiNodes').textContent = `${fmtNodes(totActNodes)} active (${liveSvcs.length} live)`;
 
-  const totDone = svcs.reduce((s, d) => s + (d.completed_tasks || 0), 0);
-  const totSesDone = svcs.reduce((s, d) => s + (d.session_completed || 0), 0);
+  // completed/survivors/dead/valid describe the SHARED ledger every feed
+  // carries a copy of: take the max (freshest copy), never the sum --
+  // summing counted GCP's 483 rows once per AWS feed plus GCP again.
+  // Cost is per-node spend, so it sums. surv_active is per-node live
+  // checkpoint work, so it sums over live feeds only.
+  const sharedMax = key => Math.max(0, ...svcs.map(d => d[key] || 0));
+  const totDone = sharedMax('completed_tasks');
+  const totSesDone = sharedMax('session_completed');
   document.getElementById('kpiDone').textContent = svcs.length ? totDone : '—';
   document.getElementById('kpiDoneSub').textContent = `+${totSesDone} this session`;
 
-  const totSurv = svcs.reduce((s, d) => s + (d.surv_done || 0) + (d.surv_active || 0), 0);
-  const totDead = svcs.reduce((s, d) => s + (d.dead_pisots || 0), 0);
-  const totValid = svcs.reduce((s, d) => s + (d.valid_pisots || 0), 0);
+  const totSurv = sharedMax('surv_done') +
+    liveSvcs.reduce((s, d) => s + (d.surv_active || 0), 0);
+  const totDead = sharedMax('dead_pisots');
+  const totValid = sharedMax('valid_pisots');
   const kpiSurvEl = document.getElementById('kpiSurv');
-  kpiSurvEl.textContent = totValid > 0 ? `FOUND ${totValid}!` : `${totSurv} / ${totDead}☠`;
-  kpiSurvEl.style.color = totValid > 0 ? 'var(--green)' : '';
-  document.getElementById('kpiSurvSub').textContent = `${totSurv} AM-GM · ${totDead} dead · ${totValid} valid`;
+  kpiSurvEl.textContent = `${fmtCount(totSurv, 2)} / ${fmtCount(totDead, 2)}☠`;
+  kpiSurvEl.title = `${totSurv.toLocaleString('en-US')} survivors / ${totDead.toLocaleString('en-US')} dead`;
+  renderFoundBanner(svcs, totValid);
+  kpiSurvEl.style.color = foundState(svcs, totValid) === 'unexpected' ? 'var(--red)' : '';
+  const kpiSurvSubEl = document.getElementById('kpiSurvSub');
+  kpiSurvSubEl.textContent = `${fmtCount(totSurv, 2)} AM-GM · ${fmtCount(totDead, 2)} dead · ${totValid} valid`;
+  kpiSurvSubEl.title = `${totSurv.toLocaleString('en-US')} AM-GM · ${totDead.toLocaleString('en-US')} dead · ${totValid} valid`;
 
   const totCost = svcs.reduce((s, d) => s + (d.cum_usd != null ? d.cum_usd : (d.est_usd || 0)), 0);
   const totElap = Math.max(0, ...svcs.map(d => d.cum_elapsed_sec ?? d.elapsed_sec ?? 0));
@@ -810,79 +1057,13 @@ function renderAll(gcp, aws) {
     if (u) r.done = Math.min(r.total, Math.max(r.done, u.size));
   }
   const cov = [...covMap.values()].sort((a, b) => a.t - b.t);
-  document.getElementById('covList').innerHTML = cov.map(r => {
-    const donePct = r.total ? Math.min(100, (100 * r.done / r.total)) : 100;
-    const remPct = Math.max(0, 100 - donePct);
-    const activeMap = actByT.get(r.t);
-    let segsHtml = '';
-    if (activeMap && remPct > 0.5) {
-      const entries = [...activeMap.values()];
-      const totAct = entries.reduce((s, e) => s + e.count, 0) || 1;
-      // Allocate up to min(remPct, proportional share with 4% min per active cluster)
-      const rawW = entries.map(e => Math.max(4, Math.min(remPct, (100 * e.count / Math.max(r.total, totAct)))));
-      const sumW = rawW.reduce((a, b) => a + b, 0);
-      const scale = sumW > remPct ? (remPct / sumW) : 1;
-      segsHtml = entries.map((e, idx) => {
-        const w = (rawW[idx] * scale).toFixed(1);
-        const delay = (idx * 0.28).toFixed(2);
-        return `<div class="bar-seg ${e.svc}" style="width:${w}%;animation-delay:${delay}s" title="${e.tag}: ${e.count} active task${e.count>1?'s':''} at t=${r.t}"></div>`;
-      }).join('');
-    }
-    return `<div class="bar-row">
-      <div class="mono">t=${r.t} (d${r.deg})</div>
-      <div class="bar-track"><div class="bar-fill ${donePct >= 99.9 ? 'done' : ''}" style="width:${donePct.toFixed(1)}%"></div>${segsHtml}</div>
-      <div class="mono" style="text-align:right">${r.done}/${r.total}</div>
-    </div>`;
-  }).join('');
-
-  renderHeatmap(gcp, aws, cov);
-
-  const waiting = tagged.filter(x => x.state === 'waiting_twin');
-  const active = tagged.filter(x => x.state !== 'waiting_twin');
-  const nGcp = active.filter(x => x.svc === 'gcp').length;
-  const nAws = active.filter(x => x.svc === 'aws').length;
   for (const a of tagged) a.frozenMins = a.state === 'waiting_twin' ? 0 : frozenMinsFor(a);
-  const nFrozen = tagged.filter(x => x.frozenMins > 0).length;
-  document.getElementById('actMeta').textContent = `${active.length} active (GCP ${nGcp} · AWS ${nAws})` +
-    (waiting.length ? ` · ${waiting.length} waiting` : '') +
-    (nFrozen ? ` · 🧊 ${nFrozen} frozen` : '');
+  checkpointTasks = tagged;
+  renderHeatmap(gcp, aws, cov);  // also draws each test run's box
 
-  const actEl = document.getElementById('actList');
-  if (!tagged.length) {
-    actEl.innerHTML = '<div style="color:var(--muted)">No active checkpoints</div>';
-  } else {
-    actEl.innerHTML = [...active, ...waiting].map(a => {
-      const dead = a.dead_pisots || 0;
-      const valid = a.valid_pisots || 0;
-      const living = Math.max(0, (a.surv || 0) - dead - valid);
-      let badge = '';
-      if (valid > 0) {
-        badge = `<span class="valid-badge">🏆${valid}</span> <span class="dead-badge">☠${dead}</span>`;
-      } else if (living > 0) {
-        badge = `<span class="surv-badge">🟢${living}</span> <span class="dead-badge">☠${dead}</span>`;
-      } else if (dead > 0) {
-        badge = `<span class="dead-badge">🟢0 ☠${dead}</span>`;
-      } else {
-        badge = `<span class="dead-badge" style="opacity:0.55">🟢0 ☠0</span>`;
-      }
-      const shortTag = a.svc === 'gcp'
-        ? 'G'
-        : (a.svcTag === 'AWS-E1' ? 'A-1' : a.svcTag === 'AWS-E2' ? 'A-2' : a.svcTag === 'AWS-W2' ? 'A-W' : 'A');
-      const fullTag = a.svc === 'gcp' ? 'GCP' : (a.svcTag || 'AWS');
-      const tag = `<span class="svc-tag ${a.svc} tag-full">${fullTag}</span><span class="svc-tag ${a.svc} tag-short">${shortTag}</span>`;
-      const frozenBadge = a.frozenMins > 0 ? ` <span class="frozen-badge">🧊 ${a.frozenMins}m</span>` : '';
-      const waitingBadge = a.state === 'waiting_twin'
-        ? ` <span class="waiting-badge">⏳ waiting on ${a.waiting_on || 'twin'}</span>` : '';
-      return `
-      <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${fullTag} · ${a.label} · ${fmtNodes(a.nodes)} nodes${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'} (Q-cache twin; not frozen)` : ''}${a.frozenMins > 0 ? ` · no progress for ${a.frozenMins}m of live feed time` : ''}">
-        <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span></div>
-        <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}" style="width:${a.pct.toFixed(1)}%"></div></div>
-        <div class="mono" style="text-align:right">
-          ${fmtCheckpointPct(a)}<span class="task-nodes"> · ${fmtNodes(a.nodes)}</span> ${badge}${frozenBadge}${waitingBadge}
-        </div>
-      </div>`;
-    }).join('');
-  }
+  const production = tagged.filter(x => !x.test_run);
+  document.getElementById('actMeta').textContent = checkpointMeta(production);
+  document.getElementById('actList').innerHTML = checkpointRows(production);
 
   // Update Bench & ETA view
   const liveVcpus = liveSvcs.reduce((s, d) => s + (d.vcpus || 0), 0) || 128;
@@ -908,8 +1089,8 @@ function renderAll(gcp, aws) {
       document.getElementById('foGcpVal').style.cssText = gB >= aB ? 'color:#2ee6a8;font-weight:700' : '';
       document.getElementById('foAwsVal').style.cssText = aB > gB ? 'color:#2ee6a8;font-weight:700' : '';
     }
-    renderEta();
   }
+  renderEta();  // also with the fleet off, so finished rows still read as done
 
   // Calibrated v0.6.1 node budgets (t=12 ~35B after 4.5x v0.6.1 + PR #7 L-caps; ~10x/t growth)
   const v061Nodes = [
@@ -919,16 +1100,20 @@ function renderAll(gcp, aws) {
     { t: 15, deg: '32–34', nodes: 35e12 },
   ];
   const t12Row = cov.find(r => r.t === 12);
-  const t12FracRem = t12Row && t12Row.total ? Math.max(0.05, 1 - t12Row.done / t12Row.total) : 0.85;
+  const t12Done = searchDone(t12Row);
+  const t12FracRem = t12Row && t12Row.total ? remainingFrac(t12Row.done, t12Row.total) : 0.85;
   const t12RemSec = (v061Nodes[0].nodes * t12FracRem) / effNps;
   const t12RemCoreHrs = (t12RemSec / 3600) * liveVcpus;
   const t12RemUsd = (t12RemSec / 3600) * hourlyFleetUsd;
-  document.getElementById('bT12Wall').textContent = fmtDur(t12RemSec);
+  document.getElementById('bT12Wall').textContent = t12Done ? 'Done' : fmtDur(t12RemSec);
   document.getElementById('bT12Sub').textContent = `${(100 * (1 - t12FracRem)).toFixed(0)}% done`;
   document.getElementById('bT12Core').textContent = `${t12RemCoreHrs.toFixed(1)}h`;
-  document.getElementById('bT12Cost').textContent = `est ~$${t12RemUsd.toFixed(2)} left`;
+  document.getElementById('bT12Cost').textContent = t12Done ? 'nothing left' : `est ~$${t12RemUsd.toFixed(2)} left`;
 
   document.getElementById('bEtaBody').innerHTML = v061Nodes.map(row => {
+    if (searchDone(etaCovMap.get(row.t))) {
+      return `<tr><td>t=${row.t} (d${row.deg})</td><td>Search done</td><td>–</td><td>–</td><td>–</td></tr>`;
+    }
     const sec = row.nodes / effNps;
     const coreH = (sec / 3600) * liveVcpus;
     const usd = (sec / 3600) * hourlyFleetUsd;
@@ -950,7 +1135,13 @@ function renderAll(gcp, aws) {
    others are named in tooltip/detail. Excluded staircase: branch-cap
    thresholds THR[t], quadrants excluded Bδ1, Bδ0, Aδ1, Aδ0; live active/done
    state overrides the staircase. coverage_cells in a feed overrides all. */
+// First excluded L. t=8-11: branch-cap table; t>=12: Astra's exclusions. The
+// same limits the workers use (checked in analysis/test_test_runs.py).
 const HEAT_ASTRA_EXCL = {
+  '8|B0':10,'8|B1':10,'8|A0':7,'8|A1':7,
+  '9|B0':10,'9|B1':10,'9|A0':7,'9|A1':7,
+  '10|B0':10,'10|B1':11,'10|A0':10,'10|A1':10,
+  '11|B0':11,'11|B1':11,'11|A0':10,'11|A1':10,
   '12|B0':9,'12|B1':8,'12|A0':9,'12|A1':8,
   '13|B0':9,'13|B1':9,'13|A0':9,'13|A1':9,
   '14|B0':10,'14|B1':10,'14|A0':10,'14|A1':10,
@@ -963,7 +1154,9 @@ const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
   'AWS-E2':{name:'AWS-E2',cls:'active-aws2',color:'#f5a623'},
   'AWS-W2':{name:'AWS-W2',cls:'active-aws3',color:'#ea580c'} };
 const HEAT_NODE_ORDER = ['GCP', 'AWS-E1', 'AWS-E2', 'AWS-W2'];
-const HEAT_SLOT_COLORS = ['#38bdf8', '#fbbf24', '#f59e0b', '#ea580c'];
+// One status marker per node, in this order: adding a node here (and to
+// HEAT_CLUSTER) adds its marker to every row.
+const HEAT_SLOT_COLORS = HEAT_NODE_ORDER.map(tag => HEAT_CLUSTER[tag].color);
 // Contract with watch_status.ACTION_NAMES / normalize_shadow_action.
 // CI checks this key has exactly the actions clusters can emit.
 const ACTION_DEFS = [
@@ -974,17 +1167,123 @@ const ACTION_DEFS = [
   ['recertify', '🔍', 'recertify'], ['fault', '⚠️', 'fault'],
 ];
 const ACTION_EMOJI = Object.fromEntries(ACTION_DEFS.map(([name, emoji]) => [name, emoji]));
-let heatSelected = 'proof|12|5';
+const ACTION_TIPS = {
+  claim: 'Task claimed', steal: 'Stale lease taken over',
+  split: 'Task split', timeout: 'Subtask timed out, will retry/split',
+  qcache: 'Q-cache hit', waiting: 'Waiting on twin',
+  release: 'Task released', complete: 'Task finished',
+  recertify: 'Rechecking undecided survivors', fault: 'Error/quarantine',
+};
+function actionTip(ev) {
+  if (!ev) return 'Normal — no unusual action';
+  const task = ev.case != null && ev.L != null ? ` · ${ev.case}${ev.t} d${ev.delta} L${ev.L}` : '';
+  const ts = Date.parse(ev.ts || '');
+  const age = Number.isFinite(ts) ? ` · ${Math.max(0, Math.round((Date.now() - ts) / 1000))}s ago` : '';
+  return `${ev.action}${task}${age}`;
+}
+const _selT = parseInt(params.get('t') || '', 10);
+const _selL = parseInt(params.get('L') || '', 10);
+let heatSelected = (_selT >= 8 && _selT <= 17 && _selL >= 2 && _selL <= 15)
+  ? `proof|${_selT}|${_selL}` : null;  // null: frontier default, first render
 let certifiedRows = new Map();  // t -> certified entry from certified_rows.json
-let undecidedRows = new Map();  // t -> complete-but-undecided entry from certified_rows.json
+let undecidedRows = new Map();  // t -> undecided entry from certified_rows.json (any completeness)
 const heatActionSeen = new Set();
+// Row mode is 'proof', or 'test:<run id>' for a test run's row.
 const heatActionQueues = new Map();  // mode|t|node -> queued events
 const heatActionActive = new Map();  // mode|t|node -> event shown now
-const heatTestDoneCells = new Set();
 
 function heatFeedMode(data) {
   const mode = String((data && data.run_mode) || 'proof').toLowerCase();
   return mode === 'proof' || mode === 'production' ? 'proof' : 'test';
+}
+// Test runs. Nodes in one run (same id) share its cells, and each publishes
+// what it knows: per row, one character per cell of L=2..15 (d done, p not
+// done, x not in the run = excluded), from the cell list its worker really
+// enumerated (watch_status._test_run_state). Done anywhere is done.
+//
+// A run is on the page only while it runs. It is dropped, and the page is back
+// to normal, TEST_CLEAR_MS after its last cell finished (long enough to see the
+// row complete), or as soon as no node is live and working on it: failed,
+// stopped, or switched back to proof work.
+const TEST_RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const TEST_CLEAR_MS = 30 * 1000;
+const testFinishedAt = new Map();  // run id -> when this page saw it complete
+// Several runs can be on the page at once, also on the same t. Each gets a
+// number and a color that tie its lines to its box; it keeps them until it ends.
+// None of these is a node color: cells always show the node's color.
+const TEST_COLORS = ['#22d3ee', '#f472b6', '#a3e635', '#e2e8f0'];
+const testSlots = new Map();       // run id -> 0, 1, 2, ...
+const TEST_KINDS = { smoke: 'Smoke', benchmark: 'Benchmark', verification: 'Verification', eta: 'ETA sample' };
+const TEST_WORD_RE = /^[A-Za-z0-9._-]{1,24}$/;  // free text from a feed goes into HTML
+const testWord = s => TEST_WORD_RE.test(s || '') ? s : '';
+function testRunOf(data) {
+  const run = data && data.test_run;
+  return heatFeedMode(data) === 'test' && run && TEST_RUN_ID_RE.test(run.id || '') ? run : null;
+}
+function mergeTestRuns(feeds) {
+  const runs = new Map();
+  for (const feed of feeds || []) {
+    const run = testRunOf(feed.data);
+    if (!run) continue;
+    let m = runs.get(run.id);
+    if (!m) { m = { id: run.id, feeds: [], rows: new Map(), shas: new Set(), valid: 0,
+                   working: false, finishedMs: Infinity, startedMs: Infinity,
+                   kind: '', by: '', timer: 0, code: new Set() }; runs.set(run.id, m); }
+    m.feeds.push(feed);
+    if (isLive(feed.data) && !run.ended) m.working = true;
+    if (run.finished_ts) m.finishedMs = Math.min(m.finishedMs, run.finished_ts * 1000);
+    m.valid = Math.max(m.valid, run.valid || 0);
+    if (run.started_ts) m.startedMs = Math.min(m.startedMs, run.started_ts * 1000);
+    m.kind = m.kind || testWord(run.kind);
+    m.by = m.by || testWord(run.by);
+    m.timer = m.timer || Number(run.sub_timeout) || 0;
+    if (/^[0-9a-f]{7,40}$/.test(run.git_sha || '')) m.code.add(run.git_sha.slice(0, 7));
+    if (run.cells_sha) m.shas.add(run.cells_sha);
+    for (const r of (run.rows || [])) {
+      let row = m.rows.get(r.t);
+      if (!row) { row = { t: r.t, total: 0, reported: 0, offGrid: 0, cells: {} }; m.rows.set(r.t, row); }
+      row.total = Math.max(row.total, r.total || 0);
+      row.reported = Math.max(row.reported, r.done || 0);
+      row.offGrid = Math.max(row.offGrid, r.off_grid_done || 0);
+      for (const [q, s] of Object.entries(r.cells || {})) {
+        const prev = row.cells[q] || '';
+        row.cells[q] = [...s].map((c, i) =>
+          c === 'd' || prev[i] === 'd' ? 'd' : c === 'p' || prev[i] === 'p' ? 'p' : 'x').join('');
+      }
+    }
+  }
+  for (const m of runs.values()) for (const row of m.rows.values()) {
+    // Two nodes can each know cells the other has not listed yet: count the union.
+    const union = Object.values(row.cells).reduce((n, s) => n + s.split('d').length - 1, 0);
+    row.done = Math.min(row.total, Math.max(row.reported, union + row.offGrid));
+  }
+  for (const m of [...runs.values()]) {
+    const complete = m.rows.size > 0 && [...m.rows.values()].every(r => r.done >= r.total);
+    if (!complete) testFinishedAt.delete(m.id);
+    else if (!testFinishedAt.has(m.id)) testFinishedAt.set(m.id, Date.now());
+    const finished = Math.min(m.finishedMs, testFinishedAt.get(m.id) ?? Infinity);
+    if (!m.working || Date.now() - finished > TEST_CLEAR_MS) runs.delete(m.id);
+    m.doneMs = finished;
+  }
+  for (const id of [...testSlots.keys()]) if (!runs.has(id)) testSlots.delete(id);
+  const order = (a, b) => (a.startedMs === b.startedMs ? 0 : a.startedMs - b.startedMs) ||
+    (a.id < b.id ? -1 : 1);
+  for (const m of [...runs.values()].sort(order)) {
+    if (!testSlots.has(m.id)) {
+      const used = new Set(testSlots.values());
+      let slot = 0;
+      while (used.has(slot)) slot++;
+      testSlots.set(m.id, slot);
+    }
+    m.name = `TEST ${testSlots.get(m.id) + 1}`;
+    m.color = TEST_COLORS[testSlots.get(m.id) % TEST_COLORS.length];
+  }
+  return new Map([...runs].sort(([a], [b]) => testSlots.get(a) - testSlots.get(b)));
+}
+// 'done' | 'pending' | 'excluded' for one quadrant of a merged test row.
+function testCellState(row, L, q) {
+  const c = ((row && row.cells[q]) || '')[L - 2];
+  return c === 'd' ? 'done' : c === 'p' ? 'pending' : 'excluded';
 }
 function mergeCertificateByT(feeds) {
   const byT = new Map();
@@ -1039,7 +1338,7 @@ function certificateState(cert, certRow, undRow) {
   // Fallback to committed evidence when live feeds predate certificate_by_t
   // (or have not been redeployed): a complete row with undecided survivors
   // still shows its spots and green-box count.
-  if (undRow) return 'undecided';
+  if (undRow && undRow.cells_with_records === undRow.cells) return 'undecided';
   return cert && cert.total ? 'open' : 'unknown';
 }
 function certifiedRowsMap(doc) {
@@ -1053,15 +1352,13 @@ function certifiedRowsMap(doc) {
 function undecidedRowsMap(doc) {
   const m = new Map();
   for (const r of ((doc && doc.not_certified) || [])) {
-    if (Number.isInteger(r.t) && r.cells > 0 &&
-        r.cells_with_records === r.cells && r.undecided > 0 &&
+    if (Number.isInteger(r.t) && r.cells > 0 && r.undecided > 0 &&
         r.found === 0 && !(r.conflicting_cells || []).length) m.set(r.t, r);
   }
   return m;
 }
 function certTitle(r) {
-  return `t=${r.t}: ${r.cells} cells, ${r.survivors} survivors all EMPTY ` +
-    `(${r.empty_inline} inline, ${r.empty_recheck} rechecked) · cells ${r.cells_sha256.slice(0, 12)}`;
+  return `t=${r.t}: ${r.cells}/${r.cells} cells · ${r.survivors} survivors EMPTY · ${r.cells_sha256.slice(0, 12)}`;
 }
 function mergeActionCounts(feeds) {
   const counts = Object.fromEntries(ACTION_DEFS.map(([name]) => [name, 0]));
@@ -1071,6 +1368,36 @@ function mergeActionCounts(feeds) {
   }
   return counts;
 }
+function eventKeyHtml(feeds, note, noteTip) {
+  const counts = mergeActionCounts(feeds);
+  return ACTION_DEFS.map(([name, emoji, label]) =>
+    `<span class="ev" title="${ACTION_TIPS[name]} · count ${note}"><span class="emo">${emoji}</span>${label} <b>${counts[name]}</b></span>`
+  ).join('') + `<span class="ev" title="${noteTip}">· ${note}</span>`;
+}
+// One box per test run: what it is, its lines as in the heatmap, the cells it
+// is working on, and the events of this run only.
+function testBoxHtml(run, headHtml, linesHtml) {
+  const tasks = checkpointTasks.filter(a => a.test_run === run.id);
+  const rows = [...run.rows.values()];
+  const sum = k => rows.reduce((n, r) => n + r[k], 0);
+  const over = Number.isFinite(run.doneMs);
+  const took = Number.isFinite(run.startedMs)
+    ? fmtDur(Math.max(0, ((over ? run.doneMs : Date.now()) - run.startedMs) / 1000)) : '';
+  const info = [
+    [TEST_KINDS[run.kind] || run.kind || 'Test', 'kind'],
+    [run.by && `started by ${run.by}`],
+    [run.timer && `${run.timer} s split timer`],
+    [took && (over ? `finished in ${took}` : `running ${took}`)],
+    [run.code.size && `code ${[...run.code].join(', ')}`],
+  ].filter(([text]) => text);
+  return `<section class="card test-box" style="--rc:${run.color}">` +
+    `<div class="sec-title"><span>Testing Checkpoints · <span class="test-name">${run.name}</span> ${run.id}</span>` +
+    `<span>${checkpointMeta(tasks)} · ${sum('done')}/${sum('total')} cells</span></div>` +
+    `<div class="test-info">${info.map(([text, cls]) => `<span${cls ? ` class="${cls}"` : ''}>${text}</span>`).join('')}</div>` +
+    `<div class="heat-grid">${headHtml}${linesHtml}</div>` +
+    `<div class="task-list">${checkpointRows(tasks)}</div>` +
+    `<div class="event-key">${eventKeyHtml(run.feeds, 'this test only', 'Events of this test run since its watchers started')}</div></section>`;
+}
 function heatActionSlotHtml(mode, t) {
   return '<span class="action-slots" aria-label="in-flight node actions">' +
     HEAT_SLOT_COLORS.map((color, node) => {
@@ -1078,13 +1405,13 @@ function heatActionSlotHtml(mode, t) {
       const emoji = ev ? (ACTION_EMOJI[ev.action] || '') : '';
       return `<span class="action-slot" style="--slot:${color}" ` +
         `data-action-slot="${mode}|${t}|${node}" ` +
-        `title="${ev ? ev.action : ''}"><span class="${ev ? 'pop' : ''}">${emoji}</span></span>`;
+        `title="${actionTip(ev)}"><span class="${ev ? 'pop' : ''}">${emoji}</span></span>`;
     }).join('') + '</span>';
 }
 function updateHeatActionSlot(key) {
   const ev = heatActionActive.get(key);
   document.querySelectorAll(`[data-action-slot="${key}"]`).forEach(el => {
-    el.title = ev ? ev.action : '';
+    el.title = actionTip(ev);
     const span = el.querySelector('span');
     if (span) {
       span.textContent = ev ? (ACTION_EMOJI[ev.action] || '') : '';
@@ -1116,21 +1443,22 @@ function startHeatAction(key) {
 function ingestHeatActions(feeds) {
   const now = Date.now();
   for (const feed of feeds) {
-    const node = Math.max(0, HEAT_NODE_ORDER.indexOf(feed.tag));
-    const mode = heatFeedMode(feed.data);
+    const node = HEAT_NODE_ORDER.indexOf(feed.tag);
+    if (node < 0) continue;  // no marker for this node: counted, not drawn
+    const run = testRunOf(feed.data);
+    const mode = run ? `test:${run.id}` : 'proof';
     for (const ev of ((feed.data.action_feed || {}).recent || [])) {
       const seenKey = `${feed.tag}|${ev.id || `${ev.ts}|${ev.action}|${ev.t}`}`;
       if (heatActionSeen.has(seenKey)) continue;
       heatActionSeen.add(seenKey);
-      if (!ACTION_EMOJI[ev.action] || ev.t < 8 || ev.t > 17) continue;
+      if (!ACTION_EMOJI[ev.action] || !(ev.t >= 8 && ev.t <= 17)) continue;  // no cell: count only
       const ts = Date.parse(ev.ts || '');
       if (Number.isFinite(ts) && now - ts > 15 * 60 * 1000) continue;
-      const eventMode = ev.mode && ev.mode !== 'proof' ? 'test' : mode;
-      if (eventMode === 'test' && ev.action === 'complete') {
-        heatTestDoneCells.add(`${ev.t}|${ev.L}|${ev.case}${ev.delta}`);
-      }
-      const key = `${eventMode}|${ev.t}|${node}`;
-      const queue = heatActionQueues.get(key) || [];
+      // A test event in a proof feed (or the reverse) has no row of its own.
+      if (ev.mode && (ev.mode !== 'proof') !== (mode !== 'proof')) continue;
+      const key = `${mode}|${ev.t}|${node}`;
+      // One queued event per kind, so a burst of splits cannot push out a steal.
+      const queue = (heatActionQueues.get(key) || []).filter(e => e.action !== ev.action);
       queue.push(ev);
       heatActionQueues.set(key, queue.slice(-3));
     }
@@ -1143,15 +1471,23 @@ function renderHeatmap(gcp, aws, cov) {
     ...(gcp ? [{ tag: 'GCP', data: gcp }] : []),
     ...((aws && aws._feeds) || (aws ? [{ tag: 'AWS-E1', data: aws }] : [])),
   ].filter(feed => feed.data);
+  const expectedFound = feeds.some(feed =>
+    (feed.data.valid_cells || []).some(isExpectedWitness));
   const proofFeeds = feeds.filter(feed => heatFeedMode(feed.data) === 'proof');
-  const testFeeds = feeds.filter(feed => heatFeedMode(feed.data) === 'test');
-  ingestHeatActions(feeds);
+  const testRuns = mergeTestRuns(feeds);
+  // Markers: proof feeds, plus the test runs on the page. The counts under the
+  // heatmap are production's; each test run's are in its own box.
+  const shown = feeds.filter(feed => heatFeedMode(feed.data) === 'proof' ||
+    testRuns.has((testRunOf(feed.data) || {}).id));
+  ingestHeatActions(shown);
   const certByT = mergeCertificateByT(feeds);
-  const counts = mergeActionCounts(feeds);
-  document.getElementById('heatEventKey').innerHTML = ACTION_DEFS.map(
-    ([name, emoji, label]) =>
-      `<span class="ev"><span class="emo">${emoji}</span>${label} <b>${counts[name]}</b></span>`
-  ).join('');
+  const sinceTs = Math.min(...proofFeeds.map(f =>
+    (f.data.action_feed || {}).since_ts || Infinity));
+  const sinceLabel = Number.isFinite(sinceTs)
+    ? `since watcher start ${new Date(sinceTs * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`
+    : 'since watcher start';
+  document.getElementById('heatEventKey').innerHTML =
+    eventKeyHtml(proofFeeds, sinceLabel, 'Action counts reset when a watcher restarts; zero means none since then');
 
   const addAct = (map, feed) => { for (const a of (feed.data.active_tasks || [])) {
     let t = a.t, L = a.L, cs = a.case, dl = a.delta;
@@ -1162,11 +1498,21 @@ function renderHeatmap(gcp, aws, cov) {
     }
     const k = `${t}|${L}|${cs}${dl}`;
     if (!map.has(k)) map.set(k, []);
-    map.get(k).push({ tag: a.svcTag || feed.tag, pct: a.pct || 0, nodes: a.nodes || 0 });
+    // Node identity comes from the feed the task arrived on; never guess
+    // a cluster color for an unrecognized tag.
+    map.get(k).push({ tag: HEAT_CLUSTER[a.svcTag] ? a.svcTag : feed.tag,
+                      pct: a.pct || 0, nodes: a.nodes || 0,
+                      done: a.done, total: a.total, surv: a.surv,
+                      dead: a.dead_pisots || 0, valid: a.valid_pisots || 0 });
   }};
-  const act = new Map(), testAct = new Map();
+  const act = new Map();
   for (const feed of proofFeeds) if (isLive(feed.data)) addAct(act, feed);
-  for (const feed of testFeeds) if (isLive(feed.data)) addAct(testAct, feed);
+  for (const run of testRuns.values()) {
+    run.act = new Map();
+    for (const feed of run.feeds) if (isLive(feed.data)) addAct(run.act, feed);
+    run.certByT = mergeCertificateByT(run.feeds.map(feed => ({ tag: feed.tag,
+      data: { certificate_by_t: feed.data.test_certificate_by_t } })));
+  }
   const cells = new Map();
   for (const feed of proofFeeds)
     for (const c of (feed.data.coverage_cells || [])) cells.set(`${c.t}|${c.L}|${c.case}${c.delta}`, c);
@@ -1176,13 +1522,6 @@ function renderHeatmap(gcp, aws, cov) {
   for (const key of [...heatActionActive.keys(), ...heatActionQueues.keys()]) {
     const [mode, t] = key.split('|');
     if (mode === 'proof') operating.add(Number(t));
-  }
-  const testRows = new Set();
-  for (const k of testAct.keys()) testRows.add(Number(k.split('|')[0]));
-  for (const k of heatTestDoneCells) testRows.add(Number(k.split('|')[0]));
-  for (const key of [...heatActionActive.keys(), ...heatActionQueues.keys()]) {
-    const [mode, t] = key.split('|');
-    if (mode === 'test') testRows.add(Number(t));
   }
 
   const stateOf = (t, L, q) => {
@@ -1198,55 +1537,98 @@ function renderHeatmap(gcp, aws, cov) {
     if (covByT.get(t) && covByT.get(t).done >= covByT.get(t).total) return { st:'done' };
     return { st:'pending' };
   };
-  const testStateOf = (t, L, q) => {
-    const k = `${t}|${L}|${q}`, a = testAct.get(k);
+  // Test quadrants follow the same rules in the same order as stateOf: done,
+  // else the color of the node working it, else excluded or pending. The
+  // cells and exclusions are the run's own, not this page's caps table.
+  const testStateOf = (run, t, L, q) => {
+    const st = testCellState(run.rows.get(t), L, q);
+    const a = run.act.get(`${t}|${L}|${q}`);
+    if (st === 'done') return { st:'done' };
     if (a && a.length) { const o = [...a].sort((x,y) => y.pct - x.pct)[0];
       return { st:'active', owner:o, others:a.filter(x => x !== o) }; }
-    if (heatTestDoneCells.has(k)) return { st:'testdone' };
-    const ex = HEAT_ASTRA_EXCL[`${t}|${q}`];
-    if (ex != null && L >= ex) return { st:'excluded' };
-    return { st:'pending' };
+    return { st };
   };
-  const statusHtml = (s) => {
-    if (s.st === 'done') return `<span style="color:#2ee6a8">done</span>`;
-    if (s.st === 'testdone') return `<span style="color:#dbeafe">test complete</span>`;
+  const quadUndecided = (t, L, q) => {
+    const live = certByT.get(t)?.records.get(`${q[0]}_${t}_d${q[1]}_L${L}`);
+    const committed = (undecidedRows.get(t)?.undecided_cells || [])
+      .find(c => c.case === q[0] && c.delta === Number(q[1]) && c.L === L);
+    const und = Math.max(live?.undecided || 0, committed?.undecided || 0);
+    const budget = Math.min(und, Math.max(live?.budget_exceeded || 0,
+                                          committed?.budget_exceeded || 0));
+    return { und, budget };
+  };
+  // Undecided survivors of the test run itself; the proof's never show here.
+  const testUndecided = (run, t, L, q) => {
+    const rec = run.certByT.get(t)?.records.get(`${q[0]}_${t}_d${q[1]}_L${L}`);
+    const und = rec?.undecided || 0;
+    return { und, budget: Math.min(und, rec?.budget_exceeded || 0) };
+  };
+  // Every row is drawn by the same code from a view: the proof's, or one per
+  // test run. A mode whose run has ended reads as the proof row.
+  const proofView = { tag: '', stateOf, undecided: quadUndecided };
+  const views = new Map([...testRuns.values()].map(run => [`test:${run.id}`, {
+    tag: `${run.name} ${run.id} · `, run,
+    stateOf: (t, L, q) => testStateOf(run, t, L, q),
+    undecided: (t, L, q) => testUndecided(run, t, L, q) }]));
+  const viewOf = mode => views.get(mode) || proofView;
+  const statusHtml = (view, t, L, q) => {
+    const s = view.stateOf(t, L, q);
+    if (s.st === 'done') {
+      const { und, budget } = view.undecided(t, L, q);
+      if (!und) return `<span style="color:#2ee6a8">done</span>`;
+      const hard = budget > 0
+        ? ` <span style="color:#fbbf24">⏱️ ${budget}</span>` : '';
+      return `<span style="color:#2ee6a8">done</span> ` +
+        `<span style="display:inline-block;width:10px;height:10px;` +
+        `border-radius:3px;background:#0f766e"></span> ` +
+        `<span style="color:#5eead4;font-weight:700">${und}</span>${hard}`;
+    }
     if (s.st === 'active') { const cl = HEAT_CLUSTER[s.owner.tag] || HEAT_CLUSTER['AWS-E1'];
-      let h = `<span style="color:${cl.color}">active ${cl.name} · ${s.owner.pct.toFixed(0)}% · ${fmtNodes(s.owner.nodes)} nodes</span>`;
-      if (s.others.length) h += ' (+ ' + s.others.map(o => `${(HEAT_CLUSTER[o.tag]||{}).name || o.tag} ${o.pct.toFixed(0)}%`).join(', ') + ')';
+      const o = s.owner;
+      const sub = o.total != null ? ` · ${o.done ?? '?'}/${o.total} subtasks` : '';
+      const pend = o.surv != null ? ` · ${Math.max(0, o.surv - o.dead - o.valid)} pending` : '';
+      let h = `<span style="color:${cl.color}">active ${cl.name} · ${o.pct.toFixed(0)}%${sub}${pend}</span>`;
+      if (s.others.length) h += ' (+ ' + s.others.map(x => `${(HEAT_CLUSTER[x.tag]||{}).name || x.tag} ${x.pct.toFixed(0)}%`).join(', ') + ')';
       return h; }
-    if (s.st === 'excluded') return `<span style="color:#9aa8c7">excluded ✕ (branch cap)</span>`;
+    if (s.st === 'excluded') {
+      const ex = HEAT_ASTRA_EXCL[`${t}|${q}`];
+      return `<span style="color:#9aa8c7">excluded ✕${ex != null ? ` (cap from L=${ex})` : ' (branch cap)'}</span>`;
+    }
     return `<span style="color:#8d9cbd">pending</span>`;
   };
   const detailHtml = (mode, t, L) =>
-    `<b style="color:#e7edf9">${mode === 'test' ? 'TEST · ' : ''}t=${t} (d=${2*t+3}) · L=${L}</b> · ` +
-    quads.map(q => `${qLabel(q)} ${statusHtml(mode === 'test' ? testStateOf(t, L, q) : stateOf(t, L, q))}`).join(' · ');
+    `<b style="color:#e7edf9">${viewOf(mode).tag}t=${t} (d=${2*t+3}) · L=${L}</b> · ` +
+    quads.map(q => `${qLabel(q)} ${statusHtml(viewOf(mode), t, L, q)}`).join(' · ');
   const cellHtml = (mode, t, L, rowState) => {
-    const sts = quads.map(q => mode === 'test' ? testStateOf(t, L, q) : stateOf(t, L, q));
+    const view = viewOf(mode);
+    const sts = quads.map(q => view.stateOf(t, L, q));
     const excl = sts.filter(s => s.st === 'excluded').length;
     const qs = sts.map((s, qi) => {
       let cls = s.st === 'active'
         ? (HEAT_CLUSTER[s.owner.tag] || HEAT_CLUSTER['AWS-E1']).cls : s.st;
-      if (mode === 'proof' && s.st === 'done' &&
-          (rowState === 'certified' || rowState === 'undecided')) {
-        const q = quads[qi];
-        const rec = certByT.get(t)?.records.get(`${q[0]}_${t}_d${q[1]}_L${L}`);
-        const docSpot = (undecidedRows.get(t)?.undecided_cells || []).some(
-          c => c.case === q[0] && c.delta === Number(q[1]) && c.L === L &&
-               c.undecided > 0);
-        cls = (rowState === 'undecided' &&
-               ((rec && rec.undecided > 0) || docSpot))
-          ? 'undspot' : ((L + qi) % 3 === 0 ? 'cert2' : 'cert');
+      if (s.st === 'done') {
+        // Same greens as production in every row; a test row shows its own
+        // run's undecided spots, never the proof's.
+        const und = view.undecided(t, L, quads[qi]);
+        if (und.und > 0) cls = und.budget >= und.und ? 'hardspot' : 'undspot';
+        else if (rowState === 'certified' || rowState === 'undecided') {
+          cls = (L + qi) % 3 === 0 ? 'cert2' : 'cert';
+        }
       }
+      if (mode === 'proof' && t === 17 && L === 2 && quads[qi] === 'A1')
+        cls = expectedFound ? 'cert' : 'expected';
       return `<div class="hquad ${cls}"></div>`;
     }).join('');
     const selected = heatSelected === `${mode}|${t}|${L}` ? ' selected' : '';
     return `<button type="button" class="hcell${L>=4&&L<=7?' peak':''}${selected}" data-mode="${mode}" data-t="${t}" data-l="${L}" aria-label="${mode} t ${t}, L ${L} coverage cell">${qs}${excl===4?'<span class="x">✕</span>':''}</button>`;
   };
 
-  let html = '<div class="heat-row"><div class="corner">t \\ L</div>' +
+  const headHtml = '<div class="heat-row"><div class="corner" title="Half-degree t × L">t \\ L</div>' +
     Array.from({length:14}, (_, i) => i + 2).map(L =>
-      `<div class="colhead${L>=4&&L<=7?' peak':''}">${L}</div>`).join('') +
-    '<div class="donehead">done</div></div>';
+      `<div class="colhead${L>=4&&L<=7?' peak':''}" title="L=${L}${L>=4&&L<=7?' · peak-cost band':''}">${L}</div>`).join('') +
+    '<div class="donehead" title="Tasks done / total">done</div></div>';
+  let html = headHtml;
+  const testLines = new Map();  // run id -> its lines, one per t, repeated in its box
   for (let t = 8; t <= 17; t++) {
     let doneQ = 0, liveQ = 0, row = '';
     const cert = certByT.get(t);
@@ -1267,55 +1649,110 @@ function renderHeatmap(gcp, aws, cov) {
     const pct = (covRow && covRow.total)
       ? Math.round(100 * covRow.done / covRow.total)
       : (liveQ ? Math.round(100 * doneQ / liveQ) : 100);
+    const committedCells = new Map((undRow?.undecided_cells || []).map(
+      c => [`${c.case}_${t}_d${c.delta}_L${c.L}`, c.undecided]));
+    const cellKeys = new Set([...committedCells.keys(),
+                              ...(cert ? cert.records.keys() : [])]);
+    const undByCell = [...cellKeys].map(k => [k, Math.max(
+      cert?.records.get(k)?.undecided || 0, committedCells.get(k) || 0)])
+      .filter(([, n]) => n > 0);
+    const undecidedCount = undByCell.reduce((sum, [, n]) => sum + n, 0);
+    const undBreakdown = undByCell.map(([k, n]) => {
+      const m = k.match(/^([AB])_\d+_d(\d)_L(\d+)$/);
+      return m ? `${m[1]}δ${m[2]} L${m[3]} (${n})` : `${k} (${n})`;
+    }).join(', ');
+    const rowTip = certRow ? certTitle(certRow)
+      : `t=${t}: ${covRow ? `${covRow.done}/${covRow.total} tasks` : `${pct}%`}` +
+        (undecidedCount ? ` · ${undecidedCount} undecided: ${undBreakdown}` : '');
     const isOperating = operating.has(t);
     const idle = !isOperating && rowState !== 'certified' &&
       rowState !== 'undecided' && pct < 100;
     const label = rowState === 'certified'
-      ? `<div class="rowlabel" title="${certTitle(certRow)}">t=${t}<span class="cert">CERTIFIED <span class="emoji-fixed">🔒</span></span></div>`
+      ? `<div class="rowlabel" title="${rowTip}">t=${t}<span class="cert">CERTIFIED <span class="emoji-fixed">🔒</span></span></div>`
       : isOperating
-        ? `<div class="rowlabel">t=${t}${heatActionSlotHtml('proof', t)}</div>`
-        : `<div class="rowlabel">t=${t}<small>d=${2*t+3}</small></div>`;
-    // A live feed can know every cell is done (S3 done markers) while its
-    // local ledger holds only some cells' records, understating undecided.
-    // Trust the live count only when it has a record for every cell;
-    // otherwise the committed complete-row count is the floor.
-    const liveComplete = cert && cert.total &&
-      cert.records.size >= cert.total;
-    const undecidedCount = liveComplete ? cert.undecided
-      : Math.max(cert?.undecided || 0, undRow?.undecided || 0);
-    const undecided = rowState === 'undecided'
-      ? `<span class="undecided"><span class="undbox"></span>${undecidedCount}</span>` : '';
+        ? `<div class="rowlabel" title="${rowTip}">t=${t}${t===17?' <span class="exp-star">★</span>':''}${heatActionSlotHtml('proof', t)}</div>`
+        : t === 17
+          ? `<div class="rowlabel" title="${rowTip}">t=17 <span class="exp-star">★</span><small class="exp-sub">expected β here</small></div>`
+          : `<div class="rowlabel" title="${rowTip}">t=${t}<small>d=${2*t+3}</small></div>`;
+    const undecided = undecidedCount > 0
+      ? `<span class="undecided" title="${undecidedCount.toLocaleString('en-US')} undecided: ${undBreakdown}"><span class="undbox"></span>${fmtCount(undecidedCount)}</span>` : '';
     html += `<div class="heat-row${rowState === 'certified' ? ' certified' : ''}${idle ? ' idle' : ''}">` +
       label + row +
-      `<div class="rowpct"><span class="pct${pct>=100?' full':''}">${pct}%</span>${undecided}</div></div>`;
-    if (testRows.has(t)) {
-      let testRow = '';
-      for (let L = 2; L <= 15; L++) testRow += cellHtml('test', t, L, 'test');
-      html += `<div class="heat-row test-row" aria-label="test duplicate for t=${t}">` +
-        `<div class="rowlabel">${heatActionSlotHtml('test', t)}</div>` +
-        testRow + '<div></div></div>';
+      `<div class="rowpct" title="${covRow ? `${covRow.done}/${covRow.total} tasks` : `${pct}% done`}"><span class="pct${pct>=100?' full':''}">${pct}%</span>${undecided}</div></div>`;
+    for (const [mode, { run }] of views) {
+      const testRow = run.rows.get(t);
+      if (!testRow || !testRow.total) continue;
+      const testPct = Math.round(100 * testRow.done / testRow.total);
+      const testCert = run.certByT.get(t);
+      const testUnd = testCert ? testCert.undecided : 0;
+      const differ = run.shas.size > 1
+        ? ' · WARNING: the nodes in this run cover different cells' : '';
+      const testTip = `test run ${run.id} · t=${t}: ${testRow.done}/${testRow.total} tasks · counts toward nothing${differ}`;
+      const line = `<div class="heat-row test-row" style="--rc:${run.color}" aria-label="test run ${run.id}, t=${t}">` +
+        `<div class="rowlabel" title="${testTip}"><span class="test-label"><span>t=${t}</span><span class="test-tag">${run.name}${differ ? '!' : ''}</span></span>${heatActionSlotHtml(mode, t)}</div>` +
+        Array.from({length:14}, (_, i) => cellHtml(mode, t, i + 2, rowState)).join('') +
+        `<div class="rowpct" title="${testTip}"><span class="pct full">${testPct}%</span>` +
+        (testUnd > 0 ? `<span class="undecided" title="${testUnd.toLocaleString('en-US')} undecided in this test run"><span class="undbox"></span>${fmtCount(testUnd)}</span>` : '') +
+        '</div></div>';
+      html += line;
+      testLines.set(run.id, (testLines.get(run.id) || '') + line);
     }
   }
   const grid = document.getElementById('heatGrid');
   grid.innerHTML = html;
+  const boxes = document.getElementById('testBoxes');
+  boxes.innerHTML = [...testRuns.values()].map(run =>
+    testBoxHtml(run, headHtml, testLines.get(run.id) || '')).join('');
   for (const key of [...heatActionQueues.keys()]) startHeatAction(key);
   const tip = document.getElementById('heatTooltip');
+  if (!heatSelected) {
+    // Frontier default: first cell with active work or undecided
+    // survivors, scanning t then L; else the first incomplete row.
+    let pick = null;
+    outer: for (let t = 8; t <= 17; t++) for (let L = 2; L <= 15; L++) {
+      const hot = quads.some(q => stateOf(t, L, q).st === 'active' ||
+        quadUndecided(t, L, q).und > 0);
+      if (hot) { pick = `proof|${t}|${L}`; break outer; }
+    }
+    heatSelected = pick || 'proof|13|3';
+    // Re-render once so the selected outline matches the detail bar.
+    if (pick) { renderHeatmap(gcp, aws, cov); return; }
+  }
   const showDetail = (mode, t, L) => {
-    document.getElementById('heatDetail').innerHTML = detailHtml(mode, t, L);
+    // Copy ID: first undecided/active quadrant, else A-delta1.
+    const view = viewOf(mode);
+    const q = quads.find(qq => view.undecided(t, L, qq).und > 0) ||
+      quads.find(qq => view.stateOf(t, L, qq).st === 'active') || 'A1';
+    const cellId = `${q[0]}_${t}_d${q[1]}_L${L}`;
+    document.getElementById('heatDetail').innerHTML = detailHtml(mode, t, L) +
+      ` <button type="button" class="copy-cell" data-copy="${cellId}" ` +
+      `title="Copy cell ID ${cellId}">⧉ ${cellId}</button>`;
+    const btn = document.querySelector('#heatDetail .copy-cell');
+    if (btn) btn.addEventListener('click', () => {
+      if (navigator.clipboard) navigator.clipboard.writeText(cellId);
+      btn.textContent = '✓ ' + cellId;
+    });
   };
   const [smode, st, sl] = heatSelected.split('|');
-  showDetail(smode || 'proof', Number(st || 12), Number(sl || 5));
-  grid.querySelectorAll('.hcell').forEach(el => {
+  showDetail(smode || 'proof', Number(st || 13), Number(sl || 3));
+  const allCells = () => [...grid.querySelectorAll('.hcell'), ...boxes.querySelectorAll('.hcell')];
+  allCells().forEach(el => {
     const mode = el.dataset.mode, t = +el.dataset.t, L = +el.dataset.l;
     el.addEventListener('click', () => {
       heatSelected = `${mode}|${t}|${L}`;
-      grid.querySelectorAll('.hcell.selected').forEach(x => x.classList.remove('selected'));
-      el.classList.add('selected'); showDetail(mode, t, L); tip.style.opacity = 0;
+      const u = new URL(location.href);
+      u.searchParams.set('t', t); u.searchParams.set('L', L);
+      history.replaceState(null, '', u);
+      for (const x of allCells()) x.classList.toggle('selected',
+        x.dataset.mode === mode && +x.dataset.t === t && +x.dataset.l === L);
+      showDetail(mode, t, L); tip.style.opacity = 0;
     });
     el.addEventListener('focus', () => showDetail(mode, t, L));
     el.addEventListener('mousemove', e => {
-      tip.innerHTML = `<b style="color:#e7edf9">${mode === 'test' ? 'TEST · ' : ''}t=${t} (d=${2*t+3}) · L=${L}</b><br>` +
-        quads.map(q => `${qLabel(q)} ${statusHtml(mode === 'test' ? testStateOf(t, L, q) : stateOf(t, L, q))}`).join('<br>');
+      tip.innerHTML = `<b style="color:#e7edf9">${viewOf(mode).tag}t=${t} (d=${2*t+3}) · L=${L}</b><br>` +
+        quads.map(q => `${qLabel(q)} ${statusHtml(viewOf(mode), t, L, q)}`).join('<br>') +
+        (mode === 'proof' && t === 17 && L === 2
+          ? '<br><span style="color:#fbbf24">★ expected witness A17 δ1 L=1 · degree 38 · β≈3.001386942833</span>' : '');
       tip.style.left = Math.min(e.clientX + 16, innerWidth - 296) + 'px';
       tip.style.top = Math.min(e.clientY + 16, innerHeight - 150) + 'px';
       tip.style.opacity = 1;
@@ -1352,6 +1789,13 @@ function fmtCost(c) {
   if (c < 10000) return '$' + (Math.round(c / 100) / 10).toString().replace(/\.0$/, '') + 'k';
   return '$' + Math.round(c / 1000) + 'k';
 }
+/* Every task in the row has been searched. Not the same as certified. */
+function searchDone(row) { return !!row && row.total > 0 && row.done >= row.total; }
+/* Share of a row still to do. The last tasks are often the heaviest, so an
+   unfinished row never drops below 5%; a finished one is exactly 0. */
+function remainingFrac(done, total) {
+  return done >= total ? 0 : Math.max(0.05, 1 - done / total);
+}
 function renderEta() {
   const npsEff = Math.max(0.5, etaSpeed) * 1e6 * etaFleet;
   const burnEff = Math.max(0.1, etaBurn) * etaFleet;
@@ -1364,6 +1808,17 @@ function renderEta() {
     const doneT = cr ? (cr.done || 0) : 0;
     const totT = cr ? (cr.total || r.totalTasks) : r.totalTasks;
     const workPct = totT > 0 ? Math.min(100, Math.round(100 * doneT / totT)) : 0;
+    if (searchDone(cr)) {
+      html += `<div class="eta-row" title="t=${r.t}: all ${totT} tasks searched">
+      <div class="eta-t">t=${r.t}<small>d=${2 * r.t + 3}</small></div>
+      <div><div class="work-bar"><div class="work-fill" style="width:100%"></div></div><div class="work-note"><b>100%</b> done · ${doneT}/${totT} tasks</div></div>
+      <div class="eta-num col-nodes">0<small>nodes remaining</small></div>
+      <div class="eta-num">–</div>
+      <div class="eta-num col-cost">–</div>
+      <div class="verdict v-ok" title="Every task searched; certification is separate">Search done</div>
+    </div>`;
+      continue;
+    }
     const remFrac = Math.max(0.05, 1 - workPct / 100);
     const remLo = (r.nodes[0] * remFrac) / remDiv;
     const remHi = (r.nodes[1] * remFrac) / remDiv;
@@ -1375,13 +1830,13 @@ function renderEta() {
     const note = workPct > 0
       ? `<b>${workPct}%</b> done · ${doneT}/${totT} tasks`
       : `<b>0%</b> · 0/${totT} tasks · not started`;
-    html += `<div class="eta-row${r.t === 17 && (etaFleet * (etaCull ? 2 : 1)) < 8 ? ' infeasible' : ''}">
+    html += `<div class="eta-row${r.t === 17 && (etaFleet * (etaCull ? 2 : 1)) < 8 ? ' infeasible' : ''}" title="t=${r.t}: ${remStr} nodes left · ${(npsEff / 1e6).toFixed(1)}M/s · $${burnEff.toFixed(2)}/hr">
       <div class="eta-t">t=${r.t}<small>d=${2 * r.t + 3}</small></div>
       <div><div class="work-bar"><div class="work-fill" style="width:${workPct}%"></div></div><div class="work-note">${note}</div></div>
       <div class="eta-num col-nodes">${remStr}<small>nodes remaining</small></div>
       <div class="eta-num">${fmtDays(daysLo)} – ${fmtDays(daysHi)}<small>at ${(npsEff / 1e6).toFixed(1)}M nodes/s</small></div>
       <div class="eta-num col-cost">${fmtCost(costLo)} – ${fmtCost(costHi)}<small>at $${burnEff.toFixed(2)}/hr burn</small></div>
-      <div class="verdict ${r.cls}">${r.verdict}</div>
+      <div class="verdict ${r.cls}" title="Calibrated nodes ÷ live speed/burn">${r.verdict}</div>
     </div>`;
   }
   document.getElementById('etaRows').innerHTML = html;
@@ -1413,7 +1868,10 @@ function setView(v) {
 
 async function fetchOpt(url) {
   try {
-    const res = await fetch(`${url}?ts=${Date.now()}`, { cache: 'no-store' });
+    // Revalidate instead of re-downloading: S3 answers 304 Not Modified
+    // (no body) for unchanged files, e.g. a stopped node's last status.
+    // Status files are stored gzipped; the browser decompresses them.
+    const res = await fetch(url, { cache: 'no-cache' });
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -1427,6 +1885,7 @@ function mergeAwsFeeds(feeds) {
   const live = valid.filter(x => isLive(x.data));
   const use = live.length ? live : valid;
   const maxTs = Math.max(...valid.map(x => x.data.updated_ts || 0));
+  const newestFeed = valid.reduce((a, b) => feedMs(b.data) > feedMs(a.data) ? b : a).data;
   const vcpus = use.reduce((s, x) => s + (x.data.vcpus || 0), 0);
   // Overall CPU across the nodes, weighted by core count.
   const withCpu = use.map(x => x.data).filter(d => d.cpu_pct != null);
@@ -1467,27 +1926,38 @@ function mergeAwsFeeds(feeds) {
     vcpus,
     cpu_pct,
     updated_ts: maxTs,
+    updated_ms: newestFeed.updated_ms,
+    publish_interval_sec: newestFeed.publish_interval_sec,
+    publish_period_sec: newestFeed.publish_period_sec,
     current_nps: live.reduce((s, x) => s + (x.data.current_nps || 0), 0),
     active_nodes: live.reduce((s, x) => s + (x.data.active_nodes || 0), 0),
-    completed_tasks: valid.reduce((s, x) => s + (x.data.completed_tasks || 0), 0),
-    session_completed: valid.reduce((s, x) => s + (x.data.session_completed || 0), 0),
-    surv_done: valid.reduce((s, x) => s + (x.data.surv_done || 0), 0),
-    surv_active: valid.reduce((s, x) => s + (x.data.surv_active || 0), 0),
-    dead_pisots: valid.reduce((s, x) => s + (x.data.dead_pisots || 0), 0),
-    valid_pisots: valid.reduce((s, x) => s + (x.data.valid_pisots || 0), 0),
+    // Shared-ledger fields: every AWS feed carries a copy of the same
+    // ledger, so max (freshest copy), never sum. surv_active is live
+    // per-node checkpoint work and sums over live feeds only.
+    completed_tasks: Math.max(0, ...valid.map(x => x.data.completed_tasks || 0)),
+    session_completed: Math.max(0, ...valid.map(x => x.data.session_completed || 0)),
+    surv_done: Math.max(0, ...valid.map(x => x.data.surv_done || 0)),
+    surv_active: live.reduce((s, x) => s + (x.data.surv_active || 0), 0),
+    dead_pisots: Math.max(0, ...valid.map(x => x.data.dead_pisots || 0)),
+    valid_pisots: Math.max(0, ...valid.map(x => x.data.valid_pisots || 0)),
+    valid_cells: valid.flatMap(x => x.data.valid_cells || []),
+    budget_cap_usd: Math.max(0, ...valid.map(x => x.data.budget_cap_usd || 0)) || null,
     cum_usd: valid.reduce((s, x) => s + (x.data.cum_usd != null ? x.data.cum_usd : (x.data.est_usd || 0)), 0),
     est_usd: valid.reduce((s, x) => s + (x.data.est_usd || 0), 0),
     cum_elapsed_sec: Math.max(0, ...valid.map(x => x.data.cum_elapsed_sec ?? x.data.elapsed_sec ?? 0)),
     coverage_by_t: [...covMap.values()],
     coverage_cells: valid.flatMap(x => (x.data.coverage_cells || []).map(c => ({ ...c, svcTag: x.tag }))),
     _feeds: valid,
+    _liveUntilMs: Math.max(0, ...valid.map(x => liveUntilMs(x.data))),
     active_tasks,
     history,
   };
 }
 
 let certRowsAt = 0;
-async function poll() {
+let lastFull = { gcp: null, aws: DEFAULT_AWS_LIST.map(item => ({ tag: item.tag, data: null })) };
+let fullAt = 0;
+async function pollFull() {
   if (Date.now() - certRowsAt > 5 * 60 * 1000) {
     const doc = await fetchOpt('certified_rows.json');
     if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); }
@@ -1496,12 +1966,71 @@ async function poll() {
     fetchOpt(SRC_GCP),
     ...DEFAULT_AWS_LIST.map(async item => ({ tag: item.tag, data: await fetchOpt(item.url) })),
   ]);
-  renderAll(gcp, mergeAwsFeeds(awsRes));
+  lastFull = { gcp, aws: awsRes };
+  fullAt = Date.now();
+  ensureRelay(relayUrlFrom([gcp, ...awsRes.map(x => x.data)]));
 }
 
+// Pulse relay client: newest pulse per feed; reconnects with backoff.
+const pulses = new Map();
+let relayWs = null, relayUrl = null, relayRetryMs = 2000, relayTimer = null;
+function ensureRelay(url) {
+  if (!url || relayTimer) return;
+  if (relayWs && relayUrl === url && relayWs.readyState <= 1) return;
+  if (relayWs) { try { relayWs.close(); } catch (e) {} }
+  relayUrl = url;
+  try { relayWs = new WebSocket(url); } catch (e) { relayWs = null; retryRelay(); return; }
+  relayWs.onopen = () => { relayRetryMs = 2000; };
+  relayWs.onmessage = ev => {
+    let pl;
+    try { pl = JSON.parse(ev.data); } catch (e) { return; }
+    if (!pl || typeof pl.feed !== 'string') return;
+    const prev = pulses.get(pl.feed);
+    if (!prev || feedMs(pl) >= feedMs(prev)) pulses.set(pl.feed, pl);
+    scheduleRender();
+  };
+  relayWs.onclose = () => { relayWs = null; retryRelay(); };
+}
+function retryRelay() {
+  if (relayTimer) return;
+  relayTimer = setTimeout(() => { relayTimer = null; ensureRelay(relayUrl); }, relayRetryMs);
+  relayRetryMs = Math.min(60000, relayRetryMs * 2);
+}
+
+function render() {
+  const gcp = withPulse(lastFull.gcp, pulses.get(feedIdOf(SRC_GCP)));
+  const awsRes = DEFAULT_AWS_LIST.map((item, i) => ({
+    tag: item.tag,
+    data: withPulse((lastFull.aws[i] || {}).data, pulses.get(feedIdOf(item.url))),
+  }));
+  renderAll(gcp, mergeAwsFeeds(awsRes));
+  lastRender = Date.now();
+}
+// About one render a second: pulses from several nodes arrive at different
+// moments; each is shown within ~1s without re-rendering per message.
+const RENDER_GAP_MS = 900;
+let lastRender = 0, renderQueued = false, polling = false;
+function scheduleRender() {
+  if (document.hidden || renderQueued) return;
+  renderQueued = true;
+  setTimeout(() => { renderQueued = false; if (!document.hidden) render(); },
+             Math.max(0, RENDER_GAP_MS - (Date.now() - lastRender)));
+}
+async function uiTick() {
+  if (document.hidden) return;   // hidden tab: no polls, no renders
+  if (!polling && Date.now() - fullAt >= fullPollMs([lastFull.gcp, ...lastFull.aws.map(x => x.data)])) {
+    polling = true;              // one poll at a time on a slow network
+    try { await pollFull(); } finally { polling = false; }
+  }
+  if (Date.now() - lastRender >= RENDER_GAP_MS) render();
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { fullAt = 0; uiTick(); }
+});
+
 document.getElementById('pageBuilt').textContent = 'page published ' + new Date(document.lastModified).toLocaleString();
-poll();
-setInterval(poll, POLL_MS);
+uiTick();
+setInterval(uiTick, POLL_MS);
 </script>
 </body>
 </html>

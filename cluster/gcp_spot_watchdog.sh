@@ -37,9 +37,10 @@ while true; do
   if [ "$status" = "TERMINATED" ] || [ "$status" = "STOPPED" ]; then
     # Inspect GCS status.json to distinguish clean completion from Spot preemption
     info="$(python3 -c "
-import json, urllib.request, time
+import gzip, json, urllib.request, time
 try:
-    d = json.loads(urllib.request.urlopen('$STATUS_URL?ts=' + str(int(time.time())), timeout=15).read().decode())
+    raw = urllib.request.urlopen('$STATUS_URL?ts=' + str(int(time.time())), timeout=15).read()
+    d = json.loads((gzip.decompress(raw) if raw[:2] == b'\x1f\x8b' else raw).decode())
     act = len(d.get('active_tasks', []))
     cum = float(d.get('cum_usd', d.get('est_usd', 0.0)))
     host = d.get('host', '')

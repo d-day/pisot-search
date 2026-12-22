@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="300" viewBox="0 0 760 300">
+<rect width="760" height="300" rx="14" fill="#0b1020"/>
+<text x="24" y="36" fill="#e7edf9" font-family="sans-serif" font-size="17" font-weight="700">Queued dashboard decisions</text>
+<g font-family="sans-serif" font-size="13" fill="#c7d2fe">
+<text x="24" y="70">1 Totals: shared ledger max — Tasks Done 483 stable, cost sums</text>
+<text x="24" y="96">2 Stale GCP card dimmed · throughput — · offline</text>
+<text x="24" y="122">3 Event key · since watcher start HH:MM · zero means zero</text>
+<text x="24" y="148">4 Coverage-by-t section deleted</text>
+<text x="24" y="174">7 Detail defaults to frontier t=13 L=3 · 12 ?t=13&amp;L=3 + ⧉ B_13_d1_L3</text>
+<text x="24" y="200">10 Node dots: grey E1/W2/GCP, glowing E2 · ages in tooltip</text>
+<text x="24" y="226">11 Spend / cap + thin bar, only when feed carries a real cap</text>
+<text x="24" y="252">13 Expected degree-38 witness = calm green; anything else = red alarm</text>
+</g>
+<rect x="24" y="266" width="712" height="6" rx="3" fill="#1a2440"/><rect x="24" y="266" width="560" height="6" rx="3" fill="#fbbf24"/>
+</svg>

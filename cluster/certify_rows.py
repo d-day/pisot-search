@@ -127,7 +127,10 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
                     empty_recert += 1
                 else:
                     undecided += 1
-                    undecided_cells[key] = undecided_cells.get(key, 0) + 1
+                    cell = undecided_cells.setdefault(key, [0, 0])
+                    cell[0] += 1
+                    if 'BUDGET_EXCEEDED' in sts:
+                        cell[1] += 1
             if key in expected:
                 q_count = recs[0].get('Q_count')
                 digest.update(json.dumps([list(key), q_count, [list(q) for q in sorted(status)]],
@@ -138,8 +141,10 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
                  'empty_inline': empty_inline, 'empty_recheck': empty_recert,
                  'undecided': undecided, 'found': found,
                  'undecided_cells': [
-                     {'case': case, 'delta': delta, 'L': L, 'undecided': n}
-                     for (case, _t, delta, L), n in sorted(undecided_cells.items())],
+                     {'case': case, 'delta': delta, 'L': L, 'undecided': n,
+                      'budget_exceeded': b}
+                     for (case, _t, delta, L), (n, b)
+                     in sorted(undecided_cells.items())],
                  'conflicting_cells': conflicts}
         if expected and not missing and not conflicts and not undecided and not found:
             entry['cells_sha256'] = digest.hexdigest()

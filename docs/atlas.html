@@ -9,6 +9,8 @@
 <style>html{background:#0b1020;color-scheme:dark}body{background:#0b1020;margin:0}</style>
 <link rel="icon" href="data:," />
 <title>Pisot System Atlas</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAIAAACyr5FlAAADjklEQVR4nO3dMWoVURTH4YmkkSCksEhplY3YCxZuwd6VpHcLFoK9G3EFFhaCiE0Ki9uEF/+BN++emfPk+xaQe5QfZ4aIcy+url8t8C/P9h6AvsRBJA4icRCJg0gcROIgEgeROIjEQSQOInEQiYNIHETiIBIHkTiIxEEkDiJxEImDSBxE4iASB5E4iC63Oeb56xfbHPTYn6+/6n745fs3dT/8Cfcfv2xwykX1f4fcMYuH5iayVxMHqhOpfaw0KWOZOkmTMpb6Sao2R58sDpy4QvqU8VDRCvFCeoSeZdQpiaPt2lhOmK1zGUWzzY+jcxnDigk7lzFUTOixQjQ5jv5rYzhqzv5rY5g+p81BJA4icRCJg0gcROIgEgeROIjEQSQOInEQiYNIHETiIBIHkTiIxEEkDiJxEImDSBxE4iASB5E4iMRBJA4icRCJg0gcROIgEgeROIjEQSQOInEQiYNIHETiIBIHkTiIJsdRevPNREfNuc3NN6ebPqfNQTQ/jv7LY8WE/ZdHxYQlm6NzH6tn69yHy3j217mPCrUXALa6RGHWPmt1iUJpr7Wbo8/zZeIkffZH9STlV4cO7pWd6z+5V5bz5YWUSBxE4iASB5E4iMRBJA4icRCJg0gcROIgEgeROIgutznm6t3LbQ567PenH3U//Ofnjf4CD1y/vd/glPJ/st8xi4fmJrJXEweqE6l9rDQpY5k6SZMylvpJCuPoU8YwZZ4+ZQyl81TF0a2M4cSpupUx1E1VEkfPMobVs/UsYyiabX4cncsYVkzYuYyhYsLuf+b+bu5uNz7x+4dv2xzkl2Dr3dzdbl/GsmGOk+Po/0wZjpqz/zNlmD6nzbHSLjtj49PFQSQOInEQiYNIHETiIBIHkTiIxEEkDiJxEImDSBxE4iASB5E4iMRBJA4icRCJg0gcROIgEgeROIjEQSQOInEQiYNIHETiIBIHkTiIxEEkDiJxEImDSBxE4lhpsy/F7nj6/PtWzuJTpMdev/LEJz77fMF4+vUr5/H51c72XSGl5j9WSq/NmmLFhNtcm3WKiglL3jk697F6ts59FM3mhfQInfuoUHsBYKuX01n7rNV38kt7rd0cfZ4vEyfpsz+qJym/OnRwr+xc/8m9spwvL6RE4iASB5E4iMRBJA4icRCJg0gcROIgEgeROIjEQSQOInEQiYNIHETiIBIHkTiIxEEkDiJxEImDSBxEfwFS5rVwm8IXBQAAAABJRU5ErkJggg==">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400;1,6..72,500&display=swap" rel="stylesheet">
@@ -333,8 +335,8 @@
         <button class="node spine" data-a="split" data-node="split" style="--c:var(--sky)">
           <span class="n-tag">03 · DIVIDE UNTIL IT FITS</span>
           <strong>Subtask splitting</strong>
-          <span class="n-sub">Each task splits by E1-ordered coefficient ranges. A subtask that runs 120 seconds is cut in half and re-queued — hard regions subdivide themselves.</span>
-          <span class="pills"><span class="pill">120s timeout → split</span><span class="pill">self-balancing</span></span>
+          <span class="n-sub">Each task splits by E1-ordered coefficient ranges. A subtask still running at 110 seconds saves its place; what is left is re-queued as smaller pieces, so hard regions subdivide themselves.</span>
+          <span class="pills"><span class="pill">110s → save &amp; share</span><span class="pill">self-balancing</span></span>
         </button>
 
         <button class="node spine" data-a="enum" data-node="enum" style="--c:var(--orange)">
@@ -555,11 +557,11 @@ var NODES = {
     why:"Task sizes vary by orders of magnitude. Round-robin interleaving means one monster task can't monopolise a shard while easy quadrants wait; per-task quarantine means a task that keeps erroring gets set aside instead of poisoning the run.",
     inn:"Claimed tasks; the ledger, so completed keys are skipped on resume.",out:"Subtasks dispatched to the engine; finished rows to the ledger.",
     fail:"If the worker dies, remarkably little happens: checkpoints hold the exact search frontier, leases expire, and a restart — or another shard — picks the work up. The worker is deliberately the most replaceable part of the system."},
-  split:{tag:"03 · DIVIDE UNTIL IT FITS",c:"sky",title:"Subtask splitting",sub:"120-SECOND TIMEOUT · SELF-BALANCING",
-    what:"Each task is split into subtasks by E1-ordered coefficient ranges. Any subtask still running after 120 seconds is cut in half and both halves re-queued.",
+  split:{tag:"03 · DIVIDE UNTIL IT FITS",c:"sky",title:"Subtask splitting",sub:"SAVES ITS PLACE AT 110 SECONDS · SELF-BALANCING",
+    what:"Each task is split into subtasks by E1-ordered coefficient ranges. A subtask still running at 110 seconds saves its exact place and stops, and what is left is re-queued as smaller pieces. Cutting in half is only the fallback for one that has not stopped by 120 seconds.",
     why:"Nobody knows in advance where the hard region of a task is. This lets the search find out empirically: easy ranges finish instantly, hard ranges keep subdividing until the work is spread evenly across threads — and across time, so progress is always checkpointable.",
     inn:"A task and its coefficient ranges.",out:"Right-sized subtasks, plus a frontier that can be saved at any moment.",
-    fail:"Splitting too eagerly wastes overhead; too reluctantly and one thread grinds while 31 idle. The 120s rule is the tuned compromise — and because splits are recorded in the checkpoint, a crash mid-split loses the split, not the work."},
+    fail:"Splitting too eagerly wastes overhead; too reluctantly and one thread grinds while 31 idle. The 120s limit was picked, not tuned; measured later on t = 13, it cost under 0.1% in overhead and no lost work. And because splits are recorded in the checkpoint, a crash mid-split loses the split, not the work."},
   checkpoint:{tag:"WHY STOPPING IS FREE",c:"teal",title:"Frontier checkpoints",sub:"v0.7 ZERO-WASTE SUSPEND/RESUME",
     what:"The exact depth-first cursor of every in-flight subtask, saved in <span class='mono'>q_search_checkpoint/split_*.json</span>, with append-only sidecar files for survivors found along the way.",
     why:"This is the single feature that makes Spot instances, preemptions, unwinds and redeploys boring. Stopping a shard loses ~nothing, because resume continues from the precise node where the search left off — no re-walking, no 'roughly where we were'.",
@@ -711,7 +713,7 @@ var TRACES = {
      steps:[
        "<b>A task is claimed.</b> Say a t = 13 quadrant — one (case, δ, L) combination the caps couldn't rule out.",
        "<b>The worker interleaves it</b> with a window of other tasks across 32 threads, so its size can't stall the shard.",
-       "<b>It splits.</b> Coefficient ranges become subtasks; anything still running at 120 seconds is halved and re-queued.",
+       "<b>It splits.</b> Coefficient ranges become subtasks; anything still running at 110 seconds saves its place, and the rest is re-queued in smaller pieces.",
        "<b>enum_q walks the tree.</b> Millions of nodes a second, whole subtrees shed by rigorous prunes. Our vector, unusually, passes every bound and emerges as a Q line.",
        "<b>Exact arithmetic interrogates it.</b> Mod-2, AM–GM in exact integers, A(z) reconstructed, Φ₃ integrality. Its lower bound still allows a Pisot — it is now one of the 63,000+ survivors.",
        "<b>The judge decides.</b> LLL plus interval branch-and-bound, 80-digit intervals, exact leaves. ~0.2 seconds later: EMPTY, certified.",

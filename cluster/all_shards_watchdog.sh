@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Unified 4-shard Spot auto-resume watchdog for GCP + 3 AWS regions.
+# Spot auto-resume watchdog for the GCP VM and AWS shards named in the
+# private watchdog.env (see below).
 # Polls every CHECK_INTERVAL seconds (default 120s). Checks each shard's
 # live status JSON before restarting so cleanly finished or budget-capped
 # VMs are NEVER restarted in an idle-billing loop. Alerts ntfy ONLY on
@@ -8,19 +9,26 @@ set -euo pipefail
 export PATH="$HOME/google-cloud-sdk/bin:$HOME/.local/bin:$PATH"
 
 CHECK_INTERVAL="${CHECK_INTERVAL:-120}"
-NTFY_TOPIC="${NTFY_TOPIC:-pisot-search}"
-GCP_VM="gcs-cent1"
-GCP_ZONE="us-central1-a"
-GCP_STATUS_URL="https://storage.googleapis.com/pisot-search-status-982643161449/status.json"
 GCP_BUDGET_USD="${GCP_BUDGET_USD:-12.0}"
 
-# AWS-e1 (us-east-1) and AWS-w2 (us-west-2) unwound & retired on 2026-12-20;
-# re-add replacement instance IDs here after redeploy.
-AWS_SHARDS=(
-  "us-east-2:i-0bf46810b9a3ff206:https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_aws_east2.json:8.0"
-)
+# Which machines to watch (VM name, instance IDs), their status feeds and the
+# ntfy topic live in a private file outside git, since this repo is public.
+# Template: cluster/watchdog.env.example.
+WATCHDOG_ENV="${PISOT_WATCHDOG_ENV:-$HOME/.config/pisot/watchdog.env}"
+NTFY_TOPIC="${NTFY_TOPIC:-}"
+GCP_VM=""
+GCP_ZONE=""
+GCP_STATUS_URL=""
+AWS_SHARDS=()   # "region:instance-id:status-url:budget-usd", one per AWS shard
+if [ ! -r "$WATCHDOG_ENV" ]; then
+  echo "missing $WATCHDOG_ENV: copy cluster/watchdog.env.example there and fill it in" >&2
+  exit 2
+fi
+# shellcheck source=/dev/null
+. "$WATCHDOG_ENV"
 
 notify() {
+  [ -n "$NTFY_TOPIC" ] || return 0
   python3 -c "import sys, urllib.request; req=urllib.request.Request('https://ntfy.sh/'+sys.argv[1], data=sys.argv[3].encode(), headers={'Title': sys.argv[2]}, method='POST'); urllib.request.urlopen(req, timeout=15).read()" \
     "$NTFY_TOPIC" "$1" "$2" >/dev/null 2>&1 || true
 }
@@ -30,11 +38,14 @@ shard_stop_reason() {
   local url="$1"
   local budget="$2"
   python3 - "$url" "$budget" <<'PY' 2>/dev/null || echo "restart"
-import json, sys, urllib.request
+import gzip, json, sys, urllib.request
 url, budget = sys.argv[1], float(sys.argv[2])
 try:
     with urllib.request.urlopen(url, timeout=10) as r:
-        d = json.loads(r.read().decode('utf-8'))
+        raw = r.read()
+        # Status files are uploaded gzipped; an unreadable feed must not
+        # look like a stopped shard (that would trigger a restart).
+        d = json.loads((gzip.decompress(raw) if raw[:2] == b'\x1f\x8b' else raw).decode('utf-8'))
 except Exception:
     print("restart")
     sys.exit(0)
@@ -66,6 +77,10 @@ mark_stopped() {
 
 check_gcp() {
   if [ -n "${STOPPED[gcp]:-}" ]; then
+    return
+  fi
+  if [ -z "$GCP_VM" ]; then
+    mark_stopped gcp "not configured"
     return
   fi
   local st

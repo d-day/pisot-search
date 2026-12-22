@@ -1,0 +1,168 @@
+"""Checks for the fast drain: SIGUSR2 makes a running enum_q save its place.
+
+Run: python3 -m unittest analysis.test_fast_drain -v
+
+Builds enum_q.c into a temporary folder; skipped without a C compiler or SIGUSR2.
+The search must come out the same however often it is interrupted.
+"""
+import json
+import os
+import random
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from fractions import Fraction
+
+REPO = os.environ.get('PISOT_REPO') or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PIPE = os.path.join(REPO, 'muse-resume', 'pipeline')
+sys.path.insert(0, PIPE)
+CC = shutil.which('gcc') or shutil.which('cc')
+
+try:
+    import q_search as q
+except ImportError as e:   # sympy / mpmath missing
+    raise unittest.SkipTest(str(e))
+
+
+@unittest.skipUnless(CC and hasattr(signal, 'SIGUSR2') and os.path.isdir('/proc'),
+                     'needs a C compiler, SIGUSR2 and /proc')
+class FastDrainTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.exe = os.path.join(cls.tmp, 'enum_q')
+        subprocess.run([CC, '-O2', '-o', cls.exe, os.path.join(PIPE, 'enum_q.c'), '-lm'], check=True)
+        # As in a pool process: enum_q inherits "ignore" until it installs its handler.
+        cls.old = signal.signal(signal.SIGUSR2, signal.SIG_IGN)
+
+    @classmethod
+    def tearDownClass(cls):
+        signal.signal(signal.SIGUSR2, cls.old)
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def enum(self, t, L, ceil, spec, mode, stop_after=None, max_sec=600):
+        """(lines, nodes, cursor), signalling SIGUSR2 after stop_after seconds."""
+        args = [self.exe, str(t), str(L), str(ceil.numerator), str(ceil.denominator)]
+        for lo, hi in q._spec_ranges(spec):
+            args += [str(lo), str(hi or 0)]
+        env = dict(os.environ, ENUM_Q_TRACE='2')
+        if mode:
+            env['ENUM_Q_MODE'] = mode
+        if max_sec:
+            env['ENUM_Q_MAX_SEC'] = str(max_sec)
+        if q._spec_resume(spec):
+            env['ENUM_Q_RESUME'] = ','.join(map(str, q._spec_resume(spec)))
+        t_spam = time.time() + 0.05
+        p = subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if stop_after == 0:   # keep asking from the start, to land before its first step
+            while p.poll() is None and time.time() < t_spam:
+                p.send_signal(signal.SIGUSR2)
+        elif stop_after is not None:
+            time.sleep(stop_after)
+            p.send_signal(signal.SIGUSR2)
+        out, err = p.communicate(timeout=300)
+        self.assertEqual(p.returncode, 0, err)
+        # owned: nodes counted once across split pieces (nodes_total recounts shared prefixes)
+        nodes = sum(int(x) for x in err.split('nodes_owned:')[1].splitlines()[0].split())
+        cur = [int(x) for x in err.split('RESUME_CURSOR')[1].split()] if 'RESUME_CURSOR' in err else None
+        return out.splitlines(), nodes, cur
+
+    CASES = [(6, 3, Fraction(12), None), (7, 2, Fraction(27, 2), None), (8, 5, None, 'A1')]
+
+    def test_interrupted_search_is_the_same_search(self):
+        rng = random.Random(7)
+        stops = lines_seen = immediate = 0
+        for t, L, ceil, mode in self.CASES:
+            ceil = ceil or q.ceiling('A', t, 1, L)
+            start = [[1, None]] * 3
+            t0 = time.time()
+            want, want_nodes, cur = self.enum(t, L, ceil, start, mode)
+            full = time.time() - t0
+            self.assertIsNone(cur)
+            for _ in range(3):
+                got, nodes, queue, budget = [], 0, [start], 60
+                while queue:
+                    spec = queue.pop(rng.randrange(len(queue)))
+                    after = None
+                    if budget:      # often at once: while it still walks the old cursor path
+                        after = rng.choice([0, 0, 0.002, 0.004, rng.random() * full / 3])
+                        budget -= 1
+                    ls, n, cur = self.enum(t, L, ceil, spec, mode, after)
+                    got += ls
+                    nodes += n
+                    if cur:
+                        stops += 1
+                        old = q._spec_resume(spec)
+                        if old:     # never back before its own starting point
+                            self.assertGreaterEqual(cur, old)
+                            immediate += cur == old
+                        queue += q._continue_specs(spec, cur, t, L, ceil)
+                self.assertEqual(sorted(got), sorted(want))     # no Q line lost or doubled
+                self.assertEqual(nodes, want_nodes)
+            lines_seen += len(want)
+        self.assertGreater(stops, 50)
+        self.assertGreater(lines_seen, 100)
+        print(f'[{stops} stops, {immediate} without progress, {lines_seen} Q lines]', end=' ')
+
+    def test_caller_that_ignores_cursors_is_never_cut_short(self):
+        t, L, ceil, mode = self.CASES[0]
+        spec = [[1, None]] * 3
+        want = self.enum(t, L, ceil, spec, mode)
+        for after in (0, 0.002, 0.05):
+            self.assertEqual(self.enum(t, L, ceil, spec, mode, after, max_sec=None), want)
+
+    def worker(self, d, *extra):
+        os.makedirs(d, exist_ok=True)
+        env = dict(os.environ, PISOT_SHADOW_LEDGER_PATH=os.path.join(d, 'shadow_ledger.jsonl'))
+        code = (f'import sys; sys.path.insert(0, {PIPE!r}); import q_search; '
+                f'q_search.ENUM_Q = {self.exe!r}; import worker; worker.main()')
+        return subprocess.Popen(
+            [sys.executable, '-c', code, '--t-min', '8', '--t-max', '8', '--caps-mode', 'certified',
+             '--workers', '4', '--ckpt-dir', os.path.join(d, 'ck'),
+             '--results-file', os.path.join(d, 'r.jsonl'), *extra],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, cwd=d)
+
+    def results(self, d):
+        with open(os.path.join(d, 'r.jsonl')) as f:
+            rows = [json.loads(x) for x in f]
+        return {(r['case'], r['t'], r['delta'], r['L']): (r['Q_count'], r['survivors'])
+                for r in rows}
+
+    def test_worker_drains_fast_and_resumes_to_the_same_results(self):
+        a, b = os.path.join(self.tmp, 'a'), os.path.join(self.tmp, 'b')
+        p = self.worker(a)
+        out, _ = p.communicate(timeout=900)
+        self.assertEqual(p.returncode, 0, out[-2000:])
+        drains = 0
+        for sig in (signal.SIGUSR1, signal.SIGTERM, signal.SIGUSR1):
+            p = self.worker(b)
+            time.sleep(2.5)
+            t0 = time.time()
+            p.send_signal(sig)
+            out, _ = p.communicate(timeout=300)
+            if p.returncode == 0:
+                break
+            self.assertEqual(p.returncode, 75, out[-2000:])
+            with open(os.path.join(b, 'last_drain.json')) as f:
+                m = json.load(f)
+            self.assertEqual((m['abandoned'], m['lost_core_sec'], m['signal']), (0, 0, sig.name))
+            self.assertEqual(m['paused'] + m['finished'], m['in_flight'])
+            self.assertLess(time.time() - t0, 15)
+            drains += 1
+        with open(os.path.join(b, 'shadow_ledger.jsonl')) as f:
+            ends = [json.loads(x) for x in f if '"run_end"' in x]
+        self.assertIn('drain_sec', ends[0]['drain'])
+        p = self.worker(b)
+        out, _ = p.communicate(timeout=900)
+        self.assertEqual(p.returncode, 0, out[-2000:])
+        self.assertGreater(drains, 0)
+        self.assertEqual(self.results(a), self.results(b))
+        print(f'[{drains} drains, last {m}]', end=' ')
+
+
+if __name__ == '__main__':
+    unittest.main()

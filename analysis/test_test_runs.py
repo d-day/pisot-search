@@ -1,0 +1,738 @@
+"""Test runs (PISOT_MODE=speculative): isolated from the proof, shared between
+nodes, and shown on the dashboard exactly as they are.
+
+Run: python3 analysis/test_test_runs.py
+
+The last two tests run real workers (enum_q, worker.py, watch_status.py)
+against a local stand-in for S3 (analysis/fake_aws.py). They are skipped where
+gcc or the maths packages are missing.
+"""
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO = os.environ.get('PISOT_REPO') or os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__)))
+PIPE = os.path.join(REPO, 'muse-resume', 'pipeline')
+sys.path.insert(0, PIPE)
+sys.path.insert(0, os.path.join(REPO, 'analysis'))
+
+import check_test_run as ctr  # noqa: E402
+import shadow_aggregate as agg  # noqa: E402
+import watch_status as ws  # noqa: E402
+from reconcile import Exclusions  # noqa: E402
+
+RUN = 't10-a'
+Q_ORDER = ('A0', 'A1', 'B0', 'B1')
+NOW = 1_800_000_000_000
+
+
+def _worker():
+    try:
+        import worker
+        return worker
+    except ImportError as exc:
+        print(f'[skip] worker not importable here ({exc})')
+        return None
+
+
+def _row(key, statuses=('EMPTY',), nodes=100):
+    case, t, delta, L = key
+    return {'case': case, 't': t, 'delta': delta, 'L': L, 'Q_count': 1,
+            'split': {'nodes_total': nodes},
+            'survivors': [{'Q': [i + 1, 5], 'lll_status': s, 'beta': 2.5}
+                          for i, s in enumerate(statuses)]}
+
+
+def _universe(t):
+    def capped(case, t_, delta, L):
+        return L > ws._l_cap(case, t_, delta, ws._degree_d(case, t_, delta))
+    return sorted(ws._expected_keys(t, capped))
+
+
+def _as_feed(st, now_ms, **extra):
+    st = {k: v for k, v in st.items() if k != 'rows'}
+    return dict(st, updated_ms=now_ms, updated_ts=now_ms // 1000,
+                publish_interval_sec=1, publish_period_sec=1, vcpus=2, **extra)
+
+
+class Node:
+    """One node's folder for a test run, and the watcher state read from it."""
+
+    def __init__(self, tmp, name, cells, run=RUN):
+        self.dir = os.path.join(tmp, name, 'speculative', run)
+        self.run, self.cells = run, cells
+        os.makedirs(os.path.join(self.dir, 'ckpt'))
+        self.write_run()
+
+    def write_run(self, **extra):
+        with open(os.path.join(self.dir, 'run.json'), 'w') as f:
+            json.dump(dict({'run_id': self.run, 'caps_mode': 'certified', 'sub_timeout': 2,
+                            'cells': [list(c) for c in self.cells]}, **extra), f)
+
+    def finish(self, *keys, **kw):
+        with open(os.path.join(self.dir, 'results.jsonl'), 'a') as f:
+            for k in keys:
+                f.write(json.dumps(_row(k, **kw)) + '\n')
+
+    def working(self, key, done=3, left=7, surv=0):
+        case, t, delta, L = key
+        name = f'split_{case}_{t}_{delta}_{L}.json'
+        with open(os.path.join(self.dir, 'ckpt', name), 'w') as f:
+            json.dump({'case': case, 't': t, 'delta': delta, 'L': L, 'subtasks_done': done,
+                       'queue': [0] * left, 'nodes_total': 1000, 'surv_count': surv,
+                       'dead_pisots': 0, 'valid_pisots': 0}, f)
+
+    def idle(self):
+        shutil.rmtree(os.path.join(self.dir, 'ckpt'))
+        os.makedirs(os.path.join(self.dir, 'ckpt'))
+
+    def state(self):
+        old = ws.TEST_DIR, ws.TEST_RUN_ID, ws.TEST_QUEUE
+        ws.TEST_DIR, ws.TEST_RUN_ID, ws.TEST_QUEUE = self.dir, self.run, ''
+        try:
+            return ws.collect_state()
+        finally:
+            ws.TEST_DIR, ws.TEST_RUN_ID, ws.TEST_QUEUE = old
+
+    def feed(self, now_ms, **extra):
+        return _as_feed(self.state(), now_ms, **extra)
+
+
+class ProofDir:
+    """Points the watcher's proof paths at a small, known proof ledger."""
+
+    def __enter__(self):
+        self.tmp = tempfile.mkdtemp()
+        self.old = ws.RESULTS, ws.CKPT_DIR, ws.live_caps, ws.RECERT_PATHS
+        ws.RESULTS = os.path.join(self.tmp, 'proof.jsonl')
+        ws.CKPT_DIR = os.path.join(self.tmp, 'proof_ckpt')
+        ws.live_caps, ws.RECERT_PATHS = Exclusions(None), []
+        os.makedirs(ws.CKPT_DIR)
+        with open(ws.RESULTS, 'w') as f:
+            for k in _universe(12)[:5]:
+                f.write(json.dumps(_row(k)) + '\n')
+        ws._ledgers.clear()
+        return self.tmp
+
+    def __exit__(self, *exc):
+        ws.RESULTS, ws.CKPT_DIR, ws.live_caps, ws.RECERT_PATHS = self.old
+        ws._ledgers.clear()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+def render(*steps):
+    """Feeds -> what the real dashboard page draws. None without node."""
+    if not shutil.which('node'):
+        print('[skip] node unavailable; dashboard rendering skipped')
+        return None
+    with open(os.path.join(REPO, 'analysis', 'dashboard_page.js')) as f:
+        harness = f.read()
+    with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
+        page = f.read()
+    r = subprocess.run(['node', '-e', harness], capture_output=True,
+                       input=json.dumps({'html': page, 'steps': steps}).encode())
+    assert r.returncode == 0, r.stderr.decode()[-2000:]
+    return [json.loads(line) for line in r.stdout.decode().splitlines()]
+
+
+def _rows(page, test):
+    return {r['t']: r for r in page['rows'] if r['test'] is test}
+
+
+def _quad(row, key):
+    case, _, delta, L = key
+    return row['cells'][L - 2].split(',')[Q_ORDER.index(f'{case}{delta}')]
+
+
+# --- the worker's refusals -------------------------------------------------
+
+def test_worker_refuses_mixed_locations():
+    w = _worker()
+    if w is None:
+        return
+    ok = dict(test_run=RUN, s3_queue=f's3://b/queue/t12-13/test-runs/{RUN}',
+              results_file=f'/d/speculative/{RUN}/results.jsonl',
+              ckpt_dir=f'/d/speculative/{RUN}/ckpt')
+    assert w.check_test_run_args(**ok) is None
+    assert w.check_test_run_args(**dict(ok, s3_queue='')) is None          # one node alone
+    assert w.check_test_run_args(**dict(ok, s3_queue=ok['s3_queue'] + '/')) is None
+    assert w.check_test_run_args('', 's3://b/queue/t12-13', '', '') is None  # proof
+    for bad in (dict(s3_queue='s3://b/queue/t12-13'),                       # proof queue
+                dict(s3_queue='s3://b/queue/t12-13/test-runs/other'),
+                dict(s3_queue=f's3://b/test-runs/{RUN}/sub'),
+                dict(results_file='/d/q_search_results.jsonl'),             # proof results
+                dict(results_file=''), dict(ckpt_dir=''),
+                dict(ckpt_dir='/d/q_search_checkpoint'),                    # proof checkpoints
+                dict(test_run='../x'), dict(test_run='a/b'), dict(test_run='x' * 65)):
+        assert w.check_test_run_args(**dict(ok, **bad)), bad
+    # The other direction: a proof worker on a test queue would believe the
+    # test's done markers.
+    assert 'proof' in w.check_test_run_args('', ok['s3_queue'], '', '')
+    tmp = tempfile.mkdtemp()
+    old = os.environ.get('PISOT_RUN_MODE')
+    try:
+        os.environ['PISOT_RUN_MODE'] = 'proof'
+        p = os.path.join(tmp, 'ledger.jsonl')
+        led = w.ShadowLedger(p, test_run=RUN)
+        led.emit('task_claim')
+        led.close()
+        with open(p) as f:
+            rec = json.loads(f.read())
+        assert rec['test_run'] == RUN and rec['run_mode'] == 'speculative', rec
+    finally:
+        os.environ.pop('PISOT_RUN_MODE')
+        if old is not None:
+            os.environ['PISOT_RUN_MODE'] = old
+        shutil.rmtree(tmp, ignore_errors=True)
+    print('[ok] test work only in the run\'s own places, proof work never there')
+
+
+# --- the status feed -------------------------------------------------------
+
+def test_feed_keeps_proof_and_test_apart():
+    cells = _universe(10)
+    with ProofDir() as tmp:
+        before = ws.collect_state()
+        node = Node(tmp, 'n1', cells)
+        node.finish(cells[0], cells[1], statuses=('EMPTY', 'BUDGET_EXCEEDED'))
+        node.finish(cells[2], statuses=('FOUND',))
+        node.working(cells[3], surv=9)
+        st = node.state()
+        # Whatever the test does, every proof figure stays put.
+        for k in ('completed_tasks', 'surv_done', 'surv_active', 'dead_pisots', 'valid_pisots',
+                  'valid_cells', 'pending_lll', 'coverage_by_t', 'coverage_cells',
+                  'certificate_by_t'):
+            assert st[k] == before[k], (k, st[k], before[k])
+        assert before['test_run'] is None and before['run_mode'] == 'proof'
+        assert st['run_mode'] == 'speculative'
+        run = st['test_run']
+        assert (run['id'], run['total'], run['done']) == (RUN, len(cells), 3), run
+        assert run['valid'] == 1 and run['surv'] == 2 * 2 + 1 + 9, run
+        (row,) = run['rows']
+        shown = {(q[0], 10, int(q[1]), i + 2): c
+                 for q, s in row['cells'].items() for i, c in enumerate(s)}
+        assert len(shown) == 4 * 14
+        for k, c in shown.items():
+            assert c == ('d' if k in cells[:3] else 'p' if k in cells else 'x'), (k, c)
+        # What the node is doing now is the test's work, labelled as such.
+        (task,) = st['active_tasks']
+        assert task['test_run'] == RUN and task['pct'] == 30.0
+        assert st['total_nodes'] == 3 * 100 + 1000
+        (cert,) = st['test_certificate_by_t']
+        assert cert['t'] == 10 and cert['done'] == 3 and len(cert['records']) == 3
+        # An excluded cell the run was told to include is simply part of it.
+        node.cells = cells + [('A', 10, 0, 14)]
+        node.write_run()
+        assert node.state()['test_run']['rows'][0]['cells']['A0'][12] == 'p'
+        node.write_run(cells=None)      # unreadable: keep the last good list
+        assert node.state()['test_run']['total'] == len(cells) + 1
+        # A node that stopped working on the run reports no active cells.
+        with open(os.path.join(node.dir, 'ended'), 'w') as f:
+            f.write('failed\n')
+        st = node.state()
+        assert st['test_run']['ended'] == 'failed' and st['active_tasks'] == []
+    print('[ok] feed: proof figures untouched by a test run; test row = the run\'s own cells')
+
+
+def test_pulse_carries_the_test_row():
+    with ProofDir() as tmp:
+        every = [k for t in range(8, 18) for k in _universe(t)]
+        node = Node(tmp, 'n1', every)
+        node.finish(*every[::2])
+        for k in every[1:9:2]:
+            node.working(k)
+        full = node.feed(1, action_feed={
+            'counts': {}, 'recent': [{'id': 's', 'action': 'steal'}]
+            + [{'id': str(i), 'action': 'split'} for i in range(60)]})
+        p = ws.pulse_payload(full, 'status_x', 1.0, 1.0)
+        assert p['test_run']['rows'] == full['test_run']['rows']
+        assert len(p['test_run']['rows']) == 10
+        assert 'test_certificate_by_t' not in p
+        assert len(json.dumps(p)) < 8192, len(json.dumps(p))     # the relay's limit is 16 KB
+        kinds = [e['action'] for e in p['action_feed']['recent']]
+        assert len(kinds) == ws.PULSE_RECENT and kinds[0] == 'steal', kinds
+        assert p['action_feed']['recent'][-1]['id'] == '59'
+        assert 'test_run' not in ws.pulse_payload({'run_mode': 'proof'}, 'x', 1.0, 1.0)
+    print('[ok] pulse: every test row each second; a burst of splits keeps the steal')
+
+
+def test_aggregator_leaves_tests_out():
+    def ev(i, **kw):
+        return ('', '', 0, i), '', dict({'event': 'subtask_attempt', 'kind': 'spec'}, **kw)
+    events = [ev(0), ev(1, run_mode='proof'), ev(2, run_mode='speculative', test_run=RUN),
+              ev(3, run_mode='test'), ev(4, run_mode='speculative', test_run='other')]
+    assert len(agg.select(events)) == 2
+    assert len(agg.select(events, 'all')) == 5
+    assert len(agg.select(events, test_run=RUN)) == 1
+    print('[ok] timing summary: proof events only unless a test run is asked for')
+
+
+# --- the dashboard ---------------------------------------------------------
+
+def test_dashboard_draws_the_run():
+    cells = _universe(10)
+    with ProofDir() as tmp:
+        proof = _as_feed(ws.collect_state(), NOW)
+        a, b = Node(tmp, 'n1', cells), Node(tmp, 'n2', cells)
+        a.finish(cells[0])
+        b.finish(cells[1], statuses=('BUDGET_EXCEEDED',))
+        a.working(cells[2])
+        b.working(cells[3])
+        gcp = a.feed(NOW, action_feed={'counts': {'steal': 7}, 'since_ts': NOW // 1000,
+                                       'recent': []})
+        e1 = b.feed(NOW)
+
+        def failed(feed):
+            return dict(feed, test_run=dict(feed['test_run'], ended='failed'), active_tasks=[])
+        later = dict(proof, updated_ms=NOW + 60000)
+        pages = render(
+            {'now': NOW, 'gcp': proof, 'aws': {'AWS-E2': proof}},
+            {'now': NOW, 'gcp': gcp, 'aws': {'AWS-E1': e1, 'AWS-E2': proof}},
+            # one node failed, the other works on: the row stays
+            {'now': NOW, 'gcp': failed(gcp), 'aws': {'AWS-E1': e1, 'AWS-E2': proof}},
+            # both failed: back to normal
+            {'now': NOW, 'gcp': failed(gcp), 'aws': {'AWS-E1': failed(e1), 'AWS-E2': proof}},
+            # both went silent (crashed, reclaimed): back to normal
+            {'now': NOW + 60000, 'gcp': gcp, 'aws': {'AWS-E1': e1, 'AWS-E2': later}})
+        if pages is None:
+            return
+        plain, live, one_left, both_failed, silent = pages
+        assert not _rows(plain, True)
+        row = _rows(live, True)[10]
+        assert row['title'].startswith(f'test run {RUN} · t=10: 2/{len(cells)} tasks'), row
+        assert row['pct'] == f'{round(200 / len(cells))}%' and row['markers'] == 4, row
+        assert _quad(row, cells[0]) == 'done' and _quad(row, cells[1]) == 'hardspot'
+        assert _quad(row, cells[2]) == 'active-gcp' and _quad(row, cells[3]) == 'active-aws1'
+        for case in 'AB':
+            for delta in (0, 1):
+                for L in range(2, 16):
+                    k = (case, 10, delta, L)
+                    if k not in cells[:4]:
+                        assert _quad(row, k) == ('pending' if k in cells else 'excluded'), k
+        assert row['und'] == '1' and row['green'], row
+        # The run's cells and events are in its own box, not in production's.
+        (box,) = live['boxes']
+        assert box['name'] == row['tag'] == 'TEST 1' and box['ts'] == [10], box
+        assert box['events']['steal'] == 7 and live['events']['steal'] == 0
+        assert sorted(box['tasks']) == sorted(f'{c}{t} d{d} L{L}' for c, t, d, L in cells[2:4])
+        assert box['meta'] == f'2 active (GCP 1 · AWS-E1 1) · 2/{len(cells)} cells', box['meta']
+        assert live['active'] == plain['active'] and not plain['boxes']
+        # Normal rows, totals and banner are the same with and without the test.
+        assert _rows(live, False) == _rows(plain, False)
+        assert live['kpi']['done'] == plain['kpi']['done']
+        assert live['kpi']['surv'] == plain['kpi']['surv']
+        assert live['banner'] == plain['banner'] == ''
+        assert _rows(one_left, True)[10]['pct'] == row['pct']
+        assert _quad(_rows(one_left, True)[10], cells[2]) == 'pending'
+        for page in (both_failed, silent):
+            assert not _rows(page, True) and page['events']['steal'] == 0
+            assert _rows(page, False) == _rows(plain, False)
+            assert page['boxes'] == [] and page['active'] == plain['active']
+
+        # A valid Pisot in a test is loud, but never the proof's banner; and
+        # nodes that disagree about the cells are flagged.
+        c = Node(tmp, 'n4', cells[:-1])
+        c.finish(cells[0], statuses=('FOUND',))
+        c.working(cells[5])
+        page, = render({'now': NOW, 'gcp': c.feed(NOW), 'aws': {'AWS-E1': e1}})
+        assert f'Test run {RUN} reported a valid Pisot' in page['banner']
+        assert 'different cells' in _rows(page, True)[10]['title']
+    print('[ok] dashboard: test row right cell by cell, normal rows unchanged, '
+          'gone when the run fails or goes silent')
+
+
+def test_two_runs_at_once():
+    """Two runs, on the same t, on different nodes: two boxes, nothing mixed."""
+    ten = _universe(10)
+    more = [k for t in (8, 9, 10) for k in _universe(t)]
+    with ProofDir() as tmp:
+        a = Node(tmp, 'n1', ten, run='smoke-1')
+        b = Node(tmp, 'n2', more, run='bench-1')
+        t0 = NOW // 1000
+        a.write_run(kind='smoke', by='Drew', started_ts=t0 - 90, git_sha='2cfc1ef8f68b')
+        b.write_run(kind='benchmark', by='<b>x', started_ts=t0 - 30)
+        a.finish(ten[0])
+        a.working(ten[1])
+        b.working(ten[2])
+
+        def feeds(ms, **kw):
+            return dict({'now': ms, 'gcp': b.feed(ms, action_feed={'counts': {'split': 5}}),
+                         'aws': {'AWS-E1': a.feed(ms, action_feed={'counts': {'split': 3}})}}, **kw)
+        proof = _as_feed(ws.collect_state(), NOW)
+        only_b = feeds(NOW, aws={'AWS-E1': proof})
+        pages = render(feeds(NOW), only_b)
+        if pages is None:
+            return
+        both, one = pages
+        # Numbered by start time, whichever feed comes first.
+        first, second = both['boxes']
+        assert (first['name'], second['name']) == ('TEST 1', 'TEST 2')
+        assert first['color'] != second['color']
+        assert first['info'] == ['Smoke', 'started by Drew', '2 s split timer', 'running 1.5m',
+                                 'code 2cfc1ef'], first['info']
+        # Text from a feed that is not a plain word is never put on the page.
+        assert second['info'] == ['Benchmark', '2 s split timer', 'running 30s'], second['info']
+        assert first['ts'] == [10] and second['ts'] == [8, 9, 10], (first['ts'], second['ts'])
+        assert first['events']['split'] == 3 and second['events']['split'] == 5
+        assert len(first['tasks']) == len(second['tasks']) == 1
+        tens = [r for r in both['rows'] if r['test'] and r['t'] == 10]
+        assert [r['tag'] for r in tens] == ['TEST 1', 'TEST 2'] and all(r['green'] for r in tens)
+        assert _quad(tens[0], ten[0]) == 'done' and _quad(tens[1], ten[0]) == 'pending'
+        # When one ends, the other keeps its number and color.
+        (left,) = one['boxes']
+        assert (left['name'], left['color']) == ('TEST 2', second['color'])
+    print('[ok] two runs at once: own rows, box, counts and color; numbers stay put')
+
+
+def test_run_details_are_kept():
+    w = _worker()
+    if w is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, 'run.json')
+        env = {'PISOT_TEST_KIND': 'eta', 'PISOT_TEST_BY': 'a b'}
+        new = w.test_run_details(path, RUN, env)
+        assert new['kind'] == 'eta' and 'by' not in new, new
+        w.write_run_file(path, {'run_id': RUN, 'started_ts': 123})
+        assert w.test_run_details(path, RUN, {}) == {'started_ts': 123}
+        assert w.test_run_details(path, 'other', {})['started_ts'] > 123
+    print('[ok] run details: kind and starter checked, a resumed run keeps its start time')
+
+
+def test_finished_run_clears():
+    cells = _universe(10)
+    with ProofDir() as tmp:
+        # Each node knows only its own cells; the page counts the union.
+        a, b = Node(tmp, 'n1', cells), Node(tmp, 'n2', cells)
+        a.finish(*cells[::2])
+        b.finish(*cells[1::2])
+
+        def both(ms):
+            return {'now': ms, 'gcp': a.feed(ms), 'aws': {'AWS-E1': b.feed(ms)}}
+        pages = render(both(NOW), both(NOW + 29000), both(NOW + 31000))
+        if pages is None:
+            return
+        for page in pages[:2]:
+            row = _rows(page, True)[10]
+            assert row['pct'] == '100%', row
+            assert all(_quad(row, k) == 'done' for k in cells)
+        assert not _rows(pages[2], True)
+        # A page opened later learns from the feed that the run is long over,
+        # also after the watcher restarted.
+        whole = Node(tmp, 'n3', cells)
+        whole.finish(*cells)
+        fin = whole.feed(NOW)['test_run']['finished_ts']
+        ws._ledgers.clear()
+        assert whole.feed(NOW)['test_run']['finished_ts'] == fin
+        (soon,) = render({'now': fin * 1000 + 5000, 'gcp': whole.feed(fin * 1000 + 5000)})
+        (late,) = render({'now': fin * 1000 + 40000, 'gcp': whole.feed(fin * 1000 + 40000)})
+        assert _rows(soon, True) and not _rows(late, True)
+    print('[ok] a finished run shows 100% green for 30 s, then the page is back to normal')
+
+
+def test_test_row_equals_normal_row():
+    """The same work, once as proof and once as a test: identical cells."""
+    cells = _universe(12)       # a row where the grid's exclusions are the caps
+    with ProofDir() as tmp:
+        node = Node(tmp, 'n1', cells)
+        node.finish(*cells[5:9])
+        node.finish(cells[9], statuses=('BUDGET_EXCEEDED', 'EMPTY'))
+        node.finish(cells[10], statuses=('ERROR',))
+        node.working(cells[12])
+        test = node.feed(NOW)
+        old = ws.RESULTS, ws.CKPT_DIR
+        ws.RESULTS = os.path.join(node.dir, 'results.jsonl')
+        ws.CKPT_DIR = os.path.join(node.dir, 'ckpt')
+        try:
+            proof = _as_feed(ws.collect_state(), NOW)
+        finally:
+            ws.RESULTS, ws.CKPT_DIR = old
+        pages = render({'now': NOW, 'aws': {'AWS-W2': proof}},
+                       {'now': NOW, 'aws': {'AWS-W2': test}})
+        if pages is None:
+            return
+        as_proof, as_test = _rows(pages[0], False)[12], _rows(pages[1], True)[12]
+        assert as_test['cells'] == as_proof['cells'], (as_test['cells'], as_proof['cells'])
+        assert as_test['pct'] == as_proof['pct'], (as_test['pct'], as_proof['pct'])
+        assert as_test['und'] == as_proof['und'] == '2', (as_test['und'], as_proof['und'])
+        joined = ','.join(as_test['cells'])
+        for cls in ('done', 'active-aws3', 'undspot', 'hardspot', 'excluded', 'pending'):
+            assert cls in joined, cls
+    print('[ok] same work as proof and as test draws the same cells, % and undecided count')
+
+
+# --- the accuracy checker --------------------------------------------------
+
+def test_excluded_cells_show_excluded():
+    """The page's limits are the workers' limits, on every line. An excluded
+    cell shows excluded even on a finished line, unless it really ran."""
+    html = open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8').read()
+    table = re.search(r'const HEAT_ASTRA_EXCL = \{(.*?)\};', html, re.S).group(1)
+    page = {(int(t), q[0], int(q[1])): int(n) for t, q, n in
+            re.findall(r"'(\d+)\|([AB][01])':(\d+)", table)}
+    for t in range(8, 18):
+        cells = set(_universe(t))
+        for case, delta in (('A', 0), ('A', 1), ('B', 0), ('B', 1)):
+            for L in range(2, 16):
+                runs = (case, t, delta, L) in cells
+                assert runs == (L < page[t, case, delta]), (case, t, delta, L)
+    with ProofDir():
+        past = ('A', 8, 0, 12)                  # beyond the limit, but it was run
+        with open(ws.RESULTS, 'a') as f:
+            for k in _universe(8) + _universe(10) + [past]:
+                f.write(json.dumps(_row(k)) + '\n')
+        page, = render({'now': NOW, 'gcp': _as_feed(ws.collect_state(), NOW)})
+    rows = {r['t']: r for r in page['rows'] if not r['test']}
+    for t in (8, 10):
+        ran = set(_universe(t)) | {past}
+        assert rows[t]['pct'] == '100%', rows[t]
+        for i, cell in enumerate(rows[t]['cells']):
+            for q, cls in zip(Q_ORDER, cell.split(',')):
+                want = (q[0], t, int(q[1]), i + 2) in ran
+                assert (cls == 'excluded') == (not want), (t, i + 2, q, cls)
+    print('[ok] excluded cells show excluded on t=8-17; an excluded cell that ran stays done')
+
+
+def test_checker_finds_differences():
+    cells = _universe(10)[:6]
+    with ProofDir() as tmp:
+        a, b = Node(tmp, 'n1', cells), Node(tmp, 'n2', cells)
+        a.finish(*cells[:3])
+        b.finish(*cells[3:])
+        ledger = os.path.join(tmp, 'ledger.jsonl')
+        with open(ledger, 'w') as f:
+            for k in cells:
+                f.write(json.dumps(dict(_row(k), Q_count=999)) + '\n')
+        whole = Node(tmp, 'n3', cells)
+        whole.finish(*cells)
+        feed = whole.feed(1)
+        dirs = [a.dir, b.dir]
+        problems, s = ctr.check(dirs, [('feed', feed)], ledger)
+        assert problems == [], problems
+        assert s['finished'] == 6 and s['compared_with_ledger'] == 6, s
+        assert s['per_node'] == [3, 3], s
+
+        def one(text, dirs=dirs, feeds=(), ledger=ledger, **kw):
+            found = ctr.check(dirs, feeds, ledger, **kw)[0]
+            assert len(found) == 1 and text in found[0], (text, found)
+        one('3 cells have no result', dirs=[a.dir])
+        assert ctr.check([a.dir], (), ledger, partial=True)[0] == []
+        one('labelled as proof', feeds=[('f', dict(feed, run_mode='proof'))])
+        one('no result', dirs=[a.dir], feeds=[('f', feed)], partial=True)
+        one('shows run', feeds=[('f', {'run_mode': 'proof'})])
+        extra = Node(tmp, 'n4', cells)
+        extra.finish(('A', 10, 0, 13))
+        one('outside the run', dirs=dirs + [extra.dir])
+        again = Node(tmp, 'n5', cells)
+        again.finish(cells[0], statuses=('FOUND',))
+        one('EMPTY in one result, FOUND in another result', dirs=dirs + [again.dir])
+        # A dead candidate only one side lists is a note (newer cuts drop
+        # them earlier), unless strict; a live one is always a difference.
+        dead = Node(tmp, 'n7', cells[:1])
+        dead.finish(cells[0], statuses=('EMPTY', 'EMPTY'))
+        problems, s = ctr.check([dead.dir], (), ledger)
+        assert problems == [] and len(s['notes']) == 1, (problems, s)
+        one('1 EMPTY survivors in the test are not listed', dirs=[dead.dir], strict=True)
+        for status in ('BUDGET_EXCEEDED', 'FOUND', None):
+            live = Node(tmp, f'n8{status}', cells[:1])
+            live.finish(cells[0], statuses=('EMPTY', status))
+            one('missing from the ledger', dirs=[live.dir])
+        fewer = Node(tmp, 'n6', cells[:5])
+        one('covers different cells', dirs=dirs + [fewer.dir])
+        with open(ledger, 'a') as f:
+            f.write(json.dumps(_row(cells[0], statuses=('FOUND',))) + '\n')
+        one('EMPTY in the test, FOUND in the ledger')
+    print('[ok] checker: coverage, answers and display differences are each reported')
+
+
+# --- real workers, shared queue --------------------------------------------
+
+SMALL = [('A', 8, 1, 3), ('B', 8, 0, 3), ('A', 8, 0, 2), ('A', 8, 0, 3),
+         ('B', 8, 1, 2), ('A', 8, 1, 2), ('B', 8, 0, 2)]
+
+
+class Fleet:
+    """Real workers on a throwaway tree, sharing one stand-in bucket."""
+    QUEUE = 's3://bucket/queue/t12-13'
+
+    def __init__(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.pipe = os.path.join(self.tmp, 'muse-resume', 'pipeline')
+        self.bucket = os.path.join(self.tmp, 's3')
+        os.makedirs(self.pipe)
+        for name in os.listdir(PIPE):
+            if name.endswith('.py'):
+                shutil.copy(os.path.join(PIPE, name), self.pipe)
+        os.makedirs(os.path.join(self.tmp, 'cluster'))
+        for name in ('s3_queue.py', 'ckpt_sync.py'):
+            shutil.copy(os.path.join(REPO, 'cluster', name), os.path.join(self.tmp, 'cluster'))
+        subprocess.run(['gcc', '-O2', '-o', os.path.join(self.pipe, 'enum_q'),
+                        os.path.join(PIPE, 'enum_q.c'), '-lm'], check=True)
+        bin_dir = os.path.join(self.tmp, 'bin')
+        os.makedirs(bin_dir)
+        fake = os.path.join(bin_dir, 'aws')
+        with open(fake, 'w') as f:
+            f.write(f'#!/bin/sh\nexec "{sys.executable}" "{REPO}/analysis/fake_aws.py" "$@"\n')
+        os.chmod(fake, 0o755)
+        stub = os.path.join(self.tmp, 'stub')     # never the real S3 client
+        os.makedirs(stub)
+        with open(os.path.join(stub, 'boto3.py'), 'w') as f:
+            f.write('raise ImportError("tests use the stand-in bucket")\n')
+        excl = os.path.join(self.tmp, 'exclusions.json')
+        with open(excl, 'w') as f:               # a small run: only SMALL is left
+            json.dump({'version': 1, 'trace_k': 2,
+                       'exclude': [list(k) for k in _universe(8) if k not in SMALL]}, f)
+        self.env = {'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'HOME': self.tmp,
+                    'PYTHONPATH': stub, 'FAKE_AWS_ROOT': self.bucket, 'PISOT_EXCLUSIONS': excl,
+                    'PISOT_HELD_POLL_SEC': '1', 'PISOT_HELD_FULL_SEC': '1',
+                    'PISOT_CKPT_SYNC_SEC': '1', 'PISOT_RECERTIFY': '0'}
+        assert shutil.which('aws', path=self.env['PATH']) == fake
+
+    def dir(self, node):
+        return os.path.join(self.tmp, node, 'speculative', RUN)
+
+    def log(self, node):
+        with open(os.path.join(self.tmp, node + '.log')) as f:
+            return f.read()[-2000:]
+
+    def start(self, node, *extra, shared=True):
+        d = self.dir(node)
+        os.makedirs(os.path.join(d, 'ckpt'), exist_ok=True)
+        with open(os.path.join(self.tmp, node + '.log'), 'a') as log:
+            return subprocess.Popen(
+                [sys.executable, '-u', os.path.join(self.pipe, 'worker.py'), '--t-min', '8',
+                 '--t-max', '8', '--caps-mode', 'certified', '--workers', '1', '--window', '1',
+                 '--results-file', os.path.join(d, 'results.jsonl'), '--ckpt-dir',
+                 os.path.join(d, 'ckpt'), '--test-run', RUN, *extra,
+                 *(['--s3-queue', f'{self.QUEUE}/test-runs/{RUN}'] if shared else [])],
+                env=self.env, cwd=self.tmp, stdout=log, stderr=subprocess.STDOUT)
+
+    def feed(self, node):
+        out = os.path.join(self.tmp, node + '.json')
+        env = dict(self.env, PISOT_S3_QUEUE=self.QUEUE, PISOT_TEST_DIR=self.dir(node),
+                   PISOT_TEST_RUN_ID=RUN, PISOT_TEST_QUEUE=f'{self.QUEUE}/test-runs/{RUN}',
+                   PISOT_SHADOW_LEDGER_PATH=os.path.join(self.dir(node), 'shadow_ledger.jsonl'))
+        subprocess.run([sys.executable, os.path.join(self.pipe, 'watch_status.py'), '--once',
+                        '--status-json', out, '--cost-state', out + '.cost'], env=env, check=True,
+                       stdout=subprocess.DEVNULL, timeout=120)
+        with open(out) as f:
+            return json.load(f)
+
+    def events(self, node):
+        with open(os.path.join(self.dir(node), 'shadow_ledger.jsonl')) as f:
+            return [json.loads(line) for line in f]
+
+    def assert_proof_untouched(self):
+        objects = [os.path.relpath(os.path.join(d, n), self.bucket)
+                   for d, _, names in os.walk(self.bucket) for n in names if n != '.lock']
+        assert objects and all(o.startswith(f'bucket/queue/t12-13/test-runs/{RUN}/')
+                               for o in objects), objects
+        self.assert_no_stray()
+
+    def assert_no_stray(self):
+        stray = [n for n in os.listdir(self.pipe)
+                 if n.startswith(('q_search_results', 'q_search_checkpoint', 'shadow_ledger',
+                                  'progress'))]
+        assert not stray, stray
+
+    def close(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+def _can_run_workers():
+    if os.name != 'posix' or not shutil.which('gcc') or _worker() is None:
+        print('[skip] real-worker test needs Linux, gcc and the maths packages')
+        return False
+    return True
+
+
+def test_two_nodes_share_a_run():
+    if not _can_run_workers():
+        return
+    fleet = Fleet()
+    try:
+        procs = {n: fleet.start(n) for n in ('n1', 'n2')}
+        for n, p in procs.items():
+            assert p.wait(timeout=300) == 0, fleet.log(n)
+        fleet.assert_proof_untouched()
+        feeds = [(n, fleet.feed(n)) for n in ('n1', 'n2')]
+        problems, s = ctr.check([fleet.dir('n1'), fleet.dir('n2')], feeds)
+        assert problems == [], problems
+        assert s['finished'] == s['cells'] == len(SMALL) and s['done_twice'] == 0, s
+        assert s['compared_with_ledger'] == len(SMALL), s
+        assert all(e['test_run'] == RUN and e['run_mode'] == 'speculative'
+                   for n in ('n1', 'n2') for e in fleet.events(n))
+        # B0 cells reuse their A1 twin's list: the pool processes kept their
+        # Q parts in the run's folder, where the cache is built from.
+        done = [e for n in ('n1', 'n2') for e in fleet.events(n) if e['event'] == 'task_finish']
+        assert any(e['qcache_hit'] for e in done if (e['case'], e['delta']) == ('B', 0)), done
+        # Every node's feed shows the whole run, not only its own part.
+        assert all(f['test_run']['done'] == len(SMALL) for _, f in feeds)
+        assert feeds[0][1]['completed_tasks'] == 0        # nothing in the proof ledger
+        print(f'[ok] two real workers shared {s["cells"]} cells ({s["per_node"][0]} + '
+              f'{s["per_node"][1]}), answers match the ledger, proof places untouched')
+    finally:
+        fleet.close()
+
+
+def test_one_node_alone():
+    """PISOT_TEST_SHARED=0: no queue, no S3 call at all."""
+    if not _can_run_workers():
+        return
+    fleet = Fleet()
+    try:
+        p = fleet.start('n1', shared=False)
+        assert p.wait(timeout=300) == 0, fleet.log('n1')
+        problems, s = ctr.check([fleet.dir('n1')])
+        assert problems == [] and s['finished'] == len(SMALL), (problems, s)
+        assert not os.path.exists(fleet.bucket), os.listdir(fleet.bucket)
+        fleet.assert_no_stray()
+        print('[ok] one real worker alone finishes the run without touching S3')
+    finally:
+        fleet.close()
+
+
+def test_a_dead_nodes_work_is_stolen():
+    if not _can_run_workers():
+        return
+    fleet = Fleet()
+    claims = os.path.join(fleet.bucket, 'bucket', 'queue', 't12-13', 'test-runs', RUN, 'claims')
+    try:
+        dead = fleet.start('n1', '--lease-ttl', '6')
+        end = time.time() + 120
+        while not (os.path.isdir(claims) and
+                   any(n.endswith('.json') for n in os.listdir(claims))):
+            assert time.time() < end and dead.poll() is None, fleet.log('n1')
+            time.sleep(0.02)
+        dead.send_signal(signal.SIGKILL)       # no drain, no release: a reclaimed node
+        dead.wait()
+        held = {n[:-5] for n in os.listdir(claims) if n.endswith('.json')}
+        assert held
+        heir = fleet.start('n2', '--lease-ttl', '6')
+        assert heir.wait(timeout=300) == 0, fleet.log('n2')
+        stolen = {f"{e['case']}_{e['t']}_d{e['delta']}_L{e['L']}" for e in fleet.events('n2')
+                  if e['event'] == 'task_claim' and e.get('claim_kind') == 'steal'}
+        assert stolen and stolen <= held, (stolen, held)
+        feed = fleet.feed('n2')
+        problems, s = ctr.check([fleet.dir('n1'), fleet.dir('n2')], [('n2', feed)])
+        assert problems == [] and s['finished'] == len(SMALL), (problems, s)
+        assert feed['action_feed']['counts']['steal'] == len(stolen), feed['action_feed']
+        fleet.assert_proof_untouched()
+        print(f'[ok] a killed node\'s cells ({", ".join(sorted(stolen))}) were stolen after '
+              'its lease ran out, and the run still finished complete')
+    finally:
+        fleet.close()
+
+
+if __name__ == '__main__':
+    for name, fn in list(globals().items()):
+        if re.match(r'test_', name) and callable(fn):
+            fn()
+    print('all test-run checks passed')

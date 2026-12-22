@@ -127,17 +127,10 @@ def summarize(survs, recert):
     return unresolved, found, by_task
 
 
-def notify(msg, title):
-    topic = os.environ.get('NTFY_TOPIC')
-    if not topic:
-        return
-    try:
-        import urllib.request
-        urllib.request.urlopen(urllib.request.Request(
-            f'https://ntfy.sh/{topic}', data=msg.encode(), method='POST',
-            headers={'Title': title, 'Priority': 'urgent'}), timeout=10).read()
-    except Exception:
-        pass
+def notify_found(case, t, delta, L, Q, solutions):
+    # Topic from PISOT_NTFY_TOPIC (what nodes set) or NTFY_TOPIC; unset sends nothing.
+    import pisot_ntfy
+    pisot_ntfy.send_notice(pisot_ntfy.pisot_found_recheck((case, t, delta, L), Q, solutions))
 
 
 def main(argv=None):
@@ -209,7 +202,7 @@ def main(argv=None):
                 if res['status'] == 'FOUND':
                     msg = f'VALID PISOT {case}{t} d{delta} L{L} Q={Q} {res["pisot_solutions"]}'
                     print(msg, flush=True)
-                    notify(msg, f'PISOT FOUND (recertify, {host})')
+                    notify_found(case, t, delta, L, Q, res['pisot_solutions'])
                 done_n += 1
                 if done_n % 50 == 0 or done_n == len(todo):
                     print(f'  {done_n}/{len(todo)}', flush=True)

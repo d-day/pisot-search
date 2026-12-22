@@ -21,7 +21,9 @@ def sh(cmd, cwd=None, env=None, check=True):
     return p
 
 
-class UpdateTest(unittest.TestCase):
+class RepoCase(unittest.TestCase):
+    """A throw-away origin and a shallow node checkout of it."""
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.origin = os.path.join(self.tmp, "origin")
@@ -42,7 +44,8 @@ class UpdateTest(unittest.TestCase):
         binary = os.path.join(self.src, "muse-resume/pipeline/enum_q")
         put(binary, "#!/bin/sh\n"); os.chmod(binary, 0o755)
         self.env = dict(os.environ, PISOT_SRC=self.src, PISOT_DATA=self.data, PISOT_CKPT=self.ckpt,
-                        PISOT_REF="main", PISOT_AUTO_UPDATE="1")
+                        PISOT_REF="main", PISOT_AUTO_UPDATE="1",
+                        PISOT_NTFY_TOPIC="", NTFY_TOPIC="")  # never send real notices
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -71,6 +74,8 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         return p.stdout
 
+
+class UpdateTest(RepoCase):
     def test_up_to_date(self):
         self.assertIn("up to date", self.run_update())
 
@@ -154,6 +159,73 @@ class UpdateTest(unittest.TestCase):
         self.write_origin("README.md", "hi\n"); self.commit("docs")
         self.assertIn("disabled", self.run_update())
         self.assertEqual(self.head(), old)
+
+
+
+# Stands in for muse-resume/pipeline/pisot_ntfy.py: logs each notice it is asked to send.
+FAKE_NTFY = ("import os, sys\n"
+             "line = ' '.join(sys.argv[1:]).replace(chr(10), ' | ')\n"
+             "open(os.environ['NTFY_LOG'], 'a').write(line + chr(10))\n")
+
+
+class UpdateNoticeTest(RepoCase):
+    """update.sh's phone notices: code updated, update held (once), update failed."""
+
+    def setUp(self):
+        super().setUp()
+        self.log = os.path.join(self.tmp, "ntfy.log")
+        self.write_origin("muse-resume/pipeline/pisot_ntfy.py", FAKE_NTFY); self.commit("fake ntfy")
+        self.run_update()   # the node now has the fake sender
+        self.env.update(PISOT_NTFY_TOPIC="t", NTFY_LOG=self.log)
+
+    def notices(self):
+        if not os.path.exists(self.log):
+            return []
+        with open(self.log) as f:
+            return f.read().splitlines()
+
+    def test_code_updated(self):
+        self.write_origin("README.md", "hi\n"); self.commit("docs: say hi")
+        self.run_update()
+        [n] = self.notices()
+        self.assertTrue(n.startswith("code_updated "), n)
+        self.assertIn("subject=docs: say hi", n)
+
+    def test_up_to_date_sends_nothing(self):
+        self.run_update()
+        self.assertEqual(self.notices(), [])
+
+    def test_held_once_per_commit(self):
+        self.inflight(2)
+        self.write_origin(QS, "ENUM_Q_VERSION = 2\n"); self.commit("v2")
+        self.run_update(); self.run_update()
+        [n] = self.notices()
+        self.assertTrue(n.startswith("update_held "), n)
+        self.assertIn("reason=version", n)
+        self.assertIn("inflight=2", n)
+        self.write_origin(QS, "ENUM_Q_VERSION = 3\n"); self.commit("v3")
+        self.run_update()
+        self.assertEqual(len(self.notices()), 2)   # a new held commit is announced
+
+    def test_check_mode_sends_nothing(self):
+        self.inflight(1)
+        self.write_origin(QS, "ENUM_Q_VERSION = 2\n"); self.commit("v2")
+        self.run_update("--check")
+        self.assertEqual(self.notices(), [])
+
+    def test_build_failure(self):
+        self.write_origin("cluster/build_linux.sh", "#!/bin/bash\nexit 1\n")
+        self.write_origin(ENUM_C, "int main(){return 2;}\n"); self.commit("bad")
+        self.run_update()
+        [n] = self.notices()
+        self.assertTrue(n.startswith("update_failed "), n)
+        self.assertIn("log=/tmp/pisot-build.log", n)
+
+    def test_no_topic_sends_nothing(self):
+        self.env["PISOT_NTFY_TOPIC"] = ""
+        self.write_origin("README.md", "hi\n"); self.commit("docs")
+        self.run_update()
+        self.assertEqual(self.notices(), [])
 
 
 if __name__ == "__main__":

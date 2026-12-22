@@ -18,7 +18,7 @@ L caps modes (--caps-mode):
   large   CONDITIONAL legacy: L<=16 A / L<=19 B (unverified)
 --assume-large-L-caps kept as alias for --caps-mode large.
 """
-import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, os, signal, socket, subprocess, sys, time, uuid
+import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, os, re, signal, socket, subprocess, sys, threading, time, uuid
 import q_search
 from reconcile import Exclusions, Results, Poll, label, remote_done
 from stage1 import A_poly, write_progress
@@ -42,7 +42,10 @@ EXIT_HELD_ELSEWHERE = 76
 # SIGUSR1 drains patiently so nearly every in-flight subtask finishes and is
 # checkpointed. A later SIGTERM shortens a patient drain. No signal handler runs
 # anything heavy: the main loop reads this dict.
-_STOP = {'sig': None, 'deadline': None, 'short': 30.0, 'patient': 180.0}
+# Either way the drain normally takes seconds: the worker asks every running enum_q
+# to save its place and stop (_pause_enum_q). The limits above are only the fallback.
+_STOP = {'sig': None, 'at': None, 'deadline': None, 'short': 30.0, 'patient': 180.0}
+PAUSE_EVERY_SEC = 0.5
 
 
 def _on_stop_signal(signum, frame):
@@ -51,7 +54,7 @@ def _on_stop_signal(signum, frame):
     limit = _STOP['patient'] if patient else _STOP['short']
     deadline = now + limit
     if _STOP['sig'] is None:
-        _STOP['sig'], _STOP['deadline'] = signum, deadline
+        _STOP['sig'], _STOP['at'], _STOP['deadline'] = signum, now, deadline
     elif _STOP['deadline'] is not None and deadline < _STOP['deadline']:
         _STOP['deadline'] = deadline
 
@@ -74,6 +77,28 @@ def _descendants(root):
             found.append(child)
             todo.append(child)
     return found
+
+
+def _pool_init(ckpt_dir):
+    """Pool processes ignore SIGUSR2, and so does each enum_q they start until it
+    installs its handler: a pause request can arrive too early but never kill one."""
+    _child_paths(ckpt_dir)
+    # test_reconcile.py swaps in a thread pool; only a main thread may set signals.
+    if hasattr(signal, 'SIGUSR2') and threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGUSR2, signal.SIG_IGN)
+
+
+def _pause_enum_q():
+    """Ask every running enum_q to print its resume cursor and exit (SIGUSR2)."""
+    if not hasattr(signal, 'SIGUSR2'):
+        return
+    for pid in _descendants(os.getpid()):
+        try:
+            with open(f'/proc/{pid}/comm') as f:
+                if f.read().strip() == 'enum_q':
+                    os.kill(pid, signal.SIGUSR2)
+        except OSError:
+            pass
 
 
 def _kill_pool_children():
@@ -129,6 +154,78 @@ def shard_bucket(case, t, delta, L, total):
     h = hashlib.sha256(f'{t}:{L}:{tag}'.encode()).hexdigest()[:8]
     return int(h, 16) % total
 
+# A test run's shared queue is <any queue>/test-runs/<run id>: its claims, done
+# markers and checkpoints sit under the run's own prefix, so no proof worker
+# ever lists them and a test worker cannot reach a proof queue.
+_RUN_ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
+
+
+def check_test_run_args(test_run, s3_queue, results_file, ckpt_dir):
+    """Refusal message for an unsafe mix of test-run and proof locations, or
+    None. The rule in both directions: test work only in places named after
+    the run, proof work never in a test run's places."""
+    segments = s3_queue.rstrip('/').split('/') if s3_queue else []
+    if not test_run:
+        if 'test-runs' in segments:
+            return ('--s3-queue is a test run\'s queue (…/test-runs/…); a proof '
+                    'worker would take its done markers for finished cells. '
+                    'Pass --test-run, or the proof queue.')
+        return None
+    if not _RUN_ID_RE.fullmatch(test_run):
+        return (f'--test-run {test_run!r}: use 1-64 letters, digits, ".", "_" '
+                'or "-", starting with a letter or digit.')
+    if not (results_file and ckpt_dir):
+        return '--test-run needs its own --results-file and --ckpt-dir.'
+    run_dir = os.path.dirname(os.path.realpath(results_file))
+    if os.path.basename(run_dir) != test_run:
+        return (f'--test-run {test_run}: --results-file must be in a folder '
+                f'named {test_run}, not {run_dir}.')
+    if os.path.dirname(os.path.realpath(ckpt_dir)) != run_dir:
+        return f'--test-run {test_run}: --ckpt-dir must be inside {run_dir}.'
+    if s3_queue and segments[-2:] != ['test-runs', test_run]:
+        return (f'--test-run {test_run}: --s3-queue must end in '
+                f'/test-runs/{test_run}, so it cannot be a proof queue.')
+    return None
+
+
+def _child_paths(ckpt_dir):
+    """Runs first in every pool process. Python 3.14 no longer forks them, so
+    they would import q_search afresh and write an isolated run's Q parts to
+    the live q_search_checkpoint/."""
+    q_search.CKPT_DIR = ckpt_dir
+
+
+def test_run_details(path, run_id, env=None):
+    """What kind of test this is and who started it, for the dashboard's box
+    (PISOT_TEST_KIND, PISOT_TEST_BY), and when: a resumed run keeps its start."""
+    env = os.environ if env is None else env
+    out = {'started_ts': int(time.time())}
+    for key, name in (('kind', 'PISOT_TEST_KIND'), ('by', 'PISOT_TEST_BY')):
+        v = env.get(name, '').strip()
+        if re.fullmatch(r'[A-Za-z0-9._-]{1,24}', v):
+            out[key] = v
+        elif v:
+            print(f'{name} ignored: use 1-24 letters, digits, . _ or -', flush=True)
+    try:
+        with open(path) as f:
+            old = json.load(f)
+        if old.get('run_id') == run_id and old.get('started_ts'):
+            out['started_ts'] = int(old['started_ts'])
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return out
+
+
+def write_run_file(path, info):
+    """run.json: what this test run is, including the exact cell list this
+    worker enumerated. The status feed's test row is drawn from this list, so
+    it cannot drift from what the worker really does."""
+    tmp = path + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(info, f)
+    os.replace(tmp, path)
+
+
 class ShadowLedger:
     """Append-only timing/provenance events (shadow_ledger.jsonl), written only
     by this parent process.  Measurement only: nothing here feeds split state,
@@ -136,10 +233,13 @@ class ShadowLedger:
     on a write error it prints once and disables itself.
     Kill-switch: PISOT_SHADOW_LEDGER=0.  Path override: PISOT_SHADOW_LEDGER_PATH."""
 
-    def __init__(self, path, enabled=True):
+    def __init__(self, path, enabled=True, test_run=''):
         self.path = path
         self.run_id = uuid.uuid4().hex
+        self.test_run = test_run  # test run id: never recorded as proof work
         mode = os.environ.get('PISOT_RUN_MODE', 'proof').strip().lower()
+        if test_run and mode in ('', 'proof', 'production', 'prod'):
+            mode = 'speculative'
         self.run_mode = ('proof' if mode in ('', 'proof', 'production', 'prod')
                          else 'test' if mode in ('test', 'testing', 'smoke',
                                                  'rapid', 'cluster-test',
@@ -164,6 +264,8 @@ class ShadowLedger:
                'ts_wall': datetime.datetime.now(datetime.timezone.utc)
                           .isoformat(timespec='milliseconds').replace('+00:00', 'Z'),
                'ts_mono': round(time.monotonic(), 3)}
+        if self.test_run:
+            rec['test_run'] = self.test_run
         rec.update(fields)
         try:
             self.f.write(json.dumps(rec, default=str) + '\n')
@@ -259,7 +361,12 @@ def main():
                     help='override checkpoint directory (split state, survivor '
                          'sidecars, Q parts, qcache) and the progress file, so '
                          'isolated re-runs/benchmarks never touch the live '
-                         'q_search_checkpoint/; requires --results-file and no --s3-queue')
+                         'q_search_checkpoint/; requires --results-file, and '
+                         '--test-run if combined with --s3-queue')
+    ap.add_argument('--test-run', type=str, default='',
+                    help='id of a test run: results count toward nothing. Needs '
+                         '--results-file and --ckpt-dir in a folder of that name; '
+                         'an --s3-queue must end in /test-runs/<id>')
     ap.add_argument('--max-subtasks', type=int, default=0,
                     help='stop after N subtasks (0=run to completion; '
                          'for bounded tests)')
@@ -289,6 +396,10 @@ def main():
         stage1.PROGRESS = os.path.join(BASE, f'progress_pipeline_tr{trace_k}.txt')
     else:
         results_path = args.results_file or RESULTS
+    refusal = check_test_run_args(args.test_run, args.s3_queue,
+                                  args.results_file, args.ckpt_dir)
+    if refusal:
+        raise SystemExit('ERROR: ' + refusal)
     if args.ckpt_dir:
         ckpt_dir = os.path.abspath(args.ckpt_dir)
         live_ckpt = os.path.abspath(os.path.join(BASE, 'q_search_checkpoint'))
@@ -297,11 +408,12 @@ def main():
             raise SystemExit('ERROR: --ckpt-dir needs its own --results-file '
                              '(not the live q_search_results.jsonl), so an '
                              'isolated run cannot append to the live ledger.')
-        if args.s3_queue:
+        if args.s3_queue and not args.test_run:
             raise SystemExit('ERROR: --ckpt-dir is for isolated runs and cannot '
                              'be combined with --s3-queue (it would claim and '
-                             'mark done tasks in a shared queue).')
-        if ckpt_dir == live_ckpt:
+                             'mark done tasks in a shared queue) unless '
+                             '--test-run names a test queue.')
+        if os.path.realpath(ckpt_dir) == os.path.realpath(live_ckpt):
             raise SystemExit('ERROR: --ckpt-dir points at the live '
                              'q_search_checkpoint/; use a separate directory.')
         import stage1
@@ -364,7 +476,6 @@ def main():
         return cap
     s3q = None
     if args.s3_queue:
-        import sys
         sys.path.insert(0, os.path.abspath(os.path.join(BASE, '..', '..', 'cluster')))
         from s3_queue import S3WorkQueue
         s3q = S3WorkQueue(args.s3_queue, lease_ttl=args.lease_ttl)
@@ -396,6 +507,7 @@ def main():
     CASE_DELTA_ORDER = (('B', 1), ('A', 1), ('B', 0), ('A', 0))
     pending = []
     skipped = []
+    universe = []      # every cell this run covers, done or not (test runs)
     if args.interleave_t:
         outer = ((t, L) for L in range(2, 61) for t in range(t_min, t_max + 1))
     else:
@@ -411,7 +523,9 @@ def main():
             key = (case, t, delta, L)
             if L > l_cap(case, t, delta, degree_d(case, t, delta)) or key in live_caps.keys:
                 skipped.append((key, 'capped'))
-            elif key in done:
+                continue
+            universe.append(key)
+            if key in done:
                 skipped.append((key, 'done_elsewhere'))
             else:
                 pending.append(key)
@@ -426,11 +540,27 @@ def main():
     shadow_path = os.environ.get('PISOT_SHADOW_LEDGER_PATH') or \
         os.path.join(os.path.dirname(os.path.abspath(results_path)), 'shadow_ledger.jsonl')
     shadow = ShadowLedger(shadow_path,
-                          enabled=os.environ.get('PISOT_SHADOW_LEDGER', '1') != '0')
+                          enabled=os.environ.get('PISOT_SHADOW_LEDGER', '1') != '0',
+                          test_run=args.test_run)
     git_sha, git_dirty = _git_state(BASE)
     caps_version = hashlib.sha256(json.dumps(
         [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items())],
         sort_keys=True).encode()).hexdigest()[:12]
+
+    run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')
+    run_details = test_run_details(run_file, args.test_run) if args.test_run else {}
+
+    def _write_run_file():
+        if not args.test_run:
+            return
+        write_run_file(run_file, {
+            'v': 1, 'run_id': args.test_run, **run_details, 't_min': t_min, 't_max': t_max,
+            'caps_mode': caps_mode, 'caps_version': caps_version,
+            'exclusions_version': live_caps.version, 'sub_timeout': args.sub_timeout,
+            'workers': workers, 'window': window, 'git_sha': git_sha,
+            'git_dirty': git_dirty, 'shared': bool(args.s3_queue),
+            'cells': [list(k) for k in universe if k not in live_caps.keys]})
+    _write_run_file()
     shadow.emit('run_start', host=socket.gethostname(), vcpus=os.cpu_count(),
                 cpu_model=_cpu_model(), git_sha=git_sha, git_dirty=git_dirty,
                 enum_q_sha256=_file_sha256(q_search.ENUM_Q),
@@ -479,18 +609,9 @@ def main():
         print(key, 'QUARANTINED (3 consecutive errors; other workers continue):',
               reason, flush=True)
         shadow.emit('task_quarantined', **_task_fields(key), reason=str(reason)[:500])
-        try:
-            import urllib.request
-            topic = os.environ.get('NTFY_TOPIC', 'pisot-search')
-            req = urllib.request.Request(
-                f'https://ntfy.sh/{topic}',
-                data=f'Task {key} quarantined after 3 consecutive errors: {reason}'.encode('utf-8'),
-                headers={'Title': f'Watchdog: Task Quarantined {key}'},
-                method='POST',
-            )
-            urllib.request.urlopen(req, timeout=10).read()
-        except Exception:
-            pass
+        # Topic from PISOT_NTFY_TOPIC or NTFY_TOPIC; unset sends nothing. Never raises.
+        import pisot_ntfy
+        pisot_ntfy.send_notice(pisot_ntfy.task_quarantined(key, reason))
 
     recert_procs = []
 
@@ -625,6 +746,8 @@ def main():
         before = len(done), live_caps.version
         poll.update(done, _report)
         tasks_done = len(done)
+        if before[1] != live_caps.version:
+            _write_run_file()
         if before != (len(done), live_caps.version):
             for key in pending[:]:
                 reason = _reason(key)
@@ -900,19 +1023,44 @@ def main():
             print('lease release failed, falling back to expiry', exc, flush=True)
         s3q.close()
 
+    drain = {'in_flight': 0, 'finished': 0, 'paused': 0, 'abandoned': 0,
+             'busy_core_sec': 0.0, 'lost_core_sec': 0.0, 'end': None}
+
+    def _drain_metrics():
+        """What this stop cost. lost = work thrown away; idle = cores left waiting."""
+        sec = max(0.0, (drain['end'] or time.time()) - _STOP['at'])
+        return {'drain_sec': round(sec, 2), 'in_flight': drain['in_flight'],
+                'finished': drain['finished'], 'paused': drain['paused'],
+                'abandoned': drain['abandoned'],
+                'lost_core_sec': round(drain['lost_core_sec'], 1),
+                'idle_core_sec': round(max(0.0, workers * sec - drain['busy_core_sec']), 1)}
+
     def _stopped_exit(reason):
         write_progress(f'pipeline_paused_{reason}', time.time() - t0, tasks_done, 0,
                        total_candidates, f'active={active}\n')
+        m = _drain_metrics()
         shadow.emit('run_end', reason=reason, subtasks_run=subtasks_run,
-                    tasks_done=tasks_done, wall_sec=round(time.time() - t0, 3))
+                    tasks_done=tasks_done, wall_sec=round(time.time() - t0, 3), drain=m)
         shadow.close()
+        t_rel = time.time()
         _release_leases()
+        m.update(release_sec=round(time.time() - t_rel, 2), ts=int(_STOP['at']),
+                 signal=signal.Signals(_STOP['sig']).name)
+        print('drain metrics ' + json.dumps(m), flush=True)
+        try:   # the status feed shows this (watch_status.py)
+            q_search._atomic_write(os.path.join(os.path.dirname(os.path.abspath(shadow_path)),
+                                                'last_drain.json'), json.dumps(m) + '\n')
+        except OSError as exc:
+            print('could not write last_drain.json', exc, flush=True)
         raise SystemExit(EXIT_STOPPED)
 
     stop_requested = False
     abandoned = False
+    paused_at = 0.0
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as io, \
-            concurrent.futures.ProcessPoolExecutor(max_workers=workers) as ex:
+            concurrent.futures.ProcessPoolExecutor(
+                max_workers=workers, initializer=_pool_init,
+                initargs=(q_search.CKPT_DIR,)) as ex:
         poll = Poll(ledger, s3q, live_caps, io)
         while pending or active or in_flight or held_elsewhere:
             _reconcile()
@@ -922,17 +1070,26 @@ def main():
             if _STOP['sig'] is not None:
                 if not stop_requested:
                     stop_requested = True
+                    drain['in_flight'] = len(in_flight)
                     print(f"stop signal {_STOP['sig']}: taking no new work; draining "
                           f"{len(in_flight)} in-flight subtask(s) for up to "
                           f"{max(0.0, _STOP['deadline'] - time.time()):.0f}s", flush=True)
                 if in_flight and time.time() >= _STOP['deadline']:
                     print(f'drain deadline reached: abandoning {len(in_flight)} in-flight '
                           'subtask(s); they stay queued in their checkpoints', flush=True)
+                    drain['end'] = now = time.time()
+                    drain['abandoned'] = len(in_flight)
+                    drain['busy_core_sec'] += len(in_flight) * (now - _STOP['at'])
+                    drain['lost_core_sec'] = sum(now - submit_info[f][0] for f in in_flight)
                     _kill_pool_children()
                     ex.shutdown(wait=False, cancel_futures=True)
                     in_flight.clear()
                     abandoned = True
                     break
+                # Repeated: one may have started just now, or not be listening yet.
+                if in_flight and time.time() - paused_at >= PAUSE_EVERY_SEC:
+                    _pause_enum_q()
+                    paused_at = time.time()
             if not stop_requested:
                 _refill_active()
                 while len(in_flight) < workers:
@@ -992,13 +1149,17 @@ def main():
                            total_candidates,
                            f'workers={workers} in_flight={[v[0] for v in in_flight.values()]}\n')
             done_futs, _ = concurrent.futures.wait(
-                in_flight.keys(), timeout=2, return_when=concurrent.futures.FIRST_COMPLETED
+                in_flight.keys(), timeout=PAUSE_EVERY_SEC if stop_requested else 2,
+                return_when=concurrent.futures.FIRST_COMPLETED
             )
             _reconcile()
             for fut in done_futs:
                 _reconcile()
                 key, kind, sp_key = in_flight.pop(fut)
                 sub_ts, sub_timeout_eff, sub_round = submit_info.pop(fut, (None, None, None))
+                if _STOP['at'] is not None and stop_requested:
+                    drain['end'] = time.time()
+                    drain['busy_core_sec'] += max(0.0, drain['end'] - _STOP['at'])
                 if key in in_flight_specs:
                     in_flight_specs[key].discard(sp_key)
                 if key in draining:
@@ -1066,6 +1227,8 @@ def main():
                             attempt_wall_sec=(round(t_done - sub_ts, 6) if sub_ts else None),
                             eff_timeout=sub_timeout_eff, atomic_round=sub_round)
                 subtasks_run += 1
+                if _STOP['at'] is not None and stop_requested:
+                    drain['paused' if status == 'resumed' else 'finished'] += 1
                 print(key, status,
                       f"queue={len(st['queue'])} "
                       f"subtasks_done={st['subtasks_done']} "
