@@ -1026,6 +1026,8 @@ def _test_run_state():
             # so if these differ.
             'cells_sha': hashlib.sha256(json.dumps(sorted(keys)).encode())
                          .hexdigest()[:12] if keys else None,
+            'kind': run.get('kind'), 'by': run.get('by'),
+            'started_ts': run.get('started_ts'),
             'caps_mode': run.get('caps_mode'),
             'sub_timeout': run.get('sub_timeout'),
             'git_sha': (run.get('git_sha') or '')[:12] or None,

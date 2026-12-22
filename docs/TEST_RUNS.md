@@ -12,6 +12,8 @@ Set these in `node.env` while the node is stopped, then start it:
 ```
 PISOT_MODE=speculative
 PISOT_SPECULATIVE_RUN_ID=t10-steal-1
+PISOT_TEST_KIND=smoke
+PISOT_TEST_BY=Drew
 PISOT_T_MIN=10
 PISOT_T_MAX=10
 PISOT_SUB_TIMEOUT=2
@@ -19,6 +21,12 @@ PISOT_SUB_TIMEOUT=2
 
 Nodes with the same run id share the cells, claim them and steal from each other as in the
 real search. They need the same `PISOT_S3_QUEUE`, or the same `PISOT_TEST_QUEUE`.
+
+`PISOT_TEST_KIND` (`smoke`, `benchmark`, `verification`, `eta`) and `PISOT_TEST_BY` only
+label the run on the dashboard.
+
+Runs with different ids are separate, so several can go at once on different nodes, also
+on the same t. A node works on one run at a time.
 
 To run again from zero, use a new run id. The same id resumes.
 
@@ -45,7 +53,12 @@ the proof skip cells.
 
 ## What the dashboard shows
 
-A `TEST` row under the normal one. It is drawn by the same code, so colors, exclusions,
+A `TEST 1` row under the normal one, for each t of the run. A second run at the same time is
+`TEST 2`, in its own color. Each run also has a Testing Checkpoints box, with what kind of
+test it is, its rows again, the cells it is working on and its own event counts. Production
+Checkpoints and the counts under the heatmap are proof work only.
+
+A row is drawn by the same code, so colors, exclusions,
 undecided spots and % work the same way.
 
 * The cells come from the list the worker wrote to `run.json`. Excluded cells are the ones the
