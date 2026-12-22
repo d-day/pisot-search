@@ -157,6 +157,10 @@ static void ed_init(int N){
 // MUSE #1: depth-1 Phi_3 (y0=1) multi-site charged CK test for B1 (trace_k==2).
 // If |Q(1)| >= 1 is impossible for all tested (lam, mu > 0), then Q(1) = 0 is FORCED
 // throughout this E_1 subtree, fixing E_t uniquely at n == t!
+// The charges are (1+lam)/2 at -1 and mu/4 at each primitive cube root of unity w.
+// prod_j |z_j - w| = |Q(1)|/L, so the two cube-root charges put mu log|Q(1)| - mu log L on
+// the left of the energy bound and the test needs + mu log L (it had mu/2 before 2026-12-22).
+// Derivation: docs/reviews/A7_phi3_forced_q1.md.
 static int force_q1_zero = 0;
 static long long phi3_forced_e1 = 0;
 static double ed_p0 = 0.0, ed_v0 = 0.0;
@@ -176,7 +180,7 @@ static int phi3_forces_q1_zero(double c1, double f){
       const double S = 0.25*a*a + 0.125*b*b;
       const double q1 = -0.5*a - 0.25*b;
       const double U1 = ed_p0*T*T - (N+S)*ed_v0 - w1*(c1+q1)*(c1+q1);
-      const double val = U1 + base + J + 0.5*b*log((double)L);
+      const double val = U1 + base + J + b*log((double)L);
       if(isfinite(val) && val < -1e-5) return 1;
     }
   }
@@ -2135,6 +2139,7 @@ int main(int argc,char**argv){
     double S=(double)E1/L;
     if(S>=4.0*t) break;
     E_[1]=E1;
+    force_q1_zero = 0;   // per E_1 slice; set again below only if the Phi_3 test fires
     EW_[1]=(__int128)4*t*L - (__int128)E1;
     AU_[1]=(__int128)E1 - (__int128)2*t*L; // a_1(u) = -T = e_1(y) - 2t
 
