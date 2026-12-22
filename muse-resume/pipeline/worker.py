@@ -479,18 +479,11 @@ def main():
         print(key, 'QUARANTINED (3 consecutive errors; other workers continue):',
               reason, flush=True)
         shadow.emit('task_quarantined', **_task_fields(key), reason=str(reason)[:500])
-        try:
-            import urllib.request
-            topic = os.environ.get('NTFY_TOPIC', 'pisot-search')
-            req = urllib.request.Request(
-                f'https://ntfy.sh/{topic}',
-                data=f'Task {key} quarantined after 3 consecutive errors: {reason}'.encode('utf-8'),
-                headers={'Title': f'Watchdog: Task Quarantined {key}'},
-                method='POST',
-            )
-            urllib.request.urlopen(req, timeout=10).read()
-        except Exception:
-            pass
+        # Topic from PISOT_NTFY_TOPIC or NTFY_TOPIC; unset sends nothing. Never raises.
+        import pisot_ntfy
+        pisot_ntfy.send('task quarantined',
+                        f'{key}\n3 errors in a row;\nother tasks continue\n{str(reason)[:200]}',
+                        priority='high', tags='warning')
 
     recert_procs = []
 

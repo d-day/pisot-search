@@ -1133,7 +1133,8 @@ def main():
             # Strict alerts-only policy: ONLY ping ntfy on a newly discovered valid Pisot
             should_notify = cur_valid > prev_valid
             if should_notify:
-                alert_title = f"!!! VALID PISOT FOUND ({cur_valid}) !!!"
+                import pisot_ntfy
+                alert_title = pisot_ntfy.title_for(f'PISOT FOUND ({cur_valid})!')
                 alert_prio = 'urgent'
         prev_valid = cur_valid
         prev_done = st['completed_tasks']

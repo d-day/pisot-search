@@ -2,11 +2,18 @@
 # Node entry point (systemd ExecStart). The same on every node; behaviour comes
 # from /etc/pisot/node.env. Starts the worker plus its status feed and cost guard,
 # forwards stop signals so the worker can drain cleanly, and reports how it ended:
-#   worker exit 0   whole job finished -> mark done, optionally power off
+#   worker exit 0   whole job finished -> mark done, power off after the grace
+#                   period (PISOT_POWEROFF_WHEN_DONE=1, the default)
 #   worker exit 75  stopped on request, work remains -> resume at next start
-#   worker exit 76  idle, remaining cells leased by other nodes -> NOT done
-#                   (power off if PISOT_POWEROFF_WHEN_IDLE=1, the default)
-#   anything else   crash -> exit non-zero so systemd restarts it
+#                   (a budget-cap stop powers off at once: no grace at the cap)
+#   worker exit 76  idle, remaining cells leased by other nodes -> NOT done;
+#                   power off after the grace period (PISOT_POWEROFF_WHEN_IDLE=1)
+#   anything else   crash -> exit non-zero so systemd restarts it; a crash loop
+#                   systemd would give up on powers off after the grace period
+# The grace period (PISOT_IDLE_GRACE_MIN, default 30) keeps an out-of-work node up
+# so it can be used for tests. wind_down.py sends one notice with the poweroff time
+# and the cost of the wait; `touch $DATA/stay_up` keeps the node up. Notices:
+# docs/NOTIFICATIONS.md.
 set -u
 [ -z "${PISOT_NODE_NAME:-}" ] && [ -r /etc/pisot/node.env ] && { set -a; . /etc/pisot/node.env; set +a; }
 
@@ -28,11 +35,14 @@ if [ ! -e "$PIPE/q_search_checkpoint" ]; then ln -s "$DATA/q_search_checkpoint" 
 mkdir -p "$DATA/q_search_checkpoint" 2>/dev/null || true
 
 log() { echo "[node $NAME] $*"; }
-notify() {  # title body
+notify() {  # title body [priority] [tags]; the title gets "<node>: " in front
   [ -n "${PISOT_NTFY_TOPIC:-}" ] || return 0
-  python3 -c "import sys,urllib.request as u; u.urlopen(u.Request('https://ntfy.sh/'+sys.argv[1], data=sys.argv[3].encode(), headers={'Title': sys.argv[2]}, method='POST'), timeout=15).read()" \
-    "$PISOT_NTFY_TOPIC" "$1" "$2" >/dev/null 2>&1 || true
+  python3 "$PIPE/pisot_ntfy.py" --title "$1" --priority "${3:-default}" --tags "${4:-}" "$2" \
+    </dev/null >/dev/null 2>&1 || true
 }
+GRACE="${PISOT_IDLE_GRACE_MIN:-30}"
+case "$GRACE" in ''|*[!0-9]*) GRACE=30 ;; esac
+STAY="$DATA/stay_up"
 
 MODE="${PISOT_MODE:-proof}"
 case "$MODE" in
@@ -45,10 +55,8 @@ esac
 
 SIG="${PISOT_T_MIN:-1}-${PISOT_T_MAX:-0}|${PISOT_S3_QUEUE:-}|${PISOT_SHARD:-}|${PISOT_CAPS_MODE:-certified}|mode=$MODE"
 [ "$MODE" = speculative ] && SIG="$SIG|run=${PISOT_SPECULATIVE_RUN_ID}"
-if [ -f "$DATA/job_done" ] && [ "$(cat "$DATA/job_done")" = "$SIG" ]; then
-  log "job already finished for this configuration; nothing to do"
-  exit 0
-fi
+ALREADY_DONE=0
+[ -f "$DATA/job_done" ] && [ "$(cat "$DATA/job_done")" = "$SIG" ] && ALREADY_DONE=1
 
 WORKERS="${PISOT_WORKERS:-$(nproc)}"
 WINDOW="${PISOT_WINDOW:-$((WORKERS + 2))}"
@@ -80,14 +88,102 @@ fi
 BUDGET_HIT="$DATA/budget_hit"; rm -f "$BUDGET_HIT"
 if [ -n "${PISOT_BUDGET_USD:-}" ] && [ -n "${PISOT_MACHINE_TYPE:-}" ]; then
   # A held node has no worker on purpose: keep the budget cap, drop the idle poweroff.
-  IDLE=10; [ "${PISOT_HOLD:-0}" = 1 ] && IDLE=0
+  # Otherwise the idle poweroff is only a backstop: it fires after the grace period
+  # in case run.sh itself fails to power an idle node off.
+  IDLE=$((GRACE + 10)); [ "${PISOT_HOLD:-0}" = 1 ] && IDLE=0
   python3 -u "$SRC/cluster/gcp_budget_guard.py" --watch --machine-type "$PISOT_MACHINE_TYPE" --idle-kill-min "$IDLE" \
     --hourly-usd "${PISOT_HOURLY_USD:-0}" --budget-usd "$PISOT_BUDGET_USD" \
     --ntfy-topic "${PISOT_NTFY_TOPIC:-}" --cost-state "$DATA/cost_state.json" --hit-file "$BUDGET_HIT" \
+    --alert-state "$DATA/budget_alerts.json" --est-file "$DATA/budget_est.json" --stay-file "$STAY" \
     </dev/null >>"$DATA/budget.log" 2>&1 &
   SIDECARS+=($!)
 fi
 stop_sidecars() { [ "${#SIDECARS[@]}" -gt 0 ] && kill "${SIDECARS[@]}" 2>/dev/null; return 0; }
+final_status() {  # one last status upload, so the dashboard shows how the node ended
+  [ -n "${PISOT_STATUS_S3_URI:-}${PISOT_STATUS_GCS_URI:-}" ] || return 0
+  python3 -u watch_status.py --once "${FEED[@]}" --cost-state "$DATA/cost_state.json" \
+    --hourly-usd "${PISOT_HOURLY_USD:-0}" </dev/null >/dev/null 2>&1
+  return 0
+}
+
+# Out of work: keep the node up for the grace period (wind_down.py sends the notice
+# with the poweroff time and the cost of the wait), then power off. The sidecars keep
+# running meanwhile, so the budget cap still applies. Returns 1, without powering
+# off, if a stop request arrives during the grace period.
+power_off_after_grace() {  # headline detail
+  if [ "$GRACE" -gt 0 ]; then
+    python3 -u "$SRC/cluster/node/wind_down.py" --headline "$1" --detail "$2" --grace-min "$GRACE" \
+      --hourly-usd "${PISOT_HOURLY_USD:-0}" --budget-usd "${PISOT_BUDGET_USD:-0}" \
+      --budget-est "$DATA/budget_est.json" --cost-state "$DATA/cost_state.json" \
+      --stay-file "$STAY" --hit-file "$BUDGET_HIT" </dev/null >>"$DATA/wind_down.log" 2>&1 &
+    GPID=$!; STOP_ASKED=0
+    trap 'STOP_ASKED=1; kill -TERM "$GPID" 2>/dev/null' TERM INT USR1
+    while :; do
+      wait "$GPID"
+      kill -0 "$GPID" 2>/dev/null || break
+    done
+    trap - TERM INT USR1
+    if [ "$STOP_ASKED" = 1 ]; then
+      log "stopped during the grace period; not powering off"
+      stop_sidecars; return 1
+    fi
+  else
+    notify "$1, off now" "$2" default
+  fi
+  stop_sidecars; final_status
+  log "powering off ($1)"
+  sleep 5; sudo poweroff
+  return 0
+}
+
+# Worker crash: notify at most every 30 min. systemd restarts run.sh, but after 10
+# starts in 15 min (pisot-node.service) it gives up, and the node would sit idle and
+# billing with no budget guard. So the 9th crash in 15 min ends in the grace period.
+CRASH_LOOP=9
+handle_crash() {  # rc
+  local now recent last
+  now=$(date +%s)
+  echo "$now $1" >> "$DATA/crashes.log"
+  tail -n 50 "$DATA/crashes.log" > "$DATA/crashes.log.tmp" && mv "$DATA/crashes.log.tmp" "$DATA/crashes.log"
+  recent=$(awk -v t=$((now - 900)) '$1 >= t' "$DATA/crashes.log" | wc -l)
+  if [ "$recent" -ge "$CRASH_LOOP" ]; then
+    log "crash loop: $recent crashes in 15 min"
+    power_off_after_grace "crash loop" "$recent crashes in 15 min"
+    return 0
+  fi
+  stop_sidecars
+  last=$(cat "$DATA/crash_notified" 2>/dev/null); case "$last" in ''|*[!0-9]*) last=0 ;; esac
+  if [ $((now - last)) -ge 1800 ]; then
+    echo "$now" > "$DATA/crash_notified"
+    notify "worker crashed" "Exit status $1
+$recent crash(es) in 15 min
+systemd restarts it in 30s
+Log: $DATA/worker.log" high warning
+  fi
+}
+
+# One "started" notice per boot and configuration, with the startup benchmark.
+startup_notice() {
+  [ -n "${PISOT_NTFY_TOPIC:-}" ] || return 0
+  local key bench="" spent
+  key="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo noboot)|$SIG"
+  [ "$(cat "$DATA/started_notified" 2>/dev/null)" = "$key" ] && return 0
+  echo "$key" > "$DATA/started_notified"
+  if [ "${PISOT_STARTUP_BENCH:-1}" = 1 ] && [ -x "$PIPE/enum_q" ]; then
+    bench=$(timeout 180 python3 -u "$SRC/cluster/startup_bench.py" --workers "$WORKERS" \
+      --t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" \
+      ${PISOT_HOURLY_USD:+--hourly-usd "$PISOT_HOURLY_USD"} 2>/dev/null) &&
+      bench="$bench
+(ETA: this node alone)" || bench="startup bench failed"
+  fi
+  spent=$(python3 -c 'import json,sys; print("%.2f" % float(json.load(open(sys.argv[1])).get("cum_usd") or 0))' \
+    "$DATA/cost_state.json" 2>/dev/null)
+  notify "started" "$COMMIT, $MODE
+t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0}, $WORKERS workers
+${PISOT_MACHINE_TYPE:-?} ~ \$${PISOT_HOURLY_USD:-?}/h
+Spent ~ \$${spent:-0.00} of \$${PISOT_BUDGET_USD:-?}
+$bench" default rocket
+}
 
 # PISOT_HOLD=1: keep the status feed and cost guard running, but start no worker
 # (for testing deploy and teardown). Off by default. Stop requests end it cleanly.
@@ -96,7 +192,18 @@ if [ "${PISOT_HOLD:-0}" = 1 ]; then
   trap 'stop_sidecars; exit 0' TERM INT USR1
   while :; do sleep 60 & wait $!; done
 fi
-log "starting at $(git -C "$SRC" rev-parse --short HEAD): $WORKERS workers, t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0}, mode=$MODE"
+COMMIT=$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null)
+DETAIL_DONE="t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0} finished"
+if [ "$ALREADY_DONE" = 1 ]; then
+  log "job already finished for this configuration; nothing to do"
+  if [ "${PISOT_POWEROFF_WHEN_DONE:-1}" = 1 ]; then
+    power_off_after_grace "job done earlier" "$DETAIL_DONE"
+    exit 0
+  fi
+  stop_sidecars; exit 0
+fi
+startup_notice
+log "starting at $COMMIT: $WORKERS workers, t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0}, mode=$MODE"
 python3 -u worker.py "${ARGS[@]}" >>"$DATA/worker.log" 2>&1 &
 WPID=$!
 # Forward stop requests; the worker drains and exits 75.
@@ -109,23 +216,27 @@ while :; do
   kill -0 "$WPID" 2>/dev/null || break   # interrupted by a trapped signal: keep waiting
 done
 trap - TERM INT USR1
-stop_sidecars
 # A stop that lands before the worker has installed its signal handlers kills it with
 # the default action (130/143/138). Nothing was lost; treat it as a stop on request.
 if [ "$STOP_ASKED" = 1 ] && { [ "$rc" = 143 ] || [ "$rc" = 130 ] || [ "$rc" = 138 ]; }; then rc=75; fi
 
+# The sidecars keep running through a grace period; each branch stops them.
 case "$rc" in
   0)  log "job finished"
       echo "$SIG" > "$DATA/job_done"
-      [ -n "${PISOT_STATUS_S3_URI:-}${PISOT_STATUS_GCS_URI:-}" ] &&
-        python3 -u watch_status.py --once "${FEED[@]}" --cost-state "$DATA/cost_state.json" \
-          --hourly-usd "${PISOT_HOURLY_USD:-0}" >/dev/null 2>&1
-      notify "Pisot $NAME: job done" "t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0} finished on $NAME."
-      if [ "${PISOT_POWEROFF_WHEN_DONE:-1}" = 1 ]; then sleep 5; sudo poweroff; fi
+      if [ "${PISOT_POWEROFF_WHEN_DONE:-1}" = 1 ]; then
+        # The grace notice doubles as the "job done" notice: one ping, not two.
+        power_off_after_grace "job done" "$DETAIL_DONE"
+        exit 0
+      fi
+      stop_sidecars; final_status
+      notify "job done" "$DETAIL_DONE" default tada
       exit 0 ;;
-  75) if [ "$STOP_ASKED" = 0 ] && [ -f "$BUDGET_HIT" ]; then
+  75) stop_sidecars
+      if [ "$STOP_ASKED" = 0 ] && [ -f "$BUDGET_HIT" ]; then
         # The budget guard stopped the worker. It was just killed with the other
-        # sidecars, so power off here or the node idles and keeps billing.
+        # sidecars, so power off here or the node idles and keeps billing. No grace
+        # period: the cap is the cap (the guard already sent the notice).
         log "budget cap reached ($(cat "$BUDGET_HIT")); progress is checkpointed; powering off"
         sleep 5; sudo poweroff; exit 75
       fi
@@ -133,8 +244,18 @@ case "$rc" in
   76) # Idle, but the job is NOT finished: every remaining cell is leased by
       # another node. Never write job_done here. Checkpoints were uploaded before
       # leases were released, so whoever runs a cell resumes from the furthest copy.
+      # This is the queue's version of a shard imbalance: this node is out of work
+      # while others still have some. The notice says how many cells they hold.
       log "idle: remaining cells are leased by other nodes; job not finished"
-      if [ "${PISOT_POWEROFF_WHEN_IDLE:-1}" = 1 ]; then sleep 5; sudo poweroff; exit 0; fi
+      HELD=$(grep 'remaining cells are leased by other nodes' "$DATA/worker.log" 2>/dev/null | tail -n 1 |
+             grep -o "'[^']*'" | wc -l)
+      if [ "${PISOT_POWEROFF_WHEN_IDLE:-1}" = 1 ]; then
+        power_off_after_grace "idle" "Others hold ${HELD:-0} cell(s)" || exit 75
+        exit 0
+      fi
+      stop_sidecars
       exit 76 ;;   # systemd Restart=on-failure retries the claims in 30 s
-  *)  log "worker exited with status $rc"; exit "$rc" ;;
+  *)  log "worker exited with status $rc"
+      handle_crash "$rc"
+      exit "$rc" ;;
 esac
