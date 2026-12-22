@@ -385,17 +385,23 @@ class S3WorkQueue:
                 out[key] = None
         return out
 
-    def try_claim(self, task_key):
-        """Atomically claim `task_key`. Returns True iff this worker now owns
-        the lease (and will heartbeat it until mark_done/close). A timed-out
-        S3 call means "not claimed this time", never a crash."""
+    def try_claim_info(self, task_key):
+        """Atomically claim `task_key`, reporting how ownership was won.
+
+        Returns {'claimed': bool, 'kind': 'claim'|'steal'|None,
+        'previous_host': str|None}. A steal is a successful conditional
+        takeover of an expired lease (or of this session's own claim); a fresh
+        conditional create is a claim. The queue reports it at the atomic write
+        so the dashboard need not guess from snapshots. A timed-out S3 call
+        means "not claimed this time", never a crash."""
+        no = {'claimed': False, 'kind': None, 'previous_host': None}
         try:
             if self._head(self._k('done', task_key)) is not None:
-                return False
+                return no
             claim_key = self._k('claims', task_key)
             if self._put(claim_key, self._payload(task_key), if_none_match=True):
                 self._own(task_key, claim_key)
-                return True
+                return {'claimed': True, 'kind': 'claim', 'previous_host': None}
             # Already claimed: steal only if stale, conditional on observed ETag
             # so two stealers racing the same stale lease cannot both win. Our
             # own session's claim (a renewal we stopped trusting) is taken back.
@@ -405,10 +411,16 @@ class S3WorkQueue:
                     (time.time() - float(existing.get('ts', 0) or 0)) > self.lease_ttl):
                 if self._put(claim_key, self._payload(task_key), if_match=etag):
                     self._own(task_key, claim_key)
-                    return True
-            return False
+                    return {'claimed': True, 'kind': 'steal',
+                            'previous_host': existing.get('host')}
+            return dict(no, previous_host=existing.get('host') if existing else None)
         except Exception:
-            return False
+            return no
+
+    def try_claim(self, task_key):
+        """Atomically claim `task_key`. Returns True iff this worker now owns
+        the lease (and will heartbeat it until mark_done/close)."""
+        return self.try_claim_info(task_key)['claimed']
 
     def owns(self, task_key):
         with self._lock:

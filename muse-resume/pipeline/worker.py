@@ -139,6 +139,14 @@ class ShadowLedger:
     def __init__(self, path, enabled=True):
         self.path = path
         self.run_id = uuid.uuid4().hex
+        mode = os.environ.get('PISOT_RUN_MODE', 'proof').strip().lower()
+        self.run_mode = ('proof' if mode in ('', 'proof', 'production', 'prod')
+                         else 'test' if mode in ('test', 'testing', 'smoke',
+                                                 'rapid', 'cluster-test',
+                                                 'cluster_test')
+                         else 'speculative' if mode in ('speculative',
+                                                        'speculation')
+                         else 'unknown')
         self.f = None
         if not enabled:
             return
@@ -152,6 +160,7 @@ class ShadowLedger:
         if self.f is None:
             return
         rec = {'event': event, 'event_id': uuid.uuid4().hex, 'run_id': self.run_id,
+               'run_mode': self.run_mode,
                'ts_wall': datetime.datetime.now(datetime.timezone.utc)
                           .isoformat(timespec='milliseconds').replace('+00:00', 'Z'),
                'ts_mono': round(time.monotonic(), 3)}
@@ -442,6 +451,8 @@ def main():
     # Keys this node already holds the S3 claim for before they are activated:
     # B0 twins claimed together with their A1.
     preclaimed = set()
+    claim_kinds = {}  # key -> 'claim'|'steal' from the atomic queue write
+    waiting_reported = set()  # B0 keys already emitted as task_waiting
     rr_idx = 0
     _spec_key_cache = {}
     def _spec_key(sp):
@@ -751,6 +762,25 @@ def main():
         return twin in active or twin in pending or twin in draining or \
             twin in held_elsewhere
 
+    def _claim(key):
+        """Claim via S3 and remember fresh-claim vs steal for task_claim."""
+        if not hasattr(s3q, 'try_claim_info'):  # queues without claim kinds
+            return bool(s3q.try_claim(label(key)))
+        info = s3q.try_claim_info(label(key))
+        if info.get('claimed'):
+            claim_kinds[key] = info.get('kind') or 'claim'
+            return True
+        return False
+
+    def _report_waiting():
+        """Emit task_waiting once per B0 key entering the waiting state."""
+        current = {k for k in pending if _b0_waits(k)}
+        for key in sorted(current - waiting_reported):
+            shadow.emit('task_waiting', **_task_fields(key),
+                        waiting_on=f'A{key[1]} d1 L{key[3]}')
+        waiting_reported.intersection_update(current)
+        waiting_reported.update(current)
+
     def _b0_cache_ready(k):
         """True if this node has the finished A1 twin's qcache.  B0 then only
         filters it, but solely from a fresh state: pulling another node's partial
@@ -760,6 +790,7 @@ def main():
             t, L, ceiling(case, t, delta, L, trace_k=trace_k), mode='A1B0', trace_k=trace_k))
 
     def _refill_active():
+        _report_waiting()
         while pending and len(active) < window:
             nxt = None
             for i, k in enumerate(pending):
@@ -777,7 +808,7 @@ def main():
             if s3q is not None:
                 if was_preclaimed:
                     preclaimed.discard(nxt)
-                elif not s3q.try_claim(f'{case}_{t}_d{delta}_L{L}'):
+                elif not _claim(nxt):
                     held_elsewhere.add(nxt)   # leased elsewhere (or S3 slow): retry later
                     continue
                 held['idle_since'] = None
@@ -785,7 +816,7 @@ def main():
                 # same node so B0 gets a 100% local qcache hit instead of 2x work.
                 if case == 'A' and delta == 1:
                     b0_key = ('B', t, 0, L)
-                    if b0_key in pending and not _reason(b0_key) and s3q.try_claim(f'B_{t}_d0_L{L}'):
+                    if b0_key in pending and not _reason(b0_key) and _claim(b0_key):
                         preclaimed.add(b0_key)
                 if ckpt_sync is not None:
                     if not _b0_cache_ready(nxt):
@@ -794,6 +825,7 @@ def main():
             c_load = time.perf_counter()
             st = load_or_init_split(case, t, delta, L, trace_k=trace_k)
             shadow.emit('task_claim', **_task_fields(nxt),
+                        claim_kind=claim_kinds.pop(nxt, 'claim'),
                         resumed=bool(st.get('subtasks_done') or st.get('nodes_total')),
                         subtasks_done=st.get('subtasks_done', 0),
                         nodes_total=st.get('nodes_total', 0),

@@ -1,0 +1,333 @@
+"""CI checks tying dashboard labels/actions to states clusters can emit.
+
+Run: python3 analysis/test_dashboard_actions.py
+
+The contract under test is deliberately end-to-end at the schema level:
+worker shadow-ledger records -> watch_status.normalize_shadow_action ->
+status-feed action_feed/certificate_by_t -> dashboard ACTION_DEFS and
+certificate merge/state functions. If a worker event, queue claim kind,
+survivor status, or dashboard label drifts, one of these checks fails.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO = os.environ.get('PISOT_REPO') or os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__)))
+PIPE = os.path.join(REPO, 'muse-resume', 'pipeline')
+sys.path.insert(0, PIPE)
+sys.path.insert(0, os.path.join(REPO, 'cluster'))
+
+import watch_status as ws  # noqa: E402
+from s3_queue import S3WorkQueue  # noqa: E402
+
+
+def test_shadow_action_mapping_covers_emitted_states():
+    cases = [
+        ({'event': 'task_claim', 'claim_kind': 'claim'}, 'claim'),
+        ({'event': 'task_claim'}, 'claim'),  # pre-claim_kind ledgers
+        ({'event': 'task_claim', 'claim_kind': 'steal'}, 'steal'),
+        ({'event': 'subtask_attempt', 'kind': 'spec', 'status': 'split',
+          'outcome': 'done'}, 'split'),
+        ({'event': 'subtask_attempt', 'kind': 'spec', 'status': 'split',
+          'outcome': 'timeout'}, 'timeout'),
+        ({'event': 'subtask_attempt', 'kind': 'qcache',
+          'status': 'cache_complete'}, 'qcache'),
+        ({'event': 'task_waiting', 'waiting_on': 'A13 d1 L5'}, 'waiting'),
+        ({'event': 'task_abandoned', 'reason': 'lease_lost'}, 'release'),
+        ({'event': 'subtask_discarded', 'reason': 'capped'}, 'release'),
+        ({'event': 'task_finish'}, 'complete'),
+        ({'event': 'recertify_start', 'undecided': 3}, 'recertify'),
+        ({'event': 'task_quarantined', 'reason': 'boom'}, 'fault'),
+        ({'event': 'subtask_attempt', 'kind': 'spec',
+          'status': 'exception'}, 'fault'),
+        ({'event': 'subtask_attempt', 'kind': 'spec', 'status': 'split',
+          'outcome': 'error'}, 'fault'),
+    ]
+    for rec, expected in cases:
+        got = ws.normalize_shadow_action(rec)
+        assert got == expected, (rec, got, expected)
+    assert {expected for _, expected in cases} == set(ws.ACTION_NAMES)
+    # Measurement/provenance and ordinary progress are not queue actions.
+    for rec in ({'event': 'run_start'}, {'event': 'run_end'},
+                {'event': 'checkpoint_archived'},
+                {'event': 'subtask_attempt', 'kind': 'spec',
+                 'status': 'subtask_done', 'outcome': 'done'},
+                {'event': 'subtask_attempt', 'kind': 'spec',
+                 'status': 'complete', 'outcome': 'done'}, {}, None):
+        assert ws.normalize_shadow_action(rec) is None, rec
+
+    worker = open(os.path.join(PIPE, 'worker.py')).read()
+    for token in ("shadow.emit('task_claim'", "claim_kind=claim_kinds.pop",
+                  "shadow.emit('task_waiting'", "shadow.emit('task_finish'",
+                  "shadow.emit('recertify_start'",
+                  "shadow.emit('task_quarantined'", "'run_mode': self.run_mode"):
+        assert token in worker, token
+    print('[ok] shadow records map to exactly the dashboard action taxonomy')
+
+
+def test_run_mode_contract():
+    for value in ('proof', 'production', '', None):
+        assert ws.normalize_run_mode(value) == 'proof'
+    for value in ('test', 'smoke', 'rapid', 'cluster-test'):
+        assert ws.normalize_run_mode(value) == 'test'
+    assert ws.normalize_run_mode('speculative') == 'speculative'
+    assert ws.normalize_run_mode('surprise') == 'unknown'
+    print('[ok] run-mode contract: only proof can certify')
+
+
+def _capped(case, t, delta, L):
+    return L > ws._l_cap(case, t, delta, ws._degree_d(case, t, delta))
+
+
+def _row(key, statuses):
+    case, t, delta, L = key
+    return {'case': case, 't': t, 'delta': delta, 'L': L, 'Q_count': 1,
+            'survivors': [{} if st is None else {'lll_status': st}
+                          for st in statuses]}
+
+
+def test_certificate_evidence():
+    expected = ws._expected_keys(8, _capped)
+    assert len(expected) == 26
+    rows = [_row(key, ['EMPTY']) for key in sorted(expected)]
+    cert = {r['t']: r for r in ws.certificate_by_t(rows, expected, _capped)}[8]
+    assert cert['total'] == cert['done'] == 26
+    assert len(cert['records']) == 26
+    assert cert['duplicate_rows'] == cert['outside_rows'] == 0
+    assert cert['outside_undecided'] == cert['outside_valid'] == 0
+    assert all(r['undecided'] == r['valid'] == 0
+               for r in cert['records'].values())
+
+    # BUDGET_EXCEEDED, ERROR and a missing status are undecided; FOUND is
+    # valid; neither may be silently treated as dead/certified.
+    keys = sorted(expected)
+    rows[0] = _row(keys[0], ['BUDGET_EXCEEDED', 'ERROR', None, 'FOUND'])
+    rows.append(rows[1])                       # duplicate in-universe row
+    rows.append(_row(('A', 8, 0, 60), ['BUDGET_EXCEEDED', 'FOUND']))
+    cert = {r['t']: r for r in ws.certificate_by_t(rows, expected, _capped)}[8]
+    first = cert['records'][f'{keys[0][0]}_8_d{keys[0][2]}_L{keys[0][3]}']
+    assert first['undecided'] == 3 and first['valid'] == 1, first
+    assert cert['duplicate_rows'] == 1 and cert['outside_rows'] == 1
+    assert cert['outside_undecided'] == 1 and cert['outside_valid'] == 1
+    print('[ok] certificate evidence counts undecided/valid/duplicate/outside')
+
+
+def test_action_feed_tail_counts_once():
+    tmp = tempfile.mkdtemp()
+    try:
+        ledger = os.path.join(tmp, 'shadow_ledger.jsonl')
+        state = os.path.join(tmp, 'actions.json')
+        events = [
+            {'event': 'task_claim', 'event_id': '1', 'claim_kind': 'steal',
+             'case': 'B', 't': 13, 'delta': 1, 'L': 5,
+             'ts_wall': '2026-12-21T00:00:00.000Z', 'run_mode': 'proof'},
+            {'event': 'subtask_attempt', 'event_id': '2', 'kind': 'spec',
+             'status': 'split', 'outcome': 'timeout', 'case': 'B', 't': 13,
+             'delta': 1, 'L': 5, 'ts_wall': '2026-12-21T00:00:01.000Z'},
+            {'event': 'run_start', 'event_id': 'ignored'},
+        ]
+        with open(ledger, 'w') as f:
+            for ev in events:
+                f.write(json.dumps(ev) + '\n')
+            f.write('{"event":"task_finish"')  # partial worker write
+        feed = ws.ActionFeed(ledger, state)
+        snap = feed.snapshot()
+        assert snap['counts']['steal'] == 1, snap
+        assert snap['counts']['timeout'] == 1, snap
+        assert snap['counts']['complete'] == 0, snap
+        assert [e['action'] for e in snap['recent']] == ['steal', 'timeout']
+
+        with open(ledger, 'a') as f:
+            f.write(', "event_id":"3", "case":"B", "t":13, "delta":1, "L":5}\n')
+        snap = ws.ActionFeed(ledger, state).snapshot()  # watcher restart
+        assert snap['counts']['steal'] == 1, snap  # no recount
+        assert snap['counts']['complete'] == 1, snap
+        print('[ok] action feed tails, holds partial lines, resumes once')
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+class FakeS3:
+    def __init__(self):
+        self.objects = {}  # key -> (body bytes, etag)
+        self.n = 0
+
+    def head_object(self, Bucket, Key):
+        if Key not in self.objects:
+            raise RuntimeError('NotFound')
+        return {'ETag': self.objects[Key][1]}
+
+    def get_object(self, Bucket, Key):
+        body, etag = self.objects[Key]
+        return {'Body': _Body(body), 'ETag': etag}
+
+    def put_object(self, Bucket, Key, Body, ContentType=None,
+                   IfNoneMatch=None, IfMatch=None):
+        if IfNoneMatch == '*' and Key in self.objects:
+            raise RuntimeError('PreconditionFailed')
+        if IfMatch is not None and self.objects.get(Key, (None, None))[1] != IfMatch:
+            raise RuntimeError('PreconditionFailed')
+        self.n += 1
+        self.objects[Key] = (Body, f'etag-{self.n}')
+        return {}
+
+
+class _Body:
+    def __init__(self, body):
+        self.body = body
+
+    def read(self):
+        return self.body
+
+
+def test_queue_claim_vs_steal():
+    fake = FakeS3()
+    q = S3WorkQueue('s3://bucket/queue', lease_ttl=60, host='new', client=fake)
+    assert q.try_claim_info('B_13_d1_L5') == {
+        'claimed': True, 'kind': 'claim', 'previous_host': None}
+    # A live lease cannot be stolen.
+    other = S3WorkQueue('s3://bucket/queue', lease_ttl=60, host='other',
+                        client=fake)
+    assert other.try_claim_info('B_13_d1_L5')['claimed'] is False
+    # Expire it: the next conditional takeover is honestly a steal.
+    key = 'queue/claims/B_13_d1_L5.json'
+    body = json.loads(fake.objects[key][0])
+    body['ts'] = int(time.time()) - 3600
+    fake.objects[key] = (json.dumps(body).encode(), 'etag-old')
+    info = other.try_claim_info('B_13_d1_L5')
+    assert info == {'claimed': True, 'kind': 'steal',
+                    'previous_host': 'new'}, info
+    print('[ok] S3 queue distinguishes fresh claim from stale-lease steal')
+
+
+JS_TEST = r"""
+const assert = require('assert');
+__DEFS__
+function heatFeedMode(data) {
+  const mode = String((data && data.run_mode) || 'proof').toLowerCase();
+  return mode === 'proof' || mode === 'production' ? 'proof' : 'test';
+}
+__FUNCS__
+assert.deepStrictEqual(ACTION_DEFS.map(x => x[0]), __ACTION_NAMES__);
+
+function certFeed(records, extra) {
+  return {tag: 'AWS-E2', data: {run_mode: 'proof', certificate_by_t: [
+    Object.assign({t: 12, total: 2, done: 2, records,
+                   duplicate_rows: 0, outside_rows: 0}, extra || {})]}};
+}
+const clean = {
+  A_12_d0_L2: {undecided: 0, valid: 0, rows: 1, fingerprint: 'a'},
+  B_12_d1_L2: {undecided: 0, valid: 0, rows: 1, fingerprint: 'b'},
+};
+// Live feeds alone never certify, however clean they look.
+let cert = mergeCertificateByT([certFeed(clean)]).get(12);
+assert.strictEqual(certificateState(cert), 'open');
+assert.strictEqual(certificateState(cert, undefined), 'open');
+
+// The lock comes only from a certified_rows.json entry that passes the
+// row-level sanity checks.
+const goodRow = {t: 12, cells: 26, cells_with_records: 26, survivors: 3,
+                 empty_inline: 2, empty_recheck: 1, undecided: 0, found: 0,
+                 cells_sha256: 'ab'.repeat(32)};
+let rows = certifiedRowsMap({certified: [goodRow]});
+assert.strictEqual(certificateState(cert, rows.get(12)), 'certified');
+assert.strictEqual(certificateState(undefined, rows.get(12)), 'certified');
+for (const bad of [
+  {...goodRow, undecided: 1}, {...goodRow, found: 1},
+  {...goodRow, cells_with_records: 25}, {...goodRow, cells_sha256: undefined},
+  {...goodRow, cells: 0}, {...goodRow, t: '12'},
+]) {
+  assert.strictEqual(certifiedRowsMap({certified: [bad]}).size, 0, JSON.stringify(bad));
+}
+assert.strictEqual(certifiedRowsMap(null).size, 0);
+assert.strictEqual(certifiedRowsMap({not_certified: [goodRow]}).size, 0);
+
+// Identical baseline records from another proof feed dedupe, not duplicate.
+cert = mergeCertificateByT([certFeed(clean), certFeed(clean)]).get(12);
+assert.strictEqual(cert.record_count, 2);
+
+// Enumeration complete with undecided survivors shows the undecided count.
+const undecided = JSON.parse(JSON.stringify(clean));
+undecided.A_12_d0_L2.undecided = 22;
+cert = mergeCertificateByT([certFeed(undecided)]).get(12);
+assert.strictEqual(certificateState(cert), 'undecided');
+assert.strictEqual(cert.undecided, 22);
+
+const conflict = JSON.parse(JSON.stringify(clean));
+conflict.A_12_d0_L2.fingerprint = 'different';
+cert = mergeCertificateByT([certFeed(clean), certFeed(conflict)]).get(12);
+assert.strictEqual(cert.conflicts, 1);
+
+// A test/speculative feed never contributes proof evidence.
+const testFeed = certFeed(clean);
+testFeed.data.run_mode = 'test';
+assert.strictEqual(mergeCertificateByT([testFeed]).size, 0);
+
+const counts = mergeActionCounts([
+  {data: {action_feed: {counts: {claim: 2, steal: 1}}}},
+  {data: {action_feed: {counts: {claim: 3, fault: 4}}}},
+  {data: {}},
+]);
+assert.strictEqual(counts.claim, 5);
+assert.strictEqual(counts.steal, 1);
+assert.strictEqual(counts.fault, 4);
+assert.strictEqual(counts.complete, 0);
+console.log('[ok] dashboard certificate/action merge contract');
+"""
+
+
+def test_dashboard_contract():
+    html = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
+    # Labels/layout invariants from the approved mockup.
+    assert 'CERTIFIED <span class="emoji-fixed">🔒</span>' in html
+    assert '<span class="undbox"></span>${cert.undecided}' in html
+    assert '❔' not in html and '❓' not in html
+    assert '.hquad.undspot{background:#0f766e' in html
+    assert 'heatActionPop' in html and "span.classList.add('fade')" in html
+    assert '.heat-row.certified::before' in html
+    assert '.heat-row.test-row::before' in html
+    assert '.heat-row.idle .hcell{opacity:.68' in html
+    assert '.action-slot{width:17px;min-width:17px;max-width:17px' in html
+    # Test rows reuse the production .hcell height; no shrunken override.
+    assert '.test-row .hcell' not in html
+    # Compact key/counter sits below the chart caption.
+    assert html.index('peak-caption') < html.index('id="heatEventKey"')
+    # Existing details remain.
+    for token in ('excluded by branch caps', '▲ L = 4–7',
+                  'each cell = 4 quadrants', 't = half-degree'):
+        assert token in html, token
+
+    if not shutil.which('node'):
+        print('[skip] node unavailable; dashboard JS contract skipped')
+        return
+    defs = re.search(r'const ACTION_DEFS = \[.*?\n\];', html, re.S)
+    assert defs, 'ACTION_DEFS not found'
+    funcs = []
+    for name in ('mergeCertificateByT', 'certificateState',
+                 'certifiedRowsMap', 'mergeActionCounts'):
+        m = re.search(r'function %s\(.*?^\}\n' % name, html, re.S | re.M)
+        assert m, f'{name} not found in dashboard.html'
+        funcs.append(m.group(0))
+    script = (JS_TEST.replace('__DEFS__', defs.group(0))
+              .replace('__FUNCS__', '\n'.join(funcs))
+              .replace('__ACTION_NAMES__', json.dumps(list(ws.ACTION_NAMES))))
+    r = subprocess.run(['node', '-e', script], capture_output=True, text=True)
+    sys.stdout.write(r.stdout)
+    assert r.returncode == 0, r.stderr
+    print('[ok] dashboard labels, fixed emoji slots, key placement')
+
+
+if __name__ == '__main__':
+    test_shadow_action_mapping_covers_emitted_states()
+    test_run_mode_contract()
+    test_certificate_evidence()
+    test_action_feed_tail_counts_once()
+    test_queue_claim_vs_steal()
+    test_dashboard_contract()
+    print('all dashboard action/certificate checks passed')
