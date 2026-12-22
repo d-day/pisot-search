@@ -470,6 +470,36 @@ def test_test_row_equals_normal_row():
 
 # --- the accuracy checker --------------------------------------------------
 
+def test_excluded_cells_show_excluded():
+    """The page's limits are the workers' limits, on every line. An excluded
+    cell shows excluded even on a finished line, unless it really ran."""
+    html = open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8').read()
+    table = re.search(r'const HEAT_ASTRA_EXCL = \{(.*?)\};', html, re.S).group(1)
+    page = {(int(t), q[0], int(q[1])): int(n) for t, q, n in
+            re.findall(r"'(\d+)\|([AB][01])':(\d+)", table)}
+    for t in range(8, 18):
+        cells = set(_universe(t))
+        for case, delta in (('A', 0), ('A', 1), ('B', 0), ('B', 1)):
+            for L in range(2, 16):
+                runs = (case, t, delta, L) in cells
+                assert runs == (L < page[t, case, delta]), (case, t, delta, L)
+    with ProofDir():
+        past = ('A', 8, 0, 12)                  # beyond the limit, but it was run
+        with open(ws.RESULTS, 'a') as f:
+            for k in _universe(8) + _universe(10) + [past]:
+                f.write(json.dumps(_row(k)) + '\n')
+        page, = render({'now': NOW, 'gcp': _as_feed(ws.collect_state(), NOW)})
+    rows = {r['t']: r for r in page['rows'] if not r['test']}
+    for t in (8, 10):
+        ran = set(_universe(t)) | {past}
+        assert rows[t]['pct'] == '100%', rows[t]
+        for i, cell in enumerate(rows[t]['cells']):
+            for q, cls in zip(Q_ORDER, cell.split(',')):
+                want = (q[0], t, int(q[1]), i + 2) in ran
+                assert (cls == 'excluded') == (not want), (t, i + 2, q, cls)
+    print('[ok] excluded cells show excluded on t=8-17; an excluded cell that ran stays done')
+
+
 def test_checker_finds_differences():
     cells = _universe(10)[:6]
     with ProofDir() as tmp:
