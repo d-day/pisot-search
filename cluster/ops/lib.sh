@@ -75,6 +75,19 @@ render_node_env() {
   done
 }
 
+# The same for this machine's own node (PROVIDER=local), with its paths and defaults.
+LOCAL_DROPIN="$HOME/.config/systemd/user/pisot-node.service.d"
+local_workers() {
+  local w="${PISOT_WORKERS:-$(( $(nproc) / 4 ))}"; [ "$w" -ge 1 ] 2>/dev/null || w=1; echo "$w"
+}
+render_local_env() {
+  local text; text="$(render_node_env)" || exit 1
+  echo "$text" | grep -v -E '^PISOT_(WORKERS|SRC|DATA)='
+  echo "PISOT_WORKERS=$(local_workers)"
+  echo "PISOT_SRC=$HOME/.pisot/src"; echo "PISOT_DATA=$HOME/.pisot/data"
+  [ -n "${PISOT_POWEROFF_WHEN_DONE:-}" ] || echo "PISOT_POWEROFF_WHEN_DONE=0"
+}
+
 # First-boot script: write the config, fetch the code, hand over to bootstrap.sh.
 make_userdata() {
   local envtext; envtext="$(render_node_env)" || exit 1
@@ -158,7 +171,7 @@ node_terminate() {
     gcp) run gcloud compute instances delete "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" \
            --delete-disks=all --quiet ;;
     local) run systemctl --user disable --now pisot-node
-           run rm -f "$HOME/.config/systemd/user/pisot-node.service"
+           run rm -f "$HOME/.config/systemd/user/pisot-node.service" "$LOCAL_DROPIN/test-run.conf"
            run systemctl --user daemon-reload
            case "$HOME/.pisot" in /*/.pisot) run rm -rf "$HOME/.pisot" ;; *) die "refusing to delete odd path" ;; esac ;;
   esac

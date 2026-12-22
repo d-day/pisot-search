@@ -12,6 +12,7 @@ cp clusters/aws-east2.env.example clusters/aws-east2.env    # then fill it in
 ./start.sh    aws-east2            # power on; it updates itself, then resumes from checkpoints
 ./update.sh   aws-east2            # drain, restart on the newest code (held if it would lose work)
 ./teardown.sh aws-east2            # save its data locally, then delete everything
+./test.sh     local-pc start --t 11  # a test run on this machine; then `wait`, then `end`
 ```
 
 Common options: `--yes` (no prompts), `--dry-run` (print the mutating commands, run nothing),
@@ -25,6 +26,7 @@ where money is spent and what is deleted.
 | `stop.sh [--now]` | `SIGUSR1` patient drain (up to 210s), stop service, power off. `--now` = 30s drain like a preemption. | If SSH is unreachable, the cloud stop still shuts down gracefully. |
 | `start.sh` | Powers on, waits until the service is active, shows the `[update]` result. | |
 | `update.sh [--check\|--force]` | Running node: drain and restart so the safe updater runs. Stopped node: updates at next start. | `--check` only reports. `--force` restarts in-flight tasks. |
+| `test.sh <cluster> start\|wait\|end` | Test run on this machine's own node ([docs/TEST_RUNS.md](../../docs/TEST_RUNS.md)). | `PROVIDER=local` only. Leaves `node.env` alone. |
 | `teardown.sh [--no-archive]` | Typed confirmation; drains; copies `data/` to `$ARCHIVE_DIR` (default `~/pisot-archives`) with a verified sha256; then deletes. | AWS also cancels the persistent Spot request. |
 
 ## Providers
@@ -35,7 +37,9 @@ where money is spent and what is deleted.
 * `PROVIDER=local`: this machine. A user-level systemd service under `~/.pisot`; no sudo, no
   cost, never powers the machine off, and does not start by itself when WSL or the PC boots (`LOCAL_AUTOSTART=1` in the cluster file turns that on). Needs `systemd=true` in WSL. "Stop" is the service, so
   shutting WSL down also stops it (cleanly, within the drain time). It runs at the lowest CPU and disk priority and uses a quarter of the cores unless
-  `PISOT_WORKERS` says otherwise.
+  `PISOT_WORKERS` says otherwise. With `PISOT_STATUS_S3_URI` set to `status_local_pc.json` in the
+  status bucket, the dashboard shows it as `LOCAL`. A node deployed without that line needs it
+  added to `~/.pisot/node.env` as well.
 
 Every `PISOT_*` line in a cluster file is written to the node's `node.env`
 (values must be plain: no spaces or quotes). See `../node/node.env.example` for what each means.

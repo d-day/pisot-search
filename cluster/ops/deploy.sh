@@ -68,18 +68,14 @@ deploy_local() {
   say "Plan for $CLUSTER (this machine, user-level service, no sudo)"
   say "  code        $home/src   <- $PISOT_REPO_URL @ $PISOT_REF"
   say "  state       $home/data  (results, checkpoints, logs)"
-  local workers="${PISOT_WORKERS:-$(( $(nproc) / 4 ))}"; [ "$workers" -ge 1 ] 2>/dev/null || workers=1
+  local workers; workers="$(local_workers)"
   say "  workers     $workers of $(nproc) cores, lowest CPU/disk priority  (change: PISOT_WORKERS in the cluster file)"
   say "  cost        none (never powers this machine off)"
   confirm "Install it and start working?" || die "aborted"
   run mkdir -p "$home/data" "$(dirname "$unit")"
   if [ "$DRY_RUN" = 1 ]; then echo "[dry-run] write $home/node.env, clone repo, build enum_q, install unit, enable --now"; return 0; fi
-  local envtext; envtext="$(render_node_env)" || exit 1
-  { echo "$envtext" | grep -v '^PISOT_WORKERS='
-    echo "PISOT_WORKERS=$workers"
-    echo "PISOT_SRC=$home/src"; echo "PISOT_DATA=$home/data"
-    [ -n "${PISOT_POWEROFF_WHEN_DONE:-}" ] || echo "PISOT_POWEROFF_WHEN_DONE=0"
-  } > "$home/node.env"
+  local envtext; envtext="$(render_local_env)" || exit 1
+  ( umask 077; echo "$envtext" > "$home/node.env" )   # may hold the relay token
   [ -d "$home/src/.git" ] || git clone --quiet --depth 1 --branch "$PISOT_REF" "$PISOT_REPO_URL" "$home/src" || die "clone failed"
   [ -x "$home/src/muse-resume/pipeline/enum_q" ] || bash "$home/src/cluster/build_linux.sh" >"$home/build.log" 2>&1 \
     || die "build failed; see $home/build.log"

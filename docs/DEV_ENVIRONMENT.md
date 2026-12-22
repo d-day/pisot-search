@@ -118,6 +118,14 @@ path syntax.
 
 ## Testing
 
+**Symptom:** in WSL the dashboard tests print `[skip] node unavailable`.
+**Cause:** Node is installed on Windows only.
+**Do this:** put a one-line wrapper named `node` on the WSL PATH: `exec "/mnt/c/Program Files/nodejs/node.exe" "$@"`. The dashboard tests then run in full.
+
+**Symptom:** `wsl ... bash /mnt/c/x.sh` from Git Bash fails with `C:/Program Files/Git/mnt/c/x.sh: No such file`.
+**Cause:** Git Bash rewrites arguments that look like Unix paths.
+**Do this:** call `wsl` from PowerShell.
+
 **Testing with boto3.** `cluster/s3_queue.py` falls back to `ClientError = Exception` when boto3 is missing, which changes which errors count as "absent" and which count as "transient". Run queue tests both ways. To get boto3 without touching system Python:
 
 ```sh

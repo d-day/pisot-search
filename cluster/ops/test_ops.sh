@@ -61,7 +61,12 @@ case "\$*" in
   *show-environment*) exit 0 ;;
   *is-active*) if [ "\$(cat "$T/lstate")" = active ]; then echo active; else echo inactive; exit 3; fi ;;
   *" cat "*) [ "\$(cat "$T/lstate")" != none ] || exit 1 ;;
-  *" start"*) echo active > "$T/lstate" ;;
+  *" start"*) echo active > "$T/lstate"
+     # a worker on a test run writes its cell list first
+     if [ -f "$T/home/.pisot/test.env" ] && [ -f "$T/home/.config/systemd/user/pisot-node.service.d/test-run.conf" ]; then
+       id="\$(sed -n 's/^PISOT_SPECULATIVE_RUN_ID=//p' "$T/home/.pisot/test.env")"; d="$T/home/.pisot/data/speculative/\$id"
+       mkdir -p "\$d"; echo '{"cells": [["A",11,0,2],["A",11,0,3]]}' > "\$d/run.json"
+     fi ;;
   *" stop"*) echo inactive > "$T/lstate" ;;
   *disable*) echo none > "$T/lstate" ;;
 esac
@@ -209,6 +214,51 @@ reset; out="$(ops start.sh t-local)"
 check "local start starts the user service"       logged 'systemctl --user start --no-block pisot-node'
 reset; ops update.sh t-local >/dev/null
 check "local update restarts the user service"    logged 'systemctl --user start pisot-node'
+
+# --- test runs on the local node ---
+L="$T/home/.pisot"; OV="$L/test.env"; DROP="$T/home/.config/systemd/user/pisot-node.service.d/test-run.conf"
+RD="$L/data/speculative/t11-x"; mkdir -p "$T/node"; printf '#!/bin/bash\necho "update $PISOT_SRC $PISOT_REF" >> "%s"\n' "$LOG" > "$T/node/update.sh"
+out="$(ops test.sh t-aws start --t 11)"
+check "test.sh refuses a cloud node"              grep -q 'only runs on this machine' <<<"$out"
+out="$(ops test.sh t-local start --t 11)"
+check "test.sh refuses a running node"            grep -q 'stop it first' <<<"$out"
+ops stop.sh t-local >/dev/null; cp "$L/node.env" "$T/node.env.before"
+out="$(ops test.sh t-local start --t 11)"
+check "test.sh refuses code without test runs"    grep -q 'too old for test runs' <<<"$out"
+check "...and leaves no test settings behind"     test ! -e "$OV" -a ! -e "$DROP"
+mkdir -p "$L/src/cluster/node" "$L/src/muse-resume/pipeline"
+echo PISOT_SPECULATIVE_RUN_ID > "$L/src/cluster/node/run.sh"; echo --test-run > "$L/src/muse-resume/pipeline/worker.py"
+for bad in "--t x" "--t 12-11" "--t 11 --kind proof" "--t 11 --run-id a/b" "--t 11 --workers 0" "--t 11 --by a;b"; do
+  out="$(ops test.sh t-local start $bad)"; check "test.sh rejects $bad" bash -c "grep -q ^error <<<'$out' && test ! -e '$OV'"
+done
+reset; out="$(ops test.sh t-local start --t 11 --dry-run)"
+check "test.sh --dry-run changes nothing"         bash -c "! grep -q ' start' '$LOG' && test ! -e '$OV'"
+reset; out="$(ops test.sh t-local start --t 11 --run-id t11-x --by Drew --workers 3)"; echo "$out" | tail -2
+check "test.sh updates the node's code first"     logged "update $L/src main"
+check "test.sh writes a speculative run"          bash -c "grep -q '^PISOT_MODE=speculative$' '$OV' && grep -q '^PISOT_SPECULATIVE_RUN_ID=t11-x$' '$OV' && grep -q '^PISOT_T_MIN=11$' '$OV' && grep -q '^PISOT_T_MAX=11$' '$OV'"
+check "test.sh labels it"                         bash -c "grep -q '^PISOT_TEST_KIND=verification$' '$OV' && grep -q '^PISOT_TEST_BY=Drew$' '$OV'"
+check "test.sh runs alone by default"             grep -q '^PISOT_TEST_SHARED=0$' "$OV"
+check "test.sh never powers off or holds"         bash -c "grep -q '^PISOT_POWEROFF_WHEN_DONE=0$' '$OV' && grep -q '^PISOT_POWEROFF_WHEN_IDLE=0$' '$OV' && grep -q '^PISOT_HOLD=0$' '$OV'"
+check "test.sh sets the worker count once"        test "$(grep -c '^PISOT_WORKERS=' "$OV")$(grep '^PISOT_WORKERS=' "$OV")" = 1PISOT_WORKERS=3
+check "test settings are private"                 test "$(stat -c %a "$OV")" = 600
+check "test settings override through systemd"    grep -q "^EnvironmentFile=$OV$" "$DROP"
+check "test.sh reports the run"                   grep -q 'speculative/t11-x' <<<"$out"
+out="$(ops test.sh t-local start --t 11 --run-id other)"
+check "a second start is refused"                 grep -q 't11-x is still set up' <<<"$out"
+echo '{"case":"A","t":11,"delta":0,"L":2}' > "$RD/results.jsonl"; ops stop.sh t-local >/dev/null
+out="$(ops test.sh t-local wait)"; rc=$?
+check "wait fails if the run did not complete"    bash -c "[ $rc != 0 ] && grep -q '1/2 cells' <<<'$out'"
+echo '{"case":"A","t":11,"delta":0,"L":3}' >> "$RD/results.jsonl"
+out="$(ops test.sh t-local wait)"; rc=$?
+check "wait ends when every cell is done"         bash -c "[ $rc = 0 ] && grep -q 't11-x: complete' <<<'$out'"
+ops start.sh t-local >/dev/null; reset; out="$(ops test.sh t-local end)"
+check "end drains the run"                        logged 'USR1 pisot-node'
+check "end removes the test settings"             test ! -e "$OV" -a ! -e "$DROP"
+check "end keeps the results"                     test -s "$RD/results.jsonl"
+check "end leaves node.env as it was"             cmp -s "$L/node.env" "$T/node.env.before"
+check "node.env is private"                       test "$(stat -c %a "$L/node.env")" = 600
+reset; out="$(ops test.sh t-local end)"
+check "end without a run touches nothing"         bash -c "grep -q 'nothing to end' <<<'$out' && ! grep -q -e USR1 -e ' stop' '$LOG'"
 reset; out="$(ops teardown.sh t-local --yes)"
 check "local teardown archives data"              bash -c "ls '$T/arch'/t-local-*.tgz >/dev/null 2>&1"
 check "local teardown removes the service"        logged 'systemctl --user disable --now pisot-node'
