@@ -80,6 +80,8 @@ case "$MODE" in
     export PISOT_RUN_MODE=speculative PISOT_TEST_RUN_ID="$RUN_ID" PISOT_TEST_DIR="$SPEC_DIR" PISOT_TEST_QUEUE="$TEST_QUEUE"
     export PISOT_SHADOW_LEDGER_PATH="$SPEC_DIR/shadow_ledger.jsonl"
     unset PISOT_ACTION_FEED_STATE
+    # The node's spend when the run began, for its report (a resumed run keeps the first).
+    [ -f "$SPEC_DIR/cost_start.json" ] || cp "$DATA/cost_state.json" "$SPEC_DIR/cost_start.json" 2>/dev/null
     # Another searcher or verifier for this run only, in its own copy of the code.
     if [ -n "${PISOT_TEST_SEARCHER:-}${PISOT_TEST_VERIFIER:-}" ]; then
       CODE="$SPEC_DIR/code"
@@ -236,6 +238,20 @@ end_test() {  # reason
   echo "$1" > "$SPEC_DIR/ended"
   final_status
 }
+# A test run's report (analysis/test_run_report.py) in its folder, when it ends.
+test_report() {
+  [ "$MODE" = speculative ] || return 0
+  timeout 120 python3 "$SRC/analysis/test_run_report.py" --run-dir "$SPEC_DIR" --cost-now "$DATA/cost_state.json" \
+    </dev/null > "$SPEC_DIR/report.md.tmp" 2>>"$DATA/worker.log" && mv "$SPEC_DIR/report.md.tmp" "$SPEC_DIR/report.md"
+  return 0
+}
+# Test settings that cluster/ops/test.sh put on top of node.env (PISOT_TEST_OVERLAY names
+# the file) go away before the machine powers off, so its next start is a normal one.
+drop_test_overlay() {
+  [ -n "${PISOT_TEST_OVERLAY:-}" ] && [ -f "$PISOT_TEST_OVERLAY" ] || return 0
+  if [ -n "${SPEC_DIR:-}" ]; then mv -f "$PISOT_TEST_OVERLAY" "$SPEC_DIR/test.env.used"; else rm -f "$PISOT_TEST_OVERLAY"; fi
+  log "test settings removed; the next start uses node.env alone"
+}
 # True when the machine itself is shutting down (spot interruption, a stop from the
 # cloud or ops/stop.sh, poweroff), not just this service being stopped.
 shutting_down() { [ "$(systemctl is-system-running 2>/dev/null)" = stopping ]; }
@@ -276,6 +292,7 @@ power_off_after_grace() {  # headline detail [priority] [tags]
     off_notice "$2" "$1, off now" "${3:-default}" "${4:-zzz}"
   fi
   log "powering off ($1)"
+  drop_test_overlay
   sleep 5; sudo poweroff
   return 0
 }
@@ -378,6 +395,7 @@ case "$rc" in
       echo "$SIG" > "$JOB_DONE"
       HEAD_DONE="job done"; PRIO=default; TAGS=white_check_mark; FLEET_DONE=0
       [ "$MODE" = speculative ] && HEAD_DONE="test run done" && DETAIL_DONE="$RUN_ID: $DETAIL_DONE"
+      test_report
       # Exit 0 means every cell in the queue is done, so several nodes can get here.
       # The first to claim <queue>/fleet/finished.json announces the whole fleet.
       if [ -n "${PISOT_NTFY_TOPIC:-}" ] && [ "$MODE" = proof ] && [ -n "${PISOT_S3_QUEUE:-}" ] &&
@@ -394,12 +412,13 @@ case "$rc" in
       stop_sidecars; final_status
       notify job_done detail="$DETAIL_DONE" fleet="$FLEET_DONE" test="$([ "$MODE" = speculative ] && echo 1)"
       exit 0 ;;
-  75) stop_sidecars; end_test stopped
+  75) stop_sidecars; end_test stopped; test_report
       if [ "$STOP_ASKED" = 0 ] && [ -f "$BUDGET_HIT" ]; then
         # The budget guard stopped the worker. It was just killed with the other
         # sidecars, so power off here or the node idles and keeps billing. No grace
         # period: the cap is the cap (the guard already sent the notice).
         log "budget cap reached ($(cat "$BUDGET_HIT")); progress is checkpointed; powering off"
+        test_report; drop_test_overlay
         sleep 5; sudo poweroff; exit 75
       fi
       log "stopped on request; progress is checkpointed and resumes at next start"

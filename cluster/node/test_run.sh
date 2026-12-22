@@ -117,6 +117,25 @@ has_env PISOT_TEST_KIND=verification
 run_node PISOT_TEST_SURVIVORS=a/b.jsonl | grep -q 'exit=0' || fail "proof run did not exit 0"
 grep -q 'check_run.py' "$STUB_ARGS_LOG" && fail "a proof run became a checker run"
 
+# 3g. A test run ends with a report in its folder. Test settings from test.sh
+# (PISOT_TEST_OVERLAY) go away before the machine powers off, so it starts normally.
+OVL="$TMP/test.env"; echo x > "$OVL"; echo '{"cum_usd": 0.5}' > "$TMP/data/cost_state.json"
+run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=rep PISOT_TEST_OVERLAY="$OVL" \
+  PISOT_POWEROFF_WHEN_DONE=1 PISOT_IDLE_GRACE_MIN=0 | grep -q 'exit=0' || fail "test run with power-off did not exit 0"
+grep -q 'test_run_report.py' "$STUB_ARGS_LOG" || fail "no report for a finished test run"
+[ -f "$TMP/data/speculative/rep/report.md" ] || fail "the report is not in the run's folder"
+grep -qx 'sudo poweroff' "$STUB_ARGS_LOG.runs" || fail "the finished test run did not power off"
+[ -e "$OVL" ] && fail "test settings were left for the next start"
+[ -f "$TMP/data/speculative/rep/test.env.used" ] || fail "the used test settings are not kept with the run"
+grep -q 0.5 "$TMP/data/speculative/rep/cost_start.json" 2>/dev/null || fail "no starting cost for the report"
+echo x > "$OVL"; rm -f "$STUB_ARGS_LOG.runs"
+run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=rep2 PISOT_TEST_OVERLAY="$OVL" STUB_WORKER_RC=75 >/dev/null
+[ -e "$OVL" ] || fail "a stopped test run must keep its settings, to resume"
+grep -q 'test_run_report.py' "$STUB_ARGS_LOG" || fail "no report for a stopped test run"
+run_node STUB_WORKER_RC=0 >/dev/null
+grep -q 'test_run_report.py' "$STUB_ARGS_LOG" && fail "a proof run wrote a test report"
+rm -f "$OVL"
+
 # 4. Unknown mode is refused.
 run_node PISOT_MODE=bogus | grep -q 'exit=2' || fail "unknown mode must exit 2"
 

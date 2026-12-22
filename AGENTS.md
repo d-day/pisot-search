@@ -51,7 +51,7 @@ Real cluster nodes are available for tests and benchmarks, and Drew watches them
 |---|---|---|
 | Good for | correctness, small A/B timings | real speed on many cores, stealing, splitting, timers, the dashboard |
 | Limits | shared cores make timings noisy | costs money; a stopped node takes about a minute to come up |
-| How | `make test`, `docs/SMOKE_TESTS.md` tiers, `worker.py --test-run` | a test run or a self-test: [docs/TEST_RUNS.md](docs/TEST_RUNS.md) |
+| How | `make test`, `docs/SMOKE_TESTS.md` tiers, `worker.py --test-run` | `cluster/ops/test.sh <node> start\|wait\|end`: [docs/TEST_RUNS.md](docs/TEST_RUNS.md) |
 
 Exceptions, where there is nothing to choose:
 
