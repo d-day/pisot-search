@@ -32,6 +32,8 @@ COMMIT_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,99}')
 QUEUE_RE = re.compile(r's3://[A-Za-z0-9.-]+(/[A-Za-z0-9._-]+)+')
 PATH_RE = re.compile(r'[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*')
 ENUM_Q_RE = re.compile(r'ENUM_Q_[A-Z0-9_]{1,40}')
+CELL_RE = re.compile(r'([AB])([1-9][0-9]?)\.([01])\.([1-9][0-9]?)')
+MAX_CELLS = 400
 T_LIMIT = 20
 
 # Everything a job may contain, with the value used when it is left out.
@@ -40,6 +42,7 @@ DEFAULTS = {
     'caps_mode': 'certified', 'sub_timeout': 120, 'priority': 0, 'nodes': [],
     'shared': True, 'queue': '', 'kind': '', 'by': '', 'searcher': '', 'verifier': '',
     'survivors': '', 'per_cell': 0,
+    'cells': [],     # only these cells of t_min..t_max, as "B13.1.7"; empty for all of them
     'enum_q': {}, 'created_ts': 0, 'started_ts': 0, 'note': '',
     'about': {},     # what, learn, series: run_about.py
 }
@@ -47,6 +50,15 @@ DEFAULTS = {
 
 class BadJob(ValueError):
     pass
+
+
+def cell_key(text):
+    """("B", 13, 1, 7) for "B13.1.7": case, t, delta, L. BadJob if it is not a cell."""
+    m = CELL_RE.fullmatch(text) if isinstance(text, str) else None
+    if not m or not 2 <= int(m.group(4)) <= 60:
+        raise BadJob(f'{text!r} is not a cell: write CASE T.DELTA.L, like B13.1.7 '
+                     '(case B, t=13, delta 1, L=7; L is 2 to 60)')
+    return m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))
 
 
 def _int(job, name, lo, hi):
@@ -103,6 +115,21 @@ def check(raw):
             and re.fullmatch(r'[A-Za-z0-9._-]{0,40}', v) for k, v in job['enum_q'].items()):
         raise BadJob('enum_q must map ENUM_Q_... names to short plain values')
 
+    cells = job['cells']
+    if not isinstance(cells, list) or len(cells) > MAX_CELLS:
+        raise BadJob(f'cells must be a list of at most {MAX_CELLS} cells')
+    keys = [cell_key(c) for c in cells]
+    if len(set(keys)) != len(keys):
+        raise BadJob('cells names a cell twice')
+    outside = [c for c, k in zip(cells, keys) if not job['t_min'] <= k[1] <= job['t_max']]
+    if outside:
+        raise BadJob(f'cells outside t {job["t_min"]}-{job["t_max"]}: {", ".join(outside)}')
+    if cells and job['caps_mode'] not in ('certified', 'claimed'):
+        raise BadJob('a job with cells needs caps_mode certified or claimed: the other '
+                     'modes ignore the list and would search every cell')
+    if cells and job['survivors']:
+        raise BadJob('a checker run takes its cells from the survivors file, not from cells')
+
     # What keeps test work out of the proof, whatever the rest of the job says.
     if job['proof']:
         if not isinstance(job['queue'], str) or not QUEUE_RE.fullmatch(job['queue']):
@@ -111,7 +138,8 @@ def check(raw):
             raise BadJob('a proof job cannot use a test queue: its done marks would '
                          'make the proof skip cells')
         for name, want in (('caps_mode', 'certified'), ('searcher', ''), ('verifier', ''),
-                           ('enum_q', {}), ('survivors', ''), ('shared', True)):
+                           ('enum_q', {}), ('survivors', ''), ('shared', True),
+                           ('cells', [])):
             if job[name] != want:
                 raise BadJob(f'a proof job cannot change {name}; use a test job')
     elif job['queue']:
@@ -165,7 +193,8 @@ def job_env(env, node, jobs_uri, job):
                PISOT_TEST_QUEUE=queue_of(jobs_uri, job),
                PISOT_TEST_KIND=job['kind'], PISOT_TEST_BY=job['by'],
                PISOT_TEST_SEARCHER=job['searcher'], PISOT_TEST_VERIFIER=job['verifier'],
-               PISOT_TEST_SURVIVORS=job['survivors'], PISOT_TEST_PER_CELL=str(job['per_cell']))
+               PISOT_TEST_SURVIVORS=job['survivors'], PISOT_TEST_PER_CELL=str(job['per_cell']),
+               PISOT_TEST_CELLS=','.join(job['cells']))
     if job['about']:
         out[run_about.ENV] = run_about.encode(job['about'])
     out.update(job['enum_q'])
@@ -319,5 +348,5 @@ def queue_state(queue_uri, lease_ttl=1800, client=None, now=None):
     return len(done), False
 
 
-__all__ = ['BadJob', 'JobStore', 'S3Transient', 'check', 'child_env', 'job_env', 'order',
+__all__ = ['BadJob', 'JobStore', 'S3Transient', 'cell_key', 'check', 'child_env', 'job_env', 'order',
            'queue_of', 'queue_state', 's3_queue', 'test_queue']
