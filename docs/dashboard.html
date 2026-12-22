@@ -975,6 +975,7 @@ const ACTION_DEFS = [
 ];
 const ACTION_EMOJI = Object.fromEntries(ACTION_DEFS.map(([name, emoji]) => [name, emoji]));
 let heatSelected = 'proof|12|5';
+let certifiedRows = new Map();  // t -> entry from certified_rows.json
 const heatActionSeen = new Set();
 const heatActionQueues = new Map();  // mode|t|node -> queued events
 const heatActionActive = new Map();  // mode|t|node -> event shown now
@@ -1025,17 +1026,27 @@ function mergeCertificateByT(feeds) {
   }
   return byT;
 }
-function certificateState(cert) {
+// CERTIFIED comes only from docs/certified_rows.json, which
+// cluster/certify_rows.py builds from the committed ledger and recheck
+// evidence (and --check rebuilds byte for byte). Live feeds never certify a
+// row; they only report how many survivors are still undecided.
+function certificateState(cert, certRow) {
+  if (certRow) return 'certified';
   if (!cert || !cert.total) return 'unknown';
-  const certified = cert.done >= cert.total &&
-    cert.record_count >= cert.total && cert.undecided === 0 &&
-    cert.valid === 0 && cert.duplicate_rows === 0 &&
-    cert.duplicate_records === 0 && cert.outside_undecided === 0 &&
-    cert.outside_valid === 0 &&
-    cert.conflicts === 0;
-  if (certified) return 'certified';
   if (cert.done >= cert.total && cert.undecided > 0) return 'undecided';
   return 'open';
+}
+function certifiedRowsMap(doc) {
+  const m = new Map();
+  for (const r of ((doc && doc.certified) || [])) {
+    if (Number.isInteger(r.t) && r.cells > 0 && r.cells_with_records === r.cells &&
+        r.undecided === 0 && r.found === 0 && r.cells_sha256) m.set(r.t, r);
+  }
+  return m;
+}
+function certTitle(r) {
+  return `t=${r.t}: ${r.cells} cells, ${r.survivors} survivors all EMPTY ` +
+    `(${r.empty_inline} inline, ${r.empty_recheck} rechecked) · cells ${r.cells_sha256.slice(0, 12)}`;
 }
 function mergeActionCounts(feeds) {
   const counts = Object.fromEntries(ACTION_DEFS.map(([name]) => [name, 0]));
@@ -1220,7 +1231,8 @@ function renderHeatmap(gcp, aws, cov) {
   for (let t = 8; t <= 17; t++) {
     let doneQ = 0, liveQ = 0, row = '';
     const cert = certByT.get(t);
-    const rowState = certificateState(cert);
+    const certRow = certifiedRows.get(t);
+    const rowState = certificateState(cert, certRow);
     for (let L = 2; L <= 15; L++) {
       const sts = quads.map(q => stateOf(t, L, q));
       const excl = sts.filter(s => s.st === 'excluded').length;
@@ -1239,7 +1251,7 @@ function renderHeatmap(gcp, aws, cov) {
     const idle = !isOperating && rowState !== 'certified' &&
       rowState !== 'undecided' && pct < 100;
     const label = rowState === 'certified'
-      ? `<div class="rowlabel">t=${t}<span class="cert">CERTIFIED <span class="emoji-fixed">🔒</span></span></div>`
+      ? `<div class="rowlabel" title="${certTitle(certRow)}">t=${t}<span class="cert">CERTIFIED <span class="emoji-fixed">🔒</span></span></div>`
       : isOperating
         ? `<div class="rowlabel">t=${t}${heatActionSlotHtml('proof', t)}</div>`
         : `<div class="rowlabel">t=${t}<small>d=${2*t+3}</small></div>`;
@@ -1446,7 +1458,12 @@ function mergeAwsFeeds(feeds) {
   };
 }
 
+let certRowsAt = 0;
 async function poll() {
+  if (Date.now() - certRowsAt > 5 * 60 * 1000) {
+    const doc = await fetchOpt('certified_rows.json');
+    if (doc) { certifiedRows = certifiedRowsMap(doc); certRowsAt = Date.now(); }
+  }
   const [gcp, ...awsRes] = await Promise.all([
     fetchOpt(SRC_GCP),
     ...DEFAULT_AWS_LIST.map(async item => ({ tag: item.tag, data: await fetchOpt(item.url) })),

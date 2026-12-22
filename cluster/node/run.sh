@@ -13,6 +13,8 @@ DATA="${PISOT_DATA:-/var/lib/pisot/data}"
 PIPE="$SRC/muse-resume/pipeline"
 NAME="${PISOT_NODE_NAME:-node}"
 export PISOT_RUN_MODE="${PISOT_RUN_MODE:-proof}"
+# Recheck evidence written by the worker's recertify; watch_status reads it.
+export PISOT_RECERT_RESULTS="${PISOT_RECERT_RESULTS:-$DATA/recert_results.jsonl}"
 cd "$PIPE" || exit 1
 mkdir -p "$DATA"
 # All mutable state lives in $DATA so code updates never touch it.

@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Decide which half-degree rows t are certified, from committed data only.
+
+A row t is CERTIFIED when all four hold:
+  1. every cell (case, t, delta, L) in the search universe has a record in the
+     committed ledger (muse-resume/pipeline/q_search_results.jsonl);
+  2. duplicate records of a cell agree (same Q_count, same survivor set);
+  3. every survivor of those cells is EMPTY, either inline in the ledger or
+     by an EMPTY record in the committed recheck evidence
+     (certificates/recert_results.jsonl, written by recertify.py);
+  4. no survivor anywhere in row t is FOUND (that would be a valid Pisot).
+
+The universe is the one the workers and dashboard use (watch_status
+._expected_keys): d <= 37, 2 <= L <= 60, positive ceiling, L at most the
+certified cap table and the ASTRA exclusions.
+
+Output is docs/certified_rows.json, which the dashboard reads for its
+CERTIFIED lock. It is deterministic (no timestamps) and pins the input files
+by SHA-256, so anyone can rebuild it and compare:
+
+  python3 cluster/certify_rows.py           # rewrite docs/certified_rows.json
+  python3 cluster/certify_rows.py --check   # exit 1 if it is out of date
+"""
+import argparse
+import hashlib
+import json
+import os
+import sys
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PIPE = os.path.join(REPO, 'muse-resume', 'pipeline')
+sys.path.insert(0, PIPE)
+import watch_status as ws  # noqa: E402
+
+LEDGER = os.path.join(PIPE, 'q_search_results.jsonl')
+RECERT = os.path.join(REPO, 'certificates', 'recert_results.jsonl')
+OUT = os.path.join(REPO, 'docs', 'certified_rows.json')
+T_RANGE = range(2, 18)
+
+SCOPE = ('trace -2, units (|c0| = 1), d <= 37, caps_mode=certified '
+         '(claimed L-cap table + ASTRA exclusions), double-precision enum_q '
+         'with conservative margins. Same scope as '
+         'certificates/trace2_partial_certificate.json.')
+RULE = ('every universe cell has a ledger record; duplicate records agree; '
+        'every survivor EMPTY inline or by recheck evidence; no FOUND in the row')
+
+
+def capped(case, t, delta, L):
+    return L > ws._l_cap(case, t, delta, ws._degree_d(case, t, delta))
+
+
+def surv_key(case, t, delta, L, Q):  # same key as recertify.surv_key
+    return f'{case}|{t}|{delta}|{L}|' + ','.join(str(int(c)) for c in Q)
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _jsonl(path):
+    out = []
+    if not os.path.exists(path):
+        return out
+    with open(path) as f:
+        for n, line in enumerate(f, 1):
+            if line.strip():
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    raise SystemExit(f'{path}:{n}: not valid JSON')
+    return out
+
+
+def load_recert(rows):
+    """surv_key -> 'EMPTY' | 'FOUND' from recheck records (others ignored)."""
+    out = {}
+    for r in rows:
+        st = r.get('status')
+        if st not in ('EMPTY', 'FOUND'):
+            continue
+        k = surv_key(r['case'], r['t'], r['delta'], r['L'], r['Q'])
+        if r.get('key') not in (None, k):
+            raise SystemExit(f'recheck record key does not match its Q: {r.get("key")}')
+        out[k] = 'FOUND' if 'FOUND' in (st, out.get(k)) else 'EMPTY'
+    return out
+
+
+def certify(ledger_rows, recert, t_range=T_RANGE):
+    by_key = {}
+    for r in ledger_rows:
+        by_key.setdefault((r['case'], r['t'], r['delta'], r['L']), []).append(r)
+    rows, not_certified = [], []
+    for t in t_range:
+        expected = ws._expected_keys(t, capped)
+        missing = sorted(k for k in expected if k not in by_key)
+        conflicts, undecided, found = [], 0, 0
+        empty_inline = empty_recert = 0
+        digest = hashlib.sha256()
+        for key in sorted(k for k in by_key if k[1] == t):
+            recs = by_key[key]
+            status = {}  # Q tuple -> set of inline statuses across duplicates
+            shapes = set()
+            for r in recs:
+                qs = []
+                for s in r.get('survivors') or []:
+                    q = tuple(int(c) for c in s['Q'])
+                    status.setdefault(q, set()).add(s.get('lll_status') or 'MISSING')
+                    qs.append(q)
+                shapes.add((r.get('Q_count'), tuple(sorted(qs))))
+            if key in expected and len(shapes) > 1:
+                conflicts.append('%s_%d_d%d_L%d' % key)
+            for q, sts in sorted(status.items()):
+                rc = recert.get(surv_key(*key, q))
+                if 'FOUND' in sts or rc == 'FOUND':
+                    found += 1
+                    continue
+                if key not in expected:
+                    continue  # outside the universe: only FOUND matters
+                if 'EMPTY' in sts:
+                    empty_inline += 1
+                elif rc == 'EMPTY':
+                    empty_recert += 1
+                else:
+                    undecided += 1
+            if key in expected:
+                q_count = recs[0].get('Q_count')
+                digest.update(json.dumps([list(key), q_count, [list(q) for q in sorted(status)]],
+                                         separators=(',', ':')).encode())
+        entry = {'t': t, 'degrees': f'{2 * t + 2}-{2 * t + 4}', 'cells': len(expected),
+                 'cells_with_records': len(expected) - len(missing),
+                 'survivors': empty_inline + empty_recert + undecided,
+                 'empty_inline': empty_inline, 'empty_recheck': empty_recert,
+                 'undecided': undecided, 'found': found,
+                 'conflicting_cells': conflicts}
+        if expected and not missing and not conflicts and not undecided and not found:
+            entry['cells_sha256'] = digest.hexdigest()
+            rows.append(entry)
+        else:
+            reasons = []
+            if missing:
+                reasons.append(f'{len(missing)} cells without a ledger record')
+            if conflicts:
+                reasons.append(f'{len(conflicts)} cells with conflicting records')
+            if undecided:
+                reasons.append(f'{undecided} survivors undecided')
+            if found:
+                reasons.append(f'{found} survivors FOUND (valid Pisot: check by hand)')
+            entry['reason'] = '; '.join(reasons) or 'empty universe'
+            not_certified.append(entry)
+    return rows, not_certified
+
+
+def build(ledger=LEDGER, recert_path=RECERT):
+    ledger_rows = _jsonl(ledger)
+    recert_rows = _jsonl(recert_path)
+    rows, not_certified = certify(ledger_rows, load_recert(recert_rows))
+    rel = lambda p: os.path.relpath(p, REPO).replace(os.sep, '/')
+    return {
+        'generated_by': 'cluster/certify_rows.py',
+        'rule': RULE,
+        'scope': SCOPE,
+        'inputs': {
+            'ledger': {'path': rel(ledger), 'sha256': _sha256(ledger), 'records': len(ledger_rows)},
+            'recheck': ({'path': rel(recert_path), 'sha256': _sha256(recert_path),
+                         'records': len(recert_rows)} if os.path.exists(recert_path)
+                        else {'path': rel(recert_path), 'sha256': None, 'records': 0}),
+        },
+        'certified': rows,
+        'not_certified': not_certified,
+    }
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--check', action='store_true', help='fail if the output is out of date')
+    ap.add_argument('--ledger', default=LEDGER)
+    ap.add_argument('--recheck', default=RECERT)
+    ap.add_argument('--out', default=OUT)
+    a = ap.parse_args(argv)
+    text = json.dumps(build(a.ledger, a.recheck), indent=1) + '\n'
+    if a.check:
+        cur = open(a.out).read() if os.path.exists(a.out) else ''
+        if cur != text:
+            print(f'{a.out} is out of date: run python3 cluster/certify_rows.py', file=sys.stderr)
+            return 1
+        print('certified_rows.json matches the committed ledger and recheck evidence')
+        return 0
+    with open(a.out, 'w', newline='\n') as f:
+        f.write(text)
+    doc = json.loads(text)
+    print('certified t =', [r['t'] for r in doc['certified']])
+    for r in doc['not_certified']:
+        print(f"  t={r['t']}: {r['reason']}")
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

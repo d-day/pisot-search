@@ -225,44 +225,46 @@ const clean = {
   A_12_d0_L2: {undecided: 0, valid: 0, rows: 1, fingerprint: 'a'},
   B_12_d1_L2: {undecided: 0, valid: 0, rows: 1, fingerprint: 'b'},
 };
+// Live feeds alone never certify, however clean they look.
 let cert = mergeCertificateByT([certFeed(clean)]).get(12);
-assert.strictEqual(certificateState(cert), 'certified');
+assert.strictEqual(certificateState(cert), 'open');
+assert.strictEqual(certificateState(cert, undefined), 'open');
+
+// The lock comes only from a certified_rows.json entry that passes the
+// row-level sanity checks.
+const goodRow = {t: 12, cells: 26, cells_with_records: 26, survivors: 3,
+                 empty_inline: 2, empty_recheck: 1, undecided: 0, found: 0,
+                 cells_sha256: 'ab'.repeat(32)};
+let rows = certifiedRowsMap({certified: [goodRow]});
+assert.strictEqual(certificateState(cert, rows.get(12)), 'certified');
+assert.strictEqual(certificateState(undefined, rows.get(12)), 'certified');
+for (const bad of [
+  {...goodRow, undecided: 1}, {...goodRow, found: 1},
+  {...goodRow, cells_with_records: 25}, {...goodRow, cells_sha256: undefined},
+  {...goodRow, cells: 0}, {...goodRow, t: '12'},
+]) {
+  assert.strictEqual(certifiedRowsMap({certified: [bad]}).size, 0, JSON.stringify(bad));
+}
+assert.strictEqual(certifiedRowsMap(null).size, 0);
+assert.strictEqual(certifiedRowsMap({not_certified: [goodRow]}).size, 0);
 
 // Identical baseline records from another proof feed dedupe, not duplicate.
 cert = mergeCertificateByT([certFeed(clean), certFeed(clean)]).get(12);
-assert.strictEqual(certificateState(cert), 'certified');
 assert.strictEqual(cert.record_count, 2);
 
-// Enumeration complete with undecided survivors is not certified.
+// Enumeration complete with undecided survivors shows the undecided count.
 const undecided = JSON.parse(JSON.stringify(clean));
 undecided.A_12_d0_L2.undecided = 22;
 cert = mergeCertificateByT([certFeed(undecided)]).get(12);
 assert.strictEqual(certificateState(cert), 'undecided');
 assert.strictEqual(cert.undecided, 22);
 
-// Missing ledger record, duplicate row, outside row, valid survivor and
-// conflicting fingerprints each block certification.
-assert.strictEqual(certificateState(
-  mergeCertificateByT([certFeed(clean, {outside_rows: 3})]).get(12)),
-  'certified');
-for (const bad of [
-  certFeed({A_12_d0_L2: clean.A_12_d0_L2}),
-  certFeed(clean, {duplicate_rows: 1}),
-  certFeed(clean, {outside_undecided: 1}),
-  certFeed(clean, {outside_valid: 1}),
-  certFeed({A_12_d0_L2: {...clean.A_12_d0_L2, valid: 1},
-            B_12_d1_L2: clean.B_12_d1_L2}),
-]) {
-  assert.notStrictEqual(
-    certificateState(mergeCertificateByT([bad]).get(12)), 'certified');
-}
 const conflict = JSON.parse(JSON.stringify(clean));
 conflict.A_12_d0_L2.fingerprint = 'different';
 cert = mergeCertificateByT([certFeed(clean), certFeed(conflict)]).get(12);
 assert.strictEqual(cert.conflicts, 1);
-assert.notStrictEqual(certificateState(cert), 'certified');
 
-// A test/speculative feed can never certify a proof row.
+// A test/speculative feed never contributes proof evidence.
 const testFeed = certFeed(clean);
 testFeed.data.run_mode = 'test';
 assert.strictEqual(mergeCertificateByT([testFeed]).size, 0);
@@ -308,7 +310,7 @@ def test_dashboard_contract():
     assert defs, 'ACTION_DEFS not found'
     funcs = []
     for name in ('mergeCertificateByT', 'certificateState',
-                 'mergeActionCounts'):
+                 'certifiedRowsMap', 'mergeActionCounts'):
         m = re.search(r'function %s\(.*?^\}\n' % name, html, re.S | re.M)
         assert m, f'{name} not found in dashboard.html'
         funcs.append(m.group(0))

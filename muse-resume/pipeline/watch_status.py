@@ -212,7 +212,53 @@ def _expected_keys(t, capped):
     return keys
 
 
-def certificate_by_t(rows, done_keys, capped):
+# Recheck evidence (recertify.py output). A survivor the inline check left
+# undecided counts as settled once any recheck record says EMPTY (or FOUND).
+# Read from the node data dir (PISOT_RECERT_RESULTS, set by run.sh), beside
+# the ledger, and the committed evidence in certificates/.
+RECERT_PATHS = [p for p in (
+    os.environ.get('PISOT_RECERT_RESULTS'),
+    os.path.join(BASE, 'recert_results.jsonl'),
+    os.path.join(os.path.dirname(os.path.dirname(BASE)), 'certificates',
+                 'recert_results.jsonl'),
+) if p]
+_recert_cache = {}
+
+
+def recert_resolved(paths=None):
+    """{survivor key -> 'EMPTY'|'FOUND'} from recheck evidence files.
+    Keys match recertify.surv_key. Missing or torn files are skipped."""
+    out = {}
+    for path in (RECERT_PATHS if paths is None else paths):
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        sig = (st.st_mtime_ns, st.st_size)
+        cached = _recert_cache.get(path)
+        if not cached or cached[0] != sig:
+            found = {}
+            with open(path) as f:
+                for line in f:
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        continue
+                    if r.get('status') in ('EMPTY', 'FOUND') and r.get('key'):
+                        if found.get(r['key']) != 'FOUND':
+                            found[r['key']] = r['status']
+            cached = _recert_cache[path] = (sig, found)
+        for k, v in cached[1].items():
+            if out.get(k) != 'FOUND':
+                out[k] = v
+    return out
+
+
+def _surv_key(key, q):
+    return '%s|%d|%d|%d|' % key + ','.join(str(int(c)) for c in q)
+
+
+def certificate_by_t(rows, done_keys, capped, resolved=None):
     """Per-t certificate evidence from this node's ledger + done markers.
 
     A row is not certified merely because enumeration reached 100%. The
@@ -221,8 +267,18 @@ def certificate_by_t(rows, done_keys, capped):
     only when every expected task is done, every expected task has a
     ledger record, and undecided/valid/duplicate counts are zero
     (including unresolved survivors in rows outside the universe).
-    Missing/BUDGET_EXCEEDED/ERROR LLL statuses are undecided, never dead.
+    Missing/BUDGET_EXCEEDED/ERROR LLL statuses are undecided, never dead,
+    unless `resolved` (recheck evidence, see recert_resolved) settles them.
+    This feed only drives the dashboard's undecided counts; the CERTIFIED
+    lock comes from docs/certified_rows.json (cluster/certify_rows.py).
     """
+    resolved = resolved or {}
+
+    def _status(key, s):
+        st = s.get('lll_status')
+        if st in ('EMPTY', 'FOUND'):
+            return st
+        return resolved.get(_surv_key(key, s.get('Q') or ()), str(st or 'MISSING'))
     out = []
     for t in range(8, 18):
         expected = _expected_keys(t, capped)
@@ -241,14 +297,13 @@ def certificate_by_t(rows, done_keys, capped):
                 # in them do.
                 outside_rows += 1
                 for surv in r.get('survivors', []):
-                    status = surv.get('lll_status')
+                    status = _status(key, surv)
                     if status == 'FOUND':
                         outside_valid += 1
                     elif status != 'EMPTY':
                         outside_undecided += 1
                 continue
-            statuses = [str(s.get('lll_status') or 'MISSING')
-                        for s in r.get('survivors', [])]
+            statuses = [_status(key, s) for s in r.get('survivors', [])]
             label = f'{key[0]}_{t}_d{key[2]}_L{key[3]}'
             rec = records.get(label)
             if rec is None:
@@ -558,7 +613,8 @@ def collect_state():
         'inactive_checkpoints': inactive,
         'coverage_by_t': cov_by_t,
         'coverage_cells': coverage_cells,
-        'certificate_by_t': certificate_by_t(rows, done_keys, capped),
+        'certificate_by_t': certificate_by_t(rows, done_keys, capped,
+                                             recert_resolved()),
         'run_mode': normalize_run_mode(),
     }
 
