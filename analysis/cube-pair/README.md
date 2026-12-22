@@ -1,10 +1,11 @@
 # Cube-pair pruning for trace −2 B1 (ASTRA proposal) — evaluation
 
-**Status: experimental, for test runs only.** The cut is now built into `enum_q.c` but stays
-off unless `ENUM_Q_CUBE_PAIR` is set, and the worker refuses to start proof work while it
-is set. With it unset, `enum_q` gives byte-identical output to the build before it. See
-[Measuring it in a test run](#measuring-it-in-a-test-run). `cube-pair.patch` and `bench/`
-are the original evaluation, kept as they were.
+**Status: experimental, for test runs only.** The cut is built into `enum_q.c` but stays off
+unless `ENUM_Q_CUBE_PAIR` is set. The worker refuses proof work while it is set.
+
+- With it unset, `enum_q` gives byte-identical output to the build before it.
+- [Measuring it in a test run](#measuring-it-in-a-test-run) says how to compare runs.
+- `cube-pair.patch` and `bench/` are the original evaluation, kept as they were.
 
 ## What it is
 
