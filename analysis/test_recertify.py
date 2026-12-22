@@ -93,6 +93,20 @@ def test_found_settles_even_when_the_budget_runs_out():
     none = pisot_solver.certify_Q_simplex('A', 1, Q1, trace_k=1, use_astra=False,
                                           max_nodes=first['bb_nodes'] - 1)
     assert none['status'] == 'BUDGET_EXCEEDED' and none['pisot_solutions'] == [], none
+    # A certificate counts solutions, so it refuses a FOUND from an unfinished search.
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'cluster'))
+    import generate_certificates as gc
+    real = pisot_solver.certify_Q_simplex
+    item = {'case': 'A', 't': 6, 'delta': 1, 'L': 1, 'd': 16, 'Q': Q1, 'trace_k': 1, 'F0': 3.0, 'LB': 2.8}
+    assert gc._certify_one_survivor(item)['status'] == 'FOUND'
+    pisot_solver.certify_Q_simplex = lambda *a, **kw: real(*a, use_astra=False, max_nodes=first['bb_nodes'], **kw)
+    try:
+        gc._certify_one_survivor(item)
+        raise AssertionError('an unfinished FOUND was accepted for a certificate')
+    except RuntimeError as e:
+        assert 'before finishing' in str(e), e
+    finally:
+        pisot_solver.certify_Q_simplex = real
     # Without a solution nothing changes: EMPTY means the box was finished.
     r = pisot_solver.certify_Q_simplex('A', 1, Q_HARD, use_astra=False, max_nodes=1, first_hit=True)
     assert r['status'] == 'BUDGET_EXCEEDED' and r['search_complete'] is False, r

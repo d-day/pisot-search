@@ -107,6 +107,11 @@ def _certify_one_survivor(item):
     res = pisot_solver.certify_Q_simplex(
         item['case'], item['delta'], item['Q'], trace_k=item['trace_k']
     )
+    # A certificate counts the solutions, so the search must have been finished. A FOUND
+    # from a search cut by its budget lists only what was seen up to there.
+    if res['status'] == 'FOUND' and res.get('search_complete') is False:
+        raise RuntimeError(f"the check of {item['case']}{item['t']} d{item['delta']} L{item['L']} "
+                           f"Q={item['Q']} found a solution but ran out of budget before finishing")
     return {
         'case': item['case'], 't': item['t'], 'delta': item['delta'],
         'L': item['L'], 'd': item['d'], 'Q': item['Q'],

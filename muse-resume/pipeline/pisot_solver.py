@@ -307,7 +307,8 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, f
     if F0 <= 0:
         return {'status': 'EMPTY', 'd': d, 'L': L, 'F0': float(F0), 'lat_vol': 0.0,
                 'lll_box': 0, 'bb_nodes': 0, 'leaves_checked': 0,
-                'pisot_solutions': [], 'simplex_points': 0, 'elapsed': time.time() - t0}
+                'pisot_solutions': [], 'simplex_points': 0, 'search_complete': True,
+                'elapsed': time.time() - t0}
 
     r_const, M = [], []
     weights = [w for _, w in orbits]
@@ -358,7 +359,8 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, f
     if box_pts == 0:
         return {'status': 'EMPTY', 'd': d, 'L': L, 'F0': float(F0), 'lat_vol': lat_vol,
                 'lll_box': 0, 'bb_nodes': 0, 'leaves_checked': 0,
-                'pisot_solutions': [], 'simplex_points': 0, 'elapsed': time.time() - t0}
+                'pisot_solutions': [], 'simplex_points': 0, 'search_complete': True,
+                'elapsed': time.time() - t0}
 
     # Order coordinates narrowest-first for fastest branch-and-bound pruning
     order = sorted(range(dim), key=lambda k: (ranges[k][1] - ranges[k][0], k))
