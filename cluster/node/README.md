@@ -12,6 +12,8 @@ Behaviour comes from one config file, `/etc/pisot/node.env`
 | `update.sh` | Safe self-update. Holds back an update that would discard in-flight work. |
 | `run.sh` | Starts the worker, status feed and cost guard; forwards stop signals; reports how it ended. |
 | `wind_down.py` | Grace period before an out-of-work node powers off; sends the notice with the time and cost. |
+| `node_watch.py` | Sidecar: spot interruption and disk-space notices. |
+| `fleet_done.py` | Picks the one node that announces the whole fleet's job is finished. |
 | `test_update.py` | Tests for `update.sh` using throw-away git repos. |
 | `test_run.sh`, `test_run_budget.sh` | Tests for how `run.sh` starts and ends, with stub commands. |
 | `test_notices.py` | Tests for the phone notices, the grace period and the budget warnings. |

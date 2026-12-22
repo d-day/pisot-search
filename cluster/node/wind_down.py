@@ -108,7 +108,9 @@ def run(a, now=time.time, sleep=time.sleep, notify=pisot_ntfy.send, log=print):
         if staying():
             log('stay file present: countdown paused')
             title, body = stay_notice(a, headline)
-            notify(title, body, priority='low', tags='pause_button')
+            first = headline is not None   # the first notice carries the reason's priority
+            notify(title, body, priority=a.priority if first else 'low',
+                   tags=a.tags if first else 'pause_button')
             headline = None
             while staying():
                 if hit():
@@ -122,7 +124,9 @@ def run(a, now=time.time, sleep=time.sleep, notify=pisot_ntfy.send, log=print):
         title, body = countdown_notice(a, headline, mins, cost,
                                        capped, float(spent) if spent is not None else None, t)
         log(f'{title} | ' + body.replace('\n', ' | '))
-        notify(title, body, priority='default', tags='hourglass')
+        first = headline is not None
+        notify(title, body, priority=a.priority if first else 'default',
+               tags=a.tags if first else 'hourglass')
         headline = None
         deadline = t + mins * 60
         while now() < deadline:
@@ -139,6 +143,8 @@ def parse(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--headline', default='out of work', help='why: "job done", "idle", ...')
     ap.add_argument('--detail', default='', help='one short line for the first notice')
+    ap.add_argument('--priority', default='default', help='ntfy priority of the first notice')
+    ap.add_argument('--tags', default='hourglass', help='ntfy tags of the first notice')
     ap.add_argument('--grace-min', type=int, default=30)
     ap.add_argument('--hourly-usd', type=float, default=0.0)
     ap.add_argument('--budget-usd', type=float, default=0.0)

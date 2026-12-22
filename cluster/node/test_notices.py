@@ -23,7 +23,11 @@ for p in (os.path.join(ROOT, 'muse-resume', 'pipeline'), HERE, os.path.join(ROOT
 
 import pisot_ntfy  # noqa: E402
 import wind_down  # noqa: E402
+import node_watch  # noqa: E402
+import fleet_done  # noqa: E402
 import gcp_budget_guard as guard  # noqa: E402
+from s3_queue import S3WorkQueue  # noqa: E402
+from test_s3_queue import Bucket  # noqa: E402
 
 
 class FakeOpener:
@@ -287,6 +291,109 @@ class TestBudgetGuard(unittest.TestCase):
              mock.patch.object(guard, 'watch_budget') as wb:
             guard.main()
         self.assertEqual(wb.call_args[0][2], '')
+
+
+class FakeMetadata:
+    """Answers like a cloud metadata service. `routes` maps (method, url suffix)
+    to a list of (status, body); the last entry repeats."""
+    def __init__(self, routes):
+        self.routes, self.calls = routes, []
+
+    def __call__(self, method, url, headers=None, timeout=2.0):
+        self.calls.append((method, url))
+        for (m, suffix), answers in self.routes.items():
+            if m == method and url.endswith(suffix):
+                return answers.pop(0) if len(answers) > 1 else answers[0]
+        return 0, ''
+
+
+class NoDisk:
+    def check(self):
+        return None
+
+
+class TestNodeWatch(unittest.TestCase):
+    def watch(self, routes, loops=6):
+        sent = []
+        a = node_watch.parse(['--data', tempfile.gettempdir(), '--spot-every', '5'])
+        cloud = node_watch.Cloud(FakeMetadata(routes))
+        node_watch.run(a, cloud=cloud, disk=NoDisk(), sleep=lambda s: None,
+                       notify=lambda t, b, **k: sent.append((t, b, k.get('priority'))),
+                       max_loops=loops)
+        return cloud, sent
+
+    AWS_TOKEN = {('PUT', '/latest/api/token'): [(200, 'tok')]}
+
+    def test_aws_stop(self):
+        routes = dict(self.AWS_TOKEN)
+        routes[('GET', '/spot/instance-action')] = [
+            (404, ''), (404, ''), (200, '{"action": "stop", "time": "2026-12-22T14:35:00Z"}')]
+        cloud, sent = self.watch(routes)
+        self.assertEqual(cloud.kind, 'aws')
+        self.assertEqual(len(sent), 1)   # once, though later polls still see it
+        title, body, prio = sent[0]
+        self.assertEqual((title, prio), ('spot interruption', 'high'))
+        for want in ('AWS will stop it', 'at 14:35 UTC', 'restarts it when'):
+            self.assertIn(want, body)
+
+    def test_aws_terminate(self):
+        routes = dict(self.AWS_TOKEN)
+        routes[('GET', '/spot/instance-action')] = [
+            (200, '{"action": "terminate", "time": "2026-12-22T14:35:00Z"}')]
+        _, sent = self.watch(routes)
+        self.assertIn('It will not come back', sent[0][1])
+
+    def test_gcp_preempted(self):
+        routes = {('GET', '/instance/id'): [(200, '123')],
+                  ('GET', '/instance/preempted'): [(200, 'FALSE'), (200, 'TRUE')]}
+        cloud, sent = self.watch(routes)
+        self.assertEqual(cloud.kind, 'gcp')
+        self.assertEqual([s[0] for s in sent], ['spot interruption'])
+        self.assertIn('GCP is preempting it', sent[0][1])
+
+    def test_no_cloud_no_spot_polling(self):
+        meta = FakeMetadata({})
+        cloud = node_watch.Cloud(meta)
+        n = len(meta.calls)
+        self.assertIsNone(cloud.kind)
+        self.assertIsNone(cloud.interruption())
+        self.assertEqual(len(meta.calls), n)
+
+    def test_disk_warns_once_and_rearms(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        marker = os.path.join(d, 'disk_alert_sent')
+        dw = node_watch.DiskWatch(d, 10, marker)
+        use = lambda pct: (lambda path: SimpleNamespace(total=100 * 2**30, free=pct * 2**30))
+        self.assertIsNone(dw.check(use(50)))
+        title, body = dw.check(use(5))
+        self.assertEqual(title, 'disk nearly full')
+        self.assertIn('5.0 GB free (5%)', body)
+        self.assertIsNone(dw.check(use(8)))      # still low: no repeat
+        self.assertTrue(os.path.exists(marker))
+        # a restart remembers it was sent
+        self.assertIsNone(node_watch.DiskWatch(d, 10, marker).check(use(5)))
+        self.assertIsNone(dw.check(use(20)))     # recovered: re-armed
+        self.assertFalse(os.path.exists(marker))
+        self.assertIsNotNone(dw.check(use(4)))
+
+
+class TestFleetDone(unittest.TestCase):
+    def test_first_node_wins(self):
+        b = Bucket()
+        for k in ('A_12_1_4', 'B_12_1_4', 'B_13_1_4'):
+            b.objs[f'queue/t12-13/done/{k}.json'] = (b'{}', '"0"')
+        q1 = S3WorkQueue('s3://bucket/queue/t12-13', client=b)
+        q2 = S3WorkQueue('s3://bucket/queue/t12-13', client=b)
+        self.assertEqual(fleet_done.claim(q1, 'aws-east2'), (True, 3))
+        self.assertEqual(fleet_done.claim(q2, 'aws-west2'), (False, 3))
+        body = json.loads(b.objs['queue/t12-13/fleet/finished.json'][0])
+        self.assertEqual(body['node'], 'aws-east2')
+        self.assertEqual(q1.list_done(), {'A_12_1_4', 'B_12_1_4', 'B_13_1_4'})  # not a task
+
+    def test_errors_exit_2(self):
+        with mock.patch.object(fleet_done, 'S3WorkQueue', side_effect=RuntimeError('no aws')):
+            self.assertEqual(fleet_done.main(['--s3-queue', 's3://b/q']), 2)
 
 
 if __name__ == '__main__':
