@@ -83,7 +83,7 @@ To see that the steps work without measuring anything, shorten the lease and the
 
 ```
 python3 cluster/ops/readiness.py --nodes steady,preempted,crashed --t 10 --run-id ready-quick-1 \
-    --lease-ttl 60 --preempt-at 2 --preempt-for 1 --crash-at 3 --stop-at 6 --budget 1 --keep 10
+    --lease-ttl 60 --preempt-at 2 --preempt-for 1 --crash-at 3 --stop-at 6 --budget 1 --keep 30
 ```
 
 `--lease-ttl` is passed to the nodes as `PISOT_TEST_LEASE_TTL` (test runs only; proof runs always use 1800 s)
