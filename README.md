@@ -50,6 +50,30 @@ Computational and analytic research into **minimal-degree irreducible Pisot poly
 
 ---
 
+## Glossary: How the Search Is Organised
+
+The labels below (A, B, δ, $t$, $L$, …) look like codes, but each marks one way the search is split into pieces.
+
+**The idea.** We look for a monic integer polynomial $P$ of degree $d$ and trace −2 with exactly one root outside the unit circle. Searching $P$'s coefficients directly is hopeless. Instead, following Smyth and Boyd, $P$ is combined with its reversal $P^*$. The result is a symmetric polynomial whose roots lie on the unit circle in conjugate pairs. The substitution $y = z + 1/z + 2$ folds it in half into a smaller polynomial $Q(y)$ whose roots are all real and positive. The search enumerates candidate $Q$s and then asks whether any genuine $P$ folds down to each one.
+
+| Label | Meaning |
+|---|---|
+| $d$ | Degree of the polynomial $P$ being hunted. The trace −2 search covers $d \le 37$. |
+| $t$ (half-degree) | Degree of the folded polynomial $Q$, about $d/2$. One dashboard row per $t$. |
+| Case A / Case B | The two shapes the folded combination can take. In case A it has a forced root at $z = 1$ (a factor $z - 1$); in case B it does not. That factor costs one degree: $d = 2t + \delta + 3$ in case A, $d = 2t + \delta + 2$ in case B. |
+| δ (0 or 1) | Whether there is also a forced root at $z = -1$ (a factor $z + 1$). δ = 1 adds one to the degree. Together, case and δ cover both odd and even $d$ for each $t$. |
+| $L$ | Leading coefficient of $Q$, a positive integer. Larger $L$ means a larger enumeration. Above the certified $L$-caps (✕ on the dashboard) it is excluded outright. |
+| Ceiling | Bound on the size of $Q$'s other coefficients, determined by $t$, $L$, the case, δ and the trace. It limits the enumeration. |
+| Cell (task) | One combination (case, $t$, δ, $L$), for example **A13 δ1 L2**. The unit of work a node claims and completes. |
+| Quadrant | Each dashboard square is one ($t$, $L$) pair split into its four (case, δ) cells: Aδ0, Aδ1, Bδ0, Bδ1. |
+| Survivor | A candidate $Q$ that passes the fast (AM-GM and parity) filters, so it cannot be discarded cheaply. |
+| EMPTY / FOUND / undecided | Result of checking a survivor for a genuine $P$. **EMPTY**: none exists, so the survivor is ruled out. **FOUND**: a valid Pisot polynomial, which would disprove the conjecture (none has been found). **Undecided** (`BUDGET_EXCEEDED`): the check ran out of budget, so nothing is ruled out yet. |
+| Certified row | A value of $t$ where every cell is done and every survivor is EMPTY. Listed in [`docs/certified_rows.json`](docs/certified_rows.json), built by `cluster/certify_rows.py` (see [`certificates/README.md`](certificates/README.md)). |
+
+**Example, $t = 13$.** Cells give degree 28 (B δ0), 29 (A δ0 and B δ1) and 30 (A δ1). So **A13 δ1 L2** means: degree-30 candidates whose folded polynomial has both forced roots (at 1 and −1) and the smallest leading coefficient, 2.
+
+---
+
 ## What We've Cleared Through Brute Force
 
 ### Trace −1
