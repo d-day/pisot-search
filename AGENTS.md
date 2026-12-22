@@ -66,6 +66,12 @@ Exceptions:
 
 Apply the style to new documents, and to living documents (this file, `README.md`, `docs/CONTROL_SUMMARY.md`) when you next edit them.
 
+## Development environment
+
+- **Read first:** before running commands on the operator's Windows/WSL laptop or on cloud nodes, read [docs/DEV_ENVIRONMENT.md](docs/DEV_ENVIRONMENT.md).
+- **What it covers:** traps already paid for: which shell has `aws`, Python and git, quoting through `wsl.exe`, worktrees that WSL git cannot read, and reading cloud timestamps.
+- **Add new traps:** when you hit a new environment problem and work around it, add it there in the same symptom / cause / fix form.
+
 ## Reporting results
 
 - **Ground truth:** check progress against `muse-resume/pipeline/q_search_results.jsonl` on an up-to-date `origin/main`. Summaries in `docs/` are dated snapshots and go stale.
