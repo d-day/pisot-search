@@ -1131,7 +1131,13 @@ function renderAll(gcp, aws) {
    others are named in tooltip/detail. Excluded staircase: branch-cap
    thresholds THR[t], quadrants excluded Bδ1, Bδ0, Aδ1, Aδ0; live active/done
    state overrides the staircase. coverage_cells in a feed overrides all. */
+// First excluded L. t=8-11: branch-cap table; t>=12: Astra's exclusions. The
+// same limits the workers use (checked in analysis/test_test_runs.py).
 const HEAT_ASTRA_EXCL = {
+  '8|B0':10,'8|B1':10,'8|A0':7,'8|A1':7,
+  '9|B0':10,'9|B1':10,'9|A0':7,'9|A1':7,
+  '10|B0':10,'10|B1':11,'10|A0':10,'10|A1':10,
+  '11|B0':11,'11|B1':11,'11|A0':10,'11|A1':10,
   '12|B0':9,'12|B1':8,'12|A0':9,'12|A1':8,
   '13|B0':9,'13|B1':9,'13|A0':9,'13|A1':9,
   '14|B0':10,'14|B1':10,'14|A0':10,'14|A1':10,
