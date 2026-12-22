@@ -39,9 +39,9 @@ Review these first. If one is wrong, the search may have skipped a real Pisot po
 - **Claim:** in Case B with δ = 1, charging the endpoint at −1 against the energy budget excludes whole branches from their first coefficient.
 - **Used:** `enum_q` v0.6.1 (commit `1129285`), on by default in B1 (`ed_init`, `ed_cut`; `ENUM_Q_ENDPOINT_DUAL=0` disables).
 - **Read:** [docs/ASTRA-early.md](ASTRA-early.md).
-- **Check:** `python certify.py` inside `docs/ASTRA-early.zip`.
+- **Check:** `python certify.py` inside `docs/ASTRA-early.zip`, and `python3 analysis/astra/ed_check.py engine`, `premises` (the C code compared with exact arithmetic call by call, and the inequality tested on real Pisot polynomials).
 - **Gap:** the C version uses floating point with a margin (`val < -1e-6`). Check that the margin covers the rounding error.
-- **Status:** not reviewed.
+- **Status:** reviewed 2026-12-22 by Fable, no gap found: [reviews/A3_endpoint_dual.md](reviews/A3_endpoint_dual.md). The margin covers the rounding error about 750,000 times over (measured on 312,345 values, not proved). A second reviewer from another model is still wanted.
 
 ### 4. L = 1 uniqueness — PR [#5](https://github.com/d-day/pisot-search/pull/5), §3
 
@@ -131,3 +131,4 @@ Lower priority. These are unrefereed results, not inputs to the search.
 | 2026-12-22 | A.2 ASTRA exact verifier | Fable | No gap found. Two assertion-dependent checks hardened. Second reviewer still wanted | [reviews/A2_astra_exact_verifier.md](reviews/A2_astra_exact_verifier.md) |
 | 2026-12-22 | A.1 ASTRA whole-branch L caps | Fable | No gap found. Found that the older caps used at t ≤ 11 are unproven (new item 10) and replaced them with 81 certificates. Second reviewer still wanted | [reviews/A1_astra_L_caps.md](reviews/A1_astra_L_caps.md) |
 | 2026-12-22 | A.4 L = 1 uniqueness | Fable | No gap found. Enumeration redone separately, same result on all 16,085 cases. Second reviewer still wanted | [reviews/A4_L1_uniqueness.md](reviews/A4_L1_uniqueness.md) |
+| 2026-12-22 | A.3 ASTRA endpoint-dual cut for B1 | Fable | No gap found. The C code never cut where exact arithmetic did not, in 28,395 calls; its rounding error is far below its margin. Second reviewer still wanted | [reviews/A3_endpoint_dual.md](reviews/A3_endpoint_dual.md) |
