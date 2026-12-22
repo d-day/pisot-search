@@ -450,10 +450,11 @@ def test_two_runs_at_once():
                          'aws': {'AWS-E1': a.feed(ms, action_feed={'counts': {'split': 3}})}}, **kw)
         proof = _as_feed(ws.collect_state(), NOW)
         only_b = feeds(NOW, aws={'AWS-E1': proof})
-        pages = render(feeds(NOW), only_b)
+        pages = render(feeds(NOW), only_b, feeds(NOW, hover='bench-1'), feeds(NOW + 1000),
+                       feeds(NOW, gcp=proof))
         if pages is None:
             return
-        both, one = pages
+        both, one, hovered, redrawn, ended = pages
         # Numbered by start time, whichever feed comes first.
         first, second = both['boxes']
         assert (first['name'], second['name']) == ('TEST 1', 'TEST 2')
@@ -471,6 +472,15 @@ def test_two_runs_at_once():
         # When one ends, the other keeps its number and color.
         (left,) = one['boxes']
         assert (left['name'], left['color']) == ('TEST 2', second['color'])
+        # The mouse on a run's tag opens its description. It stays open when the page
+        # redraws, and closes with the run.
+        assert second['about'] == 'bench-1' != first['about'], (first['about'], second['about'])
+        assert not both['tip'] and not ended['tip'], (both['tip'], ended['tip'])
+        assert hovered['tip'] == redrawn['tip'], redrawn['tip']
+        for text in ('TEST 2 · Benchmark', 'Measures speed', 'on t=8-10', '<b>Runs on:</b> GCP<',
+                     'Counts toward nothing'):
+            assert text in hovered['tip'], (text, hovered['tip'])
+        assert '<b>x' not in hovered['tip']
     print('[ok] two runs at once: own rows, box, counts and color; numbers stay put')
 
 

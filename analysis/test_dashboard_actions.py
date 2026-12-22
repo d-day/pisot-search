@@ -440,7 +440,7 @@ def test_dashboard_contract():
     # Test row label: t= aligned left, TEST aligned right in the label
     # column, slots stay fixed-width (Drew, 2026-12-22).
     assert ('<span class="test-label"><span>t=${t}</span>'
-            '<span class="test-tag">${run.name}${differ ? \'!\' : \'\'}</span></span>') in html
+            '<span class="test-tag" title="" data-test-about="${run.id}">${run.name}${differ ? \'!\' : \'\'}</span></span>') in html
     assert '.rowlabel .test-label{display:flex;justify-content:space-between' in html
     # Exclusions stay in on the test row, taken from the run's own cell list
     # (behaviour checked in analysis/test_test_runs.py).

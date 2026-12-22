@@ -172,7 +172,9 @@ A `TEST 1` row under the normal one, for each t of the run. A second run at the 
 `TEST 2`, in its own color.
 
 Each run also has a Testing Checkpoints box, with what kind of test it is, its rows again,
-the cells it is working on and its own event counts. Production
+the cells it is working on and its own event counts. Point at the kind (or tap it), or at the
+`TEST` tag of a row, to read what the run tests, on which cells, and how its answers are judged.
+The texts are `TEST_ABOUT` in `docs/dashboard.html`. Production
 Checkpoints and the counts under the heatmap are proof work only.
 
 A row is drawn by the same code, so colors, exclusions,
