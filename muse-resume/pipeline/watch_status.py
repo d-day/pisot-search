@@ -14,7 +14,9 @@ Usage:
   python3 watch_status.py --s3-uri s3://<status-bucket>/status_aws.json --ntfy-topic <topic> --ntfy-alerts-only
 """
 import argparse
+import base64
 import glob
+import gzip
 import hashlib
 from reconcile import Exclusions
 import json
@@ -22,7 +24,10 @@ import math
 import os
 import platform
 import re
+import select
 import shutil
+import socket
+import ssl
 import subprocess
 import threading
 import time
@@ -932,25 +937,29 @@ def send_ntfy(topic, text, title=None, priority='default'):
         return resp.status
 
 
-def upload_gcs(local_path, gcs_uri, content_type='application/json', timeout=15):
+def upload_gcs(local_path, gcs_uri, content_type='application/json', timeout=15,
+               content_encoding=None):
     gcloud = shutil.which('gcloud') or os.path.expanduser('~/google-cloud-sdk/bin/gcloud')
     if not (gcloud and os.path.exists(gcloud)):
         return False
     r = subprocess.run(
         [gcloud, 'storage', 'cp', local_path, gcs_uri,
-         '--cache-control=no-cache, max-age=0', f'--content-type={content_type}', '--quiet'],
+         '--cache-control=no-cache, max-age=0', f'--content-type={content_type}', '--quiet']
+        + ([f'--content-encoding={content_encoding}'] if content_encoding else []),
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout, check=False,
     )
     return r.returncode == 0
 
 
-def upload_s3(local_path, s3_uri, content_type='application/json', timeout=15):
+def upload_s3(local_path, s3_uri, content_type='application/json', timeout=15,
+              content_encoding=None):
     aws = shutil.which('aws') or os.path.expanduser('~/.local/bin/aws')
     if not (aws and os.path.exists(aws)):
         return False
     r = subprocess.run(
         [aws, 's3', 'cp', local_path, s3_uri,
-         '--cache-control', 'no-cache, max-age=0', '--content-type', content_type, '--only-show-errors'],
+         '--cache-control', 'no-cache, max-age=0', '--content-type', content_type, '--only-show-errors']
+        + (['--content-encoding', content_encoding] if content_encoding else []),
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout, check=False,
     )
     return r.returncode == 0
@@ -1189,9 +1198,10 @@ def _s3_putter(s3_uri):
     except Exception:
         return None
 
-    def put(text):
-        client.put_object(Bucket=bucket, Key=key, Body=text.encode('utf-8'),
+    def put(gz):
+        client.put_object(Bucket=bucket, Key=key, Body=gz,
                           ContentType='application/json',
+                          ContentEncoding='gzip',
                           CacheControl='no-cache, max-age=0')
         return True
     return put
@@ -1281,6 +1291,260 @@ class Publisher:
                 self._cv.notify_all()
 
 
+_WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+
+# Fields of the full status that change every second, plus the small ones
+# the dashboard needs to render a node card from a pulse alone. The heavy
+# parts (coverage_cells, certificate_by_t, history, inactive checkpoints)
+# change only when a cell finishes and travel in the full upload, which is
+# sent immediately when they change (see main()).
+PULSE_FIELDS = (
+    'updated_ts', 'updated_ms', 'host', 'vcpus', 'elapsed_sec',
+    'cum_elapsed_sec', 'est_usd', 'cum_usd', 'current_nps', 'cpu_pct',
+    'completed_tasks', 'session_completed', 'surv_done', 'surv_active',
+    'dead_pisots', 'valid_pisots', 'valid_cells', 'budget_cap_usd',
+    'pending_lll', 'active_nodes', 'run_mode', 'active_tasks', 'tick_ms')
+PULSE_RECENT = 8
+
+
+def pulse_payload(full, feed, interval, period):
+    """The per-second pulse for the relay: a subset of the full status."""
+    p = {k: full[k] for k in PULSE_FIELDS if k in full}
+    af = full.get('action_feed') or {}
+    p['action_feed'] = {'counts': af.get('counts', {}),
+                        'recent': list(af.get('recent') or [])[-PULSE_RECENT:],
+                        'since_ts': af.get('since_ts')}
+    p.update({'v': 1, 'kind': 'pulse', 'feed': feed,
+              'publish_interval_sec': interval,
+              'publish_period_sec': round(period or interval, 3)})
+    return p
+
+
+def _feed_id(s3_uri='', gcs_uri='', shard=''):
+    """Dashboard feed key: the status object's name without .json
+    (status_aws_east2), else the sanitized shard name."""
+    uri = s3_uri or gcs_uri
+    if uri:
+        name = uri.rstrip('/').rsplit('/', 1)[-1]
+        if name.endswith('.json'):
+            name = name[:-5]
+        name = re.sub(r'[^A-Za-z0-9_.-]+', '_', name)[:64]
+        if name:
+            return name
+    return _sanitize_shard(shard or platform.node())[:64]
+
+
+class PulseSender:
+    """One WebSocket to the pulse relay (cluster/relay), newest pulse wins.
+
+    Standard library only: shards take code by single-file checkout, so
+    the watcher cannot rely on new packages. Like Publisher, submit()
+    never blocks the tick; a background thread sends the newest pulse,
+    answers pings, sends a keepalive ping when idle, and reconnects with
+    backoff (1s doubling to 60s). The relay authenticates nodes by bearer
+    token; the token comes from the environment, never from argv or git.
+    """
+
+    def __init__(self, base_url, token, feed, timeout=10.0,
+                 clock=time.monotonic, keepalive_sec=15.0):
+        u = urllib.parse.urlsplit(base_url)
+        if u.scheme not in ('https', 'wss', 'http', 'ws') or not u.hostname:
+            raise ValueError(f'bad pulse relay URL scheme/host: {u.scheme!r}')
+        self.tls = u.scheme in ('https', 'wss')
+        self.host = u.hostname
+        self.port = u.port or (443 if self.tls else 80)
+        self.path = (u.path.rstrip('/') + '/node?feed=' +
+                     urllib.parse.quote(feed, safe=''))
+        self.token, self.feed, self.timeout = token, feed, timeout
+        self.clock, self.keepalive_sec = clock, keepalive_sec
+        self.sent = 0
+        self.failures = 0
+        self.connects = 0
+        self.period_sec = None
+        self.last_ok = None
+        self._cv = threading.Condition()
+        self._pending = None
+        self._sock = None
+        self._buf = b''
+        self._stop = False
+        self._last_err = (None, 0.0)
+        self._last_conn_log = 0.0
+        self._thread = threading.Thread(target=self._run, daemon=True,
+                                        name='pulse-sender')
+        self._thread.start()
+
+    @staticmethod
+    def viewer_url(base_url):
+        """The read-only URL the dashboard connects to (…/ws)."""
+        u = urllib.parse.urlsplit(base_url)
+        scheme = 'wss' if u.scheme in ('https', 'wss') else 'ws'
+        return f'{scheme}://{u.netloc}{u.path.rstrip("/")}/ws'
+
+    @property
+    def connected(self):
+        return self._sock is not None
+
+    def submit(self, text):
+        with self._cv:
+            self._pending = text
+            self._cv.notify()
+
+    def close(self):
+        with self._cv:
+            self._stop = True
+            self._cv.notify_all()
+        self._thread.join(timeout=5)
+        self._drop()
+
+    def _log(self, msg):
+        last, at = self._last_err
+        now = time.monotonic()
+        if msg != last or now - at >= 300:
+            print(f'  [warn] pulse relay: {msg}', flush=True)
+            self._last_err = (msg, now)
+
+    def _run(self):
+        backoff = 1.0
+        while True:
+            with self._cv:
+                if self._pending is None and not self._stop:
+                    self._cv.wait(timeout=self.keepalive_sec)
+                if self._stop:
+                    return
+                text, self._pending = self._pending, None
+            try:
+                if self._sock is None:
+                    self._connect()
+                self._drain()
+                if text is None:
+                    self._frame(0x9, b'keepalive')
+                else:
+                    self._frame(0x1, text.encode('utf-8'))
+                    now = self.clock()
+                    if self.last_ok is not None:
+                        gap = now - self.last_ok
+                        self.period_sec = (gap if self.period_sec is None
+                                           else 0.8 * self.period_sec + 0.2 * gap)
+                    self.last_ok = now
+                    self.sent += 1
+                backoff = 1.0
+            except Exception as exc:
+                self.failures += 1
+                self._log(f'{type(exc).__name__}: {exc}')
+                self._drop()
+                with self._cv:
+                    if text is not None and self._pending is None:
+                        self._pending = text  # resend the newest after reconnect
+                    if not self._stop:
+                        self._cv.wait(timeout=backoff)
+                backoff = min(60.0, backoff * 2)
+
+    def _drop(self):
+        sock, self._sock, self._buf = self._sock, None, b''
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+    def _connect(self):
+        sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
+        try:
+            if self.tls:
+                sock = ssl.create_default_context().wrap_socket(
+                    sock, server_hostname=self.host)
+            key = base64.b64encode(os.urandom(16)).decode()
+            host = self.host if self.port in (80, 443) else f'{self.host}:{self.port}'
+            sock.sendall((
+                f'GET {self.path} HTTP/1.1\r\nHost: {host}\r\n'
+                'Upgrade: websocket\r\nConnection: Upgrade\r\n'
+                f'Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n'
+                f'Authorization: Bearer {self.token}\r\n'
+                'User-Agent: pisot-watch-status\r\n\r\n').encode())
+            resp = b''
+            while b'\r\n\r\n' not in resp:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise ConnectionError('relay closed during handshake')
+                resp += chunk
+                if len(resp) > 16384:
+                    raise ConnectionError('relay handshake too long')
+            head, _, rest = resp.partition(b'\r\n\r\n')
+            lines = head.decode('latin-1').split('\r\n')
+            if lines[0].split(' ')[1:2] != ['101']:
+                raise ConnectionError(f'relay refused: {lines[0][:80]}')
+            hdrs = {k.strip().lower(): v.strip() for k, _, v in
+                    (ln.partition(':') for ln in lines[1:])}
+            want = base64.b64encode(hashlib.sha1(
+                (key + _WS_GUID).encode()).digest()).decode()
+            if hdrs.get('sec-websocket-accept') != want:
+                raise ConnectionError('relay sent a bad Sec-WebSocket-Accept')
+        except BaseException:
+            sock.close()
+            raise
+        self._sock, self._buf = sock, rest
+        self.connects += 1
+        now = time.monotonic()
+        if self.connects == 1 or now - self._last_conn_log >= 300:
+            print(f'  pulse relay: connected to {self.host} as feed {self.feed} '
+                  f'(connection {self.connects})', flush=True)
+            self._last_conn_log = now
+
+    def _frame(self, opcode, payload):
+        n = len(payload)
+        head = bytearray([0x80 | opcode])
+        if n < 126:
+            head.append(0x80 | n)
+        elif n < 65536:
+            head.append(0x80 | 126)
+            head += n.to_bytes(2, 'big')
+        else:
+            head.append(0x80 | 127)
+            head += n.to_bytes(8, 'big')
+        mask = os.urandom(4)
+        head += mask
+        if n:
+            stream = (mask * (n // 4 + 1))[:n]
+            payload = (int.from_bytes(payload, 'big') ^
+                       int.from_bytes(stream, 'big')).to_bytes(n, 'big')
+        self._sock.sendall(bytes(head) + payload)
+
+    def _drain(self):
+        """Read whatever the relay sent, without blocking: answer pings,
+        surface a close as an error so the loop reconnects."""
+        while True:
+            ready = select.select([self._sock], [], [], 0)[0]
+            if not ready and not (self.tls and self._sock.pending()):
+                break
+            data = self._sock.recv(65536)
+            if not data:
+                raise ConnectionError('relay closed the connection')
+            self._buf += data
+        buf = self._buf
+        while len(buf) >= 2:
+            op, n, i = buf[0] & 0x0F, buf[1] & 0x7F, 2
+            if n == 126:
+                if len(buf) < 4:
+                    break
+                n, i = int.from_bytes(buf[2:4], 'big'), 4
+            elif n == 127:
+                if len(buf) < 10:
+                    break
+                n, i = int.from_bytes(buf[2:10], 'big'), 10
+            if buf[1] & 0x80:
+                i += 4  # servers do not mask; skip a mask if one is sent
+            if len(buf) < i + n:
+                break
+            payload, buf = buf[i:i + n], buf[i + n:]
+            if op == 0x8:
+                code = int.from_bytes(payload[:2], 'big') if len(payload) >= 2 else 1005
+                raise ConnectionError(
+                    f'relay closed ({code}) {payload[2:].decode("utf-8", "replace")[:80]}')
+            if op == 0x9:
+                self._frame(0xA, payload)
+        self._buf = buf
+
+
 def schedule_loop(tick, interval, clock=time.monotonic, sleep=time.sleep,
                   max_ticks=None, on_error=None):
     """Call tick() every `interval` seconds, measured from tick start.
@@ -1327,8 +1591,20 @@ def main():
     ap.add_argument('--once', action='store_true')
     ap.add_argument('-i', '--interval', type=float,
                     default=float(os.environ.get('PISOT_STATUS_INTERVAL', '1')),
-                    help='seconds between status publishes, measured from tick start '
+                    help='seconds between ticks, measured from tick start: the '
+                         'pulse cadence and the local status file '
                          '(default 1; PISOT_STATUS_INTERVAL)')
+    ap.add_argument('--full-interval', type=float,
+                    default=float(os.environ.get('PISOT_STATUS_FULL_SEC', '30')),
+                    help='seconds between full (gzipped) status uploads to S3/GCS; '
+                         'also sent at once when cells/certificates/FOUND change '
+                         '(default 30; PISOT_STATUS_FULL_SEC)')
+    ap.add_argument('--pulse-url', type=str,
+                    default=os.environ.get('PISOT_PULSE_URL', ''),
+                    help='pulse relay base URL (cluster/relay); token from '
+                         'PISOT_PULSE_TOKEN. Empty: no pulse, full uploads only')
+    ap.add_argument('--feed-id', type=str, default='',
+                    help='dashboard feed key (default: status object name)')
     ap.add_argument('--history-sec', type=float,
                     default=float(os.environ.get('PISOT_HISTORY_SEC', '30')),
                     help='seconds between sparkline history points (60 kept)')
@@ -1426,28 +1702,69 @@ def main():
                  and os.environ.get('PISOT_SHADOW_LEDGER', '1') != '0'),
     )
 
+    # Metering: what this node actually sends, so a later report can say
+    # whether the traffic justifies the relay (analysis/feed_meter.py).
+    meter = {'since_ts': int(time.time()), 'full_uploads': 0, 'full_bytes': 0,
+             'full_failures': 0, 'pulses': 0, 'pulse_bytes': 0}
+
     def _sink(name, fn, every=0.0):
         """Wrap an uploader; `every` > 0 throttles it (skips count as ok)."""
         gate = RateLimit(every) if every > 0 else None
 
-        def run(text):
+        def run(item):
             if gate and not gate.ready():
                 return True
-            return fn(text)
+            return fn(item)
         return name, run
 
+    def _gz_file(gz):
+        path = (args.status_json or os.path.join(BASE, 'status_live.json')) + '.gz'
+        with open(path + '.tmp', 'wb') as f:
+            f.write(gz)
+        os.replace(path + '.tmp', path)
+        return path
+
+    def _metered(name, fn):
+        def run(item):
+            ok = fn(item)
+            if ok:
+                meter['full_uploads'] += 1
+                meter['full_bytes'] += len(item['gz'])
+            else:
+                meter['full_failures'] += 1
+            return ok
+        return _sink(name, run)
+
+    # The full status goes up gzipped (Content-Encoding: gzip; browsers
+    # decompress it transparently): ~33 KB -> ~3.5 KB per upload.
     sinks = []
     if args.s3_uri:
         put = _s3_putter(args.s3_uri)
-        sinks.append(_sink('s3', put or (
-            lambda text: upload_s3(args.status_json, args.s3_uri))))
+        sinks.append(_metered('s3', (lambda item: put(item['gz'])) if put else (
+            lambda item: upload_s3(_gz_file(item['gz']), args.s3_uri,
+                                   content_encoding='gzip'))))
     if args.gcs_uri:
-        sinks.append(_sink('gcs', lambda text: upload_gcs(args.status_json, args.gcs_uri)))
+        sinks.append(_metered('gcs', lambda item: upload_gcs(
+            _gz_file(item['gz']), args.gcs_uri, content_encoding='gzip')))
     if args.gist_id and gh_token:
         # GitHub's API limit is 5000 requests/hour: keep the gist at 30s.
-        sinks.append(_sink('gist', lambda text: upload_gist(text, args.gist_id, gh_token) or True,
+        sinks.append(_sink('gist', lambda item: upload_gist(item['text'], args.gist_id,
+                                                            gh_token) or True,
                            every=30.0))
     publisher = Publisher(sinks)
+
+    feed_id = args.feed_id or _feed_id(args.s3_uri, args.gcs_uri, args.shadow_shard)
+    pulse_token = os.environ.get('PISOT_PULSE_TOKEN', '').strip()
+    pulse = None
+    if args.pulse_url and pulse_token and not args.once:
+        try:
+            pulse = PulseSender(args.pulse_url, pulse_token, feed_id)
+        except ValueError as exc:
+            print(f'  [warn] pulse relay disabled: {exc}', flush=True)
+    elif args.pulse_url and not pulse_token:
+        print('  [warn] pulse relay disabled: PISOT_PULSE_TOKEN is not set', flush=True)
+    pulse_view_url = PulseSender.viewer_url(args.pulse_url) if pulse else None
+    full_state = {'at': None, 'sig': None}
 
     t_start = time.time()
     init_st = collect_state()
@@ -1553,26 +1870,55 @@ def main():
             'active_tasks': st['active_tasks'],
             'inactive_checkpoints': st['inactive_checkpoints'],
             'history': history,
-            # Cadence, for honest staleness on the dashboard: the configured
-            # publish interval, the measured period between successful
-            # uploads (or ticks, when nothing is uploaded), and tick cost.
-            'publish_interval_sec': args.interval,
-            'publish_period_sec': round(publisher.period_sec if sinks and
-                                        publisher.period_sec else
-                                        (tick_period or args.interval), 3),
             'tick_ms': round((time.perf_counter() - t0) * 1000, 1),
             # Additive/backward-compatible: absent consumers ignore it.
             'shadow': shadow_summary,
         }
+        # Cadence fields let the dashboard judge staleness honestly: the
+        # full upload's own interval and measured period here; the pulse
+        # carries the 1s ones.
+        full_interval = args.full_interval if sinks else args.interval
+        payload['feed_id'] = feed_id
+        if pulse_view_url:
+            payload['pulse_url'] = pulse_view_url
+        payload['publish_interval_sec'] = full_interval
+        payload['publish_period_sec'] = round(
+            publisher.period_sec if sinks and publisher.period_sec
+            else (full_interval if sinks else (tick_period or args.interval)), 3)
+        payload['meter'] = dict(meter, pulse_connects=pulse.connects if pulse else 0,
+                                pulse_failures=pulse.failures if pulse else 0)
+        # Upload the full status every --full-interval, and at once when a
+        # part the pulse does not carry changes (a cell finished, a
+        # certificate or FOUND changed, checkpoints came or went), at most
+        # every 2s.
+        heavy = hashlib.sha1(json.dumps(
+            [payload.get(k) for k in ('coverage_by_t', 'coverage_cells',
+                                      'certificate_by_t', 'valid_cells',
+                                      'inactive_checkpoints', 'completed_tasks',
+                                      'run_mode', 'budget_cap_usd')],
+            sort_keys=True, default=str).encode()).hexdigest()
+        since_full = (time.monotonic() - full_state['at']) if full_state['at'] else None
+        full_due = (first or args.once or since_full is None
+                    or since_full >= full_interval
+                    or (heavy != full_state['sig'] and since_full >= 2.0))
         payload_text = json.dumps(payload)
         if args.status_json:
             tmp = args.status_json + '.tmp'
             with open(tmp, 'w') as f:
                 f.write(payload_text)
             os.replace(tmp, args.status_json)
-        publisher.submit(payload_text)
+        if full_due:
+            full_state['at'], full_state['sig'] = time.monotonic(), heavy
+            publisher.submit({'text': payload_text,
+                              'gz': gzip.compress(payload_text.encode(), mtime=0)})
         if args.once:
             publisher.wait_idle(timeout=30.0)
+        if pulse:
+            ptext = json.dumps(pulse_payload(payload, feed_id, args.interval,
+                                             pulse.period_sec))
+            meter['pulses'] += 1
+            meter['pulse_bytes'] += len(ptext)
+            pulse.submit(ptext)
 
         cur_valid = st['valid_pisots']
         new_valid = cur_valid > prev_valid

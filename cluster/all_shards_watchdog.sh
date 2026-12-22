@@ -30,11 +30,14 @@ shard_stop_reason() {
   local url="$1"
   local budget="$2"
   python3 - "$url" "$budget" <<'PY' 2>/dev/null || echo "restart"
-import json, sys, urllib.request
+import gzip, json, sys, urllib.request
 url, budget = sys.argv[1], float(sys.argv[2])
 try:
     with urllib.request.urlopen(url, timeout=10) as r:
-        d = json.loads(r.read().decode('utf-8'))
+        raw = r.read()
+        # Status files are uploaded gzipped; an unreadable feed must not
+        # look like a stopped shard (that would trigger a restart).
+        d = json.loads((gzip.decompress(raw) if raw[:2] == b'\x1f\x8b' else raw).decode('utf-8'))
 except Exception:
     print("restart")
     sys.exit(0)

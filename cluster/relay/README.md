@@ -1,0 +1,111 @@
+# Pulse relay (Cloudflare Worker)
+
+The dashboard gets its numbers in two parts:
+
+| part  | what                                                         | size (gzip)  | how often                         | path |
+|-------|--------------------------------------------------------------|--------------|-----------------------------------|------|
+| pulse | KPIs, rates, active tasks, FOUND cells, last 8 actions       | ~1.7 KB (0.6) | every tick (1 s)                 | node → relay WebSocket → open dashboards |
+| full  | everything, including heatmap, certificate and coverage maps | ~30 KB (3.5)  | every 30 s, and as soon as a cell finishes (at most one upload per 2 s) | node → S3/GCS object, gzipped |
+
+The relay is one Worker and one Durable Object. It keeps the newest pulse of
+each feed in memory and pushes every pulse to every open dashboard. Nothing is
+stored per pulse. Usage counters are saved once a minute per UTC day
+(`GET /stats`), so `analysis/feed_meter.py` can tell later whether the traffic
+justifies any of this.
+
+If the relay is down, or a node has no token, the dashboard reads the full
+feed as before, so it falls back to 30 s updates and never shows STALE because
+of the relay.
+
+## Cost
+
+The Workers Free plan is enough for 4 nodes at 1 pulse/s with up to 100
+viewers. It needs no card, and over a free limit calls fail until 00:00 UTC;
+nothing is billed. Per day:
+
+- **Requests:** 100k free. Incoming WebSocket messages count 20 to 1, so
+  4 × 86,400 pulses ≈ 17k. Messages to viewers are free.
+- **Duration:** 13,000 GB-s free. One object awake all day ≈ 10,800 GB-s (83%).
+  This sets the ceiling of about one relay per account; more nodes cost
+  requests, not duration.
+- **Bandwidth:** free.
+
+S3 still serves the full feed. Gzipped every 30 s, that costs about
+2,880 PUTs/day per node ($0.014/day), against 86,400 ($0.43/day) for
+uncompressed uploads every second.
+
+## Setup (once, about 10 minutes)
+
+1. **Account.** Sign up at <https://dash.cloudflare.com/sign-up> (free, no
+   card). Open *Workers & Pages* once and pick a `workers.dev` subdomain;
+   the relay URL will be `https://pisot-relay.<subdomain>.workers.dev`.
+   Keep that hostname out of git: nodes advertise it to the dashboard in
+   their feed (`pulse_url`).
+
+2. **Deploy.** From this directory, using Node 18 or newer:
+
+   ```sh
+   npx wrangler@4 login      # opens a browser to authorize wrangler
+   npx wrangler@4 deploy     # prints the https://pisot-relay.<subdomain>.workers.dev URL
+   ```
+
+3. **Node token.** Nodes need it to publish; dashboards don't. It never goes
+   in git or on a command line:
+
+   ```sh
+   umask 077; openssl rand -hex 24 > ~/pisot-ops/pulse_token
+   npx wrangler@4 secret put PULSE_TOKEN < ~/pisot-ops/pulse_token
+   ```
+
+4. **Point the nodes at it.** Add these to each cluster file under
+   `~/pisot-ops/cluster/ops/clusters/` (the ops scripts copy every `PISOT_*`
+   line into the node's `node.env`), or on a running node to
+   `/etc/pisot/node.env`:
+
+   ```sh
+   PISOT_PULSE_URL=https://pisot-relay.<subdomain>.workers.dev
+   PISOT_PULSE_TOKEN=<contents of ~/pisot-ops/pulse_token>
+   ```
+
+   The watcher reads them at start, so on a running node restart it with
+   `sudo systemctl restart pisot-node`. That costs one drain: in-flight
+   subtasks checkpoint and resume.
+
+5. **Check.**
+
+   ```sh
+   curl https://pisot-relay.<subdomain>.workers.dev/health   # ok
+   curl https://pisot-relay.<subdomain>.workers.dev/latest   # newest pulse per feed
+   curl https://pisot-relay.<subdomain>.workers.dev/stats    # counters per day
+   ```
+
+   On the node, `status.log` prints `pulse relay: connected to <host> as feed
+   <id>`, and the full feed's `meter.pulses` keeps growing. The dashboard picks the relay up from
+   the feed by itself. To try a relay before any node uses it, add
+   `?relay=wss://pisot-relay.<subdomain>.workers.dev/ws` to the dashboard URL.
+
+## Endpoints
+
+| path                | who        | what |
+|---------------------|------------|------|
+| `GET /node?feed=ID` | nodes      | WebSocket, `Authorization: Bearer <PULSE_TOKEN>`. A newer connection for the same feed replaces the old one. |
+| `GET /ws`           | dashboards | WebSocket, read only. Gets the newest pulse of every feed at once, then each new pulse. Only origins in `ALLOWED_ORIGINS` (or none) are accepted. |
+| `GET /latest`       | anyone     | Newest pulse per feed, JSON. |
+| `GET /stats`        | anyone     | Counters per UTC day: `pulses_in`, `pulse_bytes_in`, `delivered`, `delivered_bytes`, `node_connects`, `viewer_connects`, `viewers_rejected`, `peak_viewers`, `dropped_rate`, `dropped_size`. |
+| `GET /health`       | anyone     | `ok` |
+
+Limits: pulses over 16 KB or faster than 4/s per feed are dropped (and
+counted); at most `MAX_VIEWERS` (100) dashboards at once. The relay overwrites
+`pulse.feed` with the feed the token connected as and adds `relay_ms`.
+Counters for the last minute can be lost if Cloudflare restarts the object.
+
+## Local test
+
+```sh
+echo PULSE_TOKEN=local-test-token > .dev.vars     # gitignored
+npx wrangler@4 dev --port 8787
+```
+
+Then run a watcher with `PISOT_PULSE_URL=http://127.0.0.1:8787` and
+`PISOT_PULSE_TOKEN=local-test-token`, and open the dashboard with
+`?relay=ws://127.0.0.1:8787/ws`.
