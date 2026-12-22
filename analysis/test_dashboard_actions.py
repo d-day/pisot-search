@@ -310,6 +310,30 @@ def test_dashboard_contract():
     assert 'id="heartbeat" class="ping-ring"' in html
     assert 'newest <= lastBeatTs' in html
     assert 'pingRing' in html
+    # Mouseovers: terse titles everywhere, no box-size changes.
+    for tip in ('Enumerated; not yet certified',
+                'Survivor neither EMPTY nor FOUND; blocks certification',
+                'Certified caps: excluded cells need no enumeration',
+                'Live nodes/sec, GCP + AWS',
+                'Survivors / proven EMPTY; valid = FOUND',
+                'flat at 0 = offline',
+                'Assume a new cut halves remaining nodes',
+                'Calibrated nodes ÷ live speed/burn',
+                'Normal — no unusual action',
+                'Stale lease taken over',
+                'peak-cost band',
+                'Last publish'):
+        assert tip in html, tip
+    # Cell tooltip: exact per-quadrant undecided, live vs committed max.
+    assert 'quadUndecided' in html
+    assert 'done · ${und} undecided' in html
+    assert 'Math.max(live, committed)' in html
+    assert 'cap from L=${ex}' in html
+    assert 'subtasks' in html and 'pending' in html
+    # Row/green-box/% titles carry the breakdown and done/total.
+    assert 'undBreakdown' in html
+    assert '${undecidedCount} undecided: ${undBreakdown}' in html
+    assert '${covRow.done}/${covRow.total} tasks' in html
     assert '❔' not in html and '❓' not in html
     assert '.hquad.undspot{background:#0f766e' in html
     assert 'heatActionPop' in html and "span.classList.add('fade')" in html
