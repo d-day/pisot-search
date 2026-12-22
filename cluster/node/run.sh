@@ -303,6 +303,17 @@ off_notice() {  # reason [headline] [priority] [tags]: the last notice before th
     data="$DATA" budget="${PISOT_BUDGET_USD:-}"
 }
 
+# A poweroff on purpose leaves a marker beside the status file, s3://<bucket>/parked/<node>.json,
+# so the orchestrator's watchdog (cluster/orchestrator) does not start the node again; a
+# preemption leaves none. ops/start.sh removes it. Best effort: without S3 access, the
+# watchdog still reads "finished" or "budget" from the status file.
+park_self() {  # park_self "why"
+  case "${PISOT_STATUS_S3_URI:-}" in s3://*) ;; *) return 0 ;; esac
+  local b="${PISOT_STATUS_S3_URI#s3://}" why="${1//[^A-Za-z0-9 ._-]/}"; b="${b%%/*}"
+  printf '{"cluster":"%s","parked_ts":%s,"reason":"%s","by":"node"}\n' "$NAME" "$(date -u +%s)" "powered itself off: $why" \
+    | timeout 20 aws s3 cp - "s3://$b/parked/$NAME.json" --content-type application/json --only-show-errors >/dev/null 2>&1 || true
+}
+
 # Out of work: keep the node up for the grace period (wind_down.py sends the notice
 # with the poweroff time and the cost of the wait), then power off. The sidecars keep
 # running meanwhile, so the budget cap still applies. Returns 1, without powering
@@ -336,6 +347,7 @@ power_off_after_grace() {  # headline detail [priority] [tags]
   fi
   log "powering off ($1)"
   drop_test_overlay
+  park_self "$1"
   sleep 5; sudo poweroff
   return 0
 }
@@ -471,6 +483,7 @@ case "$rc" in
         # period: the cap is the cap (the guard already sent the notice).
         log "budget cap reached ($(cat "$BUDGET_HIT")); progress is checkpointed; powering off"
         test_report; drop_test_overlay
+        park_self "budget cap"
         sleep 5; sudo poweroff; exit 75
       fi
       log "stopped on request; progress is checkpointed and resumes at next start"

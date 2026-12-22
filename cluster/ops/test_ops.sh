@@ -15,6 +15,7 @@ cat > "$T/bin/aws" <<STUB
 echo "aws \$*" >> "$LOG"
 st() { cat "$T/state"; }
 case "\$*" in
+  *"s3 cp - "*) cat > "$T/parked_body" ;;
   *"get-parameter"*) echo ami-test ;;
   *"describe-spot-price-history"*) echo "0.40 us-east-1a" ;;
   *"run-instances"*) echo running > "$T/state"; echo i-test ;;
@@ -117,6 +118,7 @@ AWS_SSH_KEY=/dev/null
 ARCHIVE_DIR=$T/arch
 PISOT_T_MIN=12
 PISOT_S3_QUEUE=s3://bucket/queue
+PISOT_STATUS_S3_URI=s3://bucket/status_t_aws.json
 EOF2
 # a tiny source repo for the local provider to clone
 S="$T/srcrepo"; mkdir -p "$S/cluster/node"
@@ -402,6 +404,26 @@ check "new nodes are written held by default"       bash -c "$(declare -f hold_u
 echo 'PISOT_HOLD=0' >> "$T/ops/clusters/t-hold.env"
 check "an explicit PISOT_HOLD=0 is respected"        bash -c "$(declare -f hold_ud); T='$T'; hold_ud | grep -q '^PISOT_HOLD=0$'"
 check "release.sh exists and parses"                 bash -n "$T/ops/release.sh"
+
+# --- parked: stopped on purpose, so the orchestrator leaves it off ---
+sed -i '/PISOT_BAD/d' "$T/ops/clusters/t-aws.env"
+echo running > "$T/state"; reset; out="$(ops stop.sh t-aws)"
+check "stop parks the node in the status bucket"    logged 'aws s3 cp - s3://bucket/parked/t-aws.json'
+check "the parked marker says who and why"          bash -c "grep -q '\"cluster\":\"t-aws\"' '$T/parked_body' && grep -q 'stopped by stop.sh' '$T/parked_body'"
+check "stop says it is parked"                      grep -q 'parked' <<<"$out"
+reset; ops stop.sh t-aws >/dev/null
+check "stop on a stopped node parks it too"         logged 'parked/t-aws.json'
+reset; ops start.sh t-aws >/dev/null
+check "start removes the parked marker"             logged 'aws s3 rm s3://bucket/parked/t-aws.json'
+check "unpark comes before the start"               bash -c "[ \$(grep -n 'parked/t-aws' '$LOG' | head -1 | cut -d: -f1) -lt \$(grep -n start-instances '$LOG' | cut -d: -f1) ]"
+reset; ops stop.sh t-aws --dry-run >/dev/null
+check "dry-run stop writes no marker"               not_logged 's3 cp -'
+echo running > "$T/state"; reset; out="$(ops stop.sh t-gcp)"
+check "no status bucket: stop warns, still stops"   bash -c "grep -q 'no parked marker' <<<'$out' && grep -q 'instances stop' '$LOG'"
+reset; ops stop.sh t-local >/dev/null 2>&1
+check "the local node is never parked"              not_logged 'parked/'
+echo running > "$T/state"; reset; ops teardown.sh t-aws --no-archive --yes >/dev/null
+check "teardown removes the parked marker"          logged 'aws s3 rm s3://bucket/parked/t-aws.json'
 
 # --- Oracle (PROVIDER=oci) ---
 echo none > "$T/state"; reset

@@ -368,6 +368,7 @@ c_end() {
   node_ssh "sudo rm -f $C_OVERLAY $C_DROPIN; sudo systemctl daemon-reload" || die "$CLUSTER: could not remove the test settings"
   say "$CLUSTER: powering off"
   node_stop_cloud
+  park_node "stopped by test.sh end"
   wait_state stopped 300 || die "$CLUSTER: did not reach stopped"
   say "$CLUSTER: stopped, with its own settings${id:+; $id ended}"
 }

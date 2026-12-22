@@ -1,0 +1,18 @@
+[Unit]
+Description=Pisot orchestrator (watchdog and status file for the dashboard)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# setup.sh replaces @USER@ and @REPO@.
+User=@USER@
+WorkingDirectory=@REPO@
+# Newest code first; a failed pull never blocks the start.
+ExecStartPre=-/usr/bin/git -C @REPO@ pull --ff-only --quiet
+ExecStart=/usr/bin/python3 -u @REPO@/cluster/orchestrator/watchdog.py
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=multi-user.target

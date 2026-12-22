@@ -56,8 +56,8 @@ Review these first. If one is wrong, the search may have skipped a real Pisot po
 - **Claim:** exact quadratic tail rows and a Fincke–Pohst lattice search prune nodes without losing any valid Q.
 - **Used:** `enum_q` v0.8 (commit `d83ae6f`), on by default (`lat_on`, `ENUM_Q_LAT=0` disables).
 - **Read:** [docs/INTEGER_LATTICE_TAIL.md](INTEGER_LATTICE_TAIL.md) and `lat_prune` in `enum_q.c`.
-- **Evidence so far:** output parity on test tasks only. No proof review.
-- **Status:** not reviewed.
+- **Check:** `python3 analysis/astra/lat_check.py prunes`, `broken`, `planted` (rejected nodes decided again in exact rational arithmetic, the same test on deliberately broken copies, and real Pisot polynomials run through the search).
+- **Status:** reviewed 2026-12-22 by Fable, no gap found in the lattice step: [reviews/A5_integer_lattice_tail.md](reviews/A5_integer_lattice_tail.md). The result is conditional on item 6. The rounding allowances are measured, not proved. The review found the gap in item 12 and the missing item 11. A second reviewer from another model is still wanted.
 
 ### 6. Energy-LP, Toeplitz and tail-penalty bounds (v0.4/v0.5) — PR [#1](https://github.com/d-day/pisot-search/pull/1)
 
@@ -109,6 +109,25 @@ Review these first. If one is wrong, the search may have skipped a real Pisot po
 - **Note:** the 81 certificates were produced by Fable with ASTRA's optimiser. Needs a reviewer from another model.
 - **Status:** the original claim is unproven. The replacement is not independently reviewed: [reviews/A1_astra_L_caps.md](reviews/A1_astra_L_caps.md).
 
+### 11. ASTRA endpoint-first integer cut and endpoint parity rule for B1 — commit `e54d1da` (no PR)
+
+- **Claim:** in Case B with δ = 1, with two to four coefficients unknown, every integer value of Q(0) in a certified interval is tried with its endpoint mass charged against F, and the node is rejected if none fits. The mass at −1 is at least 2/|Q(0)| when Q(0) is even and 1/|Q(0)| otherwise.
+- **Used:** `enum_q` v0.6 (commit `e54d1da`), on by default in B1 (`ep_on`; `ENUM_Q_EP_CUT=0` disables).
+- **Read:** [docs/ASTRA-tree.md](ASTRA-tree.md) for the cut and [docs/ASTRA-Round-2.md](ASTRA-Round-2.md) §4 for the parity rule; in `enum_q.c`, the `ep_cf_` block of `tp_node_prepare` and the block marked "endpoint-first 1D integer" in `rec`.
+- **Evidence so far:** ASTRA's `cut.cjs` experiment (same completions with and without the cut on its seeds). No review of the C version, which is floating point with fixed margins.
+- **Found 2026-12-22 during the review of item 5.** This list had the endpoint-first work under section C as "an experiment with no production change". Two production survivors at t = 11 are no longer printed because of this cut; both had already been certified empty.
+- **Status:** not reviewed.
+
+### 12. Leaf test with a double-precision discriminant — commit `c0ec25f` (enum_q v0.3, no PR)
+
+- **Claim:** at a complete Q, the whole-polynomial AM–GM bound `lb`, with the "exact" discriminant of Q, may reject Q when `lb > F0 (1 + 1e-7)`.
+- **Used:** every non-RAW mode, at every leaf (step 4 of `rec` in `enum_q.c`). The same discriminant feeds the leaf factored test (`lf_reject`).
+- **Gap found 2026-12-22, during the review of item 5.** The discriminant is computed in double precision from the values of Q at the roots of Q′, and its error grows quickly with t. From t = 14 the error in `lb` can exceed the margin. Six real Pisot unit polynomials (L = 1, trace +1, t = 15 to 17), which meet the bound with equality, are rejected.
+- **Reach:** measured on 2,566 real polynomials and 1,193 production survivors. At t ≤ 12 the error is at most 13% of the margin. At t = 13 it reaches 78% of the margin (24% on the production survivors): nothing can be lost at that size, but this is measured, not proved. At t = 14 it exceeds the margin on 1 of 212 real polynomials. No trace −2 polynomial is known to be lost, and the six lost ones are outside the production search. But the search is not proved complete at t = 14 to 17 until this is fixed.
+- **Check:** `python3 analysis/astra/leaf_check.py` (the leaf numbers against 80-digit arithmetic on real Pisot polynomials and on the production survivors).
+- **Fix needed:** compute the leaf discriminant with an error bound, or exactly from integers, then re-run the cells with t ≥ 14. For t = 13 a proved error bound below the margin would settle it without a rerun. Not done yet.
+- **Status:** gap found: [reviews/A5_integer_lattice_tail.md](reviews/A5_integer_lattice_tail.md). Open.
+
 ## B. Proposed, not used yet
 
 Review before any of these is switched on for proof nodes.
@@ -127,7 +146,7 @@ Lower priority. These are unrefereed results, not inputs to the search.
 
 - **Prime-product results and the all-Pisot degree lower bound:** PR [#3](https://github.com/d-day/pisot-search/pull/3), [docs/ASTRA_RESULTS.md](ASTRA_RESULTS.md) §1–3.
 - **Centered-conjugate expansion and Blaschke bound:** PR [#5](https://github.com/d-day/pisot-search/pull/5), [docs/ASTRA-Round-2.md](ASTRA-Round-2.md) §1.
-- **Endpoint-first search tree:** commit `b8ad01c`, [docs/ASTRA-tree.md](ASTRA-tree.md). An experiment with no production change.
+- **Endpoint-first search tree:** commit `b8ad01c`, [docs/ASTRA-tree.md](ASTRA-tree.md). The write-up calls it an experiment, but commit `e54d1da` put the cut into `enum_q`. It is now item 11 in section A.
 
 ## Review log
 
@@ -139,3 +158,4 @@ Lower priority. These are unrefereed results, not inputs to the search.
 | 2026-12-22 | A.3 ASTRA endpoint-dual cut for B1 | Fable | No gap found. The C code never cut where exact arithmetic did not, in 28,395 calls; its rounding error is far below its margin. Second reviewer still wanted | [reviews/A3_endpoint_dual.md](reviews/A3_endpoint_dual.md) |
 | 2026-12-22 | A.7 MUSE Φ₃ forced Q(1) = 0 | Fable | **Gap found:** wrong constant in the test, fixed in PR #128. 25 of 98 affected slices rerun, no Q lost; 73 open | [reviews/A7_phi3_forced_q1.md](reviews/A7_phi3_forced_q1.md) |
 | 2026-12-22 | A.8 ASTRA mass-moment prune | Fable | No gap found in the argument. Floating-point margins measured, not proved | [reviews/A8_astra_mass_moment.md](reviews/A8_astra_mass_moment.md) |
+| 2026-12-22 | A.5 Integer-lattice tail | Fable | No gap found in the lattice step, given item 6: 31,849 rejected nodes decided again exactly, none wrong. **Gap found in the older leaf test (new item 12): real polynomials are lost from t = 15.** Also found a production cut missing from the list (new item 11). Second reviewer still wanted | [reviews/A5_integer_lattice_tail.md](reviews/A5_integer_lattice_tail.md) |
