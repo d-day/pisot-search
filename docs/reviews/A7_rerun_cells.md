@@ -42,15 +42,14 @@ corrected code, as long as the node doing it is at or after `aa1b0cf`.
 
 ## How
 
-A test run or job takes a whole t, not a list of cells, so today the choices are:
+Two ways. The first works today.
 
-1. A verification run of all of t=13 on a node with the fix:
-   `python3 cluster/ops/job.py start <id> --t 13 --kind verification --by Drew --node <node>`
-2. Add a cell list to jobs (`analysis/only_cells.py` already writes the file a worker needs)
-   and run only `B13.1.7 B13.1.8`. The neighbouring cell A13 δ=1 L=7 is 1.2×10¹¹ nodes,
-   about 7 hours on one 32-core node; these two are probably of that order.
-
-3. Add an E₁ range to jobs and run only the four open slices. This is the least work: four
+1. A verification job on just the two cells, on a node with the fix (jobs take a cell list
+   since PR #137):
+   `python3 cluster/ops/job.py start <id> --cells B13.1.7 B13.1.8 --kind verification --by Drew --node <node>`
+   The neighbouring cell A13 δ=1 L=7 is 1.2×10¹¹ nodes, about 7 hours on one 32-core node;
+   these two are probably of that order, but their size has not been measured.
+2. Add an E₁ range to jobs and run only the four open slices. This is the least work: four
    slices instead of two whole cells. `enum_q` already takes an E₁ range on its command
    line; jobs have no way to pass one. Each of the four ran past 20 minutes on one laptop
    core, so their size is not known.
