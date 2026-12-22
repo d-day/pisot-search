@@ -195,6 +195,27 @@ def _child_paths(ckpt_dir):
     q_search.CKPT_DIR = ckpt_dir
 
 
+def test_run_details(path, run_id, env=None):
+    """What kind of test this is and who started it, for the dashboard's box
+    (PISOT_TEST_KIND, PISOT_TEST_BY), and when: a resumed run keeps its start."""
+    env = os.environ if env is None else env
+    out = {'started_ts': int(time.time())}
+    for key, name in (('kind', 'PISOT_TEST_KIND'), ('by', 'PISOT_TEST_BY')):
+        v = env.get(name, '').strip()
+        if re.fullmatch(r'[A-Za-z0-9._-]{1,24}', v):
+            out[key] = v
+        elif v:
+            print(f'{name} ignored: use 1-24 letters, digits, . _ or -', flush=True)
+    try:
+        with open(path) as f:
+            old = json.load(f)
+        if old.get('run_id') == run_id and old.get('started_ts'):
+            out['started_ts'] = int(old['started_ts'])
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return out
+
+
 def write_run_file(path, info):
     """run.json: what this test run is, including the exact cell list this
     worker enumerated. The status feed's test row is drawn from this list, so
@@ -526,11 +547,14 @@ def main():
         [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items())],
         sort_keys=True).encode()).hexdigest()[:12]
 
+    run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')
+    run_details = test_run_details(run_file, args.test_run) if args.test_run else {}
+
     def _write_run_file():
         if not args.test_run:
             return
-        write_run_file(os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json'), {
-            'v': 1, 'run_id': args.test_run, 't_min': t_min, 't_max': t_max,
+        write_run_file(run_file, {
+            'v': 1, 'run_id': args.test_run, **run_details, 't_min': t_min, 't_max': t_max,
             'caps_mode': caps_mode, 'caps_version': caps_version,
             'exclusions_version': live_caps.version, 'sub_timeout': args.sub_timeout,
             'workers': workers, 'window': window, 'git_sha': git_sha,

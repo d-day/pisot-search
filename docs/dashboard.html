@@ -122,7 +122,6 @@
     font-size: 0.77rem; font-variant-numeric: tabular-nums;
   }
   .task-row:first-child { border-top: none; }
-  @media (min-width: 561px) { .task-row.test { grid-template-columns: 172px 1fr 205px; } }
   .task-row.gcp { border-left-color: var(--gcp); background: rgba(56, 189, 248, 0.03); }
   .task-row.aws { border-left-color: var(--aws); background: rgba(245, 158, 11, 0.045); }
   .task-row.frozen .bar-fill { background: repeating-linear-gradient(45deg, #7dd3fc 0 6px, #475569 6px 12px); }
@@ -179,12 +178,14 @@
   .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}
   .sw.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24;color:#fbbf24}.sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}.heat-legend .emoji-fixed{display:inline-block;width:14px;min-width:14px;max-width:14px;text-align:center;overflow:hidden}
   .quad-note{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:#5f6f94}
-  .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 86px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed rgba(56,189,248,.55);outline-offset:-1px;border-radius:7px;background:rgba(56,189,248,.045)}.heat-row.test-row::before{background:#38bdf8}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
+  .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 86px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed var(--rc);outline-offset:-1px;border-radius:7px;background:color-mix(in srgb,var(--rc) 6%,transparent)}.heat-row.test-row::before{background:var(--rc)}.heat-row.test-row .rowpct{padding-right:6px}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
   .colhead,.corner,.donehead{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#5f6f94;padding:2px 0 4px;text-align:center}
   .corner{text-align:left}.donehead{text-align:right}
   .colhead.peak{color:#2ee6a8;font-weight:700;border-top:2px solid rgba(46,230,168,.55)}
   .rowlabel{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#c4d2ee;line-height:1.25;align-self:center;min-width:0;padding-left:6px}.rowlabel .cert{display:block;font-size:8.5px;font-weight:800;letter-spacing:.04em;color:#4ade80;margin-top:2px;white-space:nowrap}.emoji-fixed{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-2px;font-size:14px;line-height:1}.action-slots{display:grid;grid-template-columns:repeat(4,17px);gap:2px;margin-top:3px;width:74px;min-width:74px;max-width:74px}.action-slot{width:17px;min-width:17px;max-width:17px;height:17px;display:flex;align-items:center;justify-content:center;border-radius:4px;background:rgba(15,23,42,.72);border:1px solid rgba(51,65,85,.65);border-bottom:2px solid var(--slot);font-size:14px;line-height:1;overflow:hidden}.action-slot span{display:block;width:17px;min-width:17px;max-width:17px;text-align:center;overflow:hidden;opacity:1;transform:scale(1.12);transition:opacity 1.1s ease,transform 1.1s ease}.action-slot span.pop{animation:heatActionPop .16s ease-out}.action-slot span.fade{opacity:0;transform:scale(.88)}@keyframes heatActionPop{from{transform:scale(1.45)}to{transform:scale(1.12)}}
-  .exp-star{color:#fbbf24}.rowlabel .exp-sub{color:#fbbf24}.rowlabel small{display:block;font-size:10.5px;color:#5f6f94}.rowlabel .test-label{display:flex;justify-content:space-between;align-items:center;width:74px;max-width:100%}.test-tag{color:#7dd3fc;font-size:9px;font-weight:800;letter-spacing:.08em;border:1px dashed rgba(56,189,248,.7);border-radius:3px;padding:0 3px;text-align:right}
+  .exp-star{color:#fbbf24}.rowlabel .exp-sub{color:#fbbf24}.rowlabel small{display:block;font-size:10.5px;color:#5f6f94}.rowlabel .test-label{display:flex;justify-content:space-between;align-items:center;width:74px;max-width:100%}.test-tag{color:var(--rc);font-size:9px;font-weight:800;letter-spacing:.04em;border:1px dashed var(--rc);border-radius:3px;padding:0 3px;text-align:right;white-space:nowrap}
+  .test-box{border-color:color-mix(in srgb,var(--rc) 45%,transparent);border-left:3px solid var(--rc)}.test-box .test-name{color:var(--rc);font-weight:700}.test-box .heat-grid{margin-bottom:10px}.test-box .task-list{color:var(--muted);font-size:.82rem}.test-box .event-key{border-top:1px solid #1f2b4d;margin-top:10px;padding-top:9px}
+  .test-info{display:flex;flex-wrap:wrap;gap:5px 7px;margin:2px 0 10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#a9b7d6}.test-info span{border:1px solid #26345c;border-radius:6px;padding:2px 8px;background:#0e1528}.test-info .kind{border-color:var(--rc);color:var(--rc);font-weight:700}
   .rowpct{font-family:ui-monospace,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;font-size:12px;color:#8d9cbd;text-align:right;align-self:center;line-height:1.25;white-space:nowrap}.rowpct .pct{display:block}.rowpct .pct.full{color:#2ee6a8;font-weight:700}.rowpct .undecided{display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;color:#5eead4;font-weight:800}.undbox{display:inline-block;width:12px;height:12px;border-radius:3px;background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}
   .hcell{position:relative;width:100%;min-width:0;aspect-ratio:1.12;padding:2px;overflow:hidden;border:1px solid transparent;border-radius:7px;background:transparent;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:2px;cursor:pointer}
   .hcell.peak{background:rgba(46,230,168,.07);border-color:rgba(46,230,168,.16)}
@@ -375,10 +376,13 @@
   </section>
   <div id="heatTooltip"></div>
 
-  <!-- Active Checkpoints (styled by service) -->
+  <!-- One box per test run on the page: its lines, its cells, its event counts -->
+  <div id="testBoxes"></div>
+
+  <!-- Production Checkpoints (styled by service) -->
   <section class="card">
     <div class="sec-title">
-      <span>Active Checkpoints</span>
+      <span>Production Checkpoints</span>
       <span id="actMeta">0 active</span>
     </div>
     <div id="actList" style="color:var(--muted);font-size:0.82rem;">No active tasks</div>
@@ -902,6 +906,57 @@ function renderFoundBanner(svcs, totValid) {
       'uniqueness. Verify by hand before celebrating.</small>';
   }
 }
+// The checkpoint list: production work in its own box, each test run's in the
+// run's box (renderTestBoxes). One set of functions draws both.
+let checkpointTasks = [];  // every live node's active cells, set by renderAll
+const nodeTagOf = a => a.svc === 'gcp' ? 'GCP' : (a.svcTag || 'AWS');
+function checkpointMeta(tasks) {
+  const active = tasks.filter(x => x.state !== 'waiting_twin');
+  const nWaiting = tasks.length - active.length;
+  const nFrozen = tasks.filter(x => x.frozenMins > 0).length;
+  const byNode = new Map();
+  for (const a of active) byNode.set(nodeTagOf(a), (byNode.get(nodeTagOf(a)) || 0) + 1);
+  return `${active.length} active` +
+    (byNode.size ? ` (${[...byNode].map(([tag, n]) => `${tag} ${n}`).join(' · ')})` : '') +
+    (nWaiting ? ` · ${nWaiting} waiting` : '') +
+    (nFrozen ? ` · 🧊 ${nFrozen} frozen` : '');
+}
+function checkpointRows(tasks) {
+  if (!tasks.length) return '<div style="color:var(--muted)">No active checkpoints</div>';
+  return [...tasks.filter(x => x.state !== 'waiting_twin'),
+          ...tasks.filter(x => x.state === 'waiting_twin')].map(a => {
+    const dead = a.dead_pisots || 0;
+    const valid = a.valid_pisots || 0;
+    const living = a.pending_lll != null ? a.pending_lll : Math.max(0, (a.surv || 0) - dead - valid);
+    const ckAge = a.ckpt_age_sec != null ? ` · checkpoint written ${fmtDur(a.ckpt_age_sec)} ago` : '';
+    let badge = '';
+    if (valid > 0) {
+      badge = `<span class="valid-badge">🏆${valid}</span> <span class="dead-badge">☠${dead}</span>`;
+    } else if (living > 0) {
+      badge = `<span class="surv-badge">🟢${living}</span> <span class="dead-badge">☠${dead}</span>`;
+    } else if (dead > 0) {
+      badge = `<span class="dead-badge">🟢0 ☠${dead}</span>`;
+    } else {
+      badge = `<span class="dead-badge" style="opacity:0.55">🟢0 ☠0</span>`;
+    }
+    const shortTag = a.svc === 'gcp'
+      ? 'G'
+      : (a.svcTag === 'AWS-E1' ? 'A-1' : a.svcTag === 'AWS-E2' ? 'A-2' : a.svcTag === 'AWS-W2' ? 'A-W' : 'A');
+    const fullTag = a.svc === 'gcp' ? 'GCP' : (a.svcTag || 'AWS');
+    const tag = `<span class="svc-tag ${a.svc} tag-full">${fullTag}</span><span class="svc-tag ${a.svc} tag-short">${shortTag}</span>`;
+    const frozenBadge = a.frozenMins > 0 ? ` <span class="frozen-badge">🧊 ${a.frozenMins}m</span>` : '';
+    const waitingBadge = a.state === 'waiting_twin'
+      ? ` <span class="waiting-badge">⏳ waiting on ${a.waiting_on || 'twin'}</span>` : '';
+    return `
+    <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${ckAge}${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${a.frozenMins > 0 ? ` · frozen ${a.frozenMins}m` : ''}">
+      <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span></div>
+      <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}" style="width:${a.pct.toFixed(1)}%"></div></div>
+      <div class="mono" style="text-align:right">
+        ${fmtCheckpointPct(a)}<span class="task-nodes"> · ${fmtNodes(a.nodes)}</span> ${badge}${frozenBadge}${waitingBadge}
+      </div>
+    </div>`;
+  }).join('');
+}
 function renderAll(gcp, aws) {
   renderServiceCard('Gcp', gcp);
   document.getElementById('gcpNodesRow').innerHTML = nodePill('gcp', 'C1', gcp);
@@ -1002,56 +1057,13 @@ function renderAll(gcp, aws) {
     if (u) r.done = Math.min(r.total, Math.max(r.done, u.size));
   }
   const cov = [...covMap.values()].sort((a, b) => a.t - b.t);
-  renderHeatmap(gcp, aws, cov);
-
-  const waiting = tagged.filter(x => x.state === 'waiting_twin');
-  const active = tagged.filter(x => x.state !== 'waiting_twin');
-  const nGcp = active.filter(x => x.svc === 'gcp').length;
-  const nAws = active.filter(x => x.svc === 'aws').length;
   for (const a of tagged) a.frozenMins = a.state === 'waiting_twin' ? 0 : frozenMinsFor(a);
-  const nFrozen = tagged.filter(x => x.frozenMins > 0).length;
-  document.getElementById('actMeta').textContent = `${active.length} active (GCP ${nGcp} · AWS ${nAws})` +
-    (waiting.length ? ` · ${waiting.length} waiting` : '') +
-    (nFrozen ? ` · 🧊 ${nFrozen} frozen` : '');
+  checkpointTasks = tagged;
+  renderHeatmap(gcp, aws, cov);  // also draws each test run's box
 
-  const actEl = document.getElementById('actList');
-  if (!tagged.length) {
-    actEl.innerHTML = '<div style="color:var(--muted)">No active checkpoints</div>';
-  } else {
-    actEl.innerHTML = [...active, ...waiting].map(a => {
-      const dead = a.dead_pisots || 0;
-      const valid = a.valid_pisots || 0;
-      const living = a.pending_lll != null ? a.pending_lll : Math.max(0, (a.surv || 0) - dead - valid);
-      const ckAge = a.ckpt_age_sec != null ? ` · checkpoint written ${fmtDur(a.ckpt_age_sec)} ago` : '';
-      let badge = '';
-      if (valid > 0) {
-        badge = `<span class="valid-badge">🏆${valid}</span> <span class="dead-badge">☠${dead}</span>`;
-      } else if (living > 0) {
-        badge = `<span class="surv-badge">🟢${living}</span> <span class="dead-badge">☠${dead}</span>`;
-      } else if (dead > 0) {
-        badge = `<span class="dead-badge">🟢0 ☠${dead}</span>`;
-      } else {
-        badge = `<span class="dead-badge" style="opacity:0.55">🟢0 ☠0</span>`;
-      }
-      const shortTag = a.svc === 'gcp'
-        ? 'G'
-        : (a.svcTag === 'AWS-E1' ? 'A-1' : a.svcTag === 'AWS-E2' ? 'A-2' : a.svcTag === 'AWS-W2' ? 'A-W' : 'A');
-      const fullTag = a.svc === 'gcp' ? 'GCP' : (a.svcTag || 'AWS');
-      const tag = `<span class="svc-tag ${a.svc} tag-full">${fullTag}</span><span class="svc-tag ${a.svc} tag-short">${shortTag}</span>`;
-      const frozenBadge = a.frozenMins > 0 ? ` <span class="frozen-badge">🧊 ${a.frozenMins}m</span>` : '';
-      const testBadge = a.test_run ? ' <span class="test-tag" title="test run: counts toward nothing">TEST</span>' : '';
-      const waitingBadge = a.state === 'waiting_twin'
-        ? ` <span class="waiting-badge">⏳ waiting on ${a.waiting_on || 'twin'}</span>` : '';
-      return `
-      <div class="task-row ${a.svc}${a.test_run ? ' test' : ''}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${ckAge}${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${a.frozenMins > 0 ? ` · frozen ${a.frozenMins}m` : ''}">
-        <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span>${testBadge}</div>
-        <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}" style="width:${a.pct.toFixed(1)}%"></div></div>
-        <div class="mono" style="text-align:right">
-          ${fmtCheckpointPct(a)}<span class="task-nodes"> · ${fmtNodes(a.nodes)}</span> ${badge}${frozenBadge}${waitingBadge}
-        </div>
-      </div>`;
-    }).join('');
-  }
+  const production = tagged.filter(x => !x.test_run);
+  document.getElementById('actMeta').textContent = checkpointMeta(production);
+  document.getElementById('actList').innerHTML = checkpointRows(production);
 
   // Update Bench & ETA view
   const liveVcpus = liveSvcs.reduce((s, d) => s + (d.vcpus || 0), 0) || 128;
@@ -1186,6 +1198,14 @@ function heatFeedMode(data) {
 const TEST_RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const TEST_CLEAR_MS = 30 * 1000;
 const testFinishedAt = new Map();  // run id -> when this page saw it complete
+// Several runs can be on the page at once, also on the same t. Each gets a
+// number and a color that tie its lines to its box; it keeps them until it ends.
+// None of these is a node color: cells always show the node's color.
+const TEST_COLORS = ['#22d3ee', '#f472b6', '#a3e635', '#e2e8f0'];
+const testSlots = new Map();       // run id -> 0, 1, 2, ...
+const TEST_KINDS = { smoke: 'Smoke', benchmark: 'Benchmark', verification: 'Verification', eta: 'ETA sample' };
+const TEST_WORD_RE = /^[A-Za-z0-9._-]{1,24}$/;  // free text from a feed goes into HTML
+const testWord = s => TEST_WORD_RE.test(s || '') ? s : '';
 function testRunOf(data) {
   const run = data && data.test_run;
   return heatFeedMode(data) === 'test' && run && TEST_RUN_ID_RE.test(run.id || '') ? run : null;
@@ -1197,11 +1217,17 @@ function mergeTestRuns(feeds) {
     if (!run) continue;
     let m = runs.get(run.id);
     if (!m) { m = { id: run.id, feeds: [], rows: new Map(), shas: new Set(), valid: 0,
-                   working: false, finishedMs: Infinity }; runs.set(run.id, m); }
+                   working: false, finishedMs: Infinity, startedMs: Infinity,
+                   kind: '', by: '', timer: 0, code: new Set() }; runs.set(run.id, m); }
     m.feeds.push(feed);
     if (isLive(feed.data) && !run.ended) m.working = true;
     if (run.finished_ts) m.finishedMs = Math.min(m.finishedMs, run.finished_ts * 1000);
     m.valid = Math.max(m.valid, run.valid || 0);
+    if (run.started_ts) m.startedMs = Math.min(m.startedMs, run.started_ts * 1000);
+    m.kind = m.kind || testWord(run.kind);
+    m.by = m.by || testWord(run.by);
+    m.timer = m.timer || Number(run.sub_timeout) || 0;
+    if (/^[0-9a-f]{7,40}$/.test(run.git_sha || '')) m.code.add(run.git_sha.slice(0, 7));
     if (run.cells_sha) m.shas.add(run.cells_sha);
     for (const r of (run.rows || [])) {
       let row = m.rows.get(r.t);
@@ -1227,8 +1253,22 @@ function mergeTestRuns(feeds) {
     else if (!testFinishedAt.has(m.id)) testFinishedAt.set(m.id, Date.now());
     const finished = Math.min(m.finishedMs, testFinishedAt.get(m.id) ?? Infinity);
     if (!m.working || Date.now() - finished > TEST_CLEAR_MS) runs.delete(m.id);
+    m.doneMs = finished;
   }
-  return runs;
+  for (const id of [...testSlots.keys()]) if (!runs.has(id)) testSlots.delete(id);
+  const order = (a, b) => (a.startedMs === b.startedMs ? 0 : a.startedMs - b.startedMs) ||
+    (a.id < b.id ? -1 : 1);
+  for (const m of [...runs.values()].sort(order)) {
+    if (!testSlots.has(m.id)) {
+      const used = new Set(testSlots.values());
+      let slot = 0;
+      while (used.has(slot)) slot++;
+      testSlots.set(m.id, slot);
+    }
+    m.name = `TEST ${testSlots.get(m.id) + 1}`;
+    m.color = TEST_COLORS[testSlots.get(m.id) % TEST_COLORS.length];
+  }
+  return new Map([...runs].sort(([a], [b]) => testSlots.get(a) - testSlots.get(b)));
 }
 // 'done' | 'pending' | 'excluded' for one quadrant of a merged test row.
 function testCellState(row, L, q) {
@@ -1318,6 +1358,36 @@ function mergeActionCounts(feeds) {
   }
   return counts;
 }
+function eventKeyHtml(feeds, note, noteTip) {
+  const counts = mergeActionCounts(feeds);
+  return ACTION_DEFS.map(([name, emoji, label]) =>
+    `<span class="ev" title="${ACTION_TIPS[name]} · count ${note}"><span class="emo">${emoji}</span>${label} <b>${counts[name]}</b></span>`
+  ).join('') + `<span class="ev" title="${noteTip}">· ${note}</span>`;
+}
+// One box per test run: what it is, its lines as in the heatmap, the cells it
+// is working on, and the events of this run only.
+function testBoxHtml(run, headHtml, linesHtml) {
+  const tasks = checkpointTasks.filter(a => a.test_run === run.id);
+  const rows = [...run.rows.values()];
+  const sum = k => rows.reduce((n, r) => n + r[k], 0);
+  const over = Number.isFinite(run.doneMs);
+  const took = Number.isFinite(run.startedMs)
+    ? fmtDur(Math.max(0, ((over ? run.doneMs : Date.now()) - run.startedMs) / 1000)) : '';
+  const info = [
+    [TEST_KINDS[run.kind] || run.kind || 'Test', 'kind'],
+    [run.by && `started by ${run.by}`],
+    [run.timer && `${run.timer} s split timer`],
+    [took && (over ? `finished in ${took}` : `running ${took}`)],
+    [run.code.size && `code ${[...run.code].join(', ')}`],
+  ].filter(([text]) => text);
+  return `<section class="card test-box" style="--rc:${run.color}">` +
+    `<div class="sec-title"><span>Testing Checkpoints · <span class="test-name">${run.name}</span> ${run.id}</span>` +
+    `<span>${checkpointMeta(tasks)} · ${sum('done')}/${sum('total')} cells</span></div>` +
+    `<div class="test-info">${info.map(([text, cls]) => `<span${cls ? ` class="${cls}"` : ''}>${text}</span>`).join('')}</div>` +
+    `<div class="heat-grid">${headHtml}${linesHtml}</div>` +
+    `<div class="task-list">${checkpointRows(tasks)}</div>` +
+    `<div class="event-key">${eventKeyHtml(run.feeds, 'this test only', 'Events of this test run since its watchers started')}</div></section>`;
+}
 function heatActionSlotHtml(mode, t) {
   return '<span class="action-slots" aria-label="in-flight node actions">' +
     HEAT_SLOT_COLORS.map((color, node) => {
@@ -1395,22 +1465,19 @@ function renderHeatmap(gcp, aws, cov) {
     (feed.data.valid_cells || []).some(isExpectedWitness));
   const proofFeeds = feeds.filter(feed => heatFeedMode(feed.data) === 'proof');
   const testRuns = mergeTestRuns(feeds);
-  // Event counts and markers: proof feeds, plus the test runs on the page. A
-  // run that ended takes its counts with it.
+  // Markers: proof feeds, plus the test runs on the page. The counts under the
+  // heatmap are production's; each test run's are in its own box.
   const shown = feeds.filter(feed => heatFeedMode(feed.data) === 'proof' ||
     testRuns.has((testRunOf(feed.data) || {}).id));
   ingestHeatActions(shown);
   const certByT = mergeCertificateByT(feeds);
-  const counts = mergeActionCounts(shown);
-  const sinceTs = Math.min(...shown.map(f =>
+  const sinceTs = Math.min(...proofFeeds.map(f =>
     (f.data.action_feed || {}).since_ts || Infinity));
   const sinceLabel = Number.isFinite(sinceTs)
     ? `since watcher start ${new Date(sinceTs * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`
     : 'since watcher start';
-  document.getElementById('heatEventKey').innerHTML = ACTION_DEFS.map(
-    ([name, emoji, label]) =>
-      `<span class="ev" title="${ACTION_TIPS[name]} · count ${sinceLabel}"><span class="emo">${emoji}</span>${label} <b>${counts[name]}</b></span>`
-  ).join('') + `<span class="ev" title="Action counts reset when a watcher restarts; zero means none since then">· ${sinceLabel}</span>`;
+  document.getElementById('heatEventKey').innerHTML =
+    eventKeyHtml(proofFeeds, sinceLabel, 'Action counts reset when a watcher restarts; zero means none since then');
 
   const addAct = (map, feed) => { for (const a of (feed.data.active_tasks || [])) {
     let t = a.t, L = a.L, cs = a.case, dl = a.delta;
@@ -1490,7 +1557,7 @@ function renderHeatmap(gcp, aws, cov) {
   // test run. A mode whose run has ended reads as the proof row.
   const proofView = { tag: '', stateOf, undecided: quadUndecided };
   const views = new Map([...testRuns.values()].map(run => [`test:${run.id}`, {
-    tag: `TEST ${run.id} · `, run,
+    tag: `${run.name} ${run.id} · `, run,
     stateOf: (t, L, q) => testStateOf(run, t, L, q),
     undecided: (t, L, q) => testUndecided(run, t, L, q) }]));
   const viewOf = mode => views.get(mode) || proofView;
@@ -1546,10 +1613,12 @@ function renderHeatmap(gcp, aws, cov) {
     return `<button type="button" class="hcell${L>=4&&L<=7?' peak':''}${selected}" data-mode="${mode}" data-t="${t}" data-l="${L}" aria-label="${mode} t ${t}, L ${L} coverage cell">${qs}${excl===4?'<span class="x">✕</span>':''}</button>`;
   };
 
-  let html = '<div class="heat-row"><div class="corner" title="Half-degree t × L">t \\ L</div>' +
+  const headHtml = '<div class="heat-row"><div class="corner" title="Half-degree t × L">t \\ L</div>' +
     Array.from({length:14}, (_, i) => i + 2).map(L =>
       `<div class="colhead${L>=4&&L<=7?' peak':''}" title="L=${L}${L>=4&&L<=7?' · peak-cost band':''}">${L}</div>`).join('') +
     '<div class="donehead" title="Tasks done / total">done</div></div>';
+  let html = headHtml;
+  const testLines = new Map();  // run id -> its lines, one per t, repeated in its box
   for (let t = 8; t <= 17; t++) {
     let doneQ = 0, liveQ = 0, row = '';
     const cert = certByT.get(t);
@@ -1609,16 +1678,21 @@ function renderHeatmap(gcp, aws, cov) {
       const differ = run.shas.size > 1
         ? ' · WARNING: the nodes in this run cover different cells' : '';
       const testTip = `test run ${run.id} · t=${t}: ${testRow.done}/${testRow.total} tasks · counts toward nothing${differ}`;
-      html += `<div class="heat-row test-row" aria-label="test run ${run.id}, t=${t}">` +
-        `<div class="rowlabel" title="${testTip}"><span class="test-label"><span>t=${t}</span><span class="test-tag">TEST${differ ? '!' : ''}</span></span>${heatActionSlotHtml(mode, t)}</div>` +
+      const line = `<div class="heat-row test-row" style="--rc:${run.color}" aria-label="test run ${run.id}, t=${t}">` +
+        `<div class="rowlabel" title="${testTip}"><span class="test-label"><span>t=${t}</span><span class="test-tag">${run.name}${differ ? '!' : ''}</span></span>${heatActionSlotHtml(mode, t)}</div>` +
         Array.from({length:14}, (_, i) => cellHtml(mode, t, i + 2, rowState)).join('') +
-        `<div class="rowpct" title="${testTip}"><span class="pct${testPct>=100?' full':''}">${testPct}%</span>` +
+        `<div class="rowpct" title="${testTip}"><span class="pct full">${testPct}%</span>` +
         (testUnd > 0 ? `<span class="undecided" title="${testUnd.toLocaleString('en-US')} undecided in this test run"><span class="undbox"></span>${fmtCount(testUnd)}</span>` : '') +
         '</div></div>';
+      html += line;
+      testLines.set(run.id, (testLines.get(run.id) || '') + line);
     }
   }
   const grid = document.getElementById('heatGrid');
   grid.innerHTML = html;
+  const boxes = document.getElementById('testBoxes');
+  boxes.innerHTML = [...testRuns.values()].map(run =>
+    testBoxHtml(run, headHtml, testLines.get(run.id) || '')).join('');
   for (const key of [...heatActionQueues.keys()]) startHeatAction(key);
   const tip = document.getElementById('heatTooltip');
   if (!heatSelected) {
@@ -1651,15 +1725,17 @@ function renderHeatmap(gcp, aws, cov) {
   };
   const [smode, st, sl] = heatSelected.split('|');
   showDetail(smode || 'proof', Number(st || 13), Number(sl || 3));
-  grid.querySelectorAll('.hcell').forEach(el => {
+  const allCells = () => [...grid.querySelectorAll('.hcell'), ...boxes.querySelectorAll('.hcell')];
+  allCells().forEach(el => {
     const mode = el.dataset.mode, t = +el.dataset.t, L = +el.dataset.l;
     el.addEventListener('click', () => {
       heatSelected = `${mode}|${t}|${L}`;
       const u = new URL(location.href);
       u.searchParams.set('t', t); u.searchParams.set('L', L);
       history.replaceState(null, '', u);
-      grid.querySelectorAll('.hcell.selected').forEach(x => x.classList.remove('selected'));
-      el.classList.add('selected'); showDetail(mode, t, L); tip.style.opacity = 0;
+      for (const x of allCells()) x.classList.toggle('selected',
+        x.dataset.mode === mode && +x.dataset.t === t && +x.dataset.l === L);
+      showDetail(mode, t, L); tip.style.opacity = 0;
     });
     el.addEventListener('focus', () => showDetail(mode, t, L));
     el.addEventListener('mousemove', e => {

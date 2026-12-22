@@ -316,8 +316,14 @@ def test_dashboard_draws_the_run():
                     k = (case, 10, delta, L)
                     if k not in cells[:4]:
                         assert _quad(row, k) == ('pending' if k in cells else 'excluded'), k
-        assert row['und'] == '1' and live['events']['steal'] == 7
-        assert live['active'].count('>TEST<') == 2
+        assert row['und'] == '1' and row['green'], row
+        # The run's cells and events are in its own box, not in production's.
+        (box,) = live['boxes']
+        assert box['name'] == row['tag'] == 'TEST 1' and box['ts'] == [10], box
+        assert box['events']['steal'] == 7 and live['events']['steal'] == 0
+        assert sorted(box['tasks']) == sorted(f'{c}{t} d{d} L{L}' for c, t, d, L in cells[2:4])
+        assert box['meta'] == f'2 active (GCP 1 · AWS-E1 1) · 2/{len(cells)} cells', box['meta']
+        assert live['active'] == plain['active'] and not plain['boxes']
         # Normal rows, totals and banner are the same with and without the test.
         assert _rows(live, False) == _rows(plain, False)
         assert live['kpi']['done'] == plain['kpi']['done']
@@ -328,7 +334,7 @@ def test_dashboard_draws_the_run():
         for page in (both_failed, silent):
             assert not _rows(page, True) and page['events']['steal'] == 0
             assert _rows(page, False) == _rows(plain, False)
-            assert '>TEST<' not in page['active']
+            assert page['boxes'] == [] and page['active'] == plain['active']
 
         # A valid Pisot in a test is loud, but never the proof's banner; and
         # nodes that disagree about the cells are flagged.
@@ -340,6 +346,64 @@ def test_dashboard_draws_the_run():
         assert 'different cells' in _rows(page, True)[10]['title']
     print('[ok] dashboard: test row right cell by cell, normal rows unchanged, '
           'gone when the run fails or goes silent')
+
+
+def test_two_runs_at_once():
+    """Two runs, on the same t, on different nodes: two boxes, nothing mixed."""
+    ten = _universe(10)
+    more = [k for t in (8, 9, 10) for k in _universe(t)]
+    with ProofDir() as tmp:
+        a = Node(tmp, 'n1', ten, run='smoke-1')
+        b = Node(tmp, 'n2', more, run='bench-1')
+        t0 = NOW // 1000
+        a.write_run(kind='smoke', by='Drew', started_ts=t0 - 90, git_sha='2cfc1ef8f68b')
+        b.write_run(kind='benchmark', by='<b>x', started_ts=t0 - 30)
+        a.finish(ten[0])
+        a.working(ten[1])
+        b.working(ten[2])
+
+        def feeds(ms, **kw):
+            return dict({'now': ms, 'gcp': b.feed(ms, action_feed={'counts': {'split': 5}}),
+                         'aws': {'AWS-E1': a.feed(ms, action_feed={'counts': {'split': 3}})}}, **kw)
+        proof = _as_feed(ws.collect_state(), NOW)
+        only_b = feeds(NOW, aws={'AWS-E1': proof})
+        pages = render(feeds(NOW), only_b)
+        if pages is None:
+            return
+        both, one = pages
+        # Numbered by start time, whichever feed comes first.
+        first, second = both['boxes']
+        assert (first['name'], second['name']) == ('TEST 1', 'TEST 2')
+        assert first['color'] != second['color']
+        assert first['info'] == ['Smoke', 'started by Drew', '2 s split timer', 'running 1.5m',
+                                 'code 2cfc1ef'], first['info']
+        # Text from a feed that is not a plain word is never put on the page.
+        assert second['info'] == ['Benchmark', '2 s split timer', 'running 30s'], second['info']
+        assert first['ts'] == [10] and second['ts'] == [8, 9, 10], (first['ts'], second['ts'])
+        assert first['events']['split'] == 3 and second['events']['split'] == 5
+        assert len(first['tasks']) == len(second['tasks']) == 1
+        tens = [r for r in both['rows'] if r['test'] and r['t'] == 10]
+        assert [r['tag'] for r in tens] == ['TEST 1', 'TEST 2'] and all(r['green'] for r in tens)
+        assert _quad(tens[0], ten[0]) == 'done' and _quad(tens[1], ten[0]) == 'pending'
+        # When one ends, the other keeps its number and color.
+        (left,) = one['boxes']
+        assert (left['name'], left['color']) == ('TEST 2', second['color'])
+    print('[ok] two runs at once: own rows, box, counts and color; numbers stay put')
+
+
+def test_run_details_are_kept():
+    w = _worker()
+    if w is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, 'run.json')
+        env = {'PISOT_TEST_KIND': 'eta', 'PISOT_TEST_BY': 'a b'}
+        new = w.test_run_details(path, RUN, env)
+        assert new['kind'] == 'eta' and 'by' not in new, new
+        w.write_run_file(path, {'run_id': RUN, 'started_ts': 123})
+        assert w.test_run_details(path, RUN, {}) == {'started_ts': 123}
+        assert w.test_run_details(path, 'other', {})['started_ts'] > 123
+    print('[ok] run details: kind and starter checked, a resumed run keeps its start time')
 
 
 def test_finished_run_clears():

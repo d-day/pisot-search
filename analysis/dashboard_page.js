@@ -42,7 +42,8 @@ for (const step of steps) {
     const label = /<div class="rowlabel" title="([^"]*)"/.exec(part);
     if (!label) continue;
     rows.push({
-      test: part.startsWith(' test-row'),
+      test: part.startsWith(' test-row'), tag: (/class="test-tag">([^<]*)</.exec(part) || [])[1] || null,
+      green: /class="pct full"/.test(part),
       t: Number(/t=(\d+)/.exec(part)[1]),
       title: label[1],
       pct: /class="pct[^"]*">([^<]*)</.exec(part)[1],
@@ -58,5 +59,14 @@ for (const step of steps) {
       .matchAll(/<\/span>(\w+) <b>(\d+)<\/b>/g)].map(m => [m[1], Number(m[2])])),
     kpi: { done: el('kpiDone').textContent, surv: el('kpiSurv').title, speed: el('kpiNps').textContent },
     banner: el('foundBanner').innerHTML, active: el('actList').innerHTML,
-    detail: el('heatDetail').innerHTML }));
+    detail: el('heatDetail').innerHTML,
+    boxes: el('testBoxes').innerHTML.split('<section ').slice(1).map(b => ({
+      html: b, name: /class="test-name">([^<]*)</.exec(b)[1],
+      color: /--rc:([^"]*)"/.exec(b)[1],
+      info: [...(/class="test-info">(.*?)<\/div>/.exec(b)[1]).matchAll(/<span[^>]*>([^<]*)</g)].map(m => m[1]),
+      meta: /<\/span> [^<]*<\/span><span>([^<]*)</.exec(b)[1],
+      ts: [...b.matchAll(/aria-label="test run [^"]*, t=(\d+)"/g)].map(m => Number(m[1])),
+      tasks: [...b.matchAll(/class="task-lbl">([^<]*)</g)].map(m => m[1]),
+      events: Object.fromEntries([...b.matchAll(/<\/span>(\w+) <b>(\d+)<\/b>/g)]
+        .map(m => [m[1], Number(m[2])])) })) }));
 }
