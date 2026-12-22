@@ -137,7 +137,8 @@ Review these first. If one is wrong, the search may have skipped a real Pisot po
 - **New in the argument:** an exact identity for the resultant of H₀ and P* (a known factor times a perfect square), and an energy inequality with the conjugate pairs taken out. 94 of the 140 certificates use one or both. Item 1 uses neither. The rest of the argument is item 1's, with five sites and eight vanishing patterns.
 - **Evidence so far:** every certificate is negative in exact arithmetic, and every step of the bound has the right sign on the real Pisot polynomials tried. That is a test, not a proof of the two new steps.
 - **Written by Fable.** A review by Fable would not be independent. The reviewer should be another model or a person.
-- **Status:** not reviewed.
+- **Used since:** PR #146, merged 2026-12-22 with Drew's approval. The caps are on by default.
+- **Status:** not reviewed. Review requested from ASTRA: [ASTRA_REVIEW_ROOT_CAPS.md](ASTRA_REVIEW_ROOT_CAPS.md).
 
 ## B. Proposed, not used yet
 

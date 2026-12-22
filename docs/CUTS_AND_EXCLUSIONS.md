@@ -11,7 +11,7 @@ A cell is one (t, case, δ, L). An excluded cell never runs.
 | **L = 1 uniqueness** | Every cell with L = 1 | `worker.py` searches L ≥ 2 | Reviewed by Fable (A.4) |
 | **Claimed L caps** | Large L at t ≤ 11 | `CLAIMED` in `worker.py` | Original claim unproven; replaced by certificates (A.10) |
 | **ASTRA whole-branch caps** | 78 of 263 tasks at t = 12–17 | `ASTRA_EXCL_L` in `worker.py` | Reviewed by Fable (A.1) |
-| **Root-bound caps** | 15 more tasks at t = 14–17 (93 of 263 in all) | `ROOT_EXCL_L` in `worker.py`, [analysis/root_caps/](../analysis/root_caps/README.md) | Not reviewed (A.13) |
+| **Root-bound caps** | 15 more tasks at t = 14–17 (93 of 263 in all) | `ROOT_EXCL_L` in `worker.py`, [analysis/root_caps/](../analysis/root_caps/README.md) | Not reviewed (A.13); [review requested from ASTRA](ASTRA_REVIEW_ROOT_CAPS.md) |
 
 ### Root-bound caps (PR [#146](https://github.com/d-day/pisot-search/pull/146))
 
