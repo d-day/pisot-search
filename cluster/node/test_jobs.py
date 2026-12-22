@@ -245,6 +245,10 @@ class Nodes(unittest.TestCase):
         self.ok('start', 'slow', '--t', '12-13', '--proof', '--queue', PROOF_Q)
         self.node()
         self.until('n1 slow started')
+        # Jobs of one priority go oldest first, by whole seconds, then by name. A fast machine
+        # can create both jobs in one second, and 'equal' sorts before 'slow'.
+        while int(time.time()) <= self.store.get('slow')['created_ts']:
+            time.sleep(0.05)
         self.ok('start', 'equal', '--t', '9')          # same priority: waits its turn
         time.sleep(1.5)
         self.assertNotIn('n1 slow stopped-SIGUSR1', self.events())
