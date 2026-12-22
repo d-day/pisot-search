@@ -302,6 +302,9 @@ def test_dashboard_contract():
     # Labels/layout invariants from the approved mockup.
     assert 'CERTIFIED <span class="emoji-fixed">🔒</span>' in html
     assert '<span class="undbox"></span>${undecidedCount}' in html
+    # Partial live ledger must not understate the committed count.
+    assert 'cert.records.size >= cert.total' in html
+    assert 'Math.max(cert?.undecided || 0, undRow?.undecided || 0)' in html
     assert '❔' not in html and '❓' not in html
     assert '.hquad.undspot{background:#0f766e' in html
     assert 'heatActionPop' in html and "span.classList.add('fade')" in html
