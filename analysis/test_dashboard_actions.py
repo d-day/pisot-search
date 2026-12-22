@@ -305,7 +305,7 @@ def test_dashboard_contract():
     html = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
     # Labels/layout invariants from the approved mockup.
     assert 'CERTIFIED <span class="emoji-fixed">🔒</span>' in html
-    assert '<span class="undbox"></span>${undecidedCount}' in html
+    assert '<span class="undbox"></span>${fmtCount(undecidedCount)}' in html
     # Partial live ledger must not understate the committed count:
     # per-cell max of live vs committed undecided evidence.
     assert 'committedCells.get(k) || 0' in html
@@ -342,7 +342,7 @@ def test_dashboard_contract():
     assert 'subtasks' in html and 'pending' in html
     # Row/green-box/% titles carry the breakdown and done/total.
     assert 'undBreakdown' in html
-    assert '${undecidedCount} undecided: ${undBreakdown}' in html
+    assert "${undecidedCount.toLocaleString('en-US')} undecided: ${undBreakdown}" in html
     assert '${covRow.done}/${covRow.total} tasks' in html
     assert '❔' not in html and '❓' not in html
     assert '.hquad.undspot{background:#0f766e' in html
@@ -407,6 +407,11 @@ def test_queued_dashboard_decisions():
     assert 'expected witness (A17 δ1 L=1, degree 38)' in html
     assert 'expected β here' in html and 'exp-star' in html
     assert "cls = expectedFound ? 'cert' : 'expected'" in html
+    # Number space: right column fits exact counts to 999,999; >=1M abbreviates.
+    assert 'repeat(14,minmax(0,1fr)) 86px' in html
+    assert 'function fmtCount(n, dec = 1)' in html
+    assert '${fmtCount(undecidedCount)}' in html
+    assert 'fmtCount(totSurv, 2)' in html and 'fmtCount(totDead, 2)' in html
     # Skipped decisions stay out.
     assert '>OPEN<' not in html and 'proof-status strip' not in html
     assert 'burn-down' not in html and 'burndown' not in html
@@ -421,7 +426,7 @@ def test_queued_dashboard_decisions():
     funcs = []
     m = re.search(r'const EXPECTED_WITNESS = \{.*?\};', html, re.S)
     assert m; funcs.append(m.group(0))
-    for name in ('isExpectedWitness', 'foundState'):
+    for name in ('isExpectedWitness', 'foundState', 'fmtCount'):
         m = re.search(r'function %s\(.*?^\}\n' % name, html, re.S | re.M)
         assert m, name; funcs.append(m.group(0))
     script = '\n'.join(funcs) + """
@@ -435,7 +440,14 @@ assert.strictEqual(foundState([{valid_cells:[{case:'B',t:13,delta:1,L:3,degree:2
 assert.strictEqual(foundState([{valid_cells:[exp,{case:'B',t:17,delta:1,L:2,degree:38}]}], 2), 'unexpected');
 assert.strictEqual(foundState([{valid_cells:[{...exp, beta:3.5}]}], 1), 'unexpected');
 assert.strictEqual(foundState([{}], 1), 'unexpected');
-console.log('[ok] queued decisions: totals/stale/events/frontier/cap/found');
+assert.strictEqual(fmtCount(22), '22');
+assert.strictEqual(fmtCount(1099), '1,099');
+assert.strictEqual(fmtCount(612408), '612,408');
+assert.strictEqual(fmtCount(999999), '999,999');
+assert.strictEqual(fmtCount(1000000), '1.0M');
+assert.strictEqual(fmtCount(4208119), '4.2M');
+assert.strictEqual(fmtCount(5104882, 2), '5.10M');
+console.log('[ok] queued decisions: totals/stale/events/frontier/cap/found/numspace');
 """
     r = subprocess.run(['node', '-e', script], capture_output=True, text=True)
     sys.stdout.write(r.stdout)

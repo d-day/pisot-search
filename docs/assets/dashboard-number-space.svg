@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="190" viewBox="0 0 640 190">
+<rect width="640" height="190" rx="14" fill="#0b1020"/>
+<text x="20" y="32" fill="#e7edf9" font-family="monospace" font-size="15" font-weight="bold">Number space: widen + abbreviate</text>
+<g font-family="monospace" font-size="14">
+<text x="20" y="70" fill="#c4d2ee">t=13</text><rect x="90" y="56" width="360" height="20" rx="5" fill="#14532d"/><text x="620" y="70" fill="#5eead4" text-anchor="end">100%  ■ 1,099</text>
+<text x="20" y="105" fill="#c4d2ee">t=15</text><rect x="90" y="91" width="360" height="20" rx="5" fill="#134e4a"/><text x="620" y="105" fill="#5eead4" text-anchor="end">100%  ■ 612,408</text>
+<text x="20" y="140" fill="#c4d2ee">t=16</text><rect x="90" y="126" width="360" height="20" rx="5" fill="#134e4a"/><text x="620" y="140" fill="#5eead4" text-anchor="end">100%  ■ 4.2M</text>
+<text x="20" y="172" fill="#8d9cbd" font-size="12">Exact to 999,999 · ≥1M abbreviated, exact in tooltip · KPI 5.10M</text>
+</g></svg>
