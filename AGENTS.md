@@ -31,6 +31,10 @@ These words have ordinary mathematical or engineering meanings here:
 - **Fleet direction:** granular work sharing, fast git updates and proof/speculative mode switching are in [docs/NIMBLE_FLEET_CLEANUP.md](docs/NIMBLE_FLEET_CLEANUP.md). A node's mode is `PISOT_MODE` in its `node.env`, changed only while it is drained.
 - **Jobs:** nodes with `PISOT_JOBS` set take work from a shared list, and each job says whether it counts toward the proof ([docs/JOBS.md](docs/JOBS.md)). Off by default.
 - **Test runs:** to try a performance or fleet change on real nodes without touching the proof, use a test run ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)). Offer Drew remote or local first (see below).
+- **Checks:** `make check` runs the secret scan, results guard, survivor check and docs lint ([checks/README.md](checks/README.md)).
+- **Certificates and certified rows:** [certificates/README.md](certificates/README.md). The rows the dashboard shows as certified are in [docs/certified_rows.json](docs/certified_rows.json).
+- **Claims awaiting review:** [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md) lists mathematics nobody has independently reviewed yet.
+- **Other cluster docs:** [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md), [docs/SURVIVOR_BUDGETS.md](docs/SURVIVOR_BUDGETS.md), [docs/RUNTIME_RECONCILIATION.md](docs/RUNTIME_RECONCILIATION.md), and the READMEs in `cluster/node/`, `cluster/ops/` and `cluster/relay/`.
 
 ## How to work
 
