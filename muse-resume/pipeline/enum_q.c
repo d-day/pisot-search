@@ -45,7 +45,7 @@ enum { MODE_RAW=0, MODE_A0=1, MODE_A1=2, MODE_B0=3, MODE_B1=4, MODE_A1B0=5 };
 int t, L, mode=MODE_RAW, trace_k=2;
 double ceiling, logL=0.0, herm_const=0.0, schur04_log=1e100, t_log_t=0.0;
 int m_pairs=0;
-long long nodes[64]={0}, solutions=0, max_nodes=0;
+long long nodes[64]={0}, nodes_own[64]={0}, solutions=0, max_nodes=0;
 static long long max_sec=0, time_chk=0;
 static time_t t_start_run=0;
 static int timed_out=0, resuming=0, resume_in_len=0, resume_out_len=0;
@@ -56,7 +56,15 @@ __int128 ipow4_[64], ipow2_[64];
 long long E_[64]; // E_k = L*e_k integer, E_[0] = L
 __int128 EW_[64]; // EW_k = L*e_k(4-y) exact positive integer, EW_[0] = L
 __int128 AU_[64]; // AU_k = L*a_k(u) exact signed integer for u = 2 - y
-long long elo[4]={0,1,1,1}, ehi[4]={0,0,0,0}; // prefix ranges, hi=0=inf
+// Prefix ranges on E_1..E_npre (hi=0 = inf).  argv carries npre (lo,hi) pairs;
+// the classic form has npre=3.  E_k >= 1 always, so lo<=1 means "unrestricted below".
+long long elo[64], ehi[64];
+int npre = 3;
+// own_lvl[k] = 1 iff every prefix range below level k (E_{k+1}..E_npre) starts at
+// its minimum (lo<=1).  When disjoint specs partition the prefix box, exactly one
+// spec containing a level-k node has this property, so summing nodes_own[] over
+// the specs reproduces the unsplit run's per-level node counts exactly.
+static int own_lvl[64];
 double cur_F0=0.0, cur_log_disc_max=0.0;
 double cur_q0_floor=1.0, cur_q4_floor=1.0;
 double u_mag_[64], u_tail_[64]; // precomputed at n=2
@@ -107,6 +115,7 @@ double astra_base_[ASTRA_NS][64];   // log(R) - E_K(rho)
 double astra_coeff_[ASTRA_NS][64];  // (-1)^(r-1) * rho^r / (r * t)
 int ck_nb=0;                      // bank size
 int ck_M_[512];                   // M value per bank member (B5)
+int tp_fast=0;                    // ENUM_Q_TP_FAST=1: double-only tail projection/penalty (S1/S4)
 double cur_logQ0=0.0, cur_logQ4=0.0; // per-candidate log(Q0_max)/log(Q4_max), set in rec (S5)
 double ck_kap_T_[64][CKB] __attribute__((aligned(64))); // transposed kappa_k^{(M)} for stride-1 SIMD
 // A "variant" is a vector of fixed point charges q_w >= 0 on the unit circle (closed under
@@ -769,7 +778,14 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
     href += (n&1) ? -2*x0 : 2*x0;
     ep_href0_[n] = href;
   }
-  const long double gam = 256.0L*1.0842021724855044e-19L;
+  // S1 (ENUM_Q_TP_FAST): double-only projection.  Certificate validity:
+  // ANY lambda is admissible in the dual bound; skipping the long-double
+  // refinement only changes lambda's quality, and the e0/e1/e2 error terms
+  // (which already absorb projection inexactness, incl. the exact
+  // fabsl(eb)/fabsl(eg) column-residual terms below) are widened via gam
+  // from long-double to double rounding scale.  Default off until A/B'd.
+  const long double gam = tp_fast ? 256.0L*2.220446049250313e-16L
+                                  : 256.0L*1.0842021724855044e-19L;
   for(int q=0;q<tp_nm;q++){
     int rows[64], nr=0;
     long double sw[64];
@@ -822,12 +838,13 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
           double d=0.0; for(int a=0;a<nr;a++) d+=Qd[z][a]*w_[a]; \
           for(int a=0;a<nr;a++) w_[a]-=d*Qd[z][a]; } } \
       for(int a=0;a<nr;a++) (DST)[a]=(long double)w_[a]; \
-      /* refinement: DST -= C y,  R^T R y = C^T DST */ \
+      if(tp_fast){} else { /* refinement: DST -= C y,  R^T R y = C^T DST */ \
       double g_[TPU], y_[TPU]; \
       for(int z=0;z<nq;z++){ long double s_=0.0L; for(int a=0;a<nr;a++) s_+=C[qi[z]][a]*(DST)[a]; g_[z]=(double)s_; } \
       for(int z=0;z<nq;z++){ double s_=g_[z]; for(int y=0;y<z;y++) s_-=Rd[y][z]*y_[y]; y_[z]=s_/Rd[z][z]; } \
       for(int z=nq-1;z>=0;z--){ double s_=y_[z]; for(int y=z+1;y<nq;y++) s_-=Rd[z][y]*y_[y]; y_[z]=s_/Rd[z][z]; } \
       for(int z=0;z<nq;z++){ long double yz=(long double)y_[z]; for(int a=0;a<nr;a++) (DST)[a]-=yz*C[qi[z]][a]; } \
+      } \
     }while(0)
     { long double src_[64]; for(int a=0;a<nr;a++) src_[a]=sw[a]*gx[rows[a]]; TP_PROJECT(src_, rg); }
     for(int v=0;v<nv;v++){
@@ -969,6 +986,22 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
 // Certified tail penalty for candidate offset X = A_n - x0 (small exact integer).
 static inline double tp_pen(int n, int q, int v, long double X){
   const tp_coef_t *c = &tp_cf_[n][q][v];
+  if(tp_fast){
+    // S4: double evaluation; coefficients rounded to double and error
+    // terms padded by double-eps relative magnitude so the returned
+    // penalty never exceeds the long-double value by more than the
+    // existing (1-1e-12) shrink absorbs... padded explicitly below.
+    double xd = (double)X, ax = fabs(xd), x2 = xd*xd;
+    double n0=(double)c->n0, n1=(double)c->n1, n2=(double)c->n2;
+    double pad = 1e-12*(fabs(n0)+fabs(n1)*ax+fabs(n2)*x2+1.0);
+    double num = fabs(n0 + n1*xd + n2*x2)
+               - ((double)c->e0 + (double)c->e1*ax + (double)c->e2*x2 + pad);
+    double den = (double)c->d0 + 2.0*(double)c->d1*xd + (double)c->d2*x2
+               + 2.7755575615628914e-17*((double)c->d0 + 2.0*(double)c->d1a*ax + (double)c->d2*x2)
+               + 1e-12*(fabs((double)c->d0)+fabs((double)c->d2)*x2+1.0);
+    if(num <= 0.0 || den <= 0.0) return 0.0;
+    return num*num/den*(1.0-1e-9);
+  }
   long double ax = fabsl(X), X2 = X*X;
   long double num = fabsl(c->n0 + c->n1*X + c->n2*X2) - (c->e0 + c->e1*ax + c->e2*X2);
   // upper bound on den = sum_k (rb_k + X rg_k)^2, including the rounding of its three sums
@@ -1230,7 +1263,9 @@ static inline void emit_solution(void){
 
 void rec(int k,double *g,double *roots){
   if(timed_out) return;
-  nodes[k]++;
+  // While still `resuming`, this node is on the cursor path: the interrupted run
+  // already entered (and counted) it, so do not count it twice.
+  if(!resuming){ nodes[k]++; if(own_lvl[k]) nodes_own[k]++; }
   if(max_nodes && nodes[k]>max_nodes) return;
   if(k==t){
     if(roots[t-1]>=4.0-1e-10) return;
@@ -1266,7 +1301,7 @@ void rec(int k,double *g,double *roots){
     Emax=(long long)ceil(-low*L-1e-7)-1;
     Emin=fmax(Emin,(long long)floor(-high*L+1e-7)+1);
   }
-  if(n<=3){ if(Emin<elo[n])Emin=elo[n]; if(ehi[n]&&Emax>ehi[n])Emax=ehi[n]; }
+  if(n<=npre){ if(Emin<elo[n])Emin=elo[n]; if(ehi[n]&&Emax>ehi[n])Emax=ehi[n]; }
   if(n==t && Emin < (long long)cur_q0_floor) Emin = (long long)cur_q0_floor;
   // MUSE #1: if Phi_3 charged CK forced Q(1)=0 on this E_1 subtree, E_t is uniquely fixed!
   if(n==t && force_q1_zero && Emax >= Emin){
@@ -1632,7 +1667,7 @@ void rec(int k,double *g,double *roots){
         }
         if(ok_leaf && lf_on && leaf_ld_ok && lf_reject(leaf_ld, E, ew_int)){ lf_rejects++; ok_leaf = 0; }
         if(ok_leaf){
-          nodes[t]++;
+          nodes[t]++; nodes_own[t]++;
           emit_solution();
         }
         continue;
@@ -1669,16 +1704,18 @@ void rec(int k,double *g,double *roots){
 int main(int argc,char**argv){
   setvbuf(stdout, NULL, _IOFBF, 1 << 20);
   // B7: validate argv before dereferencing / indexing fixed [64] arrays.
-  if(argc < 5 || argc == 7 || argc == 8 || argc == 9 || argc == 10){
+  // argc 5: no ranges; 6: max_nodes; 5+2K (K>=1): K prefix ranges E_1..E_K.
+  if(argc < 5 || (argc > 6 && ((argc - 5) & 1))){
     fprintf(stderr, "usage: enum_q t L ceiling_num ceiling_den [max_nodes | "
-                    "e1lo e1hi e2lo e2hi e3lo e3hi]\n");
+                    "e1lo e1hi [e2lo e2hi [... eKlo eKhi]]]\n");
     return 2;
   }
+  for(int k=0;k<64;k++){ elo[k] = k ? 1 : 0; ehi[k] = 0; }
   {
     char *endp = NULL;
     long long tv = strtoll(argv[1], &endp, 10);
-    if(!endp || *endp || tv < 2 || tv > 30){
-      fprintf(stderr, "enum_q: t must be in [2,30]\n"); return 2; }
+    if(!endp || *endp || tv < 1 || tv > 30){
+      fprintf(stderr, "enum_q: t must be in [1,30]\n"); return 2; }
     long long Lv = strtoll(argv[2], &endp, 10);
     if(!endp || *endp || Lv < 1 || Lv > 100000){
       fprintf(stderr, "enum_q: L must be >= 1\n"); return 2; }
@@ -1691,10 +1728,20 @@ int main(int argc,char**argv){
     ceiling = (double)cnum / (double)cden;
   }
   if(argc==6) max_nodes=atoll(argv[5]);
-  if(argc>=11){ for(int k=1;k<=3;k++){ elo[k]=atoll(argv[3+2*k]); ehi[k]=atoll(argv[4+2*k]);
-    if(elo[k] < 0 || ehi[k] < 0 || (ehi[k] && ehi[k] < elo[k])){
-      fprintf(stderr, "enum_q: bad E%d range [%lld,%lld]\n", k, elo[k], ehi[k]);
-      return 2; } } }
+  if(argc>=7){
+    int K = (argc - 5) / 2;
+    // Levels beyond t never occur and are ignored, as with the classic 3 ranges at t=2.
+    if(K > 63){ fprintf(stderr, "enum_q: at most 63 prefix ranges\n"); return 2; }
+    npre = K;
+    for(int k=1;k<=K;k++){ elo[k]=atoll(argv[3+2*k]); ehi[k]=atoll(argv[4+2*k]);
+      if(elo[k] < 0 || ehi[k] < 0 || (ehi[k] && ehi[k] < elo[k])){
+        fprintf(stderr, "enum_q: bad E%d range [%lld,%lld]\n", k, elo[k], ehi[k]);
+        return 2; } }
+  }
+  for(int k=0;k<64;k++){
+    own_lvl[k] = 1;
+    for(int j=k+1;j<=npre && j<=t;j++) if(elo[j] > 1) own_lvl[k] = 0;
+  }
   { const char *mv=getenv("ENUM_Q_MODE");
     if(mv && mv[0]){
       if(strcmp(mv,"A0")==0) mode=MODE_A0;
@@ -1724,6 +1771,8 @@ int main(int argc,char**argv){
     if(lat_s && lat_s[0]) lat_slack = atof(lat_s);
     const char *lat_b=getenv("ENUM_Q_LAT_BUDGET");
     if(lat_b && lat_b[0]) lat_budget = atoi(lat_b);
+    const char *tpf=getenv("ENUM_Q_TP_FAST");
+    if(tpf && tpf[0]=='1') tp_fast = 1;
     const char *epe=getenv("ENUM_Q_EP_CUT");
     if(epe && epe[0]=='0') ep_on = 0;
     const char *mse=getenv("ENUM_Q_MAX_SEC");
@@ -2120,12 +2169,15 @@ int main(int argc,char**argv){
   long long tot=0; for(int k=1;k<=t;k++) tot+=nodes[k];
   fprintf(stderr,"t=%d L=%d ceiling=%.6f mode=%d solutions=%lld nodes_total=%lld elapsed=%lld nodes:",t,L,ceiling,mode,solutions,tot,(long long)(time(NULL)-start_time));
   for(int k=1;k<=t;k++) fprintf(stderr," %lld",nodes[k]);
+  fprintf(stderr," npre=%d",npre);
   if(vb_on && mode!=MODE_RAW) fprintf(stderr," vb_prunes=%lld vb_infeasible=%lld ck_range_cut=%lld bank=%d",vb_prunes,vb_infeasible,ck_range_cut,ck_nb);
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
   if(astra_on && mode!=MODE_RAW && !smode) fprintf(stderr," astra_calls=%lld astra_prunes=%lld astra_bhits=%lld",astra_calls,astra_prunes,astra_budget_hits);
   if(ed_mode){ long long ed_tot=0; for(int n=1;n<t;n++) ed_tot+=ed_hits[n]; fprintf(stderr," ed_prunes=%lld phi3_forced_e1=%lld",ed_tot,phi3_forced_e1); }
   if(tp_on && vb_on && mode!=MODE_RAW && !smode) fprintf(stderr," tail_nodes=%lld tail_prunes=%lld ep_prunes=%lld lat_prunes=%lld lat_quad=%lld",tp_nodes,tp_prunes,ep_prunes,lat_prunes,lat_quad_prunes);
   if(smode) fprintf(stderr," smode nS=%d nF=%d t_full=%d sm_prunes=%lld sm_leaf_rej=%lld",sm_nS,sm_nF,sm_tfull,sm_prunes,sm_leaf_rej);
+  fprintf(stderr," nodes_owned:");
+  for(int k=1;k<=t;k++) fprintf(stderr," %lld",nodes_own[k]);
   fprintf(stderr,"\n");
   if(timed_out && resume_out_len > 0){
     fprintf(stderr,"RESUME_CURSOR");

@@ -435,11 +435,14 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
             'resumed_from': start, 'qcache_hit': from_cache}
 
 # ---------- split / checkpointed subtask enumeration ----------
-# A spec is [[e1lo,e1hi],[e2lo,e2hi],[e3lo,e3hi]] with hi=None = inf,
-# ranges on E_k = L*e_k.  Disjoint specs partition the Q set exactly
-# (each Q has unique E_1,E_2,E_3).  A subtask that times out is split
-# in half (E1, then E2, then E3) and re-queued: no crash, no lost work
+# A spec is [[e1lo,e1hi],[e2lo,e2hi],[e3lo,e3hi],...] (3 ranges classically,
+# up to K = _split_depth(t) once E1..E3 are fixed) with hi=None = inf, ranges
+# on E_k = L*e_k; missing levels are unrestricted.  Disjoint specs partition
+# the Q set exactly (each Q has unique E_1..E_K).  A subtask that times out is
+# split in half (E1, then E2, ..., then E_K) and re-queued; one that stops at
+# ENUM_Q_MAX_SEC is continued by _continue_specs.  No crash, no lost work
 # beyond the timed-out attempt, every completed subtask checkpointed.
+# Old checkpoints (3-range lists, {'ranges','resume'} dicts) load unchanged.
 def _emax(t, L, ceil, k):
     """Safe finite upper bound for E_k: Maclaurin e_k <= C(t,k)(e1/t)^k,
     e1 < ceiling.  +2 margin for float/strictness."""
@@ -447,13 +450,66 @@ def _emax(t, L, ceil, k):
         return int(ceil * L) if (ceil * L).denominator == 1 else int(ceil * L) + 1
     return int(L * comb(t, k) * (float(ceil) / t) ** k) + 2
 
-def _split_spec(spec, t, L, ceil):
-    """Two disjoint specs whose union is spec, or None if atomic."""
+# Deeper prefixes (E4..EK).  enum_q takes any number K of (lo, hi) prefix
+# ranges, so once E1..E3 are single values a subtask can still be split (and a
+# resumed one fanned out) at E4..EK instead of running serially.  K comes from
+# PISOT_SPLIT_DEPTH (default 6, capped at t-1).  PISOT_SPLIT_DEPTH=0 restores
+# the old behaviour: split E1..E3 only, and resume a timed-out spec serially.
+SPLIT_DEPTH_DEFAULT = 6
+
+def _split_depth(t):
+    try:
+        k = int(os.environ.get('PISOT_SPLIT_DEPTH', SPLIT_DEPTH_DEFAULT))
+    except ValueError:
+        k = SPLIT_DEPTH_DEFAULT
+    if k <= 0:
+        return 0
+    return max(3, min(k, t - 1))
+
+def _emax_prefix(t, L, ceil, k, spec):
+    """Safe finite upper bound for E_k (k >= 2) given the ranges of E_1..E_{k-1}
+    in spec: min of the global bound _emax and, when E_{k-1} (and E_{k-2}) have
+    finite ranges, Maclaurin e_k <= C(t,k) (e_{k-1}/C(t,k-1))^(k/(k-1)) and
+    Newton e_k <= C(t,k) (e_{k-1}/C(t,k-1))^2 / (e_{k-2}/C(t,k-2)), both of
+    which hold for the elementary symmetric functions of t positive reals (the
+    roots y_j in (0,4)).  enum_q applies the same two bounds in rec().  Relative
+    margin 1e-9 plus 2 keeps float error and strictness on the safe side."""
+    best = _emax(t, L, ceil, k)
+    if k < 2 or len(spec) < k - 1:
+        return best
+    hi1 = spec[k - 2][1]
+    if hi1 is None:
+        return best
+    e1 = hi1 / (L * comb(t, k - 1))
+    cand = [comb(t, k) * e1 ** (k / (k - 1))]
+    if k == 2:
+        cand.append(comb(t, 2) * e1 * e1)
+    else:
+        lo2 = spec[k - 3][0]
+        if lo2 and lo2 > 0:
+            cand.append(comb(t, k) * e1 * e1 / (lo2 / (L * comb(t, k - 2))))
+    bound = int(L * min(cand) * (1 + 1e-9)) + 2
+    return min(best, bound)
+
+def _split_spec(spec, t, L, ceil, depth=None):
+    """Two disjoint specs whose union is spec, or None if atomic.  Splits the
+    first prefix level (E1, E2, ..., E_depth) whose range has >1 value; levels
+    beyond len(spec) are unrestricted ([1, None]) and are padded in only when
+    every earlier level is already a single value, so a spec only grows past
+    the classic 3 ranges once E1..E3 are fixed."""
+    if depth is None:
+        depth = _split_depth(t) or 3
     spec = [[lo, hi] for lo, hi in spec]
-    for k in range(3):
+    for k in range(max(depth, len(spec))):
+        if k >= len(spec):
+            if k >= depth:
+                break
+            spec.append([1, None])
         lo, hi = spec[k]
         if hi is None:
-            hi = _emax(t, L, ceil, k + 1)
+            hi = _emax(t, L, ceil, 1) if k == 0 else _emax_prefix(t, L, ceil, k + 1, spec)
+            if hi < lo:
+                return None          # provably empty: nothing to split
             spec[k][1] = hi
         if hi - lo >= 1:
             mid = (lo + hi) // 2
@@ -461,6 +517,53 @@ def _split_spec(spec, t, L, ceil):
             b = [[l, h] for l, h in spec]; b[k][0] = mid + 1
             return [a, b]
     return None
+
+def _continue_specs(spec, cursor, t, L, ceil, depth=None):
+    """Specs that together cover exactly the work spec has left after enum_q
+    stopped at RESUME_CURSOR c = (c_1..c_n).
+
+    enum_q walks every level in increasing E order, so what is left is the
+    subtree at prefix (c_1..c_n) (restarted from scratch: the cursor node was
+    not entered) plus, for each level j <= n, the siblings E_j > c_j under
+    prefix (c_1..c_{j-1}).  With D = min(n, depth) this returns
+
+      * one resume spec: spec's ranges with E_1..E_D fixed to c_1..c_D and
+        resume=c.  It covers the subtree at (c_1..c_D) from the cursor on;
+        enum_q does not recount the cursor-path nodes the stopped run counted;
+      * for j = D..1, the plain range spec with E_1..E_{j-1} fixed to
+        c_1..c_{j-1} and E_j in [c_j + 1, hi_j] (hi_j from spec, or open),
+        dropped when empty.  These can run in parallel and split further.
+
+    The pieces are pairwise disjoint (they differ at the first level where one
+    is fixed to c_j and the other starts at c_j + 1) and their union is the
+    remainder above, so Q lines are neither lost nor duplicated.  With depth 0
+    this is just the old single resume spec."""
+    ranges = [[lo, hi] for lo, hi in _spec_ranges(spec)]
+    if depth is None:
+        depth = _split_depth(t)
+    D = min(len(cursor), depth)
+    if D <= 0:
+        return [{'ranges': ranges, 'resume': list(cursor)}]
+    def padded(n):
+        r = [[lo, hi] for lo, hi in ranges]
+        while len(r) < n:
+            r.append([1, None])
+        return r
+    cont = padded(D)
+    for j in range(D):
+        cont[j] = [cursor[j], cursor[j]]
+    out = [{'ranges': cont, 'resume': list(cursor)}]
+    for j in range(D, 0, -1):            # level j (1-based), nearest the cursor first
+        r = padded(j)
+        for i in range(j - 1):
+            r[i] = [cursor[i], cursor[i]]
+        hi = r[j - 1][1]
+        lo = cursor[j - 1] + 1
+        if hi is not None and lo > hi:
+            continue
+        r[j - 1] = [lo, hi]
+        out.append(r)
+    return out
 
 def _spec_ranges(spec):
     return spec['ranges'] if isinstance(spec, dict) else spec
@@ -491,6 +594,13 @@ def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None, trace_k=2):
         raise EnumTimeout(t, L, ceil, timeout, spec) from e
     if proc.returncode != 0:
         raise EnumError(t, L, ceil, proc.returncode, proc.stderr.strip(), spec)
+    if ranges is not None and len(ranges) > 3 and \
+            f'npre={len(ranges)}' not in proc.stderr:
+        # An enum_q built before variable-length prefixes reads only E1..E3
+        # and would silently enumerate a superset of this spec.
+        raise EnumError(t, L, ceil, proc.returncode,
+                        f'enum_q ignored prefix ranges beyond E3 (rebuild enum_q): '
+                        f'{proc.stderr.strip()[-200:]}', spec)
     lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
     m = re.search(r'nodes_total=(\d+)', proc.stderr)
     rc_m = re.search(r'RESUME_CURSOR((?:\s+-?\d+)+)', proc.stderr)
@@ -651,6 +761,12 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
     if state['complete']:
         return 'complete', state
     # A1/B0 dedupe: complete Q-cache from the twin task -> filter only.
+    # Which path B0 takes: if A1 (enum_q mode A1B0) completed on this node
+    # before B0 started, B0 filters the shared qcache ('cache_complete',
+    # qcache_hit=True).  Otherwise (A1 finished on another node, A1 capped, or
+    # B0 already has standalone progress) B0 enumerates its own mode-B0 tree,
+    # which prunes harder and yields the same survivors.  worker.py holds B0
+    # back while A1 is in progress anywhere so the second case stays rare.
     qp = _qcache_path(t, L, ceil, mode='A1B0', trace_k=trace_k)
     if (case, delta) in (('A', 1), ('B', 0)) and \
             state['subtasks_done'] == 0 and state['Q_count'] == 0 and \
@@ -714,8 +830,7 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
     state['nodes_total'] += nodes
     state['elapsed'] += time.time() - t0
     if _rc:
-        next_spec = {'ranges': _spec_ranges(spec), 'resume': _rc}
-        state['queue'].insert(0, next_spec)
+        state['queue'][0:0] = _continue_specs(spec, _rc, t, L, ceil)
         _save_split(state)
         return 'resumed', state
     state['subtasks_done'] += 1
@@ -804,9 +919,11 @@ def apply_spec_outcome(state, outcome, trace_k=2):
     state['nodes_total'] += outcome['nodes']
     if outcome['status'] == 'resumed':
         # Zero-waste frontier resume: keep all Q/nodes/survivors and continue
-        # immediately at the front of the queue so qparts don't pile up.
-        next_spec = {'ranges': _spec_ranges(spec), 'resume': outcome['resume_cursor']}
-        state['queue'].insert(0, next_spec)
+        # at the front of the queue.  The remainder is fanned out into
+        # disjoint specs (one resume spec + sibling ranges) so idle workers
+        # can take part of it instead of waiting for a serial resume chain.
+        state['queue'][0:0] = _continue_specs(spec, outcome['resume_cursor'],
+                                              t, L, ceil)
         _save_split(state)
         return 'resumed', state
     state['subtasks_done'] += 1

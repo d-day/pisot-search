@@ -3,3 +3,6 @@
 *.sh text eol=lf
 *.service text eol=lf
 *.env.example text eol=lf
+# Certification inputs and output are pinned by SHA-256 (cluster/certify_rows.py).
+*.jsonl text eol=lf
+docs/certified_rows.json text eol=lf

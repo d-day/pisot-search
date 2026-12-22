@@ -21,8 +21,14 @@ Behaviour comes from one config file, `/etc/pisot/node.env`
   queued in its checkpoint and restarts from the last checkpoint.
 * `SIGUSR1` (planned stop): same, but waits up to `PISOT_PATIENT_DRAIN_SECONDS` (180) so
   running subtasks finish.
-* Exit codes: `0` whole job done, `75` stopped on request with work remaining, other = crash
+* Exit codes: `0` whole job done, `75` stopped on request with work remaining, `76` idle
+  because every remaining cell is leased by another node (never marks the job done), other = crash
   (systemd restarts it).
+* Before releasing leases the worker uploads each held cell's checkpoint to
+  `<queue>/ckpt/` (it also does so every `PISOT_CKPT_SYNC_SEC`, default 600 s). A node that
+  claims a cell first pulls that copy if it is further along than its own, archiving its own
+  copy, so a stopped or preempted node strands at most one sync interval of work.
+  `PISOT_CKPT_SYNC=0` turns this off.
 * Released leases mean another node can pick the tasks up at once instead of after the
   30-minute lease timeout.
 

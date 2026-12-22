@@ -137,3 +137,29 @@ docs/FABLE_OPTIMIZATION_RESULTS.md section 9.
 - ENUM_Q_TAIL=0 restores the v0.4 tree. Gate: analysis/parity_tail.py (output must be identical
   with and without the penalty; 100,145 Q lines over 63 tasks).
 
+
+## Update 2026-12-21 deeper subtask prefixes (E1..EK) and A1/B0 dedupe
+- enum_q.c takes any number K of prefix ranges: `enum_q t L num den e1lo e1hi [... eKlo eKhi]`
+  (the 3-range form is unchanged; levels beyond t are ignored). The summary line adds
+  `npre=K` and `nodes_owned: ...`: per level, the nodes this spec owns (all its ranges below
+  that level start at 1). Summed over disjoint specs that partition a task, `nodes_owned`
+  equals the unsplit run's per-level node counts; plain `nodes` double-counts shared prefixes.
+  A resumed run (ENUM_Q_RESUME) no longer recounts the cursor-path nodes the stopped run counted.
+- q_search.py: `_split_spec` keeps halving at E4..EK once E1..E3 are fixed, with finite upper
+  bounds from Maclaurin/Newton on the fixed prefix (`_emax_prefix`, capped by `_emax`). A spec
+  that stops at ENUM_Q_MAX_SEC is continued by `_continue_specs`: one resume spec (E1..ED fixed
+  to the cursor, D = min(cursor depth, K)) plus, per level j <= D, the plain range of siblings
+  E_j > c_j. These are disjoint and cover exactly the remaining work, so idle workers take part
+  of a heavy subtask instead of waiting for a serial resume chain. K = PISOT_SPLIT_DEPTH
+  (default 6, capped at t-1); PISOT_SPLIT_DEPTH=0 restores the old E1..E3 split and serial resume.
+  Existing checkpoints load unchanged. Specs with more than 3 ranges need the new enum_q:
+  `_run_enum_q` checks `npre=` and raises EnumError against an old binary.
+- worker.py: B-delta0 waits while its A-delta1 twin is incomplete and in progress anywhere: on
+  this node (as before), or claimed by another node (new; the owner pairs B0 with A1 and
+  filters it from its qcache). Paths: B0 after a local A1 = qcache hit (`qcache_hit: true`,
+  filter only); B0 that this node gets after A1 finished elsewhere, or with A1 capped, or a
+  resumed B0 checkpoint = standalone B0 tree (valid and harder-pruned; same results). Cells
+  leased elsewhere (A1 included) are retried, so a dead owner's stale lease is taken over; a node
+  with nothing else to do for PISOT_HELD_WAIT_SEC exits 76, not 0.
+- Checks: analysis/test_split_deep.py (partition + bound soundness), analysis/test_reconcile.py
+  (B0 waits for a remote A1).
