@@ -187,6 +187,8 @@ PISOT_T_MAX=0
 * `PISOT_TEST_BB=c` runs LLL's search loop in C (`bb_walk.c`) instead of Python, and
   `PISOT_TEST_BB_THREADS=8` gives each survivor that many threads. Keep workers times threads
   at or under the core count. One thread repeats the Python loop exactly; the leaf checks stay in Python.
+* `PISOT_TEST_FIRST_HIT=1` stops LLL at a survivor's first Pisot solution, for hunting runs.
+  The answer is still FOUND or not; the list of solutions may be incomplete.
 * The box shows how many survivors each stage settled: short walk, LLL, long walk. "Max budget"
   counts those that used up the LLL budget. A verifier without these stages shows one, "Check".
 * The grid shows only cells that have survivors. The others are drawn faint, not excluded.
