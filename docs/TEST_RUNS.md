@@ -40,8 +40,9 @@ To run again from zero, use a new run id. The same id resumes.
 
 ## Power-on self-test (POST)
 
-A node can test itself when it powers on, before it does any search work. Set `PISOT_POST` in
-`node.env`; it is off by default.
+A proof node tests itself when it powers on, before it does any search work. `PISOT_POST` in
+`node.env` picks the test; the default is `fast`. `off` skips it, which is also the default for a
+node started for a test run.
 
 | `PISOT_POST` | Covers |
 |---|---|
