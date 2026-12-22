@@ -63,7 +63,17 @@ new tests verify it.
 - Event counts and the emoji key stay; counts must never be invented or
   double-counted across watcher restarts.
 
-### 4. Event completeness (Opus to audit)
+### 4. Heartbeat
+
+- A ping-ring heartbeat in the dashboard header: a dot with a ring that
+  expands once per actual feed publish/poll cycle. No "poll" label and no
+  numeric counter beside it.
+- The beat is driven by real publishes, never a free-running animation: if
+  a feed stalls, its ring stalls and then stops, and the existing stale
+  label takes over. A test must verify the ring only beats on a fresh feed
+  timestamp.
+
+### 5. Event completeness (Opus to audit)
 
 Every dashboard action must be backed by an event clusters actually emit, and
 every emittable event must reach the dashboard:
@@ -79,7 +89,7 @@ every emittable event must reach the dashboard:
 - Run-mode contract stays: only proof feeds certify; test/speculative feeds
   render on duplicate test rows.
 
-### 5. Tests
+### 6. Tests
 
 - All existing suites pass:
   `analysis/test_dashboard_actions.py`, `analysis/test_dashboard_labels.py`,
@@ -109,6 +119,7 @@ every emittable event must reach the dashboard:
 - No fraction counter on the active row; percentages never round to 100%
   before done equals total.
 - Peak-cost band stays L=4-7 unless Drew says otherwise.
+- Heartbeat is the ping ring (option C), without a poll label or counter.
 
 ## Out of scope
 
