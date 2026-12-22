@@ -26,5 +26,56 @@ def test_recertify_resolves_and_is_idempotent():
     assert len(open(os.path.join(d, 'recert_results.jsonl')).readlines()) == 1
 
 
+# A12 d1 L2 survivor that LLL could not settle in 20M nodes (2026-12-22).
+Q_HARD = [2, -38, 311, -1440, 4170, -7890, 9906, -8223, 4421, -1478, 286, -28, 1]
+
+
+def test_astra_candidates_settles_without_lll():
+    import pisot_solver
+    r = pisot_solver.certify_Q_simplex('A', 1, Q_HARD, max_nodes=1)
+    assert r['status'] == 'EMPTY' and r['method'] == 'astra_candidates', r
+    assert r['leaves_checked'] >= 1 and r['pisot_solutions'] == []
+    # A walk cut off by the cap proves nothing: it must fall through to LLL.
+    r = pisot_solver.certify_Q_simplex('A', 1, Q_HARD, max_nodes=1, astra_cap=5)
+    assert r['status'] == 'BUDGET_EXCEEDED' and r['method'] == 'lll', r
+    # After LLL runs out, the longer walk gets its turn.
+    r = pisot_solver.certify_Q_simplex('A', 1, Q_HARD, max_nodes=1, astra_cap=5,
+                                       astra_late_cap=2000)
+    assert r['status'] == 'EMPTY' and r['method'] == 'astra_candidates', r
+    assert r['lll_nodes_spent'] >= 1
+
+
+def test_exact_root_count():
+    import pisot_solver
+    count = pisot_solver.roots_outside_unit_circle
+    assert count([1, 0, -1, -1]) == 1          # x^3 - x - 1, Pisot
+    assert count([1, -1, -1]) == 1             # golden ratio
+    assert count([1, -1, -1, -1, -1]) == 1     # tetranacci, Pisot
+    assert count([1, -5, 5]) == 2              # roots 3.62 and 1.38
+    assert count([1, 0, 0, 3]) == 3            # all roots at 3^(1/3)
+    assert count([3, 0, 0, 1]) == 0
+    assert pisot_solver.decide_astra_candidates([[1, -5, 5], [3, 0, 0, 1]]) == ('EMPTY', [])
+    status, sols = pisot_solver.decide_astra_candidates([[1, -5, 5], [1, 0, -1, -1]])
+    assert status == 'FOUND' and sols[0]['P_desc'] == [1, 0, -1, -1]
+    assert abs(sols[0]['beta'] - 1.3247179572) < 1e-9
+
+
+def test_attempts_by_an_older_solver_are_retried():
+    d = tempfile.mkdtemp()
+    p = os.path.join(d, 'recert_results.jsonl')
+    k = recertify.surv_key('A', 12, 1, 2, Q_HARD)
+    with open(p, 'w') as f:
+        f.write(json.dumps({'key': k, 'status': 'BUDGET_EXCEEDED', 'max_nodes': 20000000}) + '\n')
+    assert recertify.load_recert(p)[k] == {'resolved': None, 'max_budget': 0}
+    with open(p, 'a') as f:
+        f.write(json.dumps({'key': k, 'status': 'BUDGET_EXCEEDED', 'max_nodes': 20000000,
+                            'solver': recertify.SOLVER_VERSION}) + '\n')
+    assert recertify.load_recert(p)[k]['max_budget'] == 20000000
+
+
 if __name__ == '__main__':
-    test_recertify_resolves_and_is_idempotent(); print('ok')
+    test_recertify_resolves_and_is_idempotent()
+    test_astra_candidates_settles_without_lll()
+    test_exact_root_count()
+    test_attempts_by_an_older_solver_are_retried()
+    print('ok')

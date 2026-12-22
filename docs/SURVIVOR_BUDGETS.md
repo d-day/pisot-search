@@ -119,3 +119,98 @@ Requirements for any new method:
   was settled.
 * It plugs into `pisot_solver.certify_Q_simplex` or `recertify.py`, so its results
   flow into `recert_results.jsonl` and `cluster/certify_rows.py` unchanged.
+
+## 5. Answer (2026-12-22): test Astra's leftover candidates directly
+
+*Measured on a laptop (8 threads, WSL), which is slower than the nodes. Results:
+`analysis/survivor_budgets/candidates_*.jsonl`. Tool: `candidates_crosscheck.py`.*
+
+**All 110 hard survivors are EMPTY by the new method, including the 3 in
+A12 δ1 L2 and the 23 that LLL left undecided at 20M. None is FOUND.** These
+answers are not in the ledger yet: `recertify.py` has to be run where the
+ledger lives (see "To do").
+
+### The idea
+
+When Astra's walk runs to full depth, each "unresolved prefix" is not a region
+of the simplex. It is one complete polynomial P: `verify.check` already builds
+it, to test `resultant(P, P*)`. The old code threw that list away and restarted
+LLL on the whole simplex. The new code tests each P directly.
+
+### Why it is sound
+
+* It adds no mathematical premise. `astra_exact` already returns EMPTY when the
+  finished walk leaves no polynomial, which relies on the walk being complete:
+  every Pisot polynomial in the simplex passes its necessary conditions. The
+  new method relies on exactly that, and then examines the polynomials left.
+  (That premise is item A.2 of the review list in PR #74 and is still unreviewed.)
+* Each P left has no root on the unit circle, because Astra keeps it only when
+  `resultant(P, P*) ≠ 0`. So P is Pisot exactly when it has one root outside
+  the circle.
+* The roots outside are counted exactly, in integer arithmetic, by the
+  Schur–Cohn recursion (`verify.outside`, applied to (2z+1)·P to break the tie
+  every unit polynomial has). A count other than 1 rules P out.
+* A count of 1, or a tie the recursion cannot break, goes to the same 60-digit
+  root test the LLL leaf uses. If the two tests disagree, or a root is within
+  10⁻⁹ of the circle, the method gives no answer and LLL runs as before.
+* A walk stopped by its cap gives no answer either.
+
+### Results
+
+| Set | n | Result |
+|---|---|---|
+| Hard survivors (section 4) | 110 | **110 EMPTY.** Median 1 s, slowest 211 s, 32 core-minutes in all. 17,192 polynomials tested |
+| of which LLL undecided at 20M | 23 | 23 EMPTY |
+| Case A survivors LLL had settled | 27 | 27 agree (26 through leftover polynomials, 1 with none left) |
+| Case B survivors LLL had settled | 1,035 | 57 answered (4 at the 2,000 cap, 53 at 200,000), all agree. The rest hit the cap, so LLL decides them as before |
+| Disagreements with LLL | | **0** of 1,167 survivors run |
+
+Limits of this evidence:
+
+* Only **26** LLL-settled survivors exercise the new step, because LLL settles
+  few case A δ1 survivors. The 200,000-cap run over case B was stopped after 53
+  (it needs hours on a laptop).
+* The exact root count agreed with the 60-digit root test on all 662
+  polynomials compared, every one of them not Pisot. The positive case is the
+  solver self-test: the known degree-16 Pisot polynomial is now FOUND through
+  this method.
+
+### Caps (question 3)
+
+Do not raise the inline cap for case B. Astra's walk is slow there and LLL is
+fast: the 1,031 case B survivors that hit the 2,000 cap spent a median 12 s in
+the walk on this laptop, and most t=12–13 walks that finish need 15 to 260 s.
+LLL settled those survivors in a median 6 s on a node. Case A is the reverse:
+every case A walk finished within 9,589 prefixes.
+
+* **Search (inline):** unchanged at 2,000 for both cases (`PISOT_ASTRA_CAP`).
+  Case A survivors whose walk finishes now settle there, with no LLL.
+* **Recheck:** 20,000 for case A and 2,000 for case B before LLL. If LLL runs
+  out, the walk is repeated up to 200,000 (`--astra-late-cap`).
+
+### Inline budget (question 4)
+
+The 1M inline LLL budget was not measured again. It now matters less: the case
+A δ1 survivors that used to burn the whole budget and fail mostly settle in
+the walk first. Whether 1M is still right for case B needs node data.
+
+### Changes
+
+* `analysis/astra/verify.py`: `check(..., info=)` reports the leftover
+  polynomials and whether the walk finished. No change to what it computes.
+* `pisot_solver.py`: method `astra_candidates`; `astra_cap` and
+  `astra_late_cap` arguments.
+* `recertify.py`: the caps above. Records carry `solver: 2`, and attempts made
+  by an older solver no longer count as tried, so the survivors that failed at
+  20M are picked up again on the next run.
+
+### To do
+
+1. Run `recertify.py` against the live ledger, so the answers reach
+   `recert_results.jsonl` and `cluster/certify_rows.py`. Nodes pick the new
+   solver up when their service restarts.
+2. Review of Astra's walk (PR #74 item A.2) now carries more weight: t=12 and
+   t=13 would be certified through it.
+3. Finish the 200,000-cap comparison on case B on a node.
+4. Measure how often the inline case B walk is wasted (hits the cap, then LLL
+   settles it), on all survivors and not only the rechecked ones.

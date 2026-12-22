@@ -81,19 +81,79 @@ def lll_reduce(B_cols, delta_lll=0.99):
     return B, U
 
 
-def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use_astra=None):
+ASTRA_CAP = int(os.environ.get('PISOT_ASTRA_CAP', '2000'))
+
+
+def roots_outside_unit_circle(P):
+    """Exact number of roots of P with |z| > 1, by the Schur-Cohn recursion in
+    integer arithmetic. P: integer coefficients, leading first, with no root
+    on |z| = 1. Returns None when the recursion meets a tie it cannot break."""
+    try:
+        # (2z + 1) adds one root at -1/2, inside the circle, and breaks the
+        # |leading| == |constant| tie that every unit polynomial has.
+        return _astra_verify.outside(_astra_verify.mul(list(P), [2, 1]))
+    except (AssertionError, ZeroDivisionError):
+        return None
+
+
+def _mp_pisot(P_desc):
+    """(is_pisot, clear, beta, next_mod) by the same 1e-9 root test the LLL leaf uses.
+    clear is False when a root is too close to |z| = 1 to call."""
+    rts = mp.polyroots([mp.mpf(c) for c in P_desc], maxsteps=250, extraprec=30)
+    mods = sorted((abs(r) for r in rts), reverse=True)
+    eps = mp.mpf('1e-9')
+    clear = all(abs(m - 1) > eps for m in mods)
+    return (mods[0] > 1 + eps and mods[1] < 1 - eps), clear, float(mods[0]), float(mods[1])
+
+
+def decide_astra_candidates(cands, dps=60):
+    """Decide a complete list of Astra candidates: the only polynomials left in the simplex.
+
+    Each P has no root on |z| = 1 (Astra keeps it only if resultant(P, P*) != 0),
+    so P is Pisot exactly when it has one root outside the circle.
+    Returns ('EMPTY', []) when no candidate is Pisot, ('FOUND', solutions) when
+    one is, and (None, []) when any candidate could not be decided.
+    """
+    sols = []
+    for P in cands:
+        n_out = roots_outside_unit_circle(P)
+        if n_out is not None and n_out != 1:
+            continue
+        mp.mp.dps = dps
+        try:
+            is_pisot, clear, beta, nxt = _mp_pisot(P)
+        except Exception:
+            return None, []
+        if not clear or (n_out == 1) != is_pisot:
+            return None, []
+        if is_pisot:
+            sols.append({'P_desc': list(P), 'beta': beta, 'next_mod': nxt})
+    return ('FOUND' if sols else 'EMPTY'), sols
+
+
+def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use_astra=None,
+                      astra_cap=None, astra_late_cap=None):
     """Certify the Stage-1 residue simplex for a single Q(y) (descending integer coeffs).
 
     When Astra's exact residue-moment verifier (analysis/astra/verify.py) is available and
     enabled (default; disable via STAGE1_ASTRA=0 or use_astra=False), it runs first as an
     exact necessary-condition fast path (~15-30ms, solving high-degree cyclotomic cases like
-    A11 d1 L2 in 25 prefixes vs >2M LLL nodes). Any unresolved candidate falls through to the
-    exact LLL + 50-digit mpmath root verifier.
+    A11 d1 L2 in 25 prefixes vs >2M LLL nodes). astra_cap limits its walk (default
+    PISOT_ASTRA_CAP, 2000 prefixes).
+
+    If the walk finishes with candidates left, each one is a single polynomial P and is
+    tested directly ('astra_candidates'): an exact root count, then the same root test the
+    LLL leaf uses. Only when the walk is cut off by the cap, or a candidate cannot be
+    decided, does the survivor fall through to the exact LLL + 50-digit mpmath root verifier.
+
+    astra_late_cap (default off): if LLL then runs out of budget and the first walk was
+    cut off, the walk is repeated with this larger cap. Long walks are slow (minutes), so
+    this comes after LLL, which settles most case B survivors in seconds.
 
     Returns dict:
       {
         'status': 'EMPTY' | 'FOUND' | 'BUDGET_EXCEEDED',
-        'method': 'astra_exact' | 'lll',
+        'method': 'astra_exact' | 'astra_candidates' | 'lll',
         'd': int, 'L': int, 'F0': float, 'lat_vol': float,
         'lll_box': int, 'bb_nodes': int, 'leaves_checked': int,
         'pisot_solutions': list of {'P_desc': [...], 'beta': float, 'next_mod': float},
@@ -111,21 +171,59 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
     if use_astra is None:
         use_astra = (os.environ.get('STAGE1_ASTRA', '1') != '0')
     if use_astra and _astra_verify is not None:
-        try:
-            unres, a_nodes, _ = _astra_verify.check(case, delta, Qc, k=trace_k, max_prefixes=2000)
-            if unres == 0:
-                a1 = A_asc[1]
-                F0_ex = (Fraction(2 * a1, L * L)
-                         - Fraction(2 * (trace_k + (1 if case == 'A' else 0)), L) - 1)
-                return {
-                    'status': 'EMPTY', 'method': 'astra_exact',
-                    'd': d, 'L': L, 'F0': float(F0_ex), 'lat_vol': 0.0,
-                    'lll_box': 0, 'bb_nodes': a_nodes, 'astra_prefixes': a_nodes,
-                    'leaves_checked': 0, 'pisot_solutions': [], 'simplex_points': 0,
-                    'elapsed': time.time() - t0,
-                }
-        except Exception:
-            pass  # fall through cleanly to exact LLL
+        if astra_cap is None:
+            astra_cap = ASTRA_CAP
+        early, walk_cut = _astra_attempt(case, delta, Qc, trace_k, astra_cap, dps, A_asc, d, t0)
+        if early is not None:
+            return early
+    else:
+        walk_cut = False
+
+    res = _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc)
+    if (res['status'] == 'BUDGET_EXCEEDED' and walk_cut and astra_late_cap
+            and astra_late_cap > astra_cap):
+        # LLL gave up and the first walk was cut short: let the walk run longer.
+        late, _ = _astra_attempt(case, delta, Qc, trace_k, astra_late_cap, dps, A_asc, d, t0)
+        if late is not None:
+            late['lll_nodes_spent'] = res['bb_nodes']
+            return late
+        res['elapsed'] = time.time() - t0
+    return res
+
+
+def _astra_attempt(case, delta, Qc, trace_k, cap, dps, A_asc, d, t0):
+    """Astra's walk up to cap prefixes, then a direct test of whatever it leaves.
+    Returns (result dict or None, walk_cut). None means not settled here;
+    walk_cut says the walk stopped at the cap, so a higher cap could still help."""
+    L = Qc[0]
+    try:
+        info = {}
+        unres, a_nodes, _ = _astra_verify.check(case, delta, Qc, k=trace_k, info=info,
+                                                max_prefixes=cap)
+        status, method, sols, cands = None, 'astra_exact', [], []
+        if unres == 0:
+            status = 'EMPTY'
+        elif info.get('complete') and len(info['candidates']) == unres:
+            cands = info['candidates']
+            status, sols = decide_astra_candidates(cands, dps)
+            method = 'astra_candidates'
+        if status is None:
+            return None, a_nodes > cap
+        F0_ex = (Fraction(2 * A_asc[1], L * L)
+                 - Fraction(2 * (trace_k + (1 if case == 'A' else 0)), L) - 1)
+        return {
+            'status': status, 'method': method,
+            'd': d, 'L': L, 'F0': float(F0_ex), 'lat_vol': 0.0,
+            'lll_box': 0, 'bb_nodes': a_nodes, 'astra_prefixes': a_nodes,
+            'leaves_checked': len(cands), 'pisot_solutions': sols,
+            'simplex_points': 0, 'elapsed': time.time() - t0,
+        }, False
+    except Exception:
+        return None, False  # fall through cleanly to exact LLL
+
+
+def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc):
+    """Exact LLL + interval branch-and-bound over the whole residue simplex."""
 
     mp.mp.dps = dps
 

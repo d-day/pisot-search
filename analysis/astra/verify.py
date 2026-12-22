@@ -44,7 +44,11 @@ def divlin(q,x):
     for a in q[1:]:r.append(a+x*r[-1])
     return r[:-1],r[-1]
 
-def check(case,delta,q,k=2,verbose=False,control=None,max_prefixes=None):
+def check(case,delta,q,k=2,verbose=False,control=None,max_prefixes=None,info=None):
+    # info: optional dict. Only when the walk runs to full depth (not stopped by
+    # max_prefixes, no early return) it gets info['complete']=True and
+    # info['candidates']: every polynomial P the conditions could not rule out,
+    # leading coefficient first. Those are then the only P left in the simplex.
     # Input Q has distinct roots in (0,4). D and H are in ascending order.
     L=q[0]
     A=mul(lift(q),[1,1] if delta else [1])
@@ -121,6 +125,7 @@ def check(case,delta,q,k=2,verbose=False,control=None,max_prefixes=None):
         if verbose: print("level",n,"remaining",len(paths))
         if not paths:break
     unresolved=0
+    cands=[]
     for seq in paths:
         half=mul(seq,D)[1:d//2+2]
         assert all(v.denominator==1 for v in half)
@@ -131,7 +136,10 @@ def check(case,delta,q,k=2,verbose=False,control=None,max_prefixes=None):
         assert all(P[i]-sign*P[d-i]==(D+[0])[i] for i in range(d+1))
         if control:assert P==control
         if verbose: print(P,"resultant",resultant(P,P[::-1]))
-        if resultant(P,P[::-1]):unresolved+=1
+        if resultant(P,P[::-1]):
+            unresolved+=1
+            cands.append(P)
+    if info is not None:info.update(complete=True,candidates=cands)
     return unresolved,nodes,n
 
 def controls():
