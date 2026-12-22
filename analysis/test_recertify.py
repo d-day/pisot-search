@@ -75,9 +75,48 @@ def test_attempts_by_an_older_solver_are_retried():
     assert recertify.load_recert(p)[k]['max_budget'] == 20000000
 
 
+def test_found_settles_even_when_the_budget_runs_out():
+    """LLL alone on P_1's Q (trace -1, degree 16). A solution found before the budget
+    runs out is FOUND, not undecided; first_hit stops at it. EMPTY stays complete."""
+    import pisot_solver
+    Q1 = [1, -9, 30, -46, 33, -10, 1]
+    full = pisot_solver.certify_Q_simplex('A', 1, Q1, trace_k=1, use_astra=False)
+    assert full['status'] == 'FOUND' and full['search_complete'] is True, full
+    assert len(full['pisot_solutions']) == 1
+    first = pisot_solver.certify_Q_simplex('A', 1, Q1, trace_k=1, use_astra=False, first_hit=True)
+    assert first['status'] == 'FOUND' and first['pisot_solutions'] == full['pisot_solutions'], first
+    assert first['bb_nodes'] < full['bb_nodes'] and first['search_complete'] is False, first
+    cut = pisot_solver.certify_Q_simplex('A', 1, Q1, trace_k=1, use_astra=False,
+                                         max_nodes=first['bb_nodes'])
+    assert cut['status'] == 'FOUND' and cut['search_complete'] is False, cut
+    assert cut['pisot_solutions'] == full['pisot_solutions']
+    none = pisot_solver.certify_Q_simplex('A', 1, Q1, trace_k=1, use_astra=False,
+                                          max_nodes=first['bb_nodes'] - 1)
+    assert none['status'] == 'BUDGET_EXCEEDED' and none['pisot_solutions'] == [], none
+    # Without a solution nothing changes: EMPTY means the box was finished.
+    r = pisot_solver.certify_Q_simplex('A', 1, Q_HARD, use_astra=False, max_nodes=1, first_hit=True)
+    assert r['status'] == 'BUDGET_EXCEEDED' and r['search_complete'] is False, r
+
+
+def test_checker_first_hit_setting():
+    import check_run
+    assert check_run.first_hit_from({}) is False
+    assert check_run.first_hit_from({'PISOT_TEST_FIRST_HIT': '1'}) is True
+    assert 'first_hit' not in check_run.solver_kwargs('A', 10, 20, {'A': 5, 'B': 5})
+    assert check_run.solver_kwargs('A', 10, 20, {'A': 5, 'B': 5}, True)['first_hit'] is True
+    for bad in ('yes', '2'):
+        try:
+            check_run.first_hit_from({'PISOT_TEST_FIRST_HIT': bad})
+            raise AssertionError(bad)
+        except SystemExit as e:
+            assert 'PISOT_TEST_FIRST_HIT' in str(e)
+
+
 if __name__ == '__main__':
     test_recertify_resolves_and_is_idempotent()
     test_astra_candidates_settles_without_lll()
     test_exact_root_count()
     test_attempts_by_an_older_solver_are_retried()
+    test_found_settles_even_when_the_budget_runs_out()
+    test_checker_first_hit_setting()
     print('ok')
