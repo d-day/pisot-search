@@ -334,10 +334,10 @@
       <div id="kpiSurv" class="kpi-val">—</div>
       <div id="kpiSurvSub" class="kpi-sub">AM-GM · dead · valid</div>
     </div>
-    <div class="card kpi" title="Cumulative GCP + AWS spend">
-      <div class="kpi-label">Total Run Cost</div>
+    <div class="card kpi" id="kpiCostCard" title="Modelled spend (elapsed x fixed $/h per node), not the bill">
+      <div class="kpi-label">Modelled Run Cost</div>
       <div id="kpiCost" class="kpi-val">—</div>
-      <div id="kpiElapsed" class="kpi-sub">GCP + AWS</div>
+      <div id="kpiElapsed" class="kpi-sub">modelled, not billed</div>
     </div>
   </section>
 
@@ -798,6 +798,58 @@ function historyToNow(d) {
   return [...h, ...zeros].slice(-HIST_MAX);
 }
 
+
+// Cost honesty (docs/COST_ACCOUNTING.md): cum_usd is MODELLED spend --
+// watch_status elapsed time x a fixed PISOT_HOURLY_USD per node. It is not
+// the bill: it excludes EBS/hyperdisk, public IPv4, snapshots, S3 requests
+// and transfer, and any time a machine ran while watch_status did not.
+// The KPI therefore says "modelled", shows the live burn rate (with an idle
+// warning when live nodes do no work), and -- when ops has recorded a billed
+// figure in cost_reconciliation.json -- the billed-vs-modelled delta.
+// Billed figures are never invented here; absent file = no delta shown.
+let costRecon = null;  // docs/cost_reconciliation.json, fetched in pollFull
+function feedHourlyUsd(d) {
+  if (!d) return 0;
+  if (d.hourly_usd > 0) return d.hourly_usd;
+  // Feeds from before hourly_usd was published: derive the session rate.
+  if (d.est_usd > 0 && d.elapsed_sec > 60) return d.est_usd / d.elapsed_sec * 3600;
+  return 0;
+}
+function costSummary(named, recon, liveCount, activeNodes) {
+  // named: [[key, label, feedOrNull], ...]; recon: parsed JSON or null.
+  const rows = named.filter(([, , d]) => d).map(([key, label, d, live]) => ({
+    key, label,
+    cum: d.cum_usd != null ? d.cum_usd : (d.est_usd || 0),
+    hourly: live ? feedHourlyUsd(d) : 0,  // a stale feed is not burning now
+  }));
+  const total = rows.reduce((s, r) => s + r.cum, 0);
+  const burn = rows.reduce((s, r) => s + r.hourly, 0);
+  const idle = liveCount > 0 && activeNodes === 0 && burn > 0;
+  const deltas = [];
+  const billed = (recon && recon.services) || {};
+  for (const r of rows) {
+    const b = billed[r.key];
+    if (b && b.billed_usd != null) {
+      deltas.push({ label: r.label, billed: b.billed_usd, asOf: b.as_of || '?',
+                    delta: b.billed_usd - r.cum });
+    }
+  }
+  const sub = [];
+  if (burn > 0) sub.push(idle ? `⚠ idle $${burn.toFixed(2)}/h` : `$${burn.toFixed(2)}/h`);
+  for (const d of deltas) {
+    sub.push(`billed Δ ${d.delta >= 0 ? '+' : '−'}$${Math.abs(d.delta).toFixed(2)}`);
+  }
+  const title = ['Modelled spend: elapsed time x fixed PISOT_HOURLY_USD per node.',
+    'Not the bill: excludes disk, public IPv4, snapshots, S3, transfer,',
+    'and time a machine ran while watch_status did not.',
+    ...rows.map(r => `${r.label} modelled $${r.cum.toFixed(2)}` +
+      (r.hourly > 0 ? ` · $${r.hourly.toFixed(2)}/h` : '')),
+    ...deltas.map(d => `${d.label} billed $${d.billed.toFixed(2)} as of ${d.asOf} ` +
+      `(ops-recorded; modelled keeps growing after that date)`),
+  ].join('\n');
+  return { total, burn, idle, deltas, sub: sub.join(' · '), title };
+}
+
 function renderServiceCard(prefix, d) {
   const card = document.getElementById('card' + prefix);
   const dot = document.getElementById('dot' + prefix);
@@ -1159,10 +1211,16 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   kpiSurvSubEl.textContent = `${fmtShort(totSurv)} AM-GM · ${fmtShort(totDead)} dead · ${totValid} valid`;
   kpiSurvSubEl.title = `${totSurv.toLocaleString('en-US')} AM-GM · ${totDead.toLocaleString('en-US')} dead · ${totValid} valid`;
 
-  const totCost = svcs.reduce((s, d) => s + (d.cum_usd != null ? d.cum_usd : (d.est_usd || 0)), 0);
   const totElap = Math.max(0, ...svcs.map(d => d.cum_elapsed_sec ?? d.elapsed_sec ?? 0));
-  document.getElementById('kpiCost').textContent = '$' + totCost.toFixed(2);
-  document.getElementById('kpiElapsed').textContent = totElap ? `wall ${fmtDur(totElap)}` : 'GCP + AWS';
+  const cost = costSummary(
+    [['aws', 'AWS', aws, isLive(aws)], ['gcp', 'GCP', gcp, isLive(gcp)],
+     ['ora', 'ORA', ora, isLive(ora)], ['local', 'LOCAL', local, isLive(local)]],
+    costRecon, liveSvcs.length, totActNodes);
+  document.getElementById('kpiCost').textContent = '$' + cost.total.toFixed(2);
+  document.getElementById('kpiElapsed').textContent =
+    cost.sub || (totElap ? `wall ${fmtDur(totElap)} · modelled` : 'modelled, not billed');
+  document.getElementById('kpiElapsed').style.color = cost.idle ? 'var(--red)' : '';
+  document.getElementById('kpiCostCard').title = cost.title;
 
   drawSpark(historyToNow(gcp), aws ? aws.history : [], historyToNow(local));
 
@@ -2248,6 +2306,8 @@ function mergeFeeds(feeds, svc, tagPrefix) {
     valid_cells: valid.flatMap(x => x.data.valid_cells || []),
     budget_cap_usd: Math.max(0, ...valid.map(x => x.data.budget_cap_usd || 0)) || null,
     cum_usd: valid.reduce((s, x) => s + (x.data.cum_usd != null ? x.data.cum_usd : (x.data.est_usd || 0)), 0),
+    // Live burn only: a stopped node's rate is not being spent now.
+    hourly_usd: live.reduce((s, x) => s + feedHourlyUsd(x.data), 0) || null,
     est_usd: valid.reduce((s, x) => s + (x.data.est_usd || 0), 0),
     cum_elapsed_sec: Math.max(0, ...valid.map(x => x.data.cum_elapsed_sec ?? x.data.elapsed_sec ?? 0)),
     coverage_by_t: [...covMap.values()],
@@ -2309,6 +2369,8 @@ async function pollFull() {
   if (Date.now() - certRowsAt > 5 * 60 * 1000) {
     const doc = await fetchOpt('certified_rows.json');
     setTestNotes(await fetchOpt('test_notes.json'));
+    const recon = await fetchOpt('cost_reconciliation.json');
+    if (recon) costRecon = recon;
     if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); }
   }
   const nAws = DEFAULT_AWS_LIST.length;
