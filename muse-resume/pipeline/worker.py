@@ -101,6 +101,66 @@ def _pause_enum_q():
             pass
 
 
+def share_long_sec(env=None):
+    """PISOT_SHARE_LONG_SEC: with idle cores and nothing queued, pieces running at
+    least this long are paused so their remainder can be shared. 0 (default) = off."""
+    raw = (os.environ if env is None else env).get('PISOT_SHARE_LONG_SEC', '').strip()
+    try:
+        sec = float(raw or 0)
+    except ValueError:
+        sec = -1.0
+    if not 0 <= sec < float('inf'):
+        print(f'PISOT_SHARE_LONG_SEC={raw!r} ignored: use seconds, 0 = off', flush=True)
+        return 0.0
+    return sec
+
+
+def _running_enum_q():
+    """[(age in seconds, pid, start tick)] of this worker's enum_q, oldest first."""
+    found = []
+    try:
+        with open('/proc/uptime') as f:
+            up = float(f.read().split()[0])
+        hz = os.sysconf('SC_CLK_TCK')
+    except (OSError, ValueError, AttributeError):
+        return found
+    for pid in _descendants(os.getpid()):
+        try:
+            with open(f'/proc/{pid}/stat') as f:
+                head, _, tail = f.read().rpartition(')')
+        except OSError:
+            continue
+        if head.partition('(')[2] == 'enum_q':
+            tick = int(tail.split()[19])
+            found.append((up - tick / hz, pid, tick))
+    return sorted(found, reverse=True)
+
+
+def _share_long_pieces(idle, min_sec, asked):
+    """Work sharing inside a node: ask the longest-running enum_q, at most one per
+    idle core, to save its place (SIGUSR2, as in a drain). Its remainder comes back
+    through _continue_specs as disjoint pieces that idle cores can take, so nothing
+    is searched twice or skipped. `asked` holds the processes already asked.
+    Returns how many were asked now."""
+    if not hasattr(signal, 'SIGUSR2'):
+        return 0
+    running = _running_enum_q()
+    asked &= {(pid, tick) for _, pid, tick in running}
+    n = 0
+    for age, pid, tick in running:
+        if n >= idle or age < min_sec:
+            break
+        if (pid, tick) in asked:
+            continue
+        try:
+            os.kill(pid, signal.SIGUSR2)
+        except OSError:
+            continue
+        asked.add((pid, tick))
+        n += 1
+    return n
+
+
 def _kill_pool_children():
     """Stop the subtask pool and every enum_q it started."""
     victims = _descendants(os.getpid())
@@ -1234,6 +1294,10 @@ def main():
     stop_requested = False
     abandoned = False
     paused_at = 0.0
+    share_sec = share_long_sec()
+    share_asked, share_at, pieces_shared = set(), 0.0, 0
+    if share_sec:
+        print(f'sharing pieces older than {share_sec:g}s when cores are idle', flush=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as io, \
             concurrent.futures.ProcessPoolExecutor(
                 max_workers=workers, initializer=_pool_init,
@@ -1300,6 +1364,14 @@ def main():
                         in_flight[fut_new] = (k, 'spec', sp_key)
                         submit_info[fut_new] = (time.time(), eff_timeout,
                                                 st.get('atomic_round', 0))
+            if share_sec and not stop_requested and 0 < len(in_flight) < workers \
+                    and time.time() - share_at >= min(1.0, share_sec):
+                share_at = time.time()
+                n = _share_long_pieces(workers - len(in_flight), share_sec, share_asked)
+                if n:
+                    pieces_shared += n
+                    shadow.emit('pieces_shared', asked=n, idle=workers - len(in_flight),
+                                total=pieces_shared)
             if not in_flight:
                 # B0 cells whose A1 twin is leased elsewhere cannot start either,
                 # so they count as held, not as work this node could do.
@@ -1455,6 +1527,7 @@ def main():
     write_progress('pipeline_done', time.time() - t0, tasks_done, 0,
                    total_candidates, '')
     shadow.emit('run_end', reason='done', subtasks_run=subtasks_run,
+                pieces_shared=pieces_shared,
                 tasks_done=tasks_done, wall_sec=round(time.time() - t0, 3))
     shadow.close()
 
