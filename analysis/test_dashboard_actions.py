@@ -48,6 +48,10 @@ def test_shadow_action_mapping_covers_emitted_states():
           'status': 'exception'}, 'fault'),
         ({'event': 'subtask_attempt', 'kind': 'spec', 'status': 'split',
           'outcome': 'error'}, 'fault'),
+        ({'event': 'checkpoint_push', 'result': 'failed'}, 'fault'),
+        ({'event': 'checkpoint_pull', 'result': 'bad_blob'}, 'fault'),
+        ({'event': 'checkpoint_pull_error', 'error': 'x'}, 'fault'),
+        ({'event': 'archive_error', 'error': 'x'}, 'fault'),
     ]
     for rec, expected in cases:
         got = ws.normalize_shadow_action(rec)
@@ -56,6 +60,9 @@ def test_shadow_action_mapping_covers_emitted_states():
     # Measurement/provenance and ordinary progress are not queue actions.
     for rec in ({'event': 'run_start'}, {'event': 'run_end'},
                 {'event': 'checkpoint_archived'},
+                {'event': 'held_elsewhere_wait'},
+                {'event': 'checkpoint_push', 'result': 'pushed'},
+                {'event': 'checkpoint_pull', 'result': 'kept_local'},
                 {'event': 'subtask_attempt', 'kind': 'spec',
                  'status': 'subtask_done', 'outcome': 'done'},
                 {'event': 'subtask_attempt', 'kind': 'spec',
@@ -69,6 +76,60 @@ def test_shadow_action_mapping_covers_emitted_states():
                   "shadow.emit('task_quarantined'", "'run_mode': self.run_mode"):
         assert token in worker, token
     print('[ok] shadow records map to exactly the dashboard action taxonomy')
+
+
+_EMIT_RE = re.compile(r"(?:shadow\.emit|_report)\(\s*'([a-z_]+)'")
+
+
+def test_emit_sites_contract():
+    """Every worker emit site is in SHADOW_EVENTS and vice versa, and every
+    dashboard action has an emitting event. A new event type fails here
+    until it is mapped to an action or given an explicit non-action reason.
+    """
+    src = open(os.path.join(PIPE, 'worker.py')).read()
+    literal = _EMIT_RE.findall(src)
+    emitted = set(literal)
+    assert emitted, 'no emit sites found in worker.py'
+    # The only non-literal emit calls are the _report pass-through and its
+    # definition; a new dynamic emit would dodge the audit, so it fails.
+    assert src.count('shadow.emit(') == sum(
+        1 for m in re.finditer(r"shadow\.emit\(\s*'", src)) + 1, \
+        'dynamic shadow.emit call besides _report'
+    assert len(re.findall(r'\b_report\(', src)) == sum(
+        1 for m in re.finditer(r"\b_report\(\s*'", src)) + 1, \
+        'dynamic _report call'
+    missing = emitted - set(ws.SHADOW_EVENTS)
+    assert not missing, f'worker emits unmapped events: {sorted(missing)}'
+    stale = set(ws.SHADOW_EVENTS) - emitted
+    assert not stale, f'SHADOW_EVENTS lists events nothing emits: {sorted(stale)}'
+    for event, (actions, reason) in ws.SHADOW_EVENTS.items():
+        assert reason, event
+        assert set(actions) <= set(ws.ACTION_NAMES), (event, actions)
+    covered = {a for actions, _ in ws.SHADOW_EVENTS.values() for a in actions}
+    assert covered == set(ws.ACTION_NAMES), set(ws.ACTION_NAMES) - covered
+    # normalize_shadow_action agrees with the table for field variations.
+    variants = [{}, {'claim_kind': 'steal'}, {'claim_kind': 'claim'},
+                {'kind': 'qcache', 'status': 'cache_complete'},
+                {'kind': 'spec', 'status': 'split', 'outcome': 'done'},
+                {'kind': 'spec', 'status': 'split', 'outcome': 'timeout'},
+                {'kind': 'spec', 'status': 'exception'},
+                {'kind': 'spec', 'status': 'subtask_done', 'outcome': 'error'},
+                {'kind': 'spec', 'status': 'resumed', 'outcome': 'done'},
+                {'result': 'failed'}, {'result': 'error: boom'},
+                {'result': 'pushed'}, {'result': 'remote_ahead'},
+                {'result': 'bad_blob'}, {'result': 'pulled'},
+                {'result': 'incompatible'}]
+    seen = set()
+    for event, (actions, _) in ws.SHADOW_EVENTS.items():
+        for v in variants:
+            got = ws.normalize_shadow_action(dict(v, event=event))
+            assert got is None or got in actions, (event, v, got)
+            if got:
+                seen.add((event, got))
+        for a in actions:
+            assert (event, a) in seen, f'{event} never yields {a}'
+    print(f'[ok] {len(emitted)} worker event types audited: each maps to an '
+          'action or a stated non-action; every action has an emitter')
 
 
 def test_run_mode_contract():
@@ -382,6 +443,7 @@ def test_dashboard_contract():
 
 if __name__ == '__main__':
     test_shadow_action_mapping_covers_emitted_states()
+    test_emit_sites_contract()
     test_run_mode_contract()
     test_certificate_evidence()
     test_action_feed_tail_counts_once()

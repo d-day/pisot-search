@@ -2,25 +2,29 @@
 """Zero-token live progress watcher + self-refreshing dashboard publisher.
 
 Supports:
-  - Live JSON status publishing (`--status-json`, `--gcs-uri`, `--gist-id`)
-    for the self-refreshing mobile dashboard (`docs/dashboard.html`) every 10s.
+  - Live JSON status publishing (`--status-json`, `--s3-uri`, `--gcs-uri`,
+    `--gist-id`) for the self-refreshing dashboard (`docs/dashboard.html`),
+    every 1s by default, scheduled from tick start; uploads run on a
+    background thread (latest payload wins).
   - Event-only or periodic push alerts via `ntfy.sh` (`--ntfy-topic`,
-    `--ntfy-alerts-only`) or Telegram.
+    `--ntfy-alerts-only`) or Telegram; periodic snapshots at `--notify-sec`.
 
 Usage:
   python3 watch_status.py --once
-  python3 watch_status.py -i 10 --gcs-uri gs://pisot-search-status-982643161449/status.json --ntfy-topic pisot-search --ntfy-alerts-only
+  python3 watch_status.py --s3-uri s3://<status-bucket>/status_aws.json --ntfy-topic <topic> --ntfy-alerts-only
 """
 import argparse
 import glob
 import hashlib
 from reconcile import Exclusions
 import json
+import math
 import os
 import platform
 import re
 import shutil
 import subprocess
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -109,31 +113,50 @@ ACTIVE_STALE_SEC = float(os.environ.get('PISOT_ACTIVE_STALE_SEC', '900'))
 # Cells finished on other nodes (including retired ones) are recorded only
 # as done markers in the shared S3 queue, never in this node's ledger.
 # Without them the per-t coverage undercounts. Listed at most every
-# QUEUE_DONE_SEC; a failed listing keeps the last good set.
-QUEUE_DONE_SEC = float(os.environ.get('PISOT_QUEUE_DONE_SEC', '300'))
+# QUEUE_DONE_SEC; a failed listing keeps the last good set. The first
+# listing is synchronous (so the first tick is complete); later refreshes
+# run on a background thread so a slow listing never delays the 1 s tick,
+# which uses the last good set meanwhile.
+QUEUE_DONE_SEC = float(os.environ.get('PISOT_QUEUE_DONE_SEC', '30'))
 _QUEUE_DONE_RE = re.compile(r'([AB])_(\d+)_d(\d+)_L(\d+)\.json$')
-_queue_done = {'ts': 0.0, 'keys': set()}
+_queue_done = {'ts': 0.0, 'keys': set(), 'fetched': False, 'thread': None}
+
+
+def _list_queue_done(q):
+    try:
+        out = subprocess.run(['aws', 's3', 'ls', q + '/done/'], capture_output=True,
+                             text=True, timeout=30, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    keys = set()
+    for line in out.splitlines():
+        m = _QUEUE_DONE_RE.search(line.strip())
+        if m:
+            keys.add((m[1], int(m[2]), int(m[3]), int(m[4])))
+    return keys
+
+
+def _refresh_queue_done(q):
+    keys = _list_queue_done(q)
+    if keys is not None:
+        _queue_done['keys'] = keys  # one reference swap: readers see old or new
+    _queue_done['fetched'] = True
 
 
 def _queue_done_keys():
     q = os.environ.get('PISOT_S3_QUEUE', '').rstrip('/')
     if not q:
         return set()
-    if time.time() - _queue_done['ts'] < QUEUE_DONE_SEC:
-        return _queue_done['keys']
-    _queue_done['ts'] = time.time()
-    try:
-        out = subprocess.run(['aws', 's3', 'ls', q + '/done/'], capture_output=True,
-                             text=True, timeout=30, check=True).stdout
-    except (OSError, subprocess.SubprocessError):
-        return _queue_done['keys']
-    keys = set()
-    for line in out.splitlines():
-        m = _QUEUE_DONE_RE.search(line.strip())
-        if m:
-            keys.add((m[1], int(m[2]), int(m[3]), int(m[4])))
-    _queue_done['keys'] = keys
-    return keys
+    th = _queue_done['thread']
+    if time.time() - _queue_done['ts'] >= QUEUE_DONE_SEC and not (th and th.is_alive()):
+        _queue_done['ts'] = time.time()
+        if not _queue_done['fetched']:
+            _refresh_queue_done(q)
+        else:
+            th = threading.Thread(target=_refresh_queue_done, args=(q,), daemon=True)
+            _queue_done['thread'] = th
+            th.start()
+    return _queue_done['keys']
 
 
 # Dashboard action taxonomy. These names are the contract between the
@@ -143,6 +166,36 @@ def _queue_done_keys():
 # these actions.
 ACTION_NAMES = ('claim', 'steal', 'split', 'timeout', 'qcache', 'waiting',
                 'release', 'complete', 'recertify', 'fault')
+
+# Every shadow-ledger event type worker.py emits, and what the dashboard does
+# with it: the actions it can map to (normalize_shadow_action decides which
+# from the record's fields), or an empty tuple plus the reason it is not an
+# action. analysis/test_dashboard_actions.py greps worker.py's emit sites and
+# fails if an event is missing here or an action has no emitting event.
+SHADOW_EVENTS = {
+    'task_claim': (('claim', 'steal'), 'claim_kind from the atomic S3 write'),
+    'task_waiting': (('waiting',), 'B0 waits for its A1 twin'),
+    'task_abandoned': (('release',), 'lease lost or released'),
+    'subtask_discarded': (('release',), 'in-flight result dropped while draining'),
+    'task_finish': (('complete',), 'cell finished'),
+    'recertify_start': (('recertify',), 'undecided survivors sent to recheck'),
+    'task_quarantined': (('fault',), 'cell failed 3 times'),
+    'checkpoint_pull_error': (('fault',), 'checkpoint download raised'),
+    'archive_error': (('fault',), 'a stale checkpoint could not be read at startup'),
+    'checkpoint_push': (('fault',), 'only result failed/error; pushed, nothing, '
+                                    'remote_ahead are routine'),
+    'checkpoint_pull': (('fault',), 'only result bad_blob; pulled, kept_local, '
+                                    'incompatible are routine'),
+    'subtask_attempt': (('qcache', 'fault', 'timeout', 'split'),
+                        'kind/status/outcome; subtask_done, resumed and '
+                        'complete are routine progress'),
+    'run_start': ((), 'process lifecycle, shown by the feed going live'),
+    'run_end': ((), 'process lifecycle, shown by the feed going stale/idle'),
+    'checkpoint_archived': ((), 'housekeeping after done/capped/mismatch'),
+    'held_elsewhere_wait': ((), 'node-level idle: every remaining cell is leased '
+                                   'elsewhere; no single cell to mark (not '
+                                   '"waiting on twin"), the empty active list shows it'),
+}
 
 
 def normalize_run_mode(value=None):
@@ -186,8 +239,16 @@ def normalize_shadow_action(rec):
         return 'complete'
     if event == 'recertify_start':
         return 'recertify'
-    if event == 'task_quarantined':
+    if event in ('task_quarantined', 'checkpoint_pull_error', 'archive_error'):
         return 'fault'
+    if event == 'checkpoint_push':
+        # ckpt_sync.push -> pushed|nothing|remote_ahead|failed; the worker
+        # reports an exception as 'error ...'. Only failures are unusual.
+        res = str(rec.get('result') or '')
+        return 'fault' if res == 'failed' or res.startswith('error') else None
+    if event == 'checkpoint_pull':
+        # pulled|kept_local|incompatible are routine; a corrupt blob is not.
+        return 'fault' if rec.get('result') == 'bad_blob' else None
     if event == 'subtask_attempt':
         if rec.get('kind') == 'qcache':
             return 'qcache'
@@ -258,6 +319,125 @@ def _surv_key(key, q):
     return '%s|%d|%d|%d|' % key + ','.join(str(int(c)) for c in q)
 
 
+_STATUS_STR = {}
+
+
+def _compact_row(r):
+    """The parts of a ledger row the watcher uses, without survivor bodies.
+
+    A t=13 ledger holds ~470k survivors; keeping every survivor dict (Q, A
+    coefficients, F0, LB) in memory and walking them each tick is what made a
+    tick cost seconds. Kept per row: the cell key, Q_count, node count, the
+    survivors' raw lll_status values in order (the certificate fingerprint
+    hashes that list), and the survivor key of each one not EMPTY/FOUND (so
+    recheck evidence can settle it). `split.nodes_total` is kept for callers
+    that read it.
+    """
+    surv = r.get('survivors') or []
+    raw = [s.get('lll_status') for s in surv]
+    key = (r.get('case'), r.get('t'), r.get('delta'), r.get('L'))
+    und = []
+    for i, s in enumerate(surv):
+        if raw[i] not in ('EMPTY', 'FOUND'):
+            try:
+                und.append((i, _surv_key(key, s.get('Q') or ())))
+            except (TypeError, ValueError):
+                und.append((i, None))  # malformed row: no recheck can match
+    out = {'case': key[0], 't': key[1], 'delta': key[2], 'L': key[3],
+           'Q_count': r.get('Q_count'), 'n_surv': len(surv),
+           'nodes': _row_nodes(r), 'raw': raw, 'und': und,
+           'n_empty': sum(1 for x in raw if x == 'EMPTY'),
+           'n_found': sum(1 for x in raw if x == 'FOUND')}
+    sp = r.get('split')
+    if isinstance(sp, dict) and 'nodes_total' in sp:
+        out['split'] = {'nodes_total': sp['nodes_total']}
+    if und:
+        # Statuses can still change (recheck evidence): keep them, shared.
+        out['raw'] = [_STATUS_STR.setdefault(x, x) if isinstance(x, str) else x
+                      for x in raw]
+    else:
+        # Nothing left to resolve: the fingerprint is final, drop the list.
+        _row_fingerprint(out, ())
+        out['raw'] = None
+    return out
+
+
+def _resolved_und(cr, resolved):
+    """Final status of each not-EMPTY/FOUND survivor of a compact row."""
+    raw = cr['raw']
+    return tuple(resolved.get(k, str(raw[i] or 'MISSING')) for i, k in cr['und'])
+
+
+def _row_fingerprint(cr, fin):
+    """Same value as hashing {'Q_count', 'statuses'} over full survivors.
+    Cached on the row, keyed by the resolved statuses that can change."""
+    cached = cr.get('_fp')
+    if cached and cached[0] == fin:
+        return cached[1]
+    statuses = list(cr['raw'])
+    for (i, _), st in zip(cr['und'], fin):
+        statuses[i] = st
+    fp = hashlib.sha256(json.dumps(
+        {'Q_count': cr['Q_count'], 'statuses': statuses},
+        sort_keys=True).encode()).hexdigest()[:16]
+    cr['_fp'] = (fin, fp)
+    return fp
+
+
+def _certificate_from_compact(crows, done_keys, capped, resolved=None,
+                              expected_for=None):
+    resolved = resolved or {}
+    done_set = set(done_keys)
+    by_t = {}
+    for cr in crows:
+        by_t.setdefault(cr['t'], []).append(cr)
+    out = []
+    for t in range(8, 18):
+        expected = expected_for(t) if expected_for else _expected_keys(t, capped)
+        records = {}
+        duplicate_rows = 0
+        outside_rows = 0
+        outside_undecided = 0
+        outside_valid = 0
+        for cr in by_t.get(t, ()):
+            key = (cr['case'], t, cr['delta'], cr['L'])
+            fin = _resolved_und(cr, resolved)
+            n_found = cr['n_found'] + sum(1 for x in fin if x == 'FOUND')
+            n_und = sum(1 for x in fin if x not in ('EMPTY', 'FOUND'))
+            if key not in expected:
+                # Extra rows beyond the certified universe do not block a
+                # certificate by existing; only unresolved/valid survivors
+                # in them do.
+                outside_rows += 1
+                outside_valid += n_found
+                outside_undecided += n_und
+                continue
+            label = f'{key[0]}_{t}_d{key[2]}_L{key[3]}'
+            rec = records.get(label)
+            if rec is None:
+                records[label] = {
+                    'undecided': n_und,
+                    'budget_exceeded': sum(1 for x in fin if x == 'BUDGET_EXCEEDED'),
+                    'valid': n_found,
+                    'rows': 1,
+                    'fingerprint': _row_fingerprint(cr, fin),
+                }
+            else:
+                rec['rows'] += 1
+                duplicate_rows += 1
+        out.append({
+            't': t,
+            'total': len(expected),
+            'done': len(expected & done_set),
+            'records': records,
+            'duplicate_rows': duplicate_rows,
+            'outside_rows': outside_rows,
+            'outside_undecided': outside_undecided,
+            'outside_valid': outside_valid,
+        })
+    return out
+
+
 def certificate_by_t(rows, done_keys, capped, resolved=None):
     """Per-t certificate evidence from this node's ledger + done markers.
 
@@ -271,68 +451,107 @@ def certificate_by_t(rows, done_keys, capped, resolved=None):
     unless `resolved` (recheck evidence, see recert_resolved) settles them.
     This feed only drives the dashboard's undecided counts; the CERTIFIED
     lock comes from docs/certified_rows.json (cluster/certify_rows.py).
-    """
-    resolved = resolved or {}
 
-    def _status(key, s):
-        st = s.get('lll_status')
-        if st in ('EMPTY', 'FOUND'):
-            return st
-        return resolved.get(_surv_key(key, s.get('Q') or ()), str(st or 'MISSING'))
-    out = []
-    for t in range(8, 18):
-        expected = _expected_keys(t, capped)
-        records = {}
-        duplicate_rows = 0
-        outside_rows = 0
-        outside_undecided = 0
-        outside_valid = 0
-        for r in rows:
-            if r.get('t') != t:
-                continue
-            key = (r.get('case'), t, r.get('delta'), r.get('L'))
-            if key not in expected:
-                # Extra rows beyond the certified universe do not block a
-                # certificate by existing; only unresolved/valid survivors
-                # in them do.
-                outside_rows += 1
-                for surv in r.get('survivors', []):
-                    status = _status(key, surv)
-                    if status == 'FOUND':
-                        outside_valid += 1
-                    elif status != 'EMPTY':
-                        outside_undecided += 1
-                continue
-            statuses = [_status(key, s) for s in r.get('survivors', [])]
-            label = f'{key[0]}_{t}_d{key[2]}_L{key[3]}'
-            rec = records.get(label)
-            if rec is None:
-                fingerprint = hashlib.sha256(json.dumps(
-                    {'Q_count': r.get('Q_count'), 'statuses': statuses},
-                    sort_keys=True).encode()).hexdigest()[:16]
-                records[label] = {
-                    'undecided': sum(1 for x in statuses
-                                     if x not in ('EMPTY', 'FOUND')),
-                    'budget_exceeded': sum(
-                        1 for x in statuses if x == 'BUDGET_EXCEEDED'),
-                    'valid': sum(1 for x in statuses if x == 'FOUND'),
-                    'rows': 1,
-                    'fingerprint': fingerprint,
-                }
-            else:
-                rec['rows'] += 1
-                duplicate_rows += 1
-        out.append({
-            't': t,
-            'total': len(expected),
-            'done': len(expected & set(done_keys)),
-            'records': records,
-            'duplicate_rows': duplicate_rows,
-            'outside_rows': outside_rows,
-            'outside_undecided': outside_undecided,
-            'outside_valid': outside_valid,
-        })
-    return out
+    `rows` are full ledger rows; collect_state uses the same computation on
+    its cached compact rows (_certificate_from_compact).
+    """
+    return _certificate_from_compact([_compact_row(r) for r in rows],
+                                     done_keys, capped, resolved)
+
+
+class LedgerIndex:
+    """Incrementally parsed results ledger (compact rows, see _compact_row).
+
+    Parses only complete lines appended since the last call. A trailing line
+    without its newline is parsed provisionally each call but not committed,
+    so the rows always equal a full reparse of the file as it is now (torn
+    JSON is skipped, as a full parse skips it). A full reparse happens when
+    the file's identity changes, it is shorter than the parsed offset, or
+    its first 4 KiB or the bytes just before the offset changed (rewritten
+    in place).
+    """
+    HEAD = 4096
+    TAIL = 256
+
+    def __init__(self, path):
+        self.path = path
+        self.reparses = 0
+        self._clear(None)
+
+    def _clear(self, ident):
+        self.ident = ident
+        self.offset = 0
+        self.head = b''
+        self.tail = b''
+        self.rows = []
+
+    def _unchanged(self, f, size):
+        if size < self.offset:
+            return False
+        if self.head:
+            f.seek(0)
+            if f.read(len(self.head)) != self.head:
+                return False
+        if self.tail:
+            f.seek(self.offset - len(self.tail))
+            if f.read(len(self.tail)) != self.tail:
+                return False
+        return True
+
+    def refresh(self):
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            self._clear(None)
+            return []
+        ident = (st.st_dev, st.st_ino)
+        with open(self.path, 'rb') as f:
+            if ident != self.ident or not self._unchanged(f, st.st_size):
+                self._clear(ident)
+                self.reparses += 1
+            f.seek(self.offset)
+            data = f.read()
+        cut = data.rfind(b'\n') + 1
+        complete, rest = data[:cut], data[cut:]
+        for line in complete.split(b'\n'):
+            cr = self._parse(line)
+            if cr is not None:
+                self.rows.append(cr)
+        if complete:
+            self.offset += len(complete)
+            # Head check only covers committed bytes, so a provisional tail
+            # that is later rewritten does not force a reparse.
+            if len(self.head) < self.HEAD:
+                self.head = (self.head + complete)[:min(self.HEAD, self.offset)]
+            self.tail = (self.tail + complete)[-self.TAIL:]
+        tail_row = self._parse(rest)
+        return self.rows + [tail_row] if tail_row is not None else list(self.rows)
+
+    @staticmethod
+    def _parse(line):
+        if not line.strip():
+            return None
+        try:
+            return _compact_row(json.loads(line))
+        except ValueError:
+            return None  # torn/partial line: a full parse skips it too
+
+
+_ledgers = {}
+_ckpt_cache = {}  # path -> (mtime_ns, size, parsed json)
+_expected_cache = {}  # (caps version, t) -> expected keys
+
+
+def _read_checkpoint(p):
+    st = os.stat(p)
+    sig = (st.st_mtime_ns, st.st_size)
+    hit = _ckpt_cache.get(p)
+    if hit and hit[0] == sig:
+        return hit[1], st.st_mtime
+    with open(p) as src:
+        d = json.load(src)
+    _ckpt_cache[p] = (sig, d)
+    return d, st.st_mtime
 
 
 class ActionFeed:
@@ -434,9 +653,12 @@ class ActionFeed:
                     offset += len(chunk)
             except OSError:
                 pass
-        self.state.update({'dev': st.st_dev, 'ino': st.st_ino,
-                           'offset': offset})
-        self._save()
+        where = {'dev': st.st_dev, 'ino': st.st_ino, 'offset': offset}
+        if any(self.state.get(k) != v for k, v in where.items()):
+            # Persist only on change: at a 1s tick an idle ledger would
+            # otherwise rewrite the state file every second.
+            self.state.update(where)
+            self._save()
         return {'counts': dict(self.state['counts']),
                 'recent': list(self.state['recent'])}
 
@@ -465,6 +687,14 @@ def _checkpoint_state(key, ck_keys, done_keys):
     return 'unknown', None
 
 
+def _pct_floor(done, tot):
+    """Percent to one decimal, never 100.0 before done == total."""
+    if not tot:
+        return 100.0
+    pct = 100.0 * done / tot
+    return 100.0 if done >= tot else min(99.9, math.floor(pct * 10) / 10)
+
+
 def collect_state():
     try:
         live_caps.refresh()
@@ -475,70 +705,66 @@ def collect_state():
         return ((case, t, delta, L) in live_caps.keys or
                 L > _l_cap(case, t, delta, _degree_d(case, t, delta)))
 
-    rows = []
-    if os.path.exists(RESULTS):
-        with open(RESULTS) as f:
-            # Worker appends rows concurrently; a tick can read a partial
-            # final line (huge survivor rows). Skip unparseable lines --
-            # the next tick sees the completed row. Never crash the watcher.
-            rows = []
-            for l in f:
-                if not l.strip():
-                    continue
-                try:
-                    rows.append(json.loads(l))
-                except ValueError:
-                    continue
+    caps_sig = (live_caps.version, frozenset(live_caps.keys))
+    if _expected_cache.get('sig') != caps_sig:
+        _expected_cache.clear()
+        _expected_cache['sig'] = caps_sig
+
+    def expected_for(t):
+        if t not in _expected_cache:
+            _expected_cache[t] = _expected_keys(t, capped)
+        return _expected_cache[t]
+
+    # Worker appends rows concurrently; a tick can read a partial final line
+    # (huge survivor rows). LedgerIndex parses only appended complete lines
+    # and skips a torn tail exactly as a full reparse would; the next tick
+    # sees the completed row. Never crash the watcher.
+    path = str(RESULTS)
+    index = _ledgers.get(path)
+    if index is None:
+        index = _ledgers[path] = LedgerIndex(path)
+    rows = index.refresh()
     done_keys = {(r['case'], r['t'], r['delta'], r['L']) for r in rows}
     done_keys |= _queue_done_keys()
-    def _count_lll(surv_list):
-        dead = valid = pend = 0
-        for s in surv_list:
-            st = s.get('lll_status')
-            if st == 'EMPTY':
-                dead += 1
-            elif st == 'FOUND':
-                valid += 1
-            else:
-                pend += 1
-        return dead, valid, pend
 
-    tot_surv_done = sum(len(r.get('survivors', [])) for r in rows)
-    dead_done = valid_done = pend_done = 0
-    for r in rows:
-        d_, v_, p_ = _count_lll(r.get('survivors', []))
-        dead_done += d_; valid_done += v_; pend_done += p_
+    tot_surv_done = sum(r['n_surv'] for r in rows)
+    dead_done = sum(r['n_empty'] for r in rows)
+    valid_done = sum(r['n_found'] for r in rows)
+    pend_done = tot_surv_done - dead_done - valid_done
 
     cks = []
     inactive = []
     fresh = set()
     now = time.time()
+    seen = set()
     for p in sorted(glob.glob(os.path.join(CKPT_DIR, 'split_*.json'))):
+        seen.add(p)
         try:
-            with open(p) as src:
-                d = json.load(src)
-            age = now - os.path.getmtime(p)
+            d, mtime = _read_checkpoint(p)
+            age = now - mtime
             key = d['case'], d['t'], d['delta'], d['L']
             reason = ('done' if key in done_keys else
                       'capped' if capped(*key) else None)
             if reason:
                 inactive.append({'file': os.path.basename(p), 'reason': reason})
             else:
-                cks.append((os.path.basename(p), d))
+                cks.append((os.path.basename(p), d, age))
                 if age <= ACTIVE_STALE_SEC:
                     fresh.add(key)
-        except (ValueError, OSError):
+        except (ValueError, OSError, KeyError, TypeError):
             pass
+    for p in [p for p in _ckpt_cache if p not in seen]:
+        del _ckpt_cache[p]  # checkpoint archived/removed
 
-    tot_nodes = sum(d.get('nodes_total', 0) for _, d in cks)
-    done_nodes = sum(_row_nodes(r) for r in rows)
+    tot_nodes = sum(d.get('nodes_total', 0) for _, d, _ in cks)
+    done_nodes = sum(r['nodes'] for r in rows)
     tot_surv_active = 0
     dead_active = valid_active = pend_active = 0
 
-    ck_keys = {(d['case'], d['t'], d['delta'], d['L']) for _, d in cks}
+    ck_keys = {(d['case'], d['t'], d['delta'], d['L']) for _, d, _ in cks}
     active_tasks = []
     active_nodes = 0
-    for fname, d in cks:
+    for fname, d, age in cks:
         key = (d['case'], d['t'], d['delta'], d['L'])
         state, waiting_on = _checkpoint_state(key, ck_keys, done_keys)
         # A waiting B-delta0 is untouched by design while its twin runs here.
@@ -550,7 +776,6 @@ def collect_state():
         done = d.get('subtasks_done', 0)
         rem = len(d.get('queue', []))
         tot = done + rem
-        pct = (100.0 * done / tot) if tot else 100.0
         if 'surv_count' in d:
             s_cnt = int(d.get('surv_count', 0))
             d_ = int(d.get('dead_pisots', 0))
@@ -565,29 +790,24 @@ def collect_state():
         active_tasks.append({
             'label': f"{d['case']}{d['t']} d{d['delta']} L{d['L']}",
             'case': d['case'], 't': d['t'], 'delta': d['delta'], 'L': d['L'],
-            'done': done, 'total': tot, 'pct': round(pct, 1),
+            'done': done, 'total': tot, 'pct': _pct_floor(done, tot),
             'nodes': d.get('nodes_total', 0),
             'Q': d.get('Q_count', 0),
             'surv': s_cnt,
             'dead_pisots': d_,
             'valid_pisots': v_,
+            'pending_lll': p_,
+            'ckpt_age_sec': round(max(0.0, age), 1),
             'state': state,
             'waiting_on': waiting_on,
         })
 
     cov_by_t = []
     for t in range(8, 14):
-        expected = 0
-        done_t = 0
-        for L in range(2, 61):
-            for case in ('A', 'B'):
-                for delta in (0, 1):
-                    deg = _degree_d(case, t, delta)
-                    if not capped(case, t, delta, L) and _ceiling(case, t, delta, L) > 0 and deg <= 37:
-                        expected += 1
-                        if (case, t, delta, L) in done_keys:
-                            done_t += 1
-        cov_by_t.append({'t': t, 'deg': f'{2*t+2}-{2*t+4}', 'done': done_t, 'total': expected})
+        expected = expected_for(t)
+        cov_by_t.append({'t': t, 'deg': f'{2*t+2}-{2*t+4}',
+                         'done': len(expected & done_keys),
+                         'total': len(expected)})
 
     # Per-quadrant completion for the dashboard coverage heatmap. Without
     # this the dashboard only knows aggregate done/total per t and can
@@ -596,11 +816,14 @@ def collect_state():
     # status payload small.
     coverage_cells = [
         {'case': case, 't': t, 'delta': delta, 'L': L, 'state': 'done'}
-        for (case, t, delta, L) in sorted(done_keys)
-        if 8 <= t <= 17 and 2 <= L <= 15
+        for (case, t, delta, L) in sorted(done_keys, key=_cell_sort_key)
+        if isinstance(t, int) and isinstance(L, int)
+        and 8 <= t <= 17 and 2 <= L <= 15
     ]
 
     return {
+        # Compact rows (see _compact_row): cell key, Q_count, n_surv, nodes,
+        # split.nodes_total; survivor bodies are not kept.
         'rows': rows,
         'completed_tasks': len(rows),
         'surv_done': tot_surv_done,
@@ -615,10 +838,27 @@ def collect_state():
         'inactive_checkpoints': inactive,
         'coverage_by_t': cov_by_t,
         'coverage_cells': coverage_cells,
-        'certificate_by_t': certificate_by_t(rows, done_keys, capped,
-                                             recert_resolved()),
+        'certificate_by_t': _certificate_from_compact(
+            rows, done_keys, capped, recert_resolved(), expected_for),
         'run_mode': normalize_run_mode(),
     }
+
+
+def _cell_sort_key(k):
+    return tuple((0, x) if isinstance(x, (int, float)) else (1, str(x)) for x in k)
+
+
+def _count_lll(surv_list):
+    dead = valid = pend = 0
+    for s in surv_list:
+        st = s.get('lll_status')
+        if st == 'EMPTY':
+            dead += 1
+        elif st == 'FOUND':
+            valid += 1
+        else:
+            pend += 1
+    return dead, valid, pend
 
 
 def format_snapshot(st=None):
@@ -632,8 +872,9 @@ def format_snapshot(st=None):
         '',
     ]
     for r in new_rows[-5:]:
+        n_surv = r['n_surv'] if 'n_surv' in r else len(r.get('survivors') or [])
         lines.append(
-            f"NEW {r['case']}{r['t']} d{r['delta']} L{r['L']} s={len(r['survivors'])}"
+            f"NEW {r['case']}{r['t']} d{r['delta']} L{r['L']} s={n_surv}"
         )
     for a in st['active_tasks']:
         nd = _fmt_nodes(a['nodes'])
@@ -899,10 +1140,173 @@ def upload_gist(payload_text, gist_id, token):
         return resp.status
 
 
+def _s3_putter(s3_uri):
+    """A fast in-process S3 PUT for the status JSON, or None.
+
+    `aws s3 cp` starts a Python interpreter per call (~1s), too slow for a
+    1s publish. Queue nodes already import boto3/botocore for the S3 work
+    queue (cluster/s3_queue.py); where botocore is missing, the status
+    upload falls back to upload_s3 (the CLI) and the measured
+    publish_period_sec tells the dashboard the slower cadence.
+    """
+    if not s3_uri.startswith('s3://'):
+        return None
+    bucket, _, key = s3_uri[5:].partition('/')
+    if not (bucket and key):
+        return None
+    try:
+        import botocore.session
+        client = botocore.session.get_session().create_client('s3')
+    except Exception:
+        return None
+
+    def put(text):
+        client.put_object(Bucket=bucket, Key=key, Body=text.encode('utf-8'),
+                          ContentType='application/json',
+                          CacheControl='no-cache, max-age=0')
+        return True
+    return put
+
+
+class Publisher:
+    """Uploads the newest status payload off the tick thread.
+
+    The tick hands over each payload with submit() and never waits on the
+    network. A background thread uploads whatever is newest when it is
+    free (latest wins), so a slow upload drops intermediate payloads
+    instead of delaying the tick or building a backlog. `period_sec` is the
+    measured time between successful uploads (EWMA); the payload carries it
+    so the dashboard can judge staleness against the real cadence.
+    """
+
+    def __init__(self, sinks, clock=time.monotonic):
+        self.sinks = list(sinks)  # [(name, fn(text) -> bool)]
+        self.clock = clock
+        self.period_sec = None
+        self.last_ok = None
+        self.published = 0
+        self.failures = 0
+        self._cv = threading.Condition()
+        self._pending = None
+        self._busy = False
+        self._last_err = (None, 0.0)
+        self._thread = None
+        if self.sinks:
+            self._thread = threading.Thread(target=self._run, daemon=True,
+                                            name='status-publisher')
+            self._thread.start()
+
+    def submit(self, text):
+        if not self.sinks:
+            return
+        with self._cv:
+            self._pending = text
+            self._cv.notify()
+
+    def wait_idle(self, timeout=10.0):
+        """Block until the newest payload is uploaded (tests, --once)."""
+        end = time.monotonic() + timeout
+        with self._cv:
+            while self._pending is not None or self._busy:
+                left = end - time.monotonic()
+                if left <= 0:
+                    return False
+                self._cv.wait(left)
+        return True
+
+    def _log(self, msg):
+        last, at = self._last_err
+        now = time.monotonic()
+        if msg != last or now - at >= 300:
+            print(f'  [warn] status publish: {msg}', flush=True)
+            self._last_err = (msg, now)
+
+    def _run(self):
+        while True:
+            with self._cv:
+                while self._pending is None:
+                    self._cv.wait()
+                text, self._pending = self._pending, None
+                self._busy = True
+            ok = True
+            for name, fn in self.sinks:
+                try:
+                    if not fn(text):
+                        ok = False
+                        self._log(f'{name} upload failed')
+                except Exception as exc:
+                    ok = False
+                    self._log(f'{name}: {type(exc).__name__}: {exc}')
+            now = self.clock()
+            if ok:
+                if self.last_ok is not None:
+                    gap = now - self.last_ok
+                    self.period_sec = (gap if self.period_sec is None
+                                       else 0.8 * self.period_sec + 0.2 * gap)
+                self.last_ok = now
+                self.published += 1
+            else:
+                self.failures += 1
+            with self._cv:
+                self._busy = False
+                self._cv.notify_all()
+
+
+def schedule_loop(tick, interval, clock=time.monotonic, sleep=time.sleep,
+                  max_ticks=None, on_error=None):
+    """Call tick() every `interval` seconds, measured from tick start.
+
+    The period is the interval, not interval + tick time. A tick that runs
+    past its slot skips the missed slots (no catch-up burst). A tick that
+    raises is reported via on_error and the loop keeps going: the watcher
+    is a sidecar nobody restarts. Returns the number of ticks run.
+    """
+    n = 0
+    due = clock()
+    while max_ticks is None or n < max_ticks:
+        try:
+            tick()
+        except Exception as exc:  # KeyboardInterrupt still stops the loop
+            if on_error:
+                on_error(exc)
+        n += 1
+        due += interval
+        now = clock()
+        if now >= due:
+            due += (int((now - due) // interval) + 1) * interval
+        if max_ticks is None or n < max_ticks:
+            sleep(max(0.0, due - clock()))
+    return n
+
+
+class RateLimit:
+    """True at most once per `every` seconds (first call is True)."""
+
+    def __init__(self, every, clock=time.monotonic):
+        self.every, self.clock, self.at = float(every), clock, None
+
+    def ready(self, force=False):
+        now = self.clock()
+        if force or self.at is None or now - self.at >= self.every:
+            self.at = now
+            return True
+        return False
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--once', action='store_true')
-    ap.add_argument('-i', '--interval', type=int, default=300)
+    ap.add_argument('-i', '--interval', type=float,
+                    default=float(os.environ.get('PISOT_STATUS_INTERVAL', '1')),
+                    help='seconds between status publishes, measured from tick start '
+                         '(default 1; PISOT_STATUS_INTERVAL)')
+    ap.add_argument('--history-sec', type=float,
+                    default=float(os.environ.get('PISOT_HISTORY_SEC', '30')),
+                    help='seconds between sparkline history points (60 kept)')
+    ap.add_argument('--notify-sec', type=float,
+                    default=float(os.environ.get('PISOT_NOTIFY_SEC', '300')),
+                    help='seconds between periodic telegram/ntfy snapshots '
+                         '(valid-Pisot alerts are sent at once)')
     ap.add_argument('--telegram', action='store_true')
     ap.add_argument('--telegram-token-file', type=str, default='')
     ap.add_argument('--telegram-chat-id', type=str, default='')
@@ -993,18 +1397,48 @@ def main():
                  and os.environ.get('PISOT_SHADOW_LEDGER', '1') != '0'),
     )
 
+    def _sink(name, fn, every=0.0):
+        """Wrap an uploader; `every` > 0 throttles it (skips count as ok)."""
+        gate = RateLimit(every) if every > 0 else None
+
+        def run(text):
+            if gate and not gate.ready():
+                return True
+            return fn(text)
+        return name, run
+
+    sinks = []
+    if args.s3_uri:
+        put = _s3_putter(args.s3_uri)
+        sinks.append(_sink('s3', put or (
+            lambda text: upload_s3(args.status_json, args.s3_uri))))
+    if args.gcs_uri:
+        sinks.append(_sink('gcs', lambda text: upload_gcs(args.status_json, args.gcs_uri)))
+    if args.gist_id and gh_token:
+        # GitHub's API limit is 5000 requests/hour: keep the gist at 30s.
+        sinks.append(_sink('gist', lambda text: upload_gist(text, args.gist_id, gh_token) or True,
+                           every=30.0))
+    publisher = Publisher(sinks)
+
     t_start = time.time()
     init_st = collect_state()
     base_done = init_st['completed_tasks']
     prev_valid = init_st['valid_pisots']
-    prev_done = base_done
-    prev_surv = init_st['surv_done'] + init_st['surv_active']
     node_samples = [(t_start, init_st['total_nodes'])]
-    prev_cpu = _read_proc_cpu()
+    cpu_samples = []
+    first_cpu = _read_proc_cpu()
+    if first_cpu is not None:
+        cpu_samples.append((t_start, first_cpu))
     history = []
+    history_gate = RateLimit(args.history_sec)
+    notify_gate = RateLimit(args.notify_sec)
+    print_gate = RateLimit(args.history_sec)
+    last_tick = {'at': None}
+    err_gate = RateLimit(60)
 
     def tick(first=False):
-        nonlocal prev_valid, prev_done, prev_surv, prev_cpu
+        nonlocal prev_valid
+        t0 = time.perf_counter()
         now = time.time()
         st = collect_state()
         tot_n = st['total_nodes']
@@ -1020,17 +1454,23 @@ def main():
         else:
             nps = 0.0
 
+        # CPU over a ~10s window: per-tick deltas at 1s are mostly noise.
         cpu_pct = None
         cur_cpu = _read_proc_cpu()
-        if cur_cpu is not None and prev_cpu is not None and not first:
-            dtot = cur_cpu[1] - prev_cpu[1]
-            dbusy = cur_cpu[0] - prev_cpu[0]
-            if dtot > 0:
-                cpu_pct = round(100.0 * dbusy / dtot, 1)
         if cur_cpu is not None:
-            prev_cpu = cur_cpu
+            cpu_samples.append((now, cur_cpu))
+            while len(cpu_samples) > 2 and (now - cpu_samples[1][0]) >= 10.0:
+                cpu_samples.pop(0)
+            if not first and len(cpu_samples) >= 2:
+                old = cpu_samples[0][1]
+                dtot = cur_cpu[1] - old[1]
+                dbusy = cur_cpu[0] - old[0]
+                if dtot > 0:
+                    cpu_pct = round(100.0 * dbusy / dtot, 1)
 
-        if not first:
+        # The sparkline keeps 60 points; at a 1s tick that would be one
+        # minute, so points are taken every --history-sec (30s: 30 minutes).
+        if not first and history_gate.ready():
             history.append({'ts': int(now), 'nps': round(nps, 1), 'cpu': cpu_pct})
             if len(history) > 60:
                 del history[:-60]
@@ -1048,8 +1488,11 @@ def main():
             except Exception:
                 pass
         shadow_summary = shadow_egress.maybe_sync(now, force=first)
+        tick_period = (now - last_tick['at']) if last_tick['at'] else None
+        last_tick['at'] = now
         payload = {
             'updated_ts': int(now),
+            'updated_ms': int(now * 1000),
             'updated_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now)),
             'host': platform.node(),
             'vcpus': os.cpu_count() or 1,
@@ -1075,6 +1518,14 @@ def main():
             'active_tasks': st['active_tasks'],
             'inactive_checkpoints': st['inactive_checkpoints'],
             'history': history,
+            # Cadence, for honest staleness on the dashboard: the configured
+            # publish interval, the measured period between successful
+            # uploads (or ticks, when nothing is uploaded), and tick cost.
+            'publish_interval_sec': args.interval,
+            'publish_period_sec': round(publisher.period_sec if sinks and
+                                        publisher.period_sec else
+                                        (tick_period or args.interval), 3),
+            'tick_ms': round((time.perf_counter() - t0) * 1000, 1),
             # Additive/backward-compatible: absent consumers ignore it.
             'shadow': shadow_summary,
         }
@@ -1084,56 +1535,61 @@ def main():
             with open(tmp, 'w') as f:
                 f.write(payload_text)
             os.replace(tmp, args.status_json)
-            if args.gcs_uri:
-                upload_gcs(args.status_json, args.gcs_uri)
-            if args.s3_uri:
-                upload_s3(args.status_json, args.s3_uri)
-        if args.gist_id and gh_token:
-            try:
-                upload_gist(payload_text, args.gist_id, gh_token)
-            except Exception:
-                pass
+        publisher.submit(payload_text)
+        if args.once:
+            publisher.wait_idle(timeout=30.0)
 
-        msg = format_snapshot(st)
-        if args.once or not (args.gcs_uri or args.s3_uri):
+        cur_valid = st['valid_pisots']
+        new_valid = cur_valid > prev_valid
+        prev_valid = cur_valid
+        msg = None
+        if args.once or (not (args.gcs_uri or args.s3_uri) and print_gate.ready(force=first)):
+            msg = format_snapshot(st)
             print('\n' + msg, flush=True)
 
-        cur_surv = st['surv_done'] + st['surv_active']
-        cur_valid = st['valid_pisots']
-        should_notify = True
         alert_title = None
         alert_prio = 'default'
         if args.ntfy_alerts_only:
             # Strict alerts-only policy: ONLY ping ntfy on a newly discovered valid Pisot
-            should_notify = cur_valid > prev_valid
-            if should_notify:
-                alert_title = f"!!! VALID PISOT FOUND ({cur_valid}) !!!"
-                alert_prio = 'urgent'
-        prev_valid = cur_valid
-        prev_done = st['completed_tasks']
-        prev_surv = cur_surv
-
-        if args.telegram and should_notify and tg_token and tg_chat:
+            should_notify = new_valid
+        else:
+            # Periodic snapshots at --notify-sec, not every 1s tick; a new
+            # valid Pisot is sent at once.
+            should_notify = new_valid or notify_gate.ready(force=first)
+        if new_valid:
+            alert_title = f"!!! VALID PISOT FOUND ({cur_valid}) !!!"
+            alert_prio = 'urgent'
+        if not should_notify:
+            return
+        msg = msg or format_snapshot(st)
+        if args.telegram and tg_token and tg_chat:
             try:
                 send_telegram(tg_token, tg_chat, msg)
             except Exception as e:
                 print(f'  [warn] telegram send failed: {e}', flush=True)
-        if args.ntfy_topic and should_notify:
+        if args.ntfy_topic:
             try:
                 send_ntfy(args.ntfy_topic, msg, title=alert_title, priority=alert_prio)
             except Exception as e:
                 print(f'  [warn] ntfy send failed: {e}', flush=True)
 
+    def on_error(exc):
+        if err_gate.ready():
+            print(f'  [warn] status tick failed: {type(exc).__name__}: {exc}', flush=True)
+
     if args.once:
         tick(first=True)
         return
+    state = {'first': True}
+
+    def scheduled_tick():
+        first, state['first'] = state['first'], False
+        tick(first=first)
+
     try:
         if args.delay_first:
             time.sleep(args.interval)
-        tick(first=True)
-        while True:
-            time.sleep(args.interval)
-            tick(first=False)
+        schedule_loop(scheduled_tick, args.interval, on_error=on_error)
     except KeyboardInterrupt:
         print('\nStopped watcher.')
 

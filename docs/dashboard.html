@@ -492,7 +492,9 @@ const DEFAULT_AWS_LIST = [
 ];
 const params = new URLSearchParams(location.search);
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
-const POLL_MS = Math.max(3000, parseInt(params.get('ms') || '10000', 10));
+// Watchers publish every 1s; poll at the same cadence. ?ms=N overrides,
+// with a 1000ms floor.
+const POLL_MS = Math.max(1000, parseInt(params.get('ms') || '1000', 10));
 // Frozen-checkpoint detection: no change in nodes/subtasks for this long
 // of *continuously live* feed time. Override with ?frozenMin=N.
 // Age accumulates only between consecutive live polls: gaps longer than
@@ -568,13 +570,31 @@ function fmtDur(s) {
   return (s / 3600).toFixed(2) + 'h';
 }
 
-// A node feed uploads every ~30-50s. Allow a couple of missed or slow
-// uploads before calling a node offline, so a busy node does not flicker
-// between LIVE and STALE. Override with ?liveSec=N.
-const LIVE_SEC = Math.max(30, parseInt(params.get('liveSec') || '150', 10));
+// A feed is stale once it has missed a few expected publishes: 5x its own
+// cadence (the watcher's configured publish interval or its measured upload
+// period, whichever is longer), never under 10s. Feeds from watchers that
+// predate the cadence fields published every ~30-50s and keep the old 150s
+// window. ?liveSec=N forces one fixed window for every feed.
+const LIVE_SEC_FIXED = params.get('liveSec') != null
+  ? Math.max(1, parseInt(params.get('liveSec'), 10) || 150) : null;
+const MISSED_PUBLISHES = 5;
+function liveSecFor(d) {
+  if (LIVE_SEC_FIXED != null) return LIVE_SEC_FIXED;
+  if (!d || d.publish_interval_sec == null) return 150;
+  const cadence = Math.max(Number(d.publish_interval_sec) || 0,
+                           Number(d.publish_period_sec) || 0);
+  return Math.max(10, MISSED_PUBLISHES * cadence);
+}
+function feedMs(d) {
+  return (d && (d.updated_ms || (d.updated_ts || 0) * 1000)) || 0;
+}
+function feedAgeSec(d) {
+  const ms = feedMs(d);
+  return ms ? Math.max(0, (Date.now() - ms) / 1000) : null;
+}
 function isLive(d) {
-  if (!d || !d.updated_ts) return false;
-  return (Date.now() / 1000 - d.updated_ts) <= LIVE_SEC;
+  const age = feedAgeSec(d);
+  return age != null && age <= liveSecFor(d);
 }
 
 // "2 of 3 running (64 vCPUs)": counts only instances with a live feed.
@@ -596,7 +616,7 @@ function nodePill(svc, name, d) {
   const pct = cpu ? Math.max(0, Math.min(100, d.cpu_pct)).toFixed(0) : 0;
   const rgb = svc === 'gcp' ? '56,189,248' : '245,158,11';
   const fill = `background-image:linear-gradient(90deg,rgba(${rgb},0.38) ${pct}%,transparent ${pct}%);`;
-  const age = d && d.updated_ts ? Math.max(0, Math.round(Date.now() / 1000 - d.updated_ts)) : null;
+  const age = feedAgeSec(d) != null ? Math.round(feedAgeSec(d)) : null;
   const tip = `${name}: ${live ? 'live' : d ? 'stale' : 'offline'}${age != null ? ` · feed ${age}s old` : ''}${cpu ? ` · CPU${cpu}` : ''}`;
   return `<span class="pill ${svc}" title="${tip}" style="padding:2px 7px;font-size:0.68rem;${fill}"><span class="dot ${cls}" style="width:6px;height:6px;"></span>${name} ${vc}${cpu}</span>`;
 }
@@ -641,8 +661,8 @@ function renderServiceCard(prefix, d) {
   }
 
   const p = prefix.toLowerCase();
-  const ageSec = d.updated_ts ? Math.max(0, Math.round(Date.now() / 1000 - d.updated_ts)) : 999;
-  const live = ageSec <= LIVE_SEC;
+  const ageSec = feedAgeSec(d) != null ? Math.round(feedAgeSec(d)) : 999;
+  const live = isLive(d);
   card.classList.toggle('offline', !live);
   dot.className = 'dot ' + (live ? 'live' : 'stale');
   stEl.textContent = live ? `${label}: LIVE · ${ageSec}s` : `${label}: STALE · ${fmtDur(ageSec)}`;
@@ -737,12 +757,16 @@ function drawDualSpark(hGcp, hAws) {
 
 let lastBeatTs = 0;
 function beatHeartbeat(svcs) {
-  const newest = Math.max(0, ...svcs.filter(isLive).map(d => d.updated_ts || 0));
-  if (!newest || newest <= lastBeatTs) return;  // stalled feed: no beat
+  // Millisecond publish time when the feed has it: at a 1s cadence two
+  // publishes can share an updated_ts second.
+  const newest = Math.max(0, ...svcs.filter(isLive).map(feedMs));
+  if (!newest || newest <= lastBeatTs) return false;  // stalled feed: no beat
   lastBeatTs = newest;
   const el = document.getElementById('heartbeat');
-  el.title = `Last publish ${Math.max(0, Math.round(Date.now() / 1000 - newest))}s ago · beats on fresh publish`;
+  if (!el) return true;
+  el.title = `Last publish ${Math.max(0, Math.round((Date.now() - newest) / 1000))}s ago · beats on fresh publish`;
   el.classList.remove('beat'); void el.offsetWidth; el.classList.add('beat');
+  return true;
 }
 function renderAll(gcp, aws) {
   renderServiceCard('Gcp', gcp);
@@ -877,7 +901,8 @@ function renderAll(gcp, aws) {
     actEl.innerHTML = [...active, ...waiting].map(a => {
       const dead = a.dead_pisots || 0;
       const valid = a.valid_pisots || 0;
-      const living = Math.max(0, (a.surv || 0) - dead - valid);
+      const living = a.pending_lll != null ? a.pending_lll : Math.max(0, (a.surv || 0) - dead - valid);
+      const ckAge = a.ckpt_age_sec != null ? ` · checkpoint written ${fmtDur(a.ckpt_age_sec)} ago` : '';
       let badge = '';
       if (valid > 0) {
         badge = `<span class="valid-badge">🏆${valid}</span> <span class="dead-badge">☠${dead}</span>`;
@@ -897,7 +922,7 @@ function renderAll(gcp, aws) {
       const waitingBadge = a.state === 'waiting_twin'
         ? ` <span class="waiting-badge">⏳ waiting on ${a.waiting_on || 'twin'}</span>` : '';
       return `
-      <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${a.frozenMins > 0 ? ` · frozen ${a.frozenMins}m` : ''}">
+      <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${ckAge}${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${a.frozenMins > 0 ? ` · frozen ${a.frozenMins}m` : ''}">
         <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span></div>
         <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}" style="width:${a.pct.toFixed(1)}%"></div></div>
         <div class="mono" style="text-align:right">
@@ -1157,7 +1182,7 @@ function ingestHeatActions(feeds) {
       const seenKey = `${feed.tag}|${ev.id || `${ev.ts}|${ev.action}|${ev.t}`}`;
       if (heatActionSeen.has(seenKey)) continue;
       heatActionSeen.add(seenKey);
-      if (!ACTION_EMOJI[ev.action] || ev.t < 8 || ev.t > 17) continue;
+      if (!ACTION_EMOJI[ev.action] || !(ev.t >= 8 && ev.t <= 17)) continue;  // no cell: count only
       const ts = Date.parse(ev.ts || '');
       if (Number.isFinite(ts) && now - ts > 15 * 60 * 1000) continue;
       const eventMode = ev.mode && ev.mode !== 'proof' ? 'test' : mode;
@@ -1491,6 +1516,7 @@ function mergeAwsFeeds(feeds) {
   const live = valid.filter(x => isLive(x.data));
   const use = live.length ? live : valid;
   const maxTs = Math.max(...valid.map(x => x.data.updated_ts || 0));
+  const newestFeed = valid.reduce((a, b) => feedMs(b.data) > feedMs(a.data) ? b : a).data;
   const vcpus = use.reduce((s, x) => s + (x.data.vcpus || 0), 0);
   // Overall CPU across the nodes, weighted by core count.
   const withCpu = use.map(x => x.data).filter(d => d.cpu_pct != null);
@@ -1531,6 +1557,9 @@ function mergeAwsFeeds(feeds) {
     vcpus,
     cpu_pct,
     updated_ts: maxTs,
+    updated_ms: newestFeed.updated_ms,
+    publish_interval_sec: newestFeed.publish_interval_sec,
+    publish_period_sec: newestFeed.publish_period_sec,
     current_nps: live.reduce((s, x) => s + (x.data.current_nps || 0), 0),
     active_nodes: live.reduce((s, x) => s + (x.data.active_nodes || 0), 0),
     completed_tasks: valid.reduce((s, x) => s + (x.data.completed_tasks || 0), 0),
@@ -1564,8 +1593,15 @@ async function poll() {
 }
 
 document.getElementById('pageBuilt').textContent = 'page published ' + new Date(document.lastModified).toLocaleString();
-poll();
-setInterval(poll, POLL_MS);
+// One poll at a time: a slow network must not stack overlapping fetches.
+let polling = false;
+async function pollOnce() {
+  if (polling) return;
+  polling = true;
+  try { await poll(); } finally { polling = false; }
+}
+pollOnce();
+setInterval(pollOnce, POLL_MS);
 </script>
 </body>
 </html>
