@@ -129,6 +129,26 @@ python3 muse-resume/pipeline/check_run.py --test-run check-1 --run-dir <folder>/
     --survivors analysis/survivor_budgets/recert_results_2026-12-22.jsonl --per-cell 4
 ```
 
+### First checker run
+
+All 1,167 survivors on one `c4-highcpu-32` node, with the verifier on main on December 22. Every one
+came back EMPTY, and the 1,062 with a known answer got it again. The 105 that ran out of LLL budget
+before are settled too, as in Fable's `candidates_hard_2026-12-22.jsonl`.
+
+| Same 1,167 survivors | Earlier checks (recorded) | Checker run |
+|---|---|---|
+| Seconds, all cores | 14,070 | 5,437 |
+| The 105 hard ones | 6,970, none settled | 561, all settled |
+| Wall time | | 2 min 53 s |
+
+The short walk settled all 128 case A survivors, and only 4 of the 1,039 case B ones. In case B it used
+3,506 s, 65% of the run.
+
+A second run on the same machine type took 4 min 21 s and 8,236 s, with the same answers. Compare
+seconds only within one run.
+
+![The checker run's box on the dashboard, 8 times real speed](assets/checker-run.gif)
+
 ## Benchmark history
 
 `benchmarks/history.jsonl` has one line per benchmark: versions, processor, wall time, and the
