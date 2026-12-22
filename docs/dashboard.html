@@ -122,6 +122,7 @@
     font-size: 0.77rem; font-variant-numeric: tabular-nums;
   }
   .task-row:first-child { border-top: none; }
+  @media (min-width: 561px) { .task-row.test { grid-template-columns: 172px 1fr 205px; } }
   .task-row.gcp { border-left-color: var(--gcp); background: rgba(56, 189, 248, 0.03); }
   .task-row.aws { border-left-color: var(--aws); background: rgba(245, 158, 11, 0.045); }
   .task-row.frozen .bar-fill { background: repeating-linear-gradient(45deg, #7dd3fc 0 6px, #475569 6px 12px); }
@@ -183,7 +184,7 @@
   .corner{text-align:left}.donehead{text-align:right}
   .colhead.peak{color:#2ee6a8;font-weight:700;border-top:2px solid rgba(46,230,168,.55)}
   .rowlabel{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#c4d2ee;line-height:1.25;align-self:center;min-width:0;padding-left:6px}.rowlabel .cert{display:block;font-size:8.5px;font-weight:800;letter-spacing:.04em;color:#4ade80;margin-top:2px;white-space:nowrap}.emoji-fixed{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-2px;font-size:14px;line-height:1}.action-slots{display:grid;grid-template-columns:repeat(4,17px);gap:2px;margin-top:3px;width:74px;min-width:74px;max-width:74px}.action-slot{width:17px;min-width:17px;max-width:17px;height:17px;display:flex;align-items:center;justify-content:center;border-radius:4px;background:rgba(15,23,42,.72);border:1px solid rgba(51,65,85,.65);border-bottom:2px solid var(--slot);font-size:14px;line-height:1;overflow:hidden}.action-slot span{display:block;width:17px;min-width:17px;max-width:17px;text-align:center;overflow:hidden;opacity:1;transform:scale(1.12);transition:opacity 1.1s ease,transform 1.1s ease}.action-slot span.pop{animation:heatActionPop .16s ease-out}.action-slot span.fade{opacity:0;transform:scale(.88)}@keyframes heatActionPop{from{transform:scale(1.45)}to{transform:scale(1.12)}}
-  .exp-star{color:#fbbf24}.rowlabel .exp-sub{color:#fbbf24}.rowlabel small{display:block;font-size:10.5px;color:#5f6f94}.rowlabel .test-label{display:flex;justify-content:space-between;align-items:center;width:74px;max-width:100%}.rowlabel .test-tag{color:#7dd3fc;font-size:9px;font-weight:800;letter-spacing:.08em;border:1px dashed rgba(56,189,248,.7);border-radius:3px;padding:0 3px;text-align:right}
+  .exp-star{color:#fbbf24}.rowlabel .exp-sub{color:#fbbf24}.rowlabel small{display:block;font-size:10.5px;color:#5f6f94}.rowlabel .test-label{display:flex;justify-content:space-between;align-items:center;width:74px;max-width:100%}.test-tag{color:#7dd3fc;font-size:9px;font-weight:800;letter-spacing:.08em;border:1px dashed rgba(56,189,248,.7);border-radius:3px;padding:0 3px;text-align:right}
   .rowpct{font-family:ui-monospace,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;font-size:12px;color:#8d9cbd;text-align:right;align-self:center;line-height:1.25;white-space:nowrap}.rowpct .pct{display:block}.rowpct .pct.full{color:#2ee6a8;font-weight:700}.rowpct .undecided{display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;color:#5eead4;font-weight:800}.undbox{display:inline-block;width:12px;height:12px;border-radius:3px;background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}
   .hcell{position:relative;width:100%;min-width:0;aspect-ratio:1.12;padding:2px;overflow:hidden;border:1px solid transparent;border-radius:7px;background:transparent;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:2px;cursor:pointer}
   .hcell.peak{background:rgba(46,230,168,.07);border-color:rgba(46,230,168,.16)}
@@ -873,9 +874,22 @@ function foundState(svcs, totValid) {
   }
   return 'unexpected';
 }
+// The first test run reporting a valid Pisot, or null. svcs[1] is the merged
+// AWS card, so look at each node's own feed.
+function testFound(svcs) {
+  const feeds = (svcs || []).flatMap(d => d._feeds || [{ data: d }]);
+  return [...mergeTestRuns(feeds).values()].find(run => run.valid > 0) || null;
+}
 function renderFoundBanner(svcs, totValid) {
   const el = document.getElementById('foundBanner');
   const state = foundState(svcs, totValid);
+  const testHit = state === 'none' ? testFound(svcs) : null;
+  if (testHit) {
+    el.className = 'found-banner alarm';
+    el.innerHTML = `⚠️ <b>Test run ${testHit.id} reported a valid Pisot</b>` +
+      '<small>Not counted in the proof. Verify by hand.</small>';
+    return;
+  }
   if (state === 'none') { el.className = 'found-banner hidden'; el.innerHTML = ''; return; }
   if (state === 'expected') {
     el.className = 'found-banner';
@@ -1025,11 +1039,12 @@ function renderAll(gcp, aws) {
       const fullTag = a.svc === 'gcp' ? 'GCP' : (a.svcTag || 'AWS');
       const tag = `<span class="svc-tag ${a.svc} tag-full">${fullTag}</span><span class="svc-tag ${a.svc} tag-short">${shortTag}</span>`;
       const frozenBadge = a.frozenMins > 0 ? ` <span class="frozen-badge">🧊 ${a.frozenMins}m</span>` : '';
+      const testBadge = a.test_run ? ' <span class="test-tag" title="test run: counts toward nothing">TEST</span>' : '';
       const waitingBadge = a.state === 'waiting_twin'
         ? ` <span class="waiting-badge">⏳ waiting on ${a.waiting_on || 'twin'}</span>` : '';
       return `
-      <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${ckAge}${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${a.frozenMins > 0 ? ` · frozen ${a.frozenMins}m` : ''}">
-        <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span></div>
+      <div class="task-row ${a.svc}${a.test_run ? ' test' : ''}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${ckAge}${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${a.frozenMins > 0 ? ` · frozen ${a.frozenMins}m` : ''}">
+        <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span>${testBadge}</div>
         <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}" style="width:${a.pct.toFixed(1)}%"></div></div>
         <div class="mono" style="text-align:right">
           ${fmtCheckpointPct(a)}<span class="task-nodes"> · ${fmtNodes(a.nodes)}</span> ${badge}${frozenBadge}${waitingBadge}
@@ -1117,7 +1132,9 @@ const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
   'AWS-E2':{name:'AWS-E2',cls:'active-aws2',color:'#f5a623'},
   'AWS-W2':{name:'AWS-W2',cls:'active-aws3',color:'#ea580c'} };
 const HEAT_NODE_ORDER = ['GCP', 'AWS-E1', 'AWS-E2', 'AWS-W2'];
-const HEAT_SLOT_COLORS = ['#38bdf8', '#fbbf24', '#f59e0b', '#ea580c'];
+// One status marker per node, in this order: adding a node here (and to
+// HEAT_CLUSTER) adds its marker to every row.
+const HEAT_SLOT_COLORS = HEAT_NODE_ORDER.map(tag => HEAT_CLUSTER[tag].color);
 // Contract with watch_status.ACTION_NAMES / normalize_shadow_action.
 // CI checks this key has exactly the actions clusters can emit.
 const ACTION_DEFS = [
@@ -1149,13 +1166,74 @@ let heatSelected = (_selT >= 8 && _selT <= 17 && _selL >= 2 && _selL <= 15)
 let certifiedRows = new Map();  // t -> certified entry from certified_rows.json
 let undecidedRows = new Map();  // t -> undecided entry from certified_rows.json (any completeness)
 const heatActionSeen = new Set();
+// Row mode is 'proof', or 'test:<run id>' for a test run's row.
 const heatActionQueues = new Map();  // mode|t|node -> queued events
 const heatActionActive = new Map();  // mode|t|node -> event shown now
-const heatTestDoneCells = new Set();
 
 function heatFeedMode(data) {
   const mode = String((data && data.run_mode) || 'proof').toLowerCase();
   return mode === 'proof' || mode === 'production' ? 'proof' : 'test';
+}
+// Test runs. Nodes in one run (same id) share its cells, and each publishes
+// what it knows: per row, one character per cell of L=2..15 (d done, p not
+// done, x not in the run = excluded), from the cell list its worker really
+// enumerated (watch_status._test_run_state). Done anywhere is done.
+//
+// A run is on the page only while it runs. It is dropped, and the page is back
+// to normal, TEST_CLEAR_MS after its last cell finished (long enough to see the
+// row complete), or as soon as no node is live and working on it: failed,
+// stopped, or switched back to proof work.
+const TEST_RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const TEST_CLEAR_MS = 30 * 1000;
+const testFinishedAt = new Map();  // run id -> when this page saw it complete
+function testRunOf(data) {
+  const run = data && data.test_run;
+  return heatFeedMode(data) === 'test' && run && TEST_RUN_ID_RE.test(run.id || '') ? run : null;
+}
+function mergeTestRuns(feeds) {
+  const runs = new Map();
+  for (const feed of feeds || []) {
+    const run = testRunOf(feed.data);
+    if (!run) continue;
+    let m = runs.get(run.id);
+    if (!m) { m = { id: run.id, feeds: [], rows: new Map(), shas: new Set(), valid: 0,
+                   working: false, finishedMs: Infinity }; runs.set(run.id, m); }
+    m.feeds.push(feed);
+    if (isLive(feed.data) && !run.ended) m.working = true;
+    if (run.finished_ts) m.finishedMs = Math.min(m.finishedMs, run.finished_ts * 1000);
+    m.valid = Math.max(m.valid, run.valid || 0);
+    if (run.cells_sha) m.shas.add(run.cells_sha);
+    for (const r of (run.rows || [])) {
+      let row = m.rows.get(r.t);
+      if (!row) { row = { t: r.t, total: 0, reported: 0, offGrid: 0, cells: {} }; m.rows.set(r.t, row); }
+      row.total = Math.max(row.total, r.total || 0);
+      row.reported = Math.max(row.reported, r.done || 0);
+      row.offGrid = Math.max(row.offGrid, r.off_grid_done || 0);
+      for (const [q, s] of Object.entries(r.cells || {})) {
+        const prev = row.cells[q] || '';
+        row.cells[q] = [...s].map((c, i) =>
+          c === 'd' || prev[i] === 'd' ? 'd' : c === 'p' || prev[i] === 'p' ? 'p' : 'x').join('');
+      }
+    }
+  }
+  for (const m of runs.values()) for (const row of m.rows.values()) {
+    // Two nodes can each know cells the other has not listed yet: count the union.
+    const union = Object.values(row.cells).reduce((n, s) => n + s.split('d').length - 1, 0);
+    row.done = Math.min(row.total, Math.max(row.reported, union + row.offGrid));
+  }
+  for (const m of [...runs.values()]) {
+    const complete = m.rows.size > 0 && [...m.rows.values()].every(r => r.done >= r.total);
+    if (!complete) testFinishedAt.delete(m.id);
+    else if (!testFinishedAt.has(m.id)) testFinishedAt.set(m.id, Date.now());
+    const finished = Math.min(m.finishedMs, testFinishedAt.get(m.id) ?? Infinity);
+    if (!m.working || Date.now() - finished > TEST_CLEAR_MS) runs.delete(m.id);
+  }
+  return runs;
+}
+// 'done' | 'pending' | 'excluded' for one quadrant of a merged test row.
+function testCellState(row, L, q) {
+  const c = ((row && row.cells[q]) || '')[L - 2];
+  return c === 'd' ? 'done' : c === 'p' ? 'pending' : 'excluded';
 }
 function mergeCertificateByT(feeds) {
   const byT = new Map();
@@ -1285,8 +1363,10 @@ function startHeatAction(key) {
 function ingestHeatActions(feeds) {
   const now = Date.now();
   for (const feed of feeds) {
-    const node = Math.max(0, HEAT_NODE_ORDER.indexOf(feed.tag));
-    const mode = heatFeedMode(feed.data);
+    const node = HEAT_NODE_ORDER.indexOf(feed.tag);
+    if (node < 0) continue;  // no marker for this node: counted, not drawn
+    const run = testRunOf(feed.data);
+    const mode = run ? `test:${run.id}` : 'proof';
     for (const ev of ((feed.data.action_feed || {}).recent || [])) {
       const seenKey = `${feed.tag}|${ev.id || `${ev.ts}|${ev.action}|${ev.t}`}`;
       if (heatActionSeen.has(seenKey)) continue;
@@ -1294,12 +1374,11 @@ function ingestHeatActions(feeds) {
       if (!ACTION_EMOJI[ev.action] || !(ev.t >= 8 && ev.t <= 17)) continue;  // no cell: count only
       const ts = Date.parse(ev.ts || '');
       if (Number.isFinite(ts) && now - ts > 15 * 60 * 1000) continue;
-      const eventMode = ev.mode && ev.mode !== 'proof' ? 'test' : mode;
-      if (eventMode === 'test' && ev.action === 'complete') {
-        heatTestDoneCells.add(`${ev.t}|${ev.L}|${ev.case}${ev.delta}`);
-      }
-      const key = `${eventMode}|${ev.t}|${node}`;
-      const queue = heatActionQueues.get(key) || [];
+      // A test event in a proof feed (or the reverse) has no row of its own.
+      if (ev.mode && (ev.mode !== 'proof') !== (mode !== 'proof')) continue;
+      const key = `${mode}|${ev.t}|${node}`;
+      // One queued event per kind, so a burst of splits cannot push out a steal.
+      const queue = (heatActionQueues.get(key) || []).filter(e => e.action !== ev.action);
       queue.push(ev);
       heatActionQueues.set(key, queue.slice(-3));
     }
@@ -1315,11 +1394,15 @@ function renderHeatmap(gcp, aws, cov) {
   const expectedFound = feeds.some(feed =>
     (feed.data.valid_cells || []).some(isExpectedWitness));
   const proofFeeds = feeds.filter(feed => heatFeedMode(feed.data) === 'proof');
-  const testFeeds = feeds.filter(feed => heatFeedMode(feed.data) === 'test');
-  ingestHeatActions(feeds);
+  const testRuns = mergeTestRuns(feeds);
+  // Event counts and markers: proof feeds, plus the test runs on the page. A
+  // run that ended takes its counts with it.
+  const shown = feeds.filter(feed => heatFeedMode(feed.data) === 'proof' ||
+    testRuns.has((testRunOf(feed.data) || {}).id));
+  ingestHeatActions(shown);
   const certByT = mergeCertificateByT(feeds);
-  const counts = mergeActionCounts(feeds);
-  const sinceTs = Math.min(...feeds.map(f =>
+  const counts = mergeActionCounts(shown);
+  const sinceTs = Math.min(...shown.map(f =>
     (f.data.action_feed || {}).since_ts || Infinity));
   const sinceLabel = Number.isFinite(sinceTs)
     ? `since watcher start ${new Date(sinceTs * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`
@@ -1345,9 +1428,14 @@ function renderHeatmap(gcp, aws, cov) {
                       done: a.done, total: a.total, surv: a.surv,
                       dead: a.dead_pisots || 0, valid: a.valid_pisots || 0 });
   }};
-  const act = new Map(), testAct = new Map();
+  const act = new Map();
   for (const feed of proofFeeds) if (isLive(feed.data)) addAct(act, feed);
-  for (const feed of testFeeds) if (isLive(feed.data)) addAct(testAct, feed);
+  for (const run of testRuns.values()) {
+    run.act = new Map();
+    for (const feed of run.feeds) if (isLive(feed.data)) addAct(run.act, feed);
+    run.certByT = mergeCertificateByT(run.feeds.map(feed => ({ tag: feed.tag,
+      data: { certificate_by_t: feed.data.test_certificate_by_t } })));
+  }
   const cells = new Map();
   for (const feed of proofFeeds)
     for (const c of (feed.data.coverage_cells || [])) cells.set(`${c.t}|${c.L}|${c.case}${c.delta}`, c);
@@ -1357,13 +1445,6 @@ function renderHeatmap(gcp, aws, cov) {
   for (const key of [...heatActionActive.keys(), ...heatActionQueues.keys()]) {
     const [mode, t] = key.split('|');
     if (mode === 'proof') operating.add(Number(t));
-  }
-  const testRows = new Set();
-  for (const k of testAct.keys()) testRows.add(Number(k.split('|')[0]));
-  for (const k of heatTestDoneCells) testRows.add(Number(k.split('|')[0]));
-  for (const key of [...heatActionActive.keys(), ...heatActionQueues.keys()]) {
-    const [mode, t] = key.split('|');
-    if (mode === 'test') testRows.add(Number(t));
   }
 
   const stateOf = (t, L, q) => {
@@ -1379,20 +1460,16 @@ function renderHeatmap(gcp, aws, cov) {
     if (covByT.get(t) && covByT.get(t).done >= covByT.get(t).total) return { st:'done' };
     return { st:'pending' };
   };
-  // Test quadrants behave exactly like production: pending until a node
-  // works them (that node's color), green only after the simulated work
-  // completes. Done wins over a lingering active entry, as in stateOf.
-  const testStateOf = (t, L, q) => {
-    const k = `${t}|${L}|${q}`, a = testAct.get(k);
-    // Exclusions stay in: an excluded quadrant (1-cell or part of a
-    // 4-cell excluded cell) renders its exclusion marker exactly like
-    // production, never painted over by test activity/completion.
-    const ex = HEAT_ASTRA_EXCL[`${t}|${q}`];
-    if (ex != null && L >= ex) return { st:'excluded' };
-    if (heatTestDoneCells.has(k)) return { st:'done', test:true };
+  // Test quadrants follow the same rules in the same order as stateOf: done,
+  // else the color of the node working it, else excluded or pending. The
+  // cells and exclusions are the run's own, not this page's caps table.
+  const testStateOf = (run, t, L, q) => {
+    const st = testCellState(run.rows.get(t), L, q);
+    const a = run.act.get(`${t}|${L}|${q}`);
+    if (st === 'done') return { st:'done' };
     if (a && a.length) { const o = [...a].sort((x,y) => y.pct - x.pct)[0];
       return { st:'active', owner:o, others:a.filter(x => x !== o) }; }
-    return { st:'pending' };
+    return { st };
   };
   const quadUndecided = (t, L, q) => {
     const live = certByT.get(t)?.records.get(`${q[0]}_${t}_d${q[1]}_L${L}`);
@@ -1403,10 +1480,24 @@ function renderHeatmap(gcp, aws, cov) {
                                           committed?.budget_exceeded || 0));
     return { und, budget };
   };
-  const statusHtml = (s, t, L, q) => {
+  // Undecided survivors of the test run itself; the proof's never show here.
+  const testUndecided = (run, t, L, q) => {
+    const rec = run.certByT.get(t)?.records.get(`${q[0]}_${t}_d${q[1]}_L${L}`);
+    const und = rec?.undecided || 0;
+    return { und, budget: Math.min(und, rec?.budget_exceeded || 0) };
+  };
+  // Every row is drawn by the same code from a view: the proof's, or one per
+  // test run. A mode whose run has ended reads as the proof row.
+  const proofView = { tag: '', stateOf, undecided: quadUndecided };
+  const views = new Map([...testRuns.values()].map(run => [`test:${run.id}`, {
+    tag: `TEST ${run.id} · `, run,
+    stateOf: (t, L, q) => testStateOf(run, t, L, q),
+    undecided: (t, L, q) => testUndecided(run, t, L, q) }]));
+  const viewOf = mode => views.get(mode) || proofView;
+  const statusHtml = (view, t, L, q) => {
+    const s = view.stateOf(t, L, q);
     if (s.st === 'done') {
-      if (s.test) return `<span style="color:#2ee6a8">done</span>`;
-      const { und, budget } = quadUndecided(t, L, q);
+      const { und, budget } = view.undecided(t, L, q);
       if (!und) return `<span style="color:#2ee6a8">done</span>`;
       const hard = budget > 0
         ? ` <span style="color:#fbbf24">⏱️ ${budget}</span>` : '';
@@ -1429,20 +1520,20 @@ function renderHeatmap(gcp, aws, cov) {
     return `<span style="color:#8d9cbd">pending</span>`;
   };
   const detailHtml = (mode, t, L) =>
-    `<b style="color:#e7edf9">${mode === 'test' ? 'TEST · ' : ''}t=${t} (d=${2*t+3}) · L=${L}</b> · ` +
-    quads.map(q => `${qLabel(q)} ${statusHtml(mode === 'test' ? testStateOf(t, L, q) : stateOf(t, L, q), t, L, q)}`).join(' · ');
+    `<b style="color:#e7edf9">${viewOf(mode).tag}t=${t} (d=${2*t+3}) · L=${L}</b> · ` +
+    quads.map(q => `${qLabel(q)} ${statusHtml(viewOf(mode), t, L, q)}`).join(' · ');
   const cellHtml = (mode, t, L, rowState) => {
-    const sts = quads.map(q => mode === 'test' ? testStateOf(t, L, q) : stateOf(t, L, q));
+    const view = viewOf(mode);
+    const sts = quads.map(q => view.stateOf(t, L, q));
     const excl = sts.filter(s => s.st === 'excluded').length;
     const qs = sts.map((s, qi) => {
       let cls = s.st === 'active'
         ? (HEAT_CLUSTER[s.owner.tag] || HEAT_CLUSTER['AWS-E1']).cls : s.st;
       if (s.st === 'done') {
-        // Same greens as production. Proof undecided spots never leak
-        // into the test row; a test quadrant is plain done, or the cert
-        // checker when it duplicates a certified/undecided row.
-        const und = mode === 'proof' ? quadUndecided(t, L, quads[qi]) : null;
-        if (und && und.und > 0) cls = und.budget >= und.und ? 'hardspot' : 'undspot';
+        // Same greens as production in every row; a test row shows its own
+        // run's undecided spots, never the proof's.
+        const und = view.undecided(t, L, quads[qi]);
+        if (und.und > 0) cls = und.budget >= und.und ? 'hardspot' : 'undspot';
         else if (rowState === 'certified' || rowState === 'undecided') {
           cls = (L + qi) % 3 === 0 ? 'cert2' : 'cert';
         }
@@ -1509,19 +1600,21 @@ function renderHeatmap(gcp, aws, cov) {
     html += `<div class="heat-row${rowState === 'certified' ? ' certified' : ''}${idle ? ' idle' : ''}">` +
       label + row +
       `<div class="rowpct" title="${covRow ? `${covRow.done}/${covRow.total} tasks` : `${pct}% done`}"><span class="pct${pct>=100?' full':''}">${pct}%</span>${undecided}</div></div>`;
-    if (testRows.has(t)) {
-      let testRow = '', testDoneQ = 0, testLiveQ = 0;
-      for (let L = 2; L <= 15; L++) {
-        const sts = quads.map(q => testStateOf(t, L, q));
-        testDoneQ += sts.filter(s => s.st === 'done').length;
-        testLiveQ += sts.filter(s => s.st !== 'excluded').length;
-        testRow += cellHtml('test', t, L, rowState);
-      }
-      const testPct = testLiveQ ? Math.round(100 * testDoneQ / testLiveQ) : 100;
-      html += `<div class="heat-row test-row" aria-label="test duplicate for t=${t}">` +
-        `<div class="rowlabel" title="t=${t} test duplicate"><span class="test-label"><span>t=${t}</span><span class="test-tag">TEST</span></span>${heatActionSlotHtml('test', t)}</div>` +
-        testRow +
-        `<div class="rowpct" title="test ${testDoneQ}/${testLiveQ} quadrants"><span class="pct${testPct>=100?' full':''}">${testPct}%</span></div></div>`;
+    for (const [mode, { run }] of views) {
+      const testRow = run.rows.get(t);
+      if (!testRow || !testRow.total) continue;
+      const testPct = Math.round(100 * testRow.done / testRow.total);
+      const testCert = run.certByT.get(t);
+      const testUnd = testCert ? testCert.undecided : 0;
+      const differ = run.shas.size > 1
+        ? ' · WARNING: the nodes in this run cover different cells' : '';
+      const testTip = `test run ${run.id} · t=${t}: ${testRow.done}/${testRow.total} tasks · counts toward nothing${differ}`;
+      html += `<div class="heat-row test-row" aria-label="test run ${run.id}, t=${t}">` +
+        `<div class="rowlabel" title="${testTip}"><span class="test-label"><span>t=${t}</span><span class="test-tag">TEST${differ ? '!' : ''}</span></span>${heatActionSlotHtml(mode, t)}</div>` +
+        Array.from({length:14}, (_, i) => cellHtml(mode, t, i + 2, rowState)).join('') +
+        `<div class="rowpct" title="${testTip}"><span class="pct${testPct>=100?' full':''}">${testPct}%</span>` +
+        (testUnd > 0 ? `<span class="undecided" title="${testUnd.toLocaleString('en-US')} undecided in this test run"><span class="undbox"></span>${fmtCount(testUnd)}</span>` : '') +
+        '</div></div>';
     }
   }
   const grid = document.getElementById('heatGrid');
@@ -1543,8 +1636,9 @@ function renderHeatmap(gcp, aws, cov) {
   }
   const showDetail = (mode, t, L) => {
     // Copy ID: first undecided/active quadrant, else A-delta1.
-    const q = quads.find(qq => quadUndecided(t, L, qq).und > 0) ||
-      quads.find(qq => stateOf(t, L, qq).st === 'active') || 'A1';
+    const view = viewOf(mode);
+    const q = quads.find(qq => view.undecided(t, L, qq).und > 0) ||
+      quads.find(qq => view.stateOf(t, L, qq).st === 'active') || 'A1';
     const cellId = `${q[0]}_${t}_d${q[1]}_L${L}`;
     document.getElementById('heatDetail').innerHTML = detailHtml(mode, t, L) +
       ` <button type="button" class="copy-cell" data-copy="${cellId}" ` +
@@ -1569,8 +1663,8 @@ function renderHeatmap(gcp, aws, cov) {
     });
     el.addEventListener('focus', () => showDetail(mode, t, L));
     el.addEventListener('mousemove', e => {
-      tip.innerHTML = `<b style="color:#e7edf9">${mode === 'test' ? 'TEST · ' : ''}t=${t} (d=${2*t+3}) · L=${L}</b><br>` +
-        quads.map(q => `${qLabel(q)} ${statusHtml(mode === 'test' ? testStateOf(t, L, q) : stateOf(t, L, q), t, L, q)}`).join('<br>') +
+      tip.innerHTML = `<b style="color:#e7edf9">${viewOf(mode).tag}t=${t} (d=${2*t+3}) · L=${L}</b><br>` +
+        quads.map(q => `${qLabel(q)} ${statusHtml(viewOf(mode), t, L, q)}`).join('<br>') +
         (mode === 'proof' && t === 17 && L === 2
           ? '<br><span style="color:#fbbf24">★ expected witness A17 δ1 L=1 · degree 38 · β≈3.001386942833</span>' : '');
       tip.style.left = Math.min(e.clientX + 16, innerWidth - 296) + 'px';

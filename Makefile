@@ -6,8 +6,15 @@ PYTHON ?= python3
 # Diff base for the checks; empty means the merge base with origin/main.
 BASE ?=
 
-.PHONY: test test-python test-shell check check-secrets check-results check-docs audit-secrets
-test: test-python test-shell
+# Suites written as scripts (plain functions, no unittest classes): discovery
+# imports them but runs nothing, so they are started one by one. Not listed:
+# test_construct (a 5-minute search), test_patches and test_v04_bounds (need a
+# built enum_q and numpy).
+SCRIPT_TESTS = certify_rows dashboard_actions dashboard_labels quickfix recertify \
+               shadow_egress shadow_ledger split_deep test_runs watch_speed
+
+.PHONY: test test-python test-scripts test-shell check check-secrets check-results check-docs audit-secrets
+test: test-python test-scripts test-shell
 
 test-python:
 	$(PYTHON) -m unittest discover -s analysis -p 'test_*.py' -v
@@ -16,6 +23,10 @@ test-python:
 	$(PYTHON) -m unittest cluster.node.test_update -v
 	$(PYTHON) -m unittest cluster.node.test_notices -v
 	$(PYTHON) -m unittest discover -s checks -p 'test_*.py' -v
+
+test-scripts:
+	@rc=0; for s in $(SCRIPT_TESTS); do echo "== analysis/test_$$s.py"; \
+	  $(PYTHON) analysis/test_$$s.py || { rc=1; echo "FAILED: analysis/test_$$s.py"; }; done; exit $$rc
 
 test-shell:
 	bash cluster/ops/test_ops.sh

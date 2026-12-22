@@ -231,10 +231,10 @@ def powered_off(reason, spent=None, budget=None, headline='powered off', priorit
         '', 'compute billing stops'), priority, tags)
 
 
-def job_done(detail, fleet=False):
+def job_done(detail, fleet=False, test=False):
     """Job finished with power-off turned off (PISOT_POWEROFF_WHEN_DONE=0)."""
-    fleet = str(fleet).lower() in ('1', 'true', 'yes')
-    return Notice('FLEET DONE' if fleet else 'job done',
+    fleet, test = (str(v).lower() in ('1', 'true', 'yes') for v in (fleet, test))
+    return Notice('FLEET DONE' if fleet else 'test run done' if test else 'job done',
                   body(detail, 'staying up: power-off is turned off'),
                   'high' if fleet else 'default', 'tada' if fleet else 'white_check_mark')
 
@@ -315,6 +315,14 @@ def pisot_found(count):
         'q_search_results.jsonl has the details'), 'urgent', 'rotating_light')
 
 
+def pisot_found_test(count, run):
+    """The same find inside a test run: worth a look, but the proof did not move."""
+    return Notice('test run: valid Pisot', body(
+        f'{_plural(int(count), "valid Pisot result")} in test run {run}',
+        'a test run counts toward nothing',
+        f'speculative/{run}/results.jsonl has the details'), 'high', 'warning')
+
+
 def pisot_found_recheck(task, q, solutions=()):
     sols = list(solutions or [])
     lines = [f'{task_label(task)} task', f'{q} Q value']
@@ -332,7 +340,8 @@ def pisot_found_recheck(task, q, solutions=()):
 KINDS = {f.__name__: f for f in (
     started, budget_warning, budget_cap, countdown, staying_up, powered_off, job_done,
     worker_crashed, idle_backstop, spot_interruption, disk_nearly_full, code_updated,
-    update_held, update_failed, task_quarantined, pisot_found, pisot_found_recheck)}
+    update_held, update_failed, task_quarantined, pisot_found, pisot_found_test,
+    pisot_found_recheck)}
 
 
 def spent_so_far(data_dir, now=None):
@@ -362,12 +371,14 @@ EXAMPLES = [
     ('2. valid Pisot in a result', pisot_found(1)),
     ('2. valid Pisot on recheck', pisot_found_recheck(
         ('B', 13, 1, 4), 17, [{'P_desc': [1, 2, -1, 0, 3, 1], 'beta': 2.618033988}])),
+    ('2. valid Pisot in a test run', pisot_found_test(1, 'smoke-1')),
     ('3. job done, powering off', countdown('job done', 30, '14:35 UTC', STAY, 't=12..13 finished',
                                             0.20, 0.40, 9.29, 15)),
     ('3. whole fleet finished', countdown('FLEET DONE', 30, '14:35 UTC', STAY,
                                           '263 cells finished (t=12..13)', 0.20, 0.40, 9.29, 15,
                                           priority='high', tags='tada')),
     ('3. job done, power-off turned off', job_done('t=12..13 finished')),
+    ('3. test run done, power-off turned off', job_done('smoke-1: t=9..9 finished', test=True)),
     ('4. budget 50% / 80%', budget_warning(0.5, 9.81, 14.25, 15, 0.54)),
     ('4. budget cap', budget_cap(14.26, 14.25, 15)),
     ('4. worker crashed', worker_crashed(9, 2, '/var/lib/pisot/data/worker.log')),

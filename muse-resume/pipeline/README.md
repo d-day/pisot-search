@@ -99,8 +99,9 @@ Fix, no whole-task timeout can stall/crash the worker now:
 - q_search.py: EnumTimeout exception; legacy _get_Q_lines raises it instead
   of crashing. Split machinery: initial queue = one subtask per E1 value
   (descending); process_one_subtask runs ONE subtask with sub_timeout
-  (default 120s); on timeout the spec splits in half (E1, then E2, then
-  E3) and re-queues; atomic (E1,E2,E3 exact) timeouts recorded in
+  (default 120s; why: docs/TIMEOUT_MEASUREMENTS.md). enum_q saves its cursor
+  and stops 10s earlier, and the rest is re-queued (see _continue_specs below).
+  On a hard timeout the spec splits in half (E1, then E2, then E3) and re-queues; atomic (E1,E2,E3 exact) timeouts recorded in
   pending_atomic and skipped, never fatal. Every completed subtask is
   checkpointed (q_search_checkpoint/split_<key>.json + qparts_<key>/*.txt,
   atomic writes); resume replays queue/aggregates exactly. A1/B0 qcache
