@@ -1,7 +1,7 @@
 {
  "generated_by": "cluster/certify_rows.py",
  "rule": "every universe cell has a ledger record; duplicate records agree; every survivor EMPTY inline or by recheck evidence; no FOUND in the row",
- "scope": "trace -2, units (|c0| = 1), d <= 37, caps_mode=certified (claimed L-cap table + ASTRA exclusions), double-precision enum_q with conservative margins. Same scope as certificates/trace2_partial_certificate.json.",
+ "scope": "trace -2, units (|c0| = 1), d <= 37, caps_mode=certified (claimed L-cap table + ASTRA exclusions + root-bound exclusions at t = 14-17, which are not reviewed yet), double-precision enum_q with conservative margins. Same scope as certificates/trace2_partial_certificate.json.",
  "inputs": {
   "ledger": {
    "path": "muse-resume/pipeline/q_search_results.jsonl",
@@ -254,7 +254,7 @@
   {
    "t": 14,
    "degrees": "30-32",
-   "cells": 32,
+   "cells": 27,
    "cells_with_records": 0,
    "survivors": 0,
    "empty_inline": 0,
@@ -263,12 +263,12 @@
    "found": 0,
    "undecided_cells": [],
    "conflicting_cells": [],
-   "reason": "32 cells without a ledger record"
+   "reason": "27 cells without a ledger record"
   },
   {
    "t": 15,
    "degrees": "32-34",
-   "cells": 34,
+   "cells": 30,
    "cells_with_records": 0,
    "survivors": 0,
    "empty_inline": 0,
@@ -277,12 +277,12 @@
    "found": 0,
    "undecided_cells": [],
    "conflicting_cells": [],
-   "reason": "34 cells without a ledger record"
+   "reason": "30 cells without a ledger record"
   },
   {
    "t": 16,
    "degrees": "34-36",
-   "cells": 36,
+   "cells": 33,
    "cells_with_records": 0,
    "survivors": 0,
    "empty_inline": 0,
@@ -291,12 +291,12 @@
    "found": 0,
    "undecided_cells": [],
    "conflicting_cells": [],
-   "reason": "36 cells without a ledger record"
+   "reason": "33 cells without a ledger record"
   },
   {
    "t": 17,
    "degrees": "36-38",
-   "cells": 29,
+   "cells": 26,
    "cells_with_records": 0,
    "survivors": 0,
    "empty_inline": 0,
@@ -305,7 +305,7 @@
    "found": 0,
    "undecided_cells": [],
    "conflicting_cells": [],
-   "reason": "29 cells without a ledger record"
+   "reason": "26 cells without a ledger record"
   }
  ]
 }

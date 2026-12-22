@@ -17,13 +17,13 @@ import watch_status as ws  # noqa: E402
 
 
 def _worker_tables():
-    """CLAIMED and ASTRA_EXCL_L literals from worker.py (defined inside main())."""
+    """CLAIMED, ASTRA_EXCL_L and ROOT_EXCL_L literals from worker.py (defined inside main())."""
     tree = ast.parse(open(os.path.join(PIPE, 'worker.py')).read())
     out = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and \
                 isinstance(node.targets[0], ast.Name) and \
-                node.targets[0].id in ('CLAIMED', 'ASTRA_EXCL_L'):
+                node.targets[0].id in ('CLAIMED', 'ASTRA_EXCL_L', 'ROOT_EXCL_L'):
             out[node.targets[0].id] = ast.literal_eval(node.value)
     return out
 
@@ -32,6 +32,7 @@ def test_caps_tables_match_worker():
     wt = _worker_tables()
     assert wt['CLAIMED'] == ws.CLAIMED, 'CLAIMED differs between worker.py and watch_status.py'
     assert wt['ASTRA_EXCL_L'] == ws.ASTRA_EXCL_L, 'ASTRA_EXCL_L differs between worker.py and watch_status.py'
+    assert wt['ROOT_EXCL_L'] == ws.ROOT_EXCL_L, 'ROOT_EXCL_L differs between worker.py and watch_status.py'
     print('[ok] caps tables match worker.py')
 
 
@@ -57,9 +58,11 @@ def _universe_size(t):
 
 def test_universe_sizes():
     got = [_universe_size(t) for t in range(12, 18)]
-    assert got == [26, 28, 32, 34, 36, 29], got
+    # 15 fewer than with Astra's caps alone ([26, 28, 32, 34, 36, 29]): the root-bound caps
+    # remove 5, 4, 3 and 3 cells at t = 14, 15, 16 and 17.
+    assert got == [26, 28, 27, 30, 33, 26], got
     # t<12 has no Astra exclusions, so earlier denominators are unchanged.
-    print('[ok] certified+Astra universe t=12..17 =', got)
+    print('[ok] certified+Astra+root universe t=12..17 =', got)
 
 
 def test_collect_state_on_ledger():

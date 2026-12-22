@@ -13,7 +13,8 @@ A row t is CERTIFIED when all four hold:
 
 The universe is the one the workers and dashboard use (watch_status
 ._expected_keys): d <= 37, 2 <= L <= 60, positive ceiling, L at most the
-certified cap table and the ASTRA exclusions.
+certified cap table, the ASTRA exclusions and, at t = 14-17, the root-bound
+exclusions (analysis/root_caps/).
 
 Output is docs/certified_rows.json, which the dashboard reads for its
 CERTIFIED lock. It is deterministic (no timestamps) and pins the input files
@@ -41,7 +42,8 @@ OUT = os.path.join(REPO, 'docs', 'certified_rows.json')
 T_RANGE = range(2, 18)
 
 SCOPE = ('trace -2, units (|c0| = 1), d <= 37, caps_mode=certified '
-         '(claimed L-cap table + ASTRA exclusions), double-precision enum_q '
+         '(claimed L-cap table + ASTRA exclusions + root-bound exclusions at '
+         't = 14-17, which are not reviewed yet), double-precision enum_q '
          'with conservative margins. Same scope as '
          'certificates/trace2_partial_certificate.json.')
 RULE = ('every universe cell has a ledger record; duplicate records agree; '
