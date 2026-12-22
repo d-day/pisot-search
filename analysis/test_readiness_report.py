@@ -141,7 +141,7 @@ class ReadinessReportTest(unittest.TestCase):
         self.good_fleet()
         text, ok = rr.report(self.tmp, ledger=self.f.ledger, lease_ttl=200)
         self.assertFalse(ok)
-        self.assertIn('more than the 3 min lease', text)
+        self.assertIn('more than the 3.3 min lease and 7 min to spare', text)
 
     def test_drain_that_abandons_pieces_fails(self):
         self.good_fleet()
@@ -184,6 +184,24 @@ class ReadinessArgsTest(unittest.TestCase):
     def test_preempted_node_back_before_its_stop(self):
         self.refused(['--nodes', 'a,b,c', '--run-id', 'r', '--t', '12',
                       '--preempt-at', '20', '--preempt-for', '15', '--stop-at', '30'])
+
+    def test_short_lease_is_passed_to_the_nodes_and_the_report(self):
+        ops = readiness.Ops.__new__(readiness.Ops)
+        ops.a = readiness.argparse.Namespace(run_id='r', by='x', what='w', learn='l', series='s', budget=1,
+                                             keep=5, t='11', cells=None, set=['PISOT_REF=1'], lease_ttl=60)
+        args = ops.start_args()
+        self.assertIn('PISOT_TEST_LEASE_TTL=60', args)
+        self.assertIn('PISOT_REF=1', args)
+        ops.a.lease_ttl = 1800
+        self.assertNotIn('PISOT_TEST_LEASE_TTL=1800', ops.start_args())
+
+
+class ShortLeaseReportTest(ReadinessReportTest):
+    def test_short_lease_scales_the_allowed_wait(self):
+        self.good_fleet()   # the crashed node's cell waits 15 min
+        text, ok = rr.report(self.tmp, ledger=self.f.ledger, lease_ttl=60)
+        self.assertFalse(ok)
+        self.assertIn('more than the 1.0 min lease and 2 min to spare', text)
 
 
 if __name__ == '__main__':

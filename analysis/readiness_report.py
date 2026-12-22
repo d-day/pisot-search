@@ -152,9 +152,10 @@ def disturbance(ev, events, lease_ttl):
         out['max_wait_sec'] = max(got) if got else None
         if len(got) < len(held):
             out['problems'].append(f'{len(held) - len(got)} of its {len(held)} cells were never claimed again')
-        if got and max(got) > lease_ttl + 600:
+        spare = min(600, 2 * lease_ttl)
+        if got and max(got) > lease_ttl + spare:
             out['problems'].append(f'its cells waited {max(got) / 60:.0f} min, more than the '
-                                   f'{lease_ttl / 60:.0f} min lease and 10 min to spare')
+                                   f'{lease_ttl / 60:.1f} min lease and {spare / 60:.0f} min to spare')
     return out
 
 
