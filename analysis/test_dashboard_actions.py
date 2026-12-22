@@ -35,7 +35,9 @@ def test_shadow_action_mapping_covers_emitted_states():
         ({'event': 'subtask_attempt', 'kind': 'spec', 'status': 'split',
           'outcome': 'done'}, 'split'),
         ({'event': 'subtask_attempt', 'kind': 'spec', 'status': 'split',
-          'outcome': 'timeout'}, 'timeout'),
+          'outcome': 'timeout'}, 'split'),   # a timed-out subtask that was split
+        ({'event': 'subtask_attempt', 'kind': 'spec', 'status': 'pending_atomic',
+          'outcome': 'timeout'}, 'timeout'),   # could not be split: retried
         ({'event': 'subtask_attempt', 'kind': 'qcache',
           'status': 'cache_complete'}, 'qcache'),
         ({'event': 'task_waiting', 'waiting_on': 'A13 d1 L5'}, 'waiting'),
@@ -112,6 +114,7 @@ def test_emit_sites_contract():
                 {'kind': 'qcache', 'status': 'cache_complete'},
                 {'kind': 'spec', 'status': 'split', 'outcome': 'done'},
                 {'kind': 'spec', 'status': 'split', 'outcome': 'timeout'},
+                {'kind': 'spec', 'status': 'pending_atomic', 'outcome': 'timeout'},
                 {'kind': 'spec', 'status': 'exception'},
                 {'kind': 'spec', 'status': 'subtask_done', 'outcome': 'error'},
                 {'kind': 'spec', 'status': 'resumed', 'outcome': 'done'},
@@ -201,9 +204,9 @@ def test_action_feed_tail_counts_once():
         feed = ws.ActionFeed(ledger, state)
         snap = feed.snapshot()
         assert snap['counts']['steal'] == 1, snap
-        assert snap['counts']['timeout'] == 1, snap
+        assert snap['counts']['split'] == 1, snap
         assert snap['counts']['complete'] == 0, snap
-        assert [e['action'] for e in snap['recent']] == ['steal', 'timeout']
+        assert [e['action'] for e in snap['recent']] == ['steal', 'split']
 
         with open(ledger, 'a') as f:
             f.write(', "event_id":"3", "case":"B", "t":13, "delta":1, "L":5}\n')
@@ -422,12 +425,12 @@ def test_dashboard_contract():
     # pending dark, then the working node's own color, green only after
     # the simulated work completes. No pale test-done color anywhere.
     assert '#dbeafe' not in html and 'testdone' not in html
-    assert "if (heatTestDoneCells.has(k)) return { st:'done', test:true };" in html
-    # Test-done reuses production greens: cert checker on a certified or
-    # undecided row, plain done gradient otherwise; proof undecided
-    # spots never leak into the test row.
-    assert "cellHtml('test', t, L, rowState)" in html
-    assert "mode === 'proof' ? quadUndecided(t, L, quads[qi]) : null" in html
+    # One renderer draws proof and test cells; only the view differs, so a
+    # test row cannot drift from a normal one. Its undecided spots are the
+    # run's own (analysis/test_test_runs.py renders both and compares).
+    assert 'cellHtml(mode, t, i + 2, rowState)' in html
+    assert 'const und = view.undecided(t, L, quads[qi]);' in html
+    assert 'heatTestDoneCells' not in html
     assert "cls = (L + qi) % 3 === 0 ? 'cert2' : 'cert';" in html
     # Test-active takes the working node's color from the feed it
     # arrived on, never a guessed cluster.
@@ -437,18 +440,15 @@ def test_dashboard_contract():
     # Test row label: t= aligned left, TEST aligned right in the label
     # column, slots stay fixed-width (Drew, 2026-12-22).
     assert ('<span class="test-label"><span>t=${t}</span>'
-            '<span class="test-tag">TEST</span></span>') in html
+            '<span class="test-tag">TEST${differ ? \'!\' : \'\'}</span></span>') in html
     assert '.rowlabel .test-label{display:flex;justify-content:space-between' in html
-    # Exclusions stay in on the test row: excluded quadrants are
-    # resolved before test done/active, so 1-cell and 4-cell exclusion
-    # markers render exactly like production.
-    test_state = html[html.index('const testStateOf'):html.index('const quadUndecided')]
-    assert test_state.index("st:'excluded'") < test_state.index("st:'done'")
-    assert test_state.index("st:'excluded'") < test_state.index("st:'active'")
+    # Exclusions stay in on the test row, taken from the run's own cell list
+    # (behaviour checked in analysis/test_test_runs.py).
+    assert 'testCellState(run.rows.get(t), L, q)' in html
     assert "excl===4?'<span class=\"x\">✕</span>':''" in html
-    # Test row keeps the right-side % marker (100% when test complete),
-    # denominator excluding excluded quadrants.
-    assert 'test ${testDoneQ}/${testLiveQ} quadrants' in html
+    # Test row keeps the right-side % marker: the run's done / total tasks,
+    # like a normal row.
+    assert 'Math.round(100 * testRow.done / testRow.total)' in html
     assert "${testPct}%" in html and "testPct>=100?' full'" in html
     # Compact key/counter sits below the chart caption.
     assert html.index('peak-caption') < html.index('id="heatEventKey"')

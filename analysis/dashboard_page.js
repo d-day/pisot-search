@@ -1,0 +1,62 @@
+// Runs the real docs/dashboard.html script in node with a stand-in page, so
+// tests can render feeds and read back the grid. No network, no timers.
+//   node -e "$(cat dashboard_page.js)" < {"html": <the page>,
+//     "steps": [{"now": ms, "gcp": feed, "aws": {tag: feed}}, ...]}
+// prints one JSON line per step: rows of the grid with each cell's classes.
+const { html, steps } = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const script = /<script>([\s\S]*?)<\/script>/.exec(html)[1];
+
+const els = new Map();
+function el(id) {
+  if (!els.has(id)) {
+    els.set(id, new Proxy({ id, innerHTML: '', textContent: '', title: '', className: '',
+      style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      querySelector: () => null, querySelectorAll: () => [], addEventListener() {},
+      setAttribute() {}, getAttribute: () => null, getBoundingClientRect: () => ({ width: 900 }),
+      offsetWidth: 900, clientWidth: 900, clientHeight: 100 },
+      { get: (t, k) => (k in t ? t[k] : undefined) }));
+  }
+  return els.get(id);
+}
+let NOW = 0;
+class FakeDate extends Date {
+  constructor(...a) { if (a.length) super(...a); else super(NOW); }
+  static now() { return NOW; }
+}
+const document = { hidden: true, lastModified: '2026-01-01', getElementById: el,
+  querySelector: () => el('q'), querySelectorAll: () => [], addEventListener() {},
+  createElement: () => el('new') };
+const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
+  'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
+  script + '\nreturn { renderAll, mergeAwsFeeds, DEFAULT_AWS_LIST, HEAT_NODE_ORDER };')(
+  document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
+  { getItem: () => null, setItem() {} }, FakeDate, async () => ({ ok: false }),
+  () => 0, () => 0, () => {}, class {}, 1400, 900, {});
+
+for (const step of steps) {
+  NOW = step.now;
+  const aws = page.DEFAULT_AWS_LIST.map(x => ({ tag: x.tag, data: (step.aws || {})[x.tag] || null }));
+  page.renderAll(step.gcp || null, page.mergeAwsFeeds(aws));
+  const rows = [];
+  for (const part of el('heatGrid').innerHTML.split('<div class="heat-row').slice(1)) {
+    const label = /<div class="rowlabel" title="([^"]*)"/.exec(part);
+    if (!label) continue;
+    rows.push({
+      test: part.startsWith(' test-row'),
+      t: Number(/t=(\d+)/.exec(part)[1]),
+      title: label[1],
+      pct: /class="pct[^"]*">([^<]*)</.exec(part)[1],
+      markers: (part.match(/class="action-slot"/g) || []).length,
+      und: (/class="undecided"[^>]*>.*?<\/span>([^<]*)</.exec(part) || [])[1] || null,
+      // one string per L=2..15: the four quadrants' classes, A0 A1 B0 B1
+      cells: [...part.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(m =>
+        [...m[1].matchAll(/class="hquad ([^"]*)"/g)].map(q => q[1]).join(',')),
+    });
+  }
+  console.log(JSON.stringify({
+    rows, events: Object.fromEntries([...el('heatEventKey').innerHTML
+      .matchAll(/<\/span>(\w+) <b>(\d+)<\/b>/g)].map(m => [m[1], Number(m[2])])),
+    kpi: { done: el('kpiDone').textContent, surv: el('kpiSurv').title, speed: el('kpiNps').textContent },
+    banner: el('foundBanner').innerHTML, active: el('actList').innerHTML,
+    detail: el('heatDetail').innerHTML }));
+}

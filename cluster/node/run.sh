@@ -21,7 +21,6 @@ SRC="${PISOT_SRC:-/opt/pisot/src}"
 DATA="${PISOT_DATA:-/var/lib/pisot/data}"
 PIPE="$SRC/muse-resume/pipeline"
 NAME="${PISOT_NODE_NAME:-node}"
-export PISOT_RUN_MODE="${PISOT_RUN_MODE:-proof}"
 # Recheck evidence written by the worker's recertify; watch_status reads it.
 export PISOT_RECERT_RESULTS="${PISOT_RECERT_RESULTS:-$DATA/recert_results.jsonl}"
 # Worker appends the shadow ledger beside its results file ($DATA);
@@ -45,18 +44,44 @@ case "$GRACE" in ''|*[!0-9]*) GRACE=30 ;; esac
 STAY="$DATA/stay_up"
 
 MODE="${PISOT_MODE:-proof}"
+# Set only below, for a speculative run; never inherited from node.env.
+unset PISOT_TEST_DIR PISOT_TEST_RUN_ID
+JOB_DONE="$DATA/job_done"
 case "$MODE" in
-  proof) ;;
+  proof)
+    # The label follows the mode: proof work is never tagged as a test, or the reverse.
+    export PISOT_RUN_MODE=proof ;;
   speculative)
-    [ -n "${PISOT_SPECULATIVE_RUN_ID:-}" ] || { log "PISOT_MODE=speculative needs PISOT_SPECULATIVE_RUN_ID (its output namespace)"; exit 2; }
-    ;;
+    RUN_ID="${PISOT_SPECULATIVE_RUN_ID:-}"
+    [ -n "$RUN_ID" ] || { log "PISOT_MODE=speculative needs PISOT_SPECULATIVE_RUN_ID (its output namespace)"; exit 2; }
+    case "$RUN_ID" in
+      [!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) BAD_ID=1 ;;
+      *) BAD_ID=0 ;;
+    esac
+    if [ "$BAD_ID" = 1 ] || [ "${#RUN_ID}" -gt 64 ]; then
+      log "bad PISOT_SPECULATIVE_RUN_ID: use 1-64 letters, digits, . _ or -, starting with a letter or digit"; exit 2
+    fi
+    # Everything the run writes goes in its own folder: results, checkpoints,
+    # event ledger, job_done. Nodes with the same run id share one test queue
+    # under that id (never the proof queue); PISOT_TEST_SHARED=0 runs alone.
+    SPEC_DIR="$DATA/speculative/$RUN_ID"
+    mkdir -p "$SPEC_DIR/ckpt"
+    JOB_DONE="$SPEC_DIR/job_done"
+    rm -f "$SPEC_DIR/ended"
+    TEST_QUEUE=""
+    if [ "${PISOT_TEST_SHARED:-1}" = 1 ]; then
+      TEST_QUEUE="${PISOT_TEST_QUEUE:-${PISOT_S3_QUEUE:+${PISOT_S3_QUEUE%/}/test-runs/$RUN_ID}}"
+    fi
+    export PISOT_RUN_MODE=speculative PISOT_TEST_RUN_ID="$RUN_ID" PISOT_TEST_DIR="$SPEC_DIR" PISOT_TEST_QUEUE="$TEST_QUEUE"
+    export PISOT_SHADOW_LEDGER_PATH="$SPEC_DIR/shadow_ledger.jsonl"
+    unset PISOT_ACTION_FEED_STATE ;;
   *) log "unknown PISOT_MODE=$MODE (expected proof or speculative)"; exit 2 ;;
 esac
 
 SIG="${PISOT_T_MIN:-1}-${PISOT_T_MAX:-0}|${PISOT_S3_QUEUE:-}|${PISOT_SHARD:-}|${PISOT_CAPS_MODE:-certified}|mode=$MODE"
 [ "$MODE" = speculative ] && SIG="$SIG|run=${PISOT_SPECULATIVE_RUN_ID}"
 ALREADY_DONE=0
-[ -f "$DATA/job_done" ] && [ "$(cat "$DATA/job_done")" = "$SIG" ] && ALREADY_DONE=1
+[ -f "$JOB_DONE" ] && [ "$(cat "$JOB_DONE")" = "$SIG" ] && ALREADY_DONE=1
 
 WORKERS="${PISOT_WORKERS:-$(nproc)}"
 WINDOW="${PISOT_WINDOW:-$((WORKERS + 2))}"
@@ -64,14 +89,13 @@ ARGS=(--t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" --caps-mode "${PIS
       --workers "$WORKERS" --window "$WINDOW" --sub-timeout "${PISOT_SUB_TIMEOUT:-120}"
       --results-file "$DATA/q_search_results.jsonl")
 if [ "$MODE" = speculative ]; then
-  # Quarantine by namespace: own checkpoints and results, no queue claims,
-  # no shard, no proof ledger. worker.py --ckpt-dir enforces the same
-  # refusals, so a speculative run cannot reach proof state by accident.
-  SPEC_DIR="$DATA/speculative/${PISOT_SPECULATIVE_RUN_ID}"
-  mkdir -p "$SPEC_DIR/ckpt"
+  # Quarantine by namespace: own checkpoints and results, own test queue, no
+  # shard, no proof ledger. worker.py --test-run enforces the same refusals,
+  # so a speculative run cannot reach proof state by accident.
   ARGS=(--t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" --caps-mode "${PISOT_CAPS_MODE:-certified}"
         --workers "$WORKERS" --window "$WINDOW" --sub-timeout "${PISOT_SUB_TIMEOUT:-120}"
-        --results-file "$SPEC_DIR/results.jsonl" --ckpt-dir "$SPEC_DIR/ckpt")
+        --results-file "$SPEC_DIR/results.jsonl" --ckpt-dir "$SPEC_DIR/ckpt" --test-run "$RUN_ID")
+  [ -n "$TEST_QUEUE" ] && ARGS+=(--s3-queue "$TEST_QUEUE")
 elif [ -n "${PISOT_S3_QUEUE:-}" ]; then ARGS+=(--s3-queue "$PISOT_S3_QUEUE")
 elif [ -n "${PISOT_SHARD:-}" ]; then ARGS+=(--shard "$PISOT_SHARD"); fi
 export PISOT_DRAIN_SECONDS="${PISOT_DRAIN_SECONDS:-30}" PISOT_PATIENT_DRAIN_SECONDS="${PISOT_PATIENT_DRAIN_SECONDS:-180}"
@@ -109,6 +133,14 @@ final_status() {  # one last status upload, so the dashboard shows how the node 
   python3 -u watch_status.py --once "${FEED[@]}" --cost-state "$DATA/cost_state.json" \
     --hourly-usd "${PISOT_HOURLY_USD:-0}" </dev/null >/dev/null 2>&1
   return 0
+}
+# A test run is over on this node (failed, stopped, idle): say so in one last
+# status upload, so the dashboard drops the test row and goes back to normal.
+# Call it after stop_sidecars. A finished run needs no call: the feed sees it.
+end_test() {  # reason
+  [ "$MODE" = speculative ] || return 0
+  echo "$1" > "$SPEC_DIR/ended"
+  final_status
 }
 spent_usd() {  # spend so far from the status feed's cost file, e.g. 9.29
   python3 -c 'import json,sys; print("%.2f" % float(json.load(open(sys.argv[1])).get("cum_usd") or 0))' \
@@ -172,10 +204,11 @@ handle_crash() {  # rc
   recent=$(awk -v t=$((now - 900)) '$1 >= t' "$DATA/crashes.log" | wc -l)
   if [ "$recent" -ge "$CRASH_LOOP" ]; then
     log "crash loop: $recent crashes in 15 min"
+    [ "$MODE" = speculative ] && echo failed > "$SPEC_DIR/ended"  # the feed still runs
     power_off_after_grace "crash loop" "$recent crashes in 15 min" high warning
     return 0
   fi
-  stop_sidecars
+  stop_sidecars; end_test failed
   last=$(cat "$DATA/crash_notified" 2>/dev/null); case "$last" in ''|*[!0-9]*) last=0 ;; esac
   if [ $((now - last)) -ge 1800 ]; then
     echo "$now" > "$DATA/crash_notified"
@@ -246,8 +279,9 @@ if [ "$STOP_ASKED" = 1 ] && { [ "$rc" = 143 ] || [ "$rc" = 130 ] || [ "$rc" = 13
 # The sidecars keep running through a grace period; each branch stops them.
 case "$rc" in
   0)  log "job finished"
-      echo "$SIG" > "$DATA/job_done"
+      echo "$SIG" > "$JOB_DONE"
       HEAD_DONE="job done"; PRIO=default; TAGS=white_check_mark
+      [ "$MODE" = speculative ] && HEAD_DONE="test run done" && DETAIL_DONE="$RUN_ID: $DETAIL_DONE"
       # Exit 0 means every cell in the queue is done, so several nodes can get here.
       # The first to claim <queue>/fleet/finished.json announces the whole fleet.
       if [ -n "${PISOT_NTFY_TOPIC:-}" ] && [ "$MODE" = proof ] && [ -n "${PISOT_S3_QUEUE:-}" ] &&
@@ -264,7 +298,7 @@ case "$rc" in
       stop_sidecars; final_status
       notify "$HEAD_DONE" "$DETAIL_DONE" "$PRIO" "$TAGS"
       exit 0 ;;
-  75) stop_sidecars
+  75) stop_sidecars; end_test stopped
       if [ "$STOP_ASKED" = 0 ] && [ -f "$BUDGET_HIT" ]; then
         # The budget guard stopped the worker. It was just killed with the other
         # sidecars, so power off here or the node idles and keeps billing. No grace
@@ -281,13 +315,14 @@ case "$rc" in
       # This is the queue's version of a shard imbalance: this node is out of work
       # while others still have some. The notice says how many cells they hold.
       log "idle: remaining cells are leased by other nodes; job not finished"
+      [ "$MODE" = speculative ] && echo idle > "$SPEC_DIR/ended"  # other nodes carry the run on
       HELD=$(grep 'remaining cells are leased by other nodes' "$DATA/worker.log" 2>/dev/null | tail -n 1 |
              grep -o "'[^']*'" | wc -l)
       if [ "${PISOT_POWEROFF_WHEN_IDLE:-1}" = 1 ]; then
         power_off_after_grace "idle" "Others hold ${HELD:-0} cell(s)" default zzz || exit 75
         exit 0
       fi
-      stop_sidecars
+      stop_sidecars; [ "$MODE" = speculative ] && final_status
       exit 76 ;;   # systemd Restart=on-failure retries the claims in 30 s
   *)  log "worker exited with status $rc"
       handle_crash "$rc"

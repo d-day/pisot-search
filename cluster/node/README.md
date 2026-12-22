@@ -24,10 +24,9 @@ Phone notices are listed in `docs/NOTIFICATIONS.md`.
 
 `PISOT_MODE` in `node.env` selects what the node is for. `proof` (default)
 is the production search: it claims work from the queue and writes the
-results the proof counts. `speculative` counts toward nothing: the worker
-runs isolated under `$DATA/speculative/<PISOT_SPECULATIVE_RUN_ID>/` with its
-own checkpoints and results file, claims no queue work, and never touches
-the proof ledger.
+results the proof counts. `speculative` is a test run and counts toward
+nothing: it works in its own folder and its own queue, and never touches the
+proof ledger. See `docs/TEST_RUNS.md`.
 
 To hand a node to speculative performance testing and back, change
 `PISOT_MODE` (and set `PISOT_SPECULATIVE_RUN_ID` for the speculative run)
