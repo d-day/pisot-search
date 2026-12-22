@@ -18,7 +18,7 @@ L caps modes (--caps-mode):
   large   CONDITIONAL legacy: L<=16 A / L<=19 B (unverified)
 --assume-large-L-caps kept as alias for --caps-mode large.
 """
-import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, os, signal, socket, subprocess, sys, time, uuid
+import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, os, signal, socket, subprocess, sys, time, uuid, threading
 import q_search
 from reconcile import Exclusions, Results, Poll, label, remote_done
 from stage1 import A_poly, write_progress
@@ -82,7 +82,8 @@ def _descendants(root):
 def _pool_init():
     """Pool processes ignore SIGUSR2, and so does each enum_q they start until it
     installs its handler: a pause request can arrive too early but never kill one."""
-    if hasattr(signal, 'SIGUSR2'):
+    # test_reconcile.py swaps in a thread pool; only a main thread may set signals.
+    if hasattr(signal, 'SIGUSR2') and threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGUSR2, signal.SIG_IGN)
 
 
