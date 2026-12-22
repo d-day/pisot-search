@@ -197,7 +197,7 @@
   .exp-star{color:#fbbf24}.rowlabel .exp-sub{color:#fbbf24}.rowlabel small{display:block;font-size:10.5px;color:#5f6f94}.rowlabel .test-label{display:flex;justify-content:space-between;align-items:center;width:74px;max-width:100%}.test-tag{color:var(--rc);font-size:9px;font-weight:800;letter-spacing:.04em;border:1px dashed var(--rc);border-radius:3px;padding:0 3px;text-align:right;white-space:nowrap}
   .test-box{border-color:color-mix(in srgb,var(--rc) 45%,transparent);border-left:3px solid var(--rc)}.test-box .test-name{color:var(--rc);font-weight:700}.test-box .heat-grid{margin-bottom:10px}.test-box .task-list{color:var(--muted);font-size:.82rem}.test-box .event-key{border-top:1px solid #1f2b4d;margin-top:10px;padding-top:9px}
   .test-info{display:flex;flex-wrap:wrap;gap:5px 7px;margin:2px 0 10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#a9b7d6}.test-info span{border:1px solid #26345c;border-radius:6px;padding:2px 8px;background:#0e1528}
-  [data-test-about]{cursor:help}.test-info button{font:inherit;border:1px solid var(--rc);border-radius:6px;padding:2px 8px;background:#0e1528;color:var(--rc);font-weight:700}.test-info button::after{content:" ⓘ";font-weight:400}
+  .test-info .kind{border-color:var(--rc);color:var(--rc);font-weight:700}.test-info button{font:inherit;border:1px dashed var(--rc);border-radius:6px;padding:2px 8px;background:none;color:var(--rc);cursor:help}
   #heatTooltip.about{max-width:min(400px,calc(100vw - 16px));font-family:inherit;font-size:12.5px;line-height:1.5}#heatTooltip.about p{margin:6px 0 0}#heatTooltip.about ul{margin:6px 0 0;padding-left:17px}#heatTooltip.about b{color:#e7edf9}
   .rowpct{font-family:ui-monospace,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;font-size:12px;color:#8d9cbd;text-align:right;align-self:center;line-height:1.25;white-space:nowrap}.rowpct .pct{display:block}.rowpct .pct.full{color:#2ee6a8;font-weight:700}.rowpct .undecided{display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;color:#5eead4;font-weight:800}.undbox{display:inline-block;width:12px;height:12px;border-radius:3px;background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}
   .hcell{position:relative;width:100%;min-width:0;aspect-ratio:1.12;padding:2px;overflow:hidden;border:1px solid transparent;border-radius:7px;background:transparent;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:2px;cursor:pointer}
@@ -1308,7 +1308,7 @@ const TEST_COLORS = ['#22d3ee', '#f472b6', '#a3e635', '#e2e8f0'];
 const testSlots = new Map();       // run id -> 0, 1, 2, ...
 const TEST_KINDS = { smoke: 'Smoke', benchmark: 'Benchmark', verification: 'Verification', eta: 'ETA sample',
   'post-fast': 'Fast self-test', 'post-long': 'Long self-test' };
-// The mouseover on a run's kind and TEST tag: what this kind of run is for, and how
+// The "about" button next to a run's kind: what this kind of run is for, and how
 // its answers are judged. The facts of the run itself come from the feed (testAboutHtml).
 const TEST_ABOUT = {
   smoke: ['A quick try-out on real cells, to see that the whole system works: search, survivor checks, saving and this page.',
@@ -1544,7 +1544,7 @@ function testBoxHtml(run, headHtml, linesHtml) {
   return `<section class="card test-box" style="--rc:${run.color}">` +
     `<div class="sec-title"><span>Testing Checkpoints · <span class="test-name">${run.name}</span> ${run.id}</span>` +
     `<span>${checkpointMeta(tasks)} · ${sum('done')}/${sum('total')} cells${settled}</span></div>` +
-    `<div class="test-info"><button type="button" class="kind" data-test-about="${run.id}" aria-describedby="heatTooltip">${testKindName(run)}</button>${info.map(([text]) => `<span>${text}</span>`).join('')}</div>` +
+    `<div class="test-info"><span class="kind">${testKindName(run)}</span><button type="button" data-test-about="${run.id}" aria-describedby="heatTooltip">‹ about</button>${info.map(([text]) => `<span>${text}</span>`).join('')}</div>` +
     stagesHtml(run.stages) +
     `<div class="heat-grid">${headHtml}${linesHtml}</div>` +
     `<div class="task-list">${checkpointRows(tasks)}</div>` +
@@ -1844,7 +1844,7 @@ function renderHeatmap(gcp, aws, cov, local) {
         ? ' · WARNING: the nodes in this run cover different cells' : '';
       const testTip = `test run ${run.id} · t=${t}: ${testRow.done}/${testRow.total} tasks · counts toward nothing${differ}`;
       const line = `<div class="heat-row test-row" style="--rc:${run.color}" aria-label="test run ${run.id}, t=${t}">` +
-        `<div class="rowlabel" title="${testTip}"><span class="test-label"><span>t=${t}</span><span class="test-tag" title="" data-test-about="${run.id}">${run.name}${differ ? '!' : ''}</span></span>${heatActionSlotHtml(mode, t)}</div>` +
+        `<div class="rowlabel" title="${testTip}"><span class="test-label"><span>t=${t}</span><span class="test-tag">${run.name}${differ ? '!' : ''}</span></span>${heatActionSlotHtml(mode, t)}</div>` +
         Array.from({length:14}, (_, i) => cellHtml(mode, t, i + 2, rowState)).join('') +
         `<div class="rowpct" title="${testTip}"><span class="pct full">${testPct}%</span>` +
         (testUnd > 0 ? `<span class="undecided" title="${testUnd.toLocaleString('en-US')} undecided in this test run"><span class="undbox"></span>${fmtCount(testUnd)}</span>` : '') +
@@ -1938,9 +1938,12 @@ function showTestAbout(target) {
   tip.innerHTML = html;
   tip.style.left = '8px';  // its width depends on the room to its right
   const w = tip.offsetWidth, h = tip.offsetHeight;
-  tip.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
-  // Below the tag, or above it where there is no room below.
-  tip.style.top = Math.max(8, r.bottom + 8 + h > innerHeight - 8 ? r.top - h - 8 : r.bottom + 8) + 'px';
+  // To the right of the button, moved up if the window ends. On a narrow screen: below or above it.
+  const beside = r.right + 8 + w <= innerWidth - 8;
+  const top = beside ? Math.min(r.top, innerHeight - h - 8)
+    : r.bottom + 8 + h > innerHeight - 8 ? r.top - h - 8 : r.bottom + 8;
+  tip.style.left = (beside ? r.right + 8 : Math.max(8, Math.min(r.left, innerWidth - w - 8))) + 'px';
+  tip.style.top = Math.max(8, top) + 'px';
   tip.style.opacity = 1;
 }
 function refreshTestAbout() {  // after a redraw: new numbers, or gone with its run

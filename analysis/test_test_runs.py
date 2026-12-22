@@ -472,7 +472,7 @@ def test_two_runs_at_once():
         # When one ends, the other keeps its number and color.
         (left,) = one['boxes']
         assert (left['name'], left['color']) == ('TEST 2', second['color'])
-        # The mouse on a run's tag opens its description. It stays open when the page
+        # The mouse on a run's about button opens its description. It stays open when the page
         # redraws, and closes with the run.
         assert second['about'] == 'bench-1' != first['about'], (first['about'], second['about'])
         assert not both['tip'] and not ended['tip'], (both['tip'], ended['tip'])

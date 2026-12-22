@@ -2,7 +2,7 @@
 // tests can render feeds and read back the grid. No network, no timers.
 //   node -e "$(cat dashboard_page.js)" < {"html": <the page>,
 //     "steps": [{"now": ms, "gcp": feed, "aws": {tag: feed}, "local": feed,
-//     "hover": run id}, ...]}   hover: the mouse goes onto that run's tag after the render
+//     "hover": run id}, ...]}   hover: the mouse goes onto that run's about button after the render
 // prints one JSON line per step: rows of the grid with each cell's classes.
 const { html, steps } = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const script = /<script>([\s\S]*?)<\/script>/.exec(html)[1];
@@ -52,7 +52,7 @@ for (const step of steps) {
     const label = /<div class="rowlabel" title="([^"]*)"/.exec(part);
     if (!label) continue;
     rows.push({
-      test: part.startsWith(' test-row'), tag: (/class="test-tag"[^>]*>([^<]*)</.exec(part) || [])[1] || null,
+      test: part.startsWith(' test-row'), tag: (/class="test-tag">([^<]*)</.exec(part) || [])[1] || null,
       green: /class="pct full"/.test(part),
       t: Number(/t=(\d+)/.exec(part)[1]),
       title: label[1],
@@ -83,7 +83,7 @@ for (const step of steps) {
     boxes: el('testBoxes').innerHTML.split('<section ').slice(1).map(b => ({
       html: b, name: /class="test-name">([^<]*)</.exec(b)[1],
       color: /--rc:([^"]*)"/.exec(b)[1],
-      info: [...(/class="test-info">(.*?)<\/div>/.exec(b)[1]).matchAll(/<(?:span|button)[^>]*>([^<]*)</g)].map(m => m[1]),
+      info: [...(/class="test-info">(.*?)<\/div>/.exec(b)[1]).matchAll(/<span[^>]*>([^<]*)</g)].map(m => m[1]),
       about: (/data-test-about="([^"]*)"/.exec(/class="test-info">(.*?)<\/div>/.exec(b)[1]) || [])[1] || null,
       meta: /<\/span> [^<]*<\/span><span>([^<]*)</.exec(b)[1],
       ts: [...b.matchAll(/aria-label="test run [^"]*, t=(\d+)"/g)].map(m => Number(m[1])),
