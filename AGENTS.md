@@ -148,3 +148,36 @@ Apply the style to new documents, and to living documents (this file, `README.md
 
 - **Public repository:** never commit credentials, account or instance identifiers, private notification topics or personal details.
 - **Branches:** make changes on a branch and open a pull request. Do not push to `main` directly.
+
+## Model routing (DRAFT — do not treat as final)
+
+> Draft only, added 2026-12-22 at Drew's request. Fable will consider
+> the entire project and provide the exact difficulty matrix; Drew will
+> then push the final version and set all defaults to Sonnet. Until
+> then this section is a proposal, not a standing rule.
+
+Default to Sonnet 5.6 at medium effort. Sonnet is capable; do not
+escalate by habit.
+
+Before starting a non-trivial task, briefly classify it and, only if
+the mismatch is large, offer to switch model/effort. Do not ask on
+every prompt.
+
+Stay on Sonnet for: implementation from a clear spec, dashboard/UI
+work, tests, docs, ops checks, summaries, mechanical edits, running
+known commands, PR preparation.
+
+Escalate to Opus 5.6 (5.5 if a safeguard redirects) for: ambiguous
+debugging, architecture/design decisions, reviewing another model's
+work, anything irreversible or fleet-affecting.
+
+Escalate to Astra 6.3 / Fable for: new mathematical cuts, proof
+steps, independent verification of a claimed result, survivor/
+undecided characterization, judging whether a prune is sound.
+
+Never burn Astra/Fable on mechanical work. Never ask Sonnet to
+certify a proof step alone.
+
+When escalating, say in one line: task class, recommended model,
+effort, and why. Then proceed on the user's answer; if they say
+just do it, do it on the current model.
