@@ -50,6 +50,8 @@ The same script runs a test on a held cloud node (`PISOT_HOLD=1`), from WSL:
   edited. `--set` adds others, such as `PISOT_TEST_VERIFIER=<commit>` or `PISOT_REF=<branch>`.
 * **Refused:** a node doing its normal work, a proof node that would start work as it powers
   on, or a node whose test is still running.
+* **Job nodes:** a node with `PISOT_JOBS` takes its work from the job list instead
+  (`docs/JOBS.md`), so `test.sh` refuses it. Use `cluster/ops/job.py` there.
 * **Results:** `wait` copies the run's folder to `~/pisot-test-runs/<run id>/`.
 
 ## Report

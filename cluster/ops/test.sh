@@ -179,7 +179,7 @@ what() {
 }
 
 # ---- a cloud node ---------------------------------------------------------------
-# "<hold>|<test run id or empty>|<1 if that run is over>|<spend so far, dollars>"
+# "<hold>|<test run id or empty>|<1 if that run is over>|<spend so far, dollars>|<PISOT_JOBS>"
 c_info() {
   node_ssh 'sudo bash -s' <<EOF
 D=$C_DATA; O=$C_OVERLAY
@@ -191,7 +191,8 @@ if [ -n "\$id" ]; then
   { [ -e "\$R/finished" ] || [ -e "\$R/ended" ] || [ -e "\$R/job_done" ] || ! systemctl is-active --quiet pisot-node; } && over=1
 fi
 cum=\$(python3 -c "import json; print(json.load(open('\$D/cost_state.json')).get('cum_usd', 0))" 2>/dev/null || echo 0)
-echo "\${hold:-0}|\$id|\$over|\$cum"
+jobs=\$(sed -n 's/^PISOT_JOBS=//p' /etc/pisot/node.env | tail -n 1)
+echo "\${hold:-0}|\$id|\$over|\$cum|\$jobs"
 EOF
 }
 
@@ -232,7 +233,7 @@ c_collect() {  # id: copy the run's folder here, without code and checkpoints
 }
 
 c_start() {
-  local st info hold oid over cum cap text
+  local st info hold oid over cum jobs cap text
   st="$(node_state)"
   case "$st" in
     none|terminated) die "$CLUSTER: no node (deploy.sh $CLUSTER first)" ;;
@@ -253,7 +254,9 @@ c_start() {
     wait_ssh || die "$CLUSTER: no SSH"
   fi
   info="$(c_info)" || die "$CLUSTER: could not read the node's state"
-  IFS='|' read -r hold oid over cum <<<"$info"
+  IFS='|' read -r hold oid over cum jobs <<<"$info"
+  # A node on the job list (docs/JOBS.md) would ignore these settings.
+  [ -z "$jobs" ] || die "$CLUSTER: the node takes jobs (PISOT_JOBS); start a test job with cluster/ops/job.py instead"
   if [ -n "$oid" ] && [ "$over" != 1 ]; then
     die "$CLUSTER: test run $oid is still running; follow it with test.sh $CLUSTER wait, or stop it with test.sh $CLUSTER end"
   fi
