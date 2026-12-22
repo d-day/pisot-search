@@ -39,7 +39,9 @@ After the mass budget, the mod-2 rule and the pipeline's AM-GM filter, one candi
 | B, $\delta = 0$ | 36 | 936 | 0 |
 | B, $\delta = 1$ | 37 | 3,377 | 0 |
 
-The same command at $t = 6$, trace $-1$, returns $P_1$ and nothing else. The candidate is saved in `analysis/spotlight_t17_L1.jsonl`. It goes to a checker run (`docs/TEST_RUNS.md`), which should answer FOUND with $P_2$. That run is the positive control for the rest of SPOTLIGHT.
+The same command at $t = 6$, trace $-1$, returns $P_1$ and nothing else.
+
+The candidate is saved in `analysis/spotlight_t17_L1.jsonl`. It goes to a checker run (`docs/TEST_RUNS.md`), which should answer FOUND with $P_2$. That run is the positive control for the rest of SPOTLIGHT.
 
 ### The margin beam: $L \ge 2$
 
