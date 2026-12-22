@@ -1275,7 +1275,14 @@ function renderHeatmap(gcp, aws, cov) {
       : isOperating
         ? `<div class="rowlabel">t=${t}${heatActionSlotHtml('proof', t)}</div>`
         : `<div class="rowlabel">t=${t}<small>d=${2*t+3}</small></div>`;
-    const undecidedCount = (cert && cert.undecided) || undRow?.undecided || 0;
+    // A live feed can know every cell is done (S3 done markers) while its
+    // local ledger holds only some cells' records, understating undecided.
+    // Trust the live count only when it has a record for every cell;
+    // otherwise the committed complete-row count is the floor.
+    const liveComplete = cert && cert.total &&
+      cert.records.size >= cert.total;
+    const undecidedCount = liveComplete ? cert.undecided
+      : Math.max(cert?.undecided || 0, undRow?.undecided || 0);
     const undecided = rowState === 'undecided'
       ? `<span class="undecided"><span class="undbox"></span>${undecidedCount}</span>` : '';
     html += `<div class="heat-row${rowState === 'certified' ? ' certified' : ''}${idle ? ' idle' : ''}">` +
