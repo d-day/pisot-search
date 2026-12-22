@@ -109,6 +109,7 @@ COMMIT=$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null)
 # answers are then compared with the committed ledger. A node that fails does no work.
 #   fast  t=8-9, the cells the search covers
 #   long  t=8-10, the excluded cells too
+# PISOT_POST_T_MAX (8-11) stops either at another line.
 POST_FAIL=""
 self_test() {
   local kind="$1" key id dir t0 rc pid stop=0 tmax caps timer
@@ -117,7 +118,12 @@ self_test() {
     long) tmax=10; caps=none; timer=10 ;;
     *) log "unknown PISOT_POST=$kind (expected fast, long or off)"; exit 2 ;;
   esac
-  key="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo noboot)|$COMMIT|$kind"
+  case "${PISOT_POST_T_MAX:-}" in
+    '') ;;
+    8|9|10|11) tmax=$PISOT_POST_T_MAX ;;
+    *) log "bad PISOT_POST_T_MAX=$PISOT_POST_T_MAX (expected 8 to 11)"; exit 2 ;;
+  esac
+  key="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo noboot)|$COMMIT|$kind|$tmax"
   [ "$(cat "$DATA/post_passed" 2>/dev/null)" = "$key" ] && return 0
   for dir in "$DATA"/speculative/post-*/; do   # keep only failed ones, as evidence
     [ -f "$dir/passed" ] && rm -rf "$dir"

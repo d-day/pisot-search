@@ -126,6 +126,9 @@ post_node PISOT_POST=fast >/dev/null
 post_node PISOT_POST=long >/dev/null
 grep -qx 'speculative t=8-10 caps=none kind=post-long queue=' "$RUNS" || fail "long self-test must cover every cell of t=8-10"
 [ "$(ls -d "$TMP/data/speculative/"post-* | wc -l)" = 1 ] || fail "older passed self-tests were not cleaned up"
+post_node PISOT_POST=long PISOT_POST_T_MAX=9 >/dev/null
+grep -qx 'speculative t=8-9 caps=none kind=post-long queue=' "$RUNS" || fail "PISOT_POST_T_MAX was ignored"
+post_node PISOT_POST=long PISOT_POST_T_MAX=x | grep -q 'exit=2' || fail "bad PISOT_POST_T_MAX must exit 2"
 for bad in STUB_WRONG=1 STUB_TEST_RC=1; do
   fresh; post_node PISOT_POST=fast "$bad" | grep -q 'exit=0' || fail "$bad: failed self-test must end in the grace period"
   [ "$(starts proof)" = 0 ] || fail "$bad: proof work started after a failed self-test"

@@ -48,6 +48,7 @@ A node can test itself when it powers on, before it does any search work. Set `P
 | `fast` | t=8-9, the cells the search covers |
 | `long` | t=8-10, every cell, the excluded ones too |
 
+* `PISOT_POST_T_MAX` (8 to 11) stops either one at another line.
 * It is a test run on that node alone, so it shows on the dashboard as a "Fast self-test" or
   "Long self-test" with its own row and box.
 * When it finishes, `check_test_run.py` compares its answers with the committed ledger. In
