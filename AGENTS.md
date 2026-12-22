@@ -27,7 +27,8 @@ These words have ordinary mathematical or engineering meanings here:
 - **Start here:** [README.md](README.md) for the problem, what is proven and what is open.
 - **Code:** `muse-resume/pipeline/`.
 - **Cluster scripts:** `cluster/`.
-- **Tests:** `analysis/` and `cluster/control/`.
+- **Tests:** `analysis/` and `cluster/control/`. Run them all with `make test`.
+- **Fleet direction:** granular work sharing, fast git updates and proof/speculative mode switching are in [docs/NIMBLE_FLEET_CLEANUP.md](docs/NIMBLE_FLEET_CLEANUP.md). A node's mode is `PISOT_MODE` in its `node.env`, changed only while it is drained.
 
 ## How to work
 

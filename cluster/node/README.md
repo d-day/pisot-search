@@ -13,6 +13,22 @@ Behaviour comes from one config file, `/etc/pisot/node.env`
 | `run.sh` | Starts the worker, status feed and cost guard; forwards stop signals; reports how it ended. |
 | `test_update.py` | Tests for `update.sh` using throw-away git repos. |
 
+## Mode: proof vs speculative
+
+`PISOT_MODE` in `node.env` selects what the node is for. `proof` (default)
+is the production search: it claims work from the queue and writes the
+results the proof counts. `speculative` counts toward nothing: the worker
+runs isolated under `$DATA/speculative/<PISOT_SPECULATIVE_RUN_ID>/` with its
+own checkpoints and results file, claims no queue work, and never touches
+the proof ledger.
+
+To hand a node to speculative performance testing and back, change
+`PISOT_MODE` (and set `PISOT_SPECULATIVE_RUN_ID` for the speculative run)
+while the node is drained, then start it again. The cost is one drain +
+start; the node's proof checkpoints and ledger stay on disk untouched, so
+switching back resumes proof work where it left off. Never change the mode
+on a running node. See `docs/NIMBLE_FLEET_CLEANUP.md`.
+
 ## Stopping and starting
 
 * `SIGTERM` (what systemd and a cloud preemption send): the worker stops handing out new

@@ -30,7 +30,17 @@ notify() {  # title body
     "$PISOT_NTFY_TOPIC" "$1" "$2" >/dev/null 2>&1 || true
 }
 
-SIG="${PISOT_T_MIN:-1}-${PISOT_T_MAX:-0}|${PISOT_S3_QUEUE:-}|${PISOT_SHARD:-}|${PISOT_CAPS_MODE:-certified}"
+MODE="${PISOT_MODE:-proof}"
+case "$MODE" in
+  proof) ;;
+  speculative)
+    [ -n "${PISOT_SPECULATIVE_RUN_ID:-}" ] || { log "PISOT_MODE=speculative needs PISOT_SPECULATIVE_RUN_ID (its output namespace)"; exit 2; }
+    ;;
+  *) log "unknown PISOT_MODE=$MODE (expected proof or speculative)"; exit 2 ;;
+esac
+
+SIG="${PISOT_T_MIN:-1}-${PISOT_T_MAX:-0}|${PISOT_S3_QUEUE:-}|${PISOT_SHARD:-}|${PISOT_CAPS_MODE:-certified}|mode=$MODE"
+[ "$MODE" = speculative ] && SIG="$SIG|run=${PISOT_SPECULATIVE_RUN_ID}"
 if [ -f "$DATA/job_done" ] && [ "$(cat "$DATA/job_done")" = "$SIG" ]; then
   log "job already finished for this configuration; nothing to do"
   exit 0
@@ -41,7 +51,16 @@ WINDOW="${PISOT_WINDOW:-$((WORKERS + 2))}"
 ARGS=(--t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" --caps-mode "${PISOT_CAPS_MODE:-certified}"
       --workers "$WORKERS" --window "$WINDOW" --sub-timeout "${PISOT_SUB_TIMEOUT:-120}"
       --results-file "$DATA/q_search_results.jsonl")
-if [ -n "${PISOT_S3_QUEUE:-}" ]; then ARGS+=(--s3-queue "$PISOT_S3_QUEUE")
+if [ "$MODE" = speculative ]; then
+  # Quarantine by namespace: own checkpoints and results, no queue claims,
+  # no shard, no proof ledger. worker.py --ckpt-dir enforces the same
+  # refusals, so a speculative run cannot reach proof state by accident.
+  SPEC_DIR="$DATA/speculative/${PISOT_SPECULATIVE_RUN_ID}"
+  mkdir -p "$SPEC_DIR/ckpt"
+  ARGS=(--t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" --caps-mode "${PISOT_CAPS_MODE:-certified}"
+        --workers "$WORKERS" --window "$WINDOW" --sub-timeout "${PISOT_SUB_TIMEOUT:-120}"
+        --results-file "$SPEC_DIR/results.jsonl" --ckpt-dir "$SPEC_DIR/ckpt")
+elif [ -n "${PISOT_S3_QUEUE:-}" ]; then ARGS+=(--s3-queue "$PISOT_S3_QUEUE")
 elif [ -n "${PISOT_SHARD:-}" ]; then ARGS+=(--shard "$PISOT_SHARD"); fi
 export PISOT_DRAIN_SECONDS="${PISOT_DRAIN_SECONDS:-30}" PISOT_PATIENT_DRAIN_SECONDS="${PISOT_PATIENT_DRAIN_SECONDS:-180}"
 export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
@@ -73,7 +92,7 @@ if [ "${PISOT_HOLD:-0}" = 1 ]; then
   trap 'stop_sidecars; exit 0' TERM INT USR1
   while :; do sleep 60 & wait $!; done
 fi
-log "starting at $(git -C "$SRC" rev-parse --short HEAD): $WORKERS workers, t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0}"
+log "starting at $(git -C "$SRC" rev-parse --short HEAD): $WORKERS workers, t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0}, mode=$MODE"
 python3 -u worker.py "${ARGS[@]}" >>"$DATA/worker.log" 2>&1 &
 WPID=$!
 # Forward stop requests; the worker drains and exits 75.
