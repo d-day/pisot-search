@@ -63,3 +63,21 @@ the corrected searcher, is Drew's decision.
 aws-east1, aws-east2 and local-pc are on `main` with the fix built. gcs-cent1 and aws-west2
 take it at their next start; runs in progress on them at the time still used the old
 constant for B, δ=1.
+
+## The job, ready to start
+
+Not started. `AGENTS.md` wants one proposal (live node list with cores and cost per hour,
+time estimate, cost, recommendation) and Drew's go before it runs. The command is fixed
+here so that nothing else has to be decided:
+
+```
+python3 cluster/ops/job.py start phi3-rerun-1 \
+  --cells B13.1.7 B13.1.8 --kind verification --by Drew --node <node> \
+  --what "Search B13 delta=1 L=7 and L=8 again with the corrected Phi3 constant (PR #128). The old constant forced Q(1)=0 on E1 slices 125 and 141-143 without a proof." \
+  --learn "Whether the corrected searcher finds any Q in these two cells. None means the earlier empty result stands; one means the old constant hid it." \
+  --series "Phi3 constant fix recheck"
+```
+
+Pick `<node>` from the nodes with the fix (see the last section) when proposing. A cell the
+proof queue already marks done is not reopened by a verification job; this run is evidence,
+not the record.
