@@ -125,6 +125,13 @@ python3 cluster/ops/job.py list                       # progress; `show` prints 
     exits non-zero is retried.
 - **Progress:** a line about every 60 s with steps done, time so far and an ETA from the steps so
   far. The first row (`selftest`) comes within seconds.
+- **Dashboard:** needs the dashboard change of PR #197 (on main) on the node and on the page.
+  - **Grid:** the three benchmark jobs are cells at t=14 (A0 L=7, B1 L=7, B1 L=6). A cell is active
+    from its first step, done when its two benchmark steps and the certificate checks have a row,
+    and red if one of them failed. The gate has no cells.
+  - **Box:** steps done of all, the step now, time and ETA, and the verdict.
+  - **How:** `suite.py` writes the files of a test run next to `{out}` (`Feed` in the code). It does
+    this only when the program runner's `program.json` is there. Not yet seen on the live page.
 - **Abandon condition:** a step that runs longer than 30 minutes (`--step-min`) is stopped and
   fails. The first run on a node (32 cores) took 27 s of suite time, plus a few minutes for the
   first Rust install and build.

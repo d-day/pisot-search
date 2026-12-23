@@ -21,6 +21,13 @@ Output, all under OUT, every file written as it is made so that a stop loses not
   summary.json   at the end: verdict PASSED or FAILED, counts, binaries (sha256), commit, steps failed
   bin/           the built binaries
 
+Dashboard: inside a program job (the runner leaves program.json in the folder above OUT, or give
+--feed DIR) it also writes the files of a test run there, every 10 s and at each step: run.json with
+the three benchmark cells (t=14 A0 L=7, B1 L=7, B1 L=6), a ckpt file for a cell that has started,
+a results.jsonl row for a finished cell (its two benchmark steps and the certificate checks have a
+row), and stages.json (steps done of all, the step now, time, ETA, verdict, failed cells). The
+gate has no cells; it shows in the step counter only. A failure to write these never fails a run.
+
 Exit status, read by the job loop: 0 the suite ran to its end (the verdict is in summary.json and the
 last line of the log: a FAILED verdict is still exit 0, because trying again would change nothing),
 75 stopped on request (started again, it skips the steps with a row), 1 a binary could not be
@@ -67,8 +74,9 @@ class Step:
     """name, kind (gate, control, bench, check), argv template (BIN, CHECK, UNITS, {d}), extra environment,
     and a function (exit code, output text) -> (ok, one-line reason)."""
 
-    def __init__(self, name, kind, argv, env=None, judge=None, wants_fail=False, mkdir=None):
+    def __init__(self, name, kind, argv, env=None, judge=None, wants_fail=False, mkdir=None, cell=None):
         self.name, self.kind, self.argv = name, kind, argv
+        self.cell = cell          # (case, t, delta, L) of a benchmark job: its cell on the dashboard grid
         self.env = env or {}
         self.judge = judge
         self.wants_fail = wants_fail
@@ -240,8 +248,10 @@ def plan(suites, out, workers):
         for tag, extra in (('', {}), ('-seed0', {'CERTSEARCH_SEED': '0'})):
             for name, argv, we, ws in BENCH:
                 d = os.path.join(out, 'bench' + tag, name)
+                # argv: root|l2, t, A0|B1 (case and delta), L, ...
+                cell = (argv[2][0], int(argv[1]), int(argv[2][1]), int(argv[3]))
                 steps.append(Step('bench-' + name + tag, 'bench', ['{BIN}'] + [a.replace('{d}', d) for a in argv], extra,
-                                  make_judge_bench(d, we, ws), mkdir=d))
+                                  make_judge_bench(d, we, ws), mkdir=d, cell=cell))
             steps.append(Step('check-bench' + tag, 'check', ['{CHECK}', '--files', '{GLOB:' + os.path.join(out, 'bench' + tag) + '}'],
                               {}, make_judge_check(os.path.join(out, 'bench' + tag))))
     return steps
@@ -299,6 +309,140 @@ def commit(out=None):
         return ''
 
 
+FEED_SEC = 10         # how often the dashboard files are refreshed (a checkpoint file older than 15 minutes counts as idle)
+
+
+class Feed:
+    """The files the dashboard reads for a test run, written next to {out} (the run folder, which the program
+    runner makes). They are the files the certificate-check run writes, so the grid and the box fill in the
+    same way (muse-resume/pipeline/watch_status.py):
+
+      run.json      the cells of the run: the three benchmark jobs, which are cells at t=14 (the gate has none)
+      ckpt/         one file for a cell that has started and is not finished: the cell is shown as active
+      results.jsonl one row for a finished cell (all of its steps have a row), which turns it to done
+      stages.json   the box: steps done of all, the step now, time, ETA, the verdict, failed cells
+
+    A cell is finished when its two benchmark steps (default and warm starts off) and the checks of the
+    certificates have a row. Nothing here is read back by the suite and a failure to write is ignored: the
+    feed must never fail a run."""
+
+    def __init__(self, folder, steps, done, t0):
+        self.dir, self.steps, self.done, self.t0 = folder, steps, done, t0
+        self.cells, self.of = [], {}
+        checks = [s.name for s in steps if s.kind == 'check']
+        for s in steps:
+            if s.cell:
+                if s.cell not in self.of:
+                    self.of[s.cell] = []
+                    self.cells.append(s.cell)
+                self.of[s.cell].append(s.name)
+        for c in self.cells:
+            self.of[c] += checks
+        self.lock = threading.Lock()
+        self.now, self.since, self.result = '', 0.0, 'running'
+        self.finished = set()
+
+    def start(self, result='running'):
+        with self.lock:
+            self.result = result
+            try:
+                os.makedirs(os.path.join(self.dir, 'ckpt'), exist_ok=True)
+                path = os.path.join(self.dir, 'run.json')
+                try:
+                    with open(path) as f:
+                        info = json.load(f)
+                except (OSError, ValueError):
+                    info = {}
+                info.update(work='program', cells=[list(c) for c in self.cells], v=1, shared=False)
+                info.setdefault('run_id', os.path.basename(self.dir))
+                if self.cells:
+                    info.update(t_min=min(c[1] for c in self.cells), t_max=max(c[1] for c in self.cells))
+                write_json(path, info)
+                self.finished = self._rows_written()
+            except (OSError, ValueError):
+                pass
+        self.write()
+
+    def _rows_written(self):
+        out = set()
+        try:
+            with open(os.path.join(self.dir, 'results.jsonl')) as f:
+                for line in f:
+                    try:
+                        r = json.loads(line)
+                        out.add((r['case'], r['t'], r['delta'], r['L']))
+                    except (ValueError, KeyError):
+                        continue
+        except OSError:
+            pass
+        return out
+
+    def begin(self, step):
+        with self.lock:
+            self.now, self.since = step.name, time.time()
+        self.write()
+
+    def end(self):
+        with self.lock:
+            self.now = ''
+        self.write()
+
+    def finish(self, result):
+        with self.lock:
+            self.now, self.result = '', result
+        self.write()
+
+    def _checks_failed(self):
+        return any(s.kind == 'check' and s.name in self.done and not self.done[s.name]['ok'] for s in self.steps)
+
+    def write(self):
+        try:
+            self._write()
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
+    def _write(self):
+        with self.lock:
+            now = time.time()
+            failed_cells, cells_done = [], 0
+            for c in self.cells:
+                names = self.of[c]
+                got = [n for n in names if n in self.done]
+                bad = [n for n in got if not self.done[n]['ok']]
+                if bad or (self._checks_failed()):
+                    failed_cells.append('%s|%d|%d|%d' % c)
+                ckpt = os.path.join(self.dir, 'ckpt', 'split_%s_%d_%d_%d.json' % c)
+                if len(got) == len(names):
+                    if c not in self.finished:
+                        row = {'case': c[0], 't': c[1], 'delta': c[2], 'L': c[3], 'Q_count': 0,
+                               'split': {'nodes_total': 0, 'subtasks_done': len(names)},
+                               'elapsed': round(sum(self.done[n].get('sec', 0) for n in names), 3), 'survivors': [],
+                               'program': {'steps': names, 'failed': bad}}
+                        with open(os.path.join(self.dir, 'results.jsonl'), 'a') as f:
+                            f.write(json.dumps(row) + '\n')
+                            f.flush()
+                        self.finished.add(c)
+                    try:
+                        os.remove(ckpt)
+                    except OSError:
+                        pass
+                    cells_done += 1
+                elif got or self.now in names:
+                    write_json(ckpt, {'case': c[0], 't': c[1], 'delta': c[2], 'L': c[3], 'subtasks_done': len(got),
+                                      'queue': [0] * (len(names) - len(got)), 'nodes_total': 0, 'surv_count': 0,
+                                      'dead_pisots': 0, 'valid_pisots': 0, 'stage': {}})
+            fin = [s for s in self.steps if s.name in self.done]
+            took = [self.done[s.name]['sec'] for s in fin if self.done[s.name].get('ran') and self.done[s.name].get('sec') is not None]
+            left = len(self.steps) - len(fin)
+            bad_steps = [s.name for s in fin if not self.done[s.name]['ok']]
+            write_json(os.path.join(self.dir, 'stages.json'), {
+                'work': 'program', 'total': len(self.steps), 'done': len(fin), 'failed': len(bad_steps),
+                'failed_steps': bad_steps[:20], 'failed_cells': failed_cells, 'cells': len(self.cells), 'cells_done': cells_done,
+                'now': self.now, 'now_sec': round(now - self.since, 1) if self.now else 0,
+                'sec': round(now - self.t0, 1), 'eta_sec': round(left * sum(took) / len(took), 1) if took and left else 0,
+                'result': self.result})
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('out')
@@ -308,6 +452,8 @@ def main(argv=None):
     ap.add_argument('--check', help='a certcheck binary (default: build rust/certcheck)')
     ap.add_argument('--step-min', type=float, default=30.0, help='a step that runs longer is stopped and fails')
     ap.add_argument('--list', action='store_true', help='print the steps and stop')
+    ap.add_argument('--feed', help='the run folder whose run.json, ckpt/, results.jsonl and stages.json the dashboard '
+                                   'reads (default: the folder above OUT, when the program runner left program.json there)')
     a = ap.parse_args(argv)
     suites = {s for s in a.suites.split(',') if s}
     if not suites <= {'gate', 'bench'} or not suites:
@@ -320,6 +466,12 @@ def main(argv=None):
             print('%-34s %-8s %s' % (s.name, s.kind, ' '.join(s.argv)))
         return 0
     os.makedirs(os.path.join(out, 'logs'), exist_ok=True)
+    done = {}
+    t0 = time.time()
+    folder = os.path.abspath(a.feed) if a.feed else os.path.dirname(out)
+    feed = Feed(folder, steps, done, t0) if a.feed or os.path.exists(os.path.join(folder, 'program.json')) else None
+    if feed:
+        feed.start('building')
 
     def log(msg):
         print('certsearch suite: ' + msg, flush=True)
@@ -345,8 +497,12 @@ def main(argv=None):
             bins[key] = build(crate, os.path.join(out, 'bin'), log)
         if not bins[key] or not os.path.exists(bins[key]):
             log('%s could not be built or found; see the lines above' % crate)
+            if feed:
+                feed.finish('FAILED')
             return 1
     if stop['sig'] is not None:
+        if feed:
+            feed.finish('stopped')
         return EXIT_STOPPED
 
     # the controls need the units with a wrong trace
@@ -358,7 +514,6 @@ def main(argv=None):
             if not os.path.exists(p):
                 write_json(p, [f(x) for x in u])
     rows_path = os.path.join(out, 'rows.jsonl')
-    done = {}
     if os.path.exists(rows_path):
         with open(rows_path) as rf:
             for line in rf:
@@ -377,15 +532,23 @@ def main(argv=None):
     log('%d steps (%s); %d already have a row; binaries %s' % (
         len(steps), ','.join(sorted(suites)), len(done), ', '.join('%s %s' % (k, sha(v)) for k, v in bins.items())))
 
-    t0 = time.time()
+    if feed:
+        feed.start('running')
     bin_sha = {}
     state = {'cur': '', 'since': 0.0, 'stop': False}
 
     def heartbeat():
+        waited = 0
         while not state['stop']:
-            time.sleep(PROGRESS_SEC)
+            time.sleep(FEED_SEC)
             if state['stop']:
                 return
+            if feed:
+                feed.write()          # the time of the step now, the ETA, and a fresh checkpoint file
+            waited += FEED_SEC
+            if waited < PROGRESS_SEC:
+                continue
+            waited = 0
             fin = [s for s in steps if s.name in done]
             el = time.time() - t0
             took = [done[s.name]['sec'] for s in fin if done[s.name].get('sec') is not None and done[s.name].get('ran')]
@@ -422,6 +585,8 @@ def main(argv=None):
             os.makedirs(s.mkdir, exist_ok=True)
         env = dict(os.environ, **s.env)
         state['cur'], state['since'] = s.name, time.time()
+        if feed:
+            feed.begin(s)
         t1 = time.time()
         text, code, why = '', -1, ''
         if argv is None:
@@ -459,14 +624,20 @@ def main(argv=None):
             f.flush()
             os.fsync(f.fileno())
         done[s.name] = row
+        if feed:
+            feed.end()
         log('%s %s (%s)%s' % ('ok  ' if ok else 'FAIL', s.name, dur(row['sec']), (': ' + note) if note else ''))
     state['stop'] = True
     left = [s.name for s in steps if s.name not in done]
     if stop['sig'] is not None and left:
         log('stopped with %d steps left' % len(left))
+        if feed:
+            feed.finish('stopped')
         return EXIT_STOPPED
     failed = [s.name for s in steps if not done[s.name]['ok']]
     verdict = 'PASSED' if not failed else 'FAILED'
+    if feed:
+        feed.finish('passed' if not failed else 'FAILED')
     write_json(os.path.join(out, 'summary.json'), {
         'verdict': verdict, 'steps': len(steps), 'failed': failed, 'suites': sorted(suites), 'commit': commit(out),
         'binaries': {k: {'path': v, 'sha256': sha(v)} for k, v in bins.items()},

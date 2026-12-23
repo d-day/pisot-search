@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -246,6 +247,98 @@ class Suite(unittest.TestCase):
         note = [r for r in self.rows() if r['name'] == 'check-bench'][-1]['note']
         self.assertIn('result files say', note)
         self.assertIn('claims are not checked here', note)
+
+    # --- the dashboard files (Feed) ---
+
+    def feed_dir(self):
+        d = os.path.join(self.dir, 'feed')
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, 'run.json'), 'w') as f:       # what the program runner writes first
+            json.dump({'v': 1, 'run_id': 'x', 'kind': 'program', 'about': {'what': 'A.'}, 'started_ts': 5, 'cells': []}, f)
+        return d
+
+    def feed_json(self, d, name):
+        with open(os.path.join(d, name)) as f:
+            return json.load(f)
+
+    def feed_rows(self, d):
+        with open(os.path.join(d, 'results.jsonl')) as f:
+            return [json.loads(l) for l in f]
+
+    def test_the_run_shows_its_cells_and_steps_on_the_dashboard(self):
+        d = self.feed_dir()
+        self.assertEqual(self.run_suite('--feed', d).returncode, 0)
+        run = self.feed_json(d, 'run.json')
+        self.assertEqual(run['work'], 'program')
+        self.assertEqual(sorted(map(tuple, run['cells'])), [('A', 14, 0, 7), ('B', 14, 1, 6), ('B', 14, 1, 7)])
+        self.assertEqual((run['about'], run['started_ts'], run['kind']), ({'what': 'A.'}, 5, 'program'))   # kept
+        rows = self.feed_rows(d)
+        self.assertEqual(sorted((r['case'], r['t'], r['delta'], r['L']) for r in rows),
+                         [('A', 14, 0, 7), ('B', 14, 1, 6), ('B', 14, 1, 7)])
+        self.assertEqual(os.listdir(os.path.join(d, 'ckpt')), [], 'a finished cell has no checkpoint')
+        st = self.feed_json(d, 'stages.json')
+        self.assertEqual((st['work'], st['done'], st['total'], st['failed'], st['result'], st['now'], st['cells_done']),
+                         ('program', 30, 30, 0, 'passed', '', 3))
+        self.assertEqual(st['failed_cells'], [])
+
+    def test_a_failed_step_marks_its_cell_failed(self):
+        d = self.feed_dir()
+        self.run_suite('--feed', d, env={'FAKE_BAD': 'bench'})
+        st = self.feed_json(d, 'stages.json')
+        self.assertEqual(st['result'], 'FAILED')
+        self.assertEqual(sorted(st['failed_cells']), ['A|14|0|7', 'B|14|1|6', 'B|14|1|7'])
+        self.assertTrue(all(n.startswith('bench-') for n in st['failed_steps']), st['failed_steps'])
+
+    def test_a_failed_check_marks_every_cell_failed(self):
+        d = self.feed_dir()
+        self.run_suite('--feed', d, env={'FAKE_BAD': 'check'})
+        self.assertEqual(len(self.feed_json(d, 'stages.json')['failed_cells']), 3)
+
+    def test_resume_does_not_repeat_a_cell_row(self):
+        d = self.feed_dir()
+        self.run_suite('--feed', d)
+        self.run_suite('--feed', d)
+        self.assertEqual(len(self.feed_rows(d)), 3)
+
+    def test_the_folder_above_out_is_used_when_the_runner_left_program_json(self):
+        with open(os.path.join(self.dir, 'program.json'), 'w') as f:
+            json.dump({'sha': 'a' * 40}, f)
+        self.run_suite()
+        self.assertEqual(self.feed_json(self.dir, 'stages.json')['result'], 'passed')
+        self.assertEqual(self.feed_json(self.dir, 'run.json')['work'], 'program')
+
+    def test_without_the_runner_there_are_no_dashboard_files(self):
+        self.run_suite()
+        for name in ('run.json', 'stages.json', 'results.jsonl', 'ckpt'):
+            self.assertFalse(os.path.exists(os.path.join(self.dir, name)), name)
+
+    def test_a_cell_that_has_begun_has_a_checkpoint_and_no_row(self):
+        d = self.feed_dir()
+        steps = suite.plan({'bench'}, os.path.join(self.dir, 'o'), 2)
+        done = {}
+        feed = suite.Feed(d, steps, done, time.time() - 5)
+        feed.start('running')
+        self.assertEqual(os.listdir(os.path.join(d, 'ckpt')), [])
+        first = [s for s in steps if s.cell == ('A', 14, 0, 7)][0]
+        feed.begin(first)                                                   # running now, nothing finished
+        ck = self.feed_json(os.path.join(d, 'ckpt'), 'split_A_14_0_7.json')
+        self.assertEqual((ck['subtasks_done'], len(ck['queue'])), (0, 4))
+        done[first.name] = {'ok': True, 'sec': 2.0, 'ran': True}
+        feed.end()
+        ck = self.feed_json(os.path.join(d, 'ckpt'), 'split_A_14_0_7.json')
+        self.assertEqual((ck['subtasks_done'], len(ck['queue'])), (1, 3))
+        self.assertFalse(os.path.exists(os.path.join(d, 'results.jsonl')))
+        st = self.feed_json(d, 'stages.json')
+        self.assertEqual((st['done'], st['total'], st['result'], st['cells_done']), (1, 9, 'running', 0))      # selftest, 6 bench, 2 check
+        self.assertGreater(st['eta_sec'], 0)
+
+    def test_a_feed_that_cannot_write_does_not_fail_the_run(self):
+        blocked = os.path.join(self.dir, 'blocked')
+        with open(blocked, 'w') as f:                      # a file where the folder should be
+            f.write('x')
+        p = self.run_suite('--feed', blocked)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.summary()['verdict'], 'PASSED')
 
     def test_every_row_names_the_binary_it_ran(self):
         self.run_suite()
