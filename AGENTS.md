@@ -27,7 +27,8 @@ These words have ordinary mathematical or engineering meanings here:
 - **Start here:** [README.md](README.md) for the problem, what is proven and what is open.
 - **Code:** `muse-resume/pipeline/`.
 - **Cluster scripts:** `cluster/`.
-- **Tests:** `analysis/` and `cluster/control/`. Run them all with `make test`.
+- **Tests:** `analysis/`, `cluster/` and `checks/`. Run them all with `make test`.
+- **Removed code:** dead search generations, the legacy cluster scripts, the fleet control panel, the System Atlas and `docs/archive/` were removed in the dead-code cleanup. Their last copies are in git tag `archive-2026-12`.
 - **Fleet direction:** granular work sharing, fast git updates and proof/speculative mode switching are in [docs/NIMBLE_FLEET_CLEANUP.md](docs/NIMBLE_FLEET_CLEANUP.md). A node's mode is `PISOT_MODE` in its `node.env`, changed only while it is drained.
 - **Jobs:** nodes with `PISOT_JOBS` set take work from a shared list, and each job says whether it counts toward the proof ([docs/JOBS.md](docs/JOBS.md)). Off by default.
 - **Test runs:** to try a performance or fleet change on real nodes without touching the proof, use a test run ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)). It must show on the dashboard, and Drew gets a proposal first (see below). Every run must say in plain English what is going on, what we will learn and which larger set of tests it belongs to; write that for Drew, about this run and not its kind.
@@ -114,7 +115,7 @@ Every document and pull request has two readers: the user, who wants plain Engli
 Exceptions:
 
 - **Mathematical arguments:** proofs and derivations keep their connected prose, because chopping them up makes them harder to check.
-- **Historical and pinned files:** do not reformat `docs/archive/`, handoff briefs, ASTRA's notes or vendored files. Some are pinned by SHA-256, so editing them breaks verification.
+- **Historical and pinned files:** do not reformat handoff briefs, ASTRA's notes or vendored files. Some are pinned by SHA-256, so editing them breaks verification.
 
 Apply the style to new documents, and to living documents (this file, `README.md`, `docs/CONTROL_SUMMARY.md`) when you next edit them.
 

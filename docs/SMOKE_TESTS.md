@@ -30,7 +30,7 @@ are obsolete for sizing tests — current code is ~30–50× fewer nodes.
 
 Trace −1 uniqueness recheck as an extra gate: ~21s single-core minimal
 (285 unit tasks d≤16, 545,641 nodes, 638 survivors → 637 EMPTY + 1 FOUND,
-β=2.015560585585984); ~60s paranoid (RAW parity + old_racer + LLL).
+β=2.015560585585984); ~60s paranoid (RAW parity + LLL).
 
 ## t=1 argv fix (blocks bench_trace1 / generate_certificates end-to-end)
 

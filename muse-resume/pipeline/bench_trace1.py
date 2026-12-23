@@ -2,7 +2,7 @@
 """End-to-end trace -1 (D(1) = 16) correctness & speedup benchmark.
 
 Runs completely isolated from trace -2 ledgers/checkpoints (no writes to
-q_search_results.jsonl, q_search_checkpoint/, or old_racer/ledger.jsonl).
+q_search_results.jsonl, q_search_checkpoint/,).
 
 Benchmarks:
   1. Stage-1 / L=1 control: verifies the unique d=16 trace -1 witness
@@ -13,12 +13,8 @@ Benchmarks:
      identical survivors and measuring exact node & wall-time speedup.
   3. factor_branch.py cross-check: verifies exact Q_count & survivor equality
      between factored and unfactored enumeration on representative trace -1 tasks.
-  4. old_racer (enum_r2 & enum_u2) trace -1 benchmark on m=8:
-       (m=8, S=14, req=0) -> exact trace -1 d<=15 a-search (227 solutions)
-       (m=8, S=13, req=0) -> 10 solutions
-       (m=8, S=15, req=1) -> 2,792 solutions
 
-Usage (on Linux / EPYC after rebuilding enum_q, enum_r2, enum_u2):
+Usage (on Linux / EPYC after rebuilding enum_q):
   cd muse-resume/pipeline
   python3 bench_trace1.py                # full trace -1 benchmark (d <= 15)
   python3 bench_trace1.py --d-max 16     # also include degree 16 L >= 2
@@ -28,7 +24,6 @@ import argparse, os, re, subprocess, sys, time
 from fractions import Fraction
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-OLD_RACER = os.path.normpath(os.path.join(BASE, '..', 'old_racer'))
 
 
 def ceiling_tr1(case, t, delta, L):
@@ -158,46 +153,6 @@ def bench_stage2(tasks, d_max, timeout):
         print(f'  PASS ({case},t={t},d={delta},L={L}): exact Q_count={r_fb["Q_count"]}, surv={len(r_fb["survivors"])}')
 
 
-def bench_old_racer():
-    print('\n=== [4] old_racer (enum_r2 & enum_u2) Trace -1 Benchmark (m=8) ===')
-    enum_r2 = os.path.join(OLD_RACER, 'enum_r2')
-    enum_u2 = os.path.join(OLD_RACER, 'enum_u2')
-    if not (os.path.exists(enum_r2) and os.path.exists(enum_u2)):
-        print('  SKIP: enum_r2 / enum_u2 binaries not found in', OLD_RACER)
-        return
-    m = 8
-    controls = [
-        ('trace -1 d<=15 a-search (m=8,S=14,req=0)', 14, 0, 227),
-        ('control (m=8,S=13,req=0)',                 13, 0, 10),
-        ('control (m=8,S=15,req=1)',                 15, 1, 2792),
-    ]
-    for label, S, req, expected in controls:
-        T = 2 * m - S
-        env_r = dict(os.environ, FUTURE_PRODUCT='1', LAGUERRE_POINTS='0', USE_TAYLOR='0')
-        t0 = time.time()
-        pr = subprocess.run([enum_r2, str(m), str(S), str(req)], env=env_r, capture_output=True, text=True)
-        dt_r = time.time() - t0
-        mr = re.search(r'solutions(?:_superset)?=(\d+).*nodes:((?: \d+)+)', pr.stdout)
-        assert pr.returncode == 0 and mr, f'enum_r2 failed: {pr.stdout} {pr.stderr}'
-        sol_r = int(mr.group(1))
-        nod_r = sum(int(x) for x in mr.group(2).split())
-
-        t1 = time.time()
-        pu = subprocess.run([enum_u2, str(m), str(T), str(req)], capture_output=True, text=True)
-        dt_u = time.time() - t1
-        mu = re.search(r'solutions(?:_superset)?=(\d+).*nodes:((?: \d+)+)', pu.stdout)
-        assert pu.returncode == 0 and mu, f'enum_u2 failed: {pu.stdout} {pu.stderr}'
-        sol_u = int(mu.group(1))
-        nod_u = sum(int(x) for x in mu.group(2).split())
-
-        assert sol_r == expected and sol_u == expected, (
-            f'COUNT MISMATCH on {label}: expected={expected}, r={sol_r}, u={sol_u}'
-        )
-        print(f'  PASS {label:42s}: sols={expected:4d} | '
-              f'enum_r2={nod_r:8d} nodes ({dt_r:.3f}s) | '
-              f'enum_u2={nod_u:8d} nodes ({dt_u:.3f}s)')
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--d-max', type=int, default=15,
@@ -205,7 +160,6 @@ def main():
     ap.add_argument('--timeout', type=int, default=120)
     ap.add_argument('--plan-only', action='store_true',
                     help='print unconditional trace -1 Stage-2 task table without running binaries')
-    ap.add_argument('--skip-old-racer', action='store_true')
     args = ap.parse_args()
 
     tasks = build_task_list(args.d_max)
@@ -220,8 +174,6 @@ def main():
         return
 
     bench_stage2(tasks, args.d_max, args.timeout)
-    if not args.skip_old_racer:
-        bench_old_racer()
     print('\nALL TRACE -1 BENCHMARK CHECKS PASSED!')
 
 

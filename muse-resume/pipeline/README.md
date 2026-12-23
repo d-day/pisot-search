@@ -124,7 +124,7 @@ Full write-up, proofs and measurements: docs/FABLE_OPTIMIZATION_RESULTS.md.
   Stage-2 survivor, so existing split checkpoints and A1/B0 qcaches remain valid.
 - B9 d1 L4: 313.1M -> 8.4M nodes, 5191 -> 19 Q. B10 d1 L2 completes in 4 s (1.15M nodes).
 - Gates: bench_trace1.py (420/420, and 804/804 with --d-max 16), pisot_solver.py --self-test,
-  analysis/test_patches.py, analysis/test_v04_bounds.py, analysis/parity_slices.py.
+  analysis/test_v04_bounds.py, analysis/parity_slices.py (analysis/test_patches.py was removed; it is in tag archive-2026-12).
 - factor_branch2.py + ENUM_Q_F / ENUM_Q_S: experimental fixed-factor mode. Parity-checked,
   but it does not reduce nodes (S = {} keeps ~70% of the tree); not wired into worker.py.
 - Windows build: gcc -O3 -march=native -o enum_q.exe enum_q.c -lm

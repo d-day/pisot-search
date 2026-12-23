@@ -8,8 +8,6 @@
 Computational and analytic research into **minimal-degree irreducible Pisot polynomials of negative trace** ($-1, -2, -3, \dots$).
 
 > **Live Cluster Dashboard:** https://d-day.github.io/pisot-search/dashboard.html
->
-> **System Atlas:** https://d-day.github.io/pisot-search/atlas.html — interactive diagrams of the search & verification pipeline and the multi-cloud infrastructure/control architecture. Click any node for what it does, why it exists, and how it fails.
 
 ## The Search Landscape
 
@@ -102,9 +100,9 @@ The labels below (A, B, δ, $t$, $L$, …) look like codes, but each marks one w
 
 ## Documentation & Quick Start
 
-- **Active Docs:** [`PLASTIC_SEED_AND_UPWARD_DESCENT.md`](docs/PLASTIC_SEED_AND_UPWARD_DESCENT.md) · [`ASTRA-branches.md`](docs/ASTRA-branches.md) · [`ASTRA-early.md`](docs/ASTRA-early.md) · [`ASTRA-tree.md`](docs/ASTRA-tree.md) · [`ASTRA-Round-2.md`](docs/ASTRA-Round-2.md) · [`ASTRA_ROUND2_BRIEF.md`](docs/ASTRA_ROUND2_BRIEF.md) · [`ASTRA_RESULTS.md`](docs/ASTRA_RESULTS.md) · [`Pisot-family-conjecture.md`](docs/Pisot-family-conjecture.md) · [`Pisot-prime-family-proof.md`](docs/Pisot-prime-family-proof.md) · [`trace-minus-1-proof/`](docs/trace-minus-1-proof/README.md) · [`FABLE_OPTIMIZATION_RESULTS.md`](docs/FABLE_OPTIMIZATION_RESULTS.md) · [`CLUSTER_PILOT.md`](docs/CLUSTER_PILOT.md)
+- **Active Docs:** [`PLASTIC_SEED_AND_UPWARD_DESCENT.md`](docs/PLASTIC_SEED_AND_UPWARD_DESCENT.md) · [`ASTRA-branches.md`](docs/ASTRA-branches.md) · [`ASTRA-early.md`](docs/ASTRA-early.md) · [`ASTRA-tree.md`](docs/ASTRA-tree.md) · [`ASTRA-Round-2.md`](docs/ASTRA-Round-2.md) · [`ASTRA_ROUND2_BRIEF.md`](docs/ASTRA_ROUND2_BRIEF.md) · [`ASTRA_RESULTS.md`](docs/ASTRA_RESULTS.md) · [`Pisot-family-conjecture.md`](docs/Pisot-family-conjecture.md) · [`Pisot-prime-family-proof.md`](docs/Pisot-prime-family-proof.md) · [`trace-minus-1-proof/`](docs/trace-minus-1-proof/README.md) · [`FABLE_OPTIMIZATION_RESULTS.md`](docs/FABLE_OPTIMIZATION_RESULTS.md)
 - **Review, operations and checks:** [`CUTS_AND_EXCLUSIONS.md`](docs/CUTS_AND_EXCLUSIONS.md) (cuts and exclusions that work) · [`FABLE_REVIEW.md`](docs/FABLE_REVIEW.md) (claims awaiting review) · [`CONTROL_SUMMARY.md`](docs/CONTROL_SUMMARY.md) · [`JOBS.md`](docs/JOBS.md) · [`ORACLE.md`](docs/ORACLE.md) · [`ORCHESTRATOR.md`](docs/ORCHESTRATOR.md) · [`TEST_RUNS.md`](docs/TEST_RUNS.md) · [`SMOKE_TESTS.md`](docs/SMOKE_TESTS.md) · [`NOTIFICATIONS.md`](docs/NOTIFICATIONS.md) · [`SURVIVOR_BUDGETS.md`](docs/SURVIVOR_BUDGETS.md) · [`DEV_ENVIRONMENT.md`](docs/DEV_ENVIRONMENT.md) · [`certificates/`](certificates/README.md) · [`checks/`](checks/README.md) · [`AGENTS.md`](AGENTS.md)
-- **Archive (Dead Ends & Old Handoffs):** [`docs/archive/README.md`](docs/archive/README.md)
+- **Removed code and old handoffs:** git tag `archive-2026-12` holds the last copy of everything removed in the dead-code cleanup.
 
 ```bash
 # Build enum_q (v0.5) and run self-tests

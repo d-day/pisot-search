@@ -204,7 +204,7 @@ class Docs(unittest.TestCase):
     def test_opt_out_and_exempt_paths(self):
         long = ' '.join(['One sentence here.'] * 4)
         self.assertEqual(check_docs.check_file(self.write(check_docs.OFF + '\n\n' + long)), [])
-        self.assertTrue(check_docs.exempt('docs/archive/old.md'))
+        self.assertTrue(check_docs.exempt('certificates/old.md'))
         self.assertFalse(check_docs.exempt('docs/NEW.md'))
 
 
