@@ -6,10 +6,11 @@
 For a complete Q the search compares a lower bound lb on the total mass with the
 total mass F0, and rejects Q when lb > F0 (1 + 1e-7). The bound needs the
 discriminant of Q, which the code takes from the values of Q at the roots of Q',
-in double precision (step 4 of rec, "EXACT disc at n==t").
+in double precision (step 4 of rec). Since A12 a leaf the double test would reject is
+decided again with a certified upper bound ld_x on log|disc Q| (leaf_ld_certified).
 
-This script builds enum_q.c with one change, a line that prints lb, F0 and the
-log discriminant at each leaf, and runs it on the path of
+This script builds enum_q.c with one change, a line that prints lb, F0, the
+double-precision log discriminant and ld_x at each leaf, and runs it on the path of
 
   * real Pisot unit polynomials with t >= 6 (any trace; the families of
     planted_check.py and the two known negative-trace ones with t <= 30),
@@ -17,7 +18,8 @@ log discriminant at each leaf, and runs it on the path of
 
 Each printed number is compared with its value at 80 digits, the discriminant
 being taken from its exact integer value. On a real
-polynomial lb <= F0 must hold, and the polynomial must be printed.
+polynomial lb <= F0 must hold, and the polynomial must be printed. At every leaf
+0 <= ld_x - log|D| <= 2e-12 must hold. Exit code 0 if all of this holds.
 
 Needs gcc and mpmath. Works on a patched copy in a temporary folder.
 """
@@ -32,9 +34,11 @@ import lat_check as lc
 import planted_check as pc
 import caps_check
 
-OLD = '        if(lb > cur_F0 * margin) continue;'
-NEW = ('        if(n == t) fprintf(stderr,"LEAF %.17g %.17g %.17g\\n",lb,cur_F0,log_disc_use);\n' + OLD)
+OLD = '        if(lb > cur_F0 * margin){'
+NEW = ('        if(n == t){ double cx_ = 0.0; int cok_ = leaf_ld_certified(&cx_);\n'
+       '          fprintf(stderr,"LEAF %.17g %.17g %.17g %d %.17g\\n",lb,cur_F0,log_disc_use,cok_,cx_); }\n' + OLD)
 MARGIN = 1e-7
+CERT_TOL = 2e-12         # allowed ld_x - log|D|
 
 
 def build():
@@ -117,10 +121,21 @@ def main():
         if len(leaf) != 1:
             r['leaf not reached'] += 1
             return
-        lb_c, F0_c, ld_c = (float(v) for v in leaf[0][1:])
+        lb_c, F0_c, ld_c = (float(v) for v in leaf[0][1:4])
+        cert_ok, ldx = int(leaf[0][4]), float(leaf[0][5])
         lb, F0, ld = exact(case, delta, Q, k)
         assert abs(F0_c - F0) < 1e-9 * abs(F0), 'F0'
         r['ld error'] = max(r['ld error'], abs(float(ld_c - ld)))
+        if not cert_ok:
+            r['no bound'] += 1
+            stat['FAILED: no certified bound at a leaf'] += 1
+        else:
+            dx = float(mp.mpf(ldx) - ld)
+            r['ld_x max'] = max(r['ld_x max'], dx)
+            r['ld_x min'] = min(r['ld_x min'], dx) if r['ld_x n'] else dx
+            r['ld_x n'] += 1
+            if dx < 0 or dx > CERT_TOL:
+                stat['FAILED: ld_x - log|D| outside [0, 2e-12]'] += 1
         err = abs(float(mp.mpf(lb_c) / lb - 1))
         r['lb error'] = max(r['lb error'], err)
         r['error above the margin'] += err > MARGIN
@@ -128,6 +143,7 @@ def main():
             if lb > F0 * (1 + mp.mpf(10) ** -60):
                 stat['FAILED: exact bound above F0 on a real polynomial'] += 1
             r['bound met with equality'] += abs(lb / F0 - 1) < mp.mpf(10) ** -60
+            r['double test rejects'] += lb_c > F0_c * (1 + MARGIN)
             if not lc.printed(proc, Q):
                 r['not printed'] += 1
                 stat['real polynomials the search does not print'] += 1
@@ -149,13 +165,15 @@ def main():
 
     cols = ['polynomials', 'leaf not reached', 'ld error', 'lb error', 'error above the margin',
             'bound met with equality', 'not printed']
-    print('kind      t  polys  no leaf  max error of   max relative   above the  equality  not')
-    print('                           log disc       error of lb    margin      cases     printed')
+    print('kind      t  polys  no leaf  max error of   max relative   above the  equality  not      double   no     ld_x - log|D|')
+    print('                           log disc       error of lb    margin      cases     printed  rejects  bound  min          max')
     for (kind, t) in sorted(rows):
         r = rows[(kind, t)]
         print(f'{kind:8s} {t:2d} {int(r[cols[0]]):6d} {int(r[cols[1]]):8d}  {r[cols[2]]:12.3e}  {r[cols[3]]:12.3e} '
-              f'{int(r[cols[4]]):10d} {int(r[cols[5]]):9d} {int(r[cols[6]]):8d}')
-    print(f'margin of the leaf test: {MARGIN:g} (relative, on lb)')
+              f'{int(r[cols[4]]):10d} {int(r[cols[5]]):9d} {int(r[cols[6]]):8d} {int(r["double test rejects"]):8d} '
+              f'{int(r["no bound"]):6d} {r["ld_x min"]:11.3e} {r["ld_x max"]:11.3e}')
+    print(f'margin of the leaf test: {MARGIN:g} (relative, on lb); allowed ld_x - log|D|: 0 to {CERT_TOL:g}')
+    print('"double rejects": real polynomials the double-precision test would reject (the certified bound then decides again)')
     for key in stat:
         print(f'{stat[key]:6d}  {key}')
     print(f'{time.time() - t0:.0f} s')
