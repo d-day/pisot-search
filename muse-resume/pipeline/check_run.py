@@ -102,11 +102,22 @@ def _init_child(queue):
     _child['staged'] = staged
 
 
-def solver_kwargs(case, max_nodes, late_cap, walk_caps):
+def first_hit_from(env):
+    """PISOT_TEST_FIRST_HIT=1 (a test run's --set): LLL stops at its first Pisot
+    solution. For hunting runs such as SPOTLIGHT; never set by proof work."""
+    v = env.get('PISOT_TEST_FIRST_HIT', '').strip()
+    if v not in ('', '0', '1'):
+        raise SystemExit(f'ERROR: PISOT_TEST_FIRST_HIT must be 0 or 1, not {v!r}')
+    return v == '1'
+
+
+def solver_kwargs(case, max_nodes, late_cap, walk_caps, first_hit=False):
     """certify_Q_simplex's settings for one survivor. walk_caps[case] is the short
     walk's cap; 0 skips the walk, so LLL comes first."""
     cap = walk_caps[case]
     kw = {'trace_k': 2, 'max_nodes': max_nodes, 'astra_late_cap': late_cap, 'astra_cap': cap}
+    if first_hit:
+        kw['first_hit'] = True
     if cap == 0:
         kw.update(use_astra=False, astra_cap=None)
     return kw
@@ -125,17 +136,29 @@ def walk_caps_from(env, cap_a=None, cap_b=None):
     return out
 
 
-def _check(index, it, max_nodes, late_cap, walk_caps):
+def budget_from(env, name, default):
+    """A whole number from PISOT_TEST_<name> (a test run's --set), else the default.
+    For trying a larger LLL budget or long-walk cap in a test run only."""
+    v = env.get(f'PISOT_TEST_{name}', '').strip()
+    if v == '':
+        return default
+    if not v.isdigit() or int(v) < 1:
+        raise SystemExit(f'ERROR: PISOT_TEST_{name} must be a whole number of 1 or more, not {v!r}')
+    return int(v)
+
+
+def _check(index, it, max_nodes, late_cap, walk_caps, first_hit=False):
     _child.update(index=index, secs={})
     t0 = time.time()
     if not _child['staged']:
         _child['queue'].put((index, 'check'))
     fn = _child['solver'].certify_Q_simplex
-    kw = solver_kwargs(it['case'], max_nodes, late_cap, walk_caps)
+    kw = solver_kwargs(it['case'], max_nodes, late_cap, walk_caps, first_hit)
     known = inspect.signature(fn).parameters
     try:
         r = fn(it['case'], it['delta'], it['Q'], **{k: v for k, v in kw.items() if k in known})
         out = {'status': r['status'], 'method': r.get('method'), 'bb_nodes': r.get('bb_nodes'),
+               'leaves': r.get('leaves_checked'), 'search_complete': r.get('search_complete'),
                'prefixes': r.get('astra_prefixes'), 'pisot_solutions': r.get('pisot_solutions') or []}
     except Exception as e:                  # stays undecided; the others go on
         out = {'status': 'ERROR', 'error': repr(e)[:300]}
@@ -297,8 +320,10 @@ def main(argv=None):
     ap.add_argument('--t-max', type=int, default=99)
     ap.add_argument('--per-cell', type=int, default=0, help='at most this many per cell (0: all)')
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
-    ap.add_argument('--max-nodes', type=int, default=recertify.DEFAULT_BUDGETS[-1])
-    ap.add_argument('--late-cap', type=int, default=recertify.ASTRA_LATE_CAP)
+    ap.add_argument('--max-nodes', type=int, help='LLL budget in nodes; default '
+                    'PISOT_TEST_MAX_NODES or recertify.py\'s')
+    ap.add_argument('--late-cap', type=int, help='long walk cap; default '
+                    'PISOT_TEST_LATE_CAP or recertify.py\'s')
     ap.add_argument('--walk-cap-a', type=int, help='short walk cap, case A (0: no walk); default '
                     'PISOT_TEST_WALK_CAP_A or recertify.py\'s')
     ap.add_argument('--walk-cap-b', type=int, help='the same for case B')
@@ -309,6 +334,11 @@ def main(argv=None):
     if refusal:
         raise SystemExit('ERROR: ' + refusal)
     walk_caps = walk_caps_from(os.environ, a.walk_cap_a, a.walk_cap_b)
+    first_hit = first_hit_from(os.environ)
+    if a.max_nodes is None:
+        a.max_nodes = budget_from(os.environ, 'MAX_NODES', recertify.DEFAULT_BUDGETS[-1])
+    if a.late_cap is None:
+        a.late_cap = budget_from(os.environ, 'LATE_CAP', recertify.ASTRA_LATE_CAP)
     items = load_survivors(os.path.join(REPO, a.survivors), a.t_min, a.t_max or 99, a.per_cell)
     if not items:
         raise SystemExit(f'ERROR: no survivors for t={a.t_min}..{a.t_max} in {a.survivors}')
@@ -327,7 +357,7 @@ def main(argv=None):
     worker.write_run_file(run_file, {
         'v': 1, 'run_id': a.test_run, 'work': 'survivors', **details,
         't_min': min(i['t'] for i in items), 't_max': max(i['t'] for i in items),
-        'workers': a.workers, 'git_sha': git_sha, 'shared': False, 'max_nodes': a.max_nodes,
+        'workers': a.workers, 'git_sha': git_sha, 'shared': False, 'max_nodes': a.max_nodes, 'first_hit': first_hit,
         'late_cap': a.late_cap, 'walk_caps': walk_caps, 'survivors': a.survivors, 'cells': [list(c) for c in run.cells]})
     shadow.emit('run_start', cpu_model=worker._cpu_model(), vcpus=os.cpu_count(), git_sha=git_sha,
                 workers=a.workers, work='survivors', survivors=len(items), cells=len(run.cells))
@@ -349,7 +379,7 @@ def main(argv=None):
         while todo and len(live) < a.workers and not stopping:
             i = todo.popleft()
             run.open_cell(cell_of(items[i]))
-            live[ex.submit(_check, i, items[i], a.max_nodes, a.late_cap, walk_caps)] = i
+            live[ex.submit(_check, i, items[i], a.max_nodes, a.late_cap, walk_caps, first_hit)] = i
         done, _ = concurrent.futures.wait(live, timeout=0.5,
                                           return_when=concurrent.futures.FIRST_COMPLETED)
         while not queue.empty():
