@@ -712,6 +712,40 @@ def test_dashboard_draws_a_certificate_check():
     print('[ok] dashboard: a certificate check shows its totals, and a failed cell in red')
 
 
+def test_dashboard_draws_a_program_run():
+    """A program job whose program writes cells and steps itself (rust/certsearch/suite.py): its cells are
+    on the grid, a failed one in red, and the box shows the steps, the step now, the time and the verdict."""
+    cells = [('A', 14, 0, 7), ('B', 14, 1, 7), ('B', 14, 1, 6)]
+    with ProofDir() as tmp:
+        n = Node(tmp, 'n1', cells, run='prog')
+        n.write_run(work='program', kind='program')
+        n.finish(cells[0], cells[1])
+        n.working(cells[2])
+        with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+            json.dump({'work': 'program', 'total': 30, 'done': 24, 'failed': 1, 'failed_steps': ['bench-root-B1-L7-c00'],
+                       'failed_cells': ['B|14|1|7'], 'cells': 3, 'cells_done': 2, 'now': 'bench-l2-B1-L6-c10',
+                       'now_sec': 7.0, 'sec': 125.0, 'eta_sec': 30.0, 'result': 'running'}, f)
+        feed = n.feed(NOW)
+        run = feed['test_run']
+        assert run['work'] == 'program' and run['stages']['done'] == 24, run
+        row, = [r for r in run['rows'] if r['t'] == 14]
+        assert row['cells']['B1'][7 - 2] == 'f' and row['cells']['A0'][7 - 2] == 'd', row
+        assert row['cells']['B1'][6 - 2] == 'p' and row['done'] == 2, row
+        page, = render({'now': NOW, 'gcp': feed}) or [None]
+        if page is None:
+            return
+        line = _rows(page, True)[14]
+        assert _quad(line, cells[0]) == 'done' and _quad(line, cells[1]) == 'failed', line
+        assert _quad(line, cells[2]) == 'active-gcp', line
+        assert _quad(line, ('A', 14, 0, 9)) == 'faint', line
+        (box,) = page['boxes']
+        assert box['meta'].endswith('2/3 cells · 24/30 steps'), box['meta']
+        html = box['html']
+        assert 'class="stage bad">Steps<b>24/30</b>' in html and 'Now<b>bench-l2-B1-L6-c10</b>' in html, html
+        assert '2 min 5 s' in html and 'about 30 s left' in html and 'Survivors' not in html, html
+    print('[ok] dashboard: a program run shows its cells, a failed one in red, and its steps')
+
+
 def test_excluded_cells_show_excluded():
     """The page's limits are the workers' limits, on every line. An excluded
     cell shows excluded even on a finished line, unless it really ran."""

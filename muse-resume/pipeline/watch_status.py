@@ -1018,8 +1018,8 @@ def _test_run_state():
     for a in work['active_tasks']:
         a['test_run'] = TEST_RUN_ID
 
-    # A certificate check names the cells whose group failed: drawn red.
-    stages = _test_stages() if run.get('work') == 'certs' else None
+    # A certificate check, or a program run, names the cells that failed: drawn red.
+    stages = _test_stages() if run.get('work') in ('certs', 'program') else None
     failed = set((stages or {}).get('failed_cells') or ())
     by_t = {}
     for k in keys:
@@ -1058,9 +1058,10 @@ def _test_run_state():
             'searcher': run.get('searcher'), 'verifier': run.get('verifier'),
             'started_ts': run.get('started_ts'),
             # 'survivors' for a checker run (check_run.py), 'certs' for a
-            # certificate check (certcheck_run.py), and its totals.
+            # certificate check (certcheck_run.py), and its totals. 'program' for a program job
+            # (cluster/node/program_job.py) whose program writes its own cells and steps.
             'work': run.get('work'),
-            'stages': _test_stages() if run.get('work') in ('survivors', 'certs') else None,
+            'stages': _test_stages() if run.get('work') in ('survivors', 'certs', 'program') else None,
             'caps_mode': run.get('caps_mode'),
             'sub_timeout': run.get('sub_timeout'),
             'git_sha': (run.get('git_sha') or '')[:12] or None,

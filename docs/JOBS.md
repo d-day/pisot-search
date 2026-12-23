@@ -128,10 +128,18 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
 * **Budget guard:** a node running a program job counts as busy. At the cap the program is told
   to stop, and the node waits up to 5 minutes for the output to be copied before it powers off.
 * **Cost and dashboard:** its time is labelled `test:<id>` in the cost ledger.
-  * The dashboard shows it as a test run with no cells, so its grid stays empty.
+  * The dashboard shows it as a test run. By itself it has no cells, so its grid stays empty.
   * The `about` button shows the `--what`, `--learn` and `--series` text. The runner writes it, with
     the commit, to `run.json` when the program starts.
-  * Progress is not on the dashboard. Read `program.log` in S3 (`job.py show` prints the address).
+  * A program can fill the grid and the box itself, by writing the files of a certificate check
+    into the folder above `{out}` (the run folder, which holds `program.json`):
+    - `run.json`: add `"work": "program"` and the `cells` it works on, as `[case, t, delta, L]`.
+    - `ckpt/split_<case>_<t>_<delta>_<L>.json`: a cell that has started and is not finished.
+    - `results.jsonl`: one row, with `case`, `t`, `delta` and `L`, for a finished cell.
+    - `stages.json`: `work`, `total`, `done`, `failed`, `failed_cells` (as `B|14|1|7`), `cells`,
+      `cells_done`, `now`, `now_sec`, `sec`, `eta_sec` and `result` (running, passed, FAILED, stopped).
+  * `rust/certsearch/suite.py` does this. A program that writes none of it still shows its
+    description, with an empty grid. Read `program.log` in S3 (`job.py show` prints the address).
 
 ## What a node does
 
