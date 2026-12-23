@@ -98,8 +98,8 @@ prepare() {
   [ -z "$BY" ] || [[ "$BY" =~ ^[A-Za-z0-9._-]{1,24}$ ]] || die "bad --by: letters, digits, . _ or -"
   for n in "$WORKERS" "$SUB_TIMEOUT" "$PER_CELL" "$KEEP"; do [[ "$n" =~ ^([1-9][0-9]*|0)?$ ]] || die "not a whole number: $n"; done
   [ "$WORKERS" != 0 ] || die "not a whole number: --workers 0"
-  [[ "$BUDGET" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v b="$BUDGET" 'BEGIN { exit !(b > 0 && b <= 15) }' \
-    || die "--budget: dollars, more than 0 and at most 15"
+  [[ "$BUDGET" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v b="$BUDGET" 'BEGIN { exit !(b > 0 && b <= 30) }' \
+    || die "--budget: dollars, more than 0 and at most 30"
   PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID="$RUN" PISOT_TEST_KIND="$KIND" PISOT_TEST_SHARED="$SHARED"
   PISOT_T_MIN="$LO" PISOT_T_MAX="$HI" PISOT_HOLD=0
   [ -n "$BY" ] && PISOT_TEST_BY="$BY"

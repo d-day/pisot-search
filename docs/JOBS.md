@@ -60,11 +60,11 @@ A node is started only if all of these hold. Anything unreadable means no.
   A person's marker, a budget cap, a crash loop and a failed self-test keep it off. `start.sh` clears a marker.
 * **Powers off when idle:** its last report to the job list says so. A held node, or one that has never reported,
   is skipped: start it once with `start.sh` so it reports.
-* **Budget:** its feed can be read and is under 95% of its budget, and the budget is set and at most $15.
+* **Budget:** its feed can be read and is under 95% of its budget, and the budget is set and at most $30.
 
 Limits: at most 2 nodes per command, 1 for an `--alone` job. Nodes already on or starting count toward the number.
 The cheapest node goes first. The command refuses if the fleet's modelled spend plus the starting nodes' remaining
-budgets would pass $100, and warns past $80. That spend is the nodes' own total since deploy, not the working total.
+budgets would pass $200, and warns past $160 ($200 is Amazon's total, the smaller of the two clouds). That spend is the nodes' own total since deploy, not the working total.
 
 * **A node stays on** if its `node.env` was changed after its last report (for example it was held), or it has a
   `stay_up` file. It then runs until its budget cap.
