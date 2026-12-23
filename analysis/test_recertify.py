@@ -126,6 +126,118 @@ def test_checker_first_hit_setting():
             assert 'PISOT_TEST_FIRST_HIT' in str(e)
 
 
+def _lll(Q, case, delta, k, **kw):
+    import pisot_solver
+    r = pisot_solver.certify_Q_simplex(case, delta, Q, trace_k=k, use_astra=False, **kw)
+    keep = ('status', 'bb_nodes', 'leaves_checked', 'simplex_points', 'search_complete')
+    return {x: r[x] for x in keep}, sorted(tuple(s['P_desc']) for s in r['pisot_solutions'])
+
+
+def test_c_loop_matches_python():
+    """bb_walk.c with one thread is the Python loop step for step: same nodes, leaves
+    and answers, also when the budget cuts the walk. With several threads a finished
+    walk agrees, and a cut walk passes the budget by at most a batch per thread."""
+    import shutil
+    if not (shutil.which('gcc') or shutil.which('cc')):
+        print('skip: no C compiler')
+        return
+    Q1 = [1, -9, 30, -46, 33, -10, 1]
+    Q_b9 = [3, -43, 253, -792, 1432, -1523, 934, -313, 51, -3]
+    Q_b10 = [2, -33, 228, -860, 1937, -2679, 2258, -1119, 306, -41, 2]
+    cases = [(Q1, 'A', 1, 1), (Q_b9, 'B', 1, 2), (Q_b10, 'B', 1, 2), (Q_HARD, 'A', 1, 2), (Q, 'A', 0, 2)]
+    finished = cut = 0
+    for Qc, case, delta, k in cases:
+        for budget in (3000, 60000):
+            py = _lll(Qc, case, delta, k, max_nodes=budget)
+            c1 = _lll(Qc, case, delta, k, max_nodes=budget, bb_engine='c')
+            assert py == c1, (case, Qc[0], budget, py, c1)
+            for th in (2, 4, 7, 16):
+                ct = _lll(Qc, case, delta, k, max_nodes=budget, bb_engine='c', bb_threads=th)
+                if py[0]['search_complete']:
+                    assert ct == py, (case, Qc[0], budget, th, py, ct)
+                    finished += 1
+                else:
+                    assert ct[0]['search_complete'] is False, (budget, th, ct)
+                    assert budget < ct[0]['bb_nodes'] <= budget + th * max(1, budget // (16 * th)) + th, (budget, th, ct)
+                    assert ct[0]['status'] == ('FOUND' if ct[1] else 'BUDGET_EXCEEDED'), ct
+                    cut += 1
+    assert finished and cut, (finished, cut)
+    # first_hit through the C loop stops at P_1, as the Python loop does.
+    py = _lll(Q1, 'A', 1, 1, first_hit=True)
+    c1 = _lll(Q1, 'A', 1, 1, first_hit=True, bb_engine='c')
+    assert py == c1 and py[0]['status'] == 'FOUND', (py, c1)
+    c4 = _lll(Q1, 'A', 1, 1, first_hit=True, bb_engine='c', bb_threads=4)
+    assert c4[0]['status'] == 'FOUND' and c4[1] == py[1], c4
+
+
+def test_c_loop_failures_are_loud():
+    """A walk that broke off, or output that is not what bb_walk writes, raises: it is
+    never read as a finished walk. The binary is named by its source and build flags."""
+    import hashlib, shutil, stat, subprocess, tempfile
+    import pisot_solver
+    if not (shutil.which('gcc') or shutil.which('cc')):
+        print('skip: no C compiler')
+        return
+    seen = []
+    tiny = (1, 100, 1, False, [(0, 0)], [[0.0], [0.0]], [1.0, 1.0], [[0.0, 0.0], [0.0, 0.0]])
+    # The real binary on the smallest tables, and on no free coordinate at all.
+    assert pisot_solver._bb_walk_c(*tiny, lambda mv: seen.append(mv)) == (2, False, False, 1)
+    assert pisot_solver._bb_walk_c(0, 100, 1, False, [], [[]], [1.0], [[0.0]],
+                                   lambda mv: seen.append(mv)) == (1, False, False, 1)
+    assert seen == [[0], []], seen
+    real = pisot_solver.bb_binary()
+    with open(pisot_solver.BB_SRC, 'rb') as f:
+        tag = hashlib.sha256(f.read() + ' '.join(pisot_solver.BB_FLAGS).encode()).hexdigest()[:16]
+    assert os.path.basename(real) == 'bb_walk-' + tag, real
+    # Input with a number too many, or too few, is refused.
+    good = '1 100 1\n0 0\n0x0p+0\n0x0p+0\n0x1p+0 0x1p+0\n0x0p+0 0x0p+0\n0x0p+0 0x0p+0\n'
+    assert subprocess.run([real], input=good, capture_output=True, text=True).returncode == 0
+    for text in (good + '7\n', good.rsplit(' ', 1)[0] + '\n', '1 -1 1\n', ''):
+        p = subprocess.run([real], input=text, capture_output=True, text=True)
+        assert p.returncode == 2 and 'E ' not in p.stdout, (text, p)
+    # Fake binaries: each stands for a way the walk could go wrong.
+    fakes = {'no end line': 'echo "L 2 0"',
+             'failed after the end line': 'echo "E 2 0"; exit 3',
+             'two end lines': 'echo "E 2 0"; echo "E 2 0"',
+             'a leaf after the end': 'echo "E 2 0"; echo "L 2 0"',
+             'a short leaf': 'echo "L 2"; echo "E 2 0"',
+             'noise': 'echo "hello"; echo "E 2 0"',
+             'killed': 'echo "L 2 0"; kill -9 $$'}
+    tmp = tempfile.mkdtemp()
+    old = pisot_solver.bb_binary
+    try:
+        for name, body in fakes.items():
+            path = os.path.join(tmp, 'fake.sh')
+            with open(path, 'w') as f:
+                f.write('#!/bin/sh\ncat >/dev/null\n' + body + '\n')
+            os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+            pisot_solver.bb_binary = lambda path=path: path
+            try:
+                pisot_solver._bb_walk_c(*tiny, lambda mv: False)
+                raise AssertionError('accepted: ' + name)
+            except RuntimeError as e:
+                assert 'bb_walk failed' in str(e), (name, e)
+    finally:
+        pisot_solver.bb_binary = old
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_checker_bb_setting():
+    import check_run
+    assert check_run.bb_engine_from({}) == ('python', 1)
+    assert check_run.bb_engine_from({'PISOT_TEST_BB': 'c', 'PISOT_TEST_BB_THREADS': '8'}) == ('c', 8)
+    kw = check_run.solver_kwargs('A', 10, 20, {'A': 5, 'B': 5}, False, ('c', 8))
+    assert (kw['bb_engine'], kw['bb_threads']) == ('c', 8)
+    assert 'bb_engine' not in check_run.solver_kwargs('A', 10, 20, {'A': 5, 'B': 5})
+    for env in ({'PISOT_TEST_BB': 'rust'}, {'PISOT_TEST_BB': 'c', 'PISOT_TEST_BB_THREADS': '0'},
+                {'PISOT_TEST_BB_THREADS': '4'}):
+        try:
+            check_run.bb_engine_from(env)
+            raise AssertionError(env)
+        except SystemExit:
+            pass
+
+
 if __name__ == '__main__':
     test_recertify_resolves_and_is_idempotent()
     test_astra_candidates_settles_without_lll()
@@ -133,4 +245,7 @@ if __name__ == '__main__':
     test_attempts_by_an_older_solver_are_retried()
     test_found_settles_even_when_the_budget_runs_out()
     test_checker_first_hit_setting()
+    test_c_loop_matches_python()
+    test_c_loop_failures_are_loud()
+    test_checker_bb_setting()
     print('ok')

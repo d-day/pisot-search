@@ -9,6 +9,7 @@ __pycache__/
 # Precompiled Linux ELF binaries (C sources are tracked)
 muse-resume/pipeline/enum_q
 muse-resume/pipeline/enum_q.exe
+muse-resume/pipeline/bb_walk-*
 
 # Local runtime logs, watchdog files, and shard transfer bundles
 muse-resume/pipeline/laptop_worker.log

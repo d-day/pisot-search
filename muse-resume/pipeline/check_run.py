@@ -111,13 +111,29 @@ def first_hit_from(env):
     return v == '1'
 
 
-def solver_kwargs(case, max_nodes, late_cap, walk_caps, first_hit=False):
+def bb_engine_from(env):
+    """(engine, threads) from PISOT_TEST_BB (python or c) and PISOT_TEST_BB_THREADS
+    (a test run's --set): which branch-and-bound loop LLL uses. Default: Python, 1."""
+    eng = env.get('PISOT_TEST_BB', '').strip() or 'python'
+    if eng not in ('python', 'c'):
+        raise SystemExit(f'ERROR: PISOT_TEST_BB must be python or c, not {eng!r}')
+    th = env.get('PISOT_TEST_BB_THREADS', '').strip() or '1'
+    if not th.isdigit() or not 1 <= int(th) <= 1024:
+        raise SystemExit(f'ERROR: PISOT_TEST_BB_THREADS must be a whole number from 1 to 1024, not {th!r}')
+    if eng == 'python' and int(th) != 1:
+        raise SystemExit('ERROR: PISOT_TEST_BB_THREADS needs PISOT_TEST_BB=c')
+    return eng, int(th)
+
+
+def solver_kwargs(case, max_nodes, late_cap, walk_caps, first_hit=False, bb=('python', 1)):
     """certify_Q_simplex's settings for one survivor. walk_caps[case] is the short
     walk's cap; 0 skips the walk, so LLL comes first."""
     cap = walk_caps[case]
     kw = {'trace_k': 2, 'max_nodes': max_nodes, 'astra_late_cap': late_cap, 'astra_cap': cap}
     if first_hit:
         kw['first_hit'] = True
+    if bb != ('python', 1):
+        kw['bb_engine'], kw['bb_threads'] = bb
     if cap == 0:
         kw.update(use_astra=False, astra_cap=None)
     return kw
@@ -147,13 +163,13 @@ def budget_from(env, name, default):
     return int(v)
 
 
-def _check(index, it, max_nodes, late_cap, walk_caps, first_hit=False):
+def _check(index, it, max_nodes, late_cap, walk_caps, first_hit=False, bb=('python', 1)):
     _child.update(index=index, secs={})
     t0 = time.time()
     if not _child['staged']:
         _child['queue'].put((index, 'check'))
     fn = _child['solver'].certify_Q_simplex
-    kw = solver_kwargs(it['case'], max_nodes, late_cap, walk_caps, first_hit)
+    kw = solver_kwargs(it['case'], max_nodes, late_cap, walk_caps, first_hit, bb)
     known = inspect.signature(fn).parameters
     try:
         r = fn(it['case'], it['delta'], it['Q'], **{k: v for k, v in kw.items() if k in known})
@@ -335,6 +351,7 @@ def main(argv=None):
         raise SystemExit('ERROR: ' + refusal)
     walk_caps = walk_caps_from(os.environ, a.walk_cap_a, a.walk_cap_b)
     first_hit = first_hit_from(os.environ)
+    bb = bb_engine_from(os.environ)
     if a.max_nodes is None:
         a.max_nodes = budget_from(os.environ, 'MAX_NODES', recertify.DEFAULT_BUDGETS[-1])
     if a.late_cap is None:
@@ -357,7 +374,7 @@ def main(argv=None):
     worker.write_run_file(run_file, {
         'v': 1, 'run_id': a.test_run, 'work': 'survivors', **details,
         't_min': min(i['t'] for i in items), 't_max': max(i['t'] for i in items),
-        'workers': a.workers, 'git_sha': git_sha, 'shared': False, 'max_nodes': a.max_nodes, 'first_hit': first_hit,
+        'workers': a.workers, 'git_sha': git_sha, 'shared': False, 'max_nodes': a.max_nodes, 'first_hit': first_hit, 'bb': list(bb),
         'late_cap': a.late_cap, 'walk_caps': walk_caps, 'survivors': a.survivors, 'cells': [list(c) for c in run.cells]})
     shadow.emit('run_start', cpu_model=worker._cpu_model(), vcpus=os.cpu_count(), git_sha=git_sha,
                 workers=a.workers, work='survivors', survivors=len(items), cells=len(run.cells))
@@ -379,7 +396,7 @@ def main(argv=None):
         while todo and len(live) < a.workers and not stopping:
             i = todo.popleft()
             run.open_cell(cell_of(items[i]))
-            live[ex.submit(_check, i, items[i], a.max_nodes, a.late_cap, walk_caps, first_hit)] = i
+            live[ex.submit(_check, i, items[i], a.max_nodes, a.late_cap, walk_caps, first_hit, bb)] = i
         done, _ = concurrent.futures.wait(live, timeout=0.5,
                                           return_when=concurrent.futures.FIRST_COMPLETED)
         while not queue.empty():

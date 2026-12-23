@@ -186,6 +186,10 @@ PISOT_T_MAX=0
   `PISOT_TEST_LATE_CAP` the long walk's cap (default 200,000), for that test run only.
 * With `test.sh`: `--survivors <file>`, `--per-cell 4`, `--set PISOT_TEST_WALK_CAP_B=0`.
 * It runs on one node, whatever `PISOT_TEST_SHARED` says. A stopped run resumes with the same id.
+* `PISOT_TEST_BB=c` runs LLL's search loop in C (`bb_walk.c`) instead of Python, and
+  `PISOT_TEST_BB_THREADS=8` gives each survivor that many threads. Keep workers times threads
+  at or under the core count. One thread repeats the Python loop exactly, and a finished walk on
+  several threads visits the same nodes. The leaf checks stay in Python.
 * `PISOT_TEST_FIRST_HIT=1` stops LLL at a survivor's first Pisot solution, for hunting runs.
   The answer is still FOUND or not; the list of solutions may be incomplete.
 * The box shows how many survivors each stage settled: short walk, LLL, long walk. "Max budget"
