@@ -62,7 +62,7 @@ The task asked for a factor of 10 to 100 on surviving work at t = 14, reported p
 | level 2: pairs at L = 5, on 70 of the 74 surviving branches | 9,352 admissible | 657 | 14.2 | exact |
 | level 2: pairs at L = 4, on 11 of the 113 surviving branches (a sample; the run was stopped) | 1,165 admissible | 119 | 9.8 | exact |
 | leaf: stored survivors of t = 9..13 | 200,956 (67,661 after the baseline's floating-point test) | 2,065 | 97.3 (32.8 against the floating-point count) | exact |
-| leaf: the 110 hard survivors | 110 | 106 | 1.04 | exact |
+| leaf: the 110 hard survivors | 110 | 106 | 1.04 | **float search output** (`certs/gcs-cent1/hard.log`); no separate exact re-check of this folder is recorded here |
 
 **Largest certified factor: 97.3x, on the leaf metric** (200,956 stored survivors → 2,065, every exclusion re-checked in exact arithmetic).
 
@@ -118,7 +118,7 @@ degree 16 and 38. Only one of them has trace −2: the degree-38 unit (A1, L = 1
 | (c) | PSD Toeplitz / localising matrices | **killed** as a source of new cuts in these coordinates | The unknowns are the roots themselves, real and inside (0, 4), with positive residues (Theorem 1). Every moment matrix of such a point configuration is positive semidefinite by construction, so the conditions exclude no point of the program. Any stored survivor point shows it, for example the first line of [certs/witness_points_t14_L6.jsonl](certs/witness_points_t14_L6.jsonl). |
 | (d) | certified LP kernels | **not pursued** | The new certificates have no kernel: each is a finite list of rational multipliers checked directly. The baseline's own kernel step (the majorant property of K_M, checked there by sampling) is as it was. To be independent of it, the t = 14 run was repeated over the A_1 the baseline had already excluded; table "full range" in section 3. |
 | (e) | depth: level 2 at L = 6, 7 | **works** at level 2, but closes no branch | L = 7 closes at the root (in A0 together with one certificate of the baseline), so it needs no level 2. At L = 6 and 5 level 2 removes 93 to 95% of the (A_1, A_2) pairs on the branches the root level leaves (section 3), and no (mask, A_1) branch is closed completely. No level 3. |
-| (f) | exact leaf test | **works** on the stored survivors, **killed** for the hard survivors | 198,891 of the 200,956 stored survivors are excluded by exact certificates. Of the 110 hard survivors 4 are excluded and 106 remain. |
+| (f) | exact leaf test | **works** on the stored survivors, **killed** for the hard survivors | 198,891 of the 200,956 stored survivors are excluded by exact certificates. Of the 110 hard survivors 4 are excluded and 106 remain (float search output; no exact re-check of that folder is recorded in this repo). |
 
 ### Other things tried
 
@@ -325,7 +325,7 @@ Weighted by t = 13 hours (cells with a ledger entry, 1294 h): 247.4 h left by A_
 |---|---|---|---|
 | baseline, resultant identity, floating point | 200,956 | 67,661 | 3.0 |
 | here, exact certificates | 200,956 | 2,065 | 97.3 |
-| hard survivors | 110 | 106 | 1.04 |
+| hard survivors (float search output, not re-checked exactly) | 110 | 106 | 1.04 |
 
 Relative to the baseline's float count the factor is 32.8. The leaf certificates need the
 complete Q, so they are a test after the search has produced a survivor, not a pruning rule
