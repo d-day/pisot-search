@@ -350,7 +350,7 @@
       <div id="kpiSurvSub" class="kpi-sub">AM-GM · dead · valid</div>
     </div>
     <div class="card kpi" id="kpiCostCard" title="Modelled spend (elapsed x fixed $/h per node), not the bill">
-      <div class="kpi-label">Modelled Run Cost</div>
+      <div id="kpiCostLabel" class="kpi-label">Modelled Run Cost</div>
       <div id="kpiCost" class="kpi-val">—</div>
       <div id="kpiElapsed" class="kpi-sub">modelled, not billed</div>
     </div>
@@ -606,6 +606,8 @@ const DEFAULT_ORCH = 'https://pisot-search-status-773643949985.s3.us-east-2.amaz
 const params = new URLSearchParams(location.search);
 // The cost ledger's summary, beside the status feeds (cluster/cost.py report --publish).
 const COST_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'cost_summary.json');
+// What AWS and Google billed, daily totals (cluster/cost.py sync, docs/BILLED_COST.md).
+const BILLED_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'billed_summary.json');
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
 
 // Provider on/off switches. Default: all on. The off set persists in
@@ -903,6 +905,8 @@ function historyToNow(d) {
 // docs/COST_LEDGER.md) -- the gap between bill and model ON THE SAME DAYS.
 // Billed figures are never invented here; no summary = no gap shown.
 let costLedger = null;  // cost_summary.json, fetched in pollFull
+let billedData = null;  // billed_summary.json, fetched in pollFull
+let billedNow = null;   // billedSummary(billedData), for the provider cards
 function feedHourlyUsd(d) {
   if (!d) return 0;
   if (d.hourly_usd > 0) return d.hourly_usd;
@@ -921,7 +925,8 @@ function costSummary(named, ledger, liveCount, activeNodes) {
   const burn = rows.reduce((s, r) => s + r.hourly, 0);
   const idle = liveCount > 0 && activeNodes === 0 && burn > 0;
   // The ledger compares each bill with its own model over the billed days only.
-  const gaps = Object.entries((ledger && ledger.billed) || {})
+  // A ledger with no machine records compares the whole bill with nothing: no gap to show.
+  const gaps = Object.entries((ledger && ledger.compute_usd > 0 && ledger.billed) || {})
     .filter(([, c]) => c && c.days > 0)
     .map(([cloud, c]) => ({ label: cloud.toUpperCase(), billed: c.billed, modelled: c.modelled,
                             gap: c.gap, days: c.days }));
@@ -952,6 +957,37 @@ function costSummary(named, ledger, liveCount, activeNodes) {
     ...warnings.map(w => `Incomplete: ${w}.`),
   ].join('\n');
   return { total, burn, idle, gaps, warnings, sub: sub.join(' · '), title };
+}
+
+// What the clouds billed (docs/BILLED_COST.md): daily totals before credits, published by
+// cluster/cost.py sync. A cloud with no figure is "not set up", never $0. Returns null when no
+// cloud has a figure, and the card then falls back to the modelled spend.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function shortDay(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+  return m ? `${MONTHS[+m[2] - 1]} ${+m[3]}` : '?';
+}
+function billedSummary(summary) {
+  const clouds = (summary && summary.clouds) || {};
+  const parts = Object.entries(clouds).map(([key, c]) => {
+    const has = !!c && (c.state === 'ok' || c.state === 'stale') && (c.days || []).length > 0;
+    return { key, label: key.toUpperCase(), has, state: (c && c.state) || 'error',
+             total: has ? c.total_usd : 0, through: c ? c.through : '',
+             cap: c && c.cap_usd > 0 ? c.cap_usd : null, error: (c && c.error) || '' };
+  });
+  if (!parts.some(p => p.has)) return null;
+  const total = parts.reduce((t, p) => t + p.total, 0);
+  const asOf = parts.filter(p => p.has).map(p => p.through).sort()[0];   // the oldest day is the honest one
+  const text = p => !p.has ? `${p.label} ${p.state === 'error' ? 'unreadable' : 'not set up'}`
+    : `${p.label} $${p.total.toFixed(2)}` + (p.cap ? ` / $${p.cap.toFixed(0)}` : '') +
+      (p.state === 'stale' ? ` (stale since ${shortDay(p.through)})` : '');
+  const title = ['Billed by the clouds, before credits, UTC days. Bills run up to a day behind.',
+    'AWS covers the whole AWS account, not only these nodes.',
+    ...parts.map(p => text(p) + (p.has ? ` · through ${shortDay(p.through)}` : '') + (p.error ? ` · ${p.error}` : ''))
+  ].join('\n');
+  return { total, asOf, parts, text, title,
+           sub: `thru ${shortDay(asOf)} · ` + parts.map(text).join(' · '),
+           byKey: Object.fromEntries(parts.map(p => [p.key, p])) };
 }
 
 function renderServiceCard(prefix, d) {
@@ -999,8 +1035,14 @@ function renderServiceCard(prefix, d) {
   const sesUsd = d.est_usd || 0;
   document.getElementById(p + 'Cost').textContent = '$' + cumUsd.toFixed(2);
   const elStr = d.cum_elapsed_sec != null ? fmtDur(d.cum_elapsed_sec) : (d.elapsed_sec != null ? fmtDur(d.elapsed_sec) : '—');
-  document.getElementById(p + 'Elapsed').textContent =
-    (d.cum_usd != null && Math.abs(cumUsd - sesUsd) > 0.005) ? `ses $${sesUsd.toFixed(2)} · ${elStr}` : elStr;
+  const billedHere = billedNow && billedNow.byKey[p] && billedNow.byKey[p].has ? billedNow.byKey[p] : null;
+  const elapsedEl = document.getElementById(p + 'Elapsed');
+  elapsedEl.textContent = (billedHere ? `billed $${billedHere.total.toFixed(2)} · ` : '') +
+    ((d.cum_usd != null && Math.abs(cumUsd - sesUsd) > 0.005) ? `ses $${sesUsd.toFixed(2)} · ${elStr}` : elStr);
+  elapsedEl.title = billedHere
+    ? `Run Cost is modelled. ${billedNow.text(billedHere)}, billed through ${shortDay(billedHere.through)}, before credits` +
+      (p === 'aws' ? ' (whole AWS account)' : '')
+    : '';
   // Per-service budget cap: rendered only when the feed carries a real
   // cap (watch_status budget_cap_usd from PISOT_SERVICE_BUDGET_USD).
   // No cap is invented here; unknown cap = no bar, spend only.
@@ -1348,11 +1390,24 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
     [['aws', 'AWS', aws, isLive(aws)], ['gcp', 'GCP', gcp, isLive(gcp)],
      ['ora', 'ORA', ora, isLive(ora)], ['local', 'LOCAL', local, isLive(local)]],
     costLedger, liveSvcs.length, totActNodes);
-  document.getElementById('kpiCost').textContent = '$' + cost.total.toFixed(2);
-  document.getElementById('kpiElapsed').textContent =
-    cost.sub || (totElap ? `wall ${fmtDur(totElap)} · modelled` : 'modelled, not billed');
+  const billed = billedSummary(billedData);
+  billedNow = billed;
+  const costLabel = document.getElementById('kpiCostLabel');
+  if (billed) {
+    // The bill is the headline; the live burn stays, because the bill is up to a day old.
+    costLabel.textContent = 'Billed Cost';
+    document.getElementById('kpiCost').textContent = '$' + billed.total.toFixed(2);
+    document.getElementById('kpiElapsed').textContent =
+      billed.sub + (cost.burn > 0 ? ` · ${cost.idle ? '⚠ idle ' : ''}$${cost.burn.toFixed(2)}/h` : '');
+    document.getElementById('kpiCostCard').title = billed.title + '\n\n' + cost.title;
+  } else {
+    costLabel.textContent = 'Modelled Run Cost';
+    document.getElementById('kpiCost').textContent = '$' + cost.total.toFixed(2);
+    document.getElementById('kpiElapsed').textContent =
+      cost.sub || (totElap ? `wall ${fmtDur(totElap)} · modelled` : 'modelled, not billed');
+    document.getElementById('kpiCostCard').title = cost.title;
+  }
   document.getElementById('kpiElapsed').style.color = cost.idle ? 'var(--red)' : '';
-  document.getElementById('kpiCostCard').title = cost.title;
 
   drawSpark(historyToNow(gcp), aws ? aws.history : [], historyToNow(local));
 
@@ -2510,6 +2565,8 @@ async function pollFull() {
     setTestNotes(await fetchOpt('test_notes.json'));
     const summary = await fetchOpt(COST_SUMMARY);
     if (summary) costLedger = summary;
+    const billedDoc = await fetchOpt(BILLED_SUMMARY);
+    if (billedDoc) { billedData = billedDoc; billedNow = billedSummary(billedData); }
     if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); }
   }
   const nAws = DEFAULT_AWS_LIST.length;

@@ -2,7 +2,7 @@
 
 The dashboard's cost card shows modelled dollars: elapsed time times a fixed hourly rate. On 2026-12-22 that model said $28 while AWS had billed $38 ([COST_ACCOUNTING.md](COST_ACCOUNTING.md)). This change makes the card show what the clouds billed.
 
-Status: plan, being built in this pull request.
+Status: built in this pull request. AWS has been checked against the real account; Google waits for the export (below).
 
 ## What you will see
 
@@ -16,7 +16,15 @@ Status: plan, being built in this pull request.
 1. **AWS:** Cost Explorer, daily, usage only. About $0.01 per request, one request a day, so about $0.30 a month. The code is `fetch_aws_billed` in `cluster/cost.py`, already merged (#175) and so far tested with stand-ins only.
 2. **Google:** the Cloud Billing export to BigQuery, `cost` summed per day for the Pisot project. Setting the export up is a console step (see below).
 3. **`cost.py sync`:** fetches both, keeps the last good figure for a cloud that fails, and publishes `billed_summary.json` to the status bucket.
-4. **Schedule:** a daily timer on the operator's machine, using its existing sign-ins. A missed day is caught up on the next run.
+4. **Schedule:** run `cluster/ops/billed_sync.sh` once a day from the operator's machine, which has the sign-ins. Each run refetches every day since `BILLED_SINCE`, so a missed day is caught up on the next run.
+
+## Set it up
+
+1. **Settings file:** write `~/.config/pisot/billed.env` (mode 600, never in git). The keys are listed at the top of `cluster/ops/billed_sync.sh`. The one that must be set is `BILLED_PUBLISH_URI`, the status bucket's `billed_summary.json`.
+2. **Caps to show:** `BILLED_CAPS="aws=200 gcp=300"`.
+3. **Try it:** `bash cluster/ops/billed_sync.sh --dry-run` prints the summary and writes nothing. It makes one Cost Explorer call.
+4. **Publish:** run it without `--dry-run`. The object must be publicly readable, like the status feeds.
+5. **Schedule it daily.** The dashboard picks the file up within 5 minutes.
 
 ## What is published
 
@@ -32,6 +40,10 @@ Google's setup page describes console steps only, so this is done by hand.
 - **Roles:** Billing Account Costs Manager on the billing account, BigQuery User on the project.
 
 Until it has data, the Google side shows "not set up".
+
+## Checked against the real account
+
+On 2026-12-23 one dry run returned **$48.36** for AWS since 2026-12-01. The account's own AWS budget read $48.364 hours earlier, so the two agree. The run also found a bug in the merged Cost Explorer filter (`Dimension` should be `Dimensions`); the stand-in test had the same mistake, so it never failed. Both are fixed here.
 
 ## Known limits
 
