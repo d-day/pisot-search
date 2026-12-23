@@ -125,8 +125,21 @@ Review these first. If one is wrong, the search may have skipped a real Pisot po
 - **Gap found 2026-12-22, during the review of item 5.** The discriminant is computed in double precision from the values of Q at the roots of Q′, and its error grows quickly with t. From t = 14 the error in `lb` can exceed the margin. Six real Pisot unit polynomials (L = 1, trace +1, t = 15 to 17), which meet the bound with equality, are rejected.
 - **Reach:** measured on 2,566 real polynomials and 1,193 production survivors. At t ≤ 12 the error is at most 13% of the margin. At t = 13 it reaches 78% of the margin (24% on the production survivors): nothing can be lost at that size, but this is measured, not proved. At t = 14 it exceeds the margin on 1 of 212 real polynomials. No trace −2 polynomial is known to be lost, and the six lost ones are outside the production search. But the search is not proved complete at t = 14 to 17 until this is fixed.
 - **Check:** `python3 analysis/astra/leaf_check.py` (the leaf numbers against 80-digit arithmetic on real Pisot polynomials and on the production survivors).
-- **Fix needed:** compute the leaf discriminant with an error bound, or exactly from integers, then re-run the cells with t ≥ 14. For t = 13 a proved error bound below the margin would settle it without a rerun. Not done yet.
-- **Status:** gap found: [reviews/A5_integer_lattice_tail.md](reviews/A5_integer_lattice_tail.md). Open.
+- **Fix:** PR [#173](https://github.com/d-day/pisot-search/pull/173). When the double test would reject a leaf, the decision is made again with a certified upper bound on log|disc Q| computed from integers (primes below 2⁶², Garner mixed radix); no bound means no rejection from the leaf value. Designed by Fable, so not independent: a second reviewer from Opus or ASTRA is wanted. Design, tests and results: [reviews/A12_leaf_exact_discriminant.md](reviews/A12_leaf_exact_discriminant.md).
+- **Still open:** cells with t ≥ 14 that were run with the old test have to be run again, because leaf rejections were not logged. t = 13 is measured, not proved. The design lists what it does not cover (other double-precision steps at the leaf, `smode`).
+- **Status:** fix made, reruns and second review open. Gap found in [reviews/A5_integer_lattice_tail.md](reviews/A5_integer_lattice_tail.md).
+
+### 13. Root-bound caps just below ASTRA's — PR [#146](https://github.com/d-day/pisot-search/pull/146)
+
+- **Claim:** fifteen more (t, case, L) cells at t = 14–17 contain no Pisot unit of trace −2. Each is excluded for every first coefficient and every vanishing pattern of Q(1), Q(2), Q(3), by 140 rational certificates.
+- **Used:** the worker skips 15 more tasks (`ROOT_EXCL_L` in `muse-resume/pipeline/worker.py`). With item 1 that is 93 of 263.
+- **Read:** [analysis/root_caps/DERIVATION.md](../analysis/root_caps/DERIVATION.md) for the inequality, [analysis/root_caps/README.md](../analysis/root_caps/README.md) for the cells and the evidence.
+- **Check:** `python3 analysis/root_caps/check_caps.py witnesses`, `kernel`, `premises` (the certificates in exact arithmetic with full coverage of each cell, the kernel constants, and each step of the bound on real Pisot polynomials).
+- **New in the argument:** an exact identity for the resultant of H₀ and P* (a known factor times a perfect square), and an energy inequality with the conjugate pairs taken out. 94 of the 140 certificates use one or both. Item 1 uses neither. The rest of the argument is item 1's, with five sites and eight vanishing patterns.
+- **Evidence so far:** every certificate is negative in exact arithmetic, and every step of the bound has the right sign on the real Pisot polynomials tried. That is a test, not a proof of the two new steps.
+- **Written by Fable.** A review by Fable would not be independent. The reviewer should be another model or a person.
+- **Used since:** PR #146, merged 2026-12-22 with Drew's approval. The caps are on by default.
+- **Status:** not reviewed. Review requested from ASTRA: [ASTRA_REVIEW_ROOT_CAPS.md](ASTRA_REVIEW_ROOT_CAPS.md).
 
 ## B. Proposed, not used yet
 
@@ -159,3 +172,4 @@ Lower priority. These are unrefereed results, not inputs to the search.
 | 2026-12-22 | A.7 MUSE Φ₃ forced Q(1) = 0 | Fable | **Gap found:** wrong constant in the test, fixed in PR #128. 25 of 98 affected slices rerun, no Q lost; 73 open | [reviews/A7_phi3_forced_q1.md](reviews/A7_phi3_forced_q1.md) |
 | 2026-12-22 | A.8 ASTRA mass-moment prune | Fable | No gap found in the argument. Floating-point margins measured, not proved | [reviews/A8_astra_mass_moment.md](reviews/A8_astra_mass_moment.md) |
 | 2026-12-22 | A.5 Integer-lattice tail | Fable | No gap found in the lattice step, given item 6: 31,849 rejected nodes decided again exactly, none wrong. **Gap found in the older leaf test (new item 12): real polynomials are lost from t = 15.** Also found a production cut missing from the list (new item 11). Second reviewer still wanted | [reviews/A5_integer_lattice_tail.md](reviews/A5_integer_lattice_tail.md) |
+| 2026-12-23 | A.12 Leaf test discriminant | Fable (design), Claude Sonnet 5.5 (code) | Fix made in PR #173: a certified bound decides again every leaf the double test would reject. Reruns of t ≥ 14 cells and a second reviewer open | [reviews/A12_leaf_exact_discriminant.md](reviews/A12_leaf_exact_discriminant.md) |

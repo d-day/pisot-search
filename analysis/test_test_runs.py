@@ -598,6 +598,14 @@ def test_checker_run_bookkeeping():
     caps = check_run.walk_caps_from({'PISOT_TEST_WALK_CAP_B': '0'})
     assert caps['B'] == 0 and caps['A'] > 0, caps
     assert check_run.walk_caps_from({'PISOT_TEST_WALK_CAP_B': '0'}, cap_b=50)['B'] == 50
+    assert check_run.budget_from({}, 'MAX_NODES', 20) == 20
+    assert check_run.budget_from({'PISOT_TEST_MAX_NODES': ' 200000000 '}, 'MAX_NODES', 20) == 200000000
+    for bad in ('0', '-5', '2e8', 'x'):
+        try:
+            check_run.budget_from({'PISOT_TEST_LATE_CAP': bad}, 'LATE_CAP', 20)
+            raise AssertionError(bad)
+        except SystemExit as e:
+            assert 'PISOT_TEST_LATE_CAP' in str(e), e
     kw = check_run.solver_kwargs('B', 20, 300, caps)
     assert kw['use_astra'] is False and kw['astra_cap'] is None, kw
     assert 'use_astra' not in check_run.solver_kwargs('A', 20, 300, caps)

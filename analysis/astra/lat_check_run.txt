@@ -28,7 +28,7 @@ smallest (exact least value of the linear rows - tail penalty used): 2.089e-13
 largest rounding in the rows and in y = y0 + y1 X, as a share of the allowance: 2.459e-02
 largest rounding in the sum over fixed unknowns, as a share of the allowance: 1.898e-05
 stored basis, largest departure from orthonormal: 1.029e-15
-135 s
+83 s
 exit 0
 == python3 analysis/astra/lat_check.py broken --stride 12
 search radius a quarter of the right one: 4913 rejected nodes decided again, 1024 found wrong
@@ -36,25 +36,9 @@ tail penalty subtracted three times: 4746 rejected nodes decided again, 451 foun
 only the nearest integer tried at each level: 4029 rejected nodes decided again, 712 found wrong
 quadratic rows allowed a quarter of the right total: 4042 rejected nodes decided again, 633 found wrong
 0 of 4 broken versions went unnoticed
-462 s
+209 s
 exit 0
 == python3 analysis/astra/lat_check.py planted
-LOST with and without the lattice step (another test rejects it) B1 pinned trace 1 [1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, -1]
-LOST with and without the lattice step (another test rejects it) B1 window trace 1 [1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, -1]
-LOST with and without the lattice step (another test rejects it) B0 pinned trace 1 [1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, -1]
-LOST with and without the lattice step (another test rejects it) B0 window trace 1 [1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, -1]
-LOST with and without the lattice step (another test rejects it) A1B0 pinned trace 1 [1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, -1]
-LOST with and without the lattice step (another test rejects it) A1B0 window trace 1 [1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, -1]
-LOST with and without the lattice step (another test rejects it) B1 pinned trace 1 [1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, -1]
-LOST with and without the lattice step (another test rejects it) B1 window trace 1 [1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, -1]
-LOST with and without the lattice step (another test rejects it) B0 pinned trace 1 [1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, -1]
-LOST with and without the lattice step (another test rejects it) B0 window trace 1 [1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, -1]
-LOST with and without the lattice step (another test rejects it) A1B0 pinned trace 1 [1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, -1]
-LOST with and without the lattice step (another test rejects it) A1B0 window trace 1 [1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, -1]
-LOST with and without the lattice step (another test rejects it) A0 pinned trace 1 [1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 1]
-LOST with and without the lattice step (another test rejects it) A0 window trace 1 [1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 1]
-LOST with and without the lattice step (another test rejects it) B1 pinned trace 1 [1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, -1]
-LOST with and without the lattice step (another test rejects it) B1 window trace 1 [1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, -1]
      2564  real Pisot unit polynomials with t >= 6
       735    case B0
       751    L = 3
@@ -63,7 +47,7 @@ LOST with and without the lattice step (another test rejects it) B1 window trace
     30861  nodes it rejected
      3745  runs, pinned
      3745    lattice step called in a pinned run
-     3737    polynomial printed, pinned
+     3745    polynomial printed, pinned
     25578  rejected nodes decided again
      3046    t = 6
     19594    with 2 unknown coefficients
@@ -71,7 +55,7 @@ LOST with and without the lattice step (another test rejects it) B1 window trace
     30150    rejected with the quadratic rows
      3745  runs, window
      3745    lattice step called in a window run
-     3737    polynomial printed, window
+     3745    polynomial printed, window
      3316    rejected by the tail penalty alone
      3358    no integer point within T + 1/2
       234    L >= 4
@@ -91,7 +75,6 @@ LOST with and without the lattice step (another test rejects it) B1 window trace
      1837    t = 13
      1731    t = 14
      1707    t = 15
-       16  LOST with and without the lattice step (another test rejects it)
      1615    t = 16
      1056    t = 17
    737833  integer points listed and summed exactly
@@ -100,5 +83,5 @@ smallest (exact least value of the linear rows - tail penalty used): 0.000e+00
 largest rounding in the rows and in y = y0 + y1 X, as a share of the allowance: 1.562e-01
 largest rounding in the sum over fixed unknowns, as a share of the allowance: 4.722e-07
 stored basis, largest departure from orthonormal: 1.051e-15
-1063 s
-exit 1
+747 s
+exit 0
