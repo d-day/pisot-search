@@ -2,10 +2,14 @@
 Draws the coverage heat map in the layout of the dashboard (rows t, columns L, four squares per cell:
 A0 A1 on top, B0 B1 below) from summary.json (summarise.py).  A picture of what the checker reported,
 nothing more: "computed, unreviewed"."""
-import sys, json, html
+import sys, json, html, os
 S = json.load(open(sys.argv[1]))
 prod, sq = S['prod'], S['squares']
 TS = sorted(int(t) for t in prod); LS = list(range(2, 16)); CASES = ('A0', 'A1', 'B0', 'B1')
+# zoomed picture of some rows: HEATMAP_T=15  HEATMAP_L=6-11  (cells are bigger and every square carries its case label)
+ZOOM = bool(os.environ.get('HEATMAP_T') or os.environ.get('HEATMAP_L'))
+if os.environ.get('HEATMAP_T'): TS = [int(x) for x in os.environ['HEATMAP_T'].split(',')]
+if os.environ.get('HEATMAP_L'): a_, b_ = os.environ['HEATMAP_L'].split('-'); LS = list(range(int(a_), int(b_) + 1))
 def state(t, case, L):
     """(kind, entry): kind in prod / new / newp (closed, re-check not passed yet) / part / none; 'both' = prod and closed again here"""
     p = prod[str(t)].get(case); e = sq.get(str(t), {}).get(case, {}).get(str(L))
@@ -49,6 +53,7 @@ for t in TS:
                 if e['branches_after']: left.append((t, L, c, e))
             else: tip += 'not attempted'
             style = ' style="--f:%.3f"' % (0.18 + 0.62 * frac) if k == 'part' else ''
+            if ZOOM: txt = '<b>%s</b>%s' % (c, ('<u>%s</u>' % txt) if txt else '')
             out.append('<i class="s %s"%s title="%s">%s</i>' % (k, style, html.escape(tip), txt))
         allx = all(k in ('prod', 'both', 'new', 'newb', 'newp', 'oor') for k in kinds) and any(k != 'oor' for k in kinds)
         # was the cell already excluded in all four squares by the production tables (A1 at t = 17 is out of their range)?
@@ -94,7 +99,12 @@ page = """<!doctype html><html><head><meta charset="utf-8"><title>New root-level
 .lg .k i{background:var(--sq);border-radius:2px;font-style:normal;text-align:center;line-height:12px}
 .note{color:var(--mu);font-family:var(--font-sans,system-ui,sans-serif);font-size:12px;line-height:1.45;margin-top:6px}
 .note b{color:var(--fg);font-weight:600}
-</style></head><body><div class="hm">
+.z .r{min-width:0}.z .t{flex:0 0 74px;font-size:13px}.z .t span{font-size:11px}
+.z .c{flex:0 0 92px;height:92px;margin:3px;gap:3px}.z .h .c{height:auto}
+.z .s{display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:5px;font-size:11px;line-height:1.15}
+.z .s b{font-weight:600;font-size:12px}.z .s u{text-decoration:none;font-size:17px;font-weight:700}
+.z .xn{stroke-width:5;opacity:.42}.z .xo{stroke-width:3;opacity:.38}.z .s b,.z .s u{text-shadow:0 0 4px rgba(0,0,0,.8)}
+</style></head><body><div class="hm@@zoomcls@@">
 <div class="wrap">@@head@@@@rows@@</div>
 <div class="lg">
 <span><span class="k"><i>A0</i><i>A1</i><i>B0</i><i>B1</i></span>the four squares of a cell</span>
@@ -106,10 +116,10 @@ page = """<!doctype html><html><head><meta charset="utf-8"><title>New root-level
 <span><i class="s part" style="--f:.6"></i>reduced, not closed (number = branches left)</span>
 <span><i class="s none"></i>not attempted</span>
 </div>
-<div class="note"><b>@@nsq@@ squares newly closed; @@ncell@@ cells gain a ✕</b> (the thick ones).@@pendnote@@
-@@near@@ Computed, unreviewed: nothing here is in the production caps. At t = 17 the A1 square is degree 38 and outside the search range: as on the dashboard it is hatched, and the ✕ does not wait for it. Hatching shows the production caps even where this search leaves branches (t = 17: A0 at L = 11, B1 at L = 10).</div>
+@@notebegin@@<div class="note"><b>@@nsq@@ squares newly closed; @@ncell@@ cells gain a ✕</b> (the thick ones).@@pendnote@@
+@@near@@ Computed, unreviewed: nothing here is in the production caps. At t = 17 the A1 square is degree 38 and outside the search range: as on the dashboard it is hatched, and the ✕ does not wait for it. Hatching shows the production caps even where this search leaves branches (t = 17: A0 at L = 11, B1 at L = 10).</div>@@noteend@@
 </div></body></html>"""
-subst = dict(head=head, rows=''.join(rows),
+subst = dict(zoomcls=' z' if ZOOM else '', notebegin='<!--' if ZOOM else '', noteend='-->' if ZOOM else '', head=head, rows=''.join(rows),
     newb='<span><i class="s newb"></i>new together with the baseline\'s certificates (t = 14)</span>' if nsq['newb'] else '',
     pend='<span><i class="s newp"></i>new, re-check not finished</span>' if nsq['newp'] else '',
     nsq=str(nsq['new'] + nsq['newb']), ncell=str(ncell['new']),

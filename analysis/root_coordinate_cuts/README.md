@@ -77,12 +77,15 @@ Section 5 gives the barrier at the root level and what I would try next.
 Beyond t = 14 the same code closes whole squares of the dashboard heat map that the production
 caps leave open (picture: [certs/heatmap_new_exclusions.html](certs/heatmap_new_exclusions.html)):
 
-| t | squares newly closed here | cells that gain a ✕ on the heat map | production squares closed again here | nearly closed: branches (mask, A_1) left |
-|---|---|---|---|---|
-| 14 | L = 8: A0, B0, B1<br>L = 7: A0 (with the baseline, see below), A1, B0, B1 | L = 8, L = 7 | L = 9: all four<br>L = 8: A1 | – |
-| 15 | L = 9: A0, B0<br>L = 8: A0, A1, B0, B1<br>L = 7: B1 | L = 9, L = 8 | L = 9: A1, B1 | L = 7: A0 7, A1 1, B0 2 |
-| 16 | L = 10: B0<br>L = 9: A0, B0<br>L = 8: B1 | L = 10 | L = 11: all four<br>L = 10: A0, A1, B1 | L = 9: A1 2, B1 1<br>L = 8: A0 7, A1 4, B0 2 |
-| 17 | L = 11: A1<br>L = 10: A0, B0 | L = 10 | L = 11: B0, B1 | L = 10: A1 1 |
+![t = 14, L = 6 to 11](certs/map_t14.png)
+
+![t = 15, L = 6 to 11](certs/map_t15.png)
+
+![t = 16, L = 6 to 11](certs/map_t16.png)
+
+![t = 17, L = 6 to 11](certs/map_t17.png)
+
+One picture per t, columns L = 6 to 11, every square labelled with its case. Gold: newly closed here and re-checked exactly. Teal outline on hatching: closed by the production caps and closed again here. Green with a number: reduced, with that many branches left. Hatched grey: production caps only. The ✕ is drawn faintly so the labels stay readable.
 
 21 squares are newly closed and 6 cells gain a ✕. Two of them need a qualification:
 
