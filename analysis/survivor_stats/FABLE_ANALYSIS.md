@@ -254,3 +254,66 @@ is elementary; whether the family prunes enough to matter is unknown. No experim
 | `probe_A_*.jsonl`, `probe_B_*.jsonl`, `probe_report.py/.txt`, `route_B.py/.txt` | probe data and tables |
 | `walk_profile.py/.txt` | walk width per level and leftover candidates |
 | `verify_ext_EXPERIMENT.py`, `ext_walk_test.py`, `ext_walk_test_run*.txt` | the extended-walk experiment (section 4.1), added in the stacked draft PR *Extended case A walk*. **Not production, not reviewed.** |
+
+## 8. Candidate cuts (follow-up, 2026-12-22)
+
+*Question: does this data point to new exclusions at enumeration time? Short answer: the survivor
+rows mostly do not; the cell table points to one place. Nothing here was tested. I did not read the
+in-tree ASTRA moment prune (`astra_*` in `enum_q.c`, review A8), so overlap with it is unchecked.*
+
+**Why the survivor rows are weak evidence for cuts.** A survivor is a leaf that passed AM-GM. Cuts
+save internal nodes. The dataset has no per-prefix node counts and no rejected leaves, so it cannot
+show where the tree is wasteful, except through `cells.csv`.
+
+**Measured from `cells.csv` (t = 13).** Case A δ1 cells account for 64% of the recorded core-seconds
+(3.89M of 6.03M). A13 δ1 L6, L7, L8 alone take 3.50M (58%) and yield 5, 0, 0 survivors. L7 and L8 have
+the same Q counts as B13 δ0 L7 and L8 (6,724 and 3), so I read them as the shared A1/B0 tree
+(inferred, not checked in the logs). That tree visits 1.7·10¹¹ nodes per cell: 25 million nodes per
+leaf at L7, 57 billion per leaf at L8. Every one of those leaves is then settled by the Astra walk in
+a median of 1 to 12 prefixes (recorded inline counts, B13 δ0 L7).
+
+### C1. Prefix form of the walk's first levels, for high-L B δ0 / A δ1 (plausible; untested)
+
+The leaf walk kills these Q within a few levels, while the tree spends 10⁷ to 10¹⁰ nodes reaching each
+one. The walk's level-n test needs q₁…q₍ₙ₊₁₎ exactly, plus leaf-only quantities (resultants of Q with
+2s ± Tₙ, the discriminant term, Q(0)). A prefix version replaces the leaf-only quantities by certified
+bounds from the prefix, which is what the energy-LP machinery already produces. Sound if the bounds
+are certified in the right direction: plausible, since the walk conditions are necessary conditions
+(item A.2) and only the bounding step is new. What it could cut: up to the 3.5M core-seconds above at
+t = 13, and the corresponding cells at t = 14 (B14 δ0 L7–8, A14 δ1 L6–7). To establish: (1) for the
+6,727 leaves of B13 δ0 L7–8, record the level and the test that kills each; (2) check which inputs of
+that test are prefix-determined; (3) compare with what the in-tree ASTRA prune already does and at
+what budget; (4) derive and review the bound. Step 1 is minutes of compute.
+
+### C2. Whole-cell cap for the top L of each row (plausible as a target; no certificate)
+
+B13 δ0 L8 has 3 Q lines, B12 δ0 L7 has 1, and all are EMPTY. A cap would remove the most expensive
+cell of each row. The data only shows the cell is empty of Pisot polynomials after search; a cap needs
+a certificate over the whole window, which is the same mathematics as C1 applied at depth 0–1. The
+existing cap certificates evidently did not reach these cells.
+
+### C3. A bound in s that cuts the top q₁ columns (doubtful)
+
+I do not believe one exists beyond what the tree already applies. The top columns are populated by Q
+that pass AM-GM, so excluding them needs lattice information about P, not an inequality in s. The
+window's upper end is where AM-GM itself fails, and the tree already enforces that from the first
+coefficient. A walk-style integrality argument is exact from the prefix alone only when 4s/L < 1, and
+no survivor lives in such a column.
+
+### C4. Tighter in-tree bound for case A δ1 at L = 4–6 (sound family; gain unknown)
+
+A13 δ1 L4, L5, L6 emit 54,554, 53,769 and 36,900 Q lines, of which 1.4%, 0.5% and 0.01% pass the leaf
+AM-GM filter. The leaf test is far stronger than whatever let those lines through. Closing that gap in
+the tree uses the same proven AM-GM family, so soundness is not the issue; whether it removes nodes or
+only leaves is unknown. To establish: dump the rejected leaves with their LB/F0 margin and the depth at
+which the in-tree bound was last below F0.
+
+### C5. Extended case A walk (4.1) and support-aware cuts (4.2) as enumeration prunes (no)
+
+Both need the complete Q (its roots, or P's forced second half). They are leaf tests. They cannot
+prune a prefix, so they stay verifier steps.
+
+### For t = 14
+
+The pattern predicts that A14 δ1 L6–7 and B14 δ0 L7–8 dominate the row's cost while producing almost
+no case A survivors. C1 is the only candidate here aimed at that cost.
