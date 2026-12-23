@@ -739,10 +739,27 @@ def test_dashboard_draws_a_program_run():
         assert _quad(line, cells[2]) == 'active-gcp', line
         assert _quad(line, ('A', 14, 0, 9)) == 'faint', line
         (box,) = page['boxes']
-        assert box['meta'].endswith('2/3 cells · 24/30 steps'), box['meta']
+        assert box['meta'].endswith('24/30 steps · 2/3 cells done'), box['meta']
         html = box['html']
-        assert 'class="stage bad">Steps<b>24/30</b>' in html and 'Now<b>bench-l2-B1-L6-c10</b>' in html, html
-        assert '2 min 5 s' in html and 'about 30 s left' in html and 'Survivors' not in html, html
+        assert 'class="stage bad">Steps<b>24/30</b>' in html, html
+        # A long step name gets the smaller type; before the end it is a status, not a verdict.
+        assert 'class="stage long">Step now<b>bench-l2-B1-L6-c10</b>' in html, html
+        assert 'Elapsed<b>2 min 5 s</b><em>about 30 s left' in html and 'Status<b>running</b>' in html, html
+        assert 'Verdict' not in html and 'Survivors' not in html, html
+        # What belongs to the proof's search does not appear: action marks, the peak band,
+        # survivor marks, the event key, columns the run has no cell in.
+        for gone in ('action-slot', ' peak', '🟢', '☠', 'event-key', 'claim'):
+            assert gone not in html, (gone, html)
+        assert re.findall(r'class="colhead"[^>]*>(\d+)<', html) == ['6', '7'], html
+        assert '<span class="pct full">2/3</span>' in html and ' steps</span>' in html, html
+        assert 'Program run · <span class="test-name">' in html and 'Testing Checkpoints' not in html, html
+        # When it has ended, the box gives a verdict and the total time.
+        with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+            json.dump({'work': 'program', 'total': 30, 'done': 30, 'failed': 0, 'cells': 3, 'cells_done': 3,
+                       'now': '', 'sec': 43.0, 'eta_sec': 0, 'result': 'passed'}, f)
+        page, = render({'now': NOW, 'gcp': n.feed(NOW)})
+        html = page['boxes'][0]['html']
+        assert 'Verdict<b>passed</b>' in html and '<em>in all</em>' in html and 'Status' not in html, html
     print('[ok] dashboard: a program run shows its cells, a failed one in red, and its steps')
 
 
