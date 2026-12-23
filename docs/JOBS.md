@@ -20,8 +20,8 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
 ```
 
 * **A job is a test unless you say `--proof`.** A proof job also has to name its queue.
-* **Starting a job starts no machine.** Use `cluster/ops/start.sh`. The command says when no
-  node that could take the job has reported lately.
+* **Starting a job starts no machine,** unless you add `--wake N` (see "Wake nodes"). Otherwise use
+  `cluster/ops/start.sh`. The command says when no node that could take the job has reported lately.
 * **A new test job needs `--what`, `--learn` and `--series`,** in plain English for the dashboard
   (`docs/TEST_RUNS.md`). The examples here leave them out.
 * **`--alone`** gives the whole job to one node, for benchmarks. Otherwise nodes share the cells.
@@ -40,6 +40,38 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
 * **`--survivors <file>`** makes a checker run: known survivors go to the verifier, no search.
 * **Settings are fixed once a job exists.** To search something else, use a new id. Priority,
   nodes, the note and the description can change.
+
+## Wake nodes
+
+```
+python3 cluster/ops/job.py start bench-1 --t 9 ... --wake 2       # queue it, then start up to 2 nodes
+python3 cluster/ops/job.py wake bench-1 --dry-run                 # what would start, for a queued job
+python3 cluster/ops/evaluate.py run cut-7 ... --wake 1
+```
+
+Without `--wake` nothing starts a machine. With it, this command runs once on your machine, shows each
+node with its price and what it decided, and asks before starting anything (`--yes` skips the question).
+Nothing runs in the background. Nodes power themselves off after the grace period, so nothing here stops one.
+
+A node is started only if all of these hold. Anything unreadable means no.
+
+* **Opted in:** its cluster file has `WAKE=auto`. This PC's own node is never started.
+* **Not parked by a person:** a marker the node wrote itself for "out of work", "idle" or "job done" is fine.
+  A person's marker, a budget cap, a crash loop and a failed self-test keep it off. `start.sh` clears a marker.
+* **Powers off when idle:** its last report to the job list says so. A held node, or one that has never reported,
+  is skipped: start it once with `start.sh` so it reports.
+* **Budget:** its feed can be read and is under 95% of its budget, and the budget is set and at most $15.
+
+Limits: at most 2 nodes per command, 1 for an `--alone` job. Nodes already on or starting count toward the number.
+The cheapest node goes first. The command refuses if the fleet's modelled spend plus the starting nodes' remaining
+budgets would pass $100, and warns past $80. That spend is the nodes' own total since deploy, not the working total.
+
+* **A node stays on** if its `node.env` was changed after its last report (for example it was held), or it has a
+  `stay_up` file. It then runs until its budget cap.
+* **A job queued while a node powers off** finds it counted as up. Run `job.py wake <id>` again.
+* **Every wake pays for a self-test.** That cost has not been measured.
+* **Parked markers do not stop AWS.** Only a watchdog reads them. Whether AWS restarts a persistent Spot request
+  after a stop from inside the node or from the API is documented as "no"; check it once before relying on it.
 
 ## What a node does
 

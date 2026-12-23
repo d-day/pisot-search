@@ -517,6 +517,19 @@ class Rules(unittest.TestCase):
         x.refresh()
         return x
 
+    def test_the_report_says_whether_the_node_powers_off_when_idle(self):
+        sent = []
+        for env, want in (({}, True), ({'PISOT_POWEROFF_WHEN_IDLE': '0'}, False),
+                          ({'PISOT_HOLD': '1'}, False), ({'PISOT_IDLE_GRACE_MIN': '10'}, True)):
+            x = self.loop()
+            x.env = env
+            x.store.report = lambda node, what: sent.append(what) or True
+            x.reported = (None, 0)
+            x.report()
+            self.assertEqual(sent[-1]['idle_poweroff'], want, env)
+        self.assertEqual(sent[-1]['grace_min'], 10)
+        self.assertEqual(sent[0]['grace_min'], 30)
+
     def test_order(self):
         x = self.loop(job('new', created_ts=9), job('old', created_ts=2), job('top', created_ts=10, priority=1),
                       job('off', state='stopped', priority=9), job('else', nodes=['n2'], priority=9))
