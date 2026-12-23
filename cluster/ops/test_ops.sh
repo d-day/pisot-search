@@ -305,6 +305,11 @@ check "wait fails if the run did not complete"    bash -c "[ $rc != 0 ] && grep 
 echo '{"case":"A","t":11,"delta":0,"L":3}' >> "$RD/results.jsonl"
 out="$(ops test.sh t-local wait)"; rc=$?
 check "wait ends when every cell is done"         bash -c "[ $rc = 0 ] && grep -q 't11-x: complete' <<<'$out'"
+echo '{"passed": false}' > "$RD/recheck_result.json"; out="$(ops test.sh t-local wait)"; rc=$?
+check "wait: a recheck that did not pass fails, cells or not" bash -c "[ $rc != 0 ] && grep -q 'did not pass' <<<'$out'"
+echo '{"passed": true}' > "$RD/recheck_result.json"; out="$(ops test.sh t-local wait)"; rc=$?
+check "wait: a passed recheck is complete"         bash -c "[ $rc = 0 ] && grep -q 't11-x: complete' <<<'$out'"
+rm -f "$RD/recheck_result.json"
 ops start.sh t-local >/dev/null; reset; out="$(ops test.sh t-local end)"
 check "end drains the run"                        logged 'USR1 pisot-node'
 check "end removes the test settings"             test ! -e "$OV" -a ! -e "$DROP"
@@ -387,6 +392,15 @@ out="$(ops test.sh t-gcp wait)"; rc=$?
 check "wait copies the run here and prints its report" bash -c "[ $rc = 0 ] && grep -q '# Test run chk-1' <<<'$out' && test -s '$T/home/pisot-test-runs/chk-1/report.md'"
 echo '2 3 1 1' > "$T/cprog"; out="$(ops test.sh t-gcp wait)"; rc=$?
 check "wait fails if the run ended unfinished"     bash -c "[ $rc != 0 ] && grep -q '2/3' <<<'$out'"
+# wait on a recheck run: its verdict decides, not the group count (cloud) or the cell count (a failed cell stays open)
+echo running > "$T/state"; echo '1|rck-1|0|0.7' > "$T/cinfo"; echo '3 3 1 1' > "$T/cprog"
+for verdict in true false; do
+  rm -rf "$T/rundir"; mkdir -p "$T/rundir"; echo '# Test run rck-1' > "$T/rundir/report.md"
+  echo "{\"passed\": $verdict}" > "$T/rundir/recheck_result.json"; tar -czf "$T/run.tgz" -C "$T/rundir" .
+  rm -rf "$T/home/pisot-test-runs/rck-1"; out="$(ops test.sh t-gcp wait)"; rc=$?
+  if [ $verdict = true ]; then check "wait: a passed recheck exits 0"  bash -c "[ $rc = 0 ] && grep -q '# Test run rck-1' <<<'$out'"
+  else check "wait: a failed recheck exits non-zero, with its report" bash -c "[ $rc != 0 ] && grep -q '# Test run rck-1' <<<'$out' && grep -q 'did not pass' <<<'$out'"; fi
+done
 reset; out="$(ops test.sh t-gcp end)"
 check "end drains the run"                         logged 'USR1 pisot-node'
 check "end removes the test settings"              logged 'rm -f /var/lib/pisot/data/test.env /etc/systemd/system/pisot-node.service.d/test-run.conf'

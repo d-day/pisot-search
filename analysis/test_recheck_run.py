@@ -86,7 +86,7 @@ class Inputs(unittest.TestCase):
 
 
 class State(unittest.TestCase):
-    def make(self, d, run_dir, checker='sha-a', write=True):
+    def make(self, d, run_dir, checker='sha-a', write=True, recheck_sha='r1'):
         os.makedirs(os.path.join(run_dir, 'ckpt'), exist_ok=True)
         files = []
         for m in range(3):
@@ -94,7 +94,7 @@ class State(unittest.TestCase):
             files.append([touch(d, name, 'x' * (m + 1)) if write else os.path.join(d, name)])
         planned = [((14, 'A0', 8, m), files[m]) for m in range(3)]
         cells = [('A', 14, 0, 8)] * 3
-        return rr.Run(run_dir, planned, cells, None, checker)
+        return rr.Run(run_dir, planned, cells, None, checker, None, recheck_sha)
 
     def test_cell_finishes_when_all_groups_pass_and_never_reports_a_find(self):
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as rd:
@@ -139,6 +139,7 @@ class State(unittest.TestCase):
             self.assertEqual(sorted(again.result), [0, 1])
             other = self.make(d, rd, checker='sha-b')               # another checker: everything is redone
             self.assertEqual(other.result, {})
+            self.assertEqual(self.make(d, rd, recheck_sha='r2').result, {})   # another recheck.py: the same
             touch(d, 'root_t14_A0_L8_m0_x.jsonl', 'changed file, other size')
             self.assertEqual(sorted(self.make(d, rd, write=False).result), [1])  # a changed input is redone
             touch(d, 'root_t14_A0_L8_m0_x.jsonl', 'y')                            # same size as the first run's file...

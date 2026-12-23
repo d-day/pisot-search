@@ -160,7 +160,8 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
     recheck = run.get('work') == 'recheck'
     survivors = run.get('work') == 'survivors'
     certs = run.get('work') == 'certs'
-    finished = os.path.exists(os.path.join(run_dir, 'finished')) or row['complete']
+    finished = (os.path.exists(os.path.join(run_dir, 'finished')) or row['complete']
+                or (recheck and os.path.exists(os.path.join(run_dir, 'recheck_result.json'))))   # failed cells stay open
     ended = ''
     try:
         with open(os.path.join(run_dir, 'ended')) as f:

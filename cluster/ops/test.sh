@@ -189,6 +189,19 @@ do_start() {
   say "Follow it: test.sh $CLUSTER wait     Finish: test.sh $CLUSTER end"
 }
 
+# "1" or "0" for a finished recheck run's verdict (recheck_result.json "passed"), "none" for any other
+# run or one that has not ended. For a recheck run this decides what `wait` says, not the cell count:
+# a cell with a failed group stays open on purpose, and the cloud count of groups includes failed ones.
+recheck_passed() {  # run folder
+  python3 - "$1" <<'PY' 2>/dev/null || echo none
+import json, os, sys
+try:
+    print(1 if json.load(open(os.path.join(sys.argv[1], 'recheck_result.json'))).get('passed') else 0)
+except (OSError, ValueError, AttributeError):
+    print('none')
+PY
+}
+
 do_wait() {
   local id p last=""; id="$(overlay_id)"
   [ -n "$id" ] || die "$CLUSTER: no test run is set up"
@@ -200,6 +213,12 @@ do_wait() {
     [ "$st" = stopped ] && break
     sleep "$POLL"
   done
+  local rv; rv="$(recheck_passed "$(run_dir "$id")")"
+  if [ "$rv" != none ]; then
+    [ -s "$(run_dir "$id")/report.md" ] && cat "$(run_dir "$id")/report.md"
+    [ "$rv" = 1 ] || die "$id: the recheck did not pass or did not finish; see report.md and $NODE/data/worker.log"
+    say "$id: complete"; return 0
+  fi
   [ "${p#* }" -gt 0 ] && [ "${p% *}" = "${p#* }" ] || die "$id: the node stopped before the run was complete; see $NODE/data/worker.log"
   [ -s "$(run_dir "$id")/report.md" ] && cat "$(run_dir "$id")/report.md"
   say "$id: complete"
@@ -371,6 +390,11 @@ c_wait() {
   c_collect "$id"
   [ -s "$TEST_RUNS_DIR/$id/report.md" ] && { echo; cat "$TEST_RUNS_DIR/$id/report.md"; echo; }
   say "$CLUSTER: stays on for the minutes --keep gave, so another test.sh $CLUSTER start begins at once; then it powers itself off with its own settings. To power it off now: test.sh $CLUSTER end"
+  local rv; rv="$(recheck_passed "$TEST_RUNS_DIR/$id")"
+  if [ "$rv" != none ]; then
+    [ "$rv" = 1 ] || die "$id: the recheck did not pass or did not finish ($d/$t groups ran); see report.md and worker.log"
+    return 0
+  fi
   [ "$d" -gt 0 ] && [ "$d" = "$t" ] || die "$id: the run ended before it was complete ($d/$t); see report.md and worker.log"
 }
 

@@ -113,8 +113,9 @@ def group_id(key):
 class Run:
     """Which groups are done, per cell, and what the dashboard is told."""
 
-    def __init__(self, run_dir, planned, cells, shadow, checker_sha, hashes=None):
+    def __init__(self, run_dir, planned, cells, shadow, checker_sha, hashes=None, recheck_sha=None):
         self.dir, self.planned, self.cells, self.shadow, self.checker = run_dir, planned, cells, shadow, checker_sha
+        self.recheck = recheck_sha        # recheck.py: the grouping and the reading of the checker's output
         self.hashes = hashes or {}        # path -> (size, sha256) of the input files, computed once
         self.by_cell = collections.OrderedDict()
         for i, (key, files) in enumerate(planned):
@@ -144,7 +145,7 @@ class Run:
                         take(r)
                         continue
                     i = index.get(r.get('group'))
-                    if i is not None and r.get('checker') == self.checker \
+                    if i is not None and r.get('checker') == self.checker and r.get('recheck') == self.recheck \
                             and r.get('files') == self._stamp(self.planned[i][1]):
                         self.result[i] = r['result']
 
@@ -165,7 +166,7 @@ class Run:
         key, files = self.planned[i]
         res = {k: v for k, v in res.items() if k != 'files'}
         with open(self.groups_path, 'a') as f:
-            f.write(json.dumps({'group': group_id(key), 'checker': self.checker,
+            f.write(json.dumps({'group': group_id(key), 'checker': self.checker, 'recheck': self.recheck,
                                 'files': self._stamp(files), 'result': res}) + '\n')
         self.result[i] = res
         cell = self.cells[i]
@@ -265,6 +266,10 @@ def main(argv=None):
         or worker._run_about().refusal(os.path.join(a.run_dir, 'run.json'), a.test_run)
     if refusal:
         raise SystemExit('ERROR: ' + refusal)
+    try:
+        os.remove(os.path.join(a.run_dir, 'recheck_result.json'))   # a resumed run must not show an old verdict
+    except OSError:
+        pass
     import certify2
     import recheck
     if not os.path.isdir(a.dir):
@@ -302,7 +307,7 @@ def main(argv=None):
     git_sha = worker._git_state(BASE)[0] or os.environ.get('PISOT_TEST_GIT_SHA') or None
     run_file = os.path.join(a.run_dir, 'run.json')
     details = worker.test_run_details(run_file, a.test_run)
-    run = Run(a.run_dir, planned, cells, shadow, checker_sha, hashes)
+    run = Run(a.run_dir, planned, cells, shadow, checker_sha, hashes, recheck_sha)
     worker.write_run_file(run_file, {
         'v': 1, 'run_id': a.test_run, 'work': 'recheck', **details,
         't_min': min(c[1] for c in cells), 't_max': max(c[1] for c in cells),
