@@ -78,7 +78,7 @@ def summarize(run_dir, machine=''):
             if e.get('outcome') == 'timeout':
                 t['timeouts'] += 1
                 t['lost_sec'] += sec
-        elif e['event'] == 'survivor_check':
+        elif e['event'] in ('survivor_check', 'cert_group'):
             sec, w, t = e.get('elapsed') or 0, work[cell_name(e)], per_t[e['t']]
             w[1] += sec
             w[2] += 1
