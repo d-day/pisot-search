@@ -1,0 +1,35 @@
+target: tier >= 1 (all 510,855 survivors)
+offset <= 4 (needs whole cell first)                       flagged   94527  TP  1167  FP   93360  FN    0  TN  416328  precision 0.012 recall 1.000
+offset <= 4 and delta = 1                                  flagged   48919  TP  1167  FP   47752  FN    0  TN  461936  precision 0.024 recall 1.000
+L*F0 >= 2.0                                                flagged  205005  TP  1167  FP  203838  FN    0  TN  305850  precision 0.006 recall 1.000
+L*F0 >= 2.3                                                flagged  113174  TP  1160  FP  112014  FN    7  TN  397674  precision 0.010 recall 0.994
+L*F0 >= 2.5                                                flagged   98381  TP  1155  FP   97226  FN   12  TN  412462  precision 0.012 recall 0.990
+L*F0 >= 3.0                                                flagged   30271  TP  1140  FP   29131  FN   27  TN  480557  precision 0.038 recall 0.977
+delta=1 and L*F0 >= 2.0                                    flagged  202526  TP  1167  FP  201359  FN    0  TN  308329  precision 0.006 recall 1.000
+delta=1, L<=5, (B: L*F0>=3 ; A: L*F0>=2)                   flagged   26735  TP  1167  FP   25568  FN    0  TN  484120  precision 0.044 recall 1.000
+same, B also needs |Q0|>=3                                 flagged   26151  TP  1161  FP   24990  FN    6  TN  484698  precision 0.044 recall 0.995
+
+target: tier 3 (LLL failed at 20M)
+case A                                                     flagged    1903  TP   101  FP    1802  FN    0  TN  508952  precision 0.053 recall 1.000
+case A, delta 1                                            flagged    1624  TP   101  FP    1523  FN    0  TN  509231  precision 0.062 recall 1.000
+case A, delta 1, L*F0 >= 2.3                               flagged     831  TP   101  FP     730  FN    0  TN  510024  precision 0.122 recall 1.000
+case A, delta 1, L<=4, L*F0 >= 2.3                         flagged     782  TP   101  FP     681  FN    0  TN  510073  precision 0.129 recall 1.000
+case A, delta 1, L<=4, L*F0 >= 2.3, |Q0|=1                 flagged     250  TP    66  FP     184  FN   35  TN  510570  precision 0.264 recall 0.653
+
+case B only, target tier >= 1
+B: L*F0 >= 2.5                                             flagged   97693  TP  1039  FP   96654  FN    0  TN  411259  precision 0.011 recall 1.000
+B: L*F0 >= 3.0                                             flagged   29769  TP  1039  FP   28730  FN    0  TN  479183  precision 0.035 recall 1.000
+B: L*F0 >= 3.4                                             flagged    4986  TP   798  FP    4188  FN  241  TN  503725  precision 0.160 recall 0.768
+B: delta=1, L<=5, L*F0 >= 3, |Q0| >= 3                     flagged   24942  TP  1033  FP   23909  FN    6  TN  484004  precision 0.041 recall 0.994
+
+within B13 d1 L3-4 region L*F0>=3: hard fraction by q2 rank quintile inside the (cell,q1) column
+  L3 q2 quintile 0: 27/44 = 0.614
+  L3 q2 quintile 1: 35/158 = 0.222
+  L3 q2 quintile 2: 126/559 = 0.225
+  L3 q2 quintile 3: 113/566 = 0.200
+  L3 q2 quintile 4: 56/188 = 0.298
+  L4 q2 quintile 0: 34/340 = 0.100
+  L4 q2 quintile 1: 168/1904 = 0.088
+  L4 q2 quintile 2: 217/2233 = 0.097
+  L4 q2 quintile 3: 192/2366 = 0.081
+  L4 q2 quintile 4: 23/332 = 0.069

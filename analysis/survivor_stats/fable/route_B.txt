@@ -1,0 +1,10 @@
+n = 200
+all                                n=200  walk cut at 2,000:  58  LLL >300k:  23  (both:  6)   walk-first 798 s   LLL-first 483 s
+L*F0 < 3                           n= 99  walk cut at 2,000:   1  LLL >300k:   0  (both:  0)   walk-first 25 s   LLL-first 79 s
+L*F0 >= 3                          n=101  walk cut at 2,000:  57  LLL >300k:  23  (both:  6)   walk-first 773 s   LLL-first 405 s
+L*F0 >= 3, L >= 4                  n= 62  walk cut at 2,000:  40  LLL >300k:   2  (both:  2)   walk-first 499 s   LLL-first 124 s
+L*F0 >= 3, L <= 3                  n= 39  walk cut at 2,000:  17  LLL >300k:  21  (both:  4)   walk-first 273 s   LLL-first 281 s
+L*F0 >= 3, L <= 3, |Q0| = 1        n= 18  walk cut at 2,000:   1  LLL >300k:  17  (both:  1)   walk-first 40 s   LLL-first 161 s
+L*F0 >= 3, L <= 3, |Q0| > 1        n= 21  walk cut at 2,000:  16  LLL >300k:   4  (both:  3)   walk-first 234 s   LLL-first 120 s
+L*F0 >= 3, |Q0| = 1 (any L)        n= 18  walk cut at 2,000:   1  LLL >300k:  17  (both:  1)   walk-first 40 s   LLL-first 161 s
+L*F0 >= 3, |Q0| > 1 (any L)        n= 83  walk cut at 2,000:  56  LLL >300k:   6  (both:  5)   walk-first 733 s   LLL-first 243 s

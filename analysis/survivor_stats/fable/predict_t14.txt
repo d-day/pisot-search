@@ -1,0 +1,41 @@
+case B, target tier >= 1 (n = 508952, hard = 1039)
+B: L*(F0 - endpoint floor) >= 1.5              flagged   40960  TP  1037  FP   39923  FN    2  TN  467990
+B: L*(F0 - endpoint floor) >= 2.0              flagged    7711  TP   987  FP    6724  FN   52  TN  501189
+B: L*(F0 - endpoint floor) >= 2.2              flagged    2559  TP   504  FP    2055  FN  535  TN  505858
+B: L*(F0 - endpoint floor) >= 2.5              flagged     769  TP   329  FP     440  FN  710  TN  507473
+B: L*F0 >= 3 and L*mass >= 2.0                 flagged    5014  TP   987  FP    4027  FN   52  TN  503886
+B: L<=5, L*F0 >= 3 and L*mass >= 2.0           flagged    4916  TP   987  FP    3929  FN   52  TN  503984
+
+region counts (delta=1, L*F0 >= 3) by t and L: survivors / tier>=1
+  B d1 L2: t10 0/1   t11 4/4   t12 3/10   t13 20/38
+  B d1 L3: t10 0/13   t11 0/116   t12 13/300   t13 357/1515
+  B d1 L4: t11 0/401   t12 0/1134   t13 634/7175
+  B d1 L5: t11 0/79   t12 0/1612   t13 8/13124
+  B d1 L6: t12 0/14   t13 0/4197
+  B d1 L7: t13 0/19
+  A d1 L2: t11 1/1   t12 3/3   t13 19/21
+  A d1 L3: t12 2/19   t13 65/253
+  A d1 L4: t12 0/2   t13 8/196
+  A d1 L5: t13 3/7
+  A d1 L6: 
+  A d1 L7: 
+
+case B t=13: LLL nodes of rechecked survivors (settle method lll); counts above thresholds, by L
+  L2 n=  20  >125,000: 18  >333,000: 9  >1,000,000: 3  >2,500,000: 1  >6,700,000: 0
+  L3 n= 357  >125,000: 225  >333,000: 98  >1,000,000: 20  >2,500,000: 1  >6,700,000: 1
+  L4 n= 634  >125,000: 152  >333,000: 13  >1,000,000: 0  >2,500,000: 0  >6,700,000: 0
+  L5 n=   8  >125,000: 0  >333,000: 0  >1,000,000: 0  >2,500,000: 0  >6,700,000: 0
+
+case A hard survivors: Astra walk size (cand_prefixes, else probe max-cap prefixes)
+  A12 d1 L2 n=  3  median    71  p90     71  max   9589  >2,000:  1  >20,000: 0
+  A12 d1 L3 n=  2  median    23  p90     22  max     25  >2,000:  0  >20,000: 0
+  A13 d1 L2 n= 19  median   172  p90   5336  max   7128  >2,000:  3  >20,000: 0
+  A13 d1 L3 n= 69  median   186  p90   2952  max   3454  >2,000: 11  >20,000: 0
+  A13 d1 L4 n= 11  median    68  p90    255  max    479  >2,000:  0  >20,000: 0
+  A13 d1 L5 n=  2  median    43  p90     31  max     56  >2,000:  0  >20,000: 0
+
+survivors per t by case/delta, and growth
+  B d1: t9 29  t10 220  t11 4344  t12 43880  t13 369154
+  B d0: t9 0  t10 0  t11 491  t12 7471  t13 83363
+  A d1: t9 0  t10 0  t11 2  t12 119  t13 1503
+  A d0: t9 0  t10 0  t11 0  t12 1  t13 278
