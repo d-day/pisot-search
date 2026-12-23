@@ -146,6 +146,7 @@ class CertcheckRun(unittest.TestCase):
         self.assertIn('LOOK: group cell 14 B1 6 0 FAILED', out)
         s = self.stages()
         self.assertEqual((s['result'], s['certs_failed'], s['failed_groups']), ('FAILED', 1, ['cell 14 B1 6 0']))
+        self.assertEqual((s['failed_cells'], s['mode']), (['B|14|1|6'], 'fast'))
         row = next(r for r in self.lines('results.jsonl') if r['case'] == 'B' and r['t'] == 14)
         self.assertEqual(row['certcheck']['failed_groups'], ['cell 14 B1 6 0'])
         import test_run_report

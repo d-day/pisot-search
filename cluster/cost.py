@@ -19,6 +19,7 @@ names the job or test run. `usd` is rate x secs / 3600, with the rate in dollars
     cost.py billed   --cloud aws --days N --run          (asks Cost Explorer: about one cent a call)
     cost.py billed   --cloud gcp --date D --usd X --note TEXT   (a figure recorded by hand)
     cost.py report   [--since D] [--until D] [--config FILE] [--json] [--publish URI]
+    cost.py sync     --publish URI [--run] [--gcp-table T] [--cap aws=200]   (billed totals for the dashboard)
     cost.py compare  --ledger FILE --cost-state FILE --cost-start FILE
 """
 import argparse
@@ -381,7 +382,7 @@ def standing(store, cfg, days, today=None):
 # ---- what the provider billed ------------------------------------------------
 # Usage only: tax, support and monthly fees land on single days and are not what a node cost.
 CE_USAGE = ['Usage', 'DiscountedUsage', 'SavingsPlanCoveredUsage']
-CE_FILTER = json.dumps({'Dimension': {'Key': 'RECORD_TYPE', 'Values': CE_USAGE}})
+CE_FILTER = json.dumps({'Dimensions': {'Key': 'RECORD_TYPE', 'Values': CE_USAGE}})
 
 
 def fetch_aws_billed(start, end, run=subprocess.run):
@@ -415,6 +416,157 @@ def record_billed(store, cloud, day, usd, source, note='', by_service=None, fina
     obj = {'cloud': cloud, 'date': day, 'usd': round(float(usd), 4), 'source': source,
            'note': note, 'by_service': by_service or {}, 'final': final, 'fetched_ts': int(time.time())}
     return store.put(f'billed/{cloud}/{day}.json', json.dumps(obj, indent=1).encode())
+
+
+# ---- billed figures for the dashboard (docs/BILLED_COST.md) -------------------
+# `sync` fetches what each cloud billed, keeps the last good figure of a cloud that fails, and
+# publishes daily totals only: no account, no billing account, no service breakdown.
+BILLED_NAME = 'status_billed.json'      # the bucket makes only status_*.json public
+GCP_TABLE_FILE = '~/.config/pisot/gcp_billing_table'
+CE_MIN_GAP_SEC = 3600            # Cost Explorer costs a cent a request: never twice in an hour
+DEFAULT_SINCE = '2026-12-01'
+_TABLE_RE = re.compile(r'^[A-Za-z0-9_.:-]+$')
+_PROJECT_RE = re.compile(r'^[a-z][a-z0-9-]{4,28}[a-z0-9]$')
+_DAY_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+
+
+def gcp_query(table, since, project=''):
+    """The BigQuery SQL for one UTC day's cost before credits. The inputs are checked here because
+    they go into the text of the query."""
+    if not _TABLE_RE.match(table or ''):
+        raise ValueError('the billing table name has odd characters')
+    if not _DAY_RE.match(since or ''):
+        raise ValueError('since must be YYYY-MM-DD')
+    if project and not _PROJECT_RE.match(project):
+        raise ValueError('the project id has odd characters')
+    where = f"usage_start_time >= TIMESTAMP('{since}')"
+    if project:
+        where += f" AND project.id = '{project}'"
+    return ("SELECT FORMAT_DATE('%Y-%m-%d', DATE(usage_start_time, 'UTC')) AS day, "
+            f"SUM(cost) AS usd FROM `{table}` WHERE {where} GROUP BY day ORDER BY day")
+
+
+def fetch_gcp_billed(table, since, project='', run=subprocess.run):
+    """{day: {"usd", "estimated"}} from Google's billing export in BigQuery. `cost` is before
+    credits. Google's export is usually less than a day behind, so the newest day may grow."""
+    cmd = ['bq', 'query', '--use_legacy_sql=false', '--format=json', '--nouse_cache',
+           '--max_rows=1000', gcp_query(table, since, project)]
+    p = run(cmd, capture_output=True, text=True, timeout=180, check=False)
+    if p.returncode != 0:
+        raise OSError((p.stderr or p.stdout or 'bq query failed').strip()[:300])
+    try:
+        rows = json.loads(p.stdout) if p.stdout.strip() else []
+    except ValueError as e:
+        raise OSError(f'bq printed something other than JSON: {e}')
+    out = {}
+    for r in rows:
+        day = r.get('day')
+        if day and _DAY_RE.match(day):
+            out[day] = {'usd': round(float(r.get('usd') or 0.0), 4), 'estimated': False}
+    return out
+
+
+def _cloud_entry(days, now, state='ok', error='', fetched_ts=None, cap=None):
+    rows = [{'date': d, 'usd': round(v['usd'], 4), 'final': not v.get('estimated', False)}
+            for d, v in sorted(days.items())]
+    e = {'state': state, 'days': rows, 'total_usd': round(sum(r['usd'] for r in rows), 2),
+         'through': rows[-1]['date'] if rows else '', 'fetched_ts': int(fetched_ts or now)}
+    if error:
+        e['error'] = error
+    if cap:
+        e['cap_usd'] = cap
+    return e
+
+
+def build_billed_summary(prev, results, now, since, caps=None):
+    """The published summary. results: {cloud: ('ok', {day: {...}}) | ('not_set_up', why) |
+    ('error', why) | ('skipped', None)}. A cloud that fails keeps its last good days and is marked
+    stale; one that never worked says not_set_up or error. Never a made-up zero."""
+    caps = caps or {}
+    prev_clouds = (prev or {}).get('clouds', {})
+    clouds = {}
+    for cloud, (kind, payload) in sorted(results.items()):
+        old = prev_clouds.get(cloud)
+        had = old and old.get('days')
+        if kind == 'ok':
+            e = _cloud_entry(payload, now, cap=caps.get(cloud))
+        elif kind == 'skipped' and old:
+            e = dict(old)                     # asked too recently: what we have stands
+        elif had:
+            e = dict(old)
+            e['state'], e['error'] = 'stale', str(payload or '')[:200]
+        else:
+            e = {'state': kind if kind in ('not_set_up', 'error') else 'not_set_up', 'days': [],
+                 'total_usd': 0.0, 'through': '', 'fetched_ts': 0}
+            if payload:
+                e['error'] = str(payload)[:200]
+        if caps.get(cloud):
+            e['cap_usd'] = caps[cloud]
+        clouds[cloud] = e
+    return {'generated_ts': int(now), 'since': since, 'basis': 'before credits, UTC days',
+            'clouds': clouds}
+
+
+def read_published(uri):
+    """The summary published last time, or None."""
+    bucket, key = parse_s3_uri(uri)
+    head, _, name = key.rpartition('/')
+    raw = S3WorkQueue(f's3://{bucket}/{head}' if head else f's3://{bucket}').get_blob(name)
+    try:
+        obj = json.loads(raw) if raw else None
+    except ValueError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def gcp_table(arg):
+    table = arg or os.environ.get('PISOT_GCP_BILLING_TABLE', '')
+    if not table:
+        try:
+            with open(os.path.expanduser(GCP_TABLE_FILE)) as f:
+                table = f.read().strip()
+        except OSError:
+            pass
+    return table
+
+
+def sync_billed(prev, now, since, aws_run, gcp_table_name, gcp_project='', caps=None,
+                fetch_aws=fetch_aws_billed, fetch_gcp=fetch_gcp_billed, run=subprocess.run):
+    """One round of fetching. Returns (summary, notes). aws_run False: AWS is not asked at all."""
+    results, notes = {}, []
+    old_aws = ((prev or {}).get('clouds') or {}).get('aws') or {}
+    if not aws_run:
+        results['aws'] = ('skipped', None) if old_aws else ('not_set_up', 'not asked (no --run)')
+        notes.append('aws: not asked (no --run)')
+    elif old_aws.get('fetched_ts') and now - old_aws['fetched_ts'] < CE_MIN_GAP_SEC \
+            and old_aws.get('state') == 'ok':
+        results['aws'] = ('skipped', None)
+        notes.append('aws: asked less than an hour ago, kept')
+    else:
+        try:
+            end = day_of(now + 86400)             # Cost Explorer's end day is exclusive
+            results['aws'] = ('ok', fetch_aws(since, end, run=run))
+            notes.append('aws: ok')
+        except (OSError, ValueError) as e:
+            results['aws'] = ('error', str(e))
+            notes.append(f'aws: {e}')
+    if not gcp_table_name:
+        results['gcp'] = ('not_set_up', 'no billing table set (see docs/BILLED_COST.md)')
+        notes.append('gcp: no billing table set')
+    else:
+        try:
+            days = fetch_gcp(gcp_table_name, since, gcp_project, run=run)
+            if days:
+                results['gcp'] = ('ok', days)
+                notes.append('gcp: ok')
+            else:                              # an export that is on but still empty is not $0
+                results['gcp'] = ('not_set_up', 'the export has no rows yet')
+                notes.append('gcp: the export has no rows yet')
+        except (OSError, ValueError) as e:
+            msg = str(e)
+            results['gcp'] = ('not_set_up' if 'Not found' in msg else 'error', msg)
+            notes.append(f'gcp: {msg}')
+    return build_billed_summary(prev, results, now, since, caps), notes
 
 
 # ---- the report --------------------------------------------------------------
@@ -596,6 +748,34 @@ def ledger_uri(arg):
     return uri
 
 
+def sync_command(a):
+    caps = {}
+    for item in a.cap:
+        cloud, _, usd = item.partition('=')
+        try:
+            caps[cloud.strip()] = float(usd)
+        except ValueError:
+            sys.exit(f'error: --cap wants CLOUD=USD, got {item!r}')
+    prev = read_published(a.publish)
+    summary, notes = sync_billed(prev, time.time(), a.since, a.run, gcp_table(a.gcp_table),
+                                 a.gcp_project or os.environ.get('PISOT_GCP_PROJECT', ''), caps)
+    for n in notes:
+        log(n)
+    body = json.dumps(summary, indent=1)
+    if a.dry_run:
+        print(body)
+        return 0
+    bucket, key = parse_s3_uri(a.publish)
+    head, _, name = key.rpartition('/')
+    out = S3WorkQueue(f's3://{bucket}/{head}' if head else f's3://{bucket}')
+    if not out.put_blob(name, body.encode(), 'application/json'):
+        log('could not publish')
+        return 1
+    log(f'published {name}: ' + ', '.join(f'{c} ${e["total_usd"]:.2f} ({e["state"]})'
+                                           for c, e in summary['clouds'].items()))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -623,6 +803,14 @@ def main(argv=None):
     p.add_argument('--until')
     p.add_argument('--json', action='store_true')
     p.add_argument('--publish', default='', help='also write the summary to this s3:// object')
+    p = sub.add_parser('sync', help='fetch what AWS and Google billed and publish the daily totals')
+    p.add_argument('--publish', required=True, help='s3:// object to write, e.g. s3://<status bucket>/status_billed.json')
+    p.add_argument('--since', default=DEFAULT_SINCE, help='first day to total (UTC)')
+    p.add_argument('--run', action='store_true', help='really call Cost Explorer (about one cent)')
+    p.add_argument('--gcp-table', default='', help='BigQuery billing export table, project.dataset.table')
+    p.add_argument('--gcp-project', default='', help='count only this Google project id')
+    p.add_argument('--cap', action='append', default=[], metavar='CLOUD=USD', help='spend limit to show, e.g. aws=200')
+    p.add_argument('--dry-run', action='store_true', help='print the summary, write nothing')
     p = sub.add_parser('compare', help="check a node's ledger against its cost_state.json")
     p.add_argument('--ledger', required=True)
     p.add_argument('--cost-state', required=True)
@@ -635,6 +823,8 @@ def main(argv=None):
         led, old = compare(a.ledger, a.cost_state, a.cost_start)
         print(f'ledger ${led:.4f}   cost_state.json ${old:.4f}   difference ${led - old:+.4f}')
         return 0
+    if a.cmd == 'sync':
+        return sync_command(a)
     store = CostStore(ledger_uri(a.uri))
     today = day_of(time.time())
     if a.cmd == 'standing':

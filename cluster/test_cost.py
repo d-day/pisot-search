@@ -328,8 +328,8 @@ class StandingAndBilled(unittest.TestCase):
         out = cost.fetch_aws_billed('2026-12-20', '2026-12-21', run=run)
         self.assertEqual(out['2026-12-20']['usd'], 10.75)
         flt = json.loads(seen['cmd'][seen['cmd'].index('--filter') + 1])
-        self.assertEqual(flt['Dimension']['Values'], cost.CE_USAGE)                       # usage only
-        self.assertNotIn('Credit', flt['Dimension']['Values'])
+        self.assertEqual(flt['Dimensions']['Values'], cost.CE_USAGE)                       # usage only
+        self.assertNotIn('Credit', flt['Dimensions']['Values'])
         self.assertFalse(out['2026-12-20']['estimated'])
 
     def test_cost_explorer_pages_and_estimated_flag(self):
@@ -433,6 +433,118 @@ class ReportTest(unittest.TestCase):
     def test_no_bill_says_so(self):
         rep = cost.build_report([], [], [], {}, DAY, DAY)
         self.assertIn('No billed figures', cost.format_report(rep))
+
+
+class BilledSyncTest(unittest.TestCase):
+    """cost.py sync: what the dashboard's billed card is fed from (docs/BILLED_COST.md)."""
+    AWS = {'2026-12-20': {'usd': 12.46, 'estimated': False}, '2026-12-22': {'usd': 4.88, 'estimated': True}}
+    GCP = {'2026-12-21': {'usd': 3.0, 'estimated': False}}
+
+    def sync(self, prev=None, now=T0, aws_run=True, table='p.d.t', aws=None, gcp=None, caps=None):
+        def fa(start, end, run=None):
+            self.asked = getattr(self, 'asked', 0) + 1
+            self.window = (start, end)
+            if isinstance(aws, Exception):
+                raise aws
+            return self.AWS if aws is None else aws
+
+        def fg(t, since, project='', run=None):
+            if isinstance(gcp, Exception):
+                raise gcp
+            return self.GCP if gcp is None else gcp
+        return cost.sync_billed(prev, now, '2026-12-01', aws_run, table, caps=caps,
+                                fetch_aws=fa, fetch_gcp=fg)
+
+    def test_both_clouds_are_totalled_before_credits(self):
+        summary, _ = self.sync(caps={'aws': 200.0, 'gcp': 300.0})
+        aws, gcp = summary['clouds']['aws'], summary['clouds']['gcp']
+        self.assertEqual((aws['state'], aws['total_usd'], aws['through']), ('ok', 17.34, '2026-12-22'))
+        self.assertEqual(aws['days'][1], {'date': '2026-12-22', 'usd': 4.88, 'final': False})
+        self.assertEqual((gcp['total_usd'], aws['cap_usd'], gcp['cap_usd']), (3.0, 200.0, 300.0))
+        self.assertIn('before credits', summary['basis'])
+
+    def test_aws_window_includes_today(self):
+        self.sync()
+        self.assertEqual(self.window, ('2026-12-01', cost.day_of(T0 + 86400)))
+
+    def test_nothing_private_is_published(self):
+        summary, _ = self.sync()
+        text = json.dumps(summary)
+        self.assertNotIn('by_service', text)
+        self.assertNotIn('p.d.t', text)
+
+    def test_a_failing_cloud_keeps_its_last_figure_and_says_stale(self):
+        first, _ = self.sync()
+        second, notes = self.sync(prev=first, now=T0 + 7200, aws=OSError('Cost Explorer call failed'))
+        aws = second['clouds']['aws']
+        self.assertEqual((aws['state'], aws['total_usd'], aws['fetched_ts']), ('stale', 17.34, T0))
+        self.assertIn('Cost Explorer', aws['error'])
+        self.assertEqual(second['clouds']['gcp']['state'], 'ok')       # the other cloud still updates
+        self.assertTrue(any('aws:' in n for n in notes))
+
+    def test_a_cloud_that_never_worked_is_not_zero_dollars(self):
+        summary, _ = self.sync(aws=OSError('no credentials'))
+        aws = summary['clouds']['aws']
+        self.assertEqual((aws['state'], aws['days']), ('error', []))
+
+    def test_google_without_a_table_is_not_set_up(self):
+        summary, notes = self.sync(table='')
+        self.assertEqual(summary['clouds']['gcp']['state'], 'not_set_up')
+        self.assertIn('docs/BILLED_COST.md', summary['clouds']['gcp']['error'])
+
+    def test_google_table_not_found_and_empty_export_are_not_set_up(self):
+        for gcp in (OSError('Not found: Table p:d.t'), {}):
+            summary, _ = self.sync(gcp=gcp)
+            self.assertEqual(summary['clouds']['gcp']['state'], 'not_set_up')
+            self.assertEqual(summary['clouds']['gcp']['total_usd'], 0.0)
+
+    def test_cost_explorer_is_not_asked_twice_in_an_hour(self):
+        first, _ = self.sync()
+        self.assertEqual(self.asked, 1)
+        again, notes = self.sync(prev=first, now=T0 + 1800)
+        self.assertEqual(self.asked, 1)
+        self.assertEqual(again['clouds']['aws'], first['clouds']['aws'])
+        self.sync(prev=first, now=T0 + 3700)
+        self.assertEqual(self.asked, 2)
+
+    def test_without_run_aws_is_not_asked(self):
+        summary, _ = self.sync(aws_run=False)
+        self.assertEqual(getattr(self, 'asked', 0), 0)
+        self.assertEqual(summary['clouds']['aws']['state'], 'not_set_up')
+
+    def test_the_query_checks_what_goes_into_it(self):
+        sql = cost.gcp_query('proj.ds.gcp_billing_export_v1_X', '2026-12-01', 'my-proj-123')
+        self.assertIn("project.id = 'my-proj-123'", sql)
+        self.assertIn("DATE(usage_start_time, 'UTC')", sql)
+        self.assertNotIn('credits', sql)
+        for bad in (("t`; DROP", '2026-12-01', ''), ('t', "2026-12-01' OR 1=1", ''), ('t', '2026-12-01', "x' OR '1")):
+            with self.assertRaises(ValueError):
+                cost.gcp_query(*bad)
+
+    def test_bq_answer_is_read_and_failure_raises(self):
+        class P:
+            returncode, stderr = 0, ''
+            stdout = json.dumps([{'day': '2026-12-21', 'usd': '3.02'}, {'day': '2026-12-22', 'usd': '1.5'}])
+        seen = {}
+
+        def run(cmd, **kw):
+            seen['cmd'] = cmd
+            return P()
+        out = cost.fetch_gcp_billed('p.d.t', '2026-12-01', run=run)
+        self.assertEqual(out['2026-12-21']['usd'], 3.02)
+        self.assertEqual(seen['cmd'][0], 'bq')
+
+        class Bad:
+            returncode, stdout, stderr = 1, '', 'Not found: Table'
+        with self.assertRaises(OSError):
+            cost.fetch_gcp_billed('p.d.t', '2026-12-01', run=lambda *a, **k: Bad())
+
+    def test_published_summary_round_trips_through_the_bucket(self):
+        fake = FakeS3()
+        q = cost.S3WorkQueue('s3://bucket', client=fake)
+        summary, _ = self.sync()
+        q.put_blob(cost.BILLED_NAME, json.dumps(summary).encode(), 'application/json')
+        self.assertEqual(json.loads(q.get_blob(cost.BILLED_NAME))['clouds']['aws']['total_usd'], 17.34)
 
 
 class CompareTest(unittest.TestCase):

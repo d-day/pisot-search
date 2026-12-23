@@ -187,7 +187,7 @@ def check(run_dirs, feeds=(), ledger=LEDGER, partial=False, strict=False, rechec
         if set(shown) != grid:
             problems.append(f'{label}: shows {len(shown)} cells as part of the run, '
                             f'the run has {len(grid)}')
-        green = {k for k, c in shown.items() if c == 'd'}
+        green = {k for k, c in shown.items() if c in 'df'}   # f: done, a certificate group failed
         if green - set(results):
             problems.append(f'{label}: shows cells as done that have no result: '
                             + ', '.join(name(k) for k in sorted(green - set(results))[:8]))

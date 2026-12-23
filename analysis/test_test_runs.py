@@ -678,6 +678,40 @@ def test_dashboard_draws_a_checker_run():
     print('[ok] dashboard: a checker run shows its stages, and faint cells where nothing is to check')
 
 
+def test_dashboard_draws_a_certificate_check():
+    cells = [('A', 14, 0, 7), ('B', 14, 1, 8), ('A', 14, 0, 8)]
+    with ProofDir() as tmp:
+        n = Node(tmp, 'n1', cells, run='certs')
+        n.write_run(work='certs', kind='verification')
+        n.finish(cells[0], cells[1])
+        n.working(cells[2])
+        with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+            json.dump({'work': 'certs', 'total': 5, 'cells': 3, 'done': 4, 'cells_done': 2,
+                       'bytes': 4_000_000, 'bytes_done': 3_000_000, 'certs': 39855, 'certs_failed': 2,
+                       'claims': 13, 'claims_uncovered': 0, 'leaf_claims': 0, 'leaf_claims_uncovered': 0,
+                       'failed_groups': ['cell 14 B1 8 0'], 'failed_cells': ['B|14|1|8'],
+                       'worst': '-2e-1', 'disagree': 0, 'mode': 'fast'}, f)
+        feed = n.feed(NOW)
+        run = feed['test_run']
+        assert run['work'] == 'certs' and run['stages']['certs'] == 39855, run
+        row, = [r for r in run['rows'] if r['t'] == 14]
+        assert row['cells']['B1'][8 - 2] == 'f' and row['cells']['A0'][7 - 2] == 'd', row
+        assert row['done'] == 2, row
+        page, = render({'now': NOW, 'gcp': feed}) or [None]
+        if page is None:
+            return
+        line = _rows(page, True)[14]
+        assert _quad(line, cells[0]) == 'done' and _quad(line, cells[1]) == 'failed', line
+        assert _quad(line, cells[2]) == 'active-gcp'
+        assert _quad(line, ('A', 14, 0, 9)) == 'faint', line
+        (box,) = page['boxes']
+        assert box['meta'].endswith('2/3 cells · 4/5 groups'), box['meta']
+        html = box['html']
+        assert 'Certificates<b>39,855</b>' in html and 'class="stage bad">Failed<b>2</b>' in html, html
+        assert 'Bound<b>-2e-1</b>' in html and 'Survivors' not in html
+    print('[ok] dashboard: a certificate check shows its totals, and a failed cell in red')
+
+
 def test_excluded_cells_show_excluded():
     """The page's limits are the workers' limits, on every line. An excluded
     cell shows excluded even on a finished line, unless it really ran."""

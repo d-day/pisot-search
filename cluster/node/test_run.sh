@@ -135,7 +135,7 @@ for bad in PISOT_TEST_RECHECK=/etc PISOT_TEST_RECHECK=a/../b 'PISOT_TEST_RECHECK
   run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=rck-bad "$bad" | grep -q 'exit=2' || fail "recheck run took $bad"
   grep -q 'recheck_run.py' "$STUB_ARGS_LOG" 2>/dev/null && fail "recheck run started with $bad"
 done
-for other in PISOT_TEST_SURVIVORS=a/b.jsonl PISOT_TEST_CERTS=/home/me/x PISOT_TEST_CELLS=B13.1.7 PISOT_TEST_VERIFIER=main; do
+for other in PISOT_TEST_SURVIVORS=a/b.jsonl PISOT_TEST_CERTS=/home/me/x PISOT_TEST_PROGRAM=analysis/x.py PISOT_TEST_CELLS=B13.1.7 PISOT_TEST_VERIFIER=main; do
   rm -f "$STUB_ARGS_LOG"
   run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=rck-mix PISOT_TEST_RECHECK=t14cuts2/out/root "$other" | grep -q 'exit=2' \
     || fail "recheck run mixed with $other"

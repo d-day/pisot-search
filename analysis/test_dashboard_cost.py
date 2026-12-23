@@ -27,6 +27,9 @@ def test_static_wiring():
     assert "fetchOpt(COST_SUMMARY)" in HTML and 'cost_summary.json' in HTML
     assert 'cost_reconciliation' not in HTML
     assert 'costSummary(' in HTML and 'feedHourlyUsd' in HTML
+    # What the clouds billed comes from cost.py sync's summary, and falls back to the model.
+    assert 'status_billed.json' in HTML and 'fetchOpt(BILLED_SUMMARY)' in HTML
+    assert "'Billed Cost'" in HTML and 'billedSummary(' in HTML
     # watch_status publishes the rate; the pulse carries it too.
     ws = open(os.path.join(REPO, 'muse-resume', 'pipeline',
                            'watch_status.py'), encoding='utf-8').read()
@@ -38,6 +41,8 @@ def test_static_wiring():
 def test_summary_fields_exist_in_the_ledger():
     # The page reads these names; cluster/cost.py must go on writing them.
     cost = open(os.path.join(REPO, 'cluster', 'cost.py'), encoding='utf-8').read()
+    for name in ('clouds', 'days', 'total_usd', 'through', 'cap_usd', 'state'):
+        assert f"'{name}'" in cost, name
     for name in ('billed', 'since', 'until', 'days', 'modelled', 'gap', 'provisional_days',
                  'nodes_missing_on_billed_days', 'billed_days_without_standing',
                  'nodes_without_rate', 'nodes_without_cloud'):
@@ -51,7 +56,7 @@ __FUNCS__
 // The screenshot's feeds: AWS modelled $25.32 across 3 live idle nodes, GCP $3.02.
 const aws = { cum_usd: 25.321, hourly_usd: 1.65 };
 const gcp = { cum_usd: 3.022, hourly_usd: 0.45 };
-const ledger = { since: '2026-12-20', until: '2026-12-22',
+const ledger = { since: '2026-12-20', until: '2026-12-22', compute_usd: 30,
   billed: { aws: { days: 3, billed: 38.35, modelled: 30.0, gap: 8.35 } } };
 let s = costSummary([['aws', 'AWS', aws, true], ['gcp', 'GCP', gcp, true],
                      ['ora', 'ORA', null, false], ['local', 'LOCAL', null, false]],
@@ -81,6 +86,11 @@ for (const none of [null, { billed: {} }]) {
   assert.strictEqual(s.sub, '$1.65/h');
 }
 
+// A ledger with no machine records would show the whole bill as unexplained: no gap then.
+s = costSummary([['aws', 'AWS', aws, true]], { ...ledger, compute_usd: 0 }, 1, 96);
+assert.strictEqual(s.gaps.length, 0);
+assert.strictEqual(s.sub, '$1.65/h');
+
 // A stale feed still counts toward modelled total, never toward burn.
 s = costSummary([['aws', 'AWS', aws, false]], null, 0, 0);
 assert(Math.abs(s.total - 25.321) < 1e-9 && s.burn === 0 && !s.idle);
@@ -89,6 +99,39 @@ assert(Math.abs(s.total - 25.321) < 1e-9 && s.burn === 0 && !s.idle);
 assert(Math.abs(feedHourlyUsd({ est_usd: 0.65, elapsed_sec: 3600 }) - 0.65) < 1e-9);
 assert.strictEqual(feedHourlyUsd({ est_usd: 0.01, elapsed_sec: 30 }), 0);
 console.log('[ok] costSummary: modelled total, idle burn, billed gap');
+
+// ---- billedSummary: what the clouds billed (cluster/cost.py sync) ----
+const day = (date, usd) => ({ date, usd, final: true });
+const aws2 = { state: 'ok', days: [day('2026-12-22', 1)], total_usd: 48.36, through: '2026-12-22', cap_usd: 200 };
+let b = billedSummary({ clouds: { aws: aws2, gcp: { state: 'not_set_up', days: [], total_usd: 0, through: '' } } });
+assert(Math.abs(b.total - 48.36) < 1e-9, b.total);
+assert.strictEqual(b.sub, 'thru Dec 22 · AWS $48.36 / $200 · GCP not set up');
+assert.strictEqual(b.parts[1].total, 0);                      // not set up is not a figure
+assert(b.title.includes('before credits') && b.title.includes('whole AWS account'));
+
+// Both clouds: totals add, and the oldest "through" day is the one shown.
+const gcp2 = { state: 'ok', days: [day('2026-12-21', 1)], total_usd: 12.5, through: '2026-12-21', cap_usd: 300 };
+b = billedSummary({ clouds: { aws: aws2, gcp: gcp2 } });
+assert(Math.abs(b.total - 60.86) < 1e-9);
+assert.strictEqual(b.asOf, '2026-12-21');
+assert.strictEqual(b.sub, 'thru Dec 21 · AWS $48.36 / $200 · GCP $12.50 / $300');
+assert.strictEqual(b.byKey.gcp.has, true);
+
+// A stale cloud keeps its figure and says since when; an unreadable one is named.
+b = billedSummary({ clouds: { aws: { ...aws2, state: 'stale', error: 'Cost Explorer call failed' },
+                              gcp: { state: 'error', days: [], total_usd: 0, through: '' } } });
+assert(b.sub.includes('AWS $48.36 / $200 (stale since Dec 22)'), b.sub);
+assert(b.sub.includes('GCP unreadable'), b.sub);
+assert(b.title.includes('Cost Explorer call failed'));
+
+// No figure from any cloud, no summary, junk: no headline is invented.
+for (const none of [null, {}, { clouds: {} }, { clouds: { aws: { state: 'not_set_up', days: [] } } },
+                    { clouds: { aws: { state: 'ok', days: [] } } }]) {
+  assert.strictEqual(billedSummary(none), null);
+}
+assert.strictEqual(shortDay('2026-01-05'), 'Jan 5');
+assert.strictEqual(shortDay('nonsense'), '?');
+console.log('[ok] billedSummary: totals, as-of day, stale, not set up');
 """
 
 
@@ -100,7 +143,9 @@ def test_cost_summary_js():
                   r'\(named, ledger, liveCount, activeNodes\) \{.*?\n\}\n',
                   HTML, re.S)
     assert m, 'cost functions not found in dashboard.html'
-    js = JS_TEST.replace('__FUNCS__', m.group(0))
+    b = re.search(r'const MONTHS = .*?\n\}\nfunction billedSummary\(summary\) \{.*?\n\}\n', HTML, re.S)
+    assert b, 'billedSummary not found in dashboard.html'
+    js = JS_TEST.replace('__FUNCS__', m.group(0) + b.group(0))
     with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as f:
         f.write(js)
         path = f.name

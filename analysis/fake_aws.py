@@ -36,6 +36,12 @@ def main(argv):
         bucket, _, key = uri[len('s3://'):].partition('/')
         return path_of(bucket, key)
 
+    # FAKE_AWS_FAIL=<text>: any call whose words contain the text fails, as a network
+    # error would. For tests of what happens when a copy fails.
+    fail = os.environ.get('FAKE_AWS_FAIL')
+    if fail and fail in ' '.join(argv):
+        print(f'fake_aws: failing on purpose ({fail})', file=sys.stderr)
+        return 1
     with open(os.path.join(root, '.lock'), 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         cmd, args = argv[:2], argv[2:]
@@ -79,6 +85,8 @@ def main(argv):
             src, dst = args[:2]
             src = split_uri(src) if src.startswith('s3://') else src
             if not os.path.exists(src):
+                print('fatal error: An error occurred (404) when calling the HeadObject operation: '
+                      'Key does not exist', file=sys.stderr)
                 return 1
             if dst == '-':
                 with open(src, 'rb') as f:
@@ -88,6 +96,23 @@ def main(argv):
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copyfile(src, dst + '.tmp')
             os.replace(dst + '.tmp', dst)
+            return 0
+        if cmd == ['s3', 'sync']:
+            # Folder to folder, either way; copies files that are new or differ in size or
+            # are newer, as aws does.
+            src, dst = (split_uri(x) if x.startswith('s3://') else x for x in args[:2])
+            for d, _, files in os.walk(src):
+                for name in files:
+                    if name.endswith('.tmp'):
+                        continue
+                    s = os.path.join(d, name)
+                    t = os.path.join(dst, os.path.relpath(s, src))
+                    if os.path.exists(t) and os.path.getsize(t) == os.path.getsize(s) \
+                            and os.path.getmtime(t) >= os.path.getmtime(s):
+                        continue
+                    os.makedirs(os.path.dirname(t), exist_ok=True)
+                    shutil.copyfile(s, t + '.tmp')
+                    os.replace(t + '.tmp', t)
             return 0
         if cmd == ['s3', 'ls']:
             d = split_uri(args[0])

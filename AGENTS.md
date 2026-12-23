@@ -186,6 +186,10 @@ Drew keeps the main session on Sonnet to save credits. Hard work goes to a subag
 - **`hard-opus`:** ambiguous debugging, design decisions, code review, and planning anything irreversible or fleet-affecting.
 - **`math-fable`:** new cuts, proof steps, judging a prune, survivor characterisation, and the items in [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md).
 
+### Cost guard
+
+If the session model is Opus or Fable and the task is simple, or Sonnet would spawn `hard-opus` or `math-fable` for Sonnet-list work, ask first with an `AskUserQuestion` box: a cheaper subagent (recommended), stop so Drew can `/model` switch, or continue. Naming the model ("with opus", "with fable") is consent. If no box is possible, ask in plain text and stop. Full rule: user-level `~/.claude/CLAUDE.md`.
+
 ### Always delegate to `math-fable` here
 
 Anything that changes or judges what the search excludes:

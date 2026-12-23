@@ -19,6 +19,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -141,7 +142,10 @@ def _answers_certs(stages):
              f"* Least negative proved bound: {s.get('worst') or 'none'}.",
              f"* Checker's verdict: **{s.get('result') or 'not finished'}**."]
     if s.get('fast_path'):
-        lines.append(f"* {s['fast_path']}")
+        fast = s['fast_path']
+        if s.get('mode') != 'both':     # the checker prints a count it only makes in both mode
+            fast = re.sub(r';\s*disagreements \(CERTCHECK_MODE=both\)[^;]*', '', fast)
+        lines.append(f"* {fast}")
     if s.get('certs_failed') or uncovered or s.get('failed_groups'):
         lines.append(f"* **Failed groups: {', '.join(s.get('failed_groups') or []) or '?'}. "
                      'See `certcheck.out` and the `LOOK:` lines in worker.log.**')

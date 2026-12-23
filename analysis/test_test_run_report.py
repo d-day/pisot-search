@@ -64,6 +64,17 @@ class Report(unittest.TestCase):
         self.assertIn('FOUND to be a valid Pisot', text)
         self.assertIn('differ from the known ones', text)
 
+    def test_cert_fast_path_line(self):
+        line = ('fast path: 39846 accepted, 9 left to the exact function; '
+                'disagreements (CERTCHECK_MODE=both): 0; largest fast-exact gap (scaled by lden): 0e0')
+        base = {'work': 'certs', 'done': 13, 'total': 13, 'result': 'passed', 'fast_path': line}
+        fast, good = trr._answers_certs(dict(base, mode='fast'))
+        self.assertTrue(good)
+        self.assertIn('* fast path: 39846 accepted, 9 left to the exact function; largest', '\n'.join(fast))
+        self.assertNotIn('disagreements', '\n'.join(fast))
+        both, _ = trr._answers_certs(dict(base, mode='both'))
+        self.assertIn('disagreements (CERTCHECK_MODE=both): 0', '\n'.join(both))
+
     def test_change_words(self):
         self.assertEqual(trr._change(10, 5, 'more', 'less'), '2.0x less')
         self.assertEqual(trr._change(5, 10, 'more', 'less'), '2.0x more')

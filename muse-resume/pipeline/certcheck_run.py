@@ -84,7 +84,7 @@ class Run:
     COUNTS = ('certs', 'certs_failed', 'claims', 'claims_uncovered', 'claims2', 'leaf_claims',
               'leaf_claims_uncovered', 'splits', 'bad_records', 'messages')
 
-    def __init__(self, run_dir, plan, shadow=None):
+    def __init__(self, run_dir, plan, shadow=None, mode='fast'):
         self.dir, self.plan, self.shadow = run_dir, plan, shadow
         self.size = {g['name']: g['bytes'] for g in plan}
         self.cells = collections.OrderedDict()
@@ -96,6 +96,7 @@ class Run:
         self.finished, self.opened = set(), set()
         self.failed_groups = []
         self.disagree = 0
+        self.mode = mode
         self.path = os.path.join(run_dir, 'groups.jsonl')
         self._resume()
 
@@ -193,7 +194,10 @@ class Run:
                'cells_done': len(self.finished), 'bytes': sum(self.size.values()),
                'bytes_done': sum(self.size[g['name']] for g in gs),
                **{k: sum(g.get(k, 0) for g in gs) for k in self.COUNTS},
-               'failed_groups': self.failed_groups[:20], 'worst': self.worst(), 'disagree': self.disagree}
+               'failed_groups': self.failed_groups[:20], 'worst': self.worst(), 'disagree': self.disagree,
+               # cells with a failed group, drawn red on the dashboard
+               'failed_cells': sorted({'%s|%d|%d|%d' % c for c in map(cell_of_group, self.failed_groups) if c}),
+               'mode': self.mode}
         sec = sum(g.get('sec', 0) for g in gs)
         out['check'] = {'entered': len(gs) + (1 if running and len(gs) < len(self.plan) else 0),
                         'settled': len(gs), 'now': 1 if running and len(gs) < len(self.plan) else 0,
@@ -270,7 +274,7 @@ def main(argv=None):
 
     run = None
     if plan is not None:
-        run = Run(a.run_dir, plan, shadow)
+        run = Run(a.run_dir, plan, shadow, mode)
     skip = os.path.join(a.run_dir, 'skip.txt')
     with open(skip, 'w') as f:
         f.write(''.join(n + '\n' for n in (run.done if run else ())))
@@ -322,7 +326,7 @@ def main(argv=None):
                         child.kill()
                         return 2
                     _write(plan_file, {'certs': certs, 'groups': plan})
-                    run = Run(a.run_dir, plan, shadow)
+                    run = Run(a.run_dir, plan, shadow, mode)
                 details = worker.test_run_details(os.path.join(a.run_dir, 'run.json'), a.test_run)
                 ts = sorted({c[1] for c in run.cells})
                 worker.write_run_file(os.path.join(a.run_dir, 'run.json'), {

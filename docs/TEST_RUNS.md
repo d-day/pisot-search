@@ -308,8 +308,11 @@ on the node from the run's commit:
   exact checker's speed.
 * **Cells:** the checker works one group (t, case, L, mask) at a time. A group belongs to the
   cell (case, t, delta, L): `root_t14_A0_L7_m0_...` is cell `A14.0.7`, `leaf_t12_B1_L4_...` is
-  `B12.1.4`. A cell turns green when all its groups are checked. The dashboard shows the run as a
-  checker run with one stage, "Check".
+  `B12.1.4`. A cell turns green when all its groups are checked, or red if one of them failed.
+  Cells with no certificates are drawn faint, not excluded.
+* **Dashboard:** the run's box shows groups and megabytes done, certificates checked and failed,
+  claims and uncovered claims, the least negative bound so far and the verdict. Failed and
+  uncovered counts turn red.
 * **Progress:** one line per finished group in `groups.jsonl`, and in `worker.log` a line about
   every minute with groups, cells and megabytes done and an ETA from the megabytes so far. A
   group is reported when it is finished, so one very large group shows nothing until its end.
