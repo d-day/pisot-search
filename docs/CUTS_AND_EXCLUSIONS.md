@@ -1,6 +1,6 @@
 # Cuts and exclusions that work
 
-This page lists the cuts and exclusions the production search uses, and what each one removes. The claims behind them, and whether each has been reviewed, are tracked in [FABLE_REVIEW.md](FABLE_REVIEW.md). Dead ends are in [archive/README.md](archive/README.md).
+This page lists the cuts and exclusions the production search uses, and what each one removes. The claims behind them, and whether each has been reviewed, are tracked in [FABLE_REVIEW.md](FABLE_REVIEW.md). Dead ends are in git tag `archive-2026-12` (`docs/archive/README.md`).
 
 ## Whole cells excluded before the search
 

@@ -1,5 +1,7 @@
 # CONTROL Handoff Summary — 128-vCPU Multi-Cloud Cluster Ops
 
+> **Cleanup note.** Files this record names that no longer exist (for example `cluster/control/`, `docs/control-mockup.html`, `cluster/all_shards_watchdog.sh`, `muse-resume/old_racer/`, `docs/archive/`, `analysis/test_patches.py`) were removed in the dead-code cleanup. The last copy of each is in git tag `archive-2026-12`. The text below is unchanged.
+
 *Prepared 2026-12-20 for incoming AI sessions; refreshed 2026-12-20 evening. Repository: `d-day/pisot-search` (`main` at `a70fe82`). Read [AGENTS.md](../AGENTS.md) first.*
 *Redaction note: Sensitive operational identifiers (AWS account ID, EC2 instance IDs, S3/GCS bucket names & feed URLs, SSH key paths, `ntfy` topic name, and hostnames/IPs) were intentionally stripped by Drew before committing this summary to git.*
 *Note: Full timestamped conversation histories (`docs/CONTROL_HISTORY.md`, 91 turns from `1a429f4a`; and `docs/CONTROL_HISTORY_2.md`, 27 turns from original session `05b6c72d`, including unredacted ops details) exist locally on Drew's machine (excluded from git via `.gitignore`) if deeper context or historical timing comparisons are ever needed.*

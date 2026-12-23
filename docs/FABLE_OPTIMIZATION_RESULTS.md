@@ -1,6 +1,8 @@
 # Stage-2 optimization results (`enum_q.c` v0.4): moment and energy bounds on the unit circle
 
-Response to [`FABLE_OPTIMIZATION_HANDOFF.md`](archive/FABLE_OPTIMIZATION_HANDOFF.md). Date: 2026-12-20.
+> **Cleanup note.** Files this record names that no longer exist (for example `cluster/control/`, `docs/control-mockup.html`, `cluster/all_shards_watchdog.sh`, `muse-resume/old_racer/`, `docs/archive/`, `analysis/test_patches.py`) were removed in the dead-code cleanup. The last copy of each is in git tag `archive-2026-12`. The text below is unchanged.
+
+Response to `FABLE_OPTIMIZATION_HANDOFF.md` (in the archive tag). Date: 2026-12-20.
 
 ## 1. Summary
 

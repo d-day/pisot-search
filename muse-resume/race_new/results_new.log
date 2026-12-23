@@ -1,9 +1,0 @@
-ledger-hybrid run started/resumed 2026-12-19T02:37:27-0500: hybrid r/u a2>=-40, depth-3 prefix tasks, split-on-timeout 90s, workers=2
-case m=19 S=35 req=0 ledger-hybrid started/resumed 2026-12-19T02:37:27-0500 e2=305..580 hybrid a2>=-40 u else r, workers=2
-case m=19 S=35 req=0: 135079 new leaf tasks generated; total leaves=135079
-ledger-hybrid run started/resumed 2026-12-19T02:59:17-0500: hybrid r/u a2>=-40, depth-3 prefix tasks, split-on-timeout 90s, workers=1
-case m=19 S=35 req=0 ledger-hybrid started/resumed 2026-12-19T02:59:18-0500 e2=305..580 hybrid a2>=-40 u else r, workers=1
-case m=19 S=35 req=0: 0 new leaf tasks generated; total leaves=135079
-ledger-hybrid run started/resumed 2026-12-19T03:03:50-0500: hybrid r/u a2>=-40, depth-3 prefix tasks, split-on-timeout 90s, workers=1
-case m=19 S=35 req=0 ledger-hybrid started/resumed 2026-12-19T03:03:50-0500 e2=305..580 hybrid a2>=-40 u else r, workers=1
-case m=19 S=35 req=0: 0 new leaf tasks generated; total leaves=135079

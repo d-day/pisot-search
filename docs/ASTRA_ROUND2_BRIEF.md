@@ -19,7 +19,7 @@ Before diving into the new targets, here is what has landed since your Round-1 r
 3. **Pipeline renamed for clarity (zero backwards numbering):**
    - Phase 1 (Denominator Search): `q_search.py`, `q_search_results.jsonl`, `q_search_checkpoint/` (formerly `stage2*`).
    - Phase 2 (Pisot Solver): `pisot_solver.py` (formerly `stage1_lll.py`, now running `analysis/astra/verify.py` first).
-4. **Ruled-out dead ends archived in [`docs/archive/README.md`](archive/README.md):**
+4. **Ruled-out dead ends archived in git tag `archive-2026-12` (`docs/archive/README.md`):**
    - `S`-mode fixed-factor branching (`8.43M → 11.14M` nodes), Lagrange dual-basis prefix clipping (`1.04×` nodes, slower wall), and bottom-up `Q(1+v)` enumeration with `n=1` Bernstein–Cauchy bounds (`2.2M` depth-2 pairs vs `534` in `v0.4.1`). Please do not spend time on these.
 
 ### Attribution of Principal-Investigator Observations (`d-day`)

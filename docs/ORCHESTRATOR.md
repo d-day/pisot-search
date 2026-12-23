@@ -1,6 +1,6 @@
 # Orchestrator
 
-The orchestrator is a small always-on machine that keeps an eye on the nodes. The intended host is the Always Free Oracle A1 VM ([ORACLE.md](ORACLE.md)). It replaces the laptop watchdog (`cluster/all_shards_watchdog.sh`, disabled since 2026-12-20), which restarted every stopped node, including ones stopped on purpose.
+The orchestrator is a small always-on machine that keeps an eye on the nodes. The intended host is the Always Free Oracle A1 VM ([ORACLE.md](ORACLE.md)). It replaces the laptop watchdog (`cluster/all_shards_watchdog.sh`, disabled since 2026-12-20 and later removed; see tag `archive-2026-12`), which restarted every stopped node, including ones stopped on purpose.
 
 * **Restarts preempted nodes:** a Spot or preemptible node that the cloud stopped is started again.
 * **Leaves parked nodes off:** a node stopped on purpose is "parked" and stays off until `start.sh`.

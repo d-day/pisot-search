@@ -32,7 +32,7 @@ Some values must be public, such as the status bucket the dashboard reads. Add t
 
 ## Opting a document out of the lint
 
-The lint skips historical and pinned files listed in `check_docs.py` (`docs/archive/`, ASTRA notes, handoffs). Any other file can opt out with the line `<!-- docs-lint: off -->`. Use it for proofs and derivations.
+The lint skips historical and pinned files listed in `check_docs.py` (ASTRA notes, handoffs). Any other file can opt out with the line `<!-- docs-lint: off -->`. Use it for proofs and derivations.
 
 ## Auditing existing files
 

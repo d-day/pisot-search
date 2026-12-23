@@ -413,8 +413,6 @@ Notices were cut to the five events on 2026-12-19 (commit 520e41f), when the leg
 
 | Where | Notice | Before this review | Now |
 |---|---|---|---|
-| `cluster/aws_run.sh` (legacy) | Started, with `startup_bench.py` | Lost when the node agent replaced the launcher | `run.sh` sends `started` with the benchmark |
-| `cluster/aws_run.sh` (legacy) | Done (exit status) | Replaced by `run.sh` "job done" | Kept, joined with the grace notice |
 | `watch_status.py --ntfy-alerts-only` | Valid Pisot | Working, but the title did not name the node | Title names the node |
 | `recertify.py` | Valid Pisot on recheck | **Silent on nodes:** it read `NTFY_TOPIC`, which nodes never set | Reads `PISOT_NTFY_TOPIC` |
 | `worker.py` | Task quarantined | Ignored the node's topic and posted to a hard-coded one | Uses the node's topic |
@@ -423,11 +421,8 @@ Notices were cut to the five events on 2026-12-19 (commit 520e41f), when the leg
 | `gcp_budget_guard.py` | Idle poweroff after 10 min | Working, but nearly unreachable | Backstop after the grace period plus 10 min |
 | `run.sh` exit 76 | Idle poweroff | **No notice**, poweroff after 5 s | `idle` |
 | `run.sh` crash | Worker crashed | **No notice**. After 10 crashes in 15 min systemd gave up, leaving the node billing with no guard | Notice; the 9th crash in 15 min ends in the grace period |
-| `cluster/check_shard_balance.py` | Shard imbalance | Ran only from the laptop watchdog, now disabled | Replaced by the `idle` notice |
-| `cluster/all_shards_watchdog.sh`, `cluster/gcp_spot_watchdog.sh` | Restart failed, budget cap | Laptop scheduled task disabled | `spot interruption` and `powered off` notices; AWS restarts persistent Spot nodes itself |
-| `cluster/gcp_run_t10_11.sh`, `cluster/hunt_counterexample.py`, `muse-resume/pipeline/watchdog.sh` | Legacy runs | Not used by nodes | Unchanged |
 
-The legacy scripts still default to a topic named in this public repository. Anyone can read or post to a topic they know, so consider a new, hard-to-guess topic, set only in `node.env`.
+The scripts removed in the dead-code cleanup defaulted to a topic named in this public repository. Anyone can read or post to a topic they know, so consider a new, hard-to-guess topic, set only in `node.env`.
 
 ## Proposed further notices (not built)
 
