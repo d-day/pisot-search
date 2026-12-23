@@ -70,11 +70,15 @@ def check(case,delta,q,k=2,verbose=False,control=None,max_prefixes=None,info=Non
         fixed.append((y,F(2,gcd(a,b))))
     h=lift(R)
     N=len(h)-1
-    if N<=0:return 1,0,0
+    prof={'early':None,'levels':[],'end':None,'end_level':None}
+    if info is not None:info['profile']=prof
+    if N<=0:
+        prof['early']='N<=0';return 1,0,0
     derivative=[i*D[i] for i in range(1,d)]
     prod=F(1,L*L*abs(resultant(h,derivative[::-1])))
     mass=f0-sum((w for y,w in fixed),F(0))
-    if mass<=0 or mass**N<prod*N**N:return 0,0,0
+    if mass<=0 or mass**N<prod*N**N:
+        prof['early']='mass<=0' if mass<=0 else 'smyth_product';prof['end']='early';return 0,0,0
     if verbose:print('mass',f0,'fixed',fixed,'remaining',mass,'N',N,'LB',N*float(prod)**(1/N))
     # G=P*/D, coeffs -1/L, (F0+1)/2, mu1+1/L, mu2, ...
     paths=[[-F(1,L),(f0+1)/2]]
@@ -99,17 +103,23 @@ def check(case,delta,q,k=2,verbose=False,control=None,max_prefixes=None,info=Non
             if b>0:lo=max(lo,bound)
             else:hi=min(hi,bound)
         out=[]
+        lv={'n':n,'paths':len(paths),'range_dead':0,'in_range':0,'sym':0,'toeplitz':0,'kept':0}
         for seq in paths:
             nodes+=1
-            if max_prefixes is not None and nodes>max_prefixes:return 1,nodes,n
+            if max_prefixes is not None and nodes>max_prefixes:
+                prof['end']='cap';prof['end_level']=n;return 1,nodes,n
             base=sum(x*D[n+2-i] for i,x in enumerate(seq))
             shift=F(1,L) if n==1 else F(0)
-            for c in range((base-L*(hi+shift)).__ceil__(),(base-L*(lo+shift)).__floor__()+1):
+            c_lo,c_hi=(base-L*(hi+shift)).__ceil__(),(base-L*(lo+shift)).__floor__()
+            if c_hi<c_lo:lv['range_dead']+=1
+            for c in range(c_lo,c_hi+1):
+                lv['in_range']+=1
                 j=n+1
                 if control and c!=control[j]:continue
                 if j*2>=d:
                     v=sum(seq[i]*D[d-j+1-i] for i in range(d-j+1)) if j*2>d else c
-                    if c!=D[j]+(1 if case=='A' else -1)*v:continue
+                    if c!=D[j]+(1 if case=='A' else -1)*v:
+                        lv['sym']+=1;continue
                 p=seq+[(base-c)/L]
                 ys=[mass]
                 a,b={y:2 for y,w in fixed},{y:y-2 for y,w in fixed}
@@ -121,10 +131,14 @@ def check(case,delta,q,k=2,verbose=False,control=None,max_prefixes=None,info=Non
                 mat=[[int(v*den) for v in [ys[abs(i-j)] for i in range(n+1)]] for j in range(n+1)]
                 # Not an assert: under python -O a missed denominator would be truncated silently.
                 if any((v*den).denominator!=1 for v in ys):raise ArithmeticError('moment denominator')
-                if det([[x*2**48+int(i==j)*den for j,x in enumerate(row)] for i,row in enumerate(mat)])>0:out.append(p)
+                if det([[x*2**48+int(i==j)*den for j,x in enumerate(row)] for i,row in enumerate(mat)])>0:
+                    out.append(p);lv['kept']+=1
+                else:lv['toeplitz']+=1
         paths=out
+        prof['levels'].append(lv)
         if verbose: print("level",n,"remaining",len(paths))
-        if not paths:break
+        if not paths:
+            prof['end']='paths_empty';prof['end_level']=n;break
     unresolved=0
     cands=[]
     for seq in paths:
@@ -140,6 +154,8 @@ def check(case,delta,q,k=2,verbose=False,control=None,max_prefixes=None,info=Non
         if resultant(P,P[::-1]):
             unresolved+=1
             cands.append(P)
+    if prof['end'] is None:prof['end']='all_levels';prof['end_level']=n
+    prof['candidates_left']=len(cands);prof['resultant_removed']=len(paths)-len(cands)
     if info is not None:info.update(complete=True,candidates=cands)
     return unresolved,nodes,n
 

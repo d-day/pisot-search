@@ -200,6 +200,8 @@ def _astra_attempt(case, delta, Qc, trace_k, cap, dps, A_asc, d, t0):
         info = {}
         unres, a_nodes, _ = _astra_verify.check(case, delta, Qc, k=trace_k, info=info,
                                                 max_prefixes=cap)
+        global _LAST_PROFILE  # TEST BRANCH ONLY: walk profile for check_run
+        _LAST_PROFILE = info.get('profile')
         status, method, sols, cands = None, 'astra_exact', [], []
         if unres == 0:
             status = 'EMPTY'

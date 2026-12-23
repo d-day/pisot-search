@@ -133,12 +133,14 @@ def _check(index, it, max_nodes, late_cap, walk_caps):
     fn = _child['solver'].certify_Q_simplex
     kw = solver_kwargs(it['case'], max_nodes, late_cap, walk_caps)
     known = inspect.signature(fn).parameters
+    _child['solver']._LAST_PROFILE = None  # TEST BRANCH ONLY
     try:
         r = fn(it['case'], it['delta'], it['Q'], **{k: v for k, v in kw.items() if k in known})
         out = {'status': r['status'], 'method': r.get('method'), 'bb_nodes': r.get('bb_nodes'),
                'prefixes': r.get('astra_prefixes'), 'pisot_solutions': r.get('pisot_solutions') or []}
     except Exception as e:                  # stays undecided; the others go on
         out = {'status': 'ERROR', 'error': repr(e)[:300]}
+    out['walk_profile'] = getattr(_child['solver'], '_LAST_PROFILE', None)  # TEST BRANCH ONLY
     out['sec'] = round(time.time() - t0, 3)
     out['stage_sec'] = {k: round(v, 3) for k, v in _child['secs'].items()} or {'check': out['sec']}
     return out
