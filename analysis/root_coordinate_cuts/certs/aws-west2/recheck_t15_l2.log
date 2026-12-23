@@ -1,0 +1,109 @@
+  t=15 A0 L=7 excluded: mask 0 A1 46..48, mask 0 A1 56..209
+  t=15 A0 L=7 excluded: mask 1 A1 46..209
+  t=15 A0 L=7 excluded: mask 2 A1 46..209
+  t=15 A0 L=7 excluded: mask 3 A1 46..209
+  t=15 A0 L=7 excluded: mask 4 A1 46..209
+  t=15 A0 L=7 excluded: mask 5 A1 46..209
+  t=15 A0 L=7 excluded: mask 6 A1 46..209
+  t=15 A0 L=7 excluded: mask 7 A1 46..209
+  t=15 A0 L=7 mask=0 A1=49: admissible A_2 67..265 (199 values), open A_2: 175,176,177,178,179,180,181,182
+  t=15 A0 L=7 mask=0 A1=51: admissible A_2 81..278 (198 values), open A_2: 189,190,191,192,193,194,195,196,197,198,199,200,201
+  t=15 A0 L=7 mask=0 A1=52: admissible A_2 89..285 (197 values), open A_2: 197,198,199,200,201,202,203,204,205,206,207,208,209
+  t=15 A0 L=7 mask=0 A1=53: admissible A_2 96..292 (197 values), open A_2: 191,192,193,194,195,196,197,198,199,200,201,202,203,204,205,206,207,208,209,210,211,212,213,214,215,216,217,218,219,220,221
+  t=15 A0 L=7 mask=0 A1=54: admissible A_2 104..299 (196 values), open A_2: 215,216,217,218,219,220,221,222,223
+  t=15 A0 L=7 mask=0 A1=55: admissible A_2 112..306 (195 values), open A_2: 226,227,228,229,230
+  t=15 A0 L=8 excluded: mask 0 A1 57..239
+  t=15 A0 L=8 excluded: mask 1 A1 57..239
+  t=15 A0 L=8 excluded: mask 2 A1 57..239
+  t=15 A0 L=8 excluded: mask 3 A1 57..239
+  t=15 A0 L=8 excluded: mask 4 A1 57..239
+  t=15 A0 L=8 excluded: mask 5 A1 57..239
+  t=15 A0 L=8 excluded: mask 6 A1 57..239
+  t=15 A0 L=8 excluded: mask 7 A1 57..239
+  t=15 A0 L=9 excluded: mask 0 A1 68..269
+  t=15 A0 L=9 excluded: mask 1 A1 68..269
+  t=15 A0 L=9 excluded: mask 2 A1 68..269
+  t=15 A0 L=9 excluded: mask 3 A1 68..269
+  t=15 A0 L=9 excluded: mask 4 A1 68..269
+  t=15 A0 L=9 excluded: mask 5 A1 68..269
+  t=15 A0 L=9 excluded: mask 6 A1 68..269
+  t=15 A0 L=9 excluded: mask 7 A1 68..269
+  t=15 A1 L=7 excluded: mask 0 A1 39..45, mask 0 A1 47..209
+  t=15 A1 L=7 excluded: mask 1 A1 39..209
+  t=15 A1 L=7 excluded: mask 2 A1 39..209
+  t=15 A1 L=7 excluded: mask 3 A1 39..209
+  t=15 A1 L=7 excluded: mask 4 A1 39..209
+  t=15 A1 L=7 excluded: mask 5 A1 39..209
+  t=15 A1 L=7 excluded: mask 6 A1 39..209
+  t=15 A1 L=7 excluded: mask 7 A1 39..209
+  t=15 A1 L=7 mask=0 A1=46: admissible A_2 47..246 (200 values), open A_2: 129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,144,145,146,147,148,149,150,151,152,153,154,155,156,157,158,159,160,161,162,163,164,165,166,167,168,169,170,171,172,173,174,175,176,177,178,179,180,181,182,183
+  t=15 A1 L=8 excluded: mask 0 A1 49..239
+  t=15 A1 L=8 excluded: mask 1 A1 49..239
+  t=15 A1 L=8 excluded: mask 2 A1 49..239
+  t=15 A1 L=8 excluded: mask 3 A1 49..239
+  t=15 A1 L=8 excluded: mask 4 A1 49..239
+  t=15 A1 L=8 excluded: mask 5 A1 49..239
+  t=15 A1 L=8 excluded: mask 6 A1 49..239
+  t=15 A1 L=8 excluded: mask 7 A1 49..239
+  t=15 A1 L=9 excluded: mask 0 A1 59..269
+  t=15 A1 L=9 excluded: mask 1 A1 59..269
+  t=15 A1 L=9 excluded: mask 2 A1 59..269
+  t=15 A1 L=9 excluded: mask 3 A1 59..269
+  t=15 A1 L=9 excluded: mask 4 A1 59..269
+  t=15 A1 L=9 excluded: mask 5 A1 59..269
+  t=15 A1 L=9 excluded: mask 6 A1 59..269
+  t=15 A1 L=9 excluded: mask 7 A1 59..269
+  t=15 B0 L=7 excluded: mask 0 A1 39..43, mask 0 A1 46..209
+  t=15 B0 L=7 excluded: mask 1 A1 39..209
+  t=15 B0 L=7 excluded: mask 2 A1 39..209
+  t=15 B0 L=7 excluded: mask 3 A1 39..209
+  t=15 B0 L=7 excluded: mask 4 A1 39..209
+  t=15 B0 L=7 excluded: mask 5 A1 39..209
+  t=15 B0 L=7 excluded: mask 6 A1 39..209
+  t=15 B0 L=7 excluded: mask 7 A1 39..209
+  t=15 B0 L=7 mask=0 A1=44: admissible A_2 34..234 (201 values), open A_2: 142,143,144
+  t=15 B0 L=7 mask=0 A1=45: admissible A_2 40..240 (201 values), open A_2: 148,149,150
+  t=15 B0 L=8 excluded: mask 0 A1 49..239
+  t=15 B0 L=8 excluded: mask 1 A1 49..239
+  t=15 B0 L=8 excluded: mask 2 A1 49..239
+  t=15 B0 L=8 excluded: mask 3 A1 49..239
+  t=15 B0 L=8 excluded: mask 4 A1 49..239
+  t=15 B0 L=8 excluded: mask 5 A1 49..239
+  t=15 B0 L=8 excluded: mask 6 A1 49..239
+  t=15 B0 L=8 excluded: mask 7 A1 49..239
+  t=15 B0 L=9 excluded: mask 0 A1 59..269
+  t=15 B0 L=9 excluded: mask 1 A1 59..269
+  t=15 B0 L=9 excluded: mask 2 A1 59..269
+  t=15 B0 L=9 excluded: mask 3 A1 59..269
+  t=15 B0 L=9 excluded: mask 4 A1 59..269
+  t=15 B0 L=9 excluded: mask 5 A1 59..269
+  t=15 B0 L=9 excluded: mask 6 A1 59..269
+  t=15 B0 L=9 excluded: mask 7 A1 59..269
+  t=15 B1 L=7 excluded: mask 0 A1 32..209
+  t=15 B1 L=7 excluded: mask 1 A1 32..209
+  t=15 B1 L=7 excluded: mask 2 A1 32..209
+  t=15 B1 L=7 excluded: mask 3 A1 32..209
+  t=15 B1 L=7 excluded: mask 4 A1 32..209
+  t=15 B1 L=7 excluded: mask 5 A1 32..209
+  t=15 B1 L=7 excluded: mask 6 A1 32..209
+  t=15 B1 L=7 excluded: mask 7 A1 32..209
+  t=15 B1 L=8 excluded: mask 0 A1 41..239
+  t=15 B1 L=8 excluded: mask 1 A1 41..239
+  t=15 B1 L=8 excluded: mask 2 A1 41..239
+  t=15 B1 L=8 excluded: mask 3 A1 41..239
+  t=15 B1 L=8 excluded: mask 4 A1 41..239
+  t=15 B1 L=8 excluded: mask 5 A1 41..239
+  t=15 B1 L=8 excluded: mask 6 A1 41..239
+  t=15 B1 L=8 excluded: mask 7 A1 41..239
+  t=15 B1 L=9 excluded: mask 0 A1 50..269
+  t=15 B1 L=9 excluded: mask 1 A1 50..269
+  t=15 B1 L=9 excluded: mask 2 A1 50..269
+  t=15 B1 L=9 excluded: mask 3 A1 50..269
+  t=15 B1 L=9 excluded: mask 4 A1 50..269
+  t=15 B1 L=9 excluded: mask 5 A1 50..269
+  t=15 B1 L=9 excluded: mask 6 A1 50..269
+  t=15 B1 L=9 excluded: mask 7 A1 50..269
+groups 96; certificates: 436457 checked, 0 failed; root claims: 117 checked, 0 uncovered; leaf claims: 0 checked, 0 uncovered
+level 2: 9 (cell, mask, A_1) with checked claims; 0 closed completely; (A_1, A_2) pairs 1784 admissible, 140 left open
+least negative proved bound: 0.0;  wall 745 s, CPU 3690 s on 30 processes
+RESULT: all certificates passed, all claims covered
