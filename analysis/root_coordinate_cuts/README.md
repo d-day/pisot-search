@@ -7,6 +7,8 @@ visible on the dashboard.
 
 ## In plain English
 
+**Notation.** `A_1`, `A_2` (with an underscore) are the first and second coefficients of the polynomial being searched. `A0`, `A1`, `B0`, `B1` (no underscore) are the four *cases*. They look alike, so the underscore is the difference: case `A1` has its own `A_1` values.
+
 The search for a Pisot number of trace −2 works through a huge list of candidate polynomials
 and has to rule each one out. Ruling out whole *blocks* of candidates at once, without looking
 at them one by one, is what a "cut" does. This folder is a **new kind of cut**, plus the tools to
@@ -77,10 +79,10 @@ caps leave open (picture: [certs/heatmap_new_exclusions.html](certs/heatmap_new_
 
 | t | squares newly closed here | cells that gain a ✕ on the heat map | production squares closed again here | nearly closed: branches (mask, A_1) left |
 |---|---|---|---|---|
-| 14 | L = 8: A0, B0, B1; L = 7: A0 (with the baseline, see below), A1, B0, B1 | L = 8, L = 7 | L = 9: all four; L = 8: A1 | – |
-| 15 | L = 9: A0, B0; L = 8: A0, A1, B0, B1; L = 7: B1 | L = 9, L = 8 | L = 9: A1, B1 | L = 7: A0 7, A1 1, B0 2 |
-| 16 | L = 10: B0; L = 9: A0, B0; L = 8: B1 | L = 10 | L = 11: all four; L = 10: A0, A1, B1 | L = 9: A1 2, B1 1; L = 8: A0 7, A1 4, B0 2 |
-| 17 | L = 11: A1; L = 10: A0, B0 | L = 10 | L = 11: B0, B1 | L = 10: A1 1 |
+| 14 | L = 8: A0, B0, B1<br>L = 7: A0 (with the baseline, see below), A1, B0, B1 | L = 8, L = 7 | L = 9: all four<br>L = 8: A1 | – |
+| 15 | L = 9: A0, B0<br>L = 8: A0, A1, B0, B1<br>L = 7: B1 | L = 9, L = 8 | L = 9: A1, B1 | L = 7: A0 7, A1 1, B0 2 |
+| 16 | L = 10: B0<br>L = 9: A0, B0<br>L = 8: B1 | L = 10 | L = 11: all four<br>L = 10: A0, A1, B1 | L = 9: A1 2, B1 1<br>L = 8: A0 7, A1 4, B0 2 |
+| 17 | L = 11: A1<br>L = 10: A0, B0 | L = 10 | L = 11: B0, B1 | L = 10: A1 1 |
 
 21 squares are newly closed and 6 cells gain a ✕. Two of them need a qualification:
 
@@ -136,7 +138,7 @@ degree 16 and 38. Only one of them has trace −2: the degree-38 unit (A1, L = 1
   help (the constant polynomial has the right signs). The full lattice of congruences, the
   companion-side relations and the links between auxiliary polynomials modulo a prime are not
   implemented.
-- **ASTRA's "A2" notes**: set aside as instructed, not evaluated.
+- **ASTRA's notes `ASTRA-A2`** (a file name, not the coefficient A_2): set aside as instructed, not evaluated.
 
 ## 3. Before and after
 

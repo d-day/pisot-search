@@ -14,7 +14,7 @@ session. Every driver is resumable: a finished job leaves `NAME.res.json` and is
 | leaf test | `python3 leafdrive.py $LIB ../data/stored_survivors.jsonl ../out/leaf NPROC "-;c5,c7" 9 13` | `leaf_*.jsonl`, `leaf_*.res.json` |
 | real-unit tests | `python3 unit_test.py $LIB ../data/units1.json c5,c7` and `python3 leaf_unit_test.py $LIB ../data/units1.json c5,c7 NPROC` | must report 0 excluded / 0 killed |
 | depth estimate (float) | `python3 depth_estimate.py $LIB ../out/root NPROC T L` | `depth_estimate_tT_LL.json` |
-| level 2 on surviving (mask, A_1) | `python3 drive_l2.py $LIB ../out/root NPROC T MAXNODES L [L ...]` (one cell: `T14CUTS_ONLY=case:mask:A1`) | `l2_*.jsonl` (`leaf2` certificates), `l2_*.res.json` |
+| level 2 on surviving (mask, A_1) | `python3 drive_l2.py $LIB ../out/root NPROC T MAXNODES L [L ...]` (one cell: `T14CUTS_ONLY=case:mask:A_1-value`, e.g. `A0:0:39`) | `l2_*.jsonl` (`leaf2` certificates), `l2_*.res.json` |
 | level-2 table and claims | `python3 collect_l2.py ../out/root T ../out/root/claims_l2_tT.jsonl` | `claim2` records, `table_l2_tT.json` |
 | level-2 real-unit test | `python3 unit_test2.py $LIB ../data/units1.json c5,c7` | must report 0 excluded, 0 identity failures |
 | screen of large auxiliary polynomials (float) | `python3 aux_screen.py $LIB ../out/root NPROC T NMAX L [L ...]` | `aux_screen_tT.json`: margins of every q_N, N ≤ NMAX, on the surviving cells |
