@@ -372,9 +372,11 @@ the kind (or tap it) to read what is going on, what we will learn and what large
 belongs to. The text opens left of the page, or below the button in a narrow window. Production
 Checkpoints and the counts under the heatmap are proof work only.
 
-A program run (`docs/JOBS.md`) has a Program run box instead. It shows steps done, the step now,
-the time and a status, then only the columns it has cells in, with a count of cells done. The
-node action marks, the peak band, survivor marks and event counts are left out: they belong to a search.
+A program run (`docs/JOBS.md`) has a Program run box instead:
+
+* **Boxes:** steps done, the step now, the time and a status.
+* **Grid:** only the columns it has cells in, with a count of cells done.
+* **Left out:** node action marks, the peak band, survivor marks and event counts. They belong to a search.
 
 A row is drawn by the same code, so colors, exclusions,
 undecided spots and % work the same way.
