@@ -506,7 +506,12 @@ def test_queued_dashboard_decisions():
     assert 'expected β here' in html and 'exp-star' in html
     assert "cls = expectedFound ? 'cert' : 'expected'" in html
     # Number space: right column fits exact counts to 999,999; >=1M abbreviates.
-    assert 'repeat(14,minmax(0,1fr)) 86px' in html
+    assert 'repeat(14,minmax(0,1fr)) 70px' in html
+    # Mobile: CERTIFIED word hidden (lock + stronger rail stay), label/done
+    # columns shrink so heat cells grow; desktop keeps the word.
+    assert '.rowlabel .cert-word{display:none}' in html
+    assert '.heat-row.certified::before{width:5px' in html
+    assert 'grid-template-columns:46px repeat(14,minmax(0,1fr)) 54px' in html
     assert 'function fmtCount(n, dec = 1)' in html
     assert '${fmtCount(undecidedCount)}' in html
     assert 'fmtShort(totSurv)' in html and 'fmtShort(totDead)' in html
