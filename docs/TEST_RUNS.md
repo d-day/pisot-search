@@ -81,6 +81,52 @@ The same script runs a test on a held cloud node (`PISOT_HOLD=1`), from WSL:
   (`docs/JOBS.md`), so `test.sh` refuses it. Use `cluster/ops/job.py` there.
 * **Results:** `wait` copies the run's folder to `~/pisot-test-runs/<run id>/`.
 
+## Recheck saved certificates
+
+A recheck run takes a folder of saved certificates and verifies them again with the exact checker
+(`analysis/root_coordinate_cuts/recheck.py`). It runs no search and no verifier on survivors, and it
+counts toward nothing. Use it where a result rests on certificate files that live outside git.
+
+```
+./test.sh gcs-cent1 start --recheck t14cuts2/out/root --what ... --learn ... --series ... --budget 5
+./test.sh gcs-cent1 wait
+./test.sh gcs-cent1 end
+```
+
+* **`--recheck` or `--certs`:** `--certs DIR` runs the Rust checker on any folder on the node. `--recheck FOLDER` runs the Python checker `certify2.py`, the one the t=14 results came from, on a staged folder, and records its sha256. Pick one; they cannot be combined.
+* **Off unless asked:** `--recheck FOLDER` sets `PISOT_TEST_RECHECK`. It cannot be combined with
+  `--t`, `--cells`, `--survivors`, `--per-cell`, a swapped searcher or verifier, or `--set PISOT_TEST_RECHECK`.
+  A node in proof mode ignores it. Jobs (`job.py`) cannot start one.
+* **Where the files are:** FOLDER is relative to `$DATA/recheck_inputs/` on the node. `test.sh` does not
+  copy anything there. Staging is a separate step that you approve and that costs data transfer: see
+  `analysis/root_coordinate_cuts/ops/README.md`, "Staging a folder for a recheck run".
+* **What it records:** `inputs.txt` (name, size and sha256 of every input file), the sha256 of the
+  `certify2.py` that ran (it uses only the standard library, so that covers the arithmetic), the sha256 of
+  `recheck.py` (the grouping and the reading of the checker's output), and `groups.jsonl` (one line per
+  finished group). The hashes are in `run.json` and `recheck_result.json`. `PISOT_TEST_RECHECK_SHA256=<hash>` (with `--set`) refuses a folder
+  whose combined hash differs.
+* **Dashboard:** one cell per (case, t, delta, L). Its pieces are the groups of the checker, usually the
+  eight masks. A finished cell has no survivors. **Do not read "0 survivors" there as a cleared search cell.**
+  The page has no special box for it: the run id starts with `recheck-`, the description says what it is, and
+  `dead_pisots` and `valid_pisots` stay 0.
+* **A failed cell is never shown as done:** a cell with a failed group gets no result row and stays open.
+  `report.md` and `recheck_result.json` say what failed, and `check_test_run.py` reports a problem unless
+  the recheck passed.
+* **Progress:** `worker.log` gets a line every 60 s with groups done, certificates checked and an estimate of the
+  time left (from input bytes, so it is rough).
+* **Stop and resume:** `test.sh <node> end`, then `start` again with the same `--run-id`. A group that was
+  running is checked again. A finished group is skipped only if the sha256 of each of its files and the
+  checker are unchanged. After restaging a folder use a new run id: the same id can say "job done earlier".
+* **A failed certificate is an answer, not a crash:** the run exits 0 and `report.md` says it did not pass.
+  A refusal (bad folder, no files, claims without certificate files, hash mismatch) exits 1, which `run.sh`
+  treats like any worker crash. If a worker process dies (out of memory, say), nothing is recorded for the
+  groups it held, and the restart redoes them. A folder in which no certificate was checked does not pass.
+* **Report:** certificates, claims, groups, closed and open windows, the two hashes, and the verdict of the
+  checker. If `analysis/root_coordinate_cuts/certs/recheck_expected.json` has counts for the folder, they must
+  match. For a folder with no earlier exact answer the report says so and does not claim a match.
+* **What a pass shows:** that the saved files re-verify with that checker. It does not review the checker
+  or the mathematics, and `check_test_run.py` does not compare a recheck run with the ledger.
+
 ## Report
 
 Every test run ends with `report.md` in its folder (`analysis/test_run_report.py`): what

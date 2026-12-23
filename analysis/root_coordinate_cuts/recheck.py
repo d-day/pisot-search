@@ -80,15 +80,10 @@ def run(files):
                 table=[l for l in out.splitlines() if l.startswith('  t=')])
 
 
-if __name__ == '__main__':
-    if sys.argv[1] == '--windows':
-        import certify2
-        lines = [l.rstrip('\n') for f in sys.argv[2:] for l in open(f, encoding='utf-8', errors='replace')]
-        rep_, nc, no = window_report(lines, certify2.a1_range)
-        print('\n'.join(rep_)); print('WINDOW REPORT from logs: %d windows CLOSED, %d OPEN (checker of THIS tree: sha256 %s; the logs name their own)' % (nc, no, checker_sha256()))
-        sys.exit(0)
-    print('checker: certify2.py sha256 %s' % checker_sha256(), flush=True)
-    d = sys.argv[1]; nproc = int(sys.argv[2]) if len(sys.argv) > 2 else 4
+def plan(d, tmp):
+    """Group the files of folder d exactly as the command line does.
+    Returns ([(key, files)], orphan claim keys): key is (t, case, L, mask), or ('leaf', file name);
+    a group's claims are written to a file in tmp and added to its files."""
     op = lambda p: gzip.open(p, 'rt') if p.endswith('.gz') else open(p)
     groups, claims = {}, {}
     for f in sorted(glob.glob(os.path.join(d, '*.jsonl')) + glob.glob(os.path.join(d, '*.jsonl.gz'))):
@@ -103,15 +98,28 @@ if __name__ == '__main__':
                     claims.setdefault((r['t'], r['case'], r['L'], r['mask']), []).append(line)
         else:
             groups[('leaf', b)] = [f]
-    tmp = tempfile.mkdtemp()
     jobs = []
     for k, files in sorted(groups.items(), key=str):
         if k in claims:
             cf = os.path.join(tmp, 'claims_%s_%s_%s_%s.jsonl' % k)
             open(cf, 'w').writelines(claims[k])
             files = files + [cf]
-        jobs.append(files)
+        jobs.append((k, files))
     orphan = [k for k in claims if k not in groups]
+    return jobs, orphan
+
+
+if __name__ == '__main__':
+    if sys.argv[1] == '--windows':
+        import certify2
+        lines = [l.rstrip('\n') for f in sys.argv[2:] for l in open(f, encoding='utf-8', errors='replace')]
+        rep_, nc, no = window_report(lines, certify2.a1_range)
+        print('\n'.join(rep_)); print('WINDOW REPORT from logs: %d windows CLOSED, %d OPEN (checker of THIS tree: sha256 %s; the logs name their own)' % (nc, no, checker_sha256()))
+        sys.exit(0)
+    print('checker: certify2.py sha256 %s' % checker_sha256(), flush=True)
+    d = sys.argv[1]; nproc = int(sys.argv[2]) if len(sys.argv) > 2 else 4
+    planned, orphan = plan(d, tempfile.mkdtemp())
+    jobs = [files for _, files in planned]
     t0 = time.time()
     tot = dict(leaves=[0, 0], claims=[0, 0], qclaims=[0, 0]); worst = None; rc = 0; cpu = 0.0; table = []; l2 = [0, 0, 0, 0]
     with Pool(nproc) as p:

@@ -305,6 +305,11 @@ check "wait fails if the run did not complete"    bash -c "[ $rc != 0 ] && grep 
 echo '{"case":"A","t":11,"delta":0,"L":3}' >> "$RD/results.jsonl"
 out="$(ops test.sh t-local wait)"; rc=$?
 check "wait ends when every cell is done"         bash -c "[ $rc = 0 ] && grep -q 't11-x: complete' <<<'$out'"
+echo '{"passed": false}' > "$RD/recheck_result.json"; out="$(ops test.sh t-local wait)"; rc=$?
+check "wait: a recheck that did not pass fails, cells or not" bash -c "[ $rc != 0 ] && grep -q 'did not pass' <<<'$out'"
+echo '{"passed": true}' > "$RD/recheck_result.json"; out="$(ops test.sh t-local wait)"; rc=$?
+check "wait: a passed recheck is complete"         bash -c "[ $rc = 0 ] && grep -q 't11-x: complete' <<<'$out'"
+rm -f "$RD/recheck_result.json"
 ops start.sh t-local >/dev/null; reset; out="$(ops test.sh t-local end)"
 check "end drains the run"                        logged 'USR1 pisot-node'
 check "end removes the test settings"             test ! -e "$OV" -a ! -e "$DROP"
@@ -352,6 +357,18 @@ echo '1|cells-1|1|0.7' > "$T/cinfo"
 reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --certs /home/me/t14run/out/root --run-id certs-1 --set PISOT_TEST_CERTCHECK_MODE=both)"
 check "cloud test: a certificate-check run"        bash -c "grep -qx PISOT_TEST_CERTS=/home/me/t14run/out/root '$OS' && grep -qx PISOT_TEST_CERTCHECK_MODE=both '$OS' && grep -qx PISOT_SPECULATIVE_RUN_ID=certs-1 '$OS'"
 check "...with no search lines"                     bash -c "grep -qx PISOT_T_MIN=1 '$OS' && grep -qx PISOT_T_MAX=0 '$OS' && ! grep -q PISOT_TEST_SURVIVORS '$OS'"
+echo '1|certs-1|1|0.7' > "$T/cinfo"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --recheck t14cuts2/out/root --run-id rck-1)"
+check "cloud test: a recheck run"                  bash -c "grep -qx PISOT_SPECULATIVE_RUN_ID=rck-1 '$OS' && grep -qx PISOT_TEST_RECHECK=t14cuts2/out/root '$OS' && grep -qx PISOT_TEST_KIND=verification '$OS'"
+check "cloud test: no search lines for a recheck"  bash -c "grep -qx PISOT_T_MIN=1 '$OS' && grep -qx PISOT_T_MAX=0 '$OS' && ! grep -q 'PISOT_TEST_SURVIVORS\\|PISOT_TEST_CELLS' '$OS'"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --run-id t9-c)"
+check "...the run before it named no recheck"      bash -c "! grep -q PISOT_TEST_RECHECK '$OS'"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --recheck t14cuts2/out/root --dry-run)"
+check "a recheck run gets its own run id"          grep -q 'recheck-' <<<"$out"
+for bad in "--recheck /etc/x" "--recheck ../x" "--recheck a/../x" "--recheck a;b" "--recheck x --t 9" "--recheck x --cells B13.1.7" \
+           "--recheck x --survivors analysis/x.jsonl" "--recheck x --certs /home/me/x" "--recheck x --per-cell 3" "--set PISOT_TEST_RECHECK=x"; do
+  reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" $bad)"; check "cloud test rejects $bad" grep -q ^error <<<"$out"
+done
 echo '1|t9-a|0|0.7' > "$T/cinfo"; : > "$OS"
 out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --run-id t9-b)"
 check "a running test is not replaced"             bash -c "grep -q 't9-a is still running' <<<'$out' && test ! -s '$OS'"
@@ -375,6 +392,21 @@ out="$(ops test.sh t-gcp wait)"; rc=$?
 check "wait copies the run here and prints its report" bash -c "[ $rc = 0 ] && grep -q '# Test run chk-1' <<<'$out' && test -s '$T/home/pisot-test-runs/chk-1/report.md'"
 echo '2 3 1 1' > "$T/cprog"; out="$(ops test.sh t-gcp wait)"; rc=$?
 check "wait fails if the run ended unfinished"     bash -c "[ $rc != 0 ] && grep -q '2/3' <<<'$out'"
+# wait on a recheck run: its verdict decides, not the group count (cloud) or the cell count (a failed cell stays open)
+echo running > "$T/state"; echo '1|rck-1|0|0.7' > "$T/cinfo"; echo '3 3 1 1' > "$T/cprog"
+for verdict in true false; do
+  rm -rf "$T/rundir"; mkdir -p "$T/rundir"; echo '# Test run rck-1' > "$T/rundir/report.md"
+  echo "{\"passed\": $verdict}" > "$T/rundir/recheck_result.json"; tar -czf "$T/run.tgz" -C "$T/rundir" .
+  rm -rf "$T/home/pisot-test-runs/rck-1"; out="$(ops test.sh t-gcp wait)"; rc=$?
+  if [ $verdict = true ]; then check "wait: a passed recheck exits 0"  bash -c "[ $rc = 0 ] && grep -q '# Test run rck-1' <<<'$out'"
+  else check "wait: a failed recheck exits non-zero, with its report" bash -c "[ $rc != 0 ] && grep -q '# Test run rck-1' <<<'$out' && grep -q 'did not pass' <<<'$out'"; fi
+done
+# the copy fails while an old verdict says "passed" is lying around locally: it must not be believed
+mkdir -p "$T/home/pisot-test-runs/rck-1"; echo '{"passed": true}' > "$T/home/pisot-test-runs/rck-1/recheck_result.json"; rm -f "$T/run.tgz"
+out="$(ops test.sh t-gcp wait)"; rc=$?
+check "wait: a failed copy fails, whatever an old verdict said" test "$rc" != 0
+check "...and says that the folder was not copied"  grep -q 'was not copied' <<<"$out"
+check "...and removes the old verdict"             test ! -e "$T/home/pisot-test-runs/rck-1/recheck_result.json"
 reset; out="$(ops test.sh t-gcp end)"
 check "end drains the run"                         logged 'USR1 pisot-node'
 check "end removes the test settings"              logged 'rm -f /var/lib/pisot/data/test.env /etc/systemd/system/pisot-node.service.d/test-run.conf'

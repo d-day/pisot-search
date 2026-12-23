@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Start, follow and end a test run on a node: this machine's own (PROVIDER=local) or a
 # cloud node (aws, gcp).
-#   test.sh <cluster> start (--t N[-M] | --cells CELL[,CELL...] | --survivors FILE | --certs DIR)
+#   test.sh <cluster> start (--t N[-M] | --cells CELL[,CELL...] | --survivors FILE | --certs DIR | --recheck FOLDER)
 #                     --what TEXT --learn TEXT --series TEXT [--run-id ID] [--kind KIND]
 #                     [--by NAME] [--workers N] [--sub-timeout SEC] [--shared]
 #                     [--per-cell N] [--set PISOT_X=value]... [--keep MIN] [--budget USD]
@@ -17,7 +17,10 @@
 # docs/TEST_RUNS.md. --survivors gives saved survivors (a JSONL file in the repository)
 # to the verifier instead of searching. --certs gives a folder of root-coordinate certificates
 # on the node to the Rust checker, built there from the run's commit (pick the checker's mode
-# with --set PISOT_TEST_CERTCHECK_MODE=fast|exact|both). --set adds a setting: PISOT_TEST_*, PISOT_REF,
+# with --set PISOT_TEST_CERTCHECK_MODE=fast|exact|both). --recheck FOLDER re-verifies saved
+# certificates with the exact Python checker certify2.py (docs/TEST_RUNS.md): FOLDER is relative to
+# $DATA/recheck_inputs/ on the node, e.g. t14cuts2/out/root; it cannot be combined with --t,
+# --cells, --survivors, --certs or --per-cell. --set adds a setting: PISOT_TEST_*, PISOT_REF,
 # PISOT_POST, PISOT_POST_T_MAX, PISOT_CAPS_MODE or PISOT_SUB_TIMEOUT.
 # The node's own settings are never edited: the run's go in test.env, which overrides
 # them until the run is over. The same --run-id resumes that run. --shared joins the
@@ -31,7 +34,7 @@
 #   (default ~/pisot-test-runs)/<run id>/.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-usage() { sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 NODE="$HOME/.pisot"
 OVERLAY="$NODE/test.env"
@@ -68,6 +71,12 @@ PY
 # the overlay is rendered from. Sets RUN, LO, HI.
 prepare() {
   local n kv k v
+  if [ -n "$RECHECK" ]; then
+    [ -z "$SURVIVORS$CERTS$CELLS$PER_CELL$T_RANGE" ] || die "--recheck cannot be combined with --t, --cells, --survivors, --certs or --per-cell"
+    [[ "$RECHECK" =~ ^[A-Za-z0-9._/-]+$ ]] && [[ "$RECHECK" != /* ]] && [[ "$RECHECK" != *..* ]] \
+      || die "--recheck: a folder under recheck_inputs on the node, like t14cuts2/out/root (letters, digits, . _ / -; no leading / and no ..)"
+    T_RANGE="1-0"
+  fi
   if [ -n "$CERTS" ]; then
     # A folder on the node itself (absolute, or under the node's home as ~/...).
     [ -z "$SURVIVORS" ] && [ -z "$CELLS" ] || die "--certs: a certificate-check run takes its cells from the folder (no --survivors or --cells)"
@@ -93,7 +102,7 @@ prepare() {
   fi
   [[ "$T_RANGE" =~ ^([0-9]+)(-([0-9]+))?$ ]] || die "say which half-degrees: --t 11 or --t 10-11 (or --cells B13.1.7, or --survivors FILE)"
   LO="${BASH_REMATCH[1]}" HI="${BASH_REMATCH[3]:-${BASH_REMATCH[1]}}"
-  [ "$LO" -le "$HI" ] || [ -n "$SURVIVORS$CERTS" ] || die "--t $T_RANGE: the first number must not be the larger"
+  [ "$LO" -le "$HI" ] || [ -n "$SURVIVORS$CERTS$RECHECK" ] || die "--t $T_RANGE: the first number must not be the larger"
   for k in ${CELLS//,/ }; do
     k="${k#[AB]}"; k="${k%%.*}"
     [ "$k" -ge "$LO" ] && [ "$k" -le "$HI" ] || die "--cells: a cell with t=$k is outside --t $T_RANGE"
@@ -101,7 +110,8 @@ prepare() {
   case "$KIND" in smoke|benchmark|verification|eta) ;; *) die "--kind must be smoke, benchmark, verification or eta" ;; esac
   RUN="$RUN_ID"
   if [ -z "$RUN" ]; then
-    if [ -n "$CERTS" ]; then RUN="certs-$(date -u +%Y%m%d-%H%M)"
+    if [ -n "$RECHECK" ]; then RUN="recheck-$(date -u +%Y%m%d-%H%M)"
+    elif [ -n "$CERTS" ]; then RUN="certs-$(date -u +%Y%m%d-%H%M)"
     elif [ -n "$SURVIVORS" ]; then RUN="check-$(date -u +%Y%m%d-%H%M)"; else RUN="t$T_RANGE-$KIND-$(date -u +%Y%m%d-%H%M)"; fi
   fi
   [[ "$RUN" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || die "bad --run-id: 1-64 letters, digits, . _ or -"
@@ -119,12 +129,14 @@ prepare() {
   [ -n "$CERTS" ] && PISOT_TEST_CERTS="$CERTS"
   [ -n "$PER_CELL" ] && PISOT_TEST_PER_CELL="$PER_CELL"
   [ -n "$CELLS" ] && PISOT_TEST_CELLS="$CELLS"
+  [ -n "$RECHECK" ] && PISOT_TEST_RECHECK="$RECHECK"
   for kv in "${SETS[@]}"; do
     k="${kv%%=*}" v="${kv#*=}"
     [[ "$kv" == *=* ]] && [[ "$k" =~ $SET_OK ]] || die "--set $kv: use PISOT_TEST_*, PISOT_REF, PISOT_POST, PISOT_POST_T_MAX, PISOT_CAPS_MODE or PISOT_SUB_TIMEOUT"
     [[ "$v" =~ ^[A-Za-z0-9._/:-]*$ ]] || die "--set $kv: plain values only (letters, digits, . _ / : -)"
     [ "$k" = PISOT_TEST_ABOUT ] && die "--set: describe the test with --what, --learn and --series"
     [ "$k" = PISOT_TEST_OVERLAY ] && die "--set: PISOT_TEST_OVERLAY is set by test.sh"
+    [ "$k" = PISOT_TEST_RECHECK ] && die "--set: use --recheck FOLDER"
     printf -v "$k" '%s' "$v"; export "$k"
   done
   PISOT_TEST_ABOUT="$(python3 "$OPS_DIR/../run_about.py" --id "$RUN" --what "$WHAT" --learn "$LEARN" --series "$SERIES")" || exit 1
@@ -177,6 +189,19 @@ do_start() {
   say "Follow it: test.sh $CLUSTER wait     Finish: test.sh $CLUSTER end"
 }
 
+# "1" or "0" for a finished recheck run's verdict (recheck_result.json "passed"), "none" for any other
+# run or one that has not ended. For a recheck run this decides what `wait` says, not the cell count:
+# a cell with a failed group stays open on purpose, and the cloud count of groups includes failed ones.
+recheck_passed() {  # run folder
+  python3 - "$1" <<'PY' 2>/dev/null || echo none
+import json, os, sys
+try:
+    print(1 if json.load(open(os.path.join(sys.argv[1], 'recheck_result.json'))).get('passed') else 0)
+except (OSError, ValueError, AttributeError):
+    print('none')
+PY
+}
+
 do_wait() {
   local id p last=""; id="$(overlay_id)"
   [ -n "$id" ] || die "$CLUSTER: no test run is set up"
@@ -188,6 +213,12 @@ do_wait() {
     [ "$st" = stopped ] && break
     sleep "$POLL"
   done
+  local rv; rv="$(recheck_passed "$(run_dir "$id")")"
+  if [ "$rv" != none ]; then
+    [ -s "$(run_dir "$id")/report.md" ] && cat "$(run_dir "$id")/report.md"
+    [ "$rv" = 1 ] || die "$id: the recheck did not pass or did not finish; see report.md and $NODE/data/worker.log"
+    say "$id: complete"; return 0
+  fi
   [ "${p#* }" -gt 0 ] && [ "${p% *}" = "${p#* }" ] || die "$id: the node stopped before the run was complete; see $NODE/data/worker.log"
   [ -s "$(run_dir "$id")/report.md" ] && cat "$(run_dir "$id")/report.md"
   say "$id: complete"
@@ -210,7 +241,8 @@ do_end() {
 }
 
 what() {
-  if [ -n "$CERTS" ]; then echo "certificates in $CERTS"
+  if [ -n "$RECHECK" ]; then echo "certificate recheck of $RECHECK"
+  elif [ -n "$CERTS" ]; then echo "certificates in $CERTS"
   elif [ -n "$SURVIVORS" ]; then echo "survivors from $SURVIVORS"; else echo "t=$LO..$HI"; fi
 }
 
@@ -314,6 +346,7 @@ c_start() {
           [ -n "$CERTS" ] && echo "PISOT_TEST_CERTS=$CERTS"
           [ -n "$PER_CELL" ] && echo "PISOT_TEST_PER_CELL=$PER_CELL"
           [ -n "$CELLS" ] && echo "PISOT_TEST_CELLS=$CELLS"
+          [ -n "$RECHECK" ] && echo "PISOT_TEST_RECHECK=$RECHECK"
           for kv in "${SETS[@]}"; do echo "$kv"; done)"
   node_ssh 'sudo bash -s' <<EOF || die "$CLUSTER: could not write the test settings"
 set -e
@@ -354,9 +387,17 @@ c_wait() {
     fi
     sleep "$POLL"
   done
-  c_collect "$id"
+  local copied=1
+  rm -f "$TEST_RUNS_DIR/$id/recheck_result.json"   # never judge by a verdict left from an earlier copy
+  c_collect "$id" || copied=0
   [ -s "$TEST_RUNS_DIR/$id/report.md" ] && { echo; cat "$TEST_RUNS_DIR/$id/report.md"; echo; }
   say "$CLUSTER: stays on for the minutes --keep gave, so another test.sh $CLUSTER start begins at once; then it powers itself off with its own settings. To power it off now: test.sh $CLUSTER end"
+  [ "$copied" = 1 ] || die "$id: the run's folder was not copied, so its answer was not read; run test.sh $CLUSTER wait again"
+  local rv; rv="$(recheck_passed "$TEST_RUNS_DIR/$id")"
+  if [ "$rv" != none ]; then
+    [ "$rv" = 1 ] || die "$id: the recheck did not pass or did not finish ($d/$t groups ran); see report.md and worker.log"
+    return 0
+  fi
   [ "$d" -gt 0 ] && [ "$d" = "$t" ] || die "$id: the run ended before it was complete ($d/$t); see report.md and worker.log"
 }
 
@@ -387,10 +428,10 @@ c_end() {
 [ $# -ge 2 ] || { usage >&2; exit 2; }
 NAME="$1" ACTION="$2"; shift 2
 WHAT="" LEARN="" SERIES="" T_RANGE="" RUN_ID="" KIND=verification BY="" WORKERS="" SUB_TIMEOUT="" SHARED=0
-SURVIVORS="" CERTS="" PER_CELL="" CELLS="" KEEP=20 BUDGET=2 SETS=()
+SURVIVORS="" CERTS="" PER_CELL="" CELLS="" RECHECK="" KEEP=20 BUDGET=2 SETS=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --what|--learn|--series|--t|--run-id|--kind|--by|--workers|--sub-timeout|--survivors|--certs|--per-cell|--cells|--set|--keep|--budget)
+    --what|--learn|--series|--t|--run-id|--kind|--by|--workers|--sub-timeout|--survivors|--certs|--per-cell|--cells|--recheck|--set|--keep|--budget)
       [ $# -ge 2 ] || die "$1 needs a value" ;;
   esac
   case "$1" in
@@ -399,7 +440,7 @@ while [ $# -gt 0 ]; do
     --series) SERIES="$2"; shift ;;
     --kind) KIND="$2"; shift ;;       --by) BY="$2"; shift ;;
     --workers) WORKERS="$2"; shift ;; --sub-timeout) SUB_TIMEOUT="$2"; shift ;;
-    --survivors) SURVIVORS="$2"; shift ;; --per-cell) PER_CELL="$2"; shift ;;
+    --recheck) RECHECK="$2"; shift ;; --survivors) SURVIVORS="$2"; shift ;; --per-cell) PER_CELL="$2"; shift ;;
     --certs) CERTS="$2"; shift ;;
     --set) SETS+=("$2"); shift ;;     --keep) KEEP="$2"; shift ;;
     --budget) BUDGET="$2"; shift ;;

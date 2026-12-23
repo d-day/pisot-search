@@ -11,7 +11,7 @@ export STUB_ARGS_LOG="$TMP/args.log"
 cat > "$TMP/bin/python3" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >> "$STUB_ARGS_LOG"
-case " $* " in *worker.py*|*check_run.py*)
+case " $* " in *worker.py*|*check_run.py*|*recheck_run.py*)
   env | grep '^PISOT_' | sort > "$STUB_ARGS_LOG.env"
   echo "$PISOT_RUN_MODE t=$PISOT_T_MIN-$PISOT_T_MAX caps=${PISOT_CAPS_MODE:-} kind=${PISOT_TEST_KIND:-} queue=${PISOT_TEST_QUEUE:-}" >> "$STUB_ARGS_LOG.runs"
   [ "$PISOT_RUN_MODE" = speculative ] && exit "${STUB_TEST_RC:-${STUB_WORKER_RC:-0}}"
@@ -120,6 +120,34 @@ rm -f "$STUB_ARGS_LOG.runs"
 run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=chk2 PISOT_TEST_SURVIVORS=a/b.jsonl PISOT_POWEROFF_WHEN_DONE=1 \
   PISOT_IDLE_GRACE_MIN=1 PISOT_NTFY_TOPIC=on >/dev/null
 grep -q 'survivors from b.jsonl checked' "$STUB_ARGS_LOG.runs" || fail "a checker run's notice must not speak of lines"
+
+# 3f2. A recheck run: saved certificates go to the exact checker, no search, no queue, one node.
+# Off unless PISOT_TEST_RECHECK is set; a proof run ignores it; it cannot be mixed with other test kinds.
+run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=rck PISOT_TEST_RECHECK=t14cuts2/out/root |
+  grep -q 'exit=0' || fail "recheck run did not exit 0"
+for want in recheck_run.py "$TMP/data/recheck_inputs/t14cuts2/out/root" "$TMP/data/speculative/rck"; do
+  grep -qx -- "$want" "$STUB_ARGS_LOG" || fail "recheck run lacks $want"
+done
+grep -qxE -- 'worker.py|check_run.py|--s3-queue|--survivors' "$STUB_ARGS_LOG" && fail "a recheck run must not search, check survivors or use a queue"
+has_env PISOT_TEST_KIND=verification
+for bad in PISOT_TEST_RECHECK=/etc PISOT_TEST_RECHECK=a/../b 'PISOT_TEST_RECHECK=a;b'; do
+  rm -f "$STUB_ARGS_LOG"
+  run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=rck-bad "$bad" | grep -q 'exit=2' || fail "recheck run took $bad"
+  grep -q 'recheck_run.py' "$STUB_ARGS_LOG" 2>/dev/null && fail "recheck run started with $bad"
+done
+for other in PISOT_TEST_SURVIVORS=a/b.jsonl PISOT_TEST_CERTS=/home/me/x PISOT_TEST_PROGRAM=analysis/x.py PISOT_TEST_CELLS=B13.1.7 PISOT_TEST_VERIFIER=main; do
+  rm -f "$STUB_ARGS_LOG"
+  run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=rck-mix PISOT_TEST_RECHECK=t14cuts2/out/root "$other" | grep -q 'exit=2' \
+    || fail "recheck run mixed with $other"
+  grep -q 'recheck_run.py' "$STUB_ARGS_LOG" 2>/dev/null && fail "recheck run started together with $other"
+done
+rm -f "$STUB_ARGS_LOG"
+run_node PISOT_TEST_RECHECK=t14cuts2/out/root | grep -q 'exit=0' || fail "proof run with a recheck setting did not exit 0"
+grep -q 'recheck_run.py' "$STUB_ARGS_LOG" && fail "a proof run became a recheck run"
+rm -f "$STUB_ARGS_LOG.runs"
+run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=rck2 PISOT_TEST_RECHECK=t14cuts2/out/root PISOT_POWEROFF_WHEN_DONE=1 \
+  PISOT_IDLE_GRACE_MIN=1 PISOT_NTFY_TOPIC=on >/dev/null
+grep -q 'certificates in root rechecked' "$STUB_ARGS_LOG.runs" || fail "a recheck run's notice must not speak of lines"
 
 # 3g. A test run ends with a report in its folder. Test settings from test.sh
 # (PISOT_TEST_OVERLAY) go away before the machine powers off, so it starts normally.
