@@ -428,7 +428,7 @@ def test_dashboard_contract():
     # One renderer draws proof and test cells; only the view differs, so a
     # test row cannot drift from a normal one. Its undecided spots are the
     # run's own (analysis/test_test_runs.py renders both and compares).
-    assert 'cellHtml(mode, t, i + 2, rowState)' in html
+    assert 'cellHtml(mode, t, L, rowState, !boxed)' in html  # a program run's box only drops the peak band
     assert 'const und = view.undecided(t, L, quads[qi]);' in html
     assert 'heatTestDoneCells' not in html
     assert "cls = (L + qi) % 3 === 0 ? 'cert2' : 'cert';" in html
@@ -450,7 +450,8 @@ def test_dashboard_contract():
     # like a normal row.
     assert 'Math.round(100 * testRow.done / testRow.total)' in html
     # Always the same green as a full row (Drew, 2026-12-22).
-    assert '<span class="pct full">${testPct}%</span>' in html
+    # (A program run counts its cells instead: "2/3".)
+    assert '<span class="pct full">${program ? `${testRow.done}/${testRow.total}` : `${testPct}%`}</span>' in html
     # Compact key/counter sits below the chart caption.
     assert html.index('peak-caption') < html.index('id="heatEventKey"')
     # Existing details remain.
