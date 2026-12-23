@@ -1,0 +1,219 @@
+"""Tests for the recheck test run: its runner (muse-resume/pipeline/recheck_run.py), the report
+and the ledger check. They use made-up results; the real checker is exercised by the one-mask
+end-to-end trial described in docs/TEST_RUNS.md, not here.
+
+    python3 -m unittest analysis.test_recheck_run -v
+"""
+import gzip
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+for p in (HERE, os.path.join(REPO, 'muse-resume', 'pipeline'), os.path.join(REPO, 'analysis', 'root_coordinate_cuts')):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+import check_test_run as ctr  # noqa: E402
+import recheck  # noqa: E402
+import recheck_run as rr  # noqa: E402
+import test_run_report as trr  # noqa: E402
+
+
+def result(rc=0, certs=10, bad_certs=0, claims=1, table=None, sec=1.0):
+    return {'rc': rc, 'leaves': [certs, bad_certs], 'claims': [claims, 0], 'qclaims': [0, 0], 'worst': -0.1,
+            'sec': sec, 'l2': [0, 0, 0, 0], 'bad': [], 'table': table or []}
+
+
+def touch(folder, name, text='{}\n'):
+    path = os.path.join(folder, name)
+    op = gzip.open if name.endswith('.gz') else open
+    with op(path, 'wt') as f:
+        f.write(text)
+    return path
+
+
+class Mapping(unittest.TestCase):
+    def test_root_group_is_a_cell(self):
+        self.assertEqual(rr.cell_of((14, 'A0', 8, 3), []), ('A', 14, 0, 8))
+        self.assertEqual(rr.cell_of((17, 'B1', 10, 0), []), ('B', 17, 1, 10))
+
+    def test_leaf_group_reads_its_first_record(self):
+        with tempfile.TemporaryDirectory() as d:
+            ok = touch(d, 'hard_x.jsonl', json.dumps({'t': 13, 'case': 'B1', 'L': 7}) + '\n')
+            gz = touch(d, 'hard_y.jsonl.gz', '\n' + json.dumps({'t': 12, 'case': 'A0', 'L': 5}) + '\n')
+            no = touch(d, 'hard_z.jsonl', json.dumps({'type': 'qleaf'}) + '\n')
+            self.assertEqual(rr.cell_of(('leaf', 'hard_x.jsonl'), [ok]), ('B', 13, 1, 7))
+            self.assertEqual(rr.cell_of(('leaf', 'hard_y.jsonl.gz'), [gz]), ('A', 12, 0, 5))
+            # a file that does not say which cell it is for is refused, never guessed
+            self.assertIsNone(rr.cell_of(('leaf', 'hard_z.jsonl'), [no]))
+            self.assertIsNone(rr.cell_of(('leaf', 'missing.jsonl'), [os.path.join(d, 'missing.jsonl')]))
+
+
+class Planning(unittest.TestCase):
+    def test_plan_groups_like_the_command_line(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as tmp:
+            touch(d, 'root_t14_A0_L8_m0_c00_57_59.jsonl')
+            touch(d, 'root_t14_A0_L8_m0_c01_57_59.jsonl')
+            touch(d, 'fb_t14_A0_L8_m1_x.jsonl.gz')
+            touch(d, 'leaf_t13_B1_L7_0000.jsonl')
+            touch(d, 'claims_t14.jsonl', '\n'.join(json.dumps(
+                {'type': 'claim', 't': 14, 'case': 'A0', 'L': 8, 'mask': m, 'range': [57, 59]}) for m in (0, 5)) + '\n')
+            planned, orphan = recheck.plan(d, tmp)
+            keys = [k for k, _ in planned]
+            self.assertEqual(sorted(keys, key=str), keys)
+            self.assertIn((14, 'A0', 8, 0), keys)
+            self.assertIn((14, 'A0', 8, 1), keys)
+            self.assertIn(('leaf', 'leaf_t13_B1_L7_0000.jsonl'), keys)
+            files = dict(planned)
+            self.assertEqual(len(files[(14, 'A0', 8, 0)]), 3)       # two certificate files and its claim
+            self.assertEqual(orphan, [(14, 'A0', 8, 5)])            # a claim with no certificate files
+
+
+class Inputs(unittest.TestCase):
+    def test_digest_follows_the_content(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = touch(d, 'root_t14_A0_L8_m0_x.jsonl', 'one\n')
+            touch(d, 'claims.jsonl', 'c\n')
+            h1, lines = rr.inputs_digest(rr.input_hashes(d))
+            self.assertEqual(len(lines), 2)                         # certificate and claim files are both hashed
+            self.assertEqual(h1, rr.inputs_digest(rr.input_hashes(d))[0])
+            with open(a, 'w') as f:
+                f.write('two\n')
+            self.assertNotEqual(h1, rr.inputs_digest(rr.input_hashes(d))[0])
+
+
+class State(unittest.TestCase):
+    def make(self, d, run_dir, checker='sha-a', write=True):
+        os.makedirs(os.path.join(run_dir, 'ckpt'), exist_ok=True)
+        files = []
+        for m in range(3):
+            name = 'root_t14_A0_L8_m%d_x.jsonl' % m
+            files.append([touch(d, name, 'x' * (m + 1)) if write else os.path.join(d, name)])
+        planned = [((14, 'A0', 8, m), files[m]) for m in range(3)]
+        cells = [('A', 14, 0, 8)] * 3
+        return rr.Run(run_dir, planned, cells, None, checker)
+
+    def test_cell_finishes_when_all_groups_finish_and_never_reports_a_find(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as rd:
+            run = self.make(d, rd)
+            cell = ('A', 14, 0, 8)
+            run.open_cell(cell)
+            run.finish(0, result()); run.finish(1, result(rc=1, bad_certs=2)); run.write(3)
+            self.assertFalse(os.path.exists(os.path.join(rd, 'results.jsonl')))
+            ck = json.load(open(os.path.join(rd, 'ckpt', 'split_A_14_0_8.json')))
+            self.assertEqual((ck['subtasks_done'], len(ck['queue']), ck['dead_pisots'], ck['valid_pisots']), (2, 1, 0, 0))
+            run.finish(2, result()); run.write(3)
+            row = json.loads(open(os.path.join(rd, 'results.jsonl')).read())
+            self.assertEqual((row['case'], row['t'], row['delta'], row['L'], row['survivors']), ('A', 14, 0, 8, []))
+            self.assertEqual(row['recheck']['failed_groups'], 1)
+            self.assertFalse(os.path.exists(os.path.join(rd, 'ckpt', 'split_A_14_0_8.json')))
+            tot = json.load(open(os.path.join(rd, 'stages.json')))
+            self.assertEqual((tot['found'], tot['groups_failed'], tot['certificates_failed']), (0, 1, 2))
+
+    def test_resume_skips_only_groups_with_the_same_files_and_checker(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as rd:
+            run = self.make(d, rd)
+            run.open_cell(('A', 14, 0, 8))
+            run.finish(0, result()); run.finish(1, result())
+            with open(os.path.join(rd, 'groups.jsonl'), 'a') as f:
+                f.write('{"torn')                                   # a stopped run's last line
+            again = self.make(d, rd)
+            self.assertEqual(sorted(again.result), [0, 1])
+            other = self.make(d, rd, checker='sha-b')               # another checker: everything is redone
+            self.assertEqual(other.result, {})
+            touch(d, 'root_t14_A0_L8_m0_x.jsonl', 'changed file, other size')
+            self.assertEqual(sorted(self.make(d, rd, write=False).result), [1])  # a changed input is redone
+
+
+class Verdict(unittest.TestCase):
+    def run_with(self, results, orphan=(), total=3):
+        class R:
+            pass
+        r = R()
+        r.result = dict(enumerate(results))
+        r.planned = [None] * total
+
+        def totals():
+            res = list(r.result.values())
+            return {'groups_total': total, 'groups_done': len(res), 'groups_failed': sum(1 for x in res if x['rc']),
+                    'certificates': sum(x['leaves'][0] for x in res), 'certificates_failed': sum(x['leaves'][1] for x in res),
+                    'claims': sum(x['claims'][0] for x in res), 'claims_uncovered': sum(x['claims'][1] for x in res),
+                    'leaf_claims': 0, 'leaf_claims_uncovered': 0}
+        r.totals = totals
+        return rr.verdict(r, list(orphan), 'c', 'i', lambda *a: (1, 2), lambda lines, f: ([], 0, 0))
+
+    def test_only_a_complete_clean_run_passes(self):
+        self.assertEqual(self.run_with([result()] * 3)['result'], 'all certificates passed, all claims covered')
+        self.assertIn('FAILED', self.run_with([result()] * 2)['result'])               # a stopped run
+        self.assertIn('FAILED', self.run_with([result()] * 2 + [result(rc=1)])['result'])
+        self.assertIn('FAILED', self.run_with([result()] * 3, orphan=[(14, 'A0', 8, 5)])['result'])
+
+
+class Report(unittest.TestCase):
+    def folder(self, rd, certs=100, failed=0, uncovered=0, complete=True, name='t14cuts2/out/root'):
+        json.dump({'folder': name}, open(os.path.join(rd, 'run.json'), 'w'))
+        json.dump({'complete': complete, 'orphan_claims': [], 'bad': [], 'windows_closed': 1, 'windows_open': 0,
+                   'checker_sha256': 'c', 'inputs_sha256': 'i', 'result': 'x',
+                   'totals': {'certificates': certs, 'certificates_failed': failed, 'claims': 5, 'claims_uncovered': uncovered,
+                              'leaf_claims': 0, 'leaf_claims_uncovered': 0, 'groups_done': 3, 'groups_total': 3,
+                              'groups_failed': 0}}, open(os.path.join(rd, 'recheck_result.json'), 'w'))
+
+    def test_answer_against_the_earlier_run(self):
+        with tempfile.TemporaryDirectory() as rd, tempfile.TemporaryDirectory() as t:
+            exp = os.path.join(t, 'e.json')
+            json.dump({'t14cuts2/out/root': {'certificates': 100, 'claims': 5}}, open(exp, 'w'))
+            self.folder(rd)
+            lines, good = trr._answers_recheck(rd, exp)
+            self.assertTrue(good, lines)
+            self.assertTrue(any('match the earlier run' in l for l in lines))
+            self.folder(rd, certs=99)
+            self.assertFalse(trr._answers_recheck(rd, exp)[1])                         # other counts
+            self.folder(rd, failed=1)
+            self.assertFalse(trr._answers_recheck(rd, exp)[1])
+            self.folder(rd, uncovered=1)
+            self.assertFalse(trr._answers_recheck(rd, exp)[1])
+            self.folder(rd, complete=False)
+            self.assertFalse(trr._answers_recheck(rd, exp)[1])
+
+    def test_a_folder_without_an_earlier_answer_says_so(self):
+        with tempfile.TemporaryDirectory() as rd, tempfile.TemporaryDirectory() as t:
+            exp = os.path.join(t, 'e.json')
+            json.dump({}, open(exp, 'w'))
+            self.folder(rd, name='t14cuts2/out/hard')
+            lines, good = trr._answers_recheck(rd, exp)
+            self.assertTrue(good)
+            self.assertTrue(any('No earlier exact answer' in l for l in lines), lines)
+
+    def test_no_result_file_is_not_good(self):
+        with tempfile.TemporaryDirectory() as rd:
+            self.assertFalse(trr._answers_recheck(rd)[1])
+
+    def test_committed_expected_counts(self):
+        exp = json.load(open(trr.EXPECTED))
+        self.assertEqual(exp['t14cuts2/out/root'], {'certificates': 3573077, 'claims': 530})
+
+
+class LedgerCheck(unittest.TestCase):
+    def test_a_recheck_run_is_not_compared_with_the_ledger(self):
+        with tempfile.TemporaryDirectory() as t:
+            rd = os.path.join(t, 'rck')
+            os.makedirs(rd)
+            cell = ['A', 14, 0, 8]
+            json.dump({'run_id': 'rck', 'work': 'recheck', 'cells': [cell]}, open(os.path.join(rd, 'run.json'), 'w'))
+            json.dump({'case': 'A', 't': 14, 'delta': 0, 'L': 8, 'survivors': []}, open(os.path.join(rd, 'results.jsonl'), 'w'))
+            ledger = os.path.join(t, 'ledger.jsonl')
+            json.dump({'case': 'A', 't': 14, 'delta': 0, 'L': 8, 'survivors': [{'Q': [1, 2, 3], 'lll_status': 'FOUND'}]},
+                      open(ledger, 'w'))
+            problems, summary = ctr.check([rd], ledger=ledger, rechecks=None)
+            self.assertEqual(problems, [])
+            self.assertEqual(summary['compared_with_ledger'], 0)
+            # the same folder as a survivors run would be flagged: the skip is only for work == 'recheck'
+            json.dump({'run_id': 'rck', 'work': 'survivors', 'cells': [cell]}, open(os.path.join(rd, 'run.json'), 'w'))
+            self.assertTrue(ctr.check([rd], ledger=ledger, rechecks=None)[0])
+
+
+if __name__ == '__main__':
+    unittest.main()

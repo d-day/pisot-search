@@ -81,6 +81,44 @@ def _answers_survivors(stages):
     return lines, not (s.get('disagree') or s.get('open'))
 
 
+EXPECTED = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        'analysis', 'root_coordinate_cuts', 'certs', 'recheck_expected.json')
+
+
+def _answers_recheck(run_dir, expected_path=EXPECTED):
+    """(lines, good) for a recheck run: the exact checker's own totals, against the counts of the earlier run
+    of the same folder if one is committed. Good only if nothing failed, every claim is covered, all
+    groups ran, and the counts match when there is an earlier answer to match."""
+    res = _json(os.path.join(run_dir, 'recheck_result.json'))
+    run = _json(os.path.join(run_dir, 'run.json')) or {}
+    if not res:
+        return ['* No `recheck_result.json`: the run has not ended.'], False
+    t = res['totals']
+    lines = [f"* Certificates checked: {_num(t['certificates'])}, failed: {_num(t['certificates_failed'])}.",
+             f"* Claims checked: {_num(t['claims'])} (uncovered {_num(t['claims_uncovered'])}); "
+             f"leaf claims {_num(t['leaf_claims'])} (uncovered {_num(t['leaf_claims_uncovered'])}).",
+             f"* Groups: {t['groups_done']} of {t['groups_total']} done, {t['groups_failed']} failed.",
+             f"* Windows closed: {res['windows_closed']}, open: {res['windows_open']} (decided from the checker's own output).",
+             f"* Checker `certify2.py` sha256 `{res['checker_sha256']}`; inputs sha256 `{res['inputs_sha256']}`.",
+             f"* Verdict of the checker: **{res['result']}**."]
+    good = (res['complete'] and not res['orphan_claims'] and t['groups_failed'] == 0 and t['certificates_failed'] == 0
+            and t['claims_uncovered'] == 0 and t['leaf_claims_uncovered'] == 0)
+    exp = (_json(expected_path) or {}).get(run.get('folder') or '')
+    if exp is None:
+        lines.append('* No earlier exact answer is committed for this folder, so the counts are not compared; '
+                     'this run is the first one. It does not say a float search output was right.')
+    else:
+        for key, name in (('certificates', 'certificates'), ('claims', 'claims')):
+            if exp.get(key) is not None and exp[key] != t[name]:
+                good = False
+                lines.append(f'* **{name}: {_num(t[name])} now, {_num(exp[key])} in the earlier run.**')
+        if good:
+            lines.append('* The counts match the earlier run of this folder.')
+    if res['bad']:
+        lines.append('* First failures: ' + '; '.join(f'`{b}`' for b in res['bad'][:5]))
+    return lines, good
+
+
 def _baseline(row, history):
     """The latest earlier run in the history with the same work and lines."""
     same = [r for r in bh._lines(history) if r['run'] != row['run'] and r.get('t') == row['t']
@@ -91,7 +129,8 @@ def _baseline(row, history):
 def report(run_dir, cost_now=None, history=bh.HISTORY):
     run = _json(os.path.join(run_dir, 'run.json')) or {}
     row = bh.summarize(run_dir)
-    survivors = run.get('work') == 'survivors'
+    recheck = run.get('work') == 'recheck'
+    survivors = run.get('work') == 'survivors' or recheck    # no search nodes: the node-count lines are left out
     finished = os.path.exists(os.path.join(run_dir, 'finished')) or row['complete']
     ended = ''
     try:
@@ -100,7 +139,7 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
     except OSError:
         pass
     status = 'finished' if finished else (ended or 'not finished')
-    what = 'checker run' if survivors else f"search, t={row['t'][0]}..{row['t'][1]}"
+    what = 'certificate recheck' if recheck else 'checker run' if survivors else f"search, t={row['t'][0]}..{row['t'][1]}"
     started = run.get('started_ts')
     when = (datetime.datetime.fromtimestamp(started, datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
             if started else row['date'])
@@ -113,13 +152,17 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
            + (f"; verifier from {row['verifier']}" if row.get('verifier') else '') + '.',
            f"* Machine: {row['cpu'] or '?'}, {row['vcpus'] or '?'} cores, {row['workers'] or '?'} workers.",
            ]
-    if survivors:
+    if recheck:
+        out.append(f"* Certificate files from `{run.get('folder') or run.get('dir')}`, checked with the exact checker "
+                   f"(`analysis/root_coordinate_cuts/recheck.py`); counts toward nothing.")
+    elif survivors:
         out.append(f"* Survivors from `{run.get('survivors')}`, LLL budget {_num(run.get('max_nodes'))} nodes, "
                    f"short walk caps {run.get('walk_caps') or 'as in recertify.py'}.")
     else:
         out.append(f"* Cells: {row['cells']}, caps {row.get('caps') or '?'}, split timer {row.get('timer_sec') or '?'} s.")
     out += ['', '## Answers', '']
-    lines, good = (_answers_survivors(_json(os.path.join(run_dir, 'stages.json'))) if survivors
+    lines, good = (_answers_recheck(run_dir) if recheck
+                   else _answers_survivors(_json(os.path.join(run_dir, 'stages.json'))) if survivors
                    else _answers_search(run_dir, partial=not finished))
     out += lines
     out += ['', '## Speed', '',
@@ -147,7 +190,8 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
     if cost1 and 'cum_usd' in cost1 and 'cum_usd' in cost0:
         out += ['', '## Cost', '', f"* About ${cost1['cum_usd'] - cost0['cum_usd']:.3f} of node time while it ran."]
     out += ['', '## Files', '', '`results.jsonl`, `shadow_ledger.jsonl`, `run.json`'
-            + (', `survivors.jsonl`, `stages.json`' if survivors else '')
+            + (', `recheck_result.json`, `groups.jsonl`, `inputs.txt`, `stages.json`' if recheck
+               else ', `survivors.jsonl`, `stages.json`' if survivors else '')
             + ' in the run folder. Add it to the history: `python3 analysis/bench_history.py add --run-dir <folder>`.']
     return '\n'.join(out) + '\n', good
 

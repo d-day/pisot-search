@@ -348,6 +348,17 @@ check "...with its budget from what it spent"      has PISOT_BUDGET_USD=2.70
 echo '1|t9-a|1|0.7' > "$T/cinfo"
 reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --cells B13.1.7,B12.1.4 --cells A13.0.2 --run-id cells-1)"
 check "cloud test: only some cells, lines from them" bash -c "grep -qx PISOT_TEST_CELLS=B13.1.7,B12.1.4,A13.0.2 '$OS' && grep -qx PISOT_T_MIN=12 '$OS' && grep -qx PISOT_T_MAX=13 '$OS'"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --recheck t14cuts2/out/root --run-id rck-1)"
+check "cloud test: a recheck run"                  bash -c "grep -qx PISOT_SPECULATIVE_RUN_ID=rck-1 '$OS' && grep -qx PISOT_TEST_RECHECK=t14cuts2/out/root '$OS' && grep -qx PISOT_TEST_KIND=verification '$OS'"
+check "cloud test: no search lines for a recheck"  bash -c "grep -qx PISOT_T_MIN=1 '$OS' && grep -qx PISOT_T_MAX=0 '$OS' && ! grep -q 'PISOT_TEST_SURVIVORS\\|PISOT_TEST_CELLS' '$OS'"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --run-id t9-c)"
+check "...the run before it named no recheck"      bash -c "! grep -q PISOT_TEST_RECHECK '$OS'"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --recheck t14cuts2/out/root --dry-run)"
+check "a recheck run gets its own run id"          grep -q 'recheck-' <<<"$out"
+for bad in "--recheck /etc/x" "--recheck ../x" "--recheck a/../x" "--recheck a;b" "--recheck x --t 9" "--recheck x --cells B13.1.7" \
+           "--recheck x --survivors analysis/x.jsonl" "--recheck x --per-cell 3" "--set PISOT_TEST_RECHECK=x"; do
+  reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" $bad)"; check "cloud test rejects $bad" grep -q ^error <<<"$out"
+done
 echo '1|t9-a|0|0.7' > "$T/cinfo"; : > "$OS"
 out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --run-id t9-b)"
 check "a running test is not replaced"             bash -c "grep -q 't9-a is still running' <<<'$out' && test ! -s '$OS'"

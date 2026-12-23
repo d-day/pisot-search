@@ -132,3 +132,21 @@ with `stop.sh`. The certificates also stay on the node's disk under `~/t14run/t1
 
 To make these real fleet jobs (queue, leases, dashboard) they would need a job type in
 `cluster/jobs.py`; I did not write one, because that is production code.
+
+## Staging a folder for a recheck run
+
+`cluster/ops/test.sh <node> start --recheck FOLDER` (docs/TEST_RUNS.md) reads `$DATA/recheck_inputs/FOLDER` on
+the node. Nothing puts the files there. Each step below is something Drew approves first, because it moves
+about 1 GB to a cloud node.
+
+1. **Archive and hash:** the archives and `SHA256SUMS` are in WSL `~/pisot-archives/t14cuts2-2026-12-23/`
+   (README section 4). Check the archive's sha256 against the table there before copying.
+2. **Copy** the archive to the node (`scp` or the node's usual helper), check the sha256 again on the node.
+3. **Unpack** into `$DATA/recheck_inputs/t14cuts2/` (`tar --zstd -xf`). It gives `out/root`, `out/leaf`, `out/hard`.
+   Use this copy, not the older `~/t14run/t14cuts2/out/` on the node: nothing ties that one to the archive hash.
+4. **Run** `--recheck t14cuts2/out/root`, then `--recheck t14cuts2/out/hard`. The first reproduces the
+   counts in `certs/recheck_expected.json`. The second has no earlier exact answer, and the report says so.
+5. **After the first run,** commit the `inputs_sha256` it printed, so a later run can be held to it.
+
+- **Leaf and `hard_*` files:** each is read for its cell from its first record (`t`, `case`, `L`). A file that does not say is refused, not guessed.
+- **Tested with made-up files only,** not with the real `out/hard`.

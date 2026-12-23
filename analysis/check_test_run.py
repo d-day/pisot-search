@@ -139,7 +139,9 @@ def check(run_dirs, feeds=(), ledger=LEDGER, partial=False, strict=False, rechec
             compare(key, results[key][0], row, 'one result', 'another result')
 
     compared = 0
-    ref = read_rows(ledger, only=set(results)) if ledger else {}
+    # A recheck run has no survivors to compare: its answer is recheck_result.json (test_run_report).
+    rechecked = any(r.get('work') == 'recheck' for r in runs)
+    ref = read_rows(ledger, only=set(results)) if ledger and not rechecked else {}
     resolved = ws.recert_resolved([rechecks]) if rechecks else {}
     for key in sorted(ref):
         compared += 1

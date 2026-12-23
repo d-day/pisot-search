@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Start, follow and end a test run on a node: this machine's own (PROVIDER=local) or a
 # cloud node (aws, gcp).
-#   test.sh <cluster> start (--t N[-M] | --cells CELL[,CELL...] | --survivors FILE)
+#   test.sh <cluster> start (--t N[-M] | --cells CELL[,CELL...] | --survivors FILE | --recheck FOLDER)
 #                     --what TEXT --learn TEXT --series TEXT [--run-id ID] [--kind KIND]
 #                     [--by NAME] [--workers N] [--sub-timeout SEC] [--shared]
 #                     [--per-cell N] [--set PISOT_X=value]... [--keep MIN] [--budget USD]
@@ -15,7 +15,9 @@
 #   cluster/run_about.py refuses code words and jargon.
 # KIND: smoke, benchmark, verification (default) or eta. Counts toward nothing: see
 # docs/TEST_RUNS.md. --survivors gives saved survivors (a JSONL file in the repository)
-# to the verifier instead of searching. --set adds a setting: PISOT_TEST_*, PISOT_REF,
+# to the verifier instead of searching. --recheck FOLDER re-verifies saved certificates with the
+# exact checker (docs/TEST_RUNS.md): FOLDER is relative to $DATA/recheck_inputs/ on the node, e.g.
+# t14cuts2/out/root; it cannot be combined with --t, --cells, --survivors or --per-cell. --set adds a setting: PISOT_TEST_*, PISOT_REF,
 # PISOT_POST, PISOT_POST_T_MAX, PISOT_CAPS_MODE or PISOT_SUB_TIMEOUT.
 # The node's own settings are never edited: the run's go in test.env, which overrides
 # them until the run is over. The same --run-id resumes that run. --shared joins the
@@ -29,7 +31,7 @@
 #   (default ~/pisot-test-runs)/<run id>/.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-usage() { sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 NODE="$HOME/.pisot"
 OVERLAY="$NODE/test.env"
@@ -66,6 +68,12 @@ PY
 # the overlay is rendered from. Sets RUN, LO, HI.
 prepare() {
   local n kv k v
+  if [ -n "$RECHECK" ]; then
+    [ -z "$SURVIVORS$CELLS$PER_CELL$T_RANGE" ] || die "--recheck cannot be combined with --t, --cells, --survivors or --per-cell"
+    [[ "$RECHECK" =~ ^[A-Za-z0-9._/-]+$ ]] && [[ "$RECHECK" != /* ]] && [[ "$RECHECK" != *..* ]] \
+      || die "--recheck: a folder under recheck_inputs on the node, like t14cuts2/out/root (letters, digits, . _ / -; no leading / and no ..)"
+    T_RANGE="1-0"
+  fi
   if [ -n "$SURVIVORS" ]; then
     [[ "$SURVIVORS" =~ ^[A-Za-z0-9._/-]+\.jsonl$ ]] && [[ "$SURVIVORS" != /* ]] && [[ "$SURVIVORS" != *..* ]] \
       || die "--survivors: a .jsonl path inside the repository, like analysis/survivor_budgets/x.jsonl"
@@ -84,7 +92,7 @@ prepare() {
   fi
   [[ "$T_RANGE" =~ ^([0-9]+)(-([0-9]+))?$ ]] || die "say which half-degrees: --t 11 or --t 10-11 (or --cells B13.1.7, or --survivors FILE)"
   LO="${BASH_REMATCH[1]}" HI="${BASH_REMATCH[3]:-${BASH_REMATCH[1]}}"
-  [ "$LO" -le "$HI" ] || [ -n "$SURVIVORS" ] || die "--t $T_RANGE: the first number must not be the larger"
+  [ "$LO" -le "$HI" ] || [ -n "$SURVIVORS" ] || [ -n "$RECHECK" ] || die "--t $T_RANGE: the first number must not be the larger"
   for k in ${CELLS//,/ }; do
     k="${k#[AB]}"; k="${k%%.*}"
     [ "$k" -ge "$LO" ] && [ "$k" -le "$HI" ] || die "--cells: a cell with t=$k is outside --t $T_RANGE"
@@ -92,7 +100,8 @@ prepare() {
   case "$KIND" in smoke|benchmark|verification|eta) ;; *) die "--kind must be smoke, benchmark, verification or eta" ;; esac
   RUN="$RUN_ID"
   if [ -z "$RUN" ]; then
-    if [ -n "$SURVIVORS" ]; then RUN="check-$(date -u +%Y%m%d-%H%M)"; else RUN="t$T_RANGE-$KIND-$(date -u +%Y%m%d-%H%M)"; fi
+    if [ -n "$RECHECK" ]; then RUN="recheck-$(date -u +%Y%m%d-%H%M)"
+    elif [ -n "$SURVIVORS" ]; then RUN="check-$(date -u +%Y%m%d-%H%M)"; else RUN="t$T_RANGE-$KIND-$(date -u +%Y%m%d-%H%M)"; fi
   fi
   [[ "$RUN" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || die "bad --run-id: 1-64 letters, digits, . _ or -"
   [ -z "$BY" ] || [[ "$BY" =~ ^[A-Za-z0-9._-]{1,24}$ ]] || die "bad --by: letters, digits, . _ or -"
@@ -108,12 +117,14 @@ prepare() {
   [ -n "$SURVIVORS" ] && PISOT_TEST_SURVIVORS="$SURVIVORS"
   [ -n "$PER_CELL" ] && PISOT_TEST_PER_CELL="$PER_CELL"
   [ -n "$CELLS" ] && PISOT_TEST_CELLS="$CELLS"
+  [ -n "$RECHECK" ] && PISOT_TEST_RECHECK="$RECHECK"
   for kv in "${SETS[@]}"; do
     k="${kv%%=*}" v="${kv#*=}"
     [[ "$kv" == *=* ]] && [[ "$k" =~ $SET_OK ]] || die "--set $kv: use PISOT_TEST_*, PISOT_REF, PISOT_POST, PISOT_POST_T_MAX, PISOT_CAPS_MODE or PISOT_SUB_TIMEOUT"
     [[ "$v" =~ ^[A-Za-z0-9._/:-]*$ ]] || die "--set $kv: plain values only (letters, digits, . _ / : -)"
     [ "$k" = PISOT_TEST_ABOUT ] && die "--set: describe the test with --what, --learn and --series"
     [ "$k" = PISOT_TEST_OVERLAY ] && die "--set: PISOT_TEST_OVERLAY is set by test.sh"
+    [ "$k" = PISOT_TEST_RECHECK ] && die "--set: use --recheck FOLDER"
     printf -v "$k" '%s' "$v"; export "$k"
   done
   PISOT_TEST_ABOUT="$(python3 "$OPS_DIR/../run_about.py" --id "$RUN" --what "$WHAT" --learn "$LEARN" --series "$SERIES")" || exit 1
@@ -199,7 +210,8 @@ do_end() {
 }
 
 what() {
-  if [ -n "$SURVIVORS" ]; then echo "survivors from $SURVIVORS"; else echo "t=$LO..$HI"; fi
+  if [ -n "$RECHECK" ]; then echo "certificate recheck of $RECHECK"
+  elif [ -n "$SURVIVORS" ]; then echo "survivors from $SURVIVORS"; else echo "t=$LO..$HI"; fi
 }
 
 # ---- a cloud node ---------------------------------------------------------------
@@ -301,6 +313,7 @@ c_start() {
           [ -n "$SURVIVORS" ] && echo "PISOT_TEST_SURVIVORS=$SURVIVORS"
           [ -n "$PER_CELL" ] && echo "PISOT_TEST_PER_CELL=$PER_CELL"
           [ -n "$CELLS" ] && echo "PISOT_TEST_CELLS=$CELLS"
+          [ -n "$RECHECK" ] && echo "PISOT_TEST_RECHECK=$RECHECK"
           for kv in "${SETS[@]}"; do echo "$kv"; done)"
   node_ssh 'sudo bash -s' <<EOF || die "$CLUSTER: could not write the test settings"
 set -e
@@ -374,10 +387,10 @@ c_end() {
 [ $# -ge 2 ] || { usage >&2; exit 2; }
 NAME="$1" ACTION="$2"; shift 2
 WHAT="" LEARN="" SERIES="" T_RANGE="" RUN_ID="" KIND=verification BY="" WORKERS="" SUB_TIMEOUT="" SHARED=0
-SURVIVORS="" PER_CELL="" CELLS="" KEEP=20 BUDGET=2 SETS=()
+SURVIVORS="" PER_CELL="" CELLS="" RECHECK="" KEEP=20 BUDGET=2 SETS=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --what|--learn|--series|--t|--run-id|--kind|--by|--workers|--sub-timeout|--survivors|--per-cell|--cells|--set|--keep|--budget)
+    --what|--learn|--series|--t|--run-id|--kind|--by|--workers|--sub-timeout|--survivors|--per-cell|--cells|--recheck|--set|--keep|--budget)
       [ $# -ge 2 ] || die "$1 needs a value" ;;
   esac
   case "$1" in
@@ -386,7 +399,7 @@ while [ $# -gt 0 ]; do
     --series) SERIES="$2"; shift ;;
     --kind) KIND="$2"; shift ;;       --by) BY="$2"; shift ;;
     --workers) WORKERS="$2"; shift ;; --sub-timeout) SUB_TIMEOUT="$2"; shift ;;
-    --survivors) SURVIVORS="$2"; shift ;; --per-cell) PER_CELL="$2"; shift ;;
+    --recheck) RECHECK="$2"; shift ;; --survivors) SURVIVORS="$2"; shift ;; --per-cell) PER_CELL="$2"; shift ;;
     --set) SETS+=("$2"); shift ;;     --keep) KEEP="$2"; shift ;;
     --budget) BUDGET="$2"; shift ;;
     --cells) CELLS="${CELLS:+$CELLS,}$2"; shift ;;
