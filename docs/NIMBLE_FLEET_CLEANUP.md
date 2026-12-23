@@ -1,5 +1,7 @@
 # Nimble Fleet Cleanup: Preparing for Granular Work and Work Stealing
 
+> **Cleanup note.** Files this record names that no longer exist (for example `cluster/control/`, `docs/control-mockup.html`, `cluster/all_shards_watchdog.sh`, `muse-resume/old_racer/`, `docs/archive/`, `analysis/test_patches.py`) were removed in the dead-code cleanup. The last copy of each is in git tag `archive-2026-12`. The text below is unchanged.
+
 Status: proposal implemented in part by this PR; the rest is the agreed
 sequence below. Written 2026-12-21 while the queue is being rebuilt for
 granularity and work stealing (see PR #55, `docs/GRANULAR_WORK_DESIGN.md`,

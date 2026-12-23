@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gitdiff import annotate, changed_files, resolve_base
 
 MAX_SENTENCES, MAX_WORDS = 3, 50
-EXEMPT = ('docs/archive/', 'muse-resume/', 'research/', 'certificates/', 'analysis/astra-batch1-handoff/',
+EXEMPT = ('muse-resume/', 'research/', 'certificates/', 'analysis/astra-batch1-handoff/',
           'analysis/cube-pair/astra/', 'docs/ASTRA', 'analysis/claude-cuts/')
 OFF = '<!-- docs-lint: off -->'
 ABBREV = re.compile(r'\b(?:e\.g|i\.e|etc|vs|cf|Fig|Eq|approx|al|resp|No|Dr|Mr|Ms)\.', re.I)

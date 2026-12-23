@@ -1,0 +1,47 @@
+{
+ "about": "Reference cells for evaluate.py: ridge cells of t>=11, L 5..8, each at most 2500 s in the ledger.",
+ "cells": [
+  {
+   "cell": "A11.0.5",
+   "ledger_seconds": 653.3,
+   "nodes_total": 300548903,
+   "survivors": 0,
+   "cached": false
+  },
+  {
+   "cell": "A11.0.6",
+   "ledger_seconds": 2022.6,
+   "nodes_total": 466539390,
+   "survivors": 0,
+   "cached": false
+  },
+  {
+   "cell": "A11.0.7",
+   "ledger_seconds": 1018.1,
+   "nodes_total": 407587923,
+   "survivors": 0,
+   "cached": false
+  },
+  {
+   "cell": "A11.0.8",
+   "ledger_seconds": 361.0,
+   "nodes_total": 198933562,
+   "survivors": 0,
+   "cached": false
+  },
+  {
+   "cell": "A11.1.5",
+   "ledger_seconds": 13278.8,
+   "nodes_total": 1870954766,
+   "survivors": 0,
+   "cached": false
+  },
+  {
+   "cell": "B11.0.5",
+   "ledger_seconds": 4.4,
+   "nodes_total": 0,
+   "survivors": 253,
+   "cached": true
+  }
+ ]
+}

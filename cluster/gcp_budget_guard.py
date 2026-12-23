@@ -107,7 +107,7 @@ def _write_json(path, obj):
 
 def _worker_alive():
     try:
-        out = subprocess.check_output(['pgrep', '-f', 'worker\\.py|pilot_bench\\.py'], text=True)
+        out = subprocess.check_output(['pgrep', '-f', 'worker\\.py'], text=True)
         return bool(out.strip())
     except Exception:
         return False

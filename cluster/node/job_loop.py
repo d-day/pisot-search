@@ -33,6 +33,13 @@ MAX_CRASHES = 3
 REPORT_SEC = 300
 
 
+def _int_or(text, default):
+    try:
+        return int(text)
+    except (TypeError, ValueError):
+        return default
+
+
 def log(msg):
     print(f'[jobs] {msg}', flush=True)
 
@@ -251,6 +258,10 @@ class Loop:
     def report(self):
         """For `job.py list`. Written on every change and every few minutes."""
         what = {'state': 'running' if self.job else 'idle',
+                # for `job.py wake`: will this node power itself off when it has no job?
+                'idle_poweroff': self.env.get('PISOT_POWEROFF_WHEN_IDLE', '1') == '1'
+                                 and self.env.get('PISOT_HOLD', '0') != '1',
+                'grace_min': _int_or(self.env.get('PISOT_IDLE_GRACE_MIN'), 30),
                 'job': self.job['id'] if self.job else None,
                 'given_up': {k: v['why'] for k, v in self.given_up.items()
                              if self.jobs.get(k, {}).get('started_ts') == v.get('started_ts')}}

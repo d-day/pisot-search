@@ -23,6 +23,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import jobs as J  # noqa: E402
+import wake  # noqa: E402
 import run_about  # noqa: E402
 
 URI_FILE = '~/.config/pisot/jobs_uri'
@@ -134,6 +135,13 @@ def start(store, a, now):
           'no node that can take it has reported in the last 15 minutes; start one with start.sh')
 
 
+def wake_for(store, a):
+    job = store.get(a.id)
+    if job is None or job['state'] != 'on':
+        sys.exit(f'error: {a.id} is not a job that is on, so no node would take it')
+    wake.run(job, store, a.wake, dry_run=a.dry_run, yes=a.yes)
+
+
 def stop(store, a):
     if store.get(a.id) is None:
         sys.exit(f'error: no job {a.id}, or it cannot be read')
@@ -207,7 +215,15 @@ def parser():
     p.add_argument('--enum-q', type=enum_q, action='append', metavar='ENUM_Q_NAME=VALUE',
                    help='searcher switch, test jobs only')
     p.add_argument('--note', help='free text, 200 characters')
+    p.add_argument('--wake', type=int, metavar='N', help='then start up to N nodes for it (docs/JOBS.md)')
+    p.add_argument('--yes', action='store_true', help='with --wake: do not ask before starting')
+    p.add_argument('--dry-run', action='store_true', help='with --wake: only say what would start')
     p.add_argument('--retry', action='store_true', help='let nodes that gave up on it try again')
+    p = sub.add_parser('wake', help='start nodes for a job that is queued')
+    p.add_argument('id')
+    p.add_argument('--wake', type=int, default=1, metavar='N', help='how many nodes (default 1)')
+    p.add_argument('--yes', action='store_true')
+    p.add_argument('--dry-run', action='store_true')
     p = sub.add_parser('stop', help='nodes save their place and move on')
     p.add_argument('id')
     p = sub.add_parser('show', help='everything about one job')
@@ -227,6 +243,10 @@ def main(argv=None):
             print(listing(good, bad, store.nodes(), now, a.all))
         elif a.cmd == 'start':
             start(store, a, now)
+            if a.wake:
+                wake_for(store, a)
+        elif a.cmd == 'wake':
+            wake_for(store, a)
         elif a.cmd == 'stop':
             stop(store, a)
         elif a.cmd == 'show':
