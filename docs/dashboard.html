@@ -362,11 +362,11 @@
     <span class="orch-tag">ORCH</span><span id="orchState">not set up</span>
   </section>
 
-  <!-- Provider on/off switches: a disabled provider's card and status pill
-       are removed, its feed is excluded from totals, and the remaining
-       boxes widen to fill the width. Persisted in localStorage;
+  <!-- Provider on/off switches: a switched-off provider's card and status
+       pill are removed and the remaining boxes widen to fill the width. Its
+       work still counts in the totals. Persisted in localStorage;
        ?disable=ora,aws overrides for one visit. -->
-  <div class="provider-switches" id="providerSwitches" title="Switch a provider off to remove its box and status pill (e.g. Oracle not set up, or credits exhausted). Choice is remembered on this device.">
+  <div class="provider-switches" id="providerSwitches" title="Switch a provider off to hide its box and status pill (e.g. Oracle not set up, or credits exhausted). Its work still counts in the totals. Choice is remembered on this device.">
     <span class="ps-label">Providers</span>
     <label data-provider="gcp"><input type="checkbox" id="swGcp" checked>GCP</label>
     <label data-provider="aws"><input type="checkbox" id="swAws" checked>AWS</label>
@@ -437,8 +437,8 @@
     <div class="sec-title">
       <span title="Rolling throughput; flat at 0 = offline">Throughput Sparklines (60s rolling M nodes/s)</span>
       <div class="legend mono">
-        <span class="leg-item" id="legGcpItem" title="GCP throughput, current (avg)"><span class="leg-swatch gcp"></span><span id="legGcp" style="color:var(--gcp)">GCP —</span></span>
-        <span class="leg-item" id="legAwsItem" title="AWS throughput, current (avg)"><span class="leg-swatch aws"></span><span id="legAws" style="color:var(--aws)">AWS —</span></span>
+        <span class="leg-item" title="GCP throughput, current (avg)"><span class="leg-swatch gcp"></span><span id="legGcp" style="color:var(--gcp)">GCP —</span></span>
+        <span class="leg-item" title="AWS throughput, current (avg)"><span class="leg-swatch aws"></span><span id="legAws" style="color:var(--aws)">AWS —</span></span>
         <span id="legLocalItem" class="leg-item hidden" title="Local PC throughput, current (avg)"><span class="leg-swatch local"></span><span id="legLocal" style="color:var(--local)">LOCAL —</span></span>
       </div>
     </div>
@@ -609,10 +609,10 @@ const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
 
 // Provider on/off switches. Default: all on. The off set persists in
 // localStorage; ?disable=ora,aws (aliases: oracle/oci, google, amazon,
-// pc) replaces it for this visit without persisting. A disabled provider
-// is not fetched, not merged into totals/heatmap/checkpoints, and its
-// card + status pill are removed; the grid columns follow the enabled
-// count so the remaining boxes widen to the full dashboard width.
+// pc) replaces it for this visit without persisting. A switch only changes
+// what is shown: a switched-off provider loses its card and status pill and
+// the grid columns follow the enabled count. Its feed is still fetched and
+// counted in totals, sparklines, heatmap and checkpoints.
 const PROVIDERS = [
   { key: 'gcp', prefix: 'Gcp' }, { key: 'aws', prefix: 'Aws' },
   { key: 'ora', prefix: 'Ora' }, { key: 'local', prefix: 'Local' },
@@ -652,8 +652,6 @@ function applyProviderSwitches() {
       const el = document.getElementById(id);
       if (el) el.classList.toggle('hidden', off);
     }
-    const leg = document.getElementById('leg' + p.prefix + 'Item');
-    if (leg && p.key !== 'local') leg.classList.toggle('hidden', off);
     const sw = document.getElementById('sw' + p.prefix);
     if (sw) {
       sw.checked = !off;
@@ -669,7 +667,6 @@ for (const p of PROVIDERS) {
     try { localStorage.setItem('pisotDisabledProviders',
       JSON.stringify([...disabledProviders])); } catch (e) {}
     applyProviderSwitches();
-    fullAt = 0;  // refetch: a re-enabled provider has no fresh data yet
     render();
     uiTick();
   });
@@ -1208,7 +1205,8 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   // The LOC column always stands (dimmed when the PC is idle); the rest of
   // the PC's marks appear only while a run is going on it.
   for (const id of ['pillLocal', 'legLocalItem', 'heatLegLocal'])
-    document.getElementById(id).classList.toggle('hidden', !local || !providerOn('local'));
+    document.getElementById(id).classList.toggle('hidden', !local);
+  if (!providerOn('local')) document.getElementById('pillLocal').classList.add('hidden');
   applyProviderSwitches();  // card/pill visibility + grid width follow the switches
   renderOrch(orch);
   renderServiceCard('Gcp', gcp);
@@ -2413,13 +2411,13 @@ async function pollFull() {
   }
   const nAws = DEFAULT_AWS_LIST.length;
   const [gcp, local, orch, ...rest] = await Promise.all([
-    providerOn('gcp') ? fetchOpt(SRC_GCP) : null,
-    providerOn('local') ? fetchOpt(DEFAULT_LOCAL) : null,
+    fetchOpt(SRC_GCP),
+    fetchOpt(DEFAULT_LOCAL),
     fetchOpt(DEFAULT_ORCH),
     ...DEFAULT_AWS_LIST.map(async item => ({ tag: item.tag,
-      data: providerOn('aws') ? await fetchOpt(item.url) : null })),
+      data: await fetchOpt(item.url) })),
     ...DEFAULT_ORA_LIST.map(async item => ({ tag: item.tag,
-      data: providerOn('ora') ? await fetchOpt(item.url) : null })),
+      data: await fetchOpt(item.url) })),
   ]);
   const awsRes = rest.slice(0, nAws), oraRes = rest.slice(nAws);
   lastFull = { gcp, local, orch, aws: awsRes, ora: oraRes };
@@ -2464,10 +2462,10 @@ function render() {
     data: withPulse((lastFull.ora[i] || {}).data, pulses.get(feedIdOf(item.url))),
   }));
   const local = withPulse(lastFull.local, pulses.get(feedIdOf(DEFAULT_LOCAL)));
-  renderAll(providerOn('gcp') ? gcp : null,
-    providerOn('aws') ? mergeAwsFeeds(awsRes) : null,
-    providerOn('local') ? local : null,
-    providerOn('ora') ? mergeOraFeeds(oraRes) : null,
+  renderAll(gcp,
+    mergeAwsFeeds(awsRes),
+    local,
+    mergeOraFeeds(oraRes),
     lastFull.orch);
   lastRender = Date.now();
 }

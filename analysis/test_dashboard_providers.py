@@ -1,9 +1,9 @@
 """Checks for dashboard provider on/off switches.
 
-A disabled provider (e.g. Oracle never set up, credits exhausted) loses
-its card and status pill, is not fetched or merged into totals, and the
-remaining provider boxes widen to fill the dashboard width. The off set
-persists in localStorage; ?disable=ora,aws overrides for one visit.
+A switched-off provider (e.g. Oracle never set up, credits exhausted) loses
+its card and status pill and the remaining boxes widen to fill the width.
+Its work still counts in the totals. The off set persists in localStorage;
+?disable=ora,aws overrides for one visit.
 
 Run: python3 analysis/test_dashboard_providers.py
 """
@@ -26,14 +26,14 @@ def test_static_wiring():
     assert "setProperty('--svc-cols', Math.max(1, on.length))" in HTML
     # Card + pill both hidden when off.
     assert "['card' + p.prefix, 'pill' + p.prefix]" in HTML
-    # Disabled providers are neither fetched nor merged into totals.
-    assert "providerOn('ora') ? await fetchOpt(item.url) : null" in HTML
-    assert "providerOn('ora') ? mergeOraFeeds(oraRes) : null" in HTML
-    assert "providerOn('gcp') ? gcp : null" in HTML
+    # A switch hides, it does not subtract: no feed is skipped or dropped.
+    assert not re.search(r"providerOn\('\w+'\)\s*\?\s*(await\s+)?(fetchOpt|merge|gcp\b|local\b)", HTML)
+    for merged in ('renderAll(gcp,', 'mergeAwsFeeds(awsRes),', 'mergeOraFeeds(oraRes),'):
+        assert merged in HTML, merged
     # Persistence + URL override.
     assert 'pisotDisabledProviders' in HTML
     assert "params.get('disable')" in HTML
-    print('[ok] provider switch wiring (cards, pills, grid, fetch, merge)')
+    print('[ok] provider switch wiring (cards, pills, grid; totals keep every provider)')
 
 
 JS_TEST = r"""
