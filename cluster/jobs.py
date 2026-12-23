@@ -191,6 +191,16 @@ def _check_program(job):
             raise BadJob(f'a program job cannot have {name}')
 
 
+# Fields newer than some nodes' code. Left out of a job that does not use them, so a
+# node that has not updated yet still reads every other job, and then updates.
+NEWER_FIELDS = ('program', 'code', 'workdir', 'pip')
+
+
+def stored(job):
+    """The job as written to S3: newer fields only when they are used."""
+    return {k: v for k, v in job.items() if not (k in NEWER_FIELDS and v == DEFAULTS[k])}
+
+
 def test_queue(jobs_uri, job_id):
     return f'{jobs_uri.rstrip("/").rsplit("/", 1)[0]}/test-runs/{job_id}'
 
@@ -315,6 +325,8 @@ class JobStore:
         return self.q._get_json_with_etag(self._key(sub, name))
 
     def _write(self, sub, name, obj, **cond):
+        if sub == 'spec':
+            obj = stored(obj)
         return self.q._put(self._key(sub, name), json.dumps(obj, indent=1).encode(), **cond)
 
     def jobs(self):

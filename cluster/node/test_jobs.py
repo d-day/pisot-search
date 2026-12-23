@@ -133,6 +133,37 @@ class Format(unittest.TestCase):
             with self.subTest(kw), self.assertRaises(J.BadJob):
                 J.check(job(**kw))      # program settings without a program
 
+    def test_jobs_without_a_program_are_stored_as_older_nodes_read_them(self):
+        plain = J.stored(J.check(job()))
+        self.assertFalse(set(J.NEWER_FIELDS) & set(plain))
+        self.assertEqual(J.check(plain), J.check(job()))
+        prog = J.stored(J.check(job(program=['x.py'], code='main', shared=False, t_min=None, t_max=None)))
+        self.assertEqual((prog['program'], prog['code']), (['x.py'], 'main'))
+        self.assertNotIn('pip', prog)
+
+    @unittest.skipUnless(os.name == 'posix', 'needs a shell script as python')
+    def test_packages_are_installed_once_and_must_be_pinned(self):
+        import program_job
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, ignore_errors=True)
+        fake = os.path.join(t, 'python')
+        with open(fake, 'w') as f:      # records the call, "installs" by writing a file
+            f.write('#!/bin/sh\necho "$@" >> "$(dirname "$0")/calls"\n'
+                    'while [ "$1" != --target ]; do shift; done; touch "$2/installed"\n')
+        os.chmod(fake, 0o755)
+        dest = os.path.join(t, 'pylib')
+        program_job.install(['numpy==2.5.5', 'scipy==1.18.1'], dest, python=fake)
+        program_job.install(['scipy==1.18.1', 'numpy==2.5.5'], dest, python=fake)
+        with open(os.path.join(t, 'calls')) as f:
+            calls = f.read().splitlines()
+        self.assertEqual(len(calls), 1)
+        for word in ('-m pip install', '--no-deps', '--only-binary=:all:', 'numpy==2.5.5 scipy==1.18.1'):
+            self.assertIn(word, calls[0])
+        self.assertTrue(os.path.exists(os.path.join(dest, 'installed')))
+        for bad in (['numpy'], ['numpy>=2'], ['numpy==2; rm -rf /']):
+            with self.subTest(bad), self.assertRaises(program_job.Refused):
+                program_job.install(bad, os.path.join(t, 'other'), python=fake)
+
 
 WORKER = '''
 import json, os, signal, sys, time
@@ -176,7 +207,14 @@ def note(what):
 def stop(sig, frame):
     note('stopped')
     sys.exit(3)
-signal.signal(signal.SIGTERM, stop)
+signal.signal(signal.SIGTERM, signal.SIG_IGN if os.path.exists(D + '/prog_deaf') else stop)
+with open(D + '/prog_pid', 'w') as f:
+    f.write(str(os.getpid()))
+if os.path.exists(D + '/prog_spawn'):     # a child that outlives the program
+    import subprocess
+    kid = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])
+    with open(D + '/kid_pid', 'w') as f:
+        f.write(str(kid.pid))
 os.makedirs(out, exist_ok=True)
 with open(os.path.join(out, 'a.txt'), 'a') as f:
     f.write('x\\n')
@@ -274,7 +312,11 @@ class Nodes(unittest.TestCase):
             if self.events().count(want) >= count:
                 return
             time.sleep(0.05)
-        logs = ''.join(open(os.path.join(self.t, n)).read() for n in sorted(os.listdir(self.t)) if n.startswith('log.'))
+        logs = ''
+        for n in sorted(os.listdir(self.t)):
+            if n.startswith('log.'):
+                with open(os.path.join(self.t, n)) as f:
+                    logs += f.read()
         self.fail(f'never saw {want!r} x{count}\nevents: {self.events()}\n{logs}')
 
     def state(self, jid, want, timeout=20):
@@ -583,6 +625,95 @@ class Nodes(unittest.TestCase):
         while time.time() < end and 'fails' not in (self.store.nodes().get('n1', {}).get('given_up') or {}):
             time.sleep(0.2)
         self.assertIn('3 crashes', self.store.nodes()['n1']['given_up']['fails'])
+
+    def pid_gone(self, name, timeout=10):
+        with open(os.path.join(self.t, name)) as f:
+            pid = int(f.read())
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            try:                        # a zombie of an exited process counts as gone
+                with open(f'/proc/{pid}/stat') as f:
+                    if f.read().split(') ', 1)[1].startswith('Z'):
+                        return
+            except OSError:
+                return
+            time.sleep(0.1)
+        self.fail(f'{name} {pid} is still running')
+
+    def test_a_program_job_taken_over_by_another_node_keeps_its_commit(self):
+        src = os.path.join(self.t, 'src')
+        self.commit_program()
+        git = ['git', '-C', src, '-c', 'user.name=t', '-c', 'user.email=t@t']
+        # The node fetches branches from origin: here the checkout is its own origin.
+        subprocess.run(git + ['remote', 'add', 'origin', src], check=True)
+        subprocess.run(git + ['branch', 'runs/p'], check=True)
+        first = subprocess.run(git + ['rev-parse', 'runs/p'], capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(self.program_job('moved', 'runs/p').returncode, 0)
+        n1 = self.node('n1', PISOT_PROGRAM_SYNC_SEC='0.2')
+        self.until('prog started resume=0')
+        self.ok('stop', 'moved')
+        self.until('prog stopped')
+        self.state('moved', 'stopped')
+        os.killpg(n1.pid, signal.SIGKILL)
+        n1.wait()
+        # The branch moves on, then another node takes the job: it runs the first commit,
+        # from the output the first node left in S3.
+        subprocess.run(git + ['checkout', '-q', 'runs/p'], check=True)
+        self.write('src/tools/gen/prog.py', PROGRAM.replace("note('started", "note('v2 started"))
+        subprocess.run(git + ['commit', '-q', '-am', 'v2'], check=True)
+        self.ok('release', 'moved')
+        self.ok('start', 'moved')
+        self.node('n2', PISOT_PROGRAM_SYNC_SEC='0.2')
+        self.until('prog started resume=1')
+        self.assertFalse([e for e in self.events() if 'v2' in e])
+        out2 = os.path.join(self.t, 'data', 'n2', 'speculative', 'moved', 'out', 'roots', 'a.txt')
+        with open(out2) as f:
+            self.assertEqual(f.read(), 'x\nx\n')
+        self.write('prog_end', '0')
+        self.state('moved', 'done')
+        top = os.path.join(self.t, 's3', 'bucket', 'queue', 'test-runs', 'moved')
+        with open(os.path.join(top, 'program.json')) as f:
+            info = json.load(f)
+        self.assertEqual((info['sha'], info['starts'], info['node']), (first, 2, 'n2'))
+        with open(os.path.join(top, 'out', 'roots', 'a.txt')) as f:
+            self.assertEqual(f.read(), 'x\nx\n')
+
+    def test_a_program_job_whose_uploads_fail_still_ends_cleanly(self):
+        sha = self.commit_program()
+        self.assertEqual(self.program_job('upfail', sha).returncode, 0)
+        self.node(PISOT_PROGRAM_SYNC_SEC='0.2', FAKE_AWS_FAIL='s3 sync')
+        self.until('prog started resume=0')
+        time.sleep(1)                   # several failed copies while it runs
+        self.write('prog_end', '0')
+        self.state('upfail', 'done')
+        self.assertEqual(self.events().count('prog started resume=0'), 1)
+        with open(os.path.join(self.t, 'data', 'n1', 'worker.log')) as f:
+            self.assertIn('could not copy the output folder', f.read())
+
+    def test_a_program_that_ignores_stop_is_killed_and_leaves_nothing_behind(self):
+        sha = self.commit_program()
+        # A program that exits normally: a child it left running is ended.
+        self.write('prog_spawn', '')
+        self.write('prog_end', '0')
+        self.assertEqual(self.program_job('kid', sha).returncode, 0)
+        self.node(PISOT_PROGRAM_SYNC_SEC='0.2', PISOT_PATIENT_DRAIN_SECONDS='1', PISOT_DRAIN_SECONDS='1')
+        self.state('kid', 'done')
+        self.pid_gone('kid_pid')
+        # A program that ignores the stop request is killed after the wait.
+        os.remove(os.path.join(self.t, 'prog_end'))
+        os.remove(os.path.join(self.t, 'prog_spawn'))
+        self.write('prog_deaf', '')
+        self.assertEqual(self.program_job('deaf', sha).returncode, 0)
+        self.until('prog started resume=0', 2)
+        self.ok('stop', 'deaf')
+        self.state('deaf', 'stopped')
+        self.pid_gone('prog_pid')
+        with open(os.path.join(self.t, 'data', 'n1', 'worker.log')) as f:
+            self.assertIn('did not stop within 1 s', f.read())
 
     def test_hold_still_means_no_work(self):
         self.ok('start', 'a', '--t', '9')

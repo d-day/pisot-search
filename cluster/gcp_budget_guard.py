@@ -105,9 +105,14 @@ def _write_json(path, obj):
         print(f'cannot write {path}: {e}', flush=True)
 
 
+# What run.sh starts as the worker: a search, a checker run or a program job. A node
+# running any of these is busy, and at the cap each is told to stop before the poweroff.
+WORKER_PATTERN = r'(worker|check_run|program_job)\.py'
+
+
 def _worker_alive():
     try:
-        out = subprocess.check_output(['pgrep', '-f', 'worker\\.py'], text=True)
+        out = subprocess.check_output(['pgrep', '-f', WORKER_PATTERN], text=True)
         return bool(out.strip())
     except Exception:
         return False
@@ -157,10 +162,10 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
                 except OSError as e:
                     print(f'cannot write {hit_file}: {e}', flush=True)
             _ntfy(ntfy_topic, pisot_ntfy.budget_cap(est_usd, cap_usd, budget_usd))
-            subprocess.run(['pkill', '-TERM', '-f', 'worker\\.py'], check=False)
-            # worker.py drains in-flight subtasks on SIGTERM (default 30s) and then
-            # uploads its checkpoints: wait for it instead of a fixed 5s.
-            for _ in range(120):
+            subprocess.run(['pkill', '-TERM', '-f', WORKER_PATTERN], check=False)
+            # The worker drains on SIGTERM (default 30s) and then uploads what it has
+            # (checkpoints, or a program job's output): wait for it instead of a fixed 5s.
+            for _ in range(300):
                 if not _worker_alive():
                     break
                 time.sleep(1)

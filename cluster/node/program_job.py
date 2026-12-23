@@ -18,8 +18,12 @@ The program also finds them as PISOT_OUT, PISOT_WORKERS, PISOT_PYLIB and PISOT_C
 PISOT_RESUME=1 says the output folder already holds files from an earlier start: a program
 that is stopped and started again should skip the work it finds done there.
 
-The first start fixes the commit: a branch that moves later does not change a job that
-has begun. Cloud keys are not passed to the program; this script does the uploads.
+The first start fixes the commit, and records it in S3 next to the output: a branch that
+moves later does not change a job that has begun, on this node or on one that takes it
+over (which first fetches the output so far). This script does the uploads. Cloud keys
+are left out of the program's environment, but that is not a wall: the program runs as
+the node's own user, so it can reach whatever that user can. Only people who can push
+to the repository can make a node run a program.
 
 Exit status, read by run.sh and the job loop:
   0   the program finished (exit 0); the output is uploaded
@@ -44,7 +48,7 @@ PIP_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,60}==[A-Za-z0-9][A-Za-z0-9.+!_
 # Never handed to the program: it gets the code and its folders, not the node's accounts.
 SECRET_PREFIXES = ('AWS_', 'GOOGLE_', 'CLOUDSDK_', 'OCI_')
 SECRET_NAMES = ('PISOT_PULSE_TOKEN', 'PISOT_NTFY_TOPIC', 'PISOT_RELAY_TOKEN')
-MAX_UPLOAD_FILES = 20000
+MAX_UPLOAD_FILES = 100000
 
 
 class Refused(Exception):
@@ -103,7 +107,7 @@ def check_out(src, sha, dest):
         f.write(sha + '\n')
 
 
-def install(pip, dest):
+def install(pip, dest, python=sys.executable):
     """Pinned packages into dest, once per list. --no-deps: the job names every package."""
     want = ' '.join(sorted(pip))
     mark = os.path.join(dest, '.pisot_pip')
@@ -118,7 +122,7 @@ def install(pip, dest):
         raise Refused(f'packages must be pinned as name==version: {", ".join(bad)}')
     shutil.rmtree(dest, ignore_errors=True)
     os.makedirs(dest)
-    p = subprocess.run([sys.executable, '-m', 'pip', 'install', '--quiet', '--disable-pip-version-check',
+    p = subprocess.run([python, '-m', 'pip', 'install', '--quiet', '--disable-pip-version-check',
                         '--no-deps', '--only-binary=:all:', '--break-system-packages', '--target', dest,
                         *pip], capture_output=True, text=True, timeout=1200, check=False)
     if p.returncode != 0:
@@ -132,58 +136,112 @@ def inside(root, path):
     return path == root or path.startswith(root + os.sep)
 
 
+def aws_run(aws, *args, timeout=300):
+    """(ok, error text) for one aws call. Never raises: a slow or missing aws is a failed copy."""
+    try:
+        p = subprocess.run([aws, *args], capture_output=True, text=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        return False, f'aws {args[1]} took more than {timeout} s'
+    except OSError as e:
+        return False, f'cannot run aws: {e}'
+    return p.returncode == 0, (p.stderr or p.stdout).strip()[-300:]
+
+
 class Uploader:
-    """Copies files that are new or changed since the last copy, one by one."""
+    """Copies the output folder to S3 with `aws s3 sync`, in the background while the
+    program runs, so a long copy never holds up a stop request."""
 
-    def __init__(self, aws, out, uri, state_path):
-        self.aws, self.out, self.uri, self.state_path = aws, out, uri.rstrip('/'), state_path
+    def __init__(self, aws, out, uri, err_path):
+        self.aws, self.out, self.uri, self.err_path = aws, out, uri.rstrip('/'), err_path
+        self.top = self.uri.rsplit('/', 1)[0]
+        self.proc = None
+        self.warned = False
+
+    def _too_many(self):
+        n = sum(len(files) for _, _, files in os.walk(self.out))
+        if n > MAX_UPLOAD_FILES:
+            if not self.warned:
+                log(f'{n} output files, more than {MAX_UPLOAD_FILES}: the output folder is no longer '
+                    'copied; it stays on the node')
+                self.warned = True
+            return True
+        return False
+
+    def _sync_cmd(self):
+        return [self.aws, 's3', 'sync', self.out, self.uri, '--only-show-errors', '--no-progress']
+
+    def kick(self):
+        """Start a copy unless one is still running."""
+        if not self.uri or (self.proc is not None and self.proc.poll() is None):
+            return
+        if self._too_many():
+            return
         try:
-            with open(state_path) as f:
-                self.sent = json.load(f)
-        except (OSError, ValueError):
-            self.sent = {}
+            with open(self.err_path, 'a') as err:
+                self.proc = subprocess.Popen(self._sync_cmd(), stdout=subprocess.DEVNULL, stderr=err,
+                                             stdin=subprocess.DEVNULL)
+        except OSError as e:
+            log(f'cannot run aws: {e}')
+            self.proc = None
 
-    def cp(self, path, key):
-        p = subprocess.run([self.aws, 's3', 'cp', path, key, '--only-show-errors'],
-                           capture_output=True, text=True, timeout=300, check=False)
-        return p.returncode == 0
+    def put(self, path):
+        """One file next to the output folder (the log, program.json). True if copied."""
+        if not self.uri or not os.path.exists(path):
+            return True
+        ok, err = aws_run(self.aws, 's3', 'cp', path, f'{self.top}/{os.path.basename(path)}',
+                          '--only-show-errors', timeout=120)
+        if not ok:
+            log(f'could not copy {os.path.basename(path)}: {err}')
+        return ok
 
-    def run(self, extra=()):
-        """Returns how many files could not be copied."""
+    def finish(self, extra=(), timeout=3600):
+        """Wait for a running copy, then copy everything once more. Returns the number of
+        copies that failed."""
         if not self.uri:
             return 0
-        failed, seen = 0, 0
-        for root, dirs, files in os.walk(self.out):
-            dirs.sort()
-            for name in sorted(files):
-                seen += 1
-                if seen > MAX_UPLOAD_FILES:
-                    log(f'more than {MAX_UPLOAD_FILES} output files: the rest stay on the node')
-                    break
-                path = os.path.join(root, name)
-                rel = os.path.relpath(path, self.out).replace(os.sep, '/')
-                try:
-                    st = os.stat(path)
-                except OSError:
-                    continue
-                sig = [st.st_size, st.st_mtime_ns]
-                if self.sent.get(rel) == sig:
-                    continue
-                if self.cp(path, f'{self.uri}/{rel}'):
-                    self.sent[rel] = sig
-                else:
-                    failed += 1
-        top = self.uri.rsplit('/', 1)[0]
-        for path in extra:
-            if os.path.exists(path) and not self.cp(path, f'{top}/{os.path.basename(path)}'):
+        if self.proc is not None and self.proc.poll() is None:
+            try:
+                self.proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+        self.proc = None
+        failed = 0
+        if not self._too_many():
+            ok, err = aws_run(*self._sync_cmd(), timeout=timeout)
+            if not ok:
+                log(f'could not copy the output folder: {err}')
                 failed += 1
-        try:
-            with open(self.state_path + '.tmp', 'w') as f:
-                json.dump(self.sent, f)
-            os.replace(self.state_path + '.tmp', self.state_path)
-        except OSError:
-            pass
+        failed += sum(not self.put(p) for p in extra)
         return failed
+
+    def fetch_earlier(self, info_path):
+        """For a job started before, maybe on another node: its program.json and output.
+        Returns the earlier program.json, {} if there is none. Raises Failed if S3 cannot
+        be read, since a guess could run another commit into the same output."""
+        if not self.uri:
+            return {}
+        ok, err = aws_run(self.aws, 's3', 'cp', f'{self.top}/program.json', info_path + '.s3',
+                          '--only-show-errors', timeout=120)
+        if not ok:
+            if re.search(r'\b404\b|Not Found|does not exist|NoSuchKey', err):
+                return {}
+            raise Failed(f'cannot read the earlier program.json: {err}')
+        try:
+            with open(info_path + '.s3') as f:
+                info = json.load(f)
+        except (OSError, ValueError) as e:
+            raise Failed(f'the earlier program.json cannot be read: {e}')
+        finally:
+            try:
+                os.remove(info_path + '.s3')
+            except OSError:
+                pass
+        ok, err = aws_run(self.aws, 's3', 'sync', self.uri, self.out, '--only-show-errors', '--no-progress',
+                          timeout=3600)
+        if not ok:
+            raise Failed(f'cannot fetch the earlier output: {err}')
+        return info if isinstance(info, dict) else {}
 
 
 def program_env(env, values):
@@ -234,10 +292,19 @@ class Run:
             info = {}
         try:
             program, ref, workdir, pip, upload = self.settings()
+            up = Uploader(a.aws, out, upload, os.path.join(run_dir, 'upload.err'))
+            if not info.get('sha'):
+                # Not started here before. If another node started it, keep its commit
+                # and carry on from its output.
+                info = up.fetch_earlier(info_path)
+                if info.get('sha'):
+                    log(f'started before on {info.get("node") or "another node"}: '
+                        f'commit {info["sha"][:12]}, its output fetched')
             sha = resolve(a.src, ref, info.get('sha'))
             if info.get('sha') and info['sha'] != sha:
                 raise Failed('the pinned commit could not be fetched')
-            info.update(ref=ref, sha=sha, program=program, workdir=workdir, pip=pip)
+            info.update(ref=ref, sha=sha, program=program, workdir=workdir, pip=pip,
+                        node=self.env.get('PISOT_NODE_NAME', ''))
             check_out(a.src, sha, code)
             cwd = os.path.join(code, workdir)
             exe = os.path.join(cwd, program[0])
@@ -270,7 +337,11 @@ class Run:
         info.setdefault('first_start', int(time.time()))
         info['starts'] = info.get('starts', 0) + 1
         self.save(info_path, info)
-        up = Uploader(a.aws, out, upload, os.path.join(run_dir, 'uploaded.json'))
+        # The commit is fixed in S3 before the program starts, so a node that takes the
+        # job over later runs the same commit, even if the branch has moved.
+        if not up.put(info_path):
+            log('could not record the commit in S3; not starting')
+            return 1
         logf = os.path.join(run_dir, 'program.log')
         log(f'running {" ".join(program)} from {ref} ({sha[:12]})'
             + (f' in {workdir}' if workdir else '') + (', resuming' if resume else ''))
@@ -280,20 +351,27 @@ class Run:
             self.child = subprocess.Popen(argv, cwd=cwd, env=program_env(self.env, values), stdout=lf,
                                           stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                           start_new_session=True)
-        rc, last_sync = None, time.monotonic()
-        while rc is None:
-            if self.stop is not None:
-                rc = self.halt()
-                break
-            rc = self.child.poll()
-            if rc is None:
-                if time.monotonic() - last_sync >= a.sync_sec:
-                    up.run([logf, info_path])
-                    last_sync = time.monotonic()
-                time.sleep(a.tick)
+        rc = None
+        try:
+            last_sync = time.monotonic()
+            while rc is None:
+                if self.stop is not None:
+                    rc = self.halt()
+                    break
+                rc = self.child.poll()
+                if rc is None:
+                    if time.monotonic() - last_sync >= a.sync_sec:
+                        up.kick()
+                        up.put(logf)
+                        last_sync = time.monotonic()
+                    time.sleep(a.tick)
+        finally:
+            # Whatever happened here, nothing the program started is left running: a
+            # second copy started by the job loop would write into the same folder.
+            self.clear_group()
         info.update(last_end=int(time.time()), last_rc=rc)
         self.save(info_path, info)
-        failed = up.run([logf, info_path])
+        failed = up.finish([logf, info_path])
         if failed:
             log(f'{failed} file(s) could not be uploaded; they are in {run_dir} on this node')
         if self.stop is not None:
@@ -329,6 +407,23 @@ class Run:
             except OSError:
                 pass
             return self.child.wait()
+
+    def clear_group(self):
+        """End anything left in the program's process group (children of a program that
+        exited, or the program itself if this script failed), then reap the program."""
+        if self.child is None:
+            return
+        for sig, pause in ((signal.SIGTERM, 2.0), (signal.SIGKILL, 0)):
+            try:
+                os.killpg(self.child.pid, sig)
+            except OSError:
+                break                   # the group is empty
+            time.sleep(pause)
+        if self.child.poll() is None:
+            try:
+                self.child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
 
     @staticmethod
     def save(path, obj):

@@ -87,25 +87,41 @@ python3 cluster/ops/job.py start roots-1 --code runs/roots-1 --workdir analysis/
 aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the results
 ```
 
+* **Update the nodes first.** A node whose code is older than program jobs refuses them. Run
+  `cluster/ops/update.sh` (or restart the nodes) before the first program job.
 * **The code comes from git.** Push the program and its data to a branch first, for example
   `runs/<id>`, and never merge it. Only people who can push to the repository can make nodes run
-  code. The first start fixes the commit, so a branch that moves later does not change the job.
+  code. The first start fixes the commit and records it in S3 in `program.json`, so a branch that
+  moves later does not change the job, even when another node takes it over.
 * **`--program`** is the program, a `.py` or `.sh` path from `--workdir`, then its arguments, in
   one quoted string. On the node `{out}` becomes the output folder, `{workers}` the number of
   cores, `{pylib}` the package folder and `{code}` the top of the commit.
 * **`--pip`** installs packages for this job only. Pin every one as `name==version`, dependencies
   too: nothing else is pulled in. Without it the program has the node's own Python, with
   mpmath and sympy.
-* **Output:** everything under `{out}` is copied to `<bucket>/queue/test-runs/<id>/out/` every 5
-  minutes and at the end, with `program.log` (the program's output) and `program.json` (commit,
-  starts, last exit status) next to it. `job.py show <id>` prints the address.
+* **Output:** everything under `{out}` is copied to `<bucket>/queue/test-runs/<id>/out/` with
+  `aws s3 sync`, in the background every 5 minutes and once more at the end. `program.log` (the
+  program's output) and `program.json` (commit, node, starts, last exit status) go next to it.
+  `job.py show <id>` prints the address. Past 100,000 files the folder is no longer copied and
+  stays on the node. A failed copy is logged and tried again at the next one.
 * **Stop and start again:** `job.py stop` sends the program SIGTERM, waits up to 3 minutes, then
-  kills it. `job.py start` runs it again in the same folder, with `PISOT_RESUME=1`. A program
-  should skip the work it finds done in `{out}`, or it starts from the beginning.
+  kills it, and copies the output. `job.py start` runs it again with `PISOT_RESUME=1`, on the same
+  node. After `job.py release` another node may take it: it fetches the output so far from S3. A
+  program should skip the work it finds done in `{out}`, or it starts from the beginning.
+* **A machine stop** (a Spot reclaim, a shutdown) gives the program 30 seconds and the copy only
+  what is left of systemd's 75. Output written since the last copy may be lost, so a program
+  should write finished pieces to `{out}` as it goes.
+* **Nothing is left behind:** when the program ends, however it ends, anything still running in
+  its process group is ended too, so a retry never runs beside an old copy.
 * **Failures:** a program that exits with anything but 0 is tried again, and left alone after 3
   failures in a row, as for any job. A program missing from the commit is refused at once.
-* **What it never gets:** cloud keys and notice tokens are taken out of its environment. It is
-  always a test: no proof queue, no cells, no other searcher, one node.
+* **Trust, not a wall:** cloud keys and notice tokens are left out of the program's environment,
+  but the program runs as the node's own user. It can read that user's files, including the
+  node's settings, and on AWS it can use the machine's own access to S3. What keeps nodes safe is
+  that only people who can push to the repository can name a program. It is always a test: no
+  proof queue, no cells, no other searcher, one node.
+* **Budget guard:** a node running a program job counts as busy. At the cap the program is told
+  to stop, and the node waits up to 5 minutes for the output to be copied before it powers off.
 * **Cost and dashboard:** its time is labelled `test:<id>` in the cost ledger. The dashboard shows
   it as a test run with no cells.
 
@@ -169,5 +185,6 @@ ignored. The budget, price, notices, feed and relay lines still count. To go bac
 * **Budget:** it belongs to the node, not the job. There is no spending limit per job.
 * **Dashboard:** it shows a job as the test or proof work it is, but has no view of the list.
 * **`--alone` jobs** keep their progress on one node's disk. `release` lets another node start
-  such a job from zero.
+  such a job from zero. A program job is the exception: after `release`, the next node fetches
+  the output copied so far and carries on with the same commit.
 * **Finished jobs** stay in the list, hidden unless you pass `--all`.
