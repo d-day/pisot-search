@@ -81,3 +81,26 @@ python3 cluster/ops/job.py start phi3-rerun-1 \
 Pick `<node>` from the nodes with the fix (see the last section) when proposing. A cell the
 proof queue already marks done is not reopened by a verification job; this run is evidence,
 not the record.
+
+## Proposal, shelved (2026-12-23)
+
+Written under `AGENTS.md`; Drew shelved it, so **nothing has been started.** Node data was
+read live at 00:15 UTC on 2026-12-23 and will be out of date when this is picked up: read
+it again first.
+
+| Node | State | Cores | $/h | Spent / cap | Code | Fit |
+|---|---|---|---|---|---|---|
+| aws-west2 | stopped | 32 | 0.60 | 1.89 / 8 (about 10 h left) | old, updates on start | best paid choice |
+| local-pc | stopped | 8 | 0 | free | old, updates on start | free, about 4× slower |
+| gcs-cent1 | running another thread's test | 32 | 0.45 | 3.23 / 8 (about 10 h left) | has the fix | wait for that test |
+| aws-east1 | idle | 32 | 0.475 | 11.02 / 15 (about 8 h left) | has the fix | cap too tight |
+| aws-east2 | running, no status feed, hold flag unchecked | 32 | 0.40 | 12.61 / 15 at last check | has the fix | cap too tight |
+
+**Time:** unmeasured. The neighbouring cell A13 δ=1 L=7 took 1.2×10¹¹ nodes; at 1–5 M
+nodes/s on 32 cores that is 7–33 h per cell, so 14–66 h for both if they are the same size.
+**Cost:** $0.60/h on aws-west2, about $8–40 for the whole job; west2 has about $6 of cap left.
+
+**Recommendation, two legs.** (1) Start the job on aws-west2 and local-pc together
+(`--node aws-west2 --node local-pc`), let it run about 2 h, and read the real nodes/s.
+(2) Propose the rest from that number, adding gcs-cent1 once its test is done and asking
+whether to raise a cap. Starting the nodes is a deploy and needs Drew's approval.
