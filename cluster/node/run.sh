@@ -39,6 +39,9 @@ notify() {  # KIND key=value ...: a notice from the catalog in pisot_ntfy.py
   [ -n "${PISOT_NTFY_TOPIC:-}" ] || return 0
   python3 "$PIPE/pisot_ntfy.py" "$@" </dev/null >/dev/null 2>&1 || true
 }
+# What this machine is doing now, for the cost ledger (cluster/cost.py watch reads it). Does
+# nothing unless the ledger is on (PISOT_COST_LEDGER).
+act() { [ -n "${PISOT_COST_LEDGER:-}" ] || return 0; printf '%s\n' "$1" > "$DATA/activity.tmp" 2>/dev/null && mv -f "$DATA/activity.tmp" "$DATA/activity"; return 0; }
 GRACE="${PISOT_IDLE_GRACE_MIN:-30}"
 case "$GRACE" in ''|*[!0-9]*) GRACE=30 ;; esac
 STAY="$DATA/stay_up"
@@ -258,6 +261,19 @@ if [ -n "${PISOT_BUDGET_USD:-}" ] && [ -n "${PISOT_MACHINE_TYPE:-}" ]; then
     </dev/null >>"$DATA/budget.log" 2>&1 &
   SIDECARS+=($!)
 fi
+# Cost ledger (docs/COST_LEDGER.md): off unless PISOT_COST_LEDGER is "local" or an s3:// address.
+if [ -n "${PISOT_COST_LEDGER:-}" ]; then
+  ACT=proof${PISOT_JOB_ID:+:$PISOT_JOB_ID}
+  if [ "$MODE" = speculative ]; then
+    case "$RUN_ID" in post-*) ACT="selftest:$RUN_ID" ;; *) ACT="test:$RUN_ID" ;; esac
+  fi
+  [ "${PISOT_JOB_IDLE:-0}" = 1 ] && ACT=idle
+  [ "${PISOT_HOLD:-0}" = 1 ] && ACT=hold
+  act "$ACT"
+  python3 -u "$SRC/cluster/cost.py" watch --data "$DATA" --node "$NAME" --hourly-usd "${PISOT_HOURLY_USD:-0}" \
+    --uri "$PISOT_COST_LEDGER" </dev/null >>"$DATA/cost.log" 2>&1 &
+  SIDECARS+=($!)
+fi
 # Spot interruption and disk space notices; only useful with a topic.
 if [ -n "${PISOT_NTFY_TOPIC:-}" ]; then
   python3 -u "$SRC/cluster/node/node_watch.py" --data "$DATA" </dev/null >>"$DATA/node_watch.log" 2>&1 &
@@ -316,6 +332,7 @@ park_self() {  # park_self "why"
 # running meanwhile, so the budget cap still applies. Returns 1, without powering
 # off, if a stop request arrives during the grace period.
 power_off_after_grace() {  # headline detail [priority] [tags]
+  act "grace:$(printf %s "$1" | tr 'A-Z ' 'a-z-')"
   if [ "$GRACE" -gt 0 ]; then
     python3 -u "$SRC/cluster/node/wind_down.py" --headline "$1" --detail "$2" --grace-min "$GRACE" \
       --priority "${3:-default}" --tags "${4:-hourglass}" \
@@ -431,8 +448,8 @@ python3 -u "$WORKER" "${ARGS[@]}" >>"$DATA/worker.log" 2>&1 &
 WPID=$!
 # Forward stop requests; the worker drains and exits 75.
 STOP_ASKED=0
-trap 'STOP_ASKED=1; kill -TERM "$WPID" 2>/dev/null' TERM INT
-trap 'STOP_ASKED=1; kill -USR1 "$WPID" 2>/dev/null' USR1
+trap 'STOP_ASKED=1; act drain; kill -TERM "$WPID" 2>/dev/null' TERM INT
+trap 'STOP_ASKED=1; act drain; kill -USR1 "$WPID" 2>/dev/null' USR1
 rc=0
 while :; do
   wait "$WPID"; rc=$?

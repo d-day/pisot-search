@@ -190,4 +190,17 @@ fresh; run_node PISOT_POST=off STUB_UNAME=aarch64 PISOT_MODE=speculative PISOT_S
   || fail "a test run on aarch64 must go ahead"
 fresh; run_node PISOT_POST=off | grep -q 'exit=0' || fail "proof on x86_64 must still run"
 
+# 7. Cost ledger: off unless PISOT_COST_LEDGER is set; when on, the sidecar starts and the
+#    activity file says what the machine is doing.
+fresh; run_node PISOT_POST=off | grep -q 'exit=0' || fail "ledger off: node did not finish"
+grep -q 'cost.py' "$STUB_ARGS_LOG" && fail "the cost ledger started without PISOT_COST_LEDGER"
+[ -e "$TMP/data/activity" ] && fail "an activity file was written with the ledger off"
+fresh; run_node PISOT_POST=off PISOT_COST_LEDGER=local PISOT_HOURLY_USD=0.5 | grep -q 'exit=0' || fail "ledger on: node did not finish"
+grep -qx 'watch' "$STUB_ARGS_LOG" && grep -qx -- '--hourly-usd' "$STUB_ARGS_LOG" || fail "the ledger sidecar was not started with its arguments"
+[ "$(cat "$TMP/data/activity")" = "proof" ] || fail "a plain proof run must be labelled proof, not $(cat "$TMP/data/activity")"
+fresh; run_node PISOT_POST=off PISOT_COST_LEDGER=local PISOT_JOB_ID=bench-1 | grep -q 'exit=0' || fail "ledger on, job: node did not finish"
+[ "$(cat "$TMP/data/activity")" = "proof:bench-1" ] || fail "a proof job must be labelled proof:<job>"
+fresh; run_node PISOT_POST=off PISOT_COST_LEDGER=local PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=run-a | grep -q 'exit=0' || fail "ledger on, test: node did not finish"
+[ "$(cat "$TMP/data/activity")" = "test:run-a" ] || fail "a test run must be labelled test:<run>, not $(cat "$TMP/data/activity")"
+
 echo "test_run.sh: all passed"
