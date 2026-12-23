@@ -547,6 +547,10 @@ def _enum_q_mode(case, delta):
     """Mode passed via ENUM_Q_MODE to enum_q for sound in-tree whole_lb pruning.
     A1 shares qcache with B0, so use 'A1B0' (prunes only when min(lb_A1, lb_B0) > F0)."""
     if case == 'A' and delta == 1:
+        # TEST BRANCH ONLY: PISOT_TEST_A1_MODE=1 runs case A delta 1 in its own mode A1
+        # (no shared tree with B delta 0) to measure the tree sizes. Never on proof work.
+        if os.environ.get('PISOT_TEST_A1_MODE') == '1':
+            return 'A1'
         return 'A1B0'
     return f'{case}{delta}'
 
@@ -1216,7 +1220,7 @@ def _assemble_qcache(case, t, delta, L, trace_k=2):
         if fn.endswith('.txt'):
             lines += [ln for ln in open(os.path.join(pdir, fn))
                       .read().splitlines() if ln.strip()]
-    cache_mode = 'A1B0' if (case, delta) == ('A', 1) else _enum_q_mode(case, delta)
+    cache_mode = _enum_q_mode(case, delta)  # TEST BRANCH: was 'A1B0' for case A delta 1 (same unless PISOT_TEST_A1_MODE=1)
     _atomic_write(_qcache_path(t, L, ceil, mode=cache_mode, trace_k=trace_k),
                   '\n'.join(lines) + ('\n' if lines else ''))
 
