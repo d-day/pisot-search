@@ -1,0 +1,220 @@
+"""Tests for cluster/ops/evaluate.py: the reference set, the comparison and the report."""
+import json
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, 'ops'))
+sys.path.insert(0, HERE)
+import evaluate as ev  # noqa: E402
+
+
+def row(key, nodes=100, survivors=(), elapsed=10.0):
+    return {'case': key[0], 't': key[1], 'delta': key[2], 'L': key[3], 'elapsed': elapsed,
+            'split': {'nodes_total': nodes},
+            'survivors': [{'Q': list(q), 'lll_status': s} for q, s in survivors]}
+
+
+class FakeQueue:
+    def __init__(self, rows):
+        self.blobs = {f'done/{ev.task_key(k)}.json': json.dumps(r).encode() for k, r in rows.items()}
+        self.blobs['done/B_9_d0_L5.json'] = b'{torn'
+
+    def list_done(self):
+        return {n[len('done/'):-len('.json')] for n in self.blobs}
+
+    def get_blob(self, name):
+        return self.blobs.get(name)
+
+
+class Reference(unittest.TestCase):
+    def test_cell_names_round_trip(self):
+        self.assertEqual(ev.key_of('B13.1.7'), ('B', 13, 1, 7))
+        self.assertEqual(ev.cell_of(('B', 13, 1, 7)), 'B13.1.7')
+        self.assertEqual(ev.task_key(('B', 13, 1, 7)), 'B_13_d1_L7')
+
+    def test_pick_keeps_short_ridge_cells_with_a_counted_search(self):
+        rows = {('A', 12, 0, 6): row(('A', 12, 0, 6), elapsed=100),
+                ('A', 12, 0, 7): row(('A', 12, 0, 7), elapsed=ev.SECONDS_MAX + 1),   # too long
+                ('A', 12, 0, 9): row(('A', 12, 0, 9), elapsed=1),                    # L out of range
+                ('A', 10, 0, 6): row(('A', 10, 0, 6), elapsed=1),                    # t too small
+                ('A', 14, 0, 6): row(('A', 14, 0, 6), elapsed=1),                    # t too big: the set must not drift
+                ('B', 12, 1, 6): row(('B', 12, 1, 6), nodes=0, elapsed=1),           # nothing counted
+                ('B', 12, 1, 5): dict(row(('B', 12, 1, 5), elapsed=1), qcache_hit=True)}
+        self.assertEqual([c['cell'] for c in ev.pick(rows)], ['A12.0.6'])
+
+    def test_a_case_b_cell_comes_only_with_its_twin(self):
+        a, b = ('A', 11, 1, 5), ('B', 11, 0, 5)
+        lonely = {b: dict(row(b, nodes=0, survivors=[((1,), 'EMPTY')], elapsed=1), qcache_hit=True)}
+        self.assertEqual(ev.pick(lonely), [])
+        both = {**lonely, a: row(a, elapsed=9000)}
+        self.assertEqual([c['cell'] for c in ev.pick(both)], ['A11.1.5', 'B11.0.5'])
+        slow = {**lonely, a: row(a, elapsed=ev.PAIR_MAX + 1)}
+        self.assertEqual(ev.pick(slow), [])
+        nothing_to_compare = {a: row(a, elapsed=9000), b: dict(row(b, nodes=0, elapsed=1), qcache_hit=True)}
+        self.assertEqual(ev.pick(nothing_to_compare), [])
+
+    def test_the_committed_reference_set_is_what_the_ledger_gives(self):
+        committed = ev.load_reference()
+        self.assertEqual(committed, ev.pick(ev.ledger_rows()))
+        self.assertGreaterEqual(len(committed), 5)
+
+
+class Judge(unittest.TestCase):
+    K = ('A', 11, 0, 5)
+
+    def test_same_answers_pass_and_search_size_is_summed(self):
+        got = {self.K: row(self.K, nodes=50)}
+        out = ev.judge(got, {self.K: row(self.K, nodes=100)}, reference=[self.K])
+        self.assertEqual((out['problems'], out['missing']), ([], []))
+        self.assertEqual((out['searched'], out['baseline'], out['counted']), (50, 100, 1))
+
+    def test_cells_a_cache_supplied_are_left_out_of_the_search_size(self):
+        k2 = ('B', 11, 0, 5)
+        got = {self.K: row(self.K, nodes=50), k2: dict(row(k2, nodes=7), qcache_hit=True)}
+        base = {self.K: row(self.K, nodes=100), k2: row(k2, nodes=900)}
+        out = ev.judge(got, base)
+        self.assertEqual((out['searched'], out['baseline'], out['left_out']), (50, 100, ['B11.0.5']))
+        base[k2] = dict(base[k2], qcache_hit=True)                       # or only the ledger's side
+        got[k2] = row(k2, nodes=7)
+        self.assertEqual(ev.judge(got, base)['left_out'], ['B11.0.5'])
+
+    def test_a_survivor_empty_on_one_side_and_found_on_the_other_is_a_problem(self):
+        q = (1, 2, 3)
+        got = {self.K: row(self.K, survivors=[(q, 'EMPTY')])}
+        out = ev.judge(got, {self.K: row(self.K, survivors=[(q, 'FOUND')])})
+        self.assertEqual(len(out['problems']), 1)
+
+    def test_a_survivor_the_candidate_no_longer_lists_is_only_a_note_when_empty(self):
+        base = {self.K: row(self.K, survivors=[((1, 2), 'EMPTY')])}
+        out = ev.judge({self.K: row(self.K)}, base)
+        self.assertEqual((out['problems'], len(out['notes'])), ([], 1))
+
+    def test_a_live_survivor_the_candidate_lost_is_a_problem(self):
+        base = {self.K: row(self.K, survivors=[((1, 2), 'FOUND')])}
+        self.assertEqual(len(ev.judge({self.K: row(self.K)}, base)['problems']), 1)
+
+    def test_unfinished_cells_are_listed(self):
+        out = ev.judge({}, {}, reference=[self.K])
+        self.assertEqual(out['missing'], ['A11.0.5'])
+
+    def test_a_cell_without_a_ledger_row_is_a_note_not_a_pass_or_fail(self):
+        out = ev.judge({self.K: row(self.K)}, {})
+        self.assertEqual((out['problems'], len(out['notes'])), ([], 1))
+
+
+class Reading(unittest.TestCase):
+    def test_read_done_returns_the_finished_cells_and_skips_torn_records(self):
+        k1, k2 = ('A', 11, 0, 5), ('A', 11, 0, 6)
+        q = FakeQueue({k1: row(k1)})
+        got = ev.read_done(q, [k1, k2, ('B', 9, 0, 5)])
+        self.assertEqual(list(got), [k1])
+
+    def test_job_cost_sums_the_ledger_records_of_that_job_only(self):
+        import cost
+
+        class Store:
+            def list(self, sub):
+                return ['minutes/n1/20261222T10.jsonl']
+
+            def get(self, name):
+                recs = [{'ts': 1797933600 + i * 60, 'secs': 60, 'node': 'n1', 'kind': k, 'id': i_d,
+                         'rate': 0.6, 'usd': 0.01} for i, (k, i_d) in
+                        enumerate([('test', 'cut-1'), ('test', 'cut-1'), ('test', 'other'), ('idle', '')])]
+                return '\n'.join(json.dumps(r) for r in recs).encode()
+        out = ev.job_cost(Store(), 'cut-1', 1797933600, now=1797933600 + 3600)
+        self.assertEqual(out, {'test': 0.02})
+
+
+class Report(unittest.TestCase):
+    def test_report_says_what_it_does_not_show(self):
+        v = {'problems': [], 'notes': [], 'missing': [], 'searched': 50, 'baseline': 100,
+             'counted': 1, 'left_out': []}
+        text = ev.format_report('cut-1', [{'cell': 'A11.0.5'}], {('A', 11, 0, 5): {}}, v, {'test': 0.5})
+        self.assertIn('0.50x', text)
+        self.assertIn('time labelled with this job only', text)
+        self.assertIn('$0.50', text)
+        self.assertIn('do not show the cut is sound', text)
+
+    def test_report_flags_differences_and_missing_cells(self):
+        v = {'problems': ['A11 d0 L5: survivor (1,): EMPTY in the candidate, FOUND in the ledger'],
+             'notes': [], 'missing': ['A11.0.6'], 'searched': 0, 'baseline': 0}
+        text = ev.format_report('cut-1', [{}, {}], {}, v, None)
+        self.assertIn('ANSWERS DIFFER', text)
+        self.assertIn('not finished: A11.0.6', text)
+        self.assertIn('no cost ledger given', text)
+
+
+class Run(unittest.TestCase):
+    def test_run_needs_a_searcher_so_every_node_runs_the_same_code(self):
+        with self.assertRaises(SystemExit):
+            ev.main(['--jobs', 's3://b/queue/jobs', 'run', 'cut-1', '--what', 'w', '--learn', 'l', '--series', 's'])
+
+    def test_run_adds_one_test_job_for_the_reference_cells(self):
+        import job
+        seen = []
+        real, job.main = job.main, lambda argv: seen.append(argv) or 0
+        try:
+            ev.main(['--jobs', 's3://b/queue/jobs', 'run', 'cut-1', '--searcher', 'abc1234',
+                     '--enum-q', 'ENUM_Q_X=1', '--what', 'w', '--learn', 'l', '--series', 's'])
+        finally:
+            job.main = real
+        argv = seen[0]
+        self.assertEqual(argv[:4], ['--jobs', 's3://b/queue/jobs', 'start', 'cut-1'])
+        self.assertNotIn('--proof', argv)
+        self.assertNotIn('--alone', argv)                       # nodes share the cells
+        self.assertEqual(argv[argv.index('--searcher') + 1], 'abc1234')
+        cells = argv[argv.index('--cells') + 1].split(',')
+        self.assertEqual(cells, [c['cell'] for c in ev.load_reference()])
+
+
+class ReportCommand(unittest.TestCase):
+    """cmd_report end to end, with the job list and the queue replaced."""
+
+    def run_report(self, done, proof=False):
+        import io
+        import contextlib
+        import jobs
+        import s3_queue
+        cells = [ev.key_of(c['cell']) for c in ev.load_reference()]
+        job = {'proof': proof, 'shared': True, 'queue': 's3://b/q', 'id': 'cut-1', 'state': 'done',
+               'created_ts': 1797933600, 'started_ts': 1797933600}
+
+        class Store:
+            uri = 's3://b/queue/jobs'
+
+            def __init__(self, uri):
+                pass
+
+            def get(self, i):
+                return job
+        saved = (jobs.JobStore, jobs.queue_of, s3_queue.S3WorkQueue, ev.jobcmd_uri, ev.ledger_rows)
+        jobs.JobStore, jobs.queue_of = Store, lambda uri, j: 's3://b/queue/test-runs/cut-1'
+        s3_queue.S3WorkQueue = lambda uri: FakeQueue({k: row(k) for k in cells[:done]})
+        ev.jobcmd_uri, ev.ledger_rows = lambda a: 's3://b/queue/jobs', lambda: {k: row(k) for k in cells}
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                code = ev.main(['report', 'cut-1'])
+        finally:
+            jobs.JobStore, jobs.queue_of, s3_queue.S3WorkQueue, ev.jobcmd_uri, ev.ledger_rows = saved
+        return code, out.getvalue()
+
+    def test_all_cells_finished_and_matching_exits_zero(self):
+        code, text = self.run_report(done=len(ev.load_reference()))
+        self.assertEqual(code, 0, text)
+        self.assertIn('(job done)', text)
+
+    def test_unfinished_cells_exit_two(self):
+        code, text = self.run_report(done=2)
+        self.assertEqual(code, 2, text)
+        self.assertIn('not finished', text)
+
+    def test_a_proof_job_is_refused(self):
+        with self.assertRaises(SystemExit):
+            self.run_report(done=1, proof=True)
+
+
+if __name__ == '__main__':
+    unittest.main()

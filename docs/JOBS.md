@@ -36,6 +36,7 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
 * **`--node aws-east1`** limits a job to that node. Repeat it for more nodes.
 * **`--searcher`, `--verifier` and `--enum-q`** swap code or searcher switches, in test jobs only
   (`docs/TEST_RUNS.md`).
+* **Trying a cut** on the reference cells has its own command: `docs/EVALUATE.md`.
 * **`--survivors <file>`** makes a checker run: known survivors go to the verifier, no search.
 * **Settings are fixed once a job exists.** To search something else, use a new id. Priority,
   nodes, the note and the description can change.

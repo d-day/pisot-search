@@ -34,6 +34,7 @@ test-cluster:
 	$(PYTHON) -m unittest cluster.node.test_jobs -v
 	$(PYTHON) -m unittest cluster.test_run_about -v
 	$(PYTHON) -m unittest cluster.test_cost -v
+	$(PYTHON) -m unittest cluster.test_evaluate -v
 	$(PYTHON) -m unittest cluster.orchestrator.test_watchdog -v
 	$(PYTHON) -m unittest discover -s checks -p 'test_*.py' -v
 	@$(MAKE) --no-print-directory test-shell
