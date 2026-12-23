@@ -992,7 +992,8 @@ def _test_run_state():
     the caps here, so the row shows exactly the cells the run covers. Done
     cells are this node's results plus the shared test queue's done markers
     (cells other nodes finished). One character per cell of the L=2..15 grid:
-    d done, p in the run and not done, x not part of the run (excluded).
+    d done, f done with a failed certificate group (certificate checks only), p in the
+    run and not done, x not part of the run (excluded).
     """
     run = _read_run_file(os.path.join(TEST_DIR, 'run.json')) or {}
     keys = run.get('keys', frozenset())
@@ -1017,6 +1018,9 @@ def _test_run_state():
     for a in work['active_tasks']:
         a['test_run'] = TEST_RUN_ID
 
+    # A certificate check names the cells whose group failed: drawn red.
+    stages = _test_stages() if run.get('work') == 'certs' else None
+    failed = set((stages or {}).get('failed_cells') or ())
     by_t = {}
     for k in keys:
         by_t.setdefault(k[1], set()).add(k)
@@ -1029,7 +1033,8 @@ def _test_run_state():
             for delta in (0, 1):
                 cells[f'{case}{delta}'] = ''.join(
                     'x' if (case, t, delta, L) not in by_t[t]
-                    else 'd' if (case, t, delta, L) in done else 'p'
+                    else 'p' if (case, t, delta, L) not in done
+                    else 'f' if f'{case}|{t}|{delta}|{L}' in failed else 'd'
                     for L in GRID_L)
         fin = by_t[t] & done
         grid.append({'t': t, 'total': len(by_t[t]), 'done': len(fin),
@@ -1052,9 +1057,10 @@ def _test_run_state():
             'kind': run.get('kind'), 'by': run.get('by'), 'about': run.get('about'),
             'searcher': run.get('searcher'), 'verifier': run.get('verifier'),
             'started_ts': run.get('started_ts'),
-            # 'survivors' for a checker run (check_run.py), and its totals.
+            # 'survivors' for a checker run (check_run.py), 'certs' for a
+            # certificate check (certcheck_run.py), and its totals.
             'work': run.get('work'),
-            'stages': _test_stages() if run.get('work') == 'survivors' else None,
+            'stages': _test_stages() if run.get('work') in ('survivors', 'certs') else None,
             'caps_mode': run.get('caps_mode'),
             'sub_timeout': run.get('sub_timeout'),
             'git_sha': (run.get('git_sha') or '')[:12] or None,

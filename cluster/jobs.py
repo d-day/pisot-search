@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The shared job list: what a job is, and where jobs are kept in S3.
 
-A job says what to search and whether it counts toward the proof. Nodes with
+A job says what to search and whether it counts toward the proof, or which program
+to run (a program job, never proof work: cluster/node/program_job.py). Nodes with
 PISOT_JOBS set take jobs from the list (cluster/node/job_loop.py); people add and
 stop them with cluster/ops/job.py. See docs/JOBS.md.
 
@@ -35,6 +36,8 @@ ENUM_Q_RE = re.compile(r'ENUM_Q_[A-Z0-9_]{1,40}')
 CELL_RE = re.compile(r'([AB])([1-9][0-9]?)\.([01])\.([1-9][0-9]?)')
 MAX_CELLS = 400
 T_LIMIT = 20
+PIP_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,60}==[A-Za-z0-9][A-Za-z0-9.+!_-]{0,30}')
+MAX_ARGS = 64
 
 # Everything a job may contain, with the value used when it is left out.
 DEFAULTS = {
@@ -45,6 +48,9 @@ DEFAULTS = {
     'cells': [],     # only these cells of t_min..t_max, as "B13.1.7"; empty for all of them
     'enum_q': {}, 'created_ts': 0, 'started_ts': 0, 'note': '',
     'about': {},     # what, learn, series: run_about.py
+    # A program job: the program (a path in the commit) and its arguments, the commit
+    # or branch it comes from, the folder to run it in and pinned packages.
+    'program': [], 'code': '', 'workdir': '', 'pip': [],
 }
 
 
@@ -87,8 +93,14 @@ def check(raw):
     for name in ('proof', 'shared'):
         if not isinstance(job[name], bool):
             raise BadJob(f'{name} must be true or false')
-    _int(job, 't_min', 1, T_LIMIT)
-    _int(job, 't_max', job['t_min'], T_LIMIT)
+    if job['program']:
+        _check_program(job)
+    else:
+        for name in ('code', 'workdir', 'pip'):
+            if job[name]:
+                raise BadJob(f'{name} belongs to a program job: give the program too')
+        _int(job, 't_min', 1, T_LIMIT)
+        _int(job, 't_max', job['t_min'], T_LIMIT)
     _int(job, 'sub_timeout', 1, 86400)
     _int(job, 'priority', -100, 100)
     _int(job, 'per_cell', 0, 10 ** 6)
@@ -148,8 +160,54 @@ def check(raw):
     return job
 
 
+def _check_program(job):
+    """A program job runs code from a commit of the repository, so only people who can
+    push to it can make nodes run code. It is always a test, done by one node."""
+    prog = job['program']
+    if not isinstance(prog, list) or not 1 <= len(prog) <= MAX_ARGS or not all(
+            isinstance(x, str) and 0 < len(x) <= 300 and not any(ord(c) < 32 or ord(c) == 127 for c in x)
+            for x in prog):
+        raise BadJob(f'program must be a list of 1 to {MAX_ARGS} short plain-text words: '
+                     'the program, then its arguments')
+    if not PATH_RE.fullmatch(prog[0]) or not prog[0].endswith(('.py', '.sh')):
+        raise BadJob(f'program {prog[0]!r}: a .py or .sh file, as a path in the commit '
+                     '(from the work folder, no leading / and no ..)')
+    if not isinstance(job['code'], str) or not COMMIT_RE.fullmatch(job['code']):
+        raise BadJob('a program job needs --code: the commit or branch its program comes from')
+    if not isinstance(job['workdir'], str) or (job['workdir'] and not PATH_RE.fullmatch(job['workdir'])):
+        raise BadJob(f'bad workdir: {job["workdir"]!r}')
+    pip = job['pip']
+    if not isinstance(pip, list) or len(pip) > 40 or not all(isinstance(p, str) and PIP_RE.fullmatch(p) for p in pip):
+        raise BadJob('pip must list at most 40 packages, each pinned as name==version')
+    if job['t_min'] is not None or job['t_max'] is not None:
+        raise BadJob('a program job searches no lines: leave out --t')
+    if job['proof']:
+        raise BadJob('a program job is never proof work')
+    if job['shared']:
+        raise BadJob('a program job is done by one node: it needs "shared": false')
+    for name, empty in (('cells', []), ('survivors', ''), ('searcher', ''), ('verifier', ''),
+                        ('enum_q', {}), ('queue', '')):
+        if job[name] != empty:
+            raise BadJob(f'a program job cannot have {name}')
+
+
+# Fields newer than some nodes' code. Left out of a job that does not use them, so a
+# node that has not updated yet still reads every other job, and then updates.
+NEWER_FIELDS = ('program', 'code', 'workdir', 'pip')
+
+
+def stored(job):
+    """The job as written to S3: newer fields only when they are used."""
+    return {k: v for k, v in job.items() if not (k in NEWER_FIELDS and v == DEFAULTS[k])}
+
+
 def test_queue(jobs_uri, job_id):
     return f'{jobs_uri.rstrip("/").rsplit("/", 1)[0]}/test-runs/{job_id}'
+
+
+def program_output(jobs_uri, job_id):
+    """Where a program job's output folder is copied."""
+    return f'{test_queue(jobs_uri, job_id)}/out'
 
 
 def queue_of(jobs_uri, job):
@@ -180,6 +238,16 @@ def job_env(env, node, jobs_uri, job):
     out = child_env(env, node, job['id'])
     for k in [k for k in out if k.startswith('ENUM_Q_')]:
         del out[k]              # every node must search a job the same way
+    if job['program']:
+        out.update(PISOT_MODE='speculative', PISOT_SPECULATIVE_RUN_ID=job['id'], PISOT_TEST_SHARED='0',
+                   PISOT_TEST_QUEUE='', PISOT_TEST_KIND=job['kind'] or 'program', PISOT_TEST_BY=job['by'],
+                   PISOT_TEST_PROGRAM=json.dumps(job['program']), PISOT_TEST_CODE=job['code'],
+                   PISOT_TEST_WORKDIR=job['workdir'], PISOT_TEST_PIP=' '.join(job['pip']),
+                   PISOT_TEST_UPLOAD=program_output(jobs_uri, job['id']),
+                   PISOT_T_MIN='1', PISOT_T_MAX='0', PISOT_STARTUP_BENCH='0')
+        if job['about']:
+            out[run_about.ENV] = run_about.encode(job['about'])
+        return out
     out.update(PISOT_T_MIN=str(job['t_min']), PISOT_T_MAX=str(job['t_max']),
                PISOT_CAPS_MODE=job['caps_mode'], PISOT_SUB_TIMEOUT=str(job['sub_timeout']),
                PISOT_STARTUP_BENCH='0',
@@ -257,6 +325,8 @@ class JobStore:
         return self.q._get_json_with_etag(self._key(sub, name))
 
     def _write(self, sub, name, obj, **cond):
+        if sub == 'spec':
+            obj = stored(obj)
         return self.q._put(self._key(sub, name), json.dumps(obj, indent=1).encode(), **cond)
 
     def jobs(self):
@@ -353,4 +423,4 @@ def queue_state(queue_uri, lease_ttl=1800, client=None, now=None):
 
 
 __all__ = ['BadJob', 'JobStore', 'S3Transient', 'cell_key', 'check', 'child_env', 'job_env', 'order',
-           'queue_of', 'queue_state', 's3_queue', 'test_queue']
+           'program_output', 'queue_of', 'queue_state', 's3_queue', 'test_queue']

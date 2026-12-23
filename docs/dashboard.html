@@ -241,6 +241,7 @@
   .stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:8px;margin:2px 0 12px}.stage{background:#0e1528;border:1px solid #26345c;border-radius:8px;padding:8px 10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#8d9cbd}.stage b{display:block;font-size:17px;color:#e7edf9;margin:2px 0}.stage em{font-style:normal;color:#2ee6a8}.stage.hot{border-color:#fbbf24}.stage.hot b,.stage.hot em{color:#fbbf24}.stage.bad{border-color:#f87171}.stage.bad b,.stage.bad em{color:#f87171}
   .test-box .how{display:block;color:#8d9cbd;font-weight:400;font-size:.7rem}
   .hquad.excluded{background:repeating-linear-gradient(45deg,#333c57 0 4px,#2a3350 4px 8px)}
+  .hquad.failed{background:#dc2626;box-shadow:inset 0 0 0 1px #fca5a5}
   .hquad.active-gcp{background:#38bdf8;box-shadow:0 0 9px rgba(56,189,248,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-aws1{background:#fbbf24;box-shadow:0 0 9px rgba(251,191,36,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-aws2{background:#f5a623;box-shadow:0 0 9px rgba(245,166,35,.65);animation:heatPulse 3.4s ease-in-out infinite}
@@ -1212,6 +1213,7 @@ function stagesHtml(s) {
   const n = v => stageNum(v).toLocaleString('en-US');
   const box = (name, big, small, cls) =>
     `<div class="stage${cls ? ' ' + cls : ''}">${name}<b>${big}</b><em>${small}</em></div>`;
+  if (s.work === 'certs') return certStagesHtml(s, n, box);
   const out = [box('Survivors', n(s.total), `${n(s.cells)} cells`)];
   for (const [k, name] of CHECK_STAGES) {
     const st = s[k];
@@ -1222,6 +1224,28 @@ function stagesHtml(s) {
   if (stageNum(s.found)) out.push(box('Found', n(s.found), 'valid Pisot', 'hot'));
   if (stageNum(s.open)) out.push(box('Undecided', n(s.open), 'no answer', 'hot'));
   if (stageNum(s.disagree)) out.push(box('Disagree', n(s.disagree), 'with the known answer', 'bad'));
+  return `<div class="stages">${out.join('')}</div>`;
+}
+// Certificate checks (certcheck_run.py): groups, certificates, claims, bound, verdict.
+function certStagesHtml(s, n, box) {
+  const uncovered = stageNum(s.claims_uncovered) + stageNum(s.leaf_claims_uncovered);
+  const mb = v => (stageNum(v) / 1e6).toFixed(0);
+  const worst = s.worst == null ? '' : String(s.worst).replace(/[^0-9eE.+-]/g, '').slice(0, 24);
+  const verdict = s.result === 'passed' ? ['passed', 'all checks passed', '']
+    : s.result === 'FAILED' ? ['FAILED', 'see the report', 'bad']
+    : s.result === 'stopped' ? ['stopped', 'resumes where it was', 'hot']
+    : ['running', `checker mode ${testWord(s.mode) || 'fast'}`, ''];
+  const out = [
+    box('Groups', `${n(s.done)}/${n(s.total)}`, `${n(s.cells_done)}/${n(s.cells)} cells · ${mb(s.bytes_done)}/${mb(s.bytes)} MB`),
+    box('Certificates', n(s.certs), 'checked'),
+    box('Failed', n(s.certs_failed), 'certificates', stageNum(s.certs_failed) ? 'bad' : ''),
+    box('Claims', n(stageNum(s.claims) + stageNum(s.leaf_claims)), `${n(uncovered)} uncovered`, uncovered ? 'bad' : ''),
+    box('Bound', worst || '–', 'least negative proved'),
+    box('Verdict', verdict[0], verdict[1], verdict[2]),
+  ];
+  if ((s.failed_groups || []).length && !stageNum(s.certs_failed) && !uncovered)
+    out.push(box('Failed groups', n(s.failed_groups.length), 'see the report', 'bad'));
+  if (stageNum(s.disagree)) out.push(box('Disagree', n(s.disagree), 'fast vs exact checker', 'bad'));
   return `<div class="stages">${out.join('')}</div>`;
 }
 function checkpointRows(tasks) {
@@ -1602,7 +1626,7 @@ function mergeTestRuns(feeds) {
     m.timer = m.timer || Number(run.sub_timeout) || 0;
     m.caps = m.caps || testWord(run.caps_mode);
     m.about = m.about || testAnswers(run.about);
-    if (run.work === 'survivors') m.work = 'survivors';
+    if (run.work === 'survivors' || run.work === 'certs') m.work = run.work;
     if (run.stages && stageNum(run.stages.done) >= stageNum((m.stages || {}).done)) m.stages = run.stages;
     if (/^[0-9a-f]{7,40}$/.test(run.git_sha || '')) m.code.add(run.git_sha.slice(0, 7));
     if (run.cells_sha) m.shas.add(run.cells_sha);
@@ -1615,13 +1639,14 @@ function mergeTestRuns(feeds) {
       for (const [q, s] of Object.entries(r.cells || {})) {
         const prev = row.cells[q] || '';
         row.cells[q] = [...s].map((c, i) =>
-          c === 'd' || prev[i] === 'd' ? 'd' : c === 'p' || prev[i] === 'p' ? 'p' : 'x').join('');
+          c === 'f' || prev[i] === 'f' ? 'f' : c === 'd' || prev[i] === 'd' ? 'd'
+            : c === 'p' || prev[i] === 'p' ? 'p' : 'x').join('');
       }
     }
   }
   for (const m of runs.values()) for (const row of m.rows.values()) {
     // Two nodes can each know cells the other has not listed yet: count the union.
-    const union = Object.values(row.cells).reduce((n, s) => n + s.split('d').length - 1, 0);
+    const union = Object.values(row.cells).reduce((n, s) => n + (s.match(/[df]/g) || []).length, 0);
     row.done = Math.min(row.total, Math.max(row.reported, union + row.offGrid));
   }
   for (const m of [...runs.values()]) {
@@ -1651,7 +1676,7 @@ function mergeTestRuns(feeds) {
 // 'done' | 'pending' | 'excluded' for one quadrant of a merged test row.
 function testCellState(row, L, q) {
   const c = ((row && row.cells[q]) || '')[L - 2];
-  return c === 'd' ? 'done' : c === 'p' ? 'pending' : 'excluded';
+  return c === 'd' ? 'done' : c === 'f' ? 'failed' : c === 'p' ? 'pending' : 'excluded';
 }
 function mergeCertificateByT(feeds) {
   const byT = new Map();
@@ -1785,7 +1810,10 @@ function testBoxHtml(run, headHtml, linesHtml) {
     [took && (over ? `finished in ${took}` : `running ${took}`)],
     [run.code.size && `code ${[...run.code].join(', ')}`],
   ].filter(([text]) => text);
-  const settled = run.stages
+  const settled = run.stages && run.work === 'certs'
+    ? ` · ${stageNum(run.stages.done).toLocaleString('en-US')}/` +
+      `${stageNum(run.stages.total).toLocaleString('en-US')} groups`
+    : run.stages
     ? ` · ${(stageNum(run.stages.empty) + stageNum(run.stages.found)).toLocaleString('en-US')}/` +
       `${stageNum(run.stages.total).toLocaleString('en-US')} settled` : '';
   return `<section class="card test-box" style="--rc:${run.color}">` +
@@ -1945,11 +1973,12 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
   const testStateOf = (run, t, L, q) => {
     const st = testCellState(run.rows.get(t), L, q);
     const a = run.act.get(`${t}|${L}|${q}`);
-    if (st === 'done') return { st:'done' };
+    if (st === 'done' || st === 'failed') return { st };
     if (a && a.length) { const o = [...a].sort((x,y) => y.pct - x.pct)[0];
       return { st:'active', owner:o, others:a.filter(x => x !== o) }; }
-    // A checker run lists only cells with survivors: the rest are not excluded.
-    return { st: st === 'excluded' && run.work === 'survivors' ? 'faint' : st };
+    // A checker run lists only cells with survivors, a certificate check only
+    // cells with certificates: the rest are not excluded.
+    return { st: st === 'excluded' && run.work ? 'faint' : st };
   };
   const quadUndecided = (t, L, q) => {
     const live = certByT.get(t)?.records.get(`${q[0]}_${t}_d${q[1]}_L${L}`);
@@ -1997,7 +2026,9 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
       const ex = HEAT_ASTRA_EXCL[`${t}|${q}`];
       return `<span style="color:#9aa8c7">excluded ✕${ex != null ? ` (cap from L=${ex})` : ' (branch cap)'}</span>`;
     }
-    return `<span style="color:#8d9cbd">${s.st === 'faint' ? 'no survivors to check' : 'pending'}</span>`;
+    if (s.st === 'failed') return `<span style="color:#f87171;font-weight:700">certificate check FAILED</span>`;
+    const faint = view.run && view.run.work === 'certs' ? 'no certificates to check' : 'no survivors to check';
+    return `<span style="color:#8d9cbd">${s.st === 'faint' ? faint : 'pending'}</span>`;
   };
   const detailHtml = (mode, t, L) =>
     `<b style="color:#e7edf9">${viewOf(mode).tag}t=${t} (d=${2*t+3}) · L=${L}</b> · ` +
