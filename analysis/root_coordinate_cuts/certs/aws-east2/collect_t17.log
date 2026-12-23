@@ -1,0 +1,17 @@
+jobs 403 (errors 11), leaves 478545, solves 682966, CPU-s 90556; fallback: 2918 retried, 2871 excluded
+claims 110
+L=11 B1: A_1 alive 302 ->   0   (mask, A_1) pairs 2416 ->    0   surviving A_1: -
+L=11 B0: A_1 alive 291 ->   0   (mask, A_1) pairs 2328 ->    0   surviving A_1: -
+L=11 A1: A_1 alive 291 ->   0   (mask, A_1) pairs 2328 ->    0   surviving A_1: -
+L=11 A0: A_1 alive 280 ->   3   (mask, A_1) pairs 2240 ->    3   surviving A_1: 94..96
+L=10 B1: A_1 alive 279 ->   4   (mask, A_1) pairs 2232 ->    4   surviving A_1: 61..63,306
+L=10 B0: A_1 alive 269 ->   0   (mask, A_1) pairs 2152 ->    0   surviving A_1: -
+L=10 A1: A_1 alive 269 ->   1   (mask, A_1) pairs 2152 ->    1   surviving A_1: 308
+L=10 A0: A_1 alive 259 ->   0   (mask, A_1) pairs 2072 ->    0   surviving A_1: -
+L=9 B1: A_1 alive 256 ->   2   (mask, A_1) pairs 2048 ->    2   surviving A_1: 50..51
+L=9 B0: A_1 alive 247 ->   3   (mask, A_1) pairs 1976 ->    6   surviving A_1: 59..61
+L=9 A1: A_1 alive 247 ->   5   (mask, A_1) pairs 1976 ->   10   surviving A_1: 59..63
+L=9 A0: A_1 alive 238 ->   4   (mask, A_1) pairs 1904 ->    4   surviving A_1: 68..70,275
+L=7 A1: A_1 alive 199 -> 199   (mask, A_1) pairs 1592 -> 1401   surviving A_1: 39..237   NOT FINISHED, counted as alive: masks [0, 2, 3, 4, 5, 6, 7]
+L=7 A0: A_1 alive 192 -> 192   (mask, A_1) pairs 1536 ->  392   surviving A_1: 46..237   NOT FINISHED, counted as alive: masks [0, 1]
+TOTAL A_1 alive 3619 -> 413;  (mask, A_1) pairs 28952 -> 1823

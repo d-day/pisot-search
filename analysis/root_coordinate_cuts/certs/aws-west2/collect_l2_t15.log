@@ -1,0 +1,12 @@
+L=7 B0 mask=0 A1=45: admissible A_2 201, surviving 3: 148..150 
+L=7 B0 mask=0 A1=44: admissible A_2 201, surviving 3: 142..144 
+L=7 A1 mask=0 A1=46: admissible A_2 200, surviving 55: 129..183 
+L=7 A0 mask=0 A1=55: admissible A_2 195, surviving 5: 226..230 
+L=7 A0 mask=0 A1=54: admissible A_2 196, surviving 9: 215..223 
+L=7 A0 mask=0 A1=53: admissible A_2 197, surviving 31: 191..221 
+L=7 A0 mask=0 A1=52: admissible A_2 197, surviving 13: 197..209 
+L=7 A0 mask=0 A1=51: admissible A_2 198, surviving 13: 189..201 
+L=7 A0 mask=0 A1=50: admissible A_2 198, surviving 198: 74..271 ['NOT FINISHED, counted as alive: classes [(1, 1)]']
+L=7 A0 mask=0 A1=49: admissible A_2 199, surviving 8: 175..182 
+level 2 run for L = [7]
+TOTAL (cell, mask, A_1) 10; closed completely 0; (A_1, A_2) pairs admissible 1982, surviving 338

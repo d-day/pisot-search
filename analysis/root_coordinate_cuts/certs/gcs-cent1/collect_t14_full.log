@@ -1,0 +1,35 @@
+jobs 2002 (errors 0), leaves 1446258, solves 2041447, CPU-s 101150; fallback: 457 retried, 23 excluded
+claims 328
+L=9 B1: A_1 alive 202 ->   0   (mask, A_1) pairs 1616 ->    0   surviving A_1: -
+L=9 B0: A_1 alive 193 ->   0   (mask, A_1) pairs 1544 ->    0   surviving A_1: -
+L=9 A1: A_1 alive 193 ->   0   (mask, A_1) pairs 1544 ->    0   surviving A_1: -
+L=9 A0: A_1 alive 184 ->   0   (mask, A_1) pairs 1472 ->    0   surviving A_1: -
+L=8 B1: A_1 alive 183 ->   0   (mask, A_1) pairs 1464 ->    0   surviving A_1: -
+L=8 B0: A_1 alive 175 ->   0   (mask, A_1) pairs 1400 ->    0   surviving A_1: -
+L=8 A1: A_1 alive 175 ->   0   (mask, A_1) pairs 1400 ->    0   surviving A_1: -
+L=8 A0: A_1 alive 167 ->   0   (mask, A_1) pairs 1336 ->    0   surviving A_1: -
+L=7 B1: A_1 alive 164 ->   0   (mask, A_1) pairs 1312 ->    0   surviving A_1: -
+L=7 B0: A_1 alive 157 ->   0   (mask, A_1) pairs 1256 ->    0   surviving A_1: -
+L=7 A1: A_1 alive 157 ->   0   (mask, A_1) pairs 1256 ->    0   surviving A_1: -
+L=7 A0: A_1 alive 150 ->   1   (mask, A_1) pairs 1200 ->    1   surviving A_1: 46
+L=6 B1: A_1 alive 143 ->   2   (mask, A_1) pairs 1144 ->    2   surviving A_1: 31..32
+L=6 B0: A_1 alive 137 ->   4   (mask, A_1) pairs 1096 ->    4   surviving A_1: 34..37
+L=6 A1: A_1 alive 137 ->   5   (mask, A_1) pairs 1096 ->    8   surviving A_1: 35..39
+L=6 A0: A_1 alive 131 ->   5   (mask, A_1) pairs 1048 ->    5   surviving A_1: 39..43
+L=5 B1: A_1 alive 122 ->   7   (mask, A_1) pairs  976 ->   13   surviving A_1: 22..28
+L=5 B0: A_1 alive 117 ->   7   (mask, A_1) pairs  936 ->   13   surviving A_1: 25..31
+L=5 A1: A_1 alive 117 ->  10   (mask, A_1) pairs  936 ->   36   surviving A_1: 26..35
+L=5 A0: A_1 alive 112 ->   7   (mask, A_1) pairs  896 ->   12   surviving A_1: 30..36
+L=4 B1: A_1 alive  99 ->  10   (mask, A_1) pairs  792 ->   32   surviving A_1: 13,15..23
+L=4 B0: A_1 alive  95 ->   7   (mask, A_1) pairs  760 ->   13   surviving A_1: 18..24
+L=4 A1: A_1 alive  95 ->  14   (mask, A_1) pairs  760 ->   54   surviving A_1: 17..29,33
+L=4 A0: A_1 alive  91 ->   9   (mask, A_1) pairs  728 ->   14   surviving A_1: 21..29
+L=3 B1: A_1 alive  76 ->   8   (mask, A_1) pairs  608 ->   32   surviving A_1: 10..17
+L=3 B0: A_1 alive  73 ->   6   (mask, A_1) pairs  584 ->   13   surviving A_1: 12..17
+L=3 A1: A_1 alive  73 ->  11   (mask, A_1) pairs  584 ->   48   surviving A_1: 12..22
+L=3 A0: A_1 alive  70 ->   7   (mask, A_1) pairs  560 ->   13   surviving A_1: 15..21
+L=2 B1: A_1 alive  51 ->   6   (mask, A_1) pairs  408 ->   25   surviving A_1: 6..11
+L=2 B0: A_1 alive  49 ->   2   (mask, A_1) pairs  392 ->    4   surviving A_1: 8..9
+L=2 A1: A_1 alive  49 ->   6   (mask, A_1) pairs  392 ->   26   surviving A_1: 8..13
+L=2 A0: A_1 alive  47 ->   4   (mask, A_1) pairs  376 ->    7   surviving A_1: 10..13
+TOTAL A_1 alive 3984 -> 138;  (mask, A_1) pairs 31872 -> 375
