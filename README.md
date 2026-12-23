@@ -93,9 +93,10 @@ The labels below (A, B, δ, $t$, $L$, …) look like codes, but each marks one w
 | $t = 9$ | $20\text{–}22$ | **26 / 26** (100%) | 29 | **0** (all excluded) |
 | $t = 10$ | $22\text{–}24$ | **33 / 33** (100%) | 220 | **0** (all excluded; independently replicated in PR #2) |
 | $t = 11$ | $24\text{–}26$ | **34 / 34** (100%, GCP Spot, `$0.62`) | 4,837 | **0** (all 4,837 excluded) |
-| $t = 12$ | $26\text{–}28$ | **26 / 26** cells recorded in the ledger; not certified (see [`docs/certified_rows.json`](docs/certified_rows.json)) | 51,471 | **0** found; **22 undecided** (`BUDGET_EXCEEDED`), the rest excluded |
+| $t = 12$ | $26\text{–}28$ | **26 / 26** (100%, certified) | 51,471 | **0** (all excluded; 22 by recheck) |
+| $t = 13$ | $28\text{–}30$ | **28 / 28** (100%, certified) | 454,298 | **0** (all excluded; 1,140 by recheck) |
 
-*Scope notes:* $t \le 11$ (`254 / 254` tasks, **`5,086 / 5,086` survivors excluded**) closes **all unit degrees $d \le 25$** (plus `A11 d1` at $d = 26$). Non-units ($|c_0| \ge 2$) are a separate branch (`branch_b.py`); $L$-caps are conditional on `analysis/subagent1_cap_lp.py`. Pipeline modules: **Phase 1 `q_search.py`** (`enum_q.c` + `q_search_results.jsonl`) → **Phase 2 `pisot_solver.py`** (Astra exact verifier + LLL fallback).
+*Scope notes:* $t \le 13$ (`308 / 308` cells, **`510,855 / 510,855` survivors excluded**) closes **all unit degrees $d \le 29$** (plus `A13 d1` at $d = 30$); rows are certified by `cluster/certify_rows.py` ([`docs/certified_rows.json`](docs/certified_rows.json)). Open conditions for $t = 12$–$13$: the survivor decider and the energy-LP bounds are not reviewed yet (items 9 and 6 in [`docs/FABLE_REVIEW.md`](docs/FABLE_REVIEW.md)), and four Φ₃-forced slices in `B13 d1 L7/L8` still need a rerun with the corrected constant ([`docs/reviews/A7_rerun_cells.md`](docs/reviews/A7_rerun_cells.md)). Non-units ($|c_0| \ge 2$) are a separate branch (`branch_b.py`); $L$-caps are conditional on `analysis/subagent1_cap_lp.py`. Pipeline modules: **Phase 1 `q_search.py`** (`enum_q.c` + `q_search_results.jsonl`) → **Phase 2 `pisot_solver.py`** (Astra exact verifier + LLL fallback).
 
 ---
 

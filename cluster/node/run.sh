@@ -146,7 +146,10 @@ if [ "$MODE" = speculative ]; then
   ARGS=(--t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" --caps-mode "${PISOT_CAPS_MODE:-certified}"
         --workers "$WORKERS" --window "$WINDOW" --sub-timeout "${PISOT_SUB_TIMEOUT:-120}"
         --results-file "$SPEC_DIR/results.jsonl" --ckpt-dir "$SPEC_DIR/ckpt" --test-run "$RUN_ID")
-  [ -n "$TEST_QUEUE" ] && ARGS+=(--s3-queue "$TEST_QUEUE")
+  # PISOT_TEST_LEASE_TTL: seconds a claim lasts without a heartbeat before another node may
+  # take it. Test runs only; the proof queue always uses the worker's own default (1800).
+  case "${PISOT_TEST_LEASE_TTL:-1800}" in ''|*[!0-9]*|0) log "bad PISOT_TEST_LEASE_TTL: use whole seconds"; exit 2 ;; esac
+  [ -n "$TEST_QUEUE" ] && ARGS+=(--s3-queue "$TEST_QUEUE" --lease-ttl "${PISOT_TEST_LEASE_TTL:-1800}")
   if [ -n "${PISOT_TEST_SURVIVORS:-}" ]; then
     ARGS=(--test-run "$RUN_ID" --run-dir "$SPEC_DIR" --survivors "$PISOT_TEST_SURVIVORS" --workers "$WORKERS"
           --t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" --per-cell "${PISOT_TEST_PER_CELL:-0}")

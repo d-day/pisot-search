@@ -148,3 +148,29 @@ Apply the style to new documents, and to living documents (this file, `README.md
 
 - **Public repository:** never commit credentials, account or instance identifiers, private notification topics or personal details.
 - **Branches:** make changes on a branch and open a pull request. Do not push to `main` directly.
+
+## Model routing
+
+Drew keeps the main session on Sonnet to save credits. Hard work goes to a subagent on a stronger model; the main session does not switch model.
+
+- **Where the rules live:** Drew's user-level `~/.claude/CLAUDE.md` and the subagents `math-fable` (Fable) and `hard-opus` (Opus) in `~/.claude/agents/`. They load in every session, also outside this repository. This section is the in-repo summary.
+- **Sonnet:** implementation from a clear spec, dashboard, tests, docs, ops checks, PR preparation and mechanical edits.
+- **`hard-opus`:** ambiguous debugging, design decisions, code review, and planning anything irreversible or fleet-affecting.
+- **`math-fable`:** new cuts, proof steps, judging a prune, survivor characterisation, and the items in [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md).
+
+### Always delegate to `math-fable` here
+
+Anything that changes or judges what the search excludes:
+
+- **Caps and exclusions:** `ASTRA_EXCL_L`, `CLAIMED` and `range(2, 61)` in `worker.py`, and `analysis/root_caps/`.
+- **Cuts in `enum_q.c`:** endpoint-dual, endpoint-first, Φ₃ forcing, ASTRA moment prune, lattice tail, energy-LP and Toeplitz bounds.
+- **Verifiers and certificates:** `analysis/astra/`, `certificates/`, and `decide_astra_candidates` and `astra_exact` in `pisot_solver.py`.
+
+### Rules for delegated work
+
+- **Sonnet never certifies** a proof step or prune on its own; it relays the subagent's verdict and gaps unchanged.
+- **Independence:** Fable wrote items 6, 9 and 10 in `docs/FABLE_REVIEW.md`, so `math-fable` cannot be their independent reviewer. Use `hard-opus` or ASTRA.
+- **Safety stops:** retry the same task once on the previous revision of the model, with the vocabulary note at the top of this file in the brief. Never retry on a stronger model or a newer revision.
+  - **Opus 5.6:** retry on Opus 5.5 (subagent `hard-opus-5-5`).
+  - **Sonnet 5.6:** retry on Sonnet 5.5. The main session cannot switch itself, so it asks Drew to switch.
+  - **Fable:** no earlier revision; retry on Opus 5.5.
