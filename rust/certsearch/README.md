@@ -25,7 +25,15 @@ ran in WSL on the laptop.
    is written up as difference 8 in `../certcheck/README.md`. The search no longer writes such
    records (deviation 4), but the difference between the checkers stays.
 3. **The gate runs with the float verdict of the search, not with the exact judge** (see "Gate").
-   I argue below that this is the stricter test. A reviewer should confirm that argument.
+   The author argued that this is the stricter test. **The independent review (2026-12-23) says the
+   argument does not hold**, even with `CERTSEARCH_SEED=0`:
+   - The split of a pattern is fixed on its first visit and reused (`search.rs:239-246, 384-386`).
+   - The float verdict skips subtrees that the exact judge makes the search enter after a refusal.
+     The two runs then first visit some patterns with different points, choose different splits and
+     build different trees.
+   - The gate never runs the code of the exact judge (`accept`, the emptiness candidates, the retry
+     loop).
+   - Suggested: a gate step with the exact judge for the units of trace 2. Not done.
 
 4. **Every run reported here was started by hand in WSL and did not show on the dashboard.**
    `AGENTS.md` on main (fc4618b, 2026-12-23, merged while this work was ending) says that
@@ -48,6 +56,32 @@ ran in WSL on the laptop.
    15, 16 and 17; run the gate both ways. Change 18 makes the level-2 tree depend on the order
    of the search more than before (the benchmark job went from 5,125 to 5,105 solves, same
    verdict).
+6. **Independent review of this code (hard-opus, 2026-12-23, not the author; computed, unreviewed).**
+   It found no route by which the search writes a certificate that the exact judge did not accept,
+   and none that turns an error, a NaN or a failed rounding into an exclusion. What it found:
+   - **The exclusions are not claim-checked.** `check-bench` runs `certcheck --files` on the bench
+     files, which hold no claim records: the checker prints "root claims: 0 checked" and still
+     "all claims covered". Only certificates are checked. The float search also counts some patterns
+     as excluded with no certificate (an impossible class, a float emptiness test, a child without a
+     parity label); the checker re-derives them only while it checks a claim. So the excluded counts
+     of the benchmark (11, 14, 160) are the search's own, until claims are built from the result
+     files and checked. Suggested: `certcheck --l2-report` for the level-2 job, claim records for
+     the root jobs (`collect.py` of the Python side is not in the repository). **Open.**
+   - **An error result drops its range.** On a run error (node budget, an empty cell without a
+     certificate, a write failure) a result file has `excluded: []`, `survivors: {}` and `err`: the
+     range is in neither list. The suite checks `err`; any other reader must. Safer: list the range
+     as survivors with status `error`. **Open** (the Python driver has the same format).
+   - **Fixed in the suite (PR #194):** a gate step could pass on empty output, zero units or a
+     search that decided nothing; a control passed on any non-zero exit, a crash included; the
+     bench folder could hold files of an earlier run. Now each gate step must show its summary line
+     with the counts of the real run, a control must exit with 1 after its summary line, a bench step
+     starts from an empty folder, and the certificate count must fit the result files.
+   - **Minor, open:** the `leafunit-*-seed0` steps repeat the plain ones (leaf mode ignores the
+     switch); leaf mode reports any `QCtx::new` error as "invalid" (not in the suite); the
+     by-hand `deploy.sh` and `drivers/rs_*.py` (which import `certify2`, not in the repository) are
+     still in the diff.
+   - **Not reviewed:** `certcheck` itself (needs ASTRA), the argument that known splits cannot lose
+     an exclusion (it concerns finding exclusions, not soundness), `collect.py`, leaf-mode coverage.
 
 ## Running it under the harness (program job)
 
@@ -71,11 +105,11 @@ python3 cluster/ops/job.py list                       # progress; `show` prints 
 | steps | what | passes when |
 |---|---|---|
 | `selftest` | the table of cut points and the linear program | exit 0 |
-| `unit-*`, `unit2-*`, `leafunit-*`, `unitaux-all`, `m3-*` | the real-unit tests of the gate at the 937 units of `data/units1.json` | exit 0 and every violation count 0 |
+| `unit-*`, `unit2-*`, `leafunit-*`, `unitaux-all`, `m3-*` | the real-unit tests of the gate at the 937 units of `data/units1.json` | exit 0, every violation count 0, and the summary line shows the counts of the real run (937 units; 710 or 480 searched; at most 2% not decided) |
 | `...-seed0` | the whole gate again with `CERTSEARCH_SEED=0` (warm starts off) | the same |
 | `control-trace-*` | the gate with the trace of every unit raised or lowered by one | the gate **fails**, as it must |
 | `bench-*` | three search jobs (A0 L=7, B1 L=7, level 2 B1 L=6), with and without `CERTSEARCH_SEED=0` | excluded counts 11, 14, 160 and survivors none, none, [92, 93] (the by-hand runs of 2026-12-23; Python agreed on the third) |
-| `check-bench*` | every certificate of those jobs through `rust/certcheck` | all pass |
+| `check-bench*` | every certificate of those jobs through `rust/certcheck` | all pass, and their number fits the result files. **Certificates only: no claims are checked** (point 6 above) |
 
 - **The node needs `m4`, a C compiler, `make` and `curl`** (GMP, for the `rug` crate).
   - New nodes get them from `cluster/node/bootstrap.sh`.
@@ -338,7 +372,9 @@ excluded (the last root of W~ absorbs the difference), but all 937 own configura
 trace 2 only. So in these tests the float verdict of the solver counts: "excluded" as soon as the
 solver says so, without asking the judge. In production an exclusion also needs the judge. For the
 same deterministic search every exclusion with the judge is an exclusion without it, so the gate
-is the stricter of the two. It does not test the judge. Part 1 did that.
+is the stricter of the two. That is the author's argument; the review found it does not hold when
+the two runs build different trees (see "What needs a decision", point 3). The gate does not test
+the judge. Part 1 did that.
 
 ## Comparison with the Python search
 
@@ -400,7 +436,7 @@ On the laptop, shared with other work, so rough. Before the changes 9 to 14:
 |---|---|---|---|---|---|
 | before (exact judge) | 8.56 | 7.06 | 12.49 | 28.1 | 2,498 / 2,115 / 4,923 |
 | fast judge only | 2.56 | 2.24 | 5.38 | 10.2 | the same |
-| all changes, exact judge (`--no-default-features` or `CERTSEARCH_JUDGE=exact`) | 9.46 | 0.08 | 11.36 | 20.9 | 2,498 / 13 / 5,125 |
+| all changes, exact judge (the default build, or `CERTSEARCH_JUDGE=exact`) | 9.46 | 0.08 | 11.36 | 20.9 | 2,498 / 13 / 5,125 |
 | all changes | 2.00 | 0.08 | 3.29 | **5.4** | 2,498 / 13 / 5,125 |
 
 About 5x on the benchmark (run-to-run noise about 10%). Where it came from: the fast judge (the

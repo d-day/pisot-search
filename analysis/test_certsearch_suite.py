@@ -39,23 +39,35 @@ FAKE_SEARCH = textwrap.dedent('''\
         own = 937 if wrong and 'k_minus1' in a[1] else 0
         for i in range(excl):
             print('EXCLUDED A REAL UNIT p%d A0 L=7 mask=0 (0, 0) A1=40' % i)
-        print('units 937: rule violations 0, own-configuration failures %d; searched 710, search errors 0 (counted as not excluded), real units excluded %d' % (own, excl))
+        if os.environ.get('FAKE_CRASH') and wrong:
+            sys.exit(101)          # a panic after a few lines, before the summary line
+        if bad == 'empty-' + a[0]:
+            sys.exit(0)            # exit 0 and print nothing
+        if a[0] == 'unit2':
+            print('units 509: identity failures %d; searched 480, errors 0 (counted as not excluded), real units excluded %d' % (own, excl))
+        elif bad == 'zero-units':
+            print('units 0: rule violations 0, own-configuration failures 0; searched 0, search errors 0 (counted as not excluded), real units excluded 0')
+        else:
+            print('units 937: rule violations 0, own-configuration failures %d; searched 710, search errors 0 (counted as not excluded), real units excluded %d' % (own, excl))
         sys.exit(1 if excl or own else 0)
     elif a[0] == 'leafunit':
         killed = 390 if wrong and 'k_plus1' in a[1] else (1 if bad == 'leafunit' else 0)
-        print('leaf unit test, groups [\\'c5\\', \\'c7\\']: 937 units, {}, REAL UNITS KILLED %d' % killed)
+        print('leaf unit test, groups [\\'c5\\', \\'c7\\']: 937 units, {"survives": %d}, REAL UNITS KILLED %d' % (937 - killed, killed))
         sys.exit(1 if killed else 0)
     elif a[0] == 'unitaux':
         print('units 937, polynomials a,b')
         print('own configurations checked 10432, residue states checked 2811; failures {a: 0, b: 0}; largest |value - exact| 1.0e-13')
-        print('search with (none): searched 710, not decided within 3000 nodes 0, REAL UNITS EXCLUDED 0')
+        for name in a[3].split(';'):
+            undecided = 710 if bad == 'undecided' else 0
+            print('search with %s: searched 710, not decided within 3000 nodes %d, REAL UNITS EXCLUDED 0' % (name or '(none)', undecided))
     elif a[0] in ('root', 'l2'):
         outdir = a[8] if a[0] == 'root' else a[7]
         l2 = a[0] == 'l2'
         n = 160 if l2 else (14 if a[2] == 'B1' else 11)
         if bad == 'bench':
             n -= 1
-        res = {'excluded': list(range(n)), 'survivors': {'92': 1, '93': 1} if l2 else {}, 'err': None, 'solves': 100}
+        res = {'excluded': list(range(n)), 'survivors': {'92': 1, '93': 1} if l2 else {}, 'err': None, 'solves': 100,
+               'leaves': 1000, 'records': 3000}
         with open(os.path.join(outdir, 'x_%s.res.json' % '_'.join(a[1:6])), 'w') as f:
             json.dump(res, f)
         with open(os.path.join(outdir, 'x_%s.jsonl' % '_'.join(a[1:6])), 'w') as f:
@@ -182,6 +194,77 @@ class Suite(unittest.TestCase):
         failed = self.summary()['failed']
         self.assertIn('control-trace-plus1-unit', failed)
         self.assertIn('control-trace-minus1-unit', failed)
+
+    def test_a_gate_step_cannot_pass_with_nothing_checked(self):
+        # review finding: exit 0 with no output, zero units, or a search that decided nothing used to pass
+        for bad, steps in (('empty-unit', ['unit-none', 'unit-c5c7']), ('zero-units', ['unit-none', 'm3-unit-c5c7']),
+                           ('undecided', ['unitaux-all', 'm3-unitaux-c5'])):
+            with self.subTest(bad):
+                self.tmp.cleanup()
+                self.setUp()
+                self.run_suite(env={'FAKE_BAD': bad})
+                failed = self.summary()['failed']
+                for name in steps:
+                    self.assertIn(name, failed)
+
+    def test_the_judge_reads_the_counts_of_the_real_summary_lines(self):
+        good = ('units 937: rule violations 0, own-configuration failures 0; searched 710, search errors 0 '
+                '(counted as not excluded), real units excluded 0')
+        self.assertEqual(suite.judge_gate(0, good, ('unit',)), (True, ''))
+        self.assertFalse(suite.judge_gate(0, '', ('unit',))[0])
+        self.assertFalse(suite.judge_gate(0, good + '\n' + good, ('unit',))[0])           # not exactly one line
+        self.assertFalse(suite.judge_gate(0, good.replace('searched 710', 'searched 7'), ('unit',))[0])
+        aux = 'search with c5: searched 710, not decided within 3000 nodes %d, REAL UNITS EXCLUDED 0'
+        self.assertTrue(suite.judge_gate(0, aux % 1, ('aux', 1))[0])                       # the real warm-start run had 1
+        self.assertFalse(suite.judge_gate(0, aux % 30, ('aux', 1))[0])
+        self.assertFalse(suite.judge_gate(0, aux % 0, ('aux', 2))[0])                       # a set is missing
+        leaf = 'leaf unit test, groups ["c5"]: 937 units, {"killed": 3, "survives": 934}, REAL UNITS KILLED 0'
+        self.assertFalse(suite.judge_gate(0, leaf, ('leaf',))[0])
+
+    def test_a_control_that_crashes_does_not_count_as_failing_the_right_way(self):
+        # exit 101 after a few lines and no summary line: not "the gate caught a wrong trace"
+        self.run_suite(env={'FAKE_CRASH': '1'})
+        failed = self.summary()['failed']
+        self.assertIn('control-trace-plus1-unit', failed)
+        row = [r for r in self.rows() if r['name'] == 'control-trace-plus1-unit'][0]
+        self.assertIn('MISSING', row['note'])
+
+    def test_check_bench_compares_the_certificate_count_with_the_result_files(self):
+        self.run_suite()
+        self.assertEqual(self.summary()['verdict'], 'PASSED')
+        # the checker saw fewer certificates than the search says it wrote: a missing or truncated file
+        with open(self.check, 'w') as f:
+            f.write(FAKE_CHECK.replace('4770', '12'))
+        os.remove(os.path.join(self.out, 'summary.json'))
+        rows = os.path.join(self.out, 'rows.jsonl')
+        with open(rows) as rf:
+            keep = [l for l in rf if '"check-bench' not in l]
+        with open(rows, 'w') as rf:
+            rf.writelines(keep)
+        self.run_suite()
+        self.assertEqual(self.summary()['failed'], ['check-bench', 'check-bench-seed0'])
+        note = [r for r in self.rows() if r['name'] == 'check-bench'][-1]['note']
+        self.assertIn('result files say', note)
+        self.assertIn('claims are not checked here', note)
+
+    def test_every_row_names_the_binary_it_ran(self):
+        self.run_suite()
+        rows = self.rows()
+        self.assertTrue(all(r['binary'] and len(r['binary']) == 16 for r in rows), [r['name'] for r in rows if not r['binary']])
+
+    def test_a_rerun_of_a_bench_step_starts_from_an_empty_folder(self):
+        self.run_suite()
+        stale = os.path.join(self.out, 'bench', 'root-A0-L7-c11', 'stale.res.json')
+        with open(stale, 'w') as f:
+            f.write('{}')
+        rows = os.path.join(self.out, 'rows.jsonl')
+        with open(rows) as rf:
+            keep = [l for l in rf if '"name": "bench-root-A0-L7-c11"' not in l]
+        with open(rows, 'w') as rf:
+            rf.writelines(keep)
+        self.run_suite()
+        self.assertFalse(os.path.exists(stale))
+        self.assertEqual(self.summary()['verdict'], 'PASSED')
 
     def test_resume_skips_finished_steps_and_keeps_failed_ones(self):
         self.run_suite(env={'FAKE_BAD': 'unit'})

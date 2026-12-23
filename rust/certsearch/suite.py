@@ -33,6 +33,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -79,13 +80,60 @@ def num_after(pattern, text):
     return int(m.group(1)) if m else None
 
 
-def judge_gate(code, text):
-    """A gate step passes when the binary exits 0 and no line of its output counts a violation."""
+# What the real binary printed on 2026-12-23 (jobs certsearch-gate-1 and -2): 937 units, of which 710 are searched
+# by unit/unitaux and 509 (480 searched) by unit2. A step must show its summary line with these counts, so empty
+# output, zero units or a search that decided nothing cannot pass.
+UNITS_N = 937
+UNIT_RE = re.compile(r'^units (\d+): rule violations \d+, own-configuration failures \d+; searched (\d+), search errors (\d+)', re.M)
+UNIT2_RE = re.compile(r'^units (\d+): identity failures \d+; searched (\d+), errors (\d+)', re.M)
+LEAF_RE = re.compile(r'^leaf unit test, groups .*: (\d+) units, (\{[^}]*\}), REAL UNITS KILLED (\d+)', re.M)
+AUX_RE = re.compile(r'^search with .*: searched (\d+), not decided within \d+ nodes (\d+), REAL UNITS EXCLUDED', re.M)
+AUX_UNDECIDED_MAX = 0.02      # of the searched units; the real runs had 1 of 710 (with warm starts), else 0
+
+
+def counts_problem(spec, text):
+    """'' if the summary line(s) of a gate step show the expected counts, else what is wrong. spec: ('unit',),
+    ('unit2',), ('leaf',) or ('aux', number of polynomial sets)."""
+    kind = spec[0]
+    if kind in ('unit', 'unit2'):
+        found = (UNIT_RE if kind == 'unit' else UNIT2_RE).findall(text)
+        want = (UNITS_N, 710, 0) if kind == 'unit' else (509, 480, 0)
+        if len(found) != 1:
+            return 'expected one summary line, found %d' % len(found)
+        if tuple(int(x) for x in found[0]) != want:
+            return 'units, searched, errors are %s, expected %s' % (tuple(int(x) for x in found[0]), want)
+    elif kind == 'leaf':
+        found = LEAF_RE.findall(text)
+        if len(found) != 1:
+            return 'expected one summary line, found %d' % len(found)
+        try:
+            survives = json.loads(found[0][1]).get('survives')
+        except ValueError:
+            survives = None
+        if int(found[0][0]) != UNITS_N or survives != UNITS_N:
+            return '%s units, survives %s, expected all %d' % (found[0][0], survives, UNITS_N)
+    elif kind == 'aux':
+        found = AUX_RE.findall(text)
+        if len(found) != spec[1]:
+            return 'expected %d polynomial sets, found %d' % (spec[1], len(found))
+        for searched, undecided in found:
+            if int(searched) != 710 or int(undecided) > AUX_UNDECIDED_MAX * int(searched):
+                return 'searched %s, not decided %s' % (searched, undecided)
+    return ''
+
+
+def judge_gate(code, text, spec=None):
+    """A gate step passes when the binary exits 0, no line of its output counts a violation, and (with a spec)
+    its summary line shows the expected counts."""
     bad = [l for l in text.splitlines() if BAD_LINE.match(l)]
     if code != 0:
         return False, 'exit %d%s' % (code, ('; ' + bad[0][:120]) if bad else '')
     if bad:
         return False, bad[0][:160]
+    if spec:
+        why = counts_problem(spec, text)
+        if why:
+            return False, why
     # every summary line must show zero where it counts failures
     for pat in (r'real units excluded (\d+)', r'REAL UNITS EXCLUDED (\d+)', r'REAL UNITS KILLED (\d+)',
                 r'own-configuration failures (\d+)', r'rule violations (\d+)', r'identity failures (\d+)'):
@@ -103,9 +151,13 @@ def judge_control(code, text):
     excl = len(re.findall(r'EXCLUDED A REAL UNIT', text))
     own = num_after(r'own-configuration failures (\d+)', text) or 0
     killed = num_after(r'REAL UNITS KILLED (\d+)', text) or 0
-    if code != 0 and (excl > 0 or own > 0 or killed > 0):
+    # The binary must have got to its summary line and exited with the status of a failed check (1): a crash
+    # (101) or a kill after a few lines is not the gate catching a wrong trace.
+    finished = bool(UNIT_RE.search(text) or LEAF_RE.search(text))
+    if code == 1 and finished and (excl > 0 or own > 0 or killed > 0):
         return True, 'failed as it must: excluded %d, own-configuration failures %d, killed %d' % (excl, own, killed)
-    return False, 'the control did NOT fail (exit %d, excluded %d, own failures %d, killed %d): the gate cannot tell' % (code, excl, own, killed)
+    return False, ('the control did NOT fail the way a wrong trace must (exit %d, summary line %s, excluded %d, own failures %d, '
+                   'killed %d): the gate cannot tell' % (code, 'seen' if finished else 'MISSING', excl, own, killed))
 
 
 def judge_selftest(code, text):
@@ -130,11 +182,28 @@ def make_judge_bench(dirpath, want_excl, want_surv):
     return judge
 
 
-def judge_check(code, text):
-    m = re.search(r'(\d+) checked, (\d+) failed', text)
-    n, f = (int(m.group(1)), int(m.group(2))) if m else (0, -1)
-    ok = code == 0 and f == 0 and n > 0 and 'RESULT: all certificates passed' in text
-    return ok, 'certificates %d checked, %d failed' % (n, f)
+def make_judge_check(dirpath):
+    """certcheck --files over the bench output. It checks every certificate on its own; the bench files hold no
+    claim records, so "claims: 0 checked" is expected and the exclusions are NOT claim-checked here (README).
+    The certificate count must lie between the leaves the search says it wrote and leaves plus split records,
+    so a missing, stale or truncated file shows."""
+    def judge(code, text):
+        m = re.search(r'(\d+) checked, (\d+) failed', text)
+        n, f = (int(m.group(1)), int(m.group(2))) if m else (0, -1)
+        leaves = records = 0
+        for root, _dirs, files in os.walk(dirpath):
+            for name in files:
+                if name.endswith('.res.json'):
+                    with open(os.path.join(root, name)) as rf:
+                        r = json.load(rf)
+                    leaves += int(r.get('leaves') or 0)
+                    records += int(r.get('records') or 0)
+        ok = code == 0 and f == 0 and n > 0 and 'RESULT: all certificates passed' in text
+        note = 'certificates %d checked, %d failed (claims are not checked here)' % (n, f)
+        if ok and not leaves <= n <= leaves + records:
+            return False, note + '; the result files say %d leaves and %d records' % (leaves, records)
+        return ok, note
+    return judge
 
 
 def plan(suites, out, workers):
@@ -156,7 +225,10 @@ def plan(suites, out, workers):
                 ('m3-unitaux-c5', ['unitaux', '{U}', 'c5', AUX_SETS_M3, '3000'], {'T14CUTS_M3': '1'}),
             ]
             for name, argv, more in g:
-                steps.append(Step(name + tag, 'gate', ['{BIN}'] + argv, dict(env, **more), judge_gate))
+                spec = ('aux', len(argv[3].split(';'))) if argv[0] == 'unitaux' else \
+                    ('leaf',) if argv[0] == 'leafunit' else (argv[0],)
+                steps.append(Step(name + tag, 'gate', ['{BIN}'] + argv, dict(env, **more),
+                                  lambda c, t, spec=spec: judge_gate(c, t, spec)))
         # controls: a wrong trace must make the gate fail
         steps.append(Step('control-trace-plus1-unit', 'control', ['{BIN}', 'unit', '{d}/k_plus1.json', 'c5,c7'], thr,
                           judge_control, wants_fail=True))
@@ -171,7 +243,7 @@ def plan(suites, out, workers):
                 steps.append(Step('bench-' + name + tag, 'bench', ['{BIN}'] + [a.replace('{d}', d) for a in argv], extra,
                                   make_judge_bench(d, we, ws), mkdir=d))
             steps.append(Step('check-bench' + tag, 'check', ['{CHECK}', '--files', '{GLOB:' + os.path.join(out, 'bench' + tag) + '}'],
-                              {}, judge_check))
+                              {}, make_judge_check(os.path.join(out, 'bench' + tag))))
     return steps
 
 
@@ -306,6 +378,7 @@ def main(argv=None):
         len(steps), ','.join(sorted(suites)), len(done), ', '.join('%s %s' % (k, sha(v)) for k, v in bins.items())))
 
     t0 = time.time()
+    bin_sha = {}
     state = {'cur': '', 'since': 0.0, 'stop': False}
 
     def heartbeat():
@@ -343,6 +416,9 @@ def main(argv=None):
             else:
                 argv.append(x)
         if s.mkdir:
+            # the search returns a result file it finds in the folder: start from an empty one, so a rerun
+            # (rows removed, binary rebuilt) is judged on its own output
+            shutil.rmtree(s.mkdir, ignore_errors=True)
             os.makedirs(s.mkdir, exist_ok=True)
         env = dict(os.environ, **s.env)
         state['cur'], state['since'] = s.name, time.time()
@@ -376,6 +452,7 @@ def main(argv=None):
         lines = [l for l in text.splitlines() if l.strip()]
         row = {'name': s.name, 'kind': s.kind, 'ok': bool(ok), 'exit': code, 'sec': round(time.time() - t1, 2), 'ran': True,
                'note': note, 'cmd': argv and [os.path.basename(argv[0])] + argv[1:6], 'env': s.env,
+               'binary': argv and bin_sha.setdefault(argv[0], sha(argv[0]) if os.path.exists(argv[0]) else None),
                'tail': [l[:200] for l in lines[-4:]]}
         with open(rows_path, 'a') as f:
             f.write(json.dumps(row) + '\n')
