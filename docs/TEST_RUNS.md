@@ -106,11 +106,17 @@ counts toward nothing. Use it where a result rests on certificate files that liv
   finished group). The hashes are in `run.json` and `recheck_result.json`. `PISOT_TEST_RECHECK_SHA256=<hash>` (with `--set`) refuses a folder
   whose combined hash differs.
 * **Dashboard:** one cell per (case, t, delta, L). Its pieces are the groups of the checker, usually the
-  eight masks. A finished cell has no survivors. **Do not read "0 survivors" there as a cleared search cell.**
-  The page has no special box for it: the run id starts with `recheck-`, the description says what it is, and
+  eight masks. The box has its own totals: groups, certificates (with the count of an earlier exact check of
+  the same folder, if `recheck_expected.json` has one), failed, claims, and a verdict, plus chips for "exact
+  recheck" and the first eight hex digits of the checker's sha256. **A finished cell means its saved
+  certificates passed and its claims were covered; it does not mean the search cell has no survivors.**
   `dead_pisots` and `valid_pisots` stay 0.
-* **A failed cell is never shown as done:** a cell with a failed group gets no result row and stays open.
-  `report.md` and `recheck_result.json` say what failed, and `check_test_run.py` reports a problem unless
+* **The verdict:** `recheck_run.py` writes `result` (`passed`, `FAILED` or `stopped`) into `stages.json` when
+  it ends, from the same answer as `recheck_result.json`. The page never works it out from counts. A
+  passed run stays on the page for about 30 s and a FAILED one until the node powers off, so the lasting
+  verdict is in `report.md`. `stopped` is rarely seen, because a stopped run is taken off the page.
+* **A failed cell is never shown as done:** a cell with a failed group gets no result row, and is drawn red
+  (`failed_cells` in `stages.json`). `report.md` and `recheck_result.json` say what failed, and `check_test_run.py` reports a problem unless
   the recheck passed.
 * **Progress:** `worker.log` gets a line every 60 s with groups done, certificates checked and an estimate of the
   time left (from input bytes, so it is rough).
