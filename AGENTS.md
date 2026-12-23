@@ -55,15 +55,20 @@ Drew follows all work on the dashboard. A test he cannot see there is a test he 
 
 ### What the dashboard can show
 
-Anything that runs the searcher or the verifier on cells, slices or survivors. That covers:
+Anything that searches, verifies or cuts over the Pisot search grid: its cells, slices or survivors. Which program does it does not matter: `enum_q`, `worker.py`, a new cut, a certificate search, a prototype in a scratch folder, or a port to another language. That covers:
 
 - **Searches and reruns:** any `enum_q` or `worker.py` run, including a rerun of a few slices to check a fix.
 - **Comparisons:** output parity between two builds, and node-count or speed comparisons.
 - **Benchmarks and timing:** anything that measures nodes per second, wall time or an ETA.
 - **Fleet behaviour:** stealing, splitting, timers, draining and updates.
+- **Cuts and certificates:** trying a new cut, exclusion or certificate search across cells.
+- **Survivor sets:** any check over a set of survivors. Use the checker run, `test.sh <node> start --survivors <file>` ([docs/TEST_RUNS.md](docs/TEST_RUNS.md), "Try the checker on known survivors").
 
-Run these as a test run ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)) or a job ([docs/JOBS.md](docs/JOBS.md)), on the PC's own node or on cluster nodes. Do not run them with one-off scripts in a shell. If neither a test run nor a job can express the work, stop and tell Drew what is missing; do not fall back to a script.
+Run these as a test run ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)) or a job ([docs/JOBS.md](docs/JOBS.md)), on the PC's own node or on cluster nodes. Do not run them with one-off scripts in a shell.
 
+- **The five dashboard nodes:** `local-pc`, `aws-east1`, `aws-east2`, `aws-west2` and `gcs-cent1`.
+- **A tool the harness cannot run yet:** wiring it into the test run comes first, as its own small pull request. Stop, tell Drew what is missing and propose the wiring; do not fall back to a script.
+- **Pictures for the repository:** the dashboard is also where the project's screenshots and GIFs come from. Record notable runs into `docs/assets/`, as `checker-run.gif` was.
 - **Start every test run with `cluster/ops/test.sh`** (jobs: `cluster/ops/job.py`). Never put a node in test mode yourself, by writing its `test.env` or a systemd drop-in or by running your own driver script. A node in test mode does show on the dashboard, but that route skips the harness's answer check, `report.md` and result copy.
 - **Re-read this section before every new test,** also when continuing earlier work. A driver script left over from an earlier run is not a reason to skip the harness.
 - **Stops and restarts:** stop with `test.sh <node> end`, then `test.sh <node> start` again with the same `--run-id`: the run resumes where it stopped. Repeat for several stops.
@@ -86,7 +91,7 @@ If a run grows past its estimate, say so when you notice. Do not let a five-minu
 These run locally without a proposal:
 
 - **Unit tests and repository checks:** `make test` and `make check`. That includes the tests inside `make test` that build `enum_q` and run it for a few seconds.
-- **Work with no searcher or verifier in it:** for example a Python script that checks an inequality.
+- **Work that does not run over the grid:** for example a Python script that checks one inequality. A script that applies a cut or a check across cells or survivors does run over the grid, so it is a test run.
 
 ### Records
 
