@@ -49,19 +49,19 @@ JS_TEST = r"""
 const assert = require('assert');
 __FUNCS__
 // 2026-12-22 evening, the screenshot that prompted this: AWS modelled
-// $25.32 across 3 live idle nodes, GCP $3.02, AWS billed $38.39.
+// $25.32 across 3 live idle nodes, GCP $3.02, AWS billed $38.35.
 const aws = { cum_usd: 25.321, hourly_usd: 1.65 };
 const gcp = { cum_usd: 3.022, hourly_usd: 0.45 };
-const recon = { services: { aws: { billed_usd: 38.39, as_of: '2026-12-22' } } };
+const recon = { services: { aws: { billed_usd: 38.35, as_of: '2026-12-22' } } };
 let s = costSummary([['aws', 'AWS', aws, true], ['gcp', 'GCP', gcp, true],
                      ['ora', 'ORA', null, false], ['local', 'LOCAL', null, false]],
                     recon, 2, 0);
 assert(Math.abs(s.total - 28.343) < 1e-9, s.total);
 assert(Math.abs(s.burn - 2.10) < 1e-9, s.burn);
 assert.strictEqual(s.idle, true);
-assert.strictEqual(s.sub, '⚠ idle $2.10/h · billed Δ +$13.07');
+assert.strictEqual(s.sub, '⚠ idle $2.10/h · billed Δ +$13.03');
 assert(s.title.includes('Not the bill'));
-assert(s.title.includes('AWS billed $38.39 as of 2026-12-22'));
+assert(s.title.includes('AWS billed $38.35 as of 2026-12-22'));
 
 // Working fleet: no idle warning.
 s = costSummary([['aws', 'AWS', aws, true]], recon, 1, 96);
