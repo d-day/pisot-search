@@ -127,8 +127,11 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
   proof queue, no cells, no other searcher, one node.
 * **Budget guard:** a node running a program job counts as busy. At the cap the program is told
   to stop, and the node waits up to 5 minutes for the output to be copied before it powers off.
-* **Cost and dashboard:** its time is labelled `test:<id>` in the cost ledger. The dashboard shows
-  it as a test run with no cells.
+* **Cost and dashboard:** its time is labelled `test:<id>` in the cost ledger.
+  * The dashboard shows it as a test run with no cells, so its grid stays empty.
+  * The `about` button shows the `--what`, `--learn` and `--series` text. The runner writes it, with
+    the commit, to `run.json` when the program starts.
+  * Progress is not on the dashboard. Read `program.log` in S3 (`job.py show` prints the address).
 
 ## What a node does
 

@@ -581,6 +581,13 @@ class Nodes(unittest.TestCase):
             seen = json.load(f)
         run_dir = os.path.join(self.t, 'data', 'n1', 'speculative', 'prog-1')
         self.assertEqual(seen['argv'], [os.path.join(run_dir, 'out', 'roots'), '1'])
+        # The dashboard's box reads run.json: the description, kind and commit are in it, and no cells.
+        with open(os.path.join(run_dir, 'run.json')) as f:
+            run = json.load(f)
+        self.assertIn('prog-1', run['about']['what'])
+        self.assertEqual((run['run_id'], run['kind'], run['work'], run['cells'], run['git_sha']),
+                         ('prog-1', 'program', 'program', [], sha))
+        started = run['started_ts']
         self.assertEqual(os.path.realpath(seen['cwd']), os.path.realpath(os.path.join(run_dir, 'code', 'tools')))
         self.assertEqual(seen['env']['PISOT_OUT'], os.path.join(run_dir, 'out'))
         for secret in ('AWS_SECRET_ACCESS_KEY', 'PISOT_PULSE_TOKEN'):
@@ -597,6 +604,8 @@ class Nodes(unittest.TestCase):
         # Started again: same node, same folder, the program knows it is resuming.
         self.ok('start', 'prog-1')
         self.until('prog started resume=1')
+        with open(os.path.join(run_dir, 'run.json')) as f:
+            self.assertEqual(json.load(f)['started_ts'], started)     # a restart keeps the first start
         self.write('prog_end', '0')
         self.until('prog exit-0')
         self.state('prog-1', 'done')
