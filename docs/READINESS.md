@@ -1,5 +1,10 @@
 # Readiness run: three nodes, one job, real trouble
 
+> **Status (2026-12-23): no readiness run has completed yet, and this page may be out of date.**
+> Five attempts (`ready-quick-1` to `-4`, `ready-two-1`) failed before a report; the reasons are
+> under "What the first attempts found" below. The jobs system has also changed since this was
+> written, so check the current node states and `docs/JOBS.md` before relying on the steps.
+
 Before the search moves on to t=14, one test run shows that the whole system works the
 way a long proof run will use it. Three machines share one job, with the settings
 they would use for t=14. Machines get taken back, stopped and lost during the run,
@@ -79,14 +84,39 @@ t=13 cells (`--cells`) to make it longer. Each node's `--budget` (default $4) ca
 
 ## Short mechanics check
 
-To see that the steps work without measuring anything, shorten the lease and the plan:
+To see that the steps work without measuring anything, shorten the lease and the plan. Use
+**t=11 or larger**: t=10 finished in 2.5 minutes on three nodes, before the crash, so the crashed
+node held nothing and the takeover was never tested (the report now fails such a run).
 
 ```
-python3 cluster/ops/readiness.py --nodes steady,preempted,crashed --t 10 --run-id ready-quick-1 \
-    --lease-ttl 60 --preempt-at 2 --preempt-for 1 --crash-at 3 --stop-at 6 --budget 1 --keep 30
+python3 cluster/ops/readiness.py --nodes steady,preempted,crashed --t 11 --run-id ready-quick-N \
+    --lease-ttl 60 --preempt-at 2 --preempt-for 1 --crash-at 4 --stop-at 12 --budget 1 --keep 45
 ```
 
-`--lease-ttl` is passed to the nodes as `PISOT_TEST_LEASE_TTL` (test runs only; proof runs always use 1800 s)
-and to the report, whose allowed wait becomes the lease plus twice the lease, at most 10 minutes. This shows that
-cells are shared, a reclaimed node drains and resumes, and a crashed node's cells are claimed again. It does
-**not** show that 30 minutes is a good lease, how much a real node loses, or speed. Only the full plan above does.
+Two nodes are enough for the mechanics: `--nodes steady,other` makes the second node take every
+event in turn (reclaimed, back, clean stop, resume) and crash last, so `--crash-at` must be later
+than `--stop-at` + 2. Three nodes add overlapping events and two survivors competing for the
+crashed node's cells.
+
+`--lease-ttl` is passed to the nodes as `PISOT_TEST_LEASE_TTL` (test runs only; proof runs always
+use 1800 s) and to the report, whose allowed wait becomes the lease plus twice the lease, at most
+10 minutes. This shows that cells are shared, a reclaimed node drains and resumes, and a crashed
+node's cells are claimed again. It does **not** show that 30 minutes is a good lease, how much a
+real node loses, or speed. Only the full plan above does.
+
+## What the first attempts found
+
+* **Size the work from a measurement, not the ledger.** Ledger core-hours ran about four times
+  too high on current code (t=10: 17 core-hours listed, 2.5 minutes on three 32-core nodes).
+* **AWS spot timing.** A cloud power-off takes about 6 minutes to confirm, so planned event
+  times slip. Starting a spot node right after it was stopped fails with
+  `IncorrectSpotRequestState`; `node_start` now retries for up to 5 minutes.
+* **Nodes that block a test.** `test.sh start` refuses a node with `PISOT_JOBS` set (left by a
+  job run) and a node that is on another test run. Check each node first; never end or edit
+  another run's node.
+* **A failed step does not stop the run.** The failure is logged, the nodes are still collected
+  and powered off, and the script exits non-zero. `--keep` (default 90 minutes) must outlast the
+  run, or a node powers itself off before it is collected.
+* **Launch it detached.** A script started as a child of an agent session dies when the session
+  restarts, leaving nodes on. Start it from a separate process, for example PowerShell
+  `Start-Process wsl.exe -WindowStyle Hidden` running a `.sh` file that calls `readiness.py`.
