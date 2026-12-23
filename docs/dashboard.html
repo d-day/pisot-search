@@ -213,12 +213,12 @@
   .heat-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:6px 16px;margin-bottom:14px}
   .heat-head h2{font-size:15px;font-weight:650}
   .heat-hint{font-family:ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;color:#5f6f94}
-  .heat-legend{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;font-size:12px;color:#8d9cbd;margin-bottom:12px}
-  .heat-legend .li{display:inline-flex;align-items:center;gap:7px}
-  .heat-legend .sw{width:14px;height:14px;border-radius:4px;display:inline-block;text-align:center;font-size:10px;font-weight:700;line-height:14px}
+  .heat-legend{display:flex;flex-wrap:wrap;gap:5px 12px;align-items:center;font-size:11.5px;color:#8d9cbd;margin-bottom:9px}
+  .heat-legend .li{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+  .heat-legend .sw{width:12px;height:12px;border-radius:3px;display:inline-block;text-align:center;font-size:9px;font-weight:700;line-height:12px;flex:none}
   .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}.sw.local{background:#a78bfa}
-  .sw.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24;color:#fbbf24}.sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}.heat-legend .emoji-fixed{display:inline-block;width:14px;min-width:14px;max-width:14px;text-align:center;overflow:hidden}
-  .quad-note{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:#5f6f94}
+  .sw.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24;color:#fbbf24}.sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}.heat-legend .emoji-fixed{display:inline-block;width:12px;min-width:12px;max-width:12px;text-align:center;overflow:hidden}
+  .quad-note{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;white-space:nowrap;color:#5f6f94}
   .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 46px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed var(--rc);outline-offset:-1px;border-radius:7px;background:color-mix(in srgb,var(--rc) 6%,transparent)}.heat-row.test-row::before{background:var(--rc)}.heat-row.test-row .rowpct{padding-right:6px}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
   .colhead,.corner,.donehead{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#5f6f94;padding:2px 0 4px;text-align:center}
   .corner{text-align:left}.donehead{text-align:right}
@@ -256,7 +256,7 @@
   .peak-caption{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#2ee6a8;opacity:.85;text-align:center;margin-top:8px}.event-key{display:flex;flex-wrap:wrap;justify-content:center;gap:3px 11px;margin-top:7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.35;color:#8d9cbd}.event-key .ev{white-space:nowrap}.event-key .emo{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-3px;font-size:13px;line-height:1}.event-key b{color:#c4d2ee}
   .cell-detail{background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:11px 14px;margin-top:12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.7;color:#c4d2ee;min-height:44px}
   #heatTooltip{position:fixed;z-index:50;pointer-events:none;background:#0d1428;border:1px solid #2a3a66;border-radius:10px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.65;color:#c4d2ee;box-shadow:0 12px 32px rgba(0,0,0,.55);max-width:280px;opacity:0;transition:opacity .12s}
-  @media(max-width:640px){.heat-card{padding:14px 12px}.heat-row{grid-template-columns:46px repeat(14,minmax(0,1fr)) 40px;gap:2px}.heat-row.certified::before{width:5px;box-shadow:0 0 7px rgba(34,197,94,.85)}.rowlabel{font-size:11px;padding-left:8px}.rowlabel small{display:none}.rowlabel .cert-word{display:none}.rowlabel .cert{margin-top:1px}.rowlabel .cert .emoji-fixed{width:16px;min-width:16px;max-width:16px;font-size:14px}.emoji-fixed{width:13px;min-width:13px;max-width:13px;font-size:12px}.action-slots{grid-template-columns:repeat(4,10px);gap:1px;width:43px;min-width:43px;max-width:43px}.action-slot{width:10px;min-width:10px;max-width:10px;height:13px;font-size:9px}.action-slot span{width:10px;min-width:10px;max-width:10px}.rowpct{font-size:10.5px}.event-key{font-size:9.5px;gap:3px 8px}.colhead{font-size:9.5px}.hcell{padding:1px;gap:1px;border-radius:4px}.hcell .x{font-size:11px}.quad-note{margin-left:0;width:100%}.rowlabel{white-space:nowrap}.exp-star{display:inline}.heat-legend{gap:4px 10px;font-size:10.5px;margin-bottom:8px}.heat-legend .li{gap:4px}.heat-legend .sw{width:11px;height:11px;border-radius:3px;font-size:8px;line-height:11px}.heat-legend .emoji-fixed{width:11px;min-width:11px;max-width:11px;font-size:10px}}
+  @media(max-width:640px){.heat-card{padding:14px 12px}.heat-row{grid-template-columns:46px repeat(14,minmax(0,1fr)) 40px;gap:2px}.heat-row.certified::before{width:5px;box-shadow:0 0 7px rgba(34,197,94,.85)}.rowlabel{font-size:11px;padding-left:8px}.rowlabel small{display:none}.rowlabel .cert-word{display:none}.rowlabel .cert{margin-top:1px}.rowlabel .cert .emoji-fixed{width:16px;min-width:16px;max-width:16px;font-size:14px}.emoji-fixed{width:13px;min-width:13px;max-width:13px;font-size:12px}.action-slots{grid-template-columns:repeat(4,10px);gap:1px;width:43px;min-width:43px;max-width:43px}.action-slot{width:10px;min-width:10px;max-width:10px;height:13px;font-size:9px}.action-slot span{width:10px;min-width:10px;max-width:10px}.rowpct{font-size:10.5px}.event-key{font-size:9.5px;gap:3px 8px}.colhead{font-size:9.5px}.hcell{padding:1px;gap:1px;border-radius:4px}.hcell .x{font-size:11px}.quad-note{margin-left:0;width:100%}.rowlabel{white-space:nowrap}.exp-star{display:inline}.heat-legend{gap:3px 8px;font-size:10px;margin-bottom:7px}.heat-legend .li{gap:3px}.heat-legend .sw{width:10px;height:10px;border-radius:3px;font-size:7.5px;line-height:10px}.heat-legend .emoji-fixed{width:10px;min-width:10px;max-width:10px;font-size:9px}.quad-note{font-size:10px}}
 
   /* ETA + cost by half-degree (mockup-exact) */
   .eta-card{background:linear-gradient(180deg,rgba(255,255,255,.025),transparent 40%) #111830;border:1px solid #1f2b4d;border-radius:14px;padding:18px;margin-bottom:12px}
@@ -454,18 +454,18 @@
     <div class="heat-legend">
       <span class="li" title="Enumerated; not yet certified"><span class="sw done"></span>done</span>
       <span class="li" title="All cells recorded; every survivor EMPTY"><span class="sw cert"></span>CERTIFIED <span class="emoji-fixed">🔒</span></span>
-      <span class="li" title="Running on GCP now"><span class="sw gcp"></span>active · GCP</span>
-      <span class="li" title="Running on AWS-E1 now"><span class="sw aws1"></span>active · AWS-E1</span>
-      <span class="li" title="Running on AWS-E2 now"><span class="sw aws2"></span>active · AWS-E2</span>
-      <span class="li" title="Running on AWS-W2 now"><span class="sw aws3"></span>active · AWS-W2</span>
-      <span id="heatLegLocal" class="li hidden" title="Running on the local PC now"><span class="sw local"></span>active · LOCAL</span>
+      <span class="li" title="Active: running on GCP now"><span class="sw gcp"></span>GCP</span>
+      <span class="li" title="Active: running on AWS-E1 now"><span class="sw aws1"></span>E1</span>
+      <span class="li" title="Active: running on AWS-E2 now"><span class="sw aws2"></span>E2</span>
+      <span class="li" title="Active: running on AWS-W2 now"><span class="sw aws3"></span>W2</span>
+      <span id="heatLegLocal" class="li hidden" title="Active: running on the local PC now"><span class="sw local"></span>LOCAL</span>
       <span class="li" title="Survivor neither EMPTY nor FOUND; blocks certification"><span class="sw undspot"></span>undecided</span>
       <span class="li" title="⏱️ = hit max LLL budget"><span class="sw hardspot"></span>max-budget</span>
       <span class="li" title="Test/speculative run; never certifies"><span class="sw test"></span>test</span>
       <span class="li" title="Not started"><span class="sw pending"></span>pending</span>
-      <span class="li" title="Branch cap: no candidate possible; not enumerated"><span class="sw excluded">✕</span>excluded by branch caps</span>
-      <span class="li" title="Expected witness A17 δ1 L=1 · degree 38 · β≈3.001386942833"><span class="sw expected">★</span>expected witness (A17 δ1 L=1, degree 38)</span>
-      <span class="quad-note" title="Quadrant = case A/B × delta 0/1">each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1</span>
+      <span class="li" title="Excluded by branch caps: no candidate possible; not enumerated"><span class="sw excluded">✕</span>excluded</span>
+      <span class="li" title="Expected witness A17 δ1 L=1 · degree 38 · β≈3.001386942833"><span class="sw expected">★</span>★ witness A17δ1</span>
+      <span class="quad-note" title="Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">Aδ0·Aδ1 / Bδ0·Bδ1</span>
     </div>
     <div class="heat-grid" id="heatGrid" role="grid" aria-label="Coverage by half-degree t and L"></div>
     <div class="peak-caption" title="Peak-cost columns">▲ L = 4–7 is the peak-cost band — most of the remaining work lives in those four columns</div>
