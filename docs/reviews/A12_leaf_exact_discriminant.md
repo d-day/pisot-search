@@ -63,9 +63,11 @@ an integer with |D| = |disc Q|. This is the same quantity the code uses now
 
        log|D| ≤ Σ_{i<j} log p_i + log( v_j + (v_{j−1} + (v_{j−2} + 1)/p_{j−2}) / p_{j−1} ).
 
-   This is evaluated in `long double`, with prefix sums of log p_i computed once. Its
-   rounding error is below 10⁻¹⁵ even where `long double` is a plain double. The code
-   returns that value plus 10⁻¹², as a double. Nothing here can overflow.
+   This is evaluated in `long double`, with prefix sums of log p_i computed once. With a 64-bit
+   mantissa (x86) its rounding error is below 10⁻¹⁵, and rounding the result to a double
+   loses at most 2.3·10⁻¹³. The code returns that value plus 10⁻¹², as a double. Where
+   `long double` has a shorter mantissa the sums could lose more than the pad, so there
+   the function returns no bound and no leaf is rejected on its discriminant. Nothing here can overflow.
 
 **The rest of the test.** With `ld_x` in hand, `lb` is a short chain of double operations
 on numbers below a few thousand: logs of integers below 2⁵³, one `exp`, a handful of sums

@@ -42,6 +42,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+#include <float.h>
 #include <signal.h>
 #include <string.h>
 #include <time.h>
@@ -1343,6 +1344,7 @@ static ld_u64 ld_res_mod(const __int128 *Q, int tt, ld_u64 p){
 static int leaf_ld_certified(double *out){
   if(!ld_ready_) leaf_disc_init();
   if(t < 1 || t > 62) return 0;
+  if(LDBL_MANT_DIG < 64) return 0;           // the 1e-12 pad is derived for a 64-bit mantissa; otherwise no bound
   __int128 Q[64];
   Q[0] = L;
   for(int i=1;i<=t;i++) Q[i] = (i & 1) ? -(__int128)E_[i] : (__int128)E_[i];
