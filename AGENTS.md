@@ -97,6 +97,27 @@ These run locally without a proposal:
 
 Record benchmarks in the history file (`analysis/bench_history.py`), so later versions have something to be compared with. A test run can also swap in another commit's searcher or verifier.
 
+### Long runs: partial results and an abandon rule
+
+Anything that may run longer than about 10 minutes (600 s) shows partial results while it runs. That lets an agent look at the run and stop one that will not pay off, instead of waiting for the end.
+
+**When building the software:**
+
+- **Emit as you go.** Append one line per finished unit (cell, slice or batch) to the results file and flush it. Never hold results until the whole run finishes.
+- **Report progress.** About every 60 s, write one status line: units done and total, elapsed time, an ETA from the rate so far, and the diagnostic counters.
+- **First result early.** The first partial result must arrive within about 2% of the expected time. Show it on a small input in the pull request.
+- **Keep what was emitted.** Stopping must not lose emitted rows. A run with the same `--run-id` resumes where it stopped.
+- **Use the existing route.** Write rows where `test.sh wait` and the dashboard already read them ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)). Do not invent a second log format.
+
+**When running it:**
+
+- **State the abandon rule in the proposal.** For a run expected to take longer than 10 minutes, add to the proposal the checkpoint times (for example at 5% and 25% of the estimate), what you will read, and the condition that means stop.
+- **Example conditions:** projected total over 1.5 times the estimate, a rate below a stated floor, the first units all returning the same result, or projected cost over the budget. Drew's choice approves the rule with the test.
+- **Read the partials at each checkpoint.** Say in one line what you saw: units done, rate, new ETA against the estimate. Do not wait for the end.
+- **Stop when the condition is met.** End the run you started (`test.sh <node> end`), keep its partial results, and tell Drew what the rule saw. Do not stop runs you did not start.
+- **Any other change needs Drew.** Stopping for a reason outside the approved rule, or continuing past a met condition, is his call. Ask.
+- **Partial is not proof.** Rows from an abandoned run count for nothing toward the proof. Do not count unfinished cells as ruled out.
+
 ## Human approval
 
 Get the user's explicit approval before:
@@ -176,8 +197,27 @@ Anything that changes or judges what the search excludes:
 ### Rules for delegated work
 
 - **Sonnet never certifies** a proof step or prune on its own; it relays the subagent's verdict and gaps unchanged.
+- **Spot-check before relaying.** Re-check at least one `verified` claim and the highest-stakes claim against the files yourself, using the evidence the subagent cited. A claim that fails goes back to the subagent. Tell Drew which claims were spot-checked and which were not.
+  - **Mathematics:** the spot-check confirms that the cited evidence exists and says what the claim says. It is not a certification.
 - **Independence:** Fable wrote items 6, 9 and 10 in `docs/FABLE_REVIEW.md`, so `math-fable` cannot be their independent reviewer. Use `hard-opus` or ASTRA.
 - **Safety stops:** retry the same task once on the previous revision of the model, with the vocabulary note at the top of this file in the brief. Never retry on a stronger model or a newer revision.
   - **Opus 5.6:** retry on Opus 5.5 (subagent `hard-opus-5-5`).
   - **Sonnet 5.6:** retry on Sonnet 5.5. The main session cannot switch itself, so it asks Drew to switch.
   - **Fable:** no earlier revision; retry on Opus 5.5.
+
+### Subagent reports: result plus structured reasoning
+
+A subagent returns two things: the **result** that was asked for, and a **reasoning record** that lets the main session check it. A bare answer is not enough, because Sonnet relays the verdict and cannot tell a verified claim from a guess.
+
+- **Built into the agents.** `hard-opus`, `hard-opus-5-5` and `math-fable` carry this rule in their own files (`~/.claude/agents/`), so the brief need not repeat it. For any other agent type, copy this section into the brief: a subagent starts cold and does not read this file.
+- **Result first.** The output asked for, in the shape asked for, before any reasoning.
+- **Then a `## Reasoning` section with these five parts, in this order:**
+  1. **Claims.** Each conclusion as one numbered line.
+  2. **Evidence.** For each claim, the file and line, command and output, or measured number behind it.
+  3. **Confidence.** For each claim, one of `verified` (checked directly, evidence shown), `inferred` (follows from verified claims, say which) or `guess`.
+  4. **Rejected.** Alternatives considered and why each was dropped. Write "none considered" if so.
+  5. **Not checked.** What was assumed or skipped, and what would settle it.
+- **No upgrading.** A claim is not `verified` because it sounds right. The main session passes the confidence levels on to Drew unchanged.
+- **Keep it short.** One line per item. This is a record to check, not a narrative of the work.
+- **Mathematics:** a proof or derivation keeps its connected prose inside the claims and evidence parts. See the exception under Writing.
+  - **Confidence scale:** for mathematical claims use the README's claim levels (`proven`, `computer-assisted`, `measured`, or `unchecked`) instead of `verified`, `inferred` and `guess`.
