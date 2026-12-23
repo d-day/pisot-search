@@ -1268,6 +1268,7 @@ function stagesHtml(s) {
   const box = (name, big, small, cls) =>
     `<div class="stage${cls ? ' ' + cls : ''}">${name}<b>${big}</b><em>${small}</em></div>`;
   if (s.work === 'certs') return certStagesHtml(s, n, box);
+  if (s.work === 'program') return programStagesHtml(s, n, box);
   const out = [box('Survivors', n(s.total), `${n(s.cells)} cells`)];
   for (const [k, name] of CHECK_STAGES) {
     const st = s[k];
@@ -1278,6 +1279,24 @@ function stagesHtml(s) {
   if (stageNum(s.found)) out.push(box('Found', n(s.found), 'valid Pisot', 'hot'));
   if (stageNum(s.open)) out.push(box('Undecided', n(s.open), 'no answer', 'hot'));
   if (stageNum(s.disagree)) out.push(box('Disagree', n(s.disagree), 'with the known answer', 'bad'));
+  return `<div class="stages">${out.join('')}</div>`;
+}
+// Program jobs (cluster/node/program_job.py) whose program writes stages.json: steps done, the step now, time, verdict.
+function programStagesHtml(s, n, box) {
+  const clock = v => { v = stageNum(v); return v >= 3600 ? `${Math.floor(v / 3600)} h ${Math.floor(v % 3600 / 60)} min`
+    : v >= 60 ? `${Math.floor(v / 60)} min ${v % 60} s` : `${v} s`; };
+  const now = String(s.now || '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 40);
+  const verdict = s.result === 'passed' ? ['passed', 'all steps passed', '']
+    : s.result === 'FAILED' ? ['FAILED', 'see the report', 'bad']
+    : s.result === 'stopped' ? ['stopped', 'resumes where it was', 'hot']
+    : s.result === 'building' ? ['building', 'before the first step', '']
+    : ['running', `${n(s.cells_done)}/${n(s.cells)} cells done`, ''];
+  const out = [
+    box('Steps', `${n(s.done)}/${n(s.total)}`, `${n(s.failed)} failed`, stageNum(s.failed) ? 'bad' : ''),
+    box('Now', now || '–', now ? `for ${clock(s.now_sec)}` : 'between steps'),
+    box('Time', clock(s.sec), stageNum(s.eta_sec) ? `about ${clock(s.eta_sec)} left` : 'so far'),
+    box('Verdict', verdict[0], verdict[1], verdict[2]),
+  ];
   return `<div class="stages">${out.join('')}</div>`;
 }
 // Certificate checks (certcheck_run.py): groups, certificates, claims, bound, verdict.
@@ -1693,7 +1712,7 @@ function mergeTestRuns(feeds) {
     m.timer = m.timer || Number(run.sub_timeout) || 0;
     m.caps = m.caps || testWord(run.caps_mode);
     m.about = m.about || testAnswers(run.about);
-    if (run.work === 'survivors' || run.work === 'certs') m.work = run.work;
+    if (run.work === 'survivors' || run.work === 'certs' || run.work === 'program') m.work = run.work;
     if (run.stages && stageNum(run.stages.done) >= stageNum((m.stages || {}).done)) m.stages = run.stages;
     if (/^[0-9a-f]{7,40}$/.test(run.git_sha || '')) m.code.add(run.git_sha.slice(0, 7));
     if (run.cells_sha) m.shas.add(run.cells_sha);
@@ -1877,7 +1896,10 @@ function testBoxHtml(run, headHtml, linesHtml) {
     [took && (over ? `finished in ${took}` : `running ${took}`)],
     [run.code.size && `code ${[...run.code].join(', ')}`],
   ].filter(([text]) => text);
-  const settled = run.stages && run.work === 'certs'
+  const settled = run.stages && run.work === 'program'
+    ? ` · ${stageNum(run.stages.done).toLocaleString('en-US')}/` +
+      `${stageNum(run.stages.total).toLocaleString('en-US')} steps`
+    : run.stages && run.work === 'certs'
     ? ` · ${stageNum(run.stages.done).toLocaleString('en-US')}/` +
       `${stageNum(run.stages.total).toLocaleString('en-US')} groups`
     : run.stages
@@ -2094,7 +2116,8 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
       return `<span style="color:#9aa8c7">excluded ✕${ex != null ? ` (cap from L=${ex})` : ' (branch cap)'}</span>`;
     }
     if (s.st === 'failed') return `<span style="color:#f87171;font-weight:700">certificate check FAILED</span>`;
-    const faint = view.run && view.run.work === 'certs' ? 'no certificates to check' : 'no survivors to check';
+    const faint = view.run && view.run.work === 'certs' ? 'no certificates to check'
+      : view.run && view.run.work === 'program' ? 'not a cell of this run' : 'no survivors to check';
     return `<span style="color:#8d9cbd">${s.st === 'faint' ? faint : 'pending'}</span>`;
   };
   const detailHtml = (mode, t, L) =>
