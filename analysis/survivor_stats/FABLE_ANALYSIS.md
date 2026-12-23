@@ -317,3 +317,44 @@ prune a prefix, so they stay verifier steps.
 
 The pattern predicts that A14 δ1 L6–7 and B14 δ0 L7–8 dominate the row's cost while producing almost
 no case A survivors. C1 is the only candidate here aimed at that cost.
+
+### 8.1 After the walk-kill profile (test run wkp-b13d0-L7L8, 2026-12-23)
+
+*Input: `walk_profile_run/SUMMARY.md`. Test-run evidence only. No new computation here.*
+
+**C1 is weakened to low priority; C2 gets no support.**
+
+- 2,938 of 6,600 leaves die at level 1 by an empty integer range. Without the dual cuts the level-1
+  range has width 2·L·mass ≈ 2 to 4.3 at L = 7, so it always holds an integer (proven from the code's
+  range formula). The deaths therefore come from the dual narrowing, which uses the leaf's exact
+  resultants and discriminant term. That is a sharpened AM-GM, not a new kind of condition.
+- A prefix version is possible in principle: every input can be bounded from a prefix (discriminant
+  term from above by the energy LP; resultants with 2s ± T_n for s ≥ 2 are smooth in the moments; for
+  s = 1 they are Q(0) and Q(4), where only the integrality floor is available). But the range has to
+  shrink from 2–4 to below 1, which needs near-exact values. The same looseness is why the in-tree
+  AM-GM bound cannot prune these nodes already. Measured: level-1 death is not decided by the first
+  6 coefficients (1,571 survivors still in mixed groups). Soundness plausible, effectiveness doubtful.
+- The other 55% die at levels 2–13 along integer paths for P. A prefix form of those is harder still.
+- C2: the three L8 lines die at levels 1, 1, 2 by the same leaf tests. Nothing suggests a certificate
+  over the whole window that is cheaper than the tree.
+
+**The shared-tree reading, checked in the code (not in run logs).** `q_search._enum_q_mode` sends
+A δ1 to mode `A1B0`, which prunes only when min(lb_A1, lb_B0) > F0; B δ0 can then read that cache.
+So the 1.48M core-seconds booked to A13 δ1 L7 are the cost of a tree kept alive by case B δ0, in a
+cell where every one of its 6,724 lines fails the case A filter.
+
+**New candidate C6: do not share the tree where it costs more than two separate trees (no new
+mathematics; saving is a conjecture).**
+
+- Proven (monotonicity): a tree pruned when lb_A1 > F0 is no larger than the A1B0 tree, and likewise
+  for B0, other prunes equal.
+- Measured (`cells.csv`, t = 13): standalone B0 took 49k, 130k, 362k core-seconds at L = 4, 5, 6 where
+  the A1B0 tree took 71k, 308k, 742k. So B0 alone is about half the shared tree at L = 5–6.
+- Unknown: the size of a pure A1 tree. If it is small, as 0 to 5 case A survivors per cell suggest,
+  separate runs would save roughly half of A13 δ1 L7–L8, about 1.4M of the 6.0M core-seconds of
+  t = 13, and more at t = 14.
+- Needed: (1) confirm in the done records that B13 δ0 L7–L8 read the A1B0 cache; (2) confirm mode
+  `A1` exists as a production-grade mode with the same reviewed prunes (it is listed in `enum_q.c`;
+  I have not checked how it is exercised); (3) run one small cell in modes A1, B0 and A1B0 and compare
+  node counts, for example t = 11, L = 6 (shared run: 20,229 core-seconds, so at most about 11
+  core-hours for the two extra runs, probably far less).
