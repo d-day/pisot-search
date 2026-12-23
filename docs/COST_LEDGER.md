@@ -81,7 +81,7 @@ Both use the same rate and start together, so they should agree to within a minu
 - **Modelled, not billed:** the rate is a number someone set. Spot prices move, and the ledger does not see them.
 - **Not in the ledger:** S3 and transfer costs, and the orchestrator's host. Put those in `standing` if they matter.
 - **No budgets yet:** the budget guard still reads `cost_state.json`. Moving it to the ledger comes later.
-- **Dashboard:** it does not read the ledger yet. `--publish` writes a summary it can read once that is wired.
+- **Dashboard:** it reads `cost_summary.json` from the status bucket. Publish it there with `report --publish s3://<status bucket>/cost_summary.json`, after `billed`. The object must be publicly readable, like the status feeds. Nothing publishes it on a schedule.
 - **Gaps at the edges:** the sidecar belongs to `run.sh`. It misses the time between the last `stop_sidecars` and power-off, and a boot where `run.sh` stops for good. A boot-time unit of its own is planned for a later PR.
 - **GCP:** `gs://` ledger URIs are not supported. GCP nodes keep the disk ledger only.
 - **Clock steps:** if NTP steps the clock back, that stretch is not counted. A step forward is counted as elapsed time up to the next tick.

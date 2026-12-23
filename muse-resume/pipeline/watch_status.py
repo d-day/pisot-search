@@ -1493,7 +1493,7 @@ _WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 # sent immediately when they change (see main()).
 PULSE_FIELDS = (
     'updated_ts', 'updated_ms', 'host', 'vcpus', 'elapsed_sec',
-    'cum_elapsed_sec', 'est_usd', 'cum_usd', 'current_nps', 'cpu_pct',
+    'cum_elapsed_sec', 'est_usd', 'cum_usd', 'hourly_usd', 'current_nps', 'cpu_pct',
     'completed_tasks', 'session_completed', 'surv_done', 'surv_active',
     'dead_pisots', 'valid_pisots', 'valid_cells', 'budget_cap_usd',
     'pending_lll', 'active_nodes', 'run_mode', 'active_tasks', 'tick_ms',
@@ -2072,6 +2072,11 @@ def main():
             'cum_elapsed_sec': round(cum_elapsed, 1),
             'est_usd': round(est_usd, 3),
             'cum_usd': round(cum_usd, 3),
+            # The fixed modelled rate behind est_usd/cum_usd (PISOT_HOURLY_USD),
+            # so the dashboard can show the current burn without guessing it
+            # back out of session totals. Modelled, not billed: it excludes
+            # disk, public IPv4, snapshots, S3 and transfer (docs/COST_ACCOUNTING.md).
+            'hourly_usd': round(args.hourly_usd, 4) if args.hourly_usd > 0 else None,
             'current_nps': round(nps, 1),
             'cpu_pct': cpu_pct,
             'completed_tasks': st['completed_tasks'],

@@ -11,7 +11,7 @@ BASE ?=
 # test_test_runs (slow, has its own target),
 # test_construct (a search to run by hand), test_patches and test_v04_bounds (need a
 # built enum_q and numpy).
-SCRIPT_TESTS = certify_rows dashboard_actions dashboard_compact dashboard_eta dashboard_labels dashboard_local quickfix recertify \
+SCRIPT_TESTS = certify_rows dashboard_actions dashboard_compact dashboard_cost dashboard_eta dashboard_labels dashboard_local quickfix recertify \
                shadow_egress shadow_ledger split_deep watch_speed
 
 .PHONY: test test-analysis test-fleet test-cluster test-scripts test-shell check check-secrets check-results check-survivors check-test-notes check-docs audit-secrets
