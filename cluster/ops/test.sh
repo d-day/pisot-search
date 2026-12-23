@@ -387,9 +387,12 @@ c_wait() {
     fi
     sleep "$POLL"
   done
-  c_collect "$id"
+  local copied=1
+  rm -f "$TEST_RUNS_DIR/$id/recheck_result.json"   # never judge by a verdict left from an earlier copy
+  c_collect "$id" || copied=0
   [ -s "$TEST_RUNS_DIR/$id/report.md" ] && { echo; cat "$TEST_RUNS_DIR/$id/report.md"; echo; }
   say "$CLUSTER: stays on for the minutes --keep gave, so another test.sh $CLUSTER start begins at once; then it powers itself off with its own settings. To power it off now: test.sh $CLUSTER end"
+  [ "$copied" = 1 ] || die "$id: the run's folder was not copied, so its answer was not read; run test.sh $CLUSTER wait again"
   local rv; rv="$(recheck_passed "$TEST_RUNS_DIR/$id")"
   if [ "$rv" != none ]; then
     [ "$rv" = 1 ] || die "$id: the recheck did not pass or did not finish ($d/$t groups ran); see report.md and worker.log"

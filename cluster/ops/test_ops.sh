@@ -401,6 +401,12 @@ for verdict in true false; do
   if [ $verdict = true ]; then check "wait: a passed recheck exits 0"  bash -c "[ $rc = 0 ] && grep -q '# Test run rck-1' <<<'$out'"
   else check "wait: a failed recheck exits non-zero, with its report" bash -c "[ $rc != 0 ] && grep -q '# Test run rck-1' <<<'$out' && grep -q 'did not pass' <<<'$out'"; fi
 done
+# the copy fails while an old verdict says "passed" is lying around locally: it must not be believed
+mkdir -p "$T/home/pisot-test-runs/rck-1"; echo '{"passed": true}' > "$T/home/pisot-test-runs/rck-1/recheck_result.json"; rm -f "$T/run.tgz"
+out="$(ops test.sh t-gcp wait)"; rc=$?
+check "wait: a failed copy fails, whatever an old verdict said" test "$rc" != 0
+check "...and says that the folder was not copied"  grep -q 'was not copied' <<<"$out"
+check "...and removes the old verdict"             test ! -e "$T/home/pisot-test-runs/rck-1/recheck_result.json"
 reset; out="$(ops test.sh t-gcp end)"
 check "end drains the run"                         logged 'USR1 pisot-node'
 check "end removes the test settings"              logged 'rm -f /var/lib/pisot/data/test.env /etc/systemd/system/pisot-node.service.d/test-run.conf'

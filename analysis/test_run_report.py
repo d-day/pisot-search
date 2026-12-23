@@ -87,6 +87,13 @@ EXPECTED = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
                         'analysis', 'root_coordinate_cuts', 'certs', 'recheck_expected.json')
 
 
+def _recheck_ran_to_the_end(run_dir):
+    """True if the recheck went through every group, passed or not. A stopped run also writes its verdict file,
+    with complete false, so the file's existence is not enough."""
+    res = _json(os.path.join(run_dir, 'recheck_result.json'))
+    return bool(res and res.get('complete'))
+
+
 def _answers_recheck(run_dir, expected_path=EXPECTED):
     """(lines, good) for a recheck run: the exact checker's own totals, against the counts of the earlier run
     of the same folder if one is committed. Good only if nothing failed, every claim is covered, all
@@ -161,7 +168,7 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
     survivors = run.get('work') == 'survivors'
     certs = run.get('work') == 'certs'
     finished = (os.path.exists(os.path.join(run_dir, 'finished')) or row['complete']
-                or (recheck and os.path.exists(os.path.join(run_dir, 'recheck_result.json'))))   # failed cells stay open
+                or (recheck and _recheck_ran_to_the_end(run_dir)))   # failed cells stay open
     ended = ''
     try:
         with open(os.path.join(run_dir, 'ended')) as f:

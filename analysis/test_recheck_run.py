@@ -220,6 +220,14 @@ class Report(unittest.TestCase):
             self.assertTrue(good)
             self.assertTrue(any('No earlier exact answer' in l for l in lines), lines)
 
+    def test_a_stopped_recheck_is_not_finished_but_a_failed_one_that_ran_through_is(self):
+        with tempfile.TemporaryDirectory() as rd:
+            self.assertFalse(trr._recheck_ran_to_the_end(rd))                          # no verdict file yet
+            self.folder(rd, complete=False)
+            self.assertFalse(trr._recheck_ran_to_the_end(rd))                          # stopped midway
+            self.folder(rd, failed=3, complete=True)
+            self.assertTrue(trr._recheck_ran_to_the_end(rd))                           # ran through, did not pass
+
     def test_no_result_file_is_not_good(self):
         with tempfile.TemporaryDirectory() as rd:
             self.assertFalse(trr._answers_recheck(rd)[1])
