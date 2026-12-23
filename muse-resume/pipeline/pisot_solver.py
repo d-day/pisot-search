@@ -132,7 +132,7 @@ def decide_astra_candidates(cands, dps=60):
 
 
 def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use_astra=None,
-                      astra_cap=None, astra_late_cap=None):
+                      astra_cap=None, astra_late_cap=None, first_hit=False):
     """Certify the Stage-1 residue simplex for a single Q(y) (descending integer coeffs).
 
     When Astra's exact residue-moment verifier (analysis/astra/verify.py) is available and
@@ -150,6 +150,14 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
     cut off, the walk is repeated with this larger cap. Long walks are slow (minutes), so
     this comes after LLL, which settles most case B survivors in seconds.
 
+    A Pisot polynomial found by LLL is reported as FOUND even when the budget ran out
+    before the box was finished: one verified solution settles the survivor. Then
+    'search_complete' is False. EMPTY always means the whole box was searched.
+
+    first_hit (research only, default off): LLL stops at its first Pisot solution
+    instead of finishing the box. The answer is still FOUND or not, but the list of
+    solutions may be incomplete. Only test runs set it (check_run.py).
+
     Returns dict:
       {
         'status': 'EMPTY' | 'FOUND' | 'BUDGET_EXCEEDED',
@@ -157,6 +165,7 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
         'd': int, 'L': int, 'F0': float, 'lat_vol': float,
         'lll_box': int, 'bb_nodes': int, 'leaves_checked': int,
         'pisot_solutions': list of {'P_desc': [...], 'beta': float, 'next_mod': float},
+        'search_complete': bool (LLL only: False if the budget or first_hit stopped it),
         'simplex_points': int,
         'elapsed': float,
       }
@@ -179,7 +188,8 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
     else:
         walk_cut = False
 
-    res = _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc)
+    res = _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc,
+                       first_hit=first_hit)
     if (res['status'] == 'BUDGET_EXCEEDED' and walk_cut and astra_late_cap
             and astra_late_cap > astra_cap):
         # LLL gave up and the first walk was cut short: let the walk run longer.
@@ -222,7 +232,7 @@ def _astra_attempt(case, delta, Qc, trace_k, cap, dps, A_asc, d, t0):
         return None, False  # fall through cleanly to exact LLL
 
 
-def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc):
+def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, first_hit=False):
     """Exact LLL + interval branch-and-bound over the whole residue simplex."""
 
     mp.mp.dps = dps
@@ -297,7 +307,8 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc):
     if F0 <= 0:
         return {'status': 'EMPTY', 'd': d, 'L': L, 'F0': float(F0), 'lat_vol': 0.0,
                 'lll_box': 0, 'bb_nodes': 0, 'leaves_checked': 0,
-                'pisot_solutions': [], 'simplex_points': 0, 'elapsed': time.time() - t0}
+                'pisot_solutions': [], 'simplex_points': 0, 'search_complete': True,
+                'elapsed': time.time() - t0}
 
     r_const, M = [], []
     weights = [w for _, w in orbits]
@@ -348,7 +359,8 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc):
     if box_pts == 0:
         return {'status': 'EMPTY', 'd': d, 'L': L, 'F0': float(F0), 'lat_vol': lat_vol,
                 'lll_box': 0, 'bb_nodes': 0, 'leaves_checked': 0,
-                'pisot_solutions': [], 'simplex_points': 0, 'elapsed': time.time() - t0}
+                'pisot_solutions': [], 'simplex_points': 0, 'search_complete': True,
+                'elapsed': time.time() - t0}
 
     # Order coordinates narrowest-first for fastest branch-and-bound pruning
     order = sorted(range(dim), key=lambda k: (ranges[k][1] - ranges[k][0], k))
@@ -372,12 +384,13 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc):
     simplex_points = 0
     pisot_solutions = []
     budget_hit = False
+    stopped = False             # first_hit: a Pisot solution was found, stop
     cur = list(c_flt)
     mv_ord = [0] * dim
 
     def rec(k):
-        nonlocal bb_nodes, leaves_checked, simplex_points, budget_hit
-        if budget_hit:
+        nonlocal bb_nodes, leaves_checked, simplex_points, budget_hit, stopped
+        if budget_hit or stopped:
             return
         bb_nodes += 1
         if bb_nodes > max_nodes:
@@ -415,6 +428,7 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc):
                 pisot_solutions.append({
                     'P_desc': P_desc, 'beta': float(mods[0]), 'next_mod': float(mods[1])
                 })
+                stopped = first_hit
             return
 
         lo, hi = ord_ranges[k]
@@ -433,11 +447,13 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc):
                     cur[j] -= G_flt[j][k] * val
 
     rec(0)
-    status = 'BUDGET_EXCEEDED' if budget_hit else ('FOUND' if pisot_solutions else 'EMPTY')
+    # A verified solution settles the survivor whether or not the box was finished.
+    status = 'FOUND' if pisot_solutions else ('BUDGET_EXCEEDED' if budget_hit else 'EMPTY')
     return {
         'status': status, 'method': 'lll', 'd': d, 'L': L, 'F0': float(F0), 'lat_vol': lat_vol,
         'lll_box': box_pts, 'bb_nodes': bb_nodes, 'leaves_checked': leaves_checked,
         'pisot_solutions': pisot_solutions, 'simplex_points': simplex_points,
+        'search_complete': not (budget_hit or stopped),
         'elapsed': time.time() - t0,
     }
 
