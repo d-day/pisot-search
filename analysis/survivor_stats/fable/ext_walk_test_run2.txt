@@ -1,0 +1,8 @@
+t13 L3 q1=-62: original 1 candidates (14 prefixes); extended 0 candidates (16 prefixes); widths [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0] (branching ends after level 14)
+t13 L4 q1=-81: original 1 candidates (14 prefixes); extended 0 candidates (15 prefixes); widths [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0] (branching ends after level 14)
+t13 L3 q1=-62: original 1 candidates (15 prefixes); extended 0 candidates (17 prefixes); widths [1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0] (branching ends after level 14)
+t13 L3 q1=-63: original 1 candidates (19 prefixes); extended 0 candidates (20 prefixes); widths [1, 1, 1, 1, 1, 2, 3, 2, 1, 1, 2, 1, 1, 1, 0] (branching ends after level 14)
+t13 L3 q1=-62: original 2 candidates (19 prefixes); extended 0 candidates (21 prefixes); widths [1, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 2, 2, 0] (branching ends after level 14)
+t13 L3 q1=-62: original 1 candidates (20 prefixes); extended 0 candidates (21 prefixes); widths [1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 0] (branching ends after level 14)
+survivors run: 91 of 91 (tier>=1, case A, <= 1500 prefixes); candidates left: original 1808, extended 0; extra prefixes visited 2106
+levels past the branching half at which the last path died (None = candidates left): {1: 63, 2: 12, 3: 7, 5: 3, 12: 1, None: 5}

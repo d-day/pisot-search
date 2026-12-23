@@ -1,0 +1,14 @@
+control preserved 16
+control preserved 38
+control preserved 72
+additional degree 72 [1, 3, -1, -31, -121, -316, -667, -1226, -2039, -3138, -4536, -6228, -8193, -10395, -12782, -15286, -17825, -20309, -22645, -24742, -26514, -27883, -28782, -29159, -28978, -28222, -26898, -25042, -22718, -20013, -17029, -13879, -10683, -7563, -4636, -2009, 228, 2007, 3286, 4050, 4311, 4105, 3489, 2535, 1326, -47, -1489, -2910, -4232, -5393, -6346, -7058, -7510, -7698, -7631, -7330, -6827, -6164, -5390, -4557, -3714, -2904, -2163, -1520, -995, -596, -317, -141, -45, -4, 6, 4, 1] P(1) -538117
+additional degree 72 [1, 3, 0, -25, -102, -273, -588, -1099, -1852, -2880, -4199, -5808, -7689, -9808, -12116, -14550, -17034, -19483, -21807, -23917, -25729, -27167, -28165, -28670, -28644, -28068, -26946, -25308, -23209, -20727, -17957, -15006, -11987, -9014, -6197, -3638, -1424, 378, 1725, 2599, 3007, 2978, 2561, 1821, 835, -313, -1537, -2756, -3898, -4904, -5729, -6342, -6725, -6873, -6793, -6504, -6036, -5428, -4724, -3970, -3210, -2484, -1826, -1262, -808, -469, -238, -98, -26, 2, 7, 4, 1] P(1) -538117
+extended walk: controls() passed (planted Pisot polynomials kept)
+t13 L3 q1=-62: original 1 candidates (14 prefixes); extended 0 candidates (16 prefixes); widths [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0] (branching ends after level 14)
+t13 L4 q1=-81: original 1 candidates (14 prefixes); extended 0 candidates (15 prefixes); widths [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0] (branching ends after level 14)
+t13 L3 q1=-62: original 1 candidates (15 prefixes); extended 0 candidates (17 prefixes); widths [1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0] (branching ends after level 14)
+t13 L3 q1=-63: original 1 candidates (19 prefixes); extended 0 candidates (20 prefixes); widths [1, 1, 1, 1, 1, 2, 3, 2, 1, 1, 2, 1, 1, 1, 0] (branching ends after level 14)
+t13 L3 q1=-62: original 2 candidates (19 prefixes); extended 0 candidates (21 prefixes); widths [1, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 2, 2, 0] (branching ends after level 14)
+t13 L3 q1=-62: original 1 candidates (20 prefixes); extended 0 candidates (21 prefixes); widths [1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 0] (branching ends after level 14)
+survivors run: 19 of 70 (tier>=1, case A, <= 400 prefixes); candidates left: original 24, extended 0; extra prefixes visited 29
+levels past the branching half at which the last path died (None = candidates left): {1: 16, 2: 3}

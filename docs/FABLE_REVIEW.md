@@ -151,6 +151,7 @@ Review before any of these is switched on for proof nodes.
 | **TP_FAST** — [#42](https://github.com/d-day/pisot-search/pull/42) | The claim that the looser double-precision rounding keeps the tail-penalty bound valid | The PR description and the comment in its `enum_q.c` diff |
 | **Trace −3 piggyback** — [#60](https://github.com/d-day/pisot-search/pull/60) | The claim that the trace −3 search space is a subset of trace −2's at each cell | `docs/TRACE3_PIGGYBACK.md` |
 | **Claude pruning proofs** — [#14](https://github.com/d-day/pisot-search/pull/14) | The draft proofs, including the non-unit sign choice | [docs/CLAUDE_PRUNING_PROPOSALS.md](CLAUDE_PRUNING_PROPOSALS.md) |
+| **Extended case A walk** (Fable, 2026-12-22) — draft PR, see `analysis/survivor_stats/FABLE_ANALYSIS.md` §4.1 | Whether the walk in `analysis/astra/verify.py` may continue past the half-way level in case A (`range(1, d-2)`, as case B already does): the moment bookkeeping at n ≥ d/2, the pole at z = 1 and the sign in the symmetry closure. Fable wrote items 6 and 9, so the reviewer should be another model or ASTRA | `analysis/survivor_stats/FABLE_ANALYSIS.md` §4.1, `fable/verify_ext_EXPERIMENT.py` |
 
 ## C. Results not used by the search
 
