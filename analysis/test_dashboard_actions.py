@@ -505,14 +505,17 @@ def test_queued_dashboard_decisions():
     assert 'expected witness (A17 δ1 L=1, degree 38)' in html
     assert 'expected β here' in html and 'exp-star' in html
     assert "cls = expectedFound ? 'cert' : 'expected'" in html
-    # Number space: right column fits exact counts to 999,999; >=1M abbreviates.
-    assert 'repeat(14,minmax(0,1fr)) 70px' in html
+    # Number space: undecided counts abbreviate past 999 (<=4 chars, exact
+    # in tooltip), so the done column shrinks and the grid gains the width.
+    assert 'repeat(14,minmax(0,1fr)) 46px' in html
     # Mobile: CERTIFIED word hidden (lock + stronger rail stay), label/done
     # columns shrink so heat cells grow; desktop keeps the word.
     assert '.rowlabel .cert-word{display:none}' in html
     assert '.heat-row.certified::before{width:5px' in html
-    assert 'grid-template-columns:46px repeat(14,minmax(0,1fr)) 54px' in html
-    assert 'function fmtCount(n, dec = 1)' in html
+    assert 'grid-template-columns:46px repeat(14,minmax(0,1fr)) 40px' in html
+    assert '.rowlabel{white-space:nowrap}' in html  # t=17 star stays inline
+    assert '.heat-legend{gap:4px 10px;font-size:10.5px' in html  # mobile legend
+    assert 'function fmtCount(n)' in html
     assert '${fmtCount(undecidedCount)}' in html
     assert 'fmtShort(totSurv)' in html and 'fmtShort(totDead)' in html
     # Skipped decisions stay out.
@@ -544,12 +547,14 @@ assert.strictEqual(foundState([{valid_cells:[exp,{case:'B',t:17,delta:1,L:2,degr
 assert.strictEqual(foundState([{valid_cells:[{...exp, beta:3.5}]}], 1), 'unexpected');
 assert.strictEqual(foundState([{}], 1), 'unexpected');
 assert.strictEqual(fmtCount(22), '22');
-assert.strictEqual(fmtCount(1099), '1,099');
-assert.strictEqual(fmtCount(612408), '612,408');
-assert.strictEqual(fmtCount(999999), '999,999');
-assert.strictEqual(fmtCount(1000000), '1.0M');
+assert.strictEqual(fmtCount(999), '999');
+assert.strictEqual(fmtCount(1000), '1K');
+assert.strictEqual(fmtCount(1099), '1.1K');
+assert.strictEqual(fmtCount(100000), '100K');
+assert.strictEqual(fmtCount(612408), '612K');
+assert.strictEqual(fmtCount(999999), '1M');
+assert.strictEqual(fmtCount(1000000), '1M');
 assert.strictEqual(fmtCount(4208119), '4.2M');
-assert.strictEqual(fmtCount(5104882, 2), '5.10M');
 console.log('[ok] queued decisions: totals/stale/events/frontier/cap/found/numspace');
 """
     r = subprocess.run(['node', '-e', script], capture_output=True, text=True)
