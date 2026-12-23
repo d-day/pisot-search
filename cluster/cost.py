@@ -421,7 +421,7 @@ def record_billed(store, cloud, day, usd, source, note='', by_service=None, fina
 # ---- billed figures for the dashboard (docs/BILLED_COST.md) -------------------
 # `sync` fetches what each cloud billed, keeps the last good figure of a cloud that fails, and
 # publishes daily totals only: no account, no billing account, no service breakdown.
-BILLED_NAME = 'billed_summary.json'
+BILLED_NAME = 'status_billed.json'      # the bucket makes only status_*.json public
 GCP_TABLE_FILE = '~/.config/pisot/gcp_billing_table'
 CE_MIN_GAP_SEC = 3600            # Cost Explorer costs a cent a request: never twice in an hour
 DEFAULT_SINCE = '2026-12-01'
@@ -804,7 +804,7 @@ def main(argv=None):
     p.add_argument('--json', action='store_true')
     p.add_argument('--publish', default='', help='also write the summary to this s3:// object')
     p = sub.add_parser('sync', help='fetch what AWS and Google billed and publish the daily totals')
-    p.add_argument('--publish', required=True, help='s3:// object to write, e.g. s3://<status bucket>/billed_summary.json')
+    p.add_argument('--publish', required=True, help='s3:// object to write, e.g. s3://<status bucket>/status_billed.json')
     p.add_argument('--since', default=DEFAULT_SINCE, help='first day to total (UTC)')
     p.add_argument('--run', action='store_true', help='really call Cost Explorer (about one cent)')
     p.add_argument('--gcp-table', default='', help='BigQuery billing export table, project.dataset.table')

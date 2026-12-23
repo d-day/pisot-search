@@ -3,7 +3,7 @@
 # Run it once a day (docs/BILLED_COST.md). Every setting is private and lives in
 # ~/.config/pisot/billed.env, never in git:
 #
-#   BILLED_PUBLISH_URI=s3://<status bucket>/billed_summary.json    (required)
+#   BILLED_PUBLISH_URI=s3://<status bucket>/status_billed.json    (required)
 #   PISOT_GCP_BILLING_TABLE=<project>.<dataset>.gcp_billing_export_v1_<id>   (Google; optional)
 #   PISOT_GCP_PROJECT=<project id>          (count only this Google project; optional)
 #   BILLED_CAPS="aws=200 gcp=300"           (limits to show on the dashboard; optional)

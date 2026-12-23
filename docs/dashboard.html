@@ -607,7 +607,7 @@ const params = new URLSearchParams(location.search);
 // The cost ledger's summary, beside the status feeds (cluster/cost.py report --publish).
 const COST_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'cost_summary.json');
 // What AWS and Google billed, daily totals (cluster/cost.py sync, docs/BILLED_COST.md).
-const BILLED_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'billed_summary.json');
+const BILLED_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_billed.json');
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
 
 // Provider on/off switches. Default: all on. The off set persists in
@@ -905,7 +905,7 @@ function historyToNow(d) {
 // docs/COST_LEDGER.md) -- the gap between bill and model ON THE SAME DAYS.
 // Billed figures are never invented here; no summary = no gap shown.
 let costLedger = null;  // cost_summary.json, fetched in pollFull
-let billedData = null;  // billed_summary.json, fetched in pollFull
+let billedData = null;  // status_billed.json, fetched in pollFull
 let billedNow = null;   // billedSummary(billedData), for the provider cards
 function feedHourlyUsd(d) {
   if (!d) return 0;

@@ -15,12 +15,12 @@ Status: built in this pull request. AWS has been checked against the real accoun
 
 1. **AWS:** Cost Explorer, daily, usage only. About $0.01 per request, one request a day, so about $0.30 a month. The code is `fetch_aws_billed` in `cluster/cost.py`, already merged (#175) and so far tested with stand-ins only.
 2. **Google:** the Cloud Billing export to BigQuery, `cost` summed per day for the Pisot project. Setting the export up is a console step (see below).
-3. **`cost.py sync`:** fetches both, keeps the last good figure for a cloud that fails, and publishes `billed_summary.json` to the status bucket.
+3. **`cost.py sync`:** fetches both, keeps the last good figure for a cloud that fails, and publishes `status_billed.json` to the status bucket.
 4. **Schedule:** run `cluster/ops/billed_sync.sh` once a day from the operator's machine, which has the sign-ins. Each run refetches every day since `BILLED_SINCE`, so a missed day is caught up on the next run.
 
 ## Set it up
 
-1. **Settings file:** write `~/.config/pisot/billed.env` (mode 600, never in git). The keys are listed at the top of `cluster/ops/billed_sync.sh`. The one that must be set is `BILLED_PUBLISH_URI`, the status bucket's `billed_summary.json`.
+1. **Settings file:** write `~/.config/pisot/billed.env` (mode 600, never in git). The keys are listed at the top of `cluster/ops/billed_sync.sh`. The one that must be set is `BILLED_PUBLISH_URI`, the status bucket's `status_billed.json`.
 2. **Caps to show:** `BILLED_CAPS="aws=200 gcp=300"`.
 3. **Try it:** `bash cluster/ops/billed_sync.sh --dry-run` prints the summary and writes nothing. It makes one Cost Explorer call.
 4. **Publish:** run it without `--dry-run`. The object must be publicly readable, like the status feeds.
@@ -28,7 +28,7 @@ Status: built in this pull request. AWS has been checked against the real accoun
 
 ## What is published
 
-Daily dollar totals per cloud and the fetch time. No account IDs, no billing account, no service breakdown. The file sits in the status bucket, next to the feeds that are already public.
+Daily dollar totals per cloud and the fetch time. No account IDs, no billing account, no service breakdown. The file is `status_billed.json` in the status bucket. It has to start with `status_`: the bucket's public-read rule covers only `status_*.json`, and this change leaves that rule alone.
 
 ## One manual step: Google's billing export
 

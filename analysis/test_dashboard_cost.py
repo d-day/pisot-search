@@ -28,7 +28,7 @@ def test_static_wiring():
     assert 'cost_reconciliation' not in HTML
     assert 'costSummary(' in HTML and 'feedHourlyUsd' in HTML
     # What the clouds billed comes from cost.py sync's summary, and falls back to the model.
-    assert 'billed_summary.json' in HTML and 'fetchOpt(BILLED_SUMMARY)' in HTML
+    assert 'status_billed.json' in HTML and 'fetchOpt(BILLED_SUMMARY)' in HTML
     assert "'Billed Cost'" in HTML and 'billedSummary(' in HTML
     # watch_status publishes the rate; the pulse carries it too.
     ws = open(os.path.join(REPO, 'muse-resume', 'pipeline',
