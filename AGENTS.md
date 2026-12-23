@@ -43,6 +43,7 @@ These words have ordinary mathematical or engineering meanings here:
 - **Prove what works.** Show evidence for each claim: tests, identical output against `main`, or measured numbers. Say what was not tested.
 - **Build in diagnostics from the start.** New code paths report counters or logs that show whether they ran and what they did.
 - **Turn requirements into automated checks** where possible, so a rule is enforced by a test instead of by memory.
+- **Use the smallest practical disk.** When creating a node, size its disk to what the planned work needs plus some headroom, not to the script's default. State the size and the reason in the deployment proposal.
 - **Keep only instructions that help.** When a rule in this file prevents or causes a problem, note it in the pull request. Remove rules that nobody needs.
 
 ## Testing and benchmarking: on the dashboard, after a proposal
