@@ -149,7 +149,8 @@ def aws_run(aws, *args, timeout=300):
 
 class Uploader:
     """Copies the output folder to S3 with `aws s3 sync`, in the background while the
-    program runs, so a long copy never holds up a stop request."""
+    program runs, so a long copy of the output does not hold up a stop request (the log
+    is copied in the foreground, at most 2 minutes)."""
 
     def __init__(self, aws, out, uri, err_path):
         self.aws, self.out, self.uri, self.err_path = aws, out, uri.rstrip('/'), err_path
@@ -215,10 +216,10 @@ class Uploader:
         failed += sum(not self.put(p) for p in extra)
         return failed
 
-    def fetch_earlier(self, info_path):
-        """For a job started before, maybe on another node: its program.json and output.
-        Returns the earlier program.json, {} if there is none. Raises Failed if S3 cannot
-        be read, since a guess could run another commit into the same output."""
+    def read_earlier(self, info_path):
+        """The program.json in S3 from the last start on any node, {} if there is none.
+        Raises Failed if S3 cannot be read, since a guess could run another commit, or
+        older output, into the same place."""
         if not self.uri:
             return {}
         ok, err = aws_run(self.aws, 's3', 'cp', f'{self.top}/program.json', info_path + '.s3',
@@ -237,11 +238,14 @@ class Uploader:
                 os.remove(info_path + '.s3')
             except OSError:
                 pass
+        return info if isinstance(info, dict) else {}
+
+    def fetch_output(self):
+        """The output in S3 into the output folder: files that are new or newer there."""
         ok, err = aws_run(self.aws, 's3', 'sync', self.uri, self.out, '--only-show-errors', '--no-progress',
                           timeout=3600)
         if not ok:
             raise Failed(f'cannot fetch the earlier output: {err}')
-        return info if isinstance(info, dict) else {}
 
 
 def program_env(env, values):
@@ -293,13 +297,19 @@ class Run:
         try:
             program, ref, workdir, pip, upload = self.settings()
             up = Uploader(a.aws, out, upload, os.path.join(run_dir, 'upload.err'))
-            if not info.get('sha'):
-                # Not started here before. If another node started it, keep its commit
-                # and carry on from its output.
-                info = up.fetch_earlier(info_path)
-                if info.get('sha'):
-                    log(f'started before on {info.get("node") or "another node"}: '
-                        f'commit {info["sha"][:12]}, its output fetched')
+            # S3 says where the job was last run. If that was another node, or a later
+            # start than this node knows of, its commit is kept and its output fetched
+            # first, so this node never uploads older files over newer ones.
+            me = self.env.get('PISOT_NODE_NAME', '')
+            earlier = up.read_earlier(info_path)
+            if earlier.get('sha') and (not info.get('sha') or earlier.get('node') != me
+                                       or earlier.get('starts', 0) > info.get('starts', 0)):
+                if info.get('sha') and info['sha'] != earlier['sha']:
+                    raise Failed(f'this node ran commit {info["sha"][:12]}, S3 says {earlier["sha"][:12]}')
+                up.fetch_output()
+                info = earlier
+                log(f'last run on {earlier.get("node") or "another node"}: '
+                    f'commit {earlier["sha"][:12]}, its output fetched')
             sha = resolve(a.src, ref, info.get('sha'))
             if info.get('sha') and info['sha'] != sha:
                 raise Failed('the pinned commit could not be fetched')

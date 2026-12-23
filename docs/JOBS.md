@@ -92,7 +92,8 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
 * **The code comes from git.** Push the program and its data to a branch first, for example
   `runs/<id>`, and never merge it. Only people who can push to the repository can make nodes run
   code. The first start fixes the commit and records it in S3 in `program.json`, so a branch that
-  moves later does not change the job, even when another node takes it over.
+  moves later does not change the job, even when another node takes it over. Never force-push a
+  `runs/` branch: a job whose commit can no longer be fetched fails and is given up.
 * **`--program`** is the program, a `.py` or `.sh` path from `--workdir`, then its arguments, in
   one quoted string. On the node `{out}` becomes the output folder, `{workers}` the number of
   cores, `{pylib}` the package folder and `{code}` the top of the commit.
@@ -103,16 +104,20 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
   `aws s3 sync`, in the background every 5 minutes and once more at the end. `program.log` (the
   program's output) and `program.json` (commit, node, starts, last exit status) go next to it.
   `job.py show <id>` prints the address. Past 100,000 files the folder is no longer copied and
-  stays on the node. A failed copy is logged and tried again at the next one.
+  stays on the node. A failed copy is logged and tried again at the next one. A copy only sends
+  a file again when its size changed or it is newer than the copy in S3, so write each file
+  under a temporary name and rename it when it is complete. Files are never deleted from S3.
 * **Stop and start again:** `job.py stop` sends the program SIGTERM, waits up to 3 minutes, then
   kills it, and copies the output. `job.py start` runs it again with `PISOT_RESUME=1`, on the same
-  node. After `job.py release` another node may take it: it fetches the output so far from S3. A
+  node. After `job.py release` another node may take it: it fetches the output so far from S3,
+  as does a node that gets a job back after another node ran it. A
   program should skip the work it finds done in `{out}`, or it starts from the beginning.
 * **A machine stop** (a Spot reclaim, a shutdown) gives the program 30 seconds and the copy only
   what is left of systemd's 75. Output written since the last copy may be lost, so a program
   should write finished pieces to `{out}` as it goes.
-* **Nothing is left behind:** when the program ends, however it ends, anything still running in
-  its process group is ended too, so a retry never runs beside an old copy.
+* **Nothing is left behind:** when the program ends, or the job is stopped, anything still
+  running in its process group is ended too, so a retry never runs beside an old copy. The one
+  exception is the job's own runner being killed outright (out of memory, `kill -9`).
 * **Failures:** a program that exits with anything but 0 is tried again, and left alone after 3
   failures in a row, as for any job. A program missing from the commit is refused at once.
 * **Trust, not a wall:** cloud keys and notice tokens are left out of the program's environment,

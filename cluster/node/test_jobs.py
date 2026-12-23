@@ -667,20 +667,34 @@ class Nodes(unittest.TestCase):
         subprocess.run(git + ['commit', '-q', '-am', 'v2'], check=True)
         self.ok('release', 'moved')
         self.ok('start', 'moved')
-        self.node('n2', PISOT_PROGRAM_SYNC_SEC='0.2')
+        n2 = self.node('n2', PISOT_PROGRAM_SYNC_SEC='0.2')
         self.until('prog started resume=1')
         self.assertFalse([e for e in self.events() if 'v2' in e])
         out2 = os.path.join(self.t, 'data', 'n2', 'speculative', 'moved', 'out', 'roots', 'a.txt')
         with open(out2) as f:
             self.assertEqual(f.read(), 'x\nx\n')
+        # Back to the first node, whose own copy is now out of date: it fetches the
+        # newer output instead of uploading its old files over it.
+        self.ok('stop', 'moved')
+        self.until('prog stopped', 2)
+        self.state('moved', 'stopped')
+        os.killpg(n2.pid, signal.SIGKILL)
+        n2.wait()
+        self.ok('release', 'moved')
+        self.ok('start', 'moved')
+        self.node('n1', PISOT_PROGRAM_SYNC_SEC='0.2')
+        self.until('prog started resume=1', 2)
+        out1 = os.path.join(self.t, 'data', 'n1', 'speculative', 'moved', 'out', 'roots', 'a.txt')
+        with open(out1) as f:
+            self.assertEqual(f.read(), 'x\nx\nx\n')
         self.write('prog_end', '0')
         self.state('moved', 'done')
         top = os.path.join(self.t, 's3', 'bucket', 'queue', 'test-runs', 'moved')
         with open(os.path.join(top, 'program.json')) as f:
             info = json.load(f)
-        self.assertEqual((info['sha'], info['starts'], info['node']), (first, 2, 'n2'))
+        self.assertEqual((info['sha'], info['starts'], info['node']), (first, 3, 'n1'))
         with open(os.path.join(top, 'out', 'roots', 'a.txt')) as f:
-            self.assertEqual(f.read(), 'x\nx\n')
+            self.assertEqual(f.read(), 'x\nx\nx\n')
 
     def test_a_program_job_whose_uploads_fail_still_ends_cleanly(self):
         sha = self.commit_program()
