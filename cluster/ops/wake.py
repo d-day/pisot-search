@@ -13,7 +13,7 @@ A node is started only when ALL of these hold; anything unreadable means no:
   * no person parked it. A marker the node wrote itself for "out of work", "idle" or "job done"
     is fine. Budget cap, crash loop, failed self-test and unreadable markers are not;
   * its last report to the job list says it powers itself off when idle (a held node does not);
-  * its status feed can be read and is under 95% of its budget, and the budget is at most $15.
+  * its status feed can be read and is under 95% of its budget, and the budget is at most $30.
 Nodes already running or starting count toward the number asked for.
 """
 import json
@@ -28,8 +28,8 @@ sys.path.insert(0, os.path.join(REPO, 'cluster', 'orchestrator'))
 import watchdog as W  # noqa: E402  (starting nodes from Python, reading S3 and the markers)
 
 WAKE_MAX = 2            # nodes one command may start
-NODE_BUDGET_MAX = 15.0  # a node's own cap, in dollars
-FLEET_HARD, FLEET_WARN = 100.0, 80.0
+NODE_BUDGET_MAX = 30.0  # a node's own cap, in dollars
+FLEET_HARD, FLEET_WARN = 200.0, 160.0   # the smaller cloud total (Amazon, $200)
 BUDGET_FRACTION = 0.95
 # What a node writes in its own marker when it powers off with nothing wrong (run.sh).
 OK_NODE_REASONS = ('out of work', 'idle', 'job done', 'test run done', 'job done earlier')

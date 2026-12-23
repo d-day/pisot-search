@@ -67,7 +67,7 @@ class Judge(unittest.TestCase):
 
     def test_budget_rules(self):
         self.assertEqual(verdict(node('a', budget=0)), 'skip')
-        self.assertEqual(verdict(node('a', budget=20)), 'skip')                          # over the $15 cap
+        self.assertEqual(verdict(node('a', budget=40)), 'skip')                          # over the $30 cap
         self.assertEqual(verdict(node('a', feed=None)), 'skip')
         self.assertEqual(verdict(node('a', feed={'cum_usd': 7.7})), 'skip')              # 95% of $8
         self.assertEqual(verdict(node('a', feed={'cum_usd': 7.5})), 'start')
@@ -102,12 +102,12 @@ class Plan(unittest.TestCase):
         self.assertEqual(self.actions(cs, 1)['b'], 'start')
 
     def test_the_fleet_cap_stops_a_start(self):
-        got = wake.plan(JOB, [node('a')], 1, fleet_spent=95.0)
+        got = wake.plan(JOB, [node('a')], 1, fleet_spent=195.0)
         self.assertEqual(got[0][1], 'skip')
-        self.assertIn('pass $100', got[0][2])
+        self.assertIn('pass $200', got[0][2])
 
-    def test_a_start_that_takes_the_fleet_past_80_carries_a_warning(self):
-        got = wake.plan(JOB, [node('a')], 1, fleet_spent=75.0)
+    def test_a_start_that_takes_the_fleet_past_160_carries_a_warning(self):
+        got = wake.plan(JOB, [node('a')], 1, fleet_spent=155.0)
         self.assertEqual(got[0][1], 'start')
         self.assertIn('WARNING', got[0][2])
 

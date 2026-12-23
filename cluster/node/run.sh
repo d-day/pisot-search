@@ -106,7 +106,7 @@ case "$MODE" in
     # excludes every other cell of the range, so the run plans, shows and finishes just
     # these. Test runs only; a proof worker with such a list would skip the rest of the
     # search and still look finished.
-    if [ -n "${PISOT_TEST_CELLS:-}" ] && [ -z "${PISOT_TEST_SURVIVORS:-}" ]; then
+    if [ -n "${PISOT_TEST_CELLS:-}" ] && [ -z "${PISOT_TEST_SURVIVORS:-}${PISOT_TEST_CERTS:-}" ]; then
       case "$PISOT_TEST_CELLS" in *[!AB0-9.,]*) log "bad PISOT_TEST_CELLS: write cells as B13.1.7,B13.1.8"; exit 2 ;; esac
       case "${PISOT_CAPS_MODE:-certified}" in
         certified|claimed) ;;
@@ -126,10 +126,17 @@ case "$MODE" in
       WORKER="${WORKER%worker.py}check_run.py"
       TEST_QUEUE=""; export PISOT_TEST_QUEUE="" PISOT_TEST_KIND="${PISOT_TEST_KIND:-verification}"
     fi
+    # A certificate-check run: a folder of certificates on this node goes to the Rust checker,
+    # built here from this commit (rust/build.sh). No search, one node.
+    if [ -n "${PISOT_TEST_CERTS:-}" ]; then
+      [ -z "${PISOT_TEST_SURVIVORS:-}" ] || { log "PISOT_TEST_CERTS and PISOT_TEST_SURVIVORS: one checker run at a time"; exit 2; }
+      WORKER="$SRC/muse-resume/pipeline/certcheck_run.py"
+      TEST_QUEUE=""; export PISOT_TEST_QUEUE="" PISOT_TEST_KIND="${PISOT_TEST_KIND:-verification}"
+    fi
     # A program job: a program from a commit of the repository, no search. One node.
     if [ -n "${PISOT_TEST_PROGRAM:-}" ]; then
-      if [ -n "${PISOT_TEST_SEARCHER:-}${PISOT_TEST_VERIFIER:-}${PISOT_TEST_SURVIVORS:-}${PISOT_TEST_CELLS:-}" ]; then
-        log "a program job cannot also swap code, name cells or check survivors"; exit 2
+      if [ -n "${PISOT_TEST_SEARCHER:-}${PISOT_TEST_VERIFIER:-}${PISOT_TEST_SURVIVORS:-}${PISOT_TEST_CELLS:-}${PISOT_TEST_CERTS:-}" ]; then
+        log "a program job cannot also swap code, name cells, check survivors or check certificates"; exit 2
       fi
       WORKER="$(dirname "$SELF")/program_job.py"
       TEST_QUEUE=""; export PISOT_TEST_QUEUE="" PISOT_TEST_KIND="${PISOT_TEST_KIND:-program}"
@@ -165,6 +172,9 @@ if [ "$MODE" = speculative ]; then
   if [ -n "${PISOT_TEST_SURVIVORS:-}" ]; then
     ARGS=(--test-run "$RUN_ID" --run-dir "$SPEC_DIR" --survivors "$PISOT_TEST_SURVIVORS" --workers "$WORKERS"
           --t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" --per-cell "${PISOT_TEST_PER_CELL:-0}")
+  fi
+  if [ -n "${PISOT_TEST_CERTS:-}" ]; then
+    ARGS=(--test-run "$RUN_ID" --run-dir "$SPEC_DIR" --certs "$PISOT_TEST_CERTS" --workers "$WORKERS")
   fi
   [ -n "${PISOT_TEST_PROGRAM:-}" ] && ARGS=(--run-dir "$SPEC_DIR" --src "$SRC" --workers "$WORKERS")
 elif [ -n "${PISOT_S3_QUEUE:-}" ]; then ARGS+=(--s3-queue "$PISOT_S3_QUEUE")
@@ -444,6 +454,7 @@ fi
 DETAIL_DONE="t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0} finished"
 [ "$MODE" = proof ] && [ -n "${PISOT_ONLY_CELLS:-}" ] && DETAIL_DONE="cells ${PISOT_ONLY_CELLS//,/ } finished; the other cells were not this job's"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SURVIVORS:-}" ] && DETAIL_DONE="survivors from $(basename "$PISOT_TEST_SURVIVORS") checked"
+[ "$MODE" = speculative ] && [ -n "${PISOT_TEST_CERTS:-}" ] && DETAIL_DONE="certificates in $(basename "$PISOT_TEST_CERTS") checked"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_PROGRAM:-}" ] && DETAIL_DONE="program finished"
 if [ "$ALREADY_DONE" = 1 ]; then
   log "job already finished for this configuration; nothing to do"

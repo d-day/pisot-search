@@ -105,7 +105,8 @@ def _write_json(path, obj):
         print(f'cannot write {path}: {e}', flush=True)
 
 
-# What run.sh starts as the worker: a search, a checker run or a program job. A node
+# What run.sh starts as the worker: a search, a checker run (check_run.py or
+# certcheck_run.py) or a program job. A node
 # running any of these is busy, and at the cap each is told to stop before the poweroff.
 WORKER_PATTERN = r'(worker|check_run|program_job)\.py'
 

@@ -392,7 +392,8 @@ class TestBudgetGuard(unittest.TestCase):
     def test_every_kind_of_worker_counts_as_busy(self):
         import re
         busy = ('python3 -u worker.py --queue s3://b/q', 'python3 -u /opt/pisot/src/muse-resume/pipeline/check_run.py',
-                'python3 -u /opt/pisot/src/cluster/node/program_job.py --run-dir /x')
+                'python3 -u /opt/pisot/src/cluster/node/program_job.py --run-dir /x',
+                'python3 -u /opt/pisot/src/muse-resume/pipeline/certcheck_run.py --certs /x')
         idle = ('python3 -u /opt/pisot/src/cluster/gcp_budget_guard.py --watch', 'python3 -u job_loop.py',
                 'python3 -u watch_status.py -i 1', 'python3 -u /opt/pisot/src/cluster/cost.py watch')
         for cmd in busy:
