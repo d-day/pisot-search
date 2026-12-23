@@ -10,6 +10,55 @@ use crate::lp::*;
 use crate::pat::*;
 use crate::pts::*;
 
+/// counters for profiling (process-wide): Newton iterations, merit evaluations, start programs, ns in them
+pub mod prof {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    pub static NEWTON: AtomicU64 = AtomicU64::new(0);
+    pub static MERIT: AtomicU64 = AtomicU64::new(0);
+    pub static LP: AtomicU64 = AtomicU64::new(0);
+    pub static LP_NS: AtomicU64 = AtomicU64::new(0);
+    pub static STAGES: AtomicU64 = AtomicU64::new(0);
+    pub static SEEDED: AtomicU64 = AtomicU64::new(0);
+    pub static SKIPPED: AtomicU64 = AtomicU64::new(0);
+    pub fn add(c: &AtomicU64, v: u64) {
+        c.fetch_add(v, Relaxed);
+    }
+    pub fn get(c: &AtomicU64) -> u64 {
+        c.load(Relaxed)
+    }
+}
+
+fn solvelog() -> Option<&'static std::sync::Mutex<std::fs::File>> {
+    static L: std::sync::OnceLock<Option<std::sync::Mutex<std::fs::File>>> = std::sync::OnceLock::new();
+    L.get_or_init(|| std::env::var("CERTSEARCH_SOLVELOG").ok().map(|p| std::sync::Mutex::new(std::fs::File::create(p).unwrap()))).as_ref()
+}
+fn st_name(s: &St) -> &'static str {
+    match s {
+        St::Excluded => "excl",
+        St::Feasible => "feas",
+        St::Undecided => "undec",
+        St::Empty => "empty",
+    }
+}
+
+/// experiment switches (default on unless set to 0)
+fn knob(name: &str) -> bool {
+    static K: std::sync::OnceLock<std::collections::HashMap<String, bool>> = std::sync::OnceLock::new();
+    let k = K.get_or_init(|| std::env::vars().filter(|(k, _)| k.starts_with("CERTSEARCH_")).map(|(k, v)| (k, v != "0")).collect());
+    *k.get(name).unwrap_or(&true)
+}
+fn knobd(name: &str, dflt: bool) -> bool {
+    match std::env::var(name) {
+        Ok(v) => v != "0",
+        Err(_) => dflt,
+    }
+}
+fn knobf(name: &str, dflt: f64) -> f64 {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(dflt)
+}
+/// an early stop needs the estimated bound below -EARLY
+const EARLY: f64 = 1e-4;
+
 pub const MARGIN: f64 = 2e-5;
 const NONE: usize = usize::MAX;
 
@@ -50,6 +99,8 @@ pub struct FModel {
     pub b: Vec<f64>,
     pub chains: Vec<(CT, CT)>,
     pub lvl2: Option<Lvl2>,
+    /// enclosing box of every variable except s, from the cell's own inequalities and the equalities
+    bx: std::sync::OnceLock<Vec<(f64, f64)>>,
 }
 
 pub struct Sol {
@@ -59,6 +110,8 @@ pub struct Sol {
     pub nu: Vec<f64>,
     pub mu: f64,
     pub lex: Vec<f64>,
+    /// the solve stopped early, because the estimated bound of these multipliers was already negative
+    pub early: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -116,6 +169,7 @@ impl FModel {
             b: vec![],
             chains: vec![],
             lvl2: None,
+            bx: std::sync::OnceLock::new(),
         }
     }
     pub fn add_constraint(&mut self, name: &str, konst: f64, atoms: &[Atom]) {
@@ -210,6 +264,13 @@ impl FModel {
     /// (Some(point), _) a strictly interior point; (None, Some(multipliers)) the cell is empty and these
     /// multipliers may prove it; (None, None) no point and no multipliers.
     pub fn start(&self) -> (Option<Vec<f64>>, Option<(Vec<f64>, Vec<f64>)>) {
+        let t0 = std::time::Instant::now();
+        let r = self.start_inner();
+        prof::add(&prof::LP, 1);
+        prof::add(&prof::LP_NS, t0.elapsed().as_nanos() as u64);
+        r
+    }
+    fn start_inner(&self) -> (Option<Vec<f64>>, Option<(Vec<f64>, Vec<f64>)>) {
         let (n, nu) = (self.n, self.nu);
         let neq = self.a.len();
         let build = |fixed_a: Option<f64>| -> (usize, Vec<Vec<(usize, f64)>>, Vec<f64>) {
@@ -314,6 +375,60 @@ impl FModel {
         (f, ok)
     }
 
+    /// A usable start point: every factor strictly of its declared sign, the auxiliary variable strictly inside
+    /// its interval, and the equalities met to rounding.  Any such point starts the barrier as well as the start
+    /// program does (the barrier only needs strict interiority); soundness never depends on the start.
+    pub fn seed_ok(&self, u: &[f64]) -> bool {
+        if u.len() != self.nu || !u.iter().all(|x| x.is_finite()) {
+            return false;
+        }
+        for r in 0..self.ri.len() {
+            let j = self.rj[r];
+            let dv = u[self.ri[r]] - if j == NONE { 0.0 } else { u[j] } - self.rk[r];
+            if !(dv * self.rsg[r] as f64 > 0.0) {
+                return false;
+            }
+        }
+        if self.var_a && !(self.alo < u[self.n] && u[self.n] < self.ahi) {
+            return false;
+        }
+        for e in 0..self.a.len() {
+            let mut au = 0.0;
+            let mut sc = self.b[e].abs();
+            for a in 0..self.nu - 1 {
+                au += self.a[e][a] * u[a];
+                sc += (self.a[e][a] * u[a]).abs();
+            }
+            if (au - self.b[e]).abs() > 1e-11 * sc.max(1.0) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The smallest constraint value at a point (level-2 extras included): positive means the point is feasible.
+    pub fn min_value(&self, u: &[f64]) -> f64 {
+        let mut d = vec![0.0; self.ri.len()];
+        let mut f = vec![0.0; self.p()];
+        self.fvals(u, &mut d, &mut f);
+        let mut m = f.iter().cloned().fold(f64::INFINITY, f64::min);
+        for (ev, _, _) in self.extras(u) {
+            m = m.min(ev);
+        }
+        m
+    }
+
+    /// As `solve`, from a seed point (see `seed_ok`) instead of the start program.
+    pub fn solve_seeded(&self, seed: Option<&[f64]>, mu0: f64, shrink: f64, mu_min: f64) -> Out {
+        match seed {
+            Some(u) if self.seed_ok(u) => {
+                prof::add(&prof::SEEDED, 1);
+                self.solve_core(Some(u), true, mu0, shrink, mu_min, false, true)
+            }
+            _ => self.solve(mu0, shrink, mu_min, false),
+        }
+    }
+
     /// level 2: (value, gradient, diagonal of the Hessian) of  c2 - F2 - sum y^2  and  sum chord - c2 + F2
     fn extras(&self, u: &[f64]) -> Vec<(f64, Vec<f64>, Option<Vec<f64>>)> {
         let l2 = match &self.lvl2 {
@@ -339,6 +454,7 @@ impl FModel {
     }
 
     fn merit(&self, uu: &[f64], mu: f64, sgn: &[f64], d: &mut [f64], f: &mut [f64]) -> Option<f64> {
+        prof::add(&prof::MERIT, 1);
         let s = uu[self.nu - 1];
         self.fvals(uu, d, f);
         for r in 0..d.len() {
@@ -379,14 +495,100 @@ impl FModel {
         Some(val)
     }
 
+    /// Enclosing box of every variable except s: interval propagation over the cell's own inequalities
+    /// (lo < hi), then over the equalities (rows with non-negative coefficients).  Used only to estimate the
+    /// bound of a certificate before the judge sees it; a box that is too wide only delays the estimate.
+    pub fn boxes(&self) -> &Vec<(f64, f64)> {
+        self.bx.get_or_init(|| {
+            let nb = self.nu - 1;
+            let mut b = vec![(f64::NEG_INFINITY, f64::INFINITY); nb];
+            if self.var_a {
+                b[self.n] = (self.alo, self.ahi);
+            }
+            for _pass in 0..3 {
+                for _ in 0..=self.n {
+                    let mut ch = false;
+                    for (lo, hi) in &self.chains {
+                        match (*lo, *hi) {
+                            (CT::C(c), CT::X(i)) if c > b[i].0 => {
+                                b[i].0 = c;
+                                ch = true;
+                            }
+                            (CT::X(i), CT::C(c)) if c < b[i].1 => {
+                                b[i].1 = c;
+                                ch = true;
+                            }
+                            // as the judge: the boxes of the roots of Q come from cut points only; the roots
+                            // of W~ also get the ends of their neighbours' boxes
+                            (CT::X(i), CT::X(j)) => {
+                                if j >= self.tf && b[i].0 > b[j].0 {
+                                    b[j].0 = b[i].0;
+                                    ch = true;
+                                }
+                                if i >= self.tf && b[j].1 < b[i].1 {
+                                    b[i].1 = b[j].1;
+                                    ch = true;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !ch {
+                        break;
+                    }
+                }
+                for (e, row) in self.a.iter().enumerate() {
+                    if row[..nb].iter().any(|&c| c < 0.0) {
+                        continue;
+                    }
+                    let idx: Vec<usize> = (0..nb).filter(|&i| row[i] > 0.0).collect();
+                    let slo: f64 = idx.iter().map(|&i| row[i] * b[i].0).sum();
+                    let shi: f64 = idx.iter().map(|&i| row[i] * b[i].1).sum();
+                    for &k in &idx {
+                        if k < self.tf || k >= self.n {
+                            continue;
+                        }
+                        let ok = row[k];
+                        if slo.is_finite() {
+                            let hk = (self.b[e] - (slo - ok * b[k].0)) / ok;
+                            if hk < b[k].1 {
+                                b[k].1 = hk;
+                            }
+                        }
+                        if shi.is_finite() {
+                            let lk = (self.b[e] - (shi - ok * b[k].1)) / ok;
+                            if lk > b[k].0 {
+                                b[k].0 = lk;
+                            }
+                        }
+                    }
+                }
+            }
+            b
+        })
+    }
+
     /// status in Excluded, Feasible, Undecided, Empty; the same schedule as the Python search
     pub fn solve(&self, mu0: f64, shrink: f64, mu_min: f64, want_opt: bool) -> Out {
-        self.solve_from(None, mu0, shrink, mu_min, want_opt)
+        self.solve_opts(None, mu0, shrink, mu_min, want_opt, !want_opt)
     }
 
     /// As `solve`; with `warm` the iteration starts at that point (a point of an earlier solve of this model)
     /// instead of the start program.  Deviation from the Python, which re-centres from the start program.
     pub fn solve_from(&self, warm: Option<&[f64]>, mu0: f64, shrink: f64, mu_min: f64, want_opt: bool) -> Out {
+        self.solve_opts(warm, mu0, shrink, mu_min, want_opt, false)
+    }
+
+    /// `early`: stop as soon as the estimated bound of the current multipliers is below -EARLY (status
+    /// Excluded, `Sol::early` set) and report Feasible as soon as every constraint is positive at the
+    /// current point (deviations from the Python, which waits for its centring).
+    pub fn solve_opts(&self, warm: Option<&[f64]>, mu0: f64, shrink: f64, mu_min: f64, want_opt: bool, early: bool) -> Out {
+        self.solve_core(warm, false, mu0, shrink, mu_min, want_opt, early)
+    }
+
+    /// `seed`: `warm` is only a start point; the solve is otherwise a fresh one
+    fn solve_core(&self, warm: Option<&[f64]>, seed: bool, mu0: f64, shrink: f64, mu_min: f64, want_opt: bool, early: bool) -> Out {
+        let fresh = warm.is_none() || seed;
         let mut u = match warm {
             Some(w) => w.to_vec(),
             None => match self.start() {
@@ -405,7 +607,7 @@ impl FModel {
         for (ev, _, _) in self.extras(&u) {
             smin = smin.min(ev);
         }
-        if warm.is_none() || !(u[si] < smin) {
+        if fresh || !(u[si] < smin) {
             u[si] = smin - 1.0;
         }
         let sgn: Vec<f64> = d.iter().map(|&x| if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }).collect();
@@ -419,22 +621,60 @@ impl FModel {
         let mut grad = vec![0.0; nu];
         let mut hm = vec![0.0; nu * nu];
         let mut kkt = vec![0.0; nk * nk];
+        let use_chol = knob("CERTSEARCH_CHOL");
+        let feas_on = knobd("CERTSEARCH_FEAS", false);
+        let early_on = knob("CERTSEARCH_EARLY");
+        let mut lmat = vec![0.0; nu * nu];
+        let mut dinv = vec![0.0; nu];
+        let mut wmat = vec![0.0; neq * nu];
+        let mut smat = vec![0.0; neq * neq];
+        let mut sr = vec![0.0; neq];
+        let mut mark = vec![false; nu];
+        let mut nzl: Vec<usize> = Vec::with_capacity(nu);
         let mut rhs = vec![0.0; nk];
         let mut trial = vec![0.0; nu];
         let (mut d2, mut f2) = (vec![0.0; nr], vec![0.0; p]);
         let mut mu = mu0;
+        // Deviation from the Python: a damped Newton step gains about mu in the objective, and a node starts
+        // far below its optimum when its constraints are far below 0.  Start with mu scaled to that distance
+        // (only for a fresh solve), so that the first stage reaches its centre in a few steps.
+        let mscale = knobf("CERTSEARCH_MUSCALE", 1.0);
+        let feast = knobf("CERTSEARCH_FEAST", 1e-7);
+        if fresh && early && mscale > 0.0 {
+            mu = mu.max(-smin * mscale / (p + extra + nex) as f64);
+        }
         let trace = std::env::var_os("CERTSEARCH_TRACE").is_some();
+        let (it0, sg0) = (prof::get(&prof::NEWTON), prof::get(&prof::STAGES));
         let outst;
+        let mut stopped_early = false;
+        let mut gx = vec![0.0; nu];
         // Deviation from the Python: a stage that uses all its iterations with every step accepted is not
         // stuck, it is far from its centre (the gain of one step is proportional to mu), and shrinking mu makes
         // that worse.  Such a stage is repeated with mu four times larger, at most BOOSTS times in one solve.
         const BOOSTS: usize = 8;
         let mut boosts = 0;
-        loop {
+'outer: loop {
             let mut conv = false;
             let mut capped = false;
+            prof::add(&prof::STAGES, 1);
             for _it in 0..60 {
+                prof::add(&prof::NEWTON, 1);
                 self.fvals(&u, &mut d, &mut f);
+                let ex = self.extras(&u);
+                if early && feas_on {
+                    let mut fmin = f.iter().cloned().fold(f64::INFINITY, f64::min);
+                    for (ev, _, _) in &ex {
+                        fmin = fmin.min(*ev);
+                    }
+                    if fmin > feast {
+                        u[si] = fmin;
+                        if let Some(lg) = solvelog() {
+                            use std::io::Write;
+                            let _ = writeln!(lg.lock().unwrap(), "feas {} {} {:.6e} {:.3e} {} {}", prof::get(&prof::NEWTON) - it0, prof::get(&prof::STAGES) - sg0, fmin, mu, p, n);
+                        }
+                        return Out { st: St::Feasible, sol: Some(Sol { u, s: fmin, lam: vec![], nu: vec![], mu, lex: vec![], early: true }), farkas: None };
+                    }
+                }
                 let s = u[si];
                 for r in 0..nr {
                     w[r] = 1.0 / d[r];
@@ -462,20 +702,89 @@ impl FModel {
                     }
                     g[si] = -1.0;
                     let lh = lc / h[c];
-                    for a in 0..nu {
-                        let ga = g[a];
-                        if ga == 0.0 {
-                            continue;
+                    // the gradient of constraint c is sparse: its nonzeros are the coordinates of its factors and s
+                    nzl.clear();
+                    for r in self.cstart[c]..self.cstart[c + 1] {
+                        let (i, j) = (self.ri[r], self.rj[r]);
+                        if !mark[i] {
+                            mark[i] = true;
+                            nzl.push(i);
                         }
+                        if j != NONE && !mark[j] {
+                            mark[j] = true;
+                            nzl.push(j);
+                        }
+                    }
+                    nzl.push(si);
+                    for &a in &nzl {
+                        let ga = g[a];
                         grad[a] += lc * ga;
                         let q = lh * ga;
                         let row = &mut hm[a * nu..(a + 1) * nu];
-                        for b in 0..nu {
-                            row[b] -= q * g[b];
+                        for (x, gb) in row.iter_mut().zip(g.iter()) {
+                            *x -= q * gb;
                         }
                     }
+                    for &a in &nzl {
+                        mark[a] = false;
+                    }
                 }
-                for (ev, mut eg, eh) in self.extras(&u) {
+                if early && s < -EARLY && early_on {
+                    // estimated bound of the multipliers at this point (what the judge would compute)
+                    let mut tot: f64 = lam.iter().sum();
+                    for (ev, _, _) in &ex {
+                        tot += mu / (ev - s);
+                    }
+                    let mut lval = 0.0;
+                    gx.iter_mut().for_each(|x| *x = 0.0);
+                    for c in 0..p {
+                        let lc = lam[c] / tot;
+                        lval += lc * f[c];
+                        let g = &gm[c * nu..(c + 1) * nu];
+                        for i in 0..si {
+                            gx[i] += lc * g[i];
+                        }
+                    }
+                    for (ev, eg, _) in &ex {
+                        let le = mu / (ev - s) / tot;
+                        lval += le * ev;
+                        for i in 0..si {
+                            gx[i] += le * eg[i];
+                        }
+                    }
+                    for e in 0..neq {
+                        let idx = (0..n).filter(|&i| self.a[e][i] != 0.0);
+                        let (mut sm, mut cnt) = (0.0, 0usize);
+                        for i in idx {
+                            sm += gx[i];
+                            cnt += 1;
+                        }
+                        let nue = if cnt == 0 { 0.0 } else { -sm / cnt as f64 };
+                        let mut au = -self.b[e];
+                        for i in 0..si {
+                            au += self.a[e][i] * u[i];
+                            gx[i] += nue * self.a[e][i];
+                        }
+                        lval += nue * au;
+                    }
+                    let bx = self.boxes();
+                    let mut est = lval;
+                    for i in 0..si {
+                        let gi = gx[i];
+                        if gi > 0.0 {
+                            est += gi * (bx[i].1 - u[i]);
+                        } else if gi < 0.0 {
+                            est += gi * (bx[i].0 - u[i]);
+                        }
+                    }
+                    if est < -EARLY {
+                        stopped_early = true;
+                        outst = St::Excluded;
+                        break 'outer;
+                    }
+                }
+                for (ev, eg, eh) in ex {
+                    let mut eg = eg;
                     let he = ev - s;
                     eg[si] -= 1.0;
                     for a in 0..nu {
@@ -521,6 +830,63 @@ impl FModel {
                         rhs[nu + e] = self.b[e] - au;
                     }
                 };
+                let chol_ok = use_chol && {
+                    // M = -H is positive definite away from degenerate points: Cholesky of M, and the equalities
+                    // through their Schur complement  A M^-1 A^T  (neq is at most 2 or so)
+                    for a in 0..nu {
+                        for b in 0..=a {
+                            lmat[a * nu + b] = -hm[a * nu + b];
+                        }
+                    }
+                    let mut ok = chol(&mut lmat, nu, &mut dinv);
+                    if ok {
+                        rhs[..nu].copy_from_slice(&grad);
+                        chol_solve(&lmat, &dinv, nu, &mut rhs[..nu]); // z = M^-1 grad
+                        for e in 0..neq {
+                            let wc = &mut wmat[e * nu..(e + 1) * nu];
+                            wc.copy_from_slice(&self.a[e][..nu]);
+                            chol_solve(&lmat, &dinv, nu, wc); // W = M^-1 A^T
+                        }
+                        if neq > 0 {
+                            // S y = (b - A u) - A z
+                            for e in 0..neq {
+                                let ae = &self.a[e];
+                                let mut au = 0.0;
+                                let mut az = 0.0;
+                                for a in 0..nu {
+                                    au += ae[a] * u[a];
+                                    az += ae[a] * rhs[a];
+                                }
+                                sr[e] = self.b[e] - au - az;
+                                for e2 in 0..neq {
+                                    let w2 = &wmat[e2 * nu..(e2 + 1) * nu];
+                                    let mut sv = 0.0;
+                                    for a in 0..nu {
+                                        sv += ae[a] * w2[a];
+                                    }
+                                    smat[e * neq + e2] = sv;
+                                }
+                            }
+                            if solve_lin(&mut smat, neq, &mut sr) {
+                                for e in 0..neq {
+                                    let y = sr[e];
+                                    for a in 0..nu {
+                                        rhs[a] += y * wmat[e * nu + a];
+                                    }
+                                }
+                            } else {
+                                ok = false;
+                            }
+                        }
+                        if ok && !rhs[..nu].iter().all(|x| x.is_finite()) {
+                            ok = false;
+                        }
+                    }
+                    ok
+                };
+                if chol_ok {
+                    // du in rhs[..nu]
+                } else {
                 fill(&mut kkt, &mut rhs, 0.0);
                 if !solve_lin(&mut kkt, nk, &mut rhs) {
                     // singular (for example an equality with no variable): a small regularisation
@@ -528,6 +894,7 @@ impl FModel {
                     if !solve_lin(&mut kkt, nk, &mut rhs) {
                         rhs.iter_mut().for_each(|x| *x = f64::NAN);
                     }
+                }
                 }
                 let du = &rhs[..nu];
                 let dec: f64 = grad.iter().zip(du).map(|(a, b)| a * b).sum();
@@ -566,7 +933,11 @@ impl FModel {
                 u.copy_from_slice(&trial);
                 if u[si] > 1e-7 && !want_opt {
                     let s = u[si];
-                    return Out { st: St::Feasible, sol: Some(Sol { u, s, lam: vec![], nu: vec![], mu, lex: vec![] }), farkas: None };
+                    if let Some(lg) = solvelog() {
+                        use std::io::Write;
+                        let _ = writeln!(lg.lock().unwrap(), "feas {} {} {:.6e} {:.3e} {} {}", prof::get(&prof::NEWTON) - it0, prof::get(&prof::STAGES) - sg0, s, mu, p, n);
+                    }
+                    return Out { st: St::Feasible, sol: Some(Sol { u, s, lam: vec![], nu: vec![], mu, lex: vec![], early: false }), farkas: None };
                 }
                 capped = _it == 59;
             }
@@ -586,6 +957,10 @@ impl FModel {
                 break;
             }
             mu = (mu * shrink).max(mu_min);
+        }
+        if let Some(lg) = solvelog() {
+            use std::io::Write;
+            let _ = writeln!(lg.lock().unwrap(), "{} {} {} {:.6e} {:.3e} {} {}", st_name(&outst), prof::get(&prof::NEWTON) - it0, prof::get(&prof::STAGES) - sg0, u[si], mu, p, n);
         }
         // multipliers at the final point
         self.fvals(&u, &mut d, &mut f);
@@ -626,7 +1001,7 @@ impl FModel {
                 }
             })
             .collect();
-        Out { st: outst, sol: Some(Sol { u, s, lam, nu: nuv, mu, lex }), farkas: None }
+        Out { st: outst, sol: Some(Sol { u, s, lam, nu: nuv, mu, lex, early: stopped_early }), farkas: None }
     }
 }
 

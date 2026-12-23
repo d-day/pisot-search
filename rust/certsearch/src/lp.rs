@@ -218,3 +218,67 @@ pub fn solve_lin(a: &mut [f64], n: usize, b: &mut [f64]) -> bool {
     }
     true
 }
+
+/// dot product with four independent accumulators (the loops here are short and latency-bound)
+#[inline]
+pub fn dot(a: &[f64], b: &[f64]) -> f64 {
+    let n = a.len().min(b.len());
+    let (a, b) = (&a[..n], &b[..n]);
+    let (mut s0, mut s1, mut s2, mut s3) = (0.0, 0.0, 0.0, 0.0);
+    let mut ca = a.chunks_exact(4);
+    let mut cb = b.chunks_exact(4);
+    for (x, y) in (&mut ca).zip(&mut cb) {
+        s0 += x[0] * y[0];
+        s1 += x[1] * y[1];
+        s2 += x[2] * y[2];
+        s3 += x[3] * y[3];
+    }
+    for (x, y) in ca.remainder().iter().zip(cb.remainder()) {
+        s0 += x * y;
+    }
+    (s0 + s1) + (s2 + s3)
+}
+
+/// Cholesky factorisation in place of a symmetric positive definite matrix (row-major n x n; the lower
+/// triangle is read and replaced by L with M = L L^T); false if a pivot is not positive.
+/// `dinv` receives the reciprocals of the diagonal of L.
+pub fn chol(a: &mut [f64], n: usize, dinv: &mut [f64]) -> bool {
+    for i in 0..n {
+        for j in 0..=i {
+            let (top, rest) = a.split_at_mut(i * n);
+            let ri = &mut rest[..n];
+            let s = if j < i {
+                let rj = &top[j * n..j * n + j];
+                ri[j] - dot(&ri[..j], rj)
+            } else {
+                ri[i] - dot(&ri[..i], &ri[..i])
+            };
+            if i == j {
+                if !(s > 0.0) || !s.is_finite() {
+                    return false;
+                }
+                ri[i] = s.sqrt();
+                dinv[i] = 1.0 / ri[i];
+            } else {
+                ri[j] = s * dinv[j];
+            }
+        }
+    }
+    true
+}
+
+/// Solves L L^T x = b in place, with L from `chol`.
+pub fn chol_solve(l: &[f64], dinv: &[f64], n: usize, b: &mut [f64]) {
+    for i in 0..n {
+        let s = b[i] - dot(&l[i * n..i * n + i], &b[..i]);
+        b[i] = s * dinv[i];
+    }
+    for i in (0..n).rev() {
+        let bi = b[i] * dinv[i];
+        b[i] = bi;
+        let row = &l[i * n..i * n + i];
+        for (bk, lk) in b[..i].iter_mut().zip(row) {
+            *bk -= lk * bi;
+        }
+    }
+}

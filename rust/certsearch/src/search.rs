@@ -57,10 +57,19 @@ pub struct Search {
     pub nrefused: usize,
     /// reasons the judge gave for refusing, with digits removed, and how often
     pub refusals: std::collections::BTreeMap<String, usize>,
+    /// start points for the barrier (efficiency only): the last point of each pattern, and the point of the
+    /// nearest solved ancestor of the node being searched
+    seeds: HashMap<((u8, u8), Key), Vec<f64>>,
+    parent: Option<Vec<f64>>,
 }
 
 /// id of a rational cut point N/D with D not dividing L, strictly inside (lo, hi), away from both ends and
 /// as near to the target as a small denominator allows; None if the interval is too narrow
+fn knob_seed() -> bool {
+    static K: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *K.get_or_init(|| std::env::var("CERTSEARCH_SEED").map(|v| v != "0").unwrap_or(true))
+}
+
 fn ratcut(l: i64, lo: f64, hi: f64, target: f64) -> Option<String> {
     let w = hi - lo;
     if w < 2e-5 {
@@ -112,6 +121,8 @@ impl Search {
             njudge: 0,
             nrefused: 0,
             refusals: Default::default(),
+            seeds: HashMap::new(),
+            parent: None,
         }
     }
     pub fn level2(mut self, a1: i64, tol: Option<f64>) -> Search {
@@ -252,7 +263,22 @@ impl Search {
                 };
                 let fm = FModel::root(&pat, &rl, a_lo, a_hi, l2.map(|_| (lo, hi)));
                 let t0 = Instant::now();
-                let o = fm.solve(1.0, 0.15, 1e-10, false);
+                let o = if knob_seed() {
+                    let own = self.seeds.get(&(self.cls, key.clone())).filter(|u| fm.seed_ok(u)).cloned();
+                    let known = self.stores.get(&self.cls).map_or(false, |st| st.splits.contains_key(key));
+                    match own {
+                        // the pattern was split before and its earlier point is still strictly feasible here:
+                        // the solve could only report Feasible, and the split is already chosen
+                        Some(u) if known && fm.min_value(&u) > 1e-7 => {
+                            let s = fm.min_value(&u);
+                            prof::add(&prof::SKIPPED, 1);
+                            Out { st: St::Feasible, sol: Some(Sol { u, s, lam: vec![], nu: vec![], mu: 0.0, lex: vec![], early: false }), farkas: None }
+                        }
+                        _ => fm.solve_seeded(own.as_deref().or(self.parent.as_deref()), 1.0, 0.15, 1e-10),
+                    }
+                } else {
+                    fm.solve(1.0, 0.15, 1e-10, false)
+                };
                 self.t_solve += t0.elapsed();
                 let mut st = o.st;
                 if st == St::Empty {
@@ -282,7 +308,8 @@ impl Search {
                 }
                 let mut sol = o.sol.unwrap();
                 if st == St::Excluded {
-                    for _attempt in 0..3 {
+                    let mut attempts = 0;
+                    loop {
                         let c = match l2 {
                             Some((a1, _)) => to_cert2(&fm, &sol, a1, lo, hi),
                             None => to_cert(&fm, &sol, lo, hi),
@@ -295,16 +322,35 @@ impl Search {
                             return Ok(true);
                         }
                         let t0 = Instant::now();
+                        if sol.early {
+                            // the early stop did not give a certificate: go on with the ordinary schedule
+                            let o2 = fm.solve_opts(Some(&sol.u), sol.mu, 0.15, 1e-10, false, false);
+                            self.t_solve += t0.elapsed();
+                            st = o2.st;
+                            sol = o2.sol.unwrap();
+                            if st != St::Excluded {
+                                break;
+                            }
+                            continue;
+                        }
+                        attempts += 1;
+                        if attempts > 3 {
+                            st = St::Undecided;
+                            break;
+                        }
                         let o2 = fm.solve_from(Some(&sol.u), sol.mu, 0.1, (sol.mu * 1e-2).max(1e-11), true);
                         self.t_solve += t0.elapsed();
                         if o2.st != St::Excluded {
+                            st = St::Undecided;
                             break;
                         }
                         sol = o2.sol.unwrap();
                     }
-                    st = St::Undecided;
                 }
                 let u = sol.u.clone();
+                if knob_seed() {
+                    self.seeds.insert((self.cls, key.clone()), u.clone());
+                }
                 by = match self.store().splits.get(key).cloned() {
                     Some(b) => b,
                     None => {
@@ -374,7 +420,17 @@ impl Search {
                 }
             }
         }
-        for k in &kids {
+        let saved = match &point {
+            Some((u, _)) => self.parent.replace(u.clone()),
+            None => self.parent.clone(),
+        };
+        let r = self.kids(&kids, &by, lo, hi);
+        self.parent = saved;
+        r
+    }
+
+    fn kids(&mut self, kids: &[Key], by: &By, lo: i64, hi: i64) -> Result<bool, SErr> {
+        for k in kids {
             let labs = if by.0 == "g" && k.gst.get(&by.1).map(|s| s.as_str()) == Some("q") { qlabels(self.cls, &by.1) } else { vec![self.cls] };
             for lab in labs {
                 if !self.under(lab, k, lo, hi)? {

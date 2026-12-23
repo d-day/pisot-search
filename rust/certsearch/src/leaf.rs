@@ -581,7 +581,8 @@ impl LeafSearch {
         }
         let mut sol = o.sol.unwrap();
         if st == St::Excluded {
-            for _attempt in 0..3 {
+            let mut attempts = 0;
+            loop {
                 let c = to_cert(&fm, &sol, 0, 0)?;
                 if self.accept(jq, key, &c) {
                     let mut m = self.rec(key, "qleaf");
@@ -589,13 +590,27 @@ impl LeafSearch {
                     self.records.push(Value::Object(m));
                     return Ok(true);
                 }
+                if sol.early {
+                    let o2 = fm.solve_opts(Some(&sol.u), sol.mu, 0.15, 1e-10, false, false);
+                    st = o2.st;
+                    sol = o2.sol.unwrap();
+                    if st != St::Excluded {
+                        break;
+                    }
+                    continue;
+                }
+                attempts += 1;
+                if attempts > 3 {
+                    st = St::Undecided;
+                    break;
+                }
                 let o2 = fm.solve_from(Some(&sol.u), sol.mu, 0.1, (sol.mu * 1e-2).max(1e-11), true);
                 if o2.st != St::Excluded {
+                    st = St::Undecided;
                     break;
                 }
                 sol = o2.sol.unwrap();
             }
-            st = St::Undecided;
         }
         let miss = missing_leaf(&pat, &fm, &rl, &self.groups, &sol.u);
         let viol: Vec<(f64, By)> = miss.iter().filter(|m| m.0 < -1e-9).cloned().collect();

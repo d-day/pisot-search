@@ -60,7 +60,9 @@ fn err_text(e: &SErr) -> String {
     }
 }
 fn stats(s: &Search, sec: f64) -> Value {
+    use model::prof as p;
     json!({"engine": "certsearch", "solve_sec": s.t_solve.as_secs_f64(), "judge_sec": s.t_judge.as_secs_f64(),
+           "newton": p::get(&p::NEWTON), "merit": p::get(&p::MERIT), "stages": p::get(&p::STAGES), "lp": p::get(&p::LP), "seeded": p::get(&p::SEEDED), "skipped": p::get(&p::SKIPPED), "lp_sec": p::get(&p::LP_NS) as f64 * 1e-9,
            "judged": s.njudge, "refused": s.nrefused, "refusals": s.refusals, "sec": sec})
 }
 fn survivors_json(surv: &[(i64, Value)]) -> Value {

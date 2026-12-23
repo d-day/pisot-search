@@ -35,6 +35,12 @@ ran in WSL on the laptop.
    before a batch. Two things are missing for that: `test.sh` cannot start an external tool, and
    the binary does not yet meet the rule for long runs (it flushes its records at the end of a
    job and prints no progress line).
+5. **The speed changes 9 to 14 (2026-12-23) came after the gate and the comparisons.** They need
+   the gate, `chk87` and the level-2 comparison again, as test runs. They also weaken the argument
+   of point 3: with warm starts the start point of a node depends on which nodes were solved
+   before it, and that differs between the float verdict and the judge, so the two runs are no
+   longer the same deterministic search. Running the gate with `CERTSEARCH_SEED=0` restores the
+   argument for changes 9, 10 and 13; whether that is enough is for the reviewer.
 
 ## TODO: wire into the test infrastructure
 
@@ -182,6 +188,40 @@ Smaller differences that do not change a verdict:
    Python uses 60 digits and 1e-18.
 8. **A crash of the judge counts as a refusal.**
 
+Speed changes of 2026-12-23, after the gate and the comparisons below (see "Speed"). They change the
+path of the solver and so, in principle, the trees. **The gate, `chk87` and the comparisons have not
+been rerun with them**; on the three benchmark jobs the verdicts are those of the version before.
+
+9. **Start of mu scaled to the distance** (`CERTSEARCH_MUSCALE`, default 1): a fresh solve starts
+   with mu at least -s0 / (number of barrier terms), where s0 is the smallest constraint value at
+   the start point. A damped step gains about mu, so a deep node reaches its centre in a few steps.
+10. **Early stop for exclusion** (`CERTSEARCH_EARLY`, default on): in a fresh solve, at every
+    Newton step with s < -1e-4, the bound that the judge would compute for the current normalised
+    multipliers is estimated in floats (the box comes from the cell's own inequalities, propagated
+    as the judge does). Below -1e-4 the solve stops as Excluded and the certificate goes to the
+    judge. If the judge refuses, the solve continues from that point with the ordinary schedule.
+11. **Warm starts** (`CERTSEARCH_SEED`, default on): a solve starts from the last point of the same
+    pattern (level 2 solves each pattern again for each half of the A2 range) or from the point of
+    the nearest solved ancestor, when that point is strictly inside the new model (every factor of
+    its declared sign, a strictly inside its interval, equalities met to 1e-11 relative). Otherwise
+    the start program runs as before.
+12. **Skip of a solve that can only say Feasible**: when the pattern already has a split and its
+    earlier point is strictly feasible in the new model (smallest constraint value > 1e-7), the
+    solve is skipped and the node is treated as Feasible at that point.
+13. **Newton system by Cholesky** of the negated Hessian, with the equalities through their Schur
+    complement; the LU of the full system remains the fallback (`CERTSEARCH_CHOL=0` forces it).
+14. **Fast judge** (cargo feature `fast-judge`; off in this branch, because `../certcheck-fast` is another
+    session's unmerged copy: point the dependency there and build with `--features fast-judge`): the judge first tries the
+    fixed-point fast path of `../certcheck-fast` and calls the exact function only when that path
+    does not accept. `CERTSEARCH_JUDGE=exact` skips the fast path at run time. The fast path accepts
+    only what the exact function accepts (its own claim; it was reviewed once, not independently),
+    and the checker of record for the output is still `../certcheck`.
+
+Tried and dropped: reporting Feasible as soon as every constraint is positive (doubled the trees,
+the points are poorly centred for the choice of split); loose centring of intermediate stages
+(more refused certificates, each one an exact-judge call of about 3 ms); larger margins of the
+early stop (no effect).
+
 ## Gate: the real-unit tests
 
 All four tests ran on 2026-12-23 with the final source, at all 937 units of `data/units1.json`.
@@ -262,7 +302,7 @@ binary write the same certificate file, byte for byte, on one job of 2,871 lines
 
 ## Speed
 
-On the laptop, shared with other work, so rough.
+On the laptop, shared with other work, so rough. Before the changes 9 to 14:
 
 | | Rust | Python |
 |---|---|---|
@@ -270,8 +310,33 @@ On the laptop, shared with other work, so rough.
 | the level-2 job with the same tree (4,923 solves) | 24.5 s | 105.9 s on a node |
 | leaf mode, `hard` (110 Q) | 3.6 s | 24.9 s on a node |
 
-Three quarters of the time is now the exact judge. A faster checker would help more than a faster
-solver.
+**Benchmark of the changes 9 to 14** (2026-12-23): three jobs, one process each, CPU seconds:
+`root 14 A0 7 0 11 48 58 c5,c7`, `root 14 B1 7 0 00 36 49 c5,c7`, `l2 14 B1 6 0 10 32 c5,c7`.
+
+| build | A0 | B1 | l2 | total | solves (A0 / B1 / l2) |
+|---|---|---|---|---|---|
+| before (exact judge) | 8.56 | 7.06 | 12.49 | 28.1 | 2,498 / 2,115 / 4,923 |
+| fast judge only | 2.56 | 2.24 | 5.38 | 10.2 | the same |
+| all changes, exact judge (`--no-default-features` or `CERTSEARCH_JUDGE=exact`) | 9.46 | 0.08 | 11.36 | 20.9 | 2,498 / 13 / 5,125 |
+| all changes | 2.00 | 0.08 | 3.29 | **5.4** | 2,498 / 13 / 5,125 |
+
+About 5x on the benchmark (run-to-run noise about 10%). Where it came from: the fast judge (the
+judge went from 6.3 s to 0.3 s on A0); change 9, which collapsed the B1 job from 2,115 solves to
+13 (its deep nodes at s near -500 never reached their centre and were split); changes 11 and 12
+on the level-2 job (1,553 warm starts, 1,048 skipped solves, Newton steps 122k to 81k); 13 and
+smaller loop changes, about 10%. Verdicts of all three jobs: the same as before. All 4,764
+certificates of the run pass both checkers.
+
+**What is left.** A solve now costs about 150 us of start program and about 16 Newton steps of
+about 25 us (30 variables, 7 constraints with about 330 factors, 2 equalities); the loops are
+short and latency-bound. A further large factor would need fewer solves (smaller trees, or
+certificates of a sibling tried on a node before it is solved) or a different method for the
+node program (for example a direct method on the 7 multipliers of the dual). These change what
+the search does, not only how fast, and were not attempted.
+
+**This benchmark ran by hand** (profiling during development, one small job at a time). The
+figure that counts must come from a test run, once the harness can start the binary (the TODO
+section above).
 
 ## Where the files are
 

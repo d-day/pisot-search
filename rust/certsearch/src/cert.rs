@@ -221,6 +221,13 @@ fn guarded<F: FnOnce() -> Result<f64, String>>(f: F) -> Result<f64, String> {
 }
 
 /// The exact check of one root-mode certificate by the checker of part 1.  Ok(proved bound).
+/// CERTSEARCH_JUDGE=exact: skip the fast path of the judge (for comparisons)
+#[cfg(feature = "fast-judge")]
+fn exact_only() -> bool {
+    static E: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *E.get_or_init(|| std::env::var("CERTSEARCH_JUDGE").map(|v| v == "exact").unwrap_or(false))
+}
+
 pub fn judge_root(cell: &Cell, cls: (u8, u8), key: &Key, c: &Cert) -> Result<f64, String> {
     assert!(cell.k == certcheck::rootmode::TRACE_K, "the exact judge knows the trace of the search only");
     guarded(|| {
@@ -233,6 +240,12 @@ pub fn judge_root(cell: &Cell, cls: (u8, u8), key: &Key, c: &Cert) -> Result<f64
             wpos: key.wpos.clone(),
         };
         let jcert = certcheck::rootmode::Cert { range: c.range, den: c.den, lden: c.lden, lam: &c.lam, kap: c.kap.as_ref(), nu: c.nu, x: &c.x, l2: c.l2 };
+        #[cfg(feature = "fast-judge")]
+        if !exact_only() {
+            if let Some((b, _)) = certcheck::fast::check_leaf_fast(&jc, &jp, &jcert) {
+                return Ok(b);
+            }
+        }
         certcheck::rootmode::check_leaf(&jc, &jp, &jcert).map(|b| b.to_f64())
     })
 }
@@ -255,6 +268,12 @@ impl QJudge {
         guarded(|| {
             let jp = certcheck::leafmode::QPat { gst: gst.clone(), wpos: wpos.clone() };
             let jcert = certcheck::leafmode::QCert { den: c.den, lden: c.lden, lam: &c.lam, kap: c.kap.as_ref(), nu: c.nu, x: &c.x };
+            #[cfg(feature = "fast-judge")]
+            if !exact_only() {
+                if let Some((b, _)) = certcheck::fast::check_qleaf_fast(qi, &jp, &jcert) {
+                    return Ok(b);
+                }
+            }
             certcheck::leafmode::check_qleaf(qi, &jp, &jcert).map(|b| b.to_f64())
         })
     }
