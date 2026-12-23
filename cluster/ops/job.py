@@ -5,6 +5,9 @@
   job.py start bench-1 --t 9 --what TEXT --learn TEXT --series TEXT
                                            a test job on any node
   job.py start t14 --t 14 --proof --queue s3://<bucket>/queue/t14
+  job.py start roots-1 --code runs/roots-1 --program "drive.py {out} {workers}" \
+      --pip numpy==2.5.5 --what TEXT --learn TEXT --series TEXT
+                                           a program job: a program from a commit, on one node
   job.py start bench-1                     start a stopped job again, where it was
   job.py start bench-1 --priority 5        change its priority
   job.py stop bench-1                      nodes save their place and move on
@@ -18,6 +21,7 @@ cluster/ops/start.sh for that.
 import argparse
 import json
 import os
+import shlex
 import sys
 import time
 
@@ -30,7 +34,8 @@ URI_FILE = '~/.config/pisot/jobs_uri'
 FRESH_SEC = 900     # nodes report every 5 minutes
 # Settings of a job. Changing them halfway would mix two kinds of work in one run.
 FIXED = ('t_min', 't_max', 'proof', 'queue', 'caps_mode', 'sub_timeout', 'shared',
-         'kind', 'by', 'searcher', 'verifier', 'survivors', 'per_cell', 'enum_q', 'cells')
+         'kind', 'by', 'searcher', 'verifier', 'survivors', 'per_cell', 'enum_q', 'cells',
+         'program', 'code', 'workdir', 'pip')
 
 
 def jobs_uri(arg):
@@ -78,9 +83,17 @@ def wanted(a):
     if a.t:
         out['t_min'], out['t_max'] = a.t
     for name in ('queue', 'caps_mode', 'sub_timeout', 'priority', 'kind', 'by',
-                 'searcher', 'verifier', 'survivors', 'per_cell', 'note'):
+                 'searcher', 'verifier', 'survivors', 'per_cell', 'note', 'code', 'workdir'):
         if getattr(a, name) is not None:
             out[name] = getattr(a, name)
+    if a.program is not None:
+        try:
+            out['program'] = shlex.split(a.program)
+        except ValueError as e:
+            raise J.BadJob(f'--program: {e}')
+        out['shared'] = False
+    if a.pip:
+        out['pip'] = sorted(set(a.pip))
     if a.proof:
         out['proof'] = True
     if a.alone or a.survivors:
@@ -99,8 +112,9 @@ def start(store, a, now):
     want = wanted(a)
     old = store.get(a.id)
     if old is None:
-        if 't_min' not in want:
-            sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9, --t 12-13 or --cells B13.1.7')
+        if 't_min' not in want and 'program' not in want:
+            sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9, --t 12-13 or --cells B13.1.7, '
+                     'or which program to run: --program and --code')
         job = J.check(dict(want, id=a.id, created_ts=now, started_ts=now, about={}))
         if not job['proof']:
             others = [(k, j['about']) for k, j in store.jobs()[0].items() if j['about']]
@@ -155,7 +169,8 @@ def listing(jobs, bad, nodes, now, everything=False):
     rows = [j for j in sorted(jobs.values(), key=J.order) if everything or j['state'] != 'done']
     for state in ('on', 'stopped', 'done'):
         for j in (j for j in rows if j['state'] == state):
-            t = f't={j["t_min"]}' + (f'-{j["t_max"]}' if j['t_max'] != j['t_min'] else '')
+            t = 'program' if j['program'] else \
+                f't={j["t_min"]}' + (f'-{j["t_max"]}' if j['t_max'] != j['t_min'] else '')
             on = sorted(n for n, r in nodes.items()
                         if r.get('job') == j['id'] and now - r.get('ts', 0) < FRESH_SEC)
             gave_up = sorted(n for n, r in nodes.items() if j['id'] in (r.get('given_up') or {}))
@@ -214,6 +229,13 @@ def parser():
     p.add_argument('--per-cell', type=int, help='checker run: at most this many survivors per cell')
     p.add_argument('--enum-q', type=enum_q, action='append', metavar='ENUM_Q_NAME=VALUE',
                    help='searcher switch, test jobs only')
+    p.add_argument('--program', help='a program job: the program (a .py or .sh path in the commit, from '
+                   '--workdir) and its arguments, in one quoted string. {out}, {workers}, {pylib} and '
+                   '{code} are filled in on the node')
+    p.add_argument('--code', help='a program job: the commit or branch the program comes from')
+    p.add_argument('--workdir', help='a program job: the folder in the commit to run it from')
+    p.add_argument('--pip', nargs='+', metavar='NAME==VERSION',
+                   help='a program job: packages to install for it, every one pinned (no others are pulled in)')
     p.add_argument('--note', help='free text, 200 characters')
     p.add_argument('--wake', type=int, metavar='N', help='then start up to N nodes for it (docs/JOBS.md)')
     p.add_argument('--yes', action='store_true', help='with --wake: do not ask before starting')
@@ -253,8 +275,9 @@ def main(argv=None):
             job = store.get(a.id)
             if job is None:
                 sys.exit(f'error: no job {a.id}, or it cannot be read')
-            print(json.dumps(dict(job, owner=None if job['shared'] else store.owner(a.id),
-                                  cells_kept=J.queue_of(store.uri, job) or 'on its node'), indent=2))
+            extra = {'output': J.program_output(store.uri, a.id)} if job['program'] else \
+                {'cells_kept': J.queue_of(store.uri, job) or 'on its node'}
+            print(json.dumps(dict(job, owner=None if job['shared'] else store.owner(a.id), **extra), indent=2))
         elif a.cmd == 'release':
             job = store.get(a.id)
             if job is None or job['shared'] or job['state'] == 'on':

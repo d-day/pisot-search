@@ -104,6 +104,35 @@ class Format(unittest.TestCase):
         self.assertEqual((env['PISOT_MODE'], env['PISOT_TEST_QUEUE'], env['ENUM_Q_CUBE_PAIR']),
                          ('speculative', 's3://bucket/queue/test-runs/a', '1'))
 
+    def test_a_program_job(self):
+        prog = dict(program=['gen/drive.py', '{out}/root', '{workers}'], code='runs/roots-1', shared=False,
+                    pip=['numpy==2.5.5'], workdir='analysis/t14', t_min=None, t_max=None)
+        good = J.check(job(**prog))
+        self.assertEqual((good['proof'], good['shared'], good['program'][0]), (False, False, 'gen/drive.py'))
+        env = J.job_env({'PISOT_TEST_SEARCHER': 'old', 'PISOT_TEST_CELLS': 'A8.0.2', 'ENUM_Q_X': '1'},
+                        'n1', URI, good)
+        self.assertEqual(json.loads(env['PISOT_TEST_PROGRAM']), prog['program'])
+        self.assertEqual((env['PISOT_TEST_CODE'], env['PISOT_TEST_PIP'], env['PISOT_TEST_WORKDIR'],
+                          env['PISOT_TEST_UPLOAD'], env['PISOT_TEST_SHARED'], env['PISOT_MODE'],
+                          env['PISOT_TEST_KIND']),
+                         ('runs/roots-1', 'numpy==2.5.5', 'analysis/t14', 's3://bucket/queue/test-runs/a/out',
+                          '0', 'speculative', 'program'))
+        for gone in ('PISOT_TEST_SEARCHER', 'PISOT_TEST_CELLS', 'ENUM_Q_X'):
+            self.assertNotIn(gone, env)
+        for kw in (dict(program='drive.py'), dict(program=[]), dict(program=['/bin/rm', '-rf']),
+                   dict(program=['../x.py']), dict(program=['a/../../x.py']), dict(program=['drive']),
+                   dict(program=['rm']), dict(program=['x.py', 'a\nb']), dict(program=['x.py'] * 65),
+                   dict(program=['x.py', 'y' * 301]), dict(code=''), dict(code='-x'), dict(code='$(id)'),
+                   dict(pip=['numpy']), dict(pip=['numpy>=2']), dict(pip=['numpy==2; rm -rf /']),
+                   dict(pip='numpy==2'), dict(workdir='/etc'), dict(workdir='../x'), dict(t_min=9, t_max=9),
+                   dict(proof=True, queue=PROOF_Q), dict(shared=True), dict(cells=['B9.1.3']),
+                   dict(survivors='a/s.jsonl'), dict(searcher='main'), dict(enum_q={'ENUM_Q_A': '1'})):
+            with self.subTest(kw), self.assertRaises(J.BadJob):
+                J.check(job(**dict(prog, **kw)))
+        for kw in (dict(code='main'), dict(pip=['numpy==2.5.5']), dict(workdir='x')):
+            with self.subTest(kw), self.assertRaises(J.BadJob):
+                J.check(job(**kw))      # program settings without a program
+
 
 WORKER = '''
 import json, os, signal, sys, time
@@ -136,6 +165,29 @@ with open(D + '/events', 'a') as f:
     f.write(f"{name} idle {sys.argv[sys.argv.index('--detail') + 1]}\\n")
 while not os.path.exists(f'{D}/grace_over'):
     time.sleep(0.05)
+'''
+
+PROGRAM = '''
+import json, os, signal, sys, time
+D, out = os.environ['T'], sys.argv[1]
+def note(what):
+    with open(D + '/events', 'a') as f:
+        f.write(f"prog {what}\\n")
+def stop(sig, frame):
+    note('stopped')
+    sys.exit(3)
+signal.signal(signal.SIGTERM, stop)
+os.makedirs(out, exist_ok=True)
+with open(os.path.join(out, 'a.txt'), 'a') as f:
+    f.write('x\\n')
+with open(D + '/prog_env.json', 'w') as f:
+    json.dump({'argv': sys.argv[1:], 'env': dict(os.environ), 'cwd': os.getcwd()}, f)
+note('started resume=' + os.environ['PISOT_RESUME'])
+while not os.path.exists(D + '/prog_end'):
+    time.sleep(0.05)
+rc = int(open(D + '/prog_end').read() or 0)
+note(f'exit-{rc}')
+sys.exit(rc)
 '''
 
 
@@ -461,6 +513,76 @@ class Nodes(unittest.TestCase):
             self.assertIn('|only=A12.1.3,B13.1.7', f.read())
         self.until('n1 whole started')
         self.assertNotIn('--only-cells', self.seen('n1', 'whole')['argv'])
+
+    def commit_program(self):
+        src = os.path.join(self.t, 'src')
+        self.write('src/tools/gen/prog.py', PROGRAM)
+        git = ['git', '-C', src, '-c', 'user.name=t', '-c', 'user.email=t@t']
+        subprocess.run(git + ['add', 'tools'], check=True)
+        subprocess.run(git + ['commit', '-q', '-m', 'program'], check=True)
+        return subprocess.run(['git', '-C', src, 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                              check=True).stdout.strip()
+
+    def program_job(self, jid, sha, program='gen/prog.py {out}/roots {workers}', *extra):
+        return self.job('start', jid, '--code', sha, '--workdir', 'tools', '--program', program, *extra,
+                        '--what', f'A small program is run as the job called {jid}, to try out program jobs.',
+                        '--learn', 'Whether a program job runs, stops, starts again and uploads what it wrote.',
+                        '--series', 'This test stands alone and has no follow-up.')
+
+    def test_a_program_job_runs_stops_resumes_and_uploads(self):
+        sha = self.commit_program()
+        p = self.program_job('prog-1', sha)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.node(AWS_SECRET_ACCESS_KEY='s3cret', PISOT_PULSE_TOKEN='tok', PISOT_PROGRAM_SYNC_SEC='0.2')
+        self.until('prog started resume=0')
+        with open(os.path.join(self.t, 'prog_env.json')) as f:
+            seen = json.load(f)
+        run_dir = os.path.join(self.t, 'data', 'n1', 'speculative', 'prog-1')
+        self.assertEqual(seen['argv'], [os.path.join(run_dir, 'out', 'roots'), '1'])
+        self.assertEqual(os.path.realpath(seen['cwd']), os.path.realpath(os.path.join(run_dir, 'code', 'tools')))
+        self.assertEqual(seen['env']['PISOT_OUT'], os.path.join(run_dir, 'out'))
+        for secret in ('AWS_SECRET_ACCESS_KEY', 'PISOT_PULSE_TOKEN'):
+            self.assertNotIn(secret, seen['env'])
+        uploaded = os.path.join(self.t, 's3', 'bucket', 'queue', 'test-runs', 'prog-1', 'out', 'roots', 'a.txt')
+        end = time.time() + 20
+        while not os.path.exists(uploaded) and time.time() < end:
+            time.sleep(0.1)
+        self.assertTrue(os.path.exists(uploaded), 'the output was not copied while the program ran')
+        # Stopped: the program is told to stop and the job is kept for later.
+        self.ok('stop', 'prog-1')
+        self.until('prog stopped')
+        self.state('prog-1', 'stopped')
+        # Started again: same node, same folder, the program knows it is resuming.
+        self.ok('start', 'prog-1')
+        self.until('prog started resume=1')
+        self.write('prog_end', '0')
+        self.until('prog exit-0')
+        self.state('prog-1', 'done')
+        with open(uploaded) as f:
+            self.assertEqual(f.read(), 'x\nx\n')
+        top = os.path.dirname(os.path.dirname(os.path.dirname(uploaded)))
+        with open(os.path.join(top, 'program.json')) as f:
+            info = json.load(f)
+        self.assertEqual((info['sha'], info['starts'], info['last_rc']), (sha, 2, 0))
+        with open(os.path.join(top, 'program.log')) as f:
+            self.assertIn('--- start 2', f.read())
+
+    def test_a_program_job_that_fails_or_cannot_run(self):
+        sha = self.commit_program()
+        self.assertEqual(self.program_job('no-such', sha, 'gen/missing.py').returncode, 0)
+        self.node(PISOT_PROGRAM_SYNC_SEC='0.2')
+        end = time.time() + 30
+        while time.time() < end and 'no-such' not in (self.store.nodes().get('n1', {}).get('given_up') or {}):
+            time.sleep(0.2)
+        self.assertIn('settings were refused', self.store.nodes()['n1']['given_up']['no-such'])
+        # A program that fails is tried again, and left alone after three failures.
+        self.write('prog_end', '7')
+        self.assertEqual(self.program_job('fails', sha).returncode, 0)
+        self.until('prog exit-7', 3, timeout=60)
+        end = time.time() + 30
+        while time.time() < end and 'fails' not in (self.store.nodes().get('n1', {}).get('given_up') or {}):
+            time.sleep(0.2)
+        self.assertIn('3 crashes', self.store.nodes()['n1']['given_up']['fails'])
 
     def test_hold_still_means_no_work(self):
         self.ok('start', 'a', '--t', '9')

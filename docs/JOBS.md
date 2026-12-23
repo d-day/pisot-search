@@ -38,6 +38,7 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
   (`docs/TEST_RUNS.md`).
 * **Trying a cut** on the reference cells has its own command: `docs/EVALUATE.md`.
 * **`--survivors <file>`** makes a checker run: known survivors go to the verifier, no search.
+* **`--program` with `--code`** makes a program job: a program from a commit, no search (see "Program jobs").
 * **Settings are fixed once a job exists.** To search something else, use a new id. Priority,
   nodes, the note and the description can change.
 
@@ -72,6 +73,41 @@ budgets would pass $100, and warns past $80. That spend is the nodes' own total 
 * **Every wake pays for a self-test.** That cost has not been measured.
 * **Parked markers do not stop AWS.** Only a watchdog reads them. Whether AWS restarts a persistent Spot request
   after a stop from inside the node or from the API is documented as "no"; check it once before relying on it.
+
+## Program jobs
+
+A program job runs a program from a commit of this repository on one node, and copies
+what it writes to S3. It is for work that is not a search: computing certificates, checking
+survivors with a new script, sweeps over a list of cases.
+
+```
+python3 cluster/ops/job.py start roots-1 --code runs/roots-1 --workdir analysis/t14 \
+    --program "gen/drive.py data/windows.json {out}/root {workers}" \
+    --pip numpy==2.5.5 scipy==1.18.1 --what ... --learn ... --series ...
+aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the results
+```
+
+* **The code comes from git.** Push the program and its data to a branch first, for example
+  `runs/<id>`, and never merge it. Only people who can push to the repository can make nodes run
+  code. The first start fixes the commit, so a branch that moves later does not change the job.
+* **`--program`** is the program, a `.py` or `.sh` path from `--workdir`, then its arguments, in
+  one quoted string. On the node `{out}` becomes the output folder, `{workers}` the number of
+  cores, `{pylib}` the package folder and `{code}` the top of the commit.
+* **`--pip`** installs packages for this job only. Pin every one as `name==version`, dependencies
+  too: nothing else is pulled in. Without it the program has the node's own Python, with
+  mpmath and sympy.
+* **Output:** everything under `{out}` is copied to `<bucket>/queue/test-runs/<id>/out/` every 5
+  minutes and at the end, with `program.log` (the program's output) and `program.json` (commit,
+  starts, last exit status) next to it. `job.py show <id>` prints the address.
+* **Stop and start again:** `job.py stop` sends the program SIGTERM, waits up to 3 minutes, then
+  kills it. `job.py start` runs it again in the same folder, with `PISOT_RESUME=1`. A program
+  should skip the work it finds done in `{out}`, or it starts from the beginning.
+* **Failures:** a program that exits with anything but 0 is tried again, and left alone after 3
+  failures in a row, as for any job. A program missing from the commit is refused at once.
+* **What it never gets:** cloud keys and notice tokens are taken out of its environment. It is
+  always a test: no proof queue, no cells, no other searcher, one node.
+* **Cost and dashboard:** its time is labelled `test:<id>` in the cost ledger. The dashboard shows
+  it as a test run with no cells.
 
 ## What a node does
 
