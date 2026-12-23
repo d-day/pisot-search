@@ -46,9 +46,25 @@
   .svc-grid {
     display: grid; grid-template-columns: 1fr; gap: 10px; margin-bottom: 12px;
   }
-  /* One column per provider, always in this order: GCP AWS ORA LOC. */
-  @media (min-width: 440px) { .svc-grid { grid-template-columns: repeat(2, 1fr); } }
-  @media (min-width: 700px) { .svc-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; } }
+  /* One column per enabled provider, always in this order: GCP AWS ORA LOC.
+     --svc-cols is set by applyProviderSwitches() to the number of providers
+     switched on, so disabling one widens the remaining boxes to fill the
+     dashboard width instead of leaving an empty track. */
+  @media (min-width: 440px) { .svc-grid { grid-template-columns: repeat(var(--svc-cols-sm, 2), 1fr); } }
+  @media (min-width: 700px) { .svc-grid { grid-template-columns: repeat(var(--svc-cols, 4), minmax(0, 1fr)); gap: 8px; } }
+  .provider-switches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
+    margin-bottom: 10px; font-size: 0.74rem; color: var(--muted); }
+  .provider-switches .ps-label { text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.68rem; }
+  .provider-switches label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .provider-switches input { appearance: none; width: 30px; height: 17px; border-radius: 999px;
+    background: #263354; border: 1px solid var(--border); position: relative; cursor: pointer;
+    transition: background 0.15s ease; flex: none; margin: 0; }
+  .provider-switches input::after { content: ''; position: absolute; top: 2px; left: 2px;
+    width: 11px; height: 11px; border-radius: 50%; background: var(--muted); transition: all 0.15s ease; }
+  .provider-switches input:checked { background: #1d3a5f; }
+  .provider-switches input:checked::after { left: 15px; background: var(--green); }
+  .provider-switches input:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+  .provider-switches label.off { opacity: 0.55; }
 
   .card {
     background: var(--card); border: 1px solid var(--border);
@@ -346,8 +362,19 @@
     <span class="orch-tag">ORCH</span><span id="orchState">not set up</span>
   </section>
 
-  <!-- One column per provider: GCP AWS ORA LOC -->
-  <section class="svc-grid">
+  <!-- Provider on/off switches: a switched-off provider's card and status
+       pill are removed and the remaining boxes widen to fill the width. Its
+       work still counts in the totals. Persisted in localStorage;
+       ?disable=ora,aws overrides for one visit. -->
+  <div class="provider-switches" id="providerSwitches" title="Switch a provider off to hide its box and status pill (e.g. Oracle not set up, or credits exhausted). Its work still counts in the totals. Choice is remembered on this device.">
+    <span class="ps-label">Providers</span>
+    <label data-provider="gcp"><input type="checkbox" id="swGcp" checked>GCP</label>
+    <label data-provider="aws"><input type="checkbox" id="swAws" checked>AWS</label>
+    <label data-provider="ora"><input type="checkbox" id="swOra" checked>ORA</label>
+    <label data-provider="local"><input type="checkbox" id="swLocal" checked>LOCAL</label>
+  </div>
+  <!-- One column per enabled provider: GCP AWS ORA LOC -->
+  <section class="svc-grid" id="svcGrid">
     <div id="cardGcp" class="card svc-card gcp">
       <div class="svc-hdr">
         <span><span class="svc-tag gcp">GCP</span> <span id="gcpHost" class="mono" style="font-weight:500;color:var(--muted)">—</span></span>
@@ -530,7 +557,7 @@
         <tbody id="bEtaBody"></tbody>
       </table>
       <div style="font-size:0.71rem;color:var(--muted);margin-top:8px;">
-        Based on v0.6.1 calibrated B1 speedup (4.3×–6.4× over v0.5) + Astra PR #7 rational L-caps (78/263 tasks removed for t=12..17).
+        Based on v0.6.1 calibrated B1 speedup (4.3×–6.4× over v0.5) + Astra PR #7 rational L-caps (78/263 tasks removed for t=12..17) + root-bound caps from PR #146 (15 more tasks; t=14–15 nodes scaled by an estimate from the t=13 ledger).
       </div>
     </section>
 
@@ -579,6 +606,72 @@ const DEFAULT_ORA_LIST = [
 const DEFAULT_ORCH = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_orchestrator.json';
 const params = new URLSearchParams(location.search);
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
+
+// Provider on/off switches. Default: all on. The off set persists in
+// localStorage; ?disable=ora,aws (aliases: oracle/oci, google, amazon,
+// pc) replaces it for this visit without persisting. A switch only changes
+// what is shown: a switched-off provider loses its card and status pill and
+// the grid columns follow the enabled count. Its feed is still fetched and
+// counted in totals, sparklines, heatmap and checkpoints.
+const PROVIDERS = [
+  { key: 'gcp', prefix: 'Gcp' }, { key: 'aws', prefix: 'Aws' },
+  { key: 'ora', prefix: 'Ora' }, { key: 'local', prefix: 'Local' },
+];
+const PROVIDER_ALIASES = { oracle: 'ora', oci: 'ora', google: 'gcp',
+  amazon: 'aws', pc: 'local' };
+function parseDisabledProviders(raw) {
+  const out = new Set();
+  for (const tok of String(raw || '').split(',')) {
+    const k = PROVIDER_ALIASES[tok.trim().toLowerCase()] || tok.trim().toLowerCase();
+    if (PROVIDERS.some(p => p.key === k)) out.add(k);
+  }
+  return out;
+}
+let disabledProviders;
+if (params.get('disable') != null) {
+  disabledProviders = parseDisabledProviders(params.get('disable'));
+} else {
+  try { disabledProviders = parseDisabledProviders(
+    JSON.parse(localStorage.getItem('pisotDisabledProviders') || '[]').join(',')); }
+  catch (e) { disabledProviders = new Set(); }
+}
+const providerOn = key => !disabledProviders.has(key);
+function applyProviderSwitches() {
+  const on = PROVIDERS.filter(p => providerOn(p.key));
+  const grid = document.getElementById('svcGrid');
+  if (grid && grid.style && grid.style.setProperty) {
+    grid.style.setProperty('--svc-cols', Math.max(1, on.length));
+    grid.style.setProperty('--svc-cols-sm', Math.max(1, Math.min(2, on.length)));
+  }
+  for (const p of PROVIDERS) {
+    const off = !providerOn(p.key);
+    for (const id of ['card' + p.prefix, 'pill' + p.prefix]) {
+      // pillLocal also hides while the PC is idle (renderAll owns that);
+      // the switch only ever forces it hidden, never shows it.
+      if (id === 'pillLocal' && !off) continue;
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle('hidden', off);
+    }
+    const sw = document.getElementById('sw' + p.prefix);
+    if (sw) {
+      sw.checked = !off;
+      if (sw.parentElement) sw.parentElement.classList.toggle('off', off);
+    }
+  }
+}
+for (const p of PROVIDERS) {
+  const sw = document.getElementById('sw' + p.prefix);
+  if (sw) sw.addEventListener('change', () => {
+    if (sw.checked) disabledProviders.delete(p.key);
+    else disabledProviders.add(p.key);
+    try { localStorage.setItem('pisotDisabledProviders',
+      JSON.stringify([...disabledProviders])); } catch (e) {}
+    applyProviderSwitches();
+    render();
+    uiTick();
+  });
+}
+applyProviderSwitches();
 // Watchers publish every 1s; poll at the same cadence. ?ms=N overrides,
 // with a 1000ms floor.
 const POLL_MS = Math.max(1000, parseInt(params.get('ms') || '1000', 10));
@@ -1113,6 +1206,8 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   // the PC's marks appear only while a run is going on it.
   for (const id of ['pillLocal', 'legLocalItem', 'heatLegLocal'])
     document.getElementById(id).classList.toggle('hidden', !local);
+  if (!providerOn('local')) document.getElementById('pillLocal').classList.add('hidden');
+  applyProviderSwitches();  // card/pill visibility + grid width follow the switches
   renderOrch(orch);
   renderServiceCard('Gcp', gcp);
   document.getElementById('gcpNodesRow').innerHTML = nodePill('gcp', 'C1', gcp);
@@ -1125,9 +1220,12 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   const liveSvcs = svcs.filter(isLive);
   beatHeartbeat(svcs);
 
-  document.getElementById('hostLine').textContent = `GCP: ${runningText('gcp', gcp)}  ·  AWS: ${runningText('aws', aws)}` +
-    (ora ? `  ·  ORA: ${runningText('ora', ora)}` : '') +
-    (local ? `  ·  LOCAL: ${runningText('local', local)}` : '');
+  document.getElementById('hostLine').textContent = [
+    providerOn('gcp') ? `GCP: ${runningText('gcp', gcp)}` : null,
+    providerOn('aws') ? `AWS: ${runningText('aws', aws)}` : null,
+    providerOn('ora') && ora ? `ORA: ${runningText('ora', ora)}` : null,
+    providerOn('local') && local ? `LOCAL: ${runningText('local', local)}` : null,
+  ].filter(Boolean).join('  ·  ') || 'All providers switched off';
 
   const totNps = liveSvcs.reduce((s, d) => s + (d.current_nps || 0), 0);
   const totActNodes = liveSvcs.reduce((s, d) => s + (d.active_nodes || 0), 0);
@@ -1263,12 +1361,14 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   }
   renderEta();  // also with the fleet off, so finished rows still read as done
 
-  // Calibrated v0.6.1 node budgets (t=12 ~35B after 4.5x v0.6.1 + PR #7 L-caps; ~10x/t growth)
+  // Calibrated v0.6.1 node budgets (t=12 ~35B after 4.5x v0.6.1 + PR #7 L-caps; ~10x/t growth),
+  // t>=14 scaled by the middle of ROOT_CAP_KEEP for the root-bound caps (PR #146).
+  const rootMid = t => ROOT_CAP_KEEP[t] ? (ROOT_CAP_KEEP[t][0] + ROOT_CAP_KEEP[t][1]) / 2 : 1;
   const v061Nodes = [
     { t: 12, deg: '26–28', nodes: 35e9 },
     { t: 13, deg: '28–30', nodes: 350e9 },
-    { t: 14, deg: '30–32', nodes: 3.5e12 },
-    { t: 15, deg: '32–34', nodes: 35e12 },
+    { t: 14, deg: '30–32', nodes: 3.5e12 * rootMid(14) },
+    { t: 15, deg: '32–34', nodes: 35e12 * rootMid(15) },
   ];
   const t12Row = cov.find(r => r.t === 12);
   const t12Done = searchDone(t12Row);
@@ -1306,8 +1406,9 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
    others are named in tooltip/detail. Excluded staircase: branch-cap
    thresholds THR[t], quadrants excluded Bδ1, Bδ0, Aδ1, Aδ0; live active/done
    state overrides the staircase. coverage_cells in a feed overrides all. */
-// First excluded L. t=8-11: branch-cap table; t>=12: Astra's exclusions. The
-// same limits the workers use (checked in analysis/test_test_runs.py).
+// First excluded L. t=8-11: branch-cap table; t>=12: Astra's exclusions,
+// lowered at t=14-17 by the root-bound caps (analysis/root_caps/). The same
+// limits the workers use (checked in analysis/test_test_runs.py).
 const HEAT_ASTRA_EXCL = {
   '8|B0':10,'8|B1':10,'8|A0':7,'8|A1':7,
   '9|B0':10,'9|B1':10,'9|A0':7,'9|A1':7,
@@ -1315,10 +1416,10 @@ const HEAT_ASTRA_EXCL = {
   '11|B0':11,'11|B1':11,'11|A0':10,'11|A1':10,
   '12|B0':9,'12|B1':8,'12|A0':9,'12|A1':8,
   '13|B0':9,'13|B1':9,'13|A0':9,'13|A1':9,
-  '14|B0':10,'14|B1':10,'14|A0':10,'14|A1':10,
-  '15|B0':11,'15|B1':10,'15|A0':11,'15|A1':10,
-  '16|B0':11,'16|B1':11,'16|A0':11,'16|A1':11,
-  '17|B0':12,'17|B1':11,'17|A0':12,'17|A1':2,
+  '14|B0':9,'14|B1':9,'14|A0':9,'14|A1':8,
+  '15|B0':10,'15|B1':9,'15|A0':10,'15|A1':9,
+  '16|B0':11,'16|B1':10,'16|A0':10,'16|A1':10,
+  '17|B0':11,'17|B1':10,'17|A0':11,'17|A1':2,
 };
 const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
   'AWS-E1':{name:'AWS-E1',cls:'active-aws1',color:'#fbbf24'},
@@ -2048,16 +2149,25 @@ document.addEventListener('click', e => {  // a tap on a phone
 document.addEventListener('keydown', e => { if (e.key === 'Escape') hideTestAbout(); });
 
 
-/* ETA + cost by half-degree — calibrated to v0.6.1 + Astra PR #7 L-caps.
+/* ETA + cost by half-degree — calibrated to v0.6.1 + Astra PR #7 L-caps,
+   then scaled by ROOT_CAP_KEEP for the root-bound caps (PR #146).
    Direct calculation from remaining nodes, live combined speed (etaSpeed M/s)
    and live burn rate (etaBurn $/hr). */
+/* Share of a row's nodes left after the root-bound caps: [low end, high end].
+   An estimate, not a measurement. Basis: production's t=13 ledger, where the top
+   cell of every case (L=8) took 38% of the row's time and the joint A1/B0 tree
+   28%; a standalone B0 tree costs about half the joint one. t=14, 15 and 17 lose
+   the top cell of every case they have (keep 62-75%). t=16 keeps B0 at L=10,
+   which then runs its own tree (keep 76-85%). */
+const ROOT_CAP_KEEP = { 14: [0.62, 0.75], 15: [0.62, 0.75], 16: [0.76, 0.85], 17: [0.62, 0.75] };
+const rootKept = (t, nodes, i) => nodes * ((ROOT_CAP_KEEP[t] || [1, 1])[i]);
 const ETA_ROWS = [
   { t:12, totalTasks:26, nodes:[25e9, 55e9],   verdict:'On track',            cls:'v-ok' },
   { t:13, totalTasks:28, nodes:[250e9, 550e9], verdict:'Feasible',            cls:'v-mid' },
-  { t:14, totalTasks:32, nodes:[2.5e12, 5.5e12], verdict:'Expensive',         cls:'v-warn' },
-  { t:15, totalTasks:34, nodes:[25e12, 55e12], verdict:'Needs new culls',     cls:'v-warn' },
-  { t:16, totalTasks:36, nodes:[250e12, 550e12], verdict:'Needs breakthrough',cls:'v-bad' },
-  { t:17, totalTasks:29, nodes:[2.5e15, 5.5e15], verdict:'⚠ Infeasible as-is',cls:'v-bad' },
+  { t:14, totalTasks:27, nodes:[rootKept(14, 2.5e12, 0), rootKept(14, 5.5e12, 1)], verdict:'Expensive',         cls:'v-warn' },
+  { t:15, totalTasks:30, nodes:[rootKept(15, 25e12, 0), rootKept(15, 55e12, 1)],   verdict:'Needs new culls',   cls:'v-warn' },
+  { t:16, totalTasks:33, nodes:[rootKept(16, 250e12, 0), rootKept(16, 550e12, 1)], verdict:'Needs breakthrough',cls:'v-bad' },
+  { t:17, totalTasks:26, nodes:[rootKept(17, 2.5e15, 0), rootKept(17, 5.5e15, 1)], verdict:'⚠ Infeasible as-is',cls:'v-bad' },
 ];
 let etaFleet = 1, etaCull = false, etaSpeed = 5.0, etaBurn = 1.52, etaCovMap = new Map();
 function fmtDays(d) {
@@ -2127,6 +2237,7 @@ function renderEta() {
   document.getElementById('etaRows').innerHTML = html;
   document.getElementById('etaFoot').innerHTML =
     `ETA = calibrated v0.6.1 remaining nodes ÷ live combined speed; cost = ETA × live burn. ` +
+    `<b>Root-bound caps:</b> t=14–17 nodes cut to 62–85% for the 15 cells PR #146 removes (estimated from the t=13 ledger, not measured). ` +
     (etaFleet > 1 ? `<b>Bigger fleet:</b> ETA divides by ${etaFleet}, total cost unchanged. ` : '') +
     (etaCull ? `<b>2× cull assumed:</b> remaining nodes, ETA and cost all halve. ` : '') +
     `<b>t=17 is the wall:</b> closing the full proof needs better mathematics, not just more cloud.`;
@@ -2303,8 +2414,10 @@ async function pollFull() {
     fetchOpt(SRC_GCP),
     fetchOpt(DEFAULT_LOCAL),
     fetchOpt(DEFAULT_ORCH),
-    ...DEFAULT_AWS_LIST.map(async item => ({ tag: item.tag, data: await fetchOpt(item.url) })),
-    ...DEFAULT_ORA_LIST.map(async item => ({ tag: item.tag, data: await fetchOpt(item.url) })),
+    ...DEFAULT_AWS_LIST.map(async item => ({ tag: item.tag,
+      data: await fetchOpt(item.url) })),
+    ...DEFAULT_ORA_LIST.map(async item => ({ tag: item.tag,
+      data: await fetchOpt(item.url) })),
   ]);
   const awsRes = rest.slice(0, nAws), oraRes = rest.slice(nAws);
   lastFull = { gcp, local, orch, aws: awsRes, ora: oraRes };
@@ -2349,7 +2462,11 @@ function render() {
     data: withPulse((lastFull.ora[i] || {}).data, pulses.get(feedIdOf(item.url))),
   }));
   const local = withPulse(lastFull.local, pulses.get(feedIdOf(DEFAULT_LOCAL)));
-  renderAll(gcp, mergeAwsFeeds(awsRes), local, mergeOraFeeds(oraRes), lastFull.orch);
+  renderAll(gcp,
+    mergeAwsFeeds(awsRes),
+    local,
+    mergeOraFeeds(oraRes),
+    lastFull.orch);
   lastRender = Date.now();
 }
 // About one render a second: pulses from several nodes arrive at different

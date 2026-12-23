@@ -8,16 +8,25 @@ BASE ?=
 
 # Suites written as scripts (plain functions, no unittest classes): discovery
 # imports them but runs nothing, so they are started one by one. Not listed:
-# test_construct (a 5-minute search), test_patches and test_v04_bounds (need a
+# test_test_runs (slow, has its own target),
+# test_construct (a search to run by hand), test_patches and test_v04_bounds (need a
 # built enum_q and numpy).
 SCRIPT_TESTS = certify_rows dashboard_actions dashboard_compact dashboard_eta dashboard_labels dashboard_local quickfix recertify \
-               shadow_egress shadow_ledger split_deep test_runs watch_speed
+               shadow_egress shadow_ledger split_deep watch_speed
 
-.PHONY: test test-python test-scripts test-shell check check-secrets check-results check-survivors check-test-notes check-docs audit-secrets
-test: test-python test-scripts test-shell
+.PHONY: test test-analysis test-fleet test-cluster test-scripts test-shell check check-secrets check-results check-survivors check-test-notes check-docs audit-secrets
+# CI runs these three in parallel, so every suite belongs in exactly one.
+test: test-analysis test-fleet test-cluster
 
-test-python:
+test-analysis:
 	$(PYTHON) -m unittest discover -s analysis -p 'test_*.py' -v
+	@$(MAKE) --no-print-directory test-scripts
+
+# Real workers on a throwaway queue.
+test-fleet:
+	$(PYTHON) analysis/test_test_runs.py
+
+test-cluster:
 	$(PYTHON) -m unittest cluster.test_s3_queue -v
 	$(PYTHON) -m unittest discover -s cluster/control -p 'test_*.py' -v
 	$(PYTHON) -m unittest cluster.node.test_update -v
@@ -26,6 +35,7 @@ test-python:
 	$(PYTHON) -m unittest cluster.test_run_about -v
 	$(PYTHON) -m unittest cluster.orchestrator.test_watchdog -v
 	$(PYTHON) -m unittest discover -s checks -p 'test_*.py' -v
+	@$(MAKE) --no-print-directory test-shell
 
 test-scripts:
 	@rc=0; for s in $(SCRIPT_TESTS); do echo "== analysis/test_$$s.py"; \

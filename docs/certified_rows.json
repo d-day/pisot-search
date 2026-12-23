@@ -1,7 +1,7 @@
 {
  "generated_by": "cluster/certify_rows.py",
  "rule": "every universe cell has a ledger record; duplicate records agree; every survivor EMPTY inline or by recheck evidence; no FOUND in the row",
- "scope": "trace -2, units (|c0| = 1), d <= 37, caps_mode=certified (claimed L-cap table + ASTRA exclusions), double-precision enum_q with conservative margins. Same scope as certificates/trace2_partial_certificate.json.",
+ "scope": "trace -2, units (|c0| = 1), d <= 37, caps_mode=certified (claimed L-cap table + ASTRA exclusions + root-bound exclusions at t = 14-17, which are not reviewed yet), double-precision enum_q with conservative margins. Same scope as certificates/trace2_partial_certificate.json.",
  "inputs": {
   "ledger": {
    "path": "muse-resume/pipeline/q_search_results.jsonl",
@@ -38,6 +38,10 @@
     "line_sha256": "d2b03cef3015e7f7e092fc564736efe8bb40868e766fb580d46f186e17684a1b"
    },
    {
+    "path": "muse-resume/pipeline/ledger/t13/A_13_d1_L7.json.gz",
+    "line_sha256": "3112379750a01c292d30ad1c0c92b3ac5c612492085f21f5eef3220d0625229b"
+   },
+   {
     "path": "muse-resume/pipeline/ledger/t13/A_13_d1_L8.json.gz",
     "line_sha256": "8b2c795a521212784e41483d7d19decd8177c87b6ab3ce36571c12bd3e306ddc"
    },
@@ -52,6 +56,10 @@
    {
     "path": "muse-resume/pipeline/ledger/t13/B_13_d0_L6.json.gz",
     "line_sha256": "a6241709d503feff27b2c52cf7c0a64b518873b31881d91672a6d857295a2436"
+   },
+   {
+    "path": "muse-resume/pipeline/ledger/t13/B_13_d0_L7.json.gz",
+    "line_sha256": "3b9d60935e1ff4e0fa67b07975e6abaf6ff90f101452d641be75d30ddb561537"
    },
    {
     "path": "muse-resume/pipeline/ledger/t13/B_13_d0_L8.json.gz",
@@ -234,27 +242,27 @@
    "undecided_cells": [],
    "conflicting_cells": [],
    "cells_sha256": "213541d22c2dff753068c1fc92c86f94439dc1572be992db90f105f1a3c2834f"
-  }
- ],
- "not_certified": [
+  },
   {
    "t": 13,
    "degrees": "28-30",
    "cells": 28,
-   "cells_with_records": 26,
-   "survivors": 447701,
-   "empty_inline": 446561,
+   "cells_with_records": 28,
+   "survivors": 454298,
+   "empty_inline": 453158,
    "empty_recheck": 1140,
    "undecided": 0,
    "found": 0,
    "undecided_cells": [],
    "conflicting_cells": [],
-   "reason": "2 cells without a ledger record"
-  },
+   "cells_sha256": "1f9a92c1b86a8945e4efe2368ab4ea192dfc0f866c909d294c97e397939c28f8"
+  }
+ ],
+ "not_certified": [
   {
    "t": 14,
    "degrees": "30-32",
-   "cells": 32,
+   "cells": 27,
    "cells_with_records": 0,
    "survivors": 0,
    "empty_inline": 0,
@@ -263,12 +271,12 @@
    "found": 0,
    "undecided_cells": [],
    "conflicting_cells": [],
-   "reason": "32 cells without a ledger record"
+   "reason": "27 cells without a ledger record"
   },
   {
    "t": 15,
    "degrees": "32-34",
-   "cells": 34,
+   "cells": 30,
    "cells_with_records": 0,
    "survivors": 0,
    "empty_inline": 0,
@@ -277,12 +285,12 @@
    "found": 0,
    "undecided_cells": [],
    "conflicting_cells": [],
-   "reason": "34 cells without a ledger record"
+   "reason": "30 cells without a ledger record"
   },
   {
    "t": 16,
    "degrees": "34-36",
-   "cells": 36,
+   "cells": 33,
    "cells_with_records": 0,
    "survivors": 0,
    "empty_inline": 0,
@@ -291,12 +299,12 @@
    "found": 0,
    "undecided_cells": [],
    "conflicting_cells": [],
-   "reason": "36 cells without a ledger record"
+   "reason": "33 cells without a ledger record"
   },
   {
    "t": 17,
    "degrees": "36-38",
-   "cells": 29,
+   "cells": 26,
    "cells_with_records": 0,
    "survivors": 0,
    "empty_inline": 0,
@@ -305,7 +313,7 @@
    "found": 0,
    "undecided_cells": [],
    "conflicting_cells": [],
-   "reason": "29 cells without a ledger record"
+   "reason": "26 cells without a ledger record"
   }
  ]
 }

@@ -79,10 +79,13 @@ def _descendants(root):
     return found
 
 
-def _pool_init(ckpt_dir):
+def _pool_init(ckpt_dir, filter_stop=None):
     """Pool processes ignore SIGUSR2, and so does each enum_q they start until it
-    installs its handler: a pause request can arrive too early but never kill one."""
+    installs its handler: a pause request can arrive too early but never kill one.
+    A survivor check in progress is stopped through filter_stop instead: the
+    worker sets it when it drains, and the check saves its place and returns."""
     _child_paths(ckpt_dir)
+    q_search.FILTER_STOP = filter_stop
     # test_reconcile.py swaps in a thread pool; only a main thread may set signals.
     if hasattr(signal, 'SIGUSR2') and threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGUSR2, signal.SIG_IGN)
@@ -99,6 +102,66 @@ def _pause_enum_q():
                     os.kill(pid, signal.SIGUSR2)
         except OSError:
             pass
+
+
+def share_long_sec(env=None):
+    """PISOT_SHARE_LONG_SEC: with idle cores and nothing queued, pieces running at
+    least this long are paused so their remainder can be shared. 0 (default) = off."""
+    raw = (os.environ if env is None else env).get('PISOT_SHARE_LONG_SEC', '').strip()
+    try:
+        sec = float(raw or 0)
+    except ValueError:
+        sec = -1.0
+    if not 0 <= sec < float('inf'):
+        print(f'PISOT_SHARE_LONG_SEC={raw!r} ignored: use seconds, 0 = off', flush=True)
+        return 0.0
+    return sec
+
+
+def _running_enum_q():
+    """[(age in seconds, pid, start tick)] of this worker's enum_q, oldest first."""
+    found = []
+    try:
+        with open('/proc/uptime') as f:
+            up = float(f.read().split()[0])
+        hz = os.sysconf('SC_CLK_TCK')
+    except (OSError, ValueError, AttributeError):
+        return found
+    for pid in _descendants(os.getpid()):
+        try:
+            with open(f'/proc/{pid}/stat') as f:
+                head, _, tail = f.read().rpartition(')')
+        except OSError:
+            continue
+        if head.partition('(')[2] == 'enum_q':
+            tick = int(tail.split()[19])
+            found.append((up - tick / hz, pid, tick))
+    return sorted(found, reverse=True)
+
+
+def _share_long_pieces(idle, min_sec, asked):
+    """Work sharing inside a node: ask the longest-running enum_q, at most one per
+    idle core, to save its place (SIGUSR2, as in a drain). Its remainder comes back
+    through _continue_specs as disjoint pieces that idle cores can take, so nothing
+    is searched twice or skipped. `asked` holds the processes already asked.
+    Returns how many were asked now."""
+    if not hasattr(signal, 'SIGUSR2'):
+        return 0
+    running = _running_enum_q()
+    asked &= {(pid, tick) for _, pid, tick in running}
+    n = 0
+    for age, pid, tick in running:
+        if n >= idle or age < min_sec:
+            break
+        if (pid, tick) in asked:
+            continue
+        try:
+            os.kill(pid, signal.SIGUSR2)
+        except OSError:
+            continue
+        asked.add((pid, tick))
+        n += 1
+    return n
 
 
 def _kill_pool_children():
@@ -582,7 +645,17 @@ def main():
         (16, 'B', 0): 11, (16, 'B', 1): 11, (16, 'A', 0): 11, (16, 'A', 1): 11,
         (17, 'B', 0): 12, (17, 'B', 1): 11, (17, 'A', 0): 12,
     }
-    def l_cap(case, t, delta, d):
+    # Root-bound whole-cell exclusions (first excluded L, inclusive). Each entry lowers
+    # ASTRA's threshold above: every L from this value up to ASTRA's is excluded, for all
+    # eight vanishing patterns of Q(1), Q(2), Q(3) and every first coefficient, by the exact
+    # certificates in analysis/root_caps/ (python3 analysis/root_caps/check_caps.py witnesses).
+    ROOT_EXCL_L = {
+        (14, 'B', 0): 9,  (14, 'B', 1): 9,  (14, 'A', 0): 9,  (14, 'A', 1): 8,
+        (15, 'B', 0): 10, (15, 'B', 1): 9,  (15, 'A', 0): 10, (15, 'A', 1): 9,
+        (16, 'B', 1): 10, (16, 'A', 0): 10, (16, 'A', 1): 10,
+        (17, 'B', 0): 11, (17, 'B', 1): 10, (17, 'A', 0): 11,
+    }
+    def l_cap(case, t, delta, d, root=True):
         if caps_mode == 'none': return 60
         if caps_mode == 'large': return 16 if case=='A' else 19
         table = CLAIMED if caps_mode in ('claimed', 'certified') else WEAKER
@@ -592,9 +665,10 @@ def main():
                 cap = ca if case=='A' else cb
                 break
         if caps_mode in ('claimed', 'certified'):
-            excl = ASTRA_EXCL_L.get((t, case, delta))
-            if excl is not None and excl - 1 < cap:
-                cap = excl - 1
+            for excl_table in (ASTRA_EXCL_L, ROOT_EXCL_L) if root else (ASTRA_EXCL_L,):
+                excl = excl_table.get((t, case, delta))
+                if excl is not None and excl - 1 < cap:
+                    cap = excl - 1
         return cap
     s3q = None
     if args.s3_queue:
@@ -634,6 +708,7 @@ def main():
     only = parse_only_cells(args.only_cells)
     pending = []
     skipped = []
+    root_capped = []   # cells only ROOT_EXCL_L removes: reported once, below
     universe = []      # every cell this run covers, done or not (test runs)
     if args.interleave_t:
         outer = ((t, L) for L in range(2, 61) for t in range(t_min, t_max + 1))
@@ -651,6 +726,9 @@ def main():
             if only is not None and key not in only:
                 continue        # not this worker's: left pending for other nodes
             if L > l_cap(case, t, delta, degree_d(case, t, delta)) or key in live_caps.keys:
+                if key not in live_caps.keys and \
+                        L <= l_cap(case, t, delta, degree_d(case, t, delta), root=False):
+                    root_capped.append(key)
                 skipped.append((key, 'capped'))
                 continue
             universe.append(key)
@@ -687,6 +765,9 @@ def main():
     print(f'pending_tasks={len(pending)} done={tasks_done} '
           f'window={window} workers={workers} sub_timeout={args.sub_timeout}',
           flush=True)
+    print(f'root_caps_skipped={len(root_capped)}'
+          + (' ' + ','.join(f'{c}{t}.{d}.{L}' for c, t, d, L in sorted(root_capped)) if root_capped else ''),
+          flush=True)
     shadow_path = os.environ.get('PISOT_SHADOW_LEDGER_PATH') or \
         os.path.join(os.path.dirname(os.path.abspath(results_path)), 'shadow_ledger.jsonl')
     shadow = ShadowLedger(shadow_path,
@@ -696,7 +777,8 @@ def main():
     if args.test_run and not git_sha:     # a test run's own copy of the code
         git_sha = os.environ.get('PISOT_TEST_GIT_SHA') or None
     caps_version = hashlib.sha256(json.dumps(
-        [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items())],
+        [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items()),
+         sorted((list(k), v) for k, v in ROOT_EXCL_L.items())],
         sort_keys=True).encode()).hexdigest()[:12]
 
     run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')
@@ -1215,10 +1297,15 @@ def main():
     stop_requested = False
     abandoned = False
     paused_at = 0.0
+    share_sec = share_long_sec()
+    share_asked, share_at, pieces_shared = set(), 0.0, 0
+    if share_sec:
+        print(f'sharing pieces older than {share_sec:g}s when cores are idle', flush=True)
+    filter_stop = multiprocessing.Event()
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as io, \
             concurrent.futures.ProcessPoolExecutor(
                 max_workers=workers, initializer=_pool_init,
-                initargs=(q_search.CKPT_DIR,)) as ex:
+                initargs=(q_search.CKPT_DIR, filter_stop)) as ex:
         poll = Poll(ledger, s3q, live_caps, io)
         while pending or active or in_flight or held_elsewhere:
             _reconcile()
@@ -1228,6 +1315,7 @@ def main():
             if _STOP['sig'] is not None:
                 if not stop_requested:
                     stop_requested = True
+                    filter_stop.set()
                     drain['in_flight'] = len(in_flight)
                     print(f"stop signal {_STOP['sig']}: taking no new work; draining "
                           f"{len(in_flight)} in-flight subtask(s) for up to "
@@ -1281,6 +1369,14 @@ def main():
                         in_flight[fut_new] = (k, 'spec', sp_key)
                         submit_info[fut_new] = (time.time(), eff_timeout,
                                                 st.get('atomic_round', 0))
+            if share_sec and not stop_requested and 0 < len(in_flight) < workers \
+                    and time.time() - share_at >= min(1.0, share_sec):
+                share_at = time.time()
+                n = _share_long_pieces(workers - len(in_flight), share_sec, share_asked)
+                if n:
+                    pieces_shared += n
+                    shadow.emit('pieces_shared', asked=n, idle=workers - len(in_flight),
+                                total=pieces_shared)
             if not in_flight:
                 # B0 cells whose A1 twin is leased elsewhere cannot start either,
                 # so they count as held, not as work this node could do.
@@ -1385,10 +1481,14 @@ def main():
                             attempt_wall_sec=(round(t_done - sub_ts, 6) if sub_ts else None),
                             eff_timeout=sub_timeout_eff, atomic_round=sub_round,
                             **({'cube_pair': res['cube_pair']}
-                               if res.get('cube_pair') else {}))
+                               if res.get('cube_pair') else {}),
+                            # Continued work: search reused from a stopped run,
+                            # survivor check resumed at this line.
+                            **{k2: res[k2] for k2 in ('enum_reused', 'filter_from')
+                               if res.get(k2)})
                 subtasks_run += 1
                 if _STOP['at'] is not None and stop_requested:
-                    drain['paused' if status == 'resumed' else 'finished'] += 1
+                    drain['paused' if status in ('resumed', 'paused') else 'finished'] += 1
                 print(key, status,
                       f"queue={len(st['queue'])} "
                       f"subtasks_done={st['subtasks_done']} "
@@ -1436,6 +1536,7 @@ def main():
     write_progress('pipeline_done', time.time() - t0, tasks_done, 0,
                    total_candidates, '')
     shadow.emit('run_end', reason='done', subtasks_run=subtasks_run,
+                pieces_shared=pieces_shared,
                 tasks_done=tasks_done, wall_sec=round(time.time() - t0, 3))
     shadow.close()
 

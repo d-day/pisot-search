@@ -5,9 +5,18 @@ on:
   push:
     branches: [main]
 
+# A new push to a pull request cancels its older run. Runs on main always finish.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [analysis, fleet, cluster]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -15,8 +24,8 @@ jobs:
           python-version: "3.12"
       - name: Install Python dependencies
         run: pip install -r cluster/requirements.txt
-      - name: Run every test suite
-        run: make test
+      - name: Run the ${{ matrix.suite }} tests
+        run: make test-${{ matrix.suite }}
 
   checks:
     runs-on: ubuntu-latest

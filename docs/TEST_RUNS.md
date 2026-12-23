@@ -182,6 +182,8 @@ PISOT_T_MAX=0
 * `PISOT_TEST_PER_CELL=4` takes only the first four of each cell.
 * `PISOT_TEST_WALK_CAP_A` and `PISOT_TEST_WALK_CAP_B` change the short walk's cap for that
   case; 0 skips the walk, so LLL goes first. The proof's own caps are not changed.
+* `PISOT_TEST_MAX_NODES` sets the LLL budget (default 20,000,000 nodes) and
+  `PISOT_TEST_LATE_CAP` the long walk's cap (default 200,000), for that test run only.
 * With `test.sh`: `--survivors <file>`, `--per-cell 4`, `--set PISOT_TEST_WALK_CAP_B=0`.
 * It runs on one node, whatever `PISOT_TEST_SHARED` says. A stopped run resumes with the same id.
 * `PISOT_TEST_FIRST_HIT=1` stops LLL at a survivor's first Pisot solution, for hunting runs.

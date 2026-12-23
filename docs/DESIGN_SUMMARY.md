@@ -20,6 +20,7 @@ All major speedups verified with **100% byte-for-byte Q parity** (anchored by th
   - Continuous `FIRST_COMPLETED` work-stealing dispatch + twin-safe weighted `--shard` in `worker.py`, `pending_atomic` silent-completion bugfix in `stage2.py`, 3-member Pareto Smyth `factor_branch.py` (`t_rem == 0, L_rem >= 1` content fix), and `stage1_lll.py` LLL + interval branch-and-bound Stage-1 certifier (eliminates AM-GM survivors in ~0.2s each; recovers `d16A` in 1.6s).
 - **`v0.6` / `v0.6.1` (Astra PR #4–#6):** Odd Case B (`B1`) endpoint parity rule + 1D endpoint-first QR (`ep_on`) + endpoint-dual (`ed_cut`) → **4.3×–6.4× fewer nodes on `B1`**.
 - **Astra PR #7 (`worker.py`):** Exact rational `ASTRA_EXCL_L` caps removing **78 of 263 tasks** across $t = 12\text{–}17$.
+- **Root-bound caps (`worker.py`, `analysis/root_caps/`):** `ROOT_EXCL_L` lowers Astra's thresholds by one or two values of $L$ at $t = 14\text{–}17$, removing **15 more tasks** (93 of 263). Computed, not reviewed.
 - **`v0.6.2` / `v0.6.3` (MUSE #1/#2):** Lifted `O(n)` `EW_n`/`AU_n`/`ph2`/`ph4` bases out of the `E` loop, tightened `[Emin, Emax]` pre-loop, depth-1 $\Phi_3$ multi-site charged CK forcing `Q(1) = 0` on `B1`.
 - **`v0.7` (MUSE #3):** Zero-waste lexicographic frontier suspend/resume (`ENUM_Q_MAX_SEC` + `ENUM_Q_RESUME` / `RESUME_CURSOR` in `enum_q.c` + `q_search.py`), eliminating the >50% CPU loss from 120s timeout-splits.
 - **Audit + PR #17 (`5f41b4e`, `91f629e`):**
