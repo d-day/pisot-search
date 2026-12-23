@@ -41,6 +41,13 @@ ran in WSL on the laptop.
    before it, and that differs between the float verdict and the judge, so the two runs are no
    longer the same deterministic search. Running the gate with `CERTSEARCH_SEED=0` restores the
    argument for changes 9, 10 and 13; whether that is enough is for the reviewer.
+   **The changes 15 to 18 (2026-12-23, evening, a second Fable session) add to this.** They also
+   need the gate, `chk87`, the level-2 comparison and leaf mode as test runs. Leaf mode uses the
+   new Newton loop and was not run with it at all. Change 18 sits inside the `CERTSEARCH_SEED`
+   switch, so the gate with `CERTSEARCH_SEED=0` runs without it (and without 11 and 12), but with
+   15, 16 and 17; run the gate both ways. Change 18 makes the level-2 tree depend on the order
+   of the search more than before (the benchmark job went from 5,125 to 5,105 solves, same
+   verdict).
 
 ## TODO: wire into the test infrastructure
 
@@ -127,7 +134,9 @@ in the judge, certificates refused by the judge).
 
 Environment: `T14CUTS_M3=1` allows residue splits, `T14CUTS_L2OUT` redirects level-2 output (both
 as in the Python). `CERTSEARCH_THREADS` (default 4) sets the threads of the real-unit tests.
-`CERTSEARCH_TRACE=1` prints every Newton step on stderr.
+`CERTSEARCH_TRACE=1` prints every Newton step on stderr. The switches of the speed changes
+(`CERTSEARCH_SEED`, `_KERN`, `_KNOWN`, `_SEEDMU`, `_LPWIDE`, `_LP2`, `_LPRULE`, `_JUDGE`, and the
+older `_MUSCALE`, `_EARLY`, `_CHOL`) are described with deviations 9 to 18.
 
 Drivers: `drivers/rs_drive2.py`, `rs_fallback.py`, `rs_push.py`, `rs_drive_l2.py` and
 `rs_leafdrive.py` take the arguments of the Python drivers and write the same files. The binary is
@@ -216,6 +225,45 @@ been rerun with them**; on the three benchmark jobs the verdicts are those of th
     does not accept. `CERTSEARCH_JUDGE=exact` skips the fast path at run time. The fast path accepts
     only what the exact function accepts (its own claim; it was reviewed once, not independently),
     and the checker of record for the output is still `../certcheck`.
+
+Speed changes of 2026-12-23, evening (a second Fable session; computed, unreviewed, same model as
+the rest). **Nothing was rerun with them except the three benchmark jobs.**
+
+15. **New Newton loop** (`solve_core2` in `src/model.rs`; `CERTSEARCH_KERN=0` restores the loop of
+    changes 9 to 13). The same schedule, merit function and tests; only the arithmetic is arranged
+    differently: the matrix is assembled as M = -H on its lower triangle, the values of an accepted
+    trial point are kept for the next step, one `ln` per 32 factors, a right-looking Cholesky two
+    columns at a time, one forward solve for the gradient and the equality columns together. The
+    iterates agree with the old loop to rounding, not bit for bit. On the benchmark the numbers of
+    solves, Newton steps, stages and refusals were the same as with the old loop.
+16. **Start program without the artificial columns** (`lp_max` in `src/lp.rs`;
+    `CERTSEARCH_LPWIDE=1` restores the wide tableau). Bland's rule never looks at an artificial
+    column, so the pivots are the same; the point z is solved from the optimal basis and agrees to
+    rounding.
+17. **The second start program is not solved at level 2.** There the auxiliary variable c2 is in no
+    equality and meets only its own two bounds in the program, so the second program repeats the
+    coordinates of the first. `CERTSEARCH_LP2=check` solves it anyway and stops the process if a
+    coordinate differs in any bit: 2,497 of 2,497 equal on the level-2 benchmark job.
+    `CERTSEARCH_LP2=always` solves it as before. Level 1 is unchanged (there A_1 is in an equality).
+18. **Shortcuts for a pattern whose split is already chosen** (`CERTSEARCH_KNOWN`, default on; 0
+    switches all of them off). Such a node needs only "excluded or not".
+    - The solve reports Feasible at the first iterate where every constraint is above 1e-7.
+    - The skip of change 12 also tries the point of the nearest solved ancestor.
+    - At level 2 an earlier point is taken with c2 moved between the two moment constraints and
+      into the new interval where that is possible (`adapt_seed`), for the skip and as a seed.
+
+    A strictly feasible point of the node's model means that no certificate for the node can
+    exist, so the first two cannot lose an exclusion (the argument of change 12; in floats it
+    rests on the margin 1e-7 and on the equality tolerance 1e-11). They change the order of the
+    children and the stored points, and the third also changes the start of some solves, so the
+    tree and the set of certificates are not the same as before. This is this session's
+    argument; nobody has checked it.
+
+Present but off by default: `CERTSEARCH_SEEDMU=1` (a solve seeded with the last point of its own
+pattern starts at the mu where that solve ended; it changes only the path of the solver, has no
+argument of the kind above, and saved about 3% of the Newton steps on the level-2 job) and
+`CERTSEARCH_LPRULE=dantzig` (most negative reduced cost instead of Bland's rule; half the pivots,
+about 0.1 s on the benchmark, but another start point at every node).
 
 Tried and dropped: reporting Feasible as soon as every constraint is positive (doubled the trees,
 the points are poorly centred for the choice of split); loose centring of intermediate stages
@@ -327,12 +375,33 @@ on the level-2 job (1,553 warm starts, 1,048 skipped solves, Newton steps 122k t
 smaller loop changes, about 10%. Verdicts of all three jobs: the same as before. All 4,764
 certificates of the run pass both checkers.
 
-**What is left.** A solve now costs about 150 us of start program and about 16 Newton steps of
-about 25 us (30 variables, 7 constraints with about 330 factors, 2 equalities); the loops are
-short and latency-bound. A further large factor would need fewer solves (smaller trees, or
-certificates of a sibling tried on a node before it is solved) or a different method for the
-node program (for example a direct method on the 7 multipliers of the dual). These change what
-the search does, not only how fast, and were not attempted.
+**Benchmark of the changes 15 to 18** (2026-12-23, evening). The laptop was shared with other
+sessions' test runs, so CPU seconds moved by 10 to 20% between runs of the same binary; the
+instruction counts (`perf stat -e instructions:u`) did not. Fast judge on in every row (the
+scratch build; this branch builds with it off).
+
+| build | A0 | B1 | l2 | total CPU s | instructions | solves (A0 / B1 / l2) |
+|---|---|---|---|---|---|---|
+| changes 9 to 14, measured again | 1.76 | 0.06 | 3.05 | 4.87 | 32.9 G | 2,498 / 13 / 5,125 |
+| plus 15 | 1.34 | 0.06 | 2.00 | 3.40 | 20.3 G | the same |
+| plus 16 and 17 | 1.27 | 0.06 | 1.70 | 3.03 | 18.9 G | the same |
+| plus 18 (the default now), quiet run | 1.40 | 0.07 | 1.57 | 3.09 | 16.7 G | 2,498 / 13 / 5,105 |
+| the same binary, busy laptop | 1.76 | 0.08 | 1.93 | 3.77 | 16.7 G | 2,498 / 13 / 5,105 |
+
+About 9x against the 28.1 s of the first version by CPU seconds in the quieter runs (1.6x
+against changes 9 to 14; 2.0x by instructions). The level-2 job: Newton steps 81,362 to 56,292,
+skipped solves 1,048 to 2,053, start programs' time halved. Verdicts of all three jobs: as before
+(11 / 14 / 160 excluded, A2 = 92 and 93 open). All 4,770 certificates of the final build's run pass
+`certcheck --files` and `certify2.py` (the run before had 4,764; the six more are level-2 leaves).
+
+**What is left, and why 50x is out of reach.** The fast judge alone takes about 0.6 s on the
+benchmark (0.28 + 0.05 + 0.27), and 50x would be 0.56 s for everything. The rest is about 4,800
+excluded leaves, each with a start program (about 100 us), about 16 Newton steps (about 11 us
+each now) and a judge call (about 130 us), plus about 0.6 s of patterns, JSON, hashing and
+allocation. More tuning of the same kind (overhead, a wider Cholesky block) might reach 2.0 to
+2.3 s, 12 to 14x. Beyond that it needs fewer leaves or a cheaper judge; both are design changes
+and were not attempted. The checker of record costs about 3 ms per certificate, about 14 s for
+this benchmark's output, so the search is no longer the larger part.
 
 **This benchmark ran by hand** (profiling during development, one small job at a time). The
 figure that counts must come from a test run, once the harness can start the binary (the TODO

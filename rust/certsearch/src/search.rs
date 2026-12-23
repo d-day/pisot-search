@@ -59,7 +59,7 @@ pub struct Search {
     pub refusals: std::collections::BTreeMap<String, usize>,
     /// start points for the barrier (efficiency only): the last point of each pattern, and the point of the
     /// nearest solved ancestor of the node being searched
-    seeds: HashMap<((u8, u8), Key), Vec<f64>>,
+    seeds: HashMap<((u8, u8), Key), (Vec<f64>, f64)>,
     parent: Option<Vec<f64>>,
 }
 
@@ -263,18 +263,46 @@ impl Search {
                 };
                 let fm = FModel::root(&pat, &rl, a_lo, a_hi, l2.map(|_| (lo, hi)));
                 let t0 = Instant::now();
+                let skey = (self.cls, key.clone());
                 let o = if knob_seed() {
-                    let own = self.seeds.get(&(self.cls, key.clone())).filter(|u| fm.seed_ok(u)).cloned();
+                    let kb = knobs();
                     let known = self.stores.get(&self.cls).map_or(false, |st| st.splits.contains_key(key));
-                    match own {
-                        // the pattern was split before and its earlier point is still strictly feasible here:
-                        // the solve could only report Feasible, and the split is already chosen
-                        Some(u) if known && fm.min_value(&u) > 1e-7 => {
-                            let s = fm.min_value(&u);
+                    // the last point of this pattern, and the point of the nearest solved ancestor, as points
+                    // of this model (None when they are not strictly inside it)
+                    let fit = |u: &Vec<f64>| if kb.known { fm.adapt_seed(u) } else { Some(u.clone()) }.filter(|u2| fm.seed_ok(u2));
+                    let own: Option<(Vec<f64>, f64)> = self.seeds.get(&skey).and_then(|(u, m)| fit(u).map(|u2| (u2, *m)));
+                    let par: Option<Vec<f64>> = if own.is_none() || kb.known { self.parent.as_ref().and_then(|u| fit(u)) } else { None };
+                    // The pattern was split before, and a known point is strictly feasible here: the solve
+                    // could only report Feasible, and the split is already chosen.
+                    let mut skip: Option<(Vec<f64>, f64)> = None;
+                    if known {
+                        if let Some((u, _)) = &own {
+                            let s = fm.min_value(u);
+                            if s > 1e-7 {
+                                skip = Some((u.clone(), s));
+                            }
+                        }
+                        if skip.is_none() && kb.known {
+                            if let Some(u) = &par {
+                                let s = fm.min_value(u);
+                                if s > 1e-7 {
+                                    skip = Some((u.clone(), s));
+                                }
+                            }
+                        }
+                    }
+                    match skip {
+                        Some((u, s)) => {
                             prof::add(&prof::SKIPPED, 1);
                             Out { st: St::Feasible, sol: Some(Sol { u, s, lam: vec![], nu: vec![], mu: 0.0, lex: vec![], early: false }), farkas: None }
                         }
-                        _ => fm.solve_seeded(own.as_deref().or(self.parent.as_deref()), 1.0, 0.15, 1e-10),
+                        None => {
+                            let smu = match &own {
+                                Some((_, m)) if known && kb.seedmu => Some(*m),
+                                _ => None,
+                            };
+                            fm.solve_node(own.as_ref().map(|x| &x.0[..]).or(par.as_deref()), smu, known && kb.known, 1.0, 0.15, 1e-10)
+                        }
                     }
                 } else {
                     fm.solve(1.0, 0.15, 1e-10, false)
@@ -349,7 +377,9 @@ impl Search {
                 }
                 let u = sol.u.clone();
                 if knob_seed() {
-                    self.seeds.insert((self.cls, key.clone()), u.clone());
+                    // the mu of the solve that gave the point (a skipped solve keeps the mu of the earlier one)
+                    let mu = if sol.mu > 0.0 { sol.mu } else { self.seeds.get(&skey).map_or(0.0, |x| x.1) };
+                    self.seeds.insert(skey, (u.clone(), mu));
                 }
                 by = match self.store().splits.get(key).cloned() {
                     Some(b) => b,
