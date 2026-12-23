@@ -455,8 +455,8 @@ def test_dashboard_contract():
     # Compact key/counter sits below the chart caption.
     assert html.index('peak-caption') < html.index('id="heatEventKey"')
     # Existing details remain.
-    for token in ('excluded by branch caps', '▲ L = 4–7',
-                  'each cell = 4 quadrants', 't = half-degree'):
+    for token in ('Excluded by branch caps', '▲ L = 4–7',
+                  'Each cell = 4 quadrants', 't = half-degree'):
         assert token in html, token
 
     if not shutil.which('node'):
@@ -503,7 +503,8 @@ def test_queued_dashboard_decisions():
     assert 'budget_cap_usd' in html and 'No cap is invented' in html
     # Expected-witness marker A+D: gold quadrant, row star, legend.
     assert '.hquad.expected{background:#3b2f0b' in html
-    assert 'expected witness (A17 δ1 L=1, degree 38)' in html
+    assert '★ witness A17δ1' in html
+    assert 'Expected witness A17 δ1 L=1 · degree 38' in html  # full detail in tooltip
     assert 'expected β here' in html and 'exp-star' in html
     assert "cls = expectedFound ? 'cert' : 'expected'" in html
     # Number space: undecided counts abbreviate past 999 (<=4 chars, exact
@@ -515,7 +516,10 @@ def test_queued_dashboard_decisions():
     assert '.heat-row.certified::before{width:5px' in html
     assert 'grid-template-columns:46px repeat(14,minmax(0,1fr)) 40px' in html
     assert '.rowlabel{white-space:nowrap}' in html  # t=17 star stays inline
-    assert '.heat-legend{gap:4px 10px;font-size:10.5px' in html  # mobile legend
+    assert '.heat-legend{gap:3px 8px;font-size:10px' in html  # mobile legend
+    assert '.heat-legend{display:flex;flex-wrap:wrap;gap:5px 12px' in html  # tight legend all sizes
+    for short in ('>E1</span>', '>E2</span>', '>W2</span>', '>excluded</span>'):
+        assert short in html, short
     assert 'function fmtCount(n)' in html
     assert '${fmtCount(undecidedCount)}' in html
     assert 'fmtShort(totSurv)' in html and 'fmtShort(totDead)' in html

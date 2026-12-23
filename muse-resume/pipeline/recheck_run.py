@@ -113,8 +113,9 @@ def group_id(key):
 class Run:
     """Which groups are done, per cell, and what the dashboard is told."""
 
-    def __init__(self, run_dir, planned, cells, shadow, checker_sha, hashes=None, recheck_sha=None):
+    def __init__(self, run_dir, planned, cells, shadow, checker_sha, hashes=None, recheck_sha=None, expected=None):
         self.dir, self.planned, self.cells, self.shadow, self.checker = run_dir, planned, cells, shadow, checker_sha
+        self.expected = expected or {}    # counts of an earlier exact check of this folder, if one is committed
         self.recheck = recheck_sha        # recheck.py: the grouping and the reading of the checker's output
         self.hashes = hashes or {}        # path -> (size, sha256) of the input files, computed once
         self.by_cell = collections.OrderedDict()
@@ -180,7 +181,7 @@ class Run:
         if cell in self.finished or any(i not in self.result for i in idx):
             return
         res = [self.result[i] for i in idx]
-        if any(r['rc'] for r in res):        # never shown as done: the dashboard has no notion of "failed"
+        if any(r['rc'] for r in res):        # never shown as done: no results row; stages.json names it in failed_cells
             self.failed.add(cell)
             return
         row = {'case': cell[0], 't': cell[1], 'delta': cell[2], 'L': cell[3], 'Q_count': 0,
@@ -200,8 +201,9 @@ class Run:
     def _ckpt(self, cell):
         return os.path.join(self.dir, 'ckpt', 'split_%s_%d_%d_%d.json' % cell)
 
-    def write(self, queue_total):
-        """Checkpoint files of changed cells, and the totals (stages.json)."""
+    def write(self, queue_total, result=None):
+        """Checkpoint files of changed cells, and the totals (stages.json). `result` is the run's final
+        verdict ('passed', 'FAILED' or 'stopped'); the page shows it and never works it out from counts."""
         for cell in self.dirty & self.opened - self.finished:
             idx = self.by_cell[cell]
             done = sum(1 for i in idx if i in self.result)
@@ -209,9 +211,28 @@ class Run:
                 'case': cell[0], 't': cell[1], 'delta': cell[2], 'L': cell[3],
                 'subtasks_done': done, 'queue': [0] * (len(idx) - done), 'nodes_total': 0,
                 'surv_count': 0, 'dead_pisots': 0, 'valid_pisots': 0,    # never "found", no survivors
+                'stage': {'check': 1},       # as a certificate check: the page shows it is checking, not searching
                 'groups_failed': sum(1 for i in idx if i in self.result and self.result[i]['rc'])})
         self.dirty.clear()
-        _write(os.path.join(self.dir, 'stages.json'), self.totals(queue_total))
+        _write(os.path.join(self.dir, 'stages.json'), self.stages(result))
+
+    def stages(self, result=None):
+        """What the dashboard reads: the totals, which cells failed, bytes (for the progress), the checker's
+        hash, the counts of the earlier exact check of this folder if there is one, and the final verdict."""
+        def size(i):
+            return sum((self.hashes.get(f) or (os.path.getsize(f), ''))[0] for f in self.planned[i][1])
+        out = self.totals()
+        out.update(work='recheck', checker_sha256=self.checker,
+                   bytes=sum(size(i) for i in range(len(self.planned))),
+                   bytes_done=sum(size(i) for i in self.result),
+                   failed_cells=sorted('%s|%d|%d|%d' % c for c in self.failed))
+        if self.expected.get('certificates') is not None:
+            out['expected_certificates'] = self.expected['certificates']
+        if self.expected.get('claims') is not None:
+            out['expected_claims'] = self.expected['claims']
+        if result:
+            out['result'] = result
+        return out
 
     def totals(self, queue_total=None):
         res = list(self.result.values())
@@ -222,6 +243,16 @@ class Run:
                 'leaf_claims': sum(r['qclaims'][0] for r in res), 'leaf_claims_uncovered': sum(r['qclaims'][1] for r in res),
                 'cells': len(self.by_cell), 'cells_done': len(self.finished), 'sec': round(sum(r['sec'] for r in res), 1),
                 'done': len(res), 'empty': 0, 'found': 0, 'open': 0, 'agree': 0, 'disagree': 0}
+
+
+def expected_counts(folder, path=None):
+    """Counts of the earlier exact check of this --recheck folder (recheck_expected.json), or {}."""
+    path = path or os.path.join(CHECKER_DIR, 'certs', 'recheck_expected.json')
+    try:
+        with open(path) as f:
+            return json.load(f).get(folder or '') or {}
+    except (OSError, ValueError):
+        return {}
 
 
 def crash_result(e):
@@ -266,10 +297,11 @@ def main(argv=None):
         or worker._run_about().refusal(os.path.join(a.run_dir, 'run.json'), a.test_run)
     if refusal:
         raise SystemExit('ERROR: ' + refusal)
-    try:
-        os.remove(os.path.join(a.run_dir, 'recheck_result.json'))   # a resumed run must not show an old verdict
-    except OSError:
-        pass
+    for stale in ('recheck_result.json', 'stages.json'):    # a resumed run must not show an old verdict
+        try:
+            os.remove(os.path.join(a.run_dir, stale))
+        except OSError:
+            pass
     import certify2
     import recheck
     if not os.path.isdir(a.dir):
@@ -307,7 +339,8 @@ def main(argv=None):
     git_sha = worker._git_state(BASE)[0] or os.environ.get('PISOT_TEST_GIT_SHA') or None
     run_file = os.path.join(a.run_dir, 'run.json')
     details = worker.test_run_details(run_file, a.test_run)
-    run = Run(a.run_dir, planned, cells, shadow, checker_sha, hashes, recheck_sha)
+    run = Run(a.run_dir, planned, cells, shadow, checker_sha, hashes, recheck_sha,
+              expected_counts(os.environ.get('PISOT_TEST_RECHECK')))
     worker.write_run_file(run_file, {
         'v': 1, 'run_id': a.test_run, 'work': 'recheck', **details,
         't_min': min(c[1] for c in cells), 't_max': max(c[1] for c in cells),
@@ -320,6 +353,7 @@ def main(argv=None):
           f'{a.workers} workers', flush=True)
     for cell in run.by_cell:
         run.close_if_done(cell)
+    run.write(len(planned))                  # fresh totals at once, without a verdict: hashing took a while
 
     size = {i: sum(os.path.getsize(f) for f in files) for i, (_, files) in enumerate(planned)}
     todo = collections.deque(i for i in range(len(planned)) if i not in run.result)
@@ -379,6 +413,7 @@ def main(argv=None):
     stopped = bool(todo or live)
     out = verdict(run, orphan, checker_sha, inputs_sha, certify2.a1_range, recheck.window_report, recheck_sha)
     _write(os.path.join(a.run_dir, 'recheck_result.json'), out)
+    run.write(len(planned), 'stopped' if stopped else 'passed' if out['passed'] else 'FAILED')
     shadow.emit('run_end', reason='stopped' if stopped else 'done', wall_sec=round(time.time() - t1, 3), stages=out['totals'])
     shadow.close()
     print('recheck run ' + ('stopped' if stopped else 'done') + ': ' + json.dumps(out['totals']), flush=True)

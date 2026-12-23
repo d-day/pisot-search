@@ -115,6 +115,36 @@ class State(unittest.TestCase):
             self.assertEqual((tot['found'], tot['groups_failed'], tot['certificates_failed']), (0, 0, 0))
             self.assertEqual((tot['total'], tot['done']), (3, 3))   # test.sh wait reads these two
 
+    def test_stages_carry_what_the_dashboard_draws_and_the_verdict_only_at_the_end(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as rd:
+            run = self.make(d, rd)
+            run.expected = {'certificates': 30, 'claims': 3}
+            cell = ('A', 14, 0, 8)
+            run.open_cell(cell)
+            run.finish(0, result(certs=10)); run.finish(1, result(rc=1, certs=10, bad_certs=2)); run.write(3)
+            s = json.load(open(os.path.join(rd, 'stages.json')))
+            self.assertEqual(s['work'], 'recheck')
+            self.assertNotIn('result', s)                         # never worked out from the counts
+            self.assertEqual((s['checker_sha256'], s['expected_certificates'], s['expected_claims']), ('sha-a', 30, 3))
+            self.assertEqual((s['bytes'], s['bytes_done']), (1 + 2 + 3, 1 + 2))
+            self.assertEqual(s['failed_cells'], [])               # the cell is not complete yet
+            run.finish(2, result(certs=10)); run.write(3, 'FAILED')
+            s = json.load(open(os.path.join(rd, 'stages.json')))
+            self.assertEqual((s['failed_cells'], s['result'], s['groups_failed']), (['A|14|0|8'], 'FAILED', 1))
+            self.assertFalse(os.path.exists(os.path.join(rd, 'results.jsonl')))
+
+    def test_no_earlier_answer_means_no_expected_counts(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as rd:
+            run = self.make(d, rd)
+            run.write(3)
+            s = json.load(open(os.path.join(rd, 'stages.json')))
+            self.assertNotIn('expected_certificates', s)
+            self.assertNotIn('expected_claims', s)
+        self.assertEqual(rr.expected_counts('t14cuts2/out/root'), {'certificates': 3573077, 'claims': 530})
+        self.assertEqual(rr.expected_counts('t14cuts2/out/hard'), {})
+        self.assertEqual(rr.expected_counts(None), {})
+        self.assertEqual(rr.expected_counts('x', path='/no/such/file'), {})
+
     def test_a_cell_with_a_failed_group_is_never_shown_as_done(self):
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as rd:
             run = self.make(d, rd)

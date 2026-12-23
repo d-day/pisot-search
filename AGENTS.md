@@ -181,14 +181,28 @@ Apply the style to new documents, and to living documents (this file, `README.md
 
 Drew keeps the main session on Sonnet to save credits. Hard work goes to a subagent on a stronger model; the main session does not switch model.
 
-- **Where the rules live:** Drew's user-level `~/.claude/CLAUDE.md` and the subagents `math-fable` (Fable) and `hard-opus` (Opus) in `~/.claude/agents/`. They load in every session, also outside this repository. This section is the in-repo summary.
+- **Where the rules live:** this section and the subagents in [.claude/agents/](.claude/agents/): `math-fable` (Fable), `hard-opus` (Opus) and `hard-opus-5-5` (safety-stop retries).
+- **Permission:** this section is Drew's standing permission to spawn these subagents and to name a costlier model for them.
 - **Sonnet:** implementation from a clear spec, dashboard, tests, docs, ops checks, PR preparation and mechanical edits.
 - **`hard-opus`:** ambiguous debugging, design decisions, code review, and planning anything irreversible or fleet-affecting.
 - **`math-fable`:** new cuts, proof steps, judging a prune, survivor characterisation, and the items in [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md).
 
 ### Cost guard
 
-If the session model is Opus or Fable and the task is simple, or Sonnet would spawn `hard-opus` or `math-fable` for Sonnet-list work, ask first with an `AskUserQuestion` box: a cheaper subagent (recommended), stop so Drew can `/model` switch, or continue. Naming the model ("with opus", "with fable") is consent. If no box is possible, ask in plain text and stop. Full rule: user-level `~/.claude/CLAUDE.md`.
+**Applies when** the session model (named in the system prompt) is Opus or Fable and the task is simple (a question, lookup, explanation, small edit, or anything on the Sonnet list), or when Sonnet would spawn `hard-opus` or `math-fable` for Sonnet-list work.
+
+**Do first:** no tools, no partial answer. Show an `AskUserQuestion` box naming the model and task, with:
+
+1. **Cheaper subagent (recommended):** spawn a subagent with `model: "sonnet"` (`"haiku"` for a trivial lookup) and relay its answer.
+2. **Stop so Drew can switch:** end the turn; Drew runs `/model` and resends. A session cannot switch itself.
+3. **Continue on this model.**
+
+**Rules:**
+
+- **Consent is per task,** including its direct follow-ups. A new unrelated simple task gets a new box.
+- **Explicit override:** Drew naming the model ("with opus", "with fable") is consent; skip the box.
+- **No box available** (tool fails, non-interactive): ask in plain text and stop. Silence is never consent.
+- **No box** for tasks on the `hard-opus` or `math-fable` lists or the triggers below.
 
 ### Always delegate to `math-fable` here
 
@@ -200,6 +214,10 @@ Anything that changes or judges what the search excludes:
 
 ### Rules for delegated work
 
+- **Say it in one line first:** "Delegating to math-fable: <task>, because <reason>." Then spawn it in the foreground.
+- **Give a full brief:** the subagent starts cold. Name the files, the claim or bug, what was already tried, and what to return.
+- **One subagent per question.** Send follow-ups to the same one instead of starting a fresh one.
+- **Mechanical work stays on Sonnet,** even inside a hard task: the subagent decides, Sonnet edits, tests and opens the pull request.
 - **Sonnet never certifies** a proof step or prune on its own; it relays the subagent's verdict and gaps unchanged.
 - **Spot-check before relaying.** Re-check at least one `verified` claim and the highest-stakes claim against the files yourself, using the evidence the subagent cited. A claim that fails goes back to the subagent. Tell Drew which claims were spot-checked and which were not.
   - **Mathematics:** the spot-check confirms that the cited evidence exists and says what the claim says. It is not a certification.
@@ -213,7 +231,7 @@ Anything that changes or judges what the search excludes:
 
 A subagent returns two things: the **result** that was asked for, and a **reasoning record** that lets the main session check it. A bare answer is not enough, because Sonnet relays the verdict and cannot tell a verified claim from a guess.
 
-- **Built into the agents.** `hard-opus`, `hard-opus-5-5` and `math-fable` carry this rule in their own files (`~/.claude/agents/`), so the brief need not repeat it. For any other agent type, copy this section into the brief: a subagent starts cold and does not read this file.
+- **Built into the agents.** `hard-opus`, `hard-opus-5-5` and `math-fable` carry this rule in their own files (`.claude/agents/`), so the brief need not repeat it. For any other agent type, copy this section into the brief: a subagent starts cold and does not read this file.
 - **Result first.** The output asked for, in the shape asked for, before any reasoning.
 - **Then a `## Reasoning` section with these five parts, in this order:**
   1. **Claims.** Each conclusion as one numbered line.
