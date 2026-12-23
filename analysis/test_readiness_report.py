@@ -137,6 +137,14 @@ class ReadinessReportTest(unittest.TestCase):
         self.assertIn('1 cells have no result', text)
         self.assertIn('1 of its 1 cells were never claimed again', text)
 
+    def test_crash_that_held_nothing_fails(self):
+        self.good_fleet()
+        shutil.rmtree(os.path.join(self.tmp, 'cra'))
+        self.f.node('cra', [(0, 'run_start', {'workers': 2}), (900, 'subtask_attempt', attempt(400))], [])
+        text, ok = rr.report(self.tmp, ledger=self.f.ledger)
+        self.assertFalse(ok)
+        self.assertIn('takeover was not tested', text)
+
     def test_slow_takeover_fails(self):
         self.good_fleet()
         text, ok = rr.report(self.tmp, ledger=self.f.ledger, lease_ttl=200)
@@ -177,7 +185,8 @@ class ReadinessArgsTest(unittest.TestCase):
             readiness.main(argv)
 
     def test_needs_three_different_nodes_and_work(self):
-        self.refused(['--nodes', 'a,b', '--run-id', 'r', '--t', '12'])
+        self.refused(['--nodes', 'a', '--run-id', 'r', '--t', '12'])
+        self.refused(['--nodes', 'a,b,c,d', '--run-id', 'r', '--t', '12'])
         self.refused(['--nodes', 'a,a,b', '--run-id', 'r', '--t', '12'])
         self.refused(['--nodes', 'a,b,c', '--run-id', 'r'])
 
@@ -203,6 +212,20 @@ class ReadinessArgsTest(unittest.TestCase):
         ops.start = lambda node: (_ for _ in ()).throw(SystemExit(f'{node}: did not start'))
         ops.step('resume', 'n1')
         self.assertEqual(ops.plan['failed_steps'][0]['node'], 'n1')
+
+    def test_two_nodes_the_crash_comes_last(self):
+        self.refused(['--nodes', 'a,b', '--run-id', 'r', '--t', '12', '--stop-at', '10', '--crash-at', '11'])
+
+    def test_two_nodes_are_accepted_and_share_every_role(self):
+        seen = {}
+        orig = readiness.Ops.run
+        readiness.Ops.run = lambda self: seen.update(roles=self.a.roles, nodes=self.a.nodes) or 0
+        try:
+            readiness.main(['--nodes', 'a,b', '--run-id', 'r', '--t', '12', '--stop-at', '12', '--crash-at', '20'])
+        finally:
+            readiness.Ops.run = orig
+        self.assertEqual(seen['roles'], ('a', 'b', 'b'))
+        self.assertEqual(seen['nodes'], ['a', 'b'])
 
 
 class ShortLeaseReportTest(ReadinessReportTest):
