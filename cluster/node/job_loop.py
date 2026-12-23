@@ -158,7 +158,9 @@ class Loop:
             log('no job to run')
         else:
             env = J.job_env(self.env, self.node, self.store.uri, job)
-            log(f'starting {job["id"]}: t={job["t_min"]}..{job["t_max"]}, '
+            what = (f'program {job["program"][0]} from {job["code"]}' if job['program']
+                    else f't={job["t_min"]}..{job["t_max"]}')
+            log(f'starting {job["id"]}: {what}, '
                 f'{"proof" if job["proof"] else "test"}, priority {job["priority"]}')
         self.job, self.asked, self.passed_on = job, False, False
         self.child = subprocess.Popen(['bash', os.path.join(HERE, 'run.sh')], env=env,
