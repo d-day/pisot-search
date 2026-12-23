@@ -202,6 +202,8 @@ def cmd_run(a):
     argv += ['--searcher', a.searcher]
     for kv in a.enum_q or []:
         argv += ['--enum-q', kv]
+    if a.wake:
+        argv += ['--wake', str(a.wake)] + (['--yes'] if a.yes else []) + (['--dry-run'] if a.dry_run else [])
     if a.jobs:
         argv = ['--jobs', a.jobs] + argv
     return jobcmd.main(argv)
@@ -252,6 +254,9 @@ def main(argv=None):
     p.add_argument('--series', required=True)
     p.add_argument('--by')
     p.add_argument('--priority', type=int, default=0)
+    p.add_argument('--wake', type=int, metavar='N', help='then start up to N nodes (docs/JOBS.md)')
+    p.add_argument('--yes', action='store_true')
+    p.add_argument('--dry-run', action='store_true')
     p = sub.add_parser('report', help='answers, search size and cost of a finished evaluation')
     p.add_argument('id')
     p.add_argument('--ledger', help='address of the cost ledger, s3://<bucket>/cost')

@@ -151,6 +151,21 @@ class Run(unittest.TestCase):
         with self.assertRaises(SystemExit):
             ev.main(['--jobs', 's3://b/queue/jobs', 'run', 'cut-1', '--what', 'w', '--learn', 'l', '--series', 's'])
 
+    def test_wake_is_passed_on_only_when_asked_for(self):
+        import job
+        seen = []
+        real, job.main = job.main, lambda argv: seen.append(argv) or 0
+        base = ['--jobs', 's3://b/queue/jobs', 'run', 'cut-1', '--searcher', 'abc', '--what', 'w', '--learn', 'l',
+                '--series', 's']
+        try:
+            ev.main(base)
+            ev.main(base + ['--wake', '2', '--dry-run'])
+        finally:
+            job.main = real
+        self.assertNotIn('--wake', seen[0])
+        self.assertEqual(seen[1][seen[1].index('--wake') + 1], '2')
+        self.assertIn('--dry-run', seen[1])
+
     def test_run_adds_one_test_job_for_the_reference_cells(self):
         import job
         seen = []
