@@ -358,3 +358,14 @@ mathematics; saving is a conjecture).**
   I have not checked how it is exercised); (3) run one small cell in modes A1, B0 and A1B0 and compare
   node counts, for example t = 11, L = 6 (shared run: 20,229 core-seconds, so at most about 11
   core-hours for the two extra runs, probably far less).
+
+### 8.2 C6 measured: dead end (2026-12-23, recorded by Drew's decision)
+
+*Added by the main session, not by Fable.* Step 1: the ledger confirms B13 δ0 L7–L8 read the A1B0 cache
+(`qcache_hit`, 0 own nodes); at L4–L6 B13 δ0 built its own B0 tree as well. Step 2: mode `A1` is implemented at
+every prune site of `enum_q.c` and its tests already run as half of every `A1B0` decision, but the search never
+selects it, and its own |Q(0)|, |Q(4)| floor (⌊0.5/F0⌋ + 1, capped at 2 in `A1B0`) has never run on proof work.
+Step 3 (test runs on one node, same code): t = 11 L6 separate trees took 2,029 core-s against 2,364 for the
+shared tree (−14%, with 8.5% more nodes); the pure `A1` tree alone took 1,144 core-s with 0 lines, so the premise
+that it is small fails. Numbers: `C6_STEP3.md`. Drew stopped C6 here as a dead end; it is listed in
+`docs/archive/README.md`.
