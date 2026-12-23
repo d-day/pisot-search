@@ -203,7 +203,17 @@ def dur(sec):
     return '%dh%02dm' % (sec // 3600, sec % 3600 // 60) if sec >= 3600 else '%dm%02ds' % (sec // 60, sec % 60)
 
 
-def commit():
+def commit(out=None):
+    """The commit the suite runs from. A program job's checkout has no .git, but the harness writes the
+    commit to program.json next to the output folder, so that comes first; then git; '' if neither."""
+    if out:
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(out)), 'program.json')) as f:
+                sha = str(json.load(f).get('sha', ''))
+            if len(sha) == 40 and all(c in '0123456789abcdef' for c in sha):
+                return sha
+        except (OSError, ValueError, AttributeError):
+            pass
     for var in ('PISOT_CODE',):
         top = os.environ.get(var)
         if top:
@@ -381,7 +391,7 @@ def main(argv=None):
     failed = [s.name for s in steps if not done[s.name]['ok']]
     verdict = 'PASSED' if not failed else 'FAILED'
     write_json(os.path.join(out, 'summary.json'), {
-        'verdict': verdict, 'steps': len(steps), 'failed': failed, 'suites': sorted(suites), 'commit': commit(),
+        'verdict': verdict, 'steps': len(steps), 'failed': failed, 'suites': sorted(suites), 'commit': commit(out),
         'binaries': {k: {'path': v, 'sha256': sha(v)} for k, v in bins.items()},
         'seconds': round(sum(done[s.name].get('sec', 0) for s in steps), 1), 'status': 'computed, unreviewed'})
     log('%s: %d steps, %d failed%s' % (verdict, len(steps), len(failed), (' (' + ', '.join(failed) + ')') if failed else ''))

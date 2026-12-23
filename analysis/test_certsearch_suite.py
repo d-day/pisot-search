@@ -134,6 +134,22 @@ class Suite(unittest.TestCase):
         self.assertTrue(any(c.endswith('seed=-') for c in self.calls()))
         self.assertIn('PASSED', p.stdout)
 
+    def test_the_commit_comes_from_program_json_next_to_the_output_folder(self):
+        # a program job's checkout has no .git; the harness records the commit in program.json
+        sha = 'a3ed928dff3aac3c898ceaf6bfcdbbd0515f21fc'
+        with open(os.path.join(self.dir, 'program.json'), 'w') as f:
+            json.dump({'ref': 'runs/x', 'sha': sha}, f)
+        self.assertEqual(self.run_suite().returncode, 0)
+        self.assertEqual(self.summary()['commit'], sha)
+
+    def test_a_bad_commit_in_program_json_is_not_used(self):
+        with open(os.path.join(self.dir, 'program.json'), 'w') as f:
+            json.dump({'sha': 'not-a-commit'}, f)
+        self.assertNotEqual(suite.commit(self.out), 'not-a-commit')
+        with open(os.path.join(self.dir, 'program.json'), 'w') as f:
+            f.write('{torn')
+        self.assertNotEqual(suite.commit(self.out), '{torn')
+
     def test_a_real_unit_excluded_fails_the_suite_but_not_the_job(self):
         p = self.run_suite(env={'FAKE_BAD': 'unit'})
         self.assertEqual(p.returncode, 0, 'a FAILED verdict is not an error of the job (no retry)')

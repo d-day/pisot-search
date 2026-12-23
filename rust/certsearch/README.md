@@ -77,16 +77,23 @@ python3 cluster/ops/job.py list                       # progress; `show` prints 
 | `bench-*` | three search jobs (A0 L=7, B1 L=7, level 2 B1 L=6), with and without `CERTSEARCH_SEED=0` | excluded counts 11, 14, 160 and survivors none, none, [92, 93] (the by-hand runs of 2026-12-23; Python agreed on the third) |
 | `check-bench*` | every certificate of those jobs through `rust/certcheck` | all pass |
 
-- **Output** (in `{out}`, copied to S3 by the job runner): `rows.jsonl` one flushed row per step,
-  `logs/<step>.log`, and at the end `summary.json` with the verdict PASSED or FAILED, the commit
-  and the sha256 of both binaries. A FAILED verdict still ends with exit 0: starting again would
-  change nothing, and a job that exits non-zero is retried.
+- **The node needs `m4`, a C compiler, `make` and `curl`** (GMP, for the `rug` crate).
+  - New nodes get them from `cluster/node/bootstrap.sh`.
+  - On an older node the job fails at once with "m4 is missing", three times, and `job.py list`
+    says GIVEN UP. That happened on aws-east1 on 2026-12-23.
+  - The job runs without sudo. Install them once by hand (`sudo apt-get install -y m4 gcc make
+    curl`), then run `job.py start <id> --retry`.
+- **Output** (in `{out}`, copied to S3 by the job runner):
+  - `rows.jsonl`: one flushed row per step; `logs/<step>.log`.
+  - `summary.json` at the end: the verdict PASSED or FAILED, the sha256 of both binaries, and the
+    commit (read from the runner's `program.json`, as the checkout on the node has no `.git`).
+  - A FAILED verdict still ends with exit 0: starting again would change nothing, and a job that
+    exits non-zero is retried.
 - **Progress:** a line about every 60 s with steps done, time so far and an ETA from the steps so
   far. The first row (`selftest`) comes within seconds.
 - **Abandon condition:** a step that runs longer than 30 minutes (`--step-min`) is stopped and
-  fails. The whole suite is not expected to take more than a few minutes on a node: on the laptop
-  the gate took under a minute and the benchmark jobs seconds, before the second round of speed
-  changes. The first run measures it.
+  fails. The first run on a node (32 cores) took 27 s of suite time, plus a few minutes for the
+  first Rust install and build.
 - **Stop and start again:** a stopped job keeps its rows and skips the steps that have one, a
   failed step included.
 - **What it does not cover:** the comparisons with Python results (`chk87`, level 2 against 16
@@ -106,7 +113,9 @@ Left from the earlier list:
 - [ ] **Drivers `drivers/rs_*.py`.** Not used by the suite. Decide whether the harness replaces them.
 - [x] **Where the binary comes from.** Built on the node from the commit by `rust/build.sh`.
 - [x] **The checker too.** `test.sh --certs` (PR #191) for a folder; the suite checks its own output.
-- [ ] **Repeat the gate as a test run.** Written, not yet started: starting it needs a node (Drew).
+- [x] **Repeat the gate as a test run.** Run once as the program job `certsearch-gate-1` on aws-east1
+      on 2026-12-23 (a3ed928): 30 steps, none failed, 27 s of suite time. That was the first time
+      the pass rules met the real binaries. Computed, unreviewed.
 - [ ] **Repeat the comparisons as test runs** (`chk87`, level 2, leaf mode): the Python sample must
       go in the repository or on a node first.
 - [ ] **Record a notable run** as a screenshot or GIF in `docs/assets/`.
