@@ -55,15 +55,20 @@ Drew follows all work on the dashboard. A test he cannot see there is a test he 
 
 ### What the dashboard can show
 
-Anything that runs the searcher or the verifier on cells, slices or survivors. That covers:
+Anything that searches, verifies or cuts over the Pisot search grid: its cells, slices or survivors. Which program does it does not matter: `enum_q`, `worker.py`, a new cut, a certificate search, a prototype in a scratch folder, or a port to another language. That covers:
 
 - **Searches and reruns:** any `enum_q` or `worker.py` run, including a rerun of a few slices to check a fix.
 - **Comparisons:** output parity between two builds, and node-count or speed comparisons.
 - **Benchmarks and timing:** anything that measures nodes per second, wall time or an ETA.
 - **Fleet behaviour:** stealing, splitting, timers, draining and updates.
+- **Cuts and certificates:** trying a new cut, exclusion or certificate search across cells.
+- **Survivor sets:** any check over a set of survivors. Use the checker run, `test.sh <node> start --survivors <file>` ([docs/TEST_RUNS.md](docs/TEST_RUNS.md), "Try the checker on known survivors").
 
-Run these as a test run ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)) or a job ([docs/JOBS.md](docs/JOBS.md)), on the PC's own node or on cluster nodes. Do not run them with one-off scripts in a shell. If neither a test run nor a job can express the work, stop and tell Drew what is missing; do not fall back to a script.
+Run these as a test run ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)) or a job ([docs/JOBS.md](docs/JOBS.md)), on the PC's own node or on cluster nodes. Do not run them with one-off scripts in a shell.
 
+- **The five dashboard nodes:** `local-pc`, `aws-east1`, `aws-east2`, `aws-west2` and `gcs-cent1`.
+- **A tool the harness cannot run yet:** wiring it into the test run comes first, as its own small pull request. Stop, tell Drew what is missing and propose the wiring; do not fall back to a script.
+- **Pictures for the repository:** the dashboard is also where the project's screenshots and GIFs come from. Record notable runs into `docs/assets/`, as `checker-run.gif` was.
 - **Start every test run with `cluster/ops/test.sh`** (jobs: `cluster/ops/job.py`). Never put a node in test mode yourself, by writing its `test.env` or a systemd drop-in or by running your own driver script. A node in test mode does show on the dashboard, but that route skips the harness's answer check, `report.md` and result copy.
 - **Re-read this section before every new test,** also when continuing earlier work. A driver script left over from an earlier run is not a reason to skip the harness.
 - **Stops and restarts:** stop with `test.sh <node> end`, then `test.sh <node> start` again with the same `--run-id`: the run resumes where it stopped. Repeat for several stops.
@@ -86,11 +91,32 @@ If a run grows past its estimate, say so when you notice. Do not let a five-minu
 These run locally without a proposal:
 
 - **Unit tests and repository checks:** `make test` and `make check`. That includes the tests inside `make test` that build `enum_q` and run it for a few seconds.
-- **Work with no searcher or verifier in it:** for example a Python script that checks an inequality.
+- **Work that does not run over the grid:** for example a Python script that checks one inequality. A script that applies a cut or a check across cells or survivors does run over the grid, so it is a test run.
 
 ### Records
 
 Record benchmarks in the history file (`analysis/bench_history.py`), so later versions have something to be compared with. A test run can also swap in another commit's searcher or verifier.
+
+### Long runs: partial results and an abandon rule
+
+Anything that may run longer than about 10 minutes (600 s) shows partial results while it runs. That lets an agent look at the run and stop one that will not pay off, instead of waiting for the end.
+
+**When building the software:**
+
+- **Emit as you go.** Append one line per finished unit (cell, slice or batch) to the results file and flush it. Never hold results until the whole run finishes.
+- **Report progress.** About every 60 s, write one status line: units done and total, elapsed time, an ETA from the rate so far, and the diagnostic counters.
+- **First result early.** The first partial result must arrive within about 2% of the expected time. Show it on a small input in the pull request.
+- **Keep what was emitted.** Stopping must not lose emitted rows. A run with the same `--run-id` resumes where it stopped.
+- **Use the existing route.** Write rows where `test.sh wait` and the dashboard already read them ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)). Do not invent a second log format.
+
+**When running it:**
+
+- **State the abandon rule in the proposal.** For a run expected to take longer than 10 minutes, add to the proposal the checkpoint times (for example at 5% and 25% of the estimate), what you will read, and the condition that means stop.
+- **Example conditions:** projected total over 1.5 times the estimate, a rate below a stated floor, the first units all returning the same result, or projected cost over the budget. Drew's choice approves the rule with the test.
+- **Read the partials at each checkpoint.** Say in one line what you saw: units done, rate, new ETA against the estimate. Do not wait for the end.
+- **Stop when the condition is met.** End the run you started (`test.sh <node> end`), keep its partial results, and tell Drew what the rule saw. Do not stop runs you did not start.
+- **Any other change needs Drew.** Stopping for a reason outside the approved rule, or continuing past a met condition, is his call. Ask.
+- **Partial is not proof.** Rows from an abandoned run count for nothing toward the proof. Do not count unfinished cells as ruled out.
 
 ## Human approval
 
@@ -171,8 +197,27 @@ Anything that changes or judges what the search excludes:
 ### Rules for delegated work
 
 - **Sonnet never certifies** a proof step or prune on its own; it relays the subagent's verdict and gaps unchanged.
+- **Spot-check before relaying.** Re-check at least one `verified` claim and the highest-stakes claim against the files yourself, using the evidence the subagent cited. A claim that fails goes back to the subagent. Tell Drew which claims were spot-checked and which were not.
+  - **Mathematics:** the spot-check confirms that the cited evidence exists and says what the claim says. It is not a certification.
 - **Independence:** Fable wrote items 6, 9 and 10 in `docs/FABLE_REVIEW.md`, so `math-fable` cannot be their independent reviewer. Use `hard-opus` or ASTRA.
 - **Safety stops:** retry the same task once on the previous revision of the model, with the vocabulary note at the top of this file in the brief. Never retry on a stronger model or a newer revision.
   - **Opus 5.6:** retry on Opus 5.5 (subagent `hard-opus-5-5`).
   - **Sonnet 5.6:** retry on Sonnet 5.5. The main session cannot switch itself, so it asks Drew to switch.
   - **Fable:** no earlier revision; retry on Opus 5.5.
+
+### Subagent reports: result plus structured reasoning
+
+A subagent returns two things: the **result** that was asked for, and a **reasoning record** that lets the main session check it. A bare answer is not enough, because Sonnet relays the verdict and cannot tell a verified claim from a guess.
+
+- **Built into the agents.** `hard-opus`, `hard-opus-5-5` and `math-fable` carry this rule in their own files (`~/.claude/agents/`), so the brief need not repeat it. For any other agent type, copy this section into the brief: a subagent starts cold and does not read this file.
+- **Result first.** The output asked for, in the shape asked for, before any reasoning.
+- **Then a `## Reasoning` section with these five parts, in this order:**
+  1. **Claims.** Each conclusion as one numbered line.
+  2. **Evidence.** For each claim, the file and line, command and output, or measured number behind it.
+  3. **Confidence.** For each claim, one of `verified` (checked directly, evidence shown), `inferred` (follows from verified claims, say which) or `guess`.
+  4. **Rejected.** Alternatives considered and why each was dropped. Write "none considered" if so.
+  5. **Not checked.** What was assumed or skipped, and what would settle it.
+- **No upgrading.** A claim is not `verified` because it sounds right. The main session passes the confidence levels on to Drew unchanged.
+- **Keep it short.** One line per item. This is a record to check, not a narrative of the work.
+- **Mathematics:** a proof or derivation keeps its connected prose inside the claims and evidence parts. See the exception under Writing.
+  - **Confidence scale:** for mathematical claims use the README's claim levels (`proven`, `computer-assisted`, `measured`, or `unchecked`) instead of `verified`, `inferred` and `guess`.

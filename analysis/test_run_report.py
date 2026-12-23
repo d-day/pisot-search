@@ -9,7 +9,9 @@ how fast it went and what it cost. It compares with the latest run of the same
 work in benchmarks/history.jsonl.
 
 Answers: a search run is compared with the committed ledger (check_test_run.py); a
-checker run with the answers known before (check_run.py). Cost is the node's spend
+checker run with the answers known before (check_run.py); a certificate-check run
+(certcheck_run.py) passes when every certificate passed, every claim is covered and,
+with PISOT_TEST_CERTCHECK_MODE=both, the fast and exact checkers never disagreed. Cost is the node's spend
 from the start of the run to now, from cost_state.json; run.sh saves the starting
 value as cost_start.json. Hostnames are left out: the repository is public.
 """
@@ -81,6 +83,30 @@ def _answers_survivors(stages):
     return lines, not (s.get('disagree') or s.get('open'))
 
 
+def _answers_certs(stages):
+    s = stages or {}
+    uncovered = (s.get('claims_uncovered') or 0) + (s.get('leaf_claims_uncovered') or 0)
+    lines = [f"* Groups checked: {_num(s.get('done'))} of {_num(s.get('total'))} "
+             f"({_num(s.get('cells_done'))} of {_num(s.get('cells'))} cells).",
+             f"* Certificates: {_num(s.get('certs'))} checked, {_num(s.get('certs_failed'))} failed.",
+             f"* Claims: {_num(s.get('claims'))} root claims ({_num(s.get('claims2'))} of them level 2) and "
+             f"{_num(s.get('leaf_claims'))} leaf claims; {_num(uncovered)} uncovered.",
+             f"* Least negative proved bound: {s.get('worst') or 'none'}.",
+             f"* Checker's verdict: **{s.get('result') or 'not finished'}**."]
+    if s.get('fast_path'):
+        lines.append(f"* {s['fast_path']}")
+    if s.get('certs_failed') or uncovered or s.get('failed_groups'):
+        lines.append(f"* **Failed groups: {', '.join(s.get('failed_groups') or []) or '?'}. "
+                     'See `certcheck.out` and the `LOOK:` lines in worker.log.**')
+    if s.get('orphans'):
+        lines.append(f"* **Claims whose certificate files are not in the folder:** {s['orphans']}")
+    if s.get('disagree'):
+        lines.append('* **The fast and exact checkers disagreed: `FASTBUG` lines in worker.log.**')
+    good = (s.get('result') == 'passed' and not s.get('disagree') and not s.get('certs_failed')
+            and not uncovered and s.get('done') == s.get('total'))
+    return lines, good
+
+
 def _baseline(row, history):
     """The latest earlier run in the history with the same work and lines."""
     same = [r for r in bh._lines(history) if r['run'] != row['run'] and r.get('t') == row['t']
@@ -92,6 +118,7 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
     run = _json(os.path.join(run_dir, 'run.json')) or {}
     row = bh.summarize(run_dir)
     survivors = run.get('work') == 'survivors'
+    certs = run.get('work') == 'certs'
     finished = os.path.exists(os.path.join(run_dir, 'finished')) or row['complete']
     ended = ''
     try:
@@ -100,7 +127,8 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
     except OSError:
         pass
     status = 'finished' if finished else (ended or 'not finished')
-    what = 'checker run' if survivors else f"search, t={row['t'][0]}..{row['t'][1]}"
+    what = ('checker run' if survivors else 'certificate check' if certs
+            else f"search, t={row['t'][0]}..{row['t'][1]}")
     started = run.get('started_ts')
     when = (datetime.datetime.fromtimestamp(started, datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
             if started else row['date'])
@@ -113,19 +141,30 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
            + (f"; verifier from {row['verifier']}" if row.get('verifier') else '') + '.',
            f"* Machine: {row['cpu'] or '?'}, {row['vcpus'] or '?'} cores, {row['workers'] or '?'} workers.",
            ]
-    if survivors:
+    if certs:
+        out.append(f"* Certificates in `{run.get('certs')}`, checker mode {run.get('certcheck_mode') or 'fast'}, "
+                   f"{row['cells']} cells.")
+    elif survivors:
         out.append(f"* Survivors from `{run.get('survivors')}`, LLL budget {_num(run.get('max_nodes'))} nodes, "
                    f"short walk caps {run.get('walk_caps') or 'as in recertify.py'}.")
     else:
         out.append(f"* Cells: {row['cells']}, caps {row.get('caps') or '?'}, split timer {row.get('timer_sec') or '?'} s.")
     out += ['', '## Answers', '']
-    lines, good = (_answers_survivors(_json(os.path.join(run_dir, 'stages.json'))) if survivors
-                   else _answers_search(run_dir, partial=not finished))
+    if certs:
+        lines, good = _answers_certs(_json(os.path.join(run_dir, 'stages.json')))
+    else:
+        lines, good = (_answers_survivors(_json(os.path.join(run_dir, 'stages.json'))) if survivors
+                       else _answers_search(run_dir, partial=not finished))
     out += lines
     out += ['', '## Speed', '',
             f"* Wall time {_dur(row['wall_sec'])}; {_num(row['search_sec'], 1)} s of work on all cores.",
             ]
-    if not survivors:
+    if certs:
+        st = _json(os.path.join(run_dir, 'stages.json')) or {}
+        if row['search_sec']:
+            out.append(f"* {_num((st.get('certs') or 0) / row['search_sec'])} certificates per second "
+                       f"({_num((st.get('bytes_done') or 0) / 1e6)} MB of certificate files).")
+    elif not survivors:
         out.append(f"* {_num(row['nodes'])} search nodes in {_num(row['pieces'])} pieces; "
                    f"{_num(row['timeouts'])} timed out ({_num(row['lost_sec'], 1)} s lost).")
         out += ['', '| t | Cells done | Nodes | Seconds |', '|---|---|---|---|']
@@ -137,7 +176,7 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
         n, nodes, secs = bh.compare(base, row)
         out += ['', f"Against {base['run']} ({base['date']}, code {base.get('searcher') or base.get('code')}"
                 f"{', verifier ' + base['verifier'] if base.get('verifier') else ''}), on the {n} cells both finished:"]
-        if not survivors:
+        if not (survivors or certs):
             out.append(f'* Nodes: {_num(nodes[0])} then, {_num(nodes[1])} now ({_change(*nodes, 'more', 'fewer')}).')
         out.append(f'* Seconds, all cores: {_num(secs[0], 1)} then, {_num(secs[1], 1)} now ({_change(*secs, 'more', 'less')}).')
         if base.get('cpu') != row.get('cpu'):
@@ -148,6 +187,7 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
         out += ['', '## Cost', '', f"* About ${cost1['cum_usd'] - cost0['cum_usd']:.3f} of node time while it ran."]
     out += ['', '## Files', '', '`results.jsonl`, `shadow_ledger.jsonl`, `run.json`'
             + (', `survivors.jsonl`, `stages.json`' if survivors else '')
+            + (', `groups.jsonl`, `certcheck.out`, `stages.json`' if certs else '')
             + ' in the run folder. Add it to the history: `python3 analysis/bench_history.py add --run-dir <folder>`.']
     return '\n'.join(out) + '\n', good
 

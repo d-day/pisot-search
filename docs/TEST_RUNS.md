@@ -239,6 +239,42 @@ the 4 case B survivors the walk used to settle.
 
 The proof's caps are unchanged; changing them is a separate decision.
 
+## Check a folder of certificates
+
+A certificate-check run gives a folder of root-coordinate certificates
+(`analysis/root_coordinate_cuts`, PR #184) to the Rust checker in `rust/certcheck-fast`, built
+on the node from the run's commit:
+
+```
+./test.sh local-pc start --certs ~/t14port/portsample/chk87 --what ... --learn ... --series ...
+./test.sh gcs-cent1 start --certs /home/<user>/t14run/t14cuts2/out/root --set PISOT_TEST_CERTCHECK_MODE=both ...
+```
+
+* **The folder** is on the node's own disk: an absolute path or `~/...`. The certificates are
+  not in the repository; the full set is still on the nodes that made them.
+* **The checker** is built by `rust/build.sh` the first time: it installs Rust (pinned) and
+  builds GMP, about 1 GB under `<data>/rust` and a few minutes. Later runs reuse the build. The
+  node needs `m4` and `gcc` (`cluster/node/bootstrap.sh`; `rust/build.sh` installs `m4` itself
+  where `sudo` allows).
+* **`PISOT_TEST_CERTCHECK_MODE`:** `fast` (default) is the fast checker, which hands every record it
+  cannot decide to the exact one; `exact` turns the fast path off (the exact verdicts alone), for
+  speed comparisons; `both` runs both on every record and counts disagreements, a parity check at the
+  exact checker's speed.
+* **Cells:** the checker works one group (t, case, L, mask) at a time. A group belongs to the
+  cell (case, t, delta, L): `root_t14_A0_L7_m0_...` is cell `A14.0.7`, `leaf_t12_B1_L4_...` is
+  `B12.1.4`. A cell turns green when all its groups are checked. The dashboard shows the run as a
+  checker run with one stage, "Check".
+* **Progress:** one line per finished group in `groups.jsonl`, and in `worker.log` a line about
+  every minute with groups, cells and megabytes done and an ETA from the megabytes so far. A
+  group is reported when it is finished, so one very large group shows nothing until its end.
+* **Stops:** a stopped run resumes with the groups it had not finished; the least negative bound
+  of the finished groups is carried on, so the final one is the same as in one go.
+* **Answers:** `report.md` says how many certificates and claims passed, the least negative
+  proved bound, the checker's verdict and, with `both`, the disagreements. A failed group shows
+  as `LOOK:` in `worker.log`; the checker's own report is `certcheck.out`.
+* **Not a proof run:** like every test run it counts toward nothing, and the certificates are
+  still unreviewed (see `rust/certcheck-fast/README.md`).
+
 ## Benchmark history
 
 `benchmarks/history.jsonl` has one line per benchmark: versions, processor, wall time, and the
