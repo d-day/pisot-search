@@ -44,3 +44,6 @@ cluster/ops/clusters/*.env
 **/q_search_checkpoint_tr*/
 muse-resume/pipeline/stage2_results_shard*.jsonl
 speculative/
+
+# Rust build folders (rust/build.sh builds outside the repository; a by-hand cargo build lands here)
+rust/*/target/
