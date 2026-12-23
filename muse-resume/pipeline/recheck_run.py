@@ -15,8 +15,11 @@ input file), groups.jsonl (one line per finished group; a restart skips a group 
 the checker are the same) and recheck_result.json (the totals, the window report and the verdict).
 
 A failed certificate is an answer, not a crash: the exit code is still 0, and the verdict says FAILED.
-Exit codes: 0 every group ran, 75 stopped, 2 refused (bad folder, no files, hash mismatch, claims
-without certificate files). Nothing here counts toward the proof.
+A cell whose groups did not all pass gets no row in results.jsonl, so it never shows as done.
+Exit codes: 0 every group ran, 75 stopped, 1 refused (bad folder, no files, hash mismatch, claims without
+certificate files: run.sh treats that like any worker crash) or the pool broke (a worker process died, for
+example out of memory: nothing is recorded for the groups it held, so a restart redoes them).
+Nothing here counts toward the proof.
 """
 import argparse
 import collections
@@ -110,18 +113,21 @@ def group_id(key):
 class Run:
     """Which groups are done, per cell, and what the dashboard is told."""
 
-    def __init__(self, run_dir, planned, cells, shadow, checker_sha):
+    def __init__(self, run_dir, planned, cells, shadow, checker_sha, hashes=None):
         self.dir, self.planned, self.cells, self.shadow, self.checker = run_dir, planned, cells, shadow, checker_sha
+        self.hashes = hashes or {}        # path -> (size, sha256) of the input files, computed once
         self.by_cell = collections.OrderedDict()
         for i, (key, files) in enumerate(planned):
             self.by_cell.setdefault(cells[i], []).append(i)
         self.result = {}                 # index -> the group's answer
-        self.finished, self.opened, self.dirty = set(), set(), set()
+        self.finished, self.opened, self.dirty, self.failed = set(), set(), set(), set()
         self.groups_path = os.path.join(run_dir, 'groups.jsonl')
         self._resume()
 
     def _stamp(self, files):
-        return [[os.path.basename(f), os.path.getsize(f)] for f in files]
+        """Name, size and sha256 of every file of a group (the claims file made for it too): a group
+        is reused on resume only if its content is the same, not just its name and size."""
+        return [[os.path.basename(f), os.path.getsize(f), (self.hashes.get(f) or (0, sha256_of(f)))[1]] for f in files]
 
     def _resume(self):
         index = {group_id(key): i for i, (key, _) in enumerate(self.planned)}
@@ -173,6 +179,9 @@ class Run:
         if cell in self.finished or any(i not in self.result for i in idx):
             return
         res = [self.result[i] for i in idx]
+        if any(r['rc'] for r in res):        # never shown as done: the dashboard has no notion of "failed"
+            self.failed.add(cell)
+            return
         row = {'case': cell[0], 't': cell[1], 'delta': cell[2], 'L': cell[3], 'Q_count': 0,
                'split': {'nodes_total': 0, 'subtasks_done': len(res)},
                'elapsed': round(sum(r['sec'] for r in res), 3), 'survivors': [],
@@ -198,13 +207,14 @@ class Run:
             _write(self._ckpt(cell), {
                 'case': cell[0], 't': cell[1], 'delta': cell[2], 'L': cell[3],
                 'subtasks_done': done, 'queue': [0] * (len(idx) - done), 'nodes_total': 0,
-                'surv_count': len(idx), 'dead_pisots': 0, 'valid_pisots': 0})   # never "found"
+                'surv_count': 0, 'dead_pisots': 0, 'valid_pisots': 0,    # never "found", no survivors
+                'groups_failed': sum(1 for i in idx if i in self.result and self.result[i]['rc'])})
         self.dirty.clear()
         _write(os.path.join(self.dir, 'stages.json'), self.totals(queue_total))
 
     def totals(self, queue_total=None):
         res = list(self.result.values())
-        return {'groups_total': len(self.planned), 'groups_done': len(res),
+        return {'total': len(self.planned), 'groups_total': len(self.planned), 'groups_done': len(res),
                 'groups_failed': sum(1 for r in res if r['rc']),
                 'certificates': sum(r['leaves'][0] for r in res), 'certificates_failed': sum(r['leaves'][1] for r in res),
                 'claims': sum(r['claims'][0] for r in res), 'claims_uncovered': sum(r['claims'][1] for r in res),
@@ -213,15 +223,26 @@ class Run:
                 'done': len(res), 'empty': 0, 'found': 0, 'open': 0, 'agree': 0, 'disagree': 0}
 
 
-def verdict(run, orphan, checker_sha, inputs_sha, a1_range, window_report):
+def crash_result(e):
+    """What to record for a group whose process raised e: a failed group, said loudly. But if the
+    whole pool broke (a worker died, perhaps out of memory) nothing is known about the group, so
+    nothing is recorded (None) and the run restarts."""
+    if isinstance(e, concurrent.futures.BrokenExecutor):
+        return None
+    return {'rc': 1, 'leaves': [0, 1], 'claims': [0, 0], 'qclaims': [0, 0], 'worst': None, 'sec': 0.0,
+            'l2': [0, 0, 0, 0], 'bad': ['CRASH ' + repr(e)[:200]], 'table': []}
+
+
+def verdict(run, orphan, checker_sha, inputs_sha, a1_range, window_report, recheck_sha=None):
     """The answer of the run, from the groups' own output (shared with report and tests)."""
     tot = run.totals()
     table = [l for r in run.result.values() for l in r['table']]
     wrep, nclosed, nopen = window_report(table, a1_range)
     complete = tot['groups_done'] == tot['groups_total']
-    ok = (complete and not orphan and tot['groups_failed'] == 0 and tot['certificates_failed'] == 0
+    ok = (complete and not orphan and tot['certificates'] > 0 and tot['groups_failed'] == 0 and tot['certificates_failed'] == 0
           and tot['claims_uncovered'] == 0 and tot['leaf_claims_uncovered'] == 0)
-    return {'checker_sha256': checker_sha, 'inputs_sha256': inputs_sha, 'complete': complete,
+    return {'checker_sha256': checker_sha, 'recheck_sha256': recheck_sha, 'inputs_sha256': inputs_sha,
+            'passed': bool(ok), 'complete': complete,
             'orphan_claims': [list(k) for k in orphan[:5]], 'totals': tot,
             'windows_closed': nclosed, 'windows_open': nopen, 'window_report': wrep,
             'bad': [b for r in run.result.values() for b in r['bad']][:10],
@@ -249,6 +270,7 @@ def main(argv=None):
     if not os.path.isdir(a.dir):
         raise SystemExit(f'ERROR: no folder {a.dir}')
     checker_sha = recheck.checker_sha256()
+    recheck_sha = sha256_of(recheck.__file__)       # the grouping and the parsing of the checker's output
     planned, orphan = recheck.plan(a.dir, tempfile.mkdtemp())
     if not planned:
         raise SystemExit(f'ERROR: no certificate files in {a.dir}')
@@ -280,13 +302,13 @@ def main(argv=None):
     git_sha = worker._git_state(BASE)[0] or os.environ.get('PISOT_TEST_GIT_SHA') or None
     run_file = os.path.join(a.run_dir, 'run.json')
     details = worker.test_run_details(run_file, a.test_run)
-    run = Run(a.run_dir, planned, cells, shadow, checker_sha)
+    run = Run(a.run_dir, planned, cells, shadow, checker_sha, hashes)
     worker.write_run_file(run_file, {
         'v': 1, 'run_id': a.test_run, 'work': 'recheck', **details,
         't_min': min(c[1] for c in cells), 't_max': max(c[1] for c in cells),
         'workers': a.workers, 'git_sha': git_sha, 'shared': False, 'dir': os.path.basename(a.dir.rstrip('/')),
         'folder': os.environ.get('PISOT_TEST_RECHECK') or None,
-        'checker_sha256': checker_sha, 'inputs_sha256': inputs_sha, 'cells': [list(c) for c in run.by_cell]})
+        'checker_sha256': checker_sha, 'recheck_sha256': recheck_sha, 'inputs_sha256': inputs_sha, 'cells': [list(c) for c in run.by_cell]})
     shadow.emit('run_start', cpu_model=worker._cpu_model(), vcpus=os.cpu_count(), git_sha=git_sha,
                 workers=a.workers, work='recheck', groups=len(planned), cells=len(run.by_cell))
     print(f'{len(planned)} groups in {len(run.by_cell)} cells, {len(run.result)} already done, '
@@ -298,24 +320,30 @@ def main(argv=None):
     todo = collections.deque(i for i in range(len(planned)) if i not in run.result)
     bytes_total = sum(size[i] for i in todo)
     ctx = multiprocessing.get_context('spawn')
-    live, t1, last_write, last_say, bytes_done = {}, time.time(), 0.0, time.time(), 0
+    live, t1, last_write, last_say, bytes_done, broken = {}, time.time(), 0.0, time.time(), 0, False
     ex = concurrent.futures.ProcessPoolExecutor(a.workers, mp_context=ctx, initializer=_init_child)
-    while todo or live:
+    while (todo or live) and not broken:
         stopping = worker._STOP['sig'] is not None
         if stopping and (not live or time.time() >= worker._STOP['deadline']):
             break
         while todo and len(live) < a.workers and not stopping:
             i = todo.popleft()
             run.open_cell(cells[i])
-            live[ex.submit(_check, planned[i][1])] = i
+            try:
+                live[ex.submit(_check, planned[i][1])] = i
+            except concurrent.futures.BrokenExecutor:
+                broken = True
+                break
         done, _ = concurrent.futures.wait(live, timeout=0.5, return_when=concurrent.futures.FIRST_COMPLETED)
         for fut in done:
             i = live.pop(fut)
             try:
                 res = fut.result()
             except (Exception, SystemExit) as e:      # the checker itself crashed: a failed group, said loudly
-                res = {'rc': 1, 'leaves': [0, 1], 'claims': [0, 0], 'qclaims': [0, 0], 'worst': None, 'sec': 0.0,
-                       'l2': [0, 0, 0, 0], 'bad': ['CRASH ' + repr(e)[:200]], 'table': []}
+                res = crash_result(e)
+                if res is None:                       # the pool broke: record nothing, restart
+                    broken = True
+                    break
             run.finish(i, res)
             bytes_done += size[i]
             if res['rc']:
@@ -333,8 +361,18 @@ def main(argv=None):
                   flush=True)
             last_say = time.time()
     run.write(len(planned))
+    if broken:
+        print('ERROR: a worker process died (out of memory?); the groups it held are not recorded, '
+              'and a restart with the same run id redoes them', flush=True)
+        shadow.emit('run_end', reason='pool broke', wall_sec=round(time.time() - t1, 3), stages=run.totals())
+        shadow.close()
+        worker._kill_pool_children()
+        for p in list((ex._processes or {}).values()):
+            p.kill()
+        ex.shutdown(wait=False, cancel_futures=True)
+        return 1
     stopped = bool(todo or live)
-    out = verdict(run, orphan, checker_sha, inputs_sha, certify2.a1_range, recheck.window_report)
+    out = verdict(run, orphan, checker_sha, inputs_sha, certify2.a1_range, recheck.window_report, recheck_sha)
     _write(os.path.join(a.run_dir, 'recheck_result.json'), out)
     shadow.emit('run_end', reason='stopped' if stopped else 'done', wall_sec=round(time.time() - t1, 3), stages=out['totals'])
     shadow.close()

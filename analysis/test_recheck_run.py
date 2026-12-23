@@ -96,22 +96,37 @@ class State(unittest.TestCase):
         cells = [('A', 14, 0, 8)] * 3
         return rr.Run(run_dir, planned, cells, None, checker)
 
-    def test_cell_finishes_when_all_groups_finish_and_never_reports_a_find(self):
+    def test_cell_finishes_when_all_groups_pass_and_never_reports_a_find(self):
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as rd:
             run = self.make(d, rd)
             cell = ('A', 14, 0, 8)
             run.open_cell(cell)
-            run.finish(0, result()); run.finish(1, result(rc=1, bad_certs=2)); run.write(3)
+            run.finish(0, result()); run.finish(1, result()); run.write(3)
             self.assertFalse(os.path.exists(os.path.join(rd, 'results.jsonl')))
             ck = json.load(open(os.path.join(rd, 'ckpt', 'split_A_14_0_8.json')))
             self.assertEqual((ck['subtasks_done'], len(ck['queue']), ck['dead_pisots'], ck['valid_pisots']), (2, 1, 0, 0))
+            self.assertEqual(ck['surv_count'], 0)                   # running groups are not pending survivors
             run.finish(2, result()); run.write(3)
             row = json.loads(open(os.path.join(rd, 'results.jsonl')).read())
             self.assertEqual((row['case'], row['t'], row['delta'], row['L'], row['survivors']), ('A', 14, 0, 8, []))
-            self.assertEqual(row['recheck']['failed_groups'], 1)
+            self.assertEqual(row['recheck']['failed_groups'], 0)
             self.assertFalse(os.path.exists(os.path.join(rd, 'ckpt', 'split_A_14_0_8.json')))
             tot = json.load(open(os.path.join(rd, 'stages.json')))
-            self.assertEqual((tot['found'], tot['groups_failed'], tot['certificates_failed']), (0, 1, 2))
+            self.assertEqual((tot['found'], tot['groups_failed'], tot['certificates_failed']), (0, 0, 0))
+            self.assertEqual((tot['total'], tot['done']), (3, 3))   # test.sh wait reads these two
+
+    def test_a_cell_with_a_failed_group_is_never_shown_as_done(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as rd:
+            run = self.make(d, rd)
+            cell = ('A', 14, 0, 8)
+            run.open_cell(cell)
+            run.finish(0, result()); run.finish(1, result(rc=1, bad_certs=2)); run.finish(2, result()); run.write(3)
+            self.assertFalse(os.path.exists(os.path.join(rd, 'results.jsonl')))
+            self.assertIn(cell, run.failed)
+            ck = json.load(open(os.path.join(rd, 'ckpt', 'split_A_14_0_8.json')))   # still open, says what failed
+            self.assertEqual((ck['subtasks_done'], ck['groups_failed']), (3, 1))
+            tot = json.load(open(os.path.join(rd, 'stages.json')))
+            self.assertEqual((tot['groups_failed'], tot['certificates_failed'], tot['found']), (1, 2, 0))
 
     def test_resume_skips_only_groups_with_the_same_files_and_checker(self):
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as rd:
@@ -126,6 +141,20 @@ class State(unittest.TestCase):
             self.assertEqual(other.result, {})
             touch(d, 'root_t14_A0_L8_m0_x.jsonl', 'changed file, other size')
             self.assertEqual(sorted(self.make(d, rd, write=False).result), [1])  # a changed input is redone
+            touch(d, 'root_t14_A0_L8_m0_x.jsonl', 'y')                            # same size as the first run's file...
+            touch(d, 'root_t14_A0_L8_m1_x.jsonl', 'zz')                           # ...and m1's old content was 'xx'
+            self.assertEqual(sorted(self.make(d, rd, write=False).result), [])   # content, not size, decides
+
+
+class Crash(unittest.TestCase):
+    def test_a_crashed_group_is_a_failure_but_a_broken_pool_records_nothing(self):
+        import concurrent.futures
+        import concurrent.futures.process
+        r = rr.crash_result(ValueError('bad record'))
+        self.assertEqual((r['rc'], r['leaves']), (1, [0, 1]))
+        self.assertTrue(r['bad'][0].startswith('CRASH'))
+        self.assertTrue(rr.crash_result(SystemExit('stop'))['rc'])              # a checker that exits is a failed group
+        self.assertIsNone(rr.crash_result(concurrent.futures.process.BrokenProcessPool('killed')))
 
 
 class Verdict(unittest.TestCase):
@@ -150,12 +179,15 @@ class Verdict(unittest.TestCase):
         self.assertIn('FAILED', self.run_with([result()] * 2)['result'])               # a stopped run
         self.assertIn('FAILED', self.run_with([result()] * 2 + [result(rc=1)])['result'])
         self.assertIn('FAILED', self.run_with([result()] * 3, orphan=[(14, 'A0', 8, 5)])['result'])
+        self.assertTrue(self.run_with([result()] * 3)['passed'])
+        self.assertFalse(self.run_with([result(rc=1)] * 3)['passed'])
+        self.assertFalse(self.run_with([result(certs=0)] * 3)['passed'])               # nothing was checked
 
 
 class Report(unittest.TestCase):
     def folder(self, rd, certs=100, failed=0, uncovered=0, complete=True, name='t14cuts2/out/root'):
         json.dump({'folder': name}, open(os.path.join(rd, 'run.json'), 'w'))
-        json.dump({'complete': complete, 'orphan_claims': [], 'bad': [], 'windows_closed': 1, 'windows_open': 0,
+        json.dump({'passed': True, 'recheck_sha256': 'r', 'complete': complete, 'orphan_claims': [], 'bad': [], 'windows_closed': 1, 'windows_open': 0,
                    'checker_sha256': 'c', 'inputs_sha256': 'i', 'result': 'x',
                    'totals': {'certificates': certs, 'certificates_failed': failed, 'claims': 5, 'claims_uncovered': uncovered,
                               'leaf_claims': 0, 'leaf_claims_uncovered': 0, 'groups_done': 3, 'groups_total': 3,
@@ -207,9 +239,18 @@ class LedgerCheck(unittest.TestCase):
             ledger = os.path.join(t, 'ledger.jsonl')
             json.dump({'case': 'A', 't': 14, 'delta': 0, 'L': 8, 'survivors': [{'Q': [1, 2, 3], 'lll_status': 'FOUND'}]},
                       open(ledger, 'w'))
+            json.dump({'passed': True, 'result': 'all certificates passed, all claims covered'},
+                      open(os.path.join(rd, 'recheck_result.json'), 'w'))
             problems, summary = ctr.check([rd], ledger=ledger, rechecks=None)
             self.assertEqual(problems, [])
             self.assertEqual(summary['compared_with_ledger'], 0)
+            # a recheck that did not pass is a problem, and so is one that has not ended
+            json.dump({'passed': False, 'result': 'FAILED or incomplete'}, open(os.path.join(rd, 'recheck_result.json'), 'w'))
+            bad, _ = ctr.check([rd], ledger=ledger, rechecks=None)
+            self.assertTrue(any('did not pass' in p for p in bad), bad)
+            os.remove(os.path.join(rd, 'recheck_result.json'))
+            self.assertTrue(any('no recheck_result.json' in p for p in ctr.check([rd], ledger=ledger, rechecks=None)[0]))
+            self.assertEqual(ctr.check([rd], ledger=ledger, rechecks=None, partial=True)[0], [])
             # the same folder as a survivors run would be flagged: the skip is only for work == 'recheck'
             json.dump({'run_id': 'rck', 'work': 'survivors', 'cells': [cell]}, open(os.path.join(rd, 'run.json'), 'w'))
             self.assertTrue(ctr.check([rd], ledger=ledger, rechecks=None)[0])

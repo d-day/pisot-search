@@ -100,11 +100,13 @@ def _answers_recheck(run_dir, expected_path=EXPECTED):
              f"* Claims checked: {_num(t['claims'])} (uncovered {_num(t['claims_uncovered'])}); "
              f"leaf claims {_num(t['leaf_claims'])} (uncovered {_num(t['leaf_claims_uncovered'])}).",
              f"* Groups: {t['groups_done']} of {t['groups_total']} done, {t['groups_failed']} failed.",
-             f"* Windows closed: {res['windows_closed']}, open: {res['windows_open']} (decided from the checker's own output).",
-             f"* Checker `certify2.py` sha256 `{res['checker_sha256']}`; inputs sha256 `{res['inputs_sha256']}`.",
+             (f"* Windows closed: {res['windows_closed']}, open: {res['windows_open']} (decided from the checker's own output)."
+              if res.get('passed') else '* Window report not valid: the recheck did not pass.'),
+             f"* Checker `certify2.py` sha256 `{res['checker_sha256']}`; `recheck.py` sha256 `{res.get('recheck_sha256')}`; "
+             f"inputs sha256 `{res['inputs_sha256']}`.",
              f"* Verdict of the checker: **{res['result']}**."]
-    good = (res['complete'] and not res['orphan_claims'] and t['groups_failed'] == 0 and t['certificates_failed'] == 0
-            and t['claims_uncovered'] == 0 and t['leaf_claims_uncovered'] == 0)
+    good = (bool(res.get('passed')) and res['complete'] and not res['orphan_claims'] and t['groups_failed'] == 0
+            and t['certificates_failed'] == 0 and t['claims_uncovered'] == 0 and t['leaf_claims_uncovered'] == 0)
     exp = (_json(expected_path) or {}).get(run.get('folder') or '')
     if exp is None:
         lines.append('* No earlier exact answer is committed for this folder, so the counts are not compared; '

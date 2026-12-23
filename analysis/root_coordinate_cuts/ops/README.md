@@ -146,7 +146,7 @@ about 1 GB to a cloud node.
    Use this copy, not the older `~/t14run/t14cuts2/out/` on the node: nothing ties that one to the archive hash.
 4. **Run** `--recheck t14cuts2/out/root`, then `--recheck t14cuts2/out/hard`. The first reproduces the
    counts in `certs/recheck_expected.json`. The second has no earlier exact answer, and the report says so.
-5. **After the first run,** commit the `inputs_sha256` it printed, so a later run can be held to it.
+5. **After the first run,** commit the `inputs_sha256` it printed. A later run can then be held to it with `--set PISOT_TEST_RECHECK_SHA256=<hash>`. Nothing reads the committed value by itself.
 
 - **Leaf and `hard_*` files:** each is read for its cell from its first record (`t`, `case`, `L`). A file that does not say is refused, not guessed.
 - **Tested with made-up files only,** not with the real `out/hard`.
