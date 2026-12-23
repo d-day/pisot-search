@@ -49,40 +49,66 @@ ran in WSL on the laptop.
    of the search more than before (the benchmark job went from 5,125 to 5,105 solves, same
    verdict).
 
-## TODO: wire into the test infrastructure
+## Running it under the harness (program job)
 
-Nothing here may run over cells or survivors again until this is done (`AGENTS.md`, "Testing and
-benchmarking"; point 4 above). Not started. The harness change is its own small pull request and
-needs Drew's go.
+`AGENTS.md` says anything that searches or checks over cells or survivors runs as a test run or a
+job, never by hand. A program job (`docs/JOBS.md`, "Program jobs") runs a program from a commit on
+one node, so `test.sh` and `run.sh` needed no change.
 
-- [ ] **Harness: a run type for an external tool.** `cluster/ops/test.sh` has `--survivors` and
-      can swap in another commit's searcher or verifier, but it cannot start another program.
-      Needed: one call of a binary per job, one row per finished job where `test.sh wait` and the
-      dashboard already read rows, the `--what`, `--learn`, `--series` answers, and resume with
-      the same `--run-id`.
-- [ ] **Binary: emit as it goes.** `root`, `one`, `l2` and `leaf` write through a buffer that
-      reaches the disk only when it fills and at the end of the job. Flush after every finished unit (an A1 at level 1, an A2 at
-      level 2, a Q in leaf mode).
-- [ ] **Binary: progress line.** About every 60 s: units done and total, elapsed time, an ETA
-      from the rate so far, and the counters of `stats` (solves, judged, refused).
-- [ ] **Binary: first result early.** Show on a small input that the first row arrives within
-      about 2% of the expected time. Put that in the pull request.
-- [ ] **Resume inside a job.** Today a job resumes only as a whole (a finished job leaves its
-      `.res.json`). A stopped job starts again from its first unit. Decide whether that is
-      enough for "stopping must not lose emitted rows".
-- [ ] **Drivers.** `drivers/rs_*.py` start the binary themselves. Under the harness they are
-      either replaced by its job list or called by it. Decide which, then remove the other path.
-- [ ] **Where the binary comes from.** The crates are outside git. The harness needs either a
-      path to a static binary on the node (`deploy.sh`) or a commit to build from. Depends on
-      whether the crates go in as a draft pull request.
-- [ ] **The checker too.** `certcheck` over a directory of certificates is also a check over
-      cells. It needs the same run type. The `certcheck-fast` copy is another session's work and
-      has the same need.
-- [ ] **Repeat the gate as a test run.** All four real-unit tests at the 937 units, the residue
-      variants and the wrong-trace control. It takes under a minute on the laptop. Any change to
-      the binary from this list comes before it, because a changed binary needs the gate again.
-- [ ] **Repeat the comparisons as test runs** (`chk87`, level 2, leaf mode). The level-2 part ran
-      23 minutes, so its proposal needs checkpoint times and an abandon condition.
+**`suite.py`** is that program:
+
+- It builds `certsearch` and `certcheck` from the commit with `rust/build.sh`.
+- It runs the gate and a benchmark step by step.
+
+```
+git push origin HEAD:runs/certsearch-gate-1        # a branch for the run; never merged
+python3 cluster/ops/job.py start certsearch-gate-1 --code runs/certsearch-gate-1 \
+    --workdir rust/certsearch --program "suite.py {out} --workers {workers}" \
+    --what "..." --learn "..." --series "..."        # plain English, see docs/JOBS.md
+python3 cluster/ops/job.py list                       # progress; `show` prints the S3 address
+```
+
+| steps | what | passes when |
+|---|---|---|
+| `selftest` | the table of cut points and the linear program | exit 0 |
+| `unit-*`, `unit2-*`, `leafunit-*`, `unitaux-all`, `m3-*` | the real-unit tests of the gate at the 937 units of `data/units1.json` | exit 0 and every violation count 0 |
+| `...-seed0` | the whole gate again with `CERTSEARCH_SEED=0` (warm starts off) | the same |
+| `control-trace-*` | the gate with the trace of every unit raised or lowered by one | the gate **fails**, as it must |
+| `bench-*` | three search jobs (A0 L=7, B1 L=7, level 2 B1 L=6), with and without `CERTSEARCH_SEED=0` | excluded counts 11, 14, 160 and survivors none, none, [92, 93] (the by-hand runs of 2026-12-23; Python agreed on the third) |
+| `check-bench*` | every certificate of those jobs through `rust/certcheck` | all pass |
+
+- **Output** (in `{out}`, copied to S3 by the job runner): `rows.jsonl` one flushed row per step,
+  `logs/<step>.log`, and at the end `summary.json` with the verdict PASSED or FAILED, the commit
+  and the sha256 of both binaries. A FAILED verdict still ends with exit 0: starting again would
+  change nothing, and a job that exits non-zero is retried.
+- **Progress:** a line about every 60 s with steps done, time so far and an ETA from the steps so
+  far. The first row (`selftest`) comes within seconds.
+- **Abandon condition:** a step that runs longer than 30 minutes (`--step-min`) is stopped and
+  fails. The whole suite is not expected to take more than a few minutes on a node: on the laptop
+  the gate took under a minute and the benchmark jobs seconds, before the second round of speed
+  changes. The first run measures it.
+- **Stop and start again:** a stopped job keeps its rows and skips the steps that have one, a
+  failed step included.
+- **What it does not cover:** the comparisons with Python results (`chk87`, level 2 against 16
+  jobs, leaf mode on 22 chunks) need the result files of the sample `~/t14port/portsample`, which
+  is not in the repository; they stay open (the last box below). So does `certcheck-fast` as
+  judge: this suite builds the crate without the `fast-judge` feature.
+- **Tests of the suite itself:** `python3 -m unittest analysis.test_certsearch_suite` (stand-in
+  binaries, no toolchain; part of `make test-analysis`).
+
+Left from the earlier list:
+
+- [x] **Harness: a run type for an external tool.** Program job + `suite.py`.
+- [ ] **Binary: emit as it goes** (flush after every unit, progress line inside a job). Not needed
+      for this suite, whose steps are short and whose rows come from the driver. Needed before a
+      long job (level 2 over many A1) runs under the harness.
+- [ ] **Resume inside a job.** A job resumes as a whole step only.
+- [ ] **Drivers `drivers/rs_*.py`.** Not used by the suite. Decide whether the harness replaces them.
+- [x] **Where the binary comes from.** Built on the node from the commit by `rust/build.sh`.
+- [x] **The checker too.** `test.sh --certs` (PR #191) for a folder; the suite checks its own output.
+- [ ] **Repeat the gate as a test run.** Written, not yet started: starting it needs a node (Drew).
+- [ ] **Repeat the comparisons as test runs** (`chk87`, level 2, leaf mode): the Python sample must
+      go in the repository or on a node first.
 - [ ] **Record a notable run** as a screenshot or GIF in `docs/assets/`.
 
 ## Layout

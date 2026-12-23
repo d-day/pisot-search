@@ -1,0 +1,392 @@
+#!/usr/bin/env python3
+"""The certsearch test suite, as one program job (docs/JOBS.md, "Program jobs").
+
+  python3 suite.py OUT [--workers N] [--suites gate,bench] [--search BIN --check BIN] [--list]
+
+Builds rust/certsearch and rust/certcheck from this checkout (rust/build.sh) unless --search and
+--check name binaries, then runs the steps below one after another. A step is one call of a binary.
+Nothing here counts toward the proof; it tells whether this build of the search may be used.
+
+  gate     the real-unit tests at the 937 units of data/units1.json (the search must exclude none of
+           them), each repeated with residue splits (T14CUTS_M3=1) where the README says so, then the
+           whole set again with CERTSEARCH_SEED=0 (warm starts off), then the wrong-trace controls,
+           which must FAIL (a gate that cannot fail proves nothing)
+  bench    three search jobs (t=14, c5,c7), with the default settings and again with CERTSEARCH_SEED=0:
+           excluded counts and survivors against the references below, and every certificate
+           they write through rust/certcheck (the checker of record)
+
+Output, all under OUT, every file written as it is made so that a stop loses nothing:
+  rows.jsonl     one line per finished step: name, ok, exit code, seconds, the summary lines
+  logs/NAME.log  the step's own output
+  summary.json   at the end: verdict PASSED or FAILED, counts, binaries (sha256), commit, steps failed
+  bin/           the built binaries
+
+Exit status, read by the job loop: 0 the suite ran to its end (the verdict is in summary.json and the
+last line of the log: a FAILED verdict is still exit 0, because trying again would change nothing),
+75 stopped on request (started again, it skips the steps with a row), 1 a binary could not be
+built or run, 2 bad arguments. Progress: a line about every 60 s with steps done, elapsed time and an
+ETA from the steps so far. A step that runs longer than --step-min (default 30) minutes is stopped and
+counts as failed: that is the abandon condition.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+UNITS = os.path.join(HERE, 'data', 'units1.json')
+PROGRESS_SEC = 60
+EXIT_STOPPED = 75
+
+# Set sizes of `unitaux` as in the README's gate.
+AUX_SETS = 'none;c5;c7;c5,c7;c5,c7,c9;c5,c7,c8,c12;c5,c7,c11;c5,c7,c14,c18;c5,c7,c8,c9,c10,c12;c8;c12'
+AUX_SETS_M3 = 'none;c5,c7;c5,c7,c8,c12;c5,c7,c11'
+# Benchmark jobs: argv after the binary, then the references from the by-hand runs of 2026-12-23
+# (excluded A1 or A2 values, surviving values). Python agreed on the third (README, Level 2).
+BENCH = [
+    ('root-A0-L7-c11', ['root', '14', 'A0', '7', '0', '11', '48', '58', '{d}', '400000', 'c5,c7'], 11, []),
+    ('root-B1-L7-c00', ['root', '14', 'B1', '7', '0', '00', '36', '49', '{d}', '400000', 'c5,c7'], 14, []),
+    ('l2-B1-L6-c10', ['l2', '14', 'B1', '6', '0', '10', '32', '{d}', '200000', 'c5,c7'], 160, [92, 93]),
+]
+
+
+# lines the binary prints for a violated check (the summary lines are read separately)
+BAD_LINE = re.compile(r'(EXCLUDED A REAL UNIT|RULES|CONSTRAINT|IDENTITY|SIGN wrong|EQUALITY wrong|EMPTY claimed|PATTERN|ROOTS|'
+                      r'VALUE differs|EXACT value|M3:|LABEL:|NOT survives|search error )')
+
+
+class Step:
+    """name, kind (gate, control, bench, check), argv template (BIN, CHECK, UNITS, {d}), extra environment,
+    and a function (exit code, output text) -> (ok, one-line reason)."""
+
+    def __init__(self, name, kind, argv, env=None, judge=None, wants_fail=False, mkdir=None):
+        self.name, self.kind, self.argv = name, kind, argv
+        self.env = env or {}
+        self.judge = judge
+        self.wants_fail = wants_fail
+        self.mkdir = mkdir
+
+
+def num_after(pattern, text):
+    m = re.search(pattern, text)
+    return int(m.group(1)) if m else None
+
+
+def judge_gate(code, text):
+    """A gate step passes when the binary exits 0 and no line of its output counts a violation."""
+    bad = [l for l in text.splitlines() if BAD_LINE.match(l)]
+    if code != 0:
+        return False, 'exit %d%s' % (code, ('; ' + bad[0][:120]) if bad else '')
+    if bad:
+        return False, bad[0][:160]
+    # every summary line must show zero where it counts failures
+    for pat in (r'real units excluded (\d+)', r'REAL UNITS EXCLUDED (\d+)', r'REAL UNITS KILLED (\d+)',
+                r'own-configuration failures (\d+)', r'rule violations (\d+)', r'identity failures (\d+)'):
+        for m in re.finditer(pat, text):
+            if int(m.group(1)) != 0:
+                return False, '%s -> %s' % (pat.split(' (')[0], m.group(1))
+    m = re.search(r'failures \{([^}]*)\}', text)
+    if m and re.search(r':\s*[1-9]', m.group(1)):
+        return False, 'unitaux failures {%s}' % m.group(1)[:100]
+    return True, ''
+
+
+def judge_control(code, text):
+    """A control passes when the gate FAILS the way a wrong trace must make it fail."""
+    excl = len(re.findall(r'EXCLUDED A REAL UNIT', text))
+    own = num_after(r'own-configuration failures (\d+)', text) or 0
+    killed = num_after(r'REAL UNITS KILLED (\d+)', text) or 0
+    if code != 0 and (excl > 0 or own > 0 or killed > 0):
+        return True, 'failed as it must: excluded %d, own-configuration failures %d, killed %d' % (excl, own, killed)
+    return False, 'the control did NOT fail (exit %d, excluded %d, own failures %d, killed %d): the gate cannot tell' % (code, excl, own, killed)
+
+
+def judge_selftest(code, text):
+    return (code == 0 and 'linear program: ok' in text), ('' if code == 0 else 'exit %d' % code)
+
+
+def make_judge_bench(dirpath, want_excl, want_surv):
+    def judge(code, text):
+        files = [f for f in os.listdir(dirpath) if f.endswith('.res.json')] if os.path.isdir(dirpath) else []
+        if code != 0 or len(files) != 1:
+            return False, 'exit %d, %d result files' % (code, len(files))
+        with open(os.path.join(dirpath, files[0])) as rf:
+            r = json.load(rf)
+        surv = r['survivors']
+        surv = sorted(int(a) for a in (surv if isinstance(surv, (list, dict)) else []))
+        got = (len(r['excluded']), surv)
+        note = 'excluded %d, survivors %s, solves %s' % (got[0], got[1], r.get('solves'))
+        if r.get('err'):
+            return False, 'error %s; %s' % (str(r['err'])[:100], note)
+        return (got == (want_excl, want_surv)), note + ('' if got == (want_excl, want_surv) else
+                                                       ' (reference: excluded %d, survivors %s)' % (want_excl, want_surv))
+    return judge
+
+
+def judge_check(code, text):
+    m = re.search(r'(\d+) checked, (\d+) failed', text)
+    n, f = (int(m.group(1)), int(m.group(2))) if m else (0, -1)
+    ok = code == 0 and f == 0 and n > 0 and 'RESULT: all certificates passed' in text
+    return ok, 'certificates %d checked, %d failed' % (n, f)
+
+
+def plan(suites, out, workers):
+    steps = []
+    thr = {'CERTSEARCH_THREADS': str(workers)}
+    steps.append(Step('selftest', 'gate', ['{BIN}', 'selftest'], judge=judge_selftest))
+    if 'gate' in suites:
+        for tag, extra in (('', {}), ('-seed0', {'CERTSEARCH_SEED': '0'})):
+            env = dict(thr, **extra)
+            g = [
+                ('unit-none', ['unit', '{U}', '-'], {}),
+                ('unit-c5c7', ['unit', '{U}', 'c5,c7'], {}),
+                ('unit2-c5c7', ['unit2', '{U}', 'c5,c7'], {}),
+                ('leafunit-none', ['leafunit', '{U}', '-'], {}),
+                ('leafunit-c5c7', ['leafunit', '{U}', 'c5,c7'], {}),
+                ('unitaux-all', ['unitaux', '{U}', 'all', AUX_SETS, '3000'], {}),
+                ('m3-unit-c5c7', ['unit', '{U}', 'c5,c7'], {'T14CUTS_M3': '1'}),
+                ('m3-unit2-c5c7', ['unit2', '{U}', 'c5,c7'], {'T14CUTS_M3': '1'}),
+                ('m3-unitaux-c5', ['unitaux', '{U}', 'c5', AUX_SETS_M3, '3000'], {'T14CUTS_M3': '1'}),
+            ]
+            for name, argv, more in g:
+                steps.append(Step(name + tag, 'gate', ['{BIN}'] + argv, dict(env, **more), judge_gate))
+        # controls: a wrong trace must make the gate fail
+        steps.append(Step('control-trace-plus1-unit', 'control', ['{BIN}', 'unit', '{d}/k_plus1.json', 'c5,c7'], thr,
+                          judge_control, wants_fail=True))
+        steps.append(Step('control-trace-plus1-leafunit', 'control', ['{BIN}', 'leafunit', '{d}/k_plus1.json', 'c5,c7'], thr,
+                          judge_control, wants_fail=True))
+        steps.append(Step('control-trace-minus1-unit', 'control', ['{BIN}', 'unit', '{d}/k_minus1.json', 'c5,c7'], thr,
+                          judge_control, wants_fail=True))
+    if 'bench' in suites:
+        for tag, extra in (('', {}), ('-seed0', {'CERTSEARCH_SEED': '0'})):
+            for name, argv, we, ws in BENCH:
+                d = os.path.join(out, 'bench' + tag, name)
+                steps.append(Step('bench-' + name + tag, 'bench', ['{BIN}'] + [a.replace('{d}', d) for a in argv], extra,
+                                  make_judge_bench(d, we, ws), mkdir=d))
+            steps.append(Step('check-bench' + tag, 'check', ['{CHECK}', '--files', '{GLOB:' + os.path.join(out, 'bench' + tag) + '}'],
+                              {}, judge_check))
+    return steps
+
+
+def sha(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for b in iter(lambda: f.read(1 << 20), b''):
+            h.update(b)
+    return h.hexdigest()[:16]
+
+
+def build(crate, out_bin, log):
+    p = subprocess.run(['bash', os.path.join(REPO, 'rust', 'build.sh'), crate, out_bin],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    for line in p.stdout.splitlines():
+        log(line)
+    path = os.path.join(out_bin, crate)
+    return path if p.returncode == 0 and os.path.exists(path) else None
+
+
+def write_json(path, data):
+    with open(path + '.tmp', 'w') as f:
+        json.dump(data, f, indent=1)
+    os.replace(path + '.tmp', path)
+
+
+def dur(sec):
+    sec = int(sec)
+    return '%dh%02dm' % (sec // 3600, sec % 3600 // 60) if sec >= 3600 else '%dm%02ds' % (sec // 60, sec % 60)
+
+
+def commit():
+    for var in ('PISOT_CODE',):
+        top = os.environ.get(var)
+        if top:
+            try:
+                return subprocess.run(['git', '-C', top, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
+            except OSError:
+                pass
+    try:
+        return subprocess.run(['git', '-C', REPO, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
+    except OSError:
+        return ''
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument('out')
+    ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
+    ap.add_argument('--suites', default='gate,bench')
+    ap.add_argument('--search', help='a certsearch binary (default: build rust/certsearch)')
+    ap.add_argument('--check', help='a certcheck binary (default: build rust/certcheck)')
+    ap.add_argument('--step-min', type=float, default=30.0, help='a step that runs longer is stopped and fails')
+    ap.add_argument('--list', action='store_true', help='print the steps and stop')
+    a = ap.parse_args(argv)
+    suites = {s for s in a.suites.split(',') if s}
+    if not suites <= {'gate', 'bench'} or not suites:
+        print('ERROR: --suites is a comma list of gate, bench', file=sys.stderr)
+        return 2
+    out = os.path.abspath(a.out)
+    steps = plan(suites, out, max(1, a.workers))
+    if a.list:
+        for s in steps:
+            print('%-34s %-8s %s' % (s.name, s.kind, ' '.join(s.argv)))
+        return 0
+    os.makedirs(os.path.join(out, 'logs'), exist_ok=True)
+
+    def log(msg):
+        print('certsearch suite: ' + msg, flush=True)
+
+    stop = {'sig': None, 'child': None}
+
+    def on_signal(signum, _frame):
+        stop['sig'] = signum
+        if stop['child'] and stop['child'].poll() is None:
+            stop['child'].terminate()
+    for name in ('SIGTERM', 'SIGINT', 'SIGUSR1'):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), on_signal)
+
+    bins = {}
+    for crate, given, key in (('certsearch', a.search, 'BIN'), ('certcheck', a.check, 'CHECK')):
+        if key == 'CHECK' and 'bench' not in suites:
+            continue
+        if given:
+            bins[key] = os.path.abspath(given)
+        else:
+            log('building %s from this checkout (the first time takes a few minutes)' % crate)
+            bins[key] = build(crate, os.path.join(out, 'bin'), log)
+        if not bins[key] or not os.path.exists(bins[key]):
+            log('%s could not be built or found; see the lines above' % crate)
+            return 1
+    if stop['sig'] is not None:
+        return EXIT_STOPPED
+
+    # the controls need the units with a wrong trace
+    if 'gate' in suites:
+        with open(UNITS) as uf:
+            u = json.load(uf)
+        for name, f in (('k_plus1', lambda x: dict(x, k=x['k'] + 1)), ('k_minus1', lambda x: dict(x, k=x['k'] - 1))):
+            p = os.path.join(out, name + '.json')
+            if not os.path.exists(p):
+                write_json(p, [f(x) for x in u])
+    rows_path = os.path.join(out, 'rows.jsonl')
+    done = {}
+    if os.path.exists(rows_path):
+        with open(rows_path) as rf:
+            for line in rf:
+                try:
+                    r = json.loads(line)
+                    done[r['name']] = r
+                except (ValueError, KeyError):
+                    continue          # torn last line of a stopped run
+    torn = False
+    if os.path.exists(rows_path) and os.path.getsize(rows_path):
+        with open(rows_path, 'rb') as rf:
+            torn = not rf.read().endswith(b'\n')
+    if torn:
+        with open(rows_path, 'a') as f:     # a torn last row: end its line, so the next row starts on its own
+            f.write('\n')
+    log('%d steps (%s); %d already have a row; binaries %s' % (
+        len(steps), ','.join(sorted(suites)), len(done), ', '.join('%s %s' % (k, sha(v)) for k, v in bins.items())))
+
+    t0 = time.time()
+    state = {'cur': '', 'since': 0.0, 'stop': False}
+
+    def heartbeat():
+        while not state['stop']:
+            time.sleep(PROGRESS_SEC)
+            if state['stop']:
+                return
+            fin = [s for s in steps if s.name in done]
+            el = time.time() - t0
+            took = [done[s.name]['sec'] for s in fin if done[s.name].get('sec') is not None and done[s.name].get('ran')]
+            left = len(steps) - len(fin)
+            eta = dur(left * sum(took) / len(took)) if took else '?'
+            bad = sum(1 for s in fin if not done[s.name]['ok'])
+            log('%d/%d steps, %s so far, ETA %s; now %s (%s); %d failed' % (
+                len(fin), len(steps), dur(el), eta, state['cur'] or '-', dur(time.time() - state['since']), bad))
+    threading.Thread(target=heartbeat, daemon=True).start()
+
+    for s in steps:
+        if s.name in done:
+            continue
+        if stop['sig'] is not None:
+            break
+        argv = []
+        for x in s.argv:
+            x = x.replace('{BIN}', bins.get('BIN', '')).replace('{CHECK}', bins.get('CHECK', '')).replace('{U}', UNITS)
+            x = x.replace('{d}', out)
+            m = re.match(r'\{GLOB:(.*)\}$', x)
+            if m:
+                import glob
+                fs = sorted(glob.glob(os.path.join(m.group(1), '**', '*.jsonl'), recursive=True))
+                if not fs:
+                    argv = None
+                    break
+                argv.extend(fs)
+            else:
+                argv.append(x)
+        if s.mkdir:
+            os.makedirs(s.mkdir, exist_ok=True)
+        env = dict(os.environ, **s.env)
+        state['cur'], state['since'] = s.name, time.time()
+        t1 = time.time()
+        text, code, why = '', -1, ''
+        if argv is None:
+            why = 'no certificate files to check'
+        else:
+            logpath = os.path.join(out, 'logs', s.name + '.log')
+            with open(logpath, 'w') as lf:
+                child = subprocess.Popen(argv, env=env, stdout=lf, stderr=subprocess.STDOUT, text=True)
+                stop['child'] = child
+                try:
+                    code = child.wait(timeout=a.step_min * 60)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+                    why = 'stopped after %g minutes (the abandon condition)' % a.step_min
+                stop['child'] = None
+            if stop['sig'] is not None:
+                break           # no row for a step that was cut short by a stop
+            with open(logpath, errors='replace') as lf2:
+                text = lf2.read()
+        if why:
+            ok, note = False, why
+        else:
+            try:
+                ok, note = s.judge(code, text)
+            except Exception as e:      # a judge that cannot read the output counts as a failure
+                ok, note = False, 'could not read the output: %r' % (e,)
+        lines = [l for l in text.splitlines() if l.strip()]
+        row = {'name': s.name, 'kind': s.kind, 'ok': bool(ok), 'exit': code, 'sec': round(time.time() - t1, 2), 'ran': True,
+               'note': note, 'cmd': argv and [os.path.basename(argv[0])] + argv[1:6], 'env': s.env,
+               'tail': [l[:200] for l in lines[-4:]]}
+        with open(rows_path, 'a') as f:
+            f.write(json.dumps(row) + '\n')
+            f.flush()
+            os.fsync(f.fileno())
+        done[s.name] = row
+        log('%s %s (%s)%s' % ('ok  ' if ok else 'FAIL', s.name, dur(row['sec']), (': ' + note) if note else ''))
+    state['stop'] = True
+    left = [s.name for s in steps if s.name not in done]
+    if stop['sig'] is not None and left:
+        log('stopped with %d steps left' % len(left))
+        return EXIT_STOPPED
+    failed = [s.name for s in steps if not done[s.name]['ok']]
+    verdict = 'PASSED' if not failed else 'FAILED'
+    write_json(os.path.join(out, 'summary.json'), {
+        'verdict': verdict, 'steps': len(steps), 'failed': failed, 'suites': sorted(suites), 'commit': commit(),
+        'binaries': {k: {'path': v, 'sha256': sha(v)} for k, v in bins.items()},
+        'seconds': round(sum(done[s.name].get('sec', 0) for s in steps), 1), 'status': 'computed, unreviewed'})
+    log('%s: %d steps, %d failed%s' % (verdict, len(steps), len(failed), (' (' + ', '.join(failed) + ')') if failed else ''))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

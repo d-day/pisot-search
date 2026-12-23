@@ -1,0 +1,216 @@
+"""rust/certsearch/suite.py, the program job that runs the certsearch gate and benchmark, against stand-in binaries.
+
+Run: python3 -m unittest analysis.test_certsearch_suite -v   (or make test-analysis)
+
+The stand-ins print what the real binaries print (summary lines, .res.json files, the checker's
+RESULT line), so no Rust toolchain is needed. They do not test the search; they test that the
+suite reads the output right: a violation fails a step, a control that does not fail fails the
+suite, a stopped suite resumes, a step that runs too long is abandoned.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SUITE = os.path.join(REPO, 'rust', 'certsearch', 'suite.py')
+sys.path.insert(0, os.path.join(REPO, 'rust', 'certsearch'))
+import suite  # noqa: E402
+
+FAKE_SEARCH = textwrap.dedent('''\
+    #!/usr/bin/env python3
+    # Stand-in for rust/certsearch. FAKE_BAD=<subcommand-or-step word> makes that call misbehave.
+    import json, os, sys, time
+    a = sys.argv[1:]
+    with open(os.path.join(os.environ['FAKE_DIR'], 'calls.txt'), 'a') as f:
+        f.write(' '.join(a) + ' seed=' + os.environ.get('CERTSEARCH_SEED', '-') + '\\n')
+    bad = os.environ.get('FAKE_BAD', '')
+    wrong = any(k in ' '.join(a) for k in ('k_plus1', 'k_minus1'))
+    if os.environ.get('FAKE_SLOW') and a[0] == 'unit':
+        time.sleep(30)
+    if a[0] == 'selftest':
+        print('table: 23 polynomials, 400 points, smallest gap between two points 1.0e-3')
+        print('linear program: ok')
+    elif a[0] in ('unit', 'unit2'):
+        excl = 3 if wrong and 'k_plus1' in a[1] else (1 if bad == a[0] and not wrong else 0)
+        own = 937 if wrong and 'k_minus1' in a[1] else 0
+        for i in range(excl):
+            print('EXCLUDED A REAL UNIT p%d A0 L=7 mask=0 (0, 0) A1=40' % i)
+        print('units 937: rule violations 0, own-configuration failures %d; searched 710, search errors 0 (counted as not excluded), real units excluded %d' % (own, excl))
+        sys.exit(1 if excl or own else 0)
+    elif a[0] == 'leafunit':
+        killed = 390 if wrong and 'k_plus1' in a[1] else (1 if bad == 'leafunit' else 0)
+        print('leaf unit test, groups [\\'c5\\', \\'c7\\']: 937 units, {}, REAL UNITS KILLED %d' % killed)
+        sys.exit(1 if killed else 0)
+    elif a[0] == 'unitaux':
+        print('units 937, polynomials a,b')
+        print('own configurations checked 10432, residue states checked 2811; failures {a: 0, b: 0}; largest |value - exact| 1.0e-13')
+        print('search with (none): searched 710, not decided within 3000 nodes 0, REAL UNITS EXCLUDED 0')
+    elif a[0] in ('root', 'l2'):
+        outdir = a[8] if a[0] == 'root' else a[7]
+        l2 = a[0] == 'l2'
+        n = 160 if l2 else (14 if a[2] == 'B1' else 11)
+        if bad == 'bench':
+            n -= 1
+        res = {'excluded': list(range(n)), 'survivors': {'92': 1, '93': 1} if l2 else {}, 'err': None, 'solves': 100}
+        with open(os.path.join(outdir, 'x_%s.res.json' % '_'.join(a[1:6])), 'w') as f:
+            json.dump(res, f)
+        with open(os.path.join(outdir, 'x_%s.jsonl' % '_'.join(a[1:6])), 'w') as f:
+            f.write('{}\\n')
+        print(json.dumps(res))
+''')
+
+FAKE_CHECK = """#!/usr/bin/env python3
+import os, sys
+print('groups 1; certificates: 4770 checked, %d failed; root claims: 0 checked, 0 uncovered' % (1 if os.environ.get('FAKE_BAD') == 'check' else 0))
+print('RESULT: all certificates passed, all claims covered')
+"""
+
+
+class Suite(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = self.tmp.name
+        self.search = os.path.join(self.dir, 'fake_search')
+        self.check = os.path.join(self.dir, 'fake_check')
+        with open(self.search, 'w') as f:
+            f.write(FAKE_SEARCH)
+        with open(self.check, 'w') as f:
+            f.write(FAKE_CHECK)
+        for p in (self.search, self.check):
+            os.chmod(p, 0o755)
+        self.out = os.path.join(self.dir, 'out')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_suite(self, *extra, env=None, check=True):
+        e = dict(os.environ, FAKE_DIR=self.dir, **(env or {}))
+        p = subprocess.run([sys.executable, SUITE, self.out, '--search', self.search, '--check', self.check,
+                            '--workers', '2', *extra], env=e, capture_output=True, text=True, timeout=120)
+        return p
+
+    def summary(self):
+        with open(os.path.join(self.out, 'summary.json')) as f:
+            return json.load(f)
+
+    def rows(self):
+        with open(os.path.join(self.out, 'rows.jsonl')) as f:
+            return [json.loads(l) for l in f]
+
+    def calls(self):
+        path = os.path.join(self.dir, 'calls.txt')
+        if not os.path.exists(path):
+            return []
+        with open(path) as f:
+            return f.read().splitlines()
+
+    def test_plan_lists_every_step_once(self):
+        steps = suite.plan({'gate', 'bench'}, '/o', 2)
+        names = [s.name for s in steps]
+        self.assertEqual(len(names), len(set(names)))
+        # the gate is run with warm starts on and off, with the controls, and the benchmark both ways
+        for want in ('unit-c5c7', 'unit-c5c7-seed0', 'm3-unitaux-c5', 'control-trace-plus1-unit',
+                     'bench-l2-B1-L6-c10', 'bench-l2-B1-L6-c10-seed0', 'check-bench', 'check-bench-seed0'):
+            self.assertIn(want, names)
+
+    def test_list_runs_without_binaries(self):
+        p = subprocess.run([sys.executable, SUITE, self.out, '--list'], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('unitaux-all', p.stdout)
+
+    def test_everything_passes(self):
+        p = self.run_suite()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        s = self.summary()
+        self.assertEqual(s['verdict'], 'PASSED', s)
+        self.assertEqual(s['failed'], [])
+        self.assertEqual(len(self.rows()), s['steps'])
+        # the warm-start switch really reaches the second round
+        self.assertTrue(any(c.endswith('seed=0') for c in self.calls()))
+        self.assertTrue(any(c.endswith('seed=-') for c in self.calls()))
+        self.assertIn('PASSED', p.stdout)
+
+    def test_a_real_unit_excluded_fails_the_suite_but_not_the_job(self):
+        p = self.run_suite(env={'FAKE_BAD': 'unit'})
+        self.assertEqual(p.returncode, 0, 'a FAILED verdict is not an error of the job (no retry)')
+        s = self.summary()
+        self.assertEqual(s['verdict'], 'FAILED')
+        self.assertIn('unit-none', s['failed'])
+        self.assertNotIn('unit2-c5c7', s['failed'])
+
+    def test_killed_leaf_unit_fails(self):
+        self.run_suite(env={'FAKE_BAD': 'leafunit'})
+        self.assertIn('leafunit-c5c7', self.summary()['failed'])
+
+    def test_wrong_bench_result_fails(self):
+        self.run_suite(env={'FAKE_BAD': 'bench'})
+        s = self.summary()
+        self.assertEqual(s['verdict'], 'FAILED')
+        self.assertTrue(all(n.startswith('bench-') for n in s['failed']), s['failed'])
+        row = [r for r in self.rows() if r['name'] == 'bench-root-A0-L7-c11'][0]
+        self.assertIn('reference', row['note'])
+
+    def test_failed_certificate_fails(self):
+        self.run_suite(env={'FAKE_BAD': 'check'})
+        self.assertEqual(self.summary()['failed'], ['check-bench', 'check-bench-seed0'])
+
+    def test_a_control_that_does_not_fail_fails_the_suite(self):
+        # a binary that accepts a wrong trace: the controls must catch it
+        with open(self.search, 'w') as f:
+            f.write(FAKE_SEARCH.replace("wrong = any(k in ' '.join(a) for k in ('k_plus1', 'k_minus1'))", 'wrong = False'))
+        self.run_suite()
+        failed = self.summary()['failed']
+        self.assertIn('control-trace-plus1-unit', failed)
+        self.assertIn('control-trace-minus1-unit', failed)
+
+    def test_resume_skips_finished_steps_and_keeps_failed_ones(self):
+        self.run_suite(env={'FAKE_BAD': 'unit'})
+        n1 = len(self.calls())
+        p = self.run_suite()          # the fake behaves now, but a failed row is final
+        self.assertEqual(p.returncode, 0)
+        self.assertEqual(len(self.calls()), n1, 'nothing may be run again')
+        self.assertIn('unit-none', self.summary()['failed'])
+
+    def test_resume_after_a_torn_row(self):
+        self.run_suite()
+        path = os.path.join(self.out, 'rows.jsonl')
+        with open(path) as f:
+            lines = f.read().splitlines()
+        with open(path, 'w') as f:       # the last row cut in half, as a kill can leave it
+            f.write('\n'.join(lines[:-1]) + '\n' + lines[-1][:20])
+        os.remove(os.path.join(self.out, 'summary.json'))
+        before = len(self.calls())
+        p = self.run_suite()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.summary()['verdict'], 'PASSED')
+        self.assertEqual(len(self.calls()), before, 'the check step is not a call of the search binary')
+
+    def test_a_step_that_runs_too_long_is_abandoned(self):
+        p = self.run_suite('--suites', 'gate', '--step-min', '0.01', env={'FAKE_SLOW': '1'})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        row = [r for r in self.rows() if r['name'] == 'unit-none'][0]
+        self.assertFalse(row['ok'])
+        self.assertIn('abandon', row['note'])
+
+    def test_bad_suite_name(self):
+        p = self.run_suite('--suites', 'nonsense')
+        self.assertEqual(p.returncode, 2)
+
+    def test_missing_binary_is_an_error_of_the_job(self):
+        p = subprocess.run([sys.executable, SUITE, self.out, '--search', '/nonexistent/x', '--check', self.check],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 1)
+
+    def test_the_units_file_is_the_one_of_the_gate(self):
+        with open(suite.UNITS) as f:
+            u = json.load(f)
+        self.assertEqual(len(u), 937)
+        self.assertTrue(all({'k', 'L', 'case', 't'} <= set(x) for x in u))
+
+
+if __name__ == '__main__':
+    unittest.main()
