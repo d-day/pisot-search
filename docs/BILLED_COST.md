@@ -24,7 +24,7 @@ Status: built in this pull request. AWS has been checked against the real accoun
 2. **Caps to show:** `BILLED_CAPS="aws=200 gcp=300"`.
 3. **Try it:** `bash cluster/ops/billed_sync.sh --dry-run` prints the summary and writes nothing. It makes one Cost Explorer call.
 4. **Publish:** run it without `--dry-run`. The object must be publicly readable, like the status feeds.
-5. **Schedule it daily.** The dashboard picks the file up within 5 minutes.
+5. **Schedule it daily.** On the operator's Windows laptop this is the scheduled task "Pisot billed sync", every day at 07:00 (it catches up when the laptop was off). It runs `~/.config/pisot/run_billed_sync.sh` in WSL, which holds the repository path (`REPO=`) and logs to `~/.cache/pisot/billed_sync.log`. Point `REPO=` at a checkout of `main` once this is merged. The dashboard picks the file up within 5 minutes.
 
 ## What is published
 
