@@ -46,9 +46,25 @@
   .svc-grid {
     display: grid; grid-template-columns: 1fr; gap: 10px; margin-bottom: 12px;
   }
-  /* One column per provider, always in this order: GCP AWS ORA LOC. */
-  @media (min-width: 440px) { .svc-grid { grid-template-columns: repeat(2, 1fr); } }
-  @media (min-width: 700px) { .svc-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; } }
+  /* One column per enabled provider, always in this order: GCP AWS ORA LOC.
+     --svc-cols is set by applyProviderSwitches() to the number of providers
+     switched on, so disabling one widens the remaining boxes to fill the
+     dashboard width instead of leaving an empty track. */
+  @media (min-width: 440px) { .svc-grid { grid-template-columns: repeat(var(--svc-cols-sm, 2), 1fr); } }
+  @media (min-width: 700px) { .svc-grid { grid-template-columns: repeat(var(--svc-cols, 4), minmax(0, 1fr)); gap: 8px; } }
+  .provider-switches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
+    margin-bottom: 10px; font-size: 0.74rem; color: var(--muted); }
+  .provider-switches .ps-label { text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.68rem; }
+  .provider-switches label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .provider-switches input { appearance: none; width: 30px; height: 17px; border-radius: 999px;
+    background: #263354; border: 1px solid var(--border); position: relative; cursor: pointer;
+    transition: background 0.15s ease; flex: none; margin: 0; }
+  .provider-switches input::after { content: ''; position: absolute; top: 2px; left: 2px;
+    width: 11px; height: 11px; border-radius: 50%; background: var(--muted); transition: all 0.15s ease; }
+  .provider-switches input:checked { background: #1d3a5f; }
+  .provider-switches input:checked::after { left: 15px; background: var(--green); }
+  .provider-switches input:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+  .provider-switches label.off { opacity: 0.55; }
 
   .card {
     background: var(--card); border: 1px solid var(--border);
@@ -346,8 +362,19 @@
     <span class="orch-tag">ORCH</span><span id="orchState">not set up</span>
   </section>
 
-  <!-- One column per provider: GCP AWS ORA LOC -->
-  <section class="svc-grid">
+  <!-- Provider on/off switches: a switched-off provider's card and status
+       pill are removed and the remaining boxes widen to fill the width. Its
+       work still counts in the totals. Persisted in localStorage;
+       ?disable=ora,aws overrides for one visit. -->
+  <div class="provider-switches" id="providerSwitches" title="Switch a provider off to hide its box and status pill (e.g. Oracle not set up, or credits exhausted). Its work still counts in the totals. Choice is remembered on this device.">
+    <span class="ps-label">Providers</span>
+    <label data-provider="gcp"><input type="checkbox" id="swGcp" checked>GCP</label>
+    <label data-provider="aws"><input type="checkbox" id="swAws" checked>AWS</label>
+    <label data-provider="ora"><input type="checkbox" id="swOra" checked>ORA</label>
+    <label data-provider="local"><input type="checkbox" id="swLocal" checked>LOCAL</label>
+  </div>
+  <!-- One column per enabled provider: GCP AWS ORA LOC -->
+  <section class="svc-grid" id="svcGrid">
     <div id="cardGcp" class="card svc-card gcp">
       <div class="svc-hdr">
         <span><span class="svc-tag gcp">GCP</span> <span id="gcpHost" class="mono" style="font-weight:500;color:var(--muted)">—</span></span>
@@ -579,6 +606,72 @@ const DEFAULT_ORA_LIST = [
 const DEFAULT_ORCH = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_orchestrator.json';
 const params = new URLSearchParams(location.search);
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
+
+// Provider on/off switches. Default: all on. The off set persists in
+// localStorage; ?disable=ora,aws (aliases: oracle/oci, google, amazon,
+// pc) replaces it for this visit without persisting. A switch only changes
+// what is shown: a switched-off provider loses its card and status pill and
+// the grid columns follow the enabled count. Its feed is still fetched and
+// counted in totals, sparklines, heatmap and checkpoints.
+const PROVIDERS = [
+  { key: 'gcp', prefix: 'Gcp' }, { key: 'aws', prefix: 'Aws' },
+  { key: 'ora', prefix: 'Ora' }, { key: 'local', prefix: 'Local' },
+];
+const PROVIDER_ALIASES = { oracle: 'ora', oci: 'ora', google: 'gcp',
+  amazon: 'aws', pc: 'local' };
+function parseDisabledProviders(raw) {
+  const out = new Set();
+  for (const tok of String(raw || '').split(',')) {
+    const k = PROVIDER_ALIASES[tok.trim().toLowerCase()] || tok.trim().toLowerCase();
+    if (PROVIDERS.some(p => p.key === k)) out.add(k);
+  }
+  return out;
+}
+let disabledProviders;
+if (params.get('disable') != null) {
+  disabledProviders = parseDisabledProviders(params.get('disable'));
+} else {
+  try { disabledProviders = parseDisabledProviders(
+    JSON.parse(localStorage.getItem('pisotDisabledProviders') || '[]').join(',')); }
+  catch (e) { disabledProviders = new Set(); }
+}
+const providerOn = key => !disabledProviders.has(key);
+function applyProviderSwitches() {
+  const on = PROVIDERS.filter(p => providerOn(p.key));
+  const grid = document.getElementById('svcGrid');
+  if (grid && grid.style && grid.style.setProperty) {
+    grid.style.setProperty('--svc-cols', Math.max(1, on.length));
+    grid.style.setProperty('--svc-cols-sm', Math.max(1, Math.min(2, on.length)));
+  }
+  for (const p of PROVIDERS) {
+    const off = !providerOn(p.key);
+    for (const id of ['card' + p.prefix, 'pill' + p.prefix]) {
+      // pillLocal also hides while the PC is idle (renderAll owns that);
+      // the switch only ever forces it hidden, never shows it.
+      if (id === 'pillLocal' && !off) continue;
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle('hidden', off);
+    }
+    const sw = document.getElementById('sw' + p.prefix);
+    if (sw) {
+      sw.checked = !off;
+      if (sw.parentElement) sw.parentElement.classList.toggle('off', off);
+    }
+  }
+}
+for (const p of PROVIDERS) {
+  const sw = document.getElementById('sw' + p.prefix);
+  if (sw) sw.addEventListener('change', () => {
+    if (sw.checked) disabledProviders.delete(p.key);
+    else disabledProviders.add(p.key);
+    try { localStorage.setItem('pisotDisabledProviders',
+      JSON.stringify([...disabledProviders])); } catch (e) {}
+    applyProviderSwitches();
+    render();
+    uiTick();
+  });
+}
+applyProviderSwitches();
 // Watchers publish every 1s; poll at the same cadence. ?ms=N overrides,
 // with a 1000ms floor.
 const POLL_MS = Math.max(1000, parseInt(params.get('ms') || '1000', 10));
@@ -1113,6 +1206,8 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   // the PC's marks appear only while a run is going on it.
   for (const id of ['pillLocal', 'legLocalItem', 'heatLegLocal'])
     document.getElementById(id).classList.toggle('hidden', !local);
+  if (!providerOn('local')) document.getElementById('pillLocal').classList.add('hidden');
+  applyProviderSwitches();  // card/pill visibility + grid width follow the switches
   renderOrch(orch);
   renderServiceCard('Gcp', gcp);
   document.getElementById('gcpNodesRow').innerHTML = nodePill('gcp', 'C1', gcp);
@@ -1125,9 +1220,12 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   const liveSvcs = svcs.filter(isLive);
   beatHeartbeat(svcs);
 
-  document.getElementById('hostLine').textContent = `GCP: ${runningText('gcp', gcp)}  ·  AWS: ${runningText('aws', aws)}` +
-    (ora ? `  ·  ORA: ${runningText('ora', ora)}` : '') +
-    (local ? `  ·  LOCAL: ${runningText('local', local)}` : '');
+  document.getElementById('hostLine').textContent = [
+    providerOn('gcp') ? `GCP: ${runningText('gcp', gcp)}` : null,
+    providerOn('aws') ? `AWS: ${runningText('aws', aws)}` : null,
+    providerOn('ora') && ora ? `ORA: ${runningText('ora', ora)}` : null,
+    providerOn('local') && local ? `LOCAL: ${runningText('local', local)}` : null,
+  ].filter(Boolean).join('  ·  ') || 'All providers switched off';
 
   const totNps = liveSvcs.reduce((s, d) => s + (d.current_nps || 0), 0);
   const totActNodes = liveSvcs.reduce((s, d) => s + (d.active_nodes || 0), 0);
@@ -2316,8 +2414,10 @@ async function pollFull() {
     fetchOpt(SRC_GCP),
     fetchOpt(DEFAULT_LOCAL),
     fetchOpt(DEFAULT_ORCH),
-    ...DEFAULT_AWS_LIST.map(async item => ({ tag: item.tag, data: await fetchOpt(item.url) })),
-    ...DEFAULT_ORA_LIST.map(async item => ({ tag: item.tag, data: await fetchOpt(item.url) })),
+    ...DEFAULT_AWS_LIST.map(async item => ({ tag: item.tag,
+      data: await fetchOpt(item.url) })),
+    ...DEFAULT_ORA_LIST.map(async item => ({ tag: item.tag,
+      data: await fetchOpt(item.url) })),
   ]);
   const awsRes = rest.slice(0, nAws), oraRes = rest.slice(nAws);
   lastFull = { gcp, local, orch, aws: awsRes, ora: oraRes };
@@ -2362,7 +2462,11 @@ function render() {
     data: withPulse((lastFull.ora[i] || {}).data, pulses.get(feedIdOf(item.url))),
   }));
   const local = withPulse(lastFull.local, pulses.get(feedIdOf(DEFAULT_LOCAL)));
-  renderAll(gcp, mergeAwsFeeds(awsRes), local, mergeOraFeeds(oraRes), lastFull.orch);
+  renderAll(gcp,
+    mergeAwsFeeds(awsRes),
+    local,
+    mergeOraFeeds(oraRes),
+    lastFull.orch);
   lastRender = Date.now();
 }
 // About one render a second: pulses from several nodes arrive at different
