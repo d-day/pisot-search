@@ -28,7 +28,9 @@ Status: built in this pull request. AWS has been checked against the real accoun
 
 ## What is published
 
-Daily dollar totals per cloud and the fetch time. No account IDs, no billing account, no service breakdown. The file is `status_billed.json` in the status bucket. It has to start with `status_`: the bucket's public-read rule covers only `status_*.json`, and this change leaves that rule alone.
+- **Content:** daily dollar totals per cloud and the fetch time. No account IDs, no billing account, no service breakdown.
+- **File:** `status_billed.json` in the status bucket.
+- **Name:** it must start with `status_`. The bucket's public-read rule covers only `status_*.json`, and this change leaves that rule alone.
 
 ## One manual step: Google's billing export
 
