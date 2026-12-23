@@ -1,0 +1,16 @@
+[package]
+name = "certsearch"
+version = "0.1.0"
+edition = "2021"
+description = "Float search for the root-coordinate certificates (port of gen/rootgen.py and gen/leafgen.py); proves nothing by itself"
+
+[dependencies]
+rug = { version = "1", default-features = false, features = ["integer", "rational"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+rayon = "1"
+# the judge only: every certificate is accepted or refused by the checker of part 1
+certcheck = { path = "../certcheck" }
+
+[profile.release]
+opt-level = 3
+debug = 1

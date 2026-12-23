@@ -1,0 +1,282 @@
+# certsearch: the certificate search in Rust (part 2 of `ops/PORT_BRIEF.md`)
+
+Status: **computed, unreviewed**. Written on 2026-12-23 by a Fable session, with `gen/rootgen.py`
+and `gen/leafgen.py` as the specification. The search proves nothing. Only the certificates it
+writes count, and only after a checker has accepted them. It was written by the same model as the
+derivation, the Python search and both checkers, so nothing here is a model-independent review. A
+second reviewer (hard-opus or ASTRA) is still needed before any result becomes a cap.
+
+Result in one line: the real-unit gate passes at all 937 units (0 excluded, 0 killed), the search
+reproduces every exclusion of the Python search on the samples below, both checkers accept all of
+its output, and one node costs about 4.5 ms against 30 ms in Python.
+
+Nothing in `pisot-search` was changed. No batch was run and no node was started. Everything below
+ran in WSL on the laptop.
+
+## What needs a decision or a reviewer
+
+1. **The Rust search excludes more than the Python search.** Example: t=14 A0 L=5 mask 0, A1 = 28.
+   Python wrote 4,038 to 5,902 records per class at level 1, left class (1, 0) alive and closed it
+   at level 2 with 2,147 certificates. Rust closes all four classes at level 1 with one certificate
+   each (bound -0.32 or lower). Both checkers accept the claim "A1 28..28" on those four records.
+   The cause is deviation 2 below (the Python solver stalls at the root). New exclusions of this
+   kind are not in any table yet and need the same review as the rest.
+2. **One record that the Rust checker accepts and `certify2.py` refuses** was found on the way. It
+   is written up as difference 8 in `../certcheck/README.md`. The search no longer writes such
+   records (deviation 4), but the difference between the checkers stays.
+3. **The gate runs with the float verdict of the search, not with the exact judge** (see "Gate").
+   I argue below that this is the stricter test. A reviewer should confirm that argument.
+
+4. **Every run reported here was started by hand in WSL and did not show on the dashboard.**
+   `AGENTS.md` on main (fc4618b, 2026-12-23, merged while this work was ending) says that
+   anything that searches or verifies over cells or survivors is a test run through
+   `cluster/ops/test.sh`, also for a port in a scratch folder. So the numbers below are
+   development checks, not test-run evidence, and the gate has to be repeated as a test run
+   before a batch. Two things are missing for that: `test.sh` cannot start an external tool, and
+   the binary does not yet meet the rule for long runs (it flushes its records at the end of a
+   job and prints no progress line).
+
+## TODO: wire into the test infrastructure
+
+Nothing here may run over cells or survivors again until this is done (`AGENTS.md`, "Testing and
+benchmarking"; point 4 above). Not started. The harness change is its own small pull request and
+needs Drew's go.
+
+- [ ] **Harness: a run type for an external tool.** `cluster/ops/test.sh` has `--survivors` and
+      can swap in another commit's searcher or verifier, but it cannot start another program.
+      Needed: one call of a binary per job, one row per finished job where `test.sh wait` and the
+      dashboard already read rows, the `--what`, `--learn`, `--series` answers, and resume with
+      the same `--run-id`.
+- [ ] **Binary: emit as it goes.** `root`, `one`, `l2` and `leaf` write through a buffer that
+      reaches the disk only when it fills and at the end of the job. Flush after every finished unit (an A1 at level 1, an A2 at
+      level 2, a Q in leaf mode).
+- [ ] **Binary: progress line.** About every 60 s: units done and total, elapsed time, an ETA
+      from the rate so far, and the counters of `stats` (solves, judged, refused).
+- [ ] **Binary: first result early.** Show on a small input that the first row arrives within
+      about 2% of the expected time. Put that in the pull request.
+- [ ] **Resume inside a job.** Today a job resumes only as a whole (a finished job leaves its
+      `.res.json`). A stopped job starts again from its first unit. Decide whether that is
+      enough for "stopping must not lose emitted rows".
+- [ ] **Drivers.** `drivers/rs_*.py` start the binary themselves. Under the harness they are
+      either replaced by its job list or called by it. Decide which, then remove the other path.
+- [ ] **Where the binary comes from.** The crates are outside git. The harness needs either a
+      path to a static binary on the node (`deploy.sh`) or a commit to build from. Depends on
+      whether the crates go in as a draft pull request.
+- [ ] **The checker too.** `certcheck` over a directory of certificates is also a check over
+      cells. It needs the same run type. The `certcheck-fast` copy is another session's work and
+      has the same need.
+- [ ] **Repeat the gate as a test run.** All four real-unit tests at the 937 units, the residue
+      variants and the wrong-trace control. It takes under a minute on the laptop. Any change to
+      the binary from this list comes before it, because a changed binary needs the gate again.
+- [ ] **Repeat the comparisons as test runs** (`chk87`, level 2, leaf mode). The level-2 part ran
+      23 minutes, so its proposal needs checkpoint times and an abandon condition.
+- [ ] **Record a notable run** as a screenshot or GIF in `docs/assets/`.
+
+## Layout
+
+| part | file | what it does |
+|---|---|---|
+| points | `src/pts.rs` | the 23 auxiliary polynomials, their roots as floats (isolated exactly, then bisected), the order of all cut points, exact helpers (resultant, evaluation) |
+| patterns | `src/pat.rs` | cells, `rules`, patterns, boxes, the cell's own inequalities, constraints, children of every split, `qlabels`, level-2 ranges |
+| linear program | `src/lp.rs` | dense two-phase simplex (Bland's rule) for the start point and the emptiness multipliers |
+| model | `src/model.rs` | `FModel`: the concave program of one node and its log-barrier Newton method |
+| certificates | `src/cert.rs` | rounding to the 2^-44 and 2^-40 grids, emptiness candidates, the record format, and the call of the judge |
+| search | `src/search.rs` | `Search` and `Search2` (levels 1 and 2): `node`, `under`, `decide`, residue splits, rational cuts |
+| leaf mode | `src/leaf.rs` | `LeafSearch` for a known Q |
+| real-unit tests | `src/units.rs` | `unit_test.py`, `unit_test2.py`, `unit_test_aux.py`, `leaf_unit_test.py` |
+| command line | `src/main.rs` | one job per call |
+| drivers | `drivers/rs_*.py` | copies of the Python drivers that call the binary per job |
+
+**No code is shared with the checker.** The search has its own table of points, its own `rules`,
+patterns, constraints and numbering of the slack multipliers. The checker of part 1 is linked as a
+library and called in one place (`judge_root` and `QJudge` in `src/cert.rs`), only to accept or
+refuse a finished record. For this `../certcheck` got a `src/lib.rs` of four `pub mod` lines. Its
+`main.rs` and the checker itself are unchanged.
+
+## Build and run
+
+```
+# in WSL
+cd rust/certsearch && cargo build --release
+# static binary for the nodes
+RUSTFLAGS='-C target-feature=+crt-static' cargo build --release --target x86_64-unknown-linux-gnu
+bash rust/certsearch/deploy.sh <cluster>    # binary and drivers to ~/t14port/drivers/ on the node
+```
+
+```
+certsearch root T CASE L MASK CLS LO HI OUTDIR [MAXNODES] [GROUPS]   one job of drive2.py
+certsearch one  T CASE L MASK CLS A1 OUTFILE MAXNODES GROUPS         one attempt of fallback.py / push.py
+certsearch l2   T CASE L MASK CLS A1 OUTDIR MAXNODES GROUPS          one job of drive_l2.py
+certsearch leaf JOB.json                                             one chunk of leafdrive.py
+certsearch unit | unit2  UNITS.json [GROUPS] [I N]                   real-unit tests
+certsearch unitaux UNITS.json POLYS [SETS [MAXNODES [I N]]]
+certsearch leafunit UNITS.json [GROUPS]
+certsearch node FILE.json                                            diagnostics for one node
+certsearch selftest
+```
+
+CLS is two digits (`11`, `10`, `01`, `00`), GROUPS a comma list or `-`. File names and the fields
+of the result files are those of the Python drivers, plus a field `stats` (time in the solver and
+in the judge, certificates refused by the judge).
+
+Environment: `T14CUTS_M3=1` allows residue splits, `T14CUTS_L2OUT` redirects level-2 output (both
+as in the Python). `CERTSEARCH_THREADS` (default 4) sets the threads of the real-unit tests.
+`CERTSEARCH_TRACE=1` prints every Newton step on stderr.
+
+Drivers: `drivers/rs_drive2.py`, `rs_fallback.py`, `rs_push.py`, `rs_drive_l2.py` and
+`rs_leafdrive.py` take the arguments of the Python drivers and write the same files. The binary is
+`$CERTSEARCH`, or the file `certsearch` next to the scripts. `rs_drive2.py` still lists its jobs
+with `certify2.classes` and `certify2.rules`, as `drive2.py` does. The originals in `gen/` are
+untouched. `collect.py`, `collect_l2.py` and `recheck.py` work on the output as before.
+
+The static binary of 2026-12-23 has sha256
+`324a6459ca6628615a128c17c0bea80c791f35bc22bca5b7ccd354c4fea95486`. It is on no node.
+
+## What was ported and what was not
+
+Ported: `FModel` (start point, solver, missing constraints), `to_cert`, `to_cert2`, `farkas_cert`,
+`Search` (level 1), `Search2` (level 2, with rational cuts and the dead set), `LeafSearch`, the
+four real-unit tests, and the five drivers as wrappers.
+
+Not ported:
+
+- **Level 3.** The brief names it as a goal. No level 3 exists in the Python or in the derivation.
+- **The survey mode** of `Search` (`collect`, used by `parity_survey.py`).
+- **`collect*.py`, `recheck.py`**: they run unchanged on the output.
+
+## Deviations from the Python
+
+The Python is the specification, and four deviations change what the search finds. Each one was
+made after a comparison showed a need for it.
+
+1. **Linear program.** The start point comes from an own simplex method, not from HiGHS. Where the
+   program has several optima the two start points differ, and so do the trees.
+2. **A stage of the solver that runs out of iterations is repeated with mu four times larger** (at
+   most 8 times in one solve). In the Python, and in the first Rust version, a stage has 60 Newton
+   steps and then mu shrinks whatever happened. The gain of one step is proportional to mu, so a
+   start far from the optimum never arrives. Traced on one node (t=14 B1 L=7 mask 0 class (0, 0),
+   A1 = 38): both solvers gain about 1.8 per step at mu = 1; Python starts at -691 and reaches the
+   optimum -572 after 81 steps; Rust starts at -756 (another optimum of the linear program) and
+   never reached it. With the change it arrives after 104 steps.
+3. **Re-centring starts from the point already found**, not from the start point again.
+4. **Emptiness multipliers that cancel exactly are tried first.** The Python tries the roundings
+   in a fixed order (denominators up to 64, 4096, 10^6, then the 2^-40 grid). Rust tries the same
+   candidates, but first those whose multipliers cancel exactly on every free coordinate. Reason:
+   point 2 of the first section.
+
+Effect of 2 and 3 on the `chk87` sample (48 root jobs, t=14, L = 7 and 8), before and after:
+
+| | solves | certificates refused by the judge | (class, A1) left alive that Python excluded | wall, 4 processes |
+|---|---|---|---|---|
+| first version (Python's schedule) | 46,801 | 10,140 | 5 | 230 s |
+| with deviations 2 and 3 | 18,407 | 1 | 0 | 23 s |
+
+Smaller differences that do not change a verdict:
+
+5. **Emptiness of a pattern** is decided exactly when all ends are rational, and in floats with a
+   margin of 1e-9 otherwise. When unsure the pattern counts as not empty and gets a node.
+6. **Leaf mode has no emptiness certificate.** The judge refuses slack multipliers in leaf mode
+   (difference 1 of part 1), so an empty cell that the pattern test did not catch ends as
+   `error: empty cell without a certificate`. It did not happen on 5,238 Q.
+7. **`unitaux` compares in f64** (tolerance 1e-7, largest deviation seen 4.2e-13), where the
+   Python uses 60 digits and 1e-18.
+8. **A crash of the judge counts as a refusal.**
+
+## Gate: the real-unit tests
+
+All four tests ran on 2026-12-23 with the final source, at all 937 units of `data/units1.json`.
+
+| test | result |
+|---|---|
+| `unit -` | rule violations 0, own-configuration failures 0, searched 710, **excluded 0** |
+| `unit c5,c7` | the same, **excluded 0** |
+| `unit2 c5,c7` | 509 units with t >= 2, identity failures 0, searched 480, **excluded 0** |
+| `leafunit -` and `leafunit c5,c7` | 937 units, all survive, **killed 0** |
+| `unitaux all`, 11 sets of polynomials, 3,000 nodes | own configurations 10,432, residue states 2,811, failures 0 of every kind; each set: searched 710, not decided 0, **excluded 0** |
+| with `T14CUTS_M3=1`: `unit c5,c7`, `unit2 c5,c7`, `unitaux c5` with 4 sets | **excluded 0**, failures 0 |
+
+The 11 sets: none; c5; c7; c5,c7; c5,c7,c9; c5,c7,c8,c12; c5,c7,c11; c5,c7,c14,c18;
+c5,c7,c8,c9,c10,c12; c8; c12. The units that are not searched are skipped by the conditions of
+the Python tests.
+
+**The Python test on the same file.** `gen/unit_test.py ... c5,c7`, run in WSL for comparison
+(199 s, against 2.4 s): searched 710, excluded 0, as in Rust. It also reports 1
+own-configuration failure where Rust reports 0: `n = -0.000165` at one unit of t = 17 (case A1,
+L = 1, mask 1). That unit has n = 1 exactly. The test takes the roots from `numpy.roots`, which
+is off by 5.6e-6 on one root there; with the roots refined to 60 digits the value is -5.5e-49.
+So it is rounding in the Python test (numpy 2.5.5 in this environment), not a violated
+constraint. Rust isolates the roots exactly before it rounds them to floats.
+
+**The tests can fail.** With the trace of every unit raised by one, `unit` excludes 306 of 710,
+`unit2` 219 of 480, and `leafunit` kills 390 of 937. With the trace lowered by one nothing is
+excluded (the last root of W~ absorbs the difference), but all 937 own configurations fail.
+
+**Which verdict the gate uses.** The units have traces from -3 to 2. The exact judge is built for
+trace 2 only. So in these tests the float verdict of the solver counts: "excluded" as soon as the
+solver says so, without asking the judge. In production an exclusion also needs the judge. For the
+same deterministic search every exclusion with the judge is an exclusion without it, so the gate
+is the stricter of the two. It does not test the judge. Part 1 did that.
+
+## Comparison with the Python search
+
+Python results are the files of the sample `~/t14port/portsample` (copied from the nodes for part
+1). "Both checkers" means `certcheck` of part 1 and `certify2.py`.
+
+**Level 1, `chk87`** (all 48 root jobs for t=14, L = 7 and 8, groups c5,c7):
+
+- Excluded A1 per cell: the same as Python's claims on all 13 (case, L, mask), nothing more and
+  nothing less.
+- 15,934 certificates against 39,843 in Python's files.
+- Both checkers: all certificates pass, all 13 claims covered.
+
+**Level 2** (16 jobs of t=14, L = 5 and 6, groups c5,c7):
+
+- The one job with a Python result file (B1 L=6 mask 0 class (1, 0), A1 = 32): excluded 160,
+  alive 92 and 93, 4,923 solves, 3,083 records. Python: the same four numbers. With
+  `T14CUTS_M3=1`: 4,947 solves and 3,089 records in both.
+- A0 L=5 mask 0, A1 = 30: Rust leaves A2 88..102 open, as the claims of part 1's corpus do.
+- A0 L=5 mask 0 class (1, 0), A1 = 28: one certificate for the whole range of A2, where Python
+  wrote 2,147.
+- The other 13 jobs have no Python result file in the sample. Their outcome is not compared. The
+  trees are larger than Python's in places (72,177 records against 24,383 `leaf2` records in the
+  largest).
+- `certcheck`: 233,613 certificates of these jobs pass.
+- Two (cell, mask, A1) with all four classes and `claim2` records (A0 L=5 mask 0 A1 = 30,
+  B1 L=6 mask 0 A1 = 32): both checkers pass all certificates and cover all 4 claims; 295
+  admissible A2, 17 left open.
+
+**Leaf mode** (22 chunks, 5,238 Q, sets "-;c5,c7"):
+
+- `hard` (8 chunks with Python result files): the same counts in every chunk (106 survive, 4
+  killed, 16 records).
+- `leafs` (14 chunks, every Q killed by Python): Rust kills all 5,128, with 18,677 records, the
+  number of records in Python's files.
+- `certcheck`: 9,343 certificates pass, 5,132 leaf claims covered.
+- `certify2.py`: 9,343 certificates pass and the result line is "all claims covered". Its line
+  with the number of leaf claims was not kept from that run; on the `hard` part alone it prints
+  4 checked, 0 uncovered.
+
+**Drivers.** The five wrappers ran with the static binary on small jobs, including a resumed run,
+a node budget that is too small and a binary that cannot be started. The static and the dynamic
+binary write the same certificate file, byte for byte, on one job of 2,871 lines.
+
+## Speed
+
+On the laptop, shared with other work, so rough.
+
+| | Rust | Python |
+|---|---|---|
+| `chk87`, per node | 4.5 ms (1.1 ms solver, 3.6 ms per judged certificate) | about 30 ms (figure of the brief) |
+| the level-2 job with the same tree (4,923 solves) | 24.5 s | 105.9 s on a node |
+| leaf mode, `hard` (110 Q) | 3.6 s | 24.9 s on a node |
+
+Three quarters of the time is now the exact judge. A faster checker would help more than a faster
+solver.
+
+## Where the files are
+
+- Source: this directory. Build output: `~/t14port/target-search` and
+  `~/t14port/target-search-static` in WSL.
+- Test output: `~/t14port/swork` in WSL (`chk87_rs`, `cmp2`, `smoke`, `teeth`, `gates_*.log`).
+- For the Python comparison a virtual environment with numpy and scipy was made in
+  `~/t14port/venv`, and copies of `rootgen.py` and `leafgen.py` in `~/t14port/pygen`.
