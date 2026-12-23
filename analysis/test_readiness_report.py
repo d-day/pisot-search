@@ -221,7 +221,7 @@ class ReadinessArgsTest(unittest.TestCase):
         orig = readiness.Ops.run
         readiness.Ops.run = lambda self: seen.update(roles=self.a.roles, nodes=self.a.nodes) or 0
         try:
-            readiness.main(['--nodes', 'a,b', '--run-id', 'r', '--t', '12', '--stop-at', '12', '--crash-at', '20'])
+            readiness.main(['--nodes', 'a,b', '--run-id', 'r', '--t', '12', '--preempt-at', '2', '--preempt-for', '1', '--stop-at', '12', '--crash-at', '20'])
         finally:
             readiness.Ops.run = orig
         self.assertEqual(seen['roles'], ('a', 'b', 'b'))
