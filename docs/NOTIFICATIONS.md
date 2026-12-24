@@ -125,8 +125,8 @@ These messages are about the machines themselves, not the mathematics.
   It is also sent when the machine itself shuts down: a spot interruption, a stop from the console or `ops/stop.sh`, or a manual poweroff.\
   After a budget-cap stop the guard's notice is the last one.
 - **Code updated:** `update.sh` runs before each start.\
-  It reports an applied update, an update held back (once per commit), and a failed build that was rolled back.\
-  An update is held back when in-flight tasks would restart, when tracked files were edited, when a checkout is refused, and when a search that the service did not start is running (`cluster/node/README.md`, "Stray guard").
+  It reports an applied update, an update held back (once per commit), and a failed build that was rolled back.
+- **Update held back:** because in-flight tasks would restart, tracked files were edited, a checkout was refused, or a search the service did not start is running (`cluster/node/README.md`, "Stray guard").
 - **Disk nearly full:** below `PISOT_DISK_WARN_PCT` (default 10%) free on the data disk.\
   It is sent again only after the disk recovers above 1.5 times that.
 

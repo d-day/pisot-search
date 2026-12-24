@@ -127,9 +127,9 @@ Tests: `python3 -m unittest cluster/node/test_update.py -v` (Linux/WSL).
 
 ## Stray guard
 
-A stray is a search that somebody started by hand on a node, outside its service.\
+A stray is a search somebody started by hand on a node, outside its service.\
 Nothing in the harness knows it exists.\
-Two things could go wrong: a second worker could start on the same test run and write the same folder, or an update could change the code under the stray.
+So a second worker could start on its test run, or an update could change the code under it.
 
 The guard prevents both.\
 It is on by default, and `PISOT_STRAY_GUARD=0` in `node.env` turns it off.\
