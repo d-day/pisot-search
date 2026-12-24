@@ -22,9 +22,9 @@ def test_static_wiring():
     # the card, the cost KPI, the sparkline legend, the Bench vCPUs and the merged feeds all use it
     assert 'nodeActivity(d, tasks, hourly)' in HTML
     assert 'const idle = act.kind === ' in HTML
-    assert 'liveSvcs.filter(unmanagedOf).length' in HTML
+    assert 'liveSvcs.filter(d => !(d.active_nodes > 0) && (unmanagedOf(d) || cpuBusyOf(d))).length' in HTML
     assert 'unmanaged: mergeUnmanaged(live.map(x => x.data))' in HTML
-    assert 'um: { gcp: unmanagedOf(gcp), aws: unmanagedOf(aws), local: unmanagedOf(local) }' in HTML
+    assert 'um: { gcp: unmanagedOf(gcp) || cpuBusyOf(gcp), aws: unmanagedOf(aws) || cpuBusyOf(aws), local: unmanagedOf(local) || cpuBusyOf(local) }' in HTML
     assert "idle-warn.unmanaged" in HTML
     assert 'unmanaged activity' in HTML
     print('[ok] the page reads the feed\'s unmanaged field in every place that said idle')
@@ -60,6 +60,26 @@ assert.strictEqual(both.um.cores, 3);
 assert.strictEqual(nodeActivity({ active_nodes: 0, unmanaged: { state: 'none', cores: 0 } }, [], 0.4).kind, 'idle');
 assert.strictEqual(nodeActivity({ active_nodes: 0, unmanaged: { state: 'unknown', cores: null } }, [], 0.4).kind, 'idle');
 console.log('[ok] a node using CPU outside the harness is "unmanaged", not "idle"');
+
+// Idle needs a nearly still CPU: 2% of the whole machine or more is never "idle", measured or not.
+const cpu = (pct, extra = {}) => ({ active_nodes: 0, vcpus: 24, cpu_pct: pct, ...extra });
+const seen = nodeActivity(cpu(71.5), [], 0.408);                   // the ORA-BIG card: 71.5% CPU, no task
+assert.strictEqual(seen.kind, 'unmanaged');
+assert.strictEqual(seen.um.estimated, true);
+assert.ok(Math.abs(seen.um.cores - 17.16) < 0.01, seen.um.cores);
+assert.strictEqual(coresText(seen.um), '~17 cores');
+assert.strictEqual(nodeActivity(cpu(2), [], 0.4).kind, 'unmanaged');   // the line is at 2%, inclusive
+assert.strictEqual(nodeActivity(cpu(1.9), [], 0.4).kind, 'idle');
+assert.strictEqual(nodeActivity(cpu(0.3), [], 0.4).kind, 'idle');
+assert.strictEqual(nodeActivity(cpu(1.9), [], 0).kind, 'quiet');       // a free node stays quiet
+assert.strictEqual(nodeActivity({ active_nodes: 0 }, [], 0.4).kind, 'idle');     // no CPU figure: as before
+assert.strictEqual(nodeActivity(cpu(null), [], 0.4).kind, 'idle');
+assert.strictEqual(nodeActivity(cpu(80), task, 0.4).kind, 'working');            // harness work is still named first
+assert.strictEqual(nodeActivity(cpu(80, busy(15.2)), [], 0.4).um.cores, 15.2);  // a measured number beats the estimate
+assert.strictEqual(nodeActivity(cpu(80, busy(15.2)), [], 0.4).um.estimated, undefined);
+assert.strictEqual(nodeActivity(cpu(50, { vcpus: 0 }), [], 0.4).kind, 'unmanaged');
+assert.strictEqual(coresText(nodeActivity(cpu(50, { vcpus: 0 }), [], 0.4).um), 'busy');   // no vCPUs: no invented cores
+console.log('[ok] idle only shows when the CPU is under 2%');
 
 // Several nodes of one provider.
 let m = mergeUnmanaged([busy(10, 300), busy(5.5, 200), { unmanaged: { state: 'none', cores: 0 } }]);
