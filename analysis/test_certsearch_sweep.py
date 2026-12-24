@@ -966,6 +966,95 @@ class Check(Fixture):
         self.assertEqual(rc, 1)
         self.assertIn('no certificate files', text)
 
+    def stub(self, body):
+        put(os.path.join(sweep.lib(self.out), 'recheck.py'), 'import sys, time\nprint("certify2.py sha256 %s", flush=True)\n%s\n' % (
+            fin.sha256(os.path.join(CUTS, 'certify2.py')), body))
+
+    def test_a_recheck_whose_pool_worker_died_is_stopped_at_once(self):
+        """certify2.py raises SystemExit on a record type it does not know; in recheck.py's pool that hangs for ever (C)."""
+        self.stub('print("unknown record type at x.jsonl:1", flush=True)\ntime.sleep(120)\nprint(%r)' % (self.LINE % (3, 0)))
+        t0 = time.time()
+        with mock.patch.object(sweep, 'WATCH_POLL_SEC', 0.2):
+            rc, text = run_main('check', self.out)                            # default stall limit (10 minutes): not what stops it
+        self.assertEqual(rc, 1, text)
+        self.assertLess(time.time() - t0, 60)
+        self.assertIn('cannot read a record', text)
+        self.assertIn('stopped at once', get(os.path.join(self.folder, 'recheck.json'))['stopped'])
+
+    @unittest.skipUnless(os.path.isdir('/proc/self'), 'the stall test reads /proc')
+    def test_an_idle_recheck_is_stopped_as_a_stall(self):
+        self.stub('time.sleep(120)\nprint(%r)' % (self.LINE % (3, 0)))
+        t0 = time.time()
+        with mock.patch.object(sweep, 'WATCH_POLL_SEC', 0.2):
+            rc, text = run_main('check', self.out, '--stall-min', '0.03')
+        self.assertEqual(rc, 1, text)
+        self.assertLess(time.time() - t0, 60)
+        self.assertIn('stopped as a stall', text)
+        self.assertIn('stall', get(os.path.join(self.out, 'sweep', 'recheck.json'))['failed_folders'][0])
+
+    @unittest.skipUnless(os.path.isdir('/proc/self'), 'the stall test reads /proc')
+    def test_a_busy_recheck_that_prints_nothing_is_not_a_stall(self):
+        self.stub('end = time.time() + 4\nwhile time.time() < end:\n    pass\nprint(%r)' % (self.LINE % (3, 0)))
+        with mock.patch.object(sweep, 'WATCH_POLL_SEC', 0.2):
+            rc, text = run_main('check', self.out, '--stall-min', '0.03')     # 1.8 s without a line, but a core busy
+        self.assertEqual(rc, 0, text)
+
+    def test_a_check_without_the_watchdog_still_works(self):
+        self.stub('print(%r)' % (self.LINE % (3, 0)))
+        self.assertEqual(run_main('check', self.out, '--stall-min', '0')[0], 0)
+
+
+class CheckParallel(Fixture):
+    """The python engine runs recheck.py on several folders at once, at most --workers of them."""
+    LINE = Check.LINE
+    STUB = textwrap.dedent('''\
+        import os, sys, time
+        d, nproc = sys.argv[1], sys.argv[2]
+        bar = os.environ['STUB_BARRIER']
+        open(os.path.join(bar, os.path.basename(os.path.dirname(d))), 'w').write(nproc)
+        end = time.time() + 20
+        while len(os.listdir(bar)) < 2 and time.time() < end:      # waits for the other folder: only parallel calls get on
+            time.sleep(0.05)
+        print("certify2.py sha256 %s")
+        print(%r %% (3 if len(os.listdir(bar)) >= 2 else 0, 0))
+        ''')
+
+    def setUp(self):
+        super().setUp()
+        self.write_shard([root_cell(), root_cell(A1=[55])])
+        rc, text = self.prepare('python')
+        self.assertEqual(rc, 0, text)
+        for n, (lo, hi) in ((1, (49, 50)), (2, (55, 55))):
+            name = 'root_t15_A0_L7_m0_c11_%d_%d' % (lo, hi)
+            put(os.path.join(self.cdir(n), 'root', name + '.jsonl'), '{"leaf": 1}\n')
+            put(os.path.join(self.cdir(n), 'root', name + '.res.json'), {'leaves': 3})
+            put(os.path.join(self.cdir(n), 'cell.json'), {'status': 'the drivers finished this cell'})
+        self.bar = os.path.join(self.tmp.name, 'barrier')
+        os.makedirs(self.bar)
+
+    def test_folders_are_checked_at_the_same_time_with_the_workers_shared(self):
+        put(os.path.join(sweep.lib(self.out), 'recheck.py'), self.STUB % (fin.sha256(os.path.join(CUTS, 'certify2.py')), self.LINE))
+        with mock.patch.dict(os.environ, {'STUB_BARRIER': self.bar}):
+            rc, text = run_main('check', self.out, '--workers', '4')
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(sorted(os.listdir(self.bar)), ['001-t15-A0-L7-root-m0', '002-t15-A0-L7-root-m0'])
+        for name in os.listdir(self.bar):
+            with open(os.path.join(self.bar, name)) as f:
+                self.assertEqual(f.read(), '2')                               # 4 workers, 2 folders at a time: 2 processes each
+        self.assertEqual(get(os.path.join(self.out, 'sweep', 'recheck.json'))['certificates'], 6)
+
+    def test_the_results_are_the_same_one_at_a_time_and_in_parallel(self):
+        stub = 'import os, sys\nprint("certify2.py sha256 %s")\nprint(%r %% (3 if "001-" in sys.argv[1] else 4, 0))\n' % (
+            fin.sha256(os.path.join(CUTS, 'certify2.py')), self.LINE)
+        put(os.path.join(sweep.lib(self.out), 'recheck.py'), stub)
+        got = {}
+        for w in ('1', '4'):
+            self.assertEqual(run_main('check', self.out, '--workers', w)[0], 0)
+            got[w] = [get(os.path.join(self.cdir(n), 'root', 'recheck.json')) for n in (1, 2)] + \
+                [get(os.path.join(self.out, 'sweep', 'recheck.json'))]
+        self.assertEqual(got['1'], got['4'])
+        self.assertEqual(got['1'][2]['certificates'], 7)
+
 
 # ---------------------------------------------------------------- the whole suite
 

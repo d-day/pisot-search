@@ -827,23 +827,123 @@ def expected_certificates(folder):
     return n
 
 
-def run_check(out, workers):
+STALL_MIN = 10.0          # check, python engine: a folder whose recheck.py prints nothing and idles this long is stopped
+STALL_CPU_SHARE = 0.05    # "idles": its process group used less than this share of one core between two looks
+WATCH_POLL_SEC = 5.0      # how often the watchdog looks
+DEAD_WORKER = 'unknown record type at '      # certify2.py raises SystemExit with this; in a pool worker that hangs recheck.py
+NO_CLAIMS = 'certificates only: this run makes no claim, so none is checked'
+
+
+def group_cpu_sec(pgid):
+    """CPU seconds used so far by the live processes of process group pgid (and the children they have collected), read
+    from /proc; None where there is no /proc (the CPU test is then off)."""
+    if not os.path.isdir('/proc/self'):
+        return None
+    tick = os.sysconf('SC_CLK_TCK') if hasattr(os, 'sysconf') else 100
+    total = 0
+    for name in os.listdir('/proc'):
+        if not name.isdigit():
+            continue
+        try:
+            with open('/proc/%s/stat' % name) as f:
+                rest = f.read().rsplit(')', 1)[1].split()
+        except (OSError, IndexError):
+            continue                       # gone meanwhile
+        if len(rest) > 14 and rest[2] == str(pgid):
+            total += sum(int(x) for x in rest[11:15])     # utime, stime, cutime, cstime
+    return total / float(tick)
+
+
+class Watch:
+    """The watchdog of one recheck.py call (fin.run_logged calls it every `poll` seconds with the output so far).
+    It stops the call, and keeps the reason in `why`, when
+      - a line says certify2.py met a record type it does not know: certify2.py then raises SystemExit, which ends the
+        multiprocessing pool worker of recheck.py without an answer, and recheck.py waits for it for ever; or
+      - for `stall_sec` seconds the call printed nothing and its process group used less than STALL_CPU_SHARE of one
+        core in every interval between two looks (never where /proc cannot be read: a long check is not a stall)."""
+
+    def __init__(self, stall_sec, poll=None):
+        self.stall_sec, self.poll = stall_sec, poll or WATCH_POLL_SEC
+        self.why, self.seen = None, 0
+        self.since = self.last_t = time.time()
+        self.last_cpu = None
+
+    def __call__(self, p, lines):
+        new, self.seen = lines[self.seen:], len(lines)
+        for line in new:
+            if line.startswith(DEAD_WORKER):
+                self.why = ('certify2.py cannot read a record (%s): it raises SystemExit, which ends a pool worker of recheck.py '
+                            'without an answer, so recheck.py would wait for ever; stopped at once' % line.strip()[:160])
+                return self.why
+        now, cpu = time.time(), group_cpu_sec(p.pid)
+        busy = cpu is None or self.last_cpu is None or cpu - self.last_cpu >= STALL_CPU_SHARE * (now - self.last_t)
+        if new or busy:
+            self.since = now
+        self.last_t, self.last_cpu = now, cpu
+        if self.stall_sec and now - self.since >= self.stall_sec:
+            self.why = ('recheck.py printed nothing and its processes used under %d%% of one core for %.0f s: stopped as a stall '
+                        '(not a slow check, which keeps a core busy)' % (100 * STALL_CPU_SHARE, now - self.since))
+            return self.why
+        return None
+
+
+def certificate_folders(out):
+    return sorted(f for f in glob.glob(os.path.join(base(out), 'cells', '*', '*')) if os.path.isdir(f)
+                  and glob.glob(os.path.join(f, '*.jsonl')))
+
+
+def run_check(out, workers, stall_min=STALL_MIN):
     cfg = load_cfg(out)
     finished = [c['id'] for c in cfg['cells'] if os.path.exists(os.path.join(cell_dir(out, c), 'cell.json'))]
     unfinished = [c['id'] for c in cfg['cells'] if c['id'] not in finished]
-    folders = sorted(f for f in glob.glob(os.path.join(base(out), 'cells', '*', '*')) if os.path.isdir(f)
-                     and glob.glob(os.path.join(f, '*.jsonl')))
+    folders = certificate_folders(out)
     if not folders:
         return say(False, 'no certificate files under %s' % os.path.join(base(out), 'cells'))
+    return check_python(out, cfg, folders, max(1, workers), finished, unfinished, stall_min)
+
+
+def recheck_folders(out, folders, workers, stall_min):
+    """recheck.py on every folder, up to `workers` folders at a time (each folder's groups get workers // that many
+    processes, at least 1). One folder at a time streams its output; several print each folder's output when it ends.
+    Returns {folder: (exit code, output, watchdog reason or None)} ."""
+    k = max(1, min(workers, len(folders)))
+    nproc = max(1, workers // k)
+    lock = threading.Lock()
+
+    def one(f):
+        w = Watch(stall_min * 60) if stall_min else None
+        rc, text, stopped = fin.run_logged([sys.executable, os.path.join(lib(out), 'recheck.py'), f, str(nproc)], dict(os.environ),
+                                           watchdog=w, echo=k == 1)
+        why = w.why if (w and stopped) else None
+        if k > 1:
+            with lock:
+                print('---- recheck.py %s: exit %s%s' % (os.path.relpath(f, base(out)), rc, '; ' + why if why else ''), flush=True)
+                sys.stdout.write(text if text.endswith('\n') or not text else text + '\n')
+                sys.stdout.flush()
+        elif why:
+            print('---- %s: %s' % (os.path.relpath(f, base(out)), why), flush=True)
+        return f, (rc, text, why)
+    if k == 1:
+        return dict(one(f) for f in folders)
+    from concurrent.futures import ThreadPoolExecutor
+    print('recheck.py on %d folders, %d at a time, %d processes each' % (len(folders), k, nproc), flush=True)
+    with ThreadPoolExecutor(max_workers=k) as ex:
+        return dict(ex.map(one, folders))
+
+
+def check_python(out, cfg, folders, workers, finished, unfinished, stall_min):
     total = dict(folders=0, certificates=0, failed=0, claims=0, uncovered=0, leaf_uncovered=0)
     bad, shas = [], set()
+    ran = recheck_folders(out, folders, workers, stall_min)
     for f in folders:
-        rc, text, _cut = fin.run_logged([sys.executable, os.path.join(lib(out), 'recheck.py'), f, str(max(1, workers))], dict(os.environ))
+        rc, text, why = ran[f]
         sha = re.search(r'certify2\.py sha256 ([0-9a-f]{64})', text)
         got = fin.parse_check(text)
         expect = expected_certificates(f)
-        verdict = dict(rc=rc, checker_sha256=sha.group(1) if sha else None, at_least_expected=expect,
-                       note='certificates only: this run makes no claim, so none is checked', **(got or {}))
+        verdict = dict(rc=rc, engine='python', checker_sha256=sha.group(1) if sha else None, at_least_expected=expect,
+                       note=NO_CLAIMS, **(got or {}))
+        if why:
+            verdict['stopped'] = why
         write_json(os.path.join(f, 'recheck.json'), verdict)
         rel = os.path.relpath(f, base(out))
         shas.add(verdict['checker_sha256'])
@@ -851,14 +951,16 @@ def run_check(out, workers):
         if got:
             for k in ('certificates', 'failed', 'claims', 'uncovered', 'leaf_uncovered'):
                 total[k] += got[k]
-        if rc or not got or got['failed'] or got['uncovered'] or got['leaf_uncovered']:
+        if why:
+            bad.append('%s: %s' % (rel, why))
+        elif rc or not got or got['failed'] or got['uncovered'] or got['leaf_uncovered']:
             bad.append('%s: exit %d, %s' % (rel, rc, got or 'summary line not found'))
         elif got['certificates'] < expect:
             bad.append('%s: %d certificates checked, but the result files imply at least %d' % (rel, got['certificates'], expect))
     if unfinished:
         bad.append('cells not finished, so not covered: %s' % ', '.join(unfinished[:5]))
-    total.update(checker_sha256=sorted(s for s in shas if s), failed_folders=bad, cells_covered=finished, cells_not_finished=unfinished,
-                 note='certificates only: this run makes no claim, so none is checked')
+    total.update(engine='python', checker_sha256=sorted(s for s in shas if s), failed_folders=bad, cells_covered=finished,
+                 cells_not_finished=unfinished, note=NO_CLAIMS)
     write_json(os.path.join(base(out), 'recheck.json'), total)
     if bad:
         return say(False, '%d of %d folders: %s' % (len(bad), len(folders), '; '.join(bad[:3])))
@@ -897,6 +999,9 @@ def main(argv=None):
     ap.add_argument('--budget-min', type=budget_arg, help='cell: stop after this many minutes (none: no limit)')
     ap.add_argument('--shard-sha256', help='cell: the sha256 of the shard file the suite planned from (refused if sweep.json differs)')
     ap.add_argument('--cell-id', help='cell: the id the suite planned for this number (refused if sweep.json differs)')
+    ap.add_argument('--stall-min', type=float, default=STALL_MIN,
+                    help='check, python engine: stop a folder whose recheck.py prints nothing and idles this many minutes '
+                         '(default %g; 0: off)' % STALL_MIN)
     a = ap.parse_args(argv)
     if a.step == 'validate':
         try:
@@ -922,7 +1027,7 @@ def main(argv=None):
             if a.cell is None:
                 ap.error('cell needs --cell N')
             return run_cell(out, a.cell, max(1, a.workers), a.budget_min, a.shard_sha256, a.cell_id)
-        return run_check(out, a.workers)
+        return run_check(out, max(1, a.workers), a.stall_min)
     finally:
         for sig, handler in old.items():
             signal.signal(sig, handler)

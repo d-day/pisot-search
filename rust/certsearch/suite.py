@@ -450,7 +450,10 @@ def plan(suites, out, workers, fin=None, compare=None, sweep=None):
         if sweep.get('recheck'):
             # No cells: the grid fills as the cells finish, and a failed check shows in the box and the verdict.
             # Only once every cell has a row: a check of fewer cells must not stand for the whole run after a restart.
-            steps.append(Step('sweep-check', 'fin', sw + ['check', '{d}', '--workers', str(workers)], judge=judge_sweep,
+            chk = sw + ['check', '{d}', '--workers', str(workers)]
+            if sweep.get('stall_min') is not None:
+                chk += ['--stall-min', '%g' % sweep['stall_min']]
+            steps.append(Step('sweep-check', 'fin', chk, judge=judge_sweep,
                               limit_min=sweep['check_min'], after=['sweep-' + c['id'] for c in sweep['cells']]))
     return steps
 
@@ -664,6 +667,8 @@ def main(argv=None):
     ap.add_argument('--shard', help='sweep: the shard file, the cells to search (format: sweep.py)')
     ap.add_argument('--recheck', action='store_true', help='sweep: run certify2.py over the certificates after the cells')
     ap.add_argument('--cell-min', type=float, default=CELL_MIN, help='sweep: a cell that runs longer is stopped and fails (default %g)' % CELL_MIN)
+    ap.add_argument('--check-stall-min', type=float, help='sweep, python check engine: stop a folder whose recheck.py prints '
+                                                          'nothing and idles this many minutes (default 10; 0: off)')
     ap.add_argument('--allow-repin', action='store_true', help='sweep: go on although the binary or the commit differs from the '
                                                                'first start of this output folder (refused without it)')
     ap.add_argument('--rs-dir', help='fin: a folder of rs_*.py drivers to use instead of this checkout\'s (tests)')
@@ -699,7 +704,7 @@ def main(argv=None):
             print('ERROR: the shard file %s is refused: %s' % (a.shard, ex), file=sys.stderr)
             return 2
         sweep = dict(shard=os.path.abspath(a.shard), engine=a.engine, cells=cells, rs_dir=a.rs_dir, recheck=a.recheck, check_min=a.check_min,
-                     cell_min=a.cell_min, allow_repin=a.allow_repin)
+                     cell_min=a.cell_min, allow_repin=a.allow_repin, stall_min=a.check_stall_min)
     fin = None
     if 'fin' in suites:
         if not (a.results and a.windows):
