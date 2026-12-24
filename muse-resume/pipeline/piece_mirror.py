@@ -20,7 +20,16 @@ folder), put one job on a bounded queue and return.  ONE background writer
 thread per mirror takes the jobs in order (first in, first out), so for each
 cell roots.json comes first, and every piece's data files come before its
 commit record, and pieces commit in the order they finished.  Compression,
-hashing and every S3 call happen in that thread.
+hashing and every S3 call happen in that thread.  Besides its jobs, the store
+and the counters, the writer changes only the mirror's own `cell_off` and
+`first_queue` dicts (through _skip_cell, single dict operations), never
+anything of the worker's.
+
+The writer never touches stdout or stderr: its messages wait in a list that
+the dispatch thread prints at its next hook, and close() prints before it
+returns.  A message the writer makes after close() stopped waiting is
+dropped, so a writer still running at interpreter exit cannot make Python
+abort.
 
 Any unexpected error, in a hook or in the thread, prints once and switches
 the mirror off for the rest of the run (the jobs still queued are dropped and
@@ -39,13 +48,28 @@ Cost: the dispatch thread pays only for the copies (counter hook_sec).  The
 S3 latency, about 3 calls per piece at about 1 s each on the aws CLI path,
 lands in the writer thread (counter mirror_sec).  At the end of the run the
 worker waits for the queue to drain, for at most PISOT_TEST_PIECE_MIRROR_DRAIN_SEC
-seconds (default DRAIN_SEC = 120, allowed 1..7200), then reports the
-jobs it could not write; the thread is a daemon, so a stuck S3 call cannot
-keep the process alive.  Name few cells (test.sh --cells) all the same: a
-cell has hundreds of pieces, and a writer far behind the search ends the run
-with dropped jobs.
+seconds (default DRAIN_SEC = 120, allowed 1..7200), then reports the jobs it
+could not write.  When the worker stops because of a signal (worker._STOP)
+it waits only STOP_DRAIN_SEC = 10 s, so it still exits before systemd's
+TimeoutStopSec (75 s); a further stop signal during either wait ends it at
+once.  The thread is a daemon, so a stuck S3 call cannot keep the process
+alive.  Name few cells (test.sh --cells) all the same: a cell has hundreds
+of pieces, and a writer far behind the search ends the run with dropped jobs.
+
+After a cut-off wait, an aws CLI child started by the writer can still land
+its write after the worker has exited.  That cannot corrupt anything (data
+keys are per attempt, out records and roots.json are write-once), but the
+counters freeze when the wait ends, so they can under-report such late
+commits; the audit reads S3 and sees them.  A cut-off CLI write can also
+leave its piece_put_* temporary file in /tmp.
+
+Counters: queued = committed + already_committed + dropped + skipped +
+in flight + still waiting.  `skipped` counts jobs whose cell stopped being
+mirrored; `dropped` counts jobs not written because the mirror was off, a
+write failed, or the end-of-run wait ran out; `fell_behind` counts the one
+job turned away by a full queue (it was never queued).
 """
-import atexit, gzip, json, os, queue, sys, threading, time, uuid
+import atexit, collections, gzip, json, os, queue, sys, threading, time, uuid
 
 import q_search
 
@@ -55,6 +79,7 @@ MAX_QUEUE = 2000             # jobs waiting for the writer thread before it is '
 DRAIN_SEC = 120              # how long the run's end waits for the writer, by default
 DRAIN_ENV = ENV + '_DRAIN_SEC'   # whole seconds, 1..DRAIN_MAX
 DRAIN_MAX = 7200
+STOP_DRAIN_SEC = 10          # the wait when the worker stops because of a signal
 _STOP = object()             # put by close(): the writer exits when it reaches it
 
 
@@ -136,7 +161,7 @@ class PieceMirror:
     """Copies piece outcomes to a PieceStore.  See the module docstring."""
 
     def __init__(self, store, ps, test_run, caps, trace_k=2, host='', log=print,
-                 max_queue=MAX_QUEUE):
+                 max_queue=MAX_QUEUE, drain=DRAIN_SEC, stop_state=None):
         self.store = store          # cluster/piece_store.PieceStore
         self.ps = ps                # the piece_store module (pid_of, make_identity)
         self.test_run = test_run
@@ -150,13 +175,17 @@ class PieceMirror:
         self.cell_off = {}          # key -> why this cell is not mirrored
         self.n = {'roots_created': 0, 'roots_existed': 0, 'committed': 0,
                   'already_committed': 0, 'no_progress': 0, 'cells_skipped': 0, 'bytes': 0,
-                  'queued': 0, 'dropped': 0, 'fell_behind': 0, 'max_queue_depth': 0,
-                  'hook_sec': 0.0, 'mirror_sec': 0.0}
+                  'queued': 0, 'dropped': 0, 'skipped': 0, 'fell_behind': 0,
+                  'max_queue_depth': 0, 'jobs_done': 0, 'hook_sec': 0.0, 'mirror_sec': 0.0}
+        self.drain = drain          # the normal end-of-run wait (seconds)
+        self.stop_state = stop_state  # worker._STOP: 'sig' set on a stop signal, 'count' of them
         self._lock = threading.Lock()
         self._jobs = queue.Queue(maxsize=max_queue)
+        self._msgs = collections.deque()   # writer messages, printed by the dispatch thread
         self._closing = threading.Event()
-        self._closed = False
-        self._busy = False
+        self._closed = False        # close() has begun: a second close() does nothing
+        self._muted = False         # close() stopped waiting: the writer's messages are dropped
+        self._frozen = False        # the wait ran out: counters no longer change
         self._thread = threading.Thread(target=self._run, name='piece-mirror-writer',
                                         daemon=True)
         self._thread.start()
@@ -164,22 +193,43 @@ class PieceMirror:
     # ---- safety -----------------------------------------------------------
     def _count(self, k, v=1):
         with self._lock:
-            self.n[k] += v
+            if not self._frozen:
+                self.n[k] += v
+
+    def _say(self, msg):
+        """Print on the dispatch thread; from the writer, only queue the line
+        (dropped once close() stopped waiting): the writer never touches stdio."""
+        if threading.current_thread() is self._thread:
+            if not self._muted:
+                self._msgs.append(msg)
+            return
+        self._flush()
+        self.log(msg, flush=True)
+
+    def _flush(self):
+        """Dispatch thread: print the writer's queued messages."""
+        while True:
+            try:
+                msg = self._msgs.popleft()
+            except IndexError:
+                return
+            self.log(msg, flush=True)
 
     def _disable(self, msg):
         with self._lock:
             was, self.on = self.on, False
         if was:
-            self.log(f'piece mirror disabled: {msg}; the search goes on unchanged', flush=True)
+            self._say(f'piece mirror disabled: {msg}; the search goes on unchanged')
 
     def _skip_cell(self, key, why):
         with self._lock:
             if key in self.cell_off:
                 return
             self.cell_off[key] = why
-            self.n['cells_skipped'] += 1
+            if not self._frozen:
+                self.n['cells_skipped'] += 1
         self.first_queue.pop(key, None)
-        self.log(f'piece mirror: {self._cell(key)} not mirrored: {why}', flush=True)
+        self._say(f'piece mirror: {self._cell(key)} not mirrored: {why}')
 
     def _guarded(self, where, fn, *a):
         """Run a hook on the dispatch thread: never raises, time goes to hook_sec."""
@@ -187,6 +237,7 @@ class PieceMirror:
             return None
         t0 = time.perf_counter()
         try:
+            self._flush()
             return fn(*a)
         except Exception as exc:          # never let measurement break the search
             self._disable(f'{where} failed: {exc!r}')
@@ -201,21 +252,33 @@ class PieceMirror:
         return (f'piece mirror: hook_sec={n["hook_sec"]} (dispatch thread) '
                 f'mirror_sec={n["mirror_sec"]} (writer thread) ' + json.dumps(n, sort_keys=True))
 
+    def _estimate(self, jobs):
+        """Plain words: how long `jobs` more writes would take at the rate so far."""
+        with self._lock:
+            done, sec = self.n['jobs_done'], self.n['mirror_sec']
+        if not done:
+            return 'no write has finished yet, so there is no estimate'
+        per = sec / done
+        return f'at {per:.2f}s per job so far they need about {jobs * per:.0f}s more'
+
     # ---- writer thread ----------------------------------------------------
     def _enqueue(self, job):
         try:
             self._jobs.put_nowait(job)
         except queue.Full:
             self._count('fell_behind')
-            self._count('dropped')
-            self._disable(f'mirror fell behind: {self._jobs.qsize()} jobs waiting for S3')
+            waiting = self._jobs.qsize()
+            self._disable(f'mirror fell behind: {waiting} jobs waiting for S3 '
+                          f'({self._estimate(waiting)}). Mirror fewer cells (test.sh '
+                          f'--cells); {DRAIN_ENV} only sets how long the end of the run '
+                          'waits for the writer')
             return
         with self._lock:
             self.n['queued'] += 1
             self.n['max_queue_depth'] = max(self.n['max_queue_depth'], self._jobs.qsize())
 
     def _run(self):
-        """The writer thread.  Touches only its jobs, the store and counters."""
+        """The writer thread.  Never prints, never raises (see the docstring)."""
         while True:
             try:
                 job = self._jobs.get(timeout=0.2)
@@ -223,46 +286,79 @@ class PieceMirror:
                 if self._closing.is_set():
                     return
                 continue
+            except BaseException:
+                return
+            if job is _STOP:
+                self._jobs.task_done()
+                return
+            t0 = time.perf_counter()
             try:
-                if job is _STOP:
-                    return
                 if not self.on:
                     self._count('dropped')
                     continue
-                self._busy = True
-                t0 = time.perf_counter()
                 try:
                     self._write(job)
                 except Exception as exc:  # never raise into the worker
+                    self._count('dropped')
                     self._disable(f'writer failed: {exc!r}')
                 finally:
-                    self._busy = False
+                    self._count('jobs_done')
                     self._count('mirror_sec', time.perf_counter() - t0)
+            except BaseException:
+                return
             finally:
                 self._jobs.task_done()
 
-    def close(self, timeout=DRAIN_SEC):
+    def close_at_exit(self):
+        """Registered with atexit by build(): the configured wait at a normal
+        end, STOP_DRAIN_SEC when the worker stops because of a signal."""
+        stop = self.stop_state
+        by_signal = stop is not None and stop.get('sig') is not None
+        self.close(STOP_DRAIN_SEC if by_signal else self.drain,
+                   why='the worker is stopping on a signal' if by_signal else 'end of run')
+
+    def close(self, timeout=DRAIN_SEC, why='end of run'):
         """Let the writer finish the queued jobs, for at most `timeout`
-        seconds, then print the counters.  Never raises, never waits longer."""
+        seconds (less if a further stop signal arrives), then print the
+        counters.  Never raises, never waits longer.  A second call does nothing."""
         if self._closed:
             return
         self._closed = True
         try:
             self._closing.set()
-            stop_in = False
             try:
                 self._jobs.put_nowait(_STOP)   # wakes the writer at once when done
-                stop_in = True
             except queue.Full:
                 pass                           # it sees _closing once the queue is empty
-            self._thread.join(timeout)
-            if self._thread.is_alive():
-                left = max(self._jobs.qsize() - stop_in, 0) + (1 if self._busy else 0)
-                self._count('dropped', left)
+            stop = self.stop_state
+            signals = (stop or {}).get('count', 0)
+            end = time.monotonic() + timeout
+            cut = ''
+            while self._thread.is_alive():
+                left_sec = end - time.monotonic()
+                if left_sec <= 0:
+                    cut = f'after {timeout:g}s ({why})'
+                    break
+                self._thread.join(min(0.2, left_sec))
+                if stop is not None and stop.get('count', 0) > signals:
+                    cut = 'on a further stop signal'
+                    break
+            self._muted = True
+            if cut:
                 with self._lock:
+                    # Every queued job ends in exactly one of these counters,
+                    # so the rest are in flight or still waiting.
+                    n = self.n
+                    left = max(n['queued'] - n['committed'] - n['already_committed']
+                               - n['dropped'] - n['skipped'], 0)
+                    n['dropped'] += left
                     self.on = False
-                self.log(f'piece mirror: writer still busy after {timeout:g}s; {left} '
-                         'job(s) not written (dropped)', flush=True)
+                    self._frozen = True
+                self._flush()
+                self.log(f'piece mirror: writer still busy {cut}; {left} job(s) not written '
+                         f'(dropped); {self._estimate(left)}. Raise {DRAIN_ENV} '
+                         f'(1..{DRAIN_MAX} s) or mirror fewer cells', flush=True)
+            self._flush()
             self.log(self.summary(), flush=True)
         except Exception:
             pass
@@ -341,9 +437,9 @@ class PieceMirror:
                 return
             self._count('no_progress')
             if self.n['no_progress'] == 1:
-                self.log(f'piece mirror: {self._cell(key)} piece {pid} stopped with no '
-                         'progress; nothing committed, it is retried (counted as '
-                         'no_progress from now on)', flush=True)
+                self._say(f'piece mirror: {self._cell(key)} piece {pid} stopped with no '
+                          'progress; nothing committed, it is retried (counted as '
+                          'no_progress from now on)')
             return
         q_bytes = surv_json = None
         if kind != 'split':
@@ -396,6 +492,7 @@ class PieceMirror:
     def _write(self, job):
         key, kind, pid = job['key'], job['kind'], job['pid']
         if key in self.cell_off:
+            self._count('skipped')
             return
         if kind != 'split':
             q_text = job['q_bytes'].decode('utf-8')
@@ -403,10 +500,12 @@ class PieceMirror:
             if n_q != job['Q_count']:
                 self._skip_cell(key, f'piece {pid}: {n_q} Q lines in its part file, '
                                      f'{job["Q_count"]} reported')
+                self._count('skipped')
                 return
             surv = json.loads(job['surv_json'])
             surv_text = ''.join(json.dumps(s, sort_keys=True) + '\n' for s in surv)
         if not self._ensure_roots(key, job['identity'], job['first_queue']):
+            self._count('skipped')
             return
         cell = self._cell(key)
         attempt = uuid.uuid4().hex[:12]
@@ -434,15 +533,23 @@ class PieceMirror:
         if result == 'committed':
             self._count('committed')
             if self.n['committed'] % SUMMARY_EVERY == 0:
-                self.log(self.summary(), flush=True)
+                self._say(self.summary())
         else:
             self._count('already_committed')
-            self.log(f'piece mirror: {cell} piece {pid} was already committed (attempt '
-                     f'{(stored or {}).get("attempt")}); attempt {attempt} is not recorded',
-                     flush=True)
+            self._say(f'piece mirror: {cell} piece {pid} was already committed (attempt '
+                      f'{(stored or {}).get("attempt")}); attempt {attempt} is not recorded')
 
 
-def build(s3q, test_run, caps, trace_k=2, host='', log=print, env=None):
+def maybe_build(s3q, test_run, caps, trace_k=2, host='', log=print, env=None, stop_state=None):
+    """What worker.py calls: None (no thread, no piece_store import) unless
+    the setting asks for a mirror and there is a queue; else build()."""
+    if s3q is None or not requested(env):
+        return None
+    return build(s3q, test_run, caps, trace_k=trace_k, host=host, log=log, env=env,
+                 stop_state=stop_state)
+
+
+def build(s3q, test_run, caps, trace_k=2, host='', log=print, env=None, stop_state=None):
     """A PieceMirror for this worker, or None.  Never raises: a mirror that
     cannot start is reported and left off."""
     try:
@@ -456,14 +563,16 @@ def build(s3q, test_run, caps, trace_k=2, host='', log=print, env=None):
         import piece_store
         drain = drain_sec(env)          # checked at startup by check_args
         m = PieceMirror(piece_store.PieceStore(s3q), piece_store, test_run, caps,
-                        trace_k=trace_k, host=host, log=log)
+                        trace_k=trace_k, host=host, log=log, drain=drain,
+                        stop_state=stop_state)
     except Exception as exc:
         log(f'piece mirror not started: {exc!r}; the search goes on unchanged', flush=True)
         return None
     log(f'piece mirror on: copying piece outcomes to {s3q.prefix}/pieces/ '
-        f'(test run, measurement only), drain up to {drain}s at the end', flush=True)
+        f'(test run, measurement only), drain up to {drain}s at the end '
+        f'({STOP_DRAIN_SEC}s on a stop signal)', flush=True)
 
     # Every way the worker ends (normal end, SystemExit after a signal or a
     # refusal, max_subtasks return) runs atexit: drain, then print counters.
-    atexit.register(m.close, drain)
+    atexit.register(m.close_at_exit)
     return m

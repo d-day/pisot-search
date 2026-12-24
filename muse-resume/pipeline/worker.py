@@ -45,7 +45,8 @@ EXIT_HELD_ELSEWHERE = 76
 # anything heavy: the main loop reads this dict.
 # Either way the drain normally takes seconds: the worker asks every running enum_q
 # to save its place and stop (_pause_enum_q). The limits above are only the fallback.
-_STOP = {'sig': None, 'at': None, 'deadline': None, 'short': 30.0, 'patient': 180.0}
+_STOP = {'sig': None, 'at': None, 'deadline': None, 'short': 30.0, 'patient': 180.0,
+         'count': 0}
 PAUSE_EVERY_SEC = 0.5
 
 
@@ -54,6 +55,7 @@ def _on_stop_signal(signum, frame):
     patient = hasattr(signal, 'SIGUSR1') and signum == signal.SIGUSR1
     limit = _STOP['patient'] if patient else _STOP['short']
     deadline = now + limit
+    _STOP['count'] = _STOP.get('count', 0) + 1   # read by the piece mirror's exit wait
     if _STOP['sig'] is None:
         _STOP['sig'], _STOP['at'], _STOP['deadline'] = signum, now, deadline
     elif _STOP['deadline'] is not None and deadline < _STOP['deadline']:
@@ -826,10 +828,12 @@ def main():
          sorted((list(k), v) for k, v in ROOT_EXCL_L.items())],
         sort_keys=True).encode()).hexdigest()[:12]
     # PISOT_TEST_PIECE_MIRROR=1 (test runs with a queue only, checked above): copy each
-    # piece outcome to the queue's pieces/ folder. Measurement only.
-    mirror = piece_mirror.build(s3q, args.test_run, {'mode': caps_mode, 'version': caps_version},
-                                trace_k=trace_k, host=socket.gethostname()) \
-        if s3q is not None and piece_mirror.requested() else None
+    # piece outcome to the queue's pieces/ folder. Measurement only. None (no thread, no
+    # piece_store import) unless requested. On a stop signal its exit wait is short.
+    mirror = piece_mirror.maybe_build(s3q, args.test_run,
+                                      {'mode': caps_mode, 'version': caps_version},
+                                      trace_k=trace_k, host=socket.gethostname(),
+                                      stop_state=_STOP)
 
     run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')
     if args.test_run:
