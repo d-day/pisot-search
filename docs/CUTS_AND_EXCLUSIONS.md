@@ -2,6 +2,7 @@
 
 This page lists the cuts and exclusions the production search uses, and what each one removes.\
 The claims behind them, and whether each has been reviewed, are tracked in [FABLE_REVIEW.md](FABLE_REVIEW.md).\
+Every exclusion in date order, with an interactive map, is in [EXCLUSION_LIBRARY.md](EXCLUSION_LIBRARY.md).\
 Dead ends are in git tag `archive-2026-12` (`docs/archive/README.md`).
 
 ## Whole cells excluded before the search

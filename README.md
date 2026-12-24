@@ -619,6 +619,7 @@ These explain how the project is run and checked.
 | Document | |
 |:--|:--|
 | [`CUTS_AND_EXCLUSIONS.md`](docs/CUTS_AND_EXCLUSIONS.md) | Cuts and exclusions that work |
+| [`EXCLUSION_LIBRARY.md`](docs/EXCLUSION_LIBRARY.md) | Every exclusion, with an interactive map |
 | [`FABLE_REVIEW.md`](docs/FABLE_REVIEW.md) | Claims awaiting review |
 | [`CONTROL_SUMMARY.md`](docs/CONTROL_SUMMARY.md) | Operating procedures |
 | [`JOBS.md`](docs/JOBS.md) | Shared job list |
