@@ -144,6 +144,12 @@ This is how Oracle machines appear on the dashboard.
   The trial account has room for about one node of each family, so only availability domain 1 is listed.\
   A node in another domain, or a new node, needs its feed added to `DEFAULT_ORA_LIST` in `docs/dashboard.html`.
 * **Pill:** a pill reads `off` until its node publishes, then shows its vCPUs and CPU, for example `E5 4c 100%`.
+* **Heat-map markers:** each heat-map row shows one small marker for every node that is working now, and none for a node that is off.\
+  The Oracle nodes have their own colors.\
+  E5 is rose (`#fb7185`), E3 fuchsia (`#e879f9`) and Standard3 crimson (`#e11d48`).\
+  Up to four markers sit in one row and five sit a little narrower.\
+  Six to eight wrap onto two rows of four.\
+  Hover a marker to see its node.
 * **Cost:** the column's cost figure is modelled from each node's hourly rate.
 * **Orchestrator bar:** shows the orchestrator itself, above the provider columns.
 
