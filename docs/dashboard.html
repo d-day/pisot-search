@@ -604,8 +604,14 @@ const DEFAULT_AWS_LIST = [
 // nothing of it is drawn unless a run is going on it (runningLocal).
 const DEFAULT_LOCAL = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_local_pc.json';
 // Oracle (PROVIDER=oci) nodes: same status bucket. The card reads offline
-// until a node publishes. cluster/ops/clusters/oci-*.env.example name these.
+// until a node publishes. cluster/ops/clusters/oci-*.env.example name ORA-1 and
+// ORA-A1; cluster/ops/oci_burst.sh names the E5, E3 and Standard3 nodes
+// (status_oci_<family>_ad<N>.json, one per availability domain: the trial
+// account has room for about one of each, so ad1 is listed).
 const DEFAULT_ORA_LIST = [
+  { tag: 'ORA-E5', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_e5_ad1.json' },
+  { tag: 'ORA-E3', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_e3_ad1.json' },
+  { tag: 'ORA-S3', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_s3_ad1.json' },
   { tag: 'ORA-1', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_prod.json' },
   { tag: 'ORA-A1', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_free_a1.json' },
 ];
