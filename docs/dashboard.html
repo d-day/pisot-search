@@ -10,7 +10,7 @@
   :root {
     --bg: #0b1020; --card: #121a2f; --border: #1e2a4a;
     --text: #e6edf7; --muted: #8ea0c2;
-    --gcp: #38bdf8; --aws: #f59e0b; --ora: #fb7185; --local: #a78bfa;
+    --gcp: #38bdf8; --aws: #f59e0b; --ora: #fb7185; --orb: #fecdd3; --local: #a78bfa;
     --green: #34d399; --amber: #fbbf24; --red: #f87171;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -33,6 +33,7 @@
   .pill.gcp { border-color: rgba(56, 189, 248, 0.45); }
   .pill.aws { border-color: rgba(245, 158, 11, 0.45); }
   .pill.ora { border-color: rgba(251, 113, 133, 0.45); }
+  .pill.orb { border-color: rgba(254, 205, 211, 0.45); }
   .pill.local { border-color: rgba(167, 139, 250, 0.5); }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
   .dot.live { background: var(--green); box-shadow: 0 0 8px var(--green); }
@@ -46,7 +47,7 @@
   .svc-grid {
     display: grid; grid-template-columns: 1fr; gap: 10px; margin-bottom: 12px;
   }
-  /* One column per enabled provider, always in this order: GCP AWS ORA LOC.
+  /* One column per enabled provider, always in this order: GCP AWS ORA-SMALL ORA-BIG LOC.
      --svc-cols is set by applyProviderSwitches() to the number of providers
      switched on, so disabling one widens the remaining boxes to fill the
      dashboard width instead of leaving an empty track. */
@@ -79,6 +80,7 @@
   .svc-card.gcp { border-top-color: var(--gcp); }
   .svc-card.aws { border-top-color: var(--aws); }
   .svc-card.ora { border-top-color: var(--ora); }
+  .svc-card.orb { border-top-color: var(--orb); }
   .svc-card.local { border-top-color: var(--local); }
   @media (min-width: 700px) {  /* four narrow columns: tighter boxes */
     .svc-card { padding: 9px 10px; min-width: 0; }
@@ -94,7 +96,7 @@
   .orch-bar .orch-hold{color:var(--amber)}.orch-bar .orch-alert{color:var(--red)}
   .svc-card.offline { opacity: 0.55; }
   .cap-bar{height:5px;border-radius:3px;background:#1a2440;overflow:hidden;margin-top:4px}.cap-bar i{display:block;height:100%;background:#2ee6a8}.cap-bar i.near{background:#fbbf24}.cap-bar i.over{background:#f87171}
-  .found-banner{border:1px solid #22c55e;background:#0c2418;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:0.9rem}.found-banner.alarm{border-color:#f87171;background:#2a1020}.found-banner small{display:block;color:var(--muted);margin-top:2px}
+  .found-banner{border:1px solid #22c55e;background:#0c2418;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:0.9rem}.found-banner.alarm{border-color:#f87171;background:#2a1020}.found-banner small{display:block;color:var(--muted);margin-top:2px}.found-banner button{margin-top:6px;background:transparent;color:inherit;border:1px solid currentColor;border-radius:6px;padding:2px 10px;font:inherit;font-size:0.8rem;cursor:pointer}
   .copy-cell{float:right;background:transparent;border:1px solid #2a3a66;border-radius:6px;color:#c7d2fe;padding:2px 8px;font:inherit;font-size:11px;cursor:pointer}
   .svc-hdr {
     display: flex; justify-content: space-between; align-items: center;
@@ -107,6 +109,7 @@
   .svc-tag.gcp { background: rgba(56, 189, 248, 0.18); color: var(--gcp); }
   .svc-tag.aws { background: rgba(245, 158, 11, 0.20); color: var(--aws); }
   .svc-tag.ora { background: rgba(251, 113, 133, 0.18); color: var(--ora); }
+  .svc-tag.orb { background: rgba(254, 205, 211, 0.16); color: var(--orb); }
   .svc-tag.local { background: rgba(167, 139, 250, 0.20); color: var(--local); }
   .svc-metrics {
     display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 10px;
@@ -188,6 +191,8 @@
     transition: all 0.15s ease;
   }
   .tab-btn.active { background: #1e3a5f; color: var(--text); }
+  a.tab-btn { display: inline-block; text-decoration: none; }
+  a.tab-btn:hover { color: var(--text); }
   .eta-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; font-variant-numeric: tabular-nums; }
   .eta-table th, .eta-table td { padding: 6px 6px; text-align: right; border-top: 1px solid rgba(30,42,74,0.6); }
   .eta-table th { color: var(--muted); font-weight: 600; border-top: none; font-size: 0.70rem; text-transform: uppercase; }
@@ -218,14 +223,12 @@
   .heat-legend{display:flex;flex-wrap:wrap;gap:5px 12px;align-items:center;font-size:11.5px;color:#8d9cbd;margin-bottom:9px}
   .heat-legend .li{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
   .heat-legend .sw{width:12px;height:12px;border-radius:3px;display:inline-block;text-align:center;font-size:9px;font-weight:700;line-height:12px;flex:none}
-  .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}.sw.local{background:#a78bfa}
+  .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}.sw.local{background:#a78bfa}.sw.ora{background:#fb7185}.sw.ora3{background:#e879f9}.sw.oras3{background:#e11d48}.sw.orabig{background:#fecdd3}
   .sw.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24;color:#fbbf24}.sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}.heat-legend .emoji-fixed{display:inline-block;width:12px;min-width:12px;max-width:12px;text-align:center;overflow:hidden}
   .quad-note{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;white-space:nowrap;color:#5f6f94}
   .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 46px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed var(--rc);outline-offset:-1px;border-radius:7px;background:color-mix(in srgb,var(--rc) 6%,transparent)}.heat-row.test-row::before{background:var(--rc)}.heat-row.test-row .rowpct{padding-right:6px}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
   .colhead,.corner,.donehead{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#5f6f94;padding:2px 0 4px;text-align:center}
   .corner{text-align:left}.donehead{text-align:right}
-  .heat-row.program{grid-template-columns:80px repeat(var(--cols),minmax(0,48px)) minmax(46px,1fr)}
-  @media(max-width:640px){.heat-row.program{grid-template-columns:46px repeat(var(--cols),minmax(0,40px)) minmax(40px,1fr)}}
   .colhead.peak{color:#2ee6a8;font-weight:700;border-top:2px solid rgba(46,230,168,.55)}
   .rowlabel{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#c4d2ee;line-height:1.25;align-self:center;min-width:0;padding-left:6px}.rowlabel .cert{display:block;font-size:8.5px;font-weight:800;letter-spacing:.04em;color:#4ade80;margin-top:2px;white-space:nowrap}.emoji-fixed{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-2px;font-size:14px;line-height:1}.action-slots{display:grid;grid-template-columns:repeat(4,17px);gap:2px;margin-top:3px;width:74px;min-width:74px;max-width:74px}.action-slot{width:17px;min-width:17px;max-width:17px;height:17px;display:flex;align-items:center;justify-content:center;border-radius:4px;background:rgba(15,23,42,.72);border:1px solid rgba(51,65,85,.65);border-bottom:2px solid var(--slot);font-size:14px;line-height:1;overflow:hidden}.action-slot span{display:block;width:17px;min-width:17px;max-width:17px;text-align:center;overflow:hidden;opacity:1;transform:scale(1.12);transition:opacity 1.1s ease,transform 1.1s ease}.action-slot span.pop{animation:heatActionPop .16s ease-out}.action-slot span.fade{opacity:0;transform:scale(.88)}@keyframes heatActionPop{from{transform:scale(1.45)}to{transform:scale(1.12)}}
   .exp-star{color:#fbbf24}.rowlabel .exp-sub{color:#fbbf24}.rowlabel small{display:block;font-size:10.5px;color:#5f6f94}.rowlabel .test-label{display:flex;justify-content:space-between;align-items:center;width:74px;max-width:100%}.test-tag{color:var(--rc);font-size:9px;font-weight:800;letter-spacing:.04em;border:1px dashed var(--rc);border-radius:3px;padding:0 3px;text-align:right;white-space:nowrap}
@@ -243,6 +246,9 @@
   .hquad.done{background:linear-gradient(145deg,#3df0b4,#1db982)}.hquad.cert{background:#14532d}.hquad.cert2{background:#166534}.hquad.undspot{background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}.hquad.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}
   .hquad.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24}.hquad.pending{background:#263354;box-shadow:inset 0 0 0 1px #232f52}
   .hquad.faint{box-shadow:inset 0 0 0 1px rgba(38,51,84,.6)}
+  /* Closed by the root-coordinate certificates (not a cap, not reviewed): an outline over whatever the quadrant shows. */
+  .hquad[data-rc]{outline:2px solid #e879f9;outline-offset:-2px}.heat-card.rc-off .hquad[data-rc]{outline:none}
+  .sw.rc{background:transparent;box-shadow:inset 0 0 0 2px #e879f9}.heat-legend label.li{cursor:pointer}.heat-legend label.li input{margin:0;accent-color:#e879f9}
   .stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:8px;margin:2px 0 12px}.stage{background:#0e1528;border:1px solid #26345c;border-radius:8px;padding:8px 10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#8d9cbd}.stage b{display:block;font-size:17px;color:#e7edf9;margin:2px 0}.stage em{font-style:normal;color:#2ee6a8}.stage.long b{font-size:13px;overflow-wrap:anywhere}.stage.hot{border-color:#fbbf24}.stage.hot b,.stage.hot em{color:#fbbf24}.stage.bad{border-color:#f87171}.stage.bad b,.stage.bad em{color:#f87171}
   .test-box .how{display:block;color:#8d9cbd;font-weight:400;font-size:.7rem}
   .hquad.excluded{background:repeating-linear-gradient(45deg,#333c57 0 4px,#2a3350 4px 8px)}
@@ -252,10 +258,16 @@
   .hquad.active-aws2{background:#f5a623;box-shadow:0 0 9px rgba(245,166,35,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-aws3{background:#ea580c;box-shadow:0 0 9px rgba(234,88,12,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-ora{background:#fb7185;box-shadow:0 0 9px rgba(251,113,133,.65);animation:heatPulse 3.4s ease-in-out infinite}
+  .hquad.active-ora-e3{background:#e879f9;box-shadow:0 0 9px rgba(232,121,249,.65);animation:heatPulse 3.4s ease-in-out infinite}
+  .hquad.active-ora-big{background:#fecdd3;box-shadow:0 0 9px rgba(254,205,211,.65);animation:heatPulse 3.4s ease-in-out infinite}
+  .hquad.active-ora-s3{background:#e11d48;box-shadow:0 0 9px rgba(225,29,72,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-local{background:#a78bfa;box-shadow:0 0 9px rgba(167,139,250,.65);animation:heatPulse 3.4s ease-in-out infinite}
-  /* Five markers (the local PC is on the page) in the width of four. */
+  /* Five markers in the width of four. */
   .action-slots.five{grid-template-columns:repeat(5,13px)}.action-slots.five .action-slot,.action-slots.five .action-slot span{width:13px;min-width:13px;max-width:13px}.action-slots.five .action-slot{font-size:10.5px}
   @media(max-width:640px){.action-slots.five{grid-template-columns:repeat(5,11px)}.action-slots.five .action-slot,.action-slots.five .action-slot span{width:11px;min-width:11px;max-width:11px}.action-slots.five .action-slot{font-size:9px}}
+  /* Six to eight markers (Oracle nodes are live): two rows of --cols at full size. */
+  .action-slots.many{grid-template-columns:repeat(var(--cols,4),17px);width:auto;min-width:0;max-width:none}
+  @media(max-width:640px){.action-slots.many{grid-template-columns:repeat(var(--cols,4),10px);width:auto;min-width:0;max-width:none}}
   @keyframes heatPulse{50%{opacity:.55}}
   .hcell .x{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;color:#c7d2ea;text-shadow:0 1px 4px #000;pointer-events:none}
   .peak-caption{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#2ee6a8;opacity:.85;text-align:center;margin-top:8px}.event-key{display:flex;flex-wrap:wrap;justify-content:center;gap:3px 11px;margin-top:7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.35;color:#8d9cbd}.event-key .ev{white-space:nowrap}.event-key .emo{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-3px;font-size:13px;line-height:1}.event-key b{color:#c4d2ee}
@@ -285,6 +297,7 @@
   .seg button[aria-pressed="true"]{background:#1d3a5f;color:#38bdf8;font-weight:700}
   .cull-btn{border:1px solid #2a3a66;border-radius:9px}
   .cull-btn[aria-pressed="true"]{background:rgba(46,230,168,.14);color:#2ee6a8;border-color:rgba(46,230,168,.5);font-weight:700}
+  #propToggle[aria-pressed="true"]{background:rgba(232,121,249,.14);color:#e879f9;border-color:rgba(232,121,249,.55)}
   .seg button:focus-visible,.cull-btn:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
   .eta-row{display:grid;grid-template-columns:92px 1.5fr 118px 128px 118px 132px;gap:14px;align-items:center;padding:12px 4px;border-top:1px solid #1f2b4d}
   .eta-row.head{border-top:none;padding:0 4px 8px;font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:#5f6f94}
@@ -323,18 +336,25 @@
     </div>
     <div class="pills" style="align-items:center;">
       <div class="view-tabs">
+        <a class="tab-btn" href="https://github.com/d-day/pisot-search" target="_blank" rel="noopener noreferrer" title="Open the project on GitHub">GitHub ↗</a>
+      </div>
+      <div class="view-tabs">
         <button id="btnLive" class="tab-btn active" onclick="setView('live')">Live</button>
         <button id="btnBench" class="tab-btn" onclick="setView('bench')">Bench &amp; ETA</button>
       </div>
       <span class="heartbeat-wrap" title="Last publish age · ring beats on each fresh feed publish"><span id="heartbeat" class="ping-ring" role="img" aria-label="feed heartbeat"></span><span id="heartbeat-age" class="heartbeat-age">—</span></span>
       <div class="pill gcp" id="pillGcp" title="GCP feed"><span id="dotGcp" class="dot"></span><span id="statusGcp">GCP: Loading</span></div>
       <div class="pill aws" id="pillAws" title="AWS feed"><span id="dotAws" class="dot"></span><span id="statusAws">AWS: Loading</span></div>
-      <div class="pill ora" id="pillOra" title="Oracle feed"><span id="dotOra" class="dot"></span><span id="statusOra">ORA: Loading</span></div>
+      <div class="pill ora" id="pillOra" title="Oracle feed"><span id="dotOra" class="dot"></span><span id="statusOra">ORA-SMALL: Loading</span></div>
+      <div class="pill orb" id="pillOrb" title="Oracle ORA-BIG feed"><span id="dotOrb" class="dot"></span><span id="statusOrb">ORA-BIG: Loading</span></div>
       <div class="pill local hidden" id="pillLocal" title="Local PC feed"><span id="dotLocal" class="dot"></span><span id="statusLocal">LOCAL</span></div>
     </div>
   </header>
 
   <div id="foundBanner" class="found-banner hidden" role="alert"></div>
+  <!-- Safety: filled when a provider was switched off while it was up and
+       running and the page switched it back on (unhideRunningProviders). -->
+  <div id="hiddenWarn" class="found-banner alarm hidden" role="alert"></div>
   <div id="viewLive">
 
   <!-- Combined Totals -->
@@ -374,7 +394,8 @@
     <span class="ps-label">Providers</span>
     <label data-provider="gcp"><input type="checkbox" id="swGcp" checked>GCP</label>
     <label data-provider="aws"><input type="checkbox" id="swAws" checked>AWS</label>
-    <label data-provider="ora"><input type="checkbox" id="swOra" checked>ORA</label>
+    <label data-provider="ora"><input type="checkbox" id="swOra" checked>ORA-SMALL</label>
+    <label data-provider="orb" title="The one big Oracle node. The trial allowance fits either the small group or this node, not both: switching is done with oci_burst.sh (docs/ORACLE.md); this switch only shows or hides the box."><input type="checkbox" id="swOrb" checked>ORA-BIG</label>
     <label data-provider="local"><input type="checkbox" id="swLocal" checked>LOCAL</label>
   </div>
   <!-- One column per enabled provider: GCP AWS ORA LOC -->
@@ -409,7 +430,7 @@
 
     <div id="cardOra" class="card svc-card ora offline">
       <div class="svc-hdr">
-        <span><span class="svc-tag ora">ORA</span> <span id="oraHost" class="mono" style="font-weight:500;color:var(--muted)">idle</span></span>
+        <span><span class="svc-tag ora">ORA-SMALL</span> <span id="oraHost" class="mono" style="font-weight:500;color:var(--muted)">idle</span></span>
         <span id="oraCpu" class="mono" style="color:var(--ora)">—</span>
       </div>
       <div id="oraNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
@@ -418,6 +439,20 @@
         <div title="Cumulative spend; session/elapsed below"><div class="sm-lbl">Run Cost</div><div id="oraCost" class="sm-val">—</div><div id="oraElapsed" class="sm-sub">—</div><div id="oraCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
         <div title="Tasks finished; session count below"><div class="sm-lbl">Completed</div><div id="oraDone" class="sm-val">—</div><div id="oraDoneSub" class="sm-sub">—</div></div>
         <div title="Survivors / proven EMPTY; valid = FOUND"><div class="sm-lbl">Surv / Dead</div><div id="oraSurv" class="sm-val">—</div><div id="oraSurvSub" class="sm-sub">—</div></div>
+      </div>
+    </div>
+
+    <div id="cardOrb" class="card svc-card orb offline">
+      <div class="svc-hdr">
+        <span><span class="svc-tag orb">ORA-BIG</span> <span id="orbHost" class="mono" style="font-weight:500;color:var(--muted)">idle</span></span>
+        <span id="orbCpu" class="mono" style="color:var(--orb)">—</span>
+      </div>
+      <div id="orbNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
+      <div class="svc-metrics">
+        <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="orbNps" class="sm-val">—</div><div id="orbActNodes" class="sm-sub">—</div></div>
+        <div title="Cumulative spend; session/elapsed below"><div class="sm-lbl">Run Cost</div><div id="orbCost" class="sm-val">—</div><div id="orbElapsed" class="sm-sub">—</div><div id="orbCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
+        <div title="Tasks finished; session count below"><div class="sm-lbl">Completed</div><div id="orbDone" class="sm-val">—</div><div id="orbDoneSub" class="sm-sub">—</div></div>
+        <div title="Survivors / proven EMPTY; valid = FOUND"><div class="sm-lbl">Surv / Dead</div><div id="orbSurv" class="sm-val">—</div><div id="orbSurvSub" class="sm-sub">—</div></div>
       </div>
     </div>
 
@@ -464,12 +499,17 @@
       <span class="li" title="Active: running on AWS-E2 now"><span class="sw aws2"></span>E2</span>
       <span class="li" title="Active: running on AWS-W2 now"><span class="sw aws3"></span>W2</span>
       <span id="heatLegLocal" class="li hidden" title="Active: running on the local PC now"><span class="sw local"></span>LOCAL</span>
+      <span id="heatLegOraE5" class="li hidden" title="Active: running on the Oracle E5 node now"><span class="sw ora"></span>O-E5</span>
+      <span id="heatLegOraE3" class="li hidden" title="Active: running on the Oracle E3 node now"><span class="sw ora3"></span>O-E3</span>
+      <span id="heatLegOraS3" class="li hidden" title="Active: running on the Oracle Standard3 node now"><span class="sw oras3"></span>O-S3</span>
+      <span id="heatLegOraBig" class="li hidden" title="Active: running on the big Oracle node now"><span class="sw orabig"></span>O-BIG</span>
       <span class="li" title="Survivor neither EMPTY nor FOUND; blocks certification"><span class="sw undspot"></span>undecided</span>
       <span class="li" title="⏱️ = hit max LLL budget"><span class="sw hardspot"></span>max-budget</span>
       <span class="li" title="Test/speculative run; never certifies"><span class="sw test"></span>test</span>
       <span class="li" title="Not started"><span class="sw pending"></span>pending</span>
       <span class="li" title="Excluded by branch caps: no candidate possible; not enumerated"><span class="sw excluded">✕</span>excluded</span>
       <span class="li" title="Expected witness A17 δ1 L=1 · degree 38 · β≈3.001386942833"><span class="sw expected">★</span>★ witness A17δ1</span>
+      <label class="li" title="Quadrants that the root-coordinate certificates close beyond the caps (analysis/root_coordinate_cuts). Not a cap: nothing here skips them, and the certificates are not reviewed yet."><input type="checkbox" id="heatRc" checked aria-label="Show quadrants closed by root-coordinate certificates"><span class="sw rc"></span>closed by certificates, unreviewed</label>
       <span class="quad-note" title="Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">Aδ0·Aδ1 / Bδ0·Bδ1</span>
     </div>
     <div class="heat-grid" id="heatGrid" role="grid" aria-label="Coverage by half-degree t and L"></div>
@@ -521,6 +561,7 @@
           <button type="button" data-fleet="8" title="Fleet 8×: ETA ÷8, cost unchanged" aria-label="Fleet size 8 times" aria-pressed="false">8×</button>
         </div>
         <button type="button" class="cull-btn" id="cullToggle" title="Assume a new cut halves remaining nodes" aria-pressed="false">+ assume a new 2× cull</button>
+        <button type="button" class="cull-btn" id="propToggle" title="Show the t=14 ETA and heat map as if the proposed, unreviewed exclusions were adopted. Workers do not skip these cells." aria-pressed="false">Proposed exclusions: off</button>
       </div>
       <div id="etaRows"></div>
       <div class="eta-foot" id="etaFoot"></div>
@@ -600,11 +641,20 @@ const DEFAULT_AWS_LIST = [
 // nothing of it is drawn unless a run is going on it (runningLocal).
 const DEFAULT_LOCAL = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_local_pc.json';
 // Oracle (PROVIDER=oci) nodes: same status bucket. The card reads offline
-// until a node publishes. cluster/ops/clusters/oci-*.env.example name these.
+// until a node publishes. cluster/ops/oci_burst.sh names the E5, E3 and
+// Standard3 nodes (status_oci_<family>_ad<N>.json, one per availability domain: the trial
+// account has room for about one of each, so ad1 is listed).
 const DEFAULT_ORA_LIST = [
-  { tag: 'ORA-1', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_prod.json' },
-  { tag: 'ORA-A1', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_free_a1.json' },
+  { tag: 'ORA-E5', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_e5_ad1.json' },
+  { tag: 'ORA-E3', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_e3_ad1.json' },
+  { tag: 'ORA-S3', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_s3_ad1.json' },
+  // ORA-BIG: the one big node (oci_burst.sh with BURST_GROUP=big names it oci-big-1). The trial
+  // allowance fits the ORA-SMALL group or this node, not both at once, so one of the two reads off.
+  { tag: 'ORA-BIG', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_big_1.json' },
 ];
+// ORA-BIG has a box of its own; every other Oracle node belongs to ORA-SMALL.
+const ORA_BIG_TAGS = new Set(['ORA-BIG']);
+const oraIsBig = x => ORA_BIG_TAGS.has(x.tag);
 // The orchestrator (cluster/orchestrator): the always-on machine running the
 // watchdog. Optional: without the file the bar says "not set up".
 const DEFAULT_ORCH = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_orchestrator.json';
@@ -623,9 +673,9 @@ const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
 // counted in totals, sparklines, heatmap and checkpoints.
 const PROVIDERS = [
   { key: 'gcp', prefix: 'Gcp' }, { key: 'aws', prefix: 'Aws' },
-  { key: 'ora', prefix: 'Ora' }, { key: 'local', prefix: 'Local' },
+  { key: 'ora', prefix: 'Ora' }, { key: 'orb', prefix: 'Orb' }, { key: 'local', prefix: 'Local' },
 ];
-const PROVIDER_ALIASES = { oracle: 'ora', oci: 'ora', google: 'gcp',
+const PROVIDER_ALIASES = { oracle: 'ora', oci: 'ora', 'ora-small': 'ora', 'ora-big': 'orb', big: 'orb', google: 'gcp',
   amazon: 'aws', pc: 'local' };
 function parseDisabledProviders(raw) {
   const out = new Set();
@@ -680,6 +730,75 @@ for (const p of PROVIDERS) {
   });
 }
 applyProviderSwitches();
+
+// Safety: a provider that is up and running is never left hidden. A hidden
+// provider still spends money, and nobody sees it. renderAll calls
+// unhideRunningProviders on every render, so a switch turned off while its
+// provider runs snaps back at once, and a provider that starts while hidden
+// is switched on when its feed goes live. A banner says which and why.
+// "Running" is a live feed, or a node the (fresh) orchestrator file lists as
+// running. The switch works again once the provider has stopped.
+// The name a provider switch shows (the Oracle boxes are ORA-SMALL and ORA-BIG).
+const providerName = k => ({ ora: 'ORA-SMALL', orb: 'ORA-BIG' })[k] || k.toUpperCase();
+const hiddenWarnings = new Map();  // provider key -> what showed it was running
+function orchRunning(o) {
+  const out = new Set();
+  if (!o || !Array.isArray(o.nodes)) return out;
+  const every = Math.max(30, Number(o.check_interval_sec) || 120);
+  const age = o.updated_ts ? Date.now() / 1000 - o.updated_ts : Infinity;
+  if (age > 5 * every) return out;  // an old file proves nothing
+  for (const n of o.nodes) {
+    if (n.state !== 'running') continue;
+    const k = String(n.provider || '').toLowerCase();
+    const key = PROVIDER_ALIASES[k] || k;
+    // Oracle nodes of the big group are named oci-big-<n> (oci_burst.sh, BURST_GROUP=big); the rest are ORA-SMALL.
+    out.add(key === 'ora' && /^oci-big-/.test(String(n.name || '')) ? 'orb' : key);
+  }
+  return out;
+}
+function renderHiddenWarning() {
+  const el = document.getElementById('hiddenWarn');
+  if (!el) return;
+  if (!hiddenWarnings.size) { el.className = 'found-banner alarm hidden'; el.innerHTML = ''; return; }
+  const names = [...hiddenWarnings.keys()].map(providerName);
+  el.className = 'found-banner alarm';
+  el.innerHTML = `<b>⚠ ${names.join(', ')} ${names.length > 1 ? 'were' : 'was'} hidden while running: switched back on.</b>` +
+    `<small>${[...hiddenWarnings].map(([k, why]) => `${providerName(k)}: ${why}`).join(' · ')}. ` +
+    `A running node costs money whether or not it is shown, so a running provider cannot stay hidden. ` +
+    `Switch it off again once it has stopped.</small><button type="button" data-dismiss-warn>Dismiss</button>`;
+}
+{
+  const warn = document.getElementById('hiddenWarn');
+  if (warn) warn.addEventListener('click', e => {
+    if (e.target && e.target.closest && e.target.closest('[data-dismiss-warn]')) {
+      hiddenWarnings.clear();
+      renderHiddenWarning();
+    }
+  });
+}
+// feeds: the feed each provider's card draws (null when it has none; the
+// local one only while a run is going on that PC).
+function unhideRunningProviders(feeds, orch) {
+  const byOrch = orchRunning(orch);
+  let changed = false;
+  for (const p of PROVIDERS) {
+    if (providerOn(p.key)) continue;
+    const d = feeds[p.key];
+    const live = isLive(d);
+    if (!live && !byOrch.has(p.key)) continue;
+    disabledProviders.delete(p.key);
+    hiddenWarnings.set(p.key, live ? runningText(p.key, d) : 'the orchestrator lists it as running');
+    changed = true;
+  }
+  if (!changed) return;
+  // ?disable=... is for one visit only; do not write it down.
+  if (params.get('disable') == null) {
+    try { localStorage.setItem('pisotDisabledProviders',
+      JSON.stringify([...disabledProviders])); } catch (e) {}
+  }
+  renderHiddenWarning();
+  if (typeof console !== 'undefined') console.warn('Switched on again, it was hidden while running:', [...hiddenWarnings.keys()].join(', '));
+}
 // Watchers publish every 1s; poll at the same cadence. ?ms=N overrides,
 // with a 1000ms floor.
 const POLL_MS = Math.max(1000, parseInt(params.get('ms') || '1000', 10));
@@ -874,7 +993,8 @@ function fullPollMs(datas) {
 
 // "2 of 3 running (64 vCPUs)": counts only instances with a live feed.
 // Same wording for every service. A merged AWS feed carries its live_count.
-const N_INSTANCES = { gcp: 1, aws: DEFAULT_AWS_LIST.length, ora: DEFAULT_ORA_LIST.length, local: 1 };
+const N_INSTANCES = { gcp: 1, aws: DEFAULT_AWS_LIST.length, ora: DEFAULT_ORA_LIST.filter(x => !oraIsBig(x)).length,
+  orb: DEFAULT_ORA_LIST.filter(oraIsBig).length, local: 1 };
 function runningText(svc, d) {
   const live = isLive(d);
   const n = live ? (d.live_count ?? 1) : 0;
@@ -889,7 +1009,7 @@ function nodePill(svc, name, d) {
   const cpu = (live && d.cpu_pct != null) ? ` ${d.cpu_pct.toFixed(0)}%` : '';
   const vc = d ? `${d.vcpus || '?'}c` : 'off';
   const pct = cpu ? Math.max(0, Math.min(100, d.cpu_pct)).toFixed(0) : 0;
-  const rgb = { gcp: '56,189,248', local: '167,139,250', ora: '251,113,133' }[svc] || '245,158,11';
+  const rgb = { gcp: '56,189,248', local: '167,139,250', ora: '251,113,133', orb: '254,205,211' }[svc] || '245,158,11';
   const fill = `background-image:linear-gradient(90deg,rgba(${rgb},0.38) ${pct}%,transparent ${pct}%);`;
   const age = feedAgeSec(d) != null ? Math.round(feedAgeSec(d)) : null;
   const tip = `${name}: ${live ? 'live' : d ? 'stale' : 'offline'}${age != null ? ` · feed ${age}s old` : ''}${cpu ? ` · CPU${cpu}` : ''}`;
@@ -999,7 +1119,7 @@ function billedSummary(summary) {
     : `${p.label} $${p.total.toFixed(2)}` + (p.cap ? ` / $${p.cap.toFixed(0)}` : '') +
       (p.state === 'stale' ? ` (stale since ${shortDay(p.through)})` : '');
   const title = ['Billed by the clouds, before credits, UTC days. Bills run up to a day behind.',
-    'AWS covers the whole AWS account, not only these nodes.',
+    'AWS covers the whole AWS account, and Oracle the whole tenancy, not only these nodes.',
     ...parts.map(p => text(p) + (p.has ? ` · through ${shortDay(p.through)}` : '') + (p.error ? ` · ${p.error}` : ''))
   ].join('\n');
   return { total, asOf, parts, text, title,
@@ -1007,11 +1127,13 @@ function billedSummary(summary) {
            byKey: Object.fromEntries(parts.map(p => [p.key, p])) };
 }
 
+// What a card's pill calls it; any other card is its prefix in capitals.
+const SVC_LABEL = { Ora: 'ORA-SMALL', Orb: 'ORA-BIG' };
 function renderServiceCard(prefix, d) {
   const card = document.getElementById('card' + prefix);
   const dot = document.getElementById('dot' + prefix);
   const stEl = document.getElementById('status' + prefix);
-  const label = prefix.toUpperCase();
+  const label = SVC_LABEL[prefix] || prefix.toUpperCase();
 
   if (!d) {
     card.classList.add('offline');
@@ -1052,13 +1174,14 @@ function renderServiceCard(prefix, d) {
   const sesUsd = d.est_usd || 0;
   document.getElementById(p + 'Cost').textContent = '$' + cumUsd.toFixed(2);
   const elStr = d.cum_elapsed_sec != null ? fmtDur(d.cum_elapsed_sec) : (d.elapsed_sec != null ? fmtDur(d.elapsed_sec) : '—');
-  const billedHere = billedNow && billedNow.byKey[p] && billedNow.byKey[p].has ? billedNow.byKey[p] : null;
+  const billedKey = p === 'ora' ? 'oci' : p;   // the Oracle column's bill is the cloud called oci
+  const billedHere = billedNow && billedNow.byKey[billedKey] && billedNow.byKey[billedKey].has ? billedNow.byKey[billedKey] : null;
   const elapsedEl = document.getElementById(p + 'Elapsed');
   elapsedEl.textContent = (billedHere ? `billed $${billedHere.total.toFixed(2)} · ` : '') +
     ((d.cum_usd != null && Math.abs(cumUsd - sesUsd) > 0.005) ? `ses $${sesUsd.toFixed(2)} · ${elStr}` : elStr);
   elapsedEl.title = billedHere
     ? `Run Cost is modelled. ${billedNow.text(billedHere)}, billed through ${shortDay(billedHere.through)}, before credits` +
-      (p === 'aws' ? ' (whole AWS account)' : '')
+      (p === 'aws' ? ' (whole AWS account)' : p === 'ora' ? ' (whole Oracle tenancy)' : '')
     : '';
   // Per-service budget cap: rendered only when the feed carries a real
   // cap (watch_status budget_cap_usd from PISOT_SERVICE_BUDGET_USD).
@@ -1391,10 +1514,11 @@ function checkpointRows(tasks, program = false) {
     </div>`;
   }).join('');
 }
-let localShown = false;  // the local PC is on the page: set by renderAll
 function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   const local = runningLocal(localFeed);
-  localShown = !!local;
+  // Totals, the heat map and the task list use every Oracle node; the two boxes show their own group.
+  const oraGroups = (ora && ora._groups) || { small: ora, big: null };
+  unhideRunningProviders({ gcp, aws, ora: oraGroups.small, orb: oraGroups.big, local }, orch);  // before any switch is applied
   // The LOC column always stands (dimmed when the PC is idle); the rest of
   // the PC's marks appear only while a run is going on it.
   for (const id of ['pillLocal', 'legLocalItem', 'heatLegLocal'])
@@ -1405,7 +1529,8 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   renderServiceCard('Gcp', gcp);
   document.getElementById('gcpNodesRow').innerHTML = nodePill('gcp', 'C1', gcp);
   renderServiceCard('Aws', aws);
-  renderServiceCard('Ora', ora);
+  renderServiceCard('Ora', oraGroups.small);
+  renderServiceCard('Orb', oraGroups.big);
   renderServiceCard('Local', local);
   document.getElementById('localNodesRow').innerHTML = local ? nodePill('local', 'PC', local) : '';
 
@@ -1416,7 +1541,8 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   document.getElementById('hostLine').textContent = [
     providerOn('gcp') ? `GCP: ${runningText('gcp', gcp)}` : null,
     providerOn('aws') ? `AWS: ${runningText('aws', aws)}` : null,
-    providerOn('ora') && ora ? `ORA: ${runningText('ora', ora)}` : null,
+    providerOn('ora') && oraGroups.small ? `ORA-SMALL: ${runningText('ora', oraGroups.small)}` : null,
+    providerOn('orb') && oraGroups.big ? `ORA-BIG: ${runningText('orb', oraGroups.big)}` : null,
     providerOn('local') && local ? `LOCAL: ${runningText('local', local)}` : null,
   ].filter(Boolean).join('  ·  ') || 'All providers switched off';
 
@@ -1579,7 +1705,7 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   const v061Nodes = [
     { t: 12, deg: '26–28', nodes: 35e9 },
     { t: 13, deg: '28–30', nodes: 350e9 },
-    { t: 14, deg: '30–32', nodes: 3.5e12 * rootMid(14) },
+    { t: 14, deg: '30–32', nodes: (typeof proposedExclusions !== 'undefined' && proposedExclusions) ? 1.0e12 : 3.5e12 * rootMid(14) },
     { t: 15, deg: '32–34', nodes: 35e12 * rootMid(15) },
   ];
   const t12Row = cov.find(r => r.t === 12);
@@ -1633,17 +1759,45 @@ const HEAT_ASTRA_EXCL = {
   '16|B0':11,'16|B1':10,'16|A0':10,'16|A1':10,
   '17|B0':11,'17|B1':10,'17|A0':11,'17|A1':2,
 };
+// Quadrants closed by the root-coordinate certificates (analysis/root_coordinate_cuts/certs/summary.json): every
+// admissible first coefficient was covered and checked, and the production caps above do not exclude them. Shown
+// as an outline only. Not a cap and not reviewed: no worker reads this table, and the count of cells to run is
+// unchanged. Key 't|quadrant', value the L columns. analysis/test_test_runs.py rebuilds it from summary.json.
+const HEAT_ROOT_COORD = {
+  '14|A0': [8],
+  '14|A1': [7],
+  '14|B0': [7, 8],
+  '14|B1': [7, 8],
+  '15|A0': [8, 9],
+  '15|A1': [8],
+  '15|B0': [8, 9],
+  '15|B1': [7, 8],
+  '16|A0': [9],
+  '16|B0': [9, 10],
+  '16|B1': [8],
+  '17|A0': [10],
+  '17|B0': [10],
+};
+const rootCoordClosed = (t, L, q) => (HEAT_ROOT_COORD[`${t}|${q}`] || []).includes(L);
+document.getElementById('heatRc').addEventListener('change', e =>
+  document.querySelector('.heat-card').classList.toggle('rc-off', !e.target.checked));
+const ORA_MARK = { 'ORA-E5': { cls: 'active-ora', color: '#fb7185' },
+  'ORA-E3': { cls: 'active-ora-e3', color: '#e879f9' },
+  'ORA-S3': { cls: 'active-ora-s3', color: '#e11d48' },
+  'ORA-BIG': { cls: 'active-ora-big', color: '#fecdd3' } };
+// Legend entries for the Oracle nodes, drawn only while the node is live.
+const ORA_LEGEND = [['heatLegOraE5', 'ORA-E5'], ['heatLegOraE3', 'ORA-E3'], ['heatLegOraS3', 'ORA-S3'], ['heatLegOraBig', 'ORA-BIG']];
 const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
   'AWS-E1':{name:'AWS-E1',cls:'active-aws1',color:'#fbbf24'},
   'AWS-E2':{name:'AWS-E2',cls:'active-aws2',color:'#f5a623'},
   'AWS-W2':{name:'AWS-W2',cls:'active-aws3',color:'#ea580c'},
   'LOCAL':{name:'LOCAL',cls:'active-local',color:'#a78bfa'},
-  // Oracle nodes color their cells but have no marker slot (not in HEAT_NODE_ORDER).
-  ...Object.fromEntries(DEFAULT_ORA_LIST.map(x => [x.tag, { name: x.tag, cls: 'active-ora', color: '#fb7185' }])) };
-const HEAT_NODE_ORDER = ['GCP', 'AWS-E1', 'AWS-E2', 'AWS-W2', 'LOCAL'];
-// One status marker per node, in this order: adding a node here (and to
-// HEAT_CLUSTER) adds its marker to every row. LOCAL is last and has one only
-// while the local PC is on the page.
+  // Oracle: one rose family, each burst node its own shade so a marker and its cells
+  // can be told apart from the others (E5 rose, E3 fuchsia, Standard3 crimson).
+  ...Object.fromEntries(DEFAULT_ORA_LIST.map(x => [x.tag, { name: x.tag, ...(ORA_MARK[x.tag] || ORA_MARK['ORA-E5']) }])) };
+// One status marker per node, in this order. A marker is drawn only while its node
+// is live (heatLiveTags), so the row shows what is working now, not what could.
+const HEAT_NODE_ORDER = ['GCP', 'AWS-E1', 'AWS-E2', 'AWS-W2', 'LOCAL', ...DEFAULT_ORA_LIST.map(x => x.tag)];
 const HEAT_SLOT_COLORS = HEAT_NODE_ORDER.map(tag => HEAT_CLUSTER[tag].color);
 // Contract with watch_status.ACTION_NAMES / normalize_shadow_action.
 // CI checks this key has exactly the actions clusters can emit.
@@ -1961,15 +2115,26 @@ function testBoxHtml(run, headHtml, linesHtml) {
     (program ? '' : `<div class="event-key">${eventKeyHtml(run.feeds, 'this test only', 'Events of this test run since its watchers started')}</div>`) +
     '</section>';
 }
+// The nodes that are live as the page was last drawn: only these get a marker.
+let heatLiveTags = new Set();
+// Up to 4 markers fit the label in one row at full size, 5 in a narrower one, and
+// more go on two rows of at most 4 (so 6 to 8 markers cost one extra line of height).
+function heatSlotLayout(n) {
+  return n <= 4 ? { cls: '', cols: 4 } : n === 5 ? { cls: ' five', cols: 5 } : { cls: ' many', cols: Math.ceil(n / 2) };
+}
 function heatActionSlotHtml(mode, t) {
-  const colors = HEAT_SLOT_COLORS.slice(0, HEAT_NODE_ORDER.length - (localShown ? 0 : 1));
-  return `<span class="action-slots${localShown ? ' five' : ''}" aria-label="in-flight node actions">` +
-    colors.map((color, node) => {
+  const nodes = HEAT_NODE_ORDER.map((tag, node) => ({ tag, node, color: HEAT_SLOT_COLORS[node] }))
+    // A marker whose event is still showing stays until it fades, even if its node just went quiet.
+    .filter(x => heatLiveTags.has(x.tag) || heatActionActive.has(`${mode}|${t}|${x.node}`));
+  if (!nodes.length) return '';
+  const lay = heatSlotLayout(nodes.length);
+  return `<span class="action-slots${lay.cls}" style="--cols:${lay.cols}" data-slots="${nodes.length}" aria-label="in-flight node actions">` +
+    nodes.map(({ node, color, tag }) => {
       const ev = heatActionActive.get(`${mode}|${t}|${node}`);
       const emoji = ev ? (ACTION_EMOJI[ev.action] || '') : '';
       return `<span class="action-slot" style="--slot:${color}" ` +
-        `data-action-slot="${mode}|${t}|${node}" ` +
-        `title="${actionTip(ev)}"><span class="${ev ? 'pop' : ''}">${emoji}</span></span>`;
+        `data-action-slot="${mode}|${t}|${node}" data-node="${tag}" ` +
+        `title="${tag}: ${actionTip(ev)}"><span class="${ev ? 'pop' : ''}">${emoji}</span></span>`;
     }).join('') + '</span>';
 }
 function updateHeatActionSlot(key) {
@@ -2037,6 +2202,9 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     ...((ora && ora._feeds) || []),
     ...(local ? [{ tag: 'LOCAL', data: local }] : []),
   ].filter(feed => feed.data);
+  heatLiveTags = new Set(feeds.filter(feed => isLive(feed.data)).map(feed => feed.tag));
+  for (const [id, tag] of ORA_LEGEND)
+    document.getElementById(id).classList.toggle('hidden', !heatLiveTags.has(tag));
   const expectedFound = feeds.some(feed =>
     (feed.data.valid_cells || []).some(isExpectedWitness));
   const proofFeeds = feeds.filter(feed => heatFeedMode(feed.data) === 'proof');
@@ -2100,6 +2268,7 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     if (c && c.state) return { st:c.state };
     const ex = HEAT_ASTRA_EXCL[`${t}|${q}`];
     if (ex != null && L >= ex) return { st:'excluded' };
+    if (typeof proposedExclusions !== 'undefined' && proposedExclusions && rootCoordClosed(t, L, q)) return { st:'excluded' };
     if (covByT.get(t) && covByT.get(t).done >= covByT.get(t).total) return { st:'done' };
     return { st:'pending' };
   };
@@ -2169,9 +2338,13 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
       : view.run && view.run.work === 'program' ? 'not a cell of this run' : 'no survivors to check';
     return `<span style="color:#8d9cbd">${s.st === 'faint' ? faint : 'pending'}</span>`;
   };
+  // The outline of a quadrant that the root-coordinate certificates close; said in words, with its status, so it is
+  // not read as a cap.
+  const rcNote = (mode, t, L, q) => mode === 'proof' && proofView.stateOf(t, L, q).st !== 'excluded' && rootCoordClosed(t, L, q)
+    ? ' <span style="color:#e879f9" title="Every first coefficient is covered by certificates that the exact checker accepted. Not a cap, not reviewed.">· closed by certificates, unreviewed</span>' : '';
   const detailHtml = (mode, t, L) =>
     `<b style="color:#e7edf9">${viewOf(mode).tag}t=${t} (d=${2*t+3}) · L=${L}</b> · ` +
-    quads.map(q => `${qLabel(q)} ${statusHtml(viewOf(mode), t, L, q)}`).join(' · ');
+    quads.map(q => `${qLabel(q)} ${statusHtml(viewOf(mode), t, L, q)}${rcNote(mode, t, L, q)}`).join(' · ');
   const cellHtml = (mode, t, L, rowState, peak = true) => {
     const view = viewOf(mode);
     const sts = quads.map(q => view.stateOf(t, L, q));
@@ -2190,7 +2363,8 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
       }
       if (mode === 'proof' && t === 17 && L === 2 && quads[qi] === 'A1')
         cls = expectedFound ? 'cert' : 'expected';
-      return `<div class="hquad ${cls}"></div>`;
+      const rc = mode === 'proof' && s.st !== 'excluded' && rootCoordClosed(t, L, quads[qi]) ? ' data-rc="1"' : '';
+      return `<div class="hquad ${cls}"${rc}></div>`;
     }).join('');
     const selected = heatSelected === `${mode}|${t}|${L}` ? ' selected' : '';
     return `<button type="button" class="hcell${peak && L>=4&&L<=7?' peak':''}${selected}" data-mode="${mode}" data-t="${t}" data-l="${L}" aria-label="${mode} t ${t}, L ${L} coverage cell">${qs}${excl===4?'<span class="x">✕</span>':''}</button>`;
@@ -2202,23 +2376,11 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     '<div class="donehead" title="Tasks done / total">done</div></div>';
   let html = headHtml;
   const testLines = new Map();  // run id -> its lines, one per t, repeated in its box
-  // A program run's box shows only the L columns it has cells in, without the proof's
-  // peak-cost band or node action marks, and counts cells rather than a percentage.
-  const programLs = run => {
-    const ls = new Set();
-    for (const row of run.rows.values()) for (const s of Object.values(row.cells))
-      [...s].forEach((c, i) => { if (c !== 'x') ls.add(i + 2); });
-    return [...ls].sort((a, b) => a - b);
-  };
-  const programHead = ls => `<div class="heat-row program" style="--cols:${ls.length}">` +
-    '<div class="corner" title="Half-degree t × L">t \\ L</div>' +
-    ls.map(L => `<div class="colhead" title="L=${L}">${L}</div>`).join('') +
+  // A program run's box has all 14 L columns, so its few cells show where they sit in the t row, but not the
+  // proof's peak-cost band or node action marks; it counts cells rather than a percentage.
+  const programHead = '<div class="heat-row"><div class="corner" title="Half-degree t × L">t \\ L</div>' +
+    Array.from({length:14}, (_, i) => i + 2).map(L => `<div class="colhead" title="L=${L}">${L}</div>`).join('') +
     '<div class="donehead" title="Cells done / total">done</div></div>';
-  const programHeads = new Map();  // run id -> its box header
-  for (const { run } of views.values()) if (run.work === 'program') {
-    const ls = programLs(run);
-    if (ls.length) programHeads.set(run.id, programHead(ls));
-  }
   for (let t = 8; t <= 17; t++) {
     let doneQ = 0, liveQ = 0, row = '';
     const cert = certByT.get(t);
@@ -2279,25 +2441,25 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
         ? ' · WARNING: the nodes in this run cover different cells' : '';
       const program = run.work === 'program';
       const testTip = `test run ${run.id} · t=${t}: ${testRow.done}/${testRow.total} ${program ? 'cells' : 'tasks'} · counts toward nothing${differ}`;
-      // One row: its label, its 14 L columns (or only the program run's), its percentage.
-      const rowHtml = (ls, boxed) =>
-        `<div class="heat-row test-row${boxed ? ' program' : ''}" style="--rc:${run.color}${boxed ? `;--cols:${ls.length}` : ''}" aria-label="test run ${run.id}, t=${t}">` +
+      // One row: its label, its 14 L columns, its percentage (a program run counts cells, not a percentage).
+      // A program run's row has all 14 columns too, so its few cells show where they sit in the whole t row.
+      const rowHtml = (ls) =>
+        `<div class="heat-row test-row" style="--rc:${run.color}" aria-label="test run ${run.id}, t=${t}">` +
         `<div class="rowlabel" title="${testTip}"><span class="test-label"><span>t=${t}</span><span class="test-tag">${run.name}${differ ? '!' : ''}</span></span>${program ? '' : heatActionSlotHtml(mode, t)}</div>` +
-        ls.map(L => cellHtml(mode, t, L, rowState, !boxed)).join('') +
+        ls.map(L => cellHtml(mode, t, L, rowState, !program)).join('') +
         `<div class="rowpct" title="${testTip}"><span class="pct full">${program ? `${testRow.done}/${testRow.total}` : `${testPct}%`}</span>` +
         (testUnd > 0 ? `<span class="undecided" title="${testUnd.toLocaleString('en-US')} undecided in this test run"><span class="undbox"></span>${fmtCount(testUnd)}</span>` : '') +
         '</div></div>';
-      html += rowHtml(Array.from({length:14}, (_, i) => i + 2), false);
-      const ls = program ? programLs(run) : [];
-      testLines.set(run.id, (testLines.get(run.id) || '') +
-        (ls.length ? rowHtml(ls, true) : rowHtml(Array.from({length:14}, (_, i) => i + 2), false)));
+      const all = Array.from({length:14}, (_, i) => i + 2);
+      html += rowHtml(all);
+      testLines.set(run.id, (testLines.get(run.id) || '') + rowHtml(all));
     }
   }
   const grid = document.getElementById('heatGrid');
   grid.innerHTML = html;
   const boxes = document.getElementById('testBoxes');
   boxes.innerHTML = [...testRuns.values()].map(run =>
-    testBoxHtml(run, programHeads.get(run.id) || headHtml, testLines.get(run.id) || '')).join('');
+    testBoxHtml(run, run.work === 'program' ? programHead : headHtml, testLines.get(run.id) || '')).join('');
   for (const key of [...heatActionQueues.keys()]) startHeatAction(key);
   testAbout = new Map([...testRuns.values()].map(run => [run.id, testAboutHtml(run)]));
   refreshTestAbout();
@@ -2430,6 +2592,14 @@ const ETA_ROWS = [
   { t:17, totalTasks:26, nodes:[rootKept(17, 2.5e15, 0), rootKept(17, 5.5e15, 1)], verdict:'⚠ Infeasible as-is',cls:'v-bad' },
 ];
 let etaFleet = 1, etaCull = false, etaSpeed = 5.0, etaBurn = 1.52, etaCovMap = new Map();
+/* Proposed exclusions (unreviewed): the root-coordinate certificates close
+   t=14 L=7-8 beyond the caps above. Range is the proposal's bracket for t=14:
+   3.7e11 (branch-proportional, optimistic) to 1.7e12 (credit only for cells
+   closed outright); planning 1,500-3,500 core-hours. Off by default: workers
+   do not skip these cells, and no further whole-cell exclusion at t=14 is
+   expected from these families (feasible-point barrier at L<=6). */
+let proposedExclusions = false;
+const PROPOSED_T14_NODES = [0.37e12, 1.7e12];
 function fmtDays(d) {
   if (d < 1/24) return Math.max(1, Math.round(d * 1440)) + 'm';
   if (d < 2) return (d * 24).toFixed(1).replace(/\.0$/, '') + 'h';
@@ -2475,8 +2645,9 @@ function renderEta() {
       continue;
     }
     const remFrac = Math.max(0.05, 1 - workPct / 100);
-    const remLo = (r.nodes[0] * remFrac) / remDiv;
-    const remHi = (r.nodes[1] * remFrac) / remDiv;
+    const effNodes = (r.t === 14 && proposedExclusions) ? PROPOSED_T14_NODES : r.nodes;
+    const remLo = (effNodes[0] * remFrac) / remDiv;
+    const remHi = (effNodes[1] * remFrac) / remDiv;
     const daysLo = (remLo / npsEff) / 86400;
     const daysHi = (remHi / npsEff) / 86400;
     const costLo = (daysLo * 24) * burnEff;
@@ -2500,6 +2671,7 @@ function renderEta() {
     `<b>Root-bound caps:</b> t=14–17 nodes cut to 62–85% for the 15 cells PR #146 removes (estimated from the t=13 ledger, not measured). ` +
     (etaFleet > 1 ? `<b>Bigger fleet:</b> ETA divides by ${etaFleet}, total cost unchanged. ` : '') +
     (etaCull ? `<b>2× cull assumed:</b> remaining nodes, ETA and cost all halve. ` : '') +
+    (proposedExclusions ? `<b>Proposed exclusions on (unreviewed):</b> t=14 shown at 0.37–1.7×10¹² nodes (planning 1,500–3,500 core-hours) as if the root-coordinate certificates were adopted; outlined heat-map cells read as excluded. Workers do not skip them, and no further whole-cell exclusion at t=14 is expected from these families. ` : `<b>Proposed exclusions off:</b> t=14 uses the production caps only; the outlined root-coordinate cells are still enumerated. `) +
     `<b>t=17 is the wall:</b> closing the full proof needs better mathematics, not just more cloud.`;
 }
 document.querySelectorAll('.seg button[data-fleet]').forEach(b => b.addEventListener('click', () => {
@@ -2511,6 +2683,13 @@ document.getElementById('cullToggle').addEventListener('click', e => {
   etaCull = !etaCull;
   e.currentTarget.setAttribute('aria-pressed', etaCull ? 'true' : 'false');
   renderEta();
+});
+document.getElementById('propToggle').addEventListener('click', e => {
+  proposedExclusions = !proposedExclusions;
+  e.currentTarget.setAttribute('aria-pressed', proposedExclusions ? 'true' : 'false');
+  e.currentTarget.textContent = proposedExclusions ? 'Proposed exclusions: on' : 'Proposed exclusions: off';
+  renderEta();
+  if (typeof render === 'function') render();
 });
 renderEta();
 
@@ -2536,12 +2715,20 @@ async function fetchOpt(url) {
 }
 
 function mergeAwsFeeds(feeds) { return mergeFeeds(feeds, 'aws', 'AWS-'); }
-function mergeOraFeeds(feeds) { return mergeFeeds(feeds, 'ora', 'ORA-'); }
+// Oracle is one provider for the totals, the heat map and the task list, and two boxes on the
+// page: ORA-SMALL (several nodes) and ORA-BIG (one big node). The first two merges draw each
+// box's own pills; the third, over every node, draws none.
+function mergeOraFeeds(feeds) {
+  const small = mergeFeeds(feeds.filter(x => !oraIsBig(x)), 'ora', 'ORA-');
+  const big = mergeFeeds(feeds.filter(oraIsBig), 'orb', 'ORA-');
+  const all = mergeFeeds(feeds, 'ora', 'ORA-', false);
+  return all && { ...all, _groups: { small, big } };
+}
 // Several nodes of one provider as one feed for its column.
-function mergeFeeds(feeds, svc, tagPrefix) {
+function mergeFeeds(feeds, svc, tagPrefix, drawPills = true) {
   const valid = feeds.filter(x => x.data);
   if (!valid.length) {
-    const el = document.getElementById(svc + 'NodesRow');
+    const el = drawPills && document.getElementById(svc + 'NodesRow');
     if (el) el.innerHTML = feeds.map(x => nodePill(svc, x.tag.replace(tagPrefix, ''), null)).join('');
     return null;
   }
@@ -2580,7 +2767,7 @@ function mergeFeeds(feeds, svc, tagPrefix) {
       else prev.done = Math.min(prev.total, Math.max(prev.done, r.done));
     }
   }
-  const nodesEl = document.getElementById(svc + 'NodesRow');
+  const nodesEl = drawPills && document.getElementById(svc + 'NodesRow');
   if (nodesEl) {
     nodesEl.innerHTML = feeds.map(x => nodePill(svc, x.tag.replace(tagPrefix, ''), x.data)).join('');
   }

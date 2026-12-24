@@ -3,7 +3,8 @@
 //   node -e "$(cat dashboard_page.js)" < {"html": <the page>,
 //     "steps": [{"now": ms, "gcp": feed, "aws": {tag: feed}, "local": feed,
 //     "hover": run id, "notes": test_notes.json, "pulse": feed,
-//     "ora": {tag: feed}, "orch": status_orchestrator.json}, ...]}
+//     "ora": {tag: feed}, "orch": status_orchestrator.json,
+//     "disable": [provider keys the user switches off before this render]}, ...]}
 // hover: the mouse goes onto that run's about button after the render
 // pulse: laid over the gcp feed, as from the relay
 // prints one JSON line per step: rows of the grid with each cell's classes.
@@ -30,20 +31,23 @@ class FakeDate extends Date {
   constructor(...a) { if (a.length) super(...a); else super(NOW); }
   static now() { return NOW; }
 }
+const stored = {};  // what the page wrote to localStorage
 const docOn = {};  // what the page listens to on the document
 const document = { hidden: true, body: { getBoundingClientRect: () => ({ left: 290 }) }, lastModified: '2026-01-01', getElementById: el,
   querySelector: () => el('q'), querySelectorAll: () => [], addEventListener(type, fn) { docOn[type] = fn; },
   createElement: () => el('new') };
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, withPulse, fmtShort };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, withPulse, fmtShort, disabledProviders };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
-  { getItem: () => null, setItem() {} }, FakeDate, async () => ({ ok: false }),
+  { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate, async () => ({ ok: false }),
   () => 0, () => 0, () => {}, class {}, 1400, 900, {});
 
 for (const step of steps) {
   NOW = step.now;
+  for (const k of Object.keys(stored)) delete stored[k];  // stored: this step's writes only
   page.setTestNotes(step.notes);
+  for (const k of step.disable || []) page.disabledProviders.add(k);  // as the switch's change handler does
   if (step.pulse) step.gcp = page.withPulse(step.gcp, step.pulse);
   const aws = page.DEFAULT_AWS_LIST.map(x => ({ tag: x.tag, data: (step.aws || {})[x.tag] || null }));
   const ora = page.DEFAULT_ORA_LIST.map(x => ({ tag: x.tag, data: (step.ora || {})[x.tag] || null }));
@@ -69,6 +73,9 @@ for (const step of steps) {
       // one string per L=2..15: the four quadrants' classes, A0 A1 B0 B1
       cells: [...part.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(m =>
         [...m[1].matchAll(/class="hquad ([^"]*)"/g)].map(q => q[1]).join(',')),
+      // one string per L=2..15: 1 for each quadrant (A0 A1 B0 B1) drawn with the root-coordinate outline, else 0
+      rc: [...part.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(m =>
+        [...m[1].matchAll(/<div class="hquad [^"]*"( data-rc="1")?>/g)].map(q => q[1] ? '1' : '0').join('')),
     });
   }
   console.log(JSON.stringify({
@@ -77,13 +84,19 @@ for (const step of steps) {
     kpi: { done: el('kpiDone').textContent, surv: el('kpiSurv').title, speed: el('kpiNps').textContent },
     eta: { rows: el('etaRows').innerHTML, table: el('bEtaBody').innerHTML,
       t12: ['bT12Wall', 'bT12Sub', 'bT12Core', 'bT12Cost'].map(i => el(i).textContent) },
+    switches: Object.fromEntries(['gcp', 'aws', 'ora', 'orb', 'local'].map(k => [k, {
+      on: !page.disabledProviders.has(k),
+      card: !el('card' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden'),
+      pill: !el('pill' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden') }])),
+    warn: { cls: el('hiddenWarn').className, html: el('hiddenWarn').innerHTML },
+    stored: { ...stored },
     local: Object.fromEntries(['cardLocal', 'pillLocal', 'legLocalItem', 'heatLegLocal']
       .map(i => [i, !el(i).classList.contains('hidden')])),
     localCard: Object.fromEntries(['Host', 'Nps', 'Cost', 'Elapsed', 'NodesRow'].map(k =>
       [k, el('local' + k)[k === 'NodesRow' ? 'innerHTML' : 'textContent']])),
     status: { local: el('statusLocal').textContent, host: el('hostLine').textContent,
-      ora: el('statusOra').textContent },
-    cards: Object.fromEntries(['gcp', 'aws', 'ora', 'local'].map(p => [p, Object.fromEntries(
+      ora: el('statusOra').textContent, orb: el('statusOrb').textContent },
+    cards: Object.fromEntries(['gcp', 'aws', 'ora', 'orb', 'local'].map(p => [p, Object.fromEntries(
       ['Host', 'Done', 'Surv', 'SurvSub', 'Cost', 'NodesRow'].map(k => [k,
         k === 'NodesRow' ? el(p + k).innerHTML : el(p + k).textContent]).concat(
       [['survTitle', el(p + 'Surv').title], ['offline', el('card' + p[0].toUpperCase() + p.slice(1)).classList.contains('offline')]]))])),

@@ -393,7 +393,7 @@ def test_dashboard_draws_the_run():
         assert not _rows(plain, True)
         row = _rows(live, True)[10]
         assert row['title'].startswith(f'test run {RUN} · t=10: 2/{len(cells)} tasks'), row
-        assert row['pct'] == f'{round(200 / len(cells))}%' and row['markers'] == 4, row
+        assert row['pct'] == f'{round(200 / len(cells))}%' and row['markers'] == 3, row  # GCP, E1, E2 live
         assert _quad(row, cells[0]) == 'done' and _quad(row, cells[1]) == 'hardspot'
         assert _quad(row, cells[2]) == 'active-gcp' and _quad(row, cells[3]) == 'active-aws1'
         for case in 'AB':
@@ -747,10 +747,12 @@ def test_dashboard_draws_a_program_run():
         assert 'Elapsed<b>2 min 5 s</b><em>about 30 s left' in html and 'Status<b>running</b>' in html, html
         assert 'Verdict' not in html and 'Survivors' not in html, html
         # What belongs to the proof's search does not appear: action marks, the peak band,
-        # survivor marks, the event key, columns the run has no cell in.
+        # survivor marks, the event key.
         for gone in ('action-slot', ' peak', '🟢', '☠', 'event-key', 'claim'):
             assert gone not in html, (gone, html)
-        assert re.findall(r'class="colhead"[^>]*>(\d+)<', html) == ['6', '7'], html
+        # The box has the whole t row (L = 2..15), so its cells show where they sit; only its own cells are lit.
+        assert re.findall(r'class="colhead"[^>]*>(\d+)<', html) == [str(L) for L in range(2, 16)], html
+        assert html.count('class="hcell') == 14, html
         assert '<span class="pct full">2/3</span>' in html and ' steps</span>' in html, html
         assert 'Program run · <span class="test-name">' in html and 'Testing Checkpoints' not in html, html
         # When it has ended, the box gives a verdict and the total time.
@@ -843,6 +845,48 @@ def test_excluded_cells_show_excluded():
                 want = (q[0], t, int(q[1]), i + 2) in ran
                 assert (cls == 'excluded') == (not want), (t, i + 2, q, cls)
     print('[ok] excluded cells show excluded on t=8-17; an excluded cell that ran stays done')
+
+
+def test_root_coordinate_overlay_is_only_an_outline():
+    """The quadrants that the root-coordinate certificates close are outlined on the proof row, and nothing else
+    about them changes. The table is rebuilt here from analysis/root_coordinate_cuts/certs/summary.json by one rule:
+    every first coefficient covered and checked, and not already past the page's cap. No worker reads the table."""
+    html = open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8').read()
+    caps = {k: int(n) for k, n in re.findall(
+        r"'(\d+\|[AB][01])':(\d+)", re.search(r'const HEAT_ASTRA_EXCL = \{(.*?)\};', html, re.S).group(1))}
+    with open(os.path.join(REPO, 'analysis', 'root_coordinate_cuts', 'certs', 'summary.json')) as f:
+        summary = json.load(f)
+    want = {}
+    for t, cases in summary['squares'].items():
+        for q, ls in cases.items():
+            for L, d in ls.items():
+                if d['a1_after'] == 0 and d.get('checked') and not d.get('not_finished') and int(L) < caps[f'{t}|{q}']:
+                    want.setdefault((int(t), q), set()).add(int(L))
+    table = re.search(r'const HEAT_ROOT_COORD = \{(.*?)\};', html, re.S).group(1)
+    page = {(int(t), q): set(map(int, ls.split(','))) for t, q, ls in
+            re.findall(r"'(\d+)\|([AB][01])': \[([\d, ]+)\]", table)}
+    assert page == want, (sorted(page.items()), sorted(want.items()))
+    assert sum(len(v) for v in want.values()) == 19, want
+    for name in ('worker.py', 'watch_status.py'):
+        text = open(os.path.join(REPO, 'muse-resume', 'pipeline', name), encoding='utf-8').read()
+        assert 'HEAT_ROOT_COORD' not in text and 'root_coordinate' not in text, name
+    with ProofDir():
+        out = render({'now': NOW, 'gcp': _as_feed(ws.collect_state(), NOW)})
+    if out is None:
+        return
+    page_out, = out
+    proof = _rows(page_out, False)
+    for t in range(8, 18):
+        for i in range(14):
+            L = i + 2
+            marks = proof[t]['rc'][i]
+            classes = proof[t]['cells'][i].split(',')
+            for qi, q in enumerate(Q_ORDER):
+                assert (marks[qi] == '1') == (L in want.get((t, q), ())), (t, L, q, marks)
+                if marks[qi] == '1':
+                    assert classes[qi] != 'excluded', (t, L, q, classes)
+    print('[ok] dashboard: 19 quadrants closed by root-coordinate certificates are outlined, none of them excluded, '
+          'and no worker reads the table')
 
 
 def test_checker_finds_differences():

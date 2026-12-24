@@ -428,7 +428,7 @@ def test_dashboard_contract():
     # One renderer draws proof and test cells; only the view differs, so a
     # test row cannot drift from a normal one. Its undecided spots are the
     # run's own (analysis/test_test_runs.py renders both and compares).
-    assert 'cellHtml(mode, t, L, rowState, !boxed)' in html  # a program run's box only drops the peak band
+    assert 'cellHtml(mode, t, L, rowState, !program)' in html  # a program run's box only drops the peak band
     assert 'const und = view.undecided(t, L, quads[qi]);' in html
     assert 'heatTestDoneCells' not in html
     assert "cls = (L + qi) % 3 === 0 ? 'cert2' : 'cert';" in html

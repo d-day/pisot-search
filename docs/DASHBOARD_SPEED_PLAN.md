@@ -6,12 +6,15 @@ Make the dashboard **as fast as possible, as informative as possible, and as
 granular as possible**, without ever showing a label, percentage, or event
 that is not backed by something a cluster actually emitted.
 
-Owner of the implementation details: **Opus**. This document is the brief and
+Owner of the implementation details: **Opus**.\
+This document is the brief and
 the acceptance contract; Opus figures out the implementation, including
 making sure every event that can happen does happen, and that existing plus
 new tests verify it.
 
 ## Measured baseline (2026-12-21)
+
+This is how fast the dashboard updated before the changes.
 
 - Browser polls every 10s by default (`POLL_MS`, minimum 3s).
 - Watcher publishes every 30s (`watch_status.py -i 30` in
@@ -26,13 +29,16 @@ new tests verify it.
 
 ## Required work
 
+These are the changes the plan asks for.
+
 ### 1. Incremental parsing (watcher)
 
 - Parse the results ledger incrementally: cache by file identity + offset,
   parse only appended complete lines, hold a partial final line until it
   completes, and handle truncation/rotation/replacement by reparsing.
 - Cache checkpoint files by mtime/size; reparse only changed checkpoints.
-- Keep every derived aggregate identical to a full reparse. A test must prove
+- Keep every derived aggregate identical to a full reparse.\
+  A test must prove
   incremental state equals full-parse state on a ledger that grows, including
   a torn final line.
 - Target: tick cost in tens of milliseconds on the current ledger, measured
@@ -43,7 +49,8 @@ new tests verify it.
 - Watcher publishes every **1s** in proof and test mode alike (S3 PUT cost at
   1/s/node is ~$0.43/day/node; not a constraint). The loop must schedule from
   tick start, not sleep-after-tick, so the period is 1s, not 1s + tick.
-- Dashboard polls every **1s** by default. `?ms=` may still override, with a
+- Dashboard polls every **1s** by default.\
+  `?ms=` may still override, with a
   floor no higher than 1000ms.
 - Queue-done listing keeps its own cache but drops from 300s to at most 30s,
   and must not block the 1s tick (refresh it off the hot path or accept the
@@ -58,7 +65,8 @@ new tests verify it.
   subtasks done/total, nodes, survivors, pending LLL, state
   (running/waiting/frozen), and age of the checkpoint itself.
 - Action events appear within ~1s of emission: pop in instantly, hold, fade
-  out, return to an empty slot. Slots stay empty when nothing unusual is
+  out, return to an empty slot.\
+  Slots stay empty when nothing unusual is
   happening; no steady running icon.
 - Event counts and the emoji key stay; counts must never be invented or
   double-counted across watcher restarts.
@@ -66,11 +74,13 @@ new tests verify it.
 ### 4. Heartbeat
 
 - A ping-ring heartbeat in the dashboard header: a dot with a ring that
-  expands once per actual feed publish/poll cycle. No "poll" label and no
+  expands once per actual feed publish/poll cycle.\
+  No "poll" label and no
   numeric counter beside it.
 - The beat is driven by real publishes, never a free-running animation: if
   a feed stalls, its ring stalls and then stops, and the existing stale
-  label takes over. A test must verify the ring only beats on a fresh feed
+  label takes over.\
+  A test must verify the ring only beats on a fresh feed
   timestamp.
 
 ### 5. Event completeness (Opus to audit)
@@ -82,7 +92,8 @@ every emittable event must reach the dashboard:
   emit sites; do not trust this list) and map each one to a dashboard action
   or to an explicit "not an action" decision with a reason.
 - Current taxonomy: claim, steal, split, timeout, qcache, waiting, release,
-  complete, recertify, fault. Claim vs steal must remain distinguished at the
+  complete, recertify, fault.\
+  Claim vs steal must remain distinguished at the
   atomic S3 lease takeover; a live lease can never be stolen.
 - If the audit finds an emittable state with no event (or an event with no
   emit site), fix the emission, not just the dashboard.
@@ -110,6 +121,8 @@ every emittable event must reach the dashboard:
 
 ## UI decisions already made (veto, don't re-ask)
 
+These choices about the screen are settled.
+
 - 1s publish and 1s poll in proof and test mode; no separate slower proof
   cadence.
 - Empty action slots when nothing unusual is happening; transient emoji
@@ -123,7 +136,10 @@ every emittable event must reach the dashboard:
 
 ## Out of scope
 
-- Deploying to shards or restarting nodes. Merging is not deployment; the
+The plan deliberately leaves these out.
+
+- Deploying to shards or restarting nodes.\
+  Merging is not deployment; the
   PR body must state what still needs to reach each shard (single-file
   checkout, never `git reset --hard` on a running shard).
 - Changing search mathematics, caps, or certificate rules.

@@ -80,6 +80,17 @@ def test_finished_unfinished_and_not_started():
     print('[ok] ETA tab: finished row reads as done, unfinished rows keep their estimate')
 
 
+def test_proposed_toggle_present_and_off_by_default():
+    with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
+        page = f.read()
+    assert 'id="propToggle"' in page and 'aria-pressed="false"' in page
+    assert 'Proposed exclusions: off' in page
+    assert 'PROPOSED_T14_NODES = [0.37e12, 1.7e12]' in page
+    assert 'proposedExclusions = false' in page  # workers skip nothing by default
+    print('[ok] proposed-exclusions toggle present and off by default')
+
+
 if __name__ == '__main__':
     test_finished_unfinished_and_not_started()
+    test_proposed_toggle_present_and_off_by_default()
     print('all dashboard ETA checks passed')
