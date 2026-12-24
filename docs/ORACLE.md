@@ -151,7 +151,8 @@ This is how Oracle machines appear on the dashboard.
 * **Switch:** each box has an on/off switch in the Providers bar, remembered on that device.\
   It only shows or hides the box, as the other provider switches do, and the work still counts in the totals.\
   It does not start or stop machines: the page holds no Oracle credentials.
-  A box that is running cannot stay hidden: the page switches it back on and warns, as it does for every provider.
+* **Running boxes stay shown:** a box that is running cannot stay hidden.\
+  The page switches it back on and warns, as it does for every provider.
 * **Pill:** a pill reads `off` until its node publishes, then shows its vCPUs and CPU, for example `E5 4c 100%`.
 * **Heat-map markers:** each heat-map row shows one small marker for every node that is working now, and none for a node that is off.\
   Up to four markers sit in one row and five sit a little narrower.\
