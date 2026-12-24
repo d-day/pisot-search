@@ -116,6 +116,33 @@ def test_split_at_cursor_event_fields():
     print(f"[ok] split_at_cursor fields: cursor {f['cursor_len']}, {len(kids)} children")
 
 
+def test_queue_front_children_with_real_apply():
+    """The children found by position match what apply_spec_outcome queued,
+    also when a child equals its parent (a stop before any progress)."""
+    from fractions import Fraction
+    cursor = [5, 7, 3, 9, 2]
+    cases = [
+        [[1, 40], [1, 60], [1, 80]],                                   # first stop
+        {'ranges': [[5, 5], [7, 7], [3, 3], [9, 9], [2, 2], [1, None]],  # no progress
+         'resume': cursor},
+    ]
+    for parent in cases:
+        others = [[[50, 60], [1, 9], [1, 9]], [[61, 70], [1, 9], [1, 9]]]
+        for queue in ([parent] + others, others + [parent], others):
+            before = list(queue)
+            was_in = parent in queue
+            kids = q_search._continue_specs(parent, cursor, 13, 3, Fraction(41, 2))
+            after = list(queue)
+            if was_in:
+                after.remove(parent)
+            after[0:0] = kids                      # what apply_spec_outcome does
+            got = worker.queue_front_children(after, len(before), was_in)
+            assert got == kids, (parent, queue, got, kids)
+    # the no-progress child really is identical to its parent
+    assert q_search._continue_specs(cases[1], cursor, 13, 3, Fraction(41, 2)) == [cases[1]]
+    print('[ok] children found by queue position, also when a child equals its parent')
+
+
 def test_worker_end_to_end():
     if not _have_enum_q():
         return
