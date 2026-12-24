@@ -1,6 +1,24 @@
 # Granular Work: Split-at-Cursor and Shared Pieces
 
-Status: design, not implemented. Written 2026-12-21 from the t=12..13 run.
+Status: Part A is implemented, in a different shape than designed. Part B is a design only.
+Written 2026-12-21 from the t=12..13 run; this note was added afterwards.
+
+## Update: what is on `main`
+
+* **Part A (sections 2.1 to 2.3) is done.**
+  PR #58 (merged 2026-12-21) added `_continue_specs` and prefix depth up to E6 in `muse-resume/pipeline/q_search.py`.
+  Its tests are in `analysis/test_split_deep.py`.
+  The "zero `split` attempts" count in section 1 is from before that PR.
+* **It differs from sections 2.2 and 2.4.**
+  `main` fixes E1 to E_D at the cursor, where D is the smaller of the cursor length and the depth (`PISOT_SPLIT_DEPTH`, default 6).
+  It then queues one resume piece at that prefix, plus one range piece per level for the siblings after the cursor.
+  It does this on every resume.
+  There is no "keep cores fed" rule and no `PISOT_SPLIT_AFTER_RESUMES`.
+* **Section 2.6 is PR #261.**
+  It adds the `split_at_cursor` shadow ledger event: parent hash, cursor length, split depth and child hashes.
+* **Part B (section 3) is not built.**
+  Sections 3 and 4 still describe the plan as written.
+  Re-check them against the current queue, leases and claim order before building.
 
 ## 1. Problem
 
