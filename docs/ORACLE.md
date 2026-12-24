@@ -93,6 +93,47 @@ These steps get an Oracle machine ready.
 
 The credentials checklist PR has each step in detail, with a check script.
 
+## Burst: use the quota the account has
+
+A one-time burst spends a fixed credit, such as the $300 trial, on as many x86 nodes as the account's quota allows. `cluster/ops/oci_burst.sh` reads the live quota, plans nodes in a preference order and keeps the total inside a dollar budget.
+
+* **Settings:** copy `cluster/ops/oci-burst.conf.example` to `oci-burst.conf` (gitignored) and fill in the compartment, subnet, key and AWS key file. `BURST_TEMPLATE` names an existing cluster file whose `PISOT_*` work settings (queue, rows, repo ref) every burst node copies.
+* **Preference order:** `BURST_PREFS` lists shapes, newest first by default (E5, E3, Standard3). Each shape takes the free quota of every availability domain, up to `BURST_MAX_NODES`.
+* **Plan:** `bash cluster/ops/oci_burst.sh` prints the nodes, the list-price cost per hour and how long the budget lasts. It creates nothing and writes no files.
+* **Go:** `oci_burst.sh go` asks you to type `burst`, then runs the ordinary `deploy.sh` for each node. A node Oracle has no capacity for is skipped and reported. Any other launch error stops the run.
+* **Smaller sizes:** an account that is not on pay-as-you-go can get `LimitExceeded` for a size the limits list shows as free. `go` then retries the node smaller (`BURST_SHRINK_STEPS`, on by default) until Oracle accepts one, and reports the planned and accepted sizes. A rejected launch creates nothing and costs nothing.
+* **Held nodes:** burst nodes are created held (`PISOT_HOLD=1`) and bill from creation. `release.sh <node>` starts the work.
+* **Budget guard:** each node gets its share of the budget as `PISOT_BUDGET_USD`, so the node's own guard stops it at that point.
+* **Status and teardown:** `oci_burst.sh status` estimates the spend from creation times, and `oci_burst.sh teardown` deletes every burst node, saving each one's data first.
+
+* **One node per limited family:** once a shape family has a node smaller than planned, or no size was accepted, `go` skips that family's other nodes (`BURST_FAMILY_STOP=1`, on by default). Trying them would only repeat the same rejections.
+* **Cost ledger:** every generated cluster file sets `PISOT_COST_LEDGER` to `<status bucket>/cost`, so each node records its minutes and dollars ([COST_LEDGER.md](COST_LEDGER.md)).
+
+The default disk is 50 GB per node, not the usual 100 GB, because the node's working files are small. The prices are the unverified list prices above, and the E3 and Standard3 rates are the least certain.
+
+### What the trial account actually allowed
+
+The quota list (`oci limits resource-availability get`) showed 13 E5, 16 E3 and 10 Standard3 OCPUs free in each of three availability domains. A trial account could not use that. Oracle answered `LimitExceeded` ("upgrade to Pay As You Go") for the larger sizes, on 2026-12-23 and 2026-12-24.
+
+| What was tried (nothing else running) | Result |
+|---|---|
+| E5, 13 OCPU | rejected |
+| E5, 12 OCPU | accepted |
+| Standard3, 10 OCPU | rejected |
+| Standard3, 8 OCPU | accepted |
+| E3, 16 OCPU | rejected |
+| E3, 14 OCPU | passed the limit, then "out of host capacity" in AD1 |
+| E5, 1 OCPU, preemptible | "out of host capacity" |
+| E5, 4 OCPU, with a stopped 8 OCPU Standard3 node | rejected |
+| E5, 2 OCPU, with the same node | accepted |
+| E3, 1 OCPU, with those two nodes | rejected |
+
+* **What this fits:** one cap on the total hourly list price of everything created in the account, about $0.41 to $0.43 an hour. That is $300 spread over 30 days ($0.4167 an hour).
+* **How sure:** this is an inference from the table above, not something Oracle states. The numbers use this repo's list prices, which are unverified.
+* **Stopped nodes count:** a stopped node still holds its share. Deleting it frees the share.
+* **What it means:** the trial can run roughly one 24 vCPU E5 node, or an equivalent mix, not nine nodes. More needs a pay-as-you-go upgrade.
+* **What was checked:** each node booted and passed the power-on self-test. Preemptible nodes were only tried once.
+
 ## Dashboard
 
 This is how Oracle machines appear on the dashboard.
@@ -110,4 +151,5 @@ This is how Oracle machines appear on the dashboard.
 The Oracle commands can be tested without an account.
 
 `bash cluster/ops/test_ops.sh` drives every Oracle command against a stub `oci`.\
+`bash cluster/ops/test_oci_burst.sh` does the same for the burst planner, with a stub quota, capacity failures and teardown.\
 `cluster/node/test_run.sh` checks the Arm refusal with a stub `uname`.

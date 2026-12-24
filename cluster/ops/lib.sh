@@ -123,6 +123,23 @@ EOF
 # ---- provider layer --------------------------------------------------------
 aws_cli() { aws --region "$AWS_REGION" "$@"; }
 
+# Oracle list prices, USD per OCPU-hour and per GB-hour of memory, on demand. NOT
+# verified against the live price list (its pages refused automated reads): every plan
+# says so. Preemptible is about half. An Always Free A1 node within the free
+# allowance costs nothing. Shared by deploy.sh and oci_burst.sh.
+oci_rates() {   # oci_rates [SHAPE]
+  case "${1:-$OCI_SHAPE}" in
+    *A1.*) echo "0.01 0.0015" ;;
+    *E3.*|*E4.*) echo "0.025 0.0015" ;;
+    *Standard3.*) echo "0.04 0.0015" ;;
+    *) echo "0.03 0.002" ;;            # E5, E6, A2, A4, others: the dearer E5 rates
+  esac
+}
+oci_hourly() {  # oci_hourly OCPUS MEM_GB PREEMPTIBLE [SHAPE]
+  local r; r="$(oci_rates "${4:-}")"
+  awk -v r="$r" -v o="$1" -v m="$2" -v p="$3" 'BEGIN { split(r, x, " "); h = o * x[1] + m * x[2]; if (p == 1) h /= 2; printf "%.3f", h }'
+}
+
 # Oracle Cloud: the `oci` CLI, signed in through ~/.oci/config (OCI_PROFILE picks a profile).
 oci_cli() {
   local o=(); [ -n "${OCI_PROFILE:-}" ] && o+=(--profile "$OCI_PROFILE"); [ -n "${OCI_REGION:-}" ] && o+=(--region "$OCI_REGION")
