@@ -1,0 +1,563 @@
+{
+ "v": 1,
+ "note": "stage 2 shard 1 of 4: t=15 root survivors of stage 1b, larger polynomial sets",
+ "cells": [
+  {
+   "t": 15,
+   "case": "A1",
+   "L": 6,
+   "level": "root",
+   "mask": 4,
+   "A1": [
+    37
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "B1",
+   "L": 6,
+   "level": "root",
+   "mask": 0,
+   "A1": [
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "A0",
+   "L": 5,
+   "level": "root",
+   "mask": 1,
+   "A1": [
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "A1",
+   "L": 5,
+   "level": "root",
+   "mask": 1,
+   "A1": [
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "A1",
+   "L": 5,
+   "level": "root",
+   "mask": 3,
+   "A1": [
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "A1",
+   "L": 5,
+   "level": "root",
+   "mask": 5,
+   "A1": [
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "B1",
+   "L": 5,
+   "level": "root",
+   "mask": 0,
+   "A1": [
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "B1",
+   "L": 5,
+   "level": "root",
+   "mask": 1,
+   "A1": [
+    25,
+    26,
+    27,
+    28
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "A0",
+   "L": 4,
+   "level": "root",
+   "mask": 0,
+   "A1": [
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "A0",
+   "L": 4,
+   "level": "root",
+   "mask": 3,
+   "A1": [
+    23,
+    24,
+    25,
+    26
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "A1",
+   "L": 4,
+   "level": "root",
+   "mask": 7,
+   "A1": [
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "B1",
+   "L": 4,
+   "level": "root",
+   "mask": 2,
+   "A1": [
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "B1",
+   "L": 4,
+   "level": "root",
+   "mask": 6,
+   "A1": [
+    16,
+    17,
+    18,
+    19
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "A0",
+   "L": 3,
+   "level": "root",
+   "mask": 0,
+   "A1": [
+    15,
+    16,
+    17,
+    18,
+    19,
+    20
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "A1",
+   "L": 3,
+   "level": "root",
+   "mask": 2,
+   "A1": [
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "A1",
+   "L": 3,
+   "level": "root",
+   "mask": 6,
+   "A1": [
+    13,
+    14,
+    15
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "B0",
+   "L": 3,
+   "level": "root",
+   "mask": 1,
+   "A1": [
+    13,
+    14,
+    15,
+    16
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "B0",
+   "L": 3,
+   "level": "root",
+   "mask": 3,
+   "A1": [
+    13,
+    14,
+    15,
+    16,
+    17
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "A1",
+   "L": 2,
+   "level": "root",
+   "mask": 0,
+   "A1": [
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "A1",
+   "L": 2,
+   "level": "root",
+   "mask": 1,
+   "A1": [
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "A1",
+   "L": 2,
+   "level": "root",
+   "mask": 3,
+   "A1": [
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "B0",
+   "L": 2,
+   "level": "root",
+   "mask": 1,
+   "A1": [
+    8,
+    9,
+    10
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "B0",
+   "L": 2,
+   "level": "root",
+   "mask": 2,
+   "A1": [
+    8,
+    9,
+    10
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  },
+  {
+   "t": 15,
+   "case": "B1",
+   "L": 2,
+   "level": "root",
+   "mask": 4,
+   "A1": [
+    6,
+    7,
+    8,
+    9
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c11,c14,c18",
+    "c5,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c18",
+    "c5,c7,c11,c14,c18,c20,c24,c30"
+   ],
+   "note": "stage 2: t=15 root survivors of stage 1b (baseline set c5,c7), retried with larger sets of auxiliary polynomials"
+  }
+ ]
+}
