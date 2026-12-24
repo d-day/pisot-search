@@ -121,6 +121,9 @@ python3 cluster/ops/job.py start roots-1 --code runs/roots-1 --workdir analysis/
 aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the results
 ```
 
+* **An example that builds Rust:** `rust/certsearch/suite.py` builds two crates with `rust/build.sh`, runs
+  the gate and a benchmark, and writes one row per step to `{out}/rows.jsonl`
+  (`rust/certsearch/README.md`, "Running it under the harness").
 * **Update the nodes first.**\
   A node whose code is older than program jobs refuses them.\
   Run
