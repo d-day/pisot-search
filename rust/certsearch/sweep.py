@@ -49,8 +49,15 @@ windows file and of certify2.py.
 of certificate files under cells/, and writes recheck.json in each folder and OUT/sweep/recheck.json.  It checks
 certificates only: no claim is made here, so none is checked.
 
-Every step prints its own last line `SWEEP OK: ...` or `SWEEP FAILED: ...`; exit status 0 is OK.  A cell stopped by
-the time budget ends `SWEEP OK: ... PARTIAL`; it has no cell.json, so it is not finished."""
+Every step prints its own last line `SWEEP OK: ...` or `SWEEP FAILED: ...`.  Exit status: 0 OK, 1 failed, and for `cell`
+also 10 (EXIT_PARTIAL: stopped or skipped by the time budget; no cell.json, so not finished) and 11 (EXIT_UNDECIDED:
+finished, but jobs stopped by their node limit or retry attempts that ended in an error decided nothing; listed under
+`undecided` in cell.json).  A JSON key given twice in one object of the shard or windows file is refused.
+
+cell.json records the cell's definition (DEFINITION and the engine), the shard file's sha256, the commit and the binary's
+sha256.  A later call skips the cell only when the definition, the shard sha256 and the commit are the same, and fails
+otherwise; a cell.json with crashed jobs fails every later call.  A stop (SIGTERM, SIGINT) or a failed driver removes
+the cell's cut-off files (clean_partial.py)."""
 import argparse
 import glob
 import json
@@ -82,6 +89,8 @@ MAXNODES_ROOT = 400000          # fixed inside drive2.py and rs_drive2.py; recor
 MAXNODES_PUSH = fin.MAXNODES_PUSH
 MAXNODES_L2 = 200000            # as ops/fin2.sh
 SUFFIX = 'w'                    # T14CUTS_SUFFIX of the push of a root cell (fin uses y, push.py's default is x)
+EXIT_PARTIAL = 10              # a cell the time budget stopped or skipped: not finished (the suite gives it no row)
+EXIT_UNDECIDED = 11            # a cell the drivers finished, with jobs that decided nothing (node limit, retry error)
 PUSH_RE = re.compile(r'^DONE push: (\d+) of (\d+) excluded', re.M)
 
 
@@ -103,6 +112,26 @@ def is_int(x):
 def read_json(path):
     with open(path) as f:
         return json.load(f)
+
+
+def no_repeats(pairs):
+    """object_pairs_hook: a key given twice in one JSON object is refused (json.load would keep the last one silently)."""
+    seen = {}
+    for k, v in pairs:
+        if k in seen:
+            raise ShardError('the key %r is given twice in one JSON object' % (k,))
+        seen[k] = v
+    return seen
+
+
+def read_json_strict(path, what):
+    try:
+        with open(path) as f:
+            return json.load(f, object_pairs_hook=no_repeats)
+    except (OSError, ValueError) as ex:
+        if isinstance(ex, ShardError):
+            raise ShardError('%s %s: %s' % (what, path, ex))
+        raise ShardError('%s %s cannot be read: %r' % (what, path, ex))
 
 
 def write_json(path, data):
@@ -163,17 +192,13 @@ def load_shard(path):
     """(document, cells): the cells in the file's order, each a dict with n (1-based), id, grid (case letter, t, delta, L),
     t, case, L, level, mask (None: all), masks, A1 (sorted list), sets (lists of group names), classes (level2: list of
     [i, j]; root: None), maxnodes, note.  Anything wrong raises ShardError with the place and the reason."""
-    try:
-        with open(path) as f:
-            doc = json.load(f)
-    except (OSError, ValueError) as ex:
-        raise ShardError('the shard file cannot be read: %r' % (ex,))
+    doc = read_json_strict(path, 'the shard file')
     if not isinstance(doc, dict):
         raise ShardError('the shard file is a JSON object {"v": 1, "cells": [...]}')
     extra = sorted(set(doc) - SHARD_KEYS)
     if extra:
         raise ShardError('unknown key(s) %s at the top of the shard file (known: %s)' % (extra, ', '.join(sorted(SHARD_KEYS))))
-    if doc.get('v') != 1:
+    if type(doc.get('v')) is not int or doc['v'] != 1:          # not true, not 1.0
         raise ShardError('the shard file needs "v": 1 (the format version), not %r' % (doc.get('v'),))
     if 'note' in doc and not isinstance(doc['note'], str):
         raise ShardError('"note" is text')
@@ -185,10 +210,7 @@ def load_shard(path):
         if not isinstance(doc['windows'], str) or not doc['windows']:
             raise ShardError('"windows" is the path of a windows file, relative to the shard file')
         wpath = windows_path(path, doc)
-        try:
-            win = read_json(wpath)
-        except (OSError, ValueError) as ex:
-            raise ShardError('the windows file %s cannot be read: %r' % (wpath, ex))
+        win = read_json_strict(wpath, 'the windows file')
         if not isinstance(win, dict):
             raise ShardError('the windows file %s is not a JSON object' % wpath)
     C = certify2()
@@ -224,7 +246,7 @@ def load_shard(path):
         if not isinstance(raw['sets'], list) or not raw['sets']:
             raise ShardError('%s: sets is a non-empty list of polynomial sets' % where)
         sets = [parse_set(s, '%s, set %d' % (where, k), C.GROUPS) for k, s in enumerate(raw['sets'], 1)]
-        if len(set(sets)) != len(sets):
+        if len({frozenset(x) for x in sets}) != len(sets):          # "c5,c7" and "c7,c5" are the same set
             raise ShardError('%s: a polynomial set is listed twice' % where)
         if 'note' in raw and not isinstance(raw['note'], str):
             raise ShardError('%s: note is text' % where)
@@ -259,7 +281,9 @@ def load_shard(path):
             key = 't=%d %s L=%d' % (t, case, L)
             if key not in win or not isinstance(win[key], dict):
                 raise ShardError('%s: the windows file has no key %r' % (where, key))
-            alive = win[key].get('alive') or {}
+            alive = win[key].get('alive', {})
+            if not isinstance(alive, dict) or not all(isinstance(v, list) and all(is_int(a) for a in v) for v in alive.values()):
+                raise ShardError('%s: the windows file key %r has no "alive" object of mask -> list of A1' % (where, key))
             for m in masks:
                 gone = sorted(set(a1) - set(alive.get(str(m), [])))
                 if gone:
@@ -340,15 +364,28 @@ def prepare(out, shard, engine, search, rs_dir=None):
     shard_sha = fin.sha256(shard)
     os.makedirs(base(out), exist_ok=True)
     cfg_path = os.path.join(base(out), 'sweep.json')
-    if os.path.exists(cfg_path):
-        old = read_json(cfg_path)
+    old = read_json(cfg_path) if os.path.exists(cfg_path) else None
+    checker_now = fin.sha256(os.path.join(CUTS, 'certify2.py'))
+    if old is not None:
+        # prepare runs at every start of the suite (a restart, or another node taking the job over): the run must be the
+        # same run, and only the binary's place and pin may change, loudly
         if old.get('shard_sha256') != shard_sha:
             return say(False, 'this output folder belongs to another shard file (sha256 %s, not %s): use a new output folder' % (
                 old.get('shard_sha256'), shard_sha))
+        if old.get('engine') != engine:
+            return say(False, 'this output folder was started with the %s engine, not %s: use a new output folder' % (old.get('engine'), engine))
+        if old.get('checker_sha256') != checker_now:
+            return say(False, 'this output folder was started with another certify2.py (sha256 %s, not %s): use a new output folder' % (
+                old.get('checker_sha256'), checker_now))
     L = lib(out)
     os.makedirs(L, exist_ok=True)
+    # one checker for the whole run: copied at the first prepare; a later prepare only checks that it is still the same
     for src in (os.path.join(GEN, 'rootgen.py'), os.path.join(CUTS, 'certify2.py'), os.path.join(CUTS, 'recheck.py')):
-        shutil.copyfile(src, os.path.join(L, os.path.basename(src)))
+        dst = os.path.join(L, os.path.basename(src))
+        if old is None or not os.path.exists(dst):
+            shutil.copyfile(src, dst)
+    if old is not None and fin.sha256(os.path.join(L, 'certify2.py')) != old.get('checker_sha256'):
+        return say(False, '%s is not the certify2.py this run was prepared with: use a new output folder' % os.path.join(L, 'certify2.py'))
     shutil.copyfile(shard, os.path.join(base(out), 'shard.json'))
     win_sha = None
     if 'windows' in doc:
@@ -358,27 +395,44 @@ def prepare(out, shard, engine, search, rs_dir=None):
     cfg = dict(engine=engine, search=os.path.abspath(search) if search else None, search_sha256=fin.sha256(search) if search else None,
                rs_dir=os.path.abspath(rs_dir or RS), shard=os.path.abspath(shard), shard_sha256=shard_sha, windows_sha256=win_sha,
                checker_sha256=fin.sha256(os.path.join(L, 'certify2.py')), cells=cells)
-    write_json(cfg_path, cfg)
-    # fail closed: an engine that cannot be used stops here, before any cell has run
+    # fail closed: an engine that cannot be used stops here, before any cell has run (and before sweep.json changes)
     env = engine_env(cfg, cells[0]['t'])
     p = subprocess.run([sys.executable, os.path.join(GEN, 'engine.py'), 'check'], env=env, capture_output=True, text=True)
     print(p.stdout.strip(), flush=True)
     if p.returncode:
         print(p.stderr.strip(), flush=True)
         return say(False, 'the engine asked for (%s) cannot be used; nothing was run and the other engine was not tried' % engine)
+    pins_path = os.path.join(out, 'pins.json')
+    history = []
+    if old is not None:
+        try:
+            history = list(read_json(pins_path).get('binary_history') or [])
+        except (OSError, ValueError, AttributeError):
+            history = []
+        if (old.get('search_sha256'), old.get('search'), old.get('rs_dir')) != (cfg['search_sha256'], cfg['search'], cfg['rs_dir']):
+            print('RE-PINNED: the binary or its folder changed since the last start (%s %s -> %s %s); the cells not yet finished '
+                  'run with the new one, each cell.json names the binary that made it' % (
+                      old.get('search'), old.get('search_sha256'), cfg['search'], cfg['search_sha256']), flush=True)
+    if not history or history[-1].get('sha256') != cfg['search_sha256']:
+        history.append(dict(path=cfg['search'], sha256=cfg['search_sha256'], since=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())))
+    write_json(cfg_path, cfg)
     import suite
-    pins = dict(status='computed, unreviewed', commit=suite.commit(out), engine=engine, engine_line=p.stdout.strip(),
+    commit = suite.commit(out)
+    pins = dict(status='computed, unreviewed', commit=commit,
+                commit_note='' if commit else 'UNKNOWN: no program.json next to the output folder and no git checkout',
+                engine=engine, engine_line=p.stdout.strip(),
                 binary=dict(path=cfg['search'], sha256=cfg['search_sha256']) if engine == 'rust' else None,
+                binary_history=history if engine == 'rust' else [],
                 driver_dir=cfg['rs_dir'] if engine == 'rust' else GEN,
                 certify2_sha256=cfg['checker_sha256'], shard_sha256=shard_sha, windows_sha256=win_sha,
                 switches=dict(passed_to_the_search=switches(env), removed_from_the_runner=switches(os.environ)),
                 settings=fin.settings(env), python=sys.version.split()[0], numpy=version_of('numpy'), scipy=version_of('scipy'),
                 maxnodes=dict(root=MAXNODES_ROOT, push=MAXNODES_PUSH, level2_default=MAXNODES_L2), push_suffix=SUFFIX,
                 cells=len(cells))
-    write_json(os.path.join(out, 'pins.json'), pins)
+    write_json(pins_path, pins)
     print('settings: %s' % (fin.settings(env) or 'none set'), flush=True)
     return say(True, '%d cells; engine %s; shard sha256 %s; checker certify2.py sha256 %s; pins in %s' % (
-        len(cells), engine, shard_sha, cfg['checker_sha256'], os.path.join(out, 'pins.json')))
+        len(cells), engine, shard_sha, cfg['checker_sha256'], pins_path))
 
 
 # ---------------------------------------------------------------- one cell
@@ -429,9 +483,15 @@ def crashed(r):
     return bool(r.get('err')) and 'budget' not in str(r['err'])
 
 
+def node_limited(r):
+    """A job stopped by its node limit: it decided nothing about the A_1 (or A_2) it did not finish."""
+    return bool(r.get('err')) and 'budget' in str(r['err'])
+
+
 def summarise(cell, d):
-    """What the drivers wrote, read back from their result files: counts only, nothing decided."""
-    s = dict(jobs=0, crashed=[], folders={})
+    """What the drivers wrote, read back from their result files: counts only, nothing decided.  `undecided` lists the jobs
+    that the node limit stopped (with their range) and the retry attempts that ended in an error."""
+    s = dict(jobs=0, crashed=[], undecided=[], folders={})
     if cell['level'] == 'root':
         rd = os.path.join(d, 'root')
         surv, excl = set(), 0
@@ -442,11 +502,17 @@ def summarise(cell, d):
             surv.update((r['mask'], '%d%d' % tuple(r['cls']), int(a)) for a in (r.get('survivors') or {}))
             if crashed(r):
                 s['crashed'].append(name)
+            elif node_limited(r):
+                s['undecided'].append(dict(job=name, why='node limit', A1=[r.get('lo'), r.get('hi')]))
         won = []
         for f in sorted(glob.glob(os.path.join(rd, 'fb_t%d_*_%s.res.json' % (cell['t'], SUFFIX)))):
             r = read_json(f)
             if r.get('won') is not None:
                 won.append([r['mask'], '%d%d' % tuple(r['cls']), r['A1'], r['won']])
+            errs = [x for x in (r.get('log') or []) if len(x) > 1 and str(x[1]).startswith('error')]
+            if errs:
+                s['undecided'].append(dict(job=os.path.basename(f)[:-len('.res.json')], why='retry error',
+                                           attempts=[[','.join(x[0]), str(x[1])[:120]] for x in errs]))
         s['folders']['root'] = dict(first_set=cell['sets'][0], excluded_by_the_first_set=excl,
                                     survivors_of_the_first_set=sorted(surv), excluded_by_a_later_set=won)
     else:
@@ -460,8 +526,21 @@ def summarise(cell, d):
                 surv += len(r.get('survivors') or [])
                 if crashed(r):
                     s['crashed'].append(l2_folder(k) + '/' + name)
+                elif node_limited(r):
+                    s['undecided'].append(dict(job=l2_folder(k) + '/' + name, why='node limit', A2=[r.get('bmin'), r.get('bmax')]))
             s['folders'][l2_folder(k)] = dict(set=cell['sets'][k - 1], a2_excluded=excl, a2_left=surv)
     return s
+
+
+DEFINITION = ('t', 'case', 'L', 'level', 'mask', 'A1', 'sets', 'classes', 'maxnodes')
+
+
+def definition(cell, cfg):
+    """What a cell searches, as cell.json records it: compared on every later call, so that a cell is only ever skipped as
+    finished for the very definition, shard file, engine and commit that finished it."""
+    d = {k: cell[k] for k in DEFINITION}
+    d['engine'] = cfg['engine']
+    return d
 
 
 class Budget:
@@ -472,18 +551,58 @@ class Budget:
         return None if self.end is None else max(0.0, (self.end - time.time()) / 60)
 
 
-def run_cell(out, n, workers, budget_min):
+CLEAN_ON_STOP = []          # the folders of the cell now running: a stop removes their cut-off files before it exits
+
+
+def on_stop(signum, _frame):
+    """fin's stop (the whole search tree first), then the cut-off files of the cell, so that a later re-check does not fail on
+    them; the cell has no cell.json, so it is not finished.  Exit 128 + signal: the step gets no row."""
+    for p in list(fin.CURRENT):
+        fin.stop_group(p, direct=True)
+    for d in CLEAN_ON_STOP:
+        try:
+            fin.clean(d)
+        except Exception:
+            pass
+    os._exit(128 + signum)
+
+
+def run_cell(out, n, workers, budget_min, shard_sha=None, cell_id=None):
     cfg = load_cfg(out)
     cells = cfg['cells']
     if not 1 <= n <= len(cells):
         return say(False, 'there is no cell %d (the shard file has %d)' % (n, len(cells)))
     cell = cells[n - 1]
+    # the suite names the shard file and the cell it planned; a sweep.json of another file or order is refused, not used
+    if shard_sha is not None and shard_sha != cfg.get('shard_sha256'):
+        return say(False, 'cell %d: the shard file of this run has sha256 %s, but %s was prepared from %s: use a new output folder' % (
+            n, shard_sha, os.path.join(base(out), 'sweep.json'), cfg.get('shard_sha256')))
+    if cell_id is not None and cell_id != cell['id']:
+        return say(False, 'cell %d is %s in sweep.json, not %s as planned' % (n, cell['id'], cell_id))
+    import suite
+    commit = suite.commit(out)
+    want = dict(definition=definition(cell, cfg), shard_sha256=cfg['shard_sha256'], commit=commit)
     d = cell_dir(out, cell)
     marker = os.path.join(d, 'cell.json')
     if os.path.exists(marker):
+        try:
+            got = read_json(marker)
+        except (OSError, ValueError) as ex:
+            return say(False, 'cell %s: its cell.json cannot be read (%r)' % (cell['id'], ex))
+        diff = [k for k in want if got.get(k) != want[k]]
+        if diff:
+            return say(False, 'cell %s: cell.json was written for another %s (%s): not skipped, not run; use a new output folder' % (
+                cell['id'], ' and '.join(diff), '; '.join('%s %r, now %r' % (k, got.get(k), want[k]) for k in diff)[:300]))
+        if got.get('crashed'):
+            return say(False, 'cell %s finished earlier, but %d jobs ended with an error (not a node limit), e.g. %s' % (
+                cell['id'], len(got['crashed']), got['crashed'][0]))
+        if got.get('undecided'):
+            print('SWEEP OK: cell %s already finished (%s): skipped. UNDECIDED: %d jobs' % (cell['id'], marker, len(got['undecided'])), flush=True)
+            return EXIT_UNDECIDED
         return say(True, 'cell %s already finished (%s): skipped' % (cell['id'], marker))
     if budget_min is not None and budget_min <= 0:
-        return say(True, 'cell %s skipped: the time budget is used up. PARTIAL: the cell is not finished' % cell['id'])
+        say(True, 'cell %s skipped: the time budget is used up. PARTIAL: the cell is not finished' % cell['id'])
+        return EXIT_PARTIAL
     budget = Budget(budget_min)
     os.makedirs(d, exist_ok=True)
     env = engine_env(cfg, cell['t'])
@@ -491,16 +610,21 @@ def run_cell(out, n, workers, budget_min):
     t0 = time.time()
 
     def step(cmd, folder, step_env, what):
-        """None when the command finished, else the step's last line (already printed)."""
+        """(output, None) when the command finished, else (output, exit status of this step; its line already printed)."""
+        CLEAN_ON_STOP[:] = [folder]
         rc, text, timed_out = fin.run_logged(cmd, step_env, budget.left())
-        if timed_out:
-            crc, _ = fin.clean(folder)
+        CLEAN_ON_STOP[:] = []
+        if timed_out or rc:
+            crc, _ = fin.clean(folder)            # cut-off files would make a later re-check fail
             if crc:
-                return text, say(False, '%s: %s was stopped at the time budget and clean_partial.py failed (exit %d)' % (cell['id'], what, crc))
-            return text, say(True, '%s: %s stopped at the time budget after %.0f s; cut-off files removed. PARTIAL: the cell is not finished' % (
+                return text, say(False, '%s: %s ended (%s) and clean_partial.py failed (exit %d)' % (
+                    cell['id'], what, 'time budget' if timed_out else 'exit %d' % rc, crc))
+        if timed_out:
+            say(True, '%s: %s stopped at the time budget after %.0f s; cut-off files removed. PARTIAL: the cell is not finished' % (
                 cell['id'], what, time.time() - t0))
+            return text, EXIT_PARTIAL
         if rc:
-            return text, say(False, '%s: %s exit %d' % (cell['id'], what, rc))
+            return text, say(False, '%s: %s exit %d; cut-off files removed' % (cell['id'], what, rc))
         return text, None
 
     if cell['level'] == 'root':
@@ -544,12 +668,20 @@ def run_cell(out, n, workers, budget_min):
             if missing:
                 return say(False, '%s: level 2 ended without %d of its result files, e.g. %s' % (cell['id'], len(missing), missing[0]))
     summary = summarise(cell, d)
-    summary.update(cell=cell['id'], n=n, sec=round(time.time() - t0, 1), engine=cfg['engine'], search_sha256=cfg['search_sha256'],
-                   status='the drivers finished this cell; computed, unreviewed, not checked here')
+    summary.update(want, cell=cell['id'], n=n, sec=round(time.time() - t0, 1), search_sha256=cfg['search_sha256'],
+                   status=('the drivers finished this cell' + (', with jobs that decided nothing (undecided)' if summary['undecided'] else '')
+                           + (', with crashed jobs' if summary['crashed'] else '') + '; computed, unreviewed, not checked here'))
+    # Written also for a cell with crashed jobs: the drivers did finish, and the record of the crash is what a later call reads
+    # to fail again. Not writing it would leave the cell "unfinished", and a rerun would skip the crashed jobs (their result
+    # files exist) and could then look clean.
     write_json(marker, summary)
     if summary['crashed']:
         return say(False, '%s finished, but %d jobs ended with an error (not a node limit), e.g. %s' % (
             cell['id'], len(summary['crashed']), summary['crashed'][0]))
+    if summary['undecided']:
+        print('SWEEP OK: %s finished in %.0f s: %d jobs. UNDECIDED: %d jobs decided nothing (node limit or retry error), see %s' % (
+            cell['id'], summary['sec'], summary['jobs'], len(summary['undecided']), marker), flush=True)
+        return EXIT_UNDECIDED
     return say(True, '%s finished in %.0f s: %d jobs' % (cell['id'], summary['sec'], summary['jobs']))
 
 
@@ -585,8 +717,30 @@ def l2run(lib_dir, d, workers, jobs_file):
 
 # ---------------------------------------------------------------- the exact re-check
 
+def expected_certificates(folder):
+    """The fewest certificates the result files of a folder imply: one per leaf a root job says it wrote (as the bench
+    check of suite.py counts), one per retry that won, one per level-2 job that excluded something.  A lower bound only:
+    a level-2 job's `records` counts its splits too."""
+    n = 0
+    for r in glob.glob(os.path.join(folder, '*.res.json')):
+        try:
+            x = read_json(r)
+        except (OSError, ValueError):
+            continue
+        name = os.path.basename(r)
+        if name.startswith('root_'):
+            n += int(x.get('leaves') or 0)
+        elif name.startswith('fb_'):
+            n += int(x.get('won') is not None)
+        elif name.startswith('l2_'):
+            n += int(bool(x.get('excluded')))
+    return n
+
+
 def run_check(out, workers):
     cfg = load_cfg(out)
+    finished = [c['id'] for c in cfg['cells'] if os.path.exists(os.path.join(cell_dir(out, c), 'cell.json'))]
+    unfinished = [c['id'] for c in cfg['cells'] if c['id'] not in finished]
     folders = sorted(f for f in glob.glob(os.path.join(base(out), 'cells', '*', '*')) if os.path.isdir(f)
                      and glob.glob(os.path.join(f, '*.jsonl')))
     if not folders:
@@ -597,14 +751,8 @@ def run_check(out, workers):
         rc, text, _cut = fin.run_logged([sys.executable, os.path.join(lib(out), 'recheck.py'), f, str(max(1, workers))], dict(os.environ))
         sha = re.search(r'certify2\.py sha256 ([0-9a-f]{64})', text)
         got = fin.parse_check(text)
-        expect = 0
-        for r in glob.glob(os.path.join(f, '*.res.json')):
-            try:
-                x = read_json(r)
-            except (OSError, ValueError):
-                continue
-            expect += int(x.get('leaves') or 0) + len(x.get('excluded') or []) + int(x.get('won') is not None and 'won' in x)
-        verdict = dict(rc=rc, checker_sha256=sha.group(1) if sha else None, leaves_and_exclusions_in_result_files=expect,
+        expect = expected_certificates(f)
+        verdict = dict(rc=rc, checker_sha256=sha.group(1) if sha else None, at_least_expected=expect,
                        note='certificates only: this run makes no claim, so none is checked', **(got or {}))
         write_json(os.path.join(f, 'recheck.json'), verdict)
         rel = os.path.relpath(f, base(out))
@@ -615,9 +763,11 @@ def run_check(out, workers):
                 total[k] += got[k]
         if rc or not got or got['failed'] or got['uncovered'] or got['leaf_uncovered']:
             bad.append('%s: exit %d, %s' % (rel, rc, got or 'summary line not found'))
-        elif expect and not got['certificates']:
-            bad.append('%s: the result files name %d leaves or exclusions but no certificate was checked' % (rel, expect))
-    total.update(checker_sha256=sorted(s for s in shas if s), failed_folders=bad,
+        elif got['certificates'] < expect:
+            bad.append('%s: %d certificates checked, but the result files imply at least %d' % (rel, got['certificates'], expect))
+    if unfinished:
+        bad.append('cells not finished, so not covered: %s' % ', '.join(unfinished[:5]))
+    total.update(checker_sha256=sorted(s for s in shas if s), failed_folders=bad, cells_covered=finished, cells_not_finished=unfinished,
                  note='certificates only: this run makes no claim, so none is checked')
     write_json(os.path.join(base(out), 'recheck.json'), total)
     if bad:
@@ -653,6 +803,8 @@ def main(argv=None):
     ap.add_argument('--cell', type=int, help='cell: its number in the shard file, from 1')
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
     ap.add_argument('--budget-min', type=budget_arg, help='cell: stop after this many minutes (none: no limit)')
+    ap.add_argument('--shard-sha256', help='cell: the sha256 of the shard file the suite planned from (refused if sweep.json differs)')
+    ap.add_argument('--cell-id', help='cell: the id the suite planned for this number (refused if sweep.json differs)')
     a = ap.parse_args(argv)
     if a.step == 'validate':
         try:
@@ -668,7 +820,7 @@ def main(argv=None):
     old = {}
     if os.name == 'posix' and threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGTERM, signal.SIGINT):    # the suite stops a step with SIGTERM: stop the search tree, then leave
-            old[sig] = signal.signal(sig, fin.on_stop)
+            old[sig] = signal.signal(sig, on_stop)
     try:
         if a.step == 'prepare':
             if not a.shard:
@@ -677,7 +829,7 @@ def main(argv=None):
         if a.step == 'cell':
             if a.cell is None:
                 ap.error('cell needs --cell N')
-            return run_cell(out, a.cell, max(1, a.workers), a.budget_min)
+            return run_cell(out, a.cell, max(1, a.workers), a.budget_min, a.shard_sha256, a.cell_id)
         return run_check(out, a.workers)
     finally:
         for sig, handler in old.items():

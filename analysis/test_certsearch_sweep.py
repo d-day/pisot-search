@@ -33,7 +33,7 @@ import sweep  # noqa: E402
 POSIX = os.name == 'posix'
 ENV_KEYS = ('CERTSEARCH', 'T14CUTS_ENGINE', 'T14CUTS_RS_DIR', 'T14CUTS_RS_SHA256', 'T14CUTS_RS_ALLOW_UNPINNED', 'T14CUTS_SUFFIX',
             'T14CUTS_L2OUT', 'T14CUTS_ONLY', 'T14CUTS_LMIN', 'T14CUTS_LMAX', 'T14CUTS_FBQUICK', 'T14CUTS_T', 'STUB_SLEEP', 'STUB_FAIL',
-            'STUB_SURVIVE', 'STUB_SKIP', 'STUB_CRASH', 'STUB_SLEEP_LO')
+            'STUB_SURVIVE', 'STUB_SKIP', 'STUB_CRASH', 'STUB_SLEEP_LO', 'STUB_PUSH_ERR')
 
 
 def put(path, data):
@@ -105,6 +105,7 @@ DRIVE2_STUB = textwrap.dedent('''\
                              err=os.environ.get('STUB_CRASH'), file=name + '.jsonl')
                     json.dump(r, open(os.path.join(out, name + '.res.json'), 'w'))
     if os.environ.get('STUB_FAIL'):
+        open(os.path.join(out, 'root_t%d_cut_0_0.jsonl' % T), 'w').write('{"cut')      # a job the failure cut off
         sys.exit(3)
     print('done', flush=True)
     ''')
@@ -118,7 +119,8 @@ PUSH_STUB = textwrap.dedent('''\
         r = json.load(open(f))
         for a in r['survivors']:
             name = 'fb_t%s_%s_L%d_m%d_c%d%d_%s_%s' % (T, r['case'], r['L'], r['mask'], r['cls'][0], r['cls'][1], a, os.environ.get('T14CUTS_SUFFIX', 'x'))
-            json.dump(dict(case=r['case'], L=r['L'], mask=r['mask'], cls=r['cls'], A1=int(a), won=sets.split(';')[0].split(','), log=[], sec=0),
+            json.dump(dict(case=r['case'], L=r['L'], mask=r['mask'], cls=r['cls'], A1=int(a), won=None if os.environ.get('STUB_PUSH_ERR') else sets.split(';')[0].split(','),
+                           log=[[s.split(','), 'error: boom'] for s in sets.split(';')] if os.environ.get('STUB_PUSH_ERR') else [], sec=0),
                       open(os.path.join(out, name + '.res.json'), 'w'))
             open(os.path.join(out, name + '.jsonl'), 'w').write('{"leaf": 1}\\n')
             n += 1
@@ -335,6 +337,34 @@ class ShardFile(Fixture):
         self.refused([root_cell(L=8, A1=[60])], 'has no key', windows='w/win.json')
         self.refused([root_cell()], 'cannot be read', windows='w/nowhere.json')
 
+    def test_the_version_is_the_integer_1(self):
+        for v in (True, 1.0, '1', 2):
+            put(self.shard, '{"v": %s, "cells": [%s]}' % (json.dumps(v), json.dumps(root_cell())))
+            with self.assertRaises(sweep.ShardError, msg=repr(v)) as cm:
+                sweep.load_shard(self.shard)
+            self.assertIn('"v": 1', str(cm.exception))
+
+    def test_a_key_given_twice_is_refused_at_every_level(self):
+        cell = json.dumps(root_cell())
+        for text, where in (('{"v": 1, "v": 1, "cells": [%s]}' % cell, 'top'),
+                            ('{"v": 1, "cells": [%s]}' % cell.replace('"L": 7', '"L": 7, "L": 8'), 'cell'),
+                            ('{"v": 1, "cells": [%s]}' % cell.replace('"A1": [49, 50]', '"A1": {"lo": 49, "hi": 50, "hi": 51}'), 'A1')):
+            put(self.shard, text)
+            with self.assertRaises(sweep.ShardError, msg=where) as cm:
+                sweep.load_shard(self.shard)
+            self.assertIn('given twice', str(cm.exception))
+        put(os.path.join(self.tmp.name, 'win.json'), '{"t=15 A0 L=7": {"alive": {"0": [49, 50], "0": [51]}}}')
+        self.refused([root_cell()], 'given twice', windows='win.json')
+
+    def test_the_same_set_in_another_order_is_listed_twice(self):
+        self.refused([root_cell(sets=['c5,c7', 'c7,c5'])], 'listed twice')
+
+    def test_alive_that_is_not_an_object_is_refused_not_a_traceback(self):
+        put(os.path.join(self.tmp.name, 'win.json'), {'t=15 A0 L=7': {'alive': [49, 50]}})
+        self.refused([root_cell()], 'no "alive" object', windows='win.json')
+        put(os.path.join(self.tmp.name, 'win.json'), {'t=15 A0 L=7': {'alive': {'0': [49, '50']}}})
+        self.refused([root_cell()], 'no "alive" object', windows='win.json')
+
     def test_a_file_that_is_not_json_is_refused(self):
         put(self.shard, '{"v": 1, ')
         with self.assertRaises(sweep.ShardError):
@@ -388,6 +418,19 @@ class Plan(Fixture):
         self.assertFalse(suite.judge_sweep(0, 'SWEEP FAILED: boom')[0])
         self.assertFalse(suite.judge_sweep(0, 'FIN OK: not this suite')[0])
         self.assertFalse(suite.judge_sweep(1, 'SWEEP OK: but the exit code says no')[0])
+        self.assertTrue(suite.judge_sweep(sweep.EXIT_PARTIAL, 'SWEEP OK: stopped')[0])           # partial and undecided are read
+        self.assertTrue(suite.judge_sweep(sweep.EXIT_UNDECIDED, 'SWEEP OK: done. UNDECIDED: 1 jobs')[0])      # from the exit code
+        self.assertFalse(suite.judge_sweep(12, 'SWEEP OK: an exit code nobody gave')[0])
+        self.assertEqual((suite.EXIT_PARTIAL, suite.EXIT_UNDECIDED), (sweep.EXIT_PARTIAL, sweep.EXIT_UNDECIDED))
+
+    def test_cells_carry_the_shard_sha_their_id_and_a_cap_and_the_check_waits_for_them(self):
+        steps = {s.name: s for s in self.plan([root_cell(), l2_cell()], recheck=True)}
+        s = steps['sweep-001-t15-A0-L7-root-m0']
+        self.assertEqual(s.argv[s.argv.index('--shard-sha256') + 1], fin.sha256(self.shard))
+        self.assertEqual(s.argv[s.argv.index('--cell-id') + 1], '001-t15-A0-L7-root-m0')
+        self.assertEqual(s.limit_min, suite.CELL_MIN)
+        self.assertEqual(steps['sweep-check'].after, ['sweep-001-t15-A0-L7-root-m0', 'sweep-002-t14-B1-L6-l2-m0'])
+        self.assertTrue(steps['sweep-prepare'].always)
 
 
 class SuiteArguments(Fixture):
@@ -499,6 +542,51 @@ class Prepare(Fixture):
         self.assertEqual(rc, 1)
         self.assertIn('use a new output folder', text)
 
+    def test_another_engine_in_the_same_output_folder_is_refused(self):
+        self.write_shard([root_cell()])
+        self.assertEqual(self.prepare('python')[0], 0)
+        rc, text = run_main('prepare', self.out, '--shard', self.shard, '--engine', 'rust', '--search', self.binary, '--rs-dir', self.rs)
+        self.assertEqual(rc, 1)
+        self.assertIn('started with the python engine', text)
+
+    def test_a_changed_checker_in_lib_is_refused(self):
+        self.write_shard([root_cell()])
+        self.assertEqual(self.prepare('python')[0], 0)
+        with open(os.path.join(sweep.lib(self.out), 'certify2.py'), 'a') as f:
+            f.write('\n# changed\n')
+        rc, text = self.prepare('python')
+        self.assertEqual(rc, 1)
+        self.assertIn('not the certify2.py this run was prepared with', text)
+
+    def test_no_commit_known_is_said_in_the_pins(self):
+        self.write_shard([root_cell()])
+        with mock.patch.object(suite, 'commit', return_value=''):
+            self.assertEqual(self.prepare('python')[0], 0)
+        pins = get(os.path.join(self.out, 'pins.json'))
+        self.assertEqual(pins['commit'], '')
+        self.assertIn('UNKNOWN', pins['commit_note'])
+        with mock.patch.object(suite, 'commit', return_value='b' * 40):
+            self.assertEqual(self.prepare('python')[0], 0)
+        self.assertEqual(get(os.path.join(self.out, 'pins.json'))['commit_note'], '')
+
+    @unittest.skipUnless(POSIX, 'the stand-in binary is a script')
+    def test_another_binary_at_a_later_start_is_re_pinned_loudly(self):
+        self.write_shard([root_cell()])
+        self.assertEqual(self.prepare('rust')[0], 0)
+        first = fin.sha256(self.binary)
+        put(self.binary, '#!/bin/sh\n# another build\necho "linear program: ok"\n')
+        os.chmod(self.binary, 0o755)
+        rc, text = self.prepare('rust')
+        self.assertEqual(rc, 0, text)
+        self.assertIn('RE-PINNED', text)
+        pins = get(os.path.join(self.out, 'pins.json'))
+        self.assertEqual([h['sha256'] for h in pins['binary_history']], [first, fin.sha256(self.binary)])
+        self.assertEqual(pins['binary']['sha256'], fin.sha256(self.binary))
+        self.assertEqual(get(os.path.join(self.out, 'sweep', 'sweep.json'))['search_sha256'], fin.sha256(self.binary))
+        rc, text = self.prepare('rust')                                       # the same binary again: no new entry
+        self.assertNotIn('RE-PINNED', text)
+        self.assertEqual(len(get(os.path.join(self.out, 'pins.json'))['binary_history']), 2)
+
     def test_a_bad_shard_or_engine_fails(self):
         self.write_shard([root_cell(L='7')])
         rc, text = self.prepare('python')
@@ -586,12 +674,58 @@ class Cells(Fixture):
         self.assertEqual((r['groups'], r['maxnodes'], r['binary']), (['c8'], 1234, self.binary))
         self.assertIn('engine: rust certsearch', text)
 
-    def test_a_driver_that_fails_leaves_the_cell_unfinished(self):
+    def test_a_driver_that_fails_leaves_the_cell_unfinished_without_cut_off_files(self):
         with mock.patch.dict(os.environ, {'STUB_FAIL': '1'}):
             rc, text = run_main('cell', self.out, '--cell', '1')
         self.assertEqual(rc, 1)
         self.assertIn('SWEEP FAILED', text)
         self.assertFalse(os.path.exists(os.path.join(self.cdir(1), 'cell.json')))
+        self.assertNotIn('root_t15_cut_0_0.jsonl', os.listdir(os.path.join(self.cdir(1), 'root')))
+
+    def test_the_suite_s_shard_sha_and_cell_id_must_match_sweep_json(self):
+        sha = fin.sha256(self.shard)
+        rc, text = run_main('cell', self.out, '--cell', '1', '--shard-sha256', '0' * 64, '--cell-id', '001-t15-A0-L7-root-m0')
+        self.assertEqual(rc, 1)
+        self.assertIn('use a new output folder', text)
+        rc, text = run_main('cell', self.out, '--cell', '1', '--shard-sha256', sha, '--cell-id', '001-t15-B0-L7-root-m0')
+        self.assertEqual(rc, 1)
+        self.assertIn('not 001-t15-B0-L7-root-m0 as planned', text)
+        self.assertFalse(os.path.exists(os.path.join(self.cdir(1), 'root')))                 # nothing ran
+        rc, text = run_main('cell', self.out, '--cell', '1', '--shard-sha256', sha, '--cell-id', '001-t15-A0-L7-root-m0')
+        self.assertEqual(rc, 0, text)
+
+    def test_cell_json_records_the_definition_the_shard_and_the_commit(self):
+        with mock.patch.object(suite, 'commit', return_value='c' * 40):
+            self.assertEqual(run_main('cell', self.out, '--cell', '3')[0], 0)
+        m = get(os.path.join(self.cdir(3), 'cell.json'))
+        self.assertEqual(m['definition'], dict(t=14, case='B1', L=6, level='level2', mask=0, A1=[31], sets=[['c5', 'c7'], ['c8']],
+                                               classes=[[1, 0], [1, 1]], maxnodes=1234, engine='rust'))
+        self.assertEqual((m['shard_sha256'], m['commit'], m['search_sha256']), (fin.sha256(self.shard), 'c' * 40, fin.sha256(self.binary)))
+
+    def test_a_finished_cell_whose_definition_changed_fails_and_is_not_skipped(self):
+        self.assertEqual(run_main('cell', self.out, '--cell', '1')[0], 0)
+        path = os.path.join(self.out, 'sweep', 'sweep.json')
+        cfg = get(path)
+        cfg['cells'][0]['sets'] = [['c5', 'c7', 'c11']]
+        put(path, cfg)
+        rc, text = run_main('cell', self.out, '--cell', '1')
+        self.assertEqual(rc, 1)
+        self.assertIn('cell.json was written for another definition', text)
+        self.assertEqual(len(self.calls(1)), 1)                                 # not run again either
+
+    def test_a_finished_cell_from_another_commit_or_shard_fails(self):
+        self.assertEqual(run_main('cell', self.out, '--cell', '1')[0], 0)
+        with mock.patch.object(suite, 'commit', return_value='d' * 40):
+            rc, text = run_main('cell', self.out, '--cell', '1')
+        self.assertEqual(rc, 1)
+        self.assertIn('another commit', text)
+        path = os.path.join(self.out, 'sweep', 'sweep.json')
+        cfg = get(path)
+        cfg['shard_sha256'] = 'e' * 64
+        put(path, cfg)
+        rc, text = run_main('cell', self.out, '--cell', '1')
+        self.assertEqual(rc, 1)
+        self.assertIn('another shard_sha256', text)
 
     def test_a_missing_result_file_leaves_the_cell_unfinished(self):
         with mock.patch.dict(os.environ, {'STUB_SKIP': 'root_t15_A0_L7_m0_c11_52_52'}):
@@ -606,15 +740,38 @@ class Cells(Fixture):
         self.assertEqual(rc, 1)
         self.assertIn('ended with an error', text)
         self.assertTrue(get(os.path.join(self.cdir(1), 'cell.json'))['crashed'])
+        rc, text = run_main('cell', self.out, '--cell', '1')                   # called again: it fails again, it is not skipped as OK
+        self.assertEqual(rc, 1)
+        self.assertIn('jobs ended with an error', text)
+        self.assertEqual(len(self.calls(1)), 1)
 
-    def test_a_node_limit_is_not_a_crash(self):
+    def test_a_node_limit_is_not_a_crash_but_the_cell_is_undecided(self):
         with mock.patch.dict(os.environ, {'STUB_CRASH': 'node budget exhausted'}):
-            self.assertEqual(run_main('cell', self.out, '--cell', '1')[0], 0)
+            rc, text = run_main('cell', self.out, '--cell', '1')
+        self.assertEqual(rc, sweep.EXIT_UNDECIDED, text)
+        m = get(os.path.join(self.cdir(1), 'cell.json'))
+        self.assertIn('UNDECIDED: %d jobs' % m['jobs'], text)                  # every job hit the node limit here
+        self.assertEqual((m['crashed'], len(m['undecided'])), ([], m['jobs']))
+        u = m['undecided'][0]
+        self.assertEqual((u['job'][:19], u['why'], u['A1']), ('root_t15_A0_L7_m0_c', 'node limit', [49, 50]))
+        self.assertIn('undecided', m['status'])
+        rc, text = run_main('cell', self.out, '--cell', '1')                   # skipped, and still undecided
+        self.assertEqual(rc, sweep.EXIT_UNDECIDED, text)
+        self.assertIn('already finished', text)
+
+    def test_retry_attempts_that_end_in_an_error_make_the_cell_undecided(self):
+        with mock.patch.dict(os.environ, {'STUB_SURVIVE': '44', 'STUB_PUSH_ERR': '1'}):
+            rc, text = run_main('cell', self.out, '--cell', '2')
+        self.assertEqual(rc, sweep.EXIT_UNDECIDED, text)
+        us = get(os.path.join(self.cdir(2), 'cell.json'))['undecided']
+        self.assertTrue(us)
+        for u in us:
+            self.assertEqual((u['why'], u['attempts']), ('retry error', [['c5,c7,c11', 'error: boom'], ['c8', 'error: boom']]))
 
     def test_the_time_budget_stops_the_cell_removes_cut_off_files_and_leaves_it_unfinished(self):
         with mock.patch.dict(os.environ, {'STUB_SLEEP': '60'}):
             rc, text = run_main('cell', self.out, '--cell', '1', '--budget-min', '0.02')
-        self.assertEqual(rc, 0, text)
+        self.assertEqual(rc, sweep.EXIT_PARTIAL, text)
         last = text.strip().splitlines()[-1]
         self.assertTrue(last.startswith('SWEEP OK:') and 'PARTIAL' in last, last)
         rd = os.path.join(self.cdir(1), 'root')
@@ -626,7 +783,7 @@ class Cells(Fixture):
 
     def test_a_used_up_budget_skips_the_cell_as_partial(self):
         rc, text = run_main('cell', self.out, '--cell', '1', '--budget-min', '0')
-        self.assertEqual(rc, 0, text)
+        self.assertEqual(rc, sweep.EXIT_PARTIAL, text)
         self.assertIn('PARTIAL', text)
         self.assertFalse(os.path.exists(os.path.join(self.cdir(1), 'root')))
 
@@ -655,6 +812,7 @@ class Cells(Fixture):
             if p.poll() is None:
                 p.kill()
         self.assertFalse(os.path.exists(os.path.join(self.cdir(1), 'cell.json')))
+        self.assertFalse([f for f in os.listdir(os.path.join(self.cdir(1), 'root')) if f.endswith('.jsonl')])      # no cut-off file
         rc, text = run_main('cell', self.out, '--cell', '1')
         self.assertEqual(rc, 0, text)
 
@@ -684,6 +842,7 @@ class Check(Fixture):
         self.folder = os.path.join(self.cdir(1), 'root')
         put(os.path.join(self.folder, 'root_t15_A0_L7_m0_c11_49_50.jsonl'), '{"leaf": 1}\n')
         put(os.path.join(self.folder, 'root_t15_A0_L7_m0_c11_49_50.res.json'), {'leaves': 3, 'excluded': [49, 50]})
+        put(os.path.join(self.cdir(1), 'cell.json'), {'status': 'the drivers finished this cell'})
 
     def recheck_says(self, line, code=0, sha=None):
         sha = sha or fin.sha256(os.path.join(CUTS, 'certify2.py'))
@@ -710,7 +869,21 @@ class Check(Fixture):
     def test_no_certificate_checked_where_the_results_name_some_fails(self):
         rc, text = self.recheck_says(self.LINE % (0, 0))
         self.assertEqual(rc, 1)
-        self.assertIn('no certificate was checked', text)
+        self.assertIn('0 certificates checked, but the result files imply at least 3', text)
+
+    def test_fewer_certificates_than_the_result_files_imply_fails(self):
+        rc, text = self.recheck_says(self.LINE % (2, 0))
+        self.assertEqual(rc, 1)
+        self.assertIn('imply at least 3', text)
+        self.assertEqual(get(os.path.join(self.folder, 'recheck.json'))['at_least_expected'], 3)
+
+    def test_a_cell_without_cell_json_fails_the_check_even_if_its_files_pass(self):
+        os.remove(os.path.join(self.cdir(1), 'cell.json'))
+        rc, text = self.recheck_says(self.LINE % (3, 0))
+        self.assertEqual(rc, 1)
+        self.assertIn('cells not finished, so not covered: 001-t15-A0-L7-root-m0', text)
+        total = get(os.path.join(self.out, 'sweep', 'recheck.json'))
+        self.assertEqual((total['cells_covered'], total['cells_not_finished']), ([], ['001-t15-A0-L7-root-m0']))
 
     def test_another_checker_than_the_one_prepared_fails(self):
         rc, text = self.recheck_says(self.LINE % (3, 0), sha='0' * 64)
@@ -759,11 +932,13 @@ class WholeSuite(Fixture):
         self.assertEqual((run['work'], run['cells']), ('program', [['A', 15, 0, 7], ['B', 14, 1, 6]]))
         st = get(os.path.join(self.feed, 'stages.json'))
         self.assertEqual((st['result'], st['done'], st['total'], st['cells_done']), ('passed', 4, 4, 2))
+        self.assertEqual((summary['recheck'], st['recheck']), ('not asked (no exact re-check ran)',) * 2)
+        self.assertEqual((summary['undecided'], st['undecided']), ([], []))
         with open(os.path.join(self.feed, 'results.jsonl')) as f:
             self.assertEqual(len(f.readlines()), 2)
         rc, text = self.run_suite()                                             # PISOT_RESUME: everything has a row
         self.assertEqual(rc, 0, text)
-        self.assertEqual(len(self.rows()), 4)
+        self.assertEqual(self.rows()[4:], ['sweep-prepare'])                    # only prepare runs again (it re-checks the run)
         self.assertIn('4 already have a row', text)
 
     def test_with_recheck_the_check_runs_last_over_every_folder(self):
@@ -772,24 +947,25 @@ class WholeSuite(Fixture):
         # only the new step runs
         sha = fin.sha256(os.path.join(CUTS, 'certify2.py'))
         put(os.path.join(sweep.lib(self.out), 'recheck.py'),
-            'import sys\nprint("certify2.py sha256 %s")\nprint("groups 1; certificates: 2 checked, 0 failed; root claims: 0 checked, '
+            'import sys\nprint("certify2.py sha256 %s")\nprint("groups 1; certificates: 10 checked, 0 failed; root claims: 0 checked, '
             '0 uncovered; leaf claims: 0 checked, 0 uncovered")\n' % sha)
         rc, text = self.run_suite('--recheck')
         self.assertEqual(rc, 0, text)
         self.assertEqual(self.rows()[-1], 'sweep-check')
         self.assertEqual(get(os.path.join(self.out, 'summary.json'))['verdict'], 'PASSED')
         total = get(os.path.join(self.out, 'sweep', 'recheck.json'))
-        self.assertEqual((total['folders'], total['certificates']), (2, 4))           # the root folder and the level-2 folder
+        self.assertEqual((total['folders'], total['certificates']), (2, 20))           # the root folder and the level-2 folder
 
     def test_a_budget_that_runs_out_leaves_the_cells_without_a_row_and_lists_them_as_incomplete(self):
         with mock.patch.dict(os.environ, {'STUB_SLEEP': '60'}):
             rc, text = self.run_suite('--limit-min', '0.03')
-        self.assertEqual(rc, 0, text)
+        self.assertEqual(rc, suite.EXIT_SWEEP_INCOMPLETE, text)
         self.assertEqual(self.rows(), ['selftest', 'sweep-prepare'])
         summary = get(os.path.join(self.out, 'summary.json'))
         self.assertEqual(summary['incomplete'], ['sweep-001-t15-A0-L7-root-m0', 'sweep-002-t14-B1-L6-l2-m0'])
-        self.assertEqual(summary['verdict'], 'PASSED')
-        self.assertIn('SEARCH INCOMPLETE', text)
+        self.assertEqual(summary['verdict'], 'INCOMPLETE')
+        self.assertEqual(get(os.path.join(self.feed, 'stages.json'))['result'], 'INCOMPLETE')
+        self.assertIn('INCOMPLETE: 4 steps, 0 failed; SEARCH INCOMPLETE', text)
         self.assertGreater(get(os.path.join(self.out, 'budget_spent.json'))['sec'], 0)
         self.assertFalse(os.path.exists(os.path.join(self.feed, 'results.jsonl')))
 
@@ -820,8 +996,85 @@ class WholeSuite(Fixture):
         self.assertEqual(get(os.path.join(self.feed, 'stages.json'))['result'], 'stopped')
         rc, text = self.run_suite()                                               # started again: the finished cell is skipped
         self.assertEqual(rc, 0, text)
-        self.assertEqual(self.rows(), ['selftest', 'sweep-prepare', 'sweep-001-t15-A0-L7-root-m0', 'sweep-002-t15-A0-L7-root-m0'])
+        self.assertEqual(self.rows(), ['selftest', 'sweep-prepare', 'sweep-001-t15-A0-L7-root-m0', 'sweep-prepare',
+                                       'sweep-002-t15-A0-L7-root-m0'])
         self.assertIn('3 already have a row', text)
+        self.assertFalse([f for f in os.listdir(os.path.dirname(second)) if f.endswith('.jsonl') and 'cut' in open(
+            os.path.join(os.path.dirname(second), f)).read()])
+
+    def stub_recheck(self, n):
+        sha = fin.sha256(os.path.join(CUTS, 'certify2.py'))
+        put(os.path.join(sweep.lib(self.out), 'recheck.py'),
+            'import sys\nprint("certify2.py sha256 %s")\nprint("groups 1; certificates: %d checked, 0 failed; root claims: 0 checked, '
+            '0 uncovered; leaf claims: 0 checked, 0 uncovered")\n' % (sha, n))
+
+    def test_the_check_waits_for_every_cell_and_a_restart_checks_them_all(self):
+        self.write_shard([root_cell(), root_cell(A1=[55])])
+        with mock.patch.dict(os.environ, {'STUB_SLEEP': '60', 'STUB_SLEEP_LO': '55'}):
+            rc, text = self.run_suite('--recheck', '--limit-min', '0.05')
+        self.assertEqual(rc, suite.EXIT_SWEEP_INCOMPLETE, text)
+        self.assertEqual(self.rows(), ['selftest', 'sweep-prepare', 'sweep-001-t15-A0-L7-root-m0'])     # no check row
+        self.assertIn('not run sweep-check: 1 of the steps it covers have no row yet', text)
+        summary = get(os.path.join(self.out, 'summary.json'))
+        self.assertEqual((summary['verdict'], summary['recheck']), ('INCOMPLETE', 'not run (cells left)'))
+        self.stub_recheck(10)
+        rc, text = self.run_suite('--recheck')                                   # started again with time: the check covers both
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(self.rows()[-2:], ['sweep-002-t15-A0-L7-root-m0', 'sweep-check'])
+        total = get(os.path.join(self.out, 'sweep', 'recheck.json'))
+        self.assertEqual(total['cells_covered'], ['001-t15-A0-L7-root-m0', '002-t15-A0-L7-root-m0'])
+        self.assertEqual(get(os.path.join(self.out, 'summary.json'))['recheck'], 'passed')
+
+    def test_a_shard_file_edited_between_starts_fails_the_run(self):
+        self.assertEqual(self.run_suite()[0], 0)
+        self.write_shard([root_cell(), l2_cell(A1=[31, 32])])
+        rc, text = self.run_suite()
+        self.assertEqual(rc, suite.EXIT_SWEEP_FAILED, text)
+        self.assertIn('FAIL sweep-prepare', text)
+        self.assertIn('no later step runs', text)
+        self.assertEqual(get(os.path.join(self.out, 'summary.json'))['verdict'], 'FAILED')
+        self.assertEqual(get(os.path.join(self.feed, 'stages.json'))['result'], 'FAILED')
+
+    def test_a_cell_with_crashed_jobs_fails_the_run_and_every_later_start(self):
+        with mock.patch.dict(os.environ, {'STUB_CRASH': "RuntimeError('boom')"}):
+            rc, text = self.run_suite()
+        self.assertEqual(rc, suite.EXIT_SWEEP_FAILED, text)
+        self.assertEqual(get(os.path.join(self.out, 'summary.json'))['failed'], ['sweep-001-t15-A0-L7-root-m0'])
+        rc, text = self.run_suite()
+        self.assertEqual(rc, suite.EXIT_SWEEP_FAILED, text)
+
+    def test_undecided_jobs_are_recorded_in_the_summary_and_the_dashboard(self):
+        with mock.patch.dict(os.environ, {'STUB_CRASH': 'node budget exhausted'}):
+            rc, text = self.run_suite()
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(get(os.path.join(self.out, 'summary.json'))['undecided'], ['sweep-001-t15-A0-L7-root-m0'])
+        self.assertEqual(get(os.path.join(self.feed, 'stages.json'))['undecided'], ['sweep-001-t15-A0-L7-root-m0'])
+        self.assertIn('cells with undecided jobs: 1', text)
+
+    def test_a_cell_over_its_own_cap_is_stopped_cleaned_and_fails(self):
+        with mock.patch.dict(os.environ, {'STUB_SLEEP': '120'}):
+            rc, text = self.run_suite('--cell-min', '0.05')
+        self.assertEqual(rc, suite.EXIT_SWEEP_FAILED, text)
+        self.assertIn('stopped after 0.05 minutes', text)
+        rd = os.path.join(self.out, 'sweep', 'cells', '001-t15-A0-L7-root-m0', 'root')
+        self.assertFalse([f for f in os.listdir(rd) if f.endswith('.jsonl')])           # the cut-off file was removed
+        self.assertFalse(os.path.exists(os.path.join(os.path.dirname(rd), 'cell.json')))
+
+    def test_another_binary_after_a_takeover_is_re_pinned_and_the_run_finishes(self):
+        self.write_shard([root_cell(), root_cell(A1=[55])])
+        with mock.patch.dict(os.environ, {'STUB_SLEEP': '60', 'STUB_SLEEP_LO': '55'}):
+            self.assertEqual(self.run_suite('--limit-min', '0.05')[0], suite.EXIT_SWEEP_INCOMPLETE)
+        first = fin.sha256(self.binary)
+        put(self.binary, '#!/bin/sh\n# the build of the node that took the job over\necho "linear program: ok"\n')
+        os.chmod(self.binary, 0o755)
+        rc, text = self.run_suite()
+        self.assertEqual(rc, 0, text)
+        pins = get(os.path.join(self.out, 'pins.json'))
+        self.assertEqual([h['sha256'] for h in pins['binary_history']], [first, fin.sha256(self.binary)])
+        marks = [get(os.path.join(self.out, 'sweep', 'cells', c, 'cell.json'))['search_sha256']
+                 for c in ('001-t15-A0-L7-root-m0', '002-t15-A0-L7-root-m0')]
+        self.assertEqual(marks, [first, fin.sha256(self.binary)])                   # each cell names the binary that made it
+
 
 if __name__ == '__main__':
     unittest.main()

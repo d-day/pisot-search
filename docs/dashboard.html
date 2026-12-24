@@ -1486,10 +1486,15 @@ function programStagesHtml(s, n, box) {
   const clock = v => { v = stageNum(v); return v >= 3600 ? `${Math.floor(v / 3600)} h ${Math.floor(v % 3600 / 60)} min`
     : v >= 60 ? `${Math.floor(v / 60)} min ${v % 60} s` : `${v} s`; };
   const now = String(s.now || '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 40);
-  const ended = ['passed', 'FAILED', 'stopped'].includes(s.result);
-  // Before the end this is a status, not a verdict.
-  const verdict = s.result === 'passed' ? ['passed', 'all steps passed', '']
+  const ended = ['passed', 'FAILED', 'stopped', 'INCOMPLETE'].includes(s.result);
+  // Before the end this is a status, not a verdict. A sweep (rust/certsearch/sweep.py) also ends INCOMPLETE (cells not
+  // searched) and says whether its exact re-check ran.
+  const rc = String(s.recheck || '');
+  const recheck = rc.startsWith('not asked') ? ' · no exact re-check ran' : rc.startsWith('not run') ? ' · exact re-check not run'
+    : rc === 'FAILED' ? ' · exact re-check FAILED' : '';
+  const verdict = s.result === 'passed' ? ['passed', 'all steps passed' + recheck, '']
     : s.result === 'FAILED' ? ['FAILED', 'see the report', 'bad']
+    : s.result === 'INCOMPLETE' ? ['incomplete', 'cells not searched; see the report', 'bad']
     : s.result === 'stopped' ? ['stopped', 'resumes where it was', 'hot']
     : s.result === 'building' ? ['building', 'before the first step', '']
     : ['running', `${n(s.cells_done)}/${n(s.cells)} cells done`, ''];

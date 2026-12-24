@@ -28,8 +28,10 @@ Nothing here counts toward the proof; it tells whether this build of the search 
   sweep    the search on the cells a shard file names (--shard), for any t, one step per cell in the file's order: the
            root driver with the cell's first polynomial set and push.py with its later sets, or level 2 once per set
            (sweep.py; not in the default suites; runs on its own). A cell is finished when its drivers finished; a
-           restarted run skips finished cells. --limit-min is optional here (default: no limit); a cell the limit stops
-           gets no row and is listed as incomplete. --recheck adds certify2.py over the certificates (no claims).
+           restarted run skips finished cells; sweep-prepare runs at every start (it re-checks the shard file and
+           re-pins the binary). --limit-min is optional here (default: no limit); a cell the limit stops gets no row
+           and is listed as incomplete; a cell has its own cap, --cell-min (default 720). --recheck adds certify2.py
+           over the certificates (no claims), once every cell has a row. Verdict PASSED, INCOMPLETE or FAILED.
 
 Output, all under OUT, every file written as it is made so that a stop loses nothing:
   rows.jsonl     one line per finished step: name, ok, exit code, seconds, the summary lines
@@ -47,7 +49,8 @@ gate has no cells; it shows in the step counter only. A failure to write these n
 Exit status, read by the job loop: 0 the suite ran to its end (the verdict is in summary.json and the
 last line of the log: a FAILED verdict is still exit 0, because trying again would change nothing),
 75 stopped on request (started again, it skips the steps with a row), 1 a binary could not be
-built or run, 2 bad arguments. Progress: a line about every 60 s with steps done, elapsed time and an
+built or run, 2 bad arguments. The sweep suite differs: it exits 0 only with the verdict PASSED, 3 for FAILED and 4
+for INCOMPLETE (cells not searched), so that the job loop never marks such a run done. Progress: a line about every 60 s with steps done, elapsed time and an
 ETA from the steps so far. A step that runs longer than --step-min (default 30) minutes is stopped and
 counts as failed: that is the abandon condition.
 """
@@ -68,6 +71,11 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 UNITS = os.path.join(HERE, 'data', 'units1.json')
 PROGRESS_SEC = 60
 EXIT_STOPPED = 75
+EXIT_SWEEP_FAILED = 3      # sweep only: the run ended with a failed step (FAILED); the job loop retries it, then gives up
+EXIT_SWEEP_INCOMPLETE = 4  # sweep only: the run ended with cells not searched (INCOMPLETE); likewise never a pass
+EXIT_PARTIAL = 10          # sweep.py cell: stopped or skipped by the time budget, not finished
+EXIT_UNDECIDED = 11        # sweep.py cell: finished, with jobs that decided nothing
+CELL_MIN = 720.0           # sweep: a cell that runs longer than this (minutes, --cell-min) is stopped and fails: a hung driver
 STOP_GRACE_SEC = 90       # a fin step gets this long to stop its search tree after SIGTERM before it is killed
 
 # Set sizes of `unitaux` as in the README's gate.
@@ -92,9 +100,11 @@ class Step:
     and a function (exit code, output text) -> (ok, one-line reason)."""
 
     def __init__(self, name, kind, argv, env=None, judge=None, wants_fail=False, mkdir=None, cell=None, cells=None, limit_min=None, shared=False,
-                 partial_has_no_row=False):
+                 partial_has_no_row=False, always=False, after=None):
         self.name, self.kind, self.argv = name, kind, argv
-        self.partial_has_no_row = partial_has_no_row      # a PARTIAL end leaves the step without a row: it is not finished
+        self.partial_has_no_row = partial_has_no_row      # exit EXIT_PARTIAL leaves the step without a row: it is not finished
+        self.always = always      # run at every start of the suite, even with a row (sweep-prepare: re-pin, re-check the run)
+        self.after = list(after or [])      # run only when all these steps have a row; else no row (sweep-check after the cells)
         self.shared = shared      # the step works on all its cells together: it measures no progress of any one of them
         self.limit_min = limit_min      # this step's own abandon limit in minutes (default: --step-min); a `search` step gets the budget left
         self.cell = cell          # (case, t, delta, L) of a benchmark job: its cell on the dashboard grid
@@ -253,11 +263,12 @@ def judge_fin(code, text):
 
 
 def judge_sweep(code, text):
-    """A sweep step prints SWEEP OK or SWEEP FAILED on its last line (sweep.py) and exits 0 or 1. A cell that the time
-    budget stopped says PARTIAL in that line."""
+    """A sweep step prints SWEEP OK or SWEEP FAILED on its last line (sweep.py) and exits 0 or 1. A cell exits
+    EXIT_PARTIAL when the time budget stopped it (not finished) and EXIT_UNDECIDED when it finished with jobs that decided
+    nothing; both are OK lines. The exit status, not the text, says which."""
     lines = [l for l in text.splitlines() if l.startswith('SWEEP ')]
     last = lines[-1] if lines else ''
-    return code == 0 and last.startswith('SWEEP OK'), last[6:240] or 'no SWEEP line (exit %d)' % code
+    return code in (0, EXIT_PARTIAL, EXIT_UNDECIDED) and last.startswith('SWEEP OK'), last[6:240] or 'no SWEEP line (exit %d)' % code
 
 
 def budget_left(spent_sec, limit_min):
@@ -423,17 +434,22 @@ def plan(suites, out, workers, fin=None, compare=None, sweep=None):
             prep += ['--search', '{BIN}']
         if sweep.get('rs_dir'):
             prep += ['--rs-dir', sweep['rs_dir']]
-        steps.append(Step('sweep-prepare', 'fin', prep, judge=judge_sweep, limit_min=30))
+        steps.append(Step('sweep-prepare', 'fin', prep, judge=judge_sweep, limit_min=30, always=True))
+        if not sweep.get('shard_sha256'):
+            with open(sweep['shard'], 'rb') as sf:
+                sweep['shard_sha256'] = hashlib.sha256(sf.read()).hexdigest()
         # One step per cell of the shard file, in its order; each is the cell of the grid it belongs to. Several cells of
         # the file can fall on one square of the grid (two masks, or root and level 2): the square is done when all are.
         for c in sweep['cells']:
             steps.append(Step('sweep-' + c['id'], 'search', sw + ['cell', '{d}', '--cell', str(c['n']), '--workers', str(workers),
-                                                                  '--budget-min', '{BUDGET}'],
-                              judge=judge_sweep, cells=[tuple(c['grid'])], partial_has_no_row=True))
+                                                                  '--budget-min', '{BUDGET}', '--shard-sha256', sweep['shard_sha256'],
+                                                                  '--cell-id', c['id']],
+                              judge=judge_sweep, cells=[tuple(c['grid'])], partial_has_no_row=True, limit_min=sweep.get('cell_min', CELL_MIN)))
         if sweep.get('recheck'):
             # No cells: the grid fills as the cells finish, and a failed check shows in the box and the verdict.
+            # Only once every cell has a row: a check of fewer cells must not stand for the whole run after a restart.
             steps.append(Step('sweep-check', 'fin', sw + ['check', '{d}', '--workers', str(workers)], judge=judge_sweep,
-                              limit_min=sweep['check_min']))
+                              limit_min=sweep['check_min'], after=['sweep-' + c['id'] for c in sweep['cells']]))
     return steps
 
 
@@ -525,6 +541,7 @@ class Feed:
         self.lock = threading.Lock()
         self.now, self.since, self.result = '', 0.0, 'running'
         self.finished = set()
+        self.extra = {}           # more fields for stages.json (sweep: recheck, undecided)
 
     def start(self, result='running'):
         with self.lock:
@@ -620,13 +637,13 @@ class Feed:
             left = len(self.steps) - len(fin)
             bad_steps = [s.name for s in fin if not self.done[s.name]['ok']]
             now_sec = round(now - self.since, 1) if self.now else 0
-            write_json(os.path.join(self.dir, 'stages.json'), {
+            write_json(os.path.join(self.dir, 'stages.json'), dict({
                 'work': 'program', 'total': len(self.steps), 'done': len(fin), 'failed': len(bad_steps),
                 'failed_steps': bad_steps[:20], 'failed_cells': failed_cells, 'cells': len(self.cells), 'cells_done': cells_done,
                 'shared_cells': ['%s|%d|%d|%d' % c for c in self.shared_cells], 'shows': SHOWS,
                 'now': self.now, 'now_sec': now_sec,
                 'sec': round(now - self.t0, 1), 'eta_sec': eta_left(took, left, now_sec),
-                'result': self.result})
+                'result': self.result}, **self.extra))
 
 
 def main(argv=None):
@@ -644,6 +661,7 @@ def main(argv=None):
                                                     'sweep: the same, but the default is no limit')
     ap.add_argument('--shard', help='sweep: the shard file, the cells to search (format: sweep.py)')
     ap.add_argument('--recheck', action='store_true', help='sweep: run certify2.py over the certificates after the cells')
+    ap.add_argument('--cell-min', type=float, default=CELL_MIN, help='sweep: a cell that runs longer is stopped and fails (default %g)' % CELL_MIN)
     ap.add_argument('--rs-dir', help='fin: a folder of rs_*.py drivers to use instead of this checkout\'s (tests)')
     ap.add_argument('--lmin', type=int, default=7, help='fin: the push works on L at or above this')
     ap.add_argument('--sets', default='c5,c7,c11;c5,c7,c14,c18;c5,c7,c11,c14,c18', help='fin: polynomial sets of the push, or - for no push')
@@ -676,7 +694,8 @@ def main(argv=None):
         except sweepmod.ShardError as ex:
             print('ERROR: the shard file %s is refused: %s' % (a.shard, ex), file=sys.stderr)
             return 2
-        sweep = dict(shard=os.path.abspath(a.shard), engine=a.engine, cells=cells, rs_dir=a.rs_dir, recheck=a.recheck, check_min=a.check_min)
+        sweep = dict(shard=os.path.abspath(a.shard), engine=a.engine, cells=cells, rs_dir=a.rs_dir, recheck=a.recheck, check_min=a.check_min,
+                     cell_min=a.cell_min)
     fin = None
     if 'fin' in suites:
         if not (a.results and a.windows):
@@ -814,10 +833,13 @@ def main(argv=None):
     threading.Thread(target=heartbeat, daemon=True).start()
 
     for s in steps:
-        if s.name in done:
+        if s.name in done and not s.always:
             continue
         if stop['sig'] is not None:
             break
+        if s.after and not all(n in done for n in s.after):
+            log('not run %s: %d of the steps it covers have no row yet' % (s.name, sum(1 for n in s.after if n not in done)))
+            continue
         argv = []
         left_min = budget_left(spent['sec'], limit_min)
         for x in s.argv:
@@ -854,7 +876,12 @@ def main(argv=None):
                 try:
                     # a search step stops itself at its budget; the suite's limit is that budget plus a few minutes of grace
                     # with no limit (sweep without --limit-min) a search step has no cap: a cell may run for hours
-                    cap = (None if left_min is None else left_min + 5.0) if s.kind == 'search' else (s.limit_min or a.step_min)
+                    # a sweep cell also has its own cap (--cell-min), so a hung driver does not run to the node's budget
+                    if s.kind == 'search':
+                        caps = [c for c in (None if left_min is None else left_min + 5.0, s.limit_min) if c is not None]
+                        cap = min(caps) if caps else None
+                    else:
+                        cap = s.limit_min or a.step_min
                     code = child.wait(timeout=None if cap is None else cap * 60)
                 except subprocess.TimeoutExpired:
                     if s.kind in ('fin', 'search'):
@@ -882,7 +909,7 @@ def main(argv=None):
                 ok, note = s.judge(code, text)
             except Exception as e:      # a judge that cannot read the output counts as a failure
                 ok, note = False, 'could not read the output: %r' % (e,)
-        if s.partial_has_no_row and ok and 'PARTIAL' in (note or ''):
+        if s.partial_has_no_row and ok and code == EXIT_PARTIAL:
             # a sweep cell stopped (or skipped) by the time budget is not finished: no row, so it shows as incomplete
             if feed:
                 feed.end()
@@ -901,6 +928,9 @@ def main(argv=None):
         if feed:
             feed.end()
         log('%s %s (%s)%s' % ('ok  ' if ok else 'FAIL', s.name, dur(row['sec']), (': ' + note) if note else ''))
+        if s.always and not ok:
+            log('%s failed: no later step runs; started again, it runs first again' % s.name)
+            break
     state['stop'] = True
     left = [s.name for s in steps if s.name not in done]
     if stop['sig'] is not None and left:
@@ -909,18 +939,35 @@ def main(argv=None):
             feed.finish('stopped')
         return EXIT_STOPPED
     failed = [s.name for s in steps if s.name in done and not done[s.name]['ok']]
-    verdict = 'PASSED' if not failed else 'FAILED'
-    # a step with no row here is a sweep cell that the time budget left unfinished
-    incomplete = [s.name for s in steps if s.name not in done or (s.kind == 'search' and 'PARTIAL' in (done[s.name].get('note') or ''))]
+    # a step with no row here is a sweep cell that the time budget left unfinished, or a step after one
+    # (a fin search step says PARTIAL in its note and exits 0; a sweep cell exits EXIT_PARTIAL and gets no row at all)
+    incomplete = [s.name for s in steps if s.name not in done or (s.kind == 'search' and not s.partial_has_no_row
+                                                                  and 'PARTIAL' in (done[s.name].get('note') or ''))]
+    extra = {}
+    if suites == {'sweep'}:
+        # A sweep is only PASSED when every cell was searched to its end and nothing failed; anything else says so in the
+        # verdict, on the dashboard and in the exit status (the job loop retries a non-zero status, then gives the job up).
+        verdict = 'FAILED' if failed else 'INCOMPLETE' if incomplete else 'PASSED'
+        result = {'FAILED': 'FAILED', 'INCOMPLETE': 'INCOMPLETE', 'PASSED': 'passed'}[verdict]
+        status = {'FAILED': EXIT_SWEEP_FAILED, 'INCOMPLETE': EXIT_SWEEP_INCOMPLETE, 'PASSED': 0}[verdict]
+        chk = done.get('sweep-check')
+        extra = dict(recheck='not asked (no exact re-check ran)' if not any(s.name == 'sweep-check' for s in steps)
+                     else 'not run (cells left)' if chk is None else 'passed' if chk['ok'] else 'FAILED',
+                     undecided=[s.name for s in steps if s.name in done and done[s.name].get('exit') == EXIT_UNDECIDED])
+    else:
+        verdict = 'PASSED' if not failed else 'FAILED'
+        result, status = ('passed' if not failed else 'FAILED'), 0
     if feed:
-        feed.finish('passed' if not failed else 'FAILED')
-    write_json(os.path.join(out, 'summary.json'), {
+        feed.extra.update(extra)
+        feed.finish(result)
+    write_json(os.path.join(out, 'summary.json'), dict({
         'verdict': verdict, 'steps': len(steps), 'failed': failed, 'incomplete': incomplete, 'suites': sorted(suites), 'commit': commit(out),
         'binaries': {k: {'path': v, 'sha256': sha(v)} for k, v in bins.items()},
-        'seconds': round(sum(done[s.name].get('sec', 0) for s in steps if s.name in done), 1), 'status': 'computed, unreviewed'})
-    log('%s: %d steps, %d failed%s%s' % (verdict, len(steps), len(failed), (' (' + ', '.join(failed) + ')') if failed else '',
-        ('; SEARCH INCOMPLETE (time budget): ' + ', '.join(incomplete)) if incomplete else ''))
-    return 0
+        'seconds': round(sum(done[s.name].get('sec', 0) for s in steps if s.name in done), 1), 'status': 'computed, unreviewed'}, **extra))
+    log('%s: %d steps, %d failed%s%s%s' % (verdict, len(steps), len(failed), (' (' + ', '.join(failed) + ')') if failed else '',
+        ('; SEARCH INCOMPLETE: ' + ', '.join(incomplete)) if incomplete else '',
+        ('; exact re-check: %s; cells with undecided jobs: %d' % (extra['recheck'], len(extra['undecided']))) if extra else ''))
+    return status
 
 
 if __name__ == '__main__':
