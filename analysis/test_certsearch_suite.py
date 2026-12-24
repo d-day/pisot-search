@@ -29,7 +29,7 @@ FAKE_SEARCH = textwrap.dedent('''\
     with open(os.path.join(os.environ['FAKE_DIR'], 'calls.txt'), 'a') as f:
         f.write(' '.join(a) + ' seed=' + os.environ.get('CERTSEARCH_SEED', '-') + '\\n')
     bad = os.environ.get('FAKE_BAD', '')
-    wrong = any(k in ' '.join(a) for k in ('k_plus1', 'k_minus1'))
+    wrong = any(k in ' '.join(a) for k in ('k_plus1', 'k_minus1', 'k_all2'))
     if os.environ.get('FAKE_SLOW') and a[0] == 'unit':
         time.sleep(30)
     if a[0] == 'selftest':
@@ -51,6 +51,20 @@ FAKE_SEARCH = textwrap.dedent('''\
         else:
             print('units 937: rule violations 0, own-configuration failures %d; searched 710, search errors 0 (counted as not excluded), real units excluded %d' % (own, excl))
         sys.exit(1 if excl or own else 0)
+    elif a[0] == 'unitexact':
+        excl = 2 if wrong and 'k_all2' in a[1] else (1 if bad == 'unitexact' and not wrong else 0)
+        errs = 1 if bad == 'exact-error' else 0
+        for i in range(excl):
+            print('EXCLUDED A REAL UNIT (exact judge) p%d A0 L=7 mask=0 (0, 0) A1=40' % i)
+        if os.environ.get('FAKE_CRASH') and wrong:
+            sys.exit(101)
+        if bad == 'empty-unitexact' and not wrong:
+            sys.exit(0)
+        n = 94 if 'k_all2' in a[1] else 1
+        print('exact-judge units %d: level 1 searched %d, search errors %d (counted as not excluded), real units excluded %d; '
+              'level 2 searched %d, errors 0, real units excluded 0; trace 2 only, %d units in the file'
+              % (n, n - errs, errs, excl, n, 94 if 'k_all2' in a[1] else 937))
+        sys.exit(1 if excl else 0)
     elif a[0] == 'leafunit':
         killed = 390 if wrong and 'k_plus1' in a[1] else (1 if bad == 'leafunit' else 0)
         print('leaf unit test, groups [\\'c5\\', \\'c7\\']: 937 units, {"survives": %d}, REAL UNITS KILLED %d' % (937 - killed, killed))
@@ -190,11 +204,59 @@ class Suite(unittest.TestCase):
     def test_a_control_that_does_not_fail_fails_the_suite(self):
         # a binary that accepts a wrong trace: the controls must catch it
         with open(self.search, 'w') as f:
-            f.write(FAKE_SEARCH.replace("wrong = any(k in ' '.join(a) for k in ('k_plus1', 'k_minus1'))", 'wrong = False'))
+            f.write(FAKE_SEARCH.replace("wrong = any(k in ' '.join(a) for k in ('k_plus1', 'k_minus1', 'k_all2'))", 'wrong = False'))
         self.run_suite()
         failed = self.summary()['failed']
         self.assertIn('control-trace-plus1-unit', failed)
         self.assertIn('control-trace-minus1-unit', failed)
+        self.assertIn('control-trace-all2-unitexact', failed)
+
+    def test_the_exact_judge_gate_runs_twice_and_its_control_is_planned(self):
+        names = [s.name for s in suite.plan({'gate'}, '/o', 2)]
+        for want in ('unitexact-c5c7', 'unitexact-c5c7-seed0', 'control-trace-all2-unitexact'):
+            self.assertIn(want, names)
+
+    def test_the_exact_judge_gate_fails_on_an_exclusion_an_error_or_nothing(self):
+        for bad in ('unitexact', 'exact-error', 'empty-unitexact'):
+            with self.subTest(bad):
+                self.tmp.cleanup()
+                self.setUp()
+                self.run_suite(env={'FAKE_BAD': bad})
+                failed = self.summary()['failed']
+                self.assertIn('unitexact-c5c7', failed)
+                # the other gate steps and the controls are not dragged down with it
+                self.assertNotIn('unit-c5c7', failed)
+                self.assertNotIn('control-trace-all2-unitexact', failed)
+
+    def test_the_exact_judge_gate_reads_its_summary_line(self):
+        line = ('exact-judge units 1: level 1 searched 1, search errors 0 (counted as not excluded), real units excluded 0; '
+                'level 2 searched 1, errors 0, real units excluded 0; trace 2 only, 937 units in the file')
+        self.assertEqual(suite.judge_gate(0, line, ('exact',)), (True, ''))
+        self.assertFalse(suite.judge_gate(0, '', ('exact',))[0])
+        self.assertFalse(suite.judge_gate(0, line + '\n' + line, ('exact',))[0])
+        self.assertFalse(suite.judge_gate(0, line.replace('units 1:', 'units 0:'), ('exact',))[0])   # fewer than the file holds
+        self.assertFalse(suite.judge_gate(0, line.replace('937 units', '12 units'), ('exact',))[0])  # not the whole file
+        self.assertFalse(suite.judge_gate(0, line.replace('level 1 searched 1', 'level 1 searched 0'), ('exact',))[0])
+        self.assertFalse(suite.judge_gate(0, line.replace('errors 0, real', 'errors 2, real'), ('exact',))[0])
+        self.assertFalse(suite.judge_gate(0, line.replace('trace 2 only', 'trace 1 only'), ('exact',))[0])
+        self.assertFalse(suite.judge_gate(0, line.replace('real units excluded 0;', 'real units excluded 1;'), ('exact',))[0])
+
+    def test_the_exact_control_must_exit_1_with_its_summary_line(self):
+        out = ('EXCLUDED A REAL UNIT (exact judge) p A0 L=7\n'
+               'exact-judge units 94: level 1 searched 94, search errors 0 (counted as not excluded), real units excluded 1; '
+               'level 2 searched 94, errors 0, real units excluded 0; trace 2 only, 94 units in the file')
+        self.assertTrue(suite.judge_control(1, out)[0])
+        self.assertFalse(suite.judge_control(0, out)[0])                                   # it did not fail
+        self.assertFalse(suite.judge_control(101, 'EXCLUDED A REAL UNIT (exact judge) p\n')[0])  # it crashed
+        self.assertFalse(suite.judge_control(1, out.splitlines()[1])[0])                   # nothing excluded
+
+    def test_the_search_error_range_survives_into_the_certsearch_source(self):
+        # the Rust side lists the whole range of an error as survivors with an "error ..." status (README, finding 2);
+        # its own unit tests run with `cargo test`. Here only that the source still has them, so they are not dropped.
+        with open(os.path.join(REPO, 'rust', 'certsearch', 'src', 'main.rs')) as f:
+            src = f.read()
+        self.assertIn('fn error_survivors', src)
+        self.assertIn('an_error_lists_its_whole_range_as_survivors', src)
 
     def test_a_gate_step_cannot_pass_with_nothing_checked(self):
         # review finding: exit 0 with no output, zero units, or a search that decided nothing used to pass
@@ -278,7 +340,7 @@ class Suite(unittest.TestCase):
         self.assertEqual(os.listdir(os.path.join(d, 'ckpt')), [], 'a finished cell has no checkpoint')
         st = self.feed_json(d, 'stages.json')
         self.assertEqual((st['work'], st['done'], st['total'], st['failed'], st['result'], st['now'], st['cells_done']),
-                         ('program', 30, 30, 0, 'passed', '', 3))
+                         ('program', 33, 33, 0, 'passed', '', 3))     # 30 before the exact-judge steps (two gate steps, one control)
         self.assertEqual(st['failed_cells'], [])
 
     def test_a_failed_step_marks_its_cell_failed(self):

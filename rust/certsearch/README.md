@@ -33,7 +33,12 @@ ran in WSL on the laptop.
      build different trees.
    - The gate never runs the code of the exact judge (`accept`, the emptiness candidates, the retry
      loop).
-   - Suggested: a gate step with the exact judge for the units of trace 2. Not done.
+   - **Partly addressed (2026-12-23, not yet run on a node):** `certsearch unitexact` runs the search
+     with the exact judge at level 1 and level 2, and the suite has the steps `unitexact-c5c7` (also
+     `-seed0`) and a control, `control-trace-all2-unitexact`. **It covers one unit only:**
+     `data/units1.json` has 937 units with traces -3: 471, -2: 352, -1: 106, 0: 6, 1: 1, 2: 1, and
+     the exact judge takes trace 2 only. So the gap of this point is **not closed**; more units of
+     trace 2 are needed (from the people who made the file) before this step says much.
 
 4. **Every run reported here was started by hand in WSL and did not show on the dashboard.**
    `AGENTS.md` on main (fc4618b, 2026-12-23, merged while this work was ending) says that
@@ -67,10 +72,13 @@ ran in WSL on the laptop.
      of the benchmark (11, 14, 160) are the search's own, until claims are built from the result
      files and checked. Suggested: `certcheck --l2-report` for the level-2 job, claim records for
      the root jobs (`collect.py` of the Python side is not in the repository). **Open.**
-   - **An error result drops its range.** On a run error (node budget, an empty cell without a
-     certificate, a write failure) a result file has `excluded: []`, `survivors: {}` and `err`: the
-     range is in neither list. The suite checks `err`; any other reader must. Safer: list the range
-     as survivors with status `error`. **Open** (the Python driver has the same format).
+   - **An error result drops its range. Fixed in the Rust binary (2026-12-23).** On a run error
+     (node budget, an empty cell without a certificate, a write failure) a result file used to have
+     `excluded: []`, `survivors: {}` and `err`: the range was in neither list. Now every value of the
+     range is a survivor with status `error ...` (a level-1 error: `{"A1": [lo, hi], "status":
+     "error ..."}`; a level-2 error: a witness with `A1`, `A2: [lo, hi]` and the status). `err` is still
+     written. Two unit tests in `src/main.rs` cover the shape. **The Python driver still has the old
+     format**, so a reader of both kinds of file must check `err` too. Run on a node: not yet.
    - **Fixed in the suite (PR #194):** a gate step could pass on empty output, zero units or a
      search that decided nothing; a control passed on any non-zero exit, a crash included; the
      bench folder could hold files of an earlier run. Now each gate step must show its summary line
@@ -107,7 +115,9 @@ python3 cluster/ops/job.py list                       # progress; `show` prints 
 | `selftest` | the table of cut points and the linear program | exit 0 |
 | `unit-*`, `unit2-*`, `leafunit-*`, `unitaux-all`, `m3-*` | the real-unit tests of the gate at the 937 units of `data/units1.json` | exit 0, every violation count 0, and the summary line shows the counts of the real run (937 units; 710 or 480 searched; at most 2% not decided) |
 | `...-seed0` | the whole gate again with `CERTSEARCH_SEED=0` (warm starts off) | the same |
+| `unitexact-*` | the search with the exact judge (`certcheck`) at the units of trace 2: **one unit**, see point 3 | exit 0, summary line names 1 unit of trace 2 and the 937 of the file, level 1 searched at least 1, no search error, none excluded |
 | `control-trace-*` | the gate with the trace of every unit raised or lowered by one | the gate **fails**, as it must |
+| `control-trace-all2-unitexact` | the exact-judge step on a tenth of the units with every trace set to 2 | exit 1 after its summary line, with at least one unit excluded (the first node run shows whether it does) |
 | `bench-*` | three search jobs (A0 L=7, B1 L=7, level 2 B1 L=6), with and without `CERTSEARCH_SEED=0` | excluded counts 11, 14, 160 and survivors none, none, [92, 93] (the by-hand runs of 2026-12-23; Python agreed on the third) |
 | `check-bench*` | every certificate of those jobs through `rust/certcheck` | all pass, and their number fits the result files. **Certificates only: no claims are checked** (point 6 above) |
 
@@ -156,7 +166,8 @@ Left from the earlier list:
 - [x] **The checker too.** `test.sh --certs` (PR #191) for a folder; the suite checks its own output.
 - [x] **Repeat the gate as a test run.** Run once as the program job `certsearch-gate-1` on aws-east1
       on 2026-12-23 (a3ed928): 30 steps, none failed, 27 s of suite time. That was the first time
-      the pass rules met the real binaries. Computed, unreviewed.
+      the pass rules met the real binaries. Computed, unreviewed. (33 steps since the exact-judge
+      steps were added; not yet run on a node.)
 - [ ] **Repeat the comparisons as test runs** (`chk87`, level 2, leaf mode): the Python sample must
       go in the repository or on a node first.
 - [ ] **Record a notable run** as a screenshot or GIF in `docs/assets/`.
@@ -200,6 +211,7 @@ certsearch leaf JOB.json                                             one chunk o
 certsearch unit | unit2  UNITS.json [GROUPS] [I N]                   real-unit tests
 certsearch unitaux UNITS.json POLYS [SETS [MAXNODES [I N]]]
 certsearch leafunit UNITS.json [GROUPS]
+certsearch unitexact UNITS.json [GROUPS [I N]]                       the search with the exact judge, trace 2 units only
 certsearch node FILE.json                                            diagnostics for one node
 certsearch selftest
 ```
@@ -381,7 +393,7 @@ solver says so, without asking the judge. In production an exclusion also needs 
 same deterministic search every exclusion with the judge is an exclusion without it, so the gate
 is the stricter of the two. That is the author's argument; the review found it does not hold when
 the two runs build different trees (see "What needs a decision", point 3). The gate does not test
-the judge. Part 1 did that.
+the judge. Part 1 did that. (`unitexact` now runs the judge for the one unit of trace 2; see point 3.)
 
 ## Comparison with the Python search
 

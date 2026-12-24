@@ -10,7 +10,8 @@ Nothing here counts toward the proof; it tells whether this build of the search 
   gate     the real-unit tests at the 937 units of data/units1.json (the search must exclude none of
            them), each repeated with residue splits (T14CUTS_M3=1) where the README says so, then the
            whole set again with CERTSEARCH_SEED=0 (warm starts off), then the wrong-trace controls,
-           which must FAIL (a gate that cannot fail proves nothing)
+           which must FAIL (a gate that cannot fail proves nothing). `unitexact` runs the search with
+           the exact judge, which takes trace 2 only: that is ONE unit of units1.json, so it is a narrow test
   bench    three search jobs (t=14, c5,c7), with the default settings and again with CERTSEARCH_SEED=0:
            excluded counts and survivors against the references below, and every certificate
            they write through rust/certcheck (the checker of record)
@@ -92,11 +93,15 @@ def num_after(pattern, text):
 # by unit/unitaux and 509 (480 searched) by unit2. A step must show its summary line with these counts, so empty
 # output, zero units or a search that decided nothing cannot pass.
 UNITS_N = 937
+EXACT_TRACE = 2               # the trace certcheck's exact judge accepts (certcheck::rootmode::TRACE_K)
 UNIT_RE = re.compile(r'^units (\d+): rule violations \d+, own-configuration failures \d+; searched (\d+), search errors (\d+)', re.M)
 UNIT2_RE = re.compile(r'^units (\d+): identity failures \d+; searched (\d+), errors (\d+)', re.M)
 LEAF_RE = re.compile(r'^leaf unit test, groups .*: (\d+) units, (\{[^}]*\}), REAL UNITS KILLED (\d+)', re.M)
 AUX_RE = re.compile(r'^search with .*: searched (\d+), not decided within \d+ nodes (\d+), REAL UNITS EXCLUDED', re.M)
-AUX_UNDECIDED_MAX = 0.02      # of the searched units; the real runs had 1 of 710 (with warm starts), else 0
+EXACT_RE = re.compile(r'^exact-judge units (\d+): level 1 searched (\d+), search errors (\d+) \(counted as not excluded\), '
+                      r'real units excluded (\d+); level 2 searched (\d+), errors (\d+), real units excluded (\d+); '
+                      r'trace (\d+) only, (\d+) units in the file', re.M)
+AUX_UNDECIDED_MAX = 0.02     # of the searched units; the real runs had 1 of 710 (with warm starts), else 0
 
 
 def counts_problem(spec, text):
@@ -110,6 +115,27 @@ def counts_problem(spec, text):
             return 'expected one summary line, found %d' % len(found)
         if tuple(int(x) for x in found[0]) != want:
             return 'units, searched, errors are %s, expected %s' % (tuple(int(x) for x in found[0]), want)
+    elif kind == 'exact':
+        # The exact judge (certcheck) only takes units of its own trace, so this step covers those alone: the
+        # line must name that many units, and a search error at either level is a failure here, not "not excluded".
+        found = EXACT_RE.findall(text)
+        if len(found) != 1:
+            return 'expected one summary line, found %d' % len(found)
+        units, s1, e1, _x1, _s2, e2, _x2, trace, in_file = (int(x) for x in found[0])
+        try:
+            with open(UNITS) as uf:
+                every = json.load(uf)
+        except (OSError, ValueError):
+            return 'the units file cannot be read'
+        want = sum(1 for x in every if x.get('k') == EXACT_TRACE)
+        if want == 0:
+            return 'the units file has no unit of trace %d' % EXACT_TRACE
+        if (units, trace, in_file) != (want, EXACT_TRACE, len(every)):
+            return 'units %d, trace %d, in file %d; expected %d, %d, %d' % (units, trace, in_file, want, EXACT_TRACE, len(every))
+        if s1 < 1:
+            return 'level 1 searched nothing'
+        if e1 or e2:
+            return 'search errors: level 1 %d, level 2 %d' % (e1, e2)
     elif kind == 'leaf':
         found = LEAF_RE.findall(text)
         if len(found) != 1:
@@ -161,7 +187,7 @@ def judge_control(code, text):
     killed = num_after(r'REAL UNITS KILLED (\d+)', text) or 0
     # The binary must have got to its summary line and exited with the status of a failed check (1): a crash
     # (101) or a kill after a few lines is not the gate catching a wrong trace.
-    finished = bool(UNIT_RE.search(text) or LEAF_RE.search(text))
+    finished = bool(UNIT_RE.search(text) or LEAF_RE.search(text) or EXACT_RE.search(text))
     if code == 1 and finished and (excl > 0 or own > 0 or killed > 0):
         return True, 'failed as it must: excluded %d, own-configuration failures %d, killed %d' % (excl, own, killed)
     return False, ('the control did NOT fail the way a wrong trace must (exit %d, summary line %s, excluded %d, own failures %d, '
@@ -225,6 +251,7 @@ def plan(suites, out, workers):
                 ('unit-none', ['unit', '{U}', '-'], {}),
                 ('unit-c5c7', ['unit', '{U}', 'c5,c7'], {}),
                 ('unit2-c5c7', ['unit2', '{U}', 'c5,c7'], {}),
+                ('unitexact-c5c7', ['unitexact', '{U}', 'c5,c7'], {}),
                 ('leafunit-none', ['leafunit', '{U}', '-'], {}),
                 ('leafunit-c5c7', ['leafunit', '{U}', 'c5,c7'], {}),
                 ('unitaux-all', ['unitaux', '{U}', 'all', AUX_SETS, '3000'], {}),
@@ -234,7 +261,7 @@ def plan(suites, out, workers):
             ]
             for name, argv, more in g:
                 spec = ('aux', len(argv[3].split(';'))) if argv[0] == 'unitaux' else \
-                    ('leaf',) if argv[0] == 'leafunit' else (argv[0],)
+                    ('leaf',) if argv[0] == 'leafunit' else ('exact',) if argv[0] == 'unitexact' else (argv[0],)
                 steps.append(Step(name + tag, 'gate', ['{BIN}'] + argv, dict(env, **more),
                                   lambda c, t, spec=spec: judge_gate(c, t, spec)))
         # controls: a wrong trace must make the gate fail
@@ -244,6 +271,10 @@ def plan(suites, out, workers):
                           judge_control, wants_fail=True))
         steps.append(Step('control-trace-minus1-unit', 'control', ['{BIN}', 'unit', '{d}/k_minus1.json', 'c5,c7'], thr,
                           judge_control, wants_fail=True))
+        # the exact judge takes trace 2 only: with every unit forced to trace 2 (a tenth of them) it must exclude
+        # some real unit, else it is not looking at the units at all
+        steps.append(Step('control-trace-all2-unitexact', 'control', ['{BIN}', 'unitexact', '{d}/k_all2.json', 'c5,c7', '0', '10'],
+                          thr, judge_control, wants_fail=True))
     if 'bench' in suites:
         for tag, extra in (('', {}), ('-seed0', {'CERTSEARCH_SEED': '0'})):
             for name, argv, we, ws in BENCH:
@@ -509,7 +540,8 @@ def main(argv=None):
     if 'gate' in suites:
         with open(UNITS) as uf:
             u = json.load(uf)
-        for name, f in (('k_plus1', lambda x: dict(x, k=x['k'] + 1)), ('k_minus1', lambda x: dict(x, k=x['k'] - 1))):
+        for name, f in (('k_plus1', lambda x: dict(x, k=x['k'] + 1)), ('k_minus1', lambda x: dict(x, k=x['k'] - 1)),
+                        ('k_all2', lambda x: dict(x, k=EXACT_TRACE))):
             p = os.path.join(out, name + '.json')
             if not os.path.exists(p):
                 write_json(p, [f(x) for x in u])
