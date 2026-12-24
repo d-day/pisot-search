@@ -64,11 +64,11 @@ def test_only_live_nodes_get_a_marker():
 def test_markers_name_their_node_and_use_the_oracle_colors():
     html = open(HTML, encoding='utf-8').read()
     # Each Oracle burst node has its own cell class and marker color.
-    for cls in ('active-ora', 'active-ora-e3', 'active-ora-s3'):
+    for cls in ('active-ora', 'active-ora-e3', 'active-ora-s3', 'active-ora-big'):
         assert f'.hquad.{cls}{{' in html, cls
     marks = dict(re.findall(r"'(ORA-[A-Z0-9]+)': \{ cls: '[a-z0-9-]+', color: '(#[0-9a-f]{6})' \}", html))
-    assert marks == {'ORA-E5': '#fb7185', 'ORA-E3': '#e879f9', 'ORA-S3': '#e11d48'}, marks
-    assert len(set(marks.values())) == 3
+    assert marks == {'ORA-E5': '#fb7185', 'ORA-E3': '#e879f9', 'ORA-S3': '#e11d48', 'ORA-BIG': '#fecdd3'}, marks
+    assert len(set(marks.values())) == 4
     # None of them is a color another cluster or a test run already uses.
     others = {'#38bdf8', '#fbbf24', '#f5a623', '#ea580c', '#a78bfa',
               '#22d3ee', '#f472b6', '#a3e635', '#e2e8f0'}
@@ -77,7 +77,7 @@ def test_markers_name_their_node_and_use_the_oracle_colors():
     assert 'data-node="${tag}"' in html and 'title="${tag}: ${actionTip(ev)}"' in html
     assert '.action-slots.many{' in html
     # The legend shows an Oracle node only while it is live.
-    for leg in ('heatLegOraE5', 'heatLegOraE3', 'heatLegOraS3'):
+    for leg in ('heatLegOraE5', 'heatLegOraE3', 'heatLegOraS3', 'heatLegOraBig'):
         assert f'id="{leg}" class="li hidden"' in html, leg
 
 

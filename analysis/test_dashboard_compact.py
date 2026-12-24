@@ -85,13 +85,13 @@ def test_cards_and_bar():
     # Missing ORA feed and idle PC: both columns stand, dimmed.
     assert plain['cards']['ora']['offline'] and plain['cards']['local']['offline']
     assert plain['cards']['ora']['Host'] == '0 of 3 running (0 vCPUs)'
-    assert 'ORA-E5' not in plain['status']['host'] and 'ORA: ' not in plain['status']['host']
+    assert 'ORA-E5' not in plain['status']['host'] and 'ORA-SMALL: ' not in plain['status']['host'] and 'ORA-BIG: ' not in plain['status']['host']
     assert plain['orch']['html'].startswith('not set up') and plain['orch']['cls'] == []
 
     o = full['cards']['ora']
     assert not o['offline'] and o['Host'] == '1 of 3 running (16 vCPUs)', o
     assert o['Surv'] == '201k / 199k☠' and o['Cost'] == '$0.25' and 'E5 16c 90%' in o['NodesRow'], o
-    assert 'ORA: 1 of 3 running' in full['status']['host']
+    assert 'ORA-SMALL: 1 of 3 running' in full['status']['host']  # ORA-BIG has no feed here, so no line
     assert 'svc-tag ora' in full['active'], 'Oracle work is listed with its own tag'
     assert full['kpi']['speed'] == '4.00M/s'
     row = tr._rows(full, False)[12]
@@ -117,7 +117,8 @@ def test_oracle_burst_nodes_have_pills():
                       ('ORA-S3', 'status_oci_s3_ad1.json')):
         assert f"{{ tag: '{tag}', url: " in html and f'/{feed}' in html, tag
     assert "tag: 'ORA-1'" not in html and "tag: 'ORA-A1'" not in html, 'no node that does not exist'
-    assert html.count("{ tag: 'ORA-") == 3, 'exactly the three burst nodes'
+    assert html.count("{ tag: 'ORA-") == 4, 'exactly the three burst nodes and the big node'
+    assert "{ tag: 'ORA-BIG', url: " in html and '/status_oci_big_1.json' in html
     print('[ok] the ORA column has a pill for the E5, E3 and Standard3 burst nodes')
 
 

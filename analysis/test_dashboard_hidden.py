@@ -87,8 +87,9 @@ def test_running_provider_is_switched_back_on():
         assert _shown(page, key) == (True, True, True), (key, page['switches'])
         w = page['warn']
         assert 'hidden' not in w['cls'].split() and 'alarm' in w['cls'].split(), w
-        assert f'{key.upper()} was hidden while running' in w['html'], w
-        assert f'{key.upper()}: {text}' in w['html'], w
+        name = {'ora': 'ORA-SMALL'}.get(key, key.upper())  # the Oracle small group is called ORA-SMALL
+        assert f'{name} was hidden while running' in w['html'], w
+        assert f'{name}: {text}' in w['html'], w
         assert 'data-dismiss-warn' in w['html'] and 'Switch it off again once it has stopped' in w['html']
         # remembered on this device, minus the provider that runs
         assert json.loads(page['stored'][STORE]) == [], page['stored']
@@ -121,11 +122,33 @@ def test_orchestrator_running_node_counts():
         return
     running, stopped, old, other = pages
     assert _shown(running, 'ora') == (True, True, True), running['switches']
-    assert 'ORA: the orchestrator lists it as running' in running['warn']['html'], running['warn']
+    assert 'ORA-SMALL: the orchestrator lists it as running' in running['warn']['html'], running['warn']
     for page in (stopped, old, other):
         assert _shown(page, 'ora') == (False, False, False), page['switches']
         assert page['warn']['html'] == ''
     print('[ok] a running node in a fresh orchestrator file also switches its provider on')
+
+
+def test_the_big_oracle_node_is_covered_too():
+    big = {'name': 'oci-big-1', 'provider': 'oci', 'state': 'running'}
+    small = {'name': 'oci-e5-ad1', 'provider': 'oci', 'state': 'running'}
+    pages = _each(
+        # a live ORA-BIG feed brings ORA-BIG back, not ORA-SMALL
+        {'now': NOW, 'ora': {'ORA-BIG': _feed(vcpus=24)}, 'disable': ['ora', 'orb']},
+        # the orchestrator names the node: oci-big-<n> is the big group, any other oci node the small one
+        {'now': NOW, 'orch': _orch([big]), 'disable': ['ora', 'orb']},
+        {'now': NOW, 'orch': _orch([small]), 'disable': ['ora', 'orb']},
+        {'now': NOW, 'orch': _orch([dict(big, state='stopped')]), 'disable': ['ora', 'orb']})
+    if pages is None:
+        return
+    live, by_big, by_small, stopped = pages
+    assert _shown(live, 'orb') == (True, True, True) and _shown(live, 'ora') == (False, False, False), live['switches']
+    assert 'ORA-BIG was hidden while running' in live['warn']['html'], live['warn']
+    assert 'ORA-BIG: 1 of 1 running (24 vCPUs)' in live['warn']['html'], live['warn']
+    assert _shown(by_big, 'orb') == (True, True, True) and _shown(by_big, 'ora') == (False, False, False)
+    assert _shown(by_small, 'ora') == (True, True, True) and _shown(by_small, 'orb') == (False, False, False)
+    assert _shown(stopped, 'orb') == (False, False, False) and stopped['warn']['html'] == ''
+    print('[ok] ORA-BIG is switched back on while it runs, and the orchestrator tells the groups apart')
 
 
 def test_switch_off_while_running_snaps_back_and_works_when_stopped():
@@ -161,6 +184,7 @@ if __name__ == '__main__':
     test_running_provider_is_switched_back_on()
     test_only_the_running_one_comes_back()
     test_orchestrator_running_node_counts()
+    test_the_big_oracle_node_is_covered_too()
     test_switch_off_while_running_snaps_back_and_works_when_stopped()
     test_url_override_is_not_written_down_and_dismiss_exists()
     print('all hidden-provider safety checks passed')
