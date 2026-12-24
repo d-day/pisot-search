@@ -425,6 +425,27 @@ def write_run_file(path, info):
     os.replace(tmp, path)
 
 
+def split_at_cursor_fields(parent_key, cursor, children, split_depth=None):
+    """Fields of the shadow ledger `split_at_cursor` event: a stopped spec
+    (parent_key is its json key) was replaced by `children`.  Hashes are the
+    first 16 hex of sha256 of the json key, as in `subtask_attempt.spec_hash`.
+    cursor_len is the full RESUME_CURSOR length; split_depth is how many levels
+    the fan-out may use (q_search._split_depth), so the split reached
+    min(cursor_len, split_depth)."""
+    h = lambda k: hashlib.sha256(k.encode()).hexdigest()[:16]
+    return {'parent': h(parent_key), 'cursor_len': len(cursor or []),
+            'split_depth': split_depth,
+            'children': [h(json.dumps(c, sort_keys=True)) for c in children]}
+
+
+def queue_front_children(queue_after, len_before, parent_was_queued):
+    """The specs `apply_spec_outcome` put at the front of the queue when an
+    attempt ended `resumed`: the parent left the queue (if it was there) and
+    the children were inserted at index 0."""
+    n = len(queue_after) - (len_before - (1 if parent_was_queued else 0))
+    return list(queue_after[:max(n, 0)])
+
+
 class ShadowLedger:
     """Append-only timing/provenance events (shadow_ledger.jsonl), written only
     by this parent process.  Measurement only: nothing here feeds split state,
@@ -1483,10 +1504,37 @@ def main():
                                 eff_timeout=sub_timeout_eff)
                 else:
                     st = states[key]
+                    # Only a resumed attempt fans out, and only then is the
+                    # queue looked at (a copy of its length and one membership test).
+                    watch_split = shadow.f is not None and res.get('status') == 'resumed'
+                    if watch_split:
+                        try:
+                            len_before = len(st['queue'])
+                            parent_queued = res.get('spec') in st['queue']
+                        except Exception:
+                            watch_split = False
                     c_apply = time.perf_counter()
                     status, st = apply_spec_outcome(st, res, trace_k=trace_k)
                     ckpt_sec = time.perf_counter() - c_apply
                     states[key] = st
+                    if watch_split and status == 'resumed':
+                        # The stopped spec's remainder was fanned out into new
+                        # specs (q_search._continue_specs), put at the front of
+                        # the queue.  Take them by position: a child can equal
+                        # its parent (a stop before any progress), so comparing
+                        # keys would lose it.  Measurement only, so a failure
+                        # here must never stop the worker.
+                        try:
+                            kids = queue_front_children(st['queue'], len_before,
+                                                        parent_queued)
+                            shadow.emit(
+                                'split_at_cursor', **_task_fields(key),
+                                **split_at_cursor_fields(
+                                    sp_key, res.get('resume_cursor'), kids,
+                                    q_search._split_depth(st['t'])))
+                        except Exception as e:
+                            print('shadow ledger: split_at_cursor skipped:', repr(e),
+                                  flush=True)
                     if shadow.f is not None:
                         ph = dict(res.get('phases') or {})
                         t_end = ph.pop('t_end', None)

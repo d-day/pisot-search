@@ -218,6 +218,8 @@ SHADOW_EVENTS = {
                         'complete are routine progress'),
     'run_start': ((), 'process lifecycle, shown by the feed going live'),
     'run_end': ((), 'process lifecycle, shown by the feed going stale/idle'),
+    'split_at_cursor': ((), 'a stopped piece was replaced by its remainder pieces; '
+                            'progress, not a queue action (the attempt shows as resumed)'),
     'pieces_shared': ((), 'idle cores asked long pieces to stop and be shared; node-level, '
                           'the pieces themselves show up as resumed'),
     'checkpoint_archived': ((), 'housekeeping after done/capped/mismatch'),
