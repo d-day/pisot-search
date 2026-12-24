@@ -188,6 +188,8 @@ class Plan(unittest.TestCase):
             feed.begin(steps[2])
             stages = get(os.path.join(d, 'stages.json'))
             self.assertEqual(stages['shared_cells'], ['A|14|0|7', 'B|14|1|7'])
+            self.assertEqual(stages['shows'], suite.SHOWS)       # what the program shows, for the page (a program has no action marks)
+            self.assertFalse(stages['shows']['action_marks'])
             ck = [get(os.path.join(d, 'ckpt', 'split_%s_%d_%d_%d.json' % c)) for c in self.CELLS]
             self.assertEqual([(c['subtasks_done'], len(c['queue'])) for c in ck], [(1, 5), (1, 5)])   # six fin steps per cell, one done
 

@@ -62,7 +62,20 @@ def test_every_entry_answers_every_question():
     print('[ok] dashboard: every RUN_MARKS entry gives every field')
 
 
+def test_the_names_a_program_writes_are_the_names_the_page_reads():
+    html = page()
+    keys = dict(re.findall(r"(\w+): '(\w+)'", re.search(r'const SHOWS_KEYS = \{(.*?)\};', html, re.S).group(1)))
+    _keys, fields, _inline = table(html)
+    assert set(keys.values()) == fields - {'title'}, ('SHOWS_KEYS must name every field but the title', keys, fields)
+    with open(os.path.join(REPO, 'rust', 'certsearch', 'suite.py'), encoding='utf-8') as f:
+        block = re.search(r'^SHOWS = \{(.*?)\}', f.read(), re.S | re.M).group(1)
+    written = dict(re.findall(r"'(\w+)': (True|False)", block))
+    assert set(written) == set(keys), ('suite.py SHOWS and the names the page reads differ', sorted(written), sorted(keys))
+    print('[ok] dashboard: the `shows` names suite.py writes are the names the page reads (%s)' % ', '.join(sorted(keys)))
+
+
 if __name__ == '__main__':
     test_every_kind_of_run_has_an_entry_and_every_entry_a_kind()
     test_every_entry_answers_every_question()
+    test_the_names_a_program_writes_are_the_names_the_page_reads()
     print('all dashboard marks checks passed')

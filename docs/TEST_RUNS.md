@@ -554,7 +554,10 @@ A new omission changes this section, so say so in the pull request.
 The rules are one table in the page, `RUN_MARKS` in `docs/dashboard.html`, with a line for each kind of run (the `work` it writes into `run.json`).\
 A new kind of run adds its line there.\
 `python3 analysis/test_dashboard_marks.py` fails until it has one, because a kind with no line would be drawn as a search.\
-A run whose `work` is not in the table, such as a search run or a power-on self-test, is drawn as a search.
+A run whose `work` is not in the table, such as a search run or a power-on self-test, is drawn as a search.\
+A run can also say it itself: a program that writes `stages.json` adds `shows`, true or false for each of `action_marks`, `event_key`, `frozen_mark`, `peak_band`, `survivor_marks` and `counts_steps`.\
+It overrides the table for that run, and the page ignores any other key.\
+Only kinds whose `stages.json` the watcher passes on can say it: a checker run, a certificate check, a recheck and a program.
 
 Where the page does not follow these rules yet:
 

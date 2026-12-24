@@ -1576,7 +1576,20 @@ const RUN_MARKS = {
   program: { title: 'Program run', actionMarks: false, eventKey: false, frozenMark: false, peakBand: false,
     survivorMarks: false, countsSteps: true },
 };
-const marksFor = run => Object.hasOwn(RUN_MARKS, run && run.work) ? RUN_MARKS[run.work] : SEARCH_MARKS;
+// A run can say what it shows itself: `shows` in its stages.json, booleans under these names. It overrides the
+// table's line for its `work`; any other key, or a value that is not true or false, is ignored. A run that says
+// nothing (every run started before this, and every kind that writes no stages.json) is drawn from the table.
+const SHOWS_KEYS = { action_marks: 'actionMarks', event_key: 'eventKey', frozen_mark: 'frozenMark',
+  peak_band: 'peakBand', survivor_marks: 'survivorMarks', counts_steps: 'countsSteps' };
+function marksFor(run) {
+  const base = Object.hasOwn(RUN_MARKS, run && run.work) ? RUN_MARKS[run.work] : SEARCH_MARKS;
+  const shows = run && run.stages && run.stages.shows;
+  if (!shows || typeof shows !== 'object') return base;
+  let marks = base;
+  for (const [key, field] of Object.entries(SHOWS_KEYS))
+    if (typeof shows[key] === 'boolean' && shows[key] !== marks[field]) marks = { ...marks, [field]: shows[key] };
+  return marks;
+}
 // A program run's rows count its steps; the survivor and pisot marks do not apply.
 function checkpointRows(tasks, marks = SEARCH_MARKS, shared = new Set()) {
   if (!tasks.length) return `<div style="color:var(--muted)">${marks.countsSteps ? 'No cell is running now' : 'No active checkpoints'}</div>`;
