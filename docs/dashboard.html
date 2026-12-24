@@ -35,6 +35,11 @@
   .pill.ora { border-color: rgba(251, 113, 133, 0.45); }
   .pill.orb { border-color: rgba(254, 205, 211, 0.45); }
   .pill.local { border-color: rgba(167, 139, 250, 0.5); }
+  /* The feed pills share one row, as wide as each needs; a switched-off one is gone and the rest widen. */
+  .feed-pills { flex-wrap: nowrap; margin-bottom: 12px; }
+  .feed-pills .pill { flex: 1 1 0; min-width: 0; justify-content: center; padding: 4px 6px; }
+  .feed-pills .pill span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @media (max-width: 580px) { .feed-pills .pill { font-size: 0.64rem; gap: 4px; } }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
   .dot.live { background: var(--green); box-shadow: 0 0 8px var(--green); }
   .dot.stale { background: var(--amber); }
@@ -354,13 +359,17 @@
         <button id="btnBench" class="tab-btn" onclick="setView('bench')">Bench &amp; ETA</button>
       </div>
       <span class="heartbeat-wrap" title="Last publish age · ring beats on each fresh feed publish"><span id="heartbeat" class="ping-ring" role="img" aria-label="feed heartbeat"></span><span id="heartbeat-age" class="heartbeat-age">—</span></span>
+    </div>
+  </header>
+
+  <!-- One feed pill per provider, five across on a row of their own. -->
+  <div class="pills feed-pills" id="feedPills">
       <div class="pill gcp" id="pillGcp" title="GCP feed"><span id="dotGcp" class="dot"></span><span id="statusGcp">GCP: Loading</span></div>
       <div class="pill aws" id="pillAws" title="AWS feed"><span id="dotAws" class="dot"></span><span id="statusAws">AWS: Loading</span></div>
       <div class="pill ora" id="pillOra" title="Oracle feed"><span id="dotOra" class="dot"></span><span id="statusOra">ORA-SMALL: Loading</span></div>
       <div class="pill orb" id="pillOrb" title="Oracle ORA-BIG feed"><span id="dotOrb" class="dot"></span><span id="statusOrb">ORA-BIG: Loading</span></div>
-      <div class="pill local hidden" id="pillLocal" title="Local PC feed"><span id="dotLocal" class="dot"></span><span id="statusLocal">LOCAL</span></div>
-    </div>
-  </header>
+      <div class="pill local" id="pillLocal" title="Local PC feed"><span id="dotLocal" class="dot"></span><span id="statusLocal">LOCAL</span></div>
+  </div>
 
   <div id="foundBanner" class="found-banner hidden" role="alert"></div>
   <!-- Safety: filled when a provider was switched off while it was up and
@@ -754,9 +763,6 @@ function applyProviderSwitches() {
   for (const p of PROVIDERS) {
     const off = !providerOn(p.key);
     for (const id of ['card' + p.prefix, 'pill' + p.prefix]) {
-      // pillLocal also hides while the PC is idle (renderAll owns that);
-      // the switch only ever forces it hidden, never shows it.
-      if (id === 'pillLocal' && !off) continue;
       const el = document.getElementById(id);
       if (el) el.classList.toggle('hidden', off);
     }
@@ -1728,7 +1734,7 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   unhideRunningProviders({ gcp, aws, ora: oraGroups.small, orb: oraGroups.big, local }, orch);  // before any switch is applied
   // The LOC column always stands (dimmed when the PC is idle); the rest of
   // the PC's marks appear only while a run is going on it.
-  for (const id of ['pillLocal', 'legLocalItem', 'heatLegLocal'])
+  for (const id of ['legLocalItem', 'heatLegLocal'])
     document.getElementById(id).classList.toggle('hidden', !local);
   if (!providerOn('local')) document.getElementById('pillLocal').classList.add('hidden');
   applyProviderSwitches();  // card/pill visibility + grid width follow the switches
