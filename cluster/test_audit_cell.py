@@ -270,6 +270,41 @@ class MirrorLeavesLocalAlone(Base):
         self.assertEqual(len(calls), 1)            # never called again
         self.assertEqual(sum('disabled' in ln for ln in log.lines), 1)
 
+    def test_roots_written_before_the_first_commit(self):
+        # piece_store.commit_out refuses a cell with no roots.json.
+        store, bucket, m, _, _ = self.run_cell()
+        rkey = f'{PREFIX}/pieces/{CELL}/roots.json'
+        first_out = next(i for i, k in enumerate(bucket.puts) if '/out/' in k)
+        self.assertLess(bucket.puts.index(rkey), first_out)
+        self.assertTrue(m.on)
+        self.assertEqual(m.n['roots_created'], 1)
+        fresh, _, _ = make_store()
+        with self.assertRaises(ValueError):
+            fresh.commit_out(CELL, next(iter(self.outs(bucket).values())))
+
+    def test_identity_change_mid_cell_disables_and_changes_nothing(self):
+        # The identity of a cell's records changes after its roots were written
+        # (as a changed PISOT_SPLIT_DEPTH would do): commit_out refuses the
+        # record, the mirror switches off once, local files stay identical.
+        a, b = self.tmp(), self.tmp()
+        simulate(a, clean_script, None)
+        store, bucket, _ = make_store()
+        log = Log()
+        m = make_mirror(store, log)
+        real_identity = m.identity
+        calls = []
+
+        def identity(key):          # 1st call: roots; 2nd: first record
+            calls.append(key)
+            ident = real_identity(key)
+            return ident if len(calls) <= 2 else dict(ident, caps={'mode': 'other'})
+        m.identity = identity
+        simulate(b, clean_script, m)
+        self.assertEqual(tree(a), tree(b))
+        self.assertFalse(m.on)
+        self.assertEqual(sum('disabled' in ln for ln in log.lines), 1)
+        self.assertTrue(log.has('identity differs from roots.json'))
+
     def test_mirror_never_mutates_state_or_result(self):
         store, _, _ = make_store()
         m = make_mirror(store)
