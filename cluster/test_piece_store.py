@@ -229,9 +229,27 @@ class ValidateOut(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'same pid'):
             ps.make_roots(CELL, ident(), [ROOT_A, ROOT_A])
 
-    def test_child_equal_to_parent_is_a_legal_record(self):
+    def test_no_progress_stop_is_rejected(self):
+        """A resumed piece that stops at its own cursor gets back one child
+        equal to itself.  That must not be committed: the piece is retried."""
         spec = {'ranges': [[3, 3], [2, 2], [1, None]], 'resume': [3, 2, 5]}
-        validate_out(partial_rec(self.s, spec, [3, 2, 5], [spec]))
+        with self.assertRaisesRegex(ValueError, 'no progress must not be committed'):
+            partial_rec(self.s, spec, [3, 2, 5], [spec])
+        # Also when the self-child sits among other children, and for split.
+        pa = partial_rec(self.s, spec, [3, 2, 5], [KID_A1])
+        pa['children'].append({'pid': pa['pid'], 'spec': spec})
+        with self.assertRaisesRegex(ValueError, 'lists itself as a child'):
+            validate_out(pa)
+        sp = split_rec(ROOT_A, [KID_A1, KID_A2])
+        sp['children'] = [{'pid': sp['pid'], 'spec': ROOT_A}]
+        with self.assertRaisesRegex(ValueError, 'lists itself as a child'):
+            validate_out(sp)
+        # The store refuses to commit it and writes nothing.
+        s, b = store()
+        n = len(b.puts)
+        with self.assertRaisesRegex(ValueError, 'lists itself as a child'):
+            s.commit_out(CELL, sp)
+        self.assertEqual(len(b.puts), n)
 
 
 class Walk(unittest.TestCase):
@@ -331,21 +349,23 @@ class Walk(unittest.TestCase):
         self.assertFalse(cov.complete)
 
     def test_child_equals_parent(self):
-        """A resumed piece that stops before any progress yields one child
-        identical to itself.  Not a duplicate, no loop, reported, and the cell
-        cannot be complete (the new attempt has no out key to commit to)."""
+        """A no-progress stop that was committed anyway (a record listing
+        itself as a child) is invalid: reported, not followed, no loop, not a
+        duplicate, and the cell is not complete."""
         spec = {'ranges': [[6, 6], [1, None], [1, None]], 'resume': [6, 4]}
         roots = ps.make_roots(CELL, ident(), [spec])
         p = pid_of(spec)
-        outs = {p: partial_rec(self.s, spec, [6, 4], [spec])}
-        cov = walk(roots, outs)
-        self.assertEqual(cov.self_children, [p])
+        rec = partial_rec(self.s, spec, [6, 4], [KID_A1])
+        rec['children'] = [{'pid': p, 'spec': spec}]     # bypasses make_out's check
+        cov = walk(roots, {p: rec})
+        self.assertEqual([q for q, _ in cov.invalid], [p])
+        self.assertIn('no progress', dict(cov.invalid)[p])
         self.assertEqual(cov.duplicates, [])
         self.assertEqual(cov.missing, [])
-        self.assertEqual(cov.splits, [p])
-        self.assertEqual(len(cov.data_refs), 2)
+        self.assertEqual(cov.splits, [])
+        self.assertEqual(cov.data_refs, [])
         self.assertFalse(cov.complete)
-        self.assertTrue(any('before any progress' in x for x in cov.problems()))
+        self.assertTrue(any(p in x for x in cov.problems()))
 
 
 class ThreeOutcomePut(unittest.TestCase):

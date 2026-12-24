@@ -22,7 +22,14 @@ Strictness, because the records feed a proof:
     'conflict', 'unknown') instead of True/False, and an unclear write is
     settled by reading the object back;
   * data is named per attempt (a random 12-hex string) and never overwritten;
-  * walk() reports missing, duplicate, orphan, invalid and self-child pieces.
+  * walk() reports missing, duplicate, orphan and invalid pieces.
+
+A stop with no progress is never committed.  A resumed piece that stops
+again at its own cursor gets back exactly one child, identical to itself
+(q_search._continue_specs).  Committing that would take the piece's only out
+key and leave no place for the attempt that does the work, so validate_out()
+rejects any record whose children include its own pid.  The caller commits
+nothing and the piece is retried, as after an atomic timeout or an error.
 """
 import gzip, hashlib, json, os, re, subprocess, sys, tempfile, time, uuid
 from dataclasses import asdict, dataclass, field
@@ -213,8 +220,8 @@ def validate_out(rec):
     split   => no data, children non-empty, cursor null, Q_count = survivors = 0
     Every child pid is pid_of(its spec) and unique in the record; the record's
     pid is pid_of(spec); identity present; data keys point at this record's own
-    pid and attempt.  A child equal to its parent is allowed (a resumed piece
-    that stopped before any progress); walk() reports it."""
+    pid and attempt.  No child may equal the record itself: that is a stop
+    with no progress, which must not be committed (the piece is retried)."""
     if not isinstance(rec, dict):
         raise ValueError('out record is not an object')
     if rec.get('v') != RECORD_VERSION:
@@ -267,6 +274,9 @@ def validate_out(rec):
             raise ValueError(f'child pid {c.get("pid")!r} does not match its spec')
         if c['pid'] in seen:
             raise ValueError(f'child pid {c["pid"]} listed twice')
+        if c['pid'] == pid:
+            raise ValueError(f'piece {pid} lists itself as a child: a stop with no progress '
+                             f'must not be committed; commit nothing and retry the piece')
         seen.add(c['pid'])
 
     data = rec.get('data')
@@ -337,14 +347,11 @@ class Coverage:
     duplicates     pids reached more than once (two parents, a parent listing
                    it twice, a root listed twice, or a longer cycle)
     orphans        out pids not reachable from the roots
-    self_children  pids whose own record lists the same pid as a child: the
-                   piece stopped before any progress and needs a new attempt,
-                   but its out key is already taken (see walk())
     invalid        [(pid or 'roots', reason)] records that fail validation,
                    sit under the wrong key, or carry another cell or identity
     data_refs      data entries of reachable `done`/`partial` records, each a
                    copy with 'pid' added
-    complete       no missing, duplicates, orphans, self_children or invalid,
+    complete       no missing, duplicates, orphans or invalid,
                    and at least one leaf
     """
     leaves: list = field(default_factory=list)
@@ -352,7 +359,6 @@ class Coverage:
     missing: list = field(default_factory=list)
     duplicates: list = field(default_factory=list)
     orphans: list = field(default_factory=list)
-    self_children: list = field(default_factory=list)
     invalid: list = field(default_factory=list)
     data_refs: list = field(default_factory=list)
     complete: bool = False
@@ -369,9 +375,6 @@ class Coverage:
             out.append(f'{len(self.duplicates)} piece(s) are reached more than once: {", ".join(self.duplicates[:10])}')
         if self.orphans:
             out.append(f'{len(self.orphans)} result(s) belong to no piece of this cell: {", ".join(self.orphans[:10])}')
-        if self.self_children:
-            out.append(f'{len(self.self_children)} piece(s) stopped before any progress and list '
-                       f'themselves as their only remaining work: {", ".join(self.self_children[:10])}')
         for pid, why in self.invalid[:10]:
             out.append(f'invalid record {pid}: {why}')
         if not self.leaves:
@@ -386,12 +389,9 @@ def walk(roots_rec, out_recs):
     `partial`/`split` records.  Each pid may be reached once; a second arrival
     is a duplicate and is not followed again, so cycles cannot loop.
 
-    Child equals parent: a resumed piece that stops before any progress gets
-    one child identical to itself.  Its out key is already taken by that
-    `partial` record, so under one commit per pid the new attempt can never be
-    committed.  walk() does not count it as a duplicate and does not follow
-    it (that would loop); it lists the pid in `self_children` and the cell is
-    not complete.  The record's own data still counts in data_refs.
+    A record that lists itself as a child (a no-progress stop that should
+    never have been committed) fails validate_out, so it lands in `invalid`
+    and is not followed; the guard in the loop below is belt and braces.
 
     It checks structure only; recomputing the children from the spec and
     cursor needs q_search and is the audit's job."""
@@ -446,8 +446,8 @@ def walk(roots_rec, out_recs):
             cov.data_refs.append(dict(d, pid=pid))
         for c in rec['children']:
             cpid = c['pid']
-            if cpid == pid:
-                cov.self_children.append(pid)
+            if cpid == pid:              # unreachable after validate_out; never loop
+                cov.invalid.append((pid, 'lists itself as a child'))
             elif cpid in seen:
                 dup.append(cpid)
             else:
@@ -456,7 +456,7 @@ def walk(roots_rec, out_recs):
     cov.duplicates = sorted(set(dup))
     cov.orphans = sorted(p for p in out_recs if p not in seen)
     cov.complete = bool(cov.leaves) and not (cov.missing or cov.duplicates or cov.orphans
-                                             or cov.self_children or cov.invalid)
+                                             or cov.invalid)
     return cov
 
 
