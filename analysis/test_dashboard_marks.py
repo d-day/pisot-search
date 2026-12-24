@@ -21,7 +21,8 @@ def page():
 
 
 def table(html):
-    """(the keys of RUN_MARKS, the fields of each entry): the entries that are not SEARCH_MARKS are read inline."""
+    """(the keys of RUN_MARKS, the fields of SEARCH_MARKS, the fields each entry gives): an entry that is not
+    SEARCH_MARKS is read inline; one that starts `...SEARCH_MARKS` gives every field and may override some."""
     search = re.search(r'const SEARCH_MARKS = \{(.*?)\};', html, re.S).group(1)
     fields = set(re.findall(r'(\w+):', search))
     block = re.search(r'const RUN_MARKS = \{(.*?)\n\};', html, re.S).group(1)
@@ -29,7 +30,8 @@ def table(html):
     inline = {}
     for key in keys:
         m = re.search(r'^  %s: \{(.*?)\},?$' % key, block, re.S | re.M)
-        inline[key] = set(re.findall(r'(\w+):', m.group(1))) if m else fields
+        got = set(re.findall(r'(\w+):', m.group(1))) if m else fields
+        inline[key] = fields | got if m and '...SEARCH_MARKS' in m.group(1) else got
     return keys, fields, inline
 
 

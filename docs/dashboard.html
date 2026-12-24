@@ -1442,10 +1442,10 @@ function renderFoundBanner(svcs, totValid) {
 // run's box (renderTestBoxes). One set of functions draws both.
 let checkpointTasks = [];  // every live node's active cells, set by renderAll
 const nodeTagOf = a => a.svc === 'gcp' ? 'GCP' : (a.svcTag || 'AWS');
-function checkpointMeta(tasks) {
+function checkpointMeta(tasks, marks = SEARCH_MARKS) {
   const active = tasks.filter(x => x.state !== 'waiting_twin');
   const nWaiting = tasks.length - active.length;
-  const nFrozen = tasks.filter(x => x.frozenMins > 0).length;
+  const nFrozen = marks.frozenMark ? tasks.filter(x => x.frozenMins > 0).length : 0;
   const byNode = new Map();
   for (const a of active) byNode.set(nodeTagOf(a), (byNode.get(nodeTagOf(a)) || 0) + 1);
   return `${active.length} active` +
@@ -1569,8 +1569,10 @@ const SEARCH_MARKS = { title: 'Testing Checkpoints', actionMarks: true, eventKey
   survivorMarks: true, countsSteps: false };
 const RUN_MARKS = {
   survivors: SEARCH_MARKS,
-  certs: SEARCH_MARKS,
-  recheck: SEARCH_MARKS,
+  // A certificate check and a recheck report a group only when it ends, so one large group shows no change
+  // for as long as it runs, the same as a stuck one: no frozen mark (TEST_RUNS.md, "Check a folder of certificates").
+  certs: { ...SEARCH_MARKS, frozenMark: false },
+  recheck: { ...SEARCH_MARKS, frozenMark: false },
   program: { title: 'Program run', actionMarks: false, eventKey: false, frozenMark: false, peakBand: false,
     survivorMarks: false, countsSteps: true },
 };
@@ -2236,7 +2238,7 @@ function testBoxHtml(run, headHtml, linesHtml) {
     ? [run.feeds.map(f => f.tag).join(', '),
        run.stages && `${stageNum(run.stages.done)}/${stageNum(run.stages.total)} steps`,
        `${sum('done')}/${sum('total')} cells done`].filter(Boolean).join(' · ')
-    : `${checkpointMeta(tasks)} · ${sum('done')}/${sum('total')} cells${settled}`;
+    : `${checkpointMeta(tasks, marks)} · ${sum('done')}/${sum('total')} cells${settled}`;
   return `<section class="card test-box" style="--rc:${run.color}">` +
     `<div class="sec-title"><span>${marks.title} · <span class="test-name">${run.name}</span> ${run.id}</span>` +
     `<span>${meta}</span></div>` +
