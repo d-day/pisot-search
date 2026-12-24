@@ -187,9 +187,24 @@ def test_proposed_toggle_updates_every_row():
     print('[ok] proposed-exclusions toggle updates the rows t=14..17, the second table and the heat map')
 
 
+def test_cost_is_called_a_floor():
+    """The cost column says it is modelled and quotes the one measured gap (docs/COST_ACCOUNTING.md, 2026-12-22)."""
+    if not shutil.which('node'):
+        print('[skip] node unavailable; dashboard rendering skipped')
+        return
+    foot = render(feed(26))[0]['foot']
+    assert 'read it as a floor' in foot and '$25.32' in foot and '$38.35' in foot and '1.51' in foot, foot
+    assert round(38.35 / 25.32, 2) == 1.51
+    with open(os.path.join(REPO, 'docs', 'COST_ACCOUNTING.md'), encoding='utf-8') as f:
+        doc = f.read()
+    assert '$25.32 / $38.35' in doc, 'the quoted figures must stay in the document that supports them'
+    print('[ok] ETA footnote calls the modelled cost a floor and quotes the measured gap')
+
+
 if __name__ == '__main__':
     test_finished_unfinished_and_not_started()
     test_proposed_toggle_present_and_off_by_default()
     test_proposed_weights_are_the_t13_ledger()
     test_proposed_toggle_updates_every_row()
+    test_cost_is_called_a_floor()
     print('all dashboard ETA checks passed')
