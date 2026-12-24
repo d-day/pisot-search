@@ -413,7 +413,7 @@ def test_dashboard_draws_the_run():
         row = _rows(live, True)[10]
         assert row['title'].startswith(f'test run {RUN} · t=10: 2/{len(cells)} tasks'), row
         # 2 finished cells and 2 running at 30% each
-        assert row['pct'] == f'{round(100 * (2 + 2 * 0.3) / len(cells))}%' and row['markers'] == 3, row  # GCP, E1, E2 live
+        assert row['pct'] == f'{round(100 * (2 + 2 * 0.3) / len(cells))}%' and row['lit'] == 2, row  # GCP and E1 are in this run; E2 is live but not in it
         assert _quad(row, cells[0]) == 'done' and _quad(row, cells[1]) == 'hardspot'
         assert _quad(row, cells[2]) == 'active-gcp' and _quad(row, cells[3]) == 'active-aws1'
         for case in 'AB':

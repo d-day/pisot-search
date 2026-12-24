@@ -52,7 +52,21 @@ So the page does not let a running provider stay hidden.
 
 If you add anything per provider (a card, pill, marker or list), either leave it out of the switches or cover it in `unhideRunningProviders` and in `analysis/test_dashboard_hidden.py`.
 
+## One row for every t
+
+The heat map draws a row for each t (half-degree).\
+The proof's rows and each test run's rows are drawn by the same function, so a change to a row shows up in both.
+
+* **Where it lives:** `heatRowHtml` in `docs/dashboard.html` puts a row together: label, 14 cells, percentage.
+* **A view:** each kind of row has a view that says which cells it shows, which nodes are working for it, and its own marks.\
+  The proof is one view and each test run is another.
+* **Node marks:** one per node whose box is on, in a fixed order, lit only for nodes working for that row's view.\
+  The tick box "only working nodes' marks" draws only the lit ones (kept in `localStorage`).\
+  The rule for test runs is in [TEST_RUNS.md](TEST_RUNS.md), "The shared visuals".
+* **A new kind of row:** add a view and call `heatRowHtml`; do not copy the row markup.
+
 ## Checks
 
 * **Safety rule:** `python3 analysis/test_dashboard_hidden.py` (also run by `make test-scripts`).
+* **Row marks:** `python3 analysis/test_dashboard_markers.py`.
 * **Switch wiring:** `python3 analysis/test_dashboard_providers.py`.
