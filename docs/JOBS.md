@@ -200,7 +200,9 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
     - `ckpt/split_<case>_<t>_<delta>_<L>.json`: a cell that has started and is not finished.
     - `results.jsonl`: one row, with `case`, `t`, `delta` and `L`, for a finished cell.
     - `stages.json`: `work`, `total`, `done`, `failed`, `failed_cells` (as `B|14|1|7`), `cells`,
-      `cells_done`, `now`, `now_sec`, `sec`, `eta_sec` and `result` (running, passed, FAILED, stopped).
+      `cells_done`, `now`, `now_sec`, `sec`, `eta_sec` and `result` (running, passed, FAILED, INCOMPLETE, stopped).\
+      INCOMPLETE means work was left undone, for example cells a time limit did not reach; the page shows it in red.
+    - The sweep suite adds more fields, such as `undecided`, `recheck` and `checkers` (`rust/certsearch/README.md`, "The sweep run").
   * `rust/certsearch/suite.py` does this.\
     A program that writes none of it still shows its
     description, with an empty grid.\

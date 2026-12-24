@@ -429,7 +429,7 @@ The steps, one after another:
 - `sweep-prepare`: checks the shard file, copies one `rootgen.py`, `certify2.py` and `recheck.py`, checks the engine and writes `pins.json`.
   It runs at every start of the suite, also after a restart (see below).
 - `sweep-NNN-...`: one step per cell, named after its number and the cell, for example `sweep-001-t15-A0-L7-root-m0`.
-- `sweep-check` (only with `--recheck`): `recheck.py`, which is `certify2.py`, over every folder of certificates.
+- `sweep-check` (only with `--recheck`): the exact re-check of every certificate (see "The exact re-check" below).
   It runs only once every cell has a row, so a check of some cells never stands for the whole run.
 
 **Finished cells and restarts.**
@@ -446,13 +446,22 @@ This says what counts as done, so that a restarted job does not repeat work.
 What `sweep-prepare` does at a restart:
 
 - It refuses another shard file, another engine or another `certify2.py`: use a new output folder for those.
-- It pins another binary again, for example on a node that took the job over.
-  The log says `RE-PINNED`, `pins.json` keeps `binary_history`, and each `cell.json` names the binary that made it.
+- It refuses another binary (another sha256) and another commit than the first start's, and changes nothing.\
+  This keeps a cell from being made by two binaries without anyone asking for it.
+- `--allow-repin` lets the run go on anyway, for example on a node that took the job over and built its own binary.\
+  The log then says `RE-PINNED`, and `pins.json` keeps `binary_history` and `commit_history`.
+- After a commit change, cells finished under the old commit fail when they are called again; their rows keep them from being called in a restarted run.
+- A node that takes a job over builds the binary again, and the build may not give the same sha256, so plan for `--allow-repin` there.
+
+How a re-pin can be traced:
+
+- Each `cell.json` has `binaries`: every binary that made jobs of the cell, in order, with `binary_runs` saying how many result files existed when each one started.
+- `summary.json` and `stages.json` have `repinned` (the cells made by more than one binary, with those binaries), `binary_history` and `commit_history`.
 
 **Jobs that decided nothing.**
 This says how a cell reports work that ended without an answer.
 
-- A job with crashed jobs (an error that is not a node limit) fails the cell, and every later call of that cell fails again.
+- A cell with crashed jobs (an error that is not a node limit) fails, and every later call of that cell fails again.
 - A job stopped by its node limit, and a retry attempt that ended in an error, are listed under `undecided` in `cell.json`.
   The cell then exits 11 and says `UNDECIDED`; `summary.json` and `stages.json` list such cells under `undecided`.
 
@@ -473,9 +482,74 @@ This says what happens when time runs out or the job is stopped.
   A cell the limit stops has its cut-off files removed, gets no row and no `cell.json`, and `summary.json` lists it as `incomplete`.
 - Each cell also has its own cap, `--cell-min` (default 720 minutes), so that a hung driver does not hold the node.
   A cell over its cap is stopped, its cut-off files are removed, and it fails.
+- That failed row is permanent: a restart in the same output folder never runs the cell again, so its finished jobs are not continued there.\
+  The row's note says so; to finish the cell, run it again in a new output folder with a larger `--cell-min`, or split it into chunks (below).
+- So size the cap before a run of whole-window cells.\
+  Time one chunk of the cell first (a few A_1 values of one mask), scale it to the cell, and give `--cell-min` at least twice that.\
+  Or split the cell into chunks that each fit well inside the default cap.
 - A stop (`job.py stop`) stops the cell's whole process tree, removes its cut-off files and exits 75.
   Started again, the run skips the finished cells.
 - A driver that fails also has its cut-off files removed.
+
+**The exact re-check.**\
+This says how `--recheck` checks every certificate with exact arithmetic, and which program does it.
+
+- `--check-engine rust` (the default) uses `rust/certcheck-fast`, the checker the certificate-check test runs use.\
+  The suite builds it from the job's own commit with `rust/build.sh`, as it builds the search, unless `--check BIN` names one.
+- It runs in mode `both`: every record goes through the fast path (a quicker test) and through the exact function (the original exact checker), and any disagreement fails the step.\
+  It uses all `--workers` threads.
+- `--check-engine python` uses `recheck.py`, which is `certify2.py`.\
+  It is much slower; use it for small runs and to compare the two checkers.
+- `sweep-prepare` pins the checker to its sha256 in `sweep.json` and `pins.json` (`check_engine`, `certcheck`).\
+  `summary.json` and `stages.json` repeat the pins under `checkers`, next to the sha256 of `certify2.py`.\
+  A checker replaced after `sweep-prepare` is refused.
+
+How the rust engine sees the files:
+
+- certcheck reads one flat folder, so the check builds `sweep/check_view/set1/` with a link to every certificate file of every cell.\
+  These are symbolic links (hard links where those cannot be made), never copies.
+- The level-2 driver gives the files of every polynomial set the same names, so set k (folders `l2_set<k>/`) gets its own view `set<k>/`.
+- Two folders that would put the same file name into one view stop the check before it runs.
+
+When the rust engine fails the step:
+
+- an exit status other than 0, a failed certificate, or an unusable record;
+- a disagreement of the fast path and the exact function, or a `FASTBUG` line;
+- a summary line that is missing or given twice, or groups other than the files in the view;
+- fewer certificates than the result files imply, per folder where it can tell and in total.
+
+What it writes:
+
+- `recheck.json` in each folder of certificates, and the total in `sweep/recheck.json`, both naming the engine.
+- certcheck counts per group, and a group is one (t, case, L, mask).\
+  A folder whose groups hold only its own files gets its own counts; a folder that shares a group with another (two chunks of one mask) gets none, and only the total is compared.
+- No claims are made here, so 0 claims is expected.\
+  certcheck counts "uncovered" only for claim records, so with none it reports 0 uncovered, and its "all claims covered" is about no claim (read from `src/main.rs`, not run on real files here).
+
+The python engine:
+
+- It runs `recheck.py` on up to `--workers` folders at once; each folder's groups get `--workers` divided by that number of processes.\
+  The results per folder are the same as one folder at a time.
+- A watchdog stops a folder early, with the reason in its `recheck.json`, instead of letting it idle until `--check-min`.
+- It stops a folder at once when `certify2.py` reports an unknown record type.\
+  `certify2.py` then raises `SystemExit`, which ends a worker of `recheck.py`'s process pool without an answer, and `recheck.py` waits for it for ever.\
+  This was reproduced with a valid JSON record that has no `type`; `recheck.py` is not changed here.
+- It also stops a folder that prints nothing and whose processes use less than 5% of one core for `--check-stall-min` minutes (default 10; 0 turns it off).\
+  A slow check keeps a core busy, so it is not stopped.
+
+**Splitting a whole-window cell into chunks.**\
+This says how one big cell can run as several smaller ones, for example to fit `--cell-min`.
+
+- The shard file can already do it: write the cell several times, each with a different, non-overlapping A_1 range, and keep them next to each other.\
+  For example, the whole window of t=15 A0 L=6 is A_1 37..179 (`certify2.a1_range`), so the cell can be written twice:\
+  `{"t": 15, "case": "A0", "L": 6, "level": "root", "A1": {"lo": 37, "hi": 108}, "sets": [...]}` and the same with `{"lo": 109, "hi": 179}`.
+- Each chunk is a cell of its own, with its own folder, row and `cell.json`.\
+  Ids sort by their place in the file (`001-...`, `002-...`), so chunks written one after another run and sort one after another.
+- The root driver makes one job per mask, class and run of consecutive A_1, and names its files by the run (`..._37_108`), so chunks never share a file name.
+- The check takes every chunk's files: the rust engine puts the chunks of one mask in one group, the python engine checks each chunk folder alone.
+- A chunk is not the same search as the whole cell.\
+  Each job of a chunk searches only its A_1 range, with its own node limit of 400000, so the A_1 values a chunked cell excludes can differ from those of one big job.\
+  Every certificate is still checked on its own, and the dashboard shows all chunks on the cell's one square.
 
 **Verdict and exit status.**
 This says how the end of a run reads, so that an unfinished run never looks like a pass.
@@ -496,6 +570,7 @@ This says how the run shows on the dashboard.
 - Several cells can fall on one square (two masks, or root and level 2); the square is done when all of them are.
 - The box shows the step now, the steps done of all, and the time.
 - At the end it shows the verdict; a pass without the exact re-check says so.
+- A pass with cells whose jobs decided nothing shows an amber `Undecided` box with the number of such cells; the verdict stays passed.
 
 What it does not do:
 
@@ -507,11 +582,15 @@ What it does not do:
 - **The result files of different sets of a root cell share one folder** (`push.py`'s suffix keeps them apart), but level-2 folders of different sets do not merge by name: keep them apart when merging.
 - **The example shard file is an example.**\
   `data/sweep_example_stage1.json` lists the stage 1 cells of the plan in its order, from the tables in `analysis/root_coordinate_cuts/certs/`.\
-  Its polynomial sets are placeholders, and its level-2 cells search every admissible class, also classes the root search may have closed already.
+  Its polynomial sets are placeholders.
+  Its level-2 cells of L=4, 3 and 2 search every admissible class, also classes the root search may have closed already; its three L=5 level-2 cells search only the classes `table_l2_t14.json` names as not finished.
 - **The example adds cells the plan does not list.**\
   After the plan's L=4 level-2 cells it adds an L=5 group that the plan does not list: the 4 unfinished L=5 level-2 branches of `table_l2_t14.json`.
 
-Tests: `python3 -m unittest analysis.test_certsearch_sweep` (stand-in binary and drivers; the shard file, resume, time limit, stop, pins, re-check and dashboard files are tested; 30 of the 73 tests need POSIX).
+Tests: `python3 -m unittest analysis.test_certsearch_sweep`.
+They use a stand-in search binary, stand-in drivers and a stand-in certcheck-fast that prints the real one's lines.
+They cover the shard file, chunks, resume, re-pins, the time limit, stop, pins, both check engines, the watchdog and the dashboard files.
+47 of the 98 tests need POSIX (or `/proc`); the dashboard box is tested in `analysis/test_test_runs.py`.
 
 Left from the earlier list:
 
