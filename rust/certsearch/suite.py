@@ -22,6 +22,9 @@ Nothing here counts toward the proof; it tells whether this build of the search 
            certify2.py (fin.py; not in the default suites). The three search steps share a time budget (--limit-min);
            when it is used up they stop, and the claims and the re-check still run on what exists. A search stopped
            by the budget is listed as incomplete in summary.json: it is not a failure, and it is not a full search.
+  compare  a few retry jobs of the t=14 search (--results, --jobs) run through the Python engine and through the Rust
+           engine, with a report of what differs (compare.py; not in the default suites; runs on its own). It
+           certifies nothing: it shows whether the two searches fail on the same jobs.
 
 Output, all under OUT, every file written as it is made so that a stop loses nothing:
   rows.jsonl     one line per finished step: name, ok, exit code, seconds, the summary lines
@@ -292,8 +295,9 @@ def make_judge_check(dirpath):
     return judge
 
 
-def plan(suites, out, workers, fin=None):
-    """fin: for the fin suite a dict(results, windows, engine, lmin, sets, check_min, cells, search)."""
+def plan(suites, out, workers, fin=None, compare=None):
+    """fin: for the fin suite a dict(results, windows, engine, lmin, sets, check_min, cells, search).
+    compare: for the compare suite a dict(results, jobs, rs_dir)."""
     steps = []
     thr = {'CERTSEARCH_THREADS': str(workers)}
     if suites != {'fin'} or fin['engine'] == 'rust':          # the python engine of the fin suite runs no binary
@@ -371,6 +375,18 @@ def plan(suites, out, workers, fin=None):
             steps.append(Step('fin-' + name, 'search', fn + [name, '{d}', '--budget-min', '{BUDGET}'] + w, judge=judge_fin, cells=cl, shared=True))
         steps.append(Step('fin-claims', 'fin', fn + ['claims', '{d}'], judge=judge_fin, cells=cl, limit_min=30, shared=True))
         steps.append(Step('fin-check', 'fin', fn + ['check', '{d}'] + w, judge=judge_fin, cells=cl, limit_min=fin['check_min'], shared=True))
+    if 'compare' in suites:
+        cp = [sys.executable, os.path.join(HERE, 'compare.py')]
+        prep = cp + ['prepare', '{d}', '--results', compare['results'], '--search', '{BIN}']
+        if compare.get('jobs'):
+            prep += ['--jobs', compare['jobs']]
+        if compare.get('rs_dir'):
+            prep += ['--rs-dir', compare['rs_dir']]
+        # The jobs are not cells of the grid: the steps show in the step counter only, as the gate does.
+        steps.append(Step('compare-prepare', 'fin', prep, judge=judge_fin, limit_min=30))
+        for e in ('rust', 'python'):
+            steps.append(Step('compare-' + e, 'search', cp + ['run', '{d}', '--engine', e, '--budget-min', '{BUDGET}', '--workers', str(workers)], judge=judge_fin))
+        steps.append(Step('compare-report', 'fin', cp + ['report', '{d}'], judge=judge_fin, limit_min=10))
     return steps
 
 
@@ -570,7 +586,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('out')
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
-    ap.add_argument('--suites', default='gate,bench', help='comma list of gate, bench, parity, fin')
+    ap.add_argument('--suites', default='gate,bench', help='comma list of gate, bench, parity, fin, compare')
     ap.add_argument('--search', help='a certsearch binary (default: build rust/certsearch)')
     ap.add_argument('--check', help='a certcheck binary (default: build rust/certcheck)')
     ap.add_argument('--step-min', type=float, default=30.0, help='a step that runs longer is stopped and fails')
@@ -582,13 +598,17 @@ def main(argv=None):
     ap.add_argument('--lmin', type=int, default=7, help='fin: the push works on L at or above this')
     ap.add_argument('--sets', default='c5,c7,c11;c5,c7,c14,c18;c5,c7,c11,c14,c18', help='fin: polynomial sets of the push, or - for no push')
     ap.add_argument('--check-min', type=float, default=120.0, help='fin: the exact re-check is abandoned after this many minutes')
+    ap.add_argument('--jobs', help='compare: retry jobs CASE:L:MASK:CLASS:A1 separated by ; (default: the seven that ended in a run error in the first fin run)')
     ap.add_argument('--list', action='store_true', help='print the steps and stop')
     ap.add_argument('--feed', help='the run folder whose run.json, ckpt/, results.jsonl and stages.json the dashboard '
                                    'reads (default: the folder above OUT, when the program runner left program.json there)')
     a = ap.parse_args(argv)
     suites = {s for s in a.suites.split(',') if s}
-    if not suites <= {'gate', 'bench', 'parity', 'fin'} or not suites:
-        print('ERROR: --suites is a comma list of gate, bench, parity, fin', file=sys.stderr)
+    if not suites <= {'gate', 'bench', 'parity', 'fin', 'compare'} or not suites:
+        print('ERROR: --suites is a comma list of gate, bench, parity, fin, compare', file=sys.stderr)
+        return 2
+    if 'compare' in suites and suites != {'compare'}:
+        print('ERROR: the compare suite runs on its own: --suites compare', file=sys.stderr)
         return 2
     out = os.path.abspath(a.out)
     fin = None
@@ -608,7 +628,19 @@ def main(argv=None):
             return 2
         fin = dict(results=os.path.abspath(a.results), windows=os.path.abspath(a.windows), engine=a.engine, lmin=a.lmin, sets=a.sets,
                    check_min=a.check_min, cells=cells, rs_dir=a.rs_dir)
-    steps = plan(suites, out, max(1, a.workers), fin)
+    compare = None
+    if 'compare' in suites:
+        if not a.results:
+            print('ERROR: the compare suite needs --results', file=sys.stderr)
+            return 2
+        try:
+            import compare as cmpmod
+            cmpmod.parse_jobs(a.jobs or cmpmod.DEFAULT_JOBS)
+        except ValueError as ex:
+            print('ERROR: %s' % ex, file=sys.stderr)
+            return 2
+        compare = dict(results=os.path.abspath(a.results), jobs=a.jobs, rs_dir=a.rs_dir)
+    steps = plan(suites, out, max(1, a.workers), fin, compare)
     if a.list:
         for s in steps:
             print('%-34s %-8s %s' % (s.name, s.kind, ' '.join(s.argv)))

@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""The steps of the `compare` suite of suite.py: the same few retry jobs of the t=14 search, run through the Python engine
+and through the Rust engine, side by side.
+
+  python3 compare.py prepare OUT --results DIR --search BIN [--jobs SPEC] [--rs-dir DIR]
+  python3 compare.py run OUT --engine rust|python [--workers N] [--budget-min M]
+  python3 compare.py report OUT
+
+A job is one survivor of the root search, written CASE:L:MASK:CLASS:A1, for example B1:3:2:01:11 (case B1, L 3, mask 2,
+class [0,1], A_1 = 11).  SPEC is a list of them separated by `;`.  The default is the seven jobs whose retry ended in a
+run error in the first fin run (certsearch-fin-1): five node-budget errors and two "empty cell without a certificate".
+
+What this answers: does the Python engine fail on the same jobs as the Rust engine, in the same way?  It does not decide
+whether any exclusion is right.  Nothing here certifies anything: the search is float arithmetic and proves nothing, and
+no certify2.py run is made.  An exclusion that one engine finds here is reported and is NOT a checked exclusion.
+
+How: `prepare` makes, for each engine, a small results folder of its own (OUT/compare/rust, OUT/compare/python) that holds
+copies of the root result files the jobs come from, cut down to those jobs.  The original results folder is only read.
+The retry driver (gen/fallback.py, through gen/engine.py) then runs on each folder, with no earlier retry result in it,
+so every job is searched from the start.  `report` prints one line per job and engine, and what differs.
+Every step prints its own last line `FIN OK: ...` or `FIN FAILED: ...`; exit status 0 is OK."""
+import argparse
+import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import signal
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import fin                                    # the running, stopping and engine-environment code is the fin suite's own
+
+GEN, CUTS, T = fin.GEN, fin.CUTS, fin.T
+ENGINES = ('rust', 'python')
+DEFAULT_JOBS = ('A1:2:0:00:8;B1:3:0:01:11;B1:3:2:01:11;B1:3:2:11:11;B1:4:0:11:15;B1:4:0:11:16;B1:4:0:11:18')
+
+
+def base(out):
+    return os.path.join(out, 'compare')
+
+
+def folder(out, engine):
+    return os.path.join(base(out), engine)
+
+
+def lib(out):
+    return os.path.join(base(out), 'lib')
+
+
+def parse_jobs(spec):
+    """'B1:3:2:01:11;...' -> [(case, L, mask, (c0, c1), A1)], or raises ValueError."""
+    jobs = []
+    for part in [p.strip() for p in spec.split(';') if p.strip()]:
+        f = part.split(':')
+        if len(f) != 5 or f[0] not in ('A0', 'A1', 'B0', 'B1') or len(f[3]) != 2 or not set(f[3]) <= {'0', '1'}:
+            raise ValueError('bad job %r: want CASE:L:MASK:CLASS:A1, like B1:3:2:01:11' % part)
+        job = (f[0], int(f[1]), int(f[2]), (int(f[3][0]), int(f[3][1])), int(f[4]))
+        if job in jobs:
+            raise ValueError('job %r is listed twice' % part)
+        jobs.append(job)
+    if not jobs:
+        raise ValueError('no job asked for')
+    return jobs
+
+
+def name_of(job):
+    case, L, mask, cls, a1 = job
+    return 'fb_t%d_%s_L%d_m%d_c%d%d_%d' % (T, case, L, mask, cls[0], cls[1], a1)
+
+
+def label(job):
+    case, L, mask, cls, a1 = job
+    return '%s L=%d mask=%d cls=%s A1=%d' % (case, L, mask, list(cls), a1)
+
+
+def say(ok, text):
+    return fin.say(ok, text)
+
+
+def load_cfg(out):
+    path = os.path.join(base(out), 'compare.json')
+    if not os.path.exists(path):
+        raise SystemExit('FIN FAILED: no %s: run `prepare` first' % path)
+    return fin.read_json(path)
+
+
+def engine_cfg(cfg, engine):
+    return dict(engine=engine, search=cfg['search'], search_sha256=cfg['search_sha256'], rs_dir=cfg['rs_dir'])
+
+
+def prepare(out, results, search, jobs_spec, rs_dir):
+    try:
+        jobs = parse_jobs(jobs_spec)
+    except ValueError as ex:
+        return say(False, str(ex))
+    if not (search and os.path.isfile(search)):
+        return say(False, 'the rust engine needs --search BIN (an existing certsearch binary)')
+    results = os.path.abspath(results)
+    here = os.path.realpath(base(out))
+    src = os.path.realpath(results)
+    if src == here or src.startswith(here + os.sep) or here.startswith(src + os.sep):
+        return say(False, 'the results folder and the output folder contain each other (%s, %s)' % (src, here))
+    files = sorted(glob.glob(os.path.join(results, 'root_t%d_*.res.json' % T)))
+    if not files:
+        return say(False, 'no t=%d root result files in %s' % (T, results))
+    # which root result file does each job come from?  exactly one must list it as a survivor
+    want = {}
+    for f in files:
+        try:
+            r = fin.read_json(f)
+        except (OSError, ValueError):
+            continue
+        key = (r.get('case'), r.get('L'), r.get('mask'), tuple(r.get('cls') or ()))
+        for job in jobs:
+            if key == job[:4] and str(job[4]) in (r.get('survivors') or {}):
+                want.setdefault(job, []).append((f, r))
+    for job in jobs:
+        n = len(want.get(job, []))
+        if n != 1:
+            return say(False, 'job %s: %d root result files list it as a survivor in %s, expected exactly one' % (label(job), n, results))
+    want_jobs = [list(j[:3]) + [list(j[3]), j[4]] for j in jobs]
+    pending = os.path.join(base(out), 'compare.json')
+    if os.path.exists(pending):
+        old = fin.read_json(pending)
+        if old.get('jobs') != want_jobs or os.path.realpath(old.get('source', '')) != src:
+            return say(False, 'the folder %s was prepared for other jobs or another results folder: use a new output folder' % base(out))
+        if old.get('rs_dir') != os.path.abspath(rs_dir or fin.RS):
+            return say(False, 'the folder %s was prepared with another driver folder: use a new output folder' % base(out))
+        if old.get('search_sha256') != fin.sha256(search):
+            return say(False, 'the folder %s was prepared with another binary: use a new output folder' % base(out))
+        cfg = old                             # a second prepare of the same run keeps the work already done in the folders
+    else:
+        shutil.rmtree(base(out), ignore_errors=True)
+        L = lib(out)
+        os.makedirs(L)
+        for src in (os.path.join(GEN, 'rootgen.py'), os.path.join(CUTS, 'certify2.py')):      # rootgen.py imports certify2; as fin.py
+            shutil.copyfile(src, os.path.join(L, os.path.basename(src)))
+        cut = {}                              # root file -> the survivors of it that are asked for
+        for job in jobs:
+            f, r = want[job][0]
+            cut.setdefault(f, (r, []))[1].append(job[4])
+        for e in ENGINES:
+            os.makedirs(folder(out, e))
+            for f, (r, a1s) in cut.items():
+                r2 = dict(r, survivors={str(a): r['survivors'][str(a)] for a in sorted(a1s)}, err=None)
+                fin.write_json(os.path.join(folder(out, e), os.path.basename(f)), r2)
+        cfg = dict(search=os.path.abspath(search), search_sha256=fin.sha256(search), rs_dir=os.path.abspath(rs_dir or fin.RS),
+                   jobs=want_jobs, source=results, t=T)
+        fin.write_json(pending, cfg)
+    for e in ENGINES:                         # fail closed: an engine that cannot be used stops here, before any search
+        env = fin.engine_env(engine_cfg(cfg, e))
+        p = subprocess.run([sys.executable, os.path.join(GEN, 'engine.py'), 'check'], env=env, capture_output=True, text=True)
+        print('%s: %s' % (e, p.stdout.strip()), flush=True)
+        if p.returncode:
+            print(p.stderr.strip(), flush=True)
+            return say(False, 'the %s engine cannot be used; nothing was run' % e)
+    return say(True, '%d jobs; a folder of their root result files for each of the engines %s' % (len(jobs), ', '.join(ENGINES)))
+
+
+def run(out, engine, workers, budget):
+    cfg = load_cfg(out)
+    d = folder(out, engine)
+    if budget is not None and budget <= 0:
+        return say(True, '%s skipped: the time budget is used up. PARTIAL: the comparison is incomplete' % engine)
+    env = fin.engine_env(engine_cfg(cfg, engine))
+    print('engine %s; settings: %s' % (engine, fin.settings(env) or 'none set'), flush=True)
+    cmd = [sys.executable, os.path.join(GEN, 'engine.py'), 'run', 'fallback.py', lib(out), d, str(workers), str(T)]
+    t0 = time.time()
+    rc, _text, timed_out = fin.run_logged(cmd, env, budget)
+    wall = time.time() - t0
+    have = len(glob.glob(os.path.join(d, 'fb_t%d_*.res.json' % T)))
+    if timed_out:
+        crc, _ = fin.clean(d)
+        if crc:
+            return say(False, '%s was stopped at the time budget and clean_partial.py failed (exit %d)' % (engine, crc))
+        return say(True, '%s stopped at the time budget (%.0f s); cut-off files removed. PARTIAL: %d of %d jobs have a result' % (
+            engine, wall, have, len(cfg['jobs'])))
+    if rc:
+        return say(False, '%s exit %d after %.0f s' % (engine, rc, wall))
+    if have != len(cfg['jobs']):
+        return say(False, '%s finished but %d of %d jobs have a result file' % (engine, have, len(cfg['jobs'])))
+    return say(True, '%s done in %.0f s; %d jobs' % (engine, wall, have))
+
+
+def kind_of(status):
+    """The part of a retry status that says what happened: survives, excluded, or the kind of run error."""
+    if status.startswith('error '):
+        s = status
+        for k in ('node budget exhausted', 'empty cell without a certificate'):
+            if k in s:
+                return 'error: ' + k
+        return 'error: other'
+    return status
+
+
+def same_as(entry):
+    """What two engines must share for one set to count as the same outcome: the set and what happened.  A run error of a
+    kind this program does not know is compared by its full text, so two different errors never look alike; the two known
+    kinds are compared by name, because the engines write the cell of an empty cell differently."""
+    gs, kind, full, _nodes = entry
+    return (gs, full if kind == 'error: other' else kind)
+
+
+def outcome(path):
+    """(won, [(set, kind, full status, nodes)], sec) of a retry result file, or None."""
+    if not os.path.exists(path):
+        return None
+    r = fin.read_json(path)
+    return r.get('won'), [(x[0], kind_of(x[1]), x[1], x[2]) for x in r['log']], r.get('sec')
+
+
+def report(out):
+    cfg = load_cfg(out)
+    jobs = [(j[0], j[1], j[2], tuple(j[3]), j[4]) for j in cfg['jobs']]
+    differ, missing, found = [], [], 0
+    for job in jobs:
+        res = {e: outcome(os.path.join(folder(out, e), name_of(job) + '.res.json')) for e in ENGINES}
+        print('%s' % label(job), flush=True)
+        for e in ENGINES:
+            o = res[e]
+            if o is None:
+                print('  %-6s no result' % e, flush=True)
+                missing.append((label(job), e))
+                continue
+            won, log, sec = o
+            print('  %-6s %s in %s s' % (e, 'EXCLUDED with %s (NOT checked)' % won if won is not None else 'still survives', sec), flush=True)
+            for gs, kind, full, nodes in log:
+                print('           set %-24s %-34s %7s nodes' % ('+'.join(gs) or '(none)', kind, nodes), flush=True)
+                if kind.startswith('error'):
+                    print('             %s' % full[:300], flush=True)
+        if all(res[e] is not None for e in ENGINES):
+            found += 1
+            same = (res['rust'][0] == res['python'][0] and [same_as(x) for x in res['rust'][1]] == [same_as(x) for x in res['python'][1]])
+            if not same:
+                differ.append(label(job))
+                print('  DIFFERENT: the two engines did not reach the same outcome set by set', flush=True)
+    note = ('both engines have a result for %d of %d jobs; same outcome on %d, different on %d%s%s' % (
+        found, len(jobs), found - len(differ), len(differ), ': ' + '; '.join(differ) if differ else '',
+        '' if not missing else '. PARTIAL: no result for ' + '; '.join('%s (%s)' % m for m in missing)))
+    return say(True, note + '. Node counts differ between the engines by design. Nothing here is certified')
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument('step', choices=('prepare', 'run', 'report'))
+    ap.add_argument('out')
+    ap.add_argument('--results', help='prepare: the folder of the finished t=14 root search (only read)')
+    ap.add_argument('--search', help='prepare: the certsearch binary of the rust engine')
+    ap.add_argument('--jobs', default=DEFAULT_JOBS, help='prepare: CASE:L:MASK:CLASS:A1 jobs separated by ;')
+    ap.add_argument('--rs-dir', help='prepare: the folder of the rs_*.py drivers (default: this checkout; for tests)')
+    ap.add_argument('--engine', choices=ENGINES, help='run: which engine')
+    ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
+    ap.add_argument('--budget-min', type=float, help='run: stop after this many minutes')
+    a = ap.parse_args(argv)
+    out = os.path.abspath(a.out)
+    old = {}
+    if os.name == 'posix' and threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            old[sig] = signal.signal(sig, fin.on_stop)
+    try:
+        if a.step == 'prepare':
+            if not a.results:
+                ap.error('prepare needs --results')
+            return prepare(out, a.results, a.search, a.jobs, a.rs_dir)
+        if a.step == 'run':
+            if not a.engine:
+                ap.error('run needs --engine')
+            return run(out, a.engine, a.workers, a.budget_min)
+        return report(out)
+    finally:
+        for sig, handler in old.items():
+            signal.signal(sig, handler)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
