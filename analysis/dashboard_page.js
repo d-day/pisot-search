@@ -33,7 +33,7 @@ class FakeDate extends Date {
 }
 const stored = {};  // what the page wrote to localStorage
 const docOn = {};  // what the page listens to on the document
-const document = { hidden: true, body: { getBoundingClientRect: () => ({ left: 290 }) }, lastModified: '2026-01-01', getElementById: el,
+const document = { hidden: true, body: Object.assign(el('body'), { getBoundingClientRect: () => ({ left: 290 }) }), lastModified: '2026-01-01', getElementById: el,
   querySelector: () => el('q'), querySelectorAll: () => [], addEventListener(type, fn) { docOn[type] = fn; },
   createElement: () => el('new') };
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
@@ -69,7 +69,9 @@ for (const step of steps) {
       t: Number(/t=(\d+)/.exec(part)[1]),
       title: label[1],
       pct: /class="pct[^"]*">([^<]*)</.exec(part)[1],
-      markers: (part.match(/class="action-slot"/g) || []).length,
+      markers: (part.match(/class="action-slot[ "]/g) || []).length,
+      lit: (part.match(/class="action-slot"/g) || []).length,
+      slots: [...part.matchAll(/class="action-slot( off)?"[^>]*data-node="([^"]*)"/g)].map(m => (m[1] ? "-" : "+") + m[2]),
       und: (/class="undecided"[^>]*>.*?<\/span>([^<]*)</.exec(part) || [])[1] || null,
       // one string per L=2..15: the four quadrants' classes, A0 A1 B0 B1
       cells: [...part.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(m =>

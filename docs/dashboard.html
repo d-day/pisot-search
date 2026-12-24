@@ -240,7 +240,7 @@
   .colhead,.corner,.donehead{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#5f6f94;padding:2px 0 4px;text-align:center}
   .corner{text-align:left}.donehead{text-align:right}
   .colhead.peak{color:#2ee6a8;font-weight:700;border-top:2px solid rgba(46,230,168,.55)}
-  .rowlabel{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#c4d2ee;line-height:1.25;align-self:center;min-width:0;padding-left:6px}.rowlabel .cert{display:block;font-size:8.5px;font-weight:800;letter-spacing:.04em;color:#4ade80;margin-top:2px;white-space:nowrap}.emoji-fixed{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-2px;font-size:14px;line-height:1}.action-slots{display:grid;grid-template-columns:repeat(4,17px);gap:2px;margin-top:3px;width:74px;min-width:74px;max-width:74px}.action-slot{width:17px;min-width:17px;max-width:17px;height:17px;display:flex;align-items:center;justify-content:center;border-radius:4px;background:rgba(15,23,42,.72);border:1px solid rgba(51,65,85,.65);border-bottom:2px solid var(--slot);font-size:14px;line-height:1;overflow:hidden}.action-slot span{display:block;width:17px;min-width:17px;max-width:17px;text-align:center;overflow:hidden;opacity:1;transform:scale(1.12);transition:opacity 1.1s ease,transform 1.1s ease}.action-slot span.pop{animation:heatActionPop .16s ease-out}.action-slot span.fade{opacity:0;transform:scale(.88)}@keyframes heatActionPop{from{transform:scale(1.45)}to{transform:scale(1.12)}}
+  .rowlabel{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#c4d2ee;line-height:1.25;align-self:center;min-width:0;padding-left:6px}.rowlabel .cert{display:block;font-size:8.5px;font-weight:800;letter-spacing:.04em;color:#4ade80;margin-top:2px;white-space:nowrap}.emoji-fixed{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-2px;font-size:14px;line-height:1}.action-slots{display:grid;grid-template-columns:repeat(4,17px);gap:2px;margin-top:3px;width:74px;min-width:74px;max-width:74px}.action-slot{width:17px;min-width:17px;max-width:17px;height:17px;display:flex;align-items:center;justify-content:center;border-radius:4px;background:rgba(15,23,42,.72);border:1px solid rgba(51,65,85,.65);border-bottom:2px solid var(--slot);font-size:14px;line-height:1;overflow:hidden}.action-slot.off{opacity:.4}.slots-work .action-slot.off{display:none}.action-slot span{display:block;width:17px;min-width:17px;max-width:17px;text-align:center;overflow:hidden;opacity:1;transform:scale(1.12);transition:opacity 1.1s ease,transform 1.1s ease}.action-slot span.pop{animation:heatActionPop .16s ease-out}.action-slot span.fade{opacity:0;transform:scale(.88)}@keyframes heatActionPop{from{transform:scale(1.45)}to{transform:scale(1.12)}}
   .exp-star{color:#fbbf24}.rowlabel .exp-sub{color:#fbbf24}.rowlabel small{display:block;font-size:10.5px;color:#5f6f94}.rowlabel .test-label{display:flex;justify-content:space-between;align-items:center;width:74px;max-width:100%}.test-tag{color:var(--rc);font-size:9px;font-weight:800;letter-spacing:.04em;border:1px dashed var(--rc);border-radius:3px;padding:0 3px;text-align:right;white-space:nowrap}
   .test-box{border-color:color-mix(in srgb,var(--rc) 45%,transparent);border-left:3px solid var(--rc)}.test-box .test-name{color:var(--rc);font-weight:700}.test-box .heat-grid{margin-bottom:10px}.test-box .task-list{color:var(--muted);font-size:.82rem}.test-box .event-key{border-top:1px solid #1f2b4d;margin-top:10px;padding-top:9px}
   .test-note{font-size:.8rem;color:var(--muted);line-height:1.45;margin:2px 0 10px}.test-note b{color:#c4d2ee;font-weight:600}
@@ -526,6 +526,7 @@
       <span class="li" title="Excluded by branch caps: no candidate possible; not enumerated"><span class="sw excluded">✕</span>excluded</span>
       <span class="li" title="Expected witness A17 δ1 L=1 · degree 38 · β≈3.001386942833"><span class="sw expected">★</span>★ witness A17δ1</span>
       <label class="li" title="Quadrants that the root-coordinate certificates close beyond the caps (analysis/root_coordinate_cuts). Not a cap: nothing here skips them, and the certificates are not reviewed yet."><input type="checkbox" id="heatRc" checked aria-label="Show quadrants closed by root-coordinate certificates"><span class="sw rc"></span>closed by certificates, unreviewed</label>
+      <label class="li" title="Each row's little node marks: one for every node on the dashboard (switched-off boxes leave out theirs), dimmed unless that node is working for the row. Tick to draw only the nodes that are working for the row."><input type="checkbox" id="heatWorkOnly" aria-label="Show node marks only for nodes working on the row">only working nodes' marks</label>
       <span class="quad-note" title="Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">Aδ0·Aδ1 / Bδ0·Bδ1</span>
     </div>
     <div class="heat-grid" id="heatGrid" role="grid" aria-label="Coverage by half-degree t and L"></div>
@@ -1868,6 +1869,15 @@ const HEAT_ROOT_COORD = {
 const rootCoordClosed = (t, L, q) => (HEAT_ROOT_COORD[`${t}|${q}`] || []).includes(L);
 document.getElementById('heatRc').addEventListener('change', e =>
   document.querySelector('.heat-card').classList.toggle('rc-off', !e.target.checked));
+// Row node marks: every visible node's, or only the ones working for that row. Remembered; pure CSS.
+const heatWorkOnlyBox = document.getElementById('heatWorkOnly');
+const applyHeatWorkOnly = on => document.body.classList.toggle('slots-work', on);
+try { heatWorkOnlyBox.checked = localStorage.getItem('pisotHeatWorkOnly') === '1'; } catch (e) {}
+applyHeatWorkOnly(heatWorkOnlyBox.checked);
+heatWorkOnlyBox.addEventListener('change', e => {
+  applyHeatWorkOnly(e.target.checked);
+  try { localStorage.setItem('pisotHeatWorkOnly', e.target.checked ? '1' : '0'); } catch (err) {}
+});
 const ORA_MARK = { 'ORA-E5': { cls: 'active-ora', color: '#fb7185' },
   'ORA-E3': { cls: 'active-ora-e3', color: '#e879f9' },
   'ORA-S3': { cls: 'active-ora-s3', color: '#e11d48' },
@@ -2205,21 +2215,27 @@ function testBoxHtml(run, headHtml, linesHtml) {
 // The nodes that are live as the page was last drawn: only these get a marker.
 let heatLiveTags = new Set();
 // Up to 4 markers fit the label in one row at full size, 5 in a narrower one, and
-// more go on two rows of at most 4 (so 6 to 8 markers cost one extra line of height).
+// more go on rows of at most 4 (6 to 8 markers cost one extra line of height, 9 two).
 function heatSlotLayout(n) {
-  return n <= 4 ? { cls: '', cols: 4 } : n === 5 ? { cls: ' five', cols: 5 } : { cls: ' many', cols: Math.ceil(n / 2) };
+  return n <= 4 ? { cls: '', cols: 4 } : n === 5 ? { cls: ' five', cols: 5 } : { cls: ' many', cols: Math.min(4, Math.ceil(n / 2)) };
 }
-function heatActionSlotHtml(mode, t) {
+// Which provider box a node's marker belongs to, so a marker follows the box's switch.
+const heatProviderOf = tag => tag === 'GCP' ? 'gcp' : tag === 'LOCAL' ? 'local'
+  : tag === 'ORA-BIG' ? 'orb' : tag.startsWith('ORA') ? 'ora' : 'aws';
+// A row's markers, one per node on the dashboard (its box is on) so they sit in the same place on
+// every row of every kind. `active` is the set of nodes working for this row's own view: only
+// those can show an action, the others stand dimmed.
+function heatActionSlotHtml(mode, t, active) {
   const nodes = HEAT_NODE_ORDER.map((tag, node) => ({ tag, node, color: HEAT_SLOT_COLORS[node] }))
-    // A marker whose event is still showing stays until it fades, even if its node just went quiet.
-    .filter(x => heatLiveTags.has(x.tag) || heatActionActive.has(`${mode}|${t}|${x.node}`));
+    // A node that is working, or whose event is still showing, keeps its marker even if its box is switched off.
+    .filter(x => providerOn(heatProviderOf(x.tag)) || active.has(x.tag) || heatActionActive.has(`${mode}|${t}|${x.node}`));
   if (!nodes.length) return '';
   const lay = heatSlotLayout(nodes.length);
   return `<span class="action-slots${lay.cls}" style="--cols:${lay.cols}" data-slots="${nodes.length}" aria-label="in-flight node actions">` +
     nodes.map(({ node, color, tag }) => {
       const ev = heatActionActive.get(`${mode}|${t}|${node}`);
       const emoji = ev ? (ACTION_EMOJI[ev.action] || '') : '';
-      return `<span class="action-slot" style="--slot:${color}" ` +
+      return `<span class="action-slot${active.has(tag) ? '' : ' off'}" style="--slot:${color}" ` +
         `data-action-slot="${mode}|${t}|${node}" data-node="${tag}" ` +
         `title="${tag}: ${actionTip(ev)}"><span class="${ev ? 'pop' : ''}">${emoji}</span></span>`;
     }).join('') + '</span>';
@@ -2389,9 +2405,13 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
   };
   // Every row is drawn by the same code from a view: the proof's, or one per
   // test run. A mode whose run has ended reads as the proof row.
-  const proofView = { tag: '', stateOf, undecided: quadUndecided };
+  // A view also says which nodes are working for it (`active`), which is what its row's markers
+  // light up for: the proof's own nodes, or only the nodes of that run.
+  const liveTags = feeds => new Set(feeds.filter(feed => isLive(feed.data) && !(testRunOf(feed.data) || {}).ended)
+    .map(feed => feed.tag));
+  const proofView = { mode: 'proof', tag: '', stateOf, undecided: quadUndecided, active: liveTags(proofFeeds) };
   const views = new Map([...testRuns.values()].map(run => [`test:${run.id}`, {
-    tag: `${run.name} ${run.id} · `, run,
+    mode: `test:${run.id}`, tag: `${run.name} ${run.id} · `, run, active: liveTags(run.feeds),
     stateOf: (t, L, q) => testStateOf(run, t, L, q),
     undecided: (t, L, q) => testUndecided(run, t, L, q) }]));
   const viewOf = mode => views.get(mode) || proofView;
@@ -2457,6 +2477,11 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     return `<button type="button" class="hcell${peak && L>=4&&L<=7?' peak':''}${selected}" data-mode="${mode}" data-t="${t}" data-l="${L}" aria-label="${mode} t ${t}, L ${L} coverage cell">${qs}${excl===4?'<span class="x">✕</span>':''}</button>`;
   };
 
+  // The one place a t row is put together, for production and for every test run: its label,
+  // its 14 cells and its percentage, in a row of its own kind (`cls`, `attrs`). Anything that
+  // should look the same on all rows (the markers, a new column) is changed here, once.
+  const heatRowHtml = (view, { cls = '', attrs = '', label, cells, pct }) =>
+    `<div class="heat-row${cls}"${attrs}>${label}${cells}${pct}</div>`;
   const headHtml = '<div class="heat-row"><div class="corner" title="Half-degree t × L">t \\ L</div>' +
     Array.from({length:14}, (_, i) => i + 2).map(L =>
       `<div class="colhead${L>=4&&L<=7?' peak':''}" title="L=${L}${L>=4&&L<=7?' · peak-cost band':''}">${L}</div>`).join('') +
@@ -2509,16 +2534,17 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     const label = rowState === 'certified'
       ? `<div class="rowlabel" title="${rowTip}">t=${t}<span class="cert"><span class="cert-word">CERTIFIED</span> <span class="emoji-fixed">🔒</span></span></div>`
       : isOperating
-        ? `<div class="rowlabel" title="${rowTip}">t=${t}${t===17?' <span class="exp-star">★</span>':''}${heatActionSlotHtml('proof', t)}</div>`
+        ? `<div class="rowlabel" title="${rowTip}">t=${t}${t===17?' <span class="exp-star">★</span>':''}${heatActionSlotHtml(proofView.mode, t, proofView.active)}</div>`
         : t === 17
           ? `<div class="rowlabel" title="${rowTip}">t=17 <span class="exp-star">★</span><small class="exp-sub">expected β here</small></div>`
           : `<div class="rowlabel" title="${rowTip}">t=${t}<small>d=${2*t+3}</small></div>`;
     const undecided = undecidedCount > 0
       ? `<span class="undecided" title="${undecidedCount.toLocaleString('en-US')} undecided: ${undBreakdown}"><span class="undbox"></span>${fmtCount(undecidedCount)}</span>` : '';
-    html += `<div class="heat-row${rowState === 'certified' ? ' certified' : ''}${idle ? ' idle' : ''}">` +
-      label + row +
-      `<div class="rowpct" title="${covRow ? `${covRow.done}/${covRow.total} tasks` : `${pct}% done`}"><span class="pct${pct>=100?' full':''}">${pct}%</span>${undecided}</div></div>`;
-    for (const [mode, { run }] of views) {
+    html += heatRowHtml(proofView, {
+      cls: `${rowState === 'certified' ? ' certified' : ''}${idle ? ' idle' : ''}`, label, cells: row,
+      pct: `<div class="rowpct" title="${covRow ? `${covRow.done}/${covRow.total} tasks` : `${pct}% done`}"><span class="pct${pct>=100?' full':''}">${pct}%</span>${undecided}</div>` });
+    for (const [mode, view] of views) {
+      const { run } = view;
       const testRow = run.rows.get(t);
       if (!testRow || !testRow.total) continue;
       const testPct = Math.round(100 * testRow.done / testRow.total);
@@ -2530,13 +2556,13 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
       const testTip = `test run ${run.id} · t=${t}: ${testRow.done}/${testRow.total} ${program ? 'cells' : 'tasks'} · counts toward nothing${differ}`;
       // One row: its label, its 14 L columns, its percentage (a program run counts cells, not a percentage).
       // A program run's row has all 14 columns too, so its few cells show where they sit in the whole t row.
-      const rowHtml = (ls) =>
-        `<div class="heat-row test-row" style="--rc:${run.color}" aria-label="test run ${run.id}, t=${t}">` +
-        `<div class="rowlabel" title="${testTip}"><span class="test-label"><span>t=${t}</span><span class="test-tag">${run.name}${differ ? '!' : ''}</span></span>${program ? '' : heatActionSlotHtml(mode, t)}</div>` +
-        ls.map(L => cellHtml(mode, t, L, rowState, !program)).join('') +
-        `<div class="rowpct" title="${testTip}"><span class="pct full">${program ? `${testRow.done}/${testRow.total}` : `${testPct}%`}</span>` +
-        (testUnd > 0 ? `<span class="undecided" title="${testUnd.toLocaleString('en-US')} undecided in this test run"><span class="undbox"></span>${fmtCount(testUnd)}</span>` : '') +
-        '</div></div>';
+      const rowHtml = (ls) => heatRowHtml(view, {
+        cls: ' test-row', attrs: ` style="--rc:${run.color}" aria-label="test run ${run.id}, t=${t}"`,
+        label: `<div class="rowlabel" title="${testTip}"><span class="test-label"><span>t=${t}</span><span class="test-tag">${run.name}${differ ? '!' : ''}</span></span>${program ? '' : heatActionSlotHtml(view.mode, t, view.active)}</div>`,
+        cells: ls.map(L => cellHtml(mode, t, L, rowState, !program)).join(''),
+        pct: `<div class="rowpct" title="${testTip}"><span class="pct full">${program ? `${testRow.done}/${testRow.total}` : `${testPct}%`}</span>` +
+          (testUnd > 0 ? `<span class="undecided" title="${testUnd.toLocaleString('en-US')} undecided in this test run"><span class="undbox"></span>${fmtCount(testUnd)}</span>` : '') +
+          '</div>' });
       const all = Array.from({length:14}, (_, i) => i + 2);
       html += rowHtml(all);
       testLines.set(run.id, (testLines.get(run.id) || '') + rowHtml(all));
@@ -2562,7 +2588,7 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     }
     heatSelected = pick || 'proof|13|3';
     // Re-render once so the selected outline matches the detail bar.
-    if (pick) { renderHeatmap(gcp, aws, cov, local); return; }
+    if (pick) { renderHeatmap(gcp, aws, cov, local, ora); return; }
   }
   const showDetail = (mode, t, L) => {
     // Copy ID: first undecided/active quadrant, else A-delta1.
