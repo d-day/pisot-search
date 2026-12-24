@@ -43,6 +43,17 @@ run it and to prove it was run correctly.
 *Gold squares and big ✕: closed here and re-checked exactly. Hatched: closed by the production
 caps today. Green with a number: reduced, with that many branches left.*
 
+**On the dashboard.**
+The coverage heat map outlines the quadrants that these certificates close beyond the production caps (a pink outline, with a tick box in the legend to hide it).
+It is a drawing only: no worker reads it, nothing is skipped, and the certificates are not reviewed.
+The table in `docs/dashboard.html` (`HEAT_ROOT_COORD`) has 19 quadrants: a quadrant counts when every first coefficient is covered and checked, and the page's caps do not already exclude it.
+The README's count of 21 also holds t = 14, L = 7, A0 (one branch left, closed only together with the baseline) and t = 17, A1, L = 11 (the page already hatches the whole of t = 17, A1).
+
+![The dashboard heat map with the quadrants closed by root-coordinate certificates outlined](../../docs/assets/dashboard-root-coordinate-overlay.png)
+
+*The page's own drawing with no live data (every quadrant pending).
+Pink outline: closed by the certificates, unreviewed.*
+
 - Derivation: [DERIVATION2.md](DERIVATION2.md). Every new step is marked; section 15 lists what is not rigorous.
 - Checker: [certify2.py](certify2.py) (exact rationals, outward-rounded logarithms, standard library only) and [recheck.py](recheck.py), which runs it over a folder.
 - Results: [certs/](certs/) (claims, tables, logs, picture: [certs/heatmap_new_exclusions.png](certs/heatmap_new_exclusions.png)). The certificate files are large; section 4 says where they are.

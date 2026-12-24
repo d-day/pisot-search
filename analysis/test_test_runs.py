@@ -847,6 +847,48 @@ def test_excluded_cells_show_excluded():
     print('[ok] excluded cells show excluded on t=8-17; an excluded cell that ran stays done')
 
 
+def test_root_coordinate_overlay_is_only_an_outline():
+    """The quadrants that the root-coordinate certificates close are outlined on the proof row, and nothing else
+    about them changes. The table is rebuilt here from analysis/root_coordinate_cuts/certs/summary.json by one rule:
+    every first coefficient covered and checked, and not already past the page's cap. No worker reads the table."""
+    html = open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8').read()
+    caps = {k: int(n) for k, n in re.findall(
+        r"'(\d+\|[AB][01])':(\d+)", re.search(r'const HEAT_ASTRA_EXCL = \{(.*?)\};', html, re.S).group(1))}
+    with open(os.path.join(REPO, 'analysis', 'root_coordinate_cuts', 'certs', 'summary.json')) as f:
+        summary = json.load(f)
+    want = {}
+    for t, cases in summary['squares'].items():
+        for q, ls in cases.items():
+            for L, d in ls.items():
+                if d['a1_after'] == 0 and d.get('checked') and not d.get('not_finished') and int(L) < caps[f'{t}|{q}']:
+                    want.setdefault((int(t), q), set()).add(int(L))
+    table = re.search(r'const HEAT_ROOT_COORD = \{(.*?)\};', html, re.S).group(1)
+    page = {(int(t), q): set(map(int, ls.split(','))) for t, q, ls in
+            re.findall(r"'(\d+)\|([AB][01])': \[([\d, ]+)\]", table)}
+    assert page == want, (sorted(page.items()), sorted(want.items()))
+    assert sum(len(v) for v in want.values()) == 19, want
+    for name in ('worker.py', 'watch_status.py'):
+        text = open(os.path.join(REPO, 'muse-resume', 'pipeline', name), encoding='utf-8').read()
+        assert 'HEAT_ROOT_COORD' not in text and 'root_coordinate' not in text, name
+    with ProofDir():
+        out = render({'now': NOW, 'gcp': _as_feed(ws.collect_state(), NOW)})
+    if out is None:
+        return
+    page_out, = out
+    proof = _rows(page_out, False)
+    for t in range(8, 18):
+        for i in range(14):
+            L = i + 2
+            marks = proof[t]['rc'][i]
+            classes = proof[t]['cells'][i].split(',')
+            for qi, q in enumerate(Q_ORDER):
+                assert (marks[qi] == '1') == (L in want.get((t, q), ())), (t, L, q, marks)
+                if marks[qi] == '1':
+                    assert classes[qi] != 'excluded', (t, L, q, classes)
+    print('[ok] dashboard: 19 quadrants closed by root-coordinate certificates are outlined, none of them excluded, '
+          'and no worker reads the table')
+
+
 def test_checker_finds_differences():
     cells = _universe(10)[:6]
     with ProofDir() as tmp:

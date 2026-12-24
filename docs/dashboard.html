@@ -241,6 +241,9 @@
   .hquad.done{background:linear-gradient(145deg,#3df0b4,#1db982)}.hquad.cert{background:#14532d}.hquad.cert2{background:#166534}.hquad.undspot{background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}.hquad.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}
   .hquad.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24}.hquad.pending{background:#263354;box-shadow:inset 0 0 0 1px #232f52}
   .hquad.faint{box-shadow:inset 0 0 0 1px rgba(38,51,84,.6)}
+  /* Closed by the root-coordinate certificates (not a cap, not reviewed): an outline over whatever the quadrant shows. */
+  .hquad[data-rc]{outline:2px solid #e879f9;outline-offset:-2px}.heat-card.rc-off .hquad[data-rc]{outline:none}
+  .sw.rc{background:transparent;box-shadow:inset 0 0 0 2px #e879f9}.heat-legend label.li{cursor:pointer}.heat-legend label.li input{margin:0;accent-color:#e879f9}
   .stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:8px;margin:2px 0 12px}.stage{background:#0e1528;border:1px solid #26345c;border-radius:8px;padding:8px 10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#8d9cbd}.stage b{display:block;font-size:17px;color:#e7edf9;margin:2px 0}.stage em{font-style:normal;color:#2ee6a8}.stage.long b{font-size:13px;overflow-wrap:anywhere}.stage.hot{border-color:#fbbf24}.stage.hot b,.stage.hot em{color:#fbbf24}.stage.bad{border-color:#f87171}.stage.bad b,.stage.bad em{color:#f87171}
   .test-box .how{display:block;color:#8d9cbd;font-weight:400;font-size:.7rem}
   .hquad.excluded{background:repeating-linear-gradient(45deg,#333c57 0 4px,#2a3350 4px 8px)}
@@ -468,6 +471,7 @@
       <span class="li" title="Not started"><span class="sw pending"></span>pending</span>
       <span class="li" title="Excluded by branch caps: no candidate possible; not enumerated"><span class="sw excluded">✕</span>excluded</span>
       <span class="li" title="Expected witness A17 δ1 L=1 · degree 38 · β≈3.001386942833"><span class="sw expected">★</span>★ witness A17δ1</span>
+      <label class="li" title="Quadrants that the root-coordinate certificates close beyond the caps (analysis/root_coordinate_cuts). Not a cap: nothing here skips them, and the certificates are not reviewed yet."><input type="checkbox" id="heatRc" checked aria-label="Show quadrants closed by root-coordinate certificates"><span class="sw rc"></span>closed by certificates, unreviewed</label>
       <span class="quad-note" title="Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">Aδ0·Aδ1 / Bδ0·Bδ1</span>
     </div>
     <div class="heat-grid" id="heatGrid" role="grid" aria-label="Coverage by half-degree t and L"></div>
@@ -1631,6 +1635,28 @@ const HEAT_ASTRA_EXCL = {
   '16|B0':11,'16|B1':10,'16|A0':10,'16|A1':10,
   '17|B0':11,'17|B1':10,'17|A0':11,'17|A1':2,
 };
+// Quadrants closed by the root-coordinate certificates (analysis/root_coordinate_cuts/certs/summary.json): every
+// admissible first coefficient was covered and checked, and the production caps above do not exclude them. Shown
+// as an outline only. Not a cap and not reviewed: no worker reads this table, and the count of cells to run is
+// unchanged. Key 't|quadrant', value the L columns. analysis/test_test_runs.py rebuilds it from summary.json.
+const HEAT_ROOT_COORD = {
+  '14|A0': [8],
+  '14|A1': [7],
+  '14|B0': [7, 8],
+  '14|B1': [7, 8],
+  '15|A0': [8, 9],
+  '15|A1': [8],
+  '15|B0': [8, 9],
+  '15|B1': [7, 8],
+  '16|A0': [9],
+  '16|B0': [9, 10],
+  '16|B1': [8],
+  '17|A0': [10],
+  '17|B0': [10],
+};
+const rootCoordClosed = (t, L, q) => (HEAT_ROOT_COORD[`${t}|${q}`] || []).includes(L);
+document.getElementById('heatRc').addEventListener('change', e =>
+  document.querySelector('.heat-card').classList.toggle('rc-off', !e.target.checked));
 const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
   'AWS-E1':{name:'AWS-E1',cls:'active-aws1',color:'#fbbf24'},
   'AWS-E2':{name:'AWS-E2',cls:'active-aws2',color:'#f5a623'},
@@ -2167,9 +2193,13 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
       : view.run && view.run.work === 'program' ? 'not a cell of this run' : 'no survivors to check';
     return `<span style="color:#8d9cbd">${s.st === 'faint' ? faint : 'pending'}</span>`;
   };
+  // The outline of a quadrant that the root-coordinate certificates close; said in words, with its status, so it is
+  // not read as a cap.
+  const rcNote = (mode, t, L, q) => mode === 'proof' && proofView.stateOf(t, L, q).st !== 'excluded' && rootCoordClosed(t, L, q)
+    ? ' <span style="color:#e879f9" title="Every first coefficient is covered by certificates that the exact checker accepted. Not a cap, not reviewed.">· closed by certificates, unreviewed</span>' : '';
   const detailHtml = (mode, t, L) =>
     `<b style="color:#e7edf9">${viewOf(mode).tag}t=${t} (d=${2*t+3}) · L=${L}</b> · ` +
-    quads.map(q => `${qLabel(q)} ${statusHtml(viewOf(mode), t, L, q)}`).join(' · ');
+    quads.map(q => `${qLabel(q)} ${statusHtml(viewOf(mode), t, L, q)}${rcNote(mode, t, L, q)}`).join(' · ');
   const cellHtml = (mode, t, L, rowState, peak = true) => {
     const view = viewOf(mode);
     const sts = quads.map(q => view.stateOf(t, L, q));
@@ -2188,7 +2218,8 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
       }
       if (mode === 'proof' && t === 17 && L === 2 && quads[qi] === 'A1')
         cls = expectedFound ? 'cert' : 'expected';
-      return `<div class="hquad ${cls}"></div>`;
+      const rc = mode === 'proof' && s.st !== 'excluded' && rootCoordClosed(t, L, quads[qi]) ? ' data-rc="1"' : '';
+      return `<div class="hquad ${cls}"${rc}></div>`;
     }).join('');
     const selected = heatSelected === `${mode}|${t}|${L}` ? ' selected' : '';
     return `<button type="button" class="hcell${peak && L>=4&&L<=7?' peak':''}${selected}" data-mode="${mode}" data-t="${t}" data-l="${L}" aria-label="${mode} t ${t}, L ${L} coverage cell">${qs}${excl===4?'<span class="x">✕</span>':''}</button>`;
