@@ -1,0 +1,1230 @@
+{
+ "v": 1,
+ "note": "STAGE 1a, one node: the nearly closed squares (cells 1 to 9 of data/sweep_example_stage1.json) and the level 2 cells (cells 30 to 88, L=4, 5, 3, 2). The t=15 whole-window cells (10 to 29) are left out: they are far larger and need splitting. Nothing here counts toward the proof.",
+ "cells": [
+  {
+   "t": 15,
+   "case": "A0",
+   "L": 7,
+   "level": "root",
+   "mask": 0,
+   "A1": [
+    49,
+    50,
+    51,
+    52,
+    53,
+    54,
+    55
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c14,c18",
+    "c5,c7,c11,c14,c18"
+   ],
+   "note": "stage 1: t=15 L=7 branch left by the root search (certs/aws-west2/table_t15.json)"
+  },
+  {
+   "t": 15,
+   "case": "A1",
+   "L": 7,
+   "level": "root",
+   "mask": 0,
+   "A1": [
+    46
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c14,c18",
+    "c5,c7,c11,c14,c18"
+   ],
+   "note": "stage 1: t=15 L=7 branch left by the root search (certs/aws-west2/table_t15.json)"
+  },
+  {
+   "t": 15,
+   "case": "B0",
+   "L": 7,
+   "level": "root",
+   "mask": 0,
+   "A1": [
+    44,
+    45
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c14,c18",
+    "c5,c7,c11,c14,c18"
+   ],
+   "note": "stage 1: t=15 L=7 branch left by the root search (certs/aws-west2/table_t15.json)"
+  },
+  {
+   "t": 14,
+   "case": "A0",
+   "L": 7,
+   "level": "root",
+   "mask": 0,
+   "A1": [
+    46
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c14,c18",
+    "c5,c7,c11,c14,c18"
+   ],
+   "note": "stage 1: t=14 L=7 A0 A_1=46 (certs/gcs-cent1/table_t14_full.json)"
+  },
+  {
+   "t": 14,
+   "case": "A0",
+   "L": 6,
+   "level": "root",
+   "mask": 0,
+   "A1": [
+    39,
+    40,
+    41,
+    42,
+    43
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c14,c18",
+    "c5,c7,c11,c14,c18"
+   ],
+   "note": "stage 1: t=14 L=6 branch, one of 19 (certs/gcs-cent1/table_t14_full.json)"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 6,
+   "level": "root",
+   "mask": 0,
+   "A1": [
+    35,
+    36,
+    37,
+    38,
+    39
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c14,c18",
+    "c5,c7,c11,c14,c18"
+   ],
+   "note": "stage 1: t=14 L=6 branch, one of 19 (certs/gcs-cent1/table_t14_full.json)"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 6,
+   "level": "root",
+   "mask": 2,
+   "A1": [
+    37,
+    38,
+    39
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c14,c18",
+    "c5,c7,c11,c14,c18"
+   ],
+   "note": "stage 1: t=14 L=6 branch, one of 19 (certs/gcs-cent1/table_t14_full.json)"
+  },
+  {
+   "t": 14,
+   "case": "B0",
+   "L": 6,
+   "level": "root",
+   "mask": 0,
+   "A1": [
+    34,
+    35,
+    36,
+    37
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c14,c18",
+    "c5,c7,c11,c14,c18"
+   ],
+   "note": "stage 1: t=14 L=6 branch, one of 19 (certs/gcs-cent1/table_t14_full.json)"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 6,
+   "level": "root",
+   "mask": 0,
+   "A1": [
+    31,
+    32
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c14,c18",
+    "c5,c7,c11,c14,c18"
+   ],
+   "note": "stage 1: t=14 L=6 branch, one of 19 (certs/gcs-cent1/table_t14_full.json)"
+  },
+  {
+   "t": 14,
+   "case": "A0",
+   "L": 4,
+   "level": "level2",
+   "mask": 0,
+   "A1": [
+    21,
+    22,
+    23,
+    26
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 4,
+   "level": "level2",
+   "mask": 0,
+   "A1": [
+    17,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    33
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 4,
+   "level": "level2",
+   "mask": 1,
+   "A1": [
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 4,
+   "level": "level2",
+   "mask": 2,
+   "A1": [
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 4,
+   "level": "level2",
+   "mask": 3,
+   "A1": [
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 4,
+   "level": "level2",
+   "mask": 4,
+   "A1": [
+    17,
+    19,
+    20,
+    21,
+    22,
+    23
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 4,
+   "level": "level2",
+   "mask": 5,
+   "A1": [
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 4,
+   "level": "level2",
+   "mask": 6,
+   "A1": [
+    17
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B0",
+   "L": 4,
+   "level": "level2",
+   "mask": 0,
+   "A1": [
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B0",
+   "L": 4,
+   "level": "level2",
+   "mask": 2,
+   "A1": [
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 4,
+   "level": "level2",
+   "mask": 0,
+   "A1": [
+    13,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 4,
+   "level": "level2",
+   "mask": 1,
+   "A1": [
+    17,
+    18,
+    19,
+    20,
+    21
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 4,
+   "level": "level2",
+   "mask": 2,
+   "A1": [
+    16,
+    17,
+    18,
+    19
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 4,
+   "level": "level2",
+   "mask": 4,
+   "A1": [
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 4,
+   "level": "level2",
+   "mask": 5,
+   "A1": [
+    18,
+    19,
+    20
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 4,
+   "level": "level2",
+   "mask": 6,
+   "A1": [
+    16,
+    17,
+    18
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 5,
+   "level": "level2",
+   "mask": 0,
+   "A1": [
+    28
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "classes": [
+    "01"
+   ],
+   "note": "L=5 group, NOT in the plan document: an unfinished level-2 branch of certs/gcs-cent1/table_l2_t14.json, with the classes its note says are not finished"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 5,
+   "level": "level2",
+   "mask": 0,
+   "A1": [
+    23
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "classes": [
+    "10"
+   ],
+   "note": "L=5 group, NOT in the plan document: an unfinished level-2 branch of certs/gcs-cent1/table_l2_t14.json, with the classes its note says are not finished"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 5,
+   "level": "level2",
+   "mask": 0,
+   "A1": [
+    25,
+    26
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "classes": [
+    "11"
+   ],
+   "note": "L=5 group, NOT in the plan document: an unfinished level-2 branch of certs/gcs-cent1/table_l2_t14.json, with the classes its note says are not finished"
+  },
+  {
+   "t": 14,
+   "case": "A0",
+   "L": 3,
+   "level": "level2",
+   "mask": 0,
+   "A1": [
+    15,
+    16,
+    17,
+    18,
+    19
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A0",
+   "L": 3,
+   "level": "level2",
+   "mask": 1,
+   "A1": [
+    16,
+    17,
+    18,
+    19,
+    20,
+    21
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A0",
+   "L": 3,
+   "level": "level2",
+   "mask": 2,
+   "A1": [
+    16
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A0",
+   "L": 3,
+   "level": "level2",
+   "mask": 3,
+   "A1": [
+    18
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 3,
+   "level": "level2",
+   "mask": 0,
+   "A1": [
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 3,
+   "level": "level2",
+   "mask": 1,
+   "A1": [
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 3,
+   "level": "level2",
+   "mask": 2,
+   "A1": [
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 3,
+   "level": "level2",
+   "mask": 3,
+   "A1": [
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 3,
+   "level": "level2",
+   "mask": 4,
+   "A1": [
+    13,
+    14,
+    15
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 3,
+   "level": "level2",
+   "mask": 5,
+   "A1": [
+    13,
+    14,
+    15,
+    16,
+    17,
+    18
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 3,
+   "level": "level2",
+   "mask": 7,
+   "A1": [
+    13,
+    14,
+    15,
+    16
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B0",
+   "L": 3,
+   "level": "level2",
+   "mask": 0,
+   "A1": [
+    12,
+    13,
+    14,
+    15,
+    16
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B0",
+   "L": 3,
+   "level": "level2",
+   "mask": 1,
+   "A1": [
+    15
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B0",
+   "L": 3,
+   "level": "level2",
+   "mask": 2,
+   "A1": [
+    12,
+    13,
+    14,
+    15,
+    16,
+    17
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B0",
+   "L": 3,
+   "level": "level2",
+   "mask": 3,
+   "A1": [
+    14
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 3,
+   "level": "level2",
+   "mask": 0,
+   "A1": [
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 3,
+   "level": "level2",
+   "mask": 1,
+   "A1": [
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 3,
+   "level": "level2",
+   "mask": 2,
+   "A1": [
+    11,
+    12,
+    13,
+    14
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 3,
+   "level": "level2",
+   "mask": 4,
+   "A1": [
+    10,
+    11,
+    12,
+    13,
+    14,
+    15
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 3,
+   "level": "level2",
+   "mask": 5,
+   "A1": [
+    11,
+    12,
+    13,
+    14,
+    15
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 3,
+   "level": "level2",
+   "mask": 6,
+   "A1": [
+    11,
+    12
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A0",
+   "L": 2,
+   "level": "level2",
+   "mask": 0,
+   "A1": [
+    10,
+    11
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A0",
+   "L": 2,
+   "level": "level2",
+   "mask": 1,
+   "A1": [
+    10,
+    11,
+    12,
+    13
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A0",
+   "L": 2,
+   "level": "level2",
+   "mask": 2,
+   "A1": [
+    12
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 2,
+   "level": "level2",
+   "mask": 0,
+   "A1": [
+    8,
+    9,
+    10,
+    11
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 2,
+   "level": "level2",
+   "mask": 1,
+   "A1": [
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 2,
+   "level": "level2",
+   "mask": 2,
+   "A1": [
+    8,
+    9,
+    10,
+    11
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 2,
+   "level": "level2",
+   "mask": 3,
+   "A1": [
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 2,
+   "level": "level2",
+   "mask": 4,
+   "A1": [
+    8
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 2,
+   "level": "level2",
+   "mask": 5,
+   "A1": [
+    8,
+    9,
+    10
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "A1",
+   "L": 2,
+   "level": "level2",
+   "mask": 7,
+   "A1": [
+    8,
+    9,
+    10
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B0",
+   "L": 2,
+   "level": "level2",
+   "mask": 0,
+   "A1": [
+    8,
+    9
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B0",
+   "L": 2,
+   "level": "level2",
+   "mask": 2,
+   "A1": [
+    8,
+    9
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 2,
+   "level": "level2",
+   "mask": 0,
+   "A1": [
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 2,
+   "level": "level2",
+   "mask": 1,
+   "A1": [
+    6,
+    7,
+    8,
+    9,
+    10,
+    11
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 2,
+   "level": "level2",
+   "mask": 2,
+   "A1": [
+    6,
+    7,
+    8,
+    9
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 2,
+   "level": "level2",
+   "mask": 3,
+   "A1": [
+    7,
+    8
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 2,
+   "level": "level2",
+   "mask": 4,
+   "A1": [
+    6,
+    7,
+    8
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 2,
+   "level": "level2",
+   "mask": 5,
+   "A1": [
+    6,
+    7,
+    8,
+    9
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 2,
+   "level": "level2",
+   "mask": 7,
+   "A1": [
+    7
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "note": "stage 1: t=14 level 2 on root branches (certs/gcs-cent1/table_t14_full.json), branches whose level-2 run finished left out (table_l2_t14.json); every admissible class, see the README"
+  }
+ ]
+}
