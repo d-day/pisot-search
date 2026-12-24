@@ -6,21 +6,14 @@ import sys, json, os, glob
 sys.path.insert(0, sys.argv[1])
 outdir, nproc, T = sys.argv[2], int(sys.argv[3]), sys.argv[4]
 os.environ['T14CUTS_T'] = T
-# The same engine as the drivers that made the files: T14CUTS_ENGINE=python (default) or rust. With rust the
-# drivers are in T14CUTS_RS_DIR (default: rust/certsearch/drivers of this checkout).
-ENGINE = os.environ.get('T14CUTS_ENGINE', 'python')
-if ENGINE == 'rust':
-    rs = os.environ.get('T14CUTS_RS_DIR') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..',
-                                                          'rust', 'certsearch', 'drivers')
-    if not os.path.isfile(os.path.join(rs, 'rs_drive2.py')):
-        raise SystemExit('ERROR: T14CUTS_ENGINE=rust but no rs_drive2.py in %s' % rs)
-    sys.path.insert(0, rs)
-    import rs_drive2 as drive2
-elif ENGINE == 'python':
-    import drive2
-else:
-    raise SystemExit('ERROR: T14CUTS_ENGINE must be python or rust, not %r' % ENGINE)
-print('engine:', ENGINE, flush=True)
+# The engine is chosen in one place, gen/engine.py (T14CUTS_ENGINE: rust, the default, or python), and the run
+# stops if it cannot be used. To redo jobs of a folder that the Python search made, ask for it: T14CUTS_ENGINE=python.
+import engine                      # next to this script
+try:
+    ENGINE, drive2 = engine.import_driver('drive2')
+except engine.EngineError as ex:
+    raise SystemExit('ERROR: %s' % ex)
+print(ENGINE.line(), flush=True)
 from multiprocessing import Pool
 if __name__ == '__main__':
     jobs = []
