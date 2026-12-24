@@ -31,3 +31,7 @@ BURST_BOOT_GB=50
 # 1 = once a shape family has a node smaller than planned (its limit looks region-wide), skip the family's
 # other nodes instead of trying them at every size. 0 = try every planned node.
 #BURST_FAMILY_STOP=1
+# A name for this set of nodes (lowercase letters and digits). Nodes of a group are named oci-<group>-<n>,
+# publish status_oci_<group>_<n>.json, and are the only ones plan, status and teardown see. Leave it unset for
+# the ordinary small group (oci-<family>-ad<N>). See oci-burst.big.conf.example for the one-big-node group.
+#BURST_GROUP=

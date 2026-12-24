@@ -50,3 +50,4 @@ rust/*/target/
 
 # Oracle burst settings (OCIDs, key paths); only the .example is committed
 cluster/ops/oci-burst.conf
+cluster/ops/oci-burst.*.conf

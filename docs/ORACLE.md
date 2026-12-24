@@ -110,6 +110,22 @@ The quota list (`oci limits resource-availability get`) showed 13 E5, 16 E3 and 
 * **What it means:** the trial can run roughly one 24 vCPU E5 node, or an equivalent mix, not nine nodes. More needs a pay-as-you-go upgrade.
 * **What was checked:** each node booted and passed the power-on self-test. Preemptible nodes were only tried once.
 
+### Small group and big node
+
+The allowance can be spent two ways: several smaller nodes, or one big node.
+Some days you want more nodes, and some days you want more compute in one place.
+Each way is a group of nodes with its own settings file.
+
+* **Small group:** `oci-burst.conf`, with no `BURST_GROUP`. Nodes are named `oci-<family>-ad<N>` and publish `status_oci_<family>_ad<N>.json`. The dashboard shows them as ORA-SMALL.
+* **Big node:** `oci-burst.big.conf` ([example](../cluster/ops/oci-burst.big.conf.example)), with `BURST_GROUP=big`. One E5 node named `oci-big-1`, publishing `status_oci_big_1.json`. The dashboard shows it as ORA-BIG.
+* **Group scope:** `plan`, `status` and `teardown` see only the group of the settings file they are given. `--conf` picks the file.
+* **Switching:** the allowance fits one group at a time, because stopped nodes still hold their share.\
+  Switch by deleting one group and creating the other.\
+  `bash cluster/ops/oci_burst.sh teardown` removes the small group, then `bash cluster/ops/oci_burst.sh --conf cluster/ops/oci-burst.big.conf go` creates the big node.\
+  `go` warns when nodes of another group still exist.
+* **Nothing is lost by switching:** teardown saves each node's data first, and the work itself lives in the shared queue.
+* **Dashboard switch:** the ORA-SMALL and ORA-BIG switches only show or hide a box. They do not power machines.
+
 ## Dashboard
 
 * **ORA column:** shows `status_oci_prod.json` and `status_oci_free_a1.json`, the object names in the two example files. Another node needs its feed added to `DEFAULT_ORA_LIST` in `docs/dashboard.html`.
