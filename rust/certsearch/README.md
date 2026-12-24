@@ -333,6 +333,45 @@ What it does not show:
 
 Tests: `python3 -m unittest analysis.test_certsearch_fin` (stand-in binary and drivers; the claims step runs the real `collect.py`; the engine, the budget kill and the whole suite are tested; 12 of the 41 tests need POSIX).
 
+### The compare run (`--suites compare`)
+
+This runs a few retry jobs of the t=14 search through the Python engine and through the Rust engine, and shows them side by side.\
+It answers one question: does the Python search fail on the same jobs, in the same way, as the Rust search?\
+It is not in the default suites and runs on its own:
+
+```
+python3 cluster/ops/job.py start certsearch-compare-1 --code runs/certsearch-compare-1 \
+    --workdir rust/certsearch --program "suite.py {out} --workers {workers} --suites compare \
+    --results RESULTS_DIR --limit-min 60" \
+    --what "..." --learn "..." --series "..."
+```
+
+`RESULTS_DIR` is the folder of a finished t=14 root search on the node; it is only read.\
+`--jobs` names the jobs as `CASE:L:MASK:CLASS:A1` separated by `;`, for example `B1:3:2:01:11`.\
+The default is the seven jobs whose retry ended in a run error in the first fin run: five ran out of nodes and two found an empty cell without a certificate.
+
+The steps, one after another:
+
+- `selftest`: the binary's own selftest.
+- `compare-prepare`: for each engine, makes a small folder of its own that holds copies of the root result files the jobs come from, cut down to those jobs, with no earlier retry result in it.
+- `compare-rust`: the retry driver of the Rust engine on its folder, with the binary of the run pinned to its sha256.
+- `compare-python`: the retry driver of the Python engine on its folder.
+- `compare-report`: one line per job and engine (excluded or still alive, the seconds, and per polynomial set what happened and how many nodes), and the jobs where the engines differ.
+
+The two engine steps share `--limit-min` as the fin search steps do; a step the limit stops ends `PARTIAL` and the report says which jobs have no result.\
+The jobs are not cells of the grid, so the dashboard shows the step counter only, as the gate does.
+
+What it does not show:
+
+- **It certifies nothing.**\
+  No `certify2.py` run is made; an exclusion that an engine finds here is reported as not checked.
+- **It does not compare node counts.**\
+  The engines count nodes differently, so "ran out of nodes" in one and not in the other can be a counting difference and not a difference in the search.
+- **A `PASSED` verdict means both engines ran and the report was written.**\
+  It does not mean they agree: read the last line of `compare-report`.
+
+Tests: `python3 -m unittest analysis.test_certsearch_compare` (stand-in binary, drivers and gen/ folder; the engine choice, the time budget and the report are tested).
+
 Left from the earlier list:
 
 - [x] **Harness: a run type for an external tool.**\
