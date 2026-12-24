@@ -154,6 +154,12 @@ Drivers: `drivers/rs_drive2.py`, `rs_fallback.py`, `rs_push.py`, `rs_drive_l2.py
 with `certify2.classes` and `certify2.rules`, as `drive2.py` does. The originals in `gen/` are
 untouched. `collect.py`, `collect_l2.py` and `recheck.py` work on the output as before.
 
+What the drivers do when something goes wrong (reviewed 2026-12-24, tests in `analysis/test_certsearch_drivers.py`):
+- **The binary dies with its driver.** It runs in its own process group and is killed on SIGTERM or SIGINT of the driver (what `pkill -f drive2.py` sends in `close.sh`), and on Linux also when the driver is killed with SIGKILL.
+- **A crash leaves no cut-off file.** If the binary dies before it writes its result, the driver deletes the job's certificate file and writes an error record that claims nothing. Without that, `clean_partial.py` kept the file because a result record existed, and its last line could be cut off.
+- **Every driver prints one line at start:** the binary, its sha256 and every `CERTSEARCH_*` and `T14CUTS_*` setting that is set. A switch that is not listed has its default.
+- **`redo_errors.py` follows `T14CUTS_ENGINE`** (`python`, the default, or `rust`; anything else is refused), so a redo uses the engine that made the files. With `rust` it takes the drivers from `T14CUTS_RS_DIR`, default `rust/certsearch/drivers`.
+
 The static binary of 2026-12-23 has sha256
 `324a6459ca6628615a128c17c0bea80c791f35bc22bca5b7ccd354c4fea95486`. It is on no node.
 

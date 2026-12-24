@@ -19,6 +19,7 @@ def job(a):
     _out, err = rsbin.call(['l2', T, case, L, mask, '%d%d' % tuple(cls), A1, outdir, mx, rsbin.gl(groups)])
     if os.path.exists(resfile):
         return json.load(open(resfile))
+    rsbin.drop_partial(os.path.join(outdir, name + '.jsonl'))     # cut-off last line after a crash; nothing claimed
     import certify2 as C
     bmin, bmax = C.a2_range(T, L, A1)
     res = dict(t=T, case=case, L=L, mask=mask, cls=list(cls), A1=A1, groups=list(groups), bmin=bmin, bmax=bmax,
@@ -26,6 +27,7 @@ def job(a):
     rsbin.save(resfile, res)
     return res
 if __name__ == '__main__':
+    print(rsbin.describe(), flush=True)
     outdir, nproc, T, mx = sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
     Ls = [int(x) for x in sys.argv[6:]]
     surv = {}

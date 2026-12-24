@@ -36,6 +36,7 @@ def job(a):
     rsbin.save(resfile, res)
     return res
 if __name__ == '__main__':
+    print(rsbin.describe(), flush=True)
     outdir, nproc = sys.argv[2], int(sys.argv[3]); T = int(sys.argv[4]) if len(sys.argv) > 4 else 14
     jobs = []
     for f in sorted(glob.glob(os.path.join(outdir, 'root_t%d_*.res.json' % T))):

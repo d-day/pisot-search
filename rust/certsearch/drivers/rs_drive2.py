@@ -24,12 +24,15 @@ def job(args):
     _out, err = rsbin.call(['root', T, case, L, mask, '%d%d' % tuple(cls), lo, hi, outdir, maxnodes, rsbin.gl(groups)])
     if os.path.exists(resfile):
         return json.load(open(resfile))
-    # the binary died before it wrote its result: the same record drive2.py writes after an exception
+    # the binary died before it wrote its result: the same record drive2.py writes after an exception.
+    # Its certificate file may end in a cut-off line, so it goes (nothing is claimed from this job).
+    rsbin.drop_partial(os.path.join(outdir, name + '.jsonl'))
     res = dict(case=case, L=L, mask=mask, cls=list(cls), lo=lo, hi=hi, groups=list(groups), excluded=[], survivors={},
                err=err or 'certsearch wrote no result', leaves=0, solves=0, sec=round(time.time()-t0, 1), file=name + '.jsonl')
     rsbin.save(resfile, res)
     return res
 if __name__ == '__main__':
+    print(rsbin.describe(), flush=True)
     import certify2 as C
     win = json.load(open(sys.argv[2])); outdir = sys.argv[3]; nproc = int(sys.argv[4])
     GROUPS = tuple(g for g in sys.argv[5].split(',') if g and g != '-'); Ls = [int(x) for x in sys.argv[6:]]

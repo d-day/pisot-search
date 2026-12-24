@@ -31,6 +31,7 @@ def job(a):
     rsbin.save(resfile, res)
     return res
 if __name__ == '__main__':
+    print(rsbin.describe(), flush=True)
     outdir, nproc, T, lmin, mx = sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]), int(sys.argv[6])
     gsets = [tuple(g for g in part.split(',') if g and g != '-') for part in sys.argv[7].split(';')]
     surv = set()
