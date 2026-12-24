@@ -14,6 +14,11 @@ Nothing here feeds the proof, the caps or the verifier.
 The node builds the checker with
 `rust/build.sh`, which installs a pinned Rust toolchain under its own folder the first time.
 
+CI runs `make test-rust` on every pull request and every push to `main`.\
+It runs the unit tests of the three crates.\
+It then checks that both checkers accept the sample `certs/sample_t14_L8.tgz` and reject two broken copies of it:
+one with a negated multiplier, and one with a certificate file removed.
+
 To build by hand (WSL or Linux, needs `gcc` and `m4`):
 
 ```
