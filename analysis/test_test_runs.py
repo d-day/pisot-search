@@ -1331,6 +1331,38 @@ def test_a_dead_nodes_work_is_stolen():
         fleet.close()
 
 
+def test_event_key_shows_only_what_the_run_can_emit():
+    """The counts under a test run's box: a search run alone cannot steal (no shared queue), a checker run
+    only emits what its runner does, a program run has none; a count that is not zero is always shown."""
+    cells = [('A', 11, 0, 7), ('B', 11, 1, 8)]
+    every = list(ws.ACTION_NAMES)
+    shown = {}
+    for name, work, shared, counts in (
+            ('search alone', '', False, {}), ('search shared', '', True, {}),
+            ('search alone, steal seen', '', False, {'steal': 2}),
+            ('survivors', 'survivors', False, {}), ('certs', 'certs', False, {}),
+            ('recheck', 'recheck', False, {}), ('program', 'program', False, {})):
+        with ProofDir() as tmp:
+            n = Node(tmp, 'n1', cells, run='evk')
+            n.write_run(**({'work': work} if work else {}))
+            n.working(cells[0])
+            feed = n.feed(NOW, action_feed={'counts': {a: counts.get(a, 0) for a in every},
+                                            'since_ts': NOW // 1000, 'recent': []})
+            feed['test_run']['shared'] = shared
+            page, = render({'now': NOW, 'gcp': feed}) or [None]
+            if page is None:
+                return
+            shown[name] = list(page['boxes'][0]['events'])
+    no_steal = [a for a in every if a != 'steal']
+    assert shown['search alone'] == no_steal, shown['search alone']
+    assert shown['search shared'] == every, shown['search shared']
+    assert shown['search alone, steal seen'] == every, shown['search alone, steal seen']
+    assert shown['survivors'] == ['claim', 'complete', 'recertify'], shown['survivors']
+    assert shown['certs'] == ['claim', 'complete'] and shown['recheck'] == ['claim', 'complete'], shown
+    assert shown['program'] == [], shown['program']
+    print('[ok] a run\'s event counts name only the actions it can emit (search alone: no steal; checkers: 2-3; program: none)')
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if re.match(r'test_', name) and callable(fn):

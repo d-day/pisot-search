@@ -526,7 +526,13 @@ Each one has a rule.
   A tick box, "only working nodes' marks", draws just the lit ones.\
   A program job (`docs/JOBS.md`) runs on one node by definition, so it shows none.
 * **Event counts:** the counts of those events under the box.\
-  They follow the action marks: no marks, no counts.
+  They follow the action marks: no marks, no counts.\
+  A box lists only the actions its run can emit, so a zero means "none happened", never "none can".\
+  A search run lists all of them, except `steal` unless it works from a shared queue.\
+  A survivor check lists claim, complete and recertify.\
+  A certificate check and a recheck list claim and complete.\
+  A count that is not zero is always shown.\
+  A new kind of run says its list in `RUN_ACTIONS` in `docs/dashboard.html`; `analysis/test_dashboard_actions.py` checks it against the run's emit sites.
 * **Progress of a cell:** its bar, its percentage and its `n/m` count.\
   A run shows one only for a cell whose progress it measures.\
   Work that covers all the cells at once, such as an exact re-check of a whole folder, has one progress: it is drawn once, as one row in the task list.\

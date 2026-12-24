@@ -567,6 +567,43 @@ console.log('[ok] queued decisions: totals/stale/events/frontier/cap/found/numsp
     assert r.returncode == 0, r.stderr
 
 
+_RUNNERS = {'survivors': 'check_run.py', 'certs': 'certcheck_run.py', 'recheck': 'recheck_run.py'}
+
+
+def _runner_actions(src):
+    """The dashboard actions a checker run can emit, read from its own emit sites."""
+    events = set(re.findall(r"(?:_emit|shadow\.emit)\(\s*'([a-z_]+)'", src))
+    actions = set()
+    for event in events:
+        if event not in ws.SHADOW_EVENTS:
+            # survivor_check, cert_group, run_start, run_end ...: progress or lifecycle, never an action.
+            assert ws.normalize_shadow_action({'event': event, 'status': 'EMPTY'}) is None, event
+            continue
+        candidates = set(ws.SHADOW_EVENTS[event][0])
+        if event == 'task_claim':
+            # A checker run has no shared queue, so no lease to steal: it writes claim_kind='claim' itself.
+            assert "claim_kind='steal'" not in src and 'try_claim_info' not in src
+            candidates = {'claim'}
+        actions |= candidates
+    return actions
+
+
+def test_event_key_lists_only_what_each_kind_of_run_can_emit():
+    """The counts under a test run's box name only actions the run can emit, so a zero means "none
+    happened" and never "none can". RUN_ACTIONS in docs/dashboard.html is read against the emit sites
+    of each checker run."""
+    html = open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8').read()
+    block = re.search(r'const RUN_ACTIONS = \{(.*?)\};', html, re.S).group(1)
+    table = {k: set(re.findall(r"'([a-z]+)'", v)) for k, v in re.findall(r'(\w+): \[(.*?)\]', block)}
+    assert set(table) == set(_RUNNERS), table
+    for work, name in _RUNNERS.items():
+        src = open(os.path.join(PIPE, name)).read()
+        assert table[work] == _runner_actions(src), (work, table[work], _runner_actions(src))
+        assert table[work] <= set(ws.ACTION_NAMES), work
+    print('[ok] a checker run\'s event key is exactly the actions its runner emits: '
+          + '; '.join(f'{w} {sorted(a)}' for w, a in sorted(table.items())))
+
+
 if __name__ == '__main__':
     test_shadow_action_mapping_covers_emitted_states()
     test_emit_sites_contract()
@@ -576,4 +613,5 @@ if __name__ == '__main__':
     test_queue_claim_vs_steal()
     test_dashboard_contract()
     test_queued_dashboard_decisions()
+    test_event_key_lists_only_what_each_kind_of_run_can_emit()
     print('all dashboard action/certificate checks passed')
