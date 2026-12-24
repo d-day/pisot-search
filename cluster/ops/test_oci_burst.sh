@@ -164,14 +164,16 @@ check "teardown leaves the template alone"      test -e "$T/ops/clusters/t-templ
 
 # --- an account that rejects big sizes (LimitExceeded) is retried smaller ---
 echo 'PISOT_S3_QUEUE=s3://bkt/queue/q12' >> "$T/ops/clusters/t-template.env"
-conf "$T/burstnoshrink.conf" "BURST_SHRINK=0"
+conf "$T/burstnoshrink.conf" "BURST_SHRINK=0
+BURST_FAMILY_STOP=0"
+conf "$T/burstall.conf" "BURST_FAMILY_STOP=0"
 : > "$T/launched"; : > "$T/capfail"; : > "$T/hardfail"; echo 8 > "$T/limitmax"; : > "$LOG"
 out="$(burst --conf "$T/burstnoshrink.conf" go --yes)"
 check "BURST_SHRINK=0 makes one attempt per node and creates none" test "$(count_log 'compute instance launch')" = 8
 check "with shrinking off, rejected nodes are skipped"       grep -q 'created 0 .*skipped for capacity 8' <<<"$out"
 check "rejected nodes leave no cluster file"                 test "$(nfiles)" = 0
 : > "$LOG"
-out="$(burst --conf "$T/burst.conf" go --yes)"; echo "$out" | tail -5
+out="$(burst --conf "$T/burstall.conf" go --yes)"; echo "$out" | tail -5
 check "a rejected size is retried smaller until accepted"    logged '"ocpus":8,"memoryInGBs":16'
 check "the larger sizes were tried first"                    logged '"ocpus":12,"memoryInGBs":24'
 check "all 8 nodes end at the accepted size (64 OCPU)"       grep -q 'created 8 (64 OCPU, about \$1.124/h)' <<<"$out"
@@ -182,9 +184,29 @@ check "the cluster file records the accepted size"           grep -qx 'OCI_OCPUS
 check "the cluster file records the rate for that size"      grep -qx 'PISOT_HOURLY_USD=0.136' "$F"
 burst --conf "$T/burst.conf" teardown --yes >/dev/null; : > "$T/launched"
 echo 0 > "$T/limitmax"; : > "$LOG"
-out="$(burst --conf "$T/burst.conf" go --yes)"
+out="$(burst --conf "$T/burstall.conf" go --yes)"
 check "if no size is accepted, every node is skipped"        grep -q 'created 0 .*skipped for capacity 8' <<<"$out"
 check "and no cluster file is left"                          test "$(nfiles)" = 0
+
+# --- one node of a family that came out smaller than planned: the rest of that family is skipped ---
+echo 8 > "$T/limitmax"; : > "$T/launched"; : > "$LOG"
+out="$(burst --conf "$T/burst.conf" go --yes)"; echo "$out" | tail -8
+check "only one node per limited family is created"          grep -q 'created 3 (' <<<"$out"
+check "the other nodes are skipped for the family limit"     grep -q 'skipped for the family limit 5' <<<"$out"
+check "and they say why"                                     grep -q 'oci-e5-ad2: this account.s e5 allowance is already used' <<<"$out"
+check "the skipped nodes were never tried"                   test "$(grep -c 'display-name pisot-oci-e5-ad2' "$LOG")" = 0
+check "three cluster files exist (one per family)"           test "$(nfiles)" = 3
+# a re-run keeps the nodes, keeps their real sizes, and does not retry the family
+cp "$T/ops/clusters/oci-e5-ad1.env" "$T/before.env"; : > "$LOG"
+out="$(burst --conf "$T/burst.conf" go --yes)"
+check "a re-run keeps the three nodes"                       grep -q 'kept 3' <<<"$out"
+check "a re-run leaves the cluster file as it was"           cmp -s "$T/before.env" "$T/ops/clusters/oci-e5-ad1.env"
+check "a re-run records no .prev leftovers"                  test "$(ls "$T"/ops/clusters/*.prev 2>/dev/null | wc -l)" = 0
+# nothing accepted for a family at all: that family is not retried on its other ADs
+burst --conf "$T/burst.conf" teardown --yes >/dev/null; : > "$T/launched"
+echo 0 > "$T/limitmax"; : > "$LOG"
+out="$(burst --conf "$T/burst.conf" go --yes)"
+check "a family with no accepted size is tried once, not per AD" grep -q 'created 0 .*skipped for capacity 3, skipped for the family limit 5' <<<"$out"
 : > "$T/limitmax"
 
 echo "$PASS passed, $FAIL failed"; [ "$FAIL" = 0 ]
