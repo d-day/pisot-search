@@ -1,0 +1,688 @@
+#!/usr/bin/env python3
+"""The steps of the `sweep` suite of suite.py: the certificate search on an explicit list of cells, read from a shard file.
+
+  python3 sweep.py validate SHARD                       check a shard file and list its cells; runs nothing
+  python3 sweep.py prepare OUT --shard SHARD --engine rust|python [--search BIN] [--rs-dir DIR]
+  python3 sweep.py cell OUT --cell N [--workers W] [--budget-min M|none]
+  python3 sweep.py check OUT [--workers W]
+
+`fin` (fin.py) retries the survivors of one finished t=14 search with fixed polynomial sets.  This suite searches what a
+shard file names, for any t, in the file's order, with the drivers of gen/ (python) or rust/certsearch/drivers (rust):
+
+  root cell     drive2.py on a windows file cut down to the cell (its masks and its A_1), with the first set of `sets`;
+                then, if `sets` has more than one entry, push.py on the survivors of that cell with the other sets, tried
+                in order as push.py does (node limit 200000 as fin, file suffix `_w`, L >= L and L <= L)
+  level2 cell   the level-2 driver's job() for every (mask, class, A_1) of the cell (as the parity suite runs level 2:
+                the driver's own command line needs the root result files of the whole cell), once per set; the first set
+                writes to `l2/`, set k (k >= 2) to `l2_set<k>/`, because the driver's file names do not name the set
+
+A cell is finished when its driver(s) exited 0 and every result file the cell needs exists.  Then, and only then,
+OUT/sweep/cells/<id>/cell.json is written (under a temporary name, then renamed); a cell that has it is skipped.
+Nothing here decides whether an exclusion is right.  The search is float arithmetic; only certificates checked by
+certify2.py count, and nothing here writes claims, caps or "closed": the claims come later, from collect.py, over the
+merged results (docs/T14_T15_MULTINODE_PLAN.md, "How the work is split and checked").
+
+THE SHARD FILE (JSON).  One file is one node's work; this program does not split work.  Unknown keys, missing keys and
+values the drivers cannot take are refused, and so are two cells that would search the same branch:
+
+  {"v": 1,                               required, the format version
+   "note": "...",                        optional, free text
+   "windows": "path",                    optional, relative to the shard file: a windows file (keys "t=15 A0 L=7").
+                                         Every (mask, A_1) of every cell must be alive in it, and its sha256 is pinned
+   "cells": [                            required, not empty, searched in this order
+     {"t": 15, "case": "A0", "L": 7,     required; t >= 1, L >= 1, case A0 A1 B0 B1
+      "level": "root",                   required, root or level2
+      "mask": 0,                         0..7; optional for root (absent: all 8 masks), required for level2
+      "A1": [49, 50] or {"lo": 49, "hi": 55},   required; every value inside certify2.a1_range(t, case, L)
+      "sets": ["c5,c7", "c5,c7,c11"],    required, not empty; each a comma list of polynomial groups of certify2.GROUPS,
+                                         or "-" for none
+      "classes": ["11", "10"],           level2 only, optional (absent: every admissible class of the mask)
+      "maxnodes": 200000,                level2 only, optional (default 200000, as ops/fin2.sh)
+      "note": "..."}]}                   optional
+
+Output (OUT/sweep): lib/ (one rootgen.py, certify2.py, recheck.py for the whole run), shard.json and windows.json (copies),
+sweep.json (the settings of prepare), cells/<id>/ (the drivers' own files), and OUT/pins.json: the commit, the engine, the
+binary and its sha256, the CERTSEARCH_* switches, the numpy and scipy versions, the sha256 of the shard file, of the
+windows file and of certify2.py.
+
+`check` runs recheck.py (certify2.py: exact rationals, outward-rounded intervals, series tail bounds) over every folder
+of certificate files under cells/, and writes recheck.json in each folder and OUT/sweep/recheck.json.  It checks
+certificates only: no claim is made here, so none is checked.
+
+Every step prints its own last line `SWEEP OK: ...` or `SWEEP FAILED: ...`; exit status 0 is OK.  A cell stopped by
+the time budget ends `SWEEP OK: ... PARTIAL`; it has no cell.json, so it is not finished."""
+import argparse
+import glob
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+CUTS = os.path.join(REPO, 'analysis', 'root_coordinate_cuts')
+GEN = os.path.join(CUTS, 'gen')
+RS = os.path.join(HERE, 'drivers')
+sys.path.insert(0, HERE)
+import fin  # noqa: E402  (the engine environment, the process-group runner and the stop handler are fin's)
+
+ENGINES = fin.ENGINES
+LEVELS = ('root', 'level2')
+CASES = ('A0', 'A1', 'B0', 'B1')
+MASKS = tuple(range(8))
+SHARD_KEYS = {'v', 'note', 'windows', 'cells'}
+CELL_KEYS = {'t', 'case', 'L', 'level', 'mask', 'A1', 'sets', 'classes', 'maxnodes', 'note'}
+REQUIRED = ('t', 'case', 'L', 'level', 'A1', 'sets')
+MAXNODES_ROOT = 400000          # fixed inside drive2.py and rs_drive2.py; recorded in pins.json, not settable
+MAXNODES_PUSH = fin.MAXNODES_PUSH
+MAXNODES_L2 = 200000            # as ops/fin2.sh
+SUFFIX = 'w'                    # T14CUTS_SUFFIX of the push of a root cell (fin uses y, push.py's default is x)
+PUSH_RE = re.compile(r'^DONE push: (\d+) of (\d+) excluded', re.M)
+
+
+class ShardError(ValueError):
+    pass
+
+
+def certify2():
+    if CUTS not in sys.path:
+        sys.path.insert(0, CUTS)
+    import certify2 as C
+    return C
+
+
+def is_int(x):
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def read_json(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+def write_json(path, data):
+    with open(path + '.tmp', 'w') as f:
+        json.dump(data, f, indent=1, sort_keys=True)
+    os.replace(path + '.tmp', path)
+
+
+def say(ok, text):
+    print(('SWEEP OK: ' if ok else 'SWEEP FAILED: ') + text, flush=True)
+    return 0 if ok else 1
+
+
+# ---------------------------------------------------------------- the shard file
+
+def parse_set(text, where, groups):
+    if not isinstance(text, str) or not text.strip():
+        raise ShardError('%s: a set is a comma list of polynomial groups or "-", not %r' % (where, text))
+    if text.strip() == '-':
+        return ()
+    names = [g.strip() for g in text.split(',')]
+    bad = [g for g in names if g not in groups]
+    if bad:
+        raise ShardError('%s: unknown polynomial group(s) %s (known: %s)' % (where, ', '.join(map(repr, bad)), ', '.join(sorted(groups))))
+    if len(set(names)) != len(names):
+        raise ShardError('%s: a group is named twice in %r' % (where, text))
+    return tuple(names)
+
+
+def set_arg(groups):
+    """The GROUPS argument of the drivers: a comma list, or - for none."""
+    return ','.join(groups) or '-'
+
+
+def parse_a1(value, where, lo, hi):
+    if isinstance(value, dict):
+        if set(value) != {'lo', 'hi'} or not (is_int(value['lo']) and is_int(value['hi'])) or value['lo'] > value['hi']:
+            raise ShardError('%s: A1 as a range is {"lo": a, "hi": b} with integers a <= b, not %r' % (where, value))
+        a1 = list(range(value['lo'], value['hi'] + 1))
+    elif isinstance(value, list) and value and all(is_int(a) for a in value):
+        if len(set(value)) != len(value):
+            raise ShardError('%s: an A1 value is listed twice' % where)
+        a1 = sorted(value)
+    else:
+        raise ShardError('%s: A1 is a non-empty list of integers or {"lo": a, "hi": b}, not %r' % (where, value))
+    out = [a for a in a1 if not lo <= a <= hi]
+    if out:
+        raise ShardError('%s: A1 %s outside the admissible window %d..%d of certify2.a1_range' % (where, out[:5], lo, hi))
+    return a1
+
+
+def cell_id(n, c):
+    return '%03d-t%d-%s-L%d-%s-%s' % (n, c['t'], c['case'], c['L'], 'root' if c['level'] == 'root' else 'l2',
+                                     'mall' if c['mask'] is None else 'm%d' % c['mask'])
+
+
+def load_shard(path):
+    """(document, cells): the cells in the file's order, each a dict with n (1-based), id, grid (case letter, t, delta, L),
+    t, case, L, level, mask (None: all), masks, A1 (sorted list), sets (lists of group names), classes (level2: list of
+    [i, j]; root: None), maxnodes, note.  Anything wrong raises ShardError with the place and the reason."""
+    try:
+        with open(path) as f:
+            doc = json.load(f)
+    except (OSError, ValueError) as ex:
+        raise ShardError('the shard file cannot be read: %r' % (ex,))
+    if not isinstance(doc, dict):
+        raise ShardError('the shard file is a JSON object {"v": 1, "cells": [...]}')
+    extra = sorted(set(doc) - SHARD_KEYS)
+    if extra:
+        raise ShardError('unknown key(s) %s at the top of the shard file (known: %s)' % (extra, ', '.join(sorted(SHARD_KEYS))))
+    if doc.get('v') != 1:
+        raise ShardError('the shard file needs "v": 1 (the format version), not %r' % (doc.get('v'),))
+    if 'note' in doc and not isinstance(doc['note'], str):
+        raise ShardError('"note" is text')
+    cells = doc.get('cells')
+    if not isinstance(cells, list) or not cells:
+        raise ShardError('"cells" is a non-empty list')
+    win = None
+    if 'windows' in doc:
+        if not isinstance(doc['windows'], str) or not doc['windows']:
+            raise ShardError('"windows" is the path of a windows file, relative to the shard file')
+        wpath = windows_path(path, doc)
+        try:
+            win = read_json(wpath)
+        except (OSError, ValueError) as ex:
+            raise ShardError('the windows file %s cannot be read: %r' % (wpath, ex))
+        if not isinstance(win, dict):
+            raise ShardError('the windows file %s is not a JSON object' % wpath)
+    C = certify2()
+    out = []
+    for n, raw in enumerate(cells, 1):
+        where = 'cell %d' % n
+        if not isinstance(raw, dict):
+            raise ShardError('%s is not a JSON object' % where)
+        extra = sorted(set(raw) - CELL_KEYS)
+        if extra:
+            raise ShardError('%s: unknown key(s) %s (known: %s)' % (where, extra, ', '.join(sorted(CELL_KEYS))))
+        missing = [k for k in REQUIRED if k not in raw]
+        if missing:
+            raise ShardError('%s: missing %s' % (where, ', '.join(missing)))
+        t, case, L, level = raw['t'], raw['case'], raw['L'], raw['level']
+        if not is_int(t) or t < 1:
+            raise ShardError('%s: t is an integer >= 1, not %r' % (where, t))
+        if case not in CASES:
+            raise ShardError('%s: case is one of %s, not %r' % (where, ', '.join(CASES), case))
+        if not is_int(L) or L < 1:
+            raise ShardError('%s: L is an integer >= 1, not %r' % (where, L))
+        if level not in LEVELS:
+            raise ShardError('%s: level is root or level2, not %r' % (where, level))
+        lo, hi = C.a1_range(t, case, L)
+        if lo > hi:
+            raise ShardError('%s: t=%d %s L=%d has no admissible A1 (certify2.a1_range gives %d..%d)' % (where, t, case, L, lo, hi))
+        mask = raw.get('mask')
+        if mask is not None and (not is_int(mask) or mask not in MASKS):
+            raise ShardError('%s: mask is an integer 0..7, not %r' % (where, mask))
+        if level == 'level2' and mask is None:
+            raise ShardError('%s: a level2 cell needs its mask (one level-2 job is one mask, class and A1)' % where)
+        a1 = parse_a1(raw['A1'], where, lo, hi)
+        if not isinstance(raw['sets'], list) or not raw['sets']:
+            raise ShardError('%s: sets is a non-empty list of polynomial sets' % where)
+        sets = [parse_set(s, '%s, set %d' % (where, k), C.GROUPS) for k, s in enumerate(raw['sets'], 1)]
+        if len(set(sets)) != len(sets):
+            raise ShardError('%s: a polynomial set is listed twice' % where)
+        if 'note' in raw and not isinstance(raw['note'], str):
+            raise ShardError('%s: note is text' % where)
+        masks = list(MASKS) if mask is None else [mask]
+        admissible = {m: [list(c) for c in C.classes(case, m) if C.rules(case, m, {}, c) is not None] for m in masks}
+        classes, maxnodes = None, None
+        if level == 'root':
+            for k in ('classes', 'maxnodes'):
+                if k in raw:
+                    raise ShardError('%s: %s is for level2 cells only (the root driver searches every class, with its own node limit)' % (where, k))
+        else:
+            if 'classes' in raw:
+                cl = raw['classes']
+                if not isinstance(cl, list) or not cl or not all(isinstance(x, str) and re.fullmatch('[01][01]', x) for x in cl) \
+                        or len(set(cl)) != len(cl):
+                    raise ShardError('%s: classes is a non-empty list of different classes "11", "10", "01", "00", not %r' % (where, cl))
+                classes = [[int(x[0]), int(x[1])] for x in cl]
+                bad = [x for x in classes if x not in admissible[mask]]
+                if bad:
+                    raise ShardError('%s: class(es) %s are not admissible for %s mask %d' % (where, bad, case, mask))
+            else:
+                classes = admissible[mask]
+            maxnodes = raw.get('maxnodes', MAXNODES_L2)
+            if not is_int(maxnodes) or maxnodes < 1:
+                raise ShardError('%s: maxnodes is an integer >= 1, not %r' % (where, maxnodes))
+            for a in a1:
+                try:
+                    C.a2_range(t, L, a)
+                except (AssertionError, ZeroDivisionError) as ex:
+                    raise ShardError('%s: A1=%d has no level-2 range (certify2.a2_range: %r)' % (where, a, ex))
+        if win is not None:
+            key = 't=%d %s L=%d' % (t, case, L)
+            if key not in win or not isinstance(win[key], dict):
+                raise ShardError('%s: the windows file has no key %r' % (where, key))
+            alive = win[key].get('alive') or {}
+            for m in masks:
+                gone = sorted(set(a1) - set(alive.get(str(m), [])))
+                if gone:
+                    raise ShardError('%s: A1 %s of mask %d are not alive in the windows file (key %r)' % (where, gone[:5], m, key))
+        c = dict(n=n, t=t, case=case, L=L, level=level, mask=mask, masks=masks, A1=a1, sets=[list(s) for s in sets],
+                 classes=classes, maxnodes=maxnodes, note=raw.get('note', ''), grid=[case[0], t, int(case[1]), L])
+        c['id'] = cell_id(n, c)
+        out.append(c)
+    for i, a in enumerate(out):
+        for b in out[i + 1:]:
+            if (a['t'], a['case'], a['L'], a['level']) != (b['t'], b['case'], b['L'], b['level']):
+                continue
+            if not set(a['masks']) & set(b['masks']) or not set(a['A1']) & set(b['A1']):
+                continue
+            if a['level'] == 'level2' and not {tuple(x) for x in a['classes']} & {tuple(x) for x in b['classes']}:
+                continue
+            raise ShardError('cells %d and %d search the same branch (t=%d %s L=%d %s, A1 %s): put all its sets in one cell' % (
+                a['n'], b['n'], a['t'], a['case'], a['L'], a['level'], sorted(set(a['A1']) & set(b['A1']))[:5]))
+    return doc, out
+
+
+def windows_path(shard, doc):
+    return os.path.join(os.path.dirname(os.path.abspath(shard)), doc['windows'])
+
+
+# ---------------------------------------------------------------- folders and settings
+
+def base(out):
+    return os.path.join(out, 'sweep')
+
+
+def lib(out):
+    return os.path.join(base(out), 'lib')
+
+
+def cell_dir(out, cell):
+    return os.path.join(base(out), 'cells', cell['id'])
+
+
+def load_cfg(out):
+    path = os.path.join(base(out), 'sweep.json')
+    if not os.path.exists(path):
+        raise SystemExit('SWEEP FAILED: no %s: run `prepare` first' % path)
+    return read_json(path)
+
+
+def engine_env(cfg, t, base_env=None):
+    """fin's engine environment (engine, binary, pin and driver folder from prepare; every CERTSEARCH_* switch and every
+    T14CUTS_* setting that changes what is searched removed from the caller's environment), for this cell's t."""
+    env = fin.engine_env(cfg, base_env)
+    env['T14CUTS_T'] = str(t)
+    return env
+
+
+def switches(env):
+    return {k: v for k, v in sorted(env.items()) if k.startswith('CERTSEARCH_')}
+
+
+def version_of(name):
+    try:
+        from importlib import metadata
+        return metadata.version(name)
+    except Exception:          # not installed, or no metadata: recorded as unknown
+        return None
+
+
+# ---------------------------------------------------------------- prepare
+
+def prepare(out, shard, engine, search, rs_dir=None):
+    if engine not in ENGINES:
+        return say(False, '--engine must be rust or python, not %r' % engine)
+    if engine == 'rust' and not (search and os.path.isfile(search)):
+        return say(False, 'the rust engine needs --search BIN (an existing certsearch binary)')
+    try:
+        doc, cells = load_shard(shard)
+    except ShardError as ex:
+        return say(False, 'the shard file %s is refused: %s' % (shard, ex))
+    shard_sha = fin.sha256(shard)
+    os.makedirs(base(out), exist_ok=True)
+    cfg_path = os.path.join(base(out), 'sweep.json')
+    if os.path.exists(cfg_path):
+        old = read_json(cfg_path)
+        if old.get('shard_sha256') != shard_sha:
+            return say(False, 'this output folder belongs to another shard file (sha256 %s, not %s): use a new output folder' % (
+                old.get('shard_sha256'), shard_sha))
+    L = lib(out)
+    os.makedirs(L, exist_ok=True)
+    for src in (os.path.join(GEN, 'rootgen.py'), os.path.join(CUTS, 'certify2.py'), os.path.join(CUTS, 'recheck.py')):
+        shutil.copyfile(src, os.path.join(L, os.path.basename(src)))
+    shutil.copyfile(shard, os.path.join(base(out), 'shard.json'))
+    win_sha = None
+    if 'windows' in doc:
+        wp = windows_path(shard, doc)
+        shutil.copyfile(wp, os.path.join(base(out), 'windows.json'))
+        win_sha = fin.sha256(wp)
+    cfg = dict(engine=engine, search=os.path.abspath(search) if search else None, search_sha256=fin.sha256(search) if search else None,
+               rs_dir=os.path.abspath(rs_dir or RS), shard=os.path.abspath(shard), shard_sha256=shard_sha, windows_sha256=win_sha,
+               checker_sha256=fin.sha256(os.path.join(L, 'certify2.py')), cells=cells)
+    write_json(cfg_path, cfg)
+    # fail closed: an engine that cannot be used stops here, before any cell has run
+    env = engine_env(cfg, cells[0]['t'])
+    p = subprocess.run([sys.executable, os.path.join(GEN, 'engine.py'), 'check'], env=env, capture_output=True, text=True)
+    print(p.stdout.strip(), flush=True)
+    if p.returncode:
+        print(p.stderr.strip(), flush=True)
+        return say(False, 'the engine asked for (%s) cannot be used; nothing was run and the other engine was not tried' % engine)
+    import suite
+    pins = dict(status='computed, unreviewed', commit=suite.commit(out), engine=engine, engine_line=p.stdout.strip(),
+                binary=dict(path=cfg['search'], sha256=cfg['search_sha256']) if engine == 'rust' else None,
+                driver_dir=cfg['rs_dir'] if engine == 'rust' else GEN,
+                certify2_sha256=cfg['checker_sha256'], shard_sha256=shard_sha, windows_sha256=win_sha,
+                switches=dict(passed_to_the_search=switches(env), removed_from_the_runner=switches(os.environ)),
+                settings=fin.settings(env), python=sys.version.split()[0], numpy=version_of('numpy'), scipy=version_of('scipy'),
+                maxnodes=dict(root=MAXNODES_ROOT, push=MAXNODES_PUSH, level2_default=MAXNODES_L2), push_suffix=SUFFIX,
+                cells=len(cells))
+    write_json(os.path.join(out, 'pins.json'), pins)
+    print('settings: %s' % (fin.settings(env) or 'none set'), flush=True)
+    return say(True, '%d cells; engine %s; shard sha256 %s; checker certify2.py sha256 %s; pins in %s' % (
+        len(cells), engine, shard_sha, cfg['checker_sha256'], os.path.join(out, 'pins.json')))
+
+
+# ---------------------------------------------------------------- one cell
+
+def runs(values):
+    """Maximal runs of consecutive integers, as drive2.py makes its jobs."""
+    vals = sorted(values)
+    out, a, b = [], vals[0], vals[0]
+    for x in vals[1:]:
+        if x == b + 1:
+            b = x
+        else:
+            out.append((a, b))
+            a = b = x
+    out.append((a, b))
+    return out
+
+
+def cell_windows(cell):
+    """The windows file of drive2.py for this cell alone: its key, its masks and its A_1."""
+    lo, hi = certify2().a1_range(cell['t'], cell['case'], cell['L'])
+    return {'t=%d %s L=%d' % (cell['t'], cell['case'], cell['L']): dict(lo=lo, hi=hi, alive={str(m): list(cell['A1']) for m in cell['masks']})}
+
+
+def root_names(cell):
+    C = certify2()
+    names = []
+    for m in cell['masks']:
+        for lo, hi in runs(cell['A1']):
+            for cls in C.classes(cell['case'], m):
+                if C.rules(cell['case'], m, {}, cls) is None:
+                    continue
+                names.append('root_t%d_%s_L%d_m%d_c%d%d_%d_%d' % (cell['t'], cell['case'], cell['L'], m, cls[0], cls[1], lo, hi))
+    return names
+
+
+def l2_names(cell):
+    return ['l2_t%d_%s_L%d_m%d_c%d%d_%d' % (cell['t'], cell['case'], cell['L'], cell['mask'], c[0], c[1], a)
+            for c in cell['classes'] for a in cell['A1']]
+
+
+def l2_folder(k):
+    return 'l2' if k == 1 else 'l2_set%d' % k
+
+
+def crashed(r):
+    """A job whose result records a crash; a node budget that ran out is not a crash (as fin.crashed_jobs)."""
+    return bool(r.get('err')) and 'budget' not in str(r['err'])
+
+
+def summarise(cell, d):
+    """What the drivers wrote, read back from their result files: counts only, nothing decided."""
+    s = dict(jobs=0, crashed=[], folders={})
+    if cell['level'] == 'root':
+        rd = os.path.join(d, 'root')
+        surv, excl = set(), 0
+        for name in root_names(cell):
+            r = read_json(os.path.join(rd, name + '.res.json'))
+            s['jobs'] += 1
+            excl += len(r.get('excluded') or [])
+            surv.update((r['mask'], '%d%d' % tuple(r['cls']), int(a)) for a in (r.get('survivors') or {}))
+            if crashed(r):
+                s['crashed'].append(name)
+        won = []
+        for f in sorted(glob.glob(os.path.join(rd, 'fb_t%d_*_%s.res.json' % (cell['t'], SUFFIX)))):
+            r = read_json(f)
+            if r.get('won') is not None:
+                won.append([r['mask'], '%d%d' % tuple(r['cls']), r['A1'], r['won']])
+        s['folders']['root'] = dict(first_set=cell['sets'][0], excluded_by_the_first_set=excl,
+                                    survivors_of_the_first_set=sorted(surv), excluded_by_a_later_set=won)
+    else:
+        for k in range(1, len(cell['sets']) + 1):
+            sd = os.path.join(d, l2_folder(k))
+            excl = surv = 0
+            for name in l2_names(cell):
+                r = read_json(os.path.join(sd, name + '.res.json'))
+                s['jobs'] += 1
+                excl += len(r.get('excluded') or [])
+                surv += len(r.get('survivors') or [])
+                if crashed(r):
+                    s['crashed'].append(l2_folder(k) + '/' + name)
+            s['folders'][l2_folder(k)] = dict(set=cell['sets'][k - 1], a2_excluded=excl, a2_left=surv)
+    return s
+
+
+class Budget:
+    def __init__(self, minutes):
+        self.end = None if minutes is None else time.time() + max(0.0, minutes) * 60
+
+    def left(self):
+        return None if self.end is None else max(0.0, (self.end - time.time()) / 60)
+
+
+def run_cell(out, n, workers, budget_min):
+    cfg = load_cfg(out)
+    cells = cfg['cells']
+    if not 1 <= n <= len(cells):
+        return say(False, 'there is no cell %d (the shard file has %d)' % (n, len(cells)))
+    cell = cells[n - 1]
+    d = cell_dir(out, cell)
+    marker = os.path.join(d, 'cell.json')
+    if os.path.exists(marker):
+        return say(True, 'cell %s already finished (%s): skipped' % (cell['id'], marker))
+    if budget_min is not None and budget_min <= 0:
+        return say(True, 'cell %s skipped: the time budget is used up. PARTIAL: the cell is not finished' % cell['id'])
+    budget = Budget(budget_min)
+    os.makedirs(d, exist_ok=True)
+    env = engine_env(cfg, cell['t'])
+    print('cell %s; engine %s; settings: %s' % (cell['id'], cfg['engine'], fin.settings(env) or 'none set'), flush=True)
+    t0 = time.time()
+
+    def step(cmd, folder, step_env, what):
+        """None when the command finished, else the step's last line (already printed)."""
+        rc, text, timed_out = fin.run_logged(cmd, step_env, budget.left())
+        if timed_out:
+            crc, _ = fin.clean(folder)
+            if crc:
+                return text, say(False, '%s: %s was stopped at the time budget and clean_partial.py failed (exit %d)' % (cell['id'], what, crc))
+            return text, say(True, '%s: %s stopped at the time budget after %.0f s; cut-off files removed. PARTIAL: the cell is not finished' % (
+                cell['id'], what, time.time() - t0))
+        if rc:
+            return text, say(False, '%s: %s exit %d' % (cell['id'], what, rc))
+        return text, None
+
+    if cell['level'] == 'root':
+        rd = os.path.join(d, 'root')
+        os.makedirs(rd, exist_ok=True)
+        win = os.path.join(d, 'windows.json')
+        write_json(win, cell_windows(cell))
+        cmd = [sys.executable, os.path.join(GEN, 'engine.py'), 'run', 'drive2.py', lib(out), win, rd, str(workers),
+               set_arg(cell['sets'][0]), str(cell['L'])]
+        _text, end = step(cmd, rd, env, 'the root search')
+        if end is not None:
+            return end
+        missing = [x for x in root_names(cell) if not os.path.exists(os.path.join(rd, x + '.res.json'))]
+        if missing:
+            return say(False, '%s: the root driver ended without %d of its result files, e.g. %s' % (cell['id'], len(missing), missing[0]))
+        if len(cell['sets']) > 1:
+            push_env = dict(env, T14CUTS_SUFFIX=SUFFIX, T14CUTS_LMAX=str(cell['L']))
+            cmd = [sys.executable, os.path.join(GEN, 'engine.py'), 'run', 'push.py', lib(out), rd, str(workers), str(cell['t']),
+                   str(cell['L']), str(MAXNODES_PUSH), ';'.join(set_arg(s) for s in cell['sets'][1:])]
+            text, end = step(cmd, rd, push_env, 'the retry with the later sets')
+            if end is not None:
+                return end
+            m = PUSH_RE.search(text)
+            if not m:
+                return say(False, '%s: the retry ended without its DONE line' % cell['id'])
+            made = len(glob.glob(os.path.join(rd, 'fb_t%d_*_%s.res.json' % (cell['t'], SUFFIX))))
+            if made < int(m.group(2)):
+                return say(False, '%s: the retry says %s jobs but wrote %d result files' % (cell['id'], m.group(2), made))
+    else:
+        for k, groups in enumerate(cell['sets'], 1):
+            sd = os.path.join(d, l2_folder(k))
+            os.makedirs(sd, exist_ok=True)
+            jobs = os.path.join(d, 'jobs_%s.json' % l2_folder(k))
+            write_json(jobs, [[cell['t'], cell['case'], cell['L'], cell['mask'], c, a, sd, groups, cell['maxnodes']]
+                              for c in cell['classes'] for a in cell['A1']])
+            cmd = [sys.executable, os.path.abspath(__file__), 'l2run', lib(out), sd, str(workers), jobs]
+            _text, end = step(cmd, sd, env, 'level 2 with set %d (%s)' % (k, set_arg(groups)))
+            if end is not None:
+                return end
+            missing = [x for x in l2_names(cell) if not os.path.exists(os.path.join(sd, x + '.res.json'))]
+            if missing:
+                return say(False, '%s: level 2 ended without %d of its result files, e.g. %s' % (cell['id'], len(missing), missing[0]))
+    summary = summarise(cell, d)
+    summary.update(cell=cell['id'], n=n, sec=round(time.time() - t0, 1), engine=cfg['engine'], search_sha256=cfg['search_sha256'],
+                   status='the drivers finished this cell; computed, unreviewed, not checked here')
+    write_json(marker, summary)
+    if summary['crashed']:
+        return say(False, '%s finished, but %d jobs ended with an error (not a node limit), e.g. %s' % (
+            cell['id'], len(summary['crashed']), summary['crashed'][0]))
+    return say(True, '%s finished in %.0f s: %d jobs' % (cell['id'], summary['sec'], summary['jobs']))
+
+
+def l2run(lib_dir, d, workers, jobs_file):
+    """Internal: run the level-2 driver's job() of the engine on a list of jobs, in parallel.  The environment is the
+    engine environment of the cell (engine.import_driver resolves it and fails closed)."""
+    sys.argv = [sys.argv[0], lib_dir]             # the drivers read LIB from argv[1] when they are imported
+    sys.path.insert(0, lib_dir)
+    sys.path.insert(0, GEN)
+    import engine
+    try:
+        eng, mod = engine.import_driver('drive_l2')
+    except engine.EngineError as ex:
+        print('ERROR: %s' % ex, flush=True)
+        return 1
+    print(eng.line(), flush=True)
+    jobs = [(t, case, L, mask, tuple(cls), a, out, tuple(groups), mx) for t, case, L, mask, cls, a, out, groups, mx in read_json(jobs_file)]
+    for j in jobs:
+        if j[6] != d:
+            print('ERROR: a job writes to %s, not to %s' % (j[6], d), flush=True)
+            return 1
+    from multiprocessing import Pool
+    n = 0
+    with Pool(max(1, workers)) as p:
+        for r in p.imap_unordered(mod.job, jobs):
+            n += 1
+            print('%s L=%d mask=%d cls=%s A1=%d: A_2 %d..%d: excluded %d, survive %d, %.0fs %s' % (
+                r['case'], r['L'], r['mask'], r['cls'], r['A1'], r['bmin'], r['bmax'], len(r['excluded']), len(r['survivors']),
+                r['sec'], r.get('err') or ''), flush=True)
+    print('DONE level 2: %d jobs' % n, flush=True)
+    return 0
+
+
+# ---------------------------------------------------------------- the exact re-check
+
+def run_check(out, workers):
+    cfg = load_cfg(out)
+    folders = sorted(f for f in glob.glob(os.path.join(base(out), 'cells', '*', '*')) if os.path.isdir(f)
+                     and glob.glob(os.path.join(f, '*.jsonl')))
+    if not folders:
+        return say(False, 'no certificate files under %s' % os.path.join(base(out), 'cells'))
+    total = dict(folders=0, certificates=0, failed=0, claims=0, uncovered=0, leaf_uncovered=0)
+    bad, shas = [], set()
+    for f in folders:
+        rc, text, _cut = fin.run_logged([sys.executable, os.path.join(lib(out), 'recheck.py'), f, str(max(1, workers))], dict(os.environ))
+        sha = re.search(r'certify2\.py sha256 ([0-9a-f]{64})', text)
+        got = fin.parse_check(text)
+        expect = 0
+        for r in glob.glob(os.path.join(f, '*.res.json')):
+            try:
+                x = read_json(r)
+            except (OSError, ValueError):
+                continue
+            expect += int(x.get('leaves') or 0) + len(x.get('excluded') or []) + int(x.get('won') is not None and 'won' in x)
+        verdict = dict(rc=rc, checker_sha256=sha.group(1) if sha else None, leaves_and_exclusions_in_result_files=expect,
+                       note='certificates only: this run makes no claim, so none is checked', **(got or {}))
+        write_json(os.path.join(f, 'recheck.json'), verdict)
+        rel = os.path.relpath(f, base(out))
+        shas.add(verdict['checker_sha256'])
+        total['folders'] += 1
+        if got:
+            for k in ('certificates', 'failed', 'claims', 'uncovered', 'leaf_uncovered'):
+                total[k] += got[k]
+        if rc or not got or got['failed'] or got['uncovered'] or got['leaf_uncovered']:
+            bad.append('%s: exit %d, %s' % (rel, rc, got or 'summary line not found'))
+        elif expect and not got['certificates']:
+            bad.append('%s: the result files name %d leaves or exclusions but no certificate was checked' % (rel, expect))
+    total.update(checker_sha256=sorted(s for s in shas if s), failed_folders=bad,
+                 note='certificates only: this run makes no claim, so none is checked')
+    write_json(os.path.join(base(out), 'recheck.json'), total)
+    if bad:
+        return say(False, '%d of %d folders: %s' % (len(bad), len(folders), '; '.join(bad[:3])))
+    if shas != {cfg['checker_sha256']}:
+        return say(False, 'the checker that ran (%s) is not the one prepared (%s)' % (sorted(map(str, shas)), cfg['checker_sha256']))
+    return say(True, '%d folders, %d certificates checked, 0 failed (certificates only, no claims); checker certify2.py sha256 %s' % (
+        len(folders), total['certificates'], cfg['checker_sha256']))
+
+
+# ---------------------------------------------------------------- command line
+
+def budget_arg(text):
+    if text is None or str(text).lower() == 'none':
+        return None
+    return float(text)
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ['l2run']:
+        if len(argv) != 5:
+            print('usage: sweep.py l2run LIB DIR WORKERS JOBS.json', file=sys.stderr)
+            return 2
+        return l2run(argv[1], argv[2], int(argv[3]), argv[4])
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument('step', choices=('validate', 'prepare', 'cell', 'check'))
+    ap.add_argument('target', help='validate: the shard file; the other steps: the output folder')
+    ap.add_argument('--shard', help='prepare: the shard file')
+    ap.add_argument('--engine', default='rust', help='prepare: rust (default) or python')
+    ap.add_argument('--search', help='prepare: the certsearch binary (rust engine)')
+    ap.add_argument('--rs-dir', help='prepare: the folder of the rs_*.py drivers (default: rust/certsearch/drivers of this checkout; for tests)')
+    ap.add_argument('--cell', type=int, help='cell: its number in the shard file, from 1')
+    ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
+    ap.add_argument('--budget-min', type=budget_arg, help='cell: stop after this many minutes (none: no limit)')
+    a = ap.parse_args(argv)
+    if a.step == 'validate':
+        try:
+            _doc, cells = load_shard(a.target)
+        except ShardError as ex:
+            return say(False, str(ex))
+        for c in cells:
+            print('%-28s A1 %s; sets %s%s' % (c['id'], ','.join('%d..%d' % r if r[0] != r[1] else str(r[0]) for r in runs(c['A1'])),
+                                             ' | '.join(set_arg(s) for s in c['sets']),
+                                             '' if c['classes'] is None else '; classes %s' % ','.join('%d%d' % tuple(x) for x in c['classes'])))
+        return say(True, '%d cells' % len(cells))
+    out = os.path.abspath(a.target)
+    old = {}
+    if os.name == 'posix' and threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGTERM, signal.SIGINT):    # the suite stops a step with SIGTERM: stop the search tree, then leave
+            old[sig] = signal.signal(sig, fin.on_stop)
+    try:
+        if a.step == 'prepare':
+            if not a.shard:
+                ap.error('prepare needs --shard')
+            return prepare(out, a.shard, a.engine, a.search, a.rs_dir)
+        if a.step == 'cell':
+            if a.cell is None:
+                ap.error('cell needs --cell N')
+            return run_cell(out, a.cell, max(1, a.workers), a.budget_min)
+        return run_check(out, a.workers)
+    finally:
+        for sig, handler in old.items():
+            signal.signal(sig, handler)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -25,6 +25,11 @@ Nothing here counts toward the proof; it tells whether this build of the search 
   compare  a few retry jobs of the t=14 search (--results, --jobs) run through the Python engine and through the Rust
            engine, with a report of what differs (compare.py; not in the default suites; runs on its own). It
            certifies nothing: it shows whether the two searches fail on the same jobs.
+  sweep    the search on the cells a shard file names (--shard), for any t, one step per cell in the file's order: the
+           root driver with the cell's first polynomial set and push.py with its later sets, or level 2 once per set
+           (sweep.py; not in the default suites; runs on its own). A cell is finished when its drivers finished; a
+           restarted run skips finished cells. --limit-min is optional here (default: no limit); a cell the limit stops
+           gets no row and is listed as incomplete. --recheck adds certify2.py over the certificates (no claims).
 
 Output, all under OUT, every file written as it is made so that a stop loses nothing:
   rows.jsonl     one line per finished step: name, ok, exit code, seconds, the summary lines
@@ -86,8 +91,10 @@ class Step:
     """name, kind (gate, control, bench, check), argv template (BIN, CHECK, UNITS, {d}), extra environment,
     and a function (exit code, output text) -> (ok, one-line reason)."""
 
-    def __init__(self, name, kind, argv, env=None, judge=None, wants_fail=False, mkdir=None, cell=None, cells=None, limit_min=None, shared=False):
+    def __init__(self, name, kind, argv, env=None, judge=None, wants_fail=False, mkdir=None, cell=None, cells=None, limit_min=None, shared=False,
+                 partial_has_no_row=False):
         self.name, self.kind, self.argv = name, kind, argv
+        self.partial_has_no_row = partial_has_no_row      # a PARTIAL end leaves the step without a row: it is not finished
         self.shared = shared      # the step works on all its cells together: it measures no progress of any one of them
         self.limit_min = limit_min      # this step's own abandon limit in minutes (default: --step-min); a `search` step gets the budget left
         self.cell = cell          # (case, t, delta, L) of a benchmark job: its cell on the dashboard grid
@@ -245,9 +252,20 @@ def judge_fin(code, text):
     return code == 0 and last.startswith('FIN OK'), last[4:240] or 'no FIN line (exit %d)' % code
 
 
+def judge_sweep(code, text):
+    """A sweep step prints SWEEP OK or SWEEP FAILED on its last line (sweep.py) and exits 0 or 1. A cell that the time
+    budget stopped says PARTIAL in that line."""
+    lines = [l for l in text.splitlines() if l.startswith('SWEEP ')]
+    last = lines[-1] if lines else ''
+    return code == 0 and last.startswith('SWEEP OK'), last[6:240] or 'no SWEEP line (exit %d)' % code
+
+
 def budget_left(spent_sec, limit_min):
     """Minutes of the search budget not yet used: the limit less the seconds the `search` steps have run. The seconds
-    are kept in OUT/budget_spent.json and include a step that a stop cut short, so a resumed run does not get them back."""
+    are kept in OUT/budget_spent.json and include a step that a stop cut short, so a resumed run does not get them back.
+    No limit (None) leaves None."""
+    if limit_min is None:
+        return None
     return max(0.0, limit_min - spent_sec / 60.0)
 
 
@@ -301,12 +319,14 @@ def make_judge_check(dirpath):
     return judge
 
 
-def plan(suites, out, workers, fin=None, compare=None):
+def plan(suites, out, workers, fin=None, compare=None, sweep=None):
     """fin: for the fin suite a dict(results, windows, engine, lmin, sets, check_min, cells, search).
-    compare: for the compare suite a dict(results, jobs, rs_dir)."""
+    compare: for the compare suite a dict(results, jobs, rs_dir).
+    sweep: for the sweep suite a dict(shard, engine, cells (sweep.load_shard), rs_dir, recheck, check_min)."""
     steps = []
     thr = {'CERTSEARCH_THREADS': str(workers)}
-    if suites != {'fin'} or fin['engine'] == 'rust':          # the python engine of the fin suite runs no binary
+    engine = (fin or sweep or {}).get('engine', 'rust')
+    if not (suites in ({'fin'}, {'sweep'}) and engine == 'python'):          # the python engine runs no binary
         steps.append(Step('selftest', 'gate', ['{BIN}', 'selftest'], judge=judge_selftest))
     if 'gate' in suites:
         for tag, extra in (('', {}), ('-seed0', {'CERTSEARCH_SEED': '0'})):
@@ -396,6 +416,24 @@ def plan(suites, out, workers, fin=None, compare=None):
         for e in compare['engines']:
             steps.append(Step('compare-' + e, 'search', cp + ['run', '{d}', '--engine', e, '--budget-min', '{BUDGET}', '--workers', str(workers)], judge=judge_fin))
         steps.append(Step('compare-report', 'fin', cp + ['report', '{d}'], judge=judge_fin, limit_min=10))
+    if 'sweep' in suites:
+        sw = [sys.executable, os.path.join(HERE, 'sweep.py')]
+        prep = sw + ['prepare', '{d}', '--shard', sweep['shard'], '--engine', sweep['engine']]
+        if sweep['engine'] == 'rust':
+            prep += ['--search', '{BIN}']
+        if sweep.get('rs_dir'):
+            prep += ['--rs-dir', sweep['rs_dir']]
+        steps.append(Step('sweep-prepare', 'fin', prep, judge=judge_sweep, limit_min=30))
+        # One step per cell of the shard file, in its order; each is the cell of the grid it belongs to. Several cells of
+        # the file can fall on one square of the grid (two masks, or root and level 2): the square is done when all are.
+        for c in sweep['cells']:
+            steps.append(Step('sweep-' + c['id'], 'search', sw + ['cell', '{d}', '--cell', str(c['n']), '--workers', str(workers),
+                                                                  '--budget-min', '{BUDGET}'],
+                              judge=judge_sweep, cells=[tuple(c['grid'])], partial_has_no_row=True))
+        if sweep.get('recheck'):
+            # No cells: the grid fills as the cells finish, and a failed check shows in the box and the verdict.
+            steps.append(Step('sweep-check', 'fin', sw + ['check', '{d}', '--workers', str(workers)], judge=judge_sweep,
+                              limit_min=sweep['check_min']))
     return steps
 
 
@@ -595,18 +633,21 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('out')
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
-    ap.add_argument('--suites', default='gate,bench', help='comma list of gate, bench, parity, fin, compare')
+    ap.add_argument('--suites', default='gate,bench', help='comma list of gate, bench, parity, fin, compare, sweep')
     ap.add_argument('--search', help='a certsearch binary (default: build rust/certsearch)')
     ap.add_argument('--check', help='a certcheck binary (default: build rust/certcheck)')
     ap.add_argument('--step-min', type=float, default=30.0, help='a step that runs longer is stopped and fails')
     ap.add_argument('--results', help='fin: the folder of a finished t=14 root search (copied, never changed)')
     ap.add_argument('--windows', help='fin: the windows file of that search')
-    ap.add_argument('--engine', default='rust', choices=('rust', 'python'), help='fin: the search engine of the redo, retry and push (default rust)')
-    ap.add_argument('--limit-min', type=float, default=60.0, help='fin: minutes the redo, retry and push may use together')
+    ap.add_argument('--engine', default='rust', choices=('rust', 'python'), help='fin, sweep: the search engine (default rust)')
+    ap.add_argument('--limit-min', type=float, help='fin, compare: minutes the search steps may use together (default 60); '
+                                                    'sweep: the same, but the default is no limit')
+    ap.add_argument('--shard', help='sweep: the shard file, the cells to search (format: sweep.py)')
+    ap.add_argument('--recheck', action='store_true', help='sweep: run certify2.py over the certificates after the cells')
     ap.add_argument('--rs-dir', help='fin: a folder of rs_*.py drivers to use instead of this checkout\'s (tests)')
     ap.add_argument('--lmin', type=int, default=7, help='fin: the push works on L at or above this')
     ap.add_argument('--sets', default='c5,c7,c11;c5,c7,c14,c18;c5,c7,c11,c14,c18', help='fin: polynomial sets of the push, or - for no push')
-    ap.add_argument('--check-min', type=float, default=120.0, help='fin: the exact re-check is abandoned after this many minutes')
+    ap.add_argument('--check-min', type=float, default=120.0, help='fin, sweep: the exact re-check is abandoned after this many minutes')
     ap.add_argument('--jobs', help='compare: retry jobs CASE:L:MASK:CLASS:A1 separated by ; (default: the seven that ended in a run error in the first fin run)')
     ap.add_argument('--compare-engines', default='rust,python', help='compare: rust, python or rust,python (default both)')
     ap.add_argument('--maxnodes', type=int, help='compare: run the push driver on the jobs with this node limit and --sets, not the retry driver (one engine alone is the point)')
@@ -615,13 +656,27 @@ def main(argv=None):
                                    'reads (default: the folder above OUT, when the program runner left program.json there)')
     a = ap.parse_args(argv)
     suites = {s for s in a.suites.split(',') if s}
-    if not suites <= {'gate', 'bench', 'parity', 'fin', 'compare'} or not suites:
-        print('ERROR: --suites is a comma list of gate, bench, parity, fin, compare', file=sys.stderr)
+    if not suites <= {'gate', 'bench', 'parity', 'fin', 'compare', 'sweep'} or not suites:
+        print('ERROR: --suites is a comma list of gate, bench, parity, fin, compare, sweep', file=sys.stderr)
         return 2
-    if 'compare' in suites and suites != {'compare'}:
-        print('ERROR: the compare suite runs on its own: --suites compare', file=sys.stderr)
-        return 2
+    for alone in ('compare', 'sweep'):
+        if alone in suites and suites != {alone}:
+            print('ERROR: the %s suite runs on its own: --suites %s' % (alone, alone), file=sys.stderr)
+            return 2
+    limit_min = a.limit_min if a.limit_min is not None else (None if suites == {'sweep'} else 60.0)
     out = os.path.abspath(a.out)
+    sweep = None
+    if 'sweep' in suites:
+        if not a.shard:
+            print('ERROR: the sweep suite needs --shard FILE', file=sys.stderr)
+            return 2
+        import sweep as sweepmod
+        try:
+            _doc, cells = sweepmod.load_shard(a.shard)
+        except sweepmod.ShardError as ex:
+            print('ERROR: the shard file %s is refused: %s' % (a.shard, ex), file=sys.stderr)
+            return 2
+        sweep = dict(shard=os.path.abspath(a.shard), engine=a.engine, cells=cells, rs_dir=a.rs_dir, recheck=a.recheck, check_min=a.check_min)
     fin = None
     if 'fin' in suites:
         if not (a.results and a.windows):
@@ -654,7 +709,7 @@ def main(argv=None):
             print('ERROR: %s' % ex, file=sys.stderr)
             return 2
         compare = dict(results=os.path.abspath(a.results), jobs=a.jobs, rs_dir=a.rs_dir, engines=engines, maxnodes=a.maxnodes, sets=a.sets)
-    steps = plan(suites, out, max(1, a.workers), fin, compare)
+    steps = plan(suites, out, max(1, a.workers), fin, compare, sweep)
     if a.list:
         for s in steps:
             print('%-34s %-8s %s' % (s.name, s.kind, ' '.join(s.argv)))
@@ -686,7 +741,7 @@ def main(argv=None):
     for crate, given, key in (('certsearch', a.search, 'BIN'), ('certcheck', a.check, 'CHECK')):
         if key == 'CHECK' and 'bench' not in suites:
             continue
-        if key == 'BIN' and suites == {'fin'} and a.engine == 'python':
+        if key == 'BIN' and suites in ({'fin'}, {'sweep'}) and a.engine == 'python':
             continue                       # the python engine runs no binary
         if given:
             bins[key] = os.path.abspath(given)
@@ -764,10 +819,10 @@ def main(argv=None):
         if stop['sig'] is not None:
             break
         argv = []
-        left_min = budget_left(spent['sec'], a.limit_min)
+        left_min = budget_left(spent['sec'], limit_min)
         for x in s.argv:
             x = x.replace('{BIN}', bins.get('BIN', '')).replace('{CHECK}', bins.get('CHECK', '')).replace('{U}', UNITS)
-            x = x.replace('{d}', out).replace('{BUDGET}', '%.3f' % left_min)
+            x = x.replace('{d}', out).replace('{BUDGET}', 'none' if left_min is None else '%.3f' % left_min)
             m = re.match(r'\{GLOB:(.*)\}$', x)
             if m:
                 import glob
@@ -798,8 +853,9 @@ def main(argv=None):
                 stop['child'] = child
                 try:
                     # a search step stops itself at its budget; the suite's limit is that budget plus a few minutes of grace
-                    cap = left_min + 5.0 if s.kind == 'search' else (s.limit_min or a.step_min)
-                    code = child.wait(timeout=cap * 60)
+                    # with no limit (sweep without --limit-min) a search step has no cap: a cell may run for hours
+                    cap = (None if left_min is None else left_min + 5.0) if s.kind == 'search' else (s.limit_min or a.step_min)
+                    code = child.wait(timeout=None if cap is None else cap * 60)
                 except subprocess.TimeoutExpired:
                     if s.kind in ('fin', 'search'):
                         child.terminate()        # fin.py stops its search tree on SIGTERM; killing it outright would leave that tree running
@@ -826,6 +882,12 @@ def main(argv=None):
                 ok, note = s.judge(code, text)
             except Exception as e:      # a judge that cannot read the output counts as a failure
                 ok, note = False, 'could not read the output: %r' % (e,)
+        if s.partial_has_no_row and ok and 'PARTIAL' in (note or ''):
+            # a sweep cell stopped (or skipped) by the time budget is not finished: no row, so it shows as incomplete
+            if feed:
+                feed.end()
+            log('left unfinished %s (%s): %s' % (s.name, dur(time.time() - t1), note))
+            continue
         lines = [l for l in text.splitlines() if l.strip()]
         row = {'name': s.name, 'kind': s.kind, 'ok': bool(ok), 'exit': code, 'sec': round(time.time() - t1, 2), 'ran': True,
                'note': note, 'cmd': argv and [os.path.basename(argv[0])] + argv[1:6], 'env': s.env,
@@ -846,15 +908,16 @@ def main(argv=None):
         if feed:
             feed.finish('stopped')
         return EXIT_STOPPED
-    failed = [s.name for s in steps if not done[s.name]['ok']]
+    failed = [s.name for s in steps if s.name in done and not done[s.name]['ok']]
     verdict = 'PASSED' if not failed else 'FAILED'
-    incomplete = [s.name for s in steps if s.kind == 'search' and 'PARTIAL' in (done[s.name].get('note') or '')]
+    # a step with no row here is a sweep cell that the time budget left unfinished
+    incomplete = [s.name for s in steps if s.name not in done or (s.kind == 'search' and 'PARTIAL' in (done[s.name].get('note') or ''))]
     if feed:
         feed.finish('passed' if not failed else 'FAILED')
     write_json(os.path.join(out, 'summary.json'), {
         'verdict': verdict, 'steps': len(steps), 'failed': failed, 'incomplete': incomplete, 'suites': sorted(suites), 'commit': commit(out),
         'binaries': {k: {'path': v, 'sha256': sha(v)} for k, v in bins.items()},
-        'seconds': round(sum(done[s.name].get('sec', 0) for s in steps), 1), 'status': 'computed, unreviewed'})
+        'seconds': round(sum(done[s.name].get('sec', 0) for s in steps if s.name in done), 1), 'status': 'computed, unreviewed'})
     log('%s: %d steps, %d failed%s%s' % (verdict, len(steps), len(failed), (' (' + ', '.join(failed) + ')') if failed else '',
         ('; SEARCH INCOMPLETE (time budget): ' + ', '.join(incomplete)) if incomplete else ''))
     return 0

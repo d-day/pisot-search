@@ -1,0 +1,778 @@
+"""Tests for rust/certsearch/sweep.py, the `sweep` suite of suite.py: the certificate search on the cells a shard file names.
+
+The searches are not run here (they need the real binary and numpy/scipy): a stand-in binary and stand-in Rust drivers
+write result files of the drivers' own names and record how they were called, so the shard file, the order, the resume,
+the time budget, the stop, the pins and the dashboard files are tested.
+
+    python3 -m unittest analysis.test_certsearch_sweep -v
+"""
+import contextlib
+import io
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+CS = os.path.join(REPO, 'rust', 'certsearch')
+CUTS = os.path.join(REPO, 'analysis', 'root_coordinate_cuts')
+EXAMPLE = os.path.join(CS, 'data', 'sweep_example_stage1.json')
+sys.path.insert(0, CS)
+import fin  # noqa: E402
+import suite  # noqa: E402
+import sweep  # noqa: E402
+
+POSIX = os.name == 'posix'
+ENV_KEYS = ('CERTSEARCH', 'T14CUTS_ENGINE', 'T14CUTS_RS_DIR', 'T14CUTS_RS_SHA256', 'T14CUTS_RS_ALLOW_UNPINNED', 'T14CUTS_SUFFIX',
+            'T14CUTS_L2OUT', 'T14CUTS_ONLY', 'T14CUTS_LMIN', 'T14CUTS_LMAX', 'T14CUTS_FBQUICK', 'T14CUTS_T', 'STUB_SLEEP', 'STUB_FAIL',
+            'STUB_SURVIVE', 'STUB_SKIP', 'STUB_CRASH', 'STUB_SLEEP_LO')
+
+
+def put(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w', newline='\n') as f:
+        f.write(data if isinstance(data, str) else json.dumps(data))
+
+
+def get(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+def run_main(*argv):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = sweep.main(list(argv))
+    return rc, buf.getvalue()
+
+
+def root_cell(**kw):
+    c = dict(t=15, case='A0', L=7, level='root', mask=0, A1=[49, 50], sets=['c5,c7'])
+    c.update(kw)
+    return c
+
+
+def l2_cell(**kw):
+    c = dict(t=14, case='B1', L=6, level='level2', mask=0, A1=[31], sets=['c5,c7'], classes=['10'])
+    c.update(kw)
+    return c
+
+
+# The stand-in drivers write what the real ones write (names from drive2.py, push.py and drive_l2.py) and nothing else.
+DRIVE2_STUB = textwrap.dedent('''\
+    import json, os, sys, time
+    sys.path.insert(0, sys.argv[1])
+    import certify2 as C
+    lib, win, out, nproc, groups = sys.argv[1:6]
+    Ls = [int(x) for x in sys.argv[6:]]
+    T = int(os.environ['T14CUTS_T'])
+    calls = os.path.join(out, 'drive2_calls.log')
+    with open(calls, 'a') as f:
+        f.write(json.dumps(dict(argv=sys.argv[1:], windows=json.load(open(win)), t=T, binary=os.environ.get('CERTSEARCH'),
+                                knobs=sorted(k for k in os.environ if k.startswith('CERTSEARCH_')))) + '\\n')
+    open(os.path.join(out, 'drive2_pid'), 'w').write(str(os.getpid()))
+    survive = [int(x) for x in os.environ.get('STUB_SURVIVE', '').split(',') if x]
+    def runs(l):
+        l = sorted(l); o = []; a = b = l[0]
+        for x in l[1:]:
+            if x == b + 1: b = x
+            else: o.append((a, b)); a = b = x
+        o.append((a, b)); return o
+    for key, w in json.load(open(win)).items():
+        tt, case, Ltxt = key.split(); L = int(Ltxt[2:])
+        for mask, alive in sorted(w['alive'].items()):
+            for lo, hi in runs(alive):
+                for cls in C.classes(case, int(mask)):
+                    if C.rules(case, int(mask), {}, cls) is None: continue
+                    name = 'root_t%d_%s_L%d_m%d_c%d%d_%d_%d' % (T, case, L, int(mask), cls[0], cls[1], lo, hi)
+                    if os.path.exists(os.path.join(out, name + '.res.json')): continue
+                    if os.environ.get('STUB_SLEEP') and os.environ.get('STUB_SLEEP_LO', str(lo)) == str(lo):
+                        open(os.path.join(out, name + '.jsonl'), 'w').write('{"cut')       # what a job that is killed leaves
+                        time.sleep(float(os.environ['STUB_SLEEP']))
+                    if os.environ.get('STUB_SKIP') == name: continue
+                    open(os.path.join(out, name + '.jsonl'), 'w').write('{"leaf": 1}\\n')
+                    sv = {str(a): {} for a in range(lo, hi + 1) if a in survive}
+                    r = dict(case=case, L=L, mask=int(mask), cls=list(cls), lo=lo, hi=hi, groups=groups.split(','),
+                             excluded=[a for a in range(lo, hi + 1) if a not in survive], survivors=sv, leaves=1, solves=1, sec=0.0,
+                             err=os.environ.get('STUB_CRASH'), file=name + '.jsonl')
+                    json.dump(r, open(os.path.join(out, name + '.res.json'), 'w'))
+    if os.environ.get('STUB_FAIL'):
+        sys.exit(3)
+    print('done', flush=True)
+    ''')
+PUSH_STUB = textwrap.dedent('''\
+    import glob, json, os, sys
+    lib, out, nproc, T, lmin, mx, sets = sys.argv[1:8]
+    json.dump(dict(argv=sys.argv[1:], suffix=os.environ.get('T14CUTS_SUFFIX'), lmax=os.environ.get('T14CUTS_LMAX')),
+              open(os.path.join(out, 'push_args.json'), 'w'))
+    n = 0
+    for f in sorted(glob.glob(os.path.join(out, 'root_t%s_*.res.json' % T))):
+        r = json.load(open(f))
+        for a in r['survivors']:
+            name = 'fb_t%s_%s_L%d_m%d_c%d%d_%s_%s' % (T, r['case'], r['L'], r['mask'], r['cls'][0], r['cls'][1], a, os.environ.get('T14CUTS_SUFFIX', 'x'))
+            json.dump(dict(case=r['case'], L=r['L'], mask=r['mask'], cls=r['cls'], A1=int(a), won=sets.split(';')[0].split(','), log=[], sec=0),
+                      open(os.path.join(out, name + '.res.json'), 'w'))
+            open(os.path.join(out, name + '.jsonl'), 'w').write('{"leaf": 1}\\n')
+            n += 1
+    print('DONE push: %d of %d excluded' % (n, n), flush=True)
+    ''')
+L2_STUB = textwrap.dedent('''\
+    import json, os, sys
+    sys.path.insert(0, sys.argv[1])
+    def job(a):
+        T, case, L, mask, cls, A1, outdir, groups, mx = a
+        name = 'l2_t%d_%s_L%d_m%d_c%d%d_%d' % (T, case, L, mask, cls[0], cls[1], A1)
+        res = os.path.join(outdir, name + '.res.json')
+        if os.path.exists(res):
+            return json.load(open(res))
+        open(os.path.join(outdir, name + '.jsonl'), 'w').write('{"leaf": 1}\\n')
+        r = dict(t=T, case=case, L=L, mask=mask, cls=list(cls), A1=A1, groups=list(groups), bmin=1, bmax=3, excluded=[1, 2],
+                 survivors=[3], err=None, solves=1, records=2, wit={}, sec=0.0, maxnodes=mx, binary=os.environ.get('CERTSEARCH'))
+        json.dump(r, open(res, 'w'))
+        return r
+    ''')
+
+
+class Fixture(unittest.TestCase):
+    """A shard file and (POSIX) a stand-in Rust engine."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        d = self.tmp.name
+        self.out = os.path.join(d, 'run', 'out')
+        self.shard = os.path.join(d, 'shard.json')
+        self.rs = os.path.join(d, 'rs')
+        put(os.path.join(self.rs, 'rs_drive2.py'), DRIVE2_STUB)
+        put(os.path.join(self.rs, 'rs_push.py'), PUSH_STUB)
+        put(os.path.join(self.rs, 'rs_drive_l2.py'), L2_STUB)
+        for n in ('fallback', 'leafdrive'):
+            put(os.path.join(self.rs, 'rs_%s.py' % n), '')
+        self.binary = os.path.join(self.rs, 'certsearch')
+        put(self.binary, '#!/bin/sh\necho "linear program: ok"\n')
+        if POSIX:
+            os.chmod(self.binary, 0o755)
+        self.env = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
+        patcher = mock.patch.dict(os.environ, self.env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def write_shard(self, cells, **top):
+        doc = dict(v=1, cells=cells)
+        doc.update(top)
+        put(self.shard, doc)
+        return self.shard
+
+    def prepare(self, engine='rust'):
+        args = ['prepare', self.out, '--shard', self.shard, '--engine', engine]
+        if engine == 'rust':
+            args += ['--search', self.binary, '--rs-dir', self.rs]
+        return run_main(*args)
+
+    def cdir(self, n):
+        cell = get(os.path.join(self.out, 'sweep', 'sweep.json'))['cells'][n - 1]
+        return os.path.join(self.out, 'sweep', 'cells', cell['id'])
+
+
+# ---------------------------------------------------------------- the shard file
+
+class ShardFile(Fixture):
+    def load(self, cells, **top):
+        return sweep.load_shard(self.write_shard(cells, **top))[1]
+
+    def refused(self, cells, words, **top):
+        with self.assertRaises(sweep.ShardError) as cm:
+            self.load(cells, **top)
+        self.assertIn(words, str(cm.exception))
+
+    def test_a_good_file_is_read_in_its_order_and_normalised(self):
+        cells = self.load([root_cell(A1={'lo': 49, 'hi': 51}), root_cell(case='B0', mask=None, A1=[45, 44]), l2_cell()])
+        self.assertEqual([c['id'] for c in cells], ['001-t15-A0-L7-root-m0', '002-t15-B0-L7-root-mall', '003-t14-B1-L6-l2-m0'])
+        self.assertEqual(cells[0]['A1'], [49, 50, 51])
+        self.assertEqual(cells[1]['A1'], [44, 45])
+        self.assertEqual(cells[1]['masks'], list(range(8)))                  # no mask: all eight
+        self.assertEqual(cells[0]['grid'], ['A', 15, 0, 7])
+        self.assertEqual(cells[2]['classes'], [[1, 0]])
+        self.assertEqual(cells[2]['maxnodes'], sweep.MAXNODES_L2)
+        self.assertIsNone(cells[0]['classes'])
+
+    def test_a_level2_cell_without_classes_gets_every_admissible_class(self):
+        cell = l2_cell(case='B0')
+        del cell['classes']
+        got = self.load([cell])[0]['classes']
+        self.assertTrue(got)
+        sys.path.insert(0, CUTS)
+        import certify2 as C
+        self.assertEqual(got, [list(c) for c in C.classes('B0', 0) if C.rules('B0', 0, {}, c) is not None])
+
+    def test_the_example_file_is_valid_and_follows_the_plan(self):
+        _doc, cells = sweep.load_shard(EXAMPLE)
+        self.assertEqual(len(cells), 85)
+        self.assertEqual(cells[0]['id'], '001-t15-A0-L7-root-m0')
+        self.assertEqual(sum(len(c['A1']) for c in cells[:3]), 10)               # t=15 L=7: 10 branches
+        self.assertEqual(sum(len(c['A1']) for c in cells[4:9]), 19)              # t=14 L=6: 19 branches
+        self.assertEqual({c['level'] for c in cells[29:]}, {'level2'})
+        self.assertIn('EXAMPLE', get(EXAMPLE)['note'])
+
+    def test_unknown_keys_are_refused(self):
+        self.refused([root_cell()], 'unknown key', extra=1)
+        self.refused([root_cell(maxnode=5)], 'unknown key')
+
+    def test_missing_fields_are_refused(self):
+        for k in ('t', 'case', 'L', 'level', 'A1', 'sets'):
+            c = root_cell()
+            del c[k]
+            self.refused([c], 'missing ' + k)
+        put(self.shard, {'cells': [root_cell()]})
+        with self.assertRaises(sweep.ShardError):
+            sweep.load_shard(self.shard)
+        self.refused([], '"cells" is a non-empty list')
+
+    def test_values_the_drivers_cannot_take_are_refused(self):
+        self.refused([root_cell(t=0)], 't is an integer')
+        self.refused([root_cell(t=True)], 't is an integer')
+        self.refused([root_cell(t='15')], 't is an integer')
+        self.refused([root_cell(case='C0')], 'case is one of')
+        self.refused([root_cell(L=0)], 'L is an integer')
+        self.refused([root_cell(t=1, L=5, A1=[1])], 'no admissible A1')       # a1_range(1, A0, 5) is empty
+        self.refused([root_cell(level='level3')], 'level is root or level2')
+        self.refused([root_cell(mask=8)], 'mask is an integer 0..7')
+        self.refused([l2_cell(mask=None)], 'needs its mask')
+        self.refused([root_cell(A1=[10])], 'outside the admissible window')
+        self.refused([root_cell(A1=[49, 49])], 'listed twice')
+        self.refused([root_cell(A1=[])], 'non-empty list')
+        self.refused([root_cell(A1={'lo': 52, 'hi': 50})], 'integers a <= b')
+        self.refused([root_cell(sets=[])], 'sets is a non-empty list')
+        self.refused([root_cell(sets=['c5,q99'])], 'unknown polynomial group')
+        self.refused([root_cell(sets=['c5,c7', 'c5,c7'])], 'listed twice')
+        self.refused([root_cell(sets=['c5,c5'])], 'named twice')
+        self.refused([root_cell(sets=[''])], 'a set is a comma list')
+        self.refused([root_cell(classes=['11'])], 'level2 cells only')
+        self.refused([root_cell(maxnodes=5)], 'level2 cells only')
+        self.refused([l2_cell(classes=['12'])], 'classes is a non-empty list')
+        self.refused([l2_cell(maxnodes=0)], 'maxnodes is an integer')
+
+    def test_a_class_that_is_not_admissible_is_refused(self):
+        sys.path.insert(0, CUTS)
+        import certify2 as C
+        bad = [c for c in C.classes('B0', 0) if C.rules('B0', 0, {}, c) is None]
+        self.assertTrue(bad, 'the test needs a class that is not admissible')
+        self.refused([l2_cell(case='B0', A1=[34], classes=['%d%d' % bad[0]])], 'not admissible')
+
+    def test_two_cells_on_the_same_branch_are_refused(self):
+        self.refused([root_cell(), root_cell(A1=[50, 51])], 'cells 1 and 2 search the same branch')
+        self.refused([root_cell(), root_cell(mask=None, A1=[50])], 'same branch')            # all masks include mask 0
+        self.refused([l2_cell(), l2_cell(classes=['10', '11'])], 'same branch')
+
+    def test_cells_that_do_not_overlap_are_fine(self):
+        self.assertEqual(len(self.load([root_cell(), root_cell(A1=[51])])), 2)
+        self.assertEqual(len(self.load([root_cell(), root_cell(mask=1)])), 2)
+        self.assertEqual(len(self.load([l2_cell(), l2_cell(classes=['11'])])), 2)
+        self.assertEqual(len(self.load([root_cell(t=14, case='B1', L=6, A1=[31]), l2_cell()])), 2)       # root and level 2
+
+    def test_a_windows_file_must_have_every_branch_alive(self):
+        win = {'t=15 A0 L=7': {'lo': 41, 'hi': 209, 'alive': {'0': [49, 50, 51]}}}
+        put(os.path.join(self.tmp.name, 'w', 'win.json'), win)
+        self.assertEqual(len(self.load([root_cell()], windows='w/win.json')), 1)              # relative to the shard file
+        self.refused([root_cell(A1=[49, 52])], 'not alive in the windows file', windows='w/win.json')
+        self.refused([root_cell(mask=None)], 'not alive', windows='w/win.json')
+        self.refused([root_cell(L=8, A1=[60])], 'has no key', windows='w/win.json')
+        self.refused([root_cell()], 'cannot be read', windows='w/nowhere.json')
+
+    def test_a_file_that_is_not_json_is_refused(self):
+        put(self.shard, '{"v": 1, ')
+        with self.assertRaises(sweep.ShardError):
+            sweep.load_shard(self.shard)
+
+    def test_validate_prints_the_cells_and_says_ok(self):
+        self.write_shard([root_cell(), l2_cell()])
+        rc, text = run_main('validate', self.shard)
+        self.assertEqual(rc, 0, text)
+        self.assertIn('001-t15-A0-L7-root-m0', text)
+        self.assertIn('SWEEP OK: 2 cells', text)
+        self.write_shard([root_cell(case='X')])
+        self.assertEqual(run_main('validate', self.shard)[0], 1)
+
+
+# ---------------------------------------------------------------- the plan and the suite's arguments
+
+class Plan(Fixture):
+    def plan(self, cells, engine='rust', recheck=False):
+        _d, c = sweep.load_shard(self.write_shard(cells))
+        return suite.plan({'sweep'}, '/o', 4, sweep=dict(shard=self.shard, engine=engine, cells=c, rs_dir=None, recheck=recheck, check_min=77))
+
+    def test_the_steps_are_the_cells_in_the_file_order(self):
+        names = [s.name for s in self.plan([root_cell(), l2_cell(), root_cell(A1=[55])], recheck=True)]
+        self.assertEqual(names, ['selftest', 'sweep-prepare', 'sweep-001-t15-A0-L7-root-m0', 'sweep-002-t14-B1-L6-l2-m0',
+                                 'sweep-003-t15-A0-L7-root-m0', 'sweep-check'])
+
+    def test_the_python_engine_has_no_selftest_and_no_recheck_unless_asked(self):
+        names = [s.name for s in self.plan([root_cell()], engine='python')]
+        self.assertEqual(names, ['sweep-prepare', 'sweep-001-t15-A0-L7-root-m0'])
+
+    def test_cell_steps_are_search_steps_with_the_budget_and_one_grid_cell(self):
+        steps = {s.name: s for s in self.plan([root_cell(), l2_cell()], recheck=True)}
+        s = steps['sweep-002-t14-B1-L6-l2-m0']
+        self.assertEqual((s.kind, s.cells, s.partial_has_no_row, s.shared), ('search', [('B', 14, 1, 6)], True, False))
+        self.assertIn('{BUDGET}', s.argv)
+        self.assertEqual(s.argv[s.argv.index('--cell') + 1], '2')
+        self.assertEqual((steps['sweep-check'].kind, steps['sweep-check'].cells, steps['sweep-check'].limit_min), ('fin', [], 77))
+        self.assertIn('--search', steps['sweep-prepare'].argv)
+
+    def test_default_suites_do_not_include_sweep(self):
+        self.assertFalse([s for s in suite.plan({'gate', 'bench'}, '/o', 4) if s.name.startswith('sweep-')])
+
+    def test_no_limit_means_no_budget(self):
+        self.assertIsNone(suite.budget_left(100, None))
+        self.assertEqual(suite.budget_left(60, 2), 1.0)
+
+    def test_judge_reads_the_sweep_line_and_the_exit_code(self):
+        self.assertTrue(suite.judge_sweep(0, 'x\nSWEEP OK: done')[0])
+        self.assertEqual(suite.judge_sweep(1, 'SWEEP FAILED: boom'), (False, 'FAILED: boom'))
+        self.assertFalse(suite.judge_sweep(0, 'SWEEP FAILED: boom')[0])
+        self.assertFalse(suite.judge_sweep(0, 'FIN OK: not this suite')[0])
+        self.assertFalse(suite.judge_sweep(1, 'SWEEP OK: but the exit code says no')[0])
+
+
+class SuiteArguments(Fixture):
+    def run_suite(self, *args):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            rc = suite.main(list(args))
+        return rc, buf.getvalue()
+
+    def test_sweep_needs_a_shard_file(self):
+        rc, text = self.run_suite(self.out, '--suites', 'sweep', '--list')
+        self.assertEqual(rc, 2)
+        self.assertIn('--shard', text)
+
+    def test_a_bad_shard_file_stops_the_suite_before_anything_runs(self):
+        self.write_shard([root_cell(case='Z9')])
+        rc, text = self.run_suite(self.out, '--suites', 'sweep', '--shard', self.shard)
+        self.assertEqual(rc, 2)
+        self.assertIn('is refused', text)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_sweep_runs_on_its_own(self):
+        self.write_shard([root_cell()])
+        rc, text = self.run_suite(self.out, '--suites', 'sweep,gate', '--shard', self.shard, '--list')
+        self.assertEqual(rc, 2)
+        self.assertIn('runs on its own', text)
+
+    def test_list_prints_the_steps(self):
+        self.write_shard([root_cell(), l2_cell()])
+        rc, text = self.run_suite(self.out, '--suites', 'sweep', '--shard', self.shard, '--engine', 'python', '--recheck', '--list')
+        self.assertEqual(rc, 0, text)
+        self.assertIn('sweep-002-t14-B1-L6-l2-m0', text)
+        self.assertIn('sweep-check', text)
+        self.assertNotIn('selftest', text)
+
+
+# ---------------------------------------------------------------- the dashboard files
+
+class Dashboard(Fixture):
+    def test_cells_on_one_square_share_it_and_the_square_fills_when_all_are_done(self):
+        _d, cells = sweep.load_shard(self.write_shard([root_cell(t=14, case='A1', L=6, A1=[35]), root_cell(t=14, case='A1', L=6, mask=2, A1=[37]),
+                                                       root_cell()]))
+        steps = suite.plan({'sweep'}, '/o', 2, sweep=dict(shard=self.shard, engine='python', cells=cells, rs_dir=None, recheck=True, check_min=5))
+        folder = os.path.join(self.tmp.name, 'feed')
+        done = {}
+        feed = suite.Feed(folder, steps, done, time.time())
+        feed.start('running')
+        run = get(os.path.join(folder, 'run.json'))
+        self.assertEqual(run['work'], 'program')
+        self.assertEqual(run['cells'], [['A', 14, 1, 6], ['A', 15, 0, 7]])
+        st = get(os.path.join(folder, 'stages.json'))
+        self.assertEqual((st['total'], st['cells'], st['cells_done'], st['shared_cells']), (5, 2, 0, []))
+        done['sweep-prepare'] = {'ok': True, 'sec': 1.0, 'ran': True}
+        feed.begin(steps[1])
+        ck = get(os.path.join(folder, 'ckpt', 'split_A_14_1_6.json'))
+        self.assertEqual((ck['subtasks_done'], len(ck['queue'])), (0, 2))          # two cells of the file on this square
+        done[steps[1].name] = {'ok': True, 'sec': 2.0, 'ran': True}
+        feed.end()
+        self.assertFalse(os.path.exists(os.path.join(folder, 'results.jsonl')))
+        done[steps[2].name] = {'ok': True, 'sec': 2.0, 'ran': True}
+        feed.end()
+        with open(os.path.join(folder, 'results.jsonl')) as f:
+            rows = [json.loads(l) for l in f]
+        self.assertEqual([(r['case'], r['t'], r['delta'], r['L']) for r in rows], [('A', 14, 1, 6)])
+        self.assertFalse(os.path.exists(os.path.join(folder, 'ckpt', 'split_A_14_1_6.json')))
+        self.assertEqual(get(os.path.join(folder, 'stages.json'))['cells_done'], 1)
+
+    def test_a_failed_cell_turns_its_square_red(self):
+        _d, cells = sweep.load_shard(self.write_shard([root_cell()]))
+        steps = suite.plan({'sweep'}, '/o', 2, sweep=dict(shard=self.shard, engine='python', cells=cells, rs_dir=None, recheck=False, check_min=5))
+        folder = os.path.join(self.tmp.name, 'feed')
+        done = {s.name: {'ok': True, 'sec': 1.0, 'ran': True} for s in steps}
+        done[steps[-1].name]['ok'] = False
+        feed = suite.Feed(folder, steps, done, time.time())
+        feed.start('running')
+        self.assertEqual(get(os.path.join(folder, 'stages.json'))['failed_cells'], ['A|15|0|7'])
+
+
+# ---------------------------------------------------------------- prepare and the pins
+
+class Prepare(Fixture):
+    def test_pins_record_the_shard_the_checker_the_engine_and_the_versions(self):
+        put(os.path.join(self.tmp.name, 'win.json'), {'t=15 A0 L=7': {'alive': {'0': [49, 50]}}})
+        self.write_shard([root_cell()], windows='win.json')
+        with mock.patch.dict(os.environ, {'CERTSEARCH_SEED': '0'}):
+            rc, text = self.prepare('python')
+        self.assertEqual(rc, 0, text)
+        self.assertIn('SWEEP OK: 1 cells; engine python', text.strip().splitlines()[-1])
+        pins = get(os.path.join(self.out, 'pins.json'))
+        self.assertEqual(pins['shard_sha256'], fin.sha256(self.shard))
+        self.assertEqual(pins['windows_sha256'], fin.sha256(os.path.join(self.tmp.name, 'win.json')))
+        self.assertEqual(pins['certify2_sha256'], fin.sha256(os.path.join(CUTS, 'certify2.py')))
+        self.assertEqual(pins['engine'], 'python')
+        self.assertIsNone(pins['binary'])
+        self.assertEqual(pins['switches'], {'passed_to_the_search': {}, 'removed_from_the_runner': {'CERTSEARCH_SEED': '0'}})
+        for k in ('numpy', 'scipy', 'python', 'commit', 'maxnodes', 'push_suffix'):
+            self.assertIn(k, pins)
+        self.assertEqual(pins['status'], 'computed, unreviewed')
+        for f in ('rootgen.py', 'certify2.py', 'recheck.py'):
+            self.assertTrue(os.path.exists(os.path.join(sweep.lib(self.out), f)), f)
+        self.assertTrue(os.path.exists(os.path.join(self.out, 'sweep', 'windows.json')))
+
+    def test_another_shard_file_in_the_same_output_folder_is_refused(self):
+        self.write_shard([root_cell()])
+        self.assertEqual(self.prepare('python')[0], 0)
+        self.assertEqual(self.prepare('python')[0], 0)                       # the same file again is fine
+        self.write_shard([root_cell(A1=[51])])
+        rc, text = self.prepare('python')
+        self.assertEqual(rc, 1)
+        self.assertIn('use a new output folder', text)
+
+    def test_a_bad_shard_or_engine_fails(self):
+        self.write_shard([root_cell(L='7')])
+        rc, text = self.prepare('python')
+        self.assertEqual(rc, 1)
+        self.assertIn('is refused', text)
+        self.write_shard([root_cell()])
+        self.assertIn('rust or python', self.prepare('perl')[1])
+        self.assertEqual(run_main('prepare', self.out, '--shard', self.shard, '--engine', 'rust')[0], 1)        # no binary
+
+    @unittest.skipUnless(POSIX, 'the stand-in binary is a script')
+    def test_the_rust_binary_is_pinned(self):
+        self.write_shard([root_cell()])
+        rc, text = self.prepare('rust')
+        self.assertEqual(rc, 0, text)
+        self.assertIn('(pinned)', text)
+        pins = get(os.path.join(self.out, 'pins.json'))
+        self.assertEqual(pins['binary'], {'path': self.binary, 'sha256': fin.sha256(self.binary)})
+
+    @unittest.skipUnless(POSIX, 'the stand-in binary is a script')
+    def test_a_binary_that_fails_its_selftest_stops_prepare_and_no_other_engine_runs(self):
+        self.write_shard([root_cell()])
+        put(self.binary, '#!/bin/sh\necho broken\nexit 1\n')
+        os.chmod(self.binary, 0o755)
+        rc, text = self.prepare('rust')
+        self.assertEqual(rc, 1)
+        self.assertIn('other engine was not tried', text)
+
+
+# ---------------------------------------------------------------- one cell
+
+@unittest.skipUnless(POSIX, 'the stand-in binary is a script')
+class Cells(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.write_shard([root_cell(A1=[49, 50, 52]), root_cell(case='B0', A1=[44], sets=['c5,c7', 'c5,c7,c11', 'c8']),
+                          l2_cell(classes=['10', '11'], sets=['c5,c7', 'c8'], maxnodes=1234)])
+        rc, text = self.prepare('rust')
+        self.assertEqual(rc, 0, text)
+
+    def calls(self, n):
+        with open(os.path.join(self.cdir(n), 'root', 'drive2_calls.log')) as f:
+            return [json.loads(l) for l in f]
+
+    def test_a_root_cell_runs_the_driver_on_its_own_windows_and_is_marked_finished(self):
+        rc, text = run_main('cell', self.out, '--cell', '1', '--workers', '3')
+        self.assertEqual(rc, 0, text)
+        (c,) = self.calls(1)
+        rd = os.path.join(self.cdir(1), 'root')
+        self.assertEqual(c['argv'], [sweep.lib(self.out), os.path.join(self.cdir(1), 'windows.json'), rd, '3', 'c5,c7', '7'])
+        self.assertEqual(c['windows']['t=15 A0 L=7']['alive'], {'0': [49, 50, 52]})
+        self.assertEqual((c['t'], c['binary'], c['knobs']), (15, self.binary, []))
+        self.assertTrue(os.path.exists(os.path.join(rd, 'root_t15_A0_L7_m0_c11_49_50.res.json')))
+        self.assertTrue(os.path.exists(os.path.join(rd, 'root_t15_A0_L7_m0_c11_52_52.res.json')))
+        marker = get(os.path.join(self.cdir(1), 'cell.json'))
+        self.assertEqual(marker['jobs'], len(sweep.root_names(get(os.path.join(self.out, 'sweep', 'sweep.json'))['cells'][0])))
+        self.assertIn('not checked here', marker['status'])
+        self.assertNotIn('push_args.json', os.listdir(rd))                      # one set: no retry
+
+    def test_a_finished_cell_is_skipped(self):
+        self.assertEqual(run_main('cell', self.out, '--cell', '1')[0], 0)
+        rc, text = run_main('cell', self.out, '--cell', '1')
+        self.assertEqual(rc, 0, text)
+        self.assertIn('already finished', text)
+        self.assertEqual(len(self.calls(1)), 1)                                 # the driver did not run again
+
+    def test_later_sets_retry_the_survivors_with_push(self):
+        with mock.patch.dict(os.environ, {'STUB_SURVIVE': '44'}):
+            rc, text = run_main('cell', self.out, '--cell', '2', '--workers', '2')
+        self.assertEqual(rc, 0, text)
+        rd = os.path.join(self.cdir(2), 'root')
+        a = get(os.path.join(rd, 'push_args.json'))
+        self.assertEqual(a['argv'], [sweep.lib(self.out), rd, '2', '15', '7', '200000', 'c5,c7,c11;c8'])
+        self.assertEqual((a['suffix'], a['lmax']), ('w', '7'))
+        marker = get(os.path.join(self.cdir(2), 'cell.json'))
+        self.assertTrue(marker['folders']['root']['survivors_of_the_first_set'])
+        self.assertTrue(marker['folders']['root']['excluded_by_a_later_set'])
+
+    def test_a_level2_cell_runs_every_class_and_a1_once_per_set(self):
+        rc, text = run_main('cell', self.out, '--cell', '3', '--workers', '2')
+        self.assertEqual(rc, 0, text)
+        for folder in ('l2', 'l2_set2'):
+            names = sorted(f for f in os.listdir(os.path.join(self.cdir(3), folder)) if f.endswith('.res.json'))
+            self.assertEqual(names, ['l2_t14_B1_L6_m0_c10_31.res.json', 'l2_t14_B1_L6_m0_c11_31.res.json'], folder)
+        r = get(os.path.join(self.cdir(3), 'l2_set2', 'l2_t14_B1_L6_m0_c10_31.res.json'))
+        self.assertEqual((r['groups'], r['maxnodes'], r['binary']), (['c8'], 1234, self.binary))
+        self.assertIn('engine: rust certsearch', text)
+
+    def test_a_driver_that_fails_leaves_the_cell_unfinished(self):
+        with mock.patch.dict(os.environ, {'STUB_FAIL': '1'}):
+            rc, text = run_main('cell', self.out, '--cell', '1')
+        self.assertEqual(rc, 1)
+        self.assertIn('SWEEP FAILED', text)
+        self.assertFalse(os.path.exists(os.path.join(self.cdir(1), 'cell.json')))
+
+    def test_a_missing_result_file_leaves_the_cell_unfinished(self):
+        with mock.patch.dict(os.environ, {'STUB_SKIP': 'root_t15_A0_L7_m0_c11_52_52'}):
+            rc, text = run_main('cell', self.out, '--cell', '1')
+        self.assertEqual(rc, 1)
+        self.assertIn('without 1 of its result files', text)
+        self.assertFalse(os.path.exists(os.path.join(self.cdir(1), 'cell.json')))
+
+    def test_crashed_jobs_fail_the_step_but_the_driver_did_finish(self):
+        with mock.patch.dict(os.environ, {'STUB_CRASH': "RuntimeError('boom')"}):
+            rc, text = run_main('cell', self.out, '--cell', '1')
+        self.assertEqual(rc, 1)
+        self.assertIn('ended with an error', text)
+        self.assertTrue(get(os.path.join(self.cdir(1), 'cell.json'))['crashed'])
+
+    def test_a_node_limit_is_not_a_crash(self):
+        with mock.patch.dict(os.environ, {'STUB_CRASH': 'node budget exhausted'}):
+            self.assertEqual(run_main('cell', self.out, '--cell', '1')[0], 0)
+
+    def test_the_time_budget_stops_the_cell_removes_cut_off_files_and_leaves_it_unfinished(self):
+        with mock.patch.dict(os.environ, {'STUB_SLEEP': '60'}):
+            rc, text = run_main('cell', self.out, '--cell', '1', '--budget-min', '0.02')
+        self.assertEqual(rc, 0, text)
+        last = text.strip().splitlines()[-1]
+        self.assertTrue(last.startswith('SWEEP OK:') and 'PARTIAL' in last, last)
+        rd = os.path.join(self.cdir(1), 'root')
+        self.assertFalse([f for f in os.listdir(rd) if f.endswith('.jsonl')])        # clean_partial.py removed the cut-off file
+        self.assertFalse(os.path.exists(os.path.join(self.cdir(1), 'cell.json')))
+        rc, text = run_main('cell', self.out, '--cell', '1', '--budget-min', 'none')      # started again with time: it finishes
+        self.assertEqual(rc, 0, text)
+        self.assertTrue(os.path.exists(os.path.join(self.cdir(1), 'cell.json')))
+
+    def test_a_used_up_budget_skips_the_cell_as_partial(self):
+        rc, text = run_main('cell', self.out, '--cell', '1', '--budget-min', '0')
+        self.assertEqual(rc, 0, text)
+        self.assertIn('PARTIAL', text)
+        self.assertFalse(os.path.exists(os.path.join(self.cdir(1), 'root')))
+
+    def test_a_cell_number_outside_the_file_fails(self):
+        self.assertEqual(run_main('cell', self.out, '--cell', '4')[0], 1)
+
+    def test_stopping_a_cell_stops_its_driver_and_a_restart_finishes_it(self):
+        env = dict(os.environ, STUB_SLEEP='120')
+        p = subprocess.Popen([sys.executable, os.path.join(CS, 'sweep.py'), 'cell', self.out, '--cell', '1'], env=env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        pidfile = os.path.join(self.cdir(1), 'root', 'drive2_pid')
+        try:
+            end = time.time() + 30
+            while time.time() < end and not (os.path.exists(pidfile) and os.path.getsize(pidfile)):
+                time.sleep(0.1)
+            self.assertTrue(os.path.exists(pidfile), 'the stand-in driver did not start')
+            with open(pidfile) as f:
+                driver = int(f.read())
+            p.send_signal(signal.SIGTERM)                                   # what the suite sends a step it stops
+            self.assertEqual(p.wait(timeout=60), 128 + signal.SIGTERM)
+            end = time.time() + 10
+            while time.time() < end and alive(driver):
+                time.sleep(0.1)
+            self.assertFalse(alive(driver), 'the driver is still running')
+        finally:
+            if p.poll() is None:
+                p.kill()
+        self.assertFalse(os.path.exists(os.path.join(self.cdir(1), 'cell.json')))
+        rc, text = run_main('cell', self.out, '--cell', '1')
+        self.assertEqual(rc, 0, text)
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    try:                                    # a zombie that has not been reaped yet is not running
+        with open('/proc/%d/stat' % pid) as f:
+            return f.read().rsplit(')', 1)[1].split()[0] != 'Z'
+    except OSError:
+        return True
+
+
+# ---------------------------------------------------------------- the exact re-check
+
+class Check(Fixture):
+    LINE = 'groups 1; certificates: %d checked, %d failed; root claims: 0 checked, 0 uncovered; leaf claims: 0 checked, 0 uncovered'
+
+    def setUp(self):
+        super().setUp()
+        self.write_shard([root_cell()])
+        rc, text = self.prepare('python')
+        self.assertEqual(rc, 0, text)
+        self.folder = os.path.join(self.cdir(1), 'root')
+        put(os.path.join(self.folder, 'root_t15_A0_L7_m0_c11_49_50.jsonl'), '{"leaf": 1}\n')
+        put(os.path.join(self.folder, 'root_t15_A0_L7_m0_c11_49_50.res.json'), {'leaves': 3, 'excluded': [49, 50]})
+
+    def recheck_says(self, line, code=0, sha=None):
+        sha = sha or fin.sha256(os.path.join(CUTS, 'certify2.py'))
+        put(os.path.join(sweep.lib(self.out), 'recheck.py'),
+            'import sys\nprint("certify2.py sha256 %s")\nprint(%r)\nsys.exit(%d)\n' % (sha, line, code))
+        return run_main('check', self.out)
+
+    def test_a_clean_check_writes_its_result_next_to_the_files(self):
+        rc, text = self.recheck_says(self.LINE % (3, 0))
+        self.assertEqual(rc, 0, text)
+        self.assertIn('3 certificates checked, 0 failed (certificates only, no claims)', text)
+        v = get(os.path.join(self.folder, 'recheck.json'))
+        self.assertEqual((v['certificates'], v['failed'], v['rc']), (3, 0, 0))
+        self.assertIn('none is checked', v['note'])
+        self.assertEqual(get(os.path.join(self.out, 'sweep', 'recheck.json'))['certificates'], 3)
+
+    def test_a_failed_certificate_fails(self):
+        self.assertEqual(self.recheck_says(self.LINE % (3, 1))[0], 1)
+
+    def test_a_nonzero_exit_or_no_summary_fails(self):
+        self.assertEqual(self.recheck_says(self.LINE % (3, 0), code=1)[0], 1)
+        self.assertEqual(self.recheck_says('RESULT: all certificates passed')[0], 1)
+
+    def test_no_certificate_checked_where_the_results_name_some_fails(self):
+        rc, text = self.recheck_says(self.LINE % (0, 0))
+        self.assertEqual(rc, 1)
+        self.assertIn('no certificate was checked', text)
+
+    def test_another_checker_than_the_one_prepared_fails(self):
+        rc, text = self.recheck_says(self.LINE % (3, 0), sha='0' * 64)
+        self.assertEqual(rc, 1)
+        self.assertIn('not the one prepared', text)
+
+    def test_no_certificate_files_fails(self):
+        os.remove(os.path.join(self.folder, 'root_t15_A0_L7_m0_c11_49_50.jsonl'))
+        rc, text = run_main('check', self.out)
+        self.assertEqual(rc, 1)
+        self.assertIn('no certificate files', text)
+
+
+# ---------------------------------------------------------------- the whole suite
+
+@unittest.skipUnless(POSIX, 'the stand-in binary is a script')
+class WholeSuite(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.write_shard([root_cell(), l2_cell()])
+        self.feed = os.path.dirname(self.out)
+        put(os.path.join(self.feed, 'program.json'), {'sha': 'a' * 40})          # what the program runner leaves
+
+    def args(self, *more):
+        return [self.out, '--suites', 'sweep', '--engine', 'rust', '--search', self.binary, '--rs-dir', self.rs,
+                '--shard', self.shard, '--workers', '2'] + list(more)
+
+    def run_suite(self, *more):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = suite.main(self.args(*more))
+        return rc, buf.getvalue()
+
+    def rows(self):
+        with open(os.path.join(self.out, 'rows.jsonl')) as f:
+            return [json.loads(l)['name'] for l in f]
+
+    def test_a_run_writes_rows_pins_and_the_dashboard_and_a_restart_skips_what_is_done(self):
+        rc, text = self.run_suite()
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(self.rows(), ['selftest', 'sweep-prepare', 'sweep-001-t15-A0-L7-root-m0', 'sweep-002-t14-B1-L6-l2-m0'])
+        summary = get(os.path.join(self.out, 'summary.json'))
+        self.assertEqual((summary['verdict'], summary['incomplete'], summary['commit']), ('PASSED', [], 'a' * 40))
+        self.assertEqual(get(os.path.join(self.out, 'pins.json'))['commit'], 'a' * 40)
+        run = get(os.path.join(self.feed, 'run.json'))
+        self.assertEqual((run['work'], run['cells']), ('program', [['A', 15, 0, 7], ['B', 14, 1, 6]]))
+        st = get(os.path.join(self.feed, 'stages.json'))
+        self.assertEqual((st['result'], st['done'], st['total'], st['cells_done']), ('passed', 4, 4, 2))
+        with open(os.path.join(self.feed, 'results.jsonl')) as f:
+            self.assertEqual(len(f.readlines()), 2)
+        rc, text = self.run_suite()                                             # PISOT_RESUME: everything has a row
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(len(self.rows()), 4)
+        self.assertIn('4 already have a row', text)
+
+    def test_with_recheck_the_check_runs_last_over_every_folder(self):
+        self.assertEqual(self.run_suite()[0], 0)
+        # a stand-in checker (the real certify2.py would refuse the stand-in certificates), then the same run with --recheck:
+        # only the new step runs
+        sha = fin.sha256(os.path.join(CUTS, 'certify2.py'))
+        put(os.path.join(sweep.lib(self.out), 'recheck.py'),
+            'import sys\nprint("certify2.py sha256 %s")\nprint("groups 1; certificates: 2 checked, 0 failed; root claims: 0 checked, '
+            '0 uncovered; leaf claims: 0 checked, 0 uncovered")\n' % sha)
+        rc, text = self.run_suite('--recheck')
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(self.rows()[-1], 'sweep-check')
+        self.assertEqual(get(os.path.join(self.out, 'summary.json'))['verdict'], 'PASSED')
+        total = get(os.path.join(self.out, 'sweep', 'recheck.json'))
+        self.assertEqual((total['folders'], total['certificates']), (2, 4))           # the root folder and the level-2 folder
+
+    def test_a_budget_that_runs_out_leaves_the_cells_without_a_row_and_lists_them_as_incomplete(self):
+        with mock.patch.dict(os.environ, {'STUB_SLEEP': '60'}):
+            rc, text = self.run_suite('--limit-min', '0.03')
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(self.rows(), ['selftest', 'sweep-prepare'])
+        summary = get(os.path.join(self.out, 'summary.json'))
+        self.assertEqual(summary['incomplete'], ['sweep-001-t15-A0-L7-root-m0', 'sweep-002-t14-B1-L6-l2-m0'])
+        self.assertEqual(summary['verdict'], 'PASSED')
+        self.assertIn('SEARCH INCOMPLETE', text)
+        self.assertGreater(get(os.path.join(self.out, 'budget_spent.json'))['sec'], 0)
+        self.assertFalse(os.path.exists(os.path.join(self.feed, 'results.jsonl')))
+
+    def test_a_stopped_suite_exits_75_and_a_restart_skips_the_finished_cell(self):
+        self.write_shard([root_cell(), root_cell(A1=[55])])
+        env = dict(os.environ, STUB_SLEEP='120', STUB_SLEEP_LO='55')          # only the second cell's driver hangs
+        log = os.path.join(self.tmp.name, 'suite.log')
+        second = os.path.join(self.out, 'sweep', 'cells', '002-t15-A0-L7-root-m0', 'root', 'drive2_pid')
+        with open(log, 'w') as lf:
+            p = subprocess.Popen([sys.executable, os.path.join(CS, 'suite.py')] + self.args(), env=env, stdout=lf, stderr=subprocess.STDOUT)
+        try:
+            end = time.time() + 60
+            while time.time() < end and not (os.path.exists(second) and os.path.getsize(second)):
+                time.sleep(0.1)
+            self.assertTrue(os.path.exists(second), 'the second cell did not start')
+            with open(second) as f:
+                driver = int(f.read())
+            p.send_signal(signal.SIGTERM)                                         # what job.py stop sends
+            self.assertEqual(p.wait(timeout=120), suite.EXIT_STOPPED)
+            end = time.time() + 10
+            while time.time() < end and alive(driver):
+                time.sleep(0.1)
+            self.assertFalse(alive(driver), 'the driver is still running')
+        finally:
+            if p.poll() is None:
+                p.kill()
+        self.assertEqual(self.rows(), ['selftest', 'sweep-prepare', 'sweep-001-t15-A0-L7-root-m0'])
+        self.assertEqual(get(os.path.join(self.feed, 'stages.json'))['result'], 'stopped')
+        rc, text = self.run_suite()                                               # started again: the finished cell is skipped
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(self.rows(), ['selftest', 'sweep-prepare', 'sweep-001-t15-A0-L7-root-m0', 'sweep-002-t15-A0-L7-root-m0'])
+        self.assertIn('3 already have a row', text)
+
+if __name__ == '__main__':
+    unittest.main()

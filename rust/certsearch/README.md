@@ -378,6 +378,84 @@ What it does not show:
 
 Tests: `python3 -m unittest analysis.test_certsearch_compare` (stand-in binary, drivers and gen/ folder; the engine choice, the time budget and the report are tested).
 
+### The sweep run (`--suites sweep`)
+
+This runs the certificate search on a list of cells that you write down in a file, for any t.\
+It is the program for stages 1 and 2 of the t=14 and t=15 plan (PR #234): one job per node, each with its own list.\
+It is not in the default suites and runs on its own:
+
+```
+git push origin HEAD:runs/sweep-s1-a        # the code and the shard file; never merged
+python3 cluster/ops/job.py start sweep-s1-a --code runs/sweep-s1-a --node gcs-cent1 \
+    --workdir rust/certsearch --program "suite.py {out} --workers {workers} --suites sweep \
+    --shard data/SHARD_FILE.json --recheck" --pip numpy==VERSION scipy==VERSION \
+    --what "This run is the first part of stage one of the plan for fourteen and fifteen roots. It searches the nearly closed squares again with the faster search program, on one machine." \
+    --learn "We will learn which of these nearly closed squares the faster search can finish, and how long one machine needs for them. Every certificate it writes is checked again later before it counts." \
+    --series "Stage one of the plan for fourteen and fifteen roots, with one run per machine."
+```
+
+`--shard` is a path from `--workdir`, so the shard file goes on the `runs/` branch.\
+The `--pip` versions are placeholders: pin the ones the nodes use, as `docs/JOBS.md` says.\
+The three texts passed `cluster/run_about.py`.
+
+**The shard file** is one node's work, in JSON.\
+The program does not split work between nodes; you write one file per node.\
+The full format is at the top of `sweep.py`; in short:
+
+- `"v": 1` and `"cells"`, a list searched in its order; optional `"note"` and `"windows"` (a windows file whose sha256 is pinned and in which every branch must be alive).
+- Each cell has `t`, `case`, `L`, `level` (`root` or `level2`), `A1` (a list, or `{"lo": a, "hi": b}`) and `sets` (polynomial sets such as `"c5,c7"`).
+- `mask` is optional for a root cell (absent means all 8 masks) and required for a level-2 cell.
+- A level-2 cell may give `classes` (default: every admissible class of the mask) and `maxnodes` (default 200000, as `ops/fin2.sh`).
+
+The file is refused before anything runs if it has an unknown key or a missing one.\
+It is also refused for a value the drivers cannot take (an A_1 outside `certify2.a1_range`, an unknown polynomial group, a class that is not admissible), or for two cells on the same branch.\
+`python3 sweep.py validate FILE` checks a file and lists its cells, without running anything.
+
+**What one cell runs.**\
+A root cell runs `drive2.py` on a windows file cut down to the cell, with the first set.\
+If the cell names more sets, `push.py` then retries the cell's survivors with them, in order, with a node limit of 200000 and the file suffix `_w`.\
+A level-2 cell runs the level-2 driver's `job()` on every mask, class and A_1 of the cell, once per set: the first set writes to `l2/`, set k to `l2_set<k>/`.
+
+The steps, one after another:
+
+- `selftest`: the binary's own selftest (not with `--engine python`).
+- `sweep-prepare`: checks the shard file, copies one `rootgen.py`, `certify2.py` and `recheck.py`, checks the engine and writes `pins.json`.
+- `sweep-NNN-...`: one step per cell, named after its number and the cell, for example `sweep-001-t15-A0-L7-root-m0`.
+- `sweep-check` (only with `--recheck`): `recheck.py`, which is `certify2.py`, over every folder of certificates.
+
+**Finished cells and restarts.**\
+A cell is finished when its drivers exited 0 and every result file it needs exists; then `cells/<id>/cell.json` is written under a temporary name and renamed.\
+A finished cell is never run again, and a restarted run (`PISOT_RESUME=1`) skips every step that has a row.\
+Inside a cell the drivers skip the jobs whose result file exists, so a stopped cell goes on from its last finished job.
+
+**The engine and the pins.**\
+The engine works as in the fin run: Rust by default, the binary pinned to its sha256, the other engine never tried, and every `CERTSEARCH_*` switch removed from the runner's environment.\
+`{out}/pins.json` records the commit, the engine, the binary and its sha256, the switches, the numpy and scipy versions, and the sha256 of the shard file, the windows file and `certify2.py`.
+
+**The time limit and stopping.**\
+Without `--limit-min` a cell has no time limit.\
+With it, the cells share the minutes as the fin search steps do; a cell the limit stops has its cut-off files removed, gets no row and no `cell.json`, and `summary.json` lists it as `incomplete`.\
+A stop (`job.py stop`) stops the cell's whole process tree and exits 75; started again, the run skips the finished cells.
+
+**Dashboard.**\
+Each cell of the file is a square of the grid (case, t, delta, L), active from its start and done when its step has a row.\
+Several cells can fall on one square (two masks, or root and level 2); the square is done when all of them are.\
+The box shows the step now, the steps done of all, and the time.
+
+What it does not do:
+
+- **It writes no claims and decides nothing.**\
+  It writes what the drivers write: certificates and result files with survivors.\
+  Claims come later from `collect.py`, over the merged results of all nodes, as the plan says.
+- **`--recheck` checks certificates only.**\
+  With no claims there is nothing else to check, so a pass says each certificate is valid, not that any branch is closed.
+- **The result files of different sets of a root cell share one folder** (`push.py`'s suffix keeps them apart), but level-2 folders of different sets do not merge by name: keep them apart when merging.
+- **The example shard file is an example.**\
+  `data/sweep_example_stage1.json` lists the stage 1 cells of the plan in its order, from the tables in `analysis/root_coordinate_cuts/certs/`.\
+  Its polynomial sets are placeholders, and its level-2 cells search every admissible class, also classes the root search may have closed already.
+
+Tests: `python3 -m unittest analysis.test_certsearch_sweep` (stand-in binary and drivers; the shard file, resume, time limit, stop, pins, re-check and dashboard files are tested; 18 of the 51 tests need POSIX).
+
 Left from the earlier list:
 
 - [x] **Harness: a run type for an external tool.**\
