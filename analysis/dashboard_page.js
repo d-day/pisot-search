@@ -97,9 +97,9 @@ for (const step of steps) {
     status: { local: el('statusLocal').textContent, host: el('hostLine').textContent,
       ora: el('statusOra').textContent, orb: el('statusOrb').textContent },
     cards: Object.fromEntries(['gcp', 'aws', 'ora', 'orb', 'local'].map(p => [p, Object.fromEntries(
-      ['Host', 'Work', 'WorkSub', 'Cost', 'Elapsed', 'Total', 'TotalHours', 'NodesRow'].map(k => [k,
+      ['Host', 'Work', 'WorkSub', 'Cost', 'Elapsed', 'Idle', 'Total', 'TotalHours', 'NodesRow'].map(k => [k,
         k === 'NodesRow' ? el(p + k).innerHTML : el(p + k).textContent]).concat(
-      [['offline', el('card' + p[0].toUpperCase() + p.slice(1)).classList.contains('offline')]]))])),
+      [['idleShown', !el(p + 'Idle').classList.contains('hidden')], ['offline', el('card' + p[0].toUpperCase() + p.slice(1)).classList.contains('offline')]]))])),
     orch: { html: el('orchState').innerHTML, title: el('orchBar').title,
       cls: ['live', 'stale', 'alert'].filter(c => el('orchBar').classList.contains(c)) },
     short: (step.short || []).map(page.fmtShort),
