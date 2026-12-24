@@ -296,7 +296,17 @@ What the drivers do when something goes wrong (reviewed 2026-12-24, tests in `an
 - **The binary dies with its driver.** It runs in its own process group and is killed on SIGTERM or SIGINT of the driver (what `pkill -f drive2.py` sends in `close.sh`), and on Linux also when the driver is killed with SIGKILL.
 - **A crash leaves no cut-off file.** If the binary dies before it writes its result, the driver deletes the job's certificate file and writes an error record that claims nothing. Without that, `clean_partial.py` kept the file because a result record existed, and its last line could be cut off.
 - **Every driver prints one line at start:** the binary, its sha256 and every `CERTSEARCH_*` and `T14CUTS_*` setting that is set. A switch that is not listed has its default.
-- **`redo_errors.py` follows `T14CUTS_ENGINE`** (`python`, the default, or `rust`; anything else is refused), so a redo uses the engine that made the files. With `rust` it takes the drivers from `T14CUTS_RS_DIR`, default `rust/certsearch/drivers`.
+- **One switch, `T14CUTS_ENGINE`, read only in `analysis/root_coordinate_cuts/gen/engine.py`.**
+  - `rust` is the default (unset or empty counts as `rust`); `python` runs the Python search; anything else is refused.
+  - `fin.sh`, `fin2.sh`, `close.sh` and `redo_errors.py` ask `engine.py`; the commands in `ops/jobs.md` go through `engine.py run`.
+  - **It fails closed.** If the engine asked for cannot be used, nothing runs, and the other engine does not run instead.
+    For Rust that means: no driver folder or a driver missing, no binary, a binary that is not executable, a binary whose sha256 is not its pin, or a binary whose `selftest` fails.
+  - **The pin** is `T14CUTS_RS_SHA256`, or a file `certsearch.sha256` next to the binary, which `deploy.sh` writes from the sha256 of the local binary.
+    Without a pin the engine line says "not pinned".
+  - **The Rust files** are looked for in `T14CUTS_RS_DIR`, then `~/t14port/drivers`, then `rust/certsearch/drivers` of the checkout.
+  - To redo jobs of a folder that the Python search made, set `T14CUTS_ENGINE=python`.
+  - The switch does not judge exclusions: `certify2.py` (`recheck.py`) does that for either engine.
+  - Tests: `python3 -m unittest analysis.test_certsearch_engine`.
 
 The static binary of 2026-12-23 has sha256
 `324a6459ca6628615a128c17c0bea80c791f35bc22bca5b7ccd354c4fea95486`. It is on no node.

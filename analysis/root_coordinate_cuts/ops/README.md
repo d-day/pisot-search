@@ -20,6 +20,7 @@ next to the node's own service, and touch nothing under `/opt/pisot`.
 | `PORT_BRIEF.md` | hand-over brief for a Rust port of the checker and then the search |
 | `q.sh`, `put.sh` | lighter variants of `node_do.sh`: run a script / copy the code over plain ssh with a cached address |
 | `jobs.md` | the command for each step |
+| `../gen/engine.py` | the one place that picks the search engine (`T14CUTS_ENGINE`, Rust by default, Python when asked); `fin.sh`, `fin2.sh`, `close.sh` and `redo_errors.py` ask it; stops if the engine cannot be used, never falls back |
 
 ## One run, start to finish
 
