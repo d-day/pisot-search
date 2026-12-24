@@ -4,7 +4,8 @@
 //     "steps": [{"now": ms, "gcp": feed, "aws": {tag: feed}, "local": feed,
 //     "hover": run id, "notes": test_notes.json, "pulse": feed,
 //     "ora": {tag: feed}, "orch": status_orchestrator.json, "oraconfig": status_oci_config.json,
-//     "disable": [provider keys the user switches off before this render]}, ...]}
+//     "disable": [provider keys the user switches off before this render],
+//     "proposed": true to press the Proposed exclusions toggle before this render}, ...]}
 // hover: the mouse goes onto that run's about button after the render
 // pulse: laid over the gcp feed, as from the relay
 // prints one JSON line per step: rows of the grid with each cell's classes.
@@ -38,7 +39,7 @@ const document = { hidden: true, body: Object.assign(el('body'), { getBoundingCl
   createElement: () => el('new') };
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, withPulse, fmtShort, disabledProviders, setOracleConfig };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, withPulse, fmtShort, disabledProviders, setOracleConfig, setProposedExclusions };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate, async () => ({ ok: false }),
   () => 0, () => 0, () => {}, class {}, 1400, 900, {});
@@ -47,6 +48,7 @@ for (const step of steps) {
   NOW = step.now;
   for (const k of Object.keys(stored)) delete stored[k];  // stored: this step's writes only
   page.setTestNotes(step.notes);
+  page.setProposedExclusions(!!step.proposed, false);  // the toggle's state before this render, off unless asked
   if ('oraconfig' in step) page.setOracleConfig(step.oraconfig);  // the status_oci_config.json the poll would fetch
   for (const k of step.disable || []) page.disabledProviders.add(k);  // as the switch's change handler does
   if (step.pulse) step.gcp = page.withPulse(step.gcp, step.pulse);
@@ -86,7 +88,7 @@ for (const step of steps) {
       .matchAll(/<\/span>(\w+) <b>(\d+)<\/b>/g)].map(m => [m[1], Number(m[2])])),
     kpi: { done: el('kpiDone').textContent, surv: el('kpiSurv').title, speed: el('kpiNps').textContent },
     eta: { rows: el('etaRows').innerHTML, table: el('bEtaBody').innerHTML,
-      t12: ['bT12Wall', 'bT12Sub', 'bT12Core', 'bT12Cost'].map(i => el(i).textContent) },
+      t12: ['bT12Wall', 'bT12Sub', 'bT12Core', 'bT12Cost'].map(i => el(i).textContent), foot: el('etaFoot').innerHTML },
     switches: Object.fromEntries(['gcp', 'aws', 'ora', 'orb', 'local'].map(k => [k, {
       on: !page.disabledProviders.has(k),
       card: !el('card' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden'),
