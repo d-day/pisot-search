@@ -10,6 +10,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -213,13 +214,61 @@ class ShardFile(Fixture):
         self.assertEqual(got, [list(c) for c in C.classes('B0', 0) if C.rules('B0', 0, {}, c) is not None])
 
     def test_the_example_file_is_valid_and_follows_the_plan(self):
+        """Every cell of the example, in order, against the branches rebuilt here from the tables it names."""
         _doc, cells = sweep.load_shard(EXAMPLE)
-        self.assertEqual(len(cells), 85)
-        self.assertEqual(cells[0]['id'], '001-t15-A0-L7-root-m0')
-        self.assertEqual(sum(len(c['A1']) for c in cells[:3]), 10)               # t=15 L=7: 10 branches
-        self.assertEqual(sum(len(c['A1']) for c in cells[4:9]), 19)              # t=14 L=6: 19 branches
-        self.assertEqual({c['level'] for c in cells[29:]}, {'level2'})
         self.assertIn('EXAMPLE', get(EXAMPLE)['note'])
+        sys.path.insert(0, CUTS)
+        import certify2 as C
+        certs = os.path.join(CUTS, 'certs')
+        t15 = get(os.path.join(certs, 'aws-west2', 'table_t15.json'))
+        t14 = get(os.path.join(certs, 'gcs-cent1', 'table_t14_full.json'))
+        l2 = get(os.path.join(certs, 'gcs-cent1', 'table_l2_t14.json'))
+        want = []                       # (t, case, L, level, mask, A1, classes or None, number of sets)
+
+        def root(table, t, L, case):
+            for m in sorted(table['%d %s' % (L, case)]['per_mask'], key=int):
+                want.append((t, case, L, 'root', int(m), sorted(table['%d %s' % (L, case)]['per_mask'][m]), None, 4))
+        for case in ('A0', 'A1', 'B0'):
+            root(t15, 15, 7, case)
+        root(t14, 14, 7, 'A0')
+        for case in ('A0', 'A1', 'B0', 'B1'):
+            root(t14, 14, 6, case)
+        for L in (6, 5, 4, 3, 2):
+            for case in ('A0', 'A1', 'B0', 'B1'):
+                lo, hi = C.a1_range(15, case, L)
+                want.append((15, case, L, 'root', None, list(range(lo, hi + 1)), None, 1))
+        done_l2 = {(r['L'], r['case'], r['mask'], r['A1']) for r in l2 if r['note'] == []}        # level 2 finished there
+
+        def level2(L):
+            for case in ('A0', 'A1', 'B0', 'B1'):
+                pm = t14['%d %s' % (L, case)]['per_mask']
+                for m in sorted(pm, key=int):
+                    left = sorted(a for a in pm[m] if (L, case, int(m), a) not in done_l2)
+                    if left:
+                        every = sorted([list(c) for c in C.classes(case, int(m)) if C.rules(case, int(m), {}, c) is not None])
+                        want.append((14, case, L, 'level2', int(m), left, every, 1))
+        level2(4)
+        # the L=5 group: the level-2 branches of L=5 that did not finish, with the classes their note names
+        l5 = {}
+        for r in l2:
+            if r['L'] == 5 and r['note']:
+                cls = sorted([int(i), int(j)] for i, j in re.findall(r'\((\d), (\d)\)', r['note'][0]))
+                l5.setdefault((r['case'], r['mask'], json.dumps(cls)), []).append(r['A1'])
+        for (case, m, cls), a1 in l5.items():
+            want.append((14, case, 5, 'level2', m, sorted(a1), json.loads(cls), 1))
+        level2(3)
+        level2(2)
+        got = [(c['t'], c['case'], c['L'], c['level'], c['mask'], c['A1'], None if c['classes'] is None else sorted(c['classes']),
+                len(c['sets'])) for c in cells]
+        self.assertEqual(len(got), len(want))
+        for n, (g, w) in enumerate(zip(got, want), 1):
+            self.assertEqual(g, w, 'cell %d' % n)
+        self.assertEqual(sum(len(c['A1']) for c in cells[:3]), 10)               # t=15 L=7: 10 branches
+        self.assertEqual(sum(len(c['A1']) for c in cells if c['t'] == 14 and c['L'] == 6 and c['level'] == 'root'), 19)
+        self.assertEqual(sum(len(c['A1']) for c in cells if c['level'] == 'level2' and c['L'] != 5), 270)
+        l5cells = [(c['case'], c['mask'], c['A1']) for c in cells if c['level'] == 'level2' and c['L'] == 5]
+        self.assertEqual(l5cells, [('A1', 0, [28]), ('B1', 0, [23]), ('B1', 0, [25, 26])])
+        self.assertIn(18, next(c['A1'] for c in cells if (c['case'], c['L'], c['level'], c['mask']) == ('A1', 3, 'level2', 0)))
 
     def test_unknown_keys_are_refused(self):
         self.refused([root_cell()], 'unknown key', extra=1)
