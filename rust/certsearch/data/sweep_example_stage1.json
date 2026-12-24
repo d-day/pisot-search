@@ -1,5 +1,5 @@
 {"v": 1,
- "note": "EXAMPLE ONLY, not a run plan: the stage 1 cells of docs/T14_T15_MULTINODE_PLAN.md in its order, built from the tables in analysis/root_coordinate_cuts/certs. The polynomial sets are placeholders, and the level 2 cells search every admissible class, also classes the root search may already have closed. Split it into one file per node before use.",
+ "note": "EXAMPLE ONLY, not a run plan: the stage 1 cells of docs/T14_T15_MULTINODE_PLAN.md in its order, built from the tables in analysis/root_coordinate_cuts/certs. The polynomial sets are placeholders. The level 2 cells of L=4, 3 and 2 search every admissible class, also classes the root search may already have closed; the three L=5 level 2 cells search only the classes that table_l2_t14.json names as unfinished. Split it into one file per node before use.",
  "cells": [
   {"t": 15, "case": "A0", "L": 7, "level": "root", "mask": 0, "A1": [49, 50, 51, 52, 53, 54, 55], "sets": ["c5,c7", "c5,c7,c11", "c5,c7,c14,c18", "c5,c7,c11,c14,c18"], "note": "stage 1: t=15 L=7 branch left by the root search (certs/aws-west2/table_t15.json)"},
   {"t": 15, "case": "A1", "L": 7, "level": "root", "mask": 0, "A1": [46], "sets": ["c5,c7", "c5,c7,c11", "c5,c7,c14,c18", "c5,c7,c11,c14,c18"], "note": "stage 1: t=15 L=7 branch left by the root search (certs/aws-west2/table_t15.json)"},
