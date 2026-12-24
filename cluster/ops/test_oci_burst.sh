@@ -43,7 +43,13 @@ case "\$*" in
   *"compute instance get"*) echo RUNNING ;;
 esac
 STUB
-for b in ssh aws; do printf '#!/bin/bash\necho "%s $*" >> "%s"\n' "$b" "$LOG" > "$T/bin/$b"; done
+printf '#!/bin/bash\necho "ssh $*" >> "%s"\n' "$LOG" > "$T/bin/ssh"
+# aws keeps the body written to the dashboard's config hint (s3 cp - <uri>) and reads its stdin
+cat > "$T/bin/aws" <<STUB
+#!/bin/bash
+echo "aws \$*" >> "$LOG"
+case "\$*" in *"s3 cp -"*) cat > "$T/config.json" ;; esac
+STUB
 chmod +x "$T"/bin/* "$T/ops/teardown.sh"
 
 printf 'k\n' > "$T/okey"; printf 'ssh-ed25519 AAAA test\n' > "$T/okey.pub"; printf 'AKIATEST SECRETTEST\n' > "$T/awskey"
@@ -227,6 +233,7 @@ burst --conf "$T/burst3.conf" teardown --yes >/dev/null; rm -f "$T/teardown.log"
 out="$(burst --conf "$T/burst3.conf" go --yes)"
 # (12 OCPU is under the planned 13, so the family stop leaves e5-ad2 out: two small nodes exist, E5 and E3)
 check "the ungrouped nodes are made first (two of them)"      test "$(nfiles)" = 2
+check "go tells the dashboard the config: the small group"      grep -q '"group":"small"' "$T/config.json"
 : > "$LOG"
 out="$(burst --conf "$T/burstbig.conf" go --yes)"; echo "$out" | tail -6
 check "going big warns that nodes of another group exist"     grep -q 'burst nodes of another group exist' <<<"$out"
@@ -240,6 +247,8 @@ check "it has the whole budget (one node)"                    grep -qx 'PISOT_BU
 check "it is on demand"                                       grep -qx 'OCI_PREEMPTIBLE=0' "$B"
 check "it is held"                                            grep -qx 'PISOT_HOLD=1' "$B"
 check "it records its minutes in the cost ledger"             grep -qx 'PISOT_COST_LEDGER=s3://bkt/cost' "$B"
+check "go tells the dashboard the config: both groups now exist"  grep -q '"group":"both".*"oci-big-1"' "$T/config.json"
+check "the hint is written to the status bucket, next to the feeds" logged 'aws s3 cp - s3://bkt/status_oci_config.json'
 check "the ungrouped files carry no group line"               bash -c '! grep -q OCI_BURST_GROUP "$1"' _ "$T/ops/clusters/oci-e5-ad1.env"
 check "the ungrouped files keep their feeds"                  grep -qx 'PISOT_STATUS_S3_URI=s3://bkt/status_oci_e5_ad1.json' "$T/ops/clusters/oci-e5-ad1.env"
 out="$(burst --conf "$T/burstbig.conf" status)"
@@ -248,11 +257,13 @@ out="$(burst --conf "$T/burst3.conf" status)"
 check "status of the ungrouped nodes does not list the big one" bash -c 'grep -q "oci-e5-ad1 " <<<"$1" && ! grep -q "oci-big-1" <<<"$1"' _ "$out"
 out="$(burst --conf "$T/burstbig.conf" teardown --yes)"
 check "tearing down the big group deletes only its node"      test "$(wc -l < "$T/teardown.log")" = 1 -a ! -e "$B"
+check "teardown tells the dashboard the small group remains"  grep -q '"group":"small".*"oci-e5-ad1"' "$T/config.json"
 check "and leaves the other two nodes"                        test "$(nfiles)" = 2
 out="$(burst --conf "$T/burstbig.conf" teardown --yes)"
 check "tearing down an empty group says so"                   grep -q 'no burst nodes in group big' <<<"$out"
 burst --conf "$T/burst3.conf" teardown --yes >/dev/null
 check "the ungrouped teardown removes the rest"               test "$(nfiles)" = 0
+check "and the dashboard is told no Oracle nodes exist"       grep -q '"group":"none","nodes":\[\]' "$T/config.json"
 : > "$T/limitmax"
 
 echo "$PASS passed, $FAIL failed"; [ "$FAIL" = 0 ]

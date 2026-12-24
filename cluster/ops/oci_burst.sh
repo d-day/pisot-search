@@ -73,6 +73,29 @@ burst_files() { local n; for n in $(all_burst_files); do [ "$(node_group "$n")" 
 other_burst_files() { local n; for n in $(all_burst_files); do [ "$(node_group "$n")" = "$BURST_GROUP" ] || echo "$n"; done; }
 fnum() { awk -v x="$1" 'BEGIN { printf "%.2f", x }'; }
 
+# Tell the dashboard which group exists. The trial allowance fits one group at a time, so the
+# dashboard labels that group (ORA-SMALL or ORA-BIG) and switches the other box off. The hint is
+# status_oci_config.json in the status bucket: {"group": small|big|none|both, "nodes": [...],
+# "updated_ts": N}. It is read from the generated cluster files, so it says what exists now; any
+# group other than "big" counts as small, the only two the dashboard has. Called after go and
+# after teardown. A failed write only warns: the dashboard then keeps its last hint, or none.
+publish_config() {
+  local base u n small=0 big=0 names="" group body
+  base="$(template_lines 2>/dev/null | sed -n 's/^STATUS_BASE=//p')"
+  [ -n "$base" ] || { warn "no PISOT_STATUS_S3_URI in the template $BURST_TEMPLATE: the dashboard is not told which Oracle group exists"; return 0; }
+  u="${base%/}/status_oci_config.json"
+  for n in $(all_burst_files); do
+    names="$names${names:+,}\"$n\""
+    [ "$(node_group "$n")" = big ] && big=1 || small=1
+  done
+  if [ "$big$small" = 11 ]; then group=both; elif [ "$big" = 1 ]; then group=big; elif [ "$small" = 1 ]; then group=small; else group=none; fi
+  body="$(printf '{"group":"%s","nodes":[%s],"updated_ts":%s}' "$group" "$names" "$(date -u +%s)")"
+  if [ "$DRY_RUN" = 1 ]; then echo "[dry-run] publish $u: $body"; return 0; fi
+  printf '%s\n' "$body" | aws s3 cp - "$u" --content-type application/json --only-show-errors \
+    && say "dashboard told: Oracle config is $group ($u)" \
+    || warn "could not write $u: the dashboard does not know which Oracle group exists"
+}
+
 # ---- plan ------------------------------------------------------------------
 PLAN_N=0; declare -a P_SHAPE P_ADN P_AD P_OCPU P_MEM P_NAME P_FEED P_RATE
 build_plan() {
@@ -184,6 +207,7 @@ do_go() {
   # The limit that rejected a size also looks region-wide for the shape family (a 12 OCPU E5 node in
   # one AD left no room for even 1 OCPU of E5 in another). So once a family has a node that is smaller than
   # planned, its remaining nodes are skipped instead of tried at every size (BURST_FAMILY_STOP=0 tries all).
+  trap publish_config EXIT   # on any way out, including a stop part-way: say what exists now
   local s sizes planned ok reason lim_seen=0 ocpus_made=0 rate_made=0 fam node_lim famskip=0 prevocpu
   declare -A FAM_FULL=()
   for i in $(seq 0 $((PLAN_N - 1))); do
@@ -263,6 +287,7 @@ do_teardown() {
     if bash "$OPS_DIR/teardown.sh" "$n" --yes; then rm -f "$OPS_DIR/clusters/$n.env"; say "removed $n"
     else warn "$n: teardown failed; its cluster file is kept so you can retry"; fi
   done
+  publish_config
 }
 
 case "$CMD" in

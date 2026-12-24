@@ -3,7 +3,7 @@
 //   node -e "$(cat dashboard_page.js)" < {"html": <the page>,
 //     "steps": [{"now": ms, "gcp": feed, "aws": {tag: feed}, "local": feed,
 //     "hover": run id, "notes": test_notes.json, "pulse": feed,
-//     "ora": {tag: feed}, "orch": status_orchestrator.json,
+//     "ora": {tag: feed}, "orch": status_orchestrator.json, "oraconfig": status_oci_config.json,
 //     "disable": [provider keys the user switches off before this render]}, ...]}
 // hover: the mouse goes onto that run's about button after the render
 // pulse: laid over the gcp feed, as from the relay
@@ -38,7 +38,7 @@ const document = { hidden: true, body: { getBoundingClientRect: () => ({ left: 2
   createElement: () => el('new') };
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, withPulse, fmtShort, disabledProviders };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, withPulse, fmtShort, disabledProviders, setOracleConfig };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate, async () => ({ ok: false }),
   () => 0, () => 0, () => {}, class {}, 1400, 900, {});
@@ -47,6 +47,7 @@ for (const step of steps) {
   NOW = step.now;
   for (const k of Object.keys(stored)) delete stored[k];  // stored: this step's writes only
   page.setTestNotes(step.notes);
+  if ('oraconfig' in step) page.setOracleConfig(step.oraconfig);  // the status_oci_config.json the poll would fetch
   for (const k of step.disable || []) page.disabledProviders.add(k);  // as the switch's change handler does
   if (step.pulse) step.gcp = page.withPulse(step.gcp, step.pulse);
   const aws = page.DEFAULT_AWS_LIST.map(x => ({ tag: x.tag, data: (step.aws || {})[x.tag] || null }));
@@ -88,6 +89,7 @@ for (const step of steps) {
       on: !page.disabledProviders.has(k),
       card: !el('card' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden'),
       pill: !el('pill' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden') }])),
+    oraConfig: { text: el('oraConfig').textContent, title: el('oraConfig').title, shown: !el('oraConfig').classList.contains('hidden') },
     warn: { cls: el('hiddenWarn').className, html: el('hiddenWarn').innerHTML },
     stored: { ...stored },
     local: Object.fromEntries(['cardLocal', 'pillLocal', 'legLocalItem', 'heatLegLocal']

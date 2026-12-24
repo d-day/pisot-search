@@ -150,6 +150,15 @@ Each way is a group of nodes with its own settings file.
   `go` warns when nodes of another group still exist.
 * **Nothing is lost by switching:** teardown saves each node's data first, and the work itself lives in the shared queue.
 * **Dashboard switch:** the ORA-SMALL and ORA-BIG switches only show or hide a box. They do not power machines.
+* **Which group is in use:** `go` and `teardown` write a small hint, `status_oci_config.json`, next to the status feeds.\
+  It reads `{"group": "small" | "big" | "none" | "both", "nodes": [...], "updated_ts": N}` and is made from the generated cluster files, so it says what exists now.\
+  Any group other than `big` counts as small.\
+  `go` writes it on every way out, including a stop part-way.\
+  A failed write only warns, and the dashboard then keeps its last hint.\
+  It holds node names and a time, nothing else.
+* **What the dashboard does with it:** it labels the group in use ("Oracle config: ORA-BIG") and switches the other box off, for that visit only.\
+  `none` and `both` switch nothing off (`both` shows a warning label, because the allowance fits one group).\
+  A box you switch on by hand stays on, and a group that is running is never hidden, whatever the file says.
 
 ## Dashboard
 
