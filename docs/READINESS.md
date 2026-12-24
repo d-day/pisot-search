@@ -1,45 +1,93 @@
-# Readiness run: three nodes, one job, real trouble
+# Readiness run: several nodes, one job, real trouble
 
 > **Status (2026-12-24): no readiness run has completed yet.**\
 > Five attempts (`ready-quick-1` to `-4`, `ready-two-1`) stopped before a report; what they taught is under "What the first attempts found".\
-> This page was checked against the code on 2026-12-24.\
-> A run cannot start on a node that takes jobs (see "Which nodes can take part"), so check each node first.
+> Since 2026-12-24 the run is a test job on the shared job list, the path a t=14 run takes, and it can use any number of nodes from two up.\
+> It has not been run in this form, so its first use is also its first test.
 
 Before t=14, one test run shows that the whole system works as a long proof run will use it.\
-Three machines share one job, with the settings planned for t=14.\
+Several machines share one job, with the settings planned for t=14.\
 Machines are taken back, stopped and lost, and the answers must still come out exactly right.
 
 ```
 cd cluster/ops
-python3 readiness.py --nodes <steady>,<preempted>,<crashed> --t 12 --run-id ready-1 --dry-run
-python3 readiness.py --nodes <steady>,<preempted>,<crashed> --t 12 --run-id ready-1
+python3 readiness.py --nodes <steady>,<preempted>,<crashed>,<steady> --t 12 --run-id ready-1 --dry-run
+python3 readiness.py --nodes <steady>,<preempted>,<crashed>,<steady> --t 12 --run-id ready-1
 ```
 
 * **Where to run it:** from WSL, in a checkout that has the cluster files (`cluster/ops/clusters/<name>.env`, which are not in git) and this version of the code.
 * **Approval:** like every test it needs a proposal and Drew's choice first (AGENTS.md).
-* **Dry run:** `--dry-run` changes nothing and starts nothing, but `test.sh start --dry-run` still asks each cloud for the node's state, so it needs the cloud command-line tools signed in.
-* **Launch it detached:** a script started from an agent session dies with the session, leaving nodes on (see "What the first attempts found").
+* **Dry run:** `--dry-run` prints the plan and every command it would run.\
+  It reads only the local cluster files: no cloud, no S3, no job list.
+* **A new id each time:** `--run-id` is also the job's name, and a job's id and its `--what` text cannot be used twice.\
+  The default `--what` names the number of machines, so a second run with as many nodes needs its own `--what`.
+* **Launch it detached:** a script started from an agent session dies with the session (see "What the first attempts found").
+
+## How it runs
+
+The run adds one test job to the job list (`docs/JOBS.md`), limited to the named nodes, and plays the events on those nodes.\
+A job is the unit of work that nodes take from the shared list; a test job counts toward nothing.
+
+| Step | Command | What the node does |
+|---|---|---|
+| Add the job | `job.py start <run id> --t ... --node <each node> --what ... --learn ... --series ...` | each named node that is on and idle takes it within about 30 s |
+| Power the nodes on | `start.sh <node> --no-wait` | boots, runs its power-on self-test, then its job loop takes the job |
+| Preemption | `node_stop_cloud` from `lib.sh` | the operating system shuts down; the worker drains for 30 s |
+| Back after preemption | `start.sh <node> --no-wait` | boots, self-test, takes the job up again by itself |
+| Clean stop | `stop.sh <node>` | patient drain (up to 180 s), power off, parked |
+| Start again | `start.sh <node> --no-wait` | unparked, boots, takes the job up again |
+| Crash | `park_node`, then a kernel power-off over SSH | off at once: no drain, no hand-back |
+| Job done | read from the job list every minute | the node that finishes the last cell marks the job done |
+| Hand in files | `start.sh <node>` for every node that is off (crashed, or idle past its grace) | boots; the job is done, so it takes nothing |
+| Collect | `tar` of `$DATA/speculative/<run id>` over SSH | copied to `~/pisot-test-runs/<run id>/<node>/<run id>/` |
+| Power off | `stop.sh <node>`, only for a node whose job is this one or none | a node that has moved on to someone else's job is left on |
+
+Then `analysis/readiness_report.py` writes `report.md` next to the node folders.
+
+* **Before anything starts** the run checks that each node has a cluster file, is not this PC, has reported to the job list, and is on no other job, and that no job has the run's id.\
+  If one check fails, nothing is added and nothing is started.
+* **A failed step** is written down and the run goes on, so the nodes are still collected and powered off; the script then exits non-zero.
+* **The end:** the job is marked done in the job list, or a node still on reports `job_done`.\
+  The run also stops waiting after `--max-hours` (default 6), after a node passes `--budget`, or when every node that should work has powered itself off.\
+  In those cases it stops the job first (`job.py stop`) and waits 3 minutes for the nodes to save their place.
+
+## Roles
+
+Each node has a role, from `--roles` or from its place in `--nodes`.\
+Nodes with the same role meet their events at the same moment.
+
+| Role | What happens to it |
+|---|---|
+| `steady` | works from start to end |
+| `preempt` | at 10 min it is powered off the way a cloud provider takes back a spot machine; 5 min later it comes back.<br>At 30 min it gets a clean stop and 2 min later a start again |
+| `crash` | at 20 min it powers off at once and stays off, so the others must take its cells over once their leases lapse |
+| `both` | the `preempt` events, then the crash; `--crash-at` must be later than `--stop-at` + 2 |
+
+* **Default roles:** two nodes are `steady,both`; three or more are `steady,preempt,crash`, and `steady` for the rest.
+* **At least one steady node,** one node that is preempted and one that crashes; a node can be both.
+* **Examples:** `--roles steady,steady,preempt,crash` gives two survivors that compete for the crashed node's cells; `--roles steady,steady,preempt,crash,crash` adds two crashes at once.
+* **Times:** `--preempt-at`, `--preempt-for`, `--stop-at`, `--crash-at`, in minutes from the start.\
+  An AWS power-off takes about 6 minutes to confirm, and a start in the schedule does not wait for the boot.
+* **A lease** is a node's claim on a cell, renewed while it works; a cell whose lease is not renewed for 30 minutes may be taken by another node.
 
 ## Which nodes can take part
 
-The run uses `test.sh`, so each node must be one that `test.sh` accepts.\
-Most of these are checked by `test.sh start` itself; the run then ends the nodes it already started and stops.
+The run uses the job list, so every node must be one that takes jobs.\
+The first three rows are checked before anything starts; the others are not, so check them by hand.
 
-| Each node must | Why | What happens otherwise |
+| Each node must | Why | Checked |
 |---|---|---|
-| not take jobs: no `PISOT_JOBS` in the node's `node.env` | a node on the job list ignores test settings (`docs/JOBS.md`) | `test.sh start` refuses it, after powering it on if it was off |
-| not be on another test run | one node works on one run at a time | `test.sh start` refuses it; never end another run's node without asking |
-| if off: have `PISOT_HOLD=1`, or no `PISOT_HOLD`, in its cluster file.<br>If on: be held (`PISOT_HOLD=1` in its `node.env`), or still be on after an earlier test | a node doing proof work is not borrowed for a test | `test.sh start` refuses it |
-| have `PISOT_S3_QUEUE` or `PISOT_TEST_QUEUE` in its `node.env` | `--shared` puts the run's cells under that queue's `test-runs/<run id>` | the node runs every cell alone, and nothing is shared (nothing refuses this) |
-| have spent less than its $30 cap minus `--budget` | `test.sh` sets the cap for the run to spend so far plus `--budget`, not the smaller of that and $30 | nothing refuses this |
-| be a cloud machine, for the crashed role | this PC cannot be powered off and on by the script | `readiness.py` refuses it |
-
-The preempted node is also powered off by `test.sh end` and started again two minutes later.\
-A stopped node is started only if its cluster file allows it, so that node in particular needs `PISOT_HOLD=1` or no `PISOT_HOLD` in its cluster file.
+| have a cluster file here, and not be this PC | the script reads the cluster file; this PC has no shared queue | yes |
+| have reported to the job list | it shows the node takes jobs: `PISOT_JOBS` in its `node.env` and `PISOT_HOLD=0` (`docs/JOBS.md`, "Set up a node") | yes |
+| be on no other job | the run never stops someone else's work | yes, from the node's last report in the past 15 minutes |
+| not be held | a held node (`PISOT_HOLD=1`) takes no job at all | no |
+| have spent less than its own cap minus `--budget` | the node's own cap (`PISOT_BUDGET_USD`) is what stops it if the script dies | no |
+| be allowed `queue/jobs/*` and `queue/test-runs/*` in S3 | the job list and the test queue live there | no |
+| keep its idle grace (`PISOT_IDLE_GRACE_MIN`, default 30) at 40 minutes or more | a node out of work powers off after it; a node idle before the crash could be off before the crashed node's leases lapse (see "Limits") | no |
 
 The cloud nodes with cluster files on 2026-12-24 were these.\
 None is Arm.\
-Whether each one takes jobs changes from day to day, so check it before proposing a run.
+Which of them take jobs, are held, or have a cost ledger changes from day to day, so check each before proposing a run.
 
 | Cluster | Provider | Machine | vCPUs |
 |---|---|---|---|
@@ -49,26 +97,6 @@ Whether each one takes jobs changes from day to day, so check it before proposin
 | `gcs-cent1` | Google Cloud | `c4-highcpu-32` | 32 |
 | `oci-big-1` | Oracle Cloud | `VM.Standard.E5.Flex`, 12 OCPUs | 24 |
 
-## What happens
-
-Three machines share one job while some are deliberately broken.
-
-| Node | Role | What happens to it |
-|---|---|---|
-| first | steady | works from start to end |
-| second | preempted, then stopped | at 10 min it is powered off the way a cloud provider takes back a spot machine (the operating system shuts down, the worker drains); 5 min later it comes back.<br>At 30 min it gets a clean stop (`test.sh end`) and 2 min later a resume |
-| third | crashed | at 20 min the machine powers off at once: no drain, no hand-back of its cells.<br>It stays off, so the others must take its cells over once their leases lapse |
-
-* **Times:** they are options (`--preempt-at`, `--preempt-for`, `--stop-at`, `--crash-at`, in minutes).\
-  An AWS power-off takes about 6 minutes to confirm, so later events slip by that much.
-* **The end:** the run is over when every cell is done.\
-  The nodes that are still on count the cells in their own results, and a node whose worker finished says so (`job_done`), which also covers cells the crashed node finished before it went off.
-* **After that:** the crashed node is powered on to hand in its files, `test.sh wait` copies every node's folder to `~/pisot-test-runs/<run id>/<node>/`, `test.sh end` powers all of them off, and `analysis/readiness_report.py` writes `report.md` there.
-* **A time limit:** `--max-hours` (default 6) ends the waiting even if cells are left; the nodes are still collected and powered off.
-
-Everything goes through `test.sh` and the ops library.\
-The run uses the shared S3 test queue (`test.sh --shared`), never a proof queue.
-
 ## Settings under test
 
 The nodes run with their own settings, as a t=14 run would.\
@@ -77,12 +105,13 @@ These are the settings the run puts under load, where each comes from, and why i
 | Setting | Value | Set by | Basis | What this run shows |
 |---|---|---|---|---|
 | Workers | one per core | `run.sh` default (`PISOT_WORKERS`) | 32 running gave about 20% more total speed than 24 and 43-51% more than 16 (`docs/TIMEOUT_MEASUREMENTS.md`) | busy share per node |
-| Window (cells open at once) | 5 | `PISOT_WINDOW=5` in each cloud cluster file; without it `run.sh` uses workers + 2 | with window 5, runs after deeper splitting (#58) were 1-5% idle; before it, one run was 38% idle at its end | busy share per node |
-| Split timer | 120 s | `run.sh` default (`PISOT_SUB_TIMEOUT`) | no attempt was killed or split in 46,212, and hand-out costs 0.04% of core time (`docs/TIMEOUT_MEASUREMENTS.md`); no other value was run side by side | pieces and timeouts |
-| Drain | 30 s on a preemption, 180 s on `test.sh end` | `run.sh` defaults (`PISOT_DRAIN_SECONDS`, `PISOT_PATIENT_DRAIN_SECONDS`) | survivor checks now pause on a stop too (#147), so a stop loses at most the check in hand | drain time and work lost per stop |
-| Lease | 30 min | worker default; `PISOT_TEST_LEASE_TTL` in test runs only | never measured: how long a crashed node's cells wait | how long until each cell is taken over |
-| Wait for held cells | twice the lease | worker default (`PISOT_HELD_WAIT_SEC`) | a node with no free cell keeps trying to claim for this long before it goes idle, so it is still there when a lease lapses | whether the others take the crashed node's cells |
+| Window (cells open at once) | 5 per node | `PISOT_WINDOW=5` in each cloud cluster file; without it `run.sh` uses workers + 2 | with window 5, runs after deeper splitting (#58) were 1-5% idle; before it, one run was 38% idle at its end | busy share per node |
+| Split timer | 120 s | job default (`sub_timeout`) | no attempt was killed or split in 46,212, and hand-out costs 0.04% of core time (`docs/TIMEOUT_MEASUREMENTS.md`); no other value was run side by side | pieces and timeouts |
+| Drain | 30 s on a preemption, 180 s on `stop.sh` | `run.sh` defaults (`PISOT_DRAIN_SECONDS`, `PISOT_PATIENT_DRAIN_SECONDS`) | survivor checks now pause on a stop too (#147), so a stop loses at most the check in hand | drain time and work lost per stop |
+| Lease | 30 min, renewed every 5 min | the test queue's default; a test job has no setting for it | never measured: how long a crashed node's cells wait | how long until each cell is taken over |
+| Wait for held cells | 60 s, then the job loop looks again at least every 60 s | `jobs.py` sets `PISOT_HELD_WAIT_SEC=60` for jobs; `job_loop.py` checks the queue for a lapsed lease | a node with no free cell leaves the job and comes back when a cell is freed, so it can do other jobs meanwhile | whether the others take the crashed node's cells |
 | Checkpoint upload | every 10 min while working, and before leases are handed back on a clean stop | worker defaults (`PISOT_CKPT_SYNC`, `PISOT_CKPT_SYNC_SEC`) | lets the next node go on from the furthest copy | uploads and downloads per node |
+| Self-test at power-on | once per boot and code version | `run.sh` (`PISOT_POST`, default `fast`) | a node on the job list tests itself before it takes work | how long each return takes |
 | Sharing long pieces | off | worker default (`PISOT_SHARE_LONG_SEC` unset) | cut a fixed job from 872 to 550 s (#136); a few % expected on full-length runs | not tested here (off) |
 | Survivor check budget | 1M nodes | `q_search.py` default (`PISOT_INLINE_LLL_NODES`) | `docs/SURVIVOR_BUDGETS.md` | survivors left for the recheck |
 
@@ -100,21 +129,22 @@ The run passes only if nothing was lost or changed.
 * **Verdicts:** no survivor ends in ERROR.\
   Survivors without a final answer are counted; they go to the recheck (`recertify.py`), as in proof runs.\
   A FOUND is flagged at once.
-* **Stops and preemption:** each drained cleanly, with no piece abandoned at the deadline.\
+* **Stops and preemptions:** each drained cleanly, with no piece abandoned at the deadline.\
   The report shows the drain time, the work saved and lost, and how soon the node worked again.
-* **Crash:** the crashed node held at least one cell, and every cell it held was claimed again by another node within the lease plus twice the lease, at most 10 minutes more.
+* **Crashes:** each crashed node held at least one cell, and every cell it held was claimed again by another node within the lease plus 10 minutes.
+* **Steps:** no step of the plan failed (`plan.json`, `failed_steps`).
 
-It also shows, without passing or failing on it: each node's busy share, claims and takeovers, checkpoint uploads and downloads, and cells finished by more than one node.
+It also shows, without passing or failing on it: each node's role, busy share, claims and takeovers, checkpoint uploads and downloads, and cells finished by more than one node.
 
 ## What the dashboard shows
 
-The run is an ordinary search test run, so the dashboard draws it by the rules in `docs/TEST_RUNS.md`, "The shared visuals".\
+The job is an ordinary search test run, so the dashboard draws it by the rules in `docs/TEST_RUNS.md`, "The shared visuals".\
 Nothing in the readiness run changes the page.
 
 * **Rows:** a `TEST` row for each t of the run, with its own cells lit and a row percentage that counts the running cells too.
-* **Node marks:** each row has a mark for every node on the page, and the three nodes on this run have theirs lit while they work for it.
-* **Box:** a Testing Checkpoints box with the `‹ about` text that `readiness.py` passes, and event counts that include steals, since the queue is shared.
-* **Nodes that are off:** the crashed node, and the preempted one while it is off, stop lighting their marks.
+* **Node marks:** each row has a mark for every node on the page, and the nodes on this job have theirs lit while they work for it.
+* **Box:** a Testing Checkpoints box with the `‹ about` text of the job, and event counts that include steals, since the queue is shared.
+* **Nodes that are off,** and nodes waiting for held cells, stop lighting their marks.
 
 ## Choosing the work
 
@@ -133,52 +163,84 @@ These are the cells the committed ledger has within today's caps:
 * **Whole t=12 is probably longer than the 6-hour limit allows for safely (inferred, not measured).**\
   One cell, `A12.1.6`, has 344,000 ledger seconds, about 96 core-hours.\
   A cell runs on one node at a time, so on a 32-core node it alone could take about 3 hours.
+* **Cells and nodes:** each node opens up to 5 cells at once, so with N nodes up to 5N cells are claimed in the first minutes.\
+  With more nodes than the cells can feed, the extra nodes wait idle and cost money without adding events.
 * **`--cells` replaces `--t`, it does not add to it.**\
-  With `--cells`, only the named cells are searched, even with `--t` given.\
-  To run most of t=12 and some t=13, name every cell.
-* **Budget:** each node's `--budget` (default $4) caps what it may spend on this run.
+  With `--cells`, only the named cells are searched, even with `--t` given.
+* **Budget:** `--budget` (default $4) is what each node may spend on this run.
 
 ## Cost
 
-Each node's budget guard stops it at its spend so far plus `--budget`.
+The run stops the job when any node has spent more than `--budget` since its first reading, which the script takes once a minute from the node's own cost state.
 
-* **Cap:** 3 nodes × $4 = **$12** of modelled spend, at most.
+* **Not the node's guard:** jobs have no spending limit of their own (`docs/JOBS.md`), so `--budget` lasts only while the script runs.\
+  If the script dies, the job runs to its end, the nodes wait out their idle grace and power off, and only each node's own cap (`PISOT_BUDGET_USD`, at most $30 by the project's rule) is left.
+* **Not counted:** time before the first reading of a node (boot and self-test), and disks while a node is off.
 * **Above the model:** the model counts only the time the node's watcher runs.\
-  On 2026-12-22 the AWS bill was about 51% above the model, mostly from time the model did not see (`docs/COST_ACCOUNTING.md`).\
+  On 2026-12-22 the AWS bill was 1.51 times the model, mostly from time the model did not see (`docs/COST_ACCOUNTING.md`).\
   Disk and public address add about $0.016 an hour per AWS node, also while it is off.
-* **Expected:** a run of 1-2 hours on three nodes at $0.40-0.65 an hour each costs about $1-4.
+
+Worst case while the script runs, with `--budget 4`:
+
+| Nodes | Modelled cap | Times 1.51 | Expected for a 2-hour run (inferred) |
+|---|---|---|---|
+| 3 | $12 | $18 | $3 |
+| 4 | $16 | $24 | $4 |
+| 6 | $24 | $36 | $4-5 |
+| 8 | $32 | $48 | not possible: the fleet has 7 cloud nodes at most, with the Oracle machine split in three |
+
+The expected column assumes AWS and Google nodes at $0.40-0.65 an hour and Oracle nodes of 4 OCPUs at about $0.15 an hour (`oci_rates` in `lib.sh`, not checked against Oracle's price list).
+
 * **Where it shows:** a node with `PISOT_COST_LEDGER` records the run's time as `test:<run id>` (`docs/COST_LEDGER.md`).
 
 ## Limits
 
-These are the failures the run does not imitate.
+These are the failures the run does not imitate, and the ones it can meet by accident.
 
 * **The crash** is an immediate power-off after a disk sync.\
   A crash that loses recent writes is not simulated.
-* **The watchdog:** the crashed node is parked, so the orchestrator's watchdog does not bring it back.\
+* **The watchdog:** crashed and stopped nodes are parked, so the orchestrator's watchdog does not bring them back.\
   In real use the watchdog restarts a preempted node; this run brings it back itself.
-* **This PC** cannot be the crashed node.\
-  It should not take part at all: its cluster file has no shared queue, so it would run the cells alone.
-* **Jobs:** the run tests the test-run path (`test.sh`), not the job list (`docs/JOBS.md`).\
-  A t=14 run on job nodes would take its cells, stops and resumes through `job.py`, which this run does not exercise.
+* **Idle nodes power off:** a node with no free cell leaves the job and powers off after its idle grace (30 minutes by default).\
+  A crashed node's leases lapse up to 30 minutes after the crash, so a node idle since before the crash can be off by then.\
+  More nodes than the work can feed make this likelier; the report then fails with cells never claimed again.
+* **The lease is always 30 minutes:** a test job has no lease setting, so the run cannot try a shorter or longer one.
+* **One provider's events are not another's:** a preemption here is a stop through the cloud's interface.\
+  A real Spot reclaim gives 2 minutes' notice on AWS and 30 seconds on Google, which this does not imitate.
 
 ## Short mechanics check
 
-To see that the steps work without measuring anything, shorten the lease and the plan.\
-Use **t=11 or larger**: t=10 finished in 2.5 minutes on three nodes, before the crash, so the crashed node held nothing and the takeover was never tested (the report now fails such a run).
+To see that the steps work without measuring anything, use a smaller plan on t=11.\
+It cannot be short any more: the lease is fixed at 30 minutes on the job path, so the takeover after a crash comes 25-30 minutes later in any case.
 
 ```
-python3 cluster/ops/readiness.py --nodes <steady>,<preempted>,<crashed> --t 11 --run-id ready-quick-N \
-    --lease-ttl 60 --preempt-at 2 --preempt-for 1 --crash-at 4 --stop-at 12 --budget 1 --keep 45
+python3 cluster/ops/readiness.py --nodes <steady>,<other> --t 11 --run-id ready-quick-N \
+    --preempt-at 2 --preempt-for 1 --stop-at 12 --crash-at 16 --budget 2
 ```
 
-* **Two nodes** are enough for the mechanics: `--nodes <steady>,<other>` makes the second node take every event in turn (reclaimed, back, clean stop, resume) and crash last, so `--crash-at` must be later than `--stop-at` + 2.\
-  Three nodes add overlapping events and two survivors competing for the crashed node's cells.
-* **`--lease-ttl`** is passed to the nodes as `PISOT_TEST_LEASE_TTL` (test runs only; proof runs always use 1800 s) and to the report.\
-  The report's allowed wait becomes the lease plus twice the lease, at most 10 minutes more.
-* **What it shows:** cells are shared, a reclaimed node drains and resumes, and a crashed node's cells are claimed again.\
-  It does **not** show that 30 minutes is a good lease, how much a real node loses, or speed.\
-  Only the full plan above does.
+* **Two nodes** are enough for the mechanics: the second is `both`, so it takes every event in turn and crashes last.
+* **t=11 or larger:** t=10 finished in 2.5 minutes on three nodes, before the crash, so the crashed node held nothing (the report fails such a run).
+* **A shorter lease** needs a `lease_ttl` setting for test jobs in `cluster/jobs.py`, passed to the worker and to the job loop's check of the queue.\
+  It does not exist; adding it is a separate change.
+* **What it shows:** cells are shared, a reclaimed node drains and comes back, and a crashed node's cells are claimed again.\
+  It does **not** show how much a real node loses, or speed.
+
+## Measuring speed and cost on the same run
+
+The same job can feed the cost and time estimates only where the readiness events leave the numbers alone.\
+This says which numbers stay clean; the tools to fit an estimate from them do not exist yet.
+
+| Where | Clean for timing and cost? | Why |
+|---|---|---|
+| A cell a `steady` node claimed fresh and finished itself | yes | no event touched it; it started from no other node's checkpoint |
+| A cell taken over from a crashed or preempted node | no | it started from a checkpoint up to 10 minutes old, and the work since then was done twice |
+| The preempted and crashed nodes | no | their times include drains, boots, self-tests and lost work |
+| Idle time while cells are held | no, as speed; yes, as the cost of a crash | it is what a crash costs a real run |
+| The provider's bill | only for a whole day with nothing else on that provider | bills are daily per account; a stopped node's disk is billed too |
+
+* **What the run records already:** each node's attempts, claims, finishes, drains and checkpoints (`shadow_ledger.jsonl`), each cell's search nodes and seconds (`analysis/bench_history.py`), each node's modelled spend (`cost_state.json`), and where `PISOT_COST_LEDGER` is on, a per-minute record by activity: `test:<run id>`, `boot`, `selftest`, `drain`, `idle`.
+* **What `plan.json` adds:** each node's role and machine type, the events with their times, and each node's spend at the first and last reading.
+* **What is missing:** a script that sorts cells into clean and disturbed and fits speed per machine type, a waste factor and the cost of a return; a cost ledger on every node; and bills finer than a day.
 
 ## What the first attempts found
 
@@ -190,8 +252,8 @@ The repository does not record which attempt failed for which reason; these are 
 | The ledger's core-hours were about four times too high at t=10 | not a fixed factor: on 8 t=12 cells the ledger was close (see "Choosing the work") | `benchmarks/history.jsonl` |
 | Starting an AWS spot node right after a stop fails with `IncorrectSpotRequestState` | fixed: `node_start` tries again every 30 s, up to 10 times | `cluster/ops/lib.sh`, `node_start` |
 | An AWS power-off takes about 6 minutes to confirm | unchanged; planned times slip by that much | `wait_state stopped 600` in `readiness.py` |
-| `test.sh start` refuses a node with `PISOT_JOBS` set, or one on another test run | unchanged, and more nodes take jobs now.<br>A refused start now ends the nodes already started | `cluster/ops/test.sh`, `c_start`; `readiness.py`, `start_all` |
+| `test.sh start` refuses a node with `PISOT_JOBS` set, or one on another test run | no longer applies: the run is a job now.<br>A node on another job is refused before anything starts | `readiness.py`, `preflight` |
 | A failed step used to stop the run and leave nodes on | fixed: the failure is logged, the nodes are still collected and powered off, and the script exits non-zero | `readiness.py`, `step` |
-| A node powered itself off before it was collected | fixed: `--keep` (default 90 minutes) keeps each node on after its work; it must outlast the run | `readiness.py`, `--keep` |
+| A node powered itself off before it was collected | fixed differently: `--keep` belonged to `test.sh` and is gone; at the end the run powers on every node that is off, crashed or idle, to collect its folder | `readiness.py`, `finish` |
 | A script started from an agent session dies when the session restarts, leaving nodes on | unchanged: launch it detached, for example with PowerShell `Start-Process wsl.exe -WindowStyle Hidden` running a `.sh` file that calls `readiness.py` | none in code; a way to launch it |
-| The run waited for every cell in the running nodes' results, so cells the crashed node finished before it went off kept it waiting until `--max-hours` | fixed on 2026-12-24: a node's `job_done` also ends the wait | `readiness.py`, `progress` |
+| The run waited for every cell in the running nodes' results, so cells the crashed node finished before it went off kept it waiting until `--max-hours` | fixed: the job list's `done`, or a node's `job_done`, ends the wait | `readiness.py`, `progress` and `job_state` |

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Report on a readiness run: one test run shared by several nodes, with the
-stops, preemptions and crashes a real run meets (cluster/ops/readiness.py).
+stops, preemptions and crashes a real run meets (cluster/ops/readiness.py, a test job).
 
 It answers, from the nodes' own files:
   1. Answers: every cell done, answers as in the committed ledger, no cell with
@@ -10,12 +10,13 @@ It answers, from the nodes' own files:
   4. Disturbances: for each stop, preemption and crash in plan.json, what it
      cost and how long until the work went on.
   5. Duplicate work: cells finished by more than one node.
+  6. Steps: a step of the plan that failed (plan.json failed_steps) fails the report.
 
 Usage:
   python3 analysis/readiness_report.py --runs-dir ~/pisot-test-runs/<run id> \\
       [--ledger FILE] [--lease-ttl 1800] [--out report.md]
 The runs dir holds plan.json and one folder per node (<node>/<run id>/, as
-test.sh copies it). Exit status 0 = every check passed, 1 = one failed. Read-only
+readiness.py copies it). Exit status 0 = every check passed, 1 = one failed. Read-only
 apart from --out.
 """
 import argparse
@@ -223,12 +224,14 @@ def report(runs_dir, ledger=ctr.LEDGER, lease_ttl=LEASE_TTL):
     if undecided:
         out.append(f'* {undecided:,} without a final answer go to the recheck (recertify.py), as in proof runs.')
 
+    # The role says whether a node's timings are undisturbed (steady) or not.
+    roles = plan.get('roles') or {}
     out += ['', '## Nodes', '',
-            '| Node | Runs | Busy | Claims | Taken over | Finished | Given up | Pushes / pulls |',
-            '|---|---|---|---|---|---|---|---|']
+            '| Node | Role | Runs | Busy | Claims | Taken over | Finished | Given up | Pushes / pulls |',
+            '|---|---|---|---|---|---|---|---|---|']
     for n, evs in events.items():
         s = node_summary(evs)
-        out.append(f"| {n} | {s['segments']} | {s['busy_pct']:.0f}% | {s['claims'].get('claim', 0)} | "
+        out.append(f"| {n} | {roles.get(n, '-')} | {s['segments']} | {s['busy_pct']:.0f}% | {s['claims'].get('claim', 0)} | "
                    f"{s['claims'].get('steal', 0)} | {s['finished']} | {s['abandoned']} | "
                    f"{s['pushes']} / {s['pulls']} |")
 
@@ -250,6 +253,13 @@ def report(runs_dir, ledger=ctr.LEDGER, lease_ttl=LEASE_TTL):
         for p in r['problems']:
             out.append(f'  * **Problem:** {p}')
             fails.append(f"{ev['kind']} on {ev['node']}: {p}")
+
+    steps = plan.get('failed_steps') or []
+    if steps:
+        out += ['', '## Failed steps', '']
+        for f in steps:
+            out.append(f"* {f.get('step')} {f.get('node')}: {f.get('why')}")
+            fails.append(f"step {f.get('step')} on {f.get('node')} failed: {f.get('why')}")
 
     twice = done_twice(events)
     out += ['', '## Duplicate work', '',

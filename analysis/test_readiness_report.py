@@ -3,14 +3,16 @@ argument checks of its driver (cluster/ops/readiness.py), on made-up node folder
 
 Run:  python3 -m unittest analysis.test_readiness_report -v
 """
-import datetime, io, json, os, shutil, sys, tempfile, unittest
-from contextlib import redirect_stderr
+import datetime, io, json, os, shutil, sys, tempfile, time, unittest
+from contextlib import redirect_stderr, redirect_stdout
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, 'analysis'))
 sys.path.insert(0, os.path.join(REPO, 'cluster', 'ops'))
 import readiness_report as rr  # noqa: E402
 import readiness  # noqa: E402
+sys.path.insert(0, os.path.join(REPO, 'cluster'))
+import run_about  # noqa: E402
 
 T0 = 1_800_000_000.0
 CELLS = [('A', 12, 1, 3), ('B', 12, 1, 3), ('B', 12, 0, 3)]
@@ -170,6 +172,14 @@ class ReadinessReportTest(unittest.TestCase):
         self.assertEqual(s['segments'], 2)
         self.assertAlmostEqual(s['busy_pct'], 100 * 200 / (2 * 100 + 2 * 50))
 
+    def test_a_failed_step_fails_the_report(self):
+        self.good_fleet()
+        self.f.plan['failed_steps'] = [{'step': 'stop', 'node': 'pre', 'why': 'stop.sh failed (1)'}]
+        self.f.write_plan()
+        text, ok = rr.report(self.tmp, ledger=self.f.ledger)
+        self.assertFalse(ok)
+        self.assertIn('step stop on pre failed', text)
+
     def test_duplicate_work_is_listed_not_failed(self):
         self.good_fleet()
         with open(os.path.join(self.tmp, 'pre', 'ready-1', 'shadow_ledger.jsonl'), 'a') as f:
@@ -184,25 +194,67 @@ class ReadinessArgsTest(unittest.TestCase):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             readiness.main(argv)
 
-    def test_needs_three_different_nodes_and_work(self):
+    def accepted(self, argv):
+        seen = {}
+        orig = readiness.Ops.run
+        readiness.Ops.run = lambda self: seen.update(a=self.a) or 0
+        try:
+            readiness.main(argv)
+        finally:
+            readiness.Ops.run = orig
+        return seen['a']
+
+    def ops(self, argv, **extra):
+        """An Ops for these arguments, with nothing that reaches a node or S3."""
+        ops = readiness.Ops(self.accepted(argv))
+        ops.save = lambda: None
+        for k, v in extra.items():
+            setattr(ops, k, v)
+        return ops
+
+    def test_needs_different_nodes_and_work(self):
         self.refused(['--nodes', 'a', '--run-id', 'r', '--t', '12'])
-        self.refused(['--nodes', 'a,b,c,d', '--run-id', 'r', '--t', '12'])
         self.refused(['--nodes', 'a,a,b', '--run-id', 'r', '--t', '12'])
         self.refused(['--nodes', 'a,b,c', '--run-id', 'r'])
+        # More than three nodes is the point of the job path: extra nodes are steady.
+        a = self.accepted(['--nodes', 'a,b,c,d', '--run-id', 'r', '--t', '12'])
+        self.assertEqual(a.role_of, {'a': 'steady', 'b': 'preempt', 'c': 'crash', 'd': 'steady'})
+
+    def test_roles_from_a_list(self):
+        a = self.accepted(['--nodes', 'a,b,c,d,e', '--roles', 'steady,crash,preempt,steady,crash',
+                           '--run-id', 'r', '--t', '12'])
+        self.assertEqual(a.roles, ('a', 'c', 'b'))
+        ops = readiness.Ops(a)
+        crashes = [(m, n) for m, w, n in ops.schedule() if w == 'crash']
+        self.assertEqual(crashes, [(20, 'b'), (20, 'e')])      # two crashes at once
+        self.refused(['--nodes', 'a,b,c', '--roles', 'steady,steady,crash', '--run-id', 'r', '--t', '12'])
+        self.refused(['--nodes', 'a,b,c', '--roles', 'preempt,crash,crash', '--run-id', 'r', '--t', '12'])
+        self.refused(['--nodes', 'a,b', '--roles', 'steady,sleepy', '--run-id', 'r', '--t', '12'])
 
     def test_preempted_node_back_before_its_stop(self):
         self.refused(['--nodes', 'a,b,c', '--run-id', 'r', '--t', '12',
                       '--preempt-at', '20', '--preempt-for', '15', '--stop-at', '30'])
 
-    def test_short_lease_is_passed_to_the_nodes_and_the_report(self):
-        ops = readiness.Ops.__new__(readiness.Ops)
-        ops.a = readiness.argparse.Namespace(run_id='r', by='x', what='w', learn='l', series='s', budget=1,
-                                             keep=5, t='11', cells=None, set=['PISOT_REF=1'], lease_ttl=60)
-        args = ops.start_args()
-        self.assertIn('PISOT_TEST_LEASE_TTL=60', args)
-        self.assertIn('PISOT_REF=1', args)
-        ops.a.lease_ttl = 1800
-        self.assertNotIn('PISOT_TEST_LEASE_TTL=1800', ops.start_args())
+    def test_short_lease_is_refused_on_the_job_path(self):
+        # A test job has no lease setting (cluster/jobs.py drops PISOT_TEST_*), so a short
+        # lease could not reach the nodes; the report keeps scaling its wait (below).
+        self.refused(['--nodes', 'a,b,c', '--run-id', 'r', '--t', '11', '--lease-ttl', '60'])
+        self.accepted(['--nodes', 'a,b,c', '--run-id', 'r', '--t', '11', '--lease-ttl', '1800'])
+
+    def test_the_job_names_the_work_the_nodes_and_the_about_text(self):
+        ops = self.ops(['--nodes', 'a,b,c,d', '--run-id', 'ready-9', '--cells', 'A12.1.3,B12.1.3', '--by', 'x'])
+        args = ops.job_args()
+        self.assertEqual(args[:2], ['start', 'ready-9'])
+        self.assertIn('--node', args)
+        self.assertEqual([args[i + 1] for i, v in enumerate(args) if v == '--node'], ['a', 'b', 'c', 'd'])
+        i = args.index('--cells')
+        self.assertEqual(args[i + 1:i + 3], ['A12.1.3', 'B12.1.3'])
+        self.assertNotIn('--t', args)
+        self.assertEqual(args[args.index('--priority') + 1], '0')
+        # The default description passes the dashboard's own rules.
+        self.assertEqual(run_about.problems({'what': ops.a.what, 'learn': ops.a.learn,
+                                             'series': ops.a.series}), [])
+        self.assertTrue(ops.a.what.startswith('Four machines'))
 
     def test_a_failed_step_is_written_down_and_the_run_goes_on(self):
         ops = readiness.Ops.__new__(readiness.Ops)
@@ -213,34 +265,67 @@ class ReadinessArgsTest(unittest.TestCase):
         ops.step('resume', 'n1')
         self.assertEqual(ops.plan['failed_steps'][0]['node'], 'n1')
 
-    def test_a_refused_start_ends_the_nodes_already_started(self):
-        ops = readiness.Ops.__new__(readiness.Ops)
-        ops.a = readiness.argparse.Namespace(nodes=['a', 'b', 'c'])
-        ops.plan = {'events': []}
-        ops.save = lambda: None
+    def test_a_refused_node_starts_nothing(self):
         calls = []
 
-        def test_sh(node, action, *extra, check=True):
-            calls.append((node, action))
-            if node == 'b' and action == 'start':
-                raise SystemExit('b: the node takes jobs (PISOT_JOBS)')
-            return 0
-        ops.test_sh = test_sh
-        ops.start_args = lambda: []
-        self.assertFalse(ops.start_all())
-        self.assertEqual(calls, [('a', 'start'), ('b', 'start'), ('a', 'end')])
-        self.assertEqual(ops.plan['failed_steps'][0]['node'], 'b')
+        class Store:
+            def get(self, job_id):
+                return None
+
+            def nodes(self):
+                return {'a': {'ts': time.time(), 'job': None},
+                        'b': {'ts': time.time(), 'job': 'someone-elses-job'}}   # c never reported
+        ops = self.ops(['--nodes', 'a,b,c', '--run-id', 'r', '--t', '12'],
+                       lib=lambda n, script, timeout=0: 'aws|c7i.8xlarge' if script.startswith('echo') else '',
+                       ops=lambda *args, check=True: calls.append(args) or 0,
+                       store=lambda: Store())
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(ops.run(), 1)
+        self.assertEqual(calls, [])                    # no job added, no node started
+        self.assertIn('b: is working on job someone-elses-job', out.getvalue())
+        self.assertIn('c: has never reported to the job list', out.getvalue())
+        self.assertEqual(ops.plan['machines']['a'], 'c7i.8xlarge')
+
+    def test_this_pc_cannot_take_part(self):
+        ops = self.ops(['--nodes', 'a,b,c', '--run-id', 'r', '--t', '12', '--dry-run'],
+                       lib=lambda n, script, timeout=0: 'local|' if n == 'c' else 'gcp|c4-highcpu-32')
+        self.assertTrue(any('this PC' in r for r in ops.preflight()))
 
     def test_the_run_is_done_when_a_node_says_so(self):
         # The crashed node finished one cell before it went off: the nodes that are on
         # have two of three in their results, and the queue says the run is done.
         ops = readiness.Ops.__new__(readiness.Ops)
         ops.a = readiness.argparse.Namespace(run_id='r')
-        outs = {'a': '[["A", 12, 1, 3]] 3 1', 'b': '[["B", 12, 1, 3]] 3 0'}
+        outs = {'a': '[["A", 12, 1, 3]] 3 1 2.5', 'b': '[["B", 12, 1, 3]] 3 0 -1.0'}
         ops.lib = lambda n, script, timeout=0: 'running' if script == 'node_state' else outs[n]
-        self.assertEqual(ops.progress(['a', 'b']), (2, 3, True))
-        outs['a'] = '[] 0 0'
-        self.assertEqual(ops.progress(['a', 'b']), (1, 3, False))
+        self.assertEqual(ops.progress(['a', 'b']), (2, 3, True, {'a': 2.5}, ['a', 'b']))
+        outs['a'] = '[] 0 0 -1'
+        self.assertEqual(ops.progress(['a', 'b']), (1, 3, False, {}, ['a', 'b']))
+
+    def test_the_budget_counts_from_the_first_reading(self):
+        ops = self.ops(['--nodes', 'a,b,c', '--run-id', 'r', '--t', '12', '--budget', '4'])
+        self.assertEqual(ops.over_budget({'a': 10.0, 'b': 3.0}), [])
+        self.assertEqual(ops.over_budget({'a': 13.9, 'b': 7.5}), ['b'])
+        self.assertEqual(ops.plan['spend']['a'], [10.0, 13.9])
+
+    def test_the_dry_run_calls_nothing_outside(self):
+        seen = []
+        orig = readiness.subprocess.run
+        readiness.subprocess.run = lambda cmd, **kw: seen.append(cmd) or \
+            type('R', (), {'returncode': 0, 'stdout': 'aws|c7i.8xlarge'})()
+        try:
+            ops = readiness.Ops(self.accepted(['--nodes', 'a,b,c,d', '--run-id', 'r', '--t', '12', '--dry-run']))
+            ops.store = lambda: self.fail('the dry run read the job list')
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(ops.run(), 0)
+        finally:
+            readiness.subprocess.run = orig
+        # Only the local reads of the cluster files ran; every step was printed instead.
+        self.assertTrue(all('echo "$PROVIDER' in c[2] for c in seen), seen)
+        text = out.getvalue()
+        for want in ('job.py start r', 'start.sh d --no-wait', 'node_stop_cloud', 'stop.sh b',
+                     'sysrq-trigger', 'start.sh c', 'copy $NODE_HOME/data/speculative/r'):
+            self.assertIn(want, text)
 
     def test_two_nodes_the_crash_comes_last(self):
         self.refused(['--nodes', 'a,b', '--run-id', 'r', '--t', '12', '--stop-at', '10', '--crash-at', '11'])
