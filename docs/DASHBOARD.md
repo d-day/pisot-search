@@ -33,6 +33,9 @@ The node pills sit inside the card, so they go with it.
 * **Saved on this device:** the choice is kept in the browser's `localStorage`.
 * **One visit only:** `?disable=ora,aws` hides those providers for that visit and saves nothing.
 * **Totals still count:** the totals, the sparkline, the heat map and its work marks include every provider, switched on or not.
+* **Oracle config:** the page reads `status_oci_config.json` (written by `oci_burst.sh`, see [ORACLE.md](ORACLE.md)).\
+  It labels the Oracle group in use (`Oracle config: ORA-BIG`) and switches the other Oracle box off for that visit, without saving it.\
+  Switch that box on by hand to see it anyway.
 
 ## Running compute is never hidden
 

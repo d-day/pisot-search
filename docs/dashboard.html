@@ -55,6 +55,8 @@
   @media (min-width: 700px) { .svc-grid { grid-template-columns: repeat(var(--svc-cols, 4), minmax(0, 1fr)); gap: 8px; } }
   .provider-switches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
     margin-bottom: 10px; font-size: 0.74rem; color: var(--muted); }
+  .provider-switches .ora-config { color: var(--ora); font-weight: 600; margin-left: auto; }
+  .provider-switches .ora-config.warn { color: var(--amber); }
   .provider-switches .ps-label { text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.68rem; }
   .provider-switches label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
   .provider-switches input { appearance: none; width: 30px; height: 17px; border-radius: 999px;
@@ -403,6 +405,7 @@
     <label data-provider="ora"><input type="checkbox" id="swOra" checked>ORA-SMALL</label>
     <label data-provider="orb" title="The one big Oracle node. The trial allowance fits either the small group or this node, not both: switching is done with oci_burst.sh (docs/ORACLE.md); this switch only shows or hides the box."><input type="checkbox" id="swOrb" checked>ORA-BIG</label>
     <label data-provider="local"><input type="checkbox" id="swLocal" checked>LOCAL</label>
+    <span id="oraConfig" class="ora-config hidden"></span>
   </div>
   <!-- One column per enabled provider: GCP AWS ORA LOC -->
   <section class="svc-grid" id="svcGrid">
@@ -669,6 +672,7 @@ const params = new URLSearchParams(location.search);
 const COST_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'cost_summary.json');
 // What AWS and Google billed, daily totals (cluster/cost.py sync, docs/BILLED_COST.md).
 const BILLED_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_billed.json');
+const ORA_CONFIG = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_oci_config.json');   // written by oci_burst.sh
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
 
 // Provider on/off switches. Default: all on. The off set persists in
@@ -699,8 +703,39 @@ if (params.get('disable') != null) {
     JSON.parse(localStorage.getItem('pisotDisabledProviders') || '[]').join(',')); }
   catch (e) { disabledProviders = new Set(); }
 }
-const providerOn = key => !disabledProviders.has(key);
+// Oracle's allowance fits one group at a time (docs/ORACLE.md), so oci_burst.sh publishes which
+// one exists (status_oci_config.json). The box of the other group is switched off, for this visit
+// only (never written down), unless the user switched it back on or it turns out to be running.
+let oracleConfig = null;           // {group: small|big|none|both, nodes, ts} or null when unknown
+const configOff = new Set();       // providers the config says are not in use
+const configOverride = new Set();  // providers the user switched back on by hand
+function setOracleConfig(doc) {
+  const g = doc && ['small', 'big', 'none', 'both'].includes(doc.group) ? doc.group : null;
+  oracleConfig = g ? { group: g, nodes: Array.isArray(doc.nodes) ? doc.nodes.map(String) : [],
+                       ts: Number(doc.updated_ts) || 0 } : null;
+  configOff.clear();
+  if (g === 'small' && !configOverride.has('orb')) configOff.add('orb');
+  if (g === 'big' && !configOverride.has('ora')) configOff.add('ora');
+}
+function renderOracleConfigHint() {
+  const el = document.getElementById('oraConfig');
+  if (!el) return;
+  const c = oracleConfig;
+  el.classList.toggle('hidden', !c);
+  if (!c) { el.textContent = ''; el.title = ''; return; }
+  const name = { small: 'ORA-SMALL', big: 'ORA-BIG' }[c.group];
+  el.textContent = name ? `Oracle config: ${name}`
+    : c.group === 'both' ? 'Oracle: both groups exist' : 'Oracle: no nodes';
+  el.classList.toggle('warn', c.group === 'both');
+  const age = c.ts ? ` · set ${fmtDur(Math.max(0, Date.now() / 1000 - c.ts))} ago` : '';
+  el.title = (c.nodes.length ? `Nodes: ${c.nodes.join(', ')}${age}\n` : age ? `${age.slice(3)}\n` : '') +
+    (name ? 'The trial allowance fits one group at a time, so the other Oracle box is switched off. ' +
+            'Switch it on to see it anyway.'
+          : c.group === 'both' ? 'The allowance fits one group: tear one down (docs/ORACLE.md).' : '');
+}
+const providerOn = key => !disabledProviders.has(key) && !configOff.has(key);
 function applyProviderSwitches() {
+  renderOracleConfigHint();
   const on = PROVIDERS.filter(p => providerOn(p.key));
   const grid = document.getElementById('svcGrid');
   if (grid && grid.style && grid.style.setProperty) {
@@ -726,8 +761,10 @@ function applyProviderSwitches() {
 for (const p of PROVIDERS) {
   const sw = document.getElementById('sw' + p.prefix);
   if (sw) sw.addEventListener('change', () => {
-    if (sw.checked) disabledProviders.delete(p.key);
-    else disabledProviders.add(p.key);
+    if (sw.checked) {
+      disabledProviders.delete(p.key);
+      if (configOff.delete(p.key)) configOverride.add(p.key);   // asked to see the box the config switched off
+    } else disabledProviders.add(p.key);
     try { localStorage.setItem('pisotDisabledProviders',
       JSON.stringify([...disabledProviders])); } catch (e) {}
     applyProviderSwitches();
@@ -793,6 +830,7 @@ function unhideRunningProviders(feeds, orch) {
     const live = isLive(d);
     if (!live && !byOrch.has(p.key)) continue;
     disabledProviders.delete(p.key);
+    configOff.delete(p.key); configOverride.add(p.key);   // running beats the config hint
     hiddenWarnings.set(p.key, live ? runningText(p.key, d) : 'the orchestrator lists it as running');
     changed = true;
   }
@@ -2886,6 +2924,7 @@ async function pollFull() {
     if (summary) costLedger = summary;
     const billedDoc = await fetchOpt(BILLED_SUMMARY);
     if (billedDoc) { billedData = billedDoc; billedNow = billedSummary(billedData); }
+    setOracleConfig(await fetchOpt(ORA_CONFIG));   // no file = unknown: nothing is switched off
     if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); }
   }
   const nAws = DEFAULT_AWS_LIST.length;
