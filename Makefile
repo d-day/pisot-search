@@ -44,6 +44,7 @@ test-scripts:
 
 test-shell:
 	bash cluster/ops/test_ops.sh
+	bash cluster/ops/test_oci_burst.sh
 	bash cluster/node/test_run.sh
 	bash cluster/node/test_run_budget.sh
 

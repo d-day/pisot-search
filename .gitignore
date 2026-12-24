@@ -47,3 +47,6 @@ speculative/
 
 # Rust build folders (rust/build.sh builds outside the repository; a by-hand cargo build lands here)
 rust/*/target/
+
+# Oracle burst settings (OCIDs, key paths); only the .example is committed
+cluster/ops/oci-burst.conf

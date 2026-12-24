@@ -1,0 +1,26 @@
+# Settings for cluster/ops/oci_burst.sh. Copy to oci-burst.conf (gitignored) and fill in.
+# Plain KEY=value, no spaces or quotes except in BURST_PREFS. Guide: docs/ORACLE.md ("Burst").
+
+# Where the nodes go (Console > Identity > Compartments; Networking > your VCN > public subnet).
+BURST_COMPARTMENT_ID=ocid1.compartment.oc1..CHANGE-ME
+BURST_SUBNET_ID=ocid1.subnet.oc1.CHANGE-ME
+# The private key; its .pub beside it goes on each node.
+BURST_SSH_KEY=/home/you/.ssh/CHANGE-ME
+# A narrowly scoped AWS key (one line, "ACCESS_KEY_ID SECRET") so the nodes can use the queue and status bucket.
+BURST_AWS_CREDENTIALS_FILE=/home/you/.config/pisot/oci-node-aws-key
+#BURST_AWS_REGION=us-east-2
+# An existing cluster file whose PISOT_* work settings (queue, rows, repo ref) every burst node copies.
+BURST_TEMPLATE=aws-east2
+
+# Money. The plan prints the list-price estimate; nothing is created without "go".
+BURST_BUDGET_USD=270
+#BURST_END_DATE=2027-01-18
+# Preference order: the first shapes get the quota first. Each is limited by your free quota per AD.
+BURST_PREFS="VM.Standard.E5.Flex VM.Standard.E3.Flex VM.Standard3.Flex"
+BURST_MAX_NODES=9
+# 1 = preemptible, about half price, but DELETED when Oracle reclaims it.
+BURST_PREEMPTIBLE=1
+BURST_MEM_PER_OCPU=2
+BURST_BOOT_GB=50
+#BURST_PROFILE=DEFAULT
+#BURST_ARCHIVE_DIR=/home/you/pisot-archives

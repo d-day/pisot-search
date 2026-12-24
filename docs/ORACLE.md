@@ -69,6 +69,20 @@ The parity test is still to be proposed. It would run the same small rows (t = 9
 
 The credentials checklist PR has each step in detail, with a check script.
 
+## Burst: use the quota the account has
+
+A one-time burst spends a fixed credit, such as the $300 trial, on as many x86 nodes as the account's quota allows. `cluster/ops/oci_burst.sh` reads the live quota, plans nodes in a preference order and keeps the total inside a dollar budget.
+
+* **Settings:** copy `cluster/ops/oci-burst.conf.example` to `oci-burst.conf` (gitignored) and fill in the compartment, subnet, key and AWS key file. `BURST_TEMPLATE` names an existing cluster file whose `PISOT_*` work settings (queue, rows, repo ref) every burst node copies.
+* **Preference order:** `BURST_PREFS` lists shapes, newest first by default (E5, E3, Standard3). Each shape takes the free quota of every availability domain, up to `BURST_MAX_NODES`.
+* **Plan:** `bash cluster/ops/oci_burst.sh` prints the nodes, the list-price cost per hour and how long the budget lasts. It creates nothing and writes no files.
+* **Go:** `oci_burst.sh go` asks you to type `burst`, then runs the ordinary `deploy.sh` for each node. A node Oracle has no capacity for is skipped and reported. Any other launch error stops the run.
+* **Held nodes:** burst nodes are created held (`PISOT_HOLD=1`) and bill from creation. `release.sh <node>` starts the work.
+* **Budget guard:** each node gets its share of the budget as `PISOT_BUDGET_USD`, so the node's own guard stops it at that point.
+* **Status and teardown:** `oci_burst.sh status` estimates the spend from creation times, and `oci_burst.sh teardown` deletes every burst node, saving each one's data first.
+
+The default disk is 50 GB per node, not the usual 100 GB, because the node's working files are small. The prices are the unverified list prices above, and the E3 and Standard3 rates are the least certain.
+
 ## Dashboard
 
 * **ORA column:** shows `status_oci_prod.json` and `status_oci_free_a1.json`, the object names in the two example files. Another node needs its feed added to `DEFAULT_ORA_LIST` in `docs/dashboard.html`.
@@ -76,4 +90,4 @@ The credentials checklist PR has each step in detail, with a check script.
 
 ## Tests
 
-`bash cluster/ops/test_ops.sh` drives every Oracle command against a stub `oci`. `cluster/node/test_run.sh` checks the Arm refusal with a stub `uname`.
+`bash cluster/ops/test_ops.sh` drives every Oracle command against a stub `oci`. `bash cluster/ops/test_oci_burst.sh` does the same for the burst planner, with a stub quota, capacity failures and teardown. `cluster/node/test_run.sh` checks the Arm refusal with a stub `uname`.
