@@ -349,6 +349,25 @@ def test_pulse_carries_the_test_row():
     print('[ok] pulse: every test row each second; a burst of splits keeps the steal')
 
 
+def test_row_percent_counts_running_cells():
+    """A row whose cells are all under way does not read 0%, and is not 100% until every cell is done."""
+    cells = _universe(10)
+    with ProofDir() as tmp:
+        proof = _as_feed(ws.collect_state(), NOW)
+        a = Node(tmp, 'n1', cells)
+        a.working(cells[0], done=1, left=99)    # 1% in
+        a.working(cells[1], done=3, left=7)     # 30% in
+        feed = a.feed(NOW)
+        pages = render({'now': NOW, 'gcp': feed, 'aws': {'AWS-E2': proof}})
+        if pages is None:
+            return
+        row = _rows(pages[0], True)[10]
+        want = round(100 * (0.01 + 0.3) / len(cells))
+        assert row['pct'] == f'{max(1, want)}%' and 'finished, 2 running' in row['title'], row
+        assert row['pct'] != '0%'
+    print('[ok] a test row counts the running cells in its percentage, never 0% while one runs')
+
+
 def test_aggregator_leaves_tests_out():
     def ev(i, **kw):
         return ('', '', 0, i), '', dict({'event': 'subtask_attempt', 'kind': 'spec'}, **kw)
@@ -393,7 +412,8 @@ def test_dashboard_draws_the_run():
         assert not _rows(plain, True)
         row = _rows(live, True)[10]
         assert row['title'].startswith(f'test run {RUN} · t=10: 2/{len(cells)} tasks'), row
-        assert row['pct'] == f'{round(200 / len(cells))}%' and row['lit'] == 2, row  # GCP and E1 are in this run; E2 is live but not in it
+        # 2 finished cells and 2 running at 30% each
+        assert row['pct'] == f'{round(100 * (2 + 2 * 0.3) / len(cells))}%' and row['lit'] == 2, row  # GCP and E1 are in this run; E2 is live but not in it
         assert _quad(row, cells[0]) == 'done' and _quad(row, cells[1]) == 'hardspot'
         assert _quad(row, cells[2]) == 'active-gcp' and _quad(row, cells[3]) == 'active-aws1'
         for case in 'AB':
@@ -415,7 +435,8 @@ def test_dashboard_draws_the_run():
         assert live['kpi']['done'] == plain['kpi']['done']
         assert live['kpi']['surv'] == plain['kpi']['surv']
         assert live['banner'] == plain['banner'] == ''
-        assert _rows(one_left, True)[10]['pct'] == row['pct']
+        # the failed node's running cell no longer counts (it is pending again); the finished cells still do
+        assert _rows(one_left, True)[10]['pct'] == f'{round(100 * (2 + 0.3) / len(cells))}%'
         assert _quad(_rows(one_left, True)[10], cells[2]) == 'pending'
         for page in (both_failed, silent):
             assert not _rows(page, True) and page['events']['steal'] == 0
