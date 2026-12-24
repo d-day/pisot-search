@@ -1,6 +1,6 @@
 """Piece mirror (Part B, PR-2): test runs only, measurement only.
 
-With PISOT_PIECE_MIRROR=1 a test-run worker (worker.py --test-run with the
+With PISOT_TEST_PIECE_MIRROR=1 a test-run worker (worker.py --test-run with the
 run's S3 test queue) copies what its unchanged local path did with each piece
 into S3, in the piece layout of cluster/piece_store.py:
 
@@ -17,12 +17,22 @@ and on any unexpected error prints once and switches the mirror off for the
 rest of the run.  A cell it cannot copy faithfully (resumed from a checkpoint
 before its first queue was seen, finished from the A1 qcache) is skipped with
 one printed line, never guessed.
+
+A stop with no progress (a resumed piece that stops again at its own cursor,
+so its only child is itself) commits nothing: the piece is retried, as after
+an atomic timeout, and only the `no_progress` counter goes up.  Such a stop
+that did produce Q lines or survivors is an anomaly: it is printed and the
+cell is no longer mirrored.
+
+The writes are synchronous, in the worker's dispatch thread (about four S3
+calls per piece, seconds each on the aws CLI path).  Timings from a mirrored
+run are therefore slower and not representative.
 """
 import atexit, gzip, json, os, sys, time, uuid
 
 import q_search
 
-ENV = 'PISOT_PIECE_MIRROR'
+ENV = 'PISOT_TEST_PIECE_MIRROR'
 SUMMARY_EVERY = 100          # print the counters every this many commits
 
 
@@ -32,7 +42,7 @@ def requested(env=None):
 
 
 def check_args(test_run, s3_queue, env=None):
-    """Refusal message for PISOT_PIECE_MIRROR outside a shared test run, or None."""
+    """Refusal message for PISOT_TEST_PIECE_MIRROR outside a shared test run, or None."""
     env = os.environ if env is None else env
     v = env.get(ENV, '').strip()
     if v in ('', '0'):
@@ -98,7 +108,7 @@ class PieceMirror:
         self.roots_ok = set()       # keys whose roots.json is in place and agrees
         self.cell_off = {}          # key -> why this cell is not mirrored
         self.n = {'roots_created': 0, 'roots_existed': 0, 'committed': 0,
-                  'already_committed': 0, 'cells_skipped': 0, 'bytes': 0,
+                  'already_committed': 0, 'no_progress': 0, 'cells_skipped': 0, 'bytes': 0,
                   'mirror_sec': 0.0}
 
     # ---- safety -----------------------------------------------------------
@@ -145,7 +155,9 @@ class PieceMirror:
             enum_q_version=q_search.ENUM_Q_VERSION,
             # ckpt_sync.CheckpointSync._expected_compat: what decides whether
             # one node's checkpoint may resume another's.
-            code_id=[q_search.ENUM_Q_VERSION, self.trace_k, mode, ','.join(research)],
+            # An opaque string (piece_store requires one).
+            code_id=json.dumps([q_search.ENUM_Q_VERSION, self.trace_k, mode,
+                                ','.join(research)], separators=(',', ':')),
             mode=mode, trace_k=self.trace_k, split_depth=q_search._split_depth(t),
             research=research, caps=self.caps)
 
@@ -218,6 +230,22 @@ class PieceMirror:
         spec = _copy(res['spec'])
         pid = self.ps.pid_of(spec)
         children = [] if kind == 'done' else _copy(front_children(st['queue'], *pre))
+        if any(self.ps.pid_of(c) == pid for c in children):
+            # Never committed (piece_store.validate_out refuses it): the piece
+            # stays queued and is retried.
+            if kind != 'partial' or children != [spec] or res.get('Q_count') \
+                    or res.get('survivors'):
+                self._skip_cell(key, f'piece {pid} lists itself as a child but is not a '
+                                     f'plain stop with no progress ({kind}, '
+                                     f'{len(children)} children, Q={res.get("Q_count")}, '
+                                     f'survivors={len(res.get("survivors") or [])})')
+                return
+            self.n['no_progress'] += 1
+            if self.n['no_progress'] == 1:
+                self.log(f'piece mirror: {self._cell(key)} piece {pid} stopped with no '
+                         'progress; nothing committed, it is retried (counted as '
+                         'no_progress from now on)', flush=True)
+            return
         # Read the attempt's Q lines and survivors now: once the cell finishes,
         # cleanup_split removes its parts folder.
         q_text = surv_text = None
@@ -265,10 +293,6 @@ class PieceMirror:
                'survivors': len(surv) if kind != 'split' else 0,
                'nodes': res.get('nodes', 0) if kind != 'split' else 0,
                'host': self.host, 'ts': int(time.time())}
-        if any(c['pid'] == pid for c in rec['children']):
-            self.log(f'piece mirror: {cell} piece {pid} stopped before any progress '
-                     '(a child equals its parent); its next attempt cannot be '
-                     'committed under one record per piece', flush=True)
         result, stored = self.store.commit_out(cell, rec)
         if result == 'committed':
             self.n['committed'] += 1

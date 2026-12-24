@@ -825,7 +825,7 @@ def main():
         [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items()),
          sorted((list(k), v) for k, v in ROOT_EXCL_L.items())],
         sort_keys=True).encode()).hexdigest()[:12]
-    # PISOT_PIECE_MIRROR=1 (test runs with a queue only, checked above): copy each
+    # PISOT_TEST_PIECE_MIRROR=1 (test runs with a queue only, checked above): copy each
     # piece outcome to the queue's pieces/ folder. Measurement only.
     mirror = piece_mirror.build(s3q, args.test_run, {'mode': caps_mode, 'version': caps_version},
                                 trace_k=trace_k, host=socket.gethostname()) \
