@@ -1,0 +1,635 @@
+"""Tests for cluster/piece_store.py: pure helpers, walk(), and the S3 methods
+against an in-memory bucket that can answer 412, 409, time out, and lose the
+reply of a write that landed.
+
+Run:  python3 -m unittest cluster.test_piece_store -v
+"""
+import gzip, io, json, os, stat, sys, tempfile, unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import piece_store as ps  # noqa: E402
+from piece_store import PieceStore, S3Transient, pid_of, validate_out, walk  # noqa: E402
+from s3_queue import S3WorkQueue  # noqa: E402
+from test_s3_queue import Bucket  # noqa: E402
+
+
+class FakeClientError(Exception):
+    """Shaped like botocore's ClientError (works whether or not boto3 is
+    installed)."""
+    def __init__(self, code, status):
+        super().__init__(f'An error occurred ({code})')
+        self.response = {'Error': {'Code': code},
+                         'ResponseMetadata': {'HTTPStatusCode': status}}
+
+
+class PieceBucket(Bucket):
+    """test_s3_queue.Bucket plus: real error codes (412 on IfNoneMatch, 404
+    NoSuchKey on a missing key), scripted put outcomes, failing reads, and
+    paginated listing."""
+    def __init__(self, page=2):
+        super().__init__()
+        self.put_script = []      # per put: 'conflict' | 'lost' | 'timeout' | None
+        self.get_fail = {}        # key -> number of reads that time out
+        self.get_fail_all = False
+        self.page = page
+        self.puts = []
+
+    def put_object(self, Bucket, Key, Body, IfNoneMatch=None, IfMatch=None, **kw):
+        self.puts.append(Key)
+        step = self.put_script.pop(0) if self.put_script else None
+        if step == 'timeout':
+            raise TimeoutError('write timed out')
+        if step == 'conflict':
+            raise FakeClientError('ConditionalRequestConflict', 409)
+        if IfNoneMatch and Key in self.objs:
+            raise FakeClientError('PreconditionFailed', 412)
+        self.n += 1
+        self.objs[Key] = (bytes(Body), f'"{self.n}"')
+        if step == 'lost':
+            raise TimeoutError('reply lost after the write landed')
+
+    def get_object(self, Bucket, Key):
+        if self.get_fail_all:
+            raise TimeoutError('read timed out')
+        if self.get_fail.get(Key, 0) > 0:
+            self.get_fail[Key] -= 1
+            raise TimeoutError('read timed out')
+        if Key not in self.objs:
+            raise FakeClientError('NoSuchKey', 404)
+        return {'Body': io.BytesIO(self.objs[Key][0]), 'ETag': self.objs[Key][1]}
+
+    def list_objects_v2(self, Bucket=None, Prefix='', ContinuationToken=None, **kw):
+        self._chk()
+        keys = [k for k in sorted(self.objs) if k.startswith(Prefix)]
+        start = int(ContinuationToken or 0)
+        chunk = keys[start:start + self.page]
+        r = {'Contents': [{'Key': k} for k in chunk]}
+        if start + self.page < len(keys):
+            r.update(IsTruncated=True, NextContinuationToken=str(start + self.page))
+        return r
+
+
+CELL = 'A_13_d0_L7'
+
+
+def ident(**over):
+    kw = dict(enum_q_version=5, code_id=['abc'], mode='full', trace_k=2, split_depth=6,
+              research=[], caps='none')
+    kw.update(over)
+    return ps.make_identity(**kw)
+
+
+def gz(text):
+    return gzip.compress(text.encode())
+
+
+ROOT_A = [[1, 5], [1, None], [1, None]]
+ROOT_B = [[6, 9], [1, None], [1, None]]
+KID_A1 = [[1, 3], [1, None], [1, None]]
+KID_A2 = [[4, 5], [1, None], [1, None]]
+
+
+def store(bucket=None):
+    b = bucket or PieceBucket()
+    q = S3WorkQueue('s3://b/q', client=b, host='h1')
+    return PieceStore(q, backoff=0), b
+
+
+def done_rec(s, spec, q='Q1\nQ2\n', surv='', attempt=None, identity=None):
+    attempt = attempt or ps.new_attempt()
+    pid = pid_of(spec)
+    data = [s.put_data(CELL, pid, attempt, 'q.txt.gz', gz(q)),
+            s.put_data(CELL, pid, attempt, 'surv.jsonl.gz', gz(surv))]
+    return ps.make_out('done', spec, CELL, attempt, identity or ident(), data=data,
+                       Q_count=q.count('\n'), survivors=surv.count('\n'), nodes=10, host='h1')
+
+
+def split_rec(spec, children, identity=None):
+    return ps.make_out('split', spec, CELL, ps.new_attempt(), identity or ident(),
+                       children=children, nodes=3, host='h1')
+
+
+def partial_rec(s, spec, cursor, children, identity=None):
+    attempt = ps.new_attempt()
+    pid = pid_of(spec)
+    data = [s.put_data(CELL, pid, attempt, 'q.txt.gz', gz('Q9\n')),
+            s.put_data(CELL, pid, attempt, 'surv.jsonl.gz', gz(''))]
+    return ps.make_out('partial', spec, CELL, attempt, identity or ident(),
+                       cursor=cursor, children=children, data=data, Q_count=1, nodes=4,
+                       host='h1')
+
+
+# ---------------------------------------------------------------------------
+class PureHelpers(unittest.TestCase):
+    def test_pid_matches_shadow_ledger_spec_hash(self):
+        # worker.py: hashlib.sha256(json.dumps(sp, sort_keys=True).encode()).hexdigest()[:16]
+        import hashlib
+        spec = {'ranges': [[1, 2], [3, None]], 'resume': [1, 3, 7]}
+        want = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:16]
+        self.assertEqual(pid_of(spec), want)
+        self.assertEqual(pid_of(((1, 2), (3, None))), pid_of([[1, 2], [3, None]]))
+
+    def test_cell_key(self):
+        self.assertEqual(ps.cell_key(('A', 13, 0, 7)), CELL)
+        self.assertEqual(ps.cell_key(CELL), CELL)
+        for bad in ('A/13', '', 'a b', None, ('A', 1, 2)):
+            with self.assertRaises(ValueError):
+                ps.cell_key(bad)
+
+    def test_make_identity(self):
+        i = ps.make_identity(enum_q_version=5, code_id=('x', 1), mode='full', trace_k=2,
+                             split_depth=6, research=('b=1', 'a=1'), caps=None, extra=3)
+        self.assertEqual(i['research'], ['a=1', 'b=1'])
+        self.assertEqual(i['code_id'], ['x', 1])
+        self.assertEqual(i['extra'], 3)
+        with self.assertRaisesRegex(ValueError, 'missing caps'):
+            ps.make_identity(enum_q_version=5, code_id=1, mode='m', trace_k=2,
+                             split_depth=6, research=[])
+        with self.assertRaisesRegex(ValueError, 'split_depth'):
+            ident(split_depth='6')
+
+    def test_attempt_ids_are_fresh(self):
+        a = {ps.new_attempt() for _ in range(100)}
+        self.assertEqual(len(a), 100)
+        self.assertTrue(all(len(x) == 12 for x in a))
+
+    def test_count_lines(self):
+        self.assertEqual(ps.count_lines(gz(''), 'q.txt.gz'), 0)
+        self.assertEqual(ps.count_lines(gz('a\nb\n'), 'q.txt.gz'), 2)
+        self.assertEqual(ps.count_lines(gz('a\nb'), 'q.txt.gz'), 2)
+
+
+class ValidateOut(unittest.TestCase):
+    def setUp(self):
+        self.s, _ = store()
+        self.good = done_rec(self.s, ROOT_A)
+
+    def bad(self, msg, **change):
+        rec = json.loads(json.dumps(self.good))
+        rec.update(change)
+        with self.assertRaisesRegex(ValueError, msg):
+            validate_out(rec)
+
+    def test_good_records_pass(self):
+        validate_out(self.good)
+        validate_out(split_rec(ROOT_A, [KID_A1, KID_A2]))
+        validate_out(partial_rec(self.s, ROOT_A, [3, 2], [KID_A1]))
+
+    def test_failures(self):
+        self.bad('pid', pid='0' * 16)
+        self.bad('kind', kind='finished')
+        self.bad('version', v=2)
+        self.bad('done record must have no children',
+                 children=[{'pid': pid_of(KID_A1), 'spec': KID_A1}])
+        self.bad('cursor null', cursor=[1])
+        self.bad('exactly the data files', data=self.good['data'][:1])
+        self.bad('identity', identity=None)
+        self.bad('identity is missing', identity={'mode': 'full'})
+        self.bad('attempt', attempt='xyz')
+        self.bad('Q_count', Q_count=-1)
+        self.bad('split_depth', split_depth=None)
+        other = [dict(d, key=d['key'].replace(self.good['attempt'], 'f' * 12))
+                 for d in self.good['data']]
+        self.bad('data key', data=other)
+        self.bad('sha256', data=[dict(d, sha256='zz') for d in self.good['data']])
+
+    def test_split_and_partial_rules(self):
+        sp = split_rec(ROOT_A, [KID_A1, KID_A2])
+        for change, msg in (({'children': []}, 'needs children'),
+                            ({'data': self.good['data']}, 'no data'),
+                            ({'Q_count': 2}, 'Q_count and survivors must be 0'),
+                            ({'children': [{'pid': '0' * 16, 'spec': KID_A1}]},
+                             'child pid'),
+                            ({'children': [{'pid': pid_of(KID_A1), 'spec': KID_A1}] * 2},
+                             'listed twice')):
+            rec = dict(sp, **change)
+            with self.assertRaisesRegex(ValueError, msg):
+                validate_out(rec)
+        pa = partial_rec(self.s, ROOT_A, [3, 2], [KID_A1])
+        with self.assertRaisesRegex(ValueError, 'non-empty cursor'):
+            validate_out(dict(pa, cursor=None))
+        with self.assertRaisesRegex(ValueError, 'needs children'):
+            validate_out(dict(pa, children=[]))
+        with self.assertRaisesRegex(ValueError, 'exactly the data files'):
+            validate_out(dict(pa, data=[]))
+
+    def test_child_equal_to_parent_is_a_legal_record(self):
+        spec = {'ranges': [[3, 3], [2, 2], [1, None]], 'resume': [3, 2, 5]}
+        validate_out(partial_rec(self.s, spec, [3, 2, 5], [spec]))
+
+
+class Walk(unittest.TestCase):
+    def setUp(self):
+        self.s, _ = store()
+        self.roots = ps.make_roots(CELL, ident(), [ROOT_A, ROOT_B])
+        self.a, self.b = pid_of(ROOT_A), pid_of(ROOT_B)
+        self.a1, self.a2 = pid_of(KID_A1), pid_of(KID_A2)
+        self.outs = {self.a: split_rec(ROOT_A, [KID_A1, KID_A2]),
+                     self.a1: done_rec(self.s, KID_A1),
+                     self.a2: done_rec(self.s, KID_A2),
+                     self.b: done_rec(self.s, ROOT_B)}
+
+    def test_complete_tree(self):
+        cov = walk(self.roots, self.outs)
+        self.assertTrue(cov.complete, cov.problems())
+        self.assertEqual(sorted(cov.leaves), sorted([self.a1, self.a2, self.b]))
+        self.assertEqual(cov.splits, [self.a])
+        self.assertEqual(len(cov.data_refs), 6)
+        self.assertEqual({d['pid'] for d in cov.data_refs}, {self.a1, self.a2, self.b})
+        self.assertEqual(cov.problems(), [])
+
+    def test_missing_child(self):
+        del self.outs[self.a2]
+        cov = walk(self.roots, self.outs)
+        self.assertFalse(cov.complete)
+        self.assertEqual(cov.missing, [self.a2])
+
+    def test_pid_reached_twice(self):
+        # ROOT_B's record claims KID_A1 too: two parents.
+        self.outs[self.b] = split_rec(ROOT_B, [KID_A1, [[6, 7], [1, None], [1, None]]])
+        self.outs[pid_of([[6, 7], [1, None], [1, None]])] = done_rec(
+            self.s, [[6, 7], [1, None], [1, None]])
+        cov = walk(self.roots, self.outs)
+        self.assertFalse(cov.complete)
+        self.assertEqual(cov.duplicates, [self.a1])
+        self.assertEqual(cov.leaves.count(self.a1), 1)   # not followed twice
+
+    def test_root_listed_twice(self):
+        roots = dict(self.roots)
+        roots['roots'] = self.roots['roots'] + self.roots['roots'][:1]
+        roots['roots_sha256'] = ps.roots_sha256([r['pid'] for r in roots['roots']])
+        cov = walk(roots, self.outs)
+        self.assertEqual(cov.duplicates, [self.a])
+        self.assertFalse(cov.complete)
+
+    def test_cycle_does_not_loop(self):
+        self.outs[self.a1] = split_rec(KID_A1, [ROOT_A])
+        cov = walk(self.roots, self.outs)
+        self.assertIn(self.a, cov.duplicates)
+        self.assertFalse(cov.complete)
+
+    def test_orphan(self):
+        stray = [[20, 21], [1, None], [1, None]]
+        self.outs[pid_of(stray)] = done_rec(self.s, stray)
+        cov = walk(self.roots, self.outs)
+        self.assertEqual(cov.orphans, [pid_of(stray)])
+        self.assertFalse(cov.complete)
+
+    def test_invalid_records(self):
+        self.outs[self.b] = dict(self.outs[self.b], kind='weird')
+        cov = walk(self.roots, self.outs)
+        self.assertEqual([p for p, _ in cov.invalid], [self.b])
+        self.assertNotIn(self.b, cov.missing)
+        self.assertFalse(cov.complete)
+
+    def test_record_under_wrong_key(self):
+        self.outs[self.b], self.outs[self.a2] = self.outs[self.a2], self.outs[self.b]
+        cov = walk(self.roots, self.outs)
+        self.assertEqual(sorted(p for p, _ in cov.invalid), sorted([self.a2, self.b]))
+        self.assertFalse(cov.complete)
+
+    def test_identity_mismatch(self):
+        self.outs[self.b] = done_rec(self.s, ROOT_B, identity=ident(split_depth=3))
+        cov = walk(self.roots, self.outs)
+        self.assertIn('identity differs', dict(cov.invalid)[self.b])
+        self.assertFalse(cov.complete)
+
+    def test_bad_roots(self):
+        roots = dict(self.roots, roots_sha256='0' * 64)
+        cov = walk(roots, self.outs)
+        self.assertEqual(cov.invalid[0][0], 'roots')
+        self.assertFalse(cov.complete)
+
+    def test_no_leaf_is_not_complete(self):
+        cov = walk(self.roots, {})
+        self.assertEqual(cov.missing, [self.a, self.b])
+        self.assertFalse(cov.complete)
+
+    def test_child_equals_parent(self):
+        """A resumed piece that stops before any progress yields one child
+        identical to itself.  Not a duplicate, no loop, reported, and the cell
+        cannot be complete (the new attempt has no out key to commit to)."""
+        spec = {'ranges': [[6, 6], [1, None], [1, None]], 'resume': [6, 4]}
+        roots = ps.make_roots(CELL, ident(), [spec])
+        p = pid_of(spec)
+        outs = {p: partial_rec(self.s, spec, [6, 4], [spec])}
+        cov = walk(roots, outs)
+        self.assertEqual(cov.self_children, [p])
+        self.assertEqual(cov.duplicates, [])
+        self.assertEqual(cov.missing, [])
+        self.assertEqual(cov.splits, [p])
+        self.assertEqual(len(cov.data_refs), 2)
+        self.assertFalse(cov.complete)
+        self.assertTrue(any('before any progress' in x for x in cov.problems()))
+
+
+class ThreeOutcomePut(unittest.TestCase):
+    def setUp(self):
+        self.s, self.b = store()
+
+    def test_outcomes(self):
+        self.assertEqual(self.s.put_if_absent('x.json', b'1'), 'written')
+        self.assertEqual(self.s.put_if_absent('x.json', b'2'), 'exists')
+        self.b.put_script = ['conflict']
+        self.assertEqual(self.s.put_if_absent('y.json', b'1'), 'conflict')
+        self.b.put_script = ['timeout']
+        self.assertEqual(self.s.put_if_absent('y.json', b'1'), 'unknown')
+        self.b.put_script = ['lost']
+        self.assertEqual(self.s.put_if_absent('y.json', b'1'), 'unknown')
+        self.assertIn('q/y.json', self.b.objs)
+        self.assertEqual(self.b.objs['q/x.json'][0], b'1')    # never overwritten
+
+    def test_classify_client_error(self):
+        self.assertEqual(ps.classify_client_error(FakeClientError('PreconditionFailed', 412)),
+                         'exists')
+        self.assertEqual(ps.classify_client_error(
+            FakeClientError('ConditionalRequestConflict', 409)), 'conflict')
+        self.assertEqual(ps.classify_client_error(FakeClientError('AccessDenied', 403)),
+                         'unknown')
+        self.assertEqual(ps.classify_client_error(TimeoutError()), 'unknown')
+
+    def test_classify_cli_error(self):
+        e412 = ('\nAn error occurred (PreconditionFailed) when calling the PutObject '
+                'operation: At least one of the pre-conditions you specified did not hold\n')
+        e409 = ('\nAn error occurred (ConditionalRequestConflict) when calling the '
+                'PutObject operation: A conflicting conditional operation is currently in '
+                'progress against this resource. Please try again.\n')
+        self.assertEqual(ps.classify_cli_error(0, ''), 'written')
+        self.assertEqual(ps.classify_cli_error(254, e412), 'exists')
+        self.assertEqual(ps.classify_cli_error(254, e409), 'conflict')
+        self.assertEqual(ps.classify_cli_error(255, 'Read timeout on endpoint URL'), 'unknown')
+        self.assertEqual(ps.classify_cli_error(254, 'An error occurred (AccessDenied) when'),
+                         'unknown')
+        self.assertEqual(ps.classify_cli_error(1, ''), 'unknown')
+        self.assertTrue(ps.cli_read_absent(
+            'An error occurred (NoSuchKey) when calling the GetObject operation: x'))
+        self.assertFalse(ps.cli_read_absent(
+            'An error occurred (AccessDenied) when calling the GetObject operation: x'))
+        self.assertFalse(ps.cli_read_absent('Could not connect to the endpoint URL'))
+
+
+class Reads(unittest.TestCase):
+    def setUp(self):
+        self.s, self.b = store()
+
+    def test_absent_is_none(self):
+        self.assertIsNone(self.s.get_roots(CELL))
+        self.assertFalse(self.s.cell_has_roots(CELL))
+        self.assertIsNone(self.s.get_out(CELL, '0' * 16))
+
+    def test_unreadable_raises_never_absent(self):
+        self.b.get_fail_all = True
+        with self.assertRaises(S3Transient):
+            self.s.get_roots(CELL)
+        with self.assertRaises(S3Transient):
+            self.s.cell_has_roots(CELL)
+        with self.assertRaises(S3Transient):
+            self.s.get_out(CELL, '0' * 16)
+
+    def test_access_denied_is_not_absent(self):
+        class Denied(PieceBucket):
+            def get_object(self, Bucket, Key):
+                raise FakeClientError('AccessDenied', 403)
+        s, _ = store(Denied())
+        with self.assertRaises(S3Transient):
+            s.get_roots(CELL)
+
+    def test_transient_read_is_retried(self):
+        self.s.put_roots(CELL, ident(), [ROOT_A])
+        self.b.get_fail[f'q/{ps.roots_name(CELL)}'] = 2
+        self.assertIsNotNone(self.s.get_roots(CELL))
+
+    def test_list_failure_raises(self):
+        self.b.fail = True
+        with self.assertRaises(S3Transient):
+            self.s.list_out(CELL)
+
+    def test_list_out_paginates_and_raises_on_unreadable(self):
+        specs = [[[i, i], [1, None], [1, None]] for i in range(1, 6)]
+        for sp in specs:
+            self.assertEqual(self.s.commit_out(CELL, done_rec(self.s, sp))[0], 'committed')
+        outs = self.s.list_out(CELL)                          # page size 2: 3 pages
+        self.assertEqual(sorted(outs), sorted(pid_of(sp) for sp in specs))
+        self.b.get_fail[f'q/{ps.out_name(CELL, pid_of(specs[3]))}'] = 99
+        with self.assertRaises(S3Transient):
+            self.s.list_out(CELL)
+
+
+class Roots(unittest.TestCase):
+    def setUp(self):
+        self.s, self.b = store()
+
+    def test_created_then_same_then_different(self):
+        self.assertEqual(self.s.put_roots(CELL, ident(), [ROOT_A, ROOT_B]), 'created')
+        self.assertEqual(self.s.put_roots(CELL, ident(), [ROOT_A, ROOT_B]), 'exists_same')
+        self.assertEqual(self.s.put_roots(CELL, ident(split_depth=3), [ROOT_A, ROOT_B]),
+                         'exists_different')
+        self.assertEqual(self.s.put_roots(CELL, ident(), [ROOT_B, ROOT_A]),
+                         'exists_different')
+        rec = self.s.get_roots(CELL)
+        self.assertEqual([r['spec'] for r in rec['roots']], [ROOT_A, ROOT_B])
+        self.assertTrue(self.s.cell_has_roots(CELL))
+
+    def test_lost_reply_reads_back(self):
+        self.b.put_script = ['lost']
+        self.assertEqual(self.s.put_roots(CELL, ident(), [ROOT_A]), 'exists_same')
+        self.b.put_script = ['timeout']           # did not land: retried, then created
+        self.assertEqual(self.s.put_roots('B_13_d0_L7', ident(), [ROOT_A]), 'created')
+
+    def test_unreadable_after_unknown_raises(self):
+        self.b.put_script = ['timeout']
+        self.b.get_fail_all = True
+        with self.assertRaises(S3Transient):
+            self.s.put_roots(CELL, ident(), [ROOT_A])
+
+
+class Commit(unittest.TestCase):
+    def setUp(self):
+        self.s, self.b = store()
+        self.s2 = PieceStore(S3WorkQueue('s3://b/q', client=self.b, host='h2'), backoff=0)
+
+    def test_race_one_wins(self):
+        r1 = done_rec(self.s, ROOT_A, q='Q1\n')
+        r2 = done_rec(self.s2, ROOT_A, q='Q1\nQ2\n')
+        self.assertNotEqual(r1['attempt'], r2['attempt'])
+        self.assertEqual(self.s.commit_out(CELL, r1), ('committed', r1))
+        res, existing = self.s2.commit_out(CELL, r2)
+        self.assertEqual(res, 'exists')
+        self.assertEqual(existing, r1)
+        # The loser's data stays in S3 but is never referenced.
+        for d in r2['data']:
+            self.assertIn('q/' + d['key'], self.b.objs)
+        self.assertEqual(self.s.get_out(CELL, pid_of(ROOT_A)), r1)
+
+    def test_lost_reply_ours(self):
+        r = done_rec(self.s, ROOT_A)
+        self.b.put_script = ['lost']
+        self.assertEqual(self.s.commit_out(CELL, r), ('committed', r))
+        self.assertGreaterEqual(self.s.counters['readback'], 1)
+
+    def test_lost_reply_theirs(self):
+        theirs = done_rec(self.s2, ROOT_A, q='Q7\n')
+        self.s2.commit_out(CELL, theirs)
+        ours = done_rec(self.s, ROOT_A)
+        self.b.put_script = ['timeout']
+        self.assertEqual(self.s.commit_out(CELL, ours), ('exists', theirs))
+
+    def test_timeout_then_retry_commits(self):
+        r = done_rec(self.s, ROOT_A)
+        self.b.put_script = ['timeout']
+        self.assertEqual(self.s.commit_out(CELL, r), ('committed', r))
+
+    def test_conflict_retried(self):
+        r = done_rec(self.s, ROOT_A)
+        self.b.put_script = ['conflict', 'conflict']
+        self.assertEqual(self.s.commit_out(CELL, r), ('committed', r))
+
+    def test_unreadable_after_unknown_raises(self):
+        r = done_rec(self.s, ROOT_A)
+        self.b.put_script = ['timeout']
+        self.b.get_fail_all = True
+        with self.assertRaises(S3Transient):
+            self.s.commit_out(CELL, r)
+
+    def test_never_settles_raises(self):
+        r = done_rec(self.s, ROOT_A)
+        self.b.put_script = ['timeout'] * 10
+        with self.assertRaises(S3Transient):
+            self.s.commit_out(CELL, r)
+        self.assertNotIn(f'q/{ps.out_name(CELL, pid_of(ROOT_A))}', self.b.objs)
+
+    def test_validates_first(self):
+        r = dict(done_rec(self.s, ROOT_A), kind='nope')
+        n = len(self.b.puts)
+        with self.assertRaises(ValueError):
+            self.s.commit_out(CELL, r)
+        self.assertEqual(len(self.b.puts), n)          # nothing written
+        with self.assertRaisesRegex(ValueError, 'cell'):
+            self.s.commit_out('B_13_d0_L7', done_rec(self.s, ROOT_B))
+
+
+class Data(unittest.TestCase):
+    def setUp(self):
+        self.s, self.b = store()
+
+    def test_roundtrip_and_entry(self):
+        att = ps.new_attempt()
+        e = self.s.put_data(CELL, pid_of(ROOT_A), att, 'q.txt.gz', gz('a\nb\nc\n'))
+        self.assertEqual(e['lines'], 3)
+        self.assertEqual(e['key'], f'pieces/{CELL}/data/{pid_of(ROOT_A)}/{att}/q.txt.gz')
+        self.assertEqual(gzip.decompress(self.s.get_data(CELL, e)), b'a\nb\nc\n')
+
+    def test_sha_mismatch(self):
+        e = self.s.put_data(CELL, pid_of(ROOT_A), ps.new_attempt(), 'q.txt.gz', gz('a\n'))
+        k = 'q/' + e['key']
+        self.b.objs[k] = (gz('tampered\n'), '"x"')
+        with self.assertRaisesRegex(ValueError, 'sha256'):
+            self.s.get_data(CELL, e)
+
+    def test_missing_data_raises(self):
+        e = self.s.put_data(CELL, pid_of(ROOT_A), ps.new_attempt(), 'q.txt.gz', gz('a\n'))
+        del self.b.objs['q/' + e['key']]
+        with self.assertRaisesRegex(ValueError, 'missing'):
+            self.s.get_data(CELL, e)
+
+    def test_ref_outside_cell_refused(self):
+        e = self.s.put_data(CELL, pid_of(ROOT_A), ps.new_attempt(), 'q.txt.gz', gz('a\n'))
+        with self.assertRaisesRegex(ValueError, 'not a data file'):
+            self.s.get_data('B_13_d0_L7', e)
+
+    def test_never_overwritten(self):
+        att = ps.new_attempt()
+        self.s.put_data(CELL, pid_of(ROOT_A), att, 'q.txt.gz', gz('a\n'))
+        # Same bytes again: idempotent.  Different bytes: refused.
+        self.s.put_data(CELL, pid_of(ROOT_A), att, 'q.txt.gz', gz('a\n'))
+        with self.assertRaisesRegex(ValueError, 'different bytes'):
+            self.s.put_data(CELL, pid_of(ROOT_A), att, 'q.txt.gz', gz('b\n'))
+
+    def test_lost_reply_reads_back(self):
+        self.b.put_script = ['lost']
+        e = self.s.put_data(CELL, pid_of(ROOT_A), ps.new_attempt(), 'q.txt.gz', gz('a\n'))
+        self.assertEqual(self.s.get_data(CELL, e), gz('a\n'))
+
+    def test_bad_names_refused(self):
+        with self.assertRaises(ValueError):
+            self.s.put_data(CELL, pid_of(ROOT_A), ps.new_attempt(), 'other.gz', gz(''))
+        with self.assertRaises(ValueError):
+            self.s.put_data(CELL, pid_of(ROOT_A), 'ABC', 'q.txt.gz', gz(''))
+
+
+class OpenAndAssemble(unittest.TestCase):
+    def setUp(self):
+        self.s, self.b = store()
+
+    def test_publish_open_idempotent(self):
+        p = self.s.publish_open(CELL, ROOT_A)
+        self.assertEqual(p, pid_of(ROOT_A))
+        self.assertEqual(self.s.publish_open(CELL, ROOT_A, parent=None), p)
+        self.s.publish_open(CELL, KID_A1, parent=p)
+        opens = self.s.list_open(CELL)
+        self.assertEqual(sorted(opens), sorted([p, pid_of(KID_A1)]))
+        self.assertEqual(opens[pid_of(KID_A1)]['parent'], p)
+
+    def test_assemble(self):
+        with self.assertRaisesRegex(ValueError, 'no roots'):
+            self.s.assemble(CELL)
+        self.s.put_roots(CELL, ident(), [ROOT_A, ROOT_B])
+        self.s.commit_out(CELL, split_rec(ROOT_A, [KID_A1, KID_A2]))
+        self.s.commit_out(CELL, done_rec(self.s, KID_A1))
+        self.s.commit_out(CELL, done_rec(self.s, ROOT_B))
+        cov, roots, outs = self.s.assemble(CELL)
+        self.assertEqual(cov.missing, [pid_of(KID_A2)])
+        self.s.commit_out(CELL, done_rec(self.s, KID_A2))
+        cov, roots, outs = self.s.assemble(CELL)
+        self.assertTrue(cov.complete, cov.problems())
+        for ref in cov.data_refs:
+            self.s.get_data(CELL, ref)
+
+
+@unittest.skipIf(os.name == 'nt', 'needs a POSIX shell script as the fake aws')
+class CliFallback(unittest.TestCase):
+    """The aws CLI path, with a shell script standing in for `aws`."""
+
+    def _store(self, script):
+        d = tempfile.mkdtemp()
+        aws = os.path.join(d, 'aws')
+        with open(aws, 'w') as f:
+            f.write('#!/bin/sh\n' + script + '\n')
+        os.chmod(aws, os.stat(aws).st_mode | stat.S_IEXEC)
+        q = S3WorkQueue('s3://b/q', client=PieceBucket())
+        q.s3, q.aws = None, aws
+        return PieceStore(q, backoff=0)
+
+    def test_put_outcomes(self):
+        self.assertEqual(self._store('exit 0').put_if_absent('x', b'1'), 'written')
+        self.assertEqual(self._store(
+            'echo "An error occurred (PreconditionFailed) when calling the PutObject '
+            'operation: no" >&2; exit 254').put_if_absent('x', b'1'), 'exists')
+        self.assertEqual(self._store(
+            'echo "An error occurred (ConditionalRequestConflict) when calling the '
+            'PutObject operation: retry" >&2; exit 254').put_if_absent('x', b'1'), 'conflict')
+        self.assertEqual(self._store(
+            'echo "Read timeout on endpoint URL" >&2; exit 255').put_if_absent('x', b'1'),
+            'unknown')
+
+    def test_reads(self):
+        s = self._store('eval out=\\${$#}; printf \'{"a": 1}\' > "$out"')
+        self.assertEqual(s.get_json('x.json'), {'a': 1})
+        s = self._store('echo "An error occurred (NoSuchKey) when calling the GetObject '
+                        'operation: gone" >&2; exit 254')
+        self.assertIsNone(s.get_json('x.json'))
+        s = self._store('echo "An error occurred (AccessDenied) when calling the GetObject '
+                        'operation: no" >&2; exit 254')
+        with self.assertRaises(S3Transient):
+            s.get_json('x.json')
+
+    def test_list_failure_raises(self):
+        s = self._store('echo "Could not connect" >&2; exit 255')
+        with self.assertRaises(S3Transient):
+            s.list_out(CELL)
+        s = self._store('exit 0')                     # empty prefix: no output
+        self.assertEqual(s.list_out(CELL), {})
+
+
+if __name__ == '__main__':
+    unittest.main()
