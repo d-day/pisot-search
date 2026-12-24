@@ -7,7 +7,8 @@ session. Every driver is resumable: a finished job leaves `NAME.res.json` and is
 The search steps go through `engine.py run NAME.py ARGS`, which picks the engine from `T14CUTS_ENGINE`.
 `rust` is the default: the `certsearch` binary and the `rs_*.py` drivers that `rust/certsearch/deploy.sh` puts in `~/t14port/drivers`.
 `T14CUTS_ENGINE=python` runs the Python drivers of `gen/` instead.
-If the engine asked for cannot be used (no binary, a binary that does not match its pinned sha256, a failed selftest, a driver missing), the step stops with an error.
+If the engine asked for cannot be used (no binary, no pin or a binary that does not match its pinned sha256, a failed selftest, a driver missing), the step stops with an error.
+Keep one engine per output folder: `fin.sh` and `fin2.sh` use whichever engine is set, so set `T14CUTS_ENGINE=python` for a folder the Python search started.
 It never runs the other engine instead.
 `python3 engine.py check` prints which engine would run and why it cannot, if it cannot.
 `certify2.py` (`recheck.py`) checks the result for either engine and is not part of the switch.
@@ -31,7 +32,7 @@ It never runs the other engine instead.
 | weighted factors | `python3 factors.py TABLE_t14.json BASELINE_WINDOWS.json ../data/ledger_t13.json [TABLE_L2.json]` | before/after table, factors by metric |
 | retry only the high cells | `T14CUTS_LMIN=8 python3 engine.py run fallback.py $LIB ../out/root NPROC T` | skips cells with L below the limit |
 | re-run crashed jobs | `python3 redo_errors.py $LIB ../out/root NPROC T` | replaces the result of jobs that record a crash |
-| split stopped jobs | `python3 split_unfinished.py $LIB WINDOWS.json ../out/root T L [L ...]` (after stopping `drive2.py`), then `fallback.py` | each A_1 of an unfinished window becomes its own retry |
+| split stopped jobs | `python3 split_unfinished.py $LIB WINDOWS.json ../out/root T L [L ...]` (after stopping `drive2.py`), then `engine.py run fallback.py` | each A_1 of an unfinished window becomes its own retry |
 | remove cut-off files | `python3 clean_partial.py ../out/root` (no driver running) | deletes certificate files without a `.res.json` |
 | real-unit test for larger polynomials | `python3 unit_test_aux.py $LIB ../data/units1.json c8,c12,... "c8;c12;c5,c7,c8,c12" MAXNODES [slice nslices]` (`T14CUTS_M3=1` adds the residue splits) | must report 0 failures and `REAL UNITS EXCLUDED 0` |
 | drop results that used an even polynomial under the old class rule | `python3 invalidate_even.py ../out/root T [apply]` | lists (or deletes) retry results won with c8, c12, c16, c24 outside class (1,1) |

@@ -47,7 +47,14 @@ class Base(unittest.TestCase):
         for n in DRIVERS:
             write(os.path.join(self.rs, 'rs_%s.py' % n), RS_STUB)
         self.binary = self.fake('echo "linear program: ok"\n')
+        self.pin()
         self.env = {'T14CUTS_RS_DIR': self.rs}
+
+    def pin(self, binary=None):
+        """The pin file deploy.sh writes next to the binary."""
+        binary = binary or self.binary
+        with open(binary, 'rb') as f:
+            write(binary + '.sha256', hashlib.sha256(f.read()).hexdigest() + '\n')
 
     def fake(self, body, name='certsearch'):
         return write(os.path.join(self.rs, name), '#!/bin/sh\n' + body, 0o755)
@@ -72,6 +79,8 @@ class Choice(Base):
         e = engine.resolve({'T14CUTS_ENGINE': 'python'})
         self.assertEqual((e.name, e.driver('drive2.py')), ('python', os.path.join(GEN, 'drive2.py')))
         self.assertIn('python', e.line())
+        for n in DRIVERS:                       # python is checked for its drivers too
+            self.assertTrue(os.path.isfile(e.driver(n)), n)
 
     def test_anything_else_is_refused(self):
         for bad in ('perl', 'Rust', 'rust,python', ' rust'):
@@ -106,14 +115,18 @@ class FailsClosed(Base):
 
     def test_a_binary_whose_selftest_fails(self):
         self.fake('echo "linear program: FAILED"\nexit 1\n')
+        self.pin()                                  # a pinned binary that does not work
         self.refused(self.env, 'selftest')
 
     def test_a_binary_that_exits_0_without_the_selftest_line(self):
         self.fake('echo hello\n')
+        self.pin()
         self.refused(self.env, 'selftest')
 
     def test_the_binary_can_be_named_by_certsearch(self):
-        other = self.fake('echo "linear program: ok"\n', name='other')
+        other = self.fake('echo "linear program: ok"\n# other\n', name='other')
+        self.refused(dict(self.env, CERTSEARCH=other), 'no pin')       # the pin next to certsearch does not cover it
+        self.pin(other)
         e = engine.resolve(dict(self.env, CERTSEARCH=other))
         self.assertEqual(e.binary, other)
         self.assertEqual(e.environ({})['CERTSEARCH'], other)
@@ -122,16 +135,30 @@ class FailsClosed(Base):
 
 @unittest.skipUnless(POSIX, 'the stand-in binary is a script')
 class Pin(Base):
-    def test_not_pinned_says_so(self):
-        e = engine.resolve(self.env)
+    def test_a_pin_is_required(self):
+        os.remove(self.binary + '.sha256')
+        self.refused(self.env, 'no pin')
+
+    def test_unpinned_only_when_allowed_and_the_line_says_so(self):
+        os.remove(self.binary + '.sha256')
+        e = engine.resolve(dict(self.env, T14CUTS_RS_ALLOW_UNPINNED='1'))
         self.assertFalse(e.pinned)
-        self.assertIn('not pinned', e.line())
+        self.assertIn('NOT PINNED', e.line())
         self.assertIn(self.sha(), e.line())
+        self.refused(dict(self.env, T14CUTS_RS_ALLOW_UNPINNED='yes'), 'no pin')
+
+    def test_a_pin_that_is_not_a_sha256_is_refused_even_when_unpinned_is_allowed(self):
+        for bad in ('', '\n', 'deadbeef\n', 'g' * 64 + '\n', self.sha()[:-1] + '\n'):
+            write(self.binary + '.sha256', bad)
+            self.refused(dict(self.env, T14CUTS_RS_ALLOW_UNPINNED='1'), 'not a sha256')
+        self.refused(dict(self.env, T14CUTS_RS_SHA256='abc'), 'not a sha256')
 
     def test_the_environment_pin(self):
         e = engine.resolve(dict(self.env, T14CUTS_RS_SHA256=self.sha().upper()))
         self.assertTrue(e.pinned)
         self.assertIn('(pinned)', e.line())
+        os.remove(self.binary + '.sha256')                  # the environment pin alone is enough
+        self.assertTrue(engine.resolve(dict(self.env, T14CUTS_RS_SHA256=self.sha())).pinned)
         self.refused(dict(self.env, T14CUTS_RS_SHA256='0' * 64), 'not the pinned')
 
     def test_the_pin_file_next_to_the_binary(self):
@@ -142,7 +169,7 @@ class Pin(Base):
 
     def test_a_replaced_binary_no_longer_matches_its_pin(self):
         write(self.binary + '.sha256', self.sha() + '\n')
-        self.fake('echo "linear program: ok"\n# replaced\n')
+        self.fake('echo "linear program: ok"\n# replaced\n')      # the pin file still has the old sha256
         self.refused(self.env, 'not the pinned')
 
 
@@ -168,6 +195,7 @@ class Command(Base):
         p = self.run_engine('check')
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn('engine: rust certsearch', p.stdout)
+        self.assertIn('(pinned)', p.stdout)
         p = self.run_engine('check', T14CUTS_ENGINE='python')
         self.assertEqual((p.returncode, 'engine: python' in p.stdout), (0, True))
 
@@ -205,7 +233,7 @@ class Command(Base):
 
 class OpsScripts(unittest.TestCase):
     """The scripts that start the search go through engine.py; none starts a driver of the search directly."""
-    BARE = re.compile(r'python3 (drive2|fallback|push|drive_l2|leafdrive)\.py')
+    BARE = re.compile(r'python3?(\s+-\S+)*\s+(\S*/)?(drive2|fallback|push|drive_l2|leafdrive)\.py')
 
     def read(self, path):
         with open(path, encoding='utf-8') as f:
@@ -214,7 +242,9 @@ class OpsScripts(unittest.TestCase):
     def test_scripts_check_the_engine_and_start_no_driver_directly(self):
         for name in ('fin.sh', 'fin2.sh', 'close.sh'):
             text = self.read(os.path.join(OPS, name))
-            self.assertIn('python3 engine.py check || exit 1', text, name)
+            self.assertIn('python3 engine.py check', text, name)
+            if name != 'close.sh':
+                self.assertIn('python3 engine.py check || exit 1', text, name)
             self.assertIn('python3 engine.py run ', text, name)
             self.assertIsNone(self.BARE.search(text), name)
 
@@ -222,6 +252,22 @@ class OpsScripts(unittest.TestCase):
         text = self.read(os.path.join(OPS, 'jobs.md'))
         self.assertIsNone(self.BARE.search(text))
         self.assertIn('engine.py run drive2.py', text)
+
+    def test_close_stops_the_search_before_it_asks_for_the_engine_and_still_ends_without_one(self):
+        text = self.read(os.path.join(OPS, 'close.sh'))
+        self.assertLess(text.index('pkill -f "drive2.py'), text.index('python3 engine.py check'))
+        self.assertIn('ENGINE_OK=0', text)
+        self.assertEqual(text.count('[ $ENGINE_OK = 1 ] && '), 2)          # both retry sweeps need the engine
+        for step in ('clean_partial.py', 'collect.py', 'recheck.py'):      # the ending does not
+            line = [l for l in text.splitlines() if step in l][0]
+            self.assertNotIn('ENGINE_OK', line)
+
+    def test_deploy_checks_the_copy_before_it_replaces_the_binary(self):
+        text = self.read(os.path.join(CUTS, '..', '..', 'rust', 'certsearch', 'deploy.sh'))
+        self.assertLess(text.index('SHA256 MISMATCH after copy'), text.index('mv ~/t14port/drivers/certsearch.new'))
+        self.assertIn('SELFTEST FAILED', text)
+        self.assertIn('certsearch.sha256', text)
+        self.assertIn("|| exit 1", text.split('gzip -c "$BIN"')[1].splitlines()[0])
 
     def test_the_checker_is_not_routed_through_the_engine(self):
         for name in ('fin.sh', 'fin2.sh', 'close.sh'):

@@ -301,8 +301,11 @@ What the drivers do when something goes wrong (reviewed 2026-12-24, tests in `an
   - `fin.sh`, `fin2.sh`, `close.sh` and `redo_errors.py` ask `engine.py`; the commands in `ops/jobs.md` go through `engine.py run`.
   - **It fails closed.** If the engine asked for cannot be used, nothing runs, and the other engine does not run instead.
     For Rust that means: no driver folder or a driver missing, no binary, a binary that is not executable, a binary whose sha256 is not its pin, or a binary whose `selftest` fails.
-  - **The pin** is `T14CUTS_RS_SHA256`, or a file `certsearch.sha256` next to the binary, which `deploy.sh` writes from the sha256 of the local binary.
-    Without a pin the engine line says "not pinned".
+  - **A pin is required**: `T14CUTS_RS_SHA256`, or a file `certsearch.sha256` next to the binary that is used, which `deploy.sh` writes from the sha256 of the local binary.
+    A pin that is not 64 hex digits is refused.
+    `T14CUTS_RS_ALLOW_UNPINNED=1` runs a binary without a pin, for development, and the engine line says "NOT PINNED".
+    The pin is checked when a step starts.
+  - **`deploy.sh` copies to a temporary name, checks the sha256 and the selftest, and only then replaces the binary**, so a bad copy keeps the old one.
   - **The Rust files** are looked for in `T14CUTS_RS_DIR`, then `~/t14port/drivers`, then `rust/certsearch/drivers` of the checkout.
   - To redo jobs of a folder that the Python search made, set `T14CUTS_ENGINE=python`.
   - The switch does not judge exclusions: `certify2.py` (`recheck.py`) does that for either engine.

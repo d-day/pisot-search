@@ -19,10 +19,14 @@ either engine.
 
 Where the Rust files are: T14CUTS_RS_DIR, else ~/t14port/drivers (rust/certsearch/deploy.sh puts them there),
 else rust/certsearch/drivers of this checkout.  The binary is $CERTSEARCH, else `certsearch` in that folder.
-Pin: T14CUTS_RS_SHA256, or a file `certsearch.sha256` next to the binary (deploy.sh writes it); when either
-exists the binary must match it.  Without a pin the line says "not pinned"."""
+A pin is REQUIRED: T14CUTS_RS_SHA256, or a file `certsearch.sha256` next to the binary that is used (deploy.sh
+writes it from the sha256 of the binary it copied).  The binary must match it, and a pin that is not 64 hex digits
+(an empty file, a word) is refused.  For development only, T14CUTS_RS_ALLOW_UNPINNED=1 runs a binary without a pin
+and the engine line says so.  The pin is checked when a step starts; a binary replaced while a step runs is not
+noticed until the next step."""
 import hashlib
 import os
+import re
 import subprocess
 import sys
 
@@ -61,7 +65,8 @@ class Engine:
     def line(self):
         if self.name == 'python':
             return 'engine: python (gen/ drivers; T14CUTS_ENGINE=python was asked for)'
-        return 'engine: rust certsearch %s sha256 %s (%s)' % (self.binary, self.sha, 'pinned' if self.pinned else 'not pinned')
+        return 'engine: rust certsearch %s sha256 %s (%s)' % (
+            self.binary, self.sha, 'pinned' if self.pinned else 'NOT PINNED, allowed by T14CUTS_RS_ALLOW_UNPINNED=1')
 
     def driver(self, name):
         name = name[:-3] if name.endswith('.py') else name
@@ -86,7 +91,10 @@ def resolve(env=None, selftest=True):
     if name not in ENGINES:
         raise EngineError('T14CUTS_ENGINE must be rust or python, not %r' % name)
     if name == 'python':
-        return Engine('python', HERE)
+        eng = Engine('python', HERE)
+        for n in DRIVERS:
+            eng.driver(n)
+        return eng
     d = rust_dir(env)
     if not os.path.isdir(d):
         raise EngineError('T14CUTS_ENGINE=rust (the default) but there is no driver folder %s '
@@ -100,14 +108,21 @@ def resolve(env=None, selftest=True):
     if not os.access(binary, os.X_OK):
         raise EngineError('the binary %s is not executable' % binary)
     eng.binary, eng.sha = binary, sha256(binary)
-    want = (env.get('T14CUTS_RS_SHA256') or '').strip().lower()
+    want, source = (env.get('T14CUTS_RS_SHA256') or '').strip().lower(), 'T14CUTS_RS_SHA256'
     if not want and os.path.isfile(binary + '.sha256'):
-        with open(binary + '.sha256') as f:
-            want = (f.read().split() or [''])[0].lower()
+        source = binary + '.sha256'
+        with open(source) as f:
+            want = (f.read().split() or ['(empty)'])[0].lower()
     if want:
-        eng.pinned = True
+        if not re.fullmatch('[0-9a-f]{64}', want):
+            raise EngineError('the pin in %s is not a sha256 (64 hex digits): %r' % (source, want[:70]))
         if want != eng.sha:
-            raise EngineError('the binary %s has sha256 %s, not the pinned %s' % (binary, eng.sha, want))
+            raise EngineError('the binary %s has sha256 %s, not the pinned %s (from %s)' % (binary, eng.sha, want, source))
+        eng.pinned = True
+    elif env.get('T14CUTS_RS_ALLOW_UNPINNED') != '1':
+        raise EngineError('no pin for the binary %s: set T14CUTS_RS_SHA256 or put its sha256 in %s.sha256 '
+                          '(rust/certsearch/deploy.sh does); T14CUTS_RS_ALLOW_UNPINNED=1 runs it unpinned, for development'
+                          % (binary, binary))
     if selftest:
         try:
             p = subprocess.run([binary, 'selftest'], capture_output=True, text=True, timeout=120)

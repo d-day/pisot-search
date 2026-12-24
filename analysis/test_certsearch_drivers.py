@@ -4,6 +4,7 @@ names the binary and its settings, and redo_errors.py follows T14CUTS_ENGINE.
 
     python3 -m unittest analysis.test_certsearch_drivers -v
 """
+import hashlib
 import json
 import os
 import signal
@@ -177,7 +178,11 @@ class RedoErrorsFollowsTheEngine(unittest.TestCase):
                 with open(path, 'w') as g:
                     g.write(text)
             if binary:
-                fake_binary(rs, 'echo "linear program: ok"\n')
+                b = fake_binary(rs, 'echo "linear program: ok"\n')
+                with open(b, 'rb') as g:                      # the pin that deploy.sh writes next to the binary
+                    pin = hashlib.sha256(g.read()).hexdigest()
+                with open(b + '.sha256', 'w') as g:
+                    g.write(pin + '\n')
             with open(os.path.join(out, 'root_t14_A0_L5_m0_c00_1_2.res.json'), 'w') as g:
                 json.dump(dict(case='A0', L=5, mask=0, cls=[0, 0], lo=1, hi=2, groups=[], err="RuntimeError('boom')"), g)
             env = dict(os.environ, T14CUTS_RS_DIR=rs)
