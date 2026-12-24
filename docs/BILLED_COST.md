@@ -1,56 +1,93 @@
 # Billed cost on the dashboard
 
-The dashboard's cost card shows modelled dollars: elapsed time times a fixed hourly rate. On 2026-12-22 that model said $28 while AWS had billed $38 ([COST_ACCOUNTING.md](COST_ACCOUNTING.md)). This change makes the card show what the clouds billed.
+The dashboard's cost card shows modelled dollars: elapsed time times a fixed hourly rate.\
+On 2026-12-22 that model said $28 while AWS had billed $38 ([COST_ACCOUNTING.md](COST_ACCOUNTING.md)).\
+This change makes the card show what the clouds billed.
 
-Status: built in this pull request. AWS has been checked against the real account; Google waits for the export (below).
+Status: built in this pull request.\
+AWS has been checked against the real account; Google waits for the export (below).
 
 ## What you will see
 
-- **Main card:** "Billed", the sum of both clouds' bills before credits, with an "as of" date. Before credits is what uses up the $200 (AWS) and $300 (Google) caps.
+The dashboard shows real bills next to its own estimate.
+
+- **Main card:** "Billed", the sum of both clouds' bills before credits, with an "as of" date.\
+  Before credits is what uses up the $200 (AWS) and $300 (Google) caps.
 - **Provider cards:** billed and modelled side by side.
 - **Live burn:** the $/h from the feeds stays. Bills run up to about a day behind, so the live rate is the only fresh number.
-- **Missing data:** a cloud with no billed figure says "not set up" or "stale since <date>". It is never shown as $0.
+- **Missing data:** a cloud with no billed figure says "not set up" or "stale since <date>".\
+  It is never shown as $0.
 
 ## How the numbers arrive
 
-1. **AWS:** Cost Explorer, daily, usage only. About $0.01 per request, one request a day, so about $0.30 a month. The code is `fetch_aws_billed` in `cluster/cost.py`, already merged (#175) and so far tested with stand-ins only.
-2. **Google:** the Cloud Billing export to BigQuery, `cost` summed per day for the Pisot project. Setting the export up is a console step (see below).
+Each cloud reports its bill in its own way.
+
+1. **AWS:** Cost Explorer, daily, usage only.\
+   About $0.01 per request, one request a day, so about $0.30 a month.\
+   The code is `fetch_aws_billed` in `cluster/cost.py`, already merged (#175) and so far tested with stand-ins only.
+2. **Google:** the Cloud Billing export to BigQuery, `cost` summed per day for the Pisot project.\
+   Setting the export up is a console step (see below).
 3. **`cost.py sync`:** fetches both, keeps the last good figure for a cloud that fails, and publishes `status_billed.json` to the status bucket.
-4. **Schedule:** run `cluster/ops/billed_sync.sh` once a day from the operator's machine, which has the sign-ins. Each run refetches every day since `BILLED_SINCE`, so a missed day is caught up on the next run.
+4. **Schedule:** run `cluster/ops/billed_sync.sh` once a day from the operator's machine, which has the sign-ins.\
+   Each run refetches every day since `BILLED_SINCE`, so a missed day is caught up on the next run.
 
 ## Set it up
 
-1. **Settings file:** write `~/.config/pisot/billed.env` (mode 600, never in git). The keys are listed at the top of `cluster/ops/billed_sync.sh`. The one that must be set is `BILLED_PUBLISH_URI`, the status bucket's `status_billed.json`.
+These steps turn on the billed figures.
+
+1. **Settings file:** write `~/.config/pisot/billed.env` (mode 600, never in git).\
+   The keys are listed at the top of `cluster/ops/billed_sync.sh`.\
+   The one that must be set is `BILLED_PUBLISH_URI`, the status bucket's `status_billed.json`.
 2. **Caps to show:** `BILLED_CAPS="aws=200 gcp=300"`.
-3. **Try it:** `bash cluster/ops/billed_sync.sh --dry-run` prints the summary and writes nothing. It makes one Cost Explorer call.
-4. **Publish:** run it without `--dry-run`. The object must be publicly readable, like the status feeds.
-5. **Schedule it daily.** On the operator's Windows laptop this is the scheduled task "Pisot billed sync", every day at 07:00 (it catches up when the laptop was off). It runs `~/.config/pisot/run_billed_sync.sh` in WSL, which holds the repository path (`REPO=`) and logs to `~/.cache/pisot/billed_sync.log`. Point `REPO=` at a checkout of `main` once this is merged. The dashboard picks the file up within 5 minutes.
+3. **Try it:** `bash cluster/ops/billed_sync.sh --dry-run` prints the summary and writes nothing.\
+   It makes one Cost Explorer call.
+4. **Publish:** run it without `--dry-run`.\
+   The object must be publicly readable, like the status feeds.
+5. **Schedule it daily.**\
+   On the operator's Windows laptop this is the scheduled task "Pisot billed sync", every day at 07:00 (it catches up when the laptop was off).\
+   It runs `~/.config/pisot/run_billed_sync.sh` in WSL, which holds the repository path (`REPO=`) and logs to `~/.cache/pisot/billed_sync.log`.\
+   Point `REPO=` at a checkout of `main` once this is merged.\
+   The dashboard picks the file up within 5 minutes.
 
 ## What is published
 
-- **Content:** daily dollar totals per cloud and the fetch time. No account IDs, no billing account, no service breakdown.
+Only totals are made public, with nothing that identifies the accounts.
+
+- **Content:** daily dollar totals per cloud and the fetch time.\
+  No account IDs, no billing account, no service breakdown.
 - **File:** `status_billed.json` in the status bucket.
-- **Name:** it must start with `status_`. The bucket's public-read rule covers only `status_*.json`, and this change leaves that rule alone.
+- **Name:** it must start with `status_`.\
+  The bucket's public-read rule covers only `status_*.json`, and this change leaves that rule alone.
 
 ## One manual step: Google's billing export
 
 Google's setup page describes console steps only, so this is done by hand.
 
 - **Where:** Billing, Billing export, Standard usage cost.
-- **Dataset location:** US multi-region. It backfills the current and previous month. A single region does not backfill.
-- **Delay:** the first rows can take a few hours, a full backfill up to five days. Data is normally less than a day behind.
+- **Dataset location:** US multi-region.\
+  It backfills the current and previous month.\
+  A single region does not backfill.
+- **Delay:** the first rows can take a few hours, a full backfill up to five days.\
+  Data is normally less than a day behind.
 - **Roles:** Billing Account Costs Manager on the billing account, BigQuery User on the project.
 
 Until it has data, the Google side shows "not set up".
 
 ## Checked against the real account
 
-On 2026-12-23 one dry run returned **$48.36** for AWS since 2026-12-01. The account's own AWS budget read $48.364 hours earlier, so the two agree. The run also found a bug in the merged Cost Explorer filter (`Dimension` should be `Dimensions`); the stand-in test had the same mistake, so it never failed. Both are fixed here.
+On 2026-12-23 one dry run returned **$48.36** for AWS since 2026-12-01. The account's own AWS budget read $48.364 hours earlier, so the two agree.\
+The run also found a bug in the merged Cost Explorer filter (`Dimension` should be `Dimensions`); the stand-in test had the same mistake, so it never failed.\
+Both are fixed here.
 
 ## Known limits
 
-- **Before credits:** the AWS figure is usage, not what was paid. As of 2026-12-22 credits covered the whole AWS bill.
+These are the ways the billed figure can mislead.
+
+- **Before credits:** the AWS figure is usage, not what was paid.\
+  As of 2026-12-22 credits covered the whole AWS bill.
 - **Whole account:** a Cost Explorer total covers the AWS account, not only Pisot nodes.
-- **Not a guard:** budget guards and `--wake` still use modelled dollars. `--wake` therefore undercounts AWS spend against its $200 fleet limit. A later pull request should feed it the billed figure.
-- **Time zones:** AWS days are UTC. Google's day boundary is not stated on the pages read, so the first real figures must be compared with the console.
+- **Not a guard:** budget guards and `--wake` still use modelled dollars.\
+  `--wake` therefore undercounts AWS spend against its $200 fleet limit. A later pull request should feed it the billed figure.
+- **Time zones:** AWS days are UTC.\
+  Google's day boundary is not stated on the pages read, so the first real figures must be compared with the console.
 - **Cost Explorer is not free:** $0.01 a request. The sync makes one call per run and refuses to run more than once an hour.

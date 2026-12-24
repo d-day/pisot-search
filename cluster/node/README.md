@@ -1,15 +1,15 @@
 # Pisot node agent
 
-The same small agent runs on every compute node, whatever the cloud (or your own PC).
+The same small agent runs on every compute node, whatever the cloud (or your own PC).\
 Behaviour comes from one config file, `/etc/pisot/node.env`
 (`~/.pisot/node.env` for a user-level node); see `node.env.example`.
 
 | File | Role |
 |---|---|
 | `bootstrap.sh` | One-time idempotent setup of a fresh Ubuntu machine (packages, `pisot` user, build, systemd unit). |
-| `pisot-node.service` | System unit. `ExecStartPre` runs `update.sh`; `ExecStart` runs `run.sh`. |
+| `pisot-node.service` | System unit.<br>`ExecStartPre` runs `update.sh`; `ExecStart` runs `run.sh`. |
 | `pisot-node.user.service` | Same, as a user service under `~/.pisot` (no sudo). |
-| `update.sh` | Safe self-update. Holds back an update that would discard in-flight work. |
+| `update.sh` | Safe self-update.<br>Holds back an update that would discard in-flight work. |
 | `run.sh` | Starts the worker, status feed and cost guard; forwards stop signals; reports how it ended. |
 | `job_loop.py` | Takes jobs from the shared list when `PISOT_JOBS` is set, and starts `run.sh` for each (`docs/JOBS.md`). |
 | `wind_down.py` | Grace period before an out-of-work node powers off; sends the notice with the time and cost. |
@@ -27,42 +27,56 @@ Phone notices are listed in `docs/NOTIFICATIONS.md`.
 
 A node with `PISOT_JOBS` set ignores this section: each job says what it is (`docs/JOBS.md`).
 
-`PISOT_MODE` in `node.env` selects what the node is for. `proof` (default)
+`PISOT_MODE` in `node.env` selects what the node is for.\
+`proof` (default)
 is the production search: it claims work from the queue and writes the
 results the proof counts.
 
-`speculative` is a test run and counts toward nothing. It works in its own
-folder and its own queue, and never touches the proof ledger. See
+`speculative` is a test run and counts toward nothing.\
+It works in its own
+folder and its own queue, and never touches the proof ledger.\
+See
 `docs/TEST_RUNS.md`.
 
 To hand a node to speculative performance testing and back, change
 `PISOT_MODE` (and set `PISOT_SPECULATIVE_RUN_ID` for the speculative run)
-while the node is drained, then start it again. The cost is one drain +
+while the node is drained, then start it again.\
+The cost is one drain +
 start; the node's proof checkpoints and ledger stay on disk untouched, so
-switching back resumes proof work where it left off. Never change the mode
-on a running node. See `docs/NIMBLE_FLEET_CLEANUP.md`.
+switching back resumes proof work where it left off.\
+Never change the mode
+on a running node.\
+See `docs/NIMBLE_FLEET_CLEANUP.md`.
 
 ## Stopping and starting
+
+A node can be stopped at any time without losing finished work.
 
 * `SIGTERM` (what systemd and a cloud preemption send): the worker stops handing out new
   subtasks, asks each running `enum_q` to save its place and stop (`SIGUSR2`, repeated every
   0.5 s), waits up to `PISOT_DRAIN_SECONDS` (30) for the results to be checkpointed, releases its
-  queue leases, and exits **75**. Anything still running at the deadline is abandoned; it stays
+  queue leases, and exits **75**.\
+  Anything still running at the deadline is abandoned; it stays
   queued in its checkpoint and restarts from the last checkpoint.
-* `SIGUSR1` (planned stop): same, but waits up to `PISOT_PATIENT_DRAIN_SECONDS` (180). The
-  drain normally takes seconds either way. It takes longer when a piece has already finished
+* `SIGUSR1` (planned stop): same, but waits up to `PISOT_PATIENT_DRAIN_SECONDS` (180).\
+  The
+  drain normally takes seconds either way.\
+  It takes longer when a piece has already finished
   searching and is checking many Q's in Python: that step is not interrupted (24 s at worst on
   aws-east2, nearly always instant).
-* Drain metrics: time, pieces saved, finished and abandoned, and core time lost and idle. They
+* Drain metrics: time, pieces saved, finished and abandoned, and core time lost and idle.\
+  They
   go to `worker.log`, the shadow ledger's `run_end` event, and `last_drain.json` in the data
-  folder. The dashboard shows them on the node's card.
+  folder.\
+  The dashboard shows them on the node's card.
 * Exit codes: `0` whole job done, `75` stopped on request with work remaining, `76` idle
   because every remaining cell is leased by another node (never marks the job done), other = crash
   (systemd restarts it).
 * Before releasing leases the worker uploads each held cell's checkpoint to
-  `<queue>/ckpt/` (it also does so every `PISOT_CKPT_SYNC_SEC`, default 600 s). A node that
+  `<queue>/ckpt/` (it also does so every `PISOT_CKPT_SYNC_SEC`, default 600 s).\
+  A node that
   claims a cell first pulls that copy if it is further along than its own, archiving its own
-  copy, so a stopped or preempted node strands at most one sync interval of work.
+  copy, so a stopped or preempted node strands at most one sync interval of work.\
   `PISOT_CKPT_SYNC=0` turns this off.
 * Released leases mean another node can pick the tasks up at once instead of after the
   30-minute lease timeout.
@@ -70,27 +84,38 @@ on a running node. See `docs/NIMBLE_FLEET_CLEANUP.md`.
 ## Running out of work
 
 A node with nothing left to do stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 30) before
-it powers off, so it can be used for tests. This covers exit 0, exit 76, a crash loop, and a
+it powers off, so it can be used for tests.\
+This covers exit 0, exit 76, a crash loop, and a
 restart after the job was already done.
 
 * **The notice:** one ntfy message gives the poweroff time and the cost of the wait
   (minutes / 60 × `PISOT_HOURLY_USD`).
-* **Keep it up:** `touch /var/lib/pisot/data/stay_up`. Removing the file starts a new countdown.
+* **Keep it up:** `touch /var/lib/pisot/data/stay_up`.\
+  Removing the file starts a new countdown.
 * **Power off now:** `sudo poweroff`.
-* **Budget:** the cost guard keeps running, so the 95% cap still applies. A budget-cap stop
+* **Budget:** the cost guard keeps running, so the 95% cap still applies.\
+  A budget-cap stop
   powers off at once, with no grace period.
 
 See `docs/NOTIFICATIONS.md`.
 
 ## Updating
 
-`update.sh` runs before every start. It fetches `PISOT_REF`, and applies it with a detached
-`git checkout` (never `reset --hard`). Results and checkpoints live outside the tracked files.
+A node brings its code up to date each time it starts.
+
+`update.sh` runs before every start.\
+It fetches `PISOT_REF`, and applies it with a detached
+`git checkout` (never `reset --hard`).\
+Results and checkpoints live outside the tracked files.
 
 An update is **held** (and the node starts on the old code) when tasks are in flight *and* the
-new code changes `ENUM_Q_VERSION`, because those checkpoints could not be resumed. Run it again
-after the node has drained, or use `--force`. Other updates, including ones with tasks in
-flight, apply immediately. `enum_q` is rebuilt only if `enum_q.c` changed, with rollback if the
-build fails. A failed fetch never stops the node from starting.
+new code changes `ENUM_Q_VERSION`, because those checkpoints could not be resumed.\
+Run it again
+after the node has drained, or use `--force`.\
+Other updates, including ones with tasks in
+flight, apply immediately.\
+`enum_q` is rebuilt only if `enum_q.c` changed, with rollback if the
+build fails.\
+A failed fetch never stops the node from starting.
 
 Tests: `python3 -m unittest cluster/node/test_update.py -v` (Linux/WSL).

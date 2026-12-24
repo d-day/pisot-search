@@ -1,13 +1,18 @@
 # Jobs
 
-A node is on or off. While it is on, it takes the most important job from a shared list, does
-it, and takes the next one. Whether work counts toward the proof is a property of the job, not
+A node is on or off.\
+While it is on, it takes the most important job from a shared list, does
+it, and takes the next one.\
+Whether work counts toward the proof is a property of the job, not
 of the node.
 
-This is off by default. A node takes jobs only when `PISOT_JOBS` is set in its `node.env`;
+This is off by default.\
+A node takes jobs only when `PISOT_JOBS` is set in its `node.env`;
 without it, the node works from `PISOT_MODE` and `PISOT_T_MIN`/`PISOT_T_MAX` as before.
 
 ## Use it
+
+These commands list, start and manage jobs.
 
 ```
 python3 cluster/ops/job.py list
@@ -19,30 +24,45 @@ python3 cluster/ops/job.py stop bench-1                  # its place is saved
 python3 cluster/ops/job.py start bench-1                 # goes on from there
 ```
 
-* **A job is a test unless you say `--proof`.** A proof job also has to name its queue.
-* **Starting a job starts no machine,** unless you add `--wake N` (see "Wake nodes"). Otherwise use
-  `cluster/ops/start.sh`. The command says when no node that could take the job has reported lately.
+* **A job is a test unless you say `--proof`.**\
+  A proof job also has to name its queue.
+* **Starting a job starts no machine,** unless you add `--wake N` (see "Wake nodes").\
+  Otherwise use
+  `cluster/ops/start.sh`.\
+  The command says when no node that could take the job has reported lately.
 * **A new test job needs `--what`, `--learn` and `--series`,** in plain English for the dashboard
-  (`docs/TEST_RUNS.md`). The examples here leave them out.
-* **`--alone`** gives the whole job to one node, for benchmarks. Otherwise nodes share the cells.
-* **`--cells B13.1.7 B13.1.8`** searches only those cells. A cell is written
-  CASE T.DELTA.L: `B13.1.7` is case B, t=13, δ=1, L=7. Without `--t` the cells say which lines.
-  A cell the search would skip anyway (one past the L cap) is still skipped. Put the options
+  (`docs/TEST_RUNS.md`).\
+  The examples here leave them out.
+* **`--alone`** gives the whole job to one node, for benchmarks.\
+  Otherwise nodes share the cells.
+* **`--cells B13.1.7 B13.1.8`** searches only those cells.\
+  A cell is written
+  CASE T.DELTA.L: `B13.1.7` is case B, t=13, δ=1, L=7.\
+  Without `--t` the cells say which lines.\
+  A cell the search would skip anyway (one past the L cap) is still skipped.\
+  Put the options
   after the id.
-* **Cells in a proof job** limit what a node claims, and nothing else. Every other cell stays
+* **Cells in a proof job** limit what a node claims, and nothing else.\
+  Every other cell stays
   in the proof queue as it was, for other nodes and other jobs; the job is done when its own
-  cells are. A cell the queue already marks done is not searched again: naming it does not
+  cells are.\
+  A cell the queue already marks done is not searched again: naming it does not
   reopen it.
-* **`--node aws-east1`** limits a job to that node. Repeat it for more nodes.
+* **`--node aws-east1`** limits a job to that node.\
+  Repeat it for more nodes.
 * **`--searcher`, `--verifier` and `--enum-q`** swap code or searcher switches, in test jobs only
   (`docs/TEST_RUNS.md`).
 * **Trying a cut** on the reference cells has its own command: `docs/EVALUATE.md`.
 * **`--survivors <file>`** makes a checker run: known survivors go to the verifier, no search.
 * **`--program` with `--code`** makes a program job: a program from a commit, no search (see "Program jobs").
-* **Settings are fixed once a job exists.** To search something else, use a new id. Priority,
+* **Settings are fixed once a job exists.**\
+  To search something else, use a new id.\
+  Priority,
   nodes, the note and the description can change.
 
 ## Wake nodes
+
+Starting a job can also switch on machines to do it.
 
 ```
 python3 cluster/ops/job.py start bench-1 --t 9 ... --wake 2       # queue it, then start up to 2 nodes
@@ -50,34 +70,48 @@ python3 cluster/ops/job.py wake bench-1 --dry-run                 # what would s
 python3 cluster/ops/evaluate.py run cut-7 ... --wake 1
 ```
 
-Without `--wake` nothing starts a machine. With it, this command runs once on your machine, shows each
-node with its price and what it decided, and asks before starting anything (`--yes` skips the question).
-Nothing runs in the background. Nodes power themselves off after the grace period, so nothing here stops one.
+Without `--wake` nothing starts a machine.\
+With it, this command runs once on your machine, shows each
+node with its price and what it decided, and asks before starting anything (`--yes` skips the question).\
+Nothing runs in the background.\
+Nodes power themselves off after the grace period, so nothing here stops one.
 
-A node is started only if all of these hold. Anything unreadable means no.
+A node is started only if all of these hold.\
+Anything unreadable means no.
 
-* **Opted in:** its cluster file has `WAKE=auto`. This PC's own node is never started.
-* **Not parked by a person:** a marker the node wrote itself for "out of work", "idle" or "job done" is fine.
-  A person's marker, a budget cap, a crash loop and a failed self-test keep it off. `start.sh` clears a marker.
-* **Powers off when idle:** its last report to the job list says so. A held node, or one that has never reported,
+* **Opted in:** its cluster file has `WAKE=auto`.\
+  This PC's own node is never started.
+* **Not parked by a person:** a marker the node wrote itself for "out of work", "idle" or "job done" is fine.\
+  A person's marker, a budget cap, a crash loop and a failed self-test keep it off.\
+  `start.sh` clears a marker.
+* **Powers off when idle:** its last report to the job list says so.\
+  A held node, or one that has never reported,
   is skipped: start it once with `start.sh` so it reports.
 * **Budget:** its feed can be read and is under 95% of its budget, and the budget is set and at most $30.
 
-Limits: at most 2 nodes per command, 1 for an `--alone` job. Nodes already on or starting count toward the number.
-The cheapest node goes first. The command refuses if the fleet's modelled spend plus the starting nodes' remaining
+Limits: at most 2 nodes per command, 1 for an `--alone` job.\
+Nodes already on or starting count toward the number.\
+The cheapest node goes first.\
+The command refuses if the fleet's modelled spend plus the starting nodes' remaining
 budgets would pass $200, and warns past $160 ($200 is Amazon's total, the smaller of the two clouds). That spend is the nodes' own total since deploy, not the working total.
 
 * **A node stays on** if its `node.env` was changed after its last report (for example it was held), or it has a
-  `stay_up` file. It then runs until its budget cap.
-* **A job queued while a node powers off** finds it counted as up. Run `job.py wake <id>` again.
-* **Every wake pays for a self-test.** That cost has not been measured.
-* **Parked markers do not stop AWS.** Only a watchdog reads them. Whether AWS restarts a persistent Spot request
+  `stay_up` file.\
+  It then runs until its budget cap.
+* **A job queued while a node powers off** finds it counted as up.\
+  Run `job.py wake <id>` again.
+* **Every wake pays for a self-test.**\
+  That cost has not been measured.
+* **Parked markers do not stop AWS.**\
+  Only a watchdog reads them.\
+  Whether AWS restarts a persistent Spot request
   after a stop from inside the node or from the API is documented as "no"; check it once before relying on it.
 
 ## Program jobs
 
 A program job runs a program from a commit of this repository on one node, and copies
-what it writes to S3. It is for work that is not a search: computing certificates, checking
+what it writes to S3.\
+It is for work that is not a search: computing certificates, checking
 survivors with a new script, sweeps over a list of cases.
 
 ```
@@ -87,49 +121,75 @@ python3 cluster/ops/job.py start roots-1 --code runs/roots-1 --workdir analysis/
 aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the results
 ```
 
-* **Update the nodes first.** A node whose code is older than program jobs refuses them. Run
+* **Update the nodes first.**\
+  A node whose code is older than program jobs refuses them.\
+  Run
   `cluster/ops/update.sh` (or restart the nodes) before the first program job.
-* **The code comes from git.** Push the program and its data to a branch first, for example
-  `runs/<id>`, and never merge it. Only people who can push to the repository can make nodes run
-  code. The first start fixes the commit and records it in S3 in `program.json`, so a branch that
-  moves later does not change the job, even when another node takes it over. Never force-push a
+* **The code comes from git.**\
+  Push the program and its data to a branch first, for example
+  `runs/<id>`, and never merge it.\
+  Only people who can push to the repository can make nodes run
+  code.\
+  The first start fixes the commit and records it in S3 in `program.json`, so a branch that
+  moves later does not change the job, even when another node takes it over.\
+  Never force-push a
   `runs/` branch: a job whose commit can no longer be fetched fails and is given up.
 * **`--program`** is the program, a `.py` or `.sh` path from `--workdir`, then its arguments, in
-  one quoted string. On the node `{out}` becomes the output folder, `{workers}` the number of
+  one quoted string.\
+  On the node `{out}` becomes the output folder, `{workers}` the number of
   cores, `{pylib}` the package folder and `{code}` the top of the commit.
-* **`--pip`** installs packages for this job only. Pin every one as `name==version`, dependencies
-  too: nothing else is pulled in. Without it the program has the node's own Python, with
+* **`--pip`** installs packages for this job only.\
+  Pin every one as `name==version`, dependencies
+  too: nothing else is pulled in.\
+  Without it the program has the node's own Python, with
   mpmath and sympy.
 * **Output:** everything under `{out}` is copied to `<bucket>/queue/test-runs/<id>/out/` with
-  `aws s3 sync`, in the background every 5 minutes and once more at the end. `program.log` (the
-  program's output) and `program.json` (commit, node, starts, last exit status) go next to it.
-  `job.py show <id>` prints the address. Past 100,000 files the folder is no longer copied and
-  stays on the node. A failed copy is logged and tried again at the next one. A copy only sends
+  `aws s3 sync`, in the background every 5 minutes and once more at the end.\
+  `program.log` (the
+  program's output) and `program.json` (commit, node, starts, last exit status) go next to it.\
+  `job.py show <id>` prints the address.\
+  Past 100,000 files the folder is no longer copied and
+  stays on the node.\
+  A failed copy is logged and tried again at the next one.\
+  A copy only sends
   a file again when its size changed or it is newer than the copy in S3, so write each file
-  under a temporary name and rename it when it is complete. Files are never deleted from S3.
+  under a temporary name and rename it when it is complete.\
+  Files are never deleted from S3.
 * **Stop and start again:** `job.py stop` sends the program SIGTERM, waits up to 3 minutes, then
-  kills it, and copies the output. `job.py start` runs it again with `PISOT_RESUME=1`, on the same
-  node. After `job.py release` another node may take it: it fetches the output so far from S3,
-  as does a node that gets a job back after another node ran it. A
+  kills it, and copies the output.\
+  `job.py start` runs it again with `PISOT_RESUME=1`, on the same
+  node.\
+  After `job.py release` another node may take it: it fetches the output so far from S3,
+  as does a node that gets a job back after another node ran it.\
+  A
   program should skip the work it finds done in `{out}`, or it starts from the beginning.
 * **A machine stop** (a Spot reclaim, a shutdown) gives the program 30 seconds and the copy only
-  what is left of systemd's 75. Output written since the last copy may be lost, so a program
+  what is left of systemd's 75.\
+  Output written since the last copy may be lost, so a program
   should write finished pieces to `{out}` as it goes.
 * **Nothing is left behind:** when the program ends, or the job is stopped, anything still
-  running in its process group is ended too, so a retry never runs beside an old copy. The one
+  running in its process group is ended too, so a retry never runs beside an old copy.\
+  The one
   exception is the job's own runner being killed outright (out of memory, `kill -9`).
 * **Failures:** a program that exits with anything but 0 is tried again, and left alone after 3
-  failures in a row, as for any job. A program missing from the commit is refused at once.
+  failures in a row, as for any job.\
+  A program missing from the commit is refused at once.
 * **Trust, not a wall:** cloud keys and notice tokens are left out of the program's environment,
-  but the program runs as the node's own user. It can read that user's files, including the
-  node's settings, and on AWS it can use the machine's own access to S3. What keeps nodes safe is
-  that only people who can push to the repository can name a program. It is always a test: no
+  but the program runs as the node's own user.\
+  It can read that user's files, including the
+  node's settings, and on AWS it can use the machine's own access to S3.\
+  What keeps nodes safe is
+  that only people who can push to the repository can name a program.\
+  It is always a test: no
   proof queue, no cells, no other searcher, one node.
-* **Budget guard:** a node running a program job counts as busy. At the cap the program is told
+* **Budget guard:** a node running a program job counts as busy.\
+  At the cap the program is told
   to stop, and the node waits up to 5 minutes for the output to be copied before it powers off.
 * **Cost and dashboard:** its time is labelled `test:<id>` in the cost ledger.
-  * The dashboard shows it as a test run. By itself it has no cells, so its grid stays empty.
-  * The `about` button shows the `--what`, `--learn` and `--series` text. The runner writes it, with
+  * The dashboard shows it as a test run.\
+    By itself it has no cells, so its grid stays empty.
+  * The `about` button shows the `--what`, `--learn` and `--series` text.\
+    The runner writes it, with
     the commit, to `run.json` when the program starts.
   * A program can fill the grid and the box itself, by writing the files of a certificate check
     into the folder above `{out}` (the run folder, which holds `program.json`):
@@ -138,17 +198,24 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
     - `results.jsonl`: one row, with `case`, `t`, `delta` and `L`, for a finished cell.
     - `stages.json`: `work`, `total`, `done`, `failed`, `failed_cells` (as `B|14|1|7`), `cells`,
       `cells_done`, `now`, `now_sec`, `sec`, `eta_sec` and `result` (running, passed, FAILED, stopped).
-  * `rust/certsearch/suite.py` does this. A program that writes none of it still shows its
-    description, with an empty grid. Read `program.log` in S3 (`job.py show` prints the address).
+  * `rust/certsearch/suite.py` does this.\
+    A program that writes none of it still shows its
+    description, with an empty grid.\
+    Read `program.log` in S3 (`job.py show` prints the address).
 
 ## What a node does
 
+This is the loop each machine follows while it is on.
+
 1. **Start:** it updates its code and runs the self-test, as every proof node does.
-2. **Choose:** highest priority first, then oldest. It looks at the list every 30 s.
+2. **Choose:** highest priority first, then oldest.\
+   It looks at the list every 30 s.
 3. **Switch:** if its job is stopped, or a job of higher priority appears, running searches save
-   their place and the node moves on. Equal priority waits its turn.
+   their place and the node moves on.\
+   Equal priority waits its turn.
 4. **Between jobs:** it looks for new code, at most every 10 minutes, by the rules of `update.sh`.
-5. **No job left:** the usual grace period and notice, then it powers off. A new job in that time
+5. **No job left:** the usual grace period and notice, then it powers off.\
+   A new job in that time
    is taken at once.
 
 | A job ends because | The node |
@@ -159,17 +226,23 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
 | its settings are refused | leaves it alone |
 | the node's budget cap is reached | powers off |
 
-If S3 cannot be read, a running job goes on. `PISOT_HOLD=1` still means no work at all.
+If S3 cannot be read, a running job goes on.\
+`PISOT_HOLD=1` still means no work at all.
 
 ## What keeps tests out of the proof
+
+Test work is kept apart from real results in several ways.
 
 * **Places:** a test job's cells are in `<bucket>/queue/test-runs/<id>`, its files in
   `$DATA/speculative/<id>/`. Only a proof job can name a proof queue.
 * **Proof jobs are plain:** certified caps, today's searcher and verifier, no `ENUM_Q_*` switches.
 * **Checked twice:** by the command that writes the job and by the node that reads it
-  (`check` in `cluster/jobs.py`). `worker.py` still makes its own checks after that.
+  (`check` in `cluster/jobs.py`).\
+  `worker.py` still makes its own checks after that.
 
 ## Set up a node
+
+These steps let a machine take jobs from the list.
 
 1. **Address:** put the list next to the queues, and the same line on your own machine:
 
@@ -179,18 +252,25 @@ If S3 cannot be read, a running job goes on. `PISOT_HOLD=1` still means no work 
    ```
 
 2. **Permission:** the node needs get, put, delete and list on `queue/jobs/*`, on
-   `queue/test-runs/*` and on each proof queue it may be given. A role that covers `queue/*`
-   has this. An access key limited to one proof queue does not.
+   `queue/test-runs/*` and on each proof queue it may be given.\
+   A role that covers `queue/*`
+   has this.\
+   An access key limited to one proof queue does not.
 3. **Restart** the node's service.
 
 `PISOT_MODE`, `PISOT_T_MIN`, `PISOT_T_MAX`, `PISOT_CAPS_MODE` and the `PISOT_TEST_*` lines are then
-ignored. The budget, price, notices, feed and relay lines still count. To go back, remove
+ignored.\
+The budget, price, notices, feed and relay lines still count.\
+To go back, remove
 `PISOT_JOBS` and restart.
 
 ## How it is built
 
+These are the files that do the work.
+
 * **`cluster/jobs.py`:** the job format, the safety checks and the list in S3.
-* **`cluster/node/job_loop.py`:** the node's loop. `run.sh` hands over to it, and it starts
+* **`cluster/node/job_loop.py`:** the node's loop.\
+  `run.sh` hands over to it, and it starts
   `run.sh` again once per job, so jobs share all of today's code for the feed, budget, notices
   and draining.
 * **`cluster/ops/job.py`:** the commands.
@@ -198,9 +278,14 @@ ignored. The budget, price, notices, feed and relay lines still count. To go bac
 
 ## Limits
 
-* **Budget:** it belongs to the node, not the job. There is no spending limit per job.
+These are the things jobs do not handle.
+
+* **Budget:** it belongs to the node, not the job.\
+  There is no spending limit per job.
 * **Dashboard:** it shows a job as the test or proof work it is, but has no view of the list.
-* **`--alone` jobs** keep their progress on one node's disk. `release` lets another node start
-  such a job from zero. A program job is the exception: after `release`, the next node fetches
+* **`--alone` jobs** keep their progress on one node's disk.\
+  `release` lets another node start
+  such a job from zero.\
+  A program job is the exception: after `release`, the next node fetches
   the output copied so far and carries on with the same commit.
 * **Finished jobs** stay in the list, hidden unless you pass `--all`.

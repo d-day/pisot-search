@@ -1,41 +1,51 @@
 # Test runs
 
-A test run does real work on real nodes and counts toward nothing. Use one to try a
+A test run does real work on real nodes and counts toward nothing.\
+Use one to try a
 changed enumerator or verifier, work stealing, the subtask timer, or the dashboard.
 
-It is the `speculative` mode of `cluster/node/run.sh`. There is no third mode.
+It is the `speculative` mode of `cluster/node/run.sh`.\
+There is no third mode.
 
 On nodes that take jobs, `cluster/ops/job.py start <id> --t 9` does all of this without touching
 `node.env` (`docs/JOBS.md`).
 
 ## Say what the test is for
 
-Every test run needs three answers in plain English. The dashboard shows them behind the run's
+Every test run needs three answers in plain English.\
+The dashboard shows them behind the run's
 `‹ about` button, and a run without them does not start.
 
 | Option | Answers | Example |
 |---|---|---|
 | `--what` | What is going on, and why now? | "Seven pieces of the t=12 row are searched with only 16 searches at once instead of 32." |
-| `--learn` | What will we know afterwards? | "Whether the second half of the processors really adds speed. If not, smaller machines would do." |
+| `--learn` | What will we know afterwards? | "Whether the second half of the processors really adds speed.<br>If not, smaller machines would do." |
 | `--series` | Which larger set of tests is it part of? | "Run 3 of 9 in a comparison of machine settings." or "This test stands alone." |
 
 * **Write about this run,** not about its kind: name the one thing that differs from the run
   before it, and what each outcome would mean.
 * **Refused:** a missing answer, sentences over 30 words, names from the code, file names, cell
-  codes, jargon such as "survivor" or "ledger", and the `--what` text of another run. The message
-  says what to write instead. The rules are in `cluster/run_about.py`.
+  codes, jargon such as "survivor" or "ledger", and the `--what` text of another run.\
+  The message
+  says what to write instead.\
+  The rules are in `cluster/run_about.py`.
 * **Checked twice:** by `test.sh`, `job.py` and `deploy.sh`, and again by the worker for a run
-  started in another way. A run that already began goes on.
-* **What it cannot check:** whether the text is true or useful. Read it once as Drew would.
+  started in another way.\
+  A run that already began goes on.
+* **What it cannot check:** whether the text is true or useful.\
+  Read it once as Drew would.
 * **Corrections:** `docs/test_notes.json` holds the texts of the self-tests and of runs from before
-  this rule. An entry there under a run's id replaces the run's own text.
+  this rule.\
+  An entry there under a run's id replaces the run's own text.
 
 The commands below leave the three options out to stay short.
 
 ## On your own PC
 
-`cluster/ops/test.sh` starts and ends a run on this machine's node (`PROVIDER=local`). It
-costs nothing and starts no cloud machine. In WSL, from `cluster/ops/`:
+`cluster/ops/test.sh` starts and ends a run on this machine's node (`PROVIDER=local`).\
+It
+costs nothing and starts no cloud machine.\
+In WSL, from `cluster/ops/`:
 
 ```
 ./test.sh local-pc start --t 11 --kind verification --by Drew   # the node must be stopped
@@ -44,21 +54,28 @@ costs nothing and starts no cloud machine. In WSL, from `cluster/ops/`:
 ```
 
 * **Settings:** the run's settings come from the cluster file plus the options, in
-  `~/.pisot/test.env`. They override `~/.pisot/node.env`, which is not edited, until `end`
-  removes them. `start.sh local-pc` before `end` resumes the run.
-* **Code:** `start` first updates the node to `PISOT_REF`. It refuses if the code is still too
+  `~/.pisot/test.env`.\
+  They override `~/.pisot/node.env`, which is not edited, until `end`
+  removes them.\
+  `start.sh local-pc` before `end` resumes the run.
+* **Code:** `start` first updates the node to `PISOT_REF`.\
+  It refuses if the code is still too
   old to know test runs, because such code would do the cells as proof work.
 * **Alone:** the node uses no S3 queue unless you add `--shared`.
 * **Only some cells:** `--cells B13.1.7,B13.1.8` instead of `--t` (or with it) searches just
-  those. `B13.1.7` is case B, t=13, δ=1, L=7. The dashboard then shows only these cells.
+  those.\
+  `B13.1.7` is case B, t=13, δ=1, L=7.\
+  The dashboard then shows only these cells.\
   It works the same on a cloud node, and in jobs (`docs/JOBS.md`).
-* **Keep `wait` open:** WSL shuts down, and stops the node with it, when nothing in it is open.
+* **Keep `wait` open:** WSL shuts down, and stops the node with it, when nothing in it is open.\
   Nothing is lost; `start.sh local-pc` resumes.
 * **Dashboard:** the cluster file needs `PISOT_STATUS_S3_URI` ending in `/status_local_pc.json`.
 
 `end` prints the command that checks the results.
 
 ## On a cloud node
+
+The same kind of test can run on a rented machine.
 
 The same script runs a test on a held cloud node (`PISOT_HOLD=1`), from WSL:
 
@@ -69,23 +86,27 @@ The same script runs a test on a held cloud node (`PISOT_HOLD=1`), from WSL:
 ./test.sh gcs-cent1 end                                      # drain if needed, power off
 ```
 
-* **Stays on:** after a run the node waits `--keep` minutes (default 20) for the next test.
+* **Stays on:** after a run the node waits `--keep` minutes (default 20) for the next test.\
   Then it drops the test settings and powers itself off, so its next start is a normal one.
 * **Budget:** `--budget` (default $2) is what one run may spend. The node's budget guard stops
   it there.
 * **Settings:** they go in `/var/lib/pisot/data/test.env`, on top of `node.env`, which is not
-  edited. `--set` adds others, such as `PISOT_TEST_VERIFIER=<commit>` or `PISOT_REF=<branch>`.
+  edited.\
+  `--set` adds others, such as `PISOT_TEST_VERIFIER=<commit>` or `PISOT_REF=<branch>`.
 * **Refused:** a node doing its normal work, a proof node that would start work as it powers
   on, or a node whose test is still running.
 * **Job nodes:** a node with `PISOT_JOBS` takes its work from the job list instead
-  (`docs/JOBS.md`), so `test.sh` refuses it. Use `cluster/ops/job.py` there.
+  (`docs/JOBS.md`), so `test.sh` refuses it.\
+  Use `cluster/ops/job.py` there.
 * **Results:** `wait` copies the run's folder to `~/pisot-test-runs/<run id>/`.
 
 ## Recheck saved certificates
 
 A recheck run takes a folder of saved certificates and verifies them again with the exact checker
-(`analysis/root_coordinate_cuts/recheck.py`). It runs no search and no verifier on survivors, and it
-counts toward nothing. Use it where a result rests on certificate files that live outside git.
+(`analysis/root_coordinate_cuts/recheck.py`).\
+It runs no search and no verifier on survivors, and it
+counts toward nothing.\
+Use it where a result rests on certificate files that live outside git.
 
 ```
 ./test.sh gcs-cent1 start --recheck t14cuts2/out/root --what ... --learn ... --series ... --budget 5
@@ -93,50 +114,73 @@ counts toward nothing. Use it where a result rests on certificate files that liv
 ./test.sh gcs-cent1 end
 ```
 
-* **`--recheck` or `--certs`:** `--certs DIR` runs the Rust checker on any folder on the node. `--recheck FOLDER` runs the Python checker `certify2.py`, the one the t=14 results came from, on a staged folder, and records its sha256. Pick one; they cannot be combined.
-* **Off unless asked:** `--recheck FOLDER` sets `PISOT_TEST_RECHECK`. It cannot be combined with
-  `--t`, `--cells`, `--survivors`, `--per-cell`, a swapped searcher or verifier, or `--set PISOT_TEST_RECHECK`.
-  A node in proof mode ignores it. Jobs (`job.py`) cannot start one.
+* **`--recheck` or `--certs`:** `--certs DIR` runs the Rust checker on any folder on the node.\
+  `--recheck FOLDER` runs the Python checker `certify2.py`, the one the t=14 results came from, on a staged folder, and records its sha256.\
+  Pick one; they cannot be combined.
+* **Off unless asked:** `--recheck FOLDER` sets `PISOT_TEST_RECHECK`.\
+  It cannot be combined with
+  `--t`, `--cells`, `--survivors`, `--per-cell`, a swapped searcher or verifier, or `--set PISOT_TEST_RECHECK`.\
+  A node in proof mode ignores it.\
+  Jobs (`job.py`) cannot start one.
 * **Where the files are:** FOLDER is relative to `$DATA/recheck_inputs/` on the node. `test.sh` does not
-  copy anything there. Staging is a separate step that you approve and that costs data transfer: see
+  copy anything there.\
+  Staging is a separate step that you approve and that costs data transfer: see
   `analysis/root_coordinate_cuts/ops/README.md`, "Staging a folder for a recheck run".
 * **What it records:** `inputs.txt` (name, size and sha256 of every input file), the sha256 of the
   `certify2.py` that ran (it uses only the standard library, so that covers the arithmetic), the sha256 of
   `recheck.py` (the grouping and the reading of the checker's output), and `groups.jsonl` (one line per
-  finished group). The hashes are in `run.json` and `recheck_result.json`. `PISOT_TEST_RECHECK_SHA256=<hash>` (with `--set`) refuses a folder
+  finished group).\
+  The hashes are in `run.json` and `recheck_result.json`.\
+  `PISOT_TEST_RECHECK_SHA256=<hash>` (with `--set`) refuses a folder
   whose combined hash differs.
-* **Dashboard:** one cell per (case, t, delta, L). Its pieces are the groups of the checker, usually the
-  eight masks. The box has its own totals: groups, certificates (with the count of an earlier exact check of
+* **Dashboard:** one cell per (case, t, delta, L).\
+  Its pieces are the groups of the checker, usually the
+  eight masks.\
+  The box has its own totals: groups, certificates (with the count of an earlier exact check of
   the same folder, if `recheck_expected.json` has one), failed, claims, and a verdict, plus chips for "exact
-  recheck" and the first eight hex digits of the checker's sha256. **A finished cell means its saved
-  certificates passed and its claims were covered; it does not mean the search cell has no survivors.**
+  recheck" and the first eight hex digits of the checker's sha256.\
+  **A finished cell means its saved
+  certificates passed and its claims were covered; it does not mean the search cell has no survivors.**\
   `dead_pisots` and `valid_pisots` stay 0.
 * **The verdict:** `recheck_run.py` writes `result` (`passed`, `FAILED` or `stopped`) into `stages.json` when
-  it ends, from the same answer as `recheck_result.json`. The page never works it out from counts. A
+  it ends, from the same answer as `recheck_result.json`.\
+  The page never works it out from counts.\
+  A
   passed run stays on the page for about 30 s and a FAILED one until the node powers off, so the lasting
-  verdict is in `report.md`. `stopped` is rarely seen, because a stopped run is taken off the page.
+  verdict is in `report.md`.\
+  `stopped` is rarely seen, because a stopped run is taken off the page.
 * **A failed cell is never shown as done:** a cell with a failed group gets no result row, and is drawn red
-  (`failed_cells` in `stages.json`). `report.md` and `recheck_result.json` say what failed, and `check_test_run.py` reports a problem unless
+  (`failed_cells` in `stages.json`).\
+  `report.md` and `recheck_result.json` say what failed, and `check_test_run.py` reports a problem unless
   the recheck passed.
 * **Progress:** `worker.log` gets a line every 60 s with groups done, certificates checked and an estimate of the
   time left (from input bytes, so it is rough).
-* **Stop and resume:** `test.sh <node> end`, then `start` again with the same `--run-id`. A group that was
-  running is checked again. A finished group is skipped only if the sha256 of each of its files and the
-  checker are unchanged. After restaging a folder use a new run id: the same id can say "job done earlier".
-* **A failed certificate is an answer, not a crash:** the run exits 0 and `report.md` says it did not pass.
+* **Stop and resume:** `test.sh <node> end`, then `start` again with the same `--run-id`.\
+  A group that was
+  running is checked again.\
+  A finished group is skipped only if the sha256 of each of its files and the
+  checker are unchanged.\
+  After restaging a folder use a new run id: the same id can say "job done earlier".
+* **A failed certificate is an answer, not a crash:** the run exits 0 and `report.md` says it did not pass.\
   A refusal (bad folder, no files, claims without certificate files, hash mismatch) exits 1, which `run.sh`
-  treats like any worker crash. If a worker process dies (out of memory, say), nothing is recorded for the
-  groups it held, and the restart redoes them. A folder in which no certificate was checked does not pass.
+  treats like any worker crash.\
+  If a worker process dies (out of memory, say), nothing is recorded for the
+  groups it held, and the restart redoes them.\
+  A folder in which no certificate was checked does not pass.
 * **Report:** certificates, claims, groups, closed and open windows, the two hashes, and the verdict of the
-  checker. If `analysis/root_coordinate_cuts/certs/recheck_expected.json` has counts for the folder, they must
-  match. For a folder with no earlier exact answer the report says so and does not claim a match.
-* **What a pass shows:** that the saved files re-verify with that checker. It does not review the checker
+  checker.\
+  If `analysis/root_coordinate_cuts/certs/recheck_expected.json` has counts for the folder, they must
+  match.\
+  For a folder with no earlier exact answer the report says so and does not claim a match.
+* **What a pass shows:** that the saved files re-verify with that checker.\
+  It does not review the checker
   or the mathematics, and `check_test_run.py` does not compare a recheck run with the ledger.
 
 ## Report
 
 Every test run ends with `report.md` in its folder (`analysis/test_run_report.py`): what
-ran, whether the answers are right, how fast it went and what it cost. `test.sh wait`
+ran, whether the answers are right, how fast it went and what it cost.\
+`test.sh wait`
 prints it.
 
 * **Answers:** a search run against the committed ledger, a checker run against the answers
@@ -161,15 +205,18 @@ PISOT_SUB_TIMEOUT=2
 ```
 
 Nodes with the same run id share the cells, claim them and steal from each other as in the
-real search. They need the same `PISOT_S3_QUEUE`, or the same `PISOT_TEST_QUEUE`.
+real search.\
+They need the same `PISOT_S3_QUEUE`, or the same `PISOT_TEST_QUEUE`.
 
 `PISOT_TEST_KIND` (`smoke`, `benchmark`, `verification`, `eta`) and `PISOT_TEST_BY` only
 label the run on the dashboard.
 
 Runs with different ids are separate, so several can go at once on different nodes, also
-on the same t. A node works on one run at a time.
+on the same t.\
+A node works on one run at a time.
 
-To run again from zero, use a new run id. The same id resumes.
+To run again from zero, use a new run id.\
+The same id resumes.
 
 | Line | Good for |
 |---|---|
@@ -181,8 +228,10 @@ To run again from zero, use a new run id. The same id resumes.
 
 ## Power-on self-test (POST)
 
-A proof node tests itself when it powers on, before it does any search work. `PISOT_POST` in
-`node.env` picks the test; the default is `fast`. `off` skips it, which is also the default for a
+A proof node tests itself when it powers on, before it does any search work.\
+`PISOT_POST` in
+`node.env` picks the test; the default is `fast`.\
+`off` skips it, which is also the default for a
 node started for a test run.
 
 | `PISOT_POST` | Covers |
@@ -193,11 +242,14 @@ node started for a test run.
 * `PISOT_POST_T_MAX` (8 to 11) stops either one at another line.
 * It is a test run on that node alone, so it shows on the dashboard as a "Fast self-test" or
   "Long self-test" with its own row and box.
-* When it finishes, `check_test_run.py` compares its answers with the committed ledger. In
+* When it finishes, `check_test_run.py` compares its answers with the committed ledger.\
+  In
   excluded cells, which mostly have no ledger row, a FOUND survivor fails the test.
-* **Pass:** the node goes on to its normal work. The test runs once per boot and code version.
+* **Pass:** the node goes on to its normal work.\
+  The test runs once per boot and code version.
 * **Fail:** the node does no search work, sends `self-test failed` and powers off after the
-  grace period. The evidence stays in `$DATA/speculative/post-.../`, with the check in `check.txt`.
+  grace period.\
+  The evidence stays in `$DATA/speculative/post-.../`, with the check in `check.txt`.
 * A held node (`PISOT_HOLD=1`) runs the test too, and stays up whatever the result.
 
 ## Try another searcher or verifier
@@ -210,11 +262,12 @@ PISOT_TEST_SEARCHER=<full commit sha, branch or tag>
 PISOT_TEST_VERIFIER=<full commit sha, branch or tag>
 ```
 
-* `cluster/node/test_code.sh` copies the code into the run's folder and swaps the file there.
+* `cluster/node/test_code.sh` copies the code into the run's folder and swaps the file there.\
   The node's own code is not touched, and proof runs ignore both settings.
 * The dashboard box shows the date and commit of what was swapped.
 * The rest is today's code: how work is cut into pieces, the filters after the searcher, and
-  the checks. So this measures the swapped part, not the whole old program.
+  the checks.\
+  So this measures the swapped part, not the whole old program.
 * A swapped searcher is built without the profiling step, which costs it a little speed.
 
 ## Try the checker on known survivors
@@ -233,25 +286,34 @@ PISOT_T_MAX=0
 * That file has 1,167 survivors in 14 cells of t=11-13, with the answers known so far.
 * `PISOT_TEST_PER_CELL=4` takes only the first four of each cell.
 * `PISOT_TEST_WALK_CAP_A` and `PISOT_TEST_WALK_CAP_B` change the short walk's cap for that
-  case; 0 skips the walk, so LLL goes first. The proof's own caps are not changed.
+  case; 0 skips the walk, so LLL goes first.\
+  The proof's own caps are not changed.
 * `PISOT_TEST_MAX_NODES` sets the LLL budget (default 20,000,000 nodes) and
   `PISOT_TEST_LATE_CAP` the long walk's cap (default 200,000), for that test run only.
 * With `test.sh`: `--survivors <file>`, `--per-cell 4`, `--set PISOT_TEST_WALK_CAP_B=0`.
-* It runs on one node, whatever `PISOT_TEST_SHARED` says. A stopped run resumes with the same id.
+* It runs on one node, whatever `PISOT_TEST_SHARED` says.\
+  A stopped run resumes with the same id.
 * `PISOT_TEST_BB=c` runs LLL's search loop in C (`bb_walk.c`) instead of Python, and
-  `PISOT_TEST_BB_THREADS=8` gives each survivor that many threads. Keep workers times threads
-  at or under the core count. One thread repeats the Python loop exactly, and a finished walk on
-  several threads visits the same nodes. The leaf checks stay in Python.
-* `PISOT_TEST_FIRST_HIT=1` stops LLL at a survivor's first Pisot solution, for hunting runs.
+  `PISOT_TEST_BB_THREADS=8` gives each survivor that many threads.\
+  Keep workers times threads
+  at or under the core count.\
+  One thread repeats the Python loop exactly, and a finished walk on
+  several threads visits the same nodes.\
+  The leaf checks stay in Python.
+* `PISOT_TEST_FIRST_HIT=1` stops LLL at a survivor's first Pisot solution, for hunting runs.\
   The answer is still FOUND or not; the list of solutions may be incomplete.
 * The box shows how many survivors each stage settled: short walk, LLL, long walk. "Max budget"
-  counts those that used up the LLL budget. A verifier without these stages shows one, "Check".
-* The grid shows only cells that have survivors. The others are drawn faint, not excluded.
+  counts those that used up the LLL budget.\
+  A verifier without these stages shows one, "Check".
+* The grid shows only cells that have survivors.\
+  The others are drawn faint, not excluded.
 * A result that differs from the known answer shows as "Disagree", and as `LOOK:` in
-  `worker.log`. The run goes on.
+  `worker.log`.\
+  The run goes on.
 
 `survivors.jsonl` in the run's folder has the answer and the seconds per stage of every
-survivor; `stages.json` has the totals. To run it without a node:
+survivor; `stages.json` has the totals.\
+To run it without a node:
 
 ```
 python3 muse-resume/pipeline/check_run.py --test-run check-1 --run-dir <folder>/check-1 \
@@ -260,8 +322,10 @@ python3 muse-resume/pipeline/check_run.py --test-run check-1 --run-dir <folder>/
 
 ### First checker run
 
-All 1,167 survivors on one `c4-highcpu-32` node, with the verifier on main on December 22. Every one
-came back EMPTY, and the 1,062 with a known answer got it again. The 105 that ran out of LLL budget
+All 1,167 survivors on one `c4-highcpu-32` node, with the verifier on main on December 22.\
+Every one
+came back EMPTY, and the 1,062 with a known answer got it again.\
+The 105 that ran out of LLL budget
 before are settled too, as in Fable's `candidates_hard_2026-12-22.jsonl`.
 
 | Same 1,167 survivors | Earlier checks (recorded) | Checker run |
@@ -270,10 +334,12 @@ before are settled too, as in Fable's `candidates_hard_2026-12-22.jsonl`.
 | The 105 hard ones | 6,970, none settled | 561, all settled |
 | Wall time | | 2 min 53 s |
 
-The short walk settled all 128 case A survivors, and only 4 of the 1,039 case B ones. In case B it used
+The short walk settled all 128 case A survivors, and only 4 of the 1,039 case B ones.\
+In case B it used
 3,506 s, 65% of the run.
 
-A second run on the same machine type took 4 min 21 s and 8,236 s, with the same answers. Compare
+A second run on the same machine type took 4 min 21 s and 8,236 s, with the same answers.\
+Compare
 seconds only within one run.
 
 ![The checker run's box on the dashboard, 8 times real speed](assets/checker-run.gif)
@@ -281,7 +347,9 @@ seconds only within one run.
 ### Without the short walk in case B
 
 Two runs back to back on one node: the caps above, then no short walk in case B
-(`PISOT_TEST_WALK_CAP_B=0`). Both settled all 1,167 EMPTY with no disagreement. LLL also settled
+(`PISOT_TEST_WALK_CAP_B=0`).\
+Both settled all 1,167 EMPTY with no disagreement.\
+LLL also settled
 the 4 case B survivors the walk used to settle.
 
 | Same node, same session | Caps as in recertify.py | No walk in case B |
@@ -302,30 +370,38 @@ on the node from the run's commit:
 ./test.sh gcs-cent1 start --certs /home/<user>/t14run/t14cuts2/out/root --set PISOT_TEST_CERTCHECK_MODE=both ...
 ```
 
-* **The folder** is on the node's own disk: an absolute path or `~/...`. The certificates are
+* **The folder** is on the node's own disk: an absolute path or `~/...`.\
+  The certificates are
   not in the repository; the full set is still on the nodes that made them.
 * **The checker** is built by `rust/build.sh` the first time: it installs Rust (pinned) and
-  builds GMP, about 1 GB under `<data>/rust` and a few minutes. Later runs reuse the build. The
+  builds GMP, about 1 GB under `<data>/rust` and a few minutes.\
+  Later runs reuse the build.\
+  The
   node needs `m4` and `gcc` (`cluster/node/bootstrap.sh`; `rust/build.sh` installs `m4` itself
   where `sudo` allows).
 * **`PISOT_TEST_CERTCHECK_MODE`:** `fast` (default) is the fast checker, which hands every record it
   cannot decide to the exact one; `exact` turns the fast path off (the exact verdicts alone), for
   speed comparisons; `both` runs both on every record and counts disagreements, a parity check at the
   exact checker's speed.
-* **Cells:** the checker works one group (t, case, L, mask) at a time. A group belongs to the
+* **Cells:** the checker works one group (t, case, L, mask) at a time.\
+  A group belongs to the
   cell (case, t, delta, L): `root_t14_A0_L7_m0_...` is cell `A14.0.7`, `leaf_t12_B1_L4_...` is
-  `B12.1.4`. A cell turns green when all its groups are checked, or red if one of them failed.
+  `B12.1.4`.\
+  A cell turns green when all its groups are checked, or red if one of them failed.\
   Cells with no certificates are drawn faint, not excluded.
 * **Dashboard:** the run's box shows groups and megabytes done, certificates checked and failed,
-  claims and uncovered claims, the least negative bound so far and the verdict. Failed and
+  claims and uncovered claims, the least negative bound so far and the verdict.\
+  Failed and
   uncovered counts turn red.
 * **Progress:** one line per finished group in `groups.jsonl`, and in `worker.log` a line about
-  every minute with groups, cells and megabytes done and an ETA from the megabytes so far. A
+  every minute with groups, cells and megabytes done and an ETA from the megabytes so far.\
+  A
   group is reported when it is finished, so one very large group shows nothing until its end.
 * **Stops:** a stopped run resumes with the groups it had not finished; the least negative bound
   of the finished groups is carried on, so the final one is the same as in one go.
 * **Answers:** `report.md` says how many certificates and claims passed, the least negative
-  proved bound, the checker's verdict and, with `both`, the disagreements. A failed group shows
+  proved bound, the checker's verdict and, with `both`, the disagreements.\
+  A failed group shows
   as `LOOK:` in `worker.log`; the checker's own report is `certcheck.out`.
 * **Not a proof run:** like every test run it counts toward nothing, and the certificates are
   still unreviewed (see `rust/certcheck-fast/README.md`).
@@ -333,7 +409,8 @@ on the node from the run's commit:
 ## Benchmark history
 
 `benchmarks/history.jsonl` has one line per benchmark: versions, processor, wall time, and the
-search nodes and seconds of every cell. Add a run after collecting its folder:
+search nodes and seconds of every cell.\
+Add a run after collecting its folder:
 
 ```
 python3 analysis/bench_history.py add --run-dir <run folder> --machine c4-highcpu-32
@@ -341,7 +418,7 @@ python3 analysis/bench_history.py show
 python3 analysis/bench_history.py show --base <run> --other <run>
 ```
 
-The last form compares only cells both runs finished, so a run stopped early still counts.
+The last form compares only cells both runs finished, so a run stopped early still counts.\
 Compare nodes across machines; compare seconds only on the same machine type.
 
 First entries, both on one `c4-highcpu-32` node, every cell of t=8 including excluded ones:
@@ -351,7 +428,8 @@ First entries, both on one `c4-highcpu-32` node, every cell of t=8 including exc
 | Search nodes | 1,802,668,729 | 643,076 | 2,803x |
 | Seconds, all cores | 2,194 | 52 | 42x |
 
-Most of the 52 s is starting the searcher 6,236 times. The day-1 run was stopped with 8 of 120
+Most of the 52 s is starting the searcher 6,236 times.\
+The day-1 run was stopped with 8 of 120
 cells of t=9 finished.
 
 ## What keeps it apart from the proof
@@ -364,33 +442,41 @@ cells of t=9 finished.
 | Status feed | the usual fields | a separate `test_run` block |
 
 `worker.py --test-run` refuses any results file, checkpoint folder or queue that is not named
-after the run. Without `--test-run` it refuses a test queue, whose done markers would make
+after the run.\
+Without `--test-run` it refuses a test queue, whose done markers would make
 the proof skip cells.
 
 ## What the dashboard shows
 
-A `TEST 1` row under the normal one, for each t of the run. A second run at the same time is
+A `TEST 1` row under the normal one, for each t of the run.\
+A second run at the same time is
 `TEST 2`, in its own color.
 
 Each run also has a Testing Checkpoints box, with what kind of test it is, its rows again,
-the cells it is working on and its own event counts. Point at `‹ about` left of
+the cells it is working on and its own event counts.\
+Point at `‹ about` left of
 the kind (or tap it) to read what is going on, what we will learn and what larger set of tests it
-belongs to. The text opens left of the page, or below the button in a narrow window. Production
+belongs to.\
+The text opens left of the page, or below the button in a narrow window.\
+Production
 Checkpoints and the counts under the heatmap are proof work only.
 
 A program run (`docs/JOBS.md`) has a Program run box instead:
 
 * **Boxes:** steps done, the step now, the time and a status.
 * **Grid:** only the columns it has cells in, with a count of cells done.
-* **Left out:** node action marks, the peak band, survivor marks and event counts. They belong to a search.
+* **Left out:** node action marks, the peak band, survivor marks and event counts.\
+  They belong to a search.
 
 A row is drawn by the same code, so colors, exclusions,
 undecided spots and % work the same way.
 
-* The cells come from the list the worker wrote to `run.json`. Excluded cells are the ones the
+* The cells come from the list the worker wrote to `run.json`.\
+  Excluded cells are the ones the
   run really leaves out.
 * A cell has the color of the node working on it, and turns green when any node finishes it.
-* Normal rows and proof totals do not change. Speed, cost and active cells include the test,
+* Normal rows and proof totals do not change.\
+  Speed, cost and active cells include the test,
   because the node really is busy.
 * The row goes away 30 s after the last cell finishes, or as soon as no node is working on
   the run (failed, stopped, offline).
@@ -399,14 +485,19 @@ undecided spots and % work the same way.
 
 The local node is drawn as `LOCAL`, in violet, with its own card, sparkline and event marker.
 
-* Its card, the `LOC` column, always stands and is dimmed while the PC is idle. Its pill,
-  sparkline and marker appear only while a run is going on it. When the run is stopped, or 30 s
+* Its card, the `LOC` column, always stands and is dimmed while the PC is idle.\
+  Its pill,
+  sparkline and marker appear only while a run is going on it.\
+  When the run is stopped, or 30 s
   after it finishes, the rest of the page looks as if the PC did not exist.
 * A test run on it alone has its row, `TEST` tag and box in the same violet.
-* Its speed counts in Combined Speed. It is left out of Bench & ETA, which projects the rented
+* Its speed counts in Combined Speed.\
+  It is left out of Bench & ETA, which projects the rented
   machines.
 
 ## Check the results
+
+This confirms that a test run's answers are right.
 
 ```
 python3 analysis/check_test_run.py --run-dir <node 1 folder> --run-dir <node 2 folder> \
@@ -414,6 +505,8 @@ python3 analysis/check_test_run.py --run-dir <node 1 folder> --run-dir <node 2 f
 ```
 
 It checks that every cell was done, that the answers match the committed ledger, and that the
-feed showed the same thing. A survivor the ledger left undecided counts as settled if a later
-recheck in `certificates/recert_results.jsonl` settled it. To compare a changed enumerator with an earlier run, pass that
+feed showed the same thing.\
+A survivor the ledger left undecided counts as settled if a later
+recheck in `certificates/recert_results.jsonl` settled it.\
+To compare a changed enumerator with an earlier run, pass that
 run's results as `--ledger` with `--strict`.
