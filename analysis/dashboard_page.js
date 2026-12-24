@@ -124,6 +124,8 @@ for (const step of steps) {
       about: (/data-test-about="([^"]*)"/.exec(/class="test-info">(.*?)<\/div>/.exec(b)[1]) || [])[1] || null,
       meta: /<\/span> [^<]*<\/span><span>([^<]*)</.exec(b)[1],
       ts: [...b.matchAll(/aria-label="test run [^"]*, t=(\d+)"/g)].map(m => Number(m[1])),
+      rowTs: [...b.matchAll(/class="test-row-t">([^<]*)</g)].map(m => m[1]),
+      rowTags: [...b.matchAll(/class="test-tag">([^<]*)</g)].map(m => m[1]),
       tasks: [...b.matchAll(/class="task-lbl">([^<]*)</g)].map(m => m[1]),
       events: Object.fromEntries([...b.matchAll(/<\/span>(\w+) <b>(\d+)<\/b>/g)]
         .map(m => [m[1], Number(m[2])])) })) }));

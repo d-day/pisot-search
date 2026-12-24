@@ -59,7 +59,7 @@ console.log('[ok] a watched program\'s box shows counters, and a result only whe
 
 
 def test_marks_and_dispatch():
-    assert re.search(r"foreign: \{ title: 'Watched program'", HTML), 'RUN_MARKS has no foreign entry'
+    assert re.search(r"foreign: \{ title: 'Watched'", HTML), 'RUN_MARKS has no foreign entry'
     assert "if (s.work === 'foreign') return foreignStagesHtml(s, n, box);" in HTML
     assert "watch: 'Watched'" in HTML
     print('[ok] the page has a mark entry, a box and a kind name for a watched program')

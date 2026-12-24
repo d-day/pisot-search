@@ -425,7 +425,8 @@ def test_dashboard_draws_the_run():
         assert row['und'] == '1' and row['green'], row
         # The run's cells and events are in its own box, not in production's.
         (box,) = live['boxes']
-        assert box['name'] == 't=10' and row['tag'] == '#1' and box['ts'] == [10], box
+        assert box['name'] == 't=10' and row['tag'] == 'TEST' and box['ts'] == [10], box
+        assert box['rowTs'] == ['t=10'] and box['rowTags'] == [], box  # top row: TEST; box row: t=N
         assert box['events']['steal'] == 7 and live['events']['steal'] == 0
         assert sorted(box['tasks']) == sorted(f'{c}{t} d{d} L{L}' for c, t, d, L in cells[2:4])
         assert box['meta'] == f'2 active (GCP 1 · AWS-E1 1) · 2/{len(cells)} cells', box['meta']
@@ -491,7 +492,7 @@ def test_two_runs_at_once():
         assert first['events']['split'] == 3 and second['events']['split'] == 5
         assert len(first['tasks']) == len(second['tasks']) == 1
         tens = [r for r in both['rows'] if r['test'] and r['t'] == 10]
-        assert [r['tag'] for r in tens] == ['#1', '#2'] and all(r['green'] for r in tens)
+        assert [r['tag'] for r in tens] == ['TEST', 'TEST'] and all(r['green'] for r in tens)
         assert _quad(tens[0], ten[0]) == 'done' and _quad(tens[1], ten[0]) == 'pending'
         # When one ends, the other keeps its number and color.
         (left,) = one['boxes']
@@ -856,7 +857,8 @@ def test_each_kind_of_run_shows_the_marks_its_kind_has():
     the page's RUN_MARKS table, so that a wrong table entry fails."""
     cells = [('A', 14, 0, 7), ('B', 14, 1, 7)]
     for work, kind, has_marks in ((None, 'smoke', True), ('survivors', 'verification', True), ('certs', None, True),
-                                  ('recheck', None, True), ('program', 'program', False)):
+                                  ('recheck', None, True), ('program', 'program', False),
+                                  ('foreign', None, False)):
         with ProofDir() as tmp:
             n = Node(tmp, 'n1', cells, run='prog')
             n.write_run(**{k: v for k, v in (('work', work), ('kind', kind)) if v})
@@ -870,6 +872,10 @@ def test_each_kind_of_run_shows_the_marks_its_kind_has():
                     'peak band': ' peak' in box}
             for mark, shown in seen.items():
                 assert shown == has_marks, (work, mark, shown, 'expected', has_marks)
+            # Every kind: top row just says TEST, its box row and heading say t=N.
+            assert _rows(page, True)[14]['tag'] == 'TEST', (work, _rows(page, True)[14])
+            assert page['boxes'][0]['rowTs'] == ['t=14'] and page['boxes'][0]['rowTags'] == [], (work, page['boxes'][0])
+            assert page['boxes'][0]['name'] == 't=14', (work, page['boxes'][0])
     print('[ok] dashboard: each kind of run shows the marks its kind has')
 
 
