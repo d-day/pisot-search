@@ -504,8 +504,21 @@ This says how `--recheck` checks every certificate with exact arithmetic, and wh
 - `--check-engine python` uses `recheck.py`, which is `certify2.py`.\
   It is much slower; use it for small runs and to compare the two checkers.
 - `sweep-prepare` pins the checker to its sha256 in `sweep.json` and `pins.json` (`check_engine`, `certcheck`).\
-  `summary.json` and `stages.json` repeat the pins under `checkers`, next to the sha256 of `certify2.py`.\
-  A checker replaced after `sweep-prepare` is refused.
+  `summary.json` and `stages.json` repeat the pins under `checkers`, next to the sha256 of `certify2.py`, with `check_history` and `last_check_ran` (the checker named by `sweep/recheck.json`).\
+  A checker replaced after `sweep-prepare` is refused, and so is another checker at a restart without `--allow-repin` (above).
+
+The per-file count runs first, with both engines, before any checker.
+It matches every result file with its certificate file, so that a certificate the search says it wrote cannot go missing unnoticed:
+
+- `root_*.res.json` says `leaves: n`; its `.jsonl` must hold exactly n certificate lines (a missing file counts as 0 lines, which only `leaves: 0` allows).\
+  Both drivers count a leaf when they write it, also when the job ends in an error.
+- A won `fb_*` retry must have its `.jsonl` with at least one certificate; one that did not win must have none.\
+  Its result file keeps no count, so this one is "at least one", not exact.
+- `l2_*.res.json` says `records: n`; its `.jsonl` must hold exactly n lines, certificates and splits together, and at least one certificate if `excluded` is not empty.\
+  The result file does not count certificates and splits apart, so a missing certificate replaced by an extra split line would not be seen.
+- A result file that cannot be read or has no count, a certificate file with no result file, and a folder whose result files promise certificates it does not hold all fail the step.
+
+A split line is a JSON object with `"type": "split"`; every other non-empty line counts as a certificate here, and the exact checker then has to accept it as one.
 
 How the rust engine sees the files:
 
@@ -519,7 +532,7 @@ When the rust engine fails the step:
 - an exit status other than 0, a failed certificate, or an unusable record;
 - a disagreement of the fast path and the exact function, or a `FASTBUG` line;
 - a summary line that is missing or given twice, or groups other than the files in the view;
-- fewer certificates than the result files imply, per folder where it can tell and in total.
+- a group whose certificate count is not exactly the number of certificate lines of its files (from the per-file count), and the same per folder where it can tell and in total.
 
 What it writes:
 
@@ -533,6 +546,8 @@ The python engine:
 
 - It runs `recheck.py` on up to `--workers` folders at once; each folder's groups get `--workers` divided by that number of processes.\
   The results per folder are the same as one folder at a time.
+- A folder fails when `recheck.py` checked fewer certificates than its files hold (from the per-file count).\
+  `recheck.py` reports per folder, not per file, so this comparison is "at least".
 - A watchdog stops a folder early, with the reason in its `recheck.json`, instead of letting it idle until `--check-min`.
 - It stops a folder at once when `certify2.py` reports an unknown record type.\
   `certify2.py` then raises `SystemExit`, which ends a worker of `recheck.py`'s process pool without an answer, and `recheck.py` waits for it for ever.\
@@ -592,8 +607,8 @@ What it does not do:
 
 Tests: `python3 -m unittest analysis.test_certsearch_sweep`.
 They use a stand-in search binary, stand-in drivers and a stand-in certcheck-fast that prints the real one's lines.
-They cover the shard file, chunks, resume, re-pins, the time limit, stop, pins, both check engines, the watchdog and the dashboard files.
-47 of the 98 tests need POSIX (or `/proc`); the dashboard box is tested in `analysis/test_test_runs.py`.
+They cover the shard file, chunks, resume, re-pins, the time limit, stop, pins, both check engines, the per-file count, the checker pin, the watchdog and the dashboard files.
+64 of the 119 tests need POSIX (or `/proc`); the dashboard box is tested in `analysis/test_test_runs.py`.
 
 Left from the earlier list:
 
