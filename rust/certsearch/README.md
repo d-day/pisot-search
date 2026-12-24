@@ -402,16 +402,16 @@ The three texts passed `cluster/run_about.py`.
 The program does not split work between nodes; you write one file per node.\
 The full format is at the top of `sweep.py`; in short:
 
-- `"v": 1` and `"cells"`, a list searched in its order; optional `"note"` and `"windows"` (a windows file whose sha256 is pinned and in which every branch must be alive).
+- `"v": 1` (the integer 1) and `"cells"`, a list searched in its order; optional `"note"` and `"windows"` (a windows file whose sha256 is pinned and in which every branch must be alive).
 - Each cell has `t`, `case`, `L`, `level` (`root` or `level2`), `A1` (a list, or `{"lo": a, "hi": b}`) and `sets` (polynomial sets such as `"c5,c7"`).
 - `mask` is optional for a root cell (absent means all 8 masks) and required for a level-2 cell.
 - A level-2 cell may give `classes` (default: every admissible class of the mask) and `maxnodes` (default 200000, as `ops/fin2.sh`).
 
 The file is refused before anything runs if any of these holds:
 
-- an unknown key, or a missing one;
+- an unknown key, a missing one, or a key given twice in one object (also in the windows file);
 - a value the drivers cannot take, such as an A_1 outside `certify2.a1_range`, an unknown polynomial group or a class that is not admissible;
-- two cells on the same branch.
+- two cells on the same branch, or one polynomial set listed twice (`"c5,c7"` and `"c7,c5"` are one set).
 
 `python3 sweep.py validate FILE` checks a file and lists its cells, without running anything.
 
@@ -427,16 +427,34 @@ The steps, one after another:
 
 - `selftest`: the binary's own selftest (not with `--engine python`).
 - `sweep-prepare`: checks the shard file, copies one `rootgen.py`, `certify2.py` and `recheck.py`, checks the engine and writes `pins.json`.
+  It runs at every start of the suite, also after a restart (see below).
 - `sweep-NNN-...`: one step per cell, named after its number and the cell, for example `sweep-001-t15-A0-L7-root-m0`.
 - `sweep-check` (only with `--recheck`): `recheck.py`, which is `certify2.py`, over every folder of certificates.
+  It runs only once every cell has a row, so a check of some cells never stands for the whole run.
 
 **Finished cells and restarts.**
 This says what counts as done, so that a restarted job does not repeat work.
 
 - A cell is finished when its drivers exited 0 and every result file it needs exists.
   Then `cells/<id>/cell.json` is written under a temporary name and renamed.
-- A finished cell is never run again, and a restarted run (`PISOT_RESUME=1`) skips every step that has a row.
+- `cell.json` records the cell's definition (t, case, L, level, mask, A_1, sets, classes, node limit, engine), the shard file's sha256 and the commit.
+  A later call skips the cell only if all of them are the same; otherwise it fails.
+- A restarted run (`PISOT_RESUME=1`) skips every step that has a row, except `sweep-prepare`.
 - Inside a cell the drivers skip the jobs whose result file exists, so a stopped cell goes on from its last finished job.
+- The suite passes each cell the shard file's sha256 and the cell's id; a `sweep.json` that differs is refused.
+
+What `sweep-prepare` does at a restart:
+
+- It refuses another shard file, another engine or another `certify2.py`: use a new output folder for those.
+- It pins another binary again, for example on a node that took the job over.
+  The log says `RE-PINNED`, `pins.json` keeps `binary_history`, and each `cell.json` names the binary that made it.
+
+**Jobs that decided nothing.**
+This says how a cell reports work that ended without an answer.
+
+- A job with crashed jobs (an error that is not a node limit) fails the cell, and every later call of that cell fails again.
+- A job stopped by its node limit, and a retry attempt that ended in an error, are listed under `undecided` in `cell.json`.
+  The cell then exits 11 and says `UNDECIDED`; `summary.json` and `stages.json` list such cells under `undecided`.
 
 **The engine and the pins.**
 This says which search program runs and how a result can be traced back to it.
@@ -445,14 +463,31 @@ This says which search program runs and how a result can be traced back to it.
 - Every `CERTSEARCH_*` switch is removed from the runner's environment.
 - `{out}/pins.json` records the commit, the engine, the binary and its sha256, the switches, and the numpy and scipy versions.
   It also records the sha256 of the shard file, the windows file and `certify2.py`.
+- With no `program.json` next to the output folder and no git checkout, the commit is `''` and `commit_note` says `UNKNOWN`.
 
 **The time limit and stopping.**
 This says what happens when time runs out or the job is stopped.
 
-- Without `--limit-min` a cell has no time limit.
+- Without `--limit-min` the run has no time limit.
 - With it, the cells share the minutes as the fin search steps do.
   A cell the limit stops has its cut-off files removed, gets no row and no `cell.json`, and `summary.json` lists it as `incomplete`.
-- A stop (`job.py stop`) stops the cell's whole process tree and exits 75; started again, the run skips the finished cells.
+- Each cell also has its own cap, `--cell-min` (default 720 minutes), so that a hung driver does not hold the node.
+  A cell over its cap is stopped, its cut-off files are removed, and it fails.
+- A stop (`job.py stop`) stops the cell's whole process tree, removes its cut-off files and exits 75.
+  Started again, the run skips the finished cells.
+- A driver that fails also has its cut-off files removed.
+
+**Verdict and exit status.**
+This says how the end of a run reads, so that an unfinished run never looks like a pass.
+
+| Verdict | When | Exit status | `stages.json` result |
+|---|---|---|---|
+| PASSED | every cell finished, no step failed | 0 | `passed` |
+| INCOMPLETE | a cell (or the check) has no row, for example after the time limit | 4 | `INCOMPLETE` |
+| FAILED | a step failed | 3 | `FAILED` |
+
+The job loop retries a non-zero exit status a few times and then gives the job up, so neither 3 nor 4 marks the job done.\
+`summary.json` and `stages.json` also say whether the exact re-check ran: `recheck` is `not asked`, `not run (cells left)`, `passed` or `FAILED`.
 
 **Dashboard.**
 This says how the run shows on the dashboard.
@@ -460,6 +495,7 @@ This says how the run shows on the dashboard.
 - Each cell of the file is a square of the grid (case, t, delta, L), active from its start and done when its step has a row.
 - Several cells can fall on one square (two masks, or root and level 2); the square is done when all of them are.
 - The box shows the step now, the steps done of all, and the time.
+- At the end it shows the verdict; a pass without the exact re-check says so.
 
 What it does not do:
 
@@ -472,8 +508,10 @@ What it does not do:
 - **The example shard file is an example.**\
   `data/sweep_example_stage1.json` lists the stage 1 cells of the plan in its order, from the tables in `analysis/root_coordinate_cuts/certs/`.\
   Its polynomial sets are placeholders, and its level-2 cells search every admissible class, also classes the root search may have closed already.
+- **The example adds cells the plan does not list.**\
+  After the plan's L=4 level-2 cells it adds an L=5 group that the plan does not list: the 4 unfinished L=5 level-2 branches of `table_l2_t14.json`.
 
-Tests: `python3 -m unittest analysis.test_certsearch_sweep` (stand-in binary and drivers; the shard file, resume, time limit, stop, pins, re-check and dashboard files are tested; 18 of the 51 tests need POSIX).
+Tests: `python3 -m unittest analysis.test_certsearch_sweep` (stand-in binary and drivers; the shard file, resume, time limit, stop, pins, re-check and dashboard files are tested; 30 of the 73 tests need POSIX).
 
 Left from the earlier list:
 
