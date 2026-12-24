@@ -77,6 +77,19 @@ Run these as a test run ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)) or a job ([docs
 - **Re-read this section before every new test,** also when continuing earlier work. A driver script left over from an earlier run is not a reason to skip the harness.
 - **Stops and restarts:** stop with `test.sh <node> end`, then `test.sh <node> start` again with the same `--run-id`: the run resumes where it stopped. Repeat for several stops.
 
+### Running compute is never hidden on the dashboard
+
+Compute that is up and running costs money, so the dashboard must always show it.
+The Providers switches at the top (GCP, AWS, ORA, LOCAL) hide a provider's card and its status pill. The status pill is the coloured pill in the header, such as `ORA: 1 of 5 running`.
+The small node pills inside the card (for example `E5 4c 100%`) go with the card.
+
+- **What happens:** if a provider is switched off while it is running, the page switches it back on and shows a red banner saying which one and why.
+- **What counts as running:** a live feed, or a node that a fresh orchestrator file lists as `running`. A stale feed or an old file does not count.
+- **When a switch works:** once the provider has stopped, switching it off sticks again.
+- **Totals and work marks are never hidden:** the totals, the sparkline, the heat map and its work marks count every provider, switched on or not.
+- **If you add anything per provider** (a card, pill, marker or list), either leave it out of the switches or add it to `unhideRunningProviders` in `docs/dashboard.html` and to `analysis/test_dashboard_hidden.py`.
+- **Check:** `python3 analysis/test_dashboard_hidden.py` (also in `make test-scripts`).
+
 ### Before you start: propose, then wait
 
 Give Drew one proposal and wait for his choice. It has four parts:
