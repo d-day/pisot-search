@@ -592,6 +592,65 @@ They use a stand-in search binary, stand-in drivers and a stand-in certcheck-fas
 They cover the shard file, chunks, resume, re-pins, the time limit, stop, pins, both check engines, the watchdog and the dashboard files.
 47 of the 98 tests need POSIX (or `/proc`); the dashboard box is tested in `analysis/test_test_runs.py`.
 
+### The claims step after a sweep (`claims.py`)
+
+A sweep writes certificates and result files, and its re-check only says each certificate is valid.\
+This step turns the result files of finished sweep jobs into claim records and checks every claim against the certificates.\
+A claim record says "no Pisot unit of this (t, case, L, mask) has A_1 in this range"; it counts only once a checker has accepted it.
+
+It is a program job of its own, on one node in AWS (the node reads the sources from S3 with its own access):
+
+```
+git push origin HEAD:runs/claims-stage1b        # never merged
+python3 cluster/ops/job.py start claims-stage1b-1 --code runs/claims-stage1b --node aws-east1 \
+    --workdir rust/certsearch --kind verification \
+    --program "claims.py {out} --workers {workers} --t 15 --source certsearch-stage1b-1 \
+    --source certsearch-stage1b-2 --source certsearch-stage1b-3 --source certsearch-stage1b-4" \
+    --what "..." --learn "..." --series "..."
+```
+
+What it does, step by step (each prints `CLAIMS step NAME: ...`):
+
+- `pull`: each `--source` job's `out/sweep/cells` (result and certificate files only) and its `out/sweep/shard.json`, with `aws s3 sync`.\
+  The files go to `claims_data/` next to `{out}`, never into `{out}`, so the certificates are not copied back to S3.\
+  `--source ID:PATH` takes another folder of a job's output, for example `certsearch-fin-1:fin/results`.\
+  A local folder also works as a source (for tests).
+- `merge`: one flat folder per t of links to every `root_`, `fb_` and `l2_` file.\
+  Two different files with one name stop the run; claims, tables and logs of the sources are not taken.
+- `clean`: `clean_partial.py`, then every certificate file must end with a full line.
+- `inspect`: a result file with an `err` stops the run, and so does a result file whose certificate file is missing.\
+  Every mask of the windows must have results of every admissible class for every A_1; if not, it is `NOT FINISHED`.
+- `collect`: `collect.py` per t, and with `--level2` also `collect_l2.py`.\
+  The windows come from the root cells of the shard files (`--windows FILE` overrides them).
+- `check`: `rust/certcheck-fast` in mode `both` (built from this commit, or `--check BIN`), pinned to its sha256 at the start and hashed again before each call.\
+  The rules are the sweep check's, plus: as many claims checked as written, 0 uncovered, and no claim without certificate files.\
+  `--engine python` runs `certify2.py` (the checker of record) instead, on a subset only (`--sample N`, `--only CASE[:L[:MASK]]`).
+- `report`: `{out}/claims_report.json` and `.txt`, and the claim files in `{out}/claims/`.
+
+How the end reads:
+
+| Verdict | When | Exit status |
+|---|---|---|
+| PASSED | every claim checked and covered, no certificate failed, every mask finished | 0 |
+| INCOMPLETE | nothing wrong, but masks not finished, level-2 cells without the root results `collect_l2.py` needs, or only a subset checked | 4 |
+| FAILED | anything wrong, including an unexpected error | 3 |
+| stopped | `job.py stop` (SIGTERM) | 75 |
+
+The verdict line says how many claims were built from how many result files, and how many were checked and uncovered.\
+It never says a window is closed.
+
+Named lines in the report, to look at whatever the verdict:
+
+- `WATCH`: t=14 A0 L=7 A_1=46, which stage 1a excluded with one certificate per class in 0.0 s.
+- `THIN EXCLUSIONS`: root jobs with at most one certificate per excluded A_1.
+- `CLAIM WITHOUT CERTIFICATE FILE`: a claimed A_1 whose excluding result files wrote no certificate.\
+  The checker covers it only if its patterns are empty.
+- `LEVEL-2 CELL WITHOUT ROOT RESULTS`: `collect_l2.py` learns from root results which classes survive level 1.\
+  Without them it builds no level-2 claim.\
+  The stage 1a sources hold no root results for its level-2 cells (L=2 to 5), so those need the t=14 root search as another source.
+
+Tests: `python3 -m unittest analysis.test_certsearch_claims` (stand-in certcheck-fast and `aws`; the real `collect.py`, `collect_l2.py` and `clean_partial.py`; two tests read the stage 1a and 1b result files in `~/s1a_small` and `~/s1b_small` when they exist).
+
 Left from the earlier list:
 
 - [x] **Harness: a run type for an external tool.**\

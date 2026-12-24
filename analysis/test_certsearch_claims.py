@@ -1,0 +1,589 @@
+"""Tests for rust/certsearch/claims.py, the claims step after a sweep: pull, merge, clean, inspect, collect, check, report.
+
+No real certificate is checked here.  A stand-in certcheck-fast prints the real one's lines (src/main.rs) and decides a claim
+the simple way: every A_1 of it, in every admissible class (certify2.classes and rules), must lie in the range of a leaf record
+of its cell.  The fake leaves are JSON lines {"type": "leaf", "cls": [i, j], "range": [a, b], ...}.  collect.py,
+collect_l2.py and clean_partial.py are the real ones.  A stand-in `aws` copies from a local folder that plays the bucket.
+Two tests read the real result files of stage 1a and part 1 of stage 1b in ~/s1a_small and ~/s1b_small (result files only;
+the certificates are faked); they are skipped where those folders do not exist.
+
+    python3 -m unittest analysis.test_certsearch_claims -v
+"""
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import textwrap
+import unittest
+from contextlib import redirect_stdout
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+CS = os.path.join(REPO, 'rust', 'certsearch')
+CUTS = os.path.join(REPO, 'analysis', 'root_coordinate_cuts')
+sys.path.insert(0, CS)
+import claims  # noqa: E402
+import fin  # noqa: E402
+
+POSIX = os.name == 'posix'
+S1A = os.path.expanduser('~/s1a_small')
+S1B = os.path.expanduser('~/s1b_small/1')
+STAGE1B_SHARD = os.path.join(CS, 'data', 'sweep_stage1b_1.json')
+KNOBS = ('STUB_CC_FAIL', 'STUB_CC_NOSUMMARY', 'STUB_CC_DROP', 'STUB_CC_SKIPCLAIM', 'STUB_CC_LOG', 'STUB_CC_EXIT')
+
+CERTCHECK_STUB = textwrap.dedent('''\
+    #!/usr/bin/env python3
+    import json, os, re, sys
+    env = os.environ
+    sys.path.insert(0, env['STUB_CUTS'])
+    import certify2 as C
+    d, nproc = sys.argv[1], sys.argv[2]
+    if env.get('STUB_CC_LOG'):
+        with open(env['STUB_CC_LOG'], 'a') as f:
+            f.write(json.dumps(dict(dir=d, mode=env.get('CERTCHECK_MODE'), links=all(os.path.islink(os.path.join(d, n))
+                    for n in os.listdir(d) if not n.startswith(('claims', 'table'))))) + '\\n')
+    groups, claims, orphan = {}, {}, []
+    for n in sorted(os.listdir(d)):
+        if not n.endswith('.jsonl'):
+            continue
+        p = os.path.join(d, n)
+        m = re.match(r'(?:root|fb|l2)_t(\\d+)_(A0|A1|B0|B1)_L(\\d+)_m(\\d+)_', n)
+        lines = [json.loads(l) for l in open(p) if l.strip()]
+        if m:
+            groups.setdefault('cell %d %s %d %d' % (int(m.group(1)), m.group(2), int(m.group(3)), int(m.group(4))), []).extend(lines)
+        elif n.startswith('claims'):
+            for r in lines:
+                claims.setdefault('cell %d %s %d %d' % (r['t'], r['case'], r['L'], r['mask']), []).append(r)
+        else:
+            groups['file ' + n] = lines
+    orphan = [k for k in claims if k not in groups]
+    names = sorted(groups)
+    sys.stderr.write('CERTCHECK_GROUPS ' + json.dumps({'groups': [{'name': n, 'files': 1, 'bytes': 1, 'claims': len(claims.get(n, []))}
+                                                                   for n in names], 'threads': int(nproc)}) + '\\n')
+    def adm(case, mask):
+        return [list(c) for c in C.classes(case, mask) if C.rules(case, mask, {}, c) is not None]
+    def has(recs, cls, a1, a2=None):
+        for r in recs:
+            if r.get('cls') != cls or not (r['range'][0] <= a1 <= r['range'][1]):
+                continue
+            if r.get('type') == 'leaf' or (a2 is not None and r.get('type') == 'leaf2' and r['a2'][0] <= a2 <= r['a2'][1]):
+                return True
+        return False
+    tot = fail = ncl = unc = 0
+    table, l2table = [], []
+    for i, n in enumerate(names):
+        recs = groups[n]
+        c = len(recs) - (1 if env.get('STUB_CC_DROP') and i == 0 else 0)
+        f = 1 if env.get('STUB_CC_FAIL') and i == 0 else 0
+        if f:
+            print('GROUP FAILED ' + n)
+            print('FAIL x.jsonl:1: the bound is not negative')
+        cl = claims.get(n, [])
+        u = 0
+        for r in cl:
+            if r['type'] == 'claim':
+                ok = all(has(recs, k, a) for a in range(r['range'][0], r['range'][1] + 1) for k in adm(r['case'], r['mask']))
+                if ok:
+                    table.append('  t=%d %s L=%d excluded: mask %d A1 %d..%d' % (r['t'], r['case'], r['L'], r['mask'], r['range'][0], r['range'][1]))
+            else:
+                ok = all(has(recs, k, r['A1'], b) for b in range(r['range'][0], r['range'][1] + 1) for k in adm(r['case'], r['mask']))
+                if ok:
+                    lo, hi = C.a2_range(r['t'], r['L'], r['A1'])
+                    l2table.append('  t=%d %s L=%d mask=%d A1=%d: admissible A_2 %d..%d (%d values), open A_2: none' % (
+                        r['t'], r['case'], r['L'], r['mask'], r['A1'], lo, hi, hi - lo + 1))
+            if not ok:
+                u += 1
+                print('UNCOVERED claim %s' % json.dumps(r))
+        nc = len(cl) - (1 if env.get('STUB_CC_SKIPCLAIM') and cl and not ncl else 0)
+        sys.stderr.write('CERTCHECK_GROUP ' + json.dumps({'name': n, 'failed': bool(f or u), 'certs': c, 'certs_failed': f, 'claims': nc,
+                         'claims_uncovered': u, 'claims2': 0, 'leaf_claims': 0, 'leaf_claims_uncovered': 0, 'splits': 0,
+                         'bad_records': 0, 'messages': f, 'sec': 0.0, 'worst_so_far': '-1e0'}) + '\\n')
+        tot += c; fail += f; ncl += nc; unc += u
+    for l in sorted(table + l2table):
+        print(l)
+    if not env.get('STUB_CC_NOSUMMARY'):
+        print('groups %d; certificates: %d checked, %d failed; root claims: %d checked, %d uncovered; leaf claims: 0 checked, '
+              '0 uncovered' % (len(names), tot, fail, ncl, unc))
+    print('of the root claims, level-2 claims: 0 checked, 0 uncovered; split records: 0; unusable records: 0; '
+          'patterns visited by the claims: 0')
+    sys.stderr.write('fast path: %d accepted, 0 left to the exact function; disagreements (CERTCHECK_MODE=both): 0; '
+                     'largest fast-exact gap (scaled by lden): 0e0\\n' % tot)
+    if orphan:
+        print('CLAIMS WITHOUT CERTIFICATE FILES: %s' % orphan[:5])
+    bad = fail or unc or orphan
+    print('RESULT: ' + ('FAILED' if bad else 'all certificates passed, all claims covered'))
+    sys.exit(int(env.get('STUB_CC_EXIT') or (1 if bad else 0)))
+    ''')
+
+# `aws s3 ls --recursive --summarize URI`, `aws s3 sync URI DEST [--exclude/--include ...]`, `aws s3 cp URI DEST`, with
+# s3://bucket/ mapped to STUB_BUCKET (a local folder).  Filters are ignored: everything under URI is copied.
+AWS_STUB = textwrap.dedent('''\
+    #!/usr/bin/env python3
+    import os, shutil, sys
+    root = os.environ['STUB_BUCKET']
+    def local(uri):
+        assert uri.startswith('s3://bucket/'), uri
+        return os.path.join(root, uri[len('s3://bucket/'):])
+    a = sys.argv[1:]
+    with open(os.path.join(root, '..', 'aws.log'), 'a') as f:
+        f.write(' '.join(a) + '\\n')
+    if a[:2] == ['s3', 'ls']:
+        src = local(a[-1].rstrip('/'))
+        if not os.path.isdir(src):
+            sys.exit(1)
+        files = [os.path.join(r, n) for r, _d, fs in os.walk(src) for n in fs]
+        print('Total Objects: %d' % len(files))
+        print('   Total Size: %d' % sum(os.path.getsize(p) for p in files))
+    elif a[:2] == ['s3', 'sync']:
+        src, dst = local(a[2]), a[3]
+        if not os.path.isdir(src):
+            sys.exit(1)
+        for r, _d, fs in os.walk(src):
+            for n in fs:
+                q = os.path.join(dst, os.path.relpath(os.path.join(r, n), src))
+                os.makedirs(os.path.dirname(q), exist_ok=True)
+                shutil.copyfile(os.path.join(r, n), q)
+    elif a[:2] == ['s3', 'cp']:
+        src = local(a[2])
+        if not os.path.exists(src):
+            print('An error occurred (404) when calling the HeadObject operation: Not Found', file=sys.stderr)
+            sys.exit(1)
+        shutil.copyfile(src, a[3])
+    else:
+        sys.exit(2)
+    ''')
+
+
+def put(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w') as f:
+        f.write(data if isinstance(data, str) else json.dumps(data))
+
+
+def get(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+def leaf(t, case, L, mask, cls, lo, hi):
+    return json.dumps(dict(type='leaf', t=t, case=case, L=L, mask=mask, cls=list(cls), range=[lo, hi])) + '\n'
+
+
+def root_job(folder, t, case, L, mask, cls, lo, hi, excluded, leaves=None, err=None, lines=None, cut=False):
+    """A result file of the root driver and its certificate file: one fake leaf per excluded A_1 unless `lines` is given."""
+    name = 'root_t%d_%s_L%d_m%d_c%d%d_%d_%d' % (t, case, L, mask, cls[0], cls[1], lo, hi)
+    text = ''.join(leaf(t, case, L, mask, cls, a, a) for a in excluded) if lines is None else lines
+    if cut:
+        text = text.rstrip('\n')
+    if text or excluded:
+        put(os.path.join(folder, name + '.jsonl'), text)
+    n = len([l for l in text.splitlines() if l.strip()]) if leaves is None else leaves
+    put(os.path.join(folder, name + '.res.json'), dict(
+        case=case, L=L, mask=mask, cls=list(cls), lo=lo, hi=hi, groups=['c5', 'c7'], excluded=list(excluded),
+        survivors={str(a): {'status': 'feasible'} for a in range(lo, hi + 1) if a not in excluded}, err=err, leaves=n, solves=n,
+        sec=0.1, file=name + '.jsonl'))
+    return name
+
+
+def run_main(*argv):
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        rc = claims.main(list(argv))
+    return rc, buf.getvalue()
+
+
+T, CASE, L, MASK = 15, 'A0', 2, 0
+A1S = [9, 10, 11, 12]
+
+
+@unittest.skipUnless(POSIX, 'the stand-in binaries are scripts')
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        d = self.tmp.name
+        self.out = os.path.join(d, 'run', 'out')
+        self.data = os.path.join(d, 'run', 'claims_data')
+        self.cc = os.path.join(d, 'bin', 'certcheck-fast')
+        put(self.cc, CERTCHECK_STUB)
+        os.chmod(self.cc, 0o755)
+        env = {k: v for k, v in os.environ.items() if k not in KNOBS and k != 'PISOT_TEST_UPLOAD'}
+        env['STUB_CUTS'] = CUTS
+        env['STUB_CC_LOG'] = os.path.join(d, 'cc.log')
+        p = mock.patch.dict(os.environ, env, clear=True)
+        p.start()
+        self.addCleanup(p.stop)
+        self.classes = claims.admissible(CASE, MASK)
+
+    def source(self, name='src1', cells=None, shard=True):
+        """A sweep's output: <name>/sweep/cells/<cell>/root/ and <name>/sweep/shard.json."""
+        top = os.path.join(self.tmp.name, name)
+        folder = os.path.join(top, 'sweep', 'cells', '001-t15-A0-L2-root-m0', 'root')
+        for c in (self.classes if cells is None else cells):
+            root_job(folder, T, CASE, L, MASK, c, A1S[0], A1S[-1], A1S)
+        if shard:
+            put(os.path.join(top, 'sweep', 'shard.json'), dict(v=1, cells=[dict(t=T, case=CASE, L=L, level='root', mask=MASK,
+                                                                               A1=A1S, sets=['c5,c7'])]))
+        return top, folder
+
+    def go(self, *more, sources=None):
+        args = [self.out, '--t', str(T), '--data', self.data, '--check', self.cc, '--workers', '2']
+        for s in sources or [self.source()[0]]:
+            args += ['--source', s]
+        return run_main(*(args + list(more)))
+
+
+class EndToEnd(Fixture):
+    def test_every_claim_covered_passes(self):
+        rc, text = self.go()
+        self.assertEqual(rc, 0, text)
+        rep = get(os.path.join(self.out, 'claims_report.json'))
+        self.assertEqual(rep['verdict'], 'PASSED')
+        self.assertEqual(rep['claims_written'], 1)
+        self.assertEqual(rep['totals'], dict(certificates=4 * len(self.classes), failed=0, claims=1, uncovered=0))
+        self.assertEqual(rep['check']['15']['accepted_root'], {'15 A0 L=2 mask=0': [[9, 12]]})
+        self.assertIn('CLAIMS PASSED: claims built from %d result files: 1; 1 claims checked, 0 uncovered' % len(self.classes), text)
+        self.assertNotIn('closed', text.split('CLAIMS PASSED')[1].split('not that any window is closed')[0])
+        self.assertEqual(claims.read_claims(os.path.join(self.out, 'claims', 'claims_root_t15.jsonl')),
+                         [dict(type='claim', t=15, case='A0', L=2, mask=0, range=[9, 12])])
+        for k in ('certify2_sha256', 'collect_sha256', 'collect_l2_sha256', 'clean_partial_sha256', 'claims_sha256', 'windows_sha256'):
+            self.assertRegex(rep['pins'][k], r'^[0-9a-f]{64}$', k)
+        self.assertEqual(rep['pins']['check_binary']['sha256'], fin.sha256(self.cc))
+        # the checker saw links, never copies, in mode both
+        with open(os.environ['STUB_CC_LOG']) as f:
+            log = [json.loads(l) for l in f]
+        self.assertEqual([(x['mode'], x['links']) for x in log], [('both', True)])
+        self.assertTrue(os.path.exists(os.path.join(self.out, 'claims_report.txt')))
+
+    def test_data_folder_inside_out_is_refused(self):
+        args = [self.out, '--t', '15', '--data', os.path.join(self.out, 'd'), '--check', self.cc, '--source', self.source()[0]]
+        rc, text = run_main(*args)
+        self.assertEqual(rc, 3)
+        self.assertIn('inside OUT', text)
+
+    def test_a_claim_the_certificates_do_not_cover_fails(self):
+        top, folder = self.source()
+        c = self.classes[0]
+        # the result file says 9..12 are excluded and that it wrote 4 certificates; the certificate file covers only 9..11
+        root_job(folder, T, CASE, L, MASK, c, 9, 12, A1S, lines=''.join(leaf(T, CASE, L, MASK, c, a, a) for a in (9, 10, 11, 11)))
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('claims uncovered: 1 root', text)
+        self.assertIn('CLAIMS FAILED', text)
+
+    def test_a_failed_certificate_fails(self):
+        os.environ['STUB_CC_FAIL'] = '1'
+        rc, text = self.go()
+        self.assertEqual(rc, 3, text)
+        self.assertIn('1 certificates failed', text)
+
+    def test_a_missing_summary_line_fails(self):
+        os.environ['STUB_CC_NOSUMMARY'] = '1'
+        rc, text = self.go()
+        self.assertEqual(rc, 3, text)
+        self.assertIn('0 summary lines', text)
+
+    def test_fewer_claims_checked_than_written_fails(self):
+        os.environ['STUB_CC_SKIPCLAIM'] = '1'
+        rc, text = self.go()
+        self.assertEqual(rc, 3, text)
+        self.assertIn('0 claims checked, 1 written', text)
+
+    def test_fewer_certificates_than_the_result_files_imply_fails(self):
+        os.environ['STUB_CC_DROP'] = '1'
+        rc, text = self.go()
+        self.assertEqual(rc, 3, text)
+        self.assertIn('but the result files imply at least', text)
+
+    def test_a_checker_with_another_sha256_is_refused(self):
+        rc, text = self.go('--check-sha256', '0' * 64)
+        self.assertEqual(rc, 3, text)
+        self.assertIn('not the --check-sha256', text)
+        self.assertFalse(os.path.exists(os.environ['STUB_CC_LOG']))
+
+    def test_a_checker_replaced_after_the_pin_is_not_run(self):
+        top, _ = self.source()
+        d = os.path.join(self.tmp.name, 'flat')
+        flats, _ = claims.merge([('a', top)], d, [T])
+        put(os.path.join(flats[T], 'claims_root_t15.jsonl'), json.dumps(dict(type='claim', t=15, case='A0', L=2, mask=0, range=[9, 12])) + '\n')
+        pin = claims.pin_check(self.cc)
+        with open(self.cc, 'a') as f:
+            f.write('# rebuilt\n')
+        _facts, problems, _r, _l2 = claims.check_rust(flats[T], self.cc, pin, 1)
+        self.assertEqual(len(problems), 1)
+        self.assertIn('was replaced since this run pinned it', problems[0])
+        self.assertFalse(os.path.exists(os.environ['STUB_CC_LOG']))
+
+    def test_a_result_file_with_an_error_fails(self):
+        top, folder = self.source()
+        root_job(folder, T, CASE, L, MASK, self.classes[0], 9, 12, [9, 10], err='RuntimeError()')
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('record an error (err)', text)
+        self.assertFalse(os.path.exists(os.environ['STUB_CC_LOG']))
+
+    def test_a_result_without_its_certificate_file_fails(self):
+        top, folder = self.source()
+        name = 'root_t15_A0_L2_m0_c%d%d_9_12' % self.classes[0]
+        os.remove(os.path.join(folder, name + '.jsonl'))
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('their certificate file is missing', text)
+
+    def test_a_mask_not_finished_is_incomplete(self):
+        top, _ = self.source(cells=self.classes[1:])
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 4, text)
+        self.assertIn('NOT FINISHED t=15 A0 L=2 mask=0: no root result for class(es) %d%d at A_1 9..12' % self.classes[0], text)
+        rep = get(os.path.join(self.out, 'claims_report.json'))
+        self.assertEqual(rep['verdict'], 'INCOMPLETE')
+        self.assertEqual(rep['claims_written'], 0)
+        self.assertFalse(os.path.exists(os.environ['STUB_CC_LOG']), 'no claim, so nothing to check')
+
+    def test_a_cut_off_certificate_file_without_result_is_left_out(self):
+        top, folder = self.source()
+        put(os.path.join(folder, 'root_t15_A0_L2_m0_c00_13_13.jsonl'), '{"type": "leaf", "cut')
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 0, text)
+        self.assertIn('CUT-OFF FILES t=15: 1 certificate files without a result file were left out', text)
+        self.assertTrue(os.path.exists(os.path.join(folder, 'root_t15_A0_L2_m0_c00_13_13.jsonl')), 'the source is never changed')
+
+    def test_a_certificate_file_cut_in_the_middle_of_a_line_fails(self):
+        top, folder = self.source()
+        root_job(folder, T, CASE, L, MASK, self.classes[0], 9, 12, A1S, cut=True)
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('end in the middle of a line', text)
+
+
+class Merge(Fixture):
+    def test_two_files_of_one_name_with_different_content_stop_the_run(self):
+        a, _ = self.source('a')
+        b, fb = self.source('b')
+        name = 'root_t15_A0_L2_m0_c%d%d_9_12.res.json' % self.classes[0]
+        r = get(os.path.join(fb, name))
+        r['sec'] = 9.9
+        put(os.path.join(fb, name), r)
+        rc, text = self.go(sources=[a, b])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('two different files named %s' % name, text)
+        self.assertFalse(os.path.exists(os.environ['STUB_CC_LOG']))
+
+    def test_the_same_file_in_two_sources_is_taken_once(self):
+        a, _ = self.source('a')
+        b, _ = self.source('b')
+        rc, text = self.go(sources=[a, b])
+        self.assertEqual(rc, 0, text)
+        rep = get(os.path.join(self.out, 'claims_report.json'))
+        self.assertEqual(rep['merge']['duplicates'], 2 * len(self.classes))       # a result and a certificate file per class
+        self.assertEqual(rep['merge']['files'], 2 * len(self.classes))
+
+    def test_a_later_level2_set_is_refused(self):
+        top, _ = self.source()
+        put(os.path.join(top, 'sweep', 'cells', '002-x', 'l2_set2', 'l2_t15_A0_L2_m0_c00_9.res.json'), {})
+        with self.assertRaises(claims.ClaimsError) as ex:
+            claims.merge([('a', top)], os.path.join(self.tmp.name, 'flat'), [T])
+        self.assertIn('later polynomial set', str(ex.exception))
+
+    def test_claims_and_other_files_of_a_source_are_not_taken(self):
+        top, folder = self.source()
+        put(os.path.join(folder, 'claims_t15.jsonl'), json.dumps(dict(type='claim', t=15, case='A0', L=2, mask=0, range=[1, 99])) + '\n')
+        put(os.path.join(folder, 'table_t15.json'), {})
+        flats, stats = claims.merge([('a', top)], os.path.join(self.tmp.name, 'flat'), [T])
+        self.assertEqual(sorted(os.listdir(flats[T])), sorted(n for n in os.listdir(folder) if n.startswith('root_')))
+        self.assertEqual(stats['skipped'], 3)          # and the sweep's shard.json
+
+
+class S3Sources(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.bucket = os.path.join(self.tmp.name, 'bucket')
+        self.aws = os.path.join(self.tmp.name, 'bin', 'aws')
+        put(self.aws, AWS_STUB)
+        os.chmod(self.aws, 0o755)
+        os.environ['STUB_BUCKET'] = self.bucket
+        top, _ = self.source('src1')
+        shutil.copytree(top, os.path.join(self.bucket, 'queue', 'test-runs', 'stage-1', 'out'))
+        os.environ['PISOT_TEST_UPLOAD'] = 's3://bucket/queue/test-runs/claims-1/out'
+
+    def test_a_job_source_is_fetched_from_s3_into_the_data_folder(self):
+        rc, text = run_main(self.out, '--t', '15', '--data', self.data, '--check', self.cc, '--aws', self.aws, '--source', 'stage-1')
+        self.assertEqual(rc, 0, text)
+        self.assertTrue(os.path.isdir(os.path.join(self.data, 'src', 'stage-1', '001-t15-A0-L2-root-m0', 'root')))
+        with open(os.path.join(self.tmp.name, 'aws.log')) as f:
+            log = f.read()
+        self.assertIn('s3 sync s3://bucket/queue/test-runs/stage-1/out/sweep/cells', log)
+        self.assertIn('s3 cp s3://bucket/queue/test-runs/stage-1/out/sweep/shard.json', log)
+        # nothing of the certificates in OUT, whose files go back to S3
+        self.assertFalse([f for r, _d, fs in os.walk(self.out) for f in fs if f.endswith('.jsonl') and not f.startswith('claims')])
+
+    def test_a_job_that_is_not_in_s3_fails(self):
+        rc, text = run_main(self.out, '--t', '15', '--data', self.data, '--check', self.cc, '--aws', self.aws, '--source', 'stage-9')
+        self.assertEqual(rc, 3, text)
+        self.assertIn('cannot list', text)
+
+    def test_no_bucket_known_fails(self):
+        os.environ.pop('PISOT_TEST_UPLOAD')
+        rc, text = run_main(self.out, '--t', '15', '--data', self.data, '--check', self.cc, '--aws', self.aws, '--source', 'stage-1')
+        self.assertEqual(rc, 3, text)
+        self.assertIn('cannot tell where the sources are', text)
+
+    def test_source_names(self):
+        self.assertEqual(claims.parse_source('certsearch-stage1b-1')['sub'], 'sweep/cells')
+        self.assertEqual(claims.parse_source('certsearch-fin-1:fin/results')['sub'], 'fin/results')
+        for bad in ('a b', 'x:../y', '-x', 'x:a;b'):
+            with self.assertRaises(claims.ClaimsError):
+                claims.parse_source(bad)
+
+
+class PythonEngine(Fixture):
+    def test_the_python_engine_needs_a_subset(self):
+        with self.assertRaises(SystemExit):
+            run_main(self.out, '--t', '15', '--source', self.source()[0], '--engine', 'python')
+
+    def test_a_subset_check_is_incomplete_never_passed(self):
+        sha = fin.sha256(os.path.join(CUTS, 'certify2.py'))
+        text = ('checker: certify2.py sha256 %s\ngroups 1; certificates: 8 checked, 0 failed; root claims: 1 checked, 0 uncovered; '
+                'leaf claims: 0 checked, 0 uncovered\n  t=15 A0 L=2 excluded: mask 0 A1 9..12\nRESULT: all certificates passed, all claims covered\n' % sha)
+        real = fin.run_logged
+
+        def fake(cmd, env, *a, **k):
+            if cmd[1].endswith('recheck.py'):
+                self.assertTrue(os.path.exists(os.path.join(cmd[2], 'claims_subset.jsonl')))
+                return 0, text, False
+            return real(cmd, env, *a, **k)
+        with mock.patch.object(fin, 'run_logged', fake):
+            rc, out = self.go('--engine', 'python', '--sample', '1')
+        self.assertEqual(rc, 4, out)
+        self.assertIn('SUBSET t=15: certify2.py checked 1 of 1 claims', out)
+        with mock.patch.object(fin, 'run_logged', lambda cmd, env, *a, **k: (0, text.replace(sha, '0' * 64), False)
+                               if cmd[1].endswith('recheck.py') else real(cmd, env, *a, **k)):
+            rc, out = self.go('--engine', 'python', '--only', 'A0:2')
+        self.assertEqual(rc, 3, out)
+        self.assertIn('is not the pinned certify2.py', out)
+
+    def test_choose(self):
+        cl = [dict(case=c, L=l, mask=m) for c in ('A0', 'B1') for l in (2, 3) for m in range(8)]
+        self.assertEqual(len(claims.choose(cl, None, 1, 'A0:3')), 8)
+        self.assertEqual(len(claims.choose(cl, None, 1, 'B1:2:5')), 1)
+        self.assertEqual(claims.choose(cl, 5, 7, None), claims.choose(cl, 5, 7, None))
+        self.assertEqual(len(claims.choose(cl, 5, 7, None)), 5)
+
+
+class Level2(Fixture):
+    def test_level2_claims_from_collect_l2(self):
+        """A root job leaves A_1=12 alive in one class; the level-2 job of that class excludes every A_2 of it."""
+        top, folder = self.source()
+        c = self.classes[0]
+        root_job(folder, T, CASE, L, MASK, c, 9, 12, [9, 10, 11])
+        C = claims.certify2()
+        lo, hi = C.a2_range(T, L, 12)
+        l2 = os.path.join(top, 'sweep', 'cells', '002-l2', 'l2')
+        name = 'l2_t15_A0_L2_m0_c%d%d_12' % c
+        put(os.path.join(l2, name + '.jsonl'), json.dumps(dict(type='leaf2', t=T, case=CASE, L=L, mask=MASK, cls=list(c), range=[12, 12],
+                                                               a2=[lo, hi])) + '\n')
+        put(os.path.join(l2, name + '.res.json'), dict(t=T, case=CASE, L=L, mask=MASK, cls=list(c), A1=12, groups=['c5', 'c7'], bmin=lo,
+                                                       bmax=hi, excluded=list(range(lo, hi + 1)), survivors=[], err=None, solves=1, records=1))
+        rc, text = self.go('--level2', sources=[top])
+        self.assertEqual(rc, 0, text)
+        rep = get(os.path.join(self.out, 'claims_report.json'))
+        self.assertEqual(rep['per_t']['15']['level2_claims'], 1)
+        self.assertEqual(claims.read_claims(os.path.join(self.out, 'claims', 'claims_l2_t15.jsonl')),
+                         [dict(type='claim2', t=15, case='A0', L=2, mask=0, A1=12, range=[lo, hi])])
+        self.assertEqual(rep['totals']['claims'], 2)
+        self.assertEqual(len(rep['check']['15']['accepted_level2']), 1)
+
+
+# ---------------------------------------------------------------- the real result files of stage 1a and stage 1b
+
+def fake_certificates(src, dst):
+    """A copy of a folder of real result files, with a fake certificate file per result: `leaves` leaf lines (one per
+    excluded A_1 first, then repeats), so the stand-in checker can decide every claim the way the counts allow."""
+    for root, _dirs, files in os.walk(src):
+        for f in files:
+            p = os.path.join(root, f)
+            q = os.path.join(dst, os.path.relpath(p, src))
+            os.makedirs(os.path.dirname(q), exist_ok=True)
+            shutil.copyfile(p, q)
+            if not f.endswith('.res.json') or not f.startswith(('root_', 'fb_', 'l2_')):
+                continue
+            r = get(p)
+            m = claims.FILE_RE.match(f)
+            t = int(m.group(2))
+            if f.startswith('l2_'):
+                if r.get('excluded'):           # one level-2 leaf per run of excluded A_2
+                    put(q[:-len('.res.json')] + '.jsonl', ''.join(json.dumps(dict(
+                        type='leaf2', t=t, case=r['case'], L=r['L'], mask=r['mask'], cls=r['cls'], range=[r['A1'], r['A1']], a2=run)) + '\n'
+                        for run in claims.ranges(r['excluded'])))
+                continue
+            if f.startswith('fb_'):
+                if r.get('won') is not None:
+                    put(q[:-len('.res.json')] + '.jsonl', leaf(t, r['case'], r['L'], r['mask'], r['cls'], r['A1'], r['A1']))
+                continue
+            exc = r.get('excluded') or []
+            n = int(r.get('leaves') or 0)
+            lines = [leaf(t, r['case'], r['L'], r['mask'], r['cls'], a, a) for a in exc]
+            lines = (lines * (n // max(1, len(lines)) + 1))[:n] if lines else [leaf(t, r['case'], r['L'], r['mask'], r['cls'], -9, -9)] * n
+            if n:
+                put(q[:-len('.res.json')] + '.jsonl', ''.join(lines))
+
+
+@unittest.skipUnless(POSIX and os.path.isdir(S1B), 'needs ~/s1b_small/1 (result files of stage 1b, part 1)')
+class RealStage1b(Fixture):
+    def test_part_1_of_stage_1b_with_fake_certificates(self):
+        src = os.path.join(self.tmp.name, 's1b')
+        fake_certificates(S1B, src)
+        rc, text = self.go('--shard', STAGE1B_SHARD, sources=[src])
+        rep = get(os.path.join(self.out, 'claims_report.json'))
+        self.assertEqual(rep['merge']['files'] > 1900, True, rep['merge'])
+        self.assertFalse([x for x in rep['incomplete'] if x.startswith('NOT FINISHED')], rep['incomplete'][:3])
+        self.assertEqual(rep['per_t']['15']['errors'], [])
+        self.assertGreater(rep['claims_written'], 50)
+        # with one fake leaf per excluded A_1 the stand-in covers every claim unless a result excluded more A_1 than it
+        # wrote certificates: then the claim is uncovered here, and must be reported as a failure, not hidden
+        fewer = [x for x in rep['per_t']['15']['thin_exclusions'] if x['leaves'] < len(self._a1(x['excluded']))]
+        if rc == 0:
+            self.assertEqual(rep['verdict'], 'PASSED')
+            self.assertEqual(rep['totals']['uncovered'], 0)
+            self.assertEqual(rep['totals']['claims'], rep['claims_written'])
+        else:
+            self.assertEqual(rc, 3, text[-2000:])
+            self.assertTrue(rep['totals']['uncovered'] and fewer, text[-2000:])
+
+    @staticmethod
+    def _a1(text):
+        out = []
+        for part in text.split(','):
+            lo, _, hi = part.partition('..')
+            out += list(range(int(lo), int(hi or lo) + 1))
+        return out
+        windows = get(os.path.join(self.out, 'claims', 'windows.json'))
+        self.assertTrue(all(k.startswith('t=15 ') for k in windows))
+        self.assertIn('claims built from %d result files' % rep['result_files'], text)
+
+
+@unittest.skipUnless(POSIX and os.path.isdir(S1A), 'needs ~/s1a_small (result files of stage 1a)')
+class RealStage1a(Fixture):
+    def test_the_watch_branch_and_the_level2_cells_without_root_results_are_named(self):
+        src = os.path.join(self.tmp.name, 's1a')
+        fake_certificates(S1A, src)
+        rc, text = run_main(self.out, '--t', '14', '--t', '15', '--level2', '--data', self.data, '--check', self.cc, '--source', src)
+        rep = get(os.path.join(self.out, 'claims_report.json'))
+        self.assertIn(rc, (0, 3, 4), text[-2000:])
+        watch = rep['per_t']['14']['watch'][0]
+        self.assertEqual((watch['case'], watch['L'], watch['A1']), ('A0', 7, 46))
+        self.assertEqual(sorted(h['file'] for h in watch['result_files']),
+                         ['root_t14_A0_L7_m0_c%s_46_46.res.json' % c for c in ('00', '01', '10', '11')])
+        self.assertTrue(all(h['leaves'] == 1 and h['excluded'] for h in watch['result_files']))
+        self.assertTrue([n for n in rep['notes'] if n.startswith('WATCH t=14 A0 L=7 A_1=46')])
+        self.assertTrue([x for x in rep['incomplete'] if x.startswith('LEVEL-2 CELL WITHOUT ROOT RESULTS t=14')])
+        self.assertEqual(rc, 4 if not rep['problems'] else 3)
+        self.assertIn(dict(type='claim', t=14, case='A0', L=7, mask=0, range=[46, 46]),
+                      claims.read_claims(os.path.join(self.out, 'claims', 'claims_root_t14.jsonl')))
+
+
+if __name__ == '__main__':
+    unittest.main()
