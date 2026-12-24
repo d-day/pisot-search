@@ -286,6 +286,7 @@
   .seg button[aria-pressed="true"]{background:#1d3a5f;color:#38bdf8;font-weight:700}
   .cull-btn{border:1px solid #2a3a66;border-radius:9px}
   .cull-btn[aria-pressed="true"]{background:rgba(46,230,168,.14);color:#2ee6a8;border-color:rgba(46,230,168,.5);font-weight:700}
+  #propToggle[aria-pressed="true"]{background:rgba(232,121,249,.14);color:#e879f9;border-color:rgba(232,121,249,.55)}
   .seg button:focus-visible,.cull-btn:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
   .eta-row{display:grid;grid-template-columns:92px 1.5fr 118px 128px 118px 132px;gap:14px;align-items:center;padding:12px 4px;border-top:1px solid #1f2b4d}
   .eta-row.head{border-top:none;padding:0 4px 8px;font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:#5f6f94}
@@ -523,6 +524,7 @@
           <button type="button" data-fleet="8" title="Fleet 8×: ETA ÷8, cost unchanged" aria-label="Fleet size 8 times" aria-pressed="false">8×</button>
         </div>
         <button type="button" class="cull-btn" id="cullToggle" title="Assume a new cut halves remaining nodes" aria-pressed="false">+ assume a new 2× cull</button>
+        <button type="button" class="cull-btn" id="propToggle" title="Show the t=14 ETA and heat map as if the proposed, unreviewed exclusions were adopted. Workers do not skip these cells." aria-pressed="false">Proposed exclusions: off</button>
       </div>
       <div id="etaRows"></div>
       <div class="eta-foot" id="etaFoot"></div>
@@ -1581,7 +1583,7 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   const v061Nodes = [
     { t: 12, deg: '26–28', nodes: 35e9 },
     { t: 13, deg: '28–30', nodes: 350e9 },
-    { t: 14, deg: '30–32', nodes: 3.5e12 * rootMid(14) },
+    { t: 14, deg: '30–32', nodes: (typeof proposedExclusions !== 'undefined' && proposedExclusions) ? 1.0e12 : 3.5e12 * rootMid(14) },
     { t: 15, deg: '32–34', nodes: 35e12 * rootMid(15) },
   ];
   const t12Row = cov.find(r => r.t === 12);
@@ -2124,6 +2126,7 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     if (c && c.state) return { st:c.state };
     const ex = HEAT_ASTRA_EXCL[`${t}|${q}`];
     if (ex != null && L >= ex) return { st:'excluded' };
+    if (typeof proposedExclusions !== 'undefined' && proposedExclusions && rootCoordClosed(t, L, q)) return { st:'excluded' };
     if (covByT.get(t) && covByT.get(t).done >= covByT.get(t).total) return { st:'done' };
     return { st:'pending' };
   };
@@ -2447,6 +2450,14 @@ const ETA_ROWS = [
   { t:17, totalTasks:26, nodes:[rootKept(17, 2.5e15, 0), rootKept(17, 5.5e15, 1)], verdict:'⚠ Infeasible as-is',cls:'v-bad' },
 ];
 let etaFleet = 1, etaCull = false, etaSpeed = 5.0, etaBurn = 1.52, etaCovMap = new Map();
+/* Proposed exclusions (unreviewed): the root-coordinate certificates close
+   t=14 L=7-8 beyond the caps above. Range is the proposal's bracket for t=14:
+   3.7e11 (branch-proportional, optimistic) to 1.7e12 (credit only for cells
+   closed outright); planning 1,500-3,500 core-hours. Off by default: workers
+   do not skip these cells, and no further whole-cell exclusion at t=14 is
+   expected from these families (feasible-point barrier at L<=6). */
+let proposedExclusions = false;
+const PROPOSED_T14_NODES = [0.37e12, 1.7e12];
 function fmtDays(d) {
   if (d < 1/24) return Math.max(1, Math.round(d * 1440)) + 'm';
   if (d < 2) return (d * 24).toFixed(1).replace(/\.0$/, '') + 'h';
@@ -2492,8 +2503,9 @@ function renderEta() {
       continue;
     }
     const remFrac = Math.max(0.05, 1 - workPct / 100);
-    const remLo = (r.nodes[0] * remFrac) / remDiv;
-    const remHi = (r.nodes[1] * remFrac) / remDiv;
+    const effNodes = (r.t === 14 && proposedExclusions) ? PROPOSED_T14_NODES : r.nodes;
+    const remLo = (effNodes[0] * remFrac) / remDiv;
+    const remHi = (effNodes[1] * remFrac) / remDiv;
     const daysLo = (remLo / npsEff) / 86400;
     const daysHi = (remHi / npsEff) / 86400;
     const costLo = (daysLo * 24) * burnEff;
@@ -2517,6 +2529,7 @@ function renderEta() {
     `<b>Root-bound caps:</b> t=14–17 nodes cut to 62–85% for the 15 cells PR #146 removes (estimated from the t=13 ledger, not measured). ` +
     (etaFleet > 1 ? `<b>Bigger fleet:</b> ETA divides by ${etaFleet}, total cost unchanged. ` : '') +
     (etaCull ? `<b>2× cull assumed:</b> remaining nodes, ETA and cost all halve. ` : '') +
+    (proposedExclusions ? `<b>Proposed exclusions on (unreviewed):</b> t=14 shown at 0.37–1.7×10¹² nodes (planning 1,500–3,500 core-hours) as if the root-coordinate certificates were adopted; outlined heat-map cells read as excluded. Workers do not skip them, and no further whole-cell exclusion at t=14 is expected from these families. ` : `<b>Proposed exclusions off:</b> t=14 uses the production caps only; the outlined root-coordinate cells are still enumerated. `) +
     `<b>t=17 is the wall:</b> closing the full proof needs better mathematics, not just more cloud.`;
 }
 document.querySelectorAll('.seg button[data-fleet]').forEach(b => b.addEventListener('click', () => {
@@ -2528,6 +2541,13 @@ document.getElementById('cullToggle').addEventListener('click', e => {
   etaCull = !etaCull;
   e.currentTarget.setAttribute('aria-pressed', etaCull ? 'true' : 'false');
   renderEta();
+});
+document.getElementById('propToggle').addEventListener('click', e => {
+  proposedExclusions = !proposedExclusions;
+  e.currentTarget.setAttribute('aria-pressed', proposedExclusions ? 'true' : 'false');
+  e.currentTarget.textContent = proposedExclusions ? 'Proposed exclusions: on' : 'Proposed exclusions: off';
+  renderEta();
+  if (typeof render === 'function') render();
 });
 renderEta();
 
