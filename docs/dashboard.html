@@ -578,7 +578,7 @@
           <button type="button" data-fleet="8" title="Fleet 8×: ETA ÷8, cost unchanged" aria-label="Fleet size 8 times" aria-pressed="false">8×</button>
         </div>
         <button type="button" class="cull-btn" id="cullToggle" title="Assume a new cut halves remaining nodes" aria-pressed="false">+ assume a new 2× cull</button>
-        <button type="button" class="cull-btn" id="propToggle" title="Show the t=14 ETA and heat map as if the proposed, unreviewed exclusions were adopted. Workers do not skip these cells." aria-pressed="false">Proposed exclusions: off</button>
+        <button type="button" class="cull-btn" id="propToggle" title="Show the ETA table (t=14 to t=17) and the heat map as if the proposed, unreviewed exclusions were adopted. Workers do not skip these cells." aria-pressed="false">Proposed exclusions: off</button>
       </div>
       <div id="etaRows"></div>
       <div class="eta-foot" id="etaFoot"></div>
@@ -1793,8 +1793,8 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   const v061Nodes = [
     { t: 12, deg: '26–28', nodes: 35e9 },
     { t: 13, deg: '28–30', nodes: 350e9 },
-    { t: 14, deg: '30–32', nodes: (typeof proposedExclusions !== 'undefined' && proposedExclusions) ? 1.0e12 : 3.5e12 * rootMid(14) },
-    { t: 15, deg: '32–34', nodes: 35e12 * rootMid(15) },
+    { t: 14, deg: '30–32', nodes: proposedExclusions ? 1.0e12 : 3.5e12 * rootMid(14) },
+    { t: 15, deg: '32–34', nodes: 35e12 * rootMid(15) * (proposedExclusions ? proposedKeep(15).keep : 1) },
   ];
   const t12Row = cov.find(r => r.t === 12);
   const t12Done = searchDone(t12Row);
@@ -1811,11 +1811,12 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
     if (searchDone(etaCovMap.get(row.t))) {
       return `<tr><td>t=${row.t} (d${row.deg})</td><td>Search done</td><td>–</td><td>–</td><td>–</td></tr>`;
     }
+    const tag = proposedExclusions && row.t >= 14 ? ' · proposed' : '';
     const sec = row.nodes / effNps;
     const coreH = (sec / 3600) * liveVcpus;
     const usd = (sec / 3600) * hourlyFleetUsd;
     return `<tr>
-      <td>t=${row.t} (d${row.deg})</td>
+      <td>t=${row.t} (d${row.deg})${tag}</td>
       <td>~${fmtNodes(row.nodes)}</td>
       <td>${coreH >= 100 ? Math.round(coreH) + 'h' : coreH.toFixed(1) + 'h'}</td>
       <td>${fmtDur(sec)}</td>
@@ -1867,6 +1868,37 @@ const HEAT_ROOT_COORD = {
   '17|B0': [10],
 };
 const rootCoordClosed = (t, L, q) => (HEAT_ROOT_COORD[`${t}|${q}`] || []).includes(L);
+/* What the proposed exclusions leave of a row's nodes, for t=15-17 (t=14 has its own bracket, PROPOSED_T14_NODES).
+   Each cell is weighted by what the cell at the same depth below its cap cost at t=13: measured nodes from
+   analysis/root_coordinate_cuts/data/ledger_t13.json, index 0 = the top cell (L=8 at t=13), index 4 = L=4.
+   Closed cells (HEAT_ROOT_COORD) are credited in full; open cells are not thinned. B0's top two cells ran inside
+   the A1 tree at t=13 and are booked on A1, so a B0 cell that closes alone credits nothing. So this is a ceiling
+   on what is left, not a measurement. analysis/test_dashboard_eta.py rebuilds this table from the ledger. */
+const T13_NODES_BY_DEPTH = {
+  A0: [31782304712, 30208495138, 19475084192, 7554452370, 0],
+  A1: [171250884753, 170345829853, 113482998337, 42754797981, 8625931617],
+  B0: [0, 0, 56185483690, 19770718022, 3946081909],
+  B1: [30665764666, 38242984012, 32314947275, 16224380934, 0],
+};
+function proposedKeep(t) {
+  let all = 0, kept = 0, closed = 0;
+  for (const q of ['A0', 'A1', 'B0', 'B1']) {
+    const cap = HEAT_ASTRA_EXCL[`${t}|${q}`];
+    closed += (HEAT_ROOT_COORD[`${t}|${q}`] || []).length;
+    for (let d = 0; d < 5 && cap - 1 - d >= 2; d++) {
+      const w = T13_NODES_BY_DEPTH[q][d];
+      all += w;
+      if (!rootCoordClosed(t, cap - 1 - d, q)) kept += w;
+    }
+  }
+  return { keep: all ? kept / all : 1, closed };
+}
+/* The node range of a row [low, high] as the proposed exclusions would leave it. */
+function proposedRange(t, nodes) {
+  if (t === 14) return PROPOSED_T14_NODES;
+  const k = proposedKeep(t).keep;
+  return [nodes[0] * k, nodes[1] * k];
+}
 document.getElementById('heatRc').addEventListener('change', e =>
   document.querySelector('.heat-card').classList.toggle('rc-off', !e.target.checked));
 // Row node marks: every visible node's, or only the ones working for that row. Remembered; pure CSS.
@@ -2738,7 +2770,8 @@ const ETA_ROWS = [
 ];
 let etaFleet = 1, etaCull = false, etaSpeed = 5.0, etaBurn = 1.52, etaCovMap = new Map();
 /* Proposed exclusions (unreviewed): the root-coordinate certificates close
-   t=14 L=7-8 beyond the caps above. Range is the proposal's bracket for t=14:
+   the cells of HEAT_ROOT_COORD beyond the caps above (t=14 to t=17; the share
+   of t=15-17 that is left comes from proposedKeep). Range is the proposal's bracket for t=14:
    3.7e11 (branch-proportional, optimistic) to 1.7e12 (credit only for cells
    closed outright); planning 1,500-3,500 core-hours. Off by default: workers
    do not skip these cells, and no further whole-cell exclusion at t=14 is
@@ -2790,7 +2823,8 @@ function renderEta() {
       continue;
     }
     const remFrac = Math.max(0.05, 1 - workPct / 100);
-    const effNodes = (r.t === 14 && proposedExclusions) ? PROPOSED_T14_NODES : r.nodes;
+    const closedCells = proposedExclusions ? proposedKeep(r.t).closed : 0;
+    const effNodes = closedCells ? proposedRange(r.t, r.nodes) : r.nodes;
     const remLo = (effNodes[0] * remFrac) / remDiv;
     const remHi = (effNodes[1] * remFrac) / remDiv;
     const daysLo = (remLo / npsEff) / 86400;
@@ -2804,7 +2838,7 @@ function renderEta() {
     html += `<div class="eta-row${r.t === 17 && (etaFleet * (etaCull ? 2 : 1)) < 8 ? ' infeasible' : ''}" title="t=${r.t}: ${remStr} nodes left · ${(npsEff / 1e6).toFixed(1)}M/s · $${burnEff.toFixed(2)}/hr">
       <div class="eta-t">t=${r.t}<small>d=${2 * r.t + 3}</small></div>
       <div><div class="work-bar"><div class="work-fill" style="width:${workPct}%"></div></div><div class="work-note">${note}</div></div>
-      <div class="eta-num col-nodes">${remStr}<small>nodes remaining</small></div>
+      <div class="eta-num col-nodes">${remStr}<small>nodes remaining${closedCells ? ` · ${closedCells} cells closed` : ''}</small></div>
       <div class="eta-num">${fmtDays(daysLo)} – ${fmtDays(daysHi)}<small>at ${(npsEff / 1e6).toFixed(1)}M nodes/s</small></div>
       <div class="eta-num col-cost">${fmtCost(costLo)} – ${fmtCost(costHi)}<small>at $${burnEff.toFixed(2)}/hr burn</small></div>
       <div class="verdict ${r.cls}" title="Calibrated nodes ÷ live speed/burn">${r.verdict}</div>
@@ -2816,7 +2850,11 @@ function renderEta() {
     `<b>Root-bound caps:</b> t=14–17 nodes cut to 62–85% for the 15 cells PR #146 removes (estimated from the t=13 ledger, not measured). ` +
     (etaFleet > 1 ? `<b>Bigger fleet:</b> ETA divides by ${etaFleet}, total cost unchanged. ` : '') +
     (etaCull ? `<b>2× cull assumed:</b> remaining nodes, ETA and cost all halve. ` : '') +
-    (proposedExclusions ? `<b>Proposed exclusions on (unreviewed):</b> t=14 shown at 0.37–1.7×10¹² nodes (planning 1,500–3,500 core-hours) as if the root-coordinate certificates were adopted; outlined heat-map cells read as excluded. Workers do not skip them, and no further whole-cell exclusion at t=14 is expected from these families. ` : `<b>Proposed exclusions off:</b> t=14 uses the production caps only; the outlined root-coordinate cells are still enumerated. `) +
+    (proposedExclusions ? `<b>Proposed exclusions on (unreviewed):</b> the outlined heat-map cells read as excluded and every row from t=14 loses them. ` +
+      `<b>t=14</b> uses the proposal's bracket, 0.37–1.7×10¹² nodes (planning 1,500–3,500 core-hours): t=13 cell costs grown at each cell's own rate, with the open cells thinned by their certified branch counts at the low end. ` +
+      `<b>t=15–17</b> are a ceiling, not a bracket: each closed cell is credited at what the cell at the same depth below its cap cost at t=13, and open cells are not thinned, so ` +
+      [15, 16, 17].map(t => `t=${t} keeps ${Math.round(100 * proposedKeep(t).keep)}%`).join(', ') + ` of its nodes. ` +
+      `A B0 cell that closes without its A1 partner is credited nothing, because the t=13 ledger books that tree on A1. Workers do not skip any of these cells. ` : `<b>Proposed exclusions off:</b> every row uses the production caps only; the outlined root-coordinate cells are still enumerated. `) +
     `<b>t=17 is the wall:</b> closing the full proof needs better mathematics, not just more cloud.`;
 }
 document.querySelectorAll('.seg button[data-fleet]').forEach(b => b.addEventListener('click', () => {
@@ -2829,13 +2867,16 @@ document.getElementById('cullToggle').addEventListener('click', e => {
   e.currentTarget.setAttribute('aria-pressed', etaCull ? 'true' : 'false');
   renderEta();
 });
-document.getElementById('propToggle').addEventListener('click', e => {
-  proposedExclusions = !proposedExclusions;
-  e.currentTarget.setAttribute('aria-pressed', proposedExclusions ? 'true' : 'false');
-  e.currentTarget.textContent = proposedExclusions ? 'Proposed exclusions: on' : 'Proposed exclusions: off';
+function setProposedExclusions(on, redraw = true) {
+  proposedExclusions = on;
+  const btn = document.getElementById('propToggle');
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  btn.textContent = on ? 'Proposed exclusions: on' : 'Proposed exclusions: off';
+  if (!redraw) return;
   renderEta();
   if (typeof render === 'function') render();
-});
+}
+document.getElementById('propToggle').addEventListener('click', () => setProposedExclusions(!proposedExclusions));
 renderEta();
 
 function setView(v) {
