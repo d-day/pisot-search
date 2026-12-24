@@ -253,6 +253,8 @@ def job_env(env, node, jobs_uri, job):
                PISOT_STARTUP_BENCH='0',
                # Other jobs may be waiting: do not sit an hour on cells other nodes hold.
                PISOT_HELD_WAIT_SEC='60')
+    if job['nodes']:            # for PISOT_CLAIM_ORDER (claim_order.py)
+        out['PISOT_CLAIM_NODES'] = ','.join(job['nodes'])
     if job['proof']:
         out.update(PISOT_MODE='proof', PISOT_S3_QUEUE=job['queue'])
         if job['cells']:
