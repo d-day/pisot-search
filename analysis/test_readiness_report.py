@@ -213,6 +213,35 @@ class ReadinessArgsTest(unittest.TestCase):
         ops.step('resume', 'n1')
         self.assertEqual(ops.plan['failed_steps'][0]['node'], 'n1')
 
+    def test_a_refused_start_ends_the_nodes_already_started(self):
+        ops = readiness.Ops.__new__(readiness.Ops)
+        ops.a = readiness.argparse.Namespace(nodes=['a', 'b', 'c'])
+        ops.plan = {'events': []}
+        ops.save = lambda: None
+        calls = []
+
+        def test_sh(node, action, *extra, check=True):
+            calls.append((node, action))
+            if node == 'b' and action == 'start':
+                raise SystemExit('b: the node takes jobs (PISOT_JOBS)')
+            return 0
+        ops.test_sh = test_sh
+        ops.start_args = lambda: []
+        self.assertFalse(ops.start_all())
+        self.assertEqual(calls, [('a', 'start'), ('b', 'start'), ('a', 'end')])
+        self.assertEqual(ops.plan['failed_steps'][0]['node'], 'b')
+
+    def test_the_run_is_done_when_a_node_says_so(self):
+        # The crashed node finished one cell before it went off: the nodes that are on
+        # have two of three in their results, and the queue says the run is done.
+        ops = readiness.Ops.__new__(readiness.Ops)
+        ops.a = readiness.argparse.Namespace(run_id='r')
+        outs = {'a': '[["A", 12, 1, 3]] 3 1', 'b': '[["B", 12, 1, 3]] 3 0'}
+        ops.lib = lambda n, script, timeout=0: 'running' if script == 'node_state' else outs[n]
+        self.assertEqual(ops.progress(['a', 'b']), (2, 3, True))
+        outs['a'] = '[] 0 0'
+        self.assertEqual(ops.progress(['a', 'b']), (1, 3, False))
+
     def test_two_nodes_the_crash_comes_last(self):
         self.refused(['--nodes', 'a,b', '--run-id', 'r', '--t', '12', '--stop-at', '10', '--crash-at', '11'])
 

@@ -17,7 +17,10 @@ analysis/readiness_report.py writes the report (docs/READINESS.md).
 
 Everything goes through test.sh and the ops library: start, resume, collect and
 end are test.sh; power off and on are lib.sh. Times are minutes from the start.
---dry-run prints the plan and runs test.sh with --dry-run, changing nothing.
+A node that takes jobs (PISOT_JOBS in its node.env) cannot take part: test.sh
+refuses it, and then the nodes already started are ended and nothing else runs.
+--dry-run prints the plan and runs test.sh with --dry-run, changing nothing. It still
+reads each node's state from its cloud (test.sh start asks for it).
 """
 import argparse
 import base64
@@ -36,14 +39,18 @@ LEARN = ('Whether the machines pass work between them and carry on after each ev
          'with exactly the right answers and the settings planned for the next stage.')
 SERIES = 'The check that the system is ready for the next stage of the search, December 2026.'
 
-# Prints "<done keys as JSON> <total>" for a run folder on a node.
+# Prints "<done keys as JSON> <total> <1 if job_done>" for a run folder on a node.
+# results.jsonl holds only the cells this node finished; job_done is written when the
+# worker exits 0, which in a shared run means every cell in the queue is done, also the
+# ones a node that is now off finished.
 PROGRESS_PY = r'''
 import json, os, sys
 d = sys.argv[1]
+fin = int(os.path.exists(os.path.join(d, 'job_done')))
 try:
     cells = {tuple(c) for c in json.load(open(os.path.join(d, 'run.json')))['cells']}
 except (OSError, ValueError):
-    print('[] 0'); raise SystemExit
+    print('[] 0', fin); raise SystemExit
 done = set()
 try:
     for line in open(os.path.join(d, 'results.jsonl')):
@@ -53,7 +60,7 @@ try:
             pass
 except OSError:
     pass
-print(json.dumps(sorted(done & cells)), len(cells))
+print(json.dumps(sorted(done & cells)), len(cells), fin)
 '''
 
 
@@ -168,8 +175,10 @@ class Ops:
                        "echo o > /proc/sysrq-trigger'\" >/dev/null 2>&1; wait_state stopped 600", timeout=900)
 
     def progress(self, nodes):
-        """(cells done by any node, total cells), from the nodes that are on."""
-        done, total = set(), 0
+        """(cells these nodes finished, total cells, whether one of them says the whole run
+        is done), from the nodes that are on. Cells the crashed node finished before it
+        went off are in no running node's results, so the count alone can stay short."""
+        done, total, fin = set(), 0, False
         b64 = base64.b64encode(PROGRESS_PY.encode()).decode()
         for n in nodes:
             if self.lib(n, 'node_state') != 'running':
@@ -177,12 +186,34 @@ class Ops:
             out = self.lib(n, f'node_ssh "echo {b64} | base64 -d | $SUDO python3 - '
                               f'$NODE_HOME/data/speculative/{self.a.run_id}" 2>/dev/null', timeout=180)
             try:
-                keys, tot = out.rsplit(' ', 1)
+                keys, tot, f = out.rsplit(' ', 2)
                 done |= {tuple(k) for k in json.loads(keys)}
                 total = max(total, int(tot))
+                fin = fin or f == '1'
             except ValueError:
                 continue
-        return len(done), total
+        return len(done), total, fin
+
+    def start_all(self):
+        """Start every node. If test.sh refuses one (a node that takes jobs, one on another
+        test run, one doing proof work), end the nodes already started so none is left on
+        alone, and stop. The refused node is not touched: it may be someone else's."""
+        started = []
+        for n in self.a.nodes:
+            try:
+                self.start(n)
+            except SystemExit as e:
+                log(f'START FAILED: {n}: {e}')
+                for m in started:
+                    log(f'{m}: ending it, since the run cannot go ahead')
+                    self.test_sh(m, 'end', check=False)
+                log(f'{n}: test.sh may have powered it on before refusing it; check it, and do not '
+                    f'end or edit a node that takes jobs or is on another run without asking')
+                self.plan.setdefault('failed_steps', []).append({'step': 'start', 'node': n, 'why': str(e)})
+                self.save()
+                return False
+            started.append(n)
+        return True
 
     # ---- the run ----
     def run(self):
@@ -196,8 +227,8 @@ class Ops:
         log(f'readiness run {a.run_id}: steady {steady}, preempted and stopped {pre}, crashed {cra}')
         for m, what, n in plan:
             log(f'  at {m:>4.0f} min: {what} {n}')
-        for n in a.nodes:
-            self.start(n)
+        if not self.start_all():
+            return 1
         t0 = time.time()
         self.plan['t0'] = t0
         self.save()
@@ -212,11 +243,12 @@ class Ops:
             while plan and plan[0][0] <= now:
                 _, what, n = plan.pop(0)
                 self.step(what, n)
-            d, t = self.progress([steady, pre])
-            if (d, t) != last:
-                log(f'{d}/{t} cells done')
-                last = (d, t)
-            if t and d >= t and not any(w in ('back', 'resume') for _, w, _ in plan):
+            d, t, fin = self.progress([steady, pre])
+            if (d, t, fin) != last:
+                log(f'{d}/{t} cells done by the nodes that are on'
+                    + ('; a node reports the whole run done' if fin else ''))
+                last = (d, t, fin)
+            if (fin or (t and d >= t)) and not any(w in ('back', 'resume') for _, w, _ in plan):
                 break
             if time.time() > deadline:
                 log(f'stopping after {a.max_hours} h with {d}/{t} cells done')
