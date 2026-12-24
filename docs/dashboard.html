@@ -1302,7 +1302,7 @@ function renderServiceCard(prefix, d) {
     : unmanaged ? (act.um.estimated ? `The node's CPU is at ${d.cpu_pct.toFixed(0)}%, but the harness has no task on it, so the cores are the CPU share times the vCPUs. ` : '') +
       'Something the harness did not start is using the CPU, a program run by hand for example. ' +
       'The node is working, not idle. The system does not know what the program is, how far it has got, or whether it counts toward anything.' : '';
-  const billedKey = p === 'ora' ? 'oci' : p;   // the Oracle column's bill is the cloud called oci
+  const billedKey = p === 'ora' || p === 'orb' ? 'oci' : p;   // both Oracle boxes read the cloud called oci
   const billedHere = billedNow && billedNow.byKey[billedKey] && billedNow.byKey[billedKey].has ? billedNow.byKey[billedKey] : null;
   document.getElementById(p + 'Total').textContent = '$' + cumUsd.toFixed(2);
   document.getElementById(p + 'Total').title = '';
@@ -1310,7 +1310,7 @@ function renderServiceCard(prefix, d) {
   totHoursEl.textContent = totHours;
   totHoursEl.title = billedHere
     ? `Total Cost is modelled. ${billedNow.text(billedHere)}, billed through ${shortDay(billedHere.through)}, before credits` +
-      (p === 'aws' ? ' (whole AWS account)' : p === 'ora' ? ' (whole Oracle tenancy)' : '')
+      (p === 'aws' ? ' (whole AWS account)' : billedKey === 'oci' ? ' (whole Oracle tenancy, shown on both Oracle boxes)' : '')
     : '';
   // Per-service budget cap: rendered only when the feed carries a real
   // cap (watch_status budget_cap_usd from PISOT_SERVICE_BUDGET_USD).

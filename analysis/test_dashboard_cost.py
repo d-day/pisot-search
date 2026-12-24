@@ -29,7 +29,7 @@ def test_static_wiring():
     assert 'costSummary(' in HTML and 'feedHourlyUsd' in HTML
     # What the clouds billed comes from cost.py sync's summary, and falls back to the model.
     assert 'status_billed.json' in HTML and 'fetchOpt(BILLED_SUMMARY)' in HTML
-    assert "const billedKey = p === 'ora' ? 'oci' : p;" in HTML, "the ORA card reads Oracle's bill (cloud 'oci')"
+    assert "const billedKey = p === 'ora' || p === 'orb' ? 'oci' : p;" in HTML, "both ORA cards read Oracle's bill (cloud 'oci')"
     assert "'Total Billed Cost'" in HTML and 'billedSummary(' in HTML
     # watch_status publishes the rate; the pulse carries it too.
     ws = open(os.path.join(REPO, 'muse-resume', 'pipeline',
