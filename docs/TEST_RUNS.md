@@ -503,11 +503,11 @@ the proof skip cells.
 
 ## What the dashboard shows
 
-A `TEST 1` row under the normal one, for each t of the run.\
+A `#1` row under the normal one, for each t of the run (on a phone, just the t number).\
 A second run at the same time is
-`TEST 2`, in its own color.
+`#2`, in its own color.
 
-Each run also has a Testing Checkpoints box, with what kind of test it is, its rows again,
+Each run also has a Checkpoints box naming its t row (a Program or Watched box for those kinds), with what kind of test it is, its rows again,
 the cells it is working on and its own event counts.\
 Point at `‹ about` left of
 the kind (or tap it) to read what is going on, what we will learn and what larger set of tests it
@@ -516,7 +516,7 @@ The text opens left of the page, or below the button in a narrow window.\
 Production
 Checkpoints and the counts under the heatmap are proof work only.
 
-A program run (`docs/JOBS.md`) has a Program run box instead:
+A program run (`docs/JOBS.md`) has a Program box instead:
 
 * **Boxes:** steps done, the step now, the time and a status.\
   The time box gives "about N s left" from the average of the steps done, and nothing once the step now has run longer than that average.

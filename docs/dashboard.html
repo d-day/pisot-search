@@ -289,7 +289,7 @@
   .peak-caption{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#2ee6a8;opacity:.85;text-align:center;margin-top:8px}.event-key{display:flex;flex-wrap:wrap;justify-content:center;gap:3px 11px;margin-top:7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.35;color:#8d9cbd}.event-key .ev{white-space:nowrap}.event-key .emo{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-3px;font-size:13px;line-height:1}.event-key b{color:#c4d2ee}
   .cell-detail{background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:11px 14px;margin-top:12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.7;color:#c4d2ee;min-height:44px}
   #heatTooltip{position:fixed;z-index:50;pointer-events:none;background:#0d1428;border:1px solid #2a3a66;border-radius:10px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.65;color:#c4d2ee;box-shadow:0 12px 32px rgba(0,0,0,.55);max-width:280px;opacity:0;transition:opacity .12s}
-  @media(max-width:640px){.heat-card{padding:14px 12px}.heat-row{grid-template-columns:46px repeat(14,minmax(0,1fr)) 40px;gap:2px}.heat-row.certified::before{width:5px;box-shadow:0 0 7px rgba(34,197,94,.85)}.rowlabel{font-size:11px;padding-left:8px}.rowlabel small{display:none}.rowlabel .cert-word{display:none}.rowlabel .cert{margin-top:1px}.rowlabel .cert .emoji-fixed{width:16px;min-width:16px;max-width:16px;font-size:14px}.emoji-fixed{width:13px;min-width:13px;max-width:13px;font-size:12px}.action-slots{grid-template-columns:repeat(4,10px);gap:1px;width:43px;min-width:43px;max-width:43px}.action-slot{width:10px;min-width:10px;max-width:10px;height:13px;font-size:9px}.action-slot span{width:10px;min-width:10px;max-width:10px}.rowpct{font-size:10.5px}.event-key{font-size:9.5px;gap:3px 8px}.colhead{font-size:9.5px}.hcell{padding:1px;gap:1px;border-radius:4px}.hcell .x{font-size:11px}.quad-note{margin-left:0;width:100%}.rowlabel{white-space:nowrap}.exp-star{display:inline}.heat-legend{gap:3px 8px;font-size:10px;margin-bottom:7px}.heat-legend .li{gap:3px}.heat-legend .sw{width:10px;height:10px;border-radius:3px;font-size:7.5px;line-height:10px}.heat-legend .emoji-fixed{width:10px;min-width:10px;max-width:10px;font-size:9px}.quad-note{font-size:10px}}
+  @media(max-width:640px){.heat-card{padding:14px 12px}.heat-row{grid-template-columns:46px repeat(14,minmax(0,1fr)) 40px;gap:2px}.heat-row.certified::before{width:5px;box-shadow:0 0 7px rgba(34,197,94,.85)}.rowlabel{font-size:11px;padding-left:8px}.rowlabel small{display:none}.rowlabel .cert-word{display:none}.rowlabel .cert{margin-top:1px}.rowlabel .cert .emoji-fixed{width:16px;min-width:16px;max-width:16px;font-size:14px}.emoji-fixed{width:13px;min-width:13px;max-width:13px;font-size:12px}.action-slots{grid-template-columns:repeat(4,10px);gap:1px;width:43px;min-width:43px;max-width:43px}.action-slot{width:10px;min-width:10px;max-width:10px;height:13px;font-size:9px}.action-slot span{width:10px;min-width:10px;max-width:10px}.rowpct{font-size:10.5px}.event-key{font-size:9.5px;gap:3px 8px}.colhead{font-size:9.5px}.hcell{padding:1px;gap:1px;border-radius:4px}.hcell .x{font-size:11px}.quad-note{margin-left:0;width:100%}.rowlabel{white-space:nowrap}.exp-star{display:inline}.heat-legend{gap:3px 8px;font-size:10px;margin-bottom:7px}.heat-legend .li{gap:3px}.heat-legend .sw{width:10px;height:10px;border-radius:3px;font-size:7.5px;line-height:10px}.heat-legend .emoji-fixed{width:10px;min-width:10px;max-width:10px;font-size:9px}.quad-note{font-size:10px}.rowlabel .test-label{width:auto}.rowlabel .test-t,.rowlabel .test-tag{display:none}}
 
   /* ETA + cost by half-degree (mockup-exact) */
   .eta-card{background:linear-gradient(180deg,rgba(255,255,255,.025),transparent 40%) #111830;border:1px solid #1f2b4d;border-radius:14px;padding:18px;margin-bottom:12px}
@@ -1670,7 +1670,7 @@ function collapseShared(tasks, shared) {
 //   peakBand       the peak-cost band in the grid
 //   survivorMarks  the survivor and pisot marks on a task row
 //   countsSteps    its progress is steps and whole cells, not a percentage of subtasks
-const SEARCH_MARKS = { title: 'Testing Checkpoints', actionMarks: true, eventKey: true, frozenMark: true, peakBand: true,
+const SEARCH_MARKS = { title: 'Checkpoints', actionMarks: true, eventKey: true, frozenMark: true, peakBand: true,
   survivorMarks: true, countsSteps: false };
 const RUN_MARKS = {
   survivors: SEARCH_MARKS,
@@ -1678,10 +1678,10 @@ const RUN_MARKS = {
   // for as long as it runs, the same as a stuck one: no frozen mark (TEST_RUNS.md, "Check a folder of certificates").
   certs: { ...SEARCH_MARKS, frozenMark: false },
   recheck: { ...SEARCH_MARKS, frozenMark: false },
-  program: { title: 'Program run', actionMarks: false, eventKey: false, frozenMark: false, peakBand: false,
+  program: { title: 'Program', actionMarks: false, eventKey: false, frozenMark: false, peakBand: false,
     survivorMarks: false, countsSteps: true },
   // A program the harness did not start, watched from outside (cluster/node/foreign_watch.py): no cells, no steps.
-  foreign: { title: 'Watched program', actionMarks: false, eventKey: false, frozenMark: false, peakBand: false,
+  foreign: { title: 'Watched', actionMarks: false, eventKey: false, frozenMark: false, peakBand: false,
     survivorMarks: false, countsSteps: true },
 };
 // A run can say what it shows itself: `shows` in its stages.json, booleans under these names. It overrides the
@@ -2217,7 +2217,7 @@ function mergeTestRuns(feeds) {
       while (used.has(slot)) slot++;
       testSlots.set(m.id, slot);
     }
-    m.name = `TEST ${testSlots.get(m.id) + 1}`;
+    m.name = `#${testSlots.get(m.id) + 1}`;
     m.color = m.feeds.every(f => f.tag === 'LOCAL') ? HEAT_CLUSTER.LOCAL.color
       : TEST_COLORS[testSlots.get(m.id) % TEST_COLORS.length];
   }
@@ -2334,7 +2334,7 @@ function eventKeyHtml(feeds, note, noteTip, names = null) {
 }
 // One box per test run: what it is, its lines as in the heatmap, the cells it
 // is working on, and the events of this run only.
-const testKindName = run => Object.hasOwn(TEST_KINDS, run.kind) ? TEST_KINDS[run.kind] : run.kind || 'Test';
+const testKindName = run => Object.hasOwn(TEST_KINDS, run.kind) ? TEST_KINDS[run.kind] : run.kind || 'Run';
 // "t=8-9, 11"
 function testLinesText(run) {
   const parts = [];
@@ -2356,7 +2356,7 @@ function testAboutHtml(run) {
     run.work === 'recheck' && 'saved certificates re-checked with the Python checker; computed, unreviewed',
     "does not change the proof's results",
   ].filter(Boolean);
-  return `<div style="--rc:${run.color}"><b>${run.name} · ${testKindName(run)}</b>` +
+  return `<div style="--rc:${run.color}"><b>${[testLinesText(run), testKindName(run), run.name].filter(Boolean).join(' · ')}</b>` +
     (about ? TEST_QUESTIONS.map(([k, title]) => `<h4>${title}</h4><p>${escHtml(about[k])}</p>`).join('')
       : '<p>Nobody wrote down what this run is for.</p>') +
     `<p class="facts">${facts.join(' · ')}</p></div>`;
@@ -2396,14 +2396,14 @@ function testBoxHtml(run, headHtml, linesHtml) {
        `${sum('done')}/${sum('total')} cells done`].filter(Boolean).join(' · ')
     : `${checkpointMeta(tasks, marks)} · ${sum('done')}/${sum('total')} cells${settled}`;
   return `<section class="card test-box" style="--rc:${run.color}">` +
-    `<div class="sec-title"><span>${marks.title} · <span class="test-name">${run.name}</span> ${run.id}</span>` +
+    `<div class="sec-title"><span>${marks.title}${testLinesText(run) ? ` · <span class="test-name">${testLinesText(run)}</span>` : ''} · ${run.name} ${run.id}</span>` +
     `<span>${meta}</span></div>` +
     `<div class="test-info"><button type="button" data-test-about="${run.id}" aria-describedby="heatTooltip">‹ about</button><span class="kind">${testKindName(run)}</span>${info.map(([text]) => `<span>${text}</span>`).join('')}</div>` +
     stagesHtml(run.stages) +
     `<div class="heat-grid">${headHtml}${linesHtml}</div>` +
     (run.work === 'recheck' ? `<div class="test-note"><b>A finished cell means every saved certificate in it passed the Python checker and every claim was covered.</b> It does not mean the search cell has no survivors, and it is not a review of the checker or the mathematics.</div>` : '') +
     `<div class="task-list">${checkpointRows(tasks, marks, new Set(Array.isArray((run.stages || {}).shared_cells) ? run.stages.shared_cells : []))}</div>` +
-    (!marks.eventKey ? '' : `<div class="event-key">${eventKeyHtml(run.feeds, 'this test only', 'Events of this test run since its watchers started', runActionNames(run))}</div>`) +
+    (!marks.eventKey ? '' : `<div class="event-key">${eventKeyHtml(run.feeds, 'this run only', 'Events of this run since its watchers started', runActionNames(run))}</div>`) +
     '</section>';
 }
 // The nodes that are live as the page was last drawn: only these get a marker.
@@ -2768,7 +2768,7 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
       // A program run's row has all 14 columns too, so its few cells show where they sit in the whole t row.
       const rowHtml = (ls) => heatRowHtml(view, {
         cls: ' test-row', attrs: ` style="--rc:${run.color}" aria-label="test run ${run.id}, t=${t}"`,
-        label: `<div class="rowlabel" title="${testTip}"><span class="test-label"><span>t=${t}</span><span class="test-tag">${run.name}${differ ? '!' : ''}</span></span>${marks.actionMarks ? heatActionSlotHtml(view.mode, t, view.active) : ''}</div>`,
+        label: `<div class="rowlabel" title="${testTip}"><span class="test-label"><span><span class="test-t">t=</span>${t}${differ ? '!' : ''}</span><span class="test-tag">${run.name}</span></span>${marks.actionMarks ? heatActionSlotHtml(view.mode, t, view.active) : ''}</div>`,
         cells: ls.map(L => cellHtml(mode, t, L, rowState, marks.peakBand)).join(''),
         pct: `<div class="rowpct" title="${testTip}"><span class="pct full">${marks.countsSteps ? `${testRow.done}/${testRow.total}` : `${testPct}%`}</span>` +
           (testUnd > 0 ? `<span class="undecided" title="${testUnd.toLocaleString('en-US')} undecided in this test run"><span class="undbox"></span>${fmtCount(testUnd)}</span>` : '') +
