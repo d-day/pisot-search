@@ -464,7 +464,7 @@ Checkpoints and the counts under the heatmap are proof work only.
 A program run (`docs/JOBS.md`) has a Program run box instead:
 
 * **Boxes:** steps done, the step now, the time and a status.
-* **Grid:** only the columns it has cells in, with a count of cells done.
+* **Grid:** the whole t row (L=2 to 15) like any test run, with only its own cells lit, and a count of cells done.
 * **Left out:** node action marks, the peak band, survivor marks and event counts.\
   They belong to a search.
 
