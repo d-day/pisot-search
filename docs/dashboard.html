@@ -218,7 +218,7 @@
   .heat-legend{display:flex;flex-wrap:wrap;gap:5px 12px;align-items:center;font-size:11.5px;color:#8d9cbd;margin-bottom:9px}
   .heat-legend .li{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
   .heat-legend .sw{width:12px;height:12px;border-radius:3px;display:inline-block;text-align:center;font-size:9px;font-weight:700;line-height:12px;flex:none}
-  .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}.sw.local{background:#a78bfa}
+  .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}.sw.local{background:#a78bfa}.sw.ora{background:#fb7185}.sw.ora3{background:#e879f9}.sw.oras3{background:#e11d48}
   .sw.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24;color:#fbbf24}.sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}.heat-legend .emoji-fixed{display:inline-block;width:12px;min-width:12px;max-width:12px;text-align:center;overflow:hidden}
   .quad-note{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;white-space:nowrap;color:#5f6f94}
   .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 46px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed var(--rc);outline-offset:-1px;border-radius:7px;background:color-mix(in srgb,var(--rc) 6%,transparent)}.heat-row.test-row::before{background:var(--rc)}.heat-row.test-row .rowpct{padding-right:6px}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
@@ -253,10 +253,15 @@
   .hquad.active-aws2{background:#f5a623;box-shadow:0 0 9px rgba(245,166,35,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-aws3{background:#ea580c;box-shadow:0 0 9px rgba(234,88,12,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-ora{background:#fb7185;box-shadow:0 0 9px rgba(251,113,133,.65);animation:heatPulse 3.4s ease-in-out infinite}
+  .hquad.active-ora-e3{background:#e879f9;box-shadow:0 0 9px rgba(232,121,249,.65);animation:heatPulse 3.4s ease-in-out infinite}
+  .hquad.active-ora-s3{background:#e11d48;box-shadow:0 0 9px rgba(225,29,72,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-local{background:#a78bfa;box-shadow:0 0 9px rgba(167,139,250,.65);animation:heatPulse 3.4s ease-in-out infinite}
-  /* Five markers (the local PC is on the page) in the width of four. */
+  /* Five markers in the width of four. */
   .action-slots.five{grid-template-columns:repeat(5,13px)}.action-slots.five .action-slot,.action-slots.five .action-slot span{width:13px;min-width:13px;max-width:13px}.action-slots.five .action-slot{font-size:10.5px}
   @media(max-width:640px){.action-slots.five{grid-template-columns:repeat(5,11px)}.action-slots.five .action-slot,.action-slots.five .action-slot span{width:11px;min-width:11px;max-width:11px}.action-slots.five .action-slot{font-size:9px}}
+  /* Six to eight markers (Oracle nodes are live): two rows of --cols at full size. */
+  .action-slots.many{grid-template-columns:repeat(var(--cols,4),17px);width:auto;min-width:0;max-width:none}
+  @media(max-width:640px){.action-slots.many{grid-template-columns:repeat(var(--cols,4),10px);width:auto;min-width:0;max-width:none}}
   @keyframes heatPulse{50%{opacity:.55}}
   .hcell .x{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;color:#c7d2ea;text-shadow:0 1px 4px #000;pointer-events:none}
   .peak-caption{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#2ee6a8;opacity:.85;text-align:center;margin-top:8px}.event-key{display:flex;flex-wrap:wrap;justify-content:center;gap:3px 11px;margin-top:7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.35;color:#8d9cbd}.event-key .ev{white-space:nowrap}.event-key .emo{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-3px;font-size:13px;line-height:1}.event-key b{color:#c4d2ee}
@@ -466,6 +471,9 @@
       <span class="li" title="Active: running on AWS-E2 now"><span class="sw aws2"></span>E2</span>
       <span class="li" title="Active: running on AWS-W2 now"><span class="sw aws3"></span>W2</span>
       <span id="heatLegLocal" class="li hidden" title="Active: running on the local PC now"><span class="sw local"></span>LOCAL</span>
+      <span id="heatLegOraE5" class="li hidden" title="Active: running on the Oracle E5 node now"><span class="sw ora"></span>O-E5</span>
+      <span id="heatLegOraE3" class="li hidden" title="Active: running on the Oracle E3 node now"><span class="sw ora3"></span>O-E3</span>
+      <span id="heatLegOraS3" class="li hidden" title="Active: running on the Oracle Standard3 node now"><span class="sw oras3"></span>O-S3</span>
       <span class="li" title="Survivor neither EMPTY nor FOUND; blocks certification"><span class="sw undspot"></span>undecided</span>
       <span class="li" title="⏱️ = hit max LLL budget"><span class="sw hardspot"></span>max-budget</span>
       <span class="li" title="Test/speculative run; never certifies"><span class="sw test"></span>test</span>
@@ -1401,10 +1409,8 @@ function checkpointRows(tasks, program = false) {
     </div>`;
   }).join('');
 }
-let localShown = false;  // the local PC is on the page: set by renderAll
 function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   const local = runningLocal(localFeed);
-  localShown = !!local;
   // The LOC column always stands (dimmed when the PC is idle); the rest of
   // the PC's marks appear only while a run is going on it.
   for (const id of ['pillLocal', 'legLocalItem', 'heatLegLocal'])
@@ -1665,17 +1671,23 @@ const HEAT_ROOT_COORD = {
 const rootCoordClosed = (t, L, q) => (HEAT_ROOT_COORD[`${t}|${q}`] || []).includes(L);
 document.getElementById('heatRc').addEventListener('change', e =>
   document.querySelector('.heat-card').classList.toggle('rc-off', !e.target.checked));
+const ORA_MARK = { 'ORA-E5': { cls: 'active-ora', color: '#fb7185' },
+  'ORA-E3': { cls: 'active-ora-e3', color: '#e879f9' },
+  'ORA-S3': { cls: 'active-ora-s3', color: '#e11d48' } };
+// Legend entries for the Oracle nodes, drawn only while the node is live.
+const ORA_LEGEND = [['heatLegOraE5', 'ORA-E5'], ['heatLegOraE3', 'ORA-E3'], ['heatLegOraS3', 'ORA-S3']];
 const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
   'AWS-E1':{name:'AWS-E1',cls:'active-aws1',color:'#fbbf24'},
   'AWS-E2':{name:'AWS-E2',cls:'active-aws2',color:'#f5a623'},
   'AWS-W2':{name:'AWS-W2',cls:'active-aws3',color:'#ea580c'},
   'LOCAL':{name:'LOCAL',cls:'active-local',color:'#a78bfa'},
-  // Oracle nodes color their cells but have no marker slot (not in HEAT_NODE_ORDER).
-  ...Object.fromEntries(DEFAULT_ORA_LIST.map(x => [x.tag, { name: x.tag, cls: 'active-ora', color: '#fb7185' }])) };
-const HEAT_NODE_ORDER = ['GCP', 'AWS-E1', 'AWS-E2', 'AWS-W2', 'LOCAL'];
-// One status marker per node, in this order: adding a node here (and to
-// HEAT_CLUSTER) adds its marker to every row. LOCAL is last and has one only
-// while the local PC is on the page.
+  // Oracle: one rose family, each burst node its own shade so a marker and its cells
+  // can be told apart from the others (E5 rose, E3 fuchsia, Standard3 crimson).
+  // ORA-1 and ORA-A1 are example nodes nobody deploys: they keep the plain rose.
+  ...Object.fromEntries(DEFAULT_ORA_LIST.map(x => [x.tag, { name: x.tag, ...(ORA_MARK[x.tag] || ORA_MARK['ORA-E5']) }])) };
+// One status marker per node, in this order. A marker is drawn only while its node
+// is live (heatLiveTags), so the row shows what is working now, not what could.
+const HEAT_NODE_ORDER = ['GCP', 'AWS-E1', 'AWS-E2', 'AWS-W2', 'LOCAL', ...DEFAULT_ORA_LIST.map(x => x.tag)];
 const HEAT_SLOT_COLORS = HEAT_NODE_ORDER.map(tag => HEAT_CLUSTER[tag].color);
 // Contract with watch_status.ACTION_NAMES / normalize_shadow_action.
 // CI checks this key has exactly the actions clusters can emit.
@@ -1993,15 +2005,26 @@ function testBoxHtml(run, headHtml, linesHtml) {
     (program ? '' : `<div class="event-key">${eventKeyHtml(run.feeds, 'this test only', 'Events of this test run since its watchers started')}</div>`) +
     '</section>';
 }
+// The nodes that are live as the page was last drawn: only these get a marker.
+let heatLiveTags = new Set();
+// Up to 4 markers fit the label in one row at full size, 5 in a narrower one, and
+// more go on two rows of at most 4 (so 6 to 8 markers cost one extra line of height).
+function heatSlotLayout(n) {
+  return n <= 4 ? { cls: '', cols: 4 } : n === 5 ? { cls: ' five', cols: 5 } : { cls: ' many', cols: Math.ceil(n / 2) };
+}
 function heatActionSlotHtml(mode, t) {
-  const colors = HEAT_SLOT_COLORS.slice(0, HEAT_NODE_ORDER.length - (localShown ? 0 : 1));
-  return `<span class="action-slots${localShown ? ' five' : ''}" aria-label="in-flight node actions">` +
-    colors.map((color, node) => {
+  const nodes = HEAT_NODE_ORDER.map((tag, node) => ({ tag, node, color: HEAT_SLOT_COLORS[node] }))
+    // A marker whose event is still showing stays until it fades, even if its node just went quiet.
+    .filter(x => heatLiveTags.has(x.tag) || heatActionActive.has(`${mode}|${t}|${x.node}`));
+  if (!nodes.length) return '';
+  const lay = heatSlotLayout(nodes.length);
+  return `<span class="action-slots${lay.cls}" style="--cols:${lay.cols}" data-slots="${nodes.length}" aria-label="in-flight node actions">` +
+    nodes.map(({ node, color, tag }) => {
       const ev = heatActionActive.get(`${mode}|${t}|${node}`);
       const emoji = ev ? (ACTION_EMOJI[ev.action] || '') : '';
       return `<span class="action-slot" style="--slot:${color}" ` +
-        `data-action-slot="${mode}|${t}|${node}" ` +
-        `title="${actionTip(ev)}"><span class="${ev ? 'pop' : ''}">${emoji}</span></span>`;
+        `data-action-slot="${mode}|${t}|${node}" data-node="${tag}" ` +
+        `title="${tag}: ${actionTip(ev)}"><span class="${ev ? 'pop' : ''}">${emoji}</span></span>`;
     }).join('') + '</span>';
 }
 function updateHeatActionSlot(key) {
@@ -2069,6 +2092,9 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     ...((ora && ora._feeds) || []),
     ...(local ? [{ tag: 'LOCAL', data: local }] : []),
   ].filter(feed => feed.data);
+  heatLiveTags = new Set(feeds.filter(feed => isLive(feed.data)).map(feed => feed.tag));
+  for (const [id, tag] of ORA_LEGEND)
+    document.getElementById(id).classList.toggle('hidden', !heatLiveTags.has(tag));
   const expectedFound = feeds.some(feed =>
     (feed.data.valid_cells || []).some(isExpectedWitness));
   const proofFeeds = feeds.filter(feed => heatFeedMode(feed.data) === 'proof');
