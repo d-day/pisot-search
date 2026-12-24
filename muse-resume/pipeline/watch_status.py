@@ -1018,9 +1018,10 @@ def _test_run_state():
     for a in work['active_tasks']:
         a['test_run'] = TEST_RUN_ID
 
-    # A certificate check names the cells whose group failed: drawn red.
-    stages = _test_stages() if run.get('work') == 'certs' else None
+    # A certificate check, a recheck, or a program run, names the cells that failed: drawn red.
+    stages = _test_stages() if run.get('work') in ('certs', 'program', 'recheck') else None
     failed = set((stages or {}).get('failed_cells') or ())
+    recheck = run.get('work') == 'recheck'
     by_t = {}
     for k in keys:
         by_t.setdefault(k[1], set()).add(k)
@@ -1033,6 +1034,8 @@ def _test_run_state():
             for delta in (0, 1):
                 cells[f'{case}{delta}'] = ''.join(
                     'x' if (case, t, delta, L) not in by_t[t]
+                    # a recheck cell with a failed group has no results row, so it is never in done
+                    else 'f' if recheck and f'{case}|{t}|{delta}|{L}' in failed
                     else 'p' if (case, t, delta, L) not in done
                     else 'f' if f'{case}|{t}|{delta}|{L}' in failed else 'd'
                     for L in GRID_L)
@@ -1058,9 +1061,11 @@ def _test_run_state():
             'searcher': run.get('searcher'), 'verifier': run.get('verifier'),
             'started_ts': run.get('started_ts'),
             # 'survivors' for a checker run (check_run.py), 'certs' for a
-            # certificate check (certcheck_run.py), and its totals.
+            # certificate check (certcheck_run.py), and its totals. 'recheck' for the exact recheck of saved
+            # certificates (recheck_run.py), likewise with totals. 'program' for a program job
+            # (cluster/node/program_job.py) whose program writes its own cells and steps.
             'work': run.get('work'),
-            'stages': _test_stages() if run.get('work') in ('survivors', 'certs') else None,
+            'stages': _test_stages() if run.get('work') in ('survivors', 'certs', 'program', 'recheck') else None,
             'caps_mode': run.get('caps_mode'),
             'sub_timeout': run.get('sub_timeout'),
             'git_sha': (run.get('git_sha') or '')[:12] or None,

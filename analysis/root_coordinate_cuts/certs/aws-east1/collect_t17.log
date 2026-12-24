@@ -1,0 +1,7 @@
+jobs 120 (errors 3), leaves 624829, solves 917253, CPU-s 70356; fallback: 748 retried, 715 excluded
+claims 43
+L=8 B1: A_1 alive 231 ->  19   (mask, A_1) pairs 1848 ->   27   surviving A_1: 41..58,230
+L=8 B0: A_1 alive 223 ->  13   (mask, A_1) pairs 1784 ->   21   surviving A_1: 49..50,52..61,63
+L=8 A1: A_1 alive 223 ->  11   (mask, A_1) pairs 1784 ->   11   surviving A_1: 49..50,52,56..62,67
+L=8 A0: A_1 alive 215 ->  13   (mask, A_1) pairs 1720 ->   13   surviving A_1: 57..58,60..70
+TOTAL A_1 alive 892 -> 56;  (mask, A_1) pairs 7136 -> 72

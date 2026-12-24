@@ -1,0 +1,83 @@
+  window t=14 A0 L=9: A_1 68..251, all 8 masks covered: CLOSED
+  window t=14 A0 L=8: A_1 57..223, all 8 masks covered: CLOSED
+  window t=14 A0 L=7: A_1 46..195, OPEN: 1 (mask, A_1) branches not covered, A_1 values 46; masks with a gap: 0
+  window t=14 A0 L=6: A_1 37..167, OPEN: 5 (mask, A_1) branches not covered, A_1 values 39..43; masks with a gap: 0
+  window t=14 A0 L=5: A_1 28..139, OPEN: 12 (mask, A_1) branches not covered, A_1 values 30..36; masks with a gap: 0,1
+  window t=14 A0 L=4: A_1 21..111, OPEN: 14 (mask, A_1) branches not covered, A_1 values 21..29; masks with a gap: 0,1
+  window t=14 A0 L=3: A_1 14..83, OPEN: 13 (mask, A_1) branches not covered, A_1 values 15..21; masks with a gap: 0,1,2,3
+  window t=14 A0 L=2: A_1 9..55, OPEN: 7 (mask, A_1) branches not covered, A_1 values 10..13; masks with a gap: 0,1,2
+  window t=14 A1 L=9: A_1 59..251, all 8 masks covered: CLOSED
+  window t=14 A1 L=8: A_1 49..223, all 8 masks covered: CLOSED
+  window t=14 A1 L=7: A_1 39..195, all 8 masks covered: CLOSED
+  window t=14 A1 L=6: A_1 31..167, OPEN: 8 (mask, A_1) branches not covered, A_1 values 35..39; masks with a gap: 0,2
+  window t=14 A1 L=5: A_1 23..139, OPEN: 36 (mask, A_1) branches not covered, A_1 values 26..35; masks with a gap: 0,1,2,3,4,5
+  window t=14 A1 L=4: A_1 17..111, OPEN: 54 (mask, A_1) branches not covered, A_1 values 17..29,33; masks with a gap: 0,1,2,3,4,5,6
+  window t=14 A1 L=3: A_1 11..83, OPEN: 48 (mask, A_1) branches not covered, A_1 values 12..22; masks with a gap: 0,1,2,3,4,5,7
+  window t=14 A1 L=2: A_1 7..55, OPEN: 26 (mask, A_1) branches not covered, A_1 values 8..13; masks with a gap: 0,1,2,3,4,5,7
+  window t=14 B0 L=9: A_1 59..251, all 8 masks covered: CLOSED
+  window t=14 B0 L=8: A_1 49..223, all 8 masks covered: CLOSED
+  window t=14 B0 L=7: A_1 39..195, all 8 masks covered: CLOSED
+  window t=14 B0 L=6: A_1 31..167, OPEN: 4 (mask, A_1) branches not covered, A_1 values 34..37; masks with a gap: 0
+  window t=14 B0 L=5: A_1 23..139, OPEN: 13 (mask, A_1) branches not covered, A_1 values 25..31; masks with a gap: 0,2
+  window t=14 B0 L=4: A_1 17..111, OPEN: 13 (mask, A_1) branches not covered, A_1 values 18..24; masks with a gap: 0,2
+  window t=14 B0 L=3: A_1 11..83, OPEN: 13 (mask, A_1) branches not covered, A_1 values 12..17; masks with a gap: 0,1,2,3
+  window t=14 B0 L=2: A_1 7..55, OPEN: 4 (mask, A_1) branches not covered, A_1 values 8..9; masks with a gap: 0,2
+  window t=14 B1 L=9: A_1 50..251, all 8 masks covered: CLOSED
+  window t=14 B1 L=8: A_1 41..223, all 8 masks covered: CLOSED
+  window t=14 B1 L=7: A_1 32..195, all 8 masks covered: CLOSED
+  window t=14 B1 L=6: A_1 25..167, OPEN: 2 (mask, A_1) branches not covered, A_1 values 31..32; masks with a gap: 0
+  window t=14 B1 L=5: A_1 18..139, OPEN: 13 (mask, A_1) branches not covered, A_1 values 22..28; masks with a gap: 0,4
+  window t=14 B1 L=4: A_1 13..111, OPEN: 32 (mask, A_1) branches not covered, A_1 values 13,15..23; masks with a gap: 0,1,2,4,5,6
+  window t=14 B1 L=3: A_1 8..83, OPEN: 32 (mask, A_1) branches not covered, A_1 values 10..17; masks with a gap: 0,1,2,4,5,6
+  window t=14 B1 L=2: A_1 5..55, OPEN: 25 (mask, A_1) branches not covered, A_1 values 6..11; masks with a gap: 0,1,2,3,4,5,7
+  window t=15 A0 L=9: A_1 68..269, all 8 masks covered: CLOSED
+  window t=15 A0 L=8: A_1 57..239, all 8 masks covered: CLOSED
+  window t=15 A0 L=7: A_1 46..209, OPEN: 7 (mask, A_1) branches not covered, A_1 values 49..55; masks with a gap: 0
+  window t=15 A1 L=9: A_1 59..269, all 8 masks covered: CLOSED
+  window t=15 A1 L=8: A_1 49..239, all 8 masks covered: CLOSED
+  window t=15 A1 L=7: A_1 39..209, OPEN: 1 (mask, A_1) branches not covered, A_1 values 46; masks with a gap: 0
+  window t=15 B0 L=9: A_1 59..269, all 8 masks covered: CLOSED
+  window t=15 B0 L=8: A_1 49..239, all 8 masks covered: CLOSED
+  window t=15 B0 L=7: A_1 39..209, OPEN: 2 (mask, A_1) branches not covered, A_1 values 44..45; masks with a gap: 0
+  window t=15 B1 L=9: A_1 50..269, all 8 masks covered: CLOSED
+  window t=15 B1 L=8: A_1 41..239, all 8 masks covered: CLOSED
+  window t=15 B1 L=7: A_1 32..209, all 8 masks covered: CLOSED
+  window t=16 A0 L=11: A_1 94..351, all 8 masks covered: CLOSED
+  window t=16 A0 L=10: A_1 81..319, all 8 masks covered: CLOSED
+  window t=16 A0 L=9: A_1 68..287, all 8 masks covered: CLOSED
+  window t=16 A0 L=8: A_1 57..255, OPEN: 7 (mask, A_1) branches not covered, A_1 values 57..58,61..63,66,69; masks with a gap: 0
+  window t=16 A0 L=7: A_1 46..223, OPEN: 16 (mask, A_1) branches not covered, A_1 values 46..57; masks with a gap: 0,1
+  window t=16 A1 L=11: A_1 83..351, all 8 masks covered: CLOSED
+  window t=16 A1 L=10: A_1 71..319, all 8 masks covered: CLOSED
+  window t=16 A1 L=9: A_1 59..287, OPEN: 2 (mask, A_1) branches not covered, A_1 values 59,62; masks with a gap: 4
+  window t=16 A1 L=8: A_1 49..255, OPEN: 4 (mask, A_1) branches not covered, A_1 values 49..50,61; masks with a gap: 0,4
+  window t=16 A1 L=7: A_1 39..223, OPEN: 30 (mask, A_1) branches not covered, A_1 values 39..41,43..54,57; masks with a gap: 0,1,2,4
+  window t=16 B0 L=11: A_1 83..351, all 8 masks covered: CLOSED
+  window t=16 B0 L=10: A_1 71..319, all 8 masks covered: CLOSED
+  window t=16 B0 L=9: A_1 59..287, all 8 masks covered: CLOSED
+  window t=16 B0 L=8: A_1 49..255, OPEN: 2 (mask, A_1) branches not covered, A_1 values 49..50; masks with a gap: 0
+  window t=16 B0 L=7: A_1 39..223, OPEN: 22 (mask, A_1) branches not covered, A_1 values 39..53; masks with a gap: 0,2
+  window t=16 B1 L=11: A_1 72..351, all 8 masks covered: CLOSED
+  window t=16 B1 L=10: A_1 61..319, all 8 masks covered: CLOSED
+  window t=16 B1 L=9: A_1 50..287, OPEN: 1 (mask, A_1) branches not covered, A_1 values 50; masks with a gap: 0
+  window t=16 B1 L=8: A_1 41..255, all 8 masks covered: CLOSED
+  window t=16 B1 L=7: A_1 32..223, OPEN: 28 (mask, A_1) branches not covered, A_1 values 32..33,36..50,57; masks with a gap: 0,4
+  window t=17 A0 L=11: A_1 94..373, OPEN: 3 (mask, A_1) branches not covered, A_1 values 94..96; masks with a gap: 0
+  window t=17 A0 L=10: A_1 81..339, all 8 masks covered: CLOSED
+  window t=17 A0 L=9: A_1 68..305, OPEN: 4 (mask, A_1) branches not covered, A_1 values 68..70,275; masks with a gap: 4
+  window t=17 A0 L=8: A_1 57..271, OPEN: 13 (mask, A_1) branches not covered, A_1 values 57..58,60..70; masks with a gap: 0
+  window t=17 A0 L=7: A_1 46..237, OPEN: 392 (mask, A_1) branches not covered, A_1 values 46..237; masks with a gap: 0,1,2,4
+  window t=17 A1 L=11: A_1 83..373, all 8 masks covered: CLOSED
+  window t=17 A1 L=10: A_1 71..339, OPEN: 1 (mask, A_1) branches not covered, A_1 values 308; masks with a gap: 3
+  window t=17 A1 L=9: A_1 59..305, OPEN: 10 (mask, A_1) branches not covered, A_1 values 59..63; masks with a gap: 0,2,6
+  window t=17 A1 L=8: A_1 49..271, OPEN: 11 (mask, A_1) branches not covered, A_1 values 49..50,52,56..62,67; masks with a gap: 0
+  window t=17 A1 L=7: A_1 39..237, OPEN: 1401 (mask, A_1) branches not covered, A_1 values 39..237; masks with a gap: 0,1,2,3,4,5,6,7
+  window t=17 B0 L=11: A_1 83..373, all 8 masks covered: CLOSED
+  window t=17 B0 L=10: A_1 71..339, all 8 masks covered: CLOSED
+  window t=17 B0 L=9: A_1 59..305, OPEN: 6 (mask, A_1) branches not covered, A_1 values 59..61; masks with a gap: 0,4
+  window t=17 B0 L=8: A_1 49..271, OPEN: 21 (mask, A_1) branches not covered, A_1 values 49..50,52..61,63; masks with a gap: 0,2,4
+  window t=17 B1 L=11: A_1 72..373, all 8 masks covered: CLOSED
+  window t=17 B1 L=10: A_1 61..339, OPEN: 4 (mask, A_1) branches not covered, A_1 values 61..63,306; masks with a gap: 0,4
+  window t=17 B1 L=9: A_1 50..305, OPEN: 2 (mask, A_1) branches not covered, A_1 values 50..51; masks with a gap: 0
+  window t=17 B1 L=8: A_1 41..271, OPEN: 27 (mask, A_1) branches not covered, A_1 values 41..58,230; masks with a gap: 0,4,6
+WINDOW REPORT from logs: 36 windows CLOSED, 46 OPEN (checker of THIS tree: sha256 d3a50173df9b0bb3ebcde9df332ef801a54feeded8c5ad5c56ffde6373cabc53; the logs name their own)

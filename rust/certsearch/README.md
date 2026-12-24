@@ -6,9 +6,19 @@ writes count, and only after a checker has accepted them. It was written by the 
 derivation, the Python search and both checkers, so nothing here is a model-independent review. A
 second reviewer (hard-opus or ASTRA) is still needed before any result becomes a cap.
 
-Result in one line: the real-unit gate passes at all 937 units (0 excluded, 0 killed), the search
-reproduces every exclusion of the Python search on the samples below, both checkers accept all of
-its output, and one node costs about 4.5 ms against 30 ms in Python.
+Result in one line (by-hand runs on a laptop, not yet test runs): the real-unit gate passes at all 937
+units (0 excluded, 0 killed). The search reproduced every exclusion of the Python search on the samples
+below, and both checkers accepted its output, but those comparisons were made before speed changes 15
+to 18 and leaf mode has not been run since the Newton loop changed. One node costs about 4.5 ms on the
+laptop; the "about 30 ms" for Python is a figure from the brief, not measured here.
+
+**Independent code review (2026-12-24, an Opus subagent, not the author).** It found no route by which
+the search makes an exclusion count without the exact checker: an unsound float exclusion can only
+cause a loud UNCOVERED in `certify2.py`, never a silent cover. It also found things to fix before this
+becomes the default generator: the drivers leave partial files after a crash and are not killed with
+their `certsearch` processes, `redo_errors.py` would mix the two engines, the gate never exercises the
+exact judge, and the claims have not been compared against Python's. `certify2.py` stays the final
+checker. The mathematics of the derivation and of `certcheck` still need ASTRA.
 
 Nothing in `pisot-search` was changed. No batch was run and no node was started. Everything below
 ran in WSL on the laptop.

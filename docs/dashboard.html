@@ -172,7 +172,9 @@
   .waiting-badge { border: 1px solid #64748b; background: rgba(100, 116, 139, 0.16); color: #cbd5e1; border-radius: 999px; padding: 0 7px; white-space: nowrap; }
   .tag-short { display: none; }
   @media (max-width: 560px) {
-    .task-row { grid-template-columns: 36px 1fr 98px; gap: 6px; padding: 6px 4px; }
+    .task-row { grid-template-columns: 36px minmax(0, 1fr) 98px; gap: 6px; padding: 6px 4px; }
+    .task-row > div { min-width: 0; }
+    .waiting-badge { display: inline-block; max-width: 100%; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
     .tag-full, .task-lbl, .task-nodes, .task-subtasks { display: none; }
     .tag-short { display: inline-block; }
   }
@@ -213,23 +215,26 @@
   .heat-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:6px 16px;margin-bottom:14px}
   .heat-head h2{font-size:15px;font-weight:650}
   .heat-hint{font-family:ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;color:#5f6f94}
-  .heat-legend{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;font-size:12px;color:#8d9cbd;margin-bottom:12px}
-  .heat-legend .li{display:inline-flex;align-items:center;gap:7px}
-  .heat-legend .sw{width:14px;height:14px;border-radius:4px;display:inline-block;text-align:center;font-size:10px;font-weight:700;line-height:14px}
+  .heat-legend{display:flex;flex-wrap:wrap;gap:5px 12px;align-items:center;font-size:11.5px;color:#8d9cbd;margin-bottom:9px}
+  .heat-legend .li{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+  .heat-legend .sw{width:12px;height:12px;border-radius:3px;display:inline-block;text-align:center;font-size:9px;font-weight:700;line-height:12px;flex:none}
   .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}.sw.local{background:#a78bfa}
-  .sw.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24;color:#fbbf24}.sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}.heat-legend .emoji-fixed{display:inline-block;width:14px;min-width:14px;max-width:14px;text-align:center;overflow:hidden}
-  .quad-note{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:#5f6f94}
-  .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 86px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed var(--rc);outline-offset:-1px;border-radius:7px;background:color-mix(in srgb,var(--rc) 6%,transparent)}.heat-row.test-row::before{background:var(--rc)}.heat-row.test-row .rowpct{padding-right:6px}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
+  .sw.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24;color:#fbbf24}.sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}.heat-legend .emoji-fixed{display:inline-block;width:12px;min-width:12px;max-width:12px;text-align:center;overflow:hidden}
+  .quad-note{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;white-space:nowrap;color:#5f6f94}
+  .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 46px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed var(--rc);outline-offset:-1px;border-radius:7px;background:color-mix(in srgb,var(--rc) 6%,transparent)}.heat-row.test-row::before{background:var(--rc)}.heat-row.test-row .rowpct{padding-right:6px}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
   .colhead,.corner,.donehead{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#5f6f94;padding:2px 0 4px;text-align:center}
   .corner{text-align:left}.donehead{text-align:right}
+  .heat-row.program{grid-template-columns:80px repeat(var(--cols),minmax(0,48px)) minmax(46px,1fr)}
+  @media(max-width:640px){.heat-row.program{grid-template-columns:46px repeat(var(--cols),minmax(0,40px)) minmax(40px,1fr)}}
   .colhead.peak{color:#2ee6a8;font-weight:700;border-top:2px solid rgba(46,230,168,.55)}
   .rowlabel{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#c4d2ee;line-height:1.25;align-self:center;min-width:0;padding-left:6px}.rowlabel .cert{display:block;font-size:8.5px;font-weight:800;letter-spacing:.04em;color:#4ade80;margin-top:2px;white-space:nowrap}.emoji-fixed{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-2px;font-size:14px;line-height:1}.action-slots{display:grid;grid-template-columns:repeat(4,17px);gap:2px;margin-top:3px;width:74px;min-width:74px;max-width:74px}.action-slot{width:17px;min-width:17px;max-width:17px;height:17px;display:flex;align-items:center;justify-content:center;border-radius:4px;background:rgba(15,23,42,.72);border:1px solid rgba(51,65,85,.65);border-bottom:2px solid var(--slot);font-size:14px;line-height:1;overflow:hidden}.action-slot span{display:block;width:17px;min-width:17px;max-width:17px;text-align:center;overflow:hidden;opacity:1;transform:scale(1.12);transition:opacity 1.1s ease,transform 1.1s ease}.action-slot span.pop{animation:heatActionPop .16s ease-out}.action-slot span.fade{opacity:0;transform:scale(.88)}@keyframes heatActionPop{from{transform:scale(1.45)}to{transform:scale(1.12)}}
   .exp-star{color:#fbbf24}.rowlabel .exp-sub{color:#fbbf24}.rowlabel small{display:block;font-size:10.5px;color:#5f6f94}.rowlabel .test-label{display:flex;justify-content:space-between;align-items:center;width:74px;max-width:100%}.test-tag{color:var(--rc);font-size:9px;font-weight:800;letter-spacing:.04em;border:1px dashed var(--rc);border-radius:3px;padding:0 3px;text-align:right;white-space:nowrap}
   .test-box{border-color:color-mix(in srgb,var(--rc) 45%,transparent);border-left:3px solid var(--rc)}.test-box .test-name{color:var(--rc);font-weight:700}.test-box .heat-grid{margin-bottom:10px}.test-box .task-list{color:var(--muted);font-size:.82rem}.test-box .event-key{border-top:1px solid #1f2b4d;margin-top:10px;padding-top:9px}
+  .test-note{font-size:.8rem;color:var(--muted);line-height:1.45;margin:2px 0 10px}.test-note b{color:#c4d2ee;font-weight:600}
   .test-info{display:flex;flex-wrap:wrap;gap:5px 7px;margin:2px 0 10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#a9b7d6}.test-info span{border:1px solid #26345c;border-radius:6px;padding:2px 8px;background:#0e1528}
   .test-info .kind{border-color:var(--rc);color:var(--rc);font-weight:700}.test-info button{font:inherit;border:1px dashed var(--rc);border-radius:6px;padding:2px 8px;background:none;color:var(--rc);cursor:help}
   #heatTooltip.about{max-width:min(400px,calc(100vw - 16px));font-family:inherit;font-size:12.5px;line-height:1.5}#heatTooltip.about p{margin:6px 0 0}#heatTooltip.about b{color:#e7edf9}#heatTooltip.about h4{margin:10px 0 0;font-size:12px;color:var(--rc,#22d3ee)}#heatTooltip.about h4+p{margin-top:1px}#heatTooltip.about .facts{margin-top:10px;padding-top:7px;border-top:1px solid #26345c;color:#8d9cbd;font-size:11.5px}
-  .rowpct{font-family:ui-monospace,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;font-size:12px;color:#8d9cbd;text-align:right;align-self:center;line-height:1.25;white-space:nowrap}.rowpct .pct{display:block}.rowpct .pct.full{color:#2ee6a8;font-weight:700}.rowpct .undecided{display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;color:#5eead4;font-weight:800}.undbox{display:inline-block;width:12px;height:12px;border-radius:3px;background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}
+  .rowpct{font-family:ui-monospace,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;font-size:12px;color:#8d9cbd;text-align:right;align-self:center;line-height:1.25;white-space:nowrap}.rowpct .pct{display:block}.rowpct .pct.full{color:#2ee6a8;font-weight:700}.rowpct .undecided{display:inline-flex;align-items:center;justify-content:flex-end;gap:3px;color:#5eead4;font-weight:800}.undbox{display:inline-block;width:10px;height:10px;border-radius:3px;background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}
   .hcell{position:relative;width:100%;min-width:0;aspect-ratio:1.12;padding:2px;overflow:hidden;border:1px solid transparent;border-radius:7px;background:transparent;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:2px;cursor:pointer}
   .hcell.peak{background:rgba(46,230,168,.07);border-color:rgba(46,230,168,.16)}
   .hcell:hover,.hcell.selected{border-color:#38bdf8;background:rgba(56,189,248,.10)}
@@ -238,7 +243,7 @@
   .hquad.done{background:linear-gradient(145deg,#3df0b4,#1db982)}.hquad.cert{background:#14532d}.hquad.cert2{background:#166534}.hquad.undspot{background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}.hquad.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}
   .hquad.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24}.hquad.pending{background:#263354;box-shadow:inset 0 0 0 1px #232f52}
   .hquad.faint{box-shadow:inset 0 0 0 1px rgba(38,51,84,.6)}
-  .stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:8px;margin:2px 0 12px}.stage{background:#0e1528;border:1px solid #26345c;border-radius:8px;padding:8px 10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#8d9cbd}.stage b{display:block;font-size:17px;color:#e7edf9;margin:2px 0}.stage em{font-style:normal;color:#2ee6a8}.stage.hot{border-color:#fbbf24}.stage.hot b,.stage.hot em{color:#fbbf24}.stage.bad{border-color:#f87171}.stage.bad b,.stage.bad em{color:#f87171}
+  .stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:8px;margin:2px 0 12px}.stage{background:#0e1528;border:1px solid #26345c;border-radius:8px;padding:8px 10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#8d9cbd}.stage b{display:block;font-size:17px;color:#e7edf9;margin:2px 0}.stage em{font-style:normal;color:#2ee6a8}.stage.long b{font-size:13px;overflow-wrap:anywhere}.stage.hot{border-color:#fbbf24}.stage.hot b,.stage.hot em{color:#fbbf24}.stage.bad{border-color:#f87171}.stage.bad b,.stage.bad em{color:#f87171}
   .test-box .how{display:block;color:#8d9cbd;font-weight:400;font-size:.7rem}
   .hquad.excluded{background:repeating-linear-gradient(45deg,#333c57 0 4px,#2a3350 4px 8px)}
   .hquad.failed{background:#dc2626;box-shadow:inset 0 0 0 1px #fca5a5}
@@ -256,7 +261,7 @@
   .peak-caption{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#2ee6a8;opacity:.85;text-align:center;margin-top:8px}.event-key{display:flex;flex-wrap:wrap;justify-content:center;gap:3px 11px;margin-top:7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.35;color:#8d9cbd}.event-key .ev{white-space:nowrap}.event-key .emo{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-3px;font-size:13px;line-height:1}.event-key b{color:#c4d2ee}
   .cell-detail{background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:11px 14px;margin-top:12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.7;color:#c4d2ee;min-height:44px}
   #heatTooltip{position:fixed;z-index:50;pointer-events:none;background:#0d1428;border:1px solid #2a3a66;border-radius:10px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.65;color:#c4d2ee;box-shadow:0 12px 32px rgba(0,0,0,.55);max-width:280px;opacity:0;transition:opacity .12s}
-  @media(max-width:640px){.heat-card{padding:14px 12px}.heat-row{grid-template-columns:68px repeat(14,minmax(0,1fr)) 64px;gap:2px}.rowlabel{font-size:11px;padding-left:5px}.rowlabel small{display:none}.rowlabel .cert{font-size:7.5px}.emoji-fixed{width:13px;min-width:13px;max-width:13px;font-size:12px}.action-slots{grid-template-columns:repeat(4,15px);gap:1px;width:63px;min-width:63px;max-width:63px}.action-slot{width:15px;min-width:15px;max-width:15px;height:15px;font-size:12px}.action-slot span{width:15px;min-width:15px;max-width:15px}.rowpct{font-size:10.5px}.event-key{font-size:9.5px;gap:3px 8px}.colhead{font-size:9.5px}.hcell{padding:1px;gap:1px;border-radius:4px}.hcell .x{font-size:11px}.quad-note{margin-left:0;width:100%}}
+  @media(max-width:640px){.heat-card{padding:14px 12px}.heat-row{grid-template-columns:46px repeat(14,minmax(0,1fr)) 40px;gap:2px}.heat-row.certified::before{width:5px;box-shadow:0 0 7px rgba(34,197,94,.85)}.rowlabel{font-size:11px;padding-left:8px}.rowlabel small{display:none}.rowlabel .cert-word{display:none}.rowlabel .cert{margin-top:1px}.rowlabel .cert .emoji-fixed{width:16px;min-width:16px;max-width:16px;font-size:14px}.emoji-fixed{width:13px;min-width:13px;max-width:13px;font-size:12px}.action-slots{grid-template-columns:repeat(4,10px);gap:1px;width:43px;min-width:43px;max-width:43px}.action-slot{width:10px;min-width:10px;max-width:10px;height:13px;font-size:9px}.action-slot span{width:10px;min-width:10px;max-width:10px}.rowpct{font-size:10.5px}.event-key{font-size:9.5px;gap:3px 8px}.colhead{font-size:9.5px}.hcell{padding:1px;gap:1px;border-radius:4px}.hcell .x{font-size:11px}.quad-note{margin-left:0;width:100%}.rowlabel{white-space:nowrap}.exp-star{display:inline}.heat-legend{gap:3px 8px;font-size:10px;margin-bottom:7px}.heat-legend .li{gap:3px}.heat-legend .sw{width:10px;height:10px;border-radius:3px;font-size:7.5px;line-height:10px}.heat-legend .emoji-fixed{width:10px;min-width:10px;max-width:10px;font-size:9px}.quad-note{font-size:10px}}
 
   /* ETA + cost by half-degree (mockup-exact) */
   .eta-card{background:linear-gradient(180deg,rgba(255,255,255,.025),transparent 40%) #111830;border:1px solid #1f2b4d;border-radius:14px;padding:18px;margin-bottom:12px}
@@ -350,7 +355,7 @@
       <div id="kpiSurvSub" class="kpi-sub">AM-GM · dead · valid</div>
     </div>
     <div class="card kpi" id="kpiCostCard" title="Modelled spend (elapsed x fixed $/h per node), not the bill">
-      <div class="kpi-label">Modelled Run Cost</div>
+      <div id="kpiCostLabel" class="kpi-label">Modelled Run Cost</div>
       <div id="kpiCost" class="kpi-val">—</div>
       <div id="kpiElapsed" class="kpi-sub">modelled, not billed</div>
     </div>
@@ -454,18 +459,18 @@
     <div class="heat-legend">
       <span class="li" title="Enumerated; not yet certified"><span class="sw done"></span>done</span>
       <span class="li" title="All cells recorded; every survivor EMPTY"><span class="sw cert"></span>CERTIFIED <span class="emoji-fixed">🔒</span></span>
-      <span class="li" title="Running on GCP now"><span class="sw gcp"></span>active · GCP</span>
-      <span class="li" title="Running on AWS-E1 now"><span class="sw aws1"></span>active · AWS-E1</span>
-      <span class="li" title="Running on AWS-E2 now"><span class="sw aws2"></span>active · AWS-E2</span>
-      <span class="li" title="Running on AWS-W2 now"><span class="sw aws3"></span>active · AWS-W2</span>
-      <span id="heatLegLocal" class="li hidden" title="Running on the local PC now"><span class="sw local"></span>active · LOCAL</span>
+      <span class="li" title="Active: running on GCP now"><span class="sw gcp"></span>GCP</span>
+      <span class="li" title="Active: running on AWS-E1 now"><span class="sw aws1"></span>E1</span>
+      <span class="li" title="Active: running on AWS-E2 now"><span class="sw aws2"></span>E2</span>
+      <span class="li" title="Active: running on AWS-W2 now"><span class="sw aws3"></span>W2</span>
+      <span id="heatLegLocal" class="li hidden" title="Active: running on the local PC now"><span class="sw local"></span>LOCAL</span>
       <span class="li" title="Survivor neither EMPTY nor FOUND; blocks certification"><span class="sw undspot"></span>undecided</span>
       <span class="li" title="⏱️ = hit max LLL budget"><span class="sw hardspot"></span>max-budget</span>
       <span class="li" title="Test/speculative run; never certifies"><span class="sw test"></span>test</span>
       <span class="li" title="Not started"><span class="sw pending"></span>pending</span>
-      <span class="li" title="Branch cap: no candidate possible; not enumerated"><span class="sw excluded">✕</span>excluded by branch caps</span>
-      <span class="li" title="Expected witness A17 δ1 L=1 · degree 38 · β≈3.001386942833"><span class="sw expected">★</span>expected witness (A17 δ1 L=1, degree 38)</span>
-      <span class="quad-note" title="Quadrant = case A/B × delta 0/1">each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1</span>
+      <span class="li" title="Excluded by branch caps: no candidate possible; not enumerated"><span class="sw excluded">✕</span>excluded</span>
+      <span class="li" title="Expected witness A17 δ1 L=1 · degree 38 · β≈3.001386942833"><span class="sw expected">★</span>★ witness A17δ1</span>
+      <span class="quad-note" title="Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">Aδ0·Aδ1 / Bδ0·Bδ1</span>
     </div>
     <div class="heat-grid" id="heatGrid" role="grid" aria-label="Coverage by half-degree t and L"></div>
     <div class="peak-caption" title="Peak-cost columns">▲ L = 4–7 is the peak-cost band — most of the remaining work lives in those four columns</div>
@@ -606,6 +611,8 @@ const DEFAULT_ORCH = 'https://pisot-search-status-773643949985.s3.us-east-2.amaz
 const params = new URLSearchParams(location.search);
 // The cost ledger's summary, beside the status feeds (cluster/cost.py report --publish).
 const COST_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'cost_summary.json');
+// What AWS and Google billed, daily totals (cluster/cost.py sync, docs/BILLED_COST.md).
+const BILLED_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_billed.json');
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
 
 // Provider on/off switches. Default: all on. The off set persists in
@@ -745,12 +752,24 @@ function fmtNodes(n) {
   if (n >= 1e3)  return (n / 1e3).toFixed(0) + 'K';
   return String(Math.round(n || 0));
 }
-// Counts: exact with separators below 1M; abbreviated at/above 1M
-// (exact value stays in the element title). Detail bar/tooltips keep exact.
-function fmtCount(n, dec = 1) {
+// Undecided counts: exact to 999, then abbreviated to <=4 chars
+// (1.1K, 100K, 1M) so the done column can stay narrow; the exact
+// value stays in the element title. Detail bar/tooltips keep exact.
+function fmtCount(n) {
   n = Math.round(n || 0);
-  if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(dec) + 'M';
-  return n.toLocaleString('en-US');
+  const a = Math.abs(n);
+  if (a < 1000) return String(n);
+  const units = [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']];
+  for (let i = 0; i < units.length; i++) {
+    const [v, sfx] = units[i];
+    if (a < v) continue;
+    const dec = a < 10 * v ? 1 : 0;
+    let shown = (n / v).toFixed(dec).replace(/\.0$/, '');
+    if (Math.abs(Number(shown)) >= 1000 && i > 0)  // 999999 -> 1M, not 1000K
+      shown = (n / units[i - 1][0]).toFixed(1).replace(/\.0$/, '') + units[i - 1][1];
+    else shown += sfx;
+    return shown;
+  }
 }
 // Small boxes: 3 significant figures, rounded down so a box never shows more
 // than there is (200956 -> 200k, 12345 -> 12.3k, 1234567 -> 1.23M). Below
@@ -903,6 +922,8 @@ function historyToNow(d) {
 // docs/COST_LEDGER.md) -- the gap between bill and model ON THE SAME DAYS.
 // Billed figures are never invented here; no summary = no gap shown.
 let costLedger = null;  // cost_summary.json, fetched in pollFull
+let billedData = null;  // status_billed.json, fetched in pollFull
+let billedNow = null;   // billedSummary(billedData), for the provider cards
 function feedHourlyUsd(d) {
   if (!d) return 0;
   if (d.hourly_usd > 0) return d.hourly_usd;
@@ -921,7 +942,8 @@ function costSummary(named, ledger, liveCount, activeNodes) {
   const burn = rows.reduce((s, r) => s + r.hourly, 0);
   const idle = liveCount > 0 && activeNodes === 0 && burn > 0;
   // The ledger compares each bill with its own model over the billed days only.
-  const gaps = Object.entries((ledger && ledger.billed) || {})
+  // A ledger with no machine records compares the whole bill with nothing: no gap to show.
+  const gaps = Object.entries((ledger && ledger.compute_usd > 0 && ledger.billed) || {})
     .filter(([, c]) => c && c.days > 0)
     .map(([cloud, c]) => ({ label: cloud.toUpperCase(), billed: c.billed, modelled: c.modelled,
                             gap: c.gap, days: c.days }));
@@ -952,6 +974,37 @@ function costSummary(named, ledger, liveCount, activeNodes) {
     ...warnings.map(w => `Incomplete: ${w}.`),
   ].join('\n');
   return { total, burn, idle, gaps, warnings, sub: sub.join(' · '), title };
+}
+
+// What the clouds billed (docs/BILLED_COST.md): daily totals before credits, published by
+// cluster/cost.py sync. A cloud with no figure is "not set up", never $0. Returns null when no
+// cloud has a figure, and the card then falls back to the modelled spend.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function shortDay(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+  return m ? `${MONTHS[+m[2] - 1]} ${+m[3]}` : '?';
+}
+function billedSummary(summary) {
+  const clouds = (summary && summary.clouds) || {};
+  const parts = Object.entries(clouds).map(([key, c]) => {
+    const has = !!c && (c.state === 'ok' || c.state === 'stale') && (c.days || []).length > 0;
+    return { key, label: key.toUpperCase(), has, state: (c && c.state) || 'error',
+             total: has ? c.total_usd : 0, through: c ? c.through : '',
+             cap: c && c.cap_usd > 0 ? c.cap_usd : null, error: (c && c.error) || '' };
+  });
+  if (!parts.some(p => p.has)) return null;
+  const total = parts.reduce((t, p) => t + p.total, 0);
+  const asOf = parts.filter(p => p.has).map(p => p.through).sort()[0];   // the oldest day is the honest one
+  const text = p => !p.has ? `${p.label} ${p.state === 'error' ? 'unreadable' : 'not set up'}`
+    : `${p.label} $${p.total.toFixed(2)}` + (p.cap ? ` / $${p.cap.toFixed(0)}` : '') +
+      (p.state === 'stale' ? ` (stale since ${shortDay(p.through)})` : '');
+  const title = ['Billed by the clouds, before credits, UTC days. Bills run up to a day behind.',
+    'AWS covers the whole AWS account, not only these nodes.',
+    ...parts.map(p => text(p) + (p.has ? ` · through ${shortDay(p.through)}` : '') + (p.error ? ` · ${p.error}` : ''))
+  ].join('\n');
+  return { total, asOf, parts, text, title,
+           sub: `thru ${shortDay(asOf)} · ` + parts.map(text).join(' · '),
+           byKey: Object.fromEntries(parts.map(p => [p.key, p])) };
 }
 
 function renderServiceCard(prefix, d) {
@@ -999,8 +1052,14 @@ function renderServiceCard(prefix, d) {
   const sesUsd = d.est_usd || 0;
   document.getElementById(p + 'Cost').textContent = '$' + cumUsd.toFixed(2);
   const elStr = d.cum_elapsed_sec != null ? fmtDur(d.cum_elapsed_sec) : (d.elapsed_sec != null ? fmtDur(d.elapsed_sec) : '—');
-  document.getElementById(p + 'Elapsed').textContent =
-    (d.cum_usd != null && Math.abs(cumUsd - sesUsd) > 0.005) ? `ses $${sesUsd.toFixed(2)} · ${elStr}` : elStr;
+  const billedHere = billedNow && billedNow.byKey[p] && billedNow.byKey[p].has ? billedNow.byKey[p] : null;
+  const elapsedEl = document.getElementById(p + 'Elapsed');
+  elapsedEl.textContent = (billedHere ? `billed $${billedHere.total.toFixed(2)} · ` : '') +
+    ((d.cum_usd != null && Math.abs(cumUsd - sesUsd) > 0.005) ? `ses $${sesUsd.toFixed(2)} · ${elStr}` : elStr);
+  elapsedEl.title = billedHere
+    ? `Run Cost is modelled. ${billedNow.text(billedHere)}, billed through ${shortDay(billedHere.through)}, before credits` +
+      (p === 'aws' ? ' (whole AWS account)' : '')
+    : '';
   // Per-service budget cap: rendered only when the feed carries a real
   // cap (watch_status budget_cap_usd from PISOT_SERVICE_BUDGET_USD).
   // No cap is invented here; unknown cap = no bar, spend only.
@@ -1214,6 +1273,8 @@ function stagesHtml(s) {
   const box = (name, big, small, cls) =>
     `<div class="stage${cls ? ' ' + cls : ''}">${name}<b>${big}</b><em>${small}</em></div>`;
   if (s.work === 'certs') return certStagesHtml(s, n, box);
+  if (s.work === 'program') return programStagesHtml(s, n, box);
+  if (s.work === 'recheck') return recheckStagesHtml(s, n, box);
   const out = [box('Survivors', n(s.total), `${n(s.cells)} cells`)];
   for (const [k, name] of CHECK_STAGES) {
     const st = s[k];
@@ -1224,6 +1285,47 @@ function stagesHtml(s) {
   if (stageNum(s.found)) out.push(box('Found', n(s.found), 'valid Pisot', 'hot'));
   if (stageNum(s.open)) out.push(box('Undecided', n(s.open), 'no answer', 'hot'));
   if (stageNum(s.disagree)) out.push(box('Disagree', n(s.disagree), 'with the known answer', 'bad'));
+  return `<div class="stages">${out.join('')}</div>`;
+}
+// Program jobs (cluster/node/program_job.py) whose program writes stages.json: steps done, the step now, time, verdict.
+function programStagesHtml(s, n, box) {
+  const clock = v => { v = stageNum(v); return v >= 3600 ? `${Math.floor(v / 3600)} h ${Math.floor(v % 3600 / 60)} min`
+    : v >= 60 ? `${Math.floor(v / 60)} min ${v % 60} s` : `${v} s`; };
+  const now = String(s.now || '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 40);
+  const ended = ['passed', 'FAILED', 'stopped'].includes(s.result);
+  // Before the end this is a status, not a verdict.
+  const verdict = s.result === 'passed' ? ['passed', 'all steps passed', '']
+    : s.result === 'FAILED' ? ['FAILED', 'see the report', 'bad']
+    : s.result === 'stopped' ? ['stopped', 'resumes where it was', 'hot']
+    : s.result === 'building' ? ['building', 'before the first step', '']
+    : ['running', `${n(s.cells_done)}/${n(s.cells)} cells done`, ''];
+  const out = [
+    box('Steps', `${n(s.done)}/${n(s.total)}`, `${n(s.failed)} failed`, stageNum(s.failed) ? 'bad' : ''),
+    // Step names are long: a smaller type keeps one from breaking in the middle of a word.
+    box('Step now', now || '–', now ? `for ${stageNum(s.now_sec) ? clock(s.now_sec) : 'under a second'}` : 'between steps',
+      now.length > 16 ? 'long' : ''),
+    box('Elapsed', clock(s.sec), ended ? 'in all' : stageNum(s.eta_sec) ? `about ${clock(s.eta_sec)} left` : 'so far'),
+    box(ended ? 'Verdict' : 'Status', verdict[0], verdict[1], verdict[2]),
+  ];
+  return `<div class="stages">${out.join('')}</div>`;
+}
+// Exact recheck of saved certificates (recheck_run.py). The verdict comes from the run's own final answer in
+// stages.json (`result`), never from the counts. `claims_uncovered` already includes the leaf claims.
+function recheckStagesHtml(s, n, box) {
+  const mb = v => (stageNum(v) / 1e6).toFixed(0);
+  const earlier = v => v == null ? '' : ` · earlier run ${n(v)}`;
+  const verdict = s.result === 'passed' ? ['passed', 'all certificates passed', '']
+    : s.result === 'FAILED' ? ['FAILED', 'see the report', 'bad']
+    : s.result === 'stopped' ? ['stopped', 'resumes where it was', 'hot']
+    : ['running', `${n(s.cells_done)}/${n(s.cells)} cells done`, ''];
+  const failed = stageNum(s.certificates_failed) || stageNum(s.groups_failed);
+  const out = [
+    box('Groups', `${n(s.groups_done)}/${n(s.groups_total)}`, `${n(s.cells_done)}/${n(s.cells)} cells · ${mb(s.bytes_done)}/${mb(s.bytes)} MB`),
+    box('Certificates', n(s.certificates), s.expected_certificates == null ? 'checked' : `earlier run ${n(s.expected_certificates)}`),
+    box('Failed', n(s.certificates_failed), `certificates · ${n(s.groups_failed)} groups`, failed ? 'bad' : ''),
+    box('Claims', n(s.claims), `${n(s.claims_uncovered)} uncovered${earlier(s.expected_claims)}`, stageNum(s.claims_uncovered) ? 'bad' : ''),
+    box('Verdict', verdict[0], verdict[1], verdict[2]),
+  ];
   return `<div class="stages">${out.join('')}</div>`;
 }
 // Certificate checks (certcheck_run.py): groups, certificates, claims, bound, verdict.
@@ -1248,8 +1350,9 @@ function certStagesHtml(s, n, box) {
   if (stageNum(s.disagree)) out.push(box('Disagree', n(s.disagree), 'fast vs exact checker', 'bad'));
   return `<div class="stages">${out.join('')}</div>`;
 }
-function checkpointRows(tasks) {
-  if (!tasks.length) return '<div style="color:var(--muted)">No active checkpoints</div>';
+// A program run's rows count its steps; the survivor and pisot marks do not apply.
+function checkpointRows(tasks, program = false) {
+  if (!tasks.length) return `<div style="color:var(--muted)">${program ? 'No cell is running now' : 'No active checkpoints'}</div>`;
   return [...tasks.filter(x => x.state !== 'waiting_twin'),
           ...tasks.filter(x => x.state === 'waiting_twin')].map(a => {
     const dead = a.dead_pisots || 0;
@@ -1257,7 +1360,9 @@ function checkpointRows(tasks) {
     const living = a.pending_lll != null ? a.pending_lll : Math.max(0, (a.surv || 0) - dead - valid);
     const ckAge = a.ckpt_age_sec != null ? ` · checkpoint written ${fmtDur(a.ckpt_age_sec)} ago` : '';
     let badge = '';
-    if (valid > 0) {
+    if (program) {
+      badge = '';
+    } else if (valid > 0) {
       badge = `<span class="valid-badge">🏆${valid}</span> <span class="dead-badge">☠${dead}</span>`;
     } else if (living > 0) {
       badge = `<span class="surv-badge">🟢${living}</span> <span class="dead-badge">☠${dead}</span>`;
@@ -1275,11 +1380,13 @@ function checkpointRows(tasks) {
     const waitingBadge = a.state === 'waiting_twin'
       ? ` <span class="waiting-badge">⏳ waiting on ${a.waiting_on || 'twin'}</span>` : '';
     return `
-    <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${ckAge}${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${a.frozenMins > 0 ? ` · frozen ${a.frozenMins}m` : ''}">
+    <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${program
+      ? `${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} steps`
+      : `${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${ckAge}`}${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${a.frozenMins > 0 ? ` · frozen ${a.frozenMins}m` : ''}">
       <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span>${stageNowHtml(a.stage)}</div>
       <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}" style="width:${a.pct.toFixed(1)}%"></div></div>
       <div class="mono" style="text-align:right">
-        ${fmtCheckpointPct(a)}${a.stage ? '' : `<span class="task-nodes"> · ${fmtNodes(a.nodes)}</span>`} ${badge}${frozenBadge}${waitingBadge}
+        ${program ? `${Math.round(a.pct)}%<span class="task-subtasks"> · ${a.done ?? '?'}/${a.total ?? '?'} steps</span>` : fmtCheckpointPct(a)}${a.stage || program ? '' :`<span class="task-nodes"> · ${fmtNodes(a.nodes)}</span>`} ${badge}${frozenBadge}${waitingBadge}
       </div>
     </div>`;
   }).join('');
@@ -1348,11 +1455,24 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
     [['aws', 'AWS', aws, isLive(aws)], ['gcp', 'GCP', gcp, isLive(gcp)],
      ['ora', 'ORA', ora, isLive(ora)], ['local', 'LOCAL', local, isLive(local)]],
     costLedger, liveSvcs.length, totActNodes);
-  document.getElementById('kpiCost').textContent = '$' + cost.total.toFixed(2);
-  document.getElementById('kpiElapsed').textContent =
-    cost.sub || (totElap ? `wall ${fmtDur(totElap)} · modelled` : 'modelled, not billed');
+  const billed = billedSummary(billedData);
+  billedNow = billed;
+  const costLabel = document.getElementById('kpiCostLabel');
+  if (billed) {
+    // The bill is the headline; the live burn stays, because the bill is up to a day old.
+    costLabel.textContent = 'Billed Cost';
+    document.getElementById('kpiCost').textContent = '$' + billed.total.toFixed(2);
+    document.getElementById('kpiElapsed').textContent =
+      billed.sub + (cost.burn > 0 ? ` · ${cost.idle ? '⚠ idle ' : ''}$${cost.burn.toFixed(2)}/h` : '');
+    document.getElementById('kpiCostCard').title = billed.title + '\n\n' + cost.title;
+  } else {
+    costLabel.textContent = 'Modelled Run Cost';
+    document.getElementById('kpiCost').textContent = '$' + cost.total.toFixed(2);
+    document.getElementById('kpiElapsed').textContent =
+      cost.sub || (totElap ? `wall ${fmtDur(totElap)} · modelled` : 'modelled, not billed');
+    document.getElementById('kpiCostCard').title = cost.title;
+  }
   document.getElementById('kpiElapsed').style.color = cost.idle ? 'var(--red)' : '';
-  document.getElementById('kpiCostCard').title = cost.title;
 
   drawSpark(historyToNow(gcp), aws ? aws.history : [], historyToNow(local));
 
@@ -1582,7 +1702,7 @@ const testFinishedAt = new Map();  // run id -> when this page saw it complete
 // the local PC alone is drawn in that PC's own color instead.
 const TEST_COLORS = ['#22d3ee', '#f472b6', '#a3e635', '#e2e8f0'];
 const testSlots = new Map();       // run id -> 0, 1, 2, ...
-const TEST_KINDS = { smoke: 'Smoke', benchmark: 'Benchmark', verification: 'Verification', eta: 'ETA sample',
+const TEST_KINDS = { smoke: 'Smoke', benchmark: 'Benchmark', verification: 'Verification', eta: 'ETA sample', program: 'Program',
   'post-fast': 'Fast self-test', 'post-long': 'Long self-test' };
 const TEST_WORD_RE = /^[A-Za-z0-9._-]{1,24}$/;  // free text from a feed goes into HTML
 const testWord = s => TEST_WORD_RE.test(s || '') ? s : '';
@@ -1626,7 +1746,7 @@ function mergeTestRuns(feeds) {
     m.timer = m.timer || Number(run.sub_timeout) || 0;
     m.caps = m.caps || testWord(run.caps_mode);
     m.about = m.about || testAnswers(run.about);
-    if (run.work === 'survivors' || run.work === 'certs') m.work = run.work;
+    if (run.work === 'survivors' || run.work === 'certs' || run.work === 'program' || run.work === 'recheck') m.work = run.work;
     if (run.stages && stageNum(run.stages.done) >= stageNum((m.stages || {}).done)) m.stages = run.stages;
     if (/^[0-9a-f]{7,40}$/.test(run.git_sha || '')) m.code.add(run.git_sha.slice(0, 7));
     if (run.cells_sha) m.shas.add(run.cells_sha);
@@ -1788,6 +1908,7 @@ function testAboutHtml(run) {
     total && `${total.toLocaleString('en-US')} cells on ${testLinesText(run)}`,
     run.searcher && `searcher from ${commit(run.searcher)}`,
     run.verifier && `verifier from ${commit(run.verifier)}`,
+    run.work === 'recheck' && 'saved certificates re-checked with the Python checker; computed, unreviewed',
     "does not change the proof's results",
   ].filter(Boolean);
   return `<div style="--rc:${run.color}"><b>${run.name} · ${testKindName(run)}</b>` +
@@ -1809,21 +1930,36 @@ function testBoxHtml(run, headHtml, linesHtml) {
     [run.timer && `${run.timer} s split timer`],
     [took && (over ? `finished in ${took}` : `running ${took}`)],
     [run.code.size && `code ${[...run.code].join(', ')}`],
+    [run.work === 'recheck' && 'exact recheck, Python checker'],
+    [run.work === 'recheck' && /^[0-9a-f]{64}$/.test((run.stages || {}).checker_sha256 || '')
+      && `checker ${run.stages.checker_sha256.slice(0, 8)}`],
   ].filter(([text]) => text);
-  const settled = run.stages && run.work === 'certs'
+  const settled = run.stages && run.work === 'recheck'
+    ? ` · ${stageNum(run.stages.groups_done).toLocaleString('en-US')}/` +
+      `${stageNum(run.stages.groups_total).toLocaleString('en-US')} groups`
+    : run.stages && run.work === 'certs'
     ? ` · ${stageNum(run.stages.done).toLocaleString('en-US')}/` +
       `${stageNum(run.stages.total).toLocaleString('en-US')} groups`
     : run.stages
     ? ` · ${(stageNum(run.stages.empty) + stageNum(run.stages.found)).toLocaleString('en-US')}/` +
       `${stageNum(run.stages.total).toLocaleString('en-US')} settled` : '';
+  // A program run has steps and cells; the proof's actions, survivors and claims do not apply.
+  const program = run.work === 'program';
+  const meta = program
+    ? [run.feeds.map(f => f.tag).join(', '),
+       run.stages && `${stageNum(run.stages.done)}/${stageNum(run.stages.total)} steps`,
+       `${sum('done')}/${sum('total')} cells done`].filter(Boolean).join(' · ')
+    : `${checkpointMeta(tasks)} · ${sum('done')}/${sum('total')} cells${settled}`;
   return `<section class="card test-box" style="--rc:${run.color}">` +
-    `<div class="sec-title"><span>Testing Checkpoints · <span class="test-name">${run.name}</span> ${run.id}</span>` +
-    `<span>${checkpointMeta(tasks)} · ${sum('done')}/${sum('total')} cells${settled}</span></div>` +
+    `<div class="sec-title"><span>${program ? 'Program run' : 'Testing Checkpoints'} · <span class="test-name">${run.name}</span> ${run.id}</span>` +
+    `<span>${meta}</span></div>` +
     `<div class="test-info"><button type="button" data-test-about="${run.id}" aria-describedby="heatTooltip">‹ about</button><span class="kind">${testKindName(run)}</span>${info.map(([text]) => `<span>${text}</span>`).join('')}</div>` +
     stagesHtml(run.stages) +
     `<div class="heat-grid">${headHtml}${linesHtml}</div>` +
-    `<div class="task-list">${checkpointRows(tasks)}</div>` +
-    `<div class="event-key">${eventKeyHtml(run.feeds, 'this test only', 'Events of this test run since its watchers started')}</div></section>`;
+    (run.work === 'recheck' ? `<div class="test-note"><b>A finished cell means every saved certificate in it passed the Python checker and every claim was covered.</b> It does not mean the search cell has no survivors, and it is not a review of the checker or the mathematics.</div>` : '') +
+    `<div class="task-list">${checkpointRows(tasks, program)}</div>` +
+    (program ? '' : `<div class="event-key">${eventKeyHtml(run.feeds, 'this test only', 'Events of this test run since its watchers started')}</div>`) +
+    '</section>';
 }
 function heatActionSlotHtml(mode, t) {
   const colors = HEAT_SLOT_COLORS.slice(0, HEAT_NODE_ORDER.length - (localShown ? 0 : 1));
@@ -2017,8 +2153,9 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     }
     if (s.st === 'active') { const cl = HEAT_CLUSTER[s.owner.tag] || HEAT_CLUSTER['AWS-E1'];
       const o = s.owner;
-      const sub = o.total != null ? ` · ${o.done ?? '?'}/${o.total} subtasks` : '';
-      const pend = o.surv != null ? ` · ${Math.max(0, o.surv - o.dead - o.valid)} pending` : '';
+      const recheck = view.run && view.run.work === 'recheck';     // its units are groups, and it has no survivors
+      const sub = o.total != null ? ` · ${o.done ?? '?'}/${o.total} ${recheck ? 'groups' : 'subtasks'}` : '';
+      const pend = o.surv != null && !recheck ? ` · ${Math.max(0, o.surv - o.dead - o.valid)} pending` : '';
       let h = `<span style="color:${cl.color}">active ${cl.name} · ${o.pct.toFixed(0)}%${sub}${pend}</span>`;
       if (s.others.length) h += ' (+ ' + s.others.map(x => `${(HEAT_CLUSTER[x.tag]||{}).name || x.tag} ${x.pct.toFixed(0)}%`).join(', ') + ')';
       return h; }
@@ -2027,13 +2164,15 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
       return `<span style="color:#9aa8c7">excluded ✕${ex != null ? ` (cap from L=${ex})` : ' (branch cap)'}</span>`;
     }
     if (s.st === 'failed') return `<span style="color:#f87171;font-weight:700">certificate check FAILED</span>`;
-    const faint = view.run && view.run.work === 'certs' ? 'no certificates to check' : 'no survivors to check';
+    const faint = view.run && view.run.work === 'certs' ? 'no certificates to check'
+      : view.run && view.run.work === 'recheck' ? 'no certificates in this folder'
+      : view.run && view.run.work === 'program' ? 'not a cell of this run' : 'no survivors to check';
     return `<span style="color:#8d9cbd">${s.st === 'faint' ? faint : 'pending'}</span>`;
   };
   const detailHtml = (mode, t, L) =>
     `<b style="color:#e7edf9">${viewOf(mode).tag}t=${t} (d=${2*t+3}) · L=${L}</b> · ` +
     quads.map(q => `${qLabel(q)} ${statusHtml(viewOf(mode), t, L, q)}`).join(' · ');
-  const cellHtml = (mode, t, L, rowState) => {
+  const cellHtml = (mode, t, L, rowState, peak = true) => {
     const view = viewOf(mode);
     const sts = quads.map(q => view.stateOf(t, L, q));
     const excl = sts.filter(s => s.st === 'excluded').length;
@@ -2054,7 +2193,7 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
       return `<div class="hquad ${cls}"></div>`;
     }).join('');
     const selected = heatSelected === `${mode}|${t}|${L}` ? ' selected' : '';
-    return `<button type="button" class="hcell${L>=4&&L<=7?' peak':''}${selected}" data-mode="${mode}" data-t="${t}" data-l="${L}" aria-label="${mode} t ${t}, L ${L} coverage cell">${qs}${excl===4?'<span class="x">✕</span>':''}</button>`;
+    return `<button type="button" class="hcell${peak && L>=4&&L<=7?' peak':''}${selected}" data-mode="${mode}" data-t="${t}" data-l="${L}" aria-label="${mode} t ${t}, L ${L} coverage cell">${qs}${excl===4?'<span class="x">✕</span>':''}</button>`;
   };
 
   const headHtml = '<div class="heat-row"><div class="corner" title="Half-degree t × L">t \\ L</div>' +
@@ -2063,6 +2202,23 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     '<div class="donehead" title="Tasks done / total">done</div></div>';
   let html = headHtml;
   const testLines = new Map();  // run id -> its lines, one per t, repeated in its box
+  // A program run's box shows only the L columns it has cells in, without the proof's
+  // peak-cost band or node action marks, and counts cells rather than a percentage.
+  const programLs = run => {
+    const ls = new Set();
+    for (const row of run.rows.values()) for (const s of Object.values(row.cells))
+      [...s].forEach((c, i) => { if (c !== 'x') ls.add(i + 2); });
+    return [...ls].sort((a, b) => a - b);
+  };
+  const programHead = ls => `<div class="heat-row program" style="--cols:${ls.length}">` +
+    '<div class="corner" title="Half-degree t × L">t \\ L</div>' +
+    ls.map(L => `<div class="colhead" title="L=${L}">${L}</div>`).join('') +
+    '<div class="donehead" title="Cells done / total">done</div></div>';
+  const programHeads = new Map();  // run id -> its box header
+  for (const { run } of views.values()) if (run.work === 'program') {
+    const ls = programLs(run);
+    if (ls.length) programHeads.set(run.id, programHead(ls));
+  }
   for (let t = 8; t <= 17; t++) {
     let doneQ = 0, liveQ = 0, row = '';
     const cert = certByT.get(t);
@@ -2102,7 +2258,7 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     const idle = !isOperating && rowState !== 'certified' &&
       rowState !== 'undecided' && pct < 100;
     const label = rowState === 'certified'
-      ? `<div class="rowlabel" title="${rowTip}">t=${t}<span class="cert">CERTIFIED <span class="emoji-fixed">🔒</span></span></div>`
+      ? `<div class="rowlabel" title="${rowTip}">t=${t}<span class="cert"><span class="cert-word">CERTIFIED</span> <span class="emoji-fixed">🔒</span></span></div>`
       : isOperating
         ? `<div class="rowlabel" title="${rowTip}">t=${t}${t===17?' <span class="exp-star">★</span>':''}${heatActionSlotHtml('proof', t)}</div>`
         : t === 17
@@ -2121,22 +2277,27 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
       const testUnd = testCert ? testCert.undecided : 0;
       const differ = run.shas.size > 1
         ? ' · WARNING: the nodes in this run cover different cells' : '';
-      const testTip = `test run ${run.id} · t=${t}: ${testRow.done}/${testRow.total} tasks · counts toward nothing${differ}`;
-      const line = `<div class="heat-row test-row" style="--rc:${run.color}" aria-label="test run ${run.id}, t=${t}">` +
-        `<div class="rowlabel" title="${testTip}"><span class="test-label"><span>t=${t}</span><span class="test-tag">${run.name}${differ ? '!' : ''}</span></span>${heatActionSlotHtml(mode, t)}</div>` +
-        Array.from({length:14}, (_, i) => cellHtml(mode, t, i + 2, rowState)).join('') +
-        `<div class="rowpct" title="${testTip}"><span class="pct full">${testPct}%</span>` +
+      const program = run.work === 'program';
+      const testTip = `test run ${run.id} · t=${t}: ${testRow.done}/${testRow.total} ${program ? 'cells' : 'tasks'} · counts toward nothing${differ}`;
+      // One row: its label, its 14 L columns (or only the program run's), its percentage.
+      const rowHtml = (ls, boxed) =>
+        `<div class="heat-row test-row${boxed ? ' program' : ''}" style="--rc:${run.color}${boxed ? `;--cols:${ls.length}` : ''}" aria-label="test run ${run.id}, t=${t}">` +
+        `<div class="rowlabel" title="${testTip}"><span class="test-label"><span>t=${t}</span><span class="test-tag">${run.name}${differ ? '!' : ''}</span></span>${program ? '' : heatActionSlotHtml(mode, t)}</div>` +
+        ls.map(L => cellHtml(mode, t, L, rowState, !boxed)).join('') +
+        `<div class="rowpct" title="${testTip}"><span class="pct full">${program ? `${testRow.done}/${testRow.total}` : `${testPct}%`}</span>` +
         (testUnd > 0 ? `<span class="undecided" title="${testUnd.toLocaleString('en-US')} undecided in this test run"><span class="undbox"></span>${fmtCount(testUnd)}</span>` : '') +
         '</div></div>';
-      html += line;
-      testLines.set(run.id, (testLines.get(run.id) || '') + line);
+      html += rowHtml(Array.from({length:14}, (_, i) => i + 2), false);
+      const ls = program ? programLs(run) : [];
+      testLines.set(run.id, (testLines.get(run.id) || '') +
+        (ls.length ? rowHtml(ls, true) : rowHtml(Array.from({length:14}, (_, i) => i + 2), false)));
     }
   }
   const grid = document.getElementById('heatGrid');
   grid.innerHTML = html;
   const boxes = document.getElementById('testBoxes');
   boxes.innerHTML = [...testRuns.values()].map(run =>
-    testBoxHtml(run, headHtml, testLines.get(run.id) || '')).join('');
+    testBoxHtml(run, programHeads.get(run.id) || headHtml, testLines.get(run.id) || '')).join('');
   for (const key of [...heatActionQueues.keys()]) startHeatAction(key);
   testAbout = new Map([...testRuns.values()].map(run => [run.id, testAboutHtml(run)]));
   refreshTestAbout();
@@ -2510,6 +2671,8 @@ async function pollFull() {
     setTestNotes(await fetchOpt('test_notes.json'));
     const summary = await fetchOpt(COST_SUMMARY);
     if (summary) costLedger = summary;
+    const billedDoc = await fetchOpt(BILLED_SUMMARY);
+    if (billedDoc) { billedData = billedDoc; billedNow = billedSummary(billedData); }
     if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); }
   }
   const nAws = DEFAULT_AWS_LIST.length;

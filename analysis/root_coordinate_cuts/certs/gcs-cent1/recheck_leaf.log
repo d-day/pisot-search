@@ -1,0 +1,3 @@
+groups 531; certificates: 354641 checked, 0 failed; root claims: 0 checked, 0 uncovered; leaf claims: 198891 checked, 0 uncovered
+least negative proved bound: -1.26449e-06;  wall 2687 s, CPU 16083 s on 6 processes
+RESULT: all certificates passed, all claims covered

@@ -42,6 +42,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import run_about  # noqa: E402  (cluster/run_about.py: the plain-English description of a run)
+
 COMMIT_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,99}')
 SHA_RE = re.compile(r'[0-9a-f]{40}')
 PIP_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,60}==[A-Za-z0-9][A-Za-z0-9.+!_-]{0,30}')
@@ -352,6 +355,7 @@ class Run:
         if not up.put(info_path):
             log('could not record the commit in S3; not starting')
             return 1
+        self.write_run_file(run_dir, sha, program)
         logf = os.path.join(run_dir, 'program.log')
         log(f'running {" ".join(program)} from {ref} ({sha[:12]})'
             + (f' in {workdir}' if workdir else '') + (', resuming' if resume else ''))
@@ -434,6 +438,30 @@ class Run:
                 self.child.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 pass
+
+    def write_run_file(self, run_dir, sha, program):
+        """run.json, which the status feed reads for the dashboard's box: what kind of run this is, who
+        started it, the commit and the plain-English description (PISOT_TEST_ABOUT). A program job has no
+        cells, so the list is empty. A restart keeps the first start time. Never fails the job."""
+        path = os.path.join(run_dir, 'run.json')
+        run_id = self.env.get('PISOT_TEST_RUN_ID') or os.path.basename(run_dir)
+        info = {'v': 1, 'run_id': run_id, 'work': 'program', 'shared': False, 'cells': [], 't_min': 1, 't_max': 0,
+                'git_sha': sha, 'program': ' '.join(program), 'started_ts': int(time.time())}
+        for key, name in (('kind', 'PISOT_TEST_KIND'), ('by', 'PISOT_TEST_BY')):
+            v = self.env.get(name, '').strip()
+            if re.fullmatch(r'[A-Za-z0-9._-]{1,24}', v):
+                info[key] = v
+        about = run_about.decode(self.env.get(run_about.ENV))
+        if about:
+            info['about'] = about
+        try:
+            with open(path) as f:
+                old = json.load(f)
+            if old.get('run_id') == run_id and old.get('started_ts'):
+                info['started_ts'] = int(old['started_ts'])
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        self.save(path, info)
 
     @staticmethod
     def save(path, obj):
