@@ -27,6 +27,9 @@ Computational and analytic research into<br>
 
 ## Project goal
 
+The project looks for the smallest polynomials of a special kind.\
+It also tries to prove that nothing smaller exists.
+
 - A **Pisot number** is an algebraic integer above 1 whose other conjugates all lie inside the unit circle.
 - **Conjugates** are the other roots of the same minimal polynomial.
 - The **trace** is the sum of a number and all its conjugates.
@@ -35,6 +38,9 @@ Computational and analytic research into<br>
 - A **unit** has a minimal polynomial with constant term 1 or −1.
 
 ### 1. Explore the near-integer prime recurrence
+
+A known formula makes one example for each negative trace.\
+These examples are the ones to beat.
 
 Start from McKee–Smyth's degree-16 trace $-1$ polynomial $P_1$ and apply
 
@@ -64,6 +70,8 @@ The degrees grow as follows:
 
 ### 2. Find minimal polynomials and check uniqueness
 
+The question is whether those examples are the smallest, and the only ones of their size.
+
 - Determine the minimal degree $D(k)$ for traces $-1, -2, -3, \dots$
 - For **trace −2**, settle whether $D(2) = 38$.
 - Settle **whether $P_2(z)$ is unique** at degree 38.
@@ -76,6 +84,8 @@ Stop when a counterexample appears, or the tight obstructions reveal a general p
 ---
 
 ## What's proven and what's open
+
+These are the main results, and how firmly each one is established.
 
 | # | Claim | Status |
 |:-:|:--|:--|
@@ -90,6 +100,9 @@ Stop when a counterexample appears, or the tight obstructions reveal a general p
 
 ### 1. $D(1) = 16$
 
+The smallest degree for a Pisot number with trace −1 is 16.\
+This settles the first case of the search.
+
 No negative-trace Pisot number has degree $\le 15$.
 
 - **Covers:** all $d \le 15$, all negative traces, units and non-units.
@@ -98,11 +111,18 @@ No negative-trace Pisot number has degree $\le 15$.
 
 ### 2. Uniqueness of $P_1$ at $d = 16$ (trace −1)
 
+Among unit polynomials of that smallest degree, only one example exists.\
+It is $P_1$, the starting point of the formula above.
+
 - **Result:** 290 unconditional unit tasks; 804/805 are empty, which uniquely recovers $P_1$.
 - **Not covered:** non-units ($|c_0| \ge 2$) at $d = 16$ are separate.
 - **Read:** [`trace1_d16_certificate.json`](certificates/trace1_d16_certificate.json)
 
 ### 3. Exact prime-product optimum
+
+One way to build these polynomials uses prime numbers.\
+This gives the lowest degree that method can reach.\
+Whether another method can go lower is still open.
 
 ```math
 d_k^{\text{prime}} \;=\; 3 + \sum_{j=1}^{r_*} (p_j - 1)
@@ -132,6 +152,9 @@ r + \sum \frac{1}{p} \;>\; 2k+3
 
 ### 4. Minimizer counts at traces −1, −2, −3
 
+This counts the different polynomials that reach the lowest prime-built degree.\
+There is one at trace −1, one at trace −2 and three at trace −3.
+
 - Proves uniqueness within the prime-product class at $k = 1, 2$.
 - Proves rigidity breaks at $k = 3$.
 - Exhibits two new irreducible $d = 72$ trace $-3$ Pisot units:
@@ -140,6 +163,9 @@ r + \sum \frac{1}{p} \;>\; 2k+3
 - **Read:** [`ASTRA_RESULTS.md`](docs/ASTRA_RESULTS.md) §2
 
 ### 5. Full $L = 1$ uniqueness
+
+This widens the uniqueness result beyond prime-built polynomials, to a larger family.\
+It still does not cover every possible polynomial.
 
 Extends prime-product uniqueness to **all monic ($L = 1$) unit denominators**:
 
@@ -152,6 +178,9 @@ Extends prime-product uniqueness to **all monic ($L = 1$) unit denominators**:
 - **Read:** [`ASTRA-Round-2.md`](docs/ASTRA-Round-2.md) §3 (`cyclo2.py`)
 
 ### 6. Centered-conjugate expansion and Schwarz–Pick Blaschke bound
+
+One of each polynomial's roots sits very close to zero.\
+This result says where it sits, and limits a quantity used to bound the degree.
 
 The **centered conjugate** $\alpha$ is the one real root deep inside the unit circle, near $1/k$.\
 A **Blaschke product** is a function built from roots inside the unit circle, with size 1 on the circle.\
@@ -175,6 +204,9 @@ C \;\le\; \frac{L}{\,L + (\beta-1)^2\,(1-\beta^{-2})\,}
 
 ### 7. Degree lower bound
 
+The more negative the trace, the higher the degree has to be.\
+This gives a floor that no Pisot number can go below.
+
 ```math
 d \;>\; \frac{(k+\beta-\beta^{-1})^2}{2\log\beta} \;>\; \frac{k^2}{2\log(k+1)}
 ```
@@ -186,6 +218,9 @@ d \;>\; \frac{(k+\beta-\beta^{-1})^2}{2\log\beta} \;>\; \frac{k^2}{2\log(k+1)}
 - **Read:** [`ASTRA_RESULTS.md`](docs/ASTRA_RESULTS.md) §3
 
 ### 8. Open conjecture
+
+The guess is that the prime-number method is the best possible.\
+Nobody has proved it.
 
 ```math
 D(k) \;=\; d_k^{\text{prime}} \qquad (k \ge 2)
@@ -199,7 +234,12 @@ with uniqueness at trace −2.
 
 ## Breakthroughs by model
 
+Several AI models worked on the search.\
+Each part below says what one added and what difference it made.
+
 ### MUSE
+
+MUSE built the basic search method and limited how far it has to look.
 
 - Half-dimension $Q(y)$ pipeline.
 - Certified $L$-cap LP (`subagent1_cap_lp.py`).\
@@ -230,6 +270,8 @@ with uniqueness at trace −2.
 
 ### Fable
 
+Fable made the search much smaller by giving up on dead ends earlier.
+
 - `enum_q` **v0.4**.
 - `enum_q` **v0.5** with a certified affine tail penalty.
 - Unit-circle Toeplitz bounds.\
@@ -254,6 +296,8 @@ with uniqueness at trace −2.
 - [`FABLE_OPTIMIZATION_RESULTS.md`](docs/FABLE_OPTIMIZATION_RESULTS.md)
 
 ### GPT-6.3-Astra
+
+Astra proved uniqueness results and found more cases that never need searching.
 
 - Exact prime-product criterion.
 - **Full $L = 1$ uniqueness**, with these counts:
@@ -285,6 +329,8 @@ with uniqueness at trace −2.
 - [`ASTRA-branches.md`](docs/ASTRA-branches.md)
 
 ### Gemini
+
+Gemini sped up the code and ran the search on cloud machines.
 
 - `v0.4.1` SIMD/cache hot-loop speedup (1.34×).\
   **SIMD** runs one instruction on several numbers at once.
@@ -339,6 +385,8 @@ y \;=\; z + \frac{1}{z} + 2
 
 ### Labels
 
+These are the short names used on the dashboard and in the results.
+
 | Label | Meaning |
 |:--|:--|
 | $d$ | Degree of the polynomial $P$ being hunted.<br>The trace −2 search covers $d \le 37$. |
@@ -354,6 +402,8 @@ y \;=\; z + \frac{1}{z} + 2
 
 ### Case and δ set the degree
 
+These two choices decide how large a polynomial a piece of the search covers.
+
 Case A has a forced root at $z = 1$ (a factor $z-1$).\
 Case B does not.\
 δ = 1 adds a factor $z+1$.\
@@ -368,6 +418,9 @@ Together they cover both odd and even $d$ for each $t$.
 
 ### Survivor results
 
+A survivor is a candidate that needs a closer check.\
+The check ends in one of three ways.
+
 | Result | Meaning |
 |:--|:--|
 | 🟩 **EMPTY** | No genuine $P$ exists, so the survivor is ruled out. |
@@ -378,6 +431,8 @@ Certified rows are listed in [`certified_rows.json`](docs/certified_rows.json),
 built by `cluster/certify_rows.py` (see [`certificates/`](certificates/README.md)).
 
 ### Example, $t = 13$
+
+This reads one set of labels, to show how they fit together.
 
 | Cells | Degree $d$ |
 |:--|:--|
@@ -396,7 +451,11 @@ So **A13 δ1 L2** means degree-30 candidates with:
 
 ## Cleared by brute force
 
+These are the ranges where a computer checked the cases one by one.
+
 ### Trace −1
+
+This is the first case: everything up to degree 16.
 
 | Range | Result |
 |:--|:--|
@@ -404,6 +463,9 @@ So **A13 δ1 L2** means degree-30 candidates with:
 | $d \le 16$, units $\lvert c_0 \rvert = 1$, unconditional $L \ge 1$ | **290 / 290 tasks cleared**; 804/805 AM-GM simplices empty.<br>This uniquely recovers $P_1(z)$ ([certificate](certificates/trace1_d16_certificate.json)) |
 
 ### Trace −2
+
+This is the current search.\
+Every finished part found no new Pisot polynomial.
 
 These runs use:
 
@@ -432,6 +494,8 @@ Along the way:
 - $t = 13$ had 1,140 excluded by recheck.
 
 ### Scope notes
+
+These notes say what the results above do and do not cover.
 
 **What it closes:** $t \le 13$ covers `308 / 308` cells and
 **`510,855 / 510,855` survivors excluded**.\
@@ -492,6 +556,8 @@ Details: [`TEST_RUNS.md`](docs/TEST_RUNS.md).
 
 ## The search landscape
 
+This picture shows which parts of the search take the most work.
+
 ![Coverage heatmap in 3D](docs/assets/coverage-heatmap-3d.svg)
 
 *The trace −2 unit search as terrain.*\
@@ -511,6 +577,8 @@ The middle is the mountain.
 
 ## Quick start
 
+These commands build the search and check some of its results.
+
 ```bash
 # Build enum_q (v0.5) and run self-tests
 bash cluster/build_linux.sh
@@ -524,7 +592,11 @@ cd muse-resume/pipeline && python3 bench_trace1.py
 
 ## Documentation
 
+This is where to read more.
+
 ### Research
+
+These are the proofs and research notes.
 
 | Document | |
 |:--|:--|
@@ -541,6 +613,8 @@ cd muse-resume/pipeline && python3 bench_trace1.py
 | [`FABLE_OPTIMIZATION_RESULTS.md`](docs/FABLE_OPTIMIZATION_RESULTS.md) | Optimization results |
 
 ### Review, operations and checks
+
+These explain how the project is run and checked.
 
 | Document | |
 |:--|:--|
