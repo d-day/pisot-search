@@ -150,12 +150,11 @@
   },
   "stage2": {
    "branch": "runs/sweep-stage2",
-   "tip": "0762a0549d4a65df31073fcac161bd65041999a2",
+   "tip": "cf0bd5b14ce1859ac190c4c239f5f5cb15ea7bed",
    "files": {
-    "sweep_stage2_1.json": "0a2c35254573f99aeb8d62d7365d4a7d2d74c3db32d0ed828e58510aaa878ecc",
-    "sweep_stage2_2.json": "28c5cd211ff3d2ae86979f5c10a7bc03db3f2b208e38f9094abf87fe6169c1ba",
-    "sweep_stage2_3.json": "54b4ecf4bc063ae612e17379925218c6e0b998e10fe7f540f554790316498147",
-    "sweep_stage2_4.json": "f0886cede9f198a2246b74e0c30efd9151bafd23262f313e9adccca30642b16e"
+    "sweep_stage2_1.json": "6b758f86800c34ab6216c2fdafcfbdd0b7795b4a8cf8d81a40c8814fddc3bec8",
+    "sweep_stage2_2.json": "6b567f994d1793d873bebd39fd8b829b73177146dc671660e518a2b01b1f5764",
+    "sweep_stage2_3.json": "f63c8bf0dbddd93eee3a358161c476d4d32034be9bea477edcc853a4505d9406"
    },
    "squares": {
     "15|A0|2": {

@@ -23,7 +23,7 @@ The explorer has three kinds of mark on one map.
 |---|---|---|
 | solid colour | exclusion | A block that no search need visit; the colour is how well supported it is |
 | stripes or dots | work in progress | Work aimed at a block that has not closed it |
-| dashed outline | tree cut | Where one prune inside the search works; one cut at a time |
+| count or lit squares | tree cut | A separate view: how many cuts act on each square, or where one cut acts; the exclusions give way to it |
 
 A ✕ marks a cell whose four squares are all excluded, drawn in a frame of its weakest colour.
 
@@ -31,13 +31,15 @@ Start (nothing excluded):
 
 ![The map before any entry](images/exclusion_library_blank.png)
 
-Today (all twelve map entries):
+Today (all eleven map entries):
 
 ![The map with every exclusion and every piece of work in progress](images/exclusion_library_full.png)
 
 ## What the colours mean
 
-Each colour is a status the repository already gives the entry in [FABLE_REVIEW.md](FABLE_REVIEW.md).\
+Each colour is a status the repository already records for the entry.\
+It comes from [FABLE_REVIEW.md](FABLE_REVIEW.md) where that has an item, and from the entry's own README otherwise (the root-coordinate certificates and the sweeps).
+
 This page does not make a new judgement.\
 When two exclusions cover a square, it shows the stronger one.
 
@@ -103,15 +105,18 @@ A square counts under the strongest exclusion that covers it.
 |---|---|---|
 | `Certified, reviewed once` | 137 | 30 |
 | `Certified, not reviewed` | 170 | 40 |
-| `Proposed` | 20 | 5 |
+| `Proposed` | 19 | 4 |
 | `Claimed, unproven` | 0 | 0 |
-| `Outside the search` | 13 | 5 |
+| `Outside the search` | 14 | 6 |
 | All | 340 | 80 |
 
-Two things stand out.
+Three things stand out.
 
 - **No square rests on the unproven caps alone.**\
   Rows 4 and 5 back every square that row 3 covers, but workers still read row 3 for `t` ≤ 11.
+- **One square is outside the search and proposed at once.**\
+  The root-coordinate run covers `17|A1|11`, which is degree 38, above the search's limit of 37.\
+  The map counts it as `Outside the search`, so the proposed row stays at the 19 squares the dashboard outlines.
 - **Row 5 proves more than the search skips.**\
   At `t` = 8–11 the certificates start at a lower `L` than the old caps, so the blocks between were searched without need.
 
@@ -123,37 +128,35 @@ None of it has produced an exclusion: a block counts only once a claim built fro
 | # | Date | Work | Status | Squares |
 |---|---|---|---|---|
 | 1 | 2026-12-23 | Root-coordinate certificates: blocks cut down but not closed | `Partly closed` | 39 |
-| 2 | 2026-12-23 | Rust certificate search closes more than the Python search | `Ran and checked, no claim yet` | 1 |
-| 3 | 2026-12-24 | Sweep stage 1a: nearly closed squares and level 2 at `t` = 14 | `Ran and checked, no claim yet` | 22 |
-| 4 | 2026-12-24 | Sweep stage 1b: `t` = 15, `L` = 2–6, whole window | `Ran and checked, no claim yet` | 20 |
-| 5 | 2026-12-24 | Sweep stage 2: larger polynomial sets on the `t` = 15 survivors | `Prepared, not run` | 20 |
+| 2 | 2026-12-24 | Sweep stage 1a: nearly closed squares and level 2 at `t` = 14 | `Ran and checked, no claim yet` | 22 |
+| 3 | 2026-12-24 | Sweep stage 1b: `t` = 15, `L` = 2–6, whole window | `Ran and checked, no claim yet` | 20 |
+| 4 | 2026-12-24 | Sweep stage 2: larger polynomial sets on the `t` = 15 survivors | `Prepared, not run` | 20 |
+
+The Rust certificate search (PR #189, the default engine since PR #212) is not a row here: it closes the same branches as the Python search in fewer levels and excludes nothing new.
 
 The sweep stages live on branches that are never merged (`runs/sweep-stage1a`, `runs/sweep-stage1b`, `runs/sweep-stage2`).\
 `analysis/exclusion_library/sweep_snapshot.json` records the squares their shard files name, with each branch tip and file hash.\
 The figures below come from [T14_T15_MULTINODE_PLAN.md](https://github.com/d-day/pisot-search/blob/docs/t14-t15-multinode-plan/docs/T14_T15_MULTINODE_PLAN.md), which is also unmerged.
 
-- **Stage 1a:** 68 cells, 84,991 first coefficients excluded, 4,733 survivors in 57 cells, 6,504,888 certificates checked, none failed.
+- **Stage 1a:** 68 cells, 84,991 excluded (the plan gives no unit), 4,733 survivors in 57 cells, 6,504,888 certificates checked, none failed; two jobs decided nothing (cells 006 and 008).
 - **Stage 1b:** 20 whole windows split over four nodes, 2,092,309 certificates checked, none failed, 1,526 root survivor entries left.
-- **Stage 2:** the shard files exist; the plan still calls the stage a proposal.
-- **Open before anything counts:** the claims built with `collect.py`, and a review of PR #247 by someone other than its author.
+- **Stage 2:** the shard files exist, re-cut into three shards on 2026-12-24; the plan still calls the stage a proposal.
+- **Open before anything counts:** the claims (the plan builds them with `collect.py`; the open PR #258 adds `claims.py`), and a review of PR #247 by someone other than its author.\
+- **One cell the plan flags:** `t` = 14, `A0`, `L` = 7, `A_1` = 46 was excluded with one leaf per class in 0.0 seconds, and its claim has not been checked.
 
 ### 1. Root-coordinate certificates, blocks cut down but not closed
 
 ![Partly closed blocks](images/exclusions/rc-partial.png)
 
-### 2. Rust certificate search
-
-![Rust search, one extra first coefficient](images/exclusions/rust-extra.png)
-
-### 3. Sweep stage 1a
+### 2. Sweep stage 1a
 
 ![Sweep stage 1a](images/exclusions/sweep-1a.png)
 
-### 4. Sweep stage 1b
+### 3. Sweep stage 1b
 
 ![Sweep stage 1b](images/exclusions/sweep-1b.png)
 
-### 5. Sweep stage 2
+### 4. Sweep stage 2
 
 ![Sweep stage 2](images/exclusions/sweep-2.png)
 
@@ -161,8 +164,10 @@ Stage 2's squares are the same as stage 1b's, so the picture shows stage 1b's ma
 
 ## Cuts inside the search tree
 
-These prune nodes of the enumeration, or settle survivors, so they remove no whole block and have no square of their own.\
-The explorer outlines the squares a cut acts on, one cut at a time.\
+These prune nodes of the enumeration, or settle survivors, so they remove no whole block and have no square of their own.
+
+Nine act on every square, so they are listed but not drawn.\
+The other cuts act on part of the map: the explorer counts how many act on each square, or lights one cut's squares.\
 "Acts on" is what the repository's documents say, not something measured here.
 
 | # | Date | Cut | Review | On | Acts on |
@@ -174,20 +179,32 @@ The explorer outlines the squares a cut acts on, one cut at a time.\
 | 5 | 2026-12-20 | ASTRA endpoint-dual cut | `Reviewed, no gap found` | yes | case `B1` |
 | 6 | 2026-12-20 | MUSE Φ₃ forced `Q(1) = 0` | `Gap found` | yes | case `B1` |
 | 7 | 2026-12-20 | Integer-lattice tail | `Reviewed, no gap found` | yes | every square |
-| 8 | 2026-12-19 | ASTRA exact verifier (settles survivors) | `Reviewed, no gap found` | yes | every square |
-| 9 | 2026-12-22 | Direct test of the polynomials ASTRA's walk leaves (settles survivors) | `Not reviewed` | yes | every square |
-| 10 | 2026-12-22 | Cube-pair cut | `Off` | no | case `B1`, `t` = 13–17, `L` = 4–7 |
-| 11 | 2026-12-21 | Double-precision tail-penalty path | `Off` | no | not recorded |
-| 12 | 2026-12-21 | ASTRA integer walk (opt-in) | `Off` | no | not recorded |
-| 13 | 2026-12-20 | Class-level pruning proposals | `Off` | no | nothing was built |
-| 14 | 2026-12-23 | Exact leaf test from the root-coordinate certificates | `Off` | no | survivors of `t` = 9–13 |
+| 8 | 2026-12-19 | Older exact prunes inside the enumeration | `Not on the review list` | yes | every square |
+| 9 | 2026-12-20 | Leaf factored AM-GM test | `Not on the review list` | yes | every square |
+| 10 | 2026-12-20 | Mod-2 parity rule for case B, delta 0 | `Not on the review list` | yes | case `B0` |
+| 11 | 2026-12-19 | ASTRA exact verifier (settles survivors) | `Reviewed, no gap found` | yes | every square |
+| 12 | 2026-12-22 | Direct test of the polynomials ASTRA's walk leaves (settles survivors) | `Not reviewed` | yes | every square |
+| 13 | 2026-12-19 | Stage-2 whole-polynomial and factored AM-GM filters (settle survivors) | `Not on the review list` | yes | every square |
+| 14 | 2026-12-19 | LLL certifier for survivors (settles survivors) | `Not on the review list` | yes | every square |
+| 15 | 2026-12-22 | Cube-pair cut | `Off` | no | case `B1`, `t` = 13–17, `L` = 4–7 |
+| 16 | 2026-12-21 | Double-precision tail-penalty path | `Off` | no | not recorded |
+| 17 | 2026-12-21 | ASTRA integer walk (opt-in) | `Off` | no | not recorded |
+| 18 | 2026-12-20 | Class-level pruning proposals | `Off` | no | nothing was built |
+| 19 | 2026-12-23 | Exact leaf test from the root-coordinate certificates | `Off` | no | survivors of `t` = 9–13 |
 
-Two gaps are still open.\
+`Not on the review list` means the search uses the cut but [FABLE_REVIEW.md](FABLE_REVIEW.md) has no item for it and the repository records no review.\
+That is a gap in the record, not a finding about the cut.
+
+Two gaps found by reviews are still open.\
 Row 2 (item A.12): `t` = 13 is measured, not proved, and no `t` ≥ 14 result exists to rerun.\
 Row 6 (item A.7): 98 slices were forced without proof; 25 were rerun and 73 are open.
 
-Three pictures cover the distinct footprints.\
-Rows 1, 2, 7, 8 and 9 act on every square, so they need none.
+### How many cuts act on each square
+
+This counts the cuts that are on in the proof search and act on part of the map: rows 3, 4, 5, 6 and 10.\
+Case `B1` at `L` ≥ 7 has four, the most; cases `A0` and `A1` below `L` = 7 have none.
+
+![How many cuts act on each square](images/exclusions/cut-count.png)
 
 ### Case `B1` (rows 4, 5 and 6)
 
@@ -197,11 +214,11 @@ Rows 1, 2, 7, 8 and 9 act on every square, so they need none.
 
 ![L at least 7](images/exclusions/cut-l7.png)
 
-### Cube-pair cut (row 10)
+### Cube-pair cut (row 15)
 
 ![Cube-pair cut](images/exclusions/cut-cube-pair.png)
 
-### Exact leaf test (row 14)
+### Exact leaf test (row 19)
 
 ![Exact leaf test, t 9 to 13](images/exclusions/cut-leaf-t9-13.png)
 
@@ -218,9 +235,9 @@ To add an entry:
 3. Run `python3 analysis/test_exclusion_library.py`.
 
 The test fails if the page, the JSON or the dashboard's cap table drift apart.\
-To refresh the sweep squares after a branch moves, run `python3 analysis/exclusion_library/snapshot_sweeps.py`.
+To refresh the sweep squares after a branch moves or is re-cut, run `python3 analysis/exclusion_library/snapshot_sweeps.py`; it reads the shard files each branch has.
 
-To redo a picture, open the page with `#shot=1&ev=ID` (or `#shot=1&step=12&cut=ID`) and capture it.\
+To redo a picture, open the page with `#shot=1&ev=ID` (or `#shot=1&step=11&cut=ID`, where `cut` is a cut's id, `count` or `all`) and capture it.\
 `shot=1` keeps only the map and a caption.
 
 ## Not in the library
@@ -230,3 +247,12 @@ These are not on the map, on purpose.
 - **Results kept on nodes:** the sweep's certificates are not in the repository, so only the branch shard files and the plan's figures are used.
 - **Review status of the sweep code:** PR #247 is unmerged and not yet reviewed by someone other than its author.
 - **Older ASTRA notes:** `docs/ASTRA*.md` are pinned historical files, so their pictures live here and not in them.
+- **Certified searched rows:** `docs/certified_rows.json` (`t` ≤ 13) records rows the search finished with no Pisot polynomial found.\
+  That says the same about those blocks as an exclusion, but it is a search result and the dashboard already shows it, so the map leaves it out.
+- **The non-unit branch** (|c0| ≥ 2): `branch_b.py` and `subagent3_nonunit.py`.\
+  Its c0 bounds are marked "NOT VERIFIED (no certificate)" in `muse-resume/handoff_verify2/nonunit/REPORT.md`, section A.
+- **The negative-trace result for degree up to 15:** [README.md](../README.md) states that no negative-trace Pisot number has degree ≤ 15.\
+  It overlaps the optional `t` = 2–7 rows, but it is a result about degrees, not a block of this search.
+- **Cap tables nothing uses for proof:** `WEAKER` and the `large` mode in `worker.py`, and the `PISOT_EXCLUSIONS` override used for only-cells test runs.
+- **Trace −3 piggyback** ([PR #60](https://github.com/d-day/pisot-search/pull/60), open): a proposal about a different trace.
+- **The Rust certificate search:** an engine, not an exclusion; see the note under work in progress.

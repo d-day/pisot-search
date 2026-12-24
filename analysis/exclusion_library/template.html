@@ -38,7 +38,7 @@
   .sw { display:inline-block; width:14px; height:14px; border-radius:4px; flex:none; }
   .sw.blank { background:var(--blank); box-shadow:inset 0 0 0 1px var(--blankline); }
   .sw.x { background:var(--blank); color:#fff; font-weight:700; font-size:12px; line-height:14px; text-align:center; }
-  .sw.cutfp { background:var(--blank); outline:2px dashed var(--cut); outline-offset:-2px; }
+  .sw.cutfp { background:var(--cut); }
   .btn { background:var(--card2); color:var(--text); border:1px solid var(--border2); border-radius:8px; padding:5px 11px; font-size:13px; cursor:pointer; }
   .btn:hover { border-color:var(--accent); }
   select { background:var(--card2); color:var(--text); border:1px solid var(--border2); border-radius:8px; padding:4px 8px; font-size:13px; max-width:320px; }
@@ -76,8 +76,16 @@
   .q.on { box-shadow:none; }
   .q.ring { box-shadow:0 0 0 2px #fff, 0 0 8px rgba(255,255,255,.6); position:relative; z-index:1; }
   .focus .q.on:not(.ring), .focus .q.prog:not(.ring) { opacity:.28; }
-  .cutmode .q:not(.cutfp) { opacity:.35; }
-  .q.cutfp { outline:2px dashed var(--cut); outline-offset:-2px; }
+  .q.cutfp { background-color:var(--cut); box-shadow:none; }
+  .q.cnt { display:flex; align-items:center; justify-content:center; font-size:10.5px; font-weight:700; color:#fff;
+           text-shadow:0 0 2px #000,0 0 3px #000; box-shadow:none; }
+  #cutNote { font-size:12.5px; color:var(--muted); margin-top:8px; max-width:110ch; }
+  #cutNote b { color:#cbd5e1; }
+  .ramp { display:inline-flex; gap:3px; vertical-align:middle; margin:0 8px; }
+  .ramp span { width:18px; height:16px; border-radius:3px; display:inline-flex; align-items:center; justify-content:center;
+               font-size:10px; font-weight:700; color:#fff; text-shadow:0 0 2px #000; }
+  svg.mini { display:block; background:#0e1530; border:1px solid var(--border); border-radius:6px; }
+  .minicap { font-size:11px; color:var(--muted); margin-top:3px; }
   .hcell .x { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:19px; font-weight:800; color:#fff;
               pointer-events:none; text-shadow:0 0 2px #000,0 0 4px #000,0 0 7px #000; }
   .hcell.whole { background:rgba(255,255,255,.035); border-color:var(--edge); }
@@ -154,6 +162,7 @@
 
     <div class="grid-wrap"><div class="heat" id="heat"></div></div>
     <div class="quadkey" id="count"></div>
+    <div id="cutNote"></div>
     <div class="detail" id="detail"></div>
   </section>
 
@@ -178,13 +187,13 @@
 
   <section class="card no-shot" aria-label="Tree cuts" id="sec-cuts">
     <div class="section-head"><h2>Cuts inside the search tree</h2><span class="muted" id="n-cuts"></span></div>
-    <p class="sub">These prune nodes of the enumeration, or settle survivors, so they remove no whole block. <b>Show where it acts</b> outlines the squares a cut works on, and fades the others. "On" means the proof search uses it.</p>
+    <p class="sub">These prune nodes of the enumeration, or settle survivors, so they remove no whole block. A cut that acts on part of the map has a small map of its own and a <b>Show where it acts</b> button. A cut that acts on every square is not drawn: it only says so. "On" means the proof search uses it.</p>
     <div id="cuts"></div>
   </section>
 
   <footer class="no-shot">
     Built by <code>analysis/exclusion_library/build_library.py</code> from <code>worker.py</code>, <code>caps_check_run.txt</code>, <code>summary.json</code> and <code>sweep_snapshot.json</code>; the same data is in <code>docs/exclusion_library.json</code>.
-    Statuses repeat the repository's own review list (<code>docs/FABLE_REVIEW.md</code>). They are not a new judgement.
+    Statuses come from the repository's own review list (<code>docs/FABLE_REVIEW.md</code>) where it has an item, and from the entry's own README otherwise; the <b>Review</b> line of each entry says which. They are not a new judgement.
     <button class="btn" id="dl" type="button" style="margin-left:8px">Download library (JSON)</button>
     <a href="dashboard.html" style="margin-left:8px">← Dashboard</a>
   </footer>
@@ -203,7 +212,9 @@ const kindOf = id => LIB.events.includes(byId[id]) ? 'event' : LIB.progress.incl
 const stepOf = id => LIB.timeline.findIndex(x => x.id === id) + 1;     // 0 when not on the timeline
 
 // Same cell test as q_search.ceiling for trace -2: a block exists only if its ceiling is positive.
+const GRID_SQUARES = [];
 const exists = (t, q, L) => (4 * t + 2 * Number(q[1]) - (q[0] === 'A' ? 6 : 4) - L) / 2 > 0;
+for (let t = GT[0]; t <= GT[1]; t++) for (let L = GL[0]; L <= GL[1]; L++) for (const q of QUADS) if (exists(t, q, L)) GRID_SQUARES.push([t, q, L]);
 [...LIB.events, ...LIB.progress].forEach(e => { e.set = new Set(e.cells || []); });
 const covers = (e, t, q, L) => e.thresholds
   ? (e.thresholds[t + '|' + q] !== undefined && L >= e.thresholds[t + '|' + q])
@@ -211,6 +222,11 @@ const covers = (e, t, q, L) => e.thresholds
 const inFootprint = (c, t, q, L) => !!c.footprint && c.footprint.cases.includes(q)
   && t >= c.footprint.t[0] && t <= c.footprint.t[1] && L >= c.footprint.L[0] && L <= c.footprint.L[1];
 
+const CUT_ONE = LIB.cuts.filter(c => c.scope === 'subset');
+const CUT_EVERY = LIB.cuts.filter(c => c.scope === 'everywhere');
+const cutMode = () => !state.cut ? null : (byId[state.cut] ? 'one' : state.cut);       // 'one', 'count' or 'all'
+const actingCuts = (t, q, L, withOff) => CUT_ONE.filter(c => (withOff || c.on) && inFootprint(c, t, q, L));
+const rampColor = (n, max) => `hsl(199 85% ${18 + Math.round(47 * (n - 1) / Math.max(1, max - 1))}%)`;
 const state = { step: 0, status: Object.fromEntries(Object.keys(ST).map(k => [k, true])),
                 pstatus: Object.fromEntries(Object.keys(PS).map(k => [k, true])),
                 progOn: true, prod: false, low: false, sel: null, cut: null, cell: null, timer: null };
@@ -254,8 +270,11 @@ function renderLegend() {
   const pr = [`<label class="chk"><input type="checkbox" id="progOn" ${state.progOn ? 'checked' : ''}>show</label>`].concat(
     PROG_ORDER.map(k => `<label class="chk" title="${esc(PS[k].text)}"><input type="checkbox" data-pstatus="${k}" ${state.pstatus[k] ? 'checked' : ''}>` +
       `<span class="sw prog-${k}" style="background-color:var(--blank)"></span>${PS[k].label}</label>`));
-  const cutOpts = '<option value="">none</option>' + LIB.cuts.filter(c => c.footprint).map(c =>
-    `<option value="${c.id}" ${state.cut === c.id ? 'selected' : ''}>${esc(c.title)}${c.on ? '' : ' (off)'}</option>`).join('');
+  const cutOpts = '<option value="">none</option>' +
+    `<option value="count" ${state.cut === 'count' ? 'selected' : ''}>How many cuts act on each square (on in the proof search)</option>` +
+    `<option value="all" ${state.cut === 'all' ? 'selected' : ''}>How many act, counting off cuts too</option>` +
+    '<optgroup label="One cut that acts on part of the map">' + CUT_ONE.map(c =>
+    `<option value="${c.id}" ${state.cut === c.id ? 'selected' : ''}>${esc(c.title)}${c.on ? '' : ' (off)'}</option>`).join('') + '</optgroup>';
   const cu = [`<span class="sw cutfp"></span><select id="cutSel" aria-label="Show where a cut acts">${cutOpts}</select>`,
     `<label class="chk" title="Rows t = 2 to 7 are not on the dashboard"><input type="checkbox" id="low" ${state.low ? 'checked' : ''}>also t = 2–7</label>`,
     `<span class="chk"><span class="sw blank"></span>not covered</span>`];
@@ -272,7 +291,7 @@ function renderLayers() {
   $('layers').innerHTML =
     `<div class="layer"><h3><span class="sw" style="background:${ST.reviewed.color}"></span><span class="sw" style="background:${ST.certified.color}"></span><span class="sw" style="background:${ST.proposed.color}"></span>Exclusions</h3><p>Solid colour. A block that no search need visit. The colour is how well supported the proof is.</p></div>` +
     `<div class="layer"><h3><span class="sw prog-partial" style="background-color:var(--blank)"></span><span class="sw prog-ran" style="background-color:var(--blank)"></span><span class="sw prog-prepared" style="background-color:var(--blank)"></span>In progress</h3><p>Stripes or dots. Work aimed at a block that has not closed it. It can sit on top of nothing, or on a solid colour.</p></div>` +
-    `<div class="layer"><h3><span class="sw cutfp"></span>Tree cuts</h3><p>Dashed outline, one cut at a time. Where inside the search a prune works. A cut never removes a whole block.</p></div>`;
+    `<div class="layer"><h3><span class="sw cutfp"></span>Tree cuts</h3><p>A separate view: pick one in the Tree cut menu and the exclusions give way to a count of the cuts acting on each square, or to one cut's footprint. Cuts that act on every square are not drawn. A cut never removes a whole block.</p></div>`;
 }
 function renderNav() {
   $('nav').innerHTML =
@@ -293,7 +312,8 @@ const selEntry = () => state.sel ? byId[state.sel] : null;
 
 function drawGrid(vis, progs) {
   const sel = selEntry(), selKind = sel ? kindOf(sel.id) : null;
-  const cut = state.cut ? byId[state.cut] : null;
+  const cm = cutMode(), cut = cm === 'one' ? byId[state.cut] : null;
+  const maxCnt = cm && cm !== 'one' ? Math.max(1, ...GRID_SQUARES.map(([t, q, L]) => actingCuts(t, q, L, cm === 'all').length)) : 1;
   let html = '<div class="hrow head"><span>t \\ L</span>' + Ls().map(L => `<span>${L}</span>`).join('') + '<span>blocks</span></div>';
   for (const t of rowRange()) {
     if (t === GT[0] && state.low) html += '<div class="hrow"><div class="sepline"></div></div>';
@@ -303,6 +323,13 @@ function drawGrid(vis, progs) {
       for (const q of QUADS) {
         if (!exists(t, q, L)) { quads += '<div class="q na" title="not a block of the search"></div>'; continue; }
         exist++;
+        if (cm) {        // cut view: exclusions and work in progress give way to the cuts
+          let cc = 'q', cs = '', ctxt = '';
+          if (cm === 'one') { if (inFootprint(cut, t, q, L)) cc += ' cutfp'; }
+          else { const n = actingCuts(t, q, L, cm === 'all').length; if (n) { cc += ' cnt'; cs = ` style="background-color:${rampColor(n, maxCnt)}"`; ctxt = n; } }
+          if (cc !== 'q') exCount++;
+          quads += `<div class="${cc}"${cs}>${ctxt}</div>`; continue;
+        }
         const info = quadInfo(vis, t, q, L);
         const pcov = progs.filter(p => covers(p, t, q, L));
         let cls = 'q', style = '';
@@ -320,21 +347,20 @@ function drawGrid(vis, progs) {
           if (selKind === 'event' && isNewOf(sel, t, q, L)) cls += ' ring';
           if (selKind === 'progress' && covers(sel, t, q, L)) cls += ' ring';
         }
-        if (cut && inFootprint(cut, t, q, L)) cls += ' cutfp';
         quads += `<div class="${cls}" ${style ? `style="${style}"` : ''}></div>`;
       }
       rowQ += exCount; rowExist += exist;
-      const whole = exist > 0 && exCount === exist;
+      const whole = !cm && exist > 0 && exCount === exist;
       const isSel = state.cell && state.cell.t === t && state.cell.L === L;
       cells += `<button type="button" class="hcell${whole ? ' whole' : ''}${isSel ? ' sel' : ''}"${whole ? ` style="--edge:${ST[weakest].color}"` : ''} data-t="${t}" data-l="${L}" ` +
-               `aria-label="t ${t}, L ${L}: ${exCount} of ${exist} squares excluded">${quads}` + (whole ? '<span class="x">✕</span>' : '') + '</button>';
+               `aria-label="t ${t}, L ${L}: ${exCount} of ${exist} squares ${cm ? 'with a cut acting' : 'excluded'}">${quads}` + (whole ? '<span class="x">✕</span>' : '') + '</button>';
     }
     html += `<div class="hrow"><div class="rl">t=${t}<small>d≈${2 * t + 3}</small></div>${cells}` +
-            `<div class="rp"><b>${rowQ}/${rowExist}</b>excluded</div></div>`;
+            `<div class="rp"><b>${rowQ}/${rowExist}</b>${cm ? 'cut on' : 'excluded'}</div></div>`;
   }
   const heat = $('heat');
   heat.innerHTML = html;
-  heat.className = 'heat' + ((sel && selKind !== 'cut') ? ' focus' : '') + (cut ? ' cutmode' : '');
+  heat.className = 'heat' + ((sel && selKind !== 'cut' && !cm) ? ' focus' : '') + (cm ? ' cutmode' : '');
   heat.querySelectorAll('.hcell').forEach(b => b.onclick = () => { state.cell = { t: +b.dataset.t, L: +b.dataset.l }; draw(); });
 }
 
@@ -356,11 +382,12 @@ function drawDetail(vis, progs) {
     pl.push(`<div class="dq"><div><code>${q}</code></div><div>${pchip(p.status)} ${esc(p.title)} <span class="muted">(${p.date})${p.left && p.left[`${c.t}|${q}|${c.L}`] ? ' · ' + esc(p.left[`${c.t}|${q}|${c.L}`]) : ''}${shown ? '' : ' · not shown at this point'}</span></div></div>`);
   }
   h += '<h4>In progress</h4>' + (pl.join('') || '<span class="muted">nothing aimed at this block</span>');
-  const acts = LIB.cuts.filter(k => k.footprint && QUADS.some(q => inFootprint(k, c.t, q, c.L)));
+  const acts = CUT_ONE.filter(k => QUADS.some(q => inFootprint(k, c.t, q, c.L)));
   const where = k => { const q = QUADS.filter(q => inFootprint(k, c.t, q, c.L)); return q.length === 4 ? 'all four squares' : q.join(', '); };
   h += '<h4>Tree cuts that act here</h4>' + (acts.map(k =>
     `<div class="dq"><div>${k.on ? '<span class="chip plain">on</span>' : '<span class="chip" style="color:#c084fc;border-color:#c084fc">off</span>'}</div><div>${esc(k.title)} <span class="muted">(${where(k)})</span></div></div>`).join('')
-    || '<span class="muted">none recorded</span>');
+    || '<span class="muted">no cut that acts on only part of the map</span>') +
+    `<div class="muted" style="margin-top:4px">And ${CUT_EVERY.length} cuts that act on every square: ${CUT_EVERY.map(k => esc(k.title)).join('; ')}.</div>`;
   $('detail').innerHTML = h;
 }
 
@@ -391,6 +418,19 @@ function drawSummary(vis, progs) {
   $('count').textContent = `${total} of 560 squares excluded · ${wholeAll} of 140 cells gone entirely (✕) · ${ptot} squares with work in progress · t = 8–17, L = 2–15`;
 }
 
+function drawCutNote() {
+  const cm = cutMode(), el = $('cutNote');
+  if (!cm) { el.innerHTML = ''; return; }
+  const maxCnt = cm === 'one' ? 0 : Math.max(1, ...GRID_SQUARES.map(([t, q, L]) => actingCuts(t, q, L, cm === 'all').length));
+  const ramp = cm === 'one' ? '' : '<span class="ramp">' + Array.from({ length: maxCnt }, (_, i) =>
+    `<span style="background:${rampColor(i + 1, maxCnt)}">${i + 1}</span>`).join('') + '</span>cuts acting. ';
+  const acted = GRID_SQUARES.filter(([t, q, L]) => cm === 'one' ? inFootprint(byId[state.cut], t, q, L) : actingCuts(t, q, L, cm === 'all').length).length;
+  $('count').textContent = `${acted} of ${GRID_SQUARES.length} squares have a cut acting (cuts that act everywhere not counted) · t = ${GT[0]}–${GT[1]}, L = ${GL[0]}–${GL[1]}`;
+  el.innerHTML = '<b>Exclusions and work in progress are hidden while a cut is shown.</b> ' + ramp +
+    `Not drawn: ${CUT_EVERY.length} cuts that act on every square (${CUT_EVERY.map(k => esc(k.title)).join('; ')}).` +
+    (cm === 'count' ? ' Cuts that are off are not counted.' : '');
+}
+
 function drawTimeline() {
   const s = state.step;
   if (s === 0) $('tlLabel').innerHTML = '<b>Blank grid.</b> Nothing is excluded yet. Slide right or press Play.';
@@ -403,11 +443,17 @@ function drawTimeline() {
 }
 
 function drawCaption() {
-  const e = state.sel ? byId[state.sel] : (state.cut ? byId[state.cut] : null);
+  const cm = cutMode();
+  if (cm === 'count' || cm === 'all') {
+    $('shotCap').innerHTML = '<b>Tree cuts: how many act on each square</b><small>' +
+      (cm === 'all' ? 'counting cuts that are off' : 'cuts that are on in the proof search') + ' · cuts that act everywhere are not counted</small>';
+    return;
+  }
+  const e = cm === 'one' ? byId[state.cut] : (state.sel ? byId[state.sel] : null);
   if (!e) { $('shotCap').innerHTML = '<b>Exclusion explorer</b><small>every exclusion the project produced</small>'; return; }
   const k = kindOf(e.id);
   $('shotCap').innerHTML = `<b>${esc(e.title)}</b> ` + (k === 'event' ? chip(e.status) : k === 'progress' ? pchip(e.status) : cchip(e.status)) +
-    `<small>${e.date} · ${k === 'event' ? 'ringed: the squares it added' : k === 'progress' ? 'ringed: the squares it targets' : 'dashed: where it acts'}</small>`;
+    `<small>${e.date} · ${k === 'event' ? 'ringed: the squares it added' : k === 'progress' ? 'ringed: the squares it targets' : 'lit: where it acts'}</small>`;
 }
 
 const linkList = e => e.source.map(l => `<a href="${l.url}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join('');
@@ -447,17 +493,32 @@ function drawProgress() {
   }).join('');
 }
 
+// A small map of one cut: the same grid as the big map, one dot per square, lit where the cut acts.
+function miniMap(c) {
+  const s = 5, g = 1, pitch = 2 * s + g + 2, W = (GL[1] - GL[0] + 1) * pitch, H = (GT[1] - GT[0] + 1) * pitch;
+  let r = '';
+  for (let t = GT[0]; t <= GT[1]; t++) for (let L = GL[0]; L <= GL[1]; L++) QUADS.forEach((q, i) => {
+    if (!exists(t, q, L)) return;
+    const x = (L - GL[0]) * pitch + (i % 2) * (s + g), y = (t - GT[0]) * pitch + Math.floor(i / 2) * (s + g);
+    r += `<rect x="${x}" y="${y}" width="${s}" height="${s}" rx="1" fill="${inFootprint(c, t, q, L) ? 'var(--cut)' : '#222b4a'}"/>`;
+  });
+  return `<svg class="mini" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Where ${esc(c.title)} acts">${r}</svg>` +
+    `<div class="minicap">rows t = ${GT[0]}–${GT[1]}, columns L = ${GL[0]}–${GL[1]}; each cell is A0 A1 over B0 B1</div>`;
+}
+
 function drawCuts() {
   $('cuts').innerHTML = LIB.cuts.map((c, i) => {
-    const acts = c.footprint ? `${esc(c.acts)} (${c.grid_quadrants} of 560 squares on the map)` : esc(c.acts);
+    const acts = c.scope === 'subset' ? `${esc(c.acts)} (${c.grid_quadrants} of 560 squares on the map)`
+      : c.scope === 'everywhere' ? `${esc(c.acts)}: every square on the map, so no map is drawn` : esc(c.acts);
+    const mini = c.scope === 'subset' ? factRow('Where it acts', miniMap(c)) : '';
     return `<article class="ev${state.cut === c.id ? ' sel' : ''}" id="c-${c.id}" style="border-left-color:${CS[c.status].color}">` +
       `<div class="ev-top"><span class="ev-n">#${i + 1}</span><span class="ev-title">${esc(c.title)}</span>${cchip(c.status)}` +
       `<span class="chip plain">${c.on ? 'on in the proof search' : 'off'}</span>` +
       `<span class="chip plain">${c.kind === 'survivors' ? 'settles survivors' : 'prunes the tree'}</span><span class="ev-date">${c.date}</span></div>` +
-      `<p>${esc(c.plain)}</p><dl class="facts">${factRow('Version', esc(c.version))}${factRow('Produced by', esc(c.who))}${factRow('Acts on', acts)}` +
+      `<p>${esc(c.plain)}</p><dl class="facts">${factRow('Version', esc(c.version))}${factRow('Produced by', esc(c.who))}${factRow('Acts on', acts)}${mini}` +
       `${factRow('Where it lives', `<code>${esc(c.where)}</code>`)}${factRow('Review', esc(c.review))}${factRow('Check it', c.check ? `<code>${esc(c.check)}</code>` : '')}</dl>` +
       `<div class="links">${linkList(c)}</div>${histList(c)}` +
-      (c.footprint ? `<div class="ev-actions"><button class="btn" type="button" data-cut="${c.id}">${state.cut === c.id ? 'Hide' : 'Show where it acts'}</button></div>` : '') + '</article>';
+      (c.scope === 'subset' ? `<div class="ev-actions"><button class="btn" type="button" data-cut="${c.id}">${state.cut === c.id ? 'Hide' : 'Show where it acts'}</button></div>` : '') + '</article>';
   }).join('');
 }
 
@@ -477,7 +538,7 @@ function wireCards() {
 function draw() {
   const vis = visibleEvents(), progs = visibleProgress();
   renderLegend(); drawTimeline(); drawGrid(vis, progs); drawDetail(vis, progs); drawSummary(vis, progs);
-  drawEvents(); drawProgress(); drawCuts(); wireCards(); drawCaption();
+  drawCutNote(); drawEvents(); drawProgress(); drawCuts(); wireCards(); drawCaption();
   const h = { step: state.step, ...(state.sel ? { ev: state.sel } : {}), ...(state.cut ? { cut: state.cut } : {}),
     ...(state.prod ? { prod: 1 } : {}), ...(state.low ? { low: 1 } : {}), ...(state.progOn ? {} : { prog: 0 }),
     ...(state.cell ? { t: state.cell.t, L: state.cell.L } : {}), ...(document.body.classList.contains('shot') ? { shot: 1 } : {}) };
@@ -502,7 +563,7 @@ $('dl').onclick = () => {
   a.download = 'exclusion_library.json'; a.click();
 };
 
-// Start from the link: #step=7&ev=root-caps&cut=phi3&t=14&L=9&prod=1&low=1&prog=0&shot=1
+// Start from the link: #step=7&ev=root-caps&cut=phi3 (or count, all)&t=14&L=9&prod=1&low=1&prog=0&shot=1
 renderLayers(); renderNav();
 const h = new URLSearchParams(location.hash.slice(1));
 state.step = Math.max(0, Math.min(T, Number(h.get('step') || 0)));
@@ -510,7 +571,8 @@ if (byId[h.get('ev')] && kindOf(h.get('ev')) !== 'cut') {
   state.sel = h.get('ev');
   if (!h.has('step')) state.step = stepOf(state.sel);
 }
-if (byId[h.get('cut')] && kindOf(h.get('cut')) === 'cut') state.cut = h.get('cut');
+if (byId[h.get('cut')] && kindOf(h.get('cut')) === 'cut' && byId[h.get('cut')].scope === 'subset') state.cut = h.get('cut');
+if (h.get('cut') === 'count' || h.get('cut') === 'all') state.cut = h.get('cut');
 state.prod = h.get('prod') === '1'; state.low = h.get('low') === '1'; state.progOn = h.get('prog') !== '0';
 if (h.get('t') && h.get('L')) state.cell = { t: +h.get('t'), L: +h.get('L') };
 if (h.get('shot') === '1') document.body.classList.add('shot');

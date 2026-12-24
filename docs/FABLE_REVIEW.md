@@ -70,7 +70,7 @@ This is the main check that rules out candidates the search could not discard qu
   The margin covers the rounding error about 750,000 times over (measured on 312,345 values, not proved).\
   A second reviewer from another model is still wanted.
 
-![Where the endpoint-dual cut acts: case B1, every t and L (dashed)](images/exclusions/cut-b1.png)
+![Where the endpoint-dual cut acts: case B1, every t and L (lit)](images/exclusions/cut-b1.png)
 
 ### 4. L = 1 uniqueness — PR [#5](https://github.com/d-day/pisot-search/pull/5), §3
 
@@ -120,7 +120,7 @@ This is the main check that rules out candidates the search could not discard qu
 - **Status:** reviewed 2026-12-22 (Fable), gap found.\
   A second reviewer for the corrected inequality would help.
 
-![Where the Φ₃ cut acts: case B1 (dashed)](images/exclusions/cut-b1.png)
+![Where the Φ₃ cut acts: case B1 (lit)](images/exclusions/cut-b1.png)
 
 ### 8. ASTRA mass-moment prefix prune — commit `55702cd` (no PR)
 
@@ -133,7 +133,7 @@ This is the main check that rules out candidates the search could not discard qu
   The walk runs in double precision with fixed tolerances; those margins are measured, not proved.
 - **Status:** reviewed 2026-12-22 (Fable), no gap found in the argument.
 
-![Where the mass-moment prune acts: L = 7 and above (dashed)](images/exclusions/cut-l7.png)
+![Where the mass-moment prune acts: L = 7 and above (lit)](images/exclusions/cut-l7.png)
 
 ### 9. Direct test of the polynomials ASTRA's walk leaves — PR [#103](https://github.com/d-day/pisot-search/pull/103)
 
@@ -180,7 +180,7 @@ This is the main check that rules out candidates the search could not discard qu
   Two production survivors at t = 11 are no longer printed because of this cut; both had already been certified empty.
 - **Status:** not reviewed.
 
-![Where the endpoint-first cut acts: case B1 (dashed)](images/exclusions/cut-b1.png)
+![Where the endpoint-first cut acts: case B1 (lit)](images/exclusions/cut-b1.png)
 
 ### 12. Leaf test with a double-precision discriminant — commit `c0ec25f` (enum_q v0.3, no PR)
 

@@ -151,13 +151,14 @@ Until they are settled, the results here should not be treated as proven.
 
 ## Where this stands on the exclusion map
 
-The Rust search has produced one exclusion that the Python search lacks, and the sweep stages aim it at more blocks.\
-None of it is an exclusion yet: no claim is built from it.\
+The Rust search adds no exclusion of its own to the map.
+
+It closes branches that the Python search also closes, in fewer levels: `t` = 14, `A0`, `L` = 5, `A_1` = 28 closes at level 1 where the Python search needed level 2.
+
+Open point 1 above says the Rust search "excludes more"; the example it gives is closed by both, so read it as "faster".
+
+The sweep stages aim the Rust search at more blocks, and none of it is an exclusion yet: no claim is built from it.\
 The pictures come from [EXCLUSION_LIBRARY.md](../../docs/EXCLUSION_LIBRARY.md) (stripes and dots mark work in progress).
-
-The one extra first coefficient, `t` = 14, `A0`, `L` = 5, `A_1` = 28:
-
-![Rust search, one extra first coefficient](../../docs/images/exclusions/rust-extra.png)
 
 Sweep stage 1a, the nearly closed squares and level 2 at `t` = 14:
 

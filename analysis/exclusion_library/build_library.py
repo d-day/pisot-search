@@ -104,6 +104,8 @@ def root_coord_cells():
         for q, by_l in cases.items():
             for L, d in by_l.items():
                 if d['a1_after'] == 0 and d.get('checked') and not d.get('not_finished'):
+                    if degree_d(q[0], int(t), int(q[1])) > D_MAX:
+                        continue      # degree 38 is outside the search; "outside" outranks "proposed"
                     cells.append(f'{t}|{q}|{L}')
     return sorted(cells, key=lambda s: tuple(int(x) if x.isdigit() else x for x in s.split('|')))
 
@@ -201,6 +203,9 @@ def build():
         fp = meta['footprint']
         c['grid_quadrants'] = 0 if fp is None else sum(
             footprint_covers(fp, t, q, L) for t in GRID_T for q in QUADS for L in GRID_L)
+        # everywhere: draws nothing useful, so the page only says so; subset: has a footprint worth drawing
+        c['scope'] = 'unrecorded' if fp is None else \
+            'everywhere' if c['grid_quadrants'] == len(GRID_T) * len(QUADS) * len(GRID_L) else 'subset'
         cuts.append(c)
 
     for ev in events:

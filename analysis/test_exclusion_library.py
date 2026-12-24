@@ -115,8 +115,11 @@ class ExclusionLibrary(unittest.TestCase):
                        'forced Q(1) = 0', 'Integer-lattice tail', 'ASTRA exact verifier', 'walk'):
             self.assertIn(needle, doc)
         on = {c['id'] for c in self.data['cuts'] if c['on']}
-        self.assertEqual(on, {'energy-bounds', 'leaf-disc', 'astra-moment', 'endpoint-first', 'endpoint-dual',
-                              'phi3', 'lattice-tail', 'astra-exact', 'walk-leftovers'})
+        listed = {'energy-bounds', 'leaf-disc', 'astra-moment', 'endpoint-first', 'endpoint-dual',
+                  'phi3', 'lattice-tail', 'astra-exact', 'walk-leftovers'}
+        unlisted = {c['id'] for c in self.data['cuts'] if c['status'] == 'unlisted'}
+        self.assertEqual(unlisted, {'exact-tree-prunes', 'leaf-factored', 'parity-b0', 'stage2-filters', 'lll-certifier'})
+        self.assertEqual(on, listed | unlisted)       # everything not on the review list is on, and nothing else is
 
     def test_the_dashboard_links_to_the_explorer_twice(self):
         with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
@@ -133,6 +136,33 @@ class ExclusionLibrary(unittest.TestCase):
         self.assertNotIn('data-L=', html)
         self.assertIn('data-l="${L}"', html)
         self.assertIn('+b.dataset.l', html)
+
+
+    def test_cut_scope_says_whether_a_map_is_worth_drawing(self):
+        scope = {c['id']: c['scope'] for c in self.data['cuts']}
+        self.assertEqual({k for k, v in scope.items() if v == 'subset'},
+                         {'astra-moment', 'endpoint-first', 'endpoint-dual', 'phi3', 'parity-b0', 'cube-pair', 'exact-leaf-rc'})
+        self.assertEqual({k for k, v in scope.items() if v == 'unrecorded'}, {'tp-fast', 'astra-walk', 'claude-pruning'})
+        for c in self.data['cuts']:
+            if c['scope'] == 'subset':
+                self.assertTrue(0 < c['grid_quadrants'] < 560, c['id'])
+            elif c['scope'] == 'everywhere':
+                self.assertEqual(c['grid_quadrants'], 560, c['id'])
+
+    def test_a_square_outside_the_search_is_never_drawn_as_proposed(self):
+        # 17|A1|11 is degree 38; the root-coordinate run covers it, but the search stops at 37.
+        rc = next(e for e in self.data['events'] if e['id'] == 'root-coord')
+        self.assertNotIn('17|A1|11', rc['cells'])
+        for key in rc['cells']:
+            t, q, _ = key.split('|')
+            self.assertLessEqual(lib.degree_d(q[0], int(t), int(q[1])), lib.D_MAX, key)
+
+    def test_the_sweep_snapshot_names_every_shard_file_of_its_branch(self):
+        with open(lib.SNAPSHOT, encoding='utf-8') as f:
+            snap = json.load(f)
+        for stage, data in snap['stages'].items():
+            self.assertRegex(data['tip'], r'^[0-9a-f]{40}$')
+            self.assertTrue(data['files'], stage)
 
 
 if __name__ == '__main__':

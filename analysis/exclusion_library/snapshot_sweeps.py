@@ -13,6 +13,7 @@ import collections
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -22,10 +23,10 @@ OUT = os.path.join(HERE, 'sweep_snapshot.json')
 DATA = 'rust/certsearch/data/'
 
 STAGES = [
-    # id, branch, shard files
-    ('stage1a', 'runs/sweep-stage1a', ['sweep_stage1a.json']),
-    ('stage1b', 'runs/sweep-stage1b', [f'sweep_stage1b_{i}.json' for i in range(1, 5)]),
-    ('stage2', 'runs/sweep-stage2', [f'sweep_stage2_{i}.json' for i in range(1, 5)]),
+    # id, branch, file-name prefix of its shard files (the number of shards can change when a branch is re-cut)
+    ('stage1a', 'runs/sweep-stage1a', 'sweep_stage1a'),
+    ('stage1b', 'runs/sweep-stage1b', 'sweep_stage1b'),
+    ('stage2', 'runs/sweep-stage2', 'sweep_stage2'),
 ]
 
 
@@ -33,10 +34,19 @@ def git(*args):
     return subprocess.check_output(['git', '-C', REPO, *args])
 
 
+def shard_files(branch, prefix):
+    names = git('ls-tree', '--name-only', f'origin/{branch}', DATA).decode().split()
+    found = sorted(n[len(DATA):] for n in names if re.fullmatch(re.escape(DATA + prefix) + r'(_\d+)?\.json', n))
+    if not found:
+        raise SystemExit(f'no shard files named {prefix}*.json on origin/{branch}')
+    return found
+
+
 def main():
     out = {'about': 'Squares named by the shard files of the unmerged sweep branches. '
                     'Written by snapshot_sweeps.py; do not edit by hand.', 'stages': {}}
-    for stage, branch, files in STAGES:
+    for stage, branch, prefix in STAGES:
+        files = shard_files(branch, prefix)
         tip = git('rev-parse', f'origin/{branch}').decode().strip()
         squares = collections.defaultdict(collections.Counter)
         hashes = {}

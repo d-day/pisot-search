@@ -82,7 +82,7 @@ The leaf test with a double-precision discriminant (A.12) also prunes, but it ha
 ### Where the cuts act
 
 A cut removes no whole block, so it has no square of its own.\
-The pictures outline the squares it works on (dashed), from the [exclusion library](EXCLUSION_LIBRARY.md).
+The pictures light the squares it works on, from the [exclusion library](EXCLUSION_LIBRARY.md).
 
 Case B1 only (endpoint-first, endpoint-dual and Φ₃ forced Q(1) = 0):
 
