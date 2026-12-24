@@ -188,6 +188,8 @@
     transition: all 0.15s ease;
   }
   .tab-btn.active { background: #1e3a5f; color: var(--text); }
+  a.tab-btn { display: inline-block; text-decoration: none; }
+  a.tab-btn:hover { color: var(--text); }
   .eta-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; font-variant-numeric: tabular-nums; }
   .eta-table th, .eta-table td { padding: 6px 6px; text-align: right; border-top: 1px solid rgba(30,42,74,0.6); }
   .eta-table th { color: var(--muted); font-weight: 600; border-top: none; font-size: 0.70rem; text-transform: uppercase; }
@@ -324,6 +326,9 @@
       <div id="hostLine" style="font-size:0.76rem;color:var(--muted);margin-top:2px;">Connecting to GCP &amp; AWS…</div>
     </div>
     <div class="pills" style="align-items:center;">
+      <div class="view-tabs">
+        <a class="tab-btn" href="https://github.com/d-day/pisot-search" target="_blank" rel="noopener noreferrer" title="Open the project on GitHub">GitHub ↗</a>
+      </div>
       <div class="view-tabs">
         <button id="btnLive" class="tab-btn active" onclick="setView('live')">Live</button>
         <button id="btnBench" class="tab-btn" onclick="setView('bench')">Bench &amp; ETA</button>
