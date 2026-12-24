@@ -358,6 +358,12 @@ The steps, one after another:
 - `compare-python`: the retry driver of the Python engine on its folder.
 - `compare-report`: one line per job and engine (excluded or still alive, the seconds, and per polynomial set what happened and how many nodes), and the jobs where the engines differ.
 
+Two options change what is run.\
+`--compare-engines rust` (or `python`) runs one engine alone: the report lists its results and compares nothing.\
+`--maxnodes N` (with `--sets`, default the three sets of `fin.sh`) runs the push driver on the asked jobs instead of the retry driver, so each job gets a node limit of `N` instead of the retry's 60,000.\
+The folder holds only the asked jobs, so nothing else is searched.\
+For example, `--compare-engines rust --maxnodes 200000` asks whether a larger node limit settles the jobs that ran out of nodes.
+
 The two engine steps share `--limit-min` as the fin search steps do; a step the limit stops ends `PARTIAL` and the report says which jobs have no result.\
 The jobs are not cells of the grid, so the dashboard shows the step counter only, as the gate does.
 

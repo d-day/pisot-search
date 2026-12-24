@@ -2,7 +2,8 @@
 """The steps of the `compare` suite of suite.py: the same few retry jobs of the t=14 search, run through the Python engine
 and through the Rust engine, side by side.
 
-  python3 compare.py prepare OUT --results DIR --search BIN [--jobs SPEC] [--rs-dir DIR]
+  python3 compare.py prepare OUT --results DIR --search BIN [--jobs SPEC] [--rs-dir DIR] [--engines rust,python]
+                             [--maxnodes N --sets SETS]
   python3 compare.py run OUT --engine rust|python [--workers N] [--budget-min M]
   python3 compare.py report OUT
 
@@ -18,6 +19,12 @@ How: `prepare` makes, for each engine, a small results folder of its own (OUT/co
 copies of the root result files the jobs come from, cut down to those jobs.  The original results folder is only read.
 The retry driver (gen/fallback.py, through gen/engine.py) then runs on each folder, with no earlier retry result in it,
 so every job is searched from the start.  `report` prints one line per job and engine, and what differs.
+
+Two options change what is run.  --engines rust (or python) runs one engine only: the report then lists the results and
+compares nothing.  --maxnodes N with --sets S runs the push driver (gen/push.py) instead of the retry driver: each job is
+tried with the polynomial sets S (`;` between sets, `,` inside a set) and a node limit of N instead of the retry's 60,000.
+The folder holds only the asked jobs, so nothing else is searched.  This is how to ask "does a larger node limit settle a job
+that ran out of nodes?" without a run over all survivors.
 Every step prints its own last line `FIN OK: ...` or `FIN FAILED: ...`; exit status 0 is OK."""
 import argparse
 import glob
@@ -67,9 +74,10 @@ def parse_jobs(spec):
     return jobs
 
 
-def name_of(job):
+def name_of(job, push=False):
+    """The name of the result file of a job: the retry driver's, or (push=True) the push driver's, which ends in _x."""
     case, L, mask, cls, a1 = job
-    return 'fb_t%d_%s_L%d_m%d_c%d%d_%d' % (T, case, L, mask, cls[0], cls[1], a1)
+    return 'fb_t%d_%s_L%d_m%d_c%d%d_%d%s' % (T, case, L, mask, cls[0], cls[1], a1, '_x' if push else '')
 
 
 def label(job):
@@ -92,9 +100,31 @@ def engine_cfg(cfg, engine):
     return dict(engine=engine, search=cfg['search'], search_sha256=cfg['search_sha256'], rs_dir=cfg['rs_dir'])
 
 
-def prepare(out, results, search, jobs_spec, rs_dir):
+def parse_sets(maxnodes, sets):
+    """Raises ValueError unless --maxnodes and --sets are both given and sensible, or both absent."""
+    if (maxnodes is None) != (sets is None):
+        raise ValueError('--maxnodes and --sets go together: both for the push driver, neither for the retry driver')
+    if maxnodes is None:
+        return
+    if maxnodes < 1:
+        raise ValueError('--maxnodes must be at least 1')
+    parts = [x.strip() for x in sets.split(';')]
+    if not parts or any(x in ('', '-') for x in parts):
+        raise ValueError('--sets must name polynomial sets separated by ;, none empty and none "-" (which means no push in the fin suite)')
+
+
+def parse_engines(spec):
+    es = [e.strip() for e in (spec or '').split(',') if e.strip()]
+    if not es or len(set(es)) != len(es) or not set(es) <= set(ENGINES):
+        raise ValueError('--engines is rust, python or rust,python, not %r' % spec)
+    return sorted(es, key=ENGINES.index)
+
+
+def prepare(out, results, search, jobs_spec, rs_dir, engines_spec='rust,python', maxnodes=None, sets=None):
     try:
         jobs = parse_jobs(jobs_spec)
+        engines = parse_engines(engines_spec)
+        parse_sets(maxnodes, sets)
     except ValueError as ex:
         return say(False, str(ex))
     if not (search and os.path.isfile(search)):
@@ -123,11 +153,14 @@ def prepare(out, results, search, jobs_spec, rs_dir):
         if n != 1:
             return say(False, 'job %s: %d root result files list it as a survivor in %s, expected exactly one' % (label(job), n, results))
     want_jobs = [list(j[:3]) + [list(j[3]), j[4]] for j in jobs]
+    push = None if maxnodes is None else dict(maxnodes=maxnodes, sets=sets)
     pending = os.path.join(base(out), 'compare.json')
     if os.path.exists(pending):
         old = fin.read_json(pending)
         if old.get('jobs') != want_jobs or os.path.realpath(old.get('source', '')) != src:
             return say(False, 'the folder %s was prepared for other jobs or another results folder: use a new output folder' % base(out))
+        if old.get('engines') != engines or old.get('push') != push:
+            return say(False, 'the folder %s was prepared with other engines or other push settings: use a new output folder' % base(out))
         if old.get('rs_dir') != os.path.abspath(rs_dir or fin.RS):
             return say(False, 'the folder %s was prepared with another driver folder: use a new output folder' % base(out))
         if old.get('search_sha256') != fin.sha256(search):
@@ -143,36 +176,43 @@ def prepare(out, results, search, jobs_spec, rs_dir):
         for job in jobs:
             f, r = want[job][0]
             cut.setdefault(f, (r, []))[1].append(job[4])
-        for e in ENGINES:
+        for e in engines:
             os.makedirs(folder(out, e))
             for f, (r, a1s) in cut.items():
                 r2 = dict(r, survivors={str(a): r['survivors'][str(a)] for a in sorted(a1s)}, err=None)
                 fin.write_json(os.path.join(folder(out, e), os.path.basename(f)), r2)
         cfg = dict(search=os.path.abspath(search), search_sha256=fin.sha256(search), rs_dir=os.path.abspath(rs_dir or fin.RS),
-                   jobs=want_jobs, source=results, t=T)
+                   jobs=want_jobs, source=results, t=T, engines=engines, push=push)
         fin.write_json(pending, cfg)
-    for e in ENGINES:                         # fail closed: an engine that cannot be used stops here, before any search
+    for e in engines:                         # fail closed: an engine that cannot be used stops here, before any search
         env = fin.engine_env(engine_cfg(cfg, e))
         p = subprocess.run([sys.executable, os.path.join(GEN, 'engine.py'), 'check'], env=env, capture_output=True, text=True)
         print('%s: %s' % (e, p.stdout.strip()), flush=True)
         if p.returncode:
             print(p.stderr.strip(), flush=True)
             return say(False, 'the %s engine cannot be used; nothing was run' % e)
-    return say(True, '%d jobs; a folder of their root result files for each of the engines %s' % (len(jobs), ', '.join(ENGINES)))
+    return say(True, '%d jobs; a folder of their root result files for each of the engines %s%s' % (
+        len(jobs), ', '.join(engines), '' if push is None else '; push driver, node limit %d, sets %s' % (maxnodes, sets)))
 
 
 def run(out, engine, workers, budget):
     cfg = load_cfg(out)
+    if engine not in cfg['engines']:
+        return say(False, 'the engine %s was not prepared (prepared: %s)' % (engine, ', '.join(cfg['engines'])))
     d = folder(out, engine)
     if budget is not None and budget <= 0:
         return say(True, '%s skipped: the time budget is used up. PARTIAL: the comparison is incomplete' % engine)
     env = fin.engine_env(engine_cfg(cfg, engine))
     print('engine %s; settings: %s' % (engine, fin.settings(env) or 'none set'), flush=True)
-    cmd = [sys.executable, os.path.join(GEN, 'engine.py'), 'run', 'fallback.py', lib(out), d, str(workers), str(T)]
+    if cfg.get('push'):
+        cmd = [sys.executable, os.path.join(GEN, 'engine.py'), 'run', 'push.py', lib(out), d, str(workers), str(T), '0',
+               str(cfg['push']['maxnodes']), cfg['push']['sets']]
+    else:
+        cmd = [sys.executable, os.path.join(GEN, 'engine.py'), 'run', 'fallback.py', lib(out), d, str(workers), str(T)]
     t0 = time.time()
     rc, _text, timed_out = fin.run_logged(cmd, env, budget)
     wall = time.time() - t0
-    have = len(glob.glob(os.path.join(d, 'fb_t%d_*.res.json' % T)))
+    have = len(glob.glob(os.path.join(d, 'fb_t%d_*.res.json' % T)))      # the folder holds this run's jobs only
     if timed_out:
         crc, _ = fin.clean(d)
         if crc:
@@ -216,11 +256,14 @@ def outcome(path):
 def report(out):
     cfg = load_cfg(out)
     jobs = [(j[0], j[1], j[2], tuple(j[3]), j[4]) for j in cfg['jobs']]
+    engines, push = cfg['engines'], bool(cfg.get('push'))
+    if push:
+        print('push driver, node limit %d, sets %s' % (cfg['push']['maxnodes'], cfg['push']['sets']), flush=True)
     differ, missing, found = [], [], 0
     for job in jobs:
-        res = {e: outcome(os.path.join(folder(out, e), name_of(job) + '.res.json')) for e in ENGINES}
+        res = {e: outcome(os.path.join(folder(out, e), name_of(job, push) + '.res.json')) for e in engines}
         print('%s' % label(job), flush=True)
-        for e in ENGINES:
+        for e in engines:
             o = res[e]
             if o is None:
                 print('  %-6s no result' % e, flush=True)
@@ -232,15 +275,21 @@ def report(out):
                 print('           set %-24s %-34s %7s nodes' % ('+'.join(gs) or '(none)', kind, nodes), flush=True)
                 if kind.startswith('error'):
                     print('             %s' % full[:300], flush=True)
-        if all(res[e] is not None for e in ENGINES):
+        if all(res[e] is not None for e in engines):
             found += 1
+            if len(engines) < 2:
+                continue
             same = (res['rust'][0] == res['python'][0] and [same_as(x) for x in res['rust'][1]] == [same_as(x) for x in res['python'][1]])
             if not same:
                 differ.append(label(job))
                 print('  DIFFERENT: the two engines did not reach the same outcome set by set', flush=True)
+    gone = '' if not missing else '. PARTIAL: no result for ' + '; '.join('%s (%s)' % m for m in missing)
+    if len(engines) < 2:
+        won = [label(j) for j in jobs if (outcome(os.path.join(folder(out, engines[0]), name_of(j, push) + '.res.json')) or (None,))[0] is not None]
+        return say(True, 'one engine (%s): %d of %d jobs have a result; excluded here: %d%s%s. Nothing was compared and nothing here is certified' % (
+            engines[0], found, len(jobs), len(won), ': ' + '; '.join(won) if won else '', gone))
     note = ('both engines have a result for %d of %d jobs; same outcome on %d, different on %d%s%s' % (
-        found, len(jobs), found - len(differ), len(differ), ': ' + '; '.join(differ) if differ else '',
-        '' if not missing else '. PARTIAL: no result for ' + '; '.join('%s (%s)' % m for m in missing)))
+        found, len(jobs), found - len(differ), len(differ), ': ' + '; '.join(differ) if differ else '', gone))
     return say(True, note + '. Node counts differ between the engines by design. Nothing here is certified')
 
 
@@ -252,6 +301,9 @@ def main(argv=None):
     ap.add_argument('--search', help='prepare: the certsearch binary of the rust engine')
     ap.add_argument('--jobs', default=DEFAULT_JOBS, help='prepare: CASE:L:MASK:CLASS:A1 jobs separated by ;')
     ap.add_argument('--rs-dir', help='prepare: the folder of the rs_*.py drivers (default: this checkout; for tests)')
+    ap.add_argument('--engines', default='rust,python', help='prepare: rust, python or rust,python (default both)')
+    ap.add_argument('--maxnodes', type=int, help='prepare: use the push driver with this node limit (and --sets) instead of the retry driver')
+    ap.add_argument('--sets', help='prepare: polynomial sets of the push driver, like c5,c7,c11;c5,c7,c14,c18')
     ap.add_argument('--engine', choices=ENGINES, help='run: which engine')
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
     ap.add_argument('--budget-min', type=float, help='run: stop after this many minutes')
@@ -265,7 +317,7 @@ def main(argv=None):
         if a.step == 'prepare':
             if not a.results:
                 ap.error('prepare needs --results')
-            return prepare(out, a.results, a.search, a.jobs, a.rs_dir)
+            return prepare(out, a.results, a.search, a.jobs, a.rs_dir, a.engines, a.maxnodes, a.sets)
         if a.step == 'run':
             if not a.engine:
                 ap.error('run needs --engine')

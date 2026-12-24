@@ -59,6 +59,24 @@ FALLBACK_STUB = textwrap.dedent('''\
     ''')
 
 
+# The push driver: same files, with the suffix _x, and each log entry has the seconds as a fourth item.
+PUSH_STUB = textwrap.dedent('''\
+    import glob, json, os, sys
+    ENGINE = %(engine)r
+    out = sys.argv[2]
+    json.dump(dict(argv=sys.argv[1:], engine=ENGINE, binary=os.environ.get('CERTSEARCH'), suffix=os.environ.get('T14CUTS_SUFFIX')),
+              open(os.path.join(out, 'push_call_%%s.json' %% ENGINE), 'w'))
+    if os.environ.get('STUB_FAIL'):
+        sys.exit(3)
+    for f in sorted(glob.glob(os.path.join(out, 'root_t14_*.res.json'))):
+        r = json.load(open(f))
+        for a in sorted(int(x) for x in r['survivors']):
+            name = 'fb_t14_%%s_L%%d_m%%d_c%%d%%d_%%d_x' %% (r['case'], r['L'], r['mask'], r['cls'][0], r['cls'][1], a)
+            json.dump(dict(case=r['case'], L=r['L'], mask=r['mask'], cls=r['cls'], A1=a, won=None,
+                           log=[[['c5', 'c7', 'c11'], 'survives', 170000, 9.0]], sec=9.0), open(os.path.join(out, name + '.res.json'), 'w'))
+    ''')
+
+
 def put(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'w') as f:
@@ -112,17 +130,19 @@ class Fixture(unittest.TestCase):
         put(os.path.join(self.results, 'root_t14_B1_L4_m0_c11_8_20.jsonl'), '')
         # a stand-in Rust engine (binary + drivers) and a stand-in gen/ folder for the Python engine
         self.rs = os.path.join(d, 'rs')
-        for n in ('drive2', 'drive_l2', 'leafdrive', 'push'):
+        for n in ('drive2', 'drive_l2', 'leafdrive'):
             put(os.path.join(self.rs, 'rs_%s.py' % n), '')
         put(os.path.join(self.rs, 'rs_fallback.py'), FALLBACK_STUB % dict(engine='rust'))
+        put(os.path.join(self.rs, 'rs_push.py'), PUSH_STUB % dict(engine='rust'))
         self.binary = os.path.join(self.rs, 'certsearch')
         put(self.binary, '#!/bin/sh\necho "linear program: ok"\n')
         self.gen = os.path.join(d, 'gen')
         os.makedirs(self.gen)
         shutil.copyfile(os.path.join(CUTS, 'gen', 'engine.py'), os.path.join(self.gen, 'engine.py'))
-        for n in ('drive2', 'drive_l2', 'leafdrive', 'push', 'rootgen'):
+        for n in ('drive2', 'drive_l2', 'leafdrive', 'rootgen'):
             put(os.path.join(self.gen, n + '.py'), '')
         put(os.path.join(self.gen, 'fallback.py'), FALLBACK_STUB % dict(engine='python'))
+        put(os.path.join(self.gen, 'push.py'), PUSH_STUB % dict(engine='python'))
         if POSIX:
             os.chmod(self.binary, 0o755)
         patcher = mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if k not in ENV_KEYS}, clear=True)
@@ -132,9 +152,9 @@ class Fixture(unittest.TestCase):
         gen_patch.start()
         self.addCleanup(gen_patch.stop)
 
-    def prepare(self, jobs=JOBS, **kw):
+    def prepare(self, jobs=JOBS, *extra):
         args = ['prepare', self.out, '--results', self.results, '--search', self.binary, '--rs-dir', self.rs, '--jobs', jobs]
-        return main(*args)
+        return main(*(args + list(extra)))
 
     def prepared(self, jobs=JOBS):
         rc, text = self.prepare(jobs)
@@ -427,6 +447,114 @@ class UnknownErrors(Fixture):
         self.assertIn('different on 0', main('report', self.out)[1])
 
 
+PUSH = ('--engines', 'rust', '--maxnodes', '200000', '--sets', 'c5,c7,c11;c5,c7,c14,c18')
+
+
+@unittest.skipUnless(POSIX, 'runs stand-in drivers as programs')
+class PushMode(Fixture):
+    """--engines rust --maxnodes N --sets S: the push driver, on the asked jobs only, with one engine."""
+
+    def test_prepare_makes_one_folder_and_records_the_settings(self):
+        rc, text = self.prepare(JOBS, *PUSH)
+        self.assertEqual(rc, 0, text)
+        cfg = get(os.path.join(compare.base(self.out), 'compare.json'))
+        self.assertEqual((cfg['engines'], cfg['push']), (['rust'], dict(maxnodes=200000, sets='c5,c7,c11;c5,c7,c14,c18')))
+        self.assertTrue(os.path.isdir(compare.folder(self.out, 'rust')))
+        self.assertFalse(os.path.exists(compare.folder(self.out, 'python')))
+        self.assertIn('push driver, node limit 200000', text)
+
+    def test_the_push_driver_gets_lmin_zero_the_node_limit_and_the_sets(self):
+        self.prepare(JOBS, *PUSH)
+        rc, text = main('run', self.out, '--engine', 'rust', '--workers', '5')
+        self.assertEqual(rc, 0, text)
+        call = get(os.path.join(compare.folder(self.out, 'rust'), 'push_call_rust.json'))
+        self.assertEqual(call['argv'], [compare.lib(self.out), compare.folder(self.out, 'rust'), '5', '14', '0', '200000',
+                                        'c5,c7,c11;c5,c7,c14,c18'])
+        self.assertEqual(call['binary'], self.binary)
+        self.assertFalse(os.path.exists(os.path.join(compare.folder(self.out, 'rust'), 'call_rust.json')))     # not the retry driver
+        self.assertIn('FIN OK: rust done', text)
+
+    def test_an_engine_that_was_not_prepared_cannot_run(self):
+        self.prepare(JOBS, *PUSH)
+        rc, text = main('run', self.out, '--engine', 'python')
+        self.assertEqual(rc, 1)
+        self.assertIn('was not prepared', text)
+
+    def test_the_report_lists_the_results_and_compares_nothing(self):
+        self.prepare(JOBS, *PUSH)
+        main('run', self.out, '--engine', 'rust')
+        rc, text = main('report', self.out)
+        self.assertEqual(rc, 0, text)
+        last = text.splitlines()[-1]
+        self.assertIn('one engine (rust): 3 of 3 jobs have a result; excluded here: 0', last)
+        self.assertIn('Nothing was compared and nothing here is certified', last)
+        self.assertIn('170000 nodes', text)
+        self.assertNotIn('DIFFERENT', text)
+
+    def test_an_exclusion_is_listed_and_not_called_checked(self):
+        self.prepare(JOBS, *PUSH)
+        main('run', self.out, '--engine', 'rust')
+        p = os.path.join(compare.folder(self.out, 'rust'), 'fb_t14_B1_L3_m2_c01_11_x.res.json')
+        r = get(p)
+        r['won'] = ['c5', 'c7', 'c14', 'c18']
+        put(p, r)
+        _rc, text = main('report', self.out)
+        self.assertIn('NOT checked', text)
+        self.assertIn('excluded here: 1: B1 L=3 mask=2 cls=[0, 1] A1=11', text.splitlines()[-1])
+
+    def test_a_missing_result_is_partial(self):
+        self.prepare(JOBS, *PUSH)
+        main('run', self.out, '--engine', 'rust')
+        os.remove(os.path.join(compare.folder(self.out, 'rust'), 'fb_t14_B1_L4_m0_c11_16_x.res.json'))
+        self.assertIn('PARTIAL: no result for', main('report', self.out)[1])
+
+    def test_a_driver_that_fails_fails_the_step(self):
+        self.prepare(JOBS, *PUSH)
+        with mock.patch.dict(os.environ, {'STUB_FAIL': '1'}):
+            rc, text = main('run', self.out, '--engine', 'rust')
+        self.assertEqual(rc, 1)
+        self.assertIn('FIN FAILED: rust exit', text)
+
+    def test_the_two_options_go_together(self):
+        for extra in (('--maxnodes', '5000'), ('--sets', 'c5,c7'), ('--maxnodes', '0', '--sets', 'c5'), ('--maxnodes', '5', '--sets', ' ; '),
+                      ('--maxnodes', '5', '--sets', '-'), ('--maxnodes', '5', '--sets', 'c5;-'), ('--maxnodes', '5', '--sets', 'c5;;c7')):
+            rc, text = self.prepare(JOBS, *extra)
+            self.assertEqual(rc, 1, extra)
+            self.assertIn('FIN FAILED', text)
+
+    def test_bad_engine_lists_are_refused(self):
+        for bad in ('', 'perl', 'rust,rust', 'rust,python,rust'):
+            rc, text = self.prepare(JOBS, '--engines', bad)
+            self.assertEqual(rc, 1, bad)
+            self.assertIn('--engines is', text)
+
+    def test_other_push_settings_in_the_same_folder_are_refused(self):
+        self.prepare(JOBS, *PUSH)
+        rc, text = self.prepare(JOBS, '--engines', 'rust', '--maxnodes', '300000', '--sets', 'c5,c7,c11')
+        self.assertEqual(rc, 1)
+        self.assertIn('other engines or other push settings', text)
+        rc, text = self.prepare(JOBS)
+        self.assertEqual(rc, 1)
+
+    def test_the_callers_suffix_does_not_reach_the_push_driver(self):
+        self.prepare(JOBS, *PUSH)
+        with mock.patch.dict(os.environ, {'T14CUTS_SUFFIX': 'zzz'}):
+            rc, text = main('run', self.out, '--engine', 'rust')
+        self.assertEqual(rc, 0, text)
+        self.assertIsNone(get(os.path.join(compare.folder(self.out, 'rust'), 'push_call_rust.json'))['suffix'])
+
+    def test_python_alone_works_too(self):
+        self.prepare(JOBS, '--engines', 'python', '--maxnodes', '9', '--sets', 'c5')
+        rc, text = main('run', self.out, '--engine', 'python')
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(get(os.path.join(compare.folder(self.out, 'python'), 'push_call_python.json'))['binary'], None)
+
+    def test_the_default_run_is_unchanged(self):
+        self.prepared()
+        cfg = get(os.path.join(compare.base(self.out), 'compare.json'))
+        self.assertEqual((cfg['engines'], cfg['push']), (['rust', 'python'], None))
+
+
 class Kind(unittest.TestCase):
     def test_what_happened_is_read_from_the_status(self):
         self.assertEqual(compare.kind_of('survives'), 'survives')
@@ -437,8 +565,9 @@ class Kind(unittest.TestCase):
 
 
 class SuiteWiring(Fixture):
-    def steps(self, jobs=None):
-        return suite.plan({'compare'}, self.out, 4, None, dict(results=self.results, jobs=jobs, rs_dir=None))
+    def steps(self, jobs=None, engines=('rust', 'python'), maxnodes=None, sets=None):
+        return suite.plan({'compare'}, self.out, 4, None, dict(results=self.results, jobs=jobs, rs_dir=None, engines=engines,
+                                                                maxnodes=maxnodes, sets=sets))
 
     def test_the_steps_and_their_order(self):
         self.assertEqual([s.name for s in self.steps()],
@@ -456,6 +585,21 @@ class SuiteWiring(Fixture):
     def test_jobs_are_passed_on(self):
         argv = {x.name: x for x in self.steps(JOBS)}['compare-prepare'].argv
         self.assertEqual(argv[argv.index('--jobs') + 1], JOBS)
+
+    def test_one_engine_means_one_run_step(self):
+        self.assertEqual([s.name for s in self.steps(engines=('rust',), maxnodes=200000, sets='c5,c7')],
+                         ['selftest', 'compare-prepare', 'compare-rust', 'compare-report'])
+
+    def test_push_settings_are_passed_to_prepare(self):
+        argv = {x.name: x for x in self.steps(engines=('rust',), maxnodes=200000, sets='c5,c7;c8')}['compare-prepare'].argv
+        self.assertEqual(argv[argv.index('--maxnodes') + 1], '200000')
+        self.assertEqual(argv[argv.index('--sets') + 1], 'c5,c7;c8')
+        self.assertEqual(argv[argv.index('--engines') + 1], 'rust')
+
+    def test_without_a_node_limit_no_push_settings_are_passed(self):
+        argv = {x.name: x for x in self.steps()}['compare-prepare'].argv
+        self.assertNotIn('--maxnodes', argv)
+        self.assertEqual(argv[argv.index('--engines') + 1], 'rust,python')
 
     def test_the_jobs_are_not_cells_of_the_grid(self):
         self.assertEqual([c for s in self.steps() for c in s.cells], [])
@@ -484,6 +628,20 @@ class SuiteWiring(Fixture):
         rc, _t, err = self.run_suite('--suites', 'compare', '--list')
         self.assertEqual(rc, 2)
         self.assertIn('needs --results', err)
+
+    def test_suite_arguments_for_one_engine_and_a_node_limit(self):
+        rc, text, _e = self.run_suite('--suites', 'compare', '--results', self.results, '--list', '--search', self.binary,
+                                      '--compare-engines', 'rust', '--maxnodes', '200000')
+        self.assertEqual(rc, 0)
+        self.assertIn('compare-rust', text)
+        self.assertNotIn('compare-python', text)
+        self.assertIn('--maxnodes 200000', text)
+
+    def test_bad_engines_or_node_limits_are_refused(self):
+        for extra in (['--compare-engines', 'perl'], ['--maxnodes', '0'], ['--maxnodes', '5', '--sets', ';'], ['--maxnodes', '5', '--sets', '-']):
+            rc, _t, err = self.run_suite('--suites', 'compare', '--results', self.results, '--list', *extra)
+            self.assertEqual(rc, 2, extra)
+            self.assertIn('ERROR', err)
 
     def test_compare_runs_on_its_own(self):
         rc, _t, err = self.run_suite('--suites', 'compare,gate', '--results', self.results, '--list')
