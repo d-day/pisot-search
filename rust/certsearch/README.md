@@ -38,6 +38,9 @@ ran in WSL on the laptop.
 
 ## What needs a decision or a reviewer
 
+These points are still open.\
+Until they are settled, the results here should not be treated as proven.
+
 1. **The Rust search excludes more than the Python search.**\
    Example: t=14 A0 L=5 mask 0, A1 = 28.\
    Python wrote 4,038 to 5,902 records per class at level 1, left class (1, 0) alive and closed it
@@ -148,6 +151,8 @@ ran in WSL on the laptop.
 
 ## Running it under the harness (program job)
 
+This is how to run the search as a job on a cloud node, so the run is recorded.
+
 `AGENTS.md` says anything that searches or checks over cells or survivors runs as a test run or a
 job, never by hand.\
 A program job (`docs/JOBS.md`, "Program jobs") runs a program from a commit on
@@ -251,6 +256,8 @@ Left from the earlier list:
 
 ## Layout
 
+This shows which source file does which part of the work.
+
 | part | file | what it does |
 |---|---|---|
 | points | `src/pts.rs` | the 23 auxiliary polynomials, their roots as floats (isolated exactly, then bisected), the order of all cut points, exact helpers (resultant, evaluation) |
@@ -275,6 +282,8 @@ Its
 `main.rs` and the checker itself are unchanged.
 
 ## Build and run
+
+These are the commands to build the program and start each kind of job.
 
 ```
 # in WSL
@@ -336,6 +345,8 @@ It is on no node.
 
 ## What was ported and what was not
 
+This says which parts of the Python search were rewritten in Rust, and which were left out.
+
 Ported: `FModel` (start point, solver, missing constraints), `to_cert`, `to_cert2`, `farkas_cert`,
 `Search` (level 1), `Search2` (level 2, with rational cuts and the dead set), `LeafSearch`, the
 four real-unit tests, and the five drivers as wrappers.
@@ -349,6 +360,8 @@ Not ported:
 - **`collect*.py`, `recheck.py`**: they run unchanged on the output.
 
 ## Deviations from the Python
+
+These are the places where the Rust version behaves differently from the Python version, and why.
 
 The Python is the specification, and four deviations change what the search finds.\
 Each one was
@@ -491,6 +504,9 @@ early stop (no effect).
 
 ## Gate: the real-unit tests
 
+A gate is a test that must pass before the results are used.\
+Here the search is run on known real examples, which it must never rule out.
+
 All four tests ran on 2026-12-23 with the final source, at all 937 units of `data/units1.json`.
 
 | test | result |
@@ -545,6 +561,8 @@ Part 1 did that.\
 
 ## Comparison with the Python search
 
+This checks the Rust results against what the Python search found on the same inputs.
+
 Python results are the files of the sample `~/t14port/portsample` (copied from the nodes for part
 1). "Both checkers" means `certcheck` of part 1 and `certify2.py`.
 
@@ -594,6 +612,8 @@ The static and the dynamic
 binary write the same certificate file, byte for byte, on one job of 2,871 lines.
 
 ## Speed
+
+This records how fast the search runs and which changes made it faster.
 
 On the laptop, shared with other work, so rough.\
 Before the changes 9 to 14:
@@ -668,6 +688,8 @@ figure that counts must come from a test run, once the harness can start the bin
 section above).
 
 ## Where the files are
+
+This lists where the source, build output and test output are kept.
 
 - Source: this directory.\
   Build output: `~/t14port/target-search` and
