@@ -60,6 +60,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 UNITS = os.path.join(HERE, 'data', 'units1.json')
 PROGRESS_SEC = 60
 EXIT_STOPPED = 75
+STOP_GRACE_SEC = 90       # a fin step gets this long to stop its search tree after SIGTERM before it is killed
 
 # Set sizes of `unitaux` as in the README's gate.
 AUX_SETS = 'none;c5;c7;c5,c7;c5,c7,c9;c5,c7,c8,c12;c5,c7,c11;c5,c7,c14,c18;c5,c7,c8,c9,c10,c12;c8;c12'
@@ -222,10 +223,18 @@ def judge_fin(code, text):
     return code == 0 and last.startswith('FIN OK'), last[4:240] or 'no FIN line (exit %d)' % code
 
 
-def budget_left(done, steps, limit_min):
-    """Minutes of the search budget not yet used: the limit less the seconds of the `search` steps that have a row."""
-    used = sum(done[s.name].get('sec', 0) or 0 for s in steps if s.kind == 'search' and s.name in done and done[s.name].get('ran'))
-    return max(0.0, limit_min - used / 60.0)
+def budget_left(spent_sec, limit_min):
+    """Minutes of the search budget not yet used: the limit less the seconds the `search` steps have run. The seconds
+    are kept in OUT/budget_spent.json and include a step that a stop cut short, so a resumed run does not get them back."""
+    return max(0.0, limit_min - spent_sec / 60.0)
+
+
+def read_spent(path):
+    try:
+        with open(path) as f:
+            return float(json.load(f).get('sec', 0))
+    except (OSError, ValueError, AttributeError, TypeError):
+        return 0.0
 
 
 def make_judge_bench(dirpath, want_excl, want_surv):
@@ -341,7 +350,9 @@ def plan(suites, out, workers, fin=None):
                      '--lmin', str(fin['lmin']), '--sets', fin['sets']]
         if fin['engine'] == 'rust':
             prep += ['--search', '{BIN}']
-        steps.append(Step('fin-prepare', 'fin', prep, judge=judge_fin, cells=cl, limit_min=60))
+        if fin.get('rs_dir'):
+            prep += ['--rs-dir', fin['rs_dir']]
+        steps.append(Step('fin-prepare', 'fin', prep, judge=judge_fin, cells=cl, limit_min=120))
         for name in ('redo', 'fallback', 'push'):
             steps.append(Step('fin-' + name, 'search', fn + [name, '{d}', '--budget-min', '{BUDGET}'] + w, judge=judge_fin, cells=cl))
         steps.append(Step('fin-claims', 'fin', fn + ['claims', '{d}'], judge=judge_fin, cells=cl, limit_min=30))
@@ -547,6 +558,7 @@ def main(argv=None):
     ap.add_argument('--windows', help='fin: the windows file of that search')
     ap.add_argument('--engine', default='rust', choices=('rust', 'python'), help='fin: the search engine of the redo, retry and push (default rust)')
     ap.add_argument('--limit-min', type=float, default=60.0, help='fin: minutes the redo, retry and push may use together')
+    ap.add_argument('--rs-dir', help='fin: a folder of rs_*.py drivers to use instead of this checkout\'s (tests)')
     ap.add_argument('--lmin', type=int, default=7, help='fin: the push works on L at or above this')
     ap.add_argument('--sets', default='c5,c7,c11;c5,c7,c14,c18;c5,c7,c11,c14,c18', help='fin: polynomial sets of the push, or - for no push')
     ap.add_argument('--check-min', type=float, default=120.0, help='fin: the exact re-check is abandoned after this many minutes')
@@ -575,7 +587,7 @@ def main(argv=None):
             print('ERROR: the windows file has no cell of t=14', file=sys.stderr)
             return 2
         fin = dict(results=os.path.abspath(a.results), windows=os.path.abspath(a.windows), engine=a.engine, lmin=a.lmin, sets=a.sets,
-                   check_min=a.check_min, cells=cells)
+                   check_min=a.check_min, cells=cells, rs_dir=a.rs_dir)
     steps = plan(suites, out, max(1, a.workers), fin)
     if a.list:
         for s in steps:
@@ -584,6 +596,8 @@ def main(argv=None):
     os.makedirs(os.path.join(out, 'logs'), exist_ok=True)
     done = {}
     t0 = time.time()
+    spent_path = os.path.join(out, 'budget_spent.json')
+    spent = {'sec': read_spent(spent_path)}
     folder = os.path.abspath(a.feed) if a.feed else os.path.dirname(out)
     feed = Feed(folder, steps, done, t0) if a.feed or os.path.exists(os.path.join(folder, 'program.json')) else None
     if feed:
@@ -684,7 +698,7 @@ def main(argv=None):
         if stop['sig'] is not None:
             break
         argv = []
-        left_min = budget_left(done, steps, a.limit_min)
+        left_min = budget_left(spent['sec'], a.limit_min)
         for x in s.argv:
             x = x.replace('{BIN}', bins.get('BIN', '')).replace('{CHECK}', bins.get('CHECK', '')).replace('{U}', UNITS)
             x = x.replace('{d}', out).replace('{BUDGET}', '%.3f' % left_min)
@@ -721,10 +735,20 @@ def main(argv=None):
                     cap = left_min + 5.0 if s.kind == 'search' else (s.limit_min or a.step_min)
                     code = child.wait(timeout=cap * 60)
                 except subprocess.TimeoutExpired:
-                    child.kill()
+                    if s.kind in ('fin', 'search'):
+                        child.terminate()        # fin.py stops its search tree on SIGTERM; killing it outright would leave that tree running
+                        try:
+                            child.wait(timeout=STOP_GRACE_SEC)
+                        except subprocess.TimeoutExpired:
+                            child.kill()
+                    else:
+                        child.kill()
                     child.wait()
                     why = 'stopped after %g minutes (the abandon condition)' % cap
                 stop['child'] = None
+            if s.kind == 'search':
+                spent['sec'] += time.time() - t1
+                write_json(spent_path, spent)
             if stop['sig'] is not None:
                 break           # no row for a step that was cut short by a stop
             with open(logpath, errors='replace') as lf2:

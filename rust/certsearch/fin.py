@@ -102,11 +102,61 @@ def cells_of(windows):
 
 # ---------------------------------------------------------------- running a program with a time budget
 
+CURRENT = []          # the command now running, so that a stop of this program can stop its whole process group
+
+
+def group_alive(pgid):
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except (OSError, ProcessLookupError):
+        return False
+
+
+def collect(p, direct):
+    """Collect the dead leader of the group.  From a signal handler the main thread may be inside Popen.wait, which holds the
+    lock poll() needs, so the handler reaps with waitpid itself (the program exits right after)."""
+    if not direct:
+        p.poll()
+        return
+    try:
+        os.waitpid(p.pid, os.WNOHANG)
+    except OSError:
+        pass
+
+
+def stop_group(p, grace=GRACE_SEC, direct=False):
+    """SIGTERM to the process group of p (the drivers kill their binary on it), SIGKILL to what is left after `grace`
+    seconds, and wait until the group is empty, so that nothing is still writing when the caller goes on."""
+    if os.name != 'posix':
+        p.terminate()
+        return
+    kill(p, signal.SIGTERM)
+    for sig in (None, signal.SIGKILL):
+        if sig is not None and group_alive(p.pid):
+            kill(p, sig)
+        end = time.time() + grace
+        while group_alive(p.pid) and time.time() < end:
+            collect(p, direct)                 # a dead leader nobody has collected still counts as in the group
+            time.sleep(0.1)
+        if not group_alive(p.pid):
+            return
+
+
+def on_stop(signum, _frame):
+    """The suite stopped this step (SIGTERM) or the operator hit Ctrl-C: stop the search tree first, then leave.
+    Exit 143, so the step has no row and a restarted run does it again."""
+    for p in list(CURRENT):
+        stop_group(p, direct=True)
+    os._exit(128 + signum)
+
+
 def run_logged(cmd, env, budget_min=None):
-    """Run cmd, echo its output as it comes and keep it.  After budget_min minutes the whole process group gets SIGTERM
-    (the drivers kill their binary on it), and SIGKILL after GRACE_SEC more.  Returns (exit code, text, timed out)."""
+    """Run cmd in a process group of its own, echo its output as it comes and keep it.  After budget_min minutes the group
+    is stopped (stop_group).  Whatever the end, the group is empty when this returns.  Returns (exit code, text, timed out)."""
     kw = {'start_new_session': True} if os.name == 'posix' else {}
     p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', **kw)
+    CURRENT.append(p)
     chunks = []
 
     def pump():
@@ -121,14 +171,13 @@ def run_logged(cmd, env, budget_min=None):
         p.wait(timeout=None if budget_min is None else max(0.0, budget_min) * 60)
     except subprocess.TimeoutExpired:
         timed_out = True
-        kill(p, signal.SIGTERM)
-        try:
-            p.wait(timeout=GRACE_SEC)
-        except subprocess.TimeoutExpired:
-            kill(p, signal.SIGKILL if hasattr(signal, 'SIGKILL') else signal.SIGTERM)
-            p.wait()
+        stop_group(p)
+        p.wait()
+    if os.name == 'posix' and group_alive(p.pid):
+        stop_group(p)                         # a worker that outlived the driver
     th.join(timeout=10)
     p.stdout.close()
+    CURRENT.remove(p)
     return p.returncode, ''.join(chunks), timed_out
 
 
@@ -156,16 +205,22 @@ def tree_size(path):
     return n, b
 
 
+# Settings that would change what a step searches or where it writes: a program job inherits the runner's environment,
+# and none of these may reach the steps.  (T14CUTS_SUFFIX is set by the push step itself.)
+DROPPED = ('T14CUTS_L2OUT', 'T14CUTS_ONLY', 'T14CUTS_LMIN', 'T14CUTS_LMAX', 'T14CUTS_FBQUICK', 'T14CUTS_SUFFIX')
+
+
 def engine_env(cfg, base_env=None):
-    """The environment of the engine steps.  The Rust files are those of this checkout unless T14CUTS_RS_DIR names others;
-    the binary is pinned to the sha256 it had when `prepare` ran, unless T14CUTS_RS_SHA256 is already set."""
+    """The environment of the engine steps.  The engine, the binary, its pin and the driver folder come from `prepare`
+    (fin.json) and replace whatever the caller's environment says: the binary is pinned to the sha256 it had when
+    `prepare` ran, so a binary replaced between steps is refused, and the unpinned switch is removed."""
     env = dict(os.environ if base_env is None else base_env, T14CUTS_T=str(T), T14CUTS_ENGINE=cfg['engine'])
-    for k in ('T14CUTS_L2OUT', 'T14CUTS_ONLY'):
-        env.pop(k, None)                  # a job must write where the step looks
+    for k in DROPPED + ('T14CUTS_RS_DIR', 'T14CUTS_RS_SHA256', 'T14CUTS_RS_ALLOW_UNPINNED', 'CERTSEARCH'):
+        env.pop(k, None)
     if cfg['engine'] == 'rust':
         env['CERTSEARCH'] = cfg['search']
-        env.setdefault('T14CUTS_RS_DIR', RS)
-        env.setdefault('T14CUTS_RS_SHA256', cfg['search_sha256'])
+        env['T14CUTS_RS_DIR'] = cfg['rs_dir']
+        env['T14CUTS_RS_SHA256'] = cfg['search_sha256']
     return env
 
 
@@ -180,12 +235,16 @@ def load_cfg(out):
     return read_json(path)
 
 
-def prepare(out, results, windows, engine, search, lmin, sets):
+def prepare(out, results, windows, engine, search, lmin, sets, rs_dir=None):
     if engine not in ENGINES:
         return say(False, '--engine must be rust or python, not %r' % engine)
     if engine == 'rust' and not (search and os.path.isfile(search)):
         return say(False, 'the rust engine needs --search BIN (an existing certsearch binary)')
     results = os.path.abspath(results)
+    here = os.path.realpath(base(out))
+    src = os.path.realpath(results)
+    if src == here or src.startswith(here + os.sep) or here.startswith(src + os.sep):
+        return say(False, 'the results folder and the output folder contain each other (%s, %s): copying would loop or overwrite the original' % (src, here))
     if not os.path.isdir(results) or not glob.glob(os.path.join(results, 'root_t%d_*.res.json' % T)):
         return say(False, 'no t=%d root result files in %s' % (T, results))
     try:
@@ -200,6 +259,8 @@ def prepare(out, results, windows, engine, search, lmin, sets):
     dest, marker = results_dir(out), os.path.join(base(out), 'results.copied')
     if os.path.exists(marker) and os.path.isdir(dest):
         info = read_json(marker)
+        if os.path.realpath(info['source']) != src:
+            return say(False, 'the copy in %s is of %s, not of %s: use a new output folder' % (dest, info['source'], results))
         print('results copy found (%d files, %.2f GB from %s): reused' % (info['files'], info['bytes'] / 1e9, info['source']), flush=True)
     else:
         n, size = tree_size(results)
@@ -221,7 +282,7 @@ def prepare(out, results, windows, engine, search, lmin, sets):
         shutil.copyfile(src, os.path.join(L, os.path.basename(src)))
     shutil.copyfile(windows, os.path.join(base(out), 'windows.json'))
     cfg = dict(engine=engine, search=os.path.abspath(search) if search else None, search_sha256=sha256(search) if search else None,
-               lmin=lmin, sets=sets, source=results, t=T, checker_sha256=sha256(os.path.join(L, 'certify2.py')))
+               lmin=lmin, sets=sets, source=results, t=T, rs_dir=os.path.abspath(rs_dir or RS), checker_sha256=sha256(os.path.join(L, 'certify2.py')))
     write_json(os.path.join(base(out), 'fin.json'), cfg)
     # fail closed: an engine that cannot be used stops here, before any step has changed the copy
     env = engine_env(cfg)
@@ -247,8 +308,9 @@ def clean(d):
     return p.returncode, p.stdout
 
 
-def budgeted(out, name, cmd_for, env_extra, budget_min, after):
-    """One search step.  cmd_for(cfg, d) is the command; `after` describes what it made (a function of the folder)."""
+def budgeted(out, name, cmd_for, env_extra, budget_min, after, settle=None):
+    """One search step.  cmd_for(cfg, d) is the command; `after` describes what it made (a function of the folder);
+    settle(d), if given, runs once the step has ended for any reason and before cut-off files are removed."""
     cfg = load_cfg(out)
     d = results_dir(out)
     if budget_min is not None and budget_min <= 0:
@@ -259,6 +321,8 @@ def budgeted(out, name, cmd_for, env_extra, budget_min, after):
     t0 = time.time()
     rc, text, timed_out = run_logged(cmd_for(cfg, d), env, budget_min)
     wall = time.time() - t0
+    if settle:
+        print(settle(d), flush=True)
     if timed_out:
         crc, _ = clean(d)
         if crc:
@@ -282,10 +346,42 @@ def redone(d, before, text):
     return 0 if before is None else ('%s crashed jobs redone' % m.group(1) if m else 'no job count in the output')
 
 
+def crashed_jobs(d):
+    """The result files redo_errors.py will delete and redo: those that record a crash (not a node budget)."""
+    out = []
+    for f in sorted(glob.glob(os.path.join(d, 'root_t%d_*.res.json' % T))):
+        r = read_json(f)
+        if r.get('err') and 'budget' not in r['err']:
+            out.append(f)
+    return out
+
+
 def run_redo(out, workers, budget):
-    def cmd(cfg, d):
-        return [sys.executable, os.path.join(GEN, 'redo_errors.py'), lib(out), d, str(workers), str(T)]
-    return budgeted(out, 'redo', cmd, {}, budget, redone)
+    """redo_errors.py deletes the result of every crashed job before it starts them.  A redo that is cut short would
+    leave the jobs it did not reach with no result at all, which is worse than the crash the input had.  So their
+    result and certificate files are saved first and put back for every job that has no new result afterwards."""
+    d = results_dir(out)
+    keep = os.path.join(base(out), 'redo_saved')
+    if os.path.isdir(d):
+        os.makedirs(keep, exist_ok=True)
+        for f in crashed_jobs(d):
+            for g in (f, f[:-len('.res.json')] + '.jsonl'):
+                if os.path.exists(g) and not os.path.exists(os.path.join(keep, os.path.basename(g))):
+                    shutil.copyfile(g, os.path.join(keep, os.path.basename(g)))
+
+    def settle(folder):
+        back = 0
+        for g in sorted(glob.glob(os.path.join(keep, '*.res.json'))):
+            if not os.path.exists(os.path.join(folder, os.path.basename(g))):          # not redone: the old result comes back
+                for h in (g, g[:-len('.res.json')] + '.jsonl'):
+                    if os.path.exists(h):
+                        shutil.copyfile(h, os.path.join(folder, os.path.basename(h)))
+                back += 1
+        return '%d crashed jobs not redone: their earlier results were put back' % back
+
+    def cmd(cfg, folder):
+        return [sys.executable, os.path.join(GEN, 'redo_errors.py'), lib(out), folder, str(workers), str(T)]
+    return budgeted(out, 'redo', cmd, {}, budget, redone, settle)
 
 
 def run_fallback(out, workers, budget):
@@ -315,12 +411,10 @@ def run_claims(out):
     claims = os.path.join(d, 'claims_t%d.jsonl' % T)
     if os.path.exists(claims):
         os.remove(claims)                     # written again from the result files, as fin.sh does
-    p = subprocess.run([sys.executable, os.path.join(GEN, 'collect.py'), lib(out), d, os.path.join(base(out), 'windows.json'),
-                        str(T), claims], capture_output=True, text=True)
-    print(p.stdout[-6000:], flush=True)
-    if p.returncode:
-        print(p.stderr[-1500:], flush=True)
-        return say(False, 'collect.py exit %d' % p.returncode)
+    rc, _text, _cut = run_logged([sys.executable, os.path.join(GEN, 'collect.py'), lib(out), d,
+                                  os.path.join(base(out), 'windows.json'), str(T), claims], dict(os.environ))
+    if rc:
+        return say(False, 'collect.py exit %d' % rc)
     n = 0
     if os.path.exists(claims):
         with open(claims) as f:
@@ -340,16 +434,13 @@ def run_check(out, workers):
     d = results_dir(out)
     if not glob.glob(os.path.join(d, '*.jsonl')):
         return say(False, 'no certificate files in %s' % d)
-    p = subprocess.run([sys.executable, os.path.join(lib(out), 'recheck.py'), d, str(max(1, workers))], capture_output=True, text=True)
-    print(p.stdout[-6000:], flush=True)
-    if p.stderr.strip():
-        print(p.stderr[-1500:], flush=True)
-    sha = re.search(r'certify2\.py sha256 ([0-9a-f]{64})', p.stdout)
-    got = parse_check(p.stdout)
-    verdict = dict(rc=p.returncode, checker_sha256=sha.group(1) if sha else None, **(got or {}))
+    rc, text, _cut = run_logged([sys.executable, os.path.join(lib(out), 'recheck.py'), d, str(max(1, workers))], dict(os.environ))
+    sha = re.search(r'certify2\.py sha256 ([0-9a-f]{64})', text)
+    got = parse_check(text)
+    verdict = dict(rc=rc, checker_sha256=sha.group(1) if sha else None, **(got or {}))
     write_json(os.path.join(base(out), 'check.json'), verdict)
-    if p.returncode or not got or got['failed'] or got['uncovered'] or got['leaf_uncovered'] or got['certificates'] == 0:
-        return say(False, 'exit %d, %s' % (p.returncode, got or 'summary line not found'))
+    if rc or not got or got['failed'] or got['uncovered'] or got['leaf_uncovered'] or got['certificates'] == 0:
+        return say(False, 'exit %d, %s' % (rc, got or 'summary line not found'))
     cfg = load_cfg(out)
     if verdict['checker_sha256'] != cfg['checker_sha256']:
         return say(False, 'the checker that ran (%s) is not the one prepared (%s)' % (verdict['checker_sha256'], cfg['checker_sha256']))
@@ -365,16 +456,29 @@ def main(argv=None):
     ap.add_argument('--windows', help='prepare: the windows file of that search')
     ap.add_argument('--engine', default='rust', help='prepare: rust (default) or python')
     ap.add_argument('--search', help='prepare: the certsearch binary (rust engine)')
+    ap.add_argument('--rs-dir', help='prepare: the folder of the rs_*.py drivers (default: rust/certsearch/drivers of this checkout; for tests)')
     ap.add_argument('--lmin', type=int, default=DEFAULT_LMIN, help='prepare: push only on L at or above this')
     ap.add_argument('--sets', default=DEFAULT_SETS, help='prepare: the polynomial sets of the push, or - for no push')
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
     ap.add_argument('--budget-min', type=float, help='redo, fallback, push: stop after this many minutes')
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out)
+    old = {}
+    if os.name == 'posix' and threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGTERM, signal.SIGINT):    # the suite stops a step with SIGTERM
+            old[sig] = signal.signal(sig, on_stop)
+    try:
+        return dispatch(a, ap, out)
+    finally:
+        for sig, handler in old.items():
+            signal.signal(sig, handler)
+
+
+def dispatch(a, ap, out):
     if a.step == 'prepare':
         if not (a.results and a.windows):
             ap.error('prepare needs --results and --windows')
-        return prepare(out, a.results, a.windows, a.engine, a.search, a.lmin, a.sets)
+        return prepare(out, a.results, a.windows, a.engine, a.search, a.lmin, a.sets, a.rs_dir)
     if a.step == 'redo':
         return run_redo(out, a.workers, a.budget_min)
     if a.step == 'fallback':

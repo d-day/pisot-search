@@ -283,7 +283,7 @@ It is not in the default suites, so start it on its own:
 ```
 python3 cluster/ops/job.py start certsearch-fin-1 --code runs/certsearch-fin-1 \
     --workdir rust/certsearch --program "suite.py {out} --workers {workers} --suites fin \
-    --results RESULTS_DIR --windows WINDOWS_FILE --limit-min 60 --step-min 120" \
+    --results RESULTS_DIR --windows WINDOWS_FILE --limit-min 60" \
     --what "..." --learn "..." --series "..."
 ```
 
@@ -306,12 +306,16 @@ A step that uses it up is stopped, its cut-off files are removed, and it ends `P
 `fin-claims` and `fin-check` always run, on whatever exists, so a time limit never skips the judge.\
 A `PARTIAL` search is incomplete, not failed: more A1 may stay alive than with a longer limit.\
 `summary.json` lists those steps as `incomplete`, and the last log line says `SEARCH INCOMPLETE`.\
-`fin-check` has its own limit, `--check-min` (default 120).
+`fin-check` has its own limit, `--check-min` (default 120); `fin-prepare` has 120 minutes for the copy and `fin-claims` 30.\
+The budget is kept in `OUT/budget_spent.json`, so a run that is stopped and started again does not get back the minutes a stopped step used.\
+A redo that is cut short puts back the earlier result of every crashed job it did not reach, so the copy never ends up with less than the input had.\
+Stopping the run, or a step reaching its limit, stops the whole search tree (the driver, its workers and the binary) before the step ends.
 
 **The engine.**\
 `--engine rust` (default) uses the binary of the run, pinned to its sha256 when `fin-prepare` runs, so a binary replaced between steps is refused.\
 `--engine python` uses the Python drivers of `gen/`.\
 If the engine asked for cannot be used, `fin-prepare` stops and the other engine is not tried.\
+The engine, binary, pin and driver folder come from `fin-prepare` and replace whatever the runner's environment says; the settings that change what is searched (`T14CUTS_LMIN`, `LMAX`, `FBQUICK`, `ONLY`, `L2OUT`, `SUFFIX`) are removed from it.\
 A folder the Python search made is then retried by Rust: the folder mixes both engines, which `certify2.py` does not mind because it checks every certificate on its own.
 
 Dashboard: the cells are the t=14 cells of the windows file (one per case, delta and L).\
