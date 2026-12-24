@@ -136,7 +136,7 @@ L2_STUB = textwrap.dedent('''\
         res = os.path.join(outdir, name + '.res.json')
         if os.path.exists(res):
             return json.load(open(res))
-        open(os.path.join(outdir, name + '.jsonl'), 'w').write('{"leaf": 1}\\n')
+        open(os.path.join(outdir, name + '.jsonl'), 'w').write('{"leaf": 1}\\n' * 2)      # records=2: the driver counts every line
         r = dict(t=T, case=case, L=L, mask=mask, cls=list(cls), A1=A1, groups=list(groups), bmin=1, bmax=3, excluded=[1, 2],
                  survivors=[3], err=None, solves=1, records=2, wit={}, sec=0.0, maxnodes=mx, binary=os.environ.get('CERTSEARCH'))
         json.dump(r, open(res, 'w'))
@@ -938,7 +938,7 @@ class Check(Fixture):
         rc, text = self.prepare('python', '--check-engine', 'python')
         self.assertEqual(rc, 0, text)
         self.folder = os.path.join(self.cdir(1), 'root')
-        put(os.path.join(self.folder, 'root_t15_A0_L7_m0_c11_49_50.jsonl'), '{"leaf": 1}\n')
+        put(os.path.join(self.folder, 'root_t15_A0_L7_m0_c11_49_50.jsonl'), '{"leaf": 1}\n' * 3)       # as many as its leaves
         put(os.path.join(self.folder, 'root_t15_A0_L7_m0_c11_49_50.res.json'), {'leaves': 3, 'excluded': [49, 50]})
         put(os.path.join(self.cdir(1), 'cell.json'), {'status': 'the drivers finished this cell'})
 
@@ -1054,7 +1054,7 @@ class CheckParallel(Fixture):
         self.assertEqual(rc, 0, text)
         for n, (lo, hi) in ((1, (49, 50)), (2, (55, 55))):
             name = 'root_t15_A0_L7_m0_c11_%d_%d' % (lo, hi)
-            put(os.path.join(self.cdir(n), 'root', name + '.jsonl'), '{"leaf": 1}\n')
+            put(os.path.join(self.cdir(n), 'root', name + '.jsonl'), '{"leaf": 1}\n' * 3)       # as many as its leaves
             put(os.path.join(self.cdir(n), 'root', name + '.res.json'), {'leaves': 3})
             put(os.path.join(self.cdir(n), 'cell.json'), {'status': 'the drivers finished this cell'})
         self.bar = os.path.join(self.tmp.name, 'barrier')
@@ -1086,9 +1086,9 @@ class CheckParallel(Fixture):
 
 # The lines rust/certcheck-fast prints (src/main.rs): CERTCHECK_GROUPS and CERTCHECK_GROUP on stderr with
 # CERTCHECK_PROGRESS, the summary line, the split-records line, the fast-path line on stderr, RESULT. One certificate per
-# line of a file. Knobs: STUB_CC_FAIL (a failed certificate), STUB_CC_DISAGREE (fast and exact disagree; the real binary
-# still passes then, its verdict is the exact one), STUB_CC_NOSUMMARY, STUB_CC_EXIT, STUB_CC_DROP (one certificate fewer),
-# STUB_CC_HIDE (a group not listed), STUB_CC_LOG (how it was called).
+# line of a file that is not a split. Knobs: STUB_CC_FAIL (a failed certificate), STUB_CC_DISAGREE (fast and exact disagree;
+# the real binary still passes then, its verdict is the exact one), STUB_CC_NOSUMMARY, STUB_CC_EXIT, STUB_CC_DROP (one
+# certificate fewer), STUB_CC_EXTRA (one more), STUB_CC_HIDE (a group not listed), STUB_CC_LOG (how it was called).
 CERTCHECK_STUB = textwrap.dedent('''\
     #!/usr/bin/env python3
     import json, os, re, sys
@@ -1104,13 +1104,13 @@ CERTCHECK_STUB = textwrap.dedent('''\
         m = re.match(r'(?:root|fb|l2)_t(\\d+)_(A0|A1|B0|B1)_L(\\d+)_m(\\d+)_', n)
         key = 'cell %d %s %d %d' % (int(m.group(1)), m.group(2), int(m.group(3)), int(m.group(4))) if m else 'file ' + n
         with open(os.path.join(d, n)) as f:
-            groups[key] = groups.get(key, 0) + sum(1 for l in f if l.strip())
+            groups[key] = groups.get(key, 0) + sum(1 for l in f if l.strip() and '"split"' not in l)     # splits are not certificates
     names = sorted(groups)[1 if env.get('STUB_CC_HIDE') else 0:]
     sys.stderr.write('CERTCHECK_GROUPS ' + json.dumps({'groups': [{'name': n, 'files': 1, 'bytes': 1, 'claims': 0} for n in names],
                                                        'threads': int(nproc)}) + '\\n')
     tot = fail = 0
     for i, n in enumerate(names):
-        c = groups[n] - (1 if env.get('STUB_CC_DROP') and i == 0 else 0)
+        c = groups[n] - (1 if env.get('STUB_CC_DROP') and i == 0 else 0) + (1 if env.get('STUB_CC_EXTRA') and i == 0 else 0)
         f = 1 if env.get('STUB_CC_FAIL') and i == 0 else 0
         if f:
             print('GROUP FAILED ' + n)
@@ -1134,12 +1134,12 @@ CERTCHECK_STUB = textwrap.dedent('''\
     print('RESULT: ' + ('FAILED' if fail else 'all certificates passed, all claims covered'))
     sys.exit(int(env.get('STUB_CC_EXIT') or (1 if fail else 0)))
     ''')
-CC_KNOBS = ('STUB_CC_FAIL', 'STUB_CC_DISAGREE', 'STUB_CC_NOSUMMARY', 'STUB_CC_EXIT', 'STUB_CC_DROP', 'STUB_CC_HIDE', 'STUB_CC_LOG')
+CC_KNOBS = ('STUB_CC_FAIL', 'STUB_CC_DISAGREE', 'STUB_CC_NOSUMMARY', 'STUB_CC_EXIT', 'STUB_CC_DROP', 'STUB_CC_HIDE', 'STUB_CC_LOG',
+            'STUB_CC_EXTRA')
 
 
-@unittest.skipUnless(POSIX, 'the stand-in certcheck is a script')
-class CheckRust(Fixture):
-    """--check-engine rust: rust/certcheck-fast in mode both over flat views of links."""
+class CheckRustFixture(Fixture):
+    """The stand-in certcheck-fast and the helpers of the rust check engine tests (no tests of its own)."""
 
     def setUp(self):
         super().setUp()
@@ -1165,7 +1165,7 @@ class CheckRust(Fixture):
 
     def standard(self):
         """A root cell, and a level-2 cell with two sets whose folders hold files of the same name (two views)."""
-        l2 = {'l2_t14_B1_L6_m0_c10_31': (2, {'excluded': [1]})}
+        l2 = {'l2_t14_B1_L6_m0_c10_31': (2, {'excluded': [1], 'records': 2})}       # records: every line, as the drivers count
         self.files([root_cell(), l2_cell(sets=['c5,c7', 'c8'])],
                    {(1, 'root'): {'root_t15_A0_L7_m0_c11_49_50': (3, {'leaves': 3})}, (2, 'l2'): l2, (2, 'l2_set2'): l2})
 
@@ -1178,6 +1178,11 @@ class CheckRust(Fixture):
     def check(self, **knobs):
         with mock.patch.dict(os.environ, knobs):
             return run_main('check', self.out, '--workers', '4')
+
+
+@unittest.skipUnless(POSIX, 'the stand-in certcheck is a script')
+class CheckRust(CheckRustFixture):
+    """--check-engine rust: rust/certcheck-fast in mode both over flat views of links."""
 
     def test_a_clean_check_runs_mode_both_on_links_and_writes_every_recheck_json(self):
         self.standard()
@@ -1287,6 +1292,258 @@ class CheckRust(Fixture):
         rc, text = self.check()
         self.assertEqual(rc, 1, text)
         self.assertIn('cells not finished', text)
+
+
+SPLIT = '{"type":"split","by":["cut","x"]}\n'      # a split record: not a certificate
+
+
+@unittest.skipUnless(POSIX, 'the stand-in certcheck is a script')
+class CheckCounts(CheckRustFixture):
+    """The per-file count (review of PR #247): every result file must have exactly the certificates it promises, file by
+    file, before certcheck runs; a group's or a folder's total can no longer hide a missing file."""
+
+    def refused(self, *words):
+        rc, text = self.check()
+        self.assertEqual(rc, 1, text)
+        for w in words:
+            self.assertIn(w, text)
+        self.assertEqual(self.calls(), [], 'certcheck ran although the files do not match')
+        total = get(os.path.join(self.out, 'sweep', 'recheck.json'))
+        self.assertFalse(total['ran'])
+        self.assertTrue(total['failed_folders'])
+        return text
+
+    def test_a_won_retry_cannot_hide_missing_root_certificates(self):
+        """Review (a): the root file holds 1 of its 3 leaves, a won retry of the same mask holds 10: 11 >= 4 passed before."""
+        self.files([root_cell()], {(1, 'root'): {
+            'root_t15_A0_L7_m0_c11_49_50': (1, {'leaves': 3}),
+            'fb_t15_A0_L7_m0_c11_50_w': (10, {'won': ['c8']})}})
+        self.refused('root_t15_A0_L7_m0_c11_49_50.res.json says 3 leaves, but its certificate file '
+                     'root_t15_A0_L7_m0_c11_49_50.jsonl holds 1 certificate lines')
+
+    def test_level2_certificates_cannot_cover_a_root_shortfall_in_a_shared_group(self):
+        """Review (b): a root cell and a level-2 cell of one t, case, L and mask share a certcheck group."""
+        self.files([root_cell(A1=[49]), dict(root_cell(A1=[49]), level='level2')],
+                   {(1, 'root'): {'root_t15_A0_L7_m0_c11_49_49': (1, {'leaves': 3})},
+                    (2, 'l2'): {'l2_t15_A0_L7_m0_c11_49': (10, {'excluded': [1, 2, 3], 'records': 10})}})
+        text = self.refused('root_t15_A0_L7_m0_c11_49_49.res.json says 3 leaves')
+        self.assertNotIn('l2_t15', text)                                    # the level-2 file itself is fine
+
+    def test_a_folder_with_result_files_and_no_certificate_file_fails(self):
+        """Review (c): a folder without any .jsonl was not a certificate folder, so its promises were never counted."""
+        self.files([root_cell(A1={'lo': 49, 'hi': 50}), root_cell(A1={'lo': 51, 'hi': 52}, mask=1)],
+                   {(1, 'root'): {'root_t15_A0_L7_m0_c11_49_50': (3, {'leaves': 3})},
+                    (2, 'root'): {'root_t15_A0_L7_m1_c11_51_52': (5, {'leaves': 5})}})
+        os.remove(os.path.join(self.cdir(2), 'root', 'root_t15_A0_L7_m1_c11_51_52.jsonl'))
+        self.refused('root_t15_A0_L7_m1_c11_51_52.res.json says 5 leaves, but it has no certificate file')
+
+    def test_a_result_file_that_cannot_be_read_fails(self):
+        """Review (d): a torn result file was skipped, which lowered the expectation."""
+        self.files([root_cell()], {(1, 'root'): {'root_t15_A0_L7_m0_c11_49_50': (1, {'leaves': 1}),
+                                                 'root_t15_A0_L7_m0_c10_49_50': (0, {'leaves': 4})}})
+        put(os.path.join(self.cdir(1), 'root', 'root_t15_A0_L7_m0_c10_49_50.res.json'), '{"leaves": 4')
+        self.refused('root_t15_A0_L7_m0_c10_49_50.res.json cannot be read')
+
+    def test_more_certificate_lines_than_leaves_fail_too(self):
+        self.files([root_cell()], {(1, 'root'): {'root_t15_A0_L7_m0_c11_49_50': (4, {'leaves': 3})}})
+        self.refused('says 3 leaves, but its certificate file root_t15_A0_L7_m0_c11_49_50.jsonl holds 4 certificate lines')
+
+    def test_a_certificate_file_without_its_result_file_fails(self):
+        self.files([root_cell()], {(1, 'root'): {'root_t15_A0_L7_m0_c11_49_50': (3, {'leaves': 3})}})
+        put(os.path.join(self.cdir(1), 'root', 'root_t15_A0_L7_m0_c10_49_50.jsonl'), '{"leaf": 1}\n')
+        self.refused('root_t15_A0_L7_m0_c10_49_50.jsonl: a certificate file with no result file')
+
+    def test_a_result_file_without_its_count_fails(self):
+        self.files([root_cell()], {(1, 'root'): {'root_t15_A0_L7_m0_c11_49_50': (3, {'excluded': [49, 50]})}})
+        self.refused('has no "leaves" count')
+
+    def test_retries_need_their_certificate_file_exactly_when_they_won(self):
+        self.files([root_cell()], {(1, 'root'): {'root_t15_A0_L7_m0_c11_49_50': (1, {'leaves': 1}),
+                                                 'fb_t15_A0_L7_m0_c11_50_w': (1, {'won': ['c8']})}})
+        os.remove(os.path.join(self.cdir(1), 'root', 'fb_t15_A0_L7_m0_c11_50_w.jsonl'))
+        self.refused("fb_t15_A0_L7_m0_c11_50_w.res.json won with ['c8'], but it has no certificate file")
+        put(os.path.join(self.cdir(1), 'root', 'fb_t15_A0_L7_m0_c11_50_w.jsonl'), '{"leaf": 1}\n')
+        put(os.path.join(self.cdir(1), 'root', 'fb_t15_A0_L7_m0_c11_50_w.res.json'), {'won': None, 'log': []})
+        self.refused('did not win, but has the certificate file fb_t15_A0_L7_m0_c11_50_w.jsonl')
+
+    def test_a_level2_file_must_hold_exactly_its_records_and_a_certificate_if_it_excluded(self):
+        self.files([l2_cell()], {(1, 'l2'): {'l2_t14_B1_L6_m0_c10_31': (2, {'excluded': [1], 'records': 3})}})
+        self.refused('l2_t14_B1_L6_m0_c10_31.res.json says 3 records, but its certificate file l2_t14_B1_L6_m0_c10_31.jsonl '
+                     'holds 2 (2 certificates, 0 splits)')
+        put(os.path.join(self.cdir(1), 'l2', 'l2_t14_B1_L6_m0_c10_31.jsonl'), SPLIT * 3)
+        self.refused('excluded 1 values of A_2, but its certificate file l2_t14_B1_L6_m0_c10_31.jsonl holds 0 certificate lines')
+
+    def test_splits_are_counted_apart_and_a_job_without_leaves_needs_no_file(self):
+        """A root file holds its leaves and any splits; an rs_ job whose binary died has leaves 0 and no file (rsbin.drop_partial),
+        and 882 of the 7,896 root result files of stage 1b had leaves 0. All of this passes, and the counts are exact."""
+        self.files([root_cell(), l2_cell()], {(1, 'root'): {'root_t15_A0_L7_m0_c11_49_50': (3, {'leaves': 3}),
+                                                           'root_t15_A0_L7_m0_c10_49_50': (0, {'leaves': 0})},
+                                              (2, 'l2'): {'l2_t14_B1_L6_m0_c10_31': (2, {'excluded': [1], 'records': 3})}})
+        with open(os.path.join(self.cdir(1), 'root', 'root_t15_A0_L7_m0_c11_49_50.jsonl'), 'a') as f:
+            f.write(SPLIT * 2)
+        with open(os.path.join(self.cdir(2), 'l2', 'l2_t14_B1_L6_m0_c10_31.jsonl'), 'a') as f:
+            f.write(SPLIT)
+        os.remove(os.path.join(self.cdir(1), 'root', 'root_t15_A0_L7_m0_c10_49_50.jsonl'))
+        rc, text = self.check()
+        self.assertEqual(rc, 0, text)
+        total = get(os.path.join(self.out, 'sweep', 'recheck.json'))
+        self.assertEqual((total['certificates'], total['per_file_count']['certificates_in_files']), (5, 5))
+        self.assertEqual(get(os.path.join(self.cdir(1), 'root', 'recheck.json'))['certificates_in_files'], 3)
+
+    def test_certcheck_counting_more_certificates_than_the_files_hold_fails(self):
+        self.files([root_cell()], {(1, 'root'): {'root_t15_A0_L7_m0_c11_49_50': (3, {'leaves': 3})}})
+        rc, text = self.check(STUB_CC_EXTRA='1')
+        self.assertEqual(rc, 1, text)
+        self.assertIn('group cell 15 A0 7 0: certcheck counted 4 certificates, the files hold 3 certificate lines', text)
+
+
+class CheckCountsPython(Fixture):
+    """The per-file count with --check-engine python: the same rules, before recheck.py runs (review (a), (c), (d))."""
+    STUB = textwrap.dedent('''\
+        import glob, os, sys
+        d = sys.argv[1]
+        open(os.path.join(os.path.dirname(os.path.dirname(d)), 'recheck_ran'), 'a').write(d + '\\n')
+        n = sum(1 for f in glob.glob(os.path.join(d, '*.jsonl')) for l in open(f) if l.strip() and '"split"' not in l)
+        print("certify2.py sha256 %s")
+        print("groups 1; certificates: %%d checked, 0 failed; root claims: 0 checked, 0 uncovered; leaf claims: 0 checked, "
+              "0 uncovered" %% n)
+        ''')
+
+    def files(self, cells, data):
+        self.write_shard(cells)
+        rc, text = self.prepare('python', '--check-engine', 'python')
+        self.assertEqual(rc, 0, text)
+        put(os.path.join(sweep.lib(self.out), 'recheck.py'), self.STUB % fin.sha256(os.path.join(CUTS, 'certify2.py')))
+        for (n, folder), files in data.items():
+            for name, (lines, res) in files.items():
+                put(os.path.join(self.cdir(n), folder, name + '.jsonl'), '{"leaf": 1}\n' * lines)
+                put(os.path.join(self.cdir(n), folder, name + '.res.json'), res)
+        for n in {n for n, _f in data}:
+            put(os.path.join(self.cdir(n), 'cell.json'), {'status': 'the drivers finished this cell'})
+
+    def ran(self):
+        path = os.path.join(self.out, 'sweep', 'cells', 'recheck_ran')
+        return open(path).read().split() if os.path.exists(path) else []
+
+    def refused(self, *words):
+        rc, text = run_main('check', self.out)
+        self.assertEqual(rc, 1, text)
+        for w in words:
+            self.assertIn(w, text)
+        self.assertEqual(self.ran(), [], 'recheck.py ran although the files do not match')
+        self.assertFalse(get(os.path.join(self.out, 'sweep', 'recheck.json'))['ran'])
+
+    def test_a_won_retry_cannot_hide_missing_root_certificates(self):
+        self.files([root_cell()], {(1, 'root'): {'root_t15_A0_L7_m0_c11_49_50': (1, {'leaves': 3}),
+                                                 'fb_t15_A0_L7_m0_c11_50_w': (10, {'won': ['c8']})}})
+        self.refused('says 3 leaves, but its certificate file root_t15_A0_L7_m0_c11_49_50.jsonl holds 1 certificate lines')
+
+    def test_a_folder_with_result_files_and_no_certificate_file_fails(self):
+        self.files([root_cell(A1={'lo': 49, 'hi': 50}), root_cell(A1={'lo': 51, 'hi': 52}, mask=1)],
+                   {(1, 'root'): {'root_t15_A0_L7_m0_c11_49_50': (3, {'leaves': 3})},
+                    (2, 'root'): {'root_t15_A0_L7_m1_c11_51_52': (5, {'leaves': 5})}})
+        os.remove(os.path.join(self.cdir(2), 'root', 'root_t15_A0_L7_m1_c11_51_52.jsonl'))
+        self.refused('root_t15_A0_L7_m1_c11_51_52.res.json says 5 leaves, but it has no certificate file')
+
+    def test_a_result_file_that_cannot_be_read_fails(self):
+        self.files([root_cell()], {(1, 'root'): {'root_t15_A0_L7_m0_c11_49_50': (1, {'leaves': 1}),
+                                                 'root_t15_A0_L7_m0_c10_49_50': (0, {'leaves': 4})}})
+        put(os.path.join(self.cdir(1), 'root', 'root_t15_A0_L7_m0_c10_49_50.res.json'), '{"leaves": 4')
+        self.refused('root_t15_A0_L7_m0_c10_49_50.res.json cannot be read')
+
+    def test_files_that_match_pass_with_their_exact_count(self):
+        self.files([root_cell(), l2_cell()], {(1, 'root'): {'root_t15_A0_L7_m0_c11_49_50': (3, {'leaves': 3}),
+                                                           'fb_t15_A0_L7_m0_c11_50_w': (2, {'won': ['c8']})},
+                                              (2, 'l2'): {'l2_t14_B1_L6_m0_c10_31': (2, {'excluded': [1], 'records': 2})}})
+        rc, text = run_main('check', self.out)
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(len(self.ran()), 2)
+        total = get(os.path.join(self.out, 'sweep', 'recheck.json'))
+        self.assertEqual((total['certificates'], total['per_file_count']['certificates_in_files']), (7, 7))
+
+
+@unittest.skipUnless(POSIX, 'the stand-in certcheck is a script')
+class CheckerPin(CheckRustFixture):
+    """The exact re-check is pinned like the search binary: another checker at a restart only with --allow-repin."""
+
+    def other_checker(self, folder='cc2'):
+        other = os.path.join(self.tmp.name, folder, 'certcheck-fast')
+        put(other, CERTCHECK_STUB + '# another build\n')
+        os.chmod(other, 0o755)
+        return other
+
+    def pinned(self):
+        cfg = get(os.path.join(self.out, 'sweep', 'sweep.json'))
+        return cfg['check_engine'], cfg['check'], cfg['check_sha256']
+
+    def test_the_same_checker_at_a_restart_is_allowed(self):
+        self.standard()
+        before = self.pinned()
+        rc, text = self.prepare('python', '--check-engine', 'rust', '--check', self.cc)
+        self.assertEqual(rc, 0, text)
+        self.assertNotIn('RE-PINNED', text)
+        self.assertEqual(self.pinned(), before)
+        self.assertEqual(len(get(os.path.join(self.out, 'pins.json'))['check_history']), 1)
+
+    def test_another_checker_is_refused_without_allow_repin_and_nothing_changes(self):
+        self.standard()
+        before, pins = self.pinned(), get(os.path.join(self.out, 'pins.json'))
+        rc, text = self.prepare('python', '--check-engine', 'rust', '--check', self.other_checker())
+        self.assertEqual(rc, 1, text)
+        self.assertIn('the exact re-check is not the one this run started with', text)
+        self.assertIn('--allow-repin', text)
+        self.assertEqual(self.pinned(), before)
+        self.assertEqual(get(os.path.join(self.out, 'pins.json')), pins)
+
+    def test_another_checker_with_allow_repin_is_re_pinned_loudly_and_named_by_the_check(self):
+        self.standard()
+        first = fin.sha256(self.cc)
+        other = self.other_checker()
+        rc, text = self.prepare('python', '--check-engine', 'rust', '--check', other, '--allow-repin')
+        self.assertEqual(rc, 0, text)
+        self.assertIn('RE-PINNED (--allow-repin): the exact re-check changed', text)
+        self.assertEqual(self.pinned(), ('rust', other, fin.sha256(other)))
+        pins = get(os.path.join(self.out, 'pins.json'))
+        self.assertEqual([h['sha256'] for h in pins['check_history']], [first, fin.sha256(other)])
+        self.assertEqual(pins['certcheck']['sha256'], fin.sha256(other))
+        rc, text = self.check()
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(get(os.path.join(self.out, 'sweep', 'recheck.json'))['certcheck']['sha256'], fin.sha256(other))
+        checkers = sweep.run_report(self.out)['checkers']
+        self.assertEqual((checkers['last_check_ran']['certcheck_sha256'], checkers['certcheck']['sha256']), (fin.sha256(other),) * 2)
+
+    def test_another_check_engine_is_refused_without_allow_repin(self):
+        self.standard()
+        before = self.pinned()
+        rc, text = self.prepare('python', '--check-engine', 'python')
+        self.assertEqual(rc, 1, text)
+        self.assertIn('--allow-repin', text)
+        self.assertEqual(self.pinned(), before)
+        rc, text = self.prepare('python', '--check-engine', 'python', '--allow-repin')
+        self.assertEqual(rc, 0, text)
+        self.assertIn('RE-PINNED', text)
+        self.assertEqual(self.pinned()[0], 'python')
+
+    def test_the_same_checker_at_another_path_is_refused_without_allow_repin(self):
+        self.standard()
+        moved = os.path.join(self.tmp.name, 'moved', 'certcheck-fast')
+        put(moved, CERTCHECK_STUB)
+        os.chmod(moved, 0o755)
+        self.assertEqual(fin.sha256(moved), fin.sha256(self.cc))
+        rc, text = self.prepare('python', '--check-engine', 'rust', '--check', moved)
+        self.assertEqual(rc, 1, text)
+        self.assertIn('--allow-repin', text)
+
+    def test_a_first_checker_after_a_start_without_one_is_pinned_without_the_flag(self):
+        """A sweep started without --recheck (rust check engine, no --check) could not have checked anything."""
+        self.write_shard([root_cell()])
+        self.assertEqual(self.prepare('python', '--check-engine', 'rust')[0], 0)
+        rc, text = self.prepare('python', '--check-engine', 'rust', '--check', self.cc)
+        self.assertEqual(rc, 0, text)
+        self.assertIn('CHECKER PINNED', text)
+        self.assertEqual(self.pinned(), ('rust', self.cc, fin.sha256(self.cc)))
+        rc, text = self.prepare('python', '--check-engine', 'rust', '--check', self.other_checker())
+        self.assertEqual(rc, 1, text)                                       # from then on it is pinned
 
 
 # ---------------------------------------------------------------- the whole suite
