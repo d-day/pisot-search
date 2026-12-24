@@ -137,6 +137,8 @@ write_node_file() {  # write_node_file INDEX TEMPLATE_LINES
       [ -n "$OCI_PROFILE" ] && echo "OCI_PROFILE=$OCI_PROFILE"; [ -n "$OCI_REGION" ] && echo "OCI_REGION=$OCI_REGION"
       [ -n "${BURST_ARCHIVE_DIR:-}" ] && echo "ARCHIVE_DIR=$BURST_ARCHIVE_DIR"
       echo "$2" | grep -v '^STATUS_BASE='
+      # every node records what it ran and cost (docs/COST_LEDGER.md), unless the template already says where
+      echo "$2" | grep -q '^PISOT_COST_LEDGER=' || echo "PISOT_COST_LEDGER=$base/cost"
       echo "PISOT_NODE_NAME=${P_NAME[$i]}"
       echo "PISOT_STATUS_S3_URI=$base/status_oci_${fam}_ad${P_ADN[$i]}.json"
       echo "PISOT_MACHINE_TYPE=${P_SHAPE[$i]}"

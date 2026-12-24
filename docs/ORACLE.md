@@ -82,7 +82,33 @@ A one-time burst spends a fixed credit, such as the $300 trial, on as many x86 n
 * **Budget guard:** each node gets its share of the budget as `PISOT_BUDGET_USD`, so the node's own guard stops it at that point.
 * **Status and teardown:** `oci_burst.sh status` estimates the spend from creation times, and `oci_burst.sh teardown` deletes every burst node, saving each one's data first.
 
+* **One node per limited family:** once a shape family has a node smaller than planned, or no size was accepted, `go` skips that family's other nodes (`BURST_FAMILY_STOP=1`, on by default). Trying them would only repeat the same rejections.
+* **Cost ledger:** every generated cluster file sets `PISOT_COST_LEDGER` to `<status bucket>/cost`, so each node records its minutes and dollars ([COST_LEDGER.md](COST_LEDGER.md)).
+
 The default disk is 50 GB per node, not the usual 100 GB, because the node's working files are small. The prices are the unverified list prices above, and the E3 and Standard3 rates are the least certain.
+
+### What the trial account actually allowed
+
+The quota list (`oci limits resource-availability get`) showed 13 E5, 16 E3 and 10 Standard3 OCPUs free in each of three availability domains. A trial account could not use that. Oracle answered `LimitExceeded` ("upgrade to Pay As You Go") for the larger sizes, on 2026-12-23 and 2026-12-24.
+
+| What was tried (nothing else running) | Result |
+|---|---|
+| E5, 13 OCPU | rejected |
+| E5, 12 OCPU | accepted |
+| Standard3, 10 OCPU | rejected |
+| Standard3, 8 OCPU | accepted |
+| E3, 16 OCPU | rejected |
+| E3, 14 OCPU | passed the limit, then "out of host capacity" in AD1 |
+| E5, 1 OCPU, preemptible | "out of host capacity" |
+| E5, 4 OCPU, with a stopped 8 OCPU Standard3 node | rejected |
+| E5, 2 OCPU, with the same node | accepted |
+| E3, 1 OCPU, with those two nodes | rejected |
+
+* **What this fits:** one cap on the total hourly list price of everything created in the account, about $0.41 to $0.43 an hour. That is $300 spread over 30 days ($0.4167 an hour).
+* **How sure:** this is an inference from the table above, not something Oracle states. The numbers use this repo's list prices, which are unverified.
+* **Stopped nodes count:** a stopped node still holds its share. Deleting it frees the share.
+* **What it means:** the trial can run roughly one 24 vCPU E5 node, or an equivalent mix, not nine nodes. More needs a pay-as-you-go upgrade.
+* **What was checked:** each node booted and passed the power-on self-test. Preemptible nodes were only tried once.
 
 ## Dashboard
 

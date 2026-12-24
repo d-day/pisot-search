@@ -131,6 +131,8 @@ check "cluster file copies the work settings"   grep -qx 'PISOT_T_MIN=12' "$F"
 check "cluster file does not copy the template's per-node values" bash -c '! grep -q "PISOT_HOURLY_USD=0.40\|PISOT_BUDGET_USD=30\|aws_x" "$1"' _ "$F"
 check "cluster file has its own status feed"    grep -qx 'PISOT_STATUS_S3_URI=s3://bkt/status_oci_e5_ad1.json' "$F"
 check "node budget is its share of the total"   grep -qx 'PISOT_BUDGET_USD=33.75' "$F"
+check "the node records its minutes in the cost ledger" grep -qx 'PISOT_COST_LEDGER=s3://bkt/cost' "$F"
+check "the node's hourly rate is set for the ledger"   grep -q '^PISOT_HOURLY_USD=0\.[0-9]' "$F"
 check "cluster file is private (mode 600)"      test "$(stat -c %a "$F")" = 600
 check "the node gets the AWS key in its user data" logged 'user-data-file'
 
