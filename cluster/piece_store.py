@@ -15,6 +15,11 @@ Layout under the queue prefix of an S3WorkQueue:
 A piece id (pid) is the first 16 hex of sha256 of json.dumps(spec,
 sort_keys=True): the same value the shadow ledger calls spec_hash.
 
+<cell> is worker.py's S3 task key text, f'{case}_{t}_d{delta}_L{L}'.
+s3_queue.py puts task keys into S3 keys raw, with no escaping; cell_key()
+keeps the text unchanged too but refuses any character outside
+[A-Za-z0-9_.-] (such as '/'), so a cell can never reach another cell's keys.
+
 Strictness, because the records feed a proof:
   * a read never turns an S3 error into "absent": only NoSuchKey / 404 is
     absence, anything else raises S3Transient;
@@ -65,9 +70,9 @@ def pid_of(spec):
 def cell_key(cell):
     """The cell's key text, as worker.py uses it for S3 task keys
     (f'{case}_{t}_d{delta}_L{L}').  Accepts that string or the
-    (case, t, delta, L) tuple.  s3_queue.py puts task keys into S3 keys
-    unchanged, so this does the same, but refuses characters that would change
-    the key's meaning ('/' and the like) instead of escaping them."""
+    (case, t, delta, L) tuple.  The text is used unchanged (no escaping);
+    a key with any character outside [A-Za-z0-9_.-] is refused with
+    ValueError."""
     if isinstance(cell, (tuple, list)):
         if len(cell) != 4:
             raise ValueError(f'cell tuple must be (case, t, delta, L), got {cell!r}')
@@ -128,10 +133,18 @@ def encode_record(rec):
 def make_identity(**kw):
     """The identity a cell's pieces must share: checks the required keys exist
     and normalises (research becomes a sorted list, everything goes through a
-    JSON round trip).  Extra keys are kept."""
+    JSON round trip).  Extra keys are kept.
+
+    code_id is an opaque, non-empty string.  PR-2 fills it from the
+    checkpoint compatibility tuple (enum version, trace_k, mode, research;
+    ckpt_sync.py _expected_compat), NOT from a hash of the enum_q binary:
+    nodes can build different binaries from the same source, and pieces
+    from them must still be able to join one cell."""
     missing = [k for k in IDENTITY_KEYS if k not in kw]
     if missing:
         raise ValueError(f'identity is missing {", ".join(missing)}')
+    if not isinstance(kw['code_id'], str) or not kw['code_id']:
+        raise ValueError(f'identity code_id must be a non-empty string, got {kw["code_id"]!r}')
     for k in ('trace_k', 'split_depth'):
         if not isinstance(kw[k], int) or isinstance(kw[k], bool):
             raise ValueError(f'identity {k} must be an int, got {kw[k]!r}')
@@ -156,6 +169,8 @@ def _check_identity(ident, where):
     missing = [k for k in IDENTITY_KEYS if k not in ident]
     if missing:
         raise ValueError(f'{where}: identity is missing {", ".join(missing)}')
+    if not isinstance(ident['code_id'], str) or not ident['code_id']:
+        raise ValueError(f'{where}: identity code_id must be a non-empty string')
 
 
 def _nonneg_int(v):

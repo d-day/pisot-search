@@ -73,7 +73,7 @@ CELL = 'A_13_d0_L7'
 
 
 def ident(**over):
-    kw = dict(enum_q_version=5, code_id=['abc'], mode='full', trace_k=2, split_depth=6,
+    kw = dict(enum_q_version=5, code_id='abc', mode='full', trace_k=2, split_depth=6,
               research=[], caps='none')
     kw.update(over)
     return ps.make_identity(**kw)
@@ -137,14 +137,20 @@ class PureHelpers(unittest.TestCase):
                 ps.cell_key(bad)
 
     def test_make_identity(self):
-        i = ps.make_identity(enum_q_version=5, code_id=('x', 1), mode='full', trace_k=2,
+        i = ps.make_identity(enum_q_version=5, code_id='5|2|full|', mode='full', trace_k=2,
                              split_depth=6, research=('b=1', 'a=1'), caps=None, extra=3)
         self.assertEqual(i['research'], ['a=1', 'b=1'])
-        self.assertEqual(i['code_id'], ['x', 1])
+        self.assertEqual(i['code_id'], '5|2|full|')
         self.assertEqual(i['extra'], 3)
         with self.assertRaisesRegex(ValueError, 'missing caps'):
-            ps.make_identity(enum_q_version=5, code_id=1, mode='m', trace_k=2,
+            ps.make_identity(enum_q_version=5, code_id='x', mode='m', trace_k=2,
                              split_depth=6, research=[])
+        for bad in (('x', 1), '', None, 7):
+            with self.assertRaisesRegex(ValueError, 'code_id must be a non-empty string'):
+                ident(code_id=bad)
+        with self.assertRaisesRegex(ValueError, 'code_id must be a non-empty string'):
+            ps.validate_roots(dict(ps.make_roots(CELL, ident(), [ROOT_A]),
+                                   identity=dict(ident(), code_id=['x'])))
         with self.assertRaisesRegex(ValueError, 'split_depth'):
             ident(split_depth='6')
 
