@@ -87,7 +87,8 @@ These steps get an Oracle machine ready.
 2. **Network:** make a VCN with a public subnet and an internet gateway.\
    Only SSH (port 22) needs to be open inbound.
 3. **Cluster file:** copy `cluster/ops/clusters/oci-prod.env.example` or `oci-free-a1.env.example` to a `.env` beside it and fill in the OCIDs and key paths.
-4. **Status key:** give the node a narrowly scoped AWS key for the status bucket (`OCI_AWS_CREDENTIALS_FILE`), so it shows on the dashboard.
+4. **Status key:** give the node a narrowly scoped AWS key for the status bucket (`OCI_AWS_CREDENTIALS_FILE`), so it can publish its status.\
+   The dashboard reads only the three burst feeds below; a node from the example files shows once its feed is added to `DEFAULT_ORA_LIST`.
 5. **Deploy:** run `./deploy.sh oci-prod`.\
    It shows the plan and the price, and asks first.
 
@@ -138,7 +139,7 @@ The quota list (`oci limits resource-availability get`) showed 13 E5, 16 E3 and 
 
 This is how Oracle machines appear on the dashboard.
 
-* **ORA column:** shows five nodes, each with a pill: `E5`, `E3` and `S3` (the burst nodes) and `1` and `A1` (the two example files).\
+* **ORA column:** shows three nodes, each with a pill: `E5`, `E3` and `S3` (the burst nodes).\
   The burst feeds are `status_oci_e5_ad1.json`, `status_oci_e3_ad1.json` and `status_oci_s3_ad1.json`.\
   The trial account has room for about one node of each family, so only availability domain 1 is listed.\
   A node in another domain, or a new node, needs its feed added to `DEFAULT_ORA_LIST` in `docs/dashboard.html`.

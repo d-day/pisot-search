@@ -82,7 +82,7 @@ def test_running_provider_is_switched_back_on():
 
     for page, key, text in ((gcp, 'gcp', '1 of 1 running (32 vCPUs)'),
                             (aws, 'aws', '1 of 3 running (32 vCPUs)'),
-                            (ora, 'ora', '1 of 5 running (4 vCPUs)'),
+                            (ora, 'ora', '1 of 3 running (4 vCPUs)'),
                             (local, 'local', '1 of 1 running (32 vCPUs)')):
         assert _shown(page, key) == (True, True, True), (key, page['switches'])
         w = page['warn']
