@@ -434,6 +434,8 @@ def plan(suites, out, workers, fin=None, compare=None, sweep=None):
             prep += ['--search', '{BIN}']
         if sweep.get('rs_dir'):
             prep += ['--rs-dir', sweep['rs_dir']]
+        if sweep.get('allow_repin'):
+            prep += ['--allow-repin']
         steps.append(Step('sweep-prepare', 'fin', prep, judge=judge_sweep, limit_min=30, always=True))
         if not sweep.get('shard_sha256'):
             with open(sweep['shard'], 'rb') as sf:
@@ -662,6 +664,8 @@ def main(argv=None):
     ap.add_argument('--shard', help='sweep: the shard file, the cells to search (format: sweep.py)')
     ap.add_argument('--recheck', action='store_true', help='sweep: run certify2.py over the certificates after the cells')
     ap.add_argument('--cell-min', type=float, default=CELL_MIN, help='sweep: a cell that runs longer is stopped and fails (default %g)' % CELL_MIN)
+    ap.add_argument('--allow-repin', action='store_true', help='sweep: go on although the binary or the commit differs from the '
+                                                               'first start of this output folder (refused without it)')
     ap.add_argument('--rs-dir', help='fin: a folder of rs_*.py drivers to use instead of this checkout\'s (tests)')
     ap.add_argument('--lmin', type=int, default=7, help='fin: the push works on L at or above this')
     ap.add_argument('--sets', default='c5,c7,c11;c5,c7,c14,c18;c5,c7,c11,c14,c18', help='fin: polynomial sets of the push, or - for no push')
@@ -695,7 +699,7 @@ def main(argv=None):
             print('ERROR: the shard file %s is refused: %s' % (a.shard, ex), file=sys.stderr)
             return 2
         sweep = dict(shard=os.path.abspath(a.shard), engine=a.engine, cells=cells, rs_dir=a.rs_dir, recheck=a.recheck, check_min=a.check_min,
-                     cell_min=a.cell_min)
+                     cell_min=a.cell_min, allow_repin=a.allow_repin)
     fin = None
     if 'fin' in suites:
         if not (a.results and a.windows):
@@ -954,6 +958,11 @@ def main(argv=None):
         extra = dict(recheck='not asked (no exact re-check ran)' if not any(s.name == 'sweep-check' for s in steps)
                      else 'not run (cells left)' if chk is None else 'passed' if chk['ok'] else 'FAILED',
                      undecided=[s.name for s in steps if s.name in done and done[s.name].get('exit') == EXIT_UNDECIDED])
+        try:
+            import sweep as sweepmod
+            extra.update(sweepmod.run_report(out))        # repinned cells, binary_history, commit_history (pins.json, cell.json)
+        except Exception as e:                            # the report must not stop the verdict from being written
+            extra['report_error'] = repr(e)[:200]
     else:
         verdict = 'PASSED' if not failed else 'FAILED'
         result, status = ('passed' if not failed else 'FAILED'), 0

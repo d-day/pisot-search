@@ -55,8 +55,11 @@ finished, but jobs stopped by their node limit or retry attempts that ended in a
 `undecided` in cell.json).  A JSON key given twice in one object of the shard or windows file is refused.
 
 cell.json records the cell's definition (DEFINITION and the engine), the shard file's sha256, the commit and the binary's
-sha256.  A later call skips the cell only when the definition, the shard sha256 and the commit are the same, and fails
-otherwise; a cell.json with crashed jobs fails every later call.  A stop (SIGTERM, SIGINT) or a failed driver removes
+sha256, and `binaries`: every binary that made jobs of the cell, in order (cells/<id>/binaries.json, kept as the cell
+runs).  A later call skips the cell only when the definition, the shard sha256 and the commit are the same, and fails
+otherwise; a cell.json with crashed jobs fails every later call.  A later `prepare` with another binary or under another
+commit than the first one is refused unless --allow-repin is given; sweep.json and pins.json keep the commit, pins.json
+the binary_history and the commit_history.  A stop (SIGTERM, SIGINT) or a failed driver removes
 the cell's cut-off files (clean_partial.py)."""
 import argparse
 import glob
@@ -352,7 +355,19 @@ def version_of(name):
 
 # ---------------------------------------------------------------- prepare
 
-def prepare(out, shard, engine, search, rs_dir=None):
+def read_pins(out):
+    try:
+        pins = read_json(os.path.join(out, 'pins.json'))
+        return pins if isinstance(pins, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def now_utc():
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+
+
+def prepare(out, shard, engine, search, rs_dir=None, allow_repin=False):
     if engine not in ENGINES:
         return say(False, '--engine must be rust or python, not %r' % engine)
     if engine == 'rust' and not (search and os.path.isfile(search)):
@@ -365,10 +380,13 @@ def prepare(out, shard, engine, search, rs_dir=None):
     os.makedirs(base(out), exist_ok=True)
     cfg_path = os.path.join(base(out), 'sweep.json')
     old = read_json(cfg_path) if os.path.exists(cfg_path) else None
+    old_pins = read_pins(out)
     checker_now = fin.sha256(os.path.join(CUTS, 'certify2.py'))
+    import suite
+    commit = suite.commit(out)
     if old is not None:
         # prepare runs at every start of the suite (a restart, or another node taking the job over): the run must be the
-        # same run, and only the binary's place and pin may change, loudly
+        # same run; another binary or another commit only with --allow-repin, loudly
         if old.get('shard_sha256') != shard_sha:
             return say(False, 'this output folder belongs to another shard file (sha256 %s, not %s): use a new output folder' % (
                 old.get('shard_sha256'), shard_sha))
@@ -377,6 +395,18 @@ def prepare(out, shard, engine, search, rs_dir=None):
         if old.get('checker_sha256') != checker_now:
             return say(False, 'this output folder was started with another certify2.py (sha256 %s, not %s): use a new output folder' % (
                 old.get('checker_sha256'), checker_now))
+        # a folder prepared before sweep.json recorded the commit: the commit of its pins.json
+        old_commit = old['commit'] if 'commit' in old else old_pins.get('commit')
+        if old_commit != commit and not allow_repin:
+            return say(False, 'this output folder was started under commit %r, and this start runs commit %r: refused, nothing '
+                              'changed. Pass --allow-repin to go on under the new commit (cells finished under the old one then '
+                              'fail when called again), or use a new output folder' % (old_commit, commit))
+        new_sha = fin.sha256(search) if search else None
+        if old.get('search_sha256') != new_sha and not allow_repin:
+            return say(False, 'the binary is not the one this run started with (sha256 %s, now %s): refused, nothing changed, so '
+                              'that no cell mixes two binaries unasked. Pass --allow-repin to go on with the new binary (each '
+                              'cell.json then lists every binary that made it), or use a new output folder' % (
+                                  old.get('search_sha256'), new_sha))
     L = lib(out)
     os.makedirs(L, exist_ok=True)
     # one checker for the whole run: copied at the first prepare; a later prepare only checks that it is still the same
@@ -394,7 +424,7 @@ def prepare(out, shard, engine, search, rs_dir=None):
         win_sha = fin.sha256(wp)
     cfg = dict(engine=engine, search=os.path.abspath(search) if search else None, search_sha256=fin.sha256(search) if search else None,
                rs_dir=os.path.abspath(rs_dir or RS), shard=os.path.abspath(shard), shard_sha256=shard_sha, windows_sha256=win_sha,
-               checker_sha256=fin.sha256(os.path.join(L, 'certify2.py')), cells=cells)
+               checker_sha256=fin.sha256(os.path.join(L, 'certify2.py')), cells=cells, commit=commit)
     # fail closed: an engine that cannot be used stops here, before any cell has run (and before sweep.json changes)
     env = engine_env(cfg, cells[0]['t'])
     p = subprocess.run([sys.executable, os.path.join(GEN, 'engine.py'), 'check'], env=env, capture_output=True, text=True)
@@ -403,22 +433,28 @@ def prepare(out, shard, engine, search, rs_dir=None):
         print(p.stderr.strip(), flush=True)
         return say(False, 'the engine asked for (%s) cannot be used; nothing was run and the other engine was not tried' % engine)
     pins_path = os.path.join(out, 'pins.json')
-    history = []
+    history = list(old_pins.get('binary_history') or []) if old is not None else []
+    commits = list(old_pins.get('commit_history') or []) if old is not None else []
     if old is not None:
-        try:
-            history = list(read_json(pins_path).get('binary_history') or [])
-        except (OSError, ValueError, AttributeError):
-            history = []
-        if (old.get('search_sha256'), old.get('search'), old.get('rs_dir')) != (cfg['search_sha256'], cfg['search'], cfg['rs_dir']):
-            print('RE-PINNED: the binary or its folder changed since the last start (%s %s -> %s %s); the cells not yet finished '
-                  'run with the new one, each cell.json names the binary that made it' % (
+        if not commits and 'commit' in old_pins:          # pins.json of a run prepared before the history was kept
+            commits = [dict(commit=old_pins['commit'], since=None)]
+        if old.get('search_sha256') != cfg['search_sha256']:
+            print('RE-PINNED (--allow-repin): the binary changed since the last start (%s %s -> %s %s); the cells not yet finished '
+                  'run with the new one, each cell.json lists every binary that made it' % (
                       old.get('search'), old.get('search_sha256'), cfg['search'], cfg['search_sha256']), flush=True)
+        elif (old.get('search'), old.get('rs_dir')) != (cfg['search'], cfg['rs_dir']):
+            print('MOVED: the same binary (sha256 %s) is now at %s, the drivers in %s' % (cfg['search_sha256'], cfg['search'], cfg['rs_dir']),
+                  flush=True)
+        old_commit = old['commit'] if 'commit' in old else old_pins.get('commit')
+        if old_commit != commit:
+            print('RE-PINNED (--allow-repin): the commit changed since the last start (%r -> %r); cells finished under the old '
+                  'commit fail when called again' % (old_commit, commit), flush=True)
     if not history or history[-1].get('sha256') != cfg['search_sha256']:
-        history.append(dict(path=cfg['search'], sha256=cfg['search_sha256'], since=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())))
+        history.append(dict(path=cfg['search'], sha256=cfg['search_sha256'], since=now_utc()))
+    if not commits or commits[-1].get('commit') != commit:
+        commits.append(dict(commit=commit, since=now_utc()))
     write_json(cfg_path, cfg)
-    import suite
-    commit = suite.commit(out)
-    pins = dict(status='computed, unreviewed', commit=commit,
+    pins = dict(status='computed, unreviewed', commit=commit, commit_history=commits,
                 commit_note='' if commit else 'UNKNOWN: no program.json next to the output folder and no git checkout',
                 engine=engine, engine_line=p.stdout.strip(),
                 binary=dict(path=cfg['search'], sha256=cfg['search_sha256']) if engine == 'rust' else None,
@@ -543,6 +579,58 @@ def definition(cell, cfg):
     return d
 
 
+def result_files(d):
+    return sum(1 for _root, _dirs, files in os.walk(d) for f in files if f.endswith('.res.json'))
+
+
+def note_binary(d, cfg):
+    """Record in cells/<id>/binaries.json that the cell's drivers start now under this binary; returns the list.
+    Each entry: sha256, the number of finished jobs (result files) that existed when it started, and the time. A cell
+    with no result file yet starts a new list (the files of an earlier start that made nothing were removed), so the
+    list names, in order, every binary that made jobs of the cell. The python engine runs no binary: an empty list."""
+    path = os.path.join(d, 'binaries.json')
+    if cfg['engine'] != 'rust':
+        return []
+    have = result_files(d)
+    runs_ = []
+    if have and os.path.exists(path):
+        try:
+            runs_ = list(read_json(path))
+        except (OSError, ValueError, TypeError):
+            runs_ = [dict(sha256=None, result_files_at_start=None, since=None, note='binaries.json could not be read')]
+    if not runs_ or runs_[-1].get('sha256') != cfg['search_sha256']:
+        runs_.append(dict(sha256=cfg['search_sha256'], result_files_at_start=have, since=now_utc()))
+        write_json(path, runs_)
+    return runs_
+
+
+def run_report(out):
+    """What summary.json and stages.json add for a sweep: the cells made by more than one binary (`repinned`), and the
+    binaries and commits of the whole run in order (pins.json)."""
+    pins = read_pins(out)
+    try:
+        cells = load_cfg(out)['cells']
+    except (SystemExit, OSError, ValueError, KeyError):
+        cells = []
+    repinned = []
+    for c in cells:
+        d = cell_dir(out, c)
+        marker = os.path.join(d, 'cell.json')
+        try:
+            if os.path.exists(marker):
+                shas, finished = read_json(marker).get('binaries') or [], True
+            elif os.path.exists(os.path.join(d, 'binaries.json')):
+                shas, finished = [r.get('sha256') for r in read_json(os.path.join(d, 'binaries.json'))], False
+            else:
+                continue
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+        if len(shas) > 1:
+            repinned.append(dict(cell=c['id'], binaries=shas, finished=finished))
+    return dict(repinned=repinned, binary_history=[h.get('sha256') for h in pins.get('binary_history') or []],
+                commit_history=[h.get('commit') for h in pins.get('commit_history') or []])
+
+
 class Budget:
     def __init__(self, minutes):
         self.end = None if minutes is None else time.time() + max(0.0, minutes) * 60
@@ -605,6 +693,7 @@ def run_cell(out, n, workers, budget_min, shard_sha=None, cell_id=None):
         return EXIT_PARTIAL
     budget = Budget(budget_min)
     os.makedirs(d, exist_ok=True)
+    made_by = note_binary(d, cfg)
     env = engine_env(cfg, cell['t'])
     print('cell %s; engine %s; settings: %s' % (cell['id'], cfg['engine'], fin.settings(env) or 'none set'), flush=True)
     t0 = time.time()
@@ -669,6 +758,7 @@ def run_cell(out, n, workers, budget_min, shard_sha=None, cell_id=None):
                 return say(False, '%s: level 2 ended without %d of its result files, e.g. %s' % (cell['id'], len(missing), missing[0]))
     summary = summarise(cell, d)
     summary.update(want, cell=cell['id'], n=n, sec=round(time.time() - t0, 1), search_sha256=cfg['search_sha256'],
+                   binaries=[r['sha256'] for r in made_by], binary_runs=made_by,
                    status=('the drivers finished this cell' + (', with jobs that decided nothing (undecided)' if summary['undecided'] else '')
                            + (', with crashed jobs' if summary['crashed'] else '') + '; computed, unreviewed, not checked here'))
     # Written also for a cell with crashed jobs: the drivers did finish, and the record of the crash is what a later call reads
@@ -800,6 +890,8 @@ def main(argv=None):
     ap.add_argument('--engine', default='rust', help='prepare: rust (default) or python')
     ap.add_argument('--search', help='prepare: the certsearch binary (rust engine)')
     ap.add_argument('--rs-dir', help='prepare: the folder of the rs_*.py drivers (default: rust/certsearch/drivers of this checkout; for tests)')
+    ap.add_argument('--allow-repin', action='store_true',
+                    help='prepare: go on although the binary or the commit differs from the first start (refused without it)')
     ap.add_argument('--cell', type=int, help='cell: its number in the shard file, from 1')
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
     ap.add_argument('--budget-min', type=budget_arg, help='cell: stop after this many minutes (none: no limit)')
@@ -825,7 +917,7 @@ def main(argv=None):
         if a.step == 'prepare':
             if not a.shard:
                 ap.error('prepare needs --shard')
-            return prepare(out, a.shard, a.engine, a.search, a.rs_dir)
+            return prepare(out, a.shard, a.engine, a.search, a.rs_dir, a.allow_repin)
         if a.step == 'cell':
             if a.cell is None:
                 ap.error('cell needs --cell N')

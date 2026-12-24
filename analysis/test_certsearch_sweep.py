@@ -33,7 +33,7 @@ import sweep  # noqa: E402
 POSIX = os.name == 'posix'
 ENV_KEYS = ('CERTSEARCH', 'T14CUTS_ENGINE', 'T14CUTS_RS_DIR', 'T14CUTS_RS_SHA256', 'T14CUTS_RS_ALLOW_UNPINNED', 'T14CUTS_SUFFIX',
             'T14CUTS_L2OUT', 'T14CUTS_ONLY', 'T14CUTS_LMIN', 'T14CUTS_LMAX', 'T14CUTS_FBQUICK', 'T14CUTS_T', 'STUB_SLEEP', 'STUB_FAIL',
-            'STUB_SURVIVE', 'STUB_SKIP', 'STUB_CRASH', 'STUB_SLEEP_LO', 'STUB_PUSH_ERR')
+            'STUB_SURVIVE', 'STUB_SKIP', 'STUB_CRASH', 'STUB_SLEEP_LO', 'STUB_PUSH_ERR', 'STUB_STOP_LO')
 
 
 def put(path, data):
@@ -98,6 +98,7 @@ DRIVE2_STUB = textwrap.dedent('''\
                         open(os.path.join(out, name + '.jsonl'), 'w').write('{"cut')       # what a job that is killed leaves
                         time.sleep(float(os.environ['STUB_SLEEP']))
                     if os.environ.get('STUB_SKIP') == name: continue
+                    if os.environ.get('STUB_STOP_LO') == str(lo): sys.exit(3)       # a driver that dies half way
                     open(os.path.join(out, name + '.jsonl'), 'w').write('{"leaf": 1}\\n')
                     sv = {str(a): {} for a in range(lo, hi + 1) if a in survive}
                     r = dict(case=case, L=L, mask=int(mask), cls=list(cls), lo=lo, hi=hi, groups=groups.split(','),
@@ -173,11 +174,18 @@ class Fixture(unittest.TestCase):
         put(self.shard, doc)
         return self.shard
 
-    def prepare(self, engine='rust'):
+    def prepare(self, engine='rust', *more):
         args = ['prepare', self.out, '--shard', self.shard, '--engine', engine]
         if engine == 'rust':
             args += ['--search', self.binary, '--rs-dir', self.rs]
-        return run_main(*args)
+        return run_main(*(args + list(more)))
+
+    def rebuild(self, text='another build'):
+        """Another binary at the same path, as a node that builds the code again gets."""
+        put(self.binary, '#!/bin/sh\n# %s\necho "linear program: ok"\n' % text)
+        if POSIX:
+            os.chmod(self.binary, 0o755)
+        return fin.sha256(self.binary)
 
     def cdir(self, n):
         cell = get(os.path.join(self.out, 'sweep', 'sweep.json'))['cells'][n - 1]
@@ -566,26 +574,60 @@ class Prepare(Fixture):
         self.assertEqual(pins['commit'], '')
         self.assertIn('UNKNOWN', pins['commit_note'])
         with mock.patch.object(suite, 'commit', return_value='b' * 40):
-            self.assertEqual(self.prepare('python')[0], 0)
+            self.assertEqual(self.prepare('python')[0], 1)                    # unknown -> known is a change of commit
+            self.assertEqual(self.prepare('python', '--allow-repin')[0], 0)
         self.assertEqual(get(os.path.join(self.out, 'pins.json'))['commit_note'], '')
 
     @unittest.skipUnless(POSIX, 'the stand-in binary is a script')
-    def test_another_binary_at_a_later_start_is_re_pinned_loudly(self):
+    def test_another_binary_at_a_later_start_is_refused_unless_allowed_then_re_pinned_loudly(self):
         self.write_shard([root_cell()])
         self.assertEqual(self.prepare('rust')[0], 0)
         first = fin.sha256(self.binary)
-        put(self.binary, '#!/bin/sh\n# another build\necho "linear program: ok"\n')
-        os.chmod(self.binary, 0o755)
-        rc, text = self.prepare('rust')
+        second = self.rebuild()
+        rc, text = self.prepare('rust')                                       # no flag: refused, nothing changes
+        self.assertEqual(rc, 1, text)
+        self.assertIn('--allow-repin', text)
+        self.assertEqual(get(os.path.join(self.out, 'sweep', 'sweep.json'))['search_sha256'], first)
+        self.assertEqual([h['sha256'] for h in get(os.path.join(self.out, 'pins.json'))['binary_history']], [first])
+        rc, text = self.prepare('rust', '--allow-repin')
         self.assertEqual(rc, 0, text)
         self.assertIn('RE-PINNED', text)
         pins = get(os.path.join(self.out, 'pins.json'))
-        self.assertEqual([h['sha256'] for h in pins['binary_history']], [first, fin.sha256(self.binary)])
-        self.assertEqual(pins['binary']['sha256'], fin.sha256(self.binary))
-        self.assertEqual(get(os.path.join(self.out, 'sweep', 'sweep.json'))['search_sha256'], fin.sha256(self.binary))
-        rc, text = self.prepare('rust')                                       # the same binary again: no new entry
+        self.assertEqual([h['sha256'] for h in pins['binary_history']], [first, second])
+        self.assertEqual(pins['binary']['sha256'], second)
+        self.assertEqual(get(os.path.join(self.out, 'sweep', 'sweep.json'))['search_sha256'], second)
+        rc, text = self.prepare('rust')                                       # the same binary again: no flag needed, no new entry
+        self.assertEqual(rc, 0, text)
         self.assertNotIn('RE-PINNED', text)
         self.assertEqual(len(get(os.path.join(self.out, 'pins.json'))['binary_history']), 2)
+
+    def test_another_commit_at_a_later_start_is_refused_unless_allowed(self):
+        self.write_shard([root_cell()])
+        with mock.patch.object(suite, 'commit', return_value='a' * 40):
+            self.assertEqual(self.prepare('python')[0], 0)
+            self.assertEqual(self.prepare('python')[0], 0)                   # the same commit again is fine
+        self.assertEqual(get(os.path.join(self.out, 'sweep', 'sweep.json'))['commit'], 'a' * 40)
+        with mock.patch.object(suite, 'commit', return_value='b' * 40):
+            rc, text = self.prepare('python')
+        self.assertEqual(rc, 1, text)
+        self.assertIn('commit', text)
+        self.assertIn('--allow-repin', text)
+        pins = get(os.path.join(self.out, 'pins.json'))
+        self.assertEqual(pins['commit'], 'a' * 40)                            # refused: the pins still name the first commit
+        with mock.patch.object(suite, 'commit', return_value='b' * 40):
+            rc, text = self.prepare('python', '--allow-repin')
+        self.assertEqual(rc, 0, text)
+        self.assertIn('RE-PINNED', text)
+        pins = get(os.path.join(self.out, 'pins.json'))
+        self.assertEqual(pins['commit'], 'b' * 40)
+        self.assertEqual([h['commit'] for h in pins['commit_history']], ['a' * 40, 'b' * 40])
+
+    def test_an_unknown_commit_after_a_known_one_is_a_change_too(self):
+        self.write_shard([root_cell()])
+        with mock.patch.object(suite, 'commit', return_value='a' * 40):
+            self.assertEqual(self.prepare('python')[0], 0)
+        with mock.patch.object(suite, 'commit', return_value=''):
+            self.assertEqual(self.prepare('python')[0], 1)
 
     def test_a_bad_shard_or_engine_fails(self):
         self.write_shard([root_cell(L='7')])
@@ -786,6 +828,34 @@ class Cells(Fixture):
         self.assertEqual(rc, sweep.EXIT_PARTIAL, text)
         self.assertIn('PARTIAL', text)
         self.assertFalse(os.path.exists(os.path.join(self.cdir(1), 'root')))
+
+    def test_a_cell_resumed_under_another_binary_names_both_in_order(self):
+        """Review finding A: 4 of the cell's 8 jobs made by binary A, the other 4 by binary B after a re-pin."""
+        self.out = os.path.join(self.tmp.name, 'run2', 'out')               # a run of its own (setUp prepared another shard)
+        self.write_shard([root_cell(A1=[49, 50, 52, 53])])                   # 2 runs of A_1 x 4 classes: 8 jobs
+        self.assertEqual(self.prepare('rust')[0], 0)
+        first = fin.sha256(self.binary)
+        with mock.patch.dict(os.environ, {'STUB_STOP_LO': '52'}):           # the driver dies after the 4 jobs of 49..50
+            self.assertEqual(run_main('cell', self.out, '--cell', '1')[0], 1)
+        rd = os.path.join(self.cdir(1), 'root')
+        self.assertEqual(len([f for f in os.listdir(rd) if f.endswith('.res.json')]), 4)
+        second = self.rebuild('the build of the node that took the job over')
+        self.assertEqual(self.prepare('rust', '--allow-repin')[0], 0)
+        rc, text = run_main('cell', self.out, '--cell', '1')
+        self.assertEqual(rc, 0, text)
+        m = get(os.path.join(self.cdir(1), 'cell.json'))
+        self.assertEqual(m['jobs'], 8)
+        self.assertEqual(m['binaries'], [first, second])
+        self.assertEqual([r['result_files_at_start'] for r in m['binary_runs']], [0, 4])
+        self.assertEqual(m['search_sha256'], second)
+        report = sweep.run_report(self.out)
+        self.assertEqual(report['repinned'], [dict(cell='001-t15-A0-L7-root-m0', binaries=[first, second], finished=True)])
+        self.assertEqual(report['binary_history'], [first, second])
+
+    def test_a_cell_made_by_one_binary_names_one(self):
+        self.assertEqual(run_main('cell', self.out, '--cell', '1')[0], 0)
+        self.assertEqual(get(os.path.join(self.cdir(1), 'cell.json'))['binaries'], [fin.sha256(self.binary)])
+        self.assertEqual(sweep.run_report(self.out)['repinned'], [])
 
     def test_a_cell_number_outside_the_file_fails(self):
         self.assertEqual(run_main('cell', self.out, '--cell', '4')[0], 1)
@@ -1060,20 +1130,36 @@ class WholeSuite(Fixture):
         self.assertFalse([f for f in os.listdir(rd) if f.endswith('.jsonl')])           # the cut-off file was removed
         self.assertFalse(os.path.exists(os.path.join(os.path.dirname(rd), 'cell.json')))
 
-    def test_another_binary_after_a_takeover_is_re_pinned_and_the_run_finishes(self):
+    def test_another_binary_after_a_takeover_is_refused_unless_allowed_and_then_reported(self):
         self.write_shard([root_cell(), root_cell(A1=[55])])
         with mock.patch.dict(os.environ, {'STUB_SLEEP': '60', 'STUB_SLEEP_LO': '55'}):
             self.assertEqual(self.run_suite('--limit-min', '0.05')[0], suite.EXIT_SWEEP_INCOMPLETE)
         first = fin.sha256(self.binary)
-        put(self.binary, '#!/bin/sh\n# the build of the node that took the job over\necho "linear program: ok"\n')
-        os.chmod(self.binary, 0o755)
-        rc, text = self.run_suite()
+        second = self.rebuild('the build of the node that took the job over')
+        rc, text = self.run_suite()                                               # no flag: prepare fails, nothing else runs
+        self.assertEqual(rc, suite.EXIT_SWEEP_FAILED, text)
+        self.assertIn('FAIL sweep-prepare', text)
+        self.assertFalse(os.path.exists(os.path.join(self.out, 'sweep', 'cells', '002-t15-A0-L7-root-m0', 'cell.json')))
+        rc, text = self.run_suite('--allow-repin')                               # prepare runs at every start: its new row counts
         self.assertEqual(rc, 0, text)
         pins = get(os.path.join(self.out, 'pins.json'))
-        self.assertEqual([h['sha256'] for h in pins['binary_history']], [first, fin.sha256(self.binary)])
-        marks = [get(os.path.join(self.out, 'sweep', 'cells', c, 'cell.json'))['search_sha256']
+        self.assertEqual([h['sha256'] for h in pins['binary_history']], [first, second])
+        marks = [get(os.path.join(self.out, 'sweep', 'cells', c, 'cell.json'))
                  for c in ('001-t15-A0-L7-root-m0', '002-t15-A0-L7-root-m0')]
-        self.assertEqual(marks, [first, fin.sha256(self.binary)])                   # each cell names the binary that made it
+        self.assertEqual([m['search_sha256'] for m in marks], [first, second])     # each cell names the binary that made it
+        summary = get(os.path.join(self.out, 'summary.json'))
+        self.assertEqual(summary['binary_history'], [first, second])
+        self.assertEqual(get(os.path.join(self.feed, 'stages.json'))['binary_history'], [first, second])
+
+    def test_a_restart_under_another_commit_fails_instead_of_passing(self):
+        """Review finding B: the run finished under commit aaaa; started again under bbbb it must not pass."""
+        self.assertEqual(self.run_suite()[0], 0)
+        put(os.path.join(self.feed, 'program.json'), {'sha': 'b' * 40})
+        rc, text = self.run_suite()
+        self.assertEqual(rc, suite.EXIT_SWEEP_FAILED, text)
+        self.assertIn('FAIL sweep-prepare', text)
+        self.assertEqual(get(os.path.join(self.out, 'summary.json'))['verdict'], 'FAILED')
+        self.assertEqual(get(os.path.join(self.out, 'pins.json'))['commit'], 'a' * 40)
 
 
 if __name__ == '__main__':
