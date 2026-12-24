@@ -437,11 +437,17 @@ def test_dashboard_contract():
     assert 'HEAT_CLUSTER[a.svcTag] ? a.svcTag : feed.tag' in html
     for cls in ('active-gcp', 'active-aws1', 'active-aws2', 'active-aws3'):
         assert f'.hquad.{cls}' in html, cls
-    # Test row label: t= aligned left, TEST aligned right in the label
-    # column, slots stay fixed-width (Drew, 2026-12-22).
-    assert ('<span class="test-label"><span>t=${t}</span>'
-            '<span class="test-tag">${run.name}${differ ? \'!\' : \'\'}</span></span>') in html
+    # Test row label: t= left, run number right on desktop; mobile drops
+    # both t= and the tag, leaving just the number (Drew, 2026-12-24).
+    assert ('<span class="test-label"><span><span class="test-t">t=</span>${t}'
+            "${differ ? '!' : ''}</span>"
+            '<span class="test-tag">${run.name}</span></span>') in html
     assert '.rowlabel .test-label{display:flex;justify-content:space-between' in html
+    assert '.rowlabel .test-t,.rowlabel .test-tag{display:none}' in html
+    # Box headings name the row, not TEST, for every run kind.
+    assert "m.name = `#${testSlots.get(m.id) + 1}`;" in html
+    assert '${marks.title}${testLinesText(run)' in html
+    assert 'Testing Checkpoints' not in html
     # Exclusions stay in on the test row, taken from the run's own cell list
     # (behaviour checked in analysis/test_test_runs.py).
     assert 'testCellState(run.rows.get(t), L, q)' in html

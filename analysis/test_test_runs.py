@@ -425,7 +425,7 @@ def test_dashboard_draws_the_run():
         assert row['und'] == '1' and row['green'], row
         # The run's cells and events are in its own box, not in production's.
         (box,) = live['boxes']
-        assert box['name'] == row['tag'] == 'TEST 1' and box['ts'] == [10], box
+        assert box['name'] == 't=10' and row['tag'] == '#1' and box['ts'] == [10], box
         assert box['events']['steal'] == 7 and live['events']['steal'] == 0
         assert sorted(box['tasks']) == sorted(f'{c}{t} d{d} L{L}' for c, t, d, L in cells[2:4])
         assert box['meta'] == f'2 active (GCP 1 · AWS-E1 1) · 2/{len(cells)} cells', box['meta']
@@ -481,7 +481,7 @@ def test_two_runs_at_once():
         both, one, hovered, redrawn, ended = pages
         # Numbered by start time, whichever feed comes first.
         first, second = both['boxes']
-        assert (first['name'], second['name']) == ('TEST 1', 'TEST 2')
+        assert (first['name'], second['name']) == ('t=10', 't=8-10')
         assert first['color'] != second['color']
         assert first['info'] == ['Smoke', 'started by Drew', '2 s split timer', 'running 1.5m',
                                  'code 2cfc1ef'], first['info']
@@ -491,17 +491,17 @@ def test_two_runs_at_once():
         assert first['events']['split'] == 3 and second['events']['split'] == 5
         assert len(first['tasks']) == len(second['tasks']) == 1
         tens = [r for r in both['rows'] if r['test'] and r['t'] == 10]
-        assert [r['tag'] for r in tens] == ['TEST 1', 'TEST 2'] and all(r['green'] for r in tens)
+        assert [r['tag'] for r in tens] == ['#1', '#2'] and all(r['green'] for r in tens)
         assert _quad(tens[0], ten[0]) == 'done' and _quad(tens[1], ten[0]) == 'pending'
         # When one ends, the other keeps its number and color.
         (left,) = one['boxes']
-        assert (left['name'], left['color']) == ('TEST 2', second['color'])
+        assert (left['name'], left['color']) == ('t=8-10', second['color'])
         # The mouse on a run's about button opens its description. It stays open when the page
         # redraws, and closes with the run.
         assert second['about'] == 'bench-1' != first['about'], (first['about'], second['about'])
         assert not both['tip'] and not ended['tip'], (both['tip'], ended['tip'])
         assert hovered['tip'] == redrawn['tip'], redrawn['tip']
-        for text in ('TEST 2 · Benchmark', ABOUT['what'], ABOUT['series'], 'on t=8-10', 'Runs on GCP ',
+        for text in ('t=8-10 · Benchmark · #2', ABOUT['what'], ABOUT['series'], 'on t=8-10', 'Runs on GCP ',
                      'Is &#60;i&#62;it&#60;/i&#62; faster?', 'does not change the proof'):
             assert text in hovered['tip'], (text, hovered['tip'])
         assert '<b>x' not in hovered['tip']
@@ -775,7 +775,7 @@ def test_dashboard_draws_a_program_run():
         assert re.findall(r'class="colhead"[^>]*>(\d+)<', html) == [str(L) for L in range(2, 16)], html
         assert html.count('class="hcell') == 14, html
         assert '<span class="pct full">2/3</span>' in html and ' steps</span>' in html, html
-        assert 'Program run · <span class="test-name">' in html and 'Testing Checkpoints' not in html, html
+        assert 'Program · <span class="test-name">t=14</span>' in html and 'Testing Checkpoints' not in html and 'TEST ' not in html, html
         # When it has ended, the box gives a verdict and the total time.
         with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
             json.dump({'work': 'program', 'total': 30, 'done': 30, 'failed': 0, 'cells': 3, 'cells_done': 3,
