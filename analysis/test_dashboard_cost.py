@@ -29,6 +29,7 @@ def test_static_wiring():
     assert 'costSummary(' in HTML and 'feedHourlyUsd' in HTML
     # What the clouds billed comes from cost.py sync's summary, and falls back to the model.
     assert 'status_billed.json' in HTML and 'fetchOpt(BILLED_SUMMARY)' in HTML
+    assert "const billedKey = p === 'ora' ? 'oci' : p;" in HTML, "the ORA card reads Oracle's bill (cloud 'oci')"
     assert "'Billed Cost'" in HTML and 'billedSummary(' in HTML
     # watch_status publishes the rate; the pulse carries it too.
     ws = open(os.path.join(REPO, 'muse-resume', 'pipeline',
@@ -116,6 +117,16 @@ assert(Math.abs(b.total - 60.86) < 1e-9);
 assert.strictEqual(b.asOf, '2026-12-21');
 assert.strictEqual(b.sub, 'thru Dec 21 · AWS $48.36 / $200 · GCP $12.50 / $300');
 assert.strictEqual(b.byKey.gcp.has, true);
+
+// Oracle is a third cloud, called oci: it adds to the total and is named on the card and title.
+const oci2 = { state: 'ok', days: [day('2026-12-23', 1)], total_usd: 6.5, through: '2026-12-23', cap_usd: 300 };
+b = billedSummary({ clouds: { aws: aws2, gcp: gcp2, oci: oci2 } });
+assert(Math.abs(b.total - 67.36) < 1e-9, b.total);
+assert.strictEqual(b.sub, 'thru Dec 21 · AWS $48.36 / $200 · GCP $12.50 / $300 · OCI $6.50 / $300');
+assert.strictEqual(b.byKey.oci.has, true);
+assert(b.title.includes('Oracle the whole tenancy'), b.title);
+b = billedSummary({ clouds: { aws: aws2, oci: { state: 'not_set_up', days: [], total_usd: 0, through: '' } } });
+assert(b.sub.endsWith('OCI not set up'), b.sub);
 
 // A stale cloud keeps its figure and says since when; an unreadable one is named.
 b = billedSummary({ clouds: { aws: { ...aws2, state: 'stale', error: 'Cost Explorer call failed' },

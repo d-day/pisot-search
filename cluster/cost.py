@@ -19,7 +19,7 @@ names the job or test run. `usd` is rate x secs / 3600, with the rate in dollars
     cost.py billed   --cloud aws --days N --run          (asks Cost Explorer: about one cent a call)
     cost.py billed   --cloud gcp --date D --usd X --note TEXT   (a figure recorded by hand)
     cost.py report   [--since D] [--until D] [--config FILE] [--json] [--publish URI]
-    cost.py sync     --publish URI [--run] [--gcp-table T] [--cap aws=200]   (billed totals for the dashboard)
+    cost.py sync     --publish URI [--run] [--gcp-table T] [--oci-tenancy OCID] [--cap aws=200]   (billed totals for the dashboard)
     cost.py compare  --ledger FILE --cost-state FILE --cost-start FILE
 """
 import argparse
@@ -466,6 +466,59 @@ def fetch_gcp_billed(table, since, project='', run=subprocess.run):
     return out
 
 
+_OCID_RE = re.compile(r'^ocid1\.tenancy\.[A-Za-z0-9._-]{10,200}$')
+_PROFILE_RE = re.compile(r'^[A-Za-z0-9_.-]{1,64}$')
+OCI_MAX_PAGES = 20
+
+
+def _oci_bin():
+    for d in (os.path.expanduser('~/bin'), os.path.expanduser('~/.local/bin')):
+        p = os.path.join(d, 'oci')
+        if os.path.exists(p):
+            return p
+    return 'oci'
+
+
+def fetch_oci_billed(tenancy, start, end, profile='', run=subprocess.run):
+    """{day: {"usd", "by_service", "estimated"}} for [start, end) from Oracle's usage API (free to call).
+    `computed-amount` is before credits, so it is what was used, not what was paid. The newest day is
+    still growing and is marked estimated. Oracle's usage reports run up to a day behind."""
+    if not _OCID_RE.match(tenancy or ''):
+        raise ValueError('the Oracle tenancy id does not look like ocid1.tenancy.…')
+    if profile and not _PROFILE_RE.match(profile):
+        raise ValueError('the Oracle profile name has odd characters')
+    last = (datetime.date.fromisoformat(end) - datetime.timedelta(days=1)).isoformat()
+    out, page = {}, None
+    for _ in range(OCI_MAX_PAGES):
+        cmd = [_oci_bin(), 'usage-api', 'usage-summary', 'request-summarized-usages', '--tenant-id', tenancy,
+               '--time-usage-started', f'{start}T00:00:00Z', '--time-usage-ended', f'{end}T00:00:00Z',
+               '--granularity', 'DAILY', '--query-type', 'COST', '--group-by', '["service"]', '--output', 'json']
+        if profile:
+            cmd += ['--profile', profile]
+        if page:
+            cmd += ['--page', page]
+        p = run(cmd, capture_output=True, text=True, timeout=120, check=False, stdin=subprocess.DEVNULL)
+        if p.returncode != 0:
+            raise OSError((p.stderr or 'Oracle usage call failed').strip()[:300])
+        try:
+            answer = json.loads(p.stdout)
+        except ValueError as e:
+            raise OSError(f'oci printed something other than JSON: {e}')
+        for it in ((answer.get('data') or {}).get('items') or []):
+            day = str(it.get('time-usage-started') or '')[:10]
+            if not _DAY_RE.match(day):
+                continue
+            by = out.setdefault(day, {'usd': 0.0, 'by_service': {}, 'estimated': day >= last})
+            amount = round(float(it.get('computed-amount') or 0.0), 4)
+            svc = str(it.get('service') or 'other')
+            by['by_service'][svc] = round(by['by_service'].get(svc, 0.0) + amount, 4)
+            by['usd'] = round(sum(by['by_service'].values()), 4)
+        page = answer.get('opc-next-page')
+        if not page:
+            return out
+    raise OSError('Oracle usage answer has more pages than expected')
+
+
 def _cloud_entry(days, now, state='ok', error='', fetched_ts=None, cap=None):
     rows = [{'date': d, 'usd': round(v['usd'], 4), 'final': not v.get('estimated', False)}
             for d, v in sorted(days.items())]
@@ -531,9 +584,23 @@ def gcp_table(arg):
 
 
 def sync_billed(prev, now, since, aws_run, gcp_table_name, gcp_project='', caps=None,
-                fetch_aws=fetch_aws_billed, fetch_gcp=fetch_gcp_billed, run=subprocess.run):
-    """One round of fetching. Returns (summary, notes). aws_run False: AWS is not asked at all."""
+                fetch_aws=fetch_aws_billed, fetch_gcp=fetch_gcp_billed, run=subprocess.run,
+                oci_tenancy='', oci_profile='', fetch_oci=fetch_oci_billed):
+    """One round of fetching. Returns (summary, notes). aws_run False: AWS is not asked at all.
+    Oracle is asked only when a tenancy is given; without one it is left out of the summary."""
     results, notes = {}, []
+    if oci_tenancy:
+        try:
+            days = fetch_oci(oci_tenancy, since, day_of(now + 86400), oci_profile, run=run)
+            if days:
+                results['oci'] = ('ok', days)
+                notes.append('oci: ok')
+            else:                              # usage reports run behind: no rows yet is not $0
+                results['oci'] = ('not_set_up', 'Oracle has reported no usage yet')
+                notes.append('oci: no usage reported yet')
+        except (OSError, ValueError) as e:
+            results['oci'] = ('error', str(e))
+            notes.append(f'oci: {e}')
     old_aws = ((prev or {}).get('clouds') or {}).get('aws') or {}
     if not aws_run:
         results['aws'] = ('skipped', None) if old_aws else ('not_set_up', 'not asked (no --run)')
@@ -758,7 +825,9 @@ def sync_command(a):
             sys.exit(f'error: --cap wants CLOUD=USD, got {item!r}')
     prev = read_published(a.publish)
     summary, notes = sync_billed(prev, time.time(), a.since, a.run, gcp_table(a.gcp_table),
-                                 a.gcp_project or os.environ.get('PISOT_GCP_PROJECT', ''), caps)
+                                 a.gcp_project or os.environ.get('PISOT_GCP_PROJECT', ''), caps,
+                                 oci_tenancy=a.oci_tenancy or os.environ.get('PISOT_OCI_TENANCY', ''),
+                                 oci_profile=a.oci_profile or os.environ.get('PISOT_OCI_PROFILE', ''))
     for n in notes:
         log(n)
     body = json.dumps(summary, indent=1)
@@ -809,6 +878,8 @@ def main(argv=None):
     p.add_argument('--run', action='store_true', help='really call Cost Explorer (about one cent)')
     p.add_argument('--gcp-table', default='', help='BigQuery billing export table, project.dataset.table')
     p.add_argument('--gcp-project', default='', help='count only this Google project id')
+    p.add_argument('--oci-tenancy', default='', help='Oracle tenancy id (ocid1.tenancy...): also total Oracle usage')
+    p.add_argument('--oci-profile', default='', help='profile in ~/.oci/config to use for it')
     p.add_argument('--cap', action='append', default=[], metavar='CLOUD=USD', help='spend limit to show, e.g. aws=200')
     p.add_argument('--dry-run', action='store_true', help='print the summary, write nothing')
     p = sub.add_parser('compare', help="check a node's ledger against its cost_state.json")

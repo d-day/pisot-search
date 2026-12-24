@@ -224,8 +224,6 @@
   .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 46px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed var(--rc);outline-offset:-1px;border-radius:7px;background:color-mix(in srgb,var(--rc) 6%,transparent)}.heat-row.test-row::before{background:var(--rc)}.heat-row.test-row .rowpct{padding-right:6px}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
   .colhead,.corner,.donehead{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#5f6f94;padding:2px 0 4px;text-align:center}
   .corner{text-align:left}.donehead{text-align:right}
-  .heat-row.program{grid-template-columns:80px repeat(var(--cols),minmax(0,48px)) minmax(46px,1fr)}
-  @media(max-width:640px){.heat-row.program{grid-template-columns:46px repeat(var(--cols),minmax(0,40px)) minmax(40px,1fr)}}
   .colhead.peak{color:#2ee6a8;font-weight:700;border-top:2px solid rgba(46,230,168,.55)}
   .rowlabel{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#c4d2ee;line-height:1.25;align-self:center;min-width:0;padding-left:6px}.rowlabel .cert{display:block;font-size:8.5px;font-weight:800;letter-spacing:.04em;color:#4ade80;margin-top:2px;white-space:nowrap}.emoji-fixed{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-2px;font-size:14px;line-height:1}.action-slots{display:grid;grid-template-columns:repeat(4,17px);gap:2px;margin-top:3px;width:74px;min-width:74px;max-width:74px}.action-slot{width:17px;min-width:17px;max-width:17px;height:17px;display:flex;align-items:center;justify-content:center;border-radius:4px;background:rgba(15,23,42,.72);border:1px solid rgba(51,65,85,.65);border-bottom:2px solid var(--slot);font-size:14px;line-height:1;overflow:hidden}.action-slot span{display:block;width:17px;min-width:17px;max-width:17px;text-align:center;overflow:hidden;opacity:1;transform:scale(1.12);transition:opacity 1.1s ease,transform 1.1s ease}.action-slot span.pop{animation:heatActionPop .16s ease-out}.action-slot span.fade{opacity:0;transform:scale(.88)}@keyframes heatActionPop{from{transform:scale(1.45)}to{transform:scale(1.12)}}
   .exp-star{color:#fbbf24}.rowlabel .exp-sub{color:#fbbf24}.rowlabel small{display:block;font-size:10.5px;color:#5f6f94}.rowlabel .test-label{display:flex;justify-content:space-between;align-items:center;width:74px;max-width:100%}.test-tag{color:var(--rc);font-size:9px;font-weight:800;letter-spacing:.04em;border:1px dashed var(--rc);border-radius:3px;padding:0 3px;text-align:right;white-space:nowrap}
@@ -243,6 +241,9 @@
   .hquad.done{background:linear-gradient(145deg,#3df0b4,#1db982)}.hquad.cert{background:#14532d}.hquad.cert2{background:#166534}.hquad.undspot{background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}.hquad.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}
   .hquad.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24}.hquad.pending{background:#263354;box-shadow:inset 0 0 0 1px #232f52}
   .hquad.faint{box-shadow:inset 0 0 0 1px rgba(38,51,84,.6)}
+  /* Closed by the root-coordinate certificates (not a cap, not reviewed): an outline over whatever the quadrant shows. */
+  .hquad[data-rc]{outline:2px solid #e879f9;outline-offset:-2px}.heat-card.rc-off .hquad[data-rc]{outline:none}
+  .sw.rc{background:transparent;box-shadow:inset 0 0 0 2px #e879f9}.heat-legend label.li{cursor:pointer}.heat-legend label.li input{margin:0;accent-color:#e879f9}
   .stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:8px;margin:2px 0 12px}.stage{background:#0e1528;border:1px solid #26345c;border-radius:8px;padding:8px 10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#8d9cbd}.stage b{display:block;font-size:17px;color:#e7edf9;margin:2px 0}.stage em{font-style:normal;color:#2ee6a8}.stage.long b{font-size:13px;overflow-wrap:anywhere}.stage.hot{border-color:#fbbf24}.stage.hot b,.stage.hot em{color:#fbbf24}.stage.bad{border-color:#f87171}.stage.bad b,.stage.bad em{color:#f87171}
   .test-box .how{display:block;color:#8d9cbd;font-weight:400;font-size:.7rem}
   .hquad.excluded{background:repeating-linear-gradient(45deg,#333c57 0 4px,#2a3350 4px 8px)}
@@ -285,6 +286,7 @@
   .seg button[aria-pressed="true"]{background:#1d3a5f;color:#38bdf8;font-weight:700}
   .cull-btn{border:1px solid #2a3a66;border-radius:9px}
   .cull-btn[aria-pressed="true"]{background:rgba(46,230,168,.14);color:#2ee6a8;border-color:rgba(46,230,168,.5);font-weight:700}
+  #propToggle[aria-pressed="true"]{background:rgba(232,121,249,.14);color:#e879f9;border-color:rgba(232,121,249,.55)}
   .seg button:focus-visible,.cull-btn:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
   .eta-row{display:grid;grid-template-columns:92px 1.5fr 118px 128px 118px 132px;gap:14px;align-items:center;padding:12px 4px;border-top:1px solid #1f2b4d}
   .eta-row.head{border-top:none;padding:0 4px 8px;font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:#5f6f94}
@@ -470,6 +472,7 @@
       <span class="li" title="Not started"><span class="sw pending"></span>pending</span>
       <span class="li" title="Excluded by branch caps: no candidate possible; not enumerated"><span class="sw excluded">✕</span>excluded</span>
       <span class="li" title="Expected witness A17 δ1 L=1 · degree 38 · β≈3.001386942833"><span class="sw expected">★</span>★ witness A17δ1</span>
+      <label class="li" title="Quadrants that the root-coordinate certificates close beyond the caps (analysis/root_coordinate_cuts). Not a cap: nothing here skips them, and the certificates are not reviewed yet."><input type="checkbox" id="heatRc" checked aria-label="Show quadrants closed by root-coordinate certificates"><span class="sw rc"></span>closed by certificates, unreviewed</label>
       <span class="quad-note" title="Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">Aδ0·Aδ1 / Bδ0·Bδ1</span>
     </div>
     <div class="heat-grid" id="heatGrid" role="grid" aria-label="Coverage by half-degree t and L"></div>
@@ -521,6 +524,7 @@
           <button type="button" data-fleet="8" title="Fleet 8×: ETA ÷8, cost unchanged" aria-label="Fleet size 8 times" aria-pressed="false">8×</button>
         </div>
         <button type="button" class="cull-btn" id="cullToggle" title="Assume a new cut halves remaining nodes" aria-pressed="false">+ assume a new 2× cull</button>
+        <button type="button" class="cull-btn" id="propToggle" title="Show the t=14 ETA and heat map as if the proposed, unreviewed exclusions were adopted. Workers do not skip these cells." aria-pressed="false">Proposed exclusions: off</button>
       </div>
       <div id="etaRows"></div>
       <div class="eta-foot" id="etaFoot"></div>
@@ -600,8 +604,14 @@ const DEFAULT_AWS_LIST = [
 // nothing of it is drawn unless a run is going on it (runningLocal).
 const DEFAULT_LOCAL = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_local_pc.json';
 // Oracle (PROVIDER=oci) nodes: same status bucket. The card reads offline
-// until a node publishes. cluster/ops/clusters/oci-*.env.example name these.
+// until a node publishes. cluster/ops/clusters/oci-*.env.example name ORA-1 and
+// ORA-A1; cluster/ops/oci_burst.sh names the E5, E3 and Standard3 nodes
+// (status_oci_<family>_ad<N>.json, one per availability domain: the trial
+// account has room for about one of each, so ad1 is listed).
 const DEFAULT_ORA_LIST = [
+  { tag: 'ORA-E5', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_e5_ad1.json' },
+  { tag: 'ORA-E3', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_e3_ad1.json' },
+  { tag: 'ORA-S3', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_s3_ad1.json' },
   { tag: 'ORA-1', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_prod.json' },
   { tag: 'ORA-A1', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_free_a1.json' },
 ];
@@ -999,7 +1009,7 @@ function billedSummary(summary) {
     : `${p.label} $${p.total.toFixed(2)}` + (p.cap ? ` / $${p.cap.toFixed(0)}` : '') +
       (p.state === 'stale' ? ` (stale since ${shortDay(p.through)})` : '');
   const title = ['Billed by the clouds, before credits, UTC days. Bills run up to a day behind.',
-    'AWS covers the whole AWS account, not only these nodes.',
+    'AWS covers the whole AWS account, and Oracle the whole tenancy, not only these nodes.',
     ...parts.map(p => text(p) + (p.has ? ` · through ${shortDay(p.through)}` : '') + (p.error ? ` · ${p.error}` : ''))
   ].join('\n');
   return { total, asOf, parts, text, title,
@@ -1052,13 +1062,14 @@ function renderServiceCard(prefix, d) {
   const sesUsd = d.est_usd || 0;
   document.getElementById(p + 'Cost').textContent = '$' + cumUsd.toFixed(2);
   const elStr = d.cum_elapsed_sec != null ? fmtDur(d.cum_elapsed_sec) : (d.elapsed_sec != null ? fmtDur(d.elapsed_sec) : '—');
-  const billedHere = billedNow && billedNow.byKey[p] && billedNow.byKey[p].has ? billedNow.byKey[p] : null;
+  const billedKey = p === 'ora' ? 'oci' : p;   // the Oracle column's bill is the cloud called oci
+  const billedHere = billedNow && billedNow.byKey[billedKey] && billedNow.byKey[billedKey].has ? billedNow.byKey[billedKey] : null;
   const elapsedEl = document.getElementById(p + 'Elapsed');
   elapsedEl.textContent = (billedHere ? `billed $${billedHere.total.toFixed(2)} · ` : '') +
     ((d.cum_usd != null && Math.abs(cumUsd - sesUsd) > 0.005) ? `ses $${sesUsd.toFixed(2)} · ${elStr}` : elStr);
   elapsedEl.title = billedHere
     ? `Run Cost is modelled. ${billedNow.text(billedHere)}, billed through ${shortDay(billedHere.through)}, before credits` +
-      (p === 'aws' ? ' (whole AWS account)' : '')
+      (p === 'aws' ? ' (whole AWS account)' : p === 'ora' ? ' (whole Oracle tenancy)' : '')
     : '';
   // Per-service budget cap: rendered only when the feed carries a real
   // cap (watch_status budget_cap_usd from PISOT_SERVICE_BUDGET_USD).
@@ -1579,7 +1590,7 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   const v061Nodes = [
     { t: 12, deg: '26–28', nodes: 35e9 },
     { t: 13, deg: '28–30', nodes: 350e9 },
-    { t: 14, deg: '30–32', nodes: 3.5e12 * rootMid(14) },
+    { t: 14, deg: '30–32', nodes: (typeof proposedExclusions !== 'undefined' && proposedExclusions) ? 1.0e12 : 3.5e12 * rootMid(14) },
     { t: 15, deg: '32–34', nodes: 35e12 * rootMid(15) },
   ];
   const t12Row = cov.find(r => r.t === 12);
@@ -1633,6 +1644,28 @@ const HEAT_ASTRA_EXCL = {
   '16|B0':11,'16|B1':10,'16|A0':10,'16|A1':10,
   '17|B0':11,'17|B1':10,'17|A0':11,'17|A1':2,
 };
+// Quadrants closed by the root-coordinate certificates (analysis/root_coordinate_cuts/certs/summary.json): every
+// admissible first coefficient was covered and checked, and the production caps above do not exclude them. Shown
+// as an outline only. Not a cap and not reviewed: no worker reads this table, and the count of cells to run is
+// unchanged. Key 't|quadrant', value the L columns. analysis/test_test_runs.py rebuilds it from summary.json.
+const HEAT_ROOT_COORD = {
+  '14|A0': [8],
+  '14|A1': [7],
+  '14|B0': [7, 8],
+  '14|B1': [7, 8],
+  '15|A0': [8, 9],
+  '15|A1': [8],
+  '15|B0': [8, 9],
+  '15|B1': [7, 8],
+  '16|A0': [9],
+  '16|B0': [9, 10],
+  '16|B1': [8],
+  '17|A0': [10],
+  '17|B0': [10],
+};
+const rootCoordClosed = (t, L, q) => (HEAT_ROOT_COORD[`${t}|${q}`] || []).includes(L);
+document.getElementById('heatRc').addEventListener('change', e =>
+  document.querySelector('.heat-card').classList.toggle('rc-off', !e.target.checked));
 const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
   'AWS-E1':{name:'AWS-E1',cls:'active-aws1',color:'#fbbf24'},
   'AWS-E2':{name:'AWS-E2',cls:'active-aws2',color:'#f5a623'},
@@ -2100,6 +2133,7 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     if (c && c.state) return { st:c.state };
     const ex = HEAT_ASTRA_EXCL[`${t}|${q}`];
     if (ex != null && L >= ex) return { st:'excluded' };
+    if (typeof proposedExclusions !== 'undefined' && proposedExclusions && rootCoordClosed(t, L, q)) return { st:'excluded' };
     if (covByT.get(t) && covByT.get(t).done >= covByT.get(t).total) return { st:'done' };
     return { st:'pending' };
   };
@@ -2169,9 +2203,13 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
       : view.run && view.run.work === 'program' ? 'not a cell of this run' : 'no survivors to check';
     return `<span style="color:#8d9cbd">${s.st === 'faint' ? faint : 'pending'}</span>`;
   };
+  // The outline of a quadrant that the root-coordinate certificates close; said in words, with its status, so it is
+  // not read as a cap.
+  const rcNote = (mode, t, L, q) => mode === 'proof' && proofView.stateOf(t, L, q).st !== 'excluded' && rootCoordClosed(t, L, q)
+    ? ' <span style="color:#e879f9" title="Every first coefficient is covered by certificates that the exact checker accepted. Not a cap, not reviewed.">· closed by certificates, unreviewed</span>' : '';
   const detailHtml = (mode, t, L) =>
     `<b style="color:#e7edf9">${viewOf(mode).tag}t=${t} (d=${2*t+3}) · L=${L}</b> · ` +
-    quads.map(q => `${qLabel(q)} ${statusHtml(viewOf(mode), t, L, q)}`).join(' · ');
+    quads.map(q => `${qLabel(q)} ${statusHtml(viewOf(mode), t, L, q)}${rcNote(mode, t, L, q)}`).join(' · ');
   const cellHtml = (mode, t, L, rowState, peak = true) => {
     const view = viewOf(mode);
     const sts = quads.map(q => view.stateOf(t, L, q));
@@ -2190,7 +2228,8 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
       }
       if (mode === 'proof' && t === 17 && L === 2 && quads[qi] === 'A1')
         cls = expectedFound ? 'cert' : 'expected';
-      return `<div class="hquad ${cls}"></div>`;
+      const rc = mode === 'proof' && s.st !== 'excluded' && rootCoordClosed(t, L, quads[qi]) ? ' data-rc="1"' : '';
+      return `<div class="hquad ${cls}"${rc}></div>`;
     }).join('');
     const selected = heatSelected === `${mode}|${t}|${L}` ? ' selected' : '';
     return `<button type="button" class="hcell${peak && L>=4&&L<=7?' peak':''}${selected}" data-mode="${mode}" data-t="${t}" data-l="${L}" aria-label="${mode} t ${t}, L ${L} coverage cell">${qs}${excl===4?'<span class="x">✕</span>':''}</button>`;
@@ -2202,23 +2241,11 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     '<div class="donehead" title="Tasks done / total">done</div></div>';
   let html = headHtml;
   const testLines = new Map();  // run id -> its lines, one per t, repeated in its box
-  // A program run's box shows only the L columns it has cells in, without the proof's
-  // peak-cost band or node action marks, and counts cells rather than a percentage.
-  const programLs = run => {
-    const ls = new Set();
-    for (const row of run.rows.values()) for (const s of Object.values(row.cells))
-      [...s].forEach((c, i) => { if (c !== 'x') ls.add(i + 2); });
-    return [...ls].sort((a, b) => a - b);
-  };
-  const programHead = ls => `<div class="heat-row program" style="--cols:${ls.length}">` +
-    '<div class="corner" title="Half-degree t × L">t \\ L</div>' +
-    ls.map(L => `<div class="colhead" title="L=${L}">${L}</div>`).join('') +
+  // A program run's box has all 14 L columns, so its few cells show where they sit in the t row, but not the
+  // proof's peak-cost band or node action marks; it counts cells rather than a percentage.
+  const programHead = '<div class="heat-row"><div class="corner" title="Half-degree t × L">t \\ L</div>' +
+    Array.from({length:14}, (_, i) => i + 2).map(L => `<div class="colhead" title="L=${L}">${L}</div>`).join('') +
     '<div class="donehead" title="Cells done / total">done</div></div>';
-  const programHeads = new Map();  // run id -> its box header
-  for (const { run } of views.values()) if (run.work === 'program') {
-    const ls = programLs(run);
-    if (ls.length) programHeads.set(run.id, programHead(ls));
-  }
   for (let t = 8; t <= 17; t++) {
     let doneQ = 0, liveQ = 0, row = '';
     const cert = certByT.get(t);
@@ -2279,25 +2306,25 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
         ? ' · WARNING: the nodes in this run cover different cells' : '';
       const program = run.work === 'program';
       const testTip = `test run ${run.id} · t=${t}: ${testRow.done}/${testRow.total} ${program ? 'cells' : 'tasks'} · counts toward nothing${differ}`;
-      // One row: its label, its 14 L columns (or only the program run's), its percentage.
-      const rowHtml = (ls, boxed) =>
-        `<div class="heat-row test-row${boxed ? ' program' : ''}" style="--rc:${run.color}${boxed ? `;--cols:${ls.length}` : ''}" aria-label="test run ${run.id}, t=${t}">` +
+      // One row: its label, its 14 L columns, its percentage (a program run counts cells, not a percentage).
+      // A program run's row has all 14 columns too, so its few cells show where they sit in the whole t row.
+      const rowHtml = (ls) =>
+        `<div class="heat-row test-row" style="--rc:${run.color}" aria-label="test run ${run.id}, t=${t}">` +
         `<div class="rowlabel" title="${testTip}"><span class="test-label"><span>t=${t}</span><span class="test-tag">${run.name}${differ ? '!' : ''}</span></span>${program ? '' : heatActionSlotHtml(mode, t)}</div>` +
-        ls.map(L => cellHtml(mode, t, L, rowState, !boxed)).join('') +
+        ls.map(L => cellHtml(mode, t, L, rowState, !program)).join('') +
         `<div class="rowpct" title="${testTip}"><span class="pct full">${program ? `${testRow.done}/${testRow.total}` : `${testPct}%`}</span>` +
         (testUnd > 0 ? `<span class="undecided" title="${testUnd.toLocaleString('en-US')} undecided in this test run"><span class="undbox"></span>${fmtCount(testUnd)}</span>` : '') +
         '</div></div>';
-      html += rowHtml(Array.from({length:14}, (_, i) => i + 2), false);
-      const ls = program ? programLs(run) : [];
-      testLines.set(run.id, (testLines.get(run.id) || '') +
-        (ls.length ? rowHtml(ls, true) : rowHtml(Array.from({length:14}, (_, i) => i + 2), false)));
+      const all = Array.from({length:14}, (_, i) => i + 2);
+      html += rowHtml(all);
+      testLines.set(run.id, (testLines.get(run.id) || '') + rowHtml(all));
     }
   }
   const grid = document.getElementById('heatGrid');
   grid.innerHTML = html;
   const boxes = document.getElementById('testBoxes');
   boxes.innerHTML = [...testRuns.values()].map(run =>
-    testBoxHtml(run, programHeads.get(run.id) || headHtml, testLines.get(run.id) || '')).join('');
+    testBoxHtml(run, run.work === 'program' ? programHead : headHtml, testLines.get(run.id) || '')).join('');
   for (const key of [...heatActionQueues.keys()]) startHeatAction(key);
   testAbout = new Map([...testRuns.values()].map(run => [run.id, testAboutHtml(run)]));
   refreshTestAbout();
@@ -2430,6 +2457,14 @@ const ETA_ROWS = [
   { t:17, totalTasks:26, nodes:[rootKept(17, 2.5e15, 0), rootKept(17, 5.5e15, 1)], verdict:'⚠ Infeasible as-is',cls:'v-bad' },
 ];
 let etaFleet = 1, etaCull = false, etaSpeed = 5.0, etaBurn = 1.52, etaCovMap = new Map();
+/* Proposed exclusions (unreviewed): the root-coordinate certificates close
+   t=14 L=7-8 beyond the caps above. Range is the proposal's bracket for t=14:
+   3.7e11 (branch-proportional, optimistic) to 1.7e12 (credit only for cells
+   closed outright); planning 1,500-3,500 core-hours. Off by default: workers
+   do not skip these cells, and no further whole-cell exclusion at t=14 is
+   expected from these families (feasible-point barrier at L<=6). */
+let proposedExclusions = false;
+const PROPOSED_T14_NODES = [0.37e12, 1.7e12];
 function fmtDays(d) {
   if (d < 1/24) return Math.max(1, Math.round(d * 1440)) + 'm';
   if (d < 2) return (d * 24).toFixed(1).replace(/\.0$/, '') + 'h';
@@ -2475,8 +2510,9 @@ function renderEta() {
       continue;
     }
     const remFrac = Math.max(0.05, 1 - workPct / 100);
-    const remLo = (r.nodes[0] * remFrac) / remDiv;
-    const remHi = (r.nodes[1] * remFrac) / remDiv;
+    const effNodes = (r.t === 14 && proposedExclusions) ? PROPOSED_T14_NODES : r.nodes;
+    const remLo = (effNodes[0] * remFrac) / remDiv;
+    const remHi = (effNodes[1] * remFrac) / remDiv;
     const daysLo = (remLo / npsEff) / 86400;
     const daysHi = (remHi / npsEff) / 86400;
     const costLo = (daysLo * 24) * burnEff;
@@ -2500,6 +2536,7 @@ function renderEta() {
     `<b>Root-bound caps:</b> t=14–17 nodes cut to 62–85% for the 15 cells PR #146 removes (estimated from the t=13 ledger, not measured). ` +
     (etaFleet > 1 ? `<b>Bigger fleet:</b> ETA divides by ${etaFleet}, total cost unchanged. ` : '') +
     (etaCull ? `<b>2× cull assumed:</b> remaining nodes, ETA and cost all halve. ` : '') +
+    (proposedExclusions ? `<b>Proposed exclusions on (unreviewed):</b> t=14 shown at 0.37–1.7×10¹² nodes (planning 1,500–3,500 core-hours) as if the root-coordinate certificates were adopted; outlined heat-map cells read as excluded. Workers do not skip them, and no further whole-cell exclusion at t=14 is expected from these families. ` : `<b>Proposed exclusions off:</b> t=14 uses the production caps only; the outlined root-coordinate cells are still enumerated. `) +
     `<b>t=17 is the wall:</b> closing the full proof needs better mathematics, not just more cloud.`;
 }
 document.querySelectorAll('.seg button[data-fleet]').forEach(b => b.addEventListener('click', () => {
@@ -2511,6 +2548,13 @@ document.getElementById('cullToggle').addEventListener('click', e => {
   etaCull = !etaCull;
   e.currentTarget.setAttribute('aria-pressed', etaCull ? 'true' : 'false');
   renderEta();
+});
+document.getElementById('propToggle').addEventListener('click', e => {
+  proposedExclusions = !proposedExclusions;
+  e.currentTarget.setAttribute('aria-pressed', proposedExclusions ? 'true' : 'false');
+  e.currentTarget.textContent = proposedExclusions ? 'Proposed exclusions: on' : 'Proposed exclusions: off';
+  renderEta();
+  if (typeof render === 'function') render();
 });
 renderEta();
 

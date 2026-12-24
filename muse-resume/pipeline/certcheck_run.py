@@ -51,6 +51,43 @@ FILE_RE = re.compile(r'^file [a-z0-9]*_t(\d+)_([AB])([01])_L(\d+)[_.]')
 PROGRESS_SEC = 60
 
 
+BUILD_TOOLS = ('m4', 'gcc', 'make', 'curl')
+
+
+def folder_problem(path):
+    """'' if PATH is a folder the user running this worker can list, else why not, in words for whoever
+    started the run. The service user is not the person who started it: a folder under /home/<user> (mode
+    750) looks missing to it, and a worker that only says "no such folder" sends the person looking for a
+    typo in a path that is right."""
+    path = os.path.abspath(path)
+    try:
+        os.stat(path)
+    except FileNotFoundError:
+        return 'no such folder on this node'
+    except PermissionError:
+        up = path
+        chain = []
+        while os.path.dirname(up) != up:
+            up = os.path.dirname(up)
+            chain.append(up)
+        blocked = next((d for d in reversed(chain) if not os.access(d, os.X_OK)), os.path.dirname(path))
+        return (f'the user that runs the node may not enter {blocked}, so it cannot reach this folder; '
+                f'copy or hard-link the folder under the node data folder (docs/TEST_RUNS.md, "Check a folder of certificates")')
+    if not os.path.isdir(path):
+        return 'this is not a folder'
+    if not os.access(path, os.R_OK | os.X_OK):
+        return ('the user that runs the node may not list this folder; '
+                'copy or hard-link it under the node data folder (docs/TEST_RUNS.md, "Check a folder of certificates")')
+    return ''
+
+
+def missing_build_tools(which=None):
+    """The programs rust/build.sh needs that this node lacks (the service user has no sudo to add them)."""
+    import shutil
+    find = which or shutil.which
+    return [t for t in BUILD_TOOLS if not find(t)]
+
+
 def cell_of_group(name):
     """(case, t, delta, L) of a group 'cell 14 A0 7 0' or 'file leaf_t12_B1_L4_0014.jsonl';
     None for a file whose name says no cell."""
@@ -239,8 +276,9 @@ def main(argv=None):
         raise SystemExit('ERROR: ' + refusal)
     mode = mode_from(os.environ)
     certs = os.path.abspath(os.path.expanduser(a.certs))
-    if not os.path.isdir(certs):
-        raise SystemExit(f'ERROR: --certs {a.certs}: no such folder on this node')
+    problem = folder_problem(certs)
+    if problem:
+        raise SystemExit(f'ERROR: --certs {a.certs}: {problem}')
     os.makedirs(os.path.join(a.run_dir, 'ckpt'), exist_ok=True)
 
     def log(msg):
@@ -262,6 +300,10 @@ def main(argv=None):
         binary = build(rust_home, os.path.join(a.run_dir, 'bin'), log)
         if not binary:
             log('the checker could not be built; see the lines above')
+            lacking = missing_build_tools()
+            if lacking:
+                log('this node has no ' + ', '.join(lacking) + ': install them once as a user with sudo '
+                    '(sudo apt-get install -y ' + ' '.join(BUILD_TOOLS) + '), then start the run again')
             return 2
     if stop['sig'] is not None:
         return worker.EXIT_STOPPED

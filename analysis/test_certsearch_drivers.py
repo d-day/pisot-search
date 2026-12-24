@@ -4,6 +4,7 @@ names the binary and its settings, and redo_errors.py follows T14CUTS_ENGINE.
 
     python3 -m unittest analysis.test_certsearch_drivers -v
 """
+import hashlib
 import json
 import os
 import signal
@@ -165,15 +166,23 @@ class RedoErrorsFollowsTheEngine(unittest.TestCase):
                         solves=0, sec=0.0, err=None)
     """)
 
-    def run_redo(self, engine):
+    def run_redo(self, engine, binary=True):
         with tempfile.TemporaryDirectory() as d:
             lib, rs, out = (os.path.join(d, x) for x in ('lib', 'rs', 'out'))
             for x in (lib, rs, out):
                 os.makedirs(x)
-            for path, text in ((os.path.join(lib, 'drive2.py'), self.STUB % 'python'),
-                               (os.path.join(rs, 'rs_drive2.py'), self.STUB % 'rust')):
+            # the Rust engine needs all five drivers and a binary that passes its selftest (gen/engine.py)
+            drivers = [(os.path.join(lib, 'drive2.py'), self.STUB % 'python'), (os.path.join(rs, 'rs_drive2.py'), self.STUB % 'rust')]
+            drivers += [(os.path.join(rs, 'rs_%s.py' % n), '') for n in ('fallback', 'push', 'drive_l2', 'leafdrive')]
+            for path, text in drivers:
                 with open(path, 'w') as g:
                     g.write(text)
+            if binary:
+                b = fake_binary(rs, 'echo "linear program: ok"\n')
+                with open(b, 'rb') as g:                      # the pin that deploy.sh writes next to the binary
+                    pin = hashlib.sha256(g.read()).hexdigest()
+                with open(b + '.sha256', 'w') as g:
+                    g.write(pin + '\n')
             with open(os.path.join(out, 'root_t14_A0_L5_m0_c00_1_2.res.json'), 'w') as g:
                 json.dump(dict(case='A0', L=5, mask=0, cls=[0, 0], lo=1, hi=2, groups=[], err="RuntimeError('boom')"), g)
             env = dict(os.environ, T14CUTS_RS_DIR=rs)
@@ -188,10 +197,18 @@ class RedoErrorsFollowsTheEngine(unittest.TestCase):
             with open(marker) as g:
                 return p, g.read()
 
-    def test_default_is_python(self):
+    @unittest.skipUnless(POSIX, 'the stand-in binary is a script')
+    def test_default_is_rust(self):
         p, used = self.run_redo(None)
-        self.assertEqual((p.returncode, used), (0, 'python'), p.stderr)
+        self.assertEqual((p.returncode, used), (0, 'rust'), p.stderr)
+        self.assertIn('engine: rust', p.stdout)
 
+    def test_python_when_asked_for(self):
+        p, used = self.run_redo('python')
+        self.assertEqual((p.returncode, used), (0, 'python'), p.stderr)
+        self.assertIn('engine: python', p.stdout)
+
+    @unittest.skipUnless(POSIX, 'the stand-in binary is a script')
     def test_rust_uses_the_rust_driver(self):
         p, used = self.run_redo('rust')
         self.assertEqual((p.returncode, used), (0, 'rust'), p.stderr)
@@ -201,7 +218,13 @@ class RedoErrorsFollowsTheEngine(unittest.TestCase):
         p, used = self.run_redo('perl')
         self.assertNotEqual(p.returncode, 0)
         self.assertIsNone(used)
-        self.assertIn('python or rust', p.stderr)
+        self.assertIn('rust or python', p.stderr)
+
+    def test_the_default_without_a_binary_stops_and_does_not_fall_back_to_python(self):
+        p, used = self.run_redo(None, binary=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIsNone(used)                # neither engine ran
+        self.assertIn('no binary', p.stderr)
 
 
 if __name__ == '__main__':
