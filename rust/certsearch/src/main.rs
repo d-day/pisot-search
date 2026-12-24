@@ -12,6 +12,7 @@
 //!   certsearch unit2     UNITS.json [GROUPS] [I N]
 //!   certsearch unitaux   UNITS.json POLYS [SETS [MAXNODES [I N]]]
 //!   certsearch leafunit  UNITS.json [GROUPS]
+//!   certsearch unitexact UNITS.json [GROUPS] [I N]                       the units of trace 2, searched with the exact judge
 //!   certsearch selftest
 //!
 //! CLS is two digits (11, 10, 01, 00); GROUPS a comma list or "-".  T14CUTS_M3=1 allows residue splits.
@@ -69,6 +70,19 @@ fn survivors_json(surv: &[(i64, Value)]) -> Value {
     Value::Object(surv.iter().map(|(a, w)| (a.to_string(), w.clone())).collect())
 }
 
+/// A run error loses the whole range the call was deciding.  Every value of it is listed as a survivor with the
+/// status "error ...": never as excluded, and never in neither list, so a reader that looks only at "excluded"
+/// and "survivors" cannot take an undecided range for a decided one.  "err" is still written.
+/// `a1` is Some at level 2 (the range is of A_2), None at level 1 (the range is of A_1).
+fn error_survivors(lo: i64, hi: i64, err: &str, a1: Option<i64>) -> Vec<(i64, Value)> {
+    let status = format!("error {}", err);
+    let w = match a1 {
+        Some(a1) => json!({"A1": a1, "A2": [lo, hi], "status": status, "s": 0.0, "slop": 0.0}),
+        None => json!({"A1": [lo, hi], "status": status}),
+    };
+    (lo..=hi).map(|a| (a, w.clone())).collect()
+}
+
 fn cmd_root(a: &[String]) -> i32 {
     let (t, case, l, mask): (usize, &str, i64, u32) = (num(&a[0], "T"), &a[1], num(&a[2], "L"), num(&a[3], "MASK"));
     let cls = cls_of(&a[4]);
@@ -89,7 +103,10 @@ fn cmd_root(a: &[String]) -> i32 {
     let mut s = Search::new(cell, cls, &groups, maxnodes, Some(Box::new(fh)));
     let (exc, surv, err) = match s.decide(lo, hi) {
         Ok((e, sv)) => (e, sv, None),
-        Err(e) => (vec![], vec![], Some(err_text(&e))),
+        Err(e) => {
+            let t = err_text(&e);
+            (vec![], error_survivors(lo, hi, &t, None), Some(t))
+        }
     };
     if let Some(o) = s.out.as_mut() {
         o.flush().expect("flush");
@@ -147,7 +164,10 @@ fn cmd_l2(a: &[String]) -> i32 {
     let mut s = Search::new(cell, cls, &groups, maxnodes, Some(Box::new(fh))).level2(a1, None);
     let (mut exc, surv, err) = match s.decide(bmin, bmax) {
         Ok((e, sv)) => (e, sv, None),
-        Err(e) => (vec![], vec![], Some(err_text(&e))),
+        Err(e) => {
+            let t = err_text(&e);
+            (vec![], error_survivors(bmin, bmax, &t, Some(a1)), Some(t))
+        }
     };
     if let Some(o) = s.out.as_mut() {
         o.flush().expect("flush");
@@ -359,12 +379,45 @@ fn run(args: Vec<String>) -> i32 {
             let gr = a.get(1).map_or(vec![], |s| groups_of(s));
             !units::leaf_unit_test(&a[0], &gr) as i32
         }
+        "unitexact" if !a.is_empty() => {
+            let gr = a.get(1).map_or(vec![], |s| groups_of(s));
+            !units::unit_test_exact(&a[0], &gr, slice_of(a, 2)) as i32
+        }
         "node" if !a.is_empty() => cmd_node(a),
         "selftest" => selftest(),
         _ => {
             eprintln!("usage: see the head of src/main.rs or README.md");
             2
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_lists_its_whole_range_as_survivors() {
+        let s = error_survivors(48, 58, "RuntimeError('node budget')", None);
+        assert_eq!(s.iter().map(|x| x.0).collect::<Vec<_>>(), (48..=58).collect::<Vec<_>>());
+        for (_, w) in &s {
+            assert!(w["status"].as_str().unwrap().starts_with("error "));
+            assert_eq!(w["A1"], json!([48, 58]));
+        }
+        // the result file lists every value of the range under "survivors", so none is in neither list
+        let j = survivors_json(&s);
+        assert_eq!(j.as_object().unwrap().len(), 11);
+        assert!(j.as_object().unwrap().contains_key("48") && j.as_object().unwrap().contains_key("58"));
+    }
+
+    #[test]
+    fn an_error_at_level_2_keeps_the_shape_of_a_level_2_witness() {
+        let s = error_survivors(-3, 2, "RuntimeError('x')", Some(32));
+        assert_eq!(s.len(), 6);
+        assert_eq!(s[0].1["A1"], json!(32));
+        assert_eq!(s[0].1["A2"], json!([-3, 2]));
+        assert!(s[0].1["status"].as_str().unwrap().starts_with("error "));
+        assert!(s[0].1["s"].is_number() && s[0].1["slop"].is_number());
     }
 }
 
