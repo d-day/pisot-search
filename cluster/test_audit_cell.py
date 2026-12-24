@@ -519,6 +519,127 @@ class AuditCatches(Base):
         self.assertFails(rep, 'could not all be read')
 
 
+class AuditCatchesCounts(Base):
+    """Each line-count check in audit() on its own (review: mutation gaps)."""
+
+    def ref_of(self, rec, name):
+        return next(d for d in rec['data'] if d['name'] == name)
+
+    def first_done(self, bucket):
+        return next((p, r) for p, r in sorted(self.outs(bucket).items()) if r['kind'] == 'done')
+
+    def test_entry_lines_wrong(self):
+        store, bucket, _, row, local_q = self.run_cell()
+        pid, rec = self.first_done(bucket)
+        self.ref_of(rec, 'q.txt.gz')['lines'] += 1
+        self.put_json(bucket, self.okey(pid), rec)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, f'piece {pid}: q.txt.gz has 2 lines, its entry says 3.')
+
+    def test_entry_bytes_wrong(self):
+        store, bucket, _, row, local_q = self.run_cell()
+        pid, rec = self.first_done(bucket)
+        self.ref_of(rec, 'surv.jsonl.gz')['bytes'] += 1
+        self.put_json(bucket, self.okey(pid), rec)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, f'piece {pid}: surv.jsonl.gz is corrupted', 'bytes, record says')
+
+    def test_record_q_count_disagrees_with_its_file(self):
+        store, bucket, _, row, local_q = self.run_cell()
+        pid, rec = self.first_done(bucket)
+        rec['Q_count'] += 1
+        self.put_json(bucket, self.okey(pid), rec)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, f'piece {pid}: 2 Q lines, record says 3.')
+
+    def test_record_survivors_disagree_with_its_file(self):
+        store, bucket, _, row, local_q = self.run_cell()
+        pid, rec = self.first_done(bucket)
+        rec['survivors'] += 1
+        self.put_json(bucket, self.okey(pid), rec)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, f'piece {pid}: 1 survivors, record says 2.')
+
+    def test_records_sum_disagrees_with_files_when_a_file_is_missing(self):
+        # The per-cell sum only differs from the per-piece counts when a Q
+        # file could not be read: its record still counts its Q_count.
+        store, bucket, _, row, local_q = self.run_cell()
+        pid, rec = self.first_done(bucket)
+        del bucket.objs[f"{PREFIX}/{self.ref_of(rec, 'q.txt.gz')['key']}"]
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, 'records add up to 22 Q lines, their files hold 20.')
+
+
+class SplitDepths(Base):
+    """Mirror and audit at PISOT_SPLIT_DEPTH=0 (split uses 3, continue uses 0)
+    and at 3 (below the cell's default 4)."""
+
+    def run_at(self, depth, script=clean_script):
+        os.environ['PISOT_SPLIT_DEPTH'] = depth
+        try:
+            store, bucket, m, row, local_q = self.run_cell(script)
+            return store, bucket, m, audit_cell.audit(store, KEY, row, local_q)
+        finally:
+            os.environ.pop('PISOT_SPLIT_DEPTH', None)
+
+    def test_depth_0(self):
+        store, bucket, m, rep = self.run_at('0')
+        recs = list(self.outs(bucket).values())
+        self.assertEqual({r['split_depth'] for r in recs if r['kind'] == 'split'}, {3})
+        self.assertEqual({r['split_depth'] for r in recs if r['kind'] == 'partial'}, {0})
+        self.assertEqual(recs[0]['identity']['split_depth'], 0)
+        part = next(r for r in recs if r['kind'] == 'partial')
+        self.assertEqual(len(part['children']), 1)          # depth 0: one resume spec
+        self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
+
+    def test_depth_3(self):
+        store, bucket, m, rep = self.run_at('3')
+        recs = list(self.outs(bucket).values())
+        self.assertEqual({r['split_depth'] for r in recs}, {3})
+        self.assertEqual(recs[0]['identity']['split_depth'], 3)
+        self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
+
+    def test_audit_catches_wrong_depth_on_a_split_record(self):
+        os.environ['PISOT_SPLIT_DEPTH'] = '0'
+        try:
+            store, bucket, _, row, local_q = self.run_cell()
+            pid, rec = next((p, r) for p, r in self.outs(bucket).items() if r['kind'] == 'split')
+            rec['split_depth'] = 0                     # a mirror without "or 3"
+            self.put_json(bucket, self.okey(pid), rec)
+            rep = audit_cell.audit(store, KEY, row, local_q)
+        finally:
+            os.environ.pop('PISOT_SPLIT_DEPTH', None)
+        self.assertFails(rep, f'piece {pid}: split with depth 0, but the local path splits with 3.')
+
+
+class ErrorOutcome(Base):
+    def test_error_that_the_local_path_splits_is_a_split_record(self):
+        def script(spec, n, st):
+            if n == 0:
+                return {'status': 'error', 'spec': spec, 'elapsed': 1.0, 'error': 'boom'}
+            return attempt_result(spec, n)
+        store, bucket, m, row, local_q = self.run_cell(script)
+        splits = [r for r in self.outs(bucket).values() if r['kind'] == 'split']
+        self.assertEqual(len(splits), 1)
+        self.assertEqual(len(splits[0]['children']), 2)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
+
+
+class RootsContent(Base):
+    def test_roots_with_different_content(self):
+        store, bucket, _, row, local_q = self.run_cell()
+        rkey = f'{PREFIX}/pieces/{CELL}/roots.json'
+        roots = json.loads(bucket.objs[rkey][0])
+        spec = roots['roots'][-1]['spec']
+        spec[1][1] += 1                                # one range widened
+        roots['roots'][-1] = {'pid': pid_of(spec), 'spec': spec}
+        roots['roots_sha256'] = piece_store.roots_sha256([r['pid'] for r in roots['roots']])
+        self.put_json(bucket, rkey, roots)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, 'roots.json has 6 first pieces that differ from the 6')
+
+
 @unittest.skipIf(_SKIP, _SKIP or '')
 class AuditCli(Base):
     def test_parse_cell_and_read_row(self):
@@ -533,6 +654,103 @@ class AuditCli(Base):
             f.write(json.dumps({'case': 'A', 't': 5, 'delta': 0, 'L': 2, 'Q_count': 2}) + '\n')
         self.assertEqual(audit_cell.read_row(p, KEY)['Q_count'], 2)
         self.assertIsNone(audit_cell.read_row(p, ('B', 5, 0, 2)))
+
+    def cli(self, *argv, store=None):
+        import contextlib, io as _io
+        out = _io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = audit_cell.main(['--s3-queue', f's3://b/{PREFIX}', *argv],
+                                 store=store or make_store()[0])
+        return rc, out.getvalue()
+
+    def results_file(self, row):
+        p = os.path.join(self.tmp(), 'results.jsonl')
+        with open(p, 'w') as f:
+            f.write(json.dumps(row) + '\n')
+        return p
+
+    def test_clean_cell_exits_0(self):
+        store, _, _, row, _ = self.run_cell()
+        rc, out = self.cli('--cell', 'A5.0.2', '--results', self.results_file(row),
+                           '--ckpt-dir', q_search.CKPT_DIR, store=store)
+        self.assertEqual(rc, 0, out)
+        self.assertIn('parts folder', out)
+
+    def test_failed_check_exits_1(self):
+        store, _, _, row, _ = self.run_cell()
+        rc, out = self.cli('--cell', 'A5.0.2', '--results',
+                           self.results_file(dict(row, Q_count=1)), store=store)
+        self.assertEqual(rc, 1, out)
+        self.assertIn('FAIL', out)
+
+    def test_missing_results_file_exits_2(self):
+        rc, out = self.cli('--cell', 'A5.0.2', '--results', '/nonexistent/results.jsonl')
+        self.assertEqual(rc, 2)
+        self.assertTrue(out.startswith('could not check: the results file'), out)
+        self.assertNotIn('Traceback', out)
+
+    def test_bad_cell_exits_2(self):
+        rc, out = self.cli('--cell', 'A5.2', '--results', '/nonexistent')
+        self.assertEqual(rc, 2)
+        self.assertIn('could not check:', out)
+        self.assertIn('write it as B13.1.7', out)
+
+    def test_unexpected_error_exits_2(self):
+        store, _, _, row, _ = self.run_cell()
+        orig = q_search._continue_specs
+        q_search._continue_specs = lambda *a, **k: (_ for _ in ()).throw(RuntimeError('kaput'))
+        try:
+            rc, out = self.cli('--cell', 'A5.0.2', '--results', self.results_file(row),
+                               store=store)
+        finally:
+            q_search._continue_specs = orig
+        self.assertEqual(rc, 2, out)
+        self.assertIn('could not check: recomputing the children of piece', out)
+        self.assertIn('kaput', out)
+
+    def test_unexpected_store_error_exits_2(self):
+        store, _, _ = make_store()
+
+        def broken(cell):
+            raise RuntimeError('store blew up')
+        store.get_roots = broken
+        rc, out = self.cli('--cell', 'A5.0.2', '--results', self.results_file({}), store=store)
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(out.strip(), 'could not check: RuntimeError: store blew up')
+
+    def test_malformed_cursor_is_a_failed_check_not_a_crash(self):
+        # validate_out rejects a cursor that is not a list of ints, so this is a
+        # broken record (exit 1, plain message), not an audit crash.
+        store, bucket, _, row, _ = self.run_cell()
+        pfx = f'{PREFIX}/pieces/{CELL}/out/'
+        k = next(k for k, v in bucket.objs.items()
+                 if k.startswith(pfx) and json.loads(v[0])['kind'] == 'partial')
+        rec = json.loads(bucket.objs[k][0])
+        rec['cursor'] = ['x', None]
+        bucket.objs[k] = (json.dumps(rec).encode(), '"t"')
+        rc, out = self.cli('--cell', 'A5.0.2', '--results', self.results_file(row), store=store)
+        self.assertEqual(rc, 1, out)
+        self.assertIn('cursor', out)
+        self.assertNotIn('Traceback', out)
+
+    def test_qcache_lookup_uses_the_runs_trace_k(self):
+        key, cell = ('A', 5, 1, 2), 'A_5_d1_L2'
+        ckpt = self.tmp()
+        q_search.CKPT_DIR = ckpt
+        for tk in (1, 2):
+            ceil = q_search.ceiling(*key, trace_k=tk)
+            with open(q_search._qcache_path(5, 2, ceil, mode='A1B0', trace_k=tk), 'w') as f:
+                f.write(f'tr{tk}-line\n')
+        lines, source = audit_cell.read_local_q(key, ckpt_dir=ckpt, trace_k=1)
+        self.assertEqual(lines, ['tr1-line'])
+        store, _, _ = make_store()
+        ident = make_mirror(store).identity(key)
+        store.put_roots(cell, dict(ident, trace_k=1), [[[1, 1], [1, 2], [1, None]]])
+        self.assertEqual(audit_cell.local_trace_k(store, cell), 1)
+        rc, out = self.cli('--cell', 'A5.1.2', '--results', self.results_file({}),
+                           '--ckpt-dir', ckpt, store=store)
+        self.assertIn('the A1 qcache', out)
+        self.assertIn('_tr1_', out)
 
 
 if __name__ == '__main__':
