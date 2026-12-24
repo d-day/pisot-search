@@ -873,6 +873,28 @@ def test_each_kind_of_run_shows_the_marks_its_kind_has():
     print('[ok] dashboard: each kind of run shows the marks its kind has')
 
 
+def test_the_frozen_mark_is_only_for_runs_whose_count_moves_inside_a_step():
+    """docs/TEST_RUNS.md, "The shared visuals": after 11 minutes with no change a search and a checker run show the
+    frozen mark; a program run, a certificate check and a recheck do not, because they report a step or a group only
+    when it ends, so a long one looks the same as a stuck one. Expectations written out from the rule, not read from
+    the page's RUN_MARKS table."""
+    cells = [('A', 14, 0, 7), ('B', 14, 1, 7)]
+    for work, kind, frozen in ((None, 'smoke', True), ('survivors', 'verification', True), ('certs', None, False),
+                               ('recheck', None, False), ('program', 'program', False)):
+        with ProofDir() as tmp:
+            n = Node(tmp, 'n1', cells, run='prog')
+            n.write_run(**{k: v for k, v in (('work', work), ('kind', kind)) if v})
+            for c in cells:
+                n.working(c, done=2, left=4)
+            ticks = [NOW + i * 5000 for i in range(135)]       # 11 minutes of polls; the page pauses its timer over gaps above 7 s
+            pages = render(*[{'now': t, 'gcp': n.feed(t)} for t in ticks])
+            if pages is None:
+                return
+            shown = '🧊' in pages[-1]['boxes'][0]['html']
+            assert shown == frozen, (work, 'frozen mark shown' if shown else 'frozen mark missing', 'expected', frozen)
+    print('[ok] dashboard: the frozen mark shows for a search and a checker run, not for a program run, a certificate check or a recheck')
+
+
 def test_dashboard_draws_a_recheck_run():
     """An exact recheck (recheck_run.py): its own totals box, not the survivors box; a cell with a failed
     group has no results row yet is drawn red; the verdict comes only from `result`."""
