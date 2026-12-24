@@ -605,6 +605,17 @@ What it does not do:
 - **The example adds cells the plan does not list.**\
   After the plan's L=4 level-2 cells it adds an L=5 group that the plan does not list: the 4 unfinished L=5 level-2 branches of `table_l2_t14.json`.
 
+**Known limits.**
+These are behaviours a review found and that are not fixed yet, so read a verdict with them in mind.
+
+- A sweep started without `--recheck` ends `PASSED` with exit status 0 although nothing was checked.\
+  `summary.json` says `recheck: not asked`, and the dashboard shows only a grey note.
+- A cell with jobs that decided nothing (node limit or retry errors) counts as `ok` on the grid.\
+  It is listed under `undecided` in `summary.json` and `stages.json`, so look there.
+- The default `--check-min` of 120 minutes can stop a long Rust check.\
+  The `sweep-check` row is then `FAILED`, and a restart in the same output folder never runs it again: delete that row by hand (or use a new output folder) to check again.
+- A sweep that excluded nothing has no certificate files, and its check reports `FAILED` with `no certificate files`.
+
 Tests: `python3 -m unittest analysis.test_certsearch_sweep`.
 They use a stand-in search binary, stand-in drivers and a stand-in certcheck-fast that prints the real one's lines.
 They cover the shard file, chunks, resume, re-pins, the time limit, stop, pins, both check engines, the per-file count, the checker pin, the watchdog and the dashboard files.
