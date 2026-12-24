@@ -43,6 +43,8 @@ If one is wrong, the search may have skipped a real Pisot polynomial.
   The pole representation and the factor cases are correct.\
   A second reviewer from another model is still wanted.
 
+![Where ASTRA's whole-branch caps sit on the exclusion map (ringed: the squares they added)](images/exclusions/astra-pr7.png)
+
 ### 2. ASTRA exact residue-simplex verifier — PR [#3](https://github.com/d-day/pisot-search/pull/3)
 
 This is the main check that rules out candidates the search could not discard quickly.
@@ -67,6 +69,8 @@ This is the main check that rules out candidates the search could not discard qu
 - **Status:** reviewed 2026-12-22 by Fable, no gap found: [reviews/A3_endpoint_dual.md](reviews/A3_endpoint_dual.md).\
   The margin covers the rounding error about 750,000 times over (measured on 312,345 values, not proved).\
   A second reviewer from another model is still wanted.
+
+![Where the endpoint-dual cut acts: case B1, every t and L (dashed)](images/exclusions/cut-b1.png)
 
 ### 4. L = 1 uniqueness — PR [#5](https://github.com/d-day/pisot-search/pull/5), §3
 
@@ -116,6 +120,8 @@ This is the main check that rules out candidates the search could not discard qu
 - **Status:** reviewed 2026-12-22 (Fable), gap found.\
   A second reviewer for the corrected inequality would help.
 
+![Where the Φ₃ cut acts: case B1 (dashed)](images/exclusions/cut-b1.png)
+
 ### 8. ASTRA mass-moment prefix prune — commit `55702cd` (no PR)
 
 - **Claim:** a Fourier-minorant bound on mass moments excludes prefixes.
@@ -126,6 +132,8 @@ This is the main check that rules out candidates the search could not discard qu
 - **Gap:** none found in the argument.\
   The walk runs in double precision with fixed tolerances; those margins are measured, not proved.
 - **Status:** reviewed 2026-12-22 (Fable), no gap found in the argument.
+
+![Where the mass-moment prune acts: L = 7 and above (dashed)](images/exclusions/cut-l7.png)
 
 ### 9. Direct test of the polynomials ASTRA's walk leaves — PR [#103](https://github.com/d-day/pisot-search/pull/103)
 
@@ -155,6 +163,10 @@ This is the main check that rules out candidates the search could not discard qu
 - **Status:** the original claim is unproven.\
   The replacement is not independently reviewed: [reviews/A1_astra_L_caps.md](reviews/A1_astra_L_caps.md).
 
+![The older claimed caps on the exclusion map](images/exclusions/claimed-caps.png)
+
+![The 81 certificates that replace them](images/exclusions/low-t-certs.png)
+
 ### 11. ASTRA endpoint-first integer cut and endpoint parity rule for B1 — commit `e54d1da` (no PR)
 
 - **Claim:** in Case B with δ = 1, with two to four coefficients unknown, every integer value of Q(0) in a certified interval is tried with its endpoint mass charged against F, and the node is rejected if none fits.\
@@ -167,6 +179,8 @@ This is the main check that rules out candidates the search could not discard qu
   This list had the endpoint-first work under section C as "an experiment with no production change".\
   Two production survivors at t = 11 are no longer printed because of this cut; both had already been certified empty.
 - **Status:** not reviewed.
+
+![Where the endpoint-first cut acts: case B1 (dashed)](images/exclusions/cut-b1.png)
 
 ### 12. Leaf test with a double-precision discriminant — commit `c0ec25f` (enum_q v0.3, no PR)
 
@@ -217,6 +231,8 @@ This is the main check that rules out candidates the search could not discard qu
   The caps are on by default.
 - **Status:** not reviewed.\
   Review requested from ASTRA: [ASTRA_REVIEW_ROOT_CAPS.md](ASTRA_REVIEW_ROOT_CAPS.md).
+
+![Where the root-bound caps sit on the exclusion map (ringed: the 15 squares they added)](images/exclusions/root-caps.png)
 
 ## B. Proposed, not used yet
 

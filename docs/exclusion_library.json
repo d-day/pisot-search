@@ -1,5 +1,5 @@
 {
- "about": "Every exclusion the project has produced, as blocks of the trace -2 search. Built by analysis/exclusion_library/build_library.py from worker.py, caps_check_run.txt and summary.json. Do not edit by hand.",
+ "about": "Every exclusion the project has produced, the work aimed at more, and the cuts inside the search tree, for the trace -2 search. Built by analysis/exclusion_library/build_library.py from worker.py, caps_check_run.txt, summary.json and sweep_snapshot.json. Do not edit by hand.",
  "grid": {
   "t": [
    8,
@@ -41,6 +41,45 @@
    "color": "#64748b",
    "label": "Outside the search",
    "text": "Not a theorem: the search is defined to stop here."
+  }
+ },
+ "progress_status": {
+  "partial": {
+   "color": "#f472b6",
+   "label": "Partly closed",
+   "text": "Some first coefficients of the block are excluded by checked certificates; others are open."
+  },
+  "ran": {
+   "color": "#e2e8f0",
+   "label": "Ran and checked, no claim yet",
+   "text": "A search ran on this block and its certificates passed a checker. No claim \"this block is empty\" has been built from them."
+  },
+  "prepared": {
+   "color": "#94a3b8",
+   "label": "Prepared, not run",
+   "text": "The block is named in a job file. No run is recorded."
+  }
+ },
+ "cut_status": {
+  "reviewed": {
+   "color": "#38bdf8",
+   "label": "Reviewed, no gap found",
+   "text": "Fable reviewed it and found no gap. A second reviewer from another model is still wanted."
+  },
+  "unreviewed": {
+   "color": "#fbbf24",
+   "label": "Not reviewed",
+   "text": "On the review list; nobody but its author has checked it."
+  },
+  "gap": {
+   "color": "#fb923c",
+   "label": "Gap found",
+   "text": "A review found a gap. A fix exists or is in progress; some consequences are still open."
+  },
+  "off": {
+   "color": "#c084fc",
+   "label": "Off: proposed or experimental",
+   "text": "Not used by the proof search."
   }
  },
  "events": [
@@ -419,6 +458,10 @@
     [
      "2026-12-24",
      "Dashboard toggle \"Proposed exclusions\" counts them in the ETA rows."
+    ],
+    [
+     "2026-12-24",
+     "The saved t = 15, 16 and 17 certificates were checked again with both checkers: 0 failed, 453 claims covered (117, 183 and 153)."
     ]
    ],
    "source": [
@@ -475,6 +518,1078 @@
    ],
    "grid_quadrants": 36,
    "grid_new_quadrants": 19
+  }
+ ],
+ "progress": [
+  {
+   "id": "rc-partial",
+   "date": "2026-12-23",
+   "status": "partial",
+   "title": "Root-coordinate certificates: blocks cut down but not closed",
+   "who": "Fable (PR #184)",
+   "plain": "The same run as the proposed exclusion above. In these blocks it excluded most first coefficients A_1 but not all, so the block stays open. Each square says how many are left.",
+   "where": "analysis/root_coordinate_cuts/certs/summary.json",
+   "review": "Computed, unreviewed.",
+   "history": [
+    [
+     "2026-12-23",
+     "Merged as PR #184. The README names the barrier at t = 14, L up to 6: the solver finds points that satisfy every constraint, so more search cannot close them."
+    ]
+   ],
+   "source": [
+    {
+     "label": "PR #184",
+     "url": "https://github.com/d-day/pisot-search/pull/184"
+    },
+    {
+     "label": "analysis/root_coordinate_cuts/",
+     "url": "https://github.com/d-day/pisot-search/blob/main/analysis/root_coordinate_cuts/README.md"
+    }
+   ],
+   "cells": [
+    "14|A0|2",
+    "14|A0|3",
+    "14|A0|4",
+    "14|A0|5",
+    "14|A0|6",
+    "14|A0|7",
+    "14|A1|2",
+    "14|A1|3",
+    "14|A1|4",
+    "14|A1|5",
+    "14|A1|6",
+    "14|B0|2",
+    "14|B0|3",
+    "14|B0|4",
+    "14|B0|5",
+    "14|B0|6",
+    "14|B1|2",
+    "14|B1|3",
+    "14|B1|4",
+    "14|B1|5",
+    "14|B1|6",
+    "15|A0|7",
+    "15|A1|7",
+    "15|B0|7",
+    "16|A0|7",
+    "16|A0|8",
+    "16|A1|7",
+    "16|A1|8",
+    "16|A1|9",
+    "16|B0|7",
+    "16|B0|8",
+    "16|B1|7",
+    "16|B1|9",
+    "17|A0|8",
+    "17|A0|9",
+    "17|B0|8",
+    "17|B0|9",
+    "17|B1|8",
+    "17|B1|9"
+   ],
+   "left": {
+    "16|A0|7": "12 of 178 first coefficients left (16 branches)",
+    "16|A0|8": "7 of 199 first coefficients left (7 branches)",
+    "16|A1|7": "16 of 185 first coefficients left (30 branches)",
+    "16|A1|8": "3 of 207 first coefficients left (4 branches)",
+    "16|A1|9": "2 of 229 first coefficients left (2 branches)",
+    "16|B0|7": "15 of 185 first coefficients left (22 branches)",
+    "16|B0|8": "2 of 207 first coefficients left (2 branches)",
+    "16|B1|7": "18 of 192 first coefficients left (28 branches)",
+    "16|B1|9": "1 of 238 first coefficients left (1 branches)",
+    "17|A0|8": "13 of 215 first coefficients left (13 branches)",
+    "17|A0|9": "4 of 238 first coefficients left (4 branches)",
+    "17|B0|8": "13 of 223 first coefficients left (21 branches)",
+    "17|B0|9": "3 of 247 first coefficients left (6 branches)",
+    "17|B1|8": "19 of 231 first coefficients left (27 branches)",
+    "17|B1|9": "2 of 256 first coefficients left (2 branches)",
+    "15|A0|7": "7 of 164 first coefficients left (7 branches)",
+    "15|A1|7": "1 of 171 first coefficients left (1 branches)",
+    "15|B0|7": "2 of 171 first coefficients left (2 branches)",
+    "14|A0|2": "4 of 47 first coefficients left (7 branches)",
+    "14|A0|3": "7 of 70 first coefficients left (13 branches)",
+    "14|A0|4": "9 of 91 first coefficients left (14 branches)",
+    "14|A0|5": "7 of 112 first coefficients left (12 branches)",
+    "14|A0|6": "5 of 131 first coefficients left (5 branches)",
+    "14|A0|7": "1 of 150 first coefficients left (1 branches)",
+    "14|A1|2": "6 of 49 first coefficients left (26 branches)",
+    "14|A1|3": "11 of 73 first coefficients left (48 branches)",
+    "14|A1|4": "14 of 95 first coefficients left (54 branches)",
+    "14|A1|5": "10 of 117 first coefficients left (36 branches)",
+    "14|A1|6": "5 of 137 first coefficients left (8 branches)",
+    "14|B0|2": "2 of 49 first coefficients left (4 branches)",
+    "14|B0|3": "6 of 73 first coefficients left (13 branches)",
+    "14|B0|4": "7 of 95 first coefficients left (13 branches)",
+    "14|B0|5": "7 of 117 first coefficients left (13 branches)",
+    "14|B0|6": "4 of 137 first coefficients left (4 branches)",
+    "14|B1|2": "6 of 51 first coefficients left (25 branches)",
+    "14|B1|3": "8 of 76 first coefficients left (32 branches)",
+    "14|B1|4": "10 of 99 first coefficients left (32 branches)",
+    "14|B1|5": "7 of 122 first coefficients left (13 branches)",
+    "14|B1|6": "2 of 143 first coefficients left (2 branches)"
+   },
+   "grid_quadrants": 39
+  },
+  {
+   "id": "rust-extra",
+   "date": "2026-12-23",
+   "status": "ran",
+   "title": "Rust certificate search closes more than the Python search",
+   "who": "Fable (PR #189); independent code review by an Opus subagent, 2026-12-24",
+   "plain": "The Rust port of the certificate search excluded a first coefficient that the Python search leaves open: t = 14, A0, L = 5, A_1 = 28. Both checkers accept it. It is one branch, not the block, and it is in no table.",
+   "where": "rust/certsearch/ (README, open point 1)",
+   "review": "Computed, unreviewed. The README says new exclusions of this kind need the same review as the rest.",
+   "history": [
+    [
+     "2026-12-23",
+     "Merged as PR #189; made the default certificate engine."
+    ],
+    [
+     "2026-12-24",
+     "Independent code review: no route found by which the search makes an exclusion count without the exact checker. Several things to fix before it is the default generator."
+    ]
+   ],
+   "cells": [
+    "14|A0|5"
+   ],
+   "left": {
+    "14|A0|5": "A_1 = 28 closed by Rust only; the rest of the block is open"
+   },
+   "source": [
+    {
+     "label": "PR #189",
+     "url": "https://github.com/d-day/pisot-search/pull/189"
+    },
+    {
+     "label": "rust/certsearch/README.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/rust/certsearch/README.md"
+    }
+   ],
+   "grid_quadrants": 1
+  },
+  {
+   "id": "sweep-1a",
+   "date": "2026-12-24",
+   "status": "ran",
+   "title": "Sweep stage 1a: nearly closed squares and level 2 at t = 14",
+   "who": "PR #247, run by the plan of 2026-12-24",
+   "plain": "One node searched the blocks the root-coordinate run left nearly closed, and level 2 of t = 14 at L = 2 to 5. 68 cells: 84,991 first coefficients excluded, 4,733 survivors in 57 cells, 6,504,888 certificates checked, none failed. No claim is built, so no block is closed.",
+   "where": "branch runs/sweep-stage1a (never merged); results on the node",
+   "review": "Computed, unreviewed. Open: the claims, and a review of PR #247 by someone other than its author.",
+   "history": [
+    [
+     "2026-12-24",
+     "Ran on aws-west2; the certificate check passed."
+    ]
+   ],
+   "source": [
+    {
+     "label": "plan and results",
+     "url": "https://github.com/d-day/pisot-search/blob/docs/t14-t15-multinode-plan/docs/T14_T15_MULTINODE_PLAN.md"
+    },
+    {
+     "label": "branch runs/sweep-stage1a",
+     "url": "https://github.com/d-day/pisot-search/tree/runs/sweep-stage1a"
+    }
+   ],
+   "cells": [
+    "14|A0|2",
+    "14|A0|3",
+    "14|A0|4",
+    "14|A0|6",
+    "14|A0|7",
+    "14|A1|2",
+    "14|A1|3",
+    "14|A1|4",
+    "14|A1|5",
+    "14|A1|6",
+    "14|B0|2",
+    "14|B0|3",
+    "14|B0|4",
+    "14|B0|6",
+    "14|B1|2",
+    "14|B1|3",
+    "14|B1|4",
+    "14|B1|5",
+    "14|B1|6",
+    "15|A0|7",
+    "15|A1|7",
+    "15|B0|7"
+   ],
+   "left": {
+    "14|A0|2": "searched: 3 level2 cells",
+    "14|A0|3": "searched: 4 level2 cells",
+    "14|A0|4": "searched: 1 level2 cell",
+    "14|A0|6": "searched: 1 root cell",
+    "14|A0|7": "searched: 1 root cell",
+    "14|A1|2": "searched: 7 level2 cells",
+    "14|A1|3": "searched: 7 level2 cells",
+    "14|A1|4": "searched: 7 level2 cells",
+    "14|A1|5": "searched: 1 level2 cell",
+    "14|A1|6": "searched: 2 root cells",
+    "14|B0|2": "searched: 2 level2 cells",
+    "14|B0|3": "searched: 4 level2 cells",
+    "14|B0|4": "searched: 2 level2 cells",
+    "14|B0|6": "searched: 1 root cell",
+    "14|B1|2": "searched: 7 level2 cells",
+    "14|B1|3": "searched: 6 level2 cells",
+    "14|B1|4": "searched: 6 level2 cells",
+    "14|B1|5": "searched: 2 level2 cells",
+    "14|B1|6": "searched: 1 root cell",
+    "15|A0|7": "searched: 1 root cell",
+    "15|A1|7": "searched: 1 root cell",
+    "15|B0|7": "searched: 1 root cell"
+   },
+   "snapshot": {
+    "branch": "runs/sweep-stage1a",
+    "tip": "76847e238f1dd40e7721ab914deeac4c26a02f59"
+   },
+   "grid_quadrants": 22
+  },
+  {
+   "id": "sweep-1b",
+   "date": "2026-12-24",
+   "status": "ran",
+   "title": "Sweep stage 1b: t = 15, L = 2 to 6, whole window",
+   "who": "PR #247, run by the plan of 2026-12-24",
+   "plain": "Root-level search over every first coefficient for the 20 blocks of t = 15 at L = 2 to 6. Four nodes took a quarter each: 2,092,309 certificates checked, none failed, 1,526 root survivor entries left. Nothing is closed until claims are built.",
+   "where": "branch runs/sweep-stage1b (never merged); results on the nodes",
+   "review": "Computed, unreviewed.",
+   "history": [
+    [
+     "2026-12-24",
+     "Four jobs on aws-east1, aws-east2, aws-west2 and gcs-cent1, 9 to 11 minutes each; all passed."
+    ]
+   ],
+   "source": [
+    {
+     "label": "plan and results",
+     "url": "https://github.com/d-day/pisot-search/blob/docs/t14-t15-multinode-plan/docs/T14_T15_MULTINODE_PLAN.md"
+    },
+    {
+     "label": "branch runs/sweep-stage1b",
+     "url": "https://github.com/d-day/pisot-search/tree/runs/sweep-stage1b"
+    }
+   ],
+   "cells": [
+    "15|A0|2",
+    "15|A0|3",
+    "15|A0|4",
+    "15|A0|5",
+    "15|A0|6",
+    "15|A1|2",
+    "15|A1|3",
+    "15|A1|4",
+    "15|A1|5",
+    "15|A1|6",
+    "15|B0|2",
+    "15|B0|3",
+    "15|B0|4",
+    "15|B0|5",
+    "15|B0|6",
+    "15|B1|2",
+    "15|B1|3",
+    "15|B1|4",
+    "15|B1|5",
+    "15|B1|6"
+   ],
+   "left": {
+    "15|A0|2": "searched: 32 root cells",
+    "15|A0|3": "searched: 32 root cells",
+    "15|A0|4": "searched: 32 root cells",
+    "15|A0|5": "searched: 32 root cells",
+    "15|A0|6": "searched: 32 root cells",
+    "15|A1|2": "searched: 32 root cells",
+    "15|A1|3": "searched: 32 root cells",
+    "15|A1|4": "searched: 32 root cells",
+    "15|A1|5": "searched: 32 root cells",
+    "15|A1|6": "searched: 32 root cells",
+    "15|B0|2": "searched: 32 root cells",
+    "15|B0|3": "searched: 32 root cells",
+    "15|B0|4": "searched: 32 root cells",
+    "15|B0|5": "searched: 32 root cells",
+    "15|B0|6": "searched: 32 root cells",
+    "15|B1|2": "searched: 32 root cells",
+    "15|B1|3": "searched: 32 root cells",
+    "15|B1|4": "searched: 32 root cells",
+    "15|B1|5": "searched: 32 root cells",
+    "15|B1|6": "searched: 32 root cells"
+   },
+   "snapshot": {
+    "branch": "runs/sweep-stage1b",
+    "tip": "86089caaf333397d0a199788abb71c3b72aa999c"
+   },
+   "grid_quadrants": 20
+  },
+  {
+   "id": "sweep-2",
+   "date": "2026-12-24",
+   "status": "prepared",
+   "title": "Sweep stage 2: larger polynomial sets on the t = 15 survivors",
+   "who": "PR #247",
+   "plain": "The survivors of stage 1b, retried with larger sets of auxiliary polynomials. The shard files exist. No run of stage 2 is recorded in the repository or on the plan.",
+   "where": "branch runs/sweep-stage2 (never merged)",
+   "review": "Nothing to review yet.",
+   "history": [
+    [
+     "2026-12-24",
+     "Shard files written. The plan still calls stage 2 a proposal."
+    ]
+   ],
+   "source": [
+    {
+     "label": "plan",
+     "url": "https://github.com/d-day/pisot-search/blob/docs/t14-t15-multinode-plan/docs/T14_T15_MULTINODE_PLAN.md"
+    },
+    {
+     "label": "branch runs/sweep-stage2",
+     "url": "https://github.com/d-day/pisot-search/tree/runs/sweep-stage2"
+    }
+   ],
+   "cells": [
+    "15|A0|2",
+    "15|A0|3",
+    "15|A0|4",
+    "15|A0|5",
+    "15|A0|6",
+    "15|A1|2",
+    "15|A1|3",
+    "15|A1|4",
+    "15|A1|5",
+    "15|A1|6",
+    "15|B0|2",
+    "15|B0|3",
+    "15|B0|4",
+    "15|B0|5",
+    "15|B0|6",
+    "15|B1|2",
+    "15|B1|3",
+    "15|B1|4",
+    "15|B1|5",
+    "15|B1|6"
+   ],
+   "left": {
+    "15|A0|2": "searched: 3 root cells",
+    "15|A0|3": "searched: 4 root cells",
+    "15|A0|4": "searched: 4 root cells",
+    "15|A0|5": "searched: 3 root cells",
+    "15|A0|6": "searched: 2 root cells",
+    "15|A1|2": "searched: 7 root cells",
+    "15|A1|3": "searched: 8 root cells",
+    "15|A1|4": "searched: 8 root cells",
+    "15|A1|5": "searched: 7 root cells",
+    "15|A1|6": "searched: 6 root cells",
+    "15|B0|2": "searched: 4 root cells",
+    "15|B0|3": "searched: 4 root cells",
+    "15|B0|4": "searched: 4 root cells",
+    "15|B0|5": "searched: 2 root cells",
+    "15|B0|6": "searched: 2 root cells",
+    "15|B1|2": "searched: 8 root cells",
+    "15|B1|3": "searched: 8 root cells",
+    "15|B1|4": "searched: 6 root cells",
+    "15|B1|5": "searched: 4 root cells",
+    "15|B1|6": "searched: 2 root cells"
+   },
+   "snapshot": {
+    "branch": "runs/sweep-stage2",
+    "tip": "0762a0549d4a65df31073fcac161bd65041999a2"
+   },
+   "grid_quadrants": 20
+  }
+ ],
+ "cuts": [
+  {
+   "id": "energy-bounds",
+   "date": "2026-12-19",
+   "status": "unreviewed",
+   "on": true,
+   "kind": "tree",
+   "title": "Energy-LP, Toeplitz and tail-penalty bounds",
+   "version": "enum_q v0.4 / v0.5",
+   "who": "Fable (PR #1)",
+   "plain": "Unit-circle moment, Toeplitz and energy linear-programming bounds, plus a certified tail penalty. They reject a partial polynomial as soon as its remaining coefficients cannot be Pisot.",
+   "acts": "every case, every t, every L (all modes except RAW)",
+   "footprint": {
+    "cases": [
+     "A0",
+     "A1",
+     "B0",
+     "B1"
+    ],
+    "t": [
+     2,
+     17
+    ],
+    "L": [
+     1,
+     99
+    ]
+   },
+   "where": "enum_q.c; on in every non-RAW mode",
+   "review": "Item A.6: not reviewed. Written by Fable, so a reviewer from another model adds independence.",
+   "check": "python3 analysis/test_v04_bounds.py",
+   "history": [
+    [
+     "2026-12-19",
+     "Merged as PR #1."
+    ]
+   ],
+   "source": [
+    {
+     "label": "PR #1",
+     "url": "https://github.com/d-day/pisot-search/pull/1"
+    },
+    {
+     "label": "docs/FABLE_OPTIMIZATION_RESULTS.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/FABLE_OPTIMIZATION_RESULTS.md"
+    }
+   ],
+   "grid_quadrants": 560
+  },
+  {
+   "id": "leaf-disc",
+   "date": "2026-12-19",
+   "status": "gap",
+   "on": true,
+   "kind": "tree",
+   "title": "Leaf test with a discriminant",
+   "version": "enum_q v0.3",
+   "who": "MUSE (commit c0ec25f); fix by Fable and Claude (PR #173)",
+   "plain": "At a complete polynomial, a whole-polynomial AM-GM bound may reject it. The double-precision discriminant it used could lose real Pisot polynomials from t = 14. The fix recomputes the decision with an exact bound whenever the double test would reject.",
+   "acts": "every case, every L; the gap bites from t = 14",
+   "footprint": {
+    "cases": [
+     "A0",
+     "A1",
+     "B0",
+     "B1"
+    ],
+    "t": [
+     2,
+     17
+    ],
+    "L": [
+     1,
+     99
+    ]
+   },
+   "where": "step 4 of rec() in enum_q.c; fix in PR #173",
+   "review": "Item A.12: gap found 2026-12-22, fixed in PR #173 and reviewed by a second model (Claude Opus). Open: t = 13 is measured, not proved, and no t >= 14 result exists to rerun.",
+   "check": "python3 analysis/astra/leaf_check.py",
+   "history": [
+    [
+     "2026-12-19",
+     "In enum_q v0.3."
+    ],
+    [
+     "2026-12-22",
+     "Gap found during the review of item A.5; fixed in PR #173."
+    ]
+   ],
+   "source": [
+    {
+     "label": "PR #173",
+     "url": "https://github.com/d-day/pisot-search/pull/173"
+    },
+    {
+     "label": "docs/reviews/A12_leaf_exact_discriminant.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/A12_leaf_exact_discriminant.md"
+    }
+   ],
+   "grid_quadrants": 560
+  },
+  {
+   "id": "astra-moment",
+   "date": "2026-12-19",
+   "status": "reviewed",
+   "on": true,
+   "kind": "tree",
+   "title": "ASTRA mass-moment prefix prune",
+   "version": "enum_q v0.5",
+   "who": "ASTRA (commit 55702cd)",
+   "plain": "A Fourier-minorant bound on the mass moments excludes prefixes of the coefficient list.",
+   "acts": "every case and t, at L = 7 and above (automatic)",
+   "footprint": {
+    "cases": [
+     "A0",
+     "A1",
+     "B0",
+     "B1"
+    ],
+    "t": [
+     2,
+     17
+    ],
+    "L": [
+     7,
+     99
+    ]
+   },
+   "where": "astra_dfs, astra_mode_prune in enum_q.c; ENUM_Q_ASTRA controls it",
+   "review": "Item A.8: reviewed 2026-12-22 by Fable, no gap in the argument. Floating-point margins are measured, not proved.",
+   "check": "python3 analysis/enum_cuts/astra_moment_check.py planted",
+   "history": [
+    [
+     "2026-12-19",
+     "Added in v0.5."
+    ],
+    [
+     "2026-12-22",
+     "Fable review, no gap."
+    ]
+   ],
+   "source": [
+    {
+     "label": "commit 55702cd",
+     "url": "https://github.com/d-day/pisot-search/commit/55702cd"
+    },
+    {
+     "label": "docs/reviews/A8_astra_mass_moment.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/A8_astra_mass_moment.md"
+    }
+   ],
+   "grid_quadrants": 360
+  },
+  {
+   "id": "endpoint-first",
+   "date": "2026-12-20",
+   "status": "unreviewed",
+   "on": true,
+   "kind": "tree",
+   "title": "ASTRA endpoint-first cut and parity rule",
+   "version": "enum_q v0.6",
+   "who": "ASTRA (commit e54d1da)",
+   "plain": "With two to four coefficients unknown, every integer value of Q(0) in a certified interval is tried with its endpoint mass charged, and the node is rejected if none fits.",
+   "acts": "case B, delta 1, every t and L",
+   "footprint": {
+    "cases": [
+     "B1"
+    ],
+    "t": [
+     2,
+     17
+    ],
+    "L": [
+     1,
+     99
+    ]
+   },
+   "where": "ep_on; ENUM_Q_EP_CUT=0 disables",
+   "review": "Item A.11: not reviewed. The C version is floating point with fixed margins.",
+   "check": null,
+   "history": [
+    [
+     "2026-12-20",
+     "Added in v0.6."
+    ],
+    [
+     "2026-12-22",
+     "Found missing from the review list during item A.5."
+    ]
+   ],
+   "source": [
+    {
+     "label": "commit e54d1da",
+     "url": "https://github.com/d-day/pisot-search/commit/e54d1da"
+    },
+    {
+     "label": "docs/ASTRA-tree.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/ASTRA-tree.md"
+    }
+   ],
+   "grid_quadrants": 140
+  },
+  {
+   "id": "endpoint-dual",
+   "date": "2026-12-20",
+   "status": "reviewed",
+   "on": true,
+   "kind": "tree",
+   "title": "ASTRA endpoint-dual cut",
+   "version": "enum_q v0.6.1",
+   "who": "ASTRA (PR #6, commit 1129285)",
+   "plain": "In case B with delta 1, charging the endpoint at -1 against the energy budget excludes whole branches from their first coefficient.",
+   "acts": "case B, delta 1, every t and L",
+   "footprint": {
+    "cases": [
+     "B1"
+    ],
+    "t": [
+     2,
+     17
+    ],
+    "L": [
+     1,
+     99
+    ]
+   },
+   "where": "ed_init, ed_cut in enum_q.c; ENUM_Q_ENDPOINT_DUAL=0 disables",
+   "review": "Item A.3: reviewed 2026-12-22 by Fable, no gap. The rounding margin is measured, not proved.",
+   "check": "python3 analysis/astra/ed_check.py engine premises",
+   "history": [
+    [
+     "2026-12-20",
+     "Added in v0.6.1."
+    ],
+    [
+     "2026-12-22",
+     "Fable review, no gap."
+    ]
+   ],
+   "source": [
+    {
+     "label": "PR #6",
+     "url": "https://github.com/d-day/pisot-search/pull/6"
+    },
+    {
+     "label": "docs/reviews/A3_endpoint_dual.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/A3_endpoint_dual.md"
+    }
+   ],
+   "grid_quadrants": 140
+  },
+  {
+   "id": "phi3",
+   "date": "2026-12-20",
+   "status": "gap",
+   "on": true,
+   "kind": "tree",
+   "title": "MUSE Phi3 forced Q(1) = 0",
+   "version": "enum_q v0.6.3",
+   "who": "MUSE (commit fdc0649); fix in PR #128",
+   "plain": "If a charged test shows |Q(1)| >= 1 is impossible at depth 1, then Q(1) = 0 throughout that subtree.",
+   "acts": "case B, delta 1, every t and L",
+   "footprint": {
+    "cases": [
+     "B1"
+    ],
+    "t": [
+     2,
+     17
+    ],
+    "L": [
+     1,
+     99
+    ]
+   },
+   "where": "phi3_forces_q1_zero in enum_q.c",
+   "review": "Item A.7: gap found 2026-12-22 (a wrong constant), fixed in PR #128. 98 slices were forced without proof: 25 rerun with no Q found, 73 still open.",
+   "check": "python3 analysis/enum_cuts/phi3_check.py",
+   "history": [
+    [
+     "2026-12-20",
+     "Added in v0.6.3."
+    ],
+    [
+     "2026-12-22",
+     "Gap found by Fable; fixed in PR #128."
+    ]
+   ],
+   "source": [
+    {
+     "label": "commit fdc0649",
+     "url": "https://github.com/d-day/pisot-search/commit/fdc0649"
+    },
+    {
+     "label": "PR #128",
+     "url": "https://github.com/d-day/pisot-search/pull/128"
+    },
+    {
+     "label": "docs/reviews/A7_phi3_forced_q1.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/A7_phi3_forced_q1.md"
+    }
+   ],
+   "grid_quadrants": 140
+  },
+  {
+   "id": "lattice-tail",
+   "date": "2026-12-20",
+   "status": "reviewed",
+   "on": true,
+   "kind": "tree",
+   "title": "Integer-lattice tail",
+   "version": "enum_q v0.8",
+   "who": "PR #20 (commit d83ae6f)",
+   "plain": "Exact quadratic tail rows and a Fincke-Pohst lattice search prune nodes without losing a valid Q.",
+   "acts": "every case, every t, every L",
+   "footprint": {
+    "cases": [
+     "A0",
+     "A1",
+     "B0",
+     "B1"
+    ],
+    "t": [
+     2,
+     17
+    ],
+    "L": [
+     1,
+     99
+    ]
+   },
+   "where": "lat_prune in enum_q.c; ENUM_Q_LAT=0 disables",
+   "review": "Item A.5: reviewed 2026-12-22 by Fable, no gap in the lattice step. The result depends on the energy bounds (A.6), which are not reviewed.",
+   "check": "python3 analysis/astra/lat_check.py prunes broken planted",
+   "history": [
+    [
+     "2026-12-20",
+     "Added in v0.8."
+    ],
+    [
+     "2026-12-22",
+     "Fable review, no gap in the lattice step."
+    ]
+   ],
+   "source": [
+    {
+     "label": "PR #20",
+     "url": "https://github.com/d-day/pisot-search/pull/20"
+    },
+    {
+     "label": "docs/INTEGER_LATTICE_TAIL.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/INTEGER_LATTICE_TAIL.md"
+    }
+   ],
+   "grid_quadrants": 560
+  },
+  {
+   "id": "astra-exact",
+   "date": "2026-12-19",
+   "status": "reviewed",
+   "on": true,
+   "kind": "survivors",
+   "title": "ASTRA exact verifier",
+   "version": "pisot_solver.astra_exact",
+   "who": "ASTRA (PR #3, commit d6d1918)",
+   "plain": "Settles a survivor: proves its residue simplex is empty using exact necessary conditions.",
+   "acts": "survivors of every cell",
+   "footprint": {
+    "cases": [
+     "A0",
+     "A1",
+     "B0",
+     "B1"
+    ],
+    "t": [
+     2,
+     17
+    ],
+    "L": [
+     1,
+     99
+    ]
+   },
+   "where": "astra_exact in muse-resume/pipeline/pisot_solver.py",
+   "review": "Item A.2: reviewed 2026-12-22 by Fable, no gap. Fable is not independent here, so a second reviewer is wanted.",
+   "check": "python3 analysis/astra/verify.py certificates/trace2_partial_certificate.json",
+   "history": [
+    [
+     "2026-12-19",
+     "Wired into Stage 1."
+    ],
+    [
+     "2026-12-22",
+     "Fable review, no gap."
+    ]
+   ],
+   "source": [
+    {
+     "label": "PR #3",
+     "url": "https://github.com/d-day/pisot-search/pull/3"
+    },
+    {
+     "label": "docs/ASTRA_RESULTS.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/ASTRA_RESULTS.md"
+    }
+   ],
+   "grid_quadrants": 560
+  },
+  {
+   "id": "walk-leftovers",
+   "date": "2026-12-22",
+   "status": "unreviewed",
+   "on": true,
+   "kind": "survivors",
+   "title": "Direct test of the polynomials ASTRA's walk leaves",
+   "version": "pisot_solver.astra_candidates",
+   "who": "Fable (PR #103)",
+   "plain": "When the exact verifier runs to full depth, the polynomials it leaves are the only ones that can be Pisot. Each is decided by an exact Schur-Cohn count of roots outside the unit circle.",
+   "acts": "survivors of every cell; it settled the blockers at t = 12 and 13",
+   "footprint": {
+    "cases": [
+     "A0",
+     "A1",
+     "B0",
+     "B1"
+    ],
+    "t": [
+     2,
+     17
+    ],
+    "L": [
+     1,
+     99
+    ]
+   },
+   "where": "decide_astra_candidates in pisot_solver.py",
+   "review": "Item A.9: not reviewed. Written by Fable, so it needs a reviewer from another model.",
+   "check": "python3 analysis/test_recertify.py",
+   "history": [
+    [
+     "2026-12-22",
+     "Merged as PR #103; on by default."
+    ]
+   ],
+   "source": [
+    {
+     "label": "PR #103",
+     "url": "https://github.com/d-day/pisot-search/pull/103"
+    },
+    {
+     "label": "docs/SURVIVOR_BUDGETS.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/SURVIVOR_BUDGETS.md"
+    }
+   ],
+   "grid_quadrants": 560
+  },
+  {
+   "id": "cube-pair",
+   "date": "2026-12-22",
+   "status": "off",
+   "on": false,
+   "kind": "tree",
+   "title": "Cube-pair cut",
+   "version": "ENUM_Q_CUBE_PAIR (test runs only)",
+   "who": "ASTRA's proposal, evaluated in PR #43",
+   "plain": "Tests both cube-root factor orders as soon as a coefficient is fixed. On 8 heavy sub-tasks at t = 13 it cut nodes by 37% with identical output. It is floating point with a -1e-5 margin.",
+   "acts": "case B, delta 1, t = 13 to 17, L = 4 to 7",
+   "footprint": {
+    "cases": [
+     "B1"
+    ],
+    "t": [
+     13,
+     17
+    ],
+    "L": [
+     4,
+     7
+    ]
+   },
+   "where": "cp_prepare, cp_cut in enum_q.c; the worker refuses proof work while the variable is set",
+   "review": "Section B of the review list: proposed, not used. Needs a way to make it exact.",
+   "check": "see analysis/cube-pair/README.md",
+   "history": [
+    [
+     "2026-12-22",
+     "Built into enum_q.c behind ENUM_Q_CUBE_PAIR; merged as PR #43."
+    ]
+   ],
+   "source": [
+    {
+     "label": "PR #43",
+     "url": "https://github.com/d-day/pisot-search/pull/43"
+    },
+    {
+     "label": "analysis/cube-pair/README.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/analysis/cube-pair/README.md"
+    }
+   ],
+   "grid_quadrants": 20
+  },
+  {
+   "id": "tp-fast",
+   "date": "2026-12-21",
+   "status": "off",
+   "on": false,
+   "kind": "tree",
+   "title": "Double-precision tail-penalty path",
+   "version": "ENUM_Q_TP_FAST",
+   "who": "PR #42",
+   "plain": "A faster tail-penalty bound in double precision: about 10% more nodes per second at t = 13 with the same node count.",
+   "acts": "no footprint recorded in the docs",
+   "footprint": null,
+   "where": "enum_q.c",
+   "review": "Section B of the review list: proposed, not used. The claim to check is that the looser rounding keeps the bound valid.",
+   "check": null,
+   "history": [
+    [
+     "2026-12-21",
+     "Merged as PR #42, off by default."
+    ]
+   ],
+   "source": [
+    {
+     "label": "PR #42",
+     "url": "https://github.com/d-day/pisot-search/pull/42"
+    }
+   ],
+   "grid_quadrants": 0
+  },
+  {
+   "id": "astra-walk",
+   "date": "2026-12-21",
+   "status": "off",
+   "on": false,
+   "kind": "tree",
+   "title": "ASTRA integer walk (opt-in)",
+   "version": "PR #71, archive in PR #67",
+   "who": "ASTRA",
+   "plain": "An integer walk through the survivors' simplices. Listed as proposed, not used by the proof.",
+   "acts": "no footprint recorded in the docs",
+   "footprint": null,
+   "where": "docs/ASTRA_WALK.md on the PR #71 branch",
+   "review": "Section B of the review list: the premises, the corrected independent.py and the +1 budget margin need review.",
+   "check": null,
+   "history": [
+    [
+     "2026-12-21",
+     "Opt-in branch feat/astra-walk-optin."
+    ]
+   ],
+   "source": [
+    {
+     "label": "PR #71",
+     "url": "https://github.com/d-day/pisot-search/pull/71"
+    },
+    {
+     "label": "PR #67",
+     "url": "https://github.com/d-day/pisot-search/pull/67"
+    }
+   ],
+   "grid_quadrants": 0
+  },
+  {
+   "id": "claude-pruning",
+   "date": "2026-12-20",
+   "status": "off",
+   "on": false,
+   "kind": "tree",
+   "title": "Class-level pruning proposals (non-unit sign choice and more)",
+   "version": "PR #14",
+   "who": "Claude, for Drew",
+   "plain": "Draft proofs, several of them exact. The unit-side lemmas remove 0 of 5,086 saved survivors; the non-unit sign choice gives little or no saving. A list of dead ends so nobody reruns them.",
+   "acts": "no footprint: nothing was built into the search",
+   "footprint": null,
+   "where": "docs/CLAUDE_PRUNING_PROPOSALS.md; tests in analysis/claude-cuts/",
+   "review": "Section B of the review list: draft proofs, not refereed.",
+   "check": "see analysis/claude-cuts/README.md",
+   "history": [
+    [
+     "2026-12-20",
+     "Written up; nothing pushed to the search."
+    ]
+   ],
+   "source": [
+    {
+     "label": "PR #14",
+     "url": "https://github.com/d-day/pisot-search/pull/14"
+    },
+    {
+     "label": "docs/CLAUDE_PRUNING_PROPOSALS.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/CLAUDE_PRUNING_PROPOSALS.md"
+    }
+   ],
+   "grid_quadrants": 0
+  },
+  {
+   "id": "exact-leaf-rc",
+   "date": "2026-12-23",
+   "status": "off",
+   "on": false,
+   "kind": "survivors",
+   "title": "Exact leaf test from the root-coordinate certificates",
+   "version": "PR #184",
+   "who": "Fable",
+   "plain": "On the 200,956 stored survivors of t = 9 to 13, the exact certificates leave 2,065 (97 times fewer; the earlier floating-point test left 67,661). The 110 hardest survivors are almost untouched: 106 remain.",
+   "acts": "survivors of t = 9 to 13",
+   "footprint": {
+    "cases": [
+     "A0",
+     "A1",
+     "B0",
+     "B1"
+    ],
+    "t": [
+     9,
+     13
+    ],
+    "L": [
+     1,
+     99
+    ]
+   },
+   "where": "analysis/root_coordinate_cuts/ (leaf results)",
+   "review": "Computed, unreviewed. Nothing in the production search was changed.",
+   "check": "see analysis/root_coordinate_cuts/README.md",
+   "history": [
+    [
+     "2026-12-23",
+     "Merged as PR #184."
+    ]
+   ],
+   "source": [
+    {
+     "label": "PR #184",
+     "url": "https://github.com/d-day/pisot-search/pull/184"
+    },
+    {
+     "label": "analysis/root_coordinate_cuts/",
+     "url": "https://github.com/d-day/pisot-search/blob/main/analysis/root_coordinate_cuts/README.md"
+    }
+   ],
+   "grid_quadrants": 280
+  }
+ ],
+ "timeline": [
+  {
+   "kind": "event",
+   "id": "range-d37"
+  },
+  {
+   "kind": "event",
+   "id": "l1-unique"
+  },
+  {
+   "kind": "event",
+   "id": "claimed-caps"
+  },
+  {
+   "kind": "event",
+   "id": "astra-pr7"
+  },
+  {
+   "kind": "event",
+   "id": "low-t-certs"
+  },
+  {
+   "kind": "event",
+   "id": "root-caps"
+  },
+  {
+   "kind": "event",
+   "id": "root-coord"
+  },
+  {
+   "kind": "progress",
+   "id": "rc-partial"
+  },
+  {
+   "kind": "progress",
+   "id": "rust-extra"
+  },
+  {
+   "kind": "progress",
+   "id": "sweep-1a"
+  },
+  {
+   "kind": "progress",
+   "id": "sweep-1b"
+  },
+  {
+   "kind": "progress",
+   "id": "sweep-2"
   }
  ]
 }

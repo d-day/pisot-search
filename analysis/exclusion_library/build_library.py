@@ -9,15 +9,17 @@ carries the same data, so it opens from disk).  Standard library only.
 
 An exclusion is a statement that a block of the search holds no Pisot polynomial of trace -2,
 so the search need not look there.  The block here is a quadrant: one (t, case, delta, L), the
-square a cell of the heat map is made of.  Every number below is read from a file of the
-repository, never typed in here:
+square a cell of the heat map is made of.  The library has three kinds of entry (see entries.py):
+exclusions, work in progress, and cuts inside the search tree.  Every number is read from a file
+of the repository, never typed in here:
 
     CLAIMED, ASTRA_EXCL_L, ROOT_EXCL_L   muse-resume/pipeline/worker.py (what workers skip)
     81 certificates for t = 2..11        analysis/astra/caps_check_run.txt
     root-coordinate certificates         analysis/root_coordinate_cuts/certs/summary.json
+    the sweep branches' target squares   analysis/exclusion_library/sweep_snapshot.json
 
-The dates, people, pull requests and review states are the one thing that lives in this file
-(EVENTS below), each with the commit or document that records it.
+The dates, people, pull requests and review states are the one thing that lives in entries.py,
+each with the commit or document that records it.
 """
 import ast
 import json
@@ -25,144 +27,18 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from entries import CUT_STATUS, CUTS, EVENTS, PROGRESS, PROGRESS_STATUS, STATUS  # noqa: E402
+
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT_JSON = os.path.join(REPO, 'docs', 'exclusion_library.json')
 OUT_HTML = os.path.join(REPO, 'docs', 'exclusion_library.html')
 TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'template.html')
-GH = 'https://github.com/d-day/pisot-search'
+SNAPSHOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sweep_snapshot.json')
 D_MAX = 37                    # the search covers degrees up to 37; the known example has degree 38
 QUADS = ('A0', 'A1', 'B0', 'B1')
 GRID_T = range(8, 18)         # rows of the dashboard heat map
 GRID_L = range(2, 16)         # its columns
-
-# Strongest first.  `reviewed` beats `certified` beats `proposed` beats `unproven` beats `scope`:
-# a block that two exclusions cover shows the better-supported one.
-STATUS = {
-    'reviewed': {'rank': 4, 'color': '#38bdf8', 'label': 'Certified, reviewed once',
-                 'text': 'Exact certificates, machine-checked, and one reviewer found no gap. '
-                         'A second reviewer from another model is still wanted.'},
-    'certified': {'rank': 3, 'color': '#fbbf24', 'label': 'Certified, not reviewed',
-                  'text': 'Exact certificates, machine-checked. Nobody but the author has read the argument.'},
-    'proposed': {'rank': 2, 'color': '#c084fc', 'label': 'Proposed',
-                 'text': 'Certificates exist and a checker accepted them. No worker skips these blocks, '
-                         'and no cap table lists them.'},
-    'unproven': {'rank': 1, 'color': '#fb923c', 'label': 'Claimed, unproven',
-                 'text': 'A claimed cap that no proof in this repository supports.'},
-    'scope': {'rank': 0, 'color': '#64748b', 'label': 'Outside the search',
-              'text': 'Not a theorem: the search is defined to stop here.'},
-}
-
-BLOB = GH + '/blob/main/'
-EVENTS = [
-    {
-        'id': 'range-d37', 'date': '2026-12-19', 'status': 'scope', 'wired': True,
-        'title': 'Degrees above 37 are not searched',
-        'who': 'Project definition',
-        'plain': 'The search proves that nothing of degree 37 or less beats the known degree-38 example. '
-                 'Case A with delta 1 at t = 17 has degree 38, so the whole quadrant is out of range.',
-        'where': 'degree_d(case, t, delta) > d_max in worker.py',
-        'source': [('commit 70ded57', GH + '/commit/70ded57')],
-        'check': None, 'review': 'Not a claim to review.',
-        'history': [('2026-12-19', 'In the first commit.')],
-    },
-    {
-        'id': 'l1-unique', 'date': '2026-12-19', 'status': 'reviewed', 'wired': True,
-        'title': 'L = 1 needs no search',
-        'who': 'ASTRA (PR #5, Round 2 section 3)',
-        'plain': 'Every monic unit denominator is covered by an exact cyclotomic sieve, '
-                 'so the leading coefficient L = 1 is never enumerated. '
-                 'This is the column left of the grid (the grid starts at L = 2), at every t.',
-        'where': 'worker.py searches L from 2',
-        'outside_grid': 'L = 1, every t',
-        'source': [('docs/ASTRA-Round-2.md', BLOB + 'docs/ASTRA-Round-2.md'),
-                   ('commit 0fcb70d', GH + '/commit/0fcb70d')],
-        'check': 'python3 analysis/astra/l1_check.py formulas sieve premises',
-        'review': 'Reviewed 2026-12-22 by Fable, no gap found (item A.4). '
-                  'For trace -2 up to degree 37 the sieve alone is enough.',
-        'history': [('2026-12-19', 'ASTRA Round 2 proofs added.'),
-                    ('2026-12-22', 'Fable review, no gap: docs/reviews/A4_L1_uniqueness.md.')],
-    },
-    {
-        'id': 'claimed-caps', 'date': '2026-12-19', 'status': 'unproven', 'wired': True,
-        'title': 'Claimed L caps by degree',
-        'who': 'Credited to analysis/subagent1_cap_lp.py (a linear programme)',
-        'plain': 'The first table of caps: above a degree-dependent L there is said to be no Pisot unit. '
-                 'It is the only cap the worker applies at t = 11 and below. '
-                 'A later report found all nine caps "unproven as stated".',
-        'where': 'CLAIMED in worker.py (initial commit, no PR)',
-        'source': [('commit 70ded57', GH + '/commit/70ded57'),
-                   ('handoff_verify2/caps/REPORT.md', BLOB + 'muse-resume/handoff_verify2/caps/REPORT.md')],
-        'check': None,
-        'review': 'Item A.10: the claim is unproven. The 81 certificates of 2026-12-22 replace it '
-                  '(next but one in this list).',
-        'history': [('2026-12-19', 'In the first commit; workers skip these blocks from then on.'),
-                    ('2026-12-22', 'Found unproven while reviewing item A.1; replaced by certificates, '
-                                   'worker.py unchanged.')],
-    },
-    {
-        'id': 'astra-pr7', 'date': '2026-12-20', 'status': 'reviewed', 'wired': True,
-        'title': "ASTRA's whole-branch caps, t = 12 to 17",
-        'who': 'ASTRA (PR #7)',
-        'plain': 'For 23 (t, case, delta) branches, a rational energy inequality proves that no Pisot unit '
-                 'of trace -2 has L at or above a threshold. 48 certificates, each recomputed exactly. '
-                 'Workers skip 78 of 263 tasks because of it.',
-        'where': 'ASTRA_EXCL_L in worker.py',
-        'source': [('PR #7', GH + '/pull/7'), ('docs/ASTRA-branches.md', BLOB + 'docs/ASTRA-branches.md'),
-                   ('commit f04d000 (wired in)', GH + '/commit/f04d000')],
-        'check': 'python3 analysis/astra/caps_check.py witnesses kernel premises',
-        'review': 'Reviewed 2026-12-22 by Fable, no gap found (item A.1, PR #117). '
-                  'A second reviewer from another model is still wanted.',
-        'history': [('2026-12-20', 'Certificates added (e156fca), merged as PR #7, wired into worker.py (f04d000).'),
-                    ('2026-12-22', 'Fable review, no gap: docs/reviews/A1_astra_L_caps.md.')],
-    },
-    {
-        'id': 'low-t-certs', 'date': '2026-12-22', 'status': 'certified', 'wired': False,
-        'title': '81 certificates for t = 2 to 11',
-        'who': "Fable, with ASTRA's optimiser (PR #117)",
-        'plain': 'The same kind of certificate as ASTRA\'s, for the low rows. '
-                 'Every threshold is at or below the older claimed cap, so everything the search skipped '
-                 'at t = 11 and below is now backed by a proof. They prove more than the search skips: '
-                 'the blocks between the proved threshold and the old cap were searched anyway.',
-        'where': 'analysis/astra/caps_low_witnesses.json; worker.py not changed',
-        'source': [('PR #117', GH + '/pull/117'),
-                   ('docs/reviews/A1_astra_L_caps.md', BLOB + 'docs/reviews/A1_astra_L_caps.md'),
-                   ('caps_check_run.txt', BLOB + 'analysis/astra/caps_check_run.txt')],
-        'check': 'python3 analysis/astra/caps_check.py low',
-        'review': 'Not independently reviewed: Fable produced them and reviewed ASTRA\'s 48, not these (item A.10).',
-        'history': [('2026-12-22', 'Produced and checked; merged as PR #117.')],
-    },
-    {
-        'id': 'root-caps', 'date': '2026-12-22', 'status': 'certified', 'wired': True,
-        'title': 'Root-bound caps, t = 14 to 17',
-        'who': 'Fable (PR #146)',
-        'plain': 'One or two values of L just below ASTRA\'s threshold, in 15 more blocks, '
-                 'by 140 rational certificates over every first coefficient and every vanishing pattern. '
-                 'Workers skip these 15 blocks now.',
-        'where': 'ROOT_EXCL_L in worker.py',
-        'source': [('PR #146', GH + '/pull/146'), ('analysis/root_caps/', BLOB + 'analysis/root_caps/README.md'),
-                   ('review request, PR #149', GH + '/pull/149')],
-        'check': 'python3 analysis/root_caps/check_caps.py witnesses',
-        'review': 'Not reviewed (item A.13). A review is requested from ASTRA: docs/ASTRA_REVIEW_ROOT_CAPS.md.',
-        'history': [('2026-12-22', 'Certificates (91b1ec7), switched on in worker.py (a9569ee), merged as PR #146.'),
-                    ('2026-12-22', 'Review request for ASTRA merged as PR #149.')],
-    },
-    {
-        'id': 'root-coord', 'date': '2026-12-23', 'status': 'proposed', 'wired': False,
-        'title': 'Root-coordinate certificates, t = 14 to 17',
-        'who': 'Fable (PR #184)',
-        'plain': 'A new kind of cut: for a block whose every admissible first coefficient is covered by an '
-                 'exactly checked certificate, the block holds no candidate. '
-                 'The dashboard outlines the blocks this closes beyond today\'s caps; no worker reads them.',
-        'where': 'analysis/root_coordinate_cuts/certs/summary.json; outline in HEAT_ROOT_COORD in dashboard.html',
-        'source': [('PR #184', GH + '/pull/184'),
-                   ('analysis/root_coordinate_cuts/', BLOB + 'analysis/root_coordinate_cuts/README.md'),
-                   ('dashboard outline, PR #214', GH + '/pull/214')],
-        'check': 'python3 analysis/root_coordinate_cuts/recheck.py (see its README)',
-        'review': 'Computed, unreviewed. The README asks for an independent model or person.',
-        'history': [('2026-12-23', 'Certificates and README merged as PR #184; outlined on the dashboard (#214).'),
-                    ('2026-12-24', 'Dashboard toggle "Proposed exclusions" counts them in the ETA rows.')],
-    },
-]
 
 
 def read(path):
@@ -239,6 +115,37 @@ def covers(ev, t, q, L):
     return f'{t}|{q}|{L}' in ev['cellset']
 
 
+def summary_squares():
+    return json.loads(read('analysis/root_coordinate_cuts/certs/summary.json'))['squares']
+
+
+def partial_cells():
+    """Squares the root-coordinate run cut down without closing: some first coefficients A_1 left."""
+    cells, left = [], {}
+    for t, cases in summary_squares().items():
+        for q, by_l in cases.items():
+            for L, d in by_l.items():
+                if 0 < d['a1_after'] < d['a1_before'] and not d.get('not_finished'):
+                    key = f'{t}|{q}|{L}'
+                    cells.append(key)
+                    left[key] = f"{d['a1_after']} of {d['a1_before']} first coefficients left ({d['branches_after']} branches)"
+    return cells, left
+
+
+def sweep_cells(stage):
+    """Squares a sweep stage names, from the committed snapshot of the unmerged branches."""
+    with open(SNAPSHOT, encoding='utf8') as f:
+        snap = json.load(f)['stages'][stage]
+    cells = list(snap['squares'])
+    left = {k: 'searched: ' + ', '.join(f'{n} {lvl} cell' + ('s' if n > 1 else '') for lvl, n in v.items())
+            for k, v in snap['squares'].items()}
+    return cells, left, snap
+
+
+def footprint_covers(fp, t, q, L):
+    return q in fp['cases'] and fp['t'][0] <= t <= fp['t'][1] and fp['L'][0] <= L <= fp['L'][1]
+
+
 def build():
     w = worker_tables()
     astra, root = table_thresholds(w['ASTRA_EXCL_L']), table_thresholds(w['ROOT_EXCL_L'])
@@ -269,16 +176,62 @@ def build():
         ev['grid_quadrants'] = len(grid)
         ev['grid_new_quadrants'] = len(grid - seen)
         seen |= grid
+    excluded_anywhere = lambda key: any(covers(e, *_split(key)) for e in events)   # noqa: E731
+
+    progress = []
+    for meta in PROGRESS:
+        pr = {k: v for k, v in meta.items() if k not in ('source', 'stage')}
+        pr['source'] = [{'label': a, 'url': b} for a, b in meta['source']]
+        if meta['id'] == 'rc-partial':
+            cells, left = partial_cells()
+            # Show only the blocks no exclusion covers: elsewhere the work is already beside the point.
+            cells = [c for c in cells if not excluded_anywhere(c)]
+            pr['cells'], pr['left'] = sorted(cells, key=_sort_key), {c: left[c] for c in cells}
+        elif 'stage' in meta:
+            cells, left, snap = sweep_cells(meta['stage'])
+            pr['cells'], pr['left'] = cells, left
+            pr['snapshot'] = {'branch': snap['branch'], 'tip': snap['tip']}
+        pr['grid_quadrants'] = len({c for c in pr['cells'] if _in_grid(c)})
+        progress.append(pr)
+
+    cuts = []
+    for meta in CUTS:
+        c = {k: v for k, v in meta.items() if k != 'source'}
+        c['source'] = [{'label': a, 'url': b} for a, b in meta['source']]
+        fp = meta['footprint']
+        c['grid_quadrants'] = 0 if fp is None else sum(
+            footprint_covers(fp, t, q, L) for t in GRID_T for q in QUADS for L in GRID_L)
+        cuts.append(c)
+
     for ev in events:
         del ev['cellset']
+    order = {'event': 0, 'progress': 1}
+    steps = [(e['date'], order['event'], i, 'event', e['id']) for i, e in enumerate(events)] + \
+            [(p['date'], order['progress'], i, 'progress', p['id']) for i, p in enumerate(progress)]
+    timeline = [{'kind': k, 'id': i} for _, _, _, k, i in sorted(steps)]
     return {
-        'about': 'Every exclusion the project has produced, as blocks of the trace -2 search. '
-                 'Built by analysis/exclusion_library/build_library.py from worker.py, '
-                 'caps_check_run.txt and summary.json. Do not edit by hand.',
+        'about': 'Every exclusion the project has produced, the work aimed at more, and the cuts inside the '
+                 'search tree, for the trace -2 search. Built by analysis/exclusion_library/build_library.py '
+                 'from worker.py, caps_check_run.txt, summary.json and sweep_snapshot.json. Do not edit by hand.',
         'grid': {'t': [GRID_T[0], GRID_T[-1]], 'L': [GRID_L[0], GRID_L[-1]], 'd_max': D_MAX},
-        'status': STATUS,
-        'events': events,
+        'status': STATUS, 'progress_status': PROGRESS_STATUS, 'cut_status': CUT_STATUS,
+        'events': events, 'progress': progress, 'cuts': cuts, 'timeline': timeline,
     }
+
+
+def _split(key):
+    t, q, L = key.split('|')
+    return int(t), q, int(L)
+
+
+def _sort_key(key):
+    t, q, L = _split(key)
+    return t, q, L
+
+
+def _in_grid(key):
+    t, _, L = _split(key)
+    return GRID_T[0] <= t <= GRID_T[-1] and GRID_L[0] <= L <= GRID_L[-1]
 
 
 def render(library):

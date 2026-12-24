@@ -1,0 +1,224 @@
+{
+ "about": "Squares named by the shard files of the unmerged sweep branches. Written by snapshot_sweeps.py; do not edit by hand.",
+ "stages": {
+  "stage1a": {
+   "branch": "runs/sweep-stage1a",
+   "tip": "76847e238f1dd40e7721ab914deeac4c26a02f59",
+   "files": {
+    "sweep_stage1a.json": "253f46d3d939283c19530405f323ab57e3b5835520e3f943ff3902fac63f7a23"
+   },
+   "squares": {
+    "14|A0|2": {
+     "level2": 3
+    },
+    "14|A0|3": {
+     "level2": 4
+    },
+    "14|A0|4": {
+     "level2": 1
+    },
+    "14|A0|6": {
+     "root": 1
+    },
+    "14|A0|7": {
+     "root": 1
+    },
+    "14|A1|2": {
+     "level2": 7
+    },
+    "14|A1|3": {
+     "level2": 7
+    },
+    "14|A1|4": {
+     "level2": 7
+    },
+    "14|A1|5": {
+     "level2": 1
+    },
+    "14|A1|6": {
+     "root": 2
+    },
+    "14|B0|2": {
+     "level2": 2
+    },
+    "14|B0|3": {
+     "level2": 4
+    },
+    "14|B0|4": {
+     "level2": 2
+    },
+    "14|B0|6": {
+     "root": 1
+    },
+    "14|B1|2": {
+     "level2": 7
+    },
+    "14|B1|3": {
+     "level2": 6
+    },
+    "14|B1|4": {
+     "level2": 6
+    },
+    "14|B1|5": {
+     "level2": 2
+    },
+    "14|B1|6": {
+     "root": 1
+    },
+    "15|A0|7": {
+     "root": 1
+    },
+    "15|A1|7": {
+     "root": 1
+    },
+    "15|B0|7": {
+     "root": 1
+    }
+   }
+  },
+  "stage1b": {
+   "branch": "runs/sweep-stage1b",
+   "tip": "86089caaf333397d0a199788abb71c3b72aa999c",
+   "files": {
+    "sweep_stage1b_1.json": "f16787053484786494a4b8e1d0d595f716de0ea5db49d16f0ad770b3487514de",
+    "sweep_stage1b_2.json": "f4e71e242cb325fb375aae24256e72e882f099c44fb2fdeee36ee229ed0a6981",
+    "sweep_stage1b_3.json": "1ac929b64748a055fba97ef79c5e57a3ec54d30bcc0ec5bc3de644e43de6161d",
+    "sweep_stage1b_4.json": "a417ed218ff41eac9af8bb6c5cab5b441448c5b9376516aff575cb40cd4a0cad"
+   },
+   "squares": {
+    "15|A0|2": {
+     "root": 32
+    },
+    "15|A0|3": {
+     "root": 32
+    },
+    "15|A0|4": {
+     "root": 32
+    },
+    "15|A0|5": {
+     "root": 32
+    },
+    "15|A0|6": {
+     "root": 32
+    },
+    "15|A1|2": {
+     "root": 32
+    },
+    "15|A1|3": {
+     "root": 32
+    },
+    "15|A1|4": {
+     "root": 32
+    },
+    "15|A1|5": {
+     "root": 32
+    },
+    "15|A1|6": {
+     "root": 32
+    },
+    "15|B0|2": {
+     "root": 32
+    },
+    "15|B0|3": {
+     "root": 32
+    },
+    "15|B0|4": {
+     "root": 32
+    },
+    "15|B0|5": {
+     "root": 32
+    },
+    "15|B0|6": {
+     "root": 32
+    },
+    "15|B1|2": {
+     "root": 32
+    },
+    "15|B1|3": {
+     "root": 32
+    },
+    "15|B1|4": {
+     "root": 32
+    },
+    "15|B1|5": {
+     "root": 32
+    },
+    "15|B1|6": {
+     "root": 32
+    }
+   }
+  },
+  "stage2": {
+   "branch": "runs/sweep-stage2",
+   "tip": "0762a0549d4a65df31073fcac161bd65041999a2",
+   "files": {
+    "sweep_stage2_1.json": "0a2c35254573f99aeb8d62d7365d4a7d2d74c3db32d0ed828e58510aaa878ecc",
+    "sweep_stage2_2.json": "28c5cd211ff3d2ae86979f5c10a7bc03db3f2b208e38f9094abf87fe6169c1ba",
+    "sweep_stage2_3.json": "54b4ecf4bc063ae612e17379925218c6e0b998e10fe7f540f554790316498147",
+    "sweep_stage2_4.json": "f0886cede9f198a2246b74e0c30efd9151bafd23262f313e9adccca30642b16e"
+   },
+   "squares": {
+    "15|A0|2": {
+     "root": 3
+    },
+    "15|A0|3": {
+     "root": 4
+    },
+    "15|A0|4": {
+     "root": 4
+    },
+    "15|A0|5": {
+     "root": 3
+    },
+    "15|A0|6": {
+     "root": 2
+    },
+    "15|A1|2": {
+     "root": 7
+    },
+    "15|A1|3": {
+     "root": 8
+    },
+    "15|A1|4": {
+     "root": 8
+    },
+    "15|A1|5": {
+     "root": 7
+    },
+    "15|A1|6": {
+     "root": 6
+    },
+    "15|B0|2": {
+     "root": 4
+    },
+    "15|B0|3": {
+     "root": 4
+    },
+    "15|B0|4": {
+     "root": 4
+    },
+    "15|B0|5": {
+     "root": 2
+    },
+    "15|B0|6": {
+     "root": 2
+    },
+    "15|B1|2": {
+     "root": 8
+    },
+    "15|B1|3": {
+     "root": 8
+    },
+    "15|B1|4": {
+     "root": 6
+    },
+    "15|B1|5": {
+     "root": 4
+    },
+    "15|B1|6": {
+     "root": 2
+    }
+   }
+  }
+ }
+}

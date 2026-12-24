@@ -27,6 +27,10 @@ A cell is one (t, case, L). ASTRA's caps exclude every L from a threshold upward
 
 The task list for t = 12 to 17 goes from 185 cells to 170. Case B0 at t = 16 is unchanged: its L = 10 cell is not excluded in full.
 
+On the exclusion map, the 15 squares these certificates added are ringed (see also [EXCLUSION_LIBRARY.md](../../docs/EXCLUSION_LIBRARY.md)):
+
+![The map with the root-bound caps ringed](../../docs/images/exclusions/root-caps.png)
+
 ## How to check
 
 ```

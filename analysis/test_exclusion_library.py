@@ -74,6 +74,56 @@ class ExclusionLibrary(unittest.TestCase):
         for key, thr in self.events['low-t-certs']['thresholds'].items():
             self.assertLessEqual(thr, claimed[key], key)
 
+    def test_timeline_holds_every_event_and_progress_entry_in_date_order(self):
+        ids = [x['id'] for x in self.data['timeline']]
+        want = [e['id'] for e in self.data['events']] + [p['id'] for p in self.data['progress']]
+        self.assertEqual(sorted(ids), sorted(want))
+        by_id = {e['id']: e for e in self.data['events'] + self.data['progress']}
+        dates = [by_id[i]['date'] for i in ids]
+        self.assertEqual(dates, sorted(dates))
+
+    def test_progress_is_never_an_exclusion(self):
+        """Work in progress sits on blocks that no exclusion covers, except where it names them on purpose."""
+        partial = next(p for p in self.data['progress'] if p['id'] == 'rc-partial')
+        events = [dict(e, cellset=set(e.get('cells', ()))) for e in self.data['events']]
+        for key in partial['cells']:
+            t, q, L = key.split('|')
+            self.assertFalse(any(lib.covers(e, int(t), q, int(L)) for e in events), key)
+
+    def test_sweep_squares_come_from_the_snapshot(self):
+        counts = {p['id']: len(p['cells']) for p in self.data['progress']}
+        self.assertEqual((counts['sweep-1a'], counts['sweep-1b'], counts['sweep-2']), (22, 20, 20))
+        with open(lib.SNAPSHOT, encoding='utf8') as f:
+            snap = json.load(f)
+        for stage in snap['stages'].values():
+            self.assertRegex(stage['tip'], r'^[0-9a-f]{40}$')
+            self.assertTrue(stage['files'])
+
+    def test_cut_footprints_on_the_map(self):
+        cuts = {c['id']: c for c in self.data['cuts']}
+        self.assertEqual(cuts['endpoint-dual']['grid_quadrants'], 140)     # B1: 10 rows x 14 columns
+        self.assertEqual(cuts['astra-moment']['grid_quadrants'], 360)      # L >= 7: 9 columns x 10 rows x 4
+        self.assertEqual(cuts['cube-pair']['grid_quadrants'], 20)          # B1, t 13..17, L 4..7
+        self.assertEqual(cuts['energy-bounds']['grid_quadrants'], 560)
+        self.assertEqual(cuts['tp-fast']['grid_quadrants'], 0)             # no footprint recorded
+
+    def test_cuts_the_proof_search_uses_match_the_docs_table(self):
+        """CUTS_AND_EXCLUSIONS.md lists the cuts that are on by default."""
+        with open(os.path.join(REPO, 'docs', 'CUTS_AND_EXCLUSIONS.md'), encoding='utf-8') as f:
+            doc = f.read()
+        for needle in ('Energy-LP', 'mass-moment prefix prune', 'endpoint-first', 'endpoint-dual',
+                       'forced Q(1) = 0', 'Integer-lattice tail', 'ASTRA exact verifier', 'walk'):
+            self.assertIn(needle, doc)
+        on = {c['id'] for c in self.data['cuts'] if c['on']}
+        self.assertEqual(on, {'energy-bounds', 'leaf-disc', 'astra-moment', 'endpoint-first', 'endpoint-dual',
+                              'phi3', 'lattice-tail', 'astra-exact', 'walk-leftovers'})
+
+    def test_the_dashboard_links_to_the_explorer_twice(self):
+        with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
+            html = f.read()
+        self.assertEqual(html.count('href="exclusion_library.html"'), 2)
+        self.assertTrue(os.path.exists(os.path.join(REPO, 'docs', 'exclusion_library.html')))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -17,6 +17,24 @@ An excluded cell never runs.
 | **ASTRA whole-branch caps** | 78 of 263 tasks at t = 12–17 | `ASTRA_EXCL_L` in `worker.py` | Reviewed by Fable (A.1) |
 | **Root-bound caps** | 15 more tasks at t = 14–17 (93 of 263 in all) | `ROOT_EXCL_L` in `worker.py`, [analysis/root_caps/](../analysis/root_caps/README.md) | Not reviewed (A.13); [review requested from ASTRA](ASTRA_REVIEW_ROOT_CAPS.md) |
 
+### Each whole-cell exclusion on the map
+
+These pictures are from the [exclusion library](EXCLUSION_LIBRARY.md).\
+Blue is certified and reviewed once, amber certified and not reviewed, orange claimed and unproven.\
+The ringed squares are the ones each entry added.
+
+The claimed `L` caps (`CLAIMED`), the only cap at `t` ≤ 11:
+
+![Claimed L caps](images/exclusions/claimed-caps.png)
+
+ASTRA's whole-branch caps (`ASTRA_EXCL_L`):
+
+![ASTRA's caps](images/exclusions/astra-pr7.png)
+
+The 81 certificates for `t` = 2–11, which prove more than the search skips:
+
+![Certificates for t 2 to 11](images/exclusions/low-t-certs.png)
+
 ### Root-bound caps (PR [#146](https://github.com/d-day/pisot-search/pull/146))
 
 These caps remove some of the largest remaining pieces of the search before they run.
@@ -39,6 +57,10 @@ Nothing else on the page changes.
 
 ![Heat map rows t = 13 to 17 with the root-bound caps](images/root_caps_heatmap_after.png)
 
+On the whole map, with the 15 new squares ringed:
+
+![The exclusion map with the root-bound caps ringed](images/exclusions/root-caps.png)
+
 ## Cuts inside the search tree
 
 These prune nodes of `enum_q` or settle survivors.\
@@ -56,5 +78,20 @@ All are on by default.
 | **Direct test of the walk's leftovers** | Settling survivors | Not reviewed (A.9) |
 
 The leaf test with a double-precision discriminant (A.12) also prunes, but it has an open gap from t = 14 on.
+
+### Where the cuts act
+
+A cut removes no whole block, so it has no square of its own.\
+The pictures outline the squares it works on (dashed), from the [exclusion library](EXCLUSION_LIBRARY.md).
+
+Case B1 only (endpoint-first, endpoint-dual and Φ₃ forced Q(1) = 0):
+
+![Cuts on case B1](images/exclusions/cut-b1.png)
+
+L = 7 and above (the mass-moment prefix prune):
+
+![Cuts at L 7 and above](images/exclusions/cut-l7.png)
+
+The energy bounds, the lattice tail and the leaf test act on every square, so they have no picture.
 
 "Reviewed by Fable" means no gap was found, but every item still wants a second reviewer from another model.
