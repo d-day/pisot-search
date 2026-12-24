@@ -6,7 +6,9 @@
 //! verdict as the judge: every node the float solver calls "excluded" or "empty" counts as an exclusion
 //! at once, with no exact check to refuse it.  That is the stricter test: if the search with the exact
 //! judge excludes a unit, every leaf of its tree was first called "excluded" by the float solver, and
-//! the same deterministic search with the float judge excludes the unit too.
+//! the same deterministic search with the float judge excludes the unit too.  (The review found that this
+//! argument does not hold when the two runs build different trees; `unit_test_exact` below therefore also
+//! searches the units of trace 2 with the exact judge.)
 use crate::leaf::*;
 use crate::pat::*;
 use crate::pts::*;
@@ -117,10 +119,10 @@ fn eval_constraint(lf: f64, atoms: &[Atom], x: &[f64]) -> (f64, bool) {
     (val, ok)
 }
 
-fn search_unit(u: &Unit, o: &Own, groups: &[String], maxnodes: usize, a2: Option<i64>) -> Result<bool, String> {
+fn search_unit(u: &Unit, o: &Own, groups: &[String], maxnodes: usize, a2: Option<i64>, judge: Judge) -> Result<bool, String> {
     let cell = Cell::new(u.t, &u.case, u.l, o.mask, u.k)?;
     let mut s = Search::new(cell, o.cls0, groups, maxnodes, None);
-    s.judge = Judge::Float;
+    s.judge = judge;
     let (lo, hi) = match a2 {
         Some(b) => {
             s = s.level2(o.a1, None);
@@ -265,7 +267,7 @@ pub fn unit_test(path: &str, groups: &[String], slice: Option<(usize, usize)>) -
                 return;
             }
             searched.fetch_add(1, Relaxed);
-            match search_unit(u, &o, groups, 200_000, None) {
+            match search_unit(u, &o, groups, 200_000, None, Judge::Float) {
                 Err(e) => {
                     errs.fetch_add(1, Relaxed);
                     println!("search error {} {}", e, u.p);
@@ -340,7 +342,7 @@ pub fn unit_test2(path: &str, groups: &[String], slice: Option<(usize, usize)>) 
                 return;
             }
             searched.fetch_add(1, Relaxed);
-            match search_unit(u, &o, groups, 20_000, Some(a2)) {
+            match search_unit(u, &o, groups, 20_000, Some(a2), Judge::Float) {
                 Err(e) => {
                     errs.fetch_add(1, Relaxed);
                     println!("search error {} {}", e, u.p);
@@ -362,6 +364,96 @@ pub fn unit_test2(path: &str, groups: &[String], slice: Option<(usize, usize)>) 
         bad_search.load(Relaxed)
     );
     bad_id.load(Relaxed) + bad_search.load(Relaxed) == 0
+}
+
+/// H_0 = z^t Q(2 + z + 1/z) = sum_k q_k z^k (z + 1)^(2(t - k)), descending (as in unit_test2).
+fn h_poly(u: &Unit) -> Vec<i128> {
+    let t = u.t;
+    let mut h = vec![0i128; 2 * t + 1];
+    for (kq, &q) in u.q.iter().enumerate() {
+        let mut term = vec![1i128];
+        for _ in 0..2 * (t - kq) {
+            let mut nx = vec![0i128; term.len() + 1];
+            for (i, &c) in term.iter().enumerate() {
+                nx[i] += c;
+                nx[i + 1] += c;
+            }
+            term = nx;
+        }
+        for (i, &c) in term.iter().enumerate() {
+            h[kq + i] += q as i128 * c;
+        }
+    }
+    h
+}
+
+/// The exact judge in the gate.  The tests above run with the float verdict because the exact judge (the checker
+/// of part 1) knows the trace k = 2 only.  This one takes the units of that trace and searches each with
+/// Judge::Exact, at level 1 (its own A_1) and at level 2 (its own A_2): an exclusion now needs a certificate the
+/// exact checker accepted, as in production, and a real unit must still not be excluded.  A node where every
+/// certificate is refused or the search errors out counts as not excluded, so such units are reported apart.
+/// How many units it covers is printed: units1.json has few of trace 2, so this is a narrow test.
+pub fn unit_test_exact(path: &str, groups: &[String], slice: Option<(usize, usize)>) -> bool {
+    let all = load(path, slice);
+    let in_file = all.len();
+    let units: Vec<Unit> = all.into_iter().filter(|u| u.k == certcheck::rootmode::TRACE_K).collect();
+    let n1 = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)); // searched, errors, excluded
+    let n2 = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+    pool().install(|| {
+        units.par_iter().for_each(|u| {
+            let o = own(u);
+            if u.t < 1 || u.t < o.jj.len() + 1 {
+                return;
+            }
+            n1.0.fetch_add(1, Relaxed);
+            match search_unit(u, &o, groups, 200_000, None, Judge::Exact) {
+                Err(e) => {
+                    n1.1.fetch_add(1, Relaxed);
+                    println!("search error {} {}", e, u.p);
+                }
+                Ok(true) => {
+                    n1.2.fetch_add(1, Relaxed);
+                    println!("EXCLUDED A REAL UNIT (exact judge) {} {} L={} mask={} {:?} A1={}", u.p, u.case, u.l, o.mask, o.cls0, o.a1);
+                }
+                Ok(false) => {}
+            }
+            // level 2 at the unit's own A_2, when the identities of unit_test2 hold (that test reports them)
+            if u.t < 2 {
+                return;
+            }
+            let h = h_poly(u);
+            let (a1, a2) = (h[1] as i64, h[2] as i64);
+            let (bmin, bmax) = a2_range(u.t, u.l, a1);
+            if !h.iter().eq(h.iter().rev()) || h[0] != u.l as i128 || a1 != o.a1 || !(bmin <= a2 && a2 <= bmax) {
+                return;
+            }
+            n2.0.fetch_add(1, Relaxed);
+            match search_unit(u, &o, groups, 20_000, Some(a2), Judge::Exact) {
+                Err(e) => {
+                    n2.1.fetch_add(1, Relaxed);
+                    println!("search error {} {}", e, u.p);
+                }
+                Ok(true) => {
+                    n2.2.fetch_add(1, Relaxed);
+                    println!("EXCLUDED A REAL UNIT AT LEVEL 2 (exact judge) {} {} L={} mask={} {:?} A1={} A2={}", u.p, u.case, u.l, o.mask, o.cls0, a1, a2);
+                }
+                Ok(false) => {}
+            }
+        })
+    });
+    println!(
+        "exact-judge units {}: level 1 searched {}, search errors {} (counted as not excluded), real units excluded {}; level 2 searched {}, errors {}, real units excluded {}; trace {} only, {} units in the file",
+        units.len(),
+        n1.0.load(Relaxed),
+        n1.1.load(Relaxed),
+        n1.2.load(Relaxed),
+        n2.0.load(Relaxed),
+        n2.1.load(Relaxed),
+        n2.2.load(Relaxed),
+        certcheck::rootmode::TRACE_K,
+        in_file
+    );
+    n1.2.load(Relaxed) + n2.2.load(Relaxed) == 0
 }
 
 /// unit_test_aux.py: per auxiliary polynomial, the unit's own configuration in the pattern that declares
@@ -590,7 +682,7 @@ pub fn unit_test_aux(path: &str, polys: &[String], sets: &[Vec<String>], maxnode
                     return;
                 }
                 searched.fetch_add(1, Relaxed);
-                match search_unit(u, &o, gs, maxnodes, None) {
+                match search_unit(u, &o, gs, maxnodes, None, Judge::Float) {
                     Err(_) => {
                         undec.fetch_add(1, Relaxed);
                     }
