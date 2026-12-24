@@ -308,6 +308,25 @@ def pick_order(active, start, interleave_t=False):
     return sorted(offsets, key=lambda o: active[(start + o) % n][1])
 
 
+def claim_order_for(pending, name, interleave_t=False, env=None):
+    """PISOT_CLAIM_ORDER: the order this node tries to claim its cells in
+    (claim_order.py). Only called when the setting is not the default `list`."""
+    import claim_order
+    env = os.environ if env is None else env
+    if interleave_t:
+        print(f'PISOT_CLAIM_ORDER={name} ignored: --interleave-t keeps its own order', flush=True)
+        return list(pending)
+    if name not in claim_order.NAMES:
+        raise SystemExit(f'ERROR: PISOT_CLAIM_ORDER={name!r}: use one of {", ".join(claim_order.NAMES)}')
+    nodes = [n for n in env.get('PISOT_CLAIM_NODES', '').split(',') if n]
+    out = claim_order.reorder(pending, name, claim_order.load_costs(BASE),
+                              node=env.get('PISOT_NODE_NAME', ''), nodes=nodes,
+                              run_id=env.get('PISOT_SPECULATIVE_RUN_ID') or env.get('PISOT_JOB_ID', ''))
+    print(f'claim_order={name}: ' + ','.join(f'{c}{t}.{d}.{L}' for c, t, d, L in out[:12])
+          + (' ...' if len(out) > 12 else ''), flush=True)
+    return out
+
+
 def _run_about():
     """cluster/run_about.py: the plain-English description every test run needs."""
     folder = os.path.abspath(os.path.join(BASE, '..', '..', 'cluster'))
@@ -757,6 +776,9 @@ def main():
                              '(see the lines above).')
         print('only_cells=' + ','.join(f'{c}{t}.{d}.{L}' for c, t, d, L in universe)
               + ': every other cell is left pending for other nodes', flush=True)
+    order_name = os.environ.get('PISOT_CLAIM_ORDER', '').strip()
+    if order_name and order_name != 'list':
+        pending[:] = claim_order_for(pending, order_name, args.interleave_t)
     workers = max(1, args.workers)
     # In --s3-queue mode, honor --window so one node doesn't greedily lease all
     # remaining tasks in S3 (32 cores stay saturated by dispatching multiple
