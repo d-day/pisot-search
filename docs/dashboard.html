@@ -78,6 +78,8 @@
 
   .svc-card { margin-bottom: 0; border-top-width: 3px; display: flex; flex-direction: column; }
   .svc-card .svc-metrics { margin-top: auto; }  /* metrics line up across cards whatever the pill rows did */
+  .idle-warn { color: var(--red); font-size: 0.72rem; font-weight: 600; margin: auto 0 6px; }
+  .idle-warn:not(.hidden) + .svc-metrics { margin-top: 0; }  /* the warning sits right above the metrics */
   .svc-card.gcp { border-top-color: var(--gcp); }
   .svc-card.aws { border-top-color: var(--aws); }
   .svc-card.ora { border-top-color: var(--ora); }
@@ -412,6 +414,7 @@
         <span id="gcpCpu" class="mono" style="color:var(--gcp)">—</span>
       </div>
       <div id="gcpNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
+      <div id="gcpIdle" class="idle-warn hidden"></div>
       <div class="svc-metrics">
         <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="gcpNps" class="sm-val">—</div><div id="gcpActNodes" class="sm-sub">—</div></div>
         <div title="Spend this session, with the idle burn rate and session hours below"><div class="sm-lbl">Session Cost</div><div id="gcpCost" class="sm-val">—</div><div id="gcpElapsed" class="sm-sub">—</div></div>
@@ -426,6 +429,7 @@
         <span id="awsCpu" class="mono" style="color:var(--aws)">—</span>
       </div>
       <div id="awsNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
+      <div id="awsIdle" class="idle-warn hidden"></div>
       <div class="svc-metrics">
         <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="awsNps" class="sm-val">—</div><div id="awsActNodes" class="sm-sub">—</div></div>
         <div title="Spend this session, with the idle burn rate and session hours below"><div class="sm-lbl">Session Cost</div><div id="awsCost" class="sm-val">—</div><div id="awsElapsed" class="sm-sub">—</div></div>
@@ -440,6 +444,7 @@
         <span id="oraCpu" class="mono" style="color:var(--ora)">—</span>
       </div>
       <div id="oraNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
+      <div id="oraIdle" class="idle-warn hidden"></div>
       <div class="svc-metrics">
         <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="oraNps" class="sm-val">—</div><div id="oraActNodes" class="sm-sub">—</div></div>
         <div title="Spend this session, with the idle burn rate and session hours below"><div class="sm-lbl">Session Cost</div><div id="oraCost" class="sm-val">—</div><div id="oraElapsed" class="sm-sub">—</div></div>
@@ -454,6 +459,7 @@
         <span id="orbCpu" class="mono" style="color:var(--orb)">—</span>
       </div>
       <div id="orbNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
+      <div id="orbIdle" class="idle-warn hidden"></div>
       <div class="svc-metrics">
         <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="orbNps" class="sm-val">—</div><div id="orbActNodes" class="sm-sub">—</div></div>
         <div title="Spend this session, with the idle burn rate and session hours below"><div class="sm-lbl">Session Cost</div><div id="orbCost" class="sm-val">—</div><div id="orbElapsed" class="sm-sub">—</div></div>
@@ -468,6 +474,7 @@
         <span id="localCpu" class="mono" style="color:var(--local)">—</span>
       </div>
       <div id="localNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
+      <div id="localIdle" class="idle-warn hidden"></div>
       <div class="svc-metrics">
         <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="localNps" class="sm-val">—</div><div id="localActNodes" class="sm-sub">—</div></div>
         <div title="Spend this session, with the idle burn rate and session hours below"><div class="sm-lbl">Session Cost</div><div id="localCost" class="sm-val">—</div><div id="localElapsed" class="sm-sub">—</div></div>
@@ -1159,7 +1166,7 @@ function renderServiceCard(prefix, d) {
     document.getElementById(prefix.toLowerCase() + 'ActNodes').textContent = 'not running';
     document.getElementById(prefix.toLowerCase() + 'Cost').textContent = '$0.00';
     document.getElementById(prefix.toLowerCase() + 'Elapsed').textContent = '—';
-    document.getElementById(prefix.toLowerCase() + 'Elapsed').style.color = '';
+    document.getElementById(prefix.toLowerCase() + 'Idle').classList.add('hidden');
     document.getElementById(prefix.toLowerCase() + 'Total').textContent = '—';
     document.getElementById(prefix.toLowerCase() + 'TotalHours').textContent = '—';
     document.getElementById(prefix.toLowerCase() + 'TotalHours').title = '';
@@ -1190,15 +1197,19 @@ function renderServiceCard(prefix, d) {
   const cumUsd = (d.cum_usd != null) ? d.cum_usd : (d.est_usd || 0);
   const sesUsd = d.est_usd || 0;
   document.getElementById(p + 'Cost').textContent = '$' + sesUsd.toFixed(2);
+  const tasks = live ? (d.active_tasks || []) : [];
   const hourly = live ? feedHourlyUsd(d) : 0;      // a stale feed is not burning now
-  const idle = live && (d.active_nodes || 0) === 0 && hourly > 0;
+  // Idle: up and costing money, but no node searching and no task running. A cluster that is
+  // working through tasks is not idle even when its throughput reads 0 for a moment.
+  const idle = live && (d.active_nodes || 0) === 0 && tasks.length === 0 && hourly > 0;
   const sesHours = d.elapsed_sec != null ? fmtDur(d.elapsed_sec) : '—';
   const totHours = d.cum_elapsed_sec != null ? fmtDur(d.cum_elapsed_sec) : sesHours;
   const elapsedEl = document.getElementById(p + 'Elapsed');
-  elapsedEl.textContent = [hourly > 0 ? (idle ? `⚠ idle $${hourly.toFixed(2)}/h` : `$${hourly.toFixed(2)}/h`) : '',
-                           sesHours].filter(Boolean).join(' · ');
-  elapsedEl.style.color = idle ? 'var(--red)' : '';
-  elapsedEl.title = idle ? 'Nodes are up but doing no work: this is what they cost per hour while idle' : '';
+  elapsedEl.textContent = [hourly > 0 ? `$${hourly.toFixed(2)}/h` : '', sesHours].filter(Boolean).join(' · ');
+  const idleEl = document.getElementById(p + 'Idle');
+  idleEl.classList.toggle('hidden', !idle);
+  idleEl.textContent = idle ? `⚠ idle, costing $${hourly.toFixed(2)}/h` : '';
+  idleEl.title = idle ? 'Nodes are up but doing no work: this is what they cost per hour while idle' : '';
   const billedKey = p === 'ora' ? 'oci' : p;   // the Oracle column's bill is the cloud called oci
   const billedHere = billedNow && billedNow.byKey[billedKey] && billedNow.byKey[billedKey].has ? billedNow.byKey[billedKey] : null;
   document.getElementById(p + 'Total').textContent = '$' + cumUsd.toFixed(2);
@@ -1227,7 +1238,6 @@ function renderServiceCard(prefix, d) {
 
   // Working on: the tasks this cluster is running right now (its own active_tasks), not the
   // finished count, which is one shared ledger copy and reads the same on every cluster.
-  const tasks = live ? (d.active_tasks || []) : [];
   const taskName = a => a.label || `${a.case || ''}${a.t ?? ''} d${a.delta ?? '?'} L${a.L ?? '?'}`;
   const workEl = document.getElementById(p + 'Work'), workSub = document.getElementById(p + 'WorkSub');
   workEl.textContent = !live ? '—' : tasks.length ? `${tasks.length} task${tasks.length === 1 ? '' : 's'}` : 'none';

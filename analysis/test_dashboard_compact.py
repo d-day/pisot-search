@@ -119,17 +119,30 @@ def test_cards_and_bar():
 
 
 def test_idle_and_off():
-    """Idle burn is flagged on the card; the sparkline legend says off for a cluster that is not up."""
+    """The idle warning shows only for a cluster that is up and doing nothing; the sparkline
+    legend says off for a cluster that is not up."""
     stale = _feed(updated_ms=NOW - 600_000, updated_ts=(NOW - 600_000) // 1000)
-    pages = tr.render({'now': NOW, 'gcp': _feed(active_nodes=0)}, {'now': NOW, 'gcp': stale})
+    task = {'label': 'A12 d0 L4', 'case': 'A', 't': 12, 'delta': 0, 'L': 4, 'pct': 40,
+            'done': 4, 'total': 10, 'nodes': 1000}
+    pages = tr.render({'now': NOW, 'gcp': _feed(active_nodes=0, elapsed_sec=750)},
+                      {'now': NOW, 'gcp': _feed(active_nodes=0, active_tasks=[task])},
+                      {'now': NOW, 'gcp': _feed(active_nodes=3)},
+                      {'now': NOW, 'gcp': stale})
     if pages is None:
         return
-    idle, off = pages
-    assert idle['cards']['gcp']['Elapsed'] == '⚠ idle $0.50/h · 2.00h', idle['cards']['gcp']
+    idle, busy_tasks, busy_nodes, off = pages
+    g = idle['cards']['gcp']
+    # Idle: the warning is its own line above the metrics; the cost line keeps the rate and session minutes.
+    assert g['idleShown'] and g['Idle'] == '⚠ idle, costing $0.50/h', g
+    assert g['Elapsed'] == '$0.50/h · 12.5m', g
+    # Up and running tasks (even at 0 throughput for a moment), or searching: not idle.
+    assert not busy_tasks['cards']['gcp']['idleShown'], busy_tasks['cards']['gcp']
+    assert not busy_nodes['cards']['gcp']['idleShown'], busy_nodes['cards']['gcp']
     assert idle['leg'][0] == 'GCP idle' and idle['leg'][1] == 'AWS off', idle['leg']
-    assert off['cards']['gcp']['Elapsed'] == '2.00h', 'a stale feed is not burning now'
+    assert not off['cards']['gcp']['idleShown'] and off['cards']['gcp']['Elapsed'] == '2.00h', 'a stale feed is not burning now'
+    assert not idle['cards']['aws']['idleShown'], 'no feed, no warning'
     assert off['leg'][0] == 'GCP off' and off['leg'][1] == 'AWS off', off['leg']
-    print('[ok] idle burn flagged on the card; sparkline legend says off, not idle, for a cluster that is down')
+    print('[ok] idle warning only when up with no work; session time in minutes; legend says off for a cluster that is down')
 
 
 def test_oracle_burst_nodes_have_pills():
