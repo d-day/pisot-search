@@ -24,9 +24,13 @@ an atomic timeout, and only the `no_progress` counter goes up.  Such a stop
 that did produce Q lines or survivors is an anomaly: it is printed and the
 cell is no longer mirrored.
 
-The writes are synchronous, in the worker's dispatch thread (about four S3
-calls per piece, seconds each on the aws CLI path).  Timings from a mirrored
-run are therefore slower and not representative.
+The writes are synchronous, in the worker's dispatch loop: about 3 S3 calls
+per piece (two data files and the commit record, plus roots.json once per
+cell), about 1 s each on the aws CLI path, and a cell has hundreds of pieces.
+So a mirrored run should name few cells (test.sh --cells), and its timings
+are slower and not representative.  A stuck S3 call blocks the loop for up to
+piece_store's retry limit (3 tries, with aws CLI timeouts of 120-300 s each,
+so several minutes) before it fails and the mirror switches itself off.
 """
 import atexit, gzip, json, os, sys, time, uuid
 
