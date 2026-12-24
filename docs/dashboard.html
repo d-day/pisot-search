@@ -2738,6 +2738,8 @@ function mergeFeeds(feeds, svc, tagPrefix) {
     hourly_usd: live.reduce((s, x) => s + feedHourlyUsd(x.data), 0) || null,
     est_usd: valid.reduce((s, x) => s + (x.data.est_usd || 0), 0),
     cum_elapsed_sec: Math.max(0, ...valid.map(x => x.data.cum_elapsed_sec ?? x.data.elapsed_sec ?? 0)),
+    // The card's session hours: the longest session among the nodes.
+    elapsed_sec: Math.max(0, ...valid.map(x => x.data.elapsed_sec || 0)),
     coverage_by_t: [...covMap.values()],
     coverage_cells: valid.flatMap(x => (x.data.coverage_cells || []).map(c => ({ ...c, svcTag: x.tag }))),
     _feeds: valid,
