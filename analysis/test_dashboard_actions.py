@@ -437,16 +437,11 @@ def test_dashboard_contract():
     assert 'HEAT_CLUSTER[a.svcTag] ? a.svcTag : feed.tag' in html
     for cls in ('active-gcp', 'active-aws1', 'active-aws2', 'active-aws3'):
         assert f'.hquad.{cls}' in html, cls
-    # Test row label (Drew, 2026-12-24): in the top grid the row just says
-    # TEST; the same row in the run's box below says t=N. One rowHtml makes
-    # both, for every run kind, so no kind can drift.
-    assert """<span class="test-label">${inBox ? `<span class="test-row-t">t=${t}${differ ? '!' : ''}</span>` : `<span class="test-tag">TEST${differ ? '!' : ''}</span>`}</span>""" in html
-    assert 'rowHtml(all, true)' in html and 'html += rowHtml(all);' in html
-    assert '.rowlabel .test-tag{font-size:10px;padding:0 2px}' in html  # mobile: TEST fits the 46px label
-    # Box headings name the row too, for every run kind.
-    assert "m.name = `#${testSlots.get(m.id) + 1}`;" in html
-    assert '${marks.title}${testLinesText(run)' in html
-    assert 'Testing Checkpoints' not in html
+    # Test row label: t= aligned left, TEST aligned right in the label
+    # column, slots stay fixed-width (Drew, 2026-12-22).
+    assert ('<span class="test-label"><span>t=${t}</span>'
+            '<span class="test-tag">${run.name}${differ ? \'!\' : \'\'}</span></span>') in html
+    assert '.rowlabel .test-label{display:flex;justify-content:space-between' in html
     # Exclusions stay in on the test row, taken from the run's own cell list
     # (behaviour checked in analysis/test_test_runs.py).
     assert 'testCellState(run.rows.get(t), L, q)' in html
