@@ -149,6 +149,27 @@ Until they are settled, the results here should not be treated as proven.
    - **Not reviewed:** `certcheck` itself (needs ASTRA), the argument that known splits cannot lose
      an exclusion (it concerns finding exclusions, not soundness), `collect.py`, leaf-mode coverage.
 
+## Where this stands on the exclusion map
+
+The Rust search adds no exclusion of its own to the map.
+
+It closes branches that the Python search also closes, in fewer levels: `t` = 14, `A0`, `L` = 5, `A_1` = 28 closes at level 1 where the Python search needed level 2.
+
+Open point 1 above says the Rust search "excludes more"; the example it gives is closed by both, so read it as "faster".
+
+The sweep stages aim the Rust search at more blocks, and none of it is an exclusion yet: no claim is built from it.\
+The pictures come from [EXCLUSION_LIBRARY.md](../../docs/EXCLUSION_LIBRARY.md) (stripes and dots mark work in progress).
+
+Sweep stage 1a, the nearly closed squares and level 2 at `t` = 14:
+
+![Sweep stage 1a](../../docs/images/exclusions/sweep-1a.png)
+
+Sweep stage 1b, `t` = 15 at `L` = 2 to 6:
+
+![Sweep stage 1b](../../docs/images/exclusions/sweep-1b.png)
+
+The stage branches (`runs/sweep-*`) are never merged, so their squares are recorded in `analysis/exclusion_library/sweep_snapshot.json`.
+
 ## Running it under the harness (program job)
 
 This is how to run the search as a job on a cloud node, so the run is recorded.

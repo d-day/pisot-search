@@ -54,6 +54,12 @@ The README's count of 21 also holds t = 14, L = 7, A0 (one branch left, closed o
 *The page's own drawing with no live data (every quadrant pending).
 Pink outline: closed by the certificates, unreviewed.*
 
+On the exclusion map ([EXCLUSION_LIBRARY.md](../../docs/EXCLUSION_LIBRARY.md)), purple squares are the blocks this run closes beyond today's caps, and pink stripes are the blocks it cut down without closing:
+
+![The proposed exclusions, ringed](../../docs/images/exclusions/root-coord.png)
+
+![Blocks cut down but not closed, ringed](../../docs/images/exclusions/rc-partial.png)
+
 - Derivation: [DERIVATION2.md](DERIVATION2.md). Every new step is marked; section 15 lists what is not rigorous.
 - Checker: [certify2.py](certify2.py) (exact rationals, outward-rounded logarithms, standard library only) and [recheck.py](recheck.py), which runs it over a folder.
 - Results: [certs/](certs/) (claims, tables, logs, picture: [certs/heatmap_new_exclusions.png](certs/heatmap_new_exclusions.png)). The certificate files are large; section 4 says where they are.
