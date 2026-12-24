@@ -14,7 +14,7 @@
 set -u
 export PATH="$HOME/google-cloud-sdk/bin:$HOME/.local/bin:$PATH"
 CONF="${PISOT_BILLED_ENV:-$HOME/.config/pisot/billed.env}"
-[ -f "$CONF" ] && . "$CONF"
+if [ -f "$CONF" ]; then set -a; . "$CONF"; set +a; fi
 : "${BILLED_PUBLISH_URI:?set BILLED_PUBLISH_URI in $CONF}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 args=(--publish "$BILLED_PUBLISH_URI" --run)
