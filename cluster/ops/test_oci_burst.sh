@@ -33,6 +33,7 @@ case "\$*" in
   *"compute image list"*) echo ocid1.image.test ;;
   *"compute instance launch"*)
      n="\$(arg --display-name "\$@")"
+     if [ -s "$T/limitmax" ] && [ "\$(arg --shape-config "\$@" | sed -E 's/.*"ocpus":([0-9]+).*/\\1/')" -gt "\$(cat "$T/limitmax")" ]; then echo '"code": "LimitExceeded", "message": "Your resource creation limit has been reached. please upgrade to a Pay As You Go"' >&2; exit 1; fi
      if grep -qx "\$n" "$T/hardfail"; then echo "ServiceError: NotAuthorizedOrNotFound" >&2; exit 1; fi
      if grep -qx "\$n" "$T/capfail"; then echo "ServiceError: Out of host capacity." >&2; exit 1; fi
      echo "\$n" >> "$T/launched"; echo "ocid1.instance.\$n" ;;
@@ -116,7 +117,7 @@ check "go without --yes launches nothing"       not_logged 'instance launch'
 echo pisot-oci-e3-ad2 > "$T/capfail"; : > "$LOG"
 out="$(burst --conf "$T/burst.conf" go --yes)"; echo "$out" | tail -4
 check "go launches the other 7 nodes"           test "$(count_log 'compute instance launch')" = 8   # 8 attempts, one fails
-check "go reports 7 created, 1 skipped"         grep -q 'created 7, kept 0, skipped for capacity 1' <<<"$out"
+check "go reports 7 created, 1 skipped"         grep -q -E 'created 7 .*, kept 0, skipped for capacity 1' <<<"$out"
 check "a capacity failure leaves no cluster file" test ! -e "$T/ops/clusters/oci-e3-ad2.env"
 check "go keeps the cluster files of the others" test "$(nfiles)" = 7
 check "E5 launched with the quota size"         logged 'shape VM.Standard.E5.Flex --shape-config {"ocpus":13,"memoryInGBs":26}'
@@ -160,5 +161,30 @@ out="$(burst --conf "$T/burst.conf" teardown --yes)"
 check "teardown tears down every burst node"    test "$(wc -l < "$T/teardown.log")" = 7
 check "teardown removes the cluster files"      test "$(nfiles)" = 0
 check "teardown leaves the template alone"      test -e "$T/ops/clusters/t-template.env"
+
+# --- an account that rejects big sizes (LimitExceeded) is retried smaller ---
+echo 'PISOT_S3_QUEUE=s3://bkt/queue/q12' >> "$T/ops/clusters/t-template.env"
+conf "$T/burstnoshrink.conf" "BURST_SHRINK=0"
+: > "$T/launched"; : > "$T/capfail"; : > "$T/hardfail"; echo 8 > "$T/limitmax"; : > "$LOG"
+out="$(burst --conf "$T/burstnoshrink.conf" go --yes)"
+check "BURST_SHRINK=0 makes one attempt per node and creates none" test "$(count_log 'compute instance launch')" = 8
+check "with shrinking off, rejected nodes are skipped"       grep -q 'created 0 .*skipped for capacity 8' <<<"$out"
+check "rejected nodes leave no cluster file"                 test "$(nfiles)" = 0
+: > "$LOG"
+out="$(burst --conf "$T/burst.conf" go --yes)"; echo "$out" | tail -5
+check "a rejected size is retried smaller until accepted"    logged '"ocpus":8,"memoryInGBs":16'
+check "the larger sizes were tried first"                    logged '"ocpus":12,"memoryInGBs":24'
+check "all 8 nodes end at the accepted size (64 OCPU)"       grep -q 'created 8 (64 OCPU, about \$1.124/h)' <<<"$out"
+check "go says the larger sizes need a pay-as-you-go upgrade" grep -q 'pay-as-you-go upgrade' <<<"$out"
+check "go reports the planned size for a shrunk node"        grep -q 'oci-e5-ad1: 8 OCPU, \$0.136/h (planned 13' <<<"$out"
+F="$T/ops/clusters/oci-e5-ad1.env"
+check "the cluster file records the accepted size"           grep -qx 'OCI_OCPUS=8' "$F"
+check "the cluster file records the rate for that size"      grep -qx 'PISOT_HOURLY_USD=0.136' "$F"
+burst --conf "$T/burst.conf" teardown --yes >/dev/null; : > "$T/launched"
+echo 0 > "$T/limitmax"; : > "$LOG"
+out="$(burst --conf "$T/burst.conf" go --yes)"
+check "if no size is accepted, every node is skipped"        grep -q 'created 0 .*skipped for capacity 8' <<<"$out"
+check "and no cluster file is left"                          test "$(nfiles)" = 0
+: > "$T/limitmax"
 
 echo "$PASS passed, $FAIL failed"; [ "$FAIL" = 0 ]

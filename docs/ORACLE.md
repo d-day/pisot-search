@@ -77,6 +77,7 @@ A one-time burst spends a fixed credit, such as the $300 trial, on as many x86 n
 * **Preference order:** `BURST_PREFS` lists shapes, newest first by default (E5, E3, Standard3). Each shape takes the free quota of every availability domain, up to `BURST_MAX_NODES`.
 * **Plan:** `bash cluster/ops/oci_burst.sh` prints the nodes, the list-price cost per hour and how long the budget lasts. It creates nothing and writes no files.
 * **Go:** `oci_burst.sh go` asks you to type `burst`, then runs the ordinary `deploy.sh` for each node. A node Oracle has no capacity for is skipped and reported. Any other launch error stops the run.
+* **Smaller sizes:** an account that is not on pay-as-you-go can get `LimitExceeded` for a size the limits list shows as free. `go` then retries the node smaller (`BURST_SHRINK_STEPS`, on by default) until Oracle accepts one, and reports the planned and accepted sizes. A rejected launch creates nothing and costs nothing.
 * **Held nodes:** burst nodes are created held (`PISOT_HOLD=1`) and bill from creation. `release.sh <node>` starts the work.
 * **Budget guard:** each node gets its share of the budget as `PISOT_BUDGET_USD`, so the node's own guard stops it at that point.
 * **Status and teardown:** `oci_burst.sh status` estimates the spend from creation times, and `oci_burst.sh teardown` deletes every burst node, saving each one's data first.

@@ -24,3 +24,7 @@ BURST_MEM_PER_OCPU=2
 BURST_BOOT_GB=50
 #BURST_PROFILE=DEFAULT
 #BURST_ARCHIVE_DIR=/home/you/pisot-archives
+# 1 = when Oracle answers LimitExceeded for a size, retry smaller until it accepts one (an account
+# that is not on pay-as-you-go can be refused sizes its limits list shows as free).
+#BURST_SHRINK=1
+#BURST_SHRINK_STEPS="14 12 10 8 6 4 2 1"
