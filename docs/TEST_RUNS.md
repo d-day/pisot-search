@@ -391,9 +391,9 @@ on the node from the run's commit:
   Later runs reuse the build.
 * **The build tools** `m4`, `gcc`, `make` and `curl` must be on the node before the run.\
   Install them once as a user with `sudo`: `sudo apt-get install -y m4 gcc make curl`.\
-  The service user has no `sudo` on the cloud nodes, so `rust/build.sh` cannot add them there (it tries only for `m4`).\
-  A build that lacks them fails, and the run's log then names the missing programs.\
-  `cluster/node/bootstrap.sh` installs `gcc`, `m4` and `curl` on a new node; `make` is not in its list, and the GMP build needs it.
+  The service user has no `sudo` on the cloud nodes, so the build cannot add them.\
+  A failed build names the missing programs in the run's log.\
+  `cluster/node/bootstrap.sh` installs `gcc`, `m4` and `curl`, not `make`.
 * **A refused run is tried again by the service.**\
   The run exits when it refuses a folder or fails to build, and systemd starts it again until it gives up ("start request repeated too quickly").\
   Fix the cause, then reset it: `sudo systemctl reset-failed pisot-node; sudo systemctl start pisot-node`.
