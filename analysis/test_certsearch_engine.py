@@ -269,6 +269,18 @@ class OpsScripts(unittest.TestCase):
         self.assertIn('certsearch.sha256', text)
         self.assertIn("|| exit 1", text.split('gzip -c "$BIN"')[1].splitlines()[0])
 
+    def test_deploy_finds_the_ops_folder_where_q_sh_caches_the_address(self):
+        text = self.read(os.path.join(REPO, 'rust', 'certsearch', 'deploy.sh'))
+        m = re.search(r'OPSDIR="\$\(dirname "\$\(dirname "\$here"\)"\)/([^"]+)"', text)
+        self.assertIsNotNone(m, 'deploy.sh does not set OPSDIR from the repo root')
+        ops = os.path.join(REPO, *m.group(1).split('/'))
+        self.assertTrue(os.path.isfile(os.path.join(ops, 'q.sh')), ops)       # the folder q.sh lives in, which writes .addr_*
+        self.assertEqual(os.path.realpath(ops), os.path.realpath(OPS))
+
+    def test_the_node_address_cache_is_ignored_by_git(self):
+        p = subprocess.run(['git', 'check-ignore', '-q', os.path.join(OPS, '.addr_some-cluster')], cwd=REPO)
+        self.assertEqual(p.returncode, 0, 'ops/.addr_<cluster> (login name and IP) is not in .gitignore')
+
     def test_the_checker_is_not_routed_through_the_engine(self):
         for name in ('fin.sh', 'fin2.sh', 'close.sh'):
             self.assertIn('python3 recheck.py', self.read(os.path.join(OPS, name)), name)

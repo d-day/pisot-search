@@ -47,3 +47,6 @@ speculative/
 
 # Rust build folders (rust/build.sh builds outside the repository; a by-hand cargo build lands here)
 rust/*/target/
+
+# Node address cache that analysis/root_coordinate_cuts/ops/q.sh writes (login name and IP): never commit
+.addr_*
