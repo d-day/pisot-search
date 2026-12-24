@@ -97,8 +97,12 @@ The credentials checklist PR has each step in detail, with a check script.
 
 This is how Oracle machines appear on the dashboard.
 
-* **ORA column:** shows `status_oci_prod.json` and `status_oci_free_a1.json`, the object names in the two example files.\
-  Another node needs its feed added to `DEFAULT_ORA_LIST` in `docs/dashboard.html`.
+* **ORA column:** shows five nodes, each with a pill: `E5`, `E3` and `S3` (the burst nodes) and `1` and `A1` (the two example files).\
+  The burst feeds are `status_oci_e5_ad1.json`, `status_oci_e3_ad1.json` and `status_oci_s3_ad1.json`.\
+  The trial account has room for about one node of each family, so only availability domain 1 is listed.\
+  A node in another domain, or a new node, needs its feed added to `DEFAULT_ORA_LIST` in `docs/dashboard.html`.
+* **Pill:** a pill reads `off` until its node publishes, then shows its vCPUs and CPU, for example `E5 4c 100%`.
+* **Cost:** the column's cost figure is modelled from each node's hourly rate.
 * **Orchestrator bar:** shows the orchestrator itself, above the provider columns.
 
 ## Tests
