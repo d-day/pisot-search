@@ -130,8 +130,18 @@ def test_oracle_burst_nodes_have_pills():
     print('[ok] the ORA column has a pill for the E5, E3 and Standard3 burst nodes')
 
 
+def test_github_button():
+    with open(HTML, encoding='utf-8') as f:
+        html = f.read()
+    head = html[html.index('<header>'):html.index('</header>')]
+    assert 'href="https://github.com/d-day/pisot-search"' in head, 'GitHub button in the header'
+    assert 'rel="noopener noreferrer"' in head and 'target="_blank"' in head
+    print('[ok] the header has a button to the GitHub repository')
+
+
 if __name__ == '__main__':
     test_short_counts()
+    test_github_button()
     test_four_columns()
     test_cards_and_bar()
     test_feed_names_match_the_ops_examples()
