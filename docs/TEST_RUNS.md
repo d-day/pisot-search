@@ -499,6 +499,44 @@ undecided spots and % work the same way.
 * The row goes away 30 s after the last cell finishes, or as soon as no node is working on
   the run (failed, stopped, offline).
 
+### The shared visuals
+
+This section says what every test run shows on the dashboard, and when a run may leave a mark out.\
+It exists so that a new kind of run looks like the others, and so that a mark is left out for a reason, not by habit.
+
+Every run shows these, whatever it tests:
+
+* **A row for each t:** its own cells on the grid, in its color with its `TEST` tag, drawn by the same code as the proof's rows.
+* **A box:** what kind of test it is, what it is for (`‹ about`), who started it and when it began.
+* **Cell colors:** active in the color of the node working on it, done in green, failed in red, and faint where the run has no cell.
+* **Nothing counted as proof:** its totals stay out of the proof's.
+
+Some marks depend on how the work is run.\
+Each one has a rule.
+
+* **Node action marks (the "work pills"):** the small marks beside a t row that show what each node is doing, such as a claim, a steal or a split.\
+  A run shows them only when it shares its work over several nodes, because only then is there something to tell apart.\
+  A run on one node shows none: the cell already has that node's color.\
+  A program job (`docs/JOBS.md`) runs on one node by definition, so it shows none.
+* **Event counts:** the counts of those events under the box.\
+  They follow the action marks: no marks, no counts.
+* **Progress of a cell:** its bar, its percentage and its `n/m` count.\
+  A run shows one only for a cell whose progress it measures.\
+  Work that covers all the cells at once, such as an exact re-check of a whole folder, has one progress: it is drawn once, as one row in the task list.\
+  The cells stay lit on the grid.\
+  A program says so by listing those cells as `shared_cells` in `stages.json`.\
+  The same bar repeated on every cell counts as a bar the run does not measure, and must not be drawn.
+* **Survivor and pisot marks:** shown only by a run that searches or checks survivors.
+
+A kind of run may leave out another shared mark only if this section says so, with the reason.\
+A new omission changes this section, so say so in the pull request.
+
+Where the page does not follow these rules yet:
+
+* **One-node runs of other kinds:** the page hides the action marks for a program run only.\
+  Any other run shows a mark for each live node, including a run on a single node.
+* **Wording in a program run's cell detail:** the line under the grid counts `subtasks`, where the task list says `steps`.
+
 ### The local PC
 
 The local node is drawn as `LOCAL`, in violet, with its own card, sparkline and event marker.
