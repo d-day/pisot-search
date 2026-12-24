@@ -2,7 +2,8 @@
 
 This page lists every time the project produced an exclusion, and shows them on the dashboard's coverage map.\
 An exclusion is a proof, or a claim, that a block of the search holds no Pisot polynomial of trace −2.\
-The search then need not look there.\
+The search then need not look there.
+
 The interactive version is [exclusion_library.html](exclusion_library.html).\
 Open it from a checkout in any browser.
 

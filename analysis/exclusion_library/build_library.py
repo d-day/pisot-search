@@ -298,7 +298,7 @@ def main(argv):
             if not os.path.exists(path):
                 return None
             with open(path, encoding='utf8', newline='') as f:
-                return f.read()
+                return f.read().replace('\r\n', '\n')      # a Windows checkout may add CR
         stale = [p for p, want in ((OUT_JSON, as_json), (OUT_HTML, as_html)) if current(p) != want]
         for p in stale:
             print('stale:', os.path.relpath(p, REPO))
