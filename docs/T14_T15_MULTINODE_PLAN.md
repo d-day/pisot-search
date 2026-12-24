@@ -65,7 +65,7 @@ A stage that fails its gate stops the plan.
 
 | Stage | What | Nodes | Estimate |
 |---|---|---|---|
-| 0. Independent recheck | Check the saved t=15 certificates again on a node that did not search them | 1 | about 15 minutes, under $1 |
+| 0. Recheck | Check the saved t=15 certificates again, where the files already are | 1 | about 15 minutes, under $1 |
 | 1. Pilot, then completion | Gate, then one pilot cell, then the nearly closed squares, t=15 at L = 2 to 6, and level 2 at t=14 | 1 | 3 to 6 node-hours, about $3 to $5 |
 | 2. Polynomial-set sweep | The sets below, over all t=14 and t=15 survivors | 3 to 4 | 6 to 15 node-hours, about $5 to $12 |
 
@@ -74,16 +74,23 @@ A stage that fails its gate stops the plan.
   If the gate fails, the cost at risk is the sweep's $5 to $12.
 * **The recheck of t=14** already passed on 2026-12-24 with both checkers, so it is not repeated here.
 
-### Stage 0: independent recheck of t=15
+### Stage 0: recheck of t=15, with the data left where it is
 
-An independent recheck uses a node that did not make the certificates.\
-It shows that the files pass again away from the machine that wrote them.\
-It changes no result and counts toward nothing.
+A recheck verifies saved certificate files again with the exact checker.\
+It changes no result and counts toward nothing.\
+The files are large, so no step here sends them through the owner's laptop (see "Where the data lives").
 
-* **Input:** the t=15 folder of the west2 archive, checked against its recorded sha256 before and after copying.
-* **Node:** aws-east1, so that no node checks its own search.
-* **Command:** `./test.sh aws-east1 start --recheck <folder> ...`, then `wait`, then `end`.\
-  The folder is staged under `$DATA/recheck_inputs/` first, which moves about 400 MB and needs its own approval.
+* **Input:** the t=15 folder on the node that made it, aws-west2, if it is still there.\
+  It is copied inside that node into `$DATA/recheck_inputs/`, which sends nothing over the network.
+* **Tie to the archive:** the run records the name, size and sha256 of every input file in `inputs.txt`.\
+  These are compared with the same files in the WSL archive.\
+  That comparison reads the archive on the laptop and sends nothing out.
+* **Command:** `./test.sh aws-west2 start --recheck <folder> ...`, then `wait`, then `end`.\
+  The copy inside the node needs its own approval.
+* **If the folder is gone or does not match the archive:** copy it from another node through S3, never up from the laptop, and ask first.
+* **A different node** is a mild extra, not a requirement.\
+  It guards against faults local to one machine, such as a bad disk or an edited checker.\
+  The hashes of the files and of `certify2.py` are the main protection.
 * **Second opinion:** the Rust checker on the same folder, with `--certs`.
 * **Checker of record:** `certify2.py`.\
   The Rust checker is faster and has been reviewed once, not independently.
@@ -94,7 +101,7 @@ A pilot is one small run that proves the setup before the big one.\
 The gate is the Rust search's own self-check against the exact judge.
 
 1. **Gate** on the exact commit and binary, with and without `CERTSEARCH_SEED=0`.
-2. **Pilot:** one cell, then the `certify2.py` recheck of its output on a different node.
+2. **Pilot:** one cell, then the `certify2.py` recheck of its output, on a different node if one is free.
 3. **Completion, in this order:**
    * t=15, L=7: 10 branches left (A0 7, A1 1, B0 2).
    * t=14, L=7, A0: A_1 = 46, closed so far only with the baseline's certificate.
@@ -140,7 +147,9 @@ It matters because a wrong exclusion that arrives fast is worse than a right one
   Whole-window jobs left serial tails, so the shards are small.
 * **Dashboard:** each job appears as its own test-run box.\
   The program writes `run.json`, `stages.json` and `results.jsonl` itself, as `docs/JOBS.md` describes, so its cells fill in.
-* **Merge:** sync each job's `out/` folder from S3 into one folder per t, run `collect.py`, then recheck the union on a node that did not search it.
+* **Merge:** each job's `out/` folder is copied to S3 by the harness.\
+  A node pulls them from S3 into one folder per t, runs `collect.py`, and rechecks the union there.\
+  Nothing is merged on the laptop.
 * **What is pinned for reproducibility:**
   * the `runs/<id>` commit
   * the binary's sha256
@@ -148,6 +157,27 @@ It matters because a wrong exclusion that arrives fast is worse than a right one
   * the numpy and scipy versions
   * every `CERTSEARCH_*` switch
   * the set list, the node cap and the hash of the windows file
+
+## Where the data lives
+
+The certificate files are large, and the owner's internet upload is slow.\
+So the plan keeps the data in the cloud and moves only small reports to the laptop.
+
+| What | Size | Where it is |
+|---|---|---|
+| all certificate files from the t=14 to t=17 runs | about 5.8 GB raw, 2.3 GB packed | node disks and WSL archives |
+| t=14 archive (gcs-cent1) | 1,018 MB | WSL archive |
+| t=15 and t=16, L = 9, 8, 7 archive (aws-west2) | 385 MB | WSL archive |
+| t=16, L = 11, 10 and t=17, L = 8 archive (aws-east1) | 249 MB | WSL archive |
+| t=17, L = 11, 10, 9, 7 archive (aws-east2) | 174 MB | WSL archive |
+
+* **Rule:** no step sends certificate files up from the laptop or pulls a whole `out/` folder down to it.
+* **Run checks where the files are,** tied to the archive by the sha256 of each file.
+* **If files must move between nodes,** they go through S3.\
+  A transfer inside AWS costs about $0.02 per GB between regions, and from AWS to Google about $0.09 per GB (rough figures, not checked against current prices).
+* **Merges and rechecks run on a node.**
+* **Only these come back to the laptop:** `report.md`, `recheck_result.json`, `stages.json` and `run.json`.
+* **Each proposal says in advance** how much data a step would send or fetch through the laptop.
 
 ## What has to be built first
 
@@ -200,3 +230,5 @@ Stages 0 and 1 do not depend on it.
 * the Rust source and the mathematics
 * every cost and time figure, which is an estimate
 * whether `test.sh` accepts a node that has `PISOT_JOBS` set
+* whether the original certificate folders are still on the stopped nodes, which needs a node to be powered on to see
+* whether the nodes' S3 access allows copies from one node to another
