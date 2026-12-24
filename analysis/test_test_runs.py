@@ -895,6 +895,39 @@ def test_the_frozen_mark_is_only_for_runs_whose_count_moves_inside_a_step():
     print('[ok] dashboard: the frozen mark shows for a search and a checker run, not for a program run, a certificate check or a recheck')
 
 
+def test_a_run_can_say_what_it_shows_and_the_page_ignores_what_it_cannot_read():
+    """`shows` in a run's stages.json (docs/TEST_RUNS.md) overrides the page's table line for its `work`; a key the
+    page does not know, or a value that is not true or false, changes nothing."""
+    cells = [('A', 14, 0, 7), ('B', 14, 1, 7)]
+    base = {'work': 'survivors', 'total': 4, 'cells': 2, 'cells_done': 0, 'result': 'running'}
+
+    def box(shows, polls=1):
+        with ProofDir() as tmp:
+            n = Node(tmp, 'n1', cells, run='prog')
+            n.write_run(work='survivors', kind='verification')
+            for c in cells:
+                n.working(c, done=2, left=4)
+            st = dict(base) if shows is None else dict(base, shows=shows)
+            with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+                json.dump(st, f)
+            ticks = [NOW + i * 5000 for i in range(polls)]
+            pages = render(*[{'now': t, 'gcp': n.feed(t)} for t in ticks])
+            return None if pages is None else pages[-1]['boxes'][0]['html']
+
+    plain = box(None)
+    if plain is None:
+        return
+    assert 'event-key' in plain, plain                           # a checker run shows its event counts
+    assert 'event-key' not in box({'event_key': False}), 'a run that says it has no event counts shows none'
+    assert '🧊' in box(None, polls=135) and '🧊' not in box({'frozen_mark': False}, polls=135), \
+        'a run that says its count does not move inside a step loses the frozen mark that the table gives a checker run'
+    # nothing the page cannot read changes anything: not a string, not a number, not an unknown key, not the title
+    junk = {'event_key': 'no', 'frozen_mark': 1, 'action_marks': None, 'bogus': False, 'title': 'Hacked', 'counts_steps': [True]}
+    assert box(junk) == plain, 'unreadable `shows` values must be ignored'
+    assert box('event_key') == plain and box([False]) == plain, '`shows` that is not an object must be ignored'
+    print('[ok] dashboard: a run can say what it shows; unreadable values are ignored')
+
+
 def test_dashboard_draws_a_recheck_run():
     """An exact recheck (recheck_run.py): its own totals box, not the survivors box; a cell with a failed
     group has no results row yet is drawn red; the verdict comes only from `result`."""

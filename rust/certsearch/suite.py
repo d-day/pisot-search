@@ -98,6 +98,12 @@ class Step:
         self.mkdir = mkdir
 
 
+# Which of a search's marks this run shows on the dashboard (docs/TEST_RUNS.md, "The shared visuals"), written into
+# stages.json as `shows`. A program has long steps, runs on one node and counts steps and whole cells.
+SHOWS = {'action_marks': False, 'event_key': False, 'frozen_mark': False, 'peak_band': False, 'survivor_marks': False,
+         'counts_steps': True}
+
+
 def eta_left(took, left, running_sec):
     """Seconds still to go, or 0 for no estimate (the page then says "so far"). Each step left is taken to last as
     long as the average of the steps that ran. A step that has already run longer than that average is not an
@@ -579,7 +585,7 @@ class Feed:
             write_json(os.path.join(self.dir, 'stages.json'), {
                 'work': 'program', 'total': len(self.steps), 'done': len(fin), 'failed': len(bad_steps),
                 'failed_steps': bad_steps[:20], 'failed_cells': failed_cells, 'cells': len(self.cells), 'cells_done': cells_done,
-                'shared_cells': ['%s|%d|%d|%d' % c for c in self.shared_cells],
+                'shared_cells': ['%s|%d|%d|%d' % c for c in self.shared_cells], 'shows': SHOWS,
                 'now': self.now, 'now_sec': now_sec,
                 'sec': round(now - self.t0, 1), 'eta_sec': eta_left(took, left, now_sec),
                 'result': self.result})
