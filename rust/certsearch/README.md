@@ -274,6 +274,65 @@ The two windows here are the hard end of the range, so no better estimate than "
 That is why the example uses `--step-min 120`.\
 Tests: `python3 -m unittest analysis.test_certsearch_parity` (stand-in binary, no toolchain; the root step runs through the real driver).
 
+### The fin run (`--suites fin`)
+
+This is what `ops/fin.sh` does for t=14 after a root search, as a program job with a time limit and dashboard cells.\
+It retries what the search could not close and then runs the exact check over everything.\
+It is not in the default suites, so start it on its own:
+
+```
+python3 cluster/ops/job.py start certsearch-fin-1 --code runs/certsearch-fin-1 \
+    --workdir rust/certsearch --program "suite.py {out} --workers {workers} --suites fin \
+    --results RESULTS_DIR --windows WINDOWS_FILE --limit-min 60" \
+    --what "..." --learn "..." --series "..."
+```
+
+`RESULTS_DIR` is the folder of a finished t=14 root search on the node and `WINDOWS_FILE` is its windows file.\
+The run copies the folder into its own output and works on the copy, so the original and its archive are never changed.
+
+The steps, one after another:
+
+- `selftest`: the binary's own selftest (not run with `--engine python`, which uses no binary).
+- `fin-prepare`: copies the results, copies one `rootgen.py`, `certify2.py` and `recheck.py`, and checks the engine.
+- `fin-redo`: re-runs the jobs whose result records a crash (`gen/redo_errors.py`).
+- `fin-fallback`: retries each survivor on its own with smaller and larger polynomial sets.
+- `fin-push`: retries the survivors of L at or above `--lmin` (default 7) with the three sets of `fin.sh` and a larger node limit; `--sets -` skips it.
+- `fin-claims`: removes cut-off files, then `gen/collect.py` writes the claim records.
+- `fin-check`: `recheck.py`, which is `certify2.py` (exact rationals, outward-rounded intervals, series tail bounds), on every certificate and claim of the copy, including the ones the original run made.
+
+**The time limit.**\
+`--limit-min` (default 60) is shared by `fin-redo`, `fin-fallback` and `fin-push`.\
+A step that uses it up is stopped, its cut-off files are removed, and it ends `PARTIAL`; later search steps are skipped the same way.\
+`fin-claims` and `fin-check` always run, on whatever exists, so a time limit never skips the judge.\
+A `PARTIAL` search is incomplete, not failed: more A1 may stay alive than with a longer limit.\
+`summary.json` lists those steps as `incomplete`, and the last log line says `SEARCH INCOMPLETE`.\
+`fin-check` has its own limit, `--check-min` (default 120); `fin-prepare` has 120 minutes for the copy and `fin-claims` 30.\
+The budget is kept in `OUT/budget_spent.json`, so a run that is stopped and started again does not get back the minutes a stopped step used.\
+A redo that is cut short puts back the earlier result of every crashed job it did not reach, so the copy never ends up with less than the input had.\
+Stopping the run, or a step reaching its limit, stops the whole search tree (the driver, its workers and the binary) before the step ends.
+
+**The engine.**\
+`--engine rust` (default) uses the binary of the run, pinned to its sha256 when `fin-prepare` runs, so a binary replaced between steps is refused.\
+`--engine python` uses the Python drivers of `gen/`.\
+If the engine asked for cannot be used, `fin-prepare` stops and the other engine is not tried.\
+The engine, binary, pin and driver folder come from `fin-prepare` and replace whatever the runner's environment says; the settings that change what is searched (`T14CUTS_LMIN`, `LMAX`, `FBQUICK`, `ONLY`, `L2OUT`, `SUFFIX`, `M3` and every `CERTSEARCH_*` switch of the binary) are removed from it.\
+A folder the Python search made is then retried by Rust: the folder mixes both engines, which `certify2.py` does not mind because it checks every certificate on its own.
+
+Dashboard: the cells are the t=14 cells of the windows file (one per case, delta and L).\
+Every step covers every cell, so the cells turn done together at the end; the box shows the step now, the steps done of all, and the time.\
+The ETA averages the steps so far, so it is rough: `fin-check` is far longer than the others.
+
+What it does not show:
+
+- **It does not search anything new except the survivors.**\
+  The root search itself is not repeated.
+- **It stops at t=14.**\
+  The step code reads t=14 only, as the parity run does.
+- **A `PASSED` verdict means the exact check passed on the copy.**\
+  It does not mean the search was complete: read `incomplete`.
+
+Tests: `python3 -m unittest analysis.test_certsearch_fin` (stand-in binary and drivers; the claims step runs the real `collect.py`; the engine, the budget kill and the whole suite are tested; 12 of the 41 tests need POSIX).
+
 Left from the earlier list:
 
 - [x] **Harness: a run type for an external tool.**\
