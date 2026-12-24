@@ -48,7 +48,7 @@ DEFAULT_SETS = 'c5,c7,c11;c5,c7,c14,c18;c5,c7,c11,c14,c18'      # as ops/fin.sh
 DEFAULT_LMIN = 7
 ENGINES = ('rust', 'python')
 CELL_RE = re.compile(r'^t=(\d+) ([AB])(\d) L=(\d+)$')
-GRACE_SEC = 20
+GRACE_SEC = 10          # shorter than the program runner's own wait after SIGTERM (30 s), so that a stop leaves nothing running
 CHECK_RE = re.compile(r'groups (\d+); certificates: (\d+) checked, (\d+) failed; root claims: (\d+) checked, (\d+) uncovered; '
                       r'leaf claims: (\d+) checked, (\d+) uncovered')
 
@@ -125,9 +125,10 @@ def collect(p, direct):
         pass
 
 
-def stop_group(p, grace=GRACE_SEC, direct=False):
+def stop_group(p, grace=None, direct=False):
     """SIGTERM to the process group of p (the drivers kill their binary on it), SIGKILL to what is left after `grace`
     seconds, and wait until the group is empty, so that nothing is still writing when the caller goes on."""
+    grace = GRACE_SEC if grace is None else grace
     if os.name != 'posix':
         p.terminate()
         return
@@ -155,8 +156,15 @@ def run_logged(cmd, env, budget_min=None):
     """Run cmd in a process group of its own, echo its output as it comes and keep it.  After budget_min minutes the group
     is stopped (stop_group).  Whatever the end, the group is empty when this returns.  Returns (exit code, text, timed out)."""
     kw = {'start_new_session': True} if os.name == 'posix' else {}
-    p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', **kw)
-    CURRENT.append(p)
+    masked = os.name == 'posix' and threading.current_thread() is threading.main_thread()
+    if masked:                                # a stop that arrives between starting the command and noting it would orphan its tree
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
+    try:
+        p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', **kw)
+        CURRENT.append(p)
+    finally:
+        if masked:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM, signal.SIGINT})
     chunks = []
 
     def pump():
@@ -182,9 +190,11 @@ def run_logged(cmd, env, budget_min=None):
 
 
 def kill(p, sig):
+    """Signal the process group of p.  The group is p's own session (start_new_session), so its id is p.pid; looking it up
+    with getpgid would fail once the leader has exited and been collected, while its workers are still running."""
     try:
         if os.name == 'posix':
-            os.killpg(os.getpgid(p.pid), sig)
+            os.killpg(p.pid, sig)
         else:
             p.terminate()
     except (OSError, ProcessLookupError):
@@ -207,7 +217,7 @@ def tree_size(path):
 
 # Settings that would change what a step searches or where it writes: a program job inherits the runner's environment,
 # and none of these may reach the steps.  (T14CUTS_SUFFIX is set by the push step itself.)
-DROPPED = ('T14CUTS_L2OUT', 'T14CUTS_ONLY', 'T14CUTS_LMIN', 'T14CUTS_LMAX', 'T14CUTS_FBQUICK', 'T14CUTS_SUFFIX')
+DROPPED = ('T14CUTS_L2OUT', 'T14CUTS_ONLY', 'T14CUTS_LMIN', 'T14CUTS_LMAX', 'T14CUTS_FBQUICK', 'T14CUTS_SUFFIX', 'T14CUTS_M3')
 
 
 def engine_env(cfg, base_env=None):
@@ -215,8 +225,9 @@ def engine_env(cfg, base_env=None):
     (fin.json) and replace whatever the caller's environment says: the binary is pinned to the sha256 it had when
     `prepare` ran, so a binary replaced between steps is refused, and the unpinned switch is removed."""
     env = dict(os.environ if base_env is None else base_env, T14CUTS_T=str(T), T14CUTS_ENGINE=cfg['engine'])
-    for k in DROPPED + ('T14CUTS_RS_DIR', 'T14CUTS_RS_SHA256', 'T14CUTS_RS_ALLOW_UNPINNED', 'CERTSEARCH'):
-        env.pop(k, None)
+    for k in list(env):
+        if k in DROPPED or k.startswith('CERTSEARCH') or k in ('T14CUTS_RS_DIR', 'T14CUTS_RS_SHA256', 'T14CUTS_RS_ALLOW_UNPINNED'):
+            env.pop(k)                        # CERTSEARCH_* switches of the binary (seed, LP rules, ...) are not read from the runner either
     if cfg['engine'] == 'rust':
         env['CERTSEARCH'] = cfg['search']
         env['T14CUTS_RS_DIR'] = cfg['rs_dir']
@@ -341,11 +352,6 @@ def made(pattern):
     return f
 
 
-def redone(d, before, text):
-    m = re.search(r'jobs to redo (\d+)', text)
-    return 0 if before is None else ('%s crashed jobs redone' % m.group(1) if m else 'no job count in the output')
-
-
 def crashed_jobs(d):
     """The result files redo_errors.py will delete and redo: those that record a crash (not a node budget)."""
     out = []
@@ -362,22 +368,37 @@ def run_redo(out, workers, budget):
     result and certificate files are saved first and put back for every job that has no new result afterwards."""
     d = results_dir(out)
     keep = os.path.join(base(out), 'redo_saved')
+    state = {'queued': 0, 'back': 0}
+
+    def settle(folder):
+        """Put back the earlier result of every saved job that has no result now: its result file, and its certificate file
+        (or, if it had none, no certificate file: a redo that was cut leaves a half-written one, which would fail the check)."""
+        back = 0
+        for g in sorted(glob.glob(os.path.join(keep, '*.res.json'))):
+            if not os.path.exists(os.path.join(folder, os.path.basename(g))):
+                shutil.copyfile(g, os.path.join(folder, os.path.basename(g)))
+                old, new = g[:-len('.res.json')] + '.jsonl', os.path.join(folder, os.path.basename(g)[:-len('.res.json')] + '.jsonl')
+                if os.path.exists(old):
+                    shutil.copyfile(old, new)
+                elif os.path.exists(new):
+                    os.remove(new)
+                back += 1
+        state['back'] = back
+        return '%d crashed jobs not redone: their earlier results were put back' % back
+
+    def redone(_d, before, text):
+        m = re.search(r'jobs to redo (\d+)', text)
+        state['queued'] = int(m.group(1)) if m else 0
+        return 0 if before is None else '%d of %d crashed jobs redone' % (max(0, state['queued'] - state['back']), state['queued'])
+
     if os.path.isdir(d):
+        if os.path.isdir(keep):
+            settle(d)                         # an earlier run that was stopped: its unfinished jobs get their results back first
         os.makedirs(keep, exist_ok=True)
         for f in crashed_jobs(d):
             for g in (f, f[:-len('.res.json')] + '.jsonl'):
                 if os.path.exists(g) and not os.path.exists(os.path.join(keep, os.path.basename(g))):
                     shutil.copyfile(g, os.path.join(keep, os.path.basename(g)))
-
-    def settle(folder):
-        back = 0
-        for g in sorted(glob.glob(os.path.join(keep, '*.res.json'))):
-            if not os.path.exists(os.path.join(folder, os.path.basename(g))):          # not redone: the old result comes back
-                for h in (g, g[:-len('.res.json')] + '.jsonl'):
-                    if os.path.exists(h):
-                        shutil.copyfile(h, os.path.join(folder, os.path.basename(h)))
-                back += 1
-        return '%d crashed jobs not redone: their earlier results were put back' % back
 
     def cmd(cfg, folder):
         return [sys.executable, os.path.join(GEN, 'redo_errors.py'), lib(out), folder, str(workers), str(T)]

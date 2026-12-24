@@ -315,7 +315,7 @@ Stopping the run, or a step reaching its limit, stops the whole search tree (the
 `--engine rust` (default) uses the binary of the run, pinned to its sha256 when `fin-prepare` runs, so a binary replaced between steps is refused.\
 `--engine python` uses the Python drivers of `gen/`.\
 If the engine asked for cannot be used, `fin-prepare` stops and the other engine is not tried.\
-The engine, binary, pin and driver folder come from `fin-prepare` and replace whatever the runner's environment says; the settings that change what is searched (`T14CUTS_LMIN`, `LMAX`, `FBQUICK`, `ONLY`, `L2OUT`, `SUFFIX`) are removed from it.\
+The engine, binary, pin and driver folder come from `fin-prepare` and replace whatever the runner's environment says; the settings that change what is searched (`T14CUTS_LMIN`, `LMAX`, `FBQUICK`, `ONLY`, `L2OUT`, `SUFFIX`, `M3` and every `CERTSEARCH_*` switch of the binary) are removed from it.\
 A folder the Python search made is then retried by Rust: the folder mixes both engines, which `certify2.py` does not mind because it checks every certificate on its own.
 
 Dashboard: the cells are the t=14 cells of the windows file (one per case, delta and L).\

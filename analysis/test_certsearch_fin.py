@@ -64,7 +64,8 @@ DRIVER_STUB = textwrap.dedent('''\
     import json, os, subprocess, sys, time
     out = sys.argv[2]
     json.dump(dict(argv=sys.argv[1:], suffix=os.environ.get('T14CUTS_SUFFIX'), binary=os.environ.get('CERTSEARCH'),
-                   lmin=os.environ.get('T14CUTS_LMIN'), fbquick=os.environ.get('T14CUTS_FBQUICK'), rs_dir=os.environ.get('T14CUTS_RS_DIR')),
+                   lmin=os.environ.get('T14CUTS_LMIN'), fbquick=os.environ.get('T14CUTS_FBQUICK'), rs_dir=os.environ.get('T14CUTS_RS_DIR'),
+                   knobs=sorted(k for k in os.environ if k.startswith('CERTSEARCH_') or k == 'T14CUTS_M3')),
               open(os.path.join(out, '%(name)s_args.json'), 'w'))
     open(os.path.join(out, '%(name)s_pid'), 'w').write(str(os.getpid()))
     if os.environ.get('STUB_SLEEP'):
@@ -79,12 +80,14 @@ DRIVE2_STUB = textwrap.dedent('''\
     import json, os, time
     def job(a):
         case, L, mask, cls, lo, hi, outdir, mx, groups = a
+        name = 'root_t14_%s_L%d_m%d_c%d%d_%d_%d' % (case, L, mask, cls[0], cls[1], lo, hi)
         if os.environ.get('STUB_SLEEP'):
+            open(os.path.join(outdir, name + '.jsonl'), 'w').write('{"cut')              # what a job that is killed leaves
             time.sleep(float(os.environ['STUB_SLEEP']))
         open(os.path.join(outdir, 'redone_%s_%d.txt' % (case, L)), 'w').write('x')
         r = dict(case=case, L=L, mask=mask, cls=list(cls), lo=lo, hi=hi, excluded=[], survivors={}, leaves=0, solves=0, sec=0.0, err=None)
         # the real job writes its result file; a job without one counts as not redone
-        json.dump(r, open(os.path.join(outdir, 'root_t14_%s_L%d_m%d_c%d%d_%d_%d.res.json' % (case, L, mask, cls[0], cls[1], lo, hi)), 'w'))
+        json.dump(r, open(os.path.join(outdir, name + '.res.json'), 'w'))
         return r
     ''')
 
@@ -404,13 +407,14 @@ class SearchSteps(Fixture):
 
     def test_the_callers_environment_cannot_change_the_pin_the_drivers_or_the_search(self):
         hostile = {'T14CUTS_RS_SHA256': 'f' * 64, 'T14CUTS_RS_ALLOW_UNPINNED': '1', 'T14CUTS_RS_DIR': os.path.join(self.tmp.name, 'nowhere'),
-                   'CERTSEARCH': '/bin/false', 'T14CUTS_LMIN': '99', 'T14CUTS_FBQUICK': '5', 'T14CUTS_ENGINE': 'python'}
+                   'CERTSEARCH': '/bin/false', 'T14CUTS_LMIN': '99', 'T14CUTS_FBQUICK': '5', 'T14CUTS_ENGINE': 'python',
+                   'CERTSEARCH_SEED': '0', 'CERTSEARCH_LPRULE': 'x', 'T14CUTS_M3': '1'}
         with mock.patch.dict(os.environ, hostile):
             rc, text = run_main('fallback', self.out)
         self.assertEqual(rc, 0, text)
         a = get(self.work('fallback_args.json'))
         self.assertEqual((a['binary'], a['rs_dir']), (self.binary, self.rs))
-        self.assertEqual((a['lmin'], a['fbquick']), (None, None))
+        self.assertEqual((a['lmin'], a['fbquick'], a['knobs']), (None, None, []))
         # and a binary replaced after prepare is still refused, whatever pin the caller names
         put(self.binary, '#!/bin/sh\necho "linear program: ok"\n# replaced\n')
         os.chmod(self.binary, 0o755)
@@ -466,9 +470,55 @@ class SearchSteps(Fixture):
         self.assertEqual(rc, 0, text)
         self.assertIn('PARTIAL', text.strip().splitlines()[-1])
         self.assertIn('earlier results were put back', text)
+        self.assertIn('0 of 1 crashed jobs redone', text)                         # a cut redo does not claim work it did not do
         self.assertEqual(get(self.work(name + '.res.json')), crashed)             # the input's own result, not nothing
         with open(self.work(name + '.jsonl')) as f:
             self.assertEqual(f.read(), '{"a": 1}\n')                              # and its certificate file, not a cut-off one
+
+    def test_a_redo_cut_short_leaves_no_half_written_certificate_file_when_the_job_had_none(self):
+        name = 'root_t14_A0_L7_m0_c11_48_58'
+        crashed = root_res('A0', 7, (1, 1), 48, 58, [], err="RuntimeError('boom')")
+        put(self.work(name + '.res.json'), crashed)                               # a crashed Rust job: no certificate file at all
+        os.remove(self.work(name + '.jsonl'))
+        with mock.patch.dict(os.environ, {'STUB_SLEEP': '60'}):
+            rc, text = run_main('redo', self.out, '--workers', '1', '--budget-min', '0.03')
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(get(self.work(name + '.res.json')), crashed)
+        self.assertFalse(os.path.exists(self.work(name + '.jsonl')), 'a cut-off certificate file is left next to the restored result')
+
+    def test_a_resumed_redo_with_no_budget_still_puts_the_saved_results_back(self):
+        name = 'root_t14_A0_L7_m0_c11_48_58'
+        crashed = root_res('A0', 7, (1, 1), 48, 58, [], err="RuntimeError('boom')")
+        put(self.work(name + '.res.json'), crashed)
+        with mock.patch.dict(os.environ, {'STUB_SLEEP': '60'}):
+            self.assertEqual(run_main('redo', self.out, '--workers', '1', '--budget-min', '0.03')[0], 0)
+        os.remove(self.work(name + '.res.json'))               # as if the first run had been stopped after redo_errors.py deleted it
+        rc, text = run_main('redo', self.out, '--budget-min', '0')
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(get(self.work(name + '.res.json')), crashed)
+
+    def test_a_worker_that_ignores_sigterm_is_killed_after_the_grace_period(self):
+        pidfile = os.path.join(self.tmp.name, 'deaf_pid')
+        code = ("import subprocess, sys, time\n"
+                "c = subprocess.Popen([sys.executable, '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'])\n"
+                "open(%r, 'w').write(str(c.pid))\ntime.sleep(60)\n" % pidfile)
+        t0 = time.time()
+        with mock.patch.object(fin, 'GRACE_SEC', 2), contextlib.redirect_stdout(io.StringIO()):
+            rc, _text, cut = fin.run_logged([sys.executable, '-c', code], dict(os.environ), 0.03)
+        self.assertTrue(cut)
+        self.assertLess(time.time() - t0, 20)                                       # not the 60 s the worker would sleep
+        self.assertFalse(self.alive(self.read_int(pidfile)), 'the worker that ignored SIGTERM is still running')
+
+    def test_a_worker_that_outlives_the_driver_is_stopped(self):
+        pidfile = os.path.join(self.tmp.name, 'outlived_pid')
+        code = ("import subprocess, sys\n"
+                "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                "open(%r, 'w').write(str(c.pid))\n" % pidfile)                    # the driver exits at once, its worker does not
+        t0 = time.time()
+        with mock.patch.object(fin, 'GRACE_SEC', 2), contextlib.redirect_stdout(io.StringIO()):
+            fin.run_logged([sys.executable, '-c', code], dict(os.environ))
+        self.assertLess(time.time() - t0, 20)
+        self.assertFalse(self.alive(self.read_int(pidfile)), 'the worker is still running')
 
     def test_a_redo_that_finishes_puts_nothing_back(self):
         name = 'root_t14_A0_L7_m0_c11_48_58'
@@ -476,6 +526,7 @@ class SearchSteps(Fixture):
         rc, text = run_main('redo', self.out, '--workers', '1')
         self.assertEqual(rc, 0, text)
         self.assertIn('0 crashed jobs not redone', text)
+        self.assertIn('1 of 1 crashed jobs redone', text)
         self.assertTrue(os.path.exists(self.work('redone_A0_7.txt')))
 
     def test_a_binary_replaced_after_prepare_is_refused(self):
