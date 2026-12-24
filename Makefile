@@ -28,6 +28,7 @@ test-fleet:
 test-cluster:
 	$(PYTHON) -m unittest cluster.test_s3_queue -v
 	$(PYTHON) -m unittest cluster.test_piece_store -v
+	$(PYTHON) -m unittest cluster.test_audit_cell -v
 	$(PYTHON) -m unittest cluster.node.test_strays -v
 	$(PYTHON) -m unittest cluster.node.test_update -v
 	$(PYTHON) -m unittest cluster.node.test_notices -v

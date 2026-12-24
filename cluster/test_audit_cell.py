@@ -1,0 +1,449 @@
+"""Tests for the piece mirror (muse-resume/pipeline/piece_mirror.py) and the
+audit that checks it (cluster/audit_cell.py), Part B PR-2.
+
+A small real cell (A5.0.2: six first pieces, split depth 4) is run through the
+real q_search functions (load_or_init_split, apply_spec_outcome, and through
+them _split_spec and _continue_specs) with made-up attempt results in place of
+enum_q, exactly in the order worker.py calls them. No enum_q and no S3: the
+store is the in-memory bucket of cluster/test_piece_store.py.
+
+Run:  python3 -m unittest cluster.test_audit_cell -v
+Needs sympy and mpmath (q_search imports them); skipped with a message if not.
+"""
+import gzip, json, os, shutil, sys, tempfile, unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PIPELINE = os.path.join(os.path.dirname(HERE), 'muse-resume', 'pipeline')
+for _p in (HERE, PIPELINE):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+try:
+    import q_search
+except ImportError as e:  # pragma: no cover
+    q_search = None
+    _SKIP = f'q_search needs {e} (pip install -r cluster/requirements.txt)'
+else:
+    _SKIP = None
+    import audit_cell
+    import piece_mirror
+    import piece_store
+    from piece_store import PieceStore, pid_of
+    from s3_queue import S3WorkQueue
+    from test_piece_store import PieceBucket
+
+KEY = ('A', 5, 0, 2)
+CELL = 'A_5_d0_L2'
+RUN = 'r1'
+PREFIX = f'q/test-runs/{RUN}'
+
+
+class Log:
+    def __init__(self):
+        self.lines = []
+
+    def __call__(self, msg, **kw):
+        self.lines.append(msg)
+
+    def has(self, text):
+        return any(text in ln for ln in self.lines)
+
+
+def make_store():
+    b = PieceBucket(page=1000)
+    q = S3WorkQueue(f's3://b/{PREFIX}', client=b, host='h1')
+    return PieceStore(q, backoff=0), b, q
+
+
+def make_mirror(store, log=None):
+    return piece_mirror.PieceMirror(store, piece_store, RUN,
+                                    {'mode': 'certified', 'version': 'abc123'},
+                                    trace_k=2, host='h1', log=log or Log())
+
+
+def attempt_result(spec, n, cursor=None, n_q=2, n_surv=1):
+    """What run_spec_isolated returns for a finished attempt, with its Q part
+    file written where run_spec_isolated writes it."""
+    case, t, delta, L = KEY
+    pid = pid_of(spec)
+    lines = [f'{pid} attempt{n} q{i}' for i in range(n_q)]
+    pdir = q_search._parts_dir(case, t, delta, L)
+    os.makedirs(pdir, exist_ok=True)
+    q_search._atomic_write(os.path.join(pdir, q_search._spec_tag(spec) + '.txt'),
+                           '\n'.join(lines) + ('\n' if lines else ''))
+    surv = [{'Q': lines[i], 'lll_status': 'EMPTY', 'n': n} for i in range(min(n_surv, n_q))]
+    return {'status': 'resumed' if cursor else 'done', 'resume_cursor': cursor,
+            'spec': spec, 'Q_count': n_q, 'nodes': 5 + n, 'survivors': surv,
+            'stats': {'prefilter_rejected': 1, 'mod2_rejected': 0, 'exact_checked': n_q},
+            'elapsed': 1.0}
+
+
+CURSOR = [11, 3, 5, 2]
+
+
+def clean_script(spec, n, st):
+    """First root times out (split at E2); its first half stops at CURSOR
+    (fanned out at depth 4); everything else finishes."""
+    if n == 0:
+        return {'status': 'timeout', 'spec': spec, 'elapsed': 1.0}
+    if n == 1:
+        return attempt_result(spec, n, cursor=CURSOR)
+    return attempt_result(spec, n)
+
+
+def self_child_script():
+    """As clean_script, but the resumed piece stops again at the same cursor
+    before any progress: its one child equals itself.  Its next attempt
+    finishes."""
+    seen = []
+
+    def script(spec, n, st):
+        if isinstance(spec, dict) and spec.get('resume') == CURSOR and not seen:
+            seen.append(n)
+            return attempt_result(spec, n, cursor=CURSOR, n_q=0, n_surv=0)
+        return clean_script(spec, n, st)
+    return script
+
+
+def simulate(ckpt, script, mirror=None):
+    """Run KEY to the end the way worker.py does, with `mirror` hooked in at
+    the same three places. Returns (final state, results row)."""
+    q_search.CKPT_DIR = ckpt
+    st = q_search.load_or_init_split(*KEY)
+    if mirror is not None:
+        mirror.cell_loaded(KEY, st)
+    n = 0
+    while True:
+        if not st['queue']:
+            if st['pending_atomic']:
+                st['atomic_round'] = st.get('atomic_round', 0) + 1
+                st['queue'], st['pending_atomic'] = st['pending_atomic'], []
+                q_search._save_split(st)
+                continue
+            break
+        spec = st['queue'][0]
+        res = script(spec, n, st)
+        n += 1
+        pre = mirror.before(st, res) if mirror is not None else None
+        status, st = q_search.apply_spec_outcome(st, res)
+        if mirror is not None:
+            mirror.after(KEY, st, res, status, pre)
+    return st, q_search.split_result(st)
+
+
+def tree(folder):
+    out = {}
+    for root, _, files in os.walk(folder):
+        for fn in files:
+            p = os.path.join(root, fn)
+            with open(p, 'rb') as f:
+                out[os.path.relpath(p, folder)] = f.read()
+    return out
+
+
+@unittest.skipIf(_SKIP, _SKIP or '')
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._old_ckpt = q_search.CKPT_DIR
+        self._old_depth = os.environ.pop('PISOT_SPLIT_DEPTH', None)
+        self.dirs = []
+
+    def tearDown(self):
+        q_search.CKPT_DIR = self._old_ckpt
+        if self._old_depth is not None:
+            os.environ['PISOT_SPLIT_DEPTH'] = self._old_depth
+        for d in self.dirs:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def tmp(self):
+        d = tempfile.mkdtemp(prefix='audit_cell_')
+        self.dirs.append(d)
+        return d
+
+    def run_cell(self, script=clean_script, log=None):
+        store, bucket, _ = make_store()
+        self.log = log or Log()
+        mirror = make_mirror(store, self.log)
+        ckpt = self.tmp()
+        st, row = simulate(ckpt, script, mirror)
+        local_q = audit_cell.read_local_q(KEY, ckpt_dir=ckpt)
+        return store, bucket, mirror, row, local_q
+
+    def okey(self, pid):
+        return f'{PREFIX}/pieces/{CELL}/out/{pid}.json'
+
+    def outs(self, bucket):
+        pfx = f'{PREFIX}/pieces/{CELL}/out/'
+        return {k[len(pfx):-5]: json.loads(v[0]) for k, v in bucket.objs.items()
+                if k.startswith(pfx)}
+
+    def put_json(self, bucket, key, rec):
+        bucket.objs[key] = (json.dumps(rec, sort_keys=True).encode(), '"t"')
+
+    def assertFails(self, rep, *texts):
+        self.assertEqual(rep.status, audit_cell.FAIL, rep.text(CELL))
+        joined = '\n'.join(rep.failed)
+        for t in texts:
+            self.assertIn(t, joined, rep.text(CELL))
+
+
+class MirrorGate(Base):
+    def test_off_unless_set(self):
+        for env in ({}, {'PISOT_PIECE_MIRROR': ''}, {'PISOT_PIECE_MIRROR': '0'}):
+            self.assertFalse(piece_mirror.requested(env))
+            self.assertIsNone(piece_mirror.check_args('', '', env))
+
+    def test_refused_without_test_run(self):
+        msg = piece_mirror.check_args('', 's3://b/q', {'PISOT_PIECE_MIRROR': '1'})
+        self.assertIn('test runs only', msg)
+
+    def test_refused_without_queue(self):
+        msg = piece_mirror.check_args(RUN, '', {'PISOT_PIECE_MIRROR': '1'})
+        self.assertIn('S3 queue', msg)
+
+    def test_refused_odd_value(self):
+        self.assertIn('use 1', piece_mirror.check_args(RUN, f's3://b/{PREFIX}',
+                                                       {'PISOT_PIECE_MIRROR': 'yes'}))
+
+    def test_allowed_in_shared_test_run(self):
+        self.assertIsNone(piece_mirror.check_args(RUN, f's3://b/{PREFIX}',
+                                                  {'PISOT_PIECE_MIRROR': '1'}))
+
+    def test_build_refuses_a_queue_that_is_not_this_runs(self):
+        log = Log()
+        q = S3WorkQueue('s3://b/q', client=PieceBucket(), host='h1')
+        self.assertIsNone(piece_mirror.build(q, RUN, {}, log=log))
+        self.assertTrue(log.has('not started'))
+        q2 = S3WorkQueue('s3://b/q/test-runs/other', client=PieceBucket(), host='h1')
+        self.assertIsNone(piece_mirror.build(q2, RUN, {}, log=log))
+
+    def test_worker_checks_the_gate_before_anything_runs(self):
+        # The refusal sits in worker.main's first refusal chain, next to the
+        # research-switch refusal (worker.py is not run by unit tests).
+        src = open(os.path.join(PIPELINE, 'worker.py'), encoding='utf-8').read()
+        self.assertIn('or piece_mirror.check_args(args.test_run, args.s3_queue)', src)
+        self.assertLess(src.index('piece_mirror.check_args'), src.index('A = A_poly'))
+
+
+class MirrorLeavesLocalAlone(Base):
+    def test_local_files_byte_identical_with_and_without(self):
+        a, b = self.tmp(), self.tmp()
+        st_a, row_a = simulate(a, clean_script, None)
+        store, bucket, _ = make_store()
+        st_b, row_b = simulate(b, clean_script, make_mirror(store))
+        self.assertEqual(tree(a), tree(b))
+        self.assertEqual(json.dumps(row_a, sort_keys=True), json.dumps(row_b, sort_keys=True))
+        self.assertTrue(self.outs(bucket))       # and the mirror did write
+
+    def test_failure_disables_once_and_changes_nothing(self):
+        a, b = self.tmp(), self.tmp()
+        simulate(a, clean_script, None)
+        store, bucket, _ = make_store()
+        calls = []
+
+        def boom(*args):
+            calls.append(args)
+            raise RuntimeError('S3 is down')
+        store.put_data = boom
+        log = Log()
+        m = make_mirror(store, log)
+        simulate(b, clean_script, m)
+        self.assertEqual(tree(a), tree(b))
+        self.assertFalse(m.on)
+        self.assertEqual(len(calls), 1)            # never called again
+        self.assertEqual(sum('disabled' in ln for ln in log.lines), 1)
+
+    def test_mirror_never_mutates_state_or_result(self):
+        store, _, _ = make_store()
+        m = make_mirror(store)
+        q_search.CKPT_DIR = self.tmp()
+        st = q_search.load_or_init_split(*KEY)
+        m.cell_loaded(KEY, st)
+        spec = st['queue'][0]
+        res = attempt_result(spec, 7)
+        pre = m.before(st, res)
+        status, st = q_search.apply_spec_outcome(st, res)
+        snap = json.dumps([st, res], sort_keys=True)
+        m.after(KEY, st, res, status, pre)
+        self.assertEqual(json.dumps([st, res], sort_keys=True), snap)
+        self.assertEqual(m.n['committed'], 1)
+
+    def test_resumed_cell_without_roots_is_skipped(self):
+        store, bucket, _ = make_store()
+        log = Log()
+        m = make_mirror(store, log)
+        q_search.CKPT_DIR = self.tmp()
+        st = q_search.load_or_init_split(*KEY)
+        st['elapsed'] = 3.0                         # as loaded from a checkpoint
+        m.cell_loaded(KEY, st)
+        res = attempt_result(st['queue'][0], 1)
+        pre = m.before(st, res)
+        status, st = q_search.apply_spec_outcome(st, res)
+        m.after(KEY, st, res, status, pre)
+        self.assertTrue(m.on)
+        self.assertIn(KEY, m.cell_off)
+        self.assertTrue(log.has('not mirrored'))
+        self.assertFalse(any('/out/' in k for k in bucket.objs))
+
+    def test_qcache_cell_is_skipped(self):
+        store, _, _ = make_store()
+        log = Log()
+        m = make_mirror(store, log)
+        m.qcache_finished(KEY)
+        self.assertIn('A1 qcache', m.cell_off[KEY])
+
+
+class AuditPasses(Base):
+    def test_clean_cell_passes(self):
+        store, bucket, m, row, local_q = self.run_cell()
+        kinds = sorted(r['kind'] for r in self.outs(bucket).values())
+        self.assertIn('split', kinds)
+        self.assertIn('partial', kinds)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
+        self.assertTrue(rep.text(CELL).startswith('PASS'))
+
+    def test_without_local_q_is_incomplete_not_pass(self):
+        store, _, _, row, _ = self.run_cell()
+        rep = audit_cell.audit(store, KEY, row, None)
+        self.assertEqual(rep.status, audit_cell.UNCHECKED, rep.text(CELL))
+
+    def test_second_node_finds_roots_and_continues(self):
+        # A cell resumed on another node of the same run: roots.json exists.
+        store, bucket, q = make_store()
+        simulate(self.tmp(), clean_script, make_mirror(store))
+        m2 = make_mirror(PieceStore(q, backoff=0))
+        q_search.CKPT_DIR = self.tmp()
+        st = q_search.load_or_init_split(*KEY)
+        st['elapsed'] = 9.0
+        m2.cell_loaded(KEY, st)
+        self.assertTrue(m2._ensure_roots(KEY))
+        self.assertEqual(m2.n['roots_existed'], 1)
+
+
+class AuditCatches(Base):
+    def test_wrong_child_list(self):
+        store, bucket, _, row, local_q = self.run_cell()
+        outs = self.outs(bucket)
+        pid, rec = next((p, r) for p, r in outs.items() if r['kind'] == 'partial')
+        rec['children'] = rec['children'][:-1]     # one child dropped
+        self.put_json(bucket, self.okey(pid), rec)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, f'piece {pid}: its {len(rec["children"])} recorded children are not')
+
+    def test_wrong_split_children(self):
+        store, bucket, _, row, local_q = self.run_cell()
+        outs = self.outs(bucket)
+        pid, rec = next((p, r) for p, r in outs.items() if r['kind'] == 'split')
+        a, b = [c['spec'] for c in rec['children']]
+        a[1][1] -= 1
+        b[1][0] -= 1                              # still a partition, split elsewhere
+        rec['children'] = [{'pid': pid_of(a), 'spec': a}, {'pid': pid_of(b), 'spec': b}]
+        self.put_json(bucket, self.okey(pid), rec)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, f'piece {pid}: its 2 recorded children are not',
+                         'reachable but never committed', 'committed but outside the tree')
+
+    def test_corrupted_data_file(self):
+        store, bucket, _, row, local_q = self.run_cell()
+        k = next(k for k in sorted(bucket.objs) if k.endswith('q.txt.gz'))
+        body, etag = bucket.objs[k]
+        bucket.objs[k] = (body[:-1] + bytes([body[-1] ^ 1]), etag)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, 'q.txt.gz is corrupted', 'sha256')
+
+    def test_missing_piece(self):
+        store, bucket, _, row, local_q = self.run_cell()
+        pid = next(p for p, r in sorted(self.outs(bucket).items()) if r['kind'] == 'done')
+        del bucket.objs[self.okey(pid)]
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, 'reachable but never committed', pid)
+
+    def test_duplicate_piece(self):
+        store, bucket, _, row, local_q = self.run_cell()
+        rkey = f'{PREFIX}/pieces/{CELL}/roots.json'
+        roots = json.loads(bucket.objs[rkey][0])
+        roots['roots'].append(roots['roots'][-1])
+        roots['roots_sha256'] = piece_store.roots_sha256([r['pid'] for r in roots['roots']])
+        self.put_json(bucket, rkey, roots)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, 'reached twice', 'differ from the')
+
+    def test_duplicate_q_line(self):
+        store, bucket, _, row, local_q = self.run_cell()
+        outs = self.outs(bucket)
+        done = [(p, r) for p, r in sorted(outs.items()) if r['kind'] == 'done']
+        (p1, r1), (p2, r2) = done[0], done[1]
+        get = lambda rec: gzip.decompress(store.get_data(CELL, next(
+            d for d in rec['data'] if d['name'] == 'q.txt.gz'))).decode()
+        text = get(r1) + get(r2).splitlines()[0] + '\n'   # a line of another piece
+        att = piece_store.new_attempt()
+        r1['attempt'] = att
+        surv = store.get_data(CELL, next(d for d in r1['data'] if d['name'] == 'surv.jsonl.gz'))
+        r1['data'] = [store.put_data(CELL, p1, att, 'q.txt.gz', gzip.compress(text.encode())),
+                      store.put_data(CELL, p1, att, 'surv.jsonl.gz', surv)]
+        r1['Q_count'] += 1
+        self.put_json(bucket, self.okey(p1), r1)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, 'appear in more than one piece', 'local Q_count')
+
+    def test_wrong_q_set_hash(self):
+        store, _, _, row, local_q = self.run_cell()
+        other = list(local_q)
+        other[0] = other[0] + ' changed'
+        rep = audit_cell.audit(store, KEY, row, other)
+        self.assertFails(rep, 'the Q set of the pieces')
+
+    def test_survivors_differ(self):
+        store, _, _, row, local_q = self.run_cell()
+        row = dict(row, survivors=row['survivors'][1:])
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, 'survivors that are not the')
+
+    def test_child_equals_parent(self):
+        store, bucket, m, row, local_q = self.run_cell(self_child_script())
+        self.assertTrue(self.log.has('a child equals its parent'))
+        self.assertTrue(self.log.has('already committed'))
+        self.assertEqual(m.n['already_committed'], 1)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, 'a child equals its parent', 'listing themselves as a child')
+
+    def test_identity_differs(self):
+        store, bucket, _, row, local_q = self.run_cell()
+        pid, rec = next(iter(sorted(self.outs(bucket).items())))
+        rec['identity'] = dict(rec['identity'], split_depth=5)
+        self.put_json(bucket, self.okey(pid), rec)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, 'identity differs from roots.json')
+
+    def test_no_roots(self):
+        store, _, _ = make_store()
+        rep = audit_cell.audit(store, KEY, {'Q_count': 0, 'survivors': []}, [])
+        self.assertFails(rep, 'roots.json is missing')
+
+    def test_unreadable_record_is_a_failure_not_absence(self):
+        store, bucket, _, row, local_q = self.run_cell()
+        pid = next(iter(sorted(self.outs(bucket))))
+        bucket.get_fail[self.okey(pid)] = 99
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, 'could not all be read')
+
+
+@unittest.skipIf(_SKIP, _SKIP or '')
+class AuditCli(Base):
+    def test_parse_cell_and_read_row(self):
+        self.assertEqual(audit_cell.parse_cell('A5.0.2'), KEY)
+        self.assertEqual(audit_cell.parse_cell(CELL), KEY)
+        with self.assertRaises(ValueError):
+            audit_cell.parse_cell('A5.2')
+        p = os.path.join(self.tmp(), 'results.jsonl')
+        with open(p, 'w') as f:
+            f.write(json.dumps({'case': 'A', 't': 5, 'delta': 0, 'L': 2, 'Q_count': 1}) + '\n')
+            f.write('not json\n')
+            f.write(json.dumps({'case': 'A', 't': 5, 'delta': 0, 'L': 2, 'Q_count': 2}) + '\n')
+        self.assertEqual(audit_cell.read_row(p, KEY)['Q_count'], 2)
+        self.assertIsNone(audit_cell.read_row(p, ('B', 5, 0, 2)))
+
+
+if __name__ == '__main__':
+    unittest.main()
