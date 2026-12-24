@@ -11,10 +11,14 @@ AWS has been checked against the real account; Google waits for the export (belo
 
 The dashboard shows real bills next to its own estimate.
 
-- **Main card:** "Billed", the sum of both clouds' bills before credits, with an "as of" date.\
-  Before credits is what uses up the $200 (AWS) and $300 (Google) caps.
-- **Provider cards:** billed and modelled side by side.
-- **Live burn:** the $/h from the feeds stays. Bills run up to about a day behind, so the live rate is the only fresh number.
+- **Main card:** "Total Billed Cost", the sum of every cloud's bill before credits, against the combined limit (for example `$48.36 / $500`).\
+  The line below gives the "as of" date and the share of the limit used.\
+  Before credits is what uses up the $200 (AWS) and $300 (Google) caps.\
+  Each cloud's own figure is in the card's tooltip.
+- **Provider cards:** modelled Session Cost (top right, with the idle burn and session hours below) and Total Cost (the row under it, with total hours below).\
+  The cloud's billed figure is in the Total Cost tooltip.
+- **Live burn:** the $/h from the feeds shows on each provider card, marked "idle" when the nodes are up but doing no work.\
+  Bills run up to about a day behind, so the live rate is the only fresh number.
 - **Missing data:** a cloud with no billed figure says "not set up" or "stale since <date>".\
   It is never shown as $0.
 

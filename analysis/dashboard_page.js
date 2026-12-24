@@ -97,12 +97,13 @@ for (const step of steps) {
     status: { local: el('statusLocal').textContent, host: el('hostLine').textContent,
       ora: el('statusOra').textContent },
     cards: Object.fromEntries(['gcp', 'aws', 'ora', 'local'].map(p => [p, Object.fromEntries(
-      ['Host', 'Done', 'Surv', 'SurvSub', 'Cost', 'NodesRow'].map(k => [k,
+      ['Host', 'Done', 'Cost', 'Elapsed', 'Total', 'TotalHours', 'NodesRow'].map(k => [k,
         k === 'NodesRow' ? el(p + k).innerHTML : el(p + k).textContent]).concat(
-      [['survTitle', el(p + 'Surv').title], ['offline', el('card' + p[0].toUpperCase() + p.slice(1)).classList.contains('offline')]]))])),
+      [['offline', el('card' + p[0].toUpperCase() + p.slice(1)).classList.contains('offline')]]))])),
     orch: { html: el('orchState').innerHTML, title: el('orchBar').title,
       cls: ['live', 'stale', 'alert'].filter(c => el('orchBar').classList.contains(c)) },
     short: (step.short || []).map(page.fmtShort),
+    leg: ['legGcp', 'legAws', 'legLocal'].map(i => el(i).textContent),
     spark: el('spark').innerHTML, bench: ['bVcpus', 'bRatePerCore', 'bFleetMeta', 'eSpeed', 'eBurn']
       .map(i => el(i).textContent + el(i).innerHTML),
     tip: el('heatTooltip').style.opacity ? el('heatTooltip').innerHTML : '',

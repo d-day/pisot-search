@@ -67,7 +67,7 @@ def test_local_node():
     # Live: its card, color, tag and test row.
     assert all(both['local'].values()), both['local']
     card = both['localCard']
-    assert card['Host'] == '1 of 1 running (2 vCPUs)' and card['Nps'] == '0.40M/s', card
+    assert card['Host'] == '1/1 up (2 vCPUs)' and card['Nps'] == '0.40M/s', card
     assert card['Cost'] == '$0.00' and 'PC 2c 50%' in card['NodesRow'], card
     assert both['status']['local'].startswith('LOCAL: LIVE'), both['status']
     row = tr._rows(both, True)[11]

@@ -23,7 +23,8 @@ def _feed(**extra):
             'publish_interval_sec': 1, 'publish_period_sec': 1, 'vcpus': 32,
             'current_nps': 2e6, 'active_nodes': 3, 'cum_usd': 1.5, 'cpu_pct': 90.0,
             'completed_tasks': 1234, 'session_completed': 12, 'surv_done': 200956,
-            'surv_active': 0, 'dead_pisots': 199000, 'valid_pisots': 0}
+            'surv_active': 0, 'dead_pisots': 199000, 'valid_pisots': 0,
+            'est_usd': 0.4, 'hourly_usd': 0.5, 'elapsed_sec': 7200, 'cum_elapsed_sec': 36000}
     base.update(extra)
     return base
 
@@ -80,18 +81,20 @@ def test_cards_and_bar():
     plain, full, late, alert = pages
 
     c = plain['cards']['gcp']
-    assert c['Surv'] == '200k / 199k☠' and c['survTitle'] == '200,956 survivors / 199,000 dead', c
-    assert c['Done'] == '1.23k' and c['SurvSub'] == '0 valid · 199k dead', c
+    assert c['Done'] == '1.23k', c
+    # Session Cost with the burn rate and session hours below; Total Cost with total hours below.
+    assert (c['Cost'], c['Elapsed'], c['Total'], c['TotalHours']) == ('$0.40', '$0.50/h · 2.00h', '$1.50', '10.00h'), c
+    assert 'Surv' not in c and 'SurvSub' not in c and '☠' not in str(plain), 'no survivors/dead on a card, no skull'
     # Missing ORA feed and idle PC: both columns stand, dimmed.
     assert plain['cards']['ora']['offline'] and plain['cards']['local']['offline']
-    assert plain['cards']['ora']['Host'] == '0 of 3 running (0 vCPUs)'
+    assert plain['cards']['ora']['Host'] == '0/3 up (0 vCPUs)'
     assert 'ORA-E5' not in plain['status']['host'] and 'ORA: ' not in plain['status']['host']
     assert plain['orch']['html'].startswith('not set up') and plain['orch']['cls'] == []
 
     o = full['cards']['ora']
-    assert not o['offline'] and o['Host'] == '1 of 3 running (16 vCPUs)', o
-    assert o['Surv'] == '201k / 199k☠' and o['Cost'] == '$0.25' and 'E5 16c 90%' in o['NodesRow'], o
-    assert 'ORA: 1 of 3 running' in full['status']['host']
+    assert not o['offline'] and o['Host'] == '1/3 up (16 vCPUs)', o
+    assert o['Total'] == '$0.25' and o['Cost'] == '$0.40' and 'E5 16c 90%' in o['NodesRow'], o
+    assert 'ORA: 1/3 up' in full['status']['host']
     assert 'svc-tag ora' in full['active'], 'Oracle work is listed with its own tag'
     assert full['kpi']['speed'] == '4.00M/s'
     row = tr._rows(full, False)[12]
@@ -107,6 +110,20 @@ def test_cards_and_bar():
     assert alert['orch']['cls'] == ['alert'] and '1 alert' in alert['orch']['html']
     print('[ok] cards: short counts with exact titles; ORA column and work; orchestrator bar '
           'live / stale / alert / not set up')
+
+
+def test_idle_and_off():
+    """Idle burn is flagged on the card; the sparkline legend says off for a cluster that is not up."""
+    stale = _feed(updated_ms=NOW - 600_000, updated_ts=(NOW - 600_000) // 1000)
+    pages = tr.render({'now': NOW, 'gcp': _feed(active_nodes=0)}, {'now': NOW, 'gcp': stale})
+    if pages is None:
+        return
+    idle, off = pages
+    assert idle['cards']['gcp']['Elapsed'] == '⚠ idle $0.50/h · 2.00h', idle['cards']['gcp']
+    assert idle['leg'][0] == 'GCP idle' and idle['leg'][1] == 'AWS off', idle['leg']
+    assert off['cards']['gcp']['Elapsed'] == '2.00h', 'a stale feed is not burning now'
+    assert off['leg'][0] == 'GCP off' and off['leg'][1] == 'AWS off', off['leg']
+    print('[ok] idle burn flagged on the card; sparkline legend says off, not idle, for a cluster that is down')
 
 
 def test_oracle_burst_nodes_have_pills():
@@ -135,5 +152,6 @@ if __name__ == '__main__':
     test_github_button()
     test_four_columns()
     test_cards_and_bar()
+    test_idle_and_off()
     test_oracle_burst_nodes_have_pills()
     print('all compact dashboard checks passed')
