@@ -19,6 +19,7 @@ import glob
 import gzip
 import hashlib
 from reconcile import Exclusions
+from unmanaged_activity import Meter as UnmanagedMeter
 import json
 import math
 import os
@@ -1504,7 +1505,7 @@ _WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 # sent immediately when they change (see main()).
 PULSE_FIELDS = (
     'updated_ts', 'updated_ms', 'host', 'vcpus', 'elapsed_sec',
-    'cum_elapsed_sec', 'est_usd', 'cum_usd', 'hourly_usd', 'current_nps', 'cpu_pct',
+    'cum_elapsed_sec', 'est_usd', 'cum_usd', 'hourly_usd', 'current_nps', 'cpu_pct', 'unmanaged',
     'completed_tasks', 'session_completed', 'surv_done', 'surv_active',
     'dead_pisots', 'valid_pisots', 'valid_cells', 'budget_cap_usd',
     'pending_lll', 'active_nodes', 'run_mode', 'active_tasks', 'tick_ms',
@@ -2011,6 +2012,10 @@ def main():
     first_cpu = _read_proc_cpu()
     if first_cpu is not None:
         cpu_samples.append((t_start, first_cpu))
+    # CPU used outside the node's own service (unmanaged_activity.py): a program somebody
+    # started by hand is work, so the dashboard must not call the node idle.
+    unmanaged_meter = UnmanagedMeter(os.cpu_count() or 1)
+    unmanaged_seen = {'state': None}
     history = []
     history_gate = RateLimit(args.history_sec)
     notify_gate = RateLimit(args.notify_sec)
@@ -2049,6 +2054,19 @@ def main():
                 dbusy = cur_cpu[0] - old[0]
                 if dtot > 0:
                     cpu_pct = round(100.0 * dbusy / dtot, 1)
+
+        try:
+            unmanaged = unmanaged_meter.sample(now)
+        except Exception as e:      # a display extra must never stop the feed
+            unmanaged = {'state': 'unknown', 'cores': None, 'since_ts': None, 'flips': 0}
+            if err_gate.ready():
+                print(f'[unmanaged] could not measure: {e!r}'[:200], flush=True)
+        if unmanaged['state'] != unmanaged_seen['state']:
+            if unmanaged_seen['state'] is not None or unmanaged['state'] == 'busy':
+                print(f'[unmanaged] {unmanaged_seen["state"]} -> {unmanaged["state"]}, '
+                      f'{unmanaged["cores"]} cores outside the node service '
+                      f'(change {unmanaged["flips"]})', flush=True)
+            unmanaged_seen['state'] = unmanaged['state']
 
         # The sparkline keeps 60 points; at a 1s tick that would be one
         # minute, so points are taken every --history-sec (30s: 30 minutes).
@@ -2090,6 +2108,8 @@ def main():
             'hourly_usd': round(args.hourly_usd, 4) if args.hourly_usd > 0 else None,
             'current_nps': round(nps, 1),
             'cpu_pct': cpu_pct,
+            # CPU used outside the node's own service: busy, none or unknown, no names.
+            'unmanaged': unmanaged,
             'completed_tasks': st['completed_tasks'],
             'session_completed': max(0, st['completed_tasks'] - base_done),
             'surv_done': st['surv_done'],

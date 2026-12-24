@@ -81,6 +81,7 @@
   .svc-card { margin-bottom: 0; border-top-width: 3px; display: flex; flex-direction: column; }
   .svc-card .svc-metrics { margin-top: auto; }  /* metrics line up across cards whatever the pill rows did */
   .idle-warn { color: var(--red); font-size: 0.72rem; font-weight: 600; margin: auto 0 6px; }
+  .idle-warn.unmanaged { color: var(--amber); }   /* working, but on something the harness did not start */
   .idle-warn:not(.hidden) + .svc-metrics { margin-top: 0; }  /* the warning sits right above the metrics */
   .svc-card.gcp { border-top-color: var(--gcp); }
   .svc-card.aws { border-top-color: var(--aws); }
@@ -1043,6 +1044,33 @@ function fullPollMs(datas) {
   return Math.max(POLL_MS, Math.min(10000, base));
 }
 
+// A node can be busy with something the harness did not start (a program somebody ran by
+// hand). The feed's `unmanaged` (watch_status.py, unmanaged_activity.py) measures the CPU used
+// outside the node's own service. Such a node is working, not idle, though the system does not
+// know what the work is or whether it counts toward anything.
+function unmanagedOf(d) {
+  const u = d && d.unmanaged;
+  return u && u.state === 'busy' && Number.isFinite(u.cores) ? u : null;
+}
+// What a live node is doing, as the card reports it.
+function nodeActivity(d, tasks, hourly) {
+  const um = unmanagedOf(d);
+  if (tasks.length || (d.active_nodes || 0) > 0) return { kind: 'working', um };
+  if (um) return { kind: 'unmanaged', um };
+  return { kind: hourly > 0 ? 'idle' : 'quiet', um: null };
+}
+// Several nodes of one provider as one: busy if any is, with the cores added up.
+function mergeUnmanaged(feeds) {
+  const busy = feeds.map(unmanagedOf).filter(Boolean);
+  if (busy.length) {
+    return { state: 'busy', cores: busy.reduce((s, u) => s + u.cores, 0),
+             since_ts: Math.min(...busy.map(u => u.since_ts || Infinity)) };
+  }
+  return { state: feeds.some(d => d.unmanaged && d.unmanaged.state === 'none') ? 'none' : 'unknown',
+           cores: null, since_ts: null };
+}
+const coresText = u => { const c = Math.round(u.cores * 10) / 10; return `${c >= 10 ? Math.round(c) : c.toFixed(1)} cores`; };
+
 // "2/3 up (64 vCPUs)": counts only instances with a live feed.
 // Same wording for every service. A merged AWS feed carries its live_count.
 const N_INSTANCES = { gcp: 1, aws: DEFAULT_AWS_LIST.length, ora: DEFAULT_ORA_LIST.filter(x => !oraIsBig(x)).length,
@@ -1240,15 +1268,22 @@ function renderServiceCard(prefix, d) {
   const hourly = live ? feedHourlyUsd(d) : 0;      // a stale feed is not burning now
   // Idle: up and costing money, but no node searching and no task running. A cluster that is
   // working through tasks is not idle even when its throughput reads 0 for a moment.
-  const idle = live && (d.active_nodes || 0) === 0 && tasks.length === 0 && hourly > 0;
+  // A node using CPU outside the harness is not idle: the card says what it is, not "idle".
+  const act = live ? nodeActivity(d, tasks, hourly) : { kind: 'off', um: null };
+  const idle = act.kind === 'idle';
+  const unmanaged = act.kind === 'unmanaged';
   const sesHours = d.elapsed_sec != null ? fmtDur(d.elapsed_sec) : '—';
   const totHours = d.cum_elapsed_sec != null ? fmtDur(d.cum_elapsed_sec) : sesHours;
   const elapsedEl = document.getElementById(p + 'Elapsed');
   elapsedEl.textContent = [hourly > 0 ? `$${hourly.toFixed(2)}/h` : '', sesHours].filter(Boolean).join(' · ');
   const idleEl = document.getElementById(p + 'Idle');
-  idleEl.classList.toggle('hidden', !idle);
-  idleEl.textContent = idle ? `⚠ idle, costing $${hourly.toFixed(2)}/h` : '';
-  idleEl.title = idle ? 'Nodes are up but doing no work: this is what they cost per hour while idle' : '';
+  idleEl.classList.toggle('hidden', !idle && !unmanaged);
+  idleEl.classList.toggle('unmanaged', unmanaged);
+  idleEl.textContent = idle ? `⚠ idle, costing $${hourly.toFixed(2)}/h`
+    : unmanaged ? `⚙ unmanaged activity · ${coresText(act.um)}${hourly > 0 ? ` · $${hourly.toFixed(2)}/h` : ''}` : '';
+  idleEl.title = idle ? 'Nodes are up but doing no work: this is what they cost per hour while idle'
+    : unmanaged ? 'Something the harness did not start is using the CPU, a program run by hand for example. ' +
+      'The node is working, not idle. The system does not know what the program is, how far it has got, or whether it counts toward anything.' : '';
   const billedKey = p === 'ora' ? 'oci' : p;   // the Oracle column's bill is the cloud called oci
   const billedHere = billedNow && billedNow.byKey[billedKey] && billedNow.byKey[billedKey].has ? billedNow.byKey[billedKey] : null;
   document.getElementById(p + 'Total').textContent = '$' + cumUsd.toFixed(2);
@@ -1281,7 +1316,8 @@ function renderServiceCard(prefix, d) {
   const workEl = document.getElementById(p + 'Work'), workSub = document.getElementById(p + 'WorkSub');
   workEl.textContent = !live ? '—' : tasks.length ? `${tasks.length} task${tasks.length === 1 ? '' : 's'}` : 'none';
   workSub.textContent = !live ? 'offline' : tasks.length
-    ? taskName(tasks[0]) + (tasks.length > 1 ? ` +${tasks.length - 1}` : '') : 'idle';
+    ? taskName(tasks[0]) + (tasks.length > 1 ? ` +${tasks.length - 1}` : '')
+    : unmanaged ? `unmanaged · ${coresText(act.um)}` : 'idle';
   workEl.title = tasks.length ? tasks.map(taskName).join('\n') : '';
   // last_drain: how the node's last requested stop went (worker.py last_drain.json).
   const ld = d.last_drain;
@@ -1303,17 +1339,20 @@ function drawSpark(hGcp, hAws, hLocal, up = {}) {
   const aPts = (hAws || []).map(h => ({ ts: h.ts || 0, v: (h.nps || 0) / 1e6 }));
   const lPts = (hLocal || []).map(h => ({ ts: h.ts || 0, v: (h.nps || 0) / 1e6 }));
 
-  const fmtLeg = (name, pts, isUp) => {
+  const fmtLeg = (name, pts, isUp, um) => {
     if (!isUp) return `${name} off`;
-    if (!pts.length) return `${name} idle`;
+    // Throughput is searching only: a node busy with something else is not "idle".
+    const none = um ? `${name} unmanaged · ${coresText(um)}` : `${name} idle`;
+    if (!pts.length) return none;
     const cur = pts[pts.length - 1].v;
-    if (pts.every(p => p.v === 0)) return `${name} idle`;
+    if (pts.every(p => p.v === 0)) return none;
     const avg = pts.reduce((s, p) => s + p.v, 0) / pts.length;
     return `${name} ${cur.toFixed(2)}M (avg ${avg.toFixed(2)}M)`;
   };
-  legGcp.textContent = fmtLeg('GCP', gPts, up.gcp);
-  legAws.textContent = fmtLeg('AWS', aPts, up.aws);
-  document.getElementById('legLocal').textContent = fmtLeg('LOCAL', lPts, up.local);
+  const um = up.um || {};
+  legGcp.textContent = fmtLeg('GCP', gPts, up.gcp, um.gcp);
+  legAws.textContent = fmtLeg('AWS', aPts, up.aws, um.aws);
+  document.getElementById('legLocal').textContent = fmtLeg('LOCAL', lPts, up.local, um.local);
 
   const allVals = [...gPts.map(p => p.v), ...aPts.map(p => p.v), ...lPts.map(p => p.v)];
   if (gPts.length < 2 && aPts.length < 2 && lPts.length < 2) {
@@ -1701,7 +1740,8 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   const cost = costSummary(
     [['aws', 'AWS', aws, isLive(aws)], ['gcp', 'GCP', gcp, isLive(gcp)],
      ['ora', 'ORA', ora, isLive(ora)], ['local', 'LOCAL', local, isLive(local)]],
-    costLedger, liveSvcs.length, totActNodes);
+    // A node working on something the harness did not start is working: not idle burn.
+    costLedger, liveSvcs.length, totActNodes + liveSvcs.filter(unmanagedOf).length);
   const billed = billedSummary(billedData);
   billedNow = billed;
   const costLabel = document.getElementById('kpiCostLabel');
@@ -1723,7 +1763,8 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   document.getElementById('kpiElapsed').style.color = !billed && cost.idle ? 'var(--red)' : '';
 
   drawSpark(historyToNow(gcp), aws ? aws.history : [], historyToNow(local),
-            { gcp: isLive(gcp), aws: isLive(aws), local: isLive(local) });
+            { gcp: isLive(gcp), aws: isLive(aws), local: isLive(local),
+              um: { gcp: unmanagedOf(gcp), aws: unmanagedOf(aws), local: unmanagedOf(local) } });
 
   // Active checkpoints tagged by service (needed both for coverage flashing segments & active list)
   const tagged = [];
@@ -1796,7 +1837,8 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   // cost to finish), so the local PC, which costs nothing, is left out.
   const cloudLive = [gcp, aws].filter(isLive);
   const cloudNps = cloudLive.reduce((s, d) => s + (d.current_nps || 0), 0);
-  const liveVcpus = cloudLive.reduce((s, d) => s + (d.vcpus || 0), 0) || 128;
+  // Cores busy with something else are not searching: leave them out of the projection.
+  const liveVcpus = cloudLive.reduce((s, d) => s + Math.max(0, (d.vcpus || 0) - (unmanagedOf(d) ? unmanagedOf(d).cores : 0)), 0) || 128;
   // Use live throughput if > 0.5M/s, else fall back to calibrated 0.30M/vCPU-s (v0.6.1)
   const effNps = Math.max(cloudNps, liveVcpus * 0.25e6);
   const hourlyFleetUsd = (gcp && isLive(gcp) ? 0.32 : 0) + (aws && isLive(aws) ? Math.round((aws.vcpus || 32) / 32) * 0.40 : 0) || 1.52;
@@ -3003,6 +3045,7 @@ function mergeFeeds(feeds, svc, tagPrefix, drawPills = true) {
     publish_period_sec: newestFeed.publish_period_sec,
     current_nps: live.reduce((s, x) => s + (x.data.current_nps || 0), 0),
     active_nodes: live.reduce((s, x) => s + (x.data.active_nodes || 0), 0),
+    unmanaged: mergeUnmanaged(live.map(x => x.data)),
     // Shared-ledger fields: every AWS feed carries a copy of the same
     // ledger, so max (freshest copy), never sum. surv_active is live
     // per-node checkpoint work and sums over live feeds only.
