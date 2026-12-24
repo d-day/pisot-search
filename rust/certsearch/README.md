@@ -380,8 +380,8 @@ Tests: `python3 -m unittest analysis.test_certsearch_compare` (stand-in binary, 
 
 ### The sweep run (`--suites sweep`)
 
-This runs the certificate search on a list of cells that you write down in a file, for any t.\
-It is the program for stages 1 and 2 of the t=14 and t=15 plan (PR #234): one job per node, each with its own list.\
+This runs the certificate search on cells listed in a file, for any t.\
+It is the program for stages 1 and 2 of the t=14 and t=15 plan (PR #234).\
 It is not in the default suites and runs on its own:
 
 ```
@@ -407,14 +407,21 @@ The full format is at the top of `sweep.py`; in short:
 - `mask` is optional for a root cell (absent means all 8 masks) and required for a level-2 cell.
 - A level-2 cell may give `classes` (default: every admissible class of the mask) and `maxnodes` (default 200000, as `ops/fin2.sh`).
 
-The file is refused before anything runs if it has an unknown key or a missing one.\
-It is also refused for a value the drivers cannot take (an A_1 outside `certify2.a1_range`, an unknown polynomial group, a class that is not admissible), or for two cells on the same branch.\
+The file is refused before anything runs if any of these holds:
+
+- an unknown key, or a missing one;
+- a value the drivers cannot take, such as an A_1 outside `certify2.a1_range`, an unknown polynomial group or a class that is not admissible;
+- two cells on the same branch.
+
 `python3 sweep.py validate FILE` checks a file and lists its cells, without running anything.
 
-**What one cell runs.**\
-A root cell runs `drive2.py` on a windows file cut down to the cell, with the first set.\
-If the cell names more sets, `push.py` then retries the cell's survivors with them, in order, with a node limit of 200000 and the file suffix `_w`.\
-A level-2 cell runs the level-2 driver's `job()` on every mask, class and A_1 of the cell, once per set: the first set writes to `l2/`, set k to `l2_set<k>/`.
+**What one cell runs.**
+This says which driver does the work of a cell.
+
+- A root cell runs `drive2.py` on a windows file cut down to the cell, with the first set.
+- If the cell names more sets, `push.py` then retries the cell's survivors with them, in order, with a node limit of 200000 and the file suffix `_w`.
+- A level-2 cell runs the level-2 driver's `job()` on every mask, class and A_1 of the cell, once per set.
+  The first set writes to `l2/`, set k to `l2_set<k>/`.
 
 The steps, one after another:
 
@@ -423,24 +430,36 @@ The steps, one after another:
 - `sweep-NNN-...`: one step per cell, named after its number and the cell, for example `sweep-001-t15-A0-L7-root-m0`.
 - `sweep-check` (only with `--recheck`): `recheck.py`, which is `certify2.py`, over every folder of certificates.
 
-**Finished cells and restarts.**\
-A cell is finished when its drivers exited 0 and every result file it needs exists; then `cells/<id>/cell.json` is written under a temporary name and renamed.\
-A finished cell is never run again, and a restarted run (`PISOT_RESUME=1`) skips every step that has a row.\
-Inside a cell the drivers skip the jobs whose result file exists, so a stopped cell goes on from its last finished job.
+**Finished cells and restarts.**
+This says what counts as done, so that a restarted job does not repeat work.
 
-**The engine and the pins.**\
-The engine works as in the fin run: Rust by default, the binary pinned to its sha256, the other engine never tried, and every `CERTSEARCH_*` switch removed from the runner's environment.\
-`{out}/pins.json` records the commit, the engine, the binary and its sha256, the switches, the numpy and scipy versions, and the sha256 of the shard file, the windows file and `certify2.py`.
+- A cell is finished when its drivers exited 0 and every result file it needs exists.
+  Then `cells/<id>/cell.json` is written under a temporary name and renamed.
+- A finished cell is never run again, and a restarted run (`PISOT_RESUME=1`) skips every step that has a row.
+- Inside a cell the drivers skip the jobs whose result file exists, so a stopped cell goes on from its last finished job.
 
-**The time limit and stopping.**\
-Without `--limit-min` a cell has no time limit.\
-With it, the cells share the minutes as the fin search steps do; a cell the limit stops has its cut-off files removed, gets no row and no `cell.json`, and `summary.json` lists it as `incomplete`.\
-A stop (`job.py stop`) stops the cell's whole process tree and exits 75; started again, the run skips the finished cells.
+**The engine and the pins.**
+This says which search program runs and how a result can be traced back to it.
 
-**Dashboard.**\
-Each cell of the file is a square of the grid (case, t, delta, L), active from its start and done when its step has a row.\
-Several cells can fall on one square (two masks, or root and level 2); the square is done when all of them are.\
-The box shows the step now, the steps done of all, and the time.
+- The engine works as in the fin run: Rust by default, the binary pinned to its sha256, and the other engine never tried.
+- Every `CERTSEARCH_*` switch is removed from the runner's environment.
+- `{out}/pins.json` records the commit, the engine, the binary and its sha256, the switches, and the numpy and scipy versions.
+  It also records the sha256 of the shard file, the windows file and `certify2.py`.
+
+**The time limit and stopping.**
+This says what happens when time runs out or the job is stopped.
+
+- Without `--limit-min` a cell has no time limit.
+- With it, the cells share the minutes as the fin search steps do.
+  A cell the limit stops has its cut-off files removed, gets no row and no `cell.json`, and `summary.json` lists it as `incomplete`.
+- A stop (`job.py stop`) stops the cell's whole process tree and exits 75; started again, the run skips the finished cells.
+
+**Dashboard.**
+This says how the run shows on the dashboard.
+
+- Each cell of the file is a square of the grid (case, t, delta, L), active from its start and done when its step has a row.
+- Several cells can fall on one square (two masks, or root and level 2); the square is done when all of them are.
+- The box shows the step now, the steps done of all, and the time.
 
 What it does not do:
 
