@@ -1402,10 +1402,19 @@ class WholeSuite(Fixture):
             'import sys\nprint("certify2.py sha256 %s")\nprint("groups 1; certificates: %d checked, 0 failed; root claims: 0 checked, '
             '0 uncovered; leaf claims: 0 checked, 0 uncovered")\n' % (sha, n))
 
+    def first_cell_only(self, prep=(), more=()):
+        """The suite with cell 1 finished and cell 2 not, whatever the speed of the machine: cell 1 is run first on its own,
+        then the suite starts with a budget of 0, so its cell-1 step finds the cell finished (that check comes before the
+        budget) and its cell-2 step is skipped at once as PARTIAL. (A budget of a few seconds that cell 1 had to finish in
+        failed on a busy machine.)"""
+        self.assertEqual(run_main('prepare', self.out, '--shard', self.shard, '--engine', 'rust', '--search', self.binary,
+                                  '--rs-dir', self.rs, *prep)[0], 0)
+        self.assertEqual(run_main('cell', self.out, '--cell', '1')[0], 0)
+        return self.run_suite('--limit-min', '0', *more)
+
     def test_the_check_waits_for_every_cell_and_a_restart_checks_them_all(self):
         self.write_shard([root_cell(), root_cell(A1=[55])])
-        with mock.patch.dict(os.environ, {'STUB_SLEEP': '60', 'STUB_SLEEP_LO': '55'}):
-            rc, text = self.run_suite('--recheck', '--check-engine', 'python', '--limit-min', '0.05')
+        rc, text = self.first_cell_only(('--check-engine', 'python'), ('--recheck', '--check-engine', 'python'))
         self.assertEqual(rc, suite.EXIT_SWEEP_INCOMPLETE, text)
         self.assertEqual(self.rows(), ['selftest', 'sweep-prepare', 'sweep-001-t15-A0-L7-root-m0'])     # no check row
         self.assertIn('not run sweep-check: 1 of the steps it covers have no row yet', text)
@@ -1456,8 +1465,7 @@ class WholeSuite(Fixture):
 
     def test_another_binary_after_a_takeover_is_refused_unless_allowed_and_then_reported(self):
         self.write_shard([root_cell(), root_cell(A1=[55])])
-        with mock.patch.dict(os.environ, {'STUB_SLEEP': '60', 'STUB_SLEEP_LO': '55'}):
-            self.assertEqual(self.run_suite('--limit-min', '0.05')[0], suite.EXIT_SWEEP_INCOMPLETE)
+        self.assertEqual(self.first_cell_only()[0], suite.EXIT_SWEEP_INCOMPLETE)
         first = fin.sha256(self.binary)
         second = self.rebuild('the build of the node that took the job over')
         rc, text = self.run_suite()                                               # no flag: prepare fails, nothing else runs
