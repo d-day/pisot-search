@@ -27,6 +27,9 @@ and must not be on another job; the run checks this first and starts nothing if 
 node past it stops the job. If the script dies, only the node's own cap (PISOT_BUDGET_USD)
 is left. Times are minutes from the start. --dry-run prints the plan and the commands,
 and calls no cloud and no S3.
+
+--bringup --nodes A[,B...] runs the bring-up check instead (bringup.py): each node is
+powered on, self-tested, its settings read, and stopped again; no job is made.
 """
 import argparse
 import base64
@@ -411,6 +414,10 @@ class Ops:
 
 
 def main(argv=None):
+    # --bringup: check nodes can take part, with no job (bringup.py; docs/READINESS.md).
+    if '--bringup' in (sys.argv[1:] if argv is None else argv):
+        import bringup
+        return bringup.main(argv)
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     ap.add_argument('--nodes', required=True, help='two or more cluster names, in role order')

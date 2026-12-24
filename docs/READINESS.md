@@ -3,7 +3,8 @@
 > **Status (2026-12-24): no readiness run has completed yet.**\
 > Five attempts (`ready-quick-1` to `-4`, `ready-two-1`) stopped before a report; what they taught is under "What the first attempts found".\
 > Since 2026-12-24 the run is a test job on the shared job list, the path a t=14 run takes, and it can use any number of nodes from two up.\
-> It has not been run in this form, so its first use is also its first test.
+> It has not been run in this form, so its first use is also its first test.\
+> A bring-up check (`--bringup`, below) tells first whether the nodes can take part; it has not been run on real nodes either.
 
 Before t=14, one test run shows that the whole system works as a long proof run will use it.\
 Several machines share one job, with the settings planned for t=14.\
@@ -73,17 +74,18 @@ Nodes with the same role meet their events at the same moment.
 ## Which nodes can take part
 
 The run uses the job list, so every node must be one that takes jobs.\
-The first three rows are checked before anything starts; the others are not, so check them by hand.
+The first three rows are checked before anything starts.\
+The others are checked by the bring-up check below, which needs its own approval because it powers nodes on.
 
 | Each node must | Why | Checked |
 |---|---|---|
 | have a cluster file here, and not be this PC | the script reads the cluster file; this PC has no shared queue | yes |
 | have reported to the job list | it shows the node takes jobs: `PISOT_JOBS` in its `node.env` and `PISOT_HOLD=0` (`docs/JOBS.md`, "Set up a node") | yes |
 | be on no other job | the run never stops someone else's work | yes, from the node's last report in the past 15 minutes |
-| not be held | a held node (`PISOT_HOLD=1`) takes no job at all | no |
-| have spent less than its own cap minus `--budget` | the node's own cap (`PISOT_BUDGET_USD`) is what stops it if the script dies | no |
-| be allowed `queue/jobs/*` and `queue/test-runs/*` in S3 | the job list and the test queue live there | no |
-| keep its idle grace (`PISOT_IDLE_GRACE_MIN`, default 30) at 40 minutes or more | a node out of work powers off after it; a node idle before the crash could be off before the crashed node's leases lapse (see "Limits") | no |
+| not be held | a held node (`PISOT_HOLD=1`) takes no job at all | by the bring-up check |
+| have spent less than its own cap minus `--budget` | the node's own cap (`PISOT_BUDGET_USD`) is what stops it if the script dies | no; the bring-up check checks the cap is at most $30 |
+| be allowed `queue/jobs/*` and `queue/test-runs/*` in S3 | the job list and the test queue live there | partly, by the bring-up check: reading the job list and writing its report |
+| keep its idle grace (`PISOT_IDLE_GRACE_MIN`, default 30) at 40 minutes or more | a node out of work powers off after it, and must still be on when the crashed node's leases lapse (see "Limits") | by the bring-up check |
 
 The cloud nodes with cluster files on 2026-12-24 were these.\
 None is Arm.\
@@ -96,6 +98,87 @@ Which of them take jobs, are held, or have a cost ledger changes from day to day
 | `aws-west2` | AWS, Spot | `c7i.8xlarge` | 32 |
 | `gcs-cent1` | Google Cloud | `c4-highcpu-32` | 32 |
 | `oci-big-1` | Oracle Cloud | `VM.Standard.E5.Flex`, 12 OCPUs | 24 |
+
+## Bring-up check
+
+The bring-up check finds out whether nodes can take part, before a readiness run spends hours on them.\
+It powers each node on, lets it test itself, reads its settings, and powers it off again; it makes no job.
+
+```
+cd cluster/ops
+python3 readiness.py --bringup --nodes aws-east1,aws-west2,aws-east2,gcs-cent1 --dry-run
+python3 readiness.py --bringup --nodes aws-east1,aws-west2,aws-east2,gcs-cent1
+```
+
+* **Approval:** it powers nodes on and costs money, so it needs Drew's approval like a run.
+* **Dry run:** `--dry-run` prints every command, reads only the local cluster files, and writes nothing.
+* **Its own file:** the code is `bringup.py`, beside `readiness.py`, because it shares the node helpers but none of the run's options.\
+  `python3 bringup.py --nodes ...` does the same.
+
+### What it does
+
+The nodes are taken one at a time, each through these steps.\
+A cut-off is the longest a step may take; it is a limit, not a guess at how long the step takes.
+
+| Step | What happens | Cut-off |
+|---|---|---|
+| 1. Preflight | the refusals of a run: a cluster file here, not this PC, the job list readable, on no other job, and off, since a node that is on may be someone else's | one refusal and nothing starts |
+| 2. Power on | `start.sh`, which also runs the node's safe updater | `start.sh`'s own: running 300 s, ssh 600 s, service 900 s |
+| 3. Self-test | waits for the power-on self-test's result in the node's log, and for its report to the job list; a failed self-test fails the check | 900 s (`--post-wait`) |
+| 4. Settings | reads `node.env`, the spend so far and the job list over ssh, with the node's own access; changes nothing | one read |
+| 5. Power off | `stop.sh` with its patient drain, then checks the node is off, also after a failed step; a node that took up another job is left on | `stop.sh`'s own: drain 210 s, off 300 s |
+
+A node's spend is checked during step 3.\
+Past `--budget` (default $1 per node) the node is stopped at once; the default is the worst case below, rounded up.
+
+### The settings it checks
+
+Each setting comes out ok, wrong, or could not read.\
+For a wrong one the report prints the change needed; the check makes none, so each change needs Drew's approval.
+
+| Setting | A readiness run needs | Change if wrong |
+|---|---|---|
+| `PISOT_JOBS` | set, so the node takes jobs | add it to `/etc/pisot/node.env` and restart the service |
+| `PISOT_HOLD` | 0 | `release.sh <node>` |
+| `PISOT_IDLE_GRACE_MIN` | 40 or more (see "Limits") | set it to 40 and restart the service |
+| `PISOT_BUDGET_USD` | a cap of at most $30, the project's rule | set it to 30 and restart the service |
+| `PISOT_COST_LEDGER` | set, only for a speed-and-cost estimate (`--estimate`) | add it and restart the service |
+| Queue access | the node reads the job list and writes its report there | the S3 access in `docs/JOBS.md`, "Set up a node" |
+
+* **Change both places:** a cluster file reaches a node's `node.env` only when the node is deployed, so a change goes into `clusters/<node>.env` too.
+* **Not checked:** writing claims to `queue/test-runs/`; that would need a job.
+
+### Reading its report
+
+The report is `report.md`, with `plan.json` beside it, in `~/pisot-test-runs/<run id>/`.\
+It opens with "Ready for a readiness run: yes" or "no", and the reasons.
+
+* **Per node:** the states it reached, the seconds of each step, the self-test result and its seconds, and the settings table.
+* **Spend:** the node's modelled spend at the first and last reading, and the check's cost by time on at the hourly rate.
+* **Exit status:** 0 only when every node is ready.
+
+### Time and cost
+
+How long a bring-up takes is not known yet: boot and power-off were never timed.\
+The pieces that were recorded are below, from files on this PC; the first bring-up's `plan.json` will give the rest.
+
+| What | Where | Recorded | Samples | Source |
+|---|---|---|---|---|
+| Self-test (fast), search part | Google, 32 vCPUs | 18 to 21 s | 4 | self-test folders in the gcs-cent1 archive, 2026-12-22 |
+| Self-test (fast), search part | Oracle, 24 vCPUs | 36 s | 1 | self-test folder in an Oracle archive, 2026-12-24 |
+| Self-test (fast) | AWS | not measured | 0 | a passed self-test's folder is deleted at the next one |
+| Self-test (long) | any | not measured | 0 | none run |
+| Drain: pieces finished or paused, leases handed back | AWS, Google, Oracle | 0.02 to 17.6 s | 8 | `last_drain.json` in archives and test-run folders |
+| Clean stop to work again | Google | 140 to 152 s | 4 | `resume-stop-1`; whether the machine was powered off is not recorded |
+| Power-off, until AWS reports it | AWS Spot | about 7 min, inferred | 1 | `ready-quick-1`: 438 s from the power-off to the next event, including a start attempt |
+| Boot until the service works | any | not measured | 0 | the cost ledger's `boot` minutes are in S3, not read |
+
+The worst case is every cut-off reached, which gives an upper bound on time and cost.
+
+* **Per node:** 1,800 s in `start.sh`, 900 s for the self-test and 510 s in `stop.sh`, about 54 minutes.
+* **Dearest node:** at $0.65 an hour that is $0.58 modelled, and $0.88 at the 1.51 AWS bill factor.
+* **Four nodes:** `aws-east1`, `aws-west2`, `aws-east2` and `gcs-cent1` together come to $1.69 modelled, about $2.35 with that factor on the AWS nodes.\
+  One node is on at a time, so this takes up to about 3.6 hours.
 
 ## Settings under test
 
@@ -201,9 +284,13 @@ These are the failures the run does not imitate, and the ones it can meet by acc
   A crash that loses recent writes is not simulated.
 * **The watchdog:** crashed and stopped nodes are parked, so the orchestrator's watchdog does not bring them back.\
   In real use the watchdog restarts a preempted node; this run brings it back itself.
-* **Idle nodes power off:** a node with no free cell leaves the job and powers off after its idle grace (30 minutes by default).\
-  A crashed node's leases lapse up to 30 minutes after the crash, so a node idle since before the crash can be off by then.\
-  More nodes than the work can feed make this likelier; the report then fails with cells never claimed again.
+* **Idle nodes power off:** a node with no free cell leaves the job and powers off after its idle grace (30 minutes by default).
+* **How much grace:** a crashed node's lease lapses 30 minutes after its last heartbeat.\
+  An idle node looks again about once a minute (`job_loop.py`), so a node that runs out of work at the crash needs about 32 minutes of grace.
+* **Why 40:** the 40 asked for above leaves 8 minutes to spare.\
+  A node out of work earlier needs the crash time plus 32 minutes, for example 52 with the crash at 20.
+* **More nodes than the work can feed** run out of work at the start, so they need that longer grace.\
+  Otherwise the report fails with cells never claimed again.
 * **The lease is always 30 minutes:** a test job has no lease setting, so the run cannot try a shorter or longer one.
 * **One provider's events are not another's:** a preemption here is a stop through the cloud's interface.\
   A real Spot reclaim gives 2 minutes' notice on AWS and 30 seconds on Google, which this does not imitate.
