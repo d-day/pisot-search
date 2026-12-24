@@ -1459,6 +1459,10 @@ class WholeSuite(Fixture):
             rc, text = self.run_suite('--cell-min', '0.05')
         self.assertEqual(rc, suite.EXIT_SWEEP_FAILED, text)
         self.assertIn('stopped after 0.05 minutes', text)
+        with open(os.path.join(self.out, 'rows.jsonl')) as f:
+            note = [json.loads(l) for l in f if json.loads(l)['name'] == 'sweep-001-t15-A0-L7-root-m0'][0]['note']
+        self.assertIn('went over --cell-min', note)                                  # the row says what to do (F)
+        self.assertIn('new output folder with a larger --cell-min', note)
         rd = os.path.join(self.out, 'sweep', 'cells', '001-t15-A0-L7-root-m0', 'root')
         self.assertFalse([f for f in os.listdir(rd) if f.endswith('.jsonl')])           # the cut-off file was removed
         self.assertFalse(os.path.exists(os.path.join(os.path.dirname(rd), 'cell.json')))

@@ -79,7 +79,11 @@ EXIT_SWEEP_INCOMPLETE = 4  # sweep only: the run ended with cells not searched (
 EXIT_PARTIAL = 10          # sweep.py cell: stopped or skipped by the time budget, not finished
 EXIT_UNDECIDED = 11        # sweep.py cell: finished, with jobs that decided nothing
 CELL_MIN = 720.0           # sweep: a cell that runs longer than this (minutes, --cell-min) is stopped and fails: a hung driver
-STOP_GRACE_SEC = 90       # a fin step gets this long to stop its search tree after SIGTERM before it is killed
+# what the failed row of a sweep cell over its cap says (README, "The time limit and stopping")
+CELL_CAP_NOTE = ('. The cell went over --cell-min: this row stays failed, so this output folder never runs the cell again, '
+                 'and its finished jobs are not continued here. To finish it, run it again in a new output folder with a '
+                 'larger --cell-min, or split it into A_1 chunks (cells on disjoint A_1 ranges) that each fit the cap')
+STOP_GRACE_SEC = 90      # a fin step gets this long to stop its search tree after SIGTERM before it is killed
 
 # Set sizes of `unitaux` as in the README's gate.
 AUX_SETS = 'none;c5;c7;c5,c7;c5,c7,c9;c5,c7,c8,c12;c5,c7,c11;c5,c7,c14,c18;c5,c7,c8,c9,c10,c12;c8;c12'
@@ -917,6 +921,8 @@ def main(argv=None):
                         child.kill()
                     child.wait()
                     why = 'stopped after %g minutes (the abandon condition)' % cap
+                    if s.partial_has_no_row and cap == s.limit_min:
+                        why += CELL_CAP_NOTE
                 stop['child'] = None
             if s.kind == 'search':
                 spent['sec'] += time.time() - t1
