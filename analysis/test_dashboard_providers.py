@@ -44,6 +44,9 @@ assert.deepStrictEqual([...parseDisabledProviders('oracle,aws')].sort(),
   ['aws', 'ora']);
 assert.deepStrictEqual([...parseDisabledProviders('OCI, google, pc')].sort(),
   ['gcp', 'local', 'ora']);
+// ORA-BIG has its own switch; 'oracle' and 'oci' still mean the ORA-SMALL group only.
+assert.deepStrictEqual([...parseDisabledProviders('ora-big')], ['orb']);
+assert.deepStrictEqual([...parseDisabledProviders('big,ora-small')].sort(), ['ora', 'orb']);
 assert.deepStrictEqual([...parseDisabledProviders('')], []);
 assert.deepStrictEqual([...parseDisabledProviders('bogus,,')], []);
 assert.deepStrictEqual([...parseDisabledProviders(null)], []);

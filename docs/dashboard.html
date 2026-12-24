@@ -10,7 +10,7 @@
   :root {
     --bg: #0b1020; --card: #121a2f; --border: #1e2a4a;
     --text: #e6edf7; --muted: #8ea0c2;
-    --gcp: #38bdf8; --aws: #f59e0b; --ora: #fb7185; --local: #a78bfa;
+    --gcp: #38bdf8; --aws: #f59e0b; --ora: #fb7185; --orb: #fecdd3; --local: #a78bfa;
     --green: #34d399; --amber: #fbbf24; --red: #f87171;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -33,6 +33,7 @@
   .pill.gcp { border-color: rgba(56, 189, 248, 0.45); }
   .pill.aws { border-color: rgba(245, 158, 11, 0.45); }
   .pill.ora { border-color: rgba(251, 113, 133, 0.45); }
+  .pill.orb { border-color: rgba(254, 205, 211, 0.45); }
   .pill.local { border-color: rgba(167, 139, 250, 0.5); }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
   .dot.live { background: var(--green); box-shadow: 0 0 8px var(--green); }
@@ -46,7 +47,7 @@
   .svc-grid {
     display: grid; grid-template-columns: 1fr; gap: 10px; margin-bottom: 12px;
   }
-  /* One column per enabled provider, always in this order: GCP AWS ORA LOC.
+  /* One column per enabled provider, always in this order: GCP AWS ORA-SMALL ORA-BIG LOC.
      --svc-cols is set by applyProviderSwitches() to the number of providers
      switched on, so disabling one widens the remaining boxes to fill the
      dashboard width instead of leaving an empty track. */
@@ -79,6 +80,7 @@
   .svc-card.gcp { border-top-color: var(--gcp); }
   .svc-card.aws { border-top-color: var(--aws); }
   .svc-card.ora { border-top-color: var(--ora); }
+  .svc-card.orb { border-top-color: var(--orb); }
   .svc-card.local { border-top-color: var(--local); }
   @media (min-width: 700px) {  /* four narrow columns: tighter boxes */
     .svc-card { padding: 9px 10px; min-width: 0; }
@@ -107,6 +109,7 @@
   .svc-tag.gcp { background: rgba(56, 189, 248, 0.18); color: var(--gcp); }
   .svc-tag.aws { background: rgba(245, 158, 11, 0.20); color: var(--aws); }
   .svc-tag.ora { background: rgba(251, 113, 133, 0.18); color: var(--ora); }
+  .svc-tag.orb { background: rgba(254, 205, 211, 0.16); color: var(--orb); }
   .svc-tag.local { background: rgba(167, 139, 250, 0.20); color: var(--local); }
   .svc-metrics {
     display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 10px;
@@ -218,7 +221,7 @@
   .heat-legend{display:flex;flex-wrap:wrap;gap:5px 12px;align-items:center;font-size:11.5px;color:#8d9cbd;margin-bottom:9px}
   .heat-legend .li{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
   .heat-legend .sw{width:12px;height:12px;border-radius:3px;display:inline-block;text-align:center;font-size:9px;font-weight:700;line-height:12px;flex:none}
-  .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}.sw.local{background:#a78bfa}.sw.ora{background:#fb7185}.sw.ora3{background:#e879f9}.sw.oras3{background:#e11d48}
+  .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}.sw.local{background:#a78bfa}.sw.ora{background:#fb7185}.sw.ora3{background:#e879f9}.sw.oras3{background:#e11d48}.sw.orabig{background:#fecdd3}
   .sw.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24;color:#fbbf24}.sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}.heat-legend .emoji-fixed{display:inline-block;width:12px;min-width:12px;max-width:12px;text-align:center;overflow:hidden}
   .quad-note{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;white-space:nowrap;color:#5f6f94}
   .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 46px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed var(--rc);outline-offset:-1px;border-radius:7px;background:color-mix(in srgb,var(--rc) 6%,transparent)}.heat-row.test-row::before{background:var(--rc)}.heat-row.test-row .rowpct{padding-right:6px}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
@@ -254,6 +257,7 @@
   .hquad.active-aws3{background:#ea580c;box-shadow:0 0 9px rgba(234,88,12,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-ora{background:#fb7185;box-shadow:0 0 9px rgba(251,113,133,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-ora-e3{background:#e879f9;box-shadow:0 0 9px rgba(232,121,249,.65);animation:heatPulse 3.4s ease-in-out infinite}
+  .hquad.active-ora-big{background:#fecdd3;box-shadow:0 0 9px rgba(254,205,211,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-ora-s3{background:#e11d48;box-shadow:0 0 9px rgba(225,29,72,.65);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-local{background:#a78bfa;box-shadow:0 0 9px rgba(167,139,250,.65);animation:heatPulse 3.4s ease-in-out infinite}
   /* Five markers in the width of four. */
@@ -336,7 +340,8 @@
       <span class="heartbeat-wrap" title="Last publish age · ring beats on each fresh feed publish"><span id="heartbeat" class="ping-ring" role="img" aria-label="feed heartbeat"></span><span id="heartbeat-age" class="heartbeat-age">—</span></span>
       <div class="pill gcp" id="pillGcp" title="GCP feed"><span id="dotGcp" class="dot"></span><span id="statusGcp">GCP: Loading</span></div>
       <div class="pill aws" id="pillAws" title="AWS feed"><span id="dotAws" class="dot"></span><span id="statusAws">AWS: Loading</span></div>
-      <div class="pill ora" id="pillOra" title="Oracle feed"><span id="dotOra" class="dot"></span><span id="statusOra">ORA: Loading</span></div>
+      <div class="pill ora" id="pillOra" title="Oracle feed"><span id="dotOra" class="dot"></span><span id="statusOra">ORA-SMALL: Loading</span></div>
+      <div class="pill orb" id="pillOrb" title="Oracle ORA-BIG feed"><span id="dotOrb" class="dot"></span><span id="statusOrb">ORA-BIG: Loading</span></div>
       <div class="pill local hidden" id="pillLocal" title="Local PC feed"><span id="dotLocal" class="dot"></span><span id="statusLocal">LOCAL</span></div>
     </div>
   </header>
@@ -381,7 +386,8 @@
     <span class="ps-label">Providers</span>
     <label data-provider="gcp"><input type="checkbox" id="swGcp" checked>GCP</label>
     <label data-provider="aws"><input type="checkbox" id="swAws" checked>AWS</label>
-    <label data-provider="ora"><input type="checkbox" id="swOra" checked>ORA</label>
+    <label data-provider="ora"><input type="checkbox" id="swOra" checked>ORA-SMALL</label>
+    <label data-provider="orb" title="The one big Oracle node. The trial allowance fits either the small group or this node, not both: switching is done with oci_burst.sh (docs/ORACLE.md); this switch only shows or hides the box."><input type="checkbox" id="swOrb" checked>ORA-BIG</label>
     <label data-provider="local"><input type="checkbox" id="swLocal" checked>LOCAL</label>
   </div>
   <!-- One column per enabled provider: GCP AWS ORA LOC -->
@@ -416,7 +422,7 @@
 
     <div id="cardOra" class="card svc-card ora offline">
       <div class="svc-hdr">
-        <span><span class="svc-tag ora">ORA</span> <span id="oraHost" class="mono" style="font-weight:500;color:var(--muted)">idle</span></span>
+        <span><span class="svc-tag ora">ORA-SMALL</span> <span id="oraHost" class="mono" style="font-weight:500;color:var(--muted)">idle</span></span>
         <span id="oraCpu" class="mono" style="color:var(--ora)">—</span>
       </div>
       <div id="oraNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
@@ -425,6 +431,20 @@
         <div title="Cumulative spend; session/elapsed below"><div class="sm-lbl">Run Cost</div><div id="oraCost" class="sm-val">—</div><div id="oraElapsed" class="sm-sub">—</div><div id="oraCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
         <div title="Tasks finished; session count below"><div class="sm-lbl">Completed</div><div id="oraDone" class="sm-val">—</div><div id="oraDoneSub" class="sm-sub">—</div></div>
         <div title="Survivors / proven EMPTY; valid = FOUND"><div class="sm-lbl">Surv / Dead</div><div id="oraSurv" class="sm-val">—</div><div id="oraSurvSub" class="sm-sub">—</div></div>
+      </div>
+    </div>
+
+    <div id="cardOrb" class="card svc-card orb offline">
+      <div class="svc-hdr">
+        <span><span class="svc-tag orb">ORA-BIG</span> <span id="orbHost" class="mono" style="font-weight:500;color:var(--muted)">idle</span></span>
+        <span id="orbCpu" class="mono" style="color:var(--orb)">—</span>
+      </div>
+      <div id="orbNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
+      <div class="svc-metrics">
+        <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="orbNps" class="sm-val">—</div><div id="orbActNodes" class="sm-sub">—</div></div>
+        <div title="Cumulative spend; session/elapsed below"><div class="sm-lbl">Run Cost</div><div id="orbCost" class="sm-val">—</div><div id="orbElapsed" class="sm-sub">—</div><div id="orbCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
+        <div title="Tasks finished; session count below"><div class="sm-lbl">Completed</div><div id="orbDone" class="sm-val">—</div><div id="orbDoneSub" class="sm-sub">—</div></div>
+        <div title="Survivors / proven EMPTY; valid = FOUND"><div class="sm-lbl">Surv / Dead</div><div id="orbSurv" class="sm-val">—</div><div id="orbSurvSub" class="sm-sub">—</div></div>
       </div>
     </div>
 
@@ -474,6 +494,7 @@
       <span id="heatLegOraE5" class="li hidden" title="Active: running on the Oracle E5 node now"><span class="sw ora"></span>O-E5</span>
       <span id="heatLegOraE3" class="li hidden" title="Active: running on the Oracle E3 node now"><span class="sw ora3"></span>O-E3</span>
       <span id="heatLegOraS3" class="li hidden" title="Active: running on the Oracle Standard3 node now"><span class="sw oras3"></span>O-S3</span>
+      <span id="heatLegOraBig" class="li hidden" title="Active: running on the big Oracle node now"><span class="sw orabig"></span>O-BIG</span>
       <span class="li" title="Survivor neither EMPTY nor FOUND; blocks certification"><span class="sw undspot"></span>undecided</span>
       <span class="li" title="⏱️ = hit max LLL budget"><span class="sw hardspot"></span>max-budget</span>
       <span class="li" title="Test/speculative run; never certifies"><span class="sw test"></span>test</span>
@@ -622,7 +643,13 @@ const DEFAULT_ORA_LIST = [
   { tag: 'ORA-S3', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_s3_ad1.json' },
   { tag: 'ORA-1', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_prod.json' },
   { tag: 'ORA-A1', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_free_a1.json' },
+  // ORA-BIG: the one big node (oci_burst.sh with BURST_GROUP=big names it oci-big-1). The trial
+  // allowance fits the ORA-SMALL group or this node, not both at once, so one of the two reads off.
+  { tag: 'ORA-BIG', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_big_1.json' },
 ];
+// ORA-BIG has a box of its own; every other Oracle node belongs to ORA-SMALL.
+const ORA_BIG_TAGS = new Set(['ORA-BIG']);
+const oraIsBig = x => ORA_BIG_TAGS.has(x.tag);
 // The orchestrator (cluster/orchestrator): the always-on machine running the
 // watchdog. Optional: without the file the bar says "not set up".
 const DEFAULT_ORCH = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_orchestrator.json';
@@ -641,9 +668,9 @@ const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
 // counted in totals, sparklines, heatmap and checkpoints.
 const PROVIDERS = [
   { key: 'gcp', prefix: 'Gcp' }, { key: 'aws', prefix: 'Aws' },
-  { key: 'ora', prefix: 'Ora' }, { key: 'local', prefix: 'Local' },
+  { key: 'ora', prefix: 'Ora' }, { key: 'orb', prefix: 'Orb' }, { key: 'local', prefix: 'Local' },
 ];
-const PROVIDER_ALIASES = { oracle: 'ora', oci: 'ora', google: 'gcp',
+const PROVIDER_ALIASES = { oracle: 'ora', oci: 'ora', 'ora-small': 'ora', 'ora-big': 'orb', big: 'orb', google: 'gcp',
   amazon: 'aws', pc: 'local' };
 function parseDisabledProviders(raw) {
   const out = new Set();
@@ -892,7 +919,8 @@ function fullPollMs(datas) {
 
 // "2 of 3 running (64 vCPUs)": counts only instances with a live feed.
 // Same wording for every service. A merged AWS feed carries its live_count.
-const N_INSTANCES = { gcp: 1, aws: DEFAULT_AWS_LIST.length, ora: DEFAULT_ORA_LIST.length, local: 1 };
+const N_INSTANCES = { gcp: 1, aws: DEFAULT_AWS_LIST.length, ora: DEFAULT_ORA_LIST.filter(x => !oraIsBig(x)).length,
+  orb: DEFAULT_ORA_LIST.filter(oraIsBig).length, local: 1 };
 function runningText(svc, d) {
   const live = isLive(d);
   const n = live ? (d.live_count ?? 1) : 0;
@@ -907,7 +935,7 @@ function nodePill(svc, name, d) {
   const cpu = (live && d.cpu_pct != null) ? ` ${d.cpu_pct.toFixed(0)}%` : '';
   const vc = d ? `${d.vcpus || '?'}c` : 'off';
   const pct = cpu ? Math.max(0, Math.min(100, d.cpu_pct)).toFixed(0) : 0;
-  const rgb = { gcp: '56,189,248', local: '167,139,250', ora: '251,113,133' }[svc] || '245,158,11';
+  const rgb = { gcp: '56,189,248', local: '167,139,250', ora: '251,113,133', orb: '254,205,211' }[svc] || '245,158,11';
   const fill = `background-image:linear-gradient(90deg,rgba(${rgb},0.38) ${pct}%,transparent ${pct}%);`;
   const age = feedAgeSec(d) != null ? Math.round(feedAgeSec(d)) : null;
   const tip = `${name}: ${live ? 'live' : d ? 'stale' : 'offline'}${age != null ? ` · feed ${age}s old` : ''}${cpu ? ` · CPU${cpu}` : ''}`;
@@ -1025,11 +1053,13 @@ function billedSummary(summary) {
            byKey: Object.fromEntries(parts.map(p => [p.key, p])) };
 }
 
+// What a card's pill calls it; any other card is its prefix in capitals.
+const SVC_LABEL = { Ora: 'ORA-SMALL', Orb: 'ORA-BIG' };
 function renderServiceCard(prefix, d) {
   const card = document.getElementById('card' + prefix);
   const dot = document.getElementById('dot' + prefix);
   const stEl = document.getElementById('status' + prefix);
-  const label = prefix.toUpperCase();
+  const label = SVC_LABEL[prefix] || prefix.toUpperCase();
 
   if (!d) {
     card.classList.add('offline');
@@ -1421,7 +1451,10 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   renderServiceCard('Gcp', gcp);
   document.getElementById('gcpNodesRow').innerHTML = nodePill('gcp', 'C1', gcp);
   renderServiceCard('Aws', aws);
-  renderServiceCard('Ora', ora);
+  // Totals, the heat map and the task list use every Oracle node; the two boxes show their own group.
+  const oraGroups = (ora && ora._groups) || { small: ora, big: null };
+  renderServiceCard('Ora', oraGroups.small);
+  renderServiceCard('Orb', oraGroups.big);
   renderServiceCard('Local', local);
   document.getElementById('localNodesRow').innerHTML = local ? nodePill('local', 'PC', local) : '';
 
@@ -1432,7 +1465,8 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   document.getElementById('hostLine').textContent = [
     providerOn('gcp') ? `GCP: ${runningText('gcp', gcp)}` : null,
     providerOn('aws') ? `AWS: ${runningText('aws', aws)}` : null,
-    providerOn('ora') && ora ? `ORA: ${runningText('ora', ora)}` : null,
+    providerOn('ora') && oraGroups.small ? `ORA-SMALL: ${runningText('ora', oraGroups.small)}` : null,
+    providerOn('orb') && oraGroups.big ? `ORA-BIG: ${runningText('orb', oraGroups.big)}` : null,
     providerOn('local') && local ? `LOCAL: ${runningText('local', local)}` : null,
   ].filter(Boolean).join('  ·  ') || 'All providers switched off';
 
@@ -1673,9 +1707,10 @@ document.getElementById('heatRc').addEventListener('change', e =>
   document.querySelector('.heat-card').classList.toggle('rc-off', !e.target.checked));
 const ORA_MARK = { 'ORA-E5': { cls: 'active-ora', color: '#fb7185' },
   'ORA-E3': { cls: 'active-ora-e3', color: '#e879f9' },
-  'ORA-S3': { cls: 'active-ora-s3', color: '#e11d48' } };
+  'ORA-S3': { cls: 'active-ora-s3', color: '#e11d48' },
+  'ORA-BIG': { cls: 'active-ora-big', color: '#fecdd3' } };
 // Legend entries for the Oracle nodes, drawn only while the node is live.
-const ORA_LEGEND = [['heatLegOraE5', 'ORA-E5'], ['heatLegOraE3', 'ORA-E3'], ['heatLegOraS3', 'ORA-S3']];
+const ORA_LEGEND = [['heatLegOraE5', 'ORA-E5'], ['heatLegOraE3', 'ORA-E3'], ['heatLegOraS3', 'ORA-S3'], ['heatLegOraBig', 'ORA-BIG']];
 const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
   'AWS-E1':{name:'AWS-E1',cls:'active-aws1',color:'#fbbf24'},
   'AWS-E2':{name:'AWS-E2',cls:'active-aws2',color:'#f5a623'},
@@ -2605,12 +2640,20 @@ async function fetchOpt(url) {
 }
 
 function mergeAwsFeeds(feeds) { return mergeFeeds(feeds, 'aws', 'AWS-'); }
-function mergeOraFeeds(feeds) { return mergeFeeds(feeds, 'ora', 'ORA-'); }
+// Oracle is one provider for the totals, the heat map and the task list, and two boxes on the
+// page: ORA-SMALL (several nodes) and ORA-BIG (one big node). The first two merges draw each
+// box's own pills; the third, over every node, draws none.
+function mergeOraFeeds(feeds) {
+  const small = mergeFeeds(feeds.filter(x => !oraIsBig(x)), 'ora', 'ORA-');
+  const big = mergeFeeds(feeds.filter(oraIsBig), 'orb', 'ORA-');
+  const all = mergeFeeds(feeds, 'ora', 'ORA-', false);
+  return all && { ...all, _groups: { small, big } };
+}
 // Several nodes of one provider as one feed for its column.
-function mergeFeeds(feeds, svc, tagPrefix) {
+function mergeFeeds(feeds, svc, tagPrefix, drawPills = true) {
   const valid = feeds.filter(x => x.data);
   if (!valid.length) {
-    const el = document.getElementById(svc + 'NodesRow');
+    const el = drawPills && document.getElementById(svc + 'NodesRow');
     if (el) el.innerHTML = feeds.map(x => nodePill(svc, x.tag.replace(tagPrefix, ''), null)).join('');
     return null;
   }
@@ -2649,7 +2692,7 @@ function mergeFeeds(feeds, svc, tagPrefix) {
       else prev.done = Math.min(prev.total, Math.max(prev.done, r.done));
     }
   }
-  const nodesEl = document.getElementById(svc + 'NodesRow');
+  const nodesEl = drawPills && document.getElementById(svc + 'NodesRow');
   if (nodesEl) {
     nodesEl.innerHTML = feeds.map(x => nodePill(svc, x.tag.replace(tagPrefix, ''), x.data)).join('');
   }

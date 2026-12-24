@@ -85,13 +85,13 @@ def test_cards_and_bar():
     # Missing ORA feed and idle PC: both columns stand, dimmed.
     assert plain['cards']['ora']['offline'] and plain['cards']['local']['offline']
     assert plain['cards']['ora']['Host'] == '0 of 5 running (0 vCPUs)'
-    assert 'ORA-1' not in plain['status']['host'] and 'ORA: ' not in plain['status']['host']
+    assert 'ORA-1' not in plain['status']['host'] and 'ORA-SMALL: ' not in plain['status']['host'] and 'ORA-BIG: ' not in plain['status']['host']
     assert plain['orch']['html'].startswith('not set up') and plain['orch']['cls'] == []
 
     o = full['cards']['ora']
     assert not o['offline'] and o['Host'] == '1 of 5 running (16 vCPUs)', o
     assert o['Surv'] == '201k / 199k☠' and o['Cost'] == '$0.25' and '1 16c 90%' in o['NodesRow'], o
-    assert 'ORA: 1 of 5 running' in full['status']['host']
+    assert 'ORA-SMALL: 1 of 5 running' in full['status']['host']  # ORA-BIG has no feed here, so no line
     assert 'svc-tag ora' in full['active'], 'Oracle work is listed with its own tag'
     assert full['kpi']['speed'] == '4.00M/s'
     row = tr._rows(full, False)[12]

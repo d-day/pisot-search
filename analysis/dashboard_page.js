@@ -85,8 +85,8 @@ for (const step of steps) {
     localCard: Object.fromEntries(['Host', 'Nps', 'Cost', 'Elapsed', 'NodesRow'].map(k =>
       [k, el('local' + k)[k === 'NodesRow' ? 'innerHTML' : 'textContent']])),
     status: { local: el('statusLocal').textContent, host: el('hostLine').textContent,
-      ora: el('statusOra').textContent },
-    cards: Object.fromEntries(['gcp', 'aws', 'ora', 'local'].map(p => [p, Object.fromEntries(
+      ora: el('statusOra').textContent, orb: el('statusOrb').textContent },
+    cards: Object.fromEntries(['gcp', 'aws', 'ora', 'orb', 'local'].map(p => [p, Object.fromEntries(
       ['Host', 'Done', 'Surv', 'SurvSub', 'Cost', 'NodesRow'].map(k => [k,
         k === 'NodesRow' ? el(p + k).innerHTML : el(p + k).textContent]).concat(
       [['survTitle', el(p + 'Surv').title], ['offline', el('card' + p[0].toUpperCase() + p.slice(1)).classList.contains('offline')]]))])),
