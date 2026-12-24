@@ -10,7 +10,7 @@ store is the in-memory bucket of cluster/test_piece_store.py.
 Run:  python3 -m unittest cluster.test_audit_cell -v
 Needs sympy and mpmath (q_search imports them); skipped with a message if not.
 """
-import gzip, json, os, shutil, sys, tempfile, unittest
+import gzip, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PIPELINE = os.path.join(os.path.dirname(HERE), 'muse-resume', 'pipeline')
@@ -55,10 +55,15 @@ def make_store():
     return PieceStore(q, backoff=0), b, q
 
 
-def make_mirror(store, log=None):
-    return piece_mirror.PieceMirror(store, piece_store, RUN,
-                                    {'mode': 'certified', 'version': 'abc123'},
-                                    trace_k=2, host='h1', log=log or Log())
+_MIRRORS = []      # every mirror a test made; tearDown closes them (stops threads)
+
+
+def make_mirror(store, log=None, **kw):
+    m = piece_mirror.PieceMirror(store, piece_store, RUN,
+                                 {'mode': 'certified', 'version': 'abc123'},
+                                 trace_k=2, host='h1', log=log or Log(), **kw)
+    _MIRRORS.append(m)
+    return m
 
 
 def attempt_result(spec, n, cursor=None, n_q=2, n_surv=1):
@@ -105,7 +110,7 @@ def no_progress_script(n_q=0):
     return script
 
 
-def simulate(ckpt, script, mirror=None, max_attempts=None):
+def simulate(ckpt, script, mirror=None, max_attempts=None, close=True, after_hook=None):
     """Run KEY to the end (or for max_attempts attempts) the way worker.py
     does, with `mirror` hooked in at the same three places. Returns (final
     state, results row)."""
@@ -130,7 +135,12 @@ def simulate(ckpt, script, mirror=None, max_attempts=None):
         pre = mirror.before(st, res) if mirror is not None else None
         status, st = q_search.apply_spec_outcome(st, res)
         if mirror is not None:
+            t0 = time.perf_counter()
             mirror.after(KEY, st, res, status, pre)
+            if after_hook:
+                after_hook(time.perf_counter() - t0)
+    if mirror is not None and close:
+        mirror.close()      # as at the worker's end (atexit): drain the writer
     return st, q_search.split_result(st)
 
 
@@ -157,6 +167,8 @@ class Base(unittest.TestCase):
             os.environ['PISOT_SPLIT_DEPTH'] = self._old_depth
         for d in self.dirs:
             shutil.rmtree(d, ignore_errors=True)
+        while _MIRRORS:
+            _MIRRORS.pop().close(timeout=2)
 
     def tmp(self):
         d = tempfile.mkdtemp(prefix='audit_cell_')
@@ -294,7 +306,7 @@ class MirrorLeavesLocalAlone(Base):
         real_identity = m.identity
         calls = []
 
-        def identity(key):          # 1st call: roots; 2nd: first record
+        def identity(key):          # one call per queued piece; the 3rd differs
             calls.append(key)
             ident = real_identity(key)
             return ident if len(calls) <= 2 else dict(ident, caps={'mode': 'other'})
@@ -318,6 +330,8 @@ class MirrorLeavesLocalAlone(Base):
         snap = json.dumps([st, res], sort_keys=True)
         m.after(KEY, st, res, status, pre)
         self.assertEqual(json.dumps([st, res], sort_keys=True), snap)
+        m.close()
+        self.assertEqual(json.dumps([st, res], sort_keys=True), snap)
         self.assertEqual(m.n['committed'], 1)
 
     def test_resumed_cell_without_roots_is_skipped(self):
@@ -332,6 +346,7 @@ class MirrorLeavesLocalAlone(Base):
         pre = m.before(st, res)
         status, st = q_search.apply_spec_outcome(st, res)
         m.after(KEY, st, res, status, pre)
+        m.close()
         self.assertTrue(m.on)
         self.assertIn(KEY, m.cell_off)
         self.assertTrue(log.has('not mirrored'))
@@ -391,7 +406,7 @@ class AuditPasses(Base):
         st = q_search.load_or_init_split(*KEY)
         st['elapsed'] = 9.0
         m2.cell_loaded(KEY, st)
-        self.assertTrue(m2._ensure_roots(KEY))
+        self.assertTrue(m2._ensure_roots(KEY, m2.identity(KEY)))
         self.assertEqual(m2.n['roots_existed'], 1)
 
 
@@ -517,6 +532,179 @@ class AuditCatches(Base):
         bucket.get_fail[self.okey(pid)] = 99
         rep = audit_cell.audit(store, KEY, row, local_q)
         self.assertFails(rep, 'could not all be read')
+
+
+class SlowStore:
+    """A PieceStore whose writes take `delay` seconds each (as on the aws CLI
+    path), optionally held at a gate, and that logs every write in order."""
+
+    def __init__(self, store, delay=0.0, gate=None):
+        self.s, self.delay, self.gate, self.calls = store, delay, gate, []
+
+    def _slow(self, op, *ids):
+        if self.gate is not None:
+            self.gate.wait()
+        time.sleep(self.delay)
+        self.calls.append((op,) + ids)
+
+    def put_roots(self, cell, ident, roots):
+        self._slow('roots', cell)
+        return self.s.put_roots(cell, ident, roots)
+
+    def put_data(self, cell, pid, attempt, name, blob):
+        self._slow('data', cell, pid)
+        return self.s.put_data(cell, pid, attempt, name, blob)
+
+    def commit_out(self, cell, rec):
+        self._slow('commit', cell, rec['pid'])
+        return self.s.commit_out(cell, rec)
+
+    def get_roots(self, cell):
+        return self.s.get_roots(cell)
+
+
+class WriterThread(Base):
+    """The S3 work runs in one background writer thread, off the dispatch loop."""
+
+    DELAY = 0.1
+
+    def slow_run(self, delay=DELAY, script=clean_script, **kw):
+        store, bucket, _ = make_store()
+        slow = SlowStore(store, delay)
+        log = Log()
+        m = make_mirror(slow, log, **kw)
+        hooks = []
+        ckpt = self.tmp()
+        st, row = simulate(ckpt, script, m, after_hook=hooks.append)
+        local_q, src = audit_cell.read_local_q(KEY, ckpt_dir=ckpt)
+        return store, bucket, slow, m, log, hooks, row, local_q
+
+    def test_hooks_do_not_wait_for_s3(self):
+        store, bucket, slow, m, log, hooks, row, local_q = self.slow_run()
+        writes = len(slow.calls)
+        self.assertEqual(writes, 1 + 3 * 11 + 1)           # roots; 10 done + 1 partial x 3; 1 split
+        self.assertGreaterEqual(m.n['mirror_sec'], writes * self.DELAY * 0.9)
+        self.assertLess(max(hooks), self.DELAY / 2)        # no hook waited on one write
+        self.assertLess(m.n['hook_sec'], m.n['mirror_sec'] / 20)
+        self.assertGreater(m.n['hook_sec'], 0)
+        self.assertEqual(m.n['committed'], 12)
+        self.assertEqual((m.n['queued'], m.n['dropped']), (12, 0))
+        self.assertGreater(m.n['max_queue_depth'], 1)      # the search ran ahead of S3
+        self.assertTrue(log.has('hook_sec='))
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
+
+    def test_order_roots_then_data_then_commit_in_finish_order(self):
+        store, _, _ = make_store()
+        slow = SlowStore(store, 0.02)
+        m = make_mirror(slow)
+        finished = []
+        real = m._enqueue
+        m._enqueue = lambda job: (finished.append(job['pid']), real(job))
+        simulate(self.tmp(), clean_script, m)
+        self.assertEqual(slow.calls[0], ('roots', CELL))
+        commits = [c[2] for c in slow.calls if c[0] == 'commit']
+        self.assertEqual(commits, finished)                # finish order
+        for pid in finished:
+            ops = [i for i, c in enumerate(slow.calls) if len(c) > 2 and c[2] == pid]
+            kinds = [slow.calls[i][0] for i in ops]
+            self.assertEqual(kinds[-1], 'commit', pid)
+            self.assertTrue(all(k == 'data' for k in kinds[:-1]), kinds)
+
+    def test_parts_removed_before_the_writer_runs(self):
+        # The worker removes a finished cell's parts folder right after the
+        # last hook; the hook must already hold the Q bytes.
+        store, bucket, _ = make_store()
+        gate = threading.Event()
+        m = make_mirror(SlowStore(store, 0, gate))
+        ckpt = self.tmp()
+        st, row = simulate(ckpt, clean_script, m, close=False)
+        local_q, _ = audit_cell.read_local_q(KEY, ckpt_dir=ckpt)
+        shutil.rmtree(q_search._parts_dir(*KEY))
+        gate.set()
+        m.close()
+        self.assertEqual(m.n['committed'], 12)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
+
+    def test_writer_error_disables_once_drops_rest_and_changes_nothing(self):
+        a, b = self.tmp(), self.tmp()
+        simulate(a, clean_script, None)
+        store, bucket, _ = make_store()
+        slow = SlowStore(store, 0.01)
+        calls = []
+
+        def commit_once_broken(cell, rec):
+            calls.append(rec['pid'])
+            if len(calls) == 1:
+                raise RuntimeError('S3 said no')
+            return store.commit_out(cell, rec)
+        slow.commit_out = commit_once_broken
+        log = Log()
+        m = make_mirror(slow, log)
+        simulate(b, clean_script, m)                       # nothing raised here
+        self.assertEqual(tree(a), tree(b))
+        self.assertFalse(m.on)
+        self.assertEqual(len(calls), 1)                    # later jobs were dropped
+        self.assertEqual(m.n['committed'], 0)
+        self.assertEqual(m.n['dropped'], m.n['queued'] - 1)
+        self.assertGreater(m.n['dropped'], 0)
+        self.assertEqual(sum('disabled' in ln for ln in log.lines), 1)
+        self.assertTrue(log.has('writer failed'))
+
+    def test_queue_full_disables_and_never_blocks(self):
+        store, _, _ = make_store()
+        gate = threading.Event()
+        log = Log()
+        m = make_mirror(SlowStore(store, 0, gate), log, max_queue=2)
+        a, b = self.tmp(), self.tmp()
+        simulate(a, clean_script, None)
+        t0 = time.perf_counter()
+        try:
+            simulate(b, clean_script, m, close=False)
+            took = time.perf_counter() - t0
+        finally:
+            gate.set()
+        m.close()
+        self.assertLess(took, 2.0)
+        self.assertEqual(tree(a), tree(b))
+        self.assertFalse(m.on)
+        self.assertEqual(m.n['fell_behind'], 1)
+        self.assertGreaterEqual(m.n['dropped'], 1)
+        self.assertTrue(log.has('mirror fell behind'))
+
+    def test_close_returns_by_its_deadline_with_a_stuck_store(self):
+        store, _, _ = make_store()
+        gate = threading.Event()                           # never opened: S3 hangs
+        log = Log()
+        m = make_mirror(SlowStore(store, 0, gate), log)
+        self.assertTrue(m._thread.daemon)                  # cannot keep the process alive
+        try:
+            simulate(self.tmp(), clean_script, m, close=False)
+            t0 = time.perf_counter()
+            m.close(timeout=0.5)
+            took = time.perf_counter() - t0
+        finally:
+            gate.set()
+        self.assertLess(took, 1.5)
+        self.assertTrue(log.has('writer still busy after 0.5s; 12 job(s) not written'))
+        self.assertEqual(m.n['dropped'], 12)
+        self.assertTrue(log.has('"dropped": 12'))
+
+    def test_unset_starts_no_thread_and_imports_no_piece_store(self):
+        code = ("import sys, threading; sys.path.insert(0, %r); import piece_mirror; "
+                "assert not piece_mirror.requested({}); "
+                "assert not piece_mirror.requested({'PISOT_TEST_PIECE_MIRROR': '0'}); "
+                "assert 'piece_store' not in sys.modules, 'piece_store imported'; "
+                "assert [t.name for t in threading.enumerate()] == ['MainThread']; "
+                "print('ok')") % PIPELINE
+        r = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True,
+                           timeout=60)
+        self.assertEqual(r.stdout.strip(), 'ok', r.stderr)
+        # worker.py builds a mirror (the only thing that starts the thread or
+        # imports piece_store) only when the setting asks for it.
+        src = open(os.path.join(PIPELINE, 'worker.py'), encoding='utf-8').read()
+        self.assertIn("if s3q is not None and piece_mirror.requested() else None", src)
 
 
 class AuditCatchesCounts(Base):
