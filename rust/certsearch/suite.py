@@ -17,6 +17,11 @@ Nothing here counts toward the proof; it tells whether this build of the search 
            they write through rust/certcheck (the checker of record)
   parity   the same three jobs through the Python drivers and through the Rust drivers, both outputs
            checked by certify2.py with claims, then compared (parity.py; not in the default suites)
+  fin      what ops/fin.sh does for t=14 after a root search, on a COPY of a finished results folder (--results,
+           --windows): redo of crashed jobs, retry of the survivors, a push, the claims and the exact re-check by
+           certify2.py (fin.py; not in the default suites). The three search steps share a time budget (--limit-min);
+           when it is used up they stop, and the claims and the re-check still run on what exists. A search stopped
+           by the budget is listed as incomplete in summary.json: it is not a failure, and it is not a full search.
 
 Output, all under OUT, every file written as it is made so that a stop loses nothing:
   rows.jsonl     one line per finished step: name, ok, exit code, seconds, the summary lines
@@ -77,8 +82,9 @@ class Step:
     """name, kind (gate, control, bench, check), argv template (BIN, CHECK, UNITS, {d}), extra environment,
     and a function (exit code, output text) -> (ok, one-line reason)."""
 
-    def __init__(self, name, kind, argv, env=None, judge=None, wants_fail=False, mkdir=None, cell=None, cells=None):
+    def __init__(self, name, kind, argv, env=None, judge=None, wants_fail=False, mkdir=None, cell=None, cells=None, limit_min=None):
         self.name, self.kind, self.argv = name, kind, argv
+        self.limit_min = limit_min      # this step's own abandon limit in minutes (default: --step-min); a `search` step gets the budget left
         self.cell = cell          # (case, t, delta, L) of a benchmark job: its cell on the dashboard grid
         self.cells = list(cells or ([cell] if cell else []))      # a parity step can cover several cells
         self.env = env or {}
@@ -208,6 +214,20 @@ def judge_parity(code, text):
     return code == 0 and last.startswith('PARITY OK'), last[7:200] or 'no PARITY line (exit %d)' % code
 
 
+def judge_fin(code, text):
+    """A fin step prints FIN OK or FIN FAILED on its last line (fin.py) and exits 0 or 1. A step that the time budget
+    stopped says PARTIAL in that line: it passes, and the suite lists it as incomplete."""
+    lines = [l for l in text.splitlines() if l.startswith('FIN ')]
+    last = lines[-1] if lines else ''
+    return code == 0 and last.startswith('FIN OK'), last[4:240] or 'no FIN line (exit %d)' % code
+
+
+def budget_left(done, steps, limit_min):
+    """Minutes of the search budget not yet used: the limit less the seconds of the `search` steps that have a row."""
+    used = sum(done[s.name].get('sec', 0) or 0 for s in steps if s.kind == 'search' and s.name in done and done[s.name].get('ran'))
+    return max(0.0, limit_min - used / 60.0)
+
+
 def make_judge_bench(dirpath, want_excl, want_surv):
     def judge(code, text):
         files = [f for f in os.listdir(dirpath) if f.endswith('.res.json')] if os.path.isdir(dirpath) else []
@@ -250,10 +270,12 @@ def make_judge_check(dirpath):
     return judge
 
 
-def plan(suites, out, workers):
+def plan(suites, out, workers, fin=None):
+    """fin: for the fin suite a dict(results, windows, engine, lmin, sets, check_min, cells, search)."""
     steps = []
     thr = {'CERTSEARCH_THREADS': str(workers)}
-    steps.append(Step('selftest', 'gate', ['{BIN}', 'selftest'], judge=judge_selftest))
+    if suites != {'fin'} or fin['engine'] == 'rust':          # the python engine of the fin suite runs no binary
+        steps.append(Step('selftest', 'gate', ['{BIN}', 'selftest'], judge=judge_selftest))
     if 'gate' in suites:
         for tag, extra in (('', {}), ('-seed0', {'CERTSEARCH_SEED': '0'})):
             env = dict(thr, **extra)
@@ -311,6 +333,19 @@ def plan(suites, out, workers):
             steps.append(Step('parity-%s-check' % e, 'parity', par + ['check', e, '{d}', '--workers', str(workers)],
                               judge=judge_parity, cells=every))
         steps.append(Step('parity-compare', 'parity', par + ['compare', '{d}'], judge=judge_parity, cells=every))
+    if 'fin' in suites:
+        fn = [sys.executable, os.path.join(HERE, 'fin.py')]
+        w = ['--workers', str(workers)]
+        cl = fin['cells']
+        prep = fn + ['prepare', '{d}', '--results', fin['results'], '--windows', fin['windows'], '--engine', fin['engine'],
+                     '--lmin', str(fin['lmin']), '--sets', fin['sets']]
+        if fin['engine'] == 'rust':
+            prep += ['--search', '{BIN}']
+        steps.append(Step('fin-prepare', 'fin', prep, judge=judge_fin, cells=cl, limit_min=60))
+        for name in ('redo', 'fallback', 'push'):
+            steps.append(Step('fin-' + name, 'search', fn + [name, '{d}', '--budget-min', '{BUDGET}'] + w, judge=judge_fin, cells=cl))
+        steps.append(Step('fin-claims', 'fin', fn + ['claims', '{d}'], judge=judge_fin, cells=cl, limit_min=30))
+        steps.append(Step('fin-check', 'fin', fn + ['check', '{d}'] + w, judge=judge_fin, cells=cl, limit_min=fin['check_min']))
     return steps
 
 
@@ -504,20 +539,44 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('out')
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
-    ap.add_argument('--suites', default='gate,bench', help='comma list of gate, bench, parity')
+    ap.add_argument('--suites', default='gate,bench', help='comma list of gate, bench, parity, fin')
     ap.add_argument('--search', help='a certsearch binary (default: build rust/certsearch)')
     ap.add_argument('--check', help='a certcheck binary (default: build rust/certcheck)')
     ap.add_argument('--step-min', type=float, default=30.0, help='a step that runs longer is stopped and fails')
+    ap.add_argument('--results', help='fin: the folder of a finished t=14 root search (copied, never changed)')
+    ap.add_argument('--windows', help='fin: the windows file of that search')
+    ap.add_argument('--engine', default='rust', choices=('rust', 'python'), help='fin: the search engine of the redo, retry and push (default rust)')
+    ap.add_argument('--limit-min', type=float, default=60.0, help='fin: minutes the redo, retry and push may use together')
+    ap.add_argument('--lmin', type=int, default=7, help='fin: the push works on L at or above this')
+    ap.add_argument('--sets', default='c5,c7,c11;c5,c7,c14,c18;c5,c7,c11,c14,c18', help='fin: polynomial sets of the push, or - for no push')
+    ap.add_argument('--check-min', type=float, default=120.0, help='fin: the exact re-check is abandoned after this many minutes')
     ap.add_argument('--list', action='store_true', help='print the steps and stop')
     ap.add_argument('--feed', help='the run folder whose run.json, ckpt/, results.jsonl and stages.json the dashboard '
                                    'reads (default: the folder above OUT, when the program runner left program.json there)')
     a = ap.parse_args(argv)
     suites = {s for s in a.suites.split(',') if s}
-    if not suites <= {'gate', 'bench', 'parity'} or not suites:
-        print('ERROR: --suites is a comma list of gate, bench, parity', file=sys.stderr)
+    if not suites <= {'gate', 'bench', 'parity', 'fin'} or not suites:
+        print('ERROR: --suites is a comma list of gate, bench, parity, fin', file=sys.stderr)
         return 2
     out = os.path.abspath(a.out)
-    steps = plan(suites, out, max(1, a.workers))
+    fin = None
+    if 'fin' in suites:
+        if not (a.results and a.windows):
+            print('ERROR: the fin suite needs --results and --windows', file=sys.stderr)
+            return 2
+        try:
+            with open(a.windows) as wf:
+                import fin as finmod
+                cells = finmod.cells_of(json.load(wf))
+        except (OSError, ValueError) as ex:
+            print('ERROR: the windows file cannot be read: %r' % (ex,), file=sys.stderr)
+            return 2
+        if not cells:
+            print('ERROR: the windows file has no cell of t=14', file=sys.stderr)
+            return 2
+        fin = dict(results=os.path.abspath(a.results), windows=os.path.abspath(a.windows), engine=a.engine, lmin=a.lmin, sets=a.sets,
+                   check_min=a.check_min, cells=cells)
+    steps = plan(suites, out, max(1, a.workers), fin)
     if a.list:
         for s in steps:
             print('%-34s %-8s %s' % (s.name, s.kind, ' '.join(s.argv)))
@@ -547,6 +606,8 @@ def main(argv=None):
     for crate, given, key in (('certsearch', a.search, 'BIN'), ('certcheck', a.check, 'CHECK')):
         if key == 'CHECK' and 'bench' not in suites:
             continue
+        if key == 'BIN' and suites == {'fin'} and a.engine == 'python':
+            continue                       # the python engine runs no binary
         if given:
             bins[key] = os.path.abspath(given)
         else:
@@ -623,9 +684,10 @@ def main(argv=None):
         if stop['sig'] is not None:
             break
         argv = []
+        left_min = budget_left(done, steps, a.limit_min)
         for x in s.argv:
             x = x.replace('{BIN}', bins.get('BIN', '')).replace('{CHECK}', bins.get('CHECK', '')).replace('{U}', UNITS)
-            x = x.replace('{d}', out)
+            x = x.replace('{d}', out).replace('{BUDGET}', '%.3f' % left_min)
             m = re.match(r'\{GLOB:(.*)\}$', x)
             if m:
                 import glob
@@ -655,11 +717,13 @@ def main(argv=None):
                 child = subprocess.Popen(argv, env=env, stdout=lf, stderr=subprocess.STDOUT, text=True)
                 stop['child'] = child
                 try:
-                    code = child.wait(timeout=a.step_min * 60)
+                    # a search step stops itself at its budget; the suite's limit is that budget plus a few minutes of grace
+                    cap = left_min + 5.0 if s.kind == 'search' else (s.limit_min or a.step_min)
+                    code = child.wait(timeout=cap * 60)
                 except subprocess.TimeoutExpired:
                     child.kill()
                     child.wait()
-                    why = 'stopped after %g minutes (the abandon condition)' % a.step_min
+                    why = 'stopped after %g minutes (the abandon condition)' % cap
                 stop['child'] = None
             if stop['sig'] is not None:
                 break           # no row for a step that was cut short by a stop
@@ -694,13 +758,15 @@ def main(argv=None):
         return EXIT_STOPPED
     failed = [s.name for s in steps if not done[s.name]['ok']]
     verdict = 'PASSED' if not failed else 'FAILED'
+    incomplete = [s.name for s in steps if s.kind == 'search' and 'PARTIAL' in (done[s.name].get('note') or '')]
     if feed:
         feed.finish('passed' if not failed else 'FAILED')
     write_json(os.path.join(out, 'summary.json'), {
-        'verdict': verdict, 'steps': len(steps), 'failed': failed, 'suites': sorted(suites), 'commit': commit(out),
+        'verdict': verdict, 'steps': len(steps), 'failed': failed, 'incomplete': incomplete, 'suites': sorted(suites), 'commit': commit(out),
         'binaries': {k: {'path': v, 'sha256': sha(v)} for k, v in bins.items()},
         'seconds': round(sum(done[s.name].get('sec', 0) for s in steps), 1), 'status': 'computed, unreviewed'})
-    log('%s: %d steps, %d failed%s' % (verdict, len(steps), len(failed), (' (' + ', '.join(failed) + ')') if failed else ''))
+    log('%s: %d steps, %d failed%s%s' % (verdict, len(steps), len(failed), (' (' + ', '.join(failed) + ')') if failed else '',
+        ('; SEARCH INCOMPLETE (time budget): ' + ', '.join(incomplete)) if incomplete else ''))
     return 0
 
 
