@@ -91,23 +91,24 @@ def clean_script(spec, n, st):
     return attempt_result(spec, n)
 
 
-def self_child_script():
+def no_progress_script(n_q=0):
     """As clean_script, but the resumed piece stops again at the same cursor
-    before any progress: its one child equals itself.  Its next attempt
-    finishes."""
+    with no progress: its one child equals itself.  Its next attempt
+    finishes.  n_q > 0 makes that stop report Q lines (an anomaly)."""
     seen = []
 
     def script(spec, n, st):
         if isinstance(spec, dict) and spec.get('resume') == CURSOR and not seen:
             seen.append(n)
-            return attempt_result(spec, n, cursor=CURSOR, n_q=0, n_surv=0)
+            return attempt_result(spec, n, cursor=CURSOR, n_q=n_q, n_surv=n_q)
         return clean_script(spec, n, st)
     return script
 
 
-def simulate(ckpt, script, mirror=None):
-    """Run KEY to the end the way worker.py does, with `mirror` hooked in at
-    the same three places. Returns (final state, results row)."""
+def simulate(ckpt, script, mirror=None, max_attempts=None):
+    """Run KEY to the end (or for max_attempts attempts) the way worker.py
+    does, with `mirror` hooked in at the same three places. Returns (final
+    state, results row)."""
     q_search.CKPT_DIR = ckpt
     st = q_search.load_or_init_split(*KEY)
     if mirror is not None:
@@ -120,6 +121,8 @@ def simulate(ckpt, script, mirror=None):
                 st['queue'], st['pending_atomic'] = st['pending_atomic'], []
                 q_search._save_split(st)
                 continue
+            break
+        if max_attempts is not None and n >= max_attempts:
             break
         spec = st['queue'][0]
         res = script(spec, n, st)
@@ -160,13 +163,13 @@ class Base(unittest.TestCase):
         self.dirs.append(d)
         return d
 
-    def run_cell(self, script=clean_script, log=None):
+    def run_cell(self, script=clean_script, log=None, max_attempts=None):
         store, bucket, _ = make_store()
         self.log = log or Log()
         mirror = make_mirror(store, self.log)
         ckpt = self.tmp()
-        st, row = simulate(ckpt, script, mirror)
-        local_q = audit_cell.read_local_q(KEY, ckpt_dir=ckpt)
+        st, row = simulate(ckpt, script, mirror, max_attempts)
+        local_q, self.source = audit_cell.read_local_q(KEY, ckpt_dir=ckpt)
         return store, bucket, mirror, row, local_q
 
     def okey(self, pid):
@@ -189,25 +192,25 @@ class Base(unittest.TestCase):
 
 class MirrorGate(Base):
     def test_off_unless_set(self):
-        for env in ({}, {'PISOT_PIECE_MIRROR': ''}, {'PISOT_PIECE_MIRROR': '0'}):
+        for env in ({}, {'PISOT_TEST_PIECE_MIRROR': ''}, {'PISOT_TEST_PIECE_MIRROR': '0'}):
             self.assertFalse(piece_mirror.requested(env))
             self.assertIsNone(piece_mirror.check_args('', '', env))
 
     def test_refused_without_test_run(self):
-        msg = piece_mirror.check_args('', 's3://b/q', {'PISOT_PIECE_MIRROR': '1'})
+        msg = piece_mirror.check_args('', 's3://b/q', {'PISOT_TEST_PIECE_MIRROR': '1'})
         self.assertIn('test runs only', msg)
 
     def test_refused_without_queue(self):
-        msg = piece_mirror.check_args(RUN, '', {'PISOT_PIECE_MIRROR': '1'})
+        msg = piece_mirror.check_args(RUN, '', {'PISOT_TEST_PIECE_MIRROR': '1'})
         self.assertIn('S3 queue', msg)
 
     def test_refused_odd_value(self):
         self.assertIn('use 1', piece_mirror.check_args(RUN, f's3://b/{PREFIX}',
-                                                       {'PISOT_PIECE_MIRROR': 'yes'}))
+                                                       {'PISOT_TEST_PIECE_MIRROR': 'yes'}))
 
     def test_allowed_in_shared_test_run(self):
         self.assertIsNone(piece_mirror.check_args(RUN, f's3://b/{PREFIX}',
-                                                  {'PISOT_PIECE_MIRROR': '1'}))
+                                                  {'PISOT_TEST_PIECE_MIRROR': '1'}))
 
     def test_build_refuses_a_queue_that_is_not_this_runs(self):
         log = Log()
@@ -216,6 +219,20 @@ class MirrorGate(Base):
         self.assertTrue(log.has('not started'))
         q2 = S3WorkQueue('s3://b/q/test-runs/other', client=PieceBucket(), host='h1')
         self.assertIsNone(piece_mirror.build(q2, RUN, {}, log=log))
+
+    def test_name_passes_test_sh_set(self):
+        # test.sh --set accepts only names matching SET_OK; the mirror's must.
+        import re
+        src = open(os.path.join(HERE, 'ops', 'test.sh'), encoding='utf-8').read()
+        pat = re.search(r"^SET_OK='([^']+)'", src, re.M).group(1)
+        self.assertTrue(re.search(pat, piece_mirror.ENV), (pat, piece_mirror.ENV))
+        self.assertEqual(piece_mirror.ENV, 'PISOT_TEST_PIECE_MIRROR')
+
+    def test_identity_code_id_is_a_string(self):
+        store, _, _ = make_store()
+        ident = make_mirror(store).identity(KEY)
+        self.assertIsInstance(ident['code_id'], str)
+        self.assertEqual(json.loads(ident['code_id'])[:2], [q_search.ENUM_Q_VERSION, 2])
 
     def test_worker_checks_the_gate_before_anything_runs(self):
         # The refusal sits in worker.main's first refusal chain, next to the
@@ -299,9 +316,31 @@ class AuditPasses(Base):
         kinds = sorted(r['kind'] for r in self.outs(bucket).values())
         self.assertIn('split', kinds)
         self.assertIn('partial', kinds)
-        rep = audit_cell.audit(store, KEY, row, local_q)
+        rep = audit_cell.audit(store, KEY, row, local_q, local_source=self.source)
         self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
         self.assertTrue(rep.text(CELL).startswith('PASS'))
+        self.assertIn("the local one from the cell's parts folder", rep.text(CELL))
+
+    def test_no_progress_stop_commits_nothing_and_the_retry_passes(self):
+        store, bucket, m, row, local_q = self.run_cell(no_progress_script())
+        self.assertEqual(m.n['no_progress'], 1)
+        self.assertEqual(m.n['already_committed'], 0)
+        self.assertEqual(sum('no progress' in ln for ln in self.log.lines), 1)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
+
+    def test_a1_qcache_is_the_local_source_of_a_finished_a1_cell(self):
+        key = ('A', 5, 1, 2)
+        ckpt = self.tmp()
+        q_search.CKPT_DIR = ckpt
+        ceil = q_search.ceiling(*key)
+        path = q_search._qcache_path(5, 2, ceil, mode='A1B0')
+        with open(path, 'w') as f:
+            f.write('q1\nq2\n')
+        lines, source = audit_cell.read_local_q(key, ckpt_dir=ckpt)
+        self.assertEqual(lines, ['q1', 'q2'])
+        self.assertIn('the A1 qcache', source)
+        self.assertEqual(audit_cell.read_local_q(KEY, ckpt_dir=ckpt), (None, None))
 
     def test_without_local_q_is_incomplete_not_pass(self):
         store, _, _, row, _ = self.run_cell()
@@ -400,13 +439,29 @@ class AuditCatches(Base):
         rep = audit_cell.audit(store, KEY, row, local_q)
         self.assertFails(rep, 'survivors that are not the')
 
-    def test_child_equals_parent(self):
-        store, bucket, m, row, local_q = self.run_cell(self_child_script())
-        self.assertTrue(self.log.has('a child equals its parent'))
-        self.assertTrue(self.log.has('already committed'))
-        self.assertEqual(m.n['already_committed'], 1)
+    def test_no_progress_stop_with_data_is_an_anomaly(self):
+        store, bucket, m, row, local_q = self.run_cell(no_progress_script(n_q=1))
+        self.assertTrue(m.on)
+        self.assertIn(KEY, m.cell_off)
+        self.assertTrue(self.log.has('not a plain stop with no progress'))
+        pid = pid_of({'ranges': [[11, 11], [3, 3], [5, 5], [2, 2]], 'resume': CURSOR})
+        self.assertNotIn(pid, self.outs(bucket))
+
+    def test_no_progress_piece_never_finished_is_missing(self):
+        # attempts: 0 split, 1 partial, 2 the no-progress stop; then the run ends.
+        store, bucket, m, row, _ = self.run_cell(no_progress_script(), max_attempts=3)
+        self.assertEqual(m.n['no_progress'], 1)
+        pid = pid_of({'ranges': [[11, 11], [3, 3], [5, 5], [2, 2]], 'resume': CURSOR})
+        rep = audit_cell.audit(store, KEY, None, None)
+        self.assertFails(rep, 'reachable but never committed', pid)
+
+    def test_record_listing_itself_as_child_fails(self):
+        store, bucket, _, row, local_q = self.run_cell()
+        pid, rec = next((p, r) for p, r in self.outs(bucket).items() if r['kind'] == 'partial')
+        rec['children'] = [{'pid': pid, 'spec': rec['spec']}]
+        self.put_json(bucket, self.okey(pid), rec)
         rep = audit_cell.audit(store, KEY, row, local_q)
-        self.assertFails(rep, 'a child equals its parent', 'listing themselves as a child')
+        self.assertFails(rep, 'lists itself as a child')
 
     def test_identity_differs(self):
         store, bucket, _, row, local_q = self.run_cell()
