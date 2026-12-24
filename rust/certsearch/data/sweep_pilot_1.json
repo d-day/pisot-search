@@ -1,0 +1,57 @@
+{
+ "v": 1,
+ "note": "PILOT 1, not a stage run: three small cells from data/sweep_example_stage1.json (cells 2, 4 and 47) to try the sweep suite on one node. Nothing here counts toward the proof.",
+ "cells": [
+  {
+   "t": 15,
+   "case": "A1",
+   "L": 7,
+   "level": "root",
+   "mask": 0,
+   "A1": [
+    46
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c14,c18",
+    "c5,c7,c11,c14,c18"
+   ],
+   "note": "stage 1: t=15 L=7 branch left by the root search (certs/aws-west2/table_t15.json)"
+  },
+  {
+   "t": 14,
+   "case": "A0",
+   "L": 7,
+   "level": "root",
+   "mask": 0,
+   "A1": [
+    46
+   ],
+   "sets": [
+    "c5,c7",
+    "c5,c7,c11",
+    "c5,c7,c14,c18",
+    "c5,c7,c11,c14,c18"
+   ],
+   "note": "stage 1: t=14 L=7 A0 A_1=46 (certs/gcs-cent1/table_t14_full.json)"
+  },
+  {
+   "t": 14,
+   "case": "B1",
+   "L": 5,
+   "level": "level2",
+   "mask": 0,
+   "A1": [
+    23
+   ],
+   "sets": [
+    "c5,c7"
+   ],
+   "classes": [
+    "10"
+   ],
+   "note": "L=5 group, NOT in the plan document: an unfinished level-2 branch of certs/gcs-cent1/table_l2_t14.json, with the classes its note says are not finished"
+  }
+ ]
+}
