@@ -50,6 +50,15 @@ test-shell:
 	bash cluster/node/test_run.sh
 	bash cluster/node/test_run_budget.sh
 
+# The Rust certificate tools: unit tests, then both checkers on a real sample and on broken
+# copies of it. Needs cargo, gcc and m4. Not part of `test`: the first build compiles GMP.
+RUST_TARGET ?= $(HOME)/.cargo-target/pisot
+test-rust:
+	@set -e; for c in certcheck certcheck-fast certsearch; do echo "== rust/$$c"; \
+	  cargo test --release --locked --manifest-path rust/$$c/Cargo.toml --target-dir "$(RUST_TARGET)"; \
+	  cargo build --release --locked --manifest-path rust/$$c/Cargo.toml --target-dir "$(RUST_TARGET)"; done
+	$(PYTHON) checks/check_rust_certs.py "$(RUST_TARGET)/release/certcheck" "$(RUST_TARGET)/release/certcheck-fast"
+
 # Repository checks (see checks/README.md). Docs only warn; the others fail.
 check:
 	@rc=0; \
