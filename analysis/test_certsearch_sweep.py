@@ -336,6 +336,20 @@ class ShardFile(Fixture):
         self.assertEqual(len(self.load([l2_cell(), l2_cell(classes=['11'])])), 2)
         self.assertEqual(len(self.load([root_cell(t=14, case='B1', L=6, A1=[31]), l2_cell()])), 2)       # root and level 2
 
+    def test_a_whole_window_cell_can_be_split_into_chunks_on_disjoint_a1_ranges(self):
+        """Task 3 / README "Splitting a whole-window cell into chunks": the README's example, t=15 A0 L=6, window 37..179."""
+        lo, hi = sweep.certify2().a1_range(15, 'A0', 6)
+        self.assertEqual((lo, hi), (37, 179))
+        whole = self.load([root_cell(L=6, mask=None, A1={'lo': lo, 'hi': hi})])
+        chunks = self.load([root_cell(L=6, mask=None, A1={'lo': 37, 'hi': 108}), root_cell(L=6, mask=None, A1={'lo': 109, 'hi': 179})])
+        self.assertEqual([c['id'] for c in chunks], ['001-t15-A0-L6-root-mall', '002-t15-A0-L6-root-mall'])
+        self.assertEqual(sorted(chunks[0]['A1'] + chunks[1]['A1']), whole[0]['A1'])          # together the whole window
+        names = [set(sweep.root_names(c)) for c in chunks]
+        self.assertFalse(names[0] & names[1])                                                 # no file name in common
+        self.assertEqual(len(names[0]) + len(names[1]), 2 * len(sweep.root_names(whole[0])))  # a job per chunk, mask, class
+        self.refused([root_cell(L=6, mask=None, A1={'lo': 37, 'hi': 108}), root_cell(L=6, mask=None, A1={'lo': 108, 'hi': 179})],
+                     'same branch')                                                           # overlapping chunks are refused
+
     def test_a_windows_file_must_have_every_branch_alive(self):
         win = {'t=15 A0 L=7': {'lo': 41, 'hi': 209, 'alive': {'0': [49, 50, 51]}}}
         put(os.path.join(self.tmp.name, 'w', 'win.json'), win)
