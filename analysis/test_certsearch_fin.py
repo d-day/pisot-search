@@ -534,6 +534,16 @@ class SearchSteps(Fixture):
         self.assertLess(time.time() - t0, 20)                                       # not the 60 s the worker would sleep
         self.assertFalse(self.alive(self.read_int(pidfile)), 'the worker that ignored SIGTERM is still running')
 
+    def test_the_command_starts_with_sigterm_and_sigint_not_blocked(self):
+        # run_logged blocks both while it starts the command; the command must not inherit that, or it ignores a stop
+        code = "import signal; print('blocked', sorted(int(s) for s in signal.pthread_sigmask(signal.SIG_BLOCK, [])))"
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc, text, _cut = fin.run_logged([sys.executable, '-c', code], dict(os.environ))
+        self.assertEqual(rc, 0, text)
+        blocked = [int(x) for x in text.split('[', 1)[1].split(']')[0].split(',') if x.strip()]
+        self.assertNotIn(int(signal.SIGTERM), blocked)
+        self.assertNotIn(int(signal.SIGINT), blocked)
+
     def test_a_worker_that_outlives_the_driver_is_stopped(self):
         pidfile = os.path.join(self.tmp.name, 'outlived_pid')
         code = ("import subprocess, sys\n"
