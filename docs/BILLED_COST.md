@@ -27,8 +27,11 @@ Each cloud reports its bill in its own way.
    The code is `fetch_aws_billed` in `cluster/cost.py`, already merged (#175) and so far tested with stand-ins only.
 2. **Google:** the Cloud Billing export to BigQuery, `cost` summed per day for the Pisot project.\
    Setting the export up is a console step (see below).
-3. **`cost.py sync`:** fetches both, keeps the last good figure for a cloud that fails, and publishes `status_billed.json` to the status bucket.
-4. **Schedule:** run `cluster/ops/billed_sync.sh` once a day from the operator's machine, which has the sign-ins.\
+3. **Oracle (optional):** the usage API (`oci usage-api usage-summary request-summarized-usages`), daily cost summed per day.
+   It is free to call and only runs when `PISOT_OCI_TENANCY` is set, so nothing changes until you set it.
+   The figure covers the whole tenancy, before credits, and Oracle's reports run up to a day behind.
+4. **`cost.py sync`:** fetches them, keeps the last good figure for a cloud that fails, and publishes `status_billed.json` to the status bucket.
+5. **Schedule:** run `cluster/ops/billed_sync.sh` once a day from the operator's machine, which has the sign-ins.\
    Each run refetches every day since `BILLED_SINCE`, so a missed day is caught up on the next run.
 
 ## Set it up
@@ -38,7 +41,8 @@ These steps turn on the billed figures.
 1. **Settings file:** write `~/.config/pisot/billed.env` (mode 600, never in git).\
    The keys are listed at the top of `cluster/ops/billed_sync.sh`.\
    The one that must be set is `BILLED_PUBLISH_URI`, the status bucket's `status_billed.json`.
-2. **Caps to show:** `BILLED_CAPS="aws=200 gcp=300"`.
+2. **Caps to show:** `BILLED_CAPS="aws=200 gcp=300 oci=300"`.
+   For Oracle also set `PISOT_OCI_TENANCY` (the tenancy id, `ocid1.tenancy…`) and, if it is not the default, `PISOT_OCI_PROFILE`.
 3. **Try it:** `bash cluster/ops/billed_sync.sh --dry-run` prints the summary and writes nothing.\
    It makes one Cost Explorer call.
 4. **Publish:** run it without `--dry-run`.\
@@ -78,6 +82,13 @@ Until it has data, the Google side shows "not set up".
 On 2026-12-23 one dry run returned **$48.36** for AWS since 2026-12-01. The account's own AWS budget read $48.364 hours earlier, so the two agree.\
 The run also found a bug in the merged Cost Explorer filter (`Dimension` should be `Dimensions`); the stand-in test had the same mistake, so it never failed.\
 Both are fixed here.
+
+## Oracle status
+
+Built and tested with the command's documented answer shape.
+A real dry run on 2026-12-24 reached the API and got no usage rows yet, so no real figure has been seen.
+Until rows arrive the Oracle entry says "Oracle has reported no usage yet", never $0.
+The first real figure should be compared with the console's cost analysis.
 
 ## Known limits
 

@@ -1009,7 +1009,7 @@ function billedSummary(summary) {
     : `${p.label} $${p.total.toFixed(2)}` + (p.cap ? ` / $${p.cap.toFixed(0)}` : '') +
       (p.state === 'stale' ? ` (stale since ${shortDay(p.through)})` : '');
   const title = ['Billed by the clouds, before credits, UTC days. Bills run up to a day behind.',
-    'AWS covers the whole AWS account, not only these nodes.',
+    'AWS covers the whole AWS account, and Oracle the whole tenancy, not only these nodes.',
     ...parts.map(p => text(p) + (p.has ? ` · through ${shortDay(p.through)}` : '') + (p.error ? ` · ${p.error}` : ''))
   ].join('\n');
   return { total, asOf, parts, text, title,
@@ -1062,13 +1062,14 @@ function renderServiceCard(prefix, d) {
   const sesUsd = d.est_usd || 0;
   document.getElementById(p + 'Cost').textContent = '$' + cumUsd.toFixed(2);
   const elStr = d.cum_elapsed_sec != null ? fmtDur(d.cum_elapsed_sec) : (d.elapsed_sec != null ? fmtDur(d.elapsed_sec) : '—');
-  const billedHere = billedNow && billedNow.byKey[p] && billedNow.byKey[p].has ? billedNow.byKey[p] : null;
+  const billedKey = p === 'ora' ? 'oci' : p;   // the Oracle column's bill is the cloud called oci
+  const billedHere = billedNow && billedNow.byKey[billedKey] && billedNow.byKey[billedKey].has ? billedNow.byKey[billedKey] : null;
   const elapsedEl = document.getElementById(p + 'Elapsed');
   elapsedEl.textContent = (billedHere ? `billed $${billedHere.total.toFixed(2)} · ` : '') +
     ((d.cum_usd != null && Math.abs(cumUsd - sesUsd) > 0.005) ? `ses $${sesUsd.toFixed(2)} · ${elStr}` : elStr);
   elapsedEl.title = billedHere
     ? `Run Cost is modelled. ${billedNow.text(billedHere)}, billed through ${shortDay(billedHere.through)}, before credits` +
-      (p === 'aws' ? ' (whole AWS account)' : '')
+      (p === 'aws' ? ' (whole AWS account)' : p === 'ora' ? ' (whole Oracle tenancy)' : '')
     : '';
   // Per-service budget cap: rendered only when the feed carries a real
   // cap (watch_status budget_cap_usd from PISOT_SERVICE_BUDGET_USD).

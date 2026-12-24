@@ -6,6 +6,7 @@ Run:  python3 -m unittest cluster.test_cost -v
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -435,12 +436,77 @@ class ReportTest(unittest.TestCase):
         self.assertIn('No billed figures', cost.format_report(rep))
 
 
+class OciFetchTest(unittest.TestCase):
+    """fetch_oci_billed: Oracle's usage API, tested with the CLI's answer shape (not yet seen with real rows)."""
+    TEN = 'ocid1.tenancy.oc1..aaaaaaaaexampleexampleexample'
+
+    @staticmethod
+    def row(day, svc, amount):
+        return {'time-usage-started': f'{day}T00:00:00+00:00', 'service': svc, 'computed-amount': amount,
+                'currency': 'USD'}
+
+    def runner(self, pages, rc=0, err=''):
+        self.cmds = []
+        queue = list(pages)
+
+        def run(cmd, **kw):
+            self.cmds.append((cmd, kw))
+            body = queue.pop(0) if queue else {'data': {'items': []}}
+            return subprocess.CompletedProcess(cmd, rc, json.dumps(body) if isinstance(body, dict) else body, err)
+        return run
+
+    def test_daily_rows_are_summed_per_day_and_the_newest_day_is_estimated(self):
+        page = {'data': {'items': [self.row('2026-12-23', 'COMPUTE', 1.0), self.row('2026-12-23', 'BLOCK_STORAGE', 0.25),
+                                   self.row('2026-12-24', 'COMPUTE', 0.4), self.row('2026-12-24', 'NETWORK', None)]}}
+        out = cost.fetch_oci_billed(self.TEN, '2026-12-01', '2026-12-25', run=self.runner([page]))
+        self.assertEqual(out['2026-12-23'], {'usd': 1.25, 'by_service': {'COMPUTE': 1.0, 'BLOCK_STORAGE': 0.25},
+                                             'estimated': False})
+        self.assertEqual((out['2026-12-24']['usd'], out['2026-12-24']['estimated']), (0.4, True))
+
+    def test_it_follows_pages_and_asks_for_what_it_should(self):
+        pages = [{'data': {'items': [self.row('2026-12-22', 'COMPUTE', 1.0)]}, 'opc-next-page': 'P2'},
+                 {'data': {'items': [self.row('2026-12-22', 'COMPUTE', 2.0)]}}]
+        out = cost.fetch_oci_billed(self.TEN, '2026-12-01', '2026-12-25', profile='DEFAULT', run=self.runner(pages))
+        self.assertEqual(out['2026-12-22']['usd'], 3.0)
+        first, second = self.cmds[0][0], self.cmds[1][0]
+        self.assertNotIn('--page', first)
+        self.assertEqual(second[second.index('--page') + 1], 'P2')
+        self.assertIn('COST', first)                       # costs, not quantities
+        self.assertIn('2026-12-01T00:00:00Z', first)
+        self.assertEqual(first[first.index('--profile') + 1], 'DEFAULT')
+        self.assertIs(self.cmds[0][1]['stdin'], subprocess.DEVNULL)   # a bad profile must not wait for a prompt
+
+    def test_no_rows_is_an_empty_answer_not_zero_dollars(self):
+        self.assertEqual(cost.fetch_oci_billed(self.TEN, '2026-12-01', '2026-12-25', run=self.runner([])), {})
+
+    def test_failures_are_errors(self):
+        with self.assertRaises(OSError) as c:
+            cost.fetch_oci_billed(self.TEN, '2026-12-01', '2026-12-25', run=self.runner([{}], rc=1, err='NotAuthenticated'))
+        self.assertIn('NotAuthenticated', str(c.exception))
+        with self.assertRaises(OSError):
+            cost.fetch_oci_billed(self.TEN, '2026-12-01', '2026-12-25', run=self.runner(['<html>'], rc=0))
+        forever = [{'data': {'items': []}, 'opc-next-page': 'again'}] * (cost.OCI_MAX_PAGES + 1)
+        with self.assertRaises(OSError):
+            cost.fetch_oci_billed(self.TEN, '2026-12-01', '2026-12-25', run=self.runner(forever))
+
+    def test_odd_tenancy_and_profile_names_are_refused(self):
+        for bad in ('', 'ocid1.user.oc1..x', "ocid1.tenancy.oc1..aaaaaaaaaaa; rm -rf /"):
+            with self.assertRaises(ValueError):
+                cost.fetch_oci_billed(bad, '2026-12-01', '2026-12-25', run=self.runner([]))
+        with self.assertRaises(ValueError):
+            cost.fetch_oci_billed(self.TEN, '2026-12-01', '2026-12-25', profile='a b; x', run=self.runner([]))
+
+
 class BilledSyncTest(unittest.TestCase):
     """cost.py sync: what the dashboard's billed card is fed from (docs/BILLED_COST.md)."""
     AWS = {'2026-12-20': {'usd': 12.46, 'estimated': False}, '2026-12-22': {'usd': 4.88, 'estimated': True}}
     GCP = {'2026-12-21': {'usd': 3.0, 'estimated': False}}
 
-    def sync(self, prev=None, now=T0, aws_run=True, table='p.d.t', aws=None, gcp=None, caps=None):
+    OCI = {'2026-12-23': {'usd': 1.25, 'estimated': False}, '2026-12-24': {'usd': 0.4, 'estimated': True}}
+    TENANCY = 'ocid1.tenancy.oc1..aaaaaaaaexampleexampleexample'
+
+    def sync(self, prev=None, now=T0, aws_run=True, table='p.d.t', aws=None, gcp=None, caps=None,
+             tenancy='', oci=None):
         def fa(start, end, run=None):
             self.asked = getattr(self, 'asked', 0) + 1
             self.window = (start, end)
@@ -452,8 +518,14 @@ class BilledSyncTest(unittest.TestCase):
             if isinstance(gcp, Exception):
                 raise gcp
             return self.GCP if gcp is None else gcp
+        def fo(t, start, end, profile='', run=None):
+            self.oci_asked = getattr(self, 'oci_asked', 0) + 1
+            self.oci_window = (start, end)
+            if isinstance(oci, Exception):
+                raise oci
+            return self.OCI if oci is None else oci
         return cost.sync_billed(prev, now, '2026-12-01', aws_run, table, caps=caps,
-                                fetch_aws=fa, fetch_gcp=fg)
+                                fetch_aws=fa, fetch_gcp=fg, oci_tenancy=tenancy, fetch_oci=fo)
 
     def test_both_clouds_are_totalled_before_credits(self):
         summary, _ = self.sync(caps={'aws': 200.0, 'gcp': 300.0})
@@ -511,6 +583,39 @@ class BilledSyncTest(unittest.TestCase):
         summary, _ = self.sync(aws_run=False)
         self.assertEqual(getattr(self, 'asked', 0), 0)
         self.assertEqual(summary['clouds']['aws']['state'], 'not_set_up')
+
+    def test_oracle_is_left_out_unless_a_tenancy_is_given(self):
+        summary, notes = self.sync()
+        self.assertNotIn('oci', summary['clouds'])
+        self.assertEqual(getattr(self, 'oci_asked', 0), 0)
+        self.assertFalse(any(n.startswith('oci') for n in notes))
+
+    def test_oracle_usage_is_totalled_before_credits_and_capped(self):
+        summary, _ = self.sync(tenancy=self.TENANCY, caps={'oci': 300.0})
+        oci = summary['clouds']['oci']
+        self.assertEqual((oci['state'], oci['total_usd'], oci['through'], oci['cap_usd']), ('ok', 1.65, '2026-12-24', 300.0))
+        self.assertEqual(oci['days'][1], {'date': '2026-12-24', 'usd': 0.4, 'final': False})
+        self.assertEqual(self.oci_window, ('2026-12-01', cost.day_of(T0 + 86400)))
+
+    def test_oracle_with_no_usage_yet_is_not_zero_dollars(self):
+        summary, notes = self.sync(tenancy=self.TENANCY, oci={})
+        oci = summary['clouds']['oci']
+        self.assertEqual((oci['state'], oci['total_usd'], oci['days']), ('not_set_up', 0.0, []))
+        self.assertIn('no usage', oci['error'])
+
+    def test_a_failing_oracle_call_keeps_the_last_figure_and_says_stale(self):
+        first, _ = self.sync(tenancy=self.TENANCY)
+        second, notes = self.sync(prev=first, now=T0 + 7200, tenancy=self.TENANCY, oci=OSError('NotAuthenticated'))
+        oci = second['clouds']['oci']
+        self.assertEqual((oci['state'], oci['total_usd']), ('stale', 1.65))
+        self.assertIn('NotAuthenticated', oci['error'])
+        self.assertEqual(second['clouds']['gcp']['state'], 'ok')       # the other clouds still update
+        self.assertTrue(any(n.startswith('oci:') for n in notes))
+
+    def test_the_tenancy_id_is_not_published(self):
+        summary, _ = self.sync(tenancy=self.TENANCY)
+        self.assertNotIn(self.TENANCY, json.dumps(summary))
+        self.assertNotIn('by_service', json.dumps(summary))
 
     def test_the_query_checks_what_goes_into_it(self):
         sql = cost.gcp_query('proj.ds.gcp_billing_export_v1_X', '2026-12-01', 'my-proj-123')
