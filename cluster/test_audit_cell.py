@@ -10,7 +10,7 @@ store is the in-memory bucket of cluster/test_piece_store.py.
 Run:  python3 -m unittest cluster.test_audit_cell -v
 Needs sympy and mpmath (q_search imports them); skipped with a message if not.
 """
-import gzip, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
+import functools, gzip, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PIPELINE = os.path.join(os.path.dirname(HERE), 'muse-resume', 'pipeline')
@@ -56,6 +56,31 @@ def make_store():
 
 
 _MIRRORS = []      # every mirror a test made; tearDown closes them (stops threads)
+
+
+def hang_limit(sec):
+    """Run the test body in a daemon thread and FAIL it if it is still running
+    after `sec` seconds, so a hang (a close() that never returns, a writer
+    that never drains) is a failure, not a stuck suite."""
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(self):
+            box = []
+
+            def body():
+                try:
+                    fn(self)
+                except BaseException as e:      # handed back to the test thread
+                    box.append(e)
+            t = threading.Thread(target=body, name='test-body', daemon=True)
+            t.start()
+            t.join(sec)
+            if t.is_alive():
+                self.fail(f'{fn.__name__} hung: still running after {sec}s')
+            if box:
+                raise box[0]
+        return wrapper
+    return deco
 
 
 def make_mirror(store, log=None, **kw):
@@ -264,14 +289,16 @@ class MirrorGate(Base):
         on = {'PISOT_TEST_PIECE_MIRROR': '1'}
         self.assertIsNone(piece_mirror.check_args(RUN, f's3://b/{PREFIX}', on))
         m, log, reg = self.build_with(on)
-        self.assertEqual(reg, [(m.close, (120,))])
-        self.assertTrue(log.has('drain up to 120s at the end'))
+        self.assertEqual(reg, [(m.close_at_exit, ())])
+        self.assertEqual(m.drain, 120)
+        self.assertTrue(log.has('drain up to 120s at the end (10s on a stop signal)'))
 
     def test_drain_value_reaches_close(self):
         env = {'PISOT_TEST_PIECE_MIRROR': '1', 'PISOT_TEST_PIECE_MIRROR_DRAIN_SEC': '900'}
         self.assertIsNone(piece_mirror.check_args(RUN, f's3://b/{PREFIX}', env))
         m, log, reg = self.build_with(env)
-        self.assertEqual(reg, [(m.close, (900,))])
+        self.assertEqual(reg, [(m.close_at_exit, ())])
+        self.assertEqual(m.drain, 900)
         self.assertTrue(log.has('drain up to 900s at the end'))
         for ok in ('1', '7200'):
             self.assertEqual(piece_mirror.drain_sec({piece_mirror.DRAIN_ENV: ok}), int(ok))
@@ -623,6 +650,7 @@ class WriterThread(Base):
         local_q, src = audit_cell.read_local_q(KEY, ckpt_dir=ckpt)
         return store, bucket, slow, m, log, hooks, row, local_q
 
+    @hang_limit(60)
     def test_hooks_do_not_wait_for_s3(self):
         store, bucket, slow, m, log, hooks, row, local_q = self.slow_run()
         writes = len(slow.calls)
@@ -632,12 +660,13 @@ class WriterThread(Base):
         self.assertLess(m.n['hook_sec'], m.n['mirror_sec'] / 20)
         self.assertGreater(m.n['hook_sec'], 0)
         self.assertEqual(m.n['committed'], 12)
-        self.assertEqual((m.n['queued'], m.n['dropped']), (12, 0))
+        self.assertEqual((m.n['queued'], m.n['dropped'], m.n['skipped']), (12, 0, 0))
         self.assertGreater(m.n['max_queue_depth'], 1)      # the search ran ahead of S3
         self.assertTrue(log.has('hook_sec='))
         rep = audit_cell.audit(store, KEY, row, local_q)
         self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
 
+    @hang_limit(60)
     def test_order_roots_then_data_then_commit_in_finish_order(self):
         store, _, _ = make_store()
         slow = SlowStore(store, 0.02)
@@ -655,6 +684,7 @@ class WriterThread(Base):
             self.assertEqual(kinds[-1], 'commit', pid)
             self.assertTrue(all(k == 'data' for k in kinds[:-1]), kinds)
 
+    @hang_limit(60)
     def test_parts_removed_before_the_writer_runs(self):
         # The worker removes a finished cell's parts folder right after the
         # last hook; the hook must already hold the Q bytes.
@@ -671,6 +701,7 @@ class WriterThread(Base):
         rep = audit_cell.audit(store, KEY, row, local_q)
         self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
 
+    @hang_limit(60)
     def test_writer_error_disables_once_drops_rest_and_changes_nothing(self):
         a, b = self.tmp(), self.tmp()
         simulate(a, clean_script, None)
@@ -691,11 +722,13 @@ class WriterThread(Base):
         self.assertFalse(m.on)
         self.assertEqual(len(calls), 1)                    # later jobs were dropped
         self.assertEqual(m.n['committed'], 0)
-        self.assertEqual(m.n['dropped'], m.n['queued'] - 1)
-        self.assertGreater(m.n['dropped'], 0)
+        # The failed job and every later one: none was written.
+        self.assertEqual(m.n['dropped'], m.n['queued'])
+        self.assertGreater(m.n['dropped'], 1)
         self.assertEqual(sum('disabled' in ln for ln in log.lines), 1)
         self.assertTrue(log.has('writer failed'))
 
+    @hang_limit(60)
     def test_queue_full_disables_and_never_blocks(self):
         store, _, _ = make_store()
         gate = threading.Event()
@@ -716,7 +749,13 @@ class WriterThread(Base):
         self.assertEqual(m.n['fell_behind'], 1)
         self.assertGreaterEqual(m.n['dropped'], 1)
         self.assertTrue(log.has('mirror fell behind'))
+        self.assertTrue(log.has('PISOT_TEST_PIECE_MIRROR_DRAIN_SEC'))
+        self.assertTrue(log.has('no write has finished yet, so there is no estimate'))
+        n = m.n          # every queued job is accounted for once the writer is done
+        self.assertEqual(n['queued'], n['committed'] + n['already_committed'] + n['dropped']
+                         + n['skipped'])
 
+    @hang_limit(60)
     def test_close_returns_by_its_deadline_with_a_stuck_store(self):
         store, _, _ = make_store()
         gate = threading.Event()                           # never opened: S3 hangs
@@ -731,25 +770,296 @@ class WriterThread(Base):
         finally:
             gate.set()
         self.assertLess(took, 1.5)
-        self.assertTrue(log.has('writer still busy after 0.5s; 12 job(s) not written'))
+        self.assertTrue(log.has('writer still busy after 0.5s (end of run); 12 job(s) not '
+                                'written (dropped)'))
+        self.assertTrue(log.has('no write has finished yet, so there is no estimate'))
+        self.assertTrue(log.has('Raise PISOT_TEST_PIECE_MIRROR_DRAIN_SEC (1..7200 s)'))
         self.assertEqual(m.n['dropped'], 12)
         self.assertTrue(log.has('"dropped": 12'))
 
-    def test_unset_starts_no_thread_and_imports_no_piece_store(self):
+    @hang_limit(60)
+    def test_late_close_estimate_uses_the_rate_so_far(self):
+        store, _, _ = make_store()
+        log = Log()
+        m = make_mirror(SlowStore(store, 0.05), log)
+        simulate(self.tmp(), clean_script, m, close=False)
+        m.close(timeout=0.4)
+        self.assertTrue(log.has('per job so far they need about'))
+        self.assertTrue(log.has('Raise PISOT_TEST_PIECE_MIRROR_DRAIN_SEC'))
+
+    @hang_limit(60)
+    def test_counters_add_up_on_a_normal_run(self):
+        store, bucket, slow, m, log, hooks, row, local_q = self.slow_run(delay=0.0)
+        n = m.n
+        self.assertEqual(n['queued'], 12)
+        self.assertEqual(n['queued'], n['committed'] + n['already_committed'] + n['dropped']
+                         + n['skipped'])
+        self.assertEqual(n['jobs_done'], 12)
+
+    @hang_limit(60)
+    def test_jobs_of_a_skipped_cell_are_counted_as_skipped(self):
+        store, _, _ = make_store()
+        gate = threading.Event()        # hold the writer until every job is queued
+        slow = SlowStore(store, 0, gate)
+        slow.put_roots = lambda cell, ident, roots: (gate.wait(), 'exists_different')[1]
+        log = Log()
+        m = make_mirror(slow, log)
+        simulate(self.tmp(), clean_script, m, close=False)
+        gate.set()
+        m.close()
+        n = m.n
+        self.assertEqual((n['queued'], n['skipped'], n['committed'], n['dropped']),
+                         (12, 12, 0, 0))
+        self.assertEqual(n['cells_skipped'], 1)
+        self.assertTrue(log.has('differs from this node'))
+
+    @hang_limit(60)
+    def test_a_second_run_of_the_same_cell_is_already_committed(self):
+        store, _, _ = make_store()
+        first = make_mirror(store)
+        simulate(self.tmp(), clean_script, first)
+        self.assertEqual((first.n['committed'], first.n['already_committed']), (12, 0))
+        log = Log()
+        again = make_mirror(store, log)
+        simulate(self.tmp(), clean_script, again)
+        n = again.n
+        self.assertEqual((n['committed'], n['already_committed'], n['roots_existed']),
+                         (0, 12, 1))
+        self.assertEqual(n['queued'], n['committed'] + n['already_committed'] + n['dropped']
+                         + n['skipped'])
+        self.assertTrue(log.has('was already committed'))
+
+    @hang_limit(30)
+    def test_a_second_close_does_nothing(self):
+        store, _, _ = make_store()
+        log = Log()
+        m = make_mirror(store, log)
+        simulate(self.tmp(), clean_script, m)      # closes once
+        before = list(log.lines)
+        self.assertEqual(sum('hook_sec=' in ln for ln in before), 1)
+        t0 = time.perf_counter()
+        m.close(timeout=5)
+        self.assertLess(time.perf_counter() - t0, 0.5)
+        self.assertEqual(log.lines, before)
+
+    @hang_limit(180)
+    def test_real_exit_after_a_cut_off_wait_exits_0(self):
+        # A real interpreter exit through atexit after close() gave up, with
+        # the in-flight write ending just after it and the writer then having
+        # a long line to say.  stdout is a pipe read slowly (as a busy
+        # journald), so a writer that printed would sit in that write holding
+        # stdout's lock when Python shuts down, and Python aborts ('could not
+        # acquire lock for <stdout> at interpreter shutdown', exit 134).
+        # 40 runs, 8 at a time.
+        d = self.tmp()
+        script = os.path.join(d, 'exit_run.py')
+        with open(script, 'w', encoding='utf-8') as f:
+            f.write(EXIT_SCRIPT)
+
+        def slow_read(stream, into):
+            while True:
+                chunk = stream.read(4096)
+                if not chunk:
+                    return
+                into.append(chunk)
+                time.sleep(0.005)
+
+        runs, bad = 40, []
+        for start in range(0, runs, 8):
+            procs = []
+            for _ in range(8):
+                p = subprocess.Popen([sys.executable, '-W', 'ignore', script, PIPELINE, HERE,
+                                      '50'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                out = []
+                t = threading.Thread(target=slow_read, args=(p.stdout, out), daemon=True)
+                t.start()
+                procs.append((p, out, t))
+            for p, out, t in procs:
+                try:
+                    rc = p.wait(timeout=60)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    rc = 'timeout'
+                t.join(60)
+                err = p.stderr.read().decode(errors='replace')
+                p.stdout.close()
+                p.stderr.close()
+                text = b''.join(out).decode(errors='replace')
+                if rc != 0:
+                    bad.append((rc, err.strip().splitlines()[:1]))
+                elif 'writer still busy after 1s (end of run)' not in text:
+                    bad.append(('the wait was not cut off', text[-300:]))
+        self.assertEqual(bad, [], f'{len(bad)}/{runs} runs did not exit cleanly')
+
+    def test_maybe_build_is_none_and_starts_nothing_when_unset(self):
+        before = set(threading.enumerate())
+        q = S3WorkQueue(f's3://b/{PREFIX}', client=PieceBucket(), host='h1')
+        for env in ({}, {'PISOT_TEST_PIECE_MIRROR': ''}, {'PISOT_TEST_PIECE_MIRROR': '0'}):
+            self.assertIsNone(piece_mirror.maybe_build(q, RUN, {}, log=Log(), env=env))
+        self.assertIsNone(piece_mirror.maybe_build(None, RUN, {}, log=Log(),
+                                                   env={'PISOT_TEST_PIECE_MIRROR': '1'}))
+        self.assertEqual(set(threading.enumerate()), before)
+        m = piece_mirror.maybe_build(q, RUN, {}, log=Log(), env={'PISOT_TEST_PIECE_MIRROR': '1'})
+        _MIRRORS.append(m)
+        self.assertIsInstance(m, piece_mirror.PieceMirror)
+        self.assertTrue(m._thread.is_alive())
+
+    def test_unset_imports_no_piece_store_in_a_fresh_process(self):
         code = ("import sys, threading; sys.path.insert(0, %r); import piece_mirror; "
-                "assert not piece_mirror.requested({}); "
-                "assert not piece_mirror.requested({'PISOT_TEST_PIECE_MIRROR': '0'}); "
+                "assert piece_mirror.maybe_build(object(), 'r1', {}, env={}) is None; "
+                "assert piece_mirror.maybe_build(object(), 'r1', {}, "
+                "env={'PISOT_TEST_PIECE_MIRROR': '0'}) is None; "
+                "assert piece_mirror.maybe_build(None, 'r1', {}, "
+                "env={'PISOT_TEST_PIECE_MIRROR': '1'}) is None; "
                 "assert 'piece_store' not in sys.modules, 'piece_store imported'; "
                 "assert [t.name for t in threading.enumerate()] == ['MainThread']; "
                 "print('ok')") % PIPELINE
         r = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True,
                            timeout=60)
         self.assertEqual(r.stdout.strip(), 'ok', r.stderr)
-        # worker.py builds a mirror (the only thing that starts the thread or
-        # imports piece_store) only when the setting asks for it.
-        src = open(os.path.join(PIPELINE, 'worker.py'), encoding='utf-8').read()
-        self.assertIn("if s3q is not None and piece_mirror.requested() else None", src)
 
+    def test_worker_builds_through_maybe_build_only(self):
+        # worker.py is not run by unit tests: check that its one way to a
+        # mirror is the gate tested above, with its stop state.
+        src = open(os.path.join(PIPELINE, 'worker.py'), encoding='utf-8').read()
+        self.assertEqual(src.count('piece_mirror.maybe_build('), 1)
+        self.assertNotIn('piece_mirror.build(', src)
+        self.assertNotIn('PieceMirror(', src)
+        call = src[src.index('piece_mirror.maybe_build('):]
+        self.assertIn('stop_state=_STOP)', call[:call.index('\n\n')])
+
+
+EXIT_SCRIPT = r'''
+import sys, threading, time
+pipeline, here, n_jobs = sys.argv[1], sys.argv[2], int(sys.argv[3])
+sys.path[:0] = [pipeline, here]
+import piece_mirror
+from s3_queue import S3WorkQueue
+from test_piece_store import PieceBucket
+
+summary_done = threading.Event()
+
+
+def log(msg, **kw):
+    print(msg, **kw)
+    if 'hook_sec=' in msg:          # close() printed the counters: its last line
+        summary_done.set()
+        time.sleep(0.05)            # a late writer now reaches stdout before Python shuts down
+
+
+class Chatty:
+    # The first commit is still in flight when close() gives up, and ends just
+    # after it: it 'lost the race', so the writer has a long line to say.
+    def put_roots(self, cell, ident, roots):
+        return 'created'
+
+    def commit_out(self, cell, rec):
+        summary_done.wait(30)
+        return 'exists', {'attempt': 'x' * 4000000}
+
+
+q = S3WorkQueue('s3://b/q/test-runs/r1', client=PieceBucket(), host='h1')
+m = piece_mirror.build(q, 'r1', {}, log=log, env={'PISOT_TEST_PIECE_MIRROR': '1',
+                                                  piece_mirror.DRAIN_ENV: '1'})
+m.store = Chatty()
+for i in range(n_jobs):
+    m._enqueue({'key': ('A', 5, 0, 2), 'kind': 'split', 'pid': '%016x' % i, 'spec': [i],
+                'children': [], 'cursor': None, 'split_depth': 3, 'identity': {'i': 1},
+                'first_queue': [[0]], 'q_bytes': None, 'surv_json': None,
+                'Q_count': 0, 'nodes': 0})
+print('main returns', flush=True)
+'''
+
+
+def worker_stop_handler():
+    """worker.py's own _STOP dict and _on_stop_signal, taken from its source
+    (worker.py cannot be imported by unit tests)."""
+    import ast, signal
+    path = os.path.join(PIPELINE, 'worker.py')
+    tree_ = ast.parse(open(path, encoding='utf-8').read())
+    keep = [n for n in tree_.body
+            if (isinstance(n, ast.Assign) and any(getattr(t, 'id', '') == '_STOP'
+                                                  for t in n.targets))
+            or (isinstance(n, ast.FunctionDef) and n.name == '_on_stop_signal')]
+    assert len(keep) == 2, keep
+    ns = {'time': time, 'signal': signal}
+    exec(compile(ast.Module(body=keep, type_ignores=[]), path, 'exec'), ns)
+    return ns['_STOP'], ns['_on_stop_signal']
+
+
+class ExitWait(Base):
+    """How long the end of the run waits for the writer (close_at_exit)."""
+
+    def stuck_mirror(self, **kw):
+        store, _, _ = make_store()
+        self.gate = threading.Event()                     # never opened: S3 hangs
+        log = Log()
+        m = make_mirror(SlowStore(store, 0, self.gate), log, **kw)
+        simulate(self.tmp(), clean_script, m, close=False)
+        return m, log
+
+    def short_stop_drain(self, sec):
+        old = piece_mirror.STOP_DRAIN_SEC
+        piece_mirror.STOP_DRAIN_SEC = sec
+        self.addCleanup(setattr, piece_mirror, 'STOP_DRAIN_SEC', old)
+
+    def tearDown(self):
+        if getattr(self, 'gate', None) is not None:
+            self.gate.set()
+        super().tearDown()
+
+    def test_stop_drain_is_10s(self):
+        self.assertEqual(piece_mirror.STOP_DRAIN_SEC, 10)
+
+    @hang_limit(10)
+    def test_a_stop_signal_waits_only_the_stop_drain(self):
+        stop, on_signal = worker_stop_handler()
+        m, log = self.stuck_mirror(drain=600, stop_state=stop)
+        self.short_stop_drain(0.3)
+        on_signal(15, None)                               # SIGTERM, as systemd sends it
+        t0 = time.perf_counter()
+        m.close_at_exit()
+        self.assertLess(time.perf_counter() - t0, 2.0)
+        self.assertTrue(log.has('writer still busy after 0.3s (the worker is stopping on a '
+                                'signal); 12 job(s) not written (dropped)'), log.lines)
+        self.assertEqual(m.n['dropped'], 12)
+        self.assertTrue(log.has('"dropped": 12'))
+
+    @hang_limit(10)
+    def test_a_normal_end_keeps_the_configured_drain(self):
+        stop, _ = worker_stop_handler()
+        m, log = self.stuck_mirror(drain=0.6, stop_state=stop)
+        self.short_stop_drain(0.1)
+        t0 = time.perf_counter()
+        m.close_at_exit()
+        self.assertGreaterEqual(time.perf_counter() - t0, 0.55)
+        self.assertTrue(log.has('writer still busy after 0.6s (end of run); 12 job(s)'),
+                        log.lines)
+
+    @hang_limit(10)
+    def test_a_further_stop_signal_ends_the_wait(self):
+        stop, on_signal = worker_stop_handler()
+        m, log = self.stuck_mirror(drain=600, stop_state=stop)
+        on_signal(15, None)
+        threading.Timer(0.3, on_signal, (15, None)).start()
+        t0 = time.perf_counter()
+        m.close(timeout=30)
+        took = time.perf_counter() - t0
+        self.assertLess(took, 2.0)
+        self.assertGreaterEqual(took, 0.25)
+        self.assertTrue(log.has('writer still busy on a further stop signal; 12 job(s) not '
+                                'written (dropped)'), log.lines)
+        self.assertEqual(m.n['dropped'], 12)
+
+    @hang_limit(10)
+    def test_counters_freeze_when_the_wait_is_cut(self):
+        m, log = self.stuck_mirror(drain=0.3)
+        m.close_at_exit()
+        frozen = dict(m.n)
+        self.gate.set()                                   # the stuck writes now finish
+        m._thread.join(5)
+        self.assertEqual(m.n, frozen)
+        self.assertEqual(sum('hook_sec=' in ln for ln in log.lines), 1)
 
 class AuditCatchesCounts(Base):
     """Each line-count check in audit() on its own (review: mutation gaps)."""
