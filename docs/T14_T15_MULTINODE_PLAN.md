@@ -1,0 +1,201 @@
+# Multi-node plan for the t=14 and t=15 exclusions
+
+**Status: a proposal.**\
+Nothing in it has been run, started or approved.\
+Every cost and time figure is an estimate, scaled from Python log times and the speedups recorded in the repository.
+
+## What this plan is for
+
+This plan spends a few node-hours on the t=14 and t=15 root-level exclusions.\
+It aims to push them as far as the current method goes.\
+An exclusion is a certificate that rules out a block of candidate polynomials.\
+The Rust search and checker are now much faster than the Python ones.\
+Work that used to stall can finish, and several nodes can work at the same time.
+
+The plan does not break the mathematical barrier at t=14, L ≤ 6.\
+There the solver finds points that satisfy every constraint of the family, so no multiplier choice and no extra search time can exclude them.\
+Only new mathematics can.
+
+## What the faster Rust code helps with, and what it does not
+
+This section says where the speedup pays off, so that compute goes only where it can change a result.
+
+| Work | What removes the bottleneck | Recorded speedup | Helps? |
+|---|---|---|---|
+| Nearly closed squares at t=14 and t=15 | Rust solver quality | closed cases where Python stalled | yes, a few branches each |
+| t=15, L = 2 to 6 at root level | Rust search | about 150 times at root level | yes, it has never been run |
+| Finishing level 2 at t=14 | Rust search | about 12 times at level 2 | modestly |
+| Polynomial-set sweep over all survivors | Rust search | about 150 times at root level, not measured with large sets | yes, this is the part that splits across nodes |
+| Rechecking saved certificates | Rust checker | 47 times fast mode, 11 times exact mode | yes, but Python stays the checker of record |
+| t=14, L ≤ 6, squares with a feasible point | nothing | none | no, the barrier is mathematical |
+
+* **A level-2 job is slower to speed up than a root-level job.**\
+  Level 2 is where most of the remaining work is.
+* **The 3-job benchmark in the repository records about 9 times,** not 50 to 100 times.\
+  The root-level parity run records about 150 times.
+
+## The nodes
+
+A node is a machine that takes jobs.\
+This section lists what the plan uses, so that each job has a place.
+
+| Node | Provider | Size | Price per hour | Used here |
+|---|---|---|---|---|
+| aws-east1 | AWS | 32 vCPU | $0.65 | recheck, then a sweep job |
+| aws-east2 | AWS | 32 vCPU | $0.40 | a sweep job |
+| aws-west2 | AWS | 32 vCPU | $0.40 | a sweep job |
+| gcs-cent1 | Google | 32 vCPU | $0.45 | the pilot and completion job |
+| oracle-big | Oracle | not recorded here | not recorded here | a sweep job, once its shape and price are confirmed |
+| oracle-small | Oracle | not recorded here | not recorded here | not used |
+| local | this PC | a quarter of the cores | none | not used, it is kept light |
+
+* **Sizes and prices** come from the cluster example files and from `PISOT_MACHINE_TYPE` and `PISOT_HOURLY_USD` in the AWS and Google cluster files.\
+  The Oracle files were not read, so nothing is assumed about them.
+* **At the time of writing** the three AWS nodes were powered off.\
+  Their cluster files showed `PISOT_HOLD=1` on aws-east1 and aws-west2, and `PISOT_HOLD=0` on aws-east2.\
+  A cluster file can be out of date, so the live node settings are checked first.
+* **Budgets:** $30 per node, $200 for AWS in total and $300 for Google in total.\
+  `job.py wake` refuses to start nodes if the fleet's modelled spend plus their remaining budgets would pass $200.
+
+## The stages
+
+Each stage has its own approval.\
+A stage that fails its gate stops the plan.
+
+| Stage | What | Nodes | Estimate |
+|---|---|---|---|
+| 0. Independent recheck | Check the saved t=15 certificates again on a node that did not search them | 1 | about 15 minutes, under $1 |
+| 1. Pilot, then completion | Gate, then one pilot cell, then the nearly closed squares, t=15 at L = 2 to 6, and level 2 at t=14 | 1 | 3 to 6 node-hours, about $3 to $5 |
+| 2. Polynomial-set sweep | The sets below, over all t=14 and t=15 survivors | 3 to 4 | 6 to 15 node-hours, about $5 to $12 |
+
+* **Total:** about $9 to $18 (an estimate), well under $30 on any node.
+* **Stages 1 and 2 may run at the same time,** because stage 2 results count as provisional until the stage 1 gate has passed.\
+  If the gate fails, the cost at risk is the sweep's $5 to $12.
+* **The recheck of t=14** already passed on 2026-12-24 with both checkers, so it is not repeated here.
+
+### Stage 0: independent recheck of t=15
+
+An independent recheck uses a node that did not make the certificates.\
+It shows that the files pass again away from the machine that wrote them.\
+It changes no result and counts toward nothing.
+
+* **Input:** the t=15 folder of the west2 archive, checked against its recorded sha256 before and after copying.
+* **Node:** aws-east1, so that no node checks its own search.
+* **Command:** `./test.sh aws-east1 start --recheck <folder> ...`, then `wait`, then `end`.\
+  The folder is staged under `$DATA/recheck_inputs/` first, which moves about 400 MB and needs its own approval.
+* **Second opinion:** the Rust checker on the same folder, with `--certs`.
+* **Checker of record:** `certify2.py`.\
+  The Rust checker is faster and has been reviewed once, not independently.
+
+### Stage 1: pilot, then completion
+
+A pilot is one small run that proves the setup before the big one.\
+The gate is the Rust search's own self-check against the exact judge.
+
+1. **Gate** on the exact commit and binary, with and without `CERTSEARCH_SEED=0`.
+2. **Pilot:** one cell, then the `certify2.py` recheck of its output on a different node.
+3. **Completion, in this order:**
+   * t=15, L=7: 10 branches left (A0 7, A1 1, B0 2).
+   * t=14, L=7, A0: A_1 = 46, closed so far only with the baseline's certificate.
+   * t=14, L=6: 19 branches.
+   * t=15, L = 2 to 6 at root level: never run, and expected to leave open squares as at t=14 (inferred).
+   * t=14 level 2: L=4 has 11 of 113 branches done, and L=3 and L=2 have none.
+
+**Scale-up gate after the pilot:**
+* the gate passes with and without `CERTSEARCH_SEED=0`
+* wrong-trace controls fail, as they should
+* every Python exclusion in the pilot cells is kept
+* `certify2.py` reports 0 failed and 0 uncovered
+
+### Stage 2: polynomial-set sweep
+
+A polynomial set is the list of auxiliary polynomials the search combines into a certificate.\
+Different sets move the exclusion line a little.\
+This stage tries more of them on every survivor.
+
+| Set group | State | Priority |
+|---|---|---|
+| q_14, q_18, q_17, q_19 | the run stopped after 5 of 25 jobs | high |
+| q_30, q_42 | the run stopped after 4 of 169 jobs | high |
+| composites of small degree: N = 34, 42, 66, 70, 75 | showed violations on a float screen only | medium |
+| the same sets at level 2 | never tried | medium |
+| q_11 | already won 2 of 27 at t=14, L=6 | done |
+
+**Left out because the data say they are unlikely to help:**
+* larger node caps, because jobs were not node-limited
+* prime N above 30, because the margins grow with degree
+* the three mod 3 and mod 4 pair relations, which won 0 of 25
+* PSD and Toeplitz conditions, which were ruled out by construction
+
+## How the work is split and checked
+
+This section says how jobs share the nodes and how the results come back together.\
+It matters because a wrong exclusion that arrives fast is worse than a right one that arrives slowly.
+
+* **One program job per node.**\
+  A program job runs on one node, so 3 or 4 parallel nodes means 3 or 4 jobs in one series.\
+  Each job is pinned with `--node` and given its own shard file.
+* **Shards:** split by (t, case, L, mask, A_1).\
+  Whole-window jobs left serial tails, so the shards are small.
+* **Dashboard:** each job appears as its own test-run box.\
+  The program writes `run.json`, `stages.json` and `results.jsonl` itself, as `docs/JOBS.md` describes, so its cells fill in.
+* **Merge:** sync each job's `out/` folder from S3 into one folder per t, run `collect.py`, then recheck the union on a node that did not search it.
+* **What is pinned for reproducibility:**
+  * the `runs/<id>` commit
+  * the binary's sha256
+  * the `certify2.py` sha256
+  * the numpy and scipy versions
+  * every `CERTSEARCH_*` switch
+  * the set list, the node cap and the hash of the windows file
+
+## What has to be built first
+
+The sweep cannot start until this code exists.
+
+1. **A sweep suite in `rust/certsearch/suite.py`.**\
+   It has `gate`, `bench`, `parity` and `fin` now.\
+   `fin` retries t=14 survivors with fixed sets, so it does not do this job.
+2. **A review of that suite by someone other than its author,** then merge.
+3. **Current node code and `PISOT_JOBS` on each node that takes a program job.**\
+   `cluster/ops/update.sh` does the first, and the cluster file does the second.
+4. **A `runs/<id>` branch** with the program and its data, never merged.
+
+## Risks
+
+* **Fast wrong answers.**\
+  The search proves nothing by itself.\
+  Only checked certificates count, so every output goes through `certify2.py` with claims, not through `certcheck --files`, which checks no claims and still prints "all claims covered".
+* **The gate is thin.**\
+  The exact-judge gate covers one unit, because `units1.json` has a single trace-2 unit.\
+  More units are needed.
+* **Untested changes.**\
+  Changes 15 to 18 and leaf mode have had no comparison run since the Newton loop changed.
+* **The checkers disagree in one known case.**\
+  A record `certcheck` accepts and `certify2.py` refuses.\
+  `certify2.py` stays the checker of record.
+* **One model made everything.**\
+  The derivation, both searches and both checkers came from the same model family.\
+  ASTRA should review Theorems 1 and 2 and section 10 before any result becomes a cap.
+* **t=15 is weaker than t=14.**\
+  The smallest L closed in all four cases is 7 at t=14 and 8 at t=15.
+
+## Approvals
+
+Each of these needs a yes from the repository owner before it happens.
+
+* the sweep suite PR, and its review
+* staging certificate folders onto a node
+* starting any node
+* each stage's start, with its budget
+* adding a result as a cap
+
+**Defer option:** hold stage 2 until ASTRA has reviewed PR #184.\
+Stages 0 and 1 do not depend on it.
+
+## Not checked
+
+* live node state beyond "stopped" for the three AWS nodes
+* the Oracle cluster files and the Google node's live settings
+* the Rust source and the mathematics
+* every cost and time figure, which is an estimate
+* whether `test.sh` accepts a node that has `PISOT_JOBS` set
