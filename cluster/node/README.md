@@ -12,6 +12,7 @@ Behaviour comes from one config file, `/etc/pisot/node.env`
 | `update.sh` | Safe self-update.<br>Holds back an update that would discard in-flight work. |
 | `run.sh` | Starts the worker, status feed and cost guard; forwards stop signals; reports how it ended. |
 | `job_loop.py` | Takes jobs from the shared list when `PISOT_JOBS` is set, and starts `run.sh` for each (`docs/JOBS.md`). |
+| `foreign_watch.py` | Watch-only run for a program the harness did not start, found by its systemd unit name: reads, never signals (`docs/TEST_RUNS.md`). |
 | `strays.py` | Finds searches started by hand, for the stray guard in `run.sh` and `update.sh` (see "Stray guard"). |
 | `wind_down.py` | Grace period before an out-of-work node powers off; sends the notice with the time and cost. |
 | `node_watch.py` | Sidecar: spot interruption and disk-space notices. |
@@ -20,6 +21,7 @@ Behaviour comes from one config file, `/etc/pisot/node.env`
 | `test_update.py` | Tests for `update.sh` using throw-away git repos. |
 | `test_strays.py` | Tests for `strays.py`, with a fake process table. |
 | `test_run.sh`, `test_run_budget.sh` | Tests for how `run.sh` starts and ends, with stub commands. |
+| `test_foreign_watch.py` | Tests for the watch-only run, with a fake systemctl and cgroup tree. |
 | `test_jobs.py` | Tests for jobs: the format, the list and nodes taking them. |
 | `test_notices.py` | Tests for the phone notices, the grace period and the budget warnings. |
 

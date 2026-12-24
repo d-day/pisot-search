@@ -75,6 +75,23 @@ class Report(unittest.TestCase):
         both, _ = trr._answers_certs(dict(base, mode='both'))
         self.assertIn('disagreements (CERTCHECK_MODE=both): 0', '\n'.join(both))
 
+    def test_watch_only_run(self):
+        d = os.path.join(self.tmp, 'watch-x')
+        os.makedirs(d)
+        write(d, 'run.json', {'run_id': 'watch-x', 'work': 'foreign', 'kind': 'watch', 'by': 'Drew', 'cells': [],
+                              'started_ts': 1797931061, 'program': 'p1kit-runner@*.service'})
+        write(d, 'stages.json', {'work': 'foreign', 'result': 'ended', 'sec': 3600, 'watching_sec': 3700,
+                                 'peak_cores': 23.9, 'cpu_sec': 72000, 'done': 7586, 'total': 7624})
+        write(d, 'watch.json', {'pattern': 'p1kit-runner@*.service', 'units': [], 'last_unit': 'x', 'log': ''})
+        text = trr.report(d)
+        for want in ('ENDED', 'watch-only', 'p1kit-runner@*.service', 'started outside the harness', '23.9 cores',
+                     '20.0 core-hours', '7,586 of 7,624', 'how it ended is unknown', 'counts toward nothing'):
+            self.assertIn(want, text)
+        for never in ('FINISHED', 'Answers match', 'committed ledger', 'Cells finished'):
+            self.assertNotIn(never, text)       # a watch has no answers and proves nothing
+        write(d, 'stages.json', {'work': 'foreign', 'result': 'ended', 'unit_result': 'exit-code', 'exit_status': 3})
+        self.assertIn('result `exit-code`, exit status 3', trr.report(d))
+
     def test_change_words(self):
         self.assertEqual(trr._change(10, 5, 'more', 'less'), '2.0x less')
         self.assertEqual(trr._change(5, 10, 'more', 'less'), '2.0x more')

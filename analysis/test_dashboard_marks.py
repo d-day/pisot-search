@@ -12,7 +12,8 @@ import re
 REPO = os.environ.get('PISOT_REPO') or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Where a run writes its `work`: the drivers of each kind of run.
 EMITTERS = ['muse-resume/pipeline/check_run.py', 'muse-resume/pipeline/certcheck_run.py',
-            'muse-resume/pipeline/recheck_run.py', 'rust/certsearch/suite.py', 'cluster/node/program_job.py']
+            'muse-resume/pipeline/recheck_run.py', 'rust/certsearch/suite.py', 'cluster/node/program_job.py',
+            'cluster/node/foreign_watch.py']
 
 
 def page():

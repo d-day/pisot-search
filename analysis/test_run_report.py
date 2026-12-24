@@ -165,8 +165,45 @@ def _baseline(row, history):
     return same[-1] if same else None
 
 
+def _report_foreign(run_dir, run):
+    """A watch-only run (cluster/node/foreign_watch.py): what was watched and what the kernel counted. It has
+    no cells and no answers, and it proves nothing about the program; it says only what was seen."""
+    st = _json(os.path.join(run_dir, 'stages.json')) or {}
+    watch = _json(os.path.join(run_dir, 'watch.json')) or {}
+    result = st.get('result') or 'unknown'
+    started = run.get('started_ts')
+    when = (datetime.datetime.fromtimestamp(started, datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+            if started else '?')
+    if result == 'ended':
+        verdict = ('the unit ended with result `%s`, exit status %s' % (st['unit_result'], st.get('exit_status', '?'))
+                   if st.get('unit_result') else 'the program ended; systemd no longer had its result, so how it ended is unknown')
+    else:
+        verdict = {'running': 'still running when this was written', 'stopped': 'the watch was stopped; the program was not touched',
+                   'never': 'no matching unit ever started', 'waiting': 'no matching unit had started yet',
+                   'between': 'no unit was running just then'}.get(result, 'unknown')
+    out = [f"# Watched program {run.get('run_id') or os.path.basename(run_dir)}", '',
+           f"**{result.upper()}** · watch-only · {run.get('kind') or 'watch'}"
+           + (f" · started by {run['by']}" if run.get('by') else '') + f' · {when}', '',
+           '## What was watched', '',
+           f"* Units matching `{watch.get('pattern') or run.get('program') or '?'}`, started outside the harness.",
+           '* Nothing was started, signalled or stopped; this run only read the kernel\'s counters for the unit.',
+           '* The cost of the machine before the watch began is not attributed to it.', '',
+           '## What was seen', '',
+           f'* Outcome: {verdict}.',
+           f"* Ran for {_dur(st.get('sec') or 0)}; watched for {_dur(st.get('watching_sec') or 0)}.",
+           f"* CPU: peak {_num(st.get('peak_cores') or 0, 1)} cores, {_num((st.get('cpu_sec') or 0) / 3600, 1)} core-hours in all."]
+    if st.get('total'):
+        out.append(f"* Progress from the program's log: {_num(st.get('done') or 0)} of {_num(st['total'])}"
+                   + (f", about {_dur(st['eta_sec'])} left when it was last written" if st.get('eta_sec') else '') + '.')
+    out += ['', '## What this shows', '',
+            'Only what the machine counted. It does not say whether the program\'s result is right, and it counts toward nothing.', '']
+    return '\n'.join(out)
+
+
 def report(run_dir, cost_now=None, history=bh.HISTORY):
     run = _json(os.path.join(run_dir, 'run.json')) or {}
+    if run.get('work') == 'foreign':
+        return _report_foreign(run_dir, run)
     row = bh.summarize(run_dir)
     recheck = run.get('work') == 'recheck'
     survivors = run.get('work') == 'survivors'

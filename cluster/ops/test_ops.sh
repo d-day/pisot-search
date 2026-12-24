@@ -171,6 +171,7 @@ check() { # check "name" command...
 }
 ops() { PATH="$T/bin:$PATH" HOME="$T/home" bash "$T/ops/$1" "${@:2}" 2>&1; }
 logged() { grep -q -- "$1" "$LOG"; }
+not() { ! "$@"; }
 not_logged() { ! grep -q -- "$1" "$LOG"; }
 reset() { : > "$LOG"; }
 
@@ -407,6 +408,47 @@ out="$(ops test.sh t-gcp wait)"; rc=$?
 check "wait: a failed copy fails, whatever an old verdict said" test "$rc" != 0
 check "...and says that the folder was not copied"  grep -q 'was not copied' <<<"$out"
 check "...and removes the old verdict"             test ! -e "$T/home/pisot-test-runs/rck-1/recheck_result.json"
+# a watch-only run: a program the harness did not start, found by its systemd unit name
+WATCH=(--watch-unit 'p1kit-runner@*.service' --watch-log /var/lib/p1kit/work/build.log)
+echo running > "$T/state"; echo '1||0|0.5' > "$T/cinfo"; : > "$OS"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" "${WATCH[@]}" --run-id watch-1 --by Drew)"; echo "$out" | tail -2
+check "watch: a watch-only run"                    bash -c "grep -qxF 'PISOT_TEST_FOREIGN=p1kit-runner@*.service' '$OS' && grep -qx PISOT_TEST_FOREIGN_LOG=/var/lib/p1kit/work/build.log '$OS' && grep -qx PISOT_TEST_KIND=watch '$OS' && grep -qx PISOT_SPECULATIVE_RUN_ID=watch-1 '$OS'"
+check "watch: never powers the node off"           bash -c "grep -qx PISOT_POWEROFF_WHEN_DONE=0 '$OS' && grep -qx PISOT_POWEROFF_WHEN_IDLE=0 '$OS'"
+check "watch: adds no budget cap of its own"       bash -c "! grep -q PISOT_BUDGET_USD '$OS'"
+check "watch: no search lines, runs alone"         bash -c "grep -qx PISOT_T_MIN=1 '$OS' && grep -qx PISOT_T_MAX=0 '$OS' && grep -qx PISOT_TEST_SHARED=0 '$OS' && ! grep -q 'PISOT_TEST_SURVIVORS\\|PISOT_TEST_CELLS' '$OS'"
+check "watch: says the node stays on"              grep -q 'keeps its own budget cap and stays on' <<<"$out"
+check "watch: reports the run"                     grep -q 'watch-1 is watching' <<<"$out"
+check "watch: starts nothing but the service"      not_logged 'instances stop'
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --watch-unit 'a.service' --dry-run)"
+check "watch: a default run id says watch"         grep -q 'watch-only run watch-' <<<"$out"
+echo stopped > "$T/state"; : > "$OS"; reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" "${WATCH[@]}")"
+check "watch: a stopped node is refused"           grep -q 'nothing running to watch' <<<"$out"
+check "...and not powered on"                      not_logged 'instances start'
+check "...and given no settings"                   test ! -s "$OS"
+echo running > "$T/state"
+for bad in "--watch-unit pisot-node.service" "--watch-unit pisot*.service" "--watch-unit *.service" "--watch-unit x" "--watch-unit x;y.service" \
+           "--watch-unit a.service --t 9" "--watch-unit a.service --cells B13.1.7" "--watch-unit a.service --survivors analysis/x.jsonl" \
+           "--watch-unit a.service --recheck x" "--watch-unit a.service --workers 2" "--watch-unit a.service --shared" \
+           "--watch-unit a.service --watch-log rel.log" "--watch-unit a.service --watch-log /a/../b" "--watch-log /x/y.log" "--kind watch --t 9"; do
+  reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" $bad)"; check "watch: rejects $bad" grep -q ^error <<<"$out"
+done
+echo '1|chk-9|0|0.7' > "$T/cinfo"; : > "$OS"; echo 1 > "$T/state.unused"
+reset; out="$(ops test.sh t-local start "${ABOUT[@]}" --watch-unit a.service)"
+check "watch: not for the PC's own node"           grep -q 'cloud nodes' <<<"$out"
+echo '1|watch-1|0|0.7||p1kit-runner@*.service' > "$T/cinfo"; echo '0 0 1 1' > "$T/cprog"
+rm -rf "$T/rundir"; mkdir -p "$T/rundir"; echo '# Watched program watch-1' > "$T/rundir/report.md"; tar -czf "$T/run.tgz" -C "$T/rundir" .
+reset; out="$(ops test.sh t-gcp wait)"; rc=$?
+check "watch: wait ends when the watch is over, whatever the count" test "$rc" = 0
+check "...prints the report"                       grep -q '# Watched program watch-1' <<<"$out"
+check "...and says the node is back on its own settings" grep -q 'back on its own settings' <<<"$out"
+check "...and not that it powers off"              not grep -q 'powers itself off' <<<"$out"
+reset; out="$(ops test.sh t-gcp end)"
+check "watch: end drains the watch"                logged 'USR1 pisot-node'
+check "watch: end puts the node back to its own settings" logged 'systemctl restart --no-block pisot-node'
+check "watch: end does not power the node off"     not_logged 'instances stop'
+check "watch: end says the program was not touched" grep -q 'program was not touched' <<<"$out"
+echo '1|rck-1|0|0.7' > "$T/cinfo"
+
 reset; out="$(ops test.sh t-gcp end)"
 check "end drains the run"                         logged 'USR1 pisot-node'
 check "end removes the test settings"              logged 'rm -f /var/lib/pisot/data/test.env /etc/systemd/system/pisot-node.service.d/test-run.conf'

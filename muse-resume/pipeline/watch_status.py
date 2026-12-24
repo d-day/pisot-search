@@ -1020,7 +1020,7 @@ def _test_run_state():
         a['test_run'] = TEST_RUN_ID
 
     # A certificate check, a recheck, or a program run, names the cells that failed: drawn red.
-    stages = _test_stages() if run.get('work') in ('certs', 'program', 'recheck') else None
+    stages = _test_stages() if run.get('work') in ('certs', 'program', 'foreign', 'recheck') else None
     failed = set((stages or {}).get('failed_cells') or ())
     recheck = run.get('work') == 'recheck'
     by_t = {}
@@ -1066,7 +1066,7 @@ def _test_run_state():
             # certificates (recheck_run.py), likewise with totals. 'program' for a program job
             # (cluster/node/program_job.py) whose program writes its own cells and steps.
             'work': run.get('work'),
-            'stages': _test_stages() if run.get('work') in ('survivors', 'certs', 'program', 'recheck') else None,
+            'stages': _test_stages() if run.get('work') in ('survivors', 'certs', 'program', 'foreign', 'recheck') else None,
             'caps_mode': run.get('caps_mode'),
             'sub_timeout': run.get('sub_timeout'),
             'git_sha': (run.get('git_sha') or '')[:12] or None,
