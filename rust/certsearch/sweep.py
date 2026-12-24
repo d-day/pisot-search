@@ -380,6 +380,25 @@ def now_utc():
     return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
 
 
+def checker_of(cfg):
+    """(check engine, certcheck path, certcheck sha256) of a sweep.json; a folder prepared before --check-engine existed
+    was checked with recheck.py (python), as run_check reads it."""
+    return (cfg.get('check_engine') or 'python', cfg.get('check'), cfg.get('check_sha256'))
+
+
+def first_checker_pin(checker):
+    """True when nothing can have been checked with this checker: the rust engine with no certcheck-fast pinned (a sweep
+    prepared without --recheck); check_rust refuses to run then."""
+    return checker[0] == 'rust' and checker[2] is None
+
+
+def describe_checker(checker):
+    engine, path, sha = checker
+    if engine == 'python':
+        return 'engine python (recheck.py with the pinned certify2.py)'
+    return 'engine rust, %s %s, sha256 %s' % (CHECK_CRATE, path or '(none pinned)', sha)
+
+
 def prepare(out, shard, engine, search, rs_dir=None, allow_repin=False, check_engine='rust', check=None):
     if engine not in ENGINES:
         return say(False, '--engine must be rust or python, not %r' % engine)
@@ -424,6 +443,16 @@ def prepare(out, shard, engine, search, rs_dir=None, allow_repin=False, check_en
                               'that no cell mixes two binaries unasked. Pass --allow-repin to go on with the new binary (each '
                               'cell.json then lists every binary that made it), or use a new output folder' % (
                                   old.get('search_sha256'), new_sha))
+        # the exact re-check: the checker pinned is the checker that runs. Another engine, another certcheck-fast (sha256) or
+        # another path only with --allow-repin. A first pin is not a change: a run prepared with the rust check engine and no
+        # --check (a sweep started without --recheck) could not have checked anything (check_rust refuses without a pin)
+        before, now = checker_of(old), checker_of(dict(check_engine=check_engine, check=os.path.abspath(check) if check else None,
+                                                       check_sha256=fin.sha256(check) if check else None))
+        if before != now and not first_checker_pin(before) and not allow_repin:
+            return say(False, 'the exact re-check is not the one this run started with (%s; now %s): refused, nothing changed, '
+                              'so that the checker pinned is the checker that runs. Pass --allow-repin to go on with the new '
+                              'checker (pins.json keeps check_history, recheck.json names the checker that ran), or use a new '
+                              'output folder' % (describe_checker(before), describe_checker(now)))
     L = lib(out)
     os.makedirs(L, exist_ok=True)
     # one checker for the whole run: copied at the first prepare; a later prepare only checks that it is still the same
@@ -463,10 +492,15 @@ def prepare(out, shard, engine, search, rs_dir=None, allow_repin=False, check_en
         elif (old.get('search'), old.get('rs_dir')) != (cfg['search'], cfg['rs_dir']):
             print('MOVED: the same binary (sha256 %s) is now at %s, the drivers in %s' % (cfg['search_sha256'], cfg['search'], cfg['rs_dir']),
                   flush=True)
-        if (old.get('check_engine'), old.get('check_sha256')) != (check_engine, cfg['check_sha256']):
-            print('CHECKER: the exact re-check is now engine %s with %s (sha256 %s); before: %s %s. The check runs once, after '
-                  'every cell, and its recheck.json names what ran' % (check_engine, cfg['check'], cfg['check_sha256'],
-                                                                       old.get('check_engine'), old.get('check_sha256')), flush=True)
+        before, now = checker_of(old), checker_of(cfg)
+        if before != now:
+            if first_checker_pin(before):
+                print('CHECKER PINNED: the exact re-check of this run is now %s (none was pinned before, so none could have '
+                      'run)' % describe_checker(now), flush=True)
+            else:
+                print('RE-PINNED (--allow-repin): the exact re-check changed since the last start (%s -> %s); the check runs '
+                      'once, after every cell, and its recheck.json names the checker that ran' % (
+                          describe_checker(before), describe_checker(now)), flush=True)
         old_commit = old['commit'] if 'commit' in old else old_pins.get('commit')
         if old_commit != commit:
             print('RE-PINNED (--allow-repin): the commit changed since the last start (%r -> %r); cells finished under the old '
@@ -475,6 +509,11 @@ def prepare(out, shard, engine, search, rs_dir=None, allow_repin=False, check_en
         history.append(dict(path=cfg['search'], sha256=cfg['search_sha256'], since=now_utc()))
     if not commits or commits[-1].get('commit') != commit:
         commits.append(dict(commit=commit, since=now_utc()))
+    checks = list(old_pins.get('check_history') or []) if old is not None else []
+    if old is not None and not checks:                    # pins.json of a run prepared before the history was kept
+        checks = [dict(zip(('engine', 'path', 'sha256'), checker_of(old)), since=None)]
+    if not checks or (checks[-1].get('engine'), checks[-1].get('path'), checks[-1].get('sha256')) != checker_of(cfg):
+        checks.append(dict(zip(('engine', 'path', 'sha256'), checker_of(cfg)), since=now_utc()))
     write_json(cfg_path, cfg)
     pins = dict(status='computed, unreviewed', commit=commit, commit_history=commits,
                 commit_note='' if commit else 'UNKNOWN: no program.json next to the output folder and no git checkout',
@@ -484,6 +523,7 @@ def prepare(out, shard, engine, search, rs_dir=None, allow_repin=False, check_en
                 driver_dir=cfg['rs_dir'] if engine == 'rust' else GEN,
                 certify2_sha256=cfg['checker_sha256'], shard_sha256=shard_sha, windows_sha256=win_sha, check_engine=check_engine,
                 certcheck=dict(path=cfg['check'], sha256=cfg['check_sha256'], crate=CHECK_CRATE, mode=CHECK_MODE) if check else None,
+                check_history=checks,
                 switches=dict(passed_to_the_search=switches(env), removed_from_the_runner=switches(os.environ)),
                 settings=fin.settings(env), python=sys.version.split()[0], numpy=version_of('numpy'), scipy=version_of('scipy'),
                 maxnodes=dict(root=MAXNODES_ROOT, push=MAXNODES_PUSH, level2_default=MAXNODES_L2), push_suffix=SUFFIX,
@@ -651,10 +691,17 @@ def run_report(out):
             continue
         if len(shas) > 1:
             repinned.append(dict(cell=c['id'], binaries=shas, finished=finished))
+    ran = None              # the checker the last `check` ran, as its OUT/sweep/recheck.json names it (none before a check)
+    try:
+        rec = read_json(os.path.join(base(out), 'recheck.json'))
+        ran = dict(engine=rec.get('engine'), certcheck_sha256=(rec.get('certcheck') or {}).get('sha256'),
+                   certify2_sha256=rec.get('checker_sha256'))
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
     return dict(repinned=repinned, binary_history=[h.get('sha256') for h in pins.get('binary_history') or []],
                 commit_history=[h.get('commit') for h in pins.get('commit_history') or []],
                 checkers=dict(certify2_sha256=pins.get('certify2_sha256'), check_engine=pins.get('check_engine'),
-                              certcheck=pins.get('certcheck')))
+                              certcheck=pins.get('certcheck'), check_history=pins.get('check_history') or [], last_check_ran=ran))
 
 
 class Budget:
@@ -1241,7 +1288,8 @@ def main(argv=None):
                                                            '%s) or python (recheck.py)' % (CHECK_CRATE, CHECK_MODE))
     ap.add_argument('--check', help='prepare: the %s binary of the rust check engine (pinned to its sha256)' % CHECK_CRATE)
     ap.add_argument('--allow-repin', action='store_true',
-                    help='prepare: go on although the binary or the commit differs from the first start (refused without it)')
+                    help='prepare: go on although the binary, the commit or the exact re-check (engine, certcheck-fast '
+                         'sha256 or path) differs from the first start (refused without it)')
     ap.add_argument('--cell', type=int, help='cell: its number in the shard file, from 1')
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
     ap.add_argument('--budget-min', type=budget_arg, help='cell: stop after this many minutes (none: no limit)')

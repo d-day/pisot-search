@@ -1137,9 +1137,8 @@ CERTCHECK_STUB = textwrap.dedent('''\
 CC_KNOBS = ('STUB_CC_FAIL', 'STUB_CC_DISAGREE', 'STUB_CC_NOSUMMARY', 'STUB_CC_EXIT', 'STUB_CC_DROP', 'STUB_CC_HIDE', 'STUB_CC_LOG')
 
 
-@unittest.skipUnless(POSIX, 'the stand-in certcheck is a script')
-class CheckRust(Fixture):
-    """--check-engine rust: rust/certcheck-fast in mode both over flat views of links."""
+class CheckRustFixture(Fixture):
+    """The stand-in certcheck-fast and the helpers of the rust check engine tests (no tests of its own)."""
 
     def setUp(self):
         super().setUp()
@@ -1178,6 +1177,11 @@ class CheckRust(Fixture):
     def check(self, **knobs):
         with mock.patch.dict(os.environ, knobs):
             return run_main('check', self.out, '--workers', '4')
+
+
+@unittest.skipUnless(POSIX, 'the stand-in certcheck is a script')
+class CheckRust(CheckRustFixture):
+    """--check-engine rust: rust/certcheck-fast in mode both over flat views of links."""
 
     def test_a_clean_check_runs_mode_both_on_links_and_writes_every_recheck_json(self):
         self.standard()
@@ -1287,6 +1291,90 @@ class CheckRust(Fixture):
         rc, text = self.check()
         self.assertEqual(rc, 1, text)
         self.assertIn('cells not finished', text)
+
+
+@unittest.skipUnless(POSIX, 'the stand-in certcheck is a script')
+class CheckerPin(CheckRustFixture):
+    """The exact re-check is pinned like the search binary: another checker at a restart only with --allow-repin."""
+
+    def other_checker(self, folder='cc2'):
+        other = os.path.join(self.tmp.name, folder, 'certcheck-fast')
+        put(other, CERTCHECK_STUB + '# another build\n')
+        os.chmod(other, 0o755)
+        return other
+
+    def pinned(self):
+        cfg = get(os.path.join(self.out, 'sweep', 'sweep.json'))
+        return cfg['check_engine'], cfg['check'], cfg['check_sha256']
+
+    def test_the_same_checker_at_a_restart_is_allowed(self):
+        self.standard()
+        before = self.pinned()
+        rc, text = self.prepare('python', '--check-engine', 'rust', '--check', self.cc)
+        self.assertEqual(rc, 0, text)
+        self.assertNotIn('RE-PINNED', text)
+        self.assertEqual(self.pinned(), before)
+        self.assertEqual(len(get(os.path.join(self.out, 'pins.json'))['check_history']), 1)
+
+    def test_another_checker_is_refused_without_allow_repin_and_nothing_changes(self):
+        self.standard()
+        before, pins = self.pinned(), get(os.path.join(self.out, 'pins.json'))
+        rc, text = self.prepare('python', '--check-engine', 'rust', '--check', self.other_checker())
+        self.assertEqual(rc, 1, text)
+        self.assertIn('the exact re-check is not the one this run started with', text)
+        self.assertIn('--allow-repin', text)
+        self.assertEqual(self.pinned(), before)
+        self.assertEqual(get(os.path.join(self.out, 'pins.json')), pins)
+
+    def test_another_checker_with_allow_repin_is_re_pinned_loudly_and_named_by_the_check(self):
+        self.standard()
+        first = fin.sha256(self.cc)
+        other = self.other_checker()
+        rc, text = self.prepare('python', '--check-engine', 'rust', '--check', other, '--allow-repin')
+        self.assertEqual(rc, 0, text)
+        self.assertIn('RE-PINNED (--allow-repin): the exact re-check changed', text)
+        self.assertEqual(self.pinned(), ('rust', other, fin.sha256(other)))
+        pins = get(os.path.join(self.out, 'pins.json'))
+        self.assertEqual([h['sha256'] for h in pins['check_history']], [first, fin.sha256(other)])
+        self.assertEqual(pins['certcheck']['sha256'], fin.sha256(other))
+        rc, text = self.check()
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(get(os.path.join(self.out, 'sweep', 'recheck.json'))['certcheck']['sha256'], fin.sha256(other))
+        checkers = sweep.run_report(self.out)['checkers']
+        self.assertEqual((checkers['last_check_ran']['certcheck_sha256'], checkers['certcheck']['sha256']), (fin.sha256(other),) * 2)
+
+    def test_another_check_engine_is_refused_without_allow_repin(self):
+        self.standard()
+        before = self.pinned()
+        rc, text = self.prepare('python', '--check-engine', 'python')
+        self.assertEqual(rc, 1, text)
+        self.assertIn('--allow-repin', text)
+        self.assertEqual(self.pinned(), before)
+        rc, text = self.prepare('python', '--check-engine', 'python', '--allow-repin')
+        self.assertEqual(rc, 0, text)
+        self.assertIn('RE-PINNED', text)
+        self.assertEqual(self.pinned()[0], 'python')
+
+    def test_the_same_checker_at_another_path_is_refused_without_allow_repin(self):
+        self.standard()
+        moved = os.path.join(self.tmp.name, 'moved', 'certcheck-fast')
+        put(moved, CERTCHECK_STUB)
+        os.chmod(moved, 0o755)
+        self.assertEqual(fin.sha256(moved), fin.sha256(self.cc))
+        rc, text = self.prepare('python', '--check-engine', 'rust', '--check', moved)
+        self.assertEqual(rc, 1, text)
+        self.assertIn('--allow-repin', text)
+
+    def test_a_first_checker_after_a_start_without_one_is_pinned_without_the_flag(self):
+        """A sweep started without --recheck (rust check engine, no --check) could not have checked anything."""
+        self.write_shard([root_cell()])
+        self.assertEqual(self.prepare('python', '--check-engine', 'rust')[0], 0)
+        rc, text = self.prepare('python', '--check-engine', 'rust', '--check', self.cc)
+        self.assertEqual(rc, 0, text)
+        self.assertIn('CHECKER PINNED', text)
+        self.assertEqual(self.pinned(), ('rust', self.cc, fin.sha256(self.cc)))
+        rc, text = self.prepare('python', '--check-engine', 'rust', '--check', self.other_checker())
+        self.assertEqual(rc, 1, text)                                       # from then on it is pinned
 
 
 # ---------------------------------------------------------------- the whole suite

@@ -450,6 +450,9 @@ What `sweep-prepare` does at a restart:
   This keeps a cell from being made by two binaries without anyone asking for it.
 - `--allow-repin` lets the run go on anyway, for example on a node that took the job over and built its own binary.\
   The log then says `RE-PINNED`, and `pins.json` keeps `binary_history` and `commit_history`.
+- It refuses another exact re-check in the same way: another `--check-engine`, another certcheck-fast (sha256) or the same one at another path.\
+  `--allow-repin` lets it go on, the log says `RE-PINNED`, and `pins.json` keeps `check_history`.\
+  A first pin is not a change: a run started with the rust check engine and no `--check` (that is, without `--recheck`) could not have checked anything, so its first `--check` is pinned without the flag (`CHECKER PINNED` in the log).
 - After a commit change, cells finished under the old commit fail when they are called again; their rows keep them from being called in a restarted run.
 - A node that takes a job over builds the binary again, and the build may not give the same sha256, so plan for `--allow-repin` there.
 
