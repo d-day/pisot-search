@@ -850,6 +850,29 @@ def test_dashboard_draws_no_frozen_mark_on_a_program_run():
     print('[ok] dashboard: a program run shows no frozen mark, another test run still does')
 
 
+def test_each_kind_of_run_shows_the_marks_its_kind_has():
+    """docs/TEST_RUNS.md, "The shared visuals": a program run (one node, steps and whole cells) shows no node action
+    marks, event counts or peak band; every other kind of run is drawn as a search is. Written out here, not read from
+    the page's RUN_MARKS table, so that a wrong table entry fails."""
+    cells = [('A', 14, 0, 7), ('B', 14, 1, 7)]
+    for work, kind, has_marks in ((None, 'smoke', True), ('survivors', 'verification', True), ('certs', None, True),
+                                  ('recheck', None, True), ('program', 'program', False)):
+        with ProofDir() as tmp:
+            n = Node(tmp, 'n1', cells, run='prog')
+            n.write_run(**{k: v for k, v in (('work', work), ('kind', kind)) if v})
+            n.finish(cells[0])
+            n.working(cells[1], done=2, left=4)
+            page, = render({'now': NOW, 'gcp': n.feed(NOW)}) or [None]
+            if page is None:
+                return
+            box = page['boxes'][0]['html']
+            seen = {'action marks': 'action-slot' in json.dumps(page), 'event counts': 'event-key' in box,
+                    'peak band': ' peak' in box}
+            for mark, shown in seen.items():
+                assert shown == has_marks, (work, mark, shown, 'expected', has_marks)
+    print('[ok] dashboard: each kind of run shows the marks its kind has')
+
+
 def test_dashboard_draws_a_recheck_run():
     """An exact recheck (recheck_run.py): its own totals box, not the survivors box; a cell with a failed
     group has no results row yet is drawn red; the verdict comes only from `result`."""
