@@ -374,6 +374,21 @@ class Suite(unittest.TestCase):
         for name in ('run.json', 'stages.json', 'results.jsonl', 'ckpt'):
             self.assertFalse(os.path.exists(os.path.join(self.dir, name)), name)
 
+    def test_the_eta_is_the_average_step_times_the_steps_left_less_the_time_of_the_step_now(self):
+        self.assertEqual(suite.eta_left([40, 50, 60], 2, 0), 100.0)
+        self.assertEqual(suite.eta_left([40, 50, 60], 2, 20), 80.0)
+
+    def test_a_step_that_has_outlasted_the_average_gives_no_eta_instead_of_a_wrong_one(self):
+        # six quick steps (about 48 s each) and then the long one, as in the first fin run
+        took = [48.0] * 6
+        self.assertEqual(suite.eta_left(took, 1, 18 * 60 + 27), 0)
+        self.assertEqual(suite.eta_left(took, 1, 48.0), 0)
+        self.assertGreater(suite.eta_left(took, 1, 47.0), 0)
+
+    def test_no_eta_without_a_finished_step_or_without_a_step_left(self):
+        self.assertEqual(suite.eta_left([], 3, 0), 0)
+        self.assertEqual(suite.eta_left([10.0], 0, 0), 0)
+
     def test_a_cell_that_has_begun_has_a_checkpoint_and_no_row(self):
         d = self.feed_dir()
         steps = suite.plan({'bench'}, os.path.join(self.dir, 'o'), 2)

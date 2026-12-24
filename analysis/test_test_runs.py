@@ -801,6 +801,34 @@ def test_dashboard_draws_cells_that_share_one_progress_as_one_row():
     print('[ok] dashboard: cells that share one progress are one row, the rest keep theirs')
 
 
+def test_dashboard_draws_no_frozen_mark_on_a_program_run():
+    """A program run has long steps and no count that moves inside one, so a task whose count has not changed for
+    11 minutes is not marked frozen. Any other test run still is."""
+    cells = [('A', 14, 0, 7), ('B', 14, 1, 7)]
+
+    def last_box(work):
+        with ProofDir() as tmp:
+            n = Node(tmp, 'n1', cells, run='prog')
+            if work:
+                n.write_run(work=work, kind=work)
+                with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+                    json.dump({'work': work, 'total': 7, 'done': 6, 'failed': 0, 'cells': 2, 'cells_done': 0,
+                               'now': 'fin-check', 'now_sec': 700.0, 'sec': 900.0, 'eta_sec': 0, 'result': 'running'}, f)
+            for c in cells:
+                n.working(c, done=2, left=4)
+            # 11 minutes of polls with nothing changed; the page pauses its frozen timer over gaps above 7 s
+            ticks = [NOW + i * 5000 for i in range(135)]
+            pages = render(*[{'now': t, 'gcp': n.feed(t)} for t in ticks])
+            return None if pages is None else pages[-1]['boxes'][0]['html']
+
+    html = last_box('program')
+    if html is None:
+        return
+    assert html.count('class="task-row') == 2 and 'frozen' not in html, html
+    assert '🧊' in last_box(None), 'a search test run still shows a frozen task'
+    print('[ok] dashboard: a program run shows no frozen mark, another test run still does')
+
+
 def test_dashboard_draws_a_recheck_run():
     """An exact recheck (recheck_run.py): its own totals box, not the survivors box; a cell with a failed
     group has no results row yet is drawn red; the verdict comes only from `result`."""
