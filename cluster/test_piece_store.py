@@ -101,12 +101,12 @@ def done_rec(s, spec, q='Q1\nQ2\n', surv='', attempt=None, identity=None):
     data = [s.put_data(CELL, pid, attempt, 'q.txt.gz', gz(q)),
             s.put_data(CELL, pid, attempt, 'surv.jsonl.gz', gz(surv))]
     return ps.make_out('done', spec, CELL, attempt, identity or ident(), data=data,
-                       Q_count=q.count('\n'), survivors=surv.count('\n'), nodes=10, host='h1')
+                       split_depth=6, Q_count=q.count('\n'), survivors=surv.count('\n'), nodes=10, host='h1')
 
 
-def split_rec(spec, children, identity=None):
+def split_rec(spec, children, identity=None, split_depth=6):
     return ps.make_out('split', spec, CELL, ps.new_attempt(), identity or ident(),
-                       children=children, nodes=3, host='h1')
+                       split_depth=split_depth, children=children, nodes=3, host='h1')
 
 
 def partial_rec(s, spec, cursor, children, identity=None):
@@ -115,8 +115,8 @@ def partial_rec(s, spec, cursor, children, identity=None):
     data = [s.put_data(CELL, pid, attempt, 'q.txt.gz', gz('Q9\n')),
             s.put_data(CELL, pid, attempt, 'surv.jsonl.gz', gz(''))]
     return ps.make_out('partial', spec, CELL, attempt, identity or ident(),
-                       cursor=cursor, children=children, data=data, Q_count=1, nodes=4,
-                       host='h1')
+                       split_depth=6, cursor=cursor, children=children, data=data,
+                       Q_count=1, nodes=4, host='h1')
 
 
 # ---------------------------------------------------------------------------
@@ -218,6 +218,23 @@ class ValidateOut(unittest.TestCase):
             validate_out(dict(pa, children=[]))
         with self.assertRaisesRegex(ValueError, 'exactly the data files'):
             validate_out(dict(pa, data=[]))
+
+    def test_split_depth_is_explicit_and_kept(self):
+        with self.assertRaises(TypeError):
+            ps.make_out('split', ROOT_A, CELL, ps.new_attempt(), ident(),
+                        children=[KID_A1, KID_A2])
+        # PISOT_SPLIT_DEPTH=0: identity says 0, _split_spec really used 3.
+        rec = split_rec(ROOT_A, [KID_A1, KID_A2], identity=ident(split_depth=0),
+                        split_depth=3)
+        self.assertEqual(rec['split_depth'], 3)
+        self.assertEqual(rec['identity']['split_depth'], 0)
+        roots = ps.make_roots(CELL, ident(split_depth=0), [ROOT_A])
+        s, _ = store()
+        outs = {rec['pid']: rec}
+        for kid in (KID_A1, KID_A2):
+            d = done_rec(s, kid, identity=ident(split_depth=0))
+            outs[d['pid']] = d
+        self.assertTrue(walk(roots, outs).complete)
 
     def test_malformed_data_entries_raise_valueerror(self):
         self.bad('exactly the data files', data=[{'key': 'x'}, {'name': 'q.txt.gz'}])

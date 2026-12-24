@@ -317,16 +317,22 @@ def validate_out(rec):
                     raise ValueError(f'data {d["name"]}: {k} is not an int >= 0')
 
 
-def make_out(kind, spec, cell, attempt, identity, children=(), data=(), cursor=None,
-             split_depth=None, Q_count=0, survivors=0, nodes=0, host='', ts=None):
+def make_out(kind, spec, cell, attempt, identity, *, split_depth, children=(), data=(),
+             cursor=None, Q_count=0, survivors=0, nodes=0, host='', ts=None):
     """Build (and validate) an out record.  children are specs; their pids
-    are computed here."""
+    are computed here.
+
+    split_depth is required and is the depth the local call ACTUALLY used to
+    make the children, not the identity's value: for `split`,
+    q_search._split_spec uses `_split_depth(t) or 3`; for `partial`,
+    q_search._continue_specs uses `_split_depth(t)` (which may be 0).  For
+    `done` pass `_split_depth(t)`.  The audit recomputes the children with
+    exactly this depth."""
     spec = _canon(spec)
     rec = {'v': RECORD_VERSION, 'kind': kind, 'pid': pid_of(spec), 'spec': spec,
            'cell': cell_key(cell), 'attempt': attempt, 'identity': _canon(identity),
            'cursor': _canon(cursor) if cursor is not None else None,
-           'split_depth': (identity or {}).get('split_depth') if split_depth is None
-           else split_depth,
+           'split_depth': split_depth,
            'children': [{'pid': pid_of(c), 'spec': c} for c in _canon(list(children))],
            'data': _canon(list(data)), 'Q_count': Q_count, 'survivors': survivors,
            'nodes': nodes, 'host': host, 'ts': time.time() if ts is None else ts}
