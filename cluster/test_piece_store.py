@@ -213,6 +213,22 @@ class ValidateOut(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'exactly the data files'):
             validate_out(dict(pa, data=[]))
 
+    def test_malformed_data_entries_raise_valueerror(self):
+        self.bad('exactly the data files', data=[{'key': 'x'}, {'name': 'q.txt.gz'}])
+        pa = partial_rec(self.s, ROOT_A, [3, 2], [KID_A1])
+        with self.assertRaisesRegex(ValueError, 'cursor of ints'):
+            validate_out(dict(pa, cursor=['3']))
+
+    def test_roots_accept_entries(self):
+        a = ps.make_roots(CELL, ident(), [ROOT_A], created_ts=1)
+        b = ps.make_roots(CELL, ident(), [{'pid': pid_of(ROOT_A), 'spec': ROOT_A}],
+                          created_ts=1)
+        self.assertEqual(a, b)
+        with self.assertRaisesRegex(ValueError, 'pid does not match'):
+            ps.make_roots(CELL, ident(), [{'pid': '0' * 16, 'spec': ROOT_A}])
+        with self.assertRaisesRegex(ValueError, 'same pid'):
+            ps.make_roots(CELL, ident(), [ROOT_A, ROOT_A])
+
     def test_child_equal_to_parent_is_a_legal_record(self):
         spec = {'ranges': [[3, 3], [2, 2], [1, None]], 'resume': [3, 2, 5]}
         validate_out(partial_rec(self.s, spec, [3, 2, 5], [spec]))
@@ -281,6 +297,15 @@ class Walk(unittest.TestCase):
         self.assertEqual([p for p, _ in cov.invalid], [self.b])
         self.assertNotIn(self.b, cov.missing)
         self.assertFalse(cov.complete)
+
+    def test_garbage_record_is_reported_not_raised(self):
+        self.outs[self.b] = {'kind': 'done', 'data': [{'name': None}, {'name': 3}]}
+        self.outs['junk'] = 'not a dict'
+        cov = walk(self.roots, self.outs)
+        self.assertEqual(sorted(p for p, _ in cov.invalid), sorted([self.b, 'junk']))
+        self.assertIn('junk', cov.orphans)
+        self.assertFalse(cov.complete)
+        json.dumps(cov.as_dict())
 
     def test_record_under_wrong_key(self):
         self.outs[self.b], self.outs[self.a2] = self.outs[self.a2], self.outs[self.b]

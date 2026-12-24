@@ -25,7 +25,7 @@ Strictness, because the records feed a proof:
   * walk() reports missing, duplicate, orphan, invalid and self-child pieces.
 """
 import gzip, hashlib, json, os, re, subprocess, sys, tempfile, time, uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from s3_queue import S3Transient  # noqa: E402
@@ -157,10 +157,17 @@ def _nonneg_int(v):
 
 def make_roots(cell, identity, specs, created_ts=None):
     """The roots.json record for a cell whose initial pieces are `specs` (in
-    queue order)."""
+    queue order).  Each item is a spec, or a {"pid", "spec"} entry whose pid
+    must match its spec."""
     cell = cell_key(cell)
     _check_identity(identity, 'roots')
-    specs = _canon(list(specs))
+    specs = list(specs)
+    for i, s in enumerate(specs):
+        if isinstance(s, dict) and 'spec' in s:
+            if 'pid' in s and s['pid'] != pid_of(s['spec']):
+                raise ValueError(f'roots: entry {i} pid does not match its spec')
+            specs[i] = s['spec']
+    specs = _canon(specs)
     if not specs:
         raise ValueError('roots: a cell needs at least one initial piece')
     roots = [{'pid': pid_of(s), 'spec': s} for s in specs]
@@ -239,8 +246,9 @@ def validate_out(rec):
     if cursor == 'absent':
         raise ValueError('cursor missing (use null)')
     if kind == 'partial':
-        if not isinstance(cursor, list) or not cursor:
-            raise ValueError('partial record needs a non-empty cursor')
+        if not isinstance(cursor, list) or not cursor or \
+                not all(isinstance(c, int) and not isinstance(c, bool) for c in cursor):
+            raise ValueError('partial record needs a non-empty cursor of ints')
     elif cursor is not None:
         raise ValueError(f'{kind} record must have cursor null')
 
@@ -270,7 +278,7 @@ def validate_out(rec):
         if rec['Q_count'] or rec['survivors']:
             raise ValueError('split record keeps no data, so Q_count and survivors must be 0')
     else:
-        names = sorted(d.get('name') for d in data if isinstance(d, dict))
+        names = sorted(str(d.get('name')) for d in data if isinstance(d, dict))
         if len(names) != len(data) or names != sorted(DATA_NAMES):
             raise ValueError(f'{kind} record needs exactly the data files {DATA_NAMES}')
         for d in data:
@@ -349,6 +357,9 @@ class Coverage:
     data_refs: list = field(default_factory=list)
     complete: bool = False
 
+    def as_dict(self):
+        return asdict(self)
+
     def problems(self):
         """Plain-English lines, one per problem; empty when complete."""
         out = []
@@ -387,7 +398,7 @@ def walk(roots_rec, out_recs):
     cov = Coverage()
     try:
         validate_roots(roots_rec)
-    except ValueError as e:
+    except (ValueError, TypeError, KeyError, AttributeError) as e:
         cov.invalid.append(('roots', str(e)))
         return cov
     cell, ident = roots_rec['cell'], roots_rec['identity']
@@ -404,8 +415,8 @@ def walk(roots_rec, out_recs):
                 raise ValueError(f'belongs to cell {rec["cell"]}, not {cell}')
             if rec['identity'] != ident:
                 raise ValueError('identity differs from roots.json')
-        except ValueError as e:
-            cov.invalid.append((key_pid, str(e)))
+        except (ValueError, TypeError, KeyError, AttributeError) as e:
+            cov.invalid.append((key_pid, str(e) or repr(e)))
             continue
         good[key_pid] = rec
 
