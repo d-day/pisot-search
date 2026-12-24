@@ -1052,11 +1052,22 @@ function unmanagedOf(d) {
   const u = d && d.unmanaged;
   return u && u.state === 'busy' && Number.isFinite(u.cores) ? u : null;
 }
+// A node is idle only when its CPU is nearly still. At or above this share of the whole machine, something is
+// running, whether or not the harness knows about it.
+const IDLE_BELOW_CPU_PCT = 2;
+// Busy by the node's own CPU alone, when the feed's `unmanaged` field has no answer (an older node, or one whose
+// service cannot be told from other work). The cores are the CPU share times the vCPUs, so an estimate.
+function cpuBusyOf(d) {
+  if (!d || !Number.isFinite(d.cpu_pct) || d.cpu_pct < IDLE_BELOW_CPU_PCT) return null;
+  return { state: 'busy', cores: d.vcpus > 0 ? d.cpu_pct / 100 * d.vcpus : null, estimated: true };
+}
 // What a live node is doing, as the card reports it.
 function nodeActivity(d, tasks, hourly) {
   const um = unmanagedOf(d);
   if (tasks.length || (d.active_nodes || 0) > 0) return { kind: 'working', um };
   if (um) return { kind: 'unmanaged', um };
+  const cpu = cpuBusyOf(d);
+  if (cpu) return { kind: 'unmanaged', um: cpu };
   return { kind: hourly > 0 ? 'idle' : 'quiet', um: null };
 }
 // Several nodes of one provider as one: busy if any is, with the cores added up.
@@ -1069,7 +1080,7 @@ function mergeUnmanaged(feeds) {
   return { state: feeds.some(d => d.unmanaged && d.unmanaged.state === 'none') ? 'none' : 'unknown',
            cores: null, since_ts: null };
 }
-const coresText = u => { const c = Math.round(u.cores * 10) / 10; return `${c >= 10 ? Math.round(c) : c.toFixed(1)} cores`; };
+const coresText = u => { if (!Number.isFinite(u.cores)) return 'busy'; const c = Math.round(u.cores * 10) / 10; return `${u.estimated ? '~' : ''}${c >= 10 ? Math.round(c) : c.toFixed(1)} cores`; };
 
 // "2/3 up (64 vCPUs)": counts only instances with a live feed.
 // Same wording for every service. A merged AWS feed carries its live_count.
@@ -1282,7 +1293,8 @@ function renderServiceCard(prefix, d) {
   idleEl.textContent = idle ? `⚠ idle, costing $${hourly.toFixed(2)}/h`
     : unmanaged ? `⚙ unmanaged activity · ${coresText(act.um)}${hourly > 0 ? ` · $${hourly.toFixed(2)}/h` : ''}` : '';
   idleEl.title = idle ? 'Nodes are up but doing no work: this is what they cost per hour while idle'
-    : unmanaged ? 'Something the harness did not start is using the CPU, a program run by hand for example. ' +
+    : unmanaged ? (act.um.estimated ? `The node's CPU is at ${d.cpu_pct.toFixed(0)}%, but the harness has no task on it, so the cores are the CPU share times the vCPUs. ` : '') +
+      'Something the harness did not start is using the CPU, a program run by hand for example. ' +
       'The node is working, not idle. The system does not know what the program is, how far it has got, or whether it counts toward anything.' : '';
   const billedKey = p === 'ora' ? 'oci' : p;   // the Oracle column's bill is the cloud called oci
   const billedHere = billedNow && billedNow.byKey[billedKey] && billedNow.byKey[billedKey].has ? billedNow.byKey[billedKey] : null;
@@ -1776,7 +1788,7 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
     [['aws', 'AWS', aws, isLive(aws)], ['gcp', 'GCP', gcp, isLive(gcp)],
      ['ora', 'ORA', ora, isLive(ora)], ['local', 'LOCAL', local, isLive(local)]],
     // A node working on something the harness did not start is working: not idle burn.
-    costLedger, liveSvcs.length, totActNodes + liveSvcs.filter(unmanagedOf).length);
+    costLedger, liveSvcs.length, totActNodes + liveSvcs.filter(d => !(d.active_nodes > 0) && (unmanagedOf(d) || cpuBusyOf(d))).length);
   const billed = billedSummary(billedData);
   billedNow = billed;
   const costLabel = document.getElementById('kpiCostLabel');
@@ -1799,7 +1811,7 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
 
   drawSpark(historyToNow(gcp), aws ? aws.history : [], historyToNow(local),
             { gcp: isLive(gcp), aws: isLive(aws), local: isLive(local),
-              um: { gcp: unmanagedOf(gcp), aws: unmanagedOf(aws), local: unmanagedOf(local) } });
+              um: { gcp: unmanagedOf(gcp) || cpuBusyOf(gcp), aws: unmanagedOf(aws) || cpuBusyOf(aws), local: unmanagedOf(local) || cpuBusyOf(local) } });
 
   // Active checkpoints tagged by service (needed both for coverage flashing segments & active list)
   const tagged = [];

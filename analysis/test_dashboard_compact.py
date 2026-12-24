@@ -124,13 +124,15 @@ def test_idle_and_off():
     stale = _feed(updated_ms=NOW - 600_000, updated_ts=(NOW - 600_000) // 1000)
     task = {'label': 'A12 d0 L4', 'case': 'A', 't': 12, 'delta': 0, 'L': 4, 'pct': 40,
             'done': 4, 'total': 10, 'nodes': 1000}
-    pages = tr.render({'now': NOW, 'gcp': _feed(active_nodes=0, elapsed_sec=750)},
+    # An idle node's CPU is nearly still (the page calls a node idle only under 2%); the default feed says 90%.
+    pages = tr.render({'now': NOW, 'gcp': _feed(active_nodes=0, elapsed_sec=750, cpu_pct=1.0)},
                       {'now': NOW, 'gcp': _feed(active_nodes=0, active_tasks=[task])},
                       {'now': NOW, 'gcp': _feed(active_nodes=3)},
-                      {'now': NOW, 'gcp': stale})
+                      {'now': NOW, 'gcp': stale},
+                      {'now': NOW, 'gcp': _feed(active_nodes=0, elapsed_sec=750, cpu_pct=71.5)})
     if pages is None:
         return
-    idle, busy_tasks, busy_nodes, off = pages
+    idle, busy_tasks, busy_nodes, off, busy_cpu = pages
     g = idle['cards']['gcp']
     # Idle: the warning is its own line above the metrics; the cost line keeps the rate and session minutes.
     assert g['idleShown'] and g['Idle'] == '⚠ idle, costing $0.50/h', g
@@ -138,6 +140,9 @@ def test_idle_and_off():
     # Up and running tasks (even at 0 throughput for a moment), or searching: not idle.
     assert not busy_tasks['cards']['gcp']['idleShown'], busy_tasks['cards']['gcp']
     assert not busy_nodes['cards']['gcp']['idleShown'], busy_nodes['cards']['gcp']
+    # No task and no node of the harness, but the CPU is at 71.5%: not idle; the card says something outside is using it.
+    assert busy_cpu['cards']['gcp']['Idle'].startswith('⚙ unmanaged activity · ~'), busy_cpu['cards']['gcp']
+    assert 'idle' not in busy_cpu['cards']['gcp']['Idle'], busy_cpu['cards']['gcp']
     assert idle['leg'][0] == 'GCP idle' and idle['leg'][1] == 'AWS off', idle['leg']
     assert not off['cards']['gcp']['idleShown'] and off['cards']['gcp']['Elapsed'] == '2.00h', 'a stale feed is not burning now'
     assert not idle['cards']['aws']['idleShown'], 'no feed, no warning'

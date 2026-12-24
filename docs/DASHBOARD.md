@@ -37,6 +37,10 @@ Now it says the node is working on something it does not know about.
 * **Where the number comes from:** `unmanaged_activity.py` compares the whole machine's CPU time with the CPU time of the node's own service (`pisot-node.service`).\
   The difference, per second, is the number of cores used by anything else.\
   Steal time is left out, so a busy neighbour on a shared cloud host does not count.
+* **Idle needs a still CPU:** the page says "idle" only when the node's CPU is under 2% of the whole machine.\
+  At 2% or more, with no task of the harness and no measured unmanaged number, the card says `⚙ unmanaged activity · ~N cores`.\
+  The `~` marks a guess: the CPU share times the vCPUs.\
+  A measured number from the node always wins over the guess.
 * **When it turns on and off:** on after the last 2 minutes average at least 1 core, or 5% of the machine if that is more.\
   Off after the last 5 minutes average under half of that.\
   A short program does not flicker the page.
