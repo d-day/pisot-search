@@ -19,10 +19,35 @@ The dashboard has two kinds, and both belong to a provider.
 A card has four cells, two per row.
 
 * **Throughput:** nodes searched per second now.
-* **Session Cost:** spend this session, then the idle burn (`⚠ idle $0.34/h`, nodes up but doing no work) and the session hours.
+* **Session Cost:** spend this session, then the idle burn (`⚠ idle $0.34/h`, nodes up but doing no work) and the session hours.\
+  A node using CPU the harness did not start shows `⚙ unmanaged activity` instead (see below).
 * **Working on:** the tasks this cluster is running now (`3 tasks`, then the first one's name).\
   It is not a finished count, because every cluster holds the same copy of the finished ledger.
 * **Total Cost:** spend over every session, with the total hours below and a bar against the cap.
+
+## Work the harness did not start
+
+A node can be busy with a program somebody started by hand, such as a Lean build.\
+The harness has no task for it, so the page used to call the node idle.\
+Now it says the node is working on something it does not know about.
+
+* **What the page shows:** an amber `⚙ unmanaged activity · 15 cores` where the red idle warning would be, `unmanaged · 15 cores` under "Working on", and the same words in the sparkline legend.\
+  The cost figure does not call that node idle.\
+  The Bench & ETA projection leaves those cores out of its vCPUs.
+* **Where the number comes from:** `unmanaged_activity.py` compares the whole machine's CPU time with the CPU time of the node's own service (`pisot-node.service`).\
+  The difference, per second, is the number of cores used by anything else.\
+  Steal time is left out, so a busy neighbour on a shared cloud host does not count.
+* **When it turns on and off:** on after the last 2 minutes average at least 1 core, or 5% of the machine if that is more.\
+  Off after the last 5 minutes average under half of that.\
+  A short program does not flicker the page.
+* **When it says nothing:** the feed reports `unknown` when the node's own service cannot be told from other work.\
+  That happens off cgroup v2, and for any service not named `pisot*.service` (for example the local PC under WSL without systemd).\
+  Setting `PISOT_HARNESS_CGROUP` in `node.env` names the cgroup by hand.
+* **What it does not tell you:** what the program is, how far it has got, what it costs, or whether it counts toward anything.\
+  It carries no program names, paths or command lines, because the feed is public.
+* **What it does not change:** when a node powers off, the budget cap, and the cost ledger's labels.\
+  A node running unmanaged work can still power itself off at the end of its grace period.
+* **Tests:** `analysis/test_unmanaged_activity.py` (the measurement, with fake kernel files) and `analysis/test_dashboard_unmanaged.py` (what the page says).
 
 ## Provider switches
 
