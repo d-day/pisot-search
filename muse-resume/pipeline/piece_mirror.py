@@ -11,12 +11,23 @@ into S3, in the piece layout of cluster/piece_store.py:
 
 cluster/audit_cell.py then checks that copy against the local result.
 
-Nothing here feeds split state, checkpoints, the results file or the queue:
-every entry point only reads the worker's state, runs inside a try/except,
-and on any unexpected error prints once and switches the mirror off for the
-rest of the run.  A cell it cannot copy faithfully (resumed from a checkpoint
-before its first queue was seen, finished from the A1 qcache) is skipped with
-one printed line, never guessed.
+Nothing here feeds split state, checkpoints, the results file or the queue.
+The hooks worker.py calls (cell_loaded, before, after, qcache_finished) run
+on its dispatch thread and only READ the worker's state, through JSON or
+byte copies: they copy the spec and its children and read the attempt's Q
+part file bytes and survivors (before cleanup_split can remove the parts
+folder), put one job on a bounded queue and return.  ONE background writer
+thread per mirror takes the jobs in order (first in, first out), so for each
+cell roots.json comes first, and every piece's data files come before its
+commit record, and pieces commit in the order they finished.  Compression,
+hashing and every S3 call happen in that thread.
+
+Any unexpected error, in a hook or in the thread, prints once and switches
+the mirror off for the rest of the run (the jobs still queued are dropped and
+counted).  If the queue is full (MAX_QUEUE jobs) a hook never waits: the
+mirror switches off with "mirror fell behind".  A cell it cannot copy
+faithfully (resumed from a checkpoint before its first queue was seen,
+finished from the A1 qcache) is skipped with one printed line, never guessed.
 
 A stop with no progress (a resumed piece that stops again at its own cursor,
 so its only child is itself) commits nothing: the piece is retried, as after
@@ -24,20 +35,24 @@ an atomic timeout, and only the `no_progress` counter goes up.  Such a stop
 that did produce Q lines or survivors is an anomaly: it is printed and the
 cell is no longer mirrored.
 
-The writes are synchronous, in the worker's dispatch loop: about 3 S3 calls
-per piece (two data files and the commit record, plus roots.json once per
-cell), about 1 s each on the aws CLI path, and a cell has hundreds of pieces.
-So a mirrored run should name few cells (test.sh --cells), and its timings
-are slower and not representative.  A stuck S3 call blocks the loop for up to
-piece_store's retry limit (3 tries, with aws CLI timeouts of 120-300 s each,
-so several minutes) before it fails and the mirror switches itself off.
+Cost: the dispatch thread pays only for the copies (counter hook_sec).  The
+S3 latency, about 3 calls per piece at about 1 s each on the aws CLI path,
+lands in the writer thread (counter mirror_sec).  At the end of the run the
+worker waits for the queue to drain, for at most DRAIN_SEC, then reports the
+jobs it could not write; the thread is a daemon, so a stuck S3 call cannot
+keep the process alive.  Name few cells (test.sh --cells) all the same: a
+cell has hundreds of pieces, and a writer far behind the search ends the run
+with dropped jobs.
 """
-import atexit, gzip, json, os, sys, time, uuid
+import atexit, gzip, json, os, queue, sys, threading, time, uuid
 
 import q_search
 
 ENV = 'PISOT_TEST_PIECE_MIRROR'
 SUMMARY_EVERY = 100          # print the counters every this many commits
+MAX_QUEUE = 2000             # jobs waiting for the writer thread before it is 'behind'
+DRAIN_SEC = 120.0            # how long the run's end waits for the writer
+_STOP = object()             # put by close(): the writer exits when it reaches it
 
 
 def requested(env=None):
@@ -99,7 +114,8 @@ def _gz(text):
 class PieceMirror:
     """Copies piece outcomes to a PieceStore.  See the module docstring."""
 
-    def __init__(self, store, ps, test_run, caps, trace_k=2, host='', log=print):
+    def __init__(self, store, ps, test_run, caps, trace_k=2, host='', log=print,
+                 max_queue=MAX_QUEUE):
         self.store = store          # cluster/piece_store.PieceStore
         self.ps = ps                # the piece_store module (pid_of, make_identity)
         self.test_run = test_run
@@ -108,42 +124,127 @@ class PieceMirror:
         self.host = host
         self.log = log
         self.on = True
-        self.first_queue = {}       # key -> first queue, kept until roots are written
-        self.roots_ok = set()       # keys whose roots.json is in place and agrees
+        self.first_queue = {}       # dispatch thread: key -> first queue, until queued
+        self.roots_ok = set()       # writer thread: keys whose roots.json agrees
         self.cell_off = {}          # key -> why this cell is not mirrored
         self.n = {'roots_created': 0, 'roots_existed': 0, 'committed': 0,
                   'already_committed': 0, 'no_progress': 0, 'cells_skipped': 0, 'bytes': 0,
-                  'mirror_sec': 0.0}
+                  'queued': 0, 'dropped': 0, 'fell_behind': 0, 'max_queue_depth': 0,
+                  'hook_sec': 0.0, 'mirror_sec': 0.0}
+        self._lock = threading.Lock()
+        self._jobs = queue.Queue(maxsize=max_queue)
+        self._closing = threading.Event()
+        self._closed = False
+        self._busy = False
+        self._thread = threading.Thread(target=self._run, name='piece-mirror-writer',
+                                        daemon=True)
+        self._thread.start()
 
     # ---- safety -----------------------------------------------------------
-    def _disable(self, where, exc):
-        if self.on:
-            self.on = False
-            self.log(f'piece mirror disabled ({where} failed: {exc!r}); the search '
-                     'goes on unchanged', flush=True)
+    def _count(self, k, v=1):
+        with self._lock:
+            self.n[k] += v
+
+    def _disable(self, msg):
+        with self._lock:
+            was, self.on = self.on, False
+        if was:
+            self.log(f'piece mirror disabled: {msg}; the search goes on unchanged', flush=True)
 
     def _skip_cell(self, key, why):
-        if key not in self.cell_off:
+        with self._lock:
+            if key in self.cell_off:
+                return
             self.cell_off[key] = why
-            self.first_queue.pop(key, None)
             self.n['cells_skipped'] += 1
-            self.log(f'piece mirror: {self._cell(key)} not mirrored: {why}', flush=True)
+        self.first_queue.pop(key, None)
+        self.log(f'piece mirror: {self._cell(key)} not mirrored: {why}', flush=True)
 
     def _guarded(self, where, fn, *a):
-        if not self.on:
+        """Run a hook on the dispatch thread: never raises, time goes to hook_sec."""
+        if not self.on or self._closed:
             return None
         t0 = time.perf_counter()
         try:
             return fn(*a)
         except Exception as exc:          # never let measurement break the search
-            self._disable(where, exc)
+            self._disable(f'{where} failed: {exc!r}')
             return None
         finally:
-            self.n['mirror_sec'] += time.perf_counter() - t0
+            self._count('hook_sec', time.perf_counter() - t0)
 
     def summary(self):
-        n = dict(self.n, mirror_sec=round(self.n['mirror_sec'], 3), on=self.on)
-        return 'piece mirror: ' + json.dumps(n, sort_keys=True)
+        with self._lock:
+            n = dict(self.n, on=self.on)
+        n['hook_sec'], n['mirror_sec'] = round(n['hook_sec'], 3), round(n['mirror_sec'], 3)
+        return (f'piece mirror: hook_sec={n["hook_sec"]} (dispatch thread) '
+                f'mirror_sec={n["mirror_sec"]} (writer thread) ' + json.dumps(n, sort_keys=True))
+
+    # ---- writer thread ----------------------------------------------------
+    def _enqueue(self, job):
+        try:
+            self._jobs.put_nowait(job)
+        except queue.Full:
+            self._count('fell_behind')
+            self._count('dropped')
+            self._disable(f'mirror fell behind: {self._jobs.qsize()} jobs waiting for S3')
+            return
+        with self._lock:
+            self.n['queued'] += 1
+            self.n['max_queue_depth'] = max(self.n['max_queue_depth'], self._jobs.qsize())
+
+    def _run(self):
+        """The writer thread.  Touches only its jobs, the store and counters."""
+        while True:
+            try:
+                job = self._jobs.get(timeout=0.2)
+            except queue.Empty:
+                if self._closing.is_set():
+                    return
+                continue
+            try:
+                if job is _STOP:
+                    return
+                if not self.on:
+                    self._count('dropped')
+                    continue
+                self._busy = True
+                t0 = time.perf_counter()
+                try:
+                    self._write(job)
+                except Exception as exc:  # never raise into the worker
+                    self._disable(f'writer failed: {exc!r}')
+                finally:
+                    self._busy = False
+                    self._count('mirror_sec', time.perf_counter() - t0)
+            finally:
+                self._jobs.task_done()
+
+    def close(self, timeout=DRAIN_SEC):
+        """Let the writer finish the queued jobs, for at most `timeout`
+        seconds, then print the counters.  Never raises, never waits longer."""
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._closing.set()
+            stop_in = False
+            try:
+                self._jobs.put_nowait(_STOP)   # wakes the writer at once when done
+                stop_in = True
+            except queue.Full:
+                pass                           # it sees _closing once the queue is empty
+            self._thread.join(timeout)
+            if self._thread.is_alive():
+                left = max(self._jobs.qsize() - stop_in, 0) + (1 if self._busy else 0)
+                self._count('dropped', left)
+                with self._lock:
+                    self.on = False
+                self.log(f'piece mirror: writer still busy after {timeout:g}s; {left} '
+                         'job(s) not written (dropped)', flush=True)
+            self.log(self.summary(), flush=True)
+        except Exception:
+            pass
 
     # ---- identity ---------------------------------------------------------
     @staticmethod
@@ -165,13 +266,13 @@ class PieceMirror:
             mode=mode, trace_k=self.trace_k, split_depth=q_search._split_depth(t),
             research=research, caps=self.caps)
 
-    # ---- entry points (called by worker.py) -------------------------------
+    # ---- entry points (called by worker.py on its dispatch thread) ---------
     def cell_loaded(self, key, st):
         """Right after load_or_init_split: remember the first queue of a fresh cell."""
         return self._guarded('cell_loaded', self._cell_loaded, key, st)
 
     def _cell_loaded(self, key, st):
-        if key in self.cell_off or key in self.roots_ok:
+        if key in self.cell_off:
             return
         if _is_fresh(st):
             self.first_queue[key] = _copy(st['queue'])
@@ -187,38 +288,11 @@ class PieceMirror:
 
     def after(self, key, st, res, status, pre):
         """After apply_spec_outcome (and before the cell can be finished and its
-        parts cleaned up): copy this attempt's outcome."""
+        parts cleaned up): copy this attempt's outcome and queue it."""
         return self._guarded('after', self._after, key, st, res, status, pre)
 
-    # ---- the work ---------------------------------------------------------
-    def _ensure_roots(self, key):
-        if key in self.roots_ok:
-            return True
-        cell = self._cell(key)
-        ident = self.identity(key)
-        queue = self.first_queue.get(key)
-        if queue is None:
-            have = self.store.get_roots(cell)
-            if have is None:
-                self._skip_cell(key, 'resumed from a checkpoint before the mirror saw '
-                                     'its first queue, and no roots.json exists')
-                return False
-            if have.get('identity') != ident:
-                self._skip_cell(key, 'roots.json in S3 has another identity')
-                return False
-            self.roots_ok.add(key)
-            self.n['roots_existed'] += 1
-            return True
-        r = self.store.put_roots(cell, ident, queue)
-        if r == 'exists_different':
-            self._skip_cell(key, 'roots.json in S3 differs from this node\'s first queue')
-            return False
-        self.n['roots_created' if r == 'created' else 'roots_existed'] += 1
-        self.first_queue.pop(key, None)
-        self.roots_ok.add(key)
-        return True
-
     def _after(self, key, st, res, status, pre):
+        """Dispatch thread: copies only, then one job on the queue."""
         if key in self.cell_off or pre is None:
             return
         outcome = res.get('status')
@@ -244,32 +318,74 @@ class PieceMirror:
                                      f'{len(children)} children, Q={res.get("Q_count")}, '
                                      f'survivors={len(res.get("survivors") or [])})')
                 return
-            self.n['no_progress'] += 1
+            self._count('no_progress')
             if self.n['no_progress'] == 1:
                 self.log(f'piece mirror: {self._cell(key)} piece {pid} stopped with no '
                          'progress; nothing committed, it is retried (counted as '
                          'no_progress from now on)', flush=True)
             return
-        # Read the attempt's Q lines and survivors now: once the cell finishes,
-        # cleanup_split removes its parts folder.
-        q_text = surv_text = None
+        q_bytes = surv_json = None
         if kind != 'split':
+            # Read now: once the cell finishes, cleanup_split removes its parts.
             path = os.path.join(q_search._parts_dir(case, t, delta, L),
                                 q_search._spec_tag(res['spec']) + '.txt')
             try:
-                with open(path) as f:
-                    q_text = f.read()
+                with open(path, 'rb') as f:
+                    q_bytes = f.read()
             except OSError as exc:
                 self._skip_cell(key, f'piece {pid}: its Q part file is unreadable ({exc!r})')
                 return
+            surv_json = json.dumps(res.get('survivors') or [])
+        split_depth = q_search._split_depth(t)
+        self._enqueue({
+            'key': key, 'kind': kind, 'pid': pid, 'spec': spec, 'children': children,
+            'cursor': _copy(res.get('resume_cursor')) if kind == 'partial' else None,
+            # The depth the local call really used: apply_spec_outcome splits
+            # with _split_depth(t) or 3, and continues with _split_depth(t).
+            'split_depth': (split_depth or 3) if kind == 'split' else split_depth,
+            'identity': self.identity(key), 'first_queue': self.first_queue.pop(key, None),
+            'q_bytes': q_bytes, 'surv_json': surv_json,
+            'Q_count': res.get('Q_count', 0), 'nodes': res.get('nodes', 0)})
+
+    # ---- the work (writer thread) ------------------------------------------
+    def _ensure_roots(self, key, ident, queue_=None):
+        if key in self.roots_ok:
+            return True
+        cell = self._cell(key)
+        if queue_ is None:
+            have = self.store.get_roots(cell)
+            if have is None:
+                self._skip_cell(key, 'resumed from a checkpoint before the mirror saw '
+                                     'its first queue, and no roots.json exists')
+                return False
+            if have.get('identity') != ident:
+                self._skip_cell(key, 'roots.json in S3 has another identity')
+                return False
+            self.roots_ok.add(key)
+            self._count('roots_existed')
+            return True
+        r = self.store.put_roots(cell, ident, queue_)
+        if r == 'exists_different':
+            self._skip_cell(key, 'roots.json in S3 differs from this node\'s first queue')
+            return False
+        self._count('roots_created' if r == 'created' else 'roots_existed')
+        self.roots_ok.add(key)
+        return True
+
+    def _write(self, job):
+        key, kind, pid = job['key'], job['kind'], job['pid']
+        if key in self.cell_off:
+            return
+        if kind != 'split':
+            q_text = job['q_bytes'].decode('utf-8')
             n_q = sum(1 for ln in q_text.splitlines() if ln.strip())
-            if n_q != res.get('Q_count'):
+            if n_q != job['Q_count']:
                 self._skip_cell(key, f'piece {pid}: {n_q} Q lines in its part file, '
-                                     f'{res.get("Q_count")} reported')
+                                     f'{job["Q_count"]} reported')
                 return
-            surv = _copy(res.get('survivors') or [])
+            surv = json.loads(job['surv_json'])
             surv_text = ''.join(json.dumps(s, sort_keys=True) + '\n' for s in surv)
-        if not self._ensure_roots(key):
+        if not self._ensure_roots(key, job['identity'], job['first_queue']):
             return
         cell = self._cell(key)
         attempt = uuid.uuid4().hex[:12]
@@ -282,28 +398,24 @@ class PieceMirror:
                 if ent.get('lines') != n_lines:
                     raise RuntimeError(f'{name} of {pid}: put_data counted '
                                        f'{ent.get("lines")} lines, expected {n_lines}')
-                self.n['bytes'] += len(blob)
+                self._count('bytes', len(blob))
                 data.append(ent)
-        split_depth = q_search._split_depth(t)
-        rec = {'v': 1, 'kind': kind, 'pid': pid, 'spec': spec, 'cell': cell,
-               'attempt': attempt, 'identity': self.identity(key),
-               'cursor': _copy(res.get('resume_cursor')) if kind == 'partial' else None,
-               # The depth the local call really used: apply_spec_outcome splits
-               # with _split_depth(t) or 3, and continues with _split_depth(t).
-               'split_depth': (split_depth or 3) if kind == 'split' else split_depth,
-               'children': [{'pid': self.ps.pid_of(c), 'spec': c} for c in children],
+        rec = {'v': 1, 'kind': kind, 'pid': pid, 'spec': job['spec'], 'cell': cell,
+               'attempt': attempt, 'identity': job['identity'], 'cursor': job['cursor'],
+               'split_depth': job['split_depth'],
+               'children': [{'pid': self.ps.pid_of(c), 'spec': c} for c in job['children']],
                'data': data,
-               'Q_count': res.get('Q_count', 0) if kind != 'split' else 0,
+               'Q_count': job['Q_count'] if kind != 'split' else 0,
                'survivors': len(surv) if kind != 'split' else 0,
-               'nodes': res.get('nodes', 0) if kind != 'split' else 0,
+               'nodes': job['nodes'] if kind != 'split' else 0,
                'host': self.host, 'ts': int(time.time())}
         result, stored = self.store.commit_out(cell, rec)
         if result == 'committed':
-            self.n['committed'] += 1
+            self._count('committed')
             if self.n['committed'] % SUMMARY_EVERY == 0:
                 self.log(self.summary(), flush=True)
         else:
-            self.n['already_committed'] += 1
+            self._count('already_committed')
             self.log(f'piece mirror: {cell} piece {pid} was already committed (attempt '
                      f'{(stored or {}).get("attempt")}); attempt {attempt} is not recorded',
                      flush=True)
@@ -329,10 +441,7 @@ def build(s3q, test_run, caps, trace_k=2, host='', log=print):
     log(f'piece mirror on: copying piece outcomes to {s3q.prefix}/pieces/ '
         '(test run, measurement only)', flush=True)
 
-    def _final():
-        try:
-            log(m.summary(), flush=True)
-        except Exception:
-            pass
-    atexit.register(_final)
+    # Every way the worker ends (normal end, SystemExit after a signal or a
+    # refusal, max_subtasks return) runs atexit: drain, then print counters.
+    atexit.register(m.close)
     return m
