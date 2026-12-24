@@ -27,8 +27,12 @@ Computational and analytic research into<br>
 
 ## Project goal
 
-A **Pisot number** is an algebraic integer above 1 whose other conjugates all lie inside the unit circle.
-The **trace** is the sum of all the conjugates.
+- A **Pisot number** is an algebraic integer above 1 whose other conjugates all lie inside the unit circle.
+- **Conjugates** are the other roots of the same minimal polynomial.
+- The **trace** is the sum of a number and all its conjugates.
+- A **monic** polynomial has leading coefficient 1.
+- An **irreducible** polynomial cannot be factored into smaller integer polynomials.
+- A **unit** has a minimal polynomial with constant term 1 or −1.
 
 ### 1. Explore the near-integer prime recurrence
 
@@ -41,14 +45,22 @@ P_{k+1}(z) \;=\;\; & [p_{2k+3}](z)\,[p_{2k+4}](z)\,P_k(z) \\
 \end{aligned}
 ```
 
-This produces trace $-k$ Pisot units.
+This produces trace $-k$ Pisot units.\
 Their dominant root $\beta_k$ sits **just above the integer $k+1$**:
 
 ```math
 \beta_k - (k+1) \;\sim\; (k+1)^{-6}
 ```
 
-The degrees run $16,\ 38,\ 72,\ 122,\ 188,\ \dots$
+The degrees grow as follows:
+
+| $k$ | Degree |
+|:-:|:-:|
+| 1 | 16 |
+| 2 | 38 |
+| 3 | 72 |
+| 4 | 122 |
+| 5 | 188 |
 
 ### 2. Find minimal polynomials and check uniqueness
 
@@ -58,7 +70,7 @@ The degrees run $16,\ 38,\ 72,\ 122,\ 188,\ \dots$
 
 ### 3. Cut the computation until the structure is clear
 
-Drive down the exponential cost of enumerating and verifying candidates.
+Drive down the exponential cost of enumerating and verifying candidates.\
 Stop when a counterexample appears, or the tight obstructions reveal a general proof.
 
 ---
@@ -109,20 +121,22 @@ r + \sum \frac{1}{p} \;>\; 2k+3
 ```
 
 - **Matches** $r_* = 2k+2$ for $1 \le k \le 28$.
-- **Disproves** the naive $r = 2k+2$ for all $k \ge 29$.
+- **Disproves** the naive $r = 2k+2$ for all $k \ge 29$.\
   At $k = 29$, $d_{29}^{\text{prime}} = 7{,}362$ against $7{,}642$.
 
-| Read | |
-|:--|:--|
-| [`ASTRA_RESULTS.md`](docs/ASTRA_RESULTS.md) | §1–2 |
-| [`Pisot-prime-family-proof.md`](docs/Pisot-prime-family-proof.md) | proof draft |
-| [`verdict.md`](muse-resume/handoff_verify/herglotz/verdict.md) | verdict |
+**Prime-product** means the denominator is built from factors $[p] = (z^p - 1)/(z - 1)$, one for each prime $p$ in a set.
+
+- **Read:** [`ASTRA_RESULTS.md`](docs/ASTRA_RESULTS.md) §1–2
+- **Read:** [`Pisot-prime-family-proof.md`](docs/Pisot-prime-family-proof.md)
+- **Read:** [`verdict.md`](muse-resume/handoff_verify/herglotz/verdict.md)
 
 ### 4. Minimizer counts at traces −1, −2, −3
 
 - Proves uniqueness within the prime-product class at $k = 1, 2$.
 - Proves rigidity breaks at $k = 3$.
-- Exhibits two new irreducible $d = 72$ trace $-3$ Pisot units, $U_1$ and $U_2$.
+- Exhibits two new irreducible $d = 72$ trace $-3$ Pisot units:
+  - $U_1$
+  - $U_2$
 - **Read:** [`ASTRA_RESULTS.md`](docs/ASTRA_RESULTS.md) §2
 
 ### 5. Full $L = 1$ uniqueness
@@ -133,11 +147,15 @@ Extends prime-product uniqueness to **all monic ($L = 1$) unit denominators**:
 |:--|:--|
 | $d \le 16$ | uniquely $P_1$ |
 | $d \le 38$ | uniquely **$P_2$** |
-| $d \le 72$ | exactly 3: $P_3$, $U_1$, $U_2$ |
+| $d \le 72$ | exactly 3:<br>$P_3$<br>$U_1$<br>$U_2$ |
 
 **Read:** [`ASTRA-Round-2.md`](docs/ASTRA-Round-2.md) §3 (`cyclo2.py`)
 
 ### 6. Centered-conjugate expansion and Schwarz–Pick Blaschke bound
+
+The **centered conjugate** $\alpha$ is the one real root deep inside the unit circle, near $1/k$.\
+A **Blaschke product** is a function built from roots inside the unit circle, with size 1 on the circle.\
+**Schwarz–Pick** is a theorem that limits how fast such a function can change.
 
 It proves the expansion below via a single series $E_S(x)$:
 
@@ -145,7 +163,8 @@ It proves the expansion below via a single series $E_S(x)$:
 \alpha \;=\; k^{-1} - k^{-8} + O(k^{-12})
 ```
 
-It also proves a universal Blaschke bound:
+It also proves a universal Blaschke bound.\
+$C$ is the Blaschke product's size at $1/\beta$:
 
 ```math
 C \;\le\; \frac{L}{\,L + (\beta-1)^2\,(1-\beta^{-2})\,}
@@ -161,7 +180,9 @@ d \;>\; \frac{(k+\beta-\beta^{-1})^2}{2\log\beta} \;>\; \frac{k^2}{2\log(k+1)}
 ```
 
 - Holds for **all** Pisot numbers, units and non-units.
-- Immediately proves $\beta < 12$ and $|P(0)| \le 11$ for $k = 2$, $d \le 37$.
+- Immediately proves, for $k = 2$, $d \le 37$:
+  - $\beta < 12$
+  - $|P(0)| \le 11$
 - **Read:** [`ASTRA_RESULTS.md`](docs/ASTRA_RESULTS.md) §3
 
 ### 8. Open conjecture
@@ -181,13 +202,23 @@ with uniqueness at trace −2.
 ### MUSE
 
 - Half-dimension $Q(y)$ pipeline.
-- Certified $L$-cap LP (`subagent1_cap_lp.py`).
-- Mod-2 and $\mathbb{Z}[\omega]$ integrality kills, and an exact ZZ fast filter.
-- Herglotz family for general $m$ (`verdict.md`).
-- `v0.6.2` / `v0.6.3` kernel optimizations:
-  - lifted `O(1)` `EW`/`AU`/`ph2`/`ph4` pre-loop interval tightening
-  - `tp_pen` memoization
-  - $\Phi_3$ multi-site charged CK forcing `Q(1)=0`
+- Certified $L$-cap LP (`subagent1_cap_lp.py`).\
+  **LP** (linear programming) finds the best value of a linear quantity under linear limits.
+- Mod-2 integrality kills.
+- $\mathbb{Z}[\omega]$ integrality kills.
+- An exact ZZ fast filter.
+- General-$m$ Herglotz family (`verdict.md`).\
+  A **Herglotz** function has a positive real part inside the unit circle.
+- `v0.6.2` kernel optimizations.
+- `v0.6.3` kernel optimizations.
+- Across those two versions:
+  - Lifted `O(1)` pre-loop interval tightening for:
+    - `EW`
+    - `AU`
+    - `ph2`
+    - `ph4`
+  - `tp_pen` memoization.
+  - $\Phi_3$ multi-site charged CK forcing `Q(1)=0`.
 
 **Impact:**
 
@@ -199,27 +230,36 @@ with uniqueness at trace −2.
 
 ### Fable
 
-`enum_q` **v0.4** and the **v0.5 certified affine tail penalty**
-([`FABLE_OPTIMIZATION_RESULTS.md`](docs/FABLE_OPTIMIZATION_RESULTS.md)):
-
-- Unit-circle Toeplitz/Verblunsky bounds.
+- `enum_q` **v0.4**.
+- `enum_q` **v0.5** with a certified affine tail penalty.
+- Unit-circle Toeplitz bounds.\
+  A **Toeplitz** matrix has the same value all along each diagonal.
+- Unit-circle Verblunsky bounds.
 - Cohn–Kumar Energy-LP majorants.
-- Leaf factored AM-GM.
+- Leaf factored AM-GM.\
+  **AM-GM:** the average of positive numbers is at least their geometric mean.
 - An $O(1)$ Cauchy–Schwarz dual least-squares penalty on the dropped energy-LP tail ($k = n+1 \dots 2n-1$).
 
 **Impact:**
 
-| Version | Gain |
-|:--|:--|
-| `v0.4` | **~45× fewer nodes** at $t = 10$ |
-| `v0.5` | **2.1×–3.2× fewer nodes**, **2.0×–2.2× faster** wall clock |
-| `B10 d1 L4` | `112.2M` → `40.1M` nodes |
-| Growth per $t$ | ~39× → ~10× (804/804 trace −1 parity) |
+- `v0.4`: **~45× fewer nodes** at $t = 10$.
+- `v0.5`: **2.1×–3.2× fewer nodes**.
+- `v0.5`: **2.0×–2.2× faster** wall clock.
+- `v0.5` on cell `B10 d1 L4`: `112.2M` → `40.1M` nodes.
+- Growth per $t$: ~39× → ~10×.
+- Trace −1 parity: 804/804.
+
+**Notes:**
+
+- [`FABLE_OPTIMIZATION_RESULTS.md`](docs/FABLE_OPTIMIZATION_RESULTS.md)
 
 ### GPT-6.3-Astra
 
 - Exact prime-product criterion.
-- **Full $L = 1$ uniqueness:** 1 / 1 / 3 at $d \le 16, 38, 72$, with two new $d = 72$ trace −3 units.
+- **Full $L = 1$ uniqueness**, with these counts:
+  - 1 at $d \le 16$
+  - 1 at $d \le 38$
+  - 3 at $d \le 72$, including two new $d = 72$ trace −3 units
 - Direct degree bound $d > k^2 / (2\log(k+1))$.
 - Centered-conjugate Blaschke theorem.
 - Exact residue-moment Stage-1 verifier.
@@ -232,39 +272,50 @@ with uniqueness at trace −2.
 
 - Proved full $L = 1$ uniqueness of $P_2$ through $d = 38$.
 - **Effectively solved Stage 1:** all 5,086 trace −2 survivors excluded in **9.3s**.
-- On `B1` (`v0.6.1`), on top of `v0.5`:
-  - **4.3×–6.4× fewer nodes**
-  - **3.8×–5.5× faster** wall clock
+- `v0.6.1` on `B1`, on top of `v0.5`: **4.3×–6.4× fewer nodes**.
+- `v0.6.1` on `B1`, on top of `v0.5`: **3.8×–5.5× faster** wall clock.
 - Unconditionally removed **78 of 263 tasks** (25/75 $(t, L)$ pairs) for $t = 12\text{–}17$.
 
-| Astra notes |
-|:--|
-| [`ASTRA_RESULTS.md`](docs/ASTRA_RESULTS.md) |
-| [`ASTRA-Round-2.md`](docs/ASTRA-Round-2.md) |
-| [`ASTRA-tree.md`](docs/ASTRA-tree.md) |
-| [`ASTRA-early.md`](docs/ASTRA-early.md) |
-| [`ASTRA-branches.md`](docs/ASTRA-branches.md) |
+**Notes:**
+
+- [`ASTRA_RESULTS.md`](docs/ASTRA_RESULTS.md)
+- [`ASTRA-Round-2.md`](docs/ASTRA-Round-2.md)
+- [`ASTRA-tree.md`](docs/ASTRA-tree.md)
+- [`ASTRA-early.md`](docs/ASTRA-early.md)
+- [`ASTRA-branches.md`](docs/ASTRA-branches.md)
 
 ### Gemini
 
-- `v0.4.1` SIMD/cache hot-loop speedup (1.34×).
+- `v0.4.1` SIMD/cache hot-loop speedup (1.34×).\
+  **SIMD** runs one instruction on several numbers at once.
 - `v0.5` Fourier-minorant mass-moment prefix prune.
-- C integration of Astra `v0.6` / `v0.6.1` and MUSE `v0.6.2` / `v0.6.3`.
-- Multi-cloud GCP and 3-region AWS Spot orchestration (128 vCPUs).
+- `v0.6` C integration (Astra).
+- `v0.6.1` C integration (Astra).
+- `v0.6.2` C integration (MUSE).
+- `v0.6.3` C integration (MUSE).
+- Multi-cloud orchestration (128 vCPUs):
+  - GCP
+  - 3-region AWS Spot
+- **AWS Spot** machines are cheap spare capacity that Amazon can take back.
 - Lock-free S3 work-stealing queue (`cluster/s3_queue.py`).
-- Budget guards and a dual-cloud mobile dashboard.
+- Budget guards.
+- A dual-cloud mobile dashboard.
 
 **Impact:**
 
-- Low-cost multi-cloud Spot clearing: $t = 11$ for `$0.62`, with $t = 12$ running across 128 vCPUs.
-- Live dual-cloud sparklines and flashing progress segments.
-- Bench & ETA view, and exact inline certification.
+- Low-cost multi-cloud Spot clearing:
+  - $t = 11$ for `$0.62`.
+  - $t = 12$ running across 128 vCPUs.
+- Live dual-cloud sparklines.
+- Flashing progress segments.
+- A Bench & ETA view.
+- Exact inline certification.
 
 ---
 
 ## Glossary
 
-The labels below (A, B, δ, $t$, $L$, …) look like codes.
+The labels below (A, B, δ, $t$, $L$, …) look like codes.\
 Each one marks a way the search is split into pieces.
 
 ### The idea
@@ -272,12 +323,12 @@ Each one marks a way the search is split into pieces.
 We look for a monic integer polynomial $P$ of degree $d$ and trace −2,
 with exactly one root outside the unit circle.
 
-Searching $P$'s coefficients directly is hopeless.
+Searching $P$'s coefficients directly is hopeless.\
 Instead, following Smyth and Boyd:
 
-1. Combine $P$ with its reversal $P^*$.
+1. Combine $P$ with its reversal $P^*$.\
    The result is symmetric, with roots on the unit circle in conjugate pairs.
-2. Fold it in half with the substitution below.
+2. Fold it in half with the substitution below.\
    This gives a smaller polynomial $Q(y)$ whose roots are all real and positive.
 3. Enumerate candidates for $Q$.
 4. Ask whether any genuine $P$ folds down to each one.
@@ -290,21 +341,22 @@ y \;=\; z + \frac{1}{z} + 2
 
 | Label | Meaning |
 |:--|:--|
-| $d$ | Degree of the polynomial $P$ being hunted. The trace −2 search covers $d \le 37$. |
-| $t$ | Half-degree: the degree of the folded polynomial $Q$, about $d/2$. One dashboard row per $t$. |
-| Case A / B | The two shapes of the folded combination. See the table below. |
+| $d$ | Degree of the polynomial $P$ being hunted.<br>The trace −2 search covers $d \le 37$. |
+| $t$ | Half-degree: the degree of the folded polynomial $Q$, about $d/2$.<br>One dashboard row per $t$. |
+| Case A / B | The two shapes of the folded combination.<br>See the section below. |
 | δ | 0 or 1: whether there is also a forced root at $z = -1$. |
-| $L$ | Leading coefficient of $Q$, a positive integer. Larger $L$ means a larger enumeration. Above the certified $L$-caps (✕ on the dashboard) it is excluded outright. |
+| $L$ | Leading coefficient of $Q$, a positive integer.<br>Larger $L$ means a larger enumeration.<br>Above the certified $L$-caps (✕ on the dashboard) it is excluded outright. |
 | Ceiling | Bound on the size of $Q$'s other coefficients, set by $t$, $L$, the case, δ and the trace. |
-| Cell (task) | One combination (case, $t$, δ, $L$), such as **A13 δ1 L2**. The unit of work a node claims. |
-| Quadrant | Each dashboard square is one $(t, L)$ pair, split into Aδ0, Aδ1, Bδ0, Bδ1. |
+| Cell (task) | One combination (case, $t$, δ, $L$), such as **A13 δ1 L2**.<br>The unit of work a node claims. |
+| Quadrant | Each dashboard square is one $(t, L)$ pair, split into:<br>Aδ0<br>Aδ1<br>Bδ0<br>Bδ1 |
 | Survivor | A candidate $Q$ that passes the fast (AM-GM and parity) filters. |
 | Certified row | A $t$ where every cell is done and every survivor is EMPTY. |
 
 ### Case and δ set the degree
 
-Case A has a forced root at $z = 1$ (a factor $z-1$); case B does not.
-δ = 1 adds a factor $z+1$.
+Case A has a forced root at $z = 1$ (a factor $z-1$).\
+Case B does not.\
+δ = 1 adds a factor $z+1$.\
 Together they cover both odd and even $d$ for each $t$.
 
 ```math
@@ -319,7 +371,7 @@ Together they cover both odd and even $d$ for each $t$.
 | Result | Meaning |
 |:--|:--|
 | 🟩 **EMPTY** | No genuine $P$ exists, so the survivor is ruled out. |
-| 🟥 **FOUND** | A valid Pisot polynomial, which would disprove the conjecture. None has been found. |
+| 🟥 **FOUND** | A valid Pisot polynomial, which would disprove the conjecture.<br>None has been found. |
 | 🟨 **Undecided** | `BUDGET_EXCEEDED`: the check ran out of budget, so nothing is ruled out yet. |
 
 Certified rows are listed in [`certified_rows.json`](docs/certified_rows.json),
@@ -330,12 +382,15 @@ built by `cluster/certify_rows.py` (see [`certificates/`](certificates/README.md
 | Cells | Degree $d$ |
 |:--|:--|
 | B δ0 | 28 |
-| A δ0 and B δ1 | 29 |
+| A δ0 | 29 |
+| B δ1 | 29 |
 | A δ1 | 30 |
 
-So **A13 δ1 L2** means degree-30 candidates
-whose folded polynomial has both forced roots (at 1 and −1)
-and the smallest leading coefficient, 2.
+So **A13 δ1 L2** means degree-30 candidates with:
+
+- a forced root at 1,
+- a forced root at −1,
+- the smallest leading coefficient, 2.
 
 ---
 
@@ -346,15 +401,21 @@ and the smallest leading coefficient, 2.
 | Range | Result |
 |:--|:--|
 | $d \le 15$, all traces $\le -1$, units and non-units | **100% cleared: 0 Pisot polynomials** ([proof](docs/trace-minus-1-proof/README.md)) |
-| $d \le 16$, units $\lvert c_0 \rvert = 1$, unconditional $L \ge 1$ | **290 / 290 tasks cleared**; 804/805 AM-GM simplices empty, uniquely recovering $P_1(z)$ ([certificate](certificates/trace1_d16_certificate.json)) |
+| $d \le 16$, units $\lvert c_0 \rvert = 1$, unconditional $L \ge 1$ | **290 / 290 tasks cleared**; 804/805 AM-GM simplices empty.<br>This uniquely recovers $P_1(z)$ ([certificate](certificates/trace1_d16_certificate.json)) |
 
 ### Trace −2
 
-Units $|c_0| = 1$, `caps_mode=certified`, exploration-grade `double` `enum_q`.
+These runs use:
+
+- units, $|c_0| = 1$
+- `caps_mode=certified`
+- exploration-grade `double` `enum_q`
+
+$L = 1$ at $d = 37$ is **complete**, by `Z[omega]` plus LP.\
+It has 0 survivors and **0** valid Pisot polynomials.
 
 | Half-degree $t$ | Degree $d$ | Tasks cleared | AM-GM survivors | Valid Pisot |
 |:--|:--|:--|--:|:-:|
-| $L = 1$ (exact) | 37 | **Complete** (`Z[omega]` + LP) | 0 | **0** |
 | 2 – 8 | 6 – 20 | 161 / 161 (100%) | 0 | **0** |
 | 9 | 20 – 22 | 26 / 26 (100%) | 29 | **0** |
 | 10 | 22 – 24 | 33 / 33 (100%) | 220 | **0** |
@@ -362,7 +423,8 @@ Units $|c_0| = 1$, `caps_mode=certified`, exploration-grade `double` `enum_q`.
 | 12 | 26 – 28 | 26 / 26 (100%, certified) | 51,471 | **0** |
 | 13 | 28 – 30 | 28 / 28 (100%, certified) | 454,298 | **0** |
 
-Every survivor in the table is excluded. Along the way:
+Every survivor in the table is excluded.\
+Along the way:
 
 - $t = 10$ was independently replicated in PR #2.
 - $t = 11$ ran on GCP Spot for `$0.62`.
@@ -372,16 +434,18 @@ Every survivor in the table is excluded. Along the way:
 ### Scope notes
 
 **What it closes:** $t \le 13$ covers `308 / 308` cells and
-**`510,855 / 510,855` survivors excluded**.
-That closes **all unit degrees $d \le 29$**, plus `A13 d1` at $d = 30$.
+**`510,855 / 510,855` survivors excluded**.\
+That closes **all unit degrees $d \le 29$**, plus `A13 d1` at $d = 30$.\
 Rows are certified by `cluster/certify_rows.py` ([`certified_rows.json`](docs/certified_rows.json)).
 
 **Still open for $t = 12\text{–}13$:**
 
-- The survivor decider and the energy-LP bounds are not reviewed yet
-  (items 9 and 6 in [`FABLE_REVIEW.md`](docs/FABLE_REVIEW.md)).
-- Four Φ₃-forced slices in `B13 d1 L7/L8` still need a rerun with the corrected constant
-  ([`A7_rerun_cells.md`](docs/reviews/A7_rerun_cells.md)).
+- The survivor decider is not reviewed yet (item 9 in [`FABLE_REVIEW.md`](docs/FABLE_REVIEW.md)).
+- The energy-LP bounds are not reviewed yet (item 6 in [`FABLE_REVIEW.md`](docs/FABLE_REVIEW.md)).
+- Four Φ₃-forced slices still need a rerun with the corrected constant ([`A7_rerun_cells.md`](docs/reviews/A7_rerun_cells.md)).\
+  They are in these cells:
+  - `B13 d1 L7`
+  - `B13 d1 L8`
 
 **Other branches and conditions:**
 
@@ -392,32 +456,34 @@ Rows are certified by `cluster/certify_rows.py` ([`certified_rows.json`](docs/ce
 
 | Phase | Modules |
 |:--|:--|
-| 1 | `q_search.py` (`enum_q.c` + `q_search_results.jsonl`) |
-| 2 | `pisot_solver.py` (Astra exact verifier + LLL fallback) |
+| 1 | `q_search.py`<br>`enum_q.c`<br>`q_search_results.jsonl` |
+| 2 | `pisot_solver.py` <br>Astra exact verifier<br>LLL fallback |
 
 ---
 
 ## Test runs and staged verification
 
-Besides the proof search, the cluster can do test runs.
-A test run uses the same nodes and code, and shows on the live dashboard like real work.
+Besides the proof search, the cluster can do test runs.\
+A test run uses the same nodes and code, and shows on the live dashboard like real work.\
 Its results are kept apart and never count toward the proof.
 
 | Kind | What it does |
 |:--|:--|
 | **Verification** | Sends saved survivors straight to the checker, without searching again. |
-| **Smoke tests and benchmarks** | Try a change on real nodes, or compare old and new versions. |
+| **Smoke tests** | Try a change on real nodes. |
+| **Benchmarks** | Compare old and new versions. |
 | **Self-tests** | Every node checks its own answers when it powers on. |
 
 Verification is staged, and the dashboard counts what each stage settles:
 
 1. A quick check (the short walk).
-2. A heavier one (LLL).
+2. A heavier one (LLL).\
+   **LLL** is a standard method for finding short vectors in a lattice.
 3. A long search, if LLL runs out of budget.
 
 Below, all 1,167 survivors of $t = 11\text{–}13$ are checked on one 32-core node
-in under five minutes, shown at 8 times real speed.
-Every one came back with no valid polynomial.
+in under five minutes, shown at 8 times real speed.\
+Every one came back with no valid polynomial.\
 Details: [`TEST_RUNS.md`](docs/TEST_RUNS.md).
 
 ![A verification test run on the live dashboard](docs/assets/checker-run.gif)
@@ -428,17 +494,17 @@ Details: [`TEST_RUNS.md`](docs/TEST_RUNS.md).
 
 ![Coverage heatmap in 3D](docs/assets/coverage-heatmap-3d.svg)
 
-*The trace −2 unit search as terrain.*
-*Each bar is a (half-degree $t$, leading coefficient $L$) cell.*
+*The trace −2 unit search as terrain.*\
+*Each bar is a (half-degree $t$, leading coefficient $L$) cell.*\
 *Height is predicted enumeration work, on an exaggerated log scale.*
 
 | Region | What it shows |
 |:--|:--|
-| **Ridge** at $L = 4\text{–}7$ | Cost grows steeply with $t$. Essentially all remaining compute goes here. |
+| **Ridge** at $L = 4\text{–}7$ | Cost grows steeply with $t$.<br>Essentially all remaining compute goes here. |
 | **Green plateau**, $t = 8\text{–}11$ | Cleared. |
 | **Flat ✕ plain**, high $L$ | Excluded outright by the certified $L$-caps. |
 
-Small $L$ is cheap because the endpoint bounds bite, and large $L$ is excluded.
+Small $L$ is cheap because the endpoint bounds bite, and large $L$ is excluded.\
 The middle is the mountain.
 
 ---
