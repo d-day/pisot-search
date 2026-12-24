@@ -125,5 +125,15 @@ class ExclusionLibrary(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(REPO, 'docs', 'exclusion_library.html')))
 
 
+    def test_cell_buttons_pass_L_through_a_lowercase_data_attribute(self):
+        # HTML lowercases attribute names, so dataset.L is undefined and the detail panel read L = NaN.
+        with open(os.path.join(HERE, 'exclusion_library', 'template.html'), encoding='utf-8') as f:
+            html = f.read()
+        self.assertNotIn('dataset.L', html)
+        self.assertNotIn('data-L=', html)
+        self.assertIn('data-l="${L}"', html)
+        self.assertIn('+b.dataset.l', html)
+
+
 if __name__ == '__main__':
     unittest.main()

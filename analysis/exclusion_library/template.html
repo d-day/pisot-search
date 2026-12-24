@@ -326,7 +326,7 @@ function drawGrid(vis, progs) {
       rowQ += exCount; rowExist += exist;
       const whole = exist > 0 && exCount === exist;
       const isSel = state.cell && state.cell.t === t && state.cell.L === L;
-      cells += `<button type="button" class="hcell${whole ? ' whole' : ''}${isSel ? ' sel' : ''}"${whole ? ` style="--edge:${ST[weakest].color}"` : ''} data-t="${t}" data-L="${L}" ` +
+      cells += `<button type="button" class="hcell${whole ? ' whole' : ''}${isSel ? ' sel' : ''}"${whole ? ` style="--edge:${ST[weakest].color}"` : ''} data-t="${t}" data-l="${L}" ` +
                `aria-label="t ${t}, L ${L}: ${exCount} of ${exist} squares excluded">${quads}` + (whole ? '<span class="x">✕</span>' : '') + '</button>';
     }
     html += `<div class="hrow"><div class="rl">t=${t}<small>d≈${2 * t + 3}</small></div>${cells}` +
@@ -335,7 +335,7 @@ function drawGrid(vis, progs) {
   const heat = $('heat');
   heat.innerHTML = html;
   heat.className = 'heat' + ((sel && selKind !== 'cut') ? ' focus' : '') + (cut ? ' cutmode' : '');
-  heat.querySelectorAll('.hcell').forEach(b => b.onclick = () => { state.cell = { t: +b.dataset.t, L: +b.dataset.L }; draw(); });
+  heat.querySelectorAll('.hcell').forEach(b => b.onclick = () => { state.cell = { t: +b.dataset.t, L: +b.dataset.l }; draw(); });
 }
 
 function drawDetail(vis, progs) {
