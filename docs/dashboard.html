@@ -1492,7 +1492,10 @@ function programStagesHtml(s, n, box) {
   const rc = String(s.recheck || '');
   const recheck = rc.startsWith('not asked') ? ' · no exact re-check ran' : rc.startsWith('not run') ? ' · exact re-check not run'
     : rc === 'FAILED' ? ' · exact re-check FAILED' : '';
-  const verdict = s.result === 'passed' ? ['passed', 'all steps passed' + recheck, '']
+  // A sweep cell with jobs that decided nothing (node limit, retry error) still passes; the box says how many there are.
+  const und = Array.isArray(s.undecided) ? s.undecided.length : 0;
+  const undNote = und ? ` · ${n(und)} with undecided jobs` : '';
+  const verdict = s.result === 'passed' ? ['passed', 'all steps passed' + recheck + undNote, und ? 'hot' : '']
     : s.result === 'FAILED' ? ['FAILED', 'see the report', 'bad']
     : s.result === 'INCOMPLETE' ? ['incomplete', 'cells not searched; see the report', 'bad']
     : s.result === 'stopped' ? ['stopped', 'resumes where it was', 'hot']
@@ -1504,6 +1507,7 @@ function programStagesHtml(s, n, box) {
     box('Step now', now || '–', now ? `for ${stageNum(s.now_sec) ? clock(s.now_sec) : 'under a second'}` : 'between steps',
       now.length > 16 ? 'long' : ''),
     box('Elapsed', clock(s.sec), ended ? 'in all' : stageNum(s.eta_sec) ? `about ${clock(s.eta_sec)} left` : 'so far'),
+    ...(und ? [box('Undecided', n(und), und === 1 ? 'cell: jobs decided nothing' : 'cells: jobs decided nothing', 'hot')] : []),
     box(ended ? 'Verdict' : 'Status', verdict[0], verdict[1], verdict[2]),
   ];
   return `<div class="stages">${out.join('')}</div>`;
