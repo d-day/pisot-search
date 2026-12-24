@@ -16,6 +16,11 @@ to something other than `list`, so the default is untouched.
             kept back for the end of the row, so cells are still free when a crashed
             node's leases lapse and the row ends with short cells.
 
+  random    cost is ignored: each row's cells are shuffled with a seed from (run id, node
+            name, cell), so a run can be repeated and every node has its own order.
+            The baseline for runs that must not depend on the ledger. A bad draw can
+            still give one node the heavy cells.
+
 Rules every order keeps:
   * rows stay in order: cells of a lower t always come first (pick_order);
   * an A1 cell is followed by its B0 twin, which shares its enumeration (_b0_waits);
@@ -33,7 +38,7 @@ import json
 import math
 import os
 
-NAMES = ('list', 'longest', 'balanced')   # add a new order here and in _order_row
+NAMES = ('list', 'longest', 'balanced', 'random')   # add a new order here and in _order_row
 RESERVE = 0.10        # balanced: share of a row's cost kept back for the end
 
 
@@ -96,6 +101,10 @@ def slot(node, nodes):
 
 
 def _order_row(units, how, cost, node, nodes, run_id, share=None):
+    if how == 'random':
+        # Cost is ignored. A hash of (run, node, cell) gives each node its own fixed shuffle,
+        # the same on every machine and every Python version (no random module involved).
+        return sorted(units, key=lambda u: _seed('random', run_id, node, u[0]))
     idx = {u: i for i, u in enumerate(units)}
     dear = sorted(units, key=lambda u: (-cost[u], idx[u]))
     if how == 'longest':

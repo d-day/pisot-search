@@ -21,6 +21,7 @@ NODES = ['n0', 'n1', 'n2']
 ORDERS = {
     ('12', 'longest'): 'A12.1.6,B12.0.6,A12.1.5,B12.0.5,A12.0.7,A12.0.8,A12.0.2,A12.1.3,B12.0.3,A12.1.2,B12.0.2,B12.1.6,B12.1.7,A12.0.6,B12.0.8,B12.1.5,A12.1.4,B12.0.4,A12.0.5,B12.1.4,A12.0.4,A12.1.7,B12.0.7,B12.1.3,A12.0.3,B12.1.2',
     ('12', 'balanced'): 'A12.1.6,B12.0.6,B12.0.8,A12.0.7,B12.1.4,A12.0.2,B12.1.3,A12.0.4,A12.0.5,B12.1.5,A12.0.6,B12.1.6,A12.1.3,B12.0.3,A12.1.7,B12.0.7,A12.0.8,A12.1.4,B12.0.4,A12.1.5,B12.0.5,B12.1.7,A12.0.3,A12.1.2,B12.0.2,B12.1.2',
+    ('12', 'random'): 'A12.0.8,A12.1.7,B12.0.7,B12.1.7,A12.0.4,A12.0.2,B12.1.3,B12.1.5,A12.1.5,B12.0.5,A12.1.6,B12.0.6,A12.0.3,A12.1.4,B12.0.4,B12.0.8,A12.0.6,B12.1.2,A12.1.2,B12.0.2,A12.0.5,A12.1.3,B12.0.3,B12.1.6,B12.1.4,A12.0.7',
     ('13', 'longest'): 'A13.1.7,B13.0.7,A13.1.5,B13.0.5,B13.1.6,A13.0.6,A13.0.5,B13.1.3,A13.1.2,B13.0.2,A13.1.8,B13.0.8,A13.1.6,B13.0.6,B13.1.7,B13.1.8,A13.0.7,A13.0.8,B13.1.5,A13.1.4,B13.0.4,B13.1.4,A13.0.4,A13.1.3,B13.0.3,A13.0.3,B13.1.2,A13.0.2',
     ('13', 'balanced'): 'A13.1.7,B13.0.7,B13.1.8,B13.1.6,A13.1.4,B13.0.4,A13.0.5,A13.0.3,A13.1.3,B13.0.3,B13.1.4,B13.1.5,A13.0.7,B13.1.7,A13.1.8,B13.0.8,B13.1.3,A13.0.4,A13.0.6,A13.0.8,A13.1.5,B13.0.5,A13.1.6,B13.0.6,A13.1.2,B13.0.2,B13.1.2,A13.0.2',
 }
@@ -70,6 +71,22 @@ class ClaimOrderTest(unittest.TestCase):
                 for i, (c, t, d, L) in enumerate(got):
                     if (c, d) == ('A', 1) and ('B', t, 0, L) in cells:
                         self.assertEqual(got[i + 1], ('B', t, 0, L), f'{how}: B0 twin not after A{t}.1.{L}')
+
+    def test_random_is_repeatable_differs_by_node_and_run_and_ignores_cost(self):
+        cells = S.cell_set('12-13')
+        a = CO.reorder(cells, 'random', COSTS, node='n0', nodes=NODES, run_id='r1')
+        self.assertEqual(a, CO.reorder(cells, 'random', COSTS, node='n0', nodes=NODES, run_id='r1'))
+        self.assertNotEqual(a, CO.reorder(cells, 'random', COSTS, node='n1', nodes=NODES, run_id='r1'))
+        self.assertNotEqual(a, CO.reorder(cells, 'random', COSTS, node='n0', nodes=NODES, run_id='r2'))
+        self.assertNotEqual(a, cells)                     # it is not today's list
+        self.assertEqual(a, CO.reorder(cells, 'random', {}, node='n0', nodes=NODES, run_id='r1'))
+        self.assertEqual(a, CO.reorder(cells, 'random', COSTS, node='n0', nodes=['x', 'y'], run_id='r1'))
+
+    def test_random_moves_a_twin_as_one_unit_and_orders_each_row_by_a_fixed_hash(self):
+        # The order is a hash of (run, node, cell): pinned here so a change is noticed,
+        # because a changed shuffle would silently change which node starts on which cell.
+        got = CO.reorder(S.cell_set('12'), 'random', COSTS, node='n0', nodes=NODES, run_id='ready-1')
+        self.assertEqual(text(got), ORDERS['12', 'random'])
 
     def test_an_unknown_cell_counts_as_the_dearest_and_is_never_kept_back(self):
         cells = S.cell_set('12')

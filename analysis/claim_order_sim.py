@@ -35,7 +35,7 @@ T12 = ('B12.1.2,A12.1.2,B12.0.2,A12.0.2,B12.1.3,A12.1.3,B12.0.3,A12.0.3,B12.1.4,
 T13 = ('B13.1.2,A13.1.2,B13.0.2,A13.0.2,B13.1.3,A13.1.3,B13.0.3,A13.0.3,B13.1.4,A13.1.4,B13.0.4,'
        'A13.0.4,B13.1.5,A13.1.5,B13.0.5,A13.0.5,B13.1.6,A13.1.6,B13.0.6,A13.0.6,B13.1.7,A13.1.7,'
        'B13.0.7,A13.0.7,B13.1.8,A13.1.8,B13.0.8,A13.0.8')
-STRATEGIES = CO.NAMES
+STRATEGIES = tuple(n for n in CO.NAMES if n != 'random')   # random has its own table: it varies by seed
 CORES, WINDOW, LEASE, CKPT = 32, 5, 1800, 600
 
 
@@ -93,10 +93,11 @@ def spread(values):
     return (max(values) - min(values)) / m if m else 0.0
 
 
-def simulate(pending, how, plan_costs, true_costs, n, stagger=0.0, events=False, dt=10.0):
+def simulate(pending, how, plan_costs, true_costs, n, stagger=0.0, events=False, dt=10.0,
+             run_id='sim'):
     """Returns (finish h, idle h of the first node to finish, load spread)."""
     nodes = [f'n{i}' for i in range(n)]
-    orders = unit_orders(pending, how, plan_costs, nodes)
+    orders = unit_orders(pending, how, plan_costs, nodes, run_id)
     left = {u: sum(true_costs.get(k, 0.0) for k in u) for u in orders[nodes[0]]}
     saved = dict(left)                    # work left at the last checkpoint
     owner, done = {}, set()
@@ -176,14 +177,44 @@ def table(t='12-13', perturb=0.5, trials=10, counts=(2, 3, 4, 6, 8)):
     return rows
 
 
+def random_table(t='12', seeds=200, counts=(3, 4)):
+    """`random` over many seeds (a seed is a run id): for each node count and scenario,
+    the median and the worst finish, and the share of draws worse than `list`."""
+    pending = cell_set(t)
+    costs = CO.load_costs(PIPE)
+    rows = []
+    for n in counts:
+        for name, kw in (('together', {}),
+                         ('apart + preempt + crash', {'stagger': 300, 'events': True})):
+            base = simulate(pending, 'list', costs, costs, n, **kw)[0]
+            finish, idle = [], []
+            for s in range(seeds):
+                f, i, _ = simulate(pending, 'random', costs, costs, n, run_id=f'seed{s}', **kw)
+                finish.append(f)
+                idle.append(i)
+            rows.append((n, name, base, statistics.median(finish), max(finish),
+                         statistics.median(idle), sum(f > base + 1e-9 for f in finish) / seeds))
+    return rows
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--random-seeds', type=int, default=0,
+                    help='print the table for the random order over this many seeds (e.g. 200)')
     ap.add_argument('--t', default='12-13', choices=('12', '13', '12-13'))
     ap.add_argument('--perturb', type=float, default=0.5)
     ap.add_argument('--trials', type=int, default=10)
     ap.add_argument('--nodes', default='2,3,4,6,8')
     a = ap.parse_args()
     counts = tuple(int(x) for x in a.nodes.split(','))
+    if a.random_seeds:
+        print(f't={a.t}; hours on the ledger\'s scale; random order over {a.random_seeds} seeds')
+        print('| Nodes | Scenario | list: finish | random: median finish | random: worst finish | '
+              'random: median first idle | Draws worse than list |')
+        print('|---|---|---|---|---|---|---|')
+        for n, name, base, med, worst, idle, share in random_table(a.t, a.random_seeds, counts):
+            print(f'| {n} | {name} | {base:.1f} | {med:.1f} | {worst:.1f} | {idle:.1f} | {share:.0%} |')
+        return
     print(f't={a.t}; hours on the ledger\'s scale; last column: ledger costs x exp(N(0,{a.perturb})), '
           f'{a.trials} draws, apart + preempt + crash')
     print('| Order | Nodes | Together: finish / first idle / spread | 5 min apart: finish | '
