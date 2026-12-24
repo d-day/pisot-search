@@ -511,6 +511,8 @@ It exists so that a new kind of run looks like the others, and so that a mark is
 Every run shows these, whatever it tests:
 
 * **A row for each t:** its own cells on the grid, in its color with its `TEST` tag, drawn by the same code as the proof's rows.
+* **A row percentage:** finished cells plus the fraction done of each cell still running, as a share of the cells in the row, by the same rule as the proof's rows.\
+  It stays under 100% until every cell is finished, and shows at least 1% while any cell runs, so a row that is all under way does not read 0%.
 * **A box:** what kind of test it is, what it is for (`‹ about`), who started it and when it began.
 * **Cell colors:** active in the color of the node working on it, done in green, failed in red, and faint where the run has no cell.
 * **Nothing counted as proof:** its totals stay out of the proof's.

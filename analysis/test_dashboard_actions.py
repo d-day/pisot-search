@@ -446,9 +446,9 @@ def test_dashboard_contract():
     # (behaviour checked in analysis/test_test_runs.py).
     assert 'testCellState(run.rows.get(t), L, q)' in html
     assert "excl===4?'<span class=\"x\">✕</span>':''" in html
-    # Test row keeps the right-side % marker: the run's done / total tasks,
+    # Test row keeps the right-side % marker: the run's done / total tasks (and running cells),
     # like a normal row.
-    assert 'Math.round(100 * testRow.done / testRow.total)' in html
+    assert 'rowPct(testRow.done, testRow.total, prog)' in html
     # Always the same green as a full row (Drew, 2026-12-22).
     # (A program run counts its cells instead: "2/3".)
     assert '<span class="pct full">${program ? `${testRow.done}/${testRow.total}` : `${testPct}%`}</span>' in html

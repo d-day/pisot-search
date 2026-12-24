@@ -2457,6 +2457,21 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     return `<button type="button" class="hcell${peak && L>=4&&L<=7?' peak':''}${selected}" data-mode="${mode}" data-t="${t}" data-l="${L}" aria-label="${mode} t ${t}, L ${L} coverage cell">${qs}${excl===4?'<span class="x">✕</span>':''}</button>`;
   };
 
+  // A row's percentage, the same rule for the proof and every test run: finished cells plus the
+  // fraction done of each cell still running (`act`: t|L|quadrant -> tasks), so a row whose cells are
+  // all under way does not read 0%. Below 100% until every cell is finished; at least 1% while any runs.
+  const rowProgress = (act, t, isDone) => {
+    let running = 0, partial = 0;
+    for (const [k, a] of act) {
+      const [kt, kL, kq] = k.split('|');
+      if (Number(kt) !== t || isDone(Number(kL), kq)) continue;
+      running++;
+      partial += Math.min(1, Math.max(0, Math.max(...a.map(x => x.pct || 0)) / 100));
+    }
+    return { running, partial };
+  };
+  const rowPct = (done, total, { running, partial }) => done >= total ? 100
+    : Math.min(99, Math.max(running ? 1 : 0, Math.round(100 * (done + partial) / total)));
   const headHtml = '<div class="heat-row"><div class="corner" title="Half-degree t × L">t \\ L</div>' +
     Array.from({length:14}, (_, i) => i + 2).map(L =>
       `<div class="colhead${L>=4&&L<=7?' peak':''}" title="L=${L}${L>=4&&L<=7?' · peak-cost band':''}">${L}</div>`).join('') +
@@ -2485,9 +2500,8 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     // grid denominator (non-excluded quadrants at L=2..15) is not the
     // task universe, so doneQ/liveQ understates partial rows.
     const covRow = covByT.get(t);
-    const pct = (covRow && covRow.total)
-      ? Math.round(100 * covRow.done / covRow.total)
-      : (liveQ ? Math.round(100 * doneQ / liveQ) : 100);
+    const pct = rowPct((covRow && covRow.total) ? covRow.done : doneQ, (covRow && covRow.total) ? covRow.total : liveQ,
+      rowProgress(act, t, (L, q) => stateOf(t, L, q).st === 'done'));
     const committedCells = new Map((undRow?.undecided_cells || []).map(
       c => [`${c.case}_${t}_d${c.delta}_L${c.L}`, c.undecided]));
     const cellKeys = new Set([...committedCells.keys(),
@@ -2521,13 +2535,15 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     for (const [mode, { run }] of views) {
       const testRow = run.rows.get(t);
       if (!testRow || !testRow.total) continue;
-      const testPct = Math.round(100 * testRow.done / testRow.total);
+      const prog = rowProgress(run.act, t, (L, q) => testCellState(testRow, L, q) === 'done');
+      const running = prog.running;
+      const testPct = rowPct(testRow.done, testRow.total, prog);
       const testCert = run.certByT.get(t);
       const testUnd = testCert ? testCert.undecided : 0;
       const differ = run.shas.size > 1
         ? ' · WARNING: the nodes in this run cover different cells' : '';
       const program = run.work === 'program';
-      const testTip = `test run ${run.id} · t=${t}: ${testRow.done}/${testRow.total} ${program ? 'cells' : 'tasks'} · counts toward nothing${differ}`;
+      const testTip = `test run ${run.id} · t=${t}: ${testRow.done}/${testRow.total} ${program ? 'cells' : 'tasks'} finished${!program && running ? `, ${running} running` : ''} · counts toward nothing${differ}`;
       // One row: its label, its 14 L columns, its percentage (a program run counts cells, not a percentage).
       // A program run's row has all 14 columns too, so its few cells show where they sit in the whole t row.
       const rowHtml = (ls) =>
