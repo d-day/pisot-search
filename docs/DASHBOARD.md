@@ -8,8 +8,9 @@ This page explains the parts that decide what is shown for each cloud provider, 
 A pill is a small rounded label.\
 The dashboard has two kinds, and both belong to a provider.
 
-* **Status pill:** one per provider in the header, such as `ORA-SMALL: 1/3 up`.\
-  A dot shows whether the provider's feed is live.
+* **Status pill:** one per provider, five across on a row under the header (GCP, AWS, ORA-SMALL, ORA-BIG, LOCAL), such as `ORA-SMALL: LIVE · 12s`.\
+  A dot shows whether the provider's feed is live.\
+  LOCAL always stands and reads `LOCAL: Offline` while the PC is idle; only its switch hides it.
 * **Node pill:** one per machine inside the provider's card, such as `E5 4c 100%` (name, vCPUs, CPU use).\
   A machine reads `off` until it publishes.
   Every provider has one, LOCAL included (`PC off` until the PC publishes).
