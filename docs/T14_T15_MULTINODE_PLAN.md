@@ -1,8 +1,9 @@
 # Multi-node plan for the t=14 and t=15 exclusions
 
-**Status: a proposal.**\
-Nothing in it has been run, started or approved.\
-Every cost and time figure is an estimate, scaled from Python log times and the speedups recorded in the repository.
+**Status: stages 0 and 1 have run (2026-12-24). Stage 2 is still a proposal.**\
+"Results so far" below says what ran and what it showed.\
+Every result is computed and unreviewed, and no claim of stage 1 has been checked yet.\
+Every cost and time figure for stage 2 is an estimate, scaled from Python log times and the speedups recorded in the repository.
 
 ## What this plan is for
 
@@ -35,6 +36,52 @@ This section says where the speedup pays off, so that compute goes only where it
 * **The 3-job benchmark in the repository records about 9 times,** not 50 to 100 times.\
   The root-level parity run records about 150 times.
 
+## Results so far
+
+This section says what the first two stages did on 2026-12-24, so the plan below can be read against facts.\
+A "checked certificate" here means the checker accepted it.\
+It does not mean any branch is closed: that needs claims, and the claims of stage 1 are not built yet.
+
+| Step | Where | Result |
+|---|---|---|
+| Stage 0: recheck of t=15 | aws-west2 | 436,457 certificates, 0 failed, 117 claims, 0 uncovered, with Python and with Rust (fast and exact) |
+| Stage 0: recheck of t=16 | aws-west2 | 1,185,013 certificates, 0 failed, 183 claims, 0 uncovered, with Python and with Rust |
+| Stage 0: recheck of t=17 | aws-east2 | 1,257,282 certificates, 0 failed, 153 claims, 0 uncovered, with Python and with Rust |
+| Stage 1: gate | gcs-cent1 and aws-west2 | passed on both, 33 steps, 0 failed |
+| Stage 1: pilots | pilot 2 on aws-west2 | pilot 1 passed with 28,996 certificates and no claims; pilot 2 (Rust check) passed with the same count |
+| Stage 1a: t=14 level 2 and nearly closed squares | aws-west2 | 68 cells, 84,991 excluded, 4,733 survivors in 57 cells, 0 errors; 2 jobs decided nothing (cells 006 and 008) |
+| Stage 1a: check | aws-west2 | 6,504,888 certificates, 0 failed, 0 disagreements between fast and exact, 9 min 20 s, about $0.09 |
+| Stage 1b: t=15 whole-window root cells | aws-east1, aws-east2, aws-west2, gcs-cent1 | 20 cells split into 4 jobs, all passed; 2,092,309 certificates, 0 failed; 1,526 root survivor entries; 9 to 11 minutes per job |
+
+* **Stage 1b was small.**\
+  Its output is about 1.9 GB in all, not the 180 GB first estimated.\
+  Splitting it over four nodes was for the dashboard and for speed, not for disk.
+* **The Python check was far too slow for stage 1a.**\
+  `recheck.py` uses one core: 10 of 68 folders took 75 minutes.\
+  The sweep suite (PR #247) now checks with the Rust checker by default and fails closed on any failure, missing line or count that is too low.
+* **One cell needs a closer look.**\
+  t=14, case A0, L=7, A_1 = 46 was excluded with one leaf per class in 0.0 seconds, although it was closed before only with the baseline's certificate.\
+  Its claim has not been checked.
+* **Open before anything counts:**
+  * the claims, built with `collect.py` and `collect_l2.py` over the merged results, and checked
+  * a review of PR #247 by someone other than its author
+  * ASTRA's review of PR #184
+
+### Things learned about the machines
+
+* **`test.sh ... end` powers the node off.**\
+  Plan a restart before the next run on it.
+* **`job.py wake` starts only nodes with `WAKE=auto`.**\
+  `cluster/ops/start.sh NODE --yes` powers a node on.
+* **Another session can power nodes off between runs.**\
+  aws-east1 and gcs-cent1 were stopped in the middle of a job once.\
+  Starting the node again resumed the job.
+* **aws-east2 needs `m4` installed to build the Rust checker.**\
+  Its first start of a job failed to build `certcheck-fast` once, for a reason not found, and a retry worked.\
+  Its cluster file still holds `PISOT_HOLD=1` while the node runs with 0.
+* **`test.sh` refuses a node that takes jobs** (`PISOT_JOBS` set), so a recheck and a program job need the setting switched between them.
+* **All four cloud nodes are stopped** after stage 1b.
+
 ## The nodes
 
 A node is a machine that takes jobs.\
@@ -52,8 +99,9 @@ This section lists what the plan uses, so that each job has a place.
 
 * **Sizes and prices** come from the cluster example files and from `PISOT_MACHINE_TYPE` and `PISOT_HOURLY_USD` in the AWS and Google cluster files.\
   The Oracle files were not read, so nothing is assumed about them.
-* **At the time of writing** the three AWS nodes were powered off.\
+* **When this plan was first written** the three AWS nodes were powered off.\
   Their cluster files showed `PISOT_HOLD=1` on aws-east1 and aws-west2, and `PISOT_HOLD=0` on aws-east2.\
+  Since then the three AWS nodes and gcs-cent1 were set to take jobs (`PISOT_HOLD=0` and `PISOT_JOBS`), and all four are stopped again after stage 1b.\
   A cluster file can be out of date, so the live node settings are checked first.
 * **Budgets:** $30 per node, $200 for AWS in total and $300 for Google in total.\
   `job.py wake` refuses to start nodes if the fleet's modelled spend plus their remaining budgets would pass $200.
