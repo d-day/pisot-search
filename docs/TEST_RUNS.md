@@ -527,6 +527,11 @@ Each one has a rule.
   A program says so by listing those cells as `shared_cells` in `stages.json`.\
   The same bar repeated on every cell counts as a bar the run does not measure, and must not be drawn.
 * **Survivor and pisot marks:** shown only by a run that searches or checks survivors.
+* **Frozen mark (🧊):** shown only for a task whose count moves inside a step, so that an unchanged count means stuck.\
+  A program run has long steps and no such count, so it shows none; its box has the step timer instead.
+* **Time left:** an estimate is shown only while it can be believed.\
+  A run that has no estimate says nothing, for example once the step now has run longer than the average of the steps done.\
+  A figure that is already wrong is worse than none.
 
 A kind of run may leave out another shared mark only if this section says so, with the reason.\
 A new omission changes this section, so say so in the pull request.
