@@ -7,7 +7,8 @@ Every cost and time figure is an estimate, scaled from Python log times and the 
 ## What this plan is for
 
 This plan spends a few node-hours on the t=14 and t=15 root-level exclusions.\
-It aims to push them as far as the current method goes.\
+It aims to push them as far as the current method goes.
+
 An exclusion is a certificate that rules out a block of candidate polynomials.\
 The Rust search and checker are now much faster than the Python ones.\
 Work that used to stall can finish, and several nodes can work at the same time.
