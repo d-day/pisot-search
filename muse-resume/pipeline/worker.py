@@ -425,6 +425,15 @@ def write_run_file(path, info):
     os.replace(tmp, path)
 
 
+def split_at_cursor_fields(parent_key, cursor, children):
+    """Fields of the shadow ledger `split_at_cursor` event: a stopped spec
+    (parent_key is its json key) was replaced by `children`.  Hashes are the
+    first 16 hex of sha256 of the json key, as in `subtask_attempt.spec_hash`."""
+    h = lambda k: hashlib.sha256(k.encode()).hexdigest()[:16]
+    return {'parent': h(parent_key), 'cursor_depth': len(cursor or []),
+            'children': [h(json.dumps(c, sort_keys=True)) for c in children]}
+
+
 class ShadowLedger:
     """Append-only timing/provenance events (shadow_ledger.jsonl), written only
     by this parent process.  Measurement only: nothing here feeds split state,
@@ -1483,10 +1492,19 @@ def main():
                                 eff_timeout=sub_timeout_eff)
                 else:
                     st = states[key]
+                    queue_before = len(st['queue'])
                     c_apply = time.perf_counter()
                     status, st = apply_spec_outcome(st, res, trace_k=trace_k)
                     ckpt_sec = time.perf_counter() - c_apply
                     states[key] = st
+                    if status == 'resumed' and shadow.f is not None:
+                        # The stopped spec left the queue and its remainder was
+                        # fanned out at the front (q_search._continue_specs).
+                        n_kids = len(st['queue']) - (queue_before - 1)
+                        shadow.emit(
+                            'split_at_cursor', **_task_fields(key),
+                            **split_at_cursor_fields(sp_key, res.get('resume_cursor'),
+                                                     st['queue'][:max(n_kids, 0)]))
                     if shadow.f is not None:
                         ph = dict(res.get('phases') or {})
                         t_end = ph.pop('t_end', None)

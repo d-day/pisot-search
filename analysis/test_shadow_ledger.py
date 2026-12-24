@@ -100,6 +100,21 @@ def test_run_spec_isolated_phases():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_split_at_cursor_event_fields():
+    from fractions import Fraction
+    spec = [[1, 40], [1, 60], [1, 80]]
+    cursor = [5, 7, 3, 9, 2]
+    kids = q_search._continue_specs(spec, cursor, 13, 3, Fraction(41, 2), depth=6)
+    key = json.dumps(spec, sort_keys=True)
+    f = worker.split_at_cursor_fields(key, cursor, kids)
+    assert f['cursor_depth'] == 5 and len(f['children']) == len(kids) >= 2, f
+    assert f['parent'] == worker.hashlib.sha256(key.encode()).hexdigest()[:16]
+    assert len(set(f['children'])) == len(kids), 'children must be distinct'
+    assert all(len(h) == 16 for h in f['children'] + [f['parent']])
+    assert worker.split_at_cursor_fields(key, None, [])['cursor_depth'] == 0
+    print(f"[ok] split_at_cursor fields: depth {f['cursor_depth']}, {len(kids)} children")
+
+
 def test_worker_end_to_end():
     if not _have_enum_q():
         return
