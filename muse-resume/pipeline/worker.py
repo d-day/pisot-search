@@ -20,6 +20,7 @@ L caps modes (--caps-mode):
 """
 import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, os, re, signal, socket, subprocess, sys, threading, time, uuid
 import q_search
+import piece_mirror
 from reconcile import Exclusions, Results, Poll, label, remote_done
 from stage1 import A_poly, write_progress
 from q_search import (run_case, amgm_filter, ceiling, degree_d,
@@ -622,7 +623,8 @@ def main():
         results_path = args.results_file or RESULTS
     refusal = check_test_run_args(args.test_run, args.s3_queue,
                                   args.results_file, args.ckpt_dir) \
-        or check_research_env(args.test_run)
+        or check_research_env(args.test_run) \
+        or piece_mirror.check_args(args.test_run, args.s3_queue)
     if refusal:
         raise SystemExit('ERROR: ' + refusal)
     if args.ckpt_dir:
@@ -823,6 +825,11 @@ def main():
         [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items()),
          sorted((list(k), v) for k, v in ROOT_EXCL_L.items())],
         sort_keys=True).encode()).hexdigest()[:12]
+    # PISOT_PIECE_MIRROR=1 (test runs with a queue only, checked above): copy each
+    # piece outcome to the queue's pieces/ folder. Measurement only.
+    mirror = piece_mirror.build(s3q, args.test_run, {'mode': caps_mode, 'version': caps_version},
+                                trace_k=trace_k, host=socket.gethostname()) \
+        if s3q is not None and piece_mirror.requested() else None
 
     run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')
     if args.test_run:
@@ -1230,6 +1237,8 @@ def main():
                     last_push[nxt] = time.time()
             c_load = time.perf_counter()
             st = load_or_init_split(case, t, delta, L, trace_k=trace_k)
+            if mirror is not None:
+                mirror.cell_loaded(nxt, st)
             shadow.emit('task_claim', **_task_fields(nxt),
                         claim_kind=claim_kinds.pop(nxt, 'claim'),
                         resumed=bool(st.get('subtasks_done') or st.get('nodes_total')),
@@ -1496,6 +1505,8 @@ def main():
                 if kind == 'qcache':
                     status, st = res
                     states[key] = st
+                    if mirror is not None and status == 'cache_complete':
+                        mirror.qcache_finished(key)
                     shadow.emit('subtask_attempt', **_task_fields(key), kind='qcache',
                                 status=status, Q_count=st.get('Q_count', 0),
                                 survivors=st.get('surv_count'), stats=st.get('stats'),
@@ -1513,10 +1524,14 @@ def main():
                             parent_queued = res.get('spec') in st['queue']
                         except Exception:
                             watch_split = False
+                    mirror_pre = mirror.before(st, res) if mirror is not None else None
                     c_apply = time.perf_counter()
                     status, st = apply_spec_outcome(st, res, trace_k=trace_k)
                     ckpt_sec = time.perf_counter() - c_apply
                     states[key] = st
+                    if mirror is not None:
+                        # Before _finish_task below can clean up the parts folder.
+                        mirror.after(key, st, res, status, mirror_pre)
                     if watch_split and status == 'resumed':
                         # The stopped spec's remainder was fanned out into new
                         # specs (q_search._continue_specs), put at the front of
