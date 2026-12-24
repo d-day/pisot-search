@@ -382,9 +382,12 @@ def plan(suites, out, workers, fin=None, compare=None):
             prep += ['--jobs', compare['jobs']]
         if compare.get('rs_dir'):
             prep += ['--rs-dir', compare['rs_dir']]
+        prep += ['--engines', ','.join(compare['engines'])]
+        if compare.get('maxnodes'):
+            prep += ['--maxnodes', str(compare['maxnodes']), '--sets', compare['sets']]
         # The jobs are not cells of the grid: the steps show in the step counter only, as the gate does.
         steps.append(Step('compare-prepare', 'fin', prep, judge=judge_fin, limit_min=30))
-        for e in ('rust', 'python'):
+        for e in compare['engines']:
             steps.append(Step('compare-' + e, 'search', cp + ['run', '{d}', '--engine', e, '--budget-min', '{BUDGET}', '--workers', str(workers)], judge=judge_fin))
         steps.append(Step('compare-report', 'fin', cp + ['report', '{d}'], judge=judge_fin, limit_min=10))
     return steps
@@ -599,6 +602,8 @@ def main(argv=None):
     ap.add_argument('--sets', default='c5,c7,c11;c5,c7,c14,c18;c5,c7,c11,c14,c18', help='fin: polynomial sets of the push, or - for no push')
     ap.add_argument('--check-min', type=float, default=120.0, help='fin: the exact re-check is abandoned after this many minutes')
     ap.add_argument('--jobs', help='compare: retry jobs CASE:L:MASK:CLASS:A1 separated by ; (default: the seven that ended in a run error in the first fin run)')
+    ap.add_argument('--compare-engines', default='rust,python', help='compare: rust, python or rust,python (default both)')
+    ap.add_argument('--maxnodes', type=int, help='compare: run the push driver on the jobs with this node limit and --sets, not the retry driver (one engine alone is the point)')
     ap.add_argument('--list', action='store_true', help='print the steps and stop')
     ap.add_argument('--feed', help='the run folder whose run.json, ckpt/, results.jsonl and stages.json the dashboard '
                                    'reads (default: the folder above OUT, when the program runner left program.json there)')
@@ -636,10 +641,13 @@ def main(argv=None):
         try:
             import compare as cmpmod
             cmpmod.parse_jobs(a.jobs or cmpmod.DEFAULT_JOBS)
+            engines = cmpmod.parse_engines(a.compare_engines)
+            if a.maxnodes is not None:
+                cmpmod.parse_sets(a.maxnodes, a.sets)
         except ValueError as ex:
             print('ERROR: %s' % ex, file=sys.stderr)
             return 2
-        compare = dict(results=os.path.abspath(a.results), jobs=a.jobs, rs_dir=a.rs_dir)
+        compare = dict(results=os.path.abspath(a.results), jobs=a.jobs, rs_dir=a.rs_dir, engines=engines, maxnodes=a.maxnodes, sets=a.sets)
     steps = plan(suites, out, max(1, a.workers), fin, compare)
     if a.list:
         for s in steps:
