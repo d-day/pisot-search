@@ -76,7 +76,7 @@ By the Cost Explorer check later that evening the picture had changed: only the 
 Current burn is therefore about **$0.41/h modelled**, not $2.10/h.\
 The stopped side still drips: three 100 GiB volumes are about $24/month and 8 retained snapshots about $2.40/month whether anything runs or not.\
 No unattached volumes were found.\
-The KPI shows live burn and flags it as idle burn when no work is active, so a return to the screenshot state is visible immediately.
+Each provider card shows its live burn and flags it as idle burn when no work is active, so a return to the screenshot state is visible immediately.
 
 ## Keeping modelled and billed reconciled
 

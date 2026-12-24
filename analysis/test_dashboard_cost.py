@@ -30,7 +30,7 @@ def test_static_wiring():
     # What the clouds billed comes from cost.py sync's summary, and falls back to the model.
     assert 'status_billed.json' in HTML and 'fetchOpt(BILLED_SUMMARY)' in HTML
     assert "const billedKey = p === 'ora' ? 'oci' : p;" in HTML, "the ORA card reads Oracle's bill (cloud 'oci')"
-    assert "'Billed Cost'" in HTML and 'billedSummary(' in HTML
+    assert "'Total Billed Cost'" in HTML and 'billedSummary(' in HTML
     # watch_status publishes the rate; the pulse carries it too.
     ws = open(os.path.join(REPO, 'muse-resume', 'pipeline',
                            'watch_status.py'), encoding='utf-8').read()
@@ -106,7 +106,9 @@ const day = (date, usd) => ({ date, usd, final: true });
 const aws2 = { state: 'ok', days: [day('2026-12-22', 1)], total_usd: 48.36, through: '2026-12-22', cap_usd: 200 };
 let b = billedSummary({ clouds: { aws: aws2, gcp: { state: 'not_set_up', days: [], total_usd: 0, through: '' } } });
 assert(Math.abs(b.total - 48.36) < 1e-9, b.total);
-assert.strictEqual(b.sub, 'thru Dec 22 · AWS $48.36 / $200 · GCP not set up');
+// One combined total and limit; only a cloud with no figure (or an old one) is named.
+assert.strictEqual(b.head, '$48.36 / $200');
+assert.strictEqual(b.sub, 'thru Dec 22 · 24% of limit · GCP not set up');
 assert.strictEqual(b.parts[1].total, 0);                      // not set up is not a figure
 assert(b.title.includes('before credits') && b.title.includes('whole AWS account'));
 
@@ -115,14 +117,18 @@ const gcp2 = { state: 'ok', days: [day('2026-12-21', 1)], total_usd: 12.5, throu
 b = billedSummary({ clouds: { aws: aws2, gcp: gcp2 } });
 assert(Math.abs(b.total - 60.86) < 1e-9);
 assert.strictEqual(b.asOf, '2026-12-21');
-assert.strictEqual(b.sub, 'thru Dec 21 · AWS $48.36 / $200 · GCP $12.50 / $300');
+assert.strictEqual(b.head, '$60.86 / $500');
+assert.strictEqual(b.sub, 'thru Dec 21 · 12% of limit');
+assert(b.title.includes('AWS $48.36 / $200') && b.title.includes('GCP $12.50 / $300'), b.title);
 assert.strictEqual(b.byKey.gcp.has, true);
 
 // Oracle is a third cloud, called oci: it adds to the total and is named on the card and title.
 const oci2 = { state: 'ok', days: [day('2026-12-23', 1)], total_usd: 6.5, through: '2026-12-23', cap_usd: 300 };
 b = billedSummary({ clouds: { aws: aws2, gcp: gcp2, oci: oci2 } });
 assert(Math.abs(b.total - 67.36) < 1e-9, b.total);
-assert.strictEqual(b.sub, 'thru Dec 21 · AWS $48.36 / $200 · GCP $12.50 / $300 · OCI $6.50 / $300');
+assert.strictEqual(b.head, '$67.36 / $800');
+assert.strictEqual(b.sub, 'thru Dec 21 · 8% of limit');
+assert(b.title.includes('OCI $6.50 / $300'), b.title);
 assert.strictEqual(b.byKey.oci.has, true);
 assert(b.title.includes('Oracle the whole tenancy'), b.title);
 b = billedSummary({ clouds: { aws: aws2, oci: { state: 'not_set_up', days: [], total_usd: 0, through: '' } } });
@@ -131,9 +137,15 @@ assert(b.sub.endsWith('OCI not set up'), b.sub);
 // A stale cloud keeps its figure and says since when; an unreadable one is named.
 b = billedSummary({ clouds: { aws: { ...aws2, state: 'stale', error: 'Cost Explorer call failed' },
                               gcp: { state: 'error', days: [], total_usd: 0, through: '' } } });
-assert(b.sub.includes('AWS $48.36 / $200 (stale since Dec 22)'), b.sub);
+assert(b.sub.includes('AWS stale since Dec 22'), b.sub);
+assert(b.title.includes('AWS $48.36 / $200 (stale since Dec 22)'), b.title);
 assert(b.sub.includes('GCP unreadable'), b.sub);
 assert(b.title.includes('Cost Explorer call failed'));
+
+// No cloud has a limit: the headline is the total alone.
+b = billedSummary({ clouds: { aws: { ...aws2, cap_usd: 0 } } });
+assert.strictEqual(b.head, '$48.36');
+assert.strictEqual(b.sub, 'thru Dec 22');
 
 // No figure from any cloud, no summary, junk: no headline is invented.
 for (const none of [null, {}, { clouds: {} }, { clouds: { aws: { state: 'not_set_up', days: [] } } },

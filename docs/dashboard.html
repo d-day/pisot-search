@@ -76,7 +76,8 @@
   .kpi-val { font-size: 1.32rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
   .kpi-sub { font-size: 0.73rem; color: var(--muted); margin-top: 2px; }
 
-  .svc-card { margin-bottom: 0; border-top-width: 3px; }
+  .svc-card { margin-bottom: 0; border-top-width: 3px; display: flex; flex-direction: column; }
+  .svc-card .svc-metrics { margin-top: auto; }  /* metrics line up across cards whatever the pill rows did */
   .svc-card.gcp { border-top-color: var(--gcp); }
   .svc-card.aws { border-top-color: var(--aws); }
   .svc-card.ora { border-top-color: var(--ora); }
@@ -86,8 +87,11 @@
     .svc-card { padding: 9px 10px; min-width: 0; }
     .svc-card .svc-hdr { font-size: 0.74rem; flex-wrap: wrap; gap: 2px 6px; }
     .svc-card .svc-hdr > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .svc-card .svc-hdr > span:first-child { overflow: visible; white-space: normal; }
+    .svc-card .svc-hdr [id$="Host"] { display: inline-block; }
     .svc-card .svc-metrics { gap: 6px 8px; }
-    .svc-card .sm-val { font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .svc-card .sm-lbl { font-size: 0.6rem; letter-spacing: 0.02em; }
+    .svc-card .sm-val { font-size: 0.86rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .svc-card .sm-sub { font-size: 0.64rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   }
   .orch-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;padding:8px 12px;margin-bottom:10px;border-left:3px solid #64748b;font-size:0.74rem;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -112,10 +116,12 @@
   .svc-tag.orb { background: rgba(254, 205, 211, 0.16); color: var(--orb); }
   .svc-tag.local { background: rgba(167, 139, 250, 0.20); color: var(--local); }
   .svc-metrics {
-    display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 10px;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px;
     font-variant-numeric: tabular-nums;
   }
-  .sm-lbl { font-size: 0.66rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .svc-metrics > div { min-width: 0; }
+  .sm-lbl { font-size: 0.66rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sm-val { font-size: 1.02rem; font-weight: 700; }
   .sm-sub { font-size: 0.70rem; color: var(--muted); }
 
@@ -408,9 +414,9 @@
       <div id="gcpNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
       <div class="svc-metrics">
         <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="gcpNps" class="sm-val">—</div><div id="gcpActNodes" class="sm-sub">—</div></div>
-        <div title="Cumulative spend; session/elapsed below"><div class="sm-lbl">Run Cost</div><div id="gcpCost" class="sm-val">—</div><div id="gcpElapsed" class="sm-sub">—</div><div id="gcpCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
-        <div title="Tasks finished; session count below"><div class="sm-lbl">Completed</div><div id="gcpDone" class="sm-val">—</div><div id="gcpDoneSub" class="sm-sub">—</div></div>
-        <div title="Survivors / proven EMPTY; valid = FOUND"><div class="sm-lbl">Surv / Dead</div><div id="gcpSurv" class="sm-val">—</div><div id="gcpSurvSub" class="sm-sub">—</div></div>
+        <div title="Spend this session, with the idle burn rate and session hours below"><div class="sm-lbl">Session Cost</div><div id="gcpCost" class="sm-val">—</div><div id="gcpElapsed" class="sm-sub">—</div></div>
+        <div title="Tasks this cluster is running right now"><div class="sm-lbl">Working on</div><div id="gcpWork" class="sm-val">—</div><div id="gcpWorkSub" class="sm-sub">—</div></div>
+        <div title="Spend over every session, with total hours below"><div class="sm-lbl">Total Cost</div><div id="gcpTotal" class="sm-val">—</div><div id="gcpTotalHours" class="sm-sub">—</div><div id="gcpCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
       </div>
     </div>
 
@@ -422,9 +428,9 @@
       <div id="awsNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
       <div class="svc-metrics">
         <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="awsNps" class="sm-val">—</div><div id="awsActNodes" class="sm-sub">—</div></div>
-        <div title="Cumulative spend; session/elapsed below"><div class="sm-lbl">Run Cost</div><div id="awsCost" class="sm-val">—</div><div id="awsElapsed" class="sm-sub">—</div><div id="awsCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
-        <div title="Tasks finished; session count below"><div class="sm-lbl">Completed</div><div id="awsDone" class="sm-val">—</div><div id="awsDoneSub" class="sm-sub">—</div></div>
-        <div title="Survivors / proven EMPTY; valid = FOUND"><div class="sm-lbl">Surv / Dead</div><div id="awsSurv" class="sm-val">—</div><div id="awsSurvSub" class="sm-sub">—</div></div>
+        <div title="Spend this session, with the idle burn rate and session hours below"><div class="sm-lbl">Session Cost</div><div id="awsCost" class="sm-val">—</div><div id="awsElapsed" class="sm-sub">—</div></div>
+        <div title="Tasks this cluster is running right now"><div class="sm-lbl">Working on</div><div id="awsWork" class="sm-val">—</div><div id="awsWorkSub" class="sm-sub">—</div></div>
+        <div title="Spend over every session, with total hours below"><div class="sm-lbl">Total Cost</div><div id="awsTotal" class="sm-val">—</div><div id="awsTotalHours" class="sm-sub">—</div><div id="awsCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
       </div>
     </div>
 
@@ -436,9 +442,9 @@
       <div id="oraNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
       <div class="svc-metrics">
         <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="oraNps" class="sm-val">—</div><div id="oraActNodes" class="sm-sub">—</div></div>
-        <div title="Cumulative spend; session/elapsed below"><div class="sm-lbl">Run Cost</div><div id="oraCost" class="sm-val">—</div><div id="oraElapsed" class="sm-sub">—</div><div id="oraCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
-        <div title="Tasks finished; session count below"><div class="sm-lbl">Completed</div><div id="oraDone" class="sm-val">—</div><div id="oraDoneSub" class="sm-sub">—</div></div>
-        <div title="Survivors / proven EMPTY; valid = FOUND"><div class="sm-lbl">Surv / Dead</div><div id="oraSurv" class="sm-val">—</div><div id="oraSurvSub" class="sm-sub">—</div></div>
+        <div title="Spend this session, with the idle burn rate and session hours below"><div class="sm-lbl">Session Cost</div><div id="oraCost" class="sm-val">—</div><div id="oraElapsed" class="sm-sub">—</div></div>
+        <div title="Tasks this cluster is running right now"><div class="sm-lbl">Working on</div><div id="oraWork" class="sm-val">—</div><div id="oraWorkSub" class="sm-sub">—</div></div>
+        <div title="Spend over every session, with total hours below"><div class="sm-lbl">Total Cost</div><div id="oraTotal" class="sm-val">—</div><div id="oraTotalHours" class="sm-sub">—</div><div id="oraCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
       </div>
     </div>
 
@@ -450,9 +456,9 @@
       <div id="orbNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
       <div class="svc-metrics">
         <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="orbNps" class="sm-val">—</div><div id="orbActNodes" class="sm-sub">—</div></div>
-        <div title="Cumulative spend; session/elapsed below"><div class="sm-lbl">Run Cost</div><div id="orbCost" class="sm-val">—</div><div id="orbElapsed" class="sm-sub">—</div><div id="orbCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
-        <div title="Tasks finished; session count below"><div class="sm-lbl">Completed</div><div id="orbDone" class="sm-val">—</div><div id="orbDoneSub" class="sm-sub">—</div></div>
-        <div title="Survivors / proven EMPTY; valid = FOUND"><div class="sm-lbl">Surv / Dead</div><div id="orbSurv" class="sm-val">—</div><div id="orbSurvSub" class="sm-sub">—</div></div>
+        <div title="Spend this session, with the idle burn rate and session hours below"><div class="sm-lbl">Session Cost</div><div id="orbCost" class="sm-val">—</div><div id="orbElapsed" class="sm-sub">—</div></div>
+        <div title="Tasks this cluster is running right now"><div class="sm-lbl">Working on</div><div id="orbWork" class="sm-val">—</div><div id="orbWorkSub" class="sm-sub">—</div></div>
+        <div title="Spend over every session, with total hours below"><div class="sm-lbl">Total Cost</div><div id="orbTotal" class="sm-val">—</div><div id="orbTotalHours" class="sm-sub">—</div><div id="orbCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
       </div>
     </div>
 
@@ -464,9 +470,9 @@
       <div id="localNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 8px 0;font-size:0.69rem;" class="mono"></div>
       <div class="svc-metrics">
         <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="localNps" class="sm-val">—</div><div id="localActNodes" class="sm-sub">—</div></div>
-        <div title="Cumulative spend; session/elapsed below"><div class="sm-lbl">Run Cost</div><div id="localCost" class="sm-val">—</div><div id="localElapsed" class="sm-sub">—</div><div id="localCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
-        <div title="Tasks finished; session count below"><div class="sm-lbl">Completed</div><div id="localDone" class="sm-val">—</div><div id="localDoneSub" class="sm-sub">—</div></div>
-        <div title="Survivors / proven EMPTY; valid = FOUND"><div class="sm-lbl">Surv / Dead</div><div id="localSurv" class="sm-val">—</div><div id="localSurvSub" class="sm-sub">—</div></div>
+        <div title="Spend this session, with the idle burn rate and session hours below"><div class="sm-lbl">Session Cost</div><div id="localCost" class="sm-val">—</div><div id="localElapsed" class="sm-sub">—</div></div>
+        <div title="Tasks this cluster is running right now"><div class="sm-lbl">Working on</div><div id="localWork" class="sm-val">—</div><div id="localWorkSub" class="sm-sub">—</div></div>
+        <div title="Spend over every session, with total hours below"><div class="sm-lbl">Total Cost</div><div id="localTotal" class="sm-val">—</div><div id="localTotalHours" class="sm-sub">—</div><div id="localCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
       </div>
     </div>
   </section>
@@ -991,14 +997,14 @@ function fullPollMs(datas) {
   return Math.max(POLL_MS, Math.min(10000, base));
 }
 
-// "2 of 3 running (64 vCPUs)": counts only instances with a live feed.
+// "2/3 up (64 vCPUs)": counts only instances with a live feed.
 // Same wording for every service. A merged AWS feed carries its live_count.
 const N_INSTANCES = { gcp: 1, aws: DEFAULT_AWS_LIST.length, ora: DEFAULT_ORA_LIST.filter(x => !oraIsBig(x)).length,
   orb: DEFAULT_ORA_LIST.filter(oraIsBig).length, local: 1 };
 function runningText(svc, d) {
   const live = isLive(d);
   const n = live ? (d.live_count ?? 1) : 0;
-  return `${n} of ${N_INSTANCES[svc]} running (${live ? (d.vcpus || 0) : 0} vCPUs)`;
+  return `${n}/${N_INSTANCES[svc]} up (${live ? (d.vcpus || 0) : 0} vCPUs)`;
 }
 
 // Small per-instance bubble, e.g. "E2 32c 100%", filled left to right by
@@ -1122,8 +1128,15 @@ function billedSummary(summary) {
     'AWS covers the whole AWS account, and Oracle the whole tenancy, not only these nodes.',
     ...parts.map(p => text(p) + (p.has ? ` · through ${shortDay(p.through)}` : '') + (p.error ? ` · ${p.error}` : ''))
   ].join('\n');
-  return { total, asOf, parts, text, title,
-           sub: `thru ${shortDay(asOf)} · ` + parts.map(text).join(' · '),
+  // One combined figure and one combined limit (the caps of every cloud that has one). The
+  // per-cloud numbers stay in the tooltip; the line below the headline names only the clouds
+  // whose figure is missing or old, because the total leaves them out or is out of date.
+  const cap = parts.reduce((t, p) => t + (p.cap || 0), 0) || null;
+  const note = p => !p.has ? text(p) : p.state === 'stale' ? `${p.label} stale since ${shortDay(p.through)}` : '';
+  return { total, asOf, parts, text, title, cap,
+           head: `$${total.toFixed(2)}` + (cap ? ` / $${cap.toFixed(0)}` : ''),
+           sub: [`thru ${shortDay(asOf)}`, cap ? `${Math.round(100 * total / cap)}% of limit` : '',
+                 ...parts.map(note)].filter(Boolean).join(' · '),
            byKey: Object.fromEntries(parts.map(p => [p.key, p])) };
 }
 
@@ -1146,11 +1159,13 @@ function renderServiceCard(prefix, d) {
     document.getElementById(prefix.toLowerCase() + 'ActNodes').textContent = 'not running';
     document.getElementById(prefix.toLowerCase() + 'Cost').textContent = '$0.00';
     document.getElementById(prefix.toLowerCase() + 'Elapsed').textContent = '—';
-    document.getElementById(prefix.toLowerCase() + 'Done').textContent = '—';
-    document.getElementById(prefix.toLowerCase() + 'DoneSub').textContent = '—';
-    document.getElementById(prefix.toLowerCase() + 'Surv').textContent = '—';
-    document.getElementById(prefix.toLowerCase() + 'SurvSub').textContent = '—';
-    for (const k of ['Done', 'Surv', 'SurvSub']) document.getElementById(prefix.toLowerCase() + k).title = '';
+    document.getElementById(prefix.toLowerCase() + 'Elapsed').style.color = '';
+    document.getElementById(prefix.toLowerCase() + 'Total').textContent = '—';
+    document.getElementById(prefix.toLowerCase() + 'TotalHours').textContent = '—';
+    document.getElementById(prefix.toLowerCase() + 'TotalHours').title = '';
+    document.getElementById(prefix.toLowerCase() + 'Work').textContent = '—';
+    document.getElementById(prefix.toLowerCase() + 'WorkSub').textContent = 'offline';
+    document.getElementById(prefix.toLowerCase() + 'Work').title = '';
     document.getElementById(prefix.toLowerCase() + 'CapBar').classList.add('hidden');
     return;
   }
@@ -1170,17 +1185,28 @@ function renderServiceCard(prefix, d) {
   document.getElementById(p + 'Nps').textContent = live ? (nps / 1e6).toFixed(2) + 'M/s' : '—';
   document.getElementById(p + 'ActNodes').textContent = live ? `${fmtNodes(d.active_nodes || 0)} active` : 'offline';
 
+  // Session Cost (top right): this session's spend, then the idle burn and the session hours.
+  // Total Cost (row below): spend over every session, then the total hours.
   const cumUsd = (d.cum_usd != null) ? d.cum_usd : (d.est_usd || 0);
   const sesUsd = d.est_usd || 0;
-  document.getElementById(p + 'Cost').textContent = '$' + cumUsd.toFixed(2);
-  const elStr = d.cum_elapsed_sec != null ? fmtDur(d.cum_elapsed_sec) : (d.elapsed_sec != null ? fmtDur(d.elapsed_sec) : '—');
+  document.getElementById(p + 'Cost').textContent = '$' + sesUsd.toFixed(2);
+  const hourly = live ? feedHourlyUsd(d) : 0;      // a stale feed is not burning now
+  const idle = live && (d.active_nodes || 0) === 0 && hourly > 0;
+  const sesHours = d.elapsed_sec != null ? fmtDur(d.elapsed_sec) : '—';
+  const totHours = d.cum_elapsed_sec != null ? fmtDur(d.cum_elapsed_sec) : sesHours;
+  const elapsedEl = document.getElementById(p + 'Elapsed');
+  elapsedEl.textContent = [hourly > 0 ? (idle ? `⚠ idle $${hourly.toFixed(2)}/h` : `$${hourly.toFixed(2)}/h`) : '',
+                           sesHours].filter(Boolean).join(' · ');
+  elapsedEl.style.color = idle ? 'var(--red)' : '';
+  elapsedEl.title = idle ? 'Nodes are up but doing no work: this is what they cost per hour while idle' : '';
   const billedKey = p === 'ora' ? 'oci' : p;   // the Oracle column's bill is the cloud called oci
   const billedHere = billedNow && billedNow.byKey[billedKey] && billedNow.byKey[billedKey].has ? billedNow.byKey[billedKey] : null;
-  const elapsedEl = document.getElementById(p + 'Elapsed');
-  elapsedEl.textContent = (billedHere ? `billed $${billedHere.total.toFixed(2)} · ` : '') +
-    ((d.cum_usd != null && Math.abs(cumUsd - sesUsd) > 0.005) ? `ses $${sesUsd.toFixed(2)} · ${elStr}` : elStr);
-  elapsedEl.title = billedHere
-    ? `Run Cost is modelled. ${billedNow.text(billedHere)}, billed through ${shortDay(billedHere.through)}, before credits` +
+  document.getElementById(p + 'Total').textContent = '$' + cumUsd.toFixed(2);
+  document.getElementById(p + 'Total').title = '';
+  const totHoursEl = document.getElementById(p + 'TotalHours');
+  totHoursEl.textContent = totHours;
+  totHoursEl.title = billedHere
+    ? `Total Cost is modelled. ${billedNow.text(billedHere)}, billed through ${shortDay(billedHere.through)}, before credits` +
       (p === 'aws' ? ' (whole AWS account)' : p === 'ora' ? ' (whole Oracle tenancy)' : '')
     : '';
   // Per-service budget cap: rendered only when the feed carries a real
@@ -1189,7 +1215,8 @@ function renderServiceCard(prefix, d) {
   const cap = d.budget_cap_usd > 0 ? d.budget_cap_usd : null;
   const capBar = document.getElementById(p + 'CapBar');
   if (cap) {
-    document.getElementById(p + 'Cost').textContent = `$${cumUsd.toFixed(2)} / $${cap.toFixed(0)}`;
+    document.getElementById(p + 'Total').textContent = `$${cumUsd.toFixed(2)} / $${cap.toFixed(0)}`;
+    document.getElementById(p + 'Total').title = `$${cumUsd.toFixed(2)} of the $${cap.toFixed(0)} cap`;
     const frac = cumUsd / cap;
     capBar.classList.remove('hidden');
     capBar.title = `${label} spend $${cumUsd.toFixed(2)} of $${cap.toFixed(2)} per-service cap (${Math.round(100 * frac)}%)`;
@@ -1198,33 +1225,27 @@ function renderServiceCard(prefix, d) {
     fill.className = frac >= 1 ? 'over' : frac >= 0.75 ? 'near' : '';
   } else capBar.classList.add('hidden');
 
-  const doneEl = document.getElementById(p + 'Done');
-  doneEl.textContent = d.completed_tasks != null ? fmtShort(d.completed_tasks) : '—';
-  doneEl.title = d.completed_tasks != null ? `${exact(d.completed_tasks)} tasks finished` : '';
+  // Working on: the tasks this cluster is running right now (its own active_tasks), not the
+  // finished count, which is one shared ledger copy and reads the same on every cluster.
+  const tasks = live ? (d.active_tasks || []) : [];
+  const taskName = a => a.label || `${a.case || ''}${a.t ?? ''} d${a.delta ?? '?'} L${a.L ?? '?'}`;
+  const workEl = document.getElementById(p + 'Work'), workSub = document.getElementById(p + 'WorkSub');
+  workEl.textContent = !live ? '—' : tasks.length ? `${tasks.length} task${tasks.length === 1 ? '' : 's'}` : 'none';
+  workSub.textContent = !live ? 'offline' : tasks.length
+    ? taskName(tasks[0]) + (tasks.length > 1 ? ` +${tasks.length - 1}` : '') : 'idle';
+  workEl.title = tasks.length ? tasks.map(taskName).join('\n') : '';
   // last_drain: how the node's last requested stop went (worker.py last_drain.json).
-  const ld = d.last_drain, doneSub = document.getElementById(p + 'DoneSub');
-  const hasDrain = ld && Number.isFinite(ld.drain_sec);
-  doneSub.textContent = `+${fmtShort(d.session_completed || 0)} this session` +
-    (hasDrain ? ` · drain ${ld.drain_sec.toFixed(1)}s` : '');
-  doneSub.title = hasDrain
+  const ld = d.last_drain;
+  workSub.title = ld && Number.isFinite(ld.drain_sec)
     ? `Last stop: ${ld.drain_sec.toFixed(1)}s to drain ${ld.in_flight} pieces ` +
       `(${ld.paused} saved, ${ld.finished} finished, ${ld.abandoned} abandoned), ` +
       `${ld.lost_core_sec} core-s lost, ${ld.release_sec}s to upload and release`
     : '';
-
-  const totSurv = (d.surv_done || 0) + (d.surv_active || 0);
-  const deadP = d.dead_pisots || 0;
-  const validP = d.valid_pisots || 0;
-  const sEl = document.getElementById(p + 'Surv');
-  sEl.textContent = `${fmtShort(totSurv)} / ${fmtShort(deadP)}☠`;
-  sEl.title = `${exact(totSurv)} survivors / ${exact(deadP)} dead`;
-  sEl.style.color = '';
-  const ssEl = document.getElementById(p + 'SurvSub');
-  ssEl.textContent = `${fmtShort(validP)} valid · ${fmtShort(deadP)} dead`;
-  ssEl.title = `${exact(validP)} valid · ${exact(deadP)} dead`;
 }
 
-function drawSpark(hGcp, hAws, hLocal) {
+// up: which clusters are live. A cluster that is not up reads "off"; one that is up but
+// moving no nodes reads "idle".
+function drawSpark(hGcp, hAws, hLocal, up = {}) {
   const svg = document.getElementById('spark');
   const legGcp = document.getElementById('legGcp');
   const legAws = document.getElementById('legAws');
@@ -1233,16 +1254,17 @@ function drawSpark(hGcp, hAws, hLocal) {
   const aPts = (hAws || []).map(h => ({ ts: h.ts || 0, v: (h.nps || 0) / 1e6 }));
   const lPts = (hLocal || []).map(h => ({ ts: h.ts || 0, v: (h.nps || 0) / 1e6 }));
 
-  const fmtLeg = (name, pts) => {
+  const fmtLeg = (name, pts, isUp) => {
+    if (!isUp) return `${name} off`;
     if (!pts.length) return `${name} idle`;
     const cur = pts[pts.length - 1].v;
     if (pts.every(p => p.v === 0)) return `${name} idle`;
     const avg = pts.reduce((s, p) => s + p.v, 0) / pts.length;
     return `${name} ${cur.toFixed(2)}M (avg ${avg.toFixed(2)}M)`;
   };
-  legGcp.textContent = fmtLeg('GCP', gPts);
-  legAws.textContent = fmtLeg('AWS', aPts);
-  document.getElementById('legLocal').textContent = fmtLeg('LOCAL', lPts);
+  legGcp.textContent = fmtLeg('GCP', gPts, up.gcp);
+  legAws.textContent = fmtLeg('AWS', aPts, up.aws);
+  document.getElementById('legLocal').textContent = fmtLeg('LOCAL', lPts, up.local);
 
   const allVals = [...gPts.map(p => p.v), ...aPts.map(p => p.v), ...lPts.map(p => p.v)];
   if (gPts.length < 2 && aPts.length < 2 && lPts.length < 2) {
@@ -1486,13 +1508,13 @@ function checkpointRows(tasks, program = false) {
     if (program) {
       badge = '';
     } else if (valid > 0) {
-      badge = `<span class="valid-badge">🏆${valid}</span> <span class="dead-badge">☠${dead}</span>`;
+      badge = `<span class="valid-badge">🏆${valid}</span> <span class="dead-badge">${dead} dead</span>`;
     } else if (living > 0) {
-      badge = `<span class="surv-badge">🟢${living}</span> <span class="dead-badge">☠${dead}</span>`;
+      badge = `<span class="surv-badge">🟢${living}</span> <span class="dead-badge">${dead} dead</span>`;
     } else if (dead > 0) {
-      badge = `<span class="dead-badge">🟢0 ☠${dead}</span>`;
+      badge = `<span class="dead-badge">🟢0 · ${dead} dead</span>`;
     } else {
-      badge = `<span class="dead-badge" style="opacity:0.55">🟢0 ☠0</span>`;
+      badge = `<span class="dead-badge" style="opacity:0.55">🟢0 · 0 dead</span>`;
     }
     const shortTag = a.svc === 'gcp'
       ? 'G' : a.svc === 'local' ? 'PC' : a.svc === 'ora' ? 'O' + String(a.svcTag || '').replace(/^ORA-?/, '')
@@ -1532,7 +1554,7 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   renderServiceCard('Ora', oraGroups.small);
   renderServiceCard('Orb', oraGroups.big);
   renderServiceCard('Local', local);
-  document.getElementById('localNodesRow').innerHTML = local ? nodePill('local', 'PC', local) : '';
+  document.getElementById('localNodesRow').innerHTML = nodePill('local', 'PC', local);
 
   const svcs = [gcp, aws, ora, local].filter(Boolean);
   const liveSvcs = svcs.filter(isLive);
@@ -1568,7 +1590,7 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   const totDead = sharedMax('dead_pisots');
   const totValid = sharedMax('valid_pisots');
   const kpiSurvEl = document.getElementById('kpiSurv');
-  kpiSurvEl.textContent = `${fmtShort(totSurv)} / ${fmtShort(totDead)}☠`;
+  kpiSurvEl.textContent = `${fmtShort(totSurv)} / ${fmtShort(totDead)}`;
   kpiSurvEl.title = `${totSurv.toLocaleString('en-US')} survivors / ${totDead.toLocaleString('en-US')} dead`;
   renderFoundBanner(svcs, totValid);
   kpiSurvEl.style.color = foundState(svcs, totValid) === 'unexpected' ? 'var(--red)' : '';
@@ -1585,11 +1607,12 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   billedNow = billed;
   const costLabel = document.getElementById('kpiCostLabel');
   if (billed) {
-    // The bill is the headline; the live burn stays, because the bill is up to a day old.
-    costLabel.textContent = 'Billed Cost';
-    document.getElementById('kpiCost').textContent = '$' + billed.total.toFixed(2);
-    document.getElementById('kpiElapsed').textContent =
-      billed.sub + (cost.burn > 0 ? ` · ${cost.idle ? '⚠ idle ' : ''}$${cost.burn.toFixed(2)}/h` : '');
+    // The bill is the headline. It is up to a day old; the live burn is on each cluster's card.
+    // Combined over every cloud: one total, one limit. The per-cloud figures are in the
+    // tooltip, and each cluster's own idle burn is on its card.
+    costLabel.textContent = 'Total Billed Cost';
+    document.getElementById('kpiCost').textContent = billed.head;
+    document.getElementById('kpiElapsed').textContent = billed.sub;
     document.getElementById('kpiCostCard').title = billed.title + '\n\n' + cost.title;
   } else {
     costLabel.textContent = 'Modelled Run Cost';
@@ -1598,9 +1621,10 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
       cost.sub || (totElap ? `wall ${fmtDur(totElap)} · modelled` : 'modelled, not billed');
     document.getElementById('kpiCostCard').title = cost.title;
   }
-  document.getElementById('kpiElapsed').style.color = cost.idle ? 'var(--red)' : '';
+  document.getElementById('kpiElapsed').style.color = !billed && cost.idle ? 'var(--red)' : '';
 
-  drawSpark(historyToNow(gcp), aws ? aws.history : [], historyToNow(local));
+  drawSpark(historyToNow(gcp), aws ? aws.history : [], historyToNow(local),
+            { gcp: isLive(gcp), aws: isLive(aws), local: isLive(local) });
 
   // Active checkpoints tagged by service (needed both for coverage flashing segments & active list)
   const tagged = [];
@@ -2797,6 +2821,8 @@ function mergeFeeds(feeds, svc, tagPrefix, drawPills = true) {
     hourly_usd: live.reduce((s, x) => s + feedHourlyUsd(x.data), 0) || null,
     est_usd: valid.reduce((s, x) => s + (x.data.est_usd || 0), 0),
     cum_elapsed_sec: Math.max(0, ...valid.map(x => x.data.cum_elapsed_sec ?? x.data.elapsed_sec ?? 0)),
+    // The card's session hours: the longest session among the nodes.
+    elapsed_sec: Math.max(0, ...valid.map(x => x.data.elapsed_sec || 0)),
     coverage_by_t: [...covMap.values()],
     coverage_cells: valid.flatMap(x => (x.data.coverage_cells || []).map(c => ({ ...c, svcTag: x.tag }))),
     _feeds: valid,

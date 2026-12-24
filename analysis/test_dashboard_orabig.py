@@ -40,27 +40,27 @@ def test_two_boxes_one_set_of_totals():
 
     # Nothing published: both boxes stand, dimmed, each with its own count and pills.
     assert nothing['cards']['ora']['offline'] and nothing['cards']['orb']['offline']
-    assert nothing['cards']['ora']['Host'] == '0 of 3 running (0 vCPUs)'
-    assert nothing['cards']['orb']['Host'] == '0 of 1 running (0 vCPUs)'
+    assert nothing['cards']['ora']['Host'] == '0/3 up (0 vCPUs)'
+    assert nothing['cards']['orb']['Host'] == '0/1 up (0 vCPUs)'
     assert 'BIG' in nothing['cards']['orb']['NodesRow'] and 'BIG' not in nothing['cards']['ora']['NodesRow']
     assert 'E5' in nothing['cards']['ora']['NodesRow'] and 'E5' not in nothing['cards']['orb']['NodesRow']
     assert nothing['status']['ora'] == 'ORA-SMALL: Offline' and nothing['status']['orb'] == 'ORA-BIG: Offline'
 
     # Each box shows only its own nodes.
-    assert only_small['cards']['ora']['Host'] == '1 of 3 running (8 vCPUs)'
+    assert only_small['cards']['ora']['Host'] == '1/3 up (8 vCPUs)'
     assert only_small['cards']['orb']['offline']
     assert not only_big['cards']['orb']['offline'], only_big['cards']['orb']
-    assert only_big['cards']['orb']['Host'] == '1 of 1 running (24 vCPUs)'
+    assert only_big['cards']['orb']['Host'] == '1/1 up (24 vCPUs)'
     assert only_big['cards']['ora']['offline'], 'the big node is not counted in ORA-SMALL'
-    assert 'ORA-BIG: 1 of 1 running (24 vCPUs)' in only_big['status']['host']
+    assert 'ORA-BIG: 1/1 up (24 vCPUs)' in only_big['status']['host']
     assert 'ORA-SMALL' not in only_big['status']['host']
     assert only_big['status']['orb'].startswith('ORA-BIG: LIVE')
     assert 'ORA-BIG' not in only_small['status']['host']
 
     # Together: both lines, and the page totals include both (1 + 3 M nodes/s, $0.5 + $1.5).
-    assert 'ORA-SMALL: 1 of 3 running' in both['status']['host']
-    assert 'ORA-BIG: 1 of 1 running' in both['status']['host']
-    assert both['cards']['orb']['Cost'] == '$1.50' and both['cards']['ora']['Cost'] == '$0.50', both['cards']
+    assert 'ORA-SMALL: 1/3 up' in both['status']['host']
+    assert 'ORA-BIG: 1/1 up' in both['status']['host']
+    assert both['cards']['orb']['Total'] == '$1.50' and both['cards']['ora']['Total'] == '$0.50', both['cards']
     assert both['kpi']['speed'] == '4.00M/s', both['kpi']
     # The work of the big node is listed with the Oracle tag.
     assert 'ORA-BIG' not in only_small['active']

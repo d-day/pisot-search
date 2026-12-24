@@ -80,10 +80,10 @@ def test_running_provider_is_switched_back_on():
     assert STORE not in idle['stored'], 'nothing was unhidden, nothing is written down'
     assert _shown(stale_page, 'gcp') == (False, False, False) and stale_page['warn']['html'] == ''
 
-    for page, key, text in ((gcp, 'gcp', '1 of 1 running (32 vCPUs)'),
-                            (aws, 'aws', '1 of 3 running (32 vCPUs)'),
-                            (ora, 'ora', '1 of 3 running (4 vCPUs)'),
-                            (local, 'local', '1 of 1 running (32 vCPUs)')):
+    for page, key, text in ((gcp, 'gcp', '1/1 up (32 vCPUs)'),
+                            (aws, 'aws', '1/3 up (32 vCPUs)'),
+                            (ora, 'ora', '1/3 up (4 vCPUs)'),
+                            (local, 'local', '1/1 up (32 vCPUs)')):
         assert _shown(page, key) == (True, True, True), (key, page['switches'])
         w = page['warn']
         assert 'hidden' not in w['cls'].split() and 'alarm' in w['cls'].split(), w
@@ -144,7 +144,7 @@ def test_the_big_oracle_node_is_covered_too():
     live, by_big, by_small, stopped = pages
     assert _shown(live, 'orb') == (True, True, True) and _shown(live, 'ora') == (False, False, False), live['switches']
     assert 'ORA-BIG was hidden while running' in live['warn']['html'], live['warn']
-    assert 'ORA-BIG: 1 of 1 running (24 vCPUs)' in live['warn']['html'], live['warn']
+    assert 'ORA-BIG: 1/1 up (24 vCPUs)' in live['warn']['html'], live['warn']
     assert _shown(by_big, 'orb') == (True, True, True) and _shown(by_big, 'ora') == (False, False, False)
     assert _shown(by_small, 'ora') == (True, True, True) and _shown(by_small, 'orb') == (False, False, False)
     assert _shown(stopped, 'orb') == (False, False, False) and stopped['warn']['html'] == ''
