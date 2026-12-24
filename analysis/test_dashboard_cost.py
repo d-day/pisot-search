@@ -108,7 +108,7 @@ let b = billedSummary({ clouds: { aws: aws2, gcp: { state: 'not_set_up', days: [
 assert(Math.abs(b.total - 48.36) < 1e-9, b.total);
 // One combined total and limit; only a cloud with no figure (or an old one) is named.
 assert.strictEqual(b.head, '$48.36 / $200');
-assert.strictEqual(b.sub, 'thru Dec 22 · 24% of limit · GCP not set up');
+assert.strictEqual(b.sub, 'thru Dec 22 · 24% of limit · GCP not set up · ORA not set up');
 assert.strictEqual(b.parts[1].total, 0);                      // not set up is not a figure
 assert(b.title.includes('before credits') && b.title.includes('whole AWS account'));
 
@@ -118,7 +118,7 @@ b = billedSummary({ clouds: { aws: aws2, gcp: gcp2 } });
 assert(Math.abs(b.total - 60.86) < 1e-9);
 assert.strictEqual(b.asOf, '2026-12-21');
 assert.strictEqual(b.head, '$60.86 / $500');
-assert.strictEqual(b.sub, 'thru Dec 21 · 12% of limit');
+assert.strictEqual(b.sub, 'thru Dec 21 · 12% of limit · ORA not set up');   // a cloud the file lacks is listed
 assert(b.title.includes('AWS $48.36 / $200') && b.title.includes('GCP $12.50 / $300'), b.title);
 assert.strictEqual(b.byKey.gcp.has, true);
 
@@ -128,11 +128,11 @@ b = billedSummary({ clouds: { aws: aws2, gcp: gcp2, oci: oci2 } });
 assert(Math.abs(b.total - 67.36) < 1e-9, b.total);
 assert.strictEqual(b.head, '$67.36 / $800');
 assert.strictEqual(b.sub, 'thru Dec 21 · 8% of limit');
-assert(b.title.includes('OCI $6.50 / $300'), b.title);
+assert(b.title.includes('ORA $6.50 / $300'), b.title);
 assert.strictEqual(b.byKey.oci.has, true);
 assert(b.title.includes('Oracle the whole tenancy'), b.title);
 b = billedSummary({ clouds: { aws: aws2, oci: { state: 'not_set_up', days: [], total_usd: 0, through: '' } } });
-assert(b.sub.endsWith('OCI not set up'), b.sub);
+assert(b.sub.endsWith('ORA not set up'), b.sub);
 
 // A stale cloud keeps its figure and says since when; an unreadable one is named.
 b = billedSummary({ clouds: { aws: { ...aws2, state: 'stale', error: 'Cost Explorer call failed' },
@@ -145,7 +145,7 @@ assert(b.title.includes('Cost Explorer call failed'));
 // No cloud has a limit: the headline is the total alone.
 b = billedSummary({ clouds: { aws: { ...aws2, cap_usd: 0 } } });
 assert.strictEqual(b.head, '$48.36');
-assert.strictEqual(b.sub, 'thru Dec 22');
+assert.strictEqual(b.sub, 'thru Dec 22 · GCP not set up · ORA not set up');
 
 // No figure from any cloud, no summary, junk: no headline is invented.
 for (const none of [null, {}, { clouds: {} }, { clouds: { aws: { state: 'not_set_up', days: [] } } },

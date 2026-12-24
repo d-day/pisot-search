@@ -1196,10 +1196,16 @@ function shortDay(iso) {
   return m ? `${MONTHS[+m[2] - 1]} ${+m[3]}` : '?';
 }
 function billedSummary(summary) {
+  // AWS, Google and Oracle (cloud 'oci', shown as ORA like its cards) are always listed: one the
+  // published file does not carry is "not set up", so the card never hides a missing cloud.
+  const BILLED_CLOUDS = ['aws', 'gcp', 'oci'];
+  const BILLED_LABEL = { oci: 'ORA' };
   const clouds = (summary && summary.clouds) || {};
-  const parts = Object.entries(clouds).map(([key, c]) => {
+  const keys = [...BILLED_CLOUDS, ...Object.keys(clouds).filter(k => !BILLED_CLOUDS.includes(k))];
+  const parts = keys.map(key => {
+    const c = clouds[key] || { state: 'not_set_up' };
     const has = !!c && (c.state === 'ok' || c.state === 'stale') && (c.days || []).length > 0;
-    return { key, label: key.toUpperCase(), has, state: (c && c.state) || 'error',
+    return { key, label: BILLED_LABEL[key] || key.toUpperCase(), has, state: (c && c.state) || 'error',
              total: has ? c.total_usd : 0, through: c ? c.through : '',
              cap: c && c.cap_usd > 0 ? c.cap_usd : null, error: (c && c.error) || '' };
   });

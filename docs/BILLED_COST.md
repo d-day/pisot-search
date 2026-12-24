@@ -20,7 +20,8 @@ The dashboard shows real bills next to its own estimate.
 - **Live burn:** the $/h from the feeds shows on each provider card, marked "idle" when the nodes are up but doing no work.\
   Bills run up to about a day behind, so the live rate is the only fresh number.
 - **Missing data:** a cloud with no billed figure says "not set up" or "stale since <date>".\
-  It is never shown as $0.
+  It is never shown as $0.\
+  The card always lists AWS, GCP and ORA (Oracle), so a cloud missing from the published file reads "ORA not set up" rather than vanishing.
 
 ## How the numbers arrive
 
