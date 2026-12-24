@@ -19,6 +19,14 @@ case " $* " in *worker.py*|*check_run.py*|*recheck_run.py*)
 *check_test_run.py*)
   [ -n "${STUB_WRONG:-}" ] && { echo "DIFFERENCE: B9 d1 L4: wrong"; exit 1; }
   exit 0 ;;
+*strays.py*)
+  # The stray guard's check. STUB_STRAYS=N: the first N checks find a copy of the run.
+  echo "check $*" >> "$STUB_ARGS_LOG.strays"
+  n=$(grep -c '^check ' "$STUB_ARGS_LOG.strays")
+  if [ -n "${STUB_STRAYS:-}" ] && [ "$n" -le "$STUB_STRAYS" ]; then
+    echo "pid=99 uid=1 worker.py --test-run ${PISOT_SPECULATIVE_RUN_ID:-x}"; exit 1
+  fi
+  exit "${STUB_STRAYS_RC:-0}" ;;
 *wind_down.py*) echo "wind_down $*" >> "$STUB_ARGS_LOG.runs" ;;
 *pisot_ntfy.py*) echo "notice $*" >> "$STUB_ARGS_LOG.runs" ;;
 esac
@@ -42,7 +50,7 @@ export PISOT_POWEROFF_WHEN_DONE=0 PISOT_T_MIN=12 PISOT_T_MAX=12
 export PISOT_S3_QUEUE="s3://bucket/queue/t12-13" PISOT_SHARD=""
 
 run_node() { # extra env assignments...
-  : > "$STUB_ARGS_LOG"; rm -f "$TMP/data/job_done" "$TMP/data/speculative/"*/job_done
+  : > "$STUB_ARGS_LOG"; rm -f "$TMP/data/job_done" "$TMP/data/speculative/"*/job_done "$STUB_ARGS_LOG.strays"
   env "$@" bash "$ROOT/cluster/node/run.sh" >"$TMP/run.log" 2>&1
   echo "exit=$?"
 }
@@ -230,5 +238,30 @@ fresh; run_node PISOT_POST=off PISOT_COST_LEDGER=local PISOT_JOB_ID=bench-1 | gr
 [ "$(cat "$TMP/data/activity")" = "proof:bench-1" ] || fail "a proof job must be labelled proof:<job>"
 fresh; run_node PISOT_POST=off PISOT_COST_LEDGER=local PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=run-a | grep -q 'exit=0' || fail "ledger on, test: node did not finish"
 [ "$(cat "$TMP/data/activity")" = "test:run-a" ] || fail "a test run must be labelled test:<run>, not $(cat "$TMP/data/activity")"
+
+# 8. Stray guard: a test run does not start a second worker on top of a copy started by hand.
+#    Test runs only; on by default; PISOT_STRAY_GUARD=0 turns it off. A check that fails lets
+#    the run start. A job node stops with 77; a service start waits for the other copy to end.
+SPEC_ARGS=(PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=bench-a PISOT_STRAY_POLL=1)
+started() { grep -qx -- '--test-run' "$STUB_ARGS_LOG"; }
+fresh; run_node "${SPEC_ARGS[@]}" | grep -q 'exit=0' || fail "no stray: the run did not finish"
+started || fail "no stray: the worker did not start"
+grep -q 'stray guard: no other copy of bench-a' "$TMP/run.log" || fail "the guard did not say it checked"
+grep -q -- '--run-id bench-a' "$STUB_ARGS_LOG.strays" || fail "the guard did not look for this run id"
+fresh; run_node "${SPEC_ARGS[@]}" PISOT_JOB_ID=job-1 STUB_STRAYS=9999 | grep -q 'exit=77' || fail "a job node with a stray must exit 77"
+started && fail "a job node started a second worker on top of a stray"
+grep -q 'another copy of bench-a is running, started outside the harness' "$TMP/run.log" || fail "the refusal did not say why"
+[ -f "$TMP/data/speculative/bench-a/ended" ] && fail "a refused start must not mark the stray's run as ended"
+fresh; run_node "${SPEC_ARGS[@]}" STUB_STRAYS=2 | grep -q 'exit=0' || fail "a service start did not go on once the stray ended"
+started || fail "the worker did not start after the stray ended"
+grep -q 'waiting for it to end' "$TMP/run.log" || grep -q 'the other copy of bench-a ended after' "$TMP/run.log" || fail "the wait was not reported"
+[ "$(grep -c '^check ' "$STUB_ARGS_LOG.strays")" = 3 ] || fail "expected 2 checks that found it and 1 that did not"
+fresh; run_node "${SPEC_ARGS[@]}" STUB_STRAYS=9999 PISOT_STRAY_GUARD=0 | grep -q 'exit=0' || fail "PISOT_STRAY_GUARD=0 must start anyway"
+started || fail "PISOT_STRAY_GUARD=0 did not start the worker"
+[ -e "$STUB_ARGS_LOG.strays" ] && fail "the guard looked for strays while switched off"
+fresh; run_node "${SPEC_ARGS[@]}" STUB_STRAYS_RC=3 | grep -q 'exit=0' || fail "a failing check must let the run start"
+grep -q 'could not check (status 3); starting anyway' "$TMP/run.log" || fail "a failing check was not reported"
+fresh; run_node PISOT_POST=off STUB_STRAYS=9999 | grep -q 'exit=0' || fail "the guard held back a proof run"
+[ -e "$STUB_ARGS_LOG.strays" ] && fail "the guard looked for strays on a proof run"
 
 echo "test_run.sh: all passed"

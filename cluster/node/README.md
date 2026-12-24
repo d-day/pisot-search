@@ -12,11 +12,13 @@ Behaviour comes from one config file, `/etc/pisot/node.env`
 | `update.sh` | Safe self-update.<br>Holds back an update that would discard in-flight work. |
 | `run.sh` | Starts the worker, status feed and cost guard; forwards stop signals; reports how it ended. |
 | `job_loop.py` | Takes jobs from the shared list when `PISOT_JOBS` is set, and starts `run.sh` for each (`docs/JOBS.md`). |
+| `strays.py` | Finds searches started by hand, for the stray guard in `run.sh` and `update.sh` (see "Stray guard"). |
 | `wind_down.py` | Grace period before an out-of-work node powers off; sends the notice with the time and cost. |
 | `node_watch.py` | Sidecar: spot interruption and disk-space notices. |
 | `../cost.py` | With `PISOT_COST_LEDGER` set, `run.sh` starts `cost.py watch`: the cost ledger (`docs/COST_LEDGER.md`). |
 | `fleet_done.py` | Picks the one node that announces the whole fleet's job is finished. |
 | `test_update.py` | Tests for `update.sh` using throw-away git repos. |
+| `test_strays.py` | Tests for `strays.py`, with a fake process table. |
 | `test_run.sh`, `test_run_budget.sh` | Tests for how `run.sh` starts and ends, with stub commands. |
 | `test_jobs.py` | Tests for jobs: the format, the list and nodes taking them. |
 | `test_notices.py` | Tests for the phone notices, the grace period and the budget warnings. |
@@ -70,8 +72,9 @@ A node can be stopped at any time without losing finished work.
   folder.\
   The dashboard shows them on the node's card.
 * Exit codes: `0` whole job done, `75` stopped on request with work remaining, `76` idle
-  because every remaining cell is leased by another node (never marks the job done), other = crash
-  (systemd restarts it).
+  because every remaining cell is leased by another node (never marks the job done), `77` a job
+  node found a copy of its test run started by hand and started nothing (see "Stray guard"),
+  other = crash (systemd restarts it).
 * Before releasing leases the worker uploads each held cell's checkpoint to
   `<queue>/ckpt/` (it also does so every `PISOT_CKPT_SYNC_SEC`, default 600 s).\
   A node that
@@ -118,4 +121,36 @@ flight, apply immediately.\
 build fails.\
 A failed fetch never stops the node from starting.
 
+An update is also held while a search is running that the service did not start (see "Stray guard").
+
 Tests: `python3 -m unittest cluster/node/test_update.py -v` (Linux/WSL).
+
+## Stray guard
+
+A stray is a search that somebody started by hand on a node, outside its service.\
+Nothing in the harness knows it exists.\
+Two things could go wrong: a second worker could start on the same test run and write the same folder, or an update could change the code under the stray.
+
+The guard prevents both.\
+It is on by default, and `PISOT_STRAY_GUARD=0` in `node.env` turns it off.\
+It only reads the process list: it never signals or stops anything.
+
+* **A test run does not start a second worker.**\
+  Before `run.sh` starts a test run's worker, it looks for another `worker.py`, `check_run.py`, `certcheck_run.py` or `recheck_run.py` with the same `--test-run` id.
+* **On a job node,** `run.sh` then exits **77** and starts nothing.\
+  The job loop does not count it as a crash, and offers the job again after a minute.
+* **On a node without jobs,** `run.sh` waits for the other copy to end, checking every 30 s.\
+  It logs the wait every 5 minutes, and a stop request ends it (exit 75).
+* **An update waits.**\
+  `update.sh` holds while any search (`worker.py`, `enum_q` and the checker runs) is running outside its own process tree, and sends one "update held" notice per commit.\
+  `update.sh --check` reports the hold, and `--force` overrides it.
+* **A check that fails lets the node go on.**\
+  The guard must never be the reason a node sits idle.
+* **Diagnostics:** `stray_guard.log` in the data folder gets one JSON line each time a stray is found, and `run.sh` logs a `stray guard:` line each time it checks.\
+  The lines name the script, the test-run id, the process id and the user id, and never the whole command line.
+* **What it does not cover:** a program that is not a Pisot search is invisible to it.\
+  A stray that is not a test run (a bare proof `worker.py`) holds updates, but is not matched by the run check.
+* **Known limit:** a job node with no job still powers off after its grace period, with the stray still running.\
+  The guard does not change when a node powers off.
+
+Tests: `python3 -m unittest cluster.node.test_strays -v`, and the stray cases in `test_update.py`, `test_jobs.py` and `test_run.sh`.

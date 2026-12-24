@@ -11,6 +11,7 @@ How a job's run.sh ended decides what happens to the job:
   0    every cell is done: mark the job done
   75   stopped: by this loop, to change jobs, or by the node itself (budget cap)
   76   other nodes hold the remaining cells: look again when that changes
+  77   a copy of this run started by hand is running here: not a crash; try again in a minute
   2    the job's settings are refused: this node leaves the job alone
   else a crash: try again, and leave the job alone after 3 crashes
 
@@ -29,6 +30,7 @@ sys.path.insert(0, os.path.join(HERE, '..'))
 import jobs as J  # noqa: E402
 
 EXIT_STOPPED = 75
+EXIT_STRAY = 77             # run.sh found a copy of the run started by hand (stray guard)
 MAX_CRASHES = 3
 REPORT_SEC = 300
 
@@ -209,7 +211,7 @@ class Loop:
             return None
         jid = job['id']
         log(f'{jid} ended with status {rc}')
-        if rc not in (0, 2, 75, 76):
+        if rc not in (0, 2, 75, 76, EXIT_STRAY):
             n = self.crashes[jid] = self.crashes.get(jid, 0) + 1
             if n >= MAX_CRASHES:
                 self.crashes.pop(jid)
@@ -223,6 +225,10 @@ class Loop:
         elif rc == 75 and not asked:
             log('stopped by the node itself, as at the budget cap')
             return EXIT_STOPPED
+        elif rc == EXIT_STRAY:
+            log(f'{jid}: another copy of this run is already running on this machine, '
+                f'started outside the harness; not starting a second one, trying again later')
+            self.not_before[jid] = self.clock() + max(self.poll, 60.0)
         elif rc == 76:
             log(f'{jid}: other nodes hold the remaining cells')
             try:

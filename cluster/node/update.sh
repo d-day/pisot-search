@@ -12,6 +12,8 @@
 #   * If tasks are in flight and the new code changes ENUM_Q_VERSION, resuming them
 #     would be impossible (the worker archives incompatible checkpoints and starts the
 #     tasks again), so the update is held until the node has drained.
+#   * A search that the service did not start (by hand, or by an agent outside the harness)
+#     holds the update until it ends, since new code or a rebuilt enum_q under it can break it.
 #   * A failed fetch, hold, or build never stops the node from starting.
 # Phone notices (docs/NOTIFICATIONS.md): "code updated" when it applies an update,
 # "update held" once per held commit, "update failed" when a build is rolled back.
@@ -37,6 +39,7 @@ held_notice() {  # version|edited|checkout: once per held commit, not at every r
   notify update_held old="${OLD:0:7}" new="${NEW:0:7}" reason="$1" inflight="${INFLIGHT:-}"
 }
 
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SRC" 2>/dev/null || { log "no checkout at $SRC; nothing to do"; exit 0; }
 if [ "${PISOT_AUTO_UPDATE:-1}" != 1 ] && [ "$MODE" != force ]; then log "disabled (PISOT_AUTO_UPDATE=0)"; exit 0; fi
 
@@ -66,6 +69,21 @@ if [ "$INFLIGHT" -gt 0 ] && [ "$OLDV" != "$NEWV" ] && [ "$MODE" != force ]; then
   [ "$MODE" = check ] || echo "${NEW}" > "$DATA/update_held" 2>/dev/null
   held_notice version
   exit 0
+fi
+# A search that is running but is not this service's own (started by hand, or by an agent
+# outside the harness) is not drained by anything here, and a new enum_q or new worker code
+# under it can break it. Hold the update until it ends (PISOT_STRAY_GUARD=0 turns this off;
+# --force overrides it). cluster/node/strays.py reads /proc and signals nothing. A check that
+# fails lets the update go on, as every other failure here does.
+if [ "$MODE" != force ] && [ "${PISOT_STRAY_GUARD:-1}" != 0 ] && [ -f "$HERE/strays.py" ]; then
+  LOGARG=(); [ "$MODE" = check ] || LOGARG=(--log "$DATA/stray_guard.log")
+  STRAYS=$(python3 "$HERE/strays.py" --any-search --where update ${LOGARG[@]+"${LOGARG[@]}"} </dev/null 2>/dev/null); STRAY_RC=$?
+  if [ "$STRAY_RC" = 1 ]; then
+    log "HOLD: a search is running on this machine that the service did not start (${STRAYS//$'\n'/; }). Staying on ${OLD:0:7}. Update after it ends, or use --force."
+    held_notice stray
+    exit 0
+  fi
+  [ "$STRAY_RC" = 0 ] || log "stray check failed (status $STRAY_RC); going on"
 fi
 if [ "$MODE" = check ]; then log "WOULD UPDATE ${OLD:0:7} -> ${NEW:0:7} ($INFLIGHT in flight, version $OLDV -> $NEWV)"; exit 0; fi
 
