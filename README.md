@@ -226,7 +226,7 @@ with uniqueness at trace −2.
 - `B1` endpoint parity rule.
 - `u=2..4` endpoint-first QR cut.
 - Depth $1 \dots t-1$ `B1` endpoint-dual.
-- **48 exact rational whole-branch $L$-caps** ($t = 12$–$17$).
+- **48 exact rational whole-branch $L$-caps** ($t = 12\text{–}17$).
 
 **Impact:**
 
@@ -235,7 +235,7 @@ with uniqueness at trace −2.
 - On `B1` (`v0.6.1`), on top of `v0.5`:
   - **4.3×–6.4× fewer nodes**
   - **3.8×–5.5× faster** wall clock
-- Unconditionally removed **78 of 263 tasks** (25/75 $(t, L)$ pairs) for $t = 12$–$17$.
+- Unconditionally removed **78 of 263 tasks** (25/75 $(t, L)$ pairs) for $t = 12\text{–}17$.
 
 | Astra notes |
 |:--|
@@ -279,7 +279,7 @@ Instead, following Smyth and Boyd:
    The result is symmetric, with roots on the unit circle in conjugate pairs.
 2. Fold it in half with the substitution below.
    This gives a smaller polynomial $Q(y)$ whose roots are all real and positive.
-3. Enumerate candidate $Q$s.
+3. Enumerate candidates for $Q$.
 4. Ask whether any genuine $P$ folds down to each one.
 
 ```math
@@ -376,7 +376,7 @@ Every survivor in the table is excluded. Along the way:
 That closes **all unit degrees $d \le 29$**, plus `A13 d1` at $d = 30$.
 Rows are certified by `cluster/certify_rows.py` ([`certified_rows.json`](docs/certified_rows.json)).
 
-**Still open for $t = 12$–$13$:**
+**Still open for $t = 12\text{–}13$:**
 
 - The survivor decider and the energy-LP bounds are not reviewed yet
   (items 9 and 6 in [`FABLE_REVIEW.md`](docs/FABLE_REVIEW.md)).
@@ -415,7 +415,7 @@ Verification is staged, and the dashboard counts what each stage settles:
 2. A heavier one (LLL).
 3. A long search, if LLL runs out of budget.
 
-Below, all 1,167 survivors of $t = 11$–$13$ are checked on one 32-core node
+Below, all 1,167 survivors of $t = 11\text{–}13$ are checked on one 32-core node
 in under five minutes, shown at 8 times real speed.
 Every one came back with no valid polynomial.
 Details: [`TEST_RUNS.md`](docs/TEST_RUNS.md).
@@ -434,8 +434,8 @@ Details: [`TEST_RUNS.md`](docs/TEST_RUNS.md).
 
 | Region | What it shows |
 |:--|:--|
-| **Ridge** at $L = 4$–$7$ | Cost grows steeply with $t$. Essentially all remaining compute goes here. |
-| **Green plateau**, $t = 8$–$11$ | Cleared. |
+| **Ridge** at $L = 4\text{–}7$ | Cost grows steeply with $t$. Essentially all remaining compute goes here. |
+| **Green plateau**, $t = 8\text{–}11$ | Cleared. |
 | **Flat ✕ plain**, high $L$ | Excluded outright by the certified $L$-caps. |
 
 Small $L$ is cheap because the endpoint bounds bite, and large $L$ is excluded.
