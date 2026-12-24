@@ -503,11 +503,10 @@ the proof skip cells.
 
 ## What the dashboard shows
 
-A `#1` row under the normal one, for each t of the run (on a phone, just the t number).\
-A second run at the same time is
-`#2`, in its own color.
+A `TEST` row under the normal one, for each t of the run.\
+A second run at the same time is another `TEST` row, in its own color; the runs are `#1`, `#2` in their boxes below.
 
-Each run also has a Checkpoints box naming its t row (a Program or Watched box for those kinds), with what kind of test it is, its rows again,
+Each run also has a Checkpoints box naming its t row (a Program or Watched box for those kinds), with what kind of test it is, its rows again labelled `t=N`,
 the cells it is working on and its own event counts.\
 Point at `‹ about` left of
 the kind (or tap it) to read what is going on, what we will learn and what larger set of tests it
