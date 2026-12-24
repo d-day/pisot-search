@@ -96,7 +96,7 @@
   .orch-bar .orch-hold{color:var(--amber)}.orch-bar .orch-alert{color:var(--red)}
   .svc-card.offline { opacity: 0.55; }
   .cap-bar{height:5px;border-radius:3px;background:#1a2440;overflow:hidden;margin-top:4px}.cap-bar i{display:block;height:100%;background:#2ee6a8}.cap-bar i.near{background:#fbbf24}.cap-bar i.over{background:#f87171}
-  .found-banner{border:1px solid #22c55e;background:#0c2418;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:0.9rem}.found-banner.alarm{border-color:#f87171;background:#2a1020}.found-banner small{display:block;color:var(--muted);margin-top:2px}
+  .found-banner{border:1px solid #22c55e;background:#0c2418;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:0.9rem}.found-banner.alarm{border-color:#f87171;background:#2a1020}.found-banner small{display:block;color:var(--muted);margin-top:2px}.found-banner button{margin-top:6px;background:transparent;color:inherit;border:1px solid currentColor;border-radius:6px;padding:2px 10px;font:inherit;font-size:0.8rem;cursor:pointer}
   .copy-cell{float:right;background:transparent;border:1px solid #2a3a66;border-radius:6px;color:#c7d2fe;padding:2px 8px;font:inherit;font-size:11px;cursor:pointer}
   .svc-hdr {
     display: flex; justify-content: space-between; align-items: center;
@@ -191,6 +191,8 @@
     transition: all 0.15s ease;
   }
   .tab-btn.active { background: #1e3a5f; color: var(--text); }
+  a.tab-btn { display: inline-block; text-decoration: none; }
+  a.tab-btn:hover { color: var(--text); }
   .eta-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; font-variant-numeric: tabular-nums; }
   .eta-table th, .eta-table td { padding: 6px 6px; text-align: right; border-top: 1px solid rgba(30,42,74,0.6); }
   .eta-table th { color: var(--muted); font-weight: 600; border-top: none; font-size: 0.70rem; text-transform: uppercase; }
@@ -334,6 +336,9 @@
     </div>
     <div class="pills" style="align-items:center;">
       <div class="view-tabs">
+        <a class="tab-btn" href="https://github.com/d-day/pisot-search" target="_blank" rel="noopener noreferrer" title="Open the project on GitHub">GitHub ↗</a>
+      </div>
+      <div class="view-tabs">
         <button id="btnLive" class="tab-btn active" onclick="setView('live')">Live</button>
         <button id="btnBench" class="tab-btn" onclick="setView('bench')">Bench &amp; ETA</button>
       </div>
@@ -347,6 +352,9 @@
   </header>
 
   <div id="foundBanner" class="found-banner hidden" role="alert"></div>
+  <!-- Safety: filled when a provider was switched off while it was up and
+       running and the page switched it back on (unhideRunningProviders). -->
+  <div id="hiddenWarn" class="found-banner alarm hidden" role="alert"></div>
   <div id="viewLive">
 
   <!-- Combined Totals -->
@@ -633,16 +641,13 @@ const DEFAULT_AWS_LIST = [
 // nothing of it is drawn unless a run is going on it (runningLocal).
 const DEFAULT_LOCAL = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_local_pc.json';
 // Oracle (PROVIDER=oci) nodes: same status bucket. The card reads offline
-// until a node publishes. cluster/ops/clusters/oci-*.env.example name ORA-1 and
-// ORA-A1; cluster/ops/oci_burst.sh names the E5, E3 and Standard3 nodes
-// (status_oci_<family>_ad<N>.json, one per availability domain: the trial
+// until a node publishes. cluster/ops/oci_burst.sh names the E5, E3 and
+// Standard3 nodes (status_oci_<family>_ad<N>.json, one per availability domain: the trial
 // account has room for about one of each, so ad1 is listed).
 const DEFAULT_ORA_LIST = [
   { tag: 'ORA-E5', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_e5_ad1.json' },
   { tag: 'ORA-E3', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_e3_ad1.json' },
   { tag: 'ORA-S3', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_s3_ad1.json' },
-  { tag: 'ORA-1', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_prod.json' },
-  { tag: 'ORA-A1', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_free_a1.json' },
   // ORA-BIG: the one big node (oci_burst.sh with BURST_GROUP=big names it oci-big-1). The trial
   // allowance fits the ORA-SMALL group or this node, not both at once, so one of the two reads off.
   { tag: 'ORA-BIG', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_big_1.json' },
@@ -725,6 +730,75 @@ for (const p of PROVIDERS) {
   });
 }
 applyProviderSwitches();
+
+// Safety: a provider that is up and running is never left hidden. A hidden
+// provider still spends money, and nobody sees it. renderAll calls
+// unhideRunningProviders on every render, so a switch turned off while its
+// provider runs snaps back at once, and a provider that starts while hidden
+// is switched on when its feed goes live. A banner says which and why.
+// "Running" is a live feed, or a node the (fresh) orchestrator file lists as
+// running. The switch works again once the provider has stopped.
+// The name a provider switch shows (the Oracle boxes are ORA-SMALL and ORA-BIG).
+const providerName = k => ({ ora: 'ORA-SMALL', orb: 'ORA-BIG' })[k] || k.toUpperCase();
+const hiddenWarnings = new Map();  // provider key -> what showed it was running
+function orchRunning(o) {
+  const out = new Set();
+  if (!o || !Array.isArray(o.nodes)) return out;
+  const every = Math.max(30, Number(o.check_interval_sec) || 120);
+  const age = o.updated_ts ? Date.now() / 1000 - o.updated_ts : Infinity;
+  if (age > 5 * every) return out;  // an old file proves nothing
+  for (const n of o.nodes) {
+    if (n.state !== 'running') continue;
+    const k = String(n.provider || '').toLowerCase();
+    const key = PROVIDER_ALIASES[k] || k;
+    // Oracle nodes of the big group are named oci-big-<n> (oci_burst.sh, BURST_GROUP=big); the rest are ORA-SMALL.
+    out.add(key === 'ora' && /^oci-big-/.test(String(n.name || '')) ? 'orb' : key);
+  }
+  return out;
+}
+function renderHiddenWarning() {
+  const el = document.getElementById('hiddenWarn');
+  if (!el) return;
+  if (!hiddenWarnings.size) { el.className = 'found-banner alarm hidden'; el.innerHTML = ''; return; }
+  const names = [...hiddenWarnings.keys()].map(providerName);
+  el.className = 'found-banner alarm';
+  el.innerHTML = `<b>⚠ ${names.join(', ')} ${names.length > 1 ? 'were' : 'was'} hidden while running: switched back on.</b>` +
+    `<small>${[...hiddenWarnings].map(([k, why]) => `${providerName(k)}: ${why}`).join(' · ')}. ` +
+    `A running node costs money whether or not it is shown, so a running provider cannot stay hidden. ` +
+    `Switch it off again once it has stopped.</small><button type="button" data-dismiss-warn>Dismiss</button>`;
+}
+{
+  const warn = document.getElementById('hiddenWarn');
+  if (warn) warn.addEventListener('click', e => {
+    if (e.target && e.target.closest && e.target.closest('[data-dismiss-warn]')) {
+      hiddenWarnings.clear();
+      renderHiddenWarning();
+    }
+  });
+}
+// feeds: the feed each provider's card draws (null when it has none; the
+// local one only while a run is going on that PC).
+function unhideRunningProviders(feeds, orch) {
+  const byOrch = orchRunning(orch);
+  let changed = false;
+  for (const p of PROVIDERS) {
+    if (providerOn(p.key)) continue;
+    const d = feeds[p.key];
+    const live = isLive(d);
+    if (!live && !byOrch.has(p.key)) continue;
+    disabledProviders.delete(p.key);
+    hiddenWarnings.set(p.key, live ? runningText(p.key, d) : 'the orchestrator lists it as running');
+    changed = true;
+  }
+  if (!changed) return;
+  // ?disable=... is for one visit only; do not write it down.
+  if (params.get('disable') == null) {
+    try { localStorage.setItem('pisotDisabledProviders',
+      JSON.stringify([...disabledProviders])); } catch (e) {}
+  }
+  renderHiddenWarning();
+  if (typeof console !== 'undefined') console.warn('Switched on again, it was hidden while running:', [...hiddenWarnings.keys()].join(', '));
+}
 // Watchers publish every 1s; poll at the same cadence. ?ms=N overrides,
 // with a 1000ms floor.
 const POLL_MS = Math.max(1000, parseInt(params.get('ms') || '1000', 10));
@@ -1045,7 +1119,7 @@ function billedSummary(summary) {
     : `${p.label} $${p.total.toFixed(2)}` + (p.cap ? ` / $${p.cap.toFixed(0)}` : '') +
       (p.state === 'stale' ? ` (stale since ${shortDay(p.through)})` : '');
   const title = ['Billed by the clouds, before credits, UTC days. Bills run up to a day behind.',
-    'AWS covers the whole AWS account, not only these nodes.',
+    'AWS covers the whole AWS account, and Oracle the whole tenancy, not only these nodes.',
     ...parts.map(p => text(p) + (p.has ? ` · through ${shortDay(p.through)}` : '') + (p.error ? ` · ${p.error}` : ''))
   ].join('\n');
   return { total, asOf, parts, text, title,
@@ -1100,13 +1174,14 @@ function renderServiceCard(prefix, d) {
   const sesUsd = d.est_usd || 0;
   document.getElementById(p + 'Cost').textContent = '$' + cumUsd.toFixed(2);
   const elStr = d.cum_elapsed_sec != null ? fmtDur(d.cum_elapsed_sec) : (d.elapsed_sec != null ? fmtDur(d.elapsed_sec) : '—');
-  const billedHere = billedNow && billedNow.byKey[p] && billedNow.byKey[p].has ? billedNow.byKey[p] : null;
+  const billedKey = p === 'ora' ? 'oci' : p;   // the Oracle column's bill is the cloud called oci
+  const billedHere = billedNow && billedNow.byKey[billedKey] && billedNow.byKey[billedKey].has ? billedNow.byKey[billedKey] : null;
   const elapsedEl = document.getElementById(p + 'Elapsed');
   elapsedEl.textContent = (billedHere ? `billed $${billedHere.total.toFixed(2)} · ` : '') +
     ((d.cum_usd != null && Math.abs(cumUsd - sesUsd) > 0.005) ? `ses $${sesUsd.toFixed(2)} · ${elStr}` : elStr);
   elapsedEl.title = billedHere
     ? `Run Cost is modelled. ${billedNow.text(billedHere)}, billed through ${shortDay(billedHere.through)}, before credits` +
-      (p === 'aws' ? ' (whole AWS account)' : '')
+      (p === 'aws' ? ' (whole AWS account)' : p === 'ora' ? ' (whole Oracle tenancy)' : '')
     : '';
   // Per-service budget cap: rendered only when the feed carries a real
   // cap (watch_status budget_cap_usd from PISOT_SERVICE_BUDGET_USD).
@@ -1441,6 +1516,9 @@ function checkpointRows(tasks, program = false) {
 }
 function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   const local = runningLocal(localFeed);
+  // Totals, the heat map and the task list use every Oracle node; the two boxes show their own group.
+  const oraGroups = (ora && ora._groups) || { small: ora, big: null };
+  unhideRunningProviders({ gcp, aws, ora: oraGroups.small, orb: oraGroups.big, local }, orch);  // before any switch is applied
   // The LOC column always stands (dimmed when the PC is idle); the rest of
   // the PC's marks appear only while a run is going on it.
   for (const id of ['pillLocal', 'legLocalItem', 'heatLegLocal'])
@@ -1451,8 +1529,6 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   renderServiceCard('Gcp', gcp);
   document.getElementById('gcpNodesRow').innerHTML = nodePill('gcp', 'C1', gcp);
   renderServiceCard('Aws', aws);
-  // Totals, the heat map and the task list use every Oracle node; the two boxes show their own group.
-  const oraGroups = (ora && ora._groups) || { small: ora, big: null };
   renderServiceCard('Ora', oraGroups.small);
   renderServiceCard('Orb', oraGroups.big);
   renderServiceCard('Local', local);
@@ -1718,7 +1794,6 @@ const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
   'LOCAL':{name:'LOCAL',cls:'active-local',color:'#a78bfa'},
   // Oracle: one rose family, each burst node its own shade so a marker and its cells
   // can be told apart from the others (E5 rose, E3 fuchsia, Standard3 crimson).
-  // ORA-1 and ORA-A1 are example nodes nobody deploys: they keep the plain rose.
   ...Object.fromEntries(DEFAULT_ORA_LIST.map(x => [x.tag, { name: x.tag, ...(ORA_MARK[x.tag] || ORA_MARK['ORA-E5']) }])) };
 // One status marker per node, in this order. A marker is drawn only while its node
 // is live (heatLiveTags), so the row shows what is working now, not what could.

@@ -50,7 +50,7 @@ def test_four_columns():
     assert html.index('id="orchBar"') < order[0], 'orchestrator bar sits above the columns'
     assert 'repeat(var(--svc-cols, 4), minmax(0, 1fr))' in html  # 4 by default; fewer when a provider is switched off
     assert 'class="card svc-card local offline hidden"' not in html, 'LOC always stands'
-    assert '/status_oci_prod.json' in html and '/status_orchestrator.json' in html
+    assert '/status_orchestrator.json' in html
     # No buttons on the orchestrator bar (actions need sign-in; not built yet).
     bar = re.search(r'<section id="orchBar".*?</section>', html, re.S).group(0)
     assert '<button' not in bar and 'onclick' not in bar
@@ -72,7 +72,7 @@ def test_cards_and_bar():
             'spend_usd': 12.345, 'budget_usd': 80, 'alerts': []}
     pages = tr.render(
         {'now': NOW, 'gcp': gcp},
-        {'now': NOW, 'gcp': gcp, 'ora': {'ORA-1': ora}, 'orch': orch},
+        {'now': NOW, 'gcp': gcp, 'ora': {'ORA-E5': ora}, 'orch': orch},
         {'now': NOW + 3_600_000, 'gcp': gcp, 'orch': orch},
         {'now': NOW, 'gcp': gcp, 'orch': dict(orch, alerts=['aws-east1: 3 failed restarts'])})
     if pages is None:
@@ -84,14 +84,14 @@ def test_cards_and_bar():
     assert c['Done'] == '1.23k' and c['SurvSub'] == '0 valid · 199k dead', c
     # Missing ORA feed and idle PC: both columns stand, dimmed.
     assert plain['cards']['ora']['offline'] and plain['cards']['local']['offline']
-    assert plain['cards']['ora']['Host'] == '0 of 5 running (0 vCPUs)'
-    assert 'ORA-1' not in plain['status']['host'] and 'ORA-SMALL: ' not in plain['status']['host'] and 'ORA-BIG: ' not in plain['status']['host']
+    assert plain['cards']['ora']['Host'] == '0 of 3 running (0 vCPUs)'
+    assert 'ORA-E5' not in plain['status']['host'] and 'ORA-SMALL: ' not in plain['status']['host'] and 'ORA-BIG: ' not in plain['status']['host']
     assert plain['orch']['html'].startswith('not set up') and plain['orch']['cls'] == []
 
     o = full['cards']['ora']
-    assert not o['offline'] and o['Host'] == '1 of 5 running (16 vCPUs)', o
-    assert o['Surv'] == '201k / 199k☠' and o['Cost'] == '$0.25' and '1 16c 90%' in o['NodesRow'], o
-    assert 'ORA-SMALL: 1 of 5 running' in full['status']['host']  # ORA-BIG has no feed here, so no line
+    assert not o['offline'] and o['Host'] == '1 of 3 running (16 vCPUs)', o
+    assert o['Surv'] == '201k / 199k☠' and o['Cost'] == '$0.25' and 'E5 16c 90%' in o['NodesRow'], o
+    assert 'ORA-SMALL: 1 of 3 running' in full['status']['host']  # ORA-BIG has no feed here, so no line
     assert 'svc-tag ora' in full['active'], 'Oracle work is listed with its own tag'
     assert full['kpi']['speed'] == '4.00M/s'
     row = tr._rows(full, False)[12]
@@ -109,16 +109,6 @@ def test_cards_and_bar():
           'live / stale / alert / not set up')
 
 
-def test_feed_names_match_the_ops_examples():
-    with open(HTML, encoding='utf-8') as f:
-        html = f.read()
-    for name, feed in (('oci-prod', 'status_oci_prod.json'), ('oci-free-a1', 'status_oci_free_a1.json')):
-        assert f'/{feed}' in html, feed
-        with open(os.path.join(tr.REPO, 'cluster', 'ops', 'clusters', f'{name}.env.example')) as f:
-            assert f'/{feed}\n' in f.read(), name
-    print('[ok] the Oracle example cluster files publish to the objects the ORA column reads')
-
-
 def test_oracle_burst_nodes_have_pills():
     """The burst script publishes status_oci_<family>_ad<N>.json; the ORA column lists the first of each."""
     with open(HTML, encoding='utf-8') as f:
@@ -126,14 +116,25 @@ def test_oracle_burst_nodes_have_pills():
     for tag, feed in (('ORA-E5', 'status_oci_e5_ad1.json'), ('ORA-E3', 'status_oci_e3_ad1.json'),
                       ('ORA-S3', 'status_oci_s3_ad1.json')):
         assert f"{{ tag: '{tag}', url: " in html and f'/{feed}' in html, tag
-    assert "tag: 'ORA-1'" in html and "tag: 'ORA-A1'" in html, 'the two example nodes stay'
+    assert "tag: 'ORA-1'" not in html and "tag: 'ORA-A1'" not in html, 'no node that does not exist'
+    assert html.count("{ tag: 'ORA-") == 4, 'exactly the three burst nodes and the big node'
+    assert "{ tag: 'ORA-BIG', url: " in html and '/status_oci_big_1.json' in html
     print('[ok] the ORA column has a pill for the E5, E3 and Standard3 burst nodes')
+
+
+def test_github_button():
+    with open(HTML, encoding='utf-8') as f:
+        html = f.read()
+    head = html[html.index('<header>'):html.index('</header>')]
+    assert 'href="https://github.com/d-day/pisot-search"' in head, 'GitHub button in the header'
+    assert 'rel="noopener noreferrer"' in head and 'target="_blank"' in head
+    print('[ok] the header has a button to the GitHub repository')
 
 
 if __name__ == '__main__':
     test_short_counts()
+    test_github_button()
     test_four_columns()
     test_cards_and_bar()
-    test_feed_names_match_the_ops_examples()
     test_oracle_burst_nodes_have_pills()
     print('all compact dashboard checks passed')
