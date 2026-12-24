@@ -18,13 +18,15 @@ def job(a):
     if os.path.exists(jobfile): os.remove(jobfile)
     if os.path.exists(resfile):
         return json.load(open(resfile))
-    # the binary died: nothing is decided for this chunk
+    # the binary died: nothing is decided for this chunk, and its certificate file may end in a cut-off line
+    rsbin.drop_partial(os.path.join(outdir, name + '.jsonl'))
     res = dict(name=name, t=t, case=case, L=L, n=len(Qs), counts={'error': len(Qs)}, records=0, sec=round(time.time() - t0, 1),
                not_killed=[['error: %s' % (err or 'certsearch wrote no result'), Q] for Q in Qs])
     rsbin.save(resfile, res)
     return res
 
 if __name__ == '__main__':
+    print(rsbin.describe(), flush=True)
     src, outdir, nproc = sys.argv[2], sys.argv[3], int(sys.argv[4])
     groups = [tuple(g for g in part.split(',') if g and g != '-') for part in sys.argv[5].split(';')]
     tmin, tmax = (int(sys.argv[6]), int(sys.argv[7])) if len(sys.argv) > 7 else (9, 13)
