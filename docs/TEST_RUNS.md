@@ -560,6 +560,30 @@ Where the page does not follow these rules yet:
 
 * **Wording in a program run's cell detail:** the line under the grid counts `subtasks`, where the task list says `steps`.
 
+### The kinds of run
+
+This table lists every kind of run, how it is started and which marks the dashboard draws for it.\
+It is here so that you can see at a glance which kinds differ, and so that a new kind has a row to add.\
+The marks are the ones in "The shared visuals" above; the page takes them from `RUN_MARKS`, and a run can also say them itself (`shows`).
+
+| Kind | Started with | `work` in `run.json` | Node marks | Event counts | Frozen mark | Survivor marks |
+|---|---|---|---|---|---|---|
+| Search test run (smoke, benchmark, verification, ETA sample) | `test.sh ... start --t ...`, `job.py start ... --alone` | none | yes | yes | yes | yes |
+| Checker run on known survivors | `test.sh ... --survivors`, `job.py start ... --survivors` | `survivors` | yes | yes | yes | yes |
+| Certificate check | `test.sh ... --certs` | `certs` | yes | yes | no | yes |
+| Recheck of saved certificates | `test.sh ... --recheck` | `recheck` | yes | yes | no | yes |
+| Power-on self-test (POST) | the node itself, at power-on (`PISOT_POST`) | none | yes | yes | yes | yes |
+| Program run (gate, bench, parity, fin) | `job.py start ... --program ... --code ...` | `program` | no | no | no | no |
+
+* **Node marks:** the marks for the nodes, beside each row of the grid.
+* **Event counts:** the claim, steal and split counts under the run's box.
+* **Frozen mark:** 🧊 on a task whose count has not moved.
+* **Survivor marks:** the survivor and pisot marks on a task row.
+* **A kind with no `work`** is drawn as a search.\
+  A new kind should write its own `work`, so that it gets its own row here and in `RUN_MARKS`.
+* **Which command starts which kind is uneven:** `test.sh` has no `--program`, and `job.py` has no `--certs` or `--recheck`.\
+  That is how the commands are today, not a rule.
+
 ### The local PC
 
 The local node is drawn as `LOCAL`, in violet, with its own card, sparkline and event marker.
