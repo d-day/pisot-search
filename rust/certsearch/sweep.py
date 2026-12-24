@@ -3,8 +3,9 @@
 
   python3 sweep.py validate SHARD                       check a shard file and list its cells; runs nothing
   python3 sweep.py prepare OUT --shard SHARD --engine rust|python [--search BIN] [--rs-dir DIR]
+                           [--check-engine rust|python] [--check BIN] [--allow-repin]
   python3 sweep.py cell OUT --cell N [--workers W] [--budget-min M|none]
-  python3 sweep.py check OUT [--workers W]
+  python3 sweep.py check OUT [--workers W] [--stall-min M]
 
 `fin` (fin.py) retries the survivors of one finished t=14 search with fixed polynomial sets.  This suite searches what a
 shard file names, for any t, in the file's order, with the drivers of gen/ (python) or rust/certsearch/drivers (rust):
@@ -45,9 +46,18 @@ sweep.json (the settings of prepare), cells/<id>/ (the drivers' own files), and 
 binary and its sha256, the CERTSEARCH_* switches, the numpy and scipy versions, the sha256 of the shard file, of the
 windows file and of certify2.py.
 
-`check` runs recheck.py (certify2.py: exact rationals, outward-rounded intervals, series tail bounds) over every folder
-of certificate files under cells/, and writes recheck.json in each folder and OUT/sweep/recheck.json.  It checks
-certificates only: no claim is made here, so none is checked.
+`check` re-checks every certificate file under cells/ exactly, and writes recheck.json in each folder and
+OUT/sweep/recheck.json.  It checks certificates only: no claim is made here, so none is checked.  Its engine is chosen at
+prepare (--check-engine):
+  rust (default)  rust/certcheck-fast (--check BIN, pinned to its sha256 at prepare) in CERTCHECK_MODE=both, with all
+                  workers, on flat views of the files (OUT/sweep/check_view/set<k>/: links, never copies; level-2 sets
+                  k >= 2 get a view each, because the driver gives every set the same file names).  It fails on an exit
+                  status other than 0, a failed certificate, a disagreement of the fast path and the exact function, an
+                  unusable record, a missing or doubled summary line, groups other than the view's, and fewer
+                  certificates than the result files imply.  Two folders that give one view the same file name fail
+                  closed before anything runs.
+  python          recheck.py (certify2.py: exact rationals, outward-rounded intervals, series tail bounds), on up to
+                  --workers folders at once, with a watchdog per folder (--stall-min).
 
 Every step prints its own last line `SWEEP OK: ...` or `SWEEP FAILED: ...`.  Exit status: 0 OK, 1 failed, and for `cell`
 also 10 (EXIT_PARTIAL: stopped or skipped by the time budget; no cell.json, so not finished) and 11 (EXIT_UNDECIDED:
@@ -95,6 +105,9 @@ SUFFIX = 'w'                    # T14CUTS_SUFFIX of the push of a root cell (fin
 EXIT_PARTIAL = 10              # a cell the time budget stopped or skipped: not finished (the suite gives it no row)
 EXIT_UNDECIDED = 11            # a cell the drivers finished, with jobs that decided nothing (node limit, retry error)
 PUSH_RE = re.compile(r'^DONE push: (\d+) of (\d+) excluded', re.M)
+CHECK_ENGINES = ('rust', 'python')      # the exact re-check: rust/certcheck-fast (default) or recheck.py (certify2.py)
+CHECK_CRATE = 'certcheck-fast'          # the crate with CERTCHECK_MODE (rust/build.sh builds it, as for certcheck_run.py)
+CHECK_MODE = 'both'                     # the fast path and the exact function on every record; any disagreement fails
 
 
 class ShardError(ValueError):
@@ -367,11 +380,15 @@ def now_utc():
     return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
 
 
-def prepare(out, shard, engine, search, rs_dir=None, allow_repin=False):
+def prepare(out, shard, engine, search, rs_dir=None, allow_repin=False, check_engine='rust', check=None):
     if engine not in ENGINES:
         return say(False, '--engine must be rust or python, not %r' % engine)
     if engine == 'rust' and not (search and os.path.isfile(search)):
         return say(False, 'the rust engine needs --search BIN (an existing certsearch binary)')
+    if check_engine not in CHECK_ENGINES:
+        return say(False, '--check-engine must be rust or python, not %r' % check_engine)
+    if check and not os.path.isfile(check):
+        return say(False, '--check %s: no such file (the certcheck-fast binary)' % check)
     try:
         doc, cells = load_shard(shard)
     except ShardError as ex:
@@ -424,7 +441,8 @@ def prepare(out, shard, engine, search, rs_dir=None, allow_repin=False):
         win_sha = fin.sha256(wp)
     cfg = dict(engine=engine, search=os.path.abspath(search) if search else None, search_sha256=fin.sha256(search) if search else None,
                rs_dir=os.path.abspath(rs_dir or RS), shard=os.path.abspath(shard), shard_sha256=shard_sha, windows_sha256=win_sha,
-               checker_sha256=fin.sha256(os.path.join(L, 'certify2.py')), cells=cells, commit=commit)
+               checker_sha256=fin.sha256(os.path.join(L, 'certify2.py')), cells=cells, commit=commit,
+               check_engine=check_engine, check=os.path.abspath(check) if check else None, check_sha256=fin.sha256(check) if check else None)
     # fail closed: an engine that cannot be used stops here, before any cell has run (and before sweep.json changes)
     env = engine_env(cfg, cells[0]['t'])
     p = subprocess.run([sys.executable, os.path.join(GEN, 'engine.py'), 'check'], env=env, capture_output=True, text=True)
@@ -445,6 +463,10 @@ def prepare(out, shard, engine, search, rs_dir=None, allow_repin=False):
         elif (old.get('search'), old.get('rs_dir')) != (cfg['search'], cfg['rs_dir']):
             print('MOVED: the same binary (sha256 %s) is now at %s, the drivers in %s' % (cfg['search_sha256'], cfg['search'], cfg['rs_dir']),
                   flush=True)
+        if (old.get('check_engine'), old.get('check_sha256')) != (check_engine, cfg['check_sha256']):
+            print('CHECKER: the exact re-check is now engine %s with %s (sha256 %s); before: %s %s. The check runs once, after '
+                  'every cell, and its recheck.json names what ran' % (check_engine, cfg['check'], cfg['check_sha256'],
+                                                                       old.get('check_engine'), old.get('check_sha256')), flush=True)
         old_commit = old['commit'] if 'commit' in old else old_pins.get('commit')
         if old_commit != commit:
             print('RE-PINNED (--allow-repin): the commit changed since the last start (%r -> %r); cells finished under the old '
@@ -460,15 +482,17 @@ def prepare(out, shard, engine, search, rs_dir=None, allow_repin=False):
                 binary=dict(path=cfg['search'], sha256=cfg['search_sha256']) if engine == 'rust' else None,
                 binary_history=history if engine == 'rust' else [],
                 driver_dir=cfg['rs_dir'] if engine == 'rust' else GEN,
-                certify2_sha256=cfg['checker_sha256'], shard_sha256=shard_sha, windows_sha256=win_sha,
+                certify2_sha256=cfg['checker_sha256'], shard_sha256=shard_sha, windows_sha256=win_sha, check_engine=check_engine,
+                certcheck=dict(path=cfg['check'], sha256=cfg['check_sha256'], crate=CHECK_CRATE, mode=CHECK_MODE) if check else None,
                 switches=dict(passed_to_the_search=switches(env), removed_from_the_runner=switches(os.environ)),
                 settings=fin.settings(env), python=sys.version.split()[0], numpy=version_of('numpy'), scipy=version_of('scipy'),
                 maxnodes=dict(root=MAXNODES_ROOT, push=MAXNODES_PUSH, level2_default=MAXNODES_L2), push_suffix=SUFFIX,
                 cells=len(cells))
     write_json(pins_path, pins)
     print('settings: %s' % (fin.settings(env) or 'none set'), flush=True)
-    return say(True, '%d cells; engine %s; shard sha256 %s; checker certify2.py sha256 %s; pins in %s' % (
-        len(cells), engine, shard_sha, cfg['checker_sha256'], pins_path))
+    return say(True, '%d cells; engine %s; shard sha256 %s; checker certify2.py sha256 %s; check engine %s%s; pins in %s' % (
+        len(cells), engine, shard_sha, cfg['checker_sha256'], check_engine,
+        ' (%s sha256 %s)' % (CHECK_CRATE, cfg['check_sha256']) if check else '', pins_path))
 
 
 # ---------------------------------------------------------------- one cell
@@ -605,8 +629,8 @@ def note_binary(d, cfg):
 
 
 def run_report(out):
-    """What summary.json and stages.json add for a sweep: the cells made by more than one binary (`repinned`), and the
-    binaries and commits of the whole run in order (pins.json)."""
+    """What summary.json and stages.json add for a sweep: the cells made by more than one binary (`repinned`), the
+    binaries and commits of the whole run in order, and the checkers with their sha256 (pins.json)."""
     pins = read_pins(out)
     try:
         cells = load_cfg(out)['cells']
@@ -628,7 +652,9 @@ def run_report(out):
         if len(shas) > 1:
             repinned.append(dict(cell=c['id'], binaries=shas, finished=finished))
     return dict(repinned=repinned, binary_history=[h.get('sha256') for h in pins.get('binary_history') or []],
-                commit_history=[h.get('commit') for h in pins.get('commit_history') or []])
+                commit_history=[h.get('commit') for h in pins.get('commit_history') or []],
+                checkers=dict(certify2_sha256=pins.get('certify2_sha256'), check_engine=pins.get('check_engine'),
+                              certcheck=pins.get('certcheck')))
 
 
 class Budget:
@@ -899,7 +925,226 @@ def run_check(out, workers, stall_min=STALL_MIN):
     folders = certificate_folders(out)
     if not folders:
         return say(False, 'no certificate files under %s' % os.path.join(base(out), 'cells'))
+    # a folder prepared before the option existed was checked with recheck.py
+    if (cfg.get('check_engine') or 'python') == 'rust':
+        return check_rust(out, cfg, folders, max(1, workers), finished, unfinished)
     return check_python(out, cfg, folders, max(1, workers), finished, unfinished, stall_min)
+
+
+# ---------------------------------------------------------------- the exact re-check with rust/certcheck-fast
+
+class CheckError(Exception):
+    pass
+
+
+CELL_FILE_RE = re.compile(r'(?:root|fb|l2)_t(\d+)_(A0|A1|B0|B1)_L(\d+)_m(\d+)_')
+SUMMARY_RE = re.compile(r'^groups (\d+); certificates: (\d+) checked, (\d+) failed; root claims: (\d+) checked, (\d+) uncovered; '
+                        r'leaf claims: (\d+) checked, (\d+) uncovered$', re.M)
+FAST_RE = re.compile(r'^fast path: (\d+) accepted, (\d+) left to the exact function; disagreements \(CERTCHECK_MODE=both\): (\d+);', re.M)
+UNUSABLE_RE = re.compile(r'; unusable records: (\d+);', re.M)
+PASSED_LINE = 'RESULT: all certificates passed, all claims covered'
+
+
+def group_of(name):
+    """The group certcheck puts a file in (its cell_of_name): 'cell T CASE L MASK', 'file NAME', or None for a claims
+    file (its records join the groups of their own cells)."""
+    m = CELL_FILE_RE.match(name)
+    if m:
+        return 'cell %d %s %d %d' % (int(m.group(1)), m.group(2), int(m.group(3)), int(m.group(4)))
+    return None if name.startswith('claims') else 'file %s' % name
+
+
+def view_slot(folder):
+    """Which flat view a folder of a cell goes to: root/ and l2/ to view 1, l2_set<k>/ to view k (the level-2 driver gives
+    the files of every set the same names, so the sets cannot share one flat folder)."""
+    sub = os.path.basename(folder)
+    if sub in ('root', 'l2'):
+        return 1
+    m = re.fullmatch(r'l2_set([0-9]+)', sub)
+    if m and int(m.group(1)) >= 2:
+        return int(m.group(1))
+    raise CheckError('%s: a folder of certificates the sweep does not make (root, l2 or l2_set<k>): refused' % folder)
+
+
+def build_views(out, folders):
+    """certcheck reads one flat folder. The flat views are OUT/sweep/check_view/set<k>/: a symbolic link (or, where links
+    cannot be made, a hard link) per certificate file, never a copy. Built afresh at every check. Two folders that give the
+    same file name to one view fail closed. Returns {k: (view folder, {file name: (folder, path)})}."""
+    root = os.path.join(base(out), 'check_view')
+    shutil.rmtree(root, ignore_errors=True)
+    if os.path.lexists(root):
+        raise CheckError('%s cannot be emptied' % root)
+    plan = {}
+    for f in folders:
+        k = view_slot(f)
+        for path in sorted(glob.glob(os.path.join(f, '*.jsonl')) + glob.glob(os.path.join(f, '*.jsonl.gz'))):
+            name = os.path.basename(path)
+            have = plan.setdefault(k, {})
+            if name in have:
+                raise CheckError('two folders give the file name %s to one flat view: %s and %s; refused, nothing was checked' % (
+                    name, os.path.relpath(have[name][0], base(out)), os.path.relpath(f, base(out))))
+            have[name] = (f, os.path.abspath(path))
+    views = {}
+    for k, files in sorted(plan.items()):
+        d = os.path.join(root, 'set%d' % k)
+        os.makedirs(d)
+        for name, (_f, path) in files.items():
+            try:
+                os.symlink(path, os.path.join(d, name))
+            except OSError:
+                try:
+                    os.link(path, os.path.join(d, name))
+                except OSError as ex:
+                    raise CheckError('cannot link %s into %s (no copy is made): %r' % (path, d, ex))
+        views[k] = (d, files)
+    return views
+
+
+def read_certcheck(rc, text, planned):
+    """What one certcheck run says, and every reason it does not pass: (facts, problems). planned: the groups the view
+    must hold. Strict on purpose: the exit status, the summary line (exactly one), the fast-path line of mode both (no
+    disagreement, no FASTBUG line), no unusable record, the RESULT line, and a CERTCHECK_GROUP line for exactly the
+    planned groups whose certificates add up to the summary's."""
+    problems = []
+    facts = dict(rc=rc)
+    if rc != 0:
+        problems.append('exit %s' % rc)
+    summ = SUMMARY_RE.findall(text)
+    if len(summ) != 1:
+        problems.append('%d summary lines (one expected)' % len(summ))
+    else:
+        g, n, f, c, u, lc, lu = (int(x) for x in summ[0])
+        facts.update(groups=g, certificates=n, failed=f, claims=c, uncovered=u, leaf_claims=lc, leaf_uncovered=lu)
+        if f:
+            problems.append('%d certificates failed' % f)
+        if u or lu:
+            problems.append('claims uncovered: %d root, %d leaf' % (u, lu))
+        if g != len(planned):
+            problems.append('%d groups checked, %d in the view' % (g, len(planned)))
+    fast = FAST_RE.findall(text)
+    if len(fast) != 1:
+        problems.append('%d fast-path lines (one expected)' % len(fast))
+    else:
+        acc, left, dis = (int(x) for x in fast[0])
+        facts['fast_path'] = dict(accepted=acc, left_to_exact=left, disagreements=dis)
+        if dis:
+            problems.append('%d disagreements between the fast path and the exact function' % dis)
+    bugs = [l for l in text.splitlines() if l.startswith('FASTBUG')]
+    facts['fastbug_lines'] = len(bugs)
+    if bugs:
+        problems.append('%d FASTBUG lines, e.g. %s' % (len(bugs), bugs[0][:120]))
+    unusable = UNUSABLE_RE.findall(text)
+    facts['unusable_records'] = int(unusable[0]) if len(unusable) == 1 else None
+    if len(unusable) != 1 or int(unusable[0]):
+        problems.append('unusable records: %s' % (unusable or 'line not found'))
+    if 'CLAIMS WITHOUT CERTIFICATE FILES' in text:
+        problems.append('claims without certificate files')
+    if PASSED_LINE not in text.splitlines():
+        problems.append('no line %r' % PASSED_LINE)
+    listed, groups = None, {}
+    for line in text.splitlines():
+        try:
+            if line.startswith('CERTCHECK_GROUPS '):
+                listed = [g['name'] for g in json.loads(line.split(' ', 1)[1])['groups']]
+            elif line.startswith('CERTCHECK_GROUP '):
+                g = json.loads(line.split(' ', 1)[1])
+                groups[g['name']] = g
+        except (ValueError, KeyError, TypeError):
+            problems.append('a progress line cannot be read: %s' % line[:120])
+    facts['group_lines'] = groups
+    if listed is None or sorted(listed) != sorted(planned):
+        problems.append('certcheck listed groups %s, the view holds %s' % (
+            None if listed is None else sorted(listed)[:4], sorted(planned)[:4]))
+    if sorted(groups) != sorted(planned):
+        problems.append('groups without a result line: %s' % sorted(set(planned) - set(groups))[:4])
+    bad = sorted(n for n, g in groups.items() if g.get('failed'))
+    if bad:
+        problems.append('groups failed: %s' % ', '.join(bad[:4]))
+    if 'certificates' in facts and sum(int(g.get('certs') or 0) for g in groups.values()) != facts['certificates']:
+        problems.append('the group lines add up to %d certificates, the summary says %d' % (
+            sum(int(g.get('certs') or 0) for g in groups.values()), facts['certificates']))
+    return facts, problems
+
+
+def check_rust(out, cfg, folders, workers, finished, unfinished):
+    binpath, pin = cfg.get('check'), cfg.get('check_sha256')
+    if not binpath or not os.path.isfile(binpath):
+        return say(False, 'the rust check engine needs the %s binary pinned by prepare (--check BIN); there is none at %r' % (
+            CHECK_CRATE, binpath))
+    now = fin.sha256(binpath)
+    if now != pin:
+        return say(False, '%s was replaced since prepare (sha256 %s, pinned %s): not run' % (binpath, now, pin))
+    try:
+        views = build_views(out, folders)
+    except CheckError as ex:
+        return say(False, str(ex))
+    env = dict(os.environ, CERTCHECK_MODE=CHECK_MODE, CERTCHECK_PROGRESS='1')
+    for k in ('CERTCHECK_SKIP', 'CERTCHECK_WORST_START'):      # nothing may be skipped, nothing carried over
+        env.pop(k, None)
+    bad, runs_, total = [], {}, dict(certificates=0, failed=0, claims=0, uncovered=0, leaf_uncovered=0, accepted=0, left_to_exact=0,
+                                     disagreements=0)
+    for k, (d, files) in sorted(views.items()):
+        planned = sorted({g for g in map(group_of, files) if g})
+        print('certcheck (%s, mode %s) on %s: %d files, %d groups, %d threads' % (CHECK_CRATE, CHECK_MODE, d, len(files), len(planned),
+                                                                                 workers), flush=True)
+        rc, text, _cut = fin.run_logged([binpath, d, str(workers)], env)
+        facts, problems = read_certcheck(rc, text, planned)
+        runs_[k] = (facts, problems)
+        for key in ('certificates', 'failed', 'claims', 'uncovered', 'leaf_uncovered'):
+            total[key] += int(facts.get(key) or 0)
+        for key in ('accepted', 'left_to_exact', 'disagreements'):
+            total[key] += int((facts.get('fast_path') or {}).get(key) or 0)
+        if problems:
+            bad.append('view set%d: %s' % (k, '; '.join(problems[:4])))
+    # per folder: the counts of the groups that hold only its files (certcheck reports per group, and one group can
+    # gather the files of several cells: then the folder has no counts of its own, and only the total is checked)
+    owners = {}
+    for k, (_d, files) in views.items():
+        for name, (f, _p) in files.items():
+            owners.setdefault((k, group_of(name)), set()).add(f)
+    expected_all = 0
+    for f in folders:
+        k = view_slot(f)
+        facts, problems = runs_[k]
+        names = [n for n, (g, _p) in views[k][1].items() if g == f]
+        mine = sorted({group_of(n) for n in names})
+        own = None not in mine and all(owners[(k, g)] == {f} for g in mine)
+        expect = expected_certificates(f)
+        expected_all += expect
+        verdict = dict(engine='rust', mode=CHECK_MODE, rc=facts.get('rc'), certcheck_sha256=pin, view='set%d' % k, files=len(names),
+                       groups=mine, counts_of_its_own=own, at_least_expected=expect, view_problems=problems, note=NO_CLAIMS)
+        rel = os.path.relpath(f, base(out))
+        if own:
+            lines = [facts['group_lines'].get(g) or {} for g in mine]
+            verdict.update(certificates=sum(int(x.get('certs') or 0) for x in lines),
+                           failed=sum(int(x.get('certs_failed') or 0) for x in lines),
+                           claims=sum(int(x.get('claims') or 0) for x in lines),
+                           uncovered=sum(int(x.get('claims_uncovered') or 0) for x in lines),
+                           leaf_uncovered=sum(int(x.get('leaf_claims_uncovered') or 0) for x in lines))
+            if verdict['certificates'] < expect:
+                bad.append('%s: %d certificates checked, but the result files imply at least %d' % (rel, verdict['certificates'], expect))
+        else:
+            verdict['certificates'] = None
+            verdict['why_no_counts'] = 'a group of certcheck holds files of other folders too (or a claims file): see the total'
+        write_json(os.path.join(f, 'recheck.json'), verdict)
+    if total['certificates'] < expected_all:
+        bad.append('%d certificates checked in all, but the result files imply at least %d' % (total['certificates'], expected_all))
+    if unfinished:
+        bad.append('cells not finished, so not covered: %s' % ', '.join(unfinished[:5]))
+    rec = dict(engine='rust', mode=CHECK_MODE, certcheck=dict(path=binpath, sha256=pin, crate=CHECK_CRATE), folders=len(folders),
+               views={'set%d' % k: dict(folder=d, files=len(files), rc=runs_[k][0].get('rc'), problems=runs_[k][1],
+                                        fast_path=runs_[k][0].get('fast_path'), groups=runs_[k][0].get('groups'))
+                      for k, (d, files) in views.items()},
+               failed_folders=bad, cells_covered=finished, cells_not_finished=unfinished, note=NO_CLAIMS,
+               claims_note='certcheck counts "uncovered" for claim records only; this run writes none, so 0 claims and 0 '
+                           'uncovered is what a pass looks like here, and "all claims covered" in its RESULT line is about no claim',
+               **total)
+    write_json(os.path.join(base(out), 'recheck.json'), rec)
+    if bad:
+        return say(False, '%d problems: %s' % (len(bad), '; '.join(bad[:3])))
+    return say(True, '%d folders in %d flat views, %d certificates checked, 0 failed; fast path and exact function agree '
+                     '(0 disagreements, %d left to the exact function) (certificates only, no claims); checker %s sha256 %s' % (
+                         len(folders), len(views), total['certificates'], total['left_to_exact'], CHECK_CRATE, pin))
 
 
 def recheck_folders(out, folders, workers, stall_min):
@@ -992,6 +1237,9 @@ def main(argv=None):
     ap.add_argument('--engine', default='rust', help='prepare: rust (default) or python')
     ap.add_argument('--search', help='prepare: the certsearch binary (rust engine)')
     ap.add_argument('--rs-dir', help='prepare: the folder of the rs_*.py drivers (default: rust/certsearch/drivers of this checkout; for tests)')
+    ap.add_argument('--check-engine', default='rust', help='prepare: the exact re-check of `check`: rust (default, %s in mode '
+                                                           '%s) or python (recheck.py)' % (CHECK_CRATE, CHECK_MODE))
+    ap.add_argument('--check', help='prepare: the %s binary of the rust check engine (pinned to its sha256)' % CHECK_CRATE)
     ap.add_argument('--allow-repin', action='store_true',
                     help='prepare: go on although the binary or the commit differs from the first start (refused without it)')
     ap.add_argument('--cell', type=int, help='cell: its number in the shard file, from 1')
@@ -1022,7 +1270,7 @@ def main(argv=None):
         if a.step == 'prepare':
             if not a.shard:
                 ap.error('prepare needs --shard')
-            return prepare(out, a.shard, a.engine, a.search, a.rs_dir, a.allow_repin)
+            return prepare(out, a.shard, a.engine, a.search, a.rs_dir, a.allow_repin, a.check_engine, a.check)
         if a.step == 'cell':
             if a.cell is None:
                 ap.error('cell needs --cell N')

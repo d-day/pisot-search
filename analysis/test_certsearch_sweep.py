@@ -413,6 +413,20 @@ class Plan(Fixture):
         self.assertEqual((steps['sweep-check'].kind, steps['sweep-check'].cells, steps['sweep-check'].limit_min), ('fin', [], 77))
         self.assertIn('--search', steps['sweep-prepare'].argv)
 
+    def test_prepare_gets_the_check_engine_and_with_rust_the_checker_to_pin(self):
+        prep = {s.name: s for s in self.plan([root_cell()], recheck=True)}['sweep-prepare'].argv
+        self.assertEqual(prep[prep.index('--check-engine') + 1], 'rust')                  # the default
+        self.assertEqual(prep[prep.index('--check') + 1], '{CHECK}')
+        _d, c = sweep.load_shard(self.shard)
+        steps = suite.plan({'sweep'}, '/o', 4, sweep=dict(shard=self.shard, engine='rust', cells=c, rs_dir=None, recheck=True, check_min=7,
+                                                          check_engine='python', stall_min=3, allow_repin=True))
+        prep = steps[1].argv
+        self.assertEqual(prep[prep.index('--check-engine') + 1], 'python')
+        self.assertNotIn('--check', prep)
+        self.assertIn('--allow-repin', prep)
+        chk = steps[-1].argv
+        self.assertEqual(chk[chk.index('--stall-min') + 1], '3')
+
     def test_default_suites_do_not_include_sweep(self):
         self.assertFalse([s for s in suite.plan({'gate', 'bench'}, '/o', 4) if s.name.startswith('sweep-')])
 
@@ -907,7 +921,7 @@ class Check(Fixture):
     def setUp(self):
         super().setUp()
         self.write_shard([root_cell()])
-        rc, text = self.prepare('python')
+        rc, text = self.prepare('python', '--check-engine', 'python')
         self.assertEqual(rc, 0, text)
         self.folder = os.path.join(self.cdir(1), 'root')
         put(os.path.join(self.folder, 'root_t15_A0_L7_m0_c11_49_50.jsonl'), '{"leaf": 1}\n')
@@ -1022,7 +1036,7 @@ class CheckParallel(Fixture):
     def setUp(self):
         super().setUp()
         self.write_shard([root_cell(), root_cell(A1=[55])])
-        rc, text = self.prepare('python')
+        rc, text = self.prepare('python', '--check-engine', 'python')
         self.assertEqual(rc, 0, text)
         for n, (lo, hi) in ((1, (49, 50)), (2, (55, 55))):
             name = 'root_t15_A0_L7_m0_c11_%d_%d' % (lo, hi)
@@ -1054,6 +1068,211 @@ class CheckParallel(Fixture):
                 [get(os.path.join(self.out, 'sweep', 'recheck.json'))]
         self.assertEqual(got['1'], got['4'])
         self.assertEqual(got['1'][2]['certificates'], 7)
+
+
+# The lines rust/certcheck-fast prints (src/main.rs): CERTCHECK_GROUPS and CERTCHECK_GROUP on stderr with
+# CERTCHECK_PROGRESS, the summary line, the split-records line, the fast-path line on stderr, RESULT. One certificate per
+# line of a file. Knobs: STUB_CC_FAIL (a failed certificate), STUB_CC_DISAGREE (fast and exact disagree; the real binary
+# still passes then, its verdict is the exact one), STUB_CC_NOSUMMARY, STUB_CC_EXIT, STUB_CC_DROP (one certificate fewer),
+# STUB_CC_HIDE (a group not listed), STUB_CC_LOG (how it was called).
+CERTCHECK_STUB = textwrap.dedent('''\
+    #!/usr/bin/env python3
+    import json, os, re, sys
+    d, nproc = sys.argv[1], sys.argv[2]
+    env = os.environ
+    if env.get('STUB_CC_LOG'):
+        with open(env['STUB_CC_LOG'], 'a') as f:
+            f.write(json.dumps(dict(argv=sys.argv[1:], mode=env.get('CERTCHECK_MODE'), progress=env.get('CERTCHECK_PROGRESS'),
+                                    skip=env.get('CERTCHECK_SKIP'), files=sorted(os.listdir(d)),
+                                    links=all(os.path.islink(os.path.join(d, n)) for n in os.listdir(d)))) + '\\n')
+    groups = {}
+    for n in sorted(os.listdir(d)):
+        m = re.match(r'(?:root|fb|l2)_t(\\d+)_(A0|A1|B0|B1)_L(\\d+)_m(\\d+)_', n)
+        key = 'cell %d %s %d %d' % (int(m.group(1)), m.group(2), int(m.group(3)), int(m.group(4))) if m else 'file ' + n
+        with open(os.path.join(d, n)) as f:
+            groups[key] = groups.get(key, 0) + sum(1 for l in f if l.strip())
+    names = sorted(groups)[1 if env.get('STUB_CC_HIDE') else 0:]
+    sys.stderr.write('CERTCHECK_GROUPS ' + json.dumps({'groups': [{'name': n, 'files': 1, 'bytes': 1, 'claims': 0} for n in names],
+                                                       'threads': int(nproc)}) + '\\n')
+    tot = fail = 0
+    for i, n in enumerate(names):
+        c = groups[n] - (1 if env.get('STUB_CC_DROP') and i == 0 else 0)
+        f = 1 if env.get('STUB_CC_FAIL') and i == 0 else 0
+        if f:
+            print('GROUP FAILED ' + n)
+            print('FAIL x.jsonl:1: the bound is not negative')
+        sys.stderr.write('CERTCHECK_GROUP ' + json.dumps({'name': n, 'failed': bool(f), 'certs': c, 'certs_failed': f, 'claims': 0,
+                         'claims_uncovered': 0, 'claims2': 0, 'leaf_claims': 0, 'leaf_claims_uncovered': 0, 'splits': 0,
+                         'bad_records': 0, 'messages': f, 'sec': 0.0, 'worst_so_far': '-1e0'}) + '\\n')
+        tot += c
+        fail += f
+    if not env.get('STUB_CC_NOSUMMARY'):
+        print('groups %d; certificates: %d checked, %d failed; root claims: 0 checked, 0 uncovered; leaf claims: 0 checked, '
+              '0 uncovered' % (len(names), tot, fail))
+    print('of the root claims, level-2 claims: 0 checked, 0 uncovered; split records: 0; unusable records: 0; '
+          'patterns visited by the claims: 0')
+    print('least negative proved bound: -1e0;  wall 0.0 s on %s threads' % nproc)
+    dis = 1 if env.get('STUB_CC_DISAGREE') else 0
+    if dis:
+        sys.stderr.write('FASTBUG x.jsonl:1: fast path accepted (-1e0), exact function: the bound is not negative\\n')
+    sys.stderr.write('fast path: %d accepted, 1 left to the exact function; disagreements (CERTCHECK_MODE=both): %d; '
+                     'largest fast-exact gap (scaled by lden): 0e0\\n' % (tot - 1, dis))
+    print('RESULT: ' + ('FAILED' if fail else 'all certificates passed, all claims covered'))
+    sys.exit(int(env.get('STUB_CC_EXIT') or (1 if fail else 0)))
+    ''')
+CC_KNOBS = ('STUB_CC_FAIL', 'STUB_CC_DISAGREE', 'STUB_CC_NOSUMMARY', 'STUB_CC_EXIT', 'STUB_CC_DROP', 'STUB_CC_HIDE', 'STUB_CC_LOG')
+
+
+@unittest.skipUnless(POSIX, 'the stand-in certcheck is a script')
+class CheckRust(Fixture):
+    """--check-engine rust: rust/certcheck-fast in mode both over flat views of links."""
+
+    def setUp(self):
+        super().setUp()
+        for k in CC_KNOBS:
+            os.environ.pop(k, None)
+        self.cc = os.path.join(self.tmp.name, 'cc', 'certcheck-fast')
+        put(self.cc, CERTCHECK_STUB)
+        os.chmod(self.cc, 0o755)
+        self.log = os.path.join(self.tmp.name, 'cc.log')
+        os.environ['STUB_CC_LOG'] = self.log
+
+    def files(self, cells, data):
+        """data: {(cell number, folder): {file name: (certificate lines, result file)}}"""
+        self.write_shard(cells)
+        rc, text = self.prepare('python', '--check-engine', 'rust', '--check', self.cc)
+        self.assertEqual(rc, 0, text)
+        for (n, folder), files in data.items():
+            for name, (lines, res) in files.items():
+                put(os.path.join(self.cdir(n), folder, name + '.jsonl'), '{"leaf": 1}\n' * lines)
+                put(os.path.join(self.cdir(n), folder, name + '.res.json'), res)
+        for n in {n for n, _f in data}:
+            put(os.path.join(self.cdir(n), 'cell.json'), {'status': 'the drivers finished this cell'})
+
+    def standard(self):
+        """A root cell, and a level-2 cell with two sets whose folders hold files of the same name (two views)."""
+        l2 = {'l2_t14_B1_L6_m0_c10_31': (2, {'excluded': [1]})}
+        self.files([root_cell(), l2_cell(sets=['c5,c7', 'c8'])],
+                   {(1, 'root'): {'root_t15_A0_L7_m0_c11_49_50': (3, {'leaves': 3})}, (2, 'l2'): l2, (2, 'l2_set2'): l2})
+
+    def calls(self):
+        if not os.path.exists(self.log):
+            return []
+        with open(self.log) as f:
+            return [json.loads(l) for l in f]
+
+    def check(self, **knobs):
+        with mock.patch.dict(os.environ, knobs):
+            return run_main('check', self.out, '--workers', '4')
+
+    def test_a_clean_check_runs_mode_both_on_links_and_writes_every_recheck_json(self):
+        self.standard()
+        rc, text = self.check()
+        self.assertEqual(rc, 0, text)
+        self.assertIn('fast path and exact function agree', text)
+        calls = self.calls()
+        self.assertEqual(len(calls), 2)                                       # view set1 (root, l2) and view set2 (l2_set2)
+        for c in calls:
+            self.assertEqual((c['mode'], c['progress'], c['skip'], c['argv'][1], c['links']), ('both', '1', None, '4', True))
+        self.assertEqual(calls[0]['files'], ['l2_t14_B1_L6_m0_c10_31.jsonl', 'root_t15_A0_L7_m0_c11_49_50.jsonl'])
+        self.assertEqual(calls[1]['files'], ['l2_t14_B1_L6_m0_c10_31.jsonl'])
+        view = os.path.join(self.out, 'sweep', 'check_view', 'set1', 'root_t15_A0_L7_m0_c11_49_50.jsonl')
+        self.assertTrue(os.path.islink(view))                                  # a link, not a copy
+        self.assertEqual(os.path.realpath(view), os.path.realpath(os.path.join(self.cdir(1), 'root', 'root_t15_A0_L7_m0_c11_49_50.jsonl')))
+        total = get(os.path.join(self.out, 'sweep', 'recheck.json'))
+        self.assertEqual((total['engine'], total['mode'], total['certificates'], total['failed'], total['disagreements']), ('rust', 'both', 7, 0, 0))
+        self.assertEqual(total['certcheck']['sha256'], fin.sha256(self.cc))
+        self.assertEqual(sorted(total['views']), ['set1', 'set2'])
+        self.assertIn('none is checked', total['note'])
+        self.assertIn('0 uncovered is what a pass looks like', total['claims_note'])
+        per = [get(os.path.join(self.cdir(n), f, 'recheck.json')) for n, f in ((1, 'root'), (2, 'l2'), (2, 'l2_set2'))]
+        self.assertEqual([(v['certificates'], v['counts_of_its_own'], v['view'], v['engine']) for v in per],
+                         [(3, True, 'set1', 'rust'), (2, True, 'set1', 'rust'), (2, True, 'set2', 'rust')])
+        pins = get(os.path.join(self.out, 'pins.json'))
+        self.assertEqual((pins['check_engine'], pins['certcheck']['sha256'], pins['certcheck']['mode']), ('rust', fin.sha256(self.cc), 'both'))
+        self.assertEqual(sweep.run_report(self.out)['checkers']['certcheck']['sha256'], fin.sha256(self.cc))
+
+    def test_a_failed_certificate_fails(self):
+        self.standard()
+        rc, text = self.check(STUB_CC_FAIL='1')
+        self.assertEqual(rc, 1, text)
+        self.assertIn('1 certificates failed', text)
+
+    def test_a_disagreement_of_fast_and_exact_fails_although_certcheck_passes(self):
+        self.standard()
+        rc, text = self.check(STUB_CC_DISAGREE='1')
+        self.assertEqual(rc, 1, text)
+        self.assertIn('disagreements between the fast path and the exact function', text)
+        self.assertEqual(get(os.path.join(self.out, 'sweep', 'recheck.json'))['disagreements'], 2)     # once per view
+
+    def test_a_missing_summary_line_fails(self):
+        self.standard()
+        rc, text = self.check(STUB_CC_NOSUMMARY='1')
+        self.assertEqual(rc, 1, text)
+        self.assertIn('0 summary lines', text)
+
+    def test_fewer_certificates_than_the_result_files_imply_fails(self):
+        self.files([root_cell()], {(1, 'root'): {'root_t15_A0_L7_m0_c11_49_50': (3, {'leaves': 3})}})
+        rc, text = self.check(STUB_CC_DROP='1')
+        self.assertEqual(rc, 1, text)
+        self.assertIn('2 certificates checked, but the result files imply at least 3', text)
+        self.assertEqual(get(os.path.join(self.cdir(1), 'root', 'recheck.json'))['certificates'], 2)
+
+    def test_a_non_zero_exit_fails(self):
+        self.standard()
+        rc, text = self.check(STUB_CC_EXIT='2')
+        self.assertEqual(rc, 1, text)
+        self.assertIn('exit 2', text)
+
+    def test_a_group_certcheck_does_not_list_fails(self):
+        self.standard()
+        rc, text = self.check(STUB_CC_HIDE='1')
+        self.assertEqual(rc, 1, text)
+        self.assertIn('the view holds', text)
+
+    def test_two_folders_with_one_file_name_in_a_view_fail_closed_before_certcheck_runs(self):
+        self.standard()
+        put(os.path.join(self.cdir(2), 'l2', 'root_t15_A0_L7_m0_c11_49_50.jsonl'), '{"leaf": 1}\n')
+        rc, text = self.check()
+        self.assertEqual(rc, 1, text)
+        self.assertIn('two folders give the file name root_t15_A0_L7_m0_c11_49_50.jsonl to one flat view', text)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_binary_replaced_after_prepare_or_none_pinned_fails(self):
+        self.standard()
+        with open(self.cc, 'a') as f:
+            f.write('# changed\n')
+        rc, text = self.check()
+        self.assertEqual(rc, 1, text)
+        self.assertIn('replaced since prepare', text)
+        self.out = os.path.join(self.tmp.name, 'run2', 'out')
+        self.write_shard([root_cell()])
+        self.assertEqual(self.prepare('python', '--check-engine', 'rust')[0], 0)          # no --check: fine until the check
+        put(os.path.join(self.cdir(1), 'root', 'root_t15_A0_L7_m0_c11_49_50.jsonl'), '{"leaf": 1}\n')
+        rc, text = self.check()
+        self.assertEqual(rc, 1, text)
+        self.assertIn('needs the certcheck-fast binary', text)
+
+    def test_chunks_of_one_cell_share_a_group_so_only_the_total_is_counted_and_it_is_checked(self):
+        """Two cells on disjoint A_1 ranges of one mask (chunks of one whole-window cell): their files go to one group."""
+        self.files([root_cell(A1={'lo': 49, 'hi': 50}), root_cell(A1={'lo': 51, 'hi': 52})],
+                   {(1, 'root'): {'root_t15_A0_L7_m0_c11_49_50': (3, {'leaves': 3})},
+                    (2, 'root'): {'root_t15_A0_L7_m0_c11_51_52': (2, {'leaves': 2})}})
+        rc, text = self.check()
+        self.assertEqual(rc, 0, text)
+        per = [get(os.path.join(self.cdir(n), 'root', 'recheck.json')) for n in (1, 2)]
+        self.assertEqual([(v['certificates'], v['counts_of_its_own']) for v in per], [(None, False), (None, False)])
+        self.assertEqual(get(os.path.join(self.out, 'sweep', 'recheck.json'))['certificates'], 5)
+        rc, text = self.check(STUB_CC_DROP='1')
+        self.assertEqual(rc, 1, text)
+        self.assertIn('4 certificates checked in all, but the result files imply at least 5', text)
+
+    def test_a_cell_that_is_not_finished_fails_the_check(self):
+        self.standard()
+        os.remove(os.path.join(self.cdir(2), 'cell.json'))
+        rc, text = self.check()
+        self.assertEqual(rc, 1, text)
+        self.assertIn('cells not finished', text)
 
 
 # ---------------------------------------------------------------- the whole suite
@@ -1108,12 +1327,28 @@ class WholeSuite(Fixture):
         put(os.path.join(sweep.lib(self.out), 'recheck.py'),
             'import sys\nprint("certify2.py sha256 %s")\nprint("groups 1; certificates: 10 checked, 0 failed; root claims: 0 checked, '
             '0 uncovered; leaf claims: 0 checked, 0 uncovered")\n' % sha)
-        rc, text = self.run_suite('--recheck')
+        rc, text = self.run_suite('--recheck', '--check-engine', 'python')
         self.assertEqual(rc, 0, text)
         self.assertEqual(self.rows()[-1], 'sweep-check')
         self.assertEqual(get(os.path.join(self.out, 'summary.json'))['verdict'], 'PASSED')
         total = get(os.path.join(self.out, 'sweep', 'recheck.json'))
         self.assertEqual((total['folders'], total['certificates']), (2, 20))           # the root folder and the level-2 folder
+
+    def test_the_rust_check_engine_is_the_default_and_its_pin_is_in_the_summary(self):
+        cc = os.path.join(self.tmp.name, 'cc', 'certcheck-fast')
+        put(cc, CERTCHECK_STUB)
+        os.chmod(cc, 0o755)
+        with mock.patch.dict(os.environ, {k: '' for k in CC_KNOBS}):
+            rc, text = self.run_suite('--recheck', '--check', cc)
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(self.rows()[-1], 'sweep-check')
+        self.assertIn('fast path and exact function agree', text)
+        summary = get(os.path.join(self.out, 'summary.json'))
+        self.assertEqual((summary['verdict'], summary['recheck']), ('PASSED', 'passed'))
+        self.assertEqual(summary['checkers']['certcheck']['sha256'], fin.sha256(cc))
+        self.assertEqual(summary['checkers']['certify2_sha256'], fin.sha256(os.path.join(CUTS, 'certify2.py')))
+        self.assertEqual(get(os.path.join(self.feed, 'stages.json'))['checkers']['check_engine'], 'rust')
+        self.assertEqual(get(os.path.join(self.out, 'sweep', 'recheck.json'))['engine'], 'rust')
 
     def test_a_budget_that_runs_out_leaves_the_cells_without_a_row_and_lists_them_as_incomplete(self):
         with mock.patch.dict(os.environ, {'STUB_SLEEP': '60'}):
@@ -1170,14 +1405,14 @@ class WholeSuite(Fixture):
     def test_the_check_waits_for_every_cell_and_a_restart_checks_them_all(self):
         self.write_shard([root_cell(), root_cell(A1=[55])])
         with mock.patch.dict(os.environ, {'STUB_SLEEP': '60', 'STUB_SLEEP_LO': '55'}):
-            rc, text = self.run_suite('--recheck', '--limit-min', '0.05')
+            rc, text = self.run_suite('--recheck', '--check-engine', 'python', '--limit-min', '0.05')
         self.assertEqual(rc, suite.EXIT_SWEEP_INCOMPLETE, text)
         self.assertEqual(self.rows(), ['selftest', 'sweep-prepare', 'sweep-001-t15-A0-L7-root-m0'])     # no check row
         self.assertIn('not run sweep-check: 1 of the steps it covers have no row yet', text)
         summary = get(os.path.join(self.out, 'summary.json'))
         self.assertEqual((summary['verdict'], summary['recheck']), ('INCOMPLETE', 'not run (cells left)'))
         self.stub_recheck(10)
-        rc, text = self.run_suite('--recheck')                                   # started again with time: the check covers both
+        rc, text = self.run_suite('--recheck', '--check-engine', 'python')       # started again with time: the check covers both
         self.assertEqual(rc, 0, text)
         self.assertEqual(self.rows()[-2:], ['sweep-002-t15-A0-L7-root-m0', 'sweep-check'])
         total = get(os.path.join(self.out, 'sweep', 'recheck.json'))

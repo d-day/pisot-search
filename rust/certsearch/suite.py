@@ -30,8 +30,11 @@ Nothing here counts toward the proof; it tells whether this build of the search 
            (sweep.py; not in the default suites; runs on its own). A cell is finished when its drivers finished; a
            restarted run skips finished cells; sweep-prepare runs at every start (it re-checks the shard file and
            re-pins the binary). --limit-min is optional here (default: no limit); a cell the limit stops gets no row
-           and is listed as incomplete; a cell has its own cap, --cell-min (default 720). --recheck adds certify2.py
-           over the certificates (no claims), once every cell has a row. Verdict PASSED, INCOMPLETE or FAILED.
+           and is listed as incomplete; a cell has its own cap, --cell-min (default 720). --recheck adds the exact
+           re-check of every certificate (no claims), once every cell has a row: rust/certcheck-fast in mode both
+           (built from this checkout like the other binaries, or --check) by default, recheck.py with
+           --check-engine python. Another binary or commit than the first start's is refused without --allow-repin.
+           Verdict PASSED, INCOMPLETE or FAILED.
 
 Output, all under OUT, every file written as it is made so that a stop loses nothing:
   rows.jsonl     one line per finished step: name, ok, exit code, seconds, the summary lines
@@ -436,6 +439,10 @@ def plan(suites, out, workers, fin=None, compare=None, sweep=None):
             prep += ['--rs-dir', sweep['rs_dir']]
         if sweep.get('allow_repin'):
             prep += ['--allow-repin']
+        check_engine = sweep.get('check_engine', 'rust')
+        prep += ['--check-engine', check_engine]
+        if sweep.get('recheck') and check_engine == 'rust':
+            prep += ['--check', '{CHECK}']          # rust/certcheck-fast of this checkout, pinned by prepare
         steps.append(Step('sweep-prepare', 'fin', prep, judge=judge_sweep, limit_min=30, always=True))
         if not sweep.get('shard_sha256'):
             with open(sweep['shard'], 'rb') as sf:
@@ -657,7 +664,8 @@ def main(argv=None):
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
     ap.add_argument('--suites', default='gate,bench', help='comma list of gate, bench, parity, fin, compare, sweep')
     ap.add_argument('--search', help='a certsearch binary (default: build rust/certsearch)')
-    ap.add_argument('--check', help='a certcheck binary (default: build rust/certcheck)')
+    ap.add_argument('--check', help='bench: a certcheck binary (default: build rust/certcheck); sweep with the rust check engine: '
+                                    'a certcheck-fast binary (default: build rust/certcheck-fast)')
     ap.add_argument('--step-min', type=float, default=30.0, help='a step that runs longer is stopped and fails')
     ap.add_argument('--results', help='fin: the folder of a finished t=14 root search (copied, never changed)')
     ap.add_argument('--windows', help='fin: the windows file of that search')
@@ -665,7 +673,10 @@ def main(argv=None):
     ap.add_argument('--limit-min', type=float, help='fin, compare: minutes the search steps may use together (default 60); '
                                                     'sweep: the same, but the default is no limit')
     ap.add_argument('--shard', help='sweep: the shard file, the cells to search (format: sweep.py)')
-    ap.add_argument('--recheck', action='store_true', help='sweep: run certify2.py over the certificates after the cells')
+    ap.add_argument('--recheck', action='store_true', help='sweep: re-check every certificate exactly after the cells (see --check-engine)')
+    ap.add_argument('--check-engine', default='rust', choices=('rust', 'python'),
+                    help='sweep: the exact re-check of --recheck: rust (default; rust/certcheck-fast built from this checkout, or '
+                         '--check, in mode both) or python (recheck.py, i.e. certify2.py; for small runs and for parity)')
     ap.add_argument('--cell-min', type=float, default=CELL_MIN, help='sweep: a cell that runs longer is stopped and fails (default %g)' % CELL_MIN)
     ap.add_argument('--check-stall-min', type=float, help='sweep, python check engine: stop a folder whose recheck.py prints '
                                                           'nothing and idles this many minutes (default 10; 0: off)')
@@ -704,7 +715,7 @@ def main(argv=None):
             print('ERROR: the shard file %s is refused: %s' % (a.shard, ex), file=sys.stderr)
             return 2
         sweep = dict(shard=os.path.abspath(a.shard), engine=a.engine, cells=cells, rs_dir=a.rs_dir, recheck=a.recheck, check_min=a.check_min,
-                     cell_min=a.cell_min, allow_repin=a.allow_repin, stall_min=a.check_stall_min)
+                     cell_min=a.cell_min, allow_repin=a.allow_repin, stall_min=a.check_stall_min, check_engine=a.check_engine)
     fin = None
     if 'fin' in suites:
         if not (a.results and a.windows):
@@ -766,8 +777,11 @@ def main(argv=None):
             signal.signal(getattr(signal, name), on_signal)
 
     bins = {}
-    for crate, given, key in (('certsearch', a.search, 'BIN'), ('certcheck', a.check, 'CHECK')):
-        if key == 'CHECK' and 'bench' not in suites:
+    # CHECK: rust/certcheck for the bench, rust/certcheck-fast (it has CERTCHECK_MODE=both) for the sweep's exact re-check
+    sweep_check = bool(sweep and sweep['recheck'] and sweep['check_engine'] == 'rust')
+    check_crate = 'certcheck-fast' if sweep_check else 'certcheck'
+    for crate, given, key in (('certsearch', a.search, 'BIN'), (check_crate, a.check, 'CHECK')):
+        if key == 'CHECK' and 'bench' not in suites and not sweep_check:
             continue
         if key == 'BIN' and suites in ({'fin'}, {'sweep'}) and a.engine == 'python':
             continue                       # the python engine runs no binary
