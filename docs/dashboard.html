@@ -172,7 +172,9 @@
   .waiting-badge { border: 1px solid #64748b; background: rgba(100, 116, 139, 0.16); color: #cbd5e1; border-radius: 999px; padding: 0 7px; white-space: nowrap; }
   .tag-short { display: none; }
   @media (max-width: 560px) {
-    .task-row { grid-template-columns: 36px 1fr 98px; gap: 6px; padding: 6px 4px; }
+    .task-row { grid-template-columns: 36px minmax(0, 1fr) 98px; gap: 6px; padding: 6px 4px; }
+    .task-row > div { min-width: 0; }
+    .waiting-badge { display: inline-block; max-width: 100%; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
     .tag-full, .task-lbl, .task-nodes, .task-subtasks { display: none; }
     .tag-short { display: inline-block; }
   }
