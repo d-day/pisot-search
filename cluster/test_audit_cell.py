@@ -240,6 +240,50 @@ class MirrorGate(Base):
         self.assertTrue(re.search(pat, piece_mirror.ENV), (pat, piece_mirror.ENV))
         self.assertEqual(piece_mirror.ENV, 'PISOT_TEST_PIECE_MIRROR')
 
+    def test_drain_setting_passes_test_sh_set(self):
+        import re
+        src = open(os.path.join(HERE, 'ops', 'test.sh'), encoding='utf-8').read()
+        pat = re.search(r"^SET_OK='([^']+)'", src, re.M).group(1)
+        self.assertEqual(piece_mirror.DRAIN_ENV, 'PISOT_TEST_PIECE_MIRROR_DRAIN_SEC')
+        self.assertTrue(re.search(pat, piece_mirror.DRAIN_ENV), (pat, piece_mirror.DRAIN_ENV))
+
+    def build_with(self, env):
+        import atexit
+        q = S3WorkQueue(f's3://b/{PREFIX}', client=PieceBucket(), host='h1')
+        log, registered = Log(), []
+        real = atexit.register
+        atexit.register = lambda fn, *a: registered.append((fn, a))
+        try:
+            m = piece_mirror.build(q, RUN, {}, log=log, env=env)
+        finally:
+            atexit.register = real
+        _MIRRORS.append(m)
+        return m, log, registered
+
+    def test_drain_default_is_120(self):
+        on = {'PISOT_TEST_PIECE_MIRROR': '1'}
+        self.assertIsNone(piece_mirror.check_args(RUN, f's3://b/{PREFIX}', on))
+        m, log, reg = self.build_with(on)
+        self.assertEqual(reg, [(m.close, (120,))])
+        self.assertTrue(log.has('drain up to 120s at the end'))
+
+    def test_drain_value_reaches_close(self):
+        env = {'PISOT_TEST_PIECE_MIRROR': '1', 'PISOT_TEST_PIECE_MIRROR_DRAIN_SEC': '900'}
+        self.assertIsNone(piece_mirror.check_args(RUN, f's3://b/{PREFIX}', env))
+        m, log, reg = self.build_with(env)
+        self.assertEqual(reg, [(m.close, (900,))])
+        self.assertTrue(log.has('drain up to 900s at the end'))
+        for ok in ('1', '7200'):
+            self.assertEqual(piece_mirror.drain_sec({piece_mirror.DRAIN_ENV: ok}), int(ok))
+
+    def test_drain_invalid_is_refused_at_startup(self):
+        for bad in ('0', '7201', '-5', '1.5', 'abc', '2m'):
+            env = {'PISOT_TEST_PIECE_MIRROR': '1', 'PISOT_TEST_PIECE_MIRROR_DRAIN_SEC': bad}
+            msg = piece_mirror.check_args(RUN, f's3://b/{PREFIX}', env)
+            self.assertIsNotNone(msg, bad)
+            self.assertIn('use whole seconds from 1 to 7200', msg)
+            self.assertIn(repr(bad), msg)
+
     def test_identity_code_id_is_a_string(self):
         store, _, _ = make_store()
         ident = make_mirror(store).identity(KEY)
