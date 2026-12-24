@@ -10,7 +10,7 @@ BASE ?=
 # imports them but runs nothing, so they are started one by one. Not listed:
 # test_test_runs (slow, has its own target),
 # test_v04_bounds (needs a built enum_q and numpy).
-SCRIPT_TESTS = certify_rows dashboard_actions dashboard_compact dashboard_cost dashboard_eta dashboard_hidden dashboard_labels dashboard_local dashboard_marks dashboard_unmanaged quickfix recertify \
+SCRIPT_TESTS = certify_rows dashboard_actions dashboard_compact dashboard_cost dashboard_eta dashboard_foreign dashboard_hidden dashboard_labels dashboard_local dashboard_marks dashboard_unmanaged quickfix recertify \
                shadow_egress shadow_ledger split_deep watch_speed
 
 .PHONY: test test-analysis test-fleet test-cluster test-scripts test-shell check check-secrets check-results check-survivors check-test-notes check-docs audit-secrets
@@ -30,6 +30,7 @@ test-cluster:
 	$(PYTHON) -m unittest cluster.node.test_update -v
 	$(PYTHON) -m unittest cluster.node.test_notices -v
 	$(PYTHON) -m unittest cluster.node.test_jobs -v
+	$(PYTHON) -m unittest cluster.node.test_foreign_watch -v
 	$(PYTHON) -m unittest cluster.test_run_about -v
 	$(PYTHON) -m unittest cluster.test_cost -v
 	$(PYTHON) -m unittest cluster.test_evaluate -v

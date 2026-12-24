@@ -226,6 +226,43 @@ The same id resumes.
 
 `docs/SMOKE_TESTS.md` has the measured cost of each.
 
+## Watch a program the harness did not start
+
+Sometimes a node is running something nobody started through the harness, such as a Lean build.\
+A watch-only run puts it on the dashboard as a test box, so it can be followed, and it touches nothing.\
+It starts, signals and stops nothing: it only reads.
+
+```
+./test.sh oci-big-1 start --watch-unit 'p1kit-runner@*.service' --watch-log /var/lib/p1kit/work/build.log \
+  --what ... --learn ... --series ...
+./test.sh oci-big-1 wait     # until the program has ended; copies the folder and prints the report
+./test.sh oci-big-1 end      # stop watching early; the program is not touched
+```
+
+* **How the program is found:** by the name of its systemd unit, for example `p1kit-runner@*.service`.\
+  Never by a process number, so a program that restarts under a new instance name is still the same watch.\
+  A pattern that could match the node's own `pisot*` units is refused.
+* **What the box shows:** time running, CPU, memory, disk, and progress when `--watch-log` names a log that prints `[done/total]`.\
+  The CPU, memory and disk are the unit's own counters from its cgroup.\
+  The estimate of time left appears only after at least 10 minutes and 3 steps at a steady pace.
+* **What it does not know:** whether the program succeeded.\
+  When the unit ends, the result is systemd's own `Result` and exit status if it still has them.\
+  Otherwise the box says "result unknown".
+* **How it ends:** the program has no matching unit running for 2 minutes (`--set PISOT_TEST_FOREIGN_GAP=SECONDS`), so a pause between steps does not end it.\
+  If nothing matching ever starts within 30 minutes (`PISOT_TEST_FOREIGN_WAIT`), the watch ends as "never started".\
+  Then the node goes back to its own settings and stays on.
+* **Power and money:** the watch never powers the node off, and adds no budget cap of its own.\
+  The node's own cap and settings stand.\
+  The idle-poweroff backstop counts `foreign_watch.py` as work, so a watched node is not powered off for being idle.
+* **Where the cost goes:** the node's cost is labelled with the watch's test run from the moment it starts.\
+  Cost before the watch began is not attributed to it.
+* **After a natural end:** do not run `test.sh ... end`.\
+  The node has already returned to its own settings, and `end` with no run set up powers a cloud node off.
+* **Cloud nodes only,** and not for nodes that take jobs (`PISOT_JOBS`).\
+  It cannot be combined with `--t`, `--cells`, `--survivors`, `--certs`, `--recheck`, `--workers` or `--shared`.
+* **Counts toward nothing:** the report says what the machine counted, and nothing about whether the program's answer is right.
+* **Tests:** `cluster/node/test_foreign_watch.py` (the watcher, with a fake systemctl), `cluster/node/test_run.sh` section 3h (how `run.sh` starts and ends it), `cluster/ops/test_ops.sh` (the `test.sh` options), and `analysis/test_test_run_report.py` (the report).
+
 ## Power-on self-test (POST)
 
 A proof node tests itself when it powers on, before it does any search work.\
@@ -577,6 +614,7 @@ The marks are the ones in "The shared visuals" above; the page takes them from `
 | Recheck of saved certificates | `test.sh ... --recheck` | `recheck` | yes | yes | no | yes |
 | Power-on self-test (POST) | the node itself, at power-on (`PISOT_POST`) | none | yes | yes | yes | yes |
 | Program run (gate, bench, parity, fin) | `job.py start ... --program ... --code ...` | `program` | no | no | no | no |
+| Watched program (started outside the harness) | `test.sh ... --watch-unit ...` | `foreign` | no | no | no | no |
 
 * **Node marks:** the marks for the nodes, beside each row of the grid.
 * **Event counts:** the claim, steal and split counts under the run's box.

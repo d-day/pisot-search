@@ -1507,6 +1507,7 @@ function stagesHtml(s) {
     `<div class="stage${cls ? ' ' + cls : ''}">${name}<b>${big}</b><em>${small}</em></div>`;
   if (s.work === 'certs') return certStagesHtml(s, n, box);
   if (s.work === 'program') return programStagesHtml(s, n, box);
+  if (s.work === 'foreign') return foreignStagesHtml(s, n, box);
   if (s.work === 'recheck') return recheckStagesHtml(s, n, box);
   const out = [box('Survivors', n(s.total), `${n(s.cells)} cells`)];
   for (const [k, name] of CHECK_STAGES) {
@@ -1540,6 +1541,37 @@ function programStagesHtml(s, n, box) {
     box('Elapsed', clock(s.sec), ended ? 'in all' : stageNum(s.eta_sec) ? `about ${clock(s.eta_sec)} left` : 'so far'),
     box(ended ? 'Verdict' : 'Status', verdict[0], verdict[1], verdict[2]),
   ];
+  return `<div class="stages">${out.join('')}</div>`;
+}
+// A program the harness did not start, watched by cluster/node/foreign_watch.py. It reads only what the kernel
+// gives for the program's unit: time, CPU, memory, disk and, when its log has a [done/total], progress. It does
+// not know whether the program succeeded, and says so.
+function foreignStagesHtml(s, n, box) {
+  const clock = v => { v = stageNum(v); return v >= 3600 ? `${Math.floor(v / 3600)} h ${Math.floor(v % 3600 / 60)} min`
+    : v >= 60 ? `${Math.floor(v / 60)} min ${v % 60} s` : `${v} s`; };
+  const gb = v => (stageNum(v) / 2 ** 30).toFixed(1);
+  const mbs = v => (stageNum(v) / 1e6).toFixed(1);
+  const cores = v => (Math.round(Number(v) * 10) / 10 || 0).toFixed(1);
+  const r = s.result;
+  const state = r === 'running' ? ['running', `${n(s.units)} unit${stageNum(s.units) === 1 ? '' : 's'} up`, '']
+    : r === 'between' ? ['between steps', 'none running just now', '']
+    : r === 'waiting' ? ['waiting', 'for it to start', '']
+    : r === 'ended' ? ['ended', s.unit_result === 'success' ? 'finished cleanly (exit 0)'
+        : s.unit_result ? `${String(s.unit_result).replace(/[^a-z-]/g, '').slice(0, 20)} · exit ${stageNum(s.exit_status)}`
+        : 'result unknown', s.unit_result && s.unit_result !== 'success' ? 'bad' : '']
+    : r === 'never' ? ['never started', 'nothing matched', 'hot']
+    : r === 'stopped' ? ['watch stopped', 'the program was not touched', 'hot']
+    : ['?', '', ''];
+  const out = [
+    box('Program', state[0], state[1], state[2]),
+    box('Running for', clock(s.sec), `watched ${clock(s.watching_sec)}`),
+    box('CPU', `${cores(s.cores)} cores`, `peak ${cores(s.peak_cores)} · ${n(Math.round(stageNum(s.cpu_sec) / 3600))} core-hours`),
+    box('Memory', s.mem_bytes == null ? '–' : `${gb(s.mem_bytes)} GB`, s.pids == null ? '' : `${n(s.pids)} tasks`),
+  ];
+  if (s.read_bps != null || s.write_bps != null)
+    out.push(box('Disk', `${mbs(s.write_bps)} MB/s`, `write · read ${mbs(s.read_bps)} MB/s`));
+  if (s.total) out.push(box('Progress', `${n(s.done)}/${n(s.total)}`,
+    stageNum(s.eta_sec) ? `about ${clock(s.eta_sec)} left` : 'no estimate yet'));
   return `<div class="stages">${out.join('')}</div>`;
 }
 // Exact recheck of saved certificates (recheck_run.py). The verdict comes from the run's own final answer in
@@ -1613,6 +1645,9 @@ const RUN_MARKS = {
   certs: { ...SEARCH_MARKS, frozenMark: false },
   recheck: { ...SEARCH_MARKS, frozenMark: false },
   program: { title: 'Program run', actionMarks: false, eventKey: false, frozenMark: false, peakBand: false,
+    survivorMarks: false, countsSteps: true },
+  // A program the harness did not start, watched from outside (cluster/node/foreign_watch.py): no cells, no steps.
+  foreign: { title: 'Watched program', actionMarks: false, eventKey: false, frozenMark: false, peakBand: false,
     survivorMarks: false, countsSteps: true },
 };
 // A run can say what it shows itself: `shows` in its stages.json, booleans under these names. It overrides the
@@ -2062,7 +2097,7 @@ const testFinishedAt = new Map();  // run id -> when this page saw it complete
 // the local PC alone is drawn in that PC's own color instead.
 const TEST_COLORS = ['#22d3ee', '#f472b6', '#a3e635', '#e2e8f0'];
 const testSlots = new Map();       // run id -> 0, 1, 2, ...
-const TEST_KINDS = { smoke: 'Smoke', benchmark: 'Benchmark', verification: 'Verification', eta: 'ETA sample', program: 'Program',
+const TEST_KINDS = { smoke: 'Smoke', benchmark: 'Benchmark', verification: 'Verification', eta: 'ETA sample', program: 'Program', watch: 'Watched',
   'post-fast': 'Fast self-test', 'post-long': 'Long self-test' };
 const TEST_WORD_RE = /^[A-Za-z0-9._-]{1,24}$/;  // free text from a feed goes into HTML
 const testWord = s => TEST_WORD_RE.test(s || '') ? s : '';

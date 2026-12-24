@@ -11,7 +11,7 @@ export STUB_ARGS_LOG="$TMP/args.log"
 cat > "$TMP/bin/python3" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >> "$STUB_ARGS_LOG"
-case " $* " in *worker.py*|*check_run.py*|*recheck_run.py*)
+case " $* " in *worker.py*|*check_run.py*|*recheck_run.py*|*foreign_watch.py*)
   env | grep '^PISOT_' | sort > "$STUB_ARGS_LOG.env"
   echo "$PISOT_RUN_MODE t=$PISOT_T_MIN-$PISOT_T_MAX caps=${PISOT_CAPS_MODE:-} kind=${PISOT_TEST_KIND:-} queue=${PISOT_TEST_QUEUE:-}" >> "$STUB_ARGS_LOG.runs"
   [ "$PISOT_RUN_MODE" = speculative ] && exit "${STUB_TEST_RC:-${STUB_WORKER_RC:-0}}"
@@ -167,6 +167,40 @@ grep -q 'test_run_report.py' "$STUB_ARGS_LOG" || fail "no report for a stopped t
 run_node STUB_WORKER_RC=0 >/dev/null
 grep -q 'test_run_report.py' "$STUB_ARGS_LOG" && fail "a proof run wrote a test report"
 rm -f "$OVL"
+
+# 3h. A watch-only run (PISOT_TEST_FOREIGN): foreign_watch.py is the worker, nothing is searched, queued
+# or stopped. When the watched program is over, the test settings are dropped and the node exits 76, so
+# systemd starts it again on its own settings; it never powers off, whatever PISOT_POWEROFF_WHEN_DONE says.
+OVL="$TMP/test.env"; echo x > "$OVL"; rm -f "$STUB_ARGS_LOG.runs"
+run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=wch PISOT_TEST_FOREIGN='p1kit-runner@*.service' PISOT_TEST_OVERLAY="$OVL" \
+  PISOT_POWEROFF_WHEN_DONE=1 PISOT_IDLE_GRACE_MIN=0 PISOT_NTFY_TOPIC=on | grep -q 'exit=76' || fail "a finished watch must exit 76"
+grep -q 'foreign_watch.py$' "$STUB_ARGS_LOG" || fail "the watch did not start foreign_watch.py"
+for want in --run-dir "$TMP/data/speculative/wch"; do
+  grep -qx -- "$want" "$STUB_ARGS_LOG" || fail "the watch lacks $want"
+done
+grep -qxE -- 'worker.py|check_run.py|--s3-queue|--survivors|program_job.py' "$STUB_ARGS_LOG" && fail "a watch must not search, check or use a queue"
+has_env PISOT_TEST_KIND=watch
+grep -qx 'sudo poweroff' "$STUB_ARGS_LOG.runs" && fail "a finished watch powered the machine off"
+grep -q 'wind_down' "$STUB_ARGS_LOG.runs" && fail "a finished watch started a grace period"
+[ -e "$OVL" ] && fail "the watch's settings were left for the next start"
+[ -f "$TMP/data/speculative/wch/test.env.used" ] || fail "the used watch settings are not kept with the run"
+[ "$(cat "$TMP/data/speculative/wch/ended")" = "watched program ended" ] || fail "no ended mark for a finished watch"
+grep -q 'test_run_report.py' "$STUB_ARGS_LOG" || fail "no report for a finished watch"
+[ -f "$TMP/data/speculative/wch/job_done" ] && fail "a watch must not leave a job_done mark"
+echo x > "$OVL"
+run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=wch2 PISOT_TEST_FOREIGN='p1kit-runner@*.service' PISOT_TEST_OVERLAY="$OVL" \
+  STUB_WORKER_RC=75 | grep -q 'exit=75' || fail "a stopped watch must exit 75"
+[ -e "$OVL" ] || fail "a stopped watch must keep its settings, to resume"
+rm -f "$OVL"
+for other in PISOT_TEST_SURVIVORS=a/b.jsonl PISOT_TEST_CERTS=/home/me/x PISOT_TEST_PROGRAM=analysis/x.py PISOT_TEST_CELLS=B13.1.7 PISOT_TEST_RECHECK=a/b; do
+  rm -f "$STUB_ARGS_LOG"
+  run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=wch-mix PISOT_TEST_FOREIGN='x.service' "$other" | grep -q 'exit=2' \
+    || fail "a watch mixed with $other"
+  grep -q 'foreign_watch.py' "$STUB_ARGS_LOG" 2>/dev/null && fail "a watch started together with $other"
+done
+rm -f "$STUB_ARGS_LOG"
+run_node PISOT_TEST_FOREIGN='p1kit-runner@*.service' | grep -q 'exit=0' || fail "proof run with a watch setting did not exit 0"
+grep -q 'foreign_watch.py' "$STUB_ARGS_LOG" && fail "a proof run became a watch"
 
 # 4. Unknown mode is refused.
 run_node PISOT_MODE=bogus | grep -q 'exit=2' || fail "unknown mode must exit 2"

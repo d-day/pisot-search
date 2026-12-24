@@ -106,9 +106,9 @@ def _write_json(path, obj):
 
 
 # What run.sh starts as the worker: a search, a checker run (check_run.py or
-# certcheck_run.py) or a program job. A node
+# certcheck_run.py), a program job or a watch-only run (foreign_watch.py, which only reads). A node
 # running any of these is busy, and at the cap each is told to stop before the poweroff.
-WORKER_PATTERN = r'(worker|check_run|program_job)\.py'
+WORKER_PATTERN = r'(worker|check_run|program_job|foreign_watch)\.py'
 
 
 def _worker_alive():
