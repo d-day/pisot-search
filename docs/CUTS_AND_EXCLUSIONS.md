@@ -1,10 +1,13 @@
 # Cuts and exclusions that work
 
-This page lists the cuts and exclusions the production search uses, and what each one removes. The claims behind them, and whether each has been reviewed, are tracked in [FABLE_REVIEW.md](FABLE_REVIEW.md). Dead ends are in git tag `archive-2026-12` (`docs/archive/README.md`).
+This page lists the cuts and exclusions the production search uses, and what each one removes.\
+The claims behind them, and whether each has been reviewed, are tracked in [FABLE_REVIEW.md](FABLE_REVIEW.md).\
+Dead ends are in git tag `archive-2026-12` (`docs/archive/README.md`).
 
 ## Whole cells excluded before the search
 
-A cell is one (t, case, δ, L). An excluded cell never runs.
+A cell is one (t, case, δ, L).\
+An excluded cell never runs.
 
 | Exclusion | What it removes | Where | Review status |
 |---|---|---|---|
@@ -15,23 +18,30 @@ A cell is one (t, case, δ, L). An excluded cell never runs.
 
 ### Root-bound caps (PR [#146](https://github.com/d-day/pisot-search/pull/146))
 
+These caps remove some of the largest remaining pieces of the search before they run.
+
 - **What it excludes:** one or two values of L just below ASTRA's threshold, for every first coefficient and every vanishing pattern of Q(1), Q(2), Q(3), by 140 rational certificates.
 - **Tasks:** the list for t = 12–17 goes from 185 cells to 170.
-- **Expected saving:** about a third of the t = 14 compute. That is extrapolated from the t = 13 ledger, not measured.
+- **Expected saving:** about a third of the t = 14 compute.\
+  That is extrapolated from the t = 13 ledger, not measured.
 
-The pictures show rows t = 13 to 17 of the dashboard's heat map with no node working. Each cell has four squares: A0 and A1 on top, B0 and B1 below. The 15 outlined squares are the ones that change.
+The pictures show rows t = 13 to 17 of the dashboard's heat map with no node working.\
+Each cell has four squares: A0 and A1 on top, B0 and B1 below.\
+The 15 outlined squares are the ones that change.
 
 **Before** (`main` at `9ea45ad`): the outlined squares are pending, so the search would run them.
 
 ![Heat map rows t = 13 to 17 before the root-bound caps](images/root_caps_heatmap_before.png)
 
-**After** (with `ROOT_EXCL_L`): the same squares are excluded and carry the ✕. Nothing else on the page changes.
+**After** (with `ROOT_EXCL_L`): the same squares are excluded and carry the ✕.\
+Nothing else on the page changes.
 
 ![Heat map rows t = 13 to 17 with the root-bound caps](images/root_caps_heatmap_after.png)
 
 ## Cuts inside the search tree
 
-These prune nodes of `enum_q` or settle survivors. All are on by default.
+These prune nodes of `enum_q` or settle survivors.\
+All are on by default.
 
 | Cut | Where it acts | Review status |
 |---|---|---|

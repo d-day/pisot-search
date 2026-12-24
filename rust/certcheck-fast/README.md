@@ -1,27 +1,32 @@
 # certcheck-fast: the certificate checker with a fast path
 
-Status: **computed; reviewed once, not independently.** Written on 2026-12-23 by an Opus 5.5
-session, as a copy of `../certcheck` (Fable's exact checker, which is itself unreviewed).
+Status: **computed; reviewed once, not independently.**\
+Written on 2026-12-23 by an Opus 5.5
+session, as a copy of `../certcheck` (Fable's exact checker, which is itself unreviewed).\
 `../certcheck` was not changed.
 
-A hard-opus subagent (Opus 5.5) reviewed the soundness of the code by reading it line by line.
-It did not run anything. It covered `src/fast.rs`, `src/fastq.rs`, `src/jsonfast.rs`, the
+A hard-opus subagent (Opus 5.5) reviewed the soundness of the code by reading it line by line.\
+It did not run anything.\
+It covered `src/fast.rs`, `src/fastq.rs`, `src/jsonfast.rs`, the
 coverage enclosures in `src/rootmode.rs`, the changes to `src/table.rs` and `src/leafmode.rs`,
 and the bound logic in `src/main.rs`.
 
 - **Main result:** it found no way for the fast path to accept a certificate that the exact
   checker rejects.
 - **Output gap, now fixed:** the first way of computing the printed "least negative proved
-  bound", an exact recompute of the top 16 records, was not provably identical to the original.
+  bound", an exact recompute of the top 16 records, was not provably identical to the original.\
   It was replaced by the per-group recompute described below.
 - **Robustness nits, now fixed:** checked i128 arithmetic in the coverage enclosures, a checked
   `Iv::neg`, and two wrong comments.
 
-The reviewer is the same model family as the author, so this is not an independent review. ASTRA
-or Fable would be the second reviewer. The review did not cover the exact checker itself.
+The reviewer is the same model family as the author, so this is not an independent review.\
+ASTRA
+or Fable would be the second reviewer.\
+The review did not cover the exact checker itself.
 
 For the mathematics, the record format, the build, the command line and the list of findings, see
-`../certcheck/README.md`. Everything there applies here: the command line and the output are the
+`../certcheck/README.md`.\
+Everything there applies here: the command line and the output are the
 same.
 
 ## Results (measured on the 128 MB port sample, on a laptop in WSL, by hand before the test-run rule)
@@ -34,24 +39,29 @@ same.
 | fbx (root mode) | 310,973 | not timed | 9.3 s | |
 
 On one thread, chk87 went from 119.6 s to 3.0 s (~40x), and leafs from about 33 s to 1.3–1.8 s
-(the laptop's timings vary). No timings exist yet on the nodes or the full corpus.
+(the laptop's timings vary).\
+No timings exist yet on the nodes or the full corpus.
 
 Correctness checks, all on the sample:
 
 - **Output:** for every directory (chk87, leafs, l2, hard, l2trial, l2trial_m3 and fbx), the
-  output is identical to the original binary's, except for the wall-time line. That covers about
+  output is identical to the original binary's, except for the wall-time line.\
+  That covers about
   450,000 certificates.
 - **Both mode:** `CERTCHECK_MODE=both` (below) gave 0 disagreements on every directory on an
-  earlier build. On the final build it was rerun on chk87 and leafs, again with 0
+  earlier build.\
+  On the final build it was rerun on chk87 and leafs, again with 0
   disagreements.
 - **Root isolation:** fast and exact isolation agree on all 5,128 distinct Qs of the leaf sample
   (test `fastq::tests::real_q`).
-- **Fallbacks:** about 1 record in 3,000 is left to the exact function. These are coordinates
+- **Fallbacks:** about 1 record in 3,000 is left to the exact function.\
+  These are coordinates
   within about 1e-10 of an auxiliary root, where the 2^-64 enclosures are too coarse.
 
 ## How it works
 
-Every leaf certificate first goes to a fast version of the exact function. The contract is in
+Every leaf certificate first goes to a fast version of the exact function.\
+The contract is in
 the header of `src/fast.rs`:
 
 - **`Some` (accept)** only if all of the following hold:
@@ -62,29 +72,32 @@ the header of `src/fast.rs`:
 
   So U_exact <= U_fast < 0, and the exact function would also accept.
 - **`None`** in every other case: an interval that contains 0, an overflow, a denominator that is
-  not a power of two, a failed check or a panic. The original exact function then runs and gives
-  the verdict and the message. The fast path can therefore reject nothing.
+  not a power of two, a failed check or a panic.\
+  The original exact function then runs and gives
+  the verdict and the message.\
+  The fast path can therefore reject nothing.
 
 The fast path does not affect the printed "least negative proved bound" (`process_group` in
 `src/main.rs`):
 
-1. Each record the fast path accepts gets a key: `Rational::to_f64` of its fast upper bound.
+1. Each record the fast path accepts gets a key: `Rational::to_f64` of its fast upper bound.\
    That is the same monotone conversion that the exact path prints, so the key is never below
    the number the exact path would print for that record.
 2. Per group, records are taken by decreasing key and recomputed exactly while the key exceeds
-   the largest exact bound known so far. That bound covers earlier groups, this group's
+   the largest exact bound known so far.\
+   That bound covers earlier groups, this group's
    exact-path records and the recomputed ones.
 3. A record that is not recomputed therefore cannot raise the maximum, so the printed value is
    the original's.
 
 | part | file | what replaces the exact code |
 |---|---|---|
-| tangent bound, root mode and leaf mode | `src/fast.rs` | Fixed point: i128 with 64 fraction bits, as intervals with outward rounding. Each factor is a difference of two enclosed points; q(x) = prod (x - r_k). The log of a product is taken once per term, on a mantissa interval: a table of ln(1 + k/128) plus an atanh series. Gradient sums 1/d use binary64 with a Higham error bound. |
-| upper bound of the linear part | `FLin` in `src/fast.rs` | LinForm::upper with interval coefficients. It is valid because LinForm::upper is non-decreasing in every coefficient and in every hi_k (argument in the comment). |
-| point comparisons | `src/table.rs` (`PtData.fx`) | Each point carries a 2^-64 enclosure. Comparisons whose enclosures are disjoint are decided without GMP; otherwise the exact comparison runs. |
-| claim coverage (empty sums) | `Layout::sums_ctx` in `src/rootmode.rs` | Fixed-point enclosures on both sides decide each A1. The exact sums are computed lazily, only when the enclosures do not decide. |
-| roots of Q (leaf mode) | `src/fastq.rs` | Aberth in binary64, then Newton in 192-bit fixed point. The cells are then proved exactly by sign changes at the ends of the aligned 2^-88 cells, and exact dyadic roots (such as 2) by p(r) = 0. The result is identical to `isolate_0_4`, or None. |
-| resultants (leaf mode) | `QInfo::res` in `src/leafmode.rs` | Computed lazily. Only the exact function uses them; the fast path encloses prod abs(Q(r)) instead. |
+| tangent bound, root mode and leaf mode | `src/fast.rs` | Fixed point: i128 with 64 fraction bits, as intervals with outward rounding.<br>Each factor is a difference of two enclosed points; q(x) = prod (x - r_k).<br>The log of a product is taken once per term, on a mantissa interval: a table of ln(1 + k/128) plus an atanh series.<br>Gradient sums 1/d use binary64 with a Higham error bound. |
+| upper bound of the linear part | `FLin` in `src/fast.rs` | LinForm::upper with interval coefficients.<br>It is valid because LinForm::upper is non-decreasing in every coefficient and in every hi_k (argument in the comment). |
+| point comparisons | `src/table.rs` (`PtData.fx`) | Each point carries a 2^-64 enclosure.<br>Comparisons whose enclosures are disjoint are decided without GMP; otherwise the exact comparison runs. |
+| claim coverage (empty sums) | `Layout::sums_ctx` in `src/rootmode.rs` | Fixed-point enclosures on both sides decide each A1.<br>The exact sums are computed lazily, only when the enclosures do not decide. |
+| roots of Q (leaf mode) | `src/fastq.rs` | Aberth in binary64, then Newton in 192-bit fixed point.<br>The cells are then proved exactly by sign changes at the ends of the aligned 2^-88 cells, and exact dyadic roots (such as 2) by p(r) = 0.<br>The result is identical to `isolate_0_4`, or None. |
+| resultants (leaf mode) | `QInfo::res` in `src/leafmode.rs` | Computed lazily.<br>Only the exact function uses them; the fast path encloses prod abs(Q(r)) instead. |
 | JSON lines | `src/jsonfast.rs` | A strict parser for the plain subset; anything else goes to serde_json. "-0", escapes, duplicate keys and floats are refused. |
 
 ## Modes
@@ -93,23 +106,27 @@ The fast path does not affect the printed "least negative proved bound" (`proces
 
 - **`fast` (default):** the fast path first, with the exact function as fallback.
 - **`exact`:** the original checker only.
-- **`both`:** fast and exact on every record and every line. Any disagreement is counted and printed
-  as `FASTBUG ...` on stderr; the verdict is always the exact one. Use this to re-validate after
-  any change. It runs at the original's speed.
+- **`both`:** fast and exact on every record and every line.\
+  Any disagreement is counted and printed
+  as `FASTBUG ...` on stderr; the verdict is always the exact one.\
+  Use this to re-validate after
+  any change.\
+  It runs at the original's speed.
 
 stderr ends with a summary line: `fast path: N accepted, M left to the exact function; disagreements ...`.
 
 ## Build
 
-`bash rust/build.sh certcheck-fast OUT_DIR` (a pinned toolchain; needs `gcc` and `m4` for GMP).
-The binary is `certcheck-fast`. On a node, a certificate-check test run builds it by itself
+`bash rust/build.sh certcheck-fast OUT_DIR` (a pinned toolchain; needs `gcc` and `m4` for GMP).\
+The binary is `certcheck-fast`.\
+On a node, a certificate-check test run builds it by itself
 (`docs/TEST_RUNS.md`, "Check a folder of certificates").
 
 ```
 QDIR=<dir with leaf files> cargo test --release --lib -- --nocapture   # isolation test, microbenchmarks
 ```
 
-The test-run driver (`muse-resume/pipeline/certcheck_run.py`) sets three environment variables.
+The test-run driver (`muse-resume/pipeline/certcheck_run.py`) sets three environment variables.\
 None of them changes a verdict.
 
 - `CERTCHECK_PROGRESS=1` writes JSON lines to stderr: `CERTCHECK_GROUPS` at the start, and
@@ -121,9 +138,12 @@ None of them changes a verdict.
 ## Not done
 
 - No independent review (see Status).
-- Not run on the full corpus, or with `both` on fbx with the final build. Before the cleanup,
-  fbx gave 0 disagreements in both mode. Such runs are now test runs:
+- Not run on the full corpus, or with `both` on fbx with the final build.\
+  Before the cleanup,
+  fbx gave 0 disagreements in both mode.\
+  Such runs are now test runs:
   `cluster/ops/test.sh <node> start --certs <folder>`.
 - Further speed is possible: about 2x more from fewer allocations, faster integer parsing,
-  cheaper reciprocals and better thread use in leaf mode. Past that, the remaining time is spread
+  cheaper reciprocals and better thread use in leaf mode.\
+  Past that, the remaining time is spread
   thinly across many functions.
