@@ -81,20 +81,26 @@ def test_cards_and_bar():
     plain, full, late, alert = pages
 
     c = plain['cards']['gcp']
-    assert c['Done'] == '1.23k', c
+    # Working on is the cluster's own running tasks; the finished count is one shared ledger copy.
+    assert (c['Work'], c['WorkSub']) == ('none', 'idle'), c
+    assert (plain['cards']['aws']['Work'], plain['cards']['aws']['WorkSub']) == ('—', 'offline'), plain['cards']['aws']
+    assert 'Done' not in c and 'Completed' not in str(plain['cards']), 'no per-card finished count'
+    # LOCAL has its pill like every other cluster, reading off until it publishes.
+    assert 'PC off' in plain['cards']['local']['NodesRow'], plain['cards']['local']
     # Session Cost with the burn rate and session hours below; Total Cost with total hours below.
     assert (c['Cost'], c['Elapsed'], c['Total'], c['TotalHours']) == ('$0.40', '$0.50/h · 2.00h', '$1.50', '10.00h'), c
     assert 'Surv' not in c and 'SurvSub' not in c and '☠' not in str(plain), 'no survivors/dead on a card, no skull'
     # Missing ORA feed and idle PC: both columns stand, dimmed.
     assert plain['cards']['ora']['offline'] and plain['cards']['local']['offline']
     assert plain['cards']['ora']['Host'] == '0/3 up (0 vCPUs)'
-    assert 'ORA-E5' not in plain['status']['host'] and 'ORA: ' not in plain['status']['host']
+    assert 'ORA-E5' not in plain['status']['host'] and 'ORA-SMALL: ' not in plain['status']['host'] and 'ORA-BIG: ' not in plain['status']['host']
     assert plain['orch']['html'].startswith('not set up') and plain['orch']['cls'] == []
 
     o = full['cards']['ora']
     assert not o['offline'] and o['Host'] == '1/3 up (16 vCPUs)', o
+    assert (o['Work'], o['WorkSub']) == ('1 task', 'A12 d0 L4'), o
     assert o['Total'] == '$0.25' and o['Cost'] == '$0.40' and 'E5 16c 90%' in o['NodesRow'], o
-    assert 'ORA: 1/3 up' in full['status']['host']
+    assert 'ORA-SMALL: 1/3 up' in full['status']['host']  # ORA-BIG has no feed here, so no line
     assert 'svc-tag ora' in full['active'], 'Oracle work is listed with its own tag'
     assert full['kpi']['speed'] == '4.00M/s'
     row = tr._rows(full, False)[12]
@@ -134,7 +140,8 @@ def test_oracle_burst_nodes_have_pills():
                       ('ORA-S3', 'status_oci_s3_ad1.json')):
         assert f"{{ tag: '{tag}', url: " in html and f'/{feed}' in html, tag
     assert "tag: 'ORA-1'" not in html and "tag: 'ORA-A1'" not in html, 'no node that does not exist'
-    assert html.count("{ tag: 'ORA-") == 3, 'exactly the three burst nodes'
+    assert html.count("{ tag: 'ORA-") == 4, 'exactly the three burst nodes and the big node'
+    assert "{ tag: 'ORA-BIG', url: " in html and '/status_oci_big_1.json' in html
     print('[ok] the ORA column has a pill for the E5, E3 and Standard3 burst nodes')
 
 

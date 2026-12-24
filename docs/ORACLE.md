@@ -139,11 +139,28 @@ The quota list (`oci limits resource-availability get`) showed 13 E5, 16 E3 and 
 
 This is how Oracle machines appear on the dashboard.
 
-* **ORA column:** shows three nodes, each with a pill: `E5`, `E3` and `S3` (the burst nodes).\
+* **Two boxes:** Oracle has two boxes on the dashboard, because there are two ways to spend the same allowance.\
+  **ORA-SMALL** is the group of several nodes (more nodes, less compute each).\
+  **ORA-BIG** is the one big node (one node, as much compute as the allowance fits).
+* **ORA-SMALL:** shows three pills: `E5`, `E3` and `S3` (the burst nodes).\
   The burst feeds are `status_oci_e5_ad1.json`, `status_oci_e3_ad1.json` and `status_oci_s3_ad1.json`.\
   The trial account has room for about one node of each family, so only availability domain 1 is listed.\
   A node in another domain, or a new node, needs its feed added to `DEFAULT_ORA_LIST` in `docs/dashboard.html`.
+* **ORA-BIG:** shows one pill, `BIG`, and reads `status_oci_big_1.json`.\
+  That is the feed of the node `oci_burst.sh` creates with `BURST_GROUP=big`.
+* **Switch:** each box has an on/off switch in the Providers bar, remembered on that device.\
+  It only shows or hides the box, as the other provider switches do, and the work still counts in the totals.\
+  It does not start or stop machines: the page holds no Oracle credentials.
+* **Running boxes stay shown:** a box that is running cannot stay hidden.\
+  The page switches it back on and warns, as it does for every provider.
 * **Pill:** a pill reads `off` until its node publishes, then shows its vCPUs and CPU, for example `E5 4c 100%`.
+* **Heat-map markers:** each heat-map row shows one small marker for every node that is working now, and none for a node that is off.\
+  Up to four markers sit in one row and five sit a little narrower.\
+  Six to eight wrap onto two rows of four.\
+  Hover a marker to see its node.
+* **Marker colors:** each Oracle node has its own.\
+  E5 is rose (`#fb7185`), E3 fuchsia (`#e879f9`) and Standard3 crimson (`#e11d48`).\
+  The big node is pale rose (`#fecdd3`).
 * **Cost:** the column's cost figure is modelled from each node's hourly rate.
 * **Orchestrator bar:** shows the orchestrator itself, above the provider columns.
 

@@ -8,10 +8,21 @@ This page explains the parts that decide what is shown for each cloud provider, 
 A pill is a small rounded label.\
 The dashboard has two kinds, and both belong to a provider.
 
-* **Status pill:** one per provider in the header, such as `ORA: 1/3 up`.\
+* **Status pill:** one per provider in the header, such as `ORA-SMALL: 1/3 up`.\
   A dot shows whether the provider's feed is live.
 * **Node pill:** one per machine inside the provider's card, such as `E5 4c 100%` (name, vCPUs, CPU use).\
   A machine reads `off` until it publishes.
+  Every provider has one, LOCAL included (`PC off` until the PC publishes).
+
+## What a provider card shows
+
+A card has four cells, two per row.
+
+* **Throughput:** nodes searched per second now.
+* **Session Cost:** spend this session, then the idle burn (`⚠ idle $0.34/h`, nodes up but doing no work) and the session hours.
+* **Working on:** the tasks this cluster is running now (`3 tasks`, then the first one's name).\
+  It is not a finished count, because every cluster holds the same copy of the finished ledger.
+* **Total Cost:** spend over every session, with the total hours below and a bar against the cap.
 
 ## Provider switches
 
