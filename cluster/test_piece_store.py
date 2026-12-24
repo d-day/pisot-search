@@ -467,6 +467,18 @@ class Reads(unittest.TestCase):
         self.b.get_fail[f'q/{ps.roots_name(CELL)}'] = 2
         self.assertIsNotNone(self.s.get_roots(CELL))
 
+    def test_truncated_page_without_token_raises(self):
+        class NoToken(PieceBucket):
+            def list_objects_v2(self, **kw):
+                r = super().list_objects_v2(**kw)
+                r.pop('NextContinuationToken', None)
+                return r
+        s, b = store(NoToken())
+        for i in range(3):                             # page size 2: truncated
+            b.objs[f'q/pieces/{CELL}/out/{i:016x}.json'] = (b'{}', '"1"')
+        with self.assertRaisesRegex(S3Transient, 'continuation token'):
+            s.list_out(CELL)
+
     def test_list_failure_raises(self):
         self.b.fail = True
         with self.assertRaises(S3Transient):
@@ -474,6 +486,7 @@ class Reads(unittest.TestCase):
 
     def test_list_out_paginates_and_raises_on_unreadable(self):
         specs = [[[i, i], [1, None], [1, None]] for i in range(1, 6)]
+        self.s.put_roots(CELL, ident(), specs)
         for sp in specs:
             self.assertEqual(self.s.commit_out(CELL, done_rec(self.s, sp))[0], 'committed')
         outs = self.s.list_out(CELL)                          # page size 2: 3 pages
@@ -515,6 +528,71 @@ class Commit(unittest.TestCase):
     def setUp(self):
         self.s, self.b = store()
         self.s2 = PieceStore(S3WorkQueue('s3://b/q', client=self.b, host='h2'), backoff=0)
+        self.assertEqual(self.s.put_roots(CELL, ident(), [ROOT_A, ROOT_B]), 'created')
+        self.s.get_roots(CELL)                  # warm both caches, so failures
+        self.s2.get_roots(CELL)                 # injected below hit the out record
+        self.out_key = f'q/{ps.out_name(CELL, pid_of(ROOT_A))}'
+
+    def test_identity_must_match_roots(self):
+        self.assertEqual(self.s.commit_out(CELL, done_rec(self.s, ROOT_B))[0], 'committed')
+        for other in (ident(code_id='other-build'), ident(split_depth=3),
+                      ident(research=['CUT=1']), ident(caps='large')):
+            r = done_rec(self.s, ROOT_A, identity=other)
+            n = len(self.b.puts)
+            with self.assertRaisesRegex(ValueError, 'identity differs from roots.json'):
+                self.s.commit_out(CELL, r)
+            self.assertEqual(len(self.b.puts), n)            # nothing written
+            self.assertNotIn(self.out_key, self.b.objs)
+
+    def test_absent_roots_refused(self):
+        s, b = store()
+        r = done_rec(s, ROOT_A)
+        n = len(b.puts)
+        with self.assertRaisesRegex(ValueError, 'roots must be created'):
+            s.commit_out(CELL, r)
+        self.assertEqual(len(b.puts), n)
+
+    def test_unreadable_roots_raises(self):
+        s = PieceStore(S3WorkQueue('s3://b/q', client=self.b, host='h3'), backoff=0)
+        r = done_rec(s, ROOT_A)
+        n = len(self.b.puts)
+        self.b.get_fail[f'q/{ps.roots_name(CELL)}'] = 99
+        with self.assertRaises(S3Transient):
+            s.commit_out(CELL, r)
+        self.assertEqual(len(self.b.puts), n)
+
+    def test_412_but_absent_raises(self):
+        """A 412 followed by a NoSuchKey read is an inconsistency: raise, do not
+        retry, do not report 'exists' or 'committed'."""
+        class Phantom(PieceBucket):
+            def put_object(self, Bucket, Key, Body, IfNoneMatch=None, **kw):
+                if '/out/' in Key:
+                    self.puts.append(Key)
+                    raise FakeClientError('PreconditionFailed', 412)
+                return super().put_object(Bucket, Key, Body, IfNoneMatch=IfNoneMatch, **kw)
+        b = Phantom()
+        s, _ = store(b)
+        s.put_roots(CELL, ident(), [ROOT_A])
+        r = done_rec(s, ROOT_A)
+        with self.assertRaisesRegex(S3Transient, 'reads as absent'):
+            s.commit_out(CELL, r)
+        self.assertEqual(b.puts.count(self.out_key), 1)      # no retry
+
+    def test_conflicts_then_theirs_is_exists(self):
+        theirs = done_rec(self.s2, ROOT_A, q='Q7\n')
+        self.assertEqual(self.s2.commit_out(CELL, theirs)[0], 'committed')
+        ours = done_rec(self.s, ROOT_A)
+        self.b.put_script = ['conflict'] * self.s.retries
+        self.assertEqual(self.s.commit_out(CELL, ours), ('exists', theirs))
+
+    def test_invalid_existing_record_raises(self):
+        ours = done_rec(self.s, ROOT_A)
+        self.b.objs[self.out_key] = (b'{"kind": "done", "junk": true}', '"j"')
+        with self.assertRaisesRegex(S3Transient, 'not a valid out record'):
+            self.s.commit_out(CELL, ours)
+        self.b.objs[self.out_key] = (b'not json', '"j"')
+        with self.assertRaisesRegex(S3Transient, 'not a valid out record'):
+            self.s.commit_out(CELL, ours)
 
     def test_race_one_wins(self):
         r1 = done_rec(self.s, ROOT_A, q='Q1\n')
@@ -558,6 +636,7 @@ class Commit(unittest.TestCase):
         self.b.get_fail_all = True
         with self.assertRaises(S3Transient):
             self.s.commit_out(CELL, r)
+        self.assertIn(self.out_key, self.b.puts)    # it got as far as the put
 
     def test_never_settles_raises(self):
         r = done_rec(self.s, ROOT_A)

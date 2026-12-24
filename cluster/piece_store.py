@@ -29,6 +29,10 @@ Strictness, because the records feed a proof:
   * data is named per attempt (a random 12-hex string) and never overwritten;
   * walk() reports missing, duplicate, orphan and invalid pieces.
 
+Speed: list_out(), list_open() and assemble() fetch records one at a time.
+They are meant for small cells and tests.  At about 0.5-1 s per object on
+the aws CLI path, PR-3/4 must fetch in parallel or in batches.
+
 A stop with no progress is never committed.  A resumed piece that stops
 again at its own cursor gets back exactly one child, identical to itself
 (q_search._continue_specs).  Committing that would take the piece's only out
@@ -236,7 +240,9 @@ def validate_out(rec):
     Every child pid is pid_of(its spec) and unique in the record; the record's
     pid is pid_of(spec); identity present; data keys point at this record's own
     pid and attempt.  No child may equal the record itself: that is a stop
-    with no progress, which must not be committed (the piece is retried)."""
+    with no progress, which must not be committed (the piece is retried).
+    It does not compare Q_count or survivors with the data files' line
+    counts; the audit (PR-2) checks those."""
     if not isinstance(rec, dict):
         raise ValueError('out record is not an object')
     if rec.get('v') != RECORD_VERSION:
@@ -548,6 +554,8 @@ class PieceStore:
         # Diagnostics: how often each path ran.
         self.counters = {'put_written': 0, 'put_exists': 0, 'put_conflict': 0,
                          'put_unknown': 0, 'readback': 0, 'read_transient': 0}
+        # roots.json is write-once, so a copy read once stays true.
+        self._roots = {}
 
     # ---- transport --------------------------------------------------------
     def _key(self, name):
@@ -755,6 +763,19 @@ class PieceStore:
         rec = self.get_json(roots_name(cell))
         if rec is not None:
             validate_roots(rec)
+            self._roots[cell_key(cell)] = rec
+        return rec
+
+    def _cell_roots(self, cell):
+        """roots.json of the cell, from this store's cache or a strict read.
+        Absent: ValueError (roots must be created first).  Unreadable:
+        S3Transient."""
+        rec = self._roots.get(cell_key(cell))
+        if rec is None:
+            rec = self.get_roots(cell)
+        if rec is None:
+            raise ValueError(f'cell {cell_key(cell)} has no roots.json: roots must be '
+                             f'created (put_roots) before any piece is committed')
         return rec
 
     def cell_has_roots(self, cell):
@@ -818,12 +839,25 @@ class PieceStore:
     def commit_out(self, cell, rec):
         """Commit the one result record of a piece.  Returns ('committed', rec)
         or ('exists', existing_rec); raises S3Transient if the outcome cannot
-        be settled and ValueError if rec is malformed.  A loser's data files
-        stay in S3, unreferenced."""
+        be settled, or if the stored record is not a valid out record, and
+        ValueError if rec is malformed.  A loser's data files stay in S3,
+        unreferenced.
+
+        Before writing, the record's identity must equal the identity in the
+        cell's roots.json (read strictly, cached per cell).  The out key is
+        write-once, so a wrongly identified commit could never be replaced
+        and would stall the cell for good; it is refused with ValueError,
+        and so is a commit to a cell with no roots.json."""
         validate_out(rec)
         if rec['cell'] != cell_key(cell):
             raise ValueError(f'record is for cell {rec["cell"]}, not {cell_key(cell)}')
         rec = _canon(rec)
+        roots = self._cell_roots(cell)
+        if rec['identity'] != roots['identity']:
+            diff = sorted(k for k in set(rec['identity']) | set(roots['identity'])
+                          if rec['identity'].get(k) != roots['identity'].get(k))
+            raise ValueError(f'piece {rec["pid"]}: identity differs from roots.json of '
+                             f'{cell_key(cell)} in {", ".join(diff)}; not committed')
         name = out_name(cell, rec['pid'])
 
         def same(b):
@@ -839,8 +873,10 @@ class PieceStore:
             return 'committed', rec
         try:
             existing = json.loads(cur)
-        except ValueError as e:
-            raise ValueError(f'{name} exists but is not valid JSON: {e}') from e
+            validate_out(existing)
+        except (ValueError, TypeError, KeyError, AttributeError) as e:
+            raise S3Transient(f'{name} already holds a record from another writer, but it '
+                              f'is not a valid out record ({e}); refusing to return it') from e
         return 'exists', existing
 
     def get_out(self, cell, pid):
