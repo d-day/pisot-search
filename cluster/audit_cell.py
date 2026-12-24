@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""Check a cell's pieces in S3 against the test run's local result (Part B, PR-2).
+
+A test run with PISOT_PIECE_MIRROR=1 copies every piece outcome of its cells
+into the queue's pieces/ folder (muse-resume/pipeline/piece_mirror.py). This
+script checks that copy, piece by piece, against the run's own results:
+
+  * roots.json holds exactly the first queue load_or_init_split makes;
+  * every partial or split record lists exactly the children that
+    q_search._continue_specs / q_search._split_spec make from its spec,
+    cursor and split depth;
+  * the pieces form one complete tree: nothing missing, nothing reached
+    twice, no record outside the tree, no child equal to its parent;
+  * every data file matches its sha256 and line count;
+  * no Q line appears twice, and the Q lines, their count and the survivors
+    equal the local ones.
+
+Node counts are not compared: they depend on where each attempt stopped.
+
+Run (reads S3 only):
+  python3 cluster/audit_cell.py --s3-queue s3://BUCKET/QUEUE/test-runs/RUN \\
+      --cell B13.1.7 --results RUN_DIR/results.jsonl [--ckpt-dir RUN_DIR/ckpt]
+      [--local-q FILE_OR_FOLDER]
+
+Exit status: 0 every check passed; 1 a check failed; 2 nothing failed but a
+check could not be made (for example the local Q lines are gone: a finished
+cell's parts folder is removed by cleanup_split). Read the report.
+"""
+import argparse, collections, gzip, hashlib, json, os, re, sys, tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PIPELINE = os.path.join(os.path.dirname(HERE), 'muse-resume', 'pipeline')
+for _p in (HERE, PIPELINE):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import q_search                      # noqa: E402
+import piece_store                   # noqa: E402
+from s3_queue import S3Transient     # noqa: E402
+
+PASS, FAIL, UNCHECKED = 0, 1, 2
+
+
+def cell_label(key):
+    case, t, delta, L = key
+    return f'{case}_{t}_d{delta}_L{L}'
+
+
+def parse_cell(text):
+    """(case, t, delta, L) from 'B13.1.7' or 'B_13_d1_L7'."""
+    m = re.fullmatch(r'([AB])(\d+)\.([01])\.(\d+)', text) or \
+        re.fullmatch(r'([AB])_(\d+)_d([01])_L(\d+)', text)
+    if not m:
+        raise ValueError(f'cell {text!r}: write it as B13.1.7 or B_13_d1_L7')
+    return m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))
+
+
+def q_lines(text):
+    return [ln for ln in text.splitlines() if ln.strip()]
+
+
+def set_sha256(lines):
+    """sha256 of the sorted distinct lines, one per line."""
+    return hashlib.sha256(''.join(ln + '\n' for ln in sorted(set(lines))).encode()).hexdigest()
+
+
+def canon(obj):
+    return json.dumps(obj, sort_keys=True)
+
+
+def first_queue(key, trace_k):
+    """The queue load_or_init_split makes for a fresh cell, built in a scratch
+    folder so no checkpoint is read or written."""
+    old = q_search.CKPT_DIR
+    with tempfile.TemporaryDirectory() as d:
+        q_search.CKPT_DIR = d
+        try:
+            return q_search.load_or_init_split(*key, trace_k=trace_k)['queue']
+        finally:
+            q_search.CKPT_DIR = old
+
+
+def expected_children(rec, key, trace_k):
+    """What the local path queues for this record, or a string saying why
+    it cannot be recomputed."""
+    case, t, delta, L = key
+    ceil = q_search.ceiling(case, t, delta, L, trace_k=trace_k)
+    spec, depth = rec['spec'], rec.get('split_depth')
+    if not isinstance(depth, int):
+        return 'it has no whole-number split_depth'
+    if rec['kind'] == 'partial':
+        return q_search._continue_specs(spec, rec['cursor'], t, L, ceil, depth=depth)
+    if q_search._spec_resume(spec):
+        return 'a resumed piece is never split (a timeout puts it back as it is)'
+    kids = q_search._split_spec(q_search._spec_ranges(spec), t, L, ceil, depth=depth)
+    return 'its spec cannot be split' if kids is None else kids
+
+
+class Report:
+    def __init__(self):
+        self.failed, self.unchecked, self.passed = [], [], []
+
+    def fail(self, msg):
+        self.failed.append(msg)
+
+    def skip(self, msg):
+        self.unchecked.append(msg)
+
+    def ok(self, msg):
+        self.passed.append(msg)
+
+    @property
+    def status(self):
+        return FAIL if self.failed else UNCHECKED if self.unchecked else PASS
+
+    def text(self, cell):
+        head = {PASS: f'PASS: every check on {cell} passed.',
+                FAIL: f'FAIL: {len(self.failed)} check(s) on {cell} failed.',
+                UNCHECKED: f'INCOMPLETE: nothing failed on {cell}, but '
+                           f'{len(self.unchecked)} check(s) could not be made.'}[self.status]
+        out = [head]
+        for title, items in (('Failed', self.failed), ('Not checked', self.unchecked),
+                             ('Passed', self.passed)):
+            if items:
+                out.append(f'{title}:')
+                out += [f'  - {m}' for m in items]
+        return '\n'.join(out)
+
+
+def audit(store, key, row, local_q=None, trace_k=None):
+    """Check cell `key`'s pieces in `store` (a piece_store.PieceStore) against
+    its local results row (a dict, or None) and local Q lines (a list, or None
+    when they are not available). Returns a Report."""
+    rep = Report()
+    cell = cell_label(key)
+    case, t, delta, L = key
+    try:
+        roots_rec = store.get_roots(cell)
+    except (S3Transient, ValueError) as e:
+        rep.fail(f'roots.json could not be read or is malformed ({e}); nothing else '
+                 'was checked.')
+        return rep
+    if roots_rec is None:
+        rep.fail('roots.json is missing: the mirror never wrote this cell (a cell finished '
+                 'from the A1 qcache, or resumed before the mirror saw it, is skipped); '
+                 'nothing else was checked.')
+        return rep
+    ident = roots_rec.get('identity') or {}
+    if trace_k is None:
+        trace_k = ident.get('trace_k', 2)
+
+    # 1. Identity and roots.
+    if ident.get('enum_q_version') != q_search.ENUM_Q_VERSION:
+        rep.fail(f'the run used enum_q version {ident.get("enum_q_version")}, this checkout '
+                 f'has {q_search.ENUM_Q_VERSION}: the recomputed pieces would not compare.')
+    if ident.get('mode') != q_search._enum_q_mode(case, delta):
+        rep.fail(f'identity mode {ident.get("mode")!r} is not this cell\'s '
+                 f'{q_search._enum_q_mode(case, delta)!r}.')
+    if roots_rec.get('cell') != cell:
+        rep.fail(f'roots.json names cell {roots_rec.get("cell")!r}, not {cell}.')
+    want = first_queue(key, trace_k)
+    got = [r.get('spec') for r in roots_rec.get('roots') or []]
+    pids = [r.get('pid') for r in roots_rec.get('roots') or []]
+    if got != want:
+        rep.fail(f'roots.json has {len(got)} first pieces that differ from the '
+                 f'{len(want)} load_or_init_split makes.')
+    elif pids != [piece_store.pid_of(s) for s in want]:
+        rep.fail('roots.json piece ids do not match their specs.')
+    elif roots_rec.get('roots_sha256') != piece_store.roots_sha256(pids):
+        rep.fail('roots.json roots_sha256 does not match its piece ids.')
+    else:
+        rep.ok(f'roots.json equals the {len(want)} first pieces load_or_init_split makes.')
+
+    # 2. Every record on its own.
+    try:
+        outs = store.list_out(cell)
+    except Exception as e:
+        rep.fail(f'the out records could not all be read ({e!r}); nothing else was checked.')
+        return rep
+    bad_children = 0
+    for pid in sorted(outs):
+        rec = outs[pid]
+        try:
+            piece_store.validate_out(rec)
+        except ValueError as e:
+            rep.fail(f'piece {pid}: record is malformed: {e}')
+            continue
+        if rec.get('pid') != pid:
+            rep.fail(f'piece {pid}: its record is stored under another id ({rec.get("pid")}).')
+        if rec.get('cell') != cell:
+            rep.fail(f'piece {pid}: record names cell {rec.get("cell")!r}.')
+        if rec.get('identity') != ident:
+            rep.fail(f'piece {pid}: identity differs from roots.json.')
+        kind = rec['kind']
+        if kind == 'split' and rec.get('split_depth') != (ident.get('split_depth') or 3):
+            rep.fail(f'piece {pid}: split with depth {rec.get("split_depth")}, but the local '
+                     f'path splits with {ident.get("split_depth") or 3}.')
+        if kind == 'partial' and rec.get('split_depth') != ident.get('split_depth'):
+            rep.fail(f'piece {pid}: continued with depth {rec.get("split_depth")}, but the '
+                     f'local path uses {ident.get("split_depth")}.')
+        if kind in ('partial', 'split'):
+            exp = expected_children(rec, key, trace_k)
+            have = [c['spec'] for c in rec['children']]
+            if isinstance(exp, str):
+                rep.fail(f'piece {pid}: recorded as {kind}, but {exp}.')
+                bad_children += 1
+            elif have != exp:
+                rep.fail(f'piece {pid}: its {len(have)} recorded children are not the '
+                         f'{len(exp)} the local path makes from its '
+                         f'{"cursor" if kind == "partial" else "spec"}.')
+                bad_children += 1
+            if any(c['pid'] == pid for c in rec['children']):
+                rep.fail(f'piece {pid}: a child equals its parent (it stopped before any '
+                         'progress). Its next attempt cannot be recorded under one '
+                         'record per piece, so this cell cannot be complete.')
+    if not bad_children:
+        rep.ok('every partial and split record lists exactly the children the local path makes.')
+
+    # 3. The tree.
+    cov = piece_store.walk(roots_rec, outs)
+    for name, what in (('missing', 'reachable but never committed'),
+                       ('duplicates', 'reached twice'),
+                       ('orphans', 'committed but outside the tree'),
+                       ('self_children', 'listing themselves as a child (walk)')):
+        items = sorted(set(getattr(cov, name)))
+        if items:
+            rep.fail(f'{len(items)} piece(s) {what}: {", ".join(items[:8])}'
+                     + (' ...' if len(items) > 8 else ''))
+    for pid, why in cov.invalid:
+        rep.fail(f'walk found an unusable record {pid}: {why}')
+    if cov.complete:
+        rep.ok(f'the pieces form one complete tree: {len(cov.leaves)} finished, '
+               f'{len(cov.splits)} split or continued.')
+    elif not (cov.missing or cov.duplicates or cov.orphans or cov.self_children
+              or cov.invalid):
+        rep.fail('the tree is not complete (no finished piece).')
+
+    # 4. Data files.
+    all_q, all_surv, rec_q, data_bad = [], [], 0, 0
+    for pid in sorted(set(cov.leaves) | set(cov.splits)):
+        rec = outs.get(pid)
+        if not rec or rec.get('kind') not in ('done', 'partial'):
+            continue
+        rec_q += rec.get('Q_count', 0)
+        by_name = {d.get('name'): d for d in rec.get('data') or []}
+        for name in ('q.txt.gz', 'surv.jsonl.gz'):
+            ref = by_name.get(name)
+            if ref is None:
+                rep.fail(f'piece {pid}: no {name}.')
+                data_bad += 1
+                continue
+            try:
+                raw = store.get_data(cell, ref)
+                text = gzip.decompress(raw).decode('utf-8')
+            except ValueError as e:
+                rep.fail(f'piece {pid}: {name} is corrupted: {e}')
+                data_bad += 1
+                continue
+            except Exception as e:
+                rep.fail(f'piece {pid}: {name} could not be read or unpacked ({e!r}).')
+                data_bad += 1
+                continue
+            lines = q_lines(text)
+            if ref.get('lines') is not None and ref['lines'] != len(lines):
+                rep.fail(f'piece {pid}: {name} has {len(lines)} lines, its entry says {ref["lines"]}.')
+                data_bad += 1
+            if name == 'q.txt.gz':
+                if len(lines) != rec.get('Q_count'):
+                    rep.fail(f'piece {pid}: {len(lines)} Q lines, record says {rec.get("Q_count")}.')
+                    data_bad += 1
+                all_q += lines
+            else:
+                if len(lines) != rec.get('survivors'):
+                    rep.fail(f'piece {pid}: {len(lines)} survivors, record says {rec.get("survivors")}.')
+                    data_bad += 1
+                try:
+                    all_surv += [canon(json.loads(ln)) for ln in lines]
+                except ValueError as e:
+                    rep.fail(f'piece {pid}: a survivor line is not JSON ({e}).')
+                    data_bad += 1
+    if not data_bad:
+        rep.ok('every data file matches its sha256, line count and record.')
+
+    # 5. Q lines and survivors against the local result.
+    distinct = set(all_q)
+    if len(distinct) != len(all_q):
+        rep.fail(f'{len(all_q) - len(distinct)} Q line(s) appear in more than one piece.')
+    else:
+        rep.ok(f'no Q line appears twice ({len(all_q)} lines).')
+    if rec_q != len(all_q):
+        rep.fail(f'records add up to {rec_q} Q lines, their files hold {len(all_q)}.')
+    if row is None:
+        rep.skip('no local results row for this cell: Q_count and survivors were not compared.')
+    else:
+        if row.get('Q_count') != len(all_q) or row.get('Q_count') != rec_q:
+            rep.fail(f'local Q_count is {row.get("Q_count")}, the pieces hold {len(all_q)} '
+                     f'(records say {rec_q}).')
+        else:
+            rep.ok(f'Q_count matches the local result ({len(all_q)}).')
+        local_surv = collections.Counter(canon(s) for s in row.get('survivors') or [])
+        if collections.Counter(all_surv) != local_surv:
+            rep.fail(f'the pieces hold {len(all_surv)} survivors that are not the '
+                     f'{sum(local_surv.values())} of the local result.')
+        else:
+            rep.ok(f'survivors equal the local result ({len(all_surv)}).')
+    if local_q is None:
+        rep.skip('the local Q lines are not available (a finished cell\'s parts folder is '
+                 'removed; give --local-q), so the Q set was not compared.')
+    else:
+        a, b = set_sha256(all_q), set_sha256(local_q)
+        if a != b:
+            rep.fail(f'the Q set of the pieces (sha256 {a[:16]}, {len(distinct)} lines) is not '
+                     f'the local one (sha256 {b[:16]}, {len(set(local_q))} lines).')
+        else:
+            rep.ok(f'the Q set equals the local one (sha256 {a[:16]}).')
+    return rep
+
+
+def read_row(results_path, key):
+    """The last results row for `key`, or None."""
+    row = None
+    with open(results_path) as f:
+        for ln in f:
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(r, dict) and (r.get('case'), r.get('t'), r.get('delta'),
+                                        r.get('L')) == key:
+                row = r
+    return row
+
+
+def read_local_q(key, local_q=None, ckpt_dir=None, trace_k=2):
+    """The cell's local Q lines, or None: from --local-q (a file, or a folder of
+    .txt parts), else the cell's parts folder in --ckpt-dir, else (A1 only) the
+    assembled qcache it leaves there."""
+    def from_path(p):
+        if os.path.isdir(p):
+            out = []
+            for fn in sorted(os.listdir(p)):
+                if fn.endswith('.txt'):
+                    with open(os.path.join(p, fn)) as f:
+                        out += q_lines(f.read())
+            return out
+        with open(p) as f:
+            return q_lines(f.read())
+    if local_q:
+        return from_path(local_q)
+    if not ckpt_dir:
+        return None
+    case, t, delta, L = key
+    old = q_search.CKPT_DIR
+    q_search.CKPT_DIR = ckpt_dir
+    try:
+        cand = [q_search._parts_dir(case, t, delta, L)]
+        if (case, delta) == ('A', 1):
+            ceil = q_search.ceiling(case, t, delta, L, trace_k=trace_k)
+            cand.append(q_search._qcache_path(t, L, ceil, mode='A1B0', trace_k=trace_k))
+    finally:
+        q_search.CKPT_DIR = old
+    for p in cand:
+        if os.path.exists(p):
+            return from_path(p)
+    return None
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--s3-queue', required=True, help="the test run's queue, s3://…/test-runs/<run id>")
+    ap.add_argument('--cell', required=True, help='B13.1.7 or B_13_d1_L7')
+    ap.add_argument('--results', required=True, help="the run's results.jsonl")
+    ap.add_argument('--ckpt-dir', default='', help="the run's ckpt folder (local Q lines)")
+    ap.add_argument('--local-q', default='', help='a file or folder of the local Q lines')
+    args = ap.parse_args(argv)
+    key = parse_cell(args.cell)
+    from s3_queue import S3WorkQueue
+    store = piece_store.PieceStore(S3WorkQueue(args.s3_queue))
+    row = read_row(args.results, key)
+    local_q = read_local_q(key, args.local_q, args.ckpt_dir)
+    rep = audit(store, key, row, local_q)
+    print(rep.text(cell_label(key)))
+    return rep.status
+
+
+if __name__ == '__main__':
+    sys.exit(main())
