@@ -149,7 +149,7 @@ Extends prime-product uniqueness to **all monic ($L = 1$) unit denominators**:
 | $d \le 38$ | uniquely **$P_2$** |
 | $d \le 72$ | exactly 3:<br>$P_3$<br>$U_1$<br>$U_2$ |
 
-**Read:** [`ASTRA-Round-2.md`](docs/ASTRA-Round-2.md) §3 (`cyclo2.py`)
+- **Read:** [`ASTRA-Round-2.md`](docs/ASTRA-Round-2.md) §3 (`cyclo2.py`)
 
 ### 6. Centered-conjugate expansion and Schwarz–Pick Blaschke bound
 
@@ -207,7 +207,7 @@ with uniqueness at trace −2.
 - Mod-2 integrality kills.
 - $\mathbb{Z}[\omega]$ integrality kills.
 - An exact ZZ fast filter.
-- General-$m$ Herglotz family (`verdict.md`).\
+- Herglotz family for general $m$ (`verdict.md`).\
   A **Herglotz** function has a positive real part inside the unit circle.
 - `v0.6.2` kernel optimizations.
 - `v0.6.3` kernel optimizations.
