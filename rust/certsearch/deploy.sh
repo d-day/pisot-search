@@ -1,7 +1,7 @@
 #!/bin/bash
 # deploy.sh <cluster> [binary]: copy the static search binary and the rs_*.py drivers to ~/t14port/ on a node
 # (plain ssh).  Needs the address cached by ops/q.sh (run q.sh once first).  Touches nothing under ~/t14run.
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; OPSDIR="$(dirname "$(dirname "$here")")/ops"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; OPSDIR="$(dirname "$(dirname "$here")")/analysis/root_coordinate_cuts/ops"   # where q.sh caches the address
 BIN="${2:-$HOME/t14port/target-search-static/x86_64-unknown-linux-gnu/release/certsearch}"
 OPS="${PISOT_OPS:-$HOME/pisot-ops-main/cluster/ops}"
 cd "$OPS" || exit 1
