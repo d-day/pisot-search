@@ -183,7 +183,7 @@ with uniqueness at trace −2.
 - Half-dimension $Q(y)$ pipeline.
 - Certified $L$-cap LP (`subagent1_cap_lp.py`).
 - Mod-2 and $\mathbb{Z}[\omega]$ integrality kills, and an exact ZZ fast filter.
-- General-$m$ Herglotz family (`verdict.md`).
+- Herglotz family for general $m$ (`verdict.md`).
 - `v0.6.2` / `v0.6.3` kernel optimizations:
   - lifted `O(1)` `EW`/`AU`/`ph2`/`ph4` pre-loop interval tightening
   - `tp_pen` memoization
