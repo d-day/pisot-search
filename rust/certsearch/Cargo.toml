@@ -1,0 +1,24 @@
+[package]
+name = "certsearch"
+version = "0.1.0"
+edition = "2021"
+description = "Float search for the root-coordinate certificates (port of gen/rootgen.py and gen/leafgen.py); proves nothing by itself"
+
+[dependencies]
+rug = { version = "1", default-features = false, features = ["integer", "rational"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+rayon = "1"
+# the judge only: every certificate is accepted or refused by the checker of part 1.  With the feature
+# fast-judge the judge is its copy with the fixed-point fast path (../certcheck-fast, not in this branch:
+# point this path there and build with --features fast-judge),
+# which accepts only what the exact function accepts and falls back to it on any doubt; about 40 times
+# faster as a judge.  The checker of record for the output is always ../certcheck.
+certcheck = { path = "../certcheck" }
+
+[features]
+default = []
+fast-judge = []
+
+[profile.release]
+opt-level = 3
+debug = 1

@@ -1,9 +1,5 @@
 # certcheck: exact certificate checker in Rust (part 1 of `ops/PORT_BRIEF.md`)
 
-> **In this repository** (copied 2026-12-23): `deploy.sh` and `../certsearch` are not included, and the
-> checker runs only through a test run (`cluster/ops/test.sh <node> start --certs <folder>`, using
-> `../certcheck-fast`). See `../README.md`.
-
 Status: **computed, unreviewed**. Written on 2026-12-23 by a Fable session from `DERIVATION2.md`.
 It shares no code with `certify2.py`, but it was written by the same model as the derivation and
 the Python checker, so it is not a model-independent review. A second reviewer (hard-opus or
