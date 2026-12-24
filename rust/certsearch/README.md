@@ -35,7 +35,20 @@ ran in WSL on the laptop.
    is written up as difference 8 in `../certcheck/README.md`. The search no longer writes such
    records (deviation 4), but the difference between the checkers stays.
 3. **The gate runs with the float verdict of the search, not with the exact judge** (see "Gate").
-   I argue below that this is the stricter test. A reviewer should confirm that argument.
+   The author argued that this is the stricter test. **The independent review (2026-12-23) says the
+   argument does not hold**, even with `CERTSEARCH_SEED=0`:
+   - The split of a pattern is fixed on its first visit and reused (`search.rs:239-246, 384-386`).
+   - The float verdict skips subtrees that the exact judge makes the search enter after a refusal.
+     The two runs then first visit some patterns with different points, choose different splits and
+     build different trees.
+   - The gate never runs the code of the exact judge (`accept`, the emptiness candidates, the retry
+     loop).
+   - **Partly addressed (2026-12-23, not yet run on a node):** `certsearch unitexact` runs the search
+     with the exact judge at level 1 and level 2, and the suite has the steps `unitexact-c5c7` (also
+     `-seed0`) and a control, `control-trace-all2-unitexact`. **It covers one unit only:**
+     `data/units1.json` has 937 units with traces -3: 471, -2: 352, -1: 106, 0: 6, 1: 1, 2: 1, and
+     the exact judge takes trace 2 only. So the gap of this point is **not closed**; more units of
+     trace 2 are needed (from the people who made the file) before this step says much.
 
 4. **Every run reported here was started by hand in WSL and did not show on the dashboard.**
    `AGENTS.md` on main (fc4618b, 2026-12-23, merged while this work was ending) says that
@@ -58,41 +71,115 @@ ran in WSL on the laptop.
    15, 16 and 17; run the gate both ways. Change 18 makes the level-2 tree depend on the order
    of the search more than before (the benchmark job went from 5,125 to 5,105 solves, same
    verdict).
+6. **Independent review of this code (hard-opus, 2026-12-23, not the author; computed, unreviewed).**
+   It found no route by which the search writes a certificate that the exact judge did not accept,
+   and none that turns an error, a NaN or a failed rounding into an exclusion. What it found:
+   - **The exclusions are not claim-checked.** `check-bench` runs `certcheck --files` on the bench
+     files, which hold no claim records: the checker prints "root claims: 0 checked" and still
+     "all claims covered". Only certificates are checked. The float search also counts some patterns
+     as excluded with no certificate (an impossible class, a float emptiness test, a child without a
+     parity label); the checker re-derives them only while it checks a claim. So the excluded counts
+     of the benchmark (11, 14, 160) are the search's own, until claims are built from the result
+     files and checked. Suggested: `certcheck --l2-report` for the level-2 job, claim records for
+     the root jobs (`collect.py` of the Python side is not in the repository). **Open.**
+   - **An error result drops its range. Fixed in the Rust binary (2026-12-23).** On a run error
+     (node budget, an empty cell without a certificate, a write failure) a result file used to have
+     `excluded: []`, `survivors: {}` and `err`: the range was in neither list. Now every value of the
+     range is a survivor with status `error ...` (a level-1 error: `{"A1": [lo, hi], "status":
+     "error ..."}`; a level-2 error: a witness with `A1`, `A2: [lo, hi]` and the status). `err` is still
+     written. Two unit tests in `src/main.rs` cover the shape. **The Python driver still has the old
+     format**, so a reader of both kinds of file must check `err` too. Run on a node: not yet.
+   - **Fixed in the suite (PR #194):** a gate step could pass on empty output, zero units or a
+     search that decided nothing; a control passed on any non-zero exit, a crash included; the
+     bench folder could hold files of an earlier run. Now each gate step must show its summary line
+     with the counts of the real run, a control must exit with 1 after its summary line, a bench step
+     starts from an empty folder, and the certificate count must fit the result files.
+   - **Minor, open:** the `leafunit-*-seed0` steps repeat the plain ones (leaf mode ignores the
+     switch); leaf mode reports any `QCtx::new` error as "invalid" (not in the suite); the
+     by-hand `deploy.sh` and `drivers/rs_*.py` (which import `certify2`, not in the repository) are
+     still in the diff.
+   - **Not reviewed:** `certcheck` itself (needs ASTRA), the argument that known splits cannot lose
+     an exclusion (it concerns finding exclusions, not soundness), `collect.py`, leaf-mode coverage.
 
-## TODO: wire into the test infrastructure
+## Running it under the harness (program job)
 
-Nothing here may run over cells or survivors again until this is done (`AGENTS.md`, "Testing and
-benchmarking"; point 4 above). Not started. The harness change is its own small pull request and
-needs Drew's go.
+`AGENTS.md` says anything that searches or checks over cells or survivors runs as a test run or a
+job, never by hand. A program job (`docs/JOBS.md`, "Program jobs") runs a program from a commit on
+one node, so `test.sh` and `run.sh` needed no change.
 
-- [ ] **Harness: a run type for an external tool.** `cluster/ops/test.sh` has `--survivors` and
-      can swap in another commit's searcher or verifier, but it cannot start another program.
-      Needed: one call of a binary per job, one row per finished job where `test.sh wait` and the
-      dashboard already read rows, the `--what`, `--learn`, `--series` answers, and resume with
-      the same `--run-id`.
-- [ ] **Binary: emit as it goes.** `root`, `one`, `l2` and `leaf` write through a buffer that
-      reaches the disk only when it fills and at the end of the job. Flush after every finished unit (an A1 at level 1, an A2 at
-      level 2, a Q in leaf mode).
-- [ ] **Binary: progress line.** About every 60 s: units done and total, elapsed time, an ETA
-      from the rate so far, and the counters of `stats` (solves, judged, refused).
-- [ ] **Binary: first result early.** Show on a small input that the first row arrives within
-      about 2% of the expected time. Put that in the pull request.
-- [ ] **Resume inside a job.** Today a job resumes only as a whole (a finished job leaves its
-      `.res.json`). A stopped job starts again from its first unit. Decide whether that is
-      enough for "stopping must not lose emitted rows".
-- [ ] **Drivers.** `drivers/rs_*.py` start the binary themselves. Under the harness they are
-      either replaced by its job list or called by it. Decide which, then remove the other path.
-- [ ] **Where the binary comes from.** The crates are outside git. The harness needs either a
-      path to a static binary on the node (`deploy.sh`) or a commit to build from. Depends on
-      whether the crates go in as a draft pull request.
-- [ ] **The checker too.** `certcheck` over a directory of certificates is also a check over
-      cells. It needs the same run type. The `certcheck-fast` copy is another session's work and
-      has the same need.
-- [ ] **Repeat the gate as a test run.** All four real-unit tests at the 937 units, the residue
-      variants and the wrong-trace control. It takes under a minute on the laptop. Any change to
-      the binary from this list comes before it, because a changed binary needs the gate again.
-- [ ] **Repeat the comparisons as test runs** (`chk87`, level 2, leaf mode). The level-2 part ran
-      23 minutes, so its proposal needs checkpoint times and an abandon condition.
+**`suite.py`** is that program:
+
+- It builds `certsearch` and `certcheck` from the commit with `rust/build.sh`.
+- It runs the gate and a benchmark step by step.
+
+```
+git push origin HEAD:runs/certsearch-gate-1        # a branch for the run; never merged
+python3 cluster/ops/job.py start certsearch-gate-1 --code runs/certsearch-gate-1 \
+    --workdir rust/certsearch --program "suite.py {out} --workers {workers}" \
+    --what "..." --learn "..." --series "..."        # plain English, see docs/JOBS.md
+python3 cluster/ops/job.py list                       # progress; `show` prints the S3 address
+```
+
+| steps | what | passes when |
+|---|---|---|
+| `selftest` | the table of cut points and the linear program | exit 0 |
+| `unit-*`, `unit2-*`, `leafunit-*`, `unitaux-all`, `m3-*` | the real-unit tests of the gate at the 937 units of `data/units1.json` | exit 0, every violation count 0, and the summary line shows the counts of the real run (937 units; 710 or 480 searched; at most 2% not decided) |
+| `...-seed0` | the whole gate again with `CERTSEARCH_SEED=0` (warm starts off) | the same |
+| `unitexact-*` | the search with the exact judge (`certcheck`) at the units of trace 2: **one unit**, see point 3 | exit 0, summary line names 1 unit of trace 2 and the 937 of the file, level 1 searched at least 1, no search error, none excluded |
+| `control-trace-*` | the gate with the trace of every unit raised or lowered by one | the gate **fails**, as it must |
+| `control-trace-all2-unitexact` | the exact-judge step on a tenth of the units with every trace set to 2 | exit 1 after its summary line, with at least one unit excluded (the first node run shows whether it does) |
+| `bench-*` | three search jobs (A0 L=7, B1 L=7, level 2 B1 L=6), with and without `CERTSEARCH_SEED=0` | excluded counts 11, 14, 160 and survivors none, none, [92, 93] (the by-hand runs of 2026-12-23; Python agreed on the third) |
+| `check-bench*` | every certificate of those jobs through `rust/certcheck` | all pass, and their number fits the result files. **Certificates only: no claims are checked** (point 6 above) |
+
+- **The node needs `m4`, a C compiler, `make` and `curl`** (GMP, for the `rug` crate).
+  - New nodes get them from `cluster/node/bootstrap.sh`.
+  - On an older node the job fails at once with "m4 is missing", three times, and `job.py list`
+    says GIVEN UP. That happened on aws-east1 on 2026-12-23.
+  - The job runs without sudo. Install them once by hand (`sudo apt-get install -y m4 gcc make
+    curl`), then run `job.py start <id> --retry`.
+- **Output** (in `{out}`, copied to S3 by the job runner):
+  - `rows.jsonl`: one flushed row per step; `logs/<step>.log`.
+  - `summary.json` at the end: the verdict PASSED or FAILED, the sha256 of both binaries, and the
+    commit (read from the runner's `program.json`, as the checkout on the node has no `.git`).
+  - A FAILED verdict still ends with exit 0: starting again would change nothing, and a job that
+    exits non-zero is retried.
+- **Progress:** a line about every 60 s with steps done, time so far and an ETA from the steps so
+  far. The first row (`selftest`) comes within seconds.
+- **Dashboard:** needs the dashboard change of PR #197 (on main) on the node and on the page.
+  - **Grid:** the three benchmark jobs are cells at t=14 (A0 L=7, B1 L=7, B1 L=6). A cell is active
+    from its first step, done when its two benchmark steps and the certificate checks have a row,
+    and red if one of them failed. The gate has no cells.
+  - **Box:** steps done of all, the step now, time and ETA, and the verdict.
+  - **How:** `suite.py` writes the files of a test run next to `{out}` (`Feed` in the code). It does
+    this only when the program runner's `program.json` is there. Not yet seen on the live page.
+- **Abandon condition:** a step that runs longer than 30 minutes (`--step-min`) is stopped and
+  fails. The first run on a node (32 cores) took 27 s of suite time, plus a few minutes for the
+  first Rust install and build.
+- **Stop and start again:** a stopped job keeps its rows and skips the steps that have one, a
+  failed step included.
+- **What it does not cover:** the comparisons with Python results (`chk87`, level 2 against 16
+  jobs, leaf mode on 22 chunks) need the result files of the sample `~/t14port/portsample`, which
+  is not in the repository; they stay open (the last box below). So does `certcheck-fast` as
+  judge: this suite builds the crate without the `fast-judge` feature.
+- **Tests of the suite itself:** `python3 -m unittest analysis.test_certsearch_suite` (stand-in
+  binaries, no toolchain; part of `make test-analysis`).
+
+Left from the earlier list:
+
+- [x] **Harness: a run type for an external tool.** Program job + `suite.py`.
+- [ ] **Binary: emit as it goes** (flush after every unit, progress line inside a job). Not needed
+      for this suite, whose steps are short and whose rows come from the driver. Needed before a
+      long job (level 2 over many A1) runs under the harness.
+- [ ] **Resume inside a job.** A job resumes as a whole step only.
+- [ ] **Drivers `drivers/rs_*.py`.** Not used by the suite. Decide whether the harness replaces them.
+- [x] **Where the binary comes from.** Built on the node from the commit by `rust/build.sh`.
+- [x] **The checker too.** `test.sh --certs` (PR #191) for a folder; the suite checks its own output.
+- [x] **Repeat the gate as a test run.** Run once as the program job `certsearch-gate-1` on aws-east1
+      on 2026-12-23 (a3ed928): 30 steps, none failed, 27 s of suite time. That was the first time
+      the pass rules met the real binaries. Computed, unreviewed. (33 steps since the exact-judge
+      steps were added; not yet run on a node.)
+- [ ] **Repeat the comparisons as test runs** (`chk87`, level 2, leaf mode): the Python sample must
+      go in the repository or on a node first.
 - [ ] **Record a notable run** as a screenshot or GIF in `docs/assets/`.
 
 ## Layout
@@ -134,6 +221,7 @@ certsearch leaf JOB.json                                             one chunk o
 certsearch unit | unit2  UNITS.json [GROUPS] [I N]                   real-unit tests
 certsearch unitaux UNITS.json POLYS [SETS [MAXNODES [I N]]]
 certsearch leafunit UNITS.json [GROUPS]
+certsearch unitexact UNITS.json [GROUPS [I N]]                       the search with the exact judge, trace 2 units only
 certsearch node FILE.json                                            diagnostics for one node
 certsearch selftest
 ```
@@ -313,7 +401,9 @@ excluded (the last root of W~ absorbs the difference), but all 937 own configura
 trace 2 only. So in these tests the float verdict of the solver counts: "excluded" as soon as the
 solver says so, without asking the judge. In production an exclusion also needs the judge. For the
 same deterministic search every exclusion with the judge is an exclusion without it, so the gate
-is the stricter of the two. It does not test the judge. Part 1 did that.
+is the stricter of the two. That is the author's argument; the review found it does not hold when
+the two runs build different trees (see "What needs a decision", point 3). The gate does not test
+the judge. Part 1 did that. (`unitexact` now runs the judge for the one unit of trace 2; see point 3.)
 
 ## Comparison with the Python search
 
@@ -375,7 +465,7 @@ On the laptop, shared with other work, so rough. Before the changes 9 to 14:
 |---|---|---|---|---|---|
 | before (exact judge) | 8.56 | 7.06 | 12.49 | 28.1 | 2,498 / 2,115 / 4,923 |
 | fast judge only | 2.56 | 2.24 | 5.38 | 10.2 | the same |
-| all changes, exact judge (`--no-default-features` or `CERTSEARCH_JUDGE=exact`) | 9.46 | 0.08 | 11.36 | 20.9 | 2,498 / 13 / 5,125 |
+| all changes, exact judge (the default build, or `CERTSEARCH_JUDGE=exact`) | 9.46 | 0.08 | 11.36 | 20.9 | 2,498 / 13 / 5,125 |
 | all changes | 2.00 | 0.08 | 3.29 | **5.4** | 2,498 / 13 / 5,125 |
 
 About 5x on the benchmark (run-to-run noise about 10%). Where it came from: the fast judge (the
