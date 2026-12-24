@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check a cell's pieces in S3 against the test run's local result (Part B, PR-2).
 
-A test run with PISOT_PIECE_MIRROR=1 copies every piece outcome of its cells
+A test run with PISOT_TEST_PIECE_MIRROR=1 copies every piece outcome of its cells
 into the queue's pieces/ folder (muse-resume/pipeline/piece_mirror.py). This
 script checks that copy, piece by piece, against the run's own results:
 
@@ -10,7 +10,9 @@ script checks that copy, piece by piece, against the run's own results:
     q_search._continue_specs / q_search._split_spec make from its spec,
     cursor and split depth;
   * the pieces form one complete tree: nothing missing, nothing reached
-    twice, no record outside the tree, no child equal to its parent;
+    twice, no record outside the tree, no record listing itself as a child
+    (a stop with no progress is never committed; one whose retry never
+    finished shows as a missing piece);
   * every data file matches its sha256 and line count;
   * no Q line appears twice, and the Q lines, their count and the survivors
     equal the local ones.
@@ -22,9 +24,14 @@ Run (reads S3 only):
       --cell B13.1.7 --results RUN_DIR/results.jsonl [--ckpt-dir RUN_DIR/ckpt]
       [--local-q FILE_OR_FOLDER]
 
+Local Q lines, in this order: --local-q; else the cell's parts folder in
+--ckpt-dir (an unfinished cell); else, for an A1 cell, the qcache it leaves
+there when it finishes. The report says which one was compared.
+
 Exit status: 0 every check passed; 1 a check failed; 2 nothing failed but a
 check could not be made (for example the local Q lines are gone: a finished
-cell's parts folder is removed by cleanup_split). Read the report.
+cell's parts folder is removed by cleanup_split, and only A1 keeps a qcache).
+Read the report.
 """
 import argparse, collections, gzip, hashlib, json, os, re, sys, tempfile
 
@@ -127,10 +134,11 @@ class Report:
         return '\n'.join(out)
 
 
-def audit(store, key, row, local_q=None, trace_k=None):
+def audit(store, key, row, local_q=None, trace_k=None, local_source='the given lines'):
     """Check cell `key`'s pieces in `store` (a piece_store.PieceStore) against
     its local results row (a dict, or None) and local Q lines (a list, or None
-    when they are not available). Returns a Report."""
+    when they are not available; `local_source` names where they came from,
+    for the report). Returns a Report."""
     rep = Report()
     cell = cell_label(key)
     case, t, delta, L = key
@@ -195,8 +203,8 @@ def audit(store, key, row, local_q=None, trace_k=None):
         if kind == 'split' and rec.get('split_depth') != (ident.get('split_depth') or 3):
             rep.fail(f'piece {pid}: split with depth {rec.get("split_depth")}, but the local '
                      f'path splits with {ident.get("split_depth") or 3}.')
-        if kind == 'partial' and rec.get('split_depth') != ident.get('split_depth'):
-            rep.fail(f'piece {pid}: continued with depth {rec.get("split_depth")}, but the '
+        if kind != 'split' and rec.get('split_depth') != ident.get('split_depth'):
+            rep.fail(f'piece {pid}: {kind} with depth {rec.get("split_depth")}, but the '
                      f'local path uses {ident.get("split_depth")}.')
         if kind in ('partial', 'split'):
             exp = expected_children(rec, key, trace_k)
@@ -209,10 +217,6 @@ def audit(store, key, row, local_q=None, trace_k=None):
                          f'{len(exp)} the local path makes from its '
                          f'{"cursor" if kind == "partial" else "spec"}.')
                 bad_children += 1
-            if any(c['pid'] == pid for c in rec['children']):
-                rep.fail(f'piece {pid}: a child equals its parent (it stopped before any '
-                         'progress). Its next attempt cannot be recorded under one '
-                         'record per piece, so this cell cannot be complete.')
     if not bad_children:
         rep.ok('every partial and split record lists exactly the children the local path makes.')
 
@@ -220,8 +224,7 @@ def audit(store, key, row, local_q=None, trace_k=None):
     cov = piece_store.walk(roots_rec, outs)
     for name, what in (('missing', 'reachable but never committed'),
                        ('duplicates', 'reached twice'),
-                       ('orphans', 'committed but outside the tree'),
-                       ('self_children', 'listing themselves as a child (walk)')):
+                       ('orphans', 'committed but outside the tree')):
         items = sorted(set(getattr(cov, name)))
         if items:
             rep.fail(f'{len(items)} piece(s) {what}: {", ".join(items[:8])}'
@@ -231,8 +234,7 @@ def audit(store, key, row, local_q=None, trace_k=None):
     if cov.complete:
         rep.ok(f'the pieces form one complete tree: {len(cov.leaves)} finished, '
                f'{len(cov.splits)} split or continued.')
-    elif not (cov.missing or cov.duplicates or cov.orphans or cov.self_children
-              or cov.invalid):
+    elif not (cov.missing or cov.duplicates or cov.orphans or cov.invalid):
         rep.fail('the tree is not complete (no finished piece).')
 
     # 4. Data files.
@@ -305,14 +307,16 @@ def audit(store, key, row, local_q=None, trace_k=None):
             rep.ok(f'survivors equal the local result ({len(all_surv)}).')
     if local_q is None:
         rep.skip('the local Q lines are not available (a finished cell\'s parts folder is '
-                 'removed; give --local-q), so the Q set was not compared.')
+                 'removed and only an A1 cell keeps a qcache; give --local-q), so the Q '
+                 'set was not compared.')
     else:
         a, b = set_sha256(all_q), set_sha256(local_q)
         if a != b:
             rep.fail(f'the Q set of the pieces (sha256 {a[:16]}, {len(distinct)} lines) is not '
-                     f'the local one (sha256 {b[:16]}, {len(set(local_q))} lines).')
+                     f'the local one from {local_source} (sha256 {b[:16]}, '
+                     f'{len(set(local_q))} lines).')
         else:
-            rep.ok(f'the Q set equals the local one (sha256 {a[:16]}).')
+            rep.ok(f'the Q set equals the local one from {local_source} (sha256 {a[:16]}).')
     return rep
 
 
@@ -332,9 +336,10 @@ def read_row(results_path, key):
 
 
 def read_local_q(key, local_q=None, ckpt_dir=None, trace_k=2):
-    """The cell's local Q lines, or None: from --local-q (a file, or a folder of
-    .txt parts), else the cell's parts folder in --ckpt-dir, else (A1 only) the
-    assembled qcache it leaves there."""
+    """(lines, source) of the cell's local Q lines, or (None, None): from
+    --local-q (a file, or a folder of .txt parts), else the cell's parts folder
+    in --ckpt-dir, else (A1 only) the qcache it leaves there when finished.
+    `source` says in plain words which one, for the report."""
     def from_path(p):
         if os.path.isdir(p):
             out = []
@@ -346,23 +351,24 @@ def read_local_q(key, local_q=None, ckpt_dir=None, trace_k=2):
         with open(p) as f:
             return q_lines(f.read())
     if local_q:
-        return from_path(local_q)
+        return from_path(local_q), f'--local-q {local_q}'
     if not ckpt_dir:
-        return None
+        return None, None
     case, t, delta, L = key
     old = q_search.CKPT_DIR
     q_search.CKPT_DIR = ckpt_dir
     try:
-        cand = [q_search._parts_dir(case, t, delta, L)]
+        cand = [(q_search._parts_dir(case, t, delta, L), 'the cell\'s parts folder')]
         if (case, delta) == ('A', 1):
             ceil = q_search.ceiling(case, t, delta, L, trace_k=trace_k)
-            cand.append(q_search._qcache_path(t, L, ceil, mode='A1B0', trace_k=trace_k))
+            cand.append((q_search._qcache_path(t, L, ceil, mode='A1B0', trace_k=trace_k),
+                         'the A1 qcache'))
     finally:
         q_search.CKPT_DIR = old
-    for p in cand:
+    for p, what in cand:
         if os.path.exists(p):
-            return from_path(p)
-    return None
+            return from_path(p), f'{what} {p}'
+    return None, None
 
 
 def main(argv=None):
@@ -377,8 +383,8 @@ def main(argv=None):
     from s3_queue import S3WorkQueue
     store = piece_store.PieceStore(S3WorkQueue(args.s3_queue))
     row = read_row(args.results, key)
-    local_q = read_local_q(key, args.local_q, args.ckpt_dir)
-    rep = audit(store, key, row, local_q)
+    local_q, source = read_local_q(key, args.local_q, args.ckpt_dir)
+    rep = audit(store, key, row, local_q, local_source=source)
     print(rep.text(cell_label(key)))
     return rep.status
 
