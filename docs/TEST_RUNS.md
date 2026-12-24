@@ -519,8 +519,9 @@ Some marks depend on how the work is run.\
 Each one has a rule.
 
 * **Node action marks (the "work pills"):** the small marks beside a t row that show what each node is doing, such as a claim, a steal or a split.\
-  A run shows them only when it shares its work over several nodes, because only then is there something to tell apart.\
-  A run on one node shows none: the cell already has that node's color.\
+  Every row has one mark for each node on the dashboard (a node whose provider box is switched off leaves its mark out), always in the same order.\
+  A mark is lit only for a node that is working for that row's own run, so a run on one node lights one mark and the others stand dimmed.\
+  A tick box, "only working nodes' marks", draws just the lit ones.\
   A program job (`docs/JOBS.md`) runs on one node by definition, so it shows none.
 * **Event counts:** the counts of those events under the box.\
   They follow the action marks: no marks, no counts.
@@ -542,8 +543,6 @@ A new omission changes this section, so say so in the pull request.
 
 Where the page does not follow these rules yet:
 
-* **One-node runs of other kinds:** the page hides the action marks for a program run only.\
-  Any other run shows a mark for each live node, including a run on a single node.
 * **Wording in a program run's cell detail:** the line under the grid counts `subtasks`, where the task list says `steps`.
 
 ### The local PC

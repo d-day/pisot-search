@@ -73,8 +73,8 @@ def test_local_node():
     row = tr._rows(both, True)[11]
     assert row['title'].startswith(f'test run {RUN} · t=11: 1/{len(cells)} tasks'), row
     assert tr._quad(row, cells[0]) == 'done' and tr._quad(row, cells[1]) == 'active-local', row
-    # a marker for each live node only: GCP, AWS-E1 and the PC (it used to be a fixed five)
-    assert row['markers'] == 3, row
+    # lit for the nodes in this run only (the PC), though GCP and AWS-E1 are live in production
+    assert row['lit'] == 1, row
     (box,) = both['boxes']
     assert box['color'] == '#a78bfa', box['color']      # row, tag and box: the PC's violet
     assert shared['boxes'][0]['color'] == '#22d3ee'     # with a cloud node: a test color
