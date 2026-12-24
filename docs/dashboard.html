@@ -1413,11 +1413,16 @@ function drawSpark(hGcp, hAws, hLocal, up = {}) {
 }
 
 let lastBeatTs = 0;
+// The age is this computer's clock minus the node's publish time, so a computer whose clock runs behind sees
+// publishes "from the future" and the age sticks at 0.0s. The newest beats say how far behind it is: a beat
+// cannot reach us before it was made, so the smallest recent (arrival - publish) below zero is the skew.
+// A correct clock gives no negative gap, so the skew is 0 and the age is the plain difference.
 function tickHeartbeatAge() {
   const el = document.getElementById('heartbeat-age');
   if (!el) return;
+  const skew = Math.min(0, ...(beatHeartbeat.lags || []));
   el.textContent = lastBeatTs
-    ? `${Math.max(0, (Date.now() - lastBeatTs) / 1000).toFixed(1)}s`
+    ? `${Math.max(0, (Date.now() - lastBeatTs - skew) / 1000).toFixed(1)}s`
     : '—';
 }
 function beatHeartbeat(svcs) {
@@ -1426,6 +1431,9 @@ function beatHeartbeat(svcs) {
   const newest = Math.max(0, ...svcs.filter(isLive).map(feedMs));
   if (!newest || newest <= lastBeatTs) return false;  // stalled feed: no beat
   lastBeatTs = newest;
+  const lags = beatHeartbeat.lags = beatHeartbeat.lags || [];
+  lags.push(Date.now() - newest);
+  if (lags.length > 30) lags.shift();
   tickHeartbeatAge();
   const el = document.getElementById('heartbeat');
   if (!el) return true;
