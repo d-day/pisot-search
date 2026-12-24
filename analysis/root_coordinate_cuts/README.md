@@ -62,7 +62,7 @@ The task asked for a factor of 10 to 100 on surviving work at t = 14, reported p
 | level 2: pairs at L = 5, on 70 of the 74 surviving branches | 9,352 admissible | 657 | 14.2 | exact |
 | level 2: pairs at L = 4, on 11 of the 113 surviving branches (a sample; the run was stopped) | 1,165 admissible | 119 | 9.8 | exact |
 | leaf: stored survivors of t = 9..13 | 200,956 (67,661 after the baseline's floating-point test) | 2,065 | 97.3 (32.8 against the floating-point count) | exact |
-| leaf: the 110 hard survivors | 110 | 106 | 1.04 | **float search output** (`certs/gcs-cent1/hard.log`); no separate exact re-check of this folder is recorded here |
+| leaf: the 110 hard survivors | 110 | 106 | 1.04 | **float search output** (`certs/gcs-cent1/hard.log`); no exact re-check. `out/hard` holds leaf-test outputs, not certificates (see "Re-check from the archive") |
 
 **Largest certified factor: 97.3x, on the leaf metric** (200,956 stored survivors → 2,065, every exclusion re-checked in exact arithmetic).
 
@@ -358,9 +358,23 @@ A sample small enough to check on a laptop is [certs/sample_t14_L8.tgz](certs/sa
 `mkdir s && tar xzf certs/sample_t14_L8.tgz -C s && python recheck.py s 3` passes on the laptop in 131 s (10,272 certificates, 32 claims); its output is in [certs/sample_t14_L8.recheck.log](certs/sample_t14_L8.recheck.log).
 
 **Which checker, and which squares are closed (added after the hard-opus review).**
-- `recheck.py` now prints the sha256 of the `certify2.py` it runs as its first line. The committed `certify2.py` has sha256 `d3a50173df9b0bb3ebcde9df332ef801a54feeded8c5ad5c56ffde6373cabc53`. The node logs in this folder were written **before** that line existed, so they do not say which version ran; the checker was last changed on 2026-12-23 (LEAF_GROUPS fix) before the runs in the table above, but that is my record, not something the logs prove. A re-run of the t = 14 folder from the archive with the hashed checker is proposed, not done.
+- `recheck.py` now prints the sha256 of the `certify2.py` it runs as its first line. The committed `certify2.py` (Unix line endings, as a Linux node checks it out) has sha256 `74d4a1cb757cde11e7d938670eeb4e203b42043654377f269a8524d55c457d14`. The same text with Windows line endings has sha256 `d3a50173df9b0bb3ebcde9df332ef801a54feeded8c5ad5c56ffde6373cabc53`; that is what a Windows checkout, my scratch folder and `certs/window_report_from_logs.txt` show. I checked on 2026-12-23 that converting one to the other gives the same hash, so the two are the same code. A recheck run on a node prints the `74d4a1cb` one. The node logs in this folder were written **before** that line existed, so they do not say which version ran; the checker was last changed on 2026-12-23 (LEAF_GROUPS fix) before the runs in the table above, but that is my record, not something the logs prove. The t = 14 folder was re-run from the archive with the hashed checker on 2026-12-24: see "Re-check from the archive" below.
 - `recheck.py` also decides which squares are closed. After the groups it compares the `excluded:` intervals the checker printed, for all 8 masks of each (t, case, L), with the whole admissible A_1 window `a1_range(t, case, L)` and prints CLOSED or OPEN with the A_1 values left. This replaces counting in the float-era table scripts (`gen/collect.py`, `gen/summarise.py`), which only chose the pictures. `python recheck.py --windows certs/*/recheck_t*.log` runs it on the committed logs without any checking: [certs/window_report_from_logs.txt](certs/window_report_from_logs.txt) lists 36 closed windows and t = 14 A0 L = 7 with one A_1 value left (46); the reviewer's hand count from the same logs also gave 36, and put 20 of them below the production caps (that split is theirs, I did not recompute it). An open window does not fail the run (a partial run is legitimate); `RECHECK_REQUIRE_CLOSED=1` makes it fail.
 - Only the parsing and the arithmetic of this report were tested (the committed logs, and one small mask end to end in 2 s). It is computed, unreviewed.
+
+**Re-check from the archive (2026-12-24, computed, unreviewed).** The archive `t14cuts2_gcs_t14_root_l2_leaf.tar.zst` (sha256 checked on the WSL copy and on the node) was unpacked on gcs-cent1 and `out/root` was checked again as dashboard test runs, all on 30 workers of a 32-core node, all passed with the same counts:
+
+| test run | checker | certificates (0 failed) | claims (0 uncovered) | wall time |
+|---|---|---|---|---|
+| `recheck-t14-root-1` | Python `certify2.py` (`--recheck`) | 3,573,077 | 530 | 2,721 s in the last session (the run report says 50 min 30 s with hashing the inputs); 22,868 s of checker work |
+| `recheck-t14-root-rust-fast` | Rust `certcheck`, fast mode (`--certs`) | 3,573,077 | 530 | 58 s (3,572,259 accepted by the fast path, 818 left to the exact function) |
+| `recheck-t14-root-rust-exact` | Rust `certcheck`, exact mode (`--certs`) | 3,573,077 | 530 | 250 s |
+
+- **Hashes of the Python run:** `certify2.py` `74d4a1cb…d14` (the Unix-line-ending hash above), `recheck.py` `38441073…6194`, inputs `f5e0858c77fe45feba428a1c032a6562684982e1a26e8396724be34610d26b78` (`inputs.txt` lists every file). The counts match the earlier run in the table above.
+- **The Python run was interrupted once** (Spot preemption about 3 minutes in) and resumed from its saved groups under the same run id; the groups finished before the preemption were reused.
+- **The timings are not a clean benchmark.** The Rust runs came after the Python run, so the 3.2 GB of files were already in the node's page cache; the Python time includes hashing the inputs (about 5 minutes); the Rust fast mode uses a floating-point path and only sends 818 certificates to exact arithmetic; the two checkers were written separately and nothing here compares them certificate by certificate. Roughly: Rust fast is about 47 times faster than the Python run's last session, Rust exact about 11 times.
+- **Not understood:** the Rust runs print "Least negative proved bound: 0e0", which is not the value the Python checker prints. I did not look into it.
+- **`out/hard` could not be re-checked.** Its 16 files are leaf-test outputs for t = 12 and 13 (the `.jsonl` files are empty or have 4 to 8 lines; the survivor lists are in the `.res.json` files), not saved certificates, and their records do not name a cell, so `recheck_run.py` refused them ("cannot tell which cell ... belongs to; not guessing"). The 110 → 106 row therefore still has no exact re-check.
 
 What the checker verifies: each certificate's bound in exact rational arithmetic (section 9 of
 the derivation), and for each claim that every initial pattern of every parity class is covered
