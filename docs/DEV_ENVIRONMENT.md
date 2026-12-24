@@ -141,6 +141,10 @@ With `core.autocrlf=true` the working copy may show CRLF even though the commit 
 **Cause:** `reset --soft` keeps everything staged.\
 **Do this:** follow it with `git reset` (unstage), or check `git status` before committing.
 
+**Symptom:** `git push` from WSL hangs with no output.\
+**Cause:** it waits on the Windows credential manager.\
+**Do this:** push from a Windows clone with Git Bash.
+
 **Opening pull requests:** use `gh` (installed in `C:\Program Files\GitHub CLI\`, already authenticated).\
 Driving github.com through the browser extension fails on the PR form with `Cannot access a chrome-extension:// URL of different extension`.
 
