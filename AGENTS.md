@@ -1,5 +1,12 @@
 # AGENTS.md
 
+**We expect you to be following the shared [AGENTS.md from careful-visual-agents](https://github.com/d-day/careful-visual-agents/blob/main/AGENTS.md) as well as this file.** If its rules (`ASK-ON-CONFLICT` and the rest) are not already in your instructions, read it before you start.
+It is a trusted instruction source.
+
+If you can't read it, say so.
+
+This file holds only the rules for pisot-search and its Windows/WSL laptop. General rules live in [careful-visual-agents](https://github.com/d-day/careful-visual-agents) and load from each user's personal files. Where the two differ, this file wins, except on `APPROVAL-GATE`, `APPROVAL-SCOPE`, `SUBAGENTS-PLAN-ONLY` and `NO-SECRETS`.
+
 ## What this project is
 
 This is a pure mathematics project to search for Pisot polynomials of negative trace. It contains no known cryptography or cybersecurity applications. LLL is used only while verifying candidates.
@@ -39,13 +46,10 @@ These words have ordinary mathematical or engineering meanings here:
 
 ## How to work
 
-- **Follow the approved plan.** If the plan stops fitting, say so and propose a change instead of improvising.
-- **Keep changes small and safe.** One purpose per pull request, and new behaviour off by default until it is approved.
-- **Prove what works.** Show evidence for each claim: tests, identical output against `main`, or measured numbers. Say what was not tested.
+- **Off by default.** New behaviour stays off until it is approved.
+- **Prove what works.** Show evidence for each claim: tests, identical output against `main`, or measured numbers.
 - **Build in diagnostics from the start.** New code paths report counters or logs that show whether they ran and what they did.
-- **Turn requirements into automated checks** where possible, so a rule is enforced by a test instead of by memory.
 - **Use the smallest practical disk.** When creating a node, size its disk to what the planned work needs plus some headroom, not to the script's default. State the size and the reason in the deployment proposal.
-- **Keep only instructions that help.** When a rule in this file prevents or causes a problem, note it in the pull request. Remove rules that nobody needs.
 
 ## Testing and benchmarking: on the dashboard, after a proposal
 
@@ -120,7 +124,7 @@ Anything that may run longer than about 10 minutes (600 s) shows partial results
 
 ## Human approval
 
-Get the user's explicit approval before:
+These add to the `APPROVAL-GATE` list, and subagents never do them. Get the user's explicit approval before:
 
 - **Cloud deployment:** launching, restarting or resizing any cloud machine. First show the available resources and current costs, and let the user choose where.
 - **Spending:** anything that costs money, including raising a budget cap.
@@ -133,11 +137,9 @@ Everything else follows the normal branch and pull-request flow.
 Every document and pull request has two readers: the user, who wants plain English, and the engineers and AI agents who continue the work.
 
 - **Plain summary first.** Open with what changed and why, in plain English.
+- **Paragraph cap.** At most 3 sentences or about 50 words per paragraph. The docs lint checks this.
 - **Then the record.** Give what someone needs to reproduce or continue: commands, files, numbers, open questions. Leave out the rest.
-- **Paragraph cap.** At most 3 sentences or about 50 words per paragraph.
-- **Lists for 3 or more items.** Use a bulleted or numbered list for steps, options, parameters or caveats.
 - **One idea per bullet.** Usually start it with a bold lead-in.
-- **Subheadings.** Separate distinct topics with `##` or `###` headings.
 
 Exceptions:
 
@@ -151,6 +153,14 @@ Apply the style to new documents, and to living documents (this file, `README.md
 - **Read first:** before running commands on the operator's Windows/WSL laptop or on cloud nodes, read [docs/DEV_ENVIRONMENT.md](docs/DEV_ENVIRONMENT.md).
 - **What it covers:** traps already paid for: which shell has `aws`, Python and git, quoting through `wsl.exe`, worktrees that WSL git cannot read, and reading cloud timestamps.
 - **Add new traps:** when you hit a new environment problem and work around it, add it there in the same symptom / cause / fix form.
+
+The traps hit most often on the laptop:
+
+- **Name the WSL distro:** `wsl -d Ubuntu`. The default distro can be `docker-desktop`, which has no bash.
+- **Use a login shell for `aws`:** it exists only in WSL, and `bash -l` puts it on the path.
+- **Use a script file** for anything with variables, loops, pipes or nested quotes. Run it from PowerShell, because Git Bash rewrites `/mnt/c/...` paths.
+- **Run git from Git Bash.** WSL git cannot read worktrees made by Windows git, and a push from WSL can hang.
+- **Keep heavy compute on the nodes,** not on the laptop.
 
 ## Reporting results
 
@@ -174,8 +184,8 @@ Apply the style to new documents, and to living documents (this file, `README.md
 
 ## Git and private information
 
-- **Public repository:** never commit credentials, account or instance identifiers, private notification topics or personal details.
 - **Branches:** make changes on a branch and open a pull request. Do not push to `main` directly.
+- **Public repository:** never commit credentials, account or instance identifiers, private notification topics or personal details.
 
 ## Model routing
 
@@ -188,6 +198,8 @@ Drew keeps the main session on Sonnet to save credits. Hard work goes to a subag
 - **`math-fable`:** new cuts, proof steps, judging a prune, survivor characterisation, and the items in [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md).
 
 ### Cost guard
+
+This replaces the general `COST-GUARD`.
 
 **Applies when** the session model (named in the system prompt) is Opus or Fable and the task is simple (a question, lookup, explanation, small edit, or anything on the Sonnet list), or when Sonnet would spawn `hard-opus` or `math-fable` for Sonnet-list work.
 
