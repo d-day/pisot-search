@@ -184,6 +184,61 @@ class CertcheckRun(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn('no such folder on this node', out)
 
+    def test_a_folder_the_node_user_cannot_enter_is_not_called_missing(self):
+        # /home/<user> is mode 750: to the service user a folder below it looks missing, but it is not
+        if os.geteuid() == 0:
+            self.skipTest('root can enter every folder')
+        home = os.path.join(self.tmp.name, 'home')
+        inner = os.path.join(home, 'me', 'certs')
+        os.makedirs(inner)
+        os.chmod(os.path.join(home, 'me'), 0)
+        try:
+            why = cr.folder_problem(inner)
+            self.assertIn('may not enter', why)
+            self.assertIn(os.path.join(home, 'me'), why)
+            self.assertNotIn('no such folder', why)
+            self.assertIn('Check a folder of certificates', why)
+        finally:
+            os.chmod(os.path.join(home, 'me'), 0o755)
+
+    def test_a_folder_it_cannot_list_a_file_and_a_good_folder(self):
+        if os.geteuid() == 0:
+            self.skipTest('root can list every folder')
+        locked = os.path.join(self.tmp.name, 'locked')
+        os.makedirs(locked)
+        os.chmod(locked, 0)
+        try:
+            self.assertIn('may not list', cr.folder_problem(locked))
+        finally:
+            os.chmod(locked, 0o755)
+        plain = os.path.join(self.tmp.name, 'file.txt')
+        with open(plain, 'w') as f:
+            f.write('x')
+        self.assertEqual(cr.folder_problem(plain), 'this is not a folder')
+        self.assertEqual(cr.folder_problem(os.path.join(self.tmp.name, 'nope')), 'no such folder on this node')
+        self.assertEqual(cr.folder_problem(self.certs), '')
+
+    def test_the_run_names_the_reason_when_it_cannot_enter_the_folder(self):
+        if os.geteuid() == 0:
+            self.skipTest('root can enter every folder')
+        parent = os.path.join(self.tmp.name, 'closed')
+        os.makedirs(os.path.join(parent, 'certs'))
+        self.certs = os.path.join(parent, 'certs')
+        os.chmod(parent, 0)
+        try:
+            p = self.start()
+            out, _ = p.communicate(timeout=60)
+        finally:
+            os.chmod(parent, 0o755)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('may not enter', out)
+        self.assertNotIn('no such folder', out)
+
+    def test_missing_build_tools_are_named(self):
+        have = {'gcc': '/usr/bin/gcc', 'make': '/usr/bin/make'}
+        self.assertEqual(cr.missing_build_tools(have.get), ['m4', 'curl'])
+        self.assertEqual(cr.missing_build_tools(lambda t: '/usr/bin/' + t), [])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -373,12 +373,30 @@ on the node from the run's commit:
 * **The folder** is on the node's own disk: an absolute path or `~/...`.\
   The certificates are
   not in the repository; the full set is still on the nodes that made them.
+* **The folder must be readable by the node's service user.**\
+  The run is not started by you but by the service user `pisot`, which cannot enter your home folder (`/home/<user>` is mode 750).\
+  A folder there is refused, and the message says which folder the service user may not enter.\
+  Stage it first, as a user with `sudo`, before `test.sh start`:
+
+  ```
+  sudo mkdir -p /var/lib/pisot/data/certs-t15
+  sudo cp -al /home/<user>/t14run/t14cuts2/out/root_t15/. /var/lib/pisot/data/certs-t15/
+  ./test.sh <cluster> start --certs /var/lib/pisot/data/certs-t15 ...
+  ```
+
+  `cp -al` makes hard links, so it copies no data; it needs both folders on the same disk (else use `cp -a`).\
+  The checker reads one flat folder, so copy the files of each folder into it, not the folders.
 * **The checker** is built by `rust/build.sh` the first time: it installs Rust (pinned) and
   builds GMP, about 1 GB under `<data>/rust` and a few minutes.\
-  Later runs reuse the build.\
-  The
-  node needs `m4` and `gcc` (`cluster/node/bootstrap.sh`; `rust/build.sh` installs `m4` itself
-  where `sudo` allows).
+  Later runs reuse the build.
+* **The build tools** `m4`, `gcc`, `make` and `curl` must be on the node before the run.\
+  Install them once as a user with `sudo`: `sudo apt-get install -y m4 gcc make curl`.\
+  The service user has no `sudo` on the cloud nodes, so the build cannot add them.\
+  A failed build names the missing programs in the run's log.\
+  `cluster/node/bootstrap.sh` installs `gcc`, `m4` and `curl`, not `make`.
+* **A refused run is tried again by the service.**\
+  The run exits when it refuses a folder or fails to build, and systemd starts it again until it gives up ("start request repeated too quickly").\
+  Fix the cause, then reset it: `sudo systemctl reset-failed pisot-node; sudo systemctl start pisot-node`.
 * **`PISOT_TEST_CERTCHECK_MODE`:** `fast` (default) is the fast checker, which hands every record it
   cannot decide to the exact one; `exact` turns the fast path off (the exact verdicts alone), for
   speed comparisons; `both` runs both on every record and counts disagreements, a parity check at the
