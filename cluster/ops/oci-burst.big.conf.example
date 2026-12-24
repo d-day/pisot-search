@@ -1,0 +1,30 @@
+# Settings for the ONE BIG Oracle node (the dashboard's ORA-BIG). Copy to oci-burst.big.conf (gitignored)
+# and fill in the same compartment, subnet, key and AWS key lines as your oci-burst.conf.
+#   bash cluster/ops/oci_burst.sh --conf cluster/ops/oci-burst.big.conf plan      (changes nothing)
+# The trial allowance fits this node OR the small group, not both: stopped nodes still count against it.
+# So delete the small group first:  bash cluster/ops/oci_burst.sh teardown   (its settings are oci-burst.conf)
+# Guide: docs/ORACLE.md ("Small group and big node").
+
+BURST_COMPARTMENT_ID=ocid1.compartment.oc1..CHANGE-ME
+BURST_SUBNET_ID=ocid1.subnet.oc1.CHANGE-ME
+BURST_SSH_KEY=/home/you/.ssh/CHANGE-ME
+BURST_AWS_CREDENTIALS_FILE=/home/you/.config/pisot/oci-node-aws-key
+#BURST_AWS_REGION=us-east-2
+BURST_TEMPLATE=aws-east2
+#BURST_ARCHIVE_DIR=/home/you/pisot-archives
+
+# One node, named oci-big-1, publishing status_oci_big_1.json (the feed the dashboard's ORA-BIG reads).
+BURST_GROUP=big
+BURST_MAX_NODES=1
+# E5 only: it is the family the trial account was seen to accept at 12 OCPU (24 vCPU). The plan asks for
+# the whole quota of the first availability domain (13), and Oracle's refusal steps it down to what it accepts.
+BURST_PREFS="VM.Standard.E5.Flex"
+BURST_SHRINK_STEPS="12 10 8 6 4 2 1"
+# On demand: preemptible capacity was not available when tried, and a reclaimed node would lose its place.
+BURST_PREEMPTIBLE=0
+BURST_MEM_PER_OCPU=2
+BURST_BOOT_GB=50
+
+# Money. One node, so the node's own guard is the whole budget.
+BURST_BUDGET_USD=270
+#BURST_END_DATE=2027-01-18

@@ -211,4 +211,48 @@ out="$(burst --conf "$T/burst.conf" go --yes)"
 check "a family with no accepted size is tried once, not per AD" grep -q 'created 0 .*skipped for capacity 3, skipped for the family limit 5' <<<"$out"
 : > "$T/limitmax"
 
+# --- groups: the small group (several nodes) and the big group (one node) are kept apart ---
+# The big group is one E5 node on demand. This stub account accepts up to 12 OCPU, as the real trial did.
+conf "$T/burstbig.conf" "BURST_GROUP=big
+BURST_PREFS=VM.Standard.E5.Flex
+BURST_MAX_NODES=1
+BURST_PREEMPTIBLE=0"
+conf "$T/burstbad.conf" "BURST_GROUP=Big_1"
+out="$(burst --conf "$T/burstbig.conf")"; echo "$out" | sed -n 1,14p
+check "the big plan is one node"                              grep -q '1 nodes' <<<"$out"
+check "the big plan names the group and the node"             bash -c 'grep -q "group       big" <<<"$1" && grep -q "oci-big-1 .*VM.Standard.E5.Flex" <<<"$1"' _ "$out"
+check "a bad group name is refused"                           grep -q 'BURST_GROUP must be' <<<"$(burst --conf "$T/burstbad.conf")"
+burst --conf "$T/burst3.conf" teardown --yes >/dev/null; rm -f "$T/teardown.log"
+: > "$T/launched"; : > "$LOG"; echo 12 > "$T/limitmax"
+out="$(burst --conf "$T/burst3.conf" go --yes)"
+# (12 OCPU is under the planned 13, so the family stop leaves e5-ad2 out: two small nodes exist, E5 and E3)
+check "the ungrouped nodes are made first (two of them)"      test "$(nfiles)" = 2
+: > "$LOG"
+out="$(burst --conf "$T/burstbig.conf" go --yes)"; echo "$out" | tail -6
+check "going big warns that nodes of another group exist"     grep -q 'burst nodes of another group exist' <<<"$out"
+check "the big node is created, one only"                     grep -q 'created 1 (12 OCPU, about \$0.408/h)' <<<"$out"
+check "the big node is planned at the quota and shrunk to the accepted size" grep -q 'oci-big-1: 12 OCPU, \$0.408/h (planned 13' <<<"$out"
+check "its cluster file is oci-big-1.env"                     test -e "$T/ops/clusters/oci-big-1.env"
+B="$T/ops/clusters/oci-big-1.env"
+check "its file records the group"                            grep -qx 'OCI_BURST_GROUP=big' "$B"
+check "its status feed is status_oci_big_1.json"              grep -qx 'PISOT_STATUS_S3_URI=s3://bkt/status_oci_big_1.json' "$B"
+check "it has the whole budget (one node)"                    grep -qx 'PISOT_BUDGET_USD=270.00' "$B"
+check "it is on demand"                                       grep -qx 'OCI_PREEMPTIBLE=0' "$B"
+check "it is held"                                            grep -qx 'PISOT_HOLD=1' "$B"
+check "it records its minutes in the cost ledger"             grep -qx 'PISOT_COST_LEDGER=s3://bkt/cost' "$B"
+check "the ungrouped files carry no group line"               bash -c '! grep -q OCI_BURST_GROUP "$1"' _ "$T/ops/clusters/oci-e5-ad1.env"
+check "the ungrouped files keep their feeds"                  grep -qx 'PISOT_STATUS_S3_URI=s3://bkt/status_oci_e5_ad1.json' "$T/ops/clusters/oci-e5-ad1.env"
+out="$(burst --conf "$T/burstbig.conf" status)"
+check "status of the big group lists only its node"           bash -c 'grep -q "oci-big-1 " <<<"$1" && ! grep -q "oci-e5-ad1" <<<"$1"' _ "$out"
+out="$(burst --conf "$T/burst3.conf" status)"
+check "status of the ungrouped nodes does not list the big one" bash -c 'grep -q "oci-e5-ad1 " <<<"$1" && ! grep -q "oci-big-1" <<<"$1"' _ "$out"
+out="$(burst --conf "$T/burstbig.conf" teardown --yes)"
+check "tearing down the big group deletes only its node"      test "$(wc -l < "$T/teardown.log")" = 1 -a ! -e "$B"
+check "and leaves the other two nodes"                        test "$(nfiles)" = 2
+out="$(burst --conf "$T/burstbig.conf" teardown --yes)"
+check "tearing down an empty group says so"                   grep -q 'no burst nodes in group big' <<<"$out"
+burst --conf "$T/burst3.conf" teardown --yes >/dev/null
+check "the ungrouped teardown removes the rest"               test "$(nfiles)" = 0
+: > "$T/limitmax"
+
 echo "$PASS passed, $FAIL failed"; [ "$FAIL" = 0 ]
