@@ -38,7 +38,8 @@ cell is no longer mirrored.
 Cost: the dispatch thread pays only for the copies (counter hook_sec).  The
 S3 latency, about 3 calls per piece at about 1 s each on the aws CLI path,
 lands in the writer thread (counter mirror_sec).  At the end of the run the
-worker waits for the queue to drain, for at most DRAIN_SEC, then reports the
+worker waits for the queue to drain, for at most PISOT_TEST_PIECE_MIRROR_DRAIN_SEC
+seconds (default DRAIN_SEC = 120, allowed 1..7200), then reports the
 jobs it could not write; the thread is a daemon, so a stuck S3 call cannot
 keep the process alive.  Name few cells (test.sh --cells) all the same: a
 cell has hundreds of pieces, and a writer far behind the search ends the run
@@ -51,13 +52,29 @@ import q_search
 ENV = 'PISOT_TEST_PIECE_MIRROR'
 SUMMARY_EVERY = 100          # print the counters every this many commits
 MAX_QUEUE = 2000             # jobs waiting for the writer thread before it is 'behind'
-DRAIN_SEC = 120.0            # how long the run's end waits for the writer
+DRAIN_SEC = 120              # how long the run's end waits for the writer, by default
+DRAIN_ENV = ENV + '_DRAIN_SEC'   # whole seconds, 1..DRAIN_MAX
+DRAIN_MAX = 7200
 _STOP = object()             # put by close(): the writer exits when it reaches it
 
 
 def requested(env=None):
     env = os.environ if env is None else env
     return env.get(ENV, '').strip() not in ('', '0')
+
+
+def drain_sec(env=None):
+    """Seconds the run's end waits for the writer: PISOT_TEST_PIECE_MIRROR_DRAIN_SEC
+    (whole seconds, 1..7200) or DRAIN_SEC.  Raises ValueError with a plain
+    message for anything else."""
+    env = os.environ if env is None else env
+    v = env.get(DRAIN_ENV, '').strip()
+    if v == '':
+        return DRAIN_SEC
+    if not v.isdigit() or not 1 <= int(v) <= DRAIN_MAX:
+        raise ValueError(f'{DRAIN_ENV}={v!r}: use whole seconds from 1 to {DRAIN_MAX} '
+                         f'(default {DRAIN_SEC}).')
+    return int(v)
 
 
 def check_args(test_run, s3_queue, env=None):
@@ -74,6 +91,10 @@ def check_args(test_run, s3_queue, env=None):
     if not s3_queue:
         return (f'{ENV}=1 needs the test run\'s S3 queue (--s3-queue; test.sh '
                 '--shared). Unset it for a run that works alone.')
+    try:
+        drain_sec(env)
+    except ValueError as e:
+        return str(e)
     return None
 
 
@@ -421,7 +442,7 @@ class PieceMirror:
                      flush=True)
 
 
-def build(s3q, test_run, caps, trace_k=2, host='', log=print):
+def build(s3q, test_run, caps, trace_k=2, host='', log=print, env=None):
     """A PieceMirror for this worker, or None.  Never raises: a mirror that
     cannot start is reported and left off."""
     try:
@@ -433,15 +454,16 @@ def build(s3q, test_run, caps, trace_k=2, host='', log=print):
         if cluster not in sys.path:
             sys.path.insert(0, cluster)
         import piece_store
+        drain = drain_sec(env)          # checked at startup by check_args
         m = PieceMirror(piece_store.PieceStore(s3q), piece_store, test_run, caps,
                         trace_k=trace_k, host=host, log=log)
     except Exception as exc:
         log(f'piece mirror not started: {exc!r}; the search goes on unchanged', flush=True)
         return None
     log(f'piece mirror on: copying piece outcomes to {s3q.prefix}/pieces/ '
-        '(test run, measurement only)', flush=True)
+        f'(test run, measurement only), drain up to {drain}s at the end', flush=True)
 
     # Every way the worker ends (normal end, SystemExit after a signal or a
     # refusal, max_subtasks return) runs atexit: drain, then print counters.
-    atexit.register(m.close)
+    atexit.register(m.close, drain)
     return m
