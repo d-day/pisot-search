@@ -88,6 +88,62 @@ class Jobs(unittest.TestCase):
         self.assertFalse(suite.judge_parity(1, 'PARITY OK: but exit 1\n')[0])
 
 
+class Dashboard(unittest.TestCase):
+    """The parity steps fill the three benchmark cells of the grid, and a cell is done only when both engines have run it."""
+
+    def feed(self, d, finished):
+        steps = suite.plan({'parity'}, os.path.join(d, 'out'), 4)
+        done = {s.name: dict(ok=True, sec=1.0, ran=True) for s in steps if s.name in finished}
+        f = suite.Feed(d, steps, done, 0.0)
+        f.start('running')
+        f.write()
+        return f, steps, done
+
+    def stages(self, d):
+        return get(os.path.join(d, 'stages.json'))
+
+    def rows(self, d):
+        p = os.path.join(d, 'results.jsonl')
+        if not os.path.exists(p):
+            return []
+        with open(p) as f:
+            return [json.loads(l) for l in f if l.strip()]
+
+    def test_the_cells_are_the_three_benchmark_cells(self):
+        with tempfile.TemporaryDirectory() as d:
+            f, steps, _ = self.feed(d, set())
+            self.assertEqual(sorted(f.cells), [('A', 14, 0, 7), ('B', 14, 1, 6), ('B', 14, 1, 7)])
+            self.assertEqual(get(os.path.join(d, 'run.json'))['work'], 'program')
+            self.assertEqual(self.stages(d)['cells'], 3)
+
+    def test_one_engine_alone_does_not_finish_a_cell(self):
+        with tempfile.TemporaryDirectory() as d:
+            python = {'parity-python-root', 'parity-python-l2', 'parity-python-claims', 'parity-python-check'}
+            self.feed(d, python)
+            self.assertEqual(self.stages(d)['cells_done'], 0)
+            self.assertEqual(self.rows(d), [])
+            self.assertTrue(os.listdir(os.path.join(d, 'ckpt')))              # the cells show as active
+
+    def test_both_engines_and_the_comparison_finish_every_cell(self):
+        with tempfile.TemporaryDirectory() as d:
+            steps = suite.plan({'parity'}, os.path.join(d, 'out'), 4)
+            self.feed(d, {s.name for s in steps})
+            st = self.stages(d)
+            self.assertEqual((st['cells_done'], st['failed']), (3, 0))
+            self.assertEqual(len(self.rows(d)), 3)
+
+    def test_a_failed_step_marks_its_cells(self):
+        with tempfile.TemporaryDirectory() as d:
+            steps = suite.plan({'parity'}, os.path.join(d, 'out'), 4)
+            done = {s.name: dict(ok=True, sec=1.0, ran=True) for s in steps}
+            done['parity-rust-l2']['ok'] = False
+            f = suite.Feed(d, steps, done, 0.0)
+            f.start('running')
+            st = self.stages(d)
+            self.assertEqual(st['failed_cells'], ['B|14|1|6'])
+            self.assertEqual(st['failed_steps'], ['parity-rust-l2'])
+
+
 class Prepare(unittest.TestCase):
     def test_prepare_copies_one_checker_for_both_engines(self):
         with tempfile.TemporaryDirectory() as d:

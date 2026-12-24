@@ -77,9 +77,10 @@ class Step:
     """name, kind (gate, control, bench, check), argv template (BIN, CHECK, UNITS, {d}), extra environment,
     and a function (exit code, output text) -> (ok, one-line reason)."""
 
-    def __init__(self, name, kind, argv, env=None, judge=None, wants_fail=False, mkdir=None, cell=None):
+    def __init__(self, name, kind, argv, env=None, judge=None, wants_fail=False, mkdir=None, cell=None, cells=None):
         self.name, self.kind, self.argv = name, kind, argv
         self.cell = cell          # (case, t, delta, L) of a benchmark job: its cell on the dashboard grid
+        self.cells = list(cells or ([cell] if cell else []))      # a parity step can cover several cells
         self.env = env or {}
         self.judge = judge
         self.wants_fail = wants_fail
@@ -296,14 +297,20 @@ def plan(suites, out, workers):
                               {}, make_judge_check(os.path.join(out, 'bench' + tag))))
     if 'parity' in suites:
         par = [sys.executable, os.path.join(HERE, 'parity.py')]
+        # the dashboard cells are the benchmark cells; a cell is done when the steps of BOTH engines that touch it
+        # have a row, so Python and Rust both show on the grid (the box names the step now, e.g. parity-rust-root)
+        roots = [(a[2][0], int(a[1]), int(a[2][1]), int(a[3])) for _n, a, _e, _s in BENCH if a[0] == 'root']
+        l2s = [(a[2][0], int(a[1]), int(a[2][1]), int(a[3])) for _n, a, _e, _s in BENCH if a[0] == 'l2']
+        every = roots + l2s
         steps.append(Step('parity-prepare', 'parity', par + ['prepare', '{d}'], judge=judge_parity))
         for e in ('python', 'rust'):
             w = ['--search', '{BIN}', '--workers', str(workers)]
-            steps.append(Step('parity-%s-root' % e, 'parity', par + ['root', e, '{d}'] + w, judge=judge_parity))
-            steps.append(Step('parity-%s-l2' % e, 'parity', par + ['l2', e, '{d}'] + w, judge=judge_parity))
-            steps.append(Step('parity-%s-claims' % e, 'parity', par + ['claims', e, '{d}'], judge=judge_parity))
-            steps.append(Step('parity-%s-check' % e, 'parity', par + ['check', e, '{d}', '--workers', str(workers)], judge=judge_parity))
-        steps.append(Step('parity-compare', 'parity', par + ['compare', '{d}'], judge=judge_parity))
+            steps.append(Step('parity-%s-root' % e, 'parity', par + ['root', e, '{d}'] + w, judge=judge_parity, cells=roots))
+            steps.append(Step('parity-%s-l2' % e, 'parity', par + ['l2', e, '{d}'] + w, judge=judge_parity, cells=l2s))
+            steps.append(Step('parity-%s-claims' % e, 'parity', par + ['claims', e, '{d}'], judge=judge_parity, cells=roots))
+            steps.append(Step('parity-%s-check' % e, 'parity', par + ['check', e, '{d}', '--workers', str(workers)],
+                              judge=judge_parity, cells=every))
+        steps.append(Step('parity-compare', 'parity', par + ['compare', '{d}'], judge=judge_parity, cells=every))
     return steps
 
 
@@ -381,11 +388,11 @@ class Feed:
         self.cells, self.of = [], {}
         checks = [s.name for s in steps if s.kind == 'check']
         for s in steps:
-            if s.cell:
-                if s.cell not in self.of:
-                    self.of[s.cell] = []
-                    self.cells.append(s.cell)
-                self.of[s.cell].append(s.name)
+            for cell in s.cells:
+                if cell not in self.of:
+                    self.of[cell] = []
+                    self.cells.append(cell)
+                self.of[cell].append(s.name)
         for c in self.cells:
             self.of[c] += checks
         self.lock = threading.Lock()

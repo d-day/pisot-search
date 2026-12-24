@@ -192,6 +192,10 @@ What it runs, one step each, Python first and then Rust:
 - No job ended with an error.
 - Every A1 (and every level-2 A2) that Python excluded is excluded by Rust too.
 
+Dashboard: the three benchmark cells (t=14 A0 L=7, B1 L=7, B1 L=6) show on the grid.
+A cell is done only when the steps of both engines that touch it have a row, so Python and Rust both have to finish it.
+The box names the step now (for example `parity-rust-root`), the steps done of all, and the ETA.
+
 A1 values that only Rust excludes are listed, not failed: each one lies inside a claim that `certify2.py` accepted, and each needs a human look.
 
 What it does not show:
