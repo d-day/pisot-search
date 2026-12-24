@@ -84,6 +84,53 @@ def _answers_survivors(stages):
     return lines, not (s.get('disagree') or s.get('open'))
 
 
+EXPECTED = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        'analysis', 'root_coordinate_cuts', 'certs', 'recheck_expected.json')
+
+
+def _recheck_ran_to_the_end(run_dir):
+    """True if the recheck went through every group, passed or not. A stopped run also writes its verdict file,
+    with complete false, so the file's existence is not enough."""
+    res = _json(os.path.join(run_dir, 'recheck_result.json'))
+    return bool(res and res.get('complete'))
+
+
+def _answers_recheck(run_dir, expected_path=EXPECTED):
+    """(lines, good) for a recheck run: the exact checker's own totals, against the counts of the earlier run
+    of the same folder if one is committed. Good only if nothing failed, every claim is covered, all
+    groups ran, and the counts match when there is an earlier answer to match."""
+    res = _json(os.path.join(run_dir, 'recheck_result.json'))
+    run = _json(os.path.join(run_dir, 'run.json')) or {}
+    if not res:
+        return ['* No `recheck_result.json`: the run has not ended.'], False
+    t = res['totals']
+    lines = [f"* Certificates checked: {_num(t['certificates'])}, failed: {_num(t['certificates_failed'])}.",
+             f"* Claims checked: {_num(t['claims'])} (uncovered {_num(t['claims_uncovered'])}); "
+             f"leaf claims {_num(t['leaf_claims'])} (uncovered {_num(t['leaf_claims_uncovered'])}).",
+             f"* Groups: {t['groups_done']} of {t['groups_total']} done, {t['groups_failed']} failed.",
+             (f"* Windows closed: {res['windows_closed']}, open: {res['windows_open']} (decided from the checker's own output)."
+              if res.get('passed') else '* Window report not valid: the recheck did not pass.'),
+             f"* Checker `certify2.py` sha256 `{res['checker_sha256']}`; `recheck.py` sha256 `{res.get('recheck_sha256')}`; "
+             f"inputs sha256 `{res['inputs_sha256']}`.",
+             f"* Verdict of the checker: **{res['result']}**."]
+    good = (bool(res.get('passed')) and res['complete'] and not res['orphan_claims'] and t['groups_failed'] == 0
+            and t['certificates_failed'] == 0 and t['claims_uncovered'] == 0 and t['leaf_claims_uncovered'] == 0)
+    exp = (_json(expected_path) or {}).get(run.get('folder') or '')
+    if exp is None:
+        lines.append('* No earlier exact answer is committed for this folder, so the counts are not compared; '
+                     'this run is the first one. It does not say a float search output was right.')
+    else:
+        for key, name in (('certificates', 'certificates'), ('claims', 'claims')):
+            if exp.get(key) is not None and exp[key] != t[name]:
+                good = False
+                lines.append(f'* **{name}: {_num(t[name])} now, {_num(exp[key])} in the earlier run.**')
+        if good:
+            lines.append('* The counts match the earlier run of this folder.')
+    if res['bad']:
+        lines.append('* First failures: ' + '; '.join(f'`{b}`' for b in res['bad'][:5]))
+    return lines, good
+
+
 def _answers_certs(stages):
     s = stages or {}
     uncovered = (s.get('claims_uncovered') or 0) + (s.get('leaf_claims_uncovered') or 0)
@@ -121,9 +168,11 @@ def _baseline(row, history):
 def report(run_dir, cost_now=None, history=bh.HISTORY):
     run = _json(os.path.join(run_dir, 'run.json')) or {}
     row = bh.summarize(run_dir)
+    recheck = run.get('work') == 'recheck'
     survivors = run.get('work') == 'survivors'
     certs = run.get('work') == 'certs'
-    finished = os.path.exists(os.path.join(run_dir, 'finished')) or row['complete']
+    finished = (os.path.exists(os.path.join(run_dir, 'finished')) or row['complete']
+                or (recheck and _recheck_ran_to_the_end(run_dir)))   # failed cells stay open
     ended = ''
     try:
         with open(os.path.join(run_dir, 'ended')) as f:
@@ -131,7 +180,7 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
     except OSError:
         pass
     status = 'finished' if finished else (ended or 'not finished')
-    what = ('checker run' if survivors else 'certificate check' if certs
+    what = ('certificate recheck' if recheck else 'checker run' if survivors else 'certificate check' if certs
             else f"search, t={row['t'][0]}..{row['t'][1]}")
     started = run.get('started_ts')
     when = (datetime.datetime.fromtimestamp(started, datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
@@ -145,7 +194,10 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
            + (f"; verifier from {row['verifier']}" if row.get('verifier') else '') + '.',
            f"* Machine: {row['cpu'] or '?'}, {row['vcpus'] or '?'} cores, {row['workers'] or '?'} workers.",
            ]
-    if certs:
+    if recheck:
+        out.append(f"* Certificate files from `{run.get('folder') or run.get('dir')}`, checked with the exact checker "
+                   f"(`analysis/root_coordinate_cuts/recheck.py`); counts toward nothing.")
+    elif certs:
         out.append(f"* Certificates in `{run.get('certs')}`, checker mode {run.get('certcheck_mode') or 'fast'}, "
                    f"{row['cells']} cells.")
     elif survivors:
@@ -154,7 +206,9 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
     else:
         out.append(f"* Cells: {row['cells']}, caps {row.get('caps') or '?'}, split timer {row.get('timer_sec') or '?'} s.")
     out += ['', '## Answers', '']
-    if certs:
+    if recheck:
+        lines, good = _answers_recheck(run_dir)
+    elif certs:
         lines, good = _answers_certs(_json(os.path.join(run_dir, 'stages.json')))
     else:
         lines, good = (_answers_survivors(_json(os.path.join(run_dir, 'stages.json'))) if survivors
@@ -168,7 +222,7 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
         if row['search_sec']:
             out.append(f"* {_num((st.get('certs') or 0) / row['search_sec'])} certificates per second "
                        f"({_num((st.get('bytes_done') or 0) / 1e6)} MB of certificate files).")
-    elif not survivors:
+    elif not (survivors or recheck):
         out.append(f"* {_num(row['nodes'])} search nodes in {_num(row['pieces'])} pieces; "
                    f"{_num(row['timeouts'])} timed out ({_num(row['lost_sec'], 1)} s lost).")
         out += ['', '| t | Cells done | Nodes | Seconds |', '|---|---|---|---|']
@@ -180,7 +234,7 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
         n, nodes, secs = bh.compare(base, row)
         out += ['', f"Against {base['run']} ({base['date']}, code {base.get('searcher') or base.get('code')}"
                 f"{', verifier ' + base['verifier'] if base.get('verifier') else ''}), on the {n} cells both finished:"]
-        if not (survivors or certs):
+        if not (survivors or certs or recheck):
             out.append(f'* Nodes: {_num(nodes[0])} then, {_num(nodes[1])} now ({_change(*nodes, 'more', 'fewer')}).')
         out.append(f'* Seconds, all cores: {_num(secs[0], 1)} then, {_num(secs[1], 1)} now ({_change(*secs, 'more', 'less')}).')
         if base.get('cpu') != row.get('cpu'):
@@ -192,6 +246,7 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
     out += ['', '## Files', '', '`results.jsonl`, `shadow_ledger.jsonl`, `run.json`'
             + (', `survivors.jsonl`, `stages.json`' if survivors else '')
             + (', `groups.jsonl`, `certcheck.out`, `stages.json`' if certs else '')
+            + (', `recheck_result.json`, `groups.jsonl`, `inputs.txt`, `stages.json`' if recheck else '')
             + ' in the run folder. Add it to the history: `python3 analysis/bench_history.py add --run-dir <folder>`.']
     return '\n'.join(out) + '\n', good
 

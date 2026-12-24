@@ -49,6 +49,16 @@
       "what": "The search is asked to stop in an orderly way four times, and is started again each time. It works on pieces with many candidates, where a stop costs the most.",
       "learn": "How much work an orderly stop still wastes. Compared with the crash run, it shows whether saving everything before a stop is worth the wait.",
       "series": "Run 9 of 9 in a comparison of machine settings. Runs 1 to 7 do the same work and change one setting each; runs 8 and 9 test interruptions."
+    },
+    "certsearch-gate-1": {
+      "what": "Builds the new fast certificate search and runs it on 937 known cases and three benchmark jobs. The exact checker then checks every certificate it wrote.",
+      "learn": "Whether the faster search still finds every known exclusion and fails the deliberately wrong cases, and how long the whole set takes on a large machine.",
+      "series": "This is the first run of this set of checks since the speedups. It stands alone."
+    },
+    "certsearch-gate-2": {
+      "what": "Repeats the checks of the new fast certificate search after two small fixes, on the same 937 known cases and three benchmark jobs. Every certificate is again checked exactly.",
+      "learn": "Whether all the checks pass a second time on a machine that already has the build tools, and whether the summary now names the commit that ran.",
+      "series": "This is the second run of this set of checks. The first one passed on the same machine."
     }
   },
   "self_tests": {

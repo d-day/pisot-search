@@ -1,0 +1,4 @@
+{
+  "_note": "Counts of the earlier exact re-check of each folder (README section 4, table). A recheck run is compared with these by analysis/test_run_report.py. Key: the --recheck folder. A folder with no entry has no earlier exact answer, and the report says so.",
+  "t14cuts2/out/root": {"certificates": 3573077, "claims": 530}
+}

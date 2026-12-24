@@ -133,10 +133,23 @@ case "$MODE" in
       WORKER="$SRC/muse-resume/pipeline/certcheck_run.py"
       TEST_QUEUE=""; export PISOT_TEST_QUEUE="" PISOT_TEST_KIND="${PISOT_TEST_KIND:-verification}"
     fi
+    # A recheck run: saved certificates under $DATA/recheck_inputs/ go to the exact checker
+    # (analysis/root_coordinate_cuts/recheck.py), no search. One node, nothing shared. It
+    # cannot be mixed with the other test kinds, and it counts toward nothing.
+    if [ -n "${PISOT_TEST_RECHECK:-}" ]; then
+      case "$PISOT_TEST_RECHECK" in
+        /*|*..*|*[!A-Za-z0-9._/-]*) log "bad PISOT_TEST_RECHECK: a folder under recheck_inputs, like t14cuts2/out/root"; exit 2 ;;
+      esac
+      if [ -n "${PISOT_TEST_SURVIVORS:-}${PISOT_TEST_CERTS:-}${PISOT_TEST_PROGRAM:-}${PISOT_TEST_CELLS:-}${PISOT_TEST_SEARCHER:-}${PISOT_TEST_VERIFIER:-}" ]; then
+        log "PISOT_TEST_RECHECK cannot be combined with PISOT_TEST_SURVIVORS, _CERTS, _PROGRAM, _CELLS, _SEARCHER or _VERIFIER"; exit 2
+      fi
+      WORKER="${WORKER%worker.py}recheck_run.py"
+      TEST_QUEUE=""; export PISOT_TEST_QUEUE="" PISOT_TEST_KIND="${PISOT_TEST_KIND:-verification}"
+    fi
     # A program job: a program from a commit of the repository, no search. One node.
     if [ -n "${PISOT_TEST_PROGRAM:-}" ]; then
-      if [ -n "${PISOT_TEST_SEARCHER:-}${PISOT_TEST_VERIFIER:-}${PISOT_TEST_SURVIVORS:-}${PISOT_TEST_CELLS:-}${PISOT_TEST_CERTS:-}" ]; then
-        log "a program job cannot also swap code, name cells, check survivors or check certificates"; exit 2
+      if [ -n "${PISOT_TEST_SEARCHER:-}${PISOT_TEST_VERIFIER:-}${PISOT_TEST_SURVIVORS:-}${PISOT_TEST_CELLS:-}${PISOT_TEST_CERTS:-}${PISOT_TEST_RECHECK:-}" ]; then
+        log "a program job cannot also swap code, name cells, check survivors check certificates or recheck them"; exit 2
       fi
       WORKER="$(dirname "$SELF")/program_job.py"
       TEST_QUEUE=""; export PISOT_TEST_QUEUE="" PISOT_TEST_KIND="${PISOT_TEST_KIND:-program}"
@@ -147,6 +160,7 @@ esac
 SIG="${PISOT_T_MIN:-1}-${PISOT_T_MAX:-0}|${PISOT_S3_QUEUE:-}|${PISOT_SHARD:-}|${PISOT_CAPS_MODE:-certified}|mode=$MODE"
 [ "$MODE" = speculative ] && SIG="$SIG|run=${PISOT_SPECULATIVE_RUN_ID}"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_CELLS:-}" ] && SIG="$SIG|cells=${PISOT_TEST_CELLS}"
+[ "$MODE" = speculative ] && [ -n "${PISOT_TEST_RECHECK:-}" ] && SIG="$SIG|recheck=${PISOT_TEST_RECHECK}"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_PROGRAM:-}" ] && SIG="$SIG|program=${PISOT_TEST_CODE:-}"
 # Proof work on some cells only is not the whole range done: it gets its own mark.
 [ "$MODE" = proof ] && [ -n "${PISOT_ONLY_CELLS:-}" ] && SIG="$SIG|only=${PISOT_ONLY_CELLS}"
@@ -175,6 +189,9 @@ if [ "$MODE" = speculative ]; then
   fi
   if [ -n "${PISOT_TEST_CERTS:-}" ]; then
     ARGS=(--test-run "$RUN_ID" --run-dir "$SPEC_DIR" --certs "$PISOT_TEST_CERTS" --workers "$WORKERS")
+  fi
+  if [ -n "${PISOT_TEST_RECHECK:-}" ]; then
+    ARGS=(--test-run "$RUN_ID" --run-dir "$SPEC_DIR" --dir "$DATA/recheck_inputs/$PISOT_TEST_RECHECK" --workers "$WORKERS")
   fi
   [ -n "${PISOT_TEST_PROGRAM:-}" ] && ARGS=(--run-dir "$SPEC_DIR" --src "$SRC" --workers "$WORKERS")
 elif [ -n "${PISOT_S3_QUEUE:-}" ]; then ARGS+=(--s3-queue "$PISOT_S3_QUEUE")
@@ -226,7 +243,7 @@ self_test() {
     PISOT_TEST_KIND="post-$kind" PISOT_TEST_BY="$(printf %s "$NAME" | cut -c1-24)" \
     PISOT_T_MIN=8 PISOT_T_MAX="$tmax" PISOT_CAPS_MODE="$caps" PISOT_SUB_TIMEOUT="$timer" \
     PISOT_HOLD=0 PISOT_POWEROFF_WHEN_DONE=0 PISOT_NTFY_TOPIC= PISOT_TEST_SEARCHER= PISOT_TEST_VERIFIER= \
-    PISOT_TEST_SURVIVORS= PISOT_TEST_ABOUT= \
+    PISOT_TEST_SURVIVORS= PISOT_TEST_CERTS= PISOT_TEST_PROGRAM= PISOT_TEST_RECHECK= PISOT_TEST_ABOUT= \
     bash "$SELF" >>"$DATA/post.log" 2>&1 &
   pid=$!
   trap 'stop=1; kill -TERM "$pid" 2>/dev/null' TERM INT
@@ -455,6 +472,7 @@ DETAIL_DONE="t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0} finished"
 [ "$MODE" = proof ] && [ -n "${PISOT_ONLY_CELLS:-}" ] && DETAIL_DONE="cells ${PISOT_ONLY_CELLS//,/ } finished; the other cells were not this job's"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SURVIVORS:-}" ] && DETAIL_DONE="survivors from $(basename "$PISOT_TEST_SURVIVORS") checked"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_CERTS:-}" ] && DETAIL_DONE="certificates in $(basename "$PISOT_TEST_CERTS") checked"
+[ "$MODE" = speculative ] && [ -n "${PISOT_TEST_RECHECK:-}" ] && DETAIL_DONE="certificates in $(basename "$PISOT_TEST_RECHECK") rechecked"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_PROGRAM:-}" ] && DETAIL_DONE="program finished"
 if [ "$ALREADY_DONE" = 1 ]; then
   log "job already finished for this configuration; nothing to do"

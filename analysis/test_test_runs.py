@@ -712,6 +712,109 @@ def test_dashboard_draws_a_certificate_check():
     print('[ok] dashboard: a certificate check shows its totals, and a failed cell in red')
 
 
+def test_dashboard_draws_a_program_run():
+    """A program job whose program writes cells and steps itself (rust/certsearch/suite.py): its cells are
+    on the grid, a failed one in red, and the box shows the steps, the step now, the time and the verdict."""
+    cells = [('A', 14, 0, 7), ('B', 14, 1, 7), ('B', 14, 1, 6)]
+    with ProofDir() as tmp:
+        n = Node(tmp, 'n1', cells, run='prog')
+        n.write_run(work='program', kind='program')
+        n.finish(cells[0], cells[1])
+        n.working(cells[2])
+        with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+            json.dump({'work': 'program', 'total': 30, 'done': 24, 'failed': 1, 'failed_steps': ['bench-root-B1-L7-c00'],
+                       'failed_cells': ['B|14|1|7'], 'cells': 3, 'cells_done': 2, 'now': 'bench-l2-B1-L6-c10',
+                       'now_sec': 7.0, 'sec': 125.0, 'eta_sec': 30.0, 'result': 'running'}, f)
+        feed = n.feed(NOW)
+        run = feed['test_run']
+        assert run['work'] == 'program' and run['stages']['done'] == 24, run
+        row, = [r for r in run['rows'] if r['t'] == 14]
+        assert row['cells']['B1'][7 - 2] == 'f' and row['cells']['A0'][7 - 2] == 'd', row
+        assert row['cells']['B1'][6 - 2] == 'p' and row['done'] == 2, row
+        page, = render({'now': NOW, 'gcp': feed}) or [None]
+        if page is None:
+            return
+        line = _rows(page, True)[14]
+        assert _quad(line, cells[0]) == 'done' and _quad(line, cells[1]) == 'failed', line
+        assert _quad(line, cells[2]) == 'active-gcp', line
+        assert _quad(line, ('A', 14, 0, 9)) == 'faint', line
+        (box,) = page['boxes']
+        assert box['meta'].endswith('24/30 steps · 2/3 cells done'), box['meta']
+        html = box['html']
+        assert 'class="stage bad">Steps<b>24/30</b>' in html, html
+        # A long step name gets the smaller type; before the end it is a status, not a verdict.
+        assert 'class="stage long">Step now<b>bench-l2-B1-L6-c10</b>' in html, html
+        assert 'Elapsed<b>2 min 5 s</b><em>about 30 s left' in html and 'Status<b>running</b>' in html, html
+        assert 'Verdict' not in html and 'Survivors' not in html, html
+        # What belongs to the proof's search does not appear: action marks, the peak band,
+        # survivor marks, the event key, columns the run has no cell in.
+        for gone in ('action-slot', ' peak', '🟢', '☠', 'event-key', 'claim'):
+            assert gone not in html, (gone, html)
+        assert re.findall(r'class="colhead"[^>]*>(\d+)<', html) == ['6', '7'], html
+        assert '<span class="pct full">2/3</span>' in html and ' steps</span>' in html, html
+        assert 'Program run · <span class="test-name">' in html and 'Testing Checkpoints' not in html, html
+        # When it has ended, the box gives a verdict and the total time.
+        with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+            json.dump({'work': 'program', 'total': 30, 'done': 30, 'failed': 0, 'cells': 3, 'cells_done': 3,
+                       'now': '', 'sec': 43.0, 'eta_sec': 0, 'result': 'passed'}, f)
+        page, = render({'now': NOW, 'gcp': n.feed(NOW)})
+        html = page['boxes'][0]['html']
+        assert 'Verdict<b>passed</b>' in html and '<em>in all</em>' in html and 'Status' not in html, html
+    print('[ok] dashboard: a program run shows its cells, a failed one in red, and its steps')
+
+
+def test_dashboard_draws_a_recheck_run():
+    """An exact recheck (recheck_run.py): its own totals box, not the survivors box; a cell with a failed
+    group has no results row yet is drawn red; the verdict comes only from `result`."""
+    cells = [('A', 14, 0, 7), ('B', 14, 1, 8), ('A', 14, 0, 8), ('B', 14, 0, 8)]
+    sha = 'd3a50173' + '0' * 56
+    stages = {'work': 'recheck', 'total': 24, 'groups_total': 24, 'groups_done': 10, 'groups_failed': 1,
+              'done': 10, 'certificates': 1430812, 'certificates_failed': 2, 'claims': 212, 'claims_uncovered': 0,
+              'leaf_claims': 0, 'leaf_claims_uncovered': 0, 'cells': 4, 'cells_done': 1,
+              'bytes': 4_000_000, 'bytes_done': 1_000_000, 'failed_cells': ['B|14|1|8'],
+              'checker_sha256': sha, 'expected_certificates': 3573077, 'expected_claims': 530}
+    with ProofDir() as tmp:
+        n = Node(tmp, 'n1', cells, run='rck')
+        n.write_run(work='recheck', kind='verification')
+        n.finish(cells[0])
+        n.working(cells[2])
+        with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+            json.dump(stages, f)
+        feed = n.feed(NOW)
+        run = feed['test_run']
+        assert run['work'] == 'recheck' and run['stages']['certificates'] == 1430812, run
+        row, = [r for r in run['rows'] if r['t'] == 14]
+        # B1 L8 has no results row (a failed group) and is still red; an untouched cell is pending
+        assert row['cells']['B1'][8 - 2] == 'f' and row['cells']['A0'][7 - 2] == 'd', row
+        assert row['cells']['B0'][8 - 2] == 'p' and row['done'] == 1, row
+        page, = render({'now': NOW, 'gcp': feed}) or [None]
+        if page is None:
+            return
+        line = _rows(page, True)[14]
+        assert _quad(line, cells[0]) == 'done' and _quad(line, cells[1]) == 'failed', line
+        assert _quad(line, cells[2]) == 'active-gcp' and _quad(line, cells[3]) == 'pending', line
+        assert _quad(line, ('A', 14, 0, 9)) == 'faint', line
+        (box,) = page['boxes']
+        # as for a certificate check, the header counts the red cell among the cells settled; the box says 1/4 done
+        assert box['meta'].endswith('2/4 cells · 10/24 groups'), box['meta']
+        html = box['html']
+        assert 'Survivors' not in html and 'settled' not in box['meta'], box
+        assert 'Groups<b>10/24</b>' in html and 'Certificates<b>1,430,812</b>' in html, html
+        assert 'earlier run 3,573,077' in html and 'earlier run 530' in html, html
+        assert 'class="stage bad">Failed<b>2</b>' in html and '1 groups' in html, html
+        assert 'Verdict<b>running</b>' in html and 'Verdict<b>passed' not in html, html
+        assert 'checker d3a50173' in html and 'exact recheck' in html, html
+        assert 'does not mean the search cell has no survivors' in html, html
+        # the verdict is only what the run says; a sha that is not 64 hex digits is not drawn
+        stages.update(result='passed', checker_sha256='<b>x</b>')
+        with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+            json.dump(stages, f)
+        page, = render({'now': NOW, 'gcp': n.feed(NOW)})
+        html = page['boxes'][0]['html']
+        assert 'Verdict<b>passed</b>' in html and '<b>x</b>' not in html and not re.search(r'checker [0-9a-f]{8}', html), html
+    print('[ok] dashboard: a recheck run shows its own totals, a failed cell in red, and no survivors')
+
+
 def test_excluded_cells_show_excluded():
     """The page's limits are the workers' limits, on every line. An excluded
     cell shows excluded even on a finished line, unless it really ran."""

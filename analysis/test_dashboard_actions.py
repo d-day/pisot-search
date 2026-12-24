@@ -428,7 +428,7 @@ def test_dashboard_contract():
     # One renderer draws proof and test cells; only the view differs, so a
     # test row cannot drift from a normal one. Its undecided spots are the
     # run's own (analysis/test_test_runs.py renders both and compares).
-    assert 'cellHtml(mode, t, i + 2, rowState)' in html
+    assert 'cellHtml(mode, t, L, rowState, !boxed)' in html  # a program run's box only drops the peak band
     assert 'const und = view.undecided(t, L, quads[qi]);' in html
     assert 'heatTestDoneCells' not in html
     assert "cls = (L + qi) % 3 === 0 ? 'cert2' : 'cert';" in html
@@ -450,12 +450,13 @@ def test_dashboard_contract():
     # like a normal row.
     assert 'Math.round(100 * testRow.done / testRow.total)' in html
     # Always the same green as a full row (Drew, 2026-12-22).
-    assert '<span class="pct full">${testPct}%</span>' in html
+    # (A program run counts its cells instead: "2/3".)
+    assert '<span class="pct full">${program ? `${testRow.done}/${testRow.total}` : `${testPct}%`}</span>' in html
     # Compact key/counter sits below the chart caption.
     assert html.index('peak-caption') < html.index('id="heatEventKey"')
     # Existing details remain.
-    for token in ('excluded by branch caps', '▲ L = 4–7',
-                  'each cell = 4 quadrants', 't = half-degree'):
+    for token in ('Excluded by branch caps', '▲ L = 4–7',
+                  'Each cell = 4 quadrants', 't = half-degree'):
         assert token in html, token
 
     if not shutil.which('node'):
@@ -502,12 +503,24 @@ def test_queued_dashboard_decisions():
     assert 'budget_cap_usd' in html and 'No cap is invented' in html
     # Expected-witness marker A+D: gold quadrant, row star, legend.
     assert '.hquad.expected{background:#3b2f0b' in html
-    assert 'expected witness (A17 δ1 L=1, degree 38)' in html
+    assert '★ witness A17δ1' in html
+    assert 'Expected witness A17 δ1 L=1 · degree 38' in html  # full detail in tooltip
     assert 'expected β here' in html and 'exp-star' in html
     assert "cls = expectedFound ? 'cert' : 'expected'" in html
-    # Number space: right column fits exact counts to 999,999; >=1M abbreviates.
-    assert 'repeat(14,minmax(0,1fr)) 86px' in html
-    assert 'function fmtCount(n, dec = 1)' in html
+    # Number space: undecided counts abbreviate past 999 (<=4 chars, exact
+    # in tooltip), so the done column shrinks and the grid gains the width.
+    assert 'repeat(14,minmax(0,1fr)) 46px' in html
+    # Mobile: CERTIFIED word hidden (lock + stronger rail stay), label/done
+    # columns shrink so heat cells grow; desktop keeps the word.
+    assert '.rowlabel .cert-word{display:none}' in html
+    assert '.heat-row.certified::before{width:5px' in html
+    assert 'grid-template-columns:46px repeat(14,minmax(0,1fr)) 40px' in html
+    assert '.rowlabel{white-space:nowrap}' in html  # t=17 star stays inline
+    assert '.heat-legend{gap:3px 8px;font-size:10px' in html  # mobile legend
+    assert '.heat-legend{display:flex;flex-wrap:wrap;gap:5px 12px' in html  # tight legend all sizes
+    for short in ('>E1</span>', '>E2</span>', '>W2</span>', '>excluded</span>'):
+        assert short in html, short
+    assert 'function fmtCount(n)' in html
     assert '${fmtCount(undecidedCount)}' in html
     assert 'fmtShort(totSurv)' in html and 'fmtShort(totDead)' in html
     # Skipped decisions stay out.
@@ -539,12 +552,14 @@ assert.strictEqual(foundState([{valid_cells:[exp,{case:'B',t:17,delta:1,L:2,degr
 assert.strictEqual(foundState([{valid_cells:[{...exp, beta:3.5}]}], 1), 'unexpected');
 assert.strictEqual(foundState([{}], 1), 'unexpected');
 assert.strictEqual(fmtCount(22), '22');
-assert.strictEqual(fmtCount(1099), '1,099');
-assert.strictEqual(fmtCount(612408), '612,408');
-assert.strictEqual(fmtCount(999999), '999,999');
-assert.strictEqual(fmtCount(1000000), '1.0M');
+assert.strictEqual(fmtCount(999), '999');
+assert.strictEqual(fmtCount(1000), '1K');
+assert.strictEqual(fmtCount(1099), '1.1K');
+assert.strictEqual(fmtCount(100000), '100K');
+assert.strictEqual(fmtCount(612408), '612K');
+assert.strictEqual(fmtCount(999999), '1M');
+assert.strictEqual(fmtCount(1000000), '1M');
 assert.strictEqual(fmtCount(4208119), '4.2M');
-assert.strictEqual(fmtCount(5104882, 2), '5.10M');
 console.log('[ok] queued decisions: totals/stale/events/frontier/cap/found/numspace');
 """
     r = subprocess.run(['node', '-e', script], capture_output=True, text=True)
