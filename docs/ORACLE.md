@@ -133,6 +133,9 @@ The quota list (`oci limits resource-availability get`) showed 13 E5, 16 E3 and 
 * **How sure:** this is an inference from the table above, not something Oracle states. The numbers use this repo's list prices, which are unverified.
 * **Stopped nodes count:** a stopped node still holds its share. Deleting it frees the share.
 * **What it means:** the trial can run roughly one 24 vCPU E5 node, or an equivalent mix, not nine nodes. More needs a pay-as-you-go upgrade.
+* **The default 9-node plan is impossible on this account:** `oci-burst.conf.example` plans nine nodes (three shapes in three availability domains) at about $2 an hour.\
+  That needs the pay-as-you-go upgrade, and the account's payment card could not be set up.\
+  Do not run `oci_burst.sh go` with the example settings. Use `oracle-small-3` below.
 * **What was checked:** each node booted and passed the power-on self-test. Preemptible nodes were only tried once.
 
 ### Small group and big node
@@ -148,7 +151,10 @@ Each way is a group of nodes with its own settings file.
   Switch by deleting one group and creating the other.\
   `bash cluster/ops/oci_burst.sh teardown` removes the small group, then `bash cluster/ops/oci_burst.sh --conf cluster/ops/oci-burst.big.conf go` creates the big node.\
   `go` warns when nodes of another group still exist.
-* **Nothing is lost by switching:** teardown saves each node's data first, and the work itself lives in the shared queue.
+* **What switching loses:** teardown saves only the node's `/var/lib/pisot/data` folder (results, cost state, checkpoints, logs) to `~/pisot-archives`.\
+  It then deletes the machine and its boot disk (`--preserve-boot-volume false`).\
+  Anything else on the disk, such as compiled build files under `/var/lib/p1kit`, is gone and must be rebuilt.\
+  The work itself lives in the shared queue.
 * **Dashboard switch:** the ORA-SMALL and ORA-BIG switches only show or hide a box. They do not power machines.
 * **Which group is in use:** `go` and `teardown` write a small hint, `status_oci_config.json`, next to the status feeds.\
   It reads `{"group": "small" | "big" | "none" | "both", "nodes": [...], "updated_ts": N}` and is made from the generated cluster files, so it says what exists now.\
@@ -159,6 +165,35 @@ Each way is a group of nodes with its own settings file.
 * **What the dashboard does with it:** it labels the group in use ("Oracle config: ORA-BIG") and switches the other box off, for that visit only.\
   `none` and `both` switch nothing off (`both` shows a warning label, because the allowance fits one group).\
   A box you switch on by hand stays on, and a group that is running is never hidden, whatever the file says.
+
+### `oracle-small-3`
+
+`oracle-small-3` is the small group that fits this trial account: three nodes, one each of E5, E3 and Standard3.
+It exists because the 9-node default cannot be created here.
+It is the small group, so the dashboard shows it as ORA-SMALL.
+
+* **Plan:** one node per shape, in the first availability domain, on demand (not preemptible), each created held.
+* **Sizes asked for:** E5 4 OCPU, E3 4 OCPU, Standard3 3 OCPU, about $0.38 an hour in all at list price (unverified).
+* **How it is made:** one settings file per shape, copied from `oci-burst.conf`.\
+  Each sets `BURST_PREFS` to that shape, `BURST_MAX_NODES=1`, `BURST_PREEMPTIBLE=0` and `BURST_SHRINK_STEPS` to the one size wanted.\
+  Run `oci_burst.sh --conf <file> go` for each shape in turn, with a pause between, because Oracle answers `TooManyRequests` to launches in quick succession.
+
+#### What happened on 2026-12-24
+
+Only two of the three nodes were created.
+
+| Node | Asked for | Result |
+|---|---|---|
+| `oci-e5-ad1` | E5, 4 OCPU | created (8 vCPU, 8 GB, about $0.136/h) |
+| `oci-s3-ad1` | Standard3, 3 OCPU | created (6 vCPU, 6 GB, about $0.129/h) |
+| `oci-e3-ad1` | E3, 4 OCPU | not created: "out of host capacity" in the first availability domain |
+
+* **E3 is not checked elsewhere:** `oci_burst.sh` always uses the first availability domain that has quota and has no setting to choose another.\
+  The other two availability domains may have E3 capacity. That was not tried.
+* **Capacity is the cause, not the quota:** the quota check passed and Oracle then refused on capacity, the same as the `E3, 14 OCPU` row above.
+* **A skip does not stop the run:** `go` treats "out of host capacity" as a skip, not an error, so a run of three settings files carries on to the next shape.
+* **Spend while held:** the two nodes bill from creation until deleted, about $0.265 an hour at list price.
+* **Not claimed:** this is not a working three-node group yet. Retry E3 later, or add a way to pick the availability domain.
 
 ## Dashboard
 
