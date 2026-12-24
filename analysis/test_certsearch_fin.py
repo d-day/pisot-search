@@ -175,6 +175,29 @@ class Plan(unittest.TestCase):
             if s.name.startswith('fin-'):
                 self.assertEqual(s.cells, self.CELLS, s.name)
 
+    def test_the_cells_share_one_progress_and_say_so_to_the_dashboard(self):
+        # No fin step works on one cell: each works on the whole results folder. Every cell would show the same bar,
+        # so the run names them in stages.json and the dashboard draws one row.
+        steps = self.plan()
+        self.assertTrue(all(s.shared for s in steps if s.name.startswith('fin-')))
+        with tempfile.TemporaryDirectory() as d:
+            done = {}
+            feed = suite.Feed(d, steps, done, time.time())
+            feed.start('running')
+            done['fin-prepare'] = {'ok': True, 'sec': 1.0, 'ran': True}
+            feed.begin(steps[2])
+            stages = get(os.path.join(d, 'stages.json'))
+            self.assertEqual(stages['shared_cells'], ['A|14|0|7', 'B|14|1|7'])
+            ck = [get(os.path.join(d, 'ckpt', 'split_%s_%d_%d_%d.json' % c)) for c in self.CELLS]
+            self.assertEqual([(c['subtasks_done'], len(c['queue'])) for c in ck], [(1, 5), (1, 5)])   # six fin steps per cell, one done
+
+    def test_a_run_that_measures_each_cell_shares_nothing(self):
+        steps = suite.plan({'bench'}, '/o', 4)
+        with tempfile.TemporaryDirectory() as d:
+            feed = suite.Feed(d, steps, {}, time.time())
+            feed.start('running')
+            self.assertEqual(get(os.path.join(d, 'stages.json'))['shared_cells'], [])
+
     def test_the_budget_left_is_the_limit_less_the_seconds_spent(self):
         self.assertAlmostEqual(suite.budget_left(720, 60), 48.0)
         self.assertEqual(suite.budget_left(7200, 60), 0.0)

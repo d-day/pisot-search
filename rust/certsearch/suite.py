@@ -83,8 +83,9 @@ class Step:
     """name, kind (gate, control, bench, check), argv template (BIN, CHECK, UNITS, {d}), extra environment,
     and a function (exit code, output text) -> (ok, one-line reason)."""
 
-    def __init__(self, name, kind, argv, env=None, judge=None, wants_fail=False, mkdir=None, cell=None, cells=None, limit_min=None):
+    def __init__(self, name, kind, argv, env=None, judge=None, wants_fail=False, mkdir=None, cell=None, cells=None, limit_min=None, shared=False):
         self.name, self.kind, self.argv = name, kind, argv
+        self.shared = shared      # the step works on all its cells together: it measures no progress of any one of them
         self.limit_min = limit_min      # this step's own abandon limit in minutes (default: --step-min); a `search` step gets the budget left
         self.cell = cell          # (case, t, delta, L) of a benchmark job: its cell on the dashboard grid
         self.cells = list(cells or ([cell] if cell else []))      # a parity step can cover several cells
@@ -352,11 +353,12 @@ def plan(suites, out, workers, fin=None):
             prep += ['--search', '{BIN}']
         if fin.get('rs_dir'):
             prep += ['--rs-dir', fin['rs_dir']]
-        steps.append(Step('fin-prepare', 'fin', prep, judge=judge_fin, cells=cl, limit_min=120))
+        # Every fin step works on the whole results folder, none on one cell, so the cells share one progress.
+        steps.append(Step('fin-prepare', 'fin', prep, judge=judge_fin, cells=cl, limit_min=120, shared=True))
         for name in ('redo', 'fallback', 'push'):
-            steps.append(Step('fin-' + name, 'search', fn + [name, '{d}', '--budget-min', '{BUDGET}'] + w, judge=judge_fin, cells=cl))
-        steps.append(Step('fin-claims', 'fin', fn + ['claims', '{d}'], judge=judge_fin, cells=cl, limit_min=30))
-        steps.append(Step('fin-check', 'fin', fn + ['check', '{d}'] + w, judge=judge_fin, cells=cl, limit_min=fin['check_min']))
+            steps.append(Step('fin-' + name, 'search', fn + [name, '{d}', '--budget-min', '{BUDGET}'] + w, judge=judge_fin, cells=cl, shared=True))
+        steps.append(Step('fin-claims', 'fin', fn + ['claims', '{d}'], judge=judge_fin, cells=cl, limit_min=30, shared=True))
+        steps.append(Step('fin-check', 'fin', fn + ['check', '{d}'] + w, judge=judge_fin, cells=cl, limit_min=fin['check_min'], shared=True))
     return steps
 
 
@@ -441,6 +443,10 @@ class Feed:
                 self.of[cell].append(s.name)
         for c in self.cells:
             self.of[c] += checks
+        # Cells whose every step works on all of them together: the dashboard draws them as one row, not as
+        # as many identical bars (stages.json, shared_cells).
+        own = {c for s in steps for c in s.cells if not s.shared}
+        self.shared_cells = [c for c in self.cells if c not in own and not checks]
         self.lock = threading.Lock()
         self.now, self.since, self.result = '', 0.0, 'running'
         self.finished = set()
@@ -541,6 +547,7 @@ class Feed:
             write_json(os.path.join(self.dir, 'stages.json'), {
                 'work': 'program', 'total': len(self.steps), 'done': len(fin), 'failed': len(bad_steps),
                 'failed_steps': bad_steps[:20], 'failed_cells': failed_cells, 'cells': len(self.cells), 'cells_done': cells_done,
+                'shared_cells': ['%s|%d|%d|%d' % c for c in self.shared_cells],
                 'now': self.now, 'now_sec': round(now - self.since, 1) if self.now else 0,
                 'sec': round(now - self.t0, 1), 'eta_sec': round(left * sum(took) / len(took), 1) if took and left else 0,
                 'result': self.result})

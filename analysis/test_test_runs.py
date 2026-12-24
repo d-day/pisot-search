@@ -765,6 +765,42 @@ def test_dashboard_draws_a_program_run():
     print('[ok] dashboard: a program run shows its cells, a failed one in red, and its steps')
 
 
+def test_dashboard_draws_cells_that_share_one_progress_as_one_row():
+    """A program run whose steps work on all its cells together (the fin run) names those cells in stages.json
+    (shared_cells): they are lit on the grid as before, but the task list has one row, not one identical bar each."""
+    cells = [('A', 14, 0, 7), ('B', 14, 1, 7), ('B', 14, 1, 6)]
+    names = ['A|14|0|7', 'B|14|1|7']
+    with ProofDir() as tmp:
+        n = Node(tmp, 'n1', cells, run='prog')
+        n.write_run(work='program', kind='program')
+        for c in cells:
+            n.working(c, done=2, left=4)
+        stages = {'work': 'program', 'total': 6, 'done': 2, 'failed': 0, 'cells': 3, 'cells_done': 0,
+                  'now': 'fin-redo', 'now_sec': 7.0, 'sec': 125.0, 'eta_sec': 30.0, 'result': 'running'}
+
+        def box(shared):
+            with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+                json.dump(dict(stages, shared_cells=shared), f)
+            page, = render({'now': NOW, 'gcp': n.feed(NOW)}) or [None]
+            return None if page is None else page['boxes'][0]['html']
+
+        html = box([])
+        if html is None:
+            return
+        assert html.count('class="task-row') == 3, html          # nothing named: a row per cell, as before
+        html = box(names)
+        assert html.count('class="task-row') == 2, html          # the two shared cells are one row; the third keeps its own
+        assert '2 cells, one progress: A14 d0 L7, B14 d1 L7' in html and 'B14 d1 L6' in html, html
+        assert html.count('33%<span class="task-subtasks"> · 2/6 steps</span>') == 2, html
+        # all three cells are still lit on the grid
+        page, = render({'now': NOW, 'gcp': n.feed(NOW)})
+        line = _rows(page, True)[14]
+        assert all(_quad(line, c).startswith('active') for c in cells), line
+        # one shared cell alone is not a group: it keeps its row
+        assert box(['A|14|0|7']).count('class="task-row') == 3
+    print('[ok] dashboard: cells that share one progress are one row, the rest keep theirs')
+
+
 def test_dashboard_draws_a_recheck_run():
     """An exact recheck (recheck_run.py): its own totals box, not the survivors box; a cell with a failed
     group has no results row yet is drawn red; the verdict comes only from `result`."""
