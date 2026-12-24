@@ -236,7 +236,7 @@
   .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}.sw.local{background:#a78bfa}.sw.ora{background:#fb7185}.sw.ora3{background:#e879f9}.sw.oras3{background:#e11d48}.sw.orabig{background:#fecdd3}
   .sw.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24;color:#fbbf24}.sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}.heat-legend .emoji-fixed{display:inline-block;width:12px;min-width:12px;max-width:12px;text-align:center;overflow:hidden}
   .quad-note{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;white-space:nowrap;color:#5f6f94}
-  .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 46px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed var(--rc);outline-offset:-1px;border-radius:7px;background:color-mix(in srgb,var(--rc) 6%,transparent)}.heat-row.test-row::before{background:var(--rc)}.heat-row.test-row .rowpct{padding-right:6px}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
+  .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 46px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed var(--rc);outline-offset:-1px;border-radius:7px;padding-bottom:4px;background:color-mix(in srgb,var(--rc) 6%,transparent)}.heat-row.test-row::before{background:var(--rc)}.heat-row.test-row .rowpct{padding-right:6px}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
   .colhead,.corner,.donehead{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#5f6f94;padding:2px 0 4px;text-align:center}
   .corner{text-align:left}.donehead{text-align:right}
   .colhead.peak{color:#2ee6a8;font-weight:700;border-top:2px solid rgba(46,230,168,.55)}
@@ -1984,7 +1984,8 @@ function mergeTestRuns(feeds) {
     if (!m) { m = { id: run.id, feeds: [], rows: new Map(), shas: new Set(), valid: 0,
                    working: false, finishedMs: Infinity, startedMs: Infinity,
                    kind: '', by: '', searcher: '', verifier: '', timer: 0, code: new Set(),
-                   work: '', caps: '', stages: null, about: null }; runs.set(run.id, m); }
+                   work: '', shared: false, caps: '', stages: null, about: null }; runs.set(run.id, m); }
+    if (run.shared === true) m.shared = true;
     m.feeds.push(feed);
     if (isLive(feed.data) && !run.ended) m.working = true;
     if (run.finished_ts) m.finishedMs = Math.min(m.finishedMs, run.finished_ts * 1000);
@@ -2132,9 +2133,24 @@ function mergeActionCounts(feeds) {
   }
   return counts;
 }
-function eventKeyHtml(feeds, note, noteTip) {
+// The actions a test run can emit at all, by the kind of work it does. A count for an action the run
+// cannot emit would read as "none happened" when "none can", so it is left out of the box.
+// Contract with the emit sites of check_run.py, certcheck_run.py and recheck_run.py: CI
+// (analysis/test_dashboard_actions.py) derives these lists from them. A search run (worker.py)
+// can emit all, except that only a run on the shared queue has a stale lease to steal.
+const RUN_ACTIONS = {
+  survivors: ['claim', 'recertify', 'complete'],
+  certs: ['claim', 'complete'],
+  recheck: ['claim', 'complete'],
+};
+function runActionNames(run) {
+  if (Object.hasOwn(RUN_ACTIONS, run.work)) return RUN_ACTIONS[run.work];
+  return ACTION_DEFS.map(([name]) => name).filter(name => run.shared || name !== 'steal');
+}
+// `names` limits the key to those actions (a test run's); a count that is not zero is always shown.
+function eventKeyHtml(feeds, note, noteTip, names = null) {
   const counts = mergeActionCounts(feeds);
-  return ACTION_DEFS.map(([name, emoji, label]) =>
+  return ACTION_DEFS.filter(([name]) => !names || names.includes(name) || counts[name] > 0).map(([name, emoji, label]) =>
     `<span class="ev" title="${ACTION_TIPS[name]} · count ${note}"><span class="emo">${emoji}</span>${label} <b>${counts[name]}</b></span>`
   ).join('') + `<span class="ev" title="${noteTip}">· ${note}</span>`;
 }
@@ -2209,7 +2225,7 @@ function testBoxHtml(run, headHtml, linesHtml) {
     `<div class="heat-grid">${headHtml}${linesHtml}</div>` +
     (run.work === 'recheck' ? `<div class="test-note"><b>A finished cell means every saved certificate in it passed the Python checker and every claim was covered.</b> It does not mean the search cell has no survivors, and it is not a review of the checker or the mathematics.</div>` : '') +
     `<div class="task-list">${checkpointRows(tasks, program, new Set(Array.isArray((run.stages || {}).shared_cells) ? run.stages.shared_cells : []))}</div>` +
-    (program ? '' : `<div class="event-key">${eventKeyHtml(run.feeds, 'this test only', 'Events of this test run since its watchers started')}</div>`) +
+    (program ? '' : `<div class="event-key">${eventKeyHtml(run.feeds, 'this test only', 'Events of this test run since its watchers started', runActionNames(run))}</div>`) +
     '</section>';
 }
 // The nodes that are live as the page was last drawn: only these get a marker.
