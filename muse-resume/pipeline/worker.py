@@ -425,12 +425,16 @@ def write_run_file(path, info):
     os.replace(tmp, path)
 
 
-def split_at_cursor_fields(parent_key, cursor, children):
+def split_at_cursor_fields(parent_key, cursor, children, split_depth=None):
     """Fields of the shadow ledger `split_at_cursor` event: a stopped spec
     (parent_key is its json key) was replaced by `children`.  Hashes are the
-    first 16 hex of sha256 of the json key, as in `subtask_attempt.spec_hash`."""
+    first 16 hex of sha256 of the json key, as in `subtask_attempt.spec_hash`.
+    cursor_len is the full RESUME_CURSOR length; split_depth is how many levels
+    the fan-out may use (q_search._split_depth), so the split reached
+    min(cursor_len, split_depth)."""
     h = lambda k: hashlib.sha256(k.encode()).hexdigest()[:16]
-    return {'parent': h(parent_key), 'cursor_depth': len(cursor or []),
+    return {'parent': h(parent_key), 'cursor_len': len(cursor or []),
+            'split_depth': split_depth,
             'children': [h(json.dumps(c, sort_keys=True)) for c in children]}
 
 
@@ -1492,19 +1496,28 @@ def main():
                                 eff_timeout=sub_timeout_eff)
                 else:
                     st = states[key]
-                    queue_before = len(st['queue'])
+                    keys_before = ({json.dumps(c, sort_keys=True) for c in st['queue']}
+                                   if shadow.f is not None else None)
                     c_apply = time.perf_counter()
                     status, st = apply_spec_outcome(st, res, trace_k=trace_k)
                     ckpt_sec = time.perf_counter() - c_apply
                     states[key] = st
                     if status == 'resumed' and shadow.f is not None:
-                        # The stopped spec left the queue and its remainder was
-                        # fanned out at the front (q_search._continue_specs).
-                        n_kids = len(st['queue']) - (queue_before - 1)
-                        shadow.emit(
-                            'split_at_cursor', **_task_fields(key),
-                            **split_at_cursor_fields(sp_key, res.get('resume_cursor'),
-                                                     st['queue'][:max(n_kids, 0)]))
+                        # The stopped spec's remainder was fanned out into new
+                        # specs (q_search._continue_specs): the children are the
+                        # queue entries that were not queued before.  Measurement
+                        # only, so a failure here must never stop the worker.
+                        try:
+                            kids = [c for c in st['queue']
+                                    if json.dumps(c, sort_keys=True) not in keys_before]
+                            shadow.emit(
+                                'split_at_cursor', **_task_fields(key),
+                                **split_at_cursor_fields(
+                                    sp_key, res.get('resume_cursor'), kids,
+                                    q_search._split_depth(st['t'])))
+                        except Exception as e:
+                            print('shadow ledger: split_at_cursor skipped:', repr(e),
+                                  flush=True)
                     if shadow.f is not None:
                         ph = dict(res.get('phases') or {})
                         t_end = ph.pop('t_end', None)
