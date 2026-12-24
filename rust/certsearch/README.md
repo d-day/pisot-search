@@ -164,6 +164,52 @@ python3 cluster/ops/job.py list                       # progress; `show` prints 
 - **Tests of the suite itself:** `python3 -m unittest analysis.test_certsearch_suite` (stand-in
   binaries, no toolchain; part of `make test-analysis`).
 
+### The parity run (`--suites parity`)
+
+This is the check that the Rust search does what the Python search does, on the same jobs.
+It is the "claim-level parity run" that the review asked for before the Rust search becomes the default.
+It is not in the default suites, so start it on its own:
+
+```
+python3 cluster/ops/job.py start certsearch-parity-1 --code runs/certsearch-parity-1 \
+    --workdir rust/certsearch --program "suite.py {out} --workers {workers} --suites parity --step-min 120" \
+    --what "..." --learn "..." --series "..."
+```
+
+What it runs, one step each, Python first and then Rust:
+
+- `parity-prepare`: one folder `parity/lib` with `rootgen.py`, `certify2.py` and `recheck.py`, the same for both engines.
+- `parity-<engine>-root`: the drivers' own command line (`drive2.py` or `rs_drive2.py`) on the two benchmark cells, A0 L=7 (A1 48..58) and B1 L=7 (A1 36..49).
+- All four parity classes of mask 0 are run for each cell, 8 jobs per engine, because a claim "this A1 is excluded" needs every class.
+- `parity-<engine>-l2`: the one level-2 job of the benchmark (B1 L=6, class 10, A1 = 32), through the driver's `job()` function.
+- `parity-<engine>-claims`: `gen/collect.py` builds claim records for the A1 excluded in every class.
+- `parity-<engine>-check`: `recheck.py`, which is `certify2.py` (exact rationals, outward-rounded intervals, series tail bounds), on the certificates and claims.
+- `parity-compare`: both engines side by side, written to `parity/compare.json`.
+
+`PARITY PASSED` needs all of these:
+
+- `certify2.py` passes both engines with 0 certificates failed and 0 claims uncovered, and the same `certify2.py` (same sha256) checked both.
+- No job ended with an error.
+- Every A1 (and every level-2 A2) that Python excluded is excluded by Rust too.
+
+A1 values that only Rust excludes are listed, not failed: each one lies inside a claim that `certify2.py` accepted, and each needs a human look.
+
+What it does not show:
+
+- **Level 2 is checked as certificates only.**
+  A level-2 claim needs the level-1 survivors of the whole cell, which a one-job run does not have.
+  So the 160 level-2 exclusions are compared with Python's but not claim-checked.
+- **Three jobs are a sample.**
+  A pass says nothing about the other 2,000 or so cells.
+- **The fallback and push passes are not run.**
+  Both engines are compared on the first (root) pass only, so an A1 that Python only closes in a later pass is a survivor here for both.
+
+Time: the jobs of the Python search on these windows are the slow part.
+In the t=14 runs of 2026-12-23 whole-window jobs of these cells took 28 s to 3,300 s, level 2 about 105 s.
+The two windows here are the hard end of the range, so no better estimate than "minutes to about an hour" is possible without running it.
+That is why the example uses `--step-min 120`.
+Tests: `python3 -m unittest analysis.test_certsearch_parity` (stand-in binary, no toolchain; the root step runs through the real driver).
+
 Left from the earlier list:
 
 - [x] **Harness: a run type for an external tool.** Program job + `suite.py`.

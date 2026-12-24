@@ -15,6 +15,8 @@ Nothing here counts toward the proof; it tells whether this build of the search 
   bench    three search jobs (t=14, c5,c7), with the default settings and again with CERTSEARCH_SEED=0:
            excluded counts and survivors against the references below, and every certificate
            they write through rust/certcheck (the checker of record)
+  parity   the same three jobs through the Python drivers and through the Rust drivers, both outputs
+           checked by certify2.py with claims, then compared (parity.py; not in the default suites)
 
 Output, all under OUT, every file written as it is made so that a stop loses nothing:
   rows.jsonl     one line per finished step: name, ok, exit code, seconds, the summary lines
@@ -198,6 +200,13 @@ def judge_selftest(code, text):
     return (code == 0 and 'linear program: ok' in text), ('' if code == 0 else 'exit %d' % code)
 
 
+def judge_parity(code, text):
+    """A parity step prints PARITY OK or PARITY FAILED on its last line (parity.py) and exits 0 or 1."""
+    lines = [l for l in text.splitlines() if l.startswith('PARITY ')]
+    last = lines[-1] if lines else ''
+    return code == 0 and last.startswith('PARITY OK'), last[7:200] or 'no PARITY line (exit %d)' % code
+
+
 def make_judge_bench(dirpath, want_excl, want_surv):
     def judge(code, text):
         files = [f for f in os.listdir(dirpath) if f.endswith('.res.json')] if os.path.isdir(dirpath) else []
@@ -285,6 +294,16 @@ def plan(suites, out, workers):
                                   make_judge_bench(d, we, ws), mkdir=d, cell=cell))
             steps.append(Step('check-bench' + tag, 'check', ['{CHECK}', '--files', '{GLOB:' + os.path.join(out, 'bench' + tag) + '}'],
                               {}, make_judge_check(os.path.join(out, 'bench' + tag))))
+    if 'parity' in suites:
+        par = [sys.executable, os.path.join(HERE, 'parity.py')]
+        steps.append(Step('parity-prepare', 'parity', par + ['prepare', '{d}'], judge=judge_parity))
+        for e in ('python', 'rust'):
+            w = ['--search', '{BIN}', '--workers', str(workers)]
+            steps.append(Step('parity-%s-root' % e, 'parity', par + ['root', e, '{d}'] + w, judge=judge_parity))
+            steps.append(Step('parity-%s-l2' % e, 'parity', par + ['l2', e, '{d}'] + w, judge=judge_parity))
+            steps.append(Step('parity-%s-claims' % e, 'parity', par + ['claims', e, '{d}'], judge=judge_parity))
+            steps.append(Step('parity-%s-check' % e, 'parity', par + ['check', e, '{d}', '--workers', str(workers)], judge=judge_parity))
+        steps.append(Step('parity-compare', 'parity', par + ['compare', '{d}'], judge=judge_parity))
     return steps
 
 
@@ -478,7 +497,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('out')
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
-    ap.add_argument('--suites', default='gate,bench')
+    ap.add_argument('--suites', default='gate,bench', help='comma list of gate, bench, parity')
     ap.add_argument('--search', help='a certsearch binary (default: build rust/certsearch)')
     ap.add_argument('--check', help='a certcheck binary (default: build rust/certcheck)')
     ap.add_argument('--step-min', type=float, default=30.0, help='a step that runs longer is stopped and fails')
@@ -487,8 +506,8 @@ def main(argv=None):
                                    'reads (default: the folder above OUT, when the program runner left program.json there)')
     a = ap.parse_args(argv)
     suites = {s for s in a.suites.split(',') if s}
-    if not suites <= {'gate', 'bench'} or not suites:
-        print('ERROR: --suites is a comma list of gate, bench', file=sys.stderr)
+    if not suites <= {'gate', 'bench', 'parity'} or not suites:
+        print('ERROR: --suites is a comma list of gate, bench, parity', file=sys.stderr)
         return 2
     out = os.path.abspath(a.out)
     steps = plan(suites, out, max(1, a.workers))
