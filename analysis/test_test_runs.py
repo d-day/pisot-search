@@ -747,10 +747,12 @@ def test_dashboard_draws_a_program_run():
         assert 'Elapsed<b>2 min 5 s</b><em>about 30 s left' in html and 'Status<b>running</b>' in html, html
         assert 'Verdict' not in html and 'Survivors' not in html, html
         # What belongs to the proof's search does not appear: action marks, the peak band,
-        # survivor marks, the event key, columns the run has no cell in.
+        # survivor marks, the event key.
         for gone in ('action-slot', ' peak', '🟢', '☠', 'event-key', 'claim'):
             assert gone not in html, (gone, html)
-        assert re.findall(r'class="colhead"[^>]*>(\d+)<', html) == ['6', '7'], html
+        # The box has the whole t row (L = 2..15), so its cells show where they sit; only its own cells are lit.
+        assert re.findall(r'class="colhead"[^>]*>(\d+)<', html) == [str(L) for L in range(2, 16)], html
+        assert html.count('class="hcell') == 14, html
         assert '<span class="pct full">2/3</span>' in html and ' steps</span>' in html, html
         assert 'Program run · <span class="test-name">' in html and 'Testing Checkpoints' not in html, html
         # When it has ended, the box gives a verdict and the total time.
