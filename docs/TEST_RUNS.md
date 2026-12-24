@@ -485,6 +485,8 @@ A program run (`docs/JOBS.md`) has a Program run box instead:
 * **Grid:** the whole t row (L=2 to 15) like any test run, with only its own cells lit, and a count of cells done.
 * **Left out:** node action marks, the peak band, survivor marks and event counts.\
   They belong to a search.
+* **Shared progress:** a program whose steps work on all its cells together, as the `fin` suite does, names those cells in `stages.json` as `shared_cells`.\
+  The grid lights them as before, and the task list shows one row for them, not one identical bar each.
 
 A row is drawn by the same code, so colors, exclusions,
 undecided spots and % work the same way.

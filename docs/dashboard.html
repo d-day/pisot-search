@@ -1495,9 +1495,21 @@ function certStagesHtml(s, n, box) {
   if (stageNum(s.disagree)) out.push(box('Disagree', n(s.disagree), 'fast vs exact checker', 'bad'));
   return `<div class="stages">${out.join('')}</div>`;
 }
+// Cells that share one progress (stages.shared_cells: steps that work on all of the run's cells together, so no
+// cell has a progress of its own) make one row, not as many identical bars.
+function collapseShared(tasks, shared) {
+  const isShared = a => shared.has(`${a.case}|${a.t}|${a.delta}|${a.L}`);
+  const group = tasks.filter(isShared);
+  if (group.length < 2) return tasks;
+  const names = group.map(a => a.label);
+  const merged = { ...group[0], every: names.join(', '),
+    label: `${names.length} cells, one progress: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` +${names.length - 3}` : ''}` };
+  return tasks.flatMap(a => a === group[0] ? [merged] : isShared(a) ? [] : [a]);
+}
 // A program run's rows count its steps; the survivor and pisot marks do not apply.
-function checkpointRows(tasks, program = false) {
+function checkpointRows(tasks, program = false, shared = new Set()) {
   if (!tasks.length) return `<div style="color:var(--muted)">${program ? 'No cell is running now' : 'No active checkpoints'}</div>`;
+  if (program && shared.size) tasks = collapseShared(tasks, shared);
   return [...tasks.filter(x => x.state !== 'waiting_twin'),
           ...tasks.filter(x => x.state === 'waiting_twin')].map(a => {
     const dead = a.dead_pisots || 0;
@@ -1526,7 +1538,7 @@ function checkpointRows(tasks, program = false) {
       ? ` <span class="waiting-badge">⏳ waiting on ${a.waiting_on || 'twin'}</span>` : '';
     return `
     <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${program
-      ? `${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} steps`
+      ? `${fullTag} · ${a.every || a.label} · ${a.done ?? '?'}/${a.total ?? '?'} steps`
       : `${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${ckAge}`}${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${a.frozenMins > 0 ? ` · frozen ${a.frozenMins}m` : ''}">
       <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span>${stageNowHtml(a.stage)}</div>
       <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}" style="width:${a.pct.toFixed(1)}%"></div></div>
@@ -2135,7 +2147,7 @@ function testBoxHtml(run, headHtml, linesHtml) {
     stagesHtml(run.stages) +
     `<div class="heat-grid">${headHtml}${linesHtml}</div>` +
     (run.work === 'recheck' ? `<div class="test-note"><b>A finished cell means every saved certificate in it passed the Python checker and every claim was covered.</b> It does not mean the search cell has no survivors, and it is not a review of the checker or the mathematics.</div>` : '') +
-    `<div class="task-list">${checkpointRows(tasks, program)}</div>` +
+    `<div class="task-list">${checkpointRows(tasks, program, new Set(Array.isArray((run.stages || {}).shared_cells) ? run.stages.shared_cells : []))}</div>` +
     (program ? '' : `<div class="event-key">${eventKeyHtml(run.feeds, 'this test only', 'Events of this test run since its watchers started')}</div>`) +
     '</section>';
 }
