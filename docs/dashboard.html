@@ -1555,10 +1555,30 @@ function collapseShared(tasks, shared) {
     label: `${names.length} cells, one progress: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` +${names.length - 3}` : ''}` };
   return tasks.flatMap(a => a === group[0] ? [merged] : isShared(a) ? [] : [a]);
 }
+// Which of a search's marks a kind of run shows, by `work` (docs/TEST_RUNS.md, "The shared visuals"). A run
+// whose `work` is not listed (a search run, a power-on self-test) is drawn as a search. A new kind of run
+// gets its entry here, and analysis/test_dashboard_marks.py fails until it has one.
+//   title          the box's title
+//   actionMarks    the node marks beside the row
+//   eventKey       the event counts under the box
+//   frozenMark     the 🧊 on a task whose count has not moved
+//   peakBand       the peak-cost band in the grid
+//   survivorMarks  the survivor and pisot marks on a task row
+//   countsSteps    its progress is steps and whole cells, not a percentage of subtasks
+const SEARCH_MARKS = { title: 'Testing Checkpoints', actionMarks: true, eventKey: true, frozenMark: true, peakBand: true,
+  survivorMarks: true, countsSteps: false };
+const RUN_MARKS = {
+  survivors: SEARCH_MARKS,
+  certs: SEARCH_MARKS,
+  recheck: SEARCH_MARKS,
+  program: { title: 'Program run', actionMarks: false, eventKey: false, frozenMark: false, peakBand: false,
+    survivorMarks: false, countsSteps: true },
+};
+const marksFor = run => Object.hasOwn(RUN_MARKS, run && run.work) ? RUN_MARKS[run.work] : SEARCH_MARKS;
 // A program run's rows count its steps; the survivor and pisot marks do not apply.
-function checkpointRows(tasks, program = false, shared = new Set()) {
-  if (!tasks.length) return `<div style="color:var(--muted)">${program ? 'No cell is running now' : 'No active checkpoints'}</div>`;
-  if (program && shared.size) tasks = collapseShared(tasks, shared);
+function checkpointRows(tasks, marks = SEARCH_MARKS, shared = new Set()) {
+  if (!tasks.length) return `<div style="color:var(--muted)">${marks.countsSteps ? 'No cell is running now' : 'No active checkpoints'}</div>`;
+  if (marks.countsSteps && shared.size) tasks = collapseShared(tasks, shared);
   return [...tasks.filter(x => x.state !== 'waiting_twin'),
           ...tasks.filter(x => x.state === 'waiting_twin')].map(a => {
     const dead = a.dead_pisots || 0;
@@ -1566,7 +1586,7 @@ function checkpointRows(tasks, program = false, shared = new Set()) {
     const living = a.pending_lll != null ? a.pending_lll : Math.max(0, (a.surv || 0) - dead - valid);
     const ckAge = a.ckpt_age_sec != null ? ` · checkpoint written ${fmtDur(a.ckpt_age_sec)} ago` : '';
     let badge = '';
-    if (program) {
+    if (!marks.survivorMarks) {
       badge = '';
     } else if (valid > 0) {
       badge = `<span class="valid-badge">🏆${valid}</span> <span class="dead-badge">${dead} dead</span>`;
@@ -1584,18 +1604,18 @@ function checkpointRows(tasks, program = false, shared = new Set()) {
     const tag = `<span class="svc-tag ${a.svc} tag-full">${fullTag}</span><span class="svc-tag ${a.svc} tag-short">${shortTag}</span>`;
     // A program run has long steps and no count that moves inside one (its box has the step timer and the
     // abandon limit), so an unchanged count is not a sign that it is stuck.
-    const frozenMins = program ? 0 : a.frozenMins;
+    const frozenMins = marks.frozenMark ? a.frozenMins : 0;
     const frozenBadge = frozenMins > 0 ? ` <span class="frozen-badge">🧊 ${frozenMins}m</span>` : '';
     const waitingBadge = a.state === 'waiting_twin'
       ? ` <span class="waiting-badge">⏳ waiting on ${a.waiting_on || 'twin'}</span>` : '';
     return `
-    <div class="task-row ${a.svc}${frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${program
+    <div class="task-row ${a.svc}${frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${marks.countsSteps
       ? `${fullTag} · ${a.every || a.label} · ${a.done ?? '?'}/${a.total ?? '?'} steps`
       : `${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${ckAge}`}${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${frozenMins > 0 ? ` · frozen ${frozenMins}m` : ''}">
       <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span>${stageNowHtml(a.stage)}</div>
       <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}" style="width:${a.pct.toFixed(1)}%"></div></div>
       <div class="mono" style="text-align:right">
-        ${program ? `${Math.round(a.pct)}%<span class="task-subtasks"> · ${a.done ?? '?'}/${a.total ?? '?'} steps</span>` : fmtCheckpointPct(a)}${a.stage || program ? '' :`<span class="task-nodes"> · ${fmtNodes(a.nodes)}</span>`} ${badge}${frozenBadge}${waitingBadge}
+        ${marks.countsSteps ? `${Math.round(a.pct)}%<span class="task-subtasks"> · ${a.done ?? '?'}/${a.total ?? '?'} steps</span>` : fmtCheckpointPct(a)}${a.stage || marks.countsSteps ? '' :`<span class="task-nodes"> · ${fmtNodes(a.nodes)}</span>`} ${badge}${frozenBadge}${waitingBadge}
       </div>
     </div>`;
   }).join('');
@@ -1998,7 +2018,7 @@ function mergeTestRuns(feeds) {
     m.timer = m.timer || Number(run.sub_timeout) || 0;
     m.caps = m.caps || testWord(run.caps_mode);
     m.about = m.about || testAnswers(run.about);
-    if (run.work === 'survivors' || run.work === 'certs' || run.work === 'program' || run.work === 'recheck') m.work = run.work;
+    if (Object.hasOwn(RUN_MARKS, run.work)) m.work = run.work;
     if (run.stages && stageNum(run.stages.done) >= stageNum((m.stages || {}).done)) m.stages = run.stages;
     if (/^[0-9a-f]{7,40}$/.test(run.git_sha || '')) m.code.add(run.git_sha.slice(0, 7));
     if (run.cells_sha) m.shas.add(run.cells_sha);
@@ -2211,21 +2231,21 @@ function testBoxHtml(run, headHtml, linesHtml) {
     ? ` · ${(stageNum(run.stages.empty) + stageNum(run.stages.found)).toLocaleString('en-US')}/` +
       `${stageNum(run.stages.total).toLocaleString('en-US')} settled` : '';
   // A program run has steps and cells; the proof's actions, survivors and claims do not apply.
-  const program = run.work === 'program';
-  const meta = program
+  const marks = marksFor(run);
+  const meta = marks.countsSteps
     ? [run.feeds.map(f => f.tag).join(', '),
        run.stages && `${stageNum(run.stages.done)}/${stageNum(run.stages.total)} steps`,
        `${sum('done')}/${sum('total')} cells done`].filter(Boolean).join(' · ')
     : `${checkpointMeta(tasks)} · ${sum('done')}/${sum('total')} cells${settled}`;
   return `<section class="card test-box" style="--rc:${run.color}">` +
-    `<div class="sec-title"><span>${program ? 'Program run' : 'Testing Checkpoints'} · <span class="test-name">${run.name}</span> ${run.id}</span>` +
+    `<div class="sec-title"><span>${marks.title} · <span class="test-name">${run.name}</span> ${run.id}</span>` +
     `<span>${meta}</span></div>` +
     `<div class="test-info"><button type="button" data-test-about="${run.id}" aria-describedby="heatTooltip">‹ about</button><span class="kind">${testKindName(run)}</span>${info.map(([text]) => `<span>${text}</span>`).join('')}</div>` +
     stagesHtml(run.stages) +
     `<div class="heat-grid">${headHtml}${linesHtml}</div>` +
     (run.work === 'recheck' ? `<div class="test-note"><b>A finished cell means every saved certificate in it passed the Python checker and every claim was covered.</b> It does not mean the search cell has no survivors, and it is not a review of the checker or the mathematics.</div>` : '') +
-    `<div class="task-list">${checkpointRows(tasks, program, new Set(Array.isArray((run.stages || {}).shared_cells) ? run.stages.shared_cells : []))}</div>` +
-    (program ? '' : `<div class="event-key">${eventKeyHtml(run.feeds, 'this test only', 'Events of this test run since its watchers started', runActionNames(run))}</div>`) +
+    `<div class="task-list">${checkpointRows(tasks, marks, new Set(Array.isArray((run.stages || {}).shared_cells) ? run.stages.shared_cells : []))}</div>` +
+    (!marks.eventKey ? '' : `<div class="event-key">${eventKeyHtml(run.feeds, 'this test only', 'Events of this test run since its watchers started', runActionNames(run))}</div>`) +
     '</section>';
 }
 // The nodes that are live as the page was last drawn: only these get a marker.
@@ -2584,15 +2604,15 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
       const testUnd = testCert ? testCert.undecided : 0;
       const differ = run.shas.size > 1
         ? ' · WARNING: the nodes in this run cover different cells' : '';
-      const program = run.work === 'program';
-      const testTip = `test run ${run.id} · t=${t}: ${testRow.done}/${testRow.total} ${program ? 'cells' : 'tasks'} finished${!program && running ? `, ${running} running` : ''} · counts toward nothing${differ}`;
+      const marks = marksFor(run);
+      const testTip = `test run ${run.id} · t=${t}: ${testRow.done}/${testRow.total} ${marks.countsSteps ? 'cells' : 'tasks'} finished${!marks.countsSteps && running ? `, ${running} running` : ''} · counts toward nothing${differ}`;
       // One row: its label, its 14 L columns, its percentage (a program run counts cells, not a percentage).
       // A program run's row has all 14 columns too, so its few cells show where they sit in the whole t row.
       const rowHtml = (ls) => heatRowHtml(view, {
         cls: ' test-row', attrs: ` style="--rc:${run.color}" aria-label="test run ${run.id}, t=${t}"`,
-        label: `<div class="rowlabel" title="${testTip}"><span class="test-label"><span>t=${t}</span><span class="test-tag">${run.name}${differ ? '!' : ''}</span></span>${program ? '' : heatActionSlotHtml(view.mode, t, view.active)}</div>`,
-        cells: ls.map(L => cellHtml(mode, t, L, rowState, !program)).join(''),
-        pct: `<div class="rowpct" title="${testTip}"><span class="pct full">${program ? `${testRow.done}/${testRow.total}` : `${testPct}%`}</span>` +
+        label: `<div class="rowlabel" title="${testTip}"><span class="test-label"><span>t=${t}</span><span class="test-tag">${run.name}${differ ? '!' : ''}</span></span>${marks.actionMarks ? heatActionSlotHtml(view.mode, t, view.active) : ''}</div>`,
+        cells: ls.map(L => cellHtml(mode, t, L, rowState, marks.peakBand)).join(''),
+        pct: `<div class="rowpct" title="${testTip}"><span class="pct full">${marks.countsSteps ? `${testRow.done}/${testRow.total}` : `${testPct}%`}</span>` +
           (testUnd > 0 ? `<span class="undecided" title="${testUnd.toLocaleString('en-US')} undecided in this test run"><span class="undbox"></span>${fmtCount(testUnd)}</span>` : '') +
           '</div>' });
       const all = Array.from({length:14}, (_, i) => i + 2);
@@ -2604,7 +2624,7 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
   grid.innerHTML = html;
   const boxes = document.getElementById('testBoxes');
   boxes.innerHTML = [...testRuns.values()].map(run =>
-    testBoxHtml(run, run.work === 'program' ? programHead : headHtml, testLines.get(run.id) || '')).join('');
+    testBoxHtml(run, marksFor(run).countsSteps ? programHead : headHtml, testLines.get(run.id) || '')).join('');
   for (const key of [...heatActionQueues.keys()]) startHeatAction(key);
   testAbout = new Map([...testRuns.values()].map(run => [run.id, testAboutHtml(run)]));
   refreshTestAbout();
