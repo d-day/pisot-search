@@ -15,6 +15,11 @@ that any branch is closed.  This program does the rest, in this order (each step
             <s3-base>/<id>/out/<PATH>, PATH default sweep/cells, copied with `aws s3 sync`, only result and certificate
             files) or a local folder (used as it is, never written to).  DATA is outside OUT, so the certificates are
             never copied back to S3 with the job's output.  The shard file of each job (out/sweep/shard.json) comes too.
+  inventory sweep.certificate_inventory over each source on its own, before anything is merged: every result file must
+            have exactly the certificate lines it promises (root: "leaves", l2: "records", a won fb_: at least one, a lost
+            fb_: none), and no certificate file may lack its result file.  Any problem in any source stops the run.  A
+            source in a sweep's layout (cells/<cell>/root|l2|l2_set<k>) is counted as it is; a flat source (for example
+            fin/results) is counted through a view of the files the merge takes.
   merge     one flat folder per t, DATA/flat/t<T>/, of symbolic links (hard links where links cannot be made; never
             copies) to every root_/fb_/l2_ result and certificate file of every source.  Two files of one name with
             different content stop the run.  Files of other names (claims, tables, logs) are not taken.
@@ -32,9 +37,10 @@ that any branch is closed.  This program does the rest, in this order (each step
                               CERTCHECK_MODE=both, pinned to its sha256 when this run starts (and to --check-sha256 if
                               given) and hashed again before every call.  As strict as the sweep's check (sweep.read_certcheck:
                               exit status, one summary line, no failed certificate, no unusable record, no disagreement,
-                              no FASTBUG line, every group listed and reported) and also: as many claims checked as were
-                              written, 0 uncovered, no CLAIMS WITHOUT CERTIFICATE FILES, and at least as many certificates as
-                              the result files imply.
+                              no FASTBUG line, every group listed and reported), the sweep's per-group rule (the
+                              certificates certcheck counted for each group EQUAL the certificate lines of the group's
+                              files, sweep.group_count_problems), and also: as many claims checked as were written,
+                              0 uncovered, no CLAIMS WITHOUT CERTIFICATE FILES.
               python          recheck.py, i.e. certify2.py, the checker of record (exact, single core per group, slow), on a
                               SUBSET only: --sample N claims and/or --only CASE[:L[:MASK]].  The run then says SUBSET and is
                               INCOMPLETE, never PASSED, since the other claims were not checked.
@@ -79,7 +85,7 @@ UPLOAD_RE = re.compile(r'^(s3://.+/test-runs)/[^/]+/out/?$')
 TABLE_RE = re.compile(r'^\s*t=(\d+) ([AB][01]) L=(\d+) excluded: (.*)$')
 L2_TABLE_RE = re.compile(r'^\s*t=(\d+) ([AB][01]) L=(\d+) mask=(\d+) A1=(-?\d+): admissible A_2 (-?\d+)\.\.(-?\d+) \(\d+ values\), '
                          r'open A_2: (.*)$')
-STEPS = ('pull', 'merge', 'clean', 'inspect', 'collect', 'check', 'report')
+STEPS = ('pull', 'inventory', 'merge', 'clean', 'inspect', 'collect', 'check', 'report')
 STALL_MIN = 10.0
 # Branches that need a closer look, whatever the checker says: each is reported by name with every result file that touches it.
 WATCH = [dict(t=14, case='A0', L=7, A1=46,
@@ -215,7 +221,7 @@ def pull(sources, data, base, aws):
             got.append((s, s['path'], shard))
             continue
         uri = '%s/%s/out/%s' % (base, s['job'], s['sub'])
-        dest = os.path.join(data, 'src', s['name'])
+        dest = os.path.join(data, 'src', s['name'], *s['sub'].split('/')) if s['sub'] == DEFAULT_SUB else os.path.join(data, 'src', s['name'])
         size, objects = s3_size(aws, uri)
         free = free_bytes(data)
         say('source %s: %s holds %d objects, %.2f GB; %.1f GB free in %s' % (s['name'], uri, objects or -1, size / 1e9, free / 1e9, data))
@@ -238,6 +244,43 @@ def pull(sources, data, base, aws):
         say('source %s: copied to %s in %.0f s' % (s['name'], dest, time.time() - t0))
         got.append((s, dest, shard))
     return got
+
+
+# ---------------------------------------------------------------- inventory
+
+def cells_folder(source, folder):
+    """The cells/ folder of a source in a sweep's layout, or None for a flat source."""
+    if source['kind'] == 's3':
+        return folder if source['sub'] == DEFAULT_SUB else None
+    for cand in (os.path.join(folder, 'sweep', 'cells'), os.path.join(folder, 'cells')):
+        if os.path.isdir(cand):
+            return cand
+    return None
+
+
+def source_inventory(source, folder, data):
+    """sweep.certificate_inventory over one source, through DATA/inv/<name>/sweep/cells: a link to the source's cells/
+    folder (everything in it is counted, as the sweep's own check counts it), or for a flat source a view of links to the
+    files the merge takes, in one folder per source folder.  Returns the inventory."""
+    top = os.path.join(data, 'inv', source['name'])
+    shutil.rmtree(top, ignore_errors=True)
+    if os.path.lexists(top):
+        raise ClaimsError('%s cannot be emptied' % top)
+    os.makedirs(os.path.join(top, 'sweep'))
+    cells = cells_folder(source, folder)
+    if cells:
+        os.symlink(os.path.abspath(cells), os.path.join(top, 'sweep', 'cells'))
+    else:
+        files, _skipped = source_files(folder)
+        for name, path in files:
+            rel = os.path.relpath(os.path.dirname(path), folder)
+            d = os.path.join(top, 'sweep', 'cells', 'flat_' + ('top' if rel == '.' else rel.replace(os.sep, '__')), 'root')
+            os.makedirs(d, exist_ok=True)
+            link(path, os.path.join(d, name))
+    inv = sweep.certificate_inventory(top)
+    if not inv['folders']:
+        inv['problems'].append('source %s: no result or certificate file at all' % source['name'])
+    return inv
 
 
 # ---------------------------------------------------------------- merge
@@ -602,10 +645,20 @@ def check_rust(folder, binpath, pin, workers):
         problems.append('%s changed while it ran: its answer is not used' % binpath)
     if 'claims' in facts and facts['claims'] != want_claims:
         problems.append('%d claims checked, %d written' % (facts['claims'], want_claims))
-    expect = sweep.expected_certificates(folder)
-    facts['at_least_expected'] = expect
+    counts = []
+    for n in names:
+        c, _s, why = sweep.count_records(os.path.join(folder, n))
+        if why:
+            problems.append('%s %s' % (n, why))
+        counts.append((n, c))
+    want = sweep.group_lines_wanted(counts)
+    problems += sweep.group_count_problems(facts, want, planned)
+    expect = sum(want.values())
+    facts['certificates_in_files'] = expect
     if 'certificates' in facts and facts['certificates'] < expect:
         problems.append('%d certificates checked, but the result files imply at least %d' % (facts['certificates'], expect))
+    elif 'certificates' in facts and facts['certificates'] > expect:
+        problems.append('%d certificates checked, but the files hold %d certificate lines' % (facts['certificates'], expect))
     if want_claims == 0:
         problems.append('no claim to check in %s' % folder)
     root, l2 = parse_tables(text)
@@ -757,6 +810,21 @@ def run(a, out):
     got = pull(sources, data, base, a.aws)
     step_line('pull', True, '%d sources' % len(got))
     feed.end('pull')
+
+    feed.begin('inventory')
+    report['inventory'] = {}
+    bad = []
+    for s, f, _sh in got:
+        inv = source_inventory(s, f, data)
+        report['inventory'][s['name']] = dict(folders=len(inv['folders']), certificate_lines=sum(x['expected'] for x in inv['folders'].values()),
+                                              problems=inv['problems'])
+        bad += ['source %s: %s' % (s['name'], p) for p in inv['problems']]
+    if bad:
+        raise ClaimsError('%d problems in the per-file count of the sources (sweep.certificate_inventory), nothing merged or checked: %s' % (
+            len(bad), '; '.join(bad[:5])))
+    step_line('inventory', True, '; '.join('%s: %d folders, %d certificate lines, every result file holds what it promises' % (
+        n, v['folders'], v['certificate_lines']) for n, v in sorted(report['inventory'].items())))
+    feed.end('inventory')
 
     feed.begin('merge')
     flats, stats = merge([(s['name'], f) for s, f, _sh in got], os.path.join(data, 'flat'), a.t)

@@ -297,6 +297,7 @@ class EndToEnd(Fixture):
         rc, text = self.go()
         self.assertEqual(rc, 3, text)
         self.assertIn('but the result files imply at least', text)
+        self.assertIn('certcheck counted %d certificates, the files hold %d certificate lines' % (4 * len(self.classes) - 1, 4 * len(self.classes)), text)
 
     def test_a_checker_with_another_sha256_is_refused(self):
         rc, text = self.go('--check-sha256', '0' * 64)
@@ -331,7 +332,13 @@ class EndToEnd(Fixture):
         os.remove(os.path.join(folder, name + '.jsonl'))
         rc, text = self.go(sources=[top])
         self.assertEqual(rc, 3, text)
-        self.assertIn('their certificate file is missing', text)
+        # the per-file count of the source (inventory) stops it now, before the merge
+        self.assertIn('says 4 leaves, but it has no certificate file', text)
+        self.assertNotIn('CLAIMS step merge', text)
+        # inspect still refuses such a folder on its own (a flat folder that did not come through the inventory)
+        flats, _ = claims.merge([('a', top)], os.path.join(self.tmp.name, 'flat'), [T])
+        problems, _inc, _notes, _extra = claims.inspect(flats[T], claims.load_results(flats[T]), {}, T)
+        self.assertTrue([p for p in problems if 'their certificate file is missing' in p], problems)
 
     def test_a_mask_not_finished_is_incomplete(self):
         top, _ = self.source(cells=self.classes[1:])
@@ -343,13 +350,57 @@ class EndToEnd(Fixture):
         self.assertEqual(rep['claims_written'], 0)
         self.assertFalse(os.path.exists(os.environ['STUB_CC_LOG']), 'no claim, so nothing to check')
 
-    def test_a_cut_off_certificate_file_without_result_is_left_out(self):
+    def test_a_cut_off_certificate_file_without_result_fails_the_source(self):
+        """Was: left out with a note and PASSED.  The sweep's check now refuses a certificate file without a result file, and
+        the claims step is at least as strict: the source fails its per-file count.  clean_partial.py still removes such a
+        link from a flat folder (and never the source file)."""
         top, folder = self.source()
         put(os.path.join(folder, 'root_t15_A0_L2_m0_c00_13_13.jsonl'), '{"type": "leaf", "cut')
         rc, text = self.go(sources=[top])
-        self.assertEqual(rc, 0, text)
-        self.assertIn('CUT-OFF FILES t=15: 1 certificate files without a result file were left out', text)
+        self.assertEqual(rc, 3, text)
+        self.assertIn('root_t15_A0_L2_m0_c00_13_13.jsonl: a certificate file with no result file', text)
         self.assertTrue(os.path.exists(os.path.join(folder, 'root_t15_A0_L2_m0_c00_13_13.jsonl')), 'the source is never changed')
+        flats, _ = claims.merge([('a', top)], os.path.join(self.tmp.name, 'flat'), [T])
+        self.assertEqual(claims.clean(flats[T]), ['root_t15_A0_L2_m0_c00_13_13.jsonl'])
+        self.assertTrue(os.path.exists(os.path.join(folder, 'root_t15_A0_L2_m0_c00_13_13.jsonl')), 'the source is never changed')
+
+    def test_a_short_root_file_hidden_by_an_extra_fb_file_fails(self):
+        """A root file with one certificate fewer than its leaves, and a retry that did not win but has a certificate file
+        with that one line: the group still holds as many lines as certcheck counts, and the claim is covered, so only the
+        per-file count of the source can see it."""
+        top, folder = self.source()
+        c = self.classes[0]
+        name = root_job(folder, T, CASE, L, MASK, c, 9, 12, A1S, leaves=4, lines=''.join(leaf(T, CASE, L, MASK, c, a, a) for a in (9, 10, 11)))
+        fb = 'fb_t15_A0_L2_m0_c%d%d_12_w' % c
+        put(os.path.join(folder, fb + '.res.json'), dict(case=CASE, L=L, mask=MASK, cls=list(c), A1=12, won=None, log=[], sec=0.1))
+        put(os.path.join(folder, fb + '.jsonl'), leaf(T, CASE, L, MASK, c, 12, 12))
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('%s.res.json says 4 leaves, but its certificate file %s.jsonl holds 3 certificate lines' % (name, name), text)
+        self.assertIn('%s.res.json did not win, but has the certificate file %s.jsonl' % (fb, fb), text)
+        self.assertFalse(os.path.exists(os.environ['STUB_CC_LOG']), 'nothing is checked')
+
+    def test_a_source_without_any_result_file_fails(self):
+        a, _ = self.source('a')
+        empty = os.path.join(self.tmp.name, 'empty', 'sweep', 'cells')
+        os.makedirs(empty)
+        rc, text = self.go(sources=[a, os.path.dirname(os.path.dirname(empty))])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('no result or certificate file at all', text)
+
+    def test_a_folder_with_no_certificate_file_fails(self):
+        """Every result file promises certificates and the folder has no certificate file at all."""
+        top, folder = self.source()
+        for n in os.listdir(folder):
+            if n.endswith('.jsonl'):
+                os.remove(os.path.join(folder, n))
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('%d problems in the per-file count of the sources (sweep.certificate_inventory)' % len(self.classes), text)
+        for c in self.classes:
+            self.assertIn('root_t15_A0_L2_m0_c%d%d_9_12.res.json says 4 leaves, but it has no certificate file' % c, text)
+        self.assertNotIn('CLAIMS step merge', text)
+        self.assertFalse(os.path.exists(os.path.join(self.data, 'flat')))
 
     def test_a_certificate_file_cut_in_the_middle_of_a_line_fails(self):
         top, folder = self.source()
@@ -412,7 +463,7 @@ class S3Sources(Fixture):
     def test_a_job_source_is_fetched_from_s3_into_the_data_folder(self):
         rc, text = run_main(self.out, '--t', '15', '--data', self.data, '--check', self.cc, '--aws', self.aws, '--source', 'stage-1')
         self.assertEqual(rc, 0, text)
-        self.assertTrue(os.path.isdir(os.path.join(self.data, 'src', 'stage-1', '001-t15-A0-L2-root-m0', 'root')))
+        self.assertTrue(os.path.isdir(os.path.join(self.data, 'src', 'stage-1', 'sweep', 'cells', '001-t15-A0-L2-root-m0', 'root')))
         with open(os.path.join(self.tmp.name, 'aws.log')) as f:
             log = f.read()
         self.assertIn('s3 sync s3://bucket/queue/test-runs/stage-1/out/sweep/cells', log)
@@ -499,12 +550,14 @@ class Level2(Fixture):
 
 # ---------------------------------------------------------------- the real result files of stage 1a and stage 1b
 
-def fake_certificates(src, dst):
+def fake_certificates(src, dst, skip_l2=False):
     """A copy of a folder of real result files, with a fake certificate file per result: `leaves` leaf lines (one per
     excluded A_1 first, then repeats), so the stand-in checker can decide every claim the way the counts allow."""
     for root, _dirs, files in os.walk(src):
         for f in files:
             p = os.path.join(root, f)
+            if skip_l2 and f.startswith('l2_'):
+                continue
             q = os.path.join(dst, os.path.relpath(p, src))
             os.makedirs(os.path.dirname(q), exist_ok=True)
             shutil.copyfile(p, q)
@@ -569,7 +622,9 @@ class RealStage1b(Fixture):
 class RealStage1a(Fixture):
     def test_the_watch_branch_and_the_level2_cells_without_root_results_are_named(self):
         src = os.path.join(self.tmp.name, 's1a')
-        fake_certificates(S1A, src)
+        # the level-2 result files are left out: their certificate files would need exactly `records` lines each (about 6.5
+        # million in all), too many to fake here; the level-2 cells then still lack their root results, which is checked below
+        fake_certificates(S1A, src, skip_l2=True)
         rc, text = run_main(self.out, '--t', '14', '--t', '15', '--level2', '--data', self.data, '--check', self.cc, '--source', src)
         rep = get(os.path.join(self.out, 'claims_report.json'))
         self.assertIn(rc, (0, 3, 4), text[-2000:])

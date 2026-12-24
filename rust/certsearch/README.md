@@ -644,6 +644,8 @@ What it does, step by step (each prints `CLAIMS step NAME: ...`):
   The files go to `claims_data/` next to `{out}`, never into `{out}`, so the certificates are not copied back to S3.\
   `--source ID:PATH` takes another folder of a job's output, for example `certsearch-fin-1:fin/results`.\
   A local folder also works as a source (for tests).
+- `inventory`: `sweep.certificate_inventory` on each source on its own, before anything is merged.\
+  Every result file must hold exactly the certificate lines it promises, and no certificate file may lack its result file; any problem in any source stops the run.
 - `merge`: one flat folder per t of links to every `root_`, `fb_` and `l2_` file.\
   Two different files with one name stop the run; claims, tables and logs of the sources are not taken.
 - `clean`: `clean_partial.py`, then every certificate file must end with a full line.
@@ -652,7 +654,7 @@ What it does, step by step (each prints `CLAIMS step NAME: ...`):
 - `collect`: `collect.py` per t, and with `--level2` also `collect_l2.py`.\
   The windows come from the root cells of the shard files (`--windows FILE` overrides them).
 - `check`: `rust/certcheck-fast` in mode `both` (built from this commit, or `--check BIN`), pinned to its sha256 at the start and hashed again before each call.\
-  The rules are the sweep check's, plus: as many claims checked as written, 0 uncovered, and no claim without certificate files.\
+  The rules are the sweep check's, with its per-group rule (certcheck's count for each group equals the certificate lines of the group's files), plus: as many claims checked as written, 0 uncovered, and no claim without certificate files.\
   `--engine python` runs `certify2.py` (the checker of record) instead, on a subset only (`--sample N`, `--only CASE[:L[:MASK]]`).
 - `report`: `{out}/claims_report.json` and `.txt`, and the claim files in `{out}/claims/`.
 
