@@ -30,8 +30,10 @@ there when it finishes. The report says which one was compared.
 
 Exit status: 0 every check passed; 1 a check failed; 2 nothing failed but a
 check could not be made (for example the local Q lines are gone: a finished
-cell's parts folder is removed by cleanup_split, and only A1 keeps a qcache).
-Read the report.
+cell's parts folder is removed by cleanup_split, and only A1 keeps a qcache),
+or the audit itself could not run (a missing --results file, a bad --cell,
+an unexpected error): it then prints "could not check: <reason>", never a
+traceback. Read the report.
 """
 import argparse, collections, gzip, hashlib, json, os, re, sys, tempfile
 
@@ -46,6 +48,10 @@ import piece_store                   # noqa: E402
 from s3_queue import S3Transient     # noqa: E402
 
 PASS, FAIL, UNCHECKED = 0, 1, 2
+
+
+class CouldNotCheck(Exception):
+    """The audit could not run to the end: nothing is known about the cell."""
 
 
 def cell_label(key):
@@ -207,7 +213,11 @@ def audit(store, key, row, local_q=None, trace_k=None, local_source='the given l
             rep.fail(f'piece {pid}: {kind} with depth {rec.get("split_depth")}, but the '
                      f'local path uses {ident.get("split_depth")}.')
         if kind in ('partial', 'split'):
-            exp = expected_children(rec, key, trace_k)
+            try:
+                exp = expected_children(rec, key, trace_k)
+            except Exception as e:
+                raise CouldNotCheck(f'recomputing the children of piece {pid} failed '
+                                    f'({e!r})') from e
             have = [c['spec'] for c in rec['children']]
             if isinstance(exp, str):
                 rep.fail(f'piece {pid}: recorded as {kind}, but {exp}.')
@@ -371,20 +381,44 @@ def read_local_q(key, local_q=None, ckpt_dir=None, trace_k=2):
     return None, None
 
 
-def main(argv=None):
+def local_trace_k(store, cell):
+    """trace_k from the cell's roots.json identity, or 2 (the search's own)
+    when roots.json is missing or unreadable: audit() reports that itself."""
+    try:
+        rec = store.get_roots(cell)
+    except Exception:
+        return 2
+    tk = ((rec or {}).get('identity') or {}).get('trace_k')
+    return tk if isinstance(tk, int) and not isinstance(tk, bool) else 2
+
+
+def main(argv=None, store=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--s3-queue', required=True, help="the test run's queue, s3://…/test-runs/<run id>")
     ap.add_argument('--cell', required=True, help='B13.1.7 or B_13_d1_L7')
     ap.add_argument('--results', required=True, help="the run's results.jsonl")
     ap.add_argument('--ckpt-dir', default='', help="the run's ckpt folder (local Q lines)")
     ap.add_argument('--local-q', default='', help='a file or folder of the local Q lines')
-    args = ap.parse_args(argv)
-    key = parse_cell(args.cell)
-    from s3_queue import S3WorkQueue
-    store = piece_store.PieceStore(S3WorkQueue(args.s3_queue))
-    row = read_row(args.results, key)
-    local_q, source = read_local_q(key, args.local_q, args.ckpt_dir)
-    rep = audit(store, key, row, local_q, local_source=source)
+    args = ap.parse_args(argv)          # a usage error exits 2 with argparse's message
+    try:
+        key = parse_cell(args.cell)
+        if store is None:
+            from s3_queue import S3WorkQueue
+            store = piece_store.PieceStore(S3WorkQueue(args.s3_queue))
+        try:
+            row = read_row(args.results, key)
+        except OSError as e:
+            raise CouldNotCheck(f'the results file {args.results} cannot be read '
+                                f'({e.strerror or e})') from e
+        tk = local_trace_k(store, cell_label(key))
+        local_q, source = read_local_q(key, args.local_q, args.ckpt_dir, trace_k=tk)
+        rep = audit(store, key, row, local_q, trace_k=None, local_source=source)
+    except CouldNotCheck as e:
+        print(f'could not check: {e}')
+        return UNCHECKED
+    except Exception as e:              # never a traceback, never exit 1
+        print(f'could not check: {type(e).__name__}: {e}')
+        return UNCHECKED
     print(rep.text(cell_label(key)))
     return rep.status
 
