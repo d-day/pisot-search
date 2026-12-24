@@ -69,6 +69,9 @@ for (const step of steps) {
       // one string per L=2..15: the four quadrants' classes, A0 A1 B0 B1
       cells: [...part.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(m =>
         [...m[1].matchAll(/class="hquad ([^"]*)"/g)].map(q => q[1]).join(',')),
+      // one string per L=2..15: 1 for each quadrant (A0 A1 B0 B1) drawn with the root-coordinate outline, else 0
+      rc: [...part.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(m =>
+        [...m[1].matchAll(/<div class="hquad [^"]*"( data-rc="1")?>/g)].map(q => q[1] ? '1' : '0').join('')),
     });
   }
   console.log(JSON.stringify({
