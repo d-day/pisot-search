@@ -225,6 +225,7 @@ This is the loop each machine follows while it is on.
 |---|---|
 | every cell is done | marks the job done |
 | other nodes hold the remaining cells | does other jobs; comes back when a cell is finished or freed |
+| a copy of the run was started by hand on this machine (exit 77) | starts nothing for it; not a crash; offers the job again after a minute |
 | it crashed 3 times in a row | leaves it alone; `list` shows `GIVEN UP`; `start <id> --retry` clears that |
 | its settings are refused | leaves it alone |
 | the node's budget cap is reached | powers off |

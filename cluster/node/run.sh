@@ -8,6 +8,8 @@
 #                   (a budget-cap stop powers off at once: no grace at the cap)
 #   worker exit 76  idle, remaining cells leased by other nodes -> NOT done;
 #                   power off after the grace period (PISOT_POWEROFF_WHEN_IDLE=1)
+#   run.sh exit 77  a job node found another copy of the test run started by hand: it
+#                   starts nothing, and the job loop tries again later (stray guard)
 #   anything else   crash -> exit non-zero so systemd restarts it; a crash loop
 #                   systemd would give up on powers off after the grace period
 # The grace period (PISOT_IDLE_GRACE_MIN, default 30) keeps an out-of-work node up
@@ -494,6 +496,44 @@ if [ "$ALREADY_DONE" = 1 ]; then
   fi
   stop_sidecars; exit 0
 fi
+
+# Stray guard (on by default; PISOT_STRAY_GUARD=0 turns it off, cluster/node/README.md).
+# A test run must not start a second worker on top of one somebody started by hand, since
+# the two would write the same run folder. strays.py reads /proc and signals nothing.
+#   job node (PISOT_JOB_ID set): stop with 77; the job loop leaves the job alone for a
+#                                minute and tries again.
+#   service start:               wait here, so systemd does not restart us into its start
+#                                limit. A stop request ends the wait with 75.
+# A check that itself fails lets the run start: the guard must never keep a node idle.
+stray_guard() {
+  [ "$MODE" = speculative ] && [ "${PISOT_STRAY_GUARD:-1}" != 0 ] || return 0
+  local out rc waited=0 told=-300 poll="${PISOT_STRAY_POLL:-30}"   # PISOT_STRAY_POLL: for tests
+  case "$poll" in ''|*[!0-9]*|0) poll=30 ;; esac
+  [ -z "${PISOT_JOB_ID:-}" ] &&
+    trap 'stop_sidecars; shutting_down && off_notice "machine shut down"; exit 75' TERM INT USR1
+  while :; do
+    out=$(python3 "$SRC/cluster/node/strays.py" --run-id "$RUN_ID" --where run \
+          --log "$DATA/stray_guard.log" </dev/null 2>/dev/null); rc=$?
+    if [ "$rc" != 1 ]; then
+      if [ "$rc" != 0 ]; then log "stray guard: could not check (status $rc); starting anyway"
+      elif [ "$waited" -gt 0 ]; then log "stray guard: the other copy of $RUN_ID ended after ${waited}s; starting"
+      else log "stray guard: no other copy of $RUN_ID is running"; fi
+      [ -z "${PISOT_JOB_ID:-}" ] && trap - TERM INT USR1
+      return 0
+    fi
+    if [ -n "${PISOT_JOB_ID:-}" ]; then
+      log "stray guard: another copy of $RUN_ID is running, started outside the harness (${out//$'\n'/; }); not starting a second one"
+      stop_sidecars; exit 77
+    fi
+    if [ $((waited - told)) -ge 300 ]; then
+      log "stray guard: another copy of $RUN_ID is running, started outside the harness (${out//$'\n'/; }); waiting for it to end (${waited}s so far)"
+      told=$waited
+    fi
+    sleep "$poll" & wait $!
+    waited=$((waited + poll))
+  done
+}
+stray_guard
 startup_notice
 if [ -n "${PISOT_TEST_FOREIGN:-}" ]; then
   log "starting a watch-only run at $COMMIT: units ${PISOT_TEST_FOREIGN}; nothing is started or stopped"

@@ -827,6 +827,19 @@ class Rules(unittest.TestCase):
             state[0] = change or state[0]
             self.assertEqual(x.best() is not None, taken, change)
 
+    def test_a_copy_started_by_hand_is_not_a_crash_and_is_tried_again_later(self):
+        x = self.loop(job('a'))
+        for _ in range(job_loop.MAX_CRASHES + 2):         # more than a crash would be given up after
+            x.job, x.asked = x.best() or x.jobs['a'], False
+            self.assertIsNone(x.ended(job_loop.EXIT_STRAY))
+        self.assertEqual(x.crashes, {})
+        self.assertNotIn('a', x.given_up)
+        self.assertIsNone(x.best())                       # left alone for now ...
+        self.now[0] += 59
+        self.assertIsNone(x.best())
+        self.now[0] += 2
+        self.assertEqual(x.best()['id'], 'a')             # ... and offered again after a minute
+
     def test_no_interruption_for_a_job_another_node_owns(self):
         x = self.loop(job('a'), job('b', shared=False, priority=5))
         x.job = x.jobs['a']
