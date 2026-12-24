@@ -95,6 +95,18 @@ class Step:
         self.mkdir = mkdir
 
 
+def eta_left(took, left, running_sec):
+    """Seconds still to go, or 0 for no estimate (the page then says "so far"). Each step left is taken to last as
+    long as the average of the steps that ran. A step that has already run longer than that average is not an
+    estimate of anything, so there is none: a figure that is already wrong is worse than none."""
+    if not took or not left:
+        return 0
+    mean = sum(took) / len(took)
+    if running_sec >= mean:
+        return 0
+    return round(left * mean - running_sec, 1)
+
+
 def num_after(pattern, text):
     m = re.search(pattern, text)
     return int(m.group(1)) if m else None
@@ -544,12 +556,13 @@ class Feed:
             took = [self.done[s.name]['sec'] for s in fin if self.done[s.name].get('ran') and self.done[s.name].get('sec') is not None]
             left = len(self.steps) - len(fin)
             bad_steps = [s.name for s in fin if not self.done[s.name]['ok']]
+            now_sec = round(now - self.since, 1) if self.now else 0
             write_json(os.path.join(self.dir, 'stages.json'), {
                 'work': 'program', 'total': len(self.steps), 'done': len(fin), 'failed': len(bad_steps),
                 'failed_steps': bad_steps[:20], 'failed_cells': failed_cells, 'cells': len(self.cells), 'cells_done': cells_done,
                 'shared_cells': ['%s|%d|%d|%d' % c for c in self.shared_cells],
-                'now': self.now, 'now_sec': round(now - self.since, 1) if self.now else 0,
-                'sec': round(now - self.t0, 1), 'eta_sec': round(left * sum(took) / len(took), 1) if took and left else 0,
+                'now': self.now, 'now_sec': now_sec,
+                'sec': round(now - self.t0, 1), 'eta_sec': eta_left(took, left, now_sec),
                 'result': self.result})
 
 

@@ -1533,13 +1533,16 @@ function checkpointRows(tasks, program = false, shared = new Set()) {
       : (a.svcTag === 'AWS-E1' ? 'A-1' : a.svcTag === 'AWS-E2' ? 'A-2' : a.svcTag === 'AWS-W2' ? 'A-W' : 'A');
     const fullTag = a.svc === 'gcp' ? 'GCP' : (a.svcTag || 'AWS');
     const tag = `<span class="svc-tag ${a.svc} tag-full">${fullTag}</span><span class="svc-tag ${a.svc} tag-short">${shortTag}</span>`;
-    const frozenBadge = a.frozenMins > 0 ? ` <span class="frozen-badge">🧊 ${a.frozenMins}m</span>` : '';
+    // A program run has long steps and no count that moves inside one (its box has the step timer and the
+    // abandon limit), so an unchanged count is not a sign that it is stuck.
+    const frozenMins = program ? 0 : a.frozenMins;
+    const frozenBadge = frozenMins > 0 ? ` <span class="frozen-badge">🧊 ${frozenMins}m</span>` : '';
     const waitingBadge = a.state === 'waiting_twin'
       ? ` <span class="waiting-badge">⏳ waiting on ${a.waiting_on || 'twin'}</span>` : '';
     return `
-    <div class="task-row ${a.svc}${a.frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${program
+    <div class="task-row ${a.svc}${frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${program
       ? `${fullTag} · ${a.every || a.label} · ${a.done ?? '?'}/${a.total ?? '?'} steps`
-      : `${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${ckAge}`}${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${a.frozenMins > 0 ? ` · frozen ${a.frozenMins}m` : ''}">
+      : `${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${ckAge}`}${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${frozenMins > 0 ? ` · frozen ${frozenMins}m` : ''}">
       <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span>${stageNowHtml(a.stage)}</div>
       <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}" style="width:${a.pct.toFixed(1)}%"></div></div>
       <div class="mono" style="text-align:right">

@@ -481,10 +481,12 @@ Checkpoints and the counts under the heatmap are proof work only.
 
 A program run (`docs/JOBS.md`) has a Program run box instead:
 
-* **Boxes:** steps done, the step now, the time and a status.
+* **Boxes:** steps done, the step now, the time and a status.\
+  The time box gives "about N s left" from the average of the steps done, and nothing once the step now has run longer than that average.
 * **Grid:** the whole t row (L=2 to 15) like any test run, with only its own cells lit, and a count of cells done.
-* **Left out:** node action marks, the peak band, survivor marks and event counts.\
-  They belong to a search.
+* **Left out:** node action marks, the peak band, survivor marks, event counts and the frozen mark (🧊).\
+  They belong to a search.\
+  A program run has long steps and no count that moves inside one, so an unchanged count says nothing about it.
 * **Shared progress:** a program whose steps work on all its cells together, as the `fin` suite does, names those cells in `stages.json` as `shared_cells`.\
   The grid lights them as before, and the task list shows one row for them, not one identical bar each.
 
