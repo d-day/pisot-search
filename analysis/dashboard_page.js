@@ -128,7 +128,9 @@ for (const step of steps) {
     localCard: Object.fromEntries(['Host', 'Nps', 'Cost', 'Elapsed', 'NodesRow'].map(k =>
       [k, el('local' + k)[k === 'NodesRow' ? 'innerHTML' : 'textContent']])),
     status: { local: el('statusLocal').textContent, ora: el('statusOra').textContent, orb: el('statusOrb').textContent,
-      pills: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Orb', 'Local'].map(k => [k, el('pill' + k).title])) },
+      pills: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Orb', 'Local'].map(k => [k, el('pill' + k).title])),
+      // the arc length of each ring: the --cpu value renderServiceCard sets on its pill (0 to 100)
+      pillCpu: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Orb', 'Local'].map(k => [k, el('pill' + k).style['--cpu'] ?? null])) },
     cards: Object.fromEntries(['gcp', 'aws', 'ora', 'orb', 'local'].map(p => [p, Object.fromEntries(
       ['Host', 'Work', 'WorkSub', 'Cost', 'Elapsed', 'Idle', 'Total', 'TotalHours', 'NodesRow'].map(k => [k,
         k === 'NodesRow' ? el(p + k).innerHTML : el(p + k).textContent]).concat(
