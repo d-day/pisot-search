@@ -4,6 +4,7 @@ This note designs a shared list of independent items that many nodes work throug
 It matters because today a multi-node sweep is dealt out by hand, and the stage 2 runs lost work that way.
 
 A prototype exists: `cluster/work_list.py`, tested offline by `cluster/test_work_list.py`.\
+Large results go to S3 through `cluster/work_list_s3.py`, tested by `cluster/test_work_list_s3.py`.\
 Nothing in the job runner, `cluster/node/job_loop.py`, `cluster/ops/job.py` or `cluster/jobs.py` uses it.\
 It has never touched the real table.
 
@@ -94,6 +95,7 @@ The sort key `sk` and the attributes are:
   * `fs` (number set): the attempt numbers that ended incomplete; its size is the failure count
 * `sk = done/<id>`: the result, write-once.
   * binary attribute `b` = the result record as JSON (see "Results and what an audit can see")
+  * a large result is not in it: the record holds a `pointer` to an S3 object (see "Large results")
   * written by `put_if_absent`
 
 * **Why `pieces/wl.<list>`:** the piece store maps `pieces/<cell>/<rest>` to `pk = pieces/<cell>`, `sk = <rest>`.\
@@ -338,18 +340,109 @@ It matters because the proof rests on knowing exactly which run produced which a
   * `program`: caller's dict, meant for the program commit, the binary's sha256 and the `CERTSEARCH_*` switches
 
   * `result`: any JSON, small
-* **Bigger results (design only, not built).**\
-  The record would carry a pointer instead: `{"file": {"uri": "s3://<bucket>/<path>", "bytes": N, "sha256": "<hex>"}}`.\
-  The file is named by item and attempt, and the auditor checks its size and sha256 before trusting it.\
-  A record over the item limit (400 KB) raises `ItemTooLarge` before anything is written.
-* **`audit()` returns `rows` and `gaps`.**\
-  Each row is a finished item: owner, attempt, the last attempt seen on the lease, `superseded`, `complete`, `program` and whether the lease is sealed.
+* **Bigger results go to S3 (see "Large results").**\
+  The record then holds `pointer` and `result` is `null`.\
+  Without a results store, a record over the item limit (400 KB) raises `ItemTooLarge` before anything is written.
+* **`audit()` returns `rows`, `gaps` and `reasons`.**\
+  Each row is a finished item: owner, attempt, the last attempt seen on the lease, `superseded`, `complete`, `program`, `pointer` and whether the lease is sealed.
 
-  `gaps` lists every item that is not a finished answer: no result at all, or a result whose `complete` is not `true` (a record written by other code).
+  `gaps` lists every item that is not a finished answer: no result at all, a result whose `complete` is not `true` (a record written by other code), or a pointer whose S3 object fails its check.\
+  `reasons` says why, per id.
 
   It reads every result body, so it costs about the total result size divided by 4 KB in read units.
 * **`status(deep=True)`** also lists the `done/` records, which finds a result whose seal is missing.\
   It reads the bodies too (DynamoDB charges for the item read, not the part projected).
+
+## Large results
+
+A result over about 50 KB goes to S3, and the done record holds a pointer to it.\
+It matters because a DynamoDB item holds at most 400 KB and every KB written costs a write unit on a table the whole fleet shares.\
+The code is `S3Results` in `cluster/work_list_s3.py`.
+
+The user decided on 2026-12-25 that this is how large results are kept (open question 5).
+
+### What goes where
+
+* **Up to the threshold:** the result stays inline in the record, as before, and S3 is not called.\
+  The threshold is a constructor argument, `threshold`, default 50,000 bytes of JSON text.
+* **A larger JSON result:** its JSON text goes to S3, the record has `result` `null` and a `pointer`.
+* **A `bytes` or a file result** (an `os.PathLike`): always goes to S3, whatever its size, with the `content_type` given to `finish` (default `application/octet-stream`).
+* **A `WorkList` without a results store:** large JSON stays inline up to the 400 KB item limit, and a `bytes` or file result is refused with `ValueError` before anything is written.
+
+The pointer is a JSON object with six fields:
+
+| Field | Holds |
+|---|---|
+| `s3_uri` | where the object is |
+| `sha256` | hash of its bytes, hex |
+| `size` | its length in bytes |
+| `attempt` | the lease attempt that made it |
+| `owner` | the owner that made it |
+| `content_type` | `application/json` or what the caller gave |
+
+### Where the objects live
+
+* **The location is never in the code.**\
+  It is the constructor argument of `S3Results` (`s3://<bucket>/<prefix>`), or the environment variable `WORKLIST_RESULTS_URI` through `S3Results.from_env()`.
+* **The key** is `<prefix>/wl.<list>/<item>/a<attempt>-<first 16 hex of the sha256>`.\
+  So two attempts never share a key, and a repeat of the same upload meets its own object.
+* **The client is injectable.**\
+  Without one, `make_client()` builds a boto3 client.\
+  It needs a botocore that knows `IfNoneMatch` and `ChecksumSHA256` on `put_object`, or it raises `ResultStoreError`.\
+  There is no fallback to the `aws` command.
+
+### Order of a write
+
+`finish(..., complete=True)` does these steps, in this order:
+
+1. **Measure.**\
+   Bytes are hashed in chunks of 1 MiB; a file is read in chunks and never loaded whole.\
+   Above `max_put_bytes` (default 5 GiB, S3's limit for one request) it raises `ResultTooLarge` before anything is sent.\
+   Multipart upload is not built.
+2. **Upload** with one `put_object` and `IfNoneMatch='*'`, so an existing object is never replaced.\
+   The call carries `ChecksumSHA256`, so S3 itself rejects bytes that do not match the hash (a file that changed after it was measured).
+3. **Check the size** with `head_object`; it must equal the size sent.
+4. **Write the done record** with `put_if_absent`, carrying the pointer.
+
+If step 1, 2 or 3 fails, no record is written and the error is raised.\
+The record is the truth, so an object nobody points to changes nothing.
+
+### When something goes wrong
+
+| Case | What happens | Record |
+|---|---|---|
+| upload refused (access, bad hash) | `ResultStoreError` | none |
+| throttled or 5xx until tries run out | `S3Transient` | none; call `finish` again |
+| reply lost, object landed | read back: size and sha256 equal | written |
+| `412` on our own key | the same read-back | written |
+| other bytes at our key | `ResultStoreError` | none |
+| size from `head_object` differs | `ResultStoreError` | none |
+| record write fails after the upload | the error is raised, the object stays | none |
+| another finisher won | `finish` returns `'exists'` | theirs stands |
+
+* **The read-back** is a `head_object` for the size, then a streamed `get_object` that compares the sha256.\
+  A throttled reply (`503 SlowDown`) is not read back, because nothing landed.
+* **An orphan** is an object no record points to: from a finisher that lost the race, or a record write that failed and was never repeated.\
+  It is harmless, and `pointer_orphaned` counts the race losers.\
+  Nothing here deletes anything, because the node role may not; a person with the right can list `<prefix>/wl.<list>/` and remove what no pointer names (that tool is not built).
+* **A repeated `finish`** after a failed record write uploads the same bytes to the same key, gets `412`, reads it back, and goes on.\
+  That costs one extra read of the object.
+
+### Reading and checking
+
+* **`fetch_result(item)`** returns the result: the stored value when inline, the object when a pointer.\
+  It reads the object in chunks and compares the size and the sha256 with the pointer.\
+  A mismatch raises `ResultCorrupt`; a read that fails raises `S3Transient` (undecided, not corrupt).\
+  JSON content comes back parsed, anything else as `bytes`.
+* **`verify_results()`** checks every pointer in the list without keeping the bytes, and returns `{'checked': n, 'problems': {item: reason}}`.\
+  `audit()` runs the same check, and a bad pointer becomes a gap with a reason.\
+  `audit(verify_pointers=False)` skips the S3 reads.
+* **The reasons are:**\
+  `object missing`, `N bytes found, M recorded`, `more than the N bytes recorded`, `sha256 differs from the pointer`, `unreadable (...)`, `malformed pointer`, `address is outside this results store` and `points to S3 but this WorkList has no results store`.
+* **A pointer is only followed inside the store's own prefix.**\
+  A record changed to name another bucket, or a path with `..`, is refused without a read.
+* **The claims step must call `verify_results()` (or `audit()`) before it trusts a pointer.**\
+  The library cannot make it.
 
 ## Write cost in write units
 
@@ -396,7 +489,7 @@ Assumptions, all labelled and none measured:
 
 **This example is for small results only.**\
 Stage 2 produced about 36 GB over six jobs (`docs/T14_T15_MULTINODE_PLAN.md`), far beyond an item of at most 400 KB.\
-For certificate sweeps the real path is results kept in S3 with a pointer in the record (not built); see the last bullet below.
+For certificate sweeps the real path is results kept in S3 with a pointer in the record; see "Cost of a large result".
 
 Results:
 
@@ -425,14 +518,30 @@ The average is small; the bursts are not.
   The runner must keep the result and call `finish` again for minutes (see "Runner requirements"), or the work is lost.
 * **Bigger results:** at 200 KB each, 96 results cost 19,200 write units, about 13 minutes of the whole table.
 
-  Above roughly 50 KB (a guess, not a measured limit) a pointer to S3 is the better record.
+  Above 50 KB a pointer to S3 is used instead (see "Large results"; the limit is a decision, not a measured optimum).
 * **Reads:** one scan of the lease records is about 4 read units for 96 items.\
   The item list and manifest are read once per node, about 5 read units.\
   If 160 workers each re-scan every 60 seconds while idle, that is about 10 read units per second (40% of 25), so idle workers should share one scan per node, or wait several minutes.
 * **The table is shared:** the piece mirror of test runs and the latency probe write to the same table, so their load adds to this.
 * **With a pointer instead of a 20 KB result:** the record is about 0.5 KB, 1 write unit, so an item costs 1 + 1 + 11 + 1 + 1 = 15 write units.\
   96 items cost 1,441 write units in the hour, about 0.4 per second.\
-  That is the realistic case for certificate sweeps, and the pointer itself is not built.
+  That is the realistic case for certificate sweeps; the next section counts what it adds on the S3 side.
+
+### Cost of a large result
+
+A large result costs one write unit in DynamoDB, whatever its size, plus requests and bytes on S3.\
+The record counts were measured on the fake; the S3 counts are hand arithmetic and ASSUMED.
+
+* **The done record with a pointer** was 521 bytes in the fake (a 40-character commit and a 64-character binary hash in `program`), so 1 write unit.\
+  An inline 20 KB result needs 20.
+* **S3 requests for one result at `finish`:** 1 `put_object` and 1 `head_object`.\
+  If the reply is lost, add 1 `head_object` and 1 `get_object` (the read-back), and the repeat of a throttled call adds its own `put_object`.
+* **S3 requests for one check:** 1 streamed `get_object` per pointer, reading the whole object.
+* **For 96 items:** 96 `put_object` and 96 `head_object` at the end, and 96 `get_object` for each `verify_results()` or `audit()`.\
+  The S3 price per request was not looked up, so no money figure is given.
+* **Bytes:** each result is sent once and read once per check.\
+  At the 36 GB of stage 2, one check reads 36 GB, so run it on a node, never over the laptop's slow link.
+* **Against inline:** 96 results of 200 KB cost 19,200 write units inline and 96 as pointers.
 
 ## Failure cases
 
@@ -460,7 +569,12 @@ It matters because each row says what it costs and who has to act.
 | `add_items` dies midway | no manifest: claim and status refuse | run `add_items` again |
 | list has extra or changed items | `ListComplete` or `ListIncomplete` | nothing wrong is claimed |
 | two nodes add different lists | list id becomes unusable | new list id needed |
-| result over 400 KB | `ItemTooLarge`, nothing written | caller uses a pointer |
+| result over 400 KB, no store | `ItemTooLarge`, nothing written | give the list an `S3Results` |
+| S3 upload refused | `ResultStoreError`, no record | fix access |
+| S3 throttled for good | `S3Transient`, no record | runner calls `finish` again |
+| record fails after upload | error raised, object stays | repeat meets own object |
+| another finisher won | `exists`, our object orphaned | harmless, never deleted |
+| pointed-to object gone or changed | gap with a reason in `audit()` | claims step stops |
 | payload over 4 KB | `PayloadTooLarge`, nothing written | none |
 | access denied, no table | `DynamoPermanent` at once | job fails loudly |
 | item that always fails | failure count grows | no cap built (question 2) |
@@ -511,9 +625,14 @@ They matter because the library cannot see the program, only what the runner tel
   The library cannot check this; a wrong `True` is stored forever.
 
 * **Keep the result and retry `finish` when it raises `S3Transient`.**\
+  That includes a throttled S3 upload.\
+  A result that is a file stays on disk until `finish` returns.\
   The library gives up after about 3 seconds of throttling.\
   The runner keeps the result on local disk and retries for minutes, with a pause, until it gets `'written'` or `'exists'`.
-* **Treat `DynamoPermanent` as a stop,** not as something to retry.
+* **Treat `DynamoPermanent`, `ResultStoreError` and `ResultTooLarge` as a stop,** not as something to retry.
+* **Give every `WorkList` of a job the same results store,** or large results stay inline and `bytes` or file results are refused.
+* **Call `verify_results()` in the claims step before trusting any pointer.**\
+  Run it on a node: it reads every large result once.
 
 * **Back off after `complete=False`.**\
   The item is claimable again at once, so a program that fails immediately would be claimed again by the same worker in a loop.\
@@ -569,8 +688,10 @@ It matters because each omission is a place where the real job needs something e
   An item runs whole; Plan B's split at the resume cursor is not here.
 * **No `enum_q` coverage tree.**\
   The list is complete when the manifest matches and every id has a result; there is no proof about children.
-* **No S3 data files.**\
-  Results are small inline records; a pointer is described, not built.
+* **No multipart upload and no downloads to a file.**\
+  One `put_object` holds at most 5 GiB by default, and `fetch_result` keeps the bytes in memory.
+* **No removal of orphan objects.**\
+  Nothing deletes anything; a person with the right does it later.
 * **No cap on failures and no priorities.**\
   The failure count is kept (the set `fs`), but nothing acts on it.
 * **No heartbeat thread, no job-runner change, no new job type.**
@@ -585,6 +706,8 @@ It matters because the numbers above would otherwise read as facts.
 Measured by this work (on the fake, not on the real table):
 
 * The library passes the offline tests in `cluster/test_work_list.py` on an in-memory fake, and each of 54 deliberate breakages of `cluster/work_list.py` makes at least one test fail (40 earlier, 14 for the skew guard).
+* The large-result code passes `cluster/test_work_list_s3.py` against an in-memory fake S3, and each of 18 deliberate breakages of it (record before upload, no sha256 or size check, key reused across attempts, large bodies inline, upload error swallowed and others) makes at least one test fail.
+* The fake S3 has no delete call, and a test fails if either module names one, shells out, or holds a `s3://<name>` literal.
 * The fake's own unit counts match the table in "Cost of one item" for small records.
 * The start burst figures in "A worked example" come from a simulation on the fake with 160 threads.
 
@@ -596,6 +719,9 @@ Assumed:
 
 * the real DynamoDB reply carries a `Date` header in `ResponseMetadata.HTTPHeaders.date`, in RFC 1123 form, within a second of the server's clock (botocore's usual shape; the fake builds it, the real client was not run)
 * the server's clock is true
+* the real S3 accepts `put_object` with `IfNoneMatch='*'` and `ChecksumSHA256` together, answers `412 PreconditionFailed` for an existing key and `400 BadDigest` for bytes that do not match; `piece_store.py` already relies on the `412`, the `BadDigest` is from the S3 documentation and was not run
+* a real `head_object` on a missing key gives code `404`, a real `get_object` gives `NoSuchKey`, and the body has `read(n)` and `close()`
+* the node role may put, head and get under the results prefix (not checked; it may need a grant, question 12)
 
 * the fake behaves like DynamoDB for the expression forms used (a small evaluator written for exactly them, not the real service)
 * the real botocore client reports `RetryAttempts` in the error response of a resent call, as `DynamoPieceStore._note_sdk_retries` reads it; the fake raises such an error, the real client was not run
@@ -619,7 +745,8 @@ Each question has my recommendation first.
 4. **Claim loop in the runner or in the program?**\
    Recommended: in the runner (section "How a program job would use it").
 5. **Where do results over about 50 KB go, and who checks the sha256?**\
-   Recommended: S3 under the job's output, checked by the claims step.
+   Decided by the user on 2026-12-25: S3, with a sha256 and size check.\
+   Built in this branch (section "Large results"); the claims step must call `verify_results()`.
 6. **Keep `pieces/wl.<list>` as the key, or add a `worklist/` prefix?**\
    Recommended: keep `wl.` now; a prefix needs a one-line change in `split_name`, which this prototype does not touch.
 7. **Run a sustained write test on the real table before first use?**\
@@ -633,6 +760,9 @@ Each question has my recommendation first.
     Recommended: one scan per node, every 60 seconds.
 11. **What should a node do when `check_clock()` says `unknown`?**\
     Recommended: log loudly and go on, because the guard then protects nothing but refusing would stop nodes behind a proxy that removes the header.
+
+12. **Which S3 prefix holds the results, and may the node role write there?**\
+    Recommended: a prefix of its own under the job's output, with put, head and get allowed and no delete.
 
 ## How this relates to Plan B
 

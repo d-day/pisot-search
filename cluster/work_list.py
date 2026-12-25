@@ -14,6 +14,8 @@ rules apply unchanged):
   sk = lease/<id>   updated     o owner, a attempt, x expiry (epoch ms),
                                 n nonce, f seal (epoch ms, present = done)
   sk = done/<id>    write-once  b = result record              (put_if_absent)
+                    a large result is stored in S3 instead and the record
+                    holds `pointer` (work_list_s3.py)
 
   sk = manifest/list write-once {"v", "n", "sha256"}: how many items the list
                     has and a hash of their ids and payloads, written by
@@ -58,6 +60,8 @@ from piece_store import S3Transient  # noqa: E402
 from piece_store_dynamo import (DynamoPermanent, ItemTooLarge,  # noqa: E402,F401
                                 classify_dynamo_error)
 
+JSON_TYPE = 'application/json'      # as in work_list_s3.py (which this file does not import)
+OCTET_TYPE = 'application/octet-stream'
 MAX_PAYLOAD_BYTES = 4096
 DEFAULT_LEASE_S = 900          # 15 minutes
 DEFAULT_SKEW_S = 60
@@ -73,7 +77,8 @@ COUNTER_NAMES = ('claims_won', 'claims_lost', 'takeovers', 'healed',
                  'finish_written', 'finish_exists', 'finish_incomplete',
                  'seals', 'seal_failed', 'items_written', 'items_same',
                  'manifests_written', 'throttled',
-                 'skew_refusals', 'skew_unknown', 'skew_bad_samples')
+                 'skew_refusals', 'skew_unknown', 'skew_bad_samples',
+                 'pointer_written', 'pointer_orphaned')
 
 
 class PayloadTooLarge(ValueError):
@@ -229,6 +234,9 @@ class WorkList:
               before claims are refused (None switches the guard off)
     date_parser   turns the `Date` header text into epoch seconds (tests pass a
               fake); default parse_http_date
+    results   an S3Results (work_list_s3.py) or None.  With it, a result over
+              its threshold, and any bytes or file result, is stored in S3 and
+              the done record carries a pointer (see finish)
     mono      monotonic seconds (tests pass a fake); with the wall clock it
               ages the owner's own timers (due, trusted): the older age wins,
               so a step back of the wall clock cannot extend trust and a
@@ -237,7 +245,7 @@ class WorkList:
 
     def __init__(self, store, list_id, owner, lease_s=DEFAULT_LEASE_S,
                  skew_s=DEFAULT_SKEW_S, clock=None, rng=None, mono=None,
-                 skew_limit_s=DEFAULT_SKEW_LIMIT_S, date_parser=None):
+                 skew_limit_s=DEFAULT_SKEW_LIMIT_S, date_parser=None, results=None):
         check_id('list id', list_id)
         if not owner or not isinstance(owner, str):
             raise ValueError('owner must be a non-empty string')
@@ -254,6 +262,7 @@ class WorkList:
         self._verified = False        # manifest read and matched (write-once, so kept)
         self.skew_limit_s = skew_limit_s
         self.date_parser = date_parser or parse_http_date
+        self.results = results
         self._samples = collections.deque(maxlen=SKEW_WINDOW)   # (mono, lo, hi)
         if not isinstance(store.ddb, _Tap):
             store.ddb = _Tap(store.ddb)
@@ -740,7 +749,7 @@ class WorkList:
                 and self._age_ms(lease) < self.lease_ms * 2 / 3)
 
     # ---- finish ------------------------------------------------------------
-    def finish(self, lease, result, program=None, *, complete):
+    def finish(self, lease, result, program=None, *, complete, content_type=None):
         """Say the work on this item has ended.  `complete` is required: True
         only if the result is the whole answer for the item (the program ended
         normally AND says it covered everything: no time cap, no early stop).
@@ -750,7 +759,7 @@ class WorkList:
         first result stands), then seal the lease.  The record carries item,
         owner, attempt, complete, the finish time and `program` (caller's dict,
         e.g. commit and binary sha256), plus `result` (any JSON; keep it small,
-        or put a pointer {"uri", "bytes", "sha256"} to a file kept elsewhere).
+        or give the WorkList a results store: see below).
         Does not check that the lease is still held: a stale owner's result is
         accepted if it is first, and its attempt shows in the record.  Raises
         ItemTooLarge (nothing written) when the record does not fit one item.
@@ -759,13 +768,25 @@ class WorkList:
 
         complete=False: nothing is written and the item is NOT done.  The lease
         is given back and the item's failure count goes up (release(failed=
-        True)), so the item can be claimed again.  Returns 'incomplete'."""
+        True)), so the item can be claimed again.  Returns 'incomplete'.
+
+        Large results (only with a results store, S3Results): a JSON result
+        whose text is over the store's threshold, and any `bytes` or file
+        (`os.PathLike`) result, is uploaded first and the record then holds
+        `pointer` {s3_uri, sha256, size, attempt, owner, content_type} and
+        `result` None.  The upload is checked (size, SHA-256) BEFORE the
+        record is written; if it fails nothing is written and the error is
+        raised (S3Transient: call finish again; the repeat meets its own
+        object).  If the record then loses the race ('exists') the object is an
+        orphan: harmless, never deleted here.  Without a store a bytes or file
+        result is refused (ValueError) and large JSON stays inline."""
         if not isinstance(complete, bool):
             raise ValueError('finish needs complete=True or complete=False')
         if not complete:
             self.release(lease, failed=True)
             self._bump('finish_incomplete')
             return 'incomplete'
+        pointer, inline = self._pointer_for(lease, result, content_type)
         st = self.skew_state()
         skew = (None if st['status'] == 'unknown' else
                 {'estimate_s': round(st['estimate_s'], 3), 'bound_s': round(st['bound_s'], 3),
@@ -773,11 +794,34 @@ class WorkList:
         rec = {'v': 1, 'list': self.list_id, 'item': lease.item_id,
                'owner': lease.owner, 'attempt': lease.attempt, 'complete': True,
                'finished_ms': self.now_ms(), 'skew': skew,
-               'program': program, 'result': result}
+               'program': program, 'result': inline}
+        if pointer is not None:
+            rec['pointer'] = pointer
         out = self._put_once(self._name('done', lease.item_id), _dumps(rec))
         self._bump('finish_' + out)
+        if pointer is not None:
+            self._bump('pointer_written' if out == 'written' else 'pointer_orphaned')
         self._seal(lease.item_id)
         return out
+
+    def _pointer_for(self, lease, result, content_type):
+        """(pointer, inline result).  Uploads when the result is large (or
+        bytes or a file); the pointer is None when it stays inline."""
+        blob = isinstance(result, (bytes, bytearray, memoryview, os.PathLike))
+        if self.results is None:
+            if blob:
+                raise ValueError('a bytes or file result needs a results store (S3Results)')
+            return None, result
+        if blob:
+            source, ctype = result, content_type or OCTET_TYPE
+        else:
+            source = _dumps(result)
+            if len(source) <= self.results.threshold:
+                return None, result
+            ctype = JSON_TYPE
+        ptr = self.results.upload(self.list_id, lease.item_id, lease.attempt, lease.owner,
+                                  source, ctype)
+        return ptr, None
 
     def _seal(self, item_id):
         """Mark the lease record done so no one claims it.  Best effort for
@@ -893,30 +937,84 @@ class WorkList:
         body = self.store.get_bytes(self._name('done', item_id))
         return None if body is None else json.loads(body)
 
-    def audit(self):
-        """{'rows': [...], 'gaps': [...]}.  One row per item that has a result:
+    def _record_problem(self, rec):
+        """Why a done record is not a finished answer, or None."""
+        if rec.get('complete') is not True:
+            return 'result is not complete'
+        ptr = rec.get('pointer')
+        if ptr is None:
+            return None
+        if self.results is None:
+            return 'points to S3 but this WorkList has no results store'
+        return self.results.check(ptr)
+
+    def verify_results(self):
+        """Check every pointer to S3: the object exists, has the recorded size
+        and SHA-256 (read in chunks).  {'checked': n, 'problems': {item:
+        reason}}.  Items without a done record are not its business (audit
+        lists them).  A reason starting 'unreadable' means a read failed, not
+        that the object is bad.  The claims step must call this (or audit())
+        before it trusts a pointer.  Costs one S3 GET per pointer, streamed."""
+        self._verify()
+        checked, problems = 0, {}
+        for item_id in sorted(self.items()):
+            rec = self.read_result(item_id)
+            if rec is None or rec.get('pointer') is None:
+                continue
+            checked += 1
+            why = self._record_problem(rec)
+            if why:
+                problems[item_id] = why
+        return {'checked': checked, 'problems': problems}
+
+    def fetch_result(self, item_id):
+        """The result of an item, or None if it has no done record.  Inline:
+        the stored value.  Pointer: the object, checked for size and SHA-256
+        (ResultCorrupt if wrong; S3Transient if unreadable); parsed JSON if its
+        content type is JSON, else bytes."""
+        rec = self.read_result(item_id)
+        if rec is None:
+            return None
+        ptr = rec.get('pointer')
+        if ptr is None:
+            return rec['result']
+        if self.results is None:
+            raise ValueError('the result is in S3 and this WorkList has no results store')
+        data = self.results.fetch(ptr)
+        return json.loads(data) if ptr.get('content_type') == JSON_TYPE else data
+
+    def audit(self, verify_pointers=True):
+        """{'rows': [...], 'gaps': [...], 'reasons': {...}}.  One row per item that has a result:
         who wrote it, with which attempt, whether a later attempt existed
         (`superseded`: the owner who won the write had already lost its lease),
         `complete`, `program`, and whether the lease is sealed.  `gaps` lists
         the ids that are NOT a finished answer: no result at all, or a result
-        whose `complete` is not true (a record written by someone else's code).
-        Reads every result body, so it costs about the total result size
-        divided by 4 KB in read units."""
+        whose `complete` is not true (a record written by someone else's code),
+        or a pointer whose S3 object is missing, has another size or SHA-256,
+        or could not be read (`reasons` says which, per id).  Reads every
+        result body, so it costs about the total result size divided by 4 KB
+        in read units, plus one streamed S3 GET per pointer unless
+        verify_pointers is False (then pointers are listed unchecked)."""
         self._verify()
         leases = {it['sk']['S'][len('lease/'):]: self._lease_row(it)
                   for it in self._query('lease')}
-        rows, gaps = [], []
+        rows, gaps, reasons = [], [], {}
         for item_id in sorted(self.items()):
             rec = self.read_result(item_id)
             if rec is None:
                 gaps.append(item_id)
+                reasons[item_id] = 'no result'
                 continue
             row = leases.get(item_id)
             last = row['attempt'] if row else rec['attempt']
             rows.append({'item': item_id, 'owner': rec['owner'], 'attempt': rec['attempt'],
                          'last_attempt': last, 'superseded': rec['attempt'] < last,
                          'complete': rec.get('complete') is True, 'skew': rec.get('skew'),
-                         'program': rec.get('program'), 'sealed': bool(row and row['sealed'])})
-            if rec.get('complete') is not True:
+                         'program': rec.get('program'), 'sealed': bool(row and row['sealed']),
+                         'pointer': rec.get('pointer')})
+            why = (self._record_problem(rec) if verify_pointers or rec.get('pointer') is None
+                   else (None if rec.get('complete') is True else 'result is not complete'))
+            if why:
                 gaps.append(item_id)
-        return {'rows': rows, 'gaps': sorted(gaps)}
+                reasons[item_id] = why
+        return {'rows': rows, 'gaps': sorted(gaps), 'reasons': reasons}
