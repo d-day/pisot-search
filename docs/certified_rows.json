@@ -1,7 +1,7 @@
 {
  "generated_by": "cluster/certify_rows.py",
  "rule": "every universe cell has a ledger record; duplicate records agree; every survivor EMPTY inline or by recheck evidence; no FOUND in the row",
- "scope": "trace -2, units (|c0| = 1), d <= 37, caps_mode=certified (claimed L-cap table + ASTRA exclusions + root-bound exclusions at t = 14-17, which are not reviewed yet), double-precision enum_q with conservative margins. Same scope as certificates/trace2_partial_certificate.json.",
+ "scope": "trace -2, units (|c0| = 1), d <= 37, caps_mode=certified (claimed L-cap table + ASTRA exclusions + root-bound exclusions at t = 14-17, which are not reviewed yet), double-precision enum_q with conservative margins. Same scope as certificates/trace2_partial_certificate.json. Open: two cells of row t = 13 (B13 delta=1 L=7, E1 slice 125; B13 delta=1 L=8, slices 141-143) were searched before the PR #128 Phi3 fix and are not yet run again (docs/reviews/A7_rerun_cells.md, issue #349); row t = 13 is certified as the rule below reads, with that exception.",
  "inputs": {
   "ledger": {
    "path": "muse-resume/pipeline/q_search_results.jsonl",
