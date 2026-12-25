@@ -17,6 +17,7 @@ A node is started only when ALL of these hold; anything unreadable means no:
   * its status feed can be read and is under 95% of its budget, and the budget is at most $30.
 Nodes already running or starting count toward the number asked for.
 """
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import sys
@@ -125,19 +126,19 @@ def plan(job, clusters, wanted, unfinished=None, fleet_spent=0.0, owner=None, al
 
 
 # ---- gathering the facts (cloud calls; replaced by fakes in the tests) -----------------
-def gather(names, reports, ops=W.ops, read=W.s3_read):
-    out = []
-    for name in names:
-        rc, text = ops(name, 'printf "%s\\n" "$PROVIDER" "${WAKE:-}" "${PISOT_NODE_NAME:-$CLUSTER}" '
-                             '"${PISOT_STATUS_S3_URI:-}" "${PISOT_BUDGET_USD:-0}" "${PISOT_HOURLY_USD:-0}"; node_state')
-        if rc:
-            continue
-        provider, wake, node, status, budget, hourly, *state = (text.splitlines() + [''] * 7)[:7]
-        num = lambda x: float(x) if x.replace('.', '', 1).isdigit() else 0.0
-        c = {'name': name, 'provider': provider, 'wake': wake, 'node': node, 'budget': num(budget),
-             'hourly': num(hourly), 'state': (state[0] if state else '') or '', 'marker': None,
-             'feed': None, 'report': reports.get(node)}
-        if status and provider != 'local':
+def _gather_one(name, reports, ops, read):
+    rc, text = ops(name, 'printf "%s\\n" "$PROVIDER" "${WAKE:-}" "${PISOT_NODE_NAME:-$CLUSTER}" '
+                         '"${PISOT_STATUS_S3_URI:-}" "${PISOT_BUDGET_USD:-0}" "${PISOT_HOURLY_USD:-0}"; '
+                         'if [ "$PROVIDER" != local ] && [ "${WAKE:-}" = auto ]; then node_state; else echo ""; fi')
+    if rc:
+        return None
+    provider, wake, node, status, budget, hourly, *state = (text.splitlines() + [''] * 7)[:7]
+    num = lambda x: float(x) if x.replace('.', '', 1).isdigit() else 0.0
+    c = {'name': name, 'provider': provider, 'wake': wake, 'node': node, 'budget': num(budget),
+         'hourly': num(hourly), 'state': (state[0] if state else '') or '', 'marker': None,
+         'feed': None, 'report': reports.get(node)}
+    if status and provider != 'local':
+        if wake == 'auto':
             kind, raw = read(W.parked_uri(status, name))
             if kind == 'ok':
                 try:
@@ -146,14 +147,23 @@ def gather(names, reports, ops=W.ops, read=W.s3_read):
                     c['marker'] = 'unreadable'
             elif kind == 'error':
                 c['marker'] = 'unreadable'
-            kind, raw = read(status)
-            if kind == 'ok':
-                try:
-                    c['feed'] = W.parse_json(raw)
-                except ValueError:
-                    pass
-        out.append(c)
-    return out
+        kind, raw = read(status)
+        if kind == 'ok':
+            try:
+                c['feed'] = W.parse_json(raw)
+            except ValueError:
+                pass
+    return c
+
+
+def gather(names, reports, ops=W.ops, read=W.s3_read):
+    if not names:
+        return []
+    if len(names) == 1:
+        one = _gather_one(names[0], reports, ops, read)
+        return [] if one is None else [one]
+    with ThreadPoolExecutor(max_workers=min(8, len(names))) as pool:
+        return [c for c in pool.map(lambda n: _gather_one(n, reports, ops, read), names) if c is not None]
 
 
 def start_node(name, ops=W.ops):
@@ -162,9 +172,9 @@ def start_node(name, ops=W.ops):
 
 
 def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=W.ops, read=W.s3_read,
-        names=None):
+        names=None, reports=None):
     """Plan and (after confirmation) start nodes for the job. Returns the names started."""
-    reports = store.nodes()
+    reports = store.nodes() if reports is None else reports
     owner = None if job.get('shared', True) else getattr(store, 'owner', lambda _: None)(job['id'])
     allowed_nodes = None
     if job.get('same_node_as'):

@@ -259,6 +259,59 @@ class Commands(unittest.TestCase):
         a = job.parser().parse_args(['wake', 'x'])
         self.assertEqual(a.wake, 1)
 
+    def test_gather_preserves_order_and_skips_non_wake_checks(self):
+        reads, scripts = [], {}
+
+        def ops(name, script, dry_run=False, timeout=180):
+            scripts[name] = script
+            if name == 'loc':
+                return 0, cluster_text('loc', wake_flag='auto', provider='local')
+            if name == 'noauto':
+                return 0, cluster_text('noauto', wake_flag='', provider='aws')
+            return 0, cluster_text(name, wake_flag='auto', provider='aws')
+
+        def read(uri):
+            reads.append(uri)
+            if '/parked/' in uri:
+                return 'missing', None
+            return 'ok', json.dumps({'cum_usd': 1.5}).encode()
+
+        got = wake.gather(['z', 'loc', 'noauto', 'a'], {}, ops=ops, read=read)
+        self.assertEqual([c['name'] for c in got], ['z', 'loc', 'noauto', 'a'])
+        self.assertIn('if [ "$PROVIDER" != local ] && [ "${WAKE:-}" = auto ]; then node_state', scripts['a'])
+        self.assertIn('s3://b/parked/z.json', reads)
+        self.assertIn('s3://b/parked/a.json', reads)
+        self.assertNotIn('s3://b/parked/loc.json', reads)
+        self.assertNotIn('s3://b/parked/noauto.json', reads)
+        # Fleet spend feed is still fetched for non-WAKE=auto cloud nodes.
+        self.assertIn('s3://b/status_noauto.json', reads)
+        self.assertNotIn('s3://b/status_loc.json', reads)
+
+    def test_wake_for_reuses_job_and_reports(self):
+        import job
+        called = {'get': 0, 'nodes': 0}
+
+        class SpyStore:
+            def get(self, jid):
+                called['get'] += 1
+                return dict(JOB)
+
+            def nodes(self):
+                called['nodes'] += 1
+                return {'a': dict(GOOD_REPORT)}
+
+        seen = {}
+        real_run = wake.run
+        wake.run = lambda j, s, w, **kw: seen.update(job=j, reports=kw.get('reports'))
+        try:
+            j = dict(JOB, watch=None)
+            a = job.parser().parse_args(['start', 'cut-1', '--t', '9', '--wake', '1'])
+            job.wake_for(SpyStore(), a, job=j, reports={'a': dict(GOOD_REPORT)})
+        finally:
+            wake.run = real_run
+        self.assertEqual(called, {'get': 0, 'nodes': 0})
+        self.assertEqual(seen['reports'], {'a': dict(GOOD_REPORT)})
+
 
 if __name__ == '__main__':
     unittest.main()

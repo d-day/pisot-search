@@ -1557,5 +1557,55 @@ class LocalDataAffinity(unittest.TestCase):
         self.assertIn('same node as build-1', text)
 
 
+class JobStoreReads(unittest.TestCase):
+    def test_readonly_methods_skip_etag_head_while_change_keeps_it(self):
+        calls = []
+        raw_job = J.check({'id': 'j1', 't_min': 9, 't_max': 9, 'created_ts': 100, 'started_ts': 100})
+
+        class FakeQ:
+            prefix = 'queue/jobs'
+
+            def _list_etags(self, sub):
+                return {'spec': {'j1': 'etag-1'}, 'nodes': {'n1': 'etag-n'}}.get(sub, {})
+
+            def _get_json(self, key):
+                calls.append(('get', key))
+                if '/spec/' in key:
+                    return J.stored(raw_job)
+                if '/claims/' in key:
+                    return {'node': 'n1', 'ts': 100}
+                if '/nodes/' in key:
+                    return {'node': 'n1', 'ts': 100, 'state': 'idle'}
+                return None
+
+            def _get_json_with_etag(self, key):
+                calls.append(('etag', key))
+                return J.stored(raw_job), 'etag-1'
+
+            def _put(self, key, data, **cond):
+                calls.append(('put', key, cond))
+                return True
+
+        store = J.JobStore.__new__(J.JobStore)
+        store.uri = 's3://b/queue/jobs'
+        store.q = FakeQ()
+        store._cache = {}
+        store._list = lambda sub: store.q._list_etags(sub)
+
+        good, bad = store.jobs()
+        self.assertEqual((list(good), bad), (['j1'], {}))
+        self.assertEqual(store.get('j1')['id'], 'j1')
+        self.assertEqual(store.owner('j1'), 'n1')
+        self.assertIn('n1', store.nodes())
+        self.assertEqual([c[0] for c in calls], ['get', 'get', 'get', 'get'])
+
+        calls.clear()
+        updated = store.change('j1', lambda j: dict(j, priority=5))
+        self.assertEqual(updated['priority'], 5)
+        self.assertEqual(calls[0][0], 'etag')
+        self.assertEqual(calls[1][0], 'put')
+        self.assertEqual(calls[1][2], {'if_match': 'etag-1'})
+
+
 if __name__ == '__main__':
     unittest.main()
