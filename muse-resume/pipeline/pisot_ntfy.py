@@ -1,0 +1,462 @@
+#!/usr/bin/env python3
+"""Push notices to the operator's phone through ntfy.sh, and the wording of each.
+
+Every node sender goes through here, so they agree on the topic, the title and
+the layout. The topic comes from PISOT_NTFY_TOPIC (NTFY_TOPIC is accepted for
+older scripts). There is no default topic: with neither set, nothing is sent.
+
+Layout. The title is just <node>. The body starts with the emoji on its own
+line, then the headline in capitals on its own line, then the details. In the
+details a blank line separates rows that start with a number from rows that don't. The emoji
+is not sent as an ntfy tag, which would glue it onto the title.
+
+Phones show notices in a proportional font, so nothing is lined up with
+spaces. Every detail line is left-aligned with the value first and its meaning
+after it ("$14.25 will stop here"). Dollar amounts in one block are zero-padded
+to the same width ($09.81 above $14.25) so they line up anyway. <node> is
+PISOT_NODE_NAME (the cluster name, which includes the region) or the hostname.
+
+Only figures that can be trusted go in. Spend is an estimate from the hourly
+price and is labelled "(est.)"; projections from old estimates are left out.
+
+  python3 pisot_ntfy.py KIND key=value ...   send one notice (used by run.sh)
+  python3 pisot_ntfy.py --examples           print every notice with sample values
+docs/NOTIFICATIONS.md shows the examples.
+"""
+import json
+import os
+import re
+import socket
+import sys
+import time
+import urllib.parse
+import urllib.request
+from collections import namedtuple
+
+PRIORITIES = ('min', 'low', 'default', 'high', 'urgent')
+
+# The emoji for each tag used here.
+EMOJI = {'rocket': '\U0001F680', 'heavy_dollar_sign': '\U0001F4B2', 'money_with_wings': '\U0001F4B8',
+         'hourglass': '\u231B', 'pause_button': '\u23F8\uFE0F', 'zzz': '\U0001F4A4',
+         'white_check_mark': '\u2705', 'tada': '\U0001F389', 'warning': '\u26A0\uFE0F',
+         'floppy_disk': '\U0001F4BE', 'arrows_counterclockwise': '\U0001F504',
+         'rotating_light': '\U0001F6A8', 'x': '\u274C'}
+
+
+# ---- sending ----------------------------------------------------------------
+
+def topic(env=None):
+    env = os.environ if env is None else env
+    return (env.get('PISOT_NTFY_TOPIC') or env.get('NTFY_TOPIC') or '').strip()
+
+
+def node_name(env=None):
+    env = os.environ if env is None else env
+    return (env.get('PISOT_NODE_NAME') or '').strip() or socket.gethostname()
+
+
+def _starts_with_number(line):
+    """"30 s ...", "$14.25 ...", "~8.2h ..." do; a commit hash such as 14c0979 does not."""
+    return bool(re.match(r'[$~]?\d', line)) and not re.match(r'[0-9a-f]{7,40} ', line)
+
+
+def space_out(body):
+    """A blank line wherever rows that start with a number meet rows that do not."""
+    out = []
+    for line in body.split('\n'):
+        if line and out and out[-1] and _starts_with_number(line) != _starts_with_number(out[-1]):
+            out.append('')
+        out.append(line)
+    return '\n'.join(out)
+
+
+def layout(text, body, tags=''):
+    """The message as the phone shows it: emoji, HEADLINE, details."""
+    icons = ' '.join(EMOJI[t] for t in tags.split(',') if t in EMOJI)
+    return '\n'.join(x for x in (icons, text.upper(), space_out(body)) if x)
+
+
+def build_request(topic_, title, body, priority='default'):
+    # HTTP headers are latin-1; keep titles ASCII so a stray symbol cannot
+    # make the whole send fail. The body is UTF-8 and may hold anything.
+    headers = {'Title': title.encode('ascii', 'replace').decode('ascii'),
+               'Priority': priority if priority in PRIORITIES else 'default'}
+    return urllib.request.Request(
+        'https://ntfy.sh/' + urllib.parse.quote(topic_, safe=''),
+        data=body.encode('utf-8'), headers=headers, method='POST')
+
+
+def send(text, body, priority='default', tags='', env=None, opener=None, to=None):
+    """Send a notice titled '<node>', laid out by layout(). True if sent. Never raises.
+    `to` overrides the topic from the environment (an empty string sends nothing)."""
+    t = topic(env) if to is None else to.strip()
+    if not t:
+        return False
+    req = build_request(t, node_name(env), layout(text, body, tags), priority)
+    try:
+        (opener or urllib.request.urlopen)(req, timeout=15).read()
+        return True
+    except Exception as e:  # a failed notice must never stop the caller
+        print(f'[ntfy] send failed: {e}', file=sys.stderr, flush=True)
+        return False
+
+
+Notice = namedtuple('Notice', 'text body priority tags')
+
+
+def send_notice(n, **kw):
+    return send(n.text, n.body, n.priority, n.tags, **kw)
+
+
+# ---- layout helpers -----------------------------------------------------------
+
+def usd(rows):
+    """[(amount, meaning)] -> lines whose $ amounts share one width: $09.81, $14.25.
+    Rows whose amount is None are dropped."""
+    rows = [(float(a), m) for a, m in rows if a is not None]
+    if not rows:
+        return []
+    w = max(len(f'{a:.2f}') for a, _ in rows)
+    return [f'${a:0{w}.2f} {m}' for a, m in rows]
+
+
+def body(*parts):
+    """Lines from strings and lists. None is dropped; '' is a blank line.
+    Repeated, leading and trailing blank lines are removed."""
+    out = []
+    for p in parts:
+        for line in (p if isinstance(p, (list, tuple)) else [p]):
+            if line is None or (line == '' and (not out or out[-1] == '')):
+                continue
+            out.append(str(line))
+    while out and out[-1] == '':
+        out.pop()
+    return '\n'.join(out)
+
+
+def task_label(key):
+    """('B', 13, 1, 4) -> 'B13 d1 L4'; anything else unchanged."""
+    if isinstance(key, (list, tuple)) and len(key) == 4:
+        c, t, d, l = key
+        return f'{c}{t} d{d} L{l}'
+    return str(key)
+
+
+def _num(v, cast=float):
+    if v is None or v == '':
+        return None
+    try:
+        return cast(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _plural(n, word):
+    if n == 1:
+        return f'{n} {word}'
+    return f'{n} {word}' + ('es' if word.endswith(('s', 'sh', 'ch', 'x')) else 's')
+
+
+# ---- the notices ----------------------------------------------------------------
+# Each returns a Notice; send_notice() lays it out and titles it with the node.
+
+def started(commit, mode, tmin, tmax, workers, machine='', rate=None, spent=None, budget=None,
+            bench=''):
+    """Once per boot and configuration. `bench` is startup_bench.py's output."""
+    speed = None
+    m = re.search(r'Bench \((\d+) cores, ([\d.]+)s\): ([\d.]+)M nodes/s', bench or '')
+    if m:
+        speed = f'{m.group(3)}M nodes/s speed test ({m.group(1)} cores, {m.group(2)} s)'
+    elif bench:
+        speed = 'speed test failed'
+    rate = _num(rate)
+    return Notice('started', body(
+        f'{commit} code version', f'{mode} mode', f't={tmin}..{tmax} search range',
+        f'{workers} workers', f'{machine} machine' if machine else None,
+        f'${rate:.2f}/h configured price' if rate else None,
+        '', usd([(_num(spent), 'spent so far (est.)'), (_num(budget), 'total budget')]),
+        '', speed), 'default', 'rocket')
+
+
+def budget_warning(level, spent, cap, budget, rate):
+    """Once per level (50%, 80%) per budget value. Figures are the guard's own."""
+    spent, cap, budget, rate = (float(x) for x in (spent, cap, budget, rate))
+    hours = (cap - spent) / rate if rate > 0 else None
+    return Notice(f'{round(float(level) * 100)}% budget alert', body(
+        usd([(spent, 'spent so far (est.)'), (cap, 'will stop here'), (budget, 'total budget')]),
+        '', f'~{hours:.1f}h until it stops, at ${rate:.2f}/h (cautious)' if hours is not None else None),
+        'default', 'heavy_dollar_sign')
+
+
+def budget_cap(spent, cap, budget):
+    return Notice('budget cap', body(
+        'powering off now',
+        usd([(float(spent), 'spent so far (est.)'), (float(cap), 'stop point'),
+             (float(budget), 'total budget')]),
+        '', 'progress is saved', 'no 30-minute wait at the cap'), 'high', 'money_with_wings')
+
+
+def countdown(headline, mins, off_at, stay_file, detail='', cost=None, rate=None, spent=None,
+              budget=None, capped=False, priority='default', tags='hourglass'):
+    """Out of work: the node powers off after `mins` minutes unless kept up."""
+    mins = int(mins)
+    cost_line = None
+    if cost is None and mins > 0:
+        cost_line = f'{mins}-minute wait: cost unknown'
+    wait = f'for the {mins}-minute wait' + (f' at ${float(rate):.2f}/h' if rate else '')
+    return Notice(headline or 'powering off', body(
+        detail or None,
+        [f'{mins}m until power-off', f'{off_at} power-off time'] if mins > 0 else 'powering off now',
+        'cut short by the budget cap' if capped else None,
+        '', usd([(cost if mins > 0 else None, wait), (spent, 'spent so far (est.)'),
+                 (budget, 'total budget')]), cost_line,
+        '', f'touch {stay_file} keeps it up', 'sudo poweroff powers off now'),
+        priority, tags)
+
+
+def staying_up(headline, stay_file, grace_min, detail='', cap=None, priority='low',
+               tags='pause_button'):
+    return Notice('staying up', body(
+        headline or None, detail or None, 'stay_up file found',
+        usd([(cap, 'the budget guard still stops it here')]) or 'no budget guard: power off by hand',
+        '', f'rm {stay_file} starts a {grace_min}-minute countdown'), priority, tags)
+
+
+def powered_off(reason, spent=None, budget=None, headline='powered off', priority='default',
+                tags='zzz'):
+    # run.sh passes "<why>, off now" as the headline when there is no grace period.
+    headline, off_now, _ = headline.partition(', off now')
+    return Notice(headline, body(
+        'powering off now' if off_now else None, reason, '', usd([(_num(spent), 'spent so far (est.)'), (_num(budget), 'total budget')]),
+        '', 'compute billing stops'), priority, tags)
+
+
+def job_done(detail, fleet=False, test=False):
+    """Job finished with power-off turned off (PISOT_POWEROFF_WHEN_DONE=0)."""
+    fleet, test = (str(v).lower() in ('1', 'true', 'yes') for v in (fleet, test))
+    return Notice('FLEET DONE' if fleet else 'test run done' if test else 'job done',
+                  body(detail, 'staying up: power-off is turned off'),
+                  'high' if fleet else 'default', 'tada' if fleet else 'white_check_mark')
+
+
+def worker_crashed(rc, recent, log):
+    return Notice('worker crashed', body(
+        f'{rc} exit status', f'{_plural(int(recent), "crash")} in the last 15 min',
+        '30 s until systemd restarts it', f'{log} has the details'), 'high', 'warning')
+
+
+def self_test_failed(kind, why):
+    """The power-on self-test (PISOT_POST) failed on a held node, which stays up."""
+    return Notice('self-test failed', body(
+        f'{kind} self-test at power-on', why, 'staying up: the node is on hold'), 'high', 'warning')
+
+
+def idle_backstop(minutes):
+    return Notice('idle backstop', body(
+        f'{minutes} min with no worker', 'the normal power-off did not happen',
+        'powering off now'), 'high', 'warning')
+
+
+def spot_interruption(cloud, action='stop', when=''):
+    when = f'{when[11:16]} UTC' if len(when) >= 16 else 'now'
+    if cloud == 'aws':
+        verb = {'stop': 'stops', 'terminate': 'terminates', 'hibernate': 'hibernates'}.get(action, action)
+        back = ('AWS restarts it when capacity returns' if action in ('stop', 'hibernate')
+                else 'it will not come back')
+        lines = [f'{when} AWS {verb} it', 'progress is saved', back]
+    else:
+        lines = [f'{when} GCP preempts it', 'progress is saved',
+                 'cluster/ops/start.sh restarts it']
+    return Notice('spot interruption', body(lines), 'high', 'warning')
+
+
+def disk_nearly_full(free, total, path):
+    free, total = float(free), float(total)
+    return Notice('disk nearly full', body(
+        f'{free / 2**30:.1f} GB free ({100 * free / total:.0f}%)', f'{path} folder',
+        'the worker may fail soon'), 'high', 'floppy_disk')
+
+
+def code_updated(old, new, subject=''):
+    return Notice('code updated', body(
+        f'{new} new version', f'{old} old version', subject[:80] if subject else None),
+        'default', 'arrows_counterclockwise')
+
+
+HELD_REASONS = {
+    'version': 'tasks in flight, and the checkpoint format changes',
+    'edited': 'tracked files were edited on the node',
+    'checkout': 'git checkout refused',
+    'stray': 'a search started outside the service is running',
+}
+
+
+def update_held(old, new, reason, inflight=None):
+    why = HELD_REASONS.get(reason, reason)
+    inflight = _num(inflight, int)
+    if reason == 'version' and inflight is not None:
+        why = f'{inflight} {why}'
+    return Notice('update held', body(
+        f'{new} not applied', f'{old} still running', '', why,
+        'drain the node, then restart it' if reason == 'version' else None),
+        'default', 'pause_button')
+
+
+def update_failed(old, new, log):
+    return Notice('update failed', body(
+        f'{new} failed to build', f'{old} still running (rolled back)', f'{log} has the details'),
+        'high', 'x')
+
+
+def task_quarantined(task, reason=''):
+    first = str(reason).strip().splitlines()[-1][:120] if str(reason).strip() else None
+    return Notice('task quarantined', body(
+        f'{task_label(task)} task', '3 errors in a row; other tasks continue', '', first),
+        'high', 'warning')
+
+
+def pisot_found(count):
+    count = int(count)
+    return Notice('valid Pisot found', body(
+        f'{_plural(count, "valid Pisot result")} on this node',
+        'q_search_results.jsonl has the details'), 'urgent', 'rotating_light')
+
+
+def pisot_found_test(count, run):
+    """The same find inside a test run: worth a look, but the proof did not move."""
+    return Notice('test run: valid Pisot', body(
+        f'{_plural(int(count), "valid Pisot result")} in test run {run}',
+        'a test run counts toward nothing',
+        f'speculative/{run}/results.jsonl has the details'), 'high', 'warning')
+
+
+def pisot_found_recheck(task, q, solutions=()):
+    sols = list(solutions or [])
+    lines = [f'{task_label(task)} task', f'{q} Q value']
+    for s in sols[:2]:
+        if isinstance(s, dict):
+            lines.append(f"{s.get('P_desc')} polynomial"[:160])
+            if s.get('beta') is not None:
+                lines.append(f"{float(s['beta']):.9f} beta")
+    if len(sols) > 2:
+        lines.append(f'{len(sols) - 2} more solution(s)')
+    lines += ['', 'found by the recheck (recertify.py)']
+    return Notice('Pisot found', body(lines), 'urgent', 'rotating_light')
+
+
+KINDS = {f.__name__: f for f in (
+    started, budget_warning, budget_cap, countdown, staying_up, powered_off, job_done,
+    worker_crashed, idle_backstop, spot_interruption, disk_nearly_full, code_updated,
+    update_held, update_failed, task_quarantined, pisot_found, pisot_found_test,
+    pisot_found_recheck, self_test_failed)}
+
+
+def spent_so_far(data_dir, now=None):
+    """Spend estimate for a node's data folder: the budget guard's figure while
+    it is fresh (the one its cap uses), else the status feed's cost file."""
+    now = time.time() if now is None else now
+    try:
+        with open(os.path.join(data_dir, 'budget_est.json')) as f:
+            est = json.load(f)
+        if now - float(est['ts']) <= 300:
+            return round(float(est['est_usd']), 2)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        with open(os.path.join(data_dir, 'cost_state.json')) as f:
+            return round(float(json.load(f).get('cum_usd') or 0), 2)
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+# ---- examples ---------------------------------------------------------------------
+
+STAY = '/var/lib/pisot/data/stay_up'
+EXAMPLES = [
+    ('1. started', started('a09135f', 'proof', 12, 13, 32, 'c7i.8xlarge', 0.40, 9.80, 15,
+                           'Bench (32 cores, 2.8s): 6.51M nodes/s (0.20M/vCPU)')),
+    ('2. valid Pisot in a result', pisot_found(1)),
+    ('2. valid Pisot on recheck', pisot_found_recheck(
+        ('B', 13, 1, 4), 17, [{'P_desc': [1, 2, -1, 0, 3, 1], 'beta': 2.618033988}])),
+    ('2. valid Pisot in a test run', pisot_found_test(1, 'smoke-1')),
+    ('3. job done, powering off', countdown('job done', 30, '14:35 UTC', STAY, 't=12..13 finished',
+                                            0.20, 0.40, 9.29, 15)),
+    ('3. whole fleet finished', countdown('FLEET DONE', 30, '14:35 UTC', STAY,
+                                          '263 cells finished (t=12..13)', 0.20, 0.40, 9.29, 15,
+                                          priority='high', tags='tada')),
+    ('3. job done, power-off turned off', job_done('t=12..13 finished')),
+    ('3. test run done, power-off turned off', job_done('smoke-1: t=9..9 finished', test=True)),
+    ('4. budget 50% / 80%', budget_warning(0.5, 9.81, 14.25, 15, 0.54)),
+    ('4. budget cap', budget_cap(14.26, 14.25, 15)),
+    ('4. worker crashed', worker_crashed(9, 2, '/var/lib/pisot/data/worker.log')),
+    ('4. crash loop', countdown('crash loop', 30, '14:35 UTC', STAY, '9 crashes in the last 15 min',
+                                0.20, 0.40, 9.29, 15, priority='high', tags='warning')),
+    ('4. self-test failed', countdown('self-test failed', 30, '14:35 UTC', STAY,
+                                      'the search exited with status 1', 0.20, 0.40, 9.29, 15,
+                                      priority='high', tags='warning')),
+    ('4. self-test failed on a held node', self_test_failed('fast', 'the search exited with status 1')),
+    ('4. task quarantined', task_quarantined(('A', 13, 1, 8),
+                                             'Traceback ...\nTimeoutExpired: enum_q timed out after 120 s')),
+    ('4. idle backstop', idle_backstop(40)),
+    ('4. spot interruption (AWS)', spot_interruption('aws', 'stop', '2026-12-22T14:35:00Z')),
+    ('4. spot interruption (GCP)', spot_interruption('gcp')),
+    ('4. disk nearly full', disk_nearly_full(5 * 2**30, 100 * 2**30, '/var/lib/pisot/data')),
+    ('5. idle, others still working', countdown('idle', 30, '14:35 UTC', STAY,
+                                                '3 cells still held by other nodes', 0.20, 0.40,
+                                                9.29, 15, tags='zzz')),
+    ('grace: cut short by the cap', countdown('job done', 12, '14:17 UTC', STAY, 't=12..13 finished',
+                                              0.08, 0.40, 13.95, 15, capped=True)),
+    ('grace: staying up', staying_up(None, STAY, 30, cap=14.25)),
+    ('powered off', powered_off('grace period over', 9.49, 15)),
+    ('powered off (machine shut down)', powered_off('machine shut down', 9.49, 15)),
+    ('code updated', code_updated('14c0979', 'a09135f', 'Merge pull request #85 from d-day/feat/dashboard-speed')),
+    ('update held', update_held('14c0979', 'a09135f', 'version', 3)),
+    ('update failed', update_failed('14c0979', 'a09135f', '/tmp/pisot-build.log')),
+]
+
+
+def render(n, node='aws-east2'):
+    return f'{node}   [{n.priority}]\n{layout(n.text, n.body, n.tags)}'
+
+
+def _old_form(argv):
+    """--title T [--priority P] [--tags G] BODY: how run.sh and update.sh called this
+    before the catalog. A node's old update.sh still does, once, right after it
+    checks out this version; sending its text as is keeps that notice."""
+    import argparse
+    ap = argparse.ArgumentParser(prog='pisot_ntfy.py')
+    ap.add_argument('--title', required=True)
+    ap.add_argument('--priority', default='default')
+    ap.add_argument('--tags', default='')
+    ap.add_argument('body', nargs='?', default='')
+    a = ap.parse_args(argv)
+    send(a.title, a.body, a.priority, a.tags)
+    return 0
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ['--title']:
+        return _old_form(argv)
+    if argv[:1] == ['--examples']:
+        for label, n in EXAMPLES:
+            print(f'--- {label}\n{render(n)}\n')
+        return 0
+    if not argv or argv[0] not in KINDS:
+        print(f'usage: pisot_ntfy.py KIND key=value ... | --examples\nkinds: {", ".join(KINDS)}',
+              file=sys.stderr)
+        return 2
+    kw = dict(a.split('=', 1) for a in argv[1:] if '=' in a)
+    if 'data' in kw:   # a node's data folder: fill in the spend estimate
+        kw['spent'] = spent_so_far(kw.pop('data'))
+    try:
+        n = KINDS[argv[0]](**kw)
+    except (TypeError, ValueError) as e:
+        print(f'[ntfy] bad arguments for {argv[0]}: {e}', file=sys.stderr)
+        return 2
+    send_notice(n)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

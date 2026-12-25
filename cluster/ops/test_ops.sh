@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Offline test of the ops scripts: aws, gcloud, ssh, scp and sleep are replaced by stubs
+# Offline test of the ops scripts: aws, gcloud, oci, ssh, scp and sleep are replaced by stubs
 # that log their calls, so nothing touches a real account or machine.
 #   bash cluster/ops/test_ops.sh
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/ops/clusters" "$T/bin" "$T/home"
-cp "$HERE"/*.sh "$T/ops/"; mkdir -p "$T/cluster"; ln -s "$T/ops" "$T/cluster/ops" 2>/dev/null
+cp "$HERE"/*.sh "$T/ops/"; cp "$HERE/../run_about.py" "$T/"; mkdir -p "$T/cluster"; ln -s "$T/ops" "$T/cluster/ops" 2>/dev/null
 LOG="$T/calls.log"; : > "$LOG"; echo none > "$T/state"
 DATA_SUM="$(printf data | sha256sum | awk '{print $1}')"
 
@@ -15,6 +15,7 @@ cat > "$T/bin/aws" <<STUB
 echo "aws \$*" >> "$LOG"
 st() { cat "$T/state"; }
 case "\$*" in
+  *"s3 cp - "*) cat > "$T/parked_body" ;;
   *"get-parameter"*) echo ami-test ;;
   *"describe-spot-price-history"*) echo "0.40 us-east-1a" ;;
   *"run-instances"*) echo running > "$T/state"; echo i-test ;;
@@ -40,10 +41,36 @@ case "\$*" in
   *"instances delete"*) echo none > "$T/state" ;;
 esac
 STUB
+cat > "$T/bin/oci" <<STUB
+#!/bin/bash
+echo "oci \$*" >> "$LOG"
+case "\$*" in
+  *"compute instance list-vnics"*) echo 5.6.7.8 ;;
+  *"compute instance list"*) [ "\$(cat "$T/state")" = none ] && echo null || echo ocid1.instance.test ;;
+  *"compute instance get"*) case "\$(cat "$T/state")" in none) exit 1 ;; running) echo RUNNING ;; stopped) echo STOPPED ;; esac ;;
+  *"compute instance launch"*) echo running > "$T/state"; echo ocid1.instance.test ;;
+  *"--action START"*) echo running > "$T/state" ;;
+  *"--action SOFTSTOP"*) echo stopped > "$T/state" ;;
+  *"compute instance terminate"*) echo none > "$T/state" ;;
+  *"availability-domain list"*) echo AD-TEST-1 ;;
+  *"compute image list"*) echo ocid1.image.test ;;
+esac
+STUB
 cat > "$T/bin/ssh" <<STUB
 #!/bin/bash
 cmd="\${@: -1}"; echo "ssh \$cmd" >> "$LOG"
+# Scripts sent on stdin (test.sh on a cloud node): keep them, answer from files.
+if [ "\$cmd" = "sudo bash -s" ]; then
+  in="\$(cat)"; echo "\$in" >> "$T/remote.log"
+  case "\$in" in
+    *PISOT_TEST_ENV*) echo "\$in" > "$T/overlay_sent" ;;
+    *stages.json*) cat "$T/cprog" 2>/dev/null ;;
+    *"PISOT_HOLD="*) cat "$T/cinfo" 2>/dev/null ;;
+  esac
+  exit 0
+fi
 case "\$cmd" in
+  "sudo tar "*) cat "$T/run.tgz" 2>/dev/null ;;
   *"is-active pisot-node"*) [ -f "$T/inactive" ] && echo inactive || echo active ;;
   *sha256sum*) echo "$DATA_SUM  /tmp/x" ;;
   *journalctl*) echo "[update] up to date at abc1234" ;;
@@ -61,7 +88,12 @@ case "\$*" in
   *show-environment*) exit 0 ;;
   *is-active*) if [ "\$(cat "$T/lstate")" = active ]; then echo active; else echo inactive; exit 3; fi ;;
   *" cat "*) [ "\$(cat "$T/lstate")" != none ] || exit 1 ;;
-  *" start"*) echo active > "$T/lstate" ;;
+  *" start"*) echo active > "$T/lstate"
+     # a worker on a test run writes its cell list first
+     if [ -f "$T/home/.pisot/test.env" ] && [ -f "$T/home/.config/systemd/user/pisot-node.service.d/test-run.conf" ]; then
+       id="\$(sed -n 's/^PISOT_SPECULATIVE_RUN_ID=//p' "$T/home/.pisot/test.env")"; d="$T/home/.pisot/data/speculative/\$id"
+       mkdir -p "\$d"; echo '{"cells": [["A",11,0,2],["A",11,0,3]]}' > "\$d/run.json"
+     fi ;;
   *" stop"*) echo inactive > "$T/lstate" ;;
   *disable*) echo none > "$T/lstate" ;;
 esac
@@ -86,6 +118,7 @@ AWS_SSH_KEY=/dev/null
 ARCHIVE_DIR=$T/arch
 PISOT_T_MIN=12
 PISOT_S3_QUEUE=s3://bucket/queue
+PISOT_STATUS_S3_URI=s3://bucket/status_t_aws.json
 EOF2
 # a tiny source repo for the local provider to clone
 S="$T/srcrepo"; mkdir -p "$S/cluster/node"
@@ -109,6 +142,27 @@ GCP_SCOPES=storage-rw
 ARCHIVE_DIR=$T/arch
 PISOT_SHARD=0/4
 EOF2
+printf 'k\n' > "$T/okey"; printf 'ssh-ed25519 AAAA test\n' > "$T/okey.pub"
+cat > "$T/ops/clusters/t-oci.env" <<EOF2
+PROVIDER=oci
+OCI_COMPARTMENT_ID=ocid1.compartment.test
+OCI_SUBNET_ID=ocid1.subnet.test
+OCI_SHAPE=VM.Standard.E5.Flex
+OCI_OCPUS=16
+OCI_MEMORY_GB=32
+OCI_SSH_KEY=$T/okey
+ARCHIVE_DIR=$T/arch
+PISOT_T_MIN=12
+EOF2
+cat > "$T/ops/clusters/t-arm.env" <<EOF2
+PROVIDER=oci
+OCI_COMPARTMENT_ID=ocid1.compartment.test
+OCI_SUBNET_ID=ocid1.subnet.test
+OCI_SHAPE=VM.Standard.A1.Flex
+OCI_OCPUS=2
+OCI_MEMORY_GB=12
+OCI_SSH_KEY=$T/okey
+EOF2
 
 PASS=0; FAIL=0
 check() { # check "name" command...
@@ -117,6 +171,7 @@ check() { # check "name" command...
 }
 ops() { PATH="$T/bin:$PATH" HOME="$T/home" bash "$T/ops/$1" "${@:2}" 2>&1; }
 logged() { grep -q -- "$1" "$LOG"; }
+not() { ! "$@"; }
 not_logged() { ! grep -q -- "$1" "$LOG"; }
 reset() { : > "$LOG"; }
 
@@ -209,11 +264,197 @@ reset; out="$(ops start.sh t-local)"
 check "local start starts the user service"       logged 'systemctl --user start --no-block pisot-node'
 reset; ops update.sh t-local >/dev/null
 check "local update restarts the user service"    logged 'systemctl --user start pisot-node'
+
+# --- test runs on the local node ---
+ABOUT=(--what "The small rows are searched again to try out the start command. It isn't a real test."
+       --learn "Whether the start command passes its settings on to the machine." --series "This test stands alone and has no follow-up.")
+L="$T/home/.pisot"; OV="$L/test.env"; DROP="$T/home/.config/systemd/user/pisot-node.service.d/test-run.conf"
+RD="$L/data/speculative/t11-x"; mkdir -p "$T/node"; printf '#!/bin/bash\necho "update $PISOT_SRC $PISOT_REF" >> "%s"\n' "$LOG" > "$T/node/update.sh"
+out="$(ops test.sh t-local start "${ABOUT[@]}" --t 11)"
+check "test.sh refuses a running node"            grep -q 'stop it first' <<<"$out"
+ops stop.sh t-local >/dev/null; cp "$L/node.env" "$T/node.env.before"
+out="$(ops test.sh t-local start "${ABOUT[@]}" --t 11)"
+check "test.sh refuses code without test runs"    grep -q 'too old for test runs' <<<"$out"
+check "...and leaves no test settings behind"     test ! -e "$OV" -a ! -e "$DROP"
+mkdir -p "$L/src/cluster/node" "$L/src/muse-resume/pipeline"
+echo PISOT_SPECULATIVE_RUN_ID > "$L/src/cluster/node/run.sh"; echo --test-run > "$L/src/muse-resume/pipeline/worker.py"
+out="$(ops test.sh t-local start --t 11)"
+check "test.sh refuses a test without description" bash -c "grep -q 'what: missing' <<<'$out' && test ! -e '$OV'"
+out="$(ops test.sh t-local start --t 11 "${ABOUT[@]}" --learn "Whether enum_q is faster.")"
+check "test.sh refuses code words"                bash -c "grep -q 'name from the code' <<<'$out' && test ! -e '$OV'"
+for bad in "--t x" "--t 12-11" "--t 11 --kind proof" "--t 11 --run-id a/b" "--t 11 --workers 0" "--t 11 --by a;b"; do
+  out="$(ops test.sh t-local start "${ABOUT[@]}" $bad)"; check "test.sh rejects $bad" bash -c "grep -q ^error <<<'$out' && test ! -e '$OV'"
+done
+reset; out="$(ops test.sh t-local start "${ABOUT[@]}" --t 11 --dry-run)"
+check "test.sh --dry-run changes nothing"         bash -c "! grep -q ' start' '$LOG' && test ! -e '$OV'"
+reset; out="$(ops test.sh t-local start "${ABOUT[@]}" --t 11 --run-id t11-x --by Drew --workers 3)"; echo "$out" | tail -2
+check "test.sh updates the node's code first"     logged "update $L/src main"
+check "test.sh writes a speculative run"          bash -c "grep -q '^PISOT_MODE=speculative$' '$OV' && grep -q '^PISOT_SPECULATIVE_RUN_ID=t11-x$' '$OV' && grep -q '^PISOT_T_MIN=11$' '$OV' && grep -q '^PISOT_T_MAX=11$' '$OV'"
+check "test.sh labels it"                         bash -c "grep -q '^PISOT_TEST_KIND=verification$' '$OV' && grep -q '^PISOT_TEST_BY=Drew$' '$OV'"
+check "test.sh passes the description on"         bash -c "sed -n 's/^PISOT_TEST_ABOUT=//p' '$OV' | base64 -d | grep -q \"It isn't a real test\""
+check "test.sh runs alone by default"             grep -q '^PISOT_TEST_SHARED=0$' "$OV"
+check "test.sh never powers off or holds"         bash -c "grep -q '^PISOT_POWEROFF_WHEN_DONE=0$' '$OV' && grep -q '^PISOT_POWEROFF_WHEN_IDLE=0$' '$OV' && grep -q '^PISOT_HOLD=0$' '$OV'"
+check "test.sh sets the worker count once"        test "$(grep -c '^PISOT_WORKERS=' "$OV")$(grep '^PISOT_WORKERS=' "$OV")" = 1PISOT_WORKERS=3
+check "test settings are private"                 test "$(stat -c %a "$OV")" = 600
+check "test settings override through systemd"    grep -q "^EnvironmentFile=$OV$" "$DROP"
+check "test.sh reports the run"                   grep -q 'speculative/t11-x' <<<"$out"
+out="$(ops test.sh t-local start "${ABOUT[@]}" --t 11 --run-id other)"
+check "a second start is refused"                 grep -q 't11-x is still set up' <<<"$out"
+echo '{"case":"A","t":11,"delta":0,"L":2}' > "$RD/results.jsonl"; ops stop.sh t-local >/dev/null
+out="$(ops test.sh t-local wait)"; rc=$?
+check "wait fails if the run did not complete"    bash -c "[ $rc != 0 ] && grep -q '1/2 cells' <<<'$out'"
+echo '{"case":"A","t":11,"delta":0,"L":3}' >> "$RD/results.jsonl"
+out="$(ops test.sh t-local wait)"; rc=$?
+check "wait ends when every cell is done"         bash -c "[ $rc = 0 ] && grep -q 't11-x: complete' <<<'$out'"
+echo '{"passed": false}' > "$RD/recheck_result.json"; out="$(ops test.sh t-local wait)"; rc=$?
+check "wait: a recheck that did not pass fails, cells or not" bash -c "[ $rc != 0 ] && grep -q 'did not pass' <<<'$out'"
+echo '{"passed": true}' > "$RD/recheck_result.json"; out="$(ops test.sh t-local wait)"; rc=$?
+check "wait: a passed recheck is complete"         bash -c "[ $rc = 0 ] && grep -q 't11-x: complete' <<<'$out'"
+rm -f "$RD/recheck_result.json"
+ops start.sh t-local >/dev/null; reset; out="$(ops test.sh t-local end)"
+check "end drains the run"                        logged 'USR1 pisot-node'
+check "end removes the test settings"             test ! -e "$OV" -a ! -e "$DROP"
+check "end keeps the results"                     test -s "$RD/results.jsonl"
+check "end leaves node.env as it was"             cmp -s "$L/node.env" "$T/node.env.before"
+check "node.env is private"                       test "$(stat -c %a "$L/node.env")" = 600
+reset; out="$(ops test.sh t-local end)"
+check "end without a run touches nothing"         bash -c "grep -q 'nothing to end' <<<'$out' && ! grep -q -e USR1 -e ' stop' '$LOG'"
 reset; out="$(ops teardown.sh t-local --yes)"
 check "local teardown archives data"              bash -c "ls '$T/arch'/t-local-*.tgz >/dev/null 2>&1"
 check "local teardown removes the service"        logged 'systemctl --user disable --now pisot-node'
 check "local teardown removes ~/.pisot"           test ! -e "$T/home/.pisot"
 check "local teardown leaves other files alone"   test -d "$T/home"
+
+# --- test runs on a cloud node ---
+{ cat "$T/ops/clusters/t-gcp.env"; echo PISOT_MODE=speculative; } > "$T/ops/clusters/t-spec.env"
+out="$(ops deploy.sh t-spec --dry-run --yes)"
+check "deploy refuses a test without description" grep -q 'needs a plain-English description' <<<"$out"
+OS="$T/overlay_sent"; RL="$T/remote.log"
+has() { grep -qx -- "$1" "$OS"; }
+echo stopped > "$T/state"; echo '1||0|0.5' > "$T/cinfo"; : > "$RL"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --survivors analysis/x.jsonl --per-cell 3 --run-id chk-1 --by Drew \
+               --keep 15 --set PISOT_TEST_WALK_CAP_B=0 --set PISOT_REF=feat/x)"; echo "$out" | tail -2
+check "cloud test powers on a stopped node"        logged 'instances start'
+check "cloud test: a checker run"                  bash -c "grep -qx PISOT_SPECULATIVE_RUN_ID=chk-1 '$OS' && grep -qx PISOT_TEST_SURVIVORS=analysis/x.jsonl '$OS' && grep -qx PISOT_TEST_PER_CELL=3 '$OS'"
+check "cloud test: speculative, not held"          bash -c "grep -qx PISOT_MODE=speculative '$OS' && grep -qx PISOT_HOLD=0 '$OS' && grep -qx PISOT_TEST_BY=Drew '$OS'"
+check "cloud test: on --keep minutes, then off"    bash -c "grep -qx PISOT_IDLE_GRACE_MIN=15 '$OS' && grep -qx PISOT_POWEROFF_WHEN_DONE=1 '$OS'"
+check "cloud test: budget = spent so far + \$2"     has PISOT_BUDGET_USD=2.50
+check "cloud test: the overlay names itself"       has PISOT_TEST_OVERLAY=/var/lib/pisot/data/test.env
+check "cloud test: --set settings"                 bash -c "grep -qx PISOT_TEST_WALK_CAP_B=0 '$OS' && grep -qx PISOT_REF=feat/x '$OS'"
+check "cloud test: no search lines for a checker"  bash -c "grep -qx PISOT_T_MIN=1 '$OS' && grep -qx PISOT_T_MAX=0 '$OS'"
+check "cloud test: overlay owned by the service"   grep -q 'chown pisot:pisot' "$RL"
+check "cloud test: drop-in tolerates no overlay"   grep -q 'EnvironmentFile=-%s' "$RL"
+check "cloud test: restarts the service"           grep -q 'systemctl restart --no-block pisot-node' "$RL"
+check "cloud test reports the run"                 grep -q 'chk-1 is running' <<<"$out"
+echo running > "$T/state"; echo '1|chk-1|1|0.7' > "$T/cinfo"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --run-id t9-a)"
+check "a node still on after a test is reused"     bash -c "grep -q 'still on after chk-1' <<<'$out' && ! grep -q 'instances start' '$LOG' && grep -qx PISOT_SPECULATIVE_RUN_ID=t9-a '$OS'"
+check "...the run before it named no cells"          bash -c "! grep -q PISOT_TEST_CELLS '$OS'"
+check "...with its budget from what it spent"      has PISOT_BUDGET_USD=2.70
+echo '1|t9-a|1|0.7' > "$T/cinfo"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --cells B13.1.7,B12.1.4 --cells A13.0.2 --run-id cells-1)"
+check "cloud test: only some cells, lines from them" bash -c "grep -qx PISOT_TEST_CELLS=B13.1.7,B12.1.4,A13.0.2 '$OS' && grep -qx PISOT_T_MIN=12 '$OS' && grep -qx PISOT_T_MAX=13 '$OS'"
+echo '1|cells-1|1|0.7' > "$T/cinfo"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --certs /home/me/t14run/out/root --run-id certs-1 --set PISOT_TEST_CERTCHECK_MODE=both)"
+check "cloud test: a certificate-check run"        bash -c "grep -qx PISOT_TEST_CERTS=/home/me/t14run/out/root '$OS' && grep -qx PISOT_TEST_CERTCHECK_MODE=both '$OS' && grep -qx PISOT_SPECULATIVE_RUN_ID=certs-1 '$OS'"
+check "...with no search lines"                     bash -c "grep -qx PISOT_T_MIN=1 '$OS' && grep -qx PISOT_T_MAX=0 '$OS' && ! grep -q PISOT_TEST_SURVIVORS '$OS'"
+echo '1|certs-1|1|0.7' > "$T/cinfo"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --recheck t14cuts2/out/root --run-id rck-1)"
+check "cloud test: a recheck run"                  bash -c "grep -qx PISOT_SPECULATIVE_RUN_ID=rck-1 '$OS' && grep -qx PISOT_TEST_RECHECK=t14cuts2/out/root '$OS' && grep -qx PISOT_TEST_KIND=verification '$OS'"
+check "cloud test: no search lines for a recheck"  bash -c "grep -qx PISOT_T_MIN=1 '$OS' && grep -qx PISOT_T_MAX=0 '$OS' && ! grep -q 'PISOT_TEST_SURVIVORS\\|PISOT_TEST_CELLS' '$OS'"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --run-id t9-c)"
+check "...the run before it named no recheck"      bash -c "! grep -q PISOT_TEST_RECHECK '$OS'"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --recheck t14cuts2/out/root --dry-run)"
+check "a recheck run gets its own run id"          grep -q 'recheck-' <<<"$out"
+for bad in "--recheck /etc/x" "--recheck ../x" "--recheck a/../x" "--recheck a;b" "--recheck x --t 9" "--recheck x --cells B13.1.7" \
+           "--recheck x --survivors analysis/x.jsonl" "--recheck x --certs /home/me/x" "--recheck x --per-cell 3" "--set PISOT_TEST_RECHECK=x"; do
+  reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" $bad)"; check "cloud test rejects $bad" grep -q ^error <<<"$out"
+done
+echo '1|t9-a|0|0.7' > "$T/cinfo"; : > "$OS"
+out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --run-id t9-b)"
+check "a running test is not replaced"             bash -c "grep -q 't9-a is still running' <<<'$out' && test ! -s '$OS'"
+echo '1||0|0.7|s3://bucket/queue/jobs' > "$T/cinfo"
+out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9)"
+check "a node on the job list is refused"          bash -c "grep -q 'job.py' <<<'$out' && test ! -s '$OS'"
+echo '0||0|0.7' > "$T/cinfo"
+out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9)"
+check "a node doing its normal work is refused"    bash -c "grep -q 'normal work' <<<'$out' && test ! -s '$OS'"
+sed '/^GCP_AWS_CREDENTIALS_FILE/d' "$T/ops/clusters/t-gcp.env" > "$T/ops/clusters/t-gcp0.env"; echo PISOT_HOLD=0 >> "$T/ops/clusters/t-gcp0.env"
+echo stopped > "$T/state"; reset; out="$(ops test.sh t-gcp0 start "${ABOUT[@]}" --t 9)"
+check "a stopped proof node is not powered on"     bash -c "grep -q 'PISOT_HOLD=0' <<<'$out' && ! grep -q 'instances start' '$LOG'"
+for bad in "--set PISOT_MODE=proof" "--set PISOT_TEST_X=a;b" "--set PISOT_TEST_OVERLAY=/x" "--set PISOT_TEST_ABOUT=x" "--budget 50" "--survivors /etc/x.jsonl" "--survivors ../x.jsonl" "--keep x" "--cells B13.1" "--cells B13.1.7;x" "--cells C9.0.2" "--cells B13.1.7" "--certs out/root" "--certs /a/../b" "--certs /a;b" "--certs /a --survivors analysis/x.jsonl"; do
+  out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 $bad)"; check "cloud test rejects $bad" grep -q ^error <<<"$out"
+done
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --dry-run)"
+check "cloud test --dry-run changes nothing"       bash -c "grep -q dry-run <<<'$out' && ! grep -q 'instances start' '$LOG'"
+echo running > "$T/state"; echo '1|chk-1|0|0.7' > "$T/cinfo"; echo '3 3 1 1' > "$T/cprog"
+mkdir -p "$T/rundir"; echo '# Test run chk-1' > "$T/rundir/report.md"; tar -czf "$T/run.tgz" -C "$T/rundir" .
+out="$(ops test.sh t-gcp wait)"; rc=$?
+check "wait copies the run here and prints its report" bash -c "[ $rc = 0 ] && grep -q '# Test run chk-1' <<<'$out' && test -s '$T/home/pisot-test-runs/chk-1/report.md'"
+echo '2 3 1 1' > "$T/cprog"; out="$(ops test.sh t-gcp wait)"; rc=$?
+check "wait fails if the run ended unfinished"     bash -c "[ $rc != 0 ] && grep -q '2/3' <<<'$out'"
+# wait on a recheck run: its verdict decides, not the group count (cloud) or the cell count (a failed cell stays open)
+echo running > "$T/state"; echo '1|rck-1|0|0.7' > "$T/cinfo"; echo '3 3 1 1' > "$T/cprog"
+for verdict in true false; do
+  rm -rf "$T/rundir"; mkdir -p "$T/rundir"; echo '# Test run rck-1' > "$T/rundir/report.md"
+  echo "{\"passed\": $verdict}" > "$T/rundir/recheck_result.json"; tar -czf "$T/run.tgz" -C "$T/rundir" .
+  rm -rf "$T/home/pisot-test-runs/rck-1"; out="$(ops test.sh t-gcp wait)"; rc=$?
+  if [ $verdict = true ]; then check "wait: a passed recheck exits 0"  bash -c "[ $rc = 0 ] && grep -q '# Test run rck-1' <<<'$out'"
+  else check "wait: a failed recheck exits non-zero, with its report" bash -c "[ $rc != 0 ] && grep -q '# Test run rck-1' <<<'$out' && grep -q 'did not pass' <<<'$out'"; fi
+done
+# the copy fails while an old verdict says "passed" is lying around locally: it must not be believed
+mkdir -p "$T/home/pisot-test-runs/rck-1"; echo '{"passed": true}' > "$T/home/pisot-test-runs/rck-1/recheck_result.json"; rm -f "$T/run.tgz"
+out="$(ops test.sh t-gcp wait)"; rc=$?
+check "wait: a failed copy fails, whatever an old verdict said" test "$rc" != 0
+check "...and says that the folder was not copied"  grep -q 'was not copied' <<<"$out"
+check "...and removes the old verdict"             test ! -e "$T/home/pisot-test-runs/rck-1/recheck_result.json"
+# a watch-only run: a program the harness did not start, found by its systemd unit name
+WATCH=(--watch-unit 'p1kit-runner@*.service' --watch-log /var/lib/p1kit/work/build.log)
+echo running > "$T/state"; echo '1||0|0.5' > "$T/cinfo"; : > "$OS"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" "${WATCH[@]}" --run-id watch-1 --by Drew)"; echo "$out" | tail -2
+check "watch: a watch-only run"                    bash -c "grep -qxF 'PISOT_TEST_FOREIGN=p1kit-runner@*.service' '$OS' && grep -qx PISOT_TEST_FOREIGN_LOG=/var/lib/p1kit/work/build.log '$OS' && grep -qx PISOT_TEST_KIND=watch '$OS' && grep -qx PISOT_SPECULATIVE_RUN_ID=watch-1 '$OS'"
+check "watch: never powers the node off"           bash -c "grep -qx PISOT_POWEROFF_WHEN_DONE=0 '$OS' && grep -qx PISOT_POWEROFF_WHEN_IDLE=0 '$OS'"
+check "watch: adds no budget cap of its own"       bash -c "! grep -q PISOT_BUDGET_USD '$OS'"
+check "watch: no search lines, runs alone"         bash -c "grep -qx PISOT_T_MIN=1 '$OS' && grep -qx PISOT_T_MAX=0 '$OS' && grep -qx PISOT_TEST_SHARED=0 '$OS' && ! grep -q 'PISOT_TEST_SURVIVORS\\|PISOT_TEST_CELLS' '$OS'"
+check "watch: says the node stays on"              grep -q 'keeps its own budget cap and stays on' <<<"$out"
+check "watch: reports the run"                     grep -q 'watch-1 is watching' <<<"$out"
+check "watch: starts nothing but the service"      not_logged 'instances stop'
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --watch-unit 'a.service' --dry-run)"
+check "watch: a default run id says watch"         grep -q 'watch-only run watch-' <<<"$out"
+echo stopped > "$T/state"; : > "$OS"; reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" "${WATCH[@]}")"
+check "watch: a stopped node is refused"           grep -q 'nothing running to watch' <<<"$out"
+check "...and not powered on"                      not_logged 'instances start'
+check "...and given no settings"                   test ! -s "$OS"
+echo running > "$T/state"
+for bad in "--watch-unit pisot-node.service" "--watch-unit pisot*.service" "--watch-unit *.service" "--watch-unit x" "--watch-unit x;y.service" \
+           "--watch-unit a.service --t 9" "--watch-unit a.service --cells B13.1.7" "--watch-unit a.service --survivors analysis/x.jsonl" \
+           "--watch-unit a.service --recheck x" "--watch-unit a.service --workers 2" "--watch-unit a.service --shared" \
+           "--watch-unit a.service --watch-log rel.log" "--watch-unit a.service --watch-log /a/../b" "--watch-log /x/y.log" "--kind watch --t 9"; do
+  reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" $bad)"; check "watch: rejects $bad" grep -q ^error <<<"$out"
+done
+echo '1|chk-9|0|0.7' > "$T/cinfo"; : > "$OS"; echo 1 > "$T/state.unused"
+reset; out="$(ops test.sh t-local start "${ABOUT[@]}" --watch-unit a.service)"
+check "watch: not for the PC's own node"           grep -q 'cloud nodes' <<<"$out"
+echo '1|watch-1|0|0.7||p1kit-runner@*.service' > "$T/cinfo"; echo '0 0 1 1' > "$T/cprog"
+rm -rf "$T/rundir"; mkdir -p "$T/rundir"; echo '# Watched program watch-1' > "$T/rundir/report.md"; tar -czf "$T/run.tgz" -C "$T/rundir" .
+reset; out="$(ops test.sh t-gcp wait)"; rc=$?
+check "watch: wait ends when the watch is over, whatever the count" test "$rc" = 0
+check "...prints the report"                       grep -q '# Watched program watch-1' <<<"$out"
+check "...and says the node is back on its own settings" grep -q 'back on its own settings' <<<"$out"
+check "...and not that it powers off"              not grep -q 'powers itself off' <<<"$out"
+reset; out="$(ops test.sh t-gcp end)"
+check "watch: end drains the watch"                logged 'USR1 pisot-node'
+check "watch: end puts the node back to its own settings" logged 'systemctl restart --no-block pisot-node'
+check "watch: end does not power the node off"     not_logged 'instances stop'
+check "watch: end says the program was not touched" grep -q 'program was not touched' <<<"$out"
+echo '1|rck-1|0|0.7' > "$T/cinfo"
+
+reset; out="$(ops test.sh t-gcp end)"
+check "end drains the run"                         logged 'USR1 pisot-node'
+check "end removes the test settings"              logged 'rm -f /var/lib/pisot/data/test.env /etc/systemd/system/pisot-node.service.d/test-run.conf'
+check "end powers the node off"                    logged 'instances stop'
+reset; out="$(ops test.sh t-gcp end)"
+check "end on a stopped node does nothing"         bash -c "grep -q 'already stopped' <<<'$out' && ! grep -q ssh '$LOG'"
 
 # --- node.env rendering / safety ---
 user_data() { PATH="$T/bin:$PATH" bash -c ". '$T/ops/lib.sh'; load_cluster t-aws; make_userdata"; }
@@ -239,5 +480,72 @@ check "new nodes are written held by default"       bash -c "$(declare -f hold_u
 echo 'PISOT_HOLD=0' >> "$T/ops/clusters/t-hold.env"
 check "an explicit PISOT_HOLD=0 is respected"        bash -c "$(declare -f hold_ud); T='$T'; hold_ud | grep -q '^PISOT_HOLD=0$'"
 check "release.sh exists and parses"                 bash -n "$T/ops/release.sh"
+
+# --- parked: stopped on purpose, so the orchestrator leaves it off ---
+sed -i '/PISOT_BAD/d' "$T/ops/clusters/t-aws.env"
+echo running > "$T/state"; reset; out="$(ops stop.sh t-aws)"
+check "stop parks the node in the status bucket"    logged 'aws s3 cp - s3://bucket/parked/t-aws.json'
+check "the parked marker says who and why"          bash -c "grep -q '\"cluster\":\"t-aws\"' '$T/parked_body' && grep -q 'stopped by stop.sh' '$T/parked_body'"
+check "stop says it is parked"                      grep -q 'parked' <<<"$out"
+reset; ops stop.sh t-aws >/dev/null
+check "stop on a stopped node parks it too"         logged 'parked/t-aws.json'
+reset; ops start.sh t-aws >/dev/null
+check "start removes the parked marker"             logged 'aws s3 rm s3://bucket/parked/t-aws.json'
+check "unpark comes before the start"               bash -c "[ \$(grep -n 'parked/t-aws' '$LOG' | head -1 | cut -d: -f1) -lt \$(grep -n start-instances '$LOG' | cut -d: -f1) ]"
+reset; ops stop.sh t-aws --dry-run >/dev/null
+check "dry-run stop writes no marker"               not_logged 's3 cp -'
+echo running > "$T/state"; reset; out="$(ops stop.sh t-gcp)"
+check "no status bucket: stop warns, still stops"   bash -c "grep -q 'no parked marker' <<<'$out' && grep -q 'instances stop' '$LOG'"
+reset; ops stop.sh t-local >/dev/null 2>&1
+check "the local node is never parked"              not_logged 'parked/'
+echo running > "$T/state"; reset; ops teardown.sh t-aws --no-archive --yes >/dev/null
+check "teardown removes the parked marker"          logged 'aws s3 rm s3://bucket/parked/t-aws.json'
+
+# --- Oracle (PROVIDER=oci) ---
+echo none > "$T/state"; reset
+out="$(ops deploy.sh t-oci --yes)"; echo "$out" | tail -3
+check "oci deploy launches the Flex shape"          logged 'compute instance launch .*--shape VM.Standard.E5.Flex --shape-config {"ocpus":16,"memoryInGBs":32}'
+check "oci deploy passes key and first-boot script" bash -c "grep -q -- '--ssh-authorized-keys-file $T/okey.pub --user-data-file' '$LOG'"
+check "oci deploy tags the cluster"                 logged '"pisot-cluster":"t-oci"'
+check "oci deploy is on demand by default"          not_logged 'preemptible-instance-config'
+check "oci deploy looks up Ubuntu 24.04 for the shape" logged 'image list .*--operating-system-version 24.04 --shape VM.Standard.E5.Flex'
+check "oci deploy plan shows vCPUs and a price"     bash -c "grep -q '16 OCPU (32 vCPU, x86_64)' <<<'$out' && grep -q '0.544/h list price (unverified' <<<'$out'"
+check "oci deploy ends working"                     grep -q 't-oci: working' <<<"$out"
+out="$(ops deploy.sh t-oci --yes)"
+check "oci deploy refuses when a node exists"       grep -q 'already exists' <<<"$out"
+reset; out="$(ops stop.sh t-oci)"
+check "oci stop drains first"                       logged 'USR1'
+check "oci stop is a soft (ACPI) stop"              logged 'instance action --instance-id ocid1.instance.test --action SOFTSTOP'
+check "oci stop reports stopped"                    grep -q 'stopped' <<<"$out"
+reset; out="$(ops start.sh t-oci)"
+check "oci start starts the instance"               logged 'action START'
+check "oci start reaches the node over ssh"         grep -q 'up to date at abc1234' <<<"$out"
+echo running > "$T/state"; reset
+out="$(ops teardown.sh t-oci --yes)"; echo "$out" | tail -2
+check "oci teardown archives through scp"           bash -c "grep -q 'scp .*ubuntu@5.6.7.8:/tmp/t-oci-' '$LOG' && ls '$T/arch'/t-oci-*.tgz >/dev/null 2>&1"
+check "oci teardown deletes the boot volume too"    logged 'instance terminate --instance-id ocid1.instance.test --preserve-boot-volume false --force'
+check "oci node with no instance reads none"        bash -c "PATH='$T/bin:$PATH' bash -c \". '$T/ops/lib.sh'; load_cluster t-oci; node_state\" | grep -qx none"
+echo none > "$T/state"
+{ cat "$T/ops/clusters/t-oci.env"; echo OCI_PREEMPTIBLE=1; } > "$T/ops/clusters/t-ocip.env"
+out="$(ops deploy.sh t-ocip --yes --dry-run)"
+check "oci preemptible needs the shared queue"      grep -q 'needs PISOT_S3_QUEUE' <<<"$out"
+echo PISOT_S3_QUEUE=s3://bucket/queue >> "$T/ops/clusters/t-ocip.env"
+out="$(ops deploy.sh t-ocip --yes --dry-run)"
+check "oci preemptible: deleted when reclaimed, half price" bash -c "grep -q 'preemptionAction' <<<'$out' && grep -q 'DELETED when reclaimed' <<<'$out' && grep -q '0.272/h' <<<'$out'"
+out="$(ops deploy.sh t-arm --yes --dry-run)"
+check "oci Arm node held by default may deploy"     bash -c "grep -q 'aarch64' <<<'$out' && grep -q 'test runs only' <<<'$out' && grep -q 'Always Free' <<<'$out'"
+check "oci Arm counts cores, not vCPU pairs"        grep -q '2 OCPU (2 vCPU, aarch64)' <<<"$out"
+echo PISOT_HOLD=0 >> "$T/ops/clusters/t-arm.env"
+out="$(ops deploy.sh t-arm --yes --dry-run)"
+check "oci Arm refuses proof work"                  grep -q 'parity test first' <<<"$out"
+echo PISOT_MODE=speculative >> "$T/ops/clusters/t-arm.env"; echo PISOT_TEST_ABOUT=eA== >> "$T/ops/clusters/t-arm.env"
+out="$(ops deploy.sh t-arm --yes --dry-run)"
+check "oci Arm allows a test run"                   bash -c "! grep -q 'parity test first' <<<'$out' && grep -q 'compute instance launch' <<<'$out'"
+printf 'AKIAOCITEST0000000 secretoci\n' > "$T/ocikey"
+oci_ud() { PATH="$T/bin:$PATH" bash -c ". '$T/ops/lib.sh'; load_cluster t-oci; make_userdata"; }
+check "oci user-data has no AWS key unless asked"   bash -c "$(declare -f oci_ud); T='$T'; ! oci_ud | grep -q AWS_ACCESS_KEY_ID"
+printf 'OCI_AWS_CREDENTIALS_FILE=%s\nOCI_AWS_REGION=us-east-1\n' "$T/ocikey" >> "$T/ops/clusters/t-oci.env"
+check "oci user-data carries the AWS key when configured" bash -c "$(declare -f oci_ud); T='$T'; oci_ud | grep -q '^AWS_ACCESS_KEY_ID=AKIAOCITEST0000000$' && oci_ud | grep -q '^AWS_DEFAULT_REGION=us-east-1$'"
+check "an unknown provider is refused"              bash -c "printf 'PROVIDER=azure\n' > '$T/ops/clusters/t-bad.env'; PATH='$T/bin:$PATH' bash '$T/ops/start.sh' t-bad 2>&1 | grep -q 'aws, gcp, oci or local'"
 
 echo; echo "passed $PASS, failed $FAIL"; [ "$FAIL" = 0 ]

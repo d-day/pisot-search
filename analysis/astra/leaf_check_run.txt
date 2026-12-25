@@ -1,0 +1,22 @@
+== python3 analysis/astra/leaf_check.py
+kind      t  polys  no leaf  max error of   max relative   above the  equality  not      double   no     ld_x - log|D|
+                           log disc       error of lb    margin      cases     printed  rejects  bound  min          max
+real      6    236        0     1.331e-12     1.255e-13          0         4        0        0      0   9.983e-13   1.002e-12
+real      7    233        0     1.434e-11     1.845e-12          0         4        0        0      0   9.966e-13   1.003e-12
+real      8    227        0     3.937e-11     4.615e-12          0         4        0        0      0   9.965e-13   1.003e-12
+real      9    221        0     8.049e-10     6.869e-11          0         4        0        0      0   9.964e-13   1.003e-12
+real     10    224        0     2.455e-09     1.938e-10          0         4        0        0      0   9.965e-13   1.003e-12
+real     11    219        0     2.847e-08     2.089e-09          0         4        0        0      0   9.965e-13   1.004e-12
+real     12    218        0     1.551e-07     1.288e-08          0         4        0        0      0   9.933e-13   1.006e-12
+real     13    221        0     1.208e-06     7.760e-08          0         4        0        0      0   9.933e-13   1.007e-12
+real     14    212        0     1.689e-06     1.207e-07          1         4        0        0      0   9.932e-13   1.007e-12
+real     15    219        0     2.167e-05     1.280e-06         75         4        0        1      0   9.929e-13   1.007e-12
+real     16    210        0     1.285e-04     8.030e-06        152         4        0        2      0   9.930e-13   1.007e-12
+real     17    126        0     1.439e-03     8.465e-05        120         3        0        3      0   9.930e-13   1.007e-12
+survivor 11      5        2     1.059e-10     4.397e-12          0         0        0        0      0   9.970e-13   1.002e-12
+survivor 12     27        0     6.864e-08     3.574e-09          0         0        0        0      0   9.967e-13   1.003e-12
+survivor 13   1163        0     6.270e-07     2.396e-08          0         0        0        0      0   9.965e-13   1.004e-12
+margin of the leaf test: 1e-07 (relative, on lb); allowed ld_x - log|D|: 0 to 2e-12
+"double rejects": real polynomials the double-precision test would reject (the certified bound then decides again)
+486 s
+exit 0

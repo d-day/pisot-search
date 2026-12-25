@@ -1,0 +1,511 @@
+#!/usr/bin/env python3
+"""Orchestrator watchdog: restarts preempted nodes, leaves parked ones off, and
+publishes status_orchestrator.json for the dashboard's orchestrator bar.
+
+    python3 cluster/orchestrator/watchdog.py            # loop every ORCH_CHECK_SEC
+    python3 cluster/orchestrator/watchdog.py --once     # one round, then exit
+    python3 cluster/orchestrator/watchdog.py --dry-run  # say what it would start
+
+It drives the same cluster files and provider code as cluster/ops (lib.sh), so
+AWS, GCP and Oracle nodes are handled alike. It only ever reads state and starts
+nodes: it never stops, deploys or deletes anything. Give its cloud accounts no
+more than that (docs/ORCHESTRATOR.md).
+
+Settings (environment, or KEY=value lines in ~/.config/pisot/orchestrator.env):
+  ORCH_CLUSTERS        cluster names under cluster/ops/clusters/; NAME:watch = report only
+  ORCH_CHECK_SEC       seconds between rounds (default 120)
+  ORCH_PUBLISH_SEC     seconds between status-file uploads inside a round (default 30, at least 10; 0 = once
+                       per round). Keeps the file's time and CPU line fresh between the slower checks
+  ORCH_STATUS_S3_URI   where to publish the status file (optional)
+  ORCH_HOST, ORCH_SHAPE  labels for the bar (default: hostname, none)
+  ORCH_BUDGET_USD      total budget shown on the bar (optional)
+  ORCH_PULSE_URL       pulse relay base URL (cluster/relay): with ORCH_PULSE_TOKEN, a small pulse goes
+                       out every second, so the dashboard's orchestrator dot beats like a node's
+  ORCH_PULSE_TOKEN     the relay's node token; keep it in the env file (chmod 600), never in git
+  NTFY_TOPIC           alerts: budget cap, repeated failed starts, unreadable markers
+
+A stopped node is started again only when all of these hold:
+  * it is not parked (stop.sh or test.sh end wrote s3://<bucket>/parked/<cluster>.json);
+  * its status feed can be read, and says it neither finished nor hit 95% of its budget;
+  * its feed is not a test run (a test node powers itself off when the test is over).
+Anything unreadable means "do not start" for this round: a wrong start costs money,
+a skipped one only waits for the next round.
+"""
+import argparse
+import collections
+import gzip
+import json
+import os
+import threading
+import socket
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+OPS = os.environ.get('PISOT_OPS_DIR') or os.path.join(REPO, 'cluster', 'ops')
+CONF = os.environ.get('PISOT_ORCH_ENV') or os.path.expanduser('~/.config/pisot/orchestrator.env')
+PIPELINE = os.path.join(REPO, 'muse-resume', 'pipeline')
+FAILS_BEFORE_ALERT = 3
+BUDGET_FRACTION = 0.95
+PULSE_EVERY_SEC = 1.0
+PUBLISH_EVERY_SEC = 30      # default for ORCH_PUBLISH_SEC
+PUBLISH_MIN_SEC = 10        # the least it may be set to (0 turns it off)
+PULSE_LOG_EVERY_SEC = 300
+CPU_SAMPLE_SEC = 1.0        # this machine's CPU, one reading a second (the dashboard bar's sparkline)
+CPU_KEEP = 120              # readings kept for the status file: the last two minutes
+
+
+def log(msg):
+    print(f"[{time.strftime('%H:%M:%SZ', time.gmtime())}] {msg}", flush=True)
+
+
+def load_conf(path=CONF):
+    """KEY=value lines (no shell): the file only names clusters and labels."""
+    conf = {}
+    if os.path.exists(path):
+        with open(path) as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith('#') and '=' in line:
+                    k, v = line.split('=', 1)
+                    conf[k.strip()] = v.strip().strip('"').strip("'")
+    for k, v in os.environ.items():
+        if k.startswith('ORCH_') or k in ('NTFY_TOPIC', 'OCI_AUTH'):
+            conf[k] = v
+    return conf
+
+
+def read_cpu_times(path='/proc/stat'):
+    """(busy, total) jiffies of the whole machine from /proc/stat, or None where there is none (not Linux)."""
+    try:
+        with open(path) as f:
+            parts = f.readline().split()
+        vals = [int(x) for x in parts[1:9]]     # user nice system idle iowait irq softirq steal
+    except (OSError, ValueError):
+        return None
+    if not parts or parts[0] != 'cpu' or len(vals) < 5:
+        return None
+    return sum(vals) - vals[3] - vals[4], sum(vals)
+
+
+def cpu_pct(prev, cur):
+    """Busy share between two readings, 0 to 100 with one decimal; None when there is nothing to compare."""
+    if not prev or not cur or cur[1] <= prev[1]:
+        return None
+    return round(max(0.0, min(100.0, 100.0 * (cur[0] - prev[0]) / (cur[1] - prev[1]))), 1)
+
+
+def ops(cluster, script, dry_run=False, timeout=180):
+    """Run a snippet with cluster/ops/lib.sh loaded for one cluster. Returns (rc, stdout)."""
+    env = dict(os.environ, DRY_RUN='1' if dry_run else '0')
+    cmd = ['bash', '-c', f'. "$1/lib.sh"; load_cluster "$2"; {script}', '_', OPS, cluster]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 124, ''
+    if r.returncode and r.stderr.strip():
+        log(f'{cluster}: {r.stderr.strip().splitlines()[-1]}')
+    return r.returncode, r.stdout
+
+
+def cluster_info(cluster):
+    rc, out = ops(cluster, 'printf "%s\\n" "$PROVIDER" "${PISOT_STATUS_S3_URI:-}" "${PISOT_BUDGET_USD:-0}"')
+    if rc:
+        return None
+    provider, status, budget = (out.splitlines() + ['', '', ''])[:3]
+    try:
+        budget = float(budget or 0)
+    except ValueError:
+        budget = 0.0
+    return {'provider': provider, 'status_uri': status, 'budget': budget}
+
+
+def s3_read(uri):
+    """('ok', bytes) | ('missing', None) | ('error', message). Uses the aws CLI's credentials."""
+    try:
+        r = subprocess.run(['aws', 's3', 'cp', uri, '-', '--only-show-errors'],
+                           capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 'error', str(exc)
+    if r.returncode == 0:
+        return 'ok', r.stdout
+    err = r.stderr.decode('utf-8', 'replace')
+    if '(404)' in err or 'does not exist' in err or 'NoSuchKey' in err:
+        return 'missing', None
+    return 'error', (err.strip().splitlines() or ['aws s3 cp failed'])[-1]
+
+
+def parse_json(raw):
+    if raw[:2] == b'\x1f\x8b':          # status files are uploaded gzipped
+        raw = gzip.decompress(raw)
+    return json.loads(raw.decode('utf-8'))
+
+
+def parked_uri(status_uri, cluster):
+    bucket = status_uri[len('s3://'):].split('/', 1)[0]
+    return f's3://{bucket}/parked/{cluster}.json'
+
+
+def feed_verdict(feed, budget):
+    """Why a stopped node should stay off, or None to start it."""
+    usd = float(feed.get('cum_usd', feed.get('est_usd', 0.0)) or 0.0)
+    if budget > 0 and usd >= budget * BUDGET_FRACTION:
+        return f'budget ${usd:.2f} of ${budget:.2f}'
+    run = feed.get('test_run')
+    if isinstance(run, dict) and run.get('id'):
+        return f"test run {run['id']} (a test node powers itself off)"
+    active = feed.get('active_tasks', [])
+    done = int(feed.get('completed_tasks', 0) or 0)
+    if isinstance(active, list) and not active and done > 0:
+        return f'finished ({done} tasks)'
+    return None
+
+
+def publish_every(value, every):
+    """Seconds between status uploads inside a round: ORCH_PUBLISH_SEC, or 0 for "once per round".
+    Empty or unreadable means the default; below PUBLISH_MIN_SEC means the minimum; 0, or a value that
+    reaches the round length, means off."""
+    try:
+        n = PUBLISH_EVERY_SEC if value in (None, '') else int(value)
+    except ValueError:
+        n = PUBLISH_EVERY_SEC
+    if n <= 0:
+        return 0
+    n = max(PUBLISH_MIN_SEC, n)
+    return n if n < every else 0
+
+
+class Watchdog:
+    def __init__(self, conf, dry_run=False):
+        self.conf, self.dry_run = conf, dry_run
+        self.clusters = []
+        for item in conf.get('ORCH_CLUSTERS', '').split():
+            name, _, mode = item.partition(':')
+            self.clusters.append((name, mode or 'restart'))
+        self.every = max(30, int(conf.get('ORCH_CHECK_SEC', '120') or 120))
+        self.publish_every = publish_every(conf.get('ORCH_PUBLISH_SEC'), self.every)
+        self.republished = 0
+        self.fails, self.alerted, self.alerts = {}, set(), []
+        self.started_ts = int(time.time())
+        self.last_check_ts = None
+        self.cpu_reader = read_cpu_times
+        self.cpu_prev = None
+        self.cpu_lock = threading.Lock()
+        self.cpu_pct = None
+        self.cpu_hist = collections.deque(maxlen=CPU_KEEP)
+        self.cpu_hist_ms = None
+        self.cpu_stop = None
+        self.cpu_thread = None
+        self.pulse = None            # a PulseSender (or any object with submit/close) while pulses are on
+        self.pulse_feed = None
+        self.pulse_url = None        # the dashboard's read-only relay address, advertised in the status file
+        self.pulse_stop = None
+        self.pulse_thread = None
+        self.state = 'running'
+
+    def notify(self, title, body, key=None):
+        """One alert per key until it clears. Kept for the bar either way."""
+        self.alerts.append(f'{title}: {body}')
+        if key is not None:
+            if key in self.alerted:
+                return
+            self.alerted.add(key)
+        topic = self.conf.get('NTFY_TOPIC', '')
+        log(f'ALERT {title}: {body}')
+        if not topic or self.dry_run:
+            return
+        try:
+            req = urllib.request.Request('https://ntfy.sh/' + urllib.parse.quote(topic), data=body.encode(),
+                                         headers={'Title': title}, method='POST')
+            urllib.request.urlopen(req, timeout=15).read()
+        except Exception as exc:  # an alert that cannot be sent must not stop the watchdog
+            log(f'ntfy failed: {exc}')
+
+    def check(self, name, mode):
+        """One cluster: returns its row for the status file."""
+        row = {'name': name, 'mode': mode}
+        info = cluster_info(name)
+        if info is None:
+            row.update(provider='?', state='unknown', note='cluster file unreadable')
+            self.notify('Orchestrator: bad cluster file', f'{name}: cannot load clusters/{name}.env', key=('conf', name))
+            return row
+        row['provider'] = info['provider']
+        rc, out = ops(name, 'node_state')
+        state = out.strip() if rc == 0 else 'unknown'
+        row['state'] = state
+        feed = None
+        if info['status_uri']:
+            kind, raw = s3_read(info['status_uri'])
+            if kind == 'ok':
+                try:
+                    feed = parse_json(raw)
+                    row['spend_usd'] = round(float(feed.get('cum_usd', feed.get('est_usd', 0)) or 0), 4)
+                except (ValueError, OSError):
+                    feed = None
+            kind, raw = s3_read(parked_uri(info['status_uri'], name))
+            if kind == 'ok':
+                try:
+                    row['hold'] = parse_json(raw).get('reason') or 'parked'
+                except (ValueError, OSError):
+                    row['hold'] = 'parked'
+            elif kind == 'error':
+                row['hold'] = None
+                row['note'] = f'parked marker unreadable: {raw}'
+        if state != 'stopped' or mode != 'restart':
+            if state in ('running', 'pending'):
+                self.fails[name] = 0
+                self.alerted.discard(('start', name))
+            return row
+        # A stopped node: start it only when nothing says to leave it off.
+        if not info['status_uri']:
+            row['note'] = 'no status feed: watch only'
+            return row
+        if row.get('hold'):
+            return row
+        if 'note' in row:
+            self.notify('Orchestrator: cannot read markers', f"{name}: {row['note']}; not starting it",
+                        key=('marker', name))
+            return row
+        if feed is None:
+            row['note'] = 'status feed unreadable; not starting it'
+            self.notify('Orchestrator: feed unreadable', f'{name}: {row["note"]}', key=('feed', name))
+            return row
+        why = feed_verdict(feed, info['budget'])
+        if why:
+            row['note'] = why
+            if why.startswith('budget'):
+                self.notify(f'Orchestrator: budget cap ({name})', f'{name} stays off: {why}', key=('budget', name))
+            return row
+        log(f'{name}: stopped, not parked, work left: starting it')
+        rc, _ = ops(name, 'node_start', dry_run=self.dry_run, timeout=300)
+        if rc == 0:
+            row['state'] = 'pending'
+            row['note'] = 'started by the watchdog' + (' (dry run)' if self.dry_run else '')
+            self.fails[name] = 0
+        else:
+            self.fails[name] = self.fails.get(name, 0) + 1
+            row['note'] = f'start failed ({self.fails[name]} in a row)'
+            if self.fails[name] >= FAILS_BEFORE_ALERT:
+                self.notify(f'Orchestrator: start failed ({name})', f'{name}: {self.fails[name]} failed starts in a row',
+                            key=('start', name))
+        return row
+
+    def status(self, rows, state='running'):
+        spend = sum(r.get('spend_usd', 0) for r in rows)
+        doc = {
+            'updated_ts': int(time.time()),
+            'host': self.conf.get('ORCH_HOST') or socket.gethostname(),
+            'shape': self.conf.get('ORCH_SHAPE', ''),
+            'check_interval_sec': self.every,
+            'watchdog': {'state': state, 'last_check_ts': self.last_check_ts, 'started_ts': self.started_ts},
+            'nodes': rows,
+            'spend_usd': round(spend, 2),
+            'alerts': self.alerts[-10:],
+        }
+        if self.conf.get('ORCH_BUDGET_USD'):
+            doc['budget_usd'] = float(self.conf['ORCH_BUDGET_USD'])
+        doc.update(self.cpu_fields(full=True))
+        if self.publish_every:
+            doc['publish_every_sec'] = self.publish_every
+            doc['republished'] = self.republished
+        if self.pulse is not None:
+            # Lets the dashboard find the relay when no node feed is up, and shows the sender's health.
+            doc['pulse_url'] = self.pulse_url
+            doc['pulse'] = {'feed': self.pulse_feed, 'sent': getattr(self.pulse, 'sent', 0),
+                            'failures': getattr(self.pulse, 'failures', 0)}
+        return doc
+
+    # ---- pulse (the heartbeat the dashboard's orchestrator dot follows) -------------------------
+    def pulse_payload(self, now=None):
+        """The per-second pulse: only what changes every second, merged over the status file by the page.
+        It proves the process is up; `watchdog.last_check_ts` says whether the check loop still turns."""
+        now = time.time() if now is None else now
+        p = {'v': 1, 'kind': 'pulse', 'feed': self.pulse_feed,
+             'updated_ts': int(now), 'updated_ms': int(now * 1000),
+             'publish_interval_sec': PULSE_EVERY_SEC, 'publish_period_sec': PULSE_EVERY_SEC,
+             'watchdog': {'state': self.state, 'last_check_ts': self.last_check_ts,
+                          'started_ts': self.started_ts}}
+        p.update(self.cpu_fields())
+        return p
+
+    # ---- this machine's CPU (the dashboard bar's sparkline) -------------------------------------
+    def sample_cpu(self, now=None):
+        """One reading. The first only sets the baseline. Returns the busy percent, or None."""
+        cur = self.cpu_reader()
+        pct = cpu_pct(self.cpu_prev, cur)
+        self.cpu_prev = cur
+        if pct is None:
+            return None
+        now = time.time() if now is None else now
+        with self.cpu_lock:
+            self.cpu_pct, self.cpu_hist_ms = pct, int(now * 1000)
+            self.cpu_hist.append(pct)
+        return pct
+
+    def cpu_fields(self, full=False):
+        """The latest reading (every pulse), and with full=True the last two minutes for the status file.
+        Empty where the machine has no /proc/stat, so the bar falls back to its text."""
+        with self.cpu_lock:
+            if self.cpu_pct is None:
+                return {}
+            out = {'cpu_pct': self.cpu_pct}
+            if full:
+                out.update({'cpu_hist': list(self.cpu_hist), 'cpu_hist_ms': self.cpu_hist_ms,
+                            'cpu_step_sec': CPU_SAMPLE_SEC})
+            return out
+
+    def start_cpu(self):
+        if self.cpu_reader() is None:
+            log('cpu sparkline off: no /proc/stat here')
+            return False
+        self.cpu_stop = threading.Event()
+        self.cpu_thread = threading.Thread(target=self._cpu_loop, daemon=True, name='orch-cpu')
+        self.cpu_thread.start()
+        return True
+
+    def _cpu_loop(self):
+        while not self.cpu_stop.wait(CPU_SAMPLE_SEC):
+            try:
+                self.sample_cpu()
+            except Exception as exc:                     # this thread must not die
+                log(f'cpu sample error (will retry): {exc!r}')
+
+    def stop_cpu(self):
+        if self.cpu_stop is not None:
+            self.cpu_stop.set()
+            self.cpu_thread.join(timeout=3)
+
+    def start_pulse(self, sender=None):
+        """Off unless ORCH_PULSE_URL and ORCH_PULSE_TOKEN are both set (or a sender is given, for tests).
+        Never raises: a bad relay setting costs the pulse, not the watchdog."""
+        if self.dry_run:
+            return False
+        url = self.conf.get('ORCH_PULSE_URL', '').strip()
+        token = self.conf.get('ORCH_PULSE_TOKEN', '').strip()
+        uri = self.conf.get('ORCH_STATUS_S3_URI', '')
+        name = uri.rstrip('/').rsplit('/', 1)[-1] if uri else ''
+        name = name[:-5] if name.endswith('.json') else name
+        self.pulse_feed = ''.join(c if (c.isalnum() or c in '_.-') else '_' for c in name)[:64] or 'status_orchestrator'
+        if sender is None:
+            if not url:
+                return False
+            if not token:
+                log('pulse relay disabled: ORCH_PULSE_TOKEN is not set')
+                return False
+            try:
+                if PIPELINE not in sys.path:
+                    sys.path.insert(0, PIPELINE)
+                from watch_status import PulseSender    # standard library only, like this file
+                sender = PulseSender(url, token, self.pulse_feed)
+                self.pulse_url = PulseSender.viewer_url(url)
+            except Exception as exc:
+                log(f'pulse relay disabled: {type(exc).__name__}: {exc}')
+                return False
+        self.pulse = sender
+        self.pulse_stop = threading.Event()
+        self.pulse_thread = threading.Thread(target=self._pulse_loop, daemon=True, name='orch-pulse')
+        self.pulse_thread.start()
+        log(f'pulse relay on: feed {self.pulse_feed}, one pulse a second')
+        return True
+
+    def _pulse_loop(self):
+        last_log = time.monotonic()
+        while not self.pulse_stop.wait(PULSE_EVERY_SEC):
+            try:
+                self.pulse.submit(json.dumps(self.pulse_payload(), separators=(',', ':')))
+            except Exception as exc:                     # this thread must not die
+                log(f'pulse submit error (will retry): {exc!r}')
+            if time.monotonic() - last_log >= PULSE_LOG_EVERY_SEC:
+                last_log = time.monotonic()
+                log(f'pulse relay: sent {getattr(self.pulse, "sent", "?")}, failures {getattr(self.pulse, "failures", "?")}')
+
+    def stop_pulse(self):
+        if self.pulse_stop is not None:
+            self.pulse_stop.set()
+            self.pulse_thread.join(timeout=3)
+        if self.pulse is not None and hasattr(self.pulse, 'close'):
+            try:
+                self.pulse.close()
+            except Exception:
+                pass
+
+    def publish(self, doc):
+        uri = self.conf.get('ORCH_STATUS_S3_URI', '')
+        local = os.path.expanduser(self.conf.get('ORCH_STATUS_FILE', '~/.cache/pisot/status_orchestrator.json'))
+        os.makedirs(os.path.dirname(local), exist_ok=True)
+        with open(local, 'w') as f:
+            json.dump(doc, f, indent=1)
+        if not uri or self.dry_run:
+            return
+        r = subprocess.run(['aws', 's3', 'cp', local, uri, '--content-type', 'application/json',
+                            '--cache-control', 'no-cache, max-age=0', '--only-show-errors'],
+                           capture_output=True, text=True, timeout=60)
+        if r.returncode:
+            log(f'publish failed: {r.stderr.strip()[-200:]}')
+
+    def round(self):
+        self.alerts = [a for a in self.alerts if not a.startswith('Orchestrator: ')][-10:]
+        rows = [self.check(n, m) for n, m in self.clusters]
+        self.last_check_ts = int(time.time())
+        return rows
+
+    def idle(self, rows):
+        """Wait out the rest of the round. Every publish_every seconds the status file goes up again with a fresh
+        time and CPU line, and the same rows and last_check_ts, so the dashboard sees the watchdog alive without
+        a check being claimed that did not happen. A failed upload is logged and tried again at the next one."""
+        slept = 0
+        while slept < self.every:
+            step = min(self.publish_every or self.every, self.every - slept)
+            time.sleep(step)
+            slept += step
+            if slept < self.every:      # the round's own upload follows the next check
+                try:
+                    self.publish(self.status(rows))
+                    self.republished += 1
+                except Exception as e:
+                    log(f'status upload failed: {e}')
+
+    def run(self, once=False):
+        if not self.clusters:
+            log('ORCH_CLUSTERS is empty: nothing to watch')
+        log(f'watching {len(self.clusters)} cluster(s) every {self.every}s'
+            + (' (dry run: starts nothing)' if self.dry_run else ''))
+        rows = []
+        if not once:
+            self.start_cpu()
+            self.start_pulse()
+        try:
+            while True:
+                rows = self.round()
+                self.publish(self.status(rows))
+                if once:
+                    return 0
+                self.idle(rows)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if not once:
+                self.state = 'stopped'
+                self.publish(self.status(rows, state='stopped'))
+            self.stop_pulse()
+            self.stop_cpu()
+        return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    ap.add_argument('--once', action='store_true', help='one round, then exit')
+    ap.add_argument('--dry-run', action='store_true', help='start nothing; publish nothing')
+    a = ap.parse_args(argv)
+    conf = load_conf()
+    if conf.get('OCI_AUTH'):     # read by lib.sh's oci_cli in the ops subprocesses
+        os.environ['OCI_AUTH'] = conf['OCI_AUTH']
+    return Watchdog(conf, dry_run=a.dry_run).run(once=a.once)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

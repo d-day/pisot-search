@@ -1,0 +1,285 @@
+"""Tests for the repository checks. Synthetic data only; no real identifiers."""
+import gzip, json, os, subprocess, sys, tempfile, unittest
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import check_docs, check_results, check_secrets, check_survivors
+
+FAKE_AWS_KEY = 'AKIA' + 'ABCDEFGHIJKLMNOP'           # split so this file never matches itself
+FAKE_GH = 'ghp_' + 'a' * 18 + 'B' * 18
+FAKE_INSTANCE = 'i-0' + '9a8b7c6d5e4f3a2b'
+
+
+class Secrets(unittest.TestCase):
+    def names(self, text, allow=frozenset()):
+        return [n for n, _ in check_secrets.scan_line(text, allow)]
+
+    def test_flags_keys_and_tokens(self):
+        self.assertIn('AWS access key ID', self.names(f'key = {FAKE_AWS_KEY}'))
+        self.assertIn('GitHub token', self.names(f'token: {FAKE_GH}'))
+        self.assertIn('private key block', self.names('-----BEGIN OPENSSH ' + 'PRIVATE KEY-----'))
+        self.assertIn('Anthropic/OpenAI API key', self.names('sk-ant-' + 'x' * 40))
+
+    def test_instance_ids_and_placeholders(self):
+        self.assertIn('EC2 instance ID', self.names(f'AWS_NODE_ID={FAKE_INSTANCE}'))
+        for ph in ('i-0123456789abcdef0', 'i-' + '0' * 17, 'i-' + 'f' * 17):
+            self.assertEqual(self.names(f'AWS_NODE_ID={ph}'), [], ph)
+
+    def test_disk_ids_and_placeholders(self):
+        # Built from parts so this file does not hold anything that looks like a real id.
+        snap, vol = 'snap' + '-' + '0a1b2c3d4e5f60718', 'vol' + '-' + '0a1b2c3d4e5f60718'
+        ocid = 'ocid1.' + 'bootvolume.oc1.iad.' + 'a' * 30
+        self.assertIn('EBS snapshot or volume ID', self.names(f'keep {snap} until'))
+        self.assertIn('EBS snapshot or volume ID', self.names(f'volume: {vol}'))
+        self.assertIn('Oracle resource ID (OCID)', self.names(f'disk {ocid}'))
+        for ph in ('snap-0123456789abcdef0', 'vol-' + '0' * 17, 'snap-' + 'f' * 17):
+            self.assertEqual(self.names(f'id={ph}'), [], ph)
+        self.assertEqual(self.names('ocid1.tenancy.oc1..aaaaaaaaexampleexampleexample'), [])   # placeholder
+        self.assertEqual(self.names('alias aws-e1-unwind, 30 GB'), [])      # aliases are fine
+
+    def test_disk_id_file_is_never_committable(self):
+        self.assertTrue(check_secrets.forbidden('docs/disk_ids.local.json'))
+
+    def test_account_ids_only_in_context(self):
+        acct = '1' + '2' * 11
+        self.assertIn('AWS account ID', self.names(f'arn:aws:iam::{acct}:role/x'))
+        self.assertIn('AWS account ID', self.names(f'https://bucket-{acct}.s3.us-east-2.amazonaws.com/a'))
+        self.assertEqual(self.names(f'nodes_total={acct}'), [])     # big numbers are not IDs
+
+    def test_ntfy_literal_vs_variable(self):
+        self.assertIn('ntfy topic', self.names('curl https://ntfy' + '.sh/my-private-topic'))
+        self.assertIn('ntfy topic', self.names('NTFY_' + 'TOPIC="${NTFY_TOPIC:-mytopic}"'))
+        self.assertEqual(self.names("url='https://ntfy.sh/'+sys.argv[1]"), [])
+        self.assertEqual(self.names('NTFY_TOPIC=$NTFY_TOPIC'), [])
+
+    def test_allowlist_by_hash(self):
+        s = '-' + '3' * 12 + '.s3.'
+        self.assertEqual(self.names(f'https://b{s}x', {check_secrets.sha(s)}), [])
+
+    def test_forbidden_files(self):
+        self.assertTrue(check_secrets.forbidden('cluster/ops/clusters/aws-east1.env'))
+        self.assertFalse(check_secrets.forbidden('cluster/ops/clusters/aws-east1.env.example'))
+        self.assertTrue(check_secrets.forbidden('keys/node.pem'))
+
+
+def row(case='B', t=12, delta=1, L=4, surv=((2, -3, 1),), **extra):
+    r = {'case': case, 't': t, 'delta': delta, 'L': L, 'Q_count': len(surv),
+         'survivors': [{'Q': list(q)} for q in surv]}
+    r.update(extra)
+    return json.dumps(r)
+
+
+class Results(unittest.TestCase):
+    def test_clean_ledger(self):
+        rows, problems = check_results.parse('\n'.join([row(L=4), row(L=5)]) + '\n')
+        self.assertEqual(problems, [])
+        self.assertEqual(len(rows), 2)
+
+    def test_hand_edit_and_duplicates(self):
+        hand = row().replace(', ', ',', 1)
+        _, problems = check_results.parse('\n'.join([hand, row(L=5), row(L=5)]))
+        msgs = ' '.join(m for _, m in problems)
+        self.assertIn('json.dumps', msgs)
+        self.assertIn('duplicate task', msgs)
+
+    def test_removed_row_and_changed_survivors(self):
+        base, _ = check_results.parse('\n'.join([row(L=4), row(L=5)]))
+        head, _ = check_results.parse(row(L=4, surv=((9, 9),)))
+        errors, _ = check_results.compare(base, head)
+        msgs = ' '.join(m for _, m in errors)
+        self.assertIn('removed', msgs)
+        self.assertIn('survivor set', msgs)
+
+    def test_appended_rows_and_metadata_changes_pass(self):
+        base, _ = check_results.parse(row(L=4))
+        head, _ = check_results.parse('\n'.join([row(L=4, elapsed=3.0), row(L=6)]))
+        errors, notes = check_results.compare(base, head)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(notes), 1)
+
+
+def archive(text, name, root=check_results.ARCHIVE):
+    """Write one archived cell file, as cluster/ledger_archive.py does."""
+    t = name.split('_')[1]
+    path = f'{root}/t{t}/{name}.json.gz'
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'wb') as f:
+        f.write(gzip.compress(text.encode('utf-8'), mtime=0))
+    return path
+
+
+class Archive(unittest.TestCase):
+    def setUp(self):
+        self.root = os.path.join(tempfile.mkdtemp(), 'ledger')
+
+    def msgs(self, head=()):
+        rows, _ = check_results.parse('\n'.join(head))
+        problems, _ = check_results.check_archive(rows, self.root)
+        return ' '.join(m for _, m in problems)
+
+    def test_good_cell_passes(self):
+        archive(row(L=5) + '\n', 'B_12_d1_L5', self.root)
+        self.assertEqual(self.msgs([row(L=4)]), '')
+
+    def test_wrong_name_hand_edit_and_overlap(self):
+        archive(row(L=5) + '\n', 'B_12_d1_L6', self.root)                    # wrong file name
+        archive(row(L=7).replace(', ', ',', 1), 'B_12_d1_L7', self.root)     # hand edit
+        archive(row(L=4), 'B_12_d1_L4', self.root)                           # also in the main file
+        archive(row(L=8) + '\n' + row(L=9), 'B_12_d1_L8', self.root)         # two lines
+        with open(f'{self.root}/t12/B_12_d1_L9.json.gz', 'wb') as f:
+            f.write(b'not gzip')
+        m = self.msgs([row(L=4)])
+        for want in ('belongs in', 'json.dumps', 'also in', 'exactly one', 'gzip'):
+            self.assertIn(want, m)
+
+
+class Survivors(unittest.TestCase):
+    # Worked by hand. t=1, Q = 2y - 3: A = 2(z+1)^2 - 3z = 2z^2 + z + 2; delta=1 times (z+1).
+    GOOD = {0: [2, 1, 2], 1: [2, 3, 3, 2]}
+
+    def row(self, delta=0, statuses=('EMPTY',), **change):
+        s = {'Q': [2, -3], 'A_coeffs_asc': self.GOOD[delta], 'F0': 1.5, 'LB': 1.0}
+        s.update(change)
+        # d = 4 + delta. Case B at t=1, L=2 has no positive ceiling, so problems() drops that.
+        return {'case': 'B', 't': 1, 'delta': delta, 'L': 2, 'd': 4 + delta,
+                'survivors': [dict(s, lll_status=st) for st in statuses]}
+
+    def problems(self, r):
+        return [p for p in check_survivors.check_row(r)[0] if 'ceiling' not in p]
+
+    def test_hand_worked_polynomials_pass(self):
+        for delta in (0, 1):
+            self.assertEqual(self.problems(self.row(delta)), [], delta)
+        # t=2, Q = y^2 - 5y + 7: (z+1)^4 - 5z(z+1)^2 + 7z^2 = z^4 - z^3 + 3z^2 - z + 1
+        self.assertTrue(check_survivors.matches([1, -5, 7], [1, -1, 3, -1, 1], 0))
+
+    def test_any_changed_coefficient_is_caught(self):
+        A = [1, -1, 3, -1, 1]
+        for i in range(5):
+            for step in (1, -1, 10 ** 30):
+                wrong = A[:i] + [A[i] + step] + A[i + 1:]
+                self.assertFalse(check_survivors.matches([1, -5, 7], wrong, 0), (i, step))
+        self.assertFalse(check_survivors.matches([1, -5, 7], A + [0], 0))
+        self.assertIn('A_coeffs_asc', self.problems(self.row(A_coeffs_asc=[2, 2, 2]))[0])
+        self.assertIn('A_coeffs_asc', self.problems(self.row(A_coeffs_asc=None))[0])
+
+    def test_row_and_status_rules(self):
+        for change, text in (({'LB': 2.0}, 'LB'), ({'LB': float('nan')}, 'LB'), ({'F0': None}, 'LB'),
+                             ({'Q': [3, -3]}, 'leading'), ({'Q': [2, -3, 1]}, 'integers'),
+                             ({'Q': [2, -3.0]}, 'integers'),
+                             ({'pisot_solutions': [1]}, 'EMPTY with')):
+            self.assertTrue(any(text in p for p in self.problems(self.row(**change))), change)
+        self.assertIn('FOUND without', self.problems(self.row(statuses=('FOUND',)))[0])
+        self.assertIn('unknown', self.problems(self.row(statuses=('DONE',)))[0])
+        self.assertIn('degree', self.problems(dict(self.row(), d=9))[0])
+        self.assertIn('ceiling', check_survivors.check_row(dict(self.row(1), L=2))[0][0])
+        self.assertTrue(check_survivors.check_row([])[0] and check_survivors.check_row({})[0])
+
+    def test_repeats_are_notes_unless_they_disagree(self):
+        r = self.row(statuses=('EMPTY', 'EMPTY', 'BUDGET_EXCEEDED', None))
+        _, repeats, undecided = check_survivors.check_row(r)
+        self.assertEqual((self.problems(r), repeats, undecided), ([], 3, 2))
+        r = self.row(statuses=('EMPTY', None, 'FOUND'), )
+        r['survivors'][2]['pisot_solutions'] = [1]
+        self.assertEqual(self.problems(r), ['survivor 2: EMPTY in one copy of this Q, FOUND in another'])
+
+    def test_exit_codes(self):
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, 'ledger.jsonl')
+        self.assertEqual(check_survivors.main(['--ledger', p]), 1)      # nothing checked
+        good = {'case': 'B', 't': 2, 'delta': 0, 'L': 1, 'd': 6, 'survivors': [
+            {'Q': [1, -5, 7], 'A_coeffs_asc': [1, -1, 3, -1, 1], 'F0': 1.5, 'LB': 1.0,
+             'lll_status': 'EMPTY'}]}
+        for text, code in ((json.dumps(good) + '\n', 0), (json.dumps(good) + '\n{"case"\n', 1),
+                           (json.dumps(dict(good, d=7)) + '\n', 1)):
+            with open(p, 'w', encoding='utf-8') as f:
+                f.write(text)
+            self.assertEqual(check_survivors.main(['--ledger', p]), code, text)
+
+
+class Docs(unittest.TestCase):
+    def write(self, text, name='doc.md'):
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, name)
+        open(p, 'w', encoding='utf-8').write(text)
+        return p
+
+    def test_long_paragraph_warns(self):
+        long = ' '.join(['One sentence here.'] * 4)
+        self.assertEqual(len(check_docs.check_file(self.write(long + '\n'))), 1)
+
+    def test_lists_code_tables_maths_skipped(self):
+        long = ' '.join(['word'] * 80)
+        text = f'- {long}\n\n| {long} |\n\n```\n{long}\n```\n\n$$\n{long}\n$$\n\n# {long}\n'
+        self.assertEqual(check_docs.check_file(self.write(text)), [])
+
+    def test_abbreviations_and_decimals_not_sentences(self):
+        s, _ = check_docs.measure('Use e.g. v0.8 and 1.5 s, i.e. fast. Then stop.')
+        self.assertEqual(s, 2)
+
+    def test_opt_out_and_exempt_paths(self):
+        long = ' '.join(['One sentence here.'] * 4)
+        self.assertEqual(check_docs.check_file(self.write(check_docs.OFF + '\n\n' + long)), [])
+        self.assertTrue(check_docs.exempt('certificates/old.md'))
+        self.assertFalse(check_docs.exempt('docs/NEW.md'))
+
+
+@unittest.skipUnless(subprocess.run(['git', '--version'], capture_output=True).returncode == 0, 'needs git')
+class EndToEnd(unittest.TestCase):
+    """Run the scanners against a throwaway git repository."""
+    def setUp(self):
+        self.old = os.getcwd()
+        self.d = tempfile.mkdtemp()
+        os.chdir(self.d)
+        for c in (['init', '-q', '-b', 'main'], ['config', 'user.email', 't@example.invalid'],
+                  ['config', 'user.name', 't']):
+            subprocess.run(['git', *c], check=True)
+        os.makedirs('muse-resume/pipeline')
+        open(check_results.PATH, 'w').write(row(L=4) + '\n')
+        open('notes.md', 'w').write('Short.\n')
+        self.commit('base')
+
+    def tearDown(self):
+        os.chdir(self.old)
+
+    def commit(self, msg):
+        subprocess.run(['git', 'add', '-A'], check=True)
+        subprocess.run(['git', 'commit', '-q', '-m', msg], check=True)
+
+    def test_clean_change_passes(self):
+        open('notes.md', 'a').write('\nAnother short line.\n')
+        with open(check_results.PATH, 'a') as f:
+            f.write(row(L=5) + '\n')
+        self.commit('ok')
+        self.assertEqual(check_secrets.main(['--base', 'HEAD~1']), 0)
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 0)
+        self.assertEqual(check_docs.main(['--base', 'HEAD~1']), 0)
+
+    def test_secret_and_lost_row_fail(self):
+        open('notes.md', 'a').write(f'\nkey {FAKE_AWS_KEY}\n')
+        open(check_results.PATH, 'w').write(row(L=5) + '\n')
+        self.commit('bad')
+        self.assertEqual(check_secrets.main(['--base', 'HEAD~1']), 1)
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 1)
+
+    def test_archived_cell_may_be_added_never_changed(self):
+        archive(row(L=5) + '\n', 'B_12_d1_L5')
+        self.commit('archive a cell')
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 0)
+        self.assertEqual(check_survivors.main([]), 1)   # synthetic rows have no A, LB: checked
+        archive(row(L=5, surv=((9, 9),)) + '\n', 'B_12_d1_L5')
+        self.commit('change it')
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 1)
+        subprocess.run(['git', 'rm', '-q', '-r', check_results.ARCHIVE], check=True)
+        self.commit('remove it')
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 1)
+
+    def test_old_secret_not_reported_as_new(self):
+        open('old.sh', 'w').write(f'ID={FAKE_INSTANCE}\n')
+        self.commit('old')
+        open('notes.md', 'a').write('\nUnrelated.\n')
+        self.commit('new')
+        self.assertEqual(check_secrets.main(['--base', 'HEAD~1']), 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

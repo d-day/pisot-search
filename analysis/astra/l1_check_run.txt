@@ -1,0 +1,51 @@
+== python3 analysis/astra/l1_check.py formulas
+72 indices have phi(m) <= 36; the largest is 126
+|disc Phi_m| formula equals the exact integer discriminant for all of them
+|Res(Phi_a, Phi_b)| formula equals the computed resultant for all 2556 pairs
+
+real	0m1.781s
+user	0m1.688s
+sys	0m0.024s
+exit 0
+== python3 analysis/astra/l1_check.py sieve --trace3
+trace -1, degree <= 16: 20 index sets in case A and 125 in case B have positive mass, as in the note
+  145 sets listed again and tested: 1 not excluded, 0 where the two tests disagree
+  not excluded: case A, degree 16, indices [2, 3, 5, 7]
+  so no L = 1 denominator of trace -1 exists below degree 16
+trace -2, degree <= 38: 2746 index sets in case A and 13339 in case B have positive mass, as in the note
+  16085 sets listed again and tested: 1 not excluded, 0 where the two tests disagree
+  not excluded: case A, degree 38, indices [2, 3, 5, 7, 11, 13]
+  so no L = 1 denominator of trace -2 exists below degree 38
+trace -3, degree <= 72: 503795 index sets in case A and 2190272 in case B have positive mass, as in the note
+
+real	0m9.535s
+user	0m9.408s
+sys	0m0.032s
+exit 0
+== python3 analysis/astra/l1_check.py premises
+    1060  Pisot unit polynomials with L = 1
+     528    case A
+     532    case B
+       5  trace < 0
+    1055  trace >= 0
+       0  FAILED
+    1159  components
+     121  components of mass exactly 1
+      99  components that must be even
+      85    of those, mass exactly 2
+orbit mass / its bound: min 1 over 3361 orbits, within 1e-9 of 1 in 582
+mass floor from the sieve equals the true total mass in 118 of 1060 polynomials
+
+real	6m21.239s
+user	6m20.775s
+sys	0m0.238s
+exit 0
+== python3 cyclo2.py (from docs/ASTRA-Round-2.zip, unchanged)
+1 16 Counter({'B': 125, 'A': 20}) 1 [('A', 16, [2, 3, 5, 7])]
+2 38 Counter({'B': 13339, 'A': 2746}) 1 [('A', 38, [2, 3, 5, 7, 11, 13])]
+3 72 Counter({'B': 2190272, 'A': 503795}) 1 [('A', 72, [2, 3, 5, 7, 11, 13, 17, 19])]
+
+real	0m34.687s
+user	0m34.652s
+sys	0m0.012s
+exit 0

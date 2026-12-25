@@ -1,0 +1,504 @@
+"""Hand-written records of the exclusion library: what the repository's tables cannot say.
+
+Cells and thresholds are read from files by build_library.py.  What lives here is the part a table
+cannot hold: dates, authors, review states and plain-English descriptions, each taken from the
+document named in `source`, `review` or `history`.  Nothing here is a new judgement.
+
+Three kinds of entry:
+
+  EVENTS    a block of the search is excluded (a proof, a claim or a proposal).  Squares on the map.
+  PROGRESS  work aimed at excluding blocks that has not produced an exclusion yet.  Squares on the map.
+  CUTS      prunes inside the search tree or on survivors.  They have no square of their own; the
+            `footprint` says which squares they act on.
+"""
+
+GH = 'https://github.com/d-day/pisot-search'
+BLOB = GH + '/blob/main/'
+PLAN = GH + '/blob/docs/t14-t15-multinode-plan/docs/T14_T15_MULTINODE_PLAN.md'
+
+# Strongest first.  A block that two exclusions cover shows the better-supported one.
+STATUS = {
+    'reviewed': {'rank': 4, 'color': '#38bdf8', 'label': 'Certified, reviewed once',
+                 'text': 'Exact certificates, machine-checked, and one reviewer found no gap. '
+                         'A second reviewer from another model is still wanted.'},
+    'certified': {'rank': 3, 'color': '#fbbf24', 'label': 'Certified, not reviewed',
+                  'text': 'Exact certificates, machine-checked. Nobody but the author has read the argument.'},
+    'proposed': {'rank': 2, 'color': '#c084fc', 'label': 'Proposed',
+                 'text': 'Certificates exist and a checker accepted them. No worker skips these blocks, '
+                         'and no cap table lists them.'},
+    'unproven': {'rank': 1, 'color': '#fb923c', 'label': 'Claimed, unproven',
+                 'text': 'A claimed cap that no proof in this repository supports.'},
+    'scope': {'rank': 0, 'color': '#64748b', 'label': 'Outside the search',
+              'text': 'Not a theorem: the search is defined to stop here.'},
+}
+
+# Work in progress is drawn as stripes or dots over a square, never as a solid fill:
+# nothing here excludes anything yet.
+PROGRESS_STATUS = {
+    'partial': {'color': '#f472b6', 'label': 'Partly closed',
+                'text': 'Some first coefficients of the block are excluded by checked certificates; others are open.'},
+    'ran': {'color': '#e2e8f0', 'label': 'Ran and checked, no claim yet',
+            'text': 'A search ran on this block and its certificates passed a checker. '
+                    'No claim "this block is empty" has been built from them.'},
+    'prepared': {'color': '#94a3b8', 'label': 'Prepared, not run',
+                 'text': 'The block is named in a job file. No run is recorded.'},
+}
+
+# What a reader should take from a cut's review state.
+CUT_STATUS = {
+    'reviewed': {'color': '#38bdf8', 'label': 'Reviewed, no gap found',
+                 'text': 'Fable reviewed it and found no gap. A second reviewer from another model is still wanted.'},
+    'unreviewed': {'color': '#fbbf24', 'label': 'Not reviewed',
+                   'text': 'On the review list; nobody but its author has checked it.'},
+    'gap': {'color': '#fb923c', 'label': 'Gap found',
+            'text': 'A review found a gap. A fix exists or is in progress; some consequences are still open.'},
+    'off': {'color': '#c084fc', 'label': 'Off: proposed or experimental',
+            'text': 'Not used by the proof search.'},
+    'unlisted': {'color': '#94a3b8', 'label': 'Not on the review list',
+                 'text': 'Used by the search, but docs/FABLE_REVIEW.md has no item for it and the repository records no review.'},
+}
+
+EVENTS = [
+    {
+        'id': 'range-d37', 'date': '2026-12-19', 'status': 'scope', 'wired': True,
+        'title': 'Degrees above 37 are not searched',
+        'who': 'Project definition',
+        'plain': 'The search proves that nothing of degree 37 or less beats the known degree-38 example. '
+                 'Case A with delta 1 at t = 17 has degree 38, so the whole quadrant is out of range.',
+        'where': 'degree_d(case, t, delta) > d_max in worker.py',
+        'source': [('commit 70ded57', GH + '/commit/70ded57')],
+        'check': None, 'review': 'Not a claim to review.',
+        'history': [('2026-12-19', 'In the first commit.')],
+    },
+    {
+        'id': 'l1-unique', 'date': '2026-12-19', 'status': 'reviewed', 'wired': True,
+        'title': 'L = 1 needs no search',
+        'who': 'ASTRA (PR #5, Round 2 section 3)',
+        'plain': 'Every monic unit denominator is covered by an exact cyclotomic sieve, '
+                 'so the leading coefficient L = 1 is never enumerated. '
+                 'This is the column left of the grid (the grid starts at L = 2), at every t.',
+        'where': 'worker.py searches L from 2',
+        'outside_grid': 'L = 1, every t',
+        'source': [('docs/ASTRA-Round-2.md', BLOB + 'docs/ASTRA-Round-2.md'),
+                   ('commit 0fcb70d', GH + '/commit/0fcb70d')],
+        'check': 'python3 analysis/astra/l1_check.py formulas (then sieve, then premises)',
+        'review': 'Reviewed 2026-12-22 by Fable, no gap found (item A.4). '
+                  'For trace -2 up to degree 37 the sieve alone is enough.',
+        'history': [('2026-12-19', 'ASTRA Round 2 proofs added.'),
+                    ('2026-12-22', 'Fable review, no gap: docs/reviews/A4_L1_uniqueness.md.')],
+    },
+    {
+        'id': 'claimed-caps', 'date': '2026-12-19', 'status': 'unproven', 'wired': True,
+        'title': 'Claimed L caps by degree',
+        'who': 'Credited to analysis/subagent1_cap_lp.py (a linear programme)',
+        'plain': 'The first table of caps: above a degree-dependent L there is said to be no Pisot unit. '
+                 'It is the only cap the worker applies at t = 11 and below. '
+                 'A later report found all nine caps "unproven as stated".',
+        'where': 'CLAIMED in worker.py (initial commit, no PR)',
+        'source': [('commit 70ded57', GH + '/commit/70ded57'),
+                   ('handoff_verify2/caps/REPORT.md', BLOB + 'muse-resume/handoff_verify2/caps/REPORT.md')],
+        'check': None,
+        'review': 'Item A.10: the claim is unproven. The 81 certificates of 2026-12-22 replace it '
+                  '(next but one in this list).',
+        'history': [('2026-12-19', 'In the first commit; workers skip these blocks from then on.'),
+                    ('2026-12-22', 'Found unproven while reviewing item A.1; replaced by certificates, '
+                                   'worker.py unchanged.')],
+    },
+    {
+        'id': 'astra-pr7', 'date': '2026-12-20', 'status': 'reviewed', 'wired': True,
+        'title': "ASTRA's whole-branch caps, t = 12 to 17",
+        'who': 'ASTRA (PR #7)',
+        'plain': 'For 23 (t, case, delta) branches, a rational energy inequality proves that no Pisot unit '
+                 'of trace -2 has L at or above a threshold. 48 certificates, each recomputed exactly. '
+                 'Workers skip 78 of 263 tasks because of it.',
+        'where': 'ASTRA_EXCL_L in worker.py',
+        'source': [('PR #7', GH + '/pull/7'), ('docs/ASTRA-branches.md', BLOB + 'docs/ASTRA-branches.md'),
+                   ('commit f04d000 (wired in)', GH + '/commit/f04d000')],
+        'check': 'python3 analysis/astra/caps_check.py witnesses (then kernel, then premises)',
+        'review': 'Reviewed 2026-12-22 by Fable, no gap found (item A.1, PR #117). '
+                  'A second reviewer from another model is still wanted.',
+        'history': [('2026-12-20', 'Certificates added (e156fca), merged as PR #7, wired into worker.py (f04d000).'),
+                    ('2026-12-22', 'Fable review, no gap: docs/reviews/A1_astra_L_caps.md.')],
+    },
+    {
+        'id': 'low-t-certs', 'date': '2026-12-22', 'status': 'certified', 'wired': False,
+        'title': '81 certificates for t = 2 to 11',
+        'who': "Fable, with ASTRA's optimiser (PR #117)",
+        'plain': 'The same kind of certificate as ASTRA\'s, for the low rows. '
+                 'Every threshold is at or below the older claimed cap, so everything the search skipped '
+                 'at t = 11 and below is now backed by a proof. They prove more than the search skips: '
+                 'the blocks between the proved threshold and the old cap were searched anyway.',
+        'where': 'analysis/astra/caps_low_witnesses.json; worker.py not changed',
+        'source': [('PR #117', GH + '/pull/117'),
+                   ('docs/reviews/A1_astra_L_caps.md', BLOB + 'docs/reviews/A1_astra_L_caps.md'),
+                   ('caps_check_run.txt', BLOB + 'analysis/astra/caps_check_run.txt')],
+        'check': 'python3 analysis/astra/caps_check.py low',
+        'review': 'Not independently reviewed: Fable produced them and reviewed ASTRA\'s 48, not these (item A.10).',
+        'history': [('2026-12-22', 'Produced and checked; merged as PR #117.')],
+    },
+    {
+        'id': 'root-caps', 'date': '2026-12-22', 'status': 'certified', 'wired': True,
+        'title': 'Root-bound caps, t = 14 to 17',
+        'who': 'Fable (PR #146)',
+        'plain': 'One or two values of L just below ASTRA\'s threshold, in 15 more blocks, '
+                 'by 140 rational certificates over every first coefficient and every vanishing pattern. '
+                 'Workers skip these 15 blocks now.',
+        'where': 'ROOT_EXCL_L in worker.py',
+        'source': [('PR #146', GH + '/pull/146'), ('analysis/root_caps/', BLOB + 'analysis/root_caps/README.md'),
+                   ('review request, PR #149', GH + '/pull/149')],
+        'check': 'python3 analysis/root_caps/check_caps.py witnesses',
+        'review': 'Not reviewed (item A.13). A review is requested from ASTRA: docs/ASTRA_REVIEW_ROOT_CAPS.md.',
+        'history': [('2026-12-22', 'Certificates (91b1ec7), switched on in worker.py (a9569ee), merged as PR #146.'),
+                    ('2026-12-22', 'Review request for ASTRA merged as PR #149.')],
+    },
+    {
+        'id': 'root-coord', 'date': '2026-12-23', 'status': 'proposed', 'wired': False,
+        'title': 'Root-coordinate certificates, t = 14 to 17',
+        'who': 'Fable (PR #184)',
+        'plain': 'A new kind of cut: for a block whose every admissible first coefficient is covered by an '
+                 'exactly checked certificate, the block holds no candidate. '
+                 'The dashboard outlines the blocks this closes beyond today\'s caps; no worker reads them.',
+        'where': 'analysis/root_coordinate_cuts/certs/summary.json; outline in HEAT_ROOT_COORD in dashboard.html',
+        'source': [('PR #184', GH + '/pull/184'),
+                   ('analysis/root_coordinate_cuts/', BLOB + 'analysis/root_coordinate_cuts/README.md'),
+                   ('dashboard outline, PR #214', GH + '/pull/214'),
+                   ('Rust certificate engine, PR #189', GH + '/pull/189'),
+                   ('Rust by default, PR #212', GH + '/pull/212')],
+        'check': 'python3 analysis/root_coordinate_cuts/recheck.py (see its README)',
+        'review': 'Computed, unreviewed. The README asks for an independent model or person.',
+        'history': [('2026-12-23', 'Certificates and README merged as PR #184; outlined on the dashboard (#214).'),
+                    ('2026-12-24', 'Dashboard toggle "Proposed exclusions" counts them in the ETA rows (PRs #218 and #243).'),
+                    ('2026-12-24', 'The saved t = 15, 16 and 17 certificates were checked again with both checkers: '
+                                   '0 failed, 453 claims covered (117, 183 and 153). Source: the stage 0 table of the '
+                                   'unmerged multi-node plan.'),
+                    ('2026-12-24', 'The certificate search became Rust by default (PR #212, after the Rust port in PR #189). '
+                                   'It closes the same branches in fewer levels, for example t = 14, A0, L = 5, A_1 = 28 at '
+                                   'level 1 where the Python search needed level 2. It excludes nothing the Python search does not.')],
+    },
+]
+
+PROGRESS = [
+    {
+        'id': 'rc-partial', 'date': '2026-12-23', 'status': 'partial',
+        'title': 'Root-coordinate certificates: blocks cut down but not closed',
+        'who': 'Fable (PR #184)',
+        'plain': 'The same run as the proposed exclusion above. In these blocks it excluded most first '
+                 'coefficients A_1 but not all, so the block stays open. Each square says how many are left.',
+        'where': 'analysis/root_coordinate_cuts/certs/summary.json',
+        'source': [('PR #184', GH + '/pull/184'),
+                   ('analysis/root_coordinate_cuts/', BLOB + 'analysis/root_coordinate_cuts/README.md')],
+        'review': 'Computed, unreviewed.',
+        'history': [('2026-12-23', 'Merged as PR #184. The README names the barrier at t = 14, L up to 6: '
+                                   'the solver finds points that satisfy every constraint, so more search cannot close them.')],
+    },
+    {
+        'id': 'sweep-1a', 'date': '2026-12-24', 'status': 'ran',
+        'title': 'Sweep stage 1a: nearly closed squares and level 2 at t = 14',
+        'who': 'PR #247, run by the plan of 2026-12-24',
+        'plain': 'One node searched the blocks the root-coordinate run left nearly closed, and level 2 of t = 14 '
+                 'at L = 2 to 5. 68 cells: 84,991 excluded (the plan gives no unit), 4,733 survivors in 57 cells, '
+                 '6,504,888 certificates checked, none failed; two jobs decided nothing (cells 006 and 008). '
+                 'No claim is built, so no block is closed.',
+        'where': 'branch runs/sweep-stage1a (never merged); results on the node',
+        'source': [('plan and results', PLAN), ('branch runs/sweep-stage1a', GH + '/tree/runs/sweep-stage1a'),
+                   ('PR #258, claims.py (open)', GH + '/pull/258')],
+        'review': 'Computed, unreviewed. Open: the claims (the plan builds them with collect.py; PR #258, still open, adds claims.py), '
+                  'and a review of PR #247 by someone other than its author. The plan also flags one cell: '
+                  't = 14, A0, L = 7, A_1 = 46 was excluded with one leaf per class in 0.0 seconds, and its claim has not been checked. '
+                  'That is the one open first coefficient of a partly closed square.',
+        'history': [('2026-12-24', 'Stage 1 gate passed on gcs-cent1 and aws-west2 (33 steps, 0 failed); the pilots passed '
+                                   '(28,996 certificates, no claims).'),
+                    ('2026-12-24', 'Ran on aws-west2; the certificate check passed.')],
+        'stage': 'stage1a',
+    },
+    {
+        'id': 'sweep-1b', 'date': '2026-12-24', 'status': 'ran',
+        'title': 'Sweep stage 1b: t = 15, L = 2 to 6, whole window',
+        'who': 'PR #247, run by the plan of 2026-12-24',
+        'plain': 'Root-level search over every first coefficient for the 20 blocks of t = 15 at L = 2 to 6. '
+                 'Four nodes took a quarter each: 2,092,309 certificates checked, none failed, '
+                 '1,526 root survivor entries left. Nothing is closed until claims are built.',
+        'where': 'branch runs/sweep-stage1b (never merged); results on the nodes',
+        'source': [('plan and results', PLAN), ('branch runs/sweep-stage1b', GH + '/tree/runs/sweep-stage1b')],
+        'review': 'Computed, unreviewed. The claims are open as for stage 1a.',
+        'history': [('2026-12-24', 'Four jobs on aws-east1, aws-east2, aws-west2 and gcs-cent1, 9 to 11 minutes each; all passed.')],
+        'stage': 'stage1b',
+    },
+    {
+        'id': 'sweep-2', 'date': '2026-12-24', 'status': 'prepared',
+        'title': 'Sweep stage 2: larger polynomial sets on the t = 15 survivors',
+        'who': 'PR #247',
+        'plain': 'The survivors of stage 1b, retried with larger sets of auxiliary polynomials. '
+                 'The shard files exist. No run of stage 2 is recorded in the repository or on the plan. The branch was re-cut into three shards on 2026-12-24.',
+        'where': 'branch runs/sweep-stage2 (never merged)',
+        'source': [('plan', PLAN), ('branch runs/sweep-stage2', GH + '/tree/runs/sweep-stage2')],
+        'review': 'Nothing to review yet.',
+        'history': [('2026-12-24', 'Shard files written, then re-cut into three shards. The plan still calls stage 2 a proposal.')],
+        'stage': 'stage2',
+    },
+]
+
+ALL = [(q, 'any') for q in ('A0', 'A1', 'B0', 'B1')]
+
+
+def fp(cases=('A0', 'A1', 'B0', 'B1'), t=(2, 17), L=(1, 99)):
+    return {'cases': list(cases), 't': list(t), 'L': list(L)}
+
+
+CUTS = [
+    {
+        'id': 'energy-bounds', 'date': '2026-12-19', 'status': 'unreviewed', 'on': True, 'kind': 'tree',
+        'title': 'Energy-LP, Toeplitz and tail-penalty bounds', 'version': 'enum_q v0.4 / v0.5',
+        'who': 'Fable (PR #1)',
+        'plain': 'Unit-circle moment, Toeplitz and energy linear-programming bounds, plus a certified tail penalty. '
+                 'They reject a partial polynomial as soon as its remaining coefficients cannot be Pisot.',
+        'acts': 'every case, every t, every L (all modes except RAW)', 'footprint': fp(),
+        'where': 'enum_q.c; on in every non-RAW mode',
+        'review': 'Item A.6: not reviewed. Written by Fable, so a reviewer from another model adds independence.',
+        'check': 'python3 analysis/test_v04_bounds.py',
+        'source': [('PR #1', GH + '/pull/1'), ('docs/FABLE_OPTIMIZATION_RESULTS.md', BLOB + 'docs/FABLE_OPTIMIZATION_RESULTS.md')],
+        'history': [('2026-12-19', 'Merged as PR #1.')],
+    },
+    {
+        'id': 'leaf-disc', 'date': '2026-12-19', 'status': 'gap', 'on': True, 'kind': 'tree',
+        'title': 'Leaf test with a discriminant', 'version': 'enum_q v0.3',
+        'who': 'MUSE (commit c0ec25f); fix by Fable and Claude (PR #173)',
+        'plain': 'At a complete polynomial, a whole-polynomial AM-GM bound may reject it. The double-precision '
+                 'discriminant it used could lose real Pisot polynomials from t = 14. '
+                 'The fix recomputes the decision with an exact bound whenever the double test would reject.',
+        'acts': 'every case, every L; the gap bites from t = 14', 'footprint': fp(),
+        'where': 'step 4 of rec() in enum_q.c; fix in PR #173',
+        'review': 'Item A.12: gap found 2026-12-22, fixed in PR #173 and reviewed by a second model (Claude Opus). '
+                  'Open: t = 13 is measured, not proved, and no t >= 14 result exists to rerun.',
+        'check': 'python3 analysis/astra/leaf_check.py',
+        'source': [('PR #173', GH + '/pull/173'), ('docs/reviews/A12_leaf_exact_discriminant.md', BLOB + 'docs/reviews/A12_leaf_exact_discriminant.md')],
+        'history': [('2026-12-19', 'In enum_q v0.3.'), ('2026-12-22', 'Gap found during the review of item A.5; fixed in PR #173.')],
+    },
+    {
+        'id': 'astra-moment', 'date': '2026-12-19', 'status': 'reviewed', 'on': True, 'kind': 'tree',
+        'title': 'ASTRA mass-moment prefix prune', 'version': 'enum_q v0.5',
+        'who': 'ASTRA (commit 55702cd)',
+        'plain': 'A Fourier-minorant bound on the mass moments excludes prefixes of the coefficient list.',
+        'acts': 'every case and t, at L = 7 and above (automatic)', 'footprint': fp(L=(7, 99)),
+        'where': 'astra_dfs, astra_mode_prune in enum_q.c; ENUM_Q_ASTRA controls it',
+        'review': 'Item A.8: reviewed 2026-12-22 by Fable, no gap in the argument. Floating-point margins are measured, not proved.',
+        'check': 'python3 analysis/enum_cuts/astra_moment_check.py planted',
+        'source': [('commit 55702cd', GH + '/commit/55702cd'), ('docs/reviews/A8_astra_mass_moment.md', BLOB + 'docs/reviews/A8_astra_mass_moment.md')],
+        'history': [('2026-12-19', 'Added in v0.5.'), ('2026-12-22', 'Fable review, no gap.')],
+    },
+    {
+        'id': 'endpoint-first', 'date': '2026-12-20', 'status': 'unreviewed', 'on': True, 'kind': 'tree',
+        'title': 'ASTRA endpoint-first cut and parity rule', 'version': 'enum_q v0.6',
+        'who': 'ASTRA (commit e54d1da)',
+        'plain': 'With two to four coefficients unknown, every integer value of Q(0) in a certified interval is tried '
+                 'with its endpoint mass charged, and the node is rejected if none fits.',
+        'acts': 'case B, delta 1, every t and L', 'footprint': fp(cases=('B1',)),
+        'where': 'ep_on; ENUM_Q_EP_CUT=0 disables',
+        'review': 'Item A.11: not reviewed. The C version is floating point with fixed margins.',
+        'check': None,
+        'source': [('commit e54d1da', GH + '/commit/e54d1da'), ('docs/ASTRA-tree.md', BLOB + 'docs/ASTRA-tree.md')],
+        'history': [('2026-12-20', 'Added in v0.6.'), ('2026-12-22', 'Found missing from the review list during item A.5.')],
+    },
+    {
+        'id': 'endpoint-dual', 'date': '2026-12-20', 'status': 'reviewed', 'on': True, 'kind': 'tree',
+        'title': 'ASTRA endpoint-dual cut', 'version': 'enum_q v0.6.1',
+        'who': 'ASTRA (PR #6, commit 1129285)',
+        'plain': 'In case B with delta 1, charging the endpoint at -1 against the energy budget excludes whole '
+                 'branches from their first coefficient.',
+        'acts': 'case B, delta 1, every t and L', 'footprint': fp(cases=('B1',)),
+        'where': 'ed_init, ed_cut in enum_q.c; ENUM_Q_ENDPOINT_DUAL=0 disables',
+        'review': 'Item A.3: reviewed 2026-12-22 by Fable, no gap. The rounding margin is measured, not proved.',
+        'check': 'python3 analysis/astra/ed_check.py engine (then premises)',
+        'source': [('PR #6', GH + '/pull/6'), ('docs/reviews/A3_endpoint_dual.md', BLOB + 'docs/reviews/A3_endpoint_dual.md')],
+        'history': [('2026-12-20', 'Added in v0.6.1.'), ('2026-12-22', 'Fable review, no gap.')],
+    },
+    {
+        'id': 'phi3', 'date': '2026-12-20', 'status': 'gap', 'on': True, 'kind': 'tree',
+        'title': 'MUSE Phi3 forced Q(1) = 0', 'version': 'enum_q v0.6.3',
+        'who': 'MUSE (commit fdc0649); fix in PR #128',
+        'plain': 'If a charged test shows |Q(1)| >= 1 is impossible at depth 1, then Q(1) = 0 throughout that subtree.',
+        'acts': 'case B, delta 1, every t and L', 'footprint': fp(cases=('B1',)),
+        'where': 'phi3_forces_q1_zero in enum_q.c',
+        'review': 'Item A.7: gap found 2026-12-22 (a wrong constant), fixed in PR #128. '
+                  '98 slices were forced without proof: 25 rerun with no Q found, 73 still open.',
+        'check': 'python3 analysis/enum_cuts/phi3_check.py',
+        'source': [('commit fdc0649', GH + '/commit/fdc0649'), ('PR #128', GH + '/pull/128'),
+                   ('docs/reviews/A7_phi3_forced_q1.md', BLOB + 'docs/reviews/A7_phi3_forced_q1.md')],
+        'history': [('2026-12-20', 'Added in v0.6.3.'), ('2026-12-22', 'Gap found by Fable; fixed in PR #128.')],
+    },
+    {
+        'id': 'lattice-tail', 'date': '2026-12-20', 'status': 'reviewed', 'on': True, 'kind': 'tree',
+        'title': 'Integer-lattice tail', 'version': 'enum_q v0.8',
+        'who': 'PR #20 (commit d83ae6f)',
+        'plain': 'Exact quadratic tail rows and a Fincke-Pohst lattice search prune nodes without losing a valid Q.',
+        'acts': 'every case, every t, every L', 'footprint': fp(),
+        'where': 'lat_prune in enum_q.c; ENUM_Q_LAT=0 disables',
+        'review': 'Item A.5: reviewed 2026-12-22 by Fable, no gap in the lattice step. The result depends on the energy bounds (A.6), which are not reviewed.',
+        'check': 'python3 analysis/astra/lat_check.py prunes (then broken, then planted)',
+        'source': [('PR #20', GH + '/pull/20'), ('docs/INTEGER_LATTICE_TAIL.md', BLOB + 'docs/INTEGER_LATTICE_TAIL.md')],
+        'history': [('2026-12-20', 'Added in v0.8.'), ('2026-12-22', 'Fable review, no gap in the lattice step.')],
+    },
+    {
+        'id': 'exact-tree-prunes', 'date': '2026-12-19', 'status': 'unlisted', 'on': True, 'kind': 'tree',
+        'title': 'Older exact prunes inside the enumeration', 'version': 'enum_q v0.2 and v0.3',
+        'who': 'commits 72b0c07, 6cda40a and c0ec25f',
+        'plain': 'Case-independent bounds on the first coefficients, and, once the case is fixed, an in-tree whole-polynomial lower bound '
+                 'built from Schur-Hermite and Schur [0,4] discriminant caps, an exact discriminant at depth t, and floors on Q(0) and Q(4) '
+                 'tied to F0. They reject a prefix that no Pisot polynomial can extend.',
+        'acts': 'every case, every t, every L', 'footprint': fp(),
+        'where': 'header comment of enum_q.c; vb_whole_lb, calc_whole_lb, mode_whole_lb',
+        'review': 'Not on docs/FABLE_REVIEW.md, and the repository records no review of them.',
+        'check': None,
+        'source': [('commit 72b0c07', GH + '/commit/72b0c07'), ('commit 6cda40a', GH + '/commit/6cda40a'),
+                   ('commit c0ec25f', GH + '/commit/c0ec25f'), ('enum_q.c', BLOB + 'muse-resume/pipeline/enum_q.c')],
+        'history': [('2026-12-19', 'v0.2: Schur [0,4] and u-tail prunes (72b0c07).'),
+                    ('2026-12-19', 'In-tree whole_lb (6cda40a); exact depth-t discriminant and F0-coupled floors in v0.3 (c0ec25f).')],
+    },
+    {
+        'id': 'leaf-factored', 'date': '2026-12-20', 'status': 'unlisted', 'on': True, 'kind': 'tree',
+        'title': 'Leaf factored AM-GM test', 'version': 'enum_q v0.4',
+        'who': 'Fable (PR #1, commit 743bec8)',
+        'plain': 'At a complete polynomial, a factored AM-GM bound rejects it when the bound exceeds F0. '
+                 'When the double-precision test would reject, the decision is made again with the certified discriminant bound of item A.12.',
+        'acts': 'every case, every t, every L', 'footprint': fp(),
+        'where': 'lf_reject in enum_q.c; ENUM_Q_LEAF_FACTORED=0 disables',
+        'review': 'No item of its own in docs/FABLE_REVIEW.md. Item A.12 reviews the discriminant bound it relies on.',
+        'check': None,
+        'source': [('PR #1', GH + '/pull/1'), ('commit 743bec8', GH + '/commit/743bec8'),
+                   ('docs/reviews/A12_leaf_exact_discriminant.md', BLOB + 'docs/reviews/A12_leaf_exact_discriminant.md')],
+        'history': [('2026-12-20', 'Added in v0.4 (PR #1).'),
+                    ('2026-12-22', 'Its discriminant input fixed in PR #173 (see the leaf test with a discriminant).')],
+    },
+    {
+        'id': 'parity-b0', 'date': '2026-12-20', 'status': 'unlisted', 'on': True, 'kind': 'tree',
+        'title': 'Mod-2 parity rule for case B, delta 0', 'version': 'enum_q.c par_B0; q_search.py',
+        'who': 'commits 743bec8 (enum_q.c) and e480efc (q_search.py)',
+        'plain': 'An exact mod-2 theorem: in case B with even degree, Q(0) must be even. '
+                 'The enumeration skips branches that break it, and the stage-2 step rejects any Q that does.',
+        'acts': 'case B, delta 0, every t and L', 'footprint': fp(cases=('B0',)),
+        'where': 'par_B0 in enum_q.c; the mod2 rule in q_search.py',
+        'review': 'Not on docs/FABLE_REVIEW.md, and the repository records no review of it.',
+        'check': None,
+        'source': [('commit 743bec8', GH + '/commit/743bec8'), ('commit e480efc', GH + '/commit/e480efc'),
+                   ('q_search.py', BLOB + 'muse-resume/pipeline/q_search.py')],
+        'history': [('2026-12-19', 'The rule in q_search.py (e480efc).'), ('2026-12-20', 'The rule in the enumeration (743bec8).')],
+    },
+    {
+        'id': 'astra-exact', 'date': '2026-12-19', 'status': 'reviewed', 'on': True, 'kind': 'survivors',
+        'title': 'ASTRA exact verifier', 'version': 'pisot_solver.astra_exact',
+        'who': 'ASTRA (PR #3, commit d6d1918)',
+        'plain': 'Settles a survivor: proves its residue simplex is empty using exact necessary conditions.',
+        'acts': 'survivors of every cell', 'footprint': fp(),
+        'where': 'astra_exact in muse-resume/pipeline/pisot_solver.py',
+        'review': 'Item A.2: reviewed 2026-12-22 by Fable, no gap. Fable is not independent here, so a second reviewer is wanted.',
+        'check': 'python3 analysis/astra/verify.py certificates/trace2_partial_certificate.json',
+        'source': [('PR #3', GH + '/pull/3'), ('docs/ASTRA_RESULTS.md', BLOB + 'docs/ASTRA_RESULTS.md')],
+        'history': [('2026-12-19', 'Wired into Stage 1.'), ('2026-12-22', 'Fable review, no gap.')],
+    },
+    {
+        'id': 'walk-leftovers', 'date': '2026-12-22', 'status': 'unreviewed', 'on': True, 'kind': 'survivors',
+        'title': "Direct test of the polynomials ASTRA's walk leaves", 'version': 'pisot_solver.astra_candidates',
+        'who': 'Fable (PR #103)',
+        'plain': 'When the exact verifier runs to full depth, the polynomials it leaves are the only ones that can be Pisot. '
+                 'Each is decided by an exact Schur-Cohn count of roots outside the unit circle.',
+        'acts': 'survivors of every cell; it settled the blockers at t = 12 and 13', 'footprint': fp(),
+        'where': 'decide_astra_candidates in pisot_solver.py',
+        'review': 'Item A.9: not reviewed. Written by Fable, so it needs a reviewer from another model.',
+        'check': 'python3 analysis/test_recertify.py',
+        'source': [('PR #103', GH + '/pull/103'), ('docs/SURVIVOR_BUDGETS.md', BLOB + 'docs/SURVIVOR_BUDGETS.md')],
+        'history': [('2026-12-22', 'Merged as PR #103; on by default.')],
+    },
+    {
+        'id': 'stage2-filters', 'date': '2026-12-19', 'status': 'unlisted', 'on': True, 'kind': 'survivors',
+        'title': 'Stage-2 whole-polynomial and factored AM-GM filters', 'version': 'q_search.prefilter_rejects',
+        'who': 'commit e480efc',
+        'plain': 'For each Q the enumeration returns, a fast whole-polynomial AM-GM bound rejects it when it exceeds F0 by a margin. '
+                 'What passes goes through an exact factored AM-GM filter, including the Phi3 integrality term.',
+        'acts': 'survivors of every cell', 'footprint': fp(),
+        'where': 'top docstring and prefilter_rejects in q_search.py',
+        'review': 'Not on docs/FABLE_REVIEW.md, and the repository records no review of it.',
+        'check': None,
+        'source': [('commit e480efc', GH + '/commit/e480efc'), ('q_search.py', BLOB + 'muse-resume/pipeline/q_search.py')],
+        'history': [('2026-12-19', 'In the first commit under this name (renamed from stage2.py).')],
+    },
+    {
+        'id': 'lll-certifier', 'date': '2026-12-19', 'status': 'unlisted', 'on': True, 'kind': 'survivors',
+        'title': 'LLL certifier for survivors', 'version': 'pisot_solver, method lll',
+        'who': 'commit e480efc (stage1_lll.py before the rename)',
+        'plain': 'LLL basis reduction shrinks the integer search box for a survivor. The Pisot property itself is checked from the polynomial\'s roots. '
+                 'It runs inline unless STAGE2_INLINE_LLL=0.',
+        'acts': 'survivors of every cell', 'footprint': fp(),
+        'where': "method 'lll' in pisot_solver.py; inline_lll in worker.py and q_search.py",
+        'review': 'Not on docs/FABLE_REVIEW.md, and the repository records no review of it.',
+        'check': None,
+        'source': [('commit e480efc', GH + '/commit/e480efc'), ('pisot_solver.py', BLOB + 'muse-resume/pipeline/pisot_solver.py')],
+        'history': [('2026-12-19', 'Exact LLL Stage-1 certifier added with v0.3 (c0ec25f) and renamed in e480efc.')],
+    },
+    {
+        'id': 'cube-pair', 'date': '2026-12-22', 'status': 'off', 'on': False, 'kind': 'tree',
+        'title': 'Cube-pair cut', 'version': 'ENUM_Q_CUBE_PAIR (test runs only)',
+        'who': "ASTRA's proposal, evaluated in PR #43; built into enum_q.c in PR #107",
+        'plain': 'Tests both cube-root factor orders as soon as a coefficient is fixed. On 8 heavy sub-tasks at t = 13 '
+                 'it cut nodes by 37% with identical output. It is floating point with a -1e-5 margin.',
+        'acts': 'case B, delta 1, t = 13 to 17, L = 4 to 7', 'footprint': fp(cases=('B1',), t=(13, 17), L=(4, 7)),
+        'where': 'cp_prepare, cp_cut in enum_q.c; the worker refuses proof work while the variable is set',
+        'review': 'Section B of the review list: proposed, not used. Needs a way to make it exact.',
+        'check': 'see analysis/cube-pair/README.md',
+        'source': [('PR #43', GH + '/pull/43'), ('PR #107', GH + '/pull/107'),
+                   ('analysis/cube-pair/README.md', BLOB + 'analysis/cube-pair/README.md')],
+        'history': [('2026-12-22', 'PR #43 merged: the evaluation files, with the cut experimental and not enabled.'),
+                    ('2026-12-22', 'PR #107 merged: the cut built into enum_q.c behind ENUM_Q_CUBE_PAIR, for test runs only.')],
+    },
+    {
+        'id': 'tp-fast', 'date': '2026-12-21', 'status': 'off', 'on': False, 'kind': 'tree',
+        'title': 'Double-precision tail-penalty path', 'version': 'ENUM_Q_TP_FAST',
+        'who': 'PR #42',
+        'plain': 'A faster tail-penalty bound in double precision: about 10% more nodes per second at t = 13 with the same node count.',
+        'acts': 'no footprint recorded in the docs', 'footprint': None,
+        'where': 'enum_q.c',
+        'review': 'Section B of the review list: proposed, not used. The claim to check is that the looser rounding keeps the bound valid.',
+        'check': None,
+        'source': [('PR #42', GH + '/pull/42')],
+        'history': [('2026-12-21', 'Merged as PR #42, off by default.')],
+    },
+    {
+        'id': 'astra-walk', 'date': '2026-12-21', 'status': 'off', 'on': False, 'kind': 'tree',
+        'title': 'ASTRA integer walk (opt-in)', 'version': 'PR #71, archive in PR #67',
+        'who': 'ASTRA',
+        'plain': 'An integer walk through the survivors\' simplices. Listed as proposed, not used by the proof.',
+        'acts': 'no footprint recorded in the docs', 'footprint': None,
+        'where': 'docs/ASTRA_WALK.md on the PR #71 branch',
+        'review': 'Section B of the review list: the premises, the corrected independent.py and the +1 budget margin need review.',
+        'check': None,
+        'source': [('PR #71', GH + '/pull/71'), ('PR #67', GH + '/pull/67')],
+        'history': [('2026-12-21', 'Opt-in branch feat/astra-walk-optin.'),
+                    ('2026-12-24', 'PR #71 closed without merging; the archive PR #67 is still open.')],
+    },
+    {
+        'id': 'claude-pruning', 'date': '2026-12-20', 'status': 'off', 'on': False, 'kind': 'tree',
+        'title': 'Class-level pruning proposals (non-unit sign choice and more)', 'version': 'PR #14',
+        'who': 'Claude, for Drew',
+        'plain': 'Draft proofs, several of them exact. The unit-side lemmas remove 0 of 5,086 saved survivors; '
+                 'the non-unit sign choice gives little or no saving. A list of dead ends so nobody reruns them.',
+        'acts': 'no footprint: nothing was built into the search', 'footprint': None,
+        'where': 'docs/CLAUDE_PRUNING_PROPOSALS.md; tests in analysis/claude-cuts/',
+        'review': 'Section B of the review list: draft proofs, not refereed.',
+        'check': 'see analysis/claude-cuts/README.md',
+        'source': [('PR #14', GH + '/pull/14'), ('docs/CLAUDE_PRUNING_PROPOSALS.md', BLOB + 'docs/CLAUDE_PRUNING_PROPOSALS.md')],
+        'history': [('2026-12-20', 'Written up; nothing pushed to the search.')],
+    },
+    {
+        'id': 'exact-leaf-rc', 'date': '2026-12-23', 'status': 'off', 'on': False, 'kind': 'survivors',
+        'title': 'Exact leaf test from the root-coordinate certificates', 'version': 'PR #184',
+        'who': 'Fable',
+        'plain': 'On the 200,956 stored survivors of t = 9 to 13, the exact certificates leave 2,065 '
+                 '(97 times fewer; the earlier floating-point test left 67,661). '
+                 'The 110 hardest survivors are almost untouched: 106 remain (a float search result, not rechecked exactly).',
+        'acts': 'survivors of t = 9 to 13', 'footprint': fp(t=(9, 13)),
+        'where': 'analysis/root_coordinate_cuts/ (leaf results)',
+        'review': 'Computed, unreviewed. Nothing in the production search was changed.',
+        'check': 'see analysis/root_coordinate_cuts/README.md',
+        'source': [('PR #184', GH + '/pull/184'), ('analysis/root_coordinate_cuts/', BLOB + 'analysis/root_coordinate_cuts/README.md')],
+        'history': [('2026-12-23', 'Merged as PR #184.')],
+    },
+]

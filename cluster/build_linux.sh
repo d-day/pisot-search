@@ -25,12 +25,6 @@ else
   "$CC" $EXTRA_FLAGS -o "$PIPE_DIR/enum_q" "$PIPE_DIR/enum_q.c" -lm
 fi
 
-if [ -f "$ROOT_DIR/muse-resume/old_racer/enum_u2.c" ]; then
-  echo "=== Building optional legacy enumerators (enum_r2, enum_u2) ==="
-  "$CC" -O3 $ARCH_FLAGS -o "$ROOT_DIR/muse-resume/old_racer/enum_r2" "$ROOT_DIR/muse-resume/old_racer/enum_r2.c" -lm
-  "$CC" -O3 $ARCH_FLAGS -o "$ROOT_DIR/muse-resume/old_racer/enum_u2" "$ROOT_DIR/muse-resume/old_racer/enum_u2.c" -lm
-fi
-
 echo "=== Checking Python dependencies ==="
 python3 -c "import sympy, mpmath; print('sympy:', sympy.__version__, '| mpmath:', mpmath.__version__)"
 

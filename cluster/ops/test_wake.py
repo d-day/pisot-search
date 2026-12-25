@@ -1,0 +1,264 @@
+"""Tests for cluster/ops/wake.py with fakes: no cloud, no S3, no machine is started."""
+import json
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import wake  # noqa: E402
+
+JOB = {'id': 'cut-1', 'nodes': [], 'shared': True, 'state': 'on'}
+GOOD_REPORT = {'idle_poweroff': True, 'grace_min': 30}
+
+
+def node(name, **kw):
+    c = {'name': name, 'provider': 'aws', 'wake': 'auto', 'node': name, 'state': 'stopped', 'marker': None,
+         'report': dict(GOOD_REPORT), 'feed': {'cum_usd': 1.0}, 'budget': 8.0, 'hourly': 0.4}
+    c.update(kw)
+    return c
+
+
+def verdict(c, job=JOB):
+    return wake.judge(c, job)[0]
+
+
+class Judge(unittest.TestCase):
+    def test_a_ready_node_is_started(self):
+        self.assertEqual(verdict(node('a')), 'start')
+
+    def test_the_cluster_file_must_say_auto(self):
+        self.assertEqual(verdict(node('a', wake='')), 'skip')
+
+    def test_this_pcs_own_node_is_never_woken(self):
+        self.assertEqual(verdict(node('a', provider='local')), 'skip')
+
+    def test_a_job_limited_to_other_nodes_skips_it(self):
+        self.assertEqual(verdict(node('a'), dict(JOB, nodes=['b'])), 'skip')
+        self.assertEqual(verdict(node('a'), dict(JOB, nodes=['a'])), 'start')
+
+    def test_running_and_starting_nodes_count_as_up(self):
+        self.assertEqual(verdict(node('a', state='running')), 'up')
+        self.assertEqual(verdict(node('a', state='pending')), 'up')
+
+    def test_other_states_are_skipped(self):
+        self.assertEqual(verdict(node('a', state='stopping')), 'skip')
+
+    def test_a_person_parked_node_stays_off(self):
+        m = {'by': 'drew', 'reason': 'stopped by stop.sh'}
+        self.assertEqual(verdict(node('a', marker=m)), 'skip')
+
+    def test_a_node_that_parked_itself_for_no_work_may_start(self):
+        for why in ('powered itself off: out of work', 'powered itself off: idle', 'powered itself off: job done'):
+            self.assertEqual(verdict(node('a', marker={'by': 'node', 'reason': why})), 'start', why)
+
+    def test_a_node_that_parked_itself_for_a_problem_stays_off(self):
+        for why in ('powered itself off: budget cap', 'powered itself off: crash loop',
+                    'powered itself off: self-test failed'):
+            self.assertEqual(verdict(node('a', marker={'by': 'node', 'reason': why})), 'skip', why)
+
+    def test_an_unreadable_marker_means_no(self):
+        self.assertEqual(verdict(node('a', marker='unreadable')), 'skip')
+
+    def test_a_node_that_never_reported_or_does_not_power_off_is_skipped(self):
+        self.assertEqual(verdict(node('a', report=None)), 'skip')
+        self.assertEqual(verdict(node('a', report={'state': 'idle'})), 'skip')           # an older node
+        self.assertEqual(verdict(node('a', report={'idle_poweroff': False})), 'skip')    # held
+
+    def test_budget_rules(self):
+        self.assertEqual(verdict(node('a', budget=0)), 'skip')
+        self.assertEqual(verdict(node('a', budget=40)), 'skip')                          # over the $30 cap
+        self.assertEqual(verdict(node('a', feed=None)), 'skip')
+        self.assertEqual(verdict(node('a', feed={'cum_usd': 7.7})), 'skip')              # 95% of $8
+        self.assertEqual(verdict(node('a', feed={'cum_usd': 7.5})), 'start')
+
+    def test_disk_gb_skips_short_and_older_nodes_and_credits_resumed_growth(self):
+        big = dict(JOB, disk_gb=200)            # needs 240 GB
+        self.assertEqual(verdict(node('a', report=dict(GOOD_REPORT, disk_free_gb=100)), big), 'skip')
+        self.assertEqual(verdict(node('a', state='running', report=dict(GOOD_REPORT, disk_free_gb=100)), big), 'skip')
+        self.assertEqual(verdict(node('a', report=dict(GOOD_REPORT)), big), 'skip')      # no disk_free_gb
+        self.assertEqual(verdict(node('a', report=dict(GOOD_REPORT, disk_free_gb=240)), big), 'start')
+        resuming = dict(GOOD_REPORT, disk_free_gb=100, disk_job_growth_gb={'cut-1': 150})
+        self.assertEqual(verdict(node('a', report=resuming), big), 'start')
+
+    def test_owner_and_same_node_as_pin_wake_to_that_node(self):
+        self.assertEqual(wake.judge(node('a'), dict(JOB, shared=False), owner='b')[0], 'skip')
+        self.assertEqual(wake.judge(node('b'), dict(JOB, shared=False), owner='b')[0], 'start')
+        self.assertEqual(wake.judge(node('a', state='running'), dict(JOB, shared=False), owner='b')[0], 'skip')
+        aff = dict(JOB, same_node_as='prev-1')
+        self.assertEqual(wake.judge(node('a'), aff, allowed_nodes=[])[0], 'skip')
+        self.assertEqual(wake.judge(node('a'), aff, allowed_nodes=['b'])[0], 'skip')
+        self.assertEqual(wake.judge(node('b'), aff, allowed_nodes=['b'])[0], 'start')
+
+
+class Plan(unittest.TestCase):
+    def actions(self, clusters, wanted, job=JOB, **kw):
+        return {n: a for n, a, _ in wake.plan(job, clusters, wanted, **kw)}
+
+    def test_it_starts_no_more_than_asked_for(self):
+        cs = [node('a'), node('b'), node('c')]
+        got = self.actions(cs, 1)
+        self.assertEqual(sorted(k for k, v in got.items() if v == 'start'), ['a'])
+
+    def test_running_nodes_count_toward_the_target(self):
+        cs = [node('a', state='running'), node('b'), node('c')]
+        got = self.actions(cs, 2)
+        self.assertEqual((got['a'], got['b'], got['c']), ('up', 'start', 'skip'))
+
+    def test_never_more_than_wake_max_and_an_alone_job_gets_one(self):
+        cs = [node(n) for n in 'abcd']
+        self.assertEqual(list(self.actions(cs, 9).values()).count('start'), wake.WAKE_MAX)
+        self.assertEqual(list(self.actions(cs, 9, dict(JOB, shared=False)).values()).count('start'), 1)
+
+    def test_not_more_nodes_than_unfinished_cells(self):
+        cs = [node(n) for n in 'abc']
+        self.assertEqual(list(self.actions(cs, 2, unfinished=1).values()).count('start'), 1)
+
+    def test_cheapest_node_first_then_by_name(self):
+        cs = [node('a', hourly=0.9), node('b', hourly=0.3), node('c', hourly=0.3)]
+        self.assertEqual([n for n, a, _ in wake.plan(JOB, cs, 1)][:2], ['b', 'c'])
+        self.assertEqual(self.actions(cs, 1)['b'], 'start')
+
+    def test_the_fleet_cap_stops_a_start(self):
+        got = wake.plan(JOB, [node('a')], 1, fleet_spent=195.0)
+        self.assertEqual(got[0][1], 'skip')
+        self.assertIn('pass $200', got[0][2])
+
+    def test_a_start_that_takes_the_fleet_past_160_carries_a_warning(self):
+        got = wake.plan(JOB, [node('a')], 1, fleet_spent=155.0)
+        self.assertEqual(got[0][1], 'start')
+        self.assertIn('WARNING', got[0][2])
+
+    def test_running_small_disk_node_does_not_block_waking_a_big_disk_node(self):
+        big = dict(JOB, disk_gb=200)
+        cs = [node('small', state='running', hourly=0.2, report=dict(GOOD_REPORT, disk_free_gb=50)),
+              node('big', state='stopped', hourly=0.6, report=dict(GOOD_REPORT, disk_free_gb=300))]
+        got = self.actions(cs, 1, big)
+        self.assertEqual((got['small'], got['big']), ('skip', 'start'))
+
+    def test_alone_job_with_owner_wakes_only_its_owner_even_if_dearer(self):
+        alone = dict(JOB, shared=False)
+        cs = [node('cheap', hourly=0.2), node('owner', hourly=0.8)]
+        got = {n: a for n, a, _ in wake.plan(alone, cs, 1, owner='owner')}
+        self.assertEqual((got['cheap'], got['owner']), ('skip', 'start'))
+
+
+class Fakes:
+    """ops() and read() stand-ins for run()."""
+
+    def __init__(self, cluster_text, fail=()):
+        self.cluster_text, self.started, self.fail, self.calls = cluster_text, [], set(fail), 0
+
+    def ops(self, name, script, dry_run=False, timeout=180):
+        self.calls += 1
+        if 'start.sh' in script:
+            if name in self.fail:
+                return 1, ''
+            self.started.append(name)
+            return 0, ''
+        return 0, self.cluster_text.get(name, '')
+
+    def read(self, uri):
+        if '/parked/' in uri:
+            return 'missing', None
+        return 'ok', json.dumps({'cum_usd': 1.0}).encode()
+
+
+def cluster_text(name='a', wake_flag='auto', provider='aws'):
+    return '\n'.join([provider, wake_flag, name, f's3://b/status_{name}.json', '8', '0.40', 'stopped']) + '\n'
+
+
+class Store:
+    def nodes(self):
+        return {'a': dict(GOOD_REPORT), 'b': dict(GOOD_REPORT)}
+
+
+class Run(unittest.TestCase):
+    def go(self, fakes, **kw):
+        lines = []
+        started = wake.run(dict(JOB), Store(), kw.pop('wanted', 1), say=lines.append, ops=fakes.ops,
+                           read=fakes.read, names=kw.pop('names', ['a', 'b']), **kw)
+        return started, lines
+
+    def fakes(self, **kw):
+        return Fakes({'a': cluster_text('a'), 'b': cluster_text('b')}, **kw)
+
+    def test_dry_run_starts_nothing(self):
+        f = self.fakes()
+        started, lines = self.go(f, dry_run=True)
+        self.assertEqual((started, f.started), ([], []))
+        self.assertTrue(any('would start' in l for l in lines))
+
+    def test_a_no_at_the_prompt_starts_nothing(self):
+        f = self.fakes()
+        started, _ = self.go(f, ask=lambda q: 'n')
+        self.assertEqual((started, f.started), ([], []))
+
+    def test_yes_starts_the_planned_nodes(self):
+        f = self.fakes()
+        started, _ = self.go(f, yes=True, wanted=2)
+        self.assertEqual(started, ['a', 'b'])
+        self.assertEqual(f.started, ['a', 'b'])
+
+    def test_a_failed_start_is_reported_and_the_rest_go_on(self):
+        f = self.fakes(fail=['a'])
+        started, lines = self.go(f, yes=True, wanted=2)
+        self.assertEqual(started, ['b'])
+        self.assertTrue(any('could not start' in l for l in lines))
+
+    def test_nothing_ready_says_so(self):
+        f = Fakes({'a': cluster_text('a', wake_flag='')})
+        started, lines = self.go(f, yes=True, names=['a'])
+        self.assertEqual(started, [])
+        self.assertIn('nothing to start', lines)
+
+    def test_two_runs_choose_the_same_nodes(self):
+        f1, f2 = self.fakes(), self.fakes()
+        self.assertEqual(self.go(f1, yes=True)[0], self.go(f2, yes=True)[0])
+
+    def test_run_honours_owner_and_same_node_as_from_store(self):
+        class OwnedStore(Store):
+            def owner(self, jid):
+                return 'b' if jid in ('cut-1', 'prev-1') else None
+
+            def job_nodes(self, jid, reports=None):
+                return ['b'] if jid == 'prev-1' else []
+
+        f = self.fakes()
+        lines = []
+        started = wake.run(dict(JOB, shared=False), OwnedStore(), 1, yes=True, say=lines.append,
+                           ops=f.ops, read=f.read, names=['a', 'b'])
+        self.assertEqual(started, ['b'])
+        f2 = self.fakes()
+        started2 = wake.run(dict(JOB, same_node_as='prev-1'), OwnedStore(), 1, yes=True, say=lines.append,
+                            ops=f2.ops, read=f2.read, names=['a', 'b'])
+        self.assertEqual(started2, ['b'])
+        f3 = self.fakes()
+        started3 = wake.run(dict(JOB, same_node_as='unrun-1'), OwnedStore(), 1, yes=True, say=lines.append,
+                            ops=f3.ops, read=f3.read, names=['a', 'b'])
+        self.assertEqual(started3, [])
+
+
+class Commands(unittest.TestCase):
+    def test_start_without_wake_never_touches_the_cloud(self):
+        import job
+        called = []
+        real = job.wake_for
+        job.wake_for = lambda *a: called.append(a)
+        try:
+            args = job.parser().parse_args(['start', 'x', '--t', '9'])
+            self.assertIsNone(args.wake)
+        finally:
+            job.wake_for = real
+        self.assertEqual(called, [])
+
+    def test_wake_flags_parse(self):
+        import job
+        a = job.parser().parse_args(['start', 'x', '--t', '9', '--wake', '2', '--dry-run'])
+        self.assertEqual((a.wake, a.dry_run), (2, True))
+        a = job.parser().parse_args(['wake', 'x'])
+        self.assertEqual(a.wake, 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

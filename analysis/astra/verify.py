@@ -44,7 +44,11 @@ def divlin(q,x):
     for a in q[1:]:r.append(a+x*r[-1])
     return r[:-1],r[-1]
 
-def check(case,delta,q,k=2,verbose=False,control=None,max_prefixes=None):
+def check(case,delta,q,k=2,verbose=False,control=None,max_prefixes=None,info=None):
+    # info: optional dict. Only when the walk runs to full depth (not stopped by
+    # max_prefixes, no early return) it gets info['complete']=True and
+    # info['candidates']: every polynomial P the conditions could not rule out,
+    # leading coefficient first. Those are then the only P left in the simplex.
     # Input Q has distinct roots in (0,4). D and H are in ascending order.
     L=q[0]
     A=mul(lift(q),[1,1] if delta else [1])
@@ -115,12 +119,14 @@ def check(case,delta,q,k=2,verbose=False,control=None,max_prefixes=None):
                 den=L**(n+2)*2
                 for z,w in fixed:den*=w.denominator
                 mat=[[int(v*den) for v in [ys[abs(i-j)] for i in range(n+1)]] for j in range(n+1)]
-                assert all((v*den).denominator==1 for v in ys)
+                # Not an assert: under python -O a missed denominator would be truncated silently.
+                if any((v*den).denominator!=1 for v in ys):raise ArithmeticError('moment denominator')
                 if det([[x*2**48+int(i==j)*den for j,x in enumerate(row)] for i,row in enumerate(mat)])>0:out.append(p)
         paths=out
         if verbose: print("level",n,"remaining",len(paths))
         if not paths:break
     unresolved=0
+    cands=[]
     for seq in paths:
         half=mul(seq,D)[1:d//2+2]
         assert all(v.denominator==1 for v in half)
@@ -131,7 +137,10 @@ def check(case,delta,q,k=2,verbose=False,control=None,max_prefixes=None):
         assert all(P[i]-sign*P[d-i]==(D+[0])[i] for i in range(d+1))
         if control:assert P==control
         if verbose: print(P,"resultant",resultant(P,P[::-1]))
-        if resultant(P,P[::-1]):unresolved+=1
+        if resultant(P,P[::-1]):
+            unresolved+=1
+            cands.append(P)
+    if info is not None:info.update(complete=True,candidates=cands)
     return unresolved,nodes,n
 
 def controls():
@@ -165,7 +174,8 @@ def controls():
 
 def outside(p):
     if len(p)==1:return 0
-    assert abs(p[0])!=abs(p[-1])
+    # Not an assert: under python -O a tie would recurse on a wrong polynomial.
+    if abs(p[0])==abs(p[-1]):raise ArithmeticError('Schur-Cohn tie')
     if abs(p[0])<abs(p[-1]):return len(p)-1-outside(p[::-1])
     q=[p[0]*x-p[-1]*y for x,y in zip(p,p[::-1])][:-1]
     g=gcd(*q)

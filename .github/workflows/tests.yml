@@ -1,0 +1,85 @@
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# A new push to a pull request cancels its older run. Runs on main always finish.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [analysis, fleet, cluster]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python dependencies
+        run: pip install -r cluster/requirements.txt
+      - name: Run the ${{ matrix.suite }} tests
+        run: make test-${{ matrix.suite }}
+      - name: Install the nodes' pinned AWS library and run the work queue through it
+        if: matrix.suite == 'cluster' && (success() || failure())
+        run: |
+          PISOT_AWS_LIB_DIR="$(python3 cluster/node/aws_lib.py --root "$RUNNER_TEMP/aws_lib")"
+          export PISOT_AWS_LIB_DIR
+          python3 -m unittest cluster.test_aws_lib -v
+
+  rust:
+    runs-on: ubuntu-latest
+    env:
+      # The version rust/build.sh pins for the nodes.
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      RUST_TARGET: ${{ github.workspace }}/.rust-target
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Rust and m4 (GMP is built from source)
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          command -v m4 || { sudo apt-get update -qq && sudo apt-get install -y -qq m4; }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            .rust-target
+          key: rust-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('rust/*/Cargo.lock') }}
+      - name: Rust tests, and both checkers on a sample and on broken copies of it
+        run: make test-rust
+
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      # Pull request: its base commit. Push to main: the commit before the push.
+      BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Secret scan (fails on new credentials or private identifiers)
+        run: make check-secrets BASE="$BASE"
+      - name: Results ledger guard (fails on hand edits or lost rows)
+        if: success() || failure()
+        run: make check-results BASE="$BASE"
+      - name: Survivor check (fails if a saved survivor is inconsistent)
+        if: success() || failure()
+        run: make check-survivors
+      - name: Test descriptions (fails if one is not plain English)
+        if: success() || failure()
+        run: make check-test-notes
+      - name: Docs lint (warnings only)
+        if: success() || failure()
+        run: make check-docs BASE="$BASE"

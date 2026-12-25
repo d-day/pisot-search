@@ -26,6 +26,11 @@
 //   ENUM_Q_VB=0            disables the Toeplitz + energy-LP prunes (v0.3 tree)
 //   ENUM_Q_TAIL=0          disables the v0.5 tail penalty (v0.4 tree)
 //   ENUM_Q_LEAF_FACTORED=0 disables the leaf factored test (v0.3 leaf set)
+// v0.9: certified leaf discriminant (docs/reviews/A12_leaf_exact_discriminant.md). The leaf test takes
+//   log|disc Q| from hv[i]+c in double precision, which loses real polynomials from t = 15. A leaf the double
+//   test would reject is now decided again with ld_x >= log|disc Q| from exact integer arithmetic
+//   (leaf_ld_certified); no bound means no rejection from the leaf value. Stderr adds leaf_cert_calls,
+//   leaf_cert_none, leaf_cert_overturned. Build with -DLEAF_DISC_SELFTEST for a stdin driver of that function.
 // Experimental fixed-factor mode (driver: factor_branch2.py), modes A0/A1/B0/B1 only:
 //   ENUM_Q_F=3,4,5,7  cyclotomic indices m: Q_rem coprime to every h_m
 //   ENUM_Q_S=3,5      subset of F: Q = h_S * Q_rem; argv t, ceiling refer to Q_rem
@@ -37,6 +42,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+#include <float.h>
+#include <signal.h>
 #include <string.h>
 #include <time.h>
 
@@ -45,18 +52,31 @@ enum { MODE_RAW=0, MODE_A0=1, MODE_A1=2, MODE_B0=3, MODE_B1=4, MODE_A1B0=5 };
 int t, L, mode=MODE_RAW, trace_k=2;
 double ceiling, logL=0.0, herm_const=0.0, schur04_log=1e100, t_log_t=0.0;
 int m_pairs=0;
-long long nodes[64]={0}, solutions=0, max_nodes=0;
+long long nodes[64]={0}, nodes_own[64]={0}, solutions=0, max_nodes=0;
 static long long max_sec=0, time_chk=0;
 static time_t t_start_run=0;
 static int timed_out=0, resuming=0, resume_in_len=0, resume_out_len=0;
 static long long resume_in[64], resume_out[64];
+// "Save your place and stop now" (SIGUSR2): the same exit as ENUM_Q_MAX_SEC, early.
+// Handled only when ENUM_Q_MAX_SEC is set, i.e. when the caller reads RESUME_CURSOR;
+// any other caller would take the partial output for a complete one.
+static volatile sig_atomic_t stop_asked=0;
+static void on_stop_asked(int sig){ (void)sig; stop_asked=1; }
 double binom_[64][64], pow2_[64];
 __int128 ibinom_[64][64];
 __int128 ipow4_[64], ipow2_[64];
 long long E_[64]; // E_k = L*e_k integer, E_[0] = L
 __int128 EW_[64]; // EW_k = L*e_k(4-y) exact positive integer, EW_[0] = L
 __int128 AU_[64]; // AU_k = L*a_k(u) exact signed integer for u = 2 - y
-long long elo[4]={0,1,1,1}, ehi[4]={0,0,0,0}; // prefix ranges, hi=0=inf
+// Prefix ranges on E_1..E_npre (hi=0 = inf).  argv carries npre (lo,hi) pairs;
+// the classic form has npre=3.  E_k >= 1 always, so lo<=1 means "unrestricted below".
+long long elo[64], ehi[64];
+int npre = 3;
+// own_lvl[k] = 1 iff every prefix range below level k (E_{k+1}..E_npre) starts at
+// its minimum (lo<=1).  When disjoint specs partition the prefix box, exactly one
+// spec containing a level-k node has this property, so summing nodes_own[] over
+// the specs reproduces the unsplit run's per-level node counts exactly.
+static int own_lvl[64];
 double cur_F0=0.0, cur_log_disc_max=0.0;
 double cur_q0_floor=1.0, cur_q4_floor=1.0;
 double u_mag_[64], u_tail_[64]; // precomputed at n=2
@@ -107,6 +127,7 @@ double astra_base_[ASTRA_NS][64];   // log(R) - E_K(rho)
 double astra_coeff_[ASTRA_NS][64];  // (-1)^(r-1) * rho^r / (r * t)
 int ck_nb=0;                      // bank size
 int ck_M_[512];                   // M value per bank member (B5)
+int tp_fast=0;                    // ENUM_Q_TP_FAST=1: double-only tail projection/penalty (S1/S4)
 double cur_logQ0=0.0, cur_logQ4=0.0; // per-candidate log(Q0_max)/log(Q4_max), set in rec (S5)
 double ck_kap_T_[64][CKB] __attribute__((aligned(64))); // transposed kappa_k^{(M)} for stride-1 SIMD
 // A "variant" is a vector of fixed point charges q_w >= 0 on the unit circle (closed under
@@ -142,6 +163,10 @@ static void ed_init(int N){
 // MUSE #1: depth-1 Phi_3 (y0=1) multi-site charged CK test for B1 (trace_k==2).
 // If |Q(1)| >= 1 is impossible for all tested (lam, mu > 0), then Q(1) = 0 is FORCED
 // throughout this E_1 subtree, fixing E_t uniquely at n == t!
+// The charges are (1+lam)/2 at -1 and mu/4 at each primitive cube root of unity w.
+// prod_j |z_j - w| = |Q(1)|/L, so the two cube-root charges put mu log|Q(1)| - mu log L on
+// the left of the energy bound and the test needs + mu log L (it had mu/2 before 2026-12-22).
+// Derivation: docs/reviews/A7_phi3_forced_q1.md.
 static int force_q1_zero = 0;
 static long long phi3_forced_e1 = 0;
 static double ed_p0 = 0.0, ed_v0 = 0.0;
@@ -161,7 +186,7 @@ static int phi3_forces_q1_zero(double c1, double f){
       const double S = 0.25*a*a + 0.125*b*b;
       const double q1 = -0.5*a - 0.25*b;
       const double U1 = ed_p0*T*T - (N+S)*ed_v0 - w1*(c1+q1)*(c1+q1);
-      const double val = U1 + base + J + 0.5*b*log((double)L);
+      const double val = U1 + base + J + b*log((double)L);
       if(isfinite(val) && val < -1e-5) return 1;
     }
   }
@@ -178,6 +203,63 @@ static void ed_prepare(double f){
     for(int n=1;n<t;n++) ed_bias[n][i]=cost+l*(1+l)*ed_z[n];
   }
   ed_ready=1;
+}
+// Optional trace -2 B1 two-case prefix bound. No central-root assumption.
+// ENUM_Q_CUBE_PAIR=1 counts first hits, 2 prunes (experimental).
+static int cp_mode, cp_used, cp_mask[64];
+static long long cp_hits[64];
+static double cp_cross[64], cp_bias[2][4][64];
+static const int cp_grid[2][4][2] = {
+  {{10,28},{20,0},{16,16},{4,32}},
+  {{12,20},{16,10},{6,24},{24,4}}
+};
+static const double cp_cos[6]={1,.5,-.5,-1,-.5,.5};
+
+static void cp_prepare(double F){
+  cp_mode=0;
+  if(!ed_ready || !(F>0) || !isfinite(F) || t<13 || t>17 ||
+     L<4 || L>7 || mode!=MODE_B1 || trace_k!=2) return;
+  const char *opt=getenv("ENUM_Q_CUBE_PAIR");
+  if(!opt || (atoi(opt)!=1 && atoi(opt)!=2)) return;
+  cp_mode=atoi(opt);
+  cp_used=cp_mode;
+  cp_mask[0]=3;
+  cp_cross[0]=0;
+  double base=ck_const_[0][0], diff=ck_const_[1][0]-base;
+  for(int f=0;f<2;f++)for(int i=0;i<4;i++){
+    double l=cp_grid[f][i][0],u=cp_grid[f][i][1],a=(1+l)/2;
+    double b=f+u/2, B=b-2*f, N=2*t-2*f, J=N+l+f*u;
+    double T=N+a+b, S=a*a+b*b/2;
+    double v=ed_p0*T*T-(N+S)*ed_v0-b*b*log(3.)/4+
+      (N+2*t+3)*log((double)L)+J*log(F*(1+1e-6)/J)+l*log(L*l);
+    if(f && u>0) v+=u*log(L*u*sqrt(3.)/2);
+    if(!f) v+=u*log((double)L);
+    v-=base+2*a*diff;
+    for(int k=1;k<t;k++){
+      double w=-ck_kap_T_[k][0], q=a+B*cp_cos[k%6];
+      v+=w*(a/2-q*q);
+      cp_bias[f][i][k]=v;
+    }
+  }
+}
+
+static inline int cp_cut(int n){
+  if(!cp_mode || n>=t) return 0;
+  int mask=cp_mask[n-1];
+  double m=(n&1)?-(double)vb_c_[n]:(double)vb_c_[n];
+  double cross=cp_cross[n]=cp_cross[n-1]-ck_kap_T_[n][0]*m*cp_cos[n%6];
+  double b0=ck_const_[0][0]+ck_s_[0][n][0];
+  double diff=ck_const_[1][0]+ck_s_[1][n][0]-b0;
+  for(int f=0;f<2;f++)if(mask & (1<<f)){
+    for(int i=0;i<4;i++){
+      double value=b0+(1+cp_grid[f][i][0])*diff-
+        (cp_grid[f][i][1]-2*f)*cross+cp_bias[f][i][n];
+      if(isfinite(value) && value < -1e-5){mask&=~(1<<f); break;}
+    }
+  }
+  cp_mask[n]=mask;
+  if(mask==0 && cp_mask[n-1]!=0) cp_hits[n]++;
+  return !mask && cp_mode==2;
 }
 static inline int ed_cut(int n){
   if(!ed_ready || n>=t) return 0;
@@ -769,7 +851,14 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
     href += (n&1) ? -2*x0 : 2*x0;
     ep_href0_[n] = href;
   }
-  const long double gam = 256.0L*1.0842021724855044e-19L;
+  // S1 (ENUM_Q_TP_FAST): double-only projection.  Certificate validity:
+  // ANY lambda is admissible in the dual bound; skipping the long-double
+  // refinement only changes lambda's quality, and the e0/e1/e2 error terms
+  // (which already absorb projection inexactness, incl. the exact
+  // fabsl(eb)/fabsl(eg) column-residual terms below) are widened via gam
+  // from long-double to double rounding scale.  Default off until A/B'd.
+  const long double gam = tp_fast ? 256.0L*2.220446049250313e-16L
+                                  : 256.0L*1.0842021724855044e-19L;
   for(int q=0;q<tp_nm;q++){
     int rows[64], nr=0;
     long double sw[64];
@@ -822,12 +911,13 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
           double d=0.0; for(int a=0;a<nr;a++) d+=Qd[z][a]*w_[a]; \
           for(int a=0;a<nr;a++) w_[a]-=d*Qd[z][a]; } } \
       for(int a=0;a<nr;a++) (DST)[a]=(long double)w_[a]; \
-      /* refinement: DST -= C y,  R^T R y = C^T DST */ \
+      if(tp_fast){} else { /* refinement: DST -= C y,  R^T R y = C^T DST */ \
       double g_[TPU], y_[TPU]; \
       for(int z=0;z<nq;z++){ long double s_=0.0L; for(int a=0;a<nr;a++) s_+=C[qi[z]][a]*(DST)[a]; g_[z]=(double)s_; } \
       for(int z=0;z<nq;z++){ double s_=g_[z]; for(int y=0;y<z;y++) s_-=Rd[y][z]*y_[y]; y_[z]=s_/Rd[z][z]; } \
       for(int z=nq-1;z>=0;z--){ double s_=y_[z]; for(int y=z+1;y<nq;y++) s_-=Rd[z][y]*y_[y]; y_[z]=s_/Rd[z][z]; } \
       for(int z=0;z<nq;z++){ long double yz=(long double)y_[z]; for(int a=0;a<nr;a++) (DST)[a]-=yz*C[qi[z]][a]; } \
+      } \
     }while(0)
     { long double src_[64]; for(int a=0;a<nr;a++) src_[a]=sw[a]*gx[rows[a]]; TP_PROJECT(src_, rg); }
     for(int v=0;v<nv;v++){
@@ -969,6 +1059,22 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
 // Certified tail penalty for candidate offset X = A_n - x0 (small exact integer).
 static inline double tp_pen(int n, int q, int v, long double X){
   const tp_coef_t *c = &tp_cf_[n][q][v];
+  if(tp_fast){
+    // S4: double evaluation; coefficients rounded to double and error
+    // terms padded by double-eps relative magnitude so the returned
+    // penalty never exceeds the long-double value by more than the
+    // existing (1-1e-12) shrink absorbs... padded explicitly below.
+    double xd = (double)X, ax = fabs(xd), x2 = xd*xd;
+    double n0=(double)c->n0, n1=(double)c->n1, n2=(double)c->n2;
+    double pad = 1e-12*(fabs(n0)+fabs(n1)*ax+fabs(n2)*x2+1.0);
+    double num = fabs(n0 + n1*xd + n2*x2)
+               - ((double)c->e0 + (double)c->e1*ax + (double)c->e2*x2 + pad);
+    double den = (double)c->d0 + 2.0*(double)c->d1*xd + (double)c->d2*x2
+               + 2.7755575615628914e-17*((double)c->d0 + 2.0*(double)c->d1a*ax + (double)c->d2*x2)
+               + 1e-12*(fabs((double)c->d0)+fabs((double)c->d2)*x2+1.0);
+    if(num <= 0.0 || den <= 0.0) return 0.0;
+    return num*num/den*(1.0-1e-9);
+  }
   long double ax = fabsl(X), X2 = X*X;
   long double num = fabsl(c->n0 + c->n1*X + c->n2*X2) - (c->e0 + c->e1*ax + c->e2*X2);
   // upper bound on den = sum_k (rb_k + X rg_k)^2, including the rounding of its three sums
@@ -1141,6 +1247,158 @@ static inline double mode_whole_lb(double log_disc_val, double Q0_val, double Q4
   return fmin(lbA, lbB);
 }
 
+// ---- v0.9 certified upper bound on log|disc Q| for the leaf test (docs/reviews/A12_leaf_exact_discriminant.md) ----
+// The leaf test takes log|disc Q| from the values of Q at the roots of Q' in double precision; the error grows
+// about sixfold per step in t and passes the margin at t = 14. A rejection is sound if the number used for
+// log|disc Q| is at least the true value. So when the double test would reject a leaf, step 4 of rec and
+// lf_reject decide again with ld_x >= log|disc Q|, computed here from integers only:
+//   D = Res(Q, Q')/L, an integer with |D| = |disc Q|; |Res| <= S^(2t-1) t^t, S = sum |Q_i| (Hadamard).
+//   D mod p by Euclid over F_p for the first k primes p < 2^62 (each > 2^61, 61k >= B+8 bits), then
+//   Garner mixed radix, the sign from the top digit, and a logarithm from the top three digits.
+// leaf_ld_certified returns 0 (no bound) when D = 0, when k would exceed 64, or when the sign is unclear.
+// Inputs: t, L, E_[1..t] as in enum_q; needs L >= 1, t*L < 2^61, |E_i| < 2^62.
+typedef unsigned long long ld_u64;
+typedef unsigned __int128 ld_u128;
+static ld_u64 ld_pr_[64], ld_inv_[64][64];     // primes (descending from 2^62); ld_inv_[j][i] = p_j^-1 mod p_i
+static long double ld_lsum_[65];              // ld_lsum_[j] = sum_{i<j} log p_i
+static int ld_ready_ = 0;
+long long leaf_cert_calls=0, leaf_cert_none=0, leaf_cert_overturned=0;
+
+static inline ld_u64 ld_mul(ld_u64 a, ld_u64 b, ld_u64 p){ return (ld_u64)((ld_u128)a * b % p); }
+static inline ld_u64 ld_sub(ld_u64 a, ld_u64 b, ld_u64 p){ return a >= b ? a - b : a + p - b; }
+static ld_u64 ld_pow(ld_u64 a, ld_u64 e, ld_u64 p){
+  ld_u64 r = 1; a %= p;
+  while(e){ if(e & 1) r = ld_mul(r, a, p); a = ld_mul(a, a, p); e >>= 1; }
+  return r;
+}
+// inverse of a mod p, 0 < a < p, p prime (extended Euclid; the coefficients stay below p < 2^62)
+static ld_u64 ld_inverse(ld_u64 a, ld_u64 p){
+  long long t0 = 0, t1 = 1; ld_u64 r0 = p, r1 = a;
+  while(r1){
+    ld_u64 q = r0 / r1, r2 = r0 - q * r1;
+    long long t2 = t0 - (long long)q * t1;
+    r0 = r1; r1 = r2; t0 = t1; t1 = t2;
+  }
+  return t0 < 0 ? (ld_u64)(t0 + (long long)p) : (ld_u64)t0;
+}
+// deterministic Miller-Rabin: bases 2..37 are exact below 3.3e24
+static int ld_is_prime(ld_u64 n){
+  static const ld_u64 bs[12] = {2,3,5,7,11,13,17,19,23,29,31,37};
+  if(n < 2) return 0;
+  for(int i=0;i<12;i++) if(n % bs[i] == 0) return n == bs[i];
+  ld_u64 d = n - 1; int s = 0;
+  while(!(d & 1)){ d >>= 1; s++; }
+  for(int i=0;i<12;i++){
+    ld_u64 x = ld_pow(bs[i], d, n);
+    if(x == 1 || x == n - 1) continue;
+    int comp = 1;
+    for(int r=1;r<s;r++){ x = ld_mul(x, x, n); if(x == n - 1){ comp = 0; break; } }
+    if(comp) return 0;
+  }
+  return 1;
+}
+static void leaf_disc_init(void){
+  if(ld_ready_) return;
+  ld_u64 n = (1ULL << 62) - 1; int np = 0;
+  while(np < 64){ if(ld_is_prime(n)) ld_pr_[np++] = n; n -= 2; }
+  ld_lsum_[0] = 0.0L;
+  for(int i=0;i<64;i++) ld_lsum_[i+1] = ld_lsum_[i] + logl((long double)ld_pr_[i]);
+  for(int i=1;i<64;i++) for(int j=0;j<i;j++){
+    ld_inv_[j][i] = ld_inverse(ld_pr_[j] % ld_pr_[i], ld_pr_[i]);
+    if(ld_mul(ld_pr_[j] % ld_pr_[i], ld_inv_[j][i], ld_pr_[i]) != 1){ fprintf(stderr,"enum_q: leaf_disc_init failed\n"); exit(3); }
+  }
+  ld_ready_ = 1;
+}
+static inline ld_u64 ld_red(__int128 v, ld_u64 p){
+  __int128 r = v % (__int128)p; if(r < 0) r += (__int128)p; return (ld_u64)r;
+}
+// Res(Q, Q') mod p, Q = Q[0] x^tt + ... + Q[tt], by Euclid's algorithm over F_p:
+// res(A,B) = (-1)^(mn) lc(B)^(m - deg R) res(B,R), A = qB + R; R = 0 with n > 0 gives 0; n = 0 gives B^m.
+static ld_u64 ld_res_mod(const __int128 *Q, int tt, ld_u64 p){
+  ld_u64 A[64], B[64], R[64];
+  int m = tt, n = tt - 1;
+  for(int i=0;i<=m;i++) A[i] = ld_red(Q[i], p);
+  for(int i=0;i<=n;i++) B[i] = ld_red((__int128)(tt - i) * Q[i], p);
+  ld_u64 res = 1;
+  for(;;){
+    if(n == 0){ res = ld_mul(res, ld_pow(B[0], (ld_u64)m, p), p); break; }
+    ld_u64 ib = ld_inverse(B[0], p);
+    for(int i=0;i<=m;i++) R[i] = A[i];
+    for(int i=0;i+n<=m;i++){
+      ld_u64 f = ld_mul(R[i], ib, p);
+      if(f) for(int j=0;j<=n;j++) R[i+j] = ld_sub(R[i+j], ld_mul(f, B[j], p), p);
+    }
+    int s = m - n + 1;                       // the remainder is R[s..m]
+    while(s <= m && R[s] == 0) s++;
+    if(s > m){ res = 0; break; }
+    int r = m - s;                           // its degree
+    res = ld_mul(res, ld_pow(B[0], (ld_u64)(m - r), p), p);
+    if((m & n & 1) && res) res = p - res;
+    for(int i=0;i<=n;i++) A[i] = B[i];
+    for(int i=0;i<=r;i++) B[i] = R[s+i];
+    m = n; n = r;
+  }
+  return res;
+}
+// returns 1 and *out >= log|disc Q| (and <= it + 2e-12), or 0 for "no bound"
+static int leaf_ld_certified(double *out){
+  if(!ld_ready_) leaf_disc_init();
+  if(t < 1 || t > 62) return 0;
+  if(LDBL_MANT_DIG < 64) return 0;           // the 1e-12 pad is derived for a 64-bit mantissa; otherwise no bound
+  __int128 Q[64];
+  Q[0] = L;
+  for(int i=1;i<=t;i++) Q[i] = (i & 1) ? -(__int128)E_[i] : (__int128)E_[i];
+  long double S = 0.0L;
+  for(int i=0;i<=t;i++) S += fabsl((long double)Q[i]);
+  long double B = (2.0L*t - 1.0L) * log2l(S) + (long double)t * log2l((long double)t);
+  int k = 1;
+  while(k <= 64 && 61.0L * k < B + 8.0L) k++;
+  if(k > 64) return 0;
+  ld_u64 v[64]; int allzero = 1;
+  ld_u64 res[64];
+  for(int i=0;i<k;i++){
+    ld_u64 p = ld_pr_[i];
+    ld_u64 r = ld_res_mod(Q, t, p);
+    r = ld_mul(r, ld_inverse((ld_u64)L % p, p), p);
+    res[i] = r;
+    if(r) allzero = 0;
+  }
+  if(allzero) return 0;                      // D = 0
+  for(int i=0;i<k;i++){                      // Garner mixed radix
+    ld_u64 p = ld_pr_[i], u = res[i];
+    for(int j=0;j<i;j++) u = ld_mul(ld_sub(u, v[j] % p, p), ld_inv_[j][i], p);
+    v[i] = u;
+  }
+  ld_u64 ptop = ld_pr_[k-1], top = v[k-1];
+  int neg = (2 * top >= ptop);
+  if(4 * top >= ptop && 4 * top < 3 * ptop - 4) return 0;   // top digit in [p/4, 3p/4 - 1): cannot occur
+  if(neg) for(int i=0;i<k;i++) v[i] = ld_pr_[i] - 1 - v[i];  // digits of |D| - 1
+  int j = k - 1;
+  while(j >= 0 && v[j] == 0) j--;
+  long double lg;
+  if(j <= 1){
+    ld_u128 val = 0;
+    if(j >= 0) val = v[0];
+    if(j >= 1) val += (ld_u128)v[1] * ld_pr_[0];
+    if(neg) val += 1;
+    lg = logl((long double)val);
+  } else {
+    long double a = (long double)v[j-2] + 1.0L;
+    long double b = ((long double)v[j-1] + a / (long double)ld_pr_[j-2]) / (long double)ld_pr_[j-1];
+    lg = ld_lsum_[j] + logl((long double)v[j] + b);
+  }
+  *out = (double)(lg + 1e-12L);
+  return 1;
+}
+// one certified bound per leaf: *st = 0 not asked yet, 1 bound in *ldx, -1 no bound
+static inline int leaf_cert_get(int *st, double *ldx){
+  if(*st == 0){
+    leaf_cert_calls++;
+    if(leaf_ld_certified(ldx)) *st = 1; else { *st = -1; leaf_cert_none++; }
+  }
+  return *st > 0;
+}
+
 // ---- v0.4 leaf-level factored AM-GM (cyclotomic factors of Q split off exactly) ----------
 // If h_m | Q (h_m = y-polynomial of Phi_m, m >= 3), the phi(m) roots w of Phi_m carry their
 // own AM-GM term  phi(m) * ( prod_w |D'(w)| )^{-1/phi(m)}  (|Res(P, Phi_m)| >= 1), with
@@ -1167,8 +1425,9 @@ static void lf_rem(const __int128 *q, int dq, const long long *h, int dh, __int1
   for(int j=0;j<dh;j++){ int idx = dq - dh + 1 + j; r[j] = (idx>=0) ? w[idx] : 0; }
 }
 
-// ld_Q = exact log disc(Q); returns 1 if the factored bound exceeds F0 for the current mode.
-static int lf_reject(double ld_Q, long long E, __int128 ew){
+// ld_Q = log disc(Q) (a double-precision value for the filter call, the certified upper bound with
+// certified=1, which adds the 1e-10 of the decision test); returns 1 if the factored bound exceeds F0.
+static int lf_reject(double ld_Q, long long E, __int128 ew, int certified){
   __int128 qc[64], qd[64], r[8];
   qc[0]=L; for(int i=1;i<=t;i++) qc[i] = (i&1) ? -(__int128)E_[i] : (__int128)E_[i];
   for(int i=0;i<t;i++) qd[i] = (__int128)(t-i)*qc[i];
@@ -1216,7 +1475,7 @@ static int lf_reject(double ld_Q, long long E, __int128 ew){
     lbs[q] = lb;
   }
   double lb = (nm==2) ? fmin(lbs[0], lbs[1]) : lbs[0];
-  return (lb > cur_F0*(1.0 + 1e-7));
+  return (lb > cur_F0*(1.0 + 1e-7) + (certified ? 1e-10 : 0.0));
 }
 
 static inline void emit_solution(void){
@@ -1230,7 +1489,9 @@ static inline void emit_solution(void){
 
 void rec(int k,double *g,double *roots){
   if(timed_out) return;
-  nodes[k]++;
+  // While still `resuming`, this node is on the cursor path: the interrupted run
+  // already entered (and counted) it, so do not count it twice.
+  if(!resuming){ nodes[k]++; if(own_lvl[k]) nodes_own[k]++; }
   if(max_nodes && nodes[k]>max_nodes) return;
   if(k==t){
     if(roots[t-1]>=4.0-1e-10) return;
@@ -1266,7 +1527,7 @@ void rec(int k,double *g,double *roots){
     Emax=(long long)ceil(-low*L-1e-7)-1;
     Emin=fmax(Emin,(long long)floor(-high*L+1e-7)+1);
   }
-  if(n<=3){ if(Emin<elo[n])Emin=elo[n]; if(ehi[n]&&Emax>ehi[n])Emax=ehi[n]; }
+  if(n<=npre){ if(Emin<elo[n])Emin=elo[n]; if(ehi[n]&&Emax>ehi[n])Emax=ehi[n]; }
   if(n==t && Emin < (long long)cur_q0_floor) Emin = (long long)cur_q0_floor;
   // MUSE #1: if Phi_3 charged CK forced Q(1)=0 on this E_1 subtree, E_t is uniquely fixed!
   if(n==t && force_q1_zero && Emax >= Emin){
@@ -1388,7 +1649,10 @@ void rec(int k,double *g,double *roots){
       if(E > resume_in[n]) resuming = 0;
       else if(n == resume_in_len && E == resume_in[n]) resuming = 0;
     }
-    if(max_sec > 0 && (++time_chk & 4095) == 0 && (time(NULL) - t_start_run) >= max_sec){
+    // Never stop while still walking down the old cursor path (resuming): that would
+    // write a shorter cursor and redo, i.e. duplicate, work finished before it.
+    if(!resuming && (stop_asked ||
+       (max_sec > 0 && (++time_chk & 4095) == 0 && (time(NULL) - t_start_run) >= max_sec))){
       timed_out = 1;
       resume_out_len = n;
       for(int ri=1;ri<n;ri++) resume_out[ri] = E_[ri];
@@ -1530,6 +1794,7 @@ void rec(int k,double *g,double *roots){
           double ck0, ck1;
           double lb_ck = vb_ck_mode_lb(n, Q0_max, Q4_max, &ck0, &ck1);
           if(lb_ck > cur_F0 * (1.0 + 1e-6)){ vb_prunes++; continue; }
+          if(cp_mode && cp_cut(n)) continue;
           if(ed_mode && ed_cut(n)) continue;
           if(tp_ready_[n]){
             int dead = 1;
@@ -1594,12 +1859,15 @@ void rec(int k,double *g,double *roots){
         }
       }
 
-      // 4. Exact in-tree whole_lb AM-GM prune (Schur-Hermite + Schur [0,4], and EXACT disc at n==t!)
+      // 4. In-tree whole_lb AM-GM prune (Schur-Hermite + Schur [0,4]). At n==t the log discriminant of Q
+      //    comes from hv[i]+c in double precision: a filter, not an exact value. A leaf the double test
+      //    would reject is decided again with the certified upper bound leaf_ld_certified (v0.9, A12).
       double leaf_ld = 0.0; int leaf_ld_ok = 0;
+      double leaf_ldx = 0.0; int leaf_cert = 0;   // certified bound of this leaf: 0 not asked, 1 in leaf_ldx, -1 none
       if(mode!=MODE_RAW && !smode){
         double log_disc_use = cur_log_disc_max;
         if(n == t){
-          // Exact algebraic identity: disc(f) = t^t * prod_{i=0}^{t-2} |f(r_i)|, where f(r_i) = hv[i] + c!
+          // Algebraic identity: disc(f) = t^t * prod_{i=0}^{t-2} |f(r_i)|, where f(r_i) = hv[i] + c (in double precision here)
           double ld = (2*t - 2)*logL + t_log_t;
           int degen = 0;
           for(int i=0;i<k;i++){
@@ -1616,7 +1884,16 @@ void rec(int k,double *g,double *roots){
         if(mode == MODE_B1 && n == t && (E & 1) == 0) lb += 1.0 / (double)E;
         // Conservative relative margin 1e-7 at n==t (float hv[i]+c) vs 1e-9 at n<t
         double margin = (n == t) ? (1.0 + 1e-7) : (1.0 + 1e-9);
-        if(lb > cur_F0 * margin) continue;
+        if(lb > cur_F0 * margin){
+          if(n < t) continue;
+          // leaf: decide again with the certified bound; without one, cur_log_disc_max alone
+          double lu = cur_log_disc_max;
+          if(leaf_cert_get(&leaf_cert, &leaf_ldx) && leaf_ldx < lu) lu = leaf_ldx;
+          double lb2 = mode_whole_lb(lu, Q0_max, Q4_max);
+          if(mode == MODE_B1 && (E & 1) == 0) lb2 += 1.0 / (double)E;
+          if(lb2 > cur_F0 * (1.0 + 1e-7) + 1e-10) continue;
+          if(leaf_cert > 0) leaf_cert_overturned++;
+        }
       }
 
       // At n == t, c in (low, high) and E >= 1 and EW_[t] >= 1 ALREADY guarantee
@@ -1630,9 +1907,12 @@ void rec(int k,double *g,double *roots){
           if((t - (i+1)) % 2 == 0){ if(fv <= 1e-13){ ok_leaf=0; break; } }
           else                    { if(fv >= -1e-13){ ok_leaf=0; break; } }
         }
-        if(ok_leaf && lf_on && leaf_ld_ok && lf_reject(leaf_ld, E, ew_int)){ lf_rejects++; ok_leaf = 0; }
+        if(ok_leaf && lf_on && leaf_ld_ok && lf_reject(leaf_ld, E, ew_int, 0)){
+          if(leaf_cert_get(&leaf_cert, &leaf_ldx) && lf_reject(leaf_ldx, E, ew_int, 1)){ lf_rejects++; ok_leaf = 0; }
+          else if(leaf_cert > 0) leaf_cert_overturned++;
+        }
         if(ok_leaf){
-          nodes[t]++;
+          nodes[t]++; nodes_own[t]++;
           emit_solution();
         }
         continue;
@@ -1666,19 +1946,25 @@ void rec(int k,double *g,double *roots){
   }
 }
 
+#ifdef LEAF_DISC_SELFTEST
+#define main enum_q_search_main      // the search driver stays compiled but unused; see the end of the file
+#endif
 int main(int argc,char**argv){
   setvbuf(stdout, NULL, _IOFBF, 1 << 20);
+  leaf_disc_init();
   // B7: validate argv before dereferencing / indexing fixed [64] arrays.
-  if(argc < 5 || argc == 7 || argc == 8 || argc == 9 || argc == 10){
+  // argc 5: no ranges; 6: max_nodes; 5+2K (K>=1): K prefix ranges E_1..E_K.
+  if(argc < 5 || (argc > 6 && ((argc - 5) & 1))){
     fprintf(stderr, "usage: enum_q t L ceiling_num ceiling_den [max_nodes | "
-                    "e1lo e1hi e2lo e2hi e3lo e3hi]\n");
+                    "e1lo e1hi [e2lo e2hi [... eKlo eKhi]]]\n");
     return 2;
   }
+  for(int k=0;k<64;k++){ elo[k] = k ? 1 : 0; ehi[k] = 0; }
   {
     char *endp = NULL;
     long long tv = strtoll(argv[1], &endp, 10);
-    if(!endp || *endp || tv < 2 || tv > 30){
-      fprintf(stderr, "enum_q: t must be in [2,30]\n"); return 2; }
+    if(!endp || *endp || tv < 1 || tv > 30){
+      fprintf(stderr, "enum_q: t must be in [1,30]\n"); return 2; }
     long long Lv = strtoll(argv[2], &endp, 10);
     if(!endp || *endp || Lv < 1 || Lv > 100000){
       fprintf(stderr, "enum_q: L must be >= 1\n"); return 2; }
@@ -1691,10 +1977,20 @@ int main(int argc,char**argv){
     ceiling = (double)cnum / (double)cden;
   }
   if(argc==6) max_nodes=atoll(argv[5]);
-  if(argc>=11){ for(int k=1;k<=3;k++){ elo[k]=atoll(argv[3+2*k]); ehi[k]=atoll(argv[4+2*k]);
-    if(elo[k] < 0 || ehi[k] < 0 || (ehi[k] && ehi[k] < elo[k])){
-      fprintf(stderr, "enum_q: bad E%d range [%lld,%lld]\n", k, elo[k], ehi[k]);
-      return 2; } } }
+  if(argc>=7){
+    int K = (argc - 5) / 2;
+    // Levels beyond t never occur and are ignored, as with the classic 3 ranges at t=2.
+    if(K > 63){ fprintf(stderr, "enum_q: at most 63 prefix ranges\n"); return 2; }
+    npre = K;
+    for(int k=1;k<=K;k++){ elo[k]=atoll(argv[3+2*k]); ehi[k]=atoll(argv[4+2*k]);
+      if(elo[k] < 0 || ehi[k] < 0 || (ehi[k] && ehi[k] < elo[k])){
+        fprintf(stderr, "enum_q: bad E%d range [%lld,%lld]\n", k, elo[k], ehi[k]);
+        return 2; } }
+  }
+  for(int k=0;k<64;k++){
+    own_lvl[k] = 1;
+    for(int j=k+1;j<=npre && j<=t;j++) if(elo[j] > 1) own_lvl[k] = 0;
+  }
   { const char *mv=getenv("ENUM_Q_MODE");
     if(mv && mv[0]){
       if(strcmp(mv,"A0")==0) mode=MODE_A0;
@@ -1724,10 +2020,15 @@ int main(int argc,char**argv){
     if(lat_s && lat_s[0]) lat_slack = atof(lat_s);
     const char *lat_b=getenv("ENUM_Q_LAT_BUDGET");
     if(lat_b && lat_b[0]) lat_budget = atoi(lat_b);
+    const char *tpf=getenv("ENUM_Q_TP_FAST");
+    if(tpf && tpf[0]=='1') tp_fast = 1;
     const char *epe=getenv("ENUM_Q_EP_CUT");
     if(epe && epe[0]=='0') ep_on = 0;
     const char *mse=getenv("ENUM_Q_MAX_SEC");
     if(mse) max_sec = atoll(mse);
+#ifdef SIGUSR2
+    if(max_sec > 0) signal(SIGUSR2, on_stop_asked);
+#endif
     const char *rse=getenv("ENUM_Q_RESUME");
     if(rse && rse[0]){
       const char *p = rse;
@@ -2016,6 +2317,7 @@ int main(int argc,char**argv){
     double S=(double)E1/L;
     if(S>=4.0*t) break;
     E_[1]=E1;
+    force_q1_zero = 0;   // per E_1 slice; set again below only if the Phi_3 test fires
     EW_[1]=(__int128)4*t*L - (__int128)E1;
     AU_[1]=(__int128)E1 - (__int128)2*t*L; // a_1(u) = -T = e_1(y) - 2t
 
@@ -2107,6 +2409,8 @@ int main(int argc,char**argv){
         force_q1_zero = 0;
         if(ed_mode){
           ed_prepare(cur_F0);
+          if(smode) cp_mode=0; else cp_prepare(cur_F0);
+          if(cp_mode && cp_cut(1)) continue;
           if(ed_cut(1)) continue;
           if(phi3_forces_q1_zero((double)vb_c_[1], cur_F0)){ force_q1_zero = 1; phi3_forced_e1++; }
         }
@@ -2120,12 +2424,19 @@ int main(int argc,char**argv){
   long long tot=0; for(int k=1;k<=t;k++) tot+=nodes[k];
   fprintf(stderr,"t=%d L=%d ceiling=%.6f mode=%d solutions=%lld nodes_total=%lld elapsed=%lld nodes:",t,L,ceiling,mode,solutions,tot,(long long)(time(NULL)-start_time));
   for(int k=1;k<=t;k++) fprintf(stderr," %lld",nodes[k]);
+  fprintf(stderr," npre=%d",npre);
   if(vb_on && mode!=MODE_RAW) fprintf(stderr," vb_prunes=%lld vb_infeasible=%lld ck_range_cut=%lld bank=%d",vb_prunes,vb_infeasible,ck_range_cut,ck_nb);
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
   if(astra_on && mode!=MODE_RAW && !smode) fprintf(stderr," astra_calls=%lld astra_prunes=%lld astra_bhits=%lld",astra_calls,astra_prunes,astra_budget_hits);
+  if(cp_used){ long long cp_tot=0; for(int n=1;n<t;n++) cp_tot+=cp_hits[n];
+    fprintf(stderr," cube_pair_mode=%d cube_pair_cuts=%lld",cp_used,cp_tot); }
+  for(int n=1;n<t;n++) if(cp_hits[n]) fprintf(stderr," cube_pair_%d=%lld",n,cp_hits[n]);
   if(ed_mode){ long long ed_tot=0; for(int n=1;n<t;n++) ed_tot+=ed_hits[n]; fprintf(stderr," ed_prunes=%lld phi3_forced_e1=%lld",ed_tot,phi3_forced_e1); }
   if(tp_on && vb_on && mode!=MODE_RAW && !smode) fprintf(stderr," tail_nodes=%lld tail_prunes=%lld ep_prunes=%lld lat_prunes=%lld lat_quad=%lld",tp_nodes,tp_prunes,ep_prunes,lat_prunes,lat_quad_prunes);
   if(smode) fprintf(stderr," smode nS=%d nF=%d t_full=%d sm_prunes=%lld sm_leaf_rej=%lld",sm_nS,sm_nF,sm_tfull,sm_prunes,sm_leaf_rej);
+  if(mode!=MODE_RAW && !smode) fprintf(stderr," leaf_cert_calls=%lld leaf_cert_none=%lld leaf_cert_overturned=%lld",leaf_cert_calls,leaf_cert_none,leaf_cert_overturned);
+  fprintf(stderr," nodes_owned:");
+  for(int k=1;k<=t;k++) fprintf(stderr," %lld",nodes_own[k]);
   fprintf(stderr,"\n");
   if(timed_out && resume_out_len > 0){
     fprintf(stderr,"RESUME_CURSOR");
@@ -2134,3 +2445,30 @@ int main(int argc,char**argv){
   }
   return 0;
 }
+
+#ifdef LEAF_DISC_SELFTEST
+// Test driver for leaf_ld_certified: each stdin line "c_0 c_1 ... c_d" (integers, leading coefficient
+// first, 1 <= c_0 < 2^31, |c_i| < 2^62) is read as Q with t = d, L = c_0, E_i = (-1)^i c_i. Prints the
+// certified bound with %.17g, or NONE. The search driver above is compiled but not used.
+#undef main
+int main(void){
+  static char buf[1 << 16];
+  leaf_disc_init();
+  while(fgets(buf, sizeof buf, stdin)){
+    long long c[70]; int nc = 0; char *p = buf, *e;
+    for(;;){
+      long long v = strtoll(p, &e, 10);
+      if(e == p) break;
+      if(nc < 70) c[nc] = v;
+      nc++; p = e;
+    }
+    if(nc == 0) continue;
+    if(nc < 2 || nc > 64 || c[0] < 1 || c[0] > 2147483647LL){ printf("ERROR\n"); continue; }
+    t = nc - 1; L = (int)c[0]; E_[0] = L;
+    for(int i=1;i<=t;i++) E_[i] = (i & 1) ? -c[i] : c[i];
+    double x;
+    if(leaf_ld_certified(&x)) printf("%.17g\n", x); else printf("NONE\n");
+  }
+  return 0;
+}
+#endif

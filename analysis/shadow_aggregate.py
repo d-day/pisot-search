@@ -18,6 +18,10 @@ Usage:
       --out merged_shadow.jsonl
   python3 analysis/shadow_aggregate.py --gcs-uri gs://<status-bucket>/shadow/
   python3 analysis/shadow_aggregate.py --local-dir ./shadow_mirror/
+
+Test runs (PISOT_MODE=speculative) are left out unless asked for:
+  … --test-run <run id>    only that run
+  … --work all             proof and test events together
 """
 import argparse
 import hashlib
@@ -79,6 +83,19 @@ def merge_chunks(chunks):
             pos += line_bytes
     events.sort(key=lambda e: e[0])
     return events, stats
+
+
+def select(events, work='proof', test_run=''):
+    """Proof events only (the default), one test run's, or everything. A
+    shortened timer or a changed verifier in a test must not skew the timing
+    figures of the real search."""
+    if test_run:
+        return [e for e in events if e[2].get('test_run') == test_run]
+    if work == 'all':
+        return events
+    return [e for e in events
+            if not e[2].get('test_run')
+            and (e[2].get('run_mode') or 'proof') == 'proof']
 
 
 PHASES = ('enum_sec', 'qparts_sec', 'filter_sec')
@@ -166,12 +183,18 @@ def main(argv=None):
     src.add_argument('--local-dir', help='local mirror of the shadow/ prefix')
     ap.add_argument('--out', default='',
                     help='write merged deduped JSONL here (default: summary only)')
+    ap.add_argument('--work', choices=['proof', 'all'], default='proof',
+                    help='proof events only (default), or test runs too')
+    ap.add_argument('--test-run', default='', help='only this test run id')
     args = ap.parse_args(argv)
 
     chunks = (_list_local(args.local_dir) if args.local_dir
               else _list_cloud(args.s3_uri or args.gcs_uri))
     events, stats = merge_chunks(chunks)
+    merged = len(events)
+    events = select(events, args.work, args.test_run)
     summary = summarize(events)
+    summary['left_out'] = merged - len(events)
     summary.update({f'merge_{k}': v for k, v in stats.items()})
     if args.out:
         with open(args.out, 'w', encoding='utf-8') as f:

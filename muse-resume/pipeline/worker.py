@@ -18,8 +18,9 @@ L caps modes (--caps-mode):
   large   CONDITIONAL legacy: L<=16 A / L<=19 B (unverified)
 --assume-large-L-caps kept as alias for --caps-mode large.
 """
-import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, os, signal, socket, subprocess, sys, time, uuid
+import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, os, re, signal, socket, subprocess, sys, threading, time, uuid
 import q_search
+import piece_mirror
 from reconcile import Exclusions, Results, Poll, label, remote_done
 from stage1 import A_poly, write_progress
 from q_search import (run_case, amgm_filter, ceiling, degree_d,
@@ -34,12 +35,19 @@ RESULTS = os.path.join(BASE, 'q_search_results.jsonl')
 # Exit status when stopped by a signal with work left. 0 still means "all done",
 # so callers can tell a clean pause (resume later) from a finished job.
 EXIT_STOPPED = 75
+# Exit status when this node is idle but the job is not finished: every remaining
+# cell is leased by another node. run.sh must not mark the job done for it.
+EXIT_HELD_ELSEWHERE = 76
 
 # Graceful stop. SIGTERM/SIGINT drain briefly (cloud preemption gives ~30s);
 # SIGUSR1 drains patiently so nearly every in-flight subtask finishes and is
 # checkpointed. A later SIGTERM shortens a patient drain. No signal handler runs
 # anything heavy: the main loop reads this dict.
-_STOP = {'sig': None, 'deadline': None, 'short': 30.0, 'patient': 180.0}
+# Either way the drain normally takes seconds: the worker asks every running enum_q
+# to save its place and stop (_pause_enum_q). The limits above are only the fallback.
+_STOP = {'sig': None, 'at': None, 'deadline': None, 'short': 30.0, 'patient': 180.0,
+         'count': 0}
+PAUSE_EVERY_SEC = 0.5
 
 
 def _on_stop_signal(signum, frame):
@@ -47,8 +55,9 @@ def _on_stop_signal(signum, frame):
     patient = hasattr(signal, 'SIGUSR1') and signum == signal.SIGUSR1
     limit = _STOP['patient'] if patient else _STOP['short']
     deadline = now + limit
+    _STOP['count'] = _STOP.get('count', 0) + 1   # read by the piece mirror's exit wait
     if _STOP['sig'] is None:
-        _STOP['sig'], _STOP['deadline'] = signum, deadline
+        _STOP['sig'], _STOP['at'], _STOP['deadline'] = signum, now, deadline
     elif _STOP['deadline'] is not None and deadline < _STOP['deadline']:
         _STOP['deadline'] = deadline
 
@@ -71,6 +80,91 @@ def _descendants(root):
             found.append(child)
             todo.append(child)
     return found
+
+
+def _pool_init(ckpt_dir, filter_stop=None):
+    """Pool processes ignore SIGUSR2, and so does each enum_q they start until it
+    installs its handler: a pause request can arrive too early but never kill one.
+    A survivor check in progress is stopped through filter_stop instead: the
+    worker sets it when it drains, and the check saves its place and returns."""
+    _child_paths(ckpt_dir)
+    q_search.FILTER_STOP = filter_stop
+    # test_reconcile.py swaps in a thread pool; only a main thread may set signals.
+    if hasattr(signal, 'SIGUSR2') and threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGUSR2, signal.SIG_IGN)
+
+
+def _pause_enum_q():
+    """Ask every running enum_q to print its resume cursor and exit (SIGUSR2)."""
+    if not hasattr(signal, 'SIGUSR2'):
+        return
+    for pid in _descendants(os.getpid()):
+        try:
+            with open(f'/proc/{pid}/comm') as f:
+                if f.read().strip() == 'enum_q':
+                    os.kill(pid, signal.SIGUSR2)
+        except OSError:
+            pass
+
+
+def share_long_sec(env=None):
+    """PISOT_SHARE_LONG_SEC: with idle cores and nothing queued, pieces running at
+    least this long are paused so their remainder can be shared. 0 (default) = off."""
+    raw = (os.environ if env is None else env).get('PISOT_SHARE_LONG_SEC', '').strip()
+    try:
+        sec = float(raw or 0)
+    except ValueError:
+        sec = -1.0
+    if not 0 <= sec < float('inf'):
+        print(f'PISOT_SHARE_LONG_SEC={raw!r} ignored: use seconds, 0 = off', flush=True)
+        return 0.0
+    return sec
+
+
+def _running_enum_q():
+    """[(age in seconds, pid, start tick)] of this worker's enum_q, oldest first."""
+    found = []
+    try:
+        with open('/proc/uptime') as f:
+            up = float(f.read().split()[0])
+        hz = os.sysconf('SC_CLK_TCK')
+    except (OSError, ValueError, AttributeError):
+        return found
+    for pid in _descendants(os.getpid()):
+        try:
+            with open(f'/proc/{pid}/stat') as f:
+                head, _, tail = f.read().rpartition(')')
+        except OSError:
+            continue
+        if head.partition('(')[2] == 'enum_q':
+            tick = int(tail.split()[19])
+            found.append((up - tick / hz, pid, tick))
+    return sorted(found, reverse=True)
+
+
+def _share_long_pieces(idle, min_sec, asked):
+    """Work sharing inside a node: ask the longest-running enum_q, at most one per
+    idle core, to save its place (SIGUSR2, as in a drain). Its remainder comes back
+    through _continue_specs as disjoint pieces that idle cores can take, so nothing
+    is searched twice or skipped. `asked` holds the processes already asked.
+    Returns how many were asked now."""
+    if not hasattr(signal, 'SIGUSR2'):
+        return 0
+    running = _running_enum_q()
+    asked &= {(pid, tick) for _, pid, tick in running}
+    n = 0
+    for age, pid, tick in running:
+        if n >= idle or age < min_sec:
+            break
+        if (pid, tick) in asked:
+            continue
+        try:
+            os.kill(pid, signal.SIGUSR2)
+        except OSError:
+            continue
+        asked.add((pid, tick))
+        n += 1
+    return n
 
 
 def _kill_pool_children():
@@ -126,6 +220,235 @@ def shard_bucket(case, t, delta, L, total):
     h = hashlib.sha256(f'{t}:{L}:{tag}'.encode()).hexdigest()[:8]
     return int(h, 16) % total
 
+# A test run's shared queue is <any queue>/test-runs/<run id>: its claims, done
+# markers and checkpoints sit under the run's own prefix, so no proof worker
+# ever lists them and a test worker cannot reach a proof queue.
+_RUN_ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
+
+
+# Research switches in enum_q.c that change which branches are searched. They
+# are recorded with every run, and a worker refuses proof work while one is on.
+RESEARCH_ENV = q_search.RESEARCH_ENV
+RUN_SETTINGS = 'run_settings.json'   # in a shared test run's queue folder
+
+
+def enum_q_env(env=None):
+    """The ENUM_Q_* settings enum_q will see, for the run record."""
+    env = os.environ if env is None else env
+    return {k: env[k] for k in sorted(env) if k.startswith('ENUM_Q_')}
+
+
+def check_research_env(test_run, env=None):
+    """Refusal message when a research switch is on outside a test run, or None."""
+    env = os.environ if env is None else env
+    on = [k for k in RESEARCH_ENV if env.get(k, '').strip() not in ('', '0')]
+    if on and not test_run:
+        return (f'{", ".join(on)} is set: that is an unproven search cut, for '
+                'test runs only. Pass --test-run, or unset it for proof work.')
+    return None
+
+
+_ONLY_CELL_RE = re.compile(r'([AB])([1-9][0-9]?)\.([01])\.([1-9][0-9]?)')
+
+
+def parse_only_cells(text):
+    """{(case, t, delta, L)} for "B13.1.7,B13.1.8", or None when no list is given."""
+    if not text:
+        return None
+    keys = set()
+    for part in text.split(','):
+        m = _ONLY_CELL_RE.fullmatch(part)
+        if not m:
+            raise SystemExit(f'ERROR: --only-cells {part!r}: write cells as CASE T.DELTA.L, '
+                             'like B13.1.7 (case B, t=13, delta 1, L=7).')
+        keys.add((m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))))
+    return keys
+
+
+def check_test_run_args(test_run, s3_queue, results_file, ckpt_dir):
+    """Refusal message for an unsafe mix of test-run and proof locations, or
+    None. The rule in both directions: test work only in places named after
+    the run, proof work never in a test run's places."""
+    segments = s3_queue.rstrip('/').split('/') if s3_queue else []
+    if not test_run:
+        if 'test-runs' in segments:
+            return ('--s3-queue is a test run\'s queue (…/test-runs/…); a proof '
+                    'worker would take its done markers for finished cells. '
+                    'Pass --test-run, or the proof queue.')
+        return None
+    if not _RUN_ID_RE.fullmatch(test_run):
+        return (f'--test-run {test_run!r}: use 1-64 letters, digits, ".", "_" '
+                'or "-", starting with a letter or digit.')
+    if not (results_file and ckpt_dir):
+        return '--test-run needs its own --results-file and --ckpt-dir.'
+    run_dir = os.path.dirname(os.path.realpath(results_file))
+    if os.path.basename(run_dir) != test_run:
+        return (f'--test-run {test_run}: --results-file must be in a folder '
+                f'named {test_run}, not {run_dir}.')
+    if os.path.dirname(os.path.realpath(ckpt_dir)) != run_dir:
+        return f'--test-run {test_run}: --ckpt-dir must be inside {run_dir}.'
+    if s3_queue and segments[-2:] != ['test-runs', test_run]:
+        return (f'--test-run {test_run}: --s3-queue must end in '
+                f'/test-runs/{test_run}, so it cannot be a proof queue.')
+    return None
+
+
+def _child_paths(ckpt_dir):
+    """Runs first in every pool process. Python 3.14 no longer forks them, so
+    they would import q_search afresh and write an isolated run's Q parts to
+    the live q_search_checkpoint/."""
+    q_search.CKPT_DIR = ckpt_dir
+
+
+def pick_order(active, start, interleave_t=False):
+    """Offsets from start in the order to look for the next subtask: cells of the
+    lowest t first, taking turns within a t. A later t only gets the cores the
+    earlier ones cannot use, so rows finish in order and no core waits."""
+    n = len(active)
+    offsets = range(n)
+    if interleave_t:                      # asked to probe several t at once
+        return list(offsets)
+    return sorted(offsets, key=lambda o: active[(start + o) % n][1])
+
+
+def claim_order_for(pending, name, interleave_t=False, env=None):
+    """PISOT_CLAIM_ORDER: the order this node tries to claim its cells in
+    (claim_order.py). Only called when the setting is not the default `list`."""
+    import claim_order
+    env = os.environ if env is None else env
+    if interleave_t:
+        print(f'PISOT_CLAIM_ORDER={name} ignored: --interleave-t keeps its own order', flush=True)
+        return list(pending)
+    if name not in claim_order.NAMES:
+        raise SystemExit(f'ERROR: PISOT_CLAIM_ORDER={name!r}: use one of {", ".join(claim_order.NAMES)}')
+    nodes = [n for n in env.get('PISOT_CLAIM_NODES', '').split(',') if n]
+    out = claim_order.reorder(pending, name, claim_order.load_costs(BASE),
+                              node=env.get('PISOT_NODE_NAME', ''), nodes=nodes,
+                              run_id=env.get('PISOT_SPECULATIVE_RUN_ID') or env.get('PISOT_JOB_ID', ''))
+    print(f'claim_order={name}: ' + ','.join(f'{c}{t}.{d}.{L}' for c, t, d, L in out[:12])
+          + (' ...' if len(out) > 12 else ''), flush=True)
+    return out
+
+
+def _run_about():
+    """cluster/run_about.py: the plain-English description every test run needs."""
+    folder = os.path.abspath(os.path.join(BASE, '..', '..', 'cluster'))
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    import run_about
+    return run_about
+
+
+def test_run_details(path, run_id, env=None):
+    """What kind of test this is and who started it, for the dashboard's box
+    (PISOT_TEST_KIND, PISOT_TEST_BY), its description (PISOT_TEST_ABOUT), a
+    swapped searcher or verifier (set by
+    cluster/node/test_code.sh), and when: a resumed run keeps its start."""
+    env = os.environ if env is None else env
+    out = {'started_ts': int(time.time())}
+    for key, name in (('kind', 'PISOT_TEST_KIND'), ('by', 'PISOT_TEST_BY'),
+                      ('searcher', 'PISOT_TEST_SEARCHER_LABEL'),
+                      ('verifier', 'PISOT_TEST_VERIFIER_LABEL')):
+        v = env.get(name, '').strip()
+        if re.fullmatch(r'[A-Za-z0-9._-]{1,24}', v):
+            out[key] = v
+        elif v:
+            print(f'{name} ignored: use 1-24 letters, digits, . _ or -', flush=True)
+    about = _run_about().decode(env.get('PISOT_TEST_ABOUT'))
+    if about:
+        out['about'] = about
+    try:
+        with open(path) as f:
+            old = json.load(f)
+        if old.get('run_id') == run_id and old.get('about') and not about:
+            out['about'] = old['about']
+        if old.get('run_id') == run_id and old.get('started_ts'):
+            out['started_ts'] = int(old['started_ts'])
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return out
+
+
+def check_resume_env(path, run_id, env=None):
+    """Refusal message when this test run was started with other ENUM_Q_*
+    settings, or None: its checkpoints hold a tree searched one way, and
+    finishing it another way would mix the two."""
+    try:
+        with open(path) as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(old, dict) or old.get('run_id') != run_id or 'enum_q_env' not in old:
+        return None
+    now = enum_q_env(env)
+    if old['enum_q_env'] != now:
+        return (f'test run {run_id} was started with ENUM_Q settings '
+                f'{old["enum_q_env"]}, not {now}. Use the same settings, or a '
+                'new run id.')
+    return None
+
+
+def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
+    """Refusal message when this node's ENUM_Q_* settings differ from the ones
+    the shared test run was started with, or None. The first node to start
+    writes them to the run's queue folder (create-only, so two first nodes
+    cannot both win); every later node, including one added partway, compares."""
+    now = enum_q_env(env)
+    body = json.dumps({'run_id': run_id, 'enum_q_env': now,
+                       'host': socket.gethostname(), 'ts': int(time.time())},
+                      sort_keys=True).encode()
+    for attempt in range(tries):
+        if queue.put_blob_once(RUN_SETTINGS, body):
+            return None
+        raw = queue.get_blob(RUN_SETTINGS)
+        if raw:
+            try:
+                old = json.loads(raw)
+            except ValueError:
+                old = None
+            if not isinstance(old, dict) or not isinstance(old.get('enum_q_env'), dict):
+                return f'test run {run_id}: its {RUN_SETTINGS} in the queue is unreadable.'
+            if old['enum_q_env'] != now:
+                return (f'test run {run_id} was started (on {old.get("host", "?")}) '
+                        f'with ENUM_Q settings {old["enum_q_env"]}, not {now}. '
+                        'Use the same settings on every node of a run, or a new run id.')
+            return None
+        time.sleep(wait * (attempt + 1))
+    return (f'test run {run_id}: could not write or read {RUN_SETTINGS} in the queue, '
+            'so this node cannot check its settings match the run.')
+
+
+def write_run_file(path, info):
+    """run.json: what this test run is, including the exact cell list this
+    worker enumerated. The status feed's test row is drawn from this list, so
+    it cannot drift from what the worker really does."""
+    tmp = path + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(info, f)
+    os.replace(tmp, path)
+
+
+def split_at_cursor_fields(parent_key, cursor, children, split_depth=None):
+    """Fields of the shadow ledger `split_at_cursor` event: a stopped spec
+    (parent_key is its json key) was replaced by `children`.  Hashes are the
+    first 16 hex of sha256 of the json key, as in `subtask_attempt.spec_hash`.
+    cursor_len is the full RESUME_CURSOR length; split_depth is how many levels
+    the fan-out may use (q_search._split_depth), so the split reached
+    min(cursor_len, split_depth)."""
+    h = lambda k: hashlib.sha256(k.encode()).hexdigest()[:16]
+    return {'parent': h(parent_key), 'cursor_len': len(cursor or []),
+            'split_depth': split_depth,
+            'children': [h(json.dumps(c, sort_keys=True)) for c in children]}
+
+
+def queue_front_children(queue_after, len_before, parent_was_queued):
+    """The specs `apply_spec_outcome` put at the front of the queue when an
+    attempt ended `resumed`: the parent left the queue (if it was there) and
+    the children were inserted at index 0."""
+    n = len(queue_after) - (len_before - (1 if parent_was_queued else 0))
+    return list(queue_after[:max(n, 0)])
+
+
 class ShadowLedger:
     """Append-only timing/provenance events (shadow_ledger.jsonl), written only
     by this parent process.  Measurement only: nothing here feeds split state,
@@ -133,9 +456,20 @@ class ShadowLedger:
     on a write error it prints once and disables itself.
     Kill-switch: PISOT_SHADOW_LEDGER=0.  Path override: PISOT_SHADOW_LEDGER_PATH."""
 
-    def __init__(self, path, enabled=True):
+    def __init__(self, path, enabled=True, test_run=''):
         self.path = path
         self.run_id = uuid.uuid4().hex
+        self.test_run = test_run  # test run id: never recorded as proof work
+        mode = os.environ.get('PISOT_RUN_MODE', 'proof').strip().lower()
+        if test_run and mode in ('', 'proof', 'production', 'prod'):
+            mode = 'speculative'
+        self.run_mode = ('proof' if mode in ('', 'proof', 'production', 'prod')
+                         else 'test' if mode in ('test', 'testing', 'smoke',
+                                                 'rapid', 'cluster-test',
+                                                 'cluster_test')
+                         else 'speculative' if mode in ('speculative',
+                                                        'speculation')
+                         else 'unknown')
         self.f = None
         if not enabled:
             return
@@ -149,9 +483,12 @@ class ShadowLedger:
         if self.f is None:
             return
         rec = {'event': event, 'event_id': uuid.uuid4().hex, 'run_id': self.run_id,
+               'run_mode': self.run_mode,
                'ts_wall': datetime.datetime.now(datetime.timezone.utc)
                           .isoformat(timespec='milliseconds').replace('+00:00', 'Z'),
                'ts_mono': round(time.monotonic(), 3)}
+        if self.test_run:
+            rec['test_run'] = self.test_run
         rec.update(fields)
         try:
             self.f.write(json.dumps(rec, default=str) + '\n')
@@ -228,8 +565,8 @@ def main():
                     help='per-subtask enum_q timeout; on expiry the '
                          'subtask splits in half and re-queues')
     ap.add_argument('--window', type=int, default=4,
-                    help='tasks interleaved round-robin, one subtask '
-                         'each per cycle (no head-of-line blocking)')
+                    help='tasks open at once. The lowest t is served first, '
+                         'round-robin within it (no head-of-line blocking)')
     ap.add_argument('--workers', type=int,
                     default=int(os.environ.get('PIPELINE_WORKERS', '1')),
                     help='parallel worker threads running distinct active '
@@ -247,7 +584,16 @@ def main():
                     help='override checkpoint directory (split state, survivor '
                          'sidecars, Q parts, qcache) and the progress file, so '
                          'isolated re-runs/benchmarks never touch the live '
-                         'q_search_checkpoint/; requires --results-file and no --s3-queue')
+                         'q_search_checkpoint/; requires --results-file, and '
+                         '--test-run if combined with --s3-queue')
+    ap.add_argument('--test-run', type=str, default='',
+                    help='id of a test run: results count toward nothing. Needs '
+                         '--results-file and --ckpt-dir in a folder of that name; '
+                         'an --s3-queue must end in /test-runs/<id>')
+    ap.add_argument('--only-cells', type=str, default='',
+                    help='take only these cells, e.g. B13.1.7,B13.1.8 (CASE T.DELTA.L). '
+                         'Every other cell is left alone: not claimed, not marked, '
+                         'still pending for other nodes. Works in proof and test runs')
     ap.add_argument('--max-subtasks', type=int, default=0,
                     help='stop after N subtasks (0=run to completion; '
                          'for bounded tests)')
@@ -277,6 +623,12 @@ def main():
         stage1.PROGRESS = os.path.join(BASE, f'progress_pipeline_tr{trace_k}.txt')
     else:
         results_path = args.results_file or RESULTS
+    refusal = check_test_run_args(args.test_run, args.s3_queue,
+                                  args.results_file, args.ckpt_dir) \
+        or check_research_env(args.test_run) \
+        or piece_mirror.check_args(args.test_run, args.s3_queue)
+    if refusal:
+        raise SystemExit('ERROR: ' + refusal)
     if args.ckpt_dir:
         ckpt_dir = os.path.abspath(args.ckpt_dir)
         live_ckpt = os.path.abspath(os.path.join(BASE, 'q_search_checkpoint'))
@@ -285,11 +637,12 @@ def main():
             raise SystemExit('ERROR: --ckpt-dir needs its own --results-file '
                              '(not the live q_search_results.jsonl), so an '
                              'isolated run cannot append to the live ledger.')
-        if args.s3_queue:
+        if args.s3_queue and not args.test_run:
             raise SystemExit('ERROR: --ckpt-dir is for isolated runs and cannot '
                              'be combined with --s3-queue (it would claim and '
-                             'mark done tasks in a shared queue).')
-        if ckpt_dir == live_ckpt:
+                             'mark done tasks in a shared queue) unless '
+                             '--test-run names a test queue.')
+        if os.path.realpath(ckpt_dir) == os.path.realpath(live_ckpt):
             raise SystemExit('ERROR: --ckpt-dir points at the live '
                              'q_search_checkpoint/; use a separate directory.')
         import stage1
@@ -336,7 +689,17 @@ def main():
         (16, 'B', 0): 11, (16, 'B', 1): 11, (16, 'A', 0): 11, (16, 'A', 1): 11,
         (17, 'B', 0): 12, (17, 'B', 1): 11, (17, 'A', 0): 12,
     }
-    def l_cap(case, t, delta, d):
+    # Root-bound whole-cell exclusions (first excluded L, inclusive). Each entry lowers
+    # ASTRA's threshold above: every L from this value up to ASTRA's is excluded, for all
+    # eight vanishing patterns of Q(1), Q(2), Q(3) and every first coefficient, by the exact
+    # certificates in analysis/root_caps/ (python3 analysis/root_caps/check_caps.py witnesses).
+    ROOT_EXCL_L = {
+        (14, 'B', 0): 9,  (14, 'B', 1): 9,  (14, 'A', 0): 9,  (14, 'A', 1): 8,
+        (15, 'B', 0): 10, (15, 'B', 1): 9,  (15, 'A', 0): 10, (15, 'A', 1): 9,
+        (16, 'B', 1): 10, (16, 'A', 0): 10, (16, 'A', 1): 10,
+        (17, 'B', 0): 11, (17, 'B', 1): 10, (17, 'A', 0): 11,
+    }
+    def l_cap(case, t, delta, d, root=True):
         if caps_mode == 'none': return 60
         if caps_mode == 'large': return 16 if case=='A' else 19
         table = CLAIMED if caps_mode in ('claimed', 'certified') else WEAKER
@@ -346,13 +709,13 @@ def main():
                 cap = ca if case=='A' else cb
                 break
         if caps_mode in ('claimed', 'certified'):
-            excl = ASTRA_EXCL_L.get((t, case, delta))
-            if excl is not None and excl - 1 < cap:
-                cap = excl - 1
+            for excl_table in (ASTRA_EXCL_L, ROOT_EXCL_L) if root else (ASTRA_EXCL_L,):
+                excl = excl_table.get((t, case, delta))
+                if excl is not None and excl - 1 < cap:
+                    cap = excl - 1
         return cap
     s3q = None
     if args.s3_queue:
-        import sys
         sys.path.insert(0, os.path.abspath(os.path.join(BASE, '..', '..', 'cluster')))
         from s3_queue import S3WorkQueue
         s3q = S3WorkQueue(args.s3_queue, lease_ttl=args.lease_ttl)
@@ -363,7 +726,18 @@ def main():
             # otherwise look like every task is taken, and the node would power off.
             print(f'FATAL: work queue unusable: {e}', flush=True)
             raise SystemExit(2)
+        if args.test_run:
+            refusal = check_shared_run_env(s3q, args.test_run)
+            if refusal:
+                raise SystemExit('ERROR: ' + refusal)
         done.update(remote_done(s3q))
+    # Portable checkpoints: the lease holder uploads its split state, and a new
+    # claimant resumes from the furthest copy instead of starting over.
+    ckpt_sync = None
+    ckpt_sync_sec = float(os.environ.get('PISOT_CKPT_SYNC_SEC', '600'))
+    if s3q is not None and os.environ.get('PISOT_CKPT_SYNC', '1') != '0':
+        from ckpt_sync import CheckpointSync
+        ckpt_sync = CheckpointSync(s3q, q_search, trace_k=trace_k)
     live_caps = Exclusions(os.environ.get('PISOT_EXCLUSIONS')
                            if caps_mode in ('certified', 'claimed') and trace_k == 2 else None)
     live_caps.refresh()
@@ -375,8 +749,11 @@ def main():
     # survivor density), then A1 immediately followed by its B0 qcache twin,
     # then A0. Exact same complete task set, faster survivor discovery.
     CASE_DELTA_ORDER = (('B', 1), ('A', 1), ('B', 0), ('A', 0))
+    only = parse_only_cells(args.only_cells)
     pending = []
     skipped = []
+    root_capped = []   # cells only ROOT_EXCL_L removes: reported once, below
+    universe = []      # every cell this run covers, done or not (test runs)
     if args.interleave_t:
         outer = ((t, L) for L in range(2, 61) for t in range(t_min, t_max + 1))
     else:
@@ -390,12 +767,43 @@ def main():
                     shard_bucket(case, t, delta, L, shard_total) not in shard_indices:
                 continue
             key = (case, t, delta, L)
+            if only is not None and key not in only:
+                continue        # not this worker's: left pending for other nodes
             if L > l_cap(case, t, delta, degree_d(case, t, delta)) or key in live_caps.keys:
+                if key not in live_caps.keys and \
+                        L <= l_cap(case, t, delta, degree_d(case, t, delta), root=False):
+                    root_capped.append(key)
                 skipped.append((key, 'capped'))
-            elif key in done:
+                continue
+            universe.append(key)
+            if key in done:
                 skipped.append((key, 'done_elsewhere'))
             else:
                 pending.append(key)
+    if only is not None:
+        # Say what became of each named cell: a typo or a capped cell must not pass
+        # for work done.
+        planned = set(universe)
+        for key in sorted(only - planned):
+            case, t, delta, L = key
+            if not t_min <= t <= t_max:
+                why = 'outside --t-min/--t-max'
+            elif ceiling(case, t, delta, L, trace_k=trace_k) <= 0 or degree_d(case, t, delta) > d_max:
+                why = 'not a cell of this search'
+            elif shard_indices is not None and \
+                    shard_bucket(case, t, delta, L, shard_total) not in shard_indices:
+                why = 'in another shard'
+            else:
+                why = 'excluded by a cap, so not searched'
+            print(f'only_cells: {case}{t}.{delta}.{L} is {why}', flush=True)
+        if not planned:
+            raise SystemExit('ERROR: --only-cells names no cell this worker can search '
+                             '(see the lines above).')
+        print('only_cells=' + ','.join(f'{c}{t}.{d}.{L}' for c, t, d, L in universe)
+              + ': every other cell is left pending for other nodes', flush=True)
+    order_name = os.environ.get('PISOT_CLAIM_ORDER', '').strip()
+    if order_name and order_name != 'list':
+        pending[:] = claim_order_for(pending, order_name, args.interleave_t)
     workers = max(1, args.workers)
     # In --s3-queue mode, honor --window so one node doesn't greedily lease all
     # remaining tasks in S3 (32 cores stay saturated by dispatching multiple
@@ -404,18 +812,55 @@ def main():
     print(f'pending_tasks={len(pending)} done={tasks_done} '
           f'window={window} workers={workers} sub_timeout={args.sub_timeout}',
           flush=True)
+    print(f'root_caps_skipped={len(root_capped)}'
+          + (' ' + ','.join(f'{c}{t}.{d}.{L}' for c, t, d, L in sorted(root_capped)) if root_capped else ''),
+          flush=True)
     shadow_path = os.environ.get('PISOT_SHADOW_LEDGER_PATH') or \
         os.path.join(os.path.dirname(os.path.abspath(results_path)), 'shadow_ledger.jsonl')
     shadow = ShadowLedger(shadow_path,
-                          enabled=os.environ.get('PISOT_SHADOW_LEDGER', '1') != '0')
+                          enabled=os.environ.get('PISOT_SHADOW_LEDGER', '1') != '0',
+                          test_run=args.test_run)
     git_sha, git_dirty = _git_state(BASE)
+    if args.test_run and not git_sha:     # a test run's own copy of the code
+        git_sha = os.environ.get('PISOT_TEST_GIT_SHA') or None
     caps_version = hashlib.sha256(json.dumps(
-        [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items())],
+        [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items()),
+         sorted((list(k), v) for k, v in ROOT_EXCL_L.items())],
         sort_keys=True).encode()).hexdigest()[:12]
+    # PISOT_TEST_PIECE_MIRROR=dynamo (test runs with a queue only, botocore present,
+    # checked above): copy each piece outcome into the DynamoDB pieces table under
+    # test-runs/<run>/ (in-process, never the aws CLI). Measurement only. None (no
+    # thread, no piece_store import) unless requested. On a stop signal its exit wait
+    # is short.
+    mirror = piece_mirror.maybe_build(s3q, args.test_run,
+                                      {'mode': caps_mode, 'version': caps_version},
+                                      trace_k=trace_k, host=socket.gethostname(),
+                                      stop_state=_STOP)
+
+    run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')
+    if args.test_run:
+        refusal = check_resume_env(run_file, args.test_run) \
+            or _run_about().refusal(run_file, args.test_run)
+        if refusal:
+            raise SystemExit('ERROR: ' + refusal)
+    run_details = test_run_details(run_file, args.test_run) if args.test_run else {}
+
+    def _write_run_file():
+        if not args.test_run:
+            return
+        write_run_file(run_file, {
+            'v': 1, 'run_id': args.test_run, **run_details, 't_min': t_min, 't_max': t_max,
+            'caps_mode': caps_mode, 'caps_version': caps_version,
+            'exclusions_version': live_caps.version, 'sub_timeout': args.sub_timeout,
+            'workers': workers, 'window': window, 'git_sha': git_sha,
+            'git_dirty': git_dirty, 'shared': bool(args.s3_queue),
+            'enum_q_env': enum_q_env(),
+            'cells': [list(k) for k in universe if k not in live_caps.keys]})
+    _write_run_file()
     shadow.emit('run_start', host=socket.gethostname(), vcpus=os.cpu_count(),
                 cpu_model=_cpu_model(), git_sha=git_sha, git_dirty=git_dirty,
                 enum_q_sha256=_file_sha256(q_search.ENUM_Q),
-                enum_q_version=q_search.ENUM_Q_VERSION,
+                enum_q_version=q_search.ENUM_Q_VERSION, enum_q_env=enum_q_env(),
                 workers=workers, window=window, sub_timeout=args.sub_timeout,
                 caps_mode=caps_mode, caps_version=caps_version, exclusions_version=live_caps.version, trace_k=trace_k,
                 t_min=t_min, t_max=t_max, d_max=d_max, shard=args.shard or None,
@@ -429,7 +874,11 @@ def main():
     states = {}        # key -> loaded split state dict
     in_flight_specs = {}  # key -> set of json-encoded specs currently running
     in_flight = {}     # Future -> (key, kind, spec_json)
-    claimed_b0_twins = set()  # B0 keys pre-claimed alongside their A1 twin for local qcache dedupe
+    # Keys this node already holds the S3 claim for before they are activated:
+    # B0 twins claimed together with their A1.
+    preclaimed = set()
+    claim_kinds = {}  # key -> 'claim'|'steal' from the atomic queue write
+    waiting_reported = set()  # B0 keys already emitted as task_waiting
     rr_idx = 0
     _spec_key_cache = {}
     def _spec_key(sp):
@@ -449,25 +898,16 @@ def main():
         quarantined.add(key)
         if key in active:
             active.remove(key)
-        claimed_b0_twins.discard(key)
+        preclaimed.discard(key)
         if not in_flight_specs.get(key):
             states.pop(key, None)
             in_flight_specs.pop(key, None)
         print(key, 'QUARANTINED (3 consecutive errors; other workers continue):',
               reason, flush=True)
         shadow.emit('task_quarantined', **_task_fields(key), reason=str(reason)[:500])
-        try:
-            import urllib.request
-            topic = os.environ.get('NTFY_TOPIC', 'pisot-search')
-            req = urllib.request.Request(
-                f'https://ntfy.sh/{topic}',
-                data=f'Task {key} quarantined after 3 consecutive errors: {reason}'.encode('utf-8'),
-                headers={'Title': f'Watchdog: Task Quarantined {key}'},
-                method='POST',
-            )
-            urllib.request.urlopen(req, timeout=10).read()
-        except Exception:
-            pass
+        # Topic from PISOT_NTFY_TOPIC or NTFY_TOPIC; unset sends nothing. Never raises.
+        import pisot_ntfy
+        pisot_ntfy.send_notice(pisot_ntfy.task_quarantined(key, reason))
 
     recert_procs = []
 
@@ -509,7 +949,7 @@ def main():
             os.fsync(f.fileno())
         if s3q is not None:
             s3q.mark_done(f'{case}_{t}_d{delta}_L{L}', r)
-        claimed_b0_twins.discard(key)
+        preclaimed.discard(key)
         tasks_done += 1
         done.add(key)
         active.remove(key)
@@ -562,7 +1002,7 @@ def main():
             return 'capped'
         if key in done:
             return 'done_elsewhere'
-        if s3q and (key in states or key in claimed_b0_twins) and not s3q.owns(label(key)):
+        if s3q and (key in states or key in preclaimed) and not s3q.owns(label(key)):
             return 'lease_lost'
         return None
 
@@ -590,7 +1030,7 @@ def main():
             active.remove(key)
         if key in pending:
             pending.remove(key)
-        claimed_b0_twins.discard(key)
+        preclaimed.discard(key)
         draining[key] = reason
         _report('task_abandoned', **_task_fields(key), reason=reason,
                 caps_version=caps_version, exclusions_version=live_caps.version)
@@ -602,6 +1042,8 @@ def main():
         before = len(done), live_caps.version
         poll.update(done, _report)
         tasks_done = len(done)
+        if before[1] != live_caps.version:
+            _write_run_file()
         if before != (len(done), live_caps.version):
             for key in pending[:]:
                 reason = _reason(key)
@@ -611,17 +1053,167 @@ def main():
             reason = _reason(key)
             if reason:
                 _abandon(key, reason)
+        for key in list(held_elsewhere):
+            if key in done or key in live_caps.keys:
+                held_elsewhere.discard(key)
+
+    # Cells another node holds a lease on. They used to be dropped on a failed
+    # claim, so a node whose remaining cells were all leased elsewhere exited 0
+    # ("job finished"), powered off, and stranded its own further-along
+    # checkpoints (E1, 2026-12-21). Now they are retried until done.
+    held_elsewhere = set()
+    held = {'last_retry': time.time(), 'last_full': time.time(), 'idle_since': None}
+    held_poll_sec = float(os.environ.get('PISOT_HELD_POLL_SEC', '60'))
+    held_full_sec = float(os.environ.get('PISOT_HELD_FULL_SEC', '300'))
+    held_wait_sec = float(os.environ.get('PISOT_HELD_WAIT_SEC', str(2 * args.lease_ttl)))
+
+    def _retry_held(force=False):
+        """Put held cells back in pending so _refill_active tries them again.
+        Claim attempts run on this (dispatch) thread and cost seconds each on
+        the aws CLI path, so: never while the window is full, and between full
+        retries only for cells whose claim is absent or older than the lease
+        TTL according to one listing. A full retry (which also catches
+        released claims) runs every PISOT_HELD_FULL_SEC, or when forced
+        because the node is otherwise idle."""
+        if not held_elsewhere:
+            return
+        now = time.time()
+        if not force:
+            if now - held['last_retry'] < held_poll_sec or len(active) >= window:
+                return
+        held['last_retry'] = now
+        keys = sorted(held_elsewhere)
+        if force or now - held['last_full'] >= held_full_sec:
+            held['last_full'] = now
+        else:
+            try:
+                ages = s3q.claim_ages()
+            except Exception:
+                ages = None
+            if ages is not None:
+                def _worth_trying(k):
+                    if label(k) not in ages:
+                        return True            # no claim object at all
+                    age = ages[label(k)]
+                    return age is None or age > args.lease_ttl
+                keys = [k for k in keys if _worth_trying(k)]
+        for key in keys:
+            held_elsewhere.discard(key)
+            if key not in done and key not in pending and key not in active:
+                pending.append(key)
+
+    def _sleep_unless_stopped(sec):
+        end = time.time() + sec
+        while time.time() < end and _STOP['sig'] is None:
+            time.sleep(min(1.0, max(0.0, end - time.time())))
+
+    last_push = {}   # key -> wall time of the last checkpoint upload attempt
+
+    def _ckpt_pull(key):
+        """Before (re)starting a claimed cell, resume from the furthest copy."""
+        try:
+            local = ckpt_sync.local_state(key)
+            r = ckpt_sync.pull_if_further(key)
+        except Exception as exc:
+            _report('checkpoint_pull_error', **_task_fields(key), error=repr(exc)[:300])
+            return
+        if r != 'no_remote':
+            _report('checkpoint_pull', **_task_fields(key), result=r,
+                    local_nodes=(local or {}).get('nodes_total'))
+
+    def _ckpt_upload(key, snap):
+        try:
+            r = ckpt_sync.push(key, snap)
+        except Exception as exc:
+            r = f'error {exc!r}'[:200]
+        if r != 'pushed':
+            print('checkpoint push', label(key), r, flush=True)
+        shadow.emit('checkpoint_push', **_task_fields(key), result=r,
+                    nodes_total=snap[1]['nodes_total'], bytes=snap[1]['bytes'])
+
+    def _ckpt_push_due(force=False):
+        """Upload checkpoints of the cells this node holds leases on, every
+        PISOT_CKPT_SYNC_SEC (default 600 s), and synchronously when forced
+        (before leases are released). Snapshots are taken on this thread,
+        the only writer of split files; uploads go to the io pool."""
+        if ckpt_sync is None:
+            return
+        now = time.time()
+        for key in list(active):
+            if key in draining or key in quarantined or not s3q.owns(label(key)):
+                continue
+            if not force and now - last_push.get(key, 0) < ckpt_sync_sec:
+                continue
+            last_push[key] = now
+            try:
+                snap = ckpt_sync.snapshot(key)
+            except Exception as exc:
+                print('checkpoint snapshot failed', label(key), repr(exc), flush=True)
+                continue
+            if snap is None:
+                continue
+            if force:
+                _ckpt_upload(key, snap)
+            else:
+                io.submit(_ckpt_upload, key, snap)
+
+    def _b0_waits(k):
+        """A1/B0 dedupe.  B-delta0 shares its Q enumeration with A-delta1 at
+        the same (t, L): A1 runs enum_q in mode A1B0 and leaves the Q lines in
+        the shared qcache, and a B0 task that starts after that only filters
+        them (process_one_subtask, 'cache_complete').  So B0 waits while its
+        A1 twin is incomplete and in progress anywhere:
+          * locally: A1 pending, active or draining on this node;
+          * on another node: A1's claim failed here (held_elsewhere).  The A1
+            owner normally claims B0 together with A1 and filters it from its
+            own qcache; taking B0 here would enumerate the standalone B0 tree
+            a second time.
+        B0 runs once A1 is done (here: qcache hit; elsewhere: this node only
+        gets B0 if the A1 owner did not hold it, and then enumerates the
+        standalone B0 tree, which is a valid, harder-pruned alternative with
+        the same results).  A B0 task that already started standalone (a
+        resumed checkpoint) keeps that path."""
+        if not (k[0] == 'B' and k[2] == 0):
+            return False
+        twin = ('A', k[1], 1, k[3])
+        if twin in done or twin in quarantined or twin in live_caps.keys:
+            return False
+        return twin in active or twin in pending or twin in draining or \
+            twin in held_elsewhere
+
+    def _claim(key):
+        """Claim via S3 and remember fresh-claim vs steal for task_claim."""
+        if not hasattr(s3q, 'try_claim_info'):  # queues without claim kinds
+            return bool(s3q.try_claim(label(key)))
+        info = s3q.try_claim_info(label(key))
+        if info.get('claimed'):
+            claim_kinds[key] = info.get('kind') or 'claim'
+            return True
+        return False
+
+    def _report_waiting():
+        """Emit task_waiting once per B0 key entering the waiting state."""
+        current = {k for k in pending if _b0_waits(k)}
+        for key in sorted(current - waiting_reported):
+            shadow.emit('task_waiting', **_task_fields(key),
+                        waiting_on=f'A{key[1]} d1 L{key[3]}')
+        waiting_reported.intersection_update(current)
+        waiting_reported.update(current)
+
+    def _b0_cache_ready(k):
+        """True if this node has the finished A1 twin's qcache.  B0 then only
+        filters it, but solely from a fresh state: pulling another node's partial
+        standalone B0 checkpoint would force the slow path."""
+        case, t, delta, L = k
+        return (case, delta) == ('B', 0) and os.path.exists(_qcache_path(
+            t, L, ceiling(case, t, delta, L, trace_k=trace_k), mode='A1B0', trace_k=trace_k))
 
     def _refill_active():
+        _report_waiting()
         while pending and len(active) < window:
-            # B-delta0 shares Q enumeration with A-delta1 (same t,L):
-            # don't activate it until its twin completes (qcache hit),
-            # else both enumerate the same Q set concurrently.
             nxt = None
             for i, k in enumerate(pending):
-                twin = ('A', k[1], 1, k[3])
-                if k[0] == 'B' and k[2] == 0 and \
-                        (twin in active or twin in pending or twin in draining):
+                if _b0_waits(k):
                     continue
                 nxt = pending.pop(i); break
             if nxt is None:
@@ -631,26 +1223,36 @@ def main():
                 _abandon(nxt, reason)
                 continue
             case, t, delta, L = nxt
+            was_preclaimed = nxt in preclaimed
             if s3q is not None:
-                if nxt in claimed_b0_twins:
-                    claimed_b0_twins.discard(nxt)
-                elif not s3q.try_claim(f'{case}_{t}_d{delta}_L{L}'):
+                if was_preclaimed:
+                    preclaimed.discard(nxt)
+                elif not _claim(nxt):
+                    held_elsewhere.add(nxt)   # leased elsewhere (or S3 slow): retry later
                     continue
+                held['idle_since'] = None
                 # Paired A1+B0 claim in S3-queue mode: reserve B0 twin on the
                 # same node so B0 gets a 100% local qcache hit instead of 2x work.
                 if case == 'A' and delta == 1:
                     b0_key = ('B', t, 0, L)
-                    if b0_key in pending and not _reason(b0_key) and s3q.try_claim(f'B_{t}_d0_L{L}'):
-                        claimed_b0_twins.add(b0_key)
+                    if b0_key in pending and not _reason(b0_key) and _claim(b0_key):
+                        preclaimed.add(b0_key)
+                if ckpt_sync is not None:
+                    if not _b0_cache_ready(nxt):
+                        _ckpt_pull(nxt)
+                    last_push[nxt] = time.time()
             c_load = time.perf_counter()
             st = load_or_init_split(case, t, delta, L, trace_k=trace_k)
+            if mirror is not None:
+                mirror.cell_loaded(nxt, st)
             shadow.emit('task_claim', **_task_fields(nxt),
+                        claim_kind=claim_kinds.pop(nxt, 'claim'),
                         resumed=bool(st.get('subtasks_done') or st.get('nodes_total')),
                         subtasks_done=st.get('subtasks_done', 0),
                         nodes_total=st.get('nodes_total', 0),
                         queue_len=len(st.get('queue', [])),
                         load_sec=round(time.perf_counter() - c_load, 6),
-                        b0_preclaimed=nxt in claimed_b0_twins)
+                        b0_preclaimed=was_preclaimed)
             active.append(nxt)
             states[nxt] = st
             in_flight_specs[nxt] = set()
@@ -659,10 +1261,10 @@ def main():
         nonlocal rr_idx
         if not active:
             return None
-        # Round-robin across active keys; if fewer active keys than workers,
+        # The lowest open t first, round-robin within it; if fewer active keys than workers,
         # naturally dispatches multiple distinct specs from the same task!
         n = len(active)
-        for offset in range(n):
+        for offset in pick_order(active, rr_idx, args.interleave_t):
             k = active[(rr_idx + offset) % n]
             st = states[k]
             case, t, delta, L = k
@@ -685,11 +1287,17 @@ def main():
                     _save_split(st)
                 if not st['queue'] and not st.get('pending_atomic'):
                     st['complete'] = True
+                    if (case, delta) == ('A', 1):
+                        # Publish the shared qcache for the B0 twin, as
+                        # apply_spec_outcome does when the last spec lands.
+                        q_search._assemble_qcache(case, t, delta, L, trace_k=trace_k)
                     _save_split(st)
                     rr_idx = (rr_idx + offset + 1) % max(len(active), 1)
                     return k, 'finish', None
             # Find first spec in st['queue'] not already in flight
             busy = in_flight_specs[k]
+            if '__qcache__' in busy:
+                continue   # being finished from the A1 qcache: its own specs are redundant
             for sp in st['queue']:
                 sp_key = _spec_key(sp)
                 if sp_key not in busy:
@@ -702,42 +1310,90 @@ def main():
         can take the task at once instead of waiting out the 30-minute lease."""
         if s3q is None:
             return
+        # Upload first: whoever takes a released cell resumes from this copy.
+        try:
+            _ckpt_push_due(force=True)
+        except Exception as exc:
+            print('final checkpoint push failed', exc, flush=True)
         try:
             s3q.release_all()
         except Exception as exc:
             print('lease release failed, falling back to expiry', exc, flush=True)
         s3q.close()
 
+    drain = {'in_flight': 0, 'finished': 0, 'paused': 0, 'abandoned': 0,
+             'busy_core_sec': 0.0, 'lost_core_sec': 0.0, 'end': None}
+
+    def _drain_metrics():
+        """What this stop cost. lost = work thrown away; idle = cores left waiting."""
+        sec = max(0.0, (drain['end'] or time.time()) - _STOP['at'])
+        return {'drain_sec': round(sec, 2), 'in_flight': drain['in_flight'],
+                'finished': drain['finished'], 'paused': drain['paused'],
+                'abandoned': drain['abandoned'],
+                'lost_core_sec': round(drain['lost_core_sec'], 1),
+                'idle_core_sec': round(max(0.0, workers * sec - drain['busy_core_sec']), 1)}
+
     def _stopped_exit(reason):
         write_progress(f'pipeline_paused_{reason}', time.time() - t0, tasks_done, 0,
                        total_candidates, f'active={active}\n')
+        m = _drain_metrics()
         shadow.emit('run_end', reason=reason, subtasks_run=subtasks_run,
-                    tasks_done=tasks_done, wall_sec=round(time.time() - t0, 3))
+                    tasks_done=tasks_done, wall_sec=round(time.time() - t0, 3), drain=m)
         shadow.close()
+        t_rel = time.time()
         _release_leases()
+        m.update(release_sec=round(time.time() - t_rel, 2), ts=int(_STOP['at']),
+                 signal=signal.Signals(_STOP['sig']).name)
+        print('drain metrics ' + json.dumps(m), flush=True)
+        try:   # the status feed shows this (watch_status.py)
+            q_search._atomic_write(os.path.join(os.path.dirname(os.path.abspath(shadow_path)),
+                                                'last_drain.json'), json.dumps(m) + '\n')
+        except OSError as exc:
+            print('could not write last_drain.json', exc, flush=True)
         raise SystemExit(EXIT_STOPPED)
 
     stop_requested = False
     abandoned = False
+    paused_at = 0.0
+    share_sec = share_long_sec()
+    share_asked, share_at, pieces_shared = set(), 0.0, 0
+    if share_sec:
+        print(f'sharing pieces older than {share_sec:g}s when cores are idle', flush=True)
+    filter_stop = multiprocessing.Event()
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as io, \
-            concurrent.futures.ProcessPoolExecutor(max_workers=workers) as ex:
+            concurrent.futures.ProcessPoolExecutor(
+                max_workers=workers, initializer=_pool_init,
+                initargs=(q_search.CKPT_DIR, filter_stop)) as ex:
         poll = Poll(ledger, s3q, live_caps, io)
-        while pending or active or in_flight:
+        while pending or active or in_flight or held_elsewhere:
             _reconcile()
+            _ckpt_push_due()
+            if not stop_requested:
+                _retry_held()
             if _STOP['sig'] is not None:
                 if not stop_requested:
                     stop_requested = True
+                    filter_stop.set()
+                    drain['in_flight'] = len(in_flight)
                     print(f"stop signal {_STOP['sig']}: taking no new work; draining "
                           f"{len(in_flight)} in-flight subtask(s) for up to "
                           f"{max(0.0, _STOP['deadline'] - time.time()):.0f}s", flush=True)
                 if in_flight and time.time() >= _STOP['deadline']:
                     print(f'drain deadline reached: abandoning {len(in_flight)} in-flight '
                           'subtask(s); they stay queued in their checkpoints', flush=True)
+                    drain['end'] = now = time.time()
+                    drain['abandoned'] = len(in_flight)
+                    drain['busy_core_sec'] += len(in_flight) * (now - _STOP['at'])
+                    drain['lost_core_sec'] = sum(now - submit_info[f][0] for f in in_flight)
                     _kill_pool_children()
                     ex.shutdown(wait=False, cancel_futures=True)
                     in_flight.clear()
                     abandoned = True
                     break
+                # Repeated: one may have started just now, or not be listening yet.
+                if in_flight and time.time() - paused_at >= PAUSE_EVERY_SEC:
+                    _pause_enum_q()
+                    paused_at = time.time()
             if not stop_requested:
                 _refill_active()
                 while len(in_flight) < workers:
@@ -771,22 +1427,51 @@ def main():
                         in_flight[fut_new] = (k, 'spec', sp_key)
                         submit_info[fut_new] = (time.time(), eff_timeout,
                                                 st.get('atomic_round', 0))
+            if share_sec and not stop_requested and 0 < len(in_flight) < workers \
+                    and time.time() - share_at >= min(1.0, share_sec):
+                share_at = time.time()
+                n = _share_long_pieces(workers - len(in_flight), share_sec, share_asked)
+                if n:
+                    pieces_shared += n
+                    shadow.emit('pieces_shared', asked=n, idle=workers - len(in_flight),
+                                total=pieces_shared)
             if not in_flight:
-                if pending and not stop_requested:
+                # B0 cells whose A1 twin is leased elsewhere cannot start either,
+                # so they count as held, not as work this node could do.
+                blocked = held_elsewhere and not active and all(map(_b0_waits, pending))
+                if pending and not blocked and not stop_requested:
                     continue
+                if blocked and not stop_requested:
+                    # Every remaining cell is leased elsewhere. Wait for one to
+                    # be released or for its lease to lapse (a crashed holder's
+                    # lease expires within lease_ttl) rather than call it done.
+                    if held['idle_since'] is None:
+                        held['idle_since'] = time.time()
+                        _report('held_elsewhere_wait',
+                                cells=[label(k) for k in sorted(held_elsewhere)],
+                                waiting_on_a1=[label(k) for k in pending],
+                                wait_sec=held_wait_sec)
+                    if time.time() - held['idle_since'] < held_wait_sec:
+                        _sleep_unless_stopped(held_poll_sec)
+                        _retry_held(force=True)
+                        continue
                 break
             write_progress(f'stage2_parallel_{len(in_flight)}',
                            time.time() - t0, tasks_done, 0,
                            total_candidates,
                            f'workers={workers} in_flight={[v[0] for v in in_flight.values()]}\n')
             done_futs, _ = concurrent.futures.wait(
-                in_flight.keys(), timeout=2, return_when=concurrent.futures.FIRST_COMPLETED
+                in_flight.keys(), timeout=PAUSE_EVERY_SEC if stop_requested else 2,
+                return_when=concurrent.futures.FIRST_COMPLETED
             )
             _reconcile()
             for fut in done_futs:
                 _reconcile()
                 key, kind, sp_key = in_flight.pop(fut)
                 sub_ts, sub_timeout_eff, sub_round = submit_info.pop(fut, (None, None, None))
+                if _STOP['at'] is not None and stop_requested:
+                    drain['end'] = time.time()
+                    drain['busy_core_sec'] += max(0.0, drain['end'] - _STOP['at'])
                 if key in in_flight_specs:
                     in_flight_specs[key].discard(sp_key)
                 if key in draining:
@@ -826,6 +1511,8 @@ def main():
                 if kind == 'qcache':
                     status, st = res
                     states[key] = st
+                    if mirror is not None and status == 'cache_complete':
+                        mirror.qcache_finished(key)
                     shadow.emit('subtask_attempt', **_task_fields(key), kind='qcache',
                                 status=status, Q_count=st.get('Q_count', 0),
                                 survivors=st.get('surv_count'), stats=st.get('stats'),
@@ -834,10 +1521,41 @@ def main():
                                 eff_timeout=sub_timeout_eff)
                 else:
                     st = states[key]
+                    # Only a resumed attempt fans out, and only then is the
+                    # queue looked at (a copy of its length and one membership test).
+                    watch_split = shadow.f is not None and res.get('status') == 'resumed'
+                    if watch_split:
+                        try:
+                            len_before = len(st['queue'])
+                            parent_queued = res.get('spec') in st['queue']
+                        except Exception:
+                            watch_split = False
+                    mirror_pre = mirror.before(st, res) if mirror is not None else None
                     c_apply = time.perf_counter()
                     status, st = apply_spec_outcome(st, res, trace_k=trace_k)
                     ckpt_sec = time.perf_counter() - c_apply
                     states[key] = st
+                    if mirror is not None:
+                        # Before _finish_task below can clean up the parts folder.
+                        mirror.after(key, st, res, status, mirror_pre)
+                    if watch_split and status == 'resumed':
+                        # The stopped spec's remainder was fanned out into new
+                        # specs (q_search._continue_specs), put at the front of
+                        # the queue.  Take them by position: a child can equal
+                        # its parent (a stop before any progress), so comparing
+                        # keys would lose it.  Measurement only, so a failure
+                        # here must never stop the worker.
+                        try:
+                            kids = queue_front_children(st['queue'], len_before,
+                                                        parent_queued)
+                            shadow.emit(
+                                'split_at_cursor', **_task_fields(key),
+                                **split_at_cursor_fields(
+                                    sp_key, res.get('resume_cursor'), kids,
+                                    q_search._split_depth(st['t'])))
+                        except Exception as e:
+                            print('shadow ledger: split_at_cursor skipped:', repr(e),
+                                  flush=True)
                     if shadow.f is not None:
                         ph = dict(res.get('phases') or {})
                         t_end = ph.pop('t_end', None)
@@ -852,8 +1570,16 @@ def main():
                             checkpoint_sec=round(ckpt_sec, 6),
                             result_lag_sec=(round(t_done - t_end, 6) if t_end else None),
                             attempt_wall_sec=(round(t_done - sub_ts, 6) if sub_ts else None),
-                            eff_timeout=sub_timeout_eff, atomic_round=sub_round)
+                            eff_timeout=sub_timeout_eff, atomic_round=sub_round,
+                            **({'cube_pair': res['cube_pair']}
+                               if res.get('cube_pair') else {}),
+                            # Continued work: search reused from a stopped run,
+                            # survivor check resumed at this line.
+                            **{k2: res[k2] for k2 in ('enum_reused', 'filter_from')
+                               if res.get(k2)})
                 subtasks_run += 1
+                if _STOP['at'] is not None and stop_requested:
+                    drain['paused' if status in ('resumed', 'paused') else 'finished'] += 1
                 print(key, status,
                       f"queue={len(st['queue'])} "
                       f"subtasks_done={st['subtasks_done']} "
@@ -879,14 +1605,29 @@ def main():
                 shadow.close()
                 _release_leases()
                 return
-    if _STOP['sig'] is not None and (abandoned or pending or active):
+    if _STOP['sig'] is not None and (abandoned or pending or active or held_elsewhere):
         # Signal arrived with nothing in flight (or the drain was cut short).
         print('stopped by signal with work remaining; state checkpointed, '
               'rerun to resume', flush=True)
         _stopped_exit('signal_abandoned' if abandoned else 'signal')
+    if held_elsewhere:
+        # Not finished: other nodes still hold cells. Exit distinctly so the node
+        # never writes job_done for a job that is still running elsewhere.
+        cells = [label(k) for k in sorted(held_elsewhere.union(pending))]
+        print(f'idle {held_wait_sec:.0f}s: remaining cells are leased by other nodes '
+              f'{cells}; job NOT finished', flush=True)
+        write_progress('pipeline_idle_held_elsewhere', time.time() - t0, tasks_done, 0,
+                       total_candidates, f'held_elsewhere={cells}\n')
+        shadow.emit('run_end', reason='held_elsewhere', cells=cells,
+                    subtasks_run=subtasks_run, tasks_done=tasks_done,
+                    wall_sec=round(time.time() - t0, 3))
+        shadow.close()
+        _release_leases()
+        raise SystemExit(EXIT_HELD_ELSEWHERE)
     write_progress('pipeline_done', time.time() - t0, tasks_done, 0,
                    total_candidates, '')
     shadow.emit('run_end', reason='done', subtasks_run=subtasks_run,
+                pieces_shared=pieces_shared,
                 tasks_done=tasks_done, wall_sec=round(time.time() - t0, 3))
     shadow.close()
 

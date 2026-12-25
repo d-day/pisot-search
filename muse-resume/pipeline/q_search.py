@@ -29,6 +29,23 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 ENUM_Q = os.path.join(BASE, 'enum_q')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
 ENUM_Q_VERSION = 1
+# Research switches in enum_q.c: unproven cuts, for test runs only. worker.py
+# refuses proof work while one is on, and ckpt_sync never resumes a checkpoint
+# made with other settings.
+RESEARCH_ENV = ('ENUM_Q_CUBE_PAIR',)
+
+
+def research_settings(env=None):
+    """The research switches that are on, as 'NAME=value,...' ('' when none)."""
+    env = os.environ if env is None else env
+    return ','.join(f'{k}={env[k].strip()}' for k in RESEARCH_ENV
+                    if env.get(k, '').strip() not in ('', '0'))
+
+# Node budget for the inline Stage-1 check of each AM-GM survivor. Survivors
+# that exceed it are stored BUDGET_EXCEEDED (undecided) and settled later by
+# recertify.py. 2026-12-22 data (docs/SURVIVOR_BUDGETS.md): 50k left ~0.24% of
+# survivors undecided, and 97% of those settled under 1M nodes in ~6-13 s.
+INLINE_LLL_NODES = int(os.environ.get('PISOT_INLINE_LLL_NODES', '1000000'))
 
 def ceiling(case, t, delta, L, trace_k=2):
     if case == 'A':
@@ -255,12 +272,35 @@ def filter_lines(case, t, delta, L, lines, trace_k=2, timing=None):
       amgm_sec       reconstruct_A + exact factored amgm_filter
       lll_sec        inline LLL certification of survivors
     """
+    survivors, stats, _ = _filter_from(case, t, delta, L, lines, trace_k=trace_k,
+                                       timing=timing)
+    return survivors, stats
+
+
+def _filter_from(case, t, delta, L, lines, trace_k=2, timing=None, start=0,
+                 stats=None, after_line=None, should_stop=None):
+    """filter_lines from line `start` on, adding to `stats`.
+
+    Lines are checked one at a time and each one's result depends on that line
+    alone, so a check stopped after line i and continued from i+1 gives exactly
+    the survivors and counts of an unbroken one.  after_line(i, new_survivors,
+    stats) runs after each line (i is the next line to check); should_stop() is
+    asked before each line.  Returns (survivors, stats, next_line):
+    next_line == len(lines) means every line was checked.
+    """
     d = degree_d(case, t, delta)
     survivors = []
-    stats = {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
+    stats = dict(stats) if stats else {'prefilter_rejected': 0, 'mod2_rejected': 0,
+                                       'exact_checked': 0}
     clock = time.perf_counter
     t_pre = t_amgm = t_lll = 0.0
-    for ln in lines:
+    i = start
+    while i < len(lines):
+        if should_stop is not None and should_stop():
+            break
+        ln = lines[i]
+        i += 1
+        n_before = len(survivors)
         c0 = clock()
         Qc = [int(x) for x in ln.split()]
         # Exact mod-2 theorem: case B, even d (delta==0) => 2|Q(0) (and Q(4)==Q(0) mod 4).
@@ -286,21 +326,195 @@ def filter_lines(case, t, delta, L, lines, trace_k=2, timing=None):
                 if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
                     try:
                         import pisot_solver
+                        c_l = time.perf_counter()
                         lres = pisot_solver.certify_Q_simplex(
-                            case, delta, Qc, trace_k=trace_k, max_nodes=50000
+                            case, delta, Qc, trace_k=trace_k, max_nodes=INLINE_LLL_NODES
                         )
                         rec['lll_status'] = lres['status']
+                        # How hard the check was, so budgets can be tuned from data.
+                        rec['lll_method'] = lres.get('method')
+                        rec['lll_nodes'] = lres.get('bb_nodes')
+                        rec['lll_sec'] = round(time.perf_counter() - c_l, 3)
                         if lres['pisot_solutions']:
                             rec['pisot_solutions'] = lres['pisot_solutions']
+                        if lres.get('search_complete') is False:
+                            rec['lll_search_complete'] = False   # the list above may be short
                     except Exception:
                         rec['lll_status'] = 'ERROR'
                     t_lll += clock() - c2
                 survivors.append(rec)
+        if after_line is not None:
+            after_line(i, survivors[n_before:], stats)
     if timing is not None:
         timing['prefilter_sec'] = timing.get('prefilter_sec', 0.0) + t_pre
         timing['amgm_sec'] = timing.get('amgm_sec', 0.0) + t_amgm
         timing['lll_sec'] = timing.get('lll_sec', 0.0) + t_lll
-    return survivors, stats
+    return survivors, stats, i
+
+
+# ---------- resumable survivor check ----------
+# A stop used to throw away every survivor check in progress: the piece's result
+# reached the split state only when all its Q lines were checked, and the pool
+# process doing it could not be told to stop.  The 2026-12-22 test runs lost
+# 135-1,300 core-seconds per stop that way and ran past systemd's 75 s stop limit.
+# Now the check saves its place as it goes and stops between two lines.
+#
+# Set in each pool process by worker.py: a multiprocessing.Event the worker sets
+# when it drains.  None (scripts, tests) means a check never stops early.
+FILTER_STOP = None
+# How often a running check appends its progress (seconds).  A crash loses at
+# most this much checking plus the line in hand; a stop loses only that line.
+FILTER_SAVE_SEC = 1.0
+FILTER_PROGRESS_VERSION = 1
+_CODE_ID = None
+
+
+def _code_id():
+    """Fingerprint of the code that produces Q lines and survivor results:
+    enum_q, this file and pisot_solver.py.  Saved progress made by any other
+    version is never reused."""
+    global _CODE_ID
+    if _CODE_ID is None:
+        h = hashlib.sha256()
+        for p in (ENUM_Q, os.path.abspath(__file__), os.path.join(BASE, 'pisot_solver.py')):
+            h.update(os.path.basename(p).encode() + b'\0')
+            try:
+                with open(p, 'rb') as f:
+                    h.update(f.read())
+            except OSError:
+                h.update(b'missing')
+        _CODE_ID = h.hexdigest()[:16]
+    return _CODE_ID
+
+
+def _check_settings(trace_k):
+    """Everything besides the Q lines that decides a survivor check's result."""
+    return {'code': _code_id(), 'trace_k': trace_k, 'research': research_settings(),
+            'inline_lll': os.environ.get('STAGE2_INLINE_LLL', '1') != '0',
+            'lll_nodes': INLINE_LLL_NODES}
+
+
+def _stop_requested():
+    ev = FILTER_STOP
+    return ev is not None and ev.is_set()
+
+
+def _load_filter_progress(path, ident):
+    """(next_line, stats, survivors) saved by an earlier check with the same
+    ident, else None.  A torn last line (crash mid-write) is ignored."""
+    try:
+        with open(path) as f:
+            raw = f.read().split('\n')
+    except OSError:
+        return None
+    try:
+        head = json.loads(raw[0])
+    except (ValueError, IndexError):
+        return None
+    if head.get('v') != FILTER_PROGRESS_VERSION or head.get('ident') != ident:
+        return None
+    nxt, stats, surv = 0, None, []
+    for ln in raw[1:]:
+        if not ln.strip():
+            continue
+        try:
+            rec = json.loads(ln)
+            rec_i, rec_stats, rec_surv = int(rec['i']), dict(rec['stats']), list(rec['surv'])
+        except (ValueError, KeyError, TypeError):
+            break
+        if rec_i < nxt:
+            break
+        nxt, stats = rec_i, rec_stats
+        surv += rec_surv
+    return nxt, stats, surv
+
+
+def filter_lines_resumable(case, t, delta, L, lines, progress_path, ident,
+                           trace_k=2, timing=None):
+    """filter_lines that continues from, and keeps up, a progress file.
+
+    Returns (survivors, stats, done, resumed_from).  done is False when the
+    worker asked it to stop (FILTER_STOP); the progress file then holds every
+    line checked so far, and the next call with the same ident picks up at the
+    next line.  ident must cover everything the result depends on, including
+    the exact Q lines; saved progress for any other ident is discarded.
+    """
+    ident = dict(ident, n_lines=len(lines),
+                 lines_sha=hashlib.sha256('\n'.join(lines).encode()).hexdigest()[:16])
+    got = _load_filter_progress(progress_path, ident)
+    start, stats, prior = got if got else (0, None, [])
+    if start > len(lines):
+        start, stats, prior = 0, None, []
+    # Rewrite compactly (header + one record), so later appends never follow a
+    # torn line and the file stays small however often the check is resumed.
+    text = json.dumps({'v': FILTER_PROGRESS_VERSION, 'ident': ident}) + '\n'
+    if start:
+        text += json.dumps({'i': start, 'stats': stats, 'surv': prior}) + '\n'
+    _atomic_write(progress_path, text)
+    pend = {'i': start, 'surv': [], 'at': time.monotonic()}
+    f = open(progress_path, 'a')
+
+    def save(i, stats_now):
+        f.write(json.dumps({'i': i, 'stats': stats_now, 'surv': pend['surv']}) + '\n')
+        f.flush()
+        pend['i'], pend['surv'], pend['at'] = i, [], time.monotonic()
+
+    def after_line(i, new, stats_now):
+        pend['surv'] += new
+        if time.monotonic() - pend['at'] >= FILTER_SAVE_SEC:
+            save(i, stats_now)
+
+    try:
+        surv, stats, nxt = _filter_from(case, t, delta, L, lines, trace_k=trace_k,
+                                        timing=timing, start=start, stats=stats,
+                                        after_line=after_line,
+                                        should_stop=_stop_requested)
+        if nxt > pend['i'] or pend['surv']:
+            save(nxt, stats)
+    finally:
+        f.close()
+    return prior + surv, stats, nxt >= len(lines), start
+
+
+def _enum_meta_path(pdir, tag):
+    return os.path.join(pdir, tag + '.enum.json')
+
+
+def _filter_progress_path(pdir, tag):
+    return os.path.join(pdir, tag + '.filter.jsonl')
+
+
+def _spec_tag(spec):
+    return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _saved_enum(pdir, tag, ident):
+    """Q lines and enum_q results of a piece whose search already finished
+    with the same settings (it was stopped during its survivor check), or None."""
+    try:
+        with open(_enum_meta_path(pdir, tag)) as f:
+            meta = json.load(f)
+        if meta.get('ident') != ident:
+            return None
+        with open(os.path.join(pdir, tag + '.txt')) as f:
+            lines = [ln for ln in f.read().splitlines() if ln.strip()]
+    except (OSError, ValueError):
+        return None
+    if len(lines) != meta.get('Q_count'):
+        return None
+    return lines, meta.get('stderr', ''), int(meta.get('nodes', 0)), meta.get('resume_cursor')
+
+
+def clear_saved_check(case, t, delta, L, spec):
+    """Remove a merged piece's saved search results and check progress.  Its Q
+    lines (<tag>.txt) stay: the A1 qcache is built from them."""
+    pdir = _parts_dir(case, t, delta, L)
+    tag = _spec_tag(spec)
+    for p in (_enum_meta_path(pdir, tag), _filter_progress_path(pdir, tag)):
+        try:
+            os.remove(p)
+        except OSError:
+            pass
 
 # ---------- enumeration with Q-cache dedupe + checkpoint ----------
 def _qcache_path(t, L, ceil, mode='A1B0', trace_k=2):
@@ -412,12 +626,19 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
                 if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
                     try:
                         import pisot_solver
+                        c_l = time.perf_counter()
                         lres = pisot_solver.certify_Q_simplex(
-                            case, delta, Qc, trace_k=trace_k, max_nodes=50000
+                            case, delta, Qc, trace_k=trace_k, max_nodes=INLINE_LLL_NODES
                         )
                         rec['lll_status'] = lres['status']
+                        # How hard the check was, so budgets can be tuned from data.
+                        rec['lll_method'] = lres.get('method')
+                        rec['lll_nodes'] = lres.get('bb_nodes')
+                        rec['lll_sec'] = round(time.perf_counter() - c_l, 3)
                         if lres['pisot_solutions']:
                             rec['pisot_solutions'] = lres['pisot_solutions']
+                        if lres.get('search_complete') is False:
+                            rec['lll_search_complete'] = False   # the list above may be short
                     except Exception:
                         rec['lll_status'] = 'ERROR'
                 survivors.append(rec)
@@ -435,11 +656,14 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
             'resumed_from': start, 'qcache_hit': from_cache}
 
 # ---------- split / checkpointed subtask enumeration ----------
-# A spec is [[e1lo,e1hi],[e2lo,e2hi],[e3lo,e3hi]] with hi=None = inf,
-# ranges on E_k = L*e_k.  Disjoint specs partition the Q set exactly
-# (each Q has unique E_1,E_2,E_3).  A subtask that times out is split
-# in half (E1, then E2, then E3) and re-queued: no crash, no lost work
+# A spec is [[e1lo,e1hi],[e2lo,e2hi],[e3lo,e3hi],...] (3 ranges classically,
+# up to K = _split_depth(t) once E1..E3 are fixed) with hi=None = inf, ranges
+# on E_k = L*e_k; missing levels are unrestricted.  Disjoint specs partition
+# the Q set exactly (each Q has unique E_1..E_K).  A subtask that times out is
+# split in half (E1, then E2, ..., then E_K) and re-queued; one that stops at
+# ENUM_Q_MAX_SEC is continued by _continue_specs.  No crash, no lost work
 # beyond the timed-out attempt, every completed subtask checkpointed.
+# Old checkpoints (3-range lists, {'ranges','resume'} dicts) load unchanged.
 def _emax(t, L, ceil, k):
     """Safe finite upper bound for E_k: Maclaurin e_k <= C(t,k)(e1/t)^k,
     e1 < ceiling.  +2 margin for float/strictness."""
@@ -447,13 +671,66 @@ def _emax(t, L, ceil, k):
         return int(ceil * L) if (ceil * L).denominator == 1 else int(ceil * L) + 1
     return int(L * comb(t, k) * (float(ceil) / t) ** k) + 2
 
-def _split_spec(spec, t, L, ceil):
-    """Two disjoint specs whose union is spec, or None if atomic."""
+# Deeper prefixes (E4..EK).  enum_q takes any number K of (lo, hi) prefix
+# ranges, so once E1..E3 are single values a subtask can still be split (and a
+# resumed one fanned out) at E4..EK instead of running serially.  K comes from
+# PISOT_SPLIT_DEPTH (default 6, capped at t-1).  PISOT_SPLIT_DEPTH=0 restores
+# the old behaviour: split E1..E3 only, and resume a timed-out spec serially.
+SPLIT_DEPTH_DEFAULT = 6
+
+def _split_depth(t):
+    try:
+        k = int(os.environ.get('PISOT_SPLIT_DEPTH', SPLIT_DEPTH_DEFAULT))
+    except ValueError:
+        k = SPLIT_DEPTH_DEFAULT
+    if k <= 0:
+        return 0
+    return max(3, min(k, t - 1))
+
+def _emax_prefix(t, L, ceil, k, spec):
+    """Safe finite upper bound for E_k (k >= 2) given the ranges of E_1..E_{k-1}
+    in spec: min of the global bound _emax and, when E_{k-1} (and E_{k-2}) have
+    finite ranges, Maclaurin e_k <= C(t,k) (e_{k-1}/C(t,k-1))^(k/(k-1)) and
+    Newton e_k <= C(t,k) (e_{k-1}/C(t,k-1))^2 / (e_{k-2}/C(t,k-2)), both of
+    which hold for the elementary symmetric functions of t positive reals (the
+    roots y_j in (0,4)).  enum_q applies the same two bounds in rec().  Relative
+    margin 1e-9 plus 2 keeps float error and strictness on the safe side."""
+    best = _emax(t, L, ceil, k)
+    if k < 2 or len(spec) < k - 1:
+        return best
+    hi1 = spec[k - 2][1]
+    if hi1 is None:
+        return best
+    e1 = hi1 / (L * comb(t, k - 1))
+    cand = [comb(t, k) * e1 ** (k / (k - 1))]
+    if k == 2:
+        cand.append(comb(t, 2) * e1 * e1)
+    else:
+        lo2 = spec[k - 3][0]
+        if lo2 and lo2 > 0:
+            cand.append(comb(t, k) * e1 * e1 / (lo2 / (L * comb(t, k - 2))))
+    bound = int(L * min(cand) * (1 + 1e-9)) + 2
+    return min(best, bound)
+
+def _split_spec(spec, t, L, ceil, depth=None):
+    """Two disjoint specs whose union is spec, or None if atomic.  Splits the
+    first prefix level (E1, E2, ..., E_depth) whose range has >1 value; levels
+    beyond len(spec) are unrestricted ([1, None]) and are padded in only when
+    every earlier level is already a single value, so a spec only grows past
+    the classic 3 ranges once E1..E3 are fixed."""
+    if depth is None:
+        depth = _split_depth(t) or 3
     spec = [[lo, hi] for lo, hi in spec]
-    for k in range(3):
+    for k in range(max(depth, len(spec))):
+        if k >= len(spec):
+            if k >= depth:
+                break
+            spec.append([1, None])
         lo, hi = spec[k]
         if hi is None:
-            hi = _emax(t, L, ceil, k + 1)
+            hi = _emax(t, L, ceil, 1) if k == 0 else _emax_prefix(t, L, ceil, k + 1, spec)
+            if hi < lo:
+                return None          # provably empty: nothing to split
             spec[k][1] = hi
         if hi - lo >= 1:
             mid = (lo + hi) // 2
@@ -461,6 +738,53 @@ def _split_spec(spec, t, L, ceil):
             b = [[l, h] for l, h in spec]; b[k][0] = mid + 1
             return [a, b]
     return None
+
+def _continue_specs(spec, cursor, t, L, ceil, depth=None):
+    """Specs that together cover exactly the work spec has left after enum_q
+    stopped at RESUME_CURSOR c = (c_1..c_n).
+
+    enum_q walks every level in increasing E order, so what is left is the
+    subtree at prefix (c_1..c_n) (restarted from scratch: the cursor node was
+    not entered) plus, for each level j <= n, the siblings E_j > c_j under
+    prefix (c_1..c_{j-1}).  With D = min(n, depth) this returns
+
+      * one resume spec: spec's ranges with E_1..E_D fixed to c_1..c_D and
+        resume=c.  It covers the subtree at (c_1..c_D) from the cursor on;
+        enum_q does not recount the cursor-path nodes the stopped run counted;
+      * for j = D..1, the plain range spec with E_1..E_{j-1} fixed to
+        c_1..c_{j-1} and E_j in [c_j + 1, hi_j] (hi_j from spec, or open),
+        dropped when empty.  These can run in parallel and split further.
+
+    The pieces are pairwise disjoint (they differ at the first level where one
+    is fixed to c_j and the other starts at c_j + 1) and their union is the
+    remainder above, so Q lines are neither lost nor duplicated.  With depth 0
+    this is just the old single resume spec."""
+    ranges = [[lo, hi] for lo, hi in _spec_ranges(spec)]
+    if depth is None:
+        depth = _split_depth(t)
+    D = min(len(cursor), depth)
+    if D <= 0:
+        return [{'ranges': ranges, 'resume': list(cursor)}]
+    def padded(n):
+        r = [[lo, hi] for lo, hi in ranges]
+        while len(r) < n:
+            r.append([1, None])
+        return r
+    cont = padded(D)
+    for j in range(D):
+        cont[j] = [cursor[j], cursor[j]]
+    out = [{'ranges': cont, 'resume': list(cursor)}]
+    for j in range(D, 0, -1):            # level j (1-based), nearest the cursor first
+        r = padded(j)
+        for i in range(j - 1):
+            r[i] = [cursor[i], cursor[i]]
+        hi = r[j - 1][1]
+        lo = cursor[j - 1] + 1
+        if hi is not None and lo > hi:
+            continue
+        r[j - 1] = [lo, hi]
+        out.append(r)
+    return out
 
 def _spec_ranges(spec):
     return spec['ranges'] if isinstance(spec, dict) else spec
@@ -491,6 +815,13 @@ def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None, trace_k=2):
         raise EnumTimeout(t, L, ceil, timeout, spec) from e
     if proc.returncode != 0:
         raise EnumError(t, L, ceil, proc.returncode, proc.stderr.strip(), spec)
+    if ranges is not None and len(ranges) > 3 and \
+            f'npre={len(ranges)}' not in proc.stderr:
+        # An enum_q built before variable-length prefixes reads only E1..E3
+        # and would silently enumerate a superset of this spec.
+        raise EnumError(t, L, ceil, proc.returncode,
+                        f'enum_q ignored prefix ranges beyond E3 (rebuild enum_q): '
+                        f'{proc.stderr.strip()[-200:]}', spec)
     lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
     m = re.search(r'nodes_total=(\d+)', proc.stderr)
     rc_m = re.search(r'RESUME_CURSOR((?:\s+-?\d+)+)', proc.stderr)
@@ -651,14 +982,33 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
     if state['complete']:
         return 'complete', state
     # A1/B0 dedupe: complete Q-cache from the twin task -> filter only.
+    # Which path B0 takes: if A1 (enum_q mode A1B0) completed on this node
+    # before B0 started, B0 filters the shared qcache ('cache_complete',
+    # qcache_hit=True).  Otherwise (A1 finished on another node, A1 capped, or
+    # B0 already has standalone progress) B0 enumerates its own mode-B0 tree,
+    # which prunes harder and yields the same survivors.  worker.py holds B0
+    # back while A1 is in progress anywhere so the second case stays rare.
     qp = _qcache_path(t, L, ceil, mode='A1B0', trace_k=trace_k)
     if (case, delta) in (('A', 1), ('B', 0)) and \
             state['subtasks_done'] == 0 and state['Q_count'] == 0 and \
             os.path.exists(qp) and not state.get('cache_checked'):
-        state['cache_checked'] = True
         lines = [ln for ln in open(qp).read().splitlines() if ln.strip()]
         t0 = time.time()
-        surv, stats = filter_lines(case, t, delta, L, lines, trace_k=trace_k)
+        # This checks a whole cell's Q lines in one go, often the longest
+        # survivor check of all, so it saves its place and stops the same way.
+        pdir = _parts_dir(case, t, delta, L)
+        os.makedirs(pdir, exist_ok=True)
+        prog = os.path.join(pdir, 'qcache.filter.jsonl')
+        ident = dict(_check_settings(trace_k), qcache=os.path.basename(qp),
+                     case=case, delta=delta)
+        surv, stats, done, _ = filter_lines_resumable(
+            case, t, delta, L, lines, prog, ident, trace_k=trace_k)
+        if not done:
+            # Nothing merged and nothing saved to the split state: the next
+            # run takes the qcache path again and continues from `prog`.
+            state['elapsed'] += time.time() - t0
+            return 'paused', state
+        state['cache_checked'] = True
         _append_survivors(state, surv)
         for k in stats: state['stats'][k] += stats[k]
         state['Q_count'] = len(lines)
@@ -667,6 +1017,10 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
         state['qcache_hit'] = True
         state['elapsed'] += time.time() - t0
         _save_split(state)
+        try:
+            os.remove(prog)
+        except OSError:
+            pass
         return 'cache_complete', state
     if not state['queue']:
         if state.get('pending_atomic'):
@@ -714,8 +1068,7 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
     state['nodes_total'] += nodes
     state['elapsed'] += time.time() - t0
     if _rc:
-        next_spec = {'ranges': _spec_ranges(spec), 'resume': _rc}
-        state['queue'].insert(0, next_spec)
+        state['queue'][0:0] = _continue_specs(spec, _rc, t, L, ceil)
         _save_split(state)
         return 'resumed', state
     state['subtasks_done'] += 1
@@ -733,33 +1086,61 @@ def run_spec_isolated(case, t, delta, L, spec, eff_timeout, trace_k=2):
     mode = _enum_q_mode(case, delta)
     t0 = time.time()
     c0 = time.perf_counter()
+    pdir = _parts_dir(case, t, delta, L)
+    tag = _spec_tag(spec)
+    # Same piece, same search settings: a saved search result can stand in for
+    # running enum_q again (the piece was stopped during its survivor check).
+    ident = dict(_check_settings(trace_k), spec=spec, mode=mode, ceil=str(ceil),
+                 enum_q_version=ENUM_Q_VERSION)
+    saved = _saved_enum(pdir, tag, ident)
     # 'phases' is measurement only (read by worker.py's shadow ledger); it is
     # never merged into split state or the results ledger.
-    try:
-        lines, stderr, nodes, resume_cursor = _run_enum_q(
-            t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k)
-    except EnumTimeout:
-        return {'status': 'timeout', 'spec': spec, 'elapsed': time.time() - t0,
-                'phases': {'enum_sec': time.perf_counter() - c0,
-                           't_end': time.time()}}
-    except EnumError as e:
-        return {'status': 'error', 'spec': spec, 'elapsed': time.time() - t0,
-                'error': repr(e),
-                'phases': {'enum_sec': time.perf_counter() - c0,
-                           't_end': time.time()}}
-    c1 = time.perf_counter()
-    pdir = _parts_dir(case, t, delta, L)
-    os.makedirs(pdir, exist_ok=True)
-    tag = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:16]
-    _atomic_write(os.path.join(pdir, tag + '.txt'),
-                  '\n'.join(lines) + ('\n' if lines else ''))
-    c2 = time.perf_counter()
+    if saved is not None:
+        lines, stderr, nodes, resume_cursor = saved
+        c1 = c2 = time.perf_counter()
+    else:
+        try:
+            lines, stderr, nodes, resume_cursor = _run_enum_q(
+                t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k)
+        except EnumTimeout:
+            return {'status': 'timeout', 'spec': spec, 'elapsed': time.time() - t0,
+                    'phases': {'enum_sec': time.perf_counter() - c0,
+                               't_end': time.time()}}
+        except EnumError as e:
+            return {'status': 'error', 'spec': spec, 'elapsed': time.time() - t0,
+                    'error': repr(e),
+                    'phases': {'enum_sec': time.perf_counter() - c0,
+                               't_end': time.time()}}
+        c1 = time.perf_counter()
+        os.makedirs(pdir, exist_ok=True)
+        _atomic_write(os.path.join(pdir, tag + '.txt'),
+                      '\n'.join(lines) + ('\n' if lines else ''))
+        # Written after the Q lines, so its presence means they are complete.
+        _atomic_write(_enum_meta_path(pdir, tag), json.dumps(
+            {'ident': ident, 'Q_count': len(lines), 'nodes': nodes,
+             'resume_cursor': resume_cursor, 'stderr': stderr[-4000:]}))
+        c2 = time.perf_counter()
     phases = {'enum_sec': c1 - c0, 'qparts_sec': c2 - c1}
-    surv, stats = filter_lines(case, t, delta, L, lines, trace_k=trace_k,
-                               timing=phases)
+    surv, stats, done, filter_from = filter_lines_resumable(
+        case, t, delta, L, lines, _filter_progress_path(pdir, tag), ident,
+        trace_k=trace_k, timing=phases)
     phases['filter_sec'] = time.perf_counter() - c2
     phases['t_end'] = time.time()
+    resumed = {**({'enum_reused': True} if saved is not None else {}),
+               **({'filter_from': filter_from} if filter_from else {})}
+    if not done:
+        # Stopped between two lines; everything checked so far is saved.  The
+        # piece stays queued and its next run continues from here.
+        return {'status': 'paused', 'spec': spec, 'Q_count': len(lines),
+                'elapsed': time.time() - t0, 'phases': phases, **resumed}
+    # Research counters (measurement only, like 'phases'): present only when a
+    # research switch such as ENUM_Q_CUBE_PAIR was on in enum_q.
+    cp = re.search(r'cube_pair_mode=(\d+) cube_pair_cuts=(\d+)', stderr)
+    extra = ({'cube_pair': {'mode': int(cp.group(1)), 'cuts': int(cp.group(2))}}
+             if cp else {})
     return {
+        **extra,
+        **resumed,
         'status': 'resumed' if resume_cursor else 'done',
         'resume_cursor': resume_cursor,
         'spec': spec,
@@ -778,6 +1159,12 @@ def apply_spec_outcome(state, outcome, trace_k=2):
     case, t, delta, L = state['case'], state['t'], state['delta'], state['L']
     ceil = ceiling(case, t, delta, L, trace_k=trace_k)
     spec = outcome['spec']
+    if outcome['status'] == 'paused':
+        # Stopped mid survivor check: nothing to merge yet.  The spec stays
+        # queued; its saved search and check progress are picked up next time.
+        state['elapsed'] += outcome['elapsed']
+        _save_split(state)
+        return 'paused', state
     # Remove the completed/timed-out spec from state['queue']
     try:
         state['queue'].remove(spec)
@@ -804,16 +1191,22 @@ def apply_spec_outcome(state, outcome, trace_k=2):
     state['nodes_total'] += outcome['nodes']
     if outcome['status'] == 'resumed':
         # Zero-waste frontier resume: keep all Q/nodes/survivors and continue
-        # immediately at the front of the queue so qparts don't pile up.
-        next_spec = {'ranges': _spec_ranges(spec), 'resume': outcome['resume_cursor']}
-        state['queue'].insert(0, next_spec)
+        # at the front of the queue.  The remainder is fanned out into
+        # disjoint specs (one resume spec + sibling ranges) so idle workers
+        # can take part of it instead of waiting for a serial resume chain.
+        state['queue'][0:0] = _continue_specs(spec, outcome['resume_cursor'],
+                                              t, L, ceil)
         _save_split(state)
+        # Only after the merge is saved: a crash before this line reruns
+        # nothing, as the spec has already left the saved queue.
+        clear_saved_check(case, t, delta, L, spec)
         return 'resumed', state
     state['subtasks_done'] += 1
     if not state['queue'] and not state['pending_atomic']:
         state['complete'] = True
         _assemble_qcache(case, t, delta, L, trace_k=trace_k)
     _save_split(state)
+    clear_saved_check(case, t, delta, L, spec)
     return ('complete' if state['complete'] else 'subtask_done'), state
 
 def _assemble_qcache(case, t, delta, L, trace_k=2):

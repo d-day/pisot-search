@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Create a new node from scratch and start it working (PROVIDER=aws|gcp|local).
+# Create a new node from scratch and start it working (PROVIDER=aws|gcp|oci|local).
 #   deploy.sh <cluster> [--yes] [--no-wait] [--dry-run]
 # Shows what will be created (and the current Spot price on AWS) and asks first.
 # The node installs itself from the repo at PISOT_REF using cluster/node/bootstrap.sh;
@@ -58,6 +58,57 @@ deploy_gcp() {
   rm -f "$ud"
 }
 
+deploy_oci() {
+  : "${OCI_SUBNET_ID:?set OCI_SUBNET_ID (a public subnet) in the cluster file}"
+  : "${OCI_SSH_KEY:?set OCI_SSH_KEY (path to the private key) in the cluster file}"
+  local pub="${OCI_SSH_PUBKEY:-$OCI_SSH_KEY.pub}" ocpus="${OCI_OCPUS:-}" mem="${OCI_MEMORY_GB:-}" boot="${OCI_BOOT_GB:-100}"
+  local pre="${OCI_PREEMPTIBLE:-0}" ad="${OCI_AD:-}" img="${OCI_IMAGE_ID:-}" ud id shapecfg=() preopt=() arch=x86_64
+  [ -r "$pub" ] || [ "$DRY_RUN" = 1 ] || die "public key not readable: $pub (set OCI_SSH_PUBKEY)"
+  oci_is_arm && arch=aarch64
+  # Proof work on Arm waits for the parity test; a held node or a test run is fine.
+  if [ "$arch" = aarch64 ] && [ "${PISOT_MODE:-proof}" = proof ] && [ "${PISOT_HOLD:-1}" != 1 ] \
+     && [ "${PISOT_ALLOW_ARM_PROOF:-0}" != 1 ]; then
+    die "$OCI_SHAPE is Arm: proof work there needs the parity test first (docs/ORACLE.md). Use PISOT_MODE=speculative, keep PISOT_HOLD=1, or set PISOT_ALLOW_ARM_PROOF=1 after the test passes"
+  fi
+  # A preemptible Oracle node is deleted, not stopped, when it is reclaimed: only with
+  # the shared queue, where its work goes back to the other nodes.
+  [ "$pre" = 1 ] && [ -z "${PISOT_S3_QUEUE:-}" ] && die "OCI_PREEMPTIBLE=1 needs PISOT_S3_QUEUE: a reclaimed node is deleted with its disk"
+  case "$OCI_SHAPE" in
+    *.Flex) : "${ocpus:?set OCI_OCPUS for a Flex shape}"
+            [ -n "$mem" ] || mem=$(( ocpus * 4 ))
+            shapecfg=(--shape-config "{\"ocpus\":$ocpus,\"memoryInGBs\":$mem}") ;;
+    *) ocpus="${ocpus:-?}"; mem="${mem:-?}" ;;
+  esac
+  [ -n "$ad" ] || ad="$(oci_cli iam availability-domain list --compartment-id "$OCI_COMPARTMENT_ID" \
+                         --query 'data[0].name' --raw-output 2>/dev/null)" || true
+  [ -n "$ad" ] && [ "$ad" != null ] || die "could not find an availability domain (set OCI_AD)"
+  [ -n "$img" ] || img="$(oci_cli compute image list --compartment-id "$OCI_COMPARTMENT_ID" \
+                           --operating-system "Canonical Ubuntu" --operating-system-version "24.04" --shape "$OCI_SHAPE" \
+                           --sort-by TIMECREATED --sort-order DESC --limit 1 --query 'data[0].id' --raw-output 2>/dev/null)" || true
+  [ -n "$img" ] && [ "$img" != null ] || die "could not look up the Ubuntu 24.04 image for $OCI_SHAPE (set OCI_IMAGE_ID)"
+  local vcpus="$ocpus"; [ "$arch" = x86_64 ] && [ "$ocpus" != "?" ] && vcpus=$(( ocpus * 2 ))
+  say "Plan for $CLUSTER (Oracle ${OCI_REGION:-default region} / $ad)"
+  say "  shape       $OCI_SHAPE   $ocpus OCPU ($vcpus vCPU, $arch), $mem GB   instance $OCI_INSTANCE"
+  say "  market      $([ "$pre" = 1 ] && echo 'preemptible: DELETED when reclaimed' || echo 'on demand: stays until stopped')"
+  [ "$ocpus" != "?" ] && say "  price       about \$$(oci_hourly "$ocpus" "$mem" "$pre")/h list price (unverified; check the Oracle price list)"
+  case "$OCI_SHAPE" in *A1.Flex) [ "$ocpus" -le 2 ] 2>/dev/null && [ "$mem" -le 12 ] 2>/dev/null && [ "$pre" != 1 ] \
+    && say "  free        within the Always Free A1 allowance (2 OCPU, 12 GB) if nothing else uses it" ;; esac
+  [ "$arch" = aarch64 ] && say "  arm         test runs only until the parity test passes (docs/ORACLE.md)"
+  say "  disk        ${boot} GB boot volume   image $img"
+  say "  repo        $PISOT_REPO_URL @ $PISOT_REF"
+  confirm "Create it?" || die "aborted"
+  ud="$(mktemp)"; chmod 600 "$ud"; make_userdata > "$ud"
+  [ "$pre" = 1 ] && preopt=(--preemptible-instance-config '{"preemptionAction":{"type":"TERMINATE","preserveBootVolume":false}}')
+  id="$(run oci_cli compute instance launch --compartment-id "$OCI_COMPARTMENT_ID" --availability-domain "$ad" \
+        --shape "$OCI_SHAPE" "${shapecfg[@]}" --subnet-id "$OCI_SUBNET_ID" --assign-public-ip true \
+        --image-id "$img" --boot-volume-size-in-gbs "$boot" --display-name "$OCI_INSTANCE" \
+        --ssh-authorized-keys-file "$pub" --user-data-file "$ud" \
+        --freeform-tags "{\"pisot-cluster\":\"$CLUSTER\"}" "${preopt[@]}" \
+        --query 'data.id' --raw-output)" || { rm -f "$ud"; die "instance launch failed"; }
+  rm -f "$ud"
+  say "$CLUSTER: created ${id:-<dry-run>}"
+}
+
 deploy_local() {
   local home="$HOME/.pisot" ud missing=() unit="$HOME/.config/systemd/user/pisot-node.service"
   for c in git gcc python3; do command -v "$c" >/dev/null 2>&1 || missing+=("$c"); done
@@ -68,18 +119,14 @@ deploy_local() {
   say "Plan for $CLUSTER (this machine, user-level service, no sudo)"
   say "  code        $home/src   <- $PISOT_REPO_URL @ $PISOT_REF"
   say "  state       $home/data  (results, checkpoints, logs)"
-  local workers="${PISOT_WORKERS:-$(( $(nproc) / 4 ))}"; [ "$workers" -ge 1 ] 2>/dev/null || workers=1
+  local workers; workers="$(local_workers)"
   say "  workers     $workers of $(nproc) cores, lowest CPU/disk priority  (change: PISOT_WORKERS in the cluster file)"
   say "  cost        none (never powers this machine off)"
   confirm "Install it and start working?" || die "aborted"
   run mkdir -p "$home/data" "$(dirname "$unit")"
   if [ "$DRY_RUN" = 1 ]; then echo "[dry-run] write $home/node.env, clone repo, build enum_q, install unit, enable --now"; return 0; fi
-  local envtext; envtext="$(render_node_env)" || exit 1
-  { echo "$envtext" | grep -v '^PISOT_WORKERS='
-    echo "PISOT_WORKERS=$workers"
-    echo "PISOT_SRC=$home/src"; echo "PISOT_DATA=$home/data"
-    [ -n "${PISOT_POWEROFF_WHEN_DONE:-}" ] || echo "PISOT_POWEROFF_WHEN_DONE=0"
-  } > "$home/node.env"
+  local envtext; envtext="$(render_local_env)" || exit 1
+  ( umask 077; echo "$envtext" > "$home/node.env" )   # may hold the relay token
   [ -d "$home/src/.git" ] || git clone --quiet --depth 1 --branch "$PISOT_REF" "$PISOT_REPO_URL" "$home/src" || die "clone failed"
   [ -x "$home/src/muse-resume/pipeline/enum_q" ] || bash "$home/src/cluster/build_linux.sh" >"$home/build.log" 2>&1 \
     || die "build failed; see $home/build.log"
@@ -92,8 +139,11 @@ deploy_local() {
 }
 
 do_deploy() {
+  # The worker refuses a test without a description; say so before a machine is paid for.
+  [ "${PISOT_MODE:-}" != speculative ] || [ -n "${PISOT_TEST_ABOUT:-}" ] \
+    || die "a test run needs a plain-English description, PISOT_TEST_ABOUT: make the line with cluster/run_about.py (docs/TEST_RUNS.md)"
   node_exists && die "$CLUSTER: a node already exists (state: $(node_state)); use start.sh, or teardown.sh first"
-  case "$PROVIDER" in aws) deploy_aws ;; gcp) deploy_gcp ;; local) deploy_local ;; esac
+  case "$PROVIDER" in aws) deploy_aws ;; gcp) deploy_gcp ;; oci) deploy_oci ;; local) deploy_local ;; esac
   [ "$NO_WAIT" = 1 ] && return 0
   wait_state running 300 || die "$CLUSTER: did not reach running"
   wait_ssh || die "$CLUSTER: SSH did not come up in ${SSH_WAIT}s"

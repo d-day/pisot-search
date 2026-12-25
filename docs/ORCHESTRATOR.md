@@ -1,0 +1,217 @@
+# Orchestrator
+
+The orchestrator is a small always-on machine that keeps an eye on the nodes.\
+The intended host is the Always Free Oracle A1 VM ([ORACLE.md](ORACLE.md)).\
+It replaces the laptop watchdog (`cluster/all_shards_watchdog.sh`, disabled since 2026-12-20 and later removed; see tag `archive-2026-12`), which restarted every stopped node, including ones stopped on purpose.
+
+* **Restarts preempted nodes:** a Spot or preemptible node that the cloud stopped is started again.
+* **Leaves parked nodes off:** a node stopped on purpose is "parked" and stays off until `start.sh`.
+* **Publishes its status:** `status_orchestrator.json`, shown as the bar above the provider columns on the dashboard.
+* **Never more:** it only reads state and starts nodes.\
+  It never stops, deploys or deletes anything; deploys and teardowns stay on the laptop.
+
+## Parked nodes
+
+A node is parked when a marker exists beside its status file: `s3://<status bucket>/parked/<cluster>.json`.\
+Each marker records who parked the node and why.
+
+| Who | When | Marker |
+|---|---|---|
+| `cluster/ops/stop.sh` | Every stop, also of a node already stopped | Writes "stopped by stop.sh" |
+| `cluster/ops/test.sh … end` | Powers the node off after a test | Writes "stopped by test.sh end" |
+| The node itself (`run.sh`) | Powers off when finished, idle, at its budget cap, or in a crash loop | Writes "powered itself off: …" |
+| `cluster/ops/start.sh` | Starts the node | Removes it |
+| `cluster/ops/teardown.sh` | Deletes the node | Removes it |
+
+A preemption leaves no marker, so that node is started again.\
+Markers need `PISOT_STATUS_S3_URI` in the cluster file; without one, `stop.sh` warns that a watchdog may restart the node.
+
+## When it starts a node
+
+It starts a stopped node only when all of these hold:
+
+1. **Not parked:** no marker.
+2. **Feed readable:** the node's status file can be read.
+3. **Work left:** the feed says neither "finished" (no active tasks, some done) nor 95% of `PISOT_BUDGET_USD` spent.
+4. **Not a test:** the feed is not a test run, because a test node powers itself off when the test is over.
+
+Anything it cannot read counts as "do not start" for that round and raises an alert.\
+A wrong start costs money; a skipped one waits two minutes.
+
+* **Watch only:** `NAME:watch` in `ORCH_CLUSTERS` reports a node and never starts it.\
+  Use it for AWS, whose persistent Spot requests restart nodes themselves.
+* **Alerts (ntfy):** budget cap, three failed starts in a row, an unreadable marker or feed.\
+  Each is sent once until it clears.
+
+## Status file
+
+After each round it writes a small file saying what it saw.
+
+`watchdog.py` writes this after every round.\
+It goes to `ORCH_STATUS_S3_URI` and to `~/.cache/pisot/status_orchestrator.json`:
+
+```json
+{"updated_ts": 1800000000, "host": "orch-a1", "shape": "VM.Standard.A1.Flex 2c/12GB",
+ "check_interval_sec": 120,
+ "watchdog": {"state": "running", "last_check_ts": 1800000000, "started_ts": 1799990000},
+ "nodes": [{"name": "oci-prod", "mode": "restart", "provider": "oci", "state": "running",
+            "spend_usd": 1.25, "hold": null}],
+ "spend_usd": 1.25, "budget_usd": 80, "alerts": []}
+```
+
+The dashboard bar turns amber when the file is more than 5 rounds old, and red when there are alerts.\
+Without the file it says "not set up".
+
+## CPU line on the bar
+
+The bar shows a small line of the orchestrator machine's own CPU, in place of the "N parked" words.\
+The count moves to the line's tooltip, and the Nodes list still gives each parked reason.
+
+* **Where it comes from:** `watchdog.py` reads `/proc/stat` once a second, whether or not the relay is on.
+* **In the status file:** `cpu_pct` (latest), `cpu_hist` (the last 120 readings, newest last), `cpu_hist_ms` (when the last one was taken) and `cpu_step_sec`.
+* **In the pulse:** `cpu_pct` only, each second, so the line moves live when the relay is on ([see below](#one-second-pulse-optional-off-by-default)).
+* **Without the relay:** the line shows the last two minutes, and moves every `ORCH_PUBLISH_SEC` (30 s by default, [see below](#status-file-refresh)).
+* **Where there is no `/proc/stat`** (not Linux), or the watchdog is older than this change, the file has no CPU fields and the bar keeps the "N parked" words.
+* **Scale:** 0 to at least 20%, so a quiet machine is a low line; the tooltip gives the number and the scale.
+
+## Status file refresh
+
+The watchdog checks the nodes every `ORCH_CHECK_SEC` (120 s), but uploads the status file more often.\
+Between checks it uploads the same node rows again every `ORCH_PUBLISH_SEC` (30 s by default), with a fresh time and CPU line.
+
+* **What moves:** `updated_ts`, the CPU fields, and the dashboard's heartbeat age and orchestrator dot.
+* **What does not:** `last_check_ts` and the node rows change only when a check runs, so the file never claims a check that did not happen.
+* **A hung check loop still shows:** the bar goes amber with "no check for …" once the last check is older than 5 rounds.
+* **Settings:** `ORCH_PUBLISH_SEC=45` changes the step (at least 10); `0`, or a value not below `ORCH_CHECK_SEC`, uploads once per round as before.
+* **Cost:** three extra uploads per round, about 2,160 S3 `PUT`s a day, about $0.011 a day.
+* **Load:** each upload runs the `aws` command, so the micro's CPU line shows a short bump every 30 s.
+* **Diagnostics:** the file gains `publish_every_sec` and `republished` (uploads since the last start), and a failed upload is logged and retried at the next step.
+
+## One-second pulse (optional, off by default)
+
+Without a relay, the bar's dot and the header heartbeat move each time the status file goes up: every 30 s by default ([see below](#status-file-refresh)).\
+With a relay, the dot and the heartbeat beat every second, like the nodes' dots.
+
+* **Turn on:** set `ORCH_PULSE_URL` (the relay's base URL) and `ORCH_PULSE_TOKEN` (its node token) in `~/.config/pisot/orchestrator.env`, then restart the service.
+* **Keep the token private:** the file is `chmod 600` and outside every checkout; never put the token in git or on a command line.
+* **What is sent:** a pulse of about 250 bytes each second: the time, and the watchdog's state and last check.
+* **How the page uses it:** the file keeps the node list; the pulse moves only the time and the watchdog fields.
+* **Cost:** one more feed on the relay: about 4,300 billable requests a day (86,400 messages at 20 to 1), against the free plan's 100,000 ([cluster/relay/README.md](../cluster/relay/README.md)).
+* **A hung loop still shows:** the pulse proves the process is up, not that it still checks. The bar goes amber with "no check for …" once the last check is older than 5 rounds.
+* **Diagnostics:** the status file gains `pulse_url` and `pulse` (`feed`, `sent`, `failures`) while it is on, and the log has one line every 5 minutes.
+* **Without a token or URL:** nothing changes; a relay that is down only costs the pulse.
+
+## Set it up
+
+These steps install it.
+
+1. **Machine:** create an Ubuntu 24.04 `VM.Standard.A1.Flex` instance (2 OCPU, 12 GB, Always Free) in the Oracle console.\
+   Then upgrade the account to pay-as-you-go, so Oracle does not reclaim an idle Always Free machine ([ORACLE.md](ORACLE.md#always-free)).
+2. **Software:** on it, clone this repo and run `bash cluster/orchestrator/setup.sh`.\
+   It installs the aws, gcloud and oci CLIs and the `pisot-orchestrator` service.
+3. **Settings:** fill in `~/.config/pisot/orchestrator.env` (template: `cluster/orchestrator/orchestrator.env.example`).
+4. **Cluster files:** copy the files of the clusters it watches into `cluster/ops/clusters/` on it.\
+   SSH keys are not needed there.
+5. **Sign in:** use the restricted accounts below.\
+   Try one round with `python3 cluster/orchestrator/watchdog.py --once --dry-run`, then run `sudo systemctl start pisot-orchestrator`.
+
+The credentials checklist PR walks through each step.
+
+## Restricted permissions
+
+Give the orchestrator only what it uses.\
+Each cloud gets its own identity, and none of the laptop's keys.
+
+* **AWS (IAM user with access keys):** reads the status bucket and the markers, writes its own status file, and describes instances.\
+  `StartInstances` is needed only for AWS nodes not marked `:watch`.
+
+  ```json
+  {"Version": "2012-10-17", "Statement": [
+    {"Effect": "Allow", "Action": "ec2:DescribeInstances", "Resource": "*"},
+    {"Effect": "Allow", "Action": "ec2:StartInstances", "Resource": "arn:aws:ec2:*:*:instance/*",
+     "Condition": {"StringLike": {"aws:ResourceTag/pisot-cluster": "*"}}},
+    {"Effect": "Allow", "Action": "s3:GetObject",
+     "Resource": ["arn:aws:s3:::BUCKET/status_*.json", "arn:aws:s3:::BUCKET/parked/*"]},
+    {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::BUCKET",
+     "Condition": {"StringLike": {"s3:prefix": ["parked/*", "status_*"]}}},
+    {"Effect": "Allow", "Action": "s3:PutObject", "Resource": "arn:aws:s3:::BUCKET/status_orchestrator.json"}]}
+  ```
+
+  `ListBucket` makes a missing marker read as "not found" instead of "forbidden".\
+  The watchdog treats "forbidden" as unreadable and does not start the node.
+* **GCP (service account with a key file):** a custom role with `compute.instances.get`, `compute.instances.start` and `compute.zoneOperations.get`.\
+  Sign in with `gcloud auth activate-service-account --key-file`.
+* **Oracle (no key file):** add the orchestrator instance to a dynamic group (`instance.id = '<its OCID>'`).\
+  Then add a policy:
+
+  ```
+  Allow dynamic-group pisot-orchestrator to read instances in compartment <compartment>
+  Allow dynamic-group pisot-orchestrator to use instances in compartment <compartment> where request.permission = 'INSTANCE_POWER_ACTIONS'
+  ```
+
+  Oracle cannot allow start without stop.\
+  The watchdog code never stops a node, and `test_watchdog.py` checks that.
+* **Nodes:** each node's own S3 key needs `s3:PutObject` on `parked/*` as well as on its status file, so it can park itself.\
+  Without it, the watchdog still reads "finished" or "budget" from the feed.
+
+## Keep-alive for the free micro
+
+Oracle may stop a free machine that stays idle for 7 days ([ORACLE.md](ORACLE.md#always-free)).\
+`cluster/orchestrator/keepalive.py` checks that the micro is not idle, and queues a small verification job only if it is.\
+It is off by default, and queues nothing without `--submit`.
+
+```
+python3 cluster/orchestrator/keepalive.py measure         # read-only: the numbers
+python3 cluster/orchestrator/keepalive.py plan            # what it would queue, if anything
+python3 cluster/orchestrator/keepalive.py run --submit    # queue it
+```
+
+* **The rule:** it comes from `oracle.free_allowance.idle_rule` in `docs/fleet.json` (20%, 95th percentile, 7 days), which `docs/ORACLE.md` repeats.\
+  A test fails if the two disagree.
+* **The load it asks for:** the 95th percentile reaches 20% only if more than 5% of the minutes are at or over 20%.\
+  It asks for twice that over the last 24 hours, read from Oracle's CPU metric for the machine.
+* **What it queues:** a checker run on known survivors ([TEST_RUNS.md](TEST_RUNS.md)), through the normal jobs queue ([JOBS.md](JOBS.md)).\
+  It goes to one node at the lowest priority and counts toward nothing.\
+  `KEEPALIVE_PER_CELL` sets how long it runs, and `KEEPALIVE_MIN_GAP_H` spaces the jobs.
+* **Who queues jobs on the micro:** only the keep-alive.\
+  Drew will never queue a job there by hand, so every job the micro takes is a `keepalive-*` job pinned with `--node oci-free-micro`.\
+  `pisot-node` stays enabled on it, because that service is what takes jobs; it is held, so it does no search work.
+* **Measured on 2026-12-25:** the orchestrator alone gave 60% of the minutes at or over 20%, so it queues nothing.\
+  How long the checker takes on the micro is not measured.\
+  My estimate is about 40 seconds per survivor, and up to 14 survivors with `KEEPALIVE_PER_CELL=1`.
+* **Too little data:** a machine younger than the window has too few minutes to judge, so it decides nothing and exits 5.\
+  That is normal on the first day.
+* **Memory:** the micro has 1 GB, and the orchestrator and node agent already peaked at 724 MB.\
+  The checker's memory use there is unmeasured and could hurt the watchdog.\
+  The first run needs a proposal and a look at the numbers ([AGENTS.md](../AGENTS.md), testing on the dashboard).
+* **Before it can run on the micro** each of these needs your approval:
+  1. A policy that lets the orchestrator's group read metrics in the node compartment.
+  2. Access to the jobs queue for whoever runs it; the orchestrator's AWS user has none.
+  3. The micro taking jobs (`PISOT_JOBS` in its `node.env`), changed only while the node is drained.\
+     Whether a job-taking node would also pick up jobs that name no node is not checked; look at `job_loop.py` first.
+  4. A timer that runs `run --submit` now and then.
+
+## Daily billed cost sync (optional)
+
+`setup.sh` also installs `pisot-billed-sync.service` and `pisot-billed-sync.timer` to run [billed_sync.sh](../cluster/ops/billed_sync.sh) once a day at 12:00 UTC ([BILLED_COST.md](BILLED_COST.md)).\
+The timer runs as a separate oneshot job with `Nice=10` so it never blocks `watchdog.py`.\
+It stays disabled until `~/.config/pisot/billed.env` exists without `CHANGE-ME`.
+
+Before enabling it on the orchestrator, grant these extra read/publish permissions:
+
+* **AWS:** add `ce:GetCostAndUsage` (resource `*`) and `s3:PutObject` on `arn:aws:s3:::BUCKET/status_billed.json`.\
+  `s3:GetObject` on `status_*.json` is already covered.
+* **Oracle:** add `Allow dynamic-group pisot-orchestrator to read usage-reports in tenancy`, and set `OCI_AUTH=instance_principal` in `billed.env`.\
+  (`usage-data` is rejected by Oracle IAM with `"No permissions found"`.)\
+  `cost.py sync` forwards `OCI_AUTH` (or `--oci-auth`) to `oci --auth`.
+* **Google:** ensure the orchestrator's GCP identity has `roles/bigquery.jobUser` on the project and `roles/bigquery.dataViewer` (or dataset `READER`) on the billing export dataset.\
+  If the orchestrator authenticates via Workload Identity Federation (`gcp-wif.env`), add a drop-in `/etc/systemd/system/pisot-billed-sync.service.d/gcp-keyless.conf` with `EnvironmentFile=/home/ubuntu/.config/pisot/gcp-wif.env` (matching `pisot-orchestrator.service`).
+* **Cutover:** disable the laptop's scheduled task (`Pisot billed sync`) once the timer publishes cleanly so Cost Explorer is only called once a day.
+
+## Tests
+
+Its rules can be tested without any cloud account.
+
+`python3 -m unittest cluster.orchestrator.test_watchdog -v` runs every rule against stub aws, gcloud and oci programs.\
+`python3 -m unittest cluster.orchestrator.test_keepalive -v` checks the keep-alive's arithmetic and what it queues, with `oci` and `job.py` replaced.\
+`bash cluster/ops/test_ops.sh` covers parking in `stop.sh`, `start.sh` and `teardown.sh`.

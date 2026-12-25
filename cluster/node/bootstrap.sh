@@ -11,7 +11,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 if [ ! -f /var/lib/pisot/.packages ]; then
   apt-get update -qq
-  apt-get install -y -qq gcc git python3 python3-pip python3-mpmath python3-sympy curl ca-certificates >/dev/null
+  apt-get install -y -qq gcc m4 git python3 python3-pip python3-mpmath python3-sympy curl ca-certificates >/dev/null
   command -v aws >/dev/null 2>&1 || pip3 install --break-system-packages -q awscli
   mkdir -p /var/lib/pisot && touch /var/lib/pisot/.packages
 fi

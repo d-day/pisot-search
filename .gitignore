@@ -5,26 +5,14 @@ __pycache__/
 
 # Large append-only search ledgers (kept on disk, excluded from git history;
 # small pipeline/q_search_results.jsonl and split checkpoints ARE tracked)
-muse-resume/old_racer/ledger.jsonl
-muse-resume/race_new/ledger.jsonl
 
 # Precompiled Linux ELF binaries (C sources are tracked)
-muse-resume/derivative_sieve/enum_r2
-muse-resume/old_racer/enum_opt
-muse-resume/old_racer/enum_r2
-muse-resume/old_racer/enum_tp
-muse-resume/old_racer/enum_u2
-muse-resume/optimization/enum_opt
-muse-resume/optimization2/enum_r
-muse-resume/optimization2/enum_u
 muse-resume/pipeline/enum_q
 muse-resume/pipeline/enum_q.exe
+muse-resume/pipeline/bb_walk-*
 
 # Local runtime logs, watchdog files, and shard transfer bundles
 muse-resume/pipeline/laptop_worker.log
-muse-resume/pipeline/watchdog.log
-muse-resume/pipeline/watchdog.pid
-muse-resume/pipeline/STOP_WATCHDOG
 muse-resume/pipeline/status_live.json
 muse-resume/pipeline/*.zip
 muse-resume/pipeline/q_search_results_shard*.jsonl
@@ -42,10 +30,29 @@ docs/CONTROL_HISTORY.md
 docs/CONTROL_HISTORY_2.md
 docs/handoff/
 docs/operational_secrets.md
-cluster/all_shards_watchdog.log
+# The cloud id behind each disk alias in docs/fleet.json (checks/check_fleet.py reads it when present)
+docs/disk_ids.local.json
 
 # Shadow timing ledger (measurement only; written beside the results file)
 muse-resume/pipeline/shadow_ledger.jsonl
 
 # Real cluster definitions (account ids, buckets, key paths); only *.env.example is committed
 cluster/ops/clusters/*.env
+
+# Worker checkpoints and speculative runs (runtime state, never source;
+# checkpoints can hold hours of paid compute and must stay out of git so
+# `git status` on a node shows only real edits and updates stay small)
+**/q_search_checkpoint/
+**/q_search_checkpoint_tr*/
+muse-resume/pipeline/stage2_results_shard*.jsonl
+speculative/
+
+# Rust build folders (rust/build.sh builds outside the repository; a by-hand cargo build lands here)
+rust/*/target/
+
+# Oracle burst settings (OCIDs, key paths); only the .example is committed
+cluster/ops/oci-burst.conf
+cluster/ops/oci-burst.*.conf
+
+# Node address cache that analysis/root_coordinate_cuts/ops/q.sh writes (login name and IP): never commit
+.addr_*

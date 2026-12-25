@@ -1,0 +1,489 @@
+#!/usr/bin/env python3
+"""A program job: run a program from a commit of the repository, and upload what it writes.
+
+run.sh starts this in place of the worker for a job with a "program" (docs/JOBS.md,
+"Program jobs"). Everything else is the same as for any test job: the status feed, the
+budget guard, the cost ledger, stopping, the grace period. The settings come from the
+job, through the environment:
+
+  PISOT_TEST_PROGRAM   JSON list: the program, a path in the commit, then its arguments
+  PISOT_TEST_CODE      the commit or branch the program comes from
+  PISOT_TEST_WORKDIR   folder in the commit to run it from ('' for the top)
+  PISOT_TEST_PIP       pinned packages, "numpy==2.5.5 scipy==1.18.1", installed for this job
+  PISOT_TEST_UPLOAD    s3://... where the output folder is copied ('' for nowhere)
+
+In the arguments, {out} is the job's output folder, {workers} the number of cores to use,
+{pylib} the folder the packages went to and {code} the top of the checked-out commit.
+The program also finds them as PISOT_OUT, PISOT_WORKERS, PISOT_PYLIB and PISOT_CODE.
+PISOT_RESUME=1 says the output folder already holds files from an earlier start: a program
+that is stopped and started again should skip the work it finds done there.
+
+The first start fixes the commit, and records it in S3 next to the output: a branch that
+moves later does not change a job that has begun, on this node or on one that takes it
+over (which first fetches the output so far). This script does the uploads. Cloud keys
+are left out of the program's environment, but that is not a wall: the program runs as
+the node's own user, so it can reach whatever that user can. Only people who can push
+to the repository can make a node run a program.
+
+Exit status, read by run.sh and the job loop:
+  0   the program finished (exit 0); the output is uploaded
+  75  stopped on request: the program was told to stop, then the output was uploaded
+  2   the job cannot run as given (no such program in the commit)
+  1   anything else: the program failed, or the code or packages could not be fetched.
+      The job loop tries again and leaves the job alone after 3 failures in a row.
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import run_about  # noqa: E402  (cluster/run_about.py: the plain-English description of a run)
+
+COMMIT_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,99}')
+SHA_RE = re.compile(r'[0-9a-f]{40}')
+PIP_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,60}==[A-Za-z0-9][A-Za-z0-9.+!_-]{0,30}')
+# Never handed to the program: it gets the code and its folders, not the node's accounts.
+SECRET_PREFIXES = ('AWS_', 'GOOGLE_', 'CLOUDSDK_', 'OCI_')
+SECRET_NAMES = ('PISOT_PULSE_TOKEN', 'PISOT_NTFY_TOPIC', 'PISOT_RELAY_TOKEN')
+MAX_UPLOAD_FILES = 100000
+
+
+class Refused(Exception):
+    """The job cannot run as given; starting again would not help."""
+
+
+class Failed(Exception):
+    """This start failed; a later one may work."""
+
+
+def log(msg):
+    print(f'[program] {msg}', flush=True)
+
+
+def git(src, *args, timeout=120):
+    return subprocess.run(['git', '-C', src, *args], capture_output=True, text=True,
+                          timeout=timeout, check=False)
+
+
+def resolve(src, ref, pinned):
+    """The full sha to run. A sha pinned by an earlier start wins over the ref."""
+    want = pinned or ref
+    if not COMMIT_RE.fullmatch(want) or want.startswith('-'):
+        raise Refused(f'bad commit name {want!r}')
+    if SHA_RE.fullmatch(want):
+        p = git(src, 'rev-parse', '-q', '--verify', f'{want}^{{commit}}')
+        if p.returncode == 0:
+            return p.stdout.strip()
+    # A branch can have moved since this checkout was made, so a name is always fetched.
+    p = git(src, 'fetch', '--quiet', '--depth=1', 'origin', want, timeout=180)
+    if p.returncode != 0:
+        raise Failed(f'could not fetch {want}: {p.stderr.strip()[:300]}')
+    p = git(src, 'rev-parse', 'FETCH_HEAD')
+    if p.returncode != 0 or not SHA_RE.fullmatch(p.stdout.strip()):
+        raise Failed(f'could not read the fetched commit for {want}')
+    return p.stdout.strip()
+
+
+def check_out(src, sha, dest):
+    """The commit's files in dest, once per sha."""
+    mark = os.path.join(dest, '.pisot_sha')
+    try:
+        with open(mark) as f:
+            if f.read().strip() == sha:
+                return
+    except OSError:
+        pass
+    shutil.rmtree(dest, ignore_errors=True)
+    os.makedirs(dest)
+    arch = subprocess.Popen(['git', '-C', src, 'archive', sha], stdout=subprocess.PIPE)
+    tar = subprocess.run(['tar', '-x', '-C', dest], stdin=arch.stdout, capture_output=True, check=False)
+    arch.stdout.close()
+    if arch.wait() != 0 or tar.returncode != 0:
+        raise Failed(f'could not check out {sha}: {tar.stderr.decode(errors="replace")[:300]}')
+    with open(mark, 'w') as f:
+        f.write(sha + '\n')
+
+
+def install(pip, dest, python=sys.executable):
+    """Pinned packages into dest, once per list. --no-deps: the job names every package."""
+    want = ' '.join(sorted(pip))
+    mark = os.path.join(dest, '.pisot_pip')
+    try:
+        with open(mark) as f:
+            if f.read().strip() == want:
+                return
+    except OSError:
+        pass
+    bad = [p for p in pip if not PIP_RE.fullmatch(p)]
+    if bad:
+        raise Refused(f'packages must be pinned as name==version: {", ".join(bad)}')
+    shutil.rmtree(dest, ignore_errors=True)
+    os.makedirs(dest)
+    p = subprocess.run([python, '-m', 'pip', 'install', '--quiet', '--disable-pip-version-check',
+                        '--no-deps', '--only-binary=:all:', '--break-system-packages', '--target', dest,
+                        *pip], capture_output=True, text=True, timeout=1200, check=False)
+    if p.returncode != 0:
+        raise Failed(f'pip could not install {want}: {(p.stderr or p.stdout).strip()[-400:]}')
+    with open(mark, 'w') as f:
+        f.write(want + '\n')
+
+
+def inside(root, path):
+    root, path = os.path.realpath(root), os.path.realpath(path)
+    return path == root or path.startswith(root + os.sep)
+
+
+def aws_run(aws, *args, timeout=300):
+    """(ok, error text) for one aws call. Never raises: a slow or missing aws is a failed copy."""
+    try:
+        p = subprocess.run([aws, *args], capture_output=True, text=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        return False, f'aws {args[1]} took more than {timeout} s'
+    except OSError as e:
+        return False, f'cannot run aws: {e}'
+    return p.returncode == 0, (p.stderr or p.stdout).strip()[-300:]
+
+
+class Uploader:
+    """Copies the output folder to S3 with `aws s3 sync`, in the background while the
+    program runs, so a long copy of the output does not hold up a stop request (the log
+    is copied in the foreground, at most 2 minutes)."""
+
+    def __init__(self, aws, out, uri, err_path):
+        self.aws, self.out, self.uri, self.err_path = aws, out, uri.rstrip('/'), err_path
+        self.top = self.uri.rsplit('/', 1)[0]
+        self.proc = None
+        self.warned = False
+
+    def _too_many(self):
+        n = sum(len(files) for _, _, files in os.walk(self.out))
+        if n > MAX_UPLOAD_FILES:
+            if not self.warned:
+                log(f'{n} output files, more than {MAX_UPLOAD_FILES}: the output folder is no longer '
+                    'copied; it stays on the node')
+                self.warned = True
+            return True
+        return False
+
+    def _sync_cmd(self):
+        return [self.aws, 's3', 'sync', self.out, self.uri, '--only-show-errors', '--no-progress']
+
+    def kick(self):
+        """Start a copy unless one is still running."""
+        if not self.uri or (self.proc is not None and self.proc.poll() is None):
+            return
+        if self._too_many():
+            return
+        try:
+            with open(self.err_path, 'a') as err:
+                self.proc = subprocess.Popen(self._sync_cmd(), stdout=subprocess.DEVNULL, stderr=err,
+                                             stdin=subprocess.DEVNULL)
+        except OSError as e:
+            log(f'cannot run aws: {e}')
+            self.proc = None
+
+    def put(self, path):
+        """One file next to the output folder (the log, program.json). True if copied."""
+        if not self.uri or not os.path.exists(path):
+            return True
+        ok, err = aws_run(self.aws, 's3', 'cp', path, f'{self.top}/{os.path.basename(path)}',
+                          '--only-show-errors', timeout=120)
+        if not ok:
+            log(f'could not copy {os.path.basename(path)}: {err}')
+        return ok
+
+    def finish(self, extra=(), timeout=3600):
+        """Wait for a running copy, then copy everything once more. Returns the number of
+        copies that failed."""
+        if not self.uri:
+            return 0
+        if self.proc is not None and self.proc.poll() is None:
+            try:
+                self.proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+        self.proc = None
+        failed = 0
+        if not self._too_many():
+            ok, err = aws_run(*self._sync_cmd(), timeout=timeout)
+            if not ok:
+                log(f'could not copy the output folder: {err}')
+                failed += 1
+        failed += sum(not self.put(p) for p in extra)
+        return failed
+
+    def read_earlier(self, info_path):
+        """The program.json in S3 from the last start on any node, {} if there is none.
+        Raises Failed if S3 cannot be read, since a guess could run another commit, or
+        older output, into the same place."""
+        if not self.uri:
+            return {}
+        ok, err = aws_run(self.aws, 's3', 'cp', f'{self.top}/program.json', info_path + '.s3',
+                          '--only-show-errors', timeout=120)
+        if not ok:
+            if re.search(r'\b404\b|Not Found|does not exist|NoSuchKey', err):
+                return {}
+            raise Failed(f'cannot read the earlier program.json: {err}')
+        try:
+            with open(info_path + '.s3') as f:
+                info = json.load(f)
+        except (OSError, ValueError) as e:
+            raise Failed(f'the earlier program.json cannot be read: {e}')
+        finally:
+            try:
+                os.remove(info_path + '.s3')
+            except OSError:
+                pass
+        return info if isinstance(info, dict) else {}
+
+    def fetch_output(self):
+        """The output in S3 into the output folder: files that are new or newer there."""
+        ok, err = aws_run(self.aws, 's3', 'sync', self.uri, self.out, '--only-show-errors', '--no-progress',
+                          timeout=3600)
+        if not ok:
+            raise Failed(f'cannot fetch the earlier output: {err}')
+
+
+def program_env(env, values):
+    out = {k: v for k, v in env.items()
+           if not k.startswith(SECRET_PREFIXES) and k not in SECRET_NAMES}
+    out.update(values)
+    if values.get('PISOT_PYLIB'):
+        out['PYTHONPATH'] = values['PISOT_PYLIB'] + (os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
+    return out
+
+
+class Run:
+    def __init__(self, a, env):
+        self.a, self.env = a, env
+        self.stop = None
+        self.child = None
+
+    def on_signal(self, signum, frame=None):
+        if self.stop is None:
+            self.stop = signum
+            log(f'asked to stop ({signal.Signals(signum).name})')
+
+    def settings(self):
+        e = self.env
+        try:
+            program = json.loads(e.get('PISOT_TEST_PROGRAM') or '[]')
+        except ValueError:
+            raise Refused('PISOT_TEST_PROGRAM is not JSON')
+        if not (isinstance(program, list) and program and all(isinstance(x, str) for x in program)):
+            raise Refused('PISOT_TEST_PROGRAM must be a list: the program, then its arguments')
+        if not program[0].endswith(('.py', '.sh')):
+            raise Refused('the program must be a .py or .sh file in the commit')
+        return program, e.get('PISOT_TEST_CODE', ''), e.get('PISOT_TEST_WORKDIR', ''), \
+            (e.get('PISOT_TEST_PIP') or '').split(), e.get('PISOT_TEST_UPLOAD', '')
+
+    def main(self):
+        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1):
+            signal.signal(s, self.on_signal)
+        a = self.a
+        run_dir = os.path.abspath(a.run_dir)
+        code, out, pylib = (os.path.join(run_dir, n) for n in ('code', 'out', 'pylib'))
+        os.makedirs(out, exist_ok=True)
+        info_path = os.path.join(run_dir, 'program.json')
+        try:
+            with open(info_path) as f:
+                info = json.load(f)
+        except (OSError, ValueError):
+            info = {}
+        try:
+            program, ref, workdir, pip, upload = self.settings()
+            up = Uploader(a.aws, out, upload, os.path.join(run_dir, 'upload.err'))
+            # S3 says where the job was last run. If that was another node, or a later
+            # start than this node knows of, its commit is kept and its output fetched
+            # first, so this node never uploads older files over newer ones.
+            me = self.env.get('PISOT_NODE_NAME', '')
+            earlier = up.read_earlier(info_path)
+            if earlier.get('sha') and (not info.get('sha') or earlier.get('node') != me
+                                       or earlier.get('starts', 0) > info.get('starts', 0)):
+                if info.get('sha') and info['sha'] != earlier['sha']:
+                    raise Failed(f'this node ran commit {info["sha"][:12]}, S3 says {earlier["sha"][:12]}')
+                up.fetch_output()
+                info = earlier
+                log(f'last run on {earlier.get("node") or "another node"}: '
+                    f'commit {earlier["sha"][:12]}, its output fetched')
+            sha = resolve(a.src, ref, info.get('sha'))
+            if info.get('sha') and info['sha'] != sha:
+                raise Failed('the pinned commit could not be fetched')
+            info.update(ref=ref, sha=sha, program=program, workdir=workdir, pip=pip,
+                        node=self.env.get('PISOT_NODE_NAME', ''))
+            check_out(a.src, sha, code)
+            cwd = os.path.join(code, workdir)
+            exe = os.path.join(cwd, program[0])
+            if not (os.path.isdir(cwd) and inside(code, cwd)):
+                raise Refused(f'commit {sha[:12]} has no folder {workdir!r}')
+            if not (os.path.isfile(exe) and inside(code, exe)):
+                raise Refused(f'commit {sha[:12]} has no {os.path.join(workdir, program[0])}')
+            if pip:
+                install(pip, pylib)
+        except Refused as e:
+            log(f'refused: {e}')
+            return 2
+        except (Failed, subprocess.TimeoutExpired, OSError) as e:
+            log(f'could not prepare: {e}')
+            return 1
+        if self.stop is not None:
+            return 75
+
+        resume = any(files for _, _, files in os.walk(out))
+        values = {'PISOT_OUT': out, 'PISOT_WORKERS': str(a.workers), 'PISOT_CODE': code,
+                  'PISOT_PYLIB': pylib if pip else '', 'PISOT_RESUME': '1' if resume else '0',
+                  'PISOT_JOB_ID': self.env.get('PISOT_JOB_ID', '')}
+        subst = {'{out}': out, '{workers}': str(a.workers), '{pylib}': pylib, '{code}': code}
+
+        def fill(arg):
+            for k, v in subst.items():
+                arg = arg.replace(k, v)
+            return arg
+        argv = ([sys.executable] if program[0].endswith('.py') else ['bash']) + [exe] + [fill(x) for x in program[1:]]
+        info.setdefault('first_start', int(time.time()))
+        info['starts'] = info.get('starts', 0) + 1
+        self.save(info_path, info)
+        # The commit is fixed in S3 before the program starts, so a node that takes the
+        # job over later runs the same commit, even if the branch has moved.
+        if not up.put(info_path):
+            log('could not record the commit in S3; not starting')
+            return 1
+        self.write_run_file(run_dir, sha, program)
+        logf = os.path.join(run_dir, 'program.log')
+        log(f'running {" ".join(program)} from {ref} ({sha[:12]})'
+            + (f' in {workdir}' if workdir else '') + (', resuming' if resume else ''))
+        with open(logf, 'a') as lf:
+            lf.write(f'--- start {info["starts"]} at {time.strftime("%Y-%m-%d %H:%M:%S")} UTC, {sha}\n')
+            lf.flush()
+            self.child = subprocess.Popen(argv, cwd=cwd, env=program_env(self.env, values), stdout=lf,
+                                          stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                          start_new_session=True)
+        rc = None
+        try:
+            last_sync = time.monotonic()
+            while rc is None:
+                if self.stop is not None:
+                    rc = self.halt()
+                    break
+                rc = self.child.poll()
+                if rc is None:
+                    if time.monotonic() - last_sync >= a.sync_sec:
+                        up.kick()
+                        up.put(logf)
+                        last_sync = time.monotonic()
+                    time.sleep(a.tick)
+        finally:
+            # Whatever happened here, nothing the program started is left running: a
+            # second copy started by the job loop would write into the same folder.
+            self.clear_group()
+        info.update(last_end=int(time.time()), last_rc=rc)
+        self.save(info_path, info)
+        failed = up.finish([logf, info_path])
+        if failed:
+            log(f'{failed} file(s) could not be uploaded; they are in {run_dir} on this node')
+        if self.stop is not None:
+            log('stopped; the output so far is kept and uploaded')
+            return 75
+        if rc == 0:
+            log('the program finished')
+            return 0
+        log(f'the program failed with status {rc}; the end of {logf}:')
+        try:
+            with open(logf, errors='replace') as f:
+                for line in f.readlines()[-15:]:
+                    log('  ' + line.rstrip())
+        except OSError:
+            pass
+        return 1
+
+    def halt(self):
+        """Tell the program to stop, wait for it, then make sure it is gone."""
+        patient = self.stop == signal.SIGUSR1
+        wait = float(self.env.get('PISOT_PATIENT_DRAIN_SECONDS' if patient else 'PISOT_DRAIN_SECONDS')
+                     or (180 if patient else 30))
+        try:
+            os.killpg(self.child.pid, signal.SIGTERM)
+        except OSError:
+            pass
+        try:
+            return self.child.wait(timeout=wait)
+        except subprocess.TimeoutExpired:
+            log(f'the program did not stop within {wait:.0f} s; killing it')
+            try:
+                os.killpg(self.child.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            return self.child.wait()
+
+    def clear_group(self):
+        """End anything left in the program's process group (children of a program that
+        exited, or the program itself if this script failed), then reap the program."""
+        if self.child is None:
+            return
+        for sig, pause in ((signal.SIGTERM, 2.0), (signal.SIGKILL, 0)):
+            try:
+                os.killpg(self.child.pid, sig)
+            except OSError:
+                break                   # the group is empty
+            time.sleep(pause)
+        if self.child.poll() is None:
+            try:
+                self.child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+
+    def write_run_file(self, run_dir, sha, program):
+        """run.json, which the status feed reads for the dashboard's box: what kind of run this is, who
+        started it, the commit and the plain-English description (PISOT_TEST_ABOUT). A program job has no
+        cells, so the list is empty. A restart keeps the first start time. Never fails the job."""
+        path = os.path.join(run_dir, 'run.json')
+        run_id = self.env.get('PISOT_TEST_RUN_ID') or os.path.basename(run_dir)
+        info = {'v': 1, 'run_id': run_id, 'work': 'program', 'shared': False, 'cells': [], 't_min': 1, 't_max': 0,
+                'git_sha': sha, 'program': ' '.join(program), 'started_ts': int(time.time())}
+        for key, name in (('kind', 'PISOT_TEST_KIND'), ('by', 'PISOT_TEST_BY')):
+            v = self.env.get(name, '').strip()
+            if re.fullmatch(r'[A-Za-z0-9._-]{1,24}', v):
+                info[key] = v
+        about = run_about.decode(self.env.get(run_about.ENV))
+        if about:
+            info['about'] = about
+        try:
+            with open(path) as f:
+                old = json.load(f)
+            if old.get('run_id') == run_id and old.get('started_ts'):
+                info['started_ts'] = int(old['started_ts'])
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        self.save(path, info)
+
+    @staticmethod
+    def save(path, obj):
+        try:
+            with open(path + '.tmp', 'w') as f:
+                json.dump(obj, f, indent=1)
+            os.replace(path + '.tmp', path)
+        except OSError:
+            pass
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--run-dir', required=True, help='the job folder: code/, out/, pylib/, program.log')
+    ap.add_argument('--src', required=True, help='the node checkout, to fetch and export the commit from')
+    ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
+    ap.add_argument('--sync-sec', type=float, default=float(os.environ.get('PISOT_PROGRAM_SYNC_SEC') or 300))
+    ap.add_argument('--tick', type=float, default=1.0)
+    ap.add_argument('--aws', default='aws')
+    a = ap.parse_args(argv)
+    return Run(a, dict(os.environ)).main()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

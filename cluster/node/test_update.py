@@ -2,7 +2,10 @@
 
 Run on Linux/WSL:  python3 -m unittest cluster/node/test_update.py -v
 """
-import os, subprocess, tempfile, unittest, shutil
+import json, os, subprocess, sys, tempfile, unittest, shutil
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_strays import FakeProc  # noqa: E402
 
 UPDATE_SH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "update.sh")
 QS = "muse-resume/pipeline/q_search.py"
@@ -21,7 +24,9 @@ def sh(cmd, cwd=None, env=None, check=True):
     return p
 
 
-class UpdateTest(unittest.TestCase):
+class RepoCase(unittest.TestCase):
+    """A throw-away origin and a shallow node checkout of it."""
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.origin = os.path.join(self.tmp, "origin")
@@ -41,10 +46,15 @@ class UpdateTest(unittest.TestCase):
             sh(["git", "config", k, v], cwd=self.src)
         binary = os.path.join(self.src, "muse-resume/pipeline/enum_q")
         put(binary, "#!/bin/sh\n"); os.chmod(binary, 0o755)
+        # The process table the stray check reads is a fake, empty one, so a search running on
+        # this machine for real cannot hold the updates under test.
+        self.fp = FakeProc()
         self.env = dict(os.environ, PISOT_SRC=self.src, PISOT_DATA=self.data, PISOT_CKPT=self.ckpt,
-                        PISOT_REF="main", PISOT_AUTO_UPDATE="1")
+                        PISOT_REF="main", PISOT_AUTO_UPDATE="1", PISOT_PROC_ROOT=self.fp.dir,
+                        PISOT_NTFY_TOPIC="", NTFY_TOPIC="")  # never send real notices
 
     def tearDown(self):
+        self.fp.close()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def write_origin(self, rel, text):
@@ -71,6 +81,8 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         return p.stdout
 
+
+class UpdateTest(RepoCase):
     def test_up_to_date(self):
         self.assertIn("up to date", self.run_update())
 
@@ -154,6 +166,130 @@ class UpdateTest(unittest.TestCase):
         self.write_origin("README.md", "hi\n"); self.commit("docs")
         self.assertIn("disabled", self.run_update())
         self.assertEqual(self.head(), old)
+
+
+class StrayHoldTest(RepoCase):
+    """A search the service did not start (by hand, by an agent) holds the update."""
+
+    def setUp(self):
+        super().setUp()
+        self.stray_pid = 4242
+        self.fp.add(["python3", "-u", "worker.py", "--test-run", "hand-1"], pid=self.stray_pid)
+        self.log = os.path.join(self.data, "stray_guard.log")
+        self.write_origin("README.md", "hi\n"); self.commit("docs")
+        self.old = self.head()
+
+    def end_stray(self):
+        shutil.rmtree(os.path.join(self.fp.dir, str(self.stray_pid)))
+
+    def test_holds_while_it_runs_and_logs_it(self):
+        out = self.run_update()
+        self.assertIn("HOLD: a search is running", out)
+        self.assertIn(f"pid={self.stray_pid} ", out)
+        self.assertEqual(self.head(), self.old)
+        with open(self.log) as f:
+            [line] = [json.loads(x) for x in f]
+        self.assertEqual((line["where"], line["strays"][0]["pid"]), ("update", self.stray_pid))
+
+    def test_updates_once_it_has_ended(self):
+        self.run_update()
+        self.end_stray()
+        self.assertIn("updated", self.run_update())
+        self.assertEqual(self.head(), self.origin_head())
+
+    def test_check_reports_the_hold_and_writes_nothing(self):
+        out = self.run_update("--check")
+        self.assertIn("HOLD: a search is running", out)
+        self.assertFalse(os.path.exists(self.log))
+        self.assertEqual(self.head(), self.old)
+
+    def test_force_updates_anyway(self):
+        self.assertIn("updated", self.run_update("--force"))
+        self.assertEqual(self.head(), self.origin_head())
+
+    def test_the_switch_turns_it_off(self):
+        self.env["PISOT_STRAY_GUARD"] = "0"
+        self.assertIn("updated", self.run_update())
+        self.assertFalse(os.path.exists(self.log))
+
+    def test_nothing_running_changes_nothing(self):
+        self.end_stray()
+        self.assertIn("updated", self.run_update())
+        self.assertFalse(os.path.exists(self.log))
+
+
+# Stands in for muse-resume/pipeline/pisot_ntfy.py: logs each notice it is asked to send.
+FAKE_NTFY = ("import os, sys\n"
+             "line = ' '.join(sys.argv[1:]).replace(chr(10), ' | ')\n"
+             "open(os.environ['NTFY_LOG'], 'a').write(line + chr(10))\n")
+
+
+class UpdateNoticeTest(RepoCase):
+    """update.sh's phone notices: code updated, update held (once), update failed."""
+
+    def setUp(self):
+        super().setUp()
+        self.log = os.path.join(self.tmp, "ntfy.log")
+        self.write_origin("muse-resume/pipeline/pisot_ntfy.py", FAKE_NTFY); self.commit("fake ntfy")
+        self.run_update()   # the node now has the fake sender
+        self.env.update(PISOT_NTFY_TOPIC="t", NTFY_LOG=self.log)
+
+    def notices(self):
+        if not os.path.exists(self.log):
+            return []
+        with open(self.log) as f:
+            return f.read().splitlines()
+
+    def test_code_updated(self):
+        self.write_origin("README.md", "hi\n"); self.commit("docs: say hi")
+        self.run_update()
+        [n] = self.notices()
+        self.assertTrue(n.startswith("code_updated "), n)
+        self.assertIn("subject=docs: say hi", n)
+
+    def test_up_to_date_sends_nothing(self):
+        self.run_update()
+        self.assertEqual(self.notices(), [])
+
+    def test_held_once_per_commit(self):
+        self.inflight(2)
+        self.write_origin(QS, "ENUM_Q_VERSION = 2\n"); self.commit("v2")
+        self.run_update(); self.run_update()
+        [n] = self.notices()
+        self.assertTrue(n.startswith("update_held "), n)
+        self.assertIn("reason=version", n)
+        self.assertIn("inflight=2", n)
+        self.write_origin(QS, "ENUM_Q_VERSION = 3\n"); self.commit("v3")
+        self.run_update()
+        self.assertEqual(len(self.notices()), 2)   # a new held commit is announced
+
+    def test_held_by_a_stray_is_announced_once_per_commit(self):
+        self.fp.add(["python3", "-u", "worker.py", "--test-run", "hand-1"], pid=4242)
+        self.write_origin("README.md", "hi\n"); self.commit("docs")
+        self.run_update(); self.run_update()
+        [n] = self.notices()
+        self.assertTrue(n.startswith("update_held "), n)
+        self.assertIn("reason=stray", n)
+
+    def test_check_mode_sends_nothing(self):
+        self.inflight(1)
+        self.write_origin(QS, "ENUM_Q_VERSION = 2\n"); self.commit("v2")
+        self.run_update("--check")
+        self.assertEqual(self.notices(), [])
+
+    def test_build_failure(self):
+        self.write_origin("cluster/build_linux.sh", "#!/bin/bash\nexit 1\n")
+        self.write_origin(ENUM_C, "int main(){return 2;}\n"); self.commit("bad")
+        self.run_update()
+        [n] = self.notices()
+        self.assertTrue(n.startswith("update_failed "), n)
+        self.assertIn("log=/tmp/pisot-build.log", n)
+
+    def test_no_topic_sends_nothing(self):
+        self.env["PISOT_NTFY_TOPIC"] = ""
+        self.write_origin("README.md", "hi\n"); self.commit("docs")
+        self.run_update()
+        self.assertEqual(self.notices(), [])
 
 
 if __name__ == "__main__":

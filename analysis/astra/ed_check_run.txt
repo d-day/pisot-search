@@ -1,0 +1,40 @@
+== python certify.py (from docs/ASTRA-early.zip, unchanged)
+279 strictly negative rational upper bounds
+exit 0
+== python3 analysis/astra/ed_check.py engine
+   28395  calls compared
+   18602  calls where C cuts
+       0  calls where C cuts and exact does not
+   18641  calls where exact arithmetic cuts
+      39  calls where exact cuts and C does not (lost to the margin, harmless)
+    4000  cell t=10 L=4: lines
+    4000  cell t=12 L=4: lines
+    4000  cell t=13 L=6: lines
+    4000  cell t=14 L=5: lines
+    4000  cell t=15 L=5: lines
+    4000  cell t=16 L=6: lines
+    4000  cell t=17 L=7: lines
+     395  cell t=8 L=3: lines
+  312345  values compared
+largest difference between the C code and exact arithmetic:
+  F, relative              2.517e-16
+  running sums b0, b1      7.778e-14
+  value, same formula      1.323e-12
+exact value closest to zero among the cuts the C code makes: -3.356e-05
+
+real	60m30.379s
+user	54m29.503s
+sys	0m29.597s
+exit 0
+== python3 analysis/astra/ed_check.py premises
+    1403  Pisot unit polynomials in case B, delta 1
+     262    mass at -1 equal to 1/|Q(0)|
+  130500    depths times charges checked
+       0  FAILED
+smallest value of the cut expression on a real polynomial: 0.0159
+real polynomials where it comes below 1: 16
+
+real	21m45.526s
+user	21m24.454s
+sys	0m4.493s
+exit 0

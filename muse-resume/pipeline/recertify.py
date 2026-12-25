@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Re-certify Stage-1 survivors that the inline check left undecided.
 
-The worker certifies each AM-GM survivor inline with a small LLL budget
-(max_nodes=50000, see q_search.filter_lines) so a hard simplex cannot stall a
+The worker certifies each AM-GM survivor inline with a bounded LLL budget
+(q_search.INLINE_LLL_NODES, default 1M) so a hard simplex cannot stall a
 time-sliced subtask. Survivors that run past it are stored with
 lll_status 'BUDGET_EXCEEDED' (or 'ERROR') and are undecided: not ruled out.
 
-This script reruns those survivors with rising budgets and appends one line per
+This script reruns those survivors (default: one pass at 20M nodes) and appends one line per
 attempt to recert_results.jsonl beside the results file. It never rewrites
 q_search_results.jsonl. A survivor counts as resolved once any attempt returns
 EMPTY or FOUND; FOUND is a valid Pisot and is reported loudly.
@@ -22,7 +22,24 @@ import argparse, concurrent.futures, datetime, json, os, socket, sys, time
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 UNDECIDED = ('BUDGET_EXCEEDED', 'ERROR')
-DEFAULT_BUDGETS = (2_000_000, 20_000_000)
+# One pass: a budget is only a ceiling, so survivors that settle stop early,
+# and a 2M step only added a wasted attempt for the hard ones (2026-12-22
+# data, docs/SURVIVOR_BUDGETS.md). Beyond 20M, more budget rarely helps.
+DEFAULT_BUDGETS = (20_000_000,)
+# Astra walk caps for a recheck (prefixes). Measured 2026-12-22,
+# docs/SURVIVOR_BUDGETS.md section 5:
+# - Case A walks are short (at most 9,589 prefixes) and settle what LLL cannot,
+#   so they get 20,000 before LLL.
+# - Case B walks are long (minutes) where LLL takes seconds, so they keep the
+#   search's 2,000 before LLL.
+# - If LLL still runs out, the walk is repeated up to 200,000.
+ASTRA_CAP_A = 20_000
+ASTRA_CAP_B = 2_000
+ASTRA_LATE_CAP = 200_000
+# Bump when the solver gains a method that can settle survivors an older run
+# gave up on. Attempts recorded under an older version do not count as tried.
+# 2: astra_candidates (2026-12-22).
+SOLVER_VERSION = 2
 
 
 def surv_key(case, t, delta, L, Q):
@@ -44,7 +61,8 @@ def load_recert(path):
         e = out.setdefault(r['key'], {'resolved': None, 'max_budget': 0})
         if r['status'] in ('EMPTY', 'FOUND'):
             e['resolved'] = r['status']
-        e['max_budget'] = max(e['max_budget'], int(r.get('max_nodes', 0)))
+        if int(r.get('solver', 1)) >= SOLVER_VERSION:
+            e['max_budget'] = max(e['max_budget'], int(r.get('max_nodes', 0)))
     return out
 
 
@@ -76,15 +94,19 @@ def undecided_survivors(results_path, task=None):
 
 
 def _work(args):
-    case, t, delta, L, Q, max_nodes, trace_k = args
+    case, t, delta, L, Q, max_nodes, trace_k, late_cap = args
     import pisot_solver
     t0 = time.time()
     try:
-        res = pisot_solver.certify_Q_simplex(case, delta, Q, trace_k=trace_k,
-                                             max_nodes=max_nodes)
+        res = pisot_solver.certify_Q_simplex(
+            case, delta, Q, trace_k=trace_k, max_nodes=max_nodes,
+            astra_cap=ASTRA_CAP_A if case == 'A' else ASTRA_CAP_B, astra_late_cap=late_cap)
         return {'status': res['status'], 'method': res.get('method'),
+                'astra_prefixes': res.get('astra_prefixes'),
+                'lll_nodes_spent': res.get('lll_nodes_spent'),
                 'bb_nodes': res.get('bb_nodes'), 'lll_box': res.get('lll_box'),
                 'leaves_checked': res.get('leaves_checked'),
+                'search_complete': res.get('search_complete'),
                 'pisot_solutions': res.get('pisot_solutions') or [],
                 'elapsed': round(time.time() - t0, 3)}
     except Exception as e:  # keep going; the survivor stays undecided
@@ -106,17 +128,10 @@ def summarize(survs, recert):
     return unresolved, found, by_task
 
 
-def notify(msg, title):
-    topic = os.environ.get('NTFY_TOPIC')
-    if not topic:
-        return
-    try:
-        import urllib.request
-        urllib.request.urlopen(urllib.request.Request(
-            f'https://ntfy.sh/{topic}', data=msg.encode(), method='POST',
-            headers={'Title': title, 'Priority': 'urgent'}), timeout=10).read()
-    except Exception:
-        pass
+def notify_found(case, t, delta, L, Q, solutions):
+    # Topic from PISOT_NTFY_TOPIC (what nodes set) or NTFY_TOPIC; unset sends nothing.
+    import pisot_ntfy
+    pisot_ntfy.send_notice(pisot_ntfy.pisot_found_recheck((case, t, delta, L), Q, solutions))
 
 
 def main(argv=None):
@@ -125,6 +140,8 @@ def main(argv=None):
     ap.add_argument('--out', default=None, help='default: recert_results.jsonl beside --results')
     ap.add_argument('--task', default=None, help='CASE,t,delta,L e.g. B,13,1,4')
     ap.add_argument('--budgets', default=','.join(map(str, DEFAULT_BUDGETS)))
+    ap.add_argument('--astra-late-cap', type=int, default=ASTRA_LATE_CAP,
+                    help='prefix cap for the Astra walk repeated after LLL runs out (0: off)')
     ap.add_argument('--procs', type=int, default=max(1, (os.cpu_count() or 2) // 4))
     ap.add_argument('--trace-k', type=int, default=2)
     ap.add_argument('--summary', action='store_true')
@@ -164,18 +181,18 @@ def main(argv=None):
                 e = recert.get(surv_key(case, t, delta, L, Q))
                 if e and (e['resolved'] or e['max_budget'] >= budget):
                     continue
-                todo.append((case, t, delta, L, Q, budget, a.trace_k))
+                todo.append((case, t, delta, L, Q, budget, a.trace_k, a.astra_late_cap))
             if not todo:
                 continue
             print(f'budget {budget:,}: {len(todo)} survivors on {a.procs} procs', flush=True)
             futs = {ex.submit(_work, w): w for w in todo}
             done_n = 0
             for fut in concurrent.futures.as_completed(futs):
-                case, t, delta, L, Q, _, _ = futs[fut]
+                case, t, delta, L, Q = futs[fut][:5]
                 res = fut.result()
                 k = surv_key(case, t, delta, L, Q)
                 rec = {'key': k, 'case': case, 't': t, 'delta': delta, 'L': L, 'Q': Q,
-                       'max_nodes': budget, 'host': host,
+                       'max_nodes': budget, 'solver': SOLVER_VERSION, 'host': host,
                        'ts': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
                        **res}
                 out.write(json.dumps(rec) + '\n'); out.flush()
@@ -186,7 +203,7 @@ def main(argv=None):
                 if res['status'] == 'FOUND':
                     msg = f'VALID PISOT {case}{t} d{delta} L{L} Q={Q} {res["pisot_solutions"]}'
                     print(msg, flush=True)
-                    notify(msg, f'PISOT FOUND (recertify, {host})')
+                    notify_found(case, t, delta, L, Q, res['pisot_solutions'])
                 done_n += 1
                 if done_n % 50 == 0 or done_n == len(todo):
                     print(f'  {done_n}/{len(todo)}', flush=True)

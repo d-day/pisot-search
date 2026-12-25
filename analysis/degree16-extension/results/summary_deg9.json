@@ -1,0 +1,57 @@
+{
+ "N": 9,
+ "padding": 19,
+ "workers": 32,
+ "host": "gcs-cent1",
+ "started_utc": "2026-12-22T12:24:25Z",
+ "by_S_a": {
+  "15": {
+   "list_a": "exact_deg9_S15.txt",
+   "sha256_a": "701020730e76bd1d232d33166bbb3c2dee1db10e0aafdf2b2f2521bc56337bc7",
+   "n_a": 36,
+   "list_b": "exactB_deg9_S17.txt",
+   "sha256_b": "bcad91f7b779429434571a915dd40841a8003a3288744b650e0e6a1e28ebfdab",
+   "n_b": 12147,
+   "counts": {
+    "pairs": 6167,
+    "P_outside=circle?": 6159,
+    "common": 6159,
+    "P_outside=11": 3,
+    "bad_order": 8,
+    "P_outside=9": 2,
+    "P_outside=7": 3
+   },
+   "wall_s": 0.7,
+   "cpu_s": 8.4,
+   "ms_per_pair_cpu": 1.364
+  },
+  "16": {
+   "list_a": "exact_deg9_S16.txt",
+   "sha256_a": "743387a076e6a32e740fa31342428202b50ae4a0fa369732a9298dc33dfa1474",
+   "n_a": 850,
+   "list_b": "exactB_deg9_S18.txt",
+   "sha256_b": "6adba6821a9c07450ae864b807df7c4adccb45a9efd90cbbfeac3665f2416b37",
+   "n_b": 124365,
+   "counts": {
+    "pairs": 826030,
+    "P_outside=circle?": 779073,
+    "common": 779073,
+    "P_outside=11": 10566,
+    "bad_order": 46955,
+    "P_outside=7": 12080,
+    "P_outside=5": 4140,
+    "P_outside=9": 16266,
+    "P_outside=3": 465,
+    "P_outside=13": 3120,
+    "P_outside=15": 315,
+    "P_outside=17": 3,
+    "P_outside=1": 2,
+    "SURVIVOR": 2
+   },
+   "wall_s": 59.9,
+   "cpu_s": 1896.2,
+   "ms_per_pair_cpu": 2.296
+  }
+ },
+ "finished_utc": "2026-12-22T12:25:27Z"
+}

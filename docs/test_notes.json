@@ -1,0 +1,76 @@
+{
+  "runs": {
+    "t12-verification-west2-1": {
+      "what": "The whole t=12 row of the map is being searched again from the beginning with the newest search code. The same exercise on the smaller t=11 row has already finished on Drew's PC.",
+      "learn": "Whether the newest code gives the same answers as the saved results, and what a full t=12 row costs in time and money. It also retries three hard candidates that earlier checks had left undecided.",
+      "series": "Second of two. The first was the t=11 row on Drew's PC, where the answers agreed with the saved ones. This one is larger, so it runs on a rented machine."
+    },
+    "tt2-w32-1": {
+      "what": "Seven pieces of the t=12 row are searched with the settings we use today: 32 searches at once, one for every processor. This is the reference the other runs are measured against.",
+      "learn": "How long this fixed amount of work takes today, and how much of that time processors sit idle. Without it, the results of the other runs would mean nothing.",
+      "series": "Run 1 of 9 in a comparison of machine settings. Runs 1 to 7 do the same work and change one setting each; runs 8 and 9 test interruptions."
+    },
+    "tt2-w24-1": {
+      "what": "The same seven pieces of the t=12 row, but with only 24 searches at once instead of 32. A quarter of the machine is left free on purpose.",
+      "learn": "Whether running fewer searches at once makes each one enough faster to win overall. If it does, we are overloading our machines today.",
+      "series": "Run 2 of 9 in a comparison of machine settings. Runs 1 to 7 do the same work and change one setting each; runs 8 and 9 test interruptions."
+    },
+    "tt2-w16-1": {
+      "what": "The same seven pieces of the t=12 row, but with only 16 searches at once instead of 32. That is half of what we normally run on this machine.",
+      "learn": "Whether the second half of the processors really adds speed. If this run is nearly as fast as the one with 32, smaller and cheaper machines would do.",
+      "series": "Run 3 of 9 in a comparison of machine settings. Runs 1 to 7 do the same work and change one setting each; runs 8 and 9 test interruptions."
+    },
+    "tt2-t60-1": {
+      "what": "The same seven pieces of the t=12 row, but each search saves its place and hands back the rest after 60 seconds instead of 120.",
+      "learn": "Whether shorter turns keep the processors busier near the end, when only a few pieces are left. The price is more time spent on saving and handing out work.",
+      "series": "Run 4 of 9 in a comparison of machine settings. Runs 1 to 7 do the same work and change one setting each; runs 8 and 9 test interruptions."
+    },
+    "tt2-t300-1": {
+      "what": "The same seven pieces of the t=12 row, but each search may work for 300 seconds before it saves its place, instead of 120.",
+      "learn": "Whether longer turns save time because work is handed out less often. We expect a small difference; a large one would mean our present setting is wrong.",
+      "series": "Run 5 of 9 in a comparison of machine settings. Runs 1 to 7 do the same work and change one setting each; runs 8 and 9 test interruptions."
+    },
+    "tt2-win3-1": {
+      "what": "The same seven pieces of the t=12 row, but only 3 of them may be open at the same time instead of 5.",
+      "learn": "Whether finishing a few pieces before opening new ones leaves processors idle. If it does not, we can keep fewer pieces half done at any moment.",
+      "series": "Run 6 of 9 in a comparison of machine settings. Runs 1 to 7 do the same work and change one setting each; runs 8 and 9 test interruptions."
+    },
+    "tt2-win8-1": {
+      "what": "The same seven pieces of the t=12 row, but all of them may be open at the same time instead of at most 5.",
+      "learn": "Whether having more pieces open keeps all processors busy until the end. In the reference run about half the machine was idle once the last pieces ran down.",
+      "series": "Run 7 of 9 in a comparison of machine settings. Runs 1 to 7 do the same work and change one setting each; runs 8 and 9 test interruptions."
+    },
+    "tt2-crash-1": {
+      "what": "The search is broken off without warning several times while it works, as when a rented machine is suddenly taken away. It then has to pick up where it was.",
+      "learn": "How much finished work is lost and has to be done again after a crash, and whether the final answers are still the same as without one.",
+      "series": "Run 8 of 9 in a comparison of machine settings. Runs 1 to 7 do the same work and change one setting each; runs 8 and 9 test interruptions."
+    },
+    "tt2-stop-1": {
+      "what": "The search is asked to stop in an orderly way four times, and is started again each time. It works on pieces with many candidates, where a stop costs the most.",
+      "learn": "How much work an orderly stop still wastes. Compared with the crash run, it shows whether saving everything before a stop is worth the wait.",
+      "series": "Run 9 of 9 in a comparison of machine settings. Runs 1 to 7 do the same work and change one setting each; runs 8 and 9 test interruptions."
+    },
+    "certsearch-gate-1": {
+      "what": "Builds the new fast certificate search and runs it on 937 known cases and three benchmark jobs. The exact checker then checks every certificate it wrote.",
+      "learn": "Whether the faster search still finds every known exclusion and fails the deliberately wrong cases, and how long the whole set takes on a large machine.",
+      "series": "This is the first run of this set of checks since the speedups. It stands alone."
+    },
+    "certsearch-gate-2": {
+      "what": "Repeats the checks of the new fast certificate search after two small fixes, on the same 937 known cases and three benchmark jobs. Every certificate is again checked exactly.",
+      "learn": "Whether all the checks pass a second time on a machine that already has the build tools, and whether the summary now names the commit that ran.",
+      "series": "This is the second run of this set of checks. The first one passed on the same machine."
+    }
+  },
+  "self_tests": {
+    "post-fast": {
+      "what": "This machine was just switched on and is testing itself before it does any real work. It searches two small rows, t=8 and t=9, whose answers we already know.",
+      "learn": "Whether this machine, with the code it has now, gets the known answers. If one answer is wrong, it does no real work and switches itself off.",
+      "series": "Not part of an experiment. Every machine does this short test each time it is switched on or gets new code."
+    },
+    "post-long": {
+      "what": "This machine was just switched on and is doing the thorough version of its self-test. It searches the small rows from t=8 up, including the parts that the real search skips.",
+      "learn": "Whether this machine gets the known answers, and whether the skipped parts are really empty. If anything is wrong, it does no real work and switches itself off.",
+      "series": "Not part of an experiment. This longer test replaces the short one on machines where we asked for extra care."
+    }
+  }
+}
