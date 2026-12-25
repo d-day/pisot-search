@@ -1,0 +1,107 @@
+"""The orchestrator bar's CPU history: the file's last two minutes plus the relay's one-a-second pulses.
+
+The watchdog (cluster/orchestrator/watchdog.py) puts `cpu_hist` (one reading a second, newest last, ending at
+`cpu_hist_ms`) in status_orchestrator.json every round, and the latest `cpu_pct` in every relay pulse. The page
+keeps (time, percent) points and must never let a newly fetched file rewind what pulses already drew.
+
+Run: python3 analysis/test_dashboard_orchcpu.py
+"""
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+
+REPO = os.environ.get('PISOT_REPO') or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
+    HTML = f.read()
+
+JS_TEST = r"""
+const assert = require('assert');
+const orchEsc = v => String(v ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const feedMs = d => (d && (d.updated_ms || (d.updated_ts || 0) * 1000)) || 0;
+__CODE__
+const T0 = 1_800_000_000_000;
+const file = (endMs, vals) => ({ updated_ts: Math.floor(endMs / 1000), cpu_hist: vals, cpu_hist_ms: endMs,
+                                 cpu_step_sec: 1, cpu_pct: vals[vals.length - 1] });
+const pulse = (ms, pct) => ({ updated_ms: ms, updated_ts: Math.floor(ms / 1000), cpu_pct: pct });
+const times = () => orchCpuPts.map(p => p[0]);
+
+// A file seeds the line: one point per reading, the last at cpu_hist_ms.
+noteOrchCpu(file(T0, [1, 2, 3, 4, 5]));
+assert.deepStrictEqual(orchCpuPts, [[T0 - 4000, 1], [T0 - 3000, 2], [T0 - 2000, 3], [T0 - 1000, 4], [T0, 5]]);
+// Rendering again with the same data adds nothing.
+noteOrchCpu(file(T0, [1, 2, 3, 4, 5]));
+assert.strictEqual(orchCpuPts.length, 5);
+// Pulses extend it, one a second, by their own millisecond stamp (merged over the file: its history rides along).
+for (let i = 1; i <= 3; i++) noteOrchCpu({ ...file(T0, [1, 2, 3, 4, 5]), ...pulse(T0 + i * 1000 + 40, 10 * i) });
+assert.deepStrictEqual(orchCpuPts.slice(-3).map(p => p[1]), [10, 20, 30]);
+assert.strictEqual(orchCpuPts.length, 8);
+// A newly fetched file that ends before the newest pulse does not rewind or duplicate anything.
+noteOrchCpu(file(T0 + 2000, [7, 7, 7, 7, 7]));
+assert.strictEqual(orchCpuPts.length, 8);
+assert.deepStrictEqual(orchCpuPts.slice(-1)[0], [T0 + 3040, 30]);
+// A file that runs past the newest pulse adds only its newer readings.
+noteOrchCpu(file(T0 + 6040, [8, 8, 8]));      // readings at +4040, +5040, +6040
+assert.deepStrictEqual(times().slice(-3), [T0 + 4040, T0 + 5040, T0 + 6040]);
+assert.strictEqual(orchCpuPts.length, 11);
+console.log('[ok] CPU points: the file seeds, pulses extend, an old file never rewinds');
+
+// Only the last two minutes are kept.
+for (let i = 0; i < 200; i++) noteOrchCpu(pulse(T0 + 10_000 + i * 1000, i % 50));
+assert.ok(orchCpuPts[orchCpuPts.length - 1][0] - orchCpuPts[0][0] <= ORCH_CPU_KEEP_MS);
+assert.ok(orchCpuPts.length <= 121, orchCpuPts.length);
+console.log('[ok] CPU points: two minutes kept');
+
+// Junk is ignored, and nothing at all is not an error.
+const before = orchCpuPts.length;
+noteOrchCpu(null); noteOrchCpu({}); noteOrchCpu({ cpu_pct: 'x', updated_ms: T0 + 999_999_000 });
+noteOrchCpu({ cpu_hist: ['a', null], cpu_hist_ms: T0 + 999_999_000 });
+assert.strictEqual(orchCpuPts.length, before);
+console.log('[ok] CPU points: junk and missing fields are ignored');
+
+// The line: needs two points; newest on the right; a calm machine stays near the bottom; scale is at least 20%.
+assert.strictEqual(orchSparkSvg([]), '');
+assert.strictEqual(orchSparkSvg([[T0, 5]]), '');
+const quiet = [[T0 - 2000, 1], [T0 - 1000, 2], [T0, 3]];
+const svg = orchSparkSvg(quiet, '2 parked: a, b');
+const pts = svg.match(/points="([^"]+)"/)[1].split(' ').map(p => p.split(',').map(Number));
+assert.strictEqual(pts.length, 3);
+assert.ok(pts[2][0] > pts[1][0] && pts[1][0] > pts[0][0], 'time runs left to right');
+assert.ok(Math.abs(pts[2][0] - 56) < 0.06, 'the newest point is at the right edge: ' + pts[2][0]);
+assert.ok(pts.every(p => p[1] > 11), 'an idle machine is a low line: ' + JSON.stringify(pts));
+assert.ok(svg.includes('scale 0–20%') && svg.includes('CPU 3%') && svg.includes('2 parked: a, b'), svg);
+const busy = orchSparkSvg([[T0 - 1000, 0], [T0, 100]]);
+const ys = busy.match(/points="([^"]+)"/)[1].split(' ').map(p => Number(p.split(',')[1]));
+assert.ok(ys[1] < 2 && ys[0] > 13, JSON.stringify(ys));
+assert.ok(busy.includes('scale 0–100%'));
+assert.ok(!/<script|onerror/i.test(orchSparkSvg(quiet, '<script>alert(1)</script>')), 'the note is escaped');
+console.log('[ok] CPU line: right-anchored, scaled to at least 20%, escaped, empty below two points');
+"""
+
+
+def test_orch_cpu_js():
+    if not shutil.which('node'):
+        print('[skip] node missing; orchestrator CPU JS not run')
+        return
+    parts = []
+    for decl in (r'^const ORCH_CPU_KEEP_MS = [^\n]*\n', r'^let orchCpuPts = [^\n]*\n',
+                 r'^function noteOrchCpu\(.*?^\}\n', r'^function orchSparkSvg\(.*?^\}\n'):
+        m = re.search(decl, HTML, re.S | re.M)
+        assert m, f'{decl} not found in dashboard.html'
+        parts.append(m.group(0))
+    js = JS_TEST.replace('__CODE__', ''.join(parts))
+    with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False, encoding='utf-8') as f:
+        f.write(js)
+        path = f.name
+    try:
+        r = subprocess.run(['node', path], capture_output=True, text=True, encoding='utf-8')
+    finally:
+        os.unlink(path)
+    print(r.stdout.strip())
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+if __name__ == '__main__':
+    test_orch_cpu_js()
+    print('test_dashboard_orchcpu: all passed')

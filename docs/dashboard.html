@@ -125,6 +125,8 @@
   .orch-bar .orch-hold{color:var(--amber)}.orch-bar .orch-alert{color:var(--red)}
   .orch-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-width:0}
   .orch-row .orch-spacer{flex:1}
+  .orch-spark{display:inline-flex;align-items:center}
+  .orch-spark svg{display:block}
   .orch-btn{font:inherit;font-size:0.72rem;color:var(--text);background:#16223d;border:1px solid var(--border);border-radius:999px;padding:3px 10px;cursor:pointer;white-space:nowrap}
   .orch-btn:hover{border-color:#38bdf8}
   .orch-btn:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
@@ -435,6 +437,8 @@
       <section id="orchBar" class="card orch-bar" title="Orchestrator: the always-on machine that runs the watchdog">
         <div class="orch-row">
           <span id="orchState">not set up</span>
+          <!-- The orchestrator machine's CPU, last two minutes. Shown in place of "N parked" once the watchdog reports it. -->
+          <span id="orchSpark" class="orch-spark hidden"></span>
           <span class="orch-spacer"></span>
           <!-- One dot per provider feed; its status text is the tooltip. A switched-off provider's dot is gone. -->
           <span class="pills feed-pills" id="feedPills">
@@ -3318,6 +3322,42 @@ function orchNodeRow(n, d) {
 // Spend is not repeated here: the Total Billed Cost card above has it.
 let lastNodeFeeds = {};
 let lastOrchBeatTs = 0;
+// The orchestrator machine's CPU (watchdog.py): the file carries the last two minutes at one reading a second,
+// the relay pulse carries the latest. Points are (watchdog time ms, percent); older ones are ignored, so a new
+// file never rewinds what pulses already drew.
+const ORCH_CPU_KEEP_MS = 120000;
+let orchCpuPts = [];
+function noteOrchCpu(o) {
+  if (!o) return;
+  const add = (t, v) => {
+    if (typeof t !== 'number' || typeof v !== 'number' || !Number.isFinite(t) || !Number.isFinite(v)) return;  // null is not 0%
+    if (orchCpuPts.length && t <= orchCpuPts[orchCpuPts.length - 1][0]) return;
+    orchCpuPts.push([t, v]);
+  };
+  const h = Array.isArray(o.cpu_hist) ? o.cpu_hist : [];
+  const end = o.cpu_hist_ms, step = (Number(o.cpu_step_sec) || 1) * 1000;
+  h.forEach((v, i) => add(end - (h.length - 1 - i) * step, v));
+  add(feedMs(o), o.cpu_pct);
+  const newest = orchCpuPts.length ? orchCpuPts[orchCpuPts.length - 1][0] : 0;
+  while (orchCpuPts.length && orchCpuPts[0][0] < newest - ORCH_CPU_KEEP_MS) orchCpuPts.shift();
+}
+// A small line, newest on the right, scaled 0 to at least 20% so an idle machine is a calm low line and a busy
+// one fills the box. The tooltip has the number and the scale; `note` carries what the bar no longer prints.
+function orchSparkSvg(pts, note = '') {
+  if (!pts || pts.length < 2) return '';
+  const W = 56, H = 16, pad = 1.5;
+  const t1 = pts[pts.length - 1][0], t0 = t1 - ORCH_CPU_KEEP_MS;
+  const top = Math.max(20, Math.ceil(Math.max(...pts.map(p => p[1])) / 10) * 10);
+  const xy = pts.map(([t, v]) => `${Math.max(0, (t - t0) / ORCH_CPU_KEEP_MS * W).toFixed(1)},` +
+    `${(H - pad - Math.min(v, top) / top * (H - 2 * pad)).toFixed(1)}`).join(' ');
+  const last = pts[pts.length - 1][1];
+  const tip = `Orchestrator CPU ${last.toFixed(0)}% · last ${Math.round((t1 - pts[0][0]) / 1000)}s · scale 0–${top}%` +
+    (note ? ` · ${note}` : '');
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Orchestrator CPU">` +
+    `<title>${orchEsc(tip)}</title>` +
+    `<line x1="0" y1="${H - pad}" x2="${W}" y2="${H - pad}" stroke="#1e2a4a" stroke-width="1"/>` +
+    `<polyline points="${xy}" fill="none" stroke="#2ee6a8" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
+}
 // Ping the orchestrator's dot once per new publish, only while the feed is fresh (the heartbeat ring's rule).
 function pingOrchDot(st, o, fresh) {
   const ms = feedMs(o);
@@ -3345,7 +3385,9 @@ function renderOrch(o, nodeFeeds) {
     expandBtn.classList.toggle('on', !!(orchExpanded && o));
   }
   if (refreshBtn) refreshBtn.disabled = false;  // stays live when unset, to retry the fetch
+  const sparkEl = document.getElementById('orchSpark');
   if (!o) {
+    if (sparkEl) sparkEl.classList.add('hidden');
     st.innerHTML = '<span class="dot"></span> watchdog not set up';
     bar.title = 'Orchestrator: nothing published yet, no status_orchestrator.json (see docs/ORCHESTRATOR.md)';
     if (nodesBox) { nodesBox.innerHTML = ''; nodesBox.classList.toggle('hidden', true); }
@@ -3369,7 +3411,11 @@ function renderOrch(o, nodeFeeds) {
   const parts = [
     `<span class="dot ${fresh && !checkStuck ? 'live' : 'stale'}"></span> <b>${up.length}/${nodes.length} up</b>`,
   ];
-  if (parked.length) parts.push(`<span class="orch-hold" title="${orchEsc(parked.map(n => `${n.name}: ${n.hold}`).join('\n'))}">${parked.length} parked</span>`);
+  noteOrchCpu(o);
+  const parkedNote = parked.length ? `${parked.length} parked: ${parked.map(n => n.name).join(', ')}` : '';
+  const sparkHtml = orchSparkSvg(orchCpuPts, parkedNote);
+  // The line stands in for "N parked" (its tooltip says it); without CPU data the words stay.
+  if (parked.length && !sparkHtml) parts.push(`<span class="orch-hold" title="${orchEsc(parked.map(n => `${n.name}: ${n.hold}`).join('\n'))}">${parked.length} parked</span>`);
   if (wdState !== 'running') parts.push(`<span class="orch-alert" title="The watchdog is not running, so nothing restarts preempted nodes">watchdog ${orchEsc(wdState)}</span>`);
   if (alerts.length) parts.push(`<span class="orch-alert" title="${orchEsc(alerts.join('\n'))}">⚠ ${alerts.length} alert${alerts.length > 1 ? 's' : ''}</span>`);
   if (!fresh) parts.push(`<span class="orch-hold">feed ${age != null ? fmtDur(age) : '?'} old</span>`);
@@ -3377,6 +3423,10 @@ function renderOrch(o, nodeFeeds) {
   const line = parts.join(' · ');
   if (st.innerHTML !== line) st.innerHTML = line;
   pingOrchDot(st, o, fresh && !checkStuck);
+  if (sparkEl) {
+    sparkEl.classList.toggle('hidden', !sparkHtml);
+    if (sparkEl.innerHTML !== sparkHtml) sparkEl.innerHTML = sparkHtml;
+  }
   const who = `Orchestrator ${o.host || '?'}${o.shape ? ` (${o.shape})` : ''} · watchdog ${wdState} · last check ${ago(wd.last_check_ts)}`;
   bar.title = [who, ...nodes.map(n => `${n.name} (${n.provider || '?'}): ${n.state || '?'}${n.hold ? ' · parked: ' + n.hold : ''}`)].join('\n');
   if (nodesBox) {

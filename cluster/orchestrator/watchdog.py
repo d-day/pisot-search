@@ -30,9 +30,11 @@ Anything unreadable means "do not start" for this round: a wrong start costs mon
 a skipped one only waits for the next round.
 """
 import argparse
+import collections
 import gzip
 import json
 import os
+import threading
 import socket
 import subprocess
 import sys
@@ -49,6 +51,8 @@ FAILS_BEFORE_ALERT = 3
 BUDGET_FRACTION = 0.95
 PULSE_EVERY_SEC = 1.0
 PULSE_LOG_EVERY_SEC = 300
+CPU_SAMPLE_SEC = 1.0        # this machine's CPU, one reading a second (the dashboard bar's sparkline)
+CPU_KEEP = 120              # readings kept for the status file: the last two minutes
 
 
 def log(msg):
@@ -69,6 +73,26 @@ def load_conf(path=CONF):
         if k.startswith('ORCH_') or k in ('NTFY_TOPIC', 'OCI_AUTH'):
             conf[k] = v
     return conf
+
+
+def read_cpu_times(path='/proc/stat'):
+    """(busy, total) jiffies of the whole machine from /proc/stat, or None where there is none (not Linux)."""
+    try:
+        with open(path) as f:
+            parts = f.readline().split()
+        vals = [int(x) for x in parts[1:9]]     # user nice system idle iowait irq softirq steal
+    except (OSError, ValueError):
+        return None
+    if not parts or parts[0] != 'cpu' or len(vals) < 5:
+        return None
+    return sum(vals) - vals[3] - vals[4], sum(vals)
+
+
+def cpu_pct(prev, cur):
+    """Busy share between two readings, 0 to 100 with one decimal; None when there is nothing to compare."""
+    if not prev or not cur or cur[1] <= prev[1]:
+        return None
+    return round(max(0.0, min(100.0, 100.0 * (cur[0] - prev[0]) / (cur[1] - prev[1]))), 1)
 
 
 def ops(cluster, script, dry_run=False, timeout=180):
@@ -148,6 +172,14 @@ class Watchdog:
         self.fails, self.alerted, self.alerts = {}, set(), []
         self.started_ts = int(time.time())
         self.last_check_ts = None
+        self.cpu_reader = read_cpu_times
+        self.cpu_prev = None
+        self.cpu_lock = threading.Lock()
+        self.cpu_pct = None
+        self.cpu_hist = collections.deque(maxlen=CPU_KEEP)
+        self.cpu_hist_ms = None
+        self.cpu_stop = None
+        self.cpu_thread = None
         self.pulse = None            # a PulseSender (or any object with submit/close) while pulses are on
         self.pulse_feed = None
         self.pulse_url = None        # the dashboard's read-only relay address, advertised in the status file
@@ -256,6 +288,7 @@ class Watchdog:
         }
         if self.conf.get('ORCH_BUDGET_USD'):
             doc['budget_usd'] = float(self.conf['ORCH_BUDGET_USD'])
+        doc.update(self.cpu_fields(full=True))
         if self.pulse is not None:
             # Lets the dashboard find the relay when no node feed is up, and shows the sender's health.
             doc['pulse_url'] = self.pulse_url
@@ -268,16 +301,64 @@ class Watchdog:
         """The per-second pulse: only what changes every second, merged over the status file by the page.
         It proves the process is up; `watchdog.last_check_ts` says whether the check loop still turns."""
         now = time.time() if now is None else now
-        return {'v': 1, 'kind': 'pulse', 'feed': self.pulse_feed,
-                'updated_ts': int(now), 'updated_ms': int(now * 1000),
-                'publish_interval_sec': PULSE_EVERY_SEC, 'publish_period_sec': PULSE_EVERY_SEC,
-                'watchdog': {'state': self.state, 'last_check_ts': self.last_check_ts,
-                             'started_ts': self.started_ts}}
+        p = {'v': 1, 'kind': 'pulse', 'feed': self.pulse_feed,
+             'updated_ts': int(now), 'updated_ms': int(now * 1000),
+             'publish_interval_sec': PULSE_EVERY_SEC, 'publish_period_sec': PULSE_EVERY_SEC,
+             'watchdog': {'state': self.state, 'last_check_ts': self.last_check_ts,
+                          'started_ts': self.started_ts}}
+        p.update(self.cpu_fields())
+        return p
+
+    # ---- this machine's CPU (the dashboard bar's sparkline) -------------------------------------
+    def sample_cpu(self, now=None):
+        """One reading. The first only sets the baseline. Returns the busy percent, or None."""
+        cur = self.cpu_reader()
+        pct = cpu_pct(self.cpu_prev, cur)
+        self.cpu_prev = cur
+        if pct is None:
+            return None
+        now = time.time() if now is None else now
+        with self.cpu_lock:
+            self.cpu_pct, self.cpu_hist_ms = pct, int(now * 1000)
+            self.cpu_hist.append(pct)
+        return pct
+
+    def cpu_fields(self, full=False):
+        """The latest reading (every pulse), and with full=True the last two minutes for the status file.
+        Empty where the machine has no /proc/stat, so the bar falls back to its text."""
+        with self.cpu_lock:
+            if self.cpu_pct is None:
+                return {}
+            out = {'cpu_pct': self.cpu_pct}
+            if full:
+                out.update({'cpu_hist': list(self.cpu_hist), 'cpu_hist_ms': self.cpu_hist_ms,
+                            'cpu_step_sec': CPU_SAMPLE_SEC})
+            return out
+
+    def start_cpu(self):
+        if self.cpu_reader() is None:
+            log('cpu sparkline off: no /proc/stat here')
+            return False
+        self.cpu_stop = threading.Event()
+        self.cpu_thread = threading.Thread(target=self._cpu_loop, daemon=True, name='orch-cpu')
+        self.cpu_thread.start()
+        return True
+
+    def _cpu_loop(self):
+        while not self.cpu_stop.wait(CPU_SAMPLE_SEC):
+            try:
+                self.sample_cpu()
+            except Exception as exc:                     # this thread must not die
+                log(f'cpu sample error (will retry): {exc!r}')
+
+    def stop_cpu(self):
+        if self.cpu_stop is not None:
+            self.cpu_stop.set()
+            self.cpu_thread.join(timeout=3)
 
     def start_pulse(self, sender=None):
         """Off unless ORCH_PULSE_URL and ORCH_PULSE_TOKEN are both set (or a sender is given, for tests).
         Never raises: a bad relay setting costs the pulse, not the watchdog."""
-        import threading
         if self.dry_run:
             return False
         url = self.conf.get('ORCH_PULSE_URL', '').strip()
@@ -356,6 +437,7 @@ class Watchdog:
             + (' (dry run: starts nothing)' if self.dry_run else ''))
         rows = []
         if not once:
+            self.start_cpu()
             self.start_pulse()
         try:
             while True:
@@ -371,6 +453,7 @@ class Watchdog:
                 self.state = 'stopped'
                 self.publish(self.status(rows, state='stopped'))
             self.stop_pulse()
+            self.stop_cpu()
         return 0
 
 
