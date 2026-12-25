@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 
 import time
 import unittest
@@ -1633,6 +1634,97 @@ class JobStoreReads(unittest.TestCase):
         self.assertEqual(calls[0][0], 'etag')
         self.assertEqual(calls[1][0], 'put')
         self.assertEqual(calls[1][2], {'if_match': 'etag-1'})
+
+
+class JobStoreFastReads(unittest.TestCase):
+    """Spec and node files are read several at a time, and job.py keeps the specs it
+    read, by ETag, for its next run."""
+
+    @staticmethod
+    def spec(i):
+        return J.stored(J.check({'id': f'j{i}', 't_min': 9, 't_max': 9, 'created_ts': 100 + i,
+                                 'started_ts': 100 + i}))
+
+    def make(self, listing, reads, cache_dir=None, barrier=None, serial=None):
+        class FakeQ:
+            prefix = 'queue/jobs'
+
+            def _get_json(self, key):
+                reads.append(key)
+                if barrier is not None:
+                    try:
+                        barrier.wait(timeout=5)
+                    except threading.BrokenBarrierError:
+                        serial.append(key)
+                name = key.rsplit('/', 1)[1][:-5]
+                if '/nodes/' in key:
+                    return {'node': name, 'ts': 100}
+                return JobStoreFastReads.spec(int(name[1:]))
+
+        store = J.JobStore.__new__(J.JobStore)
+        store.uri = 's3://b/queue/jobs'
+        store.q = FakeQ()
+        store._cache = {}
+        store._disk = None
+        store._disk_path = None
+        if cache_dir:
+            store._disk_path = os.path.join(cache_dir, 'jobs-b_queue_jobs.json')
+        store._list = lambda sub: dict(listing.get(sub, {}))
+        return store
+
+    def test_reads_go_out_together(self):
+        reads, serial = [], []
+        listing = {'spec': {'j1': 'e1', 'j2': 'e2'}, 'nodes': {'n1': 'x', 'n2': 'y'}}
+        store = self.make(listing, reads, barrier=threading.Barrier(2), serial=serial)
+        good, bad = store.jobs()
+        self.assertEqual((sorted(good), bad), (['j1', 'j2'], {}))
+        self.assertEqual(sorted(store.nodes()), ['n1', 'n2'])
+        self.assertEqual(serial, [])
+        self.assertEqual(len(reads), 4)
+
+    def test_next_run_reads_only_changed_specs(self):
+        with tempfile.TemporaryDirectory() as td:
+            listing = {'spec': {'j1': 'e1', 'j2': 'e2', 'j3': 'e3'}}
+            reads = []
+            good, _ = self.make(listing, reads, cache_dir=td).jobs()
+            self.assertEqual((sorted(good), len(reads)), (['j1', 'j2', 'j3'], 3))
+
+            # A new process: nothing changed, nothing is read.
+            reads.clear()
+            good, _ = self.make(listing, reads, cache_dir=td).jobs()
+            self.assertEqual((sorted(good), reads), (['j1', 'j2', 'j3'], []))
+            self.assertEqual(good['j2']['id'], 'j2')
+
+            # One spec changed (new ETag), one is gone: read one, forget the other.
+            listing = {'spec': {'j1': 'e1', 'j2': 'e2b'}}
+            reads.clear()
+            good, _ = self.make(listing, reads, cache_dir=td).jobs()
+            self.assertEqual((sorted(good), reads), (['j1', 'j2'], ['queue/jobs/spec/j2.json']))
+            with open(os.path.join(td, 'jobs-b_queue_jobs.json')) as f:
+                saved = json.load(f)
+            self.assertEqual({n: v[0] for n, v in saved.items()}, {'j1': 'e1', 'j2': 'e2b'})
+
+    def test_no_etag_or_bad_cache_file_means_a_read(self):
+        with tempfile.TemporaryDirectory() as td:
+            with open(os.path.join(td, 'jobs-b_queue_jobs.json'), 'w') as f:
+                f.write('not json')
+            reads = []
+            good, _ = self.make({'spec': {'j1': None}}, reads, cache_dir=td).jobs()
+            self.assertEqual((list(good), len(reads)), (['j1'], 1))
+            reads.clear()
+            self.make({'spec': {'j1': None}}, reads, cache_dir=td).jobs()
+            self.assertEqual(len(reads), 1)
+
+    def test_cache_dir_setting(self):
+        old = os.environ.get('PISOT_JOBS_CACHE_DIR')
+        self.addCleanup(lambda: os.environ.__setitem__('PISOT_JOBS_CACHE_DIR', old) if old is not None
+                        else os.environ.pop('PISOT_JOBS_CACHE_DIR', None))
+        os.environ['PISOT_JOBS_CACHE_DIR'] = 'off'
+        self.assertIsNone(J.default_cache_dir())
+        os.environ['PISOT_JOBS_CACHE_DIR'] = '/tmp/x'
+        self.assertEqual(J.default_cache_dir(), '/tmp/x')
+        os.environ.pop('PISOT_JOBS_CACHE_DIR')
+        self.assertTrue(J.default_cache_dir().endswith('pisot'))
 
 
 class ProofSelfTestGate(unittest.TestCase):

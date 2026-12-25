@@ -419,7 +419,10 @@ These are the files that do the work.
   `run.sh` hands over to it, and it starts
   `run.sh` again once per job, so jobs share all of today's code for the feed, budget, notices
   and draining.
-* **`cluster/ops/job.py`:** the commands.
+* **`cluster/ops/job.py`:** the commands.\
+  It reads job specs and node reports 8 at a time (`PISOT_JOBS_READERS`) and keeps the specs it read, by ETag, in a cache file, so the next run reads only what changed.\
+  `PISOT_JOBS_CACHE_DIR` sets the cache folder (default `~/.cache/pisot`) and `off` turns the cache off.\
+  Nodes keep their copy in memory only.
 * **Tests:** `python3 -m unittest cluster.node.test_jobs -v`.
 
 ## Limits
