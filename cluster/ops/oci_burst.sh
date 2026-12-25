@@ -37,6 +37,10 @@ BURST_END_DATE="${BURST_END_DATE:-}"
 BURST_FAMILY_STOP="${BURST_FAMILY_STOP:-1}"; BURST_SHRINK="${BURST_SHRINK:-1}"; BURST_SHRINK_STEPS="${BURST_SHRINK_STEPS:-14 12 10 8 6 4 2 1}"
 export OCI_PROFILE="${OCI_PROFILE:-${BURST_PROFILE:-}}" OCI_REGION="${OCI_REGION:-${BURST_REGION:-}}"
 BURST_GROUP="${BURST_GROUP:-}"
+# auto: write WAKE=auto into every generated cluster file, so job.py --wake may start the node
+# (docs/JOBS.md, "Wake nodes"). Empty: nothing is written and the node is never woken that way.
+BURST_WAKE="${BURST_WAKE:-}"
+[ -z "$BURST_WAKE" ] || [ "$BURST_WAKE" = auto ] || die "BURST_WAKE must be auto or empty (got: $BURST_WAKE)"
 # Which availability domains to plan in, by number (1, 2, 3). Empty = all, in order.
 BURST_ADS="${BURST_ADS:-}"
 [[ -z "$BURST_ADS" || "$BURST_ADS" =~ ^[1-9]([[:space:]]+[1-9])*$ ]] || die "BURST_ADS must be availability domain numbers like \"2 3\" (got: $BURST_ADS)"
@@ -178,6 +182,7 @@ write_node_file() {  # write_node_file INDEX TEMPLATE_LINES
       echo "OCI_AWS_REGION=${BURST_AWS_REGION:-us-east-2}"
       [ -n "$OCI_PROFILE" ] && echo "OCI_PROFILE=$OCI_PROFILE"; [ -n "$OCI_REGION" ] && echo "OCI_REGION=$OCI_REGION"
       [ -n "${BURST_ARCHIVE_DIR:-}" ] && echo "ARCHIVE_DIR=$BURST_ARCHIVE_DIR"
+      [ -n "$BURST_WAKE" ] && echo "WAKE=$BURST_WAKE"
       echo "$2" | grep -v '^STATUS_BASE='
       # every node records what it ran and cost (docs/COST_LEDGER.md), unless the template already says where
       echo "$2" | grep -q '^PISOT_COST_LEDGER=' || echo "PISOT_COST_LEDGER=$base/cost"
