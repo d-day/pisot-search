@@ -63,7 +63,8 @@ Oracle gives a small machine at no cost, with conditions.
   Upgrading the account to pay-as-you-go keeps the free allowance and ends reclamation.
 * **The micro is not idle:** on 2026-12-25 the orchestrator alone kept `oci-free-micro` at or over 20% CPU in about 60% of minutes, with a 95th percentile near 99%.\
   The machine is about 1/8 of a core, so the orchestrator's `gcloud`, `oci` and `aws` calls fill it.\
-  `cluster/orchestrator/keepalive.py` measures this and queues a small verification job only if it ever falls short ([ORCHESTRATOR.md](ORCHESTRATOR.md#keep-alive-for-the-free-micro)).
+  `cluster/orchestrator/keepalive.py` measures this and queues a small verification job only if it ever falls short ([ORCHESTRATOR.md](ORCHESTRATOR.md#keep-alive-for-the-free-micro)).\
+  Those keep-alive jobs are the only jobs the micro takes; nobody queues work there by hand.
 * **Trial:** the $300 trial credit lasts 30 days.
 
 ## Arm and the proof

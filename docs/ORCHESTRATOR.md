@@ -134,6 +134,9 @@ python3 cluster/orchestrator/keepalive.py run --submit    # queue it
 * **What it queues:** a checker run on known survivors ([TEST_RUNS.md](TEST_RUNS.md)), through the normal jobs queue ([JOBS.md](JOBS.md)).\
   It goes to one node at the lowest priority and counts toward nothing.\
   `KEEPALIVE_PER_CELL` sets how long it runs, and `KEEPALIVE_MIN_GAP_H` spaces the jobs.
+* **Who queues jobs on the micro:** only the keep-alive.\
+  Drew will never queue a job there by hand, so every job the micro takes is a `keepalive-*` job pinned with `--node oci-free-micro`.\
+  `pisot-node` stays enabled on it, because that service is what takes jobs; it is held, so it does no search work.
 * **Measured on 2026-12-25:** the orchestrator alone gave 60% of the minutes at or over 20%, so it queues nothing.\
   How long the checker takes on the micro is not measured.\
   My estimate is about 40 seconds per survivor, and up to 14 survivors with `KEEPALIVE_PER_CELL=1`.
@@ -145,7 +148,8 @@ python3 cluster/orchestrator/keepalive.py run --submit    # queue it
 * **Before it can run on the micro** each of these needs your approval:
   1. A policy that lets the orchestrator's group read metrics in the node compartment.
   2. Access to the jobs queue for whoever runs it; the orchestrator's AWS user has none.
-  3. The micro taking jobs (`PISOT_JOBS` in its `node.env`), changed only while the node is drained.
+  3. The micro taking jobs (`PISOT_JOBS` in its `node.env`), changed only while the node is drained.\
+     Whether a job-taking node would also pick up jobs that name no node is not checked; look at `job_loop.py` first.
   4. A timer that runs `run --submit` now and then.
 
 ## Tests
