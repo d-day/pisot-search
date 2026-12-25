@@ -12,6 +12,7 @@ cat > "$TMP/bin/python3" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >> "$STUB_ARGS_LOG"
 case " $* " in *worker.py*|*check_run.py*|*recheck_run.py*|*foreign_watch.py*)
+  echo "worker_start" >> "$STUB_ARGS_LOG.order"
   env | grep '^PISOT_' | sort > "$STUB_ARGS_LOG.env"
   echo "$PISOT_RUN_MODE t=$PISOT_T_MIN-$PISOT_T_MAX caps=${PISOT_CAPS_MODE:-} kind=${PISOT_TEST_KIND:-} queue=${PISOT_TEST_QUEUE:-}" >> "$STUB_ARGS_LOG.runs"
   [ "$PISOT_RUN_MODE" = speculative ] && exit "${STUB_TEST_RC:-${STUB_WORKER_RC:-0}}"
@@ -29,7 +30,13 @@ case " $* " in *worker.py*|*check_run.py*|*recheck_run.py*|*foreign_watch.py*)
   exit "${STUB_STRAYS_RC:-0}" ;;
 *aws_lib.py*) echo "$*" >> "$STUB_ARGS_LOG.awslib"; [ -n "${STUB_LIB:-}" ] || exit 1; echo "$STUB_LIB" ;;
 *wind_down.py*) echo "wind_down $*" >> "$STUB_ARGS_LOG.runs" ;;
-*pisot_ntfy.py*) echo "notice $*" >> "$STUB_ARGS_LOG.runs" ;;
+*startup_bench.py*) echo "bench $*" >> "$STUB_ARGS_LOG.bench"; echo "Bench: 1.0M nodes/s" ;;
+*pisot_ntfy.py*)
+  echo "notice $*" >> "$STUB_ARGS_LOG.runs"
+  if [ -n "${STUB_NTFY_DELAY:-}" ] && [[ " $* " == *" started "* ]]; then
+    /bin/sleep "$STUB_NTFY_DELAY"
+    echo "notice_done" >> "$STUB_ARGS_LOG.order"
+  fi ;;
 esac
 exit 0
 EOF
@@ -329,5 +336,24 @@ lib_run "${SPEC_LIB[@]}" PISOT_AWS_LIB=1 PISOT_TEST_AWS_LIB=0
 got_lib && fail "PISOT_TEST_AWS_LIB=0 did not turn the library off for a test run"
 lib_run STUB_LIB=/lib/x PISOT_TEST_AWS_LIB=1
 got_lib && fail "PISOT_TEST_AWS_LIB must not change proof work"
+
+# 10. Startup notice: benchmark defaults off, only runs for worker.py when enabled, and the
+#     started HTTP post runs in the background without blocking worker launch.
+fresh
+touch "$TMP/src/muse-resume/pipeline/enum_q"; chmod +x "$TMP/src/muse-resume/pipeline/enum_q"
+rm -f "$STUB_ARGS_LOG.bench" "$STUB_ARGS_LOG.order" "$STUB_ARGS_LOG.runs" "$TMP/data/started_notified"
+run_node PISOT_POST=off PISOT_NTFY_TOPIC=on | grep -q 'exit=0' || fail "notice default: did not exit 0"
+[ -e "$STUB_ARGS_LOG.bench" ] && fail "startup_bench.py ran with PISOT_STARTUP_BENCH unset"
+grep -q 'pisot_ntfy.py started ' "$STUB_ARGS_LOG.runs" || fail "started notice missing with bench off"
+rm -f "$STUB_ARGS_LOG.bench" "$STUB_ARGS_LOG.order" "$STUB_ARGS_LOG.runs" "$TMP/data/started_notified"
+run_node PISOT_POST=off PISOT_NTFY_TOPIC=on PISOT_STARTUP_BENCH=1 | grep -q 'exit=0' || fail "notice bench=1: did not exit 0"
+[ -s "$STUB_ARGS_LOG.bench" ] || fail "startup_bench.py did not run for worker.py when PISOT_STARTUP_BENCH=1"
+rm -f "$STUB_ARGS_LOG.bench" "$STUB_ARGS_LOG.order" "$STUB_ARGS_LOG.runs" "$TMP/data/started_notified"
+run_node PISOT_POST=off PISOT_NTFY_TOPIC=on PISOT_STARTUP_BENCH=1 PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=chk-1 PISOT_TEST_SURVIVORS=s.jsonl | grep -q 'exit=0' || fail "notice check_run: did not exit 0"
+[ -e "$STUB_ARGS_LOG.bench" ] && fail "startup_bench.py must not run for check_run.py"
+rm -f "$STUB_ARGS_LOG.bench" "$STUB_ARGS_LOG.order" "$STUB_ARGS_LOG.runs" "$TMP/data/started_notified"
+run_node PISOT_POST=off PISOT_NTFY_TOPIC=on STUB_NTFY_DELAY=0.4 | grep -q 'exit=0' || fail "notice async: did not exit 0"
+[ "$(head -n 1 "$STUB_ARGS_LOG.order")" = "worker_start" ] || fail "worker waited for slow started notice"
+grep -qx 'notice_done' "$STUB_ARGS_LOG.order" || fail "run.sh exited without waiting for started notice"
 
 echo "test_run.sh: all passed"
