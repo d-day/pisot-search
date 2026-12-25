@@ -1399,6 +1399,9 @@ def _s3_putter(s3_uri):
     bucket, _, key = s3_uri[5:].partition('/')
     if not (bucket and key):
         return None
+    lib = os.environ.get('PISOT_AWS_LIB_DIR')   # the pinned library, when it is on (run.sh)
+    if lib and lib not in sys.path:
+        sys.path.insert(0, lib)
     try:
         import botocore.session
         client = botocore.session.get_session().create_client('s3')

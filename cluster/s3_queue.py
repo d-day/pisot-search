@@ -3,7 +3,9 @@
 
 Uses S3 conditional PutObject (IfNoneMatch="*") to atomically claim tasks
 across any number of concurrent EC2 / GCP nodes with zero central coordinator.
-boto3 is used when available; otherwise the aws CLI is shelled out to.
+boto3 is used when it supports conditional writes; otherwise the aws CLI is
+shelled out to for every call. On a node with PISOT_AWS_LIB=1, run.sh names the
+folder of a pinned boto3 in PISOT_AWS_LIB_DIR (cluster/node/aws_lib.py).
 
 Layout under s3://<bucket>/<prefix>/:
   done/<key>.json     completed task record
@@ -17,7 +19,16 @@ ts is older than lease_ttl (owner preempted / crashed) may be stolen; the
 steal is conditional on the ETag observed, so two stealers cannot both win.
 """
 import uuid
-import argparse, json, os, shutil, socket, subprocess, threading, time
+import argparse, atexit, functools, json, os, shutil, socket, subprocess, sys, threading, time
+
+# The pinned library goes first on this program's own path. Not PYTHONPATH: the aws
+# command is a Python program too, and would load versions it does not support.
+AWS_LIB_DIR = os.environ.get('PISOT_AWS_LIB_DIR', '')
+if AWS_LIB_DIR and AWS_LIB_DIR not in sys.path:
+    sys.path.insert(0, AWS_LIB_DIR)
+# Say which way calls go and what they cost, on nodes where the setting is written down
+# (0 or 1), so a run with the library can be compared with one without it.
+REPORT = bool(os.environ.get('PISOT_AWS_LIB') or os.environ.get('PISOT_TEST_AWS_LIB'))
 
 try:
     import boto3
@@ -30,6 +41,58 @@ except Exception:  # pragma: no cover - CLI fallback
 class S3Transient(Exception):
     """An S3 call timed out or failed in a way that says nothing about the
     object. Callers must not read it as "absent" or "not ours"."""
+
+
+def _say(msg):
+    print(f'[s3-queue] {msg}', file=sys.stderr, flush=True)
+
+
+def _pinned():
+    """Did boto3 come from the pinned folder?"""
+    return bool(AWS_LIB_DIR) and os.path.abspath(boto3.__file__).startswith(
+        os.path.abspath(AWS_LIB_DIR) + os.sep)
+
+
+class _CallStats:
+    """Count and time this program's S3 calls, for all its queues together. A call made
+    inside another one is not counted twice."""
+
+    def __init__(self):
+        self.n, self.sec, self.slowest, self.how = 0, 0.0, 0.0, ''
+        self._lock, self._local = threading.Lock(), threading.local()
+
+    def timed(self, fn, *a, **kw):
+        if getattr(self._local, 'inside', False):
+            return fn(*a, **kw)
+        self._local.inside, t0 = True, time.perf_counter()
+        try:
+            return fn(*a, **kw)
+        finally:
+            sec = time.perf_counter() - t0
+            self._local.inside = False
+            with self._lock:
+                self.n, self.sec, self.slowest = self.n + 1, self.sec + sec, max(self.slowest, sec)
+
+    def line(self):
+        mean = 1000 * self.sec / self.n if self.n else 0.0
+        return (f'{self.n} calls, {self.sec:.1f} s in total, mean {mean:.0f} ms, '
+                f'slowest {1000 * self.slowest:.0f} ms')
+
+    def report(self, how):
+        """Log the way calls go now, and what they cost when the program ends."""
+        self.how = how
+        _say(f'S3 calls go through {how}')
+        atexit.register(lambda: _say(f'{how}: {self.line()}'))
+
+
+STATS = _CallStats()
+
+
+def _timed(fn):
+    @functools.wraps(fn)
+    def call(self, *a, **kw):
+        return STATS.timed(fn, self, *a, **kw)
+    return call
 
 
 def _aws_bin():
@@ -58,7 +121,16 @@ class S3WorkQueue:
             self.s3 = client
             self.aws = None
         elif boto3 is not None:
-            cand = boto3.client('s3')
+            if _pinned():
+                # About the limits the aws command had (15 to 30 s a call), so a call that
+                # hangs cannot hold up the lease heartbeat; boto3's defaults allow minutes.
+                # They limit silence, not the length of a large upload that keeps moving.
+                from botocore.config import Config
+                cand = boto3.client('s3', config=Config(
+                    connect_timeout=15, read_timeout=15,
+                    retries={'mode': 'standard', 'total_max_attempts': 2}))
+            else:
+                cand = boto3.client('s3')
             # Ubuntu 24.04's apt botocore predates S3 conditional writes
             # (IfNoneMatch / IfMatch on PutObject); fall back to aws CLI if missing.
             try:
@@ -79,6 +151,9 @@ class S3WorkQueue:
             self.aws = _aws_bin()
             if not (self.aws and os.path.exists(self.aws)):
                 raise RuntimeError('neither boto3 nor aws CLI available for --s3-queue')
+        if REPORT and client is None and not STATS.how:
+            STATS.report('the aws command' if self.s3 is None else
+                         f'boto3 {boto3.__version__}, ' + ('pinned' if _pinned() else 'from the system'))
 
     # ---- key helpers -----------------------------------------------------
     def _k(self, sub, key):
@@ -89,6 +164,7 @@ class S3WorkQueue:
                            'task': task_key}).encode('utf-8')
 
     # ---- transport -------------------------------------------------------
+    @_timed
     def _list_keys(self, sub):
         """{task_key: last_modified} for sub/, paginated (no 1000-key cap)."""
         pfx = f'{self.prefix}/{sub}/' if self.prefix else f'{sub}/'
@@ -128,6 +204,7 @@ class S3WorkQueue:
                 return out
             token = r.get('NextContinuationToken')
 
+    @_timed
     def _head(self, s3_key):
         """ETag if object exists, else None."""
         if self.s3 is not None:
@@ -146,6 +223,7 @@ class S3WorkQueue:
             raise S3Transient(f'head {s3_key}: timed out') from e
         return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else None
 
+    @_timed
     def _get_json_with_etag(self, s3_key):
         """(json_or_None, etag_or_None) read as one observation, so a
         conditional write can be made against exactly what was read."""
@@ -158,6 +236,7 @@ class S3WorkQueue:
         etag = self._head(s3_key)
         return self._get_json(s3_key), etag
 
+    @_timed
     def _get_json(self, s3_key):
         if self.s3 is not None:
             try:
@@ -178,8 +257,10 @@ class S3WorkQueue:
         except Exception:
             return None
 
+    @_timed
     def _put(self, s3_key, body, if_none_match=False, if_match=None):
-        """Conditional put. Returns True iff written."""
+        """Conditional put. True iff written, False if S3 refused it. A network
+        failure raises S3Transient with boto3; the aws CLI path returns False."""
         if self.s3 is not None:
             kw = {'Bucket': self.bucket, 'Key': s3_key, 'Body': body,
                   'ContentType': 'application/json'}
@@ -192,6 +273,8 @@ class S3WorkQueue:
                 return True
             except ClientError:
                 return False
+            except Exception as e:   # endpoint/read timeouts are not ClientError
+                raise S3Transient(f'put {s3_key}: {e!r}') from e
         tmp = f'/tmp/s3put_{os.getpid()}_{threading.get_ident()}.json'
         with open(tmp, 'wb') as f:
             f.write(body)
@@ -214,6 +297,7 @@ class S3WorkQueue:
             except OSError:
                 pass
 
+    @_timed
     def _delete(self, s3_key):
         if self.s3 is not None:
             try:
@@ -232,6 +316,7 @@ class S3WorkQueue:
     def _blob_key(self, name):
         return f'{self.prefix}/{name}' if self.prefix else name
 
+    @_timed
     def put_blob(self, name, body, content_type='application/octet-stream'):
         """Unconditional write of <prefix>/<name>. Returns True iff written."""
         s3_key = self._blob_key(name)
@@ -263,8 +348,12 @@ class S3WorkQueue:
     def put_blob_once(self, name, body):
         """Create <prefix>/<name> only if it does not exist yet (S3 If-None-Match).
         Returns True iff this call created it."""
-        return self._put(self._blob_key(name), body, if_none_match=True)
+        try:
+            return self._put(self._blob_key(name), body, if_none_match=True)
+        except S3Transient:
+            return False
 
+    @_timed
     def get_blob(self, name):
         """Bytes of <prefix>/<name>, or None if absent/unreadable."""
         s3_key = self._blob_key(name)
@@ -442,7 +531,10 @@ class S3WorkQueue:
         if current and etag and current.get('session') == self._session:
             current['ts'] = 0
             current['session'] = None
-            self._put(claim, json.dumps(current).encode('utf8'), if_match=etag)
+            try:
+                self._put(claim, json.dumps(current).encode('utf8'), if_match=etag)
+            except S3Transient:
+                pass        # the lease runs out by itself; release_all goes on with the others
 
     def release_all(self):
         """Release every claim this session holds (clean shutdown)."""

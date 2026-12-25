@@ -26,6 +26,12 @@ jobs:
         run: pip install -r cluster/requirements.txt
       - name: Run the ${{ matrix.suite }} tests
         run: make test-${{ matrix.suite }}
+      - name: Install the nodes' pinned AWS library and run the work queue through it
+        if: matrix.suite == 'cluster'
+        run: |
+          PISOT_AWS_LIB_DIR="$(python3 cluster/node/aws_lib.py --root "$RUNNER_TEMP/aws_lib")"
+          export PISOT_AWS_LIB_DIR
+          python3 -m unittest cluster.test_aws_lib -v
 
   rust:
     runs-on: ubuntu-latest

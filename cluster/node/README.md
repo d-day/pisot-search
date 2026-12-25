@@ -13,6 +13,7 @@ Behaviour comes from one config file, `/etc/pisot/node.env`
 | `run.sh` | Starts the worker, status feed and cost guard; forwards stop signals; reports how it ended. |
 | `job_loop.py` | Takes jobs from the shared list when `PISOT_JOBS` is set, and starts `run.sh` for each (`docs/JOBS.md`). |
 | `foreign_watch.py` | Watch-only run for a program the harness did not start, found by its systemd unit name: reads, never signals (`docs/TEST_RUNS.md`). |
+| `aws_lib.py`, `aws_lib.txt` | With `PISOT_AWS_LIB=1`: installs the pinned AWS library that the work queue then uses (see "AWS library"). |
 | `strays.py` | Finds searches started by hand, for the stray guard in `run.sh` and `update.sh` (see "Stray guard"). |
 | `wind_down.py` | Grace period before an out-of-work node powers off; sends the notice with the time and cost. |
 | `node_watch.py` | Sidecar: spot interruption and disk-space notices. |
@@ -126,6 +127,31 @@ A failed fetch never stops the node from starting.
 An update is also held while a search is running that the service did not start (see "Stray guard").
 
 Tests: `python3 -m unittest cluster/node/test_update.py -v` (Linux/WSL).
+
+## AWS library
+
+With this setting on, a node talks to S3 from inside the running program.\
+Without it, every work-queue call starts the `aws` command, which took about half a second before any network time where it was measured.
+
+It is off by default.\
+Turn it on with `PISOT_AWS_LIB=1` in `node.env`, then restart the node.
+
+* **Same on every node:** `run.sh` calls `aws_lib.py` at each start.\
+  New nodes and nodes that are already deployed both get the library that way, without root and without a redeploy.
+* **What it installs:** the versions and file hashes in `aws_lib.txt`, about 40 MB, in `aws_lib/` beside the data folder.\
+  The install happens once per version of that list.
+* **What it leaves alone:** the system's Python packages and the `aws` command.\
+  Some steps still use that command, such as the parked marker and program uploads.
+* **If the install fails:** the node logs the reason in `aws_lib.log` in the data folder and uses the `aws` command as before.\
+  It tries again at a later start, at the earliest 10 minutes on.
+* **Try it in a test run first:** `test.sh <node> start ... --set PISOT_TEST_AWS_LIB=1`.\
+  The same run with `=0` gives the numbers to compare with.
+* **Diagnostics:** `run.sh` logs an `aws library:` line at each start.\
+  With the setting written down as 0 or 1, `worker.log` gets an `[s3-queue]` line that says which way calls go, and one at the end with the number of calls and their mean time.
+* **One difference when S3 is down:** if the list of finished cells cannot be read when a worker starts, the worker stops with an error and is started again.\
+  The `aws` command path treats that as an empty list and goes on.
+
+Tests: `cluster/test_aws_lib.py`, and section 9 of `test_run.sh`.
 
 ## Stray guard
 
