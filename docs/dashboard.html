@@ -1823,7 +1823,7 @@ function stagesHtml(s) {
   for (const [k, name] of CHECK_STAGES) {
     const st = s[k];
     if (!st) continue;
-    if (k === 'late') out.push(box('Max budget', n(st.entered), 'LLL ran out', 'hot'));
+    if (k === 'late') out.push(box('Over budget', n(st.entered), 'LLL ran out', 'hot'));
     out.push(box(name, n(st.settled), `settled${stageNum(st.now) ? ` · ${n(st.now)} now` : ''}`));
   }
   if (stageNum(s.found)) out.push(box('Found', n(s.found), 'valid Pisot', 'hot'));

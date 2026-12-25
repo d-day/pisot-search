@@ -14,7 +14,7 @@ itself is not changed:
 
   walk   Astra's walk with the small cap
   lll    LLL and branch-and-bound
-  late   the long walk, for survivors that used up the LLL budget ("max budget")
+  late   the long walk, for survivors that used up the LLL budget ("over budget")
 
 A verifier without those functions (an old one) shows as one stage, 'check'.
 
