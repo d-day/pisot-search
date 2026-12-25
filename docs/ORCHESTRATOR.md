@@ -64,14 +64,14 @@ Without the file it says "not set up".
 
 ## CPU line on the bar
 
-The bar shows a small line of the orchestrator machine's own CPU, in place of the "N parked" words.\
-The count moves to the line's tooltip, and the Nodes list still gives each parked reason.
+The bar shows a small line of the orchestrator machine's own CPU, after the "N/M up" count.\
+On desktop the "N parked" words stay beside it; on a phone they are hidden so the bar fits on one line, and the count is in the line's tooltip.
 
 * **Where it comes from:** `watchdog.py` reads `/proc/stat` once a second, whether or not the relay is on.
 * **In the status file:** `cpu_pct` (latest), `cpu_hist` (the last 120 readings, newest last), `cpu_hist_ms` (when the last one was taken) and `cpu_step_sec`.
 * **In the pulse:** `cpu_pct` only, each second, so the line moves live when the relay is on ([see below](#one-second-pulse-optional-off-by-default)).
 * **Without the relay:** the line shows the last two minutes, and moves every `ORCH_PUBLISH_SEC` (30 s by default, [see below](#status-file-refresh)).
-* **Where there is no `/proc/stat`** (not Linux), or the watchdog is older than this change, the file has no CPU fields and the bar keeps the "N parked" words.
+* **Where there is no `/proc/stat`** (not Linux), or the watchdog is older than this change, the file has no CPU fields and the bar has no line.
 * **Scale:** 0 to at least 20%, so a quiet machine is a low line; the tooltip gives the number and the scale.
 
 ## Status file refresh

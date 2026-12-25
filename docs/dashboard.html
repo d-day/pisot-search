@@ -136,6 +136,7 @@
   .orch-btn:disabled{opacity:.45;cursor:default}
   .orch-btn:disabled:hover{border-color:var(--border)}
   .orch-btn.copied{border-color:var(--green);color:var(--green)}
+  @media(max-width:640px){.orch-parked{display:none}}
   /* On a phone the Nodes button shrinks to a round "?" like the provider chips, so the bar fits on one line. */
   @media(max-width:640px){#orchExpand{width:24px;height:24px;padding:0;border-radius:50%;font-size:0;display:inline-flex;align-items:center;justify-content:center;flex:none}
     #orchExpand:after{content:'?';font-size:.72rem;font-weight:700}}
@@ -3452,13 +3453,13 @@ function renderOrch(o, nodeFeeds) {
   noteOrchCpu(o);
   const parkedNote = parked.length ? `${parked.length} parked: ${parked.map(n => n.name).join(', ')}` : '';
   const sparkHtml = orchSparkSvg(orchCpuPts, parkedNote);
-  // The line stands in for "N parked" (its tooltip says it); without CPU data the words stay.
-  if (parked.length && !sparkHtml) parts.push(`<span class="orch-hold" title="${orchEsc(parked.map(n => `${n.name}: ${n.hold}`).join('\n'))}">${parked.length} parked</span>`);
   if (wdState !== 'running') parts.push(`<span class="orch-alert" title="The watchdog is not running, so nothing restarts preempted nodes">watchdog ${orchEsc(wdState)}</span>`);
   if (alerts.length) parts.push(`<span class="orch-alert" title="${orchEsc(alerts.join('\n'))}">⚠ ${alerts.length} alert${alerts.length > 1 ? 's' : ''}</span>`);
   if (!fresh) parts.push(`<span class="orch-hold">feed ${age != null ? fmtDur(age) : '?'} old</span>`);
   else if (checkStuck) parts.push(`<span class="orch-alert" title="The watchdog is up but its last check was long ago">no check for ${fmtDur(checkAge)}</span>`);
-  const line = parts.join(' · ');
+  // "N parked" always follows the status. Phones hide it (the CPU line and the Nodes list say it), to keep the bar on one line.
+  const parkedHtml = parked.length ? ` <span class="orch-parked">· <span class="orch-hold" title="${orchEsc(parked.map(n => `${n.name}: ${n.hold}`).join('\n'))}">${parked.length} parked</span></span>` : '';
+  const line = parts[0] + parkedHtml + parts.slice(1).map(p => ' · ' + p).join('');
   if (st.innerHTML !== line) st.innerHTML = line;
   if (sparkEl) {
     sparkEl.classList.toggle('hidden', !sparkHtml);
