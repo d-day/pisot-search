@@ -1,9 +1,10 @@
 # Multi-node plan for the t=14 and t=15 exclusions
 
-**Status: stages 0 and 1 have run (2026-12-24). Stage 2 is still a proposal.**\
+**Status: stages 0, 1 and 2 have run (2026-12-24 and 2026-12-25), and the claims check has run on the `t=15` stage 1b results.**\
 "Results so far" below says what ran and what it showed.\
-Every result is computed and unreviewed, and no claim of stage 1 has been checked yet.\
-Every cost and time figure for stage 2 is an estimate, scaled from Python log times and the speedups recorded in the repository.
+Every result is computed and unreviewed.\
+The claims check has not run on `t=14`, on stage 1a or on stage 2.\
+The cost and time figures in the stage descriptions are estimates made before the runs, scaled from Python log times and the speedups recorded in the repository.
 
 ## What this plan is for
 
@@ -38,9 +39,9 @@ This section says where the speedup pays off, so that compute goes only where it
 
 ## Results so far
 
-This section says what the first two stages did on 2026-12-24, so the plan below can be read against facts.\
+This section says what the stages did so far, so the plan below can be read against facts.\
 A "checked certificate" here means the checker accepted it.\
-It does not mean any branch is closed: that needs claims, and the claims of stage 1 are not built yet.
+It does not mean any branch is closed: that needs claims, and only the claims of `t=15` stage 1b are built and checked (see "Stage 2 and the claims check" below).
 
 | Step | Where | Result |
 |---|---|---|
@@ -63,9 +64,39 @@ It does not mean any branch is closed: that needs claims, and the claims of stag
   t=14, case A0, L=7, A_1 = 46 was excluded with one leaf per class in 0.0 seconds, although it was closed before only with the baseline's certificate.\
   Its claim has not been checked.
 * **Open before anything counts:**
-  * the claims, built with `collect.py` and `collect_l2.py` over the merged results, and checked
-  * a review of PR #247 by someone other than its author
+  * the claims of `t=14`, stage 1a and stage 2, built with `collect.py` and `collect_l2.py` and checked
+  * a review of PR #247 by someone other than its author (it was reviewed twice by a fresh reviewer; the fixes are in `cee733f`)
   * ASTRA's review of PR #184
+
+### Stage 2 and the claims check
+
+This section says what stage 2 searched, what the claims check has verified, and what is still unverified.\
+Stage 2 retries the survivors of stage 1 with larger sets of helper polynomials, so it can only add exclusions.\
+The claims check is the step that makes a result count: it builds the claims and checks each one against the certificates.
+
+| Step | Where | Result |
+|---|---|---|
+| Stage 2: first jobs `certsearch-stage2-1` to `-3` | `aws-east1`, `aws-east2`, `gcs-cent1` | all three ended `INCOMPLETE` at the 150-minute cap; 35 of 96 cells finished, 0 failed steps; the check step was skipped |
+| Stage 2b: the 61 unfinished cells, dealt again | `aws-east1`, `aws-east2`, `gcs-cent1` | `certsearch-stage2b-2` passed with its exact re-check; `certsearch-stage2b-1` ended `INCOMPLETE` at the 120-minute cap with 11 cells unfinished; `certsearch-stage2b-3` stopped at 7 of 23 steps when `gcs-cent1` was powered off at about 22:27 UTC, by a cause not found |
+| Stage 2 yield | read-only count on the nodes | about 11.6% of 536 retried survivors closed (62), counted during the first jobs; computed and not checked |
+| Claims check `claims-stage1b-1` | `aws-east1` | passed: 255 claims from 7,896 result files, 0 uncovered; 2,092,309 certificates, 0 failed; Rust engine, all four `certsearch-stage1b-*` sources, `t=15` only |
+
+* **The code of the claims check is PR #258.**\
+  It ran from `runs/claims-1`, which is the head `e924d41` of `feat/certsearch-claims-step`.\
+  The PR is a draft and has been reviewed once by a fresh reviewer.
+* **The report carries two notes for the reviewer.**\
+  4,004 root jobs excluded an `A_1` value with at most one certificate each ("thin exclusions").\
+  5,554 claimed (`A_1`, class) pairs have no result file with a certificate file that excludes them, so they are covered only because the checker found their patterns empty.\
+  The checker accepted both, but a reviewer should look at them.
+* **Not covered by any claims check yet:**
+  * `t=14`, which includes the oddity `t=14 A0 L7 A_1=46`, because the run did not pass `--t 14`
+  * level 2 and the stage 1a results
+  * the stage 2 and 2b results, which may be only on the nodes' disks; whether they are in S3 is not confirmed
+* **About 27 cells were never searched** (11 from `certsearch-stage2b-1` and 16 from `certsearch-stage2b-3`).\
+  Finishing them is not recommended before the claims check covers the stage 2 results.
+* **Spend for stage 2 and 2b was about $7 over three nodes.**\
+  The claims check cost well under $0.50 on `aws-east1`.\
+  All four cloud nodes are stopped.
 
 ### Things learned about the machines
 
