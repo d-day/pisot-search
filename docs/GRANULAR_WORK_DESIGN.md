@@ -32,7 +32,8 @@ Written 2026-12-21 from the t=12..13 run; this note was added afterwards.
 * **Measured on a node in the table's region** (`aws-east1`, job `dynamo-latency-1`, PR #307):
   3.9 ms per write and 2.8 ms per read, with no throttling in 180 writes.
   The laptop in Egypt needs about 190 ms per record, so most of that cost looks like distance (inferred, not separately measured).
-* **The table allows 25 writes per second for the whole fleet** (the always-free size), and no test has shown that this is enough.
+* **The table allows 25 write units per second for the whole fleet** (the always-free size), and no test has shown that this is enough.
+  A write unit pays for 1 KB of one item, so that is about 25 KB of records per second, not 25 pieces per second.
   The probe's 253 to 418 writes per second were short bursts on an idle table, not a sustained rate.
   Section 3.0.1 says what is and is not known.
   Sections 3.2, 3.3 and 3.7 below were written for S3 and are read with the notes in section 3.0.
@@ -185,11 +186,11 @@ The design is the same; only where the records live changed.
 * **Nodes cannot delete items.**
   Records are write-once, so a test run's items stay in the table.
 * **Request volume is bounded by the table, not by price.**
-  The table allows 25 writes per second for the whole fleet, shared by every node.
-  With one write per finished piece that is about 25 finished pieces per second, if the limit holds over time (section 3.0.1).
+  The table allows 25 write units per second for the whole fleet, shared by every node.
+  A write unit pays for 1 KB of one item, so a record with 30 KB of data costs 30 units (section 3.0.1).
   The writers slow down when the table pushes back.
 
-### 3.0.1 Is 25 writes per second enough?
+### 3.0.1 Are 25 write units per second enough?
 
 This section says what we know about the table's limit and what we do not.
 It matters because a throttled table slows the mirror today and would slow the search itself once the search runs through it.
@@ -197,19 +198,25 @@ The open question is issue #312.
 
 **Known**
 * The table `pisot-pieces` is set to 25 write units and 25 read units, the always-free amount.
-* A finished piece is one write of at most 1 KB, which costs one write unit.
+* A finished piece is one write.
+* DynamoDB charges one write unit for each 1 KB of the item written, rounded up.
+  A record with 30 KB of inline data costs 30 units, and one at the 400 KiB limit costs about 400.
+* So 25 units per second is about 25 KB of records per second.
+  It is not 25 pieces per second unless every record is under 1 KB.
 * Every node and every test run shares the one table.
-* From a node next to the table a write takes about 4 ms.
+* From a node next to the table a write of a 1 KB item takes about 4 ms.
 
 **Measured, but not a sustained rate**
 * A probe of 60 writes finished in 0.24 s on one writer (253 per second) and 0.14 s on eight (418 per second).
 * An idle table may spend saved-up capacity, for a short time, above its set rate.
+* The probe wrote 1 KB items only, and the laptop test wrote small records (its whole run folder is 256 KB), so neither tried a large record.
 * So these numbers show the code is fast, not that the table can carry that rate.
 
 **Not known**
 * The real piece rate of t=14 and t=15 cells on cloud nodes.
 * How many nodes write at once.
-* How long the table keeps giving more than 25 writes per second under a steady load.
+* How big a finished-piece record is for t=13 and t=14 pieces (their data files are compressed lists of Q lines and survivors).
+* How long the table keeps giving more than 25 write units per second under a steady load.
 
 **A rough ceiling, not a measurement**
 * Pieces per second is at most about cores divided by piece timeout, if most pieces run to the timeout.
