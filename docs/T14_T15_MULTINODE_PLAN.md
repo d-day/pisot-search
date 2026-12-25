@@ -3,7 +3,7 @@
 **Status: stages 0, 1 and 2 have run (2026-12-24 and 2026-12-25), and the claims check has run on the `t=15` stage 1b results.**\
 "Results so far" below says what ran and what it showed.\
 Every result is computed and unreviewed.\
-The claims check has not run on `t=14`, on stage 1a or on stage 2.\
+The claims check was refused on `t=14` (one run, nothing checked), and has not run on stage 1a or on stage 2.\
 The cost and time figures in the stage descriptions are estimates made before the runs, scaled from Python log times and the speedups recorded in the repository.
 
 ## What this plan is for
@@ -80,7 +80,15 @@ The claims check is the step that makes a result count: it builds the claims and
 | Stage 2b: the 61 unfinished cells, dealt again | `aws-east1`, `aws-east2`, `gcs-cent1` | `certsearch-stage2b-2` passed with its exact re-check; `certsearch-stage2b-1` ended `INCOMPLETE` at the 120-minute cap with 11 cells unfinished; `certsearch-stage2b-3` stopped at 7 of 23 steps when `gcs-cent1` was powered off at about 22:27 UTC, by a cause not found |
 | Stage 2 yield | read-only count on the nodes | about 11.6% of 536 retried survivors closed (62), counted during the first jobs; computed and not checked |
 | Claims check `claims-stage1b-1` | `aws-east1` | passed: 255 claims from 7,896 result files, 0 uncovered; 2,092,309 certificates, 0 failed; Rust engine, all four `certsearch-stage1b-*` sources, `t=15` only |
+| Claims check `claims-t14-1` | `aws-east1` | refused at its first step with status 3: two different files named `l2_t14_A0_L4_m0_c10_23.jsonl`, one from `certsearch-stage1a-1` and one from `certsearch-fin-1_fin_results`; nothing was checked; started 3 times, then given up |
 
+* **"Given up after 3 crashes" in the job list is the same `INCOMPLETE` ending.**\
+  A sweep that ends `INCOMPLETE` exits with status 4, and the job loop counts any exit that is not 0 as a crash.\
+  `certsearch-stage2-1` ended `INCOMPLETE` on its first start, at the 150-minute cap, then was started again 3 times.\
+  Each restart ended `INCOMPLETE` within about a minute with the same 35 steps and 0 failed, and the node then gave the job up.\
+  `certsearch-stage2b-1` did the same: 4 starts, last status 4, 24 steps, 0 failed.\
+  Read from the jobs' `program.json` and `program.log` in S3 on 2026-12-25.\
+  Nothing crashed, but the restarts did no new work.
 * **The code of the claims check is PR #258.**\
   It ran from `runs/claims-1`, which is the head `e924d41` of `feat/certsearch-claims-step`.\
   The PR is a draft and has been reviewed once by a fresh reviewer.
@@ -89,7 +97,7 @@ The claims check is the step that makes a result count: it builds the claims and
   5,554 claimed (`A_1`, class) pairs have no result file with a certificate file that excludes them, so they are covered only because the checker found their patterns empty.\
   The checker accepted both, but a reviewer should look at them.
 * **Not covered by any claims check yet:**
-  * `t=14`, which includes the oddity `t=14 A0 L7 A_1=46`, because the run did not pass `--t 14`
+  * `t=14`, which includes the oddity `t=14 A0 L7 A_1=46`: the `t=15` run did not pass `--t 14`, and `claims-t14-1` was refused (see the table)
   * level 2 and the stage 1a results
   * the stage 2 and 2b results, which may be only on the nodes' disks; whether they are in S3 is not confirmed
 * **About 27 cells were never searched** (11 from `certsearch-stage2b-1` and 16 from `certsearch-stage2b-3`).\
@@ -312,7 +320,6 @@ Stages 0 and 1 do not depend on it.
 
 * live node state beyond "stopped" for the three AWS nodes
 * the live settings of the Oracle nodes and of the Google node; only the `aws-east2` and `gcs-cent1` cluster files were read, on 2026-12-25
-* why `job.py list` shows `certsearch-stage2-1`, `certsearch-stage2b-1` and `claims-t14-1` as given up by `aws-east1` after 3 crashes, when this plan says the first two ended `INCOMPLETE` at their caps
 * the Rust source and the mathematics
 * every cost and time figure, which is an estimate
 * whether `test.sh` accepts a node that has `PISOT_JOBS` set
