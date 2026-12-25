@@ -858,7 +858,7 @@ const STEPS = [
     enter() { sweepMarkup(); sweepReset(); $('legend').innerHTML = '<span><span class="sw q done"></span>searched</span><span><span class="sw q run"></span>being searched</span><span><span class="sw q" style="background:var(--blank)"></span>not yet</span>';
      if (INIT.end) sweepJump(); },
     leave() { if (state.sweep) state.sweep.paused = true; } },
-  { name: 'AI at work', panel: 'pGrid',
+  { name: 'AI at work', panel: 'pGrid', nextLabel: 'Show me the advances',
     text: () => `<div class="kicker">Step 5 of 7</div><h2>AI assistants cut the grid down</h2>` +
       P('Mathematics can prove that a whole block of squares holds nothing, so nobody has to search it. Such a block is an <b>exclusion</b>.') +
       P('Watch the grid close, oldest first. Each colour is whoever found it.') +
@@ -893,7 +893,7 @@ function enter(i) {
 // On the sweep step the first press of Next starts the search; once it has started, Next moves on.
 const nextStartsSearch = () => !!(STEPS[state.step] && STEPS[state.step].startsSearch && state.sweep && !state.sweep.started);
 function refreshNext() {
-  $('next').textContent = state.step === STEPS.length - 1 ? 'Start over ↺' : nextStartsSearch() ? 'Next (start the search)' : 'Next →';
+  $('next').textContent = state.step === STEPS.length - 1 ? 'Start over ↺' : nextStartsSearch() ? 'Next (start the search)' : STEPS[state.step].nextLabel ? STEPS[state.step].nextLabel + ' →' : 'Next →';
 }
 function go(i, fromHash) {
   i = Math.max(0, Math.min(STEPS.length - 1, i));
