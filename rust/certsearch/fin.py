@@ -152,13 +152,22 @@ def on_stop(signum, _frame):
     os._exit(128 + signum)
 
 
-def run_logged(cmd, env, budget_min=None):
-    """Run cmd in a process group of its own, echo its output as it comes and keep it.  After budget_min minutes the group
-    is stopped (stop_group).  Whatever the end, the group is empty when this returns.  Returns (exit code, text, timed out)."""
+def unblock_stop_signals():
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM, signal.SIGINT})
+
+
+def run_logged(cmd, env, budget_min=None, watchdog=None, echo=True):
+    """Run cmd in a process group of its own, echo its output as it comes (unless echo is False) and keep it.  After
+    budget_min minutes the group is stopped (stop_group).  watchdog, if given, is called every watchdog.poll seconds with
+    (process, output lines so far); a true value it returns stops the group the same way (the caller's watchdog keeps the
+    reason).  Whatever the end, the group is empty when this returns.  Returns (exit code, text, timed out or stopped)."""
     kw = {'start_new_session': True} if os.name == 'posix' else {}
     masked = os.name == 'posix' and threading.current_thread() is threading.main_thread()
     if masked:                                # a stop that arrives between starting the command and noting it would orphan its tree
         signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
+        # A child inherits the blocked mask, and exec keeps it: the command and its workers would ignore SIGTERM (stop_group
+        # then needs its SIGKILL, and multiprocessing.Pool.terminate, which sends SIGTERM, can wait forever). Unblock in the child.
+        kw['preexec_fn'] = unblock_stop_signals
     try:
         p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', **kw)
         CURRENT.append(p)
@@ -170,15 +179,29 @@ def run_logged(cmd, env, budget_min=None):
     def pump():
         for line in p.stdout:
             chunks.append(line)
-            sys.stdout.write(line)
-            sys.stdout.flush()
+            if echo:
+                sys.stdout.write(line)
+                sys.stdout.flush()
     th = threading.Thread(target=pump, daemon=True)
     th.start()
     timed_out = False
-    try:
-        p.wait(timeout=None if budget_min is None else max(0.0, budget_min) * 60)
-    except subprocess.TimeoutExpired:
-        timed_out = True
+    limit = None if budget_min is None else max(0.0, budget_min) * 60
+    if watchdog is None:
+        try:
+            p.wait(timeout=limit)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+    else:
+        end = None if limit is None else time.time() + limit
+        while True:
+            try:
+                p.wait(timeout=watchdog.poll if end is None else max(0.0, min(watchdog.poll, end - time.time())))
+                break
+            except subprocess.TimeoutExpired:
+                if (end is not None and time.time() >= end) or watchdog(p, chunks):
+                    timed_out = True
+                    break
+    if timed_out:
         stop_group(p)
         p.wait()
     if os.name == 'posix' and group_alive(p.pid):
