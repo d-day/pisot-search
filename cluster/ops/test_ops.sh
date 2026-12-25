@@ -16,6 +16,7 @@ echo "aws \$*" >> "$LOG"
 st() { cat "$T/state"; }
 case "\$*" in
   *"s3 cp - "*) cat > "$T/parked_body" ;;
+  *"s3 cp s3://"*"/up/"*) cat "$T/up_body" 2>/dev/null || exit 1 ;;
   *"get-parameter"*) echo ami-test ;;
   *"describe-spot-price-history"*) echo "0.40 us-east-1a" ;;
   *"run-instances"*) echo running > "$T/state"; echo i-test ;;
@@ -602,5 +603,36 @@ TRACE="$T/start_trace.jsonl"; rm -f "$TRACE"
 echo stopped > "$T/state"; reset
 PISOT_START_TRACE="$TRACE" ops start.sh t-aws >/dev/null
 check "PISOT_START_TRACE records wait_state, ssh, service" bash -c "grep -q '\"phase\":\"wait_state_running\"' '$TRACE' && grep -q '\"phase\":\"wait_ssh\"' '$TRACE' && grep -q '\"phase\":\"wait_service\"' '$TRACE'"
+
+# --- START_WAIT=node: confirm a start from the node's own up signal ---
+now_s() { date -u +%s; }
+up_json() { printf '{"cluster":"t-aws","boot_id":"%s","up_ts":%s,"commit":"%s"}\n' "$1" "$2" "$3" > "$T/up_body"; }
+rm -f "$T/up_body"
+echo stopped > "$T/state"; reset; out="$(ops start.sh t-aws)"
+check "default start still confirms over ssh"        bash -c "grep -q '^ssh ' '$LOG' && ! grep -q 'up/t-aws.json' '$LOG'"
+up_json bootfresh1234 "$(( $(now_s) + 3 ))" fresh77
+echo stopped > "$T/state"; reset; out="$(START_WAIT=node ops start.sh t-aws)"
+check "node signal: start succeeds"                  grep -q 't-aws: working (node signal: commit fresh77, boot bootfres)' <<<"$out"
+check "node signal: reads the up object"             logged 'aws s3 cp s3://bucket/up/t-aws.json -'
+check "node signal: no ssh call at all"              not_logged '^ssh '
+check "node signal: no journalctl call"              not_logged 'journalctl'
+up_json bootold0000 "$(( $(now_s) - 3600 ))" old1234
+echo stopped > "$T/state"; reset; out="$(START_WAIT=node START_NODE_WAIT=2 ops start.sh t-aws)"
+check "stale signal (older boot) is not accepted"    bash -c "! grep -q 'node signal:' <<<'$out'"
+check "stale signal falls back to ssh"               bash -c "grep -q '^ssh ' '$LOG' && grep -q 't-aws: working' <<<'$out'"
+check "fallback warns why"                           grep -q 'no fresh up signal' <<<"$out"
+rm -f "$T/up_body"
+echo stopped > "$T/state"; reset; out="$(START_WAIT=node START_NODE_WAIT=2 ops start.sh t-aws)"
+check "missing signal falls back to ssh"             bash -c "grep -q '^ssh ' '$LOG' && grep -q 't-aws: working' <<<'$out'"
+up_json bootfresh1234 "$(( $(now_s) + 3 ))" fresh77
+echo running > "$T/state"; reset; out="$(START_WAIT=node ops start.sh t-aws)"
+check "already running: no signal wait"              grep -q 'already running' <<<"$out"
+sed '/PISOT_STATUS_S3_URI/d' "$T/ops/clusters/t-aws.env" > "$T/ops/clusters/t-nouri.env"
+echo stopped > "$T/state"; reset; out="$(START_WAIT=node ops start.sh t-nouri)"
+check "no status URI falls back to ssh"              bash -c "grep -q '^ssh ' '$LOG' && ! grep -q 'up/' '$LOG'"
+rm -f "$T/ops/clusters/t-nouri.env"
+TRACE="$T/node_trace.jsonl"; rm -f "$TRACE"; echo stopped > "$T/state"; reset
+START_WAIT=node PISOT_START_TRACE="$TRACE" ops start.sh t-aws >/dev/null
+check "trace records wait_node_signal"               grep -q '"phase":"wait_node_signal".*polls=1,ok' "$TRACE"
 
 echo; echo "passed $PASS, failed $FAIL"; [ "$FAIL" = 0 ]

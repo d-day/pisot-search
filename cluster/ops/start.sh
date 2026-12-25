@@ -8,17 +8,26 @@ set -uo pipefail
 usage() { sed -n '2,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 do_start() {
-  local st; st="$(node_state)"
+  local st t0=""; st="$(node_state)"
   [ "$st" = none ] || unpark_node   # wanted on again: the watchdog may restart it after a preemption
   case "$st" in
     none)    die "$CLUSTER: no node found (deploy it first: deploy.sh $CLUSTER)" ;;
     running) say "$CLUSTER: already running"; return 0 ;;
     pending) say "$CLUSTER: already starting" ;;
-    stopping) say "$CLUSTER: still stopping; waiting"; wait_state stopped 300 || die "$CLUSTER: did not reach stopped"; node_start ;;
-    stopped) say "$CLUSTER: starting"; node_start ;;
+    stopping) say "$CLUSTER: still stopping; waiting"; wait_state stopped 300 || die "$CLUSTER: did not reach stopped"; t0="$(date -u +%s)"; node_start ;;
+    stopped) say "$CLUSTER: starting"; t0="$(date -u +%s)"; node_start ;;
     *) die "$CLUSTER: unexpected state '$st'" ;;
   esac
   [ "$NO_WAIT" = 1 ] && return 0
+  # START_WAIT=node: trust the node's own "up" signal for this boot instead of SSH. Only when
+  # this script issued the start (t0 set); a node found already starting may carry an older signal.
+  if [ "$START_WAIT" = node ]; then
+    if [ -z "$t0" ]; then say "$CLUSTER: START_WAIT=node needs a start issued here; checking over SSH"
+    elif wait_node_signal "$t0"; then
+      say "$CLUSTER: working (node signal: commit ${NODE_UP_COMMIT:-unknown}, boot ${NODE_UP_BOOT:0:8})"; return 0
+    else warn "$CLUSTER: no fresh up signal from the node within ${START_NODE_WAIT}s (or no PISOT_STATUS_S3_URI); checking over SSH"
+    fi
+  fi
   wait_state running 300 || die "$CLUSTER: did not reach running"
   wait_ssh || die "$CLUSTER: running but SSH did not come up in ${SSH_WAIT}s"
   wait_service 900 || die "$CLUSTER: service pisot-node is not active (check: journalctl -u pisot-node)"

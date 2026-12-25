@@ -256,6 +256,22 @@ fi
 
 COMMIT=$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null)
 
+# Tell the laptop this boot is up: one tiny object, s3://<bucket>/up/<node>.json, written
+# once per boot, in the background, best effort (like park_self). ops/start.sh with
+# START_WAIT=node reads it instead of probing over SSH. PISOT_UP_MARKER=0 turns it off.
+up_marker() {
+  [ "${PISOT_UP_MARKER:-1}" = 0 ] && return 0
+  case "${PISOT_STATUS_S3_URI:-}" in s3://*) ;; *) return 0 ;; esac
+  local b="${PISOT_STATUS_S3_URI#s3://}" boot; b="${b%%/*}"
+  boot="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo noboot)"
+  [ "$(cat "$DATA/up_marked" 2>/dev/null)" = "$boot" ] && { startup_log up_marker "$(_now_ms)" cached; return 0; }
+  ( printf '{"cluster":"%s","boot_id":"%s","up_ts":%s,"commit":"%s"}\n' "$NAME" "$boot" "$(date -u +%s)" "$COMMIT" \
+      | timeout 10 aws s3 cp - "s3://$b/up/$NAME.json" --content-type application/json --only-show-errors >/dev/null 2>&1 \
+      && echo "$boot" > "$DATA/up_marked" ) &
+  startup_log up_marker "$(_now_ms)" queued
+}
+up_marker
+
 # Power-on self-test (PISOT_POST=fast|long|off; fast for proof nodes, off for a node
 # started for a test run, unless node.env says otherwise): once per boot and code
 # version, before any other work. It is this same script as a private one-node test

@@ -14,6 +14,9 @@ _POLL_EXPLICIT="${POLL+1}"
 POLL="${POLL:-5}"
 START_POLL="${START_POLL:-$([ -n "$_POLL_EXPLICIT" ] && echo "$POLL" || echo 2)}"
 SSH_PROBE_TIMEOUT="${SSH_PROBE_TIMEOUT:-5}"
+START_WAIT="${START_WAIT:-ssh}"        # ssh (default) | node: confirm start.sh from the node's own up signal
+START_NODE_WAIT="${START_NODE_WAIT:-90}"   # seconds to wait for that signal before falling back to SSH
+START_NODE_SKEW="${START_NODE_SKEW:-5}"    # seconds of clock difference between laptop and node to forgive
 SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
           -o ServerAliveInterval=15 -o LogLevel=ERROR)
 
@@ -433,6 +436,39 @@ drain_node() {  # drain_node patient|short
       || warn "$CLUSTER: patient drain did not finish in ${DRAIN_WAIT}s; falling back to a normal stop"
   fi
   node_ssh "$SYSTEMCTL stop pisot-node" || warn "$CLUSTER: could not confirm the service stopped"
+}
+
+# Alternative to wait_ssh + wait_service + show_update_line (START_WAIT=node): wait until
+# the node says itself that it is up on a boot that began after this start command. The
+# node (run.sh) writes s3://<bucket>/up/<node>.json with its boot id, time and commit. No
+# SSH needed. Returns 0 on a fresh signal (NODE_UP_COMMIT / NODE_UP_BOOT set), 1 on
+# timeout, 2 when there is no PISOT_STATUS_S3_URI. The caller then falls back to SSH.
+node_up_uri() {
+  local u="${PISOT_STATUS_S3_URI:-}"; [ -n "$u" ] || return 1
+  u="${u#s3://}"; echo "s3://${u%%/*}/up/${PISOT_NODE_NAME:-$CLUSTER}.json"
+}
+wait_node_signal() {  # wait_node_signal START_EPOCH [secs]
+  [ "$DRY_RUN" = 1 ] && return 0
+  local t0="$1" secs="${2:-$START_NODE_WAIT}" u body ts end _t0 _polls=0 _stale=0
+  u="$(node_up_uri)" || return 2
+  _t0="$(_trace_now_ms)"; end=$(( SECONDS + secs )); NODE_UP_COMMIT=""; NODE_UP_BOOT=""
+  while [ "$SECONDS" -lt "$end" ]; do
+    _polls=$((_polls + 1))
+    body="$(aws s3 cp "$u" - --only-show-errors 2>/dev/null)" || body=""
+    if [ -n "$body" ]; then
+      ts="$(sed -n 's/.*"up_ts": *\([0-9][0-9]*\).*/\1/p' <<<"$body" | head -n 1)"
+      if [ -n "$ts" ] && [ "$ts" -ge $(( t0 - START_NODE_SKEW )) ]; then
+        NODE_UP_COMMIT="$(sed -n 's/.*"commit": *"\([^"]*\)".*/\1/p' <<<"$body" | head -n 1)"
+        NODE_UP_BOOT="$(sed -n 's/.*"boot_id": *"\([^"]*\)".*/\1/p' <<<"$body" | head -n 1)"
+        _trace_event wait_node_signal "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,ok,boot=${NODE_UP_BOOT:0:8},commit=$NODE_UP_COMMIT"
+        return 0
+      fi
+      _stale=$((_stale + 1))
+    fi
+    sleep "$START_POLL"
+  done
+  _trace_event wait_node_signal "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,timeout,stale_seen=$_stale"
+  return 1
 }
 
 show_update_line() {
