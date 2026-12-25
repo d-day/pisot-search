@@ -251,6 +251,9 @@ class Limits(unittest.TestCase):
             res = ds.run_plan(fake, 'r1', ds.parse_plan(plan), 2, 4, 50, 30, 0.2)
             self.assertLessEqual(fake.charged, 50, plan)                  # the cap holds although a third of the replies lie
             self.assertIn('--max-units', res['stopped'], plan)
+            self.assertLessEqual(res['budget_used'], 50, plan)
+            self.assertGreaterEqual(res['budget_used'], fake.charged, plan)   # the upper bound covers what the table took
+            self.assertGreaterEqual(res['budget_used'], res['total_units'], plan)
 
     def test_a_failing_progress_file_stops_the_writers(self):
         fake = UnitTable(rate=10 ** 6, burst=10 ** 6)
