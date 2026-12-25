@@ -1,7 +1,8 @@
 # Cluster scripts (local use)
 
 Bash scripts you run from your own machine (WSL or Linux with `aws` / `gcloud` / `oci` signed in) to
-manage the compute nodes. One **cluster file** per node under `clusters/` says where it lives
+manage the compute nodes.\
+One **cluster file** per node under `clusters/` says where it lives
 and what it runs.
 
 ```
@@ -16,50 +17,69 @@ cp clusters/aws-east2.env.example clusters/aws-east2.env    # then fill it in
 ```
 
 Common options: `--yes` (no prompts), `--dry-run` (print the mutating commands, run nothing),
-`--no-wait`. `stop`, `start`, `update` also accept several clusters or `all` (needs `--yes`;
-output is prefixed `[name]`). `deploy` and `teardown` take exactly one cluster, so you choose
+`--no-wait`.\
+`stop`, `start`, `update` also accept several clusters or `all` (needs `--yes`;
+output is prefixed `[name]`).\
+`deploy` and `teardown` take exactly one cluster, so you choose
 where money is spent and what is deleted.
 
 | Script | Does | Notes |
 |---|---|---|
 | `deploy.sh` | Creates the machine; first boot installs the agent from the repo at `PISOT_REF`. | Refuses if the node exists. |
-| `stop.sh [--now]` | `SIGUSR1` patient drain (up to 210s), stop service, power off. `--now` = 30s drain like a preemption. | If SSH is unreachable, the cloud stop still shuts down gracefully. |
+| `stop.sh [--now]` | `SIGUSR1` patient drain (up to 210s), stop service, power off.<br>`--now` = 30s drain like a preemption. | If SSH is unreachable, the cloud stop still shuts down gracefully. |
 | `start.sh` | Powers on, waits until the service is active, shows the `[update]` result. | |
-| `update.sh [--check\|--force]` | Running node: drain and restart so the safe updater runs. Stopped node: updates at next start. | `--check` only reports. `--force` restarts in-flight tasks. |
-| `test.sh <cluster> start\|wait\|end` | Test run on this machine's node or a held cloud node ([docs/TEST_RUNS.md](../../docs/TEST_RUNS.md)). | Leaves `node.env` alone. A cloud node stays on `--keep` minutes after a run. |
+| `update.sh [--check\|--force]` | Running node: drain and restart so the safe updater runs.<br>Stopped node: updates at next start. | `--check` only reports.<br>`--force` restarts in-flight tasks. |
+| `test.sh <cluster> start\|wait\|end` | Test run on this machine's node or a held cloud node ([docs/TEST_RUNS.md](../../docs/TEST_RUNS.md)). | Leaves `node.env` alone.<br>A cloud node stays on `--keep` minutes after a run. |
+| `job.py list\|start\|stop\|wait\|results` | Work for the nodes that take jobs, of every kind `test.sh` has and more ([docs/JOBS.md](../../docs/JOBS.md)). | Reads and writes the job list in S3, not the node.<br>Starts no machine unless you add `--wake`. |
 | `teardown.sh [--no-archive]` | Typed confirmation; drains; copies `data/` to `$ARCHIVE_DIR` (default `~/pisot-archives`) with a verified sha256; then deletes. | AWS also cancels the persistent Spot request. |
 
 ## Providers
 
+The scripts work with several kinds of machine, chosen in the cluster file.
+
 * `PROVIDER=aws`: persistent Spot instance, stop on interruption, found by tag `pisot-cluster=<name>`
-  (or set `AWS_NODE_ID` to manage an existing machine). SSH as `ubuntu` with `AWS_SSH_KEY`.
-* `PROVIDER=gcp`: Spot instance, stop on preemption. SSH via `gcloud compute ssh`.
-* `PROVIDER=oci`: Oracle Cloud. Setup, sizes and prices are in [docs/ORACLE.md](../../docs/ORACLE.md).
+  (or set `AWS_NODE_ID` to manage an existing machine).\
+  SSH as `ubuntu` with `AWS_SSH_KEY`.
+* `PROVIDER=gcp`: Spot instance, stop on preemption.\
+  SSH via `gcloud compute ssh`.
+* `PROVIDER=oci`: Oracle Cloud.\
+  Setup, sizes and prices are in [docs/ORACLE.md](../../docs/ORACLE.md).
   * **Shape:** any; Flex shapes also take `OCI_OCPUS` and `OCI_MEMORY_GB`.
-  * **Market:** on demand by default. `OCI_PREEMPTIBLE=1` halves the price, but a reclaimed node is
+  * **Market:** on demand by default.\
+    `OCI_PREEMPTIBLE=1` halves the price, but a reclaimed node is
     deleted, so it needs `PISOT_S3_QUEUE`.
-  * **Finding it:** by display name (default `pisot-<cluster>`), or set `OCI_NODE_ID`. SSH as
+  * **Finding it:** by display name (default `pisot-<cluster>`), or set `OCI_NODE_ID`.\
+    SSH as
     `ubuntu` with `OCI_SSH_KEY`.
   * **Arm shapes (A1, A2, A4):** test runs only until the parity test passes.
 * `PROVIDER=local`: this machine, as a user-level systemd service under `~/.pisot`.
   * **Safe by default:** no sudo, no cost, and it never powers the machine off.
   * **No autostart:** it does not start when WSL or the PC boots; `LOCAL_AUTOSTART=1` in the
-    cluster file turns that on. Needs `systemd=true` in WSL.
+    cluster file turns that on.\
+    Needs `systemd=true` in WSL.
   * **Stopping:** "stop" stops the service, so shutting WSL down also stops it (cleanly, within the drain time).
   * **Load:** lowest CPU and disk priority, a quarter of the cores unless `PISOT_WORKERS` says otherwise.
   * **Dashboard:** with `PISOT_STATUS_S3_URI` set to `status_local_pc.json` in the status bucket, it
-    shows as `LOCAL`. A node deployed without that line needs it added to `~/.pisot/node.env` too.
+    shows as `LOCAL`.\
+    A node deployed without that line needs it added to `~/.pisot/node.env` too.
 
 Every `PISOT_*` line in a cluster file is written to the node's `node.env`
-(values must be plain: no spaces or quotes). See `../node/node.env.example` for what each means.
+(values must be plain: no spaces or quotes).\
+See `../node/node.env.example` for what each means.
 
 ## Safety
 
-* `clusters/*.env` is gitignored: it holds account ids, bucket names and key paths. Never commit
+These points keep private details out of git and stop surprise costs.
+
+* `clusters/*.env` is gitignored: it holds account ids, bucket names and key paths.\
+  Never commit
   it; only `*.env.example` files (placeholders) are tracked.
-* Nothing here runs by itself. `deploy` and `teardown` always ask unless you pass `--yes`.
+* Nothing here runs by itself.\
+  `deploy` and `teardown` always ask unless you pass `--yes`.
 
 ## Tests
+
+The scripts can be tested without any cloud account or cost.
 
 `bash test_ops.sh` runs everything against stub `aws`/`gcloud`/`oci`/`ssh`/`systemctl` programs: no
 account, no machine, no cost.

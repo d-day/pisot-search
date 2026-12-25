@@ -1,5 +1,7 @@
 # Claim group 1 verification: degree-dependent L caps
 
+> **Cleanup note.** `lp2.py`, `weaker_caps.py` and `lpS.py` are kept here. `energy.py`, `joint.py` and `lp_explore.py`, which this report also names, were removed in the dead-code cleanup; they are in git tag `archive-2026-12`.
+
 ## Verdict summary
 
 **All nine claimed caps are UNPROVEN AS STATED.** The handoff gives no

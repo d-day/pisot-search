@@ -46,14 +46,15 @@ def test_local_node():
             dict(cloud, now=NOW, local=run(finished_ts=NOW // 1000 - 31)),
             later(60000), dict(later(60000), local=pc),
             {'now': NOW, 'gcp': pc, 'local': pc})
+        both_nps = (tr.render(dict(cloud, now=NOW, local=pc, spark='nps')) or [None])[0]   # its throughput line
     if pages is None:
         return
     without, both, alone, nothing, just_done, stopped, finished, off, silent, shared = pages
 
-    # No run going on it: exactly the page without it. The LOC column always
-    # stands, dimmed; its pill, legends and markers do not. (The idle card's
-    # own text is left out of the comparison.)
-    assert without['local'] == {'cardLocal': True, 'pillLocal': False, 'legLocalItem': False,
+    # No run going on it: exactly the page without it. The LOC column and the
+    # LOCAL pill (the fifth on the feed row) always stand, dimmed; its legends
+    # and markers do not. (The idle card's own text is left out of the comparison.)
+    assert without['local'] == {'cardLocal': True, 'pillLocal': True,
                                 'heatLegLocal': False}, without['local']
     for name, page, plain in (('stopped', stopped, without), ('finished', finished, without),
                               ('silent', silent, off)):
@@ -61,19 +62,21 @@ def test_local_node():
                     status=dict(plain['status'], local=page['status']['local']))
         assert page == same, name
     assert all(just_done['local'].values()), 'stays for the 30 s its finished row does'
-    assert 'LOCAL' not in without['status']['host']
-    assert 'a78bfa' not in without['spark'] and 'a78bfa' in both['spark']
+    # The sparkline legend always lists the PC; it reads off until a run is going on it.
+    assert without['leg'][-1] == 'pc' and both['leg'][-1] == 'pc 50%', (without['leg'], both['leg'])
+    assert 'a78bfa' not in without['spark'] and 'a78bfa' in both_nps['spark']
 
     # Live: its card, color, tag and test row.
     assert all(both['local'].values()), both['local']
     card = both['localCard']
-    assert card['Host'] == '1 of 1 running (2 vCPUs)' and card['Nps'] == '0.40M/s', card
+    assert card['Host'] == '1/1 up (2 vCPUs)' and card['Nps'] == '0.40M/s', card
     assert card['Cost'] == '$0.00' and 'PC 2c 50%' in card['NodesRow'], card
     assert both['status']['local'].startswith('LOCAL: LIVE'), both['status']
     row = tr._rows(both, True)[11]
     assert row['title'].startswith(f'test run {RUN} · t=11: 1/{len(cells)} tasks'), row
     assert tr._quad(row, cells[0]) == 'done' and tr._quad(row, cells[1]) == 'active-local', row
-    assert row['markers'] == 5, row
+    # lit for the nodes in this run only (the PC), though GCP and AWS-E1 are live in production
+    assert row['lit'] == 1, row
     (box,) = both['boxes']
     assert box['color'] == '#a78bfa', box['color']      # row, tag and box: the PC's violet
     assert shared['boxes'][0]['color'] == '#22d3ee'     # with a cloud node: a test color

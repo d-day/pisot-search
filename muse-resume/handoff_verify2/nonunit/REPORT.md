@@ -1,5 +1,7 @@
 # Verification of handoff claim groups 2+3 (non-units, |c0| >= 2)
 
+> **Cleanup note.** `verify.py`, named below, was removed in the dead-code cleanup. It is in git tag `archive-2026-12`.
+
 Setup: P(z) = z^d + 2z^{d-1} + ... + c1 z + c0 in Z[z], trace -2, beta > 1 real,
 all other roots |r| < 1, d <= 37. P*(z) = z^d P(1/z) = c0 z^d + c1 z^{d-1} + ... + 2z + 1.
 S = P* + P, T = P* - P. Checks reproduced by `verify.py` (symbolic d=3..9,

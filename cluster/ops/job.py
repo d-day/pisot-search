@@ -5,10 +5,24 @@
   job.py start bench-1 --t 9 --what TEXT --learn TEXT --series TEXT
                                            a test job on any node
   job.py start t14 --t 14 --proof --queue s3://<bucket>/queue/t14
+  job.py start roots-1 --code runs/roots-1 --program "drive.py {out} {workers}" \
+      --pip numpy==2.5.5 --what TEXT --learn TEXT --series TEXT
+                                           a program job: a program from a commit, on one node
+  job.py start recheck-1 --recheck t14cuts2/out/root --node aws-west2 --budget 2 --what ...
+                                           saved certificates on that node, checked again
+  job.py start certs-1 --certs /var/lib/pisot/data/certs-t15 --node aws-west2 --what ...
+                                           the same with the Rust checker
+  job.py start watch-1 --watch-unit 'p1kit-runner@*.service' --node oci-big-1 --what ...
+                                           show a program the harness did not start
   job.py start bench-1                     start a stopped job again, where it was
   job.py start bench-1 --priority 5        change its priority
+  job.py start big-1 --t 14 --disk-gb 400  say roughly how much disk it needs (short nodes skip it)
+  job.py start follow-1 --same-node-as big-1 ...
+                                           run on the node that ran big-1 (keeps local data there)
   job.py stop bench-1                      nodes save their place and move on
   job.py show bench-1
+  job.py wait recheck-1                    progress until it is over, then its results and report
+  job.py results recheck-1                 copy what the nodes have sent so far
 
 A job is a test unless you say --proof. A new test job needs --what, --learn and
 --series in plain English: the dashboard shows them (cluster/run_about.py). The list's address comes from --jobs,
@@ -18,18 +32,24 @@ cluster/ops/start.sh for that.
 import argparse
 import json
 import os
+import shlex
+import shutil
+import subprocess
 import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import jobs as J  # noqa: E402
+import wake  # noqa: E402
 import run_about  # noqa: E402
 
 URI_FILE = '~/.config/pisot/jobs_uri'
 FRESH_SEC = 900     # nodes report every 5 minutes
 # Settings of a job. Changing them halfway would mix two kinds of work in one run.
 FIXED = ('t_min', 't_max', 'proof', 'queue', 'caps_mode', 'sub_timeout', 'shared',
-         'kind', 'by', 'searcher', 'verifier', 'survivors', 'per_cell', 'enum_q', 'cells')
+         'kind', 'by', 'searcher', 'verifier', 'survivors', 'per_cell', 'enum_q', 'cells',
+         'program', 'code', 'workdir', 'pip', 'same_node_as', 'certs', 'recheck', 'watch', 'watch_log',
+         'workers', 'settings')
 
 
 def jobs_uri(arg):
@@ -65,6 +85,13 @@ def enum_q(text):
     return name, value
 
 
+def setting(text):
+    name, eq, value = text.partition('=')
+    if not eq:
+        raise argparse.ArgumentTypeError('use PISOT_TEST_NAME=value')
+    return name, value
+
+
 def wanted(a):
     """The settings given on the command line."""
     out = {}
@@ -77,12 +104,25 @@ def wanted(a):
     if a.t:
         out['t_min'], out['t_max'] = a.t
     for name in ('queue', 'caps_mode', 'sub_timeout', 'priority', 'kind', 'by',
-                 'searcher', 'verifier', 'survivors', 'per_cell', 'note'):
+                 'searcher', 'verifier', 'survivors', 'per_cell', 'note', 'code', 'workdir', 'disk_gb',
+                 'same_node_as', 'certs', 'recheck', 'watch', 'watch_log', 'workers', 'budget_usd'):
         if getattr(a, name) is not None:
             out[name] = getattr(a, name)
+    if a.program is not None:
+        try:
+            out['program'] = shlex.split(a.program)
+        except ValueError as e:
+            raise J.BadJob(f'--program: {e}')
+        out['shared'] = False
+    if a.pip:
+        out['pip'] = sorted(set(a.pip))
     if a.proof:
         out['proof'] = True
-    if a.alone or a.survivors:
+    if a.copy_results:
+        out['copy'] = True
+    if a.settings:
+        out['settings'] = dict(a.settings)
+    if a.alone or a.survivors or any(k in out for k in J.ON_ONE_MACHINE):
         out['shared'] = False
     if a.node:
         out['nodes'] = sorted(set(a.node))
@@ -96,10 +136,30 @@ def wanted(a):
 
 def start(store, a, now):
     want = wanted(a)
+    if a.wake and want.get('watch'):
+        sys.exit('error: --wake with --watch-unit: a node that is off runs no program to watch. Nothing was added.')
     old = store.get(a.id)
     if old is None:
-        if 't_min' not in want:
-            sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9, --t 12-13 or --cells B13.1.7')
+        if 't_min' not in want and not any(k in want for k in J.NO_SEARCH + ('survivors',)):
+            sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9, --t 12-13 or --cells B13.1.7, '
+                     'which program to run: --program and --code, what to check: --survivors, --certs or --recheck, '
+                     'or what to watch: --watch-unit')
+        if want.get('same_node_as'):
+            ref_id = want['same_node_as']
+            if store.get(ref_id) is None:
+                sys.exit(f'error: no job {ref_id} in the job list')
+            ref_nodes = store.job_nodes(ref_id)
+            if ref_nodes:
+                if 'nodes' in want:
+                    overlap = sorted(set(want['nodes']) & set(ref_nodes))
+                    if not overlap:
+                        sys.exit(f'error: --node {", ".join(want["nodes"])} does not match where '
+                                 f'{ref_id} ran ({", ".join(ref_nodes)})')
+                    want['nodes'] = overlap
+                else:
+                    want['nodes'] = ref_nodes
+            elif any(k in want for k in J.ON_ONE_MACHINE):
+                sys.exit(f'error: {ref_id} has not run on any node yet, so its files are not on a machine yet')
         job = J.check(dict(want, id=a.id, created_ts=now, started_ts=now, about={}))
         if not job['proof']:
             others = [(k, j['about']) for k, j in store.jobs()[0].items() if j['about']]
@@ -125,13 +185,45 @@ def start(store, a, now):
             return dict(j, **extra, **again)
         job = store.change(a.id, edit)
         print(f'{a.id}: {job["state"]}, priority {job["priority"]}')
+    if job['budget_usd'] and job['state'] == 'on':
+        print(f'each node may spend up to ${job["budget_usd"]:g} on it from this start')
+    reports = None
     try:
-        up = [n for n, r in store.nodes().items() if now - r.get('ts', 0) < FRESH_SEC
-              and (not job['nodes'] or n in job['nodes'])]
+        reports = store.nodes()
     except J.S3Transient:
-        return
+        return job, None
+    short_nodes = {n for n, _, _ in J.disk_fit(job, reports, now, FRESH_SEC)[0]}
+    up = [n for n, r in reports.items() if now - r.get('ts', 0) < FRESH_SEC
+          and (not job['nodes'] or n in job['nodes']) and n not in short_nodes]
     print(f'nodes that can take it: {", ".join(sorted(up))}' if up else
           'no node that can take it has reported in the last 15 minutes; start one with start.sh')
+    for line in disk_notes(job, reports, now):
+        print(line)
+    return job, reports
+
+
+def disk_notes(job, reports, now):
+    """Lines about whether the nodes that report have room for the job."""
+    if not job['disk_gb']:
+        return []
+    short, unknown = J.disk_fit(job, reports, now, FRESH_SEC)
+    out = [f'warning: {n} has {free:g} GB free and {job["id"]} needs about {need} GB '
+           f'({job["disk_gb"]} GB estimated, plus {round((J.DISK_HEADROOM - 1) * 100)}% room). '
+           'It will skip the job until it has room (or --disk-gb is lowered; docs/JOBS.md, "Disk size").'
+           for n, free, need in short]
+    if unknown:
+        out.append(f'note: {", ".join(unknown)} did not report free disk space (older code), so the estimate '
+                   'was not checked against them')
+    return out
+
+
+def wake_for(store, a, job=None, reports=None):
+    job = store.get(a.id) if job is None else job
+    if job is None or job['state'] != 'on':
+        sys.exit(f'error: {a.id} is not a job that is on, so no node would take it')
+    if job['watch']:
+        sys.exit(f'error: {a.id} watches a running program, and a node that is off runs none: no node was started')
+    wake.run(job, store, a.wake, dry_run=a.dry_run, yes=a.yes, reports=reports)
 
 
 def stop(store, a):
@@ -140,6 +232,158 @@ def stop(store, a):
     job = store.change(a.id, lambda j: dict(j, state='stopped') if j['state'] == 'on' else None)
     print(f'{a.id}: {job["state"]}' + ('. Nodes on it save their place within a minute or so; '
                                       f'"start {a.id}" goes on from there' if job['state'] == 'stopped' else ''))
+    if job['watch'] and job['state'] == 'stopped':
+        print('The program itself was not touched. Its node stays on, and costs money, until the program ends.')
+
+
+# ---- following a job, and its results ----------------------------------------
+def runs_dir():
+    return os.environ.get('TEST_RUNS_DIR') or os.path.expanduser('~/pisot-test-runs')
+
+
+def collect(store, job):
+    """Copy what the nodes sent for the job into <runs_dir>/<id>/. Returns the run folders,
+    one per node (for a program job, the folder with its output and log), [] if there is nothing."""
+    jid = job['id']
+    if job['proof']:
+        raise J.BadJob(f'{jid} is a proof job: its results are in the proof queue')
+    if not job['program'] and not J.copies_results(job):
+        raise J.BadJob(f'{jid} does not copy its results: they are on the nodes that ran it'
+                       + ('' if job['state'] == 'done' else
+                          f'. "start {jid} --copy-results" makes the nodes copy them from now on'))
+    dest = os.path.join(runs_dir(), jid)
+    src = J.test_queue(store.uri, jid) if job['program'] else J.results_of(store.uri, jid)
+    aws = shutil.which('aws')
+    if not aws:
+        raise J.BadJob('the aws command is needed to copy results; it was not found')
+    os.makedirs(dest, exist_ok=True)
+    for d, _, files in os.walk(dest):       # never judge by a verdict left from an earlier copy
+        for name in {'recheck_result.json', 'stages.json'} & set(files) if not job['program'] else ():
+            os.remove(os.path.join(d, name))
+    # --exact-timestamps: without it a newer file of the same size is not fetched again.
+    p = subprocess.run([aws, 's3', 'sync', src, dest, '--exact-timestamps', '--only-show-errors', '--no-progress'],
+                       capture_output=True, text=True, check=False)
+    if p.returncode != 0:
+        raise J.S3Transient(f'could not copy {src}: {(p.stderr or p.stdout).strip()[-300:]}')
+    if job['program']:
+        return [dest] if os.listdir(dest) else []
+    return sorted(e.path for e in os.scandir(dest) if e.is_dir() and os.listdir(e.path))
+
+
+def passed(folder):
+    """True or False when the run gave a verdict (a recheck, a certificate check), else None."""
+    for name, read in (('recheck_result.json', lambda d: bool(d.get('passed'))),
+                       ('stages.json', lambda d: {'passed': True, 'FAILED': False}.get(d.get('result')))):
+        try:
+            with open(os.path.join(folder, name)) as f:
+                return read(json.load(f))
+        except (OSError, ValueError, AttributeError):
+            pass
+    return None
+
+
+def show_results(store, job):
+    """Copy the results and print the reports. Returns False if a check did not pass, or if
+    the job is a check and its verdict is not here: no answer is never a pass."""
+    folders = collect(store, job)
+    check = J.work_of(job) in ('certs', 'recheck')
+    if not folders:
+        print(f'{job["id"]}: no node has copied anything' + (', so there is no verdict' if check else ''))
+        return not check
+    for d in folders:
+        try:
+            with open(os.path.join(d, 'report.md')) as f:
+                print('\n' + f.read())
+        except OSError:
+            pass
+    print(f'{job["id"]}: results copied to {", ".join(folders)}')
+    if J.work_of(job) == 'search':
+        print('Check them: python3 analysis/check_test_run.py ' + ' '.join(f'--run-dir {d}' for d in folders))
+    verdicts = {d: passed(d) for d in folders}
+    for d, v in verdicts.items():
+        if v is False:
+            print(f'{job["id"]}: the check DID NOT PASS or did not finish; see {os.path.join(d, "report.md")}')
+        elif v is None and check:
+            print(f'{job["id"]}: there is NO VERDICT in {d}: the check was stopped, or its files are not all here')
+    return all(v is True or (v is None and not check) for v in verdicts.values())
+
+
+def who_gave_up(store, job, nodes, now):
+    """({node: why}, over). The nodes that will not try the job again, also those that have
+    powered off since, and whether that is every node that could take it."""
+    jid = job['id']
+    may = {n: r for n, r in nodes.items() if not job['nodes'] or n in job['nodes']}
+    gave_up = {}
+    for n, r in may.items():
+        why = (r.get('given_up') or {}).get(jid) or (r.get('refused') or {}).get(jid)
+        if why and r.get('ts', 0) >= job['started_ts']:     # an older report is about an earlier start
+            gave_up[n] = why
+    if not gave_up:
+        return gave_up, False
+    if not job['shared']:       # only its owner can go on with it
+        owner = store.owner(jid)
+        if owner:
+            return gave_up, owner in gave_up
+    return gave_up, all(n in gave_up for n, r in may.items() if now - r.get('ts', 0) < FRESH_SEC)
+
+
+def wait(store, a, sleep=time.sleep, clock=time.time):
+    """Print progress until the job is over. Returns 0 if it finished and no check failed."""
+    last, seen = None, False
+    while True:
+        try:
+            job, nodes = store.get(a.id), store.nodes()
+        except J.S3Transient as e:
+            job = nodes = None
+            line = f'the job list cannot be read just now ({e})'
+        if nodes is not None and job is None:
+            if not seen:
+                sys.exit(f'error: no job {a.id}, or it cannot be read')
+            nodes, line = None, 'the job cannot be read just now'      # one failed read is not an answer
+        if nodes is not None:
+            seen, now = True, clock()
+            fresh = {n: r for n, r in nodes.items() if now - r.get('ts', 0) < FRESH_SEC
+                     and (not job['nodes'] or n in job['nodes'])}
+            gave_up, nobody_left = who_gave_up(store, job, nodes, now)
+            on = []
+            short = []
+            for n, r in sorted(fresh.items()):
+                if r.get('job') == a.id:
+                    p = r.get('progress')
+                    on.append(n + (f' {p[0]}/{p[1]}' if p and p[1] else ''))
+                elif (r.get('skipped_disk') or {}).get(a.id):
+                    short.append(f'{n}: {r["skipped_disk"][a.id]}')
+            idle_msg = 'no node is working on it' + (f' (too little disk on {"; ".join(short)})' if short else '')
+            line = f'{job["state"]}: ' + (', '.join(on) or idle_msg)
+            # A node reports its next step only after it has copied its results.
+            over = (job['state'] != 'on' and not on) or (nobody_left and not on)
+        if line != last:
+            print(f'{time.strftime("%H:%M:%S")} {a.id}: {line}', flush=True)
+            last = line
+        if nodes is not None and over:
+            break
+        sleep(a.poll)
+    for n, why in sorted(gave_up.items()):
+        print(f'{a.id}: given up by {n}: {why}')
+    for n in sorted(n for n, r in nodes.items() if a.id in (r.get('not_copied') or [])):
+        print(f'{a.id}: {n} could not copy its run folder to S3; it is still on that node')
+    ok = True
+    if job['program'] or J.copies_results(job):
+        ok = show_results(store, job)
+    if job['state'] != 'done':
+        print(f'{a.id}: it ended before it was complete')
+        return 1
+    print(f'{a.id}: complete')
+    return 0 if ok else 1
+
+
+def disk_text(job, nodes):
+    """' disk: about 400 GB, measured 310 GB on aws-east1' for the list, or ''."""
+    grew = J.disk_growth(job['id'], nodes)
+    if not job['disk_gb'] and not grew:
+        return ''
+    return ' disk: ' + (f'about {job["disk_gb"]} GB' if job['disk_gb'] else 'no estimate') \
+        + (f', grew {grew[0]:g} GB on {grew[1]}' if grew else '')
 
 
 def listing(jobs, bad, nodes, now, everything=False):
@@ -147,7 +391,8 @@ def listing(jobs, bad, nodes, now, everything=False):
     rows = [j for j in sorted(jobs.values(), key=J.order) if everything or j['state'] != 'done']
     for state in ('on', 'stopped', 'done'):
         for j in (j for j in rows if j['state'] == state):
-            t = f't={j["t_min"]}' + (f'-{j["t_max"]}' if j['t_max'] != j['t_min'] else '')
+            t = J.work_of(j) if j['t_min'] is None else \
+                f't={j["t_min"]}' + (f'-{j["t_max"]}' if j['t_max'] != j['t_min'] else '')
             on = sorted(n for n, r in nodes.items()
                         if r.get('job') == j['id'] and now - r.get('ts', 0) < FRESH_SEC)
             gave_up = sorted(n for n, r in nodes.items() if j['id'] in (r.get('given_up') or {}))
@@ -156,7 +401,10 @@ def listing(jobs, bad, nodes, now, everything=False):
                        + (f' {len(j["cells"])} cell(s) only' if j['cells'] else '')
                        + (f' on {", ".join(on)}' if on else ' waiting' if state == 'on' else '')
                        + (f' only for {", ".join(j["nodes"])}' if j['nodes'] else '')
-                       + (f' GIVEN UP by {", ".join(gave_up)}' if gave_up else ''))
+                       + (f' same node as {j["same_node_as"]}' if j.get('same_node_as') else '')
+                       + (f' GIVEN UP by {", ".join(gave_up)}' if gave_up else '')
+                       + (f' at most ${j["budget_usd"]:g} a node' if j['budget_usd'] else '')
+                       + disk_text(j, nodes))
     out += [f'refused  {name}: {why}' for name, why in sorted(bad.items())]
     hidden = sum(j['state'] == 'done' for j in jobs.values())
     if not out:
@@ -168,8 +416,15 @@ def listing(jobs, bad, nodes, now, everything=False):
         age = now - r.get('ts', 0)
         doing = r.get('job') or r.get('state', '?')
         out.append(f'  {name:<16} ' + (doing if age < FRESH_SEC else f'silent (last: {doing})')
-                   + f', {ago(r.get("ts"), now)} ago')
+                   + f', {ago(r.get("ts"), now)} ago'
+                   + (f', disk {r["disk_free_gb"]:g} of {r["disk_total_gb"]:g} GB free'
+                      if r.get('disk_free_gb') is not None and r.get('disk_total_gb') is not None else ''))
         out += [f'    gave up {j}: {why}' for j, why in sorted((r.get('given_up') or {}).items())]
+        out += [f'    skipped {j}: too little disk ({why})'
+                for j, why in sorted((r.get('skipped_disk') or {}).items())]
+        out += [f'    cannot read job {j}: {why}' for j, why in sorted((r.get('refused') or {}).items()) if j not in bad]
+        out += [f'    could not copy the results of {j} to S3; they are on the node'
+                for j in sorted(r.get('not_copied') or [])]
     if not nodes:
         out.append('  none has reported yet')
     return '\n'.join(out)
@@ -206,11 +461,51 @@ def parser():
     p.add_argument('--per-cell', type=int, help='checker run: at most this many survivors per cell')
     p.add_argument('--enum-q', type=enum_q, action='append', metavar='ENUM_Q_NAME=VALUE',
                    help='searcher switch, test jobs only')
+    p.add_argument('--program', help='a program job: the program (a .py or .sh path in the commit, from '
+                   '--workdir) and its arguments, in one quoted string. {out}, {workers}, {pylib} and '
+                   '{code} are filled in on the node')
+    p.add_argument('--code', help='a program job: the commit or branch the program comes from')
+    p.add_argument('--workdir', help='a program job: the folder in the commit to run it from')
+    p.add_argument('--pip', nargs='+', metavar='NAME==VERSION',
+                   help='a program job: packages to install for it, every one pinned (no others are pulled in)')
+    p.add_argument('--disk-gb', type=int, metavar='GB',
+                   help='roughly how many GB of disk the job adds on a node (output, checkpoints, scratch). '
+                        'Nodes with less free space (plus 20% room) skip it; can be corrected later')
+    p.add_argument('--same-node-as', metavar='JOB_ID',
+                   help='run on the node that ran JOB_ID, so large local data does not have to be transferred')
+    p.add_argument('--certs', metavar='DIR', help='check a folder of certificates on the node (absolute or ~/...) '
+                   'with the Rust checker; needs --node')
+    p.add_argument('--recheck', metavar='FOLDER', help='check saved certificates again with the exact checker: '
+                   'a folder under $DATA/recheck_inputs on the node; needs --node')
+    p.add_argument('--watch-unit', dest='watch', metavar='PATTERN', help='only watch a program started outside the '
+                   'harness, by its systemd unit name; needs --node')
+    p.add_argument('--watch-log', metavar='PATH', help='that program\'s log, for a [done/total] progress count')
+    p.add_argument('--workers', type=int, help='how many cores to use (default: the node\'s own setting)')
+    p.add_argument('--set', dest='settings', type=setting, action='append', metavar='PISOT_TEST_NAME=VALUE',
+                   help='a test setting (docs/JOBS.md lists them)')
+    p.add_argument('--budget', dest='budget_usd', type=float, metavar='USD',
+                   help='stop a node\'s work on the job once it has spent this much on it; '
+                        'the node goes on to other jobs')
+    p.add_argument('--copy-results', action='store_true', help='each node copies its run folder to S3 when the job '
+                   'ends or stops, for "wait" and "results" (always on for --certs, --recheck and --watch-unit)')
     p.add_argument('--note', help='free text, 200 characters')
+    p.add_argument('--wake', type=int, metavar='N', help='then start up to N nodes for it (docs/JOBS.md)')
+    p.add_argument('--yes', action='store_true', help='with --wake: do not ask before starting')
+    p.add_argument('--dry-run', action='store_true', help='with --wake: only say what would start')
     p.add_argument('--retry', action='store_true', help='let nodes that gave up on it try again')
+    p = sub.add_parser('wake', help='start nodes for a job that is queued')
+    p.add_argument('id')
+    p.add_argument('--wake', type=int, default=1, metavar='N', help='how many nodes (default 1)')
+    p.add_argument('--yes', action='store_true')
+    p.add_argument('--dry-run', action='store_true')
     p = sub.add_parser('stop', help='nodes save their place and move on')
     p.add_argument('id')
     p = sub.add_parser('show', help='everything about one job')
+    p.add_argument('id')
+    p = sub.add_parser('wait', help='progress until the job is over, then its results and report')
+    p.add_argument('id')
+    p.add_argument('--poll', type=float, default=15, metavar='SEC', help='how often to look (default 15)')
+    p = sub.add_parser('results', help='copy the results the nodes have sent so far, and print the reports')
     p.add_argument('id')
     p = sub.add_parser('release', help='let another node take an --alone job (its progress stays behind)')
     p.add_argument('id')
@@ -226,15 +521,29 @@ def main(argv=None):
             good, bad = store.jobs()
             print(listing(good, bad, store.nodes(), now, a.all))
         elif a.cmd == 'start':
-            start(store, a, now)
+            job, reports = start(store, a, now)
+            if a.wake:
+                wake_for(store, a, job=job, reports=reports)
+        elif a.cmd == 'wake':
+            wake_for(store, a)
         elif a.cmd == 'stop':
             stop(store, a)
+        elif a.cmd == 'wait':
+            return wait(store, a)
+        elif a.cmd == 'results':
+            job = store.get(a.id)
+            if job is None:
+                sys.exit(f'error: no job {a.id}, or it cannot be read')
+            return 0 if show_results(store, job) else 1
         elif a.cmd == 'show':
             job = store.get(a.id)
             if job is None:
                 sys.exit(f'error: no job {a.id}, or it cannot be read')
-            print(json.dumps(dict(job, owner=None if job['shared'] else store.owner(a.id),
-                                  cells_kept=J.queue_of(store.uri, job) or 'on its node'), indent=2))
+            extra = {'output': J.program_output(store.uri, a.id)} if job['program'] else \
+                {'cells_kept': J.queue_of(store.uri, job) or 'on its node'}
+            if J.copies_results(job):
+                extra['results'] = J.results_of(store.uri, a.id)
+            print(json.dumps(dict(job, owner=None if job['shared'] else store.owner(a.id), **extra), indent=2))
         elif a.cmd == 'release':
             job = store.get(a.id)
             if job is None or job['shared'] or job['state'] == 'on':

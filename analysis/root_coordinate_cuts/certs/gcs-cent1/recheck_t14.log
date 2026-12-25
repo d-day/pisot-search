@@ -1,0 +1,360 @@
+  t=14 A0 L=2 excluded: mask 0 A1 9..9, mask 0 A1 12..55
+  t=14 A0 L=2 excluded: mask 1 A1 9..9, mask 1 A1 14..55
+  t=14 A0 L=2 excluded: mask 2 A1 9..11, mask 2 A1 13..55
+  t=14 A0 L=2 excluded: mask 3 A1 9..55
+  t=14 A0 L=2 excluded: mask 4 A1 9..55
+  t=14 A0 L=2 excluded: mask 5 A1 9..55
+  t=14 A0 L=2 excluded: mask 6 A1 9..55
+  t=14 A0 L=2 excluded: mask 7 A1 9..55
+  t=14 A0 L=3 excluded: mask 0 A1 14..14, mask 0 A1 20..83
+  t=14 A0 L=3 excluded: mask 1 A1 14..15, mask 1 A1 22..83
+  t=14 A0 L=3 excluded: mask 2 A1 14..15, mask 2 A1 17..83
+  t=14 A0 L=3 excluded: mask 3 A1 14..17, mask 3 A1 19..83
+  t=14 A0 L=3 excluded: mask 4 A1 14..83
+  t=14 A0 L=3 excluded: mask 5 A1 14..83
+  t=14 A0 L=3 excluded: mask 6 A1 14..83
+  t=14 A0 L=3 excluded: mask 7 A1 14..83
+  t=14 A0 L=4 excluded: mask 0 A1 28..111
+  t=14 A0 L=4 excluded: mask 1 A1 21..22, mask 1 A1 30..111
+  t=14 A0 L=4 excluded: mask 2 A1 21..111
+  t=14 A0 L=4 excluded: mask 3 A1 21..111
+  t=14 A0 L=4 excluded: mask 4 A1 21..111
+  t=14 A0 L=4 excluded: mask 5 A1 21..111
+  t=14 A0 L=4 excluded: mask 6 A1 21..111
+  t=14 A0 L=4 excluded: mask 7 A1 21..111
+  t=14 A0 L=4 mask=0 A1=24: admissible A_2 17..122 (106 values), open A_2: 69,70,71,72,73,74,75,76,77,78,79,80,81,82,83
+  t=14 A0 L=4 mask=0 A1=25: admissible A_2 23..128 (106 values), open A_2: 73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93
+  t=14 A0 L=4 mask=0 A1=27: admissible A_2 36..140 (105 values), open A_2: 93,94,95,96,97,98,99,100,101,102
+  t=14 A0 L=4 mask=1 A1=23: admissible A_2 11..117 (107 values), open A_2: 65,66,67,68,69,70,71,72,73
+  t=14 A0 L=4 mask=1 A1=24: admissible A_2 17..122 (106 values), open A_2: 71,72,73,74,75,76,77,78,79,80,81
+  t=14 A0 L=4 mask=1 A1=25: admissible A_2 23..128 (106 values), open A_2: 74,75,76,77,78,79,80,81,82,83,84,85,86,87
+  t=14 A0 L=4 mask=1 A1=26: admissible A_2 29..134 (106 values), open A_2: 85,86,87,88,89,90,91,92,93,94
+  t=14 A0 L=4 mask=1 A1=27: admissible A_2 36..140 (105 values), open A_2: 93,94,95,96,97,98,99,100,101
+  t=14 A0 L=4 mask=1 A1=28: admissible A_2 43..147 (105 values), open A_2: 102,103,104,105,106,107,108,109
+  t=14 A0 L=4 mask=1 A1=29: admissible A_2 50..153 (104 values), open A_2: 111,112,113,114,115
+  t=14 A0 L=5 excluded: mask 0 A1 28..29, mask 0 A1 36..139
+  t=14 A0 L=5 excluded: mask 1 A1 28..30, mask 1 A1 37..139
+  t=14 A0 L=5 excluded: mask 2 A1 28..139
+  t=14 A0 L=5 excluded: mask 3 A1 28..139
+  t=14 A0 L=5 excluded: mask 4 A1 28..139
+  t=14 A0 L=5 excluded: mask 5 A1 28..139
+  t=14 A0 L=5 excluded: mask 6 A1 28..139
+  t=14 A0 L=5 excluded: mask 7 A1 28..139
+  t=14 A0 L=5 mask=0 A1=30: admissible A_2 21..153 (133 values), open A_2: 88,89,90,91,92,93,94,95,96,97,98,99,100,101,102
+  t=14 A0 L=5 mask=0 A1=31: admissible A_2 27..159 (133 values), open A_2: 93,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109
+  t=14 A0 L=5 mask=0 A1=32: admissible A_2 33..165 (133 values), open A_2: 100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116
+  t=14 A0 L=5 mask=0 A1=33: admissible A_2 39..171 (133 values), open A_2: 108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123
+  t=14 A0 L=5 mask=0 A1=34: admissible A_2 46..177 (132 values), open A_2: 116,117,118,119,120,121,122,123,124,125,126,127,128,129,130
+  t=14 A0 L=5 mask=0 A1=35: admissible A_2 53..183 (131 values), open A_2: 125,126,127,128,129,130,131,132,133,134,135,136
+  t=14 A0 L=5 mask=1 A1=31: admissible A_2 27..159 (133 values), open A_2: 99,100,101,102,103
+  t=14 A0 L=5 mask=1 A1=32: admissible A_2 33..165 (133 values), open A_2: 104,105,106,107,108,109,110,111
+  t=14 A0 L=5 mask=1 A1=33: admissible A_2 39..171 (133 values), open A_2: 111,112,113,114,115,116,117,118
+  t=14 A0 L=5 mask=1 A1=34: admissible A_2 46..177 (132 values), open A_2: 118,119,120,121,122,123,124,125,126
+  t=14 A0 L=5 mask=1 A1=35: admissible A_2 53..183 (131 values), open A_2: 126,127,128,129,130,131,132,133
+  t=14 A0 L=5 mask=1 A1=36: admissible A_2 60..190 (131 values), open A_2: 135,136,137,138,139
+  t=14 A0 L=6 excluded: mask 0 A1 37..38, mask 0 A1 44..167
+  t=14 A0 L=6 excluded: mask 1 A1 37..167
+  t=14 A0 L=6 excluded: mask 2 A1 37..167
+  t=14 A0 L=6 excluded: mask 3 A1 37..167
+  t=14 A0 L=6 excluded: mask 4 A1 37..167
+  t=14 A0 L=6 excluded: mask 5 A1 37..167
+  t=14 A0 L=6 excluded: mask 6 A1 37..167
+  t=14 A0 L=6 excluded: mask 7 A1 37..167
+  t=14 A0 L=6 mask=0 A1=39: admissible A_2 43..201 (159 values), open A_2: 131,132,133,134,135,136,137,138,139,140
+  t=14 A0 L=6 mask=0 A1=40: admissible A_2 50..207 (158 values), open A_2: 135,136,137,138,139,140,141,142,143,144,145,146,147,148
+  t=14 A0 L=6 mask=0 A1=41: admissible A_2 57..214 (158 values), open A_2: 141,142,143,144,145,146,147,148,149,150,151,152,153,154,155
+  t=14 A0 L=6 mask=0 A1=42: admissible A_2 64..220 (157 values), open A_2: 149,150,151,152,153,154,155,156,157,158,159,160,161,162
+  t=14 A0 L=6 mask=0 A1=43: admissible A_2 71..227 (157 values), open A_2: 158,159,160,161,162,163,167
+  t=14 A0 L=7 excluded: mask 0 A1 47..195
+  t=14 A0 L=7 excluded: mask 1 A1 46..195
+  t=14 A0 L=7 excluded: mask 2 A1 46..195
+  t=14 A0 L=7 excluded: mask 3 A1 46..195
+  t=14 A0 L=7 excluded: mask 4 A1 46..195
+  t=14 A0 L=7 excluded: mask 5 A1 46..195
+  t=14 A0 L=7 excluded: mask 6 A1 46..195
+  t=14 A0 L=7 excluded: mask 7 A1 46..195
+  t=14 A0 L=8 excluded: mask 0 A1 57..223
+  t=14 A0 L=8 excluded: mask 1 A1 57..223
+  t=14 A0 L=8 excluded: mask 2 A1 57..223
+  t=14 A0 L=8 excluded: mask 3 A1 57..223
+  t=14 A0 L=8 excluded: mask 4 A1 57..223
+  t=14 A0 L=8 excluded: mask 5 A1 57..223
+  t=14 A0 L=8 excluded: mask 6 A1 57..223
+  t=14 A0 L=8 excluded: mask 7 A1 57..223
+  t=14 A0 L=9 excluded: mask 0 A1 68..251
+  t=14 A0 L=9 excluded: mask 1 A1 68..251
+  t=14 A0 L=9 excluded: mask 2 A1 68..251
+  t=14 A0 L=9 excluded: mask 3 A1 68..251
+  t=14 A0 L=9 excluded: mask 4 A1 68..251
+  t=14 A0 L=9 excluded: mask 5 A1 68..251
+  t=14 A0 L=9 excluded: mask 6 A1 68..251
+  t=14 A0 L=9 excluded: mask 7 A1 68..251
+  t=14 A1 L=2 excluded: mask 0 A1 7..7, mask 0 A1 12..55
+  t=14 A1 L=2 excluded: mask 1 A1 7..7, mask 1 A1 14..55
+  t=14 A1 L=2 excluded: mask 2 A1 7..7, mask 2 A1 12..55
+  t=14 A1 L=2 excluded: mask 3 A1 7..7, mask 3 A1 13..55
+  t=14 A1 L=2 excluded: mask 4 A1 7..7, mask 4 A1 9..55
+  t=14 A1 L=2 excluded: mask 5 A1 7..7, mask 5 A1 11..55
+  t=14 A1 L=2 excluded: mask 6 A1 7..55
+  t=14 A1 L=2 excluded: mask 7 A1 7..7, mask 7 A1 11..55
+  t=14 A1 L=3 excluded: mask 0 A1 11..11, mask 0 A1 20..83
+  t=14 A1 L=3 excluded: mask 1 A1 11..12, mask 1 A1 23..83
+  t=14 A1 L=3 excluded: mask 2 A1 11..11, mask 2 A1 20..83
+  t=14 A1 L=3 excluded: mask 3 A1 11..12, mask 3 A1 22..83
+  t=14 A1 L=3 excluded: mask 4 A1 11..12, mask 4 A1 16..83
+  t=14 A1 L=3 excluded: mask 5 A1 11..12, mask 5 A1 19..83
+  t=14 A1 L=3 excluded: mask 6 A1 11..83
+  t=14 A1 L=3 excluded: mask 7 A1 11..12, mask 7 A1 17..83
+  t=14 A1 L=4 excluded: mask 0 A1 28..32, mask 0 A1 34..111
+  t=14 A1 L=4 excluded: mask 1 A1 17..19, mask 1 A1 30..111
+  t=14 A1 L=4 excluded: mask 2 A1 17..17, mask 2 A1 27..111
+  t=14 A1 L=4 excluded: mask 3 A1 17..19, mask 3 A1 29..111
+  t=14 A1 L=4 excluded: mask 4 A1 18..18, mask 4 A1 24..111
+  t=14 A1 L=4 excluded: mask 5 A1 17..19, mask 5 A1 27..111
+  t=14 A1 L=4 excluded: mask 6 A1 18..111
+  t=14 A1 L=4 excluded: mask 7 A1 17..111
+  t=14 A1 L=4 mask=0 A1=18: admissible A_2 -15..93 (109 values), open A_2: 43,44,45,46,47,48,49
+  t=14 A1 L=5 excluded: mask 0 A1 23..25, mask 0 A1 36..139
+  t=14 A1 L=5 excluded: mask 1 A1 23..28, mask 1 A1 36..139
+  t=14 A1 L=5 excluded: mask 2 A1 23..25, mask 2 A1 34..139
+  t=14 A1 L=5 excluded: mask 3 A1 23..29, mask 3 A1 35..139
+  t=14 A1 L=5 excluded: mask 4 A1 23..26, mask 4 A1 30..139
+  t=14 A1 L=5 excluded: mask 5 A1 23..29, mask 5 A1 33..139
+  t=14 A1 L=5 excluded: mask 6 A1 23..139
+  t=14 A1 L=5 excluded: mask 7 A1 23..139
+  t=14 A1 L=5 mask=0 A1=26: admissible A_2 -2..132 (135 values), open A_2: 71,72,73,74,75,76,77,78,79,80
+  t=14 A1 L=5 mask=0 A1=27: admissible A_2 3..137 (135 values), open A_2: 74,75,76,77,78,79,80,81,82,83,84,85,86,87
+  t=14 A1 L=5 mask=0 A1=29: admissible A_2 15..148 (134 values), open A_2: 85,86,87,88,89,90,91,92,93,94,95,96,97,98,99
+  t=14 A1 L=5 mask=0 A1=30: admissible A_2 21..153 (133 values), open A_2: 90,91,92,93,94,95,96,97,98,99,100,101,102,103,104,105
+  t=14 A1 L=5 mask=0 A1=31: admissible A_2 27..159 (133 values), open A_2: 96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111
+  t=14 A1 L=5 mask=0 A1=32: admissible A_2 33..165 (133 values), open A_2: 103,104,105,106,107,108,109,110,111,112,113,114,115,116,117
+  t=14 A1 L=5 mask=0 A1=33: admissible A_2 39..171 (133 values), open A_2: 110,111,112,113,114,115,116,117,118,119,120,121,122,123
+  t=14 A1 L=5 mask=0 A1=34: admissible A_2 46..177 (132 values), open A_2: 118,119,120,121,122,123,124,125,126,128
+  t=14 A1 L=5 mask=0 A1=35: admissible A_2 53..183 (131 values), open A_2: 128,129,130,131
+  t=14 A1 L=5 mask=1 A1=29: admissible A_2 15..148 (134 values), open A_2: 87,88,89,90,91,92,93,94
+  t=14 A1 L=5 mask=1 A1=30: admissible A_2 21..153 (133 values), open A_2: 92,93,94,95,96,97,98,99,100,101
+  t=14 A1 L=5 mask=1 A1=31: admissible A_2 27..159 (133 values), open A_2: 98,99,100,101,102,103,104,105,106,107
+  t=14 A1 L=5 mask=1 A1=32: admissible A_2 33..165 (133 values), open A_2: 105,106,107,108,109,110,111,112,113,114,115
+  t=14 A1 L=5 mask=1 A1=33: admissible A_2 39..171 (133 values), open A_2: 112,113,114,115,116,117,118,119,120,121
+  t=14 A1 L=5 mask=1 A1=34: admissible A_2 46..177 (132 values), open A_2: 121,122,123,124,125,126,127,128
+  t=14 A1 L=5 mask=1 A1=35: admissible A_2 53..183 (131 values), open A_2: 130
+  t=14 A1 L=5 mask=2 A1=26: admissible A_2 -2..132 (135 values), open A_2: 72,73,74,75,76,77,78,79
+  t=14 A1 L=5 mask=2 A1=27: admissible A_2 3..137 (135 values), open A_2: 75,76,77,78,79,80,81,82,83,84,85,86
+  t=14 A1 L=5 mask=2 A1=28: admissible A_2 9..142 (134 values), open A_2: 79,80,81,82,83,84,85,86,87,88,89,90,91,92,93
+  t=14 A1 L=5 mask=2 A1=29: admissible A_2 15..148 (134 values), open A_2: 85,86,87,88,89,90,91,92,93,94,95,96,97,98,99
+  t=14 A1 L=5 mask=2 A1=30: admissible A_2 21..153 (133 values), open A_2: 91,92,93,94,95,96,97,98,99,100,101,102,103,104,105
+  t=14 A1 L=5 mask=2 A1=31: admissible A_2 27..159 (133 values), open A_2: 97,98,99,100,101,102,103,104,105,106,107,108,109,110,111
+  t=14 A1 L=5 mask=2 A1=32: admissible A_2 33..165 (133 values), open A_2: 104,105,106,107,108,109,110,111,112,113,114,115,116,117
+  t=14 A1 L=5 mask=2 A1=33: admissible A_2 39..171 (133 values), open A_2: 113,114,115,116,117,118,119,120,121,122
+  t=14 A1 L=5 mask=3 A1=30: admissible A_2 21..153 (133 values), open A_2: 93,94,95,96,97,98
+  t=14 A1 L=5 mask=3 A1=31: admissible A_2 27..159 (133 values), open A_2: 98,99,100,101,102,103,104,105,106
+  t=14 A1 L=5 mask=3 A1=32: admissible A_2 33..165 (133 values), open A_2: 105,106,107,108,109,110,111,112
+  t=14 A1 L=5 mask=3 A1=33: admissible A_2 39..171 (133 values), open A_2: 114,115,116,117,118,119,120
+  t=14 A1 L=5 mask=3 A1=34: admissible A_2 46..177 (132 values), open A_2: 123,124,125,126,127
+  t=14 A1 L=5 mask=4 A1=27: admissible A_2 3..137 (135 values), open A_2: 79,80,81,82
+  t=14 A1 L=5 mask=4 A1=28: admissible A_2 9..142 (134 values), open A_2: 85,86,87,88
+  t=14 A1 L=5 mask=4 A1=29: admissible A_2 15..148 (134 values), open A_2: 91,92,93,94,95
+  t=14 A1 L=5 mask=5 A1=30: admissible A_2 21..153 (133 values), open A_2: 97,98,99,100
+  t=14 A1 L=5 mask=5 A1=31: admissible A_2 27..159 (133 values), open A_2: 102,103,104,105,106,107
+  t=14 A1 L=5 mask=5 A1=32: admissible A_2 33..165 (133 values), open A_2: 110,111,112,113,114
+  t=14 A1 L=6 excluded: mask 0 A1 31..34, mask 0 A1 40..167
+  t=14 A1 L=6 excluded: mask 1 A1 31..167
+  t=14 A1 L=6 excluded: mask 2 A1 31..36, mask 2 A1 40..167
+  t=14 A1 L=6 excluded: mask 3 A1 31..167
+  t=14 A1 L=6 excluded: mask 4 A1 31..167
+  t=14 A1 L=6 excluded: mask 5 A1 31..167
+  t=14 A1 L=6 excluded: mask 6 A1 31..167
+  t=14 A1 L=6 excluded: mask 7 A1 31..167
+  t=14 A1 L=6 mask=0 A1=35: admissible A_2 19..178 (160 values), open A_2: 101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116
+  t=14 A1 L=6 mask=0 A1=36: admissible A_2 25..184 (160 values), open A_2: 117,118,119,120,121,122,123,124
+  t=14 A1 L=6 mask=0 A1=37: admissible A_2 31..189 (159 values), open A_2: 123,124,125,126,127,128,129,130,131
+  t=14 A1 L=6 mask=0 A1=38: admissible A_2 37..195 (159 values), open A_2: 129,130,131,132,133,134,135,136,137
+  t=14 A1 L=6 mask=0 A1=39: admissible A_2 43..201 (159 values), open A_2: 137,138,139,140,141,142,143
+  t=14 A1 L=6 mask=2 A1=37: admissible A_2 31..189 (159 values), open A_2: 123,124,125,126,127,128
+  t=14 A1 L=6 mask=2 A1=38: admissible A_2 37..195 (159 values), open A_2: 130,131,132,133,134,135,136
+  t=14 A1 L=6 mask=2 A1=39: admissible A_2 43..201 (159 values), open A_2: 137,138,139,140,141,142
+  t=14 A1 L=7 excluded: mask 0 A1 39..195
+  t=14 A1 L=7 excluded: mask 1 A1 39..195
+  t=14 A1 L=7 excluded: mask 2 A1 39..195
+  t=14 A1 L=7 excluded: mask 3 A1 39..195
+  t=14 A1 L=7 excluded: mask 4 A1 39..195
+  t=14 A1 L=7 excluded: mask 5 A1 39..195
+  t=14 A1 L=7 excluded: mask 6 A1 39..195
+  t=14 A1 L=7 excluded: mask 7 A1 39..195
+  t=14 A1 L=8 excluded: mask 0 A1 49..223
+  t=14 A1 L=8 excluded: mask 1 A1 49..223
+  t=14 A1 L=8 excluded: mask 2 A1 49..223
+  t=14 A1 L=8 excluded: mask 3 A1 49..223
+  t=14 A1 L=8 excluded: mask 4 A1 49..223
+  t=14 A1 L=8 excluded: mask 5 A1 49..223
+  t=14 A1 L=8 excluded: mask 6 A1 49..223
+  t=14 A1 L=8 excluded: mask 7 A1 49..223
+  t=14 A1 L=9 excluded: mask 0 A1 59..251
+  t=14 A1 L=9 excluded: mask 1 A1 59..251
+  t=14 A1 L=9 excluded: mask 2 A1 59..251
+  t=14 A1 L=9 excluded: mask 3 A1 59..251
+  t=14 A1 L=9 excluded: mask 4 A1 59..251
+  t=14 A1 L=9 excluded: mask 5 A1 59..251
+  t=14 A1 L=9 excluded: mask 6 A1 59..251
+  t=14 A1 L=9 excluded: mask 7 A1 59..251
+  t=14 B0 L=2 excluded: mask 0 A1 7..7, mask 0 A1 10..55
+  t=14 B0 L=2 excluded: mask 1 A1 7..55
+  t=14 B0 L=2 excluded: mask 2 A1 7..7, mask 2 A1 10..55
+  t=14 B0 L=2 excluded: mask 3 A1 7..55
+  t=14 B0 L=2 excluded: mask 4 A1 7..55
+  t=14 B0 L=2 excluded: mask 5 A1 7..55
+  t=14 B0 L=2 excluded: mask 6 A1 7..55
+  t=14 B0 L=2 excluded: mask 7 A1 7..55
+  t=14 B0 L=3 excluded: mask 0 A1 11..11, mask 0 A1 17..83
+  t=14 B0 L=3 excluded: mask 1 A1 11..14, mask 1 A1 16..83
+  t=14 B0 L=3 excluded: mask 2 A1 11..11, mask 2 A1 18..83
+  t=14 B0 L=3 excluded: mask 3 A1 11..13, mask 3 A1 15..83
+  t=14 B0 L=3 excluded: mask 4 A1 11..83
+  t=14 B0 L=3 excluded: mask 5 A1 11..83
+  t=14 B0 L=3 excluded: mask 6 A1 11..83
+  t=14 B0 L=3 excluded: mask 7 A1 11..83
+  t=14 B0 L=4 excluded: mask 0 A1 17..17, mask 0 A1 24..111
+  t=14 B0 L=4 excluded: mask 1 A1 17..111
+  t=14 B0 L=4 excluded: mask 2 A1 17..17, mask 2 A1 25..111
+  t=14 B0 L=4 excluded: mask 3 A1 17..111
+  t=14 B0 L=4 excluded: mask 4 A1 17..111
+  t=14 B0 L=4 excluded: mask 5 A1 17..111
+  t=14 B0 L=4 excluded: mask 6 A1 17..111
+  t=14 B0 L=4 excluded: mask 7 A1 17..111
+  t=14 B0 L=5 excluded: mask 0 A1 23..24, mask 0 A1 32..139
+  t=14 B0 L=5 excluded: mask 1 A1 23..139
+  t=14 B0 L=5 excluded: mask 2 A1 23..25, mask 2 A1 32..139
+  t=14 B0 L=5 excluded: mask 3 A1 23..139
+  t=14 B0 L=5 excluded: mask 4 A1 23..139
+  t=14 B0 L=5 excluded: mask 5 A1 23..139
+  t=14 B0 L=5 excluded: mask 6 A1 23..139
+  t=14 B0 L=5 excluded: mask 7 A1 23..139
+  t=14 B0 L=5 mask=0 A1=25: admissible A_2 -7..128 (136 values), open A_2: 63,64,65,66,67
+  t=14 B0 L=5 mask=0 A1=26: admissible A_2 -2..132 (135 values), open A_2: 67,68,69,70,71,72,73,74
+  t=14 B0 L=5 mask=0 A1=27: admissible A_2 3..137 (135 values), open A_2: 72,73,74,75,76,77,78,79,80
+  t=14 B0 L=5 mask=0 A1=28: admissible A_2 9..142 (134 values), open A_2: 78,79,80,81,82,83,84,85,86
+  t=14 B0 L=5 mask=0 A1=29: admissible A_2 15..148 (134 values), open A_2: 85,86,87,88,89,90,91,92
+  t=14 B0 L=5 mask=0 A1=30: admissible A_2 21..153 (133 values), open A_2: 93,94,95,96,97,98
+  t=14 B0 L=5 mask=0 A1=31: admissible A_2 27..159 (133 values), open A_2: 102
+  t=14 B0 L=5 mask=2 A1=26: admissible A_2 -2..132 (135 values), open A_2: 68,69,70,71,72,73
+  t=14 B0 L=5 mask=2 A1=27: admissible A_2 3..137 (135 values), open A_2: 73,74,75,76,77,78,79,80
+  t=14 B0 L=5 mask=2 A1=28: admissible A_2 9..142 (134 values), open A_2: 78,79,80,81,82,83,84,85,86
+  t=14 B0 L=5 mask=2 A1=29: admissible A_2 15..148 (134 values), open A_2: 85,86,87,88,89,90,91,92,93
+  t=14 B0 L=5 mask=2 A1=30: admissible A_2 21..153 (133 values), open A_2: 92,93,94,95,96,97,98
+  t=14 B0 L=5 mask=2 A1=31: admissible A_2 27..159 (133 values), open A_2: 101,102,103
+  t=14 B0 L=6 excluded: mask 0 A1 31..33, mask 0 A1 38..167
+  t=14 B0 L=6 excluded: mask 1 A1 31..167
+  t=14 B0 L=6 excluded: mask 2 A1 31..167
+  t=14 B0 L=6 excluded: mask 3 A1 31..167
+  t=14 B0 L=6 excluded: mask 4 A1 31..167
+  t=14 B0 L=6 excluded: mask 5 A1 31..167
+  t=14 B0 L=6 excluded: mask 6 A1 31..167
+  t=14 B0 L=6 excluded: mask 7 A1 31..167
+  t=14 B0 L=6 mask=0 A1=34: admissible A_2 13..173 (161 values), open A_2: 99,100,101,102,103,104
+  t=14 B0 L=6 mask=0 A1=35: admissible A_2 19..178 (160 values), open A_2: 105,106,107,108,109,110,111
+  t=14 B0 L=6 mask=0 A1=36: admissible A_2 25..184 (160 values), open A_2: 112,113,114,115,116
+  t=14 B0 L=6 mask=0 A1=37: admissible A_2 31..189 (159 values), open A_2: 119,120,121
+  t=14 B0 L=7 excluded: mask 0 A1 39..195
+  t=14 B0 L=7 excluded: mask 1 A1 39..195
+  t=14 B0 L=7 excluded: mask 2 A1 39..195
+  t=14 B0 L=7 excluded: mask 3 A1 39..195
+  t=14 B0 L=7 excluded: mask 4 A1 39..195
+  t=14 B0 L=7 excluded: mask 5 A1 39..195
+  t=14 B0 L=7 excluded: mask 6 A1 39..195
+  t=14 B0 L=7 excluded: mask 7 A1 39..195
+  t=14 B0 L=8 excluded: mask 0 A1 49..223
+  t=14 B0 L=8 excluded: mask 1 A1 49..223
+  t=14 B0 L=8 excluded: mask 2 A1 49..223
+  t=14 B0 L=8 excluded: mask 3 A1 49..223
+  t=14 B0 L=8 excluded: mask 4 A1 49..223
+  t=14 B0 L=8 excluded: mask 5 A1 49..223
+  t=14 B0 L=8 excluded: mask 6 A1 49..223
+  t=14 B0 L=8 excluded: mask 7 A1 49..223
+  t=14 B0 L=9 excluded: mask 0 A1 59..251
+  t=14 B0 L=9 excluded: mask 1 A1 59..251
+  t=14 B0 L=9 excluded: mask 2 A1 59..251
+  t=14 B0 L=9 excluded: mask 3 A1 59..251
+  t=14 B0 L=9 excluded: mask 4 A1 59..251
+  t=14 B0 L=9 excluded: mask 5 A1 59..251
+  t=14 B0 L=9 excluded: mask 6 A1 59..251
+  t=14 B0 L=9 excluded: mask 7 A1 59..251
+  t=14 B1 L=2 excluded: mask 0 A1 5..5, mask 0 A1 11..55
+  t=14 B1 L=2 excluded: mask 1 A1 5..5, mask 1 A1 12..55
+  t=14 B1 L=2 excluded: mask 2 A1 5..5, mask 2 A1 10..55
+  t=14 B1 L=2 excluded: mask 3 A1 5..6, mask 3 A1 9..55
+  t=14 B1 L=2 excluded: mask 4 A1 5..5, mask 4 A1 9..55
+  t=14 B1 L=2 excluded: mask 5 A1 5..5, mask 5 A1 10..55
+  t=14 B1 L=2 excluded: mask 6 A1 5..55
+  t=14 B1 L=2 excluded: mask 7 A1 5..6, mask 7 A1 8..55
+  t=14 B1 L=3 excluded: mask 0 A1 8..9, mask 0 A1 18..83
+  t=14 B1 L=3 excluded: mask 1 A1 8..10, mask 1 A1 18..83
+  t=14 B1 L=3 excluded: mask 2 A1 8..10, mask 2 A1 15..83
+  t=14 B1 L=3 excluded: mask 3 A1 8..83
+  t=14 B1 L=3 excluded: mask 4 A1 8..9, mask 4 A1 16..83
+  t=14 B1 L=3 excluded: mask 5 A1 8..10, mask 5 A1 16..83
+  t=14 B1 L=3 excluded: mask 6 A1 8..10, mask 6 A1 13..83
+  t=14 B1 L=3 excluded: mask 7 A1 8..83
+  t=14 B1 L=4 excluded: mask 0 A1 14..14, mask 0 A1 24..111
+  t=14 B1 L=4 excluded: mask 1 A1 13..16, mask 1 A1 22..111
+  t=14 B1 L=4 excluded: mask 2 A1 13..15, mask 2 A1 20..111
+  t=14 B1 L=4 excluded: mask 3 A1 13..111
+  t=14 B1 L=4 excluded: mask 4 A1 13..14, mask 4 A1 22..111
+  t=14 B1 L=4 excluded: mask 5 A1 13..17, mask 5 A1 21..111
+  t=14 B1 L=4 excluded: mask 6 A1 13..15, mask 6 A1 19..111
+  t=14 B1 L=4 excluded: mask 7 A1 13..111
+  t=14 B1 L=5 excluded: mask 0 A1 18..21, mask 0 A1 29..139
+  t=14 B1 L=5 excluded: mask 1 A1 18..139
+  t=14 B1 L=5 excluded: mask 2 A1 18..139
+  t=14 B1 L=5 excluded: mask 3 A1 18..139
+  t=14 B1 L=5 excluded: mask 4 A1 18..21, mask 4 A1 28..139
+  t=14 B1 L=5 excluded: mask 5 A1 18..139
+  t=14 B1 L=5 excluded: mask 6 A1 18..139
+  t=14 B1 L=5 excluded: mask 7 A1 18..139
+  t=14 B1 L=5 mask=0 A1=22: admissible A_2 -21..114 (136 values), open A_2: 50,51,52,53,54,55,56,57,58,59
+  t=14 B1 L=5 mask=0 A1=24: admissible A_2 -12..123 (136 values), open A_2: 58,59,60,61,62,63,64,65,66,67,68,69,70
+  t=14 B1 L=5 mask=0 A1=27: admissible A_2 3..137 (135 values), open A_2: 75,76,77,78,79,80,81,82,83,84
+  t=14 B1 L=5 mask=0 A1=28: admissible A_2 9..142 (134 values), open A_2: 83,84,85,86,87,88,89
+  t=14 B1 L=5 mask=4 A1=22: admissible A_2 -21..114 (136 values), open A_2: 50,51,52,53,54,55,56,57
+  t=14 B1 L=5 mask=4 A1=23: admissible A_2 -17..119 (137 values), open A_2: 53,54,55,56,57,58,59,60,61,62,63
+  t=14 B1 L=5 mask=4 A1=24: admissible A_2 -12..123 (136 values), open A_2: 58,59,60,61,62,63,64,65,66,67,68,69
+  t=14 B1 L=5 mask=4 A1=25: admissible A_2 -7..128 (136 values), open A_2: 64,65,66,67,68,69,70,71,72,73,74
+  t=14 B1 L=5 mask=4 A1=26: admissible A_2 -2..132 (135 values), open A_2: 72,73,74,75,76,77,78
+  t=14 B1 L=5 mask=4 A1=27: admissible A_2 3..137 (135 values), open A_2: 78,79,80,81,82,83
+  t=14 B1 L=6 excluded: mask 0 A1 25..30, mask 0 A1 33..167
+  t=14 B1 L=6 excluded: mask 1 A1 25..167
+  t=14 B1 L=6 excluded: mask 2 A1 25..167
+  t=14 B1 L=6 excluded: mask 3 A1 25..167
+  t=14 B1 L=6 excluded: mask 4 A1 25..167
+  t=14 B1 L=6 excluded: mask 5 A1 25..167
+  t=14 B1 L=6 excluded: mask 6 A1 25..167
+  t=14 B1 L=6 excluded: mask 7 A1 25..167
+  t=14 B1 L=6 mask=0 A1=31: admissible A_2 -3..158 (162 values), open A_2: 86,87
+  t=14 B1 L=6 mask=0 A1=32: admissible A_2 2..163 (162 values), open A_2: 92,93
+  t=14 B1 L=7 excluded: mask 0 A1 32..195
+  t=14 B1 L=7 excluded: mask 1 A1 32..195
+  t=14 B1 L=7 excluded: mask 2 A1 32..195
+  t=14 B1 L=7 excluded: mask 3 A1 32..195
+  t=14 B1 L=7 excluded: mask 4 A1 32..195
+  t=14 B1 L=7 excluded: mask 5 A1 32..195
+  t=14 B1 L=7 excluded: mask 6 A1 32..195
+  t=14 B1 L=7 excluded: mask 7 A1 32..195
+  t=14 B1 L=8 excluded: mask 0 A1 41..223
+  t=14 B1 L=8 excluded: mask 1 A1 41..223
+  t=14 B1 L=8 excluded: mask 2 A1 41..223
+  t=14 B1 L=8 excluded: mask 3 A1 41..223
+  t=14 B1 L=8 excluded: mask 4 A1 41..223
+  t=14 B1 L=8 excluded: mask 5 A1 41..223
+  t=14 B1 L=8 excluded: mask 6 A1 41..223
+  t=14 B1 L=8 excluded: mask 7 A1 41..223
+  t=14 B1 L=9 excluded: mask 0 A1 50..251
+  t=14 B1 L=9 excluded: mask 1 A1 50..251
+  t=14 B1 L=9 excluded: mask 2 A1 50..251
+  t=14 B1 L=9 excluded: mask 3 A1 50..251
+  t=14 B1 L=9 excluded: mask 4 A1 50..251
+  t=14 B1 L=9 excluded: mask 5 A1 50..251
+  t=14 B1 L=9 excluded: mask 6 A1 50..251
+  t=14 B1 L=9 excluded: mask 7 A1 50..251
+groups 256; certificates: 3573077 checked, 0 failed; root claims: 530 checked, 0 uncovered; leaf claims: 0 checked, 0 uncovered
+level 2: 100 (cell, mask, A_1) with checked claims; 0 closed completely; (A_1, A_2) pairs 13544 admissible, 929 left open
+least negative proved bound: 0.0;  wall 3232 s, CPU 30026 s on 30 processes
+RESULT: all certificates passed, all claims covered

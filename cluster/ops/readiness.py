@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Readiness run: one test run shared by three nodes, with what a real run meets.
 
-  readiness.py --nodes A,B,C (--t N | --cells CELL,...) --run-id ID [options]
+  readiness.py --nodes A,B[,C] (--t N | --cells CELL,...) --run-id ID [options]
 
 Every node runs the same test run from the shared S3 test queue (test.sh --shared),
 with the nodes' own default settings. During the run:
@@ -65,7 +65,7 @@ class Ops:
     def __init__(self, a):
         self.a, self.dry = a, a.dry_run
         self.root = os.path.join(os.path.expanduser(a.runs_dir), a.run_id)
-        self.plan = {'run_id': a.run_id, 'nodes': dict(zip(('steady', 'preempt', 'crash'), a.nodes)),
+        self.plan = {'run_id': a.run_id, 'nodes': dict(zip(('steady', 'preempt', 'crash'), a.roles)),
                      'settings': {k: getattr(a, k) for k in
                                   ('preempt_at', 'preempt_for', 'stop_at', 'crash_at')},
                      'events': []}
@@ -187,7 +187,7 @@ class Ops:
     # ---- the run ----
     def run(self):
         a = self.a
-        steady, pre, cra = a.nodes
+        steady, pre, cra = a.roles
         if self.lib(cra, 'echo $PROVIDER') == 'local':
             raise SystemExit(f'{cra}: the crash node must be a cloud machine, not this PC')
         plan = sorted([(a.preempt_at, 'preempt', pre), (a.preempt_at + a.preempt_for, 'back', pre),
@@ -227,7 +227,7 @@ class Ops:
     def finish(self, t0):
         """Bring the crashed node back to hand in its files, collect, power off, report."""
         a = self.a
-        cra = a.nodes[2]
+        cra = a.roles[2]
         if any(e['kind'] == 'crash' for e in self.plan['events']) or self.dry:
             log(f'{cra}: powering on again to hand in its files')
             self.power_on_and_resume(cra)
@@ -257,7 +257,8 @@ class Ops:
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
-    ap.add_argument('--nodes', required=True, help='three cluster names: steady,preempted,crashed')
+    ap.add_argument('--nodes', required=True, help='three cluster names: steady,preempted,crashed; or two: steady,other, where the '
+                         'other node is reclaimed, stopped and resumed, and crashes last')
     ap.add_argument('--run-id', required=True)
     ap.add_argument('--t', help='half-degrees, e.g. 12 or 12-13')
     ap.add_argument('--cells', help='only these cells, e.g. B13.1.7,B13.1.8')
@@ -283,12 +284,16 @@ def main(argv=None):
     ap.add_argument('--dry-run', action='store_true')
     a = ap.parse_args(argv)
     a.nodes = [n for n in a.nodes.split(',') if n]
-    if len(a.nodes) != 3 or len(set(a.nodes)) != 3:
-        ap.error('--nodes: three different cluster names')
+    if len(a.nodes) not in (2, 3) or len(set(a.nodes)) != len(a.nodes):
+        ap.error('--nodes: two or three different cluster names')
+    # Two nodes: the second takes every event in turn, the crash last. Three: one each.
+    a.roles = tuple(a.nodes) if len(a.nodes) == 3 else (a.nodes[0], a.nodes[1], a.nodes[1])
     if not (a.t or a.cells):
         ap.error('say which work: --t or --cells')
     if not a.preempt_at + a.preempt_for < a.stop_at:
         ap.error('the preempted node must be back before its clean stop')
+    if len(a.nodes) == 2 and not a.crash_at > a.stop_at + 2:
+        ap.error('with two nodes the crash comes last: after the clean stop and the resume')
     return Ops(a).run()
 
 

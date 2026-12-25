@@ -11,7 +11,8 @@ export STUB_ARGS_LOG="$TMP/args.log"
 cat > "$TMP/bin/python3" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >> "$STUB_ARGS_LOG"
-case " $* " in *worker.py*|*check_run.py*)
+case " $* " in *worker.py*|*check_run.py*|*recheck_run.py*|*foreign_watch.py*)
+  echo "worker_start" >> "$STUB_ARGS_LOG.order"
   env | grep '^PISOT_' | sort > "$STUB_ARGS_LOG.env"
   echo "$PISOT_RUN_MODE t=$PISOT_T_MIN-$PISOT_T_MAX caps=${PISOT_CAPS_MODE:-} kind=${PISOT_TEST_KIND:-} queue=${PISOT_TEST_QUEUE:-}" >> "$STUB_ARGS_LOG.runs"
   [ "$PISOT_RUN_MODE" = speculative ] && exit "${STUB_TEST_RC:-${STUB_WORKER_RC:-0}}"
@@ -19,8 +20,23 @@ case " $* " in *worker.py*|*check_run.py*)
 *check_test_run.py*)
   [ -n "${STUB_WRONG:-}" ] && { echo "DIFFERENCE: B9 d1 L4: wrong"; exit 1; }
   exit 0 ;;
+*strays.py*)
+  # The stray guard's check. STUB_STRAYS=N: the first N checks find a copy of the run.
+  echo "check $*" >> "$STUB_ARGS_LOG.strays"
+  n=$(grep -c '^check ' "$STUB_ARGS_LOG.strays")
+  if [ -n "${STUB_STRAYS:-}" ] && [ "$n" -le "$STUB_STRAYS" ]; then
+    echo "pid=99 uid=1 worker.py --test-run ${PISOT_SPECULATIVE_RUN_ID:-x}"; exit 1
+  fi
+  exit "${STUB_STRAYS_RC:-0}" ;;
+*aws_lib.py*) echo "$*" >> "$STUB_ARGS_LOG.awslib"; [ -n "${STUB_LIB:-}" ] || exit 1; echo "$STUB_LIB" ;;
 *wind_down.py*) echo "wind_down $*" >> "$STUB_ARGS_LOG.runs" ;;
-*pisot_ntfy.py*) echo "notice $*" >> "$STUB_ARGS_LOG.runs" ;;
+*startup_bench.py*) echo "bench $*" >> "$STUB_ARGS_LOG.bench"; echo "Bench: 1.0M nodes/s" ;;
+*pisot_ntfy.py*)
+  echo "notice $*" >> "$STUB_ARGS_LOG.runs"
+  if [ -n "${STUB_NTFY_DELAY:-}" ] && [[ " $* " == *" started "* ]]; then
+    /bin/sleep "$STUB_NTFY_DELAY"
+    echo "notice_done" >> "$STUB_ARGS_LOG.order"
+  fi ;;
 esac
 exit 0
 EOF
@@ -42,7 +58,7 @@ export PISOT_POWEROFF_WHEN_DONE=0 PISOT_T_MIN=12 PISOT_T_MAX=12
 export PISOT_S3_QUEUE="s3://bucket/queue/t12-13" PISOT_SHARD=""
 
 run_node() { # extra env assignments...
-  : > "$STUB_ARGS_LOG"; rm -f "$TMP/data/job_done" "$TMP/data/speculative/"*/job_done
+  : > "$STUB_ARGS_LOG"; rm -f "$TMP/data/job_done" "$TMP/data/speculative/"*/job_done "$STUB_ARGS_LOG.strays"
   env "$@" bash "$ROOT/cluster/node/run.sh" >"$TMP/run.log" 2>&1
   echo "exit=$?"
 }
@@ -121,6 +137,34 @@ run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=chk2 PISOT_TEST_SURVIVO
   PISOT_IDLE_GRACE_MIN=1 PISOT_NTFY_TOPIC=on >/dev/null
 grep -q 'survivors from b.jsonl checked' "$STUB_ARGS_LOG.runs" || fail "a checker run's notice must not speak of lines"
 
+# 3f2. A recheck run: saved certificates go to the exact checker, no search, no queue, one node.
+# Off unless PISOT_TEST_RECHECK is set; a proof run ignores it; it cannot be mixed with other test kinds.
+run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=rck PISOT_TEST_RECHECK=t14cuts2/out/root |
+  grep -q 'exit=0' || fail "recheck run did not exit 0"
+for want in recheck_run.py "$TMP/data/recheck_inputs/t14cuts2/out/root" "$TMP/data/speculative/rck"; do
+  grep -qx -- "$want" "$STUB_ARGS_LOG" || fail "recheck run lacks $want"
+done
+grep -qxE -- 'worker.py|check_run.py|--s3-queue|--survivors' "$STUB_ARGS_LOG" && fail "a recheck run must not search, check survivors or use a queue"
+has_env PISOT_TEST_KIND=verification
+for bad in PISOT_TEST_RECHECK=/etc PISOT_TEST_RECHECK=a/../b 'PISOT_TEST_RECHECK=a;b'; do
+  rm -f "$STUB_ARGS_LOG"
+  run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=rck-bad "$bad" | grep -q 'exit=2' || fail "recheck run took $bad"
+  grep -q 'recheck_run.py' "$STUB_ARGS_LOG" 2>/dev/null && fail "recheck run started with $bad"
+done
+for other in PISOT_TEST_SURVIVORS=a/b.jsonl PISOT_TEST_CERTS=/home/me/x PISOT_TEST_PROGRAM=analysis/x.py PISOT_TEST_CELLS=B13.1.7 PISOT_TEST_VERIFIER=main; do
+  rm -f "$STUB_ARGS_LOG"
+  run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=rck-mix PISOT_TEST_RECHECK=t14cuts2/out/root "$other" | grep -q 'exit=2' \
+    || fail "recheck run mixed with $other"
+  grep -q 'recheck_run.py' "$STUB_ARGS_LOG" 2>/dev/null && fail "recheck run started together with $other"
+done
+rm -f "$STUB_ARGS_LOG"
+run_node PISOT_TEST_RECHECK=t14cuts2/out/root | grep -q 'exit=0' || fail "proof run with a recheck setting did not exit 0"
+grep -q 'recheck_run.py' "$STUB_ARGS_LOG" && fail "a proof run became a recheck run"
+rm -f "$STUB_ARGS_LOG.runs"
+run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=rck2 PISOT_TEST_RECHECK=t14cuts2/out/root PISOT_POWEROFF_WHEN_DONE=1 \
+  PISOT_IDLE_GRACE_MIN=1 PISOT_NTFY_TOPIC=on >/dev/null
+grep -q 'certificates in root rechecked' "$STUB_ARGS_LOG.runs" || fail "a recheck run's notice must not speak of lines"
+
 # 3g. A test run ends with a report in its folder. Test settings from test.sh
 # (PISOT_TEST_OVERLAY) go away before the machine powers off, so it starts normally.
 OVL="$TMP/test.env"; echo x > "$OVL"; echo '{"cum_usd": 0.5}' > "$TMP/data/cost_state.json"
@@ -139,6 +183,45 @@ grep -q 'test_run_report.py' "$STUB_ARGS_LOG" || fail "no report for a stopped t
 run_node STUB_WORKER_RC=0 >/dev/null
 grep -q 'test_run_report.py' "$STUB_ARGS_LOG" && fail "a proof run wrote a test report"
 rm -f "$OVL"
+
+# 3h. A watch-only run (PISOT_TEST_FOREIGN): foreign_watch.py is the worker, nothing is searched, queued
+# or stopped. When the watched program is over, the test settings are dropped and the node exits 76, so
+# systemd starts it again on its own settings; it never powers off, whatever PISOT_POWEROFF_WHEN_DONE says.
+OVL="$TMP/test.env"; echo x > "$OVL"; rm -f "$STUB_ARGS_LOG.runs"
+run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=wch PISOT_TEST_FOREIGN='p1kit-runner@*.service' PISOT_TEST_OVERLAY="$OVL" \
+  PISOT_POWEROFF_WHEN_DONE=1 PISOT_IDLE_GRACE_MIN=0 PISOT_NTFY_TOPIC=on | grep -q 'exit=76' || fail "a finished watch must exit 76"
+grep -q 'foreign_watch.py$' "$STUB_ARGS_LOG" || fail "the watch did not start foreign_watch.py"
+for want in --run-dir "$TMP/data/speculative/wch"; do
+  grep -qx -- "$want" "$STUB_ARGS_LOG" || fail "the watch lacks $want"
+done
+grep -qxE -- 'worker.py|check_run.py|--s3-queue|--survivors|program_job.py' "$STUB_ARGS_LOG" && fail "a watch must not search, check or use a queue"
+has_env PISOT_TEST_KIND=watch
+grep -qx 'sudo poweroff' "$STUB_ARGS_LOG.runs" && fail "a finished watch powered the machine off"
+grep -q 'wind_down' "$STUB_ARGS_LOG.runs" && fail "a finished watch started a grace period"
+[ -e "$OVL" ] && fail "the watch's settings were left for the next start"
+[ -f "$TMP/data/speculative/wch/test.env.used" ] || fail "the used watch settings are not kept with the run"
+[ "$(cat "$TMP/data/speculative/wch/ended")" = "watched program ended" ] || fail "no ended mark for a finished watch"
+grep -q 'test_run_report.py' "$STUB_ARGS_LOG" || fail "no report for a finished watch"
+[ -f "$TMP/data/speculative/wch/job_done" ] && fail "a watch must not leave a job_done mark"
+echo x > "$OVL"
+run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=wch2 PISOT_TEST_FOREIGN='p1kit-runner@*.service' PISOT_TEST_OVERLAY="$OVL" \
+  STUB_WORKER_RC=75 | grep -q 'exit=75' || fail "a stopped watch must exit 75"
+[ -e "$OVL" ] || fail "a stopped watch must keep its settings, to resume"
+rm -f "$OVL"
+# As a job it exits 0, so the job loop marks it done (76 would read as "other nodes hold the cells").
+run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=wch3 PISOT_TEST_FOREIGN='p1kit-runner@*.service' PISOT_JOB_ID=wch3 |
+  grep -q 'exit=0' || fail "a finished watch job must exit 0"
+[ "$(cat "$TMP/data/speculative/wch3/ended")" = "watched program ended" ] || fail "no ended mark for a finished watch job"
+[ -f "$TMP/data/speculative/wch3/job_done" ] || fail "a finished watch job left no job_done mark"
+for other in PISOT_TEST_SURVIVORS=a/b.jsonl PISOT_TEST_CERTS=/home/me/x PISOT_TEST_PROGRAM=analysis/x.py PISOT_TEST_CELLS=B13.1.7 PISOT_TEST_RECHECK=a/b; do
+  rm -f "$STUB_ARGS_LOG"
+  run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=wch-mix PISOT_TEST_FOREIGN='x.service' "$other" | grep -q 'exit=2' \
+    || fail "a watch mixed with $other"
+  grep -q 'foreign_watch.py' "$STUB_ARGS_LOG" 2>/dev/null && fail "a watch started together with $other"
+done
+rm -f "$STUB_ARGS_LOG"
+run_node PISOT_TEST_FOREIGN='p1kit-runner@*.service' | grep -q 'exit=0' || fail "proof run with a watch setting did not exit 0"
+grep -q 'foreign_watch.py' "$STUB_ARGS_LOG" && fail "a proof run became a watch"
 
 # 4. Unknown mode is refused.
 run_node PISOT_MODE=bogus | grep -q 'exit=2' || fail "unknown mode must exit 2"
@@ -188,6 +271,98 @@ grep -q -- '--s3-queue' "$STUB_ARGS_LOG" && fail "a refused Arm node still start
 fresh; run_node PISOT_POST=off STUB_UNAME=aarch64 PISOT_ALLOW_ARM_PROOF=1 | grep -q 'exit=0' || fail "PISOT_ALLOW_ARM_PROOF=1 must allow proof on aarch64"
 fresh; run_node PISOT_POST=off STUB_UNAME=aarch64 PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=arm-a | grep -q 'exit=0' \
   || fail "a test run on aarch64 must go ahead"
+fresh; run_node PISOT_POST=off STUB_UNAME=aarch64 PISOT_JOBS=s3://bucket/queue/jobs | grep -q 'exit=0' || fail "an Arm node must be able to take jobs"
+grep -q 'job_loop.py$' "$STUB_ARGS_LOG" || fail "an Arm node with PISOT_JOBS did not start the job loop"
+fresh; run_node PISOT_POST=off STUB_UNAME=aarch64 PISOT_JOB_ID=p1 | grep -q 'exit=2' || fail "a proof job on aarch64 must exit 2"
+grep -q -- '--s3-queue' "$STUB_ARGS_LOG" && fail "a refused proof job still started the worker"
 fresh; run_node PISOT_POST=off | grep -q 'exit=0' || fail "proof on x86_64 must still run"
+
+# 7. Cost ledger: off unless PISOT_COST_LEDGER is set; when on, the sidecar starts and the
+#    activity file says what the machine is doing.
+fresh; run_node PISOT_POST=off | grep -q 'exit=0' || fail "ledger off: node did not finish"
+grep -q 'cost.py' "$STUB_ARGS_LOG" && fail "the cost ledger started without PISOT_COST_LEDGER"
+[ -e "$TMP/data/activity" ] && fail "an activity file was written with the ledger off"
+fresh; run_node PISOT_POST=off PISOT_COST_LEDGER=local PISOT_HOURLY_USD=0.5 | grep -q 'exit=0' || fail "ledger on: node did not finish"
+grep -qx 'watch' "$STUB_ARGS_LOG" && grep -qx -- '--hourly-usd' "$STUB_ARGS_LOG" || fail "the ledger sidecar was not started with its arguments"
+[ "$(cat "$TMP/data/activity")" = "proof" ] || fail "a plain proof run must be labelled proof, not $(cat "$TMP/data/activity")"
+fresh; run_node PISOT_POST=off PISOT_COST_LEDGER=local PISOT_JOB_ID=bench-1 | grep -q 'exit=0' || fail "ledger on, job: node did not finish"
+[ "$(cat "$TMP/data/activity")" = "proof:bench-1" ] || fail "a proof job must be labelled proof:<job>"
+fresh; run_node PISOT_POST=off PISOT_COST_LEDGER=local PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=run-a | grep -q 'exit=0' || fail "ledger on, test: node did not finish"
+[ "$(cat "$TMP/data/activity")" = "test:run-a" ] || fail "a test run must be labelled test:<run>, not $(cat "$TMP/data/activity")"
+
+# 8. Stray guard: a test run does not start a second worker on top of a copy started by hand.
+#    Test runs only; on by default; PISOT_STRAY_GUARD=0 turns it off. A check that fails lets
+#    the run start. A job node stops with 77; a service start waits for the other copy to end.
+SPEC_ARGS=(PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=bench-a PISOT_STRAY_POLL=1)
+started() { grep -qx -- '--test-run' "$STUB_ARGS_LOG"; }
+fresh; run_node "${SPEC_ARGS[@]}" | grep -q 'exit=0' || fail "no stray: the run did not finish"
+started || fail "no stray: the worker did not start"
+grep -q 'stray guard: no other copy of bench-a' "$TMP/run.log" || fail "the guard did not say it checked"
+grep -q -- '--run-id bench-a' "$STUB_ARGS_LOG.strays" || fail "the guard did not look for this run id"
+fresh; run_node "${SPEC_ARGS[@]}" PISOT_JOB_ID=job-1 STUB_STRAYS=9999 | grep -q 'exit=77' || fail "a job node with a stray must exit 77"
+started && fail "a job node started a second worker on top of a stray"
+grep -q 'another copy of bench-a is running, started outside the harness' "$TMP/run.log" || fail "the refusal did not say why"
+[ -f "$TMP/data/speculative/bench-a/ended" ] && fail "a refused start must not mark the stray's run as ended"
+fresh; run_node "${SPEC_ARGS[@]}" STUB_STRAYS=2 | grep -q 'exit=0' || fail "a service start did not go on once the stray ended"
+started || fail "the worker did not start after the stray ended"
+grep -q 'waiting for it to end' "$TMP/run.log" || grep -q 'the other copy of bench-a ended after' "$TMP/run.log" || fail "the wait was not reported"
+[ "$(grep -c '^check ' "$STUB_ARGS_LOG.strays")" = 3 ] || fail "expected 2 checks that found it and 1 that did not"
+fresh; run_node "${SPEC_ARGS[@]}" STUB_STRAYS=9999 PISOT_STRAY_GUARD=0 | grep -q 'exit=0' || fail "PISOT_STRAY_GUARD=0 must start anyway"
+started || fail "PISOT_STRAY_GUARD=0 did not start the worker"
+[ -e "$STUB_ARGS_LOG.strays" ] && fail "the guard looked for strays while switched off"
+fresh; run_node "${SPEC_ARGS[@]}" STUB_STRAYS_RC=3 | grep -q 'exit=0' || fail "a failing check must let the run start"
+grep -q 'could not check (status 3); starting anyway' "$TMP/run.log" || fail "a failing check was not reported"
+fresh; run_node PISOT_POST=off STUB_STRAYS=9999 | grep -q 'exit=0' || fail "the guard held back a proof run"
+[ -e "$STUB_ARGS_LOG.strays" ] && fail "the guard looked for strays on a proof run"
+
+# 9. AWS library: off by default; on, the worker gets the folder the installer names. A test
+#    run can choose for itself, and a failed install goes on with the aws command.
+lib_run() { rm -f "$STUB_ARGS_LOG.awslib" "$STUB_ARGS_LOG.env"; fresh; run_node PISOT_POST=off "$@" | grep -q 'exit=0' || fail "library run ($*) did not exit 0"; }
+got_lib() { grep -qx 'PISOT_AWS_LIB_DIR=/lib/x' "$STUB_ARGS_LOG.env"; }
+lib_run STUB_LIB=/lib/x PISOT_AWS_LIB_DIR=/stale
+[ -e "$STUB_ARGS_LOG.awslib" ] && fail "the library was installed while switched off"
+grep -q 'PISOT_AWS_LIB_DIR' "$STUB_ARGS_LOG.env" && fail "the worker got a library folder while switched off"
+lib_run STUB_LIB=/lib/x PISOT_AWS_LIB=1
+got_lib || fail "PISOT_AWS_LIB=1: the worker did not get the folder"
+grep -q -- "--root $TMP/data/../aws_lib" "$STUB_ARGS_LOG.awslib" || fail "the library is not beside the data folder"
+grep -q 'aws library: /lib/x' "$TMP/run.log" || fail "the library in use was not logged"
+lib_run PISOT_AWS_LIB=1
+grep -q 'PISOT_AWS_LIB_DIR' "$STUB_ARGS_LOG.env" && fail "a failed install still named a folder"
+grep -q 'aws library: not available, using the aws command' "$TMP/run.log" || fail "a failed install was not logged"
+SPEC_LIB=(STUB_LIB=/lib/x PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=bench-a)
+lib_run "${SPEC_LIB[@]}" PISOT_TEST_AWS_LIB=1
+got_lib || fail "PISOT_TEST_AWS_LIB=1 did not turn the library on for a test run"
+lib_run "${SPEC_LIB[@]}" PISOT_AWS_LIB=1 PISOT_TEST_AWS_LIB=0
+got_lib && fail "PISOT_TEST_AWS_LIB=0 did not turn the library off for a test run"
+lib_run STUB_LIB=/lib/x PISOT_TEST_AWS_LIB=1
+got_lib && fail "PISOT_TEST_AWS_LIB must not change proof work"
+
+# 10. Startup notice: benchmark defaults off, only runs for worker.py when enabled, and the
+#     started HTTP post runs in the background without blocking worker launch.
+fresh
+touch "$TMP/src/muse-resume/pipeline/enum_q"; chmod +x "$TMP/src/muse-resume/pipeline/enum_q"
+rm -f "$STUB_ARGS_LOG.bench" "$STUB_ARGS_LOG.order" "$STUB_ARGS_LOG.runs" "$TMP/data/started_notified"
+run_node PISOT_POST=off PISOT_NTFY_TOPIC=on | grep -q 'exit=0' || fail "notice default: did not exit 0"
+[ -e "$STUB_ARGS_LOG.bench" ] && fail "startup_bench.py ran with PISOT_STARTUP_BENCH unset"
+grep -q 'pisot_ntfy.py started ' "$STUB_ARGS_LOG.runs" || fail "started notice missing with bench off"
+rm -f "$STUB_ARGS_LOG.bench" "$STUB_ARGS_LOG.order" "$STUB_ARGS_LOG.runs" "$TMP/data/started_notified"
+run_node PISOT_POST=off PISOT_NTFY_TOPIC=on PISOT_STARTUP_BENCH=1 | grep -q 'exit=0' || fail "notice bench=1: did not exit 0"
+[ -s "$STUB_ARGS_LOG.bench" ] || fail "startup_bench.py did not run for worker.py when PISOT_STARTUP_BENCH=1"
+rm -f "$STUB_ARGS_LOG.bench" "$STUB_ARGS_LOG.order" "$STUB_ARGS_LOG.runs" "$TMP/data/started_notified"
+run_node PISOT_POST=off PISOT_NTFY_TOPIC=on PISOT_STARTUP_BENCH=1 PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=chk-1 PISOT_TEST_SURVIVORS=s.jsonl | grep -q 'exit=0' || fail "notice check_run: did not exit 0"
+[ -e "$STUB_ARGS_LOG.bench" ] && fail "startup_bench.py must not run for check_run.py"
+rm -f "$STUB_ARGS_LOG.bench" "$STUB_ARGS_LOG.order" "$STUB_ARGS_LOG.runs" "$TMP/data/started_notified"
+run_node PISOT_POST=off PISOT_NTFY_TOPIC=on STUB_NTFY_DELAY=0.4 | grep -q 'exit=0' || fail "notice async: did not exit 0"
+[ "$(head -n 1 "$STUB_ARGS_LOG.order")" = "worker_start" ] || fail "worker waited for slow started notice"
+grep -qx 'notice_done' "$STUB_ARGS_LOG.order" || fail "run.sh exited without waiting for started notice"
+
+# 11. Startup tracing and test-only toggles (PISOT_TEST_WINDOW, PISOT_TEST_STARTUP_BENCH).
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=win-a PISOT_TEST_WINDOW=8 | grep -q 'exit=0' || fail "PISOT_TEST_WINDOW=8 did not exit 0"
+grep -qx '8' "$STUB_ARGS_LOG" || fail "worker did not receive --window 8"
+grep -q '\[startup\] phase=aws_lib sec=' "$TMP/run.log" || fail "missing [startup] aws_lib marker"
+grep -q '\[startup\] phase=self_test sec=.* note=off' "$TMP/run.log" || fail "missing [startup] self_test marker"
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=win-bad PISOT_TEST_WINDOW=999 | grep -q 'exit=2' || fail "out-of-range PISOT_TEST_WINDOW must exit 2"
+fresh; run_node PISOT_POST=off PISOT_WINDOW=4 PISOT_TEST_WINDOW=8 | grep -q 'exit=0' || fail "proof run with PISOT_TEST_WINDOW failed"
+grep -qx '8' "$STUB_ARGS_LOG" && fail "PISOT_TEST_WINDOW must not change proof work"
 
 echo "test_run.sh: all passed"

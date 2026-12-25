@@ -1,0 +1,223 @@
+{
+ "about": "Squares named by the shard files of the unmerged sweep branches. Written by snapshot_sweeps.py; do not edit by hand.",
+ "stages": {
+  "stage1a": {
+   "branch": "runs/sweep-stage1a",
+   "tip": "76847e238f1dd40e7721ab914deeac4c26a02f59",
+   "files": {
+    "sweep_stage1a.json": "253f46d3d939283c19530405f323ab57e3b5835520e3f943ff3902fac63f7a23"
+   },
+   "squares": {
+    "14|A0|2": {
+     "level2": 3
+    },
+    "14|A0|3": {
+     "level2": 4
+    },
+    "14|A0|4": {
+     "level2": 1
+    },
+    "14|A0|6": {
+     "root": 1
+    },
+    "14|A0|7": {
+     "root": 1
+    },
+    "14|A1|2": {
+     "level2": 7
+    },
+    "14|A1|3": {
+     "level2": 7
+    },
+    "14|A1|4": {
+     "level2": 7
+    },
+    "14|A1|5": {
+     "level2": 1
+    },
+    "14|A1|6": {
+     "root": 2
+    },
+    "14|B0|2": {
+     "level2": 2
+    },
+    "14|B0|3": {
+     "level2": 4
+    },
+    "14|B0|4": {
+     "level2": 2
+    },
+    "14|B0|6": {
+     "root": 1
+    },
+    "14|B1|2": {
+     "level2": 7
+    },
+    "14|B1|3": {
+     "level2": 6
+    },
+    "14|B1|4": {
+     "level2": 6
+    },
+    "14|B1|5": {
+     "level2": 2
+    },
+    "14|B1|6": {
+     "root": 1
+    },
+    "15|A0|7": {
+     "root": 1
+    },
+    "15|A1|7": {
+     "root": 1
+    },
+    "15|B0|7": {
+     "root": 1
+    }
+   }
+  },
+  "stage1b": {
+   "branch": "runs/sweep-stage1b",
+   "tip": "86089caaf333397d0a199788abb71c3b72aa999c",
+   "files": {
+    "sweep_stage1b_1.json": "f16787053484786494a4b8e1d0d595f716de0ea5db49d16f0ad770b3487514de",
+    "sweep_stage1b_2.json": "f4e71e242cb325fb375aae24256e72e882f099c44fb2fdeee36ee229ed0a6981",
+    "sweep_stage1b_3.json": "1ac929b64748a055fba97ef79c5e57a3ec54d30bcc0ec5bc3de644e43de6161d",
+    "sweep_stage1b_4.json": "a417ed218ff41eac9af8bb6c5cab5b441448c5b9376516aff575cb40cd4a0cad"
+   },
+   "squares": {
+    "15|A0|2": {
+     "root": 32
+    },
+    "15|A0|3": {
+     "root": 32
+    },
+    "15|A0|4": {
+     "root": 32
+    },
+    "15|A0|5": {
+     "root": 32
+    },
+    "15|A0|6": {
+     "root": 32
+    },
+    "15|A1|2": {
+     "root": 32
+    },
+    "15|A1|3": {
+     "root": 32
+    },
+    "15|A1|4": {
+     "root": 32
+    },
+    "15|A1|5": {
+     "root": 32
+    },
+    "15|A1|6": {
+     "root": 32
+    },
+    "15|B0|2": {
+     "root": 32
+    },
+    "15|B0|3": {
+     "root": 32
+    },
+    "15|B0|4": {
+     "root": 32
+    },
+    "15|B0|5": {
+     "root": 32
+    },
+    "15|B0|6": {
+     "root": 32
+    },
+    "15|B1|2": {
+     "root": 32
+    },
+    "15|B1|3": {
+     "root": 32
+    },
+    "15|B1|4": {
+     "root": 32
+    },
+    "15|B1|5": {
+     "root": 32
+    },
+    "15|B1|6": {
+     "root": 32
+    }
+   }
+  },
+  "stage2": {
+   "branch": "runs/sweep-stage2",
+   "tip": "cf0bd5b14ce1859ac190c4c239f5f5cb15ea7bed",
+   "files": {
+    "sweep_stage2_1.json": "6b758f86800c34ab6216c2fdafcfbdd0b7795b4a8cf8d81a40c8814fddc3bec8",
+    "sweep_stage2_2.json": "6b567f994d1793d873bebd39fd8b829b73177146dc671660e518a2b01b1f5764",
+    "sweep_stage2_3.json": "f63c8bf0dbddd93eee3a358161c476d4d32034be9bea477edcc853a4505d9406"
+   },
+   "squares": {
+    "15|A0|2": {
+     "root": 3
+    },
+    "15|A0|3": {
+     "root": 4
+    },
+    "15|A0|4": {
+     "root": 4
+    },
+    "15|A0|5": {
+     "root": 3
+    },
+    "15|A0|6": {
+     "root": 2
+    },
+    "15|A1|2": {
+     "root": 7
+    },
+    "15|A1|3": {
+     "root": 8
+    },
+    "15|A1|4": {
+     "root": 8
+    },
+    "15|A1|5": {
+     "root": 7
+    },
+    "15|A1|6": {
+     "root": 6
+    },
+    "15|B0|2": {
+     "root": 4
+    },
+    "15|B0|3": {
+     "root": 4
+    },
+    "15|B0|4": {
+     "root": 4
+    },
+    "15|B0|5": {
+     "root": 2
+    },
+    "15|B0|6": {
+     "root": 2
+    },
+    "15|B1|2": {
+     "root": 8
+    },
+    "15|B1|3": {
+     "root": 8
+    },
+    "15|B1|4": {
+     "root": 6
+    },
+    "15|B1|5": {
+     "root": 4
+    },
+    "15|B1|6": {
+     "root": 2
+    }
+   }
+  }
+ }
+}

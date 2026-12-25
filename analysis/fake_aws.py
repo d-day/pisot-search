@@ -8,6 +8,7 @@ below exits 2, so a test cannot quietly depend on an unsupported call.
 """
 import datetime
 import fcntl
+import fnmatch
 import hashlib
 import json
 import os
@@ -36,6 +37,12 @@ def main(argv):
         bucket, _, key = uri[len('s3://'):].partition('/')
         return path_of(bucket, key)
 
+    # FAKE_AWS_FAIL=<text>: any call whose words contain the text fails, as a network
+    # error would. For tests of what happens when a copy fails.
+    fail = os.environ.get('FAKE_AWS_FAIL')
+    if fail and fail in ' '.join(argv):
+        print(f'fake_aws: failing on purpose ({fail})', file=sys.stderr)
+        return 1
     with open(os.path.join(root, '.lock'), 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         cmd, args = argv[:2], argv[2:]
@@ -79,6 +86,8 @@ def main(argv):
             src, dst = args[:2]
             src = split_uri(src) if src.startswith('s3://') else src
             if not os.path.exists(src):
+                print('fatal error: An error occurred (404) when calling the HeadObject operation: '
+                      'Key does not exist', file=sys.stderr)
                 return 1
             if dst == '-':
                 with open(src, 'rb') as f:
@@ -88,6 +97,35 @@ def main(argv):
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copyfile(src, dst + '.tmp')
             os.replace(dst + '.tmp', dst)
+            return 0
+        if cmd == ['s3', 'sync']:
+            # Folder to folder, either way. As aws does: a file that is new or differs in size is
+            # copied. One of the same size goes up when the local file is newer. It comes down only
+            # when the local file is newer, or with --exact-timestamps when the times differ.
+            src, dst = (split_uri(x) if x.startswith('s3://') else x for x in args[:2])
+            down = args[0].startswith('s3://')
+            skip = [args[i + 1] for i, a in enumerate(args) if a == '--exclude']
+            for d, _, files in os.walk(src):
+                for name in files:
+                    if name.endswith('.tmp'):
+                        continue
+                    s = os.path.join(d, name)
+                    if any(fnmatch.fnmatchcase(os.path.relpath(s, src), pattern) for pattern in skip):
+                        continue
+                    t = os.path.join(dst, os.path.relpath(s, src))
+                    if os.path.exists(t) and os.path.getsize(t) == os.path.getsize(s):
+                        there, here = os.path.getmtime(t), os.path.getmtime(s)
+                        if '--exact-timestamps' in args and down:
+                            same = there == here
+                        else:
+                            same = there <= here if down else there >= here
+                        if same:
+                            continue
+                    os.makedirs(os.path.dirname(t), exist_ok=True)
+                    shutil.copyfile(s, t + '.tmp')
+                    if down:        # aws gives a fetched file the time it has in S3
+                        shutil.copystat(s, t + '.tmp')
+                    os.replace(t + '.tmp', t)
             return 0
         if cmd == ['s3', 'ls']:
             d = split_uri(args[0])

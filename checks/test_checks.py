@@ -24,6 +24,21 @@ class Secrets(unittest.TestCase):
         for ph in ('i-0123456789abcdef0', 'i-' + '0' * 17, 'i-' + 'f' * 17):
             self.assertEqual(self.names(f'AWS_NODE_ID={ph}'), [], ph)
 
+    def test_disk_ids_and_placeholders(self):
+        # Built from parts so this file does not hold anything that looks like a real id.
+        snap, vol = 'snap' + '-' + '0a1b2c3d4e5f60718', 'vol' + '-' + '0a1b2c3d4e5f60718'
+        ocid = 'ocid1.' + 'bootvolume.oc1.iad.' + 'a' * 30
+        self.assertIn('EBS snapshot or volume ID', self.names(f'keep {snap} until'))
+        self.assertIn('EBS snapshot or volume ID', self.names(f'volume: {vol}'))
+        self.assertIn('Oracle resource ID (OCID)', self.names(f'disk {ocid}'))
+        for ph in ('snap-0123456789abcdef0', 'vol-' + '0' * 17, 'snap-' + 'f' * 17):
+            self.assertEqual(self.names(f'id={ph}'), [], ph)
+        self.assertEqual(self.names('ocid1.tenancy.oc1..aaaaaaaaexampleexampleexample'), [])   # placeholder
+        self.assertEqual(self.names('alias aws-e1-unwind, 30 GB'), [])      # aliases are fine
+
+    def test_disk_id_file_is_never_committable(self):
+        self.assertTrue(check_secrets.forbidden('docs/disk_ids.local.json'))
+
     def test_account_ids_only_in_context(self):
         acct = '1' + '2' * 11
         self.assertIn('AWS account ID', self.names(f'arn:aws:iam::{acct}:role/x'))
@@ -204,7 +219,7 @@ class Docs(unittest.TestCase):
     def test_opt_out_and_exempt_paths(self):
         long = ' '.join(['One sentence here.'] * 4)
         self.assertEqual(check_docs.check_file(self.write(check_docs.OFF + '\n\n' + long)), [])
-        self.assertTrue(check_docs.exempt('docs/archive/old.md'))
+        self.assertTrue(check_docs.exempt('certificates/old.md'))
         self.assertFalse(check_docs.exempt('docs/NEW.md'))
 
 

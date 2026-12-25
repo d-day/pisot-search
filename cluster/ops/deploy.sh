@@ -58,22 +58,6 @@ deploy_gcp() {
   rm -f "$ud"
 }
 
-# Oracle list prices, USD per OCPU-hour and per GB-hour of memory, on demand. NOT
-# verified against the live price list (its pages refused automated reads): the plan
-# says so. Preemptible is about half. An Always Free A1 node within the free
-# allowance costs nothing.
-oci_rates() {
-  case "$OCI_SHAPE" in
-    *A1.*) echo "0.01 0.0015" ;;
-    *E4.*) echo "0.025 0.0015" ;;
-    *) echo "0.03 0.002" ;;            # E5, E6, A2, A4, others: the dearer E5 rates
-  esac
-}
-oci_hourly() {  # oci_hourly OCPUS MEM_GB PREEMPTIBLE
-  local r; r="$(oci_rates)"
-  awk -v r="$r" -v o="$1" -v m="$2" -v p="$3" 'BEGIN { split(r, x, " "); h = o * x[1] + m * x[2]; if (p == 1) h /= 2; printf "%.3f", h }'
-}
-
 deploy_oci() {
   : "${OCI_SUBNET_ID:?set OCI_SUBNET_ID (a public subnet) in the cluster file}"
   : "${OCI_SSH_KEY:?set OCI_SSH_KEY (path to the private key) in the cluster file}"

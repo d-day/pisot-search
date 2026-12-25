@@ -287,6 +287,7 @@ HELD_REASONS = {
     'version': 'tasks in flight, and the checkpoint format changes',
     'edited': 'tracked files were edited on the node',
     'checkout': 'git checkout refused',
+    'stray': 'a search started outside the service is running',
 }
 
 

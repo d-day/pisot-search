@@ -10,13 +10,25 @@ export AWS_PAGER=""
 DRY_RUN="${DRY_RUN:-0}"; YES=0; NO_WAIT=0; NOW=0; FORCE=0; CHECK=0; NO_ARCHIVE=0
 DRAIN_WAIT="${DRAIN_WAIT:-210}"        # seconds to let a planned stop finish in-flight work
 SSH_WAIT="${SSH_WAIT:-600}"            # seconds to wait for a node to accept SSH
+_POLL_EXPLICIT="${POLL+1}"
 POLL="${POLL:-5}"
-SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15
+START_POLL="${START_POLL:-$([ -n "$_POLL_EXPLICIT" ] && echo "$POLL" || echo 2)}"
+SSH_PROBE_TIMEOUT="${SSH_PROBE_TIMEOUT:-5}"
+SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
           -o ServerAliveInterval=15 -o LogLevel=ERROR)
 
 die()  { echo "error: $*" >&2; exit 1; }
 warn() { echo "warning: $*" >&2; }
 say()  { echo "$*"; }
+# Optional JSONL startup trace: off unless PISOT_START_TRACE names a file path.
+_trace_now_ms() { date +%s%3N 2>/dev/null || echo "$(( $(date +%s) * 1000 ))"; }
+_trace_event() {  # _trace_event phase elapsed_ms [detail]
+  [ -n "${PISOT_START_TRACE:-}" ] || return 0
+  local ph="$1" ms="${2:-0}" det="${3:-}"
+  det="${det//\\/}"; det="${det//\"/\'}"
+  printf '{"ts":%s,"cluster":"%s","phase":"%s","elapsed_ms":%s,"detail":"%s"}\n' \
+    "$(date +%s)" "${CLUSTER:-}" "$ph" "$ms" "$det" >> "$PISOT_START_TRACE" 2>/dev/null || true
+}
 
 # Mutating commands go through run(); with --dry-run they are only printed.
 run() {
@@ -40,6 +52,8 @@ list_clusters() { local f; for f in "$OPS_DIR"/clusters/*.env; do [ -e "$f" ] &&
 
 load_cluster() {
   CLUSTER="$1"
+  _CACHED_NODE_ID=""
+  _CACHED_NODE_IP=""
   local f="$OPS_DIR/clusters/$CLUSTER.env"
   [ -r "$f" ] || die "no cluster file clusters/$CLUSTER.env (copy clusters/$CLUSTER.env.example and fill it in)"
   set -a; . "$f"; set +a
@@ -123,6 +137,23 @@ EOF
 # ---- provider layer --------------------------------------------------------
 aws_cli() { aws --region "$AWS_REGION" "$@"; }
 
+# Oracle list prices, USD per OCPU-hour and per GB-hour of memory, on demand. NOT
+# verified against the live price list (its pages refused automated reads): every plan
+# says so. Preemptible is about half. An Always Free A1 node within the free
+# allowance costs nothing. Shared by deploy.sh and oci_burst.sh.
+oci_rates() {   # oci_rates [SHAPE]
+  case "${1:-$OCI_SHAPE}" in
+    *A1.*) echo "0.01 0.0015" ;;
+    *E3.*|*E4.*) echo "0.025 0.0015" ;;
+    *Standard3.*) echo "0.04 0.0015" ;;
+    *) echo "0.03 0.002" ;;            # E5, E6, A2, A4, others: the dearer E5 rates
+  esac
+}
+oci_hourly() {  # oci_hourly OCPUS MEM_GB PREEMPTIBLE [SHAPE]
+  local r; r="$(oci_rates "${4:-}")"
+  awk -v r="$r" -v o="$1" -v m="$2" -v p="$3" 'BEGIN { split(r, x, " "); h = o * x[1] + m * x[2]; if (p == 1) h /= 2; printf "%.3f", h }'
+}
+
 # Oracle Cloud: the `oci` CLI, signed in through ~/.oci/config (OCI_PROFILE picks a profile).
 oci_cli() {
   local o=(); [ -n "${OCI_PROFILE:-}" ] && o+=(--profile "$OCI_PROFILE"); [ -n "${OCI_REGION:-}" ] && o+=(--region "$OCI_REGION")
@@ -131,12 +162,14 @@ oci_cli() {
 }
 oci_id() {   # the node's instance OCID, found by its display name; empty if none
   if [ -n "${OCI_NODE_ID:-}" ]; then echo "$OCI_NODE_ID"; return; fi
+  if [ -n "${_CACHED_NODE_ID:-}" ]; then echo "$_CACHED_NODE_ID"; return; fi
   local id
   id="$(oci_cli compute instance list --compartment-id "$OCI_COMPARTMENT_ID" --display-name "$OCI_INSTANCE" --all \
         --query 'data[?"lifecycle-state"!=`TERMINATED` && "lifecycle-state"!=`TERMINATING`].id | [0]' --raw-output 2>/dev/null)"
   [ "$id" = null ] && id=""; echo "$id"
 }
 oci_ip() {
+  if [ -n "${_CACHED_NODE_IP:-}" ]; then echo "$_CACHED_NODE_IP"; return; fi
   local ip; ip="$(oci_cli compute instance list-vnics --instance-id "$(oci_id)" --query 'data[0]."public-ip"' --raw-output 2>/dev/null)"
   [ "$ip" = null ] && ip=""; echo "$ip"
 }
@@ -146,26 +179,64 @@ oci_is_arm() { case "$OCI_SHAPE" in VM.Standard.A*|BM.Standard.A*) return 0 ;; *
 
 aws_id() {
   if [ -n "${AWS_NODE_ID:-}" ]; then echo "$AWS_NODE_ID"; return; fi
+  if [ -n "${_CACHED_NODE_ID:-}" ]; then echo "$_CACHED_NODE_ID"; return; fi
   aws_cli ec2 describe-instances --filters "Name=tag:pisot-cluster,Values=$CLUSTER" \
     "Name=instance-state-name,Values=pending,running,stopping,stopped" \
     --query 'Reservations[].Instances[].InstanceId' --output text | awk '{print $1}'
+}
+cache_node_id() {
+  [ -n "${_CACHED_NODE_ID:-}" ] && return 0
+  local id=""
+  case "$PROVIDER" in
+    aws) id="$(aws_id)" ;;
+    oci) id="$(oci_id)" ;;
+  esac
+  [ -n "$id" ] && [ "$id" != None ] && [ "$id" != null ] && _CACHED_NODE_ID="$id"
+  return 0
+}
+cache_node_ip() {
+  [ -n "${_CACHED_NODE_IP:-}" ] && return 0
+  cache_node_id
+  local ip=""
+  case "$PROVIDER" in
+    aws) [ -n "${_CACHED_NODE_ID:-}" ] || return 0
+         ip="$(aws_cli ec2 describe-instances --instance-ids "$_CACHED_NODE_ID" \
+               --query 'Reservations[0].Instances[0].PublicIpAddress' --output text 2>/dev/null)" ;;
+    oci) [ -n "${_CACHED_NODE_ID:-}" ] || return 0
+         ip="$(oci_ip)" ;;
+  esac
+  [ -n "$ip" ] && [ "$ip" != None ] && [ "$ip" != null ] && _CACHED_NODE_IP="$ip"
+  return 0
 }
 
 # none | pending | running | stopping | stopped | terminated | (gcp: PROVISIONING STAGING SUSPENDING ...)
 node_state() {
   local id st
   case "$PROVIDER" in
-    aws) id="$(aws_id)"; [ -z "$id" ] && { echo none; return; }
-         st="$(aws_cli ec2 describe-instances --instance-ids "$id" \
-               --query 'Reservations[0].Instances[0].State.Name' --output text 2>/dev/null)" || st=none
+    aws) id="${AWS_NODE_ID:-${_CACHED_NODE_ID:-}}"
+         if [ -n "$id" ]; then
+           st="$(aws_cli ec2 describe-instances --instance-ids "$id" \
+                 --query 'Reservations[0].Instances[0].State.Name' --output text 2>/dev/null)" || st=none
+         else
+           st="$(aws_cli ec2 describe-instances --filters "Name=tag:pisot-cluster,Values=$CLUSTER" \
+                 "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+                 --query 'Reservations[].Instances[].State.Name' --output text 2>/dev/null | awk '{print $1}')" || st=none
+         fi
+         [ "$st" = None ] && st=none
          echo "${st:-none}" ;;
     local) local a; a="$(systemctl --user is-active pisot-node 2>/dev/null)"
            if [ "$a" = inactive ] || [ "$a" = failed ] || [ -z "$a" ]; then
              systemctl --user cat pisot-node >/dev/null 2>&1 || { echo none; return; }
            fi
            case "$a" in active|activating|reloading) echo running ;; deactivating) echo stopping ;; *) echo stopped ;; esac ;;
-    oci) id="$(oci_id)"; [ -z "$id" ] && { echo none; return; }
-         st="$(oci_cli compute instance get --instance-id "$id" --query 'data."lifecycle-state"' --raw-output 2>/dev/null)" || st=""
+    oci) id="${OCI_NODE_ID:-${_CACHED_NODE_ID:-}}"
+         if [ -n "$id" ]; then
+           st="$(oci_cli compute instance get --instance-id "$id" --query 'data."lifecycle-state"' --raw-output 2>/dev/null)" || st=""
+         else
+           st="$(oci_cli compute instance list --compartment-id "$OCI_COMPARTMENT_ID" --display-name "$OCI_INSTANCE" --all \
+                 --query 'data[?"lifecycle-state"!=`TERMINATED` && "lifecycle-state"!=`TERMINATING`]."lifecycle-state" | [0]' --raw-output 2>/dev/null)" || st=""
+         fi
+         [ "$st" = null ] && st=""
          case "$st" in "") echo none ;; RUNNING) echo running ;; STOPPED) echo stopped ;;
                        PROVISIONING|STARTING) echo pending ;; STOPPING) echo stopping ;;
                        TERMINATING|TERMINATED) echo terminated ;; *) echo "$st" ;; esac ;;
@@ -178,9 +249,11 @@ node_state() {
 node_exists() { case "$(node_state)" in none|terminated) return 1 ;; *) return 0 ;; esac; }
 
 node_start() {
+  _CACHED_NODE_IP=""
   case "$PROVIDER" in
     aws) # A spot machine stopped a moment ago cannot be started until its request has settled
          # (IncorrectSpotRequestState); try again for up to five minutes.
+         cache_node_id
          local i out
          for i in 1 2 3 4 5 6 7 8 9 10; do
            out="$(run aws_cli ec2 start-instances --instance-ids "$(aws_id)" 2>&1 >/dev/null)" && return 0
@@ -191,21 +264,22 @@ node_start() {
          done
          echo "$out" >&2; return 1 ;;
     gcp) run gcloud compute instances start "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet ;;
-    oci) run oci_cli compute instance action --instance-id "$(oci_id)" --action START >/dev/null ;;
+    oci) cache_node_id; run oci_cli compute instance action --instance-id "$(oci_id)" --action START >/dev/null ;;
     local) run systemctl --user start --no-block pisot-node ;;
   esac
 }
 node_stop_cloud() {
+  _CACHED_NODE_IP=""
   case "$PROVIDER" in
-    aws) run aws_cli ec2 stop-instances --instance-ids "$(aws_id)" >/dev/null ;;
+    aws) cache_node_id; run aws_cli ec2 stop-instances --instance-ids "$(aws_id)" >/dev/null ;;
     gcp) run gcloud compute instances stop "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet ;;
-    oci) run oci_cli compute instance action --instance-id "$(oci_id)" --action SOFTSTOP >/dev/null ;;  # ACPI: graceful
+    oci) cache_node_id; run oci_cli compute instance action --instance-id "$(oci_id)" --action SOFTSTOP >/dev/null ;;  # ACPI: graceful
     local) run systemctl --user stop pisot-node ;;   # no machine to power off; the service is the node
   esac
 }
 node_terminate() {
   case "$PROVIDER" in
-    aws) local id sir; id="$(aws_id)"
+    aws) cache_node_id; local id sir; id="$(aws_id)"
          sir="$(aws_cli ec2 describe-instances --instance-ids "$id" \
                 --query 'Reservations[0].Instances[0].SpotInstanceRequestId' --output text 2>/dev/null)"
          if [ -n "$sir" ] && [ "$sir" != None ]; then
@@ -214,37 +288,41 @@ node_terminate() {
          run aws_cli ec2 terminate-instances --instance-ids "$id" >/dev/null ;;
     gcp) run gcloud compute instances delete "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" \
            --delete-disks=all --quiet ;;
-    oci) run oci_cli compute instance terminate --instance-id "$(oci_id)" --preserve-boot-volume false --force ;;
+    oci) cache_node_id; run oci_cli compute instance terminate --instance-id "$(oci_id)" --preserve-boot-volume false --force ;;
     local) run systemctl --user disable --now pisot-node
            run rm -f "$HOME/.config/systemd/user/pisot-node.service" "$LOCAL_DROPIN/test-run.conf"
            run systemctl --user daemon-reload
            case "$HOME/.pisot" in /*/.pisot) run rm -rf "$HOME/.pisot" ;; *) die "refusing to delete odd path" ;; esac ;;
   esac
+  _CACHED_NODE_ID=""
+  _CACHED_NODE_IP=""
 }
 
 node_ssh() {   # node_ssh 'shell command' -- runs as the admin user (ubuntu / your gcloud user)
+  local ssh_opts=(-o "ConnectTimeout=${SSH_CONNECT_TIMEOUT:-15}" "${SSH_OPTS[@]}")
   case "$PROVIDER" in
     local) bash -c "$1" ;;
-    aws) local ip; ip="$(aws_cli ec2 describe-instances --instance-ids "$(aws_id)" \
-                     --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)"
+    aws) local ip; ip="${_CACHED_NODE_IP:-$(aws_cli ec2 describe-instances --instance-ids "$(aws_id)" \
+                     --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)}"
          [ -n "$ip" ] && [ "$ip" != None ] || return 255
          : "${AWS_SSH_KEY:?set AWS_SSH_KEY (path to the private key) in the cluster file}"
-         ssh "${SSH_OPTS[@]}" -i "$AWS_SSH_KEY" "ubuntu@$ip" "$1" ;;
+         ssh "${ssh_opts[@]}" -i "$AWS_SSH_KEY" "ubuntu@$ip" "$1" ;;
     gcp) gcloud compute ssh "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet \
-           --command "$1" -- "${SSH_OPTS[@]}" ;;
+           --command "$1" -- "${ssh_opts[@]}" ;;
     oci) local ip; ip="$(oci_ip)"; [ -n "$ip" ] || return 255
          : "${OCI_SSH_KEY:?set OCI_SSH_KEY (path to the private key) in the cluster file}"
-         ssh "${SSH_OPTS[@]}" -i "$OCI_SSH_KEY" "ubuntu@$ip" "$1" ;;
+         ssh "${ssh_opts[@]}" -i "$OCI_SSH_KEY" "ubuntu@$ip" "$1" ;;
   esac
 }
 node_scp_from() {   # node_scp_from /remote/file /local/dir
+  local ssh_opts=(-o "ConnectTimeout=${SSH_CONNECT_TIMEOUT:-15}" "${SSH_OPTS[@]}")
   case "$PROVIDER" in
     local) cp "$(bash -c "echo $1")" "$2" ;;
-    aws) local ip; ip="$(aws_cli ec2 describe-instances --instance-ids "$(aws_id)" \
-                     --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)"
-         scp "${SSH_OPTS[@]}" -i "$AWS_SSH_KEY" "ubuntu@$ip:$1" "$2" ;;
+    aws) local ip; ip="${_CACHED_NODE_IP:-$(aws_cli ec2 describe-instances --instance-ids "$(aws_id)" \
+                     --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)}"
+         scp "${ssh_opts[@]}" -i "$AWS_SSH_KEY" "ubuntu@$ip:$1" "$2" ;;
     gcp) gcloud compute scp --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet "$GCP_INSTANCE:$1" "$2" ;;
-    oci) scp "${SSH_OPTS[@]}" -i "$OCI_SSH_KEY" "ubuntu@$(oci_ip):$1" "$2" ;;
+    oci) scp "${ssh_opts[@]}" -i "$OCI_SSH_KEY" "ubuntu@$(oci_ip):$1" "$2" ;;
   esac
 }
 
@@ -269,35 +347,72 @@ unpark_node() {
   [ "$PROVIDER" = local ] && return 0
   local u; u="$(parked_uri)" || return 0
   if [ "$DRY_RUN" = 1 ]; then echo "[dry-run] unpark $CLUSTER: $u"; return 0; fi
+  local _t0; _t0="$(_trace_now_ms)"
   aws s3 rm "$u" --only-show-errors >/dev/null 2>&1 || true
+  _trace_event unpark "$(( $(_trace_now_ms) - _t0 ))"
 }
 
 # ---- waiting ---------------------------------------------------------------
 wait_state() {  # wait_state running 300
   [ "$DRY_RUN" = 1 ] && return 0
-  local want="$1" secs="$2" end=$(( SECONDS + $2 )) st
+  local want="$1" secs="$2" end=$(( SECONDS + $2 )) st _t0 _polls=0
+  _t0="$(_trace_now_ms)"
   while [ "$SECONDS" -lt "$end" ]; do
-    st="$(node_state)"; [ "$st" = "$want" ] && return 0
-    sleep "$POLL"
+    _polls=$((_polls + 1))
+    st="$(node_state)"
+    if [ "$st" = "$want" ]; then
+      _trace_event "wait_state_$want" "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,ok"
+      return 0
+    fi
+    sleep "$START_POLL"
   done
+  _trace_event "wait_state_$want" "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,timeout"
   return 1
 }
 wait_ssh() {
   [ "$DRY_RUN" = 1 ] && return 0
-  local end=$(( SECONDS + SSH_WAIT ))
-  while [ "$SECONDS" -lt "$end" ]; do node_ssh true >/dev/null 2>&1 && return 0; sleep "$POLL"; done
+  local end=$(( SECONDS + SSH_WAIT )) _t0 _pt0 _pms _rc _kind _polls=0 _to_ms=$(( (SSH_PROBE_TIMEOUT - 1) * 1000 ))
+  _t0="$(_trace_now_ms)"
+  while [ "$SECONDS" -lt "$end" ]; do
+    _polls=$((_polls + 1)); _pt0="$(_trace_now_ms)"
+    cache_node_ip
+    if SSH_CONNECT_TIMEOUT="$SSH_PROBE_TIMEOUT" node_ssh true >/dev/null 2>&1; then
+      _pms=$(( $(_trace_now_ms) - _pt0 ))
+      _trace_event ssh_probe "$_pms" "poll=$_polls,rc=0,ok"
+      _trace_event wait_ssh "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,ok"
+      return 0
+    fi
+    _rc=$?; _pms=$(( $(_trace_now_ms) - _pt0 ))
+    [ "$_rc" = 255 ] && _CACHED_NODE_IP=""
+    if [ "$_pms" -ge "$_to_ms" ] && [ "$_to_ms" -gt 0 ]; then _kind=timeout; elif [ "$_rc" = 255 ]; then _kind=rst_or_no_ip; else _kind=other; fi
+    _trace_event ssh_probe "$_pms" "poll=$_polls,rc=$_rc,$_kind"
+    sleep "$START_POLL"
+  done
+  _trace_event wait_ssh "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,timeout"
   return 1
 }
 wait_service() {
   [ "$DRY_RUN" = 1 ] && return 0
-  local end=$(( SECONDS + ${1:-900} )) st n
+  local end=$(( SECONDS + ${1:-900} )) out st n _t0 _polls=0
+  _t0="$(_trace_now_ms)"
+  cache_node_ip
   while [ "$SECONDS" -lt "$end" ]; do
-    st="$(node_ssh "$SYSTEMCTL is-active pisot-node" 2>/dev/null)"
-    case "$st" in active) return 0 ;; failed) return 1 ;; esac
-    n="$(node_ssh "$SYSTEMCTL show -p NRestarts --value pisot-node" 2>/dev/null)"
-    [ "${n:-0}" -ge 3 ] 2>/dev/null && { warn "$CLUSTER: the service keeps failing and restarting"; return 1; }
-    sleep "$POLL"
+    _polls=$((_polls + 1))
+    out="$(node_ssh "$SYSTEMCTL show -p ActiveState -p NRestarts pisot-node" 2>/dev/null)"
+    st="$(sed -n 's/^ActiveState=//p' <<<"$out" | head -n 1)"
+    n="$(sed -n 's/^NRestarts=//p' <<<"$out" | head -n 1)"
+    case "$st" in
+      active) _trace_event wait_service "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,active"; return 0 ;;
+      failed) _trace_event wait_service "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,failed"; return 1 ;;
+    esac
+    if [ "${n:-0}" -ge 3 ] 2>/dev/null; then
+      _trace_event wait_service "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,restarts=$n"
+      warn "$CLUSTER: the service keeps failing and restarting"; return 1
+    fi
+    [ -z "$out" ] && { _CACHED_NODE_IP=""; cache_node_ip; }
+    sleep "$START_POLL"
   done
+  _trace_event wait_service "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,timeout"
   return 1
 }
 

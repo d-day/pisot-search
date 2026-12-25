@@ -428,7 +428,7 @@ def test_dashboard_contract():
     # One renderer draws proof and test cells; only the view differs, so a
     # test row cannot drift from a normal one. Its undecided spots are the
     # run's own (analysis/test_test_runs.py renders both and compares).
-    assert 'cellHtml(mode, t, i + 2, rowState)' in html
+    assert 'cellHtml(mode, t, L, rowState, marks.peakBand)' in html  # a program run's box only drops the peak band
     assert 'const und = view.undecided(t, L, quads[qi]);' in html
     assert 'heatTestDoneCells' not in html
     assert "cls = (L + qi) % 3 === 0 ? 'cert2' : 'cert';" in html
@@ -446,16 +446,17 @@ def test_dashboard_contract():
     # (behaviour checked in analysis/test_test_runs.py).
     assert 'testCellState(run.rows.get(t), L, q)' in html
     assert "excl===4?'<span class=\"x\">✕</span>':''" in html
-    # Test row keeps the right-side % marker: the run's done / total tasks,
+    # Test row keeps the right-side % marker: the run's done / total tasks (and running cells),
     # like a normal row.
-    assert 'Math.round(100 * testRow.done / testRow.total)' in html
+    assert 'rowPct(testRow.done, testRow.total, prog)' in html
     # Always the same green as a full row (Drew, 2026-12-22).
-    assert '<span class="pct full">${testPct}%</span>' in html
+    # (A program run counts its cells instead: "2/3".)
+    assert '<span class="pct full">${marks.countsSteps ? `${testRow.done}/${testRow.total}` : `${testPct}%`}</span>' in html
     # Compact key/counter sits below the chart caption.
     assert html.index('peak-caption') < html.index('id="heatEventKey"')
     # Existing details remain.
-    for token in ('excluded by branch caps', '▲ L = 4–7',
-                  'each cell = 4 quadrants', 't = half-degree'):
+    for token in ('Excluded by branch caps', '▲ L = 4–7',
+                  'Each cell = 4 quadrants', 't = half-degree'):
         assert token in html, token
 
     if not shutil.which('node'):
@@ -502,12 +503,24 @@ def test_queued_dashboard_decisions():
     assert 'budget_cap_usd' in html and 'No cap is invented' in html
     # Expected-witness marker A+D: gold quadrant, row star, legend.
     assert '.hquad.expected{background:#3b2f0b' in html
-    assert 'expected witness (A17 δ1 L=1, degree 38)' in html
+    assert '★ witness A17δ1' in html
+    assert 'Expected witness A17 δ1 L=1 · degree 38' in html  # full detail in tooltip
     assert 'expected β here' in html and 'exp-star' in html
     assert "cls = expectedFound ? 'cert' : 'expected'" in html
-    # Number space: right column fits exact counts to 999,999; >=1M abbreviates.
-    assert 'repeat(14,minmax(0,1fr)) 86px' in html
-    assert 'function fmtCount(n, dec = 1)' in html
+    # Number space: undecided counts abbreviate past 999 (<=4 chars, exact
+    # in tooltip), so the done column shrinks and the grid gains the width.
+    assert 'repeat(14,minmax(0,1fr)) 46px' in html
+    # Mobile: CERTIFIED word hidden (lock + stronger rail stay), label/done
+    # columns shrink so heat cells grow; desktop keeps the word.
+    assert '.rowlabel .cert-word{display:none}' in html
+    assert '.heat-row.certified::before{width:5px' in html
+    assert 'grid-template-columns:46px repeat(14,minmax(0,1fr)) 40px' in html
+    assert '.rowlabel{white-space:nowrap}' in html  # t=17 star stays inline
+    assert '.heat-legend{gap:3px 8px;font-size:10px' in html  # mobile legend
+    assert '.heat-legend{display:flex;flex-wrap:wrap;gap:5px 12px' in html  # tight legend all sizes
+    for short in ('>E1</span>', '>E2</span>', '>W2</span>', '>excluded</span>'):
+        assert short in html, short
+    assert 'function fmtCount(n)' in html
     assert '${fmtCount(undecidedCount)}' in html
     assert 'fmtShort(totSurv)' in html and 'fmtShort(totDead)' in html
     # Skipped decisions stay out.
@@ -539,17 +552,56 @@ assert.strictEqual(foundState([{valid_cells:[exp,{case:'B',t:17,delta:1,L:2,degr
 assert.strictEqual(foundState([{valid_cells:[{...exp, beta:3.5}]}], 1), 'unexpected');
 assert.strictEqual(foundState([{}], 1), 'unexpected');
 assert.strictEqual(fmtCount(22), '22');
-assert.strictEqual(fmtCount(1099), '1,099');
-assert.strictEqual(fmtCount(612408), '612,408');
-assert.strictEqual(fmtCount(999999), '999,999');
-assert.strictEqual(fmtCount(1000000), '1.0M');
+assert.strictEqual(fmtCount(999), '999');
+assert.strictEqual(fmtCount(1000), '1K');
+assert.strictEqual(fmtCount(1099), '1.1K');
+assert.strictEqual(fmtCount(100000), '100K');
+assert.strictEqual(fmtCount(612408), '612K');
+assert.strictEqual(fmtCount(999999), '1M');
+assert.strictEqual(fmtCount(1000000), '1M');
 assert.strictEqual(fmtCount(4208119), '4.2M');
-assert.strictEqual(fmtCount(5104882, 2), '5.10M');
 console.log('[ok] queued decisions: totals/stale/events/frontier/cap/found/numspace');
 """
     r = subprocess.run(['node', '-e', script], capture_output=True, text=True)
     sys.stdout.write(r.stdout)
     assert r.returncode == 0, r.stderr
+
+
+_RUNNERS = {'survivors': 'check_run.py', 'certs': 'certcheck_run.py', 'recheck': 'recheck_run.py'}
+
+
+def _runner_actions(src):
+    """The dashboard actions a checker run can emit, read from its own emit sites."""
+    events = set(re.findall(r"(?:_emit|shadow\.emit)\(\s*'([a-z_]+)'", src))
+    actions = set()
+    for event in events:
+        if event not in ws.SHADOW_EVENTS:
+            # survivor_check, cert_group, run_start, run_end ...: progress or lifecycle, never an action.
+            assert ws.normalize_shadow_action({'event': event, 'status': 'EMPTY'}) is None, event
+            continue
+        candidates = set(ws.SHADOW_EVENTS[event][0])
+        if event == 'task_claim':
+            # A checker run has no shared queue, so no lease to steal: it writes claim_kind='claim' itself.
+            assert "claim_kind='steal'" not in src and 'try_claim_info' not in src
+            candidates = {'claim'}
+        actions |= candidates
+    return actions
+
+
+def test_event_key_lists_only_what_each_kind_of_run_can_emit():
+    """The counts under a test run's box name only actions the run can emit, so a zero means "none
+    happened" and never "none can". RUN_ACTIONS in docs/dashboard.html is read against the emit sites
+    of each checker run."""
+    html = open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8').read()
+    block = re.search(r'const RUN_ACTIONS = \{(.*?)\};', html, re.S).group(1)
+    table = {k: set(re.findall(r"'([a-z]+)'", v)) for k, v in re.findall(r'(\w+): \[(.*?)\]', block)}
+    assert set(table) == set(_RUNNERS), table
+    for work, name in _RUNNERS.items():
+        src = open(os.path.join(PIPE, name)).read()
+        assert table[work] == _runner_actions(src), (work, table[work], _runner_actions(src))
+        assert table[work] <= set(ws.ACTION_NAMES), work
+    print('[ok] a checker run\'s event key is exactly the actions its runner emits: '
+          + '; '.join(f'{w} {sorted(a)}' for w, a in sorted(table.items())))
 
 
 if __name__ == '__main__':
@@ -561,4 +613,5 @@ if __name__ == '__main__':
     test_queue_claim_vs_steal()
     test_dashboard_contract()
     test_queued_dashboard_decisions()
+    test_event_key_lists_only_what_each_kind_of_run_can_emit()
     print('all dashboard action/certificate checks passed')

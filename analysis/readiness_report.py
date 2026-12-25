@@ -141,6 +141,9 @@ def disturbance(ev, events, lease_ttl):
     elif ev['kind'] == 'crash':
         held = held_at(mine, at)
         out['held'] = len(held)
+        if not held:
+            out['problems'].append('it held no cells when it crashed: the takeover was not tested '
+                                   '(the work was too small or finished too early)')
         delays = []
         for c in sorted(held, key=str):
             taken = min((e['_t'] for n, evs in events.items() for e in evs

@@ -59,6 +59,14 @@ def read_rows(path, only=None):
     return out
 
 
+def _read_json(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
 def survivors(row):
     """{Q coefficients: lll_status}"""
     return {tuple(int(c) for c in s['Q']): s.get('lll_status')
@@ -138,8 +146,19 @@ def check(run_dirs, feeds=(), ledger=LEDGER, partial=False, strict=False, rechec
         for row in results[key][1:]:
             compare(key, results[key][0], row, 'one result', 'another result')
 
+    for d in run_dirs:        # a recheck run's answer is its own verdict, not the ledger
+        run = _read_json(os.path.join(d, 'run.json')) or {}
+        if run.get('work') == 'recheck':
+            res = _read_json(os.path.join(d, 'recheck_result.json'))
+            if res is None:
+                if not partial:
+                    problems.append(f'{d}: no recheck_result.json: the recheck has not ended')
+            elif not res.get('passed'):
+                problems.append(f'{d}: the recheck did not pass ({res.get("result")}); report.md says where')
     compared = 0
-    ref = read_rows(ledger, only=set(results)) if ledger else {}
+    # A recheck run has no survivors to compare: its answer is recheck_result.json (test_run_report).
+    rechecked = any(r.get('work') == 'recheck' for r in runs)
+    ref = read_rows(ledger, only=set(results)) if ledger and not rechecked else {}
     resolved = ws.recert_resolved([rechecks]) if rechecks else {}
     for key in sorted(ref):
         compared += 1
@@ -168,7 +187,7 @@ def check(run_dirs, feeds=(), ledger=LEDGER, partial=False, strict=False, rechec
         if set(shown) != grid:
             problems.append(f'{label}: shows {len(shown)} cells as part of the run, '
                             f'the run has {len(grid)}')
-        green = {k for k, c in shown.items() if c == 'd'}
+        green = {k for k, c in shown.items() if c in 'df'}   # f: done, a certificate group failed
         if green - set(results):
             problems.append(f'{label}: shows cells as done that have no result: '
                             + ', '.join(name(k) for k in sorted(green - set(results))[:8]))

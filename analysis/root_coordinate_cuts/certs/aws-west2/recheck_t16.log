@@ -1,0 +1,99 @@
+  t=16 A0 L=7 excluded: mask 0 A1 58..223
+  t=16 A0 L=7 excluded: mask 1 A1 46..52, mask 1 A1 56..56, mask 1 A1 58..223
+  t=16 A0 L=7 excluded: mask 2 A1 46..223
+  t=16 A0 L=7 excluded: mask 3 A1 46..223
+  t=16 A0 L=7 excluded: mask 4 A1 46..223
+  t=16 A0 L=7 excluded: mask 5 A1 46..223
+  t=16 A0 L=7 excluded: mask 6 A1 46..223
+  t=16 A0 L=7 excluded: mask 7 A1 46..223
+  t=16 A0 L=8 excluded: mask 0 A1 59..60, mask 0 A1 64..65, mask 0 A1 67..68, mask 0 A1 70..255
+  t=16 A0 L=8 excluded: mask 1 A1 57..255
+  t=16 A0 L=8 excluded: mask 2 A1 57..255
+  t=16 A0 L=8 excluded: mask 3 A1 57..255
+  t=16 A0 L=8 excluded: mask 4 A1 57..255
+  t=16 A0 L=8 excluded: mask 5 A1 57..255
+  t=16 A0 L=8 excluded: mask 6 A1 57..255
+  t=16 A0 L=8 excluded: mask 7 A1 57..255
+  t=16 A0 L=9 excluded: mask 0 A1 68..287
+  t=16 A0 L=9 excluded: mask 1 A1 68..287
+  t=16 A0 L=9 excluded: mask 2 A1 68..287
+  t=16 A0 L=9 excluded: mask 3 A1 68..287
+  t=16 A0 L=9 excluded: mask 4 A1 68..287
+  t=16 A0 L=9 excluded: mask 5 A1 68..287
+  t=16 A0 L=9 excluded: mask 6 A1 68..287
+  t=16 A0 L=9 excluded: mask 7 A1 68..287
+  t=16 A1 L=7 excluded: mask 0 A1 39..42, mask 0 A1 54..56, mask 0 A1 58..223
+  t=16 A1 L=7 excluded: mask 1 A1 39..49, mask 1 A1 51..56, mask 1 A1 58..223
+  t=16 A1 L=7 excluded: mask 2 A1 39..42, mask 2 A1 44..45, mask 2 A1 52..53, mask 2 A1 55..223
+  t=16 A1 L=7 excluded: mask 3 A1 39..223
+  t=16 A1 L=7 excluded: mask 4 A1 42..43, mask 4 A1 45..45, mask 4 A1 47..48, mask 4 A1 50..50, mask 4 A1 52..53, mask 4 A1 55..223
+  t=16 A1 L=7 excluded: mask 5 A1 39..223
+  t=16 A1 L=7 excluded: mask 6 A1 39..223
+  t=16 A1 L=7 excluded: mask 7 A1 39..223
+  t=16 A1 L=8 excluded: mask 0 A1 51..60, mask 0 A1 62..255
+  t=16 A1 L=8 excluded: mask 1 A1 49..255
+  t=16 A1 L=8 excluded: mask 2 A1 49..255
+  t=16 A1 L=8 excluded: mask 3 A1 49..255
+  t=16 A1 L=8 excluded: mask 4 A1 50..255
+  t=16 A1 L=8 excluded: mask 5 A1 49..255
+  t=16 A1 L=8 excluded: mask 6 A1 49..255
+  t=16 A1 L=8 excluded: mask 7 A1 49..255
+  t=16 A1 L=9 excluded: mask 0 A1 59..287
+  t=16 A1 L=9 excluded: mask 1 A1 59..287
+  t=16 A1 L=9 excluded: mask 2 A1 59..287
+  t=16 A1 L=9 excluded: mask 3 A1 59..287
+  t=16 A1 L=9 excluded: mask 4 A1 60..61, mask 4 A1 63..287
+  t=16 A1 L=9 excluded: mask 5 A1 59..287
+  t=16 A1 L=9 excluded: mask 6 A1 59..287
+  t=16 A1 L=9 excluded: mask 7 A1 59..287
+  t=16 B0 L=7 excluded: mask 0 A1 54..223
+  t=16 B0 L=7 excluded: mask 1 A1 39..223
+  t=16 B0 L=7 excluded: mask 2 A1 39..42, mask 2 A1 50..223
+  t=16 B0 L=7 excluded: mask 3 A1 39..223
+  t=16 B0 L=7 excluded: mask 4 A1 39..223
+  t=16 B0 L=7 excluded: mask 5 A1 39..223
+  t=16 B0 L=7 excluded: mask 6 A1 39..223
+  t=16 B0 L=7 excluded: mask 7 A1 39..223
+  t=16 B0 L=8 excluded: mask 0 A1 51..255
+  t=16 B0 L=8 excluded: mask 1 A1 49..255
+  t=16 B0 L=8 excluded: mask 2 A1 49..255
+  t=16 B0 L=8 excluded: mask 3 A1 49..255
+  t=16 B0 L=8 excluded: mask 4 A1 49..255
+  t=16 B0 L=8 excluded: mask 5 A1 49..255
+  t=16 B0 L=8 excluded: mask 6 A1 49..255
+  t=16 B0 L=8 excluded: mask 7 A1 49..255
+  t=16 B0 L=9 excluded: mask 0 A1 59..287
+  t=16 B0 L=9 excluded: mask 1 A1 59..287
+  t=16 B0 L=9 excluded: mask 2 A1 59..287
+  t=16 B0 L=9 excluded: mask 3 A1 59..287
+  t=16 B0 L=9 excluded: mask 4 A1 59..287
+  t=16 B0 L=9 excluded: mask 5 A1 59..287
+  t=16 B0 L=9 excluded: mask 6 A1 59..287
+  t=16 B0 L=9 excluded: mask 7 A1 59..287
+  t=16 B1 L=7 excluded: mask 0 A1 34..35, mask 0 A1 51..56, mask 0 A1 58..223
+  t=16 B1 L=7 excluded: mask 1 A1 32..223
+  t=16 B1 L=7 excluded: mask 2 A1 32..223
+  t=16 B1 L=7 excluded: mask 3 A1 32..223
+  t=16 B1 L=7 excluded: mask 4 A1 34..37, mask 4 A1 46..223
+  t=16 B1 L=7 excluded: mask 5 A1 32..223
+  t=16 B1 L=7 excluded: mask 6 A1 32..223
+  t=16 B1 L=7 excluded: mask 7 A1 32..223
+  t=16 B1 L=8 excluded: mask 0 A1 41..255
+  t=16 B1 L=8 excluded: mask 1 A1 41..255
+  t=16 B1 L=8 excluded: mask 2 A1 41..255
+  t=16 B1 L=8 excluded: mask 3 A1 41..255
+  t=16 B1 L=8 excluded: mask 4 A1 41..255
+  t=16 B1 L=8 excluded: mask 5 A1 41..255
+  t=16 B1 L=8 excluded: mask 6 A1 41..255
+  t=16 B1 L=8 excluded: mask 7 A1 41..255
+  t=16 B1 L=9 excluded: mask 0 A1 51..287
+  t=16 B1 L=9 excluded: mask 1 A1 50..287
+  t=16 B1 L=9 excluded: mask 2 A1 50..287
+  t=16 B1 L=9 excluded: mask 3 A1 50..287
+  t=16 B1 L=9 excluded: mask 4 A1 50..287
+  t=16 B1 L=9 excluded: mask 5 A1 50..287
+  t=16 B1 L=9 excluded: mask 6 A1 50..287
+  t=16 B1 L=9 excluded: mask 7 A1 50..287
+groups 96; certificates: 979764 checked, 0 failed; root claims: 119 checked, 0 uncovered; leaf claims: 0 checked, 0 uncovered
+least negative proved bound: 0.0;  wall 1088 s, CPU 8255 s on 16 processes
+RESULT: all certificates passed, all claims covered

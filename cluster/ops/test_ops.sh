@@ -22,6 +22,7 @@ case "\$*" in
   *"start-instances"*) echo running > "$T/state" ;;
   *"stop-instances"*) echo stopped > "$T/state" ;;
   *"terminate-instances"*) echo none > "$T/state" ;;
+  *"describe-instances"*"--filters"*"State.Name"*) [ "\$(st)" = none ] || st ;;
   *"describe-instances"*"--filters"*) [ "\$(st)" = none ] || echo i-test ;;
   *"State.Name"*) st ;;
   *"PublicIpAddress"*) echo 1.2.3.4 ;;
@@ -46,6 +47,8 @@ cat > "$T/bin/oci" <<STUB
 echo "oci \$*" >> "$LOG"
 case "\$*" in
   *"compute instance list-vnics"*) echo 5.6.7.8 ;;
+  *"compute instance list"*'."lifecycle-state" | [0]'*)
+    case "\$(cat "$T/state")" in none) echo null ;; running) echo RUNNING ;; stopped) echo STOPPED ;; esac ;;
   *"compute instance list"*) [ "\$(cat "$T/state")" = none ] && echo null || echo ocid1.instance.test ;;
   *"compute instance get"*) case "\$(cat "$T/state")" in none) exit 1 ;; running) echo RUNNING ;; stopped) echo STOPPED ;; esac ;;
   *"compute instance launch"*) echo running > "$T/state"; echo ocid1.instance.test ;;
@@ -58,7 +61,7 @@ esac
 STUB
 cat > "$T/bin/ssh" <<STUB
 #!/bin/bash
-cmd="\${@: -1}"; echo "ssh \$cmd" >> "$LOG"
+cmd="\${@: -1}"; echo "ssh \$*" >> "$LOG"
 # Scripts sent on stdin (test.sh on a cloud node): keep them, answer from files.
 if [ "\$cmd" = "sudo bash -s" ]; then
   in="\$(cat)"; echo "\$in" >> "$T/remote.log"
@@ -71,6 +74,9 @@ if [ "\$cmd" = "sudo bash -s" ]; then
 fi
 case "\$cmd" in
   "sudo tar "*) cat "$T/run.tgz" 2>/dev/null ;;
+  *"show -p ActiveState -p NRestarts pisot-node"*)
+    [ -f "$T/inactive" ] && echo "ActiveState=inactive" || echo "ActiveState=active"
+    echo "NRestarts=\$(cat "$T/nrestarts" 2>/dev/null || echo 0)" ;;
   *"is-active pisot-node"*) [ -f "$T/inactive" ] && echo inactive || echo active ;;
   *sha256sum*) echo "$DATA_SUM  /tmp/x" ;;
   *journalctl*) echo "[update] up to date at abc1234" ;;
@@ -86,6 +92,9 @@ cat > "$T/bin/systemctl" <<STUB
 echo "systemctl \$*" >> "$LOG"
 case "\$*" in
   *show-environment*) exit 0 ;;
+  *"show -p ActiveState -p NRestarts"*)
+    if [ "\$(cat "$T/lstate")" = active ]; then echo "ActiveState=active"; else echo "ActiveState=inactive"; fi
+    echo "NRestarts=0" ;;
   *is-active*) if [ "\$(cat "$T/lstate")" = active ]; then echo active; else echo inactive; exit 3; fi ;;
   *" cat "*) [ "\$(cat "$T/lstate")" != none ] || exit 1 ;;
   *" start"*) echo active > "$T/lstate"
@@ -171,6 +180,7 @@ check() { # check "name" command...
 }
 ops() { PATH="$T/bin:$PATH" HOME="$T/home" bash "$T/ops/$1" "${@:2}" 2>&1; }
 logged() { grep -q -- "$1" "$LOG"; }
+not() { ! "$@"; }
 not_logged() { ! grep -q -- "$1" "$LOG"; }
 reset() { : > "$LOG"; }
 
@@ -305,6 +315,11 @@ check "wait fails if the run did not complete"    bash -c "[ $rc != 0 ] && grep 
 echo '{"case":"A","t":11,"delta":0,"L":3}' >> "$RD/results.jsonl"
 out="$(ops test.sh t-local wait)"; rc=$?
 check "wait ends when every cell is done"         bash -c "[ $rc = 0 ] && grep -q 't11-x: complete' <<<'$out'"
+echo '{"passed": false}' > "$RD/recheck_result.json"; out="$(ops test.sh t-local wait)"; rc=$?
+check "wait: a recheck that did not pass fails, cells or not" bash -c "[ $rc != 0 ] && grep -q 'did not pass' <<<'$out'"
+echo '{"passed": true}' > "$RD/recheck_result.json"; out="$(ops test.sh t-local wait)"; rc=$?
+check "wait: a passed recheck is complete"         bash -c "[ $rc = 0 ] && grep -q 't11-x: complete' <<<'$out'"
+rm -f "$RD/recheck_result.json"
 ops start.sh t-local >/dev/null; reset; out="$(ops test.sh t-local end)"
 check "end drains the run"                        logged 'USR1 pisot-node'
 check "end removes the test settings"             test ! -e "$OV" -a ! -e "$DROP"
@@ -348,6 +363,22 @@ check "...with its budget from what it spent"      has PISOT_BUDGET_USD=2.70
 echo '1|t9-a|1|0.7' > "$T/cinfo"
 reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --cells B13.1.7,B12.1.4 --cells A13.0.2 --run-id cells-1)"
 check "cloud test: only some cells, lines from them" bash -c "grep -qx PISOT_TEST_CELLS=B13.1.7,B12.1.4,A13.0.2 '$OS' && grep -qx PISOT_T_MIN=12 '$OS' && grep -qx PISOT_T_MAX=13 '$OS'"
+echo '1|cells-1|1|0.7' > "$T/cinfo"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --certs /home/me/t14run/out/root --run-id certs-1 --set PISOT_TEST_CERTCHECK_MODE=both)"
+check "cloud test: a certificate-check run"        bash -c "grep -qx PISOT_TEST_CERTS=/home/me/t14run/out/root '$OS' && grep -qx PISOT_TEST_CERTCHECK_MODE=both '$OS' && grep -qx PISOT_SPECULATIVE_RUN_ID=certs-1 '$OS'"
+check "...with no search lines"                     bash -c "grep -qx PISOT_T_MIN=1 '$OS' && grep -qx PISOT_T_MAX=0 '$OS' && ! grep -q PISOT_TEST_SURVIVORS '$OS'"
+echo '1|certs-1|1|0.7' > "$T/cinfo"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --recheck t14cuts2/out/root --run-id rck-1)"
+check "cloud test: a recheck run"                  bash -c "grep -qx PISOT_SPECULATIVE_RUN_ID=rck-1 '$OS' && grep -qx PISOT_TEST_RECHECK=t14cuts2/out/root '$OS' && grep -qx PISOT_TEST_KIND=verification '$OS'"
+check "cloud test: no search lines for a recheck"  bash -c "grep -qx PISOT_T_MIN=1 '$OS' && grep -qx PISOT_T_MAX=0 '$OS' && ! grep -q 'PISOT_TEST_SURVIVORS\\|PISOT_TEST_CELLS' '$OS'"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --run-id t9-c)"
+check "...the run before it named no recheck"      bash -c "! grep -q PISOT_TEST_RECHECK '$OS'"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --recheck t14cuts2/out/root --dry-run)"
+check "a recheck run gets its own run id"          grep -q 'recheck-' <<<"$out"
+for bad in "--recheck /etc/x" "--recheck ../x" "--recheck a/../x" "--recheck a;b" "--recheck x --t 9" "--recheck x --cells B13.1.7" \
+           "--recheck x --survivors analysis/x.jsonl" "--recheck x --certs /home/me/x" "--recheck x --per-cell 3" "--set PISOT_TEST_RECHECK=x"; do
+  reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" $bad)"; check "cloud test rejects $bad" grep -q ^error <<<"$out"
+done
 echo '1|t9-a|0|0.7' > "$T/cinfo"; : > "$OS"
 out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --run-id t9-b)"
 check "a running test is not replaced"             bash -c "grep -q 't9-a is still running' <<<'$out' && test ! -s '$OS'"
@@ -360,7 +391,7 @@ check "a node doing its normal work is refused"    bash -c "grep -q 'normal work
 sed '/^GCP_AWS_CREDENTIALS_FILE/d' "$T/ops/clusters/t-gcp.env" > "$T/ops/clusters/t-gcp0.env"; echo PISOT_HOLD=0 >> "$T/ops/clusters/t-gcp0.env"
 echo stopped > "$T/state"; reset; out="$(ops test.sh t-gcp0 start "${ABOUT[@]}" --t 9)"
 check "a stopped proof node is not powered on"     bash -c "grep -q 'PISOT_HOLD=0' <<<'$out' && ! grep -q 'instances start' '$LOG'"
-for bad in "--set PISOT_MODE=proof" "--set PISOT_TEST_X=a;b" "--set PISOT_TEST_OVERLAY=/x" "--set PISOT_TEST_ABOUT=x" "--budget 50" "--survivors /etc/x.jsonl" "--survivors ../x.jsonl" "--keep x" "--cells B13.1" "--cells B13.1.7;x" "--cells C9.0.2" "--cells B13.1.7"; do
+for bad in "--set PISOT_MODE=proof" "--set PISOT_TEST_X=a;b" "--set PISOT_TEST_OVERLAY=/x" "--set PISOT_TEST_ABOUT=x" "--budget 50" "--survivors /etc/x.jsonl" "--survivors ../x.jsonl" "--keep x" "--cells B13.1" "--cells B13.1.7;x" "--cells C9.0.2" "--cells B13.1.7" "--certs out/root" "--certs /a/../b" "--certs /a;b" "--certs /a --survivors analysis/x.jsonl"; do
   out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 $bad)"; check "cloud test rejects $bad" grep -q ^error <<<"$out"
 done
 reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --dry-run)"
@@ -371,6 +402,62 @@ out="$(ops test.sh t-gcp wait)"; rc=$?
 check "wait copies the run here and prints its report" bash -c "[ $rc = 0 ] && grep -q '# Test run chk-1' <<<'$out' && test -s '$T/home/pisot-test-runs/chk-1/report.md'"
 echo '2 3 1 1' > "$T/cprog"; out="$(ops test.sh t-gcp wait)"; rc=$?
 check "wait fails if the run ended unfinished"     bash -c "[ $rc != 0 ] && grep -q '2/3' <<<'$out'"
+# wait on a recheck run: its verdict decides, not the group count (cloud) or the cell count (a failed cell stays open)
+echo running > "$T/state"; echo '1|rck-1|0|0.7' > "$T/cinfo"; echo '3 3 1 1' > "$T/cprog"
+for verdict in true false; do
+  rm -rf "$T/rundir"; mkdir -p "$T/rundir"; echo '# Test run rck-1' > "$T/rundir/report.md"
+  echo "{\"passed\": $verdict}" > "$T/rundir/recheck_result.json"; tar -czf "$T/run.tgz" -C "$T/rundir" .
+  rm -rf "$T/home/pisot-test-runs/rck-1"; out="$(ops test.sh t-gcp wait)"; rc=$?
+  if [ $verdict = true ]; then check "wait: a passed recheck exits 0"  bash -c "[ $rc = 0 ] && grep -q '# Test run rck-1' <<<'$out'"
+  else check "wait: a failed recheck exits non-zero, with its report" bash -c "[ $rc != 0 ] && grep -q '# Test run rck-1' <<<'$out' && grep -q 'did not pass' <<<'$out'"; fi
+done
+# the copy fails while an old verdict says "passed" is lying around locally: it must not be believed
+mkdir -p "$T/home/pisot-test-runs/rck-1"; echo '{"passed": true}' > "$T/home/pisot-test-runs/rck-1/recheck_result.json"; rm -f "$T/run.tgz"
+out="$(ops test.sh t-gcp wait)"; rc=$?
+check "wait: a failed copy fails, whatever an old verdict said" test "$rc" != 0
+check "...and says that the folder was not copied"  grep -q 'was not copied' <<<"$out"
+check "...and removes the old verdict"             test ! -e "$T/home/pisot-test-runs/rck-1/recheck_result.json"
+# a watch-only run: a program the harness did not start, found by its systemd unit name
+WATCH=(--watch-unit 'p1kit-runner@*.service' --watch-log /var/lib/p1kit/work/build.log)
+echo running > "$T/state"; echo '1||0|0.5' > "$T/cinfo"; : > "$OS"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" "${WATCH[@]}" --run-id watch-1 --by Drew)"; echo "$out" | tail -2
+check "watch: a watch-only run"                    bash -c "grep -qxF 'PISOT_TEST_FOREIGN=p1kit-runner@*.service' '$OS' && grep -qx PISOT_TEST_FOREIGN_LOG=/var/lib/p1kit/work/build.log '$OS' && grep -qx PISOT_TEST_KIND=watch '$OS' && grep -qx PISOT_SPECULATIVE_RUN_ID=watch-1 '$OS'"
+check "watch: never powers the node off"           bash -c "grep -qx PISOT_POWEROFF_WHEN_DONE=0 '$OS' && grep -qx PISOT_POWEROFF_WHEN_IDLE=0 '$OS'"
+check "watch: adds no budget cap of its own"       bash -c "! grep -q PISOT_BUDGET_USD '$OS'"
+check "watch: no search lines, runs alone"         bash -c "grep -qx PISOT_T_MIN=1 '$OS' && grep -qx PISOT_T_MAX=0 '$OS' && grep -qx PISOT_TEST_SHARED=0 '$OS' && ! grep -q 'PISOT_TEST_SURVIVORS\\|PISOT_TEST_CELLS' '$OS'"
+check "watch: says the node stays on"              grep -q 'keeps its own budget cap and stays on' <<<"$out"
+check "watch: reports the run"                     grep -q 'watch-1 is watching' <<<"$out"
+check "watch: starts nothing but the service"      not_logged 'instances stop'
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --watch-unit 'a.service' --dry-run)"
+check "watch: a default run id says watch"         grep -q 'watch-only run watch-' <<<"$out"
+echo stopped > "$T/state"; : > "$OS"; reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" "${WATCH[@]}")"
+check "watch: a stopped node is refused"           grep -q 'nothing running to watch' <<<"$out"
+check "...and not powered on"                      not_logged 'instances start'
+check "...and given no settings"                   test ! -s "$OS"
+echo running > "$T/state"
+for bad in "--watch-unit pisot-node.service" "--watch-unit pisot*.service" "--watch-unit *.service" "--watch-unit x" "--watch-unit x;y.service" \
+           "--watch-unit a.service --t 9" "--watch-unit a.service --cells B13.1.7" "--watch-unit a.service --survivors analysis/x.jsonl" \
+           "--watch-unit a.service --recheck x" "--watch-unit a.service --workers 2" "--watch-unit a.service --shared" \
+           "--watch-unit a.service --watch-log rel.log" "--watch-unit a.service --watch-log /a/../b" "--watch-log /x/y.log" "--kind watch --t 9"; do
+  reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" $bad)"; check "watch: rejects $bad" grep -q ^error <<<"$out"
+done
+echo '1|chk-9|0|0.7' > "$T/cinfo"; : > "$OS"; echo 1 > "$T/state.unused"
+reset; out="$(ops test.sh t-local start "${ABOUT[@]}" --watch-unit a.service)"
+check "watch: not for the PC's own node"           grep -q 'cloud nodes' <<<"$out"
+echo '1|watch-1|0|0.7||p1kit-runner@*.service' > "$T/cinfo"; echo '0 0 1 1' > "$T/cprog"
+rm -rf "$T/rundir"; mkdir -p "$T/rundir"; echo '# Watched program watch-1' > "$T/rundir/report.md"; tar -czf "$T/run.tgz" -C "$T/rundir" .
+reset; out="$(ops test.sh t-gcp wait)"; rc=$?
+check "watch: wait ends when the watch is over, whatever the count" test "$rc" = 0
+check "...prints the report"                       grep -q '# Watched program watch-1' <<<"$out"
+check "...and says the node is back on its own settings" grep -q 'back on its own settings' <<<"$out"
+check "...and not that it powers off"              not grep -q 'powers itself off' <<<"$out"
+reset; out="$(ops test.sh t-gcp end)"
+check "watch: end drains the watch"                logged 'USR1 pisot-node'
+check "watch: end puts the node back to its own settings" logged 'systemctl restart --no-block pisot-node'
+check "watch: end does not power the node off"     not_logged 'instances stop'
+check "watch: end says the program was not touched" grep -q 'program was not touched' <<<"$out"
+echo '1|rck-1|0|0.7' > "$T/cinfo"
+
 reset; out="$(ops test.sh t-gcp end)"
 check "end drains the run"                         logged 'USR1 pisot-node'
 check "end removes the test settings"              logged 'rm -f /var/lib/pisot/data/test.env /etc/systemd/system/pisot-node.service.d/test-run.conf'
@@ -469,5 +556,33 @@ check "oci user-data has no AWS key unless asked"   bash -c "$(declare -f oci_ud
 printf 'OCI_AWS_CREDENTIALS_FILE=%s\nOCI_AWS_REGION=us-east-1\n' "$T/ocikey" >> "$T/ops/clusters/t-oci.env"
 check "oci user-data carries the AWS key when configured" bash -c "$(declare -f oci_ud); T='$T'; oci_ud | grep -q '^AWS_ACCESS_KEY_ID=AKIAOCITEST0000000$' && oci_ud | grep -q '^AWS_DEFAULT_REGION=us-east-1$'"
 check "an unknown provider is refused"              bash -c "printf 'PROVIDER=azure\n' > '$T/ops/clusters/t-bad.env'; PATH='$T/bin:$PATH' bash '$T/ops/start.sh' t-bad 2>&1 | grep -q 'aws, gcp, oci or local'"
+
+# --- fast start/wait regressions ---
+echo running > "$T/state"; reset
+st="$(PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-aws; node_state")"
+check "aws node_state returns running in 1 call"    bash -c "[ '$st' = running ] && [ \$(grep -c 'ec2 describe-instances' '$LOG') -eq 1 ]"
+reset
+st="$(PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-oci; node_state")"
+check "oci node_state returns running in 1 call"    bash -c "[ '$st' = running ] && [ \$(grep -c '^oci compute instance' '$LOG') -eq 1 ]"
+reset
+PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-aws; wait_service 5" >/dev/null
+check "wait_service makes 1 ssh call when active"   bash -c "[ \$(grep -c '^ssh ' '$LOG') -eq 1 ]"
+touch "$T/inactive"; echo 3 > "$T/nrestarts"; reset
+PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-aws; wait_service 5" >/dev/null 2>&1; rc=$?
+check "wait_service fails fast on NRestarts=3"      bash -c "[ $rc != 0 ] && [ \$(grep -c '^ssh ' '$LOG') -eq 1 ]"
+rm -f "$T/inactive" "$T/nrestarts"
+reset
+PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-aws; wait_ssh" >/dev/null
+check "wait_ssh uses ConnectTimeout=5"              logged 'ConnectTimeout=5'
+reset
+PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-aws; node_ssh true" >/dev/null
+check "normal node_ssh keeps ConnectTimeout=15"     logged 'ConnectTimeout=15'
+check "IP cache clears on stop/start/terminate"     bash -c "PATH='$T/bin:$PATH' HOME='$T/home' bash -c \". '$T/ops/lib.sh'; load_cluster t-aws; _CACHED_NODE_IP=1.2.3.4; node_stop_cloud; [ -z \\\"\$_CACHED_NODE_IP\\\" ] && _CACHED_NODE_IP=1.2.3.4; node_start; [ -z \\\"\$_CACHED_NODE_IP\\\" ]\""
+
+# --- optional PISOT_START_TRACE JSONL ---
+TRACE="$T/start_trace.jsonl"; rm -f "$TRACE"
+echo stopped > "$T/state"; reset
+PISOT_START_TRACE="$TRACE" ops start.sh t-aws >/dev/null
+check "PISOT_START_TRACE records wait_state, ssh, service" bash -c "grep -q '\"phase\":\"wait_state_running\"' '$TRACE' && grep -q '\"phase\":\"wait_ssh\"' '$TRACE' && grep -q '\"phase\":\"wait_service\"' '$TRACE'"
 
 echo; echo "passed $PASS, failed $FAIL"; [ "$FAIL" = 0 ]

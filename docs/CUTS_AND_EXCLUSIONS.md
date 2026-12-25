@@ -1,10 +1,14 @@
 # Cuts and exclusions that work
 
-This page lists the cuts and exclusions the production search uses, and what each one removes. The claims behind them, and whether each has been reviewed, are tracked in [FABLE_REVIEW.md](FABLE_REVIEW.md). Dead ends are in [archive/README.md](archive/README.md).
+This page lists the cuts and exclusions the production search uses, and what each one removes.\
+The claims behind them, and whether each has been reviewed, are tracked in [FABLE_REVIEW.md](FABLE_REVIEW.md).\
+Every exclusion in date order, with an interactive map, is in [EXCLUSION_LIBRARY.md](EXCLUSION_LIBRARY.md).\
+Dead ends are in git tag `archive-2026-12` (`docs/archive/README.md`).
 
 ## Whole cells excluded before the search
 
-A cell is one (t, case, δ, L). An excluded cell never runs.
+A cell is one (t, case, δ, L).\
+An excluded cell never runs.
 
 | Exclusion | What it removes | Where | Review status |
 |---|---|---|---|
@@ -13,25 +17,54 @@ A cell is one (t, case, δ, L). An excluded cell never runs.
 | **ASTRA whole-branch caps** | 78 of 263 tasks at t = 12–17 | `ASTRA_EXCL_L` in `worker.py` | Reviewed by Fable (A.1) |
 | **Root-bound caps** | 15 more tasks at t = 14–17 (93 of 263 in all) | `ROOT_EXCL_L` in `worker.py`, [analysis/root_caps/](../analysis/root_caps/README.md) | Not reviewed (A.13); [review requested from ASTRA](ASTRA_REVIEW_ROOT_CAPS.md) |
 
+### Each whole-cell exclusion on the map
+
+These pictures are from the [exclusion library](EXCLUSION_LIBRARY.md).\
+Blue is certified and reviewed once, amber certified and not reviewed, orange claimed and unproven.\
+The ringed squares are the ones each entry added.
+
+The claimed `L` caps (`CLAIMED`), the only cap at `t` ≤ 11:
+
+![Claimed L caps](images/exclusions/claimed-caps.png)
+
+ASTRA's whole-branch caps (`ASTRA_EXCL_L`):
+
+![ASTRA's caps](images/exclusions/astra-pr7.png)
+
+The 81 certificates for `t` = 2–11, which prove more than the search skips:
+
+![Certificates for t 2 to 11](images/exclusions/low-t-certs.png)
+
 ### Root-bound caps (PR [#146](https://github.com/d-day/pisot-search/pull/146))
+
+These caps remove some of the largest remaining pieces of the search before they run.
 
 - **What it excludes:** one or two values of L just below ASTRA's threshold, for every first coefficient and every vanishing pattern of Q(1), Q(2), Q(3), by 140 rational certificates.
 - **Tasks:** the list for t = 12–17 goes from 185 cells to 170.
-- **Expected saving:** about a third of the t = 14 compute. That is extrapolated from the t = 13 ledger, not measured.
+- **Expected saving:** about a third of the t = 14 compute.\
+  That is extrapolated from the t = 13 ledger, not measured.
 
-The pictures show rows t = 13 to 17 of the dashboard's heat map with no node working. Each cell has four squares: A0 and A1 on top, B0 and B1 below. The 15 outlined squares are the ones that change.
+The pictures show rows t = 13 to 17 of the dashboard's heat map with no node working.\
+Each cell has four squares: A0 and A1 on top, B0 and B1 below.\
+The 15 outlined squares are the ones that change.
 
 **Before** (`main` at `9ea45ad`): the outlined squares are pending, so the search would run them.
 
 ![Heat map rows t = 13 to 17 before the root-bound caps](images/root_caps_heatmap_before.png)
 
-**After** (with `ROOT_EXCL_L`): the same squares are excluded and carry the ✕. Nothing else on the page changes.
+**After** (with `ROOT_EXCL_L`): the same squares are excluded and carry the ✕.\
+Nothing else on the page changes.
 
 ![Heat map rows t = 13 to 17 with the root-bound caps](images/root_caps_heatmap_after.png)
 
+On the whole map, with the 15 new squares ringed:
+
+![The exclusion map with the root-bound caps ringed](images/exclusions/root-caps.png)
+
 ## Cuts inside the search tree
 
-These prune nodes of `enum_q` or settle survivors. All are on by default.
+These prune nodes of `enum_q` or settle survivors.\
+All are on by default.
 
 | Cut | Where it acts | Review status |
 |---|---|---|
@@ -45,5 +78,20 @@ These prune nodes of `enum_q` or settle survivors. All are on by default.
 | **Direct test of the walk's leftovers** | Settling survivors | Not reviewed (A.9) |
 
 The leaf test with a double-precision discriminant (A.12) also prunes, but it has an open gap from t = 14 on.
+
+### Where the cuts act
+
+A cut removes no whole block, so it has no square of its own.\
+The pictures light the squares it works on, from the [exclusion library](EXCLUSION_LIBRARY.md).
+
+Case B1 only (endpoint-first, endpoint-dual and Φ₃ forced Q(1) = 0):
+
+![Cuts on case B1](images/exclusions/cut-b1.png)
+
+L = 7 and above (the mass-moment prefix prune):
+
+![Cuts at L 7 and above](images/exclusions/cut-l7.png)
+
+The energy bounds, the lattice tail and the leaf test act on every square, so they have no picture.
 
 "Reviewed by Fable" means no gap was found, but every item still wants a second reviewer from another model.

@@ -1,0 +1,12 @@
+[Unit]
+Description=Pisot daily billed cost sync (publishes status_billed.json)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# setup.sh replaces @USER@ and @REPO@.
+User=@USER@
+WorkingDirectory=@REPO@
+Nice=10
+ExecStart=/bin/bash @REPO@/cluster/ops/billed_sync.sh

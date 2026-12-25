@@ -3,7 +3,16 @@
 //   node -e "$(cat dashboard_page.js)" < {"html": <the page>,
 //     "steps": [{"now": ms, "gcp": feed, "aws": {tag: feed}, "local": feed,
 //     "hover": run id, "notes": test_notes.json, "pulse": feed,
-//     "ora": {tag: feed}, "orch": status_orchestrator.json}, ...]}
+//     "ora": {tag: feed}, "orch": status_orchestrator.json,
+//     "disable": [provider keys the user switches off before this render],
+//     "enable": [provider keys the user switches on before this render],
+//     "fleet": docs/fleet.json (or part of it), read before this render, as the page does every few minutes,
+//     "saved": [provider keys off as if saved on an earlier visit, not switched by hand],
+//     "spark": "cpu" or "nps" to pick what the sparkline shows (default cpu),
+//     "orchClick": "expand" to press the orchestrator bar's Nodes button after this render,
+//     "sparkEvent": "pointerenter" or "pointerleave" (optional "pointerType") on the CPU line after this render,
+//     "beats": true to read back the heartbeat ring and the provider dots (the "beat" field, else null),
+//     "proposed": true to press the Proposed exclusions toggle before this render}, ...]}
 // hover: the mouse goes onto that run's about button after the render
 // pulse: laid over the gcp feed, as from the relay
 // prints one JSON line per step: rows of the grid with each cell's classes.
@@ -14,12 +23,16 @@ const els = new Map();
 function el(id) {
   if (!els.has(id)) {
     const classes = new Set();
+    const attrs = {}, listeners = {};
     els.set(id, new Proxy({ id, innerHTML: '', textContent: '', title: '', className: '',
-      style: {}, dataset: {}, classList: { add: c => classes.add(c), remove: c => classes.delete(c),
+      style: { setProperty(k, v) { this[k] = v; } }, dataset: {}, classList: { add: c => classes.add(c), remove: c => classes.delete(c),
         toggle: (c, on) => (on ?? !classes.has(c) ? classes.add(c) : classes.delete(c)),
         contains: c => classes.has(c) },
-      querySelector: () => null, querySelectorAll: () => [], addEventListener() {},
-      setAttribute() {}, getAttribute: () => null, getBoundingClientRect: () => ({ width: 900 }),
+      querySelector: () => null, querySelectorAll: () => [],
+      addEventListener(type, fn) { (listeners[type] ??= []).push(fn); },
+      __listeners: listeners,
+      setAttribute(k, v) { attrs[k] = v; }, getAttribute: k => attrs[k] ?? null,
+      getBoundingClientRect: () => ({ width: 900 }),
       offsetWidth: id === 'heatTooltip' ? 262 : 900, offsetHeight: 300, clientWidth: 900, clientHeight: 100 },
       { get: (t, k) => (k in t ? t[k] : undefined) }));
   }
@@ -30,25 +43,46 @@ class FakeDate extends Date {
   constructor(...a) { if (a.length) super(...a); else super(NOW); }
   static now() { return NOW; }
 }
+const stored = {};  // what the page wrote to localStorage
 const docOn = {};  // what the page listens to on the document
-const document = { hidden: true, body: { getBoundingClientRect: () => ({ left: 290 }) }, lastModified: '2026-01-01', getElementById: el,
+const document = { hidden: true, body: Object.assign(el('body'), { getBoundingClientRect: () => ({ left: 290 }) }), lastModified: '2026-01-01', getElementById: el,
   querySelector: () => el('q'), querySelectorAll: () => [], addEventListener(type, fn) { docOn[type] = fn; },
   createElement: () => el('new') };
+const fetchLog = [];  // every URL the page fetched, per step
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, withPulse, fmtShort };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, withPulse, fmtShort, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
-  { getItem: () => null, setItem() {} }, FakeDate, async () => ({ ok: false }),
+  { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate,
+  async url => { fetchLog.push(String(url)); return { ok: false }; },
   () => 0, () => 0, () => {}, class {}, 1400, 900, {});
 
 for (const step of steps) {
   NOW = step.now;
+  fetchLog.length = 0;
+  el('heartbeat').classList.remove('beat');  // the ring beats again only on a newer publish
+  for (const k of ['Gcp', 'Aws', 'Ora', 'Orb', 'Local']) el('dot' + k).classList.remove('beat');  // a redraw clears it, as setting className does
+  for (const k of Object.keys(stored)) delete stored[k];  // stored: this step's writes only
   page.setTestNotes(step.notes);
+  page.setProposedExclusions(!!step.proposed, false);  // the toggle's state before this render, off unless asked
+  for (const k of step.saved || []) page.disabledProviders.add(k);  // off from an earlier visit
+  for (const k of step.disable || []) page.setUserSwitch(k, false);  // as the switch's change handler does
+  for (const k of step.enable || []) page.setUserSwitch(k, true);
+  if (step.fleet) page.applyConfiguredOracle(step.fleet);
+  if (step.spark) page.setSparkMode(step.spark, false);
   if (step.pulse) step.gcp = page.withPulse(step.gcp, step.pulse);
   const aws = page.DEFAULT_AWS_LIST.map(x => ({ tag: x.tag, data: (step.aws || {})[x.tag] || null }));
   const ora = page.DEFAULT_ORA_LIST.map(x => ({ tag: x.tag, data: (step.ora || {})[x.tag] || null }));
   page.renderAll(step.gcp || null, page.mergeAwsFeeds(aws), step.local || null,
                  page.mergeOraFeeds(ora), step.orch || null);
+  if (step.orchClick) {  // press an orchestrator-bar button, as a click would
+    const btn = el('orchExpand');
+    for (const fn of btn.__listeners.click || []) fn({ target: btn, currentTarget: btn });
+  }
+  if (step.sparkEvent) {  // the mouse enters or leaves the CPU line
+    const sp = el('orchSpark');
+    for (const fn of sp.__listeners[step.sparkEvent] || []) fn({ pointerType: step.pointerType || 'mouse', target: sp });
+  }
   if (step.hover) {
     const target = { dataset: { testAbout: step.hover }, closest: () => target,
       getBoundingClientRect: () => ({ left: 50, top: 100, right: 100, bottom: 120 }) };
@@ -64,11 +98,16 @@ for (const step of steps) {
       t: Number(/t=(\d+)/.exec(part)[1]),
       title: label[1],
       pct: /class="pct[^"]*">([^<]*)</.exec(part)[1],
-      markers: (part.match(/class="action-slot"/g) || []).length,
+      markers: (part.match(/class="action-slot[ "]/g) || []).length,
+      lit: (part.match(/class="action-slot"/g) || []).length,
+      slots: [...part.matchAll(/class="action-slot( off)?"[^>]*data-node="([^"]*)"/g)].map(m => (m[1] ? "-" : "+") + m[2]),
       und: (/class="undecided"[^>]*>.*?<\/span>([^<]*)</.exec(part) || [])[1] || null,
       // one string per L=2..15: the four quadrants' classes, A0 A1 B0 B1
       cells: [...part.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(m =>
         [...m[1].matchAll(/class="hquad ([^"]*)"/g)].map(q => q[1]).join(',')),
+      // one string per L=2..15: 1 for each quadrant (A0 A1 B0 B1) drawn with the root-coordinate outline, else 0
+      rc: [...part.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(m =>
+        [...m[1].matchAll(/<div class="hquad [^"]*"( data-rc="1")?>/g)].map(q => q[1] ? '1' : '0').join('')),
     });
   }
   console.log(JSON.stringify({
@@ -76,20 +115,37 @@ for (const step of steps) {
       .matchAll(/<\/span>(\w+) <b>(\d+)<\/b>/g)].map(m => [m[1], Number(m[2])])),
     kpi: { done: el('kpiDone').textContent, surv: el('kpiSurv').title, speed: el('kpiNps').textContent },
     eta: { rows: el('etaRows').innerHTML, table: el('bEtaBody').innerHTML,
-      t12: ['bT12Wall', 'bT12Sub', 'bT12Core', 'bT12Cost'].map(i => el(i).textContent) },
-    local: Object.fromEntries(['cardLocal', 'pillLocal', 'legLocalItem', 'heatLegLocal']
+      t12: ['bT12Wall', 'bT12Sub', 'bT12Core', 'bT12Cost'].map(i => el(i).textContent), foot: el('etaFoot').innerHTML },
+    switches: Object.fromEntries(['gcp', 'aws', 'ora', 'orb', 'local'].map(k => [k, {
+      on: !page.disabledProviders.has(k) && !el('card' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden'),
+      card: !el('card' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden'),
+      pill: !el('pill' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden') }])),
+    warn: { cls: el('hiddenWarn').className, html: el('hiddenWarn').innerHTML },
+    stored: { ...stored },
+    local: Object.fromEntries(['cardLocal', 'pillLocal', 'heatLegLocal']
       .map(i => [i, !el(i).classList.contains('hidden')])),
     localCard: Object.fromEntries(['Host', 'Nps', 'Cost', 'Elapsed', 'NodesRow'].map(k =>
       [k, el('local' + k)[k === 'NodesRow' ? 'innerHTML' : 'textContent']])),
-    status: { local: el('statusLocal').textContent, host: el('hostLine').textContent,
-      ora: el('statusOra').textContent },
-    cards: Object.fromEntries(['gcp', 'aws', 'ora', 'local'].map(p => [p, Object.fromEntries(
-      ['Host', 'Done', 'Surv', 'SurvSub', 'Cost', 'NodesRow'].map(k => [k,
+    status: { local: el('statusLocal').textContent, ora: el('statusOra').textContent, orb: el('statusOrb').textContent,
+      pills: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Orb', 'Local'].map(k => [k, el('pill' + k).title])) },
+    cards: Object.fromEntries(['gcp', 'aws', 'ora', 'orb', 'local'].map(p => [p, Object.fromEntries(
+      ['Host', 'Work', 'WorkSub', 'Cost', 'Elapsed', 'Idle', 'Total', 'TotalHours', 'NodesRow'].map(k => [k,
         k === 'NodesRow' ? el(p + k).innerHTML : el(p + k).textContent]).concat(
-      [['survTitle', el(p + 'Surv').title], ['offline', el('card' + p[0].toUpperCase() + p.slice(1)).classList.contains('offline')]]))])),
+      [['idleShown', !el(p + 'Idle').classList.contains('hidden')], ['offline', el('card' + p[0].toUpperCase() + p.slice(1)).classList.contains('offline')]]))])),
     orch: { html: el('orchState').innerHTML, title: el('orchBar').title,
-      cls: ['live', 'stale', 'alert'].filter(c => el('orchBar').classList.contains(c)) },
+      spark: el('orchSpark').innerHTML, sparkHidden: el('orchSpark').classList.contains('hidden'),
+      cls: ['live', 'stale', 'alert'].filter(c => el('orchBar').classList.contains(c)),
+      nodes: el('orchNodes').innerHTML, nodesShown: !el('orchNodes').classList.contains('hidden'),
+      expandText: el('orchExpand').textContent, expandDisabled: !!el('orchExpand').disabled,
+      expandAria: el('orchExpand').getAttribute('aria-expanded'),
+      fetches: [...fetchLog] },
+    // the heartbeat ring, and each provider pill's corner dot (class, whether it pulses, how far into the pulse)
+    beat: !step.beats ? null : { ring: el('heartbeat').classList.contains('beat'), age: el('heartbeat-age').textContent,
+      dots: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Orb', 'Local'].map(k => [k, { cls: el('dot' + k).className,
+        beat: el('dot' + k).classList.contains('beat'), delay: el('dot' + k).style['--beat-delay'] ?? null }])) },
     short: (step.short || []).map(page.fmtShort),
+    leg: [...el('sparkLeg').innerHTML.matchAll(/class="leg-txt"[^>]*>([^<]*)</g)].map(m => m[1]),
+    legTags: [...el('sparkLeg').innerHTML.matchAll(/class="svc-tag [^"]*">([^<]*)</g)].map(m => m[1]),
     spark: el('spark').innerHTML, bench: ['bVcpus', 'bRatePerCore', 'bFleetMeta', 'eSpeed', 'eBurn']
       .map(i => el(i).textContent + el(i).innerHTML),
     tip: el('heatTooltip').style.opacity ? el('heatTooltip').innerHTML : '',

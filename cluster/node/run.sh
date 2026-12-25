@@ -8,6 +8,8 @@
 #                   (a budget-cap stop powers off at once: no grace at the cap)
 #   worker exit 76  idle, remaining cells leased by other nodes -> NOT done;
 #                   power off after the grace period (PISOT_POWEROFF_WHEN_IDLE=1)
+#   run.sh exit 77  a job node found another copy of the test run started by hand: it
+#                   starts nothing, and the job loop tries again later (stray guard)
 #   anything else   crash -> exit non-zero so systemd restarts it; a crash loop
 #                   systemd would give up on powers off after the grace period
 # The grace period (PISOT_IDLE_GRACE_MIN, default 30) keeps an out-of-work node up
@@ -35,10 +37,18 @@ if [ ! -e "$PIPE/q_search_checkpoint" ]; then ln -s "$DATA/q_search_checkpoint" 
 mkdir -p "$DATA/q_search_checkpoint" 2>/dev/null || true
 
 log() { echo "[node $NAME] $*"; }
+_now_ms() { date +%s%3N 2>/dev/null || echo "$(( $(date +%s) * 1000 ))"; }
+startup_log() {  # startup_log phase start_ms note
+  local _dt=$(( $(_now_ms) - $2 ))
+  echo "[startup] phase=$1 sec=$(printf '%d.%03d' $((_dt / 1000)) $((_dt % 1000))) note=$3"
+}
 notify() {  # KIND key=value ...: a notice from the catalog in pisot_ntfy.py
   [ -n "${PISOT_NTFY_TOPIC:-}" ] || return 0
   python3 "$PIPE/pisot_ntfy.py" "$@" </dev/null >/dev/null 2>&1 || true
 }
+# What this machine is doing now, for the cost ledger (cluster/cost.py watch reads it). Does
+# nothing unless the ledger is on (PISOT_COST_LEDGER).
+act() { [ -n "${PISOT_COST_LEDGER:-}" ] || return 0; printf '%s\n' "$1" > "$DATA/activity.tmp" 2>/dev/null && mv -f "$DATA/activity.tmp" "$DATA/activity"; return 0; }
 GRACE="${PISOT_IDLE_GRACE_MIN:-30}"
 case "$GRACE" in ''|*[!0-9]*) GRACE=30 ;; esac
 STAY="$DATA/stay_up"
@@ -58,8 +68,10 @@ case "$MODE" in
     export PISOT_RUN_MODE=proof
     # enum_q's long double bounds are 80-bit on x86-64 and differ elsewhere (Arm: 128-bit
     # software). Until a parity test passes, proof work runs on x86-64 only. A held node
-    # starts no worker, so it may stay up (docs/ORACLE.md).
-    if [ "$(uname -m)" != x86_64 ] && [ "${PISOT_ALLOW_ARM_PROOF:-0}" != 1 ] && [ "${PISOT_HOLD:-0}" != 1 ]; then
+    # starts no worker, so it may stay up (docs/ORACLE.md). Nor does a node that takes jobs:
+    # it asks here again for each job, so it runs test jobs and refuses proof jobs.
+    if [ "$(uname -m)" != x86_64 ] && [ "${PISOT_ALLOW_ARM_PROOF:-0}" != 1 ] && [ "${PISOT_HOLD:-0}" != 1 ] &&
+       [ -z "$JOBS" ] && [ "${PISOT_JOB_IDLE:-0}" != 1 ]; then
       log "proof work on $(uname -m) needs the parity test first (docs/ORACLE.md); use a test run, or PISOT_ALLOW_ARM_PROOF=1 after it passes"
       exit 2
     fi ;;
@@ -103,7 +115,7 @@ case "$MODE" in
     # excludes every other cell of the range, so the run plans, shows and finishes just
     # these. Test runs only; a proof worker with such a list would skip the rest of the
     # search and still look finished.
-    if [ -n "${PISOT_TEST_CELLS:-}" ] && [ -z "${PISOT_TEST_SURVIVORS:-}" ]; then
+    if [ -n "${PISOT_TEST_CELLS:-}" ] && [ -z "${PISOT_TEST_SURVIVORS:-}${PISOT_TEST_CERTS:-}" ]; then
       case "$PISOT_TEST_CELLS" in *[!AB0-9.,]*) log "bad PISOT_TEST_CELLS: write cells as B13.1.7,B13.1.8"; exit 2 ;; esac
       case "${PISOT_CAPS_MODE:-certified}" in
         certified|claimed) ;;
@@ -122,6 +134,43 @@ case "$MODE" in
     if [ -n "${PISOT_TEST_SURVIVORS:-}" ]; then
       WORKER="${WORKER%worker.py}check_run.py"
       TEST_QUEUE=""; export PISOT_TEST_QUEUE="" PISOT_TEST_KIND="${PISOT_TEST_KIND:-verification}"
+    fi
+    # A certificate-check run: a folder of certificates on this node goes to the Rust checker,
+    # built here from this commit (rust/build.sh). No search, one node.
+    if [ -n "${PISOT_TEST_CERTS:-}" ]; then
+      [ -z "${PISOT_TEST_SURVIVORS:-}" ] || { log "PISOT_TEST_CERTS and PISOT_TEST_SURVIVORS: one checker run at a time"; exit 2; }
+      WORKER="$SRC/muse-resume/pipeline/certcheck_run.py"
+      TEST_QUEUE=""; export PISOT_TEST_QUEUE="" PISOT_TEST_KIND="${PISOT_TEST_KIND:-verification}"
+    fi
+    # A recheck run: saved certificates under $DATA/recheck_inputs/ go to the exact checker
+    # (analysis/root_coordinate_cuts/recheck.py), no search. One node, nothing shared. It
+    # cannot be mixed with the other test kinds, and it counts toward nothing.
+    if [ -n "${PISOT_TEST_RECHECK:-}" ]; then
+      case "$PISOT_TEST_RECHECK" in
+        /*|*..*|*[!A-Za-z0-9._/-]*) log "bad PISOT_TEST_RECHECK: a folder under recheck_inputs, like t14cuts2/out/root"; exit 2 ;;
+      esac
+      if [ -n "${PISOT_TEST_SURVIVORS:-}${PISOT_TEST_CERTS:-}${PISOT_TEST_PROGRAM:-}${PISOT_TEST_FOREIGN:-}${PISOT_TEST_CELLS:-}${PISOT_TEST_SEARCHER:-}${PISOT_TEST_VERIFIER:-}" ]; then
+        log "PISOT_TEST_RECHECK cannot be combined with PISOT_TEST_SURVIVORS, _CERTS, _PROGRAM, _CELLS, _SEARCHER or _VERIFIER"; exit 2
+      fi
+      WORKER="${WORKER%worker.py}recheck_run.py"
+      TEST_QUEUE=""; export PISOT_TEST_QUEUE="" PISOT_TEST_KIND="${PISOT_TEST_KIND:-verification}"
+    fi
+    # A program job: a program from a commit of the repository, no search. One node.
+    if [ -n "${PISOT_TEST_PROGRAM:-}" ]; then
+      if [ -n "${PISOT_TEST_SEARCHER:-}${PISOT_TEST_VERIFIER:-}${PISOT_TEST_SURVIVORS:-}${PISOT_TEST_CELLS:-}${PISOT_TEST_CERTS:-}${PISOT_TEST_RECHECK:-}" ]; then
+        log "a program job cannot also swap code, name cells, check survivors check certificates or recheck them"; exit 2
+      fi
+      WORKER="$(dirname "$SELF")/program_job.py"
+      TEST_QUEUE=""; export PISOT_TEST_QUEUE="" PISOT_TEST_KIND="${PISOT_TEST_KIND:-program}"
+    fi
+    # A watch-only run: a program the harness did not start, found by its systemd unit name and
+    # shown on the dashboard. Nothing is started, signalled or stopped. One node, nothing shared.
+    if [ -n "${PISOT_TEST_FOREIGN:-}" ]; then
+      if [ -n "${PISOT_TEST_SEARCHER:-}${PISOT_TEST_VERIFIER:-}${PISOT_TEST_SURVIVORS:-}${PISOT_TEST_CELLS:-}${PISOT_TEST_CERTS:-}${PISOT_TEST_RECHECK:-}${PISOT_TEST_PROGRAM:-}" ]; then
+        log "a watch-only run cannot also swap code, name cells, check survivors or certificates, recheck them or run a program"; exit 2
+      fi
+      WORKER="$(dirname "$SELF")/foreign_watch.py"
+      TEST_QUEUE=""; export PISOT_TEST_QUEUE="" PISOT_TEST_KIND="${PISOT_TEST_KIND:-watch}"
     fi ;;
   *) log "unknown PISOT_MODE=$MODE (expected proof or speculative)"; exit 2 ;;
 esac
@@ -129,6 +178,9 @@ esac
 SIG="${PISOT_T_MIN:-1}-${PISOT_T_MAX:-0}|${PISOT_S3_QUEUE:-}|${PISOT_SHARD:-}|${PISOT_CAPS_MODE:-certified}|mode=$MODE"
 [ "$MODE" = speculative ] && SIG="$SIG|run=${PISOT_SPECULATIVE_RUN_ID}"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_CELLS:-}" ] && SIG="$SIG|cells=${PISOT_TEST_CELLS}"
+[ "$MODE" = speculative ] && [ -n "${PISOT_TEST_RECHECK:-}" ] && SIG="$SIG|recheck=${PISOT_TEST_RECHECK}"
+[ "$MODE" = speculative ] && [ -n "${PISOT_TEST_PROGRAM:-}" ] && SIG="$SIG|program=${PISOT_TEST_CODE:-}"
+[ "$MODE" = speculative ] && [ -n "${PISOT_TEST_FOREIGN:-}" ] && SIG="$SIG|foreign=${PISOT_TEST_FOREIGN}${PISOT_JOB_STARTED:+|started=$PISOT_JOB_STARTED}"
 # Proof work on some cells only is not the whole range done: it gets its own mark.
 [ "$MODE" = proof ] && [ -n "${PISOT_ONLY_CELLS:-}" ] && SIG="$SIG|only=${PISOT_ONLY_CELLS}"
 ALREADY_DONE=0
@@ -136,6 +188,15 @@ ALREADY_DONE=0
 
 WORKERS="${PISOT_WORKERS:-$(nproc)}"
 WINDOW="${PISOT_WINDOW:-$((WORKERS + 2))}"
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_WINDOW:-}" ]; then
+  case "$PISOT_TEST_WINDOW" in
+    ''|*[!0-9]*|0) log "bad PISOT_TEST_WINDOW=$PISOT_TEST_WINDOW (expected 1 to 128)"; exit 2 ;;
+  esac
+  if [ "$PISOT_TEST_WINDOW" -gt 128 ]; then
+    log "bad PISOT_TEST_WINDOW=$PISOT_TEST_WINDOW (expected 1 to 128)"; exit 2
+  fi
+  WINDOW="$PISOT_TEST_WINDOW"
+fi
 ARGS=(--t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" --caps-mode "${PISOT_CAPS_MODE:-certified}"
       --workers "$WORKERS" --window "$WINDOW" --sub-timeout "${PISOT_SUB_TIMEOUT:-120}"
       --results-file "$DATA/q_search_results.jsonl")
@@ -154,6 +215,14 @@ if [ "$MODE" = speculative ]; then
     ARGS=(--test-run "$RUN_ID" --run-dir "$SPEC_DIR" --survivors "$PISOT_TEST_SURVIVORS" --workers "$WORKERS"
           --t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" --per-cell "${PISOT_TEST_PER_CELL:-0}")
   fi
+  if [ -n "${PISOT_TEST_CERTS:-}" ]; then
+    ARGS=(--test-run "$RUN_ID" --run-dir "$SPEC_DIR" --certs "$PISOT_TEST_CERTS" --workers "$WORKERS")
+  fi
+  if [ -n "${PISOT_TEST_RECHECK:-}" ]; then
+    ARGS=(--test-run "$RUN_ID" --run-dir "$SPEC_DIR" --dir "$DATA/recheck_inputs/$PISOT_TEST_RECHECK" --workers "$WORKERS")
+  fi
+  [ -n "${PISOT_TEST_PROGRAM:-}" ] && ARGS=(--run-dir "$SPEC_DIR" --src "$SRC" --workers "$WORKERS")
+  [ -n "${PISOT_TEST_FOREIGN:-}" ] && ARGS=(--run-dir "$SPEC_DIR")
 elif [ -n "${PISOT_S3_QUEUE:-}" ]; then ARGS+=(--s3-queue "$PISOT_S3_QUEUE")
 elif [ -n "${PISOT_SHARD:-}" ]; then ARGS+=(--shard "$PISOT_SHARD"); fi
 # Only some cells of the proof (PISOT_ONLY_CELLS=B13.1.7,B13.1.8): the worker claims just
@@ -166,6 +235,24 @@ if [ "$MODE" = proof ] && [ -n "${PISOT_ONLY_CELLS:-}" ]; then
 fi
 export PISOT_DRAIN_SECONDS="${PISOT_DRAIN_SECONDS:-30}" PISOT_PATIENT_DRAIN_SECONDS="${PISOT_PATIENT_DRAIN_SECONDS:-180}"
 export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+# PISOT_AWS_LIB=1: S3 calls run inside the worker with the pinned library that aws_lib.py
+# installs, instead of starting the aws command for each one. Off by default. A test run can
+# choose for itself (test.sh --set PISOT_TEST_AWS_LIB=1, or 0). Without the library: as before.
+unset PISOT_AWS_LIB_DIR
+AWS_LIB="${PISOT_AWS_LIB:-0}"; [ "$MODE" = speculative ] && AWS_LIB="${PISOT_TEST_AWS_LIB:-$AWS_LIB}"
+_t_aws="$(_now_ms)"
+if [ "$AWS_LIB" = 1 ]; then
+  PISOT_AWS_LIB_DIR="$(python3 "$SRC/cluster/node/aws_lib.py" --root "$DATA/../aws_lib" </dev/null 2>>"$DATA/aws_lib.log")" \
+    && export PISOT_AWS_LIB_DIR || unset PISOT_AWS_LIB_DIR
+  log "aws library: ${PISOT_AWS_LIB_DIR:-not available, using the aws command (see $DATA/aws_lib.log)}"
+  if [ -n "${PISOT_AWS_LIB_DIR:-}" ]; then
+    [ $(( $(_now_ms) - _t_aws )) -ge 2000 ] && startup_log aws_lib "$_t_aws" installed || startup_log aws_lib "$_t_aws" ready_hit
+  else
+    startup_log aws_lib "$_t_aws" failed
+  fi
+else
+  startup_log aws_lib "$_t_aws" off
+fi
 
 COMMIT=$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null)
 
@@ -191,7 +278,10 @@ self_test() {
     *) log "bad PISOT_POST_T_MAX=$PISOT_POST_T_MAX (expected 8 to 11)"; exit 2 ;;
   esac
   key="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo noboot)|$COMMIT|$kind|$tmax"
-  [ "$(cat "$DATA/post_passed" 2>/dev/null)" = "$key" ] && return 0
+  if [ "$(cat "$DATA/post_passed" 2>/dev/null)" = "$key" ]; then
+    startup_log self_test "$(_now_ms)" cache_hit
+    return 0
+  fi
   for dir in "$DATA"/speculative/post-*/; do   # keep only failed ones, as evidence
     [ -f "$dir/passed" ] && rm -rf "$dir"
   done
@@ -203,7 +293,7 @@ self_test() {
     PISOT_TEST_KIND="post-$kind" PISOT_TEST_BY="$(printf %s "$NAME" | cut -c1-24)" \
     PISOT_T_MIN=8 PISOT_T_MAX="$tmax" PISOT_CAPS_MODE="$caps" PISOT_SUB_TIMEOUT="$timer" \
     PISOT_HOLD=0 PISOT_POWEROFF_WHEN_DONE=0 PISOT_NTFY_TOPIC= PISOT_TEST_SEARCHER= PISOT_TEST_VERIFIER= \
-    PISOT_TEST_SURVIVORS= PISOT_TEST_ABOUT= \
+    PISOT_TEST_SURVIVORS= PISOT_TEST_CERTS= PISOT_TEST_PROGRAM= PISOT_TEST_FOREIGN= PISOT_TEST_RECHECK= PISOT_TEST_ABOUT= \
     bash "$SELF" >>"$DATA/post.log" 2>&1 &
   pid=$!
   trap 'stop=1; kill -TERM "$pid" 2>/dev/null' TERM INT
@@ -216,15 +306,16 @@ self_test() {
   elif ! python3 "$SRC/analysis/check_test_run.py" --run-dir "$dir" >"$dir/check.txt" 2>&1; then
     POST_FAIL="$(grep -m1 DIFFERENCE "$dir/check.txt" 2>/dev/null || echo 'the check did not run')"
   fi
-  if [ -n "$POST_FAIL" ]; then log "self-test FAILED: $POST_FAIL (see $dir)"; return 0; fi
+  if [ -n "$POST_FAIL" ]; then log "self-test FAILED: $POST_FAIL (see $dir)"; startup_log self_test "$((t0 * 1000))" failed; return 0; fi
   touch "$dir/passed"; echo "$key" > "$DATA/post_passed"
   log "self-test ($kind) passed in $(( $(date +%s) - t0 )) s"
+  startup_log self_test "$((t0 * 1000))" "ran,$kind"
 }
 if [ -z "${PISOT_POST:-}" ]; then
   PISOT_POST=fast; [ "$MODE" = speculative ] && PISOT_POST=off
 fi
 case "$PISOT_POST" in
-  off|0) ;;
+  off|0) startup_log self_test "$(_now_ms)" off ;;
   *) if [ "$ALREADY_DONE" = 0 ] || [ "${PISOT_HOLD:-0}" = 1 ] || [ -n "$JOBS" ]; then self_test "$PISOT_POST"; fi ;;
 esac
 
@@ -256,6 +347,19 @@ if [ -n "${PISOT_BUDGET_USD:-}" ] && [ -n "${PISOT_MACHINE_TYPE:-}" ]; then
     --ntfy-topic "${PISOT_NTFY_TOPIC:-}" --cost-state "$DATA/cost_state.json" --hit-file "$BUDGET_HIT" \
     --alert-state "$DATA/budget_alerts.json" --est-file "$DATA/budget_est.json" --stay-file "$STAY" \
     </dev/null >>"$DATA/budget.log" 2>&1 &
+  SIDECARS+=($!)
+fi
+# Cost ledger (docs/COST_LEDGER.md): off unless PISOT_COST_LEDGER is "local" or an s3:// address.
+if [ -n "${PISOT_COST_LEDGER:-}" ]; then
+  ACT=proof${PISOT_JOB_ID:+:$PISOT_JOB_ID}
+  if [ "$MODE" = speculative ]; then
+    case "$RUN_ID" in post-*) ACT="selftest:$RUN_ID" ;; *) ACT="test:$RUN_ID" ;; esac
+  fi
+  [ "${PISOT_JOB_IDLE:-0}" = 1 ] && ACT=idle
+  [ "${PISOT_HOLD:-0}" = 1 ] && ACT=hold
+  act "$ACT"
+  python3 -u "$SRC/cluster/cost.py" watch --data "$DATA" --node "$NAME" --hourly-usd "${PISOT_HOURLY_USD:-0}" \
+    --uri "$PISOT_COST_LEDGER" </dev/null >>"$DATA/cost.log" 2>&1 &
   SIDECARS+=($!)
 fi
 # Spot interruption and disk space notices; only useful with a topic.
@@ -316,6 +420,7 @@ park_self() {  # park_self "why"
 # running meanwhile, so the budget cap still applies. Returns 1, without powering
 # off, if a stop request arrives during the grace period.
 power_off_after_grace() {  # headline detail [priority] [tags]
+  act "grace:$(printf %s "$1" | tr 'A-Z ' 'a-z-')"
   if [ "$GRACE" -gt 0 ]; then
     python3 -u "$SRC/cluster/node/wind_down.py" --headline "$1" --detail "$2" --grace-min "$GRACE" \
       --priority "${3:-default}" --tags "${4:-hourglass}" \
@@ -374,22 +479,35 @@ handle_crash() {  # rc
   fi
 }
 
-# One "started" notice per boot and configuration, with the startup benchmark.
+# One "started" notice per boot and configuration, with the optional startup benchmark.
+NOTIFY_PID=""
+wait_notify() { [ -n "${NOTIFY_PID:-}" ] && wait "$NOTIFY_PID" 2>/dev/null || true; }
+trap 'wait_notify' EXIT
 startup_notice() {
-  [ -n "${PISOT_NTFY_TOPIC:-}" ] || return 0
+  local _t_ntfy _t_bench _bench_on
+  _bench_on="${PISOT_STARTUP_BENCH:-0}"
+  [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_STARTUP_BENCH:-}" ] && _bench_on="$PISOT_TEST_STARTUP_BENCH"
+  [ -n "${PISOT_NTFY_TOPIC:-}" ] || { startup_log notify_started "$(_now_ms)" off; return 0; }
   local key bench=""
   key="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo noboot)|$SIG"
-  [ "$(cat "$DATA/started_notified" 2>/dev/null)" = "$key" ] && return 0
+  [ "$(cat "$DATA/started_notified" 2>/dev/null)" = "$key" ] && { startup_log notify_started "$(_now_ms)" cached; return 0; }
   echo "$key" > "$DATA/started_notified"
-  if [ "${PISOT_STARTUP_BENCH:-1}" = 1 ] && [ -x "$PIPE/enum_q" ]; then
+  _t_bench="$(_now_ms)"
+  if [ "$_bench_on" = 1 ] && [ "$(basename "$WORKER")" = worker.py ] && [ -x "$PIPE/enum_q" ]; then
     # Only the measured speed is reported; the bench's own time and cost guesses
     # assume this node does every cell alone, so they are left out.
     bench=$(timeout 180 python3 -u "$SRC/cluster/startup_bench.py" --workers "$WORKERS" \
       --t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" 2>/dev/null) || bench=failed
+    startup_log startup_bench "$_t_bench" "$([ "$bench" = failed ] && echo failed || echo ran)"
+  else
+    startup_log startup_bench "$_t_bench" off
   fi
+  _t_ntfy="$(_now_ms)"
   notify started commit="$COMMIT" mode="$MODE" tmin="${PISOT_T_MIN:-1}" tmax="${PISOT_T_MAX:-0}" \
     workers="$WORKERS" machine="${PISOT_MACHINE_TYPE:-}" rate="${PISOT_HOURLY_USD:-}" \
-    budget="${PISOT_BUDGET_USD:-}" data="$DATA" bench="$bench"
+    budget="${PISOT_BUDGET_USD:-}" data="$DATA" bench="$bench" &
+  NOTIFY_PID=$!
+  startup_log notify_started "$_t_ntfy" queued
 }
 
 if [ -n "$POST_FAIL" ]; then
@@ -417,6 +535,10 @@ fi
 DETAIL_DONE="t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0} finished"
 [ "$MODE" = proof ] && [ -n "${PISOT_ONLY_CELLS:-}" ] && DETAIL_DONE="cells ${PISOT_ONLY_CELLS//,/ } finished; the other cells were not this job's"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SURVIVORS:-}" ] && DETAIL_DONE="survivors from $(basename "$PISOT_TEST_SURVIVORS") checked"
+[ "$MODE" = speculative ] && [ -n "${PISOT_TEST_CERTS:-}" ] && DETAIL_DONE="certificates in $(basename "$PISOT_TEST_CERTS") checked"
+[ "$MODE" = speculative ] && [ -n "${PISOT_TEST_RECHECK:-}" ] && DETAIL_DONE="certificates in $(basename "$PISOT_TEST_RECHECK") rechecked"
+[ "$MODE" = speculative ] && [ -n "${PISOT_TEST_PROGRAM:-}" ] && DETAIL_DONE="program finished"
+[ "$MODE" = speculative ] && [ -n "${PISOT_TEST_FOREIGN:-}" ] && DETAIL_DONE="watched program ended"
 if [ "$ALREADY_DONE" = 1 ]; then
   log "job already finished for this configuration; nothing to do"
   if [ "${PISOT_POWEROFF_WHEN_DONE:-1}" = 1 ]; then
@@ -425,14 +547,60 @@ if [ "$ALREADY_DONE" = 1 ]; then
   fi
   stop_sidecars; exit 0
 fi
+
+# Stray guard (on by default; PISOT_STRAY_GUARD=0 turns it off, cluster/node/README.md).
+# A test run must not start a second worker on top of one somebody started by hand, since
+# the two would write the same run folder. strays.py reads /proc and signals nothing.
+#   job node (PISOT_JOB_ID set): stop with 77; the job loop leaves the job alone for a
+#                                minute and tries again.
+#   service start:               wait here, so systemd does not restart us into its start
+#                                limit. A stop request ends the wait with 75.
+# A check that itself fails lets the run start: the guard must never keep a node idle.
+stray_guard() {
+  [ "$MODE" = speculative ] && [ "${PISOT_STRAY_GUARD:-1}" != 0 ] || return 0
+  local _t_sg; _t_sg="$(_now_ms)"
+  local out rc waited=0 told=-300 poll="${PISOT_STRAY_POLL:-30}"   # PISOT_STRAY_POLL: for tests
+  case "$poll" in ''|*[!0-9]*|0) poll=30 ;; esac
+  [ -z "${PISOT_JOB_ID:-}" ] &&
+    trap 'stop_sidecars; shutting_down && off_notice "machine shut down"; exit 75' TERM INT USR1
+  while :; do
+    out=$(python3 "$SRC/cluster/node/strays.py" --run-id "$RUN_ID" --where run \
+          --log "$DATA/stray_guard.log" </dev/null 2>/dev/null); rc=$?
+    if [ "$rc" != 1 ]; then
+      if [ "$rc" != 0 ]; then log "stray guard: could not check (status $rc); starting anyway"
+      elif [ "$waited" -gt 0 ]; then log "stray guard: the other copy of $RUN_ID ended after ${waited}s; starting"
+      else log "stray guard: no other copy of $RUN_ID is running"; fi
+      startup_log stray_guard "$_t_sg" "rc=$rc,waited=${waited}s"
+      [ -z "${PISOT_JOB_ID:-}" ] && trap - TERM INT USR1
+      return 0
+    fi
+    if [ -n "${PISOT_JOB_ID:-}" ]; then
+      log "stray guard: another copy of $RUN_ID is running, started outside the harness (${out//$'\n'/; }); not starting a second one"
+      stop_sidecars; exit 77
+    fi
+    if [ $((waited - told)) -ge 300 ]; then
+      log "stray guard: another copy of $RUN_ID is running, started outside the harness (${out//$'\n'/; }); waiting for it to end (${waited}s so far)"
+      told=$waited
+    fi
+    sleep "$poll" & wait $!
+    waited=$((waited + poll))
+  done
+}
+stray_guard
 startup_notice
-log "starting at $COMMIT: $WORKERS workers, t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0}, mode=$MODE"
+if [ -n "${PISOT_TEST_FOREIGN:-}" ]; then
+  log "starting a watch-only run at $COMMIT: units ${PISOT_TEST_FOREIGN}; nothing is started or stopped"
+elif [ -n "${PISOT_TEST_PROGRAM:-}" ]; then
+  log "starting a program job at $COMMIT: $WORKERS workers, code ${PISOT_TEST_CODE:-?}"
+else
+  log "starting at $COMMIT: $WORKERS workers, t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0}, mode=$MODE"
+fi
 python3 -u "$WORKER" "${ARGS[@]}" >>"$DATA/worker.log" 2>&1 &
 WPID=$!
 # Forward stop requests; the worker drains and exits 75.
 STOP_ASKED=0
-trap 'STOP_ASKED=1; kill -TERM "$WPID" 2>/dev/null' TERM INT
-trap 'STOP_ASKED=1; kill -USR1 "$WPID" 2>/dev/null' USR1
+trap 'STOP_ASKED=1; act drain; kill -TERM "$WPID" 2>/dev/null' TERM INT
+trap 'STOP_ASKED=1; act drain; kill -USR1 "$WPID" 2>/dev/null' USR1
 rc=0
 while :; do
   wait "$WPID"; rc=$?
@@ -445,7 +613,21 @@ if [ "$STOP_ASKED" = 1 ] && { [ "$rc" = 143 ] || [ "$rc" = 130 ] || [ "$rc" = 13
 
 # The sidecars keep running through a grace period; each branch stops them.
 case "$rc" in
-  0)  log "job finished"
+  0)  if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_FOREIGN:-}" ]; then
+        # The watched program is over. This node goes back to its own settings (hold) and stays
+        # up: no grace period, no poweroff. Dropping the test settings and exiting 76 makes
+        # systemd start the service again in 30 s without them. In a job there are no test
+        # settings to drop: exit 0 lets the job loop mark it done (76 would mean "cells held").
+        log "the watched program ended"
+        echo "watched program ended" > "$SPEC_DIR/ended"
+        stop_sidecars; test_report; final_status
+        notify job_done detail="$RUN_ID: $DETAIL_DONE" fleet=0 test=1
+        if [ -n "${PISOT_JOB_ID:-}" ]; then echo "$SIG" > "$JOB_DONE"; exit 0; fi
+        log "going back to the node's own settings"
+        drop_test_overlay
+        exit 76
+      fi
+      log "job finished"
       echo "$SIG" > "$JOB_DONE"
       HEAD_DONE="job done"; PRIO=default; TAGS=white_check_mark; FLEET_DONE=0
       [ "$MODE" = speculative ] && HEAD_DONE="test run done" && DETAIL_DONE="$RUN_ID: $DETAIL_DONE"

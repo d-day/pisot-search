@@ -20,6 +20,7 @@ L caps modes (--caps-mode):
 """
 import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, os, re, signal, socket, subprocess, sys, threading, time, uuid
 import q_search
+import piece_mirror
 from reconcile import Exclusions, Results, Poll, label, remote_done
 from stage1 import A_poly, write_progress
 from q_search import (run_case, amgm_filter, ceiling, degree_d,
@@ -44,7 +45,8 @@ EXIT_HELD_ELSEWHERE = 76
 # anything heavy: the main loop reads this dict.
 # Either way the drain normally takes seconds: the worker asks every running enum_q
 # to save its place and stop (_pause_enum_q). The limits above are only the fallback.
-_STOP = {'sig': None, 'at': None, 'deadline': None, 'short': 30.0, 'patient': 180.0}
+_STOP = {'sig': None, 'at': None, 'deadline': None, 'short': 30.0, 'patient': 180.0,
+         'count': 0}
 PAUSE_EVERY_SEC = 0.5
 
 
@@ -53,6 +55,7 @@ def _on_stop_signal(signum, frame):
     patient = hasattr(signal, 'SIGUSR1') and signum == signal.SIGUSR1
     limit = _STOP['patient'] if patient else _STOP['short']
     deadline = now + limit
+    _STOP['count'] = _STOP.get('count', 0) + 1   # read by the piece mirror's exit wait
     if _STOP['sig'] is None:
         _STOP['sig'], _STOP['at'], _STOP['deadline'] = signum, now, deadline
     elif _STOP['deadline'] is not None and deadline < _STOP['deadline']:
@@ -308,6 +311,25 @@ def pick_order(active, start, interleave_t=False):
     return sorted(offsets, key=lambda o: active[(start + o) % n][1])
 
 
+def claim_order_for(pending, name, interleave_t=False, env=None):
+    """PISOT_CLAIM_ORDER: the order this node tries to claim its cells in
+    (claim_order.py). Only called when the setting is not the default `list`."""
+    import claim_order
+    env = os.environ if env is None else env
+    if interleave_t:
+        print(f'PISOT_CLAIM_ORDER={name} ignored: --interleave-t keeps its own order', flush=True)
+        return list(pending)
+    if name not in claim_order.NAMES:
+        raise SystemExit(f'ERROR: PISOT_CLAIM_ORDER={name!r}: use one of {", ".join(claim_order.NAMES)}')
+    nodes = [n for n in env.get('PISOT_CLAIM_NODES', '').split(',') if n]
+    out = claim_order.reorder(pending, name, claim_order.load_costs(BASE),
+                              node=env.get('PISOT_NODE_NAME', ''), nodes=nodes,
+                              run_id=env.get('PISOT_SPECULATIVE_RUN_ID') or env.get('PISOT_JOB_ID', ''))
+    print(f'claim_order={name}: ' + ','.join(f'{c}{t}.{d}.{L}' for c, t, d, L in out[:12])
+          + (' ...' if len(out) > 12 else ''), flush=True)
+    return out
+
+
 def _run_about():
     """cluster/run_about.py: the plain-English description every test run needs."""
     folder = os.path.abspath(os.path.join(BASE, '..', '..', 'cluster'))
@@ -404,6 +426,27 @@ def write_run_file(path, info):
     with open(tmp, 'w') as f:
         json.dump(info, f)
     os.replace(tmp, path)
+
+
+def split_at_cursor_fields(parent_key, cursor, children, split_depth=None):
+    """Fields of the shadow ledger `split_at_cursor` event: a stopped spec
+    (parent_key is its json key) was replaced by `children`.  Hashes are the
+    first 16 hex of sha256 of the json key, as in `subtask_attempt.spec_hash`.
+    cursor_len is the full RESUME_CURSOR length; split_depth is how many levels
+    the fan-out may use (q_search._split_depth), so the split reached
+    min(cursor_len, split_depth)."""
+    h = lambda k: hashlib.sha256(k.encode()).hexdigest()[:16]
+    return {'parent': h(parent_key), 'cursor_len': len(cursor or []),
+            'split_depth': split_depth,
+            'children': [h(json.dumps(c, sort_keys=True)) for c in children]}
+
+
+def queue_front_children(queue_after, len_before, parent_was_queued):
+    """The specs `apply_spec_outcome` put at the front of the queue when an
+    attempt ended `resumed`: the parent left the queue (if it was there) and
+    the children were inserted at index 0."""
+    n = len(queue_after) - (len_before - (1 if parent_was_queued else 0))
+    return list(queue_after[:max(n, 0)])
 
 
 class ShadowLedger:
@@ -582,7 +625,8 @@ def main():
         results_path = args.results_file or RESULTS
     refusal = check_test_run_args(args.test_run, args.s3_queue,
                                   args.results_file, args.ckpt_dir) \
-        or check_research_env(args.test_run)
+        or check_research_env(args.test_run) \
+        or piece_mirror.check_args(args.test_run, args.s3_queue)
     if refusal:
         raise SystemExit('ERROR: ' + refusal)
     if args.ckpt_dir:
@@ -607,6 +651,8 @@ def main():
         os.makedirs(ckpt_dir, exist_ok=True)
         print(f'isolated run: ckpt_dir={ckpt_dir} results={results_path}', flush=True)
     t0 = time.time()
+    t_proc_start = time.perf_counter()
+    init_phases = {}
     # Stage A exact check
     if trace_k == 2:
         A = A_poly([2, 3, 5, 7, 11, 13])
@@ -673,7 +719,9 @@ def main():
     s3q = None
     if args.s3_queue:
         sys.path.insert(0, os.path.abspath(os.path.join(BASE, '..', '..', 'cluster')))
-        from s3_queue import S3WorkQueue
+        from s3_queue import S3WorkQueue, STATS as _S3_STATS
+        _c0 = _S3_STATS.n
+        _tp = time.perf_counter()
         s3q = S3WorkQueue(args.s3_queue, lease_ttl=args.lease_ttl)
         try:
             s3q.verify_access()
@@ -682,11 +730,18 @@ def main():
             # otherwise look like every task is taken, and the node would power off.
             print(f'FATAL: work queue unusable: {e}', flush=True)
             raise SystemExit(2)
+        init_phases['verify_access_sec'] = round(time.perf_counter() - _tp, 4)
         if args.test_run:
+            _tp = time.perf_counter()
             refusal = check_shared_run_env(s3q, args.test_run)
+            init_phases['shared_env_sec'] = round(time.perf_counter() - _tp, 4)
             if refusal:
                 raise SystemExit('ERROR: ' + refusal)
+        _tp = time.perf_counter()
         done.update(remote_done(s3q))
+        init_phases['remote_done_sec'] = round(time.perf_counter() - _tp, 4)
+        init_phases['s3_init_calls'] = _S3_STATS.n - _c0
+    _t_plan_start = time.perf_counter()
     # Portable checkpoints: the lease holder uploads its split state, and a new
     # claimant resumes from the furthest copy instead of starting over.
     ckpt_sync = None
@@ -757,6 +812,9 @@ def main():
                              '(see the lines above).')
         print('only_cells=' + ','.join(f'{c}{t}.{d}.{L}' for c, t, d, L in universe)
               + ': every other cell is left pending for other nodes', flush=True)
+    order_name = os.environ.get('PISOT_CLAIM_ORDER', '').strip()
+    if order_name and order_name != 'list':
+        pending[:] = claim_order_for(pending, order_name, args.interleave_t)
     workers = max(1, args.workers)
     # In --s3-queue mode, honor --window so one node doesn't greedily lease all
     # remaining tasks in S3 (32 cores stay saturated by dispatching multiple
@@ -780,6 +838,15 @@ def main():
         [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items()),
          sorted((list(k), v) for k, v in ROOT_EXCL_L.items())],
         sort_keys=True).encode()).hexdigest()[:12]
+    # PISOT_TEST_PIECE_MIRROR=dynamo (test runs with a queue only, botocore present,
+    # checked above): copy each piece outcome into the DynamoDB pieces table under
+    # test-runs/<run>/ (in-process, never the aws CLI). Measurement only. None (no
+    # thread, no piece_store import) unless requested. On a stop signal its exit wait
+    # is short.
+    mirror = piece_mirror.maybe_build(s3q, args.test_run,
+                                      {'mode': caps_mode, 'version': caps_version},
+                                      trace_k=trace_k, host=socket.gethostname(),
+                                      stop_state=_STOP)
 
     run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')
     if args.test_run:
@@ -801,6 +868,8 @@ def main():
             'enum_q_env': enum_q_env(),
             'cells': [list(k) for k in universe if k not in live_caps.keys]})
     _write_run_file()
+    init_phases['plan_sec'] = round(time.perf_counter() - _t_plan_start, 4)
+    init_phases['total_init_sec'] = round(time.perf_counter() - t_proc_start, 4)
     shadow.emit('run_start', host=socket.gethostname(), vcpus=os.cpu_count(),
                 cpu_model=_cpu_model(), git_sha=git_sha, git_dirty=git_dirty,
                 enum_q_sha256=_file_sha256(q_search.ENUM_Q),
@@ -811,8 +880,10 @@ def main():
                 s3_queue=bool(args.s3_queue), isolated=bool(args.ckpt_dir),
                 pending_tasks=len(pending), done_tasks=tasks_done,
                 max_subtasks=args.max_subtasks or None,
-                inline_lll=os.environ.get('STAGE2_INLINE_LLL', '1') != '0')
+                inline_lll=os.environ.get('STAGE2_INLINE_LLL', '1') != '0',
+                init_phases=init_phases)
     submit_info = {}   # Future -> (submit wall time, eff_timeout, atomic_round)
+    submit_since_start = {}  # Future -> perf_counter offset from worker start
     subtasks_run = 0
     active = []        # keys currently admitted into the active window
     states = {}        # key -> loaded split state dict
@@ -1168,12 +1239,18 @@ def main():
                 continue
             case, t, delta, L = nxt
             was_preclaimed = nxt in preclaimed
+            claim_sec = None
+            ckpt_pull_sec = None
             if s3q is not None:
                 if was_preclaimed:
                     preclaimed.discard(nxt)
-                elif not _claim(nxt):
-                    held_elsewhere.add(nxt)   # leased elsewhere (or S3 slow): retry later
-                    continue
+                else:
+                    _tc = time.perf_counter()
+                    claimed_ok = _claim(nxt)
+                    claim_sec = round(time.perf_counter() - _tc, 4)
+                    if not claimed_ok:
+                        held_elsewhere.add(nxt)   # leased elsewhere (or S3 slow): retry later
+                        continue
                 held['idle_since'] = None
                 # Paired A1+B0 claim in S3-queue mode: reserve B0 twin on the
                 # same node so B0 gets a 100% local qcache hit instead of 2x work.
@@ -1183,10 +1260,14 @@ def main():
                         preclaimed.add(b0_key)
                 if ckpt_sync is not None:
                     if not _b0_cache_ready(nxt):
+                        _tpull = time.perf_counter()
                         _ckpt_pull(nxt)
+                        ckpt_pull_sec = round(time.perf_counter() - _tpull, 4)
                     last_push[nxt] = time.time()
             c_load = time.perf_counter()
             st = load_or_init_split(case, t, delta, L, trace_k=trace_k)
+            if mirror is not None:
+                mirror.cell_loaded(nxt, st)
             shadow.emit('task_claim', **_task_fields(nxt),
                         claim_kind=claim_kinds.pop(nxt, 'claim'),
                         resumed=bool(st.get('subtasks_done') or st.get('nodes_total')),
@@ -1194,7 +1275,9 @@ def main():
                         nodes_total=st.get('nodes_total', 0),
                         queue_len=len(st.get('queue', [])),
                         load_sec=round(time.perf_counter() - c_load, 6),
-                        b0_preclaimed=was_preclaimed)
+                        b0_preclaimed=was_preclaimed,
+                        **({'claim_sec': claim_sec} if claim_sec is not None else {}),
+                        **({'ckpt_pull_sec': ckpt_pull_sec} if ckpt_pull_sec is not None else {}))
             active.append(nxt)
             states[nxt] = st
             in_flight_specs[nxt] = set()
@@ -1358,6 +1441,7 @@ def main():
                         )
                         in_flight[fut_new] = (k, 'qcache', '__qcache__')
                         submit_info[fut_new] = (time.time(), args.sub_timeout, 0)
+                        submit_since_start[fut_new] = round(time.perf_counter() - t_proc_start, 4)
                     else:
                         sp, sp_key = payload
                         eff_timeout = args.sub_timeout * (2 ** min(st.get('atomic_round', 0), 4))
@@ -1369,6 +1453,7 @@ def main():
                         in_flight[fut_new] = (k, 'spec', sp_key)
                         submit_info[fut_new] = (time.time(), eff_timeout,
                                                 st.get('atomic_round', 0))
+                        submit_since_start[fut_new] = round(time.perf_counter() - t_proc_start, 4)
             if share_sec and not stop_requested and 0 < len(in_flight) < workers \
                     and time.time() - share_at >= min(1.0, share_sec):
                 share_at = time.time()
@@ -1411,6 +1496,7 @@ def main():
                 _reconcile()
                 key, kind, sp_key = in_flight.pop(fut)
                 sub_ts, sub_timeout_eff, sub_round = submit_info.pop(fut, (None, None, None))
+                sub_since_start = submit_since_start.pop(fut, None)
                 if _STOP['at'] is not None and stop_requested:
                     drain['end'] = time.time()
                     drain['busy_core_sec'] += max(0.0, drain['end'] - _STOP['at'])
@@ -1453,6 +1539,8 @@ def main():
                 if kind == 'qcache':
                     status, st = res
                     states[key] = st
+                    if mirror is not None and status == 'cache_complete':
+                        mirror.qcache_finished(key)
                     shadow.emit('subtask_attempt', **_task_fields(key), kind='qcache',
                                 status=status, Q_count=st.get('Q_count', 0),
                                 survivors=st.get('surv_count'), stats=st.get('stats'),
@@ -1461,10 +1549,41 @@ def main():
                                 eff_timeout=sub_timeout_eff)
                 else:
                     st = states[key]
+                    # Only a resumed attempt fans out, and only then is the
+                    # queue looked at (a copy of its length and one membership test).
+                    watch_split = shadow.f is not None and res.get('status') == 'resumed'
+                    if watch_split:
+                        try:
+                            len_before = len(st['queue'])
+                            parent_queued = res.get('spec') in st['queue']
+                        except Exception:
+                            watch_split = False
+                    mirror_pre = mirror.before(st, res) if mirror is not None else None
                     c_apply = time.perf_counter()
                     status, st = apply_spec_outcome(st, res, trace_k=trace_k)
                     ckpt_sec = time.perf_counter() - c_apply
                     states[key] = st
+                    if mirror is not None:
+                        # Before _finish_task below can clean up the parts folder.
+                        mirror.after(key, st, res, status, mirror_pre)
+                    if watch_split and status == 'resumed':
+                        # The stopped spec's remainder was fanned out into new
+                        # specs (q_search._continue_specs), put at the front of
+                        # the queue.  Take them by position: a child can equal
+                        # its parent (a stop before any progress), so comparing
+                        # keys would lose it.  Measurement only, so a failure
+                        # here must never stop the worker.
+                        try:
+                            kids = queue_front_children(st['queue'], len_before,
+                                                        parent_queued)
+                            shadow.emit(
+                                'split_at_cursor', **_task_fields(key),
+                                **split_at_cursor_fields(
+                                    sp_key, res.get('resume_cursor'), kids,
+                                    q_search._split_depth(st['t'])))
+                        except Exception as e:
+                            print('shadow ledger: split_at_cursor skipped:', repr(e),
+                                  flush=True)
                     if shadow.f is not None:
                         ph = dict(res.get('phases') or {})
                         t_end = ph.pop('t_end', None)
@@ -1479,6 +1598,7 @@ def main():
                             checkpoint_sec=round(ckpt_sec, 6),
                             result_lag_sec=(round(t_done - t_end, 6) if t_end else None),
                             attempt_wall_sec=(round(t_done - sub_ts, 6) if sub_ts else None),
+                            submit_since_start_sec=sub_since_start,
                             eff_timeout=sub_timeout_eff, atomic_round=sub_round,
                             **({'cube_pair': res['cube_pair']}
                                if res.get('cube_pair') else {}),

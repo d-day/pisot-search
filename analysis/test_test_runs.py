@@ -349,6 +349,25 @@ def test_pulse_carries_the_test_row():
     print('[ok] pulse: every test row each second; a burst of splits keeps the steal')
 
 
+def test_row_percent_counts_running_cells():
+    """A row whose cells are all under way does not read 0%, and is not 100% until every cell is done."""
+    cells = _universe(10)
+    with ProofDir() as tmp:
+        proof = _as_feed(ws.collect_state(), NOW)
+        a = Node(tmp, 'n1', cells)
+        a.working(cells[0], done=1, left=99)    # 1% in
+        a.working(cells[1], done=3, left=7)     # 30% in
+        feed = a.feed(NOW)
+        pages = render({'now': NOW, 'gcp': feed, 'aws': {'AWS-E2': proof}})
+        if pages is None:
+            return
+        row = _rows(pages[0], True)[10]
+        want = round(100 * (0.01 + 0.3) / len(cells))
+        assert row['pct'] == f'{max(1, want)}%' and 'finished, 2 running' in row['title'], row
+        assert row['pct'] != '0%'
+    print('[ok] a test row counts the running cells in its percentage, never 0% while one runs')
+
+
 def test_aggregator_leaves_tests_out():
     def ev(i, **kw):
         return ('', '', 0, i), '', dict({'event': 'subtask_attempt', 'kind': 'spec'}, **kw)
@@ -393,7 +412,8 @@ def test_dashboard_draws_the_run():
         assert not _rows(plain, True)
         row = _rows(live, True)[10]
         assert row['title'].startswith(f'test run {RUN} · t=10: 2/{len(cells)} tasks'), row
-        assert row['pct'] == f'{round(200 / len(cells))}%' and row['markers'] == 4, row
+        # 2 finished cells and 2 running at 30% each
+        assert row['pct'] == f'{round(100 * (2 + 2 * 0.3) / len(cells))}%' and row['lit'] == 2, row  # GCP and E1 are in this run; E2 is live but not in it
         assert _quad(row, cells[0]) == 'done' and _quad(row, cells[1]) == 'hardspot'
         assert _quad(row, cells[2]) == 'active-gcp' and _quad(row, cells[3]) == 'active-aws1'
         for case in 'AB':
@@ -415,7 +435,8 @@ def test_dashboard_draws_the_run():
         assert live['kpi']['done'] == plain['kpi']['done']
         assert live['kpi']['surv'] == plain['kpi']['surv']
         assert live['banner'] == plain['banner'] == ''
-        assert _rows(one_left, True)[10]['pct'] == row['pct']
+        # the failed node's running cell no longer counts (it is pending again); the finished cells still do
+        assert _rows(one_left, True)[10]['pct'] == f'{round(100 * (2 + 0.3) / len(cells))}%'
         assert _quad(_rows(one_left, True)[10], cells[2]) == 'pending'
         for page in (both_failed, silent):
             assert not _rows(page, True) and page['events']['steal'] == 0
@@ -598,6 +619,14 @@ def test_checker_run_bookkeeping():
     caps = check_run.walk_caps_from({'PISOT_TEST_WALK_CAP_B': '0'})
     assert caps['B'] == 0 and caps['A'] > 0, caps
     assert check_run.walk_caps_from({'PISOT_TEST_WALK_CAP_B': '0'}, cap_b=50)['B'] == 50
+    assert check_run.budget_from({}, 'MAX_NODES', 20) == 20
+    assert check_run.budget_from({'PISOT_TEST_MAX_NODES': ' 200000000 '}, 'MAX_NODES', 20) == 200000000
+    for bad in ('0', '-5', '2e8', 'x'):
+        try:
+            check_run.budget_from({'PISOT_TEST_LATE_CAP': bad}, 'LATE_CAP', 20)
+            raise AssertionError(bad)
+        except SystemExit as e:
+            assert 'PISOT_TEST_LATE_CAP' in str(e), e
     kw = check_run.solver_kwargs('B', 20, 300, caps)
     assert kw['use_astra'] is False and kw['astra_cap'] is None, kw
     assert 'use_astra' not in check_run.solver_kwargs('A', 20, 300, caps)
@@ -670,6 +699,319 @@ def test_dashboard_draws_a_checker_run():
     print('[ok] dashboard: a checker run shows its stages, and faint cells where nothing is to check')
 
 
+def test_dashboard_draws_a_certificate_check():
+    cells = [('A', 14, 0, 7), ('B', 14, 1, 8), ('A', 14, 0, 8)]
+    with ProofDir() as tmp:
+        n = Node(tmp, 'n1', cells, run='certs')
+        n.write_run(work='certs', kind='verification')
+        n.finish(cells[0], cells[1])
+        n.working(cells[2])
+        with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+            json.dump({'work': 'certs', 'total': 5, 'cells': 3, 'done': 4, 'cells_done': 2,
+                       'bytes': 4_000_000, 'bytes_done': 3_000_000, 'certs': 39855, 'certs_failed': 2,
+                       'claims': 13, 'claims_uncovered': 0, 'leaf_claims': 0, 'leaf_claims_uncovered': 0,
+                       'failed_groups': ['cell 14 B1 8 0'], 'failed_cells': ['B|14|1|8'],
+                       'worst': '-2e-1', 'disagree': 0, 'mode': 'fast'}, f)
+        feed = n.feed(NOW)
+        run = feed['test_run']
+        assert run['work'] == 'certs' and run['stages']['certs'] == 39855, run
+        row, = [r for r in run['rows'] if r['t'] == 14]
+        assert row['cells']['B1'][8 - 2] == 'f' and row['cells']['A0'][7 - 2] == 'd', row
+        assert row['done'] == 2, row
+        page, = render({'now': NOW, 'gcp': feed}) or [None]
+        if page is None:
+            return
+        line = _rows(page, True)[14]
+        assert _quad(line, cells[0]) == 'done' and _quad(line, cells[1]) == 'failed', line
+        assert _quad(line, cells[2]) == 'active-gcp'
+        assert _quad(line, ('A', 14, 0, 9)) == 'faint', line
+        (box,) = page['boxes']
+        assert box['meta'].endswith('2/3 cells · 4/5 groups'), box['meta']
+        html = box['html']
+        assert 'Certificates<b>39,855</b>' in html and 'class="stage bad">Failed<b>2</b>' in html, html
+        assert 'Bound<b>-2e-1</b>' in html and 'Survivors' not in html
+    print('[ok] dashboard: a certificate check shows its totals, and a failed cell in red')
+
+
+def test_dashboard_draws_a_program_run():
+    """A program job whose program writes cells and steps itself (rust/certsearch/suite.py): its cells are
+    on the grid, a failed one in red, and the box shows the steps, the step now, the time and the verdict."""
+    cells = [('A', 14, 0, 7), ('B', 14, 1, 7), ('B', 14, 1, 6)]
+    with ProofDir() as tmp:
+        n = Node(tmp, 'n1', cells, run='prog')
+        n.write_run(work='program', kind='program')
+        n.finish(cells[0], cells[1])
+        n.working(cells[2])
+        with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+            json.dump({'work': 'program', 'total': 30, 'done': 24, 'failed': 1, 'failed_steps': ['bench-root-B1-L7-c00'],
+                       'failed_cells': ['B|14|1|7'], 'cells': 3, 'cells_done': 2, 'now': 'bench-l2-B1-L6-c10',
+                       'now_sec': 7.0, 'sec': 125.0, 'eta_sec': 30.0, 'result': 'running'}, f)
+        feed = n.feed(NOW)
+        run = feed['test_run']
+        assert run['work'] == 'program' and run['stages']['done'] == 24, run
+        row, = [r for r in run['rows'] if r['t'] == 14]
+        assert row['cells']['B1'][7 - 2] == 'f' and row['cells']['A0'][7 - 2] == 'd', row
+        assert row['cells']['B1'][6 - 2] == 'p' and row['done'] == 2, row
+        page, = render({'now': NOW, 'gcp': feed}) or [None]
+        if page is None:
+            return
+        line = _rows(page, True)[14]
+        assert _quad(line, cells[0]) == 'done' and _quad(line, cells[1]) == 'failed', line
+        assert _quad(line, cells[2]) == 'active-gcp', line
+        assert _quad(line, ('A', 14, 0, 9)) == 'faint', line
+        (box,) = page['boxes']
+        assert box['meta'].endswith('24/30 steps · 2/3 cells done'), box['meta']
+        html = box['html']
+        assert 'class="stage bad">Steps<b>24/30</b>' in html, html
+        # A long step name gets the smaller type; before the end it is a status, not a verdict.
+        assert 'class="stage long">Step now<b>bench-l2-B1-L6-c10</b>' in html, html
+        assert 'Elapsed<b>2 min 5 s</b><em>about 30 s left' in html and 'Status<b>running</b>' in html, html
+        assert 'Verdict' not in html and 'Survivors' not in html, html
+        # What belongs to the proof's search does not appear: action marks, the peak band,
+        # survivor marks, the event key.
+        for gone in ('action-slot', ' peak', '🟢', '☠', 'event-key', 'claim'):
+            assert gone not in html, (gone, html)
+        # The box has the whole t row (L = 2..15), so its cells show where they sit; only its own cells are lit.
+        assert re.findall(r'class="colhead"[^>]*>(\d+)<', html) == [str(L) for L in range(2, 16)], html
+        assert html.count('class="hcell') == 14, html
+        assert '<span class="pct full">2/3</span>' in html and ' steps</span>' in html, html
+        assert 'Program run · <span class="test-name">' in html and 'Testing Checkpoints' not in html, html
+        # When it has ended, the box gives a verdict and the total time.
+        with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+            json.dump({'work': 'program', 'total': 30, 'done': 30, 'failed': 0, 'cells': 3, 'cells_done': 3,
+                       'now': '', 'sec': 43.0, 'eta_sec': 0, 'result': 'passed'}, f)
+        page, = render({'now': NOW, 'gcp': n.feed(NOW)})
+        html = page['boxes'][0]['html']
+        assert 'Verdict<b>passed</b>' in html and '<em>in all</em>' in html and 'Status' not in html, html
+    print('[ok] dashboard: a program run shows its cells, a failed one in red, and its steps')
+
+
+def test_dashboard_shows_the_undecided_cells_of_a_sweep():
+    """A sweep (rust/certsearch/suite.py --suites sweep) passes with cells whose jobs decided nothing (stages.json
+    `undecided`): the verdict stays `passed`, and the box says how many such cells there are, in an amber box of its own.
+    With none, nothing extra is shown."""
+    cells = [('A', 15, 0, 7), ('B', 15, 0, 7)]
+    with ProofDir() as tmp:
+        n = Node(tmp, 'n1', cells, run='prog')
+        n.write_run(work='program', kind='program')
+        n.finish(cells[0])
+        n.working(cells[1])                    # as in the program-run test above: a run with nothing in progress has no box
+        stages = {'work': 'program', 'total': 4, 'done': 4, 'failed': 0, 'cells': 2, 'cells_done': 2, 'now': '', 'sec': 43.0,
+                  'eta_sec': 0, 'result': 'passed', 'recheck': 'passed'}
+
+        def box(**more):
+            with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+                json.dump(dict(stages, **more), f)
+            page, = render({'now': NOW, 'gcp': n.feed(NOW)}) or [None]
+            return None if page is None else page['boxes'][0]['html']
+
+        html = box(undecided=[])
+        if html is None:
+            return
+        assert 'Verdict<b>passed</b><em>all steps passed</em>' in html and 'Undecided' not in html, html
+        html = box(undecided=['sweep-001-t15-A0-L7-root-m0', 'sweep-002-t15-A0-L7-root-m1'])
+        assert 'class="stage hot">Undecided<b>2</b><em>cells: jobs decided nothing</em>' in html, html
+        assert 'class="stage hot">Verdict<b>passed</b><em>all steps passed · 2 with undecided jobs</em>' in html, html
+        html = box(undecided=['sweep-001-t15-A0-L7-root-m0'], recheck='not asked (no exact re-check ran)')
+        assert 'Undecided<b>1</b><em>cell: jobs decided nothing</em>' in html, html
+        assert 'all steps passed · no exact re-check ran · 1 with undecided jobs' in html, html
+    print('[ok] dashboard: a sweep that passed with undecided cells says how many, without changing the verdict')
+
+
+def test_dashboard_draws_cells_that_share_one_progress_as_one_row():
+    """A program run whose steps work on all its cells together (the fin run) names those cells in stages.json
+    (shared_cells): they are lit on the grid as before, but the task list has one row, not one identical bar each."""
+    cells = [('A', 14, 0, 7), ('B', 14, 1, 7), ('B', 14, 1, 6)]
+    names = ['A|14|0|7', 'B|14|1|7']
+    with ProofDir() as tmp:
+        n = Node(tmp, 'n1', cells, run='prog')
+        n.write_run(work='program', kind='program')
+        for c in cells:
+            n.working(c, done=2, left=4)
+        stages = {'work': 'program', 'total': 6, 'done': 2, 'failed': 0, 'cells': 3, 'cells_done': 0,
+                  'now': 'fin-redo', 'now_sec': 7.0, 'sec': 125.0, 'eta_sec': 30.0, 'result': 'running'}
+
+        def box(shared):
+            with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+                json.dump(dict(stages, shared_cells=shared), f)
+            page, = render({'now': NOW, 'gcp': n.feed(NOW)}) or [None]
+            return None if page is None else page['boxes'][0]['html']
+
+        html = box([])
+        if html is None:
+            return
+        assert html.count('class="task-row') == 3, html          # nothing named: a row per cell, as before
+        html = box(names)
+        assert html.count('class="task-row') == 2, html          # the two shared cells are one row; the third keeps its own
+        assert '2 cells, one progress: A14 d0 L7, B14 d1 L7' in html and 'B14 d1 L6' in html, html
+        assert html.count('33%<span class="task-subtasks"> · 2/6 steps</span>') == 2, html
+        # all three cells are still lit on the grid
+        page, = render({'now': NOW, 'gcp': n.feed(NOW)})
+        line = _rows(page, True)[14]
+        assert all(_quad(line, c).startswith('active') for c in cells), line
+        # one shared cell alone is not a group: it keeps its row
+        assert box(['A|14|0|7']).count('class="task-row') == 3
+    print('[ok] dashboard: cells that share one progress are one row, the rest keep theirs')
+
+
+def test_dashboard_draws_no_frozen_mark_on_a_program_run():
+    """A program run has long steps and no count that moves inside one, so a task whose count has not changed for
+    11 minutes is not marked frozen. Any other test run still is."""
+    cells = [('A', 14, 0, 7), ('B', 14, 1, 7)]
+
+    def last_box(work):
+        with ProofDir() as tmp:
+            n = Node(tmp, 'n1', cells, run='prog')
+            if work:
+                n.write_run(work=work, kind=work)
+                with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+                    json.dump({'work': work, 'total': 7, 'done': 6, 'failed': 0, 'cells': 2, 'cells_done': 0,
+                               'now': 'fin-check', 'now_sec': 700.0, 'sec': 900.0, 'eta_sec': 0, 'result': 'running'}, f)
+            for c in cells:
+                n.working(c, done=2, left=4)
+            # 11 minutes of polls with nothing changed; the page pauses its frozen timer over gaps above 7 s
+            ticks = [NOW + i * 5000 for i in range(135)]
+            pages = render(*[{'now': t, 'gcp': n.feed(t)} for t in ticks])
+            return None if pages is None else pages[-1]['boxes'][0]['html']
+
+    html = last_box('program')
+    if html is None:
+        return
+    assert html.count('class="task-row') == 2 and 'frozen' not in html, html
+    assert '🧊' in last_box(None), 'a search test run still shows a frozen task'
+    print('[ok] dashboard: a program run shows no frozen mark, another test run still does')
+
+
+def test_each_kind_of_run_shows_the_marks_its_kind_has():
+    """docs/TEST_RUNS.md, "The shared visuals": a program run (one node, steps and whole cells) shows no node action
+    marks, event counts or peak band; every other kind of run is drawn as a search is. Written out here, not read from
+    the page's RUN_MARKS table, so that a wrong table entry fails."""
+    cells = [('A', 14, 0, 7), ('B', 14, 1, 7)]
+    for work, kind, has_marks in ((None, 'smoke', True), ('survivors', 'verification', True), ('certs', None, True),
+                                  ('recheck', None, True), ('program', 'program', False)):
+        with ProofDir() as tmp:
+            n = Node(tmp, 'n1', cells, run='prog')
+            n.write_run(**{k: v for k, v in (('work', work), ('kind', kind)) if v})
+            n.finish(cells[0])
+            n.working(cells[1], done=2, left=4)
+            page, = render({'now': NOW, 'gcp': n.feed(NOW)}) or [None]
+            if page is None:
+                return
+            box = page['boxes'][0]['html']
+            seen = {'action marks': 'action-slot' in json.dumps(page), 'event counts': 'event-key' in box,
+                    'peak band': ' peak' in box}
+            for mark, shown in seen.items():
+                assert shown == has_marks, (work, mark, shown, 'expected', has_marks)
+    print('[ok] dashboard: each kind of run shows the marks its kind has')
+
+
+def test_the_frozen_mark_is_only_for_runs_whose_count_moves_inside_a_step():
+    """docs/TEST_RUNS.md, "The shared visuals": after 11 minutes with no change a search and a checker run show the
+    frozen mark; a program run, a certificate check and a recheck do not, because they report a step or a group only
+    when it ends, so a long one looks the same as a stuck one. Expectations written out from the rule, not read from
+    the page's RUN_MARKS table."""
+    cells = [('A', 14, 0, 7), ('B', 14, 1, 7)]
+    for work, kind, frozen in ((None, 'smoke', True), ('survivors', 'verification', True), ('certs', None, False),
+                               ('recheck', None, False), ('program', 'program', False)):
+        with ProofDir() as tmp:
+            n = Node(tmp, 'n1', cells, run='prog')
+            n.write_run(**{k: v for k, v in (('work', work), ('kind', kind)) if v})
+            for c in cells:
+                n.working(c, done=2, left=4)
+            ticks = [NOW + i * 5000 for i in range(135)]       # 11 minutes of polls; the page pauses its timer over gaps above 7 s
+            pages = render(*[{'now': t, 'gcp': n.feed(t)} for t in ticks])
+            if pages is None:
+                return
+            shown = '🧊' in pages[-1]['boxes'][0]['html']
+            assert shown == frozen, (work, 'frozen mark shown' if shown else 'frozen mark missing', 'expected', frozen)
+    print('[ok] dashboard: the frozen mark shows for a search and a checker run, not for a program run, a certificate check or a recheck')
+
+
+def test_a_run_can_say_what_it_shows_and_the_page_ignores_what_it_cannot_read():
+    """`shows` in a run's stages.json (docs/TEST_RUNS.md) overrides the page's table line for its `work`; a key the
+    page does not know, or a value that is not true or false, changes nothing."""
+    cells = [('A', 14, 0, 7), ('B', 14, 1, 7)]
+    base = {'work': 'survivors', 'total': 4, 'cells': 2, 'cells_done': 0, 'result': 'running'}
+
+    def box(shows, polls=1):
+        with ProofDir() as tmp:
+            n = Node(tmp, 'n1', cells, run='prog')
+            n.write_run(work='survivors', kind='verification')
+            for c in cells:
+                n.working(c, done=2, left=4)
+            st = dict(base) if shows is None else dict(base, shows=shows)
+            with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+                json.dump(st, f)
+            ticks = [NOW + i * 5000 for i in range(polls)]
+            pages = render(*[{'now': t, 'gcp': n.feed(t)} for t in ticks])
+            return None if pages is None else pages[-1]['boxes'][0]['html']
+
+    plain = box(None)
+    if plain is None:
+        return
+    assert 'event-key' in plain, plain                           # a checker run shows its event counts
+    assert 'event-key' not in box({'event_key': False}), 'a run that says it has no event counts shows none'
+    assert '🧊' in box(None, polls=135) and '🧊' not in box({'frozen_mark': False}, polls=135), \
+        'a run that says its count does not move inside a step loses the frozen mark that the table gives a checker run'
+    # nothing the page cannot read changes anything: not a string, not a number, not an unknown key, not the title
+    junk = {'event_key': 'no', 'frozen_mark': 1, 'action_marks': None, 'bogus': False, 'title': 'Hacked', 'counts_steps': [True]}
+    assert box(junk) == plain, 'unreadable `shows` values must be ignored'
+    assert box('event_key') == plain and box([False]) == plain, '`shows` that is not an object must be ignored'
+    print('[ok] dashboard: a run can say what it shows; unreadable values are ignored')
+
+
+def test_dashboard_draws_a_recheck_run():
+    """An exact recheck (recheck_run.py): its own totals box, not the survivors box; a cell with a failed
+    group has no results row yet is drawn red; the verdict comes only from `result`."""
+    cells = [('A', 14, 0, 7), ('B', 14, 1, 8), ('A', 14, 0, 8), ('B', 14, 0, 8)]
+    sha = 'd3a50173' + '0' * 56
+    stages = {'work': 'recheck', 'total': 24, 'groups_total': 24, 'groups_done': 10, 'groups_failed': 1,
+              'done': 10, 'certificates': 1430812, 'certificates_failed': 2, 'claims': 212, 'claims_uncovered': 0,
+              'leaf_claims': 0, 'leaf_claims_uncovered': 0, 'cells': 4, 'cells_done': 1,
+              'bytes': 4_000_000, 'bytes_done': 1_000_000, 'failed_cells': ['B|14|1|8'],
+              'checker_sha256': sha, 'expected_certificates': 3573077, 'expected_claims': 530}
+    with ProofDir() as tmp:
+        n = Node(tmp, 'n1', cells, run='rck')
+        n.write_run(work='recheck', kind='verification')
+        n.finish(cells[0])
+        n.working(cells[2])
+        with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+            json.dump(stages, f)
+        feed = n.feed(NOW)
+        run = feed['test_run']
+        assert run['work'] == 'recheck' and run['stages']['certificates'] == 1430812, run
+        row, = [r for r in run['rows'] if r['t'] == 14]
+        # B1 L8 has no results row (a failed group) and is still red; an untouched cell is pending
+        assert row['cells']['B1'][8 - 2] == 'f' and row['cells']['A0'][7 - 2] == 'd', row
+        assert row['cells']['B0'][8 - 2] == 'p' and row['done'] == 1, row
+        page, = render({'now': NOW, 'gcp': feed}) or [None]
+        if page is None:
+            return
+        line = _rows(page, True)[14]
+        assert _quad(line, cells[0]) == 'done' and _quad(line, cells[1]) == 'failed', line
+        assert _quad(line, cells[2]) == 'active-gcp' and _quad(line, cells[3]) == 'pending', line
+        assert _quad(line, ('A', 14, 0, 9)) == 'faint', line
+        (box,) = page['boxes']
+        # as for a certificate check, the header counts the red cell among the cells settled; the box says 1/4 done
+        assert box['meta'].endswith('2/4 cells · 10/24 groups'), box['meta']
+        html = box['html']
+        assert 'Survivors' not in html and 'settled' not in box['meta'], box
+        assert 'Groups<b>10/24</b>' in html and 'Certificates<b>1,430,812</b>' in html, html
+        assert 'earlier run 3,573,077' in html and 'earlier run 530' in html, html
+        assert 'class="stage bad">Failed<b>2</b>' in html and '1 groups' in html, html
+        assert 'Verdict<b>running</b>' in html and 'Verdict<b>passed' not in html, html
+        assert 'checker d3a50173' in html and 'exact recheck' in html, html
+        assert 'does not mean the search cell has no survivors' in html, html
+        # the verdict is only what the run says; a sha that is not 64 hex digits is not drawn
+        stages.update(result='passed', checker_sha256='<b>x</b>')
+        with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+            json.dump(stages, f)
+        page, = render({'now': NOW, 'gcp': n.feed(NOW)})
+        html = page['boxes'][0]['html']
+        assert 'Verdict<b>passed</b>' in html and '<b>x</b>' not in html and not re.search(r'checker [0-9a-f]{8}', html), html
+    print('[ok] dashboard: a recheck run shows its own totals, a failed cell in red, and no survivors')
+
+
 def test_excluded_cells_show_excluded():
     """The page's limits are the workers' limits, on every line. An excluded
     cell shows excluded even on a finished line, unless it really ran."""
@@ -698,6 +1040,48 @@ def test_excluded_cells_show_excluded():
                 want = (q[0], t, int(q[1]), i + 2) in ran
                 assert (cls == 'excluded') == (not want), (t, i + 2, q, cls)
     print('[ok] excluded cells show excluded on t=8-17; an excluded cell that ran stays done')
+
+
+def test_root_coordinate_overlay_is_only_an_outline():
+    """The quadrants that the root-coordinate certificates close are outlined on the proof row, and nothing else
+    about them changes. The table is rebuilt here from analysis/root_coordinate_cuts/certs/summary.json by one rule:
+    every first coefficient covered and checked, and not already past the page's cap. No worker reads the table."""
+    html = open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8').read()
+    caps = {k: int(n) for k, n in re.findall(
+        r"'(\d+\|[AB][01])':(\d+)", re.search(r'const HEAT_ASTRA_EXCL = \{(.*?)\};', html, re.S).group(1))}
+    with open(os.path.join(REPO, 'analysis', 'root_coordinate_cuts', 'certs', 'summary.json')) as f:
+        summary = json.load(f)
+    want = {}
+    for t, cases in summary['squares'].items():
+        for q, ls in cases.items():
+            for L, d in ls.items():
+                if d['a1_after'] == 0 and d.get('checked') and not d.get('not_finished') and int(L) < caps[f'{t}|{q}']:
+                    want.setdefault((int(t), q), set()).add(int(L))
+    table = re.search(r'const HEAT_ROOT_COORD = \{(.*?)\};', html, re.S).group(1)
+    page = {(int(t), q): set(map(int, ls.split(','))) for t, q, ls in
+            re.findall(r"'(\d+)\|([AB][01])': \[([\d, ]+)\]", table)}
+    assert page == want, (sorted(page.items()), sorted(want.items()))
+    assert sum(len(v) for v in want.values()) == 19, want
+    for name in ('worker.py', 'watch_status.py'):
+        text = open(os.path.join(REPO, 'muse-resume', 'pipeline', name), encoding='utf-8').read()
+        assert 'HEAT_ROOT_COORD' not in text and 'root_coordinate' not in text, name
+    with ProofDir():
+        out = render({'now': NOW, 'gcp': _as_feed(ws.collect_state(), NOW)})
+    if out is None:
+        return
+    page_out, = out
+    proof = _rows(page_out, False)
+    for t in range(8, 18):
+        for i in range(14):
+            L = i + 2
+            marks = proof[t]['rc'][i]
+            classes = proof[t]['cells'][i].split(',')
+            for qi, q in enumerate(Q_ORDER):
+                assert (marks[qi] == '1') == (L in want.get((t, q), ())), (t, L, q, marks)
+                if marks[qi] == '1':
+                    assert classes[qi] != 'excluded', (t, L, q, classes)
+    print('[ok] dashboard: 19 quadrants closed by root-coordinate certificates are outlined, none of them excluded, '
+          'and no worker reads the table')
 
 
 def test_checker_finds_differences():
@@ -1055,6 +1439,38 @@ def test_a_dead_nodes_work_is_stolen():
               'its lease ran out, and the run still finished complete')
     finally:
         fleet.close()
+
+
+def test_event_key_shows_only_what_the_run_can_emit():
+    """The counts under a test run's box: a search run alone cannot steal (no shared queue), a checker run
+    only emits what its runner does, a program run has none; a count that is not zero is always shown."""
+    cells = [('A', 11, 0, 7), ('B', 11, 1, 8)]
+    every = list(ws.ACTION_NAMES)
+    shown = {}
+    for name, work, shared, counts in (
+            ('search alone', '', False, {}), ('search shared', '', True, {}),
+            ('search alone, steal seen', '', False, {'steal': 2}),
+            ('survivors', 'survivors', False, {}), ('certs', 'certs', False, {}),
+            ('recheck', 'recheck', False, {}), ('program', 'program', False, {})):
+        with ProofDir() as tmp:
+            n = Node(tmp, 'n1', cells, run='evk')
+            n.write_run(**({'work': work} if work else {}))
+            n.working(cells[0])
+            feed = n.feed(NOW, action_feed={'counts': {a: counts.get(a, 0) for a in every},
+                                            'since_ts': NOW // 1000, 'recent': []})
+            feed['test_run']['shared'] = shared
+            page, = render({'now': NOW, 'gcp': feed}) or [None]
+            if page is None:
+                return
+            shown[name] = list(page['boxes'][0]['events'])
+    no_steal = [a for a in every if a != 'steal']
+    assert shown['search alone'] == no_steal, shown['search alone']
+    assert shown['search shared'] == every, shown['search shared']
+    assert shown['search alone, steal seen'] == every, shown['search alone, steal seen']
+    assert shown['survivors'] == ['claim', 'complete', 'recertify'], shown['survivors']
+    assert shown['certs'] == ['claim', 'complete'] and shown['recheck'] == ['claim', 'complete'], shown
+    assert shown['program'] == [], shown['program']
+    print('[ok] a run\'s event counts name only the actions it can emit (search alone: no steal; checkers: 2-3; program: none)')
 
 
 if __name__ == '__main__':

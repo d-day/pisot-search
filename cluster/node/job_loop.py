@@ -11,14 +11,22 @@ How a job's run.sh ended decides what happens to the job:
   0    every cell is done: mark the job done
   75   stopped: by this loop, to change jobs, or by the node itself (budget cap)
   76   other nodes hold the remaining cells: look again when that changes
+  77   a copy of this run started by hand is running here: not a crash; try again in a minute
   2    the job's settings are refused: this node leaves the job alone
   else a crash: try again, and leave the job alone after 3 crashes
+
+A job with a budget is stopped when this node has spent it, and left alone. The run folder
+of a certificate check, a recheck, a watch or a job that asks for it is copied to S3 when
+the job ends or stops. While a program this node was asked to watch still runs, the node
+does not power itself off for having no job.
 
 This process never stops a job because S3 cannot be read. SIGTERM, SIGINT and
 SIGUSR1 are passed on, and the loop ends when the work has drained (exit 75).
 """
 import json
+import math
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -26,15 +34,75 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
+import foreign_watch  # noqa: E402
+import gcp_budget_guard  # noqa: E402  (what an hour of this machine costs)
 import jobs as J  # noqa: E402
 
 EXIT_STOPPED = 75
+EXIT_STRAY = 77             # run.sh found a copy of the run started by hand (stray guard)
 MAX_CRASHES = 3
 REPORT_SEC = 300
+PROGRESS_SEC = 60           # a report for new progress alone, at most this often
+COPY_SEC = 600              # how long one copy of a run folder may take ...
+COPY_STOP_SEC = 25          # ... and once the node itself was asked to stop
+# Not copied with a run folder: code, builds and checkpoints are large and are not results.
+NOT_COPIED = ('code/*', 'bin/*', 'ckpt/*', 'pylib/*', 'out/*', '*.tmp')
+LOG_EXCERPT = 'worker_excerpt.log'   # what worker.log gained while this node ran the job
+LOG_EXCERPT_BYTES = 4_000_000       # the end of it, when it is longer
+GB = 1 << 30
+DISK_SAMPLE_SEC = 10        # how often the data disk is looked at, so a short peak is not missed
+DISK_KEEP = 30              # growth is remembered for this many jobs
+RAN_KEEP = 100              # recent job ids run on this node, for --same-node-as affinity
+
+
+def _int_or(text, default):
+    try:
+        return int(text)
+    except (TypeError, ValueError):
+        return default
 
 
 def log(msg):
     print(f'[jobs] {msg}', flush=True)
+
+
+def hourly_usd(env):
+    """What the budget guard would charge this machine per hour: its price plus a margin.
+    0 for a machine with no price and no type, such as the PC's own node."""
+    try:
+        price = float(env.get('PISOT_HOURLY_USD') or 0)
+    except ValueError:
+        price = 0.0
+    kind = env.get('PISOT_MACHINE_TYPE') or ''
+    return gcp_budget_guard.conservative_rate(kind, price) if price > 0 or kind else 0.0
+
+
+def run_progress(folder):
+    """[done, total] of the test run in this folder, or None: its own totals if it keeps
+    them, else its finished cells."""
+    try:
+        with open(os.path.join(folder, 'stages.json')) as f:
+            s = json.load(f)
+        return [int(s['done']), int(s['total'])]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        with open(os.path.join(folder, 'run.json')) as f:
+            cells = {tuple(c) for c in json.load(f)['cells']}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    done = set()
+    try:
+        with open(os.path.join(folder, 'results.jsonl')) as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                    done.add((r['case'], r['t'], r['delta'], r['L']))
+                except (ValueError, KeyError, TypeError):
+                    pass
+    except OSError:
+        pass
+    return [len(done & cells), len(cells)] if cells else None
 
 
 class Loop:
@@ -55,6 +123,46 @@ class Loop:
         self.not_before = {}        # job id -> clock time of the next try
         self.updated_at = clock()   # run.sh's service updated the code at this start
         self.reported = (None, 0.0)
+        self.disk_total = self.disk_used = None     # GB of the data disk, last looked at
+        self.disk_seen = None                       # clock time of that look
+        self.disk_base = None                       # (job id, GB used when it started)
+        self.disk_path = os.path.join(data, 'jobs_disk_growth.json')
+        try:
+            with open(self.disk_path) as f:
+                self.disk_growth = {str(k): float(v) for k, v in json.load(f).items()}
+        except (OSError, ValueError, AttributeError, TypeError):
+            self.disk_growth = {}                   # job id -> most GB the disk grew while it ran here
+        self.ran_path = os.path.join(data, 'jobs_ran.json')
+        try:
+            with open(self.ran_path) as f:
+                raw_ran = json.load(f)
+            self.ran_jobs = [str(k) for k in raw_ran] if isinstance(raw_ran, list) else []
+        except (OSError, ValueError, AttributeError, TypeError):
+            self.ran_jobs = []                      # job ids this node has started (newest last)
+        self.skipped_disk = {}                      # active job id -> why it did not fit on this disk
+        self.rate = hourly_usd(env)
+        self.spent_at = None                        # clock time up to which the job is paid for
+        self.spent_path = os.path.join(data, 'jobs_spent.json')
+        try:
+            with open(self.spent_path) as f:
+                self.spent = {str(k): {'started_ts': v['started_ts'], 'usd': float(v['usd'])}
+                              for k, v in json.load(f).items()}
+        except (OSError, ValueError, AttributeError, TypeError, KeyError):
+            self.spent = {}         # job id -> {"started_ts", "usd"}, jobs with a budget only
+        self.not_copied = set()     # jobs whose run folder could not be copied to S3
+        self.log_from = {}          # job id -> size of worker.log when this process first started it
+        self.sd = foreign_watch.Systemd()
+        # Programs this node was asked to watch, kept on disk: a node that starts while the
+        # list cannot be read must not power off under one.
+        self.watched_path = os.path.join(data, 'jobs_watched.json')
+        try:
+            with open(self.watched_path) as f:
+                self.watched = {str(k): [str(v[0]), int(v[1])] for k, v in json.load(f).items()}
+        except (OSError, ValueError, AttributeError, TypeError, IndexError, KeyError):
+            self.watched = {}       # job id -> [unit pattern, seconds without it that mean it ended]
+        self.unit_seen = {}         # job id -> (clock time, unit) when it was last running
+        self.idle_up = False        # is the idle run.sh one that never powers off?
+        self.first_refresh = True
         self.given_up_path = os.path.join(data, 'jobs_given_up.json')
         try:
             with open(self.given_up_path) as f:
@@ -81,6 +189,7 @@ class Loop:
 
     # ---- choosing --------------------------------------------------------
     def refresh(self):
+        t0 = time.monotonic()
         try:
             self.jobs, bad = self.store.jobs()
         except J.S3Transient as e:
@@ -88,15 +197,41 @@ class Loop:
                 log(f'the job list cannot be read; keeping on with what is known ({e})')
             self.readable = False
             return
+        if self.first_refresh:
+            self.first_refresh = False
+            print(f'[startup] phase=jobs_refresh sec={time.monotonic() - t0:.3f} '
+                  f'note=spec={len(self.jobs)},bad={len(bad)}', flush=True)
         if self.readable is False:
             log('the job list can be read again')
         self.readable = True
         for name in sorted(set(bad) - set(self.bad)):
             log(f'job {name} refused: {bad[name]}')
         self.bad = bad
+        watched = {j['id']: [j['watch'], int(j['settings'].get('PISOT_TEST_FOREIGN_GAP', 120))]
+                   for j in self.jobs.values() if j['watch'] and j['state'] != 'done' and self.node in j['nodes']}
+        if watched != self.watched:
+            self.watched = watched
+            self.save(self.watched_path, watched)
+        for jid in list(self.skipped_disk):
+            if self.jobs.get(jid, {}).get('state') != 'on':
+                del self.skipped_disk[jid]
+
+    def disk_short_reason(self, job):
+        """Plain-English reason this node does not have enough free disk for `job`, or None."""
+        if not job.get('disk_gb'):
+            return None
+        self.look_at_disk()
+        if self.disk_total is None:
+            return None
+        free = max(0.0, self.disk_total - self.disk_used)
+        grown = self.disk_growth.get(job['id'], 0.0)
+        fits, need = J.disk_ok(job, free, grown)
+        if fits:
+            return None
+        return f'{int(free)} GB free, needs {need} GB ({job["disk_gb"]} GB + room)'
 
     def open_to_me(self, job):
-        """May this node take the job now? Reads S3 only for owned or held jobs."""
+        """May this node take the job now? Reads S3 only for owned, affine or held jobs."""
         jid = job['id']
         if job['state'] != 'on' or (job['nodes'] and self.node not in job['nodes']):
             return False
@@ -104,11 +239,26 @@ class Loop:
             return False
         if self.clock() < self.not_before.get(jid, 0.0):
             return False
+        ref = job.get('same_node_as')
+        if ref:
+            owner = self.store.owner(ref)
+            if owner is not None:
+                if owner != self.node:
+                    return False
+            elif ref not in self.ran_jobs and ref not in self.disk_growth:
+                return False
+        short = self.disk_short_reason(job)
+        if short:
+            if self.skipped_disk.get(jid) != short:
+                log(f'{jid}: skipping; {short}')
+                self.skipped_disk[jid] = short
+            return False
+        self.skipped_disk.pop(jid, None)
         if not job['shared']:
             return self.store.owner(jid) in (None, self.node)
         if jid in self.held:
             try:
-                done, free = J.queue_state(J.queue_of(self.store.uri, job))
+                done, free = J.queue_state(J.queue_of(self.store.uri, job), **J.lease_args(job))
             except Exception as e:
                 log(f'queue of {jid} cannot be read: {e!r}'[:200])
                 return False
@@ -133,36 +283,208 @@ class Loop:
                 return f'it is {now["state"]}'
             if now['nodes'] and self.node not in now['nodes']:
                 return 'it is no longer for this node'
-            self.job = now          # a new priority or restart counts at once
+            self.job = now          # a new priority, budget or restart counts at once
+        if self.over_budget(self.job):
+            why = f'its budget of ${self.job["budget_usd"]:g} is spent on this node'
+            self.give_up(self.job, why)
+            return why
+        short = self.disk_short_reason(self.job)
+        if short:
+            self.skipped_disk[self.job['id']] = short
+            return f'too little disk ({short})'
         other = self.best(above=self.job['priority'])
         return f'{other["id"]} is more important' if other else None
+
+    # ---- money -----------------------------------------------------------
+    def count_cost(self):
+        """Add the time since the last look to what this node spent on the job. The amount is
+        kept on disk, so a restart of the node does not give the job a new budget; starting
+        the job again does (a new started_ts)."""
+        now, last = self.clock(), self.spent_at
+        self.spent_at = now
+        job = self.job
+        if job is None or not job['budget_usd'] or last is None or not self.rate:
+            return
+        old = self.spent.get(job['id'])
+        if old is None or old['started_ts'] != job['started_ts']:
+            old = {'started_ts': job['started_ts'], 'usd': 0.0}
+        self.spent.pop(job['id'], None)     # so the newest are last, and kept
+        self.spent[job['id']] = dict(old, usd=old['usd'] + (now - last) / 3600.0 * self.rate)
+        for k in list(self.spent)[:-DISK_KEEP]:
+            del self.spent[k]
+        self.save(self.spent_path, self.spent)
+
+    def over_budget(self, job):
+        s = self.spent.get(job['id'])
+        return bool(job['budget_usd'] and s and s['started_ts'] == job['started_ts']
+                    and s['usd'] >= job['budget_usd'])
+
+    # ---- a program this node was asked to watch --------------------------
+    def watched_running(self):
+        """The unit of a watched program that is still running here, or None. Its watch may be
+        stopped, or be waiting while another job runs: the program goes on all the same. A
+        pause between its steps, as long as the watch itself allows, is not its end."""
+        now = self.clock()
+        for jid, (pattern, gap) in self.watched.items():
+            units = self.sd.active(pattern)
+            if units:
+                self.unit_seen[jid] = (now, units[0])
+            at, unit = self.unit_seen.get(jid, (None, None))
+            if at is not None and now - at < gap:
+                return unit
+        return None
+
+    # ---- results ---------------------------------------------------------
+    def run_dir(self, job):
+        return os.path.join(self.data, 'speculative', job['id'])
+
+    def note_log_start(self, jid):
+        """Remember how long worker.log is, so the copy can include only this job's part of it."""
+        try:
+            self.log_from.setdefault(jid, os.path.getsize(os.path.join(self.data, 'worker.log')))
+        except OSError:
+            pass
+
+    def write_log_excerpt(self, job, src):
+        """Put what worker.log gained since this process started the job into the run folder, so
+        the copy has the worker's own lines (such as the S3 call counts printed when it ends).
+        worker.log is shared by every job on the node, so only the part since the start is
+        taken, and only its last LOG_EXCERPT_BYTES. A failure here only leaves the excerpt out."""
+        start = self.log_from.get(job['id'])
+        if start is None:
+            return
+        path, final = os.path.join(self.data, 'worker.log'), os.path.join(src, LOG_EXCERPT)
+        try:
+            size = os.path.getsize(path)
+            start = 0 if size < start else start        # the log was cut or replaced
+            begin = max(start, size - LOG_EXCERPT_BYTES)
+            with open(path, 'rb') as f, open(final + '.tmp', 'wb') as out:
+                out.write(f'# {self.node} worker.log, bytes {begin} to {size}; '
+                          f'{"the start of it was cut" if begin > start else "all of it since this node started the job"}\n'.encode())
+                f.seek(begin)
+                shutil.copyfileobj(f, out)
+            os.replace(final + '.tmp', final)
+        except OSError as e:
+            log(f'{job["id"]}: could not write {LOG_EXCERPT}: {e}')
+
+    def copy_results(self, job):
+        """Copy the job's run folder to S3, so its report can be read with this machine off.
+        A copy that fails is reported (`job.py list`) and never holds up the job."""
+        src = self.run_dir(job)
+        if job['proof'] or not J.copies_results(job) or not os.path.isdir(src):
+            return
+        self.write_log_excerpt(job, src)
+        jid, dest = job['id'], f'{J.results_of(self.store.uri, job["id"])}/{self.node}'
+        cmd = ['aws', 's3', 'sync', src, dest, '--only-show-errors', '--no-progress']
+        for pattern in NOT_COPIED:
+            cmd += ['--exclude', pattern]
+        why, begun, asked_at = '', time.monotonic(), None
+        try:
+            with open(os.path.join(self.data, 'jobs_copy.log'), 'a') as err:
+                p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=err, stderr=err)
+            while p.poll() is None:
+                now = time.monotonic()
+                if self.stop is not None and asked_at is None:
+                    asked_at = now
+                if now - begun > COPY_SEC or (asked_at is not None and now - asked_at > COPY_STOP_SEC):
+                    p.kill()
+                    p.wait()
+                    why = 'it took too long'
+                    break
+                time.sleep(min(self.tick, 0.2))
+            if not why and p.returncode != 0:
+                why = f'aws ended with status {p.returncode} (see jobs_copy.log)'
+        except OSError as e:
+            why = str(e)
+        if why:
+            self.not_copied.add(jid)
+            log(f'{jid}: the run folder was not copied to S3: {why}; it is in {src} on this node')
+        else:
+            self.not_copied.discard(jid)
+            log(f'{jid}: run folder copied to {dest}')
 
     # ---- children --------------------------------------------------------
     def start(self, job):
         """Start run.sh for the job, or without work when job is None."""
         if job is None:
             env = J.child_env(self.env, self.node, 'idle')
-            if self.env.get('PISOT_POWEROFF_WHEN_IDLE', '1') == '1':
+            unit = self.watched_running()
+            self.idle_up = unit is not None
+            if self.env.get('PISOT_POWEROFF_WHEN_IDLE', '1') == '1' and not unit:
                 env['PISOT_JOB_IDLE'] = '1'
                 env['PISOT_JOB_IDLE_WHY'] = ('no job for this node' if self.readable
                                              else 'the job list cannot be read')
             else:
                 env['PISOT_HOLD'] = '1'
-            log('no job to run')
+            log('no job to run' + (f'; staying on, because {unit} is still running' if unit else ''))
         else:
             env = J.job_env(self.env, self.node, self.store.uri, job)
-            log(f'starting {job["id"]}: t={job["t_min"]}..{job["t_max"]}, '
+            kind = J.work_of(job)
+            what = (f'program {job["program"][0]} from {job["code"]}' if job['program']
+                    else f'{kind} {job[kind]}' if kind != 'search'
+                    else f't={job["t_min"]}..{job["t_max"]}')
+            log(f'starting {job["id"]}: {what}, '
                 f'{"proof" if job["proof"] else "test"}, priority {job["priority"]}')
+            if job['budget_usd']:
+                log(f'{job["id"]}: at most ${job["budget_usd"]:g} on this node, at ${self.rate:.2f} an hour'
+                    if self.rate else f'{job["id"]}: this machine has no price in its settings, so '
+                    f'the budget of ${job["budget_usd"]:g} cannot be kept here')
         self.job, self.asked, self.passed_on = job, False, False
+        if job is not None:
+            jid = job['id']
+            self.note_log_start(jid)
+            if jid in self.ran_jobs:
+                self.ran_jobs.remove(jid)
+            self.ran_jobs.append(jid)
+            del self.ran_jobs[:-RAN_KEEP]
+            self.save(self.ran_path, self.ran_jobs)
+        self.spent_at = self.clock()
+        self.disk_base = None
+        self.look_at_disk(force=True)           # the disk as the job finds it
         self.child = subprocess.Popen(['bash', os.path.join(HERE, 'run.sh')], env=env,
                                       stdin=subprocess.DEVNULL)
         self.pass_on()              # a stop may have arrived while it was starting
         self.report()
 
+    def look_at_disk(self, force=False):
+        """Note how full the data disk is, and how much it has grown since this job started.
+        Looks at most every DISK_SAMPLE_SEC. Free space, and the growth per job (the node's
+        own record of what a job needed), are for the report and for `job.py list`."""
+        now = self.clock()
+        if not force and self.disk_seen is not None and now - self.disk_seen < DISK_SAMPLE_SEC:
+            return
+        self.disk_seen = now
+        try:
+            u = shutil.disk_usage(self.data)
+        except OSError:
+            return
+        self.disk_total, self.disk_used = u.total / GB, u.used / GB
+        if self.job is None:
+            self.disk_base = None
+            return
+        jid = self.job['id']
+        if self.disk_base is None or self.disk_base[0] != jid:
+            self.disk_base = (jid, self.disk_used)
+        grew = max(0.0, self.disk_used - self.disk_base[1])
+        if grew > self.disk_growth.get(jid, 0.0):
+            self.disk_growth[jid] = grew
+            for old in list(self.disk_growth)[:-DISK_KEEP]:
+                del self.disk_growth[old]
+            self.save(self.disk_path, self.disk_growth)
+
+    def disk_fields(self):
+        """The disk part of the report, in whole GB, so it changes only when it matters."""
+        if self.disk_total is None:
+            return {}
+        return {'disk_total_gb': round(self.disk_total),
+                'disk_free_gb': int((self.disk_total - self.disk_used) // 5 * 5),
+                'disk_job_growth_gb': {k: math.ceil(v) for k, v in self.disk_growth.items()}}
+
     def wait(self, seconds):
         """The child's exit status, or None if it is still running after `seconds`."""
         end = self.clock() + seconds
         while True:
+            self.look_at_disk()
             rc = self.child.poll()
             if rc is not None:
                 self.child = None
@@ -176,18 +498,28 @@ class Loop:
     def give_up(self, job, why):
         log(f'{job["id"]}: {why}; this node will not try it again unless it is started again')
         self.given_up[job['id']] = {'started_ts': job['started_ts'], 'why': why}
+        self.save(self.given_up_path, self.given_up)
+
+    @staticmethod
+    def save(path, obj):
         try:
-            with open(self.given_up_path + '.tmp', 'w') as f:
-                json.dump(self.given_up, f)
-            os.replace(self.given_up_path + '.tmp', self.given_up_path)
+            with open(path + '.tmp', 'w') as f:
+                json.dump(obj, f)
+            os.replace(path + '.tmp', path)
         except OSError as e:
-            log(f'could not save that: {e}')
+            log(f'could not save {os.path.basename(path)}: {e}')
 
     def ended(self, rc):
         """The child is gone. Returns the loop's own exit status, or None to go on."""
         job, asked = self.job, self.asked
+        self.look_at_disk(force=True)           # last look while the job still counts as running
+        self.count_cost()
+        if job is not None:
+            self.copy_results(job)              # before the job is marked done: then its results are there
         self.job = None
         if self.stop is not None:
+            if job is not None and rc == 0:     # it was finished before the stop: say so now
+                self.mark_done(job)
             log('stopped on request')
             return EXIT_STOPPED
         if job is None:
@@ -200,7 +532,7 @@ class Loop:
             return None
         jid = job['id']
         log(f'{jid} ended with status {rc}')
-        if rc not in (0, 2, 75, 76):
+        if rc not in (0, 2, 75, 76, EXIT_STRAY):
             n = self.crashes[jid] = self.crashes.get(jid, 0) + 1
             if n >= MAX_CRASHES:
                 self.crashes.pop(jid)
@@ -214,22 +546,30 @@ class Loop:
         elif rc == 75 and not asked:
             log('stopped by the node itself, as at the budget cap')
             return EXIT_STOPPED
+        elif rc == EXIT_STRAY:
+            log(f'{jid}: another copy of this run is already running on this machine, '
+                f'started outside the harness; not starting a second one, trying again later')
+            self.not_before[jid] = self.clock() + max(self.poll, 60.0)
         elif rc == 76:
             log(f'{jid}: other nodes hold the remaining cells')
             try:
-                self.held[jid] = J.queue_state(J.queue_of(self.store.uri, job))[0]
+                self.held[jid] = J.queue_state(J.queue_of(self.store.uri, job), **J.lease_args(job))[0]
             except Exception:
                 self.held[jid] = -1
             self.not_before[jid] = self.clock() + max(self.poll, 60.0)
         elif rc == 0:
             self.held.pop(jid, None)
-            try:
-                self.store.finish(jid, job['started_ts'])
-                log(f'{jid} is done')
-            except (J.S3Transient, J.BadJob) as e:   # tried again: the next run ends at once
-                log(f'could not mark {jid} done: {e}')
-                self.not_before[jid] = self.clock() + max(self.poll, 60.0)
+            self.mark_done(job)
         return None
+
+    def mark_done(self, job):
+        jid = job['id']
+        try:
+            self.store.finish(jid, job['started_ts'])
+            log(f'{jid} is done')
+        except (J.S3Transient, J.BadJob) as e:   # tried again: the next run ends at once
+            log(f'could not mark {jid} done: {e}')
+            self.not_before[jid] = self.clock() + max(self.poll, 60.0)
 
     # ---- housekeeping ----------------------------------------------------
     def head(self):
@@ -251,11 +591,36 @@ class Loop:
     def report(self):
         """For `job.py list`. Written on every change and every few minutes."""
         what = {'state': 'running' if self.job else 'idle',
+                # for `job.py wake`: will this node power itself off when it has no job?
+                'idle_poweroff': self.env.get('PISOT_POWEROFF_WHEN_IDLE', '1') == '1'
+                                 and self.env.get('PISOT_HOLD', '0') != '1'
+                                 and not (self.job is None and self.idle_up),
+                'grace_min': _int_or(self.env.get('PISOT_IDLE_GRACE_MIN'), 30),
                 'job': self.job['id'] if self.job else None,
                 'given_up': {k: v['why'] for k, v in self.given_up.items()
                              if self.jobs.get(k, {}).get('started_ts') == v.get('started_ts')}}
-        if what == self.reported[0] and self.clock() - self.reported[1] < REPORT_SEC:
-            return
+        if self.bad:
+            what['refused'] = {k: str(v)[:200] for k, v in sorted(self.bad.items())[:20]}
+        if self.not_copied:
+            what['not_copied'] = sorted(self.not_copied)
+        if self.skipped_disk:
+            what['skipped_disk'] = {k: v for k, v in sorted(self.skipped_disk.items())
+                                    if self.jobs.get(k, {}).get('state') == 'on'}
+            if not what['skipped_disk']:
+                del what['skipped_disk']
+        if self.ran_jobs:
+            what['ran_jobs'] = list(self.ran_jobs)
+        if self.job and not self.job['proof']:
+            what['progress'] = run_progress(self.run_dir(self.job))
+        what.update(self.disk_fields())
+        # A change in the disk numbers alone waits for the next regular report, new progress for a
+        # minute; anything else goes at once.
+        last, at = self.reported
+        core = lambda d: {k: v for k, v in d.items() if not k.startswith('disk_') and k != 'progress'}
+        if last is not None and core(what) == core(last):
+            wait = REPORT_SEC if what.get('progress') == last.get('progress') else PROGRESS_SEC
+            if self.clock() - at < wait:
+                return
         try:
             if self.store.report(self.node, what):
                 self.reported = (what, self.clock())
@@ -267,6 +632,7 @@ class Loop:
         """One round. Returns an exit status, 'restart' for new code, or None."""
         if self.stop is None:
             self.refresh()
+        self.count_cost()
         if self.child is None:
             if self.stop is not None:
                 return EXIT_STOPPED
@@ -285,6 +651,10 @@ class Loop:
                 if job is not None:
                     log(f'{job["id"]} is waiting')
                     self.asked = True
+                    self.send(signal.SIGTERM)
+                elif (self.watched_running() is not None) != self.idle_up:
+                    log('a watched program ' + ('ended' if self.idle_up else 'is running') + ': idling again')
+                    self.asked = True       # started again at the next round, as this node should idle now
                     self.send(signal.SIGTERM)
             else:
                 why = self.reason_to_leave()

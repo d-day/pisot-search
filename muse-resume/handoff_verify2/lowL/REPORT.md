@@ -1,5 +1,7 @@
 # Claim groups 4+5 verification: low-L counts, simplex volumes, enumeration size
 
+> **Cleanup note.** The scripts this report says are "in this dir" were removed in the dead-code cleanup. They are in git tag `archive-2026-12`. They read a ledger outside this repository, so they could not be rerun from it.
+
 Scope: read handoff `muse-handoff-126db6cb.md`; parsed pipeline
 `stage2_results.jsonl` read-only (267 rows at parse time, worker then on
 B t7 delta1 L5); brief nice'd arithmetic only. Caps treated as hypothetical.

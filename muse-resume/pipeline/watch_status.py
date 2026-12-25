@@ -19,6 +19,7 @@ import glob
 import gzip
 import hashlib
 from reconcile import Exclusions
+from unmanaged_activity import Meter as UnmanagedMeter
 import json
 import math
 import os
@@ -217,6 +218,8 @@ SHADOW_EVENTS = {
                         'complete are routine progress'),
     'run_start': ((), 'process lifecycle, shown by the feed going live'),
     'run_end': ((), 'process lifecycle, shown by the feed going stale/idle'),
+    'split_at_cursor': ((), 'a stopped piece was replaced by its remainder pieces; '
+                            'progress, not a queue action (the attempt shows as resumed)'),
     'pieces_shared': ((), 'idle cores asked long pieces to stop and be shared; node-level, '
                           'the pieces themselves show up as resumed'),
     'checkpoint_archived': ((), 'housekeeping after done/capped/mismatch'),
@@ -992,7 +995,8 @@ def _test_run_state():
     the caps here, so the row shows exactly the cells the run covers. Done
     cells are this node's results plus the shared test queue's done markers
     (cells other nodes finished). One character per cell of the L=2..15 grid:
-    d done, p in the run and not done, x not part of the run (excluded).
+    d done, f done with a failed certificate group (certificate checks only), p in the
+    run and not done, x not part of the run (excluded).
     """
     run = _read_run_file(os.path.join(TEST_DIR, 'run.json')) or {}
     keys = run.get('keys', frozenset())
@@ -1017,6 +1021,10 @@ def _test_run_state():
     for a in work['active_tasks']:
         a['test_run'] = TEST_RUN_ID
 
+    # A certificate check, a recheck, or a program run, names the cells that failed: drawn red.
+    stages = _test_stages() if run.get('work') in ('certs', 'program', 'foreign', 'recheck') else None
+    failed = set((stages or {}).get('failed_cells') or ())
+    recheck = run.get('work') == 'recheck'
     by_t = {}
     for k in keys:
         by_t.setdefault(k[1], set()).add(k)
@@ -1029,7 +1037,10 @@ def _test_run_state():
             for delta in (0, 1):
                 cells[f'{case}{delta}'] = ''.join(
                     'x' if (case, t, delta, L) not in by_t[t]
-                    else 'd' if (case, t, delta, L) in done else 'p'
+                    # a recheck cell with a failed group has no results row, so it is never in done
+                    else 'f' if recheck and f'{case}|{t}|{delta}|{L}' in failed
+                    else 'p' if (case, t, delta, L) not in done
+                    else 'f' if f'{case}|{t}|{delta}|{L}' in failed else 'd'
                     for L in GRID_L)
         fin = by_t[t] & done
         grid.append({'t': t, 'total': len(by_t[t]), 'done': len(fin),
@@ -1052,9 +1063,12 @@ def _test_run_state():
             'kind': run.get('kind'), 'by': run.get('by'), 'about': run.get('about'),
             'searcher': run.get('searcher'), 'verifier': run.get('verifier'),
             'started_ts': run.get('started_ts'),
-            # 'survivors' for a checker run (check_run.py), and its totals.
+            # 'survivors' for a checker run (check_run.py), 'certs' for a
+            # certificate check (certcheck_run.py), and its totals. 'recheck' for the exact recheck of saved
+            # certificates (recheck_run.py), likewise with totals. 'program' for a program job
+            # (cluster/node/program_job.py) whose program writes its own cells and steps.
             'work': run.get('work'),
-            'stages': _test_stages() if run.get('work') == 'survivors' else None,
+            'stages': _test_stages() if run.get('work') in ('survivors', 'certs', 'program', 'foreign', 'recheck') else None,
             'caps_mode': run.get('caps_mode'),
             'sub_timeout': run.get('sub_timeout'),
             'git_sha': (run.get('git_sha') or '')[:12] or None,
@@ -1385,6 +1399,9 @@ def _s3_putter(s3_uri):
     bucket, _, key = s3_uri[5:].partition('/')
     if not (bucket and key):
         return None
+    lib = os.environ.get('PISOT_AWS_LIB_DIR')   # the pinned library, when it is on (run.sh)
+    if lib and lib not in sys.path:
+        sys.path.insert(0, lib)
     try:
         import botocore.session
         client = botocore.session.get_session().create_client('s3')
@@ -1493,7 +1510,7 @@ _WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 # sent immediately when they change (see main()).
 PULSE_FIELDS = (
     'updated_ts', 'updated_ms', 'host', 'vcpus', 'elapsed_sec',
-    'cum_elapsed_sec', 'est_usd', 'cum_usd', 'current_nps', 'cpu_pct',
+    'cum_elapsed_sec', 'est_usd', 'cum_usd', 'hourly_usd', 'current_nps', 'cpu_pct', 'unmanaged',
     'completed_tasks', 'session_completed', 'surv_done', 'surv_active',
     'dead_pisots', 'valid_pisots', 'valid_cells', 'budget_cap_usd',
     'pending_lll', 'active_nodes', 'run_mode', 'active_tasks', 'tick_ms',
@@ -2000,6 +2017,10 @@ def main():
     first_cpu = _read_proc_cpu()
     if first_cpu is not None:
         cpu_samples.append((t_start, first_cpu))
+    # CPU used outside the node's own service (unmanaged_activity.py): a program somebody
+    # started by hand is work, so the dashboard must not call the node idle.
+    unmanaged_meter = UnmanagedMeter(os.cpu_count() or 1)
+    unmanaged_seen = {'state': None}
     history = []
     history_gate = RateLimit(args.history_sec)
     notify_gate = RateLimit(args.notify_sec)
@@ -2039,6 +2060,19 @@ def main():
                 if dtot > 0:
                     cpu_pct = round(100.0 * dbusy / dtot, 1)
 
+        try:
+            unmanaged = unmanaged_meter.sample(now)
+        except Exception as e:      # a display extra must never stop the feed
+            unmanaged = {'state': 'unknown', 'cores': None, 'since_ts': None, 'flips': 0}
+            if err_gate.ready():
+                print(f'[unmanaged] could not measure: {e!r}'[:200], flush=True)
+        if unmanaged['state'] != unmanaged_seen['state']:
+            if unmanaged_seen['state'] is not None or unmanaged['state'] == 'busy':
+                print(f'[unmanaged] {unmanaged_seen["state"]} -> {unmanaged["state"]}, '
+                      f'{unmanaged["cores"]} cores outside the node service '
+                      f'(change {unmanaged["flips"]})', flush=True)
+            unmanaged_seen['state'] = unmanaged['state']
+
         # The sparkline keeps 60 points; at a 1s tick that would be one
         # minute, so points are taken every --history-sec (30s: 30 minutes).
         if not first and history_gate.ready():
@@ -2072,8 +2106,15 @@ def main():
             'cum_elapsed_sec': round(cum_elapsed, 1),
             'est_usd': round(est_usd, 3),
             'cum_usd': round(cum_usd, 3),
+            # The fixed modelled rate behind est_usd/cum_usd (PISOT_HOURLY_USD),
+            # so the dashboard can show the current burn without guessing it
+            # back out of session totals. Modelled, not billed: it excludes
+            # disk, public IPv4, snapshots, S3 and transfer (docs/COST_ACCOUNTING.md).
+            'hourly_usd': round(args.hourly_usd, 4) if args.hourly_usd > 0 else None,
             'current_nps': round(nps, 1),
             'cpu_pct': cpu_pct,
+            # CPU used outside the node's own service: busy, none or unknown, no names.
+            'unmanaged': unmanaged,
             'completed_tasks': st['completed_tasks'],
             'session_completed': max(0, st['completed_tasks'] - base_done),
             'surv_done': st['surv_done'],
