@@ -141,9 +141,12 @@ data files left out for size (their pieces are committed); `inline_too_big`
 counts finished pieces whose version 2 record did not fit, so they went the
 version 1 way; `roots_wait_timeout` counts jobs that stopped waiting for
 their cell's roots.json after roots_wait seconds; `after_while_off` counts
-outcomes the worker reported after the mirror switched off (never queued, so
-in none of the counters above: for a cell that was never skipped and had no
-no-progress stop, its finished pieces = queued + fell_behind + after_while_off).
+outcomes turned away while the mirror was off: every outcome the worker
+reports after the switch-off (paused and pending_atomic ones too, not only
+finished pieces), none of them queued.  It is a diagnostic only: nothing
+reads it and it does not feed the audit (a piece the mirror never wrote is
+a missing piece there), and queued + fell_behind + after_while_off can be
+more than the run's finished pieces.
 """
 import atexit, collections, gzip, hashlib, json, os, queue, sys, threading, time, uuid
 
@@ -477,9 +480,11 @@ class PieceMirror:
         """Run a hook on the dispatch thread: never raises, time goes to hook_sec.
         When the mirror is off it still prints what the writer left (such as
         the line saying why it switched off), then does nothing; an `after`
-        hook it turns away is counted in after_while_off (decided on the same
-        read of `on` as the turning away, so every outcome the worker reports
-        is either seen by _after or counted here, never neither)."""
+        hook it turns away is counted in after_while_off, outcomes turned
+        away while the mirror was off (any outcome, finished or not; decided
+        on the same read of `on` as the turning away, so every outcome the
+        worker reports is either seen by _after or counted here, never
+        neither).  A diagnostic only: it does not feed the audit."""
         if self._closed:
             return None
         if not self.on:

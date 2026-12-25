@@ -62,7 +62,12 @@ from s3_queue import S3Transient  # noqa: E402
 RECORD_VERSION = 1
 INLINE_VERSION = 2                       # out records whose data files sit inside them
 OUT_VERSIONS = (RECORD_VERSION, INLINE_VERSION)
-MAX_UNPACKED = 64 * 1024 * 1024          # bytes: the most a reader unpacks of one data file
+# The most a reader unpacks of one data file.  Chosen from real files (700
+# Q parts, 10 cell Q files, 23 survivor files from t=8..12 runs, packed as
+# piece_mirror does): the largest unpacks to 1,567,150 bytes and the highest
+# unpacked/packed ratio is 8.9; a stored file also fits one 400 KiB item, so
+# at that ratio about 3.6 MB.  8 MiB is over 4x the first and 2x the second.
+MAX_UNPACKED = 8 * 1024 * 1024
 _UNPACK_CHUNK = 1 << 16
 KINDS = ('done', 'partial', 'split')
 DATA_NAMES = ('q.txt.gz', 'surv.jsonl.gz')
@@ -400,12 +405,16 @@ def make_claim(cell, pid, host, ts=None, session=None):
 
 def iter_gunzip(data_bytes, cap=MAX_UNPACKED):
     """The unpacked bytes of gzip data, in chunks, never more than `cap`
-    bytes in all (None: no cap; only for data this process just packed).
-    Accepts what gzip.decompress accepts: nothing at all, or one or more
-    gzip members, NUL padding after a member.  Raises ValueError for
-    anything else (not gzip, cut short, trailing garbage) and as soon as the
-    unpacked size passes `cap`, so a small, highly packed file cannot make a
-    reader unpack (or hold) hundreds of MiB."""
+    bytes in all members together (None: no cap; only for data this process
+    just packed).  Accepts nothing at all, or one or more gzip members with
+    NUL padding after a member.  It never accepts what gzip.decompress
+    refuses (fuzzed against it, about 14,000 inputs), and it is stricter on
+    purpose: zlib refuses reserved header flag bits and a bad header CRC
+    (FHCRC), which gzip.decompress accepts (or, on Python 3.15, refuses).
+    Raises ValueError for anything it refuses (not gzip, cut short, trailing
+    garbage, those header faults) and as soon as the unpacked size passes
+    `cap`, so a small, highly packed file cannot make a reader unpack more
+    than `cap` bytes.  What a caller keeps of the chunks is up to it."""
     rest = bytes(data_bytes)
     if not rest:
         return
@@ -435,8 +444,30 @@ def iter_gunzip(data_bytes, cap=MAX_UNPACKED):
 
 
 def gunzip(data_bytes, cap=MAX_UNPACKED):
-    """iter_gunzip joined: the whole unpacked bytes, at most `cap` of them."""
+    """iter_gunzip joined: the whole unpacked bytes.  The output is at most
+    `cap` bytes; memory peaks at about twice that while the chunks are
+    joined.  Streaming readers use iter_gunzip or iter_lines instead."""
     return b''.join(iter_gunzip(data_bytes, cap))
+
+
+def iter_lines(data_bytes, cap=MAX_UNPACKED):
+    """The lines of gzip data as bytes, without their b'\\n', streamed
+    through iter_gunzip (ValueError past `cap` unpacked bytes).  Only the
+    current chunk and the line being built are held.  A last line without
+    a newline is still yielded; empty data yields nothing."""
+    held = []                       # pieces of the line being built
+    for chunk in iter_gunzip(data_bytes, cap):
+        parts = chunk.split(b'\n')
+        if len(parts) == 1:
+            held.append(chunk)
+            continue
+        held.append(parts[0])
+        yield b''.join(held)
+        yield from parts[1:-1]
+        held = [parts[-1]]
+    tail = b''.join(held)
+    if tail:
+        yield tail
 
 
 def count_lines(data_bytes, name, cap=MAX_UNPACKED):

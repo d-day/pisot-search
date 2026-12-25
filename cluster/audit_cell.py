@@ -26,9 +26,24 @@ results:
 Node counts are not compared: they depend on where each attempt stopped.
 
 A version 2 record whose inline bytes are missing, not valid base64, or do
-not match their entry is malformed: FAIL, never "not checked".  No data file
-is unpacked past piece_store.MAX_UNPACKED (64 MiB): one that would be is
-refused (FAIL), so a small, highly packed file cannot exhaust the audit.
+not match their entry is malformed: FAIL, never "not checked".
+
+What memory is bounded, and what is not:
+  * one data file: never unpacked past piece_store.MAX_UNPACKED (8 MiB);
+    one that would be is malformed (FAIL).  Files are streamed, never held
+    unpacked: one line at a time, read twice (count and check, then keep).
+  * the whole cell: the audit keeps a 128-bit digest per distinct Q line and
+    per distinct survivor (about 80 MB per million), at most --max-kept-lines
+    of them (default MAX_KEPT_LINES, 2,000,000).  A cell with more is not
+    judged: the duplicate, survivor and Q set checks say "could not check"
+    and the result is INCOMPLETE (exit 2), never FAIL or PASS for that
+    reason; raise --max-kept-lines, at that memory cost, to audit it.
+    Repeated lines (a highly packed file of one line over and over) cost
+    nothing more.  Keeping stops after any failed data check (FAIL already).
+  * not bounded: the out records, all read into memory at once by
+    list_out (each at most one 400 KB item; a version 2 record carries its
+    data files inside it), and the local Q lines and results row, which
+    are read whole as before.
 
 A data file the mirror left out because it was over DynamoDB's 400 KB item
 limit (a version 1 record's `data_skipped`) is reported as not checked, and so are
@@ -40,6 +55,7 @@ Run (reads DynamoDB only; needs botocore and read access to the table):
   python3 cluster/audit_cell.py --test-run RUN \\
       --cell B13.1.7 --results RUN_DIR/results.jsonl [--ckpt-dir RUN_DIR/ckpt]
       [--local-q FILE_OR_FOLDER] [--table pisot-pieces] [--region us-east-1]
+      [--max-kept-lines 2000000]
 
 --table and --region default to PISOT_PIECES_TABLE and PISOT_PIECES_REGION,
 else pisot-pieces and us-east-1.
@@ -93,9 +109,47 @@ def q_lines(text):
     return [ln for ln in text.splitlines() if ln.strip()]
 
 
-def set_sha256(lines):
-    """sha256 of the sorted distinct lines, one per line."""
-    return hashlib.sha256(''.join(ln + '\n' for ln in sorted(set(lines))).encode()).hexdigest()
+def iter_q_lines(raw):
+    """q_lines(gunzip(raw).decode('utf-8')), streamed: the same lines in the
+    same order, but only one line is held at a time.  Splitting at b'\\n'
+    first changes nothing (that byte is never inside a UTF-8 character,
+    and every splitlines boundary lies inside one such segment).  Raises
+    ValueError (UnicodeDecodeError included) like the unstreamed version."""
+    for seg in piece_store.iter_lines(raw):
+        for ln in seg.decode('utf-8').splitlines():
+            if ln.strip():
+                yield ln
+
+
+def digest(line):
+    """A line's digest: BLAKE2b with a 16-byte (128-bit) output over the
+    line's exact UTF-8 bytes, as an int.  Cryptographic and the same in
+    every process (never Python's seeded hash()); the pieces' lines and the
+    local lines go through this same function, so the Q set and survivor
+    comparisons are exact unless two different lines collide: about 2^-128
+    for any one pair, about n^2 / 2^129 over n lines (below 10^-26 for
+    10^6 lines).  About 78 MB per million in a set (a full line of ~45
+    characters costs about 120 MB per million)."""
+    return int.from_bytes(hashlib.blake2b(line.encode('utf-8'), digest_size=16).digest(), 'big')
+
+
+def digests_sha256(digests):
+    """sha256 of the sorted distinct digests: a short name for a Q set in the
+    report, the same for the pieces and for the local lines."""
+    return hashlib.sha256(b''.join(d.to_bytes(16, 'big') for d in sorted(digests))).hexdigest()
+
+
+# Distinct Q lines and survivors whose digests the audit keeps at most, so
+# their memory stays near MAX_KEPT_LINES x 80 bytes (measured: 78 MB per
+# million in a set, 86 MB in a Counter).  About 5x the biggest real cell
+# found in every results file and ledger at hand (t=2..17): B_13_d1_L5 with
+# 193,989 Q lines and 184,663 survivors, 378,652 in all; the most Q lines
+# alone is B_8_d1_L5 with 230,172.  The few t=14..17 rows found hold at
+# most 1 Q line, so a big t=14 or t=15 cell may pass this limit.  A cell
+# past the limit is not judged: the audit
+# says it could not check (exit 2); --max-kept-lines raises it, at about
+# 80 MB more memory per million lines.
+MAX_KEPT_LINES = 2_000_000
 
 
 def canon(obj):
@@ -161,11 +215,14 @@ class Report:
         return '\n'.join(out)
 
 
-def audit(store, key, row, local_q=None, trace_k=None, local_source='the given lines'):
+def audit(store, key, row, local_q=None, trace_k=None, local_source='the given lines',
+          max_kept_lines=MAX_KEPT_LINES):
     """Check cell `key`'s pieces in `store` (a piece_store.PieceStore) against
     its local results row (a dict, or None) and local Q lines (a list, or None
     when they are not available; `local_source` names where they came from,
-    for the report). Returns a Report."""
+    for the report).  At most `max_kept_lines` distinct line digests are
+    kept; a cell with more is reported as not checked, never failed for
+    that reason. Returns a Report."""
     rep = Report()
     cell = cell_label(key)
     case, t, delta, L = key
@@ -270,14 +327,24 @@ def audit(store, key, row, local_q=None, trace_k=None, local_source='the given l
 
     # 4. Data files: store.get_data reads a version 1 file from its own item
     # and takes a version 2 file from its record (checking size, sha256 and
-    # line count); everything after that is the same for both.
-    all_q, all_surv, rec_q, data_bad = [], [], 0, 0
+    # line count); everything after that is the same for both.  Each file is
+    # streamed twice (never held unpacked): once to count and check its
+    # lines, once to keep their digests (Q lines in a set, survivors in a
+    # Counter) for step 5.  Keeping stops once a check has failed (the
+    # verdict is FAIL already) or when the cell has more than max_kept_lines
+    # distinct Q lines and survivors (step 5 then says it could not check);
+    # the line counts go on either way.
+    q_seen, surv_seen = set(), collections.Counter()
+    q_total, surv_total, q_dups, rec_q, data_bad = 0, 0, 0, 0, 0
+    keeping, over_limit = True, None          # over_limit: the piece where keeping stopped
     not_stored = {'q.txt.gz': [], 'surv.jsonl.gz': []}     # pids whose file was left out
-    for pid in sorted(set(cov.leaves) | set(cov.splits)):
-        rec = outs.get(pid)
-        if not rec or rec.get('kind') not in ('done', 'partial'):
-            continue
+    with_data = [pid for pid in sorted(set(cov.leaves) | set(cov.splits))
+                 if outs.get(pid) and outs[pid].get('kind') in ('done', 'partial')]
+    kept_pieces = 0
+    for pid in with_data:
+        rec = outs[pid]
         rec_q += rec.get('Q_count', 0)
+        piece_kept = True
         by_name = {d.get('name'): d for d in rec.get('data') or []}
         marked = rec.get('data_skipped', [])
         if not isinstance(marked, list) or not set(marked) <= set(not_stored):
@@ -285,6 +352,8 @@ def audit(store, key, row, local_q=None, trace_k=None, local_source='the given l
             data_bad += 1
             marked = []
         for name in ('q.txt.gz', 'surv.jsonl.gz'):
+            if data_bad:
+                keeping = False
             ref = by_name.get(name)
             if ref is None:
                 rep.fail(f'piece {pid}: no {name}.')
@@ -294,95 +363,150 @@ def audit(store, key, row, local_q=None, trace_k=None, local_source='the given l
                 rep.skip(f'piece {pid}: {name} ({ref.get("bytes")} bytes) was not stored: '
                          f'over the DynamoDB item limit, so it was not checked.')
                 not_stored[name].append(pid)
+                piece_kept = False
                 continue
+            is_q = name == 'q.txt.gz'
             try:
                 raw = store.get_data(cell, ref)
-                # never more than piece_store.MAX_UNPACKED bytes (ValueError above)
-                text = piece_store.gunzip(raw).decode('utf-8')
+                # Pass 1: count and check.  iter_q_lines streams; a file over
+                # piece_store.MAX_UNPACKED unpacked raises ValueError.
+                n, json_err = 0, None
+                for ln in iter_q_lines(raw):
+                    n += 1
+                    if not is_q and json_err is None:
+                        try:
+                            json.loads(ln)
+                        except ValueError as e:
+                            json_err = e
             except ValueError as e:
                 rep.fail(f'piece {pid}: {name} is corrupted: {e}')
                 data_bad += 1
+                piece_kept = False
                 continue
             except Exception as e:
                 rep.fail(f'piece {pid}: {name} could not be read or unpacked ({e!r}).')
                 data_bad += 1
+                piece_kept = False
                 continue
-            lines = q_lines(text)
-            if ref.get('lines') is not None and ref['lines'] != len(lines):
-                rep.fail(f'piece {pid}: {name} has {len(lines)} lines, its entry says {ref["lines"]}.')
+            if ref.get('lines') is not None and ref['lines'] != n:
+                rep.fail(f'piece {pid}: {name} has {n} lines, its entry says {ref["lines"]}.')
                 data_bad += 1
-            if name == 'q.txt.gz':
-                if len(lines) != rec.get('Q_count'):
-                    rep.fail(f'piece {pid}: {len(lines)} Q lines, record says {rec.get("Q_count")}.')
+            if is_q:
+                if n != rec.get('Q_count'):
+                    rep.fail(f'piece {pid}: {n} Q lines, record says {rec.get("Q_count")}.')
                     data_bad += 1
-                all_q += lines
+                q_total += n
             else:
-                if len(lines) != rec.get('survivors'):
-                    rep.fail(f'piece {pid}: {len(lines)} survivors, record says {rec.get("survivors")}.')
+                if n != rec.get('survivors'):
+                    rep.fail(f'piece {pid}: {n} survivors, record says {rec.get("survivors")}.')
                     data_bad += 1
-                try:
-                    all_surv += [canon(json.loads(ln)) for ln in lines]
-                except ValueError as e:
-                    rep.fail(f'piece {pid}: a survivor line is not JSON ({e}).')
+                if json_err is not None:
+                    rep.fail(f'piece {pid}: a survivor line is not JSON ({json_err}).')
                     data_bad += 1
+                    piece_kept = False
+                    continue
+                surv_total += n
+            # Pass 2: keep the digests, unless a check failed or the limit is
+            # reached (a digest already held costs nothing more).
+            if data_bad:
+                keeping = False
+            if not keeping:
+                piece_kept = False
+                continue
+            for ln in iter_q_lines(raw):
+                d = digest(ln) if is_q else digest(canon(json.loads(ln)))
+                if (d not in (q_seen if is_q else surv_seen)
+                        and len(q_seen) + len(surv_seen) >= max_kept_lines):
+                    keeping, over_limit, piece_kept = False, pid, False
+                    break
+                if not is_q:
+                    surv_seen[d] += 1
+                elif d in q_seen:
+                    q_dups += 1
+                else:
+                    q_seen.add(d)
+        if piece_kept and keeping:
+            kept_pieces += 1
+    if data_bad:
+        keeping = False                       # what was kept is not the whole cell
     q_gone, surv_gone = not_stored['q.txt.gz'], not_stored['surv.jsonl.gz']
     if not data_bad:
         rep.ok('every data file (own item or inline) matches its sha256, line count and '
                'record.' if not
                (q_gone or surv_gone) else
                'every data file that was stored matches its sha256, line count and record.')
+    # Why the kept digests do not cover the cell, or None when they do.
+    if over_limit is not None:
+        unkept = (f'could not check: the cell has more than {max_kept_lines} distinct Q '
+                  f'lines and survivors (the --max-kept-lines limit); keeping stopped at '
+                  f'piece {over_limit}, so the lines of {kept_pieces} of {len(with_data)} '
+                  f'pieces were audited; raise --max-kept-lines (about 80 MB more memory '
+                  f'per million lines) to audit it all')
+    elif not keeping:
+        unkept = 'a data check above failed, so the lines after it were not kept'
+    else:
+        unkept = None
 
     # 5. Q lines and survivors against the local result.  A Q file that was
     # not stored leaves its lines out of every total below, so those totals
     # are not compared (never passed); a duplicate among the lines that were
-    # read is still a failure.
+    # read is still a failure.  Counts come from every readable file; the
+    # duplicate, survivor and Q set comparisons need the kept digests.
     gone = (f'{len(q_gone)} piece(s) have no stored Q file ({", ".join(q_gone[:8])}'
             + (' ...' if len(q_gone) > 8 else '') + ')')
-    distinct = set(all_q)
-    if len(distinct) != len(all_q):
-        rep.fail(f'{len(all_q) - len(distinct)} Q line(s) appear in more than one piece.')
+    if q_dups:
+        rep.fail(f'{q_dups} Q line(s) appear in more than one piece.')
+    elif unkept:
+        rep.skip(f'duplicate Q lines were not checked: {unkept}.')
     elif q_gone:
-        rep.skip(f'no Q line appears twice among the {len(all_q)} stored, but {gone}.')
+        rep.skip(f'no Q line appears twice among the {q_total} stored, but {gone}.')
     else:
-        rep.ok(f'no Q line appears twice ({len(all_q)} lines).')
+        rep.ok(f'no Q line appears twice ({q_total} lines).')
     if q_gone:
         rep.skip(f'the records\' Q total ({rec_q}) was not compared with the files: {gone}.')
-    elif rec_q != len(all_q):
-        rep.fail(f'records add up to {rec_q} Q lines, their files hold {len(all_q)}.')
+    elif rec_q != q_total:
+        rep.fail(f'records add up to {rec_q} Q lines, their files hold {q_total}.')
     if row is None:
         rep.skip('no local results row for this cell: Q_count and survivors were not compared.')
     else:
         if q_gone:
             rep.skip(f'local Q_count ({row.get("Q_count")}) was not compared: {gone}.')
-        elif row.get('Q_count') != len(all_q) or row.get('Q_count') != rec_q:
-            rep.fail(f'local Q_count is {row.get("Q_count")}, the pieces hold {len(all_q)} '
+        elif row.get('Q_count') != q_total or row.get('Q_count') != rec_q:
+            rep.fail(f'local Q_count is {row.get("Q_count")}, the pieces hold {q_total} '
                      f'(records say {rec_q}).')
         else:
-            rep.ok(f'Q_count matches the local result ({len(all_q)}).')
-        local_surv = collections.Counter(canon(s) for s in row.get('survivors') or [])
+            rep.ok(f'Q_count matches the local result ({q_total}).')
+        local_surv = collections.Counter(digest(canon(s)) for s in row.get('survivors') or [])
         if surv_gone:
             rep.skip(f'survivors were not compared: {len(surv_gone)} piece(s) have no stored '
                      f'survivors file ({", ".join(surv_gone[:8])}'
                      + (' ...' if len(surv_gone) > 8 else '') + ').')
-        elif collections.Counter(all_surv) != local_surv:
-            rep.fail(f'the pieces hold {len(all_surv)} survivors that are not the '
+        elif unkept:
+            rep.skip(f'survivors were not compared: {unkept}.')
+        elif surv_seen != local_surv:
+            rep.fail(f'the pieces hold {surv_total} survivors that are not the '
                      f'{sum(local_surv.values())} of the local result.')
         else:
-            rep.ok(f'survivors equal the local result ({len(all_surv)}).')
+            rep.ok(f'survivors equal the local result ({surv_total}).')
     if local_q is None:
         rep.skip('the local Q lines are not available (a finished cell\'s parts folder is '
                  'removed and only an A1 cell keeps a qcache; give --local-q), so the Q '
                  'set was not compared.')
     elif q_gone:
         rep.skip(f'the Q set was not compared with the local one from {local_source}: {gone}.')
+    elif unkept:
+        rep.skip(f'the Q set was not compared with the local one from {local_source}: '
+                 f'{unkept}.')
     else:
-        a, b = set_sha256(all_q), set_sha256(local_q)
-        if a != b:
-            rep.fail(f'the Q set of the pieces (sha256 {a[:16]}, {len(distinct)} lines) is not '
-                     f'the local one from {local_source} (sha256 {b[:16]}, '
-                     f'{len(set(local_q))} lines).')
+        local_seen = {digest(ln) for ln in local_q}
+        a, b = digests_sha256(q_seen), digests_sha256(local_seen)
+        if q_seen != local_seen:
+            rep.fail(f'the Q set of the pieces (digest sha256 {a[:16]}, {len(q_seen)} lines) '
+                     f'is not the local one from {local_source} (digest sha256 {b[:16]}, '
+                     f'{len(local_seen)} lines).')
         else:
-            rep.ok(f'the Q set equals the local one from {local_source} (sha256 {a[:16]}).')
+            rep.ok(f'the Q set equals the local one from {local_source} '
+                   f'(digest sha256 {a[:16]}).')
     return rep
 
 
@@ -474,6 +598,10 @@ def main(argv=None, store=None):
     ap.add_argument('--results', required=True, help="the run's results.jsonl")
     ap.add_argument('--ckpt-dir', default='', help="the run's ckpt folder (local Q lines)")
     ap.add_argument('--local-q', default='', help='a file or folder of the local Q lines')
+    ap.add_argument('--max-kept-lines', type=int, default=MAX_KEPT_LINES,
+                    help='Q and survivor lines whose digests are kept at most (default '
+                         f'{MAX_KEPT_LINES}); a bigger cell is reported as not checked. '
+                         'Raising it costs about 80 MB of memory per million lines.')
     args = ap.parse_args(argv)          # a usage error exits 2 with argparse's message
     try:
         key = parse_cell(args.cell)
@@ -486,7 +614,8 @@ def main(argv=None, store=None):
                                 f'({e.strerror or e})') from e
         tk = local_trace_k(store, cell_label(key))
         local_q, source = read_local_q(key, args.local_q, args.ckpt_dir, trace_k=tk)
-        rep = audit(store, key, row, local_q, trace_k=None, local_source=source)
+        rep = audit(store, key, row, local_q, trace_k=None, local_source=source,
+                    max_kept_lines=args.max_kept_lines)
     except CouldNotCheck as e:
         print(f'could not check: {e}')
         return UNCHECKED

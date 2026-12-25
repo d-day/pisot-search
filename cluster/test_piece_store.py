@@ -216,16 +216,51 @@ class BoundedUnpack(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'more than 2999 bytes'):
             ps.count_lines(data, 'q.txt.gz', cap=2999)
         self.assertEqual(ps.count_lines(data, 'q.txt.gz', cap=None), 1000)
-        self.assertEqual(ps.MAX_UNPACKED, 64 * 1024 * 1024)
+        # 8 MiB: over 4x the largest real data file (1,567,150 bytes unpacked;
+        # see piece_store.MAX_UNPACKED).  Was 64 MiB.
+        self.assertEqual(ps.MAX_UNPACKED, 8 * 1024 * 1024)
+
+    def test_the_cap_counts_every_member_together(self):
+        # Review: resetting the unpacked total per gzip member passed every
+        # other test.  Two members of 3000 bytes each: each is under a cap of
+        # 5000, together they are over it.
+        one = gz('ab\n' * 1000)
+        two = one + one
+        self.assertEqual(ps.count_lines(two, 'q.txt.gz', cap=6000), 2000)
+        self.assertEqual(len(ps.gunzip(two, cap=6000)), 6000)
+        for fn in (lambda: ps.count_lines(two, 'q.txt.gz', cap=5000),
+                   lambda: ps.gunzip(two, cap=5000),
+                   lambda: list(ps.iter_lines(two, cap=5000)),
+                   lambda: ps.count_lines(one + b'\0\0' + one, 'q.txt.gz', cap=5000)):
+            with self.assertRaisesRegex(ValueError, 'more than 5000 bytes'):
+                fn()
+        self.assertEqual(ps.count_lines(one, 'q.txt.gz', cap=5000), 1000)
+
+    def test_iter_lines_matches_split_of_the_whole(self):
+        import random
+        rnd = random.Random(11)
+        big = ''.join(f'{rnd.getrandbits(256):064x}\n' for _ in range(5000))   # > 1 chunk
+        long_line = 'x' * (3 * (1 << 16) + 5)                     # spans chunks, no newline
+        for text in ('', 'a', 'a\n', 'a\nb', '\n\n', 'a\n\nb\n', big, big[:-1],
+                     long_line, long_line + '\n' + long_line, 'é\nü'):
+            data = gz(text)
+            whole = gzip.decompress(data).split(b'\n')
+            if whole and whole[-1] == b'':
+                whole.pop()
+            self.assertEqual(list(ps.iter_lines(data)), whole, repr(text[:20]))
+        self.assertEqual(list(ps.iter_lines(b'')), [])
+        self.assertEqual(list(ps.iter_lines(gz('a\nb') + gz('c\n'))), [b'a', b'bc'])
 
     def test_a_bomb_is_refused_quickly_in_bounded_memory(self):
         import time, tracemalloc
         bomb = zero_bomb(100)                          # about 100 KB packed, 100 MiB unpacked
         self.assertLess(len(bomb), 400 * 1024)
-        # count_lines streams: a few chunks at a time.  gunzip holds what it
-        # returns, so at most the cap (64 MiB), never the whole 100 MiB.
-        for fn, most in ((lambda: ps.count_lines(bomb, 'q.txt.gz'), 8 << 20),
-                         (lambda: ps.gunzip(bomb), 80 << 20)):
+        # count_lines streams: a few chunks at a time.  iter_lines holds the
+        # line being built (here zeros with no newline: one line, up to the
+        # cap) and gunzip what it returns: about 8 MiB each, never 100 MiB.
+        for fn, most in ((lambda: ps.count_lines(bomb, 'q.txt.gz'), 1 << 20),
+                         (lambda: sum(1 for _ in ps.iter_lines(bomb)), 10 << 20),
+                         (lambda: ps.gunzip(bomb), 24 << 20)):
             tracemalloc.start()
             try:
                 t0 = time.perf_counter()

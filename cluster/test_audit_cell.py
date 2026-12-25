@@ -3093,7 +3093,8 @@ class InlineRecords(Base):
 
     def test_a_data_file_that_unpacks_too_far_fails_in_either_version(self):
         # A small, highly packed file (100 MiB of zeros in about 100 KB) is
-        # refused at 64 MiB unpacked, quickly: FAIL, never PASS or "not checked".
+        # refused at piece_store.MAX_UNPACKED (8 MiB) unpacked, quickly: FAIL,
+        # never PASS or "not checked".
         import zlib
         co = zlib.compressobj(9, zlib.DEFLATED, 31)
         bomb = b''.join(co.compress(b'\0' * (1 << 20)) for _ in range(100)) + co.flush()
@@ -3113,6 +3114,159 @@ class InlineRecords(Base):
             self.assertFails(rep, 'more than')
             self.assertFails(rep, f'piece {pid}: record is malformed' if inline else
                              f'piece {pid}: q.txt.gz is corrupted')
+
+    def put_q(self, store, table, inline, pid, rec, packed, n):
+        """Make piece pid's Q file `packed` (n lines), its entry and Q_count
+        agreeing with it, in either version."""
+        ref = ref_of(rec, 'q.txt.gz')
+        if inline:
+            ref.update(piece_store.inline_entry('q.txt.gz', packed))
+        else:
+            table.items[store._key(ref['key'])] = packed
+            ref.update(sha256=__import__('hashlib').sha256(packed).hexdigest(),
+                       bytes=len(packed), lines=n)
+        rec['Q_count'] = n
+        self.put_json(table, self.okey(pid), rec)
+
+    def test_a_packed_file_under_the_cap_is_streamed_in_bounded_memory(self):
+        # Review: a 63 KB gzip of "ab\n" over and over passed the old 64 MiB
+        # cap and made step 4 peak at 1.45 GB.  Just under the 8 MiB cap,
+        # with an entry and Q_count that agree with it, the audit streams it:
+        # FAIL (its lines repeat), with a small measured peak.
+        import tracemalloc
+        n = (piece_store.MAX_UNPACKED - 1) // 3
+        packed = gzip.compress(b'ab\n' * n, compresslevel=9, mtime=0)
+        for inline in (True, False):
+            store, table, m, row, local_q = self.run_v(inline)
+            pid, rec = self.first_done(table)
+            self.put_q(store, table, inline, pid, rec, packed, n)
+            tracemalloc.start()
+            try:
+                t0 = time.perf_counter()
+                rep = audit_cell.audit(store, KEY, row, local_q)
+                took = time.perf_counter() - t0
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+            self.assertFails(rep, f'{n - 1} Q line(s) appear in more than one piece',
+                             'local Q_count')
+            self.assertLess(peak, 16 << 20, f'{peak} bytes')   # whole text + list: ~200 MB
+            self.assertLess(took, 120)
+
+    def distinct_lines(self, row, local_q):
+        """Distinct Q lines and survivors of a clean cell: what the audit keeps."""
+        return (len({audit_cell.digest(ln) for ln in local_q})
+                + len({audit_cell.canon(s) for s in row['survivors']}))
+
+    def test_a_cell_just_within_the_kept_line_limit_passes(self):
+        for inline in (True, False):
+            store, table, m, row, local_q = self.run_v(inline)
+            most = self.distinct_lines(row, local_q)
+            self.assertGreater(most, 10)
+            rep = audit_cell.audit(store, KEY, row, local_q, max_kept_lines=most)
+            self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
+
+    def test_a_cell_over_the_kept_line_limit_is_not_checked_never_failed(self):
+        for inline in (True, False):
+            store, table, m, row, local_q = self.run_v(inline)
+            most = self.distinct_lines(row, local_q) - 1
+            with_data = sum(r['kind'] in ('done', 'partial') for r in self.outs(table).values())
+            rep = audit_cell.audit(store, KEY, row, local_q, max_kept_lines=most)
+            text = rep.text(CELL)
+            self.assertEqual(rep.status, audit_cell.UNCHECKED, text)
+            self.assertEqual(rep.failed, [], text)
+            self.assertIn(f'could not check: the cell has more than {most} distinct Q lines '
+                          'and survivors (the --max-kept-lines limit)', text)
+            self.assertRegex(text, rf'so the lines of {with_data - 1} of {with_data} pieces were audited')
+            for what in ('duplicate Q lines were not checked', 'survivors were not compared',
+                         'the Q set was not compared'):
+                self.assertIn(what, text)
+            # The counts are still checked.
+            self.assertIn('Q_count matches the local result', text)
+            # A wrong record still FAILs past the limit.
+            rep = audit_cell.audit(store, KEY, dict(row, Q_count=row['Q_count'] + 1),
+                                   local_q, max_kept_lines=most)
+            self.assertFails(rep, 'local Q_count is')
+            rep = audit_cell.audit(store, KEY, row, local_q, max_kept_lines=0)
+            self.assertEqual(rep.status, audit_cell.UNCHECKED, rep.text(CELL))
+            self.assertIn(f'the lines of 0 of {with_data} pieces were audited', rep.text(CELL))
+
+    def test_a_bomb_still_fails_with_a_kept_line_limit(self):
+        import zlib
+        co = zlib.compressobj(9, zlib.DEFLATED, 31)
+        bomb = b''.join(co.compress(b'\0' * (1 << 20)) for _ in range(20)) + co.flush()
+        for inline in (True, False):
+            store, table, m, row, local_q = self.run_v(inline)
+            pid, rec = self.first_done(table)
+            ref = ref_of(rec, 'q.txt.gz')
+            ref.update(sha256=__import__('hashlib').sha256(bomb).hexdigest(), bytes=len(bomb))
+            if inline:
+                set_inline(ref, bomb)
+            else:
+                table.items[store._key(ref['key'])] = bomb
+            self.put_json(table, self.okey(pid), rec)
+            for most in (0, 5, audit_cell.MAX_KEPT_LINES):
+                rep = audit_cell.audit(store, KEY, row, local_q, max_kept_lines=most)
+                self.assertFails(rep, 'more than')
+
+    def test_the_limit_from_the_command_line_exits_2_or_0(self):
+        import contextlib, io as _io
+        store, table, m, row, local_q = self.run_v(True)
+        most = self.distinct_lines(row, local_q)
+        res = os.path.join(self.tmp(), 'results.jsonl')
+        with open(res, 'w') as f:
+            f.write(json.dumps(row) + '\n')
+        for limit, want in ((most - 1, 2), (most, 0)):
+            out = _io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = audit_cell.main(['--test-run', RUN, '--cell', 'A5.0.2', '--results', res,
+                                      '--ckpt-dir', q_search.CKPT_DIR,
+                                      '--max-kept-lines', str(limit)], store=store)
+            self.assertEqual(rc, want, out.getvalue())
+            if want == 2:
+                self.assertIn('INCOMPLETE', out.getvalue())
+                self.assertIn('could not check: the cell has more than', out.getvalue())
+
+    def test_digests_tell_apart_lines_a_weak_hash_would_merge(self):
+        # The Q set and survivor comparisons rest on the digest: it must be a
+        # fixed cryptographic hash of the exact line, not hash() or a sum.
+        import hashlib
+        self.assertEqual(audit_cell.digest('Q1 2 3'), int.from_bytes(
+            hashlib.blake2b(b'Q1 2 3', digest_size=16).digest(), 'big'))
+        pairs = [('1 2 3', '3 2 1'), ('a', 'a '), ('ab', 'ba'), ('1 22', '12 2'),
+                 ('a\tb', 'a b'), ('é', 'e\u0301')]
+        for x, y in pairs:
+            self.assertNotEqual(audit_cell.digest(x), audit_cell.digest(y), (x, y))
+        # Same length and byte sum, other order: the pieces differ from the local set.
+        for inline in (True, False):
+            store, table, m, row, local_q = self.run_v(inline)
+            other = list(local_q)
+            other[0] = ''.join(reversed(other[0]))
+            self.assertNotEqual(other[0], local_q[0])
+            self.assertEqual(sorted(other[0]), sorted(local_q[0]))
+            rep = audit_cell.audit(store, KEY, row, other)
+            self.assertFails(rep, 'the Q set of the pieces')
+            surv = [dict(s) for s in row['survivors']]
+            if surv:
+                k = sorted(surv[0])[0]
+                surv[0][k] = str(surv[0][k])[::-1] + ' '
+                rep = audit_cell.audit(store, KEY, dict(row, survivors=surv), local_q)
+                self.assertFails(rep, 'survivors that are not the')
+
+    def test_streamed_lines_equal_the_whole_text_split(self):
+        import random
+        rnd = random.Random(5)
+        texts = ['', 'a', 'a\n', 'a\r\nb\r\n', 'a\rb\x0bc\x0cd\x1ce\x85f\u2028g\u2029h\n',
+                 '\n\n  \n\tx\n', 'é' * 70000 + '\nü\n',         # a character across chunks
+                 ''.join(f'{rnd.getrandbits(200):x}\n' for _ in range(20000))]
+        for text in texts:
+            raw = gzip.compress(text.encode('utf-8'), mtime=0)
+            self.assertEqual(list(audit_cell.iter_q_lines(raw)),
+                             audit_cell.q_lines(piece_store.gunzip(raw).decode('utf-8')),
+                             repr(text[:20]))
+        bad = gzip.compress('ok\n'.encode() + b'\xff\xfe\n', mtime=0)
+        with self.assertRaises(ValueError):
+            list(audit_cell.iter_q_lines(bad))
 
     def test_unknown_versions_are_refused(self):
         store, table, m, row, local_q = self.run_v(True)
