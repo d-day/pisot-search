@@ -74,7 +74,7 @@ The `idle` notice reports that, with the count of cells held.
 ## Out of work: the grace period
 
 A node with no work left no longer powers off 5 seconds later.\
-It stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 30), so it can be used for tests, and sends one notice:
+It stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 10), so it can be used for tests, and sends one notice:
 
 ```
 aws-east2   [default]
@@ -94,12 +94,12 @@ sudo poweroff powers off now
 ```
 
 - **Cost:** the buffer costs `minutes / 60 × PISOT_HOURLY_USD`.\
-  At $0.40/h, 30 minutes is $0.20.
+  At $0.40/h, 10 minutes is $0.07.
 - **When it applies:** job finished (exit 0), idle while others hold the remaining cells (exit 76), a crash loop, or a node restarted after its job was already done.
-- **Keeping the node:** `touch $DATA/stay_up` pauses the countdown and sends a low-priority `staying up` notice. Removing the file starts a new 30-minute countdown with a new notice.
+- **Keeping the node:** `touch $DATA/stay_up` pauses the countdown and sends a low-priority `staying up` notice. Removing the file starts a new 10-minute countdown with a new notice.
 - **The budget cap still applies.**\
   The budget guard keeps running during the grace period and while `stay_up` exists.\
-  If the cap is nearer than 30 minutes, the countdown ends at the cap and the notice says so.
+  If the cap is nearer than 10 minutes, the countdown ends at the cap and the notice says so.
 - **No grace at the cap.**\
   A budget-cap stop still powers off at once.
 - **Stopping the service** (`systemctl stop pisot-node`) during the grace period ends it without powering off, like any other stop.

@@ -80,7 +80,7 @@ run done done WORKER_RC=0
 check "job done exits 0" "$RC" 0
 check "job done is marked" "$([ -f "$PISOT_DATA/job_done" ] && echo yes)" yes
 check "job done waits out the grace period" "$(has '--headline job done --detail')" 1
-check "grace period is 30 min by default" "$(has '--grace-min 30 ')" 1
+check "grace period is 10 min by default" "$(has '--grace-min 10 ')" 1
 check "job done then powers off" "$(cat "$T/sudo.log")" poweroff
 check "one notice, not two (grace notice doubles as job done)" "$(has 'pisot_ntfy.py job_done')" 0
 check "powered off after the grace period" "$(has 'pisot_ntfy.py powered_off')" 1
@@ -108,10 +108,10 @@ check "grace 0: one notice" "$(grep -c -- 'pisot_ntfy.py' "$T/calls.log")" 2   #
 
 run done fleet WORKER_RC=0 PISOT_S3_QUEUE=s3://b/q FLEET=won
 check "first node to finish announces the fleet" \
-  "$(has '--headline FLEET DONE --detail 263 cells finished (t=1..0) --grace-min 30 --priority high --tags tada')" 1
+  "$(has '--headline FLEET DONE --detail 263 cells finished (t=1..0) --grace-min 10 --priority high --tags tada')" 1
 run done fleet_lost WORKER_RC=0 PISOT_S3_QUEUE=s3://b/q
 check "other nodes just say job done" \
-  "$(has '--headline job done --detail t=1..0 finished --grace-min 30 --priority default')" 1
+  "$(has '--headline job done --detail t=1..0 finished --grace-min 10 --priority default')" 1
 
 run grace_cap grace_cap WORKER_RC=0
 check "budget cap during the grace period powers off" "$(cat "$T/sudo.log")" poweroff
@@ -120,7 +120,7 @@ check "budget cap during the grace period: no extra notice" "$(has 'pisot_ntfy.p
 run idle idle WORKER_RC=76
 check "idle exits 0 after the grace period" "$RC" 0
 check "idle waits out the grace period" \
-  "$(has '--headline idle --detail other nodes hold the remaining cells --grace-min 30 --priority default --tags zzz')" 1
+  "$(has '--headline idle --detail other nodes hold the remaining cells --grace-min 10 --priority default --tags zzz')" 1
 check "idle powers off" "$(cat "$T/sudo.log")" poweroff
 check "idle never marks the job done" "$([ -f "$PISOT_DATA/job_done" ] && echo yes)" ""
 
