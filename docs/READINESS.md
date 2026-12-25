@@ -39,8 +39,8 @@ A job is the unit of work that nodes take from the shared list; a test job count
 | Start again | `start.sh <node> --no-wait` | unparked, boots, takes the job up again |
 | Crash | `park_node`, then a kernel power-off over SSH | off at once: no drain, no hand-back |
 | Job done | read from the job list every minute | the node that finishes the last cell marks the job done |
-| Hand in files | `start.sh <node>` for every node that is off (crashed, or idle past its grace) | boots; the job is done, so it takes nothing |
-| Collect | `tar` of `$DATA/speculative/<run id>` over SSH | copied to `~/pisot-test-runs/<run id>/<node>/<run id>/` |
+| Hand in files | `start.sh <node>` for every node that is off (crashed, or idle past its grace), or that the cloud calls running but that does not answer over SSH (it is stopped first) | boots; the job is done, so it takes nothing |
+| Collect | `tar` of `$DATA/speculative/<run id>` over SSH | copied to `~/pisot-test-runs/<run id>/<node>/<run id>/`; a folder that cannot be copied is a failed step, so the run fails instead of reporting that node as having done nothing |
 | Power off | `stop.sh <node>`, only for a node whose job is this one or none | a node that has moved on to someone else's job is left on |
 
 Then `analysis/readiness_report.py` writes `report.md` next to the node folders.

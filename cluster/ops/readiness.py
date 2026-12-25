@@ -354,16 +354,22 @@ class Ops:
         return self.finish(t0, done=fin)
 
     def collect(self, node):
-        """Copy the node's run folder here, without code and checkpoints."""
+        """Copy the node's run folder here, without code and checkpoints. True if the copy worked."""
         to = os.path.join(self.root, node, self.a.run_id)
         if self.dry:
             log(f'[dry-run] {node}: copy $NODE_HOME/data/speculative/{self.a.run_id} to {to}')
-            return
+            return True
         os.makedirs(to, exist_ok=True)
         tgz = os.path.join(to, '.run.tgz')
-        self.lib(node, f'node_ssh "sudo tar -C $NODE_HOME/data/speculative/{self.a.run_id} '
-                       f'--exclude=./code --exclude=./ckpt -cz ." > "{tgz}" && tar -xzf "{tgz}" -C "{to}"; '
-                       f'rm -f "{tgz}"', timeout=900)
+        out = self.lib(node, f'node_ssh "sudo tar -C $NODE_HOME/data/speculative/{self.a.run_id} '
+                             f'--exclude=./code --exclude=./ckpt -cz ." > "{tgz}" && tar -xzf "{tgz}" -C "{to}" '
+                             f'&& echo COLLECTED; rm -f "{tgz}"', timeout=900)
+        return out.endswith('COLLECTED')
+
+    def reachable(self, node):
+        """True if the node answers over SSH. A cloud can still call a machine running that has
+        powered itself off (the crash is a guest power-off), so the state alone is not enough."""
+        return self.lib(node, 'node_ssh true >/dev/null 2>&1 && echo yes', timeout=120).endswith('yes')
 
     def finish(self, t0, done):
         """Stop the job if it is not done, bring crashed nodes back to hand in their files,
@@ -377,7 +383,16 @@ class Ops:
         # results nobody else has: power them on to hand them in. The job is done or
         # stopped, so they take nothing.
         for n in a.nodes:
-            off = (a.role_of[n] in ('crash', 'both')) if self.dry else self.lib(n, 'node_state') != 'running'
+            if self.dry:
+                off = a.role_of[n] in ('crash', 'both')
+            else:
+                state = self.lib(n, 'node_state')
+                off = state != 'running' or not self.reachable(n)
+                if state == 'running' and off:
+                    # The cloud says running but nothing answers: the guest is powered off. Stop it
+                    # for the cloud first, so that start brings it up again.
+                    log(f'{n}: the cloud says running but it does not answer over SSH; stopping it first')
+                    self.lib(n, 'node_stop_cloud; wait_state stopped 600', timeout=900)
             if off:
                 log(f'{n}: powering on again to hand in its files')
                 try:
@@ -392,7 +407,9 @@ class Ops:
             if not self.dry and self.lib(n, 'node_state') != 'running':
                 self.failed('collect', n, 'off; its folder could not be copied')
                 continue
-            self.collect(n)
+            if not self.collect(n):
+                self.failed('collect', n, 'its run folder could not be copied: the node did not answer, or has '
+                                          'no folder for this run, so its results are missing from the report')
             job = (reports.get(n) or {}).get('job')
             if job not in (None, a.run_id):
                 log(f'{n}: now on job {job}; left on, not stopped')
