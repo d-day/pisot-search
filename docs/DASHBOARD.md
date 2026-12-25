@@ -221,7 +221,9 @@ The header's `Intro ↗` link opens it.
 * **Collection:** step 5 shows one box: the count and the current find on top, the model slots and buttons below.\
   A slot shows `? ? ?` until the replay reaches that model's first find, then stays lit.\
   Two spare `+` slots are left for future finds.\
+  The `◀` and `▶` buttons step one find at a time and pause the replay.\
   The project's scope rule (the squares past degree 37) is not a find, so steps 5 and 6 leave it out.
+* **Step 6:** the find that closes no grid square (the `L=1` column) is drawn as a column on the left of its mini-map.
 * **Next button:** on step 4 the first press starts the search; after that it moves on.
 * **Roots:** step 2 plots the roots of the trace −1 and trace −2 polynomials.\
   They are computed at build time from the recurrence in `docs/Pisot-family-conjecture.md` and checked against the recorded values.

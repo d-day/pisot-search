@@ -701,9 +701,14 @@ function montageMarkup() {
     '<div class="mbox" id="mBox"><div class="mtop"><div class="mcount"><b id="mN">0</b><small>squares closed without being searched</small></div>' +
     '<div class="mcap" id="mCap"></div></div>' +
     '<div class="mbot"><div class="mdexwrap"><div class="mdex" id="mDex"></div><div class="mdexcap" id="mDexCap"></div></div>' +
-    '<div class="mbtns"><button class="btn primary" id="mPlay" type="button">❚❚ Pause</button><button class="btn" id="mSkip" type="button">Skip to the end</button></div></div></div>';
+    '<div class="mbtns"><button class="btn" id="mPrev" type="button" aria-label="Previous find" title="Previous find">◀</button><button class="btn primary" id="mPlay" type="button">❚❚ Pause</button><button class="btn" id="mFwd" type="button" aria-label="Next find" title="Next find">▶</button><button class="btn" id="mSkip" type="button">Skip to the end</button></div></div></div>';
   state.seen = new Set();
   $('mPlay').onclick = montageToggle; $('mSkip').onclick = () => { stopAll(); setK(EVENTS.length); };
+  $('mPrev').onclick = () => montageStep(-1); $('mFwd').onclick = () => montageStep(1);
+}
+function montageStep(d) {            // one find back or forward; this pauses the replay
+  stopAll(); setK(state.k + d);
+  $('mPlay').textContent = state.k >= EVENTS.length ? '↻ Replay' : '▶ Play';
 }
 function montageToggle() {
   if (timers.length) { stopAll(); $('mPlay').textContent = '▶ Play'; return; }
@@ -741,19 +746,22 @@ function setK(k) {
   $('count').textContent = `${n} of ${SQUARES().length} squares closed · ${whole} of ${CELLS.size} cells gone entirely (✕)`;
  
   if (state.k >= EVENTS.length && $('mPlay')) { stopAll(); $('mPlay').textContent = '↻ Replay'; }
+  if ($('mPrev')) { $('mPrev').disabled = state.k <= 0; $('mFwd').disabled = state.k >= EVENTS.length; }
 }
 
 // ---- step 6: the detail, one card for each ----
 function miniMap(ev, color) {
-  const cw = 10, ch = 10, gap = 1; let s = '';
+  const cw = 10, ch = 10, gap = 1, col1 = !ev.grid_new_quadrants;     // a find with no square in the grid settles the L=1 column beside it
+  const ox = col1 ? cw + 6 : 0; let s = '';
+  if (col1) Ts.forEach((t, r) => { s += `<rect x="3" y="${3 + r * (ch + gap)}" width="${cw}" height="${ch}" rx="2" fill="${color}"/>`; });
   Ts.forEach((t, r) => Ls.forEach((L, c) => {
     const n = QUADS.filter(q => exists(t, q, L) && isNewOf(ev, t, q, L)).length;
     const total = QUADS.filter(q => exists(t, q, L)).length;
-    s += `<rect x="${3 + c * (cw + gap)}" y="${3 + r * (ch + gap)}" width="${cw}" height="${ch}" rx="2" ` +
+    s += `<rect x="${3 + ox + c * (cw + gap)}" y="${3 + r * (ch + gap)}" width="${cw}" height="${ch}" rx="2" ` +
          (n ? `fill="${color}" fill-opacity="${(0.3 + 0.7 * n / Math.max(1, total)).toFixed(2)}"` : 'fill="#1a2342"') + '/>';
   }));
-  const w = 6 + Ls.length * (cw + gap), h = 6 + Ts.length * (ch + gap);
-  return `<svg class="mini" viewBox="0 0 ${w} ${h}" role="img" aria-label="Where it closed squares: rows t=${GT0} to ${GT1}, columns L=${GL0} to ${GL1}">${s}</svg>`;
+  const w = 6 + ox + Ls.length * (cw + gap), h = 6 + Ts.length * (ch + gap);
+  return `<svg class="mini" viewBox="0 0 ${w} ${h}" role="img" aria-label="${col1 ? 'The whole L=1 column, on the left of the grid' : `Where it closed squares: rows t=${GT0} to ${GT1}, columns L=${GL0} to ${GL1}`}">${s}</svg>`;
 }
 function savingText(e) {
   const plain = e.plain || '';
@@ -782,7 +790,8 @@ function drawDetail() {
     const w = WHO[e.id], m = MODELS[w.m], n = e.grid_new_quadrants || 0, pct = Math.round(100 * n / total);
     h += `<article class="dcard" style="--m:${m.color}" title="${esc(SIMPLE[e.id].line)}"><div class="dh">${mchip(w.m)}<h3>${esc(SIMPLE[e.id].title)}</h3></div>` +
       `<div class="db">${miniMap(e, m.color)}<div class="facts">` +
-      `<div class="sz"><b>${n ? n + ' squares' : 'a column beside the grid'}</b>${n ? ` <span class="muted">(${pct}%)</span>` : ''}<div class="bar"><i style="width:${Math.max(n ? 2 : 0, pct)}%"></i></div></div>` +
+      (n ? `<div class="sz"><b>${n} squares</b> <span class="muted">(${pct}%)</span><div class="bar"><i style="width:${Math.max(2, pct)}%"></i></div></div>`
+         : `<div class="sz"><b>The whole <code>L=1</code> column</b><div class="muted">on its own, beside the ${total} squares</div></div>`) +
       `<div>${savingText(e)}</div><div title="${esc(STATUS_PLAIN[e.status])}">${chip(e.status)}</div>` +
       `</div></div></article>`;
   }
