@@ -8,6 +8,15 @@ It is the one place that says how many nodes each cloud has.
 Last looked at the clouds: `2026-12-25`.
 The state column is what a person saw on that day, not a live feed.
 
+## The Oracle rule
+
+You can have **either** the Oracle small group **or** the Oracle big node, **but not both**.
+* **Small group:** `oci-e5-ad1`, `oci-e3-ad2`, `oci-s3-ad1` (3 nodes).
+* **Big node:** `oci-big-1` (1 node).
+* **Why:** The trial credit fits one group at a time, because a stopped node still holds its share. Switch by deleting one group, then creating the other (docs/ORACLE.md, Small group and big node).
+* **Free nodes:** outside this rule, but each still has to fit inside the trial credit cap.
+* **Enforced:** `make check` fails if a node of the inactive group exists.
+
 ## The plan
 
 These counts are what the fleet is meant to be.
@@ -53,8 +62,7 @@ Active Oracle group: `small`.
 
 ## Oracle small group
 
-The small group and the big group are mutually exclusive.
-The trial credit fits one group at a time, because a stopped node still holds its share. Switch by deleting one group, then creating the other (docs/ORACLE.md, Small group and big node).
+Either this group or the big node, never both (see "The Oracle rule" above).
 
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
@@ -71,7 +79,7 @@ The trial credit fits one group at a time, because a stopped node still holds it
 
 ## Oracle big group
 
-One node, as much compute as the allowance fits. It cannot exist while the small group does.
+Either this node or the small group, never both (see "The Oracle rule" above). One node, as much compute as the allowance fits.
 
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|

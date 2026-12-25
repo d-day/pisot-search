@@ -226,6 +226,13 @@ def render(fleet):
            'It is the one place that says how many nodes each cloud has.\n',
            f"Last looked at the clouds: `{fleet['verified_on']}`.\n"
            'The state column is what a person saw on that day, not a live feed.\n',
+           '## The Oracle rule\n',
+           'You can have **either** the Oracle small group **or** the Oracle big node, **but not both**.\n'
+           '* **Small group:** ' + ', '.join(f"`{n['name']}`" for n in g('oracle-small')) + f" ({len(g('oracle-small'))} nodes).\n"
+           '* **Big node:** ' + ', '.join(f"`{n['name']}`" for n in g('oracle-big')) + f" ({len(g('oracle-big'))} node).\n"
+           '* **Why:** ' + ora['why_exclusive'] + '\n'
+           '* **Free nodes:** outside this rule, but each still has to fit inside the trial credit cap.\n'
+           '* **Enforced:** `make check` fails if a node of the inactive group exists.\n',
            '## The plan\n',
            'These counts are what the fleet is meant to be.\n'
            '`make check` fails if the nodes below, the cluster files or the dashboard disagree with them.\n',
@@ -240,9 +247,8 @@ def render(fleet):
     sections = [('Google', 'gcp'), ('AWS', 'aws'), ('Oracle small group', 'oracle-small'),
                 ('Oracle big group', 'oracle-big'), ('Oracle Always Free Arm', 'oracle-free'),
                 ('Oracle Always Free x86 micro', 'oracle-free-micro'), ('Local', 'local')]
-    intro = {'oracle-small': 'The small group and the big group are mutually exclusive.\n'
-                             + ora['why_exclusive'] + '\n',
-             'oracle-big': 'One node, as much compute as the allowance fits. It cannot exist while the small group does.\n',
+    intro = {'oracle-small': 'Either this group or the big node, never both (see "The Oracle rule" above).\n',
+             'oracle-big': 'Either this node or the small group, never both (see "The Oracle rule" above). One node, as much compute as the allowance fits.\n',
              'oracle-free': 'Always Free allowance: ' + f"{ora['free_allowance']['a1_ocpus']} OCPU and "
                             f"{ora['free_allowance']['a1_memory_gb']} GB of A1 in total.\n"
                             + ora['free_allowance']['source'] + '\n',

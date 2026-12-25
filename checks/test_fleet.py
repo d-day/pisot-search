@@ -85,6 +85,12 @@ class Fleet(unittest.TestCase):
         err, _ = broken(go)
         self.assertTrue(any('free micro' in e for e in err), err)
 
+    def test_page_states_the_oracle_rule(self):
+        text = cf.render(cf.load())
+        self.assertIn('either** the Oracle small group **or** the Oracle big node, **but not both', text)
+        for name in ('oci-e5-ad1', 'oci-e3-ad2', 'oci-s3-ad1', 'oci-big-1'):
+            self.assertIn(f'`{name}`', text.split('## The plan')[0])
+
     def test_stale_date_only_warns(self):
         err, warn = cf.problems(cf.load(), today=datetime.date(2027, 6, 1))
         self.assertEqual(err, [])
