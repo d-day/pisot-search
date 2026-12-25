@@ -67,6 +67,31 @@ Every `PISOT_*` line in a cluster file is written to the node's `node.env`
 (values must be plain: no spaces or quotes).\
 See `../node/node.env.example` for what each means.
 
+## Confirming a start without SSH (`START_WAIT=node`)
+
+`start.sh` normally confirms a start over SSH: wait for SSH, ask systemd, read the `[update]` line.\
+Each SSH call from WSL costs about 2.5 s, even when it works.
+
+With `START_WAIT=node`, `start.sh` instead waits for the node's own signal. It is off by default.
+
+* **The signal:** `run.sh` writes `s3://<status bucket>/up/<node>.json` once per boot.
+  It holds `boot_id`, `up_ts` and `commit`.
+  It is a background write with a 10 s limit, like the parked marker. `PISOT_UP_MARKER=0` in `node.env` turns it off.
+* **Fresh only:** the signal counts when `up_ts` is not older than this start command (minus `START_NODE_SKEW`, default 5 s).
+  A marker left by an earlier boot is ignored.
+* **Polling:** one `aws s3 cp` per `START_POLL` seconds, for at most `START_NODE_WAIT` seconds (default 90).
+  It replaces `wait_state`, `wait_ssh`, `wait_service` and `show_update_line`.
+* **Fallback:** with no `PISOT_STATUS_S3_URI`, no fresh signal in time, or a node that was already starting, `start.sh` warns and uses SSH as before.
+* **What it proves:** `run.sh` started on a boot after your command, at the commit shown.
+  It does not read the `[update]` line, and it does not prove the worker is healthy.
+* **Trace:** with `PISOT_START_TRACE`, the wait is recorded as `wait_node_signal`.
+
+```
+START_WAIT=node ./start.sh aws-east2
+```
+
+A node needs a code update before it writes the marker; until then the wait times out and falls back.
+
 ## One SSH connection per node (`SSH_REUSE`)
 
 The scripts make many SSH calls to a node (`wait_ssh`, `wait_service`, `show_update_line`, drains).\

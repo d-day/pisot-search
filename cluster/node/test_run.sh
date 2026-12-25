@@ -365,4 +365,24 @@ fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=w
 fresh; run_node PISOT_POST=off PISOT_WINDOW=4 PISOT_TEST_WINDOW=8 | grep -q 'exit=0' || fail "proof run with PISOT_TEST_WINDOW failed"
 grep -qx '8' "$STUB_ARGS_LOG" && fail "PISOT_TEST_WINDOW must not change proof work"
 
+# 12. Up marker: with a status bucket, one tiny object per boot tells the laptop (ops/start.sh,
+#     START_WAIT=node) that this boot is up. Written in the background; PISOT_UP_MARKER=0 turns it off.
+printf '#!/bin/sh\necho "$*" >> "$STUB_ARGS_LOG.aws"\ncat >> "$STUB_ARGS_LOG.awsbody"\n' > "$TMP/bin/aws"; chmod +x "$TMP/bin/aws"
+mkdir -p "$TMP/home/.local/bin"   # run.sh puts $HOME/.local/bin and /usr/local/bin first on PATH; a real aws
+cp "$TMP/bin/aws" "$TMP/home/.local/bin/aws"   # there (GitHub runners) must not beat the stub
+wait_up() { local i; for i in 1 2 3 4 5 6 7 8 9 10; do [ -s "$TMP/data/up_marked" ] && return 0; sleep 0.3; done; return 1; }
+up_clean() { rm -f "$STUB_ARGS_LOG.aws" "$STUB_ARGS_LOG.awsbody" "$TMP/data/up_marked"; }
+up_clean; run_node HOME="$TMP/home" PISOT_POST=off | grep -q 'exit=0' || fail "no status bucket: node did not finish"
+[ -e "$STUB_ARGS_LOG.aws" ] && fail "the up marker was written without PISOT_STATUS_S3_URI"
+up_clean; run_node HOME="$TMP/home" PISOT_POST=off PISOT_STATUS_S3_URI=s3://bkt/status_x.json | grep -q 'exit=0' || fail "up marker: node did not finish"
+wait_up || fail "the up marker was never recorded as written"
+grep -q 'cp - s3://bkt/up/test.json' "$STUB_ARGS_LOG.aws" || fail "the up marker went to the wrong object: $(cat "$STUB_ARGS_LOG.aws")"
+grep -q '"cluster":"test","boot_id":"[^"]*","up_ts":[0-9]*,"commit":"deadbee"' "$STUB_ARGS_LOG.awsbody" || fail "up marker body wrong: $(cat "$STUB_ARGS_LOG.awsbody")"
+grep -q '\[startup\] phase=up_marker sec=.* note=queued' "$TMP/run.log" || fail "missing [startup] up_marker marker"
+run_node HOME="$TMP/home" PISOT_POST=off PISOT_STATUS_S3_URI=s3://bkt/status_x.json | grep -q 'exit=0' || fail "up marker again: node did not finish"
+[ "$(wc -l < "$STUB_ARGS_LOG.aws")" = 1 ] || fail "the up marker was written twice for one boot"
+grep -q 'phase=up_marker sec=.* note=cached' "$TMP/run.log" || fail "a second start in one boot did not say cached"
+up_clean; run_node HOME="$TMP/home" PISOT_POST=off PISOT_STATUS_S3_URI=s3://bkt/status_x.json PISOT_UP_MARKER=0 | grep -q 'exit=0' || fail "marker off: node did not finish"
+[ -e "$STUB_ARGS_LOG.aws" ] && fail "PISOT_UP_MARKER=0 still wrote the marker"
+
 echo "test_run.sh: all passed"
