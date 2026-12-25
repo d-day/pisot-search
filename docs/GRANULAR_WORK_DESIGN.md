@@ -1,6 +1,6 @@
 # Granular Work: Split-at-Cursor and Shared Pieces
 
-Status: Part A is implemented, in a different shape than designed. Part B is a design only.
+Status: Part A is implemented, in a different shape than designed. Part B has its record layer built and measured; running work through it is still a design.
 Written 2026-12-21 from the t=12..13 run; this note was added afterwards.
 
 ## Update: what is on `main`
@@ -16,8 +16,27 @@ Written 2026-12-21 from the t=12..13 run; this note was added afterwards.
   There is no "keep cores fed" rule and no `PISOT_SPLIT_AFTER_RESUMES`.
 * **Section 2.6 is PR #261.**
   It adds the `split_at_cursor` shadow ledger event: parent hash, cursor length, split depth and child hashes.
-* **Part B (section 3) is not built.**
-  Sections 3 and 4 still describe the plan as written.
+* **Part B: the record layer is built, running work through it is not.**
+  `cluster/piece_store.py` (#263) reads and writes piece records safely.
+  `cluster/piece_store_dynamo.py` (#268) does the same in DynamoDB.
+  The test-run mirror and `cluster/audit_cell.py` (#266, #301) copy and check the records.
+  The mirror runs in test runs only; no search reads these records yet.
+* **The records live in DynamoDB, not S3.**
+  They are items in the table `pisot-pieces` (`us-east-1`), called inside Python over one open connection.
+  The `aws` command line is never used for records: on the nodes it started a program per call, about 9.7 s per piece.
+  Large data files may still go to S3 later; that is the one place the command line would be acceptable.
+* **Measured on a real run** (a laptop far from the table, two small cells, `piece-mirror-3` and `piece-mirror-4`):
+  the mirror cost the search under 0.1 s in total;
+  one writer took 0.54 s per record and finished about 80 s after the search;
+  four writers with one write per piece took about 0.19 s of writer time per record and kept up with the search.
+* **Measured on a node in the table's region** (`aws-east1`, job `dynamo-latency-1`, PR #307):
+  3.9 ms per write and 2.8 ms per read, with no throttling in 180 writes.
+  The laptop in Egypt needs about 190 ms per record, so most of that cost looks like distance (inferred, not separately measured).
+* **The table allows 25 writes per second for the whole fleet** (the always-free size), and no test has shown that this is enough.
+  The probe's 253 to 418 writes per second were short bursts on an idle table, not a sustained rate.
+  Section 3.0.1 says what is and is not known.
+  Sections 3.2, 3.3 and 3.7 below were written for S3 and are read with the notes in section 3.0.
+* **Sections 3 and 4 otherwise still describe the plan as written.**
   Re-check them against the current queue, leases and claim order before building.
 
 ## 1. Problem
@@ -144,7 +163,71 @@ Estimated size: about a day of work plus the parity run.
 
 ---
 
-## 3. Part B: Shared pieces through S3
+## 3. Part B: Shared pieces through S3 (stored in DynamoDB)
+
+This part lets any node run any open piece of any active cell.
+It matters because the run's end is then set by the largest piece, not the largest cell.
+
+### 3.0 What changed since this was written: DynamoDB, not S3
+
+This section explains how to read the S3 words below.
+The design is the same; only where the records live changed.
+
+* **An "S3 object" is now a table item.**
+  `pieces/<cell>/<rest>` is the item with `pk = pieces/<cell>` and `sk = <rest>`.
+  For a test run the `pk` is prefixed with `test-runs/<run id>/`, so runs with different ids never meet.
+* **`If-None-Match: *` is now a conditional put** (`attribute_not_exists(pk)`).
+  Exactly one writer wins, and the loser reads the winner back.
+* **A finished piece is one item.**
+  Its small data files are inside the record (record version 2, base64, each checked by sha256, size and line count).
+  A record over 400 KiB falls back to separate data items, and a data file too big for one item is marked `data_skipped` so the audit says "could not check".
+  Version 1 records (data in separate items) stay valid.
+* **Nodes cannot delete items.**
+  Records are write-once, so a test run's items stay in the table.
+* **Request volume is bounded by the table, not by price.**
+  The table allows 25 writes per second for the whole fleet, shared by every node.
+  With one write per finished piece that is about 25 finished pieces per second, if the limit holds over time (section 3.0.1).
+  The writers slow down when the table pushes back.
+
+### 3.0.1 Is 25 writes per second enough?
+
+This section says what we know about the table's limit and what we do not.
+It matters because a throttled table slows the mirror today and would slow the search itself once the search runs through it.
+The open question is issue #312.
+
+**Known**
+* The table `pisot-pieces` is set to 25 write units and 25 read units, the always-free amount.
+* A finished piece is one write of at most 1 KB, which costs one write unit.
+* Every node and every test run shares the one table.
+* From a node next to the table a write takes about 4 ms.
+
+**Measured, but not a sustained rate**
+* A probe of 60 writes finished in 0.24 s on one writer (253 per second) and 0.14 s on eight (418 per second).
+* An idle table may spend saved-up capacity, for a short time, above its set rate.
+* So these numbers show the code is fast, not that the table can carry that rate.
+
+**Not known**
+* The real piece rate of t=14 and t=15 cells on cloud nodes.
+* How many nodes write at once.
+* How long the table keeps giving more than 25 writes per second under a steady load.
+
+**A rough ceiling, not a measurement**
+* Pieces per second is at most about cores divided by piece timeout, if most pieces run to the timeout.
+* 5 nodes of 32 cores with a 120 s timeout: about 1.3 per second.
+* The same with a 20 s timeout: about 8 per second.
+* Pieces that finish early are shorter and more numerous, and roots records add writes, so the real rate can be higher.
+* The laptop test, with a 20 s timeout on small cells, made about 4.5 pieces per second.
+
+**What a throttled table does**
+* The mirror (test runs only): its writers slow down, then its queue fills, then records are dropped and counted.
+  The search stays correct, and the audit reports the cell as incomplete.
+* Running the search through the table (not built): the table would sit on the critical path, so throttling would slow the search itself.
+
+**How to settle it, in a later test**
+* Read the piece rate per node from the records of the t=13 runs and earlier test runs.
+* Run a sustained write test, for example `cluster/dynamo_latency.py --n 500`, on one node and then on several.
+  It drains the saved-up capacity and slows every other user of the table while it runs.
+* Then choose: keep 25 write units, raise them (it costs money), or batch writes.
 
 ### 3.1 Goal
 
