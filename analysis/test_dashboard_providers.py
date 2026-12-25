@@ -18,9 +18,12 @@ HTML = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
 
 
 def test_static_wiring():
-    # One switch per provider, all defaulting on.
-    for sw in ('swGcp', 'swAws', 'swOra', 'swLocal'):
+    # One switch per provider: GCP, AWS and LOCAL default on, the two Oracle boxes off.
+    for sw in ('swGcp', 'swAws', 'swLocal'):
         assert f'id="{sw}" checked' in HTML, sw
+    for sw in ('swOra', 'swOrb'):
+        assert f'id="{sw}">' in HTML, sw
+    assert "const DEFAULT_OFF = ['ora', 'orb'];" in HTML
     # Grid width follows the enabled count (boxes widen, no empty track).
     assert 'repeat(var(--svc-cols, 4), minmax(0, 1fr))' in HTML
     assert "setProperty('--svc-cols', Math.max(1, on.length))" in HTML

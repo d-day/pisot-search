@@ -52,14 +52,17 @@ def test_two_boxes_one_set_of_totals():
     assert not only_big['cards']['orb']['offline'], only_big['cards']['orb']
     assert only_big['cards']['orb']['Host'] == '1/1 up (24 vCPUs)'
     assert only_big['cards']['ora']['offline'], 'the big node is not counted in ORA-SMALL'
-    assert 'ORA-BIG: 1/1 up (24 vCPUs)' in only_big['status']['host']
-    assert 'ORA-SMALL' not in only_big['status']['host']
+    # Both boxes start off; each switches itself on once its own node is live, and stays on for the visit.
+    assert not nothing['switches']['ora']['pill'] and not nothing['switches']['orb']['pill'], nothing['switches']
+    assert only_small['switches']['ora']['pill'] and not only_small['switches']['orb']['pill'], only_small['switches']
+    assert only_big['switches']['orb']['pill'], only_big['switches']
+    assert only_big['status']['pills']['Orb'].endswith(' · 1/1 up (24 vCPUs)'), only_big['status']['pills']
+    assert only_big['status']['pills']['Ora'] == 'ORA-SMALL: offline · 0/3 up (0 vCPUs)', only_big['status']['pills']
     assert only_big['status']['orb'].startswith('ORA-BIG: LIVE')
-    assert 'ORA-BIG' not in only_small['status']['host']
 
-    # Together: both lines, and the page totals include both (1 + 3 M nodes/s, $0.5 + $1.5).
-    assert 'ORA-SMALL: 1/3 up' in both['status']['host']
-    assert 'ORA-BIG: 1/1 up' in both['status']['host']
+    # Together: both dots, and the page totals include both (1 + 3 M nodes/s, $0.5 + $1.5).
+    assert both['status']['pills']['Ora'].endswith(' · 1/3 up (8 vCPUs)'), both['status']['pills']
+    assert both['status']['pills']['Orb'].endswith(' · 1/1 up (24 vCPUs)'), both['status']['pills']
     assert both['cards']['orb']['Total'] == '$1.50' and both['cards']['ora']['Total'] == '$0.50', both['cards']
     assert both['kpi']['speed'] == '4.00M/s', both['kpi']
     # The work of the big node is listed with the Oracle tag.

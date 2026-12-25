@@ -74,18 +74,20 @@ def test_every_visible_node_has_a_marker_on_every_row():
     # a run on aws-east1 alone, while the other nodes are live too (here: all as the same run's feeds)
     alone = dict(_step(proof, aws=('AWS-E1',), gcp=False))
     pages = tr.render(
-        alone,                                                              # no Oracle config known: both groups
-        dict(alone, oraconfig={'group': 'small', 'nodes': [], 'updated_ts': NOW // 1000}),
-        dict(alone, oraconfig={'group': 'big', 'nodes': [], 'updated_ts': NOW // 1000}),
+        alone,                                                              # the Oracle boxes start off
+        dict(alone, enable=['orb']),                                        # the big node's box switched on
+        dict(alone, enable=['ora']),                                        # and the small group's: all nine
         dict(alone, disable=['ora', 'orb', 'local']),
         dict(alone, disable=['gcp']))
     if pages is None:
         return
-    unknown, small, big, no_ora, no_gcp = pages
+    default, big, every, no_ora, no_gcp = pages
     row = lambda page: _marker_rows(page)[0]  # noqa: E731
-    # GCP, AWS-E1/E2/W2, LOCAL and the four Oracle nodes; only AWS-E1 is working for the row.
-    assert (row(unknown)['markers'], row(unknown)['lit']) == (9, 1), row(unknown)
-    assert row(small)['markers'] == 8 and row(big)['markers'] == 6      # the other Oracle box is off
+    # GCP, AWS-E1/E2/W2 and LOCAL; only AWS-E1 is working for the row.
+    assert (row(default)['markers'], row(default)['lit']) == (5, 1), row(default)
+    assert row(big)['markers'] == 6                                     # plus ORA-BIG
+    # GCP, AWS-E1/E2/W2, LOCAL and the four Oracle nodes.
+    assert (row(every)['markers'], row(every)['lit']) == (9, 1), row(every)
     assert row(no_ora)['markers'] == 4 and row(no_ora)['lit'] == 1      # switched-off boxes lose theirs
     assert row(no_gcp)['slots'] == ['+AWS-E1', '-AWS-E2', '-AWS-W2'], row(no_gcp)['slots']  # a box switched off loses its marker
 

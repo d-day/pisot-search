@@ -162,11 +162,11 @@ Each way is a group of nodes with its own settings file.
   It reads `{"group": "small" | "big" | "none" | "both", "nodes": [...], "updated_ts": N}` and is made from the generated cluster files, so it says what exists now.\
   Any group other than `big` counts as small.\
   `go` writes it on every way out, including a stop part-way.\
-  A failed write only warns, and the dashboard then keeps its last hint.\
+  A failed write only warns.\
   It holds node names and a time, nothing else.
-* **What the dashboard does with it:** it labels the group in use ("Oracle config: ORA-BIG") and switches the other box off, for that visit only.\
-  `none` and `both` switch nothing off (`both` shows a warning label, because the allowance fits one group).\
-  A box you switch on by hand stays on, and a group that is running is never hidden, whatever the file says.
+* **What the dashboard does with it:** nothing any more.\
+  Both Oracle boxes start off on every visit, and a box switches itself on once one of its nodes runs ([DASHBOARD.md](DASHBOARD.md), "Provider switches").\
+  The file is still written, for scripts and people who want to know which group exists.
 
 ### `oracle-small-3`
 

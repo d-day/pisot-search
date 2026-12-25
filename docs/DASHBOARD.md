@@ -8,9 +8,10 @@ This page explains the parts that decide what is shown for each cloud provider, 
 A pill is a small rounded label.\
 The dashboard has two kinds, and both belong to a provider.
 
-* **Status pill:** one per provider, five across on a row under the header (GCP, AWS, ORA-SMALL, ORA-BIG, LOCAL), such as `ORA-SMALL: LIVE · 12s`.\
-  A dot shows whether the provider's feed is live.\
-  LOCAL always stands and reads `LOCAL: Offline` while the PC is idle; only its switch hides it.
+* **Status pill:** one per provider, drawn as a small ringed initial in the orchestrator bar at the top right: `G`, `A`, `OS` (ORA-SMALL), `OB` (ORA-BIG) and `L` (LOCAL).\
+  Its corner dot shows whether the provider's feed is live.\
+  Hovering it shows the full status, such as `AWS: live · feed 0s old · 1/3 up (32 vCPUs)`.\
+  LOCAL always stands and reads offline while the PC is idle; only its switch hides it.
 * **Node pill:** one per machine inside the provider's card, such as `E5 4c 100%` (name, vCPUs, CPU use).\
   A machine reads `off` until it publishes.
   Every provider has one, LOCAL included (`PC off` until the PC publishes).
@@ -63,10 +64,12 @@ The node pills sit inside the card, so they go with it.
 
 * **Saved on this device:** the choice is kept in the browser's `localStorage`.
 * **One visit only:** `?disable=ora,aws` hides those providers for that visit and saves nothing.
-* **Totals still count:** the totals, the sparkline, the heat map and its work marks include every provider, switched on or not.
-* **Oracle config:** the page reads `status_oci_config.json` (written by `oci_burst.sh`, see [ORACLE.md](ORACLE.md)).\
-  It labels the Oracle group in use (`Oracle config: ORA-BIG`) and switches the other Oracle box off for that visit, without saving it.\
-  Switch that box on by hand to see it anyway.
+* **Totals still count:** the totals, the heat map and its work marks include every provider, switched on or not.\
+  The sparkline draws the nodes of the providers switched on.
+* **Oracle starts off:** the ORA-SMALL and ORA-BIG switches are off whenever the page opens, because usually neither group runs.\
+  A box switches itself on, with no banner, once one of its nodes runs, and stays on for the visit.\
+  Switching one on by hand also keeps it on for the visit.\
+  This default is never saved; only your own switch changes are.
 
 ## Running compute is never hidden
 
@@ -74,14 +77,41 @@ A machine that is up costs money whether or not anyone is looking at it.\
 So the page does not let a running provider stay hidden.
 
 * **What happens:** if a provider is switched off while it is running, the page switches it back on.\
-  A red banner names the provider and says why.\
-  The banner stays until you press Dismiss.
+  If you switched it off by hand during this visit, a red banner names the provider and says why, and stays until you press Dismiss.\
+  A provider that was off from the start (the Oracle boxes, or a choice saved on an earlier visit) comes back on quietly.
 * **What counts as running:** a live feed, or a node that a fresh orchestrator file lists as `running` ([ORCHESTRATOR.md](ORCHESTRATOR.md)).\
   A stale feed or an old orchestrator file does not count.
 * **When a switch works again:** once the provider has stopped, switching it off sticks.
 * **Where it lives:** `unhideRunningProviders` in `docs/dashboard.html`, called on every render.
 
 If you add anything per provider (a card, pill, marker or list), either leave it out of the switches or cover it in `unhideRunningProviders` and in `analysis/test_dashboard_hidden.py`.
+
+## The header and the orchestrator bar
+
+The header holds the page title, the view tabs, the heartbeat and, filling the rest of the row, the orchestrator bar.\
+The orchestrator is the small always-on machine whose watchdog restarts preempted nodes ([ORCHESTRATOR.md](ORCHESTRATOR.md)).
+
+* **The bar's line:** only what needs a look: nodes up (`1/6 up`), parked nodes, alerts, a watchdog that is not running, and a feed that has gone old.\
+  The orchestrator's own name, shape and last check are in the bar's tooltip and at the top of the Nodes list.\
+  Spend is not repeated there: the cost card above the provider boxes has it.
+* **Provider dots:** the status pills, one per provider switched on (see Pills above).
+* **Nodes:** opens a list under the header with one row per node the orchestrator lists.\
+  A row shows the node's state and, from its own feed when it has one, its CPU, cost per hour and current task, then why it is parked.\
+  A stopped, parked node with a cluster file gets a button that copies its `start.sh` command.
+* **Jump:** each row whose provider box is shown has a `→ card` button.\
+  It scrolls to that box and flashes the node's pill there.
+* **Refresh:** fetches `status_orchestrator.json` again at once.
+
+## Node activity sparkline
+
+The sparkline draws one line per node over its last 60 samples.\
+It shows CPU use by default; the `Throughput` button switches it to nodes searched per second.
+
+* **Legend:** every node of each provider switched on, by machine name, such as `aws-east1 96%`.\
+  A node that is not live reads `off`; one that is live but neither searching nor busy reads `idle`.\
+  A node busy with work the harness did not start reads `unmanaged`.
+* **Saved on this device:** the choice of CPU or throughput is kept in `localStorage`.
+* **Where the samples come from:** each feed's `history`, which `watch_status.py` writes with `ts`, `nps` and `cpu`.
 
 ## One row for every t
 
@@ -101,10 +131,12 @@ The proof's rows and each test run's rows are drawn by the same function, so a c
 The simulator plays each kind of test run on the dashboard from made-up data.\
 You can watch the page do its work without starting a machine.
 
-The buttons are always on the page, but the `Simulator` switch next to them starts off.\
-While it is off the buttons are greyed out and the page shows the real fleet, as before.
+Its bar sits under the coverage heat map: the `Simulator` switch, a menu of the nine kinds of run, a speed menu, a `failure` switch, then `Play`, `Pause` and `Reset`.\
+The switch starts off; while it is off the controls are greyed out and the page shows the real fleet.
 
-![The simulator panel with its switch off: the buttons are greyed out](assets/dashboard-simulator-off.png)
+![The simulator panel with its switch off: the controls are greyed out](assets/dashboard-simulator-off.png)
+
+The screenshots in this section were taken before the simulator bar became a menu and moved under the heat map.
 
 Turning the switch on stops the page reading any feed.\
 A yellow `SIMULATED` banner shows the whole time, so a screenshot cannot be taken for a real run.
@@ -120,8 +152,8 @@ A simulated self-test that fails: one cell turns red, and the machine is parked.
 
 * **Switch:** `Simulator`, off until you turn it on.\
   Nothing below works while it is off.
-* **Buttons:** nine, one for each kind of test run.\
-  Each plays a run from start to end and draws it with the page's own code.
+* **Menu and Play:** the menu lists the nine kinds of test run; `Play` plays the one picked, from start to end, and draws it with the page's own code.\
+  While a run plays, `Play` reads `Replay` and starts it again.
 * **Search:** a plain test of the whole t=11 row on three machines that share one list of cells, with a 2 s split timer (the box is labelled `Test`).
 * **Smoke:** the whole t=9 row on one worker, about a minute of work.
 * **Benchmark:** four of the largest cells on eight workers.
@@ -131,7 +163,7 @@ A simulated self-test that fails: one cell turns red, and the machine is parked.
 * **Program:** a five-step gate program: build, search t=8, one parity cell, checksums, sanitizers.
 * **Watched:** a long program started by hand, watched from outside: time, CPU, memory and progress, with no cells.
 * **Self-test:** the power-on self-test of a machine, over t=8 and t=9, shown in slow motion.
-* **Show a failure:** a tick box.\
+* **Failure:** a switch.\
   With it on, each run ends badly in its own way: a failed certificate group, an undecided candidate, a failed step, a program that exits with code 3, or a self-test cell that disagrees.
 * **Speed, Pause, Reset:** speed is ×0.5 to ×4 on top of each run's own pace; Pause freezes the run; Reset empties the page.
 
@@ -152,7 +184,7 @@ Sizes come from `docs/SMOKE_TESTS.md` where it has them: about 150,000 nodes a s
 
 ### How it is built
 
-* **`docs/dashboard_sim.js`:** builds the feeds, the switch and the buttons.\
+* **`docs/dashboard_sim.js`:** builds the feeds and the bar: the switch, the menu and the buttons.\
   The page loads it on every visit, but it does nothing until the switch is on.
 * **`docs/dashboard.html`:** about 40 lines, mostly styles: the switch, a place for the buttons, and a `simTick` that sets the feeds in place of the network poll while the switch is on.
 * **Reads and sends nothing:** it does no `fetch`, opens no socket and touches no browser storage.
@@ -161,7 +193,9 @@ Sizes come from `docs/SMOKE_TESTS.md` where it has them: about 150,000 nodes a s
 ## Checks
 
 * **Simulator:** `python3 analysis/test_dashboard_sim.py` (also run by `make test-scripts`).\
-  It checks the cells and feed keys against `watch_status.py`, draws all nine buttons with and without a failure through the real page, and checks that the switch starts off, greys the buttons out and gives no feed until it is on.
+  It checks the cells and feed keys against `watch_status.py`, draws all nine kinds of run with and without a failure through the real page, and checks that the switch starts off, greys the controls out and gives no feed until it is on.
 * **Safety rule:** `python3 analysis/test_dashboard_hidden.py` (also run by `make test-scripts`).
 * **Row marks:** `python3 analysis/test_dashboard_markers.py`.
 * **Switch wiring:** `python3 analysis/test_dashboard_providers.py`.
+* **Oracle starts off:** `python3 analysis/test_dashboard_oradefault.py`.
+* **Orchestrator bar and Nodes list:** `python3 analysis/test_dashboard_orchbar.py`.

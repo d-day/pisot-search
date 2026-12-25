@@ -51,24 +51,32 @@ def test_expand_rows_come_from_the_feed_only():
         return
     closed, opened, again, reclosed = pages
 
-    # Collapsed: the one line, exactly as before, with the buttons beside it.
+    # Collapsed: one short line, nodes up and parked, with the buttons beside it. The host, its watchdog,
+    # its last check and the spend are not on it: the first three are in the tooltip, spend is on the cost card.
     assert closed['orch']['cls'] == ['live'], closed['orch']
     assert not closed['orch']['nodesShown'] and closed['orch']['expandAria'] == 'false'
     assert closed['orch']['expandText'] == 'Nodes ▾' and not closed['orch']['expandDisabled']
-    for bit in ('oci-free-a1', 'watchdog <b>running</b>', 'nodes <b>2</b> up / 6', '3 parked'):
-        assert bit in closed['orch']['html'], (bit, closed['orch']['html'])
+    assert closed['orch']['html'].startswith('<span class="dot live"></span> <b>2/6 up</b> · '), closed['orch']['html']
+    assert '>3 parked</span>' in closed['orch']['html'], closed['orch']['html']
+    for gone in ('oci-free-a1', 'watchdog', 'last check', 'spend', '$'):
+        assert gone not in closed['orch']['html'], (gone, closed['orch']['html'])
+    assert closed['orch']['title'].startswith(
+        'Orchestrator oci-free-a1 (VM.Standard.A1.Flex 2c/12GB) · watchdog running · last check 30s ago\n'), closed['orch']['title']
 
     # Expanded: one row per feed node, provider tag, state and parked reason.
     rows = opened['orch']['nodes']
     assert opened['orch']['nodesShown'] and opened['orch']['expandAria'] == 'true'
     assert opened['orch']['expandText'] == 'Nodes ▴'
+    # The list opens with who the orchestrator is.
+    assert rows.startswith('<div class="orch-head">Orchestrator <b>oci-free-a1</b>'), rows
+    assert 'watchdog <b>running</b> · last check <b>30s ago</b>' in rows, rows
     for name in ('gcs-cent1', 'aws-east1', 'aws-east2', 'oci-e5-ad1', 'oci-e3-ad2', 'local-pc'):
         assert name in rows, (name, rows)
     # Nothing from the fleet plan leaks in: no big node beside the small group.
     assert 'oci-big-1' not in rows and 'oci-s3-ad1' not in rows, rows
     assert 'ORA-SMALL' in rows and 'watch-only' in rows, rows
     assert 'parked: stopped by stop.sh' in rows and 'parked: created held' in rows, rows
-    assert 'not parked' in rows, rows
+    assert rows.count('parked: ') == 3, rows  # only the parked nodes say so
 
     # Copy buttons only where the command runs as pasted, cluster file and all.
     assert 'data-copy="bash cluster/ops/start.sh gcp-central"' in rows, rows
@@ -77,9 +85,15 @@ def test_expand_rows_come_from_the_feed_only():
     assert 'start.sh oci-e5-ad1' not in rows and 'no cluster file' in rows, rows
     assert rows.count('orch-copy') == 2, rows  # running and unparked nodes get none
     assert 'ops/stop.sh' not in rows and 'ops/release.sh' not in rows, rows
+    # Every row whose provider box is shown can jump to it.
+    for name, card in (('gcs-cent1', 'cardGcp'), ('aws-east2', 'cardAws'), ('oci-e3-ad2', 'cardOra'), ('local-pc', 'cardLocal')):
+        assert f'data-jump="{name}" data-card="{card}"' in rows, (name, rows)
+    assert rows.count('orch-jump') == 6, rows
 
     # The expansion survives the next render, and the button closes it again.
-    assert again['orch']['nodesShown'] and again['orch']['nodes'] == rows, again['orch']
+    body = lambda r: r.split('</div>', 1)[1]  # noqa: E731  the rows, after the head (its "last check" ticks)
+    assert again['orch']['nodesShown'] and body(again['orch']['nodes']) == body(rows), again['orch']
+    assert 'last check <b>31s ago</b>' in again['orch']['nodes'], again['orch']['nodes']
     assert not reclosed['orch']['nodesShown'] and reclosed['orch']['expandAria'] == 'false'
     print('[ok] expand: feed rows only, parked reasons, copy only with a cluster file; '
           'survives re-render, closes again')
@@ -100,19 +114,49 @@ def test_provider_switches_hide_rows():
     assert 'oci-big-1' not in rows, rows
     assert '3 nodes hidden by the provider switches' in rows, rows
     assert 'gcs-cent1' in rows and 'aws-east1' in rows, rows
+    assert 'data-card="cardOra"' not in rows and 'data-card="cardOrb"' not in rows, 'no jump to a hidden box'
 
-    # The Oracle config switches the other group off; its rows stay hidden too,
-    # even if a stale feed still lists the big node.
+    # The Oracle boxes start off, so stopped Oracle nodes are hidden with no switch touched;
+    # switching the small group on by hand shows its rows and keeps the big node hidden.
     pages = tr.render(
-        {'now': NOW, 'orch': _orch(stopped + [big]),
-         'oraconfig': {'group': 'small', 'nodes': ['oci-e5-ad1'], 'updated_ts': NOW // 1000},
-         'orchClick': 'expand'})
+        {'now': NOW, 'orch': _orch(stopped + [big]), 'orchClick': 'expand'},
+        {'now': NOW, 'orch': _orch(stopped + [big]), 'enable': ['ora']})
     if pages is None:
         return
     rows = pages[0]['orch']['nodes']
+    assert 'oci-e5-ad1' not in rows and 'oci-big-1' not in rows, rows
+    assert '3 nodes hidden by the provider switches' in rows, rows
+    rows = pages[1]['orch']['nodes']
     assert 'oci-e5-ad1' in rows and 'oci-big-1' not in rows, rows
     assert '1 node hidden by the provider switches' in rows, rows
-    print('[ok] provider switches and the Oracle config hide their rows in the expansion')
+    print('[ok] provider switches, and the Oracle boxes starting off, hide their rows in the expansion')
+
+
+def _live(**extra):
+    base = {'updated_ms': NOW - 2000, 'updated_ts': (NOW - 2000) // 1000,
+            'publish_interval_sec': 1, 'publish_period_sec': 1, 'vcpus': 32,
+            'current_nps': 2e6, 'active_nodes': 3, 'cum_usd': 1.5, 'cpu_pct': 87.4, 'hourly_usd': 0.54,
+            'completed_tasks': 1, 'session_completed': 0, 'surv_done': 0, 'surv_active': 0,
+            'dead_pisots': 0, 'valid_pisots': 0,
+            'active_tasks': [{'label': 'A11 d0 L4', 'case': 'A', 't': 11, 'delta': 0, 'L': 4,
+                              'pct': 40, 'done': 4, 'total': 10, 'nodes': 1000}]}
+    base.update(extra)
+    return base
+
+
+def test_rows_show_what_the_node_is_doing():
+    """A node with a live feed shows its CPU, its cost per hour and its task; one without shows none of it."""
+    pages = tr.render({'now': NOW, 'orch': _orch(), 'aws': {'AWS-E2': _live()}, 'orchClick': 'expand'})
+    if pages is None:
+        return
+    rows = pages[0]['orch']['nodes']
+    east2 = rows.split('<span class="orch-name">aws-east2</span>')[1].split('</div>')[0]
+    assert '<b style="width:87%"></b></i>87% of 32c</span>' in east2, east2
+    assert '$0.54/h' in east2 and '>A11 d0 L4</span>' in east2, east2
+    assert '<span class="dot live"></span> running' in east2, east2
+    west = rows.split('<span class="orch-name">gcs-cent1</span>')[1].split('</div>')[0]
+    assert 'orch-cpu' not in west and '/h' not in west, west
+    print('[ok] Nodes rows: CPU, cost per hour and task from the node\'s own feed')
 
 
 def test_states_and_refresh():
@@ -125,7 +169,7 @@ def test_states_and_refresh():
         return
     unset, stale, alert, refreshed = pages
 
-    assert unset['orch']['html'].startswith('not set up'), unset['orch']
+    assert unset['orch']['html'] == '<span class="dot"></span> watchdog not set up', unset['orch']
     assert unset['orch']['cls'] == [] and not unset['orch']['nodesShown']
     assert unset['orch']['expandDisabled'], 'nothing to expand without a feed'
     assert not unset['orch']['refreshDisabled'], 'refresh stays live to retry the fetch'
@@ -133,6 +177,10 @@ def test_states_and_refresh():
     assert stale['orch']['cls'] == ['stale'] and 'feed 1.00h old' in stale['orch']['html'], stale['orch']
     assert alert['orch']['cls'] == ['alert'] and '1 alert' in alert['orch']['html'], alert['orch']
     assert 'aws-east1: 3 failed starts' in alert['orch']['html'], 'alert text is in the tooltip'
+    # A watchdog that is not running is said on the bar itself: nothing restarts preempted nodes.
+    halted = tr.render({'now': NOW, 'orch': _orch(watchdog={'state': 'stopped', 'last_check_ts': NOW // 1000 - 30})})
+    assert 'orch-alert' in halted[0]['orch']['html'] and 'watchdog stopped' in halted[0]['orch']['html'], halted[0]['orch']
+    assert 'watchdog' not in alert['orch']['html'], 'a running watchdog is not mentioned on the bar'
 
     assert any(u.endswith('/status_orchestrator.json') for u in refreshed['orch']['fetches']), \
         refreshed['orch']['fetches']
@@ -142,5 +190,6 @@ def test_states_and_refresh():
 if __name__ == '__main__':
     test_expand_rows_come_from_the_feed_only()
     test_provider_switches_hide_rows()
+    test_rows_show_what_the_node_is_doing()
     test_states_and_refresh()
     print('all orchestrator bar checks passed')

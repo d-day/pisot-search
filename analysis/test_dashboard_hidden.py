@@ -105,7 +105,7 @@ def test_only_the_running_one_comes_back():
     assert _shown(page, 'aws') == (False, False, False) and _shown(page, 'ora') == (False, False, False)
     assert json.loads(page['stored'][STORE]) == ['aws', 'ora'], page['stored']
     assert 'AWS' not in page['warn']['html'] and 'ORA' not in page['warn']['html']
-    assert 'GCP: ' in page['status']['host'] and 'AWS:' not in page['status']['host'], page['status']
+    assert page['status']['pills']['Gcp'].startswith('GCP: live · '), page['status']
     print('[ok] only the running provider comes back; the idle ones stay hidden')
 
 

@@ -3,8 +3,11 @@
 //   node -e "$(cat dashboard_page.js)" < {"html": <the page>,
 //     "steps": [{"now": ms, "gcp": feed, "aws": {tag: feed}, "local": feed,
 //     "hover": run id, "notes": test_notes.json, "pulse": feed,
-//     "ora": {tag: feed}, "orch": status_orchestrator.json, "oraconfig": status_oci_config.json,
+//     "ora": {tag: feed}, "orch": status_orchestrator.json,
 //     "disable": [provider keys the user switches off before this render],
+//     "enable": [provider keys the user switches on before this render],
+//     "saved": [provider keys off as if saved on an earlier visit, not switched by hand],
+//     "spark": "cpu" or "nps" to pick what the sparkline shows (default cpu),
 //     "orchClick": "expand" or "refresh" to press that orchestrator-bar button after this render,
 //     "proposed": true to press the Proposed exclusions toggle before this render}, ...]}
 // hover: the mouse goes onto that run's about button after the render
@@ -45,7 +48,7 @@ const document = { hidden: true, body: Object.assign(el('body'), { getBoundingCl
 const fetchLog = [];  // every URL the page fetched, per step
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, withPulse, fmtShort, disabledProviders, setOracleConfig, setProposedExclusions };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, withPulse, fmtShort, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate,
   async url => { fetchLog.push(String(url)); return { ok: false }; },
@@ -57,8 +60,10 @@ for (const step of steps) {
   for (const k of Object.keys(stored)) delete stored[k];  // stored: this step's writes only
   page.setTestNotes(step.notes);
   page.setProposedExclusions(!!step.proposed, false);  // the toggle's state before this render, off unless asked
-  if ('oraconfig' in step) page.setOracleConfig(step.oraconfig);  // the status_oci_config.json the poll would fetch
-  for (const k of step.disable || []) page.disabledProviders.add(k);  // as the switch's change handler does
+  for (const k of step.saved || []) page.disabledProviders.add(k);  // off from an earlier visit
+  for (const k of step.disable || []) page.setUserSwitch(k, false);  // as the switch's change handler does
+  for (const k of step.enable || []) page.setUserSwitch(k, true);
+  if (step.spark) page.setSparkMode(step.spark, false);
   if (step.pulse) step.gcp = page.withPulse(step.gcp, step.pulse);
   const aws = page.DEFAULT_AWS_LIST.map(x => ({ tag: x.tag, data: (step.aws || {})[x.tag] || null }));
   const ora = page.DEFAULT_ORA_LIST.map(x => ({ tag: x.tag, data: (step.ora || {})[x.tag] || null }));
@@ -102,18 +107,17 @@ for (const step of steps) {
     eta: { rows: el('etaRows').innerHTML, table: el('bEtaBody').innerHTML,
       t12: ['bT12Wall', 'bT12Sub', 'bT12Core', 'bT12Cost'].map(i => el(i).textContent), foot: el('etaFoot').innerHTML },
     switches: Object.fromEntries(['gcp', 'aws', 'ora', 'orb', 'local'].map(k => [k, {
-      on: !page.disabledProviders.has(k),
+      on: !page.disabledProviders.has(k) && !el('card' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden'),
       card: !el('card' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden'),
       pill: !el('pill' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden') }])),
-    oraConfig: { text: el('oraConfig').textContent, title: el('oraConfig').title, shown: !el('oraConfig').classList.contains('hidden') },
     warn: { cls: el('hiddenWarn').className, html: el('hiddenWarn').innerHTML },
     stored: { ...stored },
-    local: Object.fromEntries(['cardLocal', 'pillLocal', 'legLocalItem', 'heatLegLocal']
+    local: Object.fromEntries(['cardLocal', 'pillLocal', 'heatLegLocal']
       .map(i => [i, !el(i).classList.contains('hidden')])),
     localCard: Object.fromEntries(['Host', 'Nps', 'Cost', 'Elapsed', 'NodesRow'].map(k =>
       [k, el('local' + k)[k === 'NodesRow' ? 'innerHTML' : 'textContent']])),
-    status: { local: el('statusLocal').textContent, host: el('hostLine').textContent,
-      ora: el('statusOra').textContent, orb: el('statusOrb').textContent },
+    status: { local: el('statusLocal').textContent, ora: el('statusOra').textContent, orb: el('statusOrb').textContent,
+      pills: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Orb', 'Local'].map(k => [k, el('pill' + k).title])) },
     cards: Object.fromEntries(['gcp', 'aws', 'ora', 'orb', 'local'].map(p => [p, Object.fromEntries(
       ['Host', 'Work', 'WorkSub', 'Cost', 'Elapsed', 'Idle', 'Total', 'TotalHours', 'NodesRow'].map(k => [k,
         k === 'NodesRow' ? el(p + k).innerHTML : el(p + k).textContent]).concat(
@@ -125,7 +129,7 @@ for (const step of steps) {
       expandAria: el('orchExpand').getAttribute('aria-expanded'),
       refreshDisabled: !!el('orchRefresh').disabled, fetches: [...fetchLog] },
     short: (step.short || []).map(page.fmtShort),
-    leg: ['legGcp', 'legAws', 'legLocal'].map(i => el(i).textContent),
+    leg: [...el('sparkLeg').innerHTML.matchAll(/class="leg-txt"[^>]*>([^<]*)</g)].map(m => m[1]),
     spark: el('spark').innerHTML, bench: ['bVcpus', 'bRatePerCore', 'bFleetMeta', 'eSpeed', 'eBurn']
       .map(i => el(i).textContent + el(i).innerHTML),
     tip: el('heatTooltip').style.opacity ? el('heatTooltip').innerHTML : '',
