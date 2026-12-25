@@ -34,6 +34,7 @@ These words have ordinary mathematical or engineering meanings here:
 - **Start here:** [README.md](README.md) for the problem, what is proven and what is open.
 - **Code:** `muse-resume/pipeline/`.
 - **Cluster scripts:** `cluster/`.
+- **Which nodes exist:** [docs/FLEET.md](docs/FLEET.md), made from `docs/fleet.json`. Change `docs/fleet.json` in the same pull request that deploys, resizes or deletes a node; `make check` enforces it.
 - **Tests:** `analysis/`, `cluster/` and `checks/`. Run them all with `make test`.
 - **Removed code:** dead search generations, the legacy cluster scripts, the fleet control panel, the System Atlas and `docs/archive/` were removed in the dead-code cleanup. Their last copies are in git tag `archive-2026-12`.
 - **Fleet direction:** granular work sharing, fast git updates and proof/speculative mode switching are in [docs/NIMBLE_FLEET_CLEANUP.md](docs/NIMBLE_FLEET_CLEANUP.md). A node's mode is `PISOT_MODE` in its `node.env`, changed only while it is drained.
