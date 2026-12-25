@@ -252,13 +252,19 @@ node_start() {
   _CACHED_NODE_IP=""
   case "$PROVIDER" in
     aws) # A spot machine stopped a moment ago cannot be started until its request has settled
-         # (IncorrectSpotRequestState); try again for up to five minutes.
+         # (IncorrectSpotRequestState); try again every SPOT_RETRY_SEC seconds (default 5) for up to
+         # five minutes in all, so the node starts soon after the request settles.
          cache_node_id
-         local i out
-         for i in 1 2 3 4 5 6 7 8 9 10; do
+         local i out n gap="${SPOT_RETRY_SEC:-5}"
+         case "$gap" in ''|*[!0-9]*|0) gap=5 ;; esac
+         n=$(( (300 + gap - 1) / gap + 1 ))
+         for ((i = 1; i <= n; i++)); do
            out="$(run aws_cli ec2 start-instances --instance-ids "$(aws_id)" 2>&1 >/dev/null)" && return 0
            case "$out" in
-             *IncorrectSpotRequestState*) warn "$CLUSTER: spot request not ready to start yet (try $i of 10); waiting 30 s"; sleep 30 ;;
+             *IncorrectSpotRequestState*)
+               [ "$i" -lt "$n" ] || break
+               [ $(( (i - 1) % 6 )) -ne 0 ] || warn "$CLUSTER: spot request not ready to start yet (try $i of $n); trying again every $gap s, for up to 5 minutes"
+               sleep "$gap" ;;
              *) echo "$out" >&2; return 1 ;;
            esac
          done

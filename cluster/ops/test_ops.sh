@@ -19,7 +19,10 @@ case "\$*" in
   *"get-parameter"*) echo ami-test ;;
   *"describe-spot-price-history"*) echo "0.40 us-east-1a" ;;
   *"run-instances"*) echo running > "$T/state"; echo i-test ;;
-  *"start-instances"*) echo running > "$T/state" ;;
+  *"start-instances"*) n=\$(cat "$T/spot_fails" 2>/dev/null || echo 0)
+     if [ "\$n" -gt 0 ]; then echo \$((n-1)) > "$T/spot_fails"
+       echo "An error occurred (IncorrectSpotRequestState) when calling the StartInstances operation" >&2; exit 254; fi
+     echo running > "$T/state" ;;
   *"stop-instances"*) echo stopped > "$T/state" ;;
   *"terminate-instances"*) echo none > "$T/state" ;;
   *"describe-instances"*"--filters"*"State.Name"*) [ "\$(st)" = none ] || st ;;
@@ -113,7 +116,7 @@ cat > "$T/bin/journalctl" <<STUB
 echo "[update] up to date at abc1234"
 STUB
 echo none > "$T/lstate"
-printf '#!/bin/bash\nexit 0\n' > "$T/bin/sleep"
+printf '#!/bin/bash\necho "sleep $*" >> "%s"\nexit 0\n' "$LOG" > "$T/bin/sleep"
 chmod +x "$T/bin/"*
 
 cat > "$T/ops/clusters/t-aws.env" <<EOF2
@@ -578,6 +581,21 @@ reset
 PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-aws; node_ssh true" >/dev/null
 check "normal node_ssh keeps ConnectTimeout=15"     logged 'ConnectTimeout=15'
 check "IP cache clears on stop/start/terminate"     bash -c "PATH='$T/bin:$PATH' HOME='$T/home' bash -c \". '$T/ops/lib.sh'; load_cluster t-aws; _CACHED_NODE_IP=1.2.3.4; node_stop_cloud; [ -z \\\"\$_CACHED_NODE_IP\\\" ] && _CACHED_NODE_IP=1.2.3.4; node_start; [ -z \\\"\$_CACHED_NODE_IP\\\" ]\""
+
+# --- spot start retry: IncorrectSpotRequestState is retried every SPOT_RETRY_SEC (default 5 s) ---
+spot_start() { PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-aws; $1node_start" 2>&1; }
+echo stopped > "$T/state"; echo 2 > "$T/spot_fails"; reset
+out="$(spot_start '')"; rc=$?
+check "spot start succeeds after two refusals"      bash -c "[ $rc = 0 ] && [ \$(grep -c 'start-instances' '$LOG') -eq 3 ]"
+check "spot retry sleeps 5 s by default"            bash -c "[ \$(grep -c '^sleep 5\$' '$LOG') -eq 2 ] && ! grep -q '^sleep 30' '$LOG'"
+check "spot retry warns it is waiting"              bash -c "echo '$out' | grep -q 'spot request not ready'"
+echo stopped > "$T/state"; echo 1 > "$T/spot_fails"; reset
+spot_start 'SPOT_RETRY_SEC=20; ' >/dev/null
+check "SPOT_RETRY_SEC sets the wait"                bash -c "[ \$(grep -c '^sleep 20\$' '$LOG') -eq 1 ]"
+echo stopped > "$T/state"; echo 1000 > "$T/spot_fails"; reset
+spot_start '' >/dev/null; rc=$?
+check "spot retry gives up after 5 minutes"         bash -c "[ \$(grep -c '^sleep 5\$' '$LOG') -eq 60 ] && [ \$(grep -c 'start-instances' '$LOG') -eq 61 ]"
+rm -f "$T/spot_fails"
 
 # --- optional PISOT_START_TRACE JSONL ---
 TRACE="$T/start_trace.jsonl"; rm -f "$TRACE"
