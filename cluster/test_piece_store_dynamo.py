@@ -815,7 +815,10 @@ class SharedAcrossThreads(unittest.TestCase):
     writers do: counters stay exact, roots.json is read once per cell."""
 
     def test_counters_exact_from_8_threads(self):
-        s, f = store(FakeDynamo(latency=0.001))
+        # retries=20, more than the 16 scripted throttles: under CPU load one
+        # thread could take 5 of them in a row, give up (S3Transient, as
+        # designed) and leave its 25 items unwritten.
+        s, f = store(FakeDynamo(latency=0.001), retries=20)
         s.counters = RacyCounters(s.counters)
         f.put_script = ['throttle'] * 16                 # some throttling too, retried
 
