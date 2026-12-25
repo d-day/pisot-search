@@ -16,6 +16,8 @@
 // hover: the mouse goes onto that run's about button after the render
 // pulse: laid over the gcp feed, as from the relay
 // prints one JSON line per step: rows of the grid with each cell's classes.
+// One action of the event key: its name from data-action (not the label, which is worded for the eye), then its count.
+const EVENT_RE = /data-action="(\w+)"[^>]*><span class="emo">[^<]*<\/span>[^<]*<b>(\d+)<\/b>/g;
 const { html, steps } = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const script = /<script>([\s\S]*?)<\/script>/.exec(html)[1];
 
@@ -113,7 +115,7 @@ for (const step of steps) {
   }
   console.log(JSON.stringify({
     rows, events: Object.fromEntries([...el('heatEventKey').innerHTML
-      .matchAll(/<\/span>(\w+) <b>(\d+)<\/b>/g)].map(m => [m[1], Number(m[2])])),
+      .matchAll(EVENT_RE)].map(m => [m[1], Number(m[2])])),
     kpi: { done: el('kpiDone').textContent, surv: el('kpiSurv').title, speed: el('kpiNps').textContent },
     eta: { rows: el('etaRows').innerHTML, table: el('bEtaBody').innerHTML,
       t12: ['bT12Wall', 'bT12Sub', 'bT12Core', 'bT12Cost'].map(i => el(i).textContent), foot: el('etaFoot').innerHTML },
@@ -124,7 +126,7 @@ for (const step of steps) {
     warn: { cls: el('hiddenWarn').className, html: el('hiddenWarn').innerHTML },
     stored: { ...stored },
     local: Object.fromEntries(['cardLocal', 'pillLocal', 'heatLegLocal']
-      .map(i => [i, !el(i).classList.contains('hidden')])),
+      .map(i => [i, !el(i).classList.contains(i === 'heatLegLocal' ? 'off' : 'hidden')])),
     localCard: Object.fromEntries(['Host', 'Nps', 'Cost', 'Elapsed', 'NodesRow'].map(k =>
       [k, el('local' + k)[k === 'NodesRow' ? 'innerHTML' : 'textContent']])),
     status: { local: el('statusLocal').textContent, ora: el('statusOra').textContent, orb: el('statusOrb').textContent,
@@ -164,6 +166,6 @@ for (const step of steps) {
       meta: /<\/span> [^<]*<\/span><span>([^<]*)</.exec(b)[1],
       ts: [...b.matchAll(/aria-label="test run [^"]*, t=(\d+)"/g)].map(m => Number(m[1])),
       tasks: [...b.matchAll(/class="task-lbl">([^<]*)</g)].map(m => m[1]),
-      events: Object.fromEntries([...b.matchAll(/<\/span>(\w+) <b>(\d+)<\/b>/g)]
+      events: Object.fromEntries([...b.matchAll(EVENT_RE)]
         .map(m => [m[1], Number(m[2])])) })) }));
 }
