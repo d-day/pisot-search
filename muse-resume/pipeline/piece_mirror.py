@@ -16,7 +16,8 @@ A finished (done or partial) piece is ONE write: a version 2 out record with
 both gzipped data files inside it, as base64 (piece_store.inline_entry), so
 the table's 25 writes/s carry about 25 pieces/s instead of about 8.  Only
 when that record would not fit in one DynamoDB item (the store's own size
-check, ItemTooLarge, raised before any call, so nothing was written) does
+check, ItemTooLarge, raised before any write, so nothing was written;
+commit_out may first have read the cell's roots.json, once per cell) does
 the piece go the version 1 way, exactly as before: each data file its own
 item, then the record (counter `inline_too_big`).  A split record has no
 data and stays one version 1 write.  Records already in the table are never
@@ -139,7 +140,10 @@ job turned away by a full queue (it was never queued); `data_skipped` counts
 data files left out for size (their pieces are committed); `inline_too_big`
 counts finished pieces whose version 2 record did not fit, so they went the
 version 1 way; `roots_wait_timeout` counts jobs that stopped waiting for
-their cell's roots.json after roots_wait seconds.
+their cell's roots.json after roots_wait seconds; `after_while_off` counts
+outcomes the worker reported after the mirror switched off (never queued, so
+in none of the counters above: for a cell that was never skipped and had no
+no-progress stop, its finished pieces = queued + fell_behind + after_while_off).
 """
 import atexit, collections, gzip, hashlib, json, os, queue, sys, threading, time, uuid
 
@@ -395,7 +399,7 @@ class PieceMirror:
                   'already_committed': 0, 'no_progress': 0, 'cells_skipped': 0, 'bytes': 0,
                   'queued': 0, 'dropped': 0, 'skipped': 0, 'fell_behind': 0,
                   'max_queue_depth': 0, 'jobs_done': 0, 'data_skipped': 0,
-                  'inline_too_big': 0, 'roots_wait_timeout': 0,
+                  'inline_too_big': 0, 'roots_wait_timeout': 0, 'after_while_off': 0,
                   'hook_sec': 0.0, 'mirror_sec': 0.0}
         self.drain = drain          # the normal end-of-run wait (seconds)
         # Longest a job waits for its cell's roots.json to be settled by an
@@ -472,10 +476,15 @@ class PieceMirror:
     def _guarded(self, where, fn, *a):
         """Run a hook on the dispatch thread: never raises, time goes to hook_sec.
         When the mirror is off it still prints what the writer left (such as
-        the line saying why it switched off), then does nothing."""
+        the line saying why it switched off), then does nothing; an `after`
+        hook it turns away is counted in after_while_off (decided on the same
+        read of `on` as the turning away, so every outcome the worker reports
+        is either seen by _after or counted here, never neither)."""
         if self._closed:
             return None
         if not self.on:
+            if where == 'after':
+                self._count('after_while_off')
             try:
                 self._flush()
             except Exception:
@@ -552,6 +561,7 @@ class PieceMirror:
         ev = job.get('wait_for')
         if ev is None or ev.wait(self.roots_wait):
             return
+        job['roots_wait_ran_out'] = True
         if self._count('roots_wait_timeout') == 1:
             self._say(f'piece mirror: {self._cell(job["key"])} piece {job["pid"]} waited '
                       f'{self.roots_wait:g}s for its cell\'s roots.json to be settled and '
@@ -788,9 +798,11 @@ class PieceMirror:
                 lk = self._cell_locks[key] = threading.Lock()
             return lk
 
-    def _ensure_roots(self, key, ident, queue_=None):
+    def _ensure_roots(self, key, ident, queue_=None, absent_why=None):
         """roots.json of the cell is created or checked once (per-cell lock;
-        a writer that waited finds the answer already there)."""
+        a writer that waited finds the answer already there).  absent_why:
+        why the cell is skipped if roots.json is absent (default: resumed
+        from a checkpoint)."""
         if key in self.roots_ok:
             return True
         with self._cell_lock(key):
@@ -798,15 +810,16 @@ class PieceMirror:
                 return True
             if key in self.cell_off:
                 return False
-            return self._settle_roots(key, ident, queue_)
+            return self._settle_roots(key, ident, queue_, absent_why)
 
-    def _settle_roots(self, key, ident, queue_):
+    def _settle_roots(self, key, ident, queue_, absent_why=None):
         cell = self._cell(key)
         if queue_ is None:
             have = self.store.get_roots(cell)
             if have is None:
-                self._skip_cell(key, 'resumed from a checkpoint before the mirror saw '
-                                     'its first queue, and no roots.json exists')
+                self._skip_cell(key, absent_why or ('resumed from a checkpoint before the '
+                                                    'mirror saw its first queue, and no '
+                                                    'roots.json exists'))
                 return False
             if have.get('identity') != ident:
                 self._skip_cell(key, 'roots.json in DynamoDB has another identity')
@@ -843,7 +856,13 @@ class PieceMirror:
                 return
             surv = json.loads(job['surv_json'])
             surv_text = ''.join(json.dumps(s, sort_keys=True) + '\n' for s in surv)
-        ok = self._ensure_roots(key, job['identity'], job['first_queue'])
+        why = None
+        if job.get('roots_wait_ran_out'):
+            # Its carrier (the earlier job with the cell's first queue) had not
+            # settled roots.json in time: fail closed, and say so.
+            why = (f'the job carrying its first queue had not settled roots.json after '
+                   f'{self.roots_wait:g}s (roots_wait), and no roots.json exists')
+        ok = self._ensure_roots(key, job['identity'], job['first_queue'], absent_why=why)
         ready = job.get('roots_ready')
         if ready is not None:
             ready.set()             # roots settled: the cell's other jobs may go now
@@ -874,7 +893,8 @@ class PieceMirror:
             except ValueError as exc:
                 if not _too_big(exc):
                     raise
-            # Nothing was written (the size check runs before any call): the
+            # Nothing was written (no write happens before the size check;
+            # commit_out may have read roots.json, once per cell): the
             # version 1 way below, exactly as before.
             self._count('inline_too_big')
         if blobs:

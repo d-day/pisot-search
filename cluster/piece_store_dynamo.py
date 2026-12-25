@@ -58,7 +58,9 @@ under a lock (PieceStore._bump) and the per-cell roots.json cache is filled
 by one strict read.  pushback() (throttling replies plus botocore's own
 retries) lets a caller slow down when the table pushes back.
 
-An item over 400 KB raises ItemTooLarge (a ValueError) before any call.
+An item over 400 KB raises ItemTooLarge (a ValueError) before it is written:
+no write happens before the size check (commit_out may first read the cell's
+roots.json, once per cell, for its identity check).
 The piece mirror relies on that: it first tries a finished piece as one
 version 2 out record (data files inline, base64), and only when that record
 raises ItemTooLarge writes the version 1 way (data items, then the record).

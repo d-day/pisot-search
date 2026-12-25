@@ -26,7 +26,9 @@ results:
 Node counts are not compared: they depend on where each attempt stopped.
 
 A version 2 record whose inline bytes are missing, not valid base64, or do
-not match their entry is malformed: FAIL, never "not checked".
+not match their entry is malformed: FAIL, never "not checked".  No data file
+is unpacked past piece_store.MAX_UNPACKED (64 MiB): one that would be is
+refused (FAIL), so a small, highly packed file cannot exhaust the audit.
 
 A data file the mirror left out because it was over DynamoDB's 400 KB item
 limit (a version 1 record's `data_skipped`) is reported as not checked, and so are
@@ -53,7 +55,7 @@ or the audit itself could not run (a missing --results file, a bad --cell,
 an unexpected error): it then prints "could not check: <reason>", never a
 traceback. Read the report.
 """
-import argparse, collections, gzip, hashlib, json, os, re, sys, tempfile
+import argparse, collections, hashlib, json, os, re, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PIPELINE = os.path.join(os.path.dirname(HERE), 'muse-resume', 'pipeline')
@@ -295,7 +297,8 @@ def audit(store, key, row, local_q=None, trace_k=None, local_source='the given l
                 continue
             try:
                 raw = store.get_data(cell, ref)
-                text = gzip.decompress(raw).decode('utf-8')
+                # never more than piece_store.MAX_UNPACKED bytes (ValueError above)
+                text = piece_store.gunzip(raw).decode('utf-8')
             except ValueError as e:
                 rep.fail(f'piece {pid}: {name} is corrupted: {e}')
                 data_bad += 1

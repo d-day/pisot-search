@@ -491,6 +491,18 @@ class MirrorLeavesLocalAlone(Base):
         self.assertTrue(log.has('not mirrored'))
         self.assertFalse(any(sk.startswith('out/') for _, sk in table.items))
 
+    def test_outcomes_after_the_switch_off_are_counted(self):
+        # Every finished piece lands in one counter: once the mirror is off
+        # the hooks queue nothing, and each turned-away outcome is counted.
+        store, table, _ = make_store()
+        log = Log()
+        m = make_mirror(store, log)
+        m._disable('switched off for the test')
+        simulate(self.tmp(), clean_script, m)
+        self.assertEqual((m.n['queued'], m.n['after_while_off']), (0, 12), m.n)
+        self.assertTrue(log.has('"after_while_off": 12'))
+        self.assertEqual(table.puts, [])
+
     def test_qcache_cell_is_skipped(self):
         store, _, _ = make_store()
         log = Log()
@@ -1873,7 +1885,15 @@ class WriterThreadWriters4(_Writers4, WriterThread):
         n = m.n
         self.assertEqual(n['queued'], n['committed'] + n['already_committed'] + n['dropped']
                          + n['skipped'])
-        self.assertGreaterEqual(n['dropped'], 12 - 3)
+        # Every one of the 12 finished pieces is accounted for exactly once:
+        # queued (then in one of the counters above), or reported by the
+        # worker after the switch-off, when the hooks queue nothing.  (This
+        # replaced `dropped >= 12 - 3`, which assumed all 12 were queued
+        # before the failure: true only when the search outran the writers.)
+        self.assertEqual(n['queued'] + n['fell_behind'] + n['after_while_off'], 12, n)
+        # Of the queued jobs, at most the 3 other writers' (already started)
+        # may commit; every other one is dropped.
+        self.assertGreaterEqual(n['dropped'], n['queued'] - 3, n)
         self.assertEqual(sum('disabled' in ln for ln in log.lines), 1)
         self.assertTrue(log.has('writer failed'))
 
@@ -2465,6 +2485,36 @@ class ConcurrentWriters(Base):
         self.assertEqual(make_mirror(store, drain=10 ** 6).roots_wait, piece_mirror.DRAIN_MAX)
 
     @hang_limit(30)
+    def test_a_roots_wait_that_runs_out_skips_the_cell_saying_why(self):
+        # The carrier (the job with the cell's first queue) starts late; the
+        # cell's next job stops waiting after roots_wait, finds no roots.json
+        # and skips the cell, saying the first-queue job had not finished
+        # (not "resumed from a checkpoint").  Fail closed: the audit FAILs.
+        store = self.store_on(TableFake(latency=0.002))
+        log = Log()
+        m = make_mirror(store, log, writers=2)
+        m.roots_wait = 0.3
+        real = m._write
+
+        def late_carrier(job):
+            if job['first_queue'] is not None:
+                time.sleep(1.0)
+            return real(job)
+        m._write = late_carrier
+        feed(m, synthetic_jobs(m, 2))
+        m.close(timeout=10)
+        why = m.cell_off.get(KEY, '')
+        self.assertIn('the job carrying its first queue had not settled roots.json after '
+                      '0.3s (roots_wait)', why)
+        self.assertNotIn('resumed from a checkpoint', why)
+        self.assertTrue(log.has('not mirrored: the job carrying its first queue'), log.lines)
+        n = m.n
+        self.assertEqual((n['committed'], n['skipped'], n['roots_wait_timeout']), (0, 2, 1), n)
+        self.assertSums(m)
+        rep = audit_cell.audit(store, KEY, None, None)
+        self.assertEqual(rep.status, audit_cell.FAIL, rep.text(CELL))
+
+    @hang_limit(30)
     def test_writers_waiting_at_the_gate_start_nothing_once_switched_off(self):
         # 4 writers, the gate held at 1: the first commit fails and switches
         # the mirror off while the other writers wait for the slot; none of
@@ -2487,8 +2537,13 @@ class ConcurrentWriters(Base):
         m = make_mirror(timed, log, writers=4)
         m._gate.limit = m._gate.min_limit = 1
         jobs = synthetic_jobs(m, 8)
+        t0 = time.perf_counter()
         feed(m, jobs)
         m.close(timeout=20)
+        # A writer that drops its job gives the slot back: the rest drain at
+        # once instead of waiting out close()'s deadline.
+        self.assertLess(time.perf_counter() - t0, 5)
+        self.assertFalse(log.has('writer still busy'), log.lines)
         self.assertFalse(m.on)
         at = timed.events.index(('fail', 'commit', failed[0], None))
         late = [e for e in timed.events[at:] if e[0] == 'start' and e[1] in ('data', 'commit')]
@@ -3017,7 +3072,7 @@ class InlineRecords(Base):
         others = [r for p, r in self.outs(table).items() if p != big and r['kind'] != 'split']
         self.assertEqual({r['v'] for r in others}, {2})
         # roots + split + 10 one-write pieces + the big one's 2 data items and record;
-        # the version 2 try made no call.
+        # the version 2 try wrote nothing.
         self.assertEqual(len(table.puts), 1 + 1 + 10 + 3)
         rep = audit_cell.audit(store, KEY, row, local_q, local_source=self.source)
         self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
@@ -3035,6 +3090,29 @@ class InlineRecords(Base):
         self.assertEqual(rep.failed, [])
         self.assertIn(f'piece {big}: q.txt.gz', rep.text(CELL))
         self.assertIn('was not stored', rep.text(CELL))
+
+    def test_a_data_file_that_unpacks_too_far_fails_in_either_version(self):
+        # A small, highly packed file (100 MiB of zeros in about 100 KB) is
+        # refused at 64 MiB unpacked, quickly: FAIL, never PASS or "not checked".
+        import zlib
+        co = zlib.compressobj(9, zlib.DEFLATED, 31)
+        bomb = b''.join(co.compress(b'\0' * (1 << 20)) for _ in range(100)) + co.flush()
+        for inline in (True, False):
+            store, table, m, row, local_q = self.run_v(inline)
+            pid, rec = self.first_done(table)
+            ref = ref_of(rec, 'q.txt.gz')
+            ref.update(sha256=__import__('hashlib').sha256(bomb).hexdigest(), bytes=len(bomb))
+            if inline:
+                set_inline(ref, bomb)
+            else:
+                table.items[store._key(ref['key'])] = bomb
+            self.put_json(table, self.okey(pid), rec)
+            t0 = time.perf_counter()
+            rep = audit_cell.audit(store, KEY, row, local_q)
+            self.assertLess(time.perf_counter() - t0, 20)
+            self.assertFails(rep, 'more than')
+            self.assertFails(rep, f'piece {pid}: record is malformed' if inline else
+                             f'piece {pid}: q.txt.gz is corrupted')
 
     def test_unknown_versions_are_refused(self):
         store, table, m, row, local_q = self.run_v(True)

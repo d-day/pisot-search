@@ -165,6 +165,85 @@ class PureHelpers(unittest.TestCase):
         self.assertEqual(ps.count_lines(gz('a\nb'), 'q.txt.gz'), 2)
 
 
+def zero_bomb(mib):
+    """A small gzip file that unpacks to `mib` MiB of zero bytes, built
+    without ever holding the unpacked bytes."""
+    import zlib
+    co = zlib.compressobj(9, zlib.DEFLATED, 31)
+    chunk = b'\0' * (1 << 20)
+    return b''.join(co.compress(chunk) for _ in range(mib)) + co.flush()
+
+
+class BoundedUnpack(unittest.TestCase):
+    """count_lines/gunzip stream with a cap (review: a 300 KB gzip of zeros
+    unpacked to 357 MiB in full)."""
+
+    @staticmethod
+    def old_count(data, name):          # count_lines before the cap, for comparison
+        raw = gzip.decompress(data) if name.endswith('.gz') else data
+        n = raw.count(b'\n')
+        if raw and not raw.endswith(b'\n'):
+            n += 1
+        return n
+
+    def test_same_count_as_before_for_every_accepted_input(self):
+        import random
+        rnd = random.Random(7)
+        big = ''.join(f'{rnd.getrandbits(256):064x}\n' for _ in range(5000))   # > 1 chunk
+        cases = [gz(''), gz('a\nb\n'), gz('a\nb'), gz('\n'), gz('x'), b'',
+                 gz('a\nb') + gz('\nc\n'),                 # two members
+                 gz('a\nb') + b'\0\0\0',                   # NUL padding
+                 gz('a\nb') + b'\0\0' + gz('c'),           # padding, then a member
+                 gz(big), gz(big[:-1]), gz(big) + gz(big[:100]),
+                 gzip.compress(big.encode(), compresslevel=1)]
+        for data in cases:
+            self.assertEqual(ps.count_lines(data, 'q.txt.gz'), self.old_count(data, 'q.txt.gz'))
+            self.assertEqual(ps.gunzip(data), gzip.decompress(data))
+        for raw in (b'', b'a', b'a\n', b'a\nb'):
+            self.assertEqual(ps.count_lines(raw, 'plain.txt'), self.old_count(raw, 'plain.txt'))
+
+    def test_what_gzip_refuses_is_refused(self):
+        g = gz('a\nb')
+        for bad in (g + b'xyz', g[:-3], b'\0\0', b'not gzip', g + b'\0\0x', g + b'\x1f'):
+            with self.assertRaises(Exception):
+                gzip.decompress(bad)
+            with self.assertRaises(ValueError, msg=repr(bad[-6:])):
+                ps.count_lines(bad, 'q.txt.gz')
+
+    def test_cap_boundary(self):
+        data = gz('ab\n' * 1000)                       # 3000 bytes unpacked
+        self.assertEqual(ps.count_lines(data, 'q.txt.gz', cap=3000), 1000)
+        with self.assertRaisesRegex(ValueError, 'more than 2999 bytes'):
+            ps.count_lines(data, 'q.txt.gz', cap=2999)
+        self.assertEqual(ps.count_lines(data, 'q.txt.gz', cap=None), 1000)
+        self.assertEqual(ps.MAX_UNPACKED, 64 * 1024 * 1024)
+
+    def test_a_bomb_is_refused_quickly_in_bounded_memory(self):
+        import time, tracemalloc
+        bomb = zero_bomb(100)                          # about 100 KB packed, 100 MiB unpacked
+        self.assertLess(len(bomb), 400 * 1024)
+        # count_lines streams: a few chunks at a time.  gunzip holds what it
+        # returns, so at most the cap (64 MiB), never the whole 100 MiB.
+        for fn, most in ((lambda: ps.count_lines(bomb, 'q.txt.gz'), 8 << 20),
+                         (lambda: ps.gunzip(bomb), 80 << 20)):
+            tracemalloc.start()
+            try:
+                t0 = time.perf_counter()
+                with self.assertRaisesRegex(ValueError, 'unpacks to more than'):
+                    fn()
+                took = time.perf_counter() - t0
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+            self.assertLess(took, 5)
+            self.assertLess(peak, most)
+        # As a version 2 entry: invalid, so its record is invalid.
+        e = {'name': 'q.txt.gz', 'sha256': hashlib.sha256(bomb).hexdigest(),
+             'bytes': len(bomb), 'lines': 0, 'b64': base64.b64encode(bomb).decode()}
+        with self.assertRaisesRegex(ValueError, 'do not unpack.*more than'):
+            ps.inline_bytes(e)
+
+
 class ValidateOut(unittest.TestCase):
     def setUp(self):
         self.s, _ = store()
@@ -855,9 +934,16 @@ class InlineRecords(unittest.TestCase):
                         version=3)
 
     def test_split_and_partial_records(self):
-        sp = ps.make_out('split', ROOT_A, CELL, ps.new_attempt(), ident(), split_depth=6,
-                         children=[KID_A1, KID_A2], version=2)
+        # A split keeps no data: the writer makes it version 1, and a
+        # version 2 split is refused (review: there is no such record).
+        with self.assertRaisesRegex(ValueError, 'split record keeps no data, so it is '
+                                                'version 1'):
+            ps.make_out('split', ROOT_A, CELL, ps.new_attempt(), ident(), split_depth=6,
+                        children=[KID_A1, KID_A2], version=2)
+        sp = split_rec(ROOT_A, [KID_A1, KID_A2])
         validate_out(sp)
+        with self.assertRaisesRegex(ValueError, 'split record keeps no data'):
+            validate_out(dict(sp, v=2))
         pa = done_rec2(ROOT_B, kind='partial', cursor=[7, 1], children=[KID_A1])
         validate_out(pa)
         with self.assertRaisesRegex(ValueError, 'exactly the data files'):

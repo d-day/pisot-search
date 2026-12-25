@@ -52,8 +52,8 @@ key and leave no place for the attempt that does the work, so validate_out()
 rejects any record whose children include its own pid.  The caller commits
 nothing and the piece is retried, as after an atomic timeout or an error.
 """
-import base64, binascii, gzip, hashlib, json, os, re, subprocess, sys, tempfile, threading, time
-import uuid
+import base64, binascii, hashlib, json, os, re, subprocess, sys, tempfile, threading, time
+import uuid, zlib
 from dataclasses import asdict, dataclass, field
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -62,6 +62,8 @@ from s3_queue import S3Transient  # noqa: E402
 RECORD_VERSION = 1
 INLINE_VERSION = 2                       # out records whose data files sit inside them
 OUT_VERSIONS = (RECORD_VERSION, INLINE_VERSION)
+MAX_UNPACKED = 64 * 1024 * 1024          # bytes: the most a reader unpacks of one data file
+_UNPACK_CHUNK = 1 << 16
 KINDS = ('done', 'partial', 'split')
 DATA_NAMES = ('q.txt.gz', 'surv.jsonl.gz')
 IDENTITY_KEYS = ('enum_q_version', 'code_id', 'mode', 'trace_k', 'split_depth',
@@ -260,10 +262,11 @@ def validate_out(rec):
     counts; the audit (PR-2) checks those.
 
     Version 1 or 2 (an int; anything else, 2.0 and true included, is an
-    unknown version).  A v1 data entry names its object by `key` and carries
-    no inline bytes.  A v2 data entry has no `key` and no `skipped`, the
-    record no `data_skipped`, and its `b64` bytes must decode and match the
-    entry's bytes, sha256 and lines (inline_bytes())."""
+    unknown version); a split record is always version 1.  A v1 data entry
+    names its object by `key` and carries no inline bytes.  A v2 data entry
+    has no `key` and no `skipped`, the record no `data_skipped`, and its
+    `b64` bytes must decode and match the entry's bytes, sha256 and lines
+    (inline_bytes())."""
     if not isinstance(rec, dict):
         raise ValueError('out record is not an object')
     v = rec.get('v')
@@ -272,6 +275,9 @@ def validate_out(rec):
     kind = rec.get('kind')
     if kind not in KINDS:
         raise ValueError(f'kind {kind!r} is not one of {KINDS}')
+    if kind == 'split' and v != RECORD_VERSION:
+        raise ValueError(f'a split record keeps no data, so it is version {RECORD_VERSION}, '
+                         f'not {v!r}')
     if 'spec' not in rec:
         raise ValueError('record has no spec')
     pid = rec.get('pid')
@@ -392,12 +398,62 @@ def make_claim(cell, pid, host, ts=None, session=None):
             'ts': int(time.time()) if ts is None else ts}
 
 
-def count_lines(data_bytes, name):
-    """Lines in a data file (gunzipped when the name ends in .gz).  A last line
-    without a newline still counts."""
-    raw = gzip.decompress(data_bytes) if name.endswith('.gz') else data_bytes
-    n = raw.count(b'\n')
-    if raw and not raw.endswith(b'\n'):
+def iter_gunzip(data_bytes, cap=MAX_UNPACKED):
+    """The unpacked bytes of gzip data, in chunks, never more than `cap`
+    bytes in all (None: no cap; only for data this process just packed).
+    Accepts what gzip.decompress accepts: nothing at all, or one or more
+    gzip members, NUL padding after a member.  Raises ValueError for
+    anything else (not gzip, cut short, trailing garbage) and as soon as the
+    unpacked size passes `cap`, so a small, highly packed file cannot make a
+    reader unpack (or hold) hundreds of MiB."""
+    rest = bytes(data_bytes)
+    if not rest:
+        return
+    total = 0
+    while True:
+        d = zlib.decompressobj(wbits=31)            # one gzip member
+        buf = rest
+        try:
+            while True:
+                out = d.decompress(buf, _UNPACK_CHUNK)
+                if out:
+                    total += len(out)
+                    if cap is not None and total > cap:
+                        raise ValueError(f'gzip data unpacks to more than {cap} bytes '
+                                         f'(the limit); not unpacked further')
+                    yield out
+                buf = d.unconsumed_tail
+                if d.eof:
+                    break
+                if not buf and not out:
+                    raise ValueError('gzip data ends before the end of its stream')
+        except zlib.error as e:
+            raise ValueError(f'not valid gzip data ({e})') from e
+        rest = d.unused_data.lstrip(b'\0')
+        if not rest:
+            return
+
+
+def gunzip(data_bytes, cap=MAX_UNPACKED):
+    """iter_gunzip joined: the whole unpacked bytes, at most `cap` of them."""
+    return b''.join(iter_gunzip(data_bytes, cap))
+
+
+def count_lines(data_bytes, name, cap=MAX_UNPACKED):
+    """Lines in a data file (gunzipped when the name ends in .gz, streamed
+    through iter_gunzip, so never more than `cap` bytes unpacked: ValueError
+    above it).  A last line without a newline still counts."""
+    if not name.endswith('.gz'):
+        raw = bytes(data_bytes)
+        n = raw.count(b'\n')
+        if raw and not raw.endswith(b'\n'):
+            n += 1
+        return n
+    n, last = 0, None
+    for chunk in iter_gunzip(data_bytes, cap):
+        n += chunk.count(b'\n')
+        last = chunk[-1:]
+    if last is not None and last != b'\n':
         n += 1
     return n
 
@@ -405,12 +461,14 @@ def count_lines(data_bytes, name):
 def inline_entry(name, data_bytes):
     """The version 2 `data` entry of one data file: name, sha256, bytes and
     lines (computed here, as put_data does) and the bytes themselves as
-    base64 text in `b64`.  Nothing is written."""
+    base64 text in `b64`.  Nothing is written.  The writer packed these
+    bytes itself, so their lines are counted without the reader's cap (a
+    reader still refuses them above it)."""
     if name not in DATA_NAMES:
         raise ValueError(f'data name {name!r} is not one of {DATA_NAMES}')
     data_bytes = bytes(data_bytes)
     return {'name': name, 'sha256': hashlib.sha256(data_bytes).hexdigest(),
-            'bytes': len(data_bytes), 'lines': count_lines(data_bytes, name),
+            'bytes': len(data_bytes), 'lines': count_lines(data_bytes, name, cap=None),
             'b64': base64.b64encode(data_bytes).decode('ascii')}
 
 
@@ -907,7 +965,7 @@ class PieceStore:
         data_bytes = bytes(data_bytes)
         sha = hashlib.sha256(data_bytes).hexdigest()
         entry = {'name': name, 'key': key, 'sha256': sha, 'bytes': len(data_bytes),
-                 'lines': count_lines(data_bytes, name)}
+                 'lines': count_lines(data_bytes, name, cap=None)}   # bytes we packed
         ctype = 'application/gzip' if name.endswith('.gz') else 'application/octet-stream'
         r, _ = self._create(key, data_bytes,
                             lambda b: hashlib.sha256(b).hexdigest() == sha, ctype)
