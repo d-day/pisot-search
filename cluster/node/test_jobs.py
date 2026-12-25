@@ -337,6 +337,14 @@ class Nodes(unittest.TestCase):
             time.sleep(0.05)
         self.fail(f'{node}: worker.log never said {text!r}')
 
+    def node_logs(self):
+        logs = ''
+        for n in sorted(os.listdir(self.t)):
+            if n.startswith('log.'):
+                with open(os.path.join(self.t, n), errors='replace') as f:
+                    logs += f.read()
+        return logs
+
     def state(self, jid, want, timeout=20):
         end = time.time() + timeout
         while time.time() < end:
@@ -344,7 +352,7 @@ class Nodes(unittest.TestCase):
             if j and j['state'] == want:
                 return
             time.sleep(0.1)
-        self.fail(f'{jid} is {j and j["state"]}, not {want}')
+        self.fail(f'{jid} is {j and j["state"]}, not {want}\n{self.node_logs()}')
 
     def seen(self, node, jid):
         with open(os.path.join(self.t, f'env.{node}.{jid}')) as f:
