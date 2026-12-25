@@ -422,6 +422,7 @@ class Main(unittest.TestCase):
         f = fake or UnitTable(rate=10 ** 6, burst=10 ** 6)
 
         def make(**kw):
+            self.seen_kw = dict(kw)
             for k in ('table', 'region', 'client', 'retries', 'backoff'):
                 kw.pop(k, None)
             return real(client=f, backoff=0, **kw)
@@ -431,6 +432,12 @@ class Main(unittest.TestCase):
                 redirect_stdout(out), mock.patch('sys.stderr', err):
             code = ds.main(args)
         return code, out.getvalue(), err.getvalue(), f
+
+    def test_the_soak_makes_one_send_per_attempt(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.run_main([d, '4', '--go', '--plan', 'burst:2', '--item-kb', '1'])
+        self.assertEqual(self.seen_kw['max_attempts'], 1)           # botocore must not resend: a resend may land twice
+        self.assertEqual(self.seen_kw['retries'], 1)
 
     def test_without_go_nothing_is_written(self):
         with tempfile.TemporaryDirectory() as d, mock.patch('dynamo_soak.run_plan', side_effect=AssertionError('wrote')):

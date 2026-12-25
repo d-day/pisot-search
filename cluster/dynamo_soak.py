@@ -50,6 +50,10 @@ Known limit: the marker is a file in <out>.  If the node is lost and another nod
 before <out> was copied to S3, the new node starts with an empty <out>, sees no marker and writes
 the plan again (up to twice the units).  Run it under supervision, with the caps.
 
+The client is built with `max_attempts=1`, so one attempt is exactly one send: botocore makes no hidden
+resend that could land after the first one.  (The nodes' normal client resends up to 3 times; this probe
+measures the table, not that client behaviour.)
+
 Every attempt is counted against `--max-units` and none is given back, even one the table throttled:
 the client may have sent it more than once and an earlier send may have landed.  So the cap holds.
 `total_units` (landed, reply seen) is the lower bound and `budget_used` the upper one: a throttled
@@ -592,7 +596,8 @@ def main(argv=None):
         store = piece_store_dynamo.DynamoPieceStore(
             table=a.table, region=a.region, namespace=f'soak/{run}',
             host=os.environ.get('PISOT_NODE_NAME', ''), retries=1, backoff=0.0,
-            max_pool_connections=max(10, a.threads + 2))
+            max_pool_connections=max(10, a.threads + 2),
+            max_attempts=1)             # one attempt is one send: no hidden resend that could land twice
     except ImportError as exc:
         print(f'error: botocore (the in-process DynamoDB client) cannot be imported: {exc}', file=sys.stderr)
         return 2

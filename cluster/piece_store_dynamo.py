@@ -142,7 +142,7 @@ def item_bytes(pk, sk, body):
 class DynamoPieceStore(PieceStore):
     def __init__(self, table=None, region=None, client=None, retries=5, backoff=0.25,
                  host=None, max_backoff=4.0, connect_timeout=3, read_timeout=5,
-                 max_pool_connections=10, namespace=''):
+                 max_pool_connections=10, namespace='', max_attempts=3):
         super().__init__(None, retries=retries, backoff=backoff, host=host or '')
         if namespace and not _NAMESPACE_OK.match(namespace):
             raise ValueError(f'namespace {namespace!r}: use segments of letters, digits, '
@@ -164,7 +164,7 @@ class DynamoPieceStore(PieceStore):
             import botocore.session
             from botocore.config import Config
             cfg = Config(connect_timeout=connect_timeout, read_timeout=read_timeout,
-                         retries={'mode': 'standard', 'max_attempts': 3},
+                         retries={'mode': 'standard', 'max_attempts': int(max_attempts)},
                          max_pool_connections=max_pool_connections)
             client = botocore.session.get_session().create_client(
                 'dynamodb', region_name=self.region, config=cfg)

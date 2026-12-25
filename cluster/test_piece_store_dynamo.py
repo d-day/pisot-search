@@ -146,6 +146,27 @@ class Construction(unittest.TestCase):
             s = DynamoPieceStore(table='t-arg', region='us-west-2', client=FakeDynamo())
             self.assertEqual((s.table, s.region), ('t-arg', 'us-west-2'))
 
+    def test_the_number_of_botocore_attempts_is_a_setting_and_defaults_to_three(self):
+        """The client is built with botocore's standard retry mode; max_attempts says how many
+        sends one call may make (3 by default; 1 means one call is exactly one send)."""
+        import types
+        seen = {}
+
+        class FakeConfig:
+            def __init__(self, **kw):
+                seen.update(kw)
+        fake_session = types.SimpleNamespace(create_client=lambda *a, **kw: FakeDynamo())
+        mods = {'botocore': types.ModuleType('botocore'),
+                'botocore.session': types.SimpleNamespace(get_session=lambda: fake_session),
+                'botocore.config': types.SimpleNamespace(Config=FakeConfig)}
+        mods['botocore'].session = mods['botocore.session']
+        mods['botocore'].config = mods['botocore.config']
+        with mock.patch.dict(sys.modules, mods):
+            DynamoPieceStore()
+            self.assertEqual(seen['retries'], {'mode': 'standard', 'max_attempts': 3})
+            DynamoPieceStore(max_attempts=1)
+            self.assertEqual(seen['retries'], {'mode': 'standard', 'max_attempts': 1})
+
     def test_key_mapping(self):
         self.assertEqual(pd.split_name(f'pieces/{CELL}/out/ab.json'), (f'pieces/{CELL}', 'out/ab.json'))
         self.assertEqual(pd.split_name(f'pieces/{CELL}/roots.json'), (f'pieces/{CELL}', 'roots.json'))
