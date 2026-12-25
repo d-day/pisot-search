@@ -72,7 +72,8 @@ The bounds then come out slightly different, so an Arm node could prune differen
 Until a parity test shows identical results, Arm nodes take **test runs only**:
 
 * **`deploy.sh`:** refuses an Arm shape for proof work unless the node stays held (`PISOT_HOLD=1`, the default) or runs tests (`PISOT_MODE=speculative`).
-* **`run.sh`:** on any machine that is not x86-64, refuses to start proof work.
+* **`run.sh`:** on any machine that is not x86-64, refuses to start proof work.\
+  Such a node may take jobs: it runs the test jobs and leaves each proof job alone.
 * **After the parity test:** `PISOT_ALLOW_ARM_PROOF=1` lifts both refusals.\
   It changes the proof path, so Drew decides.
 
