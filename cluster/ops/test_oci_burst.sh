@@ -37,6 +37,8 @@ case "\$*" in
      if grep -qx "\$n" "$T/hardfail"; then echo "ServiceError: NotAuthorizedOrNotFound" >&2; exit 1; fi
      if grep -qx "\$n" "$T/capfail"; then echo "ServiceError: Out of host capacity." >&2; exit 1; fi
      echo "\$n" >> "$T/launched"; echo "ocid1.instance.\$n" ;;
+  *"compute instance list "*'."lifecycle-state" | [0]'*)
+     n="\$(arg --display-name "\$@")"; grep -qx "\$n" "$T/launched" && echo RUNNING || echo null ;;
   *"compute instance list "*)
      n="\$(arg --display-name "\$@")"; grep -qx "\$n" "$T/launched" && echo "ocid1.instance.\$n" || echo null ;;
   *"compute instance get"*"time-created"*) echo "\$(date -u -d '5 hours ago' +%Y-%m-%dT%H:%M:%S).000000+00:00" ;;
