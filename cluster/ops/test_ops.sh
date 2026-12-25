@@ -548,4 +548,10 @@ printf 'OCI_AWS_CREDENTIALS_FILE=%s\nOCI_AWS_REGION=us-east-1\n' "$T/ocikey" >> 
 check "oci user-data carries the AWS key when configured" bash -c "$(declare -f oci_ud); T='$T'; oci_ud | grep -q '^AWS_ACCESS_KEY_ID=AKIAOCITEST0000000$' && oci_ud | grep -q '^AWS_DEFAULT_REGION=us-east-1$'"
 check "an unknown provider is refused"              bash -c "printf 'PROVIDER=azure\n' > '$T/ops/clusters/t-bad.env'; PATH='$T/bin:$PATH' bash '$T/ops/start.sh' t-bad 2>&1 | grep -q 'aws, gcp, oci or local'"
 
+# --- optional PISOT_START_TRACE JSONL ---
+TRACE="$T/start_trace.jsonl"; rm -f "$TRACE"
+echo stopped > "$T/state"; reset
+PISOT_START_TRACE="$TRACE" ops start.sh t-aws >/dev/null
+check "PISOT_START_TRACE records wait_state, ssh, service" bash -c "grep -q '\"phase\":\"wait_state_running\"' '$TRACE' && grep -q '\"phase\":\"wait_ssh\"' '$TRACE' && grep -q '\"phase\":\"wait_service\"' '$TRACE'"
+
 echo; echo "passed $PASS, failed $FAIL"; [ "$FAIL" = 0 ]

@@ -330,4 +330,13 @@ got_lib && fail "PISOT_TEST_AWS_LIB=0 did not turn the library off for a test ru
 lib_run STUB_LIB=/lib/x PISOT_TEST_AWS_LIB=1
 got_lib && fail "PISOT_TEST_AWS_LIB must not change proof work"
 
+# 10. Startup tracing and test-only toggles (PISOT_TEST_WINDOW, PISOT_TEST_STARTUP_BENCH).
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=win-a PISOT_TEST_WINDOW=8 | grep -q 'exit=0' || fail "PISOT_TEST_WINDOW=8 did not exit 0"
+grep -qx '8' "$STUB_ARGS_LOG" || fail "worker did not receive --window 8"
+grep -q '\[startup\] phase=aws_lib sec=' "$TMP/run.log" || fail "missing [startup] aws_lib marker"
+grep -q '\[startup\] phase=self_test sec=.* note=off' "$TMP/run.log" || fail "missing [startup] self_test marker"
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=win-bad PISOT_TEST_WINDOW=999 | grep -q 'exit=2' || fail "out-of-range PISOT_TEST_WINDOW must exit 2"
+fresh; run_node PISOT_POST=off PISOT_WINDOW=4 PISOT_TEST_WINDOW=8 | grep -q 'exit=0' || fail "proof run with PISOT_TEST_WINDOW failed"
+grep -qx '8' "$STUB_ARGS_LOG" && fail "PISOT_TEST_WINDOW must not change proof work"
+
 echo "test_run.sh: all passed"
