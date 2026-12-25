@@ -84,6 +84,13 @@ The claims check is the step that makes a result count: it builds the claims and
 | Claims check `claims-t14-1` | `aws-east1` | failed at the merge step, before anything was checked: `certsearch-stage1a-1` and `certsearch-fin-1:fin/results` hold different copies of 10 level-2 cells |
 | Claims check `claims-t14-2` | `aws-east1` | passed with `--first-wins`: 974 claims from 12,130 result files, 0 uncovered; 12,170,024 certificates, 0 failed; `t=14`, `t=15` and level 2; about $0.71 |
 
+* **"Given up after 3 crashes" in the job list is the same `INCOMPLETE` ending.**\
+  A sweep that ends `INCOMPLETE` exits with status 4, and the job loop counts any exit that is not 0 as a crash.\
+  `certsearch-stage2-1` ended `INCOMPLETE` on its first start, at the 150-minute cap, then was started again 3 times.\
+  Each restart ended `INCOMPLETE` within about a minute with the same 35 steps and 0 failed, and the node then gave the job up.\
+  `certsearch-stage2b-1` did the same: 4 starts, last status 4, 24 steps, 0 failed.\
+  Read from the jobs' `program.json` and `program.log` in S3 on 2026-12-25.\
+  Nothing crashed, but the restarts did no new work.
 * **The code of the claims check is PR #258.**\
   `claims-stage1b-1` and `claims-t14-1` ran from `runs/claims-1`, which is the head `e924d41` of `feat/certsearch-claims-step`.\
   `claims-t14-2` ran from `runs/claims-2`, which is the head `caf1837`; it adds `--first-wins`.\
@@ -319,7 +326,6 @@ Stages 0 and 1 do not depend on it.
 
 * live node state beyond "stopped" for the three AWS nodes
 * the live settings of the Oracle nodes and of the Google node; only the `aws-east2` and `gcs-cent1` cluster files were read, on 2026-12-25
-* why `job.py list` shows `certsearch-stage2-1`, `certsearch-stage2b-1` and `claims-t14-1` as given up by `aws-east1` after 3 crashes, when this plan says the first two ended `INCOMPLETE` at their caps
 * the Rust source and the mathematics
 * every cost and time figure, which is an estimate
 * whether `test.sh` accepts a node that has `PISOT_JOBS` set
