@@ -805,7 +805,14 @@ class WriterThread(Base):
         self.assertEqual(m.n['committed'], 0)
         # The failed job and every later one: none was written.
         self.assertEqual(m.n['dropped'], m.n['queued'])
-        self.assertGreater(m.n['dropped'], 1)
+        # Every one of the 12 finished pieces is accounted for exactly once:
+        # queued (all dropped, as above), or reported by the worker after the
+        # switch-off, when the hooks queue nothing.  (This replaced
+        # `dropped > 1`, which assumed the search had queued a second piece
+        # before the first commit failed: true only when it outran the writer.)
+        n = m.n
+        self.assertEqual(n['queued'] + n['fell_behind'] + n['after_while_off'], 12, n)
+        self.assertGreaterEqual(n['dropped'], 1, n)
         self.assertEqual(sum('disabled' in ln for ln in log.lines), 1)
         self.assertTrue(log.has('writer failed'))
 

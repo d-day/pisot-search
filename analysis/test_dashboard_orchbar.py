@@ -277,6 +277,41 @@ def test_the_cpu_line_holds_still_under_the_mouse_so_its_tooltip_can_be_read():
     print('[ok] the CPU line stays as drawn while the mouse is over it, so its tooltip does not blink; it catches up on leave')
 
 
+def test_billed_pill():
+    """The $ pill sits right after Local inside #feedPills and shows a green check only when all clouds are ok and fresh."""
+    html = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docs', 'dashboard.html'),
+                encoding='utf-8').read()
+    pills = html.split('id="feedPills"')[1].split('</span>\n          <button')[0]
+    assert pills.index('id="pillLocal"') < pills.index('id="pillBilled"'), 'billed pill must sit right of Local'
+
+    def _cloud(state='ok', total=10.0, through='2026-12-25', days=1, cap=200.0):
+        return {'state': state, 'total_usd': total, 'through': through, 'cap_usd': cap,
+                'days': [{'date': through, 'usd': total, 'final': True}] * days}
+
+    def _doc(age_h=7, aws=None, gcp=None, oci=None):
+        return {'generated_ts': NOW // 1000 - int(age_h * 3600), 'since': '2026-12-01',
+                'clouds': {'aws': aws or _cloud(total=68.09), 'gcp': gcp or _cloud(total=32.07, cap=300.0),
+                           'oci': oci or _cloud(total=4.72, cap=300.0)}}
+
+    pages = tr.render(
+        {'now': NOW, 'billed': None},
+        {'now': NOW, 'billed': _doc(age_h=7)},
+        {'now': NOW, 'billed': _doc(age_h=48)},
+        {'now': NOW, 'billed': _doc(age_h=7, gcp=_cloud(state='stale', total=32.07, cap=300.0))},
+        {'now': NOW, 'billed': _doc(age_h=7, oci=_cloud(state='error', total=0.0, days=0, cap=300.0))})
+    if pages is None:
+        return
+    none, ok, old, stale_cloud, err = [p['orch']['billedPill'] for p in pages]
+    assert none['cls'] == 'pill billed' and none['dot'] == 'dot', none
+    assert ok['cls'] == 'pill billed live' and ok['dot'] == 'dot live check', ok
+    assert 'up to date' in ok['title'] and '7h ago' in ok['title'], ok
+    assert old['cls'] == 'pill billed stale' and 'check' not in old['dot'], old
+    assert '2d ago' in old['title'], old
+    assert stale_cloud['cls'] == 'pill billed stale' and 'GCP' in stale_cloud['title'] and 'check' not in stale_cloud['dot'], stale_cloud
+    assert err['cls'] == 'pill billed err' and err['dot'] == 'dot err' and 'ORA' in err['title'], err
+    print('[ok] billed $ pill: right of Local, green check only when fresh and all clouds ok')
+
+
 if __name__ == '__main__':
     test_expand_rows_come_from_the_feed_only()
     test_provider_switches_hide_rows()
@@ -286,4 +321,5 @@ if __name__ == '__main__':
     test_a_pulse_does_not_hide_a_stuck_check_loop()
     test_cpu_sparkline_sits_beside_the_parked_words()
     test_the_cpu_line_holds_still_under_the_mouse_so_its_tooltip_can_be_read()
+    test_billed_pill()
     print('all orchestrator bar checks passed')

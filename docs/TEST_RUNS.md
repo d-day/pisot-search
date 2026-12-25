@@ -655,3 +655,13 @@ A survivor the ledger left undecided counts as settled if a later
 recheck in `certificates/recert_results.jsonl` settled it.\
 To compare a changed enumerator with an earlier run, pass that
 run's results as `--ledger` with `--strict`.
+
+## Open decisions
+
+These two need Drew's choice before anyone builds them.
+
+1. **Case B's short walk in the proof checker.** Without it, the checker run above took a third
+   of the seconds, with the same answers. Changing `ASTRA_CAP_B` in `recertify.py` changes the
+   proof path, so it needs Drew and a review by Fable.
+2. **`test.sh` and the job list.** Both keep a node on between runs and can run the checker
+   (`docs/JOBS.md`). Decide whether test runs become jobs, or the two stay apart as now.

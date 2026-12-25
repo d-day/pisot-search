@@ -37,7 +37,7 @@
   .pill.local { border-color: rgba(167, 139, 250, 0.5); }
   /* Provider dots in the orchestrator bar: a ringed initial per provider, its feed state in the corner dot.
      The full status ("AWS: LIVE · 0s") is the tooltip and the hidden text; a switched-off provider's dot is gone. */
-  .feed-pills { display: inline-flex; gap: 6px; align-items: center; flex-wrap: nowrap; }
+  .feed-pills { display: inline-flex; gap: 4px; align-items: center; flex-wrap: nowrap; }
   .feed-pills .pill { position: relative; width: 24px; height: 24px; padding: 0; justify-content: center; gap: 0;
     border-width: 2px; font: 700 0.6rem/1 ui-monospace, Menlo, Consolas, monospace; letter-spacing: -0.03em; cursor: default; }
   .feed-pills .pill.gcp { color: var(--gcp); border-color: var(--gcp); }
@@ -47,6 +47,20 @@
   .feed-pills .pill.local { color: var(--local); border-color: var(--local); }
   .feed-pills .pill .dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border: 2px solid var(--card); box-sizing: content-box; }
   .feed-pills .pill .dot.live { box-shadow: none; }
+  .feed-pills .pill.billed { color: var(--muted); border-color: var(--border); }
+  .feed-pills .pill.billed.live { color: var(--green); border-color: var(--green); }
+  .feed-pills .pill.billed.stale { color: var(--amber); border-color: var(--amber); }
+  .feed-pills .pill.billed.err { color: var(--red); border-color: var(--red); }
+  .feed-pills .pill.billed .dot.check { width: 11px; height: 11px; right: -4px; bottom: -4px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: var(--green); color: #052e16; font: 900 8px/1 ui-sans-serif, system-ui, sans-serif; }
+  .feed-pills .pill.billed .dot.check::after { content: '✓'; }
+  @media(max-width:640px){
+    .feed-pills{gap:3px}
+    .feed-pills .pill{width:22px;height:22px;font-size:0.56rem}
+    .feed-pills .pill .dot{width:8px;height:8px;right:-2px;bottom:-2px}
+    .feed-pills .pill.billed .dot.check{width:10px;height:10px;right:-3px;bottom:-3px;font-size:7px}
+  }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
   .dot.live { background: var(--green); box-shadow: 0 0 8px var(--green); }
@@ -119,8 +133,9 @@
   }
   /* Second header row: the tabs on the left, the orchestrator bar (with the heartbeat) fills the rest up to the right edge. */
   .top-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%}
-  .orch-bar{flex:1 1 260px;min-width:0;padding:5px 8px 5px 10px;margin-bottom:0;border-radius:10px;border-left:3px solid #64748b;font-size:0.74rem;color:var(--muted);font-variant-numeric:tabular-nums}
-  .orch-bar .orch-row{gap:4px 8px}
+  .orch-bar{flex:1 1 260px;min-width:0;padding:5px 6px 5px 8px;margin-bottom:0;border-radius:10px;border-left:3px solid #64748b;font-size:0.74rem;color:var(--muted);font-variant-numeric:tabular-nums}
+  .orch-bar .orch-row{gap:4px 5px}
+  .orch-bar .orch-btn{padding:3px 8px}
   .orch-bar .dot{display:inline-block;vertical-align:middle}
   .orch-bar.live{border-left-color:var(--green)}.orch-bar.stale{border-left-color:var(--amber)}.orch-bar.alert{border-left-color:var(--red)}
   .orch-bar b{color:var(--text);font-weight:600}.orch-bar .orch-tag{font-weight:700;letter-spacing:.05em;color:var(--text);font-size:0.68rem}
@@ -137,9 +152,11 @@
   .orch-btn:disabled:hover{border-color:var(--border)}
   .orch-btn.copied{border-color:var(--green);color:var(--green)}
   @media(max-width:640px){.orch-parked{display:none}}
+  @media(max-width:640px){.orch-bar .orch-row{gap:4px}}
+  @media(max-width:460px){.orch-spark{display:none}}
   /* On a phone the Nodes button shrinks to a round "?" like the provider chips, so the bar fits on one line. */
-  @media(max-width:640px){#orchExpand{width:24px;height:24px;padding:0;border-radius:50%;font-size:0;display:inline-flex;align-items:center;justify-content:center;flex:none}
-    #orchExpand:after{content:'?';font-size:.72rem;font-weight:700}}
+  @media(max-width:640px){#orchExpand{width:22px;height:22px;padding:0;border-radius:50%;font-size:0;display:inline-flex;align-items:center;justify-content:center;flex:none}
+    #orchExpand:after{content:'?';font-size:.7rem;font-weight:700}}
   .orch-nodes{font-size:0.74rem;color:var(--muted);font-variant-numeric:tabular-nums;padding:8px 12px}
   .orch-nodes .orch-head{padding:0 0 6px;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
   .orch-nodes .dot{display:inline-block;vertical-align:middle}
@@ -460,6 +477,7 @@
             <span class="pill ora" id="pillOra" title="Oracle feed">OS<span id="dotOra" class="dot"></span><span id="statusOra" class="sr-only">ORA-SMALL: Loading</span></span>
             <span class="pill orb" id="pillOrb" title="Oracle ORA-BIG feed">OB<span id="dotOrb" class="dot"></span><span id="statusOrb" class="sr-only">ORA-BIG: Loading</span></span>
             <span class="pill local" id="pillLocal" title="Local PC feed">L<span id="dotLocal" class="dot"></span><span id="statusLocal" class="sr-only">LOCAL</span></span>
+            <span class="pill billed" id="pillBilled" title="Billing sync: loading">$<span id="dotBilled" class="dot"></span><span id="statusBilled" class="sr-only">Billing: Loading</span></span>
           </span>
           <button type="button" class="orch-btn" id="orchExpand" aria-expanded="false" aria-controls="orchNodes"
             title="Show every node the watchdog sees: state, CPU, cost per hour, what it is working on, why it is parked">Nodes ▾</button>
@@ -1267,6 +1285,7 @@ function historyToNow(d) {
 let costLedger = null;  // cost_summary.json, fetched in pollFull
 let billedData = null;  // status_billed.json, fetched in pollFull
 let billedNow = null;   // billedSummary(billedData), for the provider cards
+function setBilledData(doc) { billedData = doc || null; billedNow = billedSummary(billedData); }
 function feedHourlyUsd(d) {
   if (!d) return 0;
   if (d.hourly_usd > 0) return d.hourly_usd;
@@ -1361,6 +1380,48 @@ function billedSummary(summary) {
            sub: [`thru ${shortDay(asOf)}`, cap ? `${Math.round(100 * total / cap)}% of limit` : '',
                  ...parts.map(note)].filter(Boolean).join(' · '),
            byKey: Object.fromEntries(parts.map(p => [p.key, p])) };
+}
+const BILLED_MAX_AGE_H = 36;  // daily sync at 12:00 UTC + 12h grace
+function billedPillState(summary, billed, nowMs) {
+  if (!summary || !billed) {
+    return { cls: '', dot: 'dot', text: 'Billing: not loaded',
+             title: 'Billing sync: no status_billed.json loaded yet' };
+  }
+  const ts = Number(summary.generated_ts || 0);
+  const ageH = ts > 0 ? Math.max(0, (nowMs / 1000 - ts) / 3600) : Infinity;
+  const ageTxt = !isFinite(ageH) ? 'unknown age' : ageH < 1 ? `${Math.round(ageH * 60)}m ago`
+    : ageH < 48 ? `${Math.round(ageH)}h ago` : `${Math.round(ageH / 24)}d ago`;
+  const hasErr = billed.parts.some(p => p.state === 'error');
+  const missing = billed.parts.filter(p => !(p.has && p.state === 'ok')).map(p => p.label);
+  const fresh = isFinite(ageH) && ageH <= BILLED_MAX_AGE_H;
+  if (!missing.length && fresh) {
+    return { cls: 'live', dot: 'dot live check',
+             text: `Billing: up to date (${ageTxt})`,
+             title: `Billing sync: up to date · fetched ${ageTxt}\n${billed.title}` };
+  }
+  if (hasErr) {
+    return { cls: 'err', dot: 'dot err',
+             text: `Billing: error (${missing.join(', ')})`,
+             title: `Billing sync: error · fetched ${ageTxt}\n${billed.title}` };
+  }
+  const reasons = [];
+  if (!fresh) reasons.push(`fetched ${ageTxt}`);
+  if (missing.length) reasons.push(`incomplete: ${missing.join(', ')}`);
+  const why = reasons.join(' · ');
+  return { cls: 'stale', dot: 'dot stale',
+           text: `Billing: stale (${why})`,
+           title: `Billing sync: stale · ${why}\n${billed.title}` };
+}
+function renderBilledPill(summary, billed) {
+  const pill = document.getElementById('pillBilled');
+  const dot = document.getElementById('dotBilled');
+  const sr = document.getElementById('statusBilled');
+  if (!pill || !dot || !sr) return;
+  const st = billedPillState(summary, billed, Date.now());
+  pill.className = 'pill billed' + (st.cls ? ' ' + st.cls : '');
+  dot.className = st.dot;
+  pill.title = st.title;
+  sr.textContent = st.text;
 }
 
 // What a card's pill calls it; any other card is its prefix in capitals.
@@ -1987,6 +2048,7 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
     costLedger, liveSvcs.length, totActNodes + liveSvcs.filter(d => !(d.active_nodes > 0) && (unmanagedOf(d) || cpuBusyOf(d))).length);
   const billed = billedSummary(billedData);
   billedNow = billed;
+  renderBilledPill(billedData, billed);
   const costLabel = document.getElementById('kpiCostLabel');
   if (billed) {
     // The bill is the headline. It is up to a day old; the live burn is on each cluster's card.
@@ -3419,7 +3481,7 @@ function noteOrchCpu(o) {
 // one fills the box. The tooltip has the number and the scale; `note` carries what the bar no longer prints.
 function orchSparkSvg(pts, note = '') {
   if (!pts || pts.length < 2) return '';
-  const W = 56, H = 16, pad = 1.5;
+  const W = 44, H = 16, pad = 1.5;
   const t1 = pts[pts.length - 1][0], t0 = t1 - ORCH_CPU_KEEP_MS;
   const top = Math.max(20, Math.ceil(Math.max(...pts.map(p => p[1])) / 10) * 10);
   const xy = pts.map(([t, v]) => `${Math.max(0, (t - t0) / ORCH_CPU_KEEP_MS * W).toFixed(1)},` +

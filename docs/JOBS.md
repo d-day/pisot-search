@@ -202,8 +202,9 @@ budgets would pass $200, and warns past $160 ($200 is Amazon's total, the smalle
   It then runs until its budget cap.
 * **A job queued while a node powers off** finds it counted as up.\
   Run `job.py wake <id>` again.
-* **Every wake pays for a self-test.**\
-  That cost has not been measured.
+* **Self-tests run as jobs.**\
+  `PISOT_POST` defaults to `off` so wakes start fast.\
+  Before running a proof job, a node requires either a local `post_passed` marker or a completed non-proof self-test job (`kind` or `id` starting with `post-`).
 * **Parked markers do not stop AWS.**\
   Only a watchdog reads them.\
   Whether AWS restarts a persistent Spot request
@@ -349,7 +350,7 @@ A job that resumes or reads a large local dataset stays on the node that holds i
 
 This is the loop each machine follows while it is on.
 
-1. **Start:** it updates its code and runs the self-test, as every proof node does.
+1. **Start:** it updates its code (`PISOT_POST` defaults to `off`).
 2. **Choose:** highest priority first, then oldest.\
    It looks at the list every 30 s.
 3. **Switch:** if its job is stopped, or a job of higher priority appears, running searches save

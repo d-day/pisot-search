@@ -235,11 +235,11 @@ if [ "$MODE" = proof ] && [ -n "${PISOT_ONLY_CELLS:-}" ]; then
 fi
 export PISOT_DRAIN_SECONDS="${PISOT_DRAIN_SECONDS:-30}" PISOT_PATIENT_DRAIN_SECONDS="${PISOT_PATIENT_DRAIN_SECONDS:-180}"
 export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
-# PISOT_AWS_LIB=1: S3 calls run inside the worker with the pinned library that aws_lib.py
-# installs, instead of starting the aws command for each one. Off by default. A test run can
-# choose for itself (test.sh --set PISOT_TEST_AWS_LIB=1, or 0). Without the library: as before.
+# PISOT_AWS_LIB=1 (default): S3 calls run inside the worker with the pinned library that
+# aws_lib.py installs, instead of starting the aws command for each one. Set =0 to disable.
+# A test run can choose for itself (test.sh --set PISOT_TEST_AWS_LIB=1, or 0). Without the library: as before.
 unset PISOT_AWS_LIB_DIR
-AWS_LIB="${PISOT_AWS_LIB:-0}"; [ "$MODE" = speculative ] && AWS_LIB="${PISOT_TEST_AWS_LIB:-$AWS_LIB}"
+AWS_LIB="${PISOT_AWS_LIB:-1}"; [ "$MODE" = speculative ] && AWS_LIB="${PISOT_TEST_AWS_LIB:-$AWS_LIB}"
 _t_aws="$(_now_ms)"
 if [ "$AWS_LIB" = 1 ]; then
   PISOT_AWS_LIB_DIR="$(python3 "$SRC/cluster/node/aws_lib.py" --root "$DATA/../aws_lib" </dev/null 2>>"$DATA/aws_lib.log")" \
@@ -312,7 +312,7 @@ self_test() {
   startup_log self_test "$((t0 * 1000))" "ran,$kind"
 }
 if [ -z "${PISOT_POST:-}" ]; then
-  PISOT_POST=fast; [ "$MODE" = speculative ] && PISOT_POST=off
+  PISOT_POST=off
 fi
 case "$PISOT_POST" in
   off|0) startup_log self_test "$(_now_ms)" off ;;

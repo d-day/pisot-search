@@ -1,0 +1,55 @@
+(('A', 11, 1, 2), 1, 'astra_exact', 'BUDGET_EXCEEDED') 1
+(('A', 12, 1, 2), 3, 'astra_candidates', 'BUDGET_EXCEEDED') 3
+(('A', 12, 1, 3), 1, 'lll', 'BUDGET_EXCEEDED') 1
+(('A', 12, 1, 3), 2, 'lll', 'BUDGET_EXCEEDED') 2
+(('A', 13, 1, 2), 3, 'astra_candidates', 'BUDGET_EXCEEDED') 19
+(('A', 13, 1, 3), 2, 'lll', 'BUDGET_EXCEEDED') 1
+(('A', 13, 1, 3), 3, 'astra_candidates', 'BUDGET_EXCEEDED') 68
+(('A', 13, 1, 4), 1, 'lll', 'BUDGET_EXCEEDED') 15
+(('A', 13, 1, 4), 3, 'astra_candidates', 'BUDGET_EXCEEDED') 11
+(('A', 13, 1, 5), 1, 'lll', 'BUDGET_EXCEEDED') 5
+(('A', 13, 1, 5), 2, 'lll', 'BUDGET_EXCEEDED') 2
+(('B', 11, 1, 2), 1, 'astra_exact', 'MISSING') 4
+(('B', 12, 1, 2), 1, 'lll', 'BUDGET_EXCEEDED') 3
+(('B', 12, 1, 3), 1, 'lll', 'BUDGET_EXCEEDED') 13
+(('B', 13, 1, 2), 1, 'lll', 'BUDGET_EXCEEDED') 19
+(('B', 13, 1, 2), 2, 'lll', 'BUDGET_EXCEEDED') 1
+(('B', 13, 1, 3), 1, 'lll', 'BUDGET_EXCEEDED') 354
+(('B', 13, 1, 3), 2, 'lll', 'BUDGET_EXCEEDED') 3
+(('B', 13, 1, 4), 1, 'lll', 'BUDGET_EXCEEDED') 634
+(('B', 13, 1, 5), 1, 'lll', 'BUDGET_EXCEEDED') 8
+
+(('A', 12, 1, 3), -57) 1 min 1297501 med 1297501 max 1297501
+(('A', 13, 1, 4), -84) 5 min 69772 med 213091 max 659409
+(('A', 13, 1, 4), -83) 9 min 105505 med 731177 max 1394947
+(('A', 13, 1, 4), -82) 1 min 815832 med 815832 max 815832
+(('A', 13, 1, 5), -102) 2 min 84050 med 154346 max 224642
+(('A', 13, 1, 5), -101) 2 min 261999 med 487217 max 712436
+(('A', 13, 1, 5), -100) 1 min 1998229 med 1998229 max 1998229
+(('B', 12, 1, 2), -41) 3 min 146337 med 192051 max 308499
+(('B', 12, 1, 3), -60) 3 min 60430 med 90107 max 124923
+(('B', 12, 1, 3), -59) 10 min 52912 med 77045 max 113353
+(('B', 13, 1, 2), -45) 18 min 76903 med 262927 max 1073195
+(('B', 13, 1, 2), -44) 1 min 1283274 med 1283274 max 1283274
+(('B', 13, 1, 3), -66) 141 min 51587 med 115666 max 1232525
+(('B', 13, 1, 3), -65) 199 min 50030 med 212260 max 1923488
+(('B', 13, 1, 3), -64) 13 min 82733 med 324511 max 1030135
+(('B', 13, 1, 3), -63) 1 min 148092 med 148092 max 148092
+(('B', 13, 1, 4), -86) 74 min 50433 med 69348 max 451630
+(('B', 13, 1, 4), -85) 487 min 50021 med 85392 max 708541
+(('B', 13, 1, 4), -84) 63 min 52564 med 108543 max 378383
+(('B', 13, 1, 4), -83) 10 min 105345 med 152307 max 294966
+(('B', 13, 1, 5), -103) 7 min 50669 med 54741 max 94651
+(('B', 13, 1, 5), -102) 1 min 77258 med 77258 max 77258
+
+(('B', 13, 0, 6), -123, 'astra_exact') 909 med 1 p90 3 max 7
+(('B', 13, 0, 6), -121, 'astra_exact') 1380 med 50 p90 193 max 276
+(('B', 13, 0, 6), -119, 'astra_exact') 108 med 158 p90 1039 max 1836
+(('B', 13, 0, 6), -119, 'lll') 38 med 36 p90 87 max 148
+(('B', 13, 0, 7), -140, 'astra_exact') 2768 med 1 p90 3 max 13
+(('B', 13, 0, 7), -139, 'astra_exact') 2699 med 3 p90 12 max 37
+(('B', 13, 0, 7), -138, 'astra_exact') 942 med 6 p90 47 max 130
+(('B', 13, 0, 7), -137, 'astra_exact') 171 med 12 p90 170 max 404
+(('B', 13, 0, 7), -136, 'astra_exact') 17 med 12 p90 231 max 662
+(('B', 13, 0, 8), -155, 'astra_exact') 1 med 1 p90 1 max 1
+(('B', 13, 0, 8), -154, 'astra_exact') 2 med 1 p90 1 max 2

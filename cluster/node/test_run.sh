@@ -235,7 +235,7 @@ fresh() { rm -rf "$TMP/data/post_passed" "$TMP/data/speculative/"post-*; }
 post_node >/dev/null
 [ "$(starts speculative)" = 0 ] || fail "a self-test ran with PISOT_POST=off"
 post_node PISOT_POST= >/dev/null
-[ "$(grep -c 'kind=post-fast' "$RUNS")" = 1 ] || fail "a proof node must run the fast self-test by default"
+[ "$(starts speculative)" = 0 ] || fail "PISOT_POST unset must default to off"
 fresh; post_node PISOT_POST= PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=bench-a >/dev/null
 [ "$(grep -c 'kind=post-' "$RUNS")" = 0 ] || fail "a test-run node must not self-test unless asked"
 post_node PISOT_POST=fast | grep -q 'exit=0' || fail "fast self-test: node did not finish"
@@ -315,26 +315,26 @@ grep -q 'could not check (status 3); starting anyway' "$TMP/run.log" || fail "a 
 fresh; run_node PISOT_POST=off STUB_STRAYS=9999 | grep -q 'exit=0' || fail "the guard held back a proof run"
 [ -e "$STUB_ARGS_LOG.strays" ] && fail "the guard looked for strays on a proof run"
 
-# 9. AWS library: off by default; on, the worker gets the folder the installer names. A test
-#    run can choose for itself, and a failed install goes on with the aws command.
+# 9. AWS library: on by default; PISOT_AWS_LIB=0 turns it off. The worker gets the folder the
+#    installer names. A test run can choose for itself, and a failed install goes on with the aws command.
 lib_run() { rm -f "$STUB_ARGS_LOG.awslib" "$STUB_ARGS_LOG.env"; fresh; run_node PISOT_POST=off "$@" | grep -q 'exit=0' || fail "library run ($*) did not exit 0"; }
 got_lib() { grep -qx 'PISOT_AWS_LIB_DIR=/lib/x' "$STUB_ARGS_LOG.env"; }
-lib_run STUB_LIB=/lib/x PISOT_AWS_LIB_DIR=/stale
+lib_run STUB_LIB=/lib/x PISOT_AWS_LIB=0 PISOT_AWS_LIB_DIR=/stale
 [ -e "$STUB_ARGS_LOG.awslib" ] && fail "the library was installed while switched off"
 grep -q 'PISOT_AWS_LIB_DIR' "$STUB_ARGS_LOG.env" && fail "the worker got a library folder while switched off"
-lib_run STUB_LIB=/lib/x PISOT_AWS_LIB=1
-got_lib || fail "PISOT_AWS_LIB=1: the worker did not get the folder"
+lib_run STUB_LIB=/lib/x
+got_lib || fail "default PISOT_AWS_LIB=1: the worker did not get the folder"
 grep -q -- "--root $TMP/data/../aws_lib" "$STUB_ARGS_LOG.awslib" || fail "the library is not beside the data folder"
 grep -q 'aws library: /lib/x' "$TMP/run.log" || fail "the library in use was not logged"
 lib_run PISOT_AWS_LIB=1
 grep -q 'PISOT_AWS_LIB_DIR' "$STUB_ARGS_LOG.env" && fail "a failed install still named a folder"
 grep -q 'aws library: not available, using the aws command' "$TMP/run.log" || fail "a failed install was not logged"
 SPEC_LIB=(STUB_LIB=/lib/x PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=bench-a)
-lib_run "${SPEC_LIB[@]}" PISOT_TEST_AWS_LIB=1
+lib_run "${SPEC_LIB[@]}" PISOT_AWS_LIB=0 PISOT_TEST_AWS_LIB=1
 got_lib || fail "PISOT_TEST_AWS_LIB=1 did not turn the library on for a test run"
 lib_run "${SPEC_LIB[@]}" PISOT_AWS_LIB=1 PISOT_TEST_AWS_LIB=0
 got_lib && fail "PISOT_TEST_AWS_LIB=0 did not turn the library off for a test run"
-lib_run STUB_LIB=/lib/x PISOT_TEST_AWS_LIB=1
+lib_run STUB_LIB=/lib/x PISOT_AWS_LIB=0 PISOT_TEST_AWS_LIB=1
 got_lib && fail "PISOT_TEST_AWS_LIB must not change proof work"
 
 # 10. Startup notice: benchmark defaults off, only runs for worker.py when enabled, and the

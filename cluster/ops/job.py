@@ -187,6 +187,19 @@ def start(store, a, now):
         print(f'{a.id}: {job["state"]}, priority {job["priority"]}')
     if job['budget_usd'] and job['state'] == 'on':
         print(f'each node may spend up to ${job["budget_usd"]:g} on it from this start')
+    if job['proof'] and job['state'] == 'on':
+        try:
+            all_jobs = store.jobs()[0]
+            has_post = any(
+                j['state'] == 'done' and not j['proof'] and (
+                    str(j.get('kind') or '').startswith('post-') or str(j.get('id') or '').startswith('post-')
+                ) for j in all_jobs.values()
+            )
+            if not has_post:
+                print('note: no completed self-test job (kind/id post-*) found in the job list; '
+                      'nodes will hold this proof job until a self-test job finishes (or post_passed exists).')
+        except J.S3Transient:
+            pass
     reports = None
     try:
         reports = store.nodes()

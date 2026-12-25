@@ -139,7 +139,8 @@ class Loop:
             self.ran_jobs = [str(k) for k in raw_ran] if isinstance(raw_ran, list) else []
         except (OSError, ValueError, AttributeError, TypeError):
             self.ran_jobs = []                      # job ids this node has started (newest last)
-        self.skipped_disk = {}                      # active job id -> why it did not fit on this disk
+        self.skipped_disk = {}
+        self.skipped_post = set()                      # active job id -> why it did not fit on this disk
         self.rate = hourly_usd(env)
         self.spent_at = None                        # clock time up to which the job is paid for
         self.spent_path = os.path.join(data, 'jobs_spent.json')
@@ -230,11 +231,33 @@ class Loop:
             return None
         return f'{int(free)} GB free, needs {need} GB ({job["disk_gb"]} GB + room)'
 
+    def proof_selftest_ok(self):
+        """True if this node already passed a self-test (post_passed marker) or a done
+        post-* self-test job in the job list covers this node."""
+        if os.path.isfile(os.path.join(self.data, 'post_passed')):
+            return True
+        for j in self.jobs.values():
+            if j.get('state') != 'done' or j.get('proof'):
+                continue
+            kind = str(j.get('kind') or '')
+            jid = str(j.get('id') or '')
+            if (kind.startswith('post-') or jid.startswith('post-')) and (
+                not j.get('nodes') or self.node in j['nodes']
+            ):
+                return True
+        return False
+
     def open_to_me(self, job):
         """May this node take the job now? Reads S3 only for owned, affine or held jobs."""
         jid = job['id']
         if job['state'] != 'on' or (job['nodes'] and self.node not in job['nodes']):
             return False
+        if job.get('proof') and not self.proof_selftest_ok():
+            if jid not in self.skipped_post:
+                log(f'{jid}: skipping proof job until a self-test job (kind post-fast/post-long) is done for this node')
+                self.skipped_post.add(jid)
+            return False
+        self.skipped_post.discard(jid)
         if self.given_up.get(jid, {}).get('started_ts') == job['started_ts']:
             return False
         if self.clock() < self.not_before.get(jid, 0.0):
