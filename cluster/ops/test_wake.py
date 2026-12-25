@@ -354,7 +354,7 @@ class Parallel(unittest.TestCase):
             out, code = io.StringIO(), 0
             with contextlib.redirect_stdout(out):
                 try:
-                    code = job.main(['start', 'x', '--t', '9', '--wake', '1', '--yes', *argv_extra])
+                    code = job.main(['--jobs', 's3://b/queue/jobs', 'start', 'x', '--t', '9', '--wake', '1', '--yes', *argv_extra])
                 except SystemExit as e:
                     code = e.code
         return events, out.getvalue(), code, time.time() - t0
@@ -393,7 +393,7 @@ class Parallel(unittest.TestCase):
         import job
         with mock.patch.object(wake, 'Prefetch', side_effect=AssertionError('prefetch')):
             with self.assertRaises(SystemExit) as cm:
-                job.main(['start', 'x', '--watch-unit', 'u@*.service', '--wake', '1'])
+                job.main(['--jobs', 's3://b/queue/jobs', 'start', 'x', '--watch-unit', 'u@*.service', '--wake', '1'])
         self.assertIn('--watch-unit', str(cm.exception.code))
 
     def test_a_failing_prefetch_surfaces_like_the_old_read(self):
