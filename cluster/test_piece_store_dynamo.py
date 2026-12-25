@@ -22,7 +22,7 @@ import piece_store_dynamo as pd  # noqa: E402
 from piece_store import S3Transient, pid_of  # noqa: E402
 from piece_store_dynamo import DynamoPermanent, DynamoPieceStore  # noqa: E402
 from test_piece_store import (CELL, ROOT_A, ROOT_B, KID_A1, KID_A2, FakeClientError,  # noqa: E402
-                              done_rec, gz, ident, partial_rec, split_rec)
+                              done_rec, done_rec2, gz, ident, partial_rec, split_rec)
 
 THROTTLE = ('ProvisionedThroughputExceededException', 400)
 
@@ -653,6 +653,72 @@ class OpenAndAssemble(unittest.TestCase):
         rec = partial_rec(self.s, ROOT_A, [3, 2], [KID_A1])
         self.assertEqual(self.s.commit_out(CELL, rec)[0], 'committed')
         self.assertEqual(self.s.get_out(CELL, pid_of(ROOT_A)), rec)
+
+
+class InlineRecords(unittest.TestCase):
+    """Version 2 out records (data files inside the record) on DynamoDB."""
+
+    def setUp(self):
+        self.s, self.f = store()
+        self.s.put_roots(CELL, ident(), [ROOT_A, ROOT_B])
+
+    def test_one_put_and_roundtrip(self):
+        rec = done_rec2(ROOT_B, q='Q1\nQ2\n', surv='{"Q": "Q1"}\n')
+        n = len(self.f.puts)
+        self.assertEqual(self.s.commit_out(CELL, rec), ('committed', rec))
+        self.assertEqual(self.f.puts[n:], [okey(pid_of(ROOT_B))])        # exactly one put
+        got = self.s.get_out(CELL, pid_of(ROOT_B))
+        self.assertEqual(got, rec)
+        for ref in got['data']:
+            self.assertEqual(self.s.get_data(CELL, ref), ps.inline_bytes(ref))
+        self.assertFalse([k for k in self.f.items if k[1].startswith('data/')])
+
+    def test_lost_reply_reads_back_and_race_has_one_winner(self):
+        rec = done_rec2(ROOT_B)
+        self.f.put_script = ['lost']
+        self.assertEqual(self.s.commit_out(CELL, rec)[0], 'committed')
+        other = done_rec2(ROOT_B, q='Q9\n')
+        self.assertEqual(self.s.commit_out(CELL, other), ('exists', rec))
+
+    def test_too_big_raises_item_too_large_and_writes_nothing(self):
+        # Two files that each fit in an item of their own, but not together
+        # as base64 inside one record: the mirror then goes the version 1 way.
+        blob = gzip.compress(os.urandom(170 * 1024))      # incompressible
+        data = [ps.inline_entry('q.txt.gz', blob), ps.inline_entry('surv.jsonl.gz', blob)]
+        rec = ps.make_out('done', ROOT_B, CELL, ps.new_attempt(), ident(), data=data,
+                          split_depth=6, Q_count=data[0]['lines'],
+                          survivors=data[1]['lines'], host='h1', version=2)
+        n = len(self.f.puts)
+        with self.assertRaises(pd.ItemTooLarge):
+            self.s.commit_out(CELL, rec)
+        self.assertEqual(len(self.f.puts), n)
+        att = ps.new_attempt()
+        for name in ps.DATA_NAMES:                         # each fits on its own
+            self.s.put_data(CELL, pid_of(ROOT_B), att, name, blob)
+
+    def test_mixed_cell_assembles_complete(self):
+        self.s.commit_out(CELL, split_rec(ROOT_A, [KID_A1, KID_A2]))
+        self.s.commit_out(CELL, done_rec(self.s, KID_A1))
+        self.s.commit_out(CELL, done_rec2(KID_A2))
+        self.s.commit_out(CELL, done_rec2(ROOT_B))
+        cov, roots, outs = self.s.assemble(CELL)
+        self.assertTrue(cov.complete, cov.problems())
+        self.assertEqual({r['v'] for r in outs.values()}, {1, 2})
+        for ref in cov.data_refs:
+            self.s.get_data(CELL, ref)
+
+    def test_stored_tampered_record_is_invalid_on_read(self):
+        rec = done_rec2(ROOT_B)
+        self.s.commit_out(CELL, rec)
+        bad = json.loads(json.dumps(rec))
+        bad['data'][0]['b64'] = bad['data'][0]['b64'][:-3]
+        self.f.items[okey(pid_of(ROOT_B))] = json.dumps(bad, sort_keys=True).encode()
+        cov, _, _ = self.s.assemble(CELL)
+        self.assertIn(pid_of(ROOT_B), [p for p, _ in cov.invalid])
+        self.assertTrue(any('not valid base64' in why for _, why in cov.invalid))
+        # and a writer that loses the race to it refuses to hand it back
+        with self.assertRaisesRegex(S3Transient, 'not a valid out record'):
+            self.s.commit_out(CELL, done_rec2(ROOT_B, q='Q8\n'))
 
 
 class Namespace(unittest.TestCase):

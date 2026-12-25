@@ -12,6 +12,18 @@ Layout under the queue prefix of an S3WorkQueue:
   pieces/<cell>/data/<pid>/<attempt>/q.txt.gz       Q lines of that attempt
   pieces/<cell>/data/<pid>/<attempt>/surv.jsonl.gz  survivors of that attempt
 
+Out records come in two versions; a cell may hold both:
+  v 1  each data file of a `done`/`partial` record is its own object (the
+       data/ keys above); the entry names it by `key`.
+  v 2  each data file sits INSIDE the out record: the entry carries the
+       gzipped bytes as base64 in `b64` (no `key`, no data object), next to
+       the same name, sha256, bytes and lines.  One write per finished
+       piece instead of three.  validate_out() decodes the bytes and checks
+       them against the entry's size, sha256 and line count, so a v2 record
+       whose inline bytes are missing, undecodable or do not match is
+       invalid.
+Any other version is refused, as before.  roots.json and claims stay v 1.
+
 A piece id (pid) is the first 16 hex of sha256 of json.dumps(spec,
 sort_keys=True): the same value the shadow ledger calls spec_hash.
 
@@ -40,13 +52,16 @@ key and leave no place for the attempt that does the work, so validate_out()
 rejects any record whose children include its own pid.  The caller commits
 nothing and the piece is retried, as after an atomic timeout or an error.
 """
-import gzip, hashlib, json, os, re, subprocess, sys, tempfile, threading, time, uuid
+import base64, binascii, gzip, hashlib, json, os, re, subprocess, sys, tempfile, threading, time
+import uuid
 from dataclasses import asdict, dataclass, field
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from s3_queue import S3Transient  # noqa: E402
 
 RECORD_VERSION = 1
+INLINE_VERSION = 2                       # out records whose data files sit inside them
+OUT_VERSIONS = (RECORD_VERSION, INLINE_VERSION)
 KINDS = ('done', 'partial', 'split')
 DATA_NAMES = ('q.txt.gz', 'surv.jsonl.gz')
 IDENTITY_KEYS = ('enum_q_version', 'code_id', 'mode', 'trace_k', 'split_depth',
@@ -242,11 +257,18 @@ def validate_out(rec):
     pid and attempt.  No child may equal the record itself: that is a stop
     with no progress, which must not be committed (the piece is retried).
     It does not compare Q_count or survivors with the data files' line
-    counts; the audit (PR-2) checks those."""
+    counts; the audit (PR-2) checks those.
+
+    Version 1 or 2 (an int; anything else, 2.0 and true included, is an
+    unknown version).  A v1 data entry names its object by `key` and carries
+    no inline bytes.  A v2 data entry has no `key` and no `skipped`, the
+    record no `data_skipped`, and its `b64` bytes must decode and match the
+    entry's bytes, sha256 and lines (inline_bytes())."""
     if not isinstance(rec, dict):
         raise ValueError('out record is not an object')
-    if rec.get('v') != RECORD_VERSION:
-        raise ValueError(f'unknown record version {rec.get("v")!r}')
+    v = rec.get('v')
+    if type(v) is not int or v not in OUT_VERSIONS:
+        raise ValueError(f'unknown record version {v!r}')
     kind = rec.get('kind')
     if kind not in KINDS:
         raise ValueError(f'kind {kind!r} is not one of {KINDS}')
@@ -313,20 +335,36 @@ def validate_out(rec):
         if len(names) != len(data) or names != sorted(DATA_NAMES):
             raise ValueError(f'{kind} record needs exactly the data files {DATA_NAMES}')
         for d in data:
-            want = data_name(cell, pid, attempt, d['name'])
-            if d.get('key') != want:
-                raise ValueError(f'data key {d.get("key")!r} should be {want!r}')
+            if v == RECORD_VERSION:
+                want = data_name(cell, pid, attempt, d['name'])
+                if d.get('key') != want:
+                    raise ValueError(f'data key {d.get("key")!r} should be {want!r}')
+                if 'b64' in d:
+                    raise ValueError(f'data {d["name"]}: a version 1 entry names its object '
+                                     f'and carries no inline bytes (b64)')
+            else:
+                for k in ('key', 'skipped'):
+                    if k in d:
+                        raise ValueError(f'data {d["name"]}: a version 2 entry has its bytes '
+                                         f'inline and no {k!r}')
             if not isinstance(d.get('sha256'), str) or not _HEX64.match(d['sha256']):
                 raise ValueError(f'data {d["name"]}: sha256 is not 64 lowercase hex')
             for k in ('bytes', 'lines'):
                 if not _nonneg_int(d.get(k)):
                     raise ValueError(f'data {d["name"]}: {k} is not an int >= 0')
+            if v == INLINE_VERSION:
+                inline_bytes(d)
+    if v == INLINE_VERSION and 'data_skipped' in rec:
+        raise ValueError('a version 2 record keeps every data file inline, so it has no '
+                         'data_skipped')
 
 
 def make_out(kind, spec, cell, attempt, identity, *, split_depth, children=(), data=(),
-             cursor=None, Q_count=0, survivors=0, nodes=0, host='', ts=None):
+             cursor=None, Q_count=0, survivors=0, nodes=0, host='', ts=None,
+             version=RECORD_VERSION):
     """Build (and validate) an out record.  children are specs; their pids
-    are computed here.
+    are computed here.  version 1 takes data entries from put_data(),
+    version 2 entries from inline_entry().
 
     split_depth is required and is the depth the local call ACTUALLY used to
     make the children, not the identity's value: for `split`,
@@ -335,7 +373,7 @@ def make_out(kind, spec, cell, attempt, identity, *, split_depth, children=(), d
     `done` pass `_split_depth(t)`.  The audit recomputes the children with
     exactly this depth."""
     spec = _canon(spec)
-    rec = {'v': RECORD_VERSION, 'kind': kind, 'pid': pid_of(spec), 'spec': spec,
+    rec = {'v': version, 'kind': kind, 'pid': pid_of(spec), 'spec': spec,
            'cell': cell_key(cell), 'attempt': attempt, 'identity': _canon(identity),
            'cursor': _canon(cursor) if cursor is not None else None,
            'split_depth': split_depth,
@@ -364,6 +402,53 @@ def count_lines(data_bytes, name):
     return n
 
 
+def inline_entry(name, data_bytes):
+    """The version 2 `data` entry of one data file: name, sha256, bytes and
+    lines (computed here, as put_data does) and the bytes themselves as
+    base64 text in `b64`.  Nothing is written."""
+    if name not in DATA_NAMES:
+        raise ValueError(f'data name {name!r} is not one of {DATA_NAMES}')
+    data_bytes = bytes(data_bytes)
+    return {'name': name, 'sha256': hashlib.sha256(data_bytes).hexdigest(),
+            'bytes': len(data_bytes), 'lines': count_lines(data_bytes, name),
+            'b64': base64.b64encode(data_bytes).decode('ascii')}
+
+
+def inline_bytes(ref):
+    """The bytes of a version 2 data entry, checked: `b64` must be canonical
+    base64 that decodes to exactly `bytes` bytes with sha256 `sha256` and,
+    unpacked, `lines` lines.  Raises ValueError otherwise (missing,
+    undecodable and mismatching bytes alike: never "absent")."""
+    name = ref.get('name') if isinstance(ref, dict) else None
+    b64 = ref.get('b64') if isinstance(ref, dict) else None
+    if not isinstance(b64, str):
+        raise ValueError(f'data {name}: no inline bytes (b64)')
+    for k in ('bytes', 'lines'):
+        if not _nonneg_int(ref.get(k)):
+            raise ValueError(f'data {name}: {k} is not an int >= 0')
+    try:
+        raw = base64.b64decode(b64.encode('ascii'), validate=True)
+    except (binascii.Error, ValueError) as e:
+        raise ValueError(f'data {name}: inline bytes are not valid base64 ({e})') from e
+    if base64.b64encode(raw).decode('ascii') != b64:
+        raise ValueError(f'data {name}: inline bytes are not valid base64 (not canonical)')
+    if len(raw) != ref.get('bytes'):
+        raise ValueError(f'data {name}: inline bytes are {len(raw)} bytes, '
+                         f'its entry says {ref.get("bytes")}')
+    sha = hashlib.sha256(raw).hexdigest()
+    if sha != ref.get('sha256'):
+        raise ValueError(f'data {name}: inline bytes have sha256 {sha}, its entry says '
+                         f'{ref.get("sha256")}')
+    try:
+        n = count_lines(raw, str(name))
+    except Exception as e:
+        raise ValueError(f'data {name}: inline bytes do not unpack ({e!r})') from e
+    if n != ref.get('lines'):
+        raise ValueError(f'data {name}: inline bytes hold {n} lines, its entry says '
+                         f'{ref.get("lines")}')
+    return raw
+
+
 @dataclass
 class Coverage:
     """What walk() found.  Lists of pids, in the order they were reached.
@@ -377,7 +462,7 @@ class Coverage:
     invalid        [(pid or 'roots', reason)] records that fail validation,
                    sit under the wrong key, or carry another cell or identity
     data_refs      data entries of reachable `done`/`partial` records, each a
-                   copy with 'pid' added
+                   copy with 'pid' added (a v2 entry keeps its inline `b64`)
     complete       no missing, duplicates, orphans or invalid,
                    and at least one leaf
     """
@@ -832,7 +917,17 @@ class PieceStore:
 
     def get_data(self, cell, ref):
         """Bytes of a data entry, checked against its sha256 and size.
-        Raises ValueError on mismatch or if the object is missing."""
+        Raises ValueError on mismatch or if the object is missing.
+
+        A version 2 entry (it has `b64`) holds its bytes itself: they come
+        from the entry, never from the store, and inline_bytes() checks
+        them (size, sha256 and line count).  An entry with both `b64` and
+        `key` is refused: which bytes count would be a guess."""
+        if isinstance(ref, dict) and 'b64' in ref:
+            if 'key' in ref:
+                raise ValueError(f'data entry {ref.get("name")!r} has both inline bytes and '
+                                 f'a key {ref.get("key")!r}')
+            return inline_bytes(ref)
         key = ref.get('key') if isinstance(ref, dict) else None
         if not isinstance(key, str) or not key.startswith(f'pieces/{cell_key(cell)}/data/'):
             raise ValueError(f'data ref {key!r} is not a data file of cell {cell_key(cell)}')

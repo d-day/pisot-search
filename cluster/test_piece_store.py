@@ -4,7 +4,7 @@ reply of a write that landed.
 
 Run:  python3 -m unittest cluster.test_piece_store -v
 """
-import gzip, io, json, os, stat, sys, tempfile, unittest
+import base64, gzip, hashlib, io, json, os, stat, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import piece_store as ps  # noqa: E402
@@ -731,6 +731,173 @@ class OpenAndAssemble(unittest.TestCase):
         self.assertTrue(cov.complete, cov.problems())
         for ref in cov.data_refs:
             self.s.get_data(CELL, ref)
+
+
+def done_rec2(spec, q='Q1\nQ2\n', surv='', identity=None, kind='done', cursor=None,
+              children=()):
+    """A version 2 record: its data files inline (no data objects written)."""
+    data = [ps.inline_entry('q.txt.gz', gz(q)), ps.inline_entry('surv.jsonl.gz', gz(surv))]
+    return ps.make_out(kind, spec, CELL, ps.new_attempt(), identity or ident(), data=data,
+                       split_depth=6, cursor=cursor, children=children,
+                       Q_count=q.count('\n'), survivors=surv.count('\n'), nodes=10,
+                       host='h1', version=2)
+
+
+class InlineRecords(unittest.TestCase):
+    """Version 2 out records: the data files inside the record."""
+
+    def setUp(self):
+        self.s, self.b = store()
+        self.good = done_rec2(ROOT_A, q='Q1\nQ2\nQ3\n', surv='{"Q": "Q1"}\n')
+
+    def bad(self, msg, change_entry=None, **change):
+        rec = json.loads(json.dumps(self.good))
+        rec.update(change)
+        if change_entry:
+            change_entry(next(d for d in rec['data'] if d['name'] == 'q.txt.gz'))
+        with self.assertRaisesRegex(ValueError, msg):
+            validate_out(rec)
+        return rec
+
+    def test_entry_and_roundtrip(self):
+        e = ps.inline_entry('q.txt.gz', gz('a\nb\n'))
+        self.assertEqual(sorted(e), ['b64', 'bytes', 'lines', 'name', 'sha256'])
+        self.assertEqual(e['lines'], 2)
+        self.assertEqual(ps.inline_bytes(e), gz('a\nb\n'))
+        validate_out(self.good)
+        self.s.put_roots(CELL, ident(), [ROOT_A])
+        n = len(self.b.puts)
+        self.assertEqual(self.s.commit_out(CELL, self.good), ('committed', self.good))
+        self.assertEqual(len(self.b.puts), n + 1)                  # one write, no data object
+        self.assertFalse([k for k in self.b.objs if '/data/' in k])
+        got = self.s.get_out(CELL, self.good['pid'])
+        self.assertEqual(got, self.good)
+        q = next(d for d in got['data'] if d['name'] == 'q.txt.gz')
+        self.assertEqual(gzip.decompress(self.s.get_data(CELL, q)), b'Q1\nQ2\nQ3\n')
+        # the same record again is ours; another attempt finds it committed
+        self.assertEqual(self.s.commit_out(CELL, self.good)[0], 'committed')
+        self.assertEqual(self.s.commit_out(CELL, done_rec2(ROOT_A))[0], 'exists')
+        with self.assertRaises(ValueError):
+            ps.inline_entry('other.gz', gz(''))
+
+    def test_get_data_reads_inline_bytes_never_the_store(self):
+        q = next(d for d in self.good['data'] if d['name'] == 'q.txt.gz')
+        self.b.get_fail_all = True                  # any store read would raise
+        self.assertEqual(self.s.get_data(CELL, q), gz('Q1\nQ2\nQ3\n'))
+        bad = dict(q, sha256='0' * 64)
+        with self.assertRaisesRegex(ValueError, 'sha256'):
+            self.s.get_data(CELL, bad)
+        with self.assertRaisesRegex(ValueError, 'both inline bytes and a key'):
+            self.s.get_data(CELL, dict(q, key=ps.data_name(CELL, pid_of(ROOT_A),
+                                                         'a' * 12, 'q.txt.gz')))
+
+    def test_tampered_inline_bytes_are_invalid(self):
+        raw = gz('Q1\nQ2\nQ3\n')
+        b64 = lambda b: base64.b64encode(b).decode()
+        flipped = raw[:-1] + bytes([raw[-1] ^ 1])
+        self.bad('sha256', lambda d: d.__setitem__('b64', b64(flipped)))
+        self.bad('inline bytes have sha256', lambda d: d.__setitem__('sha256', 'a' * 64))
+        self.bad('hold 3 lines, its entry says 4', lambda d: d.__setitem__('lines', 4))
+        self.bad('are 0 bytes', lambda d: d.__setitem__('b64', ''))
+        self.bad('not valid base64', lambda d: d.__setitem__('b64', d['b64'][:-3]))
+        self.bad('not valid base64', lambda d: d.__setitem__('b64', d['b64'][:-1] + '*'))
+        self.bad('not valid base64', lambda d: d.__setitem__('b64', d['b64'] + '\n'))
+        self.bad('not valid base64', lambda d: d.__setitem__('b64', '\u00e9' + d['b64'][1:]))
+        self.bad('no inline bytes', lambda d: d.pop('b64'))
+        self.bad('no inline bytes', lambda d: d.__setitem__('b64', None))
+        self.bad("no 'key'", lambda d: d.__setitem__(
+            'key', ps.data_name(CELL, self.good['pid'], self.good['attempt'], 'q.txt.gz')))
+        self.bad("no 'skipped'", lambda d: d.__setitem__('skipped', 'too big'))
+        self.bad('no data_skipped', data_skipped=['q.txt.gz'])
+        self.bad('sha256 is not 64', lambda d: d.__setitem__('sha256', None))
+        # Right size, right sha256 of what is there, wrong content for a
+        # .gz name: bytes that do not unpack are invalid too.
+        junk = b'not gzip at all'
+        self.bad('do not unpack', lambda d: d.update(
+            b64=b64(junk), bytes=len(junk), sha256=hashlib.sha256(junk).hexdigest()))
+
+    def test_non_canonical_base64_is_invalid(self):
+        # 'QQ==' and 'QR==' both decode to b'A'; only the first is canonical.
+        e = ps.inline_entry('q.txt.gz', gz('A\n'))
+        self.assertEqual(ps.inline_bytes(e), gz('A\n'))
+        last = e['b64'].rstrip('=')[-1]
+        alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+        pad = len(e['b64']) - len(e['b64'].rstrip('='))
+        self.assertGreater(pad, 0, 'pick bytes whose length is not a multiple of 3')
+        other = alphabet[alphabet.index(last) ^ 1]
+        twin = e['b64'].rstrip('=')[:-1] + other + '=' * pad
+        self.assertEqual(base64.b64decode(twin), base64.b64decode(e['b64']))
+        with self.assertRaisesRegex(ValueError, 'not canonical'):
+            ps.inline_bytes(dict(e, b64=twin))
+
+    def test_version_1_entries_carry_no_inline_bytes(self):
+        v1 = done_rec(self.s, ROOT_A)
+        validate_out(v1)
+        q = next(d for d in v1['data'] if d['name'] == 'q.txt.gz')
+        q['b64'] = ps.inline_entry('q.txt.gz', gz('Q1\nQ2\n'))['b64']
+        with self.assertRaisesRegex(ValueError, 'version 1 entry'):
+            validate_out(v1)
+        # a version 2 record with version 1 entries (keys, no bytes)
+        v1 = done_rec(self.s, ROOT_A)
+        with self.assertRaisesRegex(ValueError, 'version 2 entry'):
+            validate_out(dict(v1, v=2))
+
+    def test_unknown_versions_are_refused(self):
+        for v in (3, 0, -1, '2', '1', 2.0, 1.0, True, False, None, [2]):
+            self.bad('unknown record version', v=v)
+        rec = json.loads(json.dumps(self.good))
+        del rec['v']
+        with self.assertRaisesRegex(ValueError, 'unknown record version'):
+            validate_out(rec)
+        with self.assertRaisesRegex(ValueError, 'unknown record version'):
+            ps.make_out('done', ROOT_A, CELL, ps.new_attempt(), ident(),
+                        data=self.good['data'], split_depth=6, Q_count=3, survivors=1,
+                        version=3)
+
+    def test_split_and_partial_records(self):
+        sp = ps.make_out('split', ROOT_A, CELL, ps.new_attempt(), ident(), split_depth=6,
+                         children=[KID_A1, KID_A2], version=2)
+        validate_out(sp)
+        pa = done_rec2(ROOT_B, kind='partial', cursor=[7, 1], children=[KID_A1])
+        validate_out(pa)
+        with self.assertRaisesRegex(ValueError, 'exactly the data files'):
+            validate_out(dict(pa, data=pa['data'][:1]))
+
+    def test_mixed_cell_walks_complete(self):
+        self.s.put_roots(CELL, ident(), [ROOT_A, ROOT_B])
+        self.s.commit_out(CELL, split_rec(ROOT_A, [KID_A1, KID_A2]))      # v1, no data
+        self.s.commit_out(CELL, done_rec(self.s, KID_A1))                 # v1, data objects
+        self.s.commit_out(CELL, done_rec2(KID_A2))                        # v2, inline
+        self.s.commit_out(CELL, done_rec2(ROOT_B, q='Q7\n'))              # v2, inline
+        cov, roots, outs = self.s.assemble(CELL)
+        self.assertTrue(cov.complete, cov.problems())
+        self.assertEqual(sorted({r['v'] for r in outs.values()}), [1, 2])
+        self.assertEqual(len(cov.data_refs), 6)
+        for ref in cov.data_refs:
+            self.s.get_data(CELL, ref)
+        # A tampered v2 record is invalid in the walk, never followed.
+        bad = json.loads(json.dumps(outs[pid_of(KID_A2)]))
+        bad['data'][0]['lines'] += 1
+        outs[pid_of(KID_A2)] = bad
+        cov = walk(roots, outs)
+        self.assertFalse(cov.complete)
+        self.assertEqual([p for p, _ in cov.invalid], [pid_of(KID_A2)])
+
+    def test_commit_refuses_a_bad_version_2_record_and_writes_nothing(self):
+        self.s.put_roots(CELL, ident(), [ROOT_A])
+        rec = json.loads(json.dumps(self.good))
+        rec['data'][0]['sha256'] = 'f' * 64
+        n = len(self.b.puts)
+        with self.assertRaisesRegex(ValueError, 'sha256'):
+            self.s.commit_out(CELL, rec)
+        self.assertEqual(len(self.b.puts), n)
+
+    def test_identity_still_checked_before_the_put(self):
+        self.s.put_roots(CELL, ident(), [ROOT_A])
+        n = len(self.b.puts)
+        with self.assertRaisesRegex(ValueError, 'identity differs'):
+            self.s.commit_out(CELL, done_rec2(ROOT_A, identity=ident(split_depth=5)))
+        self.assertEqual(len(self.b.puts), n)
 
 
 @unittest.skipIf(os.name == 'nt', 'needs a POSIX shell script as the fake aws')

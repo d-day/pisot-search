@@ -8,9 +8,19 @@ PISOT_PIECES_REGION, default us-east-1), in the piece layout of
 cluster/piece_store.py, under the run's own namespace test-runs/<run id>:
 
   pieces/<cell>/roots.json                     the cell's first queue, once
-  pieces/<cell>/data/<pid>/<attempt>/q.txt.gz  the attempt's Q lines
-  pieces/<cell>/data/<pid>/<attempt>/surv.jsonl.gz  its survivors
   pieces/<cell>/out/<pid>.json                 the one commit record
+  pieces/<cell>/data/<pid>/<attempt>/q.txt.gz  the attempt's Q lines      } only for
+  pieces/<cell>/data/<pid>/<attempt>/surv.jsonl.gz  its survivors        } version 1
+
+A finished (done or partial) piece is ONE write: a version 2 out record with
+both gzipped data files inside it, as base64 (piece_store.inline_entry), so
+the table's 25 writes/s carry about 25 pieces/s instead of about 8.  Only
+when that record would not fit in one DynamoDB item (the store's own size
+check, ItemTooLarge, raised before any call, so nothing was written) does
+the piece go the version 1 way, exactly as before: each data file its own
+item, then the record (counter `inline_too_big`).  A split record has no
+data and stays one version 1 write.  Records already in the table are never
+rewritten; the audit reads both versions.
 
 Every record and data file is one DynamoDB item, written in-process through
 botocore over a kept-open connection.  The aws command line (a new process
@@ -19,7 +29,8 @@ value 1 (the S3 store) is refused with a message that names dynamo.
 
 cluster/audit_cell.py then checks that copy against the local result.
 
-A data file whose item would be over DynamoDB's 400 KB limit is not stored:
+On the version 1 way, a data file whose item would be over DynamoDB's 400 KB
+limit is not stored:
 the record still commits (with the file's sha256, size and line count) and
 says so in `data_skipped` (the list of names) and in the entry ('skipped').
 The `data_skipped` counter goes up and one line is printed for the piece;
@@ -45,14 +56,16 @@ Writers.  A small pool of background writer threads (WRITERS = 4 by default;
 PISOT_TEST_PIECE_MIRROR_WRITERS, whole numbers 1..16) takes the jobs from
 that one queue, first in, first out.  Each DynamoDB call costs one network
 round trip (about 0.18 s from a laptop far from the region), and a finished
-piece needs three, so one writer managed about 2 pieces/s; jobs are for
+piece needed three before version 2 (one now, unless it falls back), so one
+writer managed about 2 pieces/s; jobs are for
 different pieces and independent, so several run at once.  What stays fixed:
   * per cell, roots.json is created (or checked) exactly once, before any
     piece of the cell commits: the job that carries the cell's first queue
     does it, under a per-cell lock, and the cell's other jobs wait for it
     (before taking a writer slot, so the wait cannot deadlock);
-  * per piece, its data files are written first, one after the other, and
-    its commit record only after both succeeded (or were skipped for size);
+  * per piece, a version 2 record is its only write; on the version 1 way
+    its data files are written first, one after the other, and its commit
+    record only after both succeeded (or were skipped for size);
   * the one-winner commit, read-backs, identity checks and every error rule
     are the store's, unchanged; a job of a cell that stopped being mirrored
     never starts, and never commits once the cell is skipped;
@@ -93,7 +106,7 @@ that did produce Q lines or survivors is an anomaly: it is printed and the
 cell is no longer mirrored.
 
 Cost: the dispatch thread pays only for the copies (counter hook_sec).  The
-DynamoDB latency, about 3 writes per piece (more with read-backs and
+DynamoDB latency, 1 write per piece (3 on the version 1 way; more with read-backs and
 throttling retries), lands in the writer threads (counter mirror_sec: the
 time of every job added up, so with several writers it can exceed the wall
 time).  At the end of the run the
@@ -118,7 +131,9 @@ in flight + still waiting.  `skipped` counts jobs whose cell stopped being
 mirrored; `dropped` counts jobs not written because the mirror was off, a
 write failed, or the end-of-run wait ran out; `fell_behind` counts the one
 job turned away by a full queue (it was never queued); `data_skipped` counts
-data files left out for size (their pieces are committed).
+data files left out for size (their pieces are committed); `inline_too_big`
+counts finished pieces whose version 2 record did not fit, so they went the
+version 1 way.
 """
 import atexit, collections, gzip, hashlib, json, os, queue, sys, threading, time, uuid
 
@@ -353,9 +368,11 @@ class PieceMirror:
     """Copies piece outcomes to a PieceStore.  See the module docstring."""
 
     def __init__(self, store, ps, test_run, caps, trace_k=2, host='', log=print,
-                 max_queue=MAX_QUEUE, drain=DRAIN_SEC, stop_state=None, writers=WRITERS):
+                 max_queue=MAX_QUEUE, drain=DRAIN_SEC, stop_state=None, writers=WRITERS,
+                 inline=True):
         self.store = store          # cluster/piece_store_dynamo.DynamoPieceStore
         self.ps = ps                # the piece_store module (pid_of, make_identity)
+        self.inline = bool(inline)  # try a finished piece as one version 2 record first
         self.test_run = test_run
         self.caps = dict(caps)
         self.trace_k = trace_k
@@ -369,6 +386,7 @@ class PieceMirror:
                   'already_committed': 0, 'no_progress': 0, 'cells_skipped': 0, 'bytes': 0,
                   'queued': 0, 'dropped': 0, 'skipped': 0, 'fell_behind': 0,
                   'max_queue_depth': 0, 'jobs_done': 0, 'data_skipped': 0,
+                  'inline_too_big': 0,
                   'hook_sec': 0.0, 'mirror_sec': 0.0}
         self.drain = drain          # the normal end-of-run wait (seconds)
         self.stop_state = stop_state  # worker._STOP: 'sig' set on a stop signal, 'count' of them
@@ -799,11 +817,33 @@ class PieceMirror:
             return
         cell = self._cell(key)
         attempt = uuid.uuid4().hex[:12]
-        data, skipped = [], []
+        data, skipped, blobs = [], [], []
         if kind != 'split':
-            for name, text, n_lines in (('q.txt.gz', q_text, n_q),
-                                        ('surv.jsonl.gz', surv_text, len(surv))):
-                blob = _gz(text)
+            blobs = [(name, _gz(text), n_lines)
+                     for name, text, n_lines in (('q.txt.gz', q_text, n_q),
+                                                 ('surv.jsonl.gz', surv_text, len(surv)))]
+        if blobs and self.inline:
+            # One write: the data files inside the record (version 2).
+            inline = []
+            for name, blob, n_lines in blobs:
+                ent = self.ps.inline_entry(name, blob)
+                if ent['lines'] != n_lines:
+                    raise RuntimeError(f'{name} of {pid}: inline_entry counted '
+                                       f'{ent["lines"]} lines, expected {n_lines}')
+                inline.append(ent)
+            rec = self._record(job, cell, attempt, self.ps.INLINE_VERSION, inline, len(surv))
+            try:
+                if self._commit(key, cell, pid, attempt, rec):
+                    self._count('bytes', sum(len(b) for _, b, _ in blobs))
+                return
+            except ValueError as exc:
+                if not _too_big(exc):
+                    raise
+            # Nothing was written (the size check runs before any call): the
+            # version 1 way below, exactly as before.
+            self._count('inline_too_big')
+        if blobs:
+            for name, blob, n_lines in blobs:
                 try:
                     ent = dict(self.store.put_data(cell, pid, attempt, name, blob))
                 except ValueError as exc:
@@ -828,31 +868,43 @@ class PieceMirror:
                 self._say(f'piece mirror: {cell} piece {pid}: {sizes} not stored (over the '
                           f'DynamoDB item limit); the piece is committed with data_skipped, '
                           f'and the audit reports its data as not checked')
-        rec = {'v': 1, 'kind': kind, 'pid': pid, 'spec': job['spec'], 'cell': cell,
-               'attempt': attempt, 'identity': job['identity'], 'cursor': job['cursor'],
-               'split_depth': job['split_depth'],
-               'children': [{'pid': self.ps.pid_of(c), 'spec': c} for c in job['children']],
-               'data': data,
-               'Q_count': job['Q_count'] if kind != 'split' else 0,
-               'survivors': len(surv) if kind != 'split' else 0,
-               'nodes': job['nodes'] if kind != 'split' else 0,
-               'host': self.host, 'ts': int(time.time())}
+        rec = self._record(job, cell, attempt, 1, data, len(surv) if kind != 'split' else 0)
         if skipped:
             rec['data_skipped'] = skipped
-        if key in self.cell_off:
-            # Another writer stopped mirroring this cell while these data
-            # files were written: nothing of the cell commits after that.
-            self._count('skipped')
-            return
         try:
-            result, stored = self.store.commit_out(cell, rec)
+            self._commit(key, cell, pid, attempt, rec)
         except ValueError as exc:
             if not _too_big(exc):
                 raise
             self._skip_cell(key, f'piece {pid}: its record does not fit in one DynamoDB '
                                  f'item ({exc})')
             self._count('skipped')
-            return
+
+    def _record(self, job, cell, attempt, version, data, n_surv):
+        """The out record of a job, version 1 (data entries name their items)
+        or 2 (data entries carry their bytes)."""
+        kind = job['kind']
+        return {'v': version, 'kind': kind, 'pid': job['pid'], 'spec': job['spec'],
+                'cell': cell, 'attempt': attempt, 'identity': job['identity'],
+                'cursor': job['cursor'], 'split_depth': job['split_depth'],
+                'children': [{'pid': self.ps.pid_of(c), 'spec': c} for c in job['children']],
+                'data': data,
+                'Q_count': job['Q_count'] if kind != 'split' else 0,
+                'survivors': n_surv if kind != 'split' else 0,
+                'nodes': job['nodes'] if kind != 'split' else 0,
+                'host': self.host, 'ts': int(time.time())}
+
+    def _commit(self, key, cell, pid, attempt, rec):
+        """The one conditional put of the record (store.commit_out), counted.
+        False if the cell stopped being mirrored first (counted as skipped).
+        ItemTooLarge (nothing written) is left to the caller."""
+        if key in self.cell_off:
+            # Another writer stopped mirroring this cell while this job ran
+            # (its data files were written, for version 1): nothing of the
+            # cell commits after that.
+            self._count('skipped')
+            return False
+        result, stored = self.store.commit_out(cell, rec)
         if result == 'committed':
             c = self._count('committed')
             if c is not None and c % SUMMARY_EVERY == 0:
@@ -861,6 +913,7 @@ class PieceMirror:
             self._count('already_committed')
             self._say(f'piece mirror: {cell} piece {pid} was already committed (attempt '
                       f'{(stored or {}).get("attempt")}); attempt {attempt} is not recorded')
+        return True
 
 
 def maybe_build(s3q, test_run, caps, trace_k=2, host='', log=print, env=None, stop_state=None,

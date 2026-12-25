@@ -16,14 +16,20 @@ results:
     twice, no record outside the tree, no record listing itself as a child
     (a stop with no progress is never committed; one whose retry never
     finished shows as a missing piece);
-  * every data file matches its sha256 and line count;
+  * every data file matches its sha256, size and line count, wherever it
+    is kept: its own item (a version 1 record) or base64 inside the out
+    record (version 2, one write per piece); a cell may hold both, and the
+    same content gets the same verdict either way;
   * no Q line appears twice, and the Q lines, their count and the survivors
     equal the local ones.
 
 Node counts are not compared: they depend on where each attempt stopped.
 
+A version 2 record whose inline bytes are missing, not valid base64, or do
+not match their entry is malformed: FAIL, never "not checked".
+
 A data file the mirror left out because it was over DynamoDB's 400 KB item
-limit (the record's `data_skipped`) is reported as not checked, and so are
+limit (a version 1 record's `data_skipped`) is reported as not checked, and so are
 the totals it would feed (Q lines, Q_count, survivors): the result is then
 INCOMPLETE (exit 2) at best, never PASS.  A record the mirror never wrote
 (it fell behind, a write failed, the run ended first) is a missing piece: FAIL.
@@ -260,7 +266,9 @@ def audit(store, key, row, local_q=None, trace_k=None, local_source='the given l
     elif not (cov.missing or cov.duplicates or cov.orphans or cov.invalid):
         rep.fail('the tree is not complete (no finished piece).')
 
-    # 4. Data files.
+    # 4. Data files: store.get_data reads a version 1 file from its own item
+    # and takes a version 2 file from its record (checking size, sha256 and
+    # line count); everything after that is the same for both.
     all_q, all_surv, rec_q, data_bad = [], [], 0, 0
     not_stored = {'q.txt.gz': [], 'surv.jsonl.gz': []}     # pids whose file was left out
     for pid in sorted(set(cov.leaves) | set(cov.splits)):
@@ -316,7 +324,8 @@ def audit(store, key, row, local_q=None, trace_k=None, local_source='the given l
                     data_bad += 1
     q_gone, surv_gone = not_stored['q.txt.gz'], not_stored['surv.jsonl.gz']
     if not data_bad:
-        rep.ok('every data file matches its sha256, line count and record.' if not
+        rep.ok('every data file (own item or inline) matches its sha256, line count and '
+               'record.' if not
                (q_gone or surv_gone) else
                'every data file that was stored matches its sha256, line count and record.')
 

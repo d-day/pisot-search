@@ -59,6 +59,9 @@ by one strict read.  pushback() (throttling replies plus botocore's own
 retries) lets a caller slow down when the table pushes back.
 
 An item over 400 KB raises ItemTooLarge (a ValueError) before any call.
+The piece mirror relies on that: it first tries a finished piece as one
+version 2 out record (data files inline, base64), and only when that record
+raises ItemTooLarge writes the version 1 way (data items, then the record).
 """
 import os, random, re, sys, time
 
