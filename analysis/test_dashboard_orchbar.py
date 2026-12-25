@@ -3,9 +3,8 @@
 The expanded rows come only from the status_orchestrator.json feed, never from
 the fleet plan, so the Oracle small group and the big node (which cannot exist
 at once) can never both be listed. A provider switched off above hides its
-rows here too. Copy buttons copy a complete ops command, and only where one
-would run as pasted: the ops scripts take a cluster-file name, so the oci-*
-burst nodes, which have none, get no button.
+rows here too. Each row has seven cells in a fixed order (name, provider tag,
+state, facts, spent, parked reason, jump button) and no command buttons.
 
 Run: python3 analysis/test_dashboard_orchbar.py
 
@@ -80,13 +79,19 @@ def test_expand_rows_come_from_the_feed_only():
     assert 'parked: stopped by stop.sh' in rows and 'parked: created held' in rows, rows
     assert rows.count('parked: ') == 3, rows  # only the parked nodes say so
 
-    # Copy buttons only where the command runs as pasted, cluster file and all.
-    assert 'data-copy="bash cluster/ops/start.sh gcp-central"' in rows, rows
-    assert 'data-copy="bash cluster/ops/start.sh aws-east1"' in rows, rows
-    assert 'start.sh gcs-cent1' not in rows, 'node name is not the cluster file'
-    assert 'start.sh oci-e5-ad1' not in rows and 'no cluster file' in rows, rows
-    assert rows.count('orch-copy') == 2, rows  # running and unparked nodes get none
+    # No command buttons: starting a node is done from the laptop, not from this page.
+    assert 'start.sh' not in rows and 'orch-copy' not in rows and 'data-copy' not in rows, rows
+    assert 'no cluster file' not in rows, rows
     assert 'ops/stop.sh' not in rows and 'ops/release.sh' not in rows, rows
+    # Every row has the same seven cells in the same order, so the CSS grid can line them up.
+    cells = ('orch-name', 'svc-tag', 'orch-state', 'orch-facts', 'orch-spent', 'orch-why', 'orch-act')
+    node_rows = [r for r in rows.split('<div class="orch-node-row">')[1:]]
+    assert len(node_rows) == 6, rows
+    for r in node_rows:
+        at = [r.index(f'class="{c}') for c in cells]
+        assert at == sorted(at), ('cells out of order', r)
+    for r in node_rows:
+        assert r.count('<span class="orch-facts">') == 1 and r.count('<span class="orch-why">') == 1, r
     # Every row whose provider box is shown can jump to it.
     for name, card in (('gcs-cent1', 'cardGcp'), ('aws-east2', 'cardAws'), ('oci-e3-ad2', 'cardOra'), ('local-pc', 'cardLocal')):
         assert f'data-jump="{name}" data-card="{card}"' in rows, (name, rows)
@@ -97,7 +102,7 @@ def test_expand_rows_come_from_the_feed_only():
     assert again['orch']['nodesShown'] and body(again['orch']['nodes']) == body(rows), again['orch']
     assert 'last check <b>31s ago</b>' in again['orch']['nodes'], again['orch']['nodes']
     assert not reclosed['orch']['nodesShown'] and reclosed['orch']['expandAria'] == 'false'
-    print('[ok] expand: feed rows only, parked reasons, copy only with a cluster file; '
+    print('[ok] expand: feed rows only, parked reasons, no copy buttons, seven cells per row; '
           'survives re-render, closes again')
 
 
