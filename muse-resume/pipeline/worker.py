@@ -820,8 +820,10 @@ def main():
     # remaining tasks in S3 (32 cores stay saturated by dispatching multiple
     # specs per task across a smaller task window like --window 8).
     window = max(1, args.window) if s3q is not None else max(args.window, workers if workers == 1 else workers + 2)
+    lazy_claim = s3q is not None and os.environ.get('PISOT_LAZY_CLAIM', '0') == '1'
     print(f'pending_tasks={len(pending)} done={tasks_done} '
-          f'window={window} workers={workers} sub_timeout={args.sub_timeout}',
+          f'window={window} workers={workers} sub_timeout={args.sub_timeout}'
+          + (' lazy_claim=1' if lazy_claim else ''),
           flush=True)
     print(f'root_caps_skipped={len(root_capped)}'
           + (' ' + ','.join(f'{c}{t}.{d}.{L}' for c, t, d, L in sorted(root_capped)) if root_capped else ''),
@@ -881,6 +883,7 @@ def main():
                 pending_tasks=len(pending), done_tasks=tasks_done,
                 max_subtasks=args.max_subtasks or None,
                 inline_lll=os.environ.get('STAGE2_INLINE_LLL', '1') != '0',
+                lazy_claim=lazy_claim,
                 init_phases=init_phases)
     submit_info = {}   # Future -> (submit wall time, eff_timeout, atomic_round)
     submit_since_start = {}  # Future -> perf_counter offset from worker start
@@ -1223,9 +1226,10 @@ def main():
         return (case, delta) == ('B', 0) and os.path.exists(_qcache_path(
             t, L, ceiling(case, t, delta, L, trace_k=trace_k), mode='A1B0', trace_k=trace_k))
 
-    def _refill_active():
+    def _refill_active(max_add=None):
         _report_waiting()
-        while pending and len(active) < window:
+        added = 0
+        while pending and len(active) < window and (max_add is None or added < max_add):
             nxt = None
             for i, k in enumerate(pending):
                 if _b0_waits(k):
@@ -1281,6 +1285,8 @@ def main():
             active.append(nxt)
             states[nxt] = st
             in_flight_specs[nxt] = set()
+            added += 1
+        return added
 
     def _pick_next_spec():
         nonlocal rr_idx
@@ -1420,18 +1426,20 @@ def main():
                     _pause_enum_q()
                     paused_at = time.time()
             if not stop_requested:
-                _refill_active()
+                _refill_active(max_add=1 if lazy_claim else None)
                 while len(in_flight) < workers:
                     _reconcile()
                     picked = _pick_next_spec()
                     if picked is None:
+                        if lazy_claim and _refill_active(max_add=1):
+                            continue
                         break
                     k, kind, payload = picked
                     case, t, delta, L = k
                     st = states[k]
                     if kind == 'finish':
                         _finish_task(k, st)
-                        _refill_active()
+                        _refill_active(max_add=1 if lazy_claim else None)
                         continue
                     if kind == 'qcache':
                         in_flight_specs[k].add('__qcache__')
