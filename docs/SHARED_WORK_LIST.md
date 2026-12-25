@@ -229,7 +229,9 @@ Every DynamoDB reply carries an HTTP `Date` header, in RFC 1123 form (`Fri, 25 D
 The library reads it from `ResponseMetadata.HTTPHeaders.date` on every call it already makes: claim, renew, finish, scan, read.
 
 A thin wrapper around the store's client (`_Tap`) hands each response to every `WorkList` that uses the store.\
-Nothing else about the calls changes, and no extra call is made, except one read in `check_clock()`.
+Only calls that return a response are sampled (not `can_paginate` or `get_paginator`).
+
+Nothing else about the calls changes, and no extra call is made, except one read in `check_clock()` and the refresh described under "When the samples are old".
 
 **How the estimate is formed.**\
 The node writes down its own clock when it sends a call and when the reply arrives.\
@@ -246,7 +248,8 @@ Then the offset lies in this interval:
 
 * **The estimate** is the middle of the interval.
 * **The error bound** is half its width: (call duration + 1 second) / 2.\
-  A call that took 4 seconds gives a bound of 2.5 seconds, and the bound is never smaller than 0.5 seconds.
+  A call that took 4 seconds gives a bound of 2.5 seconds, and the bound of a single sample is never smaller than 0.5 seconds.\
+Folding several samples (next bullet) can narrow it below that.
 * **Several samples** are folded together: the newest, and older ones that agree with it (their intervals overlap), by taking the overlap.\
   The overlap is narrower than any single sample, if the offset did not change.\
   A sample that disagrees stops the folding, so after a clock is fixed the newest sample alone counts.
@@ -277,16 +280,36 @@ A node 31.4 seconds ahead is refused on a quick call (bound 0.5), but not on a c
   The record carries `skew` (`estimate_s`, `bound_s`, `samples`, or `null` when unknown), and `audit()` shows it per item, so an auditor can see which results came from a node with a doubtful clock.
 * **Recovery:** when the clock is fixed, the next sample disagrees with the old ones, the estimate follows it, and claims work again.
 
+**When the samples are old.**\
+A node that made no call for 300 seconds has no fresh sample, for example a worker that waits after a `ClockSkew` before it asks again.
+
+That must not pass it, so a guarded call (`claim`, `try_claim`, `claim_next`, `iter_claim`, `renew`, `trusted()`) first takes a fresh sample with `check_clock()` and then decides.\
+Each such refresh counts `skew_stale`.
+
+* **A refresh costs one read of the manifest** (about 1 read unit), and happens at most once per 300 seconds of idleness.\
+  A refresh that brings no sample is not repeated within 5 seconds.
+* **`claim_next` checks again** after the scan and before each claim, because the scan's own reads bring fresh samples and a skewed verdict may only appear then.\
+  A node whose clock stepped between two calls is stopped before it writes.
+* **`trusted()` makes a call in this one case.**\
+  If that call cannot be answered, `trusted()` falls back to the lease timers and does not raise; `renew` would fail the same way.
+* **Found by review:** before this rule, a node an hour fast took over a live lease right after a 301-second wait, and only its next call was refused.\
+  The test `StaleSamples` reproduces that and checks the lease is unchanged.
+
 **When the clock cannot be told.**\
-A node with no usable sample (no `Date` header, for example behind a proxy that removes it, or a header that does not parse) behaves exactly as without the guard.\
-Each guarded operation then counts `skew_unknown`, and each bad header counts `skew_bad_samples`.
+A node that has never had a usable sample (no `Date` header, for example behind a proxy that removes it, or a header that does not parse) cannot be judged.
+
+It is allowed, as without the guard, and each guarded operation counts `skew_unknown`.\
+Each bad header counts `skew_bad_samples`.
+
+This differs from "stale": a stale node had samples once and is asked again; a node with no header at all makes no extra calls.\
+A node whose refresh brings no header counts both `skew_stale` and `skew_unknown`.
 
 `check_clock()` makes one cheap read (the manifest) purely to take a sample and returns `skew_state()`: `status` is `ok`, `skewed` or `unknown`, with `estimate_s`, `bound_s`, `samples`, `used`, `age_s` and `limit_s`.
 
 The runner must call it once at start, before the first claim (see "Runner requirements").\
-When it returns `unknown`, the runner logs that loudly and goes on, because refusing would stop every node behind such a proxy; the user may choose otherwise (open question 11).
+When it returns `unknown`, what the runner does is open question 11: the reviewer and the builder disagree, and the user decides.
 
-The counters are `skew_refusals`, `skew_unknown` and `skew_bad_samples`.
+The counters are `skew_refusals`, `skew_stale`, `skew_unknown` and `skew_bad_samples`.
 
 ### When two nodes both think they own an item
 
@@ -390,6 +413,9 @@ The pointer is a JSON object with six fields:
   Without one, `make_client()` builds a boto3 client.\
   It needs a botocore that knows `IfNoneMatch` and `ChecksumSHA256` on `put_object`, or it raises `ResultStoreError`.\
   There is no fallback to the `aws` command.
+* **On the nodes** the stock apt botocore predates S3 conditional writes (see the header of `cluster/piece_store_dynamo.py`).\
+  The repo pins a newer library in `cluster/node/aws_lib.txt` (`boto3` 1.45.3, `botocore` 1.45.8), installed by `cluster/node/aws_lib.py` when `node.env` has `PISOT_AWS_LIB=1`.\
+  `run.sh` then sets `PISOT_AWS_LIB_DIR`, and importing `cluster/s3_queue.py` (which `piece_store.py`, and so `work_list_s3.py`, already does) puts that folder first on the path.
 
 ### Order of a write
 
@@ -436,9 +462,26 @@ The record is the truth, so an object nobody points to changes nothing.
   JSON content comes back parsed, anything else as `bytes`.
 * **`verify_results()`** checks every pointer in the list without keeping the bytes, and returns `{'checked': n, 'problems': {item: reason}}`.\
   `audit()` runs the same check, and a bad pointer becomes a gap with a reason.\
-  `audit(verify_pointers=False)` skips the S3 reads.
+  `audit(verify_pointers=False)` skips the S3 reads.\
+  `verify_pointers` has no default: every caller of `audit()` must choose, and `audit()` without it raises `TypeError`.
+* **What each choice of `verify_pointers` costs:**
+  * `False`: DynamoDB reads only (about the total record size divided by 4 KB in read units), no S3 calls, seconds.\
+    Pointers are listed but not checked, so a missing or damaged object is not found.
+  * `True`, and `verify_results()`: one streamed `get_object` per pointer, so the S3 bytes read equal the total size of all large results, and the time grows with those bytes (not measured).\
+    For the stage 2 shape, about 36 GB over 96 items, one call reads 36 GB.
+  * **Transfer charges** apply when the reader is outside the bucket's region or in another provider (a Google or Oracle node reading AWS S3): the data-transfer-out price per GB (not looked up).\
+    From a node in the table's region the data stays in the region.
+  * **Where to run it:** on a node in the table's region, never on the user's laptop, because of the slow uplink and the cost of pulling gigabytes over it.\
+    Run it once per result set at the claims step, not in a loop.
 * **The reasons are:**\
-  `object missing`, `N bytes found, M recorded`, `more than the N bytes recorded`, `sha256 differs from the pointer`, `unreadable (...)`, `malformed pointer`, `address is outside this results store` and `points to S3 but this WorkList has no results store`.
+  `object missing`, `missing or no permission to tell (403)`, `N bytes found, M recorded`, `more than the N bytes recorded`, `sha256 differs from the pointer`, `unreadable (...)`, `malformed pointer`, `address is outside this results store` and `points to S3 but this WorkList has no results store`.
+* **A 403 is not "missing".**\
+  Real S3 answers 403, not 404, for a key that is not there when the role may not list the bucket (`s3:ListBucket`).\
+  So a 403 on a read is reported as `missing or no permission to tell (403)`: still a gap, never a pass, but the reason does not claim more than is known.
+
+  It is not retried.\
+  A 403 while checking the size right after an upload, or while reading back after a lost reply, raises `ResultStoreError`.
+
 * **A pointer is only followed inside the store's own prefix.**\
   A record changed to name another bucket, or a path with `..`, is refused without a read.
 * **The claims step must call `verify_results()` (or `audit()`) before it trusts a pointer.**\
@@ -556,7 +599,8 @@ It matters because each row says what it costs and who has to act.
 | claimant clock fast | may take over early | duplicate work only |
 | claimant clock slow | takes over late | delay only |
 | clock off by over 30 s | claims refused, `renew` stops owner | loud stop, `skew_refusals` |
-| clock off, header missing | guard cannot tell, counts `skew_unknown` | as without the guard |
+| clock off, idle past 300 s | fresh sample taken first, counts `skew_stale` | refused as before the wait |
+| clock off, header missing | guard cannot tell, counts `skew_unknown` | allowed, as without the guard |
 | claim landed, reply lost | nonce read back, counted once | 1 extra read |
 | same, after botocore retry | condition fails; nonce read back | 1 extra read |
 | `finish` landed, reply lost | read back, same bytes = written | 1 extra read |
@@ -575,6 +619,7 @@ It matters because each row says what it costs and who has to act.
 | record fails after upload | error raised, object stays | repeat meets own object |
 | another finisher won | `exists`, our object orphaned | harmless, never deleted |
 | pointed-to object gone or changed | gap with a reason in `audit()` | claims step stops |
+| S3 answers 403 for a read | gap, reason says it cannot tell | grant `s3:ListBucket` |
 | payload over 4 KB | `PayloadTooLarge`, nothing written | none |
 | access denied, no table | `DynamoPermanent` at once | job fails loudly |
 | item that always fails | failure count grows | no cap built (question 2) |
@@ -640,11 +685,20 @@ They matter because the library cannot see the program, only what the runner tel
 * **Renew from the runner,** whenever `due()` says so, and stop the program when `trusted()` is false or `renew` returns `False`.
 * **Release every held lease on a stop,** with `release(lease)`.
 * **Call `check_clock()` once at start, before the first claim.**\
-  On `skewed`, stop and tell the user the estimate; on `unknown`, log it loudly and go on.
+  On `skewed`, stop and tell the user the estimate; on `unknown`, see open question 11.
 * **Handle `ClockSkew`:** stop claiming, release held leases, report the estimate from `skew_state()`.\
-  Do not retry in a tight loop; wait for the clock to be fixed.
+  Do not retry in a tight loop; wait for the clock to be fixed.\
+  A retry after a long wait is checked again with a fresh sample, so it is refused again if the clock is still wrong.
 * **Treat `renew` returning `False` as "stop"** whether `lease.lost` or `lease.skewed` is set.
-* **Use one `WorkList` per node,** shared by all its workers.\
+* **Check on a node, before first use, that large results can work there.**\
+  The node needs `PISOT_AWS_LIB=1` in `node.env` and a restart, and the `aws library:` line in the start log must show the folder, not "not available".\
+  Then `make_client()` must return a client on that node.
+
+  Without the pinned library it raises `ResultStoreError` ("upgrade botocore") at once, and the job must stop and say so, not carry on without large results.
+
+  This was not checked on any node: the build was offline.
+* **Use one `WorkList` per node,** shared by all its workers.
+
   Each object reads the manifest and the item list once to check them.\
   With one per worker, the 160-worker start burst reads about 640 to 670 read units instead of about 165 to 195 (simulated on the fake).
 * **Handle `ListIncomplete`:** wait and ask again for a short while (another node may still be adding the list), then fail loudly.
@@ -705,8 +759,8 @@ It matters because the numbers above would otherwise read as facts.
 
 Measured by this work (on the fake, not on the real table):
 
-* The library passes the offline tests in `cluster/test_work_list.py` on an in-memory fake, and each of 54 deliberate breakages of `cluster/work_list.py` makes at least one test fail (40 earlier, 14 for the skew guard).
-* The large-result code passes `cluster/test_work_list_s3.py` against an in-memory fake S3, and each of 18 deliberate breakages of it (record before upload, no sha256 or size check, key reused across attempts, large bodies inline, upload error swallowed and others) makes at least one test fail.
+* The library passes the offline tests in `cluster/test_work_list.py` on an in-memory fake, and each of 64 deliberate breakages of `cluster/work_list.py` makes at least one test fail (40 earlier, 14 for the skew guard, 7 for the stale-sample rule, 2 for `audit()`, 1 for the tap).
+* The large-result code passes `cluster/test_work_list_s3.py` against an in-memory fake S3, and each of 22 deliberate breakages of it (record before upload, no sha256 or size check, key reused across attempts, large bodies inline, upload error swallowed and others) makes at least one test fail.
 * The fake S3 has no delete call, and a test fails if either module names one, shells out, or holds a `s3://<name>` literal.
 * The fake's own unit counts match the table in "Cost of one item" for small records.
 * The start burst figures in "A worked example" come from a simulation on the fake with 160 threads.
@@ -759,10 +813,20 @@ Each question has my recommendation first.
 10. **How often may an idle worker re-scan?**\
     Recommended: one scan per node, every 60 seconds.
 11. **What should a node do when `check_clock()` says `unknown`?**\
-    Recommended: log loudly and go on, because the guard then protects nothing but refusing would stop nodes behind a proxy that removes the header.
+    **The reviewer and the builder disagree; the user decides.**
+
+    * **Reviewer's recommendation (first):** fail closed at start.\
+      DynamoDB always sends `Date`, so `unknown` at start means something is wrong (a proxy, a broken client).\
+      Mid-run, refresh the sample instead of letting the call pass; that is now built (`skew_stale`).
+    * **Builder's earlier recommendation:** log loudly and go on.\
+      Refusing would stop every node behind a proxy that removes the header, and the guard then protects nothing anyway.
+
+    The library works either way: `check_clock()` only reports, and the choice is the runner's.
 
 12. **Which S3 prefix holds the results, and may the node role write there?**\
-    Recommended: a prefix of its own under the job's output, with put, head and get allowed and no delete.
+    Recommended: a prefix of its own under the job's output, with `s3:PutObject`, `s3:GetObject` (needed for `head_object` too) and `s3:ListBucket` on that prefix, and no delete.\
+    Without `s3:ListBucket`, S3 answers 403 for a missing key, and the audit cannot tell missing from not allowed.\
+    Put the job or run namespace in the prefix you pass (for example `<job output>/<run id>`), so two runs never share keys; the list id and item id are already in the key.
 
 ## How this relates to Plan B
 

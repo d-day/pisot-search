@@ -47,6 +47,7 @@ _ID_OK = re.compile(r'^[A-Za-z0-9._-]{1,128}$')
 _URI = re.compile(r'^s3://([^/\s]+)(?:/(.*))?$')
 _THROTTLE_CODES = {'SlowDown', 'Throttling', 'ThrottlingException', 'RequestLimitExceeded',
                    'TooManyRequestsException', '503', '429'}
+FORBIDDEN = 'missing or no permission to tell (403)'
 COUNTER_NAMES = ('uploads', 'put_calls', 'put_retries', 'readbacks', 'heads', 'gets',
                  'bytes_up', 'bytes_down')
 
@@ -87,6 +88,14 @@ def make_client():
                                '(IfNoneMatch, ChecksumSHA256); upgrade botocore. The aws '
                                'command is not used as a fallback')
     return client
+
+
+def _forbidden(exc):
+    """True for S3's 403.  Real S3 also answers 403, not 404, for a key that
+    is not there when the role may not list the bucket, so a 403 on a read
+    cannot say "missing" or "no right"."""
+    code, status = _client_error_code(exc)
+    return status == 403 or code in ('AccessDenied', '403')
 
 
 def _check_id(what, value):
@@ -269,10 +278,14 @@ class S3Results:
         try:
             head = self.client.head_object(Bucket=self.bucket, Key=key)
         except Exception as e:
+            if _forbidden(e):
+                raise ResultStoreError(f'cannot read back {self.uri_of(key)}: {FORBIDDEN}') from e
             return 'absent' if _client_absent(e) else 'unreadable'
         if head.get('ContentLength') != size:
             return 'differs'
-        status, _, _ = self._scan(key, size, sha, keep=False)
+        status, detail, _ = self._scan(key, size, sha, keep=False)
+        if status == 'forbidden':
+            raise ResultStoreError(f'cannot read back {self.uri_of(key)}: {detail}')
         return {'ok': 'match', 'missing': 'absent', 'unreadable': 'unreadable'}.get(status, 'differs')
 
     def _check_size(self, key, size):
@@ -285,6 +298,9 @@ class S3Results:
                 if _client_absent(e):
                     raise ResultStoreError(f'{self.uri_of(key)} is missing right after the '
                                            'upload') from e
+                if _forbidden(e):
+                    raise ResultStoreError(f'cannot check {self.uri_of(key)} after the upload: '
+                                           f'{FORBIDDEN}') from e
                 if i + 1 < self.retries:
                     self._wait(i)
                 continue
@@ -297,7 +313,7 @@ class S3Results:
     # ---- read --------------------------------------------------------------
     def _scan(self, key, size, sha, keep):
         """Read an object in chunks.  Returns (status, detail, data) with
-        status 'ok' | 'missing' | 'size' | 'sha' | 'unreadable'.  Stops
+        status 'ok' | 'missing' | 'forbidden' | 'size' | 'sha' | 'unreadable'.  Stops
         reading as soon as more than `size` bytes have arrived."""
         self._bump('gets')
         try:
@@ -305,6 +321,8 @@ class S3Results:
         except Exception as e:
             if _client_absent(e):
                 return 'missing', 'object missing', None
+            if _forbidden(e):
+                return 'forbidden', FORBIDDEN, None
             return 'unreadable', f'unreadable ({_client_error_code(e)[0] or type(e).__name__})', None
         h, n, parts = hashlib.sha256(), 0, []
         try:

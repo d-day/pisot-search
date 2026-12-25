@@ -69,6 +69,7 @@ _ID_OK = re.compile(r'^[A-Za-z0-9._-]{1,128}$')
 DEFAULT_SKEW_LIMIT_S = 30      # node clock may differ from the server's by this much
 SKEW_WINDOW = 16               # recent clock samples kept
 SKEW_SAMPLE_TTL_S = 300        # a sample older than this (monotonic) is not used
+SKEW_REFRESH_MIN_S = 5         # a refresh that got no sample is not repeated sooner than this
 _MAX_PASSES = 20               # rescans in one claim_next call
 _LOSSES_BEFORE_RESCAN = 3      # lost claims in a row before the scan is redone
 
@@ -77,7 +78,7 @@ COUNTER_NAMES = ('claims_won', 'claims_lost', 'takeovers', 'healed',
                  'finish_written', 'finish_exists', 'finish_incomplete',
                  'seals', 'seal_failed', 'items_written', 'items_same',
                  'manifests_written', 'throttled',
-                 'skew_refusals', 'skew_unknown', 'skew_bad_samples',
+                 'skew_refusals', 'skew_unknown', 'skew_stale', 'skew_bad_samples',
                  'pointer_written', 'pointer_orphaned')
 
 
@@ -207,8 +208,9 @@ class _Tap:
                 for o, t0 in sent:
                     o._tap_after(t0, getattr(e, 'response', None))
                 raise
-            for o, t0 in sent:
-                o._tap_after(t0, r)
+            if isinstance(r, dict):           # can_paginate, get_paginator etc. are not responses
+                for o, t0 in sent:
+                    o._tap_after(t0, r)
             return r
         return call
 
@@ -264,6 +266,7 @@ class WorkList:
         self.date_parser = date_parser or parse_http_date
         self.results = results
         self._samples = collections.deque(maxlen=SKEW_WINDOW)   # (mono, lo, hi)
+        self._refresh_mono = None     # when the last stale-sample refresh was tried
         if not isinstance(store.ddb, _Tap):
             store.ddb = _Tap(store.ddb)
         store.ddb.add(self)
@@ -340,27 +343,47 @@ class WorkList:
         skew_state().  The runner calls it once at start, before the first
         claim: 'ok' go on, 'skewed' stop and tell the user, 'unknown' means the
         replies carry no usable Date header and the guard cannot protect this
-        node (log it loudly; claims still work)."""
+        node (log it loudly; claims still work).  Guarded calls use this
+        themselves when their samples have gone stale (see _fresh_state)."""
         pk, sk = self._key('manifest', 'list')
         self._ddb('get_item', True, Key={'pk': {'S': pk}, 'sk': {'S': sk}}, ConsistentRead=True)
         return self.skew_state()
 
-    def _guard_unknown(self):
-        if self.skew_limit_s is not None and self.skew_state()['status'] == 'unknown':
-            self._bump('skew_unknown')
+    def _fresh_state(self):
+        """skew_state(), but when this node HAS had samples and all of them are
+        too old (an idle wait, a backoff after ClockSkew) take a fresh one first
+        with check_clock(), so that "no fresh sample" cannot pass a skewed node.
+        Counts skew_stale for each such refresh.  A refresh that got no sample
+        is not repeated within SKEW_REFRESH_MIN_S.  A node that has never had a
+        sample (no Date header at all) is not asked to try again each time: it
+        is 'unknown' and the caller counts skew_unknown.  May raise what a
+        DynamoDB read raises (S3Transient, DynamoPermanent)."""
+        st = self.skew_state()
+        if self.skew_limit_s is None or st['status'] != 'unknown' or not st['samples']:
+            return st
+        now = self.mono()
+        with self._lock:
+            last = self._refresh_mono
+            if last is not None and now - last < SKEW_REFRESH_MIN_S:
+                return st
+            self._refresh_mono = now
+        self._bump('skew_stale')
+        return self.check_clock()
 
-    def _guard(self, what):
-        """Raise ClockSkew if the clock is off; count 'unknown' if it cannot be
-        told.  Does nothing when the guard is off."""
+    def _guard(self, what, count_unknown=True):
+        """Raise ClockSkew if the clock is off.  When only old samples exist,
+        refresh first (_fresh_state).  Counts 'unknown' if it still cannot be
+        told (count_unknown False for a repeat check inside one call).  Does
+        nothing when the guard is off."""
         if self.skew_limit_s is None:
             return
-        st = self.skew_state()
+        st = self._fresh_state()
         if st['status'] == 'skewed':
             self._bump('skew_refusals')
             raise ClockSkew(f'{what} refused: this node is {st["estimate_s"]:+.1f} s '
                             f'(+- {st["bound_s"]:.1f}) from DynamoDB\'s clock; limit '
                             f'{self.skew_limit_s} s')
-        if st['status'] == 'unknown':
+        if st['status'] == 'unknown' and count_unknown:
             self._bump('skew_unknown')
 
     # ---- small helpers ------------------------------------------------------
@@ -685,12 +708,17 @@ class WorkList:
         trusted()).  If the node's clock is off by more than the limit, renew
         writes nothing, counts a refusal, sets lease.skewed and returns False:
         the owner must stop (the lease runs out by itself, or release() it).
-        The lease is not lost in the table, so lease.lost stays False."""
-        if self.skew_limit_s is not None and self.skew_state()['status'] == 'skewed':
-            self._bump('skew_refusals')
-            lease.skewed = True
-            return False
-        self._guard_unknown()
+        The lease is not lost in the table, so lease.lost stays False.  If
+        the node's clock samples are all too old (an idle wait) a fresh one is
+        taken first (see _fresh_state)."""
+        if self.skew_limit_s is not None:
+            st = self._fresh_state()           # a node that idled past the sample TTL asks again
+            if st['status'] == 'skewed':
+                self._bump('skew_refusals')
+                lease.skewed = True
+                return False
+            if st['status'] == 'unknown':
+                self._bump('skew_unknown')
         now, mono = self.now_ms(), self.mono()
         exp = now + self.lease_ms
         if self._lease_update(lease, 'SET #x = :x', {':x': {'N': str(exp)}}):
@@ -742,9 +770,15 @@ class WorkList:
         """False once the last confirmed renewal is older than two thirds of
         the lease by either clock (see _age_ms), or the lease is known lost:
         stop working then, because another node may take the item soon (as
-        s3_queue.py does)."""
-        if self.skew_limit_s is not None and self.skew_state()['status'] == 'skewed':
-            return False
+        s3_queue.py does).  Also False if the node's clock is skewed; when its
+        samples are all too old this reads the table once to get a fresh one."""
+        if self.skew_limit_s is not None:
+            try:
+                st = self._fresh_state()       # may read the table once, if samples are stale
+            except (S3Transient, DynamoPermanent):
+                st = self.skew_state()         # cannot ask: renew will fail the same way
+            if st['status'] == 'skewed':
+                return False
         return (not lease.lost and not lease.skewed
                 and self._age_ms(lease) < self.lease_ms * 2 / 3)
 
@@ -895,11 +929,12 @@ class WorkList:
         the snapshot is stale (a lost claim costs a write unit, a rescan about
         4 read units), at most _MAX_PASSES times.  Returns a Lease (with
         .payload set) or None when nothing is claimable right now.  Raises
-        ClockSkew when the node's clock is off, before any scan."""
+        ClockSkew when the node's clock is off, before the scan and again before
+        each claim (the scan itself takes clock samples)."""
         self._verify()
         self._guard('claim')
         for _ in range(_MAX_PASSES):
-            states = self._states()
+            states = self._states()                       # also brings fresh clock samples
             payloads = self.items()
             cand = []
             for kind in ('open', 'expired'):
@@ -911,6 +946,9 @@ class WorkList:
                 return None
             lost = 0
             for item_id in cand:
+                # The scan and every lost claim bring samples; a skewed verdict that
+                # arrives only now must stop the claim, not follow it.
+                self._guard('claim', count_unknown=False)
                 lease = self._try_claim(item_id)[0]
                 if lease:
                     lease.payload = payloads.get(item_id)
@@ -983,7 +1021,7 @@ class WorkList:
         data = self.results.fetch(ptr)
         return json.loads(data) if ptr.get('content_type') == JSON_TYPE else data
 
-    def audit(self, verify_pointers=True):
+    def audit(self, *, verify_pointers):
         """{'rows': [...], 'gaps': [...], 'reasons': {...}}.  One row per item that has a result:
         who wrote it, with which attempt, whether a later attempt existed
         (`superseded`: the owner who won the write had already lost its lease),
@@ -994,7 +1032,9 @@ class WorkList:
         or could not be read (`reasons` says which, per id).  Reads every
         result body, so it costs about the total result size divided by 4 KB
         in read units, plus one streamed S3 GET per pointer unless
-        verify_pointers is False (then pointers are listed unchecked)."""
+        verify_pointers is False (then pointers are listed unchecked).
+        verify_pointers has no default: every caller must choose, because True
+        reads every pointed-to object once, which is gigabytes for big sweeps."""
         self._verify()
         leases = {it['sk']['S'][len('lease/'):]: self._lease_row(it)
                   for it in self._query('lease')}

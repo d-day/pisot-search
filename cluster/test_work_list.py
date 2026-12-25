@@ -847,7 +847,7 @@ class RenewFinish(unittest.TestCase):
         self.assertFalse(w.renew(a))
         self.assertEqual(w.finish(a, 'late', complete=True), 'written')      # first result wins, even if stale
         self.assertEqual(w2.finish(b, 'later', complete=True), 'exists')
-        row, = w.audit()['rows']
+        row, = w.audit(verify_pointers=True)['rows']
         self.assertEqual((row['attempt'], row['last_attempt'], row['superseded']), (1, 2, True))
 
     def test_finish_lost_reply_is_read_back(self):
@@ -964,7 +964,7 @@ class NoDelete(unittest.TestCase):
         b = w2.claim_next()
         w.finish(b, 1, complete=True)
         w.status(deep=True)
-        w.audit()
+        w.audit(verify_pointers=True)
         w.list_open()
         self.assertTrue(rec.methods)
         self.assertLessEqual(rec.methods, {'put_item', 'get_item', 'query', 'update_item'})
@@ -1170,12 +1170,21 @@ class Cost(unittest.TestCase):
 
 
 class Audit(unittest.TestCase):
+    def test_audit_makes_every_caller_choose_whether_to_read_the_pointed_to_objects(self):
+        w, f, clock = make(1)
+        with self.assertRaises(TypeError):
+            w.audit()
+        with self.assertRaises(TypeError):
+            w.audit(True)                                # not positional either
+        self.assertEqual(w.audit(verify_pointers=False)['gaps'], ['i000'])
+        self.assertEqual(w.audit(verify_pointers=True)['gaps'], ['i000'])
+
     def test_audit_rows(self):
         w, f, clock = make(3)
         a = w.claim('i000')
         w.finish(a, 1, program={'commit': 'abc', 'binary_sha256': '0' * 64}, complete=True)
         b = w.claim('i001')
-        rep = w.audit()
+        rep = w.audit(verify_pointers=True)
         self.assertEqual(len(rep['rows']), 1)
         self.assertEqual(rep['gaps'], ['i001', 'i002'])    # no result yet = a gap
         r = rep['rows'][0]
@@ -1225,7 +1234,7 @@ class Manifest(unittest.TestCase):
             body = json.dumps({'id': f'i{k}', 'payload': {}}).encode()
             self.assertEqual(w.store.put_if_absent(w._name('item', f'i{k}'), body), 'written')
         for call in (lambda: w.claim('i0'), w.claim_next, w.status, w.counts, w.list_open,
-                     w.audit, lambda: list(w.iter_claim())):
+                     lambda: w.audit(verify_pointers=True), lambda: list(w.iter_claim())):
             with self.assertRaises(ListIncomplete):
                 call()
         self.assertEqual(f.updates, [])                          # no lease was written
@@ -1429,7 +1438,7 @@ class Incomplete(unittest.TestCase):
         self.assertEqual(w.status()['i000'].failures, 2)
         self.assertEqual(w.counters['finish_incomplete'], 1)
         self.assertEqual(w2.counters['finish_incomplete'], 1)
-        rep = w.audit()
+        rep = w.audit(verify_pointers=True)
         self.assertEqual((len(rep['rows']), rep['gaps']), (1, []))
         self.assertTrue(rep['rows'][0]['complete'])
         self.assertTrue(w.read_result('i000')['complete'])
@@ -1475,7 +1484,7 @@ class Incomplete(unittest.TestCase):
         for item, extra in (('i001', {}), ('i002', {'complete': False})):
             rec = {'v': 1, 'item': item, 'owner': 'x', 'attempt': 1, **extra}
             w.store.put_if_absent(w._name('done', item), json.dumps(rec).encode())
-        rep = w.audit()
+        rep = w.audit(verify_pointers=True)
         self.assertEqual(rep['gaps'], ['i001', 'i002'])
         self.assertEqual({r['item']: r['complete'] for r in rep['rows']},
                          {'i000': True, 'i001': False, 'i002': False})
@@ -1806,7 +1815,7 @@ class SkewGuard(unittest.TestCase):
         rec = self.w.read_result('i000')
         self.assertLessEqual(abs(rec['skew']['estimate_s'] - 45.0), rec['skew']['bound_s'] + 1e-9)
         self.assertEqual(rec['skew']['samples'] >= 1, True)
-        self.assertEqual(self.w.audit()['rows'][0]['skew'], rec['skew'])
+        self.assertEqual(self.w.audit(verify_pointers=True)['rows'][0]['skew'], rec['skew'])
         self.assertEqual(self.w.counters['skew_refusals'], 0)         # finishing is never refused
 
     def test_finish_records_none_when_the_clock_is_unknown(self):
@@ -1881,6 +1890,134 @@ class SkewGuard(unittest.TestCase):
         self.assertEqual(self.w.counters['claims_won'], 0)
         lease = self.w.claim('i000')
         self.assertEqual(lease.attempt, 1)
+
+    def test_calls_that_return_no_response_are_not_samples(self):
+        self.attach(0.0)
+        self.f.can_paginate = lambda op: True
+        self.f.get_paginator = lambda op: object()
+        before = (self.w.counters['skew_bad_samples'], len(self.w._samples))
+        self.assertTrue(self.w.store.ddb.can_paginate('query'))
+        self.assertIsNotNone(self.w.store.ddb.get_paginator('query'))
+        self.assertEqual((self.w.counters['skew_bad_samples'], len(self.w._samples)), before)
+
+
+class StaleSamples(unittest.TestCase):
+    """A node that made no call for longer than SKEW_SAMPLE_TTL_S has no fresh
+    sample.  That must not pass it: it asks again first (reviewer's finding)."""
+    def setUp(self):
+        self.w, self.f, self.clock = make(3)        # self.w = B, on true time
+        self.ca = Clock(self.clock.t + 3600)         # node A: an hour fast
+        self.f.attach_clock(self.ca, 3600.0)         # replies carry the true server time
+        self.a = WorkList(self.w.store, LIST, 'n2/w1', clock=self.ca, mono=self.ca.mono)
+        self.held = [self.w.claim_next() for _ in range(3)]
+
+    def tick(self, dt):
+        self.clock.t += dt
+        self.ca.t += dt
+
+    def lease_rows(self):
+        return {i: dict(self.f.lease(PK, i)) for i in ('i000', 'i001', 'i002')}
+
+    def test_a_skewed_node_is_refused_again_after_an_idle_wait(self):
+        self.assertEqual(self.a.check_clock()['status'], 'skewed')
+        with self.assertRaises(wl.ClockSkew):
+            self.a.claim_next()
+        for call in (self.a.claim_next, lambda: self.a.claim('i000'),
+                     lambda: self.a.try_claim('i001'), lambda: list(self.a.iter_claim())):
+            self.tick(301)                                # the node's samples all expire
+            self.assertEqual(self.a.skew_state()['status'], 'unknown')
+            rows, updates = self.lease_rows(), len(self.f.updates)
+            with self.assertRaises(wl.ClockSkew):
+                call()
+            self.assertEqual((self.lease_rows(), len(self.f.updates)), (rows, updates))
+        self.assertEqual(self.a.counters['skew_stale'], 4)
+        self.assertEqual(self.a.counters['claims_won'], 0)
+
+    def test_the_live_lease_is_not_taken_after_the_wait(self):
+        self.assertEqual(self.a.check_clock()['status'], 'skewed')
+        with self.assertRaises(wl.ClockSkew):
+            self.a.claim_next()
+        self.tick(301)
+        before, updates = self.lease_rows(), len(self.f.updates)
+        with self.assertRaises(wl.ClockSkew):
+            self.a.claim_next()
+        self.assertEqual(self.lease_rows(), before)                 # still attempt 1, B's
+        self.assertEqual(before['i000']['a'], '1')
+        self.assertEqual(len(self.f.updates), updates)
+        self.assertEqual(self.a.counters['skew_refusals'], 2)
+
+    def test_renew_after_an_idle_wait_asks_again_and_refuses(self):
+        w, f, clock = make(2)
+        f.attach_clock(clock, 0.0)                          # the clock is fine ...
+        lease = w.claim('i000')
+        self.assertTrue(w.trusted(lease))
+        f.theta = 3600.0                                    # ... then it is not (a step)
+        clock.t += 301
+        updates = len(f.updates)
+        self.assertFalse(w.renew(lease))
+        self.assertTrue(lease.skewed)
+        self.assertFalse(lease.lost)
+        self.assertEqual(len(f.updates), updates)
+        self.assertEqual((w.counters['skew_stale'], w.counters['skew_refusals']), (1, 1))
+
+    def test_trusted_after_an_idle_wait_asks_again(self):
+        w, f, clock = make(2)
+        f.attach_clock(clock, 0.0)
+        lease = w.claim('i000')
+        f.theta = 3600.0
+        clock.t += 301                                      # lease age 301 s: timers still say yes
+        self.assertLess(w._age_ms(lease), w.lease_ms * 2 / 3)
+        self.assertFalse(w.trusted(lease))
+        self.assertEqual(w.counters['skew_stale'], 1)
+
+    def test_trusted_does_not_raise_when_the_refresh_cannot_be_answered(self):
+        w, f, clock = make(2)
+        f.attach_clock(clock, 0.0)
+        lease = w.claim('i000')
+        clock.t += 301
+        orig = f.get_item
+        f.get_item = lambda **kw: (_ for _ in ()).throw(FakeClientError('InternalServerError', 500))
+        try:
+            self.assertTrue(w.trusted(lease))               # timers only, as renew would also fail
+        finally:
+            f.get_item = orig
+
+    def test_a_verdict_that_arrives_with_the_scan_stops_the_claim(self):
+        w, f, clock = make(3)
+        f.attach_clock(clock, 0.0)
+        w._verify()                                         # manifest read and kept
+        self.assertEqual(w.check_clock()['status'], 'ok')   # a fresh, good sample
+        f.theta = 3600.0                                    # the clock steps; nobody has looked yet
+        updates = len(f.updates)
+        with self.assertRaises(wl.ClockSkew):
+            w.claim_next()                                  # the start guard still sees "ok"
+        self.assertEqual(len(f.updates), updates)           # ... the scan's sample stopped it
+        self.assertEqual(w.counters['claims_won'], 0)
+        self.assertEqual(w.counters['skew_refusals'], 1)
+
+    def test_no_header_after_the_wait_is_counted_apart_and_not_repeated_at_once(self):
+        w, f, clock = make(3)
+        f.attach_clock(clock, 0.0)
+        w.check_clock()
+        f.node_clock = None                                 # replies stop carrying a Date header
+        clock.t += 301
+        self.assertIsNotNone(w.claim_next())
+        self.assertEqual((w.counters['skew_stale'], w.counters['skew_unknown']), (1, 1))
+        self.assertIsNotNone(w.claim_next())                # within 5 s: no second refresh
+        self.assertEqual((w.counters['skew_stale'], w.counters['skew_unknown']), (1, 2))
+        clock.t += 6
+        self.assertIsNotNone(w.claim_next())
+        self.assertEqual((w.counters['skew_stale'], w.counters['skew_unknown']), (2, 3))
+
+    def test_a_node_that_never_had_a_header_makes_no_extra_calls(self):
+        w, f, clock = make(3)                               # no Date header at all
+        w.claim_next()
+        gets = len([1 for _ in f.updates])
+        clock.t += 301
+        w.claim_next()
+        self.assertEqual(w.counters['skew_stale'], 0)
+        self.assertEqual(w.counters['skew_unknown'], 2)
+        self.assertEqual(len(f.updates), gets + 1)
 
 
 if __name__ == '__main__':

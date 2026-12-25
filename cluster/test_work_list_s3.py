@@ -66,6 +66,7 @@ class FakeS3:
         self.read_all = 0
         self.closed = 0
         self.silent_truncate = None
+        self.no_list_bucket = False       # a role without s3:ListBucket: a missing key is a 403
 
     # test-side helpers (not S3 calls)
     def keys(self):
@@ -98,9 +99,12 @@ class FakeS3:
             raise FakeClientError('SlowDown', 503)
         if s == '5xx':
             raise FakeClientError('InternalError', 500)
-        if s == 'denied':
+        if s in ('denied', 'forbidden'):
             raise FakeClientError('AccessDenied', 403)
         return s
+
+    def _missing(self):
+        return FakeClientError('AccessDenied', 403) if self.no_list_bucket else None
 
     def put_object(self, Bucket, Key, Body, ContentType='binary/octet-stream',
                    IfNoneMatch=None, ChecksumSHA256=None, **kw):
@@ -125,14 +129,14 @@ class FakeS3:
         self._step('head', Key)
         o = self.objects.get((Bucket, Key))
         if o is None:
-            raise FakeClientError('404', 404)
+            raise self._missing() or FakeClientError('404', 404)
         return {'ContentLength': len(o['body']), 'ContentType': o['type']}
 
     def get_object(self, Bucket, Key, **kw):
         self._step('get', Key)
         o = self.objects.get((Bucket, Key))
         if o is None:
-            raise FakeClientError('NoSuchKey', 404)
+            raise self._missing() or FakeClientError('NoSuchKey', 404)
         return {'Body': Stream(self, o['body']), 'ContentLength': len(o['body']),
                 'ContentType': o['type']}
 
@@ -355,6 +359,15 @@ class UploadFails(unittest.TestCase):
             w.finish(a, BIG, complete=True)
         self.assertIsNone(done_row(f))
 
+    def test_no_right_to_check_the_size_stops_the_upload_with_a_clear_error(self):
+        w, f, clock, s3, res = mk()
+        s3.script['head'] = ['forbidden']
+        a = w.claim('i000')
+        with self.assertRaises(ResultStoreError) as cm:
+            w.finish(a, BIG, complete=True)
+        self.assertIn('403', str(cm.exception))
+        self.assertIsNone(done_row(f))
+
     def test_a_throttled_size_check_is_tried_again(self):
         w, f, clock, s3, res = mk()
         s3.script['head'] = ['throttle']
@@ -370,6 +383,16 @@ class LostReply(unittest.TestCase):
         self.assertEqual(len(s3.objects), 1)
         self.assertEqual(res.counters['readbacks'], 1)
         self.assertEqual(w.fetch_result('i000'), BIG)
+
+    def test_a_read_back_that_is_forbidden_is_an_error_not_a_guess(self):
+        w, f, clock, s3, res = mk()
+        raw = b'z' * 4000
+        key = res.key_for(LIST, 'i000', 1, sha_of(raw))
+        s3.objects[(BUCKET, key)] = {'body': raw, 'type': 'x'}      # 412 on the put, then the read-back
+        s3.script['head'] = ['forbidden']
+        with self.assertRaises(ResultStoreError):
+            w.finish(w.claim('i000'), raw, complete=True)
+        self.assertIsNone(done_row(f))
 
     def test_the_read_back_compares_the_bytes_not_only_the_size(self):
         w, f, clock, s3, res = mk()
@@ -543,7 +566,7 @@ class Audit(unittest.TestCase):
                      for i in ('i000', 'i002', 'i003')}
 
     def test_all_good(self):
-        rep = self.w.audit()
+        rep = self.w.audit(verify_pointers=True)
         self.assertEqual(rep['gaps'], ['i004'])
         self.assertEqual(rep['reasons'], {'i004': 'no result'})
         self.assertEqual(self.w.verify_results(), {'checked': 3, 'problems': {}})
@@ -554,7 +577,7 @@ class Audit(unittest.TestCase):
     def test_a_missing_and_a_corrupted_object_become_gaps_with_reasons(self):
         self.s3.vanish(self.keys['i002'])
         self.s3.flip(self.keys['i003'])
-        rep = self.w.audit()
+        rep = self.w.audit(verify_pointers=True)
         self.assertEqual(rep['gaps'], ['i002', 'i003', 'i004'])
         self.assertEqual(rep['reasons']['i002'], 'object missing')
         self.assertIn('sha256', rep['reasons']['i003'])
@@ -581,22 +604,39 @@ class Audit(unittest.TestCase):
         rep = self.w.audit(verify_pointers=False)
         self.assertEqual([c for c in self.s3.calls if c[0] == 'get'], before)
         self.assertEqual(rep['gaps'], ['i004'])               # the missing object is not looked for
-        self.assertEqual(self.w.audit()['gaps'], ['i002', 'i004'])
+        self.assertEqual(self.w.audit(verify_pointers=True)['gaps'], ['i002', 'i004'])
 
     def test_objects_are_read_in_chunks(self):
         w, f, clock, s3, res = mk(1, store_kw={'chunk': 1000})
         w.finish(w.claim('i000'), b'k' * 5500, complete=True)
         s3.largest_read = 0
         self.assertEqual(w.verify_results()['problems'], {})
-        w.audit()
+        w.audit(verify_pointers=True)
         self.assertEqual(s3.largest_read, 1000)
         self.assertEqual(s3.read_all, 0)
         res.fetch(rec_of(w)['pointer'])
         self.assertEqual((s3.largest_read, s3.read_all), (1000, 0))
 
+    def test_a_403_on_a_missing_key_is_a_gap_whose_reason_says_it_cannot_tell(self):
+        self.s3.vanish(self.keys['i002'])
+        self.s3.no_list_bucket = True                      # real S3: 403, not 404, without ListBucket
+        rep = self.w.audit(verify_pointers=True)
+        self.assertIn('i002', rep['gaps'])
+        self.assertEqual(rep['reasons']['i002'], 'missing or no permission to tell (403)')
+        self.assertEqual(self.w.verify_results()['problems']['i002'], w3.FORBIDDEN)
+        self.assertNotIn('i000', rep['gaps'])              # the objects that are there still pass
+
+    def test_a_403_is_not_retried_and_is_not_read_as_a_pass(self):
+        self.s3.script['get'] = ['forbidden']
+        gets = len([c for c in self.s3.calls if c[0] == 'get'])
+        with self.assertRaises(ResultCorrupt) as cm:
+            self.res.fetch(rec_of(self.w)['pointer'])
+        self.assertIn('403', str(cm.exception))
+        self.assertEqual(len([c for c in self.s3.calls if c[0] == 'get']), gets + 1)
+
     def test_a_pointer_without_a_store_is_a_gap_not_a_pass(self):
         w2 = other(self.w, 'n9/w1')
-        rep = w2.audit()
+        rep = w2.audit(verify_pointers=True)
         self.assertEqual(set(rep['gaps']), {'i000', 'i002', 'i003', 'i004'})
         self.assertIn('no results store', rep['reasons']['i000'])
         self.assertEqual(set(w2.verify_results()['problems']), {'i000', 'i002', 'i003'})
@@ -607,7 +647,7 @@ class Audit(unittest.TestCase):
         rec = json.loads(bytes(row['b']['B']))
         rec['complete'] = False
         row['b']['B'] = json.dumps(rec).encode()
-        rep = self.w.audit()
+        rep = self.w.audit(verify_pointers=True)
         self.assertEqual(rep['reasons']['i001'], 'result is not complete')
 
 
@@ -684,7 +724,7 @@ class NothingDeletes(unittest.TestCase):
         w.finish(w.claim('i001'), b'x' * 100, complete=True)
         w.fetch_result('i000')
         w.verify_results()
-        w.audit()
+        w.audit(verify_pointers=True)
         self.assertTrue(rec.methods)
         self.assertLessEqual(rec.methods, {'put_object', 'head_object', 'get_object'})
 
