@@ -32,9 +32,13 @@ Phone notices are listed in `docs/NOTIFICATIONS.md`.
 
 ## Faster boots
 
-cloud-init is the cloud's first-boot helper: it sets up SSH keys, the host name, the network file and runs our setup script.\
+cloud-init is the cloud's first-boot helper.\
+It sets up SSH keys, the host name and the network file, and runs our setup script.
+
 After a node's first boot it has nothing left to do, but it still costs about 2.5 s on every start.\
-That figure is inferred from `systemd-analyze blame` on a live AWS node (`cloud-init-local` 2.05 s, `cloud-init` 0.35 s, `cloud-final` 0.26 s, `cloud-config` 0.25 s). It is not measured with this change.
+That figure is inferred from `systemd-analyze blame` on a live AWS node.\
+The numbers there were `cloud-init-local` 2.05 s, `cloud-init` 0.35 s, `cloud-final` 0.26 s and `cloud-config` 0.25 s.\
+It is not measured with this change.
 
 At the end of a successful first-boot setup, `bootstrap.sh` runs `cloud_init_once.sh`.\
 It writes `/etc/cloud/cloud-init.disabled`, the standard Ubuntu marker that makes later boots skip cloud-init.
