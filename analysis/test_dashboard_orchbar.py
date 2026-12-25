@@ -232,6 +232,8 @@ def test_the_heartbeat_sits_in_the_bar_and_nodes_is_its_one_button():
     order = [bar.index(k) for k in ('id="orchState"', 'class="heartbeat-wrap"', 'id="heartbeat"',
                                      'id="heartbeat-age"', 'id="feedPills"', 'id="orchExpand"')]
     assert order == sorted(order), 'order in the bar: status, heartbeat ring and age, provider chips, Nodes'
+    # nothing stretches between the status and the heartbeat: a flexible spacer left a wide gap whenever the bar was wider than its content
+    assert 'orch-spacer' not in html, 'the orchestrator row must pack left; no stretching spacer'
     top = html[html.index('<div class="top-row">'):html.index('<section id="orchBar"')]
     assert 'heartbeat' not in top, 'the heartbeat is no longer beside the tabs'
     # The phone rule: a 24 px round button that shows "?" in place of the words (the button text itself stays).
