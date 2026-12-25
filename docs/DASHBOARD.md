@@ -144,8 +144,6 @@ The switch starts off; while it is off the controls are greyed out and the page 
 
 ![The simulator panel with its switch off: the controls are greyed out](assets/dashboard-simulator-off.png)
 
-The screenshots in this section were taken before the simulator bar became a menu and moved under the heat map.
-
 Turning the switch on stops the page reading any feed.\
 A yellow `SIMULATED` banner shows the whole time, so a screenshot cannot be taken for a real run.
 
