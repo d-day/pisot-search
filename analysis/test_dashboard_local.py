@@ -46,6 +46,7 @@ def test_local_node():
             dict(cloud, now=NOW, local=run(finished_ts=NOW // 1000 - 31)),
             later(60000), dict(later(60000), local=pc),
             {'now': NOW, 'gcp': pc, 'local': pc})
+        both_nps = (tr.render(dict(cloud, now=NOW, local=pc, spark='nps')) or [None])[0]   # its throughput line
     if pages is None:
         return
     without, both, alone, nothing, just_done, stopped, finished, off, silent, shared = pages
@@ -53,7 +54,7 @@ def test_local_node():
     # No run going on it: exactly the page without it. The LOC column and the
     # LOCAL pill (the fifth on the feed row) always stand, dimmed; its legends
     # and markers do not. (The idle card's own text is left out of the comparison.)
-    assert without['local'] == {'cardLocal': True, 'pillLocal': True, 'legLocalItem': False,
+    assert without['local'] == {'cardLocal': True, 'pillLocal': True,
                                 'heatLegLocal': False}, without['local']
     for name, page, plain in (('stopped', stopped, without), ('finished', finished, without),
                               ('silent', silent, off)):
@@ -61,8 +62,9 @@ def test_local_node():
                     status=dict(plain['status'], local=page['status']['local']))
         assert page == same, name
     assert all(just_done['local'].values()), 'stays for the 30 s its finished row does'
-    assert 'LOCAL' not in without['status']['host']
-    assert 'a78bfa' not in without['spark'] and 'a78bfa' in both['spark']
+    # The sparkline legend always lists the PC; it reads off until a run is going on it.
+    assert without['leg'][-1] == 'local-pc off' and both['leg'][-1] == 'local-pc 50%', (without['leg'], both['leg'])
+    assert 'a78bfa' not in without['spark'] and 'a78bfa' in both_nps['spark']
 
     # Live: its card, color, tag and test row.
     assert all(both['local'].values()), both['local']

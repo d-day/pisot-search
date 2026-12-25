@@ -35,11 +35,19 @@
   .pill.ora { border-color: rgba(251, 113, 133, 0.45); }
   .pill.orb { border-color: rgba(254, 205, 211, 0.45); }
   .pill.local { border-color: rgba(167, 139, 250, 0.5); }
-  /* The feed pills share one row, as wide as each needs; a switched-off one is gone and the rest widen. */
-  .feed-pills { flex-wrap: nowrap; margin-bottom: 12px; }
-  .feed-pills .pill { flex: 1 1 0; min-width: 0; justify-content: center; padding: 4px 6px; }
-  .feed-pills .pill span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  @media (max-width: 580px) { .feed-pills .pill { font-size: 0.64rem; gap: 4px; } }
+  /* Provider dots in the orchestrator bar: a ringed initial per provider, its feed state in the corner dot.
+     The full status ("AWS: LIVE · 0s") is the tooltip and the hidden text; a switched-off provider's dot is gone. */
+  .feed-pills { display: inline-flex; gap: 6px; align-items: center; flex-wrap: nowrap; }
+  .feed-pills .pill { position: relative; width: 24px; height: 24px; padding: 0; justify-content: center; gap: 0;
+    border-width: 2px; font: 700 0.6rem/1 ui-monospace, Menlo, Consolas, monospace; letter-spacing: -0.03em; cursor: default; }
+  .feed-pills .pill.gcp { color: var(--gcp); border-color: var(--gcp); }
+  .feed-pills .pill.aws { color: var(--aws); border-color: var(--aws); }
+  .feed-pills .pill.ora { color: var(--ora); border-color: var(--ora); }
+  .feed-pills .pill.orb { color: var(--orb); border-color: var(--orb); }
+  .feed-pills .pill.local { color: var(--local); border-color: var(--local); }
+  .feed-pills .pill .dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border: 2px solid var(--card); box-sizing: content-box; }
+  .feed-pills .pill .dot.live { box-shadow: none; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
   .dot.live { background: var(--green); box-shadow: 0 0 8px var(--green); }
   .dot.stale { background: var(--amber); }
@@ -104,7 +112,11 @@
     .svc-card .sm-val { font-size: 0.86rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .svc-card .sm-sub { font-size: 0.64rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   }
-  .orch-bar{padding:8px 12px;margin-bottom:10px;border-left:3px solid #64748b;font-size:0.74rem;color:var(--muted);font-variant-numeric:tabular-nums}
+  /* Second header row: tabs and heartbeat on the left, the orchestrator bar fills the rest up to the right edge. */
+  .top-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%}
+  .orch-bar{flex:1 1 260px;min-width:0;padding:5px 8px 5px 10px;margin-bottom:0;border-radius:10px;border-left:3px solid #64748b;font-size:0.74rem;color:var(--muted);font-variant-numeric:tabular-nums}
+  .orch-bar .orch-row{gap:4px 8px}
+  .orch-bar .dot{display:inline-block;vertical-align:middle}
   .orch-bar.live{border-left-color:var(--green)}.orch-bar.stale{border-left-color:var(--amber)}.orch-bar.alert{border-left-color:var(--red)}
   .orch-bar b{color:var(--text);font-weight:600}.orch-bar .orch-tag{font-weight:700;letter-spacing:.05em;color:var(--text);font-size:0.68rem}
   .orch-bar .orch-hold{color:var(--amber)}.orch-bar .orch-alert{color:var(--red)}
@@ -117,7 +129,14 @@
   .orch-btn:disabled{opacity:.45;cursor:default}
   .orch-btn:disabled:hover{border-color:var(--border)}
   .orch-btn.copied{border-color:var(--green);color:var(--green)}
-  .orch-nodes{margin-top:8px;border-top:1px solid var(--border);padding-top:6px}
+  .orch-nodes{font-size:0.74rem;color:var(--muted);font-variant-numeric:tabular-nums;padding:8px 12px}
+  .orch-nodes .orch-head{padding:0 0 6px;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+  .orch-nodes .dot{display:inline-block;vertical-align:middle}
+  .orch-nodes .orch-head b{color:var(--text);font-weight:600}
+  .orch-node-row .orch-cpu{display:inline-flex;align-items:center;gap:5px}
+  .orch-node-row .orch-cpu i{display:inline-block;width:42px;height:5px;border-radius:3px;background:#263354;overflow:hidden}
+  .orch-node-row .orch-cpu i b{display:block;height:100%;background:var(--green)}
+  .orch-node-row .orch-task{color:var(--text);overflow-wrap:anywhere}
   .orch-node-row{display:flex;flex-wrap:wrap;align-items:center;gap:3px 10px;padding:4px 0;border-bottom:1px solid rgba(30,42,74,.55);min-width:0}
   .orch-node-row:last-child{border-bottom:none}
   .orch-node-row .orch-name{color:var(--text);font-weight:600;min-width:104px;overflow-wrap:anywhere}
@@ -134,8 +153,20 @@
   .sim-bar button:disabled:hover { border-color: var(--border); }
   .sim-banner { background: var(--amber); color: #0b1020; font-weight: 700; font-size: 0.74rem; letter-spacing: .03em; padding: 5px 10px; border-radius: 8px; margin-bottom: 8px; }
   .sim-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 0.74rem; color: var(--muted); }
-  .sim-bar .sim-label { text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.68rem; }
-  .sim-bar .sim-buttons { display: contents; }
+  .sim-bar .sim-label { font-weight: 600; color: var(--text); }
+  .sim-on .sim-bar .sim-label, .sim-on #simOnText { color: var(--amber); }
+  .sim-bar .sim-spacer { flex: 1; }
+  .sim-bar .sim-toggle { appearance: none; width: 28px; height: 16px; border-radius: 999px; background: #263354;
+    border: 1px solid var(--border); position: relative; cursor: pointer; flex: none; margin: 0; }
+  .sim-bar .sim-toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px;
+    border-radius: 50%; background: var(--muted); transition: left .15s ease; }
+  .sim-bar .sim-toggle:checked { background: #3b2f0b; border-color: var(--amber); }
+  .sim-bar .sim-toggle:checked::after { left: 14px; background: var(--amber); }
+  .sim-bar .sim-toggle:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+  .sim-bar select { padding: 3px 6px; }
+  .sim-bar .sim-play { background: #3b2f0b; border-color: var(--amber); color: var(--amber); font-weight: 600; }
+  #simHost { border-style: dashed; padding: 9px 12px; }
+  #simHost .sim-status { margin-top: 6px; font-size: 0.72rem; color: var(--muted); }
   .sim-bar button { font: inherit; color: var(--text); background: #16223d; border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; cursor: pointer; }
   .sim-bar button:hover { border-color: var(--amber); }
   .sim-bar button.on { background: #3b2f0b; border-color: var(--amber); color: var(--amber); }
@@ -178,6 +209,9 @@
   .leg-swatch.gcp { background: var(--gcp); }
   .leg-swatch.aws { background: var(--aws); border-top: 2px dashed var(--aws); background: none; height: 0; }
   .leg-swatch.local { border-top: 2px dotted var(--local); height: 0; }
+  .spark-mode { display: inline-flex; gap: 4px; }
+  .spark-leg { gap: 3px 12px; margin-top: 6px; font-size: 0.7rem; }
+  .spark-leg .leg-item.off { opacity: .5; }
 
   svg.chart { width: 100%; height: 130px; display: block; overflow: visible; }
   .bar-row {
@@ -379,11 +413,8 @@
 </head>
 <body>
   <header>
-    <div>
-      <h1>Pisot Trace −2 · Multi-Cloud Search</h1>
-      <div id="hostLine" style="font-size:0.76rem;color:var(--muted);margin-top:2px;">Connecting to GCP &amp; AWS…</div>
-    </div>
-    <div class="pills" style="align-items:center;">
+    <h1>Pisot Trace −2 · Multi-Cloud Search</h1>
+    <div class="top-row">
       <div class="view-tabs">
         <a class="tab-btn" href="https://github.com/d-day/pisot-search" target="_blank" rel="noopener noreferrer" title="Open the project on GitHub">GitHub ↗</a>
       </div>
@@ -393,17 +424,29 @@
         <a class="tab-btn" href="exclusion_library.html" title="Every exclusion, work in progress and tree cut, on one map">Exclusions ↗</a>
       </div>
       <span class="heartbeat-wrap" title="Last publish age · ring beats on each fresh feed publish"><span id="heartbeat" class="ping-ring" role="img" aria-label="feed heartbeat"></span><span id="heartbeat-age" class="heartbeat-age">—</span></span>
+      <!-- Orchestrator: the always-on machine that watches the nodes (status_orchestrator.json).
+           One short line (nodes up, parked, alerts), a dot per provider feed, and the Nodes list. -->
+      <section id="orchBar" class="card orch-bar" title="Orchestrator: the always-on machine that runs the watchdog">
+        <div class="orch-row">
+          <span id="orchState">not set up</span>
+          <span class="orch-spacer"></span>
+          <!-- One dot per provider feed; its status text is the tooltip. A switched-off provider's dot is gone. -->
+          <span class="pills feed-pills" id="feedPills">
+            <span class="pill gcp" id="pillGcp" title="GCP feed">G<span id="dotGcp" class="dot"></span><span id="statusGcp" class="sr-only">GCP: Loading</span></span>
+            <span class="pill aws" id="pillAws" title="AWS feed">A<span id="dotAws" class="dot"></span><span id="statusAws" class="sr-only">AWS: Loading</span></span>
+            <span class="pill ora" id="pillOra" title="Oracle feed">OS<span id="dotOra" class="dot"></span><span id="statusOra" class="sr-only">ORA-SMALL: Loading</span></span>
+            <span class="pill orb" id="pillOrb" title="Oracle ORA-BIG feed">OB<span id="dotOrb" class="dot"></span><span id="statusOrb" class="sr-only">ORA-BIG: Loading</span></span>
+            <span class="pill local" id="pillLocal" title="Local PC feed">L<span id="dotLocal" class="dot"></span><span id="statusLocal" class="sr-only">LOCAL</span></span>
+          </span>
+          <button type="button" class="orch-btn" id="orchExpand" aria-expanded="false" aria-controls="orchNodes"
+            title="Show every node the watchdog sees: state, CPU, cost per hour, what it is working on, why it is parked">Nodes ▾</button>
+          <button type="button" class="orch-btn" id="orchRefresh" aria-label="Refresh orchestrator status"
+            title="Refetch status_orchestrator.json now">⟳</button>
+        </div>
+      </section>
     </div>
   </header>
-
-  <!-- One feed pill per provider, five across on a row of their own. -->
-  <div class="pills feed-pills" id="feedPills">
-      <div class="pill gcp" id="pillGcp" title="GCP feed"><span id="dotGcp" class="dot"></span><span id="statusGcp">GCP: Loading</span></div>
-      <div class="pill aws" id="pillAws" title="AWS feed"><span id="dotAws" class="dot"></span><span id="statusAws">AWS: Loading</span></div>
-      <div class="pill ora" id="pillOra" title="Oracle feed"><span id="dotOra" class="dot"></span><span id="statusOra">ORA-SMALL: Loading</span></div>
-      <div class="pill orb" id="pillOrb" title="Oracle ORA-BIG feed"><span id="dotOrb" class="dot"></span><span id="statusOrb">ORA-BIG: Loading</span></div>
-      <div class="pill local" id="pillLocal" title="Local PC feed"><span id="dotLocal" class="dot"></span><span id="statusLocal">LOCAL</span></div>
-  </div>
+  <div id="orchNodes" class="card orch-nodes hidden"></div>
 
   <div id="foundBanner" class="found-banner hidden" role="alert"></div>
   <!-- Safety: filled when a provider was switched off while it was up and
@@ -435,23 +478,6 @@
     </div>
   </section>
 
-  <!-- Orchestrator: the always-on machine that watches the nodes (status_orchestrator.json) -->
-  <section id="orchBar" class="card orch-bar" title="Orchestrator: the always-on machine that runs the watchdog">
-    <div class="orch-row">
-      <span class="orch-tag">ORCH</span><span id="orchState">not set up</span>
-      <span class="orch-spacer"></span>
-      <button type="button" class="orch-btn" id="orchExpand" aria-expanded="false" aria-controls="orchNodes"
-        title="Show every node the watchdog sees, with its parked reason">Nodes ▾</button>
-      <button type="button" class="orch-btn" id="orchRefresh" aria-label="Refresh orchestrator status"
-        title="Refetch status_orchestrator.json now">⟳</button>
-    </div>
-    <div id="orchNodes" class="orch-nodes hidden"></div>
-  </section>
-
-  <!-- Simulator (docs/dashboard_sim.js): its buttons are always here, but its switch starts off. Off, the page shows
-       only real feeds. On, it shows made-up runs and reads no feed. ?simulate starts with the switch on. -->
-  <section id="simHost" class="card"></section>
-
   <!-- Provider on/off switches: a switched-off provider's card and status
        pill are removed and the remaining boxes widen to fill the width. Its
        work still counts in the totals. Persisted in localStorage;
@@ -460,10 +486,9 @@
     <span class="ps-label">Providers</span>
     <label data-provider="gcp"><input type="checkbox" id="swGcp" checked>GCP</label>
     <label data-provider="aws"><input type="checkbox" id="swAws" checked>AWS</label>
-    <label data-provider="ora"><input type="checkbox" id="swOra" checked>ORA-SMALL</label>
-    <label data-provider="orb" title="The one big Oracle node. The trial allowance fits either the small group or this node, not both: switching is done with oci_burst.sh (docs/ORACLE.md); this switch only shows or hides the box."><input type="checkbox" id="swOrb" checked>ORA-BIG</label>
+    <label data-provider="ora" title="The Oracle small group. Off when the page opens; it switches itself on while one of its nodes runs."><input type="checkbox" id="swOra">ORA-SMALL</label>
+    <label data-provider="orb" title="The one big Oracle node. Off when the page opens; it switches itself on while it runs. The trial allowance fits either the small group or this node, not both: switching is done with oci_burst.sh (docs/ORACLE.md); this switch only shows or hides the box."><input type="checkbox" id="swOrb">ORA-BIG</label>
     <label data-provider="local"><input type="checkbox" id="swLocal" checked>LOCAL</label>
-    <span id="oraConfig" class="ora-config hidden"></span>
   </div>
   <!-- One column per enabled provider: GCP AWS ORA LOC -->
   <section class="svc-grid" id="svcGrid">
@@ -544,16 +569,17 @@
   </section>
 
   <!-- Overlapping per-service sparklines -->
+  <!-- One line per node: CPU use (the default) or throughput. The legend lists every node of each provider switched on. -->
   <section class="card">
     <div class="sec-title">
-      <span title="Rolling throughput; flat at 0 = offline">Throughput Sparklines (60s rolling M nodes/s)</span>
-      <div class="legend mono">
-        <span class="leg-item" title="GCP throughput, current (avg)"><span class="leg-swatch gcp"></span><span id="legGcp" style="color:var(--gcp)">GCP —</span></span>
-        <span class="leg-item" title="AWS throughput, current (avg)"><span class="leg-swatch aws"></span><span id="legAws" style="color:var(--aws)">AWS —</span></span>
-        <span id="legLocalItem" class="leg-item hidden" title="Local PC throughput, current (avg)"><span class="leg-swatch local"></span><span id="legLocal" style="color:var(--local)">LOCAL —</span></span>
+      <span id="sparkTitle" title="One line per node over the last 60 samples; flat at 0 = offline">Node activity · CPU %</span>
+      <div class="spark-mode" role="group" aria-label="What the lines show">
+        <button type="button" id="sparkCpu" class="orch-btn on" aria-pressed="true" title="CPU use of each node, 0 to 100%">CPU %</button>
+        <button type="button" id="sparkNps" class="orch-btn" aria-pressed="false" title="Nodes searched per second by each node, in millions">Throughput</button>
       </div>
     </div>
-    <svg id="spark" class="chart" title="Throughput, M nodes/s; flat at 0 = offline" viewBox="0 0 400 115" preserveAspectRatio="none"></svg>
+    <svg id="spark" class="chart" title="One line per node; flat at 0 = offline" viewBox="0 0 400 115" preserveAspectRatio="none"></svg>
+    <div class="legend mono spark-leg" id="sparkLeg"></div>
   </section>
 
 
@@ -592,6 +618,10 @@
     <div class="cell-detail" id="heatDetail" aria-live="polite"></div>
   </section>
   <div id="heatTooltip"></div>
+
+  <!-- Simulator (docs/dashboard_sim.js): its controls are always here, under the heat map, but its switch starts off.
+       Off, the page shows only real feeds. On, it shows made-up runs and reads no feed. ?simulate starts with the switch on. -->
+  <section id="simHost" class="card"></section>
 
   <!-- One box per test run on the page: its lines, its cells, its event counts -->
   <div id="testBoxes"></div>
@@ -727,6 +757,10 @@ const DEFAULT_ORA_LIST = [
   // allowance fits the ORA-SMALL group or this node, not both at once, so one of the two reads off.
   { tag: 'ORA-BIG', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_big_1.json' },
 ];
+// The machine name of each feed, as the orchestrator and the fleet docs call it (docs/FLEET.md).
+// The Nodes list matches feeds to orchestrator rows by it, and the sparkline legend shows it.
+const FEED_NODE_NAME = { GCP: 'gcs-cent1', 'AWS-E1': 'aws-east1', 'AWS-E2': 'aws-east2', 'AWS-W2': 'aws-west2',
+  'ORA-E5': 'oci-e5-ad1', 'ORA-E3': 'oci-e3-ad2', 'ORA-S3': 'oci-s3-ad1', 'ORA-BIG': 'oci-big-1', LOCAL: 'local-pc' };
 // ORA-BIG has a box of its own; every other Oracle node belongs to ORA-SMALL.
 const ORA_BIG_TAGS = new Set(['ORA-BIG']);
 const oraIsBig = x => ORA_BIG_TAGS.has(x.tag);
@@ -738,10 +772,9 @@ const params = new URLSearchParams(location.search);
 const COST_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'cost_summary.json');
 // What AWS and Google billed, daily totals (cluster/cost.py sync, docs/BILLED_COST.md).
 const BILLED_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_billed.json');
-const ORA_CONFIG = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_oci_config.json');   // written by oci_burst.sh
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
 
-// Provider on/off switches. Default: all on. The off set persists in
+// Provider on/off switches. Default: all on except the two Oracle boxes (below). The off set persists in
 // localStorage; ?disable=ora,aws (aliases: oracle/oci, google, amazon,
 // pc) replaces it for this visit without persisting. A switch only changes
 // what is shown: a switched-off provider loses its card and status pill and
@@ -769,39 +802,28 @@ if (params.get('disable') != null) {
     JSON.parse(localStorage.getItem('pisotDisabledProviders') || '[]').join(',')); }
   catch (e) { disabledProviders = new Set(); }
 }
-// Oracle's allowance fits one group at a time (docs/ORACLE.md), so oci_burst.sh publishes which
-// one exists (status_oci_config.json). The box of the other group is switched off, for this visit
-// only (never written down), unless the user switched it back on or it turns out to be running.
-let oracleConfig = null;           // {group: small|big|none|both, nodes, ts} or null when unknown
-const configOff = new Set();       // providers the config says are not in use
-const configOverride = new Set();  // providers the user switched back on by hand
-function setOracleConfig(doc) {
-  const g = doc && ['small', 'big', 'none', 'both'].includes(doc.group) ? doc.group : null;
-  oracleConfig = g ? { group: g, nodes: Array.isArray(doc.nodes) ? doc.nodes.map(String) : [],
-                       ts: Number(doc.updated_ts) || 0 } : null;
-  configOff.clear();
-  if (g === 'small' && !configOverride.has('orb')) configOff.add('orb');
-  if (g === 'big' && !configOverride.has('ora')) configOff.add('ora');
-}
-function renderOracleConfigHint() {
-  const el = document.getElementById('oraConfig');
-  if (!el) return;
-  const c = oracleConfig;
-  el.classList.toggle('hidden', !c);
-  if (!c) { el.textContent = ''; el.title = ''; return; }
-  const name = { small: 'ORA-SMALL', big: 'ORA-BIG' }[c.group];
-  el.textContent = name ? `Oracle config: ${name}`
-    : c.group === 'both' ? 'Oracle: both groups exist' : 'Oracle: no nodes';
-  el.classList.toggle('warn', c.group === 'both');
-  const age = c.ts ? ` · set ${fmtDur(Math.max(0, Date.now() / 1000 - c.ts))} ago` : '';
-  el.title = (c.nodes.length ? `Nodes: ${c.nodes.join(', ')}${age}\n` : age ? `${age.slice(3)}\n` : '') +
-    (name ? 'The trial allowance fits one group at a time, so the other Oracle box is switched off. ' +
-            'Switch it on to see it anyway.'
-          : c.group === 'both' ? 'The allowance fits one group: tear one down (docs/ORACLE.md).' : '');
+// The Oracle boxes start off on every visit: the trial allowance fits one group at a time (docs/ORACLE.md)
+// and usually neither runs. A box switches itself on, without a banner, once one of its nodes runs
+// (unhideRunningProviders), and stays on for the visit. Switching one on by hand also keeps it on.
+// This default is never written down: only the user's own switch changes are.
+const DEFAULT_OFF = ['ora', 'orb'];
+const configOff = new Set(DEFAULT_OFF);   // providers off by default and not yet switched on this visit
+// Providers the user switched off by hand this visit. Only these get the red banner when the page has to
+// switch them back on because they run; a provider that was off from the start comes back quietly.
+const userHid = new Set();
+// What the change handler does to the switch state; the harness calls it too.
+function setUserSwitch(key, on) {
+  if (on) {
+    disabledProviders.delete(key);
+    configOff.delete(key);
+    userHid.delete(key);
+  } else {
+    disabledProviders.add(key);
+    userHid.add(key);
+  }
 }
 const providerOn = key => !disabledProviders.has(key) && !configOff.has(key);
 function applyProviderSwitches() {
-  renderOracleConfigHint();
   const on = PROVIDERS.filter(p => providerOn(p.key));
   const grid = document.getElementById('svcGrid');
   if (grid && grid.style && grid.style.setProperty) {
@@ -824,10 +846,7 @@ function applyProviderSwitches() {
 for (const p of PROVIDERS) {
   const sw = document.getElementById('sw' + p.prefix);
   if (sw) sw.addEventListener('change', () => {
-    if (sw.checked) {
-      disabledProviders.delete(p.key);
-      if (configOff.delete(p.key)) configOverride.add(p.key);   // asked to see the box the config switched off
-    } else disabledProviders.add(p.key);
+    setUserSwitch(p.key, sw.checked);
     try { localStorage.setItem('pisotDisabledProviders',
       JSON.stringify([...disabledProviders])); } catch (e) {}
     applyProviderSwitches();
@@ -841,7 +860,9 @@ applyProviderSwitches();
 // provider still spends money, and nobody sees it. renderAll calls
 // unhideRunningProviders on every render, so a switch turned off while its
 // provider runs snaps back at once, and a provider that starts while hidden
-// is switched on when its feed goes live. A banner says which and why.
+// is switched on when its feed goes live. The red banner shows only when the user
+// switched it off by hand this visit; one that was off from the start (the Oracle
+// boxes, or a choice saved on an earlier visit) comes back on quietly.
 // "Running" is a live feed, or a node the (fresh) orchestrator file lists as
 // running. The switch works again once the provider has stopped.
 // The name a provider switch shows (the Oracle boxes are ORA-SMALL and ORA-BIG).
@@ -892,10 +913,10 @@ function unhideRunningProviders(feeds, orch) {
     const d = feeds[p.key];
     const live = isLive(d);
     if (!live && !byOrch.has(p.key)) continue;
-    disabledProviders.delete(p.key);
-    configOff.delete(p.key); configOverride.add(p.key);   // running beats the config hint
-    hiddenWarnings.set(p.key, live ? runningText(p.key, d) : 'the orchestrator lists it as running');
-    changed = true;
+    configOff.delete(p.key);
+    const byUser = userHid.delete(p.key);
+    if (disabledProviders.delete(p.key)) changed = true;
+    if (byUser) hiddenWarnings.set(p.key, live ? runningText(p.key, d) : 'the orchestrator lists it as running');
   }
   if (!changed) return;
   // ?disable=... is for one visit only; do not write it down.
@@ -904,7 +925,6 @@ function unhideRunningProviders(feeds, orch) {
       JSON.stringify([...disabledProviders])); } catch (e) {}
   }
   renderHiddenWarning();
-  if (typeof console !== 'undefined') console.warn('Switched on again, it was hidden while running:', [...hiddenWarnings.keys()].join(', '));
 }
 // Watchers publish every 1s; poll at the same cadence. ?ms=N overrides,
 // with a 1000ms floor.
@@ -1172,7 +1192,7 @@ function historyToNow(d) {
   const gaps = h.slice(1).map((x, i) => x.ts - h[i].ts).filter(g => g > 0).sort((a, b) => a - b);
   const step = gaps.length ? gaps[gaps.length >> 1] : 45;
   const n = Math.min(HIST_MAX, Math.floor((Date.now() / 1000 - last) / step));
-  const zeros = Array.from({ length: n }, (_, i) => ({ ts: last + (i + 1) * step, nps: 0 }));
+  const zeros = Array.from({ length: n }, (_, i) => ({ ts: last + (i + 1) * step, nps: 0, cpu: 0 }));
   return [...h, ...zeros].slice(-HIST_MAX);
 }
 
@@ -1297,7 +1317,7 @@ function renderServiceCard(prefix, d) {
     card.classList.add('offline');
     dot.className = 'dot';
     stEl.textContent = `${label}: Offline`;
-    document.getElementById('pill' + prefix).title = `${label} feed offline`;
+    document.getElementById('pill' + prefix).title = `${label}: offline · ${runningText(prefix.toLowerCase(), null)}`;
     document.getElementById(prefix.toLowerCase() + 'Host').textContent = runningText(prefix.toLowerCase(), null);
     document.getElementById(prefix.toLowerCase() + 'Cpu').textContent = '—';
     document.getElementById(prefix.toLowerCase() + 'Nps').textContent = '—';
@@ -1322,7 +1342,7 @@ function renderServiceCard(prefix, d) {
   dot.className = 'dot ' + (live ? 'live' : 'stale');
   stEl.textContent = live ? `${label}: LIVE · ${ageSec}s` : `${label}: STALE · ${fmtDur(ageSec)}`;
   document.getElementById('pill' + prefix).title =
-    `${label} feed ${ageSec}s old · ${live ? 'live' : 'stale'}`;
+    `${label}: ${live ? 'live' : 'stale'} · feed ${fmtDur(ageSec)} old · ${runningText(p, d)}`;
 
   document.getElementById(p + 'Host').textContent = runningText(p, d);
   document.getElementById(p + 'Cpu').textContent = (live && d.cpu_pct != null) ? `CPU ${d.cpu_pct.toFixed(1)}%` : '—';
@@ -1400,77 +1420,95 @@ function renderServiceCard(prefix, d) {
     : '';
 }
 
-// up: which clusters are live. A cluster that is not up reads "off"; one that is up but
-// moving no nodes reads "idle".
-function drawSpark(hGcp, hAws, hLocal, up = {}) {
+// The sparkline: one line per node, CPU use (the default) or throughput. nodes: [{name, svc, d}] for every
+// node of each provider switched on, in the order GCP AWS ORA-SMALL ORA-BIG LOCAL, d null when it has no feed.
+// The legend lists them all. A node that is not live reads "off"; one that is live but neither searching
+// nor busy reads "idle"; one busy with work the harness did not start reads "unmanaged".
+// The mode is a per-viewer convenience kept in localStorage.
+let sparkMode = 'cpu';
+try { if (localStorage.getItem('pisotSparkMode') === 'nps') sparkMode = 'nps'; } catch (e) {}
+function setSparkMode(mode, save = true) {
+  sparkMode = mode === 'nps' ? 'nps' : 'cpu';
+  if (save) { try { localStorage.setItem('pisotSparkMode', sparkMode); } catch (e) {} }
+  for (const [id, m] of [['sparkCpu', 'cpu'], ['sparkNps', 'nps']]) {
+    const b = document.getElementById(id);
+    if (!b) continue;
+    b.classList.toggle('on', sparkMode === m);
+    b.setAttribute('aria-pressed', String(sparkMode === m));
+  }
+  const t = document.getElementById('sparkTitle');
+  if (t) t.textContent = sparkMode === 'cpu' ? 'Node activity · CPU %' : 'Node activity · throughput (M nodes/s)';
+}
+const SVC_COLOR = { gcp: '#38bdf8', aws: '#f59e0b', ora: '#fb7185', orb: '#fecdd3', local: '#a78bfa' };
+const SPARK_DASH = ['', '6,3', '2,3', '8,2,2,2'];
+function sparkLegendText(n, pts) {
+  const d = n.d, live = isLive(d);
+  if (!live) return `${n.name} off`;
+  const um = unmanagedOf(d) || cpuBusyOf(d);
+  const searching = (d.active_nodes || 0) > 0 || (d.active_tasks || []).length > 0;
+  if (sparkMode === 'cpu') {
+    const cpu = Number.isFinite(d.cpu_pct) ? d.cpu_pct : null;
+    if (cpu == null) return `${n.name} CPU ?`;
+    if (cpu < IDLE_BELOW_CPU_PCT && !searching) return `${n.name} idle`;
+    return `${n.name} ${cpu.toFixed(0)}%${!searching && um ? ' · unmanaged' : ''}`;
+  }
+  // Throughput is searching only: a node busy with something else is not "idle".
+  const none = um && !searching ? `${n.name} unmanaged · ${coresText(um)}` : `${n.name} idle`;
+  if (!pts.length || pts.every(p => p.v === 0)) return none;
+  const cur = pts[pts.length - 1].v;
+  const avg = pts.reduce((t, p) => t + p.v, 0) / pts.length;
+  return `${n.name} ${cur.toFixed(2)}M (avg ${avg.toFixed(2)}M)`;
+}
+function drawSpark(nodes) {
   const svg = document.getElementById('spark');
-  const legGcp = document.getElementById('legGcp');
-  const legAws = document.getElementById('legAws');
+  const leg = document.getElementById('sparkLeg');
+  const cpu = sparkMode === 'cpu';
+  const perSvc = {};
+  const series = nodes.map(n => {
+    const h = n.d ? historyToNow(n.d) : [];
+    const pts = h.map(x => ({ ts: x.ts || 0, v: cpu ? Number(x.cpu) : (x.nps || 0) / 1e6 }))
+      .filter(p => Number.isFinite(p.v));
+    const i = perSvc[n.svc] = (perSvc[n.svc] ?? -1) + 1;
+    return { ...n, pts, color: SVC_COLOR[n.svc] || '#94a3b8', dash: SPARK_DASH[i % SPARK_DASH.length] };
+  });
+  const esc = v => String(v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const legHtml = series.map(x => {
+    const text = sparkLegendText(x, x.pts);
+    const off = !isLive(x.d);
+    return `<span class="leg-item${off ? ' off' : ''}" data-node="${esc(x.name)}" title="${esc(x.name)}: ${off ? 'not live' : 'live'}">` +
+      `<span class="leg-swatch" style="background:${x.color}"></span>` +
+      `<span class="leg-txt" style="color:${x.color}">${esc(text)}</span></span>`;
+  }).join('') || '<span class="leg-item">every provider is switched off</span>';
+  if (leg && leg.innerHTML !== legHtml) leg.innerHTML = legHtml;
 
-  const gPts = (hGcp || []).map(h => ({ ts: h.ts || 0, v: (h.nps || 0) / 1e6 }));
-  const aPts = (hAws || []).map(h => ({ ts: h.ts || 0, v: (h.nps || 0) / 1e6 }));
-  const lPts = (hLocal || []).map(h => ({ ts: h.ts || 0, v: (h.nps || 0) / 1e6 }));
-
-  const fmtLeg = (name, pts, isUp, um) => {
-    if (!isUp) return `${name} off`;
-    // Throughput is searching only: a node busy with something else is not "idle".
-    const none = um ? `${name} unmanaged · ${coresText(um)}` : `${name} idle`;
-    if (!pts.length) return none;
-    const cur = pts[pts.length - 1].v;
-    if (pts.every(p => p.v === 0)) return none;
-    const avg = pts.reduce((s, p) => s + p.v, 0) / pts.length;
-    return `${name} ${cur.toFixed(2)}M (avg ${avg.toFixed(2)}M)`;
-  };
-  const um = up.um || {};
-  legGcp.textContent = fmtLeg('GCP', gPts, up.gcp, um.gcp);
-  legAws.textContent = fmtLeg('AWS', aPts, up.aws, um.aws);
-  document.getElementById('legLocal').textContent = fmtLeg('LOCAL', lPts, up.local, um.local);
-
-  const allVals = [...gPts.map(p => p.v), ...aPts.map(p => p.v), ...lPts.map(p => p.v)];
-  if (gPts.length < 2 && aPts.length < 2 && lPts.length < 2) {
-    svg.innerHTML = '<text x="200" y="60" text-anchor="middle" fill="#64748b" font-size="12">Collecting throughput samples…</text>';
+  const drawn = series.filter(x => x.pts.length >= 2);
+  if (!drawn.length) {
+    svg.innerHTML = `<text x="200" y="60" text-anchor="middle" fill="#64748b" font-size="12">Collecting ${cpu ? 'CPU' : 'throughput'} samples…</text>`;
     return;
   }
-
-  const vmax = Math.max(0.1, ...allVals) * 1.15;
+  const vmax = cpu ? 100 : Math.max(0.1, ...drawn.flatMap(x => x.pts.map(p => p.v))) * 1.15;
   const W = 400, H = 105, pad = 6;
-  const toCoords = (pts) => pts.map((p, i) => {
+  const toCoords = pts => pts.map((p, i) => {
     const x = pts.length > 1 ? (i / (pts.length - 1)) * W : W;
-    const y = H - pad - (p.v / vmax) * (H - 2 * pad);
+    const y = H - pad - (Math.min(p.v, vmax) / vmax) * (H - 2 * pad);
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   });
-
   let layers = `
-    <defs>
-      <linearGradient id="gGcp" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.34"/>
-        <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.02"/>
-      </linearGradient>
-      <linearGradient id="gAws" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.28"/>
-        <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.02"/>
-      </linearGradient>
-    </defs>
     <line x1="0" y1="${H-pad}" x2="${W}" y2="${H-pad}" stroke="#1e2a4a" stroke-width="1"/>
     <line x1="0" y1="${pad + (H - 2*pad)/2}" x2="${W}" y2="${pad + (H - 2*pad)/2}" stroke="#1e2a4a" stroke-width="0.6" stroke-dasharray="3,4"/>
-    <text x="4" y="13" fill="#64748b" font-size="9" font-family="monospace">${vmax.toFixed(1)}M/s</text>
+    <text x="4" y="13" fill="#64748b" font-size="9" font-family="monospace">${cpu ? '100%' : vmax.toFixed(1) + 'M/s'}</text>
   `;
-
-  if (gPts.length >= 2) {
-    const c = toCoords(gPts);
-    layers += `<polygon points="0,${H} ${c.join(' ')} ${W},${H}" fill="url(#gGcp)"/>`;
-    layers += `<polyline points="${c.join(' ')}" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linejoin="round"/>`;
-  }
-  if (aPts.length >= 2) {
-    const c = toCoords(aPts);
-    layers += `<polygon points="0,${H} ${c.join(' ')} ${W},${H}" fill="url(#gAws)"/>`;
-    layers += `<polyline points="${c.join(' ')}" fill="none" stroke="#f59e0b" stroke-width="2.2" stroke-dasharray="6,3" stroke-linejoin="round"/>`;
-  }
-  if (lPts.length >= 2) {
-    layers += `<polyline points="${toCoords(lPts).join(' ')}" fill="none" stroke="#a78bfa" stroke-width="2.2" stroke-dasharray="2,3" stroke-linejoin="round"/>`;
+  for (const x of drawn) {
+    layers += `<polyline points="${toCoords(x.pts).join(' ')}" fill="none" stroke="${x.color}" stroke-width="2"` +
+      `${x.dash ? ` stroke-dasharray="${x.dash}"` : ''} stroke-linejoin="round"><title>${esc(x.name)}</title></polyline>`;
   }
   svg.innerHTML = layers;
 }
+for (const [id, m] of [['sparkCpu', 'cpu'], ['sparkNps', 'nps']]) {
+  const b = document.getElementById(id);
+  if (b) b.addEventListener('click', () => { setSparkMode(m); if (typeof render === 'function') render(); });
+}
+setSparkMode(sparkMode, false);
 
 let lastBeatTs = 0;
 // The age is this computer's clock minus the node's publish time, so a computer whose clock runs behind sees
@@ -1796,11 +1834,18 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   unhideRunningProviders({ gcp, aws, ora: oraGroups.small, orb: oraGroups.big, local }, orch);  // before any switch is applied
   // The LOC column always stands (dimmed when the PC is idle); the rest of
   // the PC's marks appear only while a run is going on it.
-  for (const id of ['legLocalItem', 'heatLegLocal'])
-    document.getElementById(id).classList.toggle('hidden', !local);
+  document.getElementById('heatLegLocal').classList.toggle('hidden', !local);
   if (!providerOn('local')) document.getElementById('pillLocal').classList.add('hidden');
   applyProviderSwitches();  // card/pill visibility + grid width follow the switches
-  renderOrch(orch);
+  // Every node of each provider, by machine name, for the Nodes list and the sparkline.
+  const feedOf = (merged, tag) => ((merged && merged._feeds) || []).find(x => x.tag === tag);
+  const allNodes = [
+    { name: FEED_NODE_NAME.GCP, svc: 'gcp', d: gcp },
+    ...DEFAULT_AWS_LIST.map(x => ({ name: FEED_NODE_NAME[x.tag] || x.tag, svc: 'aws', d: (feedOf(aws, x.tag) || {}).data || null })),
+    ...DEFAULT_ORA_LIST.map(x => ({ name: FEED_NODE_NAME[x.tag] || x.tag, svc: oraIsBig(x) ? 'orb' : 'ora', d: (feedOf(ora, x.tag) || {}).data || null })),
+    { name: FEED_NODE_NAME.LOCAL, svc: 'local', d: local },
+  ];
+  renderOrch(orch, Object.fromEntries(allNodes.filter(n => n.d).map(n => [n.name, n.d])));
   renderServiceCard('Gcp', gcp);
   document.getElementById('gcpNodesRow').innerHTML = nodePill('gcp', 'C1', gcp);
   renderServiceCard('Aws', aws);
@@ -1812,14 +1857,6 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   const svcs = [gcp, aws, ora, local].filter(Boolean);
   const liveSvcs = svcs.filter(isLive);
   beatHeartbeat(svcs);
-
-  document.getElementById('hostLine').textContent = [
-    providerOn('gcp') ? `GCP: ${runningText('gcp', gcp)}` : null,
-    providerOn('aws') ? `AWS: ${runningText('aws', aws)}` : null,
-    providerOn('ora') && oraGroups.small ? `ORA-SMALL: ${runningText('ora', oraGroups.small)}` : null,
-    providerOn('orb') && oraGroups.big ? `ORA-BIG: ${runningText('orb', oraGroups.big)}` : null,
-    providerOn('local') && local ? `LOCAL: ${runningText('local', local)}` : null,
-  ].filter(Boolean).join('  ·  ') || 'All providers switched off';
 
   const totNps = liveSvcs.reduce((s, d) => s + (d.current_nps || 0), 0);
   const totActNodes = liveSvcs.reduce((s, d) => s + (d.active_nodes || 0), 0);
@@ -1877,9 +1914,7 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   }
   document.getElementById('kpiElapsed').style.color = !billed && cost.idle ? 'var(--red)' : '';
 
-  drawSpark(historyToNow(gcp), aws ? aws.history : [], historyToNow(local),
-            { gcp: isLive(gcp), aws: isLive(aws), local: isLive(local),
-              um: { gcp: unmanagedOf(gcp) || cpuBusyOf(gcp), aws: unmanagedOf(aws) || cpuBusyOf(aws), local: unmanagedOf(local) || cpuBusyOf(local) } });
+  drawSpark(allNodes.filter(n => providerOn(n.svc)));
 
   // Active checkpoints tagged by service (needed both for coverage flashing segments & active list)
   const tagged = [];
@@ -3213,7 +3248,9 @@ function orchProviderKey(n) {
   const key = PROVIDER_ALIASES[k] || k;
   return key === 'ora' && /^oci-big-/.test(String(n.name || '')) ? 'orb' : key;
 }
-function orchNodeRow(n) {
+// One row of the Nodes list: name, provider, state, then from the node's own feed (when it has one) its CPU,
+// cost per hour and what it is working on, then why it is parked and the start command where one runs.
+function orchNodeRow(n, d) {
   const key = orchProviderKey(n);
   const known = PROVIDERS.some(p => p.key === key);
   const tag = known ? providerName(key) : String(n.provider || '?').toUpperCase();
@@ -3222,11 +3259,32 @@ function orchNodeRow(n) {
   // and a stopped, parked node is the one case a laptop start is the remedy.
   const cmd = n.state === 'stopped' && n.hold && cluster
     ? `bash cluster/ops/start.sh ${cluster}` : null;
+  const live = isLive(d);
+  const stateCls = n.state === 'running' ? (d && !live ? 'stale' : 'live') : n.state === 'pending' ? 'stale' : '';
+  const facts = [];
+  if (live) {
+    if (Number.isFinite(d.cpu_pct)) {
+      const pct = Math.max(0, Math.min(100, d.cpu_pct));
+      facts.push(`<span class="orch-cpu" title="CPU use of the whole machine"><i><b style="width:${pct.toFixed(0)}%"></b></i>` +
+        `${pct.toFixed(0)}%${d.vcpus ? ` of ${d.vcpus}c` : ''}</span>`);
+    } else if (d.vcpus) facts.push(`<span>${d.vcpus}c</span>`);
+    const hourly = feedHourlyUsd(d);
+    if (hourly > 0) facts.push(`<span title="What it costs per hour now (modelled)">$${hourly.toFixed(2)}/h</span>`);
+    const tasks = d.active_tasks || [];
+    const taskName = a => a.label || `${a.case || ''}${a.t ?? ''} d${a.delta ?? '?'} L${a.L ?? '?'}`;
+    const um = unmanagedOf(d) || cpuBusyOf(d);
+    facts.push(tasks.length
+      ? `<span class="orch-task" title="${orchEsc(tasks.map(taskName).join('\n'))}">${orchEsc(taskName(tasks[0]))}${tasks.length > 1 ? ` +${tasks.length - 1}` : ''}</span>`
+      : um && !(d.active_nodes > 0) ? `<span class="orch-hold">unmanaged · ${orchEsc(coresText(um))}</span>` : '<span>idle</span>');
+  } else if (d) facts.push(`<span title="The node's feed stopped updating">feed ${orchEsc(fmtDur(Math.round(feedAgeSec(d) || 0)))} old</span>`);
+  if (n.spend_usd != null && Number(n.spend_usd) > 0)
+    facts.push(`<span title="Spend the watchdog has counted for this node">$${Number(n.spend_usd).toFixed(2)} spent</span>`);
   return `<div class="orch-node-row">` +
     `<span class="orch-name">${orchEsc(n.name)}</span>` +
     `<span class="svc-tag ${known ? key : ''}">${orchEsc(tag)}</span>` +
-    `<span>${orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
-    (n.hold ? `<span class="orch-why">parked: ${orchEsc(n.hold)}</span>` : '<span>not parked</span>') +
+    `<span><span class="dot ${stateCls}"></span> ${orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
+    facts.join('') +
+    (n.hold ? `<span class="orch-why">parked: ${orchEsc(n.hold)}</span>` : '') +
     (cmd ? `<button type="button" class="orch-btn orch-copy" data-copy="${orchEsc(cmd)}" ` +
            `title="Copy: ${orchEsc(cmd)}">⧉ start.sh</button>`
          : n.state === 'stopped' && n.hold
@@ -3234,10 +3292,16 @@ function orchNodeRow(n) {
              'so there is no command to copy">no cluster file</span>' : '') +
     `</div>`;
 }
-function renderOrch(o) {
+// The bar says only what needs a look: nodes up, parked, alerts, a stopped watchdog, an old feed.
+// Who the orchestrator is, its watchdog and its last check head the Nodes list and the bar's tooltip.
+// Spend is not repeated here: the Total Billed Cost card above has it.
+let lastNodeFeeds = {};
+function renderOrch(o, nodeFeeds) {
   const bar = document.getElementById('orchBar'), st = document.getElementById('orchState');
   if (!bar || !st) return;
   lastOrch = o || null;
+  if (nodeFeeds) lastNodeFeeds = nodeFeeds;
+  const feeds = lastNodeFeeds;
   const expandBtn = document.getElementById('orchExpand');
   const refreshBtn = document.getElementById('orchRefresh');
   const nodesBox = document.getElementById('orchNodes');
@@ -3250,8 +3314,8 @@ function renderOrch(o) {
   }
   if (refreshBtn) refreshBtn.disabled = false;  // stays live when unset, to retry the fetch
   if (!o) {
-    st.innerHTML = 'not set up <span style="opacity:.7">· no status_orchestrator.json yet</span>';
-    bar.title = 'Orchestrator: nothing published yet (see docs/ORCHESTRATOR.md)';
+    st.innerHTML = '<span class="dot"></span> watchdog not set up';
+    bar.title = 'Orchestrator: nothing published yet, no status_orchestrator.json (see docs/ORCHESTRATOR.md)';
     if (nodesBox) { nodesBox.innerHTML = ''; nodesBox.classList.toggle('hidden', true); }
     return;
   }
@@ -3266,28 +3330,29 @@ function renderOrch(o) {
   const alerts = Array.isArray(o.alerts) ? o.alerts : [];
   bar.classList.add(alerts.length ? 'alert' : fresh ? 'live' : 'stale');
   const ago = ts => ts ? fmtDur(Math.max(0, nowS - ts)) + ' ago' : '—';
+  const wdState = wd.state || 'unknown';
   const parts = [
-    `<span class="dot ${fresh ? 'live' : 'stale'}" style="display:inline-block"></span> <b>${orchEsc(o.host || 'orchestrator')}</b>` +
-      (o.shape ? ` <span style="opacity:.75">${orchEsc(o.shape)}</span>` : ''),
-    `watchdog <b>${orchEsc(wd.state || 'unknown')}</b>`,
-    `last check <b>${ago(wd.last_check_ts)}</b>`,
-    `nodes <b>${up.length}</b> up / ${nodes.length}`,
+    `<span class="dot ${fresh ? 'live' : 'stale'}"></span> <b>${up.length}/${nodes.length} up</b>`,
   ];
   if (parked.length) parts.push(`<span class="orch-hold" title="${orchEsc(parked.map(n => `${n.name}: ${n.hold}`).join('\n'))}">${parked.length} parked</span>`);
-  if (o.spend_usd != null) parts.push(`spend <b>$${Number(o.spend_usd).toFixed(2)}</b>` +
-    (o.budget_usd ? ` / $${Number(o.budget_usd).toFixed(0)}` : ''));
+  if (wdState !== 'running') parts.push(`<span class="orch-alert" title="The watchdog is not running, so nothing restarts preempted nodes">watchdog ${orchEsc(wdState)}</span>`);
   if (alerts.length) parts.push(`<span class="orch-alert" title="${orchEsc(alerts.join('\n'))}">⚠ ${alerts.length} alert${alerts.length > 1 ? 's' : ''}</span>`);
   if (!fresh) parts.push(`<span class="orch-hold">feed ${age != null ? fmtDur(age) : '?'} old</span>`);
   const line = parts.join(' · ');
   if (st.innerHTML !== line) st.innerHTML = line;
-  bar.title = nodes.map(n => `${n.name} (${n.provider || '?'}): ${n.state || '?'}${n.hold ? ' · parked: ' + n.hold : ''}`).join('\n') || 'no nodes listed';
+  const who = `Orchestrator ${o.host || '?'}${o.shape ? ` (${o.shape})` : ''} · watchdog ${wdState} · last check ${ago(wd.last_check_ts)}`;
+  bar.title = [who, ...nodes.map(n => `${n.name} (${n.provider || '?'}): ${n.state || '?'}${n.hold ? ' · parked: ' + n.hold : ''}`)].join('\n');
   if (nodesBox) {
     const shown = nodes.filter(n => {
       const key = orchProviderKey(n);
       return !PROVIDERS.some(p => p.key === key) || providerOn(key);
     });
     const hiddenCount = nodes.length - shown.length;
-    const rows = shown.map(orchNodeRow).join('') +
+    const head = `<div class="orch-head">Orchestrator <b>${orchEsc(o.host || '?')}</b>` +
+      (o.shape ? ` <span style="opacity:.75">${orchEsc(o.shape)}</span>` : '') +
+      ` · watchdog <b>${orchEsc(wdState)}</b> · last check <b>${ago(wd.last_check_ts)}</b>` +
+      (alerts.length ? ` · <span class="orch-alert">${alerts.map(orchEsc).join(' · ')}</span>` : '') + `</div>`;
+    const rows = head + shown.map(n => orchNodeRow(n, feeds[n.name])).join('') +
       (hiddenCount ? `<div class="orch-nodes-note">${hiddenCount} node${hiddenCount > 1 ? 's' : ''} ` +
         'hidden by the provider switches</div>' : '') +
       (!shown.length && !hiddenCount ? '<div class="orch-nodes-note">no nodes listed</div>' : '');
@@ -3335,7 +3400,6 @@ async function pollFull() {
     if (summary) costLedger = summary;
     const billedDoc = await fetchOpt(BILLED_SUMMARY);
     if (billedDoc) { billedData = billedDoc; billedNow = billedSummary(billedData); }
-    setOracleConfig(await fetchOpt(ORA_CONFIG));   // no file = unknown: nothing is switched off
     if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); }
   }
   const nAws = DEFAULT_AWS_LIST.length;

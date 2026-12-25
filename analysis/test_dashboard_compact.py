@@ -95,14 +95,18 @@ def test_cards_and_bar():
     # Missing ORA feed and idle PC: both columns stand, dimmed.
     assert plain['cards']['ora']['offline'] and plain['cards']['local']['offline']
     assert plain['cards']['ora']['Host'] == '0/3 up (0 vCPUs)'
-    assert 'ORA-E5' not in plain['status']['host'] and 'ORA-SMALL: ' not in plain['status']['host'] and 'ORA-BIG: ' not in plain['status']['host']
-    assert plain['orch']['html'].startswith('not set up') and plain['orch']['cls'] == []
+    # The Oracle boxes start off; their status dot still carries the full status as its tooltip.
+    assert not plain['switches']['ora']['pill'] and not plain['switches']['orb']['pill'], plain['switches']
+    assert plain['status']['pills']['Ora'] == 'ORA-SMALL: offline · 0/3 up (0 vCPUs)', plain['status']['pills']
+    assert plain['orch']['html'] == '<span class="dot"></span> watchdog not set up' and plain['orch']['cls'] == []
 
     o = full['cards']['ora']
     assert not o['offline'] and o['Host'] == '1/3 up (16 vCPUs)', o
     assert (o['Work'], o['WorkSub']) == ('1 task', 'A12 d0 L4'), o
     assert o['Total'] == '$0.25' and o['Cost'] == '$0.40' and 'E5 16c 90%' in o['NodesRow'], o
-    assert 'ORA-SMALL: 1/3 up' in full['status']['host']  # ORA-BIG has no feed here, so no line
+    # A live ORA-SMALL node switches its box on; ORA-BIG has no feed here and stays off.
+    assert full['switches']['ora']['pill'] and not full['switches']['orb']['pill'], full['switches']
+    assert full['status']['pills']['Ora'].startswith('ORA-SMALL: live · feed ') and full['status']['pills']['Ora'].endswith(' · 1/3 up (16 vCPUs)'), full['status']['pills']
     assert 'svc-tag ora' in full['active'], 'Oracle work is listed with its own tag'
     assert full['kpi']['speed'] == '4.00M/s'
     row = tr._rows(full, False)[12]
@@ -110,9 +114,12 @@ def test_cards_and_bar():
 
     b = full['orch']
     assert b['cls'] == ['live'], b
-    for bit in ('orch-a1', 'watchdog <b>running</b>', 'last check <b>30s ago</b>',
-                'nodes <b>2</b> up / 3', '1 parked', 'spend <b>$12.35</b> / $80'):
+    # The bar is short: nodes up and parked. Who the orchestrator is and its last check are in the tooltip.
+    for bit in ('<b>2/3 up</b>', '1 parked'):
         assert bit in b['html'], (bit, b['html'])
+    for gone in ('orch-a1', 'watchdog', 'last check', 'spend', '$'):
+        assert gone not in b['html'], (gone, b['html'])
+    assert b['title'].startswith('Orchestrator orch-a1 (VM.Standard.A1.Flex 2c/12GB) · watchdog running · last check 30s ago\n'), b['title']
     assert 'aws-east1 (aws): stopped · parked: stopped by stop.sh' in b['title'], b['title']
     assert late['orch']['cls'] == ['stale'] and 'old</span>' in late['orch']['html']
     assert alert['orch']['cls'] == ['alert'] and '1 alert' in alert['orch']['html']
@@ -145,10 +152,13 @@ def test_idle_and_off():
     # No task and no node of the harness, but the CPU is at 71.5%: not idle; the card says something outside is using it.
     assert busy_cpu['cards']['gcp']['Idle'].startswith('⚙ unmanaged activity · ~'), busy_cpu['cards']['gcp']
     assert 'idle' not in busy_cpu['cards']['gcp']['Idle'], busy_cpu['cards']['gcp']
-    assert idle['leg'][0] == 'GCP idle' and idle['leg'][1] == 'AWS off', idle['leg']
+    # The sparkline legend lists every node of each provider switched on, by machine name; CPU is the default.
+    assert idle['leg'] == ['gcs-cent1 idle', 'aws-east1 off', 'aws-east2 off', 'aws-west2 off', 'local-pc off'], idle['leg']
+    assert busy_cpu['leg'][0] == 'gcs-cent1 72% · unmanaged', busy_cpu['leg']
+    assert busy_nodes['leg'][0] == 'gcs-cent1 90%', busy_nodes['leg']
     assert not off['cards']['gcp']['idleShown'] and off['cards']['gcp']['Elapsed'] == '2.00h', 'a stale feed is not burning now'
     assert not idle['cards']['aws']['idleShown'], 'no feed, no warning'
-    assert off['leg'][0] == 'GCP off' and off['leg'][1] == 'AWS off', off['leg']
+    assert off['leg'][0] == 'gcs-cent1 off' and off['leg'][1] == 'aws-east1 off', off['leg']
     print('[ok] idle warning only when up with no work; session time in minutes; legend says off for a cluster that is down')
 
 

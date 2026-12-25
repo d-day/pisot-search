@@ -216,33 +216,36 @@ const S = require(process.argv[1]);
 const reg = {};
 function mk(tag) {
   const cls = new Set(), on = {};
-  return { tag, children: [], disabled: false, checked: false, textContent: '', dataset: {}, title: '', type: '',
+  return { tag, children: [], disabled: false, checked: false, textContent: '', dataset: {}, title: '', type: '', value: '',
     classList: { toggle: (c, v) => (v ?? !cls.has(c) ? cls.add(c) : cls.delete(c)), contains: c => cls.has(c) },
     addEventListener: (t, fn) => { on[t] = fn; }, fire: (t, e) => on[t] && on[t](e || { target: this }),
     appendChild(c) { this.children.push(c); } };
 }
-const sel = ['.sim-buttons', '#simFail', '#simPause', '#simReset', '#simSpeed', '#simStatus', '#simOn', '#simOnText'];
+const sel = ['#simPick', '#simPlay', '#simFail', '#simPause', '#simReset', '#simSpeed', '#simStatus', '#simOn', '#simOnText'];
 const host = mk('host');
 Object.defineProperty(host, 'innerHTML', { set() { for (const k of sel) reg[k] = mk(k); }, get: () => '' });
 host.querySelector = k => reg[k];
-host.querySelectorAll = () => [reg['#simFail'], reg['#simPause'], reg['#simReset'], reg['#simSpeed'], ...reg['.sim-buttons'].children];
+host.querySelectorAll = () => [reg['#simPick'], reg['#simPlay'], reg['#simFail'], reg['#simPause'], reg['#simReset'], reg['#simSpeed']];
 global.document = { createElement: mk };
 let clock = 0, toggled = [];
 const out = {};
 const ctl = S.mount(host, () => clock, on => toggled.push(on));
 out.startsOn = ctl.state.on;
-out.buttons = reg['.sim-buttons'].children.length;
-out.buttonsDisabledOff = reg['.sim-buttons'].children.every(b => b.disabled);
+out.buttons = reg['#simPick'].children.length;
+out.choices = reg['#simPick'].children.map(o => o.value);
+out.buttonsDisabledOff = reg['#simPick'].disabled && reg['#simPlay'].disabled;
 out.controlsDisabledOff = [reg['#simPause'], reg['#simReset'], reg['#simSpeed'], reg['#simFail']].every(e => e.disabled);
 out.statusOff = reg['#simStatus'].textContent;
 out.feedOff = ctl.current();
 out.bannerOff = host.classList.contains('sim-on');
 reg['#simOn'].checked = true; reg['#simOn'].fire('change', { target: reg['#simOn'] });
 out.startsOnAfter = ctl.state.on;
-out.buttonsEnabledOn = reg['.sim-buttons'].children.every(b => !b.disabled);
+out.buttonsEnabledOn = !reg['#simPick'].disabled && !reg['#simPlay'].disabled;
 out.bannerOn = host.classList.contains('sim-on');
 out.feedBeforePick = ctl.current();
-reg['.sim-buttons'].children[1].fire('click');
+reg['#simPick'].value = reg['#simPick'].children[1].value;
+reg['#simPlay'].fire('click');
+out.playing = ctl.state.id;
 clock = 5000;
 const f = ctl.current();
 out.feedOnPick = !!(f && f.gcp);
@@ -262,13 +265,15 @@ def test_the_switch_starts_off_and_gates_everything():
         return
     out = json.loads(node(FAKE_PAGE, SIM.replace('\\', '/')))
     assert out['startsOn'] is False, 'the switch must start off'
-    assert out['buttons'] == 9
+    assert out['buttons'] == 9, 'the menu must offer all nine kinds of run'
+    assert out['choices'] == json.loads(node('console.log(JSON.stringify(require(process.argv[1]).ORDER))', SIM.replace('\\', '/'))), 'the menu must list the kinds in order'
     assert out['buttonsDisabledOff'] and out['controlsDisabledOff'], 'the buttons must be greyed out while the switch is off'
     assert out['feedOff'] is None and not out['bannerOff'], 'off: no feed and no SIMULATED banner'
     assert 'off' in out['statusOff'].lower()
     assert out['startsOnAfter'] and out['buttonsEnabledOn'] and out['bannerOn']
     assert out['feedBeforePick'] is None, 'on, but no button pressed yet: still no feed'
-    assert out['feedOnPick'], 'a pressed button must give a feed'
+    assert out['playing'] == out['choices'][1], 'Play must start the run picked in the menu'
+    assert out['feedOnPick'], 'Play must give a feed'
     assert out['feedAfterOff'] is None and out['stateAfterOff'] is None, 'switching off must drop the run'
     assert out['toggled'] == [True, False]
     assert out['startOn'] is True, '?simulate must start with the switch on'

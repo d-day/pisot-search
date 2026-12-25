@@ -198,7 +198,10 @@ function nodeFeed(plan, node, tau, nowMs, spec, ctx) {
   for (let k = 59; k >= 0; k--) {
     const tk = tau - k * ctx.speed;
     const sk = tk > 0 ? stepAt(plan, tk) : null;
-    hist.push({ ts: Math.floor(nowMs / 1000) - k, nps: sk && !finished && tk < plan.sched.total ? node.rate * ((sk.active[ni] || []).length ? 1 : 0) : 0 });
+    const working = !!(sk && !finished && tk < plan.sched.total && (sk.active[ni] || []).length);
+    // The watcher's history samples carry ts, nps and cpu (watch_status.py), so the sparkline can show either.
+    hist.push({ ts: Math.floor(nowMs / 1000) - k, nps: working ? node.rate : 0,
+                cpu: working ? Math.min(100, Math.round(1000 * node.workers / node.vcpus) / 10) : 0 });
   }
   const run = {
     id: plan.runId, shared: !!spec.shared, cells_sha: 'sim' + hash(plan.runId).toString(16).padStart(9, '0').slice(0, 9),
@@ -447,29 +450,38 @@ function frame(id, elapsedSec, nowMs, opts) {
   return out;
 }
 
-// ---------------------------------------------------------------- the buttons
-// `onToggle(on)` is called when the switch is flipped. The switch starts off (or on, with `startOn`), and the buttons
+// ---------------------------------------------------------------- the controls
+// One bar: the switch, a menu of the nine kinds of run, Play, a speed menu, a failure switch, Pause and Reset.
+// `onToggle(on)` is called when the switch is flipped. The switch starts off (or on, with `startOn`), and the controls
 // stay greyed out until it is on. While it is off the page shows only real feeds.
 function mount(host, getNow, onToggle, startOn) {
   const now = getNow || Date.now;
   const state = { id: null, startedAt: 0, pausedAt: null, speed: 1, fail: false, on: !!startOn };
   host.innerHTML = '<div class="sim-banner">SIMULATED · nothing on this page is real, no machine is running, and no feed is read</div>' +
     '<div class="sim-bar"><label class="sim-switch" title="Off: the page shows the real fleet. On: the page shows made-up runs and reads no feed.">' +
-    '<input type="checkbox" id="simOn"><span class="sim-label">Simulator</span><span id="simOnText">off</span></label>' +
-    '<span class="sim-buttons"></span>' +
-    '<label class="sim-opt" title="Make the run end badly: a failed check, a mismatch, a program that exits with an error"><input type="checkbox" id="simFail">show a failure</label>' +
-    '<label class="sim-opt">speed <select id="simSpeed"><option value="0.5">×0.5</option><option value="1" selected>×1</option><option value="2">×2</option><option value="4">×4</option></select></label>' +
-    '<button type="button" id="simPause">Pause</button><button type="button" id="simReset">Reset</button></div>' +
-    '<div class="sim-status" id="simStatus">Pick a test to play it. Each one is drawn by the same code that draws a real run.</div>';
-  const btns = host.querySelector('.sim-buttons');
+    '<input type="checkbox" id="simOn" class="sim-toggle"><span class="sim-label">Simulator</span><span id="simOnText">off</span></label>' +
+    '<select id="simPick" aria-label="Which test run to play"></select>' +
+    '<select id="simSpeed" aria-label="Playback speed"><option value="0.5">×0.5</option><option value="1" selected>×1</option><option value="2">×2</option><option value="4">×4</option></select>' +
+    '<label class="sim-opt" title="Make the run end badly: a failed check, a mismatch, a program that exits with an error"><input type="checkbox" id="simFail" class="sim-toggle">failure</label>' +
+    '<span class="sim-spacer"></span>' +
+    '<button type="button" id="simPlay" class="sim-play">▶ Play</button><button type="button" id="simPause">Pause</button><button type="button" id="simReset">Reset</button></div>' +
+    '<div class="sim-status" id="simStatus">Pick a test and press Play. Each one is drawn by the same code that draws a real run.</div>';
+  const pick = host.querySelector('#simPick');
   for (const id of ORDER) {
-    const b = document.createElement('button');
-    b.type = 'button'; b.textContent = SCENARIOS[id].label; b.title = SCENARIOS[id].tip; b.dataset.sim = id;
-    b.addEventListener('click', () => start(id));
-    btns.appendChild(b);
+    const o = document.createElement('option');
+    o.value = id; o.textContent = SCENARIOS[id].label; o.title = SCENARIOS[id].tip;
+    pick.appendChild(o);
   }
+  pick.value = ORDER[0];
+  const tipOf = () => { const s = SCENARIOS[pick.value]; pick.title = s ? s.tip : ''; };
+  tipOf();
   const start = id => { state.id = id; state.startedAt = now(); state.pausedAt = null; state.fail = host.querySelector('#simFail').checked; mark(); };
-  const mark = () => { for (const b of btns.children) b.classList.toggle('on', b.dataset.sim === state.id); host.querySelector('#simPause').textContent = state.pausedAt ? 'Resume' : 'Pause'; };
+  const mark = () => {
+    const play = host.querySelector('#simPlay');
+    play.textContent = state.id ? '↻ Replay' : '▶ Play';
+    play.classList.toggle('on', !!state.id);
+    host.querySelector('#simPause').textContent = state.pausedAt ? 'Resume' : 'Pause';
+  };
   const OFF_TEXT = 'Simulator off: the page shows the real fleet. Switch it on to play a test.';
   const apply = () => {
     host.classList.toggle('sim-on', state.on);
@@ -477,16 +489,18 @@ function mount(host, getNow, onToggle, startOn) {
     host.querySelector('#simOnText').textContent = state.on ? 'on' : 'off';
     for (const el of host.querySelectorAll('.sim-bar button, .sim-bar select, #simFail')) el.disabled = !state.on;
     if (!state.on) { state.id = null; state.pausedAt = null; mark(); host.querySelector('#simStatus').textContent = OFF_TEXT; }
-    else if (!state.id) host.querySelector('#simStatus').textContent = 'Pick a test to play it. Each one is drawn by the same code that draws a real run.';
+    else if (!state.id) host.querySelector('#simStatus').textContent = 'Pick a test and press Play. Each one is drawn by the same code that draws a real run.';
   };
   host.querySelector('#simOn').addEventListener('change', e => { state.on = e.target.checked; apply(); if (onToggle) onToggle(state.on); });
   apply();
+  pick.addEventListener('change', tipOf);
+  host.querySelector('#simPlay').addEventListener('click', () => { if (state.on && pick.value) start(pick.value); });
   host.querySelector('#simPause').addEventListener('click', () => {
     if (!state.id) return;
     if (state.pausedAt) { state.startedAt += now() - state.pausedAt; state.pausedAt = null; } else state.pausedAt = now();
     mark();
   });
-  host.querySelector('#simReset').addEventListener('click', () => { state.id = null; state.pausedAt = null; mark(); host.querySelector('#simStatus').textContent = 'Reset. Pick a test to play it.'; });
+  host.querySelector('#simReset').addEventListener('click', () => { state.id = null; state.pausedAt = null; mark(); host.querySelector('#simStatus').textContent = 'Reset. Pick a test and press Play.'; });
   host.querySelector('#simSpeed').addEventListener('change', e => {
     const was = state.speed, to = Number(e.target.value);
     if (state.id) state.startedAt = now() - (now() - state.startedAt) * was / to;   // the run keeps its place
