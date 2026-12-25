@@ -44,6 +44,12 @@ It matters because every rule below relies on that: two runs of one item must be
 * **An item never changes.**\
   `add_items` writes it once.\
   Adding the same id with the same payload again does nothing, and a different payload is refused (`ItemConflict`).
+* **The list is complete only when its manifest says so.**\
+  `add_items` writes the items one at a time and a `manifest/list` record last.\
+  The manifest holds the item count and a sha256 over the sorted ids and payloads.
+
+  Until it exists and matches the items present, `claim`, `claim_next`, `status`, `counts`, `list_open` and `audit` raise `ListIncomplete`.\
+  So a program that died after 50 of 96 items cannot be mistaken for a finished 96-item list.
 * **An item has one of four states,** derived from its records:
 
 | State | What the records say | Can be claimed? |
@@ -53,6 +59,13 @@ It matters because every rule below relies on that: two runs of one item must be
 | `expired` | lease past its expiry plus margin, no seal | yes, attempt + 1 |
 | `done` | a `done/<id>` record, normally with a seal | never |
 
+* **A failure count rides along.**\
+  Each item also has `failures`, the number of attempts that ended `complete=False`.\
+  It is separate from the attempt number, which grows at every claim (see "Lease rules").
+
+* **A result is stored only if the program says it is complete.**\
+  An item that ran out of time or was stopped early has no result; it goes back to open.\
+  See "Results and what an audit can see".
 * **The result of an item may differ between two runs.**\
   The first stored result stands.\
   Section "Results and what an audit can see" says why that is safe.
@@ -69,12 +82,16 @@ The sort key `sk` and the attributes are:
 * `sk = item/<id>`: the item, write-once.
   * binary attribute `b` = `{"id", "payload"}` as JSON
   * written by `put_if_absent`
+* `sk = manifest/list`: the manifest, write-once.
+  * binary attribute `b` = `{"v": 1, "n": <item count>, "sha256": "<hex>"}` as JSON
+  * written by `put_if_absent`, after the last item
 * `sk = lease/<id>`: the lease, updated in place by `update_item`.
   * `o` (string): owner, such as `<node>/<worker>`
   * `a` (number): attempt number, 1 at the first claim, +1 at every later claim
   * `x` (number): expiry, in milliseconds since 1970
   * `n` (string): a random nonce, used to recognise our own claim when a reply is lost
   * `f` (number): the seal, present once the item has a result
+  * `e` (number): failure count, present after the first incomplete attempt
 * `sk = done/<id>`: the result, write-once.
   * binary attribute `b` = the result record as JSON (see "Results and what an audit can see")
   * written by `put_if_absent`
@@ -83,7 +100,8 @@ The sort key `sk` and the attributes are:
   Naming a list as the cell `wl.<list>` reuses `put_if_absent`, `get_bytes`, `list_names` and the namespace rule unchanged, without editing `cluster/piece_store_dynamo.py`.\
   The cost is that lists share the `pieces/` partition namespace with cells, hence the `wl.` prefix (open question 6).
 * **Why three records and not one:** the item and the result are written once and never updated.\
-  The lease is the only record that changes, and it stays under 100 bytes, so one write unit covers it and a scan of all leases is cheap.
+  The lease is the only record that changes.\
+  It is about 150 bytes with a namespace in the key (the fake counted 84 without one), so one write unit covers it and a scan of all leases is cheap.
 * **Nothing is ever deleted.**\
   The node role has no `DeleteItem` permission, so a finished list stays in the table until someone removes its namespace.\
   A lease is given back by setting its expiry to 0 (`release`), never by deleting it.
@@ -102,29 +120,48 @@ add_items          claim                  finish
 ```
 
 1. **Add.**\
-   `add_items` puts `item/<id>` for every id not yet present (`put_if_absent`).\
-   It first reads the list and refuses the whole call, before writing anything, if one id exists with a different payload.
+   `add_items` takes the whole list.\
+   It first reads what is present and refuses the call, before writing anything, if one id exists with a different payload or the table holds an item the call does not list.
+
+   It then puts `item/<id>` for each missing id (`put_if_absent`), and last the manifest.\
+   After a crash midway, the same call again writes the missing items and the manifest.
+
+   With a manifest already present, any call whose items differ (extra, missing or changed) raises `ListComplete`.
 2. **Claim.**\
    `claim` is one `update_item` on `lease/<id>`.\
    Its condition is `attribute_not_exists(a) OR (x < :cut AND attribute_not_exists(f))`, where `:cut` is the claimant's clock minus the margin.\
-   It sets `o`, `n` and `x`, and adds 1 to `a` (`if_not_exists(a, 0) + 1`).\
+   It sets `o`, `n` and `x`, and adds 1 to `a` (`if_not_exists(a, 0) + 1`).
+
    Of any number of simultaneous claimants exactly one passes the condition.
 3. **Renew.**\
    `renew` is one `update_item` setting `x` to now + the lease length.\
    Its condition is `o = <me> AND a = <my attempt> AND attribute_not_exists(f)`.\
    If the condition fails, the lease is lost: `renew` returns `False` and the worker must stop.
 4. **Finish.**\
-   `finish` writes `done/<id>` with `put_if_absent`: `'written'` for the first, `'exists'` for any later one.\
+   The caller must say `complete=True` or `complete=False`; there is no default.\
+   With `complete=True`, `finish` writes `done/<id>` with `put_if_absent`: `'written'` for the first, `'exists'` for any later one.\
    It then sets the seal `f` on the lease, so nobody claims the item again.
+
+   With `complete=False` it writes no result, gives the lease back (expiry 0) and adds 1 to `e`; the item is open again and `'incomplete'` is returned.
 5. **Takeover.**\
-   A claim that finds an expired, unsealed lease takes it and raises the attempt.\
+   A claim that finds an expired, unsealed lease takes it and raises the attempt.
+
    Because it might have raced a finisher, it reads `done/<id>` once; if a result is there it seals the lease and returns "done" instead of running the item (`healed` counter).
 6. **Release.**\
-   A worker that stops cleanly calls `release`, which sets `x = 0` under the same owner and attempt condition, so the next claimant needs no wait.
+   A worker that stops cleanly calls `release`, which sets `x = 0` under the same owner and attempt condition, so the next claimant needs no wait.\
+   Because a released item is claimable at once, a runner whose program keeps failing must back off itself, using `failures`.
 
 The result record, not the seal, is the truth.\
 The seal only saves other workers from claiming a finished item.\
 If a finisher dies between the two writes, `status(deep=True)` still sees the result, and the next claim heals the seal.
+
+Claiming is also safe when the reply to a claim is lost.\
+Every claim writes a random nonce.
+
+If the reply is lost, or the condition fails after botocore resent the call (`RetryAttempts` above 0 in the error), the claimant reads the lease back and counts the claim as won when owner and nonce are both its own.
+
+The same read-back guards `finish` and `add_items`: an `'exists'` whose stored bytes equal ours is `'written'`.\
+Without it, a claim that landed and lost its reply would look like "held by someone else" and the item would sit idle for a lease length.
 
 ## Lease rules, clock skew and double ownership
 
@@ -147,8 +184,11 @@ It matters because DynamoDB gives a condition no clock of its own, so the nodes 
   The cost is duplicate work, nothing else.
 * **A claimant's clock is slow:** it waits longer than needed.\
   The cost is delay.
-* **The owner's clock is wrong:** it computes its own expiry from its own clock, but it judges "still mine" only from the table's answer to `renew`.\
-  A wrong clock there only changes how soon it asks.
+* **The owner's clock is behind:** it writes expiry from its own clock, so others see a lease that ends early.\
+  Behind by more than 660 seconds, others can take the item between two renewals.\
+  Behind by more than 960 seconds, the lease is already expired when it is written, and any claimant takes it at once, so that owner never keeps an item.
+* **A claimant's clock is far ahead:** the same numbers apply from the other side.\
+  Ahead by more than 960 seconds, it takes every lease it looks at.
 
 With the defaults, an owner whose renewals fail stops by itself 600 seconds after its last confirmed renewal.\
 `trusted()` turns false then, as `cluster/s3_queue.py` does at two thirds of the lease.\
@@ -156,6 +196,20 @@ A claimant may not take the item before 960 seconds after that renewal, on its o
 
 So if the two clocks differ by less than about 360 seconds, the old owner has already stopped when the new one starts.\
 Whether the nodes' clocks are that close is assumed, not measured (open question 8).
+
+Neither kind of wrong clock gives a wrong result.\
+Results are write-once and audited, so the damage is duplicated work, items that bounce between nodes, or an item that a node cannot hold.\
+A node with a clock off by minutes could waste a whole run this way.
+
+**Not built:** each DynamoDB reply carries an HTTP `Date` header.\
+A worker could compare it with its own clock after every call, and stop claiming and renewing when they differ by more than about 30 seconds.\
+This would turn a bad clock into a loud stop (open question 9).
+
+**The owner's own timers use the monotonic clock.**\
+`due()` and `trusted()` read `time.monotonic` (a clock that only counts forward and ignores clock steps).\
+The expiry written to the table stays wall time, since other nodes must compare it.
+
+So an NTP step cannot make an owner trust a lease longer than it should, and the test `MonotonicTimers` shows a step of 100,000 seconds changing no decision.
 
 ### When two nodes both think they own an item
 
@@ -174,30 +228,50 @@ The rules then are:
 * **The loser throws its work away.**\
   Files kept elsewhere are named by item and attempt, so two runs never overwrite each other.
 
+**Attempts and failures are different counts.**\
+The attempt number grows at every claim, including after a clean `release` or a stop, so it cannot tell a crashing item from a busy fleet.\
+A cap on attempts would fail items that never crashed.
+
+So the attempt stays only a fencing token, and failures are counted apart in `e`, by `finish(complete=False)` and `release(failed=True)`.\
+A crash that never reaches `finish` is not counted; only the runner knows an exit status.
+
 ## Results and what an audit can see
 
 A result is the one stored answer for an item.\
 It matters because the proof rests on knowing exactly which run produced which answer.
 
 * **The result is write-once.**\
-  The first `put_if_absent` of `done/<id>` wins, and nothing can replace or delete it.
+  The first `put_if_absent` of `done/<id>` wins, and nothing can replace or delete it.\
+  So a result must never be written for an item that was only partly searched: it would win forever.
+* **The caller says whether the result is complete.**\
+  `finish(..., complete=True)` only when the program ended normally and says it covered the whole item.\
+  A run that hit its time cap, was stopped, or exited 0 with a partial answer passes `complete=False`, and nothing is stored.
 * **For sweep items the two runs may differ.**\
   The downstream claims check re-checks every certificate.\
   So whichever result is stored gets checked.
 
-  A lost or never-finished item has no result and shows as a gap (open, leased or expired in `status()`), never as a false exclusion.\
+  A lost or never-finished item has no result and shows as a gap (open, leased or expired in `status()`, and in `audit()['gaps']`), never as a false exclusion.\
+  An item that was never added is caught by the manifest, which fixes the item count before any claim.
+
   A duplicated item changes nothing but the `finish_exists` counter and the `superseded` flag.
+
 * **The result record holds:**
   * `v` (record version, 1), `list`, `item`
   * `owner` and `attempt`: who produced it, and which claim
+  * `complete`: always `true` in a record written by this library
   * `finished_ms`: the finisher's clock
   * `program`: caller's dict, meant for the program commit, the binary's sha256 and the `CERTSEARCH_*` switches
+
   * `result`: any JSON, small
 * **Bigger results (design only, not built).**\
   The record would carry a pointer instead: `{"file": {"uri": "s3://<bucket>/<path>", "bytes": N, "sha256": "<hex>"}}`.\
   The file is named by item and attempt, and the auditor checks its size and sha256 before trusting it.\
   A record over the item limit (400 KB) raises `ItemTooLarge` before anything is written.
-* **`audit()` reports,** for each finished item: owner, attempt, the last attempt seen on the lease, `superseded`, `program` and whether the lease is sealed.\
+* **`audit()` returns `rows` and `gaps`.**\
+  Each row is a finished item: owner, attempt, the last attempt seen on the lease, `superseded`, `complete`, `program` and whether the lease is sealed.
+
+  `gaps` lists every item that is not a finished answer: no result at all, or a result whose `complete` is not `true` (a record written by other code).
+
   It reads every result body, so it costs about the total result size divided by 4 KB in read units.
 * **`status(deep=True)`** also lists the `done/` records, which finds a result whose seal is missing.\
   It reads the bodies too (DynamoDB charges for the item read, not the part projected).
@@ -218,15 +292,22 @@ All figures are ASSUMED sizes with hand arithmetic; the fake counted the same nu
 |---|---|---|
 | add the item | 1 | once, under 1 KB |
 | claim | 1 | once, +1 per takeover |
-| renew | 12 | every 5 min for 60 min |
+| renew | 11 | every 5 min for 60 min |
 | result | 20 | a 20,000-byte result in a record of about 20.3 KB |
 | seal | 1 | once |
-| total | 35 | per item |
+| total | 34 | per item |
 
-* Lease traffic (claim and renewals) is 13 of the 35 units.\
+The list also has one manifest record, 1 write unit.
+
+* Lease traffic (claim and renewals) is 12 of the 34 units.\
   The result is 20 of them, so its size is what matters.
 * A claim that loses still costs at least 1 write unit.\
   This is ASSUMED from how AWS describes conditional writes; it was not measured on this table.
+* A losing duplicate `finish` costs about as many units as the winner's record, plus 1 for the seal.\
+  DynamoDB charges a failed conditional write for the item it checked (ASSUMED, at least 1 unit), so a second 20 KB result costs about 21 units for nothing.\
+  The fake counts this too (`test_a_losing_duplicate_finish_costs_about_the_winners_size`).
+* A lease record is about 150 bytes with a namespace in the key, so every claim, renewal and seal is 1 write unit.\
+  A scan of 96 lease records is about 14 KB, so about 4 read units.
 
 ### A worked example
 
@@ -235,34 +316,50 @@ Assumptions, all labelled and none measured:
 * A1: 96 items.
 * A2: 5 nodes with 32 workers each, so 160 workers, and all 96 items run at the same time.
 * A3: each item runs 60 minutes on one worker.
-* A4: lease 15 minutes, renewed every 5 minutes.
+* A4: lease 15 minutes, renewed every 5 minutes, which gives 11 renewals in the hour.
 * A5: result record about 20.3 KB (20 units), payload under 0.2 KB.
+
+**This example is for small results only.**\
+Stage 2 produced about 36 GB over six jobs (`docs/T14_T15_MULTINODE_PLAN.md`), far beyond an item of at most 400 KB.\
+For certificate sweeps the real path is results kept in S3 with a pointer in the record (not built); see the last bullet below.
 
 Results:
 
-* Whole run: 96 × 35 = 3,360 write units over about one hour.
-* Average rate: 3,360 / 3,600 s = about 0.93 write units per second, 3.7% of 25.
-* Lease traffic alone: 96 × 13 = 1,248 per hour, about 0.35 per second, 1.4% of 25.
-* Heartbeat every 1 minute instead of 5: 96 × 61 = 5,856 per hour, about 1.6 per second.
+* Whole run: 96 × 34 + 1 = 3,265 write units over about one hour.
+* Average rate: 3,265 / 3,600 s = about 0.91 write units per second, 3.6% of 25.
+* Lease traffic alone: 96 × 12 = 1,152 per hour, about 0.32 per second, 1.3% of 25.
+* Heartbeat every 1 minute instead of 5, lease traffic only: about 96 × 60 = 5,760 per hour, about 1.6 per second.
 
 The average is small; the bursts are not.
 
-* **Start (assumed 300 lost claims plus 96 wins):** about 400 write units in the first seconds, 16 seconds of the whole table.\
-  Randomised scan starts exist to keep this down.
-* **End, if all 96 results land within a minute:** 96 × 21 = 2,016 write units, 81 seconds of the whole table in 60 seconds.\
+* **Start, simulated on the fake (not measured on the real table):** 160 workers start together on 96 open items, all holding the same stale scan.\
+  The first version of `claim_next` tried every candidate before it looked again, and the simulation gave 6,200 to 6,900 lost claims, about 4.5 minutes of the whole table.
+
+  It now looks again after 3 lost claims in a row: 244 to 316 lost claims over 30 runs, about 370 to 410 write units in the burst including the 96 wins, 15 to 16 seconds of the whole table.
+
+  The burst also reads 170 to 195 read units, 7 to 8 seconds of the table's reads.\
+  The test `Burst` fails if lost claims reach 600.
+* **End, if all 96 results land within a minute:** 96 × 21 = 2,016 write units, 81 seconds of the whole table in 60 seconds.
+
   The table will throttle some of these.
-* **What a throttled `finish` does:** the store retries 5 times with jittered backoff, about 3 seconds in total, then raises `S3Transient`.\
-  A real program must catch that and retry `finish` for minutes, keeping its local result, or the result is lost.
-* **Bigger results:** at 200 KB each, 96 results cost 19,200 write units, about 13 minutes of the whole table.\
+* **What a throttled `finish` does:** the store retries 5 times with jittered backoff, about 3 seconds in total, then `finish` raises `S3Transient`.\
+  The library does not wait longer.\
+  The runner must keep the result and call `finish` again for minutes (see "Runner requirements"), or the work is lost.
+* **Bigger results:** at 200 KB each, 96 results cost 19,200 write units, about 13 minutes of the whole table.
+
   Above roughly 50 KB (a guess, not a measured limit) a pointer to S3 is the better record.
-* **Reads:** one scan of the lease records is 2 to 3 read units for 96 items, and the item list is read once per node for about 4 read units.\
-  If 160 workers each re-scan every 60 seconds while idle, that is about 8 read units per second (a third of 25), so idle workers should share one scan per node, or wait several minutes.
+* **Reads:** one scan of the lease records is about 4 read units for 96 items.\
+  The item list and manifest are read once per node, about 5 read units.\
+  If 160 workers each re-scan every 60 seconds while idle, that is about 10 read units per second (40% of 25), so idle workers should share one scan per node, or wait several minutes.
 * **The table is shared:** the piece mirror of test runs and the latency probe write to the same table, so their load adds to this.
+* **With a pointer instead of a 20 KB result:** the record is about 0.5 KB, 1 write unit, so an item costs 1 + 1 + 11 + 1 + 1 = 15 write units.\
+  96 items cost 1,441 write units in the hour, about 0.4 per second.\
+  That is the realistic case for certificate sweeps, and the pointer itself is not built.
 
 ## Failure cases
 
 This table lists what goes wrong and what the list does about it.\
-It matters because each row names a test or says it has none.
+It matters because each row says what it costs and who has to act.
 
 | Case | What happens | Effect |
 |---|---|---|
@@ -271,17 +368,22 @@ It matters because each row names a test or says it has none.
 | two claim at once | one wins, one gets "held" | 1 write unit lost |
 | claimant clock fast | may take over early | duplicate work only |
 | claimant clock slow | takes over late | delay only |
-| reply to a claim lost | nonce read back, claim counted once | 1 extra read |
-| reply to `finish` lost | read back, same bytes = written | 1 extra read |
-| throttled | jittered retry, then `S3Transient` | caller backs off |
+| clock off by minutes | items bounce or cannot be held | wasted work, no wrong result |
+| claim landed, reply lost | nonce read back, counted once | 1 extra read |
+| same, after botocore retry | condition fails; nonce read back | 1 extra read |
+| `finish` landed, reply lost | read back, same bytes = written | 1 extra read |
+| throttled | jittered retry, then `S3Transient` | runner must retry |
 | `renew` unanswerable | `S3Transient`; stop at 2/3 lease unconfirmed | item may be taken |
 | stale owner finishes first | result accepted, `superseded` in audit | none, re-checked |
-| seal write fails | result stands, next claim heals | 1 attempt number used |
+| program ends partly done | `finish(complete=False)`: no result, item reopens | failure count +1 |
+| seal write fails, transient | result stands, next claim heals | 1 attempt number used |
+| seal write refused | `DynamoPermanent` raised | result is written; fix access |
+| `add_items` dies midway | no manifest: claim and status refuse | run `add_items` again |
+| list has extra or changed items | `ListComplete` or `ListIncomplete` | nothing written or claimed |
 | result over 400 KB | `ItemTooLarge`, nothing written | caller uses a pointer |
 | payload over 4 KB | `PayloadTooLarge`, nothing written | none |
-| id added with new payload | `ItemConflict`, nothing written | none |
 | access denied, no table | `DynamoPermanent` at once | job fails loudly |
-| item that always crashes | attempt number grows forever | not handled (question 2) |
+| item that always fails | failure count `e` grows | no cap built (question 2) |
 
 "Access denied" is raised, never read as "everything is held", the mistake `S3WorkQueue.verify_access` guards against.
 
@@ -295,11 +397,11 @@ It matters because the library alone changes nothing; the runner has to drive it
 * **The job spec** would gain the items file, the lease length and a "shared" setting.\
   Today program jobs are `"shared": false`; whether `cluster/jobs.py` can accept a shared program job was not checked.
 * **The claim loop** would sit in the runner, not in the program:
-  * at job start, call `add_items` (safe to repeat on every node)
+  * at job start, call `add_items` with the whole list (safe to repeat on every node)
   * ask `claim_next()` for an item
   * write its payload to a file and run the program with `{item}` and `{item_out}` in the command
   * renew the lease from a runner thread while the program process is alive
-  * on exit status 0, read `{item_out}/result.json` and call `finish`; on failure call `release`
+  * when the program ends, call `finish` with `complete=True` or `complete=False` (see below)
   * stop when `claim_next()` returns nothing and `counts()` shows nothing is leased
 * **Why in the runner:** a program that hangs cannot keep its own lease alive, and a program written for one node needs no change beyond reading `{item}`.
 * **Stops:** the budget guard and `job.py stop` would call `release` for every held lease before the node powers off.
@@ -308,6 +410,30 @@ It matters because the library alone changes nothing; the runner has to drive it
 * **Dashboard:** `counts()` gives open, leased, expired and done for the list; per-item rows come from `status()`.
 * **Files that would change:** `cluster/ops/job.py`, `cluster/jobs.py`, `cluster/node/job_loop.py` and `docs/JOBS.md`.\
   None is touched by this prototype.
+
+### Runner requirements
+
+These are what the runner would have to do for the guarantees above to hold.\
+They matter because the library cannot see the program, only what the runner tells it.
+
+* **Pass `complete=True` only when the program really covered the whole item.**\
+  That means exit status 0 and the program's own marker, for example `{item_out}/result.json` with `"complete": true`.\
+  A sweep that hits its time cap ends `INCOMPLETE` with exit status 4 (`docs/T14_T15_MULTINODE_PLAN.md`), and a killed program may still exit 0 with a partial file.
+
+  Both pass `complete=False`.\
+  The library cannot check this; a wrong `True` is stored forever.
+
+* **Keep the result and retry `finish` when it raises `S3Transient`.**\
+  The library gives up after about 3 seconds of throttling.\
+  The runner keeps the result on local disk and retries for minutes, with a pause, until it gets `'written'` or `'exists'`.
+* **Treat `DynamoPermanent` as a stop,** not as something to retry.
+
+* **Back off after `complete=False`.**\
+  The item is claimable again at once, so a program that fails immediately would be claimed again by the same worker in a loop.\
+  The runner reads `failures` from `status()` and waits longer as it grows.
+* **Renew from the runner,** whenever `due()` says so, and stop the program when `trusted()` is false or `renew` returns `False`.
+* **Release every held lease on a stop,** with `release(lease)`.
+* **Handle `ListIncomplete`:** wait and ask again for a short while (another node may still be adding the list), then fail loudly.
 
 ## What carries over, and what is new
 
@@ -341,15 +467,18 @@ New: `update_item` with a condition, the lease and seal records, `claim_next` wi
 
 ## What it deliberately does not do
 
+This section lists what the list leaves out on purpose.\
+It matters because each omission is a place where the real job needs something else.
+
 * **No splitting inside an item.**\
   An item runs whole; Plan B's split at the resume cursor is not here.
 * **No `enum_q` coverage tree.**\
-  The list is complete when every id has a result; there is no proof about children.
+  The list is complete when the manifest matches and every id has a result; there is no proof about children.
 * **No S3 data files.**\
   Results are small inline records; a pointer is described, not built.
-* **No retry limit and no priorities.**\
-  The attempt number is recorded but nothing acts on it.
-* **No heartbeat thread, no job-runner change, no new job type.**
+* **No cap on failures and no priorities.**\
+  The failure count `e` is kept, but nothing acts on it.
+* **No heartbeat thread, no clock-skew check, no job-runner change, no new job type.**
 * **No cleanup.**\
   Items stay; cleanup is by namespace, by someone with delete rights.
 
@@ -358,16 +487,18 @@ New: `update_item` with a condition, the lease and seal records, `claim_next` wi
 This section separates what was checked from what was guessed.\
 It matters because the numbers above would otherwise read as facts.
 
-Measured by this work:
+Measured by this work (on the fake, not on the real table):
 
-* The library passes 63 offline tests on an in-memory fake, and 22 deliberate breakages of `cluster/work_list.py` each make at least one test fail.
+* The library passes the offline tests in `cluster/test_work_list.py` on an in-memory fake, and each of 37 deliberate breakages of `cluster/work_list.py` makes at least one test fail.
 * The fake's own unit counts match the table in "Cost of one item" for small records.
+* The start burst figures in "A worked example" come from a simulation on the fake with 160 threads.
 
 Nothing new is measured on the real table, the real network or the real nodes.
 
 Assumed:
 
 * the fake behaves like DynamoDB for the expression forms used (a small evaluator written for exactly them, not the real service)
+* the real botocore client reports `RetryAttempts` in the error response of a resent call, as `DynamoPieceStore._note_sdk_retries` reads it; the fake raises such an error, the real client was not run
 * a failed conditional write costs at least 1 write unit
 * item sizes, durations, lease and heartbeat lengths, worker counts and burst shapes in the example
 * node clocks within a few minutes of each other
@@ -379,8 +510,10 @@ Each question has my recommendation first.
 
 1. **Lease 15 minutes, renewal every 5, margin 60 seconds?**\
    Recommended: yes for the first run; they are constructor arguments.
-2. **Limit on attempts (an item that always crashes)?**\
-   Recommended: a limit of 5, after which `status()` shows the item as `failed`; not built.
+2. **Cap on failures for an item that always fails?**\
+   The attempt number cannot be the cap, because it also grows when a worker is merely stopped.\
+   The library now counts failures apart (`failures`, the `e` attribute); the cap is not built.\
+   Recommended: a cap of 5 failures, after which `status()` would show the item as `failed`.
 3. **Who writes the list?**\
    Recommended: `job.py start` from the committed `--items` file.
 4. **Claim loop in the runner or in the program?**\
@@ -393,8 +526,9 @@ Each question has my recommendation first.
    Recommended: yes, at the 96-item scale, after you approve it (it slows every other user of the table).
 8. **May I check the nodes' clocks (read-only, for example `chronyc tracking`)?**\
    Recommended: yes, before first use.
-9. **Add a manifest record (item count and sha256 of the list)?**\
-   Recommended: yes, so an audit can say "the list had 96 items".
+9. **Build the clock-skew guard (not built)?**\
+   It would compare the `Date` header of every DynamoDB reply with the node's clock and stop claiming and renewing beyond about 30 seconds.\
+   Recommended: yes, before the first real multi-node run, because a bad clock otherwise only shows up as wasted work.
 10. **How often may an idle worker re-scan?**\
     Recommended: one scan per node, every 60 seconds.
 

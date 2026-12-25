@@ -25,7 +25,8 @@ from piece_store import S3Transient  # noqa: E402
 from piece_store_dynamo import DynamoPermanent, DynamoPieceStore, ItemTooLarge  # noqa: E402
 from test_piece_store import FakeClientError  # noqa: E402
 from test_piece_store_dynamo import FakeDynamo  # noqa: E402
-from work_list import ItemConflict, PayloadTooLarge, WorkList  # noqa: E402
+from work_list import (ItemConflict, ListComplete, ListIncomplete, PayloadTooLarge,  # noqa: E402
+                       WorkList)  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -236,6 +237,7 @@ class FakeTable(FakeDynamo):
         super().__init__(page=page, latency=latency)
         self.rows = {}                    # (pk, sk) -> {attr: {'S'|'N'|'B': v}}
         self.update_script = []
+        self.ccf_retries = 0              # RetryAttempts put on every genuine condition failure
         self.updates = []                 # (pk, sk) per update_item call
         self.wu = 0
         self.ru = 0
@@ -261,17 +263,26 @@ class FakeTable(FakeDynamo):
         key = (Item['pk']['S'], Item['sk']['S'])
         self.puts.append(key)
         step = self._next(self.put_script)
-        if step != 'lost':
+        if step not in ('lost', 'lost_sdk'):
             self._raise(step)
         with self.lock:
             if key in self.rows:
                 self._charge_w(key, self.rows[key])
-                raise FakeClientError('ConditionalCheckFailedException', 400)
+                raise self._ccf()
             self.rows[key] = {k: dict(v) for k, v in Item.items()}
             self._charge_w(key, self.rows[key])
         if step == 'lost':
             raise TimeoutError('reply lost after the write landed')
+        if step == 'lost_sdk':
+            # the call landed, its reply was lost, botocore resent it, and the
+            # resend failed the condition against our own write
+            raise RetriedError('ConditionalCheckFailedException', 400)
         return {}
+
+    def _ccf(self):
+        if self.ccf_retries:
+            return RetriedError('ConditionalCheckFailedException', 400, self.ccf_retries)
+        return FakeClientError('ConditionalCheckFailedException', 400)
 
     def get_item(self, TableName, Key, ConsistentRead=None, **kw):
         assert ConsistentRead is True, 'reads must be strongly consistent'
@@ -325,7 +336,7 @@ class FakeTable(FakeDynamo):
         key = (Key['pk']['S'], Key['sk']['S'])
         self.updates.append(key)
         step = self._next(self.update_script)
-        if step != 'lost':
+        if step not in ('lost', 'lost_sdk'):
             self._raise(step)
         names, values = ExpressionAttributeNames, ExpressionAttributeValues
         with self.lock:
@@ -337,13 +348,15 @@ class FakeTable(FakeDynamo):
             check_all_used(names, values, used)
             if not ok:
                 self._charge_w(key, old)
-                raise FakeClientError('ConditionalCheckFailedException', 400)
+                raise self._ccf()
             new = {k: dict(v) for k, v in (old or {'pk': {'S': key[0]}, 'sk': {'S': key[1]}}).items()}
             new.update(sets)
             self.rows[key] = new
             self._charge_w(key, new if not old else max(old, new, key=size_of))
         if step == 'lost':
             raise TimeoutError('reply lost after the write landed')
+        if step == 'lost_sdk':
+            raise RetriedError('ConditionalCheckFailedException', 400)
         r = {}
         if ReturnValues == 'ALL_NEW':
             r['Attributes'] = {k: dict(v) for k, v in new.items()}
@@ -357,6 +370,14 @@ class FakeTable(FakeDynamo):
         return {k: v[next(iter(v))] for k, v in row.items() if k not in ('pk', 'sk')}
 
 
+class RetriedError(FakeClientError):
+    """A ClientError after botocore resent the call: ResponseMetadata carries
+    RetryAttempts, as the real client's does."""
+    def __init__(self, code, status, retries=1):
+        super().__init__(code, status)
+        self.response['ResponseMetadata']['RetryAttempts'] = retries
+
+
 class Recorder:
     """Passes calls to the fake and remembers which methods were asked for."""
     def __init__(self, inner):
@@ -368,11 +389,21 @@ class Recorder:
 
 
 class Clock:
+    """Wall clock `t` and monotonic clock `mono()`.  Setting `t` moves both
+    (time passing); jump_wall() moves only the wall clock (an NTP step)."""
     def __init__(self, t=1_000_000.0):
         self.t = t
+        self.stepped = 0.0
 
     def __call__(self):
         return self.t
+
+    def mono(self):
+        return self.t - self.stepped
+
+    def jump_wall(self, dt):
+        self.t += dt
+        self.stepped += dt
 
 
 LIST = 'sweep1'
@@ -383,7 +414,7 @@ def make(n_items=0, fake=None, owner='n1/w1', clock=None, ns='', retries=5, **kw
     f = fake or FakeTable()
     store = DynamoPieceStore(client=f, host='h', backoff=0, retries=retries, namespace=ns)
     clock = clock or Clock()
-    w = WorkList(store, LIST, owner, clock=clock, rng=kw.pop('rng', None), **kw)
+    w = WorkList(store, LIST, owner, clock=clock, mono=clock.mono, rng=kw.pop('rng', None), **kw)
     if n_items:
         w.add_items({f'i{k:03d}': {'k': k} for k in range(n_items)})
     return w, f, clock
@@ -392,7 +423,7 @@ def make(n_items=0, fake=None, owner='n1/w1', clock=None, ns='', retries=5, **kw
 def other(w, owner):
     """Another worker on the same table and clock."""
     return WorkList(w.store, w.list_id, owner, lease_s=w.lease_ms / 1000,
-                    skew_s=w.skew_ms / 1000, clock=w.clock)
+                    skew_s=w.skew_ms / 1000, clock=w.clock, mono=w.mono)
 
 
 def counters_of(w):
@@ -461,7 +492,8 @@ class AddItems(unittest.TestCase):
         w, f, _ = make()
         self.assertEqual(w.add_items({'a': {'t': 14}, 'b': {'t': 15}}), {'written': 2, 'same': 0})
         self.assertEqual(w.items(refresh=True), {'a': {'t': 14}, 'b': {'t': 15}})
-        self.assertEqual(sorted(sk for pk, sk in f.rows if pk == PK), ['item/a', 'item/b'])
+        self.assertEqual(sorted(sk for pk, sk in f.rows if pk == PK),
+                         ['item/a', 'item/b', 'manifest/list'])
 
     def test_idempotent(self):
         w, f, _ = make()
@@ -474,9 +506,10 @@ class AddItems(unittest.TestCase):
         after = ({k: json.dumps(v, default=str, sort_keys=True) for k, v in f.rows.items()},
                  len(f.puts), f.wu)
         self.assertEqual(before, after)                  # nothing written, no unit spent
-        # a partly new list adds only the new ids
-        r = w.add_items(pairs + [('i9', {'k': 9})])
-        self.assertEqual(r, {'written': 1, 'same': 5})
+        # the list is complete: one more id is not "the same list" any more
+        with self.assertRaises(ListComplete):
+            w.add_items(pairs + [('i9', {'k': 9})])
+        self.assertEqual(len(f.puts), before[1])
 
     def test_refuses_changed_payload_and_writes_nothing(self):
         w, f, _ = make()
@@ -525,7 +558,7 @@ class AddItems(unittest.TestCase):
         w, f, _ = make()
         f.put_script = ['lost']
         self.assertEqual(w.add_items({'a': {'v': 1}}), {'written': 1, 'same': 0})
-        self.assertEqual(len(f.puts), 1)                 # not written twice
+        self.assertEqual(len([k for k in f.puts if k[1].startswith('item/')]), 1)   # not twice
 
 
 class Claim(unittest.TestCase):
@@ -598,7 +631,7 @@ class Claim(unittest.TestCase):
         w, f, clock = make(1)
         w2 = other(w, 'n2/w1')
         lease = w.claim('i000')
-        self.assertEqual(w.finish(lease, {'ok': 1}), 'written')
+        self.assertEqual(w.finish(lease, {'ok': 1}, complete=True), 'written')
         self.assertIn('f', f.lease(PK, 'i000'))          # sealed
         for dt in (0, 100, 5000, 10 ** 6):
             clock.t += dt
@@ -726,8 +759,8 @@ class RenewFinish(unittest.TestCase):
         a = w.claim('i000')
         clock.t += 1000
         b = w2.claim('i000')
-        self.assertEqual(w.finish(a, {'who': 'a'}, program={'commit': 'c1'}), 'written')
-        self.assertEqual(w2.finish(b, {'who': 'b'}), 'exists')
+        self.assertEqual(w.finish(a, {'who': 'a'}, program={'commit': 'c1'}, complete=True), 'written')
+        self.assertEqual(w2.finish(b, {'who': 'b'}, complete=True), 'exists')
         rec = w.read_result('i000')
         self.assertEqual(rec['result'], {'who': 'a'})
         self.assertEqual((rec['owner'], rec['attempt'], rec['item'], rec['list']),
@@ -740,8 +773,8 @@ class RenewFinish(unittest.TestCase):
     def test_finish_twice_by_the_same_worker(self):
         w, f, _ = make(1)
         lease = w.claim('i000')
-        self.assertEqual(w.finish(lease, {'v': 1}), 'written')
-        self.assertEqual(w.finish(lease, {'v': 2}), 'exists')
+        self.assertEqual(w.finish(lease, {'v': 1}, complete=True), 'written')
+        self.assertEqual(w.finish(lease, {'v': 2}, complete=True), 'exists')
         self.assertEqual(w.read_result('i000')['result'], {'v': 1})
 
     def test_finish_by_a_worker_that_lost_its_lease_is_first_come(self):
@@ -751,23 +784,23 @@ class RenewFinish(unittest.TestCase):
         clock.t += 1000
         b = w2.claim('i000')
         self.assertFalse(w.renew(a))
-        self.assertEqual(w.finish(a, 'late'), 'written')      # first result wins, even if stale
-        self.assertEqual(w2.finish(b, 'later'), 'exists')
-        row, = w.audit()
+        self.assertEqual(w.finish(a, 'late', complete=True), 'written')      # first result wins, even if stale
+        self.assertEqual(w2.finish(b, 'later', complete=True), 'exists')
+        row, = w.audit()['rows']
         self.assertEqual((row['attempt'], row['last_attempt'], row['superseded']), (1, 2, True))
 
     def test_finish_lost_reply_is_read_back(self):
         w, f, _ = make(1)
         lease = w.claim('i000')
         f.put_script = ['lost']
-        self.assertEqual(w.finish(lease, {'v': 1}), 'written')
+        self.assertEqual(w.finish(lease, {'v': 1}, complete=True), 'written')
         self.assertEqual(len([p for p in f.puts if p[1] == 'done/i000']), 1)
 
     def test_finish_when_the_seal_cannot_be_written(self):
         w, f, clock = make(1)
         lease = w.claim('i000')
         f.update_script = ['timeout'] * 5
-        self.assertEqual(w.finish(lease, {'v': 1}), 'written')
+        self.assertEqual(w.finish(lease, {'v': 1}, complete=True), 'written')
         self.assertEqual(w.counters['seal_failed'], 1)
         self.assertNotIn('f', f.lease(PK, 'i000'))
         self.assertEqual(w.status()['i000'].state, 'leased')     # the seal is what status reads
@@ -778,17 +811,17 @@ class RenewFinish(unittest.TestCase):
         w, f, _ = make(1)
         lease = w.claim('i000')
         with self.assertRaises(ItemTooLarge):
-            w.finish(lease, {'pad': 'x' * 450_000})
+            w.finish(lease, {'pad': 'x' * 450_000}, complete=True)
         self.assertFalse([k for k in f.rows if k[1].startswith('done/')])
         self.assertNotIn('f', f.lease(PK, 'i000'))
         self.assertTrue(w.renew(lease))                  # still ours; a small result may follow
-        self.assertEqual(w.finish(lease, {'file': {'uri': 'x', 'bytes': 1, 'sha256': '0' * 64}}),
+        self.assertEqual(w.finish(lease, {'file': {'uri': 'x', 'bytes': 1, 'sha256': '0' * 64}}, complete=True),
                          'written')
 
     def test_result_just_under_the_limit_fits(self):
         w, f, _ = make(1)
         lease = w.claim('i000')
-        self.assertEqual(w.finish(lease, {'pad': 'x' * 399_000}), 'written')
+        self.assertEqual(w.finish(lease, {'pad': 'x' * 399_000}, complete=True), 'written')
 
 
 class Errors(unittest.TestCase):
@@ -820,7 +853,7 @@ class Errors(unittest.TestCase):
         f.query_script = ['throttle']
         self.assertEqual(len(w.list_open()), 1)
         f.put_script = ['throttle']
-        self.assertEqual(w.finish(lease, 1), 'written')
+        self.assertEqual(w.finish(lease, 1, complete=True), 'written')
         self.assertEqual(w.counters['throttled'], 3)
 
     def test_finish_throttle_runs_out(self):
@@ -828,7 +861,7 @@ class Errors(unittest.TestCase):
         lease = w.claim('i000')
         f.put_script = ['throttle'] * 2
         with self.assertRaises(S3Transient):
-            w.finish(lease, 1)
+            w.finish(lease, 1, complete=True)
         self.assertFalse([k for k in f.rows if k[1].startswith('done/')])
 
     def test_permanent_errors_raise_at_once(self):
@@ -868,7 +901,7 @@ class NoDelete(unittest.TestCase):
         w.release(a)
         clock.t += 5000
         b = w2.claim_next()
-        w.finish(b, 1)
+        w.finish(b, 1, complete=True)
         w.status(deep=True)
         w.audit()
         w.list_open()
@@ -913,7 +946,7 @@ class Scan(unittest.TestCase):
         w, f, clock = make(4)
         w2 = other(w, 'n2/w1')
         a = w.claim('i000')
-        w.finish(a, 1)
+        w.finish(a, 1, complete=True)
         w2.claim('i001')
         got = [l.item_id for l in w.iter_claim()]
         self.assertEqual(sorted(got), ['i002', 'i003'])
@@ -952,7 +985,7 @@ class Scan(unittest.TestCase):
         w, f, clock = make(5)
         w2 = other(w, 'n2/w1')
         a = w.claim('i000')
-        w.finish(a, 1)
+        w.finish(a, 1, complete=True)
         w.claim('i001')
         w2.claim('i002')
         clock.t += 2000
@@ -997,14 +1030,15 @@ class Counters(unittest.TestCase):
         clock.t += 1500
         b = w2.claim('i000')                             # w2: takeover (won + takeover)
         self.assertFalse(w.renew(a))                     # w: lost lease
-        self.assertEqual(w2.finish(b, 1), 'written')
-        self.assertEqual(w.finish(a, 2), 'exists')
+        self.assertEqual(w2.finish(b, 1, complete=True), 'written')
+        self.assertEqual(w.finish(a, 2, complete=True), 'exists')
         f.update_script = ['throttle']
         c = w.claim('i001')                              # throttled once, then won
         self.assertTrue(w.release(c))
         self.assertEqual(counters_of(w), {'claims_won': 2, 'renewals': 1, 'lost_leases': 1,
                                           'finish_exists': 1, 'seals': 1, 'throttled': 1,
-                                          'items_written': 3, 'releases': 1})
+                                          'items_written': 3, 'manifests_written': 1,
+                                          'releases': 1})
         self.assertEqual(counters_of(w2), {'claims_won': 1, 'claims_lost': 1, 'takeovers': 1,
                                            'finish_written': 1, 'seals': 1})
 
@@ -1036,8 +1070,8 @@ class Cost(unittest.TestCase):
     measure the real table."""
     def test_lease_traffic_is_one_unit_per_write(self):
         w, f, clock = make(1)
-        base = f.wu                                      # the item itself
-        self.assertEqual(base, 1)
+        base = f.wu                                      # the item and the manifest
+        self.assertEqual(base, 2)
         lease = w.claim('i000')
         self.assertEqual(f.wu - base, 1)
         w.renew(lease)
@@ -1049,7 +1083,7 @@ class Cost(unittest.TestCase):
         w, f, _ = make(1)
         lease = w.claim('i000')
         before = f.wu
-        w.finish(lease, {'pad': 'x' * 20_000})
+        w.finish(lease, {'pad': 'x' * 20_000}, complete=True)
         record_kb = math.ceil(size_of(f.rows[(PK, 'done/i000')]) / 1024)
         self.assertEqual(record_kb, 20)                  # 20,000 bytes plus the wrapper, rounded up
         self.assertEqual(f.wu - before, record_kb + 1)
@@ -1063,30 +1097,432 @@ class Cost(unittest.TestCase):
         self.assertEqual(f.wu - before, 10)
 
     def test_a_list_of_96_items_is_read_in_few_units(self):
-        w, f, _ = make(96)
+        w, f, _ = make(96, ns='test-runs/run-0001')
         r0 = f.ru
         w.status()                                       # items cached by add_items
-        self.assertLessEqual(f.ru - r0, 2)               # one lease Query, empty
+        self.assertLessEqual(f.ru - r0, 2)               # the manifest and an empty lease Query
         for l in list(w.iter_claim())[:96]:
             pass
         r1 = f.ru
         w.status()
-        self.assertLessEqual(f.ru - r1, 3)               # 96 lease records, about 100 B each: one page
+        self.assertLessEqual(f.ru - r1, 4)               # 96 lease records, one page
 
 
 class Audit(unittest.TestCase):
     def test_audit_rows(self):
         w, f, clock = make(3)
         a = w.claim('i000')
-        w.finish(a, 1, program={'commit': 'abc', 'binary_sha256': '0' * 64})
+        w.finish(a, 1, program={'commit': 'abc', 'binary_sha256': '0' * 64}, complete=True)
         b = w.claim('i001')
-        rows = w.audit()
-        self.assertEqual(len(rows), 1)
-        r = rows[0]
-        self.assertEqual((r['item'], r['owner'], r['attempt'], r['superseded'], r['sealed']),
-                         ('i000', 'n1/w1', 1, False, True))
+        rep = w.audit()
+        self.assertEqual(len(rep['rows']), 1)
+        self.assertEqual(rep['gaps'], ['i001', 'i002'])    # no result yet = a gap
+        r = rep['rows'][0]
+        self.assertEqual((r['item'], r['owner'], r['attempt'], r['superseded'], r['sealed'],
+                          r['complete']), ('i000', 'n1/w1', 1, False, True, True))
         self.assertEqual(r['program']['commit'], 'abc')
         self.assertEqual(b.attempt, 1)
+
+
+class Manifest(unittest.TestCase):
+    """The list is complete only when its manifest exists and matches."""
+    def test_manifest_is_written_last_and_describes_the_items(self):
+        w, f, _ = make()
+        w.add_items({'a': {'v': 1}, 'b': {'v': 2}})
+        rec = json.loads(f.items[(PK, 'manifest/list')])
+        self.assertEqual((rec['v'], rec['n']), (1, 2))
+        self.assertEqual(rec['sha256'], wl.digest_of({'a': {'v': 1}, 'b': {'v': 2}}))
+        self.assertEqual(w.counters['manifests_written'], 1)
+        self.assertEqual(f.puts[-1][1], 'manifest/list')          # after the last item
+
+    def test_crash_midway_then_rerun_completes_the_list(self):
+        w, f, _ = make()
+        items = {f'i{k}': {'k': k} for k in range(6)}
+        f.put_script = [None, None, None, 'denied']              # dies on the 4th item
+        with self.assertRaises(DynamoPermanent):
+            w.add_items(items)
+        self.assertEqual(len([k for k in f.rows if k[1].startswith('item/')]), 3)
+        self.assertNotIn((PK, 'manifest/list'), f.rows)
+        # a half list must not look like a whole one, to this worker or to another
+        for who in (w, other(w, 'n2/w1')):
+            with self.assertRaises(ListIncomplete):
+                who.claim('i0')
+            with self.assertRaises(ListIncomplete):
+                who.claim_next()
+            with self.assertRaises(ListIncomplete):
+                who.status()
+        self.assertFalse([k for k in f.rows if k[1].startswith('lease/')])
+        # the same call again finishes the job
+        self.assertEqual(w.add_items(items), {'written': 3, 'same': 3})
+        self.assertIn((PK, 'manifest/list'), f.rows)
+        self.assertEqual(len(w.status()), 6)
+        self.assertIsNotNone(other(w, 'n2/w1').claim('i0'))
+
+    def test_claiming_before_the_manifest_is_refused(self):
+        w, f, _ = make()
+        for k in range(3):                                       # items written by hand, no manifest
+            body = json.dumps({'id': f'i{k}', 'payload': {}}).encode()
+            self.assertEqual(w.store.put_if_absent(w._name('item', f'i{k}'), body), 'written')
+        for call in (lambda: w.claim('i0'), w.claim_next, w.status, w.counts, w.list_open,
+                     w.audit, lambda: list(w.iter_claim())):
+            with self.assertRaises(ListIncomplete):
+                call()
+        self.assertEqual(f.updates, [])                          # no lease was written
+
+    def test_manifest_mismatch_is_refused(self):
+        w, f, _ = make(3)
+        v = other(w, 'n2/w1')
+        # an item that the manifest does not know about
+        body = json.dumps({'id': 'rogue', 'payload': {}}).encode()
+        w.store.put_if_absent(w._name('item', 'rogue'), body)
+        with self.assertRaises(ListIncomplete):
+            v.claim('i000')
+        # a manifest that disagrees with the items
+        w2, f2, _ = make(3)
+        f2.rows[(PK, 'manifest/list')]['b'] = {'B': json.dumps(
+            {'v': 1, 'n': 3, 'sha256': '0' * 64}).encode()}
+        with self.assertRaises(ListIncomplete):
+            other(w2, 'n2/w1').status()
+        f2.rows[(PK, 'manifest/list')]['b'] = {'B': json.dumps(
+            {'v': 1, 'n': 4, 'sha256': wl.digest_of(w2.items())}).encode()}
+        with self.assertRaises(ListIncomplete):
+            other(w2, 'n3/w1').claim_next()
+
+    def test_a_second_add_items_with_other_items_is_refused(self):
+        w, f, _ = make()
+        items = {'a': {'v': 1}, 'b': {'v': 2}}
+        w.add_items(items)
+        n = len(f.puts)
+        for bad in ({**items, 'c': {'v': 3}},                    # extra
+                    {'a': {'v': 1}},                              # missing
+                    {'a': {'v': 1}, 'b': {'v': 99}}):             # changed
+            with self.assertRaises(ListComplete):
+                w.add_items(bad)
+            with self.assertRaises(ItemConflict):                # it is also an ItemConflict
+                other(w, 'n2/w1').add_items(bad)
+        self.assertEqual(len(f.puts), n)
+        self.assertEqual(w.add_items(items), {'written': 0, 'same': 2})   # the same list: fine
+        self.assertEqual(w.add_items(list(items.items())[::-1]), {'written': 0, 'same': 2})
+
+    def test_items_in_the_table_that_the_call_does_not_list_are_refused(self):
+        w, f, _ = make()
+        f.put_script = [None, 'denied']
+        with self.assertRaises(DynamoPermanent):
+            w.add_items({'a': {}, 'b': {}})                      # 'a' written, then died
+        with self.assertRaises(ItemConflict):
+            w.add_items({'b': {}, 'c': {}})                      # a different list
+        self.assertNotIn((PK, 'manifest/list'), f.rows)
+
+    def test_rerun_after_a_crash_with_a_changed_payload_is_refused(self):
+        w, f, _ = make()
+        f.put_script = [None, None, 'denied']
+        with self.assertRaises(DynamoPermanent):
+            w.add_items({'a': {'v': 1}, 'b': {'v': 2}, 'c': {'v': 3}})
+        n = len(f.puts)
+        with self.assertRaises(ItemConflict):
+            w.add_items({'a': {'v': 1}, 'b': {'v': 99}, 'c': {'v': 3}})
+        self.assertEqual(len(f.puts), n)                         # refused before writing anything
+        self.assertNotIn((PK, 'manifest/list'), f.rows)
+
+    def test_empty_list_is_refused(self):
+        w, f, _ = make()
+        with self.assertRaises(ValueError):
+            w.add_items({})
+        self.assertEqual(f.puts, [])
+
+    def test_two_workers_adding_at_once_agree(self):
+        w, f, _ = make()
+        items = {f'i{k}': {'k': k} for k in range(10)}
+        ws = [other(w, f'n{k}/w1') for k in range(4)]
+        bar, errs = threading.Barrier(4), []
+
+        def run(x):
+            bar.wait()
+            try:
+                x.add_items(items)
+            except Exception as e:                               # noqa: BLE001
+                errs.append(e)
+        ts = [threading.Thread(target=run, args=(x,)) for x in ws]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(errs, [])
+        self.assertEqual(len([k for k in f.rows if k[1].startswith('item/')]), 10)
+        self.assertEqual(len([k for k in f.puts if k[1] == 'manifest/list']) >= 1, True)
+        self.assertEqual(len(w.status()), 10)
+
+
+class Burst(unittest.TestCase):
+    """160 workers start together on 96 items, all holding the same stale
+    snapshot (the worst start).  Without the early rescan every loser walked
+    its whole candidate list: about 6,500 lost claims (a write unit each) on
+    the fake.  With it the figure is a few hundred."""
+    LOST_BOUND = 600          # observed 244 to 316 over 30 runs; the old code made 6,200 to 6,900
+
+    def run_burst(self, latency, seed):
+        import random
+        from unittest import mock
+        w0, f, clock = make(96, fake=FakeTable(latency=latency))
+        n = 160
+        ws = [WorkList(w0.store, w0.list_id, f'n{i // 32}/w{i % 32}', clock=clock,
+                       mono=clock.mono, rng=random.Random(seed * 1000 + i)) for i in range(n)]
+        for w in ws:
+            w.items()
+            w._verify()
+        snap = WorkList._states(w0)
+        bar = threading.Barrier(n)
+        orig = WorkList._states
+
+        def stale_first(self, deep=False):
+            if not getattr(self, '_seen', False):
+                self._seen = True
+                bar.wait()
+                return dict(snap)
+            return orig(self, deep)
+        got = []
+        with mock.patch.object(WorkList, '_states', stale_first):
+            ts = [threading.Thread(target=lambda x=x: got.append(x.claim_next())) for x in ws]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+        return got, ws, f
+
+    def test_start_burst_loses_few_claims(self):
+        for latency, seed in ((0.0, 1), (0.001, 2), (0.0, 3)):
+            got, ws, f = self.run_burst(latency, seed)
+            won = [g for g in got if g]
+            self.assertEqual(len(won), 96)
+            self.assertEqual(len({g.item_id for g in won}), 96)       # every item exactly once
+            self.assertEqual(len([g for g in got if g is None]), 64)  # the rest find nothing left
+            lost = sum(w.counters['claims_lost'] for w in ws)
+            self.assertLess(lost, self.LOST_BOUND, (latency, seed))
+            self.assertEqual(sum(w.counters['claims_won'] for w in ws), 96)
+            self.assertTrue(all(f.lease(PK, g.item_id)['a'] == '1' for g in won))
+
+    def test_a_worker_rescans_after_three_losses_in_a_row(self):
+        w, f, clock = make(10)
+        mine = other(w, 'me/w1')
+        orig = WorkList._states
+        snap = orig(w)                                   # everything open
+        first = [True]
+
+        def states(deep=False):
+            if first[0]:                                 # the snapshot is stale before it is used
+                first[0] = False
+                for k in range(9):
+                    other(w, f'n{k}/w').claim(f'i{k:03d}')
+                return dict(snap)
+            return orig(mine, deep)
+        mine._states = states
+        lease = mine.claim_next()
+        self.assertEqual(lease.item_id, 'i009')
+        self.assertLessEqual(mine.counters['claims_lost'], 3)    # then it looked again
+
+
+class Incomplete(unittest.TestCase):
+    """A result is only a result if the program says it covered the item."""
+    def test_complete_is_required_and_must_be_a_bool(self):
+        w, f, _ = make(1)
+        lease = w.claim('i000')
+        with self.assertRaises(TypeError):
+            w.finish(lease, 1)
+        for bad in (1, None, 'yes'):
+            with self.assertRaises(ValueError):
+                w.finish(lease, 1, complete=bad)
+        self.assertFalse([k for k in f.rows if k[1].startswith('done/')])
+
+    def test_incomplete_finish_writes_no_result_and_frees_the_item(self):
+        w, f, clock = make(1)
+        w2 = other(w, 'n2/w1')
+        lease = w.claim('i000')
+        self.assertEqual(w.finish(lease, {'part': 1}, complete=False), 'incomplete')
+        self.assertFalse([k for k in f.rows if k[1].startswith('done/')])
+        row = f.lease(PK, 'i000')
+        self.assertEqual((row['x'], row['e']), ('0', '1'))
+        self.assertNotIn('f', row)                                # not sealed
+        self.assertEqual(w.status()['i000'].state, 'expired')     # claimable at once
+        self.assertEqual(w.status()['i000'].failures, 1)
+        again = w2.claim('i000')
+        self.assertEqual(again.attempt, 2)                        # the attempt number still counts claims
+        self.assertEqual(w2.finish(again, {'part': 2}, complete=False), 'incomplete')
+        self.assertEqual(f.lease(PK, 'i000')['e'], '2')           # the failure count is its own
+        third = w.claim('i000')
+        self.assertEqual(w.finish(third, {'all': 1}, complete=True), 'written')
+        self.assertEqual(w.status()['i000'].state, 'done')
+        self.assertEqual(w.status()['i000'].failures, 2)
+        self.assertEqual(w.counters['finish_incomplete'], 1)
+        self.assertEqual(w2.counters['finish_incomplete'], 1)
+        rep = w.audit()
+        self.assertEqual((len(rep['rows']), rep['gaps']), (1, []))
+        self.assertTrue(rep['rows'][0]['complete'])
+        self.assertTrue(w.read_result('i000')['complete'])
+
+    def test_releasing_without_failure_does_not_count_one(self):
+        w, f, _ = make(1)
+        lease = w.claim('i000')
+        w.release(lease)
+        self.assertNotIn('e', f.lease(PK, 'i000'))
+        self.assertEqual(w.status()['i000'].failures, 0)
+
+    def test_a_stale_incomplete_finish_does_not_disturb_the_new_owner(self):
+        w, f, clock = make(1)
+        w2 = other(w, 'n2/w1')
+        stale = w.claim('i000')
+        clock.t += 2000
+        fresh = w2.claim('i000')
+        self.assertEqual(w.finish(stale, 'x', complete=False), 'incomplete')
+        row = f.lease(PK, 'i000')
+        self.assertEqual((row['o'], row['a'], row['x']), ('n2/w1', '2', str(fresh.expires_ms)))
+        self.assertNotIn('e', row)
+        self.assertTrue(w2.renew(fresh))
+
+    def test_audit_counts_missing_and_not_complete_results_as_gaps(self):
+        w, f, _ = make(3)
+        a = w.claim('i000')
+        w.finish(a, 1, complete=True)
+        # someone else's code wrote a record with no `complete` field, and one with false
+        for item, extra in (('i001', {}), ('i002', {'complete': False})):
+            rec = {'v': 1, 'item': item, 'owner': 'x', 'attempt': 1, **extra}
+            w.store.put_if_absent(w._name('done', item), json.dumps(rec).encode())
+        rep = w.audit()
+        self.assertEqual(rep['gaps'], ['i001', 'i002'])
+        self.assertEqual({r['item']: r['complete'] for r in rep['rows']},
+                         {'i000': True, 'i001': False, 'i002': False})
+
+
+class SdkRetry(unittest.TestCase):
+    """botocore resends a call whose reply was lost.  If the first send landed
+    the resend fails its condition against our own write."""
+    def test_claim_that_landed_is_recognised_by_its_nonce(self):
+        w, f, _ = make(1)
+        f.update_script = ['lost_sdk']
+        lease = w.claim('i000')
+        self.assertIsNotNone(lease)
+        self.assertEqual((lease.attempt, w.counters['claims_won'], w.counters['claims_lost']),
+                         (1, 1, 0))
+        self.assertEqual(len(f.updates), 1)
+        self.assertEqual(f.lease(PK, 'i000')['n'], lease.nonce)
+        self.assertTrue(w.renew(lease))
+
+    def test_a_real_condition_failure_after_a_retry_is_still_held(self):
+        w, f, _ = make(1)
+        w2 = other(w, 'n2/w1')
+        w2.claim('i000')
+        f.ccf_retries = 2
+        self.assertEqual(w.try_claim('i000'), (None, 'held'))
+        self.assertEqual(w.counters['claims_lost'], 1)
+
+    def test_same_owner_name_but_another_nonce_is_not_ours(self):
+        """Read-back compares the nonce, not only the owner name."""
+        w, f, _ = make(1)
+        first = w.claim('i000')
+        f.ccf_retries = 1
+        self.assertEqual(w.try_claim('i000'), (None, 'held'))     # SDK-retry path
+        f.ccf_retries = 0
+        f.update_script = ['timeout']
+        self.assertEqual(w.try_claim('i000'), (None, 'held'))     # timeout read-back path
+        self.assertEqual(f.lease(PK, 'i000')['n'], first.nonce)
+        self.assertEqual(f.lease(PK, 'i000')['a'], '1')
+
+    def test_finish_that_landed_before_a_resend_is_written_not_exists(self):
+        w, f, _ = make(1)
+        lease = w.claim('i000')
+        f.put_script = ['lost_sdk']
+        self.assertEqual(w.finish(lease, {'v': 1}, complete=True), 'written')
+        self.assertEqual((w.counters['finish_written'], w.counters['finish_exists']), (1, 0))
+        self.assertEqual(w.read_result('i000')['result'], {'v': 1})
+
+    def test_add_items_that_landed_before_a_resend(self):
+        w, f, _ = make()
+        f.put_script = ['lost_sdk']
+        self.assertEqual(w.add_items({'a': {'v': 1}}), {'written': 1, 'same': 0})
+
+
+class MonotonicTimers(unittest.TestCase):
+    def test_a_wall_clock_step_changes_no_decision_of_the_owner(self):
+        w, f, clock = make(1)
+        lease = w.claim('i000')
+        clock.jump_wall(100_000)                          # NTP steps forward
+        self.assertFalse(w.due(lease))
+        self.assertTrue(w.trusted(lease))
+        clock.jump_wall(-300_000)                         # and back
+        self.assertFalse(w.due(lease))
+        self.assertTrue(w.trusted(lease))
+        clock.t += 301                                    # real time passes
+        self.assertTrue(w.due(lease))
+        self.assertTrue(w.trusted(lease))
+        clock.t += 300
+        self.assertFalse(w.trusted(lease))
+
+    def test_a_step_back_cannot_extend_trust(self):
+        w, f, clock = make(1)
+        lease = w.claim('i000')
+        clock.t += 650                                    # over two thirds of the lease
+        self.assertFalse(w.trusted(lease))
+        clock.jump_wall(-5000)                            # the wall clock is set back
+        self.assertFalse(w.trusted(lease))
+
+    def test_renew_resets_the_monotonic_timer_only_when_confirmed(self):
+        w, f, clock = make(1)
+        lease = w.claim('i000')
+        clock.t += 300
+        f.update_script = ['denied']
+        with self.assertRaises(DynamoPermanent):
+            w.renew(lease)
+        self.assertTrue(w.due(lease))                     # not confirmed, still due
+        self.assertTrue(w.renew(lease))
+        self.assertFalse(w.due(lease))
+
+    def test_expiry_in_the_table_is_still_wall_time(self):
+        w, f, clock = make(1)
+        lease = w.claim('i000')
+        self.assertEqual(f.lease(PK, 'i000')['x'], str(int(clock.t * 1000) + 900_000))
+        self.assertEqual(lease.expires_ms, int(clock.t * 1000) + 900_000)
+
+
+class SealErrors(unittest.TestCase):
+    def test_a_permanent_error_on_the_seal_is_raised_and_not_counted(self):
+        w, f, _ = make(1)
+        lease = w.claim('i000')
+        f.update_script = ['denied']
+        with self.assertRaises(DynamoPermanent):
+            w.finish(lease, 1, complete=True)
+        self.assertEqual((w.counters['seals'], w.counters['seal_failed']), (0, 0))
+        self.assertIn((PK, 'done/i000'), f.rows)              # the result itself was written
+        self.assertNotIn('f', f.lease(PK, 'i000'))
+
+    def test_a_seal_that_hits_no_lease_is_not_counted(self):
+        w, f, clock = make(1)
+        ghost = wl.Lease(LIST, 'i000', 'n1/w1', 1, 'n', 0, 0, 0.0)    # never claimed
+        self.assertEqual(w.finish(ghost, 1, complete=True), 'written')
+        self.assertEqual(w.counters['seals'], 0)
+
+    def test_a_transient_seal_failure_is_still_counted_as_failed(self):
+        w, f, _ = make(1)
+        lease = w.claim('i000')
+        f.update_script = ['timeout'] * 5
+        w.finish(lease, 1, complete=True)
+        self.assertEqual((w.counters['seals'], w.counters['seal_failed']), (0, 1))
+
+
+class CostMore(unittest.TestCase):
+    def test_a_losing_duplicate_finish_costs_about_the_winners_size(self):
+        w, f, clock = make(1)
+        w2 = other(w, 'n2/w1')
+        a = w.claim('i000')
+        clock.t += 1000
+        b = w2.claim('i000')
+        w.finish(a, {'pad': 'x' * 20_000}, complete=True)
+        before = f.wu
+        self.assertEqual(w2.finish(b, {'pad': 'y' * 20_000}, complete=True), 'exists')
+        units = f.wu - before
+        self.assertGreaterEqual(units, 20)                    # the failed put is charged at the stored size
+        self.assertLessEqual(units, 22)                       # plus about one seal
+
+    def test_a_lease_record_with_a_namespace_is_one_write_unit(self):
+        w, f, _ = make(1, ns='test-runs/run-0001')
+        w.claim('i000')
+        row = f.rows[(f'test-runs/run-0001/{PK}', 'lease/i000')]
+        self.assertLess(size_of(row), 200)
+        self.assertEqual(f.wu_by['lease'], 1)
 
 
 if __name__ == '__main__':

@@ -15,6 +15,12 @@ rules apply unchanged):
                                 n nonce, f seal (epoch ms, present = done)
   sk = done/<id>    write-once  b = result record              (put_if_absent)
 
+  sk = manifest/list write-once {"v", "n", "sha256"}: how many items the list
+                    has and a hash of their ids and payloads, written by
+                    add_items AFTER the last item.  Until it exists and matches
+                    the items present, claim and status raise ListIncomplete.
+  sk = lease/<id> may also hold e, the count of attempts that ended incomplete.
+
 State of an item, from its records:
   open     no lease record
   leased   lease record, not sealed, expiry + skew margin not reached
@@ -26,21 +32,25 @@ Rules:
       attribute_not_exists(a) OR (x < now - skew AND attribute_not_exists(f))
     and it adds 1 to the attempt number a.  a is the fencing token.
   * A renewal extends x only while o and a still match (and f is absent).
-  * The result is the write-once done record (put_if_absent), carrying owner
-    and attempt; the lease is then sealed (f set) so nobody claims it again.
+  * The result is the write-once done record (put_if_absent), carrying owner,
+    attempt and `complete` (true).  finish(..., complete=False) writes no
+    result: it gives the lease back and counts a failure (e).  The lease is
+    sealed (f set) after a complete result so nobody claims it again.
     The done record is the truth; the seal only stops needless claims.  A seal
     that never landed is healed by the next claim, which finds the result.
   * Nothing here deletes anything (the node role may not delete).  A lease
     is given back by setting its expiry to 0.
-  * Expiry is judged on the claimant's own clock plus a margin.  A second
-    runner of an item can only duplicate work: the result is write-once.
+  * Expiry is judged on the claimant's own wall clock plus a margin; the
+    owner's own "is my lease still good" timers use a monotonic clock.  A
+    second runner of an item can only duplicate work: the result is
+    write-once.
 
 Errors are those of DynamoPieceStore: throttling is retried with jittered
 backoff and then raises S3Transient; an error that will not fix itself raises
 DynamoPermanent at once; a result over the item limit raises ItemTooLarge
 before anything is written.
 """
-import json, os, random, re, sys, threading, time
+import hashlib, json, os, random, re, sys, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from piece_store import S3Transient  # noqa: E402
@@ -51,12 +61,14 @@ MAX_PAYLOAD_BYTES = 4096
 DEFAULT_LEASE_S = 900          # 15 minutes
 DEFAULT_SKEW_S = 60
 _ID_OK = re.compile(r'^[A-Za-z0-9._-]{1,128}$')
-_MAX_PASSES = 3
+_MAX_PASSES = 20               # rescans in one claim_next call
+_LOSSES_BEFORE_RESCAN = 3      # lost claims in a row before the scan is redone
 
 COUNTER_NAMES = ('claims_won', 'claims_lost', 'takeovers', 'healed',
                  'renewals', 'lost_leases', 'releases',
-                 'finish_written', 'finish_exists', 'seals', 'seal_failed',
-                 'items_written', 'items_same', 'throttled')
+                 'finish_written', 'finish_exists', 'finish_incomplete',
+                 'seals', 'seal_failed', 'items_written', 'items_same',
+                 'manifests_written', 'throttled')
 
 
 class PayloadTooLarge(ValueError):
@@ -68,17 +80,31 @@ class ItemConflict(ValueError):
     by the call that raised it."""
 
 
+class ListIncomplete(RuntimeError):
+    """The list has no manifest yet, or the items present do not match it:
+    add_items has not finished.  Nothing may be claimed or counted."""
+
+
+class ListComplete(ItemConflict):
+    """The list already has a manifest and the items given are not exactly the
+    ones it describes (extra, missing or changed).  Nothing was written."""
+
+
 class Lease:
     """What a worker holds while it works on one item.  attempt is the fencing
     token: it grows by one at every claim of the item."""
     __slots__ = ('list_id', 'item_id', 'owner', 'attempt', 'nonce',
-                 'expires_ms', 'confirmed_ms', 'payload', 'lost')
+                 'expires_ms', 'confirmed_ms', 'confirmed_mono', 'payload', 'lost')
 
     def __init__(self, list_id, item_id, owner, attempt, nonce, expires_ms,
-                 confirmed_ms, payload=None):
+                 confirmed_ms, confirmed_mono, payload=None):
         self.list_id, self.item_id, self.owner = list_id, item_id, owner
         self.attempt, self.nonce = attempt, nonce
+        # expires_ms and confirmed_ms are wall-clock milliseconds (what the
+        # table sees); confirmed_mono is the monotonic time in seconds of the
+        # last confirmed renewal, the only one trusted()/due() read.
         self.expires_ms, self.confirmed_ms = expires_ms, confirmed_ms
+        self.confirmed_mono = confirmed_mono
         self.payload = payload
         self.lost = False
 
@@ -88,11 +114,13 @@ class Lease:
 
 
 class ItemState:
-    __slots__ = ('item_id', 'state', 'owner', 'attempt', 'expires_ms', 'sealed')
+    __slots__ = ('item_id', 'state', 'owner', 'attempt', 'expires_ms', 'sealed', 'failures')
 
-    def __init__(self, item_id, state, owner=None, attempt=0, expires_ms=None, sealed=False):
+    def __init__(self, item_id, state, owner=None, attempt=0, expires_ms=None, sealed=False,
+                 failures=0):
         self.item_id, self.state, self.owner = item_id, state, owner
         self.attempt, self.expires_ms, self.sealed = attempt, expires_ms, sealed
+        self.failures = failures
 
     def __repr__(self):
         return (f'ItemState({self.item_id} {self.state} owner={self.owner} '
@@ -107,6 +135,11 @@ def check_id(what, value):
 
 def _dumps(obj):
     return json.dumps(obj, sort_keys=True, separators=(',', ':')).encode()
+
+
+def digest_of(items):
+    """sha256 (hex) over the sorted (id, payload) pairs of {id: payload}."""
+    return hashlib.sha256(_dumps([[i, items[i]] for i in sorted(items)])).hexdigest()
 
 
 def _num(attr, default=None):
@@ -124,11 +157,15 @@ class WorkList:
     owner     who is asking: unique per worker, e.g. '<node>/<worker>'
     lease_s   length of a lease; renew every lease_s / 3
     skew_s    margin added to expiry before a lease may be taken over
-    clock     seconds since the epoch (tests pass a fake)
+    clock     seconds since the epoch (tests pass a fake); used for the expiry
+              written to the table and for judging other owners' expiry
+    mono      monotonic seconds (tests pass a fake); used only for the owner's
+              own timers (due, trusted), so a step of the wall clock cannot
+              extend trust in a lease
     """
 
     def __init__(self, store, list_id, owner, lease_s=DEFAULT_LEASE_S,
-                 skew_s=DEFAULT_SKEW_S, clock=None, rng=None):
+                 skew_s=DEFAULT_SKEW_S, clock=None, rng=None, mono=None):
         check_id('list id', list_id)
         if not owner or not isinstance(owner, str):
             raise ValueError('owner must be a non-empty string')
@@ -137,10 +174,12 @@ class WorkList:
         self.store, self.list_id, self.owner = store, list_id, owner
         self.lease_ms, self.skew_ms = int(lease_s * 1000), int(skew_s * 1000)
         self.clock = clock or time.time
+        self.mono = mono or time.monotonic
         self.rng = rng or random.Random()
         self.counters = {k: 0 for k in COUNTER_NAMES}
         self._lock = threading.Lock()
         self._items = None            # {item id: payload}, filled by items()
+        self._verified = False        # manifest read and matched (write-once, so kept)
 
     # ---- small helpers ------------------------------------------------------
     def _bump(self, k, v=1):
@@ -206,13 +245,31 @@ class WorkList:
             if not start:
                 return out
 
+    @staticmethod
+    def _sdk_retried(exc):
+        """True if botocore retried this call before giving up (the same
+        ResponseMetadata.RetryAttempts that DynamoPieceStore._note_sdk_retries
+        reads).  A condition failure after a retry may be the echo of our own
+        first send, which landed."""
+        try:
+            return int(((getattr(exc, 'response', None) or {}).get('ResponseMetadata') or {})
+                       .get('RetryAttempts') or 0) > 0
+        except (AttributeError, TypeError, ValueError):
+            return False
+
     def _put_once(self, name, body):
         """put_if_absent with retries: 'written' or 'exists'.  A throttled put
-        is retried; a put whose outcome is unknown is read back."""
+        is retried; a put whose outcome is unknown is read back.  An 'exists'
+        is also read back: if the stored bytes are exactly ours, an earlier
+        send of this very put landed (botocore retried it after a lost reply),
+        so it is 'written'.  The loser of a real race pays one read for it."""
         store = self.store
         for i in range(store.retries):
             r = store.put_if_absent(name, body)          # may raise ItemTooLarge
-            if r in ('written', 'exists'):
+            if r == 'exists':
+                have = store.get_bytes(name)
+                return 'written' if have == body else 'exists'
+            if r == 'written':
                 return r
             if r == 'conflict':
                 self._bump('throttled')
@@ -228,7 +285,7 @@ class WorkList:
     def _lease_row(it):
         return {'owner': it.get('o', {}).get('S'), 'attempt': _num(it.get('a'), 0),
                 'expires_ms': _num(it.get('x'), 0), 'nonce': it.get('n', {}).get('S'),
-                'sealed': 'f' in it}
+                'sealed': 'f' in it, 'failures': _num(it.get('e'), 0)}
 
     def _get_lease_row(self, item_id):
         pk, sk = self._key('lease', item_id)
@@ -252,14 +309,43 @@ class WorkList:
             self._items = got
             return dict(got)
 
+    def _read_manifest(self):
+        body = self.store.get_bytes(self._name('manifest', 'list'))
+        return None if body is None else json.loads(body)
+
+    def _verify(self):
+        """Raise ListIncomplete unless the manifest exists and describes
+        exactly the items present.  Both are write-once, so a pass is kept."""
+        if self._verified:
+            return
+        man = self._read_manifest()
+        if man is None:
+            raise ListIncomplete(f'list {self.list_id}: no manifest, so add_items has not '
+                                 f'finished (or never ran); nothing may be claimed or counted')
+        have = self.items(refresh=True)
+        if len(have) != man['n'] or digest_of(have) != man['sha256']:
+            raise ListIncomplete(f'list {self.list_id}: the manifest says {man["n"]} items '
+                                 f'but {len(have)} are present or their hash differs')
+        self._verified = True
+
     def add_items(self, items):
-        """Write the item list, write-once and idempotent.  `items` is a dict
-        {id: payload} or an iterable of (id, payload).  An id that already
-        exists with the same payload is left alone; with a different payload
-        the call raises ItemConflict BEFORE writing anything.  A payload over
-        MAX_PAYLOAD_BYTES raises PayloadTooLarge.  Returns
-        {'written': n, 'same': n}."""
+        """Write the whole item list, then its manifest.  `items` is a dict
+        {id: payload} or an iterable of (id, payload), ALL the items of the
+        list: the manifest (item count and sha256 over the sorted ids and
+        payloads) is written last and says "the list is complete".  Until it
+        exists, claim and status raise ListIncomplete.
+
+        Idempotent: after a crash midway, call again with the same items; the
+        missing ones are written and the manifest follows.  A complete list
+        called again with exactly its items does nothing.  With a manifest
+        present, extra, missing or changed items raise ListComplete; without
+        one, an id with a different payload raises ItemConflict, and so does an
+        item in the table that is not in the list given (nothing is written
+        in either case).  A payload over MAX_PAYLOAD_BYTES raises
+        PayloadTooLarge.  Returns {'written': n, 'same': n}."""
         pairs = list(items.items()) if isinstance(items, dict) else list(items)
+        if not pairs:
+            raise ValueError('an empty item list is not a list')
         bodies, seen = {}, set()
         for item_id, payload in pairs:
             check_id('item id', item_id)
@@ -271,8 +357,21 @@ class WorkList:
                 raise PayloadTooLarge(f'item {item_id}: payload is {len(enc)} bytes '
                                       f'(limit {MAX_PAYLOAD_BYTES}); nothing was written')
             bodies[item_id] = (payload, _dumps({'id': item_id, 'payload': payload}))
+        given = {i: bodies[i][0] for i in bodies}
+        want = {'v': 1, 'n': len(given), 'sha256': digest_of(given)}
+        man = self._read_manifest()
+        if man is not None:
+            if (man['n'], man['sha256']) != (want['n'], want['sha256']):
+                raise ListComplete(f'list {self.list_id} is complete with {man["n"]} items; '
+                                   f'the {want["n"]} items given differ from it; nothing written')
+            self._bump('items_same', len(given))
+            return {'written': 0, 'same': len(given)}
         have = self.items(refresh=True)
-        for item_id, (payload, _) in bodies.items():
+        extra = sorted(set(have) - set(given))
+        if extra:
+            raise ItemConflict(f'the table holds items that are not in the list given: '
+                               f'{extra[:5]}; nothing written')
+        for item_id, payload in given.items():
             if item_id in have and _dumps(have[item_id]) != _dumps(payload):
                 raise ItemConflict(f'item {item_id} exists with a different payload')
         written = same = 0
@@ -290,7 +389,16 @@ class WorkList:
                 same += 1
         self._bump('items_written', written)
         self._bump('items_same', same)
+        r = self._put_once(self._name('manifest', 'list'), _dumps(want))
+        if r == 'written':
+            self._bump('manifests_written')
+        else:
+            man = self._read_manifest()
+            if (man['n'], man['sha256']) != (want['n'], want['sha256']):
+                raise ListComplete(f'list {self.list_id}: another manifest was written first '
+                                   f'and differs from this one')
         self.items(refresh=True)
+        self._verified = True          # we just wrote the items and the manifest that describes them
         return {'written': written, 'same': same}
 
     # ---- claim -------------------------------------------------------------
@@ -300,8 +408,9 @@ class WorkList:
         when another lease is live or the item has a result, or (None, 'done')
         when the item had a result the seal did not show (now sealed)."""
         check_id('item id', item_id)
+        self._verify()
         pk, sk = self._key('lease', item_id)
-        now = self.now_ms()
+        now, mono = self.now_ms(), self.mono()
         exp = now + self.lease_ms
         nonce = '%016x' % self.rng.getrandbits(64)
         kw = {'Key': {'pk': {'S': pk}, 'sk': {'S': sk}},
@@ -319,6 +428,14 @@ class WorkList:
         for _ in range(self.store.retries):
             st, r = self._ddb('update_item', False, **kw)
             if st == 'exists':
+                # botocore resends a call whose reply was lost; if the first send
+                # landed, the resend fails the condition against our own write.
+                # So after an SDK retry, look: is the lease ours (same nonce)?
+                if self._sdk_retried(r):
+                    row = self._get_lease_row(item_id)
+                    if row and row['owner'] == self.owner and row['nonce'] == nonce:
+                        attempt = row['attempt']
+                        break
                 self._bump('claims_lost')
                 return None, 'held'
             if st == 'ok':
@@ -338,7 +455,7 @@ class WorkList:
             self._seal(item_id)
             self._bump('healed')
             return None, 'done'
-        lease = Lease(self.list_id, item_id, self.owner, attempt, nonce, exp, now)
+        lease = Lease(self.list_id, item_id, self.owner, attempt, nonce, exp, now, mono)
         self._bump('claims_won')
         if attempt > 1:
             self._bump('takeovers')
@@ -351,15 +468,19 @@ class WorkList:
         return self.try_claim(item_id)[0]
 
     # ---- renew / release ---------------------------------------------------
-    def _lease_update(self, lease, expr_values, set_expr):
+    def _lease_update(self, lease, set_expr, expr_values, extra_names=None):
+        """update_item on our own lease: only while still the owner with the
+        same attempt and not sealed.  True if it applied."""
         pk, sk = self._key('lease', lease.item_id)
         vals = {':o': {'S': lease.owner}, ':a': {'N': str(lease.attempt)}}
         vals.update(expr_values)
+        names = {'#o': 'o', '#a': 'a', '#x': 'x', '#f': 'f'}
+        names.update(extra_names or {})
         st, _ = self._ddb('update_item', True,
                           Key={'pk': {'S': pk}, 'sk': {'S': sk}},
                           UpdateExpression=set_expr,
                           ConditionExpression='#o = :o AND #a = :a AND attribute_not_exists(#f)',
-                          ExpressionAttributeNames={'#o': 'o', '#a': 'a', '#x': 'x', '#f': 'f'},
+                          ExpressionAttributeNames=names,
                           ExpressionAttributeValues=vals)
         return st == 'ok'
 
@@ -370,20 +491,28 @@ class WorkList:
         and lease.lost is set.  A call that cannot be answered raises
         S3Transient; the caller then treats the lease as unconfirmed (see
         trusted())."""
-        now = self.now_ms()
+        now, mono = self.now_ms(), self.mono()
         exp = now + self.lease_ms
-        if self._lease_update(lease, {':x': {'N': str(exp)}}, 'SET #x = :x'):
-            lease.expires_ms, lease.confirmed_ms = exp, now
+        if self._lease_update(lease, 'SET #x = :x', {':x': {'N': str(exp)}}):
+            lease.expires_ms, lease.confirmed_ms, lease.confirmed_mono = exp, now, mono
             self._bump('renewals')
             return True
         lease.lost = True
         self._bump('lost_leases')
         return False
 
-    def release(self, lease):
+    def release(self, lease, failed=False):
         """Give the item back now (expiry 0), e.g. on a clean stop.  Only if
-        still the owner with the same attempt.  True if released."""
-        if self._lease_update(lease, {':x': {'N': '0'}}, 'SET #x = :x'):
+        still the owner with the same attempt.  True if released.  failed=True
+        also adds 1 to the item's failure count `e`, which is kept apart from
+        the attempt number (the attempt grows at every claim, failed or not)."""
+        if failed:
+            ok = self._lease_update(lease, 'SET #x = :x, #e = if_not_exists(#e, :z) + :one',
+                                    {':x': {'N': '0'}, ':z': {'N': '0'}, ':one': {'N': '1'}},
+                                    {'#e': 'e'})
+        else:
+            ok = self._lease_update(lease, 'SET #x = :x', {':x': {'N': '0'}})
+        if ok:
             lease.expires_ms = 0
             self._bump('releases')
             return True
@@ -393,28 +522,45 @@ class WorkList:
     def due(self, lease):
         """True when a renewal is due (a third of the lease has passed since
         the last confirmed one)."""
-        return self.now_ms() - lease.confirmed_ms >= self.lease_ms / 3
+        return (self.mono() - lease.confirmed_mono) * 1000 >= self.lease_ms / 3
 
     def trusted(self, lease):
         """False once the last confirmed renewal is older than two thirds of
         the lease, or the lease is known lost: stop working then, because
-        another node may take the item soon (as s3_queue.py does)."""
+        another node may take the item soon (as s3_queue.py does).  Measured
+        on the monotonic clock: a step of the wall clock changes nothing."""
         return (not lease.lost
-                and self.now_ms() - lease.confirmed_ms < self.lease_ms * 2 / 3)
+                and (self.mono() - lease.confirmed_mono) * 1000 < self.lease_ms * 2 / 3)
 
     # ---- finish ------------------------------------------------------------
-    def finish(self, lease, result, program=None):
-        """Write the result of the item, write-once: 'written' when this call
+    def finish(self, lease, result, program=None, *, complete):
+        """Say the work on this item has ended.  `complete` is required: True
+        only if the result is the whole answer for the item (the program ended
+        normally AND says it covered everything: no time cap, no early stop).
+
+        complete=True: write the result, write-once: 'written' when this call
         made it the result, 'exists' when another result was there first (the
-        first result stands).  The record carries item, owner, attempt, the
-        finish time and `program` (caller's dict, e.g. commit and binary
-        sha256), plus `result` (any JSON; keep it small, or put a pointer
-        {"uri", "bytes", "sha256"} to a file kept elsewhere).  Does not check
-        that the lease is still held: a stale owner's result is accepted if it
-        is first, and its attempt number shows in the record.  Raises
-        ItemTooLarge (nothing written) when the record does not fit one item."""
+        first result stands), then seal the lease.  The record carries item,
+        owner, attempt, complete, the finish time and `program` (caller's dict,
+        e.g. commit and binary sha256), plus `result` (any JSON; keep it small,
+        or put a pointer {"uri", "bytes", "sha256"} to a file kept elsewhere).
+        Does not check that the lease is still held: a stale owner's result is
+        accepted if it is first, and its attempt shows in the record.  Raises
+        ItemTooLarge (nothing written) when the record does not fit one item.
+        A throttled write raises S3Transient after about 3 s; the runner must
+        keep its result and call finish again.
+
+        complete=False: nothing is written and the item is NOT done.  The lease
+        is given back and the item's failure count goes up (release(failed=
+        True)), so the item can be claimed again.  Returns 'incomplete'."""
+        if not isinstance(complete, bool):
+            raise ValueError('finish needs complete=True or complete=False')
+        if not complete:
+            self.release(lease, failed=True)
+            self._bump('finish_incomplete')
+            return 'incomplete'
         rec = {'v': 1, 'list': self.list_id, 'item': lease.item_id,
-               'owner': lease.owner, 'attempt': lease.attempt,
+               'owner': lease.owner, 'attempt': lease.attempt, 'complete': True,
                'finished_ms': self.now_ms(), 'program': program, 'result': result}
         out = self._put_once(self._name('done', lease.item_id), _dumps(rec))
         self._bump('finish_' + out)
@@ -422,21 +568,29 @@ class WorkList:
         return out
 
     def _seal(self, item_id):
-        """Mark the lease record done so no one claims it.  Best effort: if it
-        cannot be done now the item is still correct (the done record rules),
-        and the next claim heals it."""
+        """Mark the lease record done so no one claims it.  Best effort for
+        trouble that may pass (throttling, timeouts): the item is still
+        correct, the done record rules, and the next claim heals it.  A
+        permanent error (access denied, no table) is raised: the result is
+        already written, but the caller must hear that sealing is broken."""
         pk, sk = self._key('lease', item_id)
         try:
-            self._ddb('update_item', True, Key={'pk': {'S': pk}, 'sk': {'S': sk}},
-                      UpdateExpression='SET #f = :t', ConditionExpression='attribute_exists(#a)',
-                      ExpressionAttributeNames={'#a': 'a', '#f': 'f'},
-                      ExpressionAttributeValues={':t': {'N': str(self.now_ms())}})
-            self._bump('seals')
+            st, _ = self._ddb('update_item', True, Key={'pk': {'S': pk}, 'sk': {'S': sk}},
+                              UpdateExpression='SET #f = :t',
+                              ConditionExpression='attribute_exists(#a)',
+                              ExpressionAttributeNames={'#a': 'a', '#f': 'f'},
+                              ExpressionAttributeValues={':t': {'N': str(self.now_ms())}})
+        except DynamoPermanent:
+            raise
         except S3Transient:
             self._bump('seal_failed')
+            return
+        if st == 'ok':
+            self._bump('seals')
 
     # ---- status and scanning ----------------------------------------------
     def _states(self, deep=False):
+        self._verify()
         items = self.items()
         leases = {it['sk']['S'][len('lease/'):]: self._lease_row(it)
                   for it in self._query('lease')}
@@ -451,13 +605,14 @@ class WorkList:
             if item_id in done or (row and row['sealed']):
                 out[item_id] = ItemState(item_id, 'done', row and row['owner'],
                                          row['attempt'] if row else 0,
-                                         row and row['expires_ms'], bool(row and row['sealed']))
+                                         row and row['expires_ms'], bool(row and row['sealed']),
+                                         row['failures'] if row else 0)
             elif row is None:
                 out[item_id] = ItemState(item_id, 'open')
             else:
                 st = 'expired' if row['expires_ms'] < cut else 'leased'
                 out[item_id] = ItemState(item_id, st, row['owner'], row['attempt'],
-                                         row['expires_ms'])
+                                         row['expires_ms'], failures=row['failures'])
         return out
 
     def status(self, deep=False):
@@ -477,10 +632,14 @@ class WorkList:
         return [i for i, s in self._states().items() if s.state in ('open', 'expired')]
 
     def claim_next(self):
-        """Scan once for a claimable item and take it: open items first, then
+        """Scan for a claimable item and take it: open items first, then
         expired leases, each list starting at a random place so that many
-        workers do not all try the same first item.  Returns a Lease (with
+        workers do not all try the same first item.  After
+        _LOSSES_BEFORE_RESCAN lost claims in a row the scan is redone, because
+        the snapshot is stale (a lost claim costs a write unit, a rescan about
+        4 read units), at most _MAX_PASSES times.  Returns a Lease (with
         .payload set) or None when nothing is claimable right now."""
+        self._verify()
         for _ in range(_MAX_PASSES):
             states = self._states()
             payloads = self.items()
@@ -492,12 +651,16 @@ class WorkList:
                     cand += ids[k:] + ids[:k]
             if not cand:
                 return None
+            lost = 0
             for item_id in cand:
                 lease = self.claim(item_id)
                 if lease:
                     lease.payload = payloads.get(item_id)
                     return lease
-            # every candidate was taken by someone else meanwhile: look again
+                lost += 1
+                if lost >= _LOSSES_BEFORE_RESCAN:
+                    break
+            # the snapshot is stale: look again
         return None
 
     def iter_claim(self):
@@ -517,21 +680,29 @@ class WorkList:
         return None if body is None else json.loads(body)
 
     def audit(self):
-        """One row per item that has a result: who wrote it, with which
-        attempt, and whether a later attempt existed (`superseded`: the owner
-        who won the write had already lost its lease).  Reads every result
-        body, so it costs about the total size of the results in read units
-        divided by 4 KB."""
+        """{'rows': [...], 'gaps': [...]}.  One row per item that has a result:
+        who wrote it, with which attempt, whether a later attempt existed
+        (`superseded`: the owner who won the write had already lost its lease),
+        `complete`, `program`, and whether the lease is sealed.  `gaps` lists
+        the ids that are NOT a finished answer: no result at all, or a result
+        whose `complete` is not true (a record written by someone else's code).
+        Reads every result body, so it costs about the total result size
+        divided by 4 KB in read units."""
+        self._verify()
         leases = {it['sk']['S'][len('lease/'):]: self._lease_row(it)
                   for it in self._query('lease')}
-        rows = []
+        rows, gaps = [], []
         for item_id in sorted(self.items()):
             rec = self.read_result(item_id)
             if rec is None:
+                gaps.append(item_id)
                 continue
             row = leases.get(item_id)
             last = row['attempt'] if row else rec['attempt']
             rows.append({'item': item_id, 'owner': rec['owner'], 'attempt': rec['attempt'],
                          'last_attempt': last, 'superseded': rec['attempt'] < last,
+                         'complete': rec.get('complete') is True,
                          'program': rec.get('program'), 'sealed': bool(row and row['sealed'])})
-        return rows
+            if rec.get('complete') is not True:
+                gaps.append(item_id)
+        return {'rows': rows, 'gaps': sorted(gaps)}
