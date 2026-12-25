@@ -267,14 +267,15 @@ class WorkList:
         self.date_parser = date_parser or parse_http_date
         self.results = results
         self._samples = collections.deque(maxlen=SKEW_WINDOW)   # (mono, lo, hi, wall - mono)
-        self._refresh_mono = None     # when the last stale-sample refresh was tried
+        self._refresh_mono = None     # when the last refresh that got NO sample was tried
+        self._refresh_lock = threading.Lock()   # one refresh at a time; the others wait for its answer
         if not isinstance(store.ddb, _Tap):
             store.ddb = _Tap(store.ddb)
         store.ddb.add(self)
 
     # ---- clock skew ---------------------------------------------------------
     def _tap_before(self):
-        return self.clock()
+        return (self.clock(), self.mono())
 
     def _tap_after(self, sent, resp):
         """Take one clock sample from a response, if it has a usable Date
@@ -298,7 +299,9 @@ class WorkList:
                 return
             d = self.date_parser(raw)
             recv = self.clock()
-            if d is None or recv < sent:
+            sent, sent_mono = sent
+            # A step of the wall clock during the call makes its duration, and so the sample, meaningless.
+            if d is None or recv < sent or abs((recv - self.mono()) - (sent - sent_mono)) > SKEW_STEP_TOL_S:
                 raise ValueError('no usable time')
         except Exception:                                    # noqa: BLE001
             self._bump('skew_bad_samples')
@@ -395,19 +398,21 @@ class WorkList:
         st = self.skew_state()
         if self.skew_limit_s is None or st['status'] != 'unknown' or not st['samples']:
             return st
-        now = self.mono()
-        with self._lock:
+        with self._refresh_lock:             # a second thread waits here for the first one's answer,
+            st = self.skew_state()           # and does not pass as 'unknown' while that read is in flight
+            if st['status'] != 'unknown':
+                return st
+            now = self.mono()
             last = self._refresh_mono
             if last is not None and now - last < SKEW_REFRESH_MIN_S:
                 return st
-            self._refresh_mono = now
-        self._bump('skew_stale')
-        try:
-            return self.check_clock()
-        except BaseException:
-            with self._lock:                 # the read got no answer: the next call must try again,
-                self._refresh_mono = last    # not be waved through as 'unknown' by the rate limit
-            raise
+            self._bump('skew_stale')
+            st = self.check_clock()          # raises when the read gets no answer: nothing is recorded,
+            #                                  so the next call asks again
+            # Only a refresh that brought no sample arms the rate limit: after one that did, a
+            # step of the clock a moment later must be seen at once.
+            self._refresh_mono = now if st['status'] == 'unknown' else None
+            return st
 
     def _guard(self, what, count_unknown=True):
         """Raise ClockSkew if the clock is off.  When only old samples exist,

@@ -17,7 +17,7 @@ not used is a ValidationException.
 
 Run:  python -m unittest cluster.test_work_list -v
 """
-import json, math, os, re, sys, threading, unittest
+import json, math, os, re, sys, threading, time, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import work_list as wl  # noqa: E402
@@ -2120,6 +2120,76 @@ class SecondReview(unittest.TestCase):
         self.assertIsNotNone(lease, why)                        # not "held" by ourselves
         self.assertEqual((lease.attempt, why), (1, 'won'))
         self.assertEqual(w.counters['claims_won'], 1)
+
+    def test_a_second_thread_does_not_pass_while_the_first_ones_refresh_is_in_flight(self):
+        w, f, clock = make(3)
+        ca = Clock(clock.t + 3600)                              # A: an hour fast
+        f.attach_clock(ca, 3600.0)
+        a = WorkList(w.store, LIST, 'n2/w1', clock=ca, mono=ca.mono)
+        self.assertEqual(a.check_clock()['status'], 'skewed')
+        a._verify()
+        clock.t += 301
+        ca.t += 301                                             # every sample is too old
+        entered, gate = threading.Event(), threading.Event()
+        orig = f.get_item
+        first = []
+
+        def slow_get(*args, **kw):
+            if not first:
+                first.append(1)
+                entered.set()
+                gate.wait(10)                                   # the refresh read is in flight
+            return orig(*args, **kw)
+        f.get_item = slow_get
+        out = {}
+
+        def run(name, item):
+            try:
+                out[name] = a.try_claim(item)
+            except Exception as exc:                            # noqa: BLE001
+                out[name] = exc
+        t1 = threading.Thread(target=run, args=('t1', 'i000'))
+        t1.start()
+        self.assertTrue(entered.wait(5))
+        t2 = threading.Thread(target=run, args=('t2', 'i001'))
+        t2.start()
+        time.sleep(0.3)                                         # t2 reaches the guard while t1's read is in flight
+        gate.set()
+        t1.join(10)
+        t2.join(10)
+        self.assertIsInstance(out['t1'], wl.ClockSkew)
+        self.assertIsInstance(out['t2'], wl.ClockSkew)          # not waved through as 'unknown'
+        self.assertEqual(a.counters['claims_won'], 0)
+
+    def test_a_step_right_after_a_good_refresh_is_seen_at_once(self):
+        w, f, clock = make(2)
+        f.attach_clock(clock, 0.0)
+        self.assertEqual(w.check_clock()['status'], 'ok')
+        clock.t += 301                                          # the sample is too old: the next call refreshes
+        lease, _ = w.try_claim('i000')
+        self.assertIsNotNone(lease)
+        self.assertEqual(w.counters['skew_stale'], 1)
+        clock.jump_wall(3600)                                   # then the clock is stepped, a second later
+        f.theta = 3600.0
+        clock.t += 1
+        updates = len(f.updates)
+        with self.assertRaises(wl.ClockSkew):
+            w.try_claim('i001')
+        self.assertEqual(len(f.updates), updates)
+
+    def test_a_step_during_a_call_gives_no_sample(self):
+        w, f, clock = make(2)
+        f.attach_clock(clock, 0.0)
+        orig = f.get_item
+
+        def stepping(*args, **kw):
+            clock.jump_wall(100)                                # the wall clock is stepped in the middle of the call
+            f.theta = 100.0
+            return orig(*args, **kw)
+        f.get_item = stepping
+        st = w.check_clock()
+        self.assertEqual((st['status'], st['samples']), ('unknown', 0))
+        self.assertGreaterEqual(w.counters['skew_bad_samples'], 1)
 
     def test_finish_called_again_after_it_landed_is_still_written(self):
         w, f, clock = make(1)

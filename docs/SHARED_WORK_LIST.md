@@ -315,7 +315,11 @@ The user decided on 2026-12-25 that the start fails closed (open question 11).
 A step of the wall clock (an NTP step, a resume from suspend) moves the wall clock against the monotonic one.
 A sample taken before a step of more than 2 seconds is not used, so the state is `unknown` and the next guarded call asks again.
 
-A refresh that gets no answer (a read that times out) is not counted as tried: the next call asks again at once, and is not waved through by the 5 second rate limit.
+
+* Only one refresh runs at a time; a second thread waits for its answer instead of passing as `unknown`.
+* A refresh that gets no answer (a read that times out) is not counted as tried: the next call asks again at once.
+* Only a refresh that brought no sample at all (no `Date` header) arms the 5 second rate limit; after one that did, a step of the clock is seen at once.
+* A sample whose call saw a step of the wall clock is thrown away (`skew_bad_samples`).
 
 Only the start is fail-closed: a node that has had samples and later gets none is still counted and allowed (`skew_unknown`), after the refresh described above.
 
