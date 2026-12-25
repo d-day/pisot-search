@@ -259,6 +259,24 @@ These are unrefereed results, not inputs to the search.
   The write-up calls it an experiment, but commit `e54d1da` put the cut into `enum_q`.\
   It is now item 11 in section A.
 
+### C.1 Degree-16 extension of the D(1) = 16 proof: the degree-9 conditions
+
+- **Purpose:** today P₁ is proved unique at degree 16 only among units (constant term ±1); non-units at degree 16 are not covered. The proof of D(1) = 16 in [trace-minus-1-proof/pisot-minimum.pdf](trace-minus-1-proof/pisot-minimum.pdf) pads P to degree 17, which works only for degree d ≤ 15. Padding to degree 19 instead would cover every negative trace at d ≤ 17, units and non-units together. The paper's octics a, b become nonics (degree 9). The conditions below are the degree-9 versions of the paper's Lemma 1 and Proposition 1. They need checking before any enumeration built on them counts.
+- **Setup:** P is the minimal polynomial of a Pisot number θ, with degree d ≤ 17 and trace −k, k ≥ 1, so P = x^d + k x^(d−1) + ⋯. Let F = x^(19−d) P, F\* = x^19 F(1/x) = x^d P(1/x), A = F − F\* and B = F + F\*. Then A(1) = 0 and B(−1) = 0, and with t = 2 + x + 1/x, A = (x − 1) x⁹ a(t) and B = (x + 1) x⁹ b(t) for monic a, b ∈ ℤ[t] of degree 9.
+- **Claims to check:**
+  1. **Root sums:** S_a = 17 − k and S_b = 19 − k. This uses d ≤ 17, so that F\* does not reach x¹⁸ and A, B both begin x¹⁹ + k x¹⁸.
+  2. **Parity and coprimality:** a ≡ b (mod 2) coefficientwise, and gcd(a, b) = 1. The paper's proofs carry over unchanged.
+  3. **Winding and order:** F has 18 zeros inside the unit disc (19 − d at 0, d − 1 conjugates) and F\* has one (1/θ), so F/F\* winds 17 times. With G(ϑ) = e^(−19iϑ/2) F(e^(iϑ)), Re G = cos(ϑ/2) b(2 + 2cos ϑ) and Im G = sin(ϑ/2) a(2 + 2cos ϑ). The argument runs from π to π + 17π/2, and the levels L_j = π + jπ/2 for j = 1, …, 16 give 0 < a₁ < b₁ < a₂ < ⋯ < a₈ < b₈ < 4, all simple.
+  4. **Ninth roots:** B(1) = 2b(4) = 2P(1), so b(4) = P(1) < 0 and b₉ > 4. A(−1) = 2F(−1) = 2a(0), so a(0) = F(−1) < 0. Unlike the octic case, where a(0) > 0, this sign now says a₉ > 0. Parity then places a₉ > b₈. There is no bound on a₉, which may lie on either side of 4.
+  5. **Range:** a(0) is a nonzero integer, so AM–GM gives S_a ≥ 9. Hence 9 ≤ S_a ≤ 16, that is 1 ≤ k ≤ 8.
+- **Consequence:** a lies in 𝒜_(S_a), the monic integer nonics with root sum S_a, nine distinct positive real roots and at least eight below 4. b lies in ℬ_(S_a+2), defined the same way but with exactly eight roots below 4 and b(4) < 0. A pair determines P, since F = (A + B)/2. So if the paper's three exclusion tests leave only P₁'s pair, P₁ is the only Pisot number of negative trace with degree ≤ 17.
+- **Evidence so far (2026-12-22, Claude, laptop benchmark):**
+  - **Lists:** a degree-generic copy of `enum.c` and `filt.py` reproduces the paper's degree-8 output byte for byte, its lists (10, 227, 2792, 25338) and its pair counts (722, 82,315). At degree 9, 𝒜_S is empty for S ≤ 14, |𝒜₁₅| = 36, |𝒜₁₆| = 850, |ℬ₁₇| = 12,147 and |ℬ₁₈| = 124,365. That leaves 832,197 parity-matched pairs (6,167 at S_a = 15 and 826,030 at S_a = 16). The enumeration took about 3.8 core-hours.
+  - **Witness:** P₁ gives a = t⁹ − 16t⁸ + 104t⁷ − 356t⁶ + 696t⁵ − 789t⁴ + 503t³ − 166t² + 24t − 1 and b = t⁹ − 18t⁸ + 134t⁷ − 534t⁶ + 1232t⁵ − 1663t⁴ + 1267t³ − 500t² + 88t − 5. These match claims 1 and 4 (S_a = 16, S_b = 18, a(0) = F(−1) = −1, b(4) = P(1) = −37), satisfy a ≡ b (mod 2), and both appear in the enumerated lists.
+- **Run done (2026-12-22):** the pair tests (exact gcd, certified root order, certified unit-circle count of P) ran on the 832,197 pairs: 779,073 have a common factor, 46,955 have a bad root order, 2 survive, 0 undecided, 0 errors. The survivors are P₁ and a degree-17 trace −1 Pisot unit (found by this run). Code, lists and results: `analysis/degree16-extension/` (arrives in [PR #122](https://github.com/d-day/pisot-search/pull/122)). Conditions and code are still unreviewed.
+- **Note:** derived by Claude. A reviewer from another model is wanted.
+- **Status:** not reviewed.
+
 ## Review log
 
 This records each review and what it found.
