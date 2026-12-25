@@ -5,6 +5,8 @@
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import unittest
 
@@ -121,10 +123,12 @@ class ExclusionLibrary(unittest.TestCase):
         self.assertEqual(unlisted, {'exact-tree-prunes', 'leaf-factored', 'parity-b0', 'stage2-filters', 'lll-certifier'})
         self.assertEqual(on, listed | unlisted)       # everything not on the review list is on, and nothing else is
 
-    def test_the_dashboard_links_to_the_explorer_twice(self):
+    def test_the_dashboard_links_to_the_explorer_from_the_heat_map_box_only(self):
+        # The header's "Exclusions" tab was removed on purpose; the heat-map box keeps the one link.
         with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
             html = f.read()
-        self.assertEqual(html.count('href="exclusion_library.html"'), 2)
+        self.assertEqual(html.count('href="exclusion_library.html"'), 1)
+        self.assertRegex(html, r'class="heat-hint" href="exclusion_library.html"')
         self.assertTrue(os.path.exists(os.path.join(REPO, 'docs', 'exclusion_library.html')))
 
 
@@ -163,6 +167,128 @@ class ExclusionLibrary(unittest.TestCase):
         for stage, data in snap['stages'].items():
             self.assertRegex(data['tip'], r'^[0-9a-f]{40}$')
             self.assertTrue(data['files'], stage)
+
+
+class IntroPage(unittest.TestCase):
+    """docs/intro.html, the visual introduction the dashboard links to."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(REPO, 'docs', 'intro.html'), encoding='utf-8') as f:
+            cls.html = f.read()
+        cls.story = lib.story()
+
+    def test_the_dashboard_links_to_it_from_the_header_button_and_the_callout(self):
+        with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
+            self.assertEqual(f.read().count('href="intro.html"'), 2)
+
+    def test_the_page_carries_the_library_and_the_story_it_was_built_from(self):
+        self.assertNotIn('/*__', self.html)
+        self.assertIn(json.dumps(self.story, ensure_ascii=False).replace('</', '<\\/'), self.html)
+        self.assertIn(json.dumps(lib.build()['timeline'], ensure_ascii=False), self.html)
+
+    def test_story_numbers_are_the_dashboards(self):
+        rows = self.story['today']
+        self.assertEqual(sorted(rows), ['12', '13', '14', '15', '16', '17'])
+        for t, (lo, hi) in rows.items():
+            self.assertLess(lo, hi, t)
+        # each row costs more than the one above it, as the page says
+        mids = [sum(rows[str(t)]) for t in range(12, 18)]
+        self.assertEqual(mids, sorted(mids))
+        self.assertEqual([d for _, d in self.story['degrees']], [16, 38, 72, 122, 188])
+        self.assertEqual(self.story['d_max'], lib.D_MAX)
+        self.assertGreater(self.story['speed_mnps'], 0)
+        self.assertGreater(self.story['burn_usd_h'], 0)
+
+    def test_the_root_caps_scale_the_t14_to_t17_rows(self):
+        """The dashboard multiplies those rows by ROOT_CAP_KEEP; the story must do the same."""
+        with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
+            page = f.read()
+        raw = {int(t): float(a) for t, a in re.findall(r'rootKept\((\d+), ([\d.]+e\d+), 0\)', page)}
+        keep = {int(t): float(a) for t, a, _ in re.findall(r'(\d+): \[([\d.]+), ([\d.]+)\]',
+                                                          re.search(r'const ROOT_CAP_KEEP = \{(.*?)\};', page, re.S).group(1))}
+        self.assertEqual(sorted(raw), [14, 15, 16, 17])
+        for t, nodes in raw.items():
+            self.assertAlmostEqual(self.story['today'][str(t)][0] / (nodes * keep[t]), 1.0, places=9)
+
+    def test_the_roots_on_step_one_are_the_pisot_polynomials_own(self):
+        roots = self.story['roots']
+        self.assertEqual(sorted(roots), ['1', '2'])
+        for k, degree, beta in ((1, 16, 2.015560586), (2, 38, 3.001386943)):
+            r = roots[str(k)]
+            self.assertEqual((r['degree'], len(r['roots'])), (degree, degree))
+            self.assertAlmostEqual(r['beta'], beta, places=8)
+            self.assertLess(r['inner_max'], 1)
+            outside = [z for z in r['roots'] if (z[0] ** 2 + z[1] ** 2) ** 0.5 > 1]
+            self.assertEqual(len(outside), 1)
+            self.assertAlmostEqual(sum(z[0] for z in r['roots']), -k, delta=1e-3)  # roots are stored to 5 decimals
+
+    def test_every_exclusion_has_a_model_and_a_plain_line(self):
+        ids = [e['id'] for e in lib.build()['events']]
+        for name in ('WHO', 'SIMPLE'):
+            block = re.search(r'const %s = \{(.*?)\n\};' % name, self.html, re.S).group(1)
+            self.assertEqual(re.findall(r"^  '([\w-]+)':", block, re.M), ids, name)
+
+    def test_the_tour_has_seven_steps_and_no_wall_step(self):
+        steps = re.search(r'const STEPS = \[(.*?)\n\];', self.html, re.S).group(1)
+        self.assertEqual(len(re.findall(r"\{ name: '", steps)), 7)
+        self.assertNotIn('pWall', self.html)
+        self.assertIn('pDetail', self.html)
+        self.assertIn('pWhy', self.html)
+
+    def test_it_says_the_conjecture_is_a_persons_not_an_ais(self):
+        self.assertIn('a person and not an AI', self.html)
+        self.assertIn("<code>D(2) = 38</code> is the author's conjecture", self.html)
+
+    def test_the_pisot_examples_on_step_one_are_pisot(self):
+        """Each example's big root is the one root outside the circle, and the powers of phi land on whole numbers."""
+        polys = {'Silver ratio': [1, -2, -1], 'Tribonacci number': [1, -1, -1, -1], 'Plastic number': [1, 0, -1, -1]}
+        shown = re.findall(r"\{ name: '([^']+)', poly: '[^']+', big: ([\d.]+)", self.html)
+        self.assertEqual(sorted(n for n, _ in shown), sorted(polys))
+        for name, big in shown:
+            roots = lib.poly_roots(polys[name])
+            outside = [z for z in roots if abs(z) > 1]
+            self.assertEqual(len(outside), 1, name)
+            self.assertAlmostEqual(outside[0].real, float(big), places=4, msg=name)
+        phi = (1 + 5 ** 0.5) / 2
+        for n, lucas in ((5, 11), (10, 123), (20, 15127)):
+            self.assertAlmostEqual(phi ** n + (1 - phi) ** n, lucas, places=6)
+        self.assertEqual(len(lib.poly_roots([1, -1, -1])), 2)
+
+    def test_the_montage_is_one_box_with_a_collection_and_next_starts_the_search(self):
+        self.assertIn('id="mDex"', self.html)
+        self.assertEqual(self.html.count('class="mbox"'), 1)
+        self.assertNotIn('latest, found by', self.html)
+        self.assertIn('Next (start the search)', self.html)
+        # the collection has one slot for each model the page names
+        models = re.search(r'const MODELS = \{(.*?)\n\};', self.html, re.S).group(1)
+        who = re.search(r'const WHO = \{(.*?)\n\};', self.html, re.S).group(1)
+        self.assertEqual(sorted(set(re.findall(r"m: '(\w+)'", who))), sorted(re.findall(r'^  (\w+): \{ name', models, re.M)))
+
+    def test_the_grid_step_draws_the_l1_column_with_the_known_example_marked(self):
+        self.assertIn('showL1: true', self.html)
+        self.assertIn('star38', self.html)
+        # the marked square is the one whose degree is 38 in the last row: degree = 2t + delta + (3 if A else 2)
+        t = self.story['degrees'][1][1]
+        self.assertEqual(t, 38)
+        self.assertEqual([q for q in ('A0', 'A1', 'B0', 'B1') if 2 * 17 + int(q[1]) + (3 if q[0] == 'A' else 2) == 38], ['A1'])
+
+    def test_it_makes_no_requests_beyond_its_own_folder(self):
+        self.assertEqual(re.findall(r'fetch\(([^,)]*)', self.html), ["'certified_rows.json'"])
+        self.assertNotRegex(self.html, r'(src|href)="(?!#)(https?:)?//(?!github\.com/d-day/)')
+        self.assertNotIn('XMLHttpRequest', self.html)
+        self.assertNotIn('localStorage', self.html)
+
+    def test_it_keeps_the_claim_levels_the_readme_keeps(self):
+        for needle in ('not yet refereed', 'draft', 'conjecture', 'second reviewer', 'not a measurement', 'units'):
+            self.assertIn(needle, self.html)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_its_script_parses(self):
+        script = re.search(r'<script>([\s\S]*?)</script>', self.html).group(1)
+        r = subprocess.run(['node', '--input-type=commonjs', '-e', 'new Function(require("fs").readFileSync(0, "utf8"))'],
+                           input=script.encode(), capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stderr.decode()[-800:])
 
 
 if __name__ == '__main__':
