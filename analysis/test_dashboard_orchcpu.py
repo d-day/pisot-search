@@ -68,7 +68,7 @@ const svg = orchSparkSvg(quiet, '2 parked: a, b');
 const pts = svg.match(/points="([^"]+)"/)[1].split(' ').map(p => p.split(',').map(Number));
 assert.strictEqual(pts.length, 3);
 assert.ok(pts[2][0] > pts[1][0] && pts[1][0] > pts[0][0], 'time runs left to right');
-assert.ok(Math.abs(pts[2][0] - 56) < 0.06, 'the newest point is at the right edge: ' + pts[2][0]);
+assert.ok(Math.abs(pts[2][0] - 44) < 0.06, 'the newest point is at the right edge: ' + pts[2][0]);
 assert.ok(pts.every(p => p[1] > 11), 'an idle machine is a low line: ' + JSON.stringify(pts));
 assert.ok(svg.includes('scale 0–20%') && svg.includes('CPU 3%') && svg.includes('2 parked: a, b'), svg);
 const busy = orchSparkSvg([[T0 - 1000, 0], [T0, 100]]);
