@@ -63,7 +63,7 @@ def test_local_node():
         assert page == same, name
     assert all(just_done['local'].values()), 'stays for the 30 s its finished row does'
     # The sparkline legend always lists the PC; it reads off until a run is going on it.
-    assert without['leg'][-1] == 'local-pc off' and both['leg'][-1] == 'local-pc 50%', (without['leg'], both['leg'])
+    assert without['leg'][-1] == 'pc' and both['leg'][-1] == 'pc 50%', (without['leg'], both['leg'])
     assert 'a78bfa' not in without['spark'] and 'a78bfa' in both_nps['spark']
 
     # Live: its card, color, tag and test row.

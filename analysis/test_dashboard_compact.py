@@ -153,12 +153,14 @@ def test_idle_and_off():
     assert busy_cpu['cards']['gcp']['Idle'].startswith('⚙ unmanaged activity · ~'), busy_cpu['cards']['gcp']
     assert 'idle' not in busy_cpu['cards']['gcp']['Idle'], busy_cpu['cards']['gcp']
     # The sparkline legend lists every node of each provider switched on, by machine name; CPU is the default.
-    assert idle['leg'] == ['gcs-cent1 idle', 'aws-east1 off', 'aws-east2 off', 'aws-west2 off', 'local-pc off'], idle['leg']
-    assert busy_cpu['leg'][0] == 'gcs-cent1 72% · unmanaged', busy_cpu['leg']
-    assert busy_nodes['leg'][0] == 'gcs-cent1 90%', busy_nodes['leg']
+    # One tag per provider, then its nodes without the provider prefix; a node that is not live shows only its name (dimmed).
+    assert idle['leg'] == ['cent1 idle', 'east1', 'east2', 'west2', 'pc'], idle['leg']
+    assert idle['legTags'] == ['GCP', 'AWS', 'LOCAL'], idle['legTags']
+    assert busy_cpu['leg'][0] == 'cent1 72% · unmanaged', busy_cpu['leg']
+    assert busy_nodes['leg'][0] == 'cent1 90%', busy_nodes['leg']
     assert not off['cards']['gcp']['idleShown'] and off['cards']['gcp']['Elapsed'] == '2.00h', 'a stale feed is not burning now'
     assert not idle['cards']['aws']['idleShown'], 'no feed, no warning'
-    assert off['leg'][0] == 'gcs-cent1 off' and off['leg'][1] == 'aws-east1 off', off['leg']
+    assert off['leg'][0] == 'cent1' and off['leg'][1] == 'east1', off['leg']
     print('[ok] idle warning only when up with no work; session time in minutes; legend says off for a cluster that is down')
 
 

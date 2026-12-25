@@ -24,7 +24,7 @@ def test_static_wiring():
     assert 'const idle = act.kind === ' in HTML
     assert 'liveSvcs.filter(d => !(d.active_nodes > 0) && (unmanagedOf(d) || cpuBusyOf(d))).length' in HTML
     assert 'unmanaged: mergeUnmanaged(live.map(x => x.data))' in HTML
-    assert 'function sparkLegendText(n, pts) {' in HTML and "const none = um && !searching ? `${n.name} unmanaged · ${coresText(um)}`" in HTML
+    assert 'function sparkLegendText(n, pts) {' in HTML and "const none = um && !searching ? `${n.short} unmanaged · ${coresText(um)}`" in HTML
     assert "idle-warn.unmanaged" in HTML
     assert 'unmanaged activity' in HTML
     print('[ok] the page reads the feed\'s unmanaged field in every place that said idle')
