@@ -218,6 +218,58 @@ class Limits(unittest.TestCase):
         self.assertEqual(s['not_written'], 0)                         # items cut by the limit are not "failed"
         self.assertTrue(res['ok'])
 
+    def test_writes_with_a_lost_reply_count_as_spent_and_are_reported(self):
+        for plan in ('burst:200', 'rate:5000:3'):
+            fake = UnitTable(rate=10 ** 6, burst=10 ** 6)
+            fake.put_script = ['lost'] * 100000                      # every write lands, every reply is lost
+            res, _, _ = plan_run(fake, plan, item_kb=2, max_units=50, workers=4)
+            self.assertLessEqual(fake.charged, 50, plan)             # the limit holds although every reply is lost
+            self.assertGreater(fake.charged, 0, plan)
+            self.assertEqual(res['uncertain_units'], fake.charged, plan)   # and the result says what may have landed
+            self.assertEqual(res['total_units_at_most'], fake.charged, plan)
+            self.assertFalse(res['ok'], plan)                        # not a clean run
+
+    def test_a_failing_progress_file_stops_the_writers(self):
+        fake = UnitTable(rate=10 ** 6, burst=10 ** 6)
+        st, _ = store(fake, namespace='soak/r1')
+        calls = []
+
+        def progress(row):
+            calls.append(row)
+            if len(calls) == 2:
+                raise OSError('disk full')
+        before = threading.active_count()
+        t0 = time.monotonic()
+        with self.assertRaises(OSError):
+            ds.run_plan(st, 'r1', ds.parse_plan('rate:300:30'), 1, 4, 10 ** 9, 60, 0.2, progress=progress)
+        self.assertLess(time.monotonic() - t0, 5)                    # the writers were told to stop, not left for 30 s
+        n = len(fake.puts)
+        time.sleep(0.5)
+        self.assertEqual(len(fake.puts), n)                          # nobody writes on after the crash
+        self.assertEqual(threading.active_count(), before)           # and no writer thread is left
+
+    def test_a_stop_does_not_wait_for_a_long_pace(self):
+        fake = UnitTable(rate=10 ** 6, burst=10 ** 6)
+        st, _ = store(fake, namespace='soak/r1')
+        budget = ds.Budget(10 ** 9, 60, time.monotonic)
+        threading.Timer(0.4, budget.stop, args=('stop now',)).start()
+        t0 = time.monotonic()
+        res = ds.run_plan(st, 'r1', ds.parse_plan('rate:1:30'), 5, 4, 10 ** 9, 60, 10.0, budget=budget)
+        self.assertLess(time.monotonic() - t0, 4)                    # not 5 s per item, not a 10 s window
+        self.assertEqual(res['stopped'], 'stop now')
+
+    def test_a_burst_of_slow_writes_ends_at_the_time_limit(self):
+        class Slow(UnitTable):
+            def put_item(self, *a, **kw):
+                time.sleep(0.05)
+                return super().put_item(*a, **kw)
+        fake = Slow(rate=10 ** 6, burst=10 ** 6)
+        res, _, _ = plan_run(fake, 'burst:200', item_kb=1, max_seconds=0.4, workers=4)
+        s = res['stages'][0]
+        self.assertLess(len(fake.items), 100)                        # 200 would take 2.5 s
+        self.assertGreater(s['skipped_by_limit'], 0)
+        self.assertIn('--max-seconds', res['stopped'])
+
     def test_a_signal_ends_the_run_early_with_a_result(self):
         class Fake(UnitTable):
             n = 0
@@ -419,6 +471,7 @@ class Main(unittest.TestCase):
             self.assertTrue(res['interrupted'] and res['partial'])
             self.assertFalse(res['ok'])
             self.assertEqual(len(res['rows']), n)
+            self.assertEqual(res['units_may_be_up_to'], 40000)       # a burst records no row until it ends
             self.assertGreater(res['total_units'], 0)
 
     def test_a_restart_without_the_resume_flag_is_a_new_run(self):
