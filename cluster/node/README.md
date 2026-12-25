@@ -89,7 +89,7 @@ A node can be stopped at any time without losing finished work.
 
 ## Running out of work
 
-A node with nothing left to do stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 30) before
+A node with nothing left to do stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 10) before
 it powers off, so it can be used for tests.\
 This covers exit 0, exit 76, a crash loop, and a
 restart after the job was already done.
