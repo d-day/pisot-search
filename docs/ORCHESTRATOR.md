@@ -70,13 +70,26 @@ The count moves to the line's tooltip, and the Nodes list still gives each parke
 * **Where it comes from:** `watchdog.py` reads `/proc/stat` once a second, whether or not the relay is on.
 * **In the status file:** `cpu_pct` (latest), `cpu_hist` (the last 120 readings, newest last), `cpu_hist_ms` (when the last one was taken) and `cpu_step_sec`.
 * **In the pulse:** `cpu_pct` only, each second, so the line moves live when the relay is on ([see below](#one-second-pulse-optional-off-by-default)).
-* **Without the relay:** the line shows the last two minutes, and moves once per round.
+* **Without the relay:** the line shows the last two minutes, and moves every `ORCH_PUBLISH_SEC` (30 s by default, [see below](#status-file-refresh)).
 * **Where there is no `/proc/stat`** (not Linux), or the watchdog is older than this change, the file has no CPU fields and the bar keeps the "N parked" words.
 * **Scale:** 0 to at least 20%, so a quiet machine is a low line; the tooltip gives the number and the scale.
 
+## Status file refresh
+
+The watchdog checks the nodes every `ORCH_CHECK_SEC` (120 s), but uploads the status file more often.\
+Between checks it uploads the same node rows again every `ORCH_PUBLISH_SEC` (30 s by default), with a fresh time and CPU line.
+
+* **What moves:** `updated_ts`, the CPU fields, and the dashboard's heartbeat age and orchestrator dot.
+* **What does not:** `last_check_ts` and the node rows change only when a check runs, so the file never claims a check that did not happen.
+* **A hung check loop still shows:** the bar goes amber with "no check for …" once the last check is older than 5 rounds.
+* **Settings:** `ORCH_PUBLISH_SEC=45` changes the step (at least 10); `0`, or a value not below `ORCH_CHECK_SEC`, uploads once per round as before.
+* **Cost:** three extra uploads per round, about 2,160 S3 `PUT`s a day, about $0.011 a day.
+* **Load:** each upload runs the `aws` command, so the micro's CPU line shows a short bump every 30 s.
+* **Diagnostics:** the file gains `publish_every_sec` and `republished` (uploads since the last start), and a failed upload is logged and retried at the next step.
+
 ## One-second pulse (optional, off by default)
 
-Without a relay, the bar's dot and the header heartbeat move once per round, about every two minutes.\
+Without a relay, the bar's dot and the header heartbeat move each time the status file goes up: every 30 s by default ([see below](#status-file-refresh)).\
 With a relay, the dot and the heartbeat beat every second, like the nodes' dots.
 
 * **Turn on:** set `ORCH_PULSE_URL` (the relay's base URL) and `ORCH_PULSE_TOKEN` (its node token) in `~/.config/pisot/orchestrator.env`, then restart the service.

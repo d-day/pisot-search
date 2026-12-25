@@ -430,5 +430,74 @@ class CpuTest(unittest.TestCase):
         self.assertIsNone(w.cpu_thread)
 
 
+class PublishTest(unittest.TestCase):
+    """The status file goes up again every ORCH_PUBLISH_SEC inside a round, so its time and CPU stay fresh."""
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        from unittest import mock
+        self.wd, self.mock = watchdog, mock
+
+    def drive(self, conf, sleeps_allowed, fail_on=()):
+        """Run the real loop on a fake clock: sleeping moves the clock, and the sleep after sleeps_allowed stops it."""
+        w = self.wd.Watchdog(dict({'ORCH_CHECK_SEC': '120'}, **conf))
+        now, slept, docs, rounds = [1000.0], [], [], []
+
+        def sleep(sec):
+            if len(slept) >= sleeps_allowed:
+                raise KeyboardInterrupt
+            slept.append(sec)
+            now[0] += sec
+
+        def round_():
+            w.last_check_ts = int(now[0])
+            rounds.append(now[0])
+            return []
+
+        def publish(doc):
+            docs.append(doc)
+            if len(docs) in fail_on:
+                raise OSError('upload failed')
+        w.round, w.publish = round_, publish
+        w.start_cpu = w.start_pulse = lambda *a, **k: False
+        with self.mock.patch.object(self.wd.time, 'time', lambda: now[0]), \
+                self.mock.patch.object(self.wd.time, 'sleep', sleep):
+            w.run()
+        return w, slept, docs, rounds
+
+    def test_default_uploads_every_30_seconds_inside_a_120_second_round(self):
+        w, slept, docs, rounds = self.drive({}, sleeps_allowed=5)
+        self.assertEqual(slept, [30] * 5)
+        self.assertEqual(rounds, [1000.0, 1120.0])      # the checks themselves still run every 120 s
+        running = [d for d in docs if d['watchdog']['state'] == 'running']
+        self.assertEqual([d['updated_ts'] for d in running], [1000, 1030, 1060, 1090, 1120, 1150])
+        self.assertEqual([d['watchdog']['last_check_ts'] for d in running], [1000] * 4 + [1120] * 2)      # honest: no check was claimed in between
+        self.assertEqual(docs[-1]['watchdog']['state'], 'stopped')
+
+    def test_off_means_one_upload_per_round_as_before(self):
+        for value in ('0', '-5', '120', '500'):
+            with self.subTest(value):
+                w, slept, docs, rounds = self.drive({'ORCH_PUBLISH_SEC': value}, sleeps_allowed=2)
+                self.assertEqual(slept, [120, 120])
+                self.assertEqual([d['updated_ts'] for d in docs if d['watchdog']['state'] == 'running'], [1000, 1120, 1240])
+                self.assertNotIn('publish_every_sec', docs[0])
+
+    def test_the_setting_is_read_with_a_floor_and_a_fallback(self):
+        f = self.wd.publish_every
+        self.assertEqual([f(v, 120) for v in (None, '', '45', '3', 'abc', '0')], [30, 30, 45, 10, 30, 0])
+        self.assertEqual(f('30', 30), 0)        # a round no longer than the step: nothing to fill in
+
+    def test_a_failed_upload_is_logged_and_the_loop_goes_on(self):
+        w, slept, docs, rounds = self.drive({}, sleeps_allowed=5, fail_on=(2,))
+        self.assertEqual(slept, [30] * 5)
+        self.assertEqual(len(rounds), 2)
+        self.assertEqual(w.republished, 3)      # four in-round uploads were tried, one failed
+
+    def test_the_file_says_how_often_it_is_refreshed(self):
+        w, slept, docs, rounds = self.drive({}, sleeps_allowed=2)
+        self.assertEqual((docs[0]['publish_every_sec'], docs[0]['republished']), (30, 0))
+        self.assertEqual(docs[2]['republished'], 1)      # uploads made before this one
+
+
 if __name__ == '__main__':
     unittest.main()
