@@ -71,6 +71,20 @@ class Fleet(unittest.TestCase):
         err, _ = broken(go)
         self.assertTrue(any('free allowance' in e for e in err), err)
 
+    def test_unproven_node_must_say_why(self):
+        def go(f):
+            del node(f, 'oci-free-micro')['proven_note']
+        err, _ = broken(go)
+        self.assertTrue(any('oci-free-micro' in e and 'proven_note' in e for e in err), err)
+
+    def test_free_micro_allowance_is_enforced(self):
+        def go(f):
+            for i in (2, 3):
+                f['nodes'].append(dict(node(f, 'oci-free-micro'), name=f'micro{i}', status_feed=f'status_micro{i}.json'))
+            f['plan']['oracle_free_micro'] = 3
+        err, _ = broken(go)
+        self.assertTrue(any('free micro' in e for e in err), err)
+
     def test_stale_date_only_warns(self):
         err, warn = cf.problems(cf.load(), today=datetime.date(2027, 6, 1))
         self.assertEqual(err, [])

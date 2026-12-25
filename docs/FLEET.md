@@ -20,6 +20,7 @@ These counts are what the fleet is meant to be.
 | Oracle, small group | 3 | `oracle-small` |
 | Oracle, big group | 1 | `oracle-big` |
 | Oracle, Always Free Arm | 1 | `oracle-free` |
+| Oracle, Always Free x86 micro | 1 | `oracle-free-micro` |
 | Local | 1 | `local` |
 
 Active Oracle group: `small`.
@@ -58,12 +59,12 @@ The trial credit fits one group at a time, because a stopped node still holds it
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
 | `oci-e5-ad1` | `VM.Standard.E5.Flex` | us-ashburn-1, availability domain 1 | 4 OCPU, 8 vCPU, 8 GB | `ORA-E5` | $0.136/h | stopped |
-| `oci-e3-ad2` | `VM.Standard.E3.Flex` | us-ashburn-1, availability domain 2 | 5 OCPU, 10 vCPU, 10 GB | `ORA-E3` | $0.14/h | held |
+| `oci-e3-ad2` | `VM.Standard.E3.Flex` | us-ashburn-1, availability domain 2 | 5 OCPU, 10 vCPU, 10 GB | `ORA-E3` | $0.14/h | stopped |
 | `oci-s3-ad1` | `VM.Standard3.Flex` | us-ashburn-1, availability domain 1 | 3 OCPU, 6 vCPU, 6 GB | `ORA-S3` | $0.129/h | stopped |
 
 * **`oci-e5-ad1`:** A stopped node still holds its share of the trial credit. Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held.
 
-* **`oci-e3-ad2`:** Created 2026-12-25 and running, but held: it does no search until release.sh. It bills from creation until deleted. The third node of the small group, made by cluster/ops/oci_burst.sh with BURST_ADS="2". Availability domain 1 had no E3 capacity on 2026-12-24 or 2026-12-25. 5 OCPU is the most that fits under the trial cap.
+* **`oci-e3-ad2`:** Stopped and parked on 2026-12-25 (the orchestrator leaves it off until start.sh). A stopped node still holds its share of the trial credit and bills until deleted. The third node of the small group, made by cluster/ops/oci_burst.sh with BURST_ADS="2". Availability domain 1 had no E3 capacity on 2026-12-24 or 2026-12-25. 5 OCPU is the most that fits under the trial cap.
 
 * **`oci-s3-ad1`:** A stopped node still holds its share of the trial credit. Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held.
 
@@ -82,13 +83,24 @@ One node, as much compute as the allowance fits. It cannot exist while the small
 ## Oracle Always Free Arm
 
 Always Free allowance: 2 OCPU and 12 GB of A1 in total.
-docs/ORACLE.md. Oracle may now publish 4 OCPU and 24 GB; that was not verified, so the smaller figure is the limit here.
+Oracle's Always Free documentation (checked 2026-12-25): 2 OCPU and 12 GB of A1 in total, cut from 4 OCPU and 24 GB around August 2026. Up to 2 free x86 micro machines.
 
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
 | `oci-free-a1` | `VM.Standard.A1.Flex` | us-ashburn-1 | 2 OCPU, 2 vCPU, 12 GB | none | $0.04/h | planned |
 
-* **`oci-free-a1`:** Not created. The A1 quota shows 41 cores free and 0 used in each availability domain on 2026-12-24. Arm: test runs only until the parity test passes (docs/ORACLE.md). The orchestrator is meant to live on this allowance too (docs/ORCHESTRATOR.md), so the role of this node is not decided. Not on the dashboard yet. Its feed, status_oci_free_a1.json, is not in DEFAULT_ORA_LIST in docs/dashboard.html.
+* **`oci-free-a1`:** Not created. On 2026-12-25 Oracle rejected 2 OCPU/12 GB and 1 OCPU/6 GB with LimitExceeded in availability domain 1 (domains 2 and 3 not tried). The A1 quota shows 41 cores free and 0 used. The likely cause is the trial credit cap (about $0.412 to $0.43 an hour in all, an inference): a free machine seems to count at list price, about $0.019/h for 1 OCPU/6 GB, and the three stopped nodes leave less room than that. The free micro node was accepted because its list price is $0. Arm: test runs only until the parity test passes (docs/ORACLE.md). The orchestrator is meant to live on this allowance too (docs/ORCHESTRATOR.md), so the role of this node is not decided. Not on the dashboard yet. Its feed, status_oci_free_a1.json, is not in DEFAULT_ORA_LIST in docs/dashboard.html.
+
+
+## Oracle Always Free x86 micro
+
+Oracle lets a tenancy keep up to 2 free x86 micro machines (about 1/8 of a core and 1 GB each). Too small to run the search; useful as a monitor or spare.
+
+| Node | Shape | Place | Size | Dashboard | Cost | State |
+|---|---|---|---|---|---|---|
+| `oci-free-micro` | `VM.Standard.E2.1.Micro` | us-ashburn-1, availability domain 2 | 1 OCPU, 2 vCPU, 1 GB | none | $0 | held (unproven) |
+
+* **`oci-free-micro`:** Created 2026-12-25 and running, held: no search runs on it. Booted, reachable over SSH, 952 MB of RAM, agent service active at repo 4e333c7. Unproven: its power-on self-test had started but not finished, and no status feed had appeared, about 3 minutes after the agent started. Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Not on the dashboard. No feed is published yet and none is listed in DEFAULT_ORA_LIST in docs/dashboard.html.
 
 
 ## Local
