@@ -200,6 +200,8 @@ class Outcomes(unittest.TestCase):
         class ParamValidationError(Exception):
             pass
         self.assertEqual(c(ParamValidationError()), 'permanent')
+        for name in ('NoCredentialsError', 'PartialCredentialsError', 'NoRegionError'):
+            self.assertEqual(c(type(name, (Exception,), {})()), 'permanent', name)
 
     def test_race_one_winner(self):
         results, barrier = [], threading.Barrier(8)
@@ -286,6 +288,8 @@ class Listing(unittest.TestCase):
         self.f.items[(f'pieces/{CELL}', 'roots.json')] = b'{}'
         self.f.items[(f'pieces/{CELL}2', f'out/{7:016x}.json')] = b'{}'     # other cell
         self.f.items[('_', 'out/x.json')] = b'{}'
+        self.f.items[(f'pieces/{CELL}', f'outx/{3:016x}.json')] = b'{}'   # sibling prefix
+        self.f.items[(f'pieces/{CELL}', 'out.json')] = b'{}'               # sibling name
 
     def test_paginates_and_stays_in_its_prefix(self):
         names = self.s.list_names(f'pieces/{CELL}/out')
@@ -293,7 +297,7 @@ class Listing(unittest.TestCase):
         self.assertEqual(len(self.f.queries), 3)          # 5 items, 2 per page
         self.assertTrue(all('begins_with' in q for q in self.f.queries))
         self.assertEqual(self.s.list_names(f'pieces/{CELL}/out/'), names)
-        self.assertEqual(len(self.s.list_names(f'pieces/{CELL}')), 7)    # whole cell
+        self.assertEqual(len(self.s.list_names(f'pieces/{CELL}')), 9)    # whole cell
         self.assertEqual(self.s.list_names(f'pieces/{CELL}/open'), [f'pieces/{CELL}/open/{9:016x}.json'])
         self.assertEqual(self.s.list_names(f'pieces/{CELL}/nothing'), [])
 
@@ -576,6 +580,7 @@ class Data(unittest.TestCase):
         self.assertEqual(self.s.get_data(CELL, e), gz('a\n'))
 
     def test_size_limit(self):
+        self.assertEqual(pd.MAX_ITEM_BYTES, 400 * 1024)      # DynamoDB's item limit
         pk, sk = pd.split_name(ps.roots_name(CELL))
         room = pd.MAX_ITEM_BYTES - pd.item_bytes(pk, sk, b'')
         self.assertEqual(self.s.put_if_absent(ps.roots_name(CELL), b'x' * room), 'written')

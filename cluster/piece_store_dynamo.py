@@ -3,7 +3,8 @@
 table instead of S3.  Library only; nothing calls it yet.
 
 Why: on the nodes Ubuntu's apt botocore predates S3 conditional writes, so
-s3_queue.py spawns the `aws` CLI for every put (about 3 s each).  DynamoDB's
+s3_queue.py spawns the `aws` CLI for every call (measured about 9.7 s per
+piece, about 3 calls).  DynamoDB's
 conditional put (ConditionExpression='attribute_not_exists(pk)') works in
 every botocore version, so each call runs in-process over a kept-open HTTPS
 connection.  Only the low-level botocore client API is used (no boto3).
@@ -57,7 +58,10 @@ _THROTTLE_CODES = {'ProvisionedThroughputExceededException', 'ThrottlingExceptio
                    'RequestThrottled', 'TooManyRequestsException'}
 _SERVER_CODES = {'InternalServerError', 'InternalFailure', 'ServiceUnavailable',
                  'ServiceUnavailableException', 'RequestTimeout', 'RequestTimeoutException'}
-_PERMANENT_NAMES = {'ParamValidationError'}      # botocore: our request was malformed
+# botocore errors that retrying cannot fix: a malformed request, or no usable
+# credentials or region on this machine.
+_PERMANENT_NAMES = {'ParamValidationError', 'NoCredentialsError',
+                    'PartialCredentialsError', 'NoRegionError'}
 
 
 class DynamoPermanent(S3Transient):
