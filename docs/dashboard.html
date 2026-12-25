@@ -2640,7 +2640,7 @@ function runActionNames(run) {
 function eventKeyHtml(feeds, note, noteTip, names = null) {
   const counts = mergeActionCounts(feeds);
   return ACTION_DEFS.filter(([name]) => !names || names.includes(name) || counts[name] > 0).map(([name, emoji, label]) =>
-    `<span class="ev" title="${ACTION_TIPS[name]} · count ${note}"><span class="emo">${emoji}</span>${label} <b>${counts[name]}</b></span>`
+    `<span class="ev" data-action="${name}" title="${ACTION_TIPS[name]} · count ${note}"><span class="emo">${emoji}</span>${label} <b>${counts[name]}</b></span>`
   ).join('') + `<span class="ev" title="${noteTip}">· ${note}</span>`;
 }
 // One box per test run: what it is, its lines as in the heatmap, the cells it
