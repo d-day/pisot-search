@@ -317,7 +317,7 @@ def money(x):
 
 
 def table(rows, cols):
-    head = '| ' + ' | '.join(c for c, _ in cols) + ' |\n|' + '---|' * len(cols) + '\n'
+    head = '| ' + ' | '.join(c for c, _ in cols) + ' |\n| ' + ' | '.join(':---' for _ in cols) + ' |\n'
     return head + ''.join('| ' + ' | '.join(str(f(r)) for _, f in cols) + ' |\n' for r in rows)
 
 
@@ -331,10 +331,11 @@ def size(n):
 
 def cols():
     return [('Node', lambda n: f"`{n['name']}`"), ('Shape', lambda n: f"`{n['shape']}`"),
-            ('Place', lambda n: n['place']), ('Size', size),
+            ('Place', lambda n: f"`{n['place']}`" if n['provider'] != 'local' else n['place']),
+            ('Size', size),
             ('Dashboard', lambda n: f"`{n['dashboard_tag']}`" if n.get('dashboard_tag') else 'none'),
             ('Cost', lambda n: money(n['hourly_usd'])),
-            ('State', lambda n: n['state'] + (' (unproven)' if n.get('proven') is False else ''))]
+            ('State', lambda n: f"`{n['state']}`" + (' (unproven)' if n.get('proven') is False else ''))]
 
 
 CLOUD = {'aws': 'AWS', 'gcp': 'Google', 'oci': 'Oracle', 'local': 'Laptop'}
@@ -344,35 +345,38 @@ def gb(x):
     return 'n/a' if x is None else f'{x:,.0f}' if float(x).is_integer() else f'{x:,g}'
 
 
+def node_note(n):
+    parts = [n['state_note']]
+    if n.get('proven_note'):
+        parts.append(f"Unproven: {n['proven_note']}")
+    if n.get('notes'):
+        parts.append(n['notes'])
+    if n.get('dashboard_note'):
+        parts.append(n['dashboard_note'])
+    return ' '.join(parts)
+
+
 def disk_sections(fleet):
     """The 'Disk sizes' and 'Frozen disks' sections of docs/FLEET.md."""
     nodes, lim, disks = fleet['nodes'], fleet['disk_limits'], fleet['disks']
     out = ['## Disk sizes\n',
-           'A disk is where a machine keeps its files.\n'
-           'Now is the size that exists, or is planned for a node that is not made yet.\n'
-           'Sizes are in gigabytes (GB).\n',
-           'Smallest is the least the provider will make for the image we use.\n'
-           'Largest is the most one disk of ours could be, given what the account allows today.\n',
+           'A disk is where a machine keeps its files, sized in gigabytes (GB).\\\n'
+           '`Now` is the existing or planned size, `Smallest` is the image minimum, and `Largest` is the current account ceiling.\n',
            table(nodes, [('Node', lambda n: f"`{n['name']}`"),
-                         ('Now', lambda n: gb(node_disk(fleet, n)[1])),
-                         ('Smallest', lambda n: gb(node_disk(fleet, n)[0])),
-                         ('Largest', lambda n: gb(node_disk(fleet, n)[2])),
-                         ('Billed while the node is off', lambda n: 'n/a' if n['provider'] == 'local'
+                         ('Now (GB)', lambda n: gb(node_disk(fleet, n)[1])),
+                         ('Smallest (GB)', lambda n: gb(node_disk(fleet, n)[0])),
+                         ('Largest (GB)', lambda n: gb(node_disk(fleet, n)[2])),
+                         ('Billed while off', lambda n: 'n/a' if n['provider'] == 'local'
                           else 'yes' if n['state'] in HELD else 'no')])]
-    out.append(f"Limits were read on `{lim['read_on']}`.\n"
-               'A job that needs more room than a node has is the reason to make a disk bigger than the smallest one (docs/JOBS.md, "Disk size").\n')
-    for prov in PROVIDERS:
-        out.append(f"* **{CLOUD[prov]}:** {lim[prov]['basis']}")
-    for n in nodes:
-        if n.get('disk_max_gb') is not None:
-            out.append(f"* **`{n['name']}`:** {n['disk_max_note']}")
-    out.append('')
+    out.append(f"Limits were read on `{lim['read_on']}`.\\\n"
+               'Size a disk above the minimum only when a planned job requires the room (`docs/JOBS.md`, "Disk size").\n')
+    basis_rows = [(CLOUD[prov], lim[prov]['basis']) for prov in PROVIDERS]
+    basis_rows += [(f"`{n['name']}`", n['disk_max_note']) for n in nodes if n.get('disk_max_gb') is not None]
+    out.append(table(basis_rows, [('Cloud / node', lambda r: r[0]), ('Limit basis', lambda r: r[1])]))
     frozen = disks['frozen']
     out += ['## Frozen disks\n',
-            'A frozen disk is storage that keeps billing while no machine is using it.\n'
-            'Most are snapshots, which are saved copies of a disk.\n'
-            'They are listed so none is forgotten and none is deleted before its work is done.\n',
-            'A snapshot is billed on the data it holds, so its size here is an upper bound.\n',
+            'A frozen disk is storage (usually a snapshot) that keeps billing while no machine uses it.\\\n'
+            'Snapshots bill on stored data rather than full volume size, so the size below is an upper bound.\\\n'
             f"Last listed from the clouds: `{disks['verified_on']}`.\n"]
     rows = []
     for prov in PROVIDERS:
@@ -381,20 +385,24 @@ def disk_sections(fleet):
         if prov != 'local':
             rows.append((CLOUD[prov], len(mine), sum(d['size_gb'] for d in mine), len(held), sum(held)))
     out.append(table(rows, [('Cloud', lambda r: r[0]), ('Frozen disks', lambda r: r[1]),
-                            ('Their size (GB)', lambda r: gb(r[2])), ('Stopped nodes', lambda r: r[3]),
-                            ('Their disks (GB)', lambda r: gb(r[4]))]))
-    out.append(table(frozen, [('Alias', lambda d: f"`{d['alias']}`"), ('Kind', lambda d: d['kind']),
-                              ('Cloud', lambda d: CLOUD[d['provider']]), ('Place', lambda d: d['place']),
-                              ('Size (GB)', lambda d: gb(d['size_gb'])), ('Made', lambda d: d['made_on']),
+                            ('Frozen size (GB)', lambda r: gb(r[2])), ('Stopped nodes', lambda r: r[3]),
+                            ('Stopped node disks (GB)', lambda r: gb(r[4]))]))
+    out.append(table(frozen, [('Alias', lambda d: f"`{d['alias']}`"), ('Kind', lambda d: f"`{d['kind']}`"),
+                              ('Cloud', lambda d: CLOUD[d['provider']]), ('Place', lambda d: f"`{d['place']}`"),
+                              ('Size (GB)', lambda d: gb(d['size_gb'])), ('Made', lambda d: f"`{d['made_on']}`"),
                               ('From node', lambda d: f"`{d['source_node']}`")]))
-    for d in frozen:
-        extra = f" It holds {d['stored_gb']:g} GB of data." if d.get('stored_gb') else ''
-        out.append(f"* **`{d['alias']}`:** {d['purpose']}{extra} Keep until: {d['keep_until']}{'' if d['keep_until'].endswith('.') else '.'}")
-    out += ['', 'Each alias stands for one cloud id.\n'
-            f"The ids are in `{disks['ids_file']}` on the laptop, and git ignores that file.\n"
-            f"{disks['ids_note']}\n",
-            'The disk of each node has an id there too, under `disk:` and the node name.\n']
+    out.append(table(frozen, [('Alias', lambda d: f"`{d['alias']}`"),
+                              ('Purpose', lambda d: d['purpose']),
+                              ('Stored', lambda d: f"{d['stored_gb']:g} GB" if d.get('stored_gb') else '—'),
+                              ('Keep until', lambda d: d['keep_until'])]))
+    out += [f"Each alias maps to one cloud ID in `{disks['ids_file']}` on the laptop (gitignored).\\\n"
+            f"{disks['ids_note']}\\\n"
+            'Each node disk ID also lives there under `disk:<node>`.\n']
     return out
+
+
+def split_lines(text):
+    return re.sub(r'\. (?=[A-Z])', '.\\\n', text)
 
 
 def render(fleet):
@@ -402,65 +410,75 @@ def render(fleet):
     g = lambda grp: [n for n in nodes if n['group'] == grp]
     out = ['<!-- Generated from docs/fleet.json by `python3 checks/check_fleet.py --write`. Do not edit by hand. -->\n',
            '# Fleet\n',
-           'This page lists every machine the search can use, and which ones can exist together.\n'
-           'It is the one place that says how many nodes each cloud has.\n',
-           f"Last looked at the clouds: `{fleet['verified_on']}`.\n"
-           'The state column is what a person saw on that day, not a live feed.\n',
+           'This page lists every machine the search can use, which ones can exist together, and what storage bills while idle.\\\n'
+           f"Last verified against the clouds on `{fleet['verified_on']}` (state reflects that check, not a live feed).\n",
+           '## Terms\n',
+           'These cloud terms appear in the node and disk tables below.\n',
+           table([('`OCPU`', 'One Oracle physical CPU core (2 hardware threads / vCPUs on x86, 1 on Arm).'),
+                  ('`vCPU`', 'One virtual CPU thread allocated to a machine.'),
+                  ('`Spot` / `Preemptible`', 'Discounted spare cloud capacity that the provider can reclaim on short notice.'),
+                  ('`held`', 'Running machine paused from proof work so it can take test runs or act as a monitor.'),
+                  ('Frozen disk', 'Snapshot or unattached volume that keeps billing while no machine runs.')],
+                 [('Term', lambda r: r[0]), ('Meaning', lambda r: r[1])]),
            '## Which cloud first\n',
-           'We prefer to use the clouds in this order.\n\n'
-           + '\n'.join(f"{i}. **{o['cloud'].capitalize() if o['cloud'] != 'aws' else 'AWS'}.** {o['why']}" for i, o in enumerate(fleet['preference']['order'], 1)) + '\n'
-           '* **Other credits:** ' + fleet['preference']['other_credits'] + '\n',
+           'This priority order spends expiring credits before lower-cap clouds.\n\n'
+           + '\n'.join(f"{i}. **{o['cloud'].capitalize() if o['cloud'] != 'aws' else 'AWS'}.** {o['why']}" for i, o in enumerate(fleet['preference']['order'], 1)) + '\n\n'
+           + f"**Other credits:** {split_lines(fleet['preference']['other_credits'])}\n",
            '## The Oracle rule\n',
-           'You can have **either** the Oracle small group **or** the Oracle big node, **but not both**.\n\n'
-           '* **Small group:** ' + ', '.join(f"`{n['name']}`" for n in g('oracle-small')) + f" ({len(g('oracle-small'))} nodes).\n"
-           '* **Big node:** ' + ', '.join(f"`{n['name']}`" for n in g('oracle-big')) + f" ({len(g('oracle-big'))} node).\n"
-           '* **Why:** ' + ora['why_exclusive'] + '\n'
-           '* **Free nodes:** outside this rule, but each still has to fit inside the trial credit cap.\n'
-           '* **Enforced:** `make check` fails if a node of the inactive group exists.\n',
+           'You can have **either** the Oracle small group **or** the Oracle big node, **but not both**.\\\n'
+           'Switch groups by deleting the active group before creating the other.\n',
+           table([('Small group', ', '.join(f"`{n['name']}`" for n in g('oracle-small')) + f" ({len(g('oracle-small'))} nodes)"),
+                  ('Big node', ', '.join(f"`{n['name']}`" for n in g('oracle-big')) + f" ({len(g('oracle-big'))} node)"),
+                  ('Why exclusive', ora['why_exclusive']),
+                  ('Free nodes', 'Outside this rule, though each still has to fit inside the trial credit cap.'),
+                  ('Enforcement', '`make check` fails if any node of the inactive group exists.')],
+                 [('Rule', lambda r: r[0]), ('Detail', lambda r: r[1])]),
            '## The plan\n',
-           'These counts are what the fleet is meant to be.\n'
-           '`make check` fails if the nodes below, the cluster files or the dashboard disagree with them.\n',
+           'These counts define the intended fleet size per group.\\\n'
+           '`make check` fails if `docs/fleet.json`, cluster example files, or `docs/dashboard.html` disagree.\n',
            table([('Google cluster', plan['gcp'], '`gcp`'), ('AWS cluster', plan['aws'], '`aws`'),
                   ('Oracle, small group', plan['oracle_small'], '`oracle-small`'),
                   ('Oracle, big group', plan['oracle_big'], '`oracle-big`'),
                   ('Oracle, Always Free Arm', plan['oracle_free_a1'], '`oracle-free`'),
                   ('Oracle, Always Free x86 micro', plan['oracle_free_micro'], '`oracle-free-micro`'),
                   ('Local', plan['local'], '`local`')],
-                 [('Group', lambda r: r[0]), ('Nodes', lambda r: r[1]), ('Name in `fleet.json`', lambda r: r[2])]),
+                 [('Group', lambda r: r[0]), ('Nodes', lambda r: r[1]), ('Key in `docs/fleet.json`', lambda r: r[2])]),
            f"Active Oracle group: `{ora['active_group']}`.\n"]
     sections = [('Google', 'gcp'), ('AWS', 'aws'), ('Oracle small group', 'oracle-small'),
                 ('Oracle big group', 'oracle-big'), ('Oracle Always Free Arm', 'oracle-free'),
                 ('Oracle Always Free x86 micro', 'oracle-free-micro'), ('Local', 'local')]
-    intro = {'oracle-small': 'Either this group or the big node, never both (see "The Oracle rule" above).\n',
-             'oracle-big': 'Either this node or the small group, never both (see "The Oracle rule" above). One node, as much compute as the allowance fits.\n',
-             'oracle-free': 'Always Free allowance: ' + f"{ora['free_allowance']['a1_ocpus']} OCPU and "
-                            f"{ora['free_allowance']['a1_memory_gb']} GB of A1 in total.\n"
-                            + ora['free_allowance']['source'] + '\n',
-             'oracle-free-micro': 'Oracle lets a tenancy keep up to ' + f"{ora['free_allowance']['micro_count']} free x86 micro machines "
-                                  '(about 1/8 of a core and 1 GB each). Too small to run the search; useful as a monitor or spare.\n'}
+    intro = {'gcp': 'Google Cloud Spot node running a fixed shard until S3 queue access is added.\n',
+             'aws': 'Three regional AWS Spot nodes forming the primary high-core search cluster.\n',
+             'oracle-small': 'Three smaller Oracle Flex nodes that fit together under the trial cap.\\\n'
+                             'Either this group or the big node may exist, never both (see "The Oracle rule").\n',
+             'oracle-big': 'Single large Oracle Flex node packing the trial allowance into one machine.\\\n'
+                           'Either this node or the small group may exist, never both (see "The Oracle rule").\n',
+             'oracle-free': f"Always Free Arm allowance: {ora['free_allowance']['a1_ocpus']} OCPU and "
+                            f"{ora['free_allowance']['a1_memory_gb']} GB of `A1` in total.\\\n"
+                            + split_lines(ora['free_allowance']['source']) + '\n',
+             'oracle-free-micro': f"Oracle allows up to {ora['free_allowance']['micro_count']} free x86 micro machines (~1/8 core, 1 GB each).\\\n"
+                                  'Too small for search work; used for the always-on orchestrator or as a spare.\n',
+             'local': 'The operator laptop running under WSL as a zero-cost local node for quick test runs.\n'}
     for title, grp in sections:
-        out += [f'## {title}\n', intro.get(grp, ''), table(g(grp), cols())]
-        for n in g(grp):
-            out.append(f"* **`{n['name']}`:** {n['state_note']}" + (f" Unproven: {n['proven_note']}" if n.get('proven_note') else '')
-                       + (f" {n['notes']}" if n.get('notes') else '')
-                       + (f" {n['dashboard_note']}" if n.get('dashboard_note') else '') + '\n')
-        out.append('')
+        out += [f'## {title}\n', intro[grp], table(g(grp), cols()),
+                table(g(grp), [('Node', lambda n: f"`{n['name']}`"), ('Notes', node_note)])]
     out += disk_sections(fleet)
-    out += ['## Templates\n', 'Example cluster files that are not nodes.\n']
-    out += [f"* `{k}`: {v}" for k, v in fleet.get('templates', {}).items()]
-    out += ['', '## How this is kept right\n',
-            'Change `docs/fleet.json` in the same pull request that deploys, resizes or deletes a node.\n'
-            'Then run `python3 checks/check_fleet.py --write` and commit `docs/FLEET.md`.\n',
-            '* **Counts:** `plan` must equal the nodes listed.',
-            '* **Cluster files:** each `cluster/ops/clusters/*.env.example` is a node or a template, and its shape, place, disk, workers and cost match.',
-            '* **Dashboard:** each tag and status feed in `docs/dashboard.html` is a node here, and the other way round.',
-            '* **Exclusive groups:** the small and big Oracle groups cannot both exist.',
-            '* **Free Arm:** the A1 nodes together stay inside the free allowance.',
-            '* **Disk sizes:** each node\'s disk is between its smallest and largest, and a largest that differs from the provider\'s has a reason.',
-            '* **Frozen disks:** each has an alias, size, date, source node and a keep-until; the file holds no cloud id (the secret scan rules apply to it).',
-            '* **Private ids:** on the laptop, which has `docs/disk_ids.local.json`, every frozen disk must have an id there, and an id with no entry here is a warning. Elsewhere this is skipped.',
-            '* **Not checked:** the live clouds. This file is only as new as `verified_on`; it warns after 30 days.',
-            '']
+    out += ['## Templates\n', 'Example cluster files that are starting templates rather than fleet nodes.\n',
+            table(list(fleet.get('templates', {}).items()),
+                  [('Template', lambda r: f"`{r[0]}`"), ('Description', lambda r: r[1])])]
+    out += ['## How this is kept right\n',
+            'Update `docs/fleet.json` in the same pull request that deploys, resizes, or deletes any node or disk.\\\n'
+            'Then run `python3 checks/check_fleet.py --write` and commit the regenerated `docs/FLEET.md`.\n',
+            table([('Counts', '`plan` must match the number of listed nodes in every group.'),
+                   ('Cluster files', 'Every `cluster/ops/clusters/*.env.example` must be a node or template with matching shape, place, disk, workers, and cost.'),
+                   ('Dashboard', 'Every dashboard tag and status feed in `docs/dashboard.html` must match `docs/fleet.json` in both directions.'),
+                   ('Exclusive groups', 'Oracle small and big groups cannot both have existing nodes.'),
+                   ('Free allowances', 'Always Free `A1` and micro totals must stay within Oracle limits.'),
+                   ('Disk sizes', 'Every node disk must sit between provider min and max; any per-node override needs a reason.'),
+                   ('Frozen disks', 'Each entry needs alias, kind, size, date, source node, and keep-until; no raw cloud IDs allowed.'),
+                   ('Private IDs', 'On the laptop (`docs/disk_ids.local.json`), every frozen disk needs an ID and extra IDs warn; skipped in CI.'),
+                   ('Freshness', 'Never calls live clouds; `verified_on` older than 30 days warns.')],
+                  [('Check', lambda r: r[0]), ('Enforced rule', lambda r: r[1])])]
     return '\n'.join(out).rstrip('\n') + '\n'
 
 

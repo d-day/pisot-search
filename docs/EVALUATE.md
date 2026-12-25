@@ -1,87 +1,66 @@
 # Evaluating a cut
 
-A candidate cut is tried on a fixed set of cells whose answers are already in the ledger.\
-Only
-the candidate runs.\
-The ledger is the baseline.
+`cluster/ops/evaluate.py` tests a candidate pruning cut on a fixed set of reference cells whose answers already sit in the committed ledger.\
+Only the candidate runs; the ledger serves as the baseline.
+
+## Terms
+
+These short names appear in the evaluation commands and report fields below.
+
+| Term | Meaning |
+| :--- | :--- |
+| Reference set | Fixed list of 6 `t=11` cells in `analysis/reference_cells.json` (~17,000 ledger seconds total). |
+| Twin cell | A `B δ=0` cell paired with its `A δ=1` cache source at the same `(t, L)`. |
+| Ledger seconds | Historical `elapsed` seconds recorded in the committed ledger (not a direct wall-time forecast on current hardware). |
 
 ## Use it
 
-These commands run a trial of a new idea for skipping work.
+Run `evaluate.py run` to enqueue the test job, then `evaluate.py report` to compare finished results and cost from S3.
 
-```
+```bash
 python3 cluster/ops/evaluate.py run cut-7 --searcher <commit> [--enum-q ENUM_Q_NAME=value] \
     --what "..." --learn "..." --series "..."
 # start nodes with cluster/ops/start.sh, or let the job wait for them
 python3 cluster/ops/evaluate.py report cut-7 --ledger s3://<bucket>/cost
 ```
 
-* **`run`** adds a test job (`docs/JOBS.md`) for the reference cells.\
-  It starts no machine.\
-  The job
-  is shared, so any node that takes jobs may do part of it.
-* **`report`** reads the finished cells from the job's queue in S3.\
-  It does not copy anything from a node.
-* **`--searcher`** is required, so every node runs the same code.\
-  **`--what`, `--learn`, `--series`** are required, as for any test job (`docs/TEST_RUNS.md`).
+| Subcommand / flag | Behaviour |
+| :--- | :--- |
+| `run` | Adds a shared test job ([`docs/JOBS.md`](JOBS.md)) over the reference cells without starting any machine. |
+| `report` | Reads finished cells directly from the job's S3 queue without copying files from a node. |
+| `--searcher` (required) | Pins the commit so every participating node runs the exact same searcher build. |
+| `--what`, `--learn`, `--series` (required) | Plain-English dashboard description required for every test job ([`docs/TEST_RUNS.md`](TEST_RUNS.md)). |
 
-## What the report says
+## What the report checks
 
-The report answers whether the idea kept the same results and saved time.
+The report verifies answer parity, compares search size, and sums job cost.\
+Exit codes: `0` = all cells finished and matched; `1` = answer mismatch; `2` = answers matched so far but cells remain unfinished.
 
-1. **Cells finished:** of the reference set.\
-   Unfinished cells are named.\
-   A cell the search skips on
-   purpose (past a cap) stays unfinished.
-2. **Answers:** compared with the ledger by the rules of `analysis/check_test_run.py`.\
-   A survivor that
-   is EMPTY in one and FOUND in the other, or live in one and missing from the other, is a difference.\
-   The command then exits with 1.\
-   It exits with 2 when answers match but cells are unfinished.
-3. **Search size:** the candidate's nodes searched against the ledger's, summed over the cells where
-   neither side took its result from a cache.\
-   The report says how many cells that is and names the rest.\
-   Smaller is better.
-4. **Cost:** modelled dollars the cost ledger holds for this job (`docs/COST_LEDGER.md`), by activity.\
-   Only time labelled with this job counts: draining, the grace period and building a swapped searcher
-   are not in it.\
-   Without `--ledger` it says so.
+| Report section | What it checks |
+| :--- | :--- |
+| 1. Cells finished | Lists finished vs unfinished reference cells (cells skipped by a cap stay unfinished). |
+| 2. Answers | Compares against the ledger using `analysis/check_test_run.py` rules (`EMPTY` vs `FOUND`, or missing/extra live survivors triggers exit `1`). |
+| 3. Search size | Compares total candidate nodes vs ledger nodes over cells where neither side used a cache (lists excluded cached cells; smaller is better). |
+| 4. Cost | Sums modelled dollars from the cost ledger ([`docs/COST_LEDGER.md`](COST_LEDGER.md)) labelled with this job (excludes draining, grace, and searcher builds; notes if `--ledger` omitted). |
 
 ## The reference set
 
-`analysis/reference_cells.json` holds six cells of t=11, L=5 to 8, about 17,000 ledger seconds in all.\
-`evaluate.py pick` rebuilds it from the ledger, and a test checks the committed file is what `pick` gives.
+`analysis/reference_cells.json` holds six `t=11`, `L=5..8` cells (~17,000 ledger seconds), rebuilt by `evaluate.py pick` and verified by unit test.
 
-* **Why so few:** a case-B cell with δ=0 takes its search from the cache of the case-A cell with δ=1
-  of the same t and L. Alone, it would search everything itself.\
-  So such a cell is in the set only
-  together with its twin, and only when the twin is short enough.\
-  That leaves one pair, A11.1.5 with
-  B11.0.5, the one cell with survivors to compare.\
-  The other four are case-A cells with δ=0.
-* **Fixed range:** t=11 to 13 and L=5 to 8, whatever the ledger grows to hold, so evaluations from
-  different dates compare.
-* **Time not measured:** "ledger seconds" are the `elapsed` of the ledger rows.\
-  How long the set takes
-  on a node has not been measured.\
-  Measure it with one run before relying on it.
+| Design rule | Detail |
+| :--- | :--- |
+| Why 6 cells | A `B δ=0` cell reads its `A δ=1` twin's cache; only pairs with a short twin are included, leaving `A11.1.5` + `B11.0.5` (the survivor-comparison cell) plus four `A δ=0` cells. |
+| Fixed range | Locked to `t=11..13`, `L=5..8` regardless of future ledger growth so evaluations stay comparable over time. |
+| Runtime | Actual wall time on current nodes has not been measured yet; time one run before relying on it. |
 
 ## Limits
 
-A good trial result has limits on what it shows.
+Keep these boundaries in mind when interpreting a clean evaluation report.
 
-* **Not a proof.**\
-  Matching answers show a cut lost nothing known on these cells.\
-  They do not show the
-  cut is sound.\
-  That stays with a mathematical review.
-* **Small cells only.**\
-  The big δ=1 cells that took most of t=13's time are not in the set, so the search
-  size says little about how the cut behaves there.\
-  Use `job.py --cells` for those.
-* **Search size is not time.**\
-  Wall time needs the baseline on the same machine; run the baseline as its
-  own job when that matters.
-* **A read failure looks like an unfinished cell,** and a cell done twice shows its last answer only.
-* **Needs the ledger on.**\
-  Cost is only there if the nodes ran with `PISOT_COST_LEDGER` set.
+| Limit | Detail |
+| :--- | :--- |
+| Not a mathematical proof | Matching answers only show no known polynomial was lost on these 6 cells; soundness requires mathematical review. |
+| Small cells only | Heavy `δ=1` cells dominating `t=13` are absent; test those separately with `job.py --cells`. |
+| Nodes ≠ wall time | Comparing wall time requires running the baseline as its own job on the same machine. |
+| Read errors & retries | An S3 read failure looks unfinished; a cell run twice reports only its last answer. |
+| Cost visibility | Cost appears only when nodes run with `PISOT_COST_LEDGER` enabled. |

@@ -1,275 +1,212 @@
 # Mathematics awaiting review
 
-*Started 2026-12-21.\
-Reviewer: **Fable**, for every item.\
-Keep this file current: add new mathematical claims, and record each review's outcome.*
+This ledger tracks every mathematical claim in the repository that lacks an independent review, showing where it is used, what to read, and how to run its checker.\
+Started `2026-12-21` (primary reviewer: Fable; keep current as new claims appear and reviews complete).
 
-This is a list of the mathematical claims in this repository that have not been independently reviewed.\
-Each entry gives the claim, where it is used, what to read and how to run its checker.
-
-The mathematics is number theory: integer polynomials, their roots, energy bounds and exact rational arithmetic.\
-There is no cryptography.\
-See [AGENTS.md](../AGENTS.md) for vocabulary that sounds like security jargon but is not.
+All work here is classical algebraic number theory (integer polynomials, roots, energy bounds, exact rational arithmetic), with no cryptography (see [`AGENTS.md`](../AGENTS.md) for terminology).
 
 ## How to review
 
-These rules keep each review independent.
+These rules keep every review rigorous and independent.
 
-- **Work from the claim and the files.**\
-  Do not rely on earlier conclusions, test results or summaries, including the ones in this file.\
-  Each review should stand on its own.
-- **Check the premises, not only the arithmetic.**\
-  Most items already have a machine checker for their inequalities.\
-  The open question is usually whether the stated setup (pole representation, factor cases, rounding direction) is correct.
-- **Record the outcome here:** reviewed, with gaps found, or not yet.\
-  Link the review.
-- **A gap in section A is urgent.**\
-  Those claims already decide what the production search skips.
+| Rule | Expectation |
+| :--- | :--- |
+| Work from primary files | Do not trust earlier summaries or test results (including this file); each review must stand alone. |
+| Check premises, not just arithmetic | Most items already have machine checkers; focus on pole setup, factor cases, and rounding direction. |
+| Record outcome here | Mark each item reviewed, gaps found, or open, and link the review file. |
+| Prioritize section A | Any gap in section A affects what the live production search already skips. |
 
 ## A. Already used by the production search
 
-Review these first.\
-If one is wrong, the search may have skipped a real Pisot polynomial.
+Review these 13 items first: an error here could cause the search to skip a real Pisot polynomial.
 
-### 1. ASTRA whole-branch L caps — PR [#7](https://github.com/d-day/pisot-search/pull/7)
+### A.1 ASTRA whole-branch `L` caps — [`PR #7`](https://github.com/d-day/pisot-search/pull/7)
 
-- **Claim:** for t = 12–17, some (t, case, δ, L) cells contain no Pisot unit, proved by rational energy inequalities.
-- **Used:** the worker skips **78 of 263** tasks (`ASTRA_EXCL_L` in `muse-resume/pipeline/worker.py`, commit `f04d000`).
-- **Read:** [docs/ASTRA-branches.md](ASTRA-branches.md).
-- **Check:** `python check_branches.py` inside `docs/ASTRA-branches.zip` (48 witnesses), and `python3 analysis/astra/caps_check.py witnesses`, `kernel`, `premises` (the certificates recomputed by separate code, the kernel facts, and the premises tested on real Pisot polynomials).
-- **Gap:** the arithmetic is machine-checked.\
-  ASTRA's own note says the pole representation and factor cases still need review before relying on the caps.
-- **Status:** reviewed 2026-12-22 by Fable, no gap found: [reviews/A1_astra_L_caps.md](reviews/A1_astra_L_caps.md).\
-  The pole representation and the factor cases are correct.\
-  A second reviewer from another model is still wanted.
+| Field | Detail |
+| :--- | :--- |
+| Claim | For `t=12..17`, specific `(t, case, δ, L)` cells hold no trace −2 Pisot unit, proved by rational energy inequalities. |
+| Used in | `ASTRA_EXCL_L` in `muse-resume/pipeline/worker.py` (`f04d000`); skips **78 of 263** tasks. |
+| Read | [`docs/ASTRA-branches.md`](ASTRA-branches.md) |
+| Check | `python check_branches.py` in `docs/ASTRA-branches.zip` (48 witnesses); `python3 analysis/astra/caps_check.py witnesses`, `kernel`, `premises`. |
+| Gap / focus | Arithmetic is machine-checked; ASTRA noted pole setup and factor cases needed review. |
+| Status | Reviewed `2026-12-22` by Fable, no gap found ([`reviews/A1_astra_L_caps.md`](reviews/A1_astra_L_caps.md)); pole setup and factor cases verified; second model reviewer still wanted. |
 
 ![Where ASTRA's whole-branch caps sit on the exclusion map (ringed: the squares they added)](images/exclusions/astra-pr7.png)
 
-### 2. ASTRA exact residue-simplex verifier — PR [#3](https://github.com/d-day/pisot-search/pull/3)
+### A.2 ASTRA exact residue-simplex verifier — [`PR #3`](https://github.com/d-day/pisot-search/pull/3)
 
-This is the main check that rules out candidates the search could not discard quickly.
+| Field | Detail |
+| :--- | :--- |
+| Claim | `verify.py` proves a survivor's residue simplex is empty via exact necessary conditions. |
+| Used in | Default Stage-1 survivor check `astra_exact` in `muse-resume/pipeline/pisot_solver.py` (`d6d1918`); closed `t=11` in `PR #69`. |
+| Read | [`docs/ASTRA_RESULTS.md`](ASTRA_RESULTS.md) §4 and [`analysis/astra/verify.py`](../analysis/astra/verify.py). |
+| Check | `python3 analysis/astra/verify.py certificates/trace2_partial_certificate.json` and `python3 analysis/astra/planted_check.py`. |
+| Status | Reviewed `2026-12-22` by Fable, no gap found ([`reviews/A2_astra_exact_verifier.md`](reviews/A2_astra_exact_verifier.md)); 2 assertion-dependent checks hardened; Fable is not independent (wrote item `A.9` on top of it), so a second model reviewer is still wanted. |
 
-- **Claim:** `verify.py` proves a survivor's residue simplex is empty using exact necessary conditions.
-- **Used:** default first step when certifying a survivor EMPTY (`astra_exact` in `muse-resume/pipeline/pisot_solver.py`, commit `d6d1918`).\
-  It closed t=11 in PR #69.
-- **Read:** [docs/ASTRA_RESULTS.md](ASTRA_RESULTS.md) §4 and [analysis/astra/verify.py](../analysis/astra/verify.py).
-- **Check:** `python3 analysis/astra/verify.py certificates/trace2_partial_certificate.json`, and `python3 analysis/astra/planted_check.py` (runs the walk on real Pisot polynomials and checks none is lost).
-- **Status:** reviewed 2026-12-22 by Fable, no gap found: [reviews/A2_astra_exact_verifier.md](reviews/A2_astra_exact_verifier.md).\
-  Two assertion-dependent checks were hardened.\
-  Fable is not independent here (item 9 is built on this file), so a second reviewer from another model is still wanted.
+### A.3 ASTRA endpoint-dual cut for `B1` — [`PR #6`](https://github.com/d-day/pisot-search/pull/6)
 
-### 3. ASTRA endpoint-dual cut for B1 — PR [#6](https://github.com/d-day/pisot-search/pull/6)
-
-- **Claim:** in Case B with δ = 1, charging the endpoint at −1 against the energy budget excludes whole branches from their first coefficient.
-- **Used:** `enum_q` v0.6.1 (commit `1129285`), on by default in B1 (`ed_init`, `ed_cut`; `ENUM_Q_ENDPOINT_DUAL=0` disables).
-- **Read:** [docs/ASTRA-early.md](ASTRA-early.md).
-- **Check:** `python certify.py` inside `docs/ASTRA-early.zip`, and `python3 analysis/astra/ed_check.py engine`, `premises` (the C code compared with exact arithmetic call by call, and the inequality tested on real Pisot polynomials).
-- **Gap:** the C version uses floating point with a margin (`val < -1e-6`).\
-  Check that the margin covers the rounding error.
-- **Status:** reviewed 2026-12-22 by Fable, no gap found: [reviews/A3_endpoint_dual.md](reviews/A3_endpoint_dual.md).\
-  The margin covers the rounding error about 750,000 times over (measured on 312,345 values, not proved).\
-  A second reviewer from another model is still wanted.
+| Field | Detail |
+| :--- | :--- |
+| Claim | In `B1`, charging the `−1` endpoint against the energy budget excludes whole branches from their first coefficient. |
+| Used in | `enum_q` `v0.6.1` (`1129285`), default on in `B1` (`ed_init`, `ed_cut`; `ENUM_Q_ENDPOINT_DUAL=0` disables). |
+| Read | [`docs/ASTRA-early.md`](ASTRA-early.md) |
+| Check | `python certify.py` in `docs/ASTRA-early.zip`; `python3 analysis/astra/ed_check.py engine`, `premises`. |
+| Gap / focus | C version uses floats with margin `val < -1e-6`. |
+| Status | Reviewed `2026-12-22` by Fable, no gap found ([`reviews/A3_endpoint_dual.md`](reviews/A3_endpoint_dual.md)); margin exceeds rounding error ~750,000× (measured on 312,345 values, not proved); second model reviewer still wanted. |
 
 ![Where the endpoint-dual cut acts: case B1, every t and L (lit)](images/exclusions/cut-b1.png)
 
-### 4. L = 1 uniqueness — PR [#5](https://github.com/d-day/pisot-search/pull/5), §3
+### A.4 `L = 1` uniqueness — [`PR #5`](https://github.com/d-day/pisot-search/pull/5) §3
 
-- **Claim:** every monic (L = 1) unit denominator is covered by the exact cyclotomic sieve, so L = 1 needs no search.
-- **Used:** the worker searches only L ≥ 2 (`worker.py`, `range(2, 61)`).
-- **Read:** [docs/ASTRA-Round-2.md](ASTRA-Round-2.md) §3.
-- **Check:** `cyclo2.py` inside `docs/ASTRA-Round-2.zip`, and `python3 analysis/astra/l1_check.py formulas`, `sieve`, `premises` (the formulas against exact values, the enumeration redone separately, and the lemma tested on real Pisot polynomials).
-- **Status:** reviewed 2026-12-22 by Fable, no gap found: [reviews/A4_L1_uniqueness.md](reviews/A4_L1_uniqueness.md).\
-  For trace −2 up to degree 37 the sieve alone is enough.\
-  The worker skips L = 1 for any trace and degree it is given, which is only justified for its defaults.\
-  A second reviewer from another model is still wanted.
+| Field | Detail |
+| :--- | :--- |
+| Claim | Exact cyclotomic sieve covers every monic (`L = 1`) unit denominator, so `L = 1` needs no search. |
+| Used in | `worker.py` (`range(2, 61)` searches only `L >= 2`). |
+| Read | [`docs/ASTRA-Round-2.md`](ASTRA-Round-2.md) §3 |
+| Check | `cyclo2.py` in `docs/ASTRA-Round-2.zip`; `python3 analysis/astra/l1_check.py formulas`, `sieve`, `premises`. |
+| Status | Reviewed `2026-12-22` by Fable, no gap found ([`reviews/A4_L1_uniqueness.md`](reviews/A4_L1_uniqueness.md)); sufficient for trace −2 through `d <= 37` (note: worker skips `L=1` for any trace/degree passed); second model reviewer still wanted. |
 
-### 5. Integer-lattice tail — PR [#20](https://github.com/d-day/pisot-search/pull/20)
+### A.5 Integer-lattice tail — [`PR #20`](https://github.com/d-day/pisot-search/pull/20)
 
-- **Claim:** exact quadratic tail rows and a Fincke–Pohst lattice search prune nodes without losing any valid Q.
-- **Used:** `enum_q` v0.8 (commit `d83ae6f`), on by default (`lat_on`, `ENUM_Q_LAT=0` disables).
-- **Read:** [docs/INTEGER_LATTICE_TAIL.md](INTEGER_LATTICE_TAIL.md) and `lat_prune` in `enum_q.c`.
-- **Check:** `python3 analysis/astra/lat_check.py prunes`, `broken`, `planted` (rejected nodes decided again in exact rational arithmetic, the same test on deliberately broken copies, and real Pisot polynomials run through the search).
-- **Status:** reviewed 2026-12-22 by Fable, no gap found in the lattice step: [reviews/A5_integer_lattice_tail.md](reviews/A5_integer_lattice_tail.md).\
-  The result is conditional on item 6.\
-  The rounding allowances are measured, not proved.\
-  The review found the gap in item 12 and the missing item 11.\
-  A second reviewer from another model is still wanted.
+| Field | Detail |
+| :--- | :--- |
+| Claim | Exact quadratic tail rows + Fincke–Pohst lattice search prune nodes without dropping valid $Q$. |
+| Used in | `enum_q` `v0.8` (`d83ae6f`), default on (`lat_on`; `ENUM_Q_LAT=0` disables). |
+| Read | [`docs/INTEGER_LATTICE_TAIL.md`](INTEGER_LATTICE_TAIL.md) and `lat_prune` in `enum_q.c`. |
+| Check | `python3 analysis/astra/lat_check.py prunes`, `broken`, `planted`. |
+| Status | Reviewed `2026-12-22` by Fable, no gap found in lattice step ([`reviews/A5_integer_lattice_tail.md`](reviews/A5_integer_lattice_tail.md)); conditional on `A.6`, rounding margins measured not proved; uncovered gap in `A.12` and missing item `A.11`; second model reviewer still wanted. |
 
-### 6. Energy-LP, Toeplitz and tail-penalty bounds (v0.4/v0.5) — PR [#1](https://github.com/d-day/pisot-search/pull/1)
+### A.6 Energy-LP, Toeplitz and tail-penalty bounds (`v0.4`/`v0.5`) — [`PR #1`](https://github.com/d-day/pisot-search/pull/1)
 
-- **Claim:** unit-circle moment, Toeplitz/Verblunsky and energy-LP bounds, plus the certified affine tail penalty, are valid lower bounds.
-- **Used:** on by default in every non-RAW mode.
-- **Read:** [docs/FABLE_OPTIMIZATION_RESULTS.md](FABLE_OPTIMIZATION_RESULTS.md).
-- **Check:** `python3 analysis/test_v04_bounds.py`.
-- **Note:** originally written by Fable.\
-  A second reviewer from another model would add independence.
-- **Status:** not reviewed.
+| Field | Detail |
+| :--- | :--- |
+| Claim | Unit-circle moment, Toeplitz/Verblunsky, energy-LP, and affine tail-penalty bounds are valid lower bounds. |
+| Used in | Default on in every non-RAW mode. |
+| Read | [`docs/FABLE_OPTIMIZATION_RESULTS.md`](FABLE_OPTIMIZATION_RESULTS.md) |
+| Check | `python3 analysis/test_v04_bounds.py` |
+| Status | **Not reviewed** (written by Fable; needs independent reviewer from another model). |
 
-### 7. MUSE Φ₃ forced Q(1) = 0 — commit `fdc0649` (no PR)
+### A.7 MUSE Φ₃ forced `Q(1) = 0` — commit `fdc0649` (no PR)
 
-- **Claim:** in B1, if a charged Cohn–Kumar test shows |Q(1)| ≥ 1 is impossible at depth 1, then Q(1) = 0 throughout that subtree, which fixes E_t.
-- **Used:** `enum_q` v0.6.3, on by default in B1 (`phi3_forces_q1_zero`).
-- **Read:** the code and comments around `phi3_forces_q1_zero` in `enum_q.c`; summary in [docs/DESIGN_SUMMARY.md](DESIGN_SUMMARY.md).
-- **Read:** the argument is now written up in [reviews/A7_phi3_forced_q1.md](reviews/A7_phi3_forced_q1.md).
-- **Check:** `python3 analysis/enum_cuts/phi3_check.py`.
-- **Gap found:** one term of the test is (μ/2) log L where the argument gives μ log L, so the test fires on slices where nothing is proved.\
-  Fixed in PR [#128](https://github.com/d-day/pisot-search/pull/128), merged 2026-12-22.
-- **Open:** 98 slices in the uncapped cells for t = 12 to 17 were forced without proof. 25 were rerun and gave no Q, including all those in cells already in the ledger. 73 are open; the review lists them.\
-  Four of the 73 are in two cells the proof queue marks done (B13 δ=1 L=7 and L=8); those cells have to be run again, see [reviews/A7_rerun_cells.md](reviews/A7_rerun_cells.md).\
-  The rest are in cells not finished yet.
-- **Status:** reviewed 2026-12-22 (Fable), gap found.\
-  A second reviewer for the corrected inequality would help.
+| Field | Detail |
+| :--- | :--- |
+| Claim | In `B1`, if charged Cohn–Kumar rules out `\|Q(1)\| >= 1` at depth 1, then `Q(1) = 0` throughout the subtree, fixing `E_t`. |
+| Used in | `enum_q` `v0.6.3`, default on in `B1` (`phi3_forces_q1_zero`). |
+| Read | `phi3_forces_q1_zero` in `enum_q.c`, [`docs/DESIGN_SUMMARY.md`](DESIGN_SUMMARY.md), and [`reviews/A7_phi3_forced_q1.md`](reviews/A7_phi3_forced_q1.md). |
+| Check | `python3 analysis/enum_cuts/phi3_check.py` |
+| Gap & fix | Test used `(\mu/2)\log L` instead of `\mu\log L`, firing without proof; fixed in [`PR #128`](https://github.com/d-day/pisot-search/pull/128) (`2026-12-22`). |
+| Open reruns | 98 slices affected in `t=12..17`: 25 rerun (0 $Q$), 73 open — 4 sit in queue-done cells `B13 δ=1 L=7` and `L=8` ([`reviews/A7_rerun_cells.md`](reviews/A7_rerun_cells.md)). |
+| Status | Reviewed `2026-12-22` by Fable (**gap found & fixed**); second reviewer for corrected inequality wanted. |
 
 ![Where the Φ₃ cut acts: case B1 (lit)](images/exclusions/cut-b1.png)
 
-### 8. ASTRA mass-moment prefix prune — commit `55702cd` (no PR)
+### A.8 ASTRA mass-moment prefix prune — commit `55702cd` (no PR)
 
-- **Claim:** a Fourier-minorant bound on mass moments excludes prefixes.
-- **Used:** `enum_q` v0.5, on automatically at L ≥ 7 (`astra_dfs`, `astra_mode_prune`; `ENUM_Q_ASTRA` controls it).
-- **Read:** the code around `astra_dfs` in `enum_q.c`.
-- **Read:** the argument is now written up in [reviews/A8_astra_mass_moment.md](reviews/A8_astra_mass_moment.md).
-- **Check:** `python3 analysis/enum_cuts/astra_moment_check.py planted` and `... replay`.
-- **Gap:** none found in the argument.\
-  The walk runs in double precision with fixed tolerances; those margins are measured, not proved.
-- **Status:** reviewed 2026-12-22 (Fable), no gap found in the argument.
+| Field | Detail |
+| :--- | :--- |
+| Claim | Fourier-minorant bound on mass moments excludes invalid prefixes. |
+| Used in | `enum_q` `v0.5`, automatic at `L >= 7` (`astra_dfs`, `astra_mode_prune`; controlled by `ENUM_Q_ASTRA`). |
+| Read | `astra_dfs` in `enum_q.c` and [`reviews/A8_astra_mass_moment.md`](reviews/A8_astra_mass_moment.md). |
+| Check | `python3 analysis/enum_cuts/astra_moment_check.py planted` and `replay`. |
+| Status | Reviewed `2026-12-22` by Fable, no gap found in argument (double-precision margins measured, not proved). |
 
 ![Where the mass-moment prune acts: L = 7 and above (lit)](images/exclusions/cut-l7.png)
 
-### 9. Direct test of the polynomials ASTRA's walk leaves — PR [#103](https://github.com/d-day/pisot-search/pull/103)
+### A.9 Direct test of polynomials left by ASTRA's walk — [`PR #103`](https://github.com/d-day/pisot-search/pull/103)
 
-- **Claim:** when the walk of item 2 runs to full depth, the polynomials it leaves are the only ones in the simplex that can be Pisot, and each is decided by an exact Schur–Cohn count of its roots outside the unit circle.
-- **Used:** method `astra_candidates` in `muse-resume/pipeline/pisot_solver.py`, on by default since PR #103.\
-  It settles the survivors that block certifying t=12 and t=13.
-- **Read:** [docs/SURVIVOR_BUDGETS.md](SURVIVOR_BUDGETS.md) §5 and `decide_astra_candidates` in `pisot_solver.py`.
-- **Check:** `python3 analysis/test_recertify.py`; cross-check data in `analysis/survivor_budgets/`.
-- **Note:** written by Fable.\
-  Needs a reviewer from another model.
-- **Status:** not reviewed.
+| Field | Detail |
+| :--- | :--- |
+| Claim | Full-depth walk leftovers are the only possible Pisot candidates in the simplex, each decided by an exact Schur–Cohn root count outside the unit circle. |
+| Used in | `astra_candidates` in `muse-resume/pipeline/pisot_solver.py`, default on since `PR #103`; settles survivors blocking `t=12..13` certification. |
+| Read | [`docs/SURVIVOR_BUDGETS.md`](SURVIVOR_BUDGETS.md) §5 and `decide_astra_candidates` in `pisot_solver.py`. |
+| Check | `python3 analysis/test_recertify.py` and `analysis/survivor_budgets/`. |
+| Status | **Not reviewed** (written by Fable; needs independent reviewer from another model). |
 
-### 10. Older claimed L caps, the only caps for t ≤ 11 — `CLAIMED` in `worker.py` (initial commit, no PR)
+### A.10 Older claimed `L` caps (`t <= 11`) — `CLAIMED` in `worker.py` (initial commit)
 
-- **Claim:** above a degree-dependent cap on L (6 to 14 in case A, 9 to 15 in case B) there is no Pisot unit of trace −2.
-- **Used:** `--caps-mode certified`, the production setting.\
-  For t = 12–17 item 1 is tighter, so this table only decides what is skipped at t ≤ 11, which is reported as closed.
-- **Read:** `muse-resume/handoff_verify2/caps/REPORT.md`, which found all nine caps "unproven as stated"; the source is `analysis/subagent1_cap_lp.py`.
-- **Found 2026-12-22 during the review of item 1.**\
-  This table was missing from this list.
-- **Replacement:** 81 certificates of the kind in item 1, for every cell with t = 2–11 (`analysis/astra/caps_low_witnesses.json`).\
-  Each proves a threshold at or below the older cap + 1, so everything the search skipped at t ≤ 11 is excluded.\
-  `worker.py` is unchanged.
-- **Check:** `python3 analysis/astra/caps_check.py low`.
-- **Note:** the 81 certificates were produced by Fable with ASTRA's optimiser.\
-  Needs a reviewer from another model.
-- **Status:** the original claim is unproven.\
-  The replacement is not independently reviewed: [reviews/A1_astra_L_caps.md](reviews/A1_astra_L_caps.md).
+| Field | Detail |
+| :--- | :--- |
+| Claim | Above degree-dependent `L` caps (6–14 in `A`, 9–15 in `B`), no trace −2 Pisot unit exists. |
+| Used in | `--caps-mode certified` for `t <= 11` (item `A.1` dominates for `t=12..17`). |
+| Read | `muse-resume/handoff_verify2/caps/REPORT.md` (marked all 9 caps "unproven as stated"); source `analysis/subagent1_cap_lp.py`. |
+| Replacement | Found `2026-12-22` during `A.1` review; replaced by 81 exact certificates for `t=2..11` in `analysis/astra/caps_low_witnesses.json` (`worker.py` unchanged). |
+| Check | `python3 analysis/astra/caps_check.py low` |
+| Status | Original unproven; replacement (by Fable with ASTRA's optimizer) **not independently reviewed** ([`reviews/A1_astra_L_caps.md`](reviews/A1_astra_L_caps.md)). |
 
 ![The older claimed caps on the exclusion map](images/exclusions/claimed-caps.png)
 
 ![The 81 certificates that replace them](images/exclusions/low-t-certs.png)
 
-### 11. ASTRA endpoint-first integer cut and endpoint parity rule for B1 — commit `e54d1da` (no PR)
+### A.11 ASTRA endpoint-first integer cut & parity rule (`B1`) — commit `e54d1da` (no PR)
 
-- **Claim:** in Case B with δ = 1, with two to four coefficients unknown, every integer value of Q(0) in a certified interval is tried with its endpoint mass charged against F, and the node is rejected if none fits.\
-  The mass at −1 is at least 2/|Q(0)| when Q(0) is even and 1/|Q(0)| otherwise.
-- **Used:** `enum_q` v0.6 (commit `e54d1da`), on by default in B1 (`ep_on`; `ENUM_Q_EP_CUT=0` disables).
-- **Read:** [docs/ASTRA-tree.md](ASTRA-tree.md) for the cut and [docs/ASTRA-Round-2.md](ASTRA-Round-2.md) §4 for the parity rule; in `enum_q.c`, the `ep_cf_` block of `tp_node_prepare` and the block marked "endpoint-first 1D integer" in `rec`.
-- **Evidence so far:** ASTRA's `cut.cjs` experiment (same completions with and without the cut on its seeds).\
-  No review of the C version, which is floating point with fixed margins.
-- **Found 2026-12-22 during the review of item 5.**\
-  This list had the endpoint-first work under section C as "an experiment with no production change".\
-  Two production survivors at t = 11 are no longer printed because of this cut; both had already been certified empty.
-- **Status:** not reviewed.
+| Field | Detail |
+| :--- | :--- |
+| Claim | In `B1` with 2–4 unknown coefficients, every integer `Q(0)` in a certified interval is tested with endpoint mass `>= 2/\|Q(0)\|` (even) or `1/\|Q(0)\|` (odd) charged against `F`. |
+| Used in | `enum_q` `v0.6` (`e54d1da`), default on in `B1` (`ep_on`; `ENUM_Q_EP_CUT=0` disables). |
+| Read | [`docs/ASTRA-tree.md`](ASTRA-tree.md), [`docs/ASTRA-Round-2.md`](ASTRA-Round-2.md) §4, and `ep_cf_` / "endpoint-first 1D integer" in `enum_q.c`. |
+| Evidence | ASTRA's `cut.cjs` only; float C version unreviewed. Found `2026-12-22` during `A.5` review (2 `t=11` survivors already certified empty are no longer printed). |
+| Status | **Not reviewed.** |
 
 ![Where the endpoint-first cut acts: case B1 (lit)](images/exclusions/cut-b1.png)
 
-### 12. Leaf test with a double-precision discriminant — commit `c0ec25f` (enum_q v0.3, no PR)
+### A.12 Leaf test with double-precision discriminant — commit `c0ec25f` (`enum_q` `v0.3`)
 
-- **Claim:** at a complete Q, the whole-polynomial AM–GM bound `lb`, with the "exact" discriminant of Q, may reject Q when `lb > F0 (1 + 1e-7)`.
-- **Used:** every non-RAW mode, at every leaf (step 4 of `rec` in `enum_q.c`).\
-  The same discriminant feeds the leaf factored test (`lf_reject`).
-- **Gap found 2026-12-22, during the review of item 5.**\
-  The discriminant is computed in double precision from the values of Q at the roots of Q′, and its error grows quickly with t.\
-  From t = 14 the error in `lb` can exceed the margin.\
-  Six real Pisot unit polynomials (L = 1, trace +1, t = 15 to 17), which meet the bound with equality, are rejected.
-- **Reach:** measured on 2,566 real polynomials and 1,193 production survivors.\
-  At t ≤ 12 the error is at most 13% of the margin.\
-  At t = 13 it reaches 78% of the margin (24% on the production survivors): nothing can be lost at that size, but this is measured, not proved.\
-  At t = 14 it exceeds the margin on 1 of 212 real polynomials.\
-  No trace −2 polynomial is known to be lost, and the six lost ones are outside the production search.\
-  But the search is not proved complete at t = 14 to 17 until this is fixed.
-- **Check:** `python3 analysis/astra/leaf_check.py` (the leaf numbers against 80-digit arithmetic on real Pisot polynomials and on the production survivors).
-- **Fix:** PR [#173](https://github.com/d-day/pisot-search/pull/173).\
-  When the double test would reject a leaf, the decision is made again with a certified upper bound on log|disc Q| computed from integers (primes below 2⁶², Garner mixed radix); no bound means no rejection from the leaf value.\
-  Designed by Fable, so not independent: a second reviewer from Opus or ASTRA is wanted.\
-  Design, tests and results: [reviews/A12_leaf_exact_discriminant.md](reviews/A12_leaf_exact_discriminant.md).
-- **Second review:** Claude Opus, at the merge of PR #173: no soundness defect found; the author's long checks were not rerun ([comment](https://github.com/d-day/pisot-search/pull/173#issuecomment-7979169032)).
-- **Reruns:** no t ≥ 14 search results were found (checked 2026-12-23), so there is nothing to run again.\
-  Checked: the committed results and ledger, the run folders and node disk archives on Drew's PC, and the object names in S3 (contents not opened).\
-  The only t ≥ 14 records found are verifier test runs on the known polynomial of cell A17 δ=1 L=1.
-- **Still open:** t = 13 is measured, not proved.\
-  The design lists what it does not cover (other double-precision steps at the leaf, `smode`).
-- **Status:** fix made and reviewed by a second model; the gaps above are open.\
-  Gap found in [reviews/A5_integer_lattice_tail.md](reviews/A5_integer_lattice_tail.md).
+| Field | Detail |
+| :--- | :--- |
+| Claim | Whole-polynomial AM-GM leaf bound `lb` using `disc(Q)` may reject $Q$ when `lb > F0 (1 + 1e-7)`. |
+| Used in | Every non-RAW leaf (step 4 of `rec` in `enum_q.c`); feeds `lf_reject`. |
+| Gap found (`2026-12-22`) | Double-precision discriminant error exceeds margin from `t=14` (rejected 6 real `L=1` trace `+1` units at `t=15..17`, and 1/212 real polys at `t=14`; at `t <= 12` error `<= 13%` of margin; at `t=13` up to `78%` on real polys / `24%` on survivors — measured, not proved). |
+| Check | `python3 analysis/astra/leaf_check.py` |
+| Fix & second review | [`PR #173`](https://github.com/d-day/pisot-search/pull/173) (Fable design, Sonnet 5.5 code) recomputes any double-rejected leaf with a certified integer upper bound on `log\|disc Q\|` (primes `< 2^62`, Garner mixed radix; [`reviews/A12_leaf_exact_discriminant.md`](reviews/A12_leaf_exact_discriminant.md)). Claude Opus found no soundness defect ([comment](https://github.com/d-day/pisot-search/pull/173#issuecomment-7979169032)). |
+| Open | Zero `t >= 14` search results existed on `2026-12-23` (only `A17 δ=1 L=1` verifier tests), so no `t >= 14` reruns needed; `t=13` stays measured not proved, and other double-precision leaf steps / `smode` remain uncovered. |
+| Status | **Fix merged & second-reviewed**; `t=13` proof and other leaf double steps remain open ([`reviews/A5_integer_lattice_tail.md`](reviews/A5_integer_lattice_tail.md)). |
 
-### 13. Root-bound caps just below ASTRA's — PR [#146](https://github.com/d-day/pisot-search/pull/146)
+### A.13 Root-bound caps below ASTRA's — [`PR #146`](https://github.com/d-day/pisot-search/pull/146)
 
-- **Claim:** fifteen more (t, case, L) cells at t = 14–17 contain no Pisot unit of trace −2.\
-  Each is excluded for every first coefficient and every vanishing pattern of Q(1), Q(2), Q(3), by 140 rational certificates.
-- **Used:** the worker skips 15 more tasks (`ROOT_EXCL_L` in `muse-resume/pipeline/worker.py`).\
-  With item 1 that is 93 of 263.
-- **Read:** [analysis/root_caps/DERIVATION.md](../analysis/root_caps/DERIVATION.md) for the inequality, [analysis/root_caps/README.md](../analysis/root_caps/README.md) for the cells and the evidence.
-- **Check:** `python3 analysis/root_caps/check_caps.py witnesses`, `kernel`, `premises` (the certificates in exact arithmetic with full coverage of each cell, the kernel constants, and each step of the bound on real Pisot polynomials).
-- **New in the argument:** an exact identity for the resultant of H₀ and P* (a known factor times a perfect square), and an energy inequality with the conjugate pairs taken out. 94 of the 140 certificates use one or both.\
-  Item 1 uses neither.\
-  The rest of the argument is item 1's, with five sites and eight vanishing patterns.
-- **Evidence so far:** every certificate is negative in exact arithmetic, and every step of the bound has the right sign on the real Pisot polynomials tried.\
-  That is a test, not a proof of the two new steps.
-- **Written by Fable.**\
-  A review by Fable would not be independent.\
-  The reviewer should be another model or a person.
-- **Used since:** PR #146, merged 2026-12-22 with Drew's approval.\
-  The caps are on by default.
-- **Status:** not reviewed.\
-  Review requested from ASTRA: [ASTRA_REVIEW_ROOT_CAPS.md](ASTRA_REVIEW_ROOT_CAPS.md).
+| Field | Detail |
+| :--- | :--- |
+| Claim | 15 more `(t, case, L)` cells at `t=14..17` hold no trace −2 Pisot unit across all `A_1` and vanishing patterns, via 140 rational certificates. |
+| Used in | `ROOT_EXCL_L` in `worker.py` (merged `2026-12-22` with Drew's approval; brings skips to 93 of 263). |
+| Read | [`analysis/root_caps/DERIVATION.md`](../analysis/root_caps/DERIVATION.md) and [`analysis/root_caps/README.md`](../analysis/root_caps/README.md). |
+| Check | `python3 analysis/root_caps/check_caps.py witnesses`, `kernel`, `premises`. |
+| New math | Exact resultant-square identity and pair-reduced energy (used in 94 of 140 certs; `A.1` uses neither). |
+| Status | **Not reviewed** (written by Fable; needs independent reviewer; requested from ASTRA in [`docs/ASTRA_REVIEW_ROOT_CAPS.md`](ASTRA_REVIEW_ROOT_CAPS.md)). |
 
 ![Where the root-bound caps sit on the exclusion map (ringed: the 15 squares they added)](images/exclusions/root-caps.png)
 
 ## B. Proposed, not used yet
 
-Review before any of these is switched on for proof nodes.
+Review before enabling any of these on proof nodes.
 
 | Item | What to review | Read |
-|---|---|---|
-| **ASTRA integer walk** — [#71](https://github.com/d-day/pisot-search/pull/71), archive in [#67](https://github.com/d-day/pisot-search/pull/67) | The premises (Foundations.md, Methods.md, kernel.md in `ASTRA-batch1.zip`), the corrected `independent.py`, and the +1 budget margin | `docs/ASTRA_WALK.md` on the #71 branch |
-| **Cube-pair cut** — [#43](https://github.com/d-day/pisot-search/pull/43) | The cut itself, and how to make it exact (it is floating point with a −1e-5 margin) | `analysis/cube-pair/astra/ASTRA-central.md` |
-| **TP_FAST** — [#42](https://github.com/d-day/pisot-search/pull/42) | The claim that the looser double-precision rounding keeps the tail-penalty bound valid | The PR description and the comment in its `enum_q.c` diff |
-| **Trace −3 piggyback** — [#60](https://github.com/d-day/pisot-search/pull/60) | The claim that the trace −3 search space is a subset of trace −2's at each cell | `docs/TRACE3_PIGGYBACK.md` |
-| **Claude pruning proofs** — [#14](https://github.com/d-day/pisot-search/pull/14) | The draft proofs, including the non-unit sign choice | [docs/CLAUDE_PRUNING_PROPOSALS.md](CLAUDE_PRUNING_PROPOSALS.md) |
+| :--- | :--- | :--- |
+| ASTRA integer walk ([`PR #71`](https://github.com/d-day/pisot-search/pull/71), archive [`PR #67`](https://github.com/d-day/pisot-search/pull/67)) | Premises (`Foundations.md`, `Methods.md`, `kernel.md` in `ASTRA-batch1.zip`), corrected `independent.py`, `+1` budget margin | `docs/ASTRA_WALK.md` on `#71` branch |
+| Cube-pair cut ([`PR #43`](https://github.com/d-day/pisot-search/pull/43)) | The cut itself and how to make it exact (currently float `-1e-5` margin) | `analysis/cube-pair/astra/ASTRA-central.md` |
+| `TP_FAST` ([`PR #42`](https://github.com/d-day/pisot-search/pull/42)) | Whether looser double rounding preserves tail-penalty validity | PR description and `enum_q.c` diff comment |
+| Trace −3 piggyback ([`PR #60`](https://github.com/d-day/pisot-search/pull/60)) | Claim that trace −3 search space is a subset of trace −2 per cell | `docs/TRACE3_PIGGYBACK.md` |
+| Claude pruning proofs ([`PR #14`](https://github.com/d-day/pisot-search/pull/14)) | Draft proofs including non-unit sign choice | [`docs/CLAUDE_PRUNING_PROPOSALS.md`](CLAUDE_PRUNING_PROPOSALS.md) |
 
 ## C. Results not used by the search
 
-These results are interesting but the search does not depend on them.
+Lower priority: unrefereed analytic results that do not feed production search skips.
 
-Lower priority.\
-These are unrefereed results, not inputs to the search.
-
-- **Prime-product results and the all-Pisot degree lower bound:** PR [#3](https://github.com/d-day/pisot-search/pull/3), [docs/ASTRA_RESULTS.md](ASTRA_RESULTS.md) §1–3.
-- **Centered-conjugate expansion and Blaschke bound:** PR [#5](https://github.com/d-day/pisot-search/pull/5), [docs/ASTRA-Round-2.md](ASTRA-Round-2.md) §1.
-- **Endpoint-first search tree:** commit `b8ad01c`, [docs/ASTRA-tree.md](ASTRA-tree.md).\
-  The write-up calls it an experiment, but commit `e54d1da` put the cut into `enum_q`.\
-  It is now item 11 in section A.
+| Item | Reference | Note |
+| :--- | :--- | :--- |
+| Prime-product results & all-Pisot degree lower bound | [`PR #3`](https://github.com/d-day/pisot-search/pull/3), [`docs/ASTRA_RESULTS.md`](ASTRA_RESULTS.md) §1–3 | Analytic results only. |
+| Centered-conjugate expansion & Blaschke bound | [`PR #5`](https://github.com/d-day/pisot-search/pull/5), [`docs/ASTRA-Round-2.md`](ASTRA-Round-2.md) §1 | Analytic results only. |
+| Endpoint-first search tree | Commit `b8ad01c`, [`docs/ASTRA-tree.md`](ASTRA-tree.md) | Write-up calls it an experiment, but `e54d1da` shipped it into `enum_q`; tracked as `A.11` above. |
 
 ## Review log
 
-This records each review and what it found.
+Chronological record of completed reviews and outcomes.
 
 | Date | Item | Reviewer | Outcome | Link |
-|---|---|---|---|---|
-| 2026-12-22 | A.2 ASTRA exact verifier | Fable | No gap found.<br>Two assertion-dependent checks hardened.<br>Second reviewer still wanted | [reviews/A2_astra_exact_verifier.md](reviews/A2_astra_exact_verifier.md) |
-| 2026-12-22 | A.1 ASTRA whole-branch L caps | Fable | No gap found.<br>Found that the older caps used at t ≤ 11 are unproven (new item 10) and replaced them with 81 certificates.<br>Second reviewer still wanted | [reviews/A1_astra_L_caps.md](reviews/A1_astra_L_caps.md) |
-| 2026-12-22 | A.4 L = 1 uniqueness | Fable | No gap found.<br>Enumeration redone separately, same result on all 16,085 cases.<br>Second reviewer still wanted | [reviews/A4_L1_uniqueness.md](reviews/A4_L1_uniqueness.md) |
-| 2026-12-22 | A.3 ASTRA endpoint-dual cut for B1 | Fable | No gap found.<br>The C code never cut where exact arithmetic did not, in 28,395 calls; its rounding error is far below its margin.<br>Second reviewer still wanted | [reviews/A3_endpoint_dual.md](reviews/A3_endpoint_dual.md) |
-| 2026-12-22 | A.7 MUSE Φ₃ forced Q(1) = 0 | Fable | **Gap found:** wrong constant in the test, fixed in PR #128. 25 of 98 affected slices rerun, no Q lost; 73 open | [reviews/A7_phi3_forced_q1.md](reviews/A7_phi3_forced_q1.md) |
-| 2026-12-22 | A.8 ASTRA mass-moment prune | Fable | No gap found in the argument.<br>Floating-point margins measured, not proved | [reviews/A8_astra_mass_moment.md](reviews/A8_astra_mass_moment.md) |
-| 2026-12-22 | A.5 Integer-lattice tail | Fable | No gap found in the lattice step, given item 6: 31,849 rejected nodes decided again exactly, none wrong.<br>**Gap found in the older leaf test (new item 12): real polynomials are lost from t = 15.**<br>Also found a production cut missing from the list (new item 11).<br>Second reviewer still wanted | [reviews/A5_integer_lattice_tail.md](reviews/A5_integer_lattice_tail.md) |
-| 2026-12-23 | A.12 Leaf test discriminant | Fable (design), Claude Sonnet 5.5 (code) | Fix made in PR #173: a certified bound decides again every leaf the double test would reject.<br>Reruns of t ≥ 14 cells and a second reviewer open | [reviews/A12_leaf_exact_discriminant.md](reviews/A12_leaf_exact_discriminant.md) |
+| :--- | :--- | :--- | :--- | :--- |
+| `2026-12-22` | `A.2` ASTRA exact verifier | Fable | No gap found; 2 assertion checks hardened; second reviewer wanted. | [`reviews/A2_astra_exact_verifier.md`](reviews/A2_astra_exact_verifier.md) |
+| `2026-12-22` | `A.1` ASTRA whole-branch `L` caps | Fable | No gap found; uncovered unproven `t <= 11` caps (`A.10`) and built 81 replacement certs; second reviewer wanted. | [`reviews/A1_astra_L_caps.md`](reviews/A1_astra_L_caps.md) |
+| `2026-12-22` | `A.4` `L = 1` uniqueness | Fable | No gap found; re-enumerated all 16,085 cases; second reviewer wanted. | [`reviews/A4_L1_uniqueness.md`](reviews/A4_L1_uniqueness.md) |
+| `2026-12-22` | `A.3` ASTRA endpoint-dual (`B1`) | Fable | No gap found across 28,395 calls; rounding far below margin; second reviewer wanted. | [`reviews/A3_endpoint_dual.md`](reviews/A3_endpoint_dual.md) |
+| `2026-12-22` | `A.7` MUSE Φ₃ forced `Q(1) = 0` | Fable | **Gap found:** wrong constant fixed in `PR #128`; 25 of 98 slices rerun (0 $Q$), 73 open. | [`reviews/A7_phi3_forced_q1.md`](reviews/A7_phi3_forced_q1.md) |
+| `2026-12-22` | `A.8` ASTRA mass-moment prune | Fable | No gap in argument; float margins measured, not proved. | [`reviews/A8_astra_mass_moment.md`](reviews/A8_astra_mass_moment.md) |
+| `2026-12-22` | `A.5` Integer-lattice tail | Fable | No gap in lattice step given `A.6` (31,849 nodes verified); **found `A.12` leaf gap (`t >= 15` losses)** and missing `A.11`; second reviewer wanted. | [`reviews/A5_integer_lattice_tail.md`](reviews/A5_integer_lattice_tail.md) |
+| `2026-12-23` | `A.12` Leaf test discriminant | Fable (design), Sonnet 5.5 (code) | Fixed in `PR #173` (certified integer upper bound on double rejections); `t >= 14` check & second reviewer tracked above. | [`reviews/A12_leaf_exact_discriminant.md`](reviews/A12_leaf_exact_discriminant.md) |

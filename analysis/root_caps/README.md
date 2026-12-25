@@ -1,114 +1,141 @@
-# Root-bound caps for t = 14 to 17
+# Root-bound caps for `t = 14` to `17`
 
-**Status: computed, not reviewed.** The certificates are checked in exact arithmetic, but nobody has reviewed the inequality behind them independently. Fable wrote both the inequality and the checker, so do not call these cells proved empty.
+This folder holds exact certificates excluding 15 cells just below ASTRA's whole-branch $L$-caps for trace −2.\
+Status: **computed, not reviewed.**
 
-Fifteen cells just below ASTRA's whole-branch caps hold no Pisot unit of trace −2. Each one is excluded at the root of the search, before any coefficient after the first is chosen. The worker skips them through `ROOT_EXCL_L` in `muse-resume/pipeline/worker.py`.
+The certificates pass exact arithmetic checks, but nobody has independently reviewed the inequality behind them.\
+Fable wrote both the inequality and `certify.py`, so do not call these cells proved empty; `muse-resume/pipeline/worker.py` skips them via `ROOT_EXCL_L`.
+
+## Terms
+
+These words explain the certificate types and bounds described below.
+
+| Term | Meaning |
+| :--- | :--- |
+| Cell | One `(t, case, L)` search unit. |
+| Vanishing pattern | Which of the 8 subsets of `Q(1), Q(2), Q(3)` equal zero. |
+| Witness | Rational multipliers ($\tau, \lambda_0 \dots \lambda_4$) and integer polynomials $P_i$ checked directly by `certify.py`. |
+| `old` / `circ` / `disc` | Certificate variants: baseline ASTRA steps (`old`), plus the resultant-square identity (`circ`), plus pair-reduced energy (`disc`). |
 
 ## What changes
 
-A cell is one (t, case, L). ASTRA's caps exclude every L from a threshold upwards. These certificates exclude single values of L just below that threshold, so the threshold moves down.
+ASTRA's caps exclude every $L$ from a threshold upwards.\
+These certificates lower that threshold on 14 `(t, case)` rows, shrinking the `t = 12..17` task list from 185 cells to 170 (`t = 16`, `B0`, `L = 10` is not excluded in full).
 
-| t | Case | ASTRA's first excluded L | With these certificates | Cells removed |
-|---|---|---|---|---|
-| 14 | A0 | 10 | 9 | L = 9 |
-| 14 | A1 | 10 | 8 | L = 8 and 9 |
-| 14 | B0 | 10 | 9 | L = 9 |
-| 14 | B1 | 10 | 9 | L = 9 |
-| 15 | A0 | 11 | 10 | L = 10 |
-| 15 | A1 | 10 | 9 | L = 9 |
-| 15 | B0 | 11 | 10 | L = 10 |
-| 15 | B1 | 10 | 9 | L = 9 |
-| 16 | A0 | 11 | 10 | L = 10 |
-| 16 | A1 | 11 | 10 | L = 10 |
-| 16 | B1 | 11 | 10 | L = 10 |
-| 17 | A0 | 12 | 11 | L = 11 |
-| 17 | B0 | 12 | 11 | L = 11 |
-| 17 | B1 | 11 | 10 | L = 10 |
+| `t` | Case | ASTRA's first excluded `L` | With these certificates | Cells removed |
+| :--- | :--- | :--- | :--- | :--- |
+| `14` | `A0` | `10` | `9` | `L = 9` |
+| `14` | `A1` | `10` | `8` | `L = 8` and `9` |
+| `14` | `B0` | `10` | `9` | `L = 9` |
+| `14` | `B1` | `10` | `9` | `L = 9` |
+| `15` | `A0` | `11` | `10` | `L = 10` |
+| `15` | `A1` | `10` | `9` | `L = 9` |
+| `15` | `B0` | `11` | `10` | `L = 10` |
+| `15` | `B1` | `10` | `9` | `L = 9` |
+| `16` | `A0` | `11` | `10` | `L = 10` |
+| `16` | `A1` | `11` | `10` | `L = 10` |
+| `16` | `B1` | `11` | `10` | `L = 10` |
+| `17` | `A0` | `12` | `11` | `L = 11` |
+| `17` | `B0` | `12` | `11` | `L = 11` |
+| `17` | `B1` | `11` | `10` | `L = 10` |
 
-The task list for t = 12 to 17 goes from 185 cells to 170. Case B0 at t = 16 is unchanged: its L = 10 cell is not excluded in full.
-
-On the exclusion map, the 15 squares these certificates added are ringed (see also [EXCLUSION_LIBRARY.md](../../docs/EXCLUSION_LIBRARY.md)):
+On the exclusion map ([`docs/EXCLUSION_LIBRARY.md`](../../docs/EXCLUSION_LIBRARY.md)), the 15 newly capped squares are ringed:
 
 ![The map with the root-bound caps ringed](../../docs/images/exclusions/root-caps.png)
 
 ## How to check
 
-```
-python3 analysis/root_caps/check_caps.py witnesses   # 5 seconds, standard library only
-python3 analysis/root_caps/check_caps.py kernel      # under a minute, needs mpmath
-python3 analysis/root_caps/check_caps.py premises    # about 25 minutes, needs mpmath
+Run these commands to verify the certificates, kernel enclosures, and premises.\
+Saved outputs of the first three commands are in [`check_caps_run.txt`](check_caps_run.txt).
+
+```bash
+python3 analysis/root_caps/check_caps.py witnesses   # ~5 s, standard library only
+python3 analysis/root_caps/check_caps.py kernel      # < 1 min, needs mpmath
+python3 analysis/root_caps/check_caps.py premises    # ~25 min, needs mpmath
 python3 -m unittest analysis/test_root_caps.py       # part of make test
 ```
 
-- **`witnesses`:** checks all 140 certificates in exact arithmetic. It then checks that each capped cell is covered for all eight vanishing patterns and every first coefficient, that the cells join ASTRA's caps without a hole, and that the result equals `ROOT_EXCL_L`.
-- **`kernel`:** builds the kernel from its definition at 120 digits and checks that every constant lies inside the enclosures the checker uses.
-- **`premises`:** tests each step of the argument on real Pisot unit polynomials of any trace.
-- **The unit test:** repeats the table check and makes sure four kinds of broken input are refused: a weakened certificate, a missing pattern, an uncovered first coefficient, and a hole below ASTRA's cap.
-
-The saved output of the three commands is in [check_caps_run.txt](check_caps_run.txt).
+| Check | What it verifies |
+| :--- | :--- |
+| `witnesses` | Checks all 140 certificates in exact arithmetic, verifies all 8 vanishing patterns and every first coefficient `A_1`, checks contiguous join to ASTRA's caps, and matches `ROOT_EXCL_L`. |
+| `kernel` | Builds the kernel from definition at 120 digits and confirms every constant lies inside the checker's enclosures. |
+| `premises` | Tests every inequality step on real Pisot unit polynomials of any trace. |
+| `analysis/test_root_caps.py` | Repeats the table check and confirms four broken inputs fail: weakened certificate, missing pattern, uncovered `A_1`, and a hole below ASTRA's cap. |
 
 ## What a certificate says
 
-The argument is ASTRA's energy inequality for the whole-branch caps, taken further. The full statement is in [DERIVATION.md](DERIVATION.md).
+Each certificate extends ASTRA's whole-branch energy inequality ([`DERIVATION.md`](DERIVATION.md)).\
+Because the upper bound $\mathcal B$ is a concave quadratic in $A_1$, one witness excludes a whole range of first coefficients when $\mathcal B < 0$.
 
-- **The node:** a cell, one of the eight patterns of which of Q(1), Q(2), Q(3) vanish, and a range of the first coefficient $A_1$ of $H_0$.
-- **The witness:** rational numbers τ and λ₀…λ₄ and integer polynomials $P_i$. Nothing about how they were found is trusted.
-- **The check:** `certify.py` evaluates an upper bound $\mathcal B$ for a quantity that is at least 0 whenever a Pisot unit exists in the node. A negative $\mathcal B$ excludes the node.
-- **The range:** $\mathcal B$ is a concave quadratic in $A_1$. So one witness covers a whole range of first coefficients.
+| Component | Role |
+| :--- | :--- |
+| Node | One cell, one of 8 vanishing patterns for `Q(1), Q(2), Q(3)`, and an interval of the first coefficient $A_1$ of $H_0$. |
+| Witness | Rational $\tau, \lambda_0 \dots \lambda_4$ and integer polynomials $P_i$ (search code is untrusted). |
+| Check | `certify.py` proves $\mathcal B < 0$ for a quantity that is $\ge 0$ whenever a Pisot unit exists in the node. |
 
-Three things go beyond ASTRA's caps.
+### Three steps beyond ASTRA's caps
 
-- **Five sites and eight patterns.** The integers $|Q(0)|,\dots,|Q(4)|$ are all used, with their parity rules, and each vanishing pattern gets its own certificates.
-- **A resultant identity.** $|\mathrm{Res}(H_0,P^*)|$ equals a known factor times a perfect square $n^2$, with $n$ a nonzero integer. ASTRA's caps use only that the resultant is at least 1.
-- **A pair-reduced energy.** The product over conjugate pairs of roots is exactly $|Q(0)Q(4)|/L^2$, so those pairs can be taken out of the energy sum.
+The last two steps are new and are the primary target for independent mathematical review.
 
-The last two are new and are the part most in need of review. Certificates that use the identity are marked `circ`; those that also use the pair reduction are marked `disc`. The rest are marked `old`.
-
-- **Case B:** 57 of the 58 certificates are `disc`. These seven cells rest on both new steps.
-- **Case A:** 45 certificates are `old`, 33 are `circ` and 4 are `disc`.
-- **One cell needs neither new step:** t = 14, A1, L = 8 has only `old` certificates.
+| Extension | Idea | Variant breakdown |
+| :--- | :--- | :--- |
+| Five sites & 8 patterns | Uses all $|Q(0)| \dots |Q(4)|$ with parity rules and separate witnesses per vanishing pattern. | `old`: 45 in Case `A` (note: `t=14 A1 L=8` uses only `old`). |
+| Resultant identity (`circ`) | $|\mathrm{Res}(H_0, P^*)|$ equals a known factor times a nonzero square $n^2$ (ASTRA uses $\ge 1$). | `circ`: 33 in Case `A`. |
+| Pair-reduced energy (`disc`) | Product over conjugate root pairs equals $|Q(0)Q(4)|/L^2$, removing those pairs from the energy sum. | `disc`: 57 of 58 in Case `B` (all 7 `B` cells rely on both new steps) and 4 in Case `A`. |
 
 ## Evidence
 
-- **Exact check:** all 140 certificates are negative. The least negative is −0.0037 (t = 15, A1, L = 9). Several cells have margins below 1, so there is no room for an error in a constant.
-- **Kernel:** for every size used (M = 44 to 60), the constants from the definition lie inside the checker's enclosures.
-- **Premises on real polynomials:** 3,343 Pisot unit polynomials, none failed. 1,379 of them have degree 21 to 38.
-- **The resultant identity:** it holds in exact integers on every one. On 3,004 of them the square factor is larger than 1, so the identity says more there than ASTRA's bound does.
-- **The bound taken apart:** in 79,032 trials the checker's value equals a quantity that is at least 0 plus six slacks, to within 2 × 10⁻¹⁰. Every slack is at least 0, up to rounding of 3 × 10⁻¹⁴.
-- **A tight case:** for the unit $z^8-z^7-z^6+z^2-1$ the bound is 0 to within $3\times10^{-6}$ in variants `old` and `circ`. A checker constant that was too small would make it negative there.
+These checks support the certificates so far, all run by the same author.
+
+| Check | Measured result |
+| :--- | :--- |
+| Exact witness check | All 140 negative; tightest margin is `−0.0037` (`t=15 A1 L=9`), leaving zero room for constant errors. |
+| Kernel enclosures | Every size used (`M = 44..60`) falls inside the checker's enclosures. |
+| Premises on real units | 3,343 Pisot units (1,379 of degree 21–38), 0 failures. |
+| Resultant identity | Holds in exact integers on all 3,343; `n^2 > 1` on 3,004 of them. |
+| Bound decomposition | Across 79,032 trials, checker value matches nonnegative base + 6 slacks to within `2e-10` (all slacks $\ge 0$ to `3e-14`). |
+| Tight unit | For $z^8 - z^7 - z^6 + z^2 - 1$, bound equals `0` within `3e-6` in `old` and `circ`, confirming constants are not undersized. |
 
 ## What is not shown
 
-- **No independent review.** The identity and the pair reduction were derived and tested by the same author as the checker. A reviewer from another model is wanted, as for the other items in [docs/FABLE_REVIEW.md](../../docs/FABLE_REVIEW.md).
-- **No search was run.** Nothing here compares against `enum_q`. No capped cell has search results at t = 14 to 17 to compare with.
-- **Trace −2 units are not tested directly.** Real Pisot units of trace −2 are too rare, so the premise test takes the trace as a parameter, as the review of item A.1 did.
-- **The test polynomials are unlike the capped cells.** They have L from 1 to 5, and only five have negative trace. The capped cells have L from 8 to 11. The test checks the formulas, not those cells.
-- **The kernel's majorant property** is taken from the review of item A.1. Here it is only sampled.
+Keep these five limits in mind when citing these caps.
+
+| Gap | Detail |
+| :--- | :--- |
+| No independent review | Same author derived, coded, and tested everything; needs another model or human reviewer ([`docs/FABLE_REVIEW.md`](../../docs/FABLE_REVIEW.md)). |
+| No `enum_q` cross-check | No `t = 14..17` search results exist for these capped cells. |
+| Indirect trace testing | Trace −2 units are too rare, so premise tests parameterize the trace (same as item `A.1`). |
+| Domain gap in test units | Test units have `L = 1..5` (only 5 negative-trace), whereas capped cells have `L = 8..11`. |
+| Kernel majorant | Taken from item `A.1`'s review and only sampled here. |
 
 ## What it is worth
 
-This is an estimate, not a measurement. No t = 14 run exists to measure against.
+No `t = 14` run exists yet, so this is a projection from production's `t = 13` ledger (1,265 hours across 26 of 28 cells).
 
-- **Evidence used:** production's t = 13 ledger, which records 1,265 hours over 26 of its 28 cells.
-- **The top cells there:** A0, A1 and B1 at L = 8 took 483 of those hours, 38%.
-- **Carried over to t = 14:** if the cost spreads over L in the same way, the four L = 9 cells are roughly a third of the t = 14 compute.
-- **Case B0 at t = 14, L = 8:** A1 and B0 share one enumeration. With A1 capped, B0 runs its own tree.
-- **What that tree costs:** at t = 13, L = 4 to 6, where both trees were run, B0's own tree took 46% to 50% of the joint tree's nodes.
+| Estimate item | Basis |
+| :--- | :--- |
+| Top `t = 13` cells | `A0`, `A1`, and `B1` at `L = 8` took 483 hours (38% of total). |
+| Projected `t = 14` saving | If cost spreads similarly over `L`, removing the four `L = 9` cells saves roughly one-third of `t = 14` compute. |
+| Split of `t = 14`, `B0`, `L = 8` | `A1` and `B0` normally share a tree; capping `A1` lets `B0` run alone (~46–50% of joint nodes at `t = 13`, `L = 4..6`). |
 
 ## What is not included
 
-- **Windows inside open cells.** The same method limits $A_1$ to a short window in the cells just below. That needs a change to the search queue and is not in this folder.
-- **t = 13.** The method also excludes A0, A1 and B1 at t = 13, L = 8. Those cells have already been searched, so no cap is added.
-- **Lower L at t = 15 to 17.** Only the one or two values of L just below ASTRA's caps were tried.
+These adjacent opportunities are outside this folder.
+
+| Item | Reason left out |
+| :--- | :--- |
+| Open-cell `A_1` windows | Restricting `A_1` inside open cells needs queue changes. |
+| `t = 13` (`A0`, `A1`, `B1`, `L = 8`) | Already searched in production, so no cap added. |
+| Lower `L` at `t = 15..17` | Only 1–2 values of `L` just below ASTRA's caps were attempted. |
 
 ## Files
 
-| File | What it is |
-|---|---|
-| `caps_witnesses.jsonl` | The 140 certificates, one per line |
-| `certify.py` | The exact checker (interval arithmetic, standard library) |
-| `check_caps.py` | The three checks above |
-| `check_caps_run.txt` | Their saved output |
-| `tight_unit.jsonl` | Witnesses for the tight case |
-| `DERIVATION.md` | The inequality, step by step |
-| `gen/` | The search that found the witnesses. Not trusted; see [gen/README.md](gen/README.md) |
+| File | Role |
+| :--- | :--- |
+| `caps_witnesses.jsonl` | The 140 exact certificates, one per line. |
+| `certify.py` | Exact interval-arithmetic checker (standard library only). |
+| `check_caps.py` | Runs the `witnesses`, `kernel`, and `premises` checks. |
+| `check_caps_run.txt` | Saved output of those three checks. |
+| `tight_unit.jsonl` | Witnesses for the tight degree-8 unit. |
+| `DERIVATION.md` | Step-by-step mathematical derivation. |
+| `gen/` | Untrusted float search scripts that found the witnesses ([`gen/README.md`](gen/README.md)). |

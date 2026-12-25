@@ -1,137 +1,111 @@
 # Cost ledger
 
-Every minute a machine is on is recorded with what it cost and what it was doing.\
-The totals can then be compared with the provider's bill, so the gap shows up instead of surprising anyone.
+The cost ledger records every powered-on minute with its rate and activity so modelled spend reconciles directly against cloud bills.\
+It is off by default (`PISOT_COST_LEDGER` in `node.env`); `cost_state.json`, budget guards, and the dashboard keep working unchanged.
 
-This is off by default.\
-A node keeps the ledger only when `PISOT_COST_LEDGER` is set in its `node.env`.\
-Nothing else changes: `cost_state.json`, the budget guard and the dashboard work as before.
+## Terms
+
+These short names appear in the ledger setup and report commands below.
+
+| Term | Meaning |
+| :--- | :--- |
+| Sidecar (`cost.py watch`) | Small background process launched by `run.sh` that logs activity stretches once a minute. |
+| Standing cost | Daily share of monthly storage/snapshot costs written from `~/.config/pisot/cost.json`. |
+| Unattributed spend | Difference between a cloud's real bill and the sum of modelled + standing ledger rows on those billed days. |
 
 ## Turn it on
 
-The ledger is switched on with settings on each node.
+Add these lines to `node.env` and restart `pisot-node.service`.\
+Nodes need S3 `PutObject` on `cost/*`, while generating reports needs `GetObject` and `ListBucket`.
 
-```
-PISOT_COST_LEDGER=s3://<bucket>/cost     # node.env: record on disk and upload to S3
+```bash
+PISOT_COST_LEDGER=s3://<bucket>/cost     # record on disk and upload to S3
 PISOT_COST_LEDGER=local                  # record on disk only
-PISOT_HOURLY_USD=0.60                    # the node's rate; without it every record shows $0
+PISOT_HOURLY_USD=0.60                    # node rate; if omitted every record logs $0
 ```
-
-Restart the node's service.\
-The node needs put on `cost/*` in the bucket.\
-Reading the report needs get and list on it.
 
 ## What is recorded
 
-A record covers one stretch of one activity.\
-It holds the node, the start second, the length, the rate and the dollars (rate × seconds ÷ 3600).
+Each record stores one stretch of one activity: node name, start second, duration, rate, and dollars (`rate * seconds / 3600`).\
+Startup time before the sidecar boots is backfilled on launch; the final few seconds before poweroff can be lost.
 
-| What | Meaning |
-|---|---|
-| `proof` or `proof:<job>` | searching for the proof, alone or as a job |
-| `test:<run>` | a test run or test job |
-| `selftest:<run>` | the power-on self-test |
-| `drain` | stopping: pieces saving their place |
-| `grace:<why>` | waiting out the grace period before powering off |
-| `idle`, `hold` | on with no work; held on purpose |
-| `boot` | from power-on until the sidecar started |
-| `gap` | on, in the same boot, with no sidecar running |
-| `other` | no activity was written |
+| Activity label | Meaning |
+| :--- | :--- |
+| `proof` or `proof:<job>` | Proof search, standalone or as a queued job. |
+| `test:<run>` | Test run or test job. |
+| `selftest:<run>` | Power-on self-test. |
+| `drain` | Graceful shutdown checkpointing in-flight pieces. |
+| `grace:<why>` | Idle grace period before poweroff. |
+| `idle`, `hold` | Powered on with no work, or held intentionally. |
+| `boot` | Time from power-on until the sidecar started. |
+| `gap` | Time on in the same boot with no sidecar running. |
+| `other` | No activity tag was written. |
 
-The time before the sidecar starts is added when it does start, so a machine's minutes are counted from power-on.\
-The last seconds before a poweroff can be lost.
+## Standing costs (when machines are off)
 
-## Costs that run while nothing does
+Disks, snapshots, and other always-on charges are logged once a day from a private local file (`~/.config/pisot/cost.json`, kept out of git because it names nodes and sizes).\
+Already-written days are never overwritten by later edits; `nodes` maps each node to its cloud.
 
-Disks, snapshots and the like cost money while a machine is off.\
-They are written once a day from a private file, `~/.config/pisot/cost.json`.\
-It stays out of git because it names nodes and sizes.
-
-```
+```json
 {"nodes": {"aws-east1": "aws", "gcs-cent1": "gcp"},
  "standing": [{"name": "aws-east1 disk", "node": "aws-east1", "usd_per_month": 4.0},
               {"name": "snapshots", "cloud": "aws", "usd_per_month": 1.2}]}
 ```
 
-```
+```bash
 python3 cluster/cost.py standing --uri s3://<bucket>/cost --days 3
 ```
 
-A day already written is kept.\
-Changing the file does not rewrite earlier days.\
-The `nodes` map says which cloud each node bills to.
+## Recording provider bills
 
-## What the provider billed
+Feed real cloud totals into the ledger so reports can measure unattributed gaps.
 
-- **AWS:** `cost.py billed --cloud aws --days 7 --run` asks Cost Explorer.\
-  One call costs about one cent.\
-  Without `--run` it only says what it would do.
-- **Credits:** the request counts usage only (usage, discounted usage, savings-plan usage).\
-  Credits and refunds are left out, so the figure is what was used, not what was paid.
-- **Other clouds:** record a figure by hand, with `--cloud gcp --date 2026-12-20 --usd 3.02 --note "console"`.\
-  The note and the source are kept.
-- **Recent days:** a day is marked estimated when Cost Explorer says so (its `Estimated` flag), and the report lists those days.
-- **GCP days:** console days follow Pacific time.\
-  Enter figures for the same day boundaries you use for the ledger, or expect a small gap near midnight.
+| Source | Command / rule | Notes |
+| :--- | :--- | :--- |
+| AWS Cost Explorer | `cost.py billed --cloud aws --days 7 --run` | `~$0.01`/call; dry-runs without `--run`. Counts gross usage only (excludes credits/refunds); flags recent days marked `Estimated`. |
+| Other clouds (manual) | `cost.py billed --cloud gcp --date 2026-12-20 --usd 3.02 --note "console"` | Preserves note and source. GCP console days use Pacific time — match day boundaries or expect small midnight drift. |
 
-## Read it
+## Reading and publishing reports
 
-These commands show the totals.
+Run `cost.py report` to inspect totals by node, activity, job, and cloud bill comparison.\
+Comparisons are meaningful only when every node on that cloud runs the ledger and standing rows exist for the billed days.
 
-```
+```bash
 python3 cluster/cost.py report --uri s3://<bucket>/cost --since 2026-12-20
 python3 cluster/cost.py report --json --publish s3://<bucket>/cost_summary.json
 ```
 
-The report gives the total, then cost by node, by activity and by job.\
-Against each bill it shows the model for the same days only, and the difference as "unattributed".\
-It warns about nodes with no rate, nodes with no cloud, billed days with no standing rows, nodes with no records on a billed day, and records that disagree about the same minute.
+The report flags missing rates, unmapped nodes, billed days without standing rows, nodes silent on a billed day, and conflicting records for the same minute.
 
-The comparison only means something when every node on that cloud has the ledger on and standing rows exist for the days.
+## Cross-checking against `cost_state.json`
 
-## Check it against the older file
+Verify that the new ledger matches the legacy running counter (should agree within 1 minute of the hourly rate):
 
-This compares the new ledger with the older running total.
-
-```
+```bash
 python3 cluster/cost.py compare --ledger $DATA/cost_ledger.jsonl \
     --cost-state $DATA/cost_state.json --cost-start $DATA/speculative/<run>/cost_start.json
 ```
 
-Both use the same rate and start together, so they should agree to within a minute of the rate.
+## Limits and cost
 
-## Limits
+Keep these boundaries in mind when reading ledger output.
 
-These are the costs and errors the ledger cannot see.
+| Item | Detail |
+| :--- | :--- |
+| Modelled rates | Uses static `PISOT_HOURLY_USD` and does not track live Spot price swings. |
+| Excluded infra | S3 requests, egress, and orchestrator host are absent unless added under `standing`. |
+| Budget guard | Still reads `cost_state.json` (ledger migration is future work). |
+| Dashboard publish | Dashboard reads public `cost_summary.json` from the status bucket; publishing is manual (`report --publish`). |
+| Edge gaps | Sidecar belongs to `run.sh`, so it misses time after `stop_sidecars` and boots where `run.sh` never starts (boot-time unit planned). |
+| GCP storage | `gs://` ledger URIs are unsupported; GCP nodes log locally only. |
+| Clock steps | Backward NTP steps are skipped; forward steps count up to the next tick. |
+| S3 overhead | 1 upload/min per node ≈ 43,000 PUTs/mo (`~$0.22`/node/mo); reports read 1 object per node-hour. |
+| Real-account testing | Cost Explorer and S3 uploads were tested with stand-ins only. |
 
-- **Modelled, not billed:** the rate is a number someone set.\
-  Spot prices move, and the ledger does not see them.
-- **Not in the ledger:** S3 and transfer costs, and the orchestrator's host.\
-  Put those in `standing` if they matter.
-- **No budgets yet:** the budget guard still reads `cost_state.json`.\
-  Moving it to the ledger comes later.
-- **Dashboard:** it reads `cost_summary.json` from the status bucket.\
-  Publish it there with `report --publish s3://<status bucket>/cost_summary.json`, after `billed`.\
-  The object must be publicly readable, like the status feeds.\
-  Nothing publishes it on a schedule.
-- **Gaps at the edges:** the sidecar belongs to `run.sh`.\
-  It misses the time between the last `stop_sidecars` and power-off, and a boot where `run.sh` stops for good.\
-  A boot-time unit of its own is planned for a later PR.
-- **GCP:** `gs://` ledger URIs are not supported.\
-  GCP nodes keep the disk ledger only.
-- **Clock steps:** if NTP steps the clock back, that stretch is not counted.\
-  A step forward is counted as elapsed time up to the next tick.
-- **Not tested against a real account:** the Cost Explorer call and the S3 uploads were tested with stand-ins only.
+## Implementation and tests
 
-## S3 cost
-
-One upload a minute per node is about 43,000 requests a month, roughly $0.22 per node at $0.005 per 1,000.\
-Reports read one object per node-hour.
-
-## How it is built
-
-These are the files that do the work.
-
-- **`cluster/cost.py`:** the sidecar (`watch`), the daily rows, the billed figures, the report and the check.
-- **`cluster/node/run.sh`:** starts the sidecar and writes the activity file `$DATA/activity`.
-- **Tests:** `python3 -m unittest cluster.test_cost -v` and `bash cluster/node/test_run.sh`.
+| File / command | Role |
+| :--- | :--- |
+| `cluster/cost.py` | Sidecar (`watch`), standing rows, billed ingestion, report, and compare tool. |
+| `cluster/node/run.sh` | Starts `cost.py watch` and updates `$DATA/activity`. |
+| Tests | `python3 -m unittest cluster.test_cost -v` and `bash cluster/node/test_run.sh`. |

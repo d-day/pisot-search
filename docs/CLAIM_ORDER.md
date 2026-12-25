@@ -1,87 +1,88 @@
 # Claim order: which cells a node takes first
 
-> **Status (2026-12-24): built and simulated, never run on a node.**\
-> The default is unchanged; the three new orders run only when `PISOT_CLAIM_ORDER` names one.
+Every node builds the same list of cells for its run and claims from the front, first come first served.\
+`PISOT_CLAIM_ORDER` changes the claiming order per node while leaving the cells and mathematical answers unchanged.
 
-Every node builds the same list of its run's cells and claims from the front, first come, first served.\
-So the first node up takes the front of the list, whatever the cells cost.
+> **Status (`2026-12-24`):** built and simulated, never run on a real node. The default (`list`) is unchanged; the other three orders run only when `PISOT_CLAIM_ORDER` names one.
 
-`PISOT_CLAIM_ORDER` changes the order one node claims in; the cells, and the answers, stay the same.
+## Terms
 
-## The orders
+These words describe how nodes divide rows of cells in the tables below.
 
-Each order is a rule for the list a node claims from.\
-All four keep the rows in order (every cell of a lower t first) and an A1 cell followed by its B0 twin, which reuses A1's work.
+| Term | Meaning |
+| :--- | :--- |
+| Twin pair | An `A1` cell and its `B0` twin, kept together because `B0` reuses `A1`'s work. |
+| Snake draft | Turn order that reverses every round (`1,2,3, 3,2,1, ...`) so the first node does not get the heaviest pick every round. |
+| Window | Number of cells a node claims ahead (5 cells in the simulation). |
+| Ledger scale | Core-hours recorded in the committed ledger (older code; read comparatively, not as wall forecasts). |
 
-| `PISOT_CLAIM_ORDER` | Rule | Best for | Risk |
-|---|---|---|---|
-| `list` (default) | lowest t, then L, then B1, A1, B0, A0 | finding survivors early: B1 cells hold most of them | the first node up takes the cheap cells |
-| `longest` | the dearest cells first, dealt by rank: node k of n starts with the k-th, (k+n)-th, ... dearest | proof and other large runs | a wrong ledger cost puts a cell in the wrong place; B1 is no longer first |
-| `balanced` | dealt to the run's nodes in a snake draft, so each node's first cells cost about the same; a few of the cheapest (one per node, at most a tenth of the row's cost) kept for the end of the row | test, readiness and estimate runs | as `longest`, and the cheap cells held back make a row's progress look slow at first |
-| `random` | each row's cells shuffled with a seed from the run id, the node name and the cell, so a run can be repeated and each node has its own order; cost is ignored | a baseline that does not depend on the ledger | a bad draw can still give one node the heavy cells; the table below shows how often |
+## The four orders
 
-* **The run's nodes:** a job passes its node list as `PISOT_CLAIM_NODES` (`cluster/jobs.py`); a node not on it gets a place from a hash of its name.
-* **Where it applies:** `muse-resume/pipeline/claim_order.py`, called from `worker.py`; with `--interleave-t` the setting is ignored.
-* **The seed of `random`** is a hash of the run id, the node name and the cell (`PISOT_SPECULATIVE_RUN_ID` or `PISOT_JOB_ID`), not Python's random module, so the same run gives the same orders on every machine.\
-  A twin pair (A1 and its B0) is shuffled as one unit.
-* **A snake draft** is a draft in which the order of turns reverses every round, so the first pick does not also get the best of every later round.
+All four orders keep rows in ascending `t` order and keep every `A1`/`B0` twin pair adjacent.\
+Implemented in `muse-resume/pipeline/claim_order.py` (called from `worker.py`; ignored when `--interleave-t` is set).
 
-## Where the costs come from
+| `PISOT_CLAIM_ORDER` | Ordering rule | Best for | Risk |
+| :--- | :--- | :--- | :--- |
+| `list` (default) | Lowest `t`, then `L`, then `B1`, `A1`, `B0`, `A0` | Finding survivors early (`B1` holds most survivors) | First node up takes all cheap cells at the front. |
+| `longest` | Dearest cells first, strided by node rank (`k`, `k+n`, ...) | Proof and large runs | Wrong ledger cost misplaces a cell; `B1` is no longer first. |
+| `balanced` | Snake draft across nodes so initial costs match; holds back cheapest cells (1/node, `<= 10%` of row cost) for the end | Test, readiness, and estimate runs | Same ledger sensitivity as `longest`; held-back cheap cells make early progress look slow. |
+| `random` | Per-row deterministic shuffle seeded from run ID, node name, and cell (twin pairs move together); ignores cost | Ledger-independent baseline | Unlucky draw can pile heavy cells onto one node. |
 
-The cost of a cell is the committed ledger's seconds of search on all cores (`q_search_results.jsonl` and `ledger/t13/`).\
-It covers every t=12 and t=13 cell a run searches today.
+| Implementation detail | Behaviour |
+| :--- | :--- |
+| Node list | Jobs pass `PISOT_CLAIM_NODES` (`cluster/jobs.py`); unlisted nodes get a deterministic slot from hashing their name. |
+| Deterministic seed (`random`) | Hashes run ID (`PISOT_SPECULATIVE_RUN_ID` or `PISOT_JOB_ID`), node name, and cell (not Python's `random` module) so orders repeat identically across machines. |
 
-* **As a size, it is wrong:** current code took 0.21 to 0.84 times the ledger's time on the 8 cells of `resume-stop-1` (`benchmarks/history.jsonl`).
-* **As a ranking, it is close:** on those 8 cells the rank correlation is 0.89; two cells within about 2 times of each other in the ledger can swap.
-* **Unknown cells:** a cell with no ledger entry counts as the dearest of its row, so it starts early; `balanced` never holds one back.
-* **When it is wrong:** a misplaced cell only changes when it starts; the work and the answers are the same.
+## Where cell costs come from
 
-## What the simulation shows
+Cell weights come from total search core-seconds in the committed ledger (`q_search_results.jsonl` and `ledger/t13/`), covering every `t=12` and `t=13` cell searched today.
 
-`analysis/claim_order_sim.py` plays nodes of 32 cores with a window of 5 cells each, using the ledger's costs; it is a model, not a measurement.\
-Times are hours on the ledger's scale, which runs long; read them against each other, not as forecasts.
+| Property | Observation |
+| :--- | :--- |
+| Absolute size | Outdated: current code took `0.21×`–`0.84×` ledger time on the 8 cells of `resume-stop-1` (`benchmarks/history.jsonl`). |
+| Relative ranking | Strong: rank correlation `0.89` on those 8 cells (cells within ~`2×` can swap). |
+| Unknown cells | Treated as dearest in their row so they start early; `balanced` never holds them back. |
+| Cost of error | Only shifts when a cell starts; total work and results stay identical. |
 
-t=12, the readiness run's work: nodes starting 5 minutes apart, the second preempted for 5 minutes and the third crashed (30-minute lease):
+## Simulation results
 
-| Order | 3 nodes: finish | 3 nodes: first node idle | 4 nodes: finish | Costs off by up to about 2 times: median finish, 3 nodes |
-|---|---|---|---|---|
+`analysis/claim_order_sim.py` simulates 32-core nodes with a 5-cell window using ledger costs (model, not measurement).\
+Scenario below for `t=12` (readiness workload): nodes start 5 min apart, node 2 preempts for 5 min, node 3 crashes (30-min lease).
+
+| Order | 3 nodes: finish | 3 nodes: first idle | 4 nodes: finish | Costs off `<= 2×` (median, 3 nodes) |
+| :--- | :--- | :--- | :--- | :--- |
 | `list` | 4.6 h | 2.8 h | 4.6 h | 5.3 h |
 | `longest` | 4.6 h | 2.8 h | 4.6 h | 5.4 h |
 | `balanced` | 4.4 h | 2.4 h | 4.4 h | 5.0 h |
 
-* **One cell sets the finish:** A12.1.6 with its B0 twin is 104 of the row's 199 ledger core-hours, so no order finishes t=12 much sooner.
-* **Where orders differ is the start:** with three nodes in any start order, each node's first 5 cells differ by 2.6 times their mean under `list`, 1.5 under `longest` and 1.4 under `balanced` (about 0.94 is the least possible).\
-  At t=13, where no cell dominates, `balanced` brings this to 0.13.
-* **t=12 and 13 together,** all nodes starting at once: `balanced` finishes in 20 h on 3 nodes and 17.5 h on 4, against 30 and 29 h for `list`.\
-  A crash, or costs off by up to about 2 times, takes most of that gain away.
+| Key takeaway | Evidence from simulation |
+| :--- | :--- |
+| Single cell dominates `t=12` | `A12.1.6` + `B0` twin take 104 of 199 ledger core-hours, capping finish-time gains. |
+| Initial balance improves sharply | Spread of first 5 cells across 3 nodes: `2.6×` mean (`list`), `1.5×` (`longest`), `1.4×` (`balanced`, theoretical floor `0.94×`); at `t=13`, `balanced` reaches `0.13×`. |
+| Combined `t=12..13` (simultaneous start) | `balanced` finishes in 20 h (3 nodes) / 17.5 h (4 nodes) vs 30 h / 29 h for `list`; crashes or `2×` cost noise erase most of that gain. |
 
-### `random` against the others
+### `random` vs the other orders (200 seeds, 3 nodes)
 
-`random` varies with its seed, so each row of this table is 200 seeds (200 different run ids): the median finish and the worst.\
-The other three are a single run each, because they do not use a seed.\
-Three nodes; finish times in hours on the ledger's scale.
+Each `random` row summarizes 200 distinct run IDs; finish times are in ledger hours.
 
-| Work | Scenario | `list` | `longest` | `balanced` | `random`: median / worst | Seeds where `random` is slower than `list` |
-|---|---|---|---|---|---|---|
-| t=12 | all nodes start together | 4.5 | 4.1 | 4.0 | 4.2 / 4.7 | 6% |
-| t=12 | 5 min apart, preempt, crash | 4.6 | 4.6 | 4.4 | 4.7 / 5.2 | 65% |
-| t=13 | all nodes start together | 30.4 | 20.2 | 18.6 | 26.0 / 39.2 | 10% |
-| t=13 | 5 min apart, preempt, crash | 29.5 | 28.9 | 28.3 | 31.4 / 42.1 | 77% |
+| Work | Scenario | `list` | `longest` | `balanced` | `random` (median / worst) | Seeds slower than `list` |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `t=12` | Simultaneous start | 4.5 h | 4.1 h | 4.0 h | 4.2 / 4.7 h | 6% |
+| `t=12` | Staggered + preempt + crash | 4.6 h | 4.6 h | 4.4 h | 4.7 / 5.2 h | 65% |
+| `t=13` | Simultaneous start | 30.4 h | 20.2 h | 18.6 h | 26.0 / 39.2 h | 10% |
+| `t=13` | Staggered + preempt + crash | 29.5 h | 28.9 h | 28.3 h | 31.4 / 42.1 h | 77% |
 
-* **On average `random` is in between:** better than `list` when nodes start together, but behind `longest` and `balanced`.
-* **Its worst draws are bad:** at t=13 a bad shuffle took 39 to 42 hours against 18 to 30 for the others, because one node can end up with the heavy cells.
-* **Why it still exists:** it does not depend on the ledger being right, so it is the baseline against which the ledger-based orders are judged.\
-  The model cannot show whether the ledger helps on real nodes; that needs a real run of each order.
-* **Four nodes** show the same pattern: at t=13 starting together, `random` has a median of 22.2 h and a worst of 36.6 h, against 30.8 for `list`, 17.8 for `longest` and 16.6 for `balanced`.
+Four nodes show the same shape (`t=13` simultaneous: `random` 22.2 h median / 36.6 h worst vs `30.8` `list`, `17.8` `longest`, `16.6` `balanced`).\
+`random` remains useful as a ledger-free baseline; only real node runs can prove whether ledger ordering helps in practice.
 
-## Which to use
+## Which order to use
 
-The default stays `list` everywhere until a run on real nodes has shown a new order works.
+Keep `list` as the default until real-node runs validate the new orders.
 
-| Run | Suggested order | Why |
-|---|---|---|
-| Proof run | `list` for now, `longest` after a test | survivor search order is kept; `longest` is unproven on nodes |
-| Test run | `balanced` | nodes start on comparable work, so a slow node shows as slow |
-| Readiness run | `balanced` | fair first windows, and cheap cells left for after the crash |
-| Estimate run | `balanced` | every node measures a mix of cell sizes from the start |
-| A run that must not depend on the ledger | `random` | no cost estimate is used; accept that a bad draw can leave one node with the heavy cells |
+| Run type | Suggested order | Reason |
+| :--- | :--- | :--- |
+| Proof run | `list` (then `longest` after test) | Preserves survivor-first order; `longest` is untested on nodes. |
+| Test run | `balanced` | Comparable starting work exposes slow nodes clearly. |
+| Readiness run | `balanced` | Fair initial windows plus cheap cells left after a crash. |
+| Estimate run | `balanced` | Every node samples mixed cell sizes immediately. |
+| Ledger-independent baseline | `random` | Ignores ledger weights (accept risk of heavy-cell skew). |

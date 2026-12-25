@@ -1,109 +1,92 @@
 # Billed cost on the dashboard
 
-The dashboard's cost card shows modelled dollars: elapsed time times a fixed hourly rate.\
-On 2026-12-22 that model said $28 while AWS had billed $38 ([COST_ACCOUNTING.md](COST_ACCOUNTING.md)).\
-This change makes the card show what the clouds billed.
+The dashboard originally showed only modelled dollars (elapsed time × fixed hourly rate), which read `$28` on `2026-12-22` while AWS had billed `$38` ([`docs/COST_ACCOUNTING.md`](COST_ACCOUNTING.md)).\
+This feature publishes real cloud bills so the dashboard displays billed spend beside modelled spend.
 
-Status: built in this pull request.\
-AWS has been checked against the real account; Google waits for the export (below).
+Status: AWS checked against the real account; Google awaits billing export rows; Oracle reached the API with no usage rows yet.
+
+## Terms
+
+These billing words appear in the setup steps and limits below.
+
+| Term | Meaning |
+| :--- | :--- |
+| Modelled spend | Estimated cost computed from node runtime × fixed `PISOT_HOURLY_USD`. |
+| Billed spend (before credits) | Raw cloud usage charges before promotional credits are subtracted (what burns the `$200` AWS and `$300` Google/Oracle caps). |
+| Cost Explorer | AWS billing API (`~$0.01` per request) queried once daily for usage totals. |
+| Status bucket | Publicly readable S3 bucket serving `status_*.json` feeds to `docs/dashboard.html`. |
 
 ## What you will see
 
-The dashboard shows real bills next to its own estimate.
+The dashboard displays real billed totals alongside live modelled rates so stale bills never hide active burn.
 
-- **Main card:** "Total Billed Cost", the sum of every cloud's bill before credits, against the combined limit (for example `$48.36 / $500`).\
-  The line below gives the "as of" date and the share of the limit used.\
-  Before credits is what uses up the $200 (AWS) and $300 (Google) caps.\
-  Each cloud's own figure is in the card's tooltip.
-- **Provider cards:** modelled Session Cost (top right, with the idle burn and session hours below) and Total Cost (the row under it, with total hours below).\
-  The cloud's billed figure is in the Total Cost tooltip.
-- **Live burn:** the $/h from the feeds shows on each provider card, marked "idle" when the nodes are up but doing no work.\
-  Bills run up to about a day behind, so the live rate is the only fresh number.
-- **Missing data:** a cloud with no billed figure says "not set up" or "stale since <date>".\
-  It is never shown as $0.\
-  The card always lists AWS, GCP and ORA (Oracle), so a cloud missing from the published file reads "ORA not set up" rather than vanishing.
+| Dashboard element | What it displays |
+| :--- | :--- |
+| Main card (`Total Billed Cost`) | Sum of every cloud's bill before credits against combined limit (e.g. `$48.36 / $500`), "as of" date, share used, and per-cloud breakdown in tooltip. |
+| Provider cards | Modelled `Session Cost` (with idle burn and session hours) and `Total Cost` (with total hours and billed figure in tooltip). |
+| Live burn | Current `$/h` from feeds, marked `idle` when machines are up with no active work (bills lag up to a day, so live burn is the only fresh signal). |
+| Missing data | Always lists `AWS`, `GCP`, and `ORA`; missing clouds show `not set up` or `stale since <date>`, never `$0`. |
 
 ## How the numbers arrive
 
-Each cloud reports its bill in its own way.
+Each cloud exposes daily billing through a different API, merged by `cost.py sync` into `status_billed.json`.\
+`cluster/ops/billed_sync.sh` runs once daily from the operator's laptop, refetching every day since `BILLED_SINCE` so missed days catch up automatically.
 
-1. **AWS:** Cost Explorer, daily, usage only.\
-   About $0.01 per request, one request a day, so about $0.30 a month.\
-   The code is `fetch_aws_billed` in `cluster/cost.py`, already merged (#175) and so far tested with stand-ins only.
-2. **Google:** the Cloud Billing export to BigQuery, `cost` summed per day for the Pisot project.\
-   Setting the export up is a console step (see below).
-3. **Oracle (optional):** the usage API (`oci usage-api usage-summary request-summarized-usages`), daily cost summed per day.
-   It is free to call and only runs when `PISOT_OCI_TENANCY` is set, so nothing changes until you set it.
-   The figure covers the whole tenancy, before credits, and Oracle's reports run up to a day behind.
-4. **`cost.py sync`:** fetches them, keeps the last good figure for a cloud that fails, and publishes `status_billed.json` to the status bucket.
-5. **Schedule:** run `cluster/ops/billed_sync.sh` once a day from the operator's machine, which has the sign-ins.\
-   Each run refetches every day since `BILLED_SINCE`, so a missed day is caught up on the next run.
+| Cloud / step | Source | Cost & cadence | Notes |
+| :--- | :--- | :--- | :--- |
+| AWS | Cost Explorer daily usage (`fetch_aws_billed` in `cluster/cost.py`, `PR #175`) | `$0.01`/call, 1/day (`~$0.30`/mo) | Refuses to run more than once per hour. |
+| Google | Cloud Billing export to BigQuery (`cost` summed per day for Pisot project) | Free tier / minimal query | Requires one-time console export setup below. |
+| Oracle (optional) | `oci usage-api usage-summary request-summarized-usages` | Free | Runs only when `PISOT_OCI_TENANCY` is set; covers whole tenancy before credits; lags up to a day. |
+| Publisher | `cost.py sync` → `status_billed.json` | Negligible S3 PUT | Keeps last good figure for any cloud whose fetch fails. |
 
 ## Set it up
 
-These steps turn on the billed figures.
+Follow these five steps on the operator's laptop to publish daily billed totals.
 
-1. **Settings file:** write `~/.config/pisot/billed.env` (mode 600, never in git).\
-   The keys are listed at the top of `cluster/ops/billed_sync.sh`.\
-   The one that must be set is `BILLED_PUBLISH_URI`, the status bucket's `status_billed.json`.
-2. **Caps to show:** `BILLED_CAPS="aws=200 gcp=300 oci=300"`.
-   For Oracle also set `PISOT_OCI_TENANCY` (the tenancy id, `ocid1.tenancy…`) and, if it is not the default, `PISOT_OCI_PROFILE`.
-3. **Try it:** `bash cluster/ops/billed_sync.sh --dry-run` prints the summary and writes nothing.\
-   It makes one Cost Explorer call.
-4. **Publish:** run it without `--dry-run`.\
-   The object must be publicly readable, like the status feeds.
-5. **Schedule it daily.**\
-   On the operator's Windows laptop this is the scheduled task "Pisot billed sync", every day at 07:00 (it catches up when the laptop was off).\
-   It runs `~/.config/pisot/run_billed_sync.sh` in WSL, which holds the repository path (`REPO=`) and logs to `~/.cache/pisot/billed_sync.log`.\
-   Point `REPO=` at a checkout of `main` once this is merged.\
-   The dashboard picks the file up within 5 minutes.
+1. **Write settings file:** create `~/.config/pisot/billed.env` (mode `600`, never in git; keys listed in `cluster/ops/billed_sync.sh`) with `BILLED_PUBLISH_URI` pointing to `status_billed.json` in the status bucket.
+2. **Set display caps:** add `BILLED_CAPS="aws=200 gcp=300 oci=300"` (for Oracle also set `PISOT_OCI_TENANCY` and optional `PISOT_OCI_PROFILE`).
+3. **Dry run:** run `bash cluster/ops/billed_sync.sh --dry-run` (makes 1 Cost Explorer call, writes nothing, prints summary).
+4. **Publish:** run `bash cluster/ops/billed_sync.sh` without `--dry-run` (object must be publicly readable like other `status_*.json` feeds).
+5. **Schedule daily:** on Windows, scheduled task `Pisot billed sync` runs daily at 07:00 (catches up if off), executing `~/.config/pisot/run_billed_sync.sh` in WSL (set `REPO=` to a `main` checkout; logs to `~/.cache/pisot/billed_sync.log`); dashboard refreshes within 5 minutes.
 
 ## What is published
 
-Only totals are made public, with nothing that identifies the accounts.
+Only aggregate daily totals leave the laptop, with no account identifiers or service breakdowns.
 
-- **Content:** daily dollar totals per cloud and the fetch time.\
-  No account IDs, no billing account, no service breakdown.
-- **File:** `status_billed.json` in the status bucket.
-- **Name:** it must start with `status_`.\
-  The bucket's public-read rule covers only `status_*.json`, and this change leaves that rule alone.
+| Field | Detail |
+| :--- | :--- |
+| Content | Daily dollar totals per cloud and fetch timestamp (no account IDs, billing accounts, or service rows). |
+| Object path | `status_billed.json` in the status bucket. |
+| Public-read rule | Prefix `status_` matches the existing `status_*.json` bucket policy without changing permissions. |
 
 ## One manual step: Google's billing export
 
-Google's setup page describes console steps only, so this is done by hand.
+Google's export setup is console-only; until rows arrive, Google displays `not set up`.
 
-- **Where:** Billing, Billing export, Standard usage cost.
-- **Dataset location:** US multi-region.\
-  It backfills the current and previous month.\
-  A single region does not backfill.
-- **Delay:** the first rows can take a few hours, a full backfill up to five days.\
-  Data is normally less than a day behind.
-- **Roles:** Billing Account Costs Manager on the billing account, BigQuery User on the project.
+| Setting | Value |
+| :--- | :--- |
+| Console path | Billing → Billing export → Standard usage cost |
+| Dataset location | `US` multi-region (backfills current + previous month; single regions do not backfill) |
+| Delay | First rows take a few hours; full backfill up to 5 days; normal lag `< 1` day |
+| Required roles | `Billing Account Costs Manager` on billing account; `BigQuery User` on project |
 
-Until it has data, the Google side shows "not set up".
+## Verification against real accounts
 
-## Checked against the real account
+These checks record the first real API runs against AWS and Oracle.
 
-On 2026-12-23 one dry run returned **$48.36** for AWS since 2026-12-01. The account's own AWS budget read $48.364 hours earlier, so the two agree.\
-The run also found a bug in the merged Cost Explorer filter (`Dimension` should be `Dimensions`); the stand-in test had the same mistake, so it never failed.\
-Both are fixed here.
-
-## Oracle status
-
-Built and tested with the command's documented answer shape.
-A real dry run on 2026-12-24 reached the API and got no usage rows yet, so no real figure has been seen.
-Until rows arrive the Oracle entry says "Oracle has reported no usage yet", never $0.
-The first real figure should be compared with the console's cost analysis.
+| Check | Date | Observed | Status |
+| :--- | :--- | :--- | :--- |
+| AWS dry run | `2026-12-23` | Returned `$48.36` since `2026-12-01`, matching AWS Budget (`$48.36` 4 hours earlier); fixed `Dimension` → `Dimensions` filter bug in code and mock test. | Confirmed |
+| Oracle dry run | `2026-12-24` | Reached usage API with no usage rows yet; card shows `Oracle has reported no usage yet` (never `$0`); compare first real figure against console cost analysis. | Awaiting rows |
 
 ## Known limits
 
-These are the ways the billed figure can mislead.
+Keep these caveats in mind when reading billed totals.
 
-- **Before credits:** the AWS figure is usage, not what was paid.\
-  As of 2026-12-22 credits covered the whole AWS bill.
-- **Whole account:** a Cost Explorer total covers the AWS account, not only Pisot nodes.
-- **Not a guard:** budget guards and `--wake` still use modelled dollars.\
-  `--wake` therefore undercounts AWS spend against its $200 fleet limit. A later pull request should feed it the billed figure.
-- **Time zones:** AWS days are UTC.\
-  Google's day boundary is not stated on the pages read, so the first real figures must be compared with the console.
-- **Cost Explorer is not free:** $0.01 a request. The sync makes one call per run and refuses to run more than once an hour.
+| Limit | Detail |
+| :--- | :--- |
+| Before credits | Reports gross usage, not out-of-pocket charges (as of `2026-12-22`, credits covered the entire AWS bill). |
+| Whole account | AWS Cost Explorer covers the whole AWS account, not only Pisot nodes. |
+| Not used by guards | Budget guards and `--wake` still read modelled dollars, so `--wake` undercounts AWS spend against its `$200` limit (follow-up PR needed). |
+| Time zones | AWS days are UTC; verify Google's day boundary against the console once real figures arrive. |
+| API cost | Cost Explorer costs `$0.01`/call; sync makes 1 call per run and enforces a 1-hour minimum interval. |

@@ -1,261 +1,129 @@
-# Survivor certification budgets: data and open problem
+# Survivor certification budgets: data and solution
 
-*Data gathered 2026-12-22 on aws-east2 from the S3 done records, the committed
-ledger, every recheck attempt in `recert_results.jsonl`, and a probe of
-Astra's exact check.\
-Raw data: `analysis/survivor_budgets/`.*
+Every AM-GM survivor must be settled (`EMPTY` or `FOUND`) before its row can be certified (`cluster/certify_rows.py`).\
+Data gathered `2026-12-22` on `aws-east2` from S3 done records, committed ledger, `recert_results.jsonl`, and `astra_probe.py` (raw files in `analysis/survivor_budgets/`).
 
-Every AM-GM survivor must be settled (EMPTY or FOUND) before its row can be
-certified (`cluster/certify_rows.py`).\
-Settling happens in up to three steps:
+## Terms
 
-1. **Inline**, inside the search: `pisot_solver.certify_Q_simplex` with a node
-   budget (was 50k).\
-   Astra's exact residue-moment check runs first (capped at
-   2,000 prefixes), then exact LLL branch-and-bound.
-2. **Recheck** (`recertify.py`): the same call with a larger budget (was 2M,
-   then 20M).
-3. Anything still undecided blocks its row.
+These verification terms appear across the budget tables and Fable's solution below.
 
-## 1. What budget each survivor needed (t = 9..13)
+| Term | Meaning |
+| :--- | :--- |
+| Inline check | `pisot_solver.certify_Q_simplex` run during search: Astra exact walk (capped at 2,000 prefixes), then exact LLL branch-and-bound. |
+| Recheck (`recertify.py`) | Offline retry of `BUDGET_EXCEEDED` survivors with larger node budgets (2M, then 20M). |
+| Leftover polynomial | Complete candidate polynomial $P$ remaining when Astra's walk finishes at full depth without hitting its cap. |
+| Schur–Cohn recursion | Exact integer test (`verify.outside`) counting how many roots of $P$ lie outside the unit circle. |
 
-This counts how much effort it took to settle each candidate.
+## 1. Budget needed per survivor (`t = 9..13`)
 
-| Settled by | t=9 | t=10 | t=11 | t=12 | t=13 | Total |
-|---|---|---|---|---|---|---|
-| Inline (≤50k) | 29 | 220 | 4,832 | 51,449 | 414,332 | 470,862 (99.76%) |
-| Recheck at 2M | – | – | 5 | 17 | 1,035 | 1,057 |
-| Recheck at 20M | – | – | – | 2 | 3 | 5 |
-| **Undecided after 20M** | – | – | – | **3** | **20** | **23** |
-| Waiting for the 20M pass | – | – | – | – | 82 | 82 |
+Inline checks settle 99.76% of all survivors; no survivor has ever been `FOUND`.\
+Among rechecked survivors, 97% settle under 1M nodes (~6 s fixed cost), while 20M settles only 5 of 28 (18%, ~3 min each) and fails on every `A δ1 L2` survivor.
 
-No survivor has been FOUND.
+| Settled by | `t=9` | `t=10` | `t=11` | `t=12` | `t=13` | Total |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Inline (`<= 50k`) | 29 | 220 | 4,832 | 51,449 | 414,332 | 470,862 (99.76%) |
+| Recheck at 2M | — | — | 5 | 17 | 1,035 | 1,057 |
+| Recheck at 20M | — | — | — | 2 | 3 | 5 |
+| **Undecided after 20M** | — | — | — | **3** | **20** | **23** |
+| Waiting for 20M pass | — | — | — | — | 82 | 82 |
 
-Nodes the successful rechecks actually used:
+### Nodes used by successful rechecks
 
-| Nodes used | Survivors | Median s | p90 s | Max s |
-|---|---|---|---|---|
-| < 50k | 5 | 0.1 | 1.1 | 1.1 |
-| 50k–200k | 809 | 6.1 | 6.8 | 84 |
-| 200k–1M | 219 | 7.1 | 9.0 | 12 |
-| 1M–2M | 24 | 13 | 16 | 21 |
-| 2M–20M | 5 | 99 | 128 | 128 |
+| Nodes used | Survivors | Median (s) | p90 (s) | Max (s) |
+| :--- | :--- | :--- | :--- | :--- |
+| `< 50k` | 5 | 0.1 | 1.1 | 1.1 |
+| `50k–200k` | 809 | 6.1 | 6.8 | 84 |
+| `200k–1M` | 219 | 7.1 | 9.0 | 12 |
+| `1M–2M` | 24 | 13 | 16 | 21 |
+| `2M–20M` | 5 | 99 | 128 | 128 |
 
-* 97% of survivors the inline check missed settle under 1M nodes, and time is
-  dominated by a ~6 s fixed cost, not node count.
-* At 20M, 5 of 28 attempts settled (18%), ~3 min each.\
-  More budget mostly
-  buys a slower failure.
+### Where rechecked survivors concentrate
 
-Where the hard ones are (survivors that needed a recheck):
-
-| Cell | ≤2M | ≤20M | Undecided >20M | Waiting |
-|---|---|---|---|---|
-| **A12 δ1 L2** | – | – | **3** | – |
-| A12 δ1 L3 | 1 | 2 | – | – |
-| **A13 δ1 L2** | – | – | **19** | – |
-| A13 δ1 L3 | – | 1 | 1 | 67 |
-| A13 δ1 L4 | 15 | – | – | 11 |
-| A13 δ1 L5 | 5 | 2 | – | – |
-| B13 δ1 L2–L5 | 1,015 | – | – | 4 |
-| A11, B11, B12 | 21 | – | – | – |
-
-Case A, δ = 1, small L is where LLL fails.\
-Every A δ1 L2 survivor failed at 20M.
+| Cell | `<= 2M` | `<= 20M` | Undecided `> 20M` | Waiting |
+| :--- | :--- | :--- | :--- | :--- |
+| **`A12 δ1 L2`** | — | — | **3** | — |
+| `A12 δ1 L3` | 1 | 2 | — | — |
+| **`A13 δ1 L2`** | — | — | **19** | — |
+| `A13 δ1 L3` | — | 1 | 1 | 67 |
+| `A13 δ1 L4` | 15 | — | — | 11 |
+| `A13 δ1 L5` | 5 | 2 | — | — |
+| `B13 δ1 L2–L5` | 1,015 | — | — | 4 |
+| `A11`, `B11`, `B12` | 21 | — | — | — |
 
 ## 2. Probe of Astra's exact check (`astra_probe.py`)
 
-This tries a second checking method on a sample of hard candidates.
+Probing 121 of 147 rechecked survivors across caps `2k → 20k → 200k` revealed two opposite regimes.
 
-121 of 147 probed survivors, caps 2k → 20k → 200k prefixes:
+| Group | `n` | Settled exact | Finished `< 2k` | Hit `2k` cap | Unresolved (med/max) | Prefixes (med/max) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Control: LLL `<= 2M` (`B`, `A11`) | 11 | **11** | 1 | 10 | `0 / 0` | `5,049 / 22,193` |
+| LLL settled at 20M (`A`) | 5 | 0 | 5 | 0 | `1 / 6` | `31 / 63` |
+| Waiting for 20M (mostly `A13 δ1 L3`) | 82 | 4 | 67 | 15 | `5 / 736` | `186 / 86,634` |
+| Undecided `> 20M` (`A δ1 L2`) | 23 | **0** | 19 | 4 | `8 / 4,175` | `156 / 9,589` |
 
-| Group | n | Settled by exact | Finished under the 2k cap | Hit the 2k cap | Unresolved (median/max) | Prefixes (median/max) |
-|---|---|---|---|---|---|---|
-| Control: LLL settled ≤2M (case B, A11) | 11 | **11** | 1 | 10 | 0 / 0 | 5,049 / 22,193 |
-| LLL settled at 20M (case A) | 5 | 0 | 5 | 0 | 1 / 6 | 31 / 63 |
-| Waiting for 20M (mostly A13 δ1 L3) | 82 | 4 | 67 | 15 | 5 / 736 | 186 / 86,634 |
-| **Undecided after 20M (A δ1 L2)** | 23 | **0** | 19 | 4 | 8 / 4,175 | 156 / 9,589 |
+| Regime | Diagnosis |
+| :--- | :--- |
+| Case `B` | Only the 2,000-prefix cap stopped Astra: all 11 controls settled exact at 20k (1 at 200k) in seconds to ~1 min. |
+| Case `A δ1`, small `L` | Walk finishes on its own leaving 1–4,000+ prefixes; old code threw them away and restarted LLL on the full simplex, exhausting budget. |
 
-Two regimes:
+## 3. Initial budget-tuning PR changes
 
-* **Case B: the cap is the only obstacle.**\
-  Every control survivor hit the
-  2,000-prefix cap and then settled exactly at 20,000 (one at 200,000), in
-  seconds to about a minute.
-* **Case A δ1, small L: the cap is irrelevant.**\
-  The exact check usually
-  finishes on its own, with 1 to 4,000+ prefixes its necessary conditions
-  cannot rule out.\
-  LLL then restarts on the whole simplex and runs out of budget.
+These changes gave inline checks more headroom without altering soundness (`EMPTY` at any budget stays `EMPTY`).
 
-## 3. Changes in this PR
+| Change | Detail |
+| :--- | :--- |
+| `q_search.INLINE_LLL_NODES` | Default raised from `50k` to `1M` (`PISOT_INLINE_LLL_NODES`); failure costs ~10–15 s inside a 110 s piece (few core-hours across `t=13`). |
+| Inline telemetry | Inline survivors now log `lll_method`, `lll_nodes`, and `lll_sec`. |
+| `recertify.py` passes | Single `20M` pass replaces `2M` then `20M` (easy survivors still stop early; avoids wasting 2M on hard ones). |
 
-These changes give each candidate more effort before it is set aside.
+## 4. Request to Fable
 
-* `q_search.INLINE_LLL_NODES`, default **1M** (env `PISOT_INLINE_LLL_NODES`),
-  replacing the hard-coded 50k in both inline call sites.\
-  A failure costs
-  ~10–15 s inside a 110 s search piece; across t=13 that is a few core-hours.
-* Inline survivors now record `lll_method`, `lll_nodes` and `lll_sec`, so
-  future tuning uses all survivors, not only the ~0.25% that reach a recheck.
-* `recertify.py` default budgets: **one pass at 20M** (was 2M then 20M).\
-  A
-  budget is a ceiling, so easy survivors still stop early; the 2M step only
-  wasted an attempt on the hard ones.
+Because 3 survivors in `A12 δ1 L2` blocked `t=12` and `A13 δ1 L2/L3` blocked `t=13`, Fable was asked to:
 
-None of this changes what counts as settled: EMPTY at any budget is EMPTY,
-and certification still requires every survivor settled.
+1. **Settle all 110 hard survivors** in `analysis/survivor_budgets/hard_survivors_2026-12-22.jsonl` (`open: >20M`, `pending 20M pass`, `recheck <= 20M`), starting with `A12 δ1 L2`.
+2. **Use Astra's unresolved prefixes** instead of restarting LLL on the whole simplex (or derive a stronger exact cut for `A δ1` small `L`).
+3. **Decide Astra caps for Case `B`** (whether to raise inline cap from 2,000 or make it case-specific).
+4. **Review the 1M inline LLL budget** against throughput.
 
-## 4. Requested of Fable
+Acceptance rules: mathematically sound (zero disagreements across all 1,062 LLL-settled survivors in `recert_results_2026-12-22.jsonl` + 11 controls), distinct `method` tag, and drop-in integration with `pisot_solver.certify_Q_simplex` / `recertify.py`.
 
-The ladder cannot certify t=12 or t=13 as it stands: 3 survivors in A12 δ1 L2
-block t=12, and A13 δ1 L2/L3 hold most of t=13's undecided survivors.\
-Fable,
-please:
+## 5. Solution (`2026-12-22`): test Astra's leftover polynomials directly
 
-1. **Settle the hard survivors.**\
-   `analysis/survivor_budgets/hard_survivors_2026-12-22.jsonl`
-   lists all 110 (status `open: >20M`, `pending 20M pass`, `recheck ≤20M`).\
-   The 3 in A12 δ1 L2 come first: they alone block certifying t=12.
-2. **Hand Astra's unresolved prefixes to LLL** instead of restarting LLL on the
-   whole simplex, or find a stronger exact condition for case A δ1 at small L.\
-   The probe shows the exact check already narrows these to a few to a few
-   thousand prefixes.
-3. **Use the case B finding:** decide whether the inline Astra cap should rise
-   from 2,000 (for example to 20,000) or adapt to the case, and what that costs
-   in the search's hot path.
-4. **Review the budget changes in this PR** against search throughput,
-   especially the 1M inline budget.
+Measured on an 8-thread WSL laptop (`analysis/survivor_budgets/candidates_*.jsonl`, `candidates_crosscheck.py`).\
+**All 110 hard survivors are `EMPTY` (0 `FOUND`), including all 3 in `A12 δ1 L2` and all 23 undecided at 20M.**
 
-Requirements for any new method:
+### Method and soundness
 
-* **Sound:** it may only return EMPTY when no Pisot polynomial is in the simplex.\
-  Explain why in the PR, and cross-check it against LLL on every survivor LLL has
-  settled (at least the 1,062 in `analysis/survivor_budgets/recert_results_2026-12-22.jsonl` and the 11 probe controls),
-  with zero disagreements.
-* It reports a distinct `method` name, so recheck records show how each survivor
-  was settled.
-* It plugs into `pisot_solver.certify_Q_simplex` or `recertify.py`, so its results
-  flow into `recert_results.jsonl` and `cluster/certify_rows.py` unchanged.
+When Astra's walk reaches full depth, each leftover is already a complete candidate polynomial $P$ (built by `verify.check` to test `resultant(P, P*)`), so testing $P$ directly replaces restarting LLL.
 
-## 5. Answer (2026-12-22): test Astra's leftover candidates directly
+| Soundness step | Guarantee |
+| :--- | :--- |
+| No new premise | Relies solely on completeness of Astra's walk (`A.2`, unreviewed at the time of writing); capped walks return no answer. |
+| No unit-circle roots | Every leftover satisfies `resultant(P, P*) != 0`, so $P$ is Pisot iff it has exactly 1 root outside the unit circle. |
+| Exact root count | Integer Schur–Cohn recursion (`verify.outside` on `(2z+1)·P` to break unit ties) rules out any count `!= 1`. |
+| Fallback on count 1 / tie | Runs the 60-digit LLL leaf root test; any disagreement or root within `10^-9` of the unit circle falls back to LLL. |
 
-*Measured on a laptop (8 threads, WSL), which is slower than the nodes.\
-Results:
-`analysis/survivor_budgets/candidates_*.jsonl`.\
-Tool: `candidates_crosscheck.py`.*
+### Cross-check results
 
-**All 110 hard survivors are EMPTY by the new method, including the 3 in
-A12 δ1 L2 and the 23 that LLL left undecided at 20M.\
-None is FOUND.**\
-These
-answers are not in the ledger yet: `recertify.py` has to be run where the
-ledger lives (see "To do").
+Limits: only 26 LLL-settled survivors exercised the new step (few `A δ1` settled by LLL), and the 200k-cap Case `B` run stopped after 53 on the laptop.
 
-### The idea
+Exact root counts agreed with 60-digit roots on all 662 non-Pisot polynomials, and the degree-16 trace −1 self-test polynomial is `FOUND` through this path.
 
-When Astra's walk runs to full depth, each "unresolved prefix" is not a region
-of the simplex.\
-It is one complete polynomial P: `verify.check` already builds
-it, to test `resultant(P, P*)`.\
-The old code threw that list away and restarted
-LLL on the whole simplex.\
-The new code tests each P directly.
+| Dataset | `n` | Result |
+| :--- | :--- | :--- |
+| Hard survivors (§4) | 110 | **110 `EMPTY`** (median 1 s, max 211 s, 32 core-min, 17,192 polynomials tested). |
+| Subset undecided by LLL at 20M | 23 | **23 `EMPTY`**. |
+| Case `A` settled by LLL | 27 | **27 agree** (26 via leftover polynomials, 1 with 0 left). |
+| Case `B` settled by LLL | 1,035 | **57 answered** (4 at 2k cap, 53 at 200k), all agree; rest hit cap and fall back to LLL. |
+| Disagreements with LLL | 1,167 | **0**. |
 
-### Why it is sound
+### Caps, inline budget, code changes, and follow-ups
 
-This argues that the new method cannot wrongly rule a candidate out.
+Do **not** raise the inline Case `B` cap: 1,031 Case `B` survivors spent median 12 s hitting the 2k cap (finishing walks took 15–260 s) vs median 6 s for LLL on a node, while every Case `A` walk finished within 9,589 prefixes.
 
-* It adds no mathematical premise.\
-  `astra_exact` already returns EMPTY when the
-  finished walk leaves no polynomial, which relies on the walk being complete:
-  every Pisot polynomial in the simplex passes its necessary conditions.\
-  The
-  new method relies on exactly that, and then examines the polynomials left.\
-  (That premise is item A.2 of the review list in PR #74 and is still unreviewed.)
-* Each P left has no root on the unit circle, because Astra keeps it only when
-  `resultant(P, P*) ≠ 0`.\
-  So P is Pisot exactly when it has one root outside
-  the circle.
-* The roots outside are counted exactly, in integer arithmetic, by the
-  Schur–Cohn recursion (`verify.outside`, applied to (2z+1)·P to break the tie
-  every unit polynomial has).\
-  A count other than 1 rules P out.
-* A count of 1, or a tie the recursion cannot break, goes to the same 60-digit
-  root test the LLL leaf uses.\
-  If the two tests disagree, or a root is within
-  10⁻⁹ of the circle, the method gives no answer and LLL runs as before.
-* A walk stopped by its cap gives no answer either.
-
-### Results
-
-All the hard candidates were settled.
-
-| Set | n | Result |
-|---|---|---|
-| Hard survivors (section 4) | 110 | **110 EMPTY.**<br>Median 1 s, slowest 211 s, 32 core-minutes in all. 17,192 polynomials tested |
-| of which LLL undecided at 20M | 23 | 23 EMPTY |
-| Case A survivors LLL had settled | 27 | 27 agree (26 through leftover polynomials, 1 with none left) |
-| Case B survivors LLL had settled | 1,035 | 57 answered (4 at the 2,000 cap, 53 at 200,000), all agree.<br>The rest hit the cap, so LLL decides them as before |
-| Disagreements with LLL | | **0** of 1,167 survivors run |
-
-Limits of this evidence:
-
-* Only **26** LLL-settled survivors exercise the new step, because LLL settles
-  few case A δ1 survivors.\
-  The 200,000-cap run over case B was stopped after 53
-  (it needs hours on a laptop).
-* The exact root count agreed with the 60-digit root test on all 662
-  polynomials compared, every one of them not Pisot.\
-  The positive case is the
-  solver self-test: the known degree-16 Pisot polynomial is now FOUND through
-  this method.
-
-### Caps (question 3)
-
-Do not raise the inline cap for case B. Astra's walk is slow there and LLL is
-fast: the 1,031 case B survivors that hit the 2,000 cap spent a median 12 s in
-the walk on this laptop, and most t=12–13 walks that finish need 15 to 260 s.\
-LLL settled those survivors in a median 6 s on a node.\
-Case A is the reverse:
-every case A walk finished within 9,589 prefixes.
-
-* **Search (inline):** unchanged at 2,000 for both cases (`PISOT_ASTRA_CAP`).\
-  Case A survivors whose walk finishes now settle there, with no LLL.
-* **Recheck:** 20,000 for case A and 2,000 for case B before LLL.\
-  If LLL runs
-  out, the walk is repeated up to 200,000 (`--astra-late-cap`).
-
-### Inline budget (question 4)
-
-The 1M inline LLL budget was not measured again.\
-It now matters less: the case
-A δ1 survivors that used to burn the whole budget and fail mostly settle in
-the walk first.\
-Whether 1M is still right for case B needs node data.
-
-### Changes
-
-* `analysis/astra/verify.py`: `check(..., info=)` reports the leftover
-  polynomials and whether the walk finished.\
-  No change to what it computes.
-* `pisot_solver.py`: method `astra_candidates`; `astra_cap` and
-  `astra_late_cap` arguments.
-* `recertify.py`: the caps above.\
-  Records carry `solver: 2`, and attempts made
-  by an older solver no longer count as tried, so the survivors that failed at
-  20M are picked up again on the next run.
-
-### To do
-
-This is what was still left to do when this was written.
-
-1. Run `recertify.py` against the live ledger, so the answers reach
-   `recert_results.jsonl` and `cluster/certify_rows.py`.\
-   Nodes pick the new
-   solver up when their service restarts.
-2. Review of Astra's walk (PR #74 item A.2) now carries more weight: t=12 and
-   t=13 would be certified through it.
-3. Finish the 200,000-cap comparison on case B on a node.
-4. Measure how often the inline case B walk is wasted (hits the cap, then LLL
-   settles it), on all survivors and not only the rechecked ones.
+| Area | Decision / change |
+| :--- | :--- |
+| Inline & recheck caps | Inline stays `2,000` (`PISOT_ASTRA_CAP`); `recertify.py` uses `20,000` (Case `A`) and `2,000` (Case `B`) before LLL, then `200,000` (`--astra-late-cap`) if LLL runs out. |
+| 1M inline LLL budget | Not remeasured; matters less now that `A δ1` settles in walk first (Case `B` needs node telemetry). |
+| Code changes | `analysis/astra/verify.py` (`check(..., info=)`); `pisot_solver.py` (`astra_candidates`, `astra_cap`, `astra_late_cap`); `recertify.py` (`solver: 2` invalidates older failed 20M attempts). |
+| Remaining to-dos | 1. Run `recertify.py` against live ledger (`recert_results.jsonl` → `certify_rows.py`); 2. Complete independent review of `A.2`; 3. Finish 200k Case `B` cross-check on a node; 4. Measure wasted inline Case `B` walk rate across all survivors. |

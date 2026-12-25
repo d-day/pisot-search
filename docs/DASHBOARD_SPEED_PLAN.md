@@ -1,145 +1,116 @@
 # Dashboard speed plan
 
-## Goal
+This brief defines the acceptance contract for making the live dashboard as fast, informative, and granular as possible without inventing any unbacked label, percentage, or event.\
+Implementation owner: Opus (responsible for ensuring every emittable event actually fires and is verified by automated tests).
 
-Make the dashboard **as fast as possible, as informative as possible, and as
-granular as possible**, without ever showing a label, percentage, or event
-that is not backed by something a cluster actually emitted.
+## Terms
 
-Owner of the implementation details: **Opus**.\
-This document is the brief and
-the acceptance contract; Opus figures out the implementation, including
-making sure every event that can happen does happen, and that existing plus
-new tests verify it.
+These short names appear across the baseline metrics and acceptance requirements below.
 
-## Measured baseline (2026-12-21)
+| Term | Meaning |
+| :--- | :--- |
+| Watcher (`watch_status.py`) | Node sidecar that collects state and publishes JSON status feeds. |
+| Shadow ledger | Append-only event stream emitted by `worker.py` (`claim`, `steal`, `split`, etc.) that drives `action_feed`. |
+| Ping-ring heartbeat | Header dot whose expanding ring pulses once per real feed publish/poll cycle. |
+| Torn line | Incomplete final line in `q_search_results.jsonl` while a writer is mid-flush. |
 
-This is how fast the dashboard updated before the changes.
+## Measured baseline (`2026-12-21`)
 
-- Browser polls every 10s by default (`POLL_MS`, minimum 3s).
-- Watcher publishes every 30s (`watch_status.py -i 30` in
-  `cluster/node/run.sh`), and the loop sleeps *after* each tick, so the real
-  period is interval + tick + upload (~32s observed).
-- Each tick reparses the whole results ledger: 58MB / 483 rows, ~1.9s median
-  parse, ~1.8s median `collect_state()` tick.
-- Cross-node done visibility is cached for 300s (`PISOT_QUEUE_DONE_SEC`).
-- Action events (claim/steal/split/timeout/qcache/waiting/release/complete/
-  recertify/fault) are emitted to the shadow ledger and published via
-  `action_feed`, but only as fast as the watcher tick.
+These measurements establish how fast the dashboard updated before the speed work.
+
+| Component | Baseline behaviour |
+| :--- | :--- |
+| Browser poll | Every 10 s default (`POLL_MS`, minimum 3 s). |
+| Watcher publish | Every 30 s (`watch_status.py -i 30` in `cluster/node/run.sh`); sleep-after-tick made real period `~32 s` (interval + tick + upload). |
+| Ledger parse per tick | Full reparse of 58 MB / 483 rows (`~1.9 s` median parse, `~1.8 s` median `collect_state()`). |
+| Cross-node done cache | Cached 300 s (`PISOT_QUEUE_DONE_SEC`). |
+| Action events | Emitted for `claim`, `steal`, `split`, `timeout`, `qcache`, `waiting`, `release`, `complete`, `recertify`, `fault`, but gated by 30 s watcher ticks. |
 
 ## Required work
 
-These are the changes the plan asks for.
+Six areas define the full delivery contract for this change.
 
 ### 1. Incremental parsing (watcher)
 
-- Parse the results ledger incrementally: cache by file identity + offset,
-  parse only appended complete lines, hold a partial final line until it
-  completes, and handle truncation/rotation/replacement by reparsing.
-- Cache checkpoint files by mtime/size; reparse only changed checkpoints.
-- Keep every derived aggregate identical to a full reparse.\
-  A test must prove
-  incremental state equals full-parse state on a ledger that grows, including
-  a torn final line.
-- Target: tick cost in tens of milliseconds on the current ledger, measured
-  and reported in the PR (median of at least 5 ticks, before/after).
+Parsing must drop from ~1.9 s to tens of milliseconds without changing any derived aggregate.
+
+| Requirement | Acceptance rule |
+| :--- | :--- |
+| Ledger cache | Cache by file identity + byte offset; parse only appended complete lines; hold any partial final line until complete; reparse on truncation, rotation, or replacement. |
+| Checkpoint cache | Cache checkpoint files by `mtime` and size; reparse only changed files. |
+| Parity | Every derived aggregate matches full reparse identically, proven by a test on a growing ledger with a torn final line. |
+| Measurement | Report median of `>= 5` ticks before/after in the PR (target: tens of ms). |
 
 ### 2. Publish and poll cadence
 
-- Watcher publishes every **1s** in proof and test mode alike (S3 PUT cost at
-  1/s/node is ~$0.43/day/node; not a constraint). The loop must schedule from
-  tick start, not sleep-after-tick, so the period is 1s, not 1s + tick.
-- Dashboard polls every **1s** by default.\
-  `?ms=` may still override, with a
-  floor no higher than 1000ms.
-- Queue-done listing keeps its own cache but drops from 300s to at most 30s,
-  and must not block the 1s tick (refresh it off the hot path or accept the
-  stale set for that tick).
-- Staleness labels must stay honest at the new cadence: a feed is stale when
-  it has missed a small number of expected publishes, not after a fixed
-  30s-era threshold.
+Both proof and test modes run at 1 s cadence, scheduled from tick start rather than sleep-after-tick.
+
+| Requirement | Acceptance rule |
+| :--- | :--- |
+| Watcher publish | Every `1 s` in proof and test modes (`~$0.43/day/node` S3 PUTs, acceptable); scheduled from tick start so period is `1 s`, not `1 s + tick`. |
+| Dashboard poll | Every `1 s` default; `?ms=` override allowed with floor `<= 1000 ms`. |
+| Queue-done cache | Cut from 300 s to `<= 30 s`; must never block the 1 s tick (refresh off hot path or tolerate stale set for that tick). |
+| Staleness | Trigger after missing a small number of expected publishes, not a fixed 30 s-era threshold. |
 
 ### 3. Granularity
 
-- Active-task progress should update at checkpoint granularity every tick:
-  subtasks done/total, nodes, survivors, pending LLL, state
-  (running/waiting/frozen), and age of the checkpoint itself.
-- Action events appear within ~1s of emission: pop in instantly, hold, fade
-  out, return to an empty slot.\
-  Slots stay empty when nothing unusual is
-  happening; no steady running icon.
-- Event counts and the emoji key stay; counts must never be invented or
-  double-counted across watcher restarts.
+Every tick should expose checkpoint-level progress and near-instant transient action alerts.
+
+| Requirement | Acceptance rule |
+| :--- | :--- |
+| Active task detail | Update subtasks done/total, nodes, survivors, pending LLL, state (`running`/`waiting`/`frozen`), and checkpoint age every tick. |
+| Action events | Appear within `~1 s` of emission: pop in, hold, fade out, return to empty slot (no steady running icon). |
+| Event counters | Preserve counters and emoji key; never invent or double-count events across watcher restarts. |
 
 ### 4. Heartbeat
 
-- A ping-ring heartbeat in the dashboard header: a dot with a ring that
-  expands once per actual feed publish/poll cycle.\
-  No "poll" label and no
-  numeric counter beside it.
-- The beat is driven by real publishes, never a free-running animation: if
-  a feed stalls, its ring stalls and then stops, and the existing stale
-  label takes over.\
-  A test must verify the ring only beats on a fresh feed
-  timestamp.
+The header shows a ping-ring heartbeat (dot + expanding ring) with no `poll` label and no numeric counter.\
+The ring beats strictly on fresh feed timestamps (verified by a test): if a feed stalls, the ring stops and the stale label takes over.
 
-### 5. Event completeness (Opus to audit)
+### 5. Event completeness (Opus audit)
 
-Every dashboard action must be backed by an event clusters actually emit, and
-every emittable event must reach the dashboard:
+Every dashboard action must correspond to a real emit site, and every emittable event must be mapped explicitly.
 
-- Enumerate every shadow-ledger record type the worker can emit (grep the
-  emit sites; do not trust this list) and map each one to a dashboard action
-  or to an explicit "not an action" decision with a reason.
-- Current taxonomy: claim, steal, split, timeout, qcache, waiting, release,
-  complete, recertify, fault.\
-  Claim vs steal must remain distinguished at the
-  atomic S3 lease takeover; a live lease can never be stolen.
-- If the audit finds an emittable state with no event (or an event with no
-  emit site), fix the emission, not just the dashboard.
-- Run-mode contract stays: only proof feeds certify; test/speculative feeds
-  render on duplicate test rows.
+| Requirement | Acceptance rule |
+| :--- | :--- |
+| Full emit audit | Grep every shadow-ledger emit site in `worker.py` and map each to a dashboard action or explicit "not an action" with a reason. |
+| Taxonomy & lease integrity | Cover `claim`, `steal`, `split`, `timeout`, `qcache`, `waiting`, `release`, `complete`, `recertify`, `fault`; distinguish `claim` vs `steal` at atomic S3 takeover (live leases are never stolen). |
+| Fix gaps at source | If an emittable state lacks an emit site (or vice versa), fix emission rather than patching only UI. |
+| Run-mode contract | Only proof feeds certify rows; test/speculative feeds render on duplicate test rows. |
 
 ### 6. Tests
 
-- All existing suites pass:
-  `analysis/test_dashboard_actions.py`, `analysis/test_dashboard_labels.py`,
-  `analysis/test_certify_rows.py`, `analysis/test_shadow_egress.py`,
-  `analysis/test_quickfix.py`, `cluster/test_s3_queue.py`.
-- New tests must verify:
-  - incremental ledger parsing equals full parsing (growth, torn line,
-    truncation/replacement);
-  - checkpoint cache invalidation on mtime/size change;
-  - publish scheduling period is the configured interval, not interval+tick;
-  - every emit site maps to a dashboard action or an explicit non-action,
-    and every dashboard action has at least one emit site (contract test
-    over the worker source, so a new event type fails CI until mapped);
-  - action events are counted once across watcher restart at 1s cadence;
-  - dashboard poll default/floor and stale threshold match the new cadence.
-- If CI workflow files still cannot be pushed by the Muse GitHub App, list
-  the exact commands and results in the PR body (see PR #68).
+All existing suites plus six new contract tests must pass.\
+If the Muse GitHub App still cannot push CI workflow files, list exact test commands and outputs in the PR body (as in `PR #68`).
 
-## UI decisions already made (veto, don't re-ask)
+| Suite | Coverage |
+| :--- | :--- |
+| Existing suites | `analysis/test_dashboard_actions.py`, `analysis/test_dashboard_labels.py`, `analysis/test_certify_rows.py`, `analysis/test_shadow_egress.py`, `analysis/test_quickfix.py`, `cluster/test_s3_queue.py`. |
+| New: incremental parse | Incremental state equals full reparse across appends, torn final lines, truncation, and replacement. |
+| New: checkpoint cache | Invalidates accurately on `mtime` or size change. |
+| New: tick scheduler | Publish period equals configured interval, not interval + tick. |
+| New: emit contract | Every worker emit site maps to a dashboard action or non-action, and every dashboard action has `>= 1` emit site (CI fails on unmapped additions). |
+| New: restart dedup | Action events count once across watcher restart at 1 s cadence. |
+| New: poll & stale | Default poll, `?ms=` floor, and stale thresholds match 1 s cadence. |
 
-These choices about the screen are settled.
+## Settled UI decisions (do not re-ask)
 
-- 1s publish and 1s poll in proof and test mode; no separate slower proof
-  cadence.
-- Empty action slots when nothing unusual is happening; transient emoji
-  only, never a last-action marker.
-- Certified/undecided greens come from committed evidence with live-feed
-  precedence (PR #70); speed work must not regress that.
-- No fraction counter on the active row; percentages never round to 100%
-  before done equals total.
-- Peak-cost band stays L=4-7 unless Drew says otherwise.
-- Heartbeat is the ping ring (option C), without a poll label or counter.
+These design choices are final and must be preserved.
+
+| Decision | Fixed rule |
+| :--- | :--- |
+| Cadence | `1 s` publish and `1 s` poll in both proof and test modes. |
+| Action slots | Empty when idle; transient emoji only (no persistent last-action marker). |
+| Certification colours | Committed evidence with live-feed precedence (`PR #70`) must not regress. |
+| Active row labels | No fraction counter; percentages never round to `100%` before `done == total`. |
+| Peak-cost band | Stays `L = 4..7` unless Drew says otherwise. |
+| Heartbeat style | Ping ring (option C), with no poll label or counter. |
 
 ## Out of scope
 
-The plan deliberately leaves these out.
+This plan excludes node deployment and mathematical changes.
 
-- Deploying to shards or restarting nodes.\
-  Merging is not deployment; the
-  PR body must state what still needs to reach each shard (single-file
-  checkout, never `git reset --hard` on a running shard).
-- Changing search mathematics, caps, or certificate rules.
+| Excluded area | Rule |
+| :--- | :--- |
+| Deployment / restarts | Merging is not deployment; PR body must state what files must reach each shard (single-file checkout, never `git reset --hard` on a running shard). |
+| Search math | No changes to search mathematics, caps, or certificate rules. |

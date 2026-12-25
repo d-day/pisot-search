@@ -1,203 +1,109 @@
-# CONTROL Handoff Summary — 128-vCPU Multi-Cloud Cluster Ops
+# CONTROL handoff summary — 128-vCPU multi-cloud cluster ops
+
+This living operational reference records the `2026-12-20` infrastructure baseline, standard operating procedures (SOPs), and measured timings for `d-day/pisot-search` (`main` at `a70fe82`; read [`AGENTS.md`](../AGENTS.md) first).
+
+Sensitive identifiers (IDs, buckets, keys, `ntfy` topics, hostnames) are omitted from git.\
+Full local transcripts (`docs/CONTROL_HISTORY.md`, 91 turns; `docs/CONTROL_HISTORY_2.md`, 27 turns) and `docs/operational_secrets.md` stay gitignored on Drew's machine.
 
 > **Cleanup note.**\
-> Files this record names that no longer exist (for example `cluster/control/`, `docs/control-mockup.html`, `cluster/all_shards_watchdog.sh`, `muse-resume/old_racer/`, `docs/archive/`, `analysis/test_patches.py`) were removed in the dead-code cleanup.\
-> The last copy of each is in git tag `archive-2026-12`.\
-> The text below is unchanged.
+> Removed files mentioned below (`cluster/control/`, `docs/control-mockup.html`, `cluster/all_shards_watchdog.sh`, `muse-resume/old_racer/`, `docs/archive/`, `analysis/test_patches.py`) are preserved in git tag `archive-2026-12`.
 
-*Prepared 2026-12-20 for incoming AI sessions; refreshed 2026-12-20 evening.\
-Repository: `d-day/pisot-search` (`main` at `a70fe82`).\
-Read [AGENTS.md](../AGENTS.md) first.*\
-*Redaction note: Sensitive operational identifiers (AWS account ID, EC2 instance IDs, S3/GCS bucket names & feed URLs, SSH key paths, `ntfy` topic name, and hostnames/IPs) were intentionally stripped by Drew before committing this summary to git.*\
-*Note: Full timestamped conversation histories (`docs/CONTROL_HISTORY.md`, 91 turns from `1a429f4a`; and `docs/CONTROL_HISTORY_2.md`, 27 turns from original session `05b6c72d`, including unredacted ops details) exist locally on Drew's machine (excluded from git via `.gitignore`) if deeper context or historical timing comparisons are ever needed.*
+## 1. Infrastructure snapshot (`2026-12-20 ~16:40 EST`, `t = 12..13`)
 
----
+Nothing runs on an automatic timer; per [`AGENTS.md`](../AGENTS.md), show resources and costs for Drew's approval before launching or restarting any node.
 
-## 1. Live Infrastructure (1 node running, 1 stopped, 2 terminated; `t = 12..13`)
+| Shard | Provider / region | Spec | Budget cap | Status / mode |
+| :--- | :--- | :--- | :--- | :--- |
+| `GCP` | GCP `us-central1-a` (`gcs-cent1`) | `c4-highcpu-32` (32 vCPUs, Spot) | `$8` | `STOPPED` — new node agent on shared S3 queue (`PR #45` adds scoped AWS key); old `pisot-t12` retired after snapshot |
+| `AWS-e2` | AWS `us-east-2` | `c7i.8xlarge` (32 vCPUs) | `$8` | `STOPPED` — persistent Spot kept; only 30 GB volume bills |
+| `AWS-e1` | AWS `us-east-1` | `c7i.8xlarge` | `$8` (`~$5.17` rem) | `TERMINATED 2026-12-20` — archived (S3 + local), awaiting redeploy |
+| `AWS-w2` | AWS `us-west-2` | `c7i.8xlarge` | `$8` (`~$4.97` rem) | `TERMINATED 2026-12-20` — archived (S3 + local), awaiting redeploy |
 
-This lists the machines as they were on 2026-12-20.
+### Supporting infrastructure
 
-*Checked read-only on 2026-12-20 ~16:40 EST.*
+| Component | Detail |
+| :--- | :--- |
+| Retained snapshots (`2026-12-25`) | 7 AWS EBS snapshots (2 `us-east-1`, 3 `us-east-2`, 2 `us-west-2`) + 1 Google snapshot; full alias list in [`docs/FLEET.md`](FLEET.md) ("Frozen disks"). |
+| CLIs | WSL Ubuntu: `gcloud` (`~/google-cloud-sdk/bin/gcloud`), `aws` (`~/.local/bin/aws`); Windows: `gh` (`C:\Program Files\GitHub CLI\gh.exe`, user `d-day`). |
+| Quotas | AWS Paid Plan (credits first): 32 Spot vCPUs in `us-east-1`/`us-east-2`/`us-west-2`/`eu-north-1`, 5 elsewhere; GCP 32 vCPUs (96 denied). |
+| S3 queue (`queue/t12-13/{done,claims}/`) | Conditional `IfNoneMatch`/`IfMatch` leases (`lease_ttl=1800s`); falls back to `awscli` on Ubuntu 24.04 unless `PISOT_AWS_LIB=1` (`cluster/node/README.md`); releases leases cleanly on stop (`release_all()`). |
+| Node agent (`PR #36`) & panel (`PR #31`) | Generic `cluster/node/` + `cluster/ops/` scripts (`aws`/`gcp`/`local`; real `clusters/*.env` gitignored); legacy nodes not yet migrated; control panel disabled (`docs/control-mockup.html`, `PR #37`). |
 
-| Shard | Provider / Region | Spec | Budget Cap | Status / Mode |
-|---|---|---|---:|---|
-| **GCP** | GCP `us-central1-a`, instance `gcs-cent1` | `c4-highcpu-32` (32 vCPUs, Spot) | `$8` | **STOPPED** — new node agent on the shared S3 queue (`PR #45` adds its scoped AWS key); the old `pisot-t12` was retired after a backup snapshot |
-| **AWS-e2** | AWS `us-east-2` | `c7i.8xlarge` (32 vCPUs) | `$8` | **STOPPED** — instance kept (Spot, stop on interruption); only its 30 GB volume bills |
-| **AWS-e1** | AWS `us-east-1` | `c7i.8xlarge` | `$8` (`~$5.17` rem) | **TERMINATED 2026-12-20** — archived (S3 + local), awaiting redeploy |
-| **AWS-w2** | AWS `us-west-2` | `c7i.8xlarge` | `$8` (`~$4.97` rem) | **TERMINATED 2026-12-20** — archived (S3 + local), awaiting redeploy |
+## 2. Search and fleet state (`2026-12-20 ~16:40 EST`)
 
-- **Nothing is on a timer.**\
-  The GCP node keeps billing until someone stops it.\
-  Per `AGENTS.md`, show the available resources and costs and let Drew choose before launching or restarting anything.
-- **Retained on AWS:** 7 EBS snapshots on 2026-12-25 (2 in `us-east-1`, 3 in `us-east-2`, 2 in `us-west-2`), plus 1 Google snapshot. The list with what each is for is in `docs/FLEET.md`, "Frozen disks".
-- **Cloud CLIs (in WSL Ubuntu):** `gcloud` (`~/google-cloud-sdk/bin/gcloud`), `aws` (`~/.local/bin/aws`), and `gh` on Windows (`C:\Program Files\GitHub CLI\gh.exe`, signed in as `d-day`).\
-  Exact IDs and bucket URIs stay in local `docs/operational_secrets.md` / `docs/CONTROL_HISTORY.md` (gitignored).
-- **Quotas:** AWS Paid Plan (free credits first), 32 Spot vCPUs in us-east-1/us-east-2/us-west-2/eu-north-1, 5 elsewhere; GCP stays at 32 vCPUs (96-vCPU request denied).
-- **S3 Work-Stealing Queue (`s3://<status-bucket>/queue/t12-13/{done,claims}/`):** conditional `IfNoneMatch` / `IfMatch` leases (`lease_ttl=1800s`, heartbeat); `cluster/s3_queue.py` falls back to `awscli` on Ubuntu 24.04.\
-  Nodes with `PISOT_AWS_LIB=1` use a pinned `boto3` of their own instead (off by default; `cluster/node/README.md`).\
-  Nodes now **release their leases when stopped** (`release_all()`), so another node can take the tasks immediately.
-- **Generic node agent (new, PR #36):** `cluster/node/` runs the same way on any machine, configured by one `node.env`.\
-  `cluster/ops/` has local bash scripts `deploy / start / stop / update / teardown <cluster>` for `PROVIDER=aws|gcp|local` (see `cluster/ops/README.md`; real `clusters/*.env` are gitignored).\
-  The existing GCP and AWS-e2 nodes were **not** migrated to it.
-- **Fleet control panel (PR #31):** disabled until further notice (setup was not completed).\
-  The dashboard link reads "Control (soon)".\
-  A redesign proposal is `docs/control-mockup.html` (PR #37, mock data only).
+| Area | State |
+| :--- | :--- |
+| Progress | `t=12` complete (`26/26` certified tasks in `a37c3b9`, `22` `BUDGET_EXCEEDED` undecided); `t=13` partial (10 rows); `0` valid Pisots. |
+| Undecided survivors | `muse-resume/pipeline/recertify.py` reruns `BUDGET_EXCEEDED`/`ERROR` at 2M → 20M low priority into `recert_results.jsonl` (never rewrites ledger; auto-started unless `PISOT_RECERTIFY=0`; GCP held ~1,148 across `t=11..13`). |
+| Node agent lifecycle | `SIGTERM` = 30 s drain, `SIGUSR1` = 180 s patient drain, exit `75` = stopped with work left; `update.sh` applies latest code unless in-flight + `ENUM_Q_VERSION` change. Measured on `local-pc`: stop ~3 s, start ~6 s, restart+update ~5 s (`local-pc` stopped with `t=9` test data). |
+| Unwound shards | `AWS-e1` (480 rows, 22 splits, `1.05B` in-flight nodes) and `AWS-w2` (470 rows, 10 splits, `39.77B` nodes) archived with SHA-256 (S3 + local), synced to `done/`, and torn down (snapshots retained). |
+| Watchdogs | New `cluster/orchestrator/watchdog.py` ([`docs/ORCHESTRATOR.md`](ORCHESTRATOR.md)) respects parked nodes (not yet deployed); legacy `PisotCloudWatchdog` (`all_shards_watchdog.sh`) disabled `2026-12-20` — leave off while `AWS-e2` is intentionally stopped. |
 
-## 2. Current State (as of 2026-12-20 ~16:40 EST)
+## 3. Standard operating procedures (SOPs)
 
-This is how far the search had got on that date.
+Follow these five procedures so upgrades, shutdowns, and redeploys never lose checkpoints or ledger rows.
 
-- **Progress:** `t = 12` is **complete** — all `26/26` tasks under certified caps are in the merged ledger (`a37c3b9`).\
-  `22` of its survivors are `BUDGET_EXCEEDED`: **undecided, not ruled out**.\
-  `t = 13` is partial (`10` rows in the ledger).\
-  **`0` valid Pisots** found.
-- **Undecided survivors:** the worker certifies survivors inline with a small budget, so hard ones end up `BUDGET_EXCEEDED`/`ERROR`.\
-  `muse-resume/pipeline/recertify.py` (new on `main`) reruns them with rising budgets (2M, 20M nodes) at low priority and appends to `recert_results.jsonl`; it never rewrites the ledger.\
-  `--summary` shows what is unresolved.\
-  The worker starts it automatically after a task with undecided survivors (`PISOT_RECERTIFY=0` disables).\
-  GCP held about `1,148` undecided survivors across t=11..13 when it was written.
-- **Stop / start behaviour (node agent):** SIGTERM = 30 s drain, SIGUSR1 = patient drain (180 s); in-flight subtasks checkpoint, leases are released, exit code `75` means "stopped, work remains".\
-  Before every start `update.sh` applies the newest code **unless** tasks are in flight and `ENUM_Q_VERSION` changed (then it holds).\
-  Measured on Drew's PC: stop about 3 s, start about 6 s, restart-with-update about 5 s.
-- **Local node:** Drew's PC can run as a node (`PROVIDER=local`, user-level service in `~/.pisot`, 2 workers, lowest priority, no auto-start).\
-  It is currently stopped and only has t=9 test data.
-- **Unwound shards:** `AWS-e1` (`480` rows, `22` splits, `1.05B` in-flight nodes) and `AWS-w2` (`470` rows, `10` splits, `39.77B` in-flight nodes) were archived with verified SHA-256 (S3 + local PC), synced into S3 `done/`, and torn down (Spot requests cancelled, instances terminated, root volumes deleted; EBS snapshots retained).
-- **Orchestrator:** its replacement, `cluster/orchestrator/watchdog.py`, leaves parked nodes (stopped on purpose) off; see `docs/ORCHESTRATOR.md`.\
-  It is not deployed yet.
-- **Local Watchdog:** the `PisotCloudWatchdog` scheduled task (`cluster/all_shards_watchdog.sh`) is **Disabled** as of 2026-12-20.\
-  If enabled it would restart `AWS-e2` and `GCP` whenever they are stopped (it skips a shard that finished or hit the 95% budget cap), so leave it off while e2 is intentionally stopped.
+### SOP A: Warm-resume + S3 sync (0% lost work)
 
-## 3. Standard Operating Procedures (SOPs)
+Never wipe `q_search_checkpoint/` unless explicitly asked (checkpoints hold 40–120B nodes / `$5–$15`).
 
-These are the set ways of doing routine jobs, so that no work is lost.
+1. **Sync local completions to S3:** push any local `t >= 12` rows from `q_search_results.jsonl` into `s3://<status-bucket>/queue/t12-13/done/`.
+2. **Sync S3 into GCP:** merge S3 `done/` into GCP `q_search_results.jsonl` and remove duplicate `split_*.json` (for shard-mode GCP without S3 access).
+3. **Update over heredoc SSH (`ssh ... <<'REMOTE'`):**
+   - Kill `run_job.sh` **first** (`pkill -KILL -f '[r]un_job\.sh'`) before `worker.py` (otherwise `run_job.sh` runs `sudo poweroff`); always use heredoc + `[r]` bracket trick so SSH does not kill itself.
+   - **Never run `git reset --hard origin/main`** on a worker (`q_search_results.jsonl` is tracked); run `git fetch origin main` and checkout specific files (`git checkout origin/main -- muse-resume/pipeline/watch_status.py`).
+   - Rebuild via `bash cluster/build_linux.sh` (2-pass PGO + `-fno-math-errno`) if `enum_q.c` changed.
+   - Clear `claims/` only when all S3-queue AWS nodes are stopped, then relaunch `setsid bash ~/run_job.sh </dev/null >>/tmp/run_job.out 2>&1 &`.
 
-### A. **`Warm-Resume + S3 Sync`** (Preferred Restart / Upgrade Strategy — 0% Lost Work)
-Never wipe `q_search_checkpoint/` unless explicitly asked (in-flight checkpoints routinely hold 40–120B nodes / $5–$15 of work):
-1. Sync any locally completed `t >= 12` tasks from `q_search_results.jsonl` into `s3://<status-bucket>/queue/t12-13/done/`.
-2. Sync S3 `done/` into GCP `q_search_results.jsonl` and delete duplicate `split_*.json` on GCP (because GCP runs `--shard 0/4` without S3 access).
-3. On each VM via **heredoc SSH** (`ssh ... <<'REMOTE'`):
-   - **CRITICAL:** Kill `run_job.sh` **FIRST** (`pkill -KILL -f '[r]un_job\.sh'`), BEFORE killing `worker.py` — otherwise `run_job.sh` falls through to `sudo poweroff`!
-   - Never run `pkill -f` inline inside `ssh "cmd"` (it kills the SSH shell itself); always use heredoc + `[r]` bracket trick.
-   - **NEVER run `git reset --hard origin/main` on a live worker instance** — `muse-resume/pipeline/q_search_results.jsonl` is tracked in git, so a hard reset silently reverts completed rows!\
-     Instead, `git fetch origin main` and checkout only the specific files you are updating (e.g., `git checkout origin/main -- muse-resume/pipeline/watch_status.py`).
-   - If `enum_q.c` changed: `bash cluster/build_linux.sh` (2-pass PGO + `-fno-math-errno`).
-   - Clear `s3://<status-bucket>/queue/t12-13/claims/` only if ALL S3-queue AWS nodes are stopped, then relaunch `setsid bash ~/run_job.sh </dev/null >>/tmp/run_job.out 2>&1 &`.
+### SOP B: Clean shutdown + merge results
 
-### B. Clean Shutdown + Merge Results
+1. **Stop local watchdog:** kill `all_shards_watchdog.sh` so stopped VMs are not restarted.
+2. **Collect results:** sync S3 `done/` and `scp` `q_search_results.jsonl` from GCP and all running AWS nodes.
+3. **Power off fleet:** stop GCP VM (`--async`) and all 3 AWS instances (`aws ec2 stop-instances`).
+4. **Merge and verify:** deduplicate by `(case, t, delta, L)` into `muse-resume/pipeline/q_search_results.jsonl` on `main`, confirm `valid_pisots == 0`, commit, and push.
 
-This stops every machine and saves what they found.
+### SOP C: Push notifications (`ntfy`)
 
-1. Kill local `all_shards_watchdog.sh` first so it doesn't restart stopped VMs.
-2. Sync S3 `done/` + `scp` `q_search_results.jsonl` from GCP and all running AWS nodes.
-3. Stop GCP VM (`--async`) and all 3 AWS instances (`aws ec2 stop-instances`).
-4. Deduplicate/merge by `(case, t, delta, L)` into `muse-resume/pipeline/q_search_results.jsonl` on `main`, verify `valid_pisots == 0`, commit & push.
+Strict 5-event baseline: (1) startup benchmark, (2) valid Pisot found (`urgent`), (3) job done, (4) watchdog/budget failure, (5) shard imbalance — titles include region/hostname (`02c8a00`), lines `<= 28` chars for mobile; full current catalog in [`docs/NOTIFICATIONS.md`](NOTIFICATIONS.md).
 
-### C. Push Notifications (`ntfy`) — Strict 5-Event Policy
-User only wants alerts for: (1) startup benchmark, (2) valid Pisot found (`urgent`), (3) job done, (4) watchdog/budget failure, (5) shard imbalance.\
-All notification titles include region/hostname (`02c8a00`).\
-The current list, and the 30-minute out-of-work notice, are in `docs/NOTIFICATIONS.md`.
+### SOP D: Windows PowerShell 5.1 & WSL2 caveats
 
-### D. Windows PowerShell 5.1 & WSL2 Persistence Caveats
+| Trap | Rule |
+| :--- | :--- |
+| PowerShell 5.1 syntax | No `&&`, `\|\|`, `<`, or nested `\"`; put multi-line WSL/SSH/Python work in `.sh`/`.py` files run via `wsl -d Ubuntu -e bash /mnt/c/...`. |
+| WSL2 idle & Job Object kills | Run persistent watchdogs (`PisotCloudWatchdog`, `PisotPipelineWatchdog` via `start_watchdog.ps1`) as user-level Windows Scheduled Tasks (`ExecutionTimeLimit = PT0S`, `MultipleInstances = IgnoreNew`, 5-min trigger) so a hidden `wsl.exe` stays attached. |
+| `gh` & git stalls | Run `gh` on Windows (`d-day`); open PRs on branches (never push to `main`); set `GIT_HTTP_LOW_SPEED_LIMIT/TIME` for WSL HTTPS clones. |
 
-These are problems with running the project from a Windows computer.
+### SOP E: Redeploying unwound AWS shards (`AWS-e1` / `AWS-w2`)
 
-- No `&&`, `||`, `<`, or nested `\"` inside `"..."` in PowerShell.\
-  Put multi-line WSL/SSH/Python scripts in a `.sh`/`.py` file and invoke `wsl -d Ubuntu -- bash /mnt/c/...`.
-- **WSL2 idle shutdown (`vmIdleTimeout`) & Antigravity Job Object:** Background `setsid` Linux daemons inside WSL2 get killed when no `wsl.exe` client remains attached (default idle timeout), and Windows child processes spawned from agent `run_command` die on Job Object close / server restart.\
-  Always launch persistent local watchdogs (`PisotCloudWatchdog` for `cluster/all_shards_watchdog.sh`, or `PisotPipelineWatchdog` via `muse-resume/pipeline/start_watchdog.ps1`) as a **user-level Windows Scheduled Task** (`ExecutionTimeLimit = PT0S`, `MultipleInstances = IgnoreNew`, 5-min repeat trigger) so an active hidden `wsl.exe` client stays attached and survives server restarts and sleep/wake.
-- **Compact mobile notifications:** Keep `watch_status.py` notification lines `<= 28` chars for iPhone 13 Pro without line-wrapping.
-- `gh` is installed on Windows (`C:\Program Files\GitHub CLI\gh.exe`, signed in as `d-day`); use it for PRs.\
-  It is not installed in WSL.\
-  Make changes on a branch and open a PR; do not push to `main`.
-- WSL shuts itself down when idle and the git-over-HTTPS clone from WSL can stall; run long jobs from a script with an attached `wsl.exe` and set `GIT_HTTP_LOW_SPEED_LIMIT/TIME` to fail fast.
+1. **Provision & restore before start:** deploy via `cluster/ops/deploy.sh <cluster>` (preferred over legacy) and build `enum_q`; extract `unwind-e1-2026-12-20.tar.gz` or `unwind-w2-2026-12-20.tar.gz` into `/var/lib/pisot/data` (`q_search_checkpoint/`, `q_search_results.jsonl`, `cost_state.json`, `run_job.sh`) *before* starting the worker (preserves `~1.05B` / `~39.77B` in-flight nodes).
+2. **Preserve budgets & feeds:** restoring `cost_state.json` with `--budget-usd 8` keeps remaining budgets (`~$5.17` for `AWS-e1`, `~$4.97` for `AWS-w2`); reuse `status_aws.json` and `status_aws_west2.json`.
+3. **Safe updates:** never `git reset --hard`; use single-file `git checkout`.
+4. **Post-verify cleanup:** once healthy and green, delete unwind snapshots tracked in [`docs/FLEET.md`](FLEET.md) (IDs in local `docs/disk_ids.local.json`) and update watchdog IDs if applicable.
 
-### E. Redeploying Unwound AWS Shards (`AWS-e1` / `AWS-w2`)
-1. **Restore state before first worker start:** After provisioning a replacement Spot instance and building `enum_q` (`bash cluster/build_linux.sh`), extract the shard's unwind archive (`unwind-e1-2026-12-20.tar.gz` or `unwind-w2-2026-12-20.tar.gz`) and restore `q_search_checkpoint/`, `q_search_results.jsonl`, and `cost_state.json` (plus `run_job.sh`) *before* starting the worker.\
-   This preserves `~1.05B` in-flight nodes for E1 and `~39.77B` in-flight nodes for W2.
-2. **Remaining budget per shard:** `AWS-e1` has `~$5.17` remaining (`$2.83/$8.00` spent); `AWS-w2` has `~$4.97` remaining (`$3.03/$8.00` spent).\
-   Restoring `cost_state.json` with `--budget-usd 8` automatically enforces the remaining budget.
-3. **Status feed key names:** Reuse `status_aws.json` for `AWS-e1` and `status_aws_west2.json` for `AWS-w2` so the dashboard quadrants resume seamlessly.
-4. **Never `git reset --hard` on an instance:** Because `q_search_results.jsonl` is git-tracked, a hard reset wipes local progress.\
-   Always update scripts with single-file checkout (`git fetch origin main && git checkout origin/main -- muse-resume/pipeline/watch_status.py`).
-5. **Post-redeploy cleanup:** Once replacement instances are verified running and reporting green, delete the retained snapshots that `docs/FLEET.md` ("Frozen disks") says are kept until the redeploy; their ids are in the local `docs/disk_ids.local.json` and add the new instance IDs to `cluster/all_shards_watchdog.sh`.
-6. **Prefer the node agent for new nodes:** `cluster/ops/deploy.sh <cluster>` creates a node that installs `cluster/node/` itself, and `stop.sh` / `start.sh` / `update.sh` / `teardown.sh` manage it.\
-   Restore the unwind archive into the node's `/var/lib/pisot/data` before its first worker start (the same checkpoint rules apply).
+## 4. Measured timings and process notes (`2026-12-20..21`)
 
-## 4. Operational Timings and Process Notes (measured 2026-12-20/21)
+All timings come from cloud metadata and node logs (never outer shell `time` wrappers, which once reported `0 s` for a 57 s stop).
 
-Timings come from the cloud records and node logs, not from wall-clock wrappers.\
-Costs are at the Spot prices seen during the tests.
+| Operation | Measured time | Source |
+| :--- | :--- | :--- |
+| Deploy (`us-east-1`, launch → service active) | ~67 s | EC2 `LaunchTime`, bootstrap marker, `systemd` |
+| Stop (`stop.sh` → powered off, `us-east-1`) | ~57 s | Stop log, EC2 `StateTransitionReason` |
+| Stop idle node (`stop.sh`, `us-west-2`) | 74 s | Command timing |
+| Start: request → EC2 running | ~18 s | EC2 `LaunchTime` |
+| Start: EC2 running → OS booted | ~8 s | `uptime -s` |
+| Start: OS booted → service active | ~7 s | `systemctl show -p ActiveEnterTimestamp` |
+| **Start total (request → service active)** | **~33 s** | Sum of start phases |
+| Status feed interval (`watch_status.py -i 30`) | ~48 s observed | `updated_ts` in status object |
 
-### Measured timings
+### Operational habits and lessons
 
-This is how long common actions took when measured.
-
-| Operation | Time | Source |
-|---|---|---|
-| Deploy (AWS us-east-1), EC2 launch to node service started | about 67 s | EC2 LaunchTime; bootstrap marker and service start |
-| Stop, `stop.sh` request to powered off (AWS us-east-1) | about 57 s | stop log; EC2 `StateTransitionReason` |
-| Stop, `stop.sh` on an idle node (AWS us-west-2) | 74 s | `time` on the command |
-| Start, request to EC2 running | about 18 s | EC2 `LaunchTime` |
-| Start, EC2 running to OS booted | about 8 s | `uptime -s` |
-| Start, OS booted to service active | about 7 s | `systemctl show -p ActiveEnterTimestamp` |
-| **Start, request to service active** | **about 33 s** | sum of the above |
-| Status feed interval (`watch_status.py -i 30`) | about 48 s observed between writes | `updated_ts` in the status object |
-
-### Procedures
-
-These habits keep measurements and settings right.
-
-- **Read timings from the machine.**\
-  For EC2, use `LaunchTime` and `StateTransitionReason`.\
-  On the node, use `uptime -s`, `systemctl show -p ActiveEnterTimestamp pisot-node` and the bootstrap marker.\
-  Don't rely on `time` around a pipeline; a pipeline gave "0 s" for a 57 s stop.
-- **Confirm a start or stop from the cloud side,** not from the script's exit code.\
-  A tool result can go missing mid-run, so check the instance state again before repeating a step.
-- **Verify a deploy with four checks:** service active, `PISOT_HOLD` set as intended, no `enum_q` processes, and `node.env` byte-identical to what `render_node_env` produces from the cluster file (matching SHA-256).
-- **Config values go in the cluster file.**\
-  Each node's file must set its own name, its own status object, and its own `PISOT_REF`.\
-  Copied files need those lines changed.
-
-### Dashboard
-
-This explains when the dashboard shows a node as live.
-
-- The dashboard shows a node as **LIVE** when its status object is under 60 s old.\
-  An idle node therefore appears live only if it keeps writing its status.
-- The feed interval was 120 s, which made an idle node flicker to STALE for about half of each cycle.\
-  It is now 30 s (PR #47 merged).
-- An idle held node reads as LIVE with 0 active nodes, which is the intended behaviour.
-
-### Process notes
-
-These are lessons about pausing and stopping nodes.
-
-- **Hold mode (`PISOT_HOLD=1`)** keeps the status feed and cost guard running but starts no worker: no search, no queue claims, no power-off.\
-  It is the right way to test deploy, start, stop and teardown.\
-  Setting `PISOT_WORKERS=0` is not equivalent, because the worker clamps the count to at least one and still searches.
-- **Stop drains and releases.**\
-  A patient drain writes checkpoints and releases queue leases.\
-  Released leases show `session: null` and `ts: 0`, and any node can claim those tasks after that.
-- **Checkpoints stay on the disk that wrote them.**\
-  A node resumes only the checkpoints on its own disk.\
-  Restore checkpoints to the node that will run the task before it starts.
-- **Leases expire by timestamp.**\
-  A node that stops without draining leaves claims that another node can take over after the lease TTL.\
-  The `gcs-cent1` deploy took over seven tasks whose checkpoints were on another node's disk.
-- **Spot quota and key pairs:**
-  - `MaxSpotInstanceCountExceeded` appeared once, right after a termination.\
-    A retry about 90 s later succeeded.
-  - Key pairs are per region, and a name can point to different key material.\
-    The local key matches the us-east-2 `pisot-ssh` but not the us-west-2 one, so it was imported under its own name in us-west-2 and us-east-1.
-  - Security groups are per region.\
-    Look up the group ID in each region.
-- **Cost settings need checking.**\
-  `PISOT_HOURLY_USD` is a fixed value that the cost guard uses.\
-  The `aws-east1` config still has 0.40, while the observed Spot price was about 0.60 in us-east-1.\
-  Set it per node from the price seen at deploy time.
-- **Shell pitfalls on this machine:**
-  - Nested quoting across `wsl bash -c` and `git commit -F -` broke more than once.\
-    Put multi-line commands and messages in script files.
-  - `git push --force-with-lease` needs an explicit `=<branch>:<sha>` when the remote has no tracking ref.
-  - `deploy.sh --dry-run` needs `--yes` when it isn't interactive.
-  - Nodes running as root can't read a repo owned by the service user without `git -c safe.directory='*'`.
+| Area | Rule |
+| :--- | :--- |
+| Cloud-side verification | Always confirm start/stop state from cloud APIs, not script exit codes; verify deploys with 4 checks: service active, expected `PISOT_HOLD`, zero `enum_q`, and `node.env` SHA-256 matching `render_node_env`. |
+| Cluster file isolation | Every copied cluster file must update its node name, status object key, `PISOT_REF`, and deploy-time `PISOT_HOURLY_USD` (e.g. `aws-east1` once lagged at `0.40` vs `~0.60` Spot). |
+| Dashboard liveness | Nodes show `LIVE` when status object `< 60 s` old; interval tightened from 120 s to 30 s (`PR #47`) so held idle nodes stay steadily `LIVE` without flickering `STALE`. |
+| Hold vs workers | Use `PISOT_HOLD=1` to pause work (runs feed + guard, zero search/claims/poweroff); `PISOT_WORKERS=0` clamps to `1` and still searches. |
+| Drains, checkpoints & leases | Clean drains release leases (`session: null, ts: 0`) for immediate takeover; checkpoints stay local to the disk that wrote them (unclean stops hand cells over after TTL without checkpoints, as seen when `gcs-cent1` took 7 tasks). |
+| Regional AWS quirks | Retry `MaxSpotInstanceCountExceeded` after ~90 s; SSH key pairs and security groups are per-region (import local key explicitly so fingerprints match across `us-east-1`/`us-east-2`/`us-west-2`). |
+| Shell pitfalls | Put multi-line commands/commit messages in files; use explicit `=<branch>:<sha>` with `git push --force-with-lease` when untracked; pass `--yes` to non-interactive `deploy.sh --dry-run`; root reading `pisot`-owned git repos needs `git -c safe.directory='*'`. |

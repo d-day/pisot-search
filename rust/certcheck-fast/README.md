@@ -1,149 +1,123 @@
-# certcheck-fast: the certificate checker with a fast path
+# `certcheck-fast`: certificate checker with a fast path
 
-Status: **computed; reviewed once, not independently.**\
-Written on 2026-12-23 by an Opus 5.5
-session, as a copy of `../certcheck` (Fable's exact checker, which is itself unreviewed).\
-`../certcheck` was not changed.
+`certcheck-fast` puts a rigorous fixed-point interval checker in front of `certcheck`, falling back to exact GMP arithmetic whenever the fast path cannot decide.\
+Status: **computed; reviewed once, not independently.**
 
-A hard-opus subagent (Opus 5.5) reviewed the soundness of the code by reading it line by line.\
-It did not run anything.\
-It covered `src/fast.rs`, `src/fastq.rs`, `src/jsonfast.rs`, the
-coverage enclosures in `src/rootmode.rs`, the changes to `src/table.rs` and `src/leafmode.rs`,
-and the bound logic in `src/main.rs`.
+Written on `2026-12-23` by an Opus 5.5 session as a copy of `../certcheck` (Fable's unreviewed exact checker); `../certcheck` was not modified.\
+Mathematics, record format, CLI flags, and derivation findings are identical to [`../certcheck/README.md`](../certcheck/README.md).
 
-- **Main result:** it found no way for the fast path to accept a certificate that the exact
-  checker rejects.
-- **Output gap, now fixed:** the first way of computing the printed "least negative proved
-  bound", an exact recompute of the top 16 records, was not provably identical to the original.\
-  It was replaced by the per-group recompute described below.
-- **Robustness nits, now fixed:** checked i128 arithmetic in the coverage enclosures, a checked
-  `Iv::neg`, and two wrong comments.
+## Terms
 
-The reviewer is the same model family as the author, so this is not an independent review.\
-ASTRA
-or Fable would be the second reviewer.\
-The review did not cover the exact checker itself.
+These short names describe the interval arithmetic and fallback design below.
 
-For the mathematics, the record format, the build, the command line and the list of findings, see
-`../certcheck/README.md`.\
-Everything there applies here: the command line and the output are the
-same.
+| Term | Meaning |
+| :--- | :--- |
+| Outward rounding | Rounding the lower end down and the upper end up so the true number always stays inside the interval. |
+| Fixed-point `i128` | 128-bit integer representing a number scaled by `2^64` (exact integer shifts, no float mantissa drift). |
+| Enclosure | Rigorous interval `[lo, hi]` known to contain an algebraic or transcendental value. |
+| Fallback | Handing a record to the original exact GMP checker when the fast path returns `None`. |
 
-## Results (measured on the 128 MB port sample, on a laptop in WSL, by hand before the test-run rule)
+## Review summary
 
-| sample | records | original, 4 threads | fast, 4 threads | speedup |
-|---|---|---|---|---|
-| chk87 (root mode) | 39,855 | 34.9 s | 0.97 s | ~36x |
-| l2 (root mode, level 2) | 57,194 | 84.9 s | 1.61 s | ~53x |
-| leafs (leaf mode) | 9,335 + 5,128 claims | 8.8 s | 0.49 s | ~18x |
-| fbx (root mode) | 310,973 | not timed | 9.3 s | |
+An Opus 5.5 `hard-opus` subagent reviewed `src/fast.rs`, `src/fastq.rs`, `src/jsonfast.rs`, `src/rootmode.rs` enclosures, `src/table.rs`/`src/leafmode.rs` edits, and `src/main.rs` bound logic line by line (code inspection only).
 
-On one thread, chk87 went from 119.6 s to 3.0 s (~40x), and leafs from about 33 s to 1.3–1.8 s
-(the laptop's timings vary).\
-No timings exist yet on the nodes or the full corpus.
+Because the reviewer shares the author's model family, an independent review by ASTRA or Fable is still needed, and the exact checker itself was not covered.
 
-Correctness checks, all on the sample:
+| Review item | Outcome |
+| :--- | :--- |
+| Soundness of fast path | No route found for the fast path to accept any certificate that the exact checker rejects. |
+| "Least negative proved bound" gap | Fixed: replaced top-16 exact recompute with the provably exact per-group decreasing-key recompute below. |
+| Robustness nits | Fixed: checked `i128` arithmetic in coverage enclosures, checked `Iv::neg`, and corrected two wrong comments. |
 
-- **Output:** for every directory (chk87, leafs, l2, hard, l2trial, l2trial_m3 and fbx), the
-  output is identical to the original binary's, except for the wall-time line.\
-  That covers about
-  450,000 certificates.
-- **Both mode:** `CERTCHECK_MODE=both` (below) gave 0 disagreements on every directory on an
-  earlier build.\
-  On the final build it was rerun on chk87 and leafs, again with 0
-  disagreements.
-- **Root isolation:** fast and exact isolation agree on all 5,128 distinct Qs of the leaf sample
-  (test `fastq::tests::real_q`).
-- **Fallbacks:** about 1 record in 3,000 is left to the exact function.\
-  These are coordinates
-  within about 1e-10 of an auxiliary root, where the 2^-64 enclosures are too coarse.
+## Measured results (128 MB port sample)
+
+These timings were taken on a laptop in WSL by hand before the test-run rule.\
+No timings exist yet on cluster nodes or the full corpus.
+
+| Sample | Records | Original (4 threads) | Fast (4 threads) | Speedup |
+| :--- | :--- | :--- | :--- | :--- |
+| `chk87` (root mode) | 39,855 | 34.9 s | 0.97 s | ~36× |
+| `l2` (root mode, level 2) | 57,194 | 84.9 s | 1.61 s | ~53× |
+| `leafs` (leaf mode) | 9,335 + 5,128 claims | 8.8 s | 0.49 s | ~18× |
+| `fbx` (root mode) | 310,973 | Not timed | 9.3 s | — |
+
+On 1 thread, `chk87` fell from 119.6 s to 3.0 s (~40×), and `leafs` fell from ~33 s to 1.3–1.8 s (laptop timings vary).
+
+### Correctness checks on the sample
+
+Every check below ran on the 128 MB sample and produced zero disagreements.
+
+| Check | Result |
+| :--- | :--- |
+| Output parity | Identical to original binary (except wall time) across `chk87`, `leafs`, `l2`, `hard`, `l2trial`, `l2trial_m3`, and `fbx` (~450,000 certificates). |
+| `CERTCHECK_MODE=both` | 0 disagreements on every directory on an earlier build; rerun on `chk87` and `leafs` on the final build with 0 disagreements. |
+| Root isolation | Fast and exact isolation agree on all 5,128 distinct $Q$ in the leaf sample (`fastq::tests::real_q`). |
+| Fallback rate | ~1 record in 3,000 falls back to exact GMP (coordinates within ~`1e-10` of an auxiliary root where `2^-64` enclosures are too coarse). |
 
 ## How it works
 
-Every leaf certificate first goes to a fast version of the exact function.\
-The contract is in
-the header of `src/fast.rs`:
+Every leaf certificate tries the fast path first (`src/fast.rs`).\
+The fast path can never reject a certificate on its own.
 
-- **`Some` (accept)** only if all of the following hold:
-  - every check of the exact function passes, using exact comparisons;
-  - there is a rigorous upper bound U_fast of the number U_exact that the exact function compares
-    with 0;
-  - U_fast < 0.
+| Fast-path return | Condition | Action |
+| :--- | :--- | :--- |
+| `Some` (accept) | All exact structural checks pass, rigorous upper bound `U_fast >= U_exact` holds, and `U_fast < 0` (so `U_exact <= U_fast < 0`). | Certificate accepted without running exact GMP. |
+| `None` (fallback) | Interval contains `0`, overflow, non-power-of-two denominator, failed check, or panic. | Exact GMP checker runs and produces the verdict and error message. |
 
-  So U_exact <= U_fast < 0, and the exact function would also accept.
-- **`None`** in every other case: an interval that contains 0, an overflow, a denominator that is
-  not a power of two, a failed check or a panic.\
-  The original exact function then runs and gives
-  the verdict and the message.\
-  The fast path can therefore reject nothing.
+### Exact "least negative proved bound" (`process_group` in `src/main.rs`)
 
-The fast path does not affect the printed "least negative proved bound" (`process_group` in
-`src/main.rs`):
+1. **Key each fast-accepted record:** store `Rational::to_f64` of its fast upper bound (monotone, so never below its exact printed bound).
+2. **Recompute from largest down:** per group, recompute exact bounds in decreasing key order while `key > largest_exact_bound_seen` (spanning prior groups, exact-path records, and recomputed records).
+3. **Stop once dominated:** no remaining record can raise the maximum, so the printed value matches the original checker bit for bit.
 
-1. Each record the fast path accepts gets a key: `Rational::to_f64` of its fast upper bound.\
-   That is the same monotone conversion that the exact path prints, so the key is never below
-   the number the exact path would print for that record.
-2. Per group, records are taken by decreasing key and recomputed exactly while the key exceeds
-   the largest exact bound known so far.\
-   That bound covers earlier groups, this group's
-   exact-path records and the recomputed ones.
-3. A record that is not recomputed therefore cannot raise the maximum, so the printed value is
-   the original's.
+### Component map
 
-| part | file | what replaces the exact code |
-|---|---|---|
-| tangent bound, root mode and leaf mode | `src/fast.rs` | Fixed point: i128 with 64 fraction bits, as intervals with outward rounding.<br>Each factor is a difference of two enclosed points; q(x) = prod (x - r_k).<br>The log of a product is taken once per term, on a mantissa interval: a table of ln(1 + k/128) plus an atanh series.<br>Gradient sums 1/d use binary64 with a Higham error bound. |
-| upper bound of the linear part | `FLin` in `src/fast.rs` | LinForm::upper with interval coefficients.<br>It is valid because LinForm::upper is non-decreasing in every coefficient and in every hi_k (argument in the comment). |
-| point comparisons | `src/table.rs` (`PtData.fx`) | Each point carries a 2^-64 enclosure.<br>Comparisons whose enclosures are disjoint are decided without GMP; otherwise the exact comparison runs. |
-| claim coverage (empty sums) | `Layout::sums_ctx` in `src/rootmode.rs` | Fixed-point enclosures on both sides decide each A1.<br>The exact sums are computed lazily, only when the enclosures do not decide. |
-| roots of Q (leaf mode) | `src/fastq.rs` | Aberth in binary64, then Newton in 192-bit fixed point.<br>The cells are then proved exactly by sign changes at the ends of the aligned 2^-88 cells, and exact dyadic roots (such as 2) by p(r) = 0.<br>The result is identical to `isolate_0_4`, or None. |
-| resultants (leaf mode) | `QInfo::res` in `src/leafmode.rs` | Computed lazily.<br>Only the exact function uses them; the fast path encloses prod abs(Q(r)) instead. |
-| JSON lines | `src/jsonfast.rs` | A strict parser for the plain subset; anything else goes to serde_json. "-0", escapes, duplicate keys and floats are refused. |
+This table shows what each fast component replaces and how it stays sound.
+
+| Part | File | Replacement for exact code |
+| :--- | :--- | :--- |
+| Tangent bound (root & leaf) | `src/fast.rs` | `i128` fixed point (64 fraction bits) with outward rounding; one `ln` per term via `ln(1 + k/128)` table + `atanh` series; gradient sums `1/d` in `binary64` with Higham error bound. |
+| Linear upper bound | `FLin` in `src/fast.rs` | `LinForm::upper` with interval coefficients (valid because monotone non-decreasing in coefficients and `hi_k`). |
+| Point comparisons | `src/table.rs` (`PtData.fx`) | `2^-64` enclosure per point; disjoint enclosures skip GMP, overlaps fall back to exact comparison. |
+| Claim coverage (empty sums) | `Layout::sums_ctx` in `src/rootmode.rs` | Fixed-point enclosures decide each `A1`; exact sums run lazily only on overlap. |
+| Roots of $Q$ (leaf mode) | `src/fastq.rs` | Aberth in `binary64`, 192-bit fixed-point Newton, exact sign-change proof on aligned `2^-88` cells, and exact dyadic root check `p(r) = 0`; identical to `isolate_0_4` or `None`. |
+| Resultants (leaf mode) | `QInfo::res` in `src/leafmode.rs` | Computed lazily only for exact fallbacks; fast path encloses `prod abs(Q(r))`. |
+| JSON lines | `src/jsonfast.rs` | Strict fast parser for plain subset (`-0`, escapes, duplicate keys, floats refused); everything else goes to `serde_json`. |
 
 ## Modes
 
-`CERTCHECK_MODE` (environment variable):
+Select the execution mode via `CERTCHECK_MODE`.\
+`stderr` always ends with `fast path: N accepted, M left to the exact function; disagreements ...`.
 
-- **`fast` (default):** the fast path first, with the exact function as fallback.
-- **`exact`:** the original checker only.
-- **`both`:** fast and exact on every record and every line.\
-  Any disagreement is counted and printed
-  as `FASTBUG ...` on stderr; the verdict is always the exact one.\
-  Use this to re-validate after
-  any change.\
-  It runs at the original's speed.
+| `CERTCHECK_MODE` | Behaviour |
+| :--- | :--- |
+| `fast` (default) | Fast path first, exact GMP fallback on `None`. |
+| `exact` | Original exact checker only. |
+| `both` | Runs fast and exact on every record; prints any mismatch as `FASTBUG ...` on `stderr`; verdict stays exact; runs at original speed. |
 
-stderr ends with a summary line: `fast path: N accepted, M left to the exact function; disagreements ...`.
+## Build and test-run hooks
 
-## Build
+Build with `bash rust/build.sh certcheck-fast OUT_DIR` (pinned toolchain; needs `gcc` and `m4` for GMP).\
+On a node, certificate-check test runs build `certcheck-fast` automatically ([`docs/TEST_RUNS.md`](../../docs/TEST_RUNS.md), "Check a folder of certificates").
 
-`bash rust/build.sh certcheck-fast OUT_DIR` (a pinned toolchain; needs `gcc` and `m4` for GMP).\
-The binary is `certcheck-fast`.\
-On a node, a certificate-check test run builds it by itself
-(`docs/TEST_RUNS.md`, "Check a folder of certificates").
-
-```
-QDIR=<dir with leaf files> cargo test --release --lib -- --nocapture   # isolation test, microbenchmarks
+```bash
+QDIR=<dir with leaf files> cargo test --release --lib -- --nocapture   # isolation test and microbenchmarks
 ```
 
-The test-run driver (`muse-resume/pipeline/certcheck_run.py`) sets three environment variables.\
-None of them changes a verdict.
+The test-run driver (`muse-resume/pipeline/certcheck_run.py`) sets three progress variables that never alter verdicts.
 
-- `CERTCHECK_PROGRESS=1` writes JSON lines to stderr: `CERTCHECK_GROUPS` at the start, and
-  `CERTCHECK_GROUP` after each group, with the least negative bound so far.
-- `CERTCHECK_SKIP=<file>` leaves out the groups named in the file, one per line.
-- `CERTCHECK_WORST_START=<number>` starts the least negative bound there, so a resumed run ends
-  with the same bound as a run done in one go.
+| Variable | Effect |
+| :--- | :--- |
+| `CERTCHECK_PROGRESS=1` | Writes `CERTCHECK_GROUPS` and per-group `CERTCHECK_GROUP` JSON lines (with worst bound so far) to `stderr`. |
+| `CERTCHECK_SKIP=<file>` | Skips group names listed in `<file>` (one per line) on resumed runs. |
+| `CERTCHECK_WORST_START=<number>` | Seeds the least negative bound so a resumed run finishes with the same bound as an uninterrupted run. |
 
 ## Not done
 
-- No independent review (see Status).
-- Not run on the full corpus, or with `both` on fbx with the final build.\
-  Before the cleanup,
-  fbx gave 0 disagreements in both mode.\
-  Such runs are now test runs:
-  `cluster/ops/test.sh <node> start --certs <folder>`.
-- Further speed is possible: about 2x more from fewer allocations, faster integer parsing,
-  cheaper reciprocals and better thread use in leaf mode.\
-  Past that, the remaining time is spread
-  thinly across many functions.
+These items remain open before relying on `certcheck-fast`.
+
+| Item | Status |
+| :--- | :--- |
+| Independent review | Not done (needs ASTRA or Fable). |
+| Full corpus and final `both` run on `fbx` | Not run (earlier build had 0 disagreements on `fbx`; future runs must use `cluster/ops/test.sh <node> start --certs <folder>`). |
+| Further optimization | ~2× more speedup likely from fewer allocations, faster integer parsing, cheaper reciprocals, and better leaf-mode threading; beyond that time is spread thinly. |

@@ -1,101 +1,96 @@
 # Cost accounting: modelled spend is not the bill
 
-The dashboard's run-cost numbers are a model, not a measurement.\
-On 2026-12-22 the model said $28.27 total while AWS alone had billed about $38.4.\
-This document records how the model works, where the AWS gap actually sat (confirmed against Cost Explorer the same evening), and how to keep the two numbers reconciled.
+Dashboard run-cost figures are a model (runtime × fixed hourly rate), not a cloud bill.\
+On `2026-12-22`, the model read `$28.27` total while AWS alone had billed `~$38.4`; this note explains the model, locates the confirmed AWS gap, and records how to keep both numbers reconciled.
+
+## Terms
+
+These short names separate modelled estimates from billed charges below.
+
+| Term | Meaning |
+| :--- | :--- |
+| `cum_usd` | Running modelled spend persisted in `cost_state.json` on a node's disk. |
+| Unwind archive | Saved copy of a node's `data/` directory (including `cost_state.json`) taken before retiring or redeploying it. |
+| Standing cost | Storage and snapshot charges that keep accruing while machines are stopped. |
+| Idle burn | Modelled hourly cost of machines that are powered on with zero active search tasks. |
 
 ## How modelled spend is computed
 
-The dashboard's cost is an estimate: hours run times an hourly price.
+Each node tracks its own modelled runtime cost independently; the dashboard sums those feeds.
 
-- **Per node:** `watch_status.py` multiplies its own elapsed time by a fixed `PISOT_HOURLY_USD` from the node's config.\
-  It adds the result to `cum_usd` in `cost_state.json`, which survives restarts on the same disk.
-- **Per service:** the dashboard sums `cum_usd` over the service's feeds.\
-  The KPI sums the services.
-- **Budget guard:** `cluster/gcp_budget_guard.py` uses the same rate times a 1.35 safety multiplier for its cap.\
-  The dashboard does not apply that multiplier.
-- **Burn rate:** `watch_status.py` now publishes `hourly_usd` in its feed and pulse.\
-  The dashboard sums it over live feeds only, and warns when live nodes have no active work.
+| Component | Formula / source |
+| :--- | :--- |
+| Per node (`watch_status.py`) | Multiplies elapsed watch time by fixed `PISOT_HOURLY_USD` and accumulates into `cum_usd` in `cost_state.json`. |
+| Per service & KPI | Dashboard sums `cum_usd` over each service's feeds, then sums services. |
+| Budget guard (`cluster/gcp_budget_guard.py`) | Applies a `1.35×` safety multiplier to the same rate (not shown on the dashboard). |
+| Live burn rate | `watch_status.py` publishes `hourly_usd`; dashboard sums live feeds and flags idle burn when nothing is active. |
 
 ## What the model excludes
 
-Some real costs are missing from that estimate.
+Six real-world charges never enter `watch_status.py`.
 
-- **Disk and address:** a 100 GB gp3 volume is about $0.011/h and a public IPv4 address $0.005/h.\
-  Neither is in the instance price, so neither was in the model.
-- **Stopped machines:** a stopped instance bills no compute, but its volume (and any retained snapshots) keep billing.\
-  The model counts nothing while `watch_status` is not running.
-- **Unwatched time:** provisioning, benchmarks, and any period where the machine ran but the node agent did not.\
-  The model only counts `watch_status` elapsed time.
-- **Lost cost state:** a redeployed node starts at $0 unless `cost_state.json` is restored from the unwind archive. Spend by terminated predecessors then vanishes from the model, not from the bill.
-- **Storage and transfer:** S3 requests and storage, snapshot storage, and data transfer out.\
-  Each is small here; together they are not zero.
-- **Spot movement:** `PISOT_HOURLY_USD` is fixed at deploy time.\
-  Spot prices move, so a fixed rate drifts from the billed average in either direction.
+| Missing cost | Why it diverges |
+| :--- | :--- |
+| Disk and IPv4 | A 100 GB `gp3` volume (`~$0.011/h`) and public IPv4 (`$0.005/h`) are outside instance price. |
+| Stopped machines | Stopped instances stop billing compute, but attached volumes and snapshots keep billing while `watch_status.py` is off. |
+| Unwatched time | Provisioning, benchmarks, and any period when the machine ran without the node agent. |
+| Lost cost state | Redeploying without restoring `cost_state.json` resets modelled spend to `$0`, erasing predecessor spend from the dashboard. |
+| Storage and transfer | S3 requests, snapshot storage, and egress are small individually but nonzero together. |
+| Spot drift | `PISOT_HOURLY_USD` is fixed at deploy time, while real Spot prices move in both directions. |
 
-## The 2026-12-22 reconciliation (confirmed)
+## The `2026-12-22` reconciliation (confirmed)
 
-Modelled feeds read at about 18:10 EST, minutes after the screenshot.\
-Billed figures are the December bill (estimated, in progress) from Cost Explorer / Billing, refreshed 18:34 EST the same day: gross $38.35 for Dec 1–22, credits applied $38.38, net −$0.04. The $38.39 "credits used" read earlier that evening and the $38.35 gross differ by timing/rounding; the delta below uses the gross figure.
+Modelled feeds were read around 18:10 EST; AWS Cost Explorer gross figures for Dec 1–22 (refreshed 18:34 EST) showed `$38.35` gross, `$38.38` credits applied, and `−$0.04` net (the `$38.39` "credits used" read earlier differed only by timing/rounding).
 
-| Node | Modelled | Modelled hours | Billed Spot hours | Billed Spot $ | Avg billed $/h |
-|---|---:|---:|---:|---:|---:|
-| AWS-E1 (`c7i.8xlarge`, us-east-1) | $10.80 | 21.0 | 20.568 | $12.70 | 0.617 |
-| AWS-E2 (`c7i.8xlarge`, us-east-2) | $12.77 | 31.9 | 36.919 | $13.81 | 0.374 |
-| AWS-W2 (`c7i.8xlarge`, us-west-2) | $1.76 | 2.9 | 19.799 | $10.06 | 0.508 |
-| **AWS modelled / billed gross** | **$25.32 / $38.35** | 55.9 | 77.286 | $36.57 | |
-| GCP (`c4-highcpu-32`, us-central1) | $3.02 | 6.7 | — | not read | |
-| **Total modelled** | **$28.34** | | | | |
-| **AWS gap (billed gross − modelled)** | **$13.03** | | | | |
+| Node | Modelled | Modelled h | Billed Spot h | Billed Spot $ | Avg billed $/h |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `AWS-E1` (`c7i.8xlarge`, `us-east-1`) | `$10.80` | 21.0 | 20.568 | `$12.70` | `$0.617` |
+| `AWS-E2` (`c7i.8xlarge`, `us-east-2`) | `$12.77` | 31.9 | 36.919 | `$13.81` | `$0.374` |
+| `AWS-W2` (`c7i.8xlarge`, `us-west-2`) | `$1.76` | 2.9 | 19.799 | `$10.06` | `$0.508` |
+| **AWS modelled / billed gross** | **$25.32 / $38.35** | 55.9 | 77.286 | `$36.57` | — |
+| `GCP` (`c4-highcpu-32`, `us-central1`) | `$3.02` | 6.7 | — | Not read | — |
+| **Total modelled** | **`$28.34`** | — | — | — | — |
+| **AWS gap (billed gross − modelled)** | **`$13.03`** | — | — | — | — |
 
-Billed AWS is about 51% above modelled AWS.\
-GCP billed was not read, so the true total gap is larger than $13.03.
+Billed AWS was ~51% above modelled AWS; GCP billed was unread, so total fleet gap exceeded `$13.03`.
 
-Billed gross by service: EC2 compute $36.58, EC2-Other $1.13 (EBS volumes $0.99, snapshots $0.09), VPC/public IPv4 $0.43 (87.986 address-hours), S3 $0.18 (requests), data transfer $0.04. Daily gross (UTC): Dec 20 $12.46, Dec 21 $21.00, Dec 22 $4.88.\
-There was no on-demand `c7i.8xlarge` time at all — the only on-demand compute was $0.01 of small-instance Explore-AWS test usage.
+AWS gross by service: EC2 compute `$36.58`, EC2-Other `$1.13` (EBS `$0.99`, snapshots `$0.09`), VPC/IPv4 `$0.43` (87.986 address-hours), S3 `$0.18`, transfer `$0.04`.\
+Daily UTC gross: Dec 20 `$12.46`, Dec 21 `$21.00`, Dec 22 `$4.88` (zero on-demand `c7i.8xlarge` hours; `$0.01` small Explore-AWS usage).
 
-## Where the gap sat, confirmed
+## Where the gap sat (confirmed)
 
-Decomposing the $13.07 gap against the earlier credits-used figure explains about $12.99 of it; the residual is rounding/timing.
+Decomposing the `$13.07` gap against credits used accounts for `$12.99` (remainder is rounding/timing).
 
-1. **Uncounted machine hours (confirmed, largest, about +$12.0).** AWS billed 77.286 Spot node-hours; the model counted 55.9. W2 alone billed 19.799 h against 2.9 modelled (+16.9 h, about +$10.25 at modelled rates) and E2 billed 36.919 h against 31.9 (+5.0 h, about +$2.01); E1 modelled slightly *more* hours than billed (−0.43 h). This is the lost-cost-state / unwatched-time mechanism: predecessor spend from before the Dec 20 terminations and redeploys is in the bill but not in any feed's `cum_usd`. W2's 2.9 cumulative modelled hours against 19.8 billed is the clearest case.
-2. **Rate error (net about −$0.8, mostly refuted as a cause).** Only E1's rate was understated (modelled avg $0.51/h vs $0.617 billed, about +$2.12 on billed hours).\
-   E2 and W2 actually billed *cheaper* than modelled ($0.374 vs $0.40; $0.508 vs $0.60), clawing back about $2.9. Stale fixed rates were not the bleed; if anything the model overpriced two of three regions.
-3. **Unmodelled infrastructure (confirmed, $1.51).** EBS volumes $0.99 + snapshots $0.09 + public IPv4 $0.43.
-4. **S3 and transfer (confirmed, $0.22).** S3 requests $0.18, data transfer $0.04.
-5. **On-demand time (refuted).**\
-   Zero on-demand `c7i.8xlarge` hours.\
-   The ~10 h on-demand alternative explanation is dead.
+| # | Cause | Impact | Verdict & evidence |
+| :--- | :--- | :--- | :--- |
+| 1 | Uncounted machine hours | `~+$12.0` | **Confirmed (largest):** 77.286 billed Spot h vs 55.9 modelled (`W2`: 19.799 vs 2.9 h, `+$10.25`; `E2`: 36.919 vs 31.9 h, `+$2.01`; `E1`: `−0.43 h`) from lost `cost_state.json` / unwatched predecessor time before Dec 20 redeploys. |
+| 2 | Fixed-rate error | `~−$0.8` | **Mostly refuted:** `E1` was understated (`$0.51` vs `$0.617`, `+$2.12`), while `E2` (`$0.374` vs `$0.40`) and `W2` (`$0.508` vs `$0.60`) billed cheaper, saving `~$2.9`. |
+| 3 | Unmodelled infrastructure | `+$1.51` | **Confirmed:** EBS volumes (`$0.99`), snapshots (`$0.09`), public IPv4 (`$0.43`). |
+| 4 | S3 and data transfer | `+$0.22` | **Confirmed:** S3 requests (`$0.18`), data transfer (`$0.04`). |
+| 5 | On-demand hours | `$0.00` | **Refuted:** zero on-demand `c7i.8xlarge` hours. |
 
-The example cluster configs now carry rates from the billed Spot averages plus about $0.016/h disk/IPv4 (east1 0.63, east2 0.39, west2 0.52). Those are trailing averages, not a promise: set `PISOT_HOURLY_USD` from the Spot price at deploy time, as the config comments say.
+Example cluster configs now carry trailing billed Spot averages plus `~$0.016/h` for disk and IPv4 (`east1`: `0.63`, `east2`: `0.39`, `west2`: `0.52`); still update `PISOT_HOURLY_USD` from the live Spot price at deploy time.
 
-## The idle bleed, going forward
+## The idle bleed going forward
 
-At the screenshot the fleet was 4 live nodes, 128 vCPUs, 0 active, about 0% CPU — modelled burn $2.10/h, about $50/day.\
-By the Cost Explorer check later that evening the picture had changed: only the us-east-2 node was running; the us-east-1 and us-west-2 nodes were stopped (persistent Spot requests), each keeping its 100 GiB gp3 volume.\
-Current burn is therefore about **$0.41/h modelled**, not $2.10/h.\
-The stopped side still drips: three 100 GiB volumes are about $24/month and 8 retained snapshots about $2.40/month whether anything runs or not.\
-No unattached volumes were found.\
-Each provider card shows its live burn and flags it as idle burn when no work is active, so a return to the screenshot state is visible immediately.
+At the screenshot, 4 live nodes (128 vCPUs) sat at ~0% CPU burning `$2.10/h` (`~$50/day`).\
+By evening only `aws-east2` remained running (`~$0.41/h` modelled) while `aws-east1` and `aws-west2` stayed stopped on persistent Spot.
+
+Three 100 GiB `gp3` volumes (`~$24/mo`) and 8 snapshots (`~$2.40/mo`, zero unattached volumes) still drip continuously; provider cards now flag idle burn explicitly.
 
 ## Keeping modelled and billed reconciled
 
-These habits keep the estimate close to the real bill.
-
-- **Record billed spend:** use the cost ledger (`docs/COST_LEDGER.md`): `cost.py billed` for the figures, then `cost.py report --publish`.\
-  The dashboard shows bill minus model over the billed days only, and marks an incomplete comparison with "?".
-- **Set rates at deploy:** `cluster/ops/deploy.sh` prints the current Spot price.\
-  Put that price, plus about $0.016/h for disk and IPv4, in the cluster file's `PISOT_HOURLY_USD`.
-- **Restore cost state on redeploy:** `cost_state.json` is part of the unwind archive (see `docs/CONTROL_SUMMARY.md`).\
-  Restoring it is what keeps predecessor spend in the model — the confirmed $12 above is what skipping it costs in visibility.
-- **Caps stay per service:** `PISOT_SERVICE_BUDGET_USD` gates the dashboard budget bar per service, as before.\
-  This change does not alter cap semantics or values.
+| Practice | How |
+| :--- | :--- |
+| Record billed spend | Use [`docs/COST_LEDGER.md`](COST_LEDGER.md): run `cost.py billed`, then `cost.py report --publish`; dashboard compares over billed days only and marks incomplete comparisons with `?`. |
+| Set deploy-time rate | Add `~$0.016/h` (disk + IPv4) to the live Spot price printed by `cluster/ops/deploy.sh` in `PISOT_HOURLY_USD`. |
+| Restore `cost_state.json` | Restore from unwind archive on redeploy ([`docs/CONTROL_SUMMARY.md`](CONTROL_SUMMARY.md)) so predecessor spend stays visible. |
+| Keep per-service caps | `PISOT_SERVICE_BUDGET_USD` continues to gate each service's dashboard budget bar unchanged. |
 
 ## Remaining manual items (recommendations only)
 
-These jobs are still left for a person to decide on.
-
-- **Record GCP billed spend** with `cost.py billed --cloud gcp`; it is the one service still unreconciled.
-- **Decide on retained storage:** 8 snapshots (~$2.40/month) and the stopped nodes' volumes (~$24/month for all three) bill regardless of work.\
-  Deleting snapshots or volumes is an ops decision with checkpoint implications; nothing here deletes anything.
-- **Register MFA** on the AWS root user; sign-in currently relies on email codes.
+| Item | Action for operator |
+| :--- | :--- |
+| GCP reconciliation | Record GCP billed spend via `cost.py billed --cloud gcp`. |
+| Retained storage | Decide whether to keep or delete 8 snapshots (`~$2.40/mo`) and stopped volumes (`~$24/mo`); deleting affects checkpoints. |
+| AWS root security | Register MFA on the AWS root user (currently email codes). |

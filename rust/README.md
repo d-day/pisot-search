@@ -1,30 +1,46 @@
 # Rust tools
 
+This folder holds the Rust rewrites of the root-coordinate certificate checker and certificate searcher.\
 Status: **computed, unreviewed.**\
-Nothing here feeds the proof, the caps or the verifier.
+Nothing here feeds the proof, the caps, or the verifier yet.
 
-| Crate | What it is |
-|---|---|
-| `certcheck/` | Fable's exact checker for the root-coordinate certificates of `analysis/root_coordinate_cuts` (PR #184): GMP rationals, written from `DERIVATION2.md`.<br>Copied from its scratch folder on 2026-12-23, without its by-hand `deploy.sh`.<br>Its README mentions `../certsearch`, the Rust certificate search (next row). |
-| `certcheck-fast/` | The same checker with a fast path in fixed-point interval arithmetic in front: about 18–53 times faster on a 128 MB sample, with the same output.<br>`CERTCHECK_MODE=exact` turns its fast path off for certificates and root isolation (point comparisons and claim coverage keep their enclosure prefilters, which fall back to exact arithmetic).<br>One review (Opus 5.5, not independent); see its README. |
-| `certsearch/` | The float search that writes those certificates (`gen/rootgen.py`, `gen/leafgen.py` in Rust).<br>It proves nothing: its certificates count only after `certcheck` accepts them.<br>Tested by `rust/certsearch/suite.py`, a program job (below).<br>Unreviewed. |
+## Terms
 
-`certcheck` and `certcheck-fast` run only through a test run: `cluster/ops/test.sh <node> start --certs <folder>`
-(`docs/TEST_RUNS.md`, "Check a folder of certificates").\
-The node builds the checker with
-`rust/build.sh`, which installs a pinned Rust toolchain under its own folder the first time.
+These short names explain how the three Rust crates relate to the Python pipeline.
 
-CI runs `make test-rust` on every pull request and every push to `main`.\
-It runs the unit tests of the three crates.\
-It then checks that both checkers accept the sample `certs/sample_t14_L8.tgz` and reject two broken copies of it:
-one with a negated multiplier, and one with a certificate file removed.
+| Term | Meaning |
+| :--- | :--- |
+| Root-coordinate certificate | Machine-checkable rational inequality proving a search region contains no Pisot polynomial. |
+| Exact checker | Program that verifies certificates using exact rational arithmetic (`GMP`) with no rounding shortcuts. |
+| Fixed-point interval | Scaled integer range `[lo, hi]` with outward rounding so a fast check never accepts an invalid bound. |
+| Program job | Managed cluster job (`docs/JOBS.md`) that builds and runs a script from a git commit on a node. |
 
-To build by hand (WSL or Linux, needs `gcc` and `m4`):
+## Crates
 
+Each crate lives in its own subfolder and has its own README.
+
+| Crate | Role | Review status |
+| :--- | :--- | :--- |
+| [`certcheck/`](certcheck/README.md) | Fable's exact GMP-rational checker written from `DERIVATION2.md` (`PR #184`); copied from its scratch folder on `2026-12-23` without its by-hand `deploy.sh`. | Unreviewed (same model family as derivation). |
+| [`certcheck-fast/`](certcheck-fast/README.md) | Same checker with a fixed-point interval fast path (~18–53× faster on a 128 MB sample, identical output); `CERTCHECK_MODE=exact` disables the fast path for certificates and root isolation while point comparisons and claim coverage keep fallback prefilters. | Reviewed once (Opus 5.5, not independent). |
+| [`certsearch/`](certsearch/README.md) | Float search that writes certificates (`gen/rootgen.py`, `gen/leafgen.py` in Rust); proves nothing until `certcheck` accepts its output; tested by `rust/certsearch/suite.py`. | Unreviewed. |
+
+## Running under the harness and CI
+
+Cluster runs must go through the test-run or job harness, never by-hand node scripts.\
+CI runs `make test-rust` on every pull request and every push to `main`.
+
+| Workflow | Command / entry point | What it does |
+| :--- | :--- | :--- |
+| Check certificates on a node | `cluster/ops/test.sh <node> start --certs <folder>` | Builds `certcheck` or `certcheck-fast` via `rust/build.sh` (installs pinned Rust toolchain on first run) and checks `<folder>` ([`docs/TEST_RUNS.md`](../docs/TEST_RUNS.md), "Check a folder of certificates"). |
+| Run search gate and benchmarks | `rust/certsearch/suite.py` via `cluster/ops/job.py` | Program job that builds via `rust/build.sh`, runs the real-unit gate, benchmarks, and failing controls ([`rust/certsearch/README.md`](certsearch/README.md), "Running it under the harness"). |
+| CI check | `make test-rust` | Runs unit tests for all three crates, verifies both checkers accept `certs/sample_t14_L8.tgz`, and confirms both reject two broken copies (negated multiplier and missing certificate file). |
+
+## Local build
+
+Use these commands in WSL or Linux (requires `gcc` and `m4` for GMP).
+
+```bash
+bash rust/build.sh certcheck-fast ~/bin                                # or: cd rust/certcheck-fast && cargo build --release
+QDIR=<folder with leaf files> cargo test --release --lib -- --nocapture # in rust/certcheck-fast
 ```
-bash rust/build.sh certcheck-fast ~/bin            # or: cd rust/certcheck-fast && cargo build --release
-QDIR=<folder with leaf files> cargo test --release --lib -- --nocapture   # in rust/certcheck-fast
-```
-
-`certsearch` runs only as a program job: `suite.py` builds it with `rust/build.sh` and runs the real-unit gate
-and a benchmark, with controls that must fail (`rust/certsearch/README.md`, "Running it under the harness").

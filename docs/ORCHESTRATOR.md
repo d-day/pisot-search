@@ -1,54 +1,47 @@
 # Orchestrator
 
-The orchestrator is a small always-on machine that keeps an eye on the nodes.\
-The intended host is the Always Free Oracle A1 VM ([ORACLE.md](ORACLE.md)).\
-It replaces the laptop watchdog (`cluster/all_shards_watchdog.sh`, disabled since 2026-12-20 and later removed; see tag `archive-2026-12`), which restarted every stopped node, including ones stopped on purpose.
+The orchestrator is a small always-on VM (intended for Always Free Oracle `A1`, [`docs/ORACLE.md`](ORACLE.md)) that watches cloud nodes, restarts preempted ones, and publishes `status_orchestrator.json` for the dashboard bar.\
+It replaces the removed laptop watchdog (`cluster/all_shards_watchdog.sh`, tag `archive-2026-12`), which restarted nodes even when stopped on purpose.
 
-* **Restarts preempted nodes:** a Spot or preemptible node that the cloud stopped is started again.
-* **Leaves parked nodes off:** a node stopped on purpose is "parked" and stays off until `start.sh`.
-* **Publishes its status:** `status_orchestrator.json`, shown as the bar above the provider columns on the dashboard.
-* **Never more:** it only reads state and starts nodes.\
-  It never stops, deploys or deletes anything; deploys and teardowns stay on the laptop.
+## Responsibilities
+
+The orchestrator strictly reads state and starts preempted nodes; it never stops, deploys, or deletes machines.
+
+| Action | Behaviour |
+| :--- | :--- |
+| Restart preempted nodes | Restarts Spot/preemptible nodes stopped by the cloud with work remaining. |
+| Respect parked nodes | Leaves intentionally stopped ("parked") nodes off until `start.sh` clears their marker. |
+| Publish status | Writes `status_orchestrator.json` after every round for the dashboard header bar. |
+| Watch-only mode | `NAME:watch` in `ORCH_CLUSTERS` reports state without ever starting (used for AWS persistent Spot). |
 
 ## Parked nodes
 
-A node is parked when a marker exists beside its status file: `s3://<status bucket>/parked/<cluster>.json`.\
-Each marker records who parked the node and why.
+A parked node has a JSON marker at `s3://<status bucket>/parked/<cluster>.json` recording who stopped it and why.\
+Preemptions leave no marker so the node restarts; markers require `PISOT_STATUS_S3_URI` in the cluster file (`stop.sh` warns if absent).
 
-| Who | When | Marker |
-|---|---|---|
-| `cluster/ops/stop.sh` | Every stop, also of a node already stopped | Writes "stopped by stop.sh" |
-| `cluster/ops/test.sh … end` | Powers the node off after a test | Writes "stopped by test.sh end" |
-| The node itself (`run.sh`) | Powers off when finished, idle, at its budget cap, or in a crash loop | Writes "powered itself off: …" |
-| `cluster/ops/start.sh` | Starts the node | Removes it |
-| `cluster/ops/teardown.sh` | Deletes the node | Removes it |
+| Actor | Trigger | Marker action |
+| :--- | :--- | :--- |
+| `cluster/ops/stop.sh` | Any stop (even if already stopped) | Writes `stopped by stop.sh`. |
+| `cluster/ops/test.sh ... end` | Poweroff after test | Writes `stopped by test.sh end`. |
+| Node agent (`run.sh`) | Done, idle, budget cap, or crash loop poweroff | Writes `powered itself off: ...`. |
+| `cluster/ops/start.sh` | Starting node | Deletes marker. |
+| `cluster/ops/teardown.sh` | Deleting node | Deletes marker. |
 
-A preemption leaves no marker, so that node is started again.\
-Markers need `PISOT_STATUS_S3_URI` in the cluster file; without one, `stop.sh` warns that a watchdog may restart the node.
+## Restart rules and alerts
 
-## When it starts a node
+A stopped node restarts only when all four conditions pass; anything unreadable fails safe ("do not start") and sends an `ntfy` alert (budget cap, 3 failed starts, or unreadable marker/feed, each sent once until cleared).
 
-It starts a stopped node only when all of these hold:
+| # | Condition | Requirement |
+| :--- | :--- | :--- |
+| 1 | Not parked | No marker object exists. |
+| 2 | Readable feed | Node's `status_*.json` loads cleanly. |
+| 3 | Work remaining | Feed is neither finished (0 active, some done) nor `>= 95%` of `PISOT_BUDGET_USD`. |
+| 4 | Not a test run | Test nodes power themselves off on completion. |
 
-1. **Not parked:** no marker.
-2. **Feed readable:** the node's status file can be read.
-3. **Work left:** the feed says neither "finished" (no active tasks, some done) nor 95% of `PISOT_BUDGET_USD` spent.
-4. **Not a test:** the feed is not a test run, because a test node powers itself off when the test is over.
+## Status file format
 
-Anything it cannot read counts as "do not start" for that round and raises an alert.\
-A wrong start costs money; a skipped one waits two minutes.
-
-* **Watch only:** `NAME:watch` in `ORCH_CLUSTERS` reports a node and never starts it.\
-  Use it for AWS, whose persistent Spot requests restart nodes themselves.
-* **Alerts (ntfy):** budget cap, three failed starts in a row, an unreadable marker or feed.\
-  Each is sent once until it clears.
-
-## Status file
-
-After each round it writes a small file saying what it saw.
-
-`watchdog.py` writes this after every round.\
-It goes to `ORCH_STATUS_S3_URI` and to `~/.cache/pisot/status_orchestrator.json`:
+`watchdog.py` writes `status_orchestrator.json` to `ORCH_STATUS_S3_URI` and `~/.cache/pisot/status_orchestrator.json` after each round.\
+The dashboard turns amber past 5 stale rounds, red on alerts, and `not set up` if missing.
 
 ```json
 {"updated_ts": 1800000000, "host": "orch-a1", "shape": "VM.Standard.A1.Flex 2c/12GB",
@@ -59,65 +52,51 @@ It goes to `ORCH_STATUS_S3_URI` and to `~/.cache/pisot/status_orchestrator.json`
  "spend_usd": 1.25, "budget_usd": 80, "alerts": []}
 ```
 
-The dashboard bar turns amber when the file is more than 5 rounds old, and red when there are alerts.\
-Without the file it says "not set up".
+## Setup
 
-## Set it up
+Follow these five steps on the orchestrator VM (full checklist in the credentials PR).
 
-These steps install it.
-
-1. **Machine:** create an Ubuntu 24.04 `VM.Standard.A1.Flex` instance (2 OCPU, 12 GB, Always Free) in the Oracle console.\
-   Then upgrade the account to pay-as-you-go, so Oracle does not reclaim an idle Always Free machine ([ORACLE.md](ORACLE.md#always-free)).
-2. **Software:** on it, clone this repo and run `bash cluster/orchestrator/setup.sh`.\
-   It installs the aws, gcloud and oci CLIs and the `pisot-orchestrator` service.
-3. **Settings:** fill in `~/.config/pisot/orchestrator.env` (template: `cluster/orchestrator/orchestrator.env.example`).
-4. **Cluster files:** copy the files of the clusters it watches into `cluster/ops/clusters/` on it.\
-   SSH keys are not needed there.
-5. **Sign in:** use the restricted accounts below.\
-   Try one round with `python3 cluster/orchestrator/watchdog.py --once --dry-run`, then run `sudo systemctl start pisot-orchestrator`.
-
-The credentials checklist PR walks through each step.
+1. **Create VM:** launch Ubuntu 24.04 `VM.Standard.A1.Flex` (2 OCPU, 12 GB, Always Free) and upgrade Oracle to pay-as-you-go to prevent idle reclamation ([`docs/ORACLE.md`](ORACLE.md#workloads-shapes-and-unverified-prices)).
+2. **Install software:** clone repo and run `bash cluster/orchestrator/setup.sh` (installs `aws`, `gcloud`, `oci` CLIs and `pisot-orchestrator` service).
+3. **Configure env:** create `~/.config/pisot/orchestrator.env` from `cluster/orchestrator/orchestrator.env.example`.
+4. **Copy cluster files:** place watched `cluster/ops/clusters/*.env` files on the VM (no SSH keys needed).
+5. **Test and enable:** sign in with the restricted identities below, verify `python3 cluster/orchestrator/watchdog.py --once --dry-run`, then `sudo systemctl start pisot-orchestrator`.
 
 ## Restricted permissions
 
-Give the orchestrator only what it uses.\
-Each cloud gets its own identity, and none of the laptop's keys.
+Give the orchestrator dedicated least-privilege identities on each cloud, never laptop keys.\
+Each compute node's own S3 key also needs `s3:PutObject` on `parked/*` alongside its status file (without it, the watchdog still detects finished/budget states from the feed).
 
-* **AWS (IAM user with access keys):** reads the status bucket and the markers, writes its own status file, and describes instances.\
-  `StartInstances` is needed only for AWS nodes not marked `:watch`.
+### AWS (IAM user with access keys)
 
-  ```json
-  {"Version": "2012-10-17", "Statement": [
-    {"Effect": "Allow", "Action": "ec2:DescribeInstances", "Resource": "*"},
-    {"Effect": "Allow", "Action": "ec2:StartInstances", "Resource": "arn:aws:ec2:*:*:instance/*",
-     "Condition": {"StringLike": {"aws:ResourceTag/pisot-cluster": "*"}}},
-    {"Effect": "Allow", "Action": "s3:GetObject",
-     "Resource": ["arn:aws:s3:::BUCKET/status_*.json", "arn:aws:s3:::BUCKET/parked/*"]},
-    {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::BUCKET",
-     "Condition": {"StringLike": {"s3:prefix": ["parked/*", "status_*"]}}},
-    {"Effect": "Allow", "Action": "s3:PutObject", "Resource": "arn:aws:s3:::BUCKET/status_orchestrator.json"}]}
-  ```
+`StartInstances` is only needed for AWS nodes not marked `:watch`; `ListBucket` ensures missing markers return "not found" rather than "forbidden" (treated as unreadable).
 
-  `ListBucket` makes a missing marker read as "not found" instead of "forbidden".\
-  The watchdog treats "forbidden" as unreadable and does not start the node.
-* **GCP (service account with a key file):** a custom role with `compute.instances.get`, `compute.instances.start` and `compute.zoneOperations.get`.\
-  Sign in with `gcloud auth activate-service-account --key-file`.
-* **Oracle (no key file):** add the orchestrator instance to a dynamic group (`instance.id = '<its OCID>'`).\
-  Then add a policy:
+```json
+{"Version": "2012-10-17", "Statement": [
+  {"Effect": "Allow", "Action": "ec2:DescribeInstances", "Resource": "*"},
+  {"Effect": "Allow", "Action": "ec2:StartInstances", "Resource": "arn:aws:ec2:*:*:instance/*",
+   "Condition": {"StringLike": {"aws:ResourceTag/pisot-cluster": "*"}}},
+  {"Effect": "Allow", "Action": "s3:GetObject",
+   "Resource": ["arn:aws:s3:::BUCKET/status_*.json", "arn:aws:s3:::BUCKET/parked/*"]},
+  {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::BUCKET",
+   "Condition": {"StringLike": {"s3:prefix": ["parked/*", "status_*"]}}},
+  {"Effect": "Allow", "Action": "s3:PutObject", "Resource": "arn:aws:s3:::BUCKET/status_orchestrator.json"}]}
+```
 
-  ```
-  Allow dynamic-group pisot-orchestrator to read instances in compartment <compartment>
-  Allow dynamic-group pisot-orchestrator to use instances in compartment <compartment> where request.permission = 'INSTANCE_POWER_ACTIONS'
-  ```
+### GCP and Oracle
 
-  Oracle cannot allow start without stop.\
-  The watchdog code never stops a node, and `test_watchdog.py` checks that.
-* **Nodes:** each node's own S3 key needs `s3:PutObject` on `parked/*` as well as on its status file, so it can park itself.\
-  Without it, the watchdog still reads "finished" or "budget" from the feed.
+| Cloud | Identity | Required permissions |
+| :--- | :--- | :--- |
+| GCP | Service account key (`gcloud auth activate-service-account --key-file`) | Custom role: `compute.instances.get`, `compute.instances.start`, `compute.zoneOperations.get`. |
+| Oracle | Instance dynamic group (`instance.id = '<OCID>'`, no key file) | Policy below (Oracle bundles start/stop under `INSTANCE_POWER_ACTIONS`; `test_watchdog.py` verifies watchdog never calls stop). |
+
+```text
+Allow dynamic-group pisot-orchestrator to read instances in compartment <compartment>
+Allow dynamic-group pisot-orchestrator to use instances in compartment <compartment> where request.permission = 'INSTANCE_POWER_ACTIONS'
+```
 
 ## Tests
 
-Its rules can be tested without any cloud account.
-
-`python3 -m unittest cluster.orchestrator.test_watchdog -v` runs every rule against stub aws, gcloud and oci programs.\
-`bash cluster/ops/test_ops.sh` covers parking in `stop.sh`, `start.sh` and `teardown.sh`.
+Test every watchdog and parking rule offline with stubs:
+- `python3 -m unittest cluster.orchestrator.test_watchdog -v`
+- `bash cluster/ops/test_ops.sh`

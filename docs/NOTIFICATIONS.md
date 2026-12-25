@@ -1,80 +1,74 @@
-# Phone notifications (ntfy)
+# Phone notifications (`ntfy`)
 
-Nodes send push notices through [ntfy.sh](https://ntfy.sh).\
-This page lists every notice, shows an example of each, records what changed in the review of 2026-12-21, and lists ideas for more.
+Compute nodes send push alerts to Drew's phone through [`ntfy.sh`](https://ntfy.sh).\
+This page documents the alert policy, formatting rules, grace-period messages, verbatim examples, and fixes from the `2026-12-21` review.
 
-## The policy
+## Terms
 
-Notices go out only for these five kinds of event (docs/CONTROL_SUMMARY.md §C):
+These short names appear in the alert rules and examples below.
 
-1. **Startup benchmark:** the node started, with its measured speed.
-2. **Valid Pisot found:** urgent.
-3. **Job done.**
-4. **Watchdog or budget failure.**
-5. **Shard imbalance.**
+| Term | Meaning |
+| :--- | :--- |
+| `ntfy` topic | Private channel name set in `PISOT_NTFY_TOPIC` inside `/etc/pisot/node.env` (`NTFY_TOPIC` accepted for older scripts; nothing sent if unset). |
+| Grace period | Idle countdown (`PISOT_IDLE_GRACE_MIN`, default 30 min) before an out-of-work node powers off, giving time to run tests. |
+| `stay_up` | File `/var/lib/pisot/data/stay_up` that pauses the idle poweroff countdown until removed. |
 
-The operator later added: the out-of-work notice, spot interruption, fleet finished, powered off, code updated and disk nearly full.
+## Alert policy
 
-## Format
+Original policy ([`docs/CONTROL_SUMMARY.md`](CONTROL_SUMMARY.md) §C) covered five core events, later expanded with six operational notices:
 
-Every phone message is laid out the same way.
+| Category | Events covered |
+| :--- | :--- |
+| Core 5 | 1. Startup benchmark (measured speed); 2. Valid Pisot found (urgent); 3. Job done; 4. Watchdog or budget failure; 5. Shard imbalance (end-of-job `idle` count). |
+| Later additions | Out-of-work grace notice, Spot interruption, `FLEET DONE`, powered off, code updated/held/failed, disk nearly full. |
 
-- **Title:** `<node>`.\
-  It is `PISOT_NODE_NAME`, the cluster name, which includes the region (for example `aws-east2`).\
-  Without it the hostname is used.
-- **Body:** the emoji on its own line, then the headline in capitals on its own line, then the details.\
-  The emoji is not sent as an ntfy tag, because ntfy would put it in the title.
-- **Details, left-aligned:** phones show notices in a proportional font, so nothing is lined up with spaces.\
-  Each line starts with the value (an amount, a count, a time, a version) and its meaning follows: `$14.25 will stop here`.
-- **Blank lines:** one separates rows that start with a number from rows that don't.
-- **Dollar amounts line up anyway:** within one block they are zero-padded to the same width, so `$09.81` sits above `$14.25`.
-- **Only figures that can be trusted:** spend is estimated from the hourly price, so it says "(est.)".\
-  The `started` notice keeps the measured speed and drops the benchmark's time and cost projection, which assumed one node does the whole job alone.
-- **One place for the wording:** every notice is built in `muse-resume/pipeline/pisot_ntfy.py`.\
-  `python3 muse-resume/pipeline/pisot_ntfy.py --examples` prints them all, and the tests check that this page shows the same examples.
-- **Topic:** `PISOT_NTFY_TOPIC` in `/etc/pisot/node.env`.\
-  `NTFY_TOPIC` is accepted for older scripts.
-- **No default topic.**\
-  With neither variable set, nothing is sent.
+## Formatting rules
 
-## What a node sends now
+Every message is built in one place (`muse-resume/pipeline/pisot_ntfy.py`).\
+Run `python3 muse-resume/pipeline/pisot_ntfy.py --examples` to print them all (`cluster/node/test_notices.py` verifies every example below matches verbatim).
 
-This lists each message and what triggers it.
+| Element | Rule |
+| :--- | :--- |
+| Title | `<node>` from `PISOT_NODE_NAME` (includes region, e.g. `aws-east2`), falling back to hostname. |
+| Body layout | Emoji on line 1 (not an `ntfy` tag, which would clutter the title), uppercase headline on line 2, left-aligned details below. |
+| Value-first lines | Proportional phone fonts ignore space padding, so each line starts with the value followed by its meaning (`$14.25 will stop here`); blank lines separate numeric and text rows. |
+| Aligned dollars | Zero-padded within a block so `$09.81` aligns directly above `$14.25`. |
+| Honest figures | Modelled spend always says `(est.)`; `started` reports measured speed only and omits single-node job ETA/cost guesses. |
 
-| Event | Headline (shown in capitals) | Priority | Sent by |
-|---|---|---|---|
-| 1.<br>Started, with benchmark | `started` | default | `run.sh`, once per boot and configuration |
-| 2.<br>Valid Pisot in a result | `valid Pisot found` | urgent | `watch_status.py` |
-| 2.<br>Valid Pisot on recheck | `Pisot found` | urgent | `recertify.py` |
-| 2.<br>Valid Pisot in a test run | `test run: valid Pisot` | high | `watch_status.py` |
-| 3.<br>Job done, powering off | `job done` | default | `wind_down.py` |
-| 3.<br>Job done, staying up | `job done` (`FLEET DONE` for the first node) | default (high) | `run.sh` (`PISOT_POWEROFF_WHEN_DONE=0`) |
-| 3.<br>Test run done | `test run done` | default | `wind_down.py`, or `run.sh` when staying up |
-| 3.<br>Whole fleet finished | `FLEET DONE` | high | `run.sh` via `wind_down.py`, first node only |
-| 4.<br>Budget 50% and 80% | `50% budget alert`, `80% budget alert` | default | `gcp_budget_guard.py`, once per budget value |
-| 4.<br>Budget cap (95%) | `budget cap` | high | `gcp_budget_guard.py` |
-| 4.<br>Worker crashed | `worker crashed` | high | `run.sh`, at most every 30 min |
-| 4.<br>Crash loop | `crash loop` | high | `run.sh` via `wind_down.py` |
-| 4.<br>Self-test failed | `self-test failed` | high | `run.sh`, with `wind_down.py` unless the node is on hold |
-| 4.<br>Task quarantined | `task quarantined` | high | `worker.py` |
-| 4.<br>Idle backstop | `idle backstop` | high | `gcp_budget_guard.py` |
-| 4.<br>Spot interruption | `spot interruption` | high | `node_watch.py` |
-| 4.<br>Disk nearly full | `disk nearly full` | high | `node_watch.py`, once until it recovers |
-| 5.<br>Idle, others still working | `idle` | default | `wind_down.py` |
-| Grace period paused | `staying up` | low | `wind_down.py` |
-| Powered off | `powered off` | default | `run.sh` |
-| Code updated | `code updated` | default | `update.sh` |
-| Update held back | `update held` | default | `update.sh`, once per held commit |
-| Update build failed | `update failed` | high | `update.sh` |
+## Trigger catalog
 
-**Shard imbalance:** the S3 queue has no fixed shards, so no node falls behind on its own share.\
-The imbalance left is at the end of a job: one node is out of work while others still hold cells.\
-The `idle` notice reports that, with the count of cells held.
+Because the S3 queue has no fixed shards, shard imbalance appears only at job end as `idle` (reporting how many cells peers still hold).
 
-## Out of work: the grace period
+| Event | Headline (uppercase) | Priority | Sent by |
+| :--- | :--- | :--- | :--- |
+| 1. Started with benchmark | `started` | `default` | `run.sh` (once per boot and config) |
+| 2. Valid Pisot in result | `valid Pisot found` | `urgent` | `watch_status.py` |
+| 2. Valid Pisot on recheck | `Pisot found` | `urgent` | `recertify.py` |
+| 2. Valid Pisot in test run | `test run: valid Pisot` | `high` | `watch_status.py` |
+| 3. Job done, powering off | `job done` | `default` | `wind_down.py` |
+| 3. Job done, staying up | `job done` (`FLEET DONE` first node) | `default` (`high`) | `run.sh` (`PISOT_POWEROFF_WHEN_DONE=0`) |
+| 3. Test run done | `test run done` | `default` | `wind_down.py` or `run.sh` (staying up) |
+| 3. Whole fleet finished | `FLEET DONE` | `high` | `run.sh` via `wind_down.py` (first node only) |
+| 4. Budget 50% and 80% | `50% budget alert`, `80% budget alert` | `default` | `gcp_budget_guard.py` (once per budget value) |
+| 4. Budget cap (95%) | `budget cap` | `high` | `gcp_budget_guard.py` |
+| 4. Worker crashed | `worker crashed` | `high` | `run.sh` (at most every 30 min) |
+| 4. Crash loop | `crash loop` | `high` | `run.sh` via `wind_down.py` |
+| 4. Self-test failed | `self-test failed` | `high` | `run.sh` + `wind_down.py` (unless held) |
+| 4. Task quarantined | `task quarantined` | `high` | `worker.py` |
+| 4. Idle backstop | `idle backstop` | `high` | `gcp_budget_guard.py` |
+| 4. Spot interruption | `spot interruption` | `high` | `node_watch.py` |
+| 4. Disk nearly full | `disk nearly full` | `high` | `node_watch.py` (once until recovery) |
+| 5. Idle, peers working | `idle` | `default` | `wind_down.py` |
+| Grace period paused | `staying up` | `low` | `wind_down.py` |
+| Powered off | `powered off` | `default` | `run.sh` |
+| Code updated | `code updated` | `default` | `update.sh` |
+| Update held back | `update held` | `default` | `update.sh` (once per held commit) |
+| Update build failed | `update failed` | `high` | `update.sh` |
 
-A node with no work left no longer powers off 5 seconds later.\
-It stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 30), so it can be used for tests, and sends one notice:
+## Out of work: grace period
+
+An idle or finished node waits `PISOT_IDLE_GRACE_MIN` minutes (default `30`) before powering off instead of shutting down in 5 seconds.\
+A node without `PISOT_BUDGET_USD` has no budget guard, so `stay_up` keeps it running until manually powered off.
 
 ```
 aws-east2   [default]
@@ -93,48 +87,29 @@ touch /var/lib/pisot/data/stay_up keeps it up
 sudo poweroff powers off now
 ```
 
-- **Cost:** the buffer costs `minutes / 60 × PISOT_HOURLY_USD`.\
-  At $0.40/h, 30 minutes is $0.20.
-- **When it applies:** job finished (exit 0), idle while others hold the remaining cells (exit 76), a crash loop, or a node restarted after its job was already done.
-- **Keeping the node:** `touch $DATA/stay_up` pauses the countdown and sends a low-priority `staying up` notice. Removing the file starts a new 30-minute countdown with a new notice.
-- **The budget cap still applies.**\
-  The budget guard keeps running during the grace period and while `stay_up` exists.\
-  If the cap is nearer than 30 minutes, the countdown ends at the cap and the notice says so.
-- **No grace at the cap.**\
-  A budget-cap stop still powers off at once.
-- **Stopping the service** (`systemctl stop pisot-node`) during the grace period ends it without powering off, like any other stop.
-- **Turning it off:** `PISOT_IDLE_GRACE_MIN=0` restores the immediate poweroff.\
-  `PISOT_POWEROFF_WHEN_DONE=0` or `PISOT_POWEROFF_WHEN_IDLE=0` keeps the node up with no countdown at all.
+| Rule | Behaviour |
+| :--- | :--- |
+| Cost | `minutes / 60 * PISOT_HOURLY_USD` (`$0.20` for 30 min at `$0.40/h`). |
+| Triggers | Exit `0` (done), exit `76` (all cells leased elsewhere), crash loop, or restart after job already done. |
+| Pause / resume | `touch $DATA/stay_up` pauses and sends `staying up`; removing it starts a fresh 30-minute countdown. |
+| Budget cap | Guard stays active during grace and `stay_up`; if cap is nearer than 30 min, countdown shortens to the cap, and a budget-cap stop powers off immediately with no grace. |
+| Manual stop & disable | `systemctl stop pisot-node` ends grace cleanly without poweroff; `PISOT_IDLE_GRACE_MIN=0` restores immediate poweroff; `PISOT_POWEROFF_WHEN_DONE=0` / `WHEN_IDLE=0` disables countdown. |
 
-A node without `PISOT_BUDGET_USD` has no budget guard.\
-With `stay_up` it stays up until someone powers it off.
+## Fleet, spot, shutdown, updates, and disk
 
-## Fleet, spot, shutdown, updates and disk
+These operational notices track infrastructure events rather than search results.
 
-These messages are about the machines themselves, not the mathematics.
-
-- **Fleet finished:** a worker exits 0 only when every cell in the queue is done, so several nodes can get there.\
-  The first to create `<queue>/fleet/finished.json` (a conditional put, like a task claim) sends `FLEET DONE` with the cell count.\
-  The others send `job done`.
-- **Spot interruption:** `node_watch.py` polls the metadata service every 5 s.
-  - AWS warns about 2 minutes ahead.\
-    The deploy scripts use persistent requests, so AWS restarts a stopped node when capacity returns, and it sends a new `started`.
-  - GCP warns about 30 s ahead.\
-    The node stays stopped until `cluster/ops/start.sh` starts it.
-- **Powered off:** sent just before `run.sh` powers off after a grace period.\
-  It is also sent when the machine itself shuts down: a spot interruption, a stop from the console or `ops/stop.sh`, or a manual poweroff.\
-  After a budget-cap stop the guard's notice is the last one.
-- **Code updated:** `update.sh` runs before each start.\
-  It reports an applied update, an update held back (once per commit), and a failed build that was rolled back.
-- **Update held back:** because in-flight tasks would restart, tracked files were edited, a checkout was refused, or a search the service did not start is running (`cluster/node/README.md`, "Stray guard").
-- **Disk nearly full:** below `PISOT_DISK_WARN_PCT` (default 10%) free on the data disk.\
-  It is sent again only after the disk recovers above 1.5 times that.
+| Notice | Mechanism |
+| :--- | :--- |
+| `FLEET DONE` | First worker creating `<queue>/fleet/finished.json` (conditional S3 PUT) sends `FLEET DONE` with cell count; peers send `job done`. |
+| `SPOT INTERRUPTION` | `node_watch.py` polls metadata every 5 s: AWS gives ~2 min notice (persistent Spot restarts automatically when capacity returns); GCP gives ~30 s notice (stays stopped until `cluster/ops/start.sh`). |
+| `POWERED OFF` | Sent before grace poweroff and on machine shutdown (Spot, console, `ops/stop.sh`, manual poweroff); after a budget-cap stop, the guard's notice is last. |
+| `CODE UPDATED` / `HELD` / `FAILED` | Sent by `update.sh` at boot; holds on in-flight incompatible tasks, dirty tracked files, refused checkout, or stray search (`cluster/node/README.md`, "Stray guard"); rolls back failed builds. |
+| `DISK NEARLY FULL` | Fires below `PISOT_DISK_WARN_PCT` (default 10%) free on data disk; resets only above `1.5×` that threshold. |
 
 ## Examples
 
-Every notice, with sample values for a node named `aws-east2`.\
-The first line is the title, with the priority (not shown on the phone) in brackets.\
-The rest is the body.
+Every notice with sample values for `aws-east2` (header line shows title and `[priority]`; remaining lines are the exact phone body).
 
 ```
 --- 1. started
@@ -442,30 +417,25 @@ a09135f failed to build
 /tmp/pisot-build.log has the details
 ```
 
-## Review: where notices were dropped
+## Review history (`2026-12-21`)
 
-Notices were cut to the five events on 2026-12-19 (commit 520e41f), when the legacy launchers ran each node.\
-The node agent replaced them on 2026-12-20 (8b7719b) and kept only "job done" plus the guard's notices.\
-That is why notices stopped.
+Notices dropped when the node agent (`8b7719b`, `2026-12-20`) replaced legacy launchers (`520e41f`, `2026-12-19`).\
+Because removed legacy scripts once named a public topic in git, use a fresh, hard-to-guess topic set only in `node.env`.
 
-| Where | Notice | Before this review | Now |
-|---|---|---|---|
-| `watch_status.py --ntfy-alerts-only` | Valid Pisot | Working, but the title did not name the node | Title names the node |
-| `recertify.py` | Valid Pisot on recheck | **Silent on nodes:** it read `NTFY_TOPIC`, which nodes never set | Reads `PISOT_NTFY_TOPIC` |
-| `worker.py` | Task quarantined | Ignored the node's topic and posted to a hard-coded one | Uses the node's topic |
-| `gcp_budget_guard.py` | 50% and 80% warnings | Promised in its docstring, never written | Sent once per budget value, remembered across restarts |
+| Source | Notice | Before review | After review |
+| :--- | :--- | :--- | :--- |
+| `watch_status.py --ntfy-alerts-only` | Valid Pisot | Missing node name in title | Title names node |
+| `recertify.py` | Valid Pisot on recheck | Silent on nodes (read `NTFY_TOPIC`) | Reads `PISOT_NTFY_TOPIC` |
+| `worker.py` | Task quarantined | Posted to hard-coded topic | Uses node's topic |
+| `gcp_budget_guard.py` | 50% / 80% alerts | Docstring only, unimplemented | Sent once per cap, persisted across restarts |
 | `gcp_budget_guard.py` | Budget cap | Working | Shorter title |
-| `gcp_budget_guard.py` | Idle poweroff after 10 min | Working, but nearly unreachable | Backstop after the grace period plus 10 min |
-| `run.sh` exit 76 | Idle poweroff | **No notice**, poweroff after 5 s | `idle` |
-| `run.sh` crash | Worker crashed | **No notice**.<br>After 10 crashes in 15 min systemd gave up, leaving the node billing with no guard | Notice; the 9th crash in 15 min ends in the grace period |
-
-The scripts removed in the dead-code cleanup defaulted to a topic named in this public repository.\
-Anyone can read or post to a topic they know, so consider a new, hard-to-guess topic, set only in `node.env`.
+| `gcp_budget_guard.py` | Idle backstop | Nearly unreachable (10 min) | Fires after grace + 10 min |
+| `run.sh` exit `76` | Idle poweroff | Silent 5 s poweroff | Sends `idle` + grace |
+| `run.sh` crash | Worker crashed | Silent; `systemd` gave up after 10 crashes leaving billing node | Alerts + 9th crash enters grace |
 
 ## Proposed further notices (not built)
 
-These are ideas for more messages.
-
-- **Status feed stale:** the dashboard file has not changed for 15 minutes while the node is up.\
-  This catches a hung worker that has not crashed.
-- **Daily summary:** once a day, spend per node and cells done, at low priority.
+| Idea | Purpose |
+| :--- | :--- |
+| Status feed stale | Alert if feed stops updating for 15 min while node is up (catches hung workers). |
+| Daily summary | Low-priority daily digest of spend per node and cells completed. |
