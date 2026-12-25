@@ -57,8 +57,9 @@ class Fleet(unittest.TestCase):
         def go(f):
             f['oracle']['active_group'] = 'big'
             node(f, 'oci-big-1')['state'] = 'running'
-            for n in ('oci-e5-ad1', 'oci-s3-ad1'):
-                node(f, n)['state'] = 'terminated'
+            for n in f['nodes']:
+                if n['group'] == 'oracle-small':
+                    n['state'] = 'terminated'
         err, _ = broken(go)
         self.assertEqual(err, [])
 

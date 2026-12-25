@@ -151,10 +151,10 @@ def test_idle_and_off():
 
 
 def test_oracle_burst_nodes_have_pills():
-    """The burst script publishes status_oci_<family>_ad<N>.json; the ORA column lists the first of each."""
+    """The burst script publishes status_oci_<family>_ad<N>.json; the ORA column lists one of each (the E3 node is in availability domain 2, where Oracle had capacity)."""
     with open(HTML, encoding='utf-8') as f:
         html = f.read()
-    for tag, feed in (('ORA-E5', 'status_oci_e5_ad1.json'), ('ORA-E3', 'status_oci_e3_ad1.json'),
+    for tag, feed in (('ORA-E5', 'status_oci_e5_ad1.json'), ('ORA-E3', 'status_oci_e3_ad2.json'),
                       ('ORA-S3', 'status_oci_s3_ad1.json')):
         assert f"{{ tag: '{tag}', url: " in html and f'/{feed}' in html, tag
     assert "tag: 'ORA-1'" not in html and "tag: 'ORA-A1'" not in html, 'no node that does not exist'

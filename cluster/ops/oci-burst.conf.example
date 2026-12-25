@@ -35,3 +35,6 @@ BURST_BOOT_GB=50
 # publish status_oci_<group>_<n>.json, and are the only ones plan, status and teardown see. Leave it unset for
 # the ordinary small group (oci-<family>-ad<N>). See oci-burst.big.conf.example for the one-big-node group.
 #BURST_GROUP=
+# Availability domains to plan in, by number, in the order to try. Empty = all of them, starting at 1. Use it
+# when Oracle has no capacity in one domain, for example BURST_ADS="2" or BURST_ADS="2 3".
+#BURST_ADS=
