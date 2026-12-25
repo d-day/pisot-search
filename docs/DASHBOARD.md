@@ -208,6 +208,9 @@ The header's `Intro ↗` link opens it.
   Step 5 replays its timeline as a quick montage; step 6 gives one card per exclusion (who, how big, saving, status); step 7 adds the certified rows from `docs/certified_rows.json`, read when the page opens.
 * **Step 1:** explains Pisot numbers through the golden ratio, with a power slider.\
   The numbers are computed in the page; the build test checks the three other examples.
+* **Collection:** step 5 shows one box with the count, the current exclusion and four slots, one per model.\
+  A slot shows `? ? ?` until the replay reaches that model's first exclusion, then lights up and stays lit.
+* **Next button:** on step 4 the first press starts the search; after that it moves on.
 * **Roots:** step 2 plots the roots of the trace −1 and trace −2 polynomials.\
   They are computed at build time from the recurrence in `docs/Pisot-family-conjecture.md` and checked against the recorded values.
 * **Numbers:** the cost figures are read at build time from `ETA_ROWS`, `ROOT_CAP_KEEP`, `etaSpeed` and `etaBurn` in `docs/dashboard.html`.\

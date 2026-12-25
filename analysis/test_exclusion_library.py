@@ -253,6 +253,16 @@ class IntroPage(unittest.TestCase):
             self.assertAlmostEqual(phi ** n + (1 - phi) ** n, lucas, places=6)
         self.assertEqual(len(lib.poly_roots([1, -1, -1])), 2)
 
+    def test_the_montage_is_one_box_with_a_collection_and_next_starts_the_search(self):
+        self.assertIn('id="mDex"', self.html)
+        self.assertEqual(self.html.count('class="mbox"'), 1)
+        self.assertNotIn('latest, found by', self.html)
+        self.assertIn('Next (start the search)', self.html)
+        # the collection has one slot for each model the page names
+        models = re.search(r'const MODELS = \{(.*?)\n\};', self.html, re.S).group(1)
+        who = re.search(r'const WHO = \{(.*?)\n\};', self.html, re.S).group(1)
+        self.assertEqual(sorted(set(re.findall(r"m: '(\w+)'", who))), sorted(re.findall(r'^  (\w+): \{ name', models, re.M)))
+
     def test_it_makes_no_requests_beyond_its_own_folder(self):
         self.assertEqual(re.findall(r'fetch\(([^,)]*)', self.html), ["'certified_rows.json'"])
         self.assertNotRegex(self.html, r'(src|href)="(?!#)(https?:)?//(?!github\.com/d-day/)')
