@@ -51,7 +51,7 @@ Active Oracle group: `small`.
 |---|---|---|---|---|---|---|
 | `gcs-cent1` | `c4-highcpu-32` | us-central1-a | 32 vCPU | `GCP` | $0.45/h | stopped |
 
-* **`gcs-cent1`:** Google reports this as TERMINATED, which is its word for stopped. The machine and its disk still exist. Has no S3 access yet, so it takes a fixed slice (PISOT_SHARD) instead of the shared queue.
+* **`gcs-cent1`:** Google reports this as TERMINATED, which is its word for stopped. The machine and its disk still exist. Has no S3 access yet, so it takes a fixed slice (PISOT_SHARD) instead of the shared queue. The orchestrator watches it report-only since 2026-12-25. Its Google billing export table exists but was still empty at 07:40 UTC that day, so the dashboard's Google cost comes from the node's own estimate.
 
 
 ## AWS
@@ -59,13 +59,13 @@ Active Oracle group: `small`.
 
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
-| `aws-east1` | `c7i.8xlarge` | us-east-1 | 32 vCPU | `AWS-E1` | $0.63/h | running |
-| `aws-east2` | `c7i.8xlarge` | us-east-2 | 32 vCPU | `AWS-E2` | $0.39/h | stopped |
+| `aws-east1` | `c7i.8xlarge` | us-east-1 | 32 vCPU | `AWS-E1` | $0.63/h | stopped |
+| `aws-east2` | `c7i.8xlarge` | us-east-2 | 32 vCPU | `AWS-E2` | $0.39/h | running |
 | `aws-west2` | `c7i.8xlarge` | us-west-2 | 32 vCPU | `AWS-W2` | $0.52/h | stopped |
 
-* **`aws-east1`:** Running when read at 07:26 UTC on 2026-12-25 (launched 07:10 UTC); it was stopped earlier that day. Not started by the orchestrator or by this session. A Spot instance.
+* **`aws-east1`:** Stopped at 08:08 UTC on 2026-12-25 (AWS says User initiated). It had been running since 07:10 UTC. Neither this session nor the orchestrator started or stopped it. A Spot instance.
 
-* **`aws-east2`:** A Spot instance that exists and is stopped.
+* **`aws-east2`:** Running when read at 08:35 UTC on 2026-12-25, launched at 08:32 UTC; it was stopped before that. Neither this session nor the orchestrator started it. A Spot instance.
 
 * **`aws-west2`:** A Spot instance that exists and is stopped.
 
@@ -118,7 +118,7 @@ Oracle lets a tenancy keep up to 2 free x86 micro machines (about 1/8 of a core 
 |---|---|---|---|---|---|---|
 | `oci-free-micro` | `VM.Standard.E2.1.Micro` | us-ashburn-1, availability domain 2 | 1 OCPU, 2 vCPU, 1 GB | none | $0 | held |
 
-* **`oci-free-micro`:** Created 2026-12-25 and running, held: no search runs on it. Booted, reachable over SSH, agent active at repo 4e333c7. Its power-on self-test (fast, t=8..9) passed in 1082 s, about 18 minutes, and its status feed object exists. Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Orchestrator test, 2026-12-25: cluster/orchestrator/setup.sh installed the gcloud and oci CLIs (aws was already there, version 1), and watchdog.py --once --dry-run ran in 0.24 s using 21 MB. Memory peaked at 724 of 952 MB with the node agent running and no swap. No cloud credentials were given, so it never read real node states. The orchestrator service is installed but disabled. First-boot updates held the package lock for over 40 minutes, so installs on this machine are slow. Orchestrator live since 2026-12-25 07:27 UTC: the pisot-orchestrator service runs in watch-only mode every 120 s (a round takes about 65 s on this machine) and publishes status_orchestrator.json. It reads AWS (IAM user pisot-orchestrator) and Oracle (instance principal, dynamic group pisot-orchestrator) correctly. The start permissions exist but every node is listed as `:watch`, so it starts nothing. Google is not watched: the project blocks service-account key creation, so gcs-cent1 cannot be read from here. Not on the dashboard: status_oci_free_micro.json is published but is not listed in DEFAULT_ORA_LIST in docs/dashboard.html.
+* **`oci-free-micro`:** Running and held: no search runs on it. Its power-on self-test (fast, t=8..9) passed in 1082 s, about 18 minutes. At 07:45 UTC on 2026-12-25 the node agent ran sudo poweroff on it although it is held; the cause was not found. Oracle kept saying RUNNING, nothing watched the fleet for about 20 minutes, and a soft reset brought it back. It may happen again. Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Orchestrator live since 2026-12-25 07:27 UTC: the `pisot-orchestrator` service checks every 120 s in report-only mode (every node is `:watch`, so it starts nothing) and publishes `status_orchestrator.json`; the published file was up to about 3 minutes old when read. It reads AWS with the IAM user `pisot-orchestrator`, Oracle by instance principal (dynamic group `pisot-orchestrator`), and Google without a key: the AWS identity is exchanged through workload identity federation (pool `pisot-orchestrator`, provider `aws-micro`) for the service account `pisot-orchestrator`, because the organisation forbids service-account keys. Start permissions exist on all three clouds but are unused. Memory peaked at 724 of 952 MB with the node agent running. First-boot updates held the package lock for over 40 minutes, so installs on this machine are slow. Not on the dashboard: status_oci_free_micro.json is published but is not listed in DEFAULT_ORA_LIST in docs/dashboard.html.
 
 
 ## Local
@@ -143,8 +143,8 @@ Largest is the most one disk of ours could be, given what the account allows tod
 | Node | Now | Smallest | Largest | Billed while the node is off |
 |---|---|---|---|---|
 | `gcs-cent1` | 100 | 10 | 4,096 | yes |
-| `aws-east1` | 100 | 8 | 16,384 | no |
-| `aws-east2` | 100 | 8 | 16,384 | yes |
+| `aws-east1` | 100 | 8 | 16,384 | yes |
+| `aws-east2` | 100 | 8 | 16,384 | no |
 | `aws-west2` | 100 | 8 | 16,384 | yes |
 | `oci-e5-ad1` | 50 | 50 | 30,720 | yes |
 | `oci-e3-ad2` | 50 | 50 | 30,720 | yes |
