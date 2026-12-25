@@ -41,7 +41,7 @@
   .pill.seen b { background:#14532d; color:#bbf7d0; }
 
   .stage { display:grid; grid-template-columns:minmax(280px,370px) minmax(0,1fr); gap:20px; background:var(--card);
-           border:1px solid var(--border); border-radius:14px; padding:18px 22px; min-height:614px; }
+           border:1px solid var(--border); border-radius:14px; padding:18px 22px; min-height:615px; }   /* 615px is step 3's height, the standard every step is held to (see test_every_step_has_step_threes_size_and_button_place) */
   .story { min-width:0; }
   #story { display:flex; flex-direction:column; }   /* the Back and Next buttons sit at the foot of the left column, in the same place on every step */
   .story p { font-size:14.5px; color:#cdd7ec; margin:0 0 11px; }
@@ -452,8 +452,7 @@ const WHY_EXAMPLES = [   // name, polynomial, big root; the build test checks ea
 ];
 function whyText() {
   return `<h2>Why study Pisot numbers?</h2>` +
-    P('The golden ratio, 1.618…, is a <b>Pisot number</b>. Pisot polynomials are the general family it belongs to.') +
-    P('Many people find the golden ratio fascinating, but it is only one of many. The silver ratio, the tribonacci number and the plastic number are Pisot numbers too, and so are infinitely many more.') +
+    P('Many people find the golden ratio, 1.618…, fascinating, but it is just one of many <b>Pisot numbers</b>.') +
     P('It is the big root of <code>x² − x − 1</code>. That polynomial has a second root, −0.618…, which is small. Every Pisot polynomial has this shape: one big root, and all the others inside the circle of radius 1.') +
     `<h3>What makes them special</h3>` +
     P('Raise the golden ratio to higher and higher powers, and the results land closer and closer to whole numbers. The small root\'s power shrinks toward zero, and the two powers always add up to a whole number.') +
@@ -519,7 +518,7 @@ function introText() {
   return `<h2>How few roots can it have?</h2>` +
     P('Here are the roots of the two polynomials this project cares about, drawn as dots. Each is Pisot: exactly one dot sits outside the circle, and all the others stay inside it.') +
     P('Add up all the dots and you get the <b>trace</b>. The project asks, for trace −1, −2, −3 …: what is the fewest dots (the smallest <b>degree</b>) it can have?') +
-    `<p class="callout"><b>A negative trace is hard to reach.</b> The one dot outside the circle sits to the right and pushes the total up, so every dot inside must cancel that push and then pull the total below zero. They crowd the left edge, yet none may leave the circle and the polynomial must keep whole-number coefficients. That balancing act is why the smallest examples need so many dots.</p>` +
+    `<p class="callout"><b>A negative trace is hard to reach.</b> The dots inside the circle must balance the one outside, then pull the total below zero.</p>` +
     `<ul><li><b>Trace −1:</b> 16 dots. The author proved nothing smaller exists, by computer (a draft, not yet refereed).</li>` +
     `<li><b>Trace −2:</b> a 38-dot example is known. The author, a person and not an AI, <b>conjectures</b> that nothing smaller exists. Nobody has proved it.</li></ul>` +
     `<p class="author">That conjecture is what this tour tests. AI assistants join in later, to help check it.</p>`;
@@ -714,16 +713,17 @@ function montageMarkup() {
     '<div class="mbot"><div class="mdexwrap"><div class="mdex" id="mDex"></div><div class="mdexcap" id="mDexCap"></div></div>' +
     '<div class="mbtns"><button class="btn" id="mPrev" type="button" aria-label="Previous find" title="Previous find">◀</button><button class="btn primary" id="mPlay" type="button">❚❚ Pause</button><button class="btn" id="mFwd" type="button" aria-label="Next find" title="Next find">▶</button><button class="btn" id="mSkip" type="button">Skip to end</button></div></div></div>';
   state.seen = new Set();
-  $('mPlay').onclick = montageToggle; $('mSkip').onclick = () => { stopAll(); setK(EVENTS.length); };
+  $('mPlay').onclick = montageToggle; $('mSkip').onclick = () => { stopAll(); setK(EVENTS.length); state.mStarted = true; refreshNext(); };
   $('mPrev').onclick = () => montageStep(-1); $('mFwd').onclick = () => montageStep(1);
 }
 function montageStep(d) {            // one find back or forward; this pauses the replay
-  stopAll(); setK(state.k + d);
+  stopAll(); setK(state.k + d); state.mStarted = true; refreshNext();
   $('mPlay').textContent = state.k >= EVENTS.length ? '↻ Replay' : '▶ Play';
 }
 function montageToggle() {
   if (timers.length) { stopAll(); $('mPlay').textContent = '▶ Play'; return; }
   if (state.k >= EVENTS.length) setK(0);
+  state.mStarted = true; refreshNext();
   $('mPlay').textContent = '❚❚ Pause';
   timers.push(setInterval(() => { if (state.k >= EVENTS.length) { stopAll(); $('mPlay').textContent = '↻ Replay'; return; } setK(state.k + 1); }, 1500));
   setK(state.k + 1);
@@ -857,7 +857,7 @@ async function loadCert() {
 }
 
 // ---- the steps ----
-const state = { chartOpen: false, step: 0, k: 0, fleet: 1, cert: null, certTried: false, sweep: null, rootsK: 2 };
+const state = { chartOpen: false, step: 0, k: 0, fleet: 1, cert: null, certTried: false, sweep: null, rootsK: 2, mStarted: false };
 const P = (...s) => s.map(x => `<p>${x}</p>`).join('');
 const STEPS = [
   { name: 'Why Pisot?', panel: 'pWhy',
@@ -881,13 +881,13 @@ const STEPS = [
     enter() { sweepMarkup(); sweepReset(); $('legend').innerHTML = '<span><span class="sw q done"></span>searched</span><span><span class="sw q run"></span>being searched</span><span><span class="sw q" style="background:var(--blank)"></span>not yet</span>';
      if (INIT.end) sweepJump(); },
     leave() { if (state.sweep) state.sweep.paused = true; } },
-  { name: 'AI at work', panel: 'pGrid', nextLabel: 'Show me the advances',
+  { name: 'AI at work', panel: 'pGrid', startsMontage: true,
     text: () => `<div class="kicker">Step 5 of 7</div><h2>AI assistants cut the grid down</h2>` +
       P('Mathematics can prove that a whole block of squares holds nothing, so nobody has to search it. Such a block is an <b>exclusion</b>.') +
       P('Press <b>Play</b> to watch the grid close, oldest first. Each colour is whoever found it.') +
       P('The early script\'s squares are drawn faint on purpose. It was only a guess, and proofs by ASTRA and Fable now cover every square it closed, so where they overlap the proof\'s colour is drawn on top.') +
       `<p class="note">Next step: what each one did, how big it was, and how solid it is.</p>`,
-    enter() { montageMarkup(); state.k = 0; setK(INIT.k != null ? INIT.k : 0);
+    enter() { montageMarkup(); state.k = 0; state.mStarted = INIT.k != null; setK(INIT.k != null ? INIT.k : 0);
       $('legend').innerHTML = '';
       $('mPlay').textContent = state.k >= EVENTS.length ? '↻ Replay' : '▶ Play'; },   // no autoplay: the reader presses Play after reading
     leave() { stopAll(); } },
@@ -916,10 +916,12 @@ function enter(i) {
 }
 // On the sweep step the first press of Next starts the search; once it has started, Next moves on.
 const nextStartsSearch = () => !!(STEPS[state.step] && STEPS[state.step].startsSearch && state.sweep && !state.sweep.started);
+// Likewise on the AI step: the first press of Next plays the advances; once they have started, Next moves on.
+const nextStartsMontage = () => !!(STEPS[state.step] && STEPS[state.step].startsMontage && !state.mStarted);
 function refreshNext() {
   const last = state.step === STEPS.length - 1;
   $('dashGo').hidden = !last;
-  $('next').textContent = state.step === STEPS.length - 1 ? 'Start over ↺' : nextStartsSearch() ? 'Next (start the search)' : STEPS[state.step].nextLabel ? STEPS[state.step].nextLabel + ' →' : 'Next →';
+  $('next').textContent = last ? 'Start over ↺' : nextStartsSearch() ? 'Next (start the search)' : nextStartsMontage() ? 'Show me the advances' : 'Next →';
 }
 function go(i, fromHash) {
   i = Math.max(0, Math.min(STEPS.length - 1, i));
@@ -942,7 +944,7 @@ const INIT = (() => {
 $('pills').innerHTML = STEPS.map((s, i) => `<li><button type="button" class="pill" data-i="${i}"><b>${i + 1}</b><span>${s.name}</span></button></li>`).join('');
 $('pills').addEventListener('click', e => { const b = e.target.closest('.pill'); if (b) go(+b.dataset.i); });
 $('back').onclick = () => go(state.step - 1);
-$('next').onclick = () => { if (nextStartsSearch()) { sweepToggle(); return; } go(state.step === STEPS.length - 1 ? 0 : state.step + 1); };
+$('next').onclick = () => { if (nextStartsSearch()) { sweepToggle(); return; } if (nextStartsMontage()) { montageToggle(); return; } go(state.step === STEPS.length - 1 ? 0 : state.step + 1); };
 document.addEventListener('keydown', e => {
   if (e.target.matches('input, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'ArrowRight') go(state.step + 1); else if (e.key === 'ArrowLeft') go(state.step - 1);

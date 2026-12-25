@@ -2,13 +2,16 @@
 
     python3 analysis/test_exclusion_library.py
 """
+import html as htmllib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -188,6 +191,83 @@ class IntroPage(unittest.TestCase):
         self.assertRegex(self.html, r'\.stage \{[^}]*min-height:\s*\d+px')
         self.assertRegex(self.html, r'#story \{ display:flex; flex-direction:column;')
         self.assertRegex(self.html, r'\.pager \{[^}]*margin-top:auto')
+
+    # ---- the tutorial's size and button place, measured in a real browser ----
+    # The canonical size is step 3's: every step's stage is exactly as tall as step 3's, and Back and Next sit at
+    # the same place on all seven. A step whose text is too long grows the stage and moves the buttons; shorten it.
+    MEASURE = """<script>
+(function () {
+  const R = { w: innerWidth, steps: [] }, st = document.querySelector('.stage');
+  const at = el => Math.round((el.getBoundingClientRect().top - st.getBoundingClientRect().top) * 2) / 2;
+  R.minH = parseFloat(getComputedStyle(st).minHeight);
+  for (let i = 0; i < 7; i++) {
+    go(i, true);
+    R.steps.push({ h: Math.round(st.getBoundingClientRect().height * 2) / 2, back: at($('back')), next: at($('next')) });
+  }
+  go(4, true);                                   // step 5: the first press of Next plays the advances, the second moves on
+  R.label0 = $('next').textContent; $('next').click();
+  R.after1 = { step: state.step, started: state.mStarted, k: state.k, label: $('next').textContent };
+  $('next').click();
+  R.after2 = { step: state.step };
+  stopAll();
+  const pre = document.createElement('pre'); pre.id = 'layout-result'; pre.textContent = JSON.stringify(R); document.body.appendChild(pre);
+})();
+</script></body>"""
+
+    @staticmethod
+    def _find_browser():
+        for name in ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'chrome', 'msedge'):
+            found = shutil.which(name)
+            if found:
+                return found
+        for path in (r'C:\Program Files\Google\Chrome\Application\chrome.exe',
+                     r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+                     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'):
+            if os.path.exists(path):
+                return path
+        return None
+
+    def _measure_in_browser(self):
+        exe = self._find_browser()
+        if not exe:
+            self.skipTest('no Chrome, Chromium or Edge is installed')
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / 'intro_measure.html'
+            page.write_text(self.html.replace('</body>', self.MEASURE).replace('max-height:70vh', 'max-height:600px'), encoding='utf-8')
+            cmd = [exe, '--headless=new', '--disable-gpu', '--no-sandbox', '--hide-scrollbars', '--window-size=1280,1000',
+                   '--virtual-time-budget=4000', '--user-data-dir=' + str(Path(tmp) / 'profile'), '--dump-dom', page.as_uri()]
+            r = subprocess.run(cmd, capture_output=True, timeout=120)
+        dom = r.stdout.decode('utf-8', 'replace')
+        found = re.search(r'<pre id="layout-result">(.*?)</pre>', dom, re.S)
+        self.assertTrue(found, 'the browser did not run the page script: ' + r.stderr.decode('utf-8', 'replace')[-400:])
+        return json.loads(htmllib.unescape(found.group(1)))
+
+    def test_every_step_has_step_threes_size_and_button_place(self):
+        m = self._measure_in_browser()
+        if m['w'] < 1160:
+            self.skipTest('the browser window is narrower than the full layout (%s px)' % m['w'])
+        steps = m['steps']
+        canon = steps[2]                               # step 3, The grid
+        self.assertEqual(canon['h'], m['minH'], "the stage's minimum height must be step 3's own height")
+        for i, s in enumerate(steps, 1):
+            self.assertEqual(s['h'], canon['h'], 'step %d makes the stage %spx tall, step 3 makes it %spx: shorten its text' % (i, s['h'], canon['h']))
+            self.assertEqual(s['next'], canon['next'], 'Next moves on step %d' % i)
+            self.assertEqual(s['back'], canon['back'], 'Back moves on step %d' % i)
+
+    def test_on_step_5_the_first_next_plays_the_advances_and_the_second_moves_on(self):
+        m = self._measure_in_browser()
+        self.assertEqual(m['label0'], 'Show me the advances')
+        self.assertEqual(m['after1']['step'], 4, 'the first press must stay on step 5')
+        self.assertTrue(m['after1']['started'])
+        self.assertGreaterEqual(m['after1']['k'], 1, 'the first press must show the first advance')
+        self.assertEqual(m['after1']['label'], 'Next →')
+        self.assertEqual(m['after2']['step'], 5, 'the second press moves to step 6')
+
+    def test_the_step_5_button_is_wired_to_play_the_advances_first(self):
+        self.assertIn('startsMontage: true', self.html)
+        self.assertIn('nextStartsMontage()', self.html)
+        self.assertIn("if (nextStartsMontage()) { montageToggle(); return; }", self.html)
+        self.assertNotIn('nextLabel', self.html)
 
     def test_the_last_step_offers_the_dashboard_next_to_start_over(self):
         self.assertRegex(self.html, r'<a class="btn dashgo" id="dashGo" href="dashboard.html\?toured" hidden>')
