@@ -1,5 +1,5 @@
 """Tests for the repository checks. Synthetic data only; no real identifiers."""
-import gzip, json, os, subprocess, sys, tempfile, unittest
+import gzip, io, json, os, subprocess, sys, tempfile, unittest, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import check_docs, check_results, check_secrets, check_survivors
@@ -59,6 +59,62 @@ class Secrets(unittest.TestCase):
         self.assertTrue(check_secrets.forbidden('cluster/ops/clusters/aws-east1.env'))
         self.assertFalse(check_secrets.forbidden('cluster/ops/clusters/aws-east1.env.example'))
         self.assertTrue(check_secrets.forbidden('keys/node.pem'))
+
+
+def make_zip(members):
+    """In-memory zip from {name: str or bytes}."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+class SecretsInZips(unittest.TestCase):
+    def scan(self, data):
+        return check_secrets.scan_zip(data, 'a.zip', frozenset())
+
+    def test_finds_a_key_inside_a_zip_with_its_location(self):
+        found, problems = self.scan(make_zip({'d/n.txt': f'ok\nkey = {FAKE_AWS_KEY}\n'}))
+        self.assertEqual([(m, ln, r) for m, ln, r, _ in found], [('a.zip!d/n.txt', 2, 'AWS access key ID')])
+        self.assertEqual(problems, [])
+
+    def test_clean_zip_passes(self):
+        self.assertEqual(self.scan(make_zip({'n.txt': 'nothing here\n', 'b.bin': bytes(range(256))})), ([], []))
+
+    def test_finds_a_key_in_a_zip_inside_a_zip(self):
+        inner = make_zip({'x.txt': FAKE_GH})
+        found, _ = self.scan(make_zip({'inner.zip': inner}))
+        self.assertEqual([(m, r) for m, _, r, _ in found], [('a.zip!inner.zip!x.txt', 'GitHub token')])
+
+    def test_forbidden_name_inside_a_zip_is_a_problem(self):
+        _, problems = self.scan(make_zip({'keys/node.pem': 'x'}))
+        self.assertEqual(len(problems), 1)
+        self.assertIn('never be committed', problems[0][1])
+
+    def test_unreadable_and_oversize_are_not_a_pass(self):
+        _, problems = self.scan(b'this is not a zip')
+        self.assertIn('not scanned', problems[0][1])
+        old = check_secrets.MAX_MEMBER
+        check_secrets.MAX_MEMBER = 10
+        try:
+            _, problems = self.scan(make_zip({'big.txt': 'x' * 100}))
+        finally:
+            check_secrets.MAX_MEMBER = old
+        self.assertIn('over the scan limit', problems[0][1])
+
+    def test_too_deeply_nested_is_a_problem(self):
+        data = make_zip({'x.txt': 'ok'})
+        for _ in range(check_secrets.MAX_DEPTH):
+            data = make_zip({'n.zip': data})
+        _, problems = self.scan(data)
+        self.assertTrue(any('nested' in m for _, m in problems))
+
+    def test_zip_root_names(self):
+        self.assertEqual(check_secrets.zip_root('r/a.zip'), 'r/a.zip')
+        self.assertEqual(check_secrets.zip_root('r/a.zip.part002'), 'r/a.zip')
+        self.assertIsNone(check_secrets.zip_root('r/a.zip.bak'))
+        self.assertIsNone(check_secrets.zip_root('r/a.txt'))
 
 
 def row(case='B', t=12, delta=1, L=4, surv=((2, -3, 1),), **extra):
@@ -253,6 +309,44 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(check_secrets.main(['--base', 'HEAD~1']), 0)
         self.assertEqual(check_results.main(['--base', 'HEAD~1']), 0)
         self.assertEqual(check_docs.main(['--base', 'HEAD~1']), 0)
+
+    def test_added_zip_is_scanned(self):
+        open('clean.zip', 'wb').write(make_zip({'n.txt': 'fine\n'}))
+        self.commit('clean zip')
+        self.assertEqual(check_secrets.main(['--base', 'HEAD~1']), 0)
+        open('bad.zip', 'wb').write(make_zip({'n.txt': f'key {FAKE_AWS_KEY}\n'}))
+        self.commit('bad zip')
+        self.assertEqual(check_secrets.main(['--base', 'HEAD~1']), 1)
+
+    def test_split_zip_parts_are_joined_and_scanned(self):
+        data = make_zip({'n.txt': f'key {FAKE_AWS_KEY}\n' + 'filler line\n' * 200})
+        cut = len(data) // 2
+        os.makedirs('r')
+        open('r/s.zip.part001', 'wb').write(data[:cut])
+        open('r/s.zip.part002', 'wb').write(data[cut:])
+        self.commit('split zip')
+        self.assertEqual(check_secrets.main(['--base', 'HEAD~1']), 1)
+
+    def test_form_feed_in_text_does_not_break_the_diff_reader(self):
+        open('notes.md', 'ab').write(b'\nsplit here\x0c@@ not a hunk header\n')
+        self.commit('form feed')
+        self.assertEqual(check_secrets.main(['--base', 'HEAD~1']), 0)
+
+    def test_unreadable_zip_fails_the_check(self):
+        open('broken.zip', 'wb').write(b'not a zip at all')
+        self.commit('broken zip')
+        self.assertEqual(check_secrets.main(['--base', 'HEAD~1']), 1)
+
+    def test_allowlisted_value_in_a_zip_passes(self):
+        s = FAKE_AWS_KEY
+        open('ok.zip', 'wb').write(make_zip({'n.txt': f'key {s}\n'}))
+        self.commit('zip with allowed value')
+        old = check_secrets.load_allow
+        check_secrets.load_allow = lambda: {check_secrets.sha(s)}
+        try:
+            self.assertEqual(check_secrets.main(['--base', 'HEAD~1']), 0)
+        finally:
+            check_secrets.load_allow = old
 
     def test_secret_and_lost_row_fail(self):
         open('notes.md', 'a').write(f'\nkey {FAKE_AWS_KEY}\n')

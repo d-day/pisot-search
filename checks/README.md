@@ -19,7 +19,9 @@ GitHub Actions runs them on every pull request and every push to `main`, alongsi
 
 This says what each check looks for, so you know why one failed.
 
-- **Secret scan:** lines added since the base.\
+- **Secret scan:** lines added since the base, and the text files inside every zip added or changed since then.\
+  It opens zips inside zips, and archives split into `name.zip.part001`, `.part002` pieces.\
+  A zip it cannot open, or one with a file over 64 MB, fails the check, because unscanned is not cleared.\
   It catches cloud keys, tokens, private keys, real-looking EC2 instance IDs, EBS snapshot and volume IDs, Oracle OCIDs, AWS account IDs in ARNs or bucket URLs, literal ntfy topics, and files such as `*.pem` or real `cluster/ops/clusters/*.env`.\
   Placeholders like `i-0123456789abcdef0` pass.
 - **Results ledger guard:** `muse-resume/pipeline/q_search_results.jsonl`.\
