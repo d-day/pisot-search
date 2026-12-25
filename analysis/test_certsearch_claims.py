@@ -518,6 +518,31 @@ class Merge(Fixture):
         self.assertEqual(rep['merge']['duplicates'], 2 * len(self.classes))       # a result and a certificate file per class
         self.assertEqual(rep['merge']['files'], 2 * len(self.classes))
 
+    def test_a_result_file_outside_cells_of_a_sweep_source_is_refused(self):
+        """The merge takes every result file under the source's folder, but the per-file count looks at cells/ only:
+        a file outside it would be merged without being counted."""
+        top, _ = self.source()
+        stray = 'root_t15_A0_L2_m0_c00_99_99.res.json'
+        put(os.path.join(top, 'extra', stray), dict(t=T, case=CASE, L=L, mask=MASK, cls=list(self.classes[0]), A1=99, err=None))
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('lie outside', text)
+        self.assertIn(stray, text)
+        self.assertFalse(os.path.exists(os.environ['STUB_CC_LOG']))
+
+    def test_a_certificate_file_outside_cells_is_refused_too(self):
+        top, _ = self.source()
+        put(os.path.join(top, 'sweep', 'extra', 'root_t15_A0_L2_m0_c00_99_99.jsonl'), '{"x": 1}\n')
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('lie outside', text)
+
+    def test_files_in_cells_and_other_files_beside_it_still_pass(self):
+        top, _ = self.source()
+        put(os.path.join(top, 'sweep', 'notes.txt'), 'x')
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 0, text)
+
     def test_a_later_level2_set_is_refused(self):
         top, _ = self.source()
         put(os.path.join(top, 'sweep', 'cells', '002-x', 'l2_set2', 'l2_t15_A0_L2_m0_c00_9.res.json'), {})

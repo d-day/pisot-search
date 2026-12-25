@@ -17,7 +17,8 @@ that any branch is closed.  This program does the rest, in this order (each step
             never copied back to S3 with the job's output.  The shard file of each job (out/sweep/shard.json) comes too.
   inventory sweep.certificate_inventory over each source on its own, before anything is merged: every result file must
             have exactly the certificate lines it promises (root: "leaves", l2: "records", a won fb_: at least one, a lost
-            fb_: none), and no certificate file may lack its result file.  Any problem in any source stops the run.  A
+            fb_: none), and no certificate file may lack its result file, and no such file may lie outside a sweep-layout
+            source's cells/ folder (the merge would take it uncounted).  Any problem in any source stops the run.  A
             source in a sweep's layout (cells/<cell>/root|l2|l2_set<k>) is counted as it is; a flat source (for example
             fin/results) is counted through a view of the files the merge takes.
   merge     one flat folder per t, DATA/flat/t<T>/, of symbolic links (hard links where links cannot be made; never
@@ -282,6 +283,14 @@ def source_inventory(source, folder, data):
     inv = sweep.certificate_inventory(top)
     if not inv['folders']:
         inv['problems'].append('source %s: no result or certificate file at all' % source['name'])
+    if cells and os.path.realpath(cells) != os.path.realpath(folder):
+        # the merge takes every file under folder, the count above looks at cells/ only: nothing may lie outside it
+        root = os.path.realpath(cells)
+        outside = [p for _n, p in source_files(folder)[0] if os.path.commonpath([os.path.realpath(p), root]) != root]
+        if outside:
+            inv['problems'].append('source %s: %d result or certificate files lie outside %s, where the per-file count does not look, '
+                                   'so the merge would take them uncounted (first: %s)' % (
+                                       source['name'], len(outside), cells, ', '.join(outside[:3])))
     return inv
 
 

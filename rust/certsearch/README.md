@@ -645,7 +645,8 @@ What it does, step by step (each prints `CLAIMS step NAME: ...`):
   `--source ID:PATH` takes another folder of a job's output, for example `certsearch-fin-1:fin/results`.\
   A local folder also works as a source (for tests).
 - `inventory`: `sweep.certificate_inventory` on each source on its own, before anything is merged.\
-  Every result file must hold exactly the certificate lines it promises, and no certificate file may lack its result file; any problem in any source stops the run.
+  Every result file must hold exactly the certificate lines it promises, and no certificate file may lack its result file; any problem in any source stops the run.\
+  A local source in a sweep's layout must also hold no result or certificate file outside its `cells/` folder, because the count does not look there and the merge would take such a file uncounted.
 - `merge`: one flat folder per t of links to every `root_`, `fb_` and `l2_` file.\
   Two different files with one name stop the run; claims, tables and logs of the sources are not taken.\
   `--first-wins` changes that: the first `--source` that holds a result file (or its certificate file) owns it, every file of that name in a later source is left out, and the report says which.\
