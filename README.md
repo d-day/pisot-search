@@ -631,6 +631,7 @@ These explain how the project is run and checked.
 | [`FABLE_REVIEW.md`](docs/FABLE_REVIEW.md) | Claims awaiting review |
 | [`CONTROL_SUMMARY.md`](docs/CONTROL_SUMMARY.md) | Operating procedures |
 | [`JOBS.md`](docs/JOBS.md) | Shared job list |
+| [`MODEL_ROUTING.md`](docs/MODEL_ROUTING.md) | Which model does which work |
 | [`ORACLE.md`](docs/ORACLE.md) | Oracle Cloud |
 | [`ORCHESTRATOR.md`](docs/ORCHESTRATOR.md) | Always-on watchdog |
 | [`TEST_RUNS.md`](docs/TEST_RUNS.md) | Test runs |
