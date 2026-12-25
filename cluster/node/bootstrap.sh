@@ -37,4 +37,7 @@ systemctl daemon-reload
 systemctl enable pisot-node >/dev/null
 touch /var/lib/pisot/.bootstrapped
 systemctl start pisot-node
+# Last of all, so a failed setup keeps cloud-init for the next boot: later boots skip it (AWS only,
+# PISOT_CLOUD_INIT_ONCE=0 opts out; cluster/node/cloud_init_once.sh). A failure here never fails setup.
+bash "$SRC/cluster/node/cloud_init_once.sh" || echo "cloud_init_once.sh failed; cloud-init stays on" >&2
 echo "pisot-node installed and started"
