@@ -479,10 +479,13 @@ handle_crash() {  # rc
   fi
 }
 
-# One "started" notice per boot and configuration, with the startup benchmark.
+# One "started" notice per boot and configuration, with the optional startup benchmark.
+NOTIFY_PID=""
+wait_notify() { [ -n "${NOTIFY_PID:-}" ] && wait "$NOTIFY_PID" 2>/dev/null || true; }
+trap 'wait_notify' EXIT
 startup_notice() {
   local _t_ntfy _t_bench _bench_on
-  _bench_on="${PISOT_STARTUP_BENCH:-1}"
+  _bench_on="${PISOT_STARTUP_BENCH:-0}"
   [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_STARTUP_BENCH:-}" ] && _bench_on="$PISOT_TEST_STARTUP_BENCH"
   [ -n "${PISOT_NTFY_TOPIC:-}" ] || { startup_log notify_started "$(_now_ms)" off; return 0; }
   local key bench=""
@@ -490,7 +493,7 @@ startup_notice() {
   [ "$(cat "$DATA/started_notified" 2>/dev/null)" = "$key" ] && { startup_log notify_started "$(_now_ms)" cached; return 0; }
   echo "$key" > "$DATA/started_notified"
   _t_bench="$(_now_ms)"
-  if [ "$_bench_on" = 1 ] && [ -x "$PIPE/enum_q" ]; then
+  if [ "$_bench_on" = 1 ] && [ "$(basename "$WORKER")" = worker.py ] && [ -x "$PIPE/enum_q" ]; then
     # Only the measured speed is reported; the bench's own time and cost guesses
     # assume this node does every cell alone, so they are left out.
     bench=$(timeout 180 python3 -u "$SRC/cluster/startup_bench.py" --workers "$WORKERS" \
@@ -502,8 +505,9 @@ startup_notice() {
   _t_ntfy="$(_now_ms)"
   notify started commit="$COMMIT" mode="$MODE" tmin="${PISOT_T_MIN:-1}" tmax="${PISOT_T_MAX:-0}" \
     workers="$WORKERS" machine="${PISOT_MACHINE_TYPE:-}" rate="${PISOT_HOURLY_USD:-}" \
-    budget="${PISOT_BUDGET_USD:-}" data="$DATA" bench="$bench"
-  startup_log notify_started "$_t_ntfy" sent
+    budget="${PISOT_BUDGET_USD:-}" data="$DATA" bench="$bench" &
+  NOTIFY_PID=$!
+  startup_log notify_started "$_t_ntfy" queued
 }
 
 if [ -n "$POST_FAIL" ]; then

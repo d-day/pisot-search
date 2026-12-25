@@ -58,7 +58,7 @@ def test_expand_rows_come_from_the_feed_only():
     assert closed['orch']['cls'] == ['live'], closed['orch']
     assert not closed['orch']['nodesShown'] and closed['orch']['expandAria'] == 'false'
     assert closed['orch']['expandText'] == 'Nodes ▾' and not closed['orch']['expandDisabled']
-    assert closed['orch']['html'].startswith('<span class="dot live beat" style="--beat-delay:-0ms"></span> <b>2/6 up</b> · '), closed['orch']['html']
+    assert closed['orch']['html'].startswith('<span class="dot live beat" style="--beat-delay:-0ms"></span> <b>2/6 up</b> <span class="orch-parked">· '), closed['orch']['html']
     assert '>3 parked</span>' in closed['orch']['html'], closed['orch']['html']
     for gone in ('oci-free-a1', 'watchdog', 'last check', 'spend', '$'):
         assert gone not in closed['orch']['html'], (gone, closed['orch']['html'])
@@ -219,9 +219,9 @@ def test_a_pulse_does_not_hide_a_stuck_check_loop():
     print('[ok] a pulsing watchdog with a stuck check loop shows stale and says how long')
 
 
-def test_cpu_sparkline_stands_in_for_the_parked_words():
-    """Once the watchdog reports its machine's CPU the bar draws a small line instead of '3 parked'; the count
-    moves to the line's tooltip. Without CPU data (an older watchdog, or no /proc/stat) the words stay."""
+def test_cpu_sparkline_sits_beside_the_parked_words():
+    """Once the watchdog reports its machine's CPU the bar draws a small line, and '3 parked' stays beside it on
+    desktop (a phone hides the words by CSS and the tooltip names them). Without CPU data there is only the words."""
     hist = [2.0, 3.5, 2.5, 40.0, 12.0, 3.0] * 10
     with_cpu = _orch(cpu_pct=3.0, cpu_hist=hist, cpu_hist_ms=NOW - 1000, cpu_step_sec=1.0)
     plain, drawn, hidden_again = tr.render(
@@ -234,11 +234,15 @@ def test_cpu_sparkline_stands_in_for_the_parked_words():
     assert not drawn['orch']['sparkHidden'], 'the line is shown'
     svg = drawn['orch']['spark']
     assert svg.startswith('<svg ') and svg.count('<polyline') == 1, svg
-    assert 'parked' not in drawn['orch']['html'], drawn['orch']['html']
+    html = drawn['orch']['html']
+    assert '>3 parked</span>' in html and html.index('2/6 up') < html.index('3 parked'), 'the words stay beside the line: ' + html
+    assert '<span class="orch-parked">' in html, 'wrapped so a phone can hide them'
+    with open(os.path.join(tr.REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
+        assert '@media(max-width:640px){.orch-parked{display:none}}' in f.read(), 'phones hide the words'
     assert '<b>2/6 up</b>' in drawn['orch']['html'], 'nodes up still leads the bar'
     tip = svg.split('<title>')[1].split('</title>')[0]
     assert 'Orchestrator CPU 3%' in tip and 'scale 0–40%' in tip, tip
-    assert '3 parked: gcs-cent1, aws-east1, oci-e5-ad1' in tip, 'what the bar no longer prints is in the tooltip: ' + tip
+    assert '3 parked: gcs-cent1, aws-east1, oci-e5-ad1' in tip, 'the tooltip names them too: ' + tip
     pts = svg.split('points="')[1].split('"')[0].split()
     assert len(pts) == 60, len(pts)
     xs = [float(p.split(',')[0]) for p in pts]
@@ -248,7 +252,7 @@ def test_cpu_sparkline_stands_in_for_the_parked_words():
     assert min(ys) == 1.5 and max(ys) > 13.0, (min(ys), max(ys))
 
     assert hidden_again['orch']['sparkHidden'], 'no feed: no line'
-    print('[ok] CPU sparkline replaces "N parked" when the watchdog reports CPU; the words stay without it')
+    print('[ok] the CPU line sits beside "N parked" (phones hide the words); without CPU data only the words show')
 
 
 def test_the_cpu_line_holds_still_under_the_mouse_so_its_tooltip_can_be_read():
@@ -280,6 +284,6 @@ if __name__ == '__main__':
     test_states()
     test_the_heartbeat_sits_in_the_bar_and_nodes_is_its_one_button()
     test_a_pulse_does_not_hide_a_stuck_check_loop()
-    test_cpu_sparkline_stands_in_for_the_parked_words()
+    test_cpu_sparkline_sits_beside_the_parked_words()
     test_the_cpu_line_holds_still_under_the_mouse_so_its_tooltip_can_be_read()
     print('all orchestrator bar checks passed')
