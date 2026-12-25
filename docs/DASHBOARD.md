@@ -104,7 +104,8 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
   That covers the corner dot on each provider pill, each node chip in a provider box and the orchestrator bar's dot.\
   A stale or offline dot stays still. `analysis/test_dashboard_beats.py` checks it.
 * **Nodes:** opens a list under the header with one row per node the orchestrator lists.\
-  A row shows the node's provider and state and, from its own feed when it has one, its CPU, cost per hour and current task, then its spend and why it is parked.\
+  A row shows the node's provider and state, then its spend and why it is parked.\
+  When the node has a feed, the row also shows its CPU, cost per hour and current task.\
   The parked reason is short (`stop.sh`, `self: budget cap`); hover it for the marker's full text.\
   The rows share one grid, so each column is only as wide as its widest entry; on a narrow card the cells wrap instead.\
   There are no buttons in the rows.
