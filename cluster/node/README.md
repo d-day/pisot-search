@@ -133,8 +133,8 @@ Tests: `python3 -m unittest cluster/node/test_update.py -v` (Linux/WSL).
 With this setting on, a node talks to S3 from inside the running program.\
 Without it, every work-queue call starts the `aws` command, which took about half a second before any network time where it was measured.
 
-It is off by default.\
-Turn it on with `PISOT_AWS_LIB=1` in `node.env`, then restart the node.
+It is on by default.\
+Turn it off with `PISOT_AWS_LIB=0` in `node.env`, then restart the node.
 
 * **Same on every node:** `run.sh` calls `aws_lib.py` at each start.\
   New nodes and nodes that are already deployed both get the library that way, without root and without a redeploy.
