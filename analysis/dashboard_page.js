@@ -51,7 +51,7 @@ const document = { hidden: true, body: Object.assign(el('body'), { getBoundingCl
 const fetchLog = [];  // every URL the page fetched, per step
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, withPulse, fmtShort, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, withPulse, fmtShort, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate,
   async url => { fetchLog.push(String(url)); return { ok: false }; },
@@ -64,6 +64,7 @@ for (const step of steps) {
   for (const k of ['Gcp', 'Aws', 'Ora', 'Orb', 'Local']) el('dot' + k).classList.remove('beat');  // a redraw clears it, as setting className does
   for (const k of Object.keys(stored)) delete stored[k];  // stored: this step's writes only
   page.setTestNotes(step.notes);
+  if ('billed' in step) page.setBilledData(step.billed);
   page.setProposedExclusions(!!step.proposed, false);  // the toggle's state before this render, off unless asked
   for (const k of step.saved || []) page.disabledProviders.add(k);  // off from an earlier visit
   for (const k of step.disable || []) page.setUserSwitch(k, false);  // as the switch's change handler does
@@ -133,6 +134,8 @@ for (const step of steps) {
         k === 'NodesRow' ? el(p + k).innerHTML : el(p + k).textContent]).concat(
       [['idleShown', !el(p + 'Idle').classList.contains('hidden')], ['offline', el('card' + p[0].toUpperCase() + p.slice(1)).classList.contains('offline')]]))])),
     orch: { html: el('orchState').innerHTML, title: el('orchBar').title,
+      billedPill: { cls: el('pillBilled').className, dot: el('dotBilled').className,
+        title: el('pillBilled').title, sr: el('statusBilled').textContent },
       spark: el('orchSpark').innerHTML, sparkHidden: el('orchSpark').classList.contains('hidden'),
       cls: ['live', 'stale', 'alert'].filter(c => el('orchBar').classList.contains(c)),
       nodes: el('orchNodes').innerHTML, nodesShown: !el('orchNodes').classList.contains('hidden'),
