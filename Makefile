@@ -34,6 +34,7 @@ test-cluster:
 	$(PYTHON) -m unittest cluster.test_work_list_s3 -v
 	$(PYTHON) -m unittest cluster.test_audit_cell -v
 	$(PYTHON) -m unittest cluster.test_dynamo_latency -v
+	$(PYTHON) -m unittest cluster.test_dynamo_soak -v
 	$(PYTHON) -m unittest cluster.node.test_strays -v
 	$(PYTHON) -m unittest cluster.node.test_update -v
 	$(PYTHON) -m unittest cluster.node.test_notices -v
