@@ -50,8 +50,10 @@ Known limit: the marker is a file in <out>.  If the node is lost and another nod
 before <out> was copied to S3, the new node starts with an empty <out>, sees no marker and writes
 the plan again (up to twice the units).  Run it under supervision, with the caps.
 
-A write whose reply is lost, or whose botocore resend found our own item, may have landed.  It
-stays counted against `--max-units`, and the result reports it as `uncertain_units` and
+Every attempt is counted against `--max-units` and none is given back, even one the table throttled:
+the client may have sent it more than once and an earlier send may have landed.  So the cap holds,
+and `total_units` (landed, reply seen) can be well under what the table charged.  A write whose
+reply was lost, or whose resend found our own item, is reported as `uncertain_units` and
 `total_units_at_most`; `ok` is then false.
 
 In the result, a rate stage has `tail_units_per_s` (its last 120 s, the best figure for the
@@ -95,10 +97,12 @@ class Budget:
         self.lock = threading.Lock()
         self.halt = threading.Event()
         self.reason = None
+        self.signalled = None        # set by a signal handler: a plain write, see install_signals
+        self.finished = False        # the run is over: the signal watcher can end
 
     def stop(self, reason):
-        """Ends the run.  Takes no lock of its own, because a signal handler calls it
-        (Event.set only holds a lock for an instant, inside this class's own code)."""
+        """Ends the run.  Never call it from a signal handler: Event.set takes a lock that
+        the interrupted thread may already hold."""
         if not self.halt.is_set():
             self.reason = reason
             self.halt.set()
@@ -113,7 +117,10 @@ class Budget:
         return self.reason if self.halt.is_set() else None
 
     def reserve(self, units):
-        """True when one more write of `units` may go ahead (and counts it)."""
+        """True when one more write of `units` may go ahead (and counts it).  Every
+        attempt is counted and none is given back, even one the table throttled: the
+        client may have sent it more than once, an earlier send may have landed, and a
+        failed conditional write costs units too.  Counting them all keeps the cap."""
         if self.check():
             return False
         with self.lock:
@@ -123,11 +130,6 @@ class Budget:
         if over:
             self.stop(f'--max-units {self.max_units} reached')
         return not over
-
-    def refund(self, units):
-        """A reserved write that the table did not take."""
-        with self.lock:
-            self.used -= units
 
 
 def clock_info(run_cmd=subprocess.run):
@@ -270,12 +272,12 @@ def run_burst(store, run, n, item_kb, workers, first, clock, sleep, budget):
         for pos, i in enumerate(mine):
             body = make_body(store, run, i, item_kb)
             u = units_of(store, run, i, body)
-            if not budget.reserve(u):
-                with lock:
-                    skipped[0] += len(mine) - pos
-                return
             tries = 0
             while True:
+                if not budget.reserve(u):             # EVERY attempt is paid for from the budget
+                    with lock:
+                        skipped[0] += len(mine) - pos
+                    return
                 t0 = clock()
                 try:
                     out = store.put_if_absent(item_name(run, i), body)
@@ -284,18 +286,11 @@ def run_burst(store, run, n, item_kb, workers, first, clock, sleep, budget):
                         errors.append(repr(exc))
                     return
                 w.add(u, clock() - t0, out)
-                if out == 'conflict' and budget.check():
-                    budget.refund(u)                  # the budget ended while this one was held up
-                    with lock:
-                        skipped[0] += len(mine) - pos
-                    return
                 if out == 'conflict' and tries < 50:
                     tries += 1
                     sleep(min(2.0, 0.05 * tries))
                     continue
-                if out == 'conflict':
-                    budget.refund(u)                  # throttled for good: nothing was written
-                with lock:                            # (an 'unknown' or 'exists' may have landed: it stays spent)
+                with lock:
                     outcomes.append(out)
                 break
     ts = [threading.Thread(target=work, args=(k,)) for k in range(workers)]
@@ -376,7 +371,6 @@ def run_rate(store, run, rate, seconds, item_kb, workers, first, clock, sleep, w
             with swap:
                 cur[0].add(u, clock() - t0, out)
             if out == 'conflict':
-                budget.refund(u)                      # nothing written; 'unknown' and 'exists' stay spent
                 sleep(0.1)
     ts = [threading.Thread(target=work) for _ in range(workers)]
     cur[0] = Window(clock() - t_start)
@@ -509,7 +503,10 @@ def write_json(path, obj):
 
 
 def install_signals(budget):
-    """SIGTERM and SIGINT end the run early, with a result.  Returns what to put back."""
+    """SIGTERM and SIGINT end the run early, with a result.  Returns what to put back.
+    The handler only writes a plain attribute: it must not take a lock (Event.set does),
+    because it can run inside a thread that already holds it.  A small daemon thread
+    sees the attribute within 0.1 s and calls budget.stop() in the ordinary way."""
     old = []
     if threading.current_thread() is not threading.main_thread():
         return old
@@ -518,10 +515,19 @@ def install_signals(budget):
         if sig is None:
             continue
         try:
-            prev = signal.signal(sig, lambda s, f, n=name: budget.stop(f'{n} received, the run ended early'))
+            prev = signal.signal(sig, lambda s, f, n=name: setattr(
+                budget, 'signalled', f'{n} received, the run ended early'))
         except (ValueError, OSError):
             continue
         old.append((sig, prev))
+    if old:
+        def watch():
+            while not budget.finished and not budget.halt.is_set():
+                if budget.signalled:
+                    budget.stop(budget.signalled)
+                    return
+                time.sleep(0.1)
+        threading.Thread(target=watch, daemon=True).start()
     return old
 
 
@@ -623,6 +629,7 @@ def main(argv=None):
             print(f'error: cannot write the result: {exc!r}', file=sys.stderr)
             return 1
     finally:
+        budget.finished = True
         for sig, prev in old_handlers:
             signal.signal(sig, prev)
     print(f'done: {res["total_units"]} units in {res["total_seconds"]} s; ok={res["ok"]}; '

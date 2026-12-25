@@ -229,6 +229,29 @@ class Limits(unittest.TestCase):
             self.assertEqual(res['total_units_at_most'], fake.charged, plan)
             self.assertFalse(res['ok'], plan)                        # not a clean run
 
+    def test_a_write_that_landed_but_was_reported_throttled_still_counts(self):
+        """The client resends; the first send lands, its reply is lost, the resends are
+        throttled, and the store says 'conflict' for a write that is in the table."""
+        class LandsThenConflict:
+            counters = {}
+
+            def __init__(self):
+                self.lock, self.charged, self.n = threading.Lock(), 0, 0
+
+            def _key(self, name):
+                return ('pieces/soak', 'out/x')
+
+            def put_if_absent(self, name, body):
+                with self.lock:
+                    self.n += 1
+                    self.charged += 2                                           # every call costs 2 units, every call lands
+                    return 'conflict' if self.n % 3 == 0 else 'written'
+        for plan in ('burst:200', 'rate:5000:3'):
+            fake = LandsThenConflict()
+            res = ds.run_plan(fake, 'r1', ds.parse_plan(plan), 2, 4, 50, 30, 0.2)
+            self.assertLessEqual(fake.charged, 50, plan)                  # the cap holds although a third of the replies lie
+            self.assertIn('--max-units', res['stopped'], plan)
+
     def test_a_failing_progress_file_stops_the_writers(self):
         fake = UnitTable(rate=10 ** 6, burst=10 ** 6)
         st, _ = store(fake, namespace='soak/r1')
@@ -290,6 +313,26 @@ class Limits(unittest.TestCase):
             self.assertIn('SIGTERM', res['stopped'])
             self.assertLess(res['total_seconds'], 10)                     # not the 30 s asked for
 
+    def test_the_signal_handler_takes_no_lock(self):
+        budget = ds.Budget(10 ** 9, 60, time.monotonic)
+        old = ds.install_signals(budget)
+        try:
+            handler = signal.getsignal(signal.SIGTERM)
+            with budget.halt._cond:                                  # the interrupted thread already holds Event's lock
+                th = threading.Thread(target=handler, args=(signal.SIGTERM, None))
+                th.start()
+                th.join(2)
+                self.assertFalse(th.is_alive())                      # a handler that called halt.set() would wait here for ever
+            deadline = time.monotonic() + 3
+            while not budget.halt.is_set() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(budget.halt.is_set())                    # and the watcher still ends the run
+            self.assertIn('SIGTERM', budget.reason)
+        finally:
+            budget.finished = True
+            for sig, prev in old:
+                signal.signal(sig, prev)
+
     def test_budget_never_hands_out_more_than_its_units(self):
         b = ds.Budget(100, 60, time.monotonic)
         got = []
@@ -306,8 +349,7 @@ class Limits(unittest.TestCase):
         self.assertIn('--max-units', b.reason)
         b2 = ds.Budget(10, 60, time.monotonic)
         self.assertTrue(b2.reserve(10))
-        b2.refund(10)
-        self.assertTrue(b2.reserve(10))                                   # a refused write gives its units back
+        self.assertFalse(b2.reserve(1))                                   # nothing is given back: a throttled try is spent too
 
     def test_nothing_is_ever_deleted(self):
         fake = UnitTable(rate=10 ** 6, burst=10 ** 6)
