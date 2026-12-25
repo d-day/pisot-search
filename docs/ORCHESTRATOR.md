@@ -148,6 +148,21 @@ python3 cluster/orchestrator/keepalive.py run --submit    # queue it
   3. The micro taking jobs (`PISOT_JOBS` in its `node.env`), changed only while the node is drained.
   4. A timer that runs `run --submit` now and then.
 
+## Daily billed cost sync (optional)
+
+`setup.sh` also installs `pisot-billed-sync.service` and `pisot-billed-sync.timer` to run [billed_sync.sh](../cluster/ops/billed_sync.sh) once a day at 12:00 UTC ([BILLED_COST.md](BILLED_COST.md)).\
+The timer runs as a separate oneshot job with `Nice=10` so it never blocks `watchdog.py`.\
+It stays disabled until `~/.config/pisot/billed.env` exists without `CHANGE-ME`.
+
+Before enabling it on the orchestrator, grant these extra read/publish permissions:
+
+* **AWS:** add `ce:GetCostAndUsage` (resource `*`) and `s3:PutObject` on `arn:aws:s3:::BUCKET/status_billed.json`.\
+  `s3:GetObject` on `status_*.json` is already covered.
+* **Oracle:** add `Allow dynamic-group pisot-orchestrator to read usage-data in tenancy`, and set `OCI_AUTH=instance_principal` in `billed.env`.\
+  `cost.py sync` forwards `OCI_AUTH` (or `--oci-auth`) to `oci --auth`.
+* **Google:** ensure the orchestrator's GCP identity has `roles/bigquery.jobUser` on the project and `roles/bigquery.dataViewer` on the billing export dataset.
+* **Cutover:** disable the laptop's scheduled task ("Pisot billed sync") once the timer publishes cleanly so Cost Explorer is only called once a day.
+
 ## Tests
 
 Its rules can be tested without any cloud account.
