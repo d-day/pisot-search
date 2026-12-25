@@ -182,7 +182,7 @@
   /* Widths are for the worst case: name oci-free-a1, tag ORA-SMALL, state "pending · watch-only", CPU "100% of 128c",
      cost "$12.34/h", spent "$100.00 spent". Two grids, by the card's width:
      740px and up: six columns, with the parked reason on a second line under the state, facts and spent;
-     940px and up: seven columns, the parked reason in its own column on the same line. */
+     900px and up: seven columns, the parked reason in its own column on the same line (it is short: "stop.sh"). */
   @container (min-width:740px){
     .orch-node-row{display:grid;gap:0 10px;grid-template-columns:7.5em 7em 11.5em minmax(16em,1fr) 7em 5.5em}
     .orch-node-row .orch-name{min-width:0;grid-area:1/1}
@@ -195,9 +195,9 @@
     .orch-node-row .orch-why:empty{display:none}
     .orch-node-row .orch-act{margin-left:0;justify-self:end;grid-area:1/6}
   }
-  @container (min-width:940px){
-    .orch-node-row{grid-template-columns:8em 7em 12em minmax(23em,1.2fr) 8em minmax(0,1fr) 6em}
-    .orch-node-row .orch-facts{grid-template-columns:10em 4.5em minmax(0,1fr)}
+  @container (min-width:900px){
+    .orch-node-row{grid-template-columns:7.5em 7em 11.5em minmax(22em,1.2fr) 7em minmax(0,1fr) 5.5em}
+    .orch-node-row .orch-facts{grid-template-columns:9.5em 4.5em minmax(0,1fr)}
     .orch-node-row .orch-why{grid-area:1/6}
     .orch-node-row .orch-why:empty{display:block}
     .orch-node-row .orch-act{grid-area:1/7}
@@ -3447,8 +3447,18 @@ function orchProviderKey(n) {
   const key = PROVIDER_ALIASES[k] || k;
   return key === 'ora' && /^oci-big-/.test(String(n.name || '')) ? 'orb' : key;
 }
+// The parked marker's reason, shortened to fit a row (the tooltip keeps the full text). People's scripts write
+// "stopped by stop.sh" or "stopped by test.sh end"; a node that powered itself off writes "powered itself off: <why>"
+// (cluster/ops/lib.sh park_node, cluster/node/run.sh park_self). Anything else is shown as written.
+function orchHoldShort(hold) {
+  const h = String(hold || '');
+  let m = /^stopped by (.+)$/.exec(h);
+  if (m) return m[1];
+  m = /^powered itself off: (.+)$/.exec(h);
+  return m ? `self: ${m[1]}` : h;
+}
 // One row of the Nodes list: name, provider, state, then from the node's own feed (when it has one) its CPU,
-// cost per hour and what it is working on, then why it is parked and the start command where one runs.
+// cost per hour and what it is working on, then what it has spent and why it is parked.
 function orchNodeRow(n, d) {
   const key = orchProviderKey(n);
   const known = PROVIDERS.some(p => p.key === key);
@@ -3487,7 +3497,7 @@ function orchNodeRow(n, d) {
     `<span class="orch-state"><span class="dot ${stateCls}"></span> ${orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
     `<span class="orch-facts">${slotCpu || '<span></span>'}${slotHourly || '<span></span>'}${slotTask || '<span></span>'}</span>` +
     `<span class="orch-spent">${spent}</span>` +
-    `<span class="orch-why">${n.hold ? `parked: ${orchEsc(n.hold)}` : ''}</span>` +
+    `<span class="orch-why"${n.hold ? ` title="${orchEsc(n.hold)}"` : ''}>${n.hold ? `parked: ${orchEsc(orchHoldShort(n.hold))}` : ''}</span>` +
     `<span class="orch-act">${jump}</span>` +
     `</div>`;
 }
