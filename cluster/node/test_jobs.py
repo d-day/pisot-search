@@ -853,6 +853,24 @@ class Nodes(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.results('sent'), 'report.md')))
         self.assertIn('does not copy its results', self.job('results', 'plain').stderr)
 
+    def test_the_copy_has_the_part_of_worker_log_written_while_the_job_ran(self):
+        log = os.path.join(self.t, 'data', 'n1', 'worker.log')
+        os.makedirs(os.path.dirname(log))
+        with open(log, 'w') as f:
+            f.write('LINE FROM AN EARLIER JOB\n')
+        self.ok('start', 'sent', '--t', '9', '--copy-results')
+        self.node()
+        self.until('n1 sent started')
+        with open(log, 'a') as f:
+            f.write('LINE FROM THIS JOB\n')
+        self.write('end.sent', '0')
+        self.state('sent', 'done')
+        with open(os.path.join(self.results('sent'), 'worker_excerpt.log')) as f:
+            text = f.read()
+        self.assertIn('LINE FROM THIS JOB', text)
+        self.assertNotIn('EARLIER JOB', text)
+        self.assertIn('n1 worker.log', text.splitlines()[0])
+
     def test_a_copy_that_fails_does_not_hold_up_the_job(self):
         self.stub_checkers()
         self.ok('start', 'crt', '--certs', '~/certs', '--node', 'n1', *self.ABOUT)

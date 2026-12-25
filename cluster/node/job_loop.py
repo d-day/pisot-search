@@ -47,6 +47,8 @@ COPY_SEC = 600              # how long one copy of a run folder may take ...
 COPY_STOP_SEC = 25          # ... and once the node itself was asked to stop
 # Not copied with a run folder: code, builds and checkpoints are large and are not results.
 NOT_COPIED = ('code/*', 'bin/*', 'ckpt/*', 'pylib/*', 'out/*', '*.tmp')
+LOG_EXCERPT = 'worker_excerpt.log'   # what worker.log gained while this node ran the job
+LOG_EXCERPT_BYTES = 4_000_000       # the end of it, when it is longer
 GB = 1 << 30
 DISK_SAMPLE_SEC = 10        # how often the data disk is looked at, so a short peak is not missed
 DISK_KEEP = 30              # growth is remembered for this many jobs
@@ -148,6 +150,7 @@ class Loop:
         except (OSError, ValueError, AttributeError, TypeError, KeyError):
             self.spent = {}         # job id -> {"started_ts", "usd"}, jobs with a budget only
         self.not_copied = set()     # jobs whose run folder could not be copied to S3
+        self.log_from = {}          # job id -> size of worker.log when this process first started it
         self.sd = foreign_watch.Systemd()
         # Programs this node was asked to watch, kept on disk: a node that starts while the
         # list cannot be read must not power off under one.
@@ -329,12 +332,42 @@ class Loop:
     def run_dir(self, job):
         return os.path.join(self.data, 'speculative', job['id'])
 
+    def note_log_start(self, jid):
+        """Remember how long worker.log is, so the copy can include only this job's part of it."""
+        try:
+            self.log_from.setdefault(jid, os.path.getsize(os.path.join(self.data, 'worker.log')))
+        except OSError:
+            pass
+
+    def write_log_excerpt(self, job, src):
+        """Put what worker.log gained since this process started the job into the run folder, so
+        the copy has the worker's own lines (such as the S3 call counts printed when it ends).
+        worker.log is shared by every job on the node, so only the part since the start is
+        taken, and only its last LOG_EXCERPT_BYTES. A failure here only leaves the excerpt out."""
+        start = self.log_from.get(job['id'])
+        if start is None:
+            return
+        path, final = os.path.join(self.data, 'worker.log'), os.path.join(src, LOG_EXCERPT)
+        try:
+            size = os.path.getsize(path)
+            start = 0 if size < start else start        # the log was cut or replaced
+            begin = max(start, size - LOG_EXCERPT_BYTES)
+            with open(path, 'rb') as f, open(final + '.tmp', 'wb') as out:
+                out.write(f'# {self.node} worker.log, bytes {begin} to {size}; '
+                          f'{"the start of it was cut" if begin > start else "all of it since this node started the job"}\n'.encode())
+                f.seek(begin)
+                shutil.copyfileobj(f, out)
+            os.replace(final + '.tmp', final)
+        except OSError as e:
+            log(f'{job["id"]}: could not write {LOG_EXCERPT}: {e}')
+
     def copy_results(self, job):
         """Copy the job's run folder to S3, so its report can be read with this machine off.
         A copy that fails is reported (`job.py list`) and never holds up the job."""
         src = self.run_dir(job)
         if job['proof'] or not J.copies_results(job) or not os.path.isdir(src):
             return
+        self.write_log_excerpt(job, src)
         jid, dest = job['id'], f'{J.results_of(self.store.uri, job["id"])}/{self.node}'
         cmd = ['aws', 's3', 'sync', src, dest, '--only-show-errors', '--no-progress']
         for pattern in NOT_COPIED:
@@ -393,6 +426,7 @@ class Loop:
         self.job, self.asked, self.passed_on = job, False, False
         if job is not None:
             jid = job['id']
+            self.note_log_start(jid)
             if jid in self.ran_jobs:
                 self.ran_jobs.remove(jid)
             self.ran_jobs.append(jid)
