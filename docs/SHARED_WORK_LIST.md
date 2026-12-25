@@ -843,7 +843,9 @@ Each question has my recommendation first.
     Without `s3:ListBucket`, S3 answers 403 for a missing key, and the audit cannot tell missing from not allowed.\
     Put the job or run namespace in the prefix you pass (for example `<job output>/<run id>`), so two runs never share keys; the list id and item id are already in the key.\
     Decided by the user on 2026-12-25: agreed as the design (put, get and list on one results prefix, no delete).\
-    No AWS change has been made; the IAM change needs its own approval.
+    No AWS change has been made; the IAM change needs its own approval.\
+    Finding of 2026-12-25: the node identities (role `pisot-s3-status-role`, users `pisot-gcs-queue` and `pisot-oci-node`) already may put, get, list and delete under `queue/*`, so a prefix under `queue/` works without an AWS change but cannot be made delete-proof.\
+    The user chose on 2026-12-25 to defer the AWS change until the runner is wired in; then a new inline policy for `work-results/*` (put, get, list, no delete) comes as its own approval card.
 
 ## How this relates to Plan B
 
