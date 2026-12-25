@@ -16,7 +16,7 @@ echo "aws \$*" >> "$LOG"
 st() { cat "$T/state"; }
 case "\$*" in
   *"s3 cp - "*) cat > "$T/parked_body" ;;
-  *"s3 cp s3://"*"/up/"*) cat "$T/up_body" 2>/dev/null || exit 1 ;;
+  *"s3 cp s3://"*"/queue/up/"*) cat "$T/up_body" 2>/dev/null || exit 1 ;;
   *"get-parameter"*) echo ami-test ;;
   *"describe-spot-price-history"*) echo "0.40 us-east-1a" ;;
   *"run-instances"*) echo running > "$T/state"; echo i-test ;;
@@ -609,11 +609,11 @@ now_s() { date -u +%s; }
 up_json() { printf '{"cluster":"t-aws","boot_id":"%s","up_ts":%s,"commit":"%s"}\n' "$1" "$2" "$3" > "$T/up_body"; }
 rm -f "$T/up_body"
 echo stopped > "$T/state"; reset; out="$(ops start.sh t-aws)"
-check "default start still confirms over ssh"        bash -c "grep -q '^ssh ' '$LOG' && ! grep -q 'up/t-aws.json' '$LOG'"
+check "default start still confirms over ssh"        bash -c "grep -q '^ssh ' '$LOG' && ! grep -q 'queue/up/t-aws.json' '$LOG'"
 up_json bootfresh1234 "$(( $(now_s) + 3 ))" fresh77
 echo stopped > "$T/state"; reset; out="$(START_WAIT=node ops start.sh t-aws)"
 check "node signal: start succeeds"                  grep -q 't-aws: working (node signal: commit fresh77, boot bootfres)' <<<"$out"
-check "node signal: reads the up object"             logged 'aws s3 cp s3://bucket/up/t-aws.json -'
+check "node signal: reads the up object"             logged 'aws s3 cp s3://bucket/queue/up/t-aws.json -'
 check "node signal: no ssh call at all"              not_logged '^ssh '
 check "node signal: no journalctl call"              not_logged 'journalctl'
 up_json bootold0000 "$(( $(now_s) - 3600 ))" old1234

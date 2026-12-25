@@ -256,9 +256,11 @@ fi
 
 COMMIT=$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null)
 
-# Tell the laptop this boot is up: one tiny object, s3://<bucket>/up/<node>.json, written
+# Tell the laptop this boot is up: one tiny object, s3://<bucket>/queue/up/<node>.json, written
 # once per boot, in the background, best effort (like park_self). ops/start.sh with
 # START_WAIT=node reads it instead of probing over SSH. PISOT_UP_MARKER=0 turns it off.
+# It lives under queue/ because node roles may write only status_*.json (public), queue/*,
+# shadow/* and cost/*; an up/ key was refused on aws-west2 (2026-12-25).
 up_marker() {
   [ "${PISOT_UP_MARKER:-1}" = 0 ] && return 0
   case "${PISOT_STATUS_S3_URI:-}" in s3://*) ;; *) return 0 ;; esac
@@ -266,8 +268,9 @@ up_marker() {
   boot="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo noboot)"
   [ "$(cat "$DATA/up_marked" 2>/dev/null)" = "$boot" ] && { startup_log up_marker "$(_now_ms)" cached; return 0; }
   ( printf '{"cluster":"%s","boot_id":"%s","up_ts":%s,"commit":"%s"}\n' "$NAME" "$boot" "$(date -u +%s)" "$COMMIT" \
-      | timeout 10 aws s3 cp - "s3://$b/up/$NAME.json" --content-type application/json --only-show-errors >/dev/null 2>&1 \
-      && echo "$boot" > "$DATA/up_marked" ) &
+      | timeout 10 aws s3 cp - "s3://$b/queue/up/$NAME.json" --content-type application/json --only-show-errors >/dev/null 2>&1 \
+      && echo "$boot" > "$DATA/up_marked" \
+      || log "up marker not written (S3 refused it or timed out); START_WAIT=node falls back to SSH" ) &
   startup_log up_marker "$(_now_ms)" queued
 }
 up_marker

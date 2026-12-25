@@ -128,6 +128,7 @@
   .mbox { background:var(--card2); border:1px solid var(--border2); border-left:5px solid var(--mc,var(--accent)); border-radius:10px; padding:6px 14px 8px; margin-bottom:7px; }
   .mtop { display:flex; flex-wrap:wrap; gap:6px 22px; align-items:center; justify-content:space-between; }
   .mbot { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:flex-end; justify-content:space-between; border-top:1px solid var(--border); margin-top:6px; padding-top:6px; }
+  .dexc.got.weak { opacity:.5; }
   .mbtns { display:flex; gap:6px; flex:none; }
   .mbtns .btn { padding:4px 11px; }
   .mcount { display:flex; flex-direction:column; }
@@ -316,8 +317,9 @@ const quadInfo = (evs, t, q, L) => {
 const MODELS = {
   astra: { name: 'ASTRA', color: '#2dd4bf' },
   fable: { name: 'Fable', color: '#a3e635' },
-  early: { name: 'Early script', color: '#fb7185' },
+  early: { name: 'Early script', color: '#fb7185', weak: true },   // unproven, and proofs also cover every square it closed: drawn faint
 };
+const gridColor = m => MODELS[m].weak ? 'rgba(251,113,133,.32)' : MODELS[m].color;
 const WHO = {
   'range-d37':    { m: null,    by: 'Set by the project, not found by a model' },   // a scope rule, not a find: left out of steps 5 and 6
   'l1-unique':    { m: 'astra', by: 'ASTRA' },
@@ -435,7 +437,7 @@ function setRowText(fn) { for (const t of Ts) $('rp' + t).innerHTML = fn ? (fn(t
 // ---- small helpers ----
 const dot = c => `<span class="sw" style="background:${c}"></span>`;
 const chip = s => `<span class="chip" style="color:${ST[s].color};border-color:${ST[s].color}">${ST[s].label}</span>`;
-const mchip = m => `<span class="mchip" style="background:${MODELS[m].color}">${MODELS[m].name}</span>`;
+const mchip = m => `<span class="mchip" style="background:${MODELS[m].color}${MODELS[m].weak ? ';opacity:.55' : ''}">${MODELS[m].name}</span>`;
 
 // ---- timers ----
 let timers = [], raf = 0;
@@ -451,6 +453,7 @@ const WHY_EXAMPLES = [   // name, polynomial, big root; the build test checks ea
 function whyText() {
   return `<h2>Why study Pisot numbers?</h2>` +
     P('The golden ratio, 1.618…, is a <b>Pisot number</b>. Pisot polynomials are the general family it belongs to.') +
+    P('Many people find the golden ratio fascinating, but it is only one of many. The silver ratio, the tribonacci number and the plastic number are Pisot numbers too, and so are infinitely many more.') +
     P('It is the big root of <code>x² − x − 1</code>. That polynomial has a second root, −0.618…, which is small. Every Pisot polynomial has this shape: one big root, and all the others inside the circle of radius 1.') +
     `<h3>What makes them special</h3>` +
     P('Raise the golden ratio to higher and higher powers, and the results land closer and closer to whole numbers. The small root\'s power shrinks toward zero, and the two powers always add up to a whole number.') +
@@ -516,6 +519,7 @@ function introText() {
   return `<h2>How few roots can it have?</h2>` +
     P('Here are the roots of the two polynomials this project cares about, drawn as dots. Each is Pisot: exactly one dot sits outside the circle, and all the others stay inside it.') +
     P('Add up all the dots and you get the <b>trace</b>. The project asks, for trace −1, −2, −3 …: what is the fewest dots (the smallest <b>degree</b>) it can have?') +
+    `<p class="callout"><b>A negative trace is hard to reach.</b> The one dot outside the circle sits to the right and pushes the total up, so every dot inside must cancel that push and then pull the total below zero. They crowd the left edge, yet none may leave the circle and the polynomial must keep whole-number coefficients. That balancing act is why the smallest examples need so many dots.</p>` +
     `<ul><li><b>Trace −1:</b> 16 dots. The author proved nothing smaller exists, by computer (a draft, not yet refereed).</li>` +
     `<li><b>Trace −2:</b> a 38-dot example is known. The author, a person and not an AI, <b>conjectures</b> that nothing smaller exists. Nobody has proved it.</li></ul>` +
     `<p class="author">That conjecture is what this tour tests. AI assistants join in later, to help check it.</p>`;
@@ -727,28 +731,31 @@ function montageToggle() {
 function setK(k) {
   state.k = Math.max(0, Math.min(EVENTS.length, k));
   const done = eventsUpTo(state.k), e = state.k ? done[done.length - 1] : null;
-  let n = 0;
+  let n = 0, over = 0;
   const by = {};
   const whole = paint(s => {
-    const first = done.find(x => covers(x, s.t, s.q, s.L));
-    if (!first) return { c: 'blank' };
+    const hit = done.filter(x => covers(x, s.t, s.q, s.L));
+    if (!hit.length) return { c: 'blank' };
+    const first = hit.find(x => !MODELS[WHO[x.id].m].weak) || hit[0];   // a proof is drawn over the early script's colour
     n++;
     const m = WHO[first.id].m;
     by[m] = (by[m] || 0) + 1;
-    return { c: 'ex' + (e && first === e ? ' new' : ''), col: MODELS[m].color, ex: true };
+    if (e && first === e && hit.some(x => MODELS[WHO[x.id].m].weak)) over++;
+    return { c: 'ex' + (e && first === e ? ' new' : ''), col: gridColor(m), ex: true };
   });
   setRowText(null);
   $('mN').textContent = n;
   // the collection: a badge lights up the first time its model shows up, and stays lit
   const got = new Set(done.map(x => WHO[x.id].m)), fresh = e && !state.seen.has(WHO[e.id].m) ? WHO[e.id].m : null;
   $('mDex').innerHTML = Object.keys(MODELS).map(m => got.has(m)
-    ? `<span class="dexc got${m === fresh ? ' fresh' : ''}" style="--c:${MODELS[m].color}">${MODELS[m].name}${by[m] ? `<small>${by[m]}</small>` : ''}</span>`
+    ? `<span class="dexc got${MODELS[m].weak ? ' weak' : ''}${m === fresh ? ' fresh' : ''}" style="--c:${MODELS[m].color}">${MODELS[m].name}${by[m] ? `<small>${by[m]}</small>` : ''}</span>`
     : `<span class="dexc" title="Not found yet">? ? ?</span>`).join('') + '<span class="dexc spare" title="Room for future finds">+</span>'.repeat(2);
   $('mDexCap').textContent = `Collected ${got.size} of ${Object.keys(MODELS).length} so far · room for more`;
   got.forEach(m => state.seen.add(m));
-  $('mBox').style.setProperty('--mc', e ? MODELS[WHO[e.id].m].color : 'var(--accent)');
+  $('mBox').style.setProperty('--mc', e ? gridColor(WHO[e.id].m) : 'var(--accent)');
+  const overNote = over ? `<span>${over} of them replace the early script's squares</span>` : '';
   $('mCap').innerHTML = e
-    ? `<div class="t">${esc(SIMPLE[e.id].title)}</div><div class="m"><span>${e.date}</span>${mchip(WHO[e.id].m)}<span>${e.grid_new_quadrants ? `closes <b>${e.grid_new_quadrants}</b> squares` : 'a column beside the grid'}</span></div>`
+    ? `<div class="t">${esc(SIMPLE[e.id].title)}</div><div class="m"><span>${e.date}</span>${mchip(WHO[e.id].m)}<span>${e.grid_new_quadrants ? `closes <b>${e.grid_new_quadrants}</b> squares` : 'a column beside the grid'}</span>${overNote}</div>`
     : '<div class="t">The blank grid</div><div class="m">Nothing is closed yet. Watch it fill, oldest first, and collect who found each one.</div>';
   $('count').textContent = `${n} of ${SQUARES().length} squares closed · ${whole} of ${CELLS.size} cells gone entirely (✕)`;
  
@@ -877,11 +884,12 @@ const STEPS = [
   { name: 'AI at work', panel: 'pGrid', nextLabel: 'Show me the advances',
     text: () => `<div class="kicker">Step 5 of 7</div><h2>AI assistants cut the grid down</h2>` +
       P('Mathematics can prove that a whole block of squares holds nothing, so nobody has to search it. Such a block is an <b>exclusion</b>.') +
-      P('Watch the grid close, oldest first. Each colour is whoever found it.') +
+      P('Press <b>Play</b> to watch the grid close, oldest first. Each colour is whoever found it.') +
+      P('The early script\'s squares are drawn faint on purpose. It was only a guess, and proofs by ASTRA and Fable now cover every square it closed, so where they overlap the proof\'s colour is drawn on top.') +
       `<p class="note">Next step: what each one did, how big it was, and how solid it is.</p>`,
     enter() { montageMarkup(); state.k = 0; setK(INIT.k != null ? INIT.k : 0);
       $('legend').innerHTML = '';
-      if (!reduceMotion && INIT.k == null) montageToggle(); else $('mPlay').textContent = state.k >= EVENTS.length ? '↻ Replay' : '▶ Play'; },
+      $('mPlay').textContent = state.k >= EVENTS.length ? '↻ Replay' : '▶ Play'; },   // no autoplay: the reader presses Play after reading
     leave() { stopAll(); } },
   { name: 'The detail', panel: 'pDetail',
     text: () => `<div class="kicker">Step 6 of 7</div><h2>What each one did</h2>` +

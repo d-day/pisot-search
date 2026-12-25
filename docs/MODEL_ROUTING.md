@@ -1,0 +1,40 @@
+# Model routing
+
+Drew keeps the main session on Sonnet to save credits.\
+Hard work goes to a subagent on a stronger model, and the main session does not switch model.
+
+`AGENTS.md` holds the short rules that apply to every session: who does what, the cost guard and the `math-fable` triggers.\
+This page holds the longer rules for delegating and for what a subagent must return.\
+The subagents are in [`.claude/agents/`](../.claude/agents/).
+
+## Rules for delegated work
+
+- **Say it in one line first:** "Delegating to math-fable: <task>, because <reason>." Then spawn it in the foreground.
+- **Give a full brief:** the subagent starts cold. Name the files, the claim or bug, what was already tried, and what to return.
+- **One subagent per question.** Send follow-ups to the same one instead of starting a fresh one.
+- **Mechanical work stays on Sonnet,** even inside a hard task: the subagent decides, Sonnet edits, tests and opens the pull request.
+- **Sonnet never certifies** a proof step or prune on its own; it relays the subagent's verdict and gaps unchanged.
+- **Spot-check before relaying.** Re-check at least one `verified` claim and the highest-stakes claim against the files yourself, using the evidence the subagent cited. A claim that fails goes back to the subagent. Tell Drew which claims were spot-checked and which were not.
+  - **Mathematics:** the spot-check confirms that the cited evidence exists and says what the claim says. It is not a certification.
+- **Independence:** Fable wrote items 6, 9 and 10 in [`FABLE_REVIEW.md`](FABLE_REVIEW.md), so `math-fable` cannot be their independent reviewer. Use `hard-opus` or ASTRA.
+- **Safety stops:** retry the same task once on the previous revision of the model, with the vocabulary note at the top of `AGENTS.md` in the brief. Never retry on a stronger model or a newer revision.
+  - **Opus 5.6:** retry on Opus 5.5 (subagent `hard-opus-5-5`).
+  - **Sonnet 5.6:** retry on Sonnet 5.5. The main session cannot switch itself, so it asks Drew to switch.
+  - **Fable:** no earlier revision; retry on Opus 5.5.
+
+## Subagent reports: result plus structured reasoning
+
+A subagent returns two things: the **result** that was asked for, and a **reasoning record** that lets the main session check it. A bare answer is not enough, because Sonnet relays the verdict and cannot tell a verified claim from a guess.
+
+- **Built into the agents.** `hard-opus`, `hard-opus-5-5` and `math-fable` carry this rule in their own files (`.claude/agents/`), so the brief need not repeat it. For any other agent type, copy this section into the brief: a subagent starts cold and does not read `AGENTS.md`.
+- **Result first.** The output asked for, in the shape asked for, before any reasoning.
+- **Then a `## Reasoning` section with these five parts, in this order:**
+  1. **Claims.** Each conclusion as one numbered line.
+  2. **Evidence.** For each claim, the file and line, command and output, or measured number behind it.
+  3. **Confidence.** For each claim, one of `verified` (checked directly, evidence shown), `inferred` (follows from verified claims, say which) or `guess`.
+  4. **Rejected.** Alternatives considered and why each was dropped. Write "none considered" if so.
+  5. **Not checked.** What was assumed or skipped, and what would settle it.
+- **No upgrading.** A claim is not `verified` because it sounds right. The main session passes the confidence levels on to Drew unchanged.
+- **Keep it short.** One line per item. This is a record to check, not a narrative of the work.
+- **Mathematics:** a proof or derivation keeps its connected prose inside the claims and evidence parts. See the exception under "Writing" in `AGENTS.md`.
+  - **Confidence scale:** for mathematical claims use the README's claim levels (`proven`, `computer-assisted`, `measured`, or `unchecked`) instead of `verified`, `inferred` and `guess`.

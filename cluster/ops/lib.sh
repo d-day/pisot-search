@@ -482,12 +482,12 @@ drain_node() {  # drain_node patient|short
 
 # Alternative to wait_ssh + wait_service + show_update_line (START_WAIT=node): wait until
 # the node says itself that it is up on a boot that began after this start command. The
-# node (run.sh) writes s3://<bucket>/up/<node>.json with its boot id, time and commit. No
+# node (run.sh) writes s3://<bucket>/queue/up/<node>.json with its boot id, time and commit. No
 # SSH needed. Returns 0 on a fresh signal (NODE_UP_COMMIT / NODE_UP_BOOT set), 1 on
 # timeout, 2 when there is no PISOT_STATUS_S3_URI. The caller then falls back to SSH.
 node_up_uri() {
   local u="${PISOT_STATUS_S3_URI:-}"; [ -n "$u" ] || return 1
-  u="${u#s3://}"; echo "s3://${u%%/*}/up/${PISOT_NODE_NAME:-$CLUSTER}.json"
+  u="${u#s3://}"; echo "s3://${u%%/*}/queue/up/${PISOT_NODE_NAME:-$CLUSTER}.json"
 }
 wait_node_signal() {  # wait_node_signal START_EPOCH [secs]
   [ "$DRY_RUN" = 1 ] && return 0

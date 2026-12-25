@@ -376,7 +376,7 @@ up_clean; run_node HOME="$TMP/home" PISOT_POST=off | grep -q 'exit=0' || fail "n
 [ -e "$STUB_ARGS_LOG.aws" ] && fail "the up marker was written without PISOT_STATUS_S3_URI"
 up_clean; run_node HOME="$TMP/home" PISOT_POST=off PISOT_STATUS_S3_URI=s3://bkt/status_x.json | grep -q 'exit=0' || fail "up marker: node did not finish"
 wait_up || fail "the up marker was never recorded as written"
-grep -q 'cp - s3://bkt/up/test.json' "$STUB_ARGS_LOG.aws" || fail "the up marker went to the wrong object: $(cat "$STUB_ARGS_LOG.aws")"
+grep -q 'cp - s3://bkt/queue/up/test.json' "$STUB_ARGS_LOG.aws" || fail "the up marker went to the wrong object: $(cat "$STUB_ARGS_LOG.aws")"
 grep -q '"cluster":"test","boot_id":"[^"]*","up_ts":[0-9]*,"commit":"deadbee"' "$STUB_ARGS_LOG.awsbody" || fail "up marker body wrong: $(cat "$STUB_ARGS_LOG.awsbody")"
 grep -q '\[startup\] phase=up_marker sec=.* note=queued' "$TMP/run.log" || fail "missing [startup] up_marker marker"
 run_node HOME="$TMP/home" PISOT_POST=off PISOT_STATUS_S3_URI=s3://bkt/status_x.json | grep -q 'exit=0' || fail "up marker again: node did not finish"

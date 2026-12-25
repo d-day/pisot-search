@@ -152,7 +152,6 @@
   .orch-bar b{color:var(--text);font-weight:600}.orch-bar .orch-tag{font-weight:700;letter-spacing:.05em;color:var(--text);font-size:0.68rem}
   .orch-bar .orch-hold{color:var(--amber)}.orch-bar .orch-alert{color:var(--red)}
   .orch-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-width:0}
-  .orch-row .orch-spacer{flex:1}
   .orch-spark{display:inline-flex;align-items:center}
   .orch-spark svg{display:block}
   .orch-btn{font:inherit;font-size:0.72rem;color:var(--text);background:#16223d;border:1px solid var(--border);border-radius:999px;padding:3px 10px;cursor:pointer;white-space:nowrap}
@@ -524,7 +523,6 @@
           <span id="orchState">not set up</span>
           <!-- The orchestrator machine's CPU, last two minutes. Shown in place of "N parked" once the watchdog reports it. -->
           <span id="orchSpark" class="orch-spark hidden"></span>
-          <span class="orch-spacer"></span>
           <!-- The heartbeat: how long ago any feed last published, and a ring that beats on each publish. -->
           <span class="heartbeat-wrap" title="Last publish age (any node or the orchestrator) · ring beats on each fresh publish"><span id="heartbeat" class="ping-ring" role="img" aria-label="feed heartbeat"></span><span id="heartbeat-age" class="heartbeat-age">—</span></span>
           <!-- One dot per provider feed; its status text is the tooltip. A switched-off provider's dot is gone. -->
