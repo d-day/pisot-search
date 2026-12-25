@@ -115,9 +115,43 @@ Each cloud gets its own identity, and none of the laptop's keys.
 * **Nodes:** each node's own S3 key needs `s3:PutObject` on `parked/*` as well as on its status file, so it can park itself.\
   Without it, the watchdog still reads "finished" or "budget" from the feed.
 
+## Keep-alive for the free micro
+
+Oracle may stop a free machine that stays idle for 7 days ([ORACLE.md](ORACLE.md#always-free)).\
+`cluster/orchestrator/keepalive.py` checks that the micro is not idle, and queues a small verification job only if it is.\
+It is off by default, and queues nothing without `--submit`.
+
+```
+python3 cluster/orchestrator/keepalive.py measure         # read-only: the numbers
+python3 cluster/orchestrator/keepalive.py plan            # what it would queue, if anything
+python3 cluster/orchestrator/keepalive.py run --submit    # queue it
+```
+
+* **The rule:** it comes from `oracle.free_allowance.idle_rule` in `docs/fleet.json` (20%, 95th percentile, 7 days), which `docs/ORACLE.md` repeats.\
+  A test fails if the two disagree.
+* **The load it asks for:** the 95th percentile reaches 20% only if more than 5% of the minutes are at or over 20%.\
+  It asks for twice that over the last 24 hours, read from Oracle's CPU metric for the machine.
+* **What it queues:** a checker run on known survivors ([TEST_RUNS.md](TEST_RUNS.md)), through the normal jobs queue ([JOBS.md](JOBS.md)).\
+  It goes to one node at the lowest priority and counts toward nothing.\
+  `KEEPALIVE_PER_CELL` sets how long it runs, and `KEEPALIVE_MIN_GAP_H` spaces the jobs.
+* **Measured on 2026-12-25:** the orchestrator alone gave 60% of the minutes at or over 20%, so it queues nothing.\
+  How long the checker takes on the micro is not measured.\
+  My estimate is about 40 seconds per survivor, and up to 14 survivors with `KEEPALIVE_PER_CELL=1`.
+* **Too little data:** a machine younger than the window has too few minutes to judge, so it decides nothing and exits 5.\
+  That is normal on the first day.
+* **Memory:** the micro has 1 GB, and the orchestrator and node agent already peaked at 724 MB.\
+  The checker's memory use there is unmeasured and could hurt the watchdog.\
+  The first run needs a proposal and a look at the numbers ([AGENTS.md](../AGENTS.md), testing on the dashboard).
+* **Before it can run on the micro** each of these needs your approval:
+  1. A policy that lets the orchestrator's group read metrics in the node compartment.
+  2. Access to the jobs queue for whoever runs it; the orchestrator's AWS user has none.
+  3. The micro taking jobs (`PISOT_JOBS` in its `node.env`), changed only while the node is drained.
+  4. A timer that runs `run --submit` now and then.
+
 ## Tests
 
 Its rules can be tested without any cloud account.
 
 `python3 -m unittest cluster.orchestrator.test_watchdog -v` runs every rule against stub aws, gcloud and oci programs.\
+`python3 -m unittest cluster.orchestrator.test_keepalive -v` checks the keep-alive's arithmetic and what it queues, with `oci` and `job.py` replaced.\
 `bash cluster/ops/test_ops.sh` covers parking in `stop.sh`, `start.sh` and `teardown.sh`.

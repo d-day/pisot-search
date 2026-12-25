@@ -60,7 +60,10 @@ Oracle gives a small machine at no cost, with conditions.
 * **Shared:** if the orchestrator uses the whole A1 allowance, any other A1 node is billed.
 * **Idle reclamation:** on a free-tier account Oracle may stop an Always Free machine that stays idle for 7 days.\
   Idle means CPU, network and memory all under 20% at the 95th percentile.\
-  The orchestrator is that idle, so upgrade the account to pay-as-you-go, which keeps the free allowance and ends reclamation.
+  Upgrading the account to pay-as-you-go keeps the free allowance and ends reclamation.
+* **The micro is not idle:** on 2026-12-25 the orchestrator alone kept `oci-free-micro` at or over 20% CPU in about 60% of minutes, with a 95th percentile near 99%.\
+  The machine is about 1/8 of a core, so the orchestrator's `gcloud`, `oci` and `aws` calls fill it.\
+  `cluster/orchestrator/keepalive.py` measures this and queues a small verification job only if it ever falls short ([ORCHESTRATOR.md](ORCHESTRATOR.md#keep-alive-for-the-free-micro)).
 * **Trial:** the $300 trial credit lasts 30 days.
 
 ## Arm and the proof

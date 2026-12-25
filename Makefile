@@ -40,6 +40,7 @@ test-cluster:
 	$(PYTHON) -m unittest cluster.test_evaluate -v
 	$(PYTHON) -m unittest cluster.ops.test_wake -v
 	$(PYTHON) -m unittest cluster.orchestrator.test_watchdog -v
+	$(PYTHON) -m unittest cluster.orchestrator.test_keepalive -v
 	$(PYTHON) -m unittest discover -s checks -p 'test_*.py' -v
 	@$(MAKE) --no-print-directory test-shell
 
