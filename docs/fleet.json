@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "verified_on": "2026-12-25",
-  "verified_how": "Read-only listings of the three clouds from the laptop (oci compute instance list, aws ec2 describe-instances in three regions, gcloud compute instances list), plus the Always Free quota read with oci limits resource-availability get. The micro node was also checked over SSH and its orchestrator install tested.",
+  "verified_how": "Read-only listings of the three clouds from the laptop (oci compute instance list, aws ec2 describe-instances in three regions, gcloud compute instances list), plus the Always Free quota read with oci limits resource-availability get. The micro node was also checked over SSH and its orchestrator install tested. aws-east1 and the Oracle nodes were re-read at 07:26 UTC through the orchestrator and the clouds' CLIs.",
   "plan": {
     "gcp": 1,
     "aws": 3,
@@ -179,8 +179,8 @@
       "disk_gb": 100,
       "hourly_usd": 0.63,
       "hourly_basis": "PISOT_HOURLY_USD in the example cluster file",
-      "state": "stopped",
-      "state_note": "A Spot instance that exists and is stopped.",
+      "state": "running",
+      "state_note": "Running when read at 07:26 UTC on 2026-12-25 (launched 07:10 UTC); it was stopped earlier that day. Not started by the orchestrator or by this session. A Spot instance.",
       "notes": ""
     },
     {
@@ -341,8 +341,9 @@
       "hourly_basis": "Always Free: no charge within the free allowance",
       "state": "held",
       "state_note": "Created 2026-12-25 and running, held: no search runs on it. Booted, reachable over SSH, agent active at repo 4e333c7. Its power-on self-test (fast, t=8..9) passed in 1082 s, about 18 minutes, and its status feed object exists.",
-      "notes": "Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Orchestrator test, 2026-12-25: cluster/orchestrator/setup.sh installed the gcloud and oci CLIs (aws was already there, version 1), and watchdog.py --once --dry-run ran in 0.24 s using 21 MB. Memory peaked at 724 of 952 MB with the node agent running and no swap. No cloud credentials were given, so it never read real node states. The orchestrator service is installed but disabled. First-boot updates held the package lock for over 40 minutes, so installs on this machine are slow.",
-      "proven": true
+      "notes": "Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Orchestrator test, 2026-12-25: cluster/orchestrator/setup.sh installed the gcloud and oci CLIs (aws was already there, version 1), and watchdog.py --once --dry-run ran in 0.24 s using 21 MB. Memory peaked at 724 of 952 MB with the node agent running and no swap. No cloud credentials were given, so it never read real node states. The orchestrator service is installed but disabled. First-boot updates held the package lock for over 40 minutes, so installs on this machine are slow. Orchestrator live since 2026-12-25 07:27 UTC: the pisot-orchestrator service runs in watch-only mode every 120 s (a round takes about 65 s on this machine) and publishes status_orchestrator.json. It reads AWS (IAM user pisot-orchestrator) and Oracle (instance principal, dynamic group pisot-orchestrator) correctly. The start permissions exist but every node is listed as `:watch`, so it starts nothing. Google is not watched: the project blocks service-account key creation, so gcs-cent1 cannot be read from here.",
+      "proven": true,
+      "role": "orchestrator host (watch-only)"
     },
     {
       "name": "local-pc",
