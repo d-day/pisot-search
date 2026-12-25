@@ -703,9 +703,11 @@ They matter because the library cannot see the program, only what the runner tel
 * **Treat `DynamoPermanent`, `ResultStoreError` and `ResultTooLarge` as a stop,** not as something to retry.\
   `DynamoPermanent` is a kind of `S3Transient` in the code (`cluster/piece_store_dynamo.py`).\
   So catch `DynamoPermanent` first, or ask `work_list.retryable(exc)`; a plain `except S3Transient` would retry "access denied" for ever.
-* **Handle `S3Transient` from `claim_next`, `try_claim` and `renew` as a short outage,** not as a fatal error.\
-  After one failed clock refresh, every thread that waited for it raises `S3Transient` at once.\
-  The runner pauses a few seconds and asks again, and keeps the program running as long as `trusted()` allows.
+* **Handle an error from `claim_next`, `try_claim` and `renew` that `work_list.retryable(exc)` accepts as a short outage,** not as a fatal error.\
+  After one failed clock refresh, every thread that waited for it raises the same kind of error at once.\
+  The runner pauses a few seconds, asks again, and keeps the program running as long as `trusted()` allows.
+
+  An error that `retryable` refuses (access denied raises `DynamoPermanent`) is a stop, as above.
 * **Give every `WorkList` of a job the same results store,** or large results stay inline and `bytes` or file results are refused.
 * **Call `verify_results()` in the claims step before trusting any pointer.**\
   Run it on a node: it reads every large result once.
@@ -851,7 +853,7 @@ Each question has my recommendation first.
 12. **Which S3 prefix holds the results, and may the node role write there?**\
     Recommended: a prefix of its own, `work-results/`, with `s3:PutObject`, `s3:GetObject` (needed for `head_object` too) and `s3:ListBucket` on that prefix, and no delete.\
     Without `s3:ListBucket`, S3 answers 403 for a missing key, and the audit cannot tell missing from not allowed.\
-    Put the job or run namespace in the prefix you pass (for example `<job output>/<run id>`), so two runs never share keys; the list id and item id are already in the key.\
+    Put the job or run namespace in the prefix you pass (for example `work-results/<job>/<run id>`), so two runs never share keys; the list id and item id are already in the key.\
     Decided by the user on 2026-12-25: agreed as the design (put, get and list on one results prefix, no delete).\
     No AWS change has been made; the IAM change needs its own approval.\
     Finding of 2026-12-25: the node identities (role `pisot-s3-status-role`, users `pisot-gcs-queue` and `pisot-oci-node`) already may put, get, list and delete under `queue/*`, so a prefix under `queue/` works without an AWS change but cannot be made delete-proof.\
