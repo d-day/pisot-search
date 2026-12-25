@@ -1,4 +1,4 @@
-"""The orchestrator bar's Nodes expansion and refresh button.
+"""The orchestrator bar: its Nodes expansion, its one button and the heartbeat inside it.
 
 The expanded rows come only from the status_orchestrator.json feed, never from
 the fleet plan, so the Oracle small group and the big node (which cannot exist
@@ -13,6 +13,7 @@ Renders the real docs/dashboard.html in node (analysis/dashboard_page.js).
 Skipped, and says so, where node is missing.
 """
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -160,20 +161,18 @@ def test_rows_show_what_the_node_is_doing():
     print('[ok] Nodes rows: CPU, cost per hour and task from the node\'s own feed')
 
 
-def test_states_and_refresh():
+def test_states():
     pages = tr.render(
         {'now': NOW},                                                            # no feed
         {'now': NOW, 'orch': _orch(age_s=3600)},                                 # stale
-        {'now': NOW, 'orch': _orch(alerts=['aws-east1: 3 failed starts'])},      # alert
-        {'now': NOW, 'orch': _orch(), 'orchClick': 'refresh'})
+        {'now': NOW, 'orch': _orch(alerts=['aws-east1: 3 failed starts'])})      # alert
     if pages is None:
         return
-    unset, stale, alert, refreshed = pages
+    unset, stale, alert = pages
 
     assert unset['orch']['html'] == '<span class="dot"></span> watchdog not set up', unset['orch']
     assert unset['orch']['cls'] == [] and not unset['orch']['nodesShown']
     assert unset['orch']['expandDisabled'], 'nothing to expand without a feed'
-    assert not unset['orch']['refreshDisabled'], 'refresh stays live to retry the fetch'
 
     assert stale['orch']['cls'] == ['stale'] and 'feed 1.00h old' in stale['orch']['html'], stale['orch']
     assert alert['orch']['cls'] == ['alert'] and '1 alert' in alert['orch']['html'], alert['orch']
@@ -183,9 +182,25 @@ def test_states_and_refresh():
     assert 'orch-alert' in halted[0]['orch']['html'] and 'watchdog stopped' in halted[0]['orch']['html'], halted[0]['orch']
     assert 'watchdog' not in alert['orch']['html'], 'a running watchdog is not mentioned on the bar'
 
-    assert any(u.endswith('/status_orchestrator.json') for u in refreshed['orch']['fetches']), \
-        refreshed['orch']['fetches']
-    print('[ok] not set up / stale / alert render as before; refresh refetches the feed')
+    print('[ok] not set up / stale / alert render as before')
+
+
+def test_the_heartbeat_sits_in_the_bar_and_nodes_is_its_one_button():
+    """The heartbeat ring and age live inside the bar, just before the provider chips. The bar has one button,
+    Nodes; on a phone it shrinks to a round "?". There is no refresh button (the bar follows the feed's own poll)."""
+    with open(os.path.join(tr.REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
+        html = f.read()
+    bar = re.search(r'<section id="orchBar".*?</section>', html, re.S).group(0)
+    assert bar.count('<button') == 1 and 'id="orchExpand"' in bar and 'orchRefresh' not in html, bar
+    order = [bar.index(k) for k in ('id="orchState"', 'class="heartbeat-wrap"', 'id="heartbeat"',
+                                     'id="heartbeat-age"', 'id="feedPills"', 'id="orchExpand"')]
+    assert order == sorted(order), 'order in the bar: status, heartbeat ring and age, provider chips, Nodes'
+    top = html[html.index('<div class="top-row">'):html.index('<section id="orchBar"')]
+    assert 'heartbeat' not in top, 'the heartbeat is no longer beside the tabs'
+    # The phone rule: a 24 px round button that shows "?" in place of the words (the button text itself stays).
+    rule = re.search(r'@media\(max-width:640px\)\{#orchExpand\{[^}]*\}\s*#orchExpand:after\{[^}]*\}\}', html)
+    assert rule and 'border-radius:50%' in rule.group(0) and "content:'?'" in rule.group(0) and 'font-size:0' in rule.group(0), rule
+    print('[ok] the heartbeat is inside the bar before the provider chips; Nodes is the only button, a round ? on a phone')
 
 
 def test_a_pulse_does_not_hide_a_stuck_check_loop():
@@ -240,7 +255,8 @@ if __name__ == '__main__':
     test_expand_rows_come_from_the_feed_only()
     test_provider_switches_hide_rows()
     test_rows_show_what_the_node_is_doing()
-    test_states_and_refresh()
+    test_states()
+    test_the_heartbeat_sits_in_the_bar_and_nodes_is_its_one_button()
     test_a_pulse_does_not_hide_a_stuck_check_loop()
     test_cpu_sparkline_stands_in_for_the_parked_words()
     print('all orchestrator bar checks passed')

@@ -117,7 +117,7 @@
     .svc-card .sm-val { font-size: 0.86rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .svc-card .sm-sub { font-size: 0.64rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   }
-  /* Second header row: tabs and heartbeat on the left, the orchestrator bar fills the rest up to the right edge. */
+  /* Second header row: the tabs on the left, the orchestrator bar (with the heartbeat) fills the rest up to the right edge. */
   .top-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%}
   .orch-bar{flex:1 1 260px;min-width:0;padding:5px 8px 5px 10px;margin-bottom:0;border-radius:10px;border-left:3px solid #64748b;font-size:0.74rem;color:var(--muted);font-variant-numeric:tabular-nums}
   .orch-bar .orch-row{gap:4px 8px}
@@ -136,6 +136,9 @@
   .orch-btn:disabled{opacity:.45;cursor:default}
   .orch-btn:disabled:hover{border-color:var(--border)}
   .orch-btn.copied{border-color:var(--green);color:var(--green)}
+  /* On a phone the Nodes button shrinks to a round "?" like the provider chips, so the bar fits on one line. */
+  @media(max-width:640px){#orchExpand{width:24px;height:24px;padding:0;border-radius:50%;font-size:0;display:inline-flex;align-items:center;justify-content:center;flex:none}
+    #orchExpand:after{content:'?';font-size:.72rem;font-weight:700}}
   .orch-nodes{font-size:0.74rem;color:var(--muted);font-variant-numeric:tabular-nums;padding:8px 12px}
   .orch-nodes .orch-head{padding:0 0 6px;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
   .orch-nodes .dot{display:inline-block;vertical-align:middle}
@@ -433,7 +436,6 @@
         <button id="btnBench" class="tab-btn" onclick="setView('bench')">Bench &amp; ETA</button>
         <a class="tab-btn" href="exclusion_library.html" title="Every exclusion, work in progress and tree cut, on one map">Exclusions ↗</a>
       </div>
-      <span class="heartbeat-wrap" title="Last publish age (any node or the orchestrator) · ring beats on each fresh publish"><span id="heartbeat" class="ping-ring" role="img" aria-label="feed heartbeat"></span><span id="heartbeat-age" class="heartbeat-age">—</span></span>
       <!-- Orchestrator: the always-on machine that watches the nodes (status_orchestrator.json).
            One short line (nodes up, parked, alerts), a dot per provider feed, and the Nodes list. -->
       <section id="orchBar" class="card orch-bar" title="Orchestrator: the always-on machine that runs the watchdog">
@@ -442,6 +444,8 @@
           <!-- The orchestrator machine's CPU, last two minutes. Shown in place of "N parked" once the watchdog reports it. -->
           <span id="orchSpark" class="orch-spark hidden"></span>
           <span class="orch-spacer"></span>
+          <!-- The heartbeat: how long ago any feed last published, and a ring that beats on each publish. -->
+          <span class="heartbeat-wrap" title="Last publish age (any node or the orchestrator) · ring beats on each fresh publish"><span id="heartbeat" class="ping-ring" role="img" aria-label="feed heartbeat"></span><span id="heartbeat-age" class="heartbeat-age">—</span></span>
           <!-- One dot per provider feed; its status text is the tooltip. A switched-off provider's dot is gone. -->
           <span class="pills feed-pills" id="feedPills">
             <span class="pill gcp" id="pillGcp" title="GCP feed">G<span id="dotGcp" class="dot"></span><span id="statusGcp" class="sr-only">GCP: Loading</span></span>
@@ -452,8 +456,6 @@
           </span>
           <button type="button" class="orch-btn" id="orchExpand" aria-expanded="false" aria-controls="orchNodes"
             title="Show every node the watchdog sees: state, CPU, cost per hour, what it is working on, why it is parked">Nodes ▾</button>
-          <button type="button" class="orch-btn" id="orchRefresh" aria-label="Refresh orchestrator status"
-            title="Refetch status_orchestrator.json now">⟳</button>
         </div>
       </section>
     </div>
@@ -3410,7 +3412,6 @@ function renderOrch(o, nodeFeeds) {
   if (nodeFeeds) lastNodeFeeds = nodeFeeds;
   const feeds = lastNodeFeeds;
   const expandBtn = document.getElementById('orchExpand');
-  const refreshBtn = document.getElementById('orchRefresh');
   const nodesBox = document.getElementById('orchNodes');
   for (const c of ['live', 'stale', 'alert']) bar.classList.remove(c);
   if (expandBtn) {
@@ -3419,7 +3420,6 @@ function renderOrch(o, nodeFeeds) {
     expandBtn.setAttribute('aria-expanded', String(!!(orchExpanded && o)));
     expandBtn.classList.toggle('on', !!(orchExpanded && o));
   }
-  if (refreshBtn) refreshBtn.disabled = false;  // stays live when unset, to retry the fetch
   const sparkEl = document.getElementById('orchSpark');
   if (!o) {
     if (sparkEl) sparkEl.classList.add('hidden');
@@ -3487,16 +3487,6 @@ function renderOrch(o, nodeFeeds) {
   if (expandBtn) expandBtn.addEventListener('click', () => {
     orchExpanded = !orchExpanded;
     renderOrch(lastOrch);
-  });
-  const refreshBtn = document.getElementById('orchRefresh');
-  if (refreshBtn) refreshBtn.addEventListener('click', async () => {
-    if (typeof simOn === 'function' && simOn()) { render(); return; }  // the simulator reads no feed
-    refreshBtn.disabled = true;
-    try {
-      const fresh = await fetchOpt(DEFAULT_ORCH);
-      lastFull.orch = fresh;
-      render();
-    } finally { refreshBtn.disabled = false; }
   });
   const nodesBox = document.getElementById('orchNodes');
   if (nodesBox) nodesBox.addEventListener('click', async e => {

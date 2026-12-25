@@ -9,7 +9,7 @@
 //     "fleet": docs/fleet.json (or part of it), read before this render, as the page does every few minutes,
 //     "saved": [provider keys off as if saved on an earlier visit, not switched by hand],
 //     "spark": "cpu" or "nps" to pick what the sparkline shows (default cpu),
-//     "orchClick": "expand" or "refresh" to press that orchestrator-bar button after this render,
+//     "orchClick": "expand" to press the orchestrator bar's Nodes button after this render,
 //     "beats": true to read back the heartbeat ring and the provider dots (the "beat" field, else null),
 //     "proposed": true to press the Proposed exclusions toggle before this render}, ...]}
 // hover: the mouse goes onto that run's about button after the render
@@ -75,7 +75,7 @@ for (const step of steps) {
   page.renderAll(step.gcp || null, page.mergeAwsFeeds(aws), step.local || null,
                  page.mergeOraFeeds(ora), step.orch || null);
   if (step.orchClick) {  // press an orchestrator-bar button, as a click would
-    const btn = el(step.orchClick === 'expand' ? 'orchExpand' : 'orchRefresh');
+    const btn = el('orchExpand');
     for (const fn of btn.__listeners.click || []) fn({ target: btn, currentTarget: btn });
   }
   if (step.hover) {
@@ -133,7 +133,7 @@ for (const step of steps) {
       nodes: el('orchNodes').innerHTML, nodesShown: !el('orchNodes').classList.contains('hidden'),
       expandText: el('orchExpand').textContent, expandDisabled: !!el('orchExpand').disabled,
       expandAria: el('orchExpand').getAttribute('aria-expanded'),
-      refreshDisabled: !!el('orchRefresh').disabled, fetches: [...fetchLog] },
+      fetches: [...fetchLog] },
     // the heartbeat ring, and each provider pill's corner dot (class, whether it pulses, how far into the pulse)
     beat: !step.beats ? null : { ring: el('heartbeat').classList.contains('beat'), age: el('heartbeat-age').textContent,
       dots: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Orb', 'Local'].map(k => [k, { cls: el('dot' + k).className,
