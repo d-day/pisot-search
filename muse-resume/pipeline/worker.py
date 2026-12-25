@@ -827,9 +827,11 @@ def main():
         [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items()),
          sorted((list(k), v) for k, v in ROOT_EXCL_L.items())],
         sort_keys=True).encode()).hexdigest()[:12]
-    # PISOT_TEST_PIECE_MIRROR=1 (test runs with a queue only, checked above): copy each
-    # piece outcome to the queue's pieces/ folder. Measurement only. None (no thread, no
-    # piece_store import) unless requested. On a stop signal its exit wait is short.
+    # PISOT_TEST_PIECE_MIRROR=dynamo (test runs with a queue only, botocore present,
+    # checked above): copy each piece outcome into the DynamoDB pieces table under
+    # test-runs/<run>/ (in-process, never the aws CLI). Measurement only. None (no
+    # thread, no piece_store import) unless requested. On a stop signal its exit wait
+    # is short.
     mirror = piece_mirror.maybe_build(s3q, args.test_run,
                                       {'mode': caps_mode, 'version': caps_version},
                                       trace_k=trace_k, host=socket.gethostname(),

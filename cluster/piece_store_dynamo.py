@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """DynamoPieceStore: the PieceStore of piece_store.py, kept in a DynamoDB
-table instead of S3.  Library only; nothing calls it yet.
+table instead of S3.  Used by the test-run piece mirror
+(muse-resume/pipeline/piece_mirror.py) and cluster/audit_cell.py.
 
 Why: on the nodes Ubuntu's apt botocore predates S3 conditional writes, so
 s3_queue.py spawns the `aws` CLI for every call (measured about 9.7 s per
@@ -28,6 +29,12 @@ so list_names('pieces/<cell>/out') is one Query: pk = ... AND begins_with(sk,
 are one binary attribute 'b'.  Nothing here ever deletes an item (node
 identities may not).
 
+namespace (optional, e.g. 'test-runs/<run id>') goes in front of every pk:
+pk = '<namespace>/pieces/<cell>'.  Object names, data keys inside records and
+list_names() results stay exactly as without it, so the same records read
+back the same way; only the partition differs.  Different test runs of the
+same cell therefore never meet (nothing can be deleted to make room).
+
 Errors:
   ConditionalCheckFailedException      the item exists            -> 'exists'
   throttling (ProvisionedThroughputExceededException, ThrottlingException,
@@ -40,8 +47,10 @@ Errors:
                                        .permanent set: raised at once, never retried,
                                        never read as absent
 Retries use jittered exponential backoff and are bounded by `retries`.
+
+An item over 400 KB raises ItemTooLarge (a ValueError) before any call.
 """
-import os, random, sys, time
+import os, random, re, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from piece_store import PieceStore, S3Transient, _client_error_code  # noqa: E402
@@ -51,6 +60,7 @@ DEFAULT_REGION = 'us-east-1'
 # DynamoDB item limit is 400 KB (409600 bytes), counting key and attribute names.
 MAX_ITEM_BYTES = 400 * 1024
 _ATTR = 'b'
+_NAMESPACE_OK = re.compile(r'^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$')
 
 _EXISTS_CODES = {'ConditionalCheckFailedException'}
 _THROTTLE_CODES = {'ProvisionedThroughputExceededException', 'ThrottlingException',
@@ -69,6 +79,16 @@ class DynamoPermanent(S3Transient):
     table, validation).  Is an S3Transient so existing callers still catch it,
     but it is raised at once instead of being retried."""
     permanent = True
+
+
+class ItemTooLarge(ValueError):
+    """The object does not fit in one DynamoDB item (400 KB); nothing was
+    written.  A ValueError, as before; its own class so a caller can tell it
+    from a malformed record."""
+    def __init__(self, name, size):
+        super().__init__(f'{name}: {size} bytes does not fit in one DynamoDB item '
+                         f'(limit {MAX_ITEM_BYTES}); nothing was written')
+        self.name, self.size = name, size
 
 
 def classify_dynamo_error(exc):
@@ -107,8 +127,12 @@ def item_bytes(pk, sk, body):
 class DynamoPieceStore(PieceStore):
     def __init__(self, table=None, region=None, client=None, retries=5, backoff=0.25,
                  host=None, max_backoff=4.0, connect_timeout=3, read_timeout=5,
-                 max_pool_connections=10):
+                 max_pool_connections=10, namespace=''):
         super().__init__(None, retries=retries, backoff=backoff, host=host or '')
+        if namespace and not _NAMESPACE_OK.match(namespace):
+            raise ValueError(f'namespace {namespace!r}: use segments of letters, digits, '
+                             f'".", "_" or "-" joined by "/", e.g. test-runs/r1')
+        self.namespace = namespace or ''
         self.table = table or os.environ.get('PISOT_PIECES_TABLE') or DEFAULT_TABLE
         self.region = region or os.environ.get('PISOT_PIECES_REGION') or DEFAULT_REGION
         self.max_backoff = float(max_backoff)
@@ -125,8 +149,12 @@ class DynamoPieceStore(PieceStore):
         self.ddb = client
 
     # ---- transport --------------------------------------------------------
+    def _pk(self, pk):
+        return f'{self.namespace}/{pk}' if self.namespace else pk
+
     def _key(self, name):
-        return split_name(name)
+        pk, sk = split_name(name)
+        return self._pk(pk), sk
 
     def delay(self, i):
         """Seconds to wait after failed try i: exponential, capped, half of it
@@ -140,15 +168,15 @@ class DynamoPieceStore(PieceStore):
 
     def put_if_absent(self, name, body, content_type='application/json'):
         """As PieceStore.put_if_absent ('written' | 'exists' | 'conflict' |
-        'unknown'), on DynamoDB.  Raises ValueError for a record that does not
-        fit in one item (nothing is truncated) and DynamoPermanent for an
-        error that retrying cannot fix.  content_type is not stored."""
+        'unknown'), on DynamoDB.  Raises ItemTooLarge (a ValueError) for a
+        record that does not fit in one item (nothing is truncated) and
+        DynamoPermanent for an error that retrying cannot fix.  content_type
+        is not stored."""
         body = bytes(body)
         pk, sk = self._key(name)
         size = item_bytes(pk, sk, body)
         if size > MAX_ITEM_BYTES:
-            raise ValueError(f'{name}: {size} bytes does not fit in one DynamoDB item '
-                             f'(limit {MAX_ITEM_BYTES}); nothing was written')
+            raise ItemTooLarge(name, size)
         return super().put_if_absent(name, body, content_type)
 
     def _put_once(self, key, body, content_type):
@@ -216,10 +244,11 @@ class DynamoPieceStore(PieceStore):
         if parts[0] == 'pieces':
             if len(parts) < 2 or not all(parts):
                 raise ValueError(f'cannot list {sub!r}: name a cell, e.g. pieces/<cell>/out')
-            pk = f'pieces/{parts[1]}'
+            base = f'pieces/{parts[1]}'
             sk_prefix = '/'.join(parts[2:]) + '/' if len(parts) > 2 else ''
         else:
-            pk, sk_prefix = '_', '/'.join(parts) + '/'
+            base, sk_prefix = '_', '/'.join(parts) + '/'
+        pk = self._pk(base)
         names, start = [], None
         while True:
             for i in range(self.retries):
@@ -235,7 +264,7 @@ class DynamoPieceStore(PieceStore):
                     self._sleep(i)
             for it in r.get('Items', []):
                 s = it['sk']['S']
-                names.append(s if pk == '_' else f'{pk}/{s}')
+                names.append(s if base == '_' else f'{base}/{s}')
             start = r.get('LastEvaluatedKey')
             if not start:
                 return names

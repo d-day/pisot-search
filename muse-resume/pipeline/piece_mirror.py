@@ -1,15 +1,38 @@
 """Piece mirror (Part B, PR-2): test runs only, measurement only.
 
-With PISOT_TEST_PIECE_MIRROR=1 a test-run worker (worker.py --test-run with the
-run's S3 test queue) copies what its unchanged local path did with each piece
-into S3, in the piece layout of cluster/piece_store.py:
+With PISOT_TEST_PIECE_MIRROR=dynamo a test-run worker (worker.py --test-run with
+the run's shared S3 test queue) copies what its unchanged local path did with
+each piece into the DynamoDB table of cluster/piece_store_dynamo.py
+(DynamoPieceStore: table PISOT_PIECES_TABLE, default pisot-pieces, region
+PISOT_PIECES_REGION, default us-east-1), in the piece layout of
+cluster/piece_store.py, under the run's own namespace test-runs/<run id>:
 
   pieces/<cell>/roots.json                     the cell's first queue, once
   pieces/<cell>/data/<pid>/<attempt>/q.txt.gz  the attempt's Q lines
   pieces/<cell>/data/<pid>/<attempt>/surv.jsonl.gz  its survivors
   pieces/<cell>/out/<pid>.json                 the one commit record
 
+Every record and data file is one DynamoDB item, written in-process through
+botocore over a kept-open connection.  The aws command line (a new process
+per call, about 9.7 s per piece measured) is never used for records.  The old
+value 1 (the S3 store) is refused with a message that names dynamo.
+
 cluster/audit_cell.py then checks that copy against the local result.
+
+A data file whose item would be over DynamoDB's 400 KB limit is not stored:
+the record still commits (with the file's sha256, size and line count) and
+says so in `data_skipped` (the list of names) and in the entry ('skipped').
+The `data_skipped` counter goes up and one line is printed for the piece;
+the audit reports that piece's data as not checked (exit 2), never as
+passed.  A roots.json or out record over the limit stops the cell being
+mirrored (one printed line); the audit then fails the cell.
+
+Throttling (the table is provisioned at 25 writes/s) is retried in the
+writer thread with the store's bounded, jittered backoff, so it never slows
+the search; the store's `throttled` counter is in the summary.  If the
+writer falls behind and the queue fills, the existing rule applies (below):
+the mirror switches off, counts it, prints it, and the audit fails the cell
+for the records that are missing.
 
 Nothing here feeds split state, checkpoints, the results file or the queue.
 The hooks worker.py calls (cell_loaded, before, after, qcache_finished) run
@@ -20,7 +43,7 @@ folder), put one job on a bounded queue and return.  ONE background writer
 thread per mirror takes the jobs in order (first in, first out), so for each
 cell roots.json comes first, and every piece's data files come before its
 commit record, and pieces commit in the order they finished.  Compression,
-hashing and every S3 call happen in that thread.  Besides its jobs, the store
+hashing and every DynamoDB call happen in that thread.  Besides its jobs, the store
 and the counters, the writer changes only the mirror's own `cell_off` and
 `first_queue` dicts (through _skip_cell, single dict operations), never
 anything of the worker's.
@@ -45,31 +68,32 @@ that did produce Q lines or survivors is an anomaly: it is printed and the
 cell is no longer mirrored.
 
 Cost: the dispatch thread pays only for the copies (counter hook_sec).  The
-S3 latency, about 3 calls per piece at about 1 s each on the aws CLI path,
-lands in the writer thread (counter mirror_sec).  At the end of the run the
+DynamoDB latency, about 3 writes per piece (more with read-backs and
+throttling retries), lands in the writer thread (counter mirror_sec).  At the end of the run the
 worker waits for the queue to drain, for at most PISOT_TEST_PIECE_MIRROR_DRAIN_SEC
 seconds (default DRAIN_SEC = 120, allowed 1..7200), then reports the jobs it
 could not write.  When the worker stops because of a signal (worker._STOP)
 it waits only STOP_DRAIN_SEC = 10 s, so it still exits before systemd's
 TimeoutStopSec (75 s); a further stop signal during either wait ends it at
-once.  The thread is a daemon, so a stuck S3 call cannot keep the process
-alive.  Name few cells (test.sh --cells) all the same: a cell has hundreds
-of pieces, and a writer far behind the search ends the run with dropped jobs.
+once.  The thread is a daemon, so a stuck DynamoDB call cannot keep the
+process alive.  Name few cells (test.sh --cells) all the same: a cell has
+hundreds of pieces, and a writer far behind the search ends the run with
+dropped jobs.
 
-After a cut-off wait, an aws CLI child started by the writer can still land
-its write after the worker has exited.  That cannot corrupt anything (data
-keys are per attempt, out records and roots.json are write-once), but the
-counters freeze when the wait ends, so they can under-report such late
-commits; the audit reads S3 and sees them.  A cut-off CLI write can also
-leave its piece_put_* temporary file in /tmp.
+After a cut-off wait, a request the writer already sent can still land after
+the wait ended.  That cannot corrupt anything (data keys are per attempt, out
+records and roots.json are write-once), but the counters freeze when the wait
+ends, so they can under-report such late commits; the audit reads the table
+and sees them.
 
 Counters: queued = committed + already_committed + dropped + skipped +
 in flight + still waiting.  `skipped` counts jobs whose cell stopped being
 mirrored; `dropped` counts jobs not written because the mirror was off, a
 write failed, or the end-of-run wait ran out; `fell_behind` counts the one
-job turned away by a full queue (it was never queued).
+job turned away by a full queue (it was never queued); `data_skipped` counts
+data files left out for size (their pieces are committed).
 """
-import atexit, collections, gzip, json, os, queue, sys, threading, time, uuid
+import atexit, collections, gzip, hashlib, json, os, queue, sys, threading, time, uuid
 
 import q_search
 
@@ -83,9 +107,37 @@ STOP_DRAIN_SEC = 10          # the wait when the worker stops because of a signa
 _STOP = object()             # put by close(): the writer exits when it reaches it
 
 
+ON = 'dynamo'                # the one value that turns the mirror on
+
+
 def requested(env=None):
     env = os.environ if env is None else env
     return env.get(ENV, '').strip() not in ('', '0')
+
+
+def value_problem(env=None):
+    """Refusal message for a PISOT_TEST_PIECE_MIRROR value other than unset,
+    0 or dynamo, or None."""
+    env = os.environ if env is None else env
+    v = env.get(ENV, '').strip()
+    if v in ('', '0', ON):
+        return None
+    if v == '1':
+        return (f'{ENV}=1 was the S3 piece store, which is gone: piece records now go to '
+                f'DynamoDB only (never through the aws command line). Use {ENV}={ON}, '
+                'or 0 for off.')
+    return f'{ENV}={v!r}: use {ON} (on) or 0 (off).'
+
+
+def botocore_problem():
+    """None if botocore (the in-process DynamoDB client) can be imported,
+    else the reason in plain words."""
+    try:
+        import botocore.session      # noqa: F401
+        import botocore.config       # noqa: F401
+    except Exception as exc:
+        return repr(exc)
+    return None
 
 
 def drain_sec(env=None):
@@ -103,23 +155,32 @@ def drain_sec(env=None):
 
 
 def check_args(test_run, s3_queue, env=None):
-    """Refusal message for PISOT_TEST_PIECE_MIRROR outside a shared test run, or None."""
+    """Refusal message for PISOT_TEST_PIECE_MIRROR outside a shared test run,
+    with a value other than dynamo or 0, a bad drain setting, or without
+    botocore; or None.  worker.py calls it before anything runs, so a mirror
+    that cannot work stops the worker at start, never mid-run."""
     env = os.environ if env is None else env
     v = env.get(ENV, '').strip()
     if v in ('', '0'):
         return None
-    if v != '1':
-        return f'{ENV}={v!r}: use 1 (on) or 0 (off).'
+    msg = value_problem(env)
+    if msg:
+        return msg
     if not test_run:
-        return (f'{ENV}=1 is for test runs only: it must never write into a proof '
-                'queue. Pass --test-run, or unset it for proof work.')
+        return (f'{ENV}={ON} is for test runs only: it must never write proof records. '
+                'Pass --test-run, or unset it for proof work.')
     if not s3_queue:
-        return (f'{ENV}=1 needs the test run\'s S3 queue (--s3-queue; test.sh '
+        return (f'{ENV}={ON} needs the test run\'s S3 queue (--s3-queue; test.sh '
                 '--shared). Unset it for a run that works alone.')
     try:
         drain_sec(env)
     except ValueError as e:
         return str(e)
+    why = botocore_problem()
+    if why:
+        return (f'{ENV}={ON} needs botocore, the in-process DynamoDB client (records '
+                f'never go through the aws command line), but it cannot be imported '
+                f'here: {why}. Install it (python3-botocore) or unset {ENV}.')
     return None
 
 
@@ -157,12 +218,19 @@ def _gz(text):
     return gzip.compress(text.encode('utf-8'), mtime=0)
 
 
+def _too_big(exc):
+    """True if exc is piece_store_dynamo.ItemTooLarge (an item over 400 KB),
+    not some other ValueError."""
+    mod = sys.modules.get('piece_store_dynamo')
+    return mod is not None and isinstance(exc, mod.ItemTooLarge)
+
+
 class PieceMirror:
     """Copies piece outcomes to a PieceStore.  See the module docstring."""
 
     def __init__(self, store, ps, test_run, caps, trace_k=2, host='', log=print,
                  max_queue=MAX_QUEUE, drain=DRAIN_SEC, stop_state=None):
-        self.store = store          # cluster/piece_store.PieceStore
+        self.store = store          # cluster/piece_store_dynamo.DynamoPieceStore
         self.ps = ps                # the piece_store module (pid_of, make_identity)
         self.test_run = test_run
         self.caps = dict(caps)
@@ -176,7 +244,8 @@ class PieceMirror:
         self.n = {'roots_created': 0, 'roots_existed': 0, 'committed': 0,
                   'already_committed': 0, 'no_progress': 0, 'cells_skipped': 0, 'bytes': 0,
                   'queued': 0, 'dropped': 0, 'skipped': 0, 'fell_behind': 0,
-                  'max_queue_depth': 0, 'jobs_done': 0, 'hook_sec': 0.0, 'mirror_sec': 0.0}
+                  'max_queue_depth': 0, 'jobs_done': 0, 'data_skipped': 0,
+                  'hook_sec': 0.0, 'mirror_sec': 0.0}
         self.drain = drain          # the normal end-of-run wait (seconds)
         self.stop_state = stop_state  # worker._STOP: 'sig' set on a stop signal, 'count' of them
         self._lock = threading.Lock()
@@ -232,8 +301,16 @@ class PieceMirror:
         self._say(f'piece mirror: {self._cell(key)} not mirrored: {why}')
 
     def _guarded(self, where, fn, *a):
-        """Run a hook on the dispatch thread: never raises, time goes to hook_sec."""
-        if not self.on or self._closed:
+        """Run a hook on the dispatch thread: never raises, time goes to hook_sec.
+        When the mirror is off it still prints what the writer left (such as
+        the line saying why it switched off), then does nothing."""
+        if self._closed:
+            return None
+        if not self.on:
+            try:
+                self._flush()
+            except Exception:
+                pass
             return None
         t0 = time.perf_counter()
         try:
@@ -248,6 +325,9 @@ class PieceMirror:
     def summary(self):
         with self._lock:
             n = dict(self.n, on=self.on)
+        sc = getattr(self.store, 'counters', None)
+        if isinstance(sc, dict) and 'throttled' in sc:
+            n['throttled'] = sc['throttled']      # DynamoDB throttling replies, all retried
         n['hook_sec'], n['mirror_sec'] = round(n['hook_sec'], 3), round(n['mirror_sec'], 3)
         return (f'piece mirror: hook_sec={n["hook_sec"]} (dispatch thread) '
                 f'mirror_sec={n["mirror_sec"]} (writer thread) ' + json.dumps(n, sort_keys=True))
@@ -268,7 +348,7 @@ class PieceMirror:
         except queue.Full:
             self._count('fell_behind')
             waiting = self._jobs.qsize()
-            self._disable(f'mirror fell behind: {waiting} jobs waiting for S3 '
+            self._disable(f'mirror fell behind: {waiting} jobs waiting for DynamoDB '
                           f'({self._estimate(waiting)}). Mirror fewer cells (test.sh '
                           f'--cells); {DRAIN_ENV} only sets how long the end of the run '
                           'waits for the writer')
@@ -314,7 +394,7 @@ class PieceMirror:
         end, STOP_DRAIN_SEC when the worker stops because of a signal."""
         stop = self.stop_state
         by_signal = stop is not None and stop.get('sig') is not None
-        self.close(STOP_DRAIN_SEC if by_signal else self.drain,
+        self.close(min(self.drain, STOP_DRAIN_SEC) if by_signal else self.drain,
                    why='the worker is stopping on a signal' if by_signal else 'end of run')
 
     def close(self, timeout=DRAIN_SEC, why='end of run'):
@@ -476,14 +556,20 @@ class PieceMirror:
                                      'its first queue, and no roots.json exists')
                 return False
             if have.get('identity') != ident:
-                self._skip_cell(key, 'roots.json in S3 has another identity')
+                self._skip_cell(key, 'roots.json in DynamoDB has another identity')
                 return False
             self.roots_ok.add(key)
             self._count('roots_existed')
             return True
-        r = self.store.put_roots(cell, ident, queue_)
+        try:
+            r = self.store.put_roots(cell, ident, queue_)
+        except ValueError as exc:
+            if not _too_big(exc):
+                raise
+            self._skip_cell(key, f'its roots.json does not fit in one DynamoDB item ({exc})')
+            return False
         if r == 'exists_different':
-            self._skip_cell(key, 'roots.json in S3 differs from this node\'s first queue')
+            self._skip_cell(key, 'roots.json in DynamoDB differs from this node\'s first queue')
             return False
         self._count('roots_created' if r == 'created' else 'roots_existed')
         self.roots_ok.add(key)
@@ -509,17 +595,35 @@ class PieceMirror:
             return
         cell = self._cell(key)
         attempt = uuid.uuid4().hex[:12]
-        data = []
+        data, skipped = [], []
         if kind != 'split':
             for name, text, n_lines in (('q.txt.gz', q_text, n_q),
                                         ('surv.jsonl.gz', surv_text, len(surv))):
                 blob = _gz(text)
-                ent = dict(self.store.put_data(cell, pid, attempt, name, blob))
-                if ent.get('lines') != n_lines:
-                    raise RuntimeError(f'{name} of {pid}: put_data counted '
-                                       f'{ent.get("lines")} lines, expected {n_lines}')
-                self._count('bytes', len(blob))
+                try:
+                    ent = dict(self.store.put_data(cell, pid, attempt, name, blob))
+                except ValueError as exc:
+                    if not _too_big(exc):
+                        raise
+                    # Not stored: the record still says what the file was, so
+                    # the tree stays whole and the audit can say "not checked".
+                    ent = {'name': name, 'key': self.ps.data_name(cell, pid, attempt, name),
+                           'sha256': hashlib.sha256(blob).hexdigest(), 'bytes': len(blob),
+                           'lines': n_lines, 'skipped': 'too big for one DynamoDB item'}
+                    skipped.append(name)
+                    self._count('data_skipped')
+                else:
+                    if ent.get('lines') != n_lines:
+                        raise RuntimeError(f'{name} of {pid}: put_data counted '
+                                           f'{ent.get("lines")} lines, expected {n_lines}')
+                    self._count('bytes', len(blob))
                 data.append(ent)
+            if skipped:
+                sizes = ', '.join(f'{d["name"]} {d["bytes"]} bytes' for d in data
+                                  if d.get('skipped'))
+                self._say(f'piece mirror: {cell} piece {pid}: {sizes} not stored (over the '
+                          f'DynamoDB item limit); the piece is committed with data_skipped, '
+                          f'and the audit reports its data as not checked')
         rec = {'v': 1, 'kind': kind, 'pid': pid, 'spec': job['spec'], 'cell': cell,
                'attempt': attempt, 'identity': job['identity'], 'cursor': job['cursor'],
                'split_depth': job['split_depth'],
@@ -529,7 +633,17 @@ class PieceMirror:
                'survivors': len(surv) if kind != 'split' else 0,
                'nodes': job['nodes'] if kind != 'split' else 0,
                'host': self.host, 'ts': int(time.time())}
-        result, stored = self.store.commit_out(cell, rec)
+        if skipped:
+            rec['data_skipped'] = skipped
+        try:
+            result, stored = self.store.commit_out(cell, rec)
+        except ValueError as exc:
+            if not _too_big(exc):
+                raise
+            self._skip_cell(key, f'piece {pid}: its record does not fit in one DynamoDB '
+                                 f'item ({exc})')
+            self._count('skipped')
+            return
         if result == 'committed':
             self._count('committed')
             if self.n['committed'] % SUMMARY_EVERY == 0:
@@ -540,18 +654,29 @@ class PieceMirror:
                       f'{(stored or {}).get("attempt")}); attempt {attempt} is not recorded')
 
 
-def maybe_build(s3q, test_run, caps, trace_k=2, host='', log=print, env=None, stop_state=None):
+def maybe_build(s3q, test_run, caps, trace_k=2, host='', log=print, env=None, stop_state=None,
+                client=None):
     """What worker.py calls: None (no thread, no piece_store import) unless
-    the setting asks for a mirror and there is a queue; else build()."""
+    the setting asks for a mirror and there is a queue; else build().  A
+    value other than dynamo (such as the old 1) is reported and refused here
+    too, never mapped to dynamo (worker.py has already refused it at start
+    through check_args)."""
     if s3q is None or not requested(env):
         return None
+    msg = value_problem(env)
+    if msg:
+        log(f'piece mirror not started: {msg}', flush=True)
+        return None
     return build(s3q, test_run, caps, trace_k=trace_k, host=host, log=log, env=env,
-                 stop_state=stop_state)
+                 stop_state=stop_state, client=client)
 
 
-def build(s3q, test_run, caps, trace_k=2, host='', log=print, env=None, stop_state=None):
-    """A PieceMirror for this worker, or None.  Never raises: a mirror that
-    cannot start is reported and left off."""
+def build(s3q, test_run, caps, trace_k=2, host='', log=print, env=None, stop_state=None,
+          client=None):
+    """A PieceMirror writing to DynamoDB (DynamoPieceStore, namespace
+    test-runs/<test_run>) for this worker, or None.  `client` is a botocore
+    DynamoDB client (tests pass a fake); None makes one in-process.  Never
+    raises: a mirror that cannot start is reported and left off."""
     try:
         segments = s3q.prefix.rstrip('/').split('/')
         if segments[-2:] != ['test-runs', test_run]:
@@ -561,16 +686,20 @@ def build(s3q, test_run, caps, trace_k=2, host='', log=print, env=None, stop_sta
         if cluster not in sys.path:
             sys.path.insert(0, cluster)
         import piece_store
+        import piece_store_dynamo
         drain = drain_sec(env)          # checked at startup by check_args
-        m = PieceMirror(piece_store.PieceStore(s3q), piece_store, test_run, caps,
+        store = piece_store_dynamo.DynamoPieceStore(namespace=f'test-runs/{test_run}',
+                                                    client=client, host=host)
+        m = PieceMirror(store, piece_store, test_run, caps,
                         trace_k=trace_k, host=host, log=log, drain=drain,
                         stop_state=stop_state)
     except Exception as exc:
         log(f'piece mirror not started: {exc!r}; the search goes on unchanged', flush=True)
         return None
-    log(f'piece mirror on: copying piece outcomes to {s3q.prefix}/pieces/ '
+    log(f'piece mirror on: copying piece outcomes to DynamoDB table {store.table} '
+        f'({store.region}) under {store.namespace}/pieces/ '
         f'(test run, measurement only), drain up to {drain}s at the end '
-        f'({STOP_DRAIN_SEC}s on a stop signal)', flush=True)
+        f'({min(drain, STOP_DRAIN_SEC)}s on a stop signal)', flush=True)
 
     # Every way the worker ends (normal end, SystemExit after a signal or a
     # refusal, max_subtasks return) runs atexit: drain, then print counters.

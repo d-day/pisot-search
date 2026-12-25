@@ -591,6 +591,14 @@ class Data(unittest.TestCase):
                             gzip.compress(os.urandom(450 * 1024)))
         self.assertEqual(len(self.f.puts), 1)                # the big ones never left
 
+    def test_size_error_is_its_own_valueerror(self):
+        with self.assertRaises(pd.ItemTooLarge) as cm:
+            self.s.put_data(CELL, pid_of(ROOT_A), ps.new_attempt(), 'q.txt.gz',
+                            gzip.compress(os.urandom(450 * 1024)))
+        self.assertIsInstance(cm.exception, ValueError)
+        self.assertGreater(cm.exception.size, pd.MAX_ITEM_BYTES)
+        self.assertEqual(self.f.puts, [])
+
     def test_bad_names_refused(self):
         with self.assertRaises(ValueError):
             self.s.put_data(CELL, pid_of(ROOT_A), ps.new_attempt(), 'other.gz', gz(''))
@@ -631,6 +639,55 @@ class OpenAndAssemble(unittest.TestCase):
         rec = partial_rec(self.s, ROOT_A, [3, 2], [KID_A1])
         self.assertEqual(self.s.commit_out(CELL, rec)[0], 'committed')
         self.assertEqual(self.s.get_out(CELL, pid_of(ROOT_A)), rec)
+
+
+class Namespace(unittest.TestCase):
+    """namespace= puts every item of a store under '<namespace>/pieces/<cell>'."""
+
+    def test_keys_listing_and_records_under_the_namespace(self):
+        f = FakeDynamo()
+        a, _ = store(f, namespace='test-runs/r1')
+        b, _ = store(f, namespace='test-runs/r2')
+        plain, _ = store(f)
+        a.put_roots(CELL, ident(), [ROOT_A])
+        rec = done_rec(a, ROOT_A)
+        self.assertEqual(a.commit_out(CELL, rec)[0], 'committed')
+        self.assertIn((f'test-runs/r1/pieces/{CELL}', 'roots.json'), f.items)
+        self.assertIn((f'test-runs/r1/pieces/{CELL}', f'out/{pid_of(ROOT_A)}.json'), f.items)
+        self.assertTrue(all(k[0].startswith('test-runs/r1/') for k in f.items))
+        # Names, data keys and listings read exactly as without a namespace.
+        self.assertEqual(a.list_names(f'pieces/{CELL}/out'),
+                         [f'pieces/{CELL}/out/{pid_of(ROOT_A)}.json'])
+        self.assertEqual(a.list_out(CELL), {pid_of(ROOT_A): rec})
+        for ref in rec['data']:
+            self.assertTrue(ref['key'].startswith(f'pieces/{CELL}/data/'))
+            a.get_data(CELL, ref)
+        cov, _, _ = a.assemble(CELL)
+        self.assertTrue(cov.complete, cov.problems())
+        # Another run, and the plain store, see nothing of it.
+        for other in (b, plain):
+            self.assertIsNone(other.get_roots(CELL))
+            self.assertEqual(other.list_out(CELL), {})
+        self.assertEqual(b.put_roots(CELL, ident(), [ROOT_B]), 'created')
+
+    def test_other_names_are_namespaced_too(self):
+        s, f = store(namespace='ns')
+        self.assertEqual(s.put_if_absent('misc/a.json', b'{}'), 'written')
+        self.assertEqual(f.puts, [('ns/_', 'misc/a.json')])
+        self.assertEqual(s.list_names('misc'), ['misc/a.json'])
+
+    def test_size_counts_the_namespace(self):
+        s, f = store(namespace='test-runs/' + 'r' * 60)
+        pk, sk = s._key(ps.roots_name(CELL))
+        room = pd.MAX_ITEM_BYTES - pd.item_bytes(pk, sk, b'')
+        with self.assertRaises(pd.ItemTooLarge):
+            s.put_if_absent(ps.roots_name(CELL), b'x' * (room + 1))
+        self.assertEqual(s.put_if_absent(ps.roots_name(CELL), b'x' * room), 'written')
+
+    def test_bad_namespace_refused(self):
+        for bad in ('/x', 'x/', 'a//b', 'a b', 'test-runs/r1/'):
+            with self.assertRaises(ValueError, msg=bad):
+                store(namespace=bad)
 
 
 class Backoff(unittest.TestCase):

@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Check a cell's pieces in S3 against the test run's local result (Part B, PR-2).
+"""Check a cell's pieces in DynamoDB against the test run's local result (Part B, PR-2).
 
-A test run with PISOT_TEST_PIECE_MIRROR=1 copies every piece outcome of its cells
-into the queue's pieces/ folder (muse-resume/pipeline/piece_mirror.py). This
-script checks that copy, piece by piece, against the run's own results:
+A test run with PISOT_TEST_PIECE_MIRROR=dynamo copies every piece outcome of its
+cells into the DynamoDB pieces table (cluster/piece_store_dynamo.py), under the
+namespace test-runs/<run id> (muse-resume/pipeline/piece_mirror.py). This
+script reads that copy through DynamoPieceStore (botocore, in-process; never
+the aws command line) and checks it, piece by piece, against the run's own
+results:
 
   * roots.json holds exactly the first queue load_or_init_split makes;
   * every partial or split record lists exactly the children that
@@ -19,10 +22,19 @@ script checks that copy, piece by piece, against the run's own results:
 
 Node counts are not compared: they depend on where each attempt stopped.
 
-Run (reads S3 only):
-  python3 cluster/audit_cell.py --s3-queue s3://BUCKET/QUEUE/test-runs/RUN \\
+A data file the mirror left out because it was over DynamoDB's 400 KB item
+limit (the record's `data_skipped`) is reported as not checked, and so are
+the totals it would feed (Q lines, Q_count, survivors): the result is then
+INCOMPLETE (exit 2) at best, never PASS.  A record the mirror never wrote
+(it fell behind, a write failed, the run ended first) is a missing piece: FAIL.
+
+Run (reads DynamoDB only; needs botocore and read access to the table):
+  python3 cluster/audit_cell.py --test-run RUN \\
       --cell B13.1.7 --results RUN_DIR/results.jsonl [--ckpt-dir RUN_DIR/ckpt]
-      [--local-q FILE_OR_FOLDER]
+      [--local-q FILE_OR_FOLDER] [--table pisot-pieces] [--region us-east-1]
+
+--table and --region default to PISOT_PIECES_TABLE and PISOT_PIECES_REGION,
+else pisot-pieces and us-east-1.
 
 Local Q lines, in this order: --local-q; else the cell's parts folder in
 --ckpt-dir (an unfinished cell); else, for an A1 cell, the qcache it leaves
@@ -48,6 +60,7 @@ import piece_store                   # noqa: E402
 from s3_queue import S3Transient     # noqa: E402
 
 PASS, FAIL, UNCHECKED = 0, 1, 2
+RUN_ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')     # worker.py's _RUN_ID_RE
 
 
 class CouldNotCheck(Exception):
@@ -249,17 +262,28 @@ def audit(store, key, row, local_q=None, trace_k=None, local_source='the given l
 
     # 4. Data files.
     all_q, all_surv, rec_q, data_bad = [], [], 0, 0
+    not_stored = {'q.txt.gz': [], 'surv.jsonl.gz': []}     # pids whose file was left out
     for pid in sorted(set(cov.leaves) | set(cov.splits)):
         rec = outs.get(pid)
         if not rec or rec.get('kind') not in ('done', 'partial'):
             continue
         rec_q += rec.get('Q_count', 0)
         by_name = {d.get('name'): d for d in rec.get('data') or []}
+        marked = rec.get('data_skipped', [])
+        if not isinstance(marked, list) or not set(marked) <= set(not_stored):
+            rep.fail(f'piece {pid}: data_skipped {marked!r} is not a list of data file names.')
+            data_bad += 1
+            marked = []
         for name in ('q.txt.gz', 'surv.jsonl.gz'):
             ref = by_name.get(name)
             if ref is None:
                 rep.fail(f'piece {pid}: no {name}.')
                 data_bad += 1
+                continue
+            if name in marked or ref.get('skipped'):
+                rep.skip(f'piece {pid}: {name} ({ref.get("bytes")} bytes) was not stored: '
+                         f'over the DynamoDB item limit, so it was not checked.')
+                not_stored[name].append(pid)
                 continue
             try:
                 raw = store.get_data(cell, ref)
@@ -290,27 +314,45 @@ def audit(store, key, row, local_q=None, trace_k=None, local_source='the given l
                 except ValueError as e:
                     rep.fail(f'piece {pid}: a survivor line is not JSON ({e}).')
                     data_bad += 1
+    q_gone, surv_gone = not_stored['q.txt.gz'], not_stored['surv.jsonl.gz']
     if not data_bad:
-        rep.ok('every data file matches its sha256, line count and record.')
+        rep.ok('every data file matches its sha256, line count and record.' if not
+               (q_gone or surv_gone) else
+               'every data file that was stored matches its sha256, line count and record.')
 
-    # 5. Q lines and survivors against the local result.
+    # 5. Q lines and survivors against the local result.  A Q file that was
+    # not stored leaves its lines out of every total below, so those totals
+    # are not compared (never passed); a duplicate among the lines that were
+    # read is still a failure.
+    gone = (f'{len(q_gone)} piece(s) have no stored Q file ({", ".join(q_gone[:8])}'
+            + (' ...' if len(q_gone) > 8 else '') + ')')
     distinct = set(all_q)
     if len(distinct) != len(all_q):
         rep.fail(f'{len(all_q) - len(distinct)} Q line(s) appear in more than one piece.')
+    elif q_gone:
+        rep.skip(f'no Q line appears twice among the {len(all_q)} stored, but {gone}.')
     else:
         rep.ok(f'no Q line appears twice ({len(all_q)} lines).')
-    if rec_q != len(all_q):
+    if q_gone:
+        rep.skip(f'the records\' Q total ({rec_q}) was not compared with the files: {gone}.')
+    elif rec_q != len(all_q):
         rep.fail(f'records add up to {rec_q} Q lines, their files hold {len(all_q)}.')
     if row is None:
         rep.skip('no local results row for this cell: Q_count and survivors were not compared.')
     else:
-        if row.get('Q_count') != len(all_q) or row.get('Q_count') != rec_q:
+        if q_gone:
+            rep.skip(f'local Q_count ({row.get("Q_count")}) was not compared: {gone}.')
+        elif row.get('Q_count') != len(all_q) or row.get('Q_count') != rec_q:
             rep.fail(f'local Q_count is {row.get("Q_count")}, the pieces hold {len(all_q)} '
                      f'(records say {rec_q}).')
         else:
             rep.ok(f'Q_count matches the local result ({len(all_q)}).')
         local_surv = collections.Counter(canon(s) for s in row.get('survivors') or [])
-        if collections.Counter(all_surv) != local_surv:
+        if surv_gone:
+            rep.skip(f'survivors were not compared: {len(surv_gone)} piece(s) have no stored '
+                     f'survivors file ({", ".join(surv_gone[:8])}'
+                     + (' ...' if len(surv_gone) > 8 else '') + ').')
+        elif collections.Counter(all_surv) != local_surv:
             rep.fail(f'the pieces hold {len(all_surv)} survivors that are not the '
                      f'{sum(local_surv.values())} of the local result.')
         else:
@@ -319,6 +361,8 @@ def audit(store, key, row, local_q=None, trace_k=None, local_source='the given l
         rep.skip('the local Q lines are not available (a finished cell\'s parts folder is '
                  'removed and only an A1 cell keeps a qcache; give --local-q), so the Q '
                  'set was not compared.')
+    elif q_gone:
+        rep.skip(f'the Q set was not compared with the local one from {local_source}: {gone}.')
     else:
         a, b = set_sha256(all_q), set_sha256(local_q)
         if a != b:
@@ -392,9 +436,28 @@ def local_trace_k(store, cell):
     return tk if isinstance(tk, int) and not isinstance(tk, bool) else 2
 
 
+def open_store(test_run, table, region):
+    """DynamoPieceStore of the test run's namespace (test-runs/<run id>)."""
+    if not RUN_ID_RE.fullmatch(test_run or ''):
+        raise CouldNotCheck(f'--test-run {test_run!r}: use 1-64 letters, digits, ".", "_" '
+                            'or "-", starting with a letter or digit.')
+    from piece_store_dynamo import DynamoPieceStore
+    try:
+        return DynamoPieceStore(table=table, region=region, namespace=f'test-runs/{test_run}')
+    except ImportError as e:
+        raise CouldNotCheck(f'botocore, the in-process DynamoDB client, cannot be imported '
+                            f'({e}); records are never read through the aws command '
+                            'line') from e
+
+
 def main(argv=None, store=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--s3-queue', required=True, help="the test run's queue, s3://…/test-runs/<run id>")
+    ap.add_argument('--test-run', required=True,
+                    help='the run id; its records are under test-runs/<run id> in the table')
+    ap.add_argument('--table', default=os.environ.get('PISOT_PIECES_TABLE') or 'pisot-pieces',
+                    help='DynamoDB table (default: PISOT_PIECES_TABLE, else pisot-pieces)')
+    ap.add_argument('--region', default=os.environ.get('PISOT_PIECES_REGION') or 'us-east-1',
+                    help='its region (default: PISOT_PIECES_REGION, else us-east-1)')
     ap.add_argument('--cell', required=True, help='B13.1.7 or B_13_d1_L7')
     ap.add_argument('--results', required=True, help="the run's results.jsonl")
     ap.add_argument('--ckpt-dir', default='', help="the run's ckpt folder (local Q lines)")
@@ -403,8 +466,7 @@ def main(argv=None, store=None):
     try:
         key = parse_cell(args.cell)
         if store is None:
-            from s3_queue import S3WorkQueue
-            store = piece_store.PieceStore(S3WorkQueue(args.s3_queue))
+            store = open_store(args.test_run, args.table, args.region)
         try:
             row = read_row(args.results, key)
         except OSError as e:
