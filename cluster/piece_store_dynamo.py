@@ -32,8 +32,12 @@ identities may not).
 namespace (optional, e.g. 'test-runs/<run id>') goes in front of every pk:
 pk = '<namespace>/pieces/<cell>'.  Object names, data keys inside records and
 list_names() results stay exactly as without it, so the same records read
-back the same way; only the partition differs.  Different test runs of the
-same cell therefore never meet (nothing can be deleted to make room).
+back the same way; only the partition differs.  Runs with different ids never
+meet.  The SAME id is one run: a restart, or test.sh --run-id X used again,
+continues it, and records written by an earlier launch count as this run's
+(nothing can be deleted to make room).  So a passing audit says the stored
+records cover the cell, not that the latest launch wrote them; a test of the
+mirror itself needs a fresh run id.
 
 Errors:
   ConditionalCheckFailedException      the item exists            -> 'exists'
