@@ -216,6 +216,8 @@ The header's `Intro ↗` link opens it.
 * **One screen:** each step is meant to fit without scrolling (the stage ends by about 700 px on a 1290 × 728 window).\
   The notes and claims sit in a drop-down in the header, and there is no footer.\
   Steps 4 and 7 put their result and cost boxes in the left column.
+* **Fixed grid:** steps 3, 4 and 5 share one space above the grid (a goal box, the clock, the collection).\
+  Rows have the same height with or without the `L=1` column, so the grid does not move between them.
 * **Collection:** step 5 shows one box: the count and the current find on top, the model slots and buttons below.\
   A slot shows `? ? ?` until the replay reaches that model's first find, then stays lit.\
   Two spare `+` slots are left for future finds.\

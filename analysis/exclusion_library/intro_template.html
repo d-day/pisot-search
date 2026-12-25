@@ -13,7 +13,7 @@
   * { box-sizing:border-box; margin:0; padding:0; }
   html { scroll-behavior:smooth; }
   body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif; background:var(--bg);
-         color:var(--text); line-height:1.5; padding:14px 14px 18px; }
+         color:var(--text); line-height:1.5; padding:14px 14px 10px; }
   main { max-width:1120px; margin:0 auto; }
   a { color:var(--accent); }
   code { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:.92em; color:#cbd5e1; }
@@ -58,6 +58,14 @@
   .muted { color:var(--muted); }
 
   .controls { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; margin-bottom:10px; font-size:13px; }
+  #controls.fixed { height:124px; }
+  .goalbox { background:var(--card2); border:1px solid var(--border); border-radius:10px; padding:8px 14px 6px; height:116px; display:flex; flex-direction:column; justify-content:space-between; }
+  .goalstats { display:flex; flex-wrap:wrap; gap:4px 26px; align-items:flex-start; }
+  .goalstats div { display:flex; flex-direction:column; }
+  .goalstats b { font-size:20px; font-variant-numeric:tabular-nums; line-height:1.15; color:var(--text); }
+  .goalstats .star b { color:var(--amber); }
+  .goalstats small { font-size:11px; color:var(--muted); max-width:190px; }
+  .goalbox svg { height:auto; }
   .clock { display:flex; flex-wrap:wrap; gap:4px 22px; align-items:baseline; background:var(--card2); border:1px solid var(--border);
            border-radius:10px; padding:8px 14px; margin-bottom:10px; }
   .clock div { display:flex; flex-direction:column; }
@@ -70,7 +78,8 @@
 
   /* the grid, drawn like the dashboard's heat map and the exclusion explorer */
   .grid-wrap { overflow-x:auto; }
-  .heat { min-width:600px; }
+  .heat { min-width:600px; container-type:inline-size; }
+  .hrow:not(.head) { min-height:calc((100cqw - 192px) / 14); }   /* same row height with or without the L=1 column, so the grid does not move between steps */
   .hrow { display:grid; grid-template-columns:54px repeat(14,minmax(0,1fr)) 78px; gap:4px; align-items:center; margin-bottom:3px; border-radius:8px; }
   .hrow.head { color:var(--muted); font-size:11.5px; font-family:ui-monospace,Menlo,Consolas,monospace; text-align:center; margin-bottom:3px; }
   .hrow.head span:first-child { text-align:left; }
@@ -111,9 +120,9 @@
   .legend span { display:inline-flex; align-items:center; }
   .chip { display:inline-block; font-size:11px; padding:1px 8px; border-radius:99px; border:1px solid; white-space:nowrap; }
   .mchip { display:inline-block; font-size:11.5px; font-weight:650; padding:1px 9px; border-radius:6px; color:#06121f; white-space:nowrap; }
-  .mbox { background:var(--card2); border:1px solid var(--border2); border-left:5px solid var(--mc,var(--accent)); border-radius:10px; padding:8px 14px 10px; margin-bottom:7px; }
+  .mbox { background:var(--card2); border:1px solid var(--border2); border-left:5px solid var(--mc,var(--accent)); border-radius:10px; padding:6px 14px 8px; margin-bottom:7px; }
   .mtop { display:flex; flex-wrap:wrap; gap:6px 22px; align-items:center; justify-content:space-between; }
-  .mbot { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:flex-end; justify-content:space-between; border-top:1px solid var(--border); margin-top:8px; padding-top:8px; }
+  .mbot { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:flex-end; justify-content:space-between; border-top:1px solid var(--border); margin-top:6px; padding-top:6px; }
   .mbtns { display:flex; gap:8px; }
   .mcount { display:flex; flex-direction:column; }
   .mcount b { font-size:20px; font-variant-numeric:tabular-nums; color:var(--green); line-height:1.15; }
@@ -544,6 +553,19 @@ function sweepPlan() {
   }
   return { rows, total: at, totalSec: cum };
 }
+function goalMarkup() {
+  const lo = 16, hi = 40, W = 600, x = d => 8 + (d - lo) / (hi - lo) * (W - 16), d0 = 2 * GT0 + 3, d1 = 2 * GT1 + 3;
+  const svg = `<svg viewBox="0 0 ${W} 36" role="img" aria-label="A degree line: the grid covers degrees about ${d0} to ${d1}; the known example has degree 38">` +
+    `<line x1="${x(lo)}" y1="22" x2="${x(hi)}" y2="22" stroke="#3a4a74"/>` +
+    `<rect x="${x(d0)}" y="12" width="${x(d1) - x(d0)}" height="20" rx="5" fill="rgba(56,189,248,.14)" stroke="#38bdf8"/>` +
+    `<text x="${(x(d0) + x(d1)) / 2}" y="26" text-anchor="middle" font-size="12" style="fill:#cfeaff">the grid covers these degrees</text>` +
+    `<text x="${x(d0)}" y="9" text-anchor="middle" font-size="11">${d0}</text><text x="${x(d1)}" y="9" text-anchor="middle" font-size="11">${d1}</text>` +
+    `<text x="${x(38)}" y="27" text-anchor="middle" font-size="19" style="fill:#fbbf24">★</text><text x="${x(38)}" y="9" text-anchor="middle" font-size="11" style="fill:#fbbf24">38</text></svg>`;
+  return `<div class="goalbox"><div class="goalstats">` +
+    `<div><b>${SQUARES().length}</b><small>squares to settle</small></div>` +
+    `<div><b>${Ts.length} rows</b><small>degrees about ${d0} to ${d1}, top to bottom</small></div>` +
+    `<div class="star"><b>38 ★</b><small>known. The goal: show nothing smaller</small></div></div>${svg}</div>`;
+}
 function sweepMarkup() {
   $('controls').innerHTML =
     '<div class="clock" aria-live="off"><div><b id="clkT">0 seconds</b><small>time the sweep would take</small></div>' +
@@ -827,7 +849,7 @@ const STEPS = [
       P('Each row is <code>t</code>, a half-degree: row <code>t</code> covers degrees around <code>2t + 3</code>. Each column is <code>L</code>, a leading coefficient that sizes the candidates. A cell holds four squares.') +
       `<p class="callout">★ is the known degree-38 polynomial: row <code>t=17</code>, column <code>L=1</code>. Column <code>L=1</code> is drawn here only; step 5 meets the exclusion that settles it, so the search counts later leave it out.</p>` +
       '',
-    enter() { $('controls').innerHTML = ''; paint(blankPaint); setRowText(null); $('legend').innerHTML = `<span><span class="sw q" style="background:var(--blank);box-shadow:inset 0 0 0 1px var(--blankline)"></span>a square to search</span><span><span class="sw q na"></span>not a block of the search</span><span style="color:var(--amber)">★ the known degree-38 polynomial</span>`; $('count').textContent = `${SQUARES().length} squares in ${CELLS.size} cells, t=${GT0}–${GT1}, L=${GL0}–${GL1} (plus the column L=1)`;} },
+    enter() { $('controls').innerHTML = goalMarkup(); paint(blankPaint); setRowText(null); $('legend').innerHTML = `<span><span class="sw q" style="background:var(--blank);box-shadow:inset 0 0 0 1px var(--blankline)"></span>a square to search</span><span><span class="sw q na"></span>not a block of the search</span><span style="color:var(--amber)">★ the known degree-38 polynomial</span>`; $('count').textContent = `${SQUARES().length} squares in ${CELLS.size} cells, t=${GT0}–${GT1}, L=${GL0}–${GL1} (plus the column L=1)`;} },
   { name: 'The sweep', panel: 'pGrid', startsSearch: true,
     text: () => `<div class="kicker">Step 4 of 7</div><h2>Search it from the top to the bottom</h2>` +
       P('The plan is brute force with care: visit every square in order, from row <code>t=8</code> down to row <code>t=17</code>, and show that each one holds nothing new.') +
@@ -865,6 +887,7 @@ function enter(i) {
   ['pWhy', 'pLadder', 'pGrid', 'pDetail'].forEach(id => { $(id).hidden = id !== s.panel; });
   $('wall6').hidden = i !== 6;
   $('heat').classList.toggle('showl1', !!s.showL1);
+  $('controls').classList.toggle('fixed', i >= 2 && i <= 4);   // steps 3 to 5 share the same top space, so the grid stays put
   s.enter();
 }
 // On the sweep step the first press of Next starts the search; once it has started, Next moves on.
