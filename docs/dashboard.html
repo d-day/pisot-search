@@ -417,7 +417,7 @@
   .heat-legend{border-top:1px solid #1f2b4d;padding-top:9px;margin-bottom:10px;row-gap:6px}
   .heat-legend .leg-group{flex:1 1 100%;display:grid;grid-template-columns:78px 1fr;gap:4px 10px;align-items:center}
   .heat-legend .leg-k{font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:#5f6f94}
-  .heat-legend .leg-items{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center}
+  .heat-legend .leg-items{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
   .heat-legend .li small{font-size:inherit;color:#5f6f94;margin-right:-5px}
   .heat-legend .li.off{opacity:.4}
   .sw.failed{background:#dc2626;box-shadow:inset 0 0 0 1px #fca5a5}
@@ -557,19 +557,21 @@
       </div>
       <a class="heat-explore" href="exclusion_library.html" title="Open the exclusion explorer: every exclusion, work in progress and tree cut">Exclusion explorer ↗</a>
     </div>
-    <!-- Legend: one aligned row per kind of label. Cell state is what a cell looks like; Running on is which node is working on
-         it; Test runs are the two looks only test and checker runs have. The display options are below the grid. -->
+    <!-- Legend: one aligned row per kind of label. Cell state is what a cell looks like (a test run's dashed cell and the
+         checker's red cell included); Running on is which node is working on it. The display options are below the grid. -->
     <div class="heat-legend">
       <div class="leg-group" role="group" aria-label="Cell state">
         <span class="leg-k">Cell state</span>
         <div class="leg-items">
-          <span class="li" title="Not started"><span class="sw pending"></span>pending</span>
+          <span class="li" title="Not started (pending)"><span class="sw pending"></span>todo</span>
           <span class="li" title="Enumerated; not yet certified"><span class="sw done"></span>done</span>
           <span class="li" title="All cells recorded; every survivor EMPTY"><span class="sw cert"></span>CERTIFIED <span class="emoji-fixed">🔒</span></span>
-          <span class="li" title="Survivor neither EMPTY nor FOUND; blocks certification"><span class="sw undspot"></span>undecided</span>
-          <span class="li" title="Undecided, and every undecided survivor in it ran out of LLL budget (⏱️ in the cell detail). Blocks certification."><span class="sw hardspot"></span>out of budget ⏱️</span>
+          <span class="li" title="Survivor neither EMPTY nor FOUND; blocks certification (undecided)"><span class="sw undspot"></span>open</span>
+          <span class="li" title="Undecided, and every undecided survivor in it ran out of LLL budget (⏱️ in the cell detail). Blocks certification."><span class="sw hardspot"></span>over budget ⏱️</span>
+          <span class="li" title="The certificate checker rejected this quadrant (checker runs only)"><span class="sw failed"></span>check failed</span>
           <span class="li" title="Excluded by branch caps: no candidate possible; not enumerated"><span class="sw excluded">✕</span>excluded</span>
-          <span class="li" title="Expected witness A17 δ1 L=1 · degree 38 · β≈3.001386942833"><span class="sw expected">★</span>★ witness A17δ1</span>
+          <span class="li" title="Expected witness A17 δ1 L=1 · degree 38 · β≈3.001386942833 (★ witness A17δ1, called P2 here)"><span class="sw expected">★</span>P2</span>
+          <span class="li" title="Test/speculative run; never certifies"><span class="sw test"></span>test</span>
         </div>
       </div>
       <div class="leg-group" role="group" aria-label="Running on">
@@ -584,13 +586,6 @@
           <span id="heatLegOraE3" class="li off" title="Active: running on the Oracle E3 node now (dimmed while it is not)"><span class="sw ora3"></span>O-E3</span>
           <span id="heatLegOraS3" class="li off" title="Active: running on the Oracle Standard3 node now (dimmed while it is not)"><span class="sw oras3"></span>O-S3</span>
           <span id="heatLegOraBig" class="li off" title="Active: running on the big Oracle node now (dimmed while it is not)"><span class="sw orabig"></span>O-BIG</span>
-        </div>
-      </div>
-      <div class="leg-group" role="group" aria-label="Test runs">
-        <span class="leg-k">Test runs</span>
-        <div class="leg-items">
-          <span class="li" title="Test/speculative run; never certifies"><span class="sw test"></span>test</span>
-          <span class="li" title="The certificate checker rejected this quadrant (checker runs only)"><span class="sw failed"></span>check failed</span>
         </div>
       </div>
     </div>
