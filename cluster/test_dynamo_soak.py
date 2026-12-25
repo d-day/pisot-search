@@ -8,6 +8,7 @@ import io
 import json
 import math
 import os
+import signal
 import sys
 import tempfile
 import threading
@@ -195,10 +196,105 @@ class Limits(unittest.TestCase):
         self.assertEqual(res['total_units'], 6)                      # the last, shorter window is not lost
         self.assertEqual(sum(r['units'] for r in rows), 6)
 
+    def test_max_units_is_kept_inside_a_burst_stage_and_a_rate_stage(self):
+        for plan in ('burst:200', 'rate:5000:5'):
+            fake = UnitTable(rate=10 ** 6, burst=10 ** 6)
+            res, rows, _ = plan_run(fake, plan, item_kb=2, max_units=50, workers=8)
+            self.assertLessEqual(fake.charged, 50, plan)              # never past the limit, not even by a stage
+            self.assertLessEqual(res['total_units'], 50, plan)
+            self.assertGreaterEqual(res['total_units'], 46, plan)     # and it did use what it was allowed
+            self.assertIn('--max-units', res['stopped'], plan)
+        self.assertGreater(res['total_units'], 0)
+
+    def test_a_burst_that_is_held_up_for_good_ends_at_the_time_limit(self):
+        fake = UnitTable(rate=10 ** 6, burst=10 ** 6)
+        fake.put_script = ['throttle'] * 100000                       # the table never lets one through
+        t0 = time.monotonic()
+        res, _, _ = plan_run(fake, 'burst:40', item_kb=2, max_seconds=0.6, workers=4)
+        self.assertLess(time.monotonic() - t0, 6)                     # not 50 retries of up to 2 s each
+        self.assertIn('--max-seconds', res['stopped'])
+        s = res['stages'][0]
+        self.assertGreater(s['skipped_by_limit'], 0)
+        self.assertEqual(s['not_written'], 0)                         # items cut by the limit are not "failed"
+        self.assertTrue(res['ok'])
+
+    def test_a_signal_ends_the_run_early_with_a_result(self):
+        class Fake(UnitTable):
+            n = 0
+            def put_item(self, *a, **kw):
+                Fake.n += 1
+                if Fake.n == 3:
+                    signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)   # what the OS would call
+                return super().put_item(*a, **kw)
+        with tempfile.TemporaryDirectory() as d:
+            before = signal.getsignal(signal.SIGTERM)
+            code, out, err, f = Main().run_main(
+                [d, '4', '--go', '--plan', 'rate:50:30', '--item-kb', '1', '--window', '0.2'],
+                fake=Fake(rate=10 ** 6, burst=10 ** 6))
+            self.assertEqual(code, 0, err)
+            self.assertIs(signal.getsignal(signal.SIGTERM), before)       # put back
+            with open(os.path.join(d, 'soak.json')) as fh:
+                res = json.load(fh)
+            self.assertIn('SIGTERM', res['stopped'])
+            self.assertLess(res['total_seconds'], 10)                     # not the 30 s asked for
+
+    def test_budget_never_hands_out_more_than_its_units(self):
+        b = ds.Budget(100, 60, time.monotonic)
+        got = []
+
+        def grab():
+            for _ in range(200):
+                if b.reserve(3):
+                    got.append(3)
+        ts = [threading.Thread(target=grab) for _ in range(8)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertLessEqual(sum(got), 100)
+        self.assertGreaterEqual(sum(got), 99 - 2)                         # 33 writes of 3
+        self.assertIn('--max-units', b.reason)
+        b2 = ds.Budget(10, 60, time.monotonic)
+        self.assertTrue(b2.reserve(10))
+        b2.refund(10)
+        self.assertTrue(b2.reserve(10))                                   # a refused write gives its units back
+
     def test_nothing_is_ever_deleted(self):
         fake = UnitTable(rate=10 ** 6, burst=10 ** 6)
         self.assertFalse(hasattr(fake, 'delete_item'))
         plan_run(fake, 'burst:5,rate:50:0.5', item_kb=1)
+
+
+class Summary(unittest.TestCase):
+    def rows(self, spec):
+        return [{'t': t, 'secs': 10.0, 'units': u * 10, 'units_per_s': u, 'throttled': th, 'pushback': 0, 'p95': 0.01}
+                for t, (u, th) in zip(range(0, 10 * len(spec), 10), spec)]
+
+    def test_tail_is_the_last_120_seconds_not_the_whole_stage(self):
+        rows = self.rows([(40, 0)] * 6 + [(25, 3)] * 12)            # 60 s at 40, then 120 s at 25
+        self.assertEqual(ds.tail_of(rows), (25.0, 120.0))
+        self.assertEqual(ds.tail_of(rows[:3]), (40.0, 30.0))        # a short stage: all of it, and says so
+
+    def test_summary_gives_first_pushback_and_the_bank_estimate(self):
+        rows = self.rows([(40, 0)] * 6 + [(25, 3)] * 12)
+        out = ds.rate_summary(rows, 40.0)
+        self.assertEqual(out['tail_units_per_s'], 25.0)
+        self.assertEqual(out['first_pushback_at_s'], 60)
+        self.assertEqual(out['bank_estimate_units'], 900.0)         # (40 - 25) * 60 s
+        self.assertEqual(len(out['rows']), 18)
+        self.assertEqual(set(out['rows'][0]), {'t', 'secs', 'units_per_s', 'throttled', 'pushback', 'p95'})
+
+    def test_no_pushback_means_no_bank_estimate(self):
+        out = ds.rate_summary(self.rows([(25, 0)] * 5), 25.0)
+        self.assertIsNone(out['first_pushback_at_s'])
+        self.assertIsNone(out['bank_estimate_units'])
+
+    def test_the_result_of_a_throttled_run_carries_the_summary(self):
+        fake = UnitTable(rate=40, burst=40)
+        res, _, _ = plan_run(fake, 'burst:5,rate:400:20', item_kb=2, max_seconds=60)
+        burst, rate = res['stages']
+        self.assertIn('client_units_per_s', burst)
+        self.assertNotIn('units_per_s', burst)                      # not mistaken for the table's capacity
+        self.assertIsNotNone(rate['first_pushback_at_s'])
+        self.assertTrue(rate['rows'])
 
 
 class ClockInfo(unittest.TestCase):
@@ -253,7 +349,7 @@ class Main(unittest.TestCase):
                 [d, '4', '--go', '--plan', 'burst:6,rate:50:0.7', '--item-kb', '2', '--window', '0.2'],
                 PISOT_NODE_NAME='n1')
             self.assertEqual(code, 0, err + out)
-            self.assertEqual(sorted(os.listdir(d)), ['soak.json', 'soak_progress.jsonl'])
+            self.assertEqual(sorted(os.listdir(d)), ['soak.json', 'soak_progress.jsonl', 'soak_started.json'])
             with open(os.path.join(d, 'soak.json')) as fh:
                 res = json.load(fh)
             self.assertEqual((res['node'], res['table'], res['item_kb']), ('n1', 'pisot-pieces', 2))
@@ -294,6 +390,79 @@ class Main(unittest.TestCase):
             code, out, err, f = self.run_main([d, '4', '--go'], PISOT_RESUME='1')
             self.assertEqual(code, 0)
             self.assertEqual(f.items, {})
+
+    def test_a_refused_write_is_still_exit_0_with_ok_false(self):
+        fake = UnitTable(rate=10 ** 6, burst=10 ** 6)
+        fake.put_script = ['denied'] * 50
+        with tempfile.TemporaryDirectory() as d:
+            code, out, err, f = self.run_main(
+                [d, '4', '--go', '--plan', 'rate:100:2', '--item-kb', '2', '--window', '0.2'], fake=fake)
+            self.assertEqual(code, 0, err)                          # exit 1 would make the runner write it all again
+            with open(os.path.join(d, 'soak.json')) as fh:
+                res = json.load(fh)
+            self.assertFalse(res['ok'])
+            self.assertIn('failed for good', res['stopped'])
+
+    def test_a_restart_after_writes_does_not_write_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            code, *_ = self.run_main([d, '4', '--go', '--plan', 'rate:50:0.5', '--item-kb', '1', '--window', '0.2'])
+            self.assertEqual(code, 0)
+            os.remove(os.path.join(d, 'soak.json'))                 # as if the node died before the result
+            with open(os.path.join(d, 'soak_progress.jsonl')) as fh:
+                n = len(fh.readlines())
+            code, out, err, f = self.run_main([d, '4', '--go', '--plan', 'rate:50:0.5'], PISOT_RESUME='1')
+            self.assertEqual(code, 0, err)
+            self.assertEqual(f.items, {})                           # nothing written by the restart
+            self.assertEqual(f.puts, [])
+            with open(os.path.join(d, 'soak.json')) as fh:
+                res = json.load(fh)
+            self.assertTrue(res['interrupted'] and res['partial'])
+            self.assertFalse(res['ok'])
+            self.assertEqual(len(res['rows']), n)
+            self.assertGreater(res['total_units'], 0)
+
+    def test_a_restart_without_the_resume_flag_is_a_new_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.run_main([d, '4', '--go', '--plan', 'burst:3', '--item-kb', '1'])
+            os.remove(os.path.join(d, 'soak.json'))
+            code, out, err, f = self.run_main([d, '4', '--go', '--plan', 'burst:3', '--item-kb', '1'])
+            self.assertEqual(code, 0)
+            self.assertEqual(len(f.items), 3)
+            with open(os.path.join(d, 'soak.json')) as fh:
+                self.assertNotIn('interrupted', json.load(fh))
+
+    def test_a_new_run_does_not_keep_rows_of_an_old_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, 'soak_progress.jsonl'), 'w') as fh:
+                fh.write('{"units": 999, "secs": 1.0, "old": true}\n')
+            code, *_ = self.run_main([d, '4', '--go', '--plan', 'burst:3', '--item-kb', '1'])
+            self.assertEqual(code, 0)
+            with open(os.path.join(d, 'soak_progress.jsonl')) as fh:
+                self.assertFalse(any('"old"' in line for line in fh))
+
+    def test_a_crash_inside_the_run_still_writes_a_result_and_exits_0(self):
+        def boom(store, run, plan, item_kb, workers, mu, ms, window, progress=None, budget=None):
+            progress({'units': 7, 'secs': 1.0, 't': 0})
+            raise RuntimeError('kaput')
+        with tempfile.TemporaryDirectory() as d, mock.patch('dynamo_soak.run_plan', side_effect=boom):
+            code, out, err, f = self.run_main([d, '4', '--go', '--plan', 'burst:3'])
+            self.assertEqual(code, 0, err)
+            with open(os.path.join(d, 'soak.json')) as fh:
+                res = json.load(fh)
+            self.assertTrue(res['partial'])
+            self.assertIn('kaput', res['error'])
+            self.assertEqual(res['total_units'], 7)                 # what the progress file held
+            self.assertFalse(res['ok'])
+
+    def test_the_marker_is_written_before_the_first_write(self):
+        seen = []
+        with tempfile.TemporaryDirectory() as d:
+            class Fake(UnitTable):
+                def put_item(self, *a, **kw):
+                    seen.append(os.path.exists(os.path.join(d, 'soak_started.json')))
+                    return super().put_item(*a, **kw)
+            self.run_main([d, '4', '--go', '--plan', 'burst:2', '--item-kb', '1'], fake=Fake(rate=10 ** 6, burst=10 ** 6))
+        self.assertTrue(seen and all(seen))
 
     def test_the_documented_limits_are_the_defaults(self):
         self.assertEqual(ds.DEFAULT_PLAN, 'burst:96,rate:25:120,rate:40:600')

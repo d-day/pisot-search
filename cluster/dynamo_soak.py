@@ -32,19 +32,36 @@ the table said "slow down".  That is the answer, not a failure.
 It also records `chronyc tracking` (read-only) in the result, for the clock-skew guard of
 docs/SHARED_WORK_LIST.md.
 
+Limits (`--max-units`, `--max-seconds`) are checked before EVERY write by every thread,
+inside the burst and the rate stages alike, so the run cannot pass them by more than
+one write.  SIGTERM and SIGINT end the run early, with a result.
+
 Files written to <out> as it goes (so a stopped run still leaves its numbers):
+  soak_started.json     written before the first write; says writes may have been made
   soak_progress.jsonl   one line per 10 s window
   soak.json             the final result, written whole or not at all
 
-Exit: 0 a result was written (read `ok` and `stopped` in it), 2 cannot start
+The job runner starts a program again (with PISOT_RESUME=1) when it exits other than 0, or
+when the node restarts.  This program must never write the plan twice (up to four times the
+units), so: if it is started again and finds soak_started.json but no soak.json, it writes
+an `interrupted` result from the progress file and exits 0, without writing to the table.
+A crash inside the run also writes a result (`partial`, with `error`) and exits 0.
+
+In the result, a rate stage has `tail_units_per_s` (its last 120 s, the best figure for the
+SUSTAINED rate), `first_pushback_at_s`, `bank_estimate_units` (an estimate) and one compact
+row per window.  A burst stage's `client_units_per_s` is how fast this client could push
+while the table's bank paid; it is not the table's capacity.  Not measured: the capacity
+the table reports per call (ReturnConsumedCapacity); the units are counted from item sizes.
+
+Exit: 0 a result was written (read `ok`, `partial` and `stopped` in it), 2 cannot start
 (no botocore, no --go, bad arguments), 1 no result could be written.
-A job that exits other than 0 is run again by the runner, which would write
-more, so a throttled or refused stage is reported in the result, not as an exit code.
+A throttled, refused or interrupted run is reported in the result, not as an exit code.
 """
 import argparse
 import json
 import math
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -57,6 +74,52 @@ DEFAULT_PLAN = 'burst:96,rate:25:120,rate:40:600'
 MAX_ITEM_KB = 300
 STOP_WINDOWS = 2            # this many bad windows in a row end the run
 STOP_FRACTION = 0.5         # a bad window wrote less than this share of its target
+TAIL_SEC = 120.0            # the "sustained" rate of a stage is its last this many seconds
+
+
+class Budget:
+    """The limits of a whole run, checked before EVERY write by every thread:
+    units written, seconds elapsed, and an early stop (SIGTERM or SIGINT)."""
+
+    def __init__(self, max_units, max_seconds, clock):
+        self.max_units, self.max_seconds, self.clock = max_units, max_seconds, clock
+        self.deadline = clock() + max_seconds
+        self.used = 0
+        self.lock = threading.Lock()
+        self.halt = threading.Event()
+        self.reason = None
+
+    def stop(self, reason):
+        """Ends the run.  Takes no lock, because a signal handler calls it."""
+        if not self.halt.is_set():
+            self.reason = reason
+            self.halt.set()
+
+    def time_up(self):
+        self.stop(f'--max-seconds {self.max_seconds:g} reached')
+
+    def check(self):
+        """Why the run must end now, or None."""
+        if not self.halt.is_set() and self.clock() >= self.deadline:
+            self.time_up()
+        return self.reason if self.halt.is_set() else None
+
+    def reserve(self, units):
+        """True when one more write of `units` may go ahead (and counts it)."""
+        if self.check():
+            return False
+        with self.lock:
+            over = self.used + units > self.max_units
+            if not over:
+                self.used += units
+        if over:
+            self.stop(f'--max-units {self.max_units} reached')
+        return not over
+
+    def refund(self, units):
+        """A reserved write that the table did not take."""
+        with self.lock:
+            self.used -= units
 
 
 def clock_info(run_cmd=subprocess.run):
@@ -177,17 +240,23 @@ def pushback_of(store):
     return store.pushback() if hasattr(store, 'pushback') else 0
 
 
-def run_burst(store, run, n, item_kb, workers, first, clock, sleep):
-    """n items as fast as `workers` threads can.  Returns (stage dict, rows)."""
+def run_burst(store, run, n, item_kb, workers, first, clock, sleep, budget):
+    """n items as fast as `workers` threads can, until the run's budget says stop.
+    Returns (stage dict, rows, next item number)."""
     ids = list(range(first, first + n))
     w = Window(clock())
-    outcomes, errors = [], []
+    outcomes, errors, skipped = [], [], [0]
     lock = threading.Lock()
 
     def work(k):
-        for i in ids[k::workers]:
+        mine = ids[k::workers]
+        for pos, i in enumerate(mine):
             body = make_body(store, run, i, item_kb)
             u = units_of(store, run, i, body)
+            if not budget.reserve(u):
+                with lock:
+                    skipped[0] += len(mine) - pos
+                return
             tries = 0
             while True:
                 t0 = clock()
@@ -198,10 +267,17 @@ def run_burst(store, run, n, item_kb, workers, first, clock, sleep):
                         errors.append(repr(exc))
                     return
                 w.add(u, clock() - t0, out)
+                if out == 'conflict' and budget.check():
+                    budget.refund(u)                  # the budget ended while this one was held up
+                    with lock:
+                        skipped[0] += len(mine) - pos
+                    return
                 if out == 'conflict' and tries < 50:
                     tries += 1
                     sleep(min(2.0, 0.05 * tries))
                     continue
+                if out != 'written':
+                    budget.refund(u)
                 with lock:
                     outcomes.append(out)
                 break
@@ -214,31 +290,65 @@ def run_burst(store, run, n, item_kb, workers, first, clock, sleep):
         t.join()
     wall = clock() - t0
     row = close_window(w, clock(), None, pushback_of(store) - pb0)
+    # `client_units_per_s` is how fast this client could push while the table's bank paid;
+    # it is NOT the table's sustained capacity (the rate stages measure that).
     st = {'kind': 'burst', 'items': n, 'item_kb': item_kb, 'wall': round(wall, 3),
-          'units': w.units, 'units_per_s': round(w.units / wall, 2) if wall else None,
-          'throttled': w.throttled, 'pushback': row['pushback'], 'not_written': sum(1 for o in outcomes if o != 'written'),
-          'errors': errors[:3]}
+          'units': w.units, 'client_units_per_s': round(w.units / wall, 2) if wall else None,
+          'throttled': w.throttled, 'pushback': row['pushback'],
+          'not_written': sum(1 for o in outcomes if o != 'written'),
+          'skipped_by_limit': skipped[0], 'errors': errors[:3]}
     return st, [row], first + n
 
 
-def run_rate(store, run, rate, seconds, item_kb, workers, first, clock, sleep, window, progress, stop_flag):
-    """Hold `rate` units per second for `seconds` (or until the table keeps pushing back)."""
+def tail_of(rows, tail_sec=TAIL_SEC):
+    """(units per second, seconds covered) over the last `tail_sec` seconds of `rows`."""
+    secs, units = 0.0, 0
+    for r in reversed(rows):
+        units += r['units']
+        secs += r['secs']
+        if secs >= tail_sec:
+            break
+    return (round(units / secs, 2) if secs else None), round(secs, 1)
+
+
+def rate_summary(rows, rate):
+    """What the windows of one rate stage say about the sustained rate.
+    `bank_estimate_units` is only an estimate: units the table took above its
+    sustained rate before it first pushed back."""
+    tail, tail_secs = tail_of(rows)
+    first = next((r['t'] for r in rows if r['throttled'] or r['pushback']), None)
+    bank = None
+    if first is not None and tail is not None and tail < rate:
+        bank = round((rate - tail) * first, 1)
+    return {'tail_units_per_s': tail, 'tail_seconds': tail_secs,
+            'first_pushback_at_s': first, 'bank_estimate_units': bank,
+            'rows': [{k: r[k] for k in ('t', 'secs', 'units_per_s', 'throttled', 'pushback', 'p95')} for r in rows]}
+
+
+def run_rate(store, run, rate, seconds, item_kb, workers, first, clock, sleep, window, progress, budget):
+    """Hold `rate` units per second for `seconds` (or until the table keeps pushing back,
+    or the run's budget ends)."""
     pacer = Pacer(rate, clock, sleep)
     t_start = clock()
     counter = [first]
     lock = threading.Lock()
+    swap = threading.Lock()                 # a write goes into the current window, or the next one, never a closed one
     cur = [Window(0.0)]
     errors = []
     stopped = [False]
 
     def work():
-        while not stopped[0] and not stop_flag.is_set() and clock() - t_start < seconds:
+        while not stopped[0] and clock() - t_start < seconds:
+            if budget.check():
+                return
             with lock:
                 i = counter[0]
                 counter[0] += 1
             body = make_body(store, run, i, item_kb)
             u = units_of(store, run, i, body)
             pacer.wait(u)
+            if not budget.reserve(u):
+                return
             t0 = clock()
             try:
                 out = store.put_if_absent(item_name(run, i), body)
@@ -246,7 +356,10 @@ def run_rate(store, run, rate, seconds, item_kb, workers, first, clock, sleep, w
                 errors.append(repr(exc))
                 stopped[0] = True
                 return
-            cur[0].add(u, clock() - t0, out)
+            with swap:
+                cur[0].add(u, clock() - t0, out)
+            if out != 'written':
+                budget.refund(u)
             if out == 'conflict':
                 sleep(0.1)
     ts = [threading.Thread(target=work) for _ in range(workers)]
@@ -258,7 +371,8 @@ def run_rate(store, run, rate, seconds, item_kb, workers, first, clock, sleep, w
     while True:
         sleep(window)
         finished = not any(t.is_alive() for t in ts)    # looked at before the window is closed,
-        w, cur[0] = cur[0], Window(clock() - t_start)   # so every write the threads made is in it
+        with swap:                                      # so every write the threads made is in it
+            w, cur[0] = cur[0], Window(clock() - t_start)
         pb = pushback_of(store)
         row = close_window(w, clock() - t_start, rate, pb - pb_prev)
         pb_prev = pb
@@ -283,30 +397,31 @@ def run_rate(store, run, rate, seconds, item_kb, workers, first, clock, sleep, w
           'units_per_s': round(units / secs, 2) if secs else None,
           'throttled': sum(r['throttled'] for r in rows), 'pushback': sum(r['pushback'] for r in rows),
           'stopped': reason, 'errors': errors[:3]}
+    st.update(rate_summary(rows, rate))
     return st, rows, counter[0]
 
 
 def run_plan(store, run, plan, item_kb, workers, max_units, max_seconds, window,
-             clock=time.monotonic, sleep=time.sleep, progress=lambda row: None):
-    res = {'run': run, 'item_kb': item_kb, 'plan': plan, 'stages': [], 'ok': True, 'stopped': None}
+             clock=time.monotonic, sleep=time.sleep, progress=lambda row: None, budget=None):
+    budget = budget or Budget(max_units, max_seconds, clock)
+    res = {'run': run, 'item_kb': item_kb, 'plan': plan, 'stages': [], 'ok': True, 'stopped': None,
+           'max_units': max_units, 'max_seconds': max_seconds}
     first, units, t0 = 0, 0, clock()
-    stop_flag = threading.Event()
     for stage in plan:
-        if units >= max_units:
-            res['stopped'] = f'--max-units {max_units} reached'
-            break
-        if clock() - t0 >= max_seconds:
-            res['stopped'] = f'--max-seconds {max_seconds:g} reached'
+        why = budget.check()
+        if why:
+            res['stopped'] = why
             break
         if stage[0] == 'burst':
-            st, rows, first = run_burst(store, run, stage[1], item_kb, workers, first, clock, sleep)
+            st, rows, first = run_burst(store, run, stage[1], item_kb, workers, first, clock, sleep, budget)
             for r in rows:
                 progress(dict(r, stage='burst'))
+            cut = False
         else:
-            left = max_seconds - (clock() - t0)
-            secs = min(stage[2], left)
+            secs = min(stage[2], max(budget.deadline - clock(), 0.0))
             st, rows, first = run_rate(store, run, stage[1], secs, item_kb, workers, first,
-                                       clock, sleep, window, progress, stop_flag)
+                                       clock, sleep, window, progress, budget)
+            cut = secs < stage[2]                   # the time limit shortened this stage
         units += st['units']
         res['stages'].append(st)
         if st.get('errors') or st.get('not_written'):
@@ -314,12 +429,64 @@ def run_plan(store, run, plan, item_kb, workers, max_units, max_seconds, window,
         if st.get('stopped'):
             res['stopped'] = st['stopped']
             break
+        if cut:
+            budget.time_up()
+        why = budget.check() if budget.halt.is_set() else None
+        if why:
+            res['stopped'] = why
+            break
     res['total_units'] = units
     res['total_seconds'] = round(clock() - t0, 1)
     c = getattr(store, 'counters', {}) or {}
     res['store_counters'] = {k: c[k] for k in sorted(c)}
     res['pushback'] = store.pushback() if hasattr(store, 'pushback') else None
     return res
+
+
+def read_rows(path):
+    rows = []
+    try:
+        with open(path) as f:
+            for line in f:
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    pass                            # a line cut short by a crash
+    except OSError:
+        pass
+    return rows
+
+
+def partial_result(marker, rows, why):
+    """A result built from the progress file alone, for a run that did not finish."""
+    return {'run': marker.get('run'), 'item_kb': marker.get('item_kb'), 'plan': marker.get('plan_text'),
+            'stages': [], 'ok': False, 'partial': True, 'stopped': why, 'rows': rows,
+            'total_units': sum(r.get('units', 0) for r in rows),
+            'total_seconds': round(sum(r.get('secs', 0) for r in rows), 1)}
+
+
+def write_json(path, obj):
+    tmp = path + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(obj, f, indent=1, sort_keys=True)
+    os.replace(tmp, path)
+
+
+def install_signals(budget):
+    """SIGTERM and SIGINT end the run early, with a result.  Returns what to put back."""
+    old = []
+    if threading.current_thread() is not threading.main_thread():
+        return old
+    for name in ('SIGTERM', 'SIGINT'):
+        sig = getattr(signal, name, None)
+        if sig is None:
+            continue
+        try:
+            prev = signal.signal(sig, lambda s, f, n=name: budget.stop(f'{n} received, the run ended early'))
+        except (ValueError, OSError):
+            continue
+        old.append((sig, prev))
+    return old
 
 
 def main(argv=None):
@@ -348,8 +515,27 @@ def main(argv=None):
         return 2
     os.makedirs(a.out, exist_ok=True)
     final = os.path.join(a.out, 'soak.json')
-    if os.environ.get('PISOT_RESUME') == '1' and os.path.exists(final):
+    marker_path = os.path.join(a.out, 'soak_started.json')
+    prog = os.path.join(a.out, 'soak_progress.jsonl')
+    resumed = os.environ.get('PISOT_RESUME') == '1'
+    if resumed and os.path.exists(final):
         print('soak.json is already there; nothing to do')
+        return 0
+    if resumed and os.path.exists(marker_path):
+        # The run began and then the node or the runner restarted it.  Writing it all again
+        # would cost up to four times the units, so report what the progress file holds.
+        try:
+            with open(marker_path) as f:
+                marker = json.load(f)
+            res = partial_result(marker, read_rows(prog),
+                                 'interrupted: the run was restarted before it finished, and is not repeated')
+            res['interrupted'] = True
+            res['node'] = os.environ.get('PISOT_NODE_NAME', '')
+            write_json(final, res)
+        except (OSError, ValueError) as exc:
+            print(f'error: cannot write the interrupted result: {exc!r}', file=sys.stderr)
+            return 1
+        print(f'interrupted run: {res["total_units"]} units were written before the restart; not repeated')
         return 0
     if not a.go:
         print('dry run: nothing written.  Plan:', a.plan, f'item {a.item_kb} KB, {a.threads} threads, '
@@ -366,26 +552,41 @@ def main(argv=None):
     except ImportError as exc:
         print(f'error: botocore (the in-process DynamoDB client) cannot be imported: {exc}', file=sys.stderr)
         return 2
-    prog = os.path.join(a.out, 'soak_progress.jsonl')
+    marker = {'run': run, 'item_kb': a.item_kb, 'plan_text': a.plan, 'max_units': a.max_units,
+              'max_seconds': a.max_seconds, 'started_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+    try:
+        write_json(marker_path, marker)             # first, so a restart knows writes may have been made
+        open(prog, 'w').close()
+    except OSError as exc:
+        print(f'error: cannot write in {a.out}: {exc!r}', file=sys.stderr)
+        return 1
 
     def progress(row):
         with open(prog, 'a') as f:
             f.write(json.dumps(row, sort_keys=True) + '\n')
         print(json.dumps(row, sort_keys=True), flush=True)
+    budget = Budget(a.max_units, a.max_seconds, time.monotonic)
+    old_handlers = install_signals(budget)
     try:
         res = run_plan(store, run, plan, a.item_kb, a.threads, a.max_units, a.max_seconds, a.window,
-                       progress=progress)
+                       progress=progress, budget=budget)
     except Exception as exc:
+        # Still a result and exit 0: a crash would make the runner start the soak again.
         print(f'error: the soak stopped: {exc!r}', file=sys.stderr)
-        return 1
+        res = partial_result(marker, read_rows(prog), f'the soak stopped with an error: {exc!r}')
+        res['error'] = repr(exc)
+    finally:
+        for sig, prev in old_handlers:
+            signal.signal(sig, prev)
     res['node'] = os.environ.get('PISOT_NODE_NAME', '')
     res['clock'] = clock_info()
     res['table'] = store.table
     res['region'] = store.region
-    tmp = final + '.tmp'
-    with open(tmp, 'w') as f:
-        json.dump(res, f, indent=1, sort_keys=True)
-    os.replace(tmp, final)
+    try:
+        write_json(final, res)
+    except OSError as exc:
+        print(f'error: cannot write the result: {exc!r}', file=sys.stderr)
+        return 1
     print(f'done: {res["total_units"]} units in {res["total_seconds"]} s; ok={res["ok"]}; '
           f'stopped={res["stopped"]}')
     return 0
