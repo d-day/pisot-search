@@ -36,7 +36,8 @@ cloud-init is the cloud's first-boot helper.\
 It sets up SSH keys, the host name and the network file, and runs our setup script.
 
 After a node's first boot it has nothing left to do, but it still costs about 2.5 s on every start.\
-That figure is inferred from `systemd-analyze blame` on a live AWS node.\
+That figure is inferred from `systemd-analyze blame` on a live AWS node.
+
 The numbers there were `cloud-init-local` 2.05 s, `cloud-init` 0.35 s, `cloud-final` 0.26 s and `cloud-config` 0.25 s.\
 It is not measured with this change.
 
