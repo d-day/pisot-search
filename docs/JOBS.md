@@ -429,7 +429,9 @@ Each is its own pull request or its own decision.
 
 1. **Put every node on the list.**\
    Set `PISOT_JOBS` on each node while it is stopped, and check that it can reach S3.\
-   `docs/fleet.json` says `gcs-cent1` has no S3 access, while `docs/T14_T15_MULTINODE_PLAN.md` says it was set to take jobs, so check that one first.
+   `docs/fleet.json` once said `gcs-cent1` has no S3 access.\
+   Its cluster file sets `PISOT_JOBS`, the work queue and the status feed, and the job list shows it reporting and taking `certsearch-stage2b-3` (read on 2026-12-25).\
+   Whether its S3 credentials work from the node was not tested, so check that one first.
 2. **Move the scripts that need the older ways.**\
    `cluster/ops/readiness.py` drives `test.sh --shared`.\
    `deploy.sh`, `oci_burst.sh` and `release.sh` use `PISOT_HOLD`.

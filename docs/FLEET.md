@@ -51,7 +51,7 @@ Active Oracle group: `small`.
 |---|---|---|---|---|---|---|
 | `gcs-cent1` | `c4-highcpu-32` | us-central1-a | 32 vCPU | `GCP` | $0.45/h | stopped |
 
-* **`gcs-cent1`:** Google reports this as TERMINATED, which is its word for stopped. The machine and its disk still exist. Has no S3 access yet, so it takes a fixed slice (PISOT_SHARD) instead of the shared queue.
+* **`gcs-cent1`:** Google reports this as TERMINATED, which is its word for stopped. The machine and its disk still exist. Reaches S3: its cluster file sets PISOT_JOBS, the work queue and the status feed, and the job list shows it reporting and taking certsearch-stage2b-3 (read 2026-12-25). Whether its credentials work from the node was not tested. The file holds PISOT_HOLD=1. The example file gcp-central.env.example still says it has no S3 access.
 
 
 ## AWS
@@ -59,11 +59,11 @@ Active Oracle group: `small`.
 
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
-| `aws-east1` | `c7i.8xlarge` | us-east-1 | 32 vCPU | `AWS-E1` | $0.63/h | running |
+| `aws-east1` | `c7i.8xlarge` | us-east-1 | 32 vCPU | `AWS-E1` | $0.63/h | stopped |
 | `aws-east2` | `c7i.8xlarge` | us-east-2 | 32 vCPU | `AWS-E2` | $0.39/h | stopped |
 | `aws-west2` | `c7i.8xlarge` | us-west-2 | 32 vCPU | `AWS-W2` | $0.52/h | stopped |
 
-* **`aws-east1`:** Running when read at 07:26 UTC on 2026-12-25 (launched 07:10 UTC); it was stopped earlier that day. Not started by the orchestrator or by this session. A Spot instance.
+* **`aws-east1`:** Running when read at 07:26 UTC on 2026-12-25 (launched 07:10 UTC); it was stopped earlier that day. Not started by the orchestrator or by this session, and who started it is not known. Its status feed showed it idle in proof mode with no active tasks at 07:35 and 08:08 UTC. Read stopped later that day with aws ec2 describe-instances. A Spot instance.
 
 * **`aws-east2`:** A Spot instance that exists and is stopped.
 
@@ -143,7 +143,7 @@ Largest is the most one disk of ours could be, given what the account allows tod
 | Node | Now | Smallest | Largest | Billed while the node is off |
 |---|---|---|---|---|
 | `gcs-cent1` | 100 | 10 | 4,096 | yes |
-| `aws-east1` | 100 | 8 | 16,384 | no |
+| `aws-east1` | 100 | 8 | 16,384 | yes |
 | `aws-east2` | 100 | 8 | 16,384 | yes |
 | `aws-west2` | 100 | 8 | 16,384 | yes |
 | `oci-e5-ad1` | 50 | 50 | 30,720 | yes |
@@ -175,7 +175,7 @@ Last listed from the clouds: `2026-12-25`.
 
 | Cloud | Frozen disks | Their size (GB) | Stopped nodes | Their disks (GB) |
 |---|---|---|---|---|
-| AWS | 7 | 350 | 2 | 200 |
+| AWS | 7 | 350 | 3 | 300 |
 | Google | 1 | 30 | 1 | 100 |
 | Oracle | 0 | 0 | 4 | 200 |
 
