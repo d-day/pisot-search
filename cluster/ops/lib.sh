@@ -16,6 +16,39 @@ START_POLL="${START_POLL:-$([ -n "$_POLL_EXPLICIT" ] && echo "$POLL" || echo 2)}
 SSH_PROBE_TIMEOUT="${SSH_PROBE_TIMEOUT:-5}"
 SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
           -o ServerAliveInterval=15 -o LogLevel=ERROR)
+SSH_REUSE="${SSH_REUSE:-1}"            # 1 (default): share one SSH connection per node; 0: a new one every call
+SSH_CONTROL_PERSIST="${SSH_CONTROL_PERSIST:-60}"   # seconds an idle shared connection stays open
+
+# One shared SSH connection per node (OpenSSH ControlMaster), for plain ssh/scp (AWS and
+# Oracle). The socket is <dir>/<cluster>-%C: %C is a hash of this host, the node's address
+# and user, so a node that comes back on a new address never meets an old connection.
+# Sets _SSH_MUX (empty when off). gcloud and local nodes do not use it.
+_ssh_mux_dir() {
+  local d="$HOME/.cache/pisot/ssh"
+  # a Unix socket path must stay under about 104 characters (macOS) once ssh adds its suffix
+  # dir/cluster-%C (40 hex) plus ssh's 17-character temporary suffix must fit in 103
+  if [ $(( ${#d} + 1 + ${#CLUSTER} + 1 + 40 + 17 )) -gt 103 ]; then d="${TMPDIR:-/tmp}/pisot-ssh-$(id -u 2>/dev/null || echo 0)"; fi
+  echo "$d"
+}
+ssh_mux_opts() {
+  _SSH_MUX=()
+  [ "$SSH_REUSE" = 1 ] || return 0
+  local d; d="$(_ssh_mux_dir)"
+  mkdir -p "$d" 2>/dev/null && chmod 700 "$d" 2>/dev/null || return 0
+  _SSH_MUX=(-o ControlMaster=auto -o "ControlPath=$d/$CLUSTER-%C" -o "ControlPersist=$SSH_CONTROL_PERSIST")
+}
+# Close the node's shared connection (if any) before its address can change or its host
+# goes away; a connection to a dead host would otherwise hang the next call.
+ssh_close_master() {
+  [ "$SSH_REUSE" = 1 ] && [ "$DRY_RUN" != 1 ] || return 0
+  case "${PROVIDER:-}" in aws|oci) ;; *) return 0 ;; esac
+  local d s; d="$(_ssh_mux_dir)"
+  for s in "$d/$CLUSTER-"*; do
+    [ -e "$s" ] || continue
+    ssh -o "ControlPath=$s" -O exit "ubuntu@close" >/dev/null 2>&1 || rm -f "$s"
+  done
+  return 0
+}
 
 die()  { echo "error: $*" >&2; exit 1; }
 warn() { echo "warning: $*" >&2; }
@@ -249,6 +282,7 @@ node_state() {
 node_exists() { case "$(node_state)" in none|terminated) return 1 ;; *) return 0 ;; esac; }
 
 node_start() {
+  ssh_close_master
   _CACHED_NODE_IP=""
   case "$PROVIDER" in
     aws) # A spot machine stopped a moment ago cannot be started until its request has settled
@@ -275,6 +309,7 @@ node_start() {
   esac
 }
 node_stop_cloud() {
+  ssh_close_master
   _CACHED_NODE_IP=""
   case "$PROVIDER" in
     aws) cache_node_id; run aws_cli ec2 stop-instances --instance-ids "$(aws_id)" >/dev/null ;;
@@ -284,6 +319,7 @@ node_stop_cloud() {
   esac
 }
 node_terminate() {
+  ssh_close_master
   case "$PROVIDER" in
     aws) cache_node_id; local id sir; id="$(aws_id)"
          sir="$(aws_cli ec2 describe-instances --instance-ids "$id" \
@@ -306,29 +342,31 @@ node_terminate() {
 
 node_ssh() {   # node_ssh 'shell command' -- runs as the admin user (ubuntu / your gcloud user)
   local ssh_opts=(-o "ConnectTimeout=${SSH_CONNECT_TIMEOUT:-15}" "${SSH_OPTS[@]}")
+  ssh_mux_opts
   case "$PROVIDER" in
     local) bash -c "$1" ;;
     aws) local ip; ip="${_CACHED_NODE_IP:-$(aws_cli ec2 describe-instances --instance-ids "$(aws_id)" \
                      --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)}"
          [ -n "$ip" ] && [ "$ip" != None ] || return 255
          : "${AWS_SSH_KEY:?set AWS_SSH_KEY (path to the private key) in the cluster file}"
-         ssh "${ssh_opts[@]}" -i "$AWS_SSH_KEY" "ubuntu@$ip" "$1" ;;
+         ssh "${ssh_opts[@]}" "${_SSH_MUX[@]}" -i "$AWS_SSH_KEY" "ubuntu@$ip" "$1" ;;
     gcp) gcloud compute ssh "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet \
            --command "$1" -- "${ssh_opts[@]}" ;;
     oci) local ip; ip="$(oci_ip)"; [ -n "$ip" ] || return 255
          : "${OCI_SSH_KEY:?set OCI_SSH_KEY (path to the private key) in the cluster file}"
-         ssh "${ssh_opts[@]}" -i "$OCI_SSH_KEY" "ubuntu@$ip" "$1" ;;
+         ssh "${ssh_opts[@]}" "${_SSH_MUX[@]}" -i "$OCI_SSH_KEY" "ubuntu@$ip" "$1" ;;
   esac
 }
 node_scp_from() {   # node_scp_from /remote/file /local/dir
   local ssh_opts=(-o "ConnectTimeout=${SSH_CONNECT_TIMEOUT:-15}" "${SSH_OPTS[@]}")
+  ssh_mux_opts
   case "$PROVIDER" in
     local) cp "$(bash -c "echo $1")" "$2" ;;
     aws) local ip; ip="${_CACHED_NODE_IP:-$(aws_cli ec2 describe-instances --instance-ids "$(aws_id)" \
                      --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)}"
-         scp "${ssh_opts[@]}" -i "$AWS_SSH_KEY" "ubuntu@$ip:$1" "$2" ;;
+         scp "${ssh_opts[@]}" "${_SSH_MUX[@]}" -i "$AWS_SSH_KEY" "ubuntu@$ip:$1" "$2" ;;
     gcp) gcloud compute scp --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet "$GCP_INSTANCE:$1" "$2" ;;
-    oci) scp "${ssh_opts[@]}" -i "$OCI_SSH_KEY" "ubuntu@$(oci_ip):$1" "$2" ;;
+    oci) scp "${ssh_opts[@]}" "${_SSH_MUX[@]}" -i "$OCI_SSH_KEY" "ubuntu@$(oci_ip):$1" "$2" ;;
   esac
 }
 
