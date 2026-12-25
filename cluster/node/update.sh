@@ -43,6 +43,19 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SRC" 2>/dev/null || { log "no checkout at $SRC; nothing to do"; exit 0; }
 if [ "${PISOT_AUTO_UPDATE:-1}" != 1 ] && [ "$MODE" != force ]; then log "disabled (PISOT_AUTO_UPDATE=0)"; exit 0; fi
 
+# Skip one redundant git fetch when another caller (e.g. test.sh) just updated this commit.
+OLD=$(git rev-parse HEAD 2>/dev/null || echo "")
+SKIP_ONCE="$DATA/update_skip_once"
+if [ "$MODE" = apply ] && [ -r "$SKIP_ONCE" ]; then
+  read -r _upd_ts _upd_sha < "$SKIP_ONCE" || true
+  rm -f "$SKIP_ONCE" 2>/dev/null || true
+  _upd_age=$(( $(date +%s) - ${_upd_ts:-0} ))
+  if [ -n "${_upd_sha:-}" ] && [ "$_upd_sha" = "$OLD" ] && [ "$_upd_age" -ge 0 ] && [ "$_upd_age" -lt 60 ]; then
+    log "recently updated (${_upd_age}s ago) at ${OLD:0:7}; skipping duplicate fetch"
+    exit 0
+  fi
+fi
+
 if ! timeout 90 git fetch --quiet --depth=1 origin "$REF" 2>/dev/null; then
   log "cannot reach origin; staying on $(git rev-parse --short HEAD)"; exit 0
 fi

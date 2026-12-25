@@ -202,6 +202,8 @@ do_start() {
   mkdir -p "$LOCAL_DROPIN"
   printf '# Written by cluster/ops/test.sh; removed by `test.sh <cluster> end`.\n[Service]\nEnvironmentFile=%s\n' "$OVERLAY" \
     > "$LOCAL_DROPIN/test-run.conf"
+  mkdir -p "$NODE/data"
+  printf '%s %s\n' "$(date +%s)" "$(git -C "$src" rev-parse HEAD)" > "$NODE/data/update_skip_once"
   systemctl --user daemon-reload
   node_start
   local _rt0; _rt0="$(_trace_now_ms)"
