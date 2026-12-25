@@ -468,7 +468,7 @@ def run_plan(store, run, plan, item_kb, workers, max_units, max_seconds, window,
     res['total_units'] = units                      # writes whose reply said "written"
     res['uncertain_units'] = uncertain              # writes whose reply was lost or doubled: they may have landed
     res['total_units_at_most'] = units + uncertain
-    res['budget_used'] = budget.used                # every attempt, throttled or not: the most the table can have taken
+    res['budget_used'] = budget.used                # every attempt, throttled or not; each is sent once (max_attempts=1), so the most the table can have taken
     res['total_seconds'] = round(clock() - t0, 1)
     c = getattr(store, 'counters', {}) or {}
     res['store_counters'] = {k: c[k] for k in sorted(c)}
@@ -626,6 +626,7 @@ def main(argv=None):
             print(f'error: the soak stopped: {exc!r}', file=sys.stderr)
             res = partial_result(marker, read_rows(prog), f'the soak stopped with an error: {exc!r}')
             res['error'] = repr(exc)
+            res['budget_used'] = budget.used            # known here, unlike after a restart
         res['node'] = os.environ.get('PISOT_NODE_NAME', '')
         res['clock'] = clock_info()
         res['table'] = store.table

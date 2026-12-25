@@ -548,6 +548,7 @@ class Main(unittest.TestCase):
     def test_a_crash_inside_the_run_still_writes_a_result_and_exits_0(self):
         def boom(store, run, plan, item_kb, workers, mu, ms, window, progress=None, budget=None):
             progress({'units': 7, 'secs': 1.0, 't': 0})
+            budget.reserve(5)                                       # an attempt that was sent before the crash
             raise RuntimeError('kaput')
         with tempfile.TemporaryDirectory() as d, mock.patch('dynamo_soak.run_plan', side_effect=boom):
             code, out, err, f = self.run_main([d, '4', '--go', '--plan', 'burst:3'])
@@ -557,6 +558,7 @@ class Main(unittest.TestCase):
             self.assertTrue(res['partial'])
             self.assertIn('kaput', res['error'])
             self.assertEqual(res['total_units'], 7)                 # what the progress file held
+            self.assertEqual(res['budget_used'], 5)                 # the upper bound is known in this process, so it is kept
             self.assertFalse(res['ok'])
 
     def test_the_marker_is_written_before_the_first_write(self):
