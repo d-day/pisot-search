@@ -14,6 +14,8 @@ rules apply unchanged):
   sk = lease/<id>   updated     o owner, a attempt, x expiry (epoch ms),
                                 n nonce, f seal (epoch ms, present = done)
   sk = done/<id>    write-once  b = result record              (put_if_absent)
+                    a large result is stored in S3 instead and the record
+                    holds `pointer` (work_list_s3.py)
 
   sk = manifest/list write-once {"v", "n", "sha256"}: how many items the list
                     has and a hash of their ids and payloads, written by
@@ -51,25 +53,34 @@ backoff and then raises S3Transient; an error that will not fix itself raises
 DynamoPermanent at once; a result over the item limit raises ItemTooLarge
 before anything is written.
 """
-import hashlib, json, os, random, re, sys, threading, time
+import collections, email.utils, hashlib, json, os, random, re, sys, threading, time, weakref
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from piece_store import S3Transient  # noqa: E402
 from piece_store_dynamo import (DynamoPermanent, ItemTooLarge,  # noqa: E402,F401
                                 classify_dynamo_error)
 
+JSON_TYPE = 'application/json'      # as in work_list_s3.py (which this file does not import)
+OCTET_TYPE = 'application/octet-stream'
 MAX_PAYLOAD_BYTES = 4096
 DEFAULT_LEASE_S = 900          # 15 minutes
 DEFAULT_SKEW_S = 60
 _ID_OK = re.compile(r'^[A-Za-z0-9._-]{1,128}$')
+DEFAULT_SKEW_LIMIT_S = 30      # node clock may differ from the server's by this much
+SKEW_WINDOW = 16               # recent clock samples kept
+SKEW_SAMPLE_TTL_S = 300        # a sample older than this (monotonic) is not used
+SKEW_REFRESH_MIN_S = 5         # a refresh that got no sample is not repeated sooner than this
+SKEW_STEP_TOL_S = 2.0          # wall minus monotonic may move this much before old samples are dropped
 _MAX_PASSES = 20               # rescans in one claim_next call
 _LOSSES_BEFORE_RESCAN = 3      # lost claims in a row before the scan is redone
 
 COUNTER_NAMES = ('claims_won', 'claims_lost', 'takeovers', 'healed',
                  'renewals', 'lost_leases', 'releases',
-                 'finish_written', 'finish_exists', 'finish_incomplete',
+                 'finish_written', 'finish_exists', 'finish_incomplete', 'finish_resent',
                  'seals', 'seal_failed', 'items_written', 'items_same',
-                 'manifests_written', 'throttled')
+                 'manifests_written', 'throttled',
+                 'skew_refusals', 'skew_unknown', 'skew_stale', 'skew_bad_samples',
+                 'pointer_written', 'pointer_orphaned')
 
 
 class PayloadTooLarge(ValueError):
@@ -79,6 +90,13 @@ class PayloadTooLarge(ValueError):
 class ItemConflict(ValueError):
     """An item id already exists with a different payload; nothing was written
     by the call that raised it."""
+
+
+class ClockSkew(RuntimeError):
+    """This node's clock differs from DynamoDB's by more than the limit (even
+    after allowing for the error of the measurement).  Nothing was written.
+    Raised instead of returning "nothing to claim", so a worker cannot mistake
+    a bad clock for a finished list."""
 
 
 class ListIncomplete(RuntimeError):
@@ -95,7 +113,7 @@ class Lease:
     """What a worker holds while it works on one item.  attempt is the fencing
     token: it grows by one at every claim of the item."""
     __slots__ = ('list_id', 'item_id', 'owner', 'attempt', 'nonce',
-                 'expires_ms', 'confirmed_ms', 'confirmed_mono', 'payload', 'lost')
+                 'expires_ms', 'confirmed_ms', 'confirmed_mono', 'payload', 'lost', 'skewed')
 
     def __init__(self, list_id, item_id, owner, attempt, nonce, expires_ms,
                  confirmed_ms, confirmed_mono, payload=None):
@@ -108,6 +126,7 @@ class Lease:
         self.confirmed_mono = confirmed_mono
         self.payload = payload
         self.lost = False
+        self.skewed = False           # renew refused because the clock is off
 
     def __repr__(self):
         return (f'Lease({self.list_id}/{self.item_id} owner={self.owner} '
@@ -143,6 +162,60 @@ def digest_of(items):
     return hashlib.sha256(_dumps([[i, items[i]] for i in sorted(items)])).hexdigest()
 
 
+def parse_http_date(value):
+    """Seconds since the epoch (UTC) of an RFC 1123 HTTP `Date` header such as
+    'Fri, 25 Dec 2026 13:47:01 GMT'; resolution one second.  ValueError for
+    anything else.  A naive result is taken as UTC, as HTTP dates are."""
+    if not isinstance(value, str):
+        raise ValueError(f'not a date: {value!r}')
+    try:
+        dt = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError) as e:
+        raise ValueError(f'not a date: {value!r}') from e
+    if dt is None:
+        raise ValueError(f'not a date: {value!r}')
+    if dt.tzinfo is None:
+        import datetime
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.timestamp()
+
+
+class _Tap:
+    """Stands in for the store's botocore client and tells every WorkList that
+    uses the store about each response (for its Date header) and about when the
+    call was sent and answered.  It changes nothing else: calls and errors go
+    through untouched.  One tap per store, however many WorkLists share it."""
+    def __init__(self, inner):
+        self._inner = inner
+        self._observers = weakref.WeakSet()
+        self._lock = threading.Lock()
+
+    def add(self, obs):
+        with self._lock:
+            self._observers.add(obs)
+
+    def __getattr__(self, name):
+        fn = getattr(self._inner, name)
+        if name.startswith('_') or not callable(fn):
+            return fn
+
+        def call(*a, **kw):
+            with self._lock:
+                obs = list(self._observers)
+            sent = [(o, o._tap_before()) for o in obs]
+            try:
+                r = fn(*a, **kw)
+            except Exception as e:
+                for o, t0 in sent:
+                    o._tap_after(t0, getattr(e, 'response', None))
+                raise
+            if isinstance(r, dict):           # can_paginate, get_paginator etc. are not responses
+                for o, t0 in sent:
+                    o._tap_after(t0, r)
+            return r
+        return call
+
+
 def _num(attr, default=None):
     try:
         return int(attr['N'])
@@ -160,6 +233,13 @@ class WorkList:
     skew_s    margin added to expiry before a lease may be taken over
     clock     seconds since the epoch (tests pass a fake); used for the expiry
               written to the table and for judging other owners' expiry
+    skew_limit_s  the node's clock may differ from DynamoDB's by this much
+              before claims are refused (None switches the guard off)
+    date_parser   turns the `Date` header text into epoch seconds (tests pass a
+              fake); default parse_http_date
+    results   an S3Results (work_list_s3.py) or None.  With it, a result over
+              its threshold, and any bytes or file result, is stored in S3 and
+              the done record carries a pointer (see finish)
     mono      monotonic seconds (tests pass a fake); with the wall clock it
               ages the owner's own timers (due, trusted): the older age wins,
               so a step back of the wall clock cannot extend trust and a
@@ -167,7 +247,8 @@ class WorkList:
     """
 
     def __init__(self, store, list_id, owner, lease_s=DEFAULT_LEASE_S,
-                 skew_s=DEFAULT_SKEW_S, clock=None, rng=None, mono=None):
+                 skew_s=DEFAULT_SKEW_S, clock=None, rng=None, mono=None,
+                 skew_limit_s=DEFAULT_SKEW_LIMIT_S, date_parser=None, results=None):
         check_id('list id', list_id)
         if not owner or not isinstance(owner, str):
             raise ValueError('owner must be a non-empty string')
@@ -182,6 +263,203 @@ class WorkList:
         self._lock = threading.Lock()
         self._items = None            # {item id: payload}, filled by items()
         self._verified = False        # manifest read and matched (write-once, so kept)
+        self.skew_limit_s = skew_limit_s
+        self.date_parser = date_parser or parse_http_date
+        self.results = results
+        self._samples = collections.deque(maxlen=SKEW_WINDOW)   # (mono, lo, hi, wall - mono)
+        self._refresh_mono = None     # when the last refresh that got NO sample was tried
+        self._refresh_lock = threading.Lock()   # one refresh at a time; the others wait for its answer
+        self._refresh_gen = 0         # refreshes finished; a thread that waited sees if one ended while it waited
+        self._refresh_failed = False  # the last finished refresh got no answer
+        self._nodate = 0              # replies seen without a Date header
+        if not isinstance(store.ddb, _Tap):
+            store.ddb = _Tap(store.ddb)
+        store.ddb.add(self)
+
+    # ---- clock skew ---------------------------------------------------------
+    def _tap_before(self):
+        return (self.clock(), self.mono())
+
+    def _tap_after(self, sent, resp):
+        """Take one clock sample from a response, if it has a usable Date
+        header.  Never raises: a bad header is counted and ignored.
+
+        The server wrote the header at some moment s inside the call.  On this
+        node's clock that moment lies between `sent` and `recv`.  The header
+        says the server's clock then read D, rounded down to a second, so it
+        really read something in [D, D + 1).  The node's offset, node clock
+        minus server clock, is therefore somewhere in
+            [sent - (D + 1), recv - D].
+        We keep that interval: its middle is the estimate, half its width is
+        the error bound (one second of header resolution plus the call's own
+        duration, halved)."""
+        if self.skew_limit_s is None:
+            return
+        try:
+            headers = ((resp or {}).get('ResponseMetadata') or {}).get('HTTPHeaders') or {}
+            raw = next((v for k, v in headers.items() if str(k).lower() == 'date'), None)
+            if raw is None:
+                with self._lock:
+                    self._nodate += 1
+                return
+            d = self.date_parser(raw)
+            recv = self.clock()
+            sent, sent_mono = sent
+            # A step of the wall clock during the call makes its duration, and so the sample, meaningless.
+            if d is None or recv < sent or abs((recv - self.mono()) - (sent - sent_mono)) > SKEW_STEP_TOL_S:
+                raise ValueError('no usable time')
+        except Exception:                                    # noqa: BLE001
+            self._bump('skew_bad_samples')
+            return
+        with self._lock:
+            m = self.mono()
+            self._samples.append((m, sent - (d + 1), recv - d, self.clock() - m))
+
+    def skew_state(self):
+        """The node's clock against DynamoDB's, from the recent samples:
+        {'status': 'ok' | 'skewed' | 'unknown', 'estimate_s', 'bound_s',
+        'samples', 'used', 'age_s', 'limit_s'}.  estimate_s is node minus
+        server (positive = this node is ahead) and the true offset lies within
+        estimate_s +- bound_s, assuming the offset did not change over the
+        samples used.  The newest sample is used, and older ones are folded in
+        (their intervals intersected) as long as they agree with it.  Samples
+        older than SKEW_SAMPLE_TTL_S, taken before a step of the wall clock
+        (wall minus monotonic moved by more than SKEW_STEP_TOL_S), or none at
+        all, give 'unknown'.  Status
+        is 'skewed' only when |estimate_s| - bound_s is over the limit, so the
+        measurement's own error never causes a refusal."""
+        with self._lock:
+            samples = list(self._samples)
+        now = self.mono()
+        out = {'status': 'unknown', 'estimate_s': None, 'bound_s': None,
+               'samples': len(samples), 'used': 0,
+               'age_s': (now - samples[-1][0]) if samples else None,
+               'limit_s': self.skew_limit_s}
+        # A step of the wall clock (NTP, a resume from suspend) moves wall minus monotonic.
+        # A sample taken before it says nothing about the clock now: it is not used, so
+        # the state is 'unknown' and the guarded call asks again (see _fresh_state).
+        wm = self.clock() - now
+        fresh = [x[:3] for x in samples
+                 if now - x[0] <= SKEW_SAMPLE_TTL_S and abs(wm - x[3]) <= SKEW_STEP_TOL_S]
+        if not fresh:
+            return out
+        _, lo, hi = fresh[-1]
+        used = 1
+        for _, a, b in reversed(fresh[:-1]):
+            if max(lo, a) > min(hi, b):
+                break
+            lo, hi, used = max(lo, a), min(hi, b), used + 1
+        est, bound = (lo + hi) / 2, (hi - lo) / 2
+        out.update(estimate_s=est, bound_s=bound, used=used, status='ok')
+        if self.skew_limit_s is not None and abs(est) - bound > self.skew_limit_s:
+            out['status'] = 'skewed'
+        return out
+
+    def check_clock(self):
+        """One cheap read (the manifest) purely to get a clock sample, then
+        skew_state().  The runner calls it once at start, before the first
+        claim: 'ok' go on, 'skewed' stop and tell the user, 'unknown' means the
+        replies carry no usable Date header and the guard cannot protect this
+        node (log it loudly; claims still work).  Guarded calls use this
+        themselves when their samples have gone stale (see _fresh_state)."""
+        pk, sk = self._key('manifest', 'list')
+        self._ddb('get_item', True, Key={'pk': {'S': pk}, 'sk': {'S': sk}}, ConsistentRead=True)
+        return self.skew_state()
+
+    def require_clock(self):
+        """The check the runner makes once at start, before the first claim (the
+        user's decision on open question 11: fail closed).  Takes a sample like
+        check_clock() and returns the state only when it is 'ok'.  Raises
+        ClockSkew when the clock is 'skewed', and also when it is 'unknown'
+        (no usable `Date` header: DynamoDB always sends one, so a missing one
+        means a proxy or a broken client, and the guard could not protect this
+        node).  The message says which.  Does nothing when the guard is off
+        (`skew_limit_s` None).  Only start is fail-closed: once a node has had
+        samples, a later 'unknown' is still counted and allowed (see
+        _fresh_state)."""
+        if self.skew_limit_s is None:
+            return self.skew_state()
+        st = self.check_clock()
+        if st['status'] == 'skewed':
+            self._bump('skew_refusals')
+            raise ClockSkew(f'start refused: this node is {st["estimate_s"]:+.1f} s '
+                            f'(+- {st["bound_s"]:.1f}) from DynamoDB\'s clock; limit '
+                            f'{self.skew_limit_s} s')
+        if st['status'] == 'unknown':
+            self._bump('skew_refusals')
+            raise ClockSkew('start refused: DynamoDB\'s replies carry no usable Date header, '
+                            'so this node\'s clock cannot be checked')
+        return st
+
+    def _fresh_state(self, wait=True):
+        """skew_state(), but when this node HAS had samples and all of them are
+        too old (an idle wait, a backoff after ClockSkew) take a fresh one first
+        with check_clock(), so that "no fresh sample" cannot pass a skewed node.
+        Counts skew_stale for each such refresh.  A refresh that got no sample
+        is not repeated within SKEW_REFRESH_MIN_S.  A node that has never had a
+        sample (no Date header at all) is not asked to try again each time: it
+        is 'unknown' and the caller counts skew_unknown.  May raise what a
+        DynamoDB read raises (S3Transient, DynamoPermanent)."""
+        st = self.skew_state()
+        if self.skew_limit_s is None or st['status'] != 'unknown' or not st['samples']:
+            return st
+        with self._lock:
+            gen = self._refresh_gen
+        if not wait:                         # trusted(): never wait behind another thread's slow read
+            if not self._refresh_lock.acquire(blocking=False):
+                return st
+        else:
+            self._refresh_lock.acquire()
+        try:
+            st = self.skew_state()           # another thread may have refreshed while we waited
+            if st['status'] != 'unknown':
+                return st
+            with self._lock:
+                ended_while_waiting, failed = self._refresh_gen != gen, self._refresh_failed
+            if ended_while_waiting and failed:
+                # The refresh that ran while we waited got no answer.  Do not repeat the read
+                # one thread after the other during an outage: this call fails the same way.
+                raise S3Transient('clock refresh: the read that ran just before got no answer')
+            now = self.mono()
+            last = self._refresh_mono
+            if last is not None and now - last < SKEW_REFRESH_MIN_S:
+                return st
+            self._bump('skew_stale')
+            with self._lock:
+                nodate0 = self._nodate
+            try:
+                st = self.check_clock()      # raises when the read gets no answer: nothing is recorded,
+            except BaseException:            # so the next call asks again
+                with self._lock:
+                    self._refresh_gen += 1
+                    self._refresh_failed = True
+                raise
+            with self._lock:
+                self._refresh_gen += 1
+                self._refresh_failed = False
+                no_header = self._nodate > nodate0
+            # Only a refresh whose reply had no Date header at all arms the rate limit: after one
+            # that brought a sample, or a bad or step-spoiled one, the next call asks again.
+            self._refresh_mono = now if (st['status'] == 'unknown' and no_header) else None
+            return st
+        finally:
+            self._refresh_lock.release()
+
+    def _guard(self, what, count_unknown=True):
+        """Raise ClockSkew if the clock is off.  When only old samples exist,
+        refresh first (_fresh_state).  Counts 'unknown' if it still cannot be
+        told (count_unknown False for a repeat check inside one call).  Does
+        nothing when the guard is off."""
+        if self.skew_limit_s is None:
+            return
+        st = self._fresh_state()
+        if st['status'] == 'skewed':
+            self._bump('skew_refusals')
+            raise ClockSkew(f'{what} refused: this node is {st["estimate_s"]:+.1f} s '
+                            f'(+- {st["bound_s"]:.1f}) from DynamoDB\'s clock; limit '
+                            f'{self.skew_limit_s} s')
+        if st['status'] == 'unknown' and count_unknown:
+            self._bump('skew_unknown')
 
     # ---- small helpers ------------------------------------------------------
     def _bump(self, k, v=1):
@@ -282,6 +560,23 @@ class WorkList:
             if i + 1 < store.retries:
                 store._sleep(i)
         raise S3Transient(f'put {name}: gave up after {store.retries} tries')
+
+    def _is_our_record(self, lease, rec):
+        """True when the stored result is this worker's own, for this attempt, with
+        the same result, program and pointer: only `finished_ms` and `skew` differ,
+        as they do between two sends of one finish."""
+        have = self.store.get_bytes(self._name('done', lease.item_id))
+        if have is None:
+            return False
+        try:
+            old = json.loads(have)
+        except ValueError:
+            return False
+        if not isinstance(old, dict) or old.get('owner') != lease.owner or old.get('attempt') != lease.attempt:
+            return False
+        a = {k: v for k, v in old.items() if k not in ('finished_ms', 'skew')}
+        b = {k: v for k, v in rec.items() if k not in ('finished_ms', 'skew')}
+        return a == b
 
     @staticmethod
     def _lease_row(it):
@@ -409,7 +704,16 @@ class WorkList:
         """Try to take one item.  Returns (lease, reason): (Lease, 'won') or
         (Lease, 'takeover') when this call now owns it, else (None, 'held')
         when another lease is live or the item has a result, or (None, 'done')
-        when the item had a result the seal did not show (now sealed)."""
+        when the item had a result the seal did not show (now sealed).  Raises
+        ClockSkew, writing nothing, when the node's clock is off (see
+        skew_state()); that is an error and not a (None, ...) outcome so a
+        worker cannot read it as "nothing left to do"."""
+        check_id('item id', item_id)
+        self._verify()
+        self._guard('claim')
+        return self._try_claim(item_id)
+
+    def _try_claim(self, item_id):
         check_id('item id', item_id)
         self._verify()
         pk, sk = self._key('lease', item_id)
@@ -428,13 +732,15 @@ class WorkList:
                                             ':cut': {'N': str(now - self.skew_ms)}},
               'ReturnValues': 'ALL_NEW'}
         attempt = None
+        maybe_landed = False                 # an earlier send in this call got no answer
         for _ in range(self.store.retries):
             st, r = self._ddb('update_item', False, **kw)
             if st == 'exists':
                 # botocore resends a call whose reply was lost; if the first send
-                # landed, the resend fails the condition against our own write.
-                # So after an SDK retry, look: is the lease ours (same nonce)?
-                if self._sdk_retried(r):
+                # landed, the resend fails the condition against our own write.  Our
+                # own retry after an 'unknown' answer can fail the same way, when the
+                # first send landed late.  So after either, look: is the lease ours?
+                if maybe_landed or self._sdk_retried(r):
                     row = self._get_lease_row(item_id)
                     if row and row['owner'] == self.owner and row['nonce'] == nonce:
                         attempt = row['attempt']
@@ -445,6 +751,7 @@ class WorkList:
                 attempt = _num((r.get('Attributes') or {}).get('a'))
                 break
             # 'unknown': the update may have landed and its reply been lost.
+            maybe_landed = True
             row = self._get_lease_row(item_id)
             if row and row['owner'] == self.owner and row['nonce'] == nonce:
                 attempt = row['attempt']
@@ -493,7 +800,20 @@ class WorkList:
         is lost (taken over, or the item has a result): the worker must stop,
         and lease.lost is set.  A call that cannot be answered raises
         S3Transient; the caller then treats the lease as unconfirmed (see
-        trusted())."""
+        trusted()).  If the node's clock is off by more than the limit, renew
+        writes nothing, counts a refusal, sets lease.skewed and returns False:
+        the owner must stop (the lease runs out by itself, or release() it).
+        The lease is not lost in the table, so lease.lost stays False.  If
+        the node's clock samples are all too old (an idle wait) a fresh one is
+        taken first (see _fresh_state)."""
+        if self.skew_limit_s is not None:
+            st = self._fresh_state()           # a node that idled past the sample TTL asks again
+            if st['status'] == 'skewed':
+                self._bump('skew_refusals')
+                lease.skewed = True
+                return False
+            if st['status'] == 'unknown':
+                self._bump('skew_unknown')
         now, mono = self.now_ms(), self.mono()
         exp = now + self.lease_ms
         if self._lease_update(lease, 'SET #x = :x', {':x': {'N': str(exp)}}):
@@ -545,11 +865,20 @@ class WorkList:
         """False once the last confirmed renewal is older than two thirds of
         the lease by either clock (see _age_ms), or the lease is known lost:
         stop working then, because another node may take the item soon (as
-        s3_queue.py does)."""
-        return not lease.lost and self._age_ms(lease) < self.lease_ms * 2 / 3
+        s3_queue.py does).  Also False if the node's clock is skewed; when its
+        samples are all too old this reads the table once to get a fresh one."""
+        if self.skew_limit_s is not None:
+            try:
+                st = self._fresh_state(wait=False)   # may read the table once, if samples are stale
+            except (S3Transient, DynamoPermanent):
+                st = self.skew_state()         # cannot ask: renew will fail the same way
+            if st['status'] == 'skewed':
+                return False
+        return (not lease.lost and not lease.skewed
+                and self._age_ms(lease) < self.lease_ms * 2 / 3)
 
     # ---- finish ------------------------------------------------------------
-    def finish(self, lease, result, program=None, *, complete):
+    def finish(self, lease, result, program=None, *, complete, content_type=None):
         """Say the work on this item has ended.  `complete` is required: True
         only if the result is the whole answer for the item (the program ended
         normally AND says it covered everything: no time cap, no early stop).
@@ -559,7 +888,7 @@ class WorkList:
         first result stands), then seal the lease.  The record carries item,
         owner, attempt, complete, the finish time and `program` (caller's dict,
         e.g. commit and binary sha256), plus `result` (any JSON; keep it small,
-        or put a pointer {"uri", "bytes", "sha256"} to a file kept elsewhere).
+        or give the WorkList a results store: see below).
         Does not check that the lease is still held: a stale owner's result is
         accepted if it is first, and its attempt shows in the record.  Raises
         ItemTooLarge (nothing written) when the record does not fit one item.
@@ -568,20 +897,63 @@ class WorkList:
 
         complete=False: nothing is written and the item is NOT done.  The lease
         is given back and the item's failure count goes up (release(failed=
-        True)), so the item can be claimed again.  Returns 'incomplete'."""
+        True)), so the item can be claimed again.  Returns 'incomplete'.
+
+        Large results (only with a results store, S3Results): a JSON result
+        whose text is over the store's threshold, and any `bytes` or file
+        (`os.PathLike`) result, is uploaded first and the record then holds
+        `pointer` {s3_uri, sha256, size, attempt, owner, content_type} and
+        `result` None.  The upload is checked (size, SHA-256) BEFORE the
+        record is written; if it fails nothing is written and the error is
+        raised (S3Transient: call finish again; the repeat meets its own
+        object).  If the record then loses the race ('exists') the object is an
+        orphan: harmless, never deleted here.  Without a store a bytes or file
+        result is refused (ValueError) and large JSON stays inline."""
         if not isinstance(complete, bool):
             raise ValueError('finish needs complete=True or complete=False')
         if not complete:
             self.release(lease, failed=True)
             self._bump('finish_incomplete')
             return 'incomplete'
+        pointer, inline = self._pointer_for(lease, result, content_type)
+        st = self.skew_state()
+        skew = (None if st['status'] == 'unknown' else
+                {'estimate_s': round(st['estimate_s'], 3), 'bound_s': round(st['bound_s'], 3),
+                 'samples': st['used']})
         rec = {'v': 1, 'list': self.list_id, 'item': lease.item_id,
                'owner': lease.owner, 'attempt': lease.attempt, 'complete': True,
-               'finished_ms': self.now_ms(), 'program': program, 'result': result}
+               'finished_ms': self.now_ms(), 'skew': skew,
+               'program': program, 'result': inline}
+        if pointer is not None:
+            rec['pointer'] = pointer
         out = self._put_once(self._name('done', lease.item_id), _dumps(rec))
+        if out == 'exists' and self._is_our_record(lease, rec):
+            out = 'written'                  # an earlier finish of ours landed (its read-back failed)
+            self._bump('finish_resent')
         self._bump('finish_' + out)
+        if pointer is not None:
+            self._bump('pointer_written' if out == 'written' else 'pointer_orphaned')
         self._seal(lease.item_id)
         return out
+
+    def _pointer_for(self, lease, result, content_type):
+        """(pointer, inline result).  Uploads when the result is large (or
+        bytes or a file); the pointer is None when it stays inline."""
+        blob = isinstance(result, (bytes, bytearray, memoryview, os.PathLike))
+        if self.results is None:
+            if blob:
+                raise ValueError('a bytes or file result needs a results store (S3Results)')
+            return None, result
+        if blob:
+            source, ctype = result, content_type or OCTET_TYPE
+        else:
+            source = _dumps(result)
+            if len(source) <= self.results.threshold:
+                return None, result
+            ctype = JSON_TYPE
+        ptr = self.results.upload(self.list_id, lease.item_id, lease.attempt, lease.owner,
+                                  source, ctype)
+        return ptr, None
 
     def _seal(self, item_id):
         """Mark the lease record done so no one claims it.  Best effort for
@@ -654,10 +1026,13 @@ class WorkList:
         _LOSSES_BEFORE_RESCAN lost claims in a row the scan is redone, because
         the snapshot is stale (a lost claim costs a write unit, a rescan about
         4 read units), at most _MAX_PASSES times.  Returns a Lease (with
-        .payload set) or None when nothing is claimable right now."""
+        .payload set) or None when nothing is claimable right now.  Raises
+        ClockSkew when the node's clock is off, before the scan and again before
+        each claim (the scan itself takes clock samples)."""
         self._verify()
+        self._guard('claim')
         for _ in range(_MAX_PASSES):
-            states = self._states()
+            states = self._states()                       # also brings fresh clock samples
             payloads = self.items()
             cand = []
             for kind in ('open', 'expired'):
@@ -669,7 +1044,10 @@ class WorkList:
                 return None
             lost = 0
             for item_id in cand:
-                lease = self.claim(item_id)
+                # The scan and every lost claim bring samples; a skewed verdict that
+                # arrives only now must stop the claim, not follow it.
+                self._guard('claim', count_unknown=False)
+                lease = self._try_claim(item_id)[0]
                 if lease:
                     lease.payload = payloads.get(item_id)
                     return lease
@@ -695,30 +1073,86 @@ class WorkList:
         body = self.store.get_bytes(self._name('done', item_id))
         return None if body is None else json.loads(body)
 
-    def audit(self):
-        """{'rows': [...], 'gaps': [...]}.  One row per item that has a result:
+    def _record_problem(self, rec):
+        """Why a done record is not a finished answer, or None."""
+        if rec.get('complete') is not True:
+            return 'result is not complete'
+        ptr = rec.get('pointer')
+        if ptr is None:
+            return None
+        if self.results is None:
+            return 'points to S3 but this WorkList has no results store'
+        return self.results.check(ptr)
+
+    def verify_results(self):
+        """Check every pointer to S3: the object exists, has the recorded size
+        and SHA-256 (read in chunks).  {'checked': n, 'problems': {item:
+        reason}}.  Items without a done record are not its business (audit
+        lists them).  A reason starting 'unreadable' means a read failed, not
+        that the object is bad.  The claims step must call this (or audit())
+        before it trusts a pointer.  Costs one S3 GET per pointer, streamed."""
+        self._verify()
+        checked, problems = 0, {}
+        for item_id in sorted(self.items()):
+            rec = self.read_result(item_id)
+            if rec is None or rec.get('pointer') is None:
+                continue
+            checked += 1
+            why = self._record_problem(rec)
+            if why:
+                problems[item_id] = why
+        return {'checked': checked, 'problems': problems}
+
+    def fetch_result(self, item_id):
+        """The result of an item, or None if it has no done record.  Inline:
+        the stored value.  Pointer: the object, checked for size and SHA-256
+        (ResultCorrupt if wrong; S3Transient if unreadable); parsed JSON if its
+        content type is JSON, else bytes."""
+        rec = self.read_result(item_id)
+        if rec is None:
+            return None
+        ptr = rec.get('pointer')
+        if ptr is None:
+            return rec['result']
+        if self.results is None:
+            raise ValueError('the result is in S3 and this WorkList has no results store')
+        data = self.results.fetch(ptr)
+        return json.loads(data) if ptr.get('content_type') == JSON_TYPE else data
+
+    def audit(self, *, verify_pointers):
+        """{'rows': [...], 'gaps': [...], 'reasons': {...}}.  One row per item that has a result:
         who wrote it, with which attempt, whether a later attempt existed
         (`superseded`: the owner who won the write had already lost its lease),
         `complete`, `program`, and whether the lease is sealed.  `gaps` lists
         the ids that are NOT a finished answer: no result at all, or a result
-        whose `complete` is not true (a record written by someone else's code).
-        Reads every result body, so it costs about the total result size
-        divided by 4 KB in read units."""
+        whose `complete` is not true (a record written by someone else's code),
+        or a pointer whose S3 object is missing, has another size or SHA-256,
+        or could not be read (`reasons` says which, per id).  Reads every
+        result body, so it costs about the total result size divided by 4 KB
+        in read units, plus one streamed S3 GET per pointer unless
+        verify_pointers is False (then pointers are listed unchecked).
+        verify_pointers has no default: every caller must choose, because True
+        reads every pointed-to object once, which is gigabytes for big sweeps."""
         self._verify()
         leases = {it['sk']['S'][len('lease/'):]: self._lease_row(it)
                   for it in self._query('lease')}
-        rows, gaps = [], []
+        rows, gaps, reasons = [], [], {}
         for item_id in sorted(self.items()):
             rec = self.read_result(item_id)
             if rec is None:
                 gaps.append(item_id)
+                reasons[item_id] = 'no result'
                 continue
             row = leases.get(item_id)
             last = row['attempt'] if row else rec['attempt']
             rows.append({'item': item_id, 'owner': rec['owner'], 'attempt': rec['attempt'],
                          'last_attempt': last, 'superseded': rec['attempt'] < last,
-                         'complete': rec.get('complete') is True,
-                         'program': rec.get('program'), 'sealed': bool(row and row['sealed'])})
-            if rec.get('complete') is not True:
+                         'complete': rec.get('complete') is True, 'skew': rec.get('skew'),
+                         'program': rec.get('program'), 'sealed': bool(row and row['sealed']),
+                         'pointer': rec.get('pointer')})
+            why = (self._record_problem(rec) if verify_pointers or rec.get('pointer') is None
+                   else (None if rec.get('complete') is True else 'result is not complete'))
+            if why:
                 gaps.append(item_id)
-        return {'rows': rows, 'gaps': sorted(gaps)}
+                reasons[item_id] = why
+        return {'rows': rows, 'gaps': sorted(gaps), 'reasons': reasons}
