@@ -569,7 +569,10 @@ The average is small; the bursts are not.
 * **What a throttled `finish` does:** the store retries 5 times with jittered backoff, about 3 seconds in total, then `finish` raises `S3Transient`.\
   The library does not wait longer.\
   The runner must keep the result and call `finish` again for minutes (see "Runner requirements"), or the work is lost.
-  A second `finish` after the first one landed returns `written` and counts `finish_resent`: the stored record is compared with the new one without `finished_ms` and `skew`, and it must be this worker's, for this attempt, with the same result, program and pointer.
+
+  A second `finish` after the first one landed returns `written` and counts `finish_resent`.
+  The stored record is compared with the new one without `finished_ms` and `skew`.
+  It must be this worker's, for this attempt, with the same result, program and pointer.
 * **Bigger results:** at 200 KB each, 96 results cost 19,200 write units, about 13 minutes of the whole table.
 
   Above 50 KB a pointer to S3 is used instead (see "Large results"; the limit is a decision, not a measured optimum).
