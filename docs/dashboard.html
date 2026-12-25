@@ -104,10 +104,27 @@
     .svc-card .sm-val { font-size: 0.86rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .svc-card .sm-sub { font-size: 0.64rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   }
-  .orch-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;padding:8px 12px;margin-bottom:10px;border-left:3px solid #64748b;font-size:0.74rem;color:var(--muted);font-variant-numeric:tabular-nums}
+  .orch-bar{padding:8px 12px;margin-bottom:10px;border-left:3px solid #64748b;font-size:0.74rem;color:var(--muted);font-variant-numeric:tabular-nums}
   .orch-bar.live{border-left-color:var(--green)}.orch-bar.stale{border-left-color:var(--amber)}.orch-bar.alert{border-left-color:var(--red)}
   .orch-bar b{color:var(--text);font-weight:600}.orch-bar .orch-tag{font-weight:700;letter-spacing:.05em;color:var(--text);font-size:0.68rem}
   .orch-bar .orch-hold{color:var(--amber)}.orch-bar .orch-alert{color:var(--red)}
+  .orch-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-width:0}
+  .orch-row .orch-spacer{flex:1}
+  .orch-btn{font:inherit;font-size:0.72rem;color:var(--text);background:#16223d;border:1px solid var(--border);border-radius:999px;padding:3px 10px;cursor:pointer;white-space:nowrap}
+  .orch-btn:hover{border-color:#38bdf8}
+  .orch-btn:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
+  .orch-btn.on{background:#1d3a5f;border-color:#38bdf8;color:#38bdf8}
+  .orch-btn:disabled{opacity:.45;cursor:default}
+  .orch-btn:disabled:hover{border-color:var(--border)}
+  .orch-btn.copied{border-color:var(--green);color:var(--green)}
+  .orch-nodes{margin-top:8px;border-top:1px solid var(--border);padding-top:6px}
+  .orch-node-row{display:flex;flex-wrap:wrap;align-items:center;gap:3px 10px;padding:4px 0;border-bottom:1px solid rgba(30,42,74,.55);min-width:0}
+  .orch-node-row:last-child{border-bottom:none}
+  .orch-node-row .orch-name{color:var(--text);font-weight:600;min-width:104px;overflow-wrap:anywhere}
+  .orch-node-row .orch-why{color:var(--amber);overflow-wrap:anywhere;min-width:0}
+  .orch-node-row .orch-btn{margin-left:auto}
+  .orch-nodes-note{padding:4px 0;overflow-wrap:anywhere}
+  @media (max-width:480px){.orch-node-row .orch-name{min-width:0}.orch-node-row .orch-btn{margin-left:0}}
   .svc-card.offline { opacity: 0.55; }
   /* Simulator (?simulate, docs/dashboard_sim.js): buttons that play out each kind of test run from made-up feeds. */
   .sim-banner { display: none; }
@@ -420,7 +437,15 @@
 
   <!-- Orchestrator: the always-on machine that watches the nodes (status_orchestrator.json) -->
   <section id="orchBar" class="card orch-bar" title="Orchestrator: the always-on machine that runs the watchdog">
-    <span class="orch-tag">ORCH</span><span id="orchState">not set up</span>
+    <div class="orch-row">
+      <span class="orch-tag">ORCH</span><span id="orchState">not set up</span>
+      <span class="orch-spacer"></span>
+      <button type="button" class="orch-btn" id="orchExpand" aria-expanded="false" aria-controls="orchNodes"
+        title="Show every node the watchdog sees, with its parked reason">Nodes ▾</button>
+      <button type="button" class="orch-btn" id="orchRefresh" aria-label="Refresh orchestrator status"
+        title="Refetch status_orchestrator.json now">⟳</button>
+    </div>
+    <div id="orchNodes" class="orch-nodes hidden"></div>
   </section>
 
   <!-- Simulator (docs/dashboard_sim.js): its buttons are always here, but its switch starts off. Off, the page shows
@@ -3166,15 +3191,68 @@ function mergeFeeds(feeds, svc, tagPrefix, drawPills = true) {
 // Orchestrator bar. Feed (cluster/orchestrator/watchdog.py, docs/ORCHESTRATOR.md):
 //   {updated_ts, host, shape, check_interval_sec,
 //    watchdog: {state: running|stopped|exited, last_check_ts, started_ts},
-//    nodes: [{name, provider, state, hold}], spend_usd, budget_usd, alerts: [..]}
+//    nodes: [{name, provider, state, hold, mode}], spend_usd, budget_usd, alerts: [..]}
 // Missing file: "not set up". Old file (5 missed checks): stale.
+// The Nodes button expands one row per node in the feed, and only the feed:
+// the fleet plan is never listed, so the Oracle small group and the big node
+// (which cannot exist at once) can never both appear. A provider switched
+// off above hides its rows here too. Copy buttons copy a complete laptop
+// command, and only where one would run as pasted: the ops scripts take a
+// cluster-file name, so nodes without one (the oci-* burst nodes) get none.
+const ORCH_CLUSTER_FILE = { 'gcs-cent1': 'gcp-central', 'aws-east1': 'aws-east1',
+  'aws-east2': 'aws-east2', 'aws-west2': 'aws-west2', 'local-pc': 'local-pc',
+  'oci-free-a1': 'oci-free-a1' };
+let orchExpanded = false;
+let lastOrch = null;
+const orchEsc = v => String(v ?? '').replace(/[&<>"]/g,
+  c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+// Which provider switch governs a feed node. Oracle nodes of the big group
+// are named oci-big-<n> (oci_burst.sh, BURST_GROUP=big); the rest are ORA-SMALL.
+function orchProviderKey(n) {
+  const k = String(n.provider || '').toLowerCase();
+  const key = PROVIDER_ALIASES[k] || k;
+  return key === 'ora' && /^oci-big-/.test(String(n.name || '')) ? 'orb' : key;
+}
+function orchNodeRow(n) {
+  const key = orchProviderKey(n);
+  const known = PROVIDERS.some(p => p.key === key);
+  const tag = known ? providerName(key) : String(n.provider || '?').toUpperCase();
+  const cluster = ORCH_CLUSTER_FILE[n.name];
+  // Start is the only command offered: the watchdog is start-only by design,
+  // and a stopped, parked node is the one case a laptop start is the remedy.
+  const cmd = n.state === 'stopped' && n.hold && cluster
+    ? `bash cluster/ops/start.sh ${cluster}` : null;
+  return `<div class="orch-node-row">` +
+    `<span class="orch-name">${orchEsc(n.name)}</span>` +
+    `<span class="svc-tag ${known ? key : ''}">${orchEsc(tag)}</span>` +
+    `<span>${orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
+    (n.hold ? `<span class="orch-why">parked: ${orchEsc(n.hold)}</span>` : '<span>not parked</span>') +
+    (cmd ? `<button type="button" class="orch-btn orch-copy" data-copy="${orchEsc(cmd)}" ` +
+           `title="Copy: ${orchEsc(cmd)}">⧉ start.sh</button>`
+         : n.state === 'stopped' && n.hold
+           ? '<span title="The ops scripts take a cluster-file name and this node has none yet, ' +
+             'so there is no command to copy">no cluster file</span>' : '') +
+    `</div>`;
+}
 function renderOrch(o) {
   const bar = document.getElementById('orchBar'), st = document.getElementById('orchState');
   if (!bar || !st) return;
+  lastOrch = o || null;
+  const expandBtn = document.getElementById('orchExpand');
+  const refreshBtn = document.getElementById('orchRefresh');
+  const nodesBox = document.getElementById('orchNodes');
   for (const c of ['live', 'stale', 'alert']) bar.classList.remove(c);
+  if (expandBtn) {
+    expandBtn.disabled = !o;
+    expandBtn.textContent = orchExpanded && o ? 'Nodes ▴' : 'Nodes ▾';
+    expandBtn.setAttribute('aria-expanded', String(!!(orchExpanded && o)));
+    expandBtn.classList.toggle('on', !!(orchExpanded && o));
+  }
+  if (refreshBtn) refreshBtn.disabled = false;  // stays live when unset, to retry the fetch
   if (!o) {
     st.innerHTML = 'not set up <span style="opacity:.7">· no status_orchestrator.json yet</span>';
     bar.title = 'Orchestrator: nothing published yet (see docs/ORCHESTRATOR.md)';
+    if (nodesBox) { nodesBox.innerHTML = ''; nodesBox.classList.toggle('hidden', true); }
     return;
   }
   const nowS = Date.now() / 1000;
@@ -3184,27 +3262,67 @@ function renderOrch(o) {
   const wd = o.watchdog || {};
   const nodes = Array.isArray(o.nodes) ? o.nodes : [];
   const up = nodes.filter(n => n.state === 'running' || n.state === 'pending');
-  const held = nodes.filter(n => n.hold);
+  const parked = nodes.filter(n => n.hold);
   const alerts = Array.isArray(o.alerts) ? o.alerts : [];
   bar.classList.add(alerts.length ? 'alert' : fresh ? 'live' : 'stale');
-  const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const ago = ts => ts ? fmtDur(Math.max(0, nowS - ts)) + ' ago' : '—';
   const parts = [
-    `<span class="dot ${fresh ? 'live' : 'stale'}"></span> <b>${esc(o.host || 'orchestrator')}</b>` +
-      (o.shape ? ` <span style="opacity:.75">${esc(o.shape)}</span>` : ''),
-    `watchdog <b>${esc(wd.state || 'unknown')}</b>`,
+    `<span class="dot ${fresh ? 'live' : 'stale'}" style="display:inline-block"></span> <b>${orchEsc(o.host || 'orchestrator')}</b>` +
+      (o.shape ? ` <span style="opacity:.75">${orchEsc(o.shape)}</span>` : ''),
+    `watchdog <b>${orchEsc(wd.state || 'unknown')}</b>`,
     `last check <b>${ago(wd.last_check_ts)}</b>`,
     `nodes <b>${up.length}</b> up / ${nodes.length}`,
   ];
-  if (held.length) parts.push(`<span class="orch-hold" title="${esc(held.map(n => `${n.name}: ${n.hold}`).join('\n'))}">${held.length} parked</span>`);
+  if (parked.length) parts.push(`<span class="orch-hold" title="${orchEsc(parked.map(n => `${n.name}: ${n.hold}`).join('\n'))}">${parked.length} parked</span>`);
   if (o.spend_usd != null) parts.push(`spend <b>$${Number(o.spend_usd).toFixed(2)}</b>` +
     (o.budget_usd ? ` / $${Number(o.budget_usd).toFixed(0)}` : ''));
-  if (alerts.length) parts.push(`<span class="orch-alert" title="${esc(alerts.join('\n'))}">⚠ ${alerts.length} alert${alerts.length > 1 ? 's' : ''}</span>`);
+  if (alerts.length) parts.push(`<span class="orch-alert" title="${orchEsc(alerts.join('\n'))}">⚠ ${alerts.length} alert${alerts.length > 1 ? 's' : ''}</span>`);
   if (!fresh) parts.push(`<span class="orch-hold">feed ${age != null ? fmtDur(age) : '?'} old</span>`);
-  st.innerHTML = parts.join(' · ');
+  const line = parts.join(' · ');
+  if (st.innerHTML !== line) st.innerHTML = line;
   bar.title = nodes.map(n => `${n.name} (${n.provider || '?'}): ${n.state || '?'}${n.hold ? ' · parked: ' + n.hold : ''}`).join('\n') || 'no nodes listed';
+  if (nodesBox) {
+    const shown = nodes.filter(n => {
+      const key = orchProviderKey(n);
+      return !PROVIDERS.some(p => p.key === key) || providerOn(key);
+    });
+    const hiddenCount = nodes.length - shown.length;
+    const rows = shown.map(orchNodeRow).join('') +
+      (hiddenCount ? `<div class="orch-nodes-note">${hiddenCount} node${hiddenCount > 1 ? 's' : ''} ` +
+        'hidden by the provider switches</div>' : '') +
+      (!shown.length && !hiddenCount ? '<div class="orch-nodes-note">no nodes listed</div>' : '');
+    // Rewrite only on change, so a focused copy button survives the 1s re-render.
+    if (nodesBox.innerHTML !== rows) nodesBox.innerHTML = rows;
+    nodesBox.classList.toggle('hidden', !orchExpanded);
+  }
 }
-
+{
+  const expandBtn = document.getElementById('orchExpand');
+  if (expandBtn) expandBtn.addEventListener('click', () => {
+    orchExpanded = !orchExpanded;
+    renderOrch(lastOrch);
+  });
+  const refreshBtn = document.getElementById('orchRefresh');
+  if (refreshBtn) refreshBtn.addEventListener('click', async () => {
+    if (typeof simOn === 'function' && simOn()) { render(); return; }  // the simulator reads no feed
+    refreshBtn.disabled = true;
+    try {
+      const fresh = await fetchOpt(DEFAULT_ORCH);
+      lastFull.orch = fresh;
+      render();
+    } finally { refreshBtn.disabled = false; }
+  });
+  const nodesBox = document.getElementById('orchNodes');
+  if (nodesBox) nodesBox.addEventListener('click', async e => {
+    const b = e.target && e.target.closest ? e.target.closest('.orch-copy') : null;
+    if (!b || !b.dataset.copy) return;
+    const old = b.textContent;
+    try { await navigator.clipboard.writeText(b.dataset.copy); } catch (err) { /* title carries the command */ }
+    b.textContent = '⧉ copied';
+    b.classList.add('copied');
+    setTimeout(() => { b.textContent = old; b.classList.remove('copied'); }, 1400);
+  });
+}
 let certRowsAt = 0;
 let lastFull = { gcp: null, local: null, orch: null, aws: DEFAULT_AWS_LIST.map(item => ({ tag: item.tag, data: null })),
   ora: DEFAULT_ORA_LIST.map(item => ({ tag: item.tag, data: null })) };

@@ -52,10 +52,12 @@ def test_four_columns():
     assert 'repeat(var(--svc-cols, 4), minmax(0, 1fr))' in html  # 4 by default; fewer when a provider is switched off
     assert 'class="card svc-card local offline hidden"' not in html, 'LOC always stands'
     assert '/status_orchestrator.json' in html
-    # No buttons on the orchestrator bar (actions need sign-in; not built yet).
+    # The orchestrator bar's only buttons are dashboard-local: expand the node
+    # rows and refetch the feed. Nothing on it commands a cloud.
     bar = re.search(r'<section id="orchBar".*?</section>', html, re.S).group(0)
-    assert '<button' not in bar and 'onclick' not in bar
-    print('[ok] layout: orchestrator bar, then GCP AWS ORA LOC; no buttons')
+    assert bar.count('<button') == 2 and 'id="orchExpand"' in bar and 'id="orchRefresh"' in bar, bar
+    assert 'onclick' not in bar
+    print('[ok] layout: orchestrator bar, then GCP AWS ORA LOC; expand and refresh buttons only')
 
 
 def test_cards_and_bar():

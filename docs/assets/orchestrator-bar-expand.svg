@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="430" viewBox="0 0 820 430" font-family="-apple-system,Segoe UI,Roboto,Inter,sans-serif">
+  <rect width="820" height="430" fill="#0b1020"/>
+  <text x="14" y="24" fill="#fbbf24" font-size="12" font-weight="700">SCHEMATIC WITH MOCK FEED DATA — orchestrator bar, variant A</text>
+
+  <!-- collapsed, live -->
+  <text x="14" y="48" fill="#8ea0c2" font-size="11">collapsed · live</text>
+  <rect x="14" y="56" width="792" height="38" rx="12" fill="#121a2f" stroke="#1e2a4a"/>
+  <rect x="14" y="56" width="3" height="38" fill="#34d399"/>
+  <text x="26" y="79" fill="#e6edf7" font-size="11" font-weight="700">ORCH</text>
+  <circle cx="74" cy="75" r="3.5" fill="#34d399"/>
+  <text x="84" y="79" fill="#8ea0c2" font-size="12"><tspan fill="#e6edf7" font-weight="600">oci-free-a1</tspan> VM.Standard.A1.Flex 2c/12GB · watchdog <tspan fill="#e6edf7" font-weight="600">running</tspan> · last check <tspan fill="#e6edf7" font-weight="600">38s ago</tspan> · nodes <tspan fill="#e6edf7" font-weight="600">2</tspan> up / 6 · <tspan fill="#fbbf24">3 parked</tspan> · spend <tspan fill="#e6edf7" font-weight="600">$1.25</tspan> / $80</text>
+  <rect x="700" y="65" width="62" height="20" rx="10" fill="#16223d" stroke="#1e2a4a"/>
+  <text x="712" y="79" fill="#e6edf7" font-size="11">Nodes ▾</text>
+  <rect x="768" y="65" width="26" height="20" rx="10" fill="#16223d" stroke="#1e2a4a"/>
+  <text x="776" y="79" fill="#e6edf7" font-size="11">⟳</text>
+
+  <!-- expanded, live -->
+  <text x="14" y="118" fill="#8ea0c2" font-size="11">expanded · live (rows from the feed only; copy only where a cluster file exists)</text>
+  <rect x="14" y="126" width="792" height="196" rx="12" fill="#121a2f" stroke="#1e2a4a"/>
+  <rect x="14" y="126" width="3" height="196" fill="#34d399"/>
+  <text x="26" y="149" fill="#e6edf7" font-size="11" font-weight="700">ORCH</text>
+  <circle cx="74" cy="145" r="3.5" fill="#34d399"/>
+  <text x="84" y="149" fill="#8ea0c2" font-size="12"><tspan fill="#e6edf7" font-weight="600">oci-free-a1</tspan> · watchdog <tspan fill="#e6edf7" font-weight="600">running</tspan> · nodes <tspan fill="#e6edf7" font-weight="600">2</tspan> up / 6 · <tspan fill="#fbbf24">3 parked</tspan></text>
+  <rect x="700" y="135" width="62" height="20" rx="10" fill="#1d3a5f" stroke="#38bdf8"/>
+  <text x="712" y="149" fill="#38bdf8" font-size="11">Nodes ▴</text>
+  <rect x="768" y="135" width="26" height="20" rx="10" fill="#16223d" stroke="#1e2a4a"/>
+  <text x="776" y="149" fill="#e6edf7" font-size="11">⟳</text>
+  <line x1="26" y1="166" x2="794" y2="166" stroke="#1e2a4a"/>
+  <g font-size="12" fill="#8ea0c2">
+    <text x="26" y="188" fill="#e6edf7" font-weight="600">gcs-cent1</text>
+    <text x="150" y="188" fill="#38bdf8" font-weight="700" font-size="10">GCP</text>
+    <text x="196" y="188">stopped</text>
+    <text x="262" y="188" fill="#fbbf24">parked: stopped by stop.sh</text>
+    <rect x="716" y="174" width="78" height="20" rx="10" fill="#16223d" stroke="#1e2a4a"/>
+    <text x="728" y="188" fill="#e6edf7" font-size="11">⧉ start.sh</text>
+
+    <text x="26" y="214" fill="#e6edf7" font-weight="600">aws-east1</text>
+    <text x="150" y="214" fill="#f59e0b" font-weight="700" font-size="10">AWS</text>
+    <text x="196" y="214">stopped · watch-only</text>
+    <text x="352" y="214" fill="#fbbf24">parked: stopped by stop.sh</text>
+    <rect x="716" y="200" width="78" height="20" rx="10" fill="#16223d" stroke="#1e2a4a"/>
+    <text x="728" y="214" fill="#e6edf7" font-size="11">⧉ start.sh</text>
+
+    <text x="26" y="240" fill="#e6edf7" font-weight="600">aws-east2</text>
+    <text x="150" y="240" fill="#f59e0b" font-weight="700" font-size="10">AWS</text>
+    <text x="196" y="240">running</text>
+    <text x="262" y="240">not parked</text>
+
+    <text x="26" y="266" fill="#e6edf7" font-weight="600">oci-e5-ad1</text>
+    <text x="150" y="266" fill="#fb7185" font-weight="700" font-size="10">ORA-SMALL</text>
+    <text x="226" y="266">stopped</text>
+    <text x="292" y="266" fill="#fbbf24">parked: created held</text>
+    <text x="452" y="266">no cluster file</text>
+
+    <text x="26" y="292" fill="#e6edf7" font-weight="600">oci-e3-ad2</text>
+    <text x="150" y="292" fill="#fb7185" font-weight="700" font-size="10">ORA-SMALL</text>
+    <text x="226" y="292">running</text>
+    <text x="292" y="292">not parked</text>
+
+    <text x="26" y="314" fill="#e6edf7" font-weight="600">local-pc</text>
+    <text x="150" y="314" fill="#a78bfa" font-weight="700" font-size="10">LOCAL</text>
+    <text x="196" y="314">stopped</text>
+    <text x="262" y="314">not parked</text>
+  </g>
+
+  <!-- stale -->
+  <text x="14" y="346" fill="#8ea0c2" font-size="11">stale (feed older than 5 check intervals)</text>
+  <rect x="14" y="354" width="792" height="30" rx="12" fill="#121a2f" stroke="#1e2a4a"/>
+  <rect x="14" y="354" width="3" height="30" fill="#fbbf24"/>
+  <text x="26" y="373" fill="#e6edf7" font-size="11" font-weight="700">ORCH</text>
+  <circle cx="74" cy="369" r="3.5" fill="#fbbf24"/>
+  <text x="84" y="373" fill="#8ea0c2" font-size="12"><tspan fill="#e6edf7" font-weight="600">oci-free-a1</tspan> · watchdog <tspan fill="#e6edf7" font-weight="600">unknown</tspan> · last check <tspan fill="#e6edf7" font-weight="600">47m ago</tspan> · <tspan fill="#fbbf24">feed 47m old</tspan></text>
+
+  <!-- alert / not set up -->
+  <text x="14" y="408" fill="#8ea0c2" font-size="11">alert: red left border, ⚠ count on the line, alert text in the tooltip · not set up: “not set up · no status_orchestrator.json yet”, Nodes disabled, ⟳ live</text>
+</svg>
