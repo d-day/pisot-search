@@ -58,72 +58,16 @@ These words have ordinary mathematical or engineering meanings here:
 
 Drew follows all work on the dashboard. A test he cannot see there is a test he cannot follow, stop or compare.
 
-**The rule: every test or benchmark that the dashboard can show runs where the dashboard shows it.** Only Drew makes exceptions, and he will say why. Do not decide for yourself that a run is too small, too quick or too awkward to count.
+**The rule: every test or benchmark that the dashboard can show runs where the dashboard shows it.** Only Drew makes exceptions. Do not decide for yourself that a run is too small, too quick or too awkward to count.
 
-### What the dashboard can show
-
-Anything that searches, verifies or cuts over the Pisot search grid: its cells, slices or survivors. Which program does it does not matter: `enum_q`, `worker.py`, a new cut, a certificate search, a prototype in a scratch folder, or a port to another language. That covers:
-
-- **Searches and reruns:** any `enum_q` or `worker.py` run, including a rerun of a few slices to check a fix.
-- **Comparisons:** output parity between two builds, and node-count or speed comparisons.
-- **Benchmarks and timing:** anything that measures nodes per second, wall time or an ETA.
-- **Fleet behaviour:** stealing, splitting, timers, draining and updates.
-- **Cuts and certificates:** trying a new cut, exclusion or certificate search across cells.
-- **Survivor sets:** any check over a set of survivors. Use the checker run, `test.sh <node> start --survivors <file>` ([docs/TEST_RUNS.md](docs/TEST_RUNS.md), "Try the checker on known survivors").
-
-Run these as a test run ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)) or a job ([docs/JOBS.md](docs/JOBS.md)), on the PC's own node or on cluster nodes. Do not run them with one-off scripts in a shell.
-
-- **The five dashboard nodes:** `local-pc`, `aws-east1`, `aws-east2`, `aws-west2` and `gcs-cent1`.
-- **A tool the harness cannot run yet:** wiring it into the test run comes first, as its own small pull request. Stop, tell Drew what is missing and propose the wiring; do not fall back to a script.
-- **Pictures for the repository:** the dashboard is also where the project's screenshots and GIFs come from. Record notable runs into `docs/assets/`, as `checker-run.gif` was.
-- **Start every test run with `cluster/ops/test.sh`** (jobs: `cluster/ops/job.py`). Never put a node in test mode yourself, by writing its `test.env` or a systemd drop-in or by running your own driver script. A node in test mode does show on the dashboard, but that route skips the harness's answer check, `report.md` and result copy.
-- **Re-read this section before every new test,** also when continuing earlier work. A driver script left over from an earlier run is not a reason to skip the harness.
-- **Stops and restarts:** stop with `test.sh <node> end`, then `test.sh <node> start` again with the same `--run-id`: the run resumes where it stopped. Repeat for several stops.
-
-### Before you start: propose, then wait
-
-Give Drew one proposal and wait for his choice. It has four parts:
-
-1. **Available nodes.** List every node that could take the work now, including the PC's own node: its state (running, stopped, busy with what), cores and cost per hour. Read the current state; do not list from memory.
-2. **Time estimates.** For each option, the expected wall time and what the estimate is based on (a measured run, the benchmark history, or a guess, said as such).
-3. **Cost and what it shows.** For each option, the cost in dollars and what the result can and cannot show.
-4. **A recommendation.** Say which option you would pick and why, from the three parts above.
-
-Drew's choice approves that one test, on the nodes and at the cost you showed. A larger or longer test needs a new proposal.
-
-If a run grows past its estimate, say so when you notice. Do not let a five-minute check turn into hours unannounced.
-
-### What runs locally without a proposal
-
-These run locally without a proposal:
-
-- **Unit tests and repository checks:** `make test` and `make check`. That includes the tests inside `make test` that build `enum_q` and run it for a few seconds.
-- **Work that does not run over the grid:** for example a Python script that checks one inequality. A script that applies a cut or a check across cells or survivors does run over the grid, so it is a test run.
-
-### Records
-
-Record benchmarks in the history file (`analysis/bench_history.py`), so later versions have something to be compared with. A test run can also swap in another commit's searcher or verifier.
-
-### Long runs: partial results and an abandon rule
-
-Anything that may run longer than about 10 minutes (600 s) shows partial results while it runs. That lets an agent look at the run and stop one that will not pay off, instead of waiting for the end.
-
-**When building the software:**
-
-- **Emit as you go.** Append one line per finished unit (cell, slice or batch) to the results file and flush it. Never hold results until the whole run finishes.
-- **Report progress.** About every 60 s, write one status line: units done and total, elapsed time, an ETA from the rate so far, and the diagnostic counters.
-- **First result early.** The first partial result must arrive within about 2% of the expected time. Show it on a small input in the pull request.
-- **Keep what was emitted.** Stopping must not lose emitted rows. A run with the same `--run-id` resumes where it stopped.
-- **Use the existing route.** Write rows where `test.sh wait` and the dashboard already read them ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)). Do not invent a second log format.
-
-**When running it:**
-
-- **State the abandon rule in the proposal.** For a run expected to take longer than 10 minutes, add to the proposal the checkpoint times (for example at 5% and 25% of the estimate), what you will read, and the condition that means stop.
-- **Example conditions:** projected total over 1.5 times the estimate, a rate below a stated floor, the first units all returning the same result, or projected cost over the budget. Drew's choice approves the rule with the test.
-- **Read the partials at each checkpoint.** Say in one line what you saw: units done, rate, new ETA against the estimate. Do not wait for the end.
-- **Stop when the condition is met.** End the run you started (`test.sh <node> end`), keep its partial results, and tell Drew what the rule saw. Do not stop runs you did not start.
-- **Any other change needs Drew.** Stopping for a reason outside the approved rule, or continuing past a met condition, is his call. Ask.
-- **Partial is not proof.** Rows from an abandoned run count for nothing toward the proof. Do not count unfinished cells as ruled out.
+- **What counts:** anything that searches, verifies or cuts over the Pisot search grid (cells, slices, survivors), whatever the program: `enum_q`, `worker.py`, a new cut, a certificate search, a prototype or a port. Benchmarks, output comparisons and fleet behaviour count too.
+- **How to run it:** as a test run with `cluster/ops/test.sh`, or a job with `cluster/ops/job.py`, on the PC's node or the cluster. Never with a one-off script, and never by putting a node in test mode yourself (`test.env`, a systemd drop-in or your own driver script): that skips the answer check, `report.md` and the result copy.
+- **A tool the harness cannot run yet:** stop, tell Drew what is missing and propose the wiring as its own small pull request. Do not fall back to a script.
+- **Propose, then wait:** give Drew one proposal (available nodes with their live state, time estimates, cost and what the result shows, and a recommendation). His choice approves that one test; a larger or longer one needs a new proposal.
+- **Long runs:** a run over about 10 minutes reports partial results as it goes, and the proposal states an abandon rule. Rows from an abandoned run count for nothing toward the proof.
+- **No proposal needed:** `make test`, `make check`, and scripts that do not run over the grid.
+- **Records:** benchmarks go in `analysis/bench_history.py`.
+- **Read before every new test:** [docs/TEST_RUNS.md](docs/TEST_RUNS.md), "Rules for agents". It has the full list, the proposal format and the abandon rule. Do it also when continuing earlier work.
 
 ## Human approval
 
@@ -137,15 +81,10 @@ Everything else follows the normal branch and pull-request flow.
 
 ## Writing
 
-Every document and pull request has two readers: the user, who wants plain English, and the engineers and AI agents who continue the work.
+Every document and pull request has two readers: the user, who wants plain English, and the engineers and AI agents who continue the work. The shared `PLAIN-FIRST` and `LAYOUT-CAPS` rules apply, and the docs lint (`make check-docs`) checks the paragraph cap.
 
-- **Plain summary first.** Open with what changed and why, in plain English.
-- **Paragraph cap.** At most 3 sentences or about 50 words per paragraph. The docs lint checks this.
-- **Then the record.** Give what someone needs to reproduce or continue: commands, files, numbers, open questions. Leave out the rest.
+- **Then the record.** After the plain summary, give what someone needs to reproduce or continue: commands, files, numbers, open questions. Leave out the rest.
 - **One idea per bullet.** Usually start it with a bold lead-in.
-
-Exceptions:
-
 - **Mathematical arguments:** proofs and derivations keep their connected prose, because chopping them up makes them harder to check.
 - **Historical and pinned files:** do not reformat handoff briefs, ASTRA's notes or vendored files. Some are pinned by SHA-256, so editing them breaks verification.
 
@@ -153,16 +92,8 @@ Apply the style to new documents, and to living documents (this file, `README.md
 
 ## Development environment
 
-- **Read first:** before running commands on the operator's Windows/WSL laptop or on cloud nodes, read [docs/DEV_ENVIRONMENT.md](docs/DEV_ENVIRONMENT.md).
-- **What it covers:** traps already paid for: which shell has `aws`, Python and git, quoting through `wsl.exe`, worktrees that WSL git cannot read, and reading cloud timestamps.
-- **Add new traps:** when you hit a new environment problem and work around it, add it there in the same symptom / cause / fix form.
-
-The traps hit most often on the laptop:
-
-- **Name the WSL distro:** `wsl -d Ubuntu`. The default distro can be `docker-desktop`, which has no bash.
-- **Use a login shell for `aws`:** it exists only in WSL, and `bash -l` puts it on the path.
-- **Use a script file** for anything with variables, loops, pipes or nested quotes. Run it from PowerShell, because Git Bash rewrites `/mnt/c/...` paths.
-- **Run git from Git Bash.** WSL git cannot read worktrees made by Windows git, and a push from WSL can hang.
+- **Read first:** before running commands on the operator's Windows/WSL laptop or on cloud nodes, read [docs/DEV_ENVIRONMENT.md](docs/DEV_ENVIRONMENT.md). It lists the traps already paid for, in symptom / cause / fix form.
+- **Add new traps:** when you hit a new environment problem and work around it, add it there in the same form.
 - **Keep heavy compute on the nodes,** not on the laptop.
 
 ## Reporting results
@@ -187,14 +118,13 @@ The traps hit most often on the laptop:
 
 ## Git and private information
 
-- **Branches:** make changes on a branch and open a pull request. Do not push to `main` directly.
-- **Public repository:** never commit credentials, account or instance identifiers, private notification topics or personal details.
+- **Public repository:** never commit credentials, account or instance identifiers, private notification topics or personal details. `make check` scans for them.
 
 ## Model routing
 
 Drew keeps the main session on Sonnet to save credits. Hard work goes to a subagent on a stronger model; the main session does not switch model.
 
-- **Where the rules live:** this section and the subagents in [.claude/agents/](.claude/agents/): `math-fable` (Fable), `hard-opus` (Opus) and `hard-opus-5-5` (safety-stop retries).
+- **Where the rules live:** this section, [docs/MODEL_ROUTING.md](docs/MODEL_ROUTING.md) and the subagents in [.claude/agents/](.claude/agents/): `math-fable` (Fable), `hard-opus` (Opus) and `hard-opus-5-5` (safety-stop retries).
 - **Permission:** this section is Drew's standing permission to spawn these subagents and to name a costlier model for them.
 - **Sonnet:** implementation from a clear spec, dashboard, tests, docs, ops checks, PR preparation and mechanical edits.
 - **`hard-opus`:** ambiguous debugging, design decisions, code review, and planning anything irreversible or fleet-affecting.
@@ -227,34 +157,10 @@ Anything that changes or judges what the search excludes:
 - **Cuts in `enum_q.c`:** endpoint-dual, endpoint-first, Φ₃ forcing, ASTRA moment prune, lattice tail, energy-LP and Toeplitz bounds.
 - **Verifiers and certificates:** `analysis/astra/`, `certificates/`, and `decide_astra_candidates` and `astra_exact` in `pisot_solver.py`.
 
-### Rules for delegated work
+### Delegating
 
-- **Say it in one line first:** "Delegating to math-fable: <task>, because <reason>." Then spawn it in the foreground.
-- **Give a full brief:** the subagent starts cold. Name the files, the claim or bug, what was already tried, and what to return.
-- **One subagent per question.** Send follow-ups to the same one instead of starting a fresh one.
-- **Mechanical work stays on Sonnet,** even inside a hard task: the subagent decides, Sonnet edits, tests and opens the pull request.
+- **Say it in one line first:** "Delegating to math-fable: <task>, because <reason>." Then spawn it in the foreground, with a full brief.
 - **Sonnet never certifies** a proof step or prune on its own; it relays the subagent's verdict and gaps unchanged.
-- **Spot-check before relaying.** Re-check at least one `verified` claim and the highest-stakes claim against the files yourself, using the evidence the subagent cited. A claim that fails goes back to the subagent. Tell Drew which claims were spot-checked and which were not.
-  - **Mathematics:** the spot-check confirms that the cited evidence exists and says what the claim says. It is not a certification.
-- **Independence:** Fable wrote items 6, 9 and 10 in `docs/FABLE_REVIEW.md`, so `math-fable` cannot be their independent reviewer. Use `hard-opus` or ASTRA.
-- **Safety stops:** retry the same task once on the previous revision of the model, with the vocabulary note at the top of this file in the brief. Never retry on a stronger model or a newer revision.
-  - **Opus 5.6:** retry on Opus 5.5 (subagent `hard-opus-5-5`).
-  - **Sonnet 5.6:** retry on Sonnet 5.5. The main session cannot switch itself, so it asks Drew to switch.
-  - **Fable:** no earlier revision; retry on Opus 5.5.
-
-### Subagent reports: result plus structured reasoning
-
-A subagent returns two things: the **result** that was asked for, and a **reasoning record** that lets the main session check it. A bare answer is not enough, because Sonnet relays the verdict and cannot tell a verified claim from a guess.
-
-- **Built into the agents.** `hard-opus`, `hard-opus-5-5` and `math-fable` carry this rule in their own files (`.claude/agents/`), so the brief need not repeat it. For any other agent type, copy this section into the brief: a subagent starts cold and does not read this file.
-- **Result first.** The output asked for, in the shape asked for, before any reasoning.
-- **Then a `## Reasoning` section with these five parts, in this order:**
-  1. **Claims.** Each conclusion as one numbered line.
-  2. **Evidence.** For each claim, the file and line, command and output, or measured number behind it.
-  3. **Confidence.** For each claim, one of `verified` (checked directly, evidence shown), `inferred` (follows from verified claims, say which) or `guess`.
-  4. **Rejected.** Alternatives considered and why each was dropped. Write "none considered" if so.
-  5. **Not checked.** What was assumed or skipped, and what would settle it.
-- **No upgrading.** A claim is not `verified` because it sounds right. The main session passes the confidence levels on to Drew unchanged.
-- **Keep it short.** One line per item. This is a record to check, not a narrative of the work.
-- **Mathematics:** a proof or derivation keeps its connected prose inside the claims and evidence parts. See the exception under Writing.
-  - **Confidence scale:** for mathematical claims use the README's claim levels (`proven`, `computer-assisted`, `measured`, or `unchecked`) instead of `verified`, `inferred` and `guess`.
+- **Spot-check before relaying:** re-check at least one `verified` claim and the highest-stakes claim against the files, and tell Drew which were checked.
+- **Safety stops:** retry once on the previous revision of the model, with the vocabulary note at the top of this file in the brief. Never retry on a stronger model or a newer revision.
+- **The rest:** briefs, independence, retries per model and the report format are in [docs/MODEL_ROUTING.md](docs/MODEL_ROUTING.md). Read it before the first delegation of a session.

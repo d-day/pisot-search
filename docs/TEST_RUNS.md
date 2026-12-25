@@ -10,6 +10,79 @@ There is no third mode.
 On nodes that take jobs, `cluster/ops/job.py start <id> --t 9` does all of this without touching
 `node.env` (`docs/JOBS.md`).
 
+## Rules for agents: on the dashboard, after a proposal
+
+`AGENTS.md` keeps the short version of these rules; this section is the full text.
+
+Drew follows all work on the dashboard. A test he cannot see there is a test he cannot follow, stop or compare.
+
+**The rule: every test or benchmark that the dashboard can show runs where the dashboard shows it.** Only Drew makes exceptions, and he will say why. Do not decide for yourself that a run is too small, too quick or too awkward to count.
+
+### What the dashboard can show
+
+Anything that searches, verifies or cuts over the Pisot search grid: its cells, slices or survivors. Which program does it does not matter: `enum_q`, `worker.py`, a new cut, a certificate search, a prototype in a scratch folder, or a port to another language. That covers:
+
+- **Searches and reruns:** any `enum_q` or `worker.py` run, including a rerun of a few slices to check a fix.
+- **Comparisons:** output parity between two builds, and node-count or speed comparisons.
+- **Benchmarks and timing:** anything that measures nodes per second, wall time or an ETA.
+- **Fleet behaviour:** stealing, splitting, timers, draining and updates.
+- **Cuts and certificates:** trying a new cut, exclusion or certificate search across cells.
+- **Survivor sets:** any check over a set of survivors. Use the checker run, `test.sh <node> start --survivors <file>` (["Try the checker on known survivors"](#try-the-checker-on-known-survivors)).
+
+Run these as a test run (this page) or a job ([JOBS.md](JOBS.md)), on the PC's own node or on cluster nodes. Do not run them with one-off scripts in a shell.
+
+- **The five dashboard nodes:** `local-pc`, `aws-east1`, `aws-east2`, `aws-west2` and `gcs-cent1`.
+- **A tool the harness cannot run yet:** wiring it into the test run comes first, as its own small pull request. Stop, tell Drew what is missing and propose the wiring; do not fall back to a script.
+- **Pictures for the repository:** the dashboard is also where the project's screenshots and GIFs come from. Record notable runs into `docs/assets/`, as `checker-run.gif` was.
+- **Start every test run with `cluster/ops/test.sh`** (jobs: `cluster/ops/job.py`). Never put a node in test mode yourself, by writing its `test.env` or a systemd drop-in or by running your own driver script. A node in test mode does show on the dashboard, but that route skips the harness's answer check, `report.md` and result copy.
+- **Re-read this section before every new test,** also when continuing earlier work. A driver script left over from an earlier run is not a reason to skip the harness.
+- **Stops and restarts:** stop with `test.sh <node> end`, then `test.sh <node> start` again with the same `--run-id`: the run resumes where it stopped. Repeat for several stops.
+
+### Before you start: propose, then wait
+
+Give Drew one proposal and wait for his choice. It has four parts:
+
+1. **Available nodes.** List every node that could take the work now, including the PC's own node: its state (running, stopped, busy with what), cores and cost per hour. Read the current state; do not list from memory.
+2. **Time estimates.** For each option, the expected wall time and what the estimate is based on (a measured run, the benchmark history, or a guess, said as such).
+3. **Cost and what it shows.** For each option, the cost in dollars and what the result can and cannot show.
+4. **A recommendation.** Say which option you would pick and why, from the three parts above.
+
+Drew's choice approves that one test, on the nodes and at the cost you showed. A larger or longer test needs a new proposal.
+
+If a run grows past its estimate, say so when you notice. Do not let a five-minute check turn into hours unannounced.
+
+### What runs locally without a proposal
+
+These run locally without a proposal:
+
+- **Unit tests and repository checks:** `make test` and `make check`. That includes the tests inside `make test` that build `enum_q` and run it for a few seconds.
+- **Work that does not run over the grid:** for example a Python script that checks one inequality. A script that applies a cut or a check across cells or survivors does run over the grid, so it is a test run.
+
+### Records
+
+Record benchmarks in the history file (`analysis/bench_history.py`), so later versions have something to be compared with. A test run can also swap in another commit's searcher or verifier.
+
+### Long runs: partial results and an abandon rule
+
+Anything that may run longer than about 10 minutes (600 s) shows partial results while it runs. That lets an agent look at the run and stop one that will not pay off, instead of waiting for the end.
+
+**When building the software:**
+
+- **Emit as you go.** Append one line per finished unit (cell, slice or batch) to the results file and flush it. Never hold results until the whole run finishes.
+- **Report progress.** About every 60 s, write one status line: units done and total, elapsed time, an ETA from the rate so far, and the diagnostic counters.
+- **First result early.** The first partial result must arrive within about 2% of the expected time. Show it on a small input in the pull request.
+- **Keep what was emitted.** Stopping must not lose emitted rows. A run with the same `--run-id` resumes where it stopped.
+- **Use the existing route.** Write rows where `test.sh wait` and the dashboard already read them (see the sections below). Do not invent a second log format.
+
+**When running it:**
+
+- **State the abandon rule in the proposal.** For a run expected to take longer than 10 minutes, add to the proposal the checkpoint times (for example at 5% and 25% of the estimate), what you will read, and the condition that means stop.
+- **Example conditions:** projected total over 1.5 times the estimate, a rate below a stated floor, the first units all returning the same result, or projected cost over the budget. Drew's choice approves the rule with the test.
+- **Read the partials at each checkpoint.** Say in one line what you saw: units done, rate, new ETA against the estimate. Do not wait for the end.
+- **Stop when the condition is met.** End the run you started (`test.sh <node> end`), keep its partial results, and tell Drew what the rule saw. Do not stop runs you did not start.
+- **Any other change needs Drew.** Stopping for a reason outside the approved rule, or continuing past a met condition, is his call. Ask.
+- **Partial is not proof.** Rows from an abandoned run count for nothing toward the proof. Do not count unfinished cells as ruled out.
+
 ## Say what the test is for
 
 Every test run needs three answers in plain English.\
