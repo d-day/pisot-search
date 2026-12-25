@@ -65,7 +65,9 @@ writers only help until it pushes back.  The number of jobs running at once
 starts at the writer count, halves (never below 1) when the store reports
 throttling or botocore's own retries (DynamoPieceStore.pushback), at most
 once per HALVE_GAP seconds, and grows back by one after that many jobs in a
-row finish with no push-back.  A throttled call itself waits in the store's
+row finish with no push-back, but not until GROW_WAIT x HALVE_GAP seconds
+after the last cut (so writers near the table, whose jobs are fast, do not
+climb straight back into throttling).  A throttled call itself waits in the store's
 jittered backoff; nothing here retries in a loop.
 
 The writers never touch stdout or stderr: their messages wait in a list
@@ -133,6 +135,7 @@ WRITERS = 4                  # writer threads, by default
 WRITERS_ENV = ENV + '_WRITERS'   # whole number, 1..WRITERS_MAX
 WRITERS_MAX = 16
 HALVE_GAP = 1.0              # seconds: one burst of push-back halves the writers once
+GROW_WAIT = 5                # no growing back for this many HALVE_GAPs after a cut
 _STOP = object()             # put by close(): each writer exits when it reaches it
 
 
@@ -289,7 +292,8 @@ class Concurrency:
     since it was last looked at, the limit halves (never below 1), at most
     once per `gap` seconds, so one burst seen by every running job halves it
     once.  After `limit` jobs in a row end with no push-back it grows by one,
-    up to `top`; a job that started before the last cut never counts toward
+    up to `top`, but never within GROW_WAIT gaps of the last cut (near the
+    table, jobs are fast and would climb straight back into throttling); a job that started before the last cut never counts toward
     that (it ran at the old, too high, level).  acquire() waits (on a
     condition, never spinning) for a slot and returns a ticket for release()."""
 
@@ -336,7 +340,9 @@ class Concurrency:
                 pass                # started before the last cut: no evidence either way
             else:
                 self._clean += 1
-                if self.limit < self.top and self._clean >= self.limit:
+                if (self.limit < self.top and self._clean >= self.limit
+                        and (self._last_cut is None
+                             or self._clock() - self._last_cut >= GROW_WAIT * self._gap)):
                     self.limit += 1
                     self.grows += 1
                     self._clean = 0

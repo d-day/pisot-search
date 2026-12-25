@@ -2259,7 +2259,14 @@ class ConcurrentWriters(Base):
         self.assertEqual(g.limit, 1)
         one_job(True)
         self.assertEqual((g.limit, g.cuts, g.min_limit), (1, 3, 1))   # never below 1
-        # Recovery: one more slot after `limit` clean jobs in a row.
+        # No growing back within GROW_WAIT gaps of the last cut, however
+        # many jobs end cleanly (fast jobs would otherwise climb straight
+        # back into the throttling).
+        for _ in range(20):
+            one_job(False)
+        self.assertEqual(g.limit, 1)
+        now[0] += piece_mirror.GROW_WAIT * 1.0
+        # Then: one more slot after `limit` clean jobs in a row.
         grown = []
         for _ in range(40):
             one_job(False)
@@ -2268,6 +2275,22 @@ class ConcurrentWriters(Base):
         self.assertEqual(grown.index(8), 1 + 2 + 3 + 4 + 5 + 6 + 7 - 1)
         self.assertEqual(max(grown), 8)                                 # never above top
         self.assertEqual(g.grows, 7)
+
+    def test_jobs_started_before_a_cut_never_count_toward_growing_back(self):
+        # Slow jobs that started at the old, too high, level and end long
+        # after the cut say nothing about the new level.
+        push, now = [0], [100.0]
+        g = piece_mirror.Concurrency(8, lambda: push[0], gap=1.0, clock=lambda: now[0])
+        tickets = [g.acquire() for _ in range(8)]
+        push[0] += 1
+        g.release(tickets[0])                       # the cut: 8 -> 4
+        now[0] += piece_mirror.GROW_WAIT * 1.0 + 1  # long after it
+        for t in tickets[1:]:
+            g.release(t)
+        self.assertEqual((g.limit, g.grows), (4, 0))
+        for _ in range(4):                          # jobs started after the cut do count
+            g.release(g.acquire())
+        self.assertEqual((g.limit, g.grows), (5, 1))
 
     @hang_limit(10)
     def test_back_off_makes_writers_wait_without_spinning(self):
