@@ -30,6 +30,7 @@ where money is spent and what is deleted.
 | `start.sh` | Powers on, waits until the service is active, shows the `[update]` result. | |
 | `update.sh [--check\|--force]` | Running node: drain and restart so the safe updater runs.<br>Stopped node: updates at next start. | `--check` only reports.<br>`--force` restarts in-flight tasks. |
 | `test.sh <cluster> start\|wait\|end` | Test run on this machine's node or a held cloud node ([docs/TEST_RUNS.md](../../docs/TEST_RUNS.md)). | Leaves `node.env` alone.<br>A cloud node stays on `--keep` minutes after a run. |
+| `job.py list\|start\|stop\|wait\|results` | Work for the nodes that take jobs, of every kind `test.sh` has and more ([docs/JOBS.md](../../docs/JOBS.md)). | Reads and writes the job list in S3, not the node.<br>Starts no machine unless you add `--wake`. |
 | `teardown.sh [--no-archive]` | Typed confirmation; drains; copies `data/` to `$ARCHIVE_DIR` (default `~/pisot-archives`) with a verified sha256; then deletes. | AWS also cancels the persistent Spot request. |
 
 ## Providers

@@ -55,12 +55,104 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
 * **`--searcher`, `--verifier` and `--enum-q`** swap code or searcher switches, in test jobs only
   (`docs/TEST_RUNS.md`).
 * **Trying a cut** on the reference cells has its own command: `docs/EVALUATE.md`.
-* **`--survivors <file>`** makes a checker run: known survivors go to the verifier, no search.
+* **`--survivors <file>`** makes a checker run: known survivors go to the verifier, no search.\
+  Without `--t` it takes every line in the file.
+* **`--certs`, `--recheck` and `--watch-unit`** check certificates or watch a running program (see "Certificates and watches").
+* **`--budget 2`** stops a node's work on the job once that node has spent 2 dollars on it (see "Budget of a job").
+* **`--workers 16`** uses 16 cores in place of the node's own number, in test jobs only.
+* **`--set PISOT_TEST_...=value`** passes a test setting (see "Test settings").
+* **`--copy-results`** makes each node send its run folder to S3 (see "Follow a job and read its results").
 * **`--program` with `--code`** makes a program job: a program from a commit, no search (see "Program jobs").
 * **Settings are fixed once a job exists.**\
   To search something else, use a new id.\
   Priority,
   nodes, the note and the description can change.
+
+## Follow a job and read its results
+
+These commands replace looking at the machine itself.\
+They read the job list and S3, so the node may be off by then.
+
+```
+python3 cluster/ops/job.py wait recheck-1        # progress, then the results and the report
+python3 cluster/ops/job.py results recheck-1     # copy what the nodes have sent so far
+```
+
+* **`wait`** prints a line when something changes, about once a minute at most.\
+  It ends when the job is done, stopped or given up by every node that could take it.
+* **Its exit status** is 0 only if the job finished and no check failed.\
+  A recheck or certificate check gives 0 only with a verdict that says it passed: a missing verdict gives 1.
+* **Where results go:** each node copies its run folder to `<bucket>/queue/test-runs/<id>/results/<node>/`.\
+  The commands copy that to `~/pisot-test-runs/<id>/<node>/` (or `$TEST_RUNS_DIR`) and print `report.md`.
+* **What is copied:** everything but code, builds, checkpoints and packages.
+* **When:** each time the job ends or stops on a node, and before the job is marked done.
+* **For which jobs:** certificate checks, rechecks and watches always, because their results are on one machine's disk.\
+  Searches and checker runs send theirs only with `--copy-results`.\
+  A program job copies its own output, and `results` fetches that.
+* **A copy that fails** does not hold up the job.\
+  `list` and `wait` say so, and the folder stays on the node.
+
+## Certificates and watches
+
+These jobs do on a job node what `test.sh --certs`, `--recheck` and `--watch-unit` do on a held one.\
+The work is the same program with the same settings, and `docs/TEST_RUNS.md` describes each.
+
+```
+python3 cluster/ops/job.py start recheck-1 --recheck t14cuts2/out/root --node aws-west2 --budget 2 --what ...
+python3 cluster/ops/job.py start certs-1 --certs /var/lib/pisot/data/certs-t15 --node aws-west2 --what ...
+python3 cluster/ops/job.py start watch-1 --watch-unit 'p1kit-runner@*.service' --node oci-big-1 --what ...
+```
+
+* **`--node` is needed,** exactly once: the files, or the program, are on that machine.
+* **Staging the files** is a separate step, as before (`docs/TEST_RUNS.md`).
+* **Always a test:** these jobs name no queue, no cells and no other code, and count toward nothing.
+* **Update the nodes first.**\
+  A node on older code refuses such a job and goes on with the others.\
+  Only its own log says so: `list` shows the job as waiting.\
+  From this version on, a node also reports the jobs it cannot read, and `list` shows them.
+* **A watch and the power switch:** a node with no job normally powers itself off.\
+  It stays on while a program it was asked to watch is still running, also after `job.py stop`.\
+  It then runs until that program ends or the node's budget cap is reached.\
+  So watch a program that ends, not a permanent service.
+* **A watch starts no machine:** `--wake` is refused for it.
+
+## Test settings
+
+`--set` takes the settings below, in test jobs only.\
+Any other name is refused, so a job cannot change where test work is kept.
+
+| Setting | For | Value |
+|---|---|---|
+| `PISOT_TEST_CERTCHECK_MODE` | `--certs` | `fast`, `exact` or `both` |
+| `PISOT_TEST_RECHECK_SHA256` | `--recheck` | the hash the folder must have |
+| `PISOT_TEST_FOREIGN_GAP` | `--watch-unit` | seconds without the program that end the watch |
+| `PISOT_TEST_FOREIGN_WAIT` | `--watch-unit` | seconds to wait for it to start |
+| `PISOT_TEST_LEASE_TTL` | searches | seconds a claim lasts without a sign of life |
+| `PISOT_TEST_BB` | `--survivors` | `python` or `c` |
+| `PISOT_TEST_BB_THREADS` | `--survivors` | threads per survivor |
+| `PISOT_TEST_FIRST_HIT` | `--survivors` | `0` or `1` |
+| `PISOT_TEST_MAX_NODES` | `--survivors` | the LLL budget |
+| `PISOT_TEST_LATE_CAP` | `--survivors` | the long walk's cap |
+| `PISOT_TEST_WALK_CAP_A` | `--survivors` | the short walk's cap in case A |
+| `PISOT_TEST_WALK_CAP_B` | `--survivors` | the short walk's cap in case B |
+
+`docs/TEST_RUNS.md` says what each one does.
+
+## Budget of a job
+
+A job can have its own spending limit, below the node's.\
+Without `--budget` only the node's own cap counts.
+
+* **What is counted:** the time the node spends on the job, at its price per hour plus the 35% margin its budget guard uses.\
+  It is an estimate, not a bill.
+* **At the limit:** running searches save their place, the node leaves the job alone and takes the next one.\
+  `list` shows why.
+* **Each node counts for itself,** so a job shared by 3 nodes can spend 3 times the amount.
+* **A restart of the node** does not renew it.\
+  Starting the job again does: `start <id>` after a stop, or `start <id> --retry`.\
+  `--budget` can be changed then.
+* **At most 30 dollars,** and in test jobs only.
+* **A machine with no price** in its settings, such as your own PC, is not limited.
 
 ## Wake nodes
 
@@ -254,10 +346,12 @@ This is the loop each machine follows while it is on.
 | a copy of the run was started by hand on this machine (exit 77) | starts nothing for it; not a crash; offers the job again after a minute |
 | it crashed 3 times in a row | leaves it alone; `list` shows `GIVEN UP`; `start <id> --retry` clears that |
 | its settings are refused | leaves it alone |
+| its own budget is spent on this node | leaves it alone; `start <id> --retry` renews the budget |
 | the node's budget cap is reached | powers off |
 
 If S3 cannot be read, a running job goes on.\
-`PISOT_HOLD=1` still means no work at all.
+`PISOT_HOLD=1` still means no work at all.\
+A node that is not x86-64 runs test jobs and leaves proof jobs alone (`docs/ORACLE.md`).
 
 ## What keeps tests out of the proof
 
@@ -310,8 +404,7 @@ These are the files that do the work.
 
 These are the things jobs do not handle.
 
-* **Budget:** it belongs to the node, not the job.\
-  There is no spending limit per job.
+* **Budget:** a job's own budget is counted per node, and there is none for the job as a whole.
 * **Dashboard:** it shows a job as the test or proof work it is, but has no view of the list.
 * **`--alone` jobs** keep their progress on one node's disk.\
   `release` lets another node start
@@ -319,3 +412,26 @@ These are the things jobs do not handle.
   A program job is the exception: after `release`, the next node fetches
   the output copied so far and carries on with the same commit.
 * **Finished jobs** stay in the list, hidden unless you pass `--all`.
+* **One commit for a whole node:** a job can swap the searcher or the verifier, but not all of the node's code.\
+  `test.sh --set PISOT_REF=<branch>` does that on a held node.
+
+## What is left before jobs are the only way
+
+A node can still be told what to do in three ways: its own settings, a test run's settings, or the job list.\
+The aim is to keep only the job list.\
+Jobs now cover the kinds of work the other two can start, and nothing has been removed yet.
+
+These steps come next, in this order.\
+Each is its own pull request or its own decision.
+
+1. **Put every node on the list.**\
+   Set `PISOT_JOBS` on each node while it is stopped, and check that it can reach S3.\
+   `docs/fleet.json` says `gcs-cent1` has no S3 access, while `docs/T14_T15_MULTINODE_PLAN.md` says it was set to take jobs, so check that one first.
+2. **Move the scripts that need the older ways.**\
+   `cluster/ops/readiness.py` drives `test.sh --shared`.\
+   `deploy.sh`, `oci_burst.sh` and `release.sh` use `PISOT_HOLD`.
+3. **Make `test.sh` a short front for `job.py`,** so its commands keep working.
+4. **Remove the rest:** the test settings file, `PISOT_MODE` and `PISOT_HOLD` as things a person sets.\
+   A held node is then a node with no job and `PISOT_POWEROFF_WHEN_IDLE=0`.
+
+The checks that keep tests out of the proof stay as they are: in `job.py`, in the node and in `worker.py`.

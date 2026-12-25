@@ -200,6 +200,11 @@ run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=wch2 PISOT_TEST_FOREIGN
   STUB_WORKER_RC=75 | grep -q 'exit=75' || fail "a stopped watch must exit 75"
 [ -e "$OVL" ] || fail "a stopped watch must keep its settings, to resume"
 rm -f "$OVL"
+# As a job it exits 0, so the job loop marks it done (76 would read as "other nodes hold the cells").
+run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=wch3 PISOT_TEST_FOREIGN='p1kit-runner@*.service' PISOT_JOB_ID=wch3 |
+  grep -q 'exit=0' || fail "a finished watch job must exit 0"
+[ "$(cat "$TMP/data/speculative/wch3/ended")" = "watched program ended" ] || fail "no ended mark for a finished watch job"
+[ -f "$TMP/data/speculative/wch3/job_done" ] || fail "a finished watch job left no job_done mark"
 for other in PISOT_TEST_SURVIVORS=a/b.jsonl PISOT_TEST_CERTS=/home/me/x PISOT_TEST_PROGRAM=analysis/x.py PISOT_TEST_CELLS=B13.1.7 PISOT_TEST_RECHECK=a/b; do
   rm -f "$STUB_ARGS_LOG"
   run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=wch-mix PISOT_TEST_FOREIGN='x.service' "$other" | grep -q 'exit=2' \
@@ -258,6 +263,10 @@ grep -q -- '--s3-queue' "$STUB_ARGS_LOG" && fail "a refused Arm node still start
 fresh; run_node PISOT_POST=off STUB_UNAME=aarch64 PISOT_ALLOW_ARM_PROOF=1 | grep -q 'exit=0' || fail "PISOT_ALLOW_ARM_PROOF=1 must allow proof on aarch64"
 fresh; run_node PISOT_POST=off STUB_UNAME=aarch64 PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=arm-a | grep -q 'exit=0' \
   || fail "a test run on aarch64 must go ahead"
+fresh; run_node PISOT_POST=off STUB_UNAME=aarch64 PISOT_JOBS=s3://bucket/queue/jobs | grep -q 'exit=0' || fail "an Arm node must be able to take jobs"
+grep -q 'job_loop.py$' "$STUB_ARGS_LOG" || fail "an Arm node with PISOT_JOBS did not start the job loop"
+fresh; run_node PISOT_POST=off STUB_UNAME=aarch64 PISOT_JOB_ID=p1 | grep -q 'exit=2' || fail "a proof job on aarch64 must exit 2"
+grep -q -- '--s3-queue' "$STUB_ARGS_LOG" && fail "a refused proof job still started the worker"
 fresh; run_node PISOT_POST=off | grep -q 'exit=0' || fail "proof on x86_64 must still run"
 
 # 7. Cost ledger: off unless PISOT_COST_LEDGER is set; when on, the sidecar starts and the

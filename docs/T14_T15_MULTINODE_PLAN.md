@@ -110,7 +110,8 @@ The claims check is the step that makes a result count: it builds the claims and
 * **aws-east2 needs `m4` installed to build the Rust checker.**\
   Its first start of a job failed to build `certcheck-fast` once, for a reason not found, and a retry worked.\
   Its cluster file still holds `PISOT_HOLD=1` while the node runs with 0.
-* **`test.sh` refuses a node that takes jobs** (`PISOT_JOBS` set), so a recheck and a program job need the setting switched between them.
+* **`test.sh` refuses a node that takes jobs** (`PISOT_JOBS` set), so a recheck and a program job needed the setting switched between them.\
+  `job.py start <id> --recheck FOLDER --node <node>` now starts a recheck on such a node (`docs/JOBS.md`).
 * **All four cloud nodes are stopped** after stage 1b.
 
 ## The nodes

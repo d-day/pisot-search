@@ -8,6 +8,7 @@ below exits 2, so a test cannot quietly depend on an unsupported call.
 """
 import datetime
 import fcntl
+import fnmatch
 import hashlib
 import json
 import os
@@ -98,20 +99,32 @@ def main(argv):
             os.replace(dst + '.tmp', dst)
             return 0
         if cmd == ['s3', 'sync']:
-            # Folder to folder, either way; copies files that are new or differ in size or
-            # are newer, as aws does.
+            # Folder to folder, either way. As aws does: a file that is new or differs in size is
+            # copied. One of the same size goes up when the local file is newer. It comes down only
+            # when the local file is newer, or with --exact-timestamps when the times differ.
             src, dst = (split_uri(x) if x.startswith('s3://') else x for x in args[:2])
+            down = args[0].startswith('s3://')
+            skip = [args[i + 1] for i, a in enumerate(args) if a == '--exclude']
             for d, _, files in os.walk(src):
                 for name in files:
                     if name.endswith('.tmp'):
                         continue
                     s = os.path.join(d, name)
-                    t = os.path.join(dst, os.path.relpath(s, src))
-                    if os.path.exists(t) and os.path.getsize(t) == os.path.getsize(s) \
-                            and os.path.getmtime(t) >= os.path.getmtime(s):
+                    if any(fnmatch.fnmatchcase(os.path.relpath(s, src), pattern) for pattern in skip):
                         continue
+                    t = os.path.join(dst, os.path.relpath(s, src))
+                    if os.path.exists(t) and os.path.getsize(t) == os.path.getsize(s):
+                        there, here = os.path.getmtime(t), os.path.getmtime(s)
+                        if '--exact-timestamps' in args and down:
+                            same = there == here
+                        else:
+                            same = there <= here if down else there >= here
+                        if same:
+                            continue
                     os.makedirs(os.path.dirname(t), exist_ok=True)
                     shutil.copyfile(s, t + '.tmp')
+                    if down:        # aws gives a fetched file the time it has in S3
+                        shutil.copystat(s, t + '.tmp')
                     os.replace(t + '.tmp', t)
             return 0
         if cmd == ['s3', 'ls']:

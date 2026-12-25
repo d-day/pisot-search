@@ -97,7 +97,7 @@ The same script runs a test on a held cloud node (`PISOT_HOLD=1`), from WSL:
   on, or a node whose test is still running.
 * **Job nodes:** a node with `PISOT_JOBS` takes its work from the job list instead
   (`docs/JOBS.md`), so `test.sh` refuses it.\
-  Use `cluster/ops/job.py` there.
+  Use `cluster/ops/job.py` there: it starts every kind of run on this page, and `job.py wait` copies the results.
 * **Results:** `wait` copies the run's folder to `~/pisot-test-runs/<run id>/`.
 
 ## Recheck saved certificates
@@ -121,7 +121,7 @@ Use it where a result rests on certificate files that live outside git.
   It cannot be combined with
   `--t`, `--cells`, `--survivors`, `--per-cell`, a swapped searcher or verifier, or `--set PISOT_TEST_RECHECK`.\
   A node in proof mode ignores it.\
-  Jobs (`job.py`) cannot start one.
+  On a node that takes jobs, use `job.py start <id> --recheck FOLDER --node <node>` (`docs/JOBS.md`).
 * **Where the files are:** FOLDER is relative to `$DATA/recheck_inputs/` on the node. `test.sh` does not
   copy anything there.\
   Staging is a separate step that you approve and that costs data transfer: see
@@ -258,7 +258,8 @@ It starts, signals and stops nothing: it only reads.
   Cost before the watch began is not attributed to it.
 * **After a natural end:** do not run `test.sh ... end`.\
   The node has already returned to its own settings, and `end` with no run set up powers a cloud node off.
-* **Cloud nodes only,** and not for nodes that take jobs (`PISOT_JOBS`).\
+* **Cloud nodes only.**\
+  On a node that takes jobs (`PISOT_JOBS`), use `job.py start <id> --watch-unit PATTERN --node <node>` (`docs/JOBS.md`).\
   It cannot be combined with `--t`, `--cells`, `--survivors`, `--certs`, `--recheck`, `--workers` or `--shared`.
 * **Counts toward nothing:** the report says what the machine counted, and nothing about whether the program's answer is right.
 * **Tests:** `cluster/node/test_foreign_watch.py` (the watcher, with a fake systemctl), `cluster/node/test_run.sh` section 3h (how `run.sh` starts and ends it), `cluster/ops/test_ops.sh` (the `test.sh` options), and `analysis/test_test_run_report.py` (the report).
@@ -610,11 +611,11 @@ The marks are the ones in "The shared visuals" above; the page takes them from `
 |---|---|---|---|---|---|---|
 | Search test run (smoke, benchmark, verification, ETA sample) | `test.sh ... start --t ...`, `job.py start ... --alone` | none | yes | yes | yes | yes |
 | Checker run on known survivors | `test.sh ... --survivors`, `job.py start ... --survivors` | `survivors` | yes | yes | yes | yes |
-| Certificate check | `test.sh ... --certs` | `certs` | yes | yes | no | yes |
-| Recheck of saved certificates | `test.sh ... --recheck` | `recheck` | yes | yes | no | yes |
+| Certificate check | `test.sh ... --certs`, `job.py start ... --certs` | `certs` | yes | yes | no | yes |
+| Recheck of saved certificates | `test.sh ... --recheck`, `job.py start ... --recheck` | `recheck` | yes | yes | no | yes |
 | Power-on self-test (POST) | the node itself, at power-on (`PISOT_POST`) | none | yes | yes | yes | yes |
 | Program run (gate, bench, parity, fin) | `job.py start ... --program ... --code ...` | `program` | no | no | no | no |
-| Watched program (started outside the harness) | `test.sh ... --watch-unit ...` | `foreign` | no | no | no | no |
+| Watched program (started outside the harness) | `test.sh ... --watch-unit ...`, `job.py start ... --watch-unit ...` | `foreign` | no | no | no | no |
 
 * **Node marks:** the marks for the nodes, beside each row of the grid.
 * **Event counts:** the claim, steal and split counts under the run's box.
@@ -622,8 +623,8 @@ The marks are the ones in "The shared visuals" above; the page takes them from `
 * **Survivor marks:** the survivor and pisot marks on a task row.
 * **A kind with no `work`** is drawn as a search.\
   A new kind should write its own `work`, so that it gets its own row here and in `RUN_MARKS`.
-* **Which command starts which kind is uneven:** `test.sh` has no `--program`, and `job.py` has no `--certs` or `--recheck`.\
-  That is how the commands are today, not a rule.
+* **`job.py` starts every kind.**\
+  `test.sh` has no `--program`.
 
 ### The local PC
 

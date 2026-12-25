@@ -63,8 +63,10 @@ case "$MODE" in
     export PISOT_RUN_MODE=proof
     # enum_q's long double bounds are 80-bit on x86-64 and differ elsewhere (Arm: 128-bit
     # software). Until a parity test passes, proof work runs on x86-64 only. A held node
-    # starts no worker, so it may stay up (docs/ORACLE.md).
-    if [ "$(uname -m)" != x86_64 ] && [ "${PISOT_ALLOW_ARM_PROOF:-0}" != 1 ] && [ "${PISOT_HOLD:-0}" != 1 ]; then
+    # starts no worker, so it may stay up (docs/ORACLE.md). Nor does a node that takes jobs:
+    # it asks here again for each job, so it runs test jobs and refuses proof jobs.
+    if [ "$(uname -m)" != x86_64 ] && [ "${PISOT_ALLOW_ARM_PROOF:-0}" != 1 ] && [ "${PISOT_HOLD:-0}" != 1 ] &&
+       [ -z "$JOBS" ] && [ "${PISOT_JOB_IDLE:-0}" != 1 ]; then
       log "proof work on $(uname -m) needs the parity test first (docs/ORACLE.md); use a test run, or PISOT_ALLOW_ARM_PROOF=1 after it passes"
       exit 2
     fi ;;
@@ -173,7 +175,7 @@ SIG="${PISOT_T_MIN:-1}-${PISOT_T_MAX:-0}|${PISOT_S3_QUEUE:-}|${PISOT_SHARD:-}|${
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_CELLS:-}" ] && SIG="$SIG|cells=${PISOT_TEST_CELLS}"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_RECHECK:-}" ] && SIG="$SIG|recheck=${PISOT_TEST_RECHECK}"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_PROGRAM:-}" ] && SIG="$SIG|program=${PISOT_TEST_CODE:-}"
-[ "$MODE" = speculative ] && [ -n "${PISOT_TEST_FOREIGN:-}" ] && SIG="$SIG|foreign=${PISOT_TEST_FOREIGN}"
+[ "$MODE" = speculative ] && [ -n "${PISOT_TEST_FOREIGN:-}" ] && SIG="$SIG|foreign=${PISOT_TEST_FOREIGN}${PISOT_JOB_STARTED:+|started=$PISOT_JOB_STARTED}"
 # Proof work on some cells only is not the whole range done: it gets its own mark.
 [ "$MODE" = proof ] && [ -n "${PISOT_ONLY_CELLS:-}" ] && SIG="$SIG|only=${PISOT_ONLY_CELLS}"
 ALREADY_DONE=0
@@ -563,11 +565,14 @@ case "$rc" in
   0)  if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_FOREIGN:-}" ]; then
         # The watched program is over. This node goes back to its own settings (hold) and stays
         # up: no grace period, no poweroff. Dropping the test settings and exiting 76 makes
-        # systemd start the service again in 30 s without them.
-        log "the watched program ended; going back to the node's own settings"
+        # systemd start the service again in 30 s without them. In a job there are no test
+        # settings to drop: exit 0 lets the job loop mark it done (76 would mean "cells held").
+        log "the watched program ended"
         echo "watched program ended" > "$SPEC_DIR/ended"
         stop_sidecars; test_report; final_status
         notify job_done detail="$RUN_ID: $DETAIL_DONE" fleet=0 test=1
+        if [ -n "${PISOT_JOB_ID:-}" ]; then echo "$SIG" > "$JOB_DONE"; exit 0; fi
+        log "going back to the node's own settings"
         drop_test_overlay
         exit 76
       fi
