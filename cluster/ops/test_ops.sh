@@ -652,6 +652,60 @@ TRACE="$T/node_trace.jsonl"; rm -f "$TRACE"; echo stopped > "$T/state"; reset
 START_WAIT=node PISOT_START_TRACE="$TRACE" ops start.sh t-aws >/dev/null
 check "trace records wait_node_signal"               grep -q '"phase":"wait_node_signal".*polls=1,ok' "$TRACE"
 
+# --- START_PUSH=1: hear "up" from the node's ntfy push (needs START_WAIT=node); curl is a stub ---
+cat > "$T/bin/curl" <<STUB
+#!/bin/bash
+echo "curl \$*" >> "$LOG"; echo \$\$ > "$T/curl.pid"
+[ -f "$T/push_body" ] && cat "$T/push_body"
+[ -f "$T/push_hang" ] && exec /bin/sleep 30
+exit 0
+STUB
+chmod +x "$T/bin/curl"
+FAKE_TOPIC=sekrit   # a variable, so the secret scan sees no literal topic
+{ cat "$T/ops/clusters/t-aws.env"; echo "PISOT_NTFY_TOPIC=$FAKE_TOPIC"; } > "$T/ops/clusters/t-push.env"
+push_msg() {  # push_msg NODE TS BOOT COMMIT: one line of ntfy's JSON stream
+  printf '{"id":"x%s","time":%s,"expires":1,"event":"message","topic":"sekrit-up","title":"%s","message":"up node=%s boot=%s ts=%s commit=%s"}\n' "$2" "$2" "$1" "$1" "$3" "$2" "$4" >> "$T/push_body"; }
+rm -f "$T/up_body" "$T/push_body" "$T/push_hang" "$T/curl.pid"
+echo stopped > "$T/state"; reset; out="$(START_WAIT=node ops start.sh t-push)"
+check "push off by default: no curl"                 not_logged '^curl '
+push_msg t-push "$(( $(now_s) + 3 ))" bootpush9999 push77
+echo stopped > "$T/state"; reset; out="$(START_WAIT=node START_PUSH=1 START_PUSH_HEAD=5 ops start.sh t-push)"
+check "push: start succeeds from the push"           grep -q 't-push: working (node signal via push: commit push77, boot bootpush)' <<<"$out"
+check "push: no S3 poll"                             not_logged 'up/t-push'
+check "push: no ssh call at all"                     not_logged '^ssh '
+check "push: listens on <topic>-up with since="      logged "^curl .*https://ntfy.sh/$FAKE_TOPIC-up/json?since="
+check "push: listens before the cloud start"         bash -c "[ \$(grep -n '^curl ' '$LOG' | head -1 | cut -d: -f1) -lt \$(grep -n start-instances '$LOG' | cut -d: -f1) ]"
+check "push: the topic is not printed"               bash -c "! grep -q sekrit <<<'$out'"
+rm -f "$T/push_body"
+push_msg t-push "$(( $(now_s) - 3600 ))" bootold0000 old1234
+push_msg other-node "$(( $(now_s) + 3 ))" bootother999 other77
+up_json bootfresh1234 "$(( $(now_s) + 3 ))" fresh77
+echo stopped > "$T/state"; reset; out="$(START_WAIT=node START_PUSH=1 START_PUSH_HEAD=5 START_NODE_WAIT=5 ops start.sh t-push)"
+check "stale and other-node pushes are ignored"      bash -c "! grep -q 'commit old1234\|commit other77' <<<'$out'"
+check "then the S3 poll answers (stream had ended)"  grep -q 't-push: working (node signal via s3: commit fresh77' <<<"$out"
+rm -f "$T/push_body" "$T/up_body"; : > "$T/push_hang"
+echo stopped > "$T/state"; reset; out="$(START_WAIT=node START_PUSH=1 START_PUSH_HEAD=1 START_NODE_WAIT=3 ops start.sh t-push)"
+check "no push: S3 poll joins after the head start"  logged 'aws s3 cp s3://bucket/queue/up/t-push.json -'
+check "no push, no S3: falls back to ssh"            bash -c "grep -q '^ssh ' '$LOG' && grep -q 'no fresh up signal' <<<'$out'"
+check "the curl stream is killed on exit"            bash -c "! kill -0 \$(cat '$T/curl.pid') 2>/dev/null"
+rm -f "$T/push_hang"; up_json bootfresh1234 "$(( $(now_s) + 3 ))" fresh77
+echo stopped > "$T/state"; reset; out="$(START_WAIT=node START_PUSH=1 START_PUSH_CURL=/nonexistent/curl ops start.sh t-push)"
+check "curl missing: plain S3 poll answers"          grep -q 't-push: working (node signal: commit fresh77' <<<"$out"
+check "curl missing: no curl call"                   not_logged '^curl '
+echo stopped > "$T/state"; reset; out="$(START_WAIT=node START_PUSH=1 ops start.sh t-aws)"
+check "no PISOT_NTFY_TOPIC: no curl, S3 poll"        bash -c "! grep -q '^curl ' '$LOG' && grep -q 't-aws: working (node signal: commit' <<<'$out'"
+echo stopped > "$T/state"; reset; out="$(START_PUSH=1 ops start.sh t-push)"
+check "START_PUSH without START_WAIT=node: ignored"  bash -c "! grep -q '^curl ' '$LOG' && grep -q '^ssh ' '$LOG'"
+echo stopped > "$T/state"; reset; : > "$T/push_hang"; out="$(START_WAIT=node START_PUSH=1 ops start.sh t-push --no-wait)"
+check "--no-wait kills the stream at once"           bash -c "! kill -0 \$(cat '$T/curl.pid') 2>/dev/null"
+rm -f "$T/push_hang"
+TRACE="$T/push_trace.jsonl"; rm -f "$TRACE"; echo stopped > "$T/state"; reset
+push_msg t-push "$(( $(now_s) + 3 ))" bootpush9999 push77
+START_WAIT=node START_PUSH=1 START_PUSH_HEAD=5 PISOT_START_TRACE="$TRACE" ops start.sh t-push >/dev/null
+check "trace records wait_node_push"                 grep -q '"phase":"wait_node_push".*push,ok' "$TRACE"
+check "trace has no topic"                           bash -c "! grep -q sekrit '$TRACE'"
+rm -f "$T/push_body"
+
 # --- SSH connection reuse (ControlMaster) ---
 SH="$(mktemp -d -p /tmp pisot.XXXX)"   # short HOME: the control socket path must fit the limit
 lib() { PATH="$T/bin:$PATH" HOME="${LIBHOME:-$SH}" bash -c ". '$T/ops/lib.sh'; $1" 2>&1; }

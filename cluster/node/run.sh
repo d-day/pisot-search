@@ -275,6 +275,22 @@ up_marker() {
 }
 up_marker
 
+# Same fact as a push, for START_PUSH=1 on the laptop (ops/start.sh): one tiny ntfy message to
+# the topic "<PISOT_NTFY_TOPIC>-up", which is not the phone's topic, so nothing buzzes. Off
+# unless PISOT_UP_PUSH=1 and PISOT_NTFY_TOPIC are set. Once per boot, background, best effort.
+up_push() {
+  [ "${PISOT_UP_PUSH:-0}" = 1 ] && [ -n "${PISOT_NTFY_TOPIC:-}" ] || return 0
+  command -v curl >/dev/null 2>&1 || { startup_log up_push "$(_now_ms)" no_curl; return 0; }
+  local boot; boot="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo noboot)"
+  [ "$(cat "$DATA/up_pushed" 2>/dev/null)" = "$boot" ] && { startup_log up_push "$(_now_ms)" cached; return 0; }
+  ( curl -sf -m 10 -H "Title: $NAME" -H "Priority: min" \
+      -d "up node=$NAME boot=$boot ts=$(date -u +%s) commit=$COMMIT" \
+      "https://ntfy.sh/${PISOT_NTFY_TOPIC}-up" >/dev/null 2>&1 \
+      && echo "$boot" > "$DATA/up_pushed" ) &
+  startup_log up_push "$(_now_ms)" queued
+}
+up_push
+
 # Power-on self-test (PISOT_POST=fast|long|off; fast for proof nodes, off for a node
 # started for a test run, unless node.env says otherwise): once per boot and code
 # version, before any other work. It is this same script as a private one-node test

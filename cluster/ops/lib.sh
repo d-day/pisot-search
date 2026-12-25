@@ -17,6 +17,10 @@ SSH_PROBE_TIMEOUT="${SSH_PROBE_TIMEOUT:-5}"
 START_WAIT="${START_WAIT:-ssh}"        # ssh (default) | node: confirm start.sh from the node's own up signal
 START_NODE_WAIT="${START_NODE_WAIT:-90}"   # seconds to wait for that signal before falling back to SSH
 START_NODE_SKEW="${START_NODE_SKEW:-5}"    # seconds of clock difference between laptop and node to forgive
+START_PUSH="${START_PUSH:-0}"          # 1: with START_WAIT=node, also listen for the node's ntfy "up" push (off by default)
+START_PUSH_SERVER="${START_PUSH_SERVER:-https://ntfy.sh}"
+START_PUSH_HEAD="${START_PUSH_HEAD:-20}"   # seconds the push has to itself before the S3 poll joins in
+START_PUSH_CURL="${START_PUSH_CURL:-curl}"
 SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
           -o ServerAliveInterval=15 -o LogLevel=ERROR)
 SSH_REUSE="${SSH_REUSE:-1}"            # 1 (default): share one SSH connection per node; 0: a new one every call
@@ -506,6 +510,79 @@ wait_node_signal() {  # wait_node_signal START_EPOCH [secs]
     sleep "$START_POLL"
   done
   _trace_event wait_node_signal "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,timeout,stale_seen=$_stale"
+  return 1
+}
+
+# ---- START_PUSH=1: hear the node's "up" as a push (needs START_WAIT=node) ----
+# run.sh (PISOT_UP_PUSH=1) sends one ntfy message "up node=<n> boot=<id> ts=<epoch> commit=<c>"
+# to the topic "<PISOT_NTFY_TOPIC>-up". push_listen_start opens a curl stream on it BEFORE the
+# cloud start, so nothing is missed (and `since=` replays anything just sent). The S3 poll
+# (wait_node_signal) still runs as the fallback: it starts after START_PUSH_HEAD seconds, or at
+# once if the stream has died. The first fresh answer from either wins. Off unless START_PUSH=1.
+PUSH_PID=""; PUSH_FILE=""
+push_listen_start() {  # push_listen_start START_EPOCH
+  PUSH_PID=""; PUSH_FILE=""
+  [ "$START_PUSH" = 1 ] && [ "$START_WAIT" = node ] || return 0
+  [ "$DRY_RUN" = 1 ] && return 0
+  if [ -z "${PISOT_NTFY_TOPIC:-}" ]; then _trace_event wait_node_push 0 "off,no_topic"; return 0; fi
+  if ! command -v "$START_PUSH_CURL" >/dev/null 2>&1; then _trace_event wait_node_push 0 "off,no_curl"; return 0; fi
+  PUSH_FILE="$(mktemp)" || { PUSH_FILE=""; return 0; }
+  "$START_PUSH_CURL" -sN -m $(( START_NODE_WAIT + 60 )) \
+    "$START_PUSH_SERVER/${PISOT_NTFY_TOPIC}-up/json?since=$(( $1 - START_NODE_SKEW ))" \
+    >"$PUSH_FILE" 2>/dev/null </dev/null &
+  PUSH_PID=$!
+}
+push_listen_stop() {
+  [ -z "$PUSH_PID" ] || { kill "$PUSH_PID" 2>/dev/null; wait "$PUSH_PID" 2>/dev/null; }
+  [ -z "$PUSH_FILE" ] || rm -f "$PUSH_FILE"
+  PUSH_PID=""; PUSH_FILE=""
+}
+push_scan() {  # push_scan START_EPOCH: 0 and NODE_UP_* set when the stream holds a fresh message for this node
+  [ -n "$PUSH_FILE" ] && [ -s "$PUSH_FILE" ] || return 1
+  local name="${PISOT_NODE_NAME:-$CLUSTER}" line msg ts
+  while IFS= read -r line; do
+    case "$line" in *'"event":"message"'*) ;; *) continue ;; esac
+    msg="$(sed -n 's/.*"message":"\([^"]*\)".*/\1/p' <<<"$line")"
+    case "$msg" in "up node=$name "*) ;; *) continue ;; esac
+    ts="$(sed -n 's/.* ts=\([0-9][0-9]*\).*/\1/p' <<<"$msg")"
+    [ -n "$ts" ] && [ "$ts" -ge $(( $1 - START_NODE_SKEW )) ] || continue
+    NODE_UP_BOOT="$(sed -n 's/.* boot=\([^ ]*\).*/\1/p' <<<"$msg")"
+    NODE_UP_COMMIT="$(sed -n 's/.* commit=\([^ ]*\).*/\1/p' <<<"$msg")"
+    return 0
+  done < "$PUSH_FILE"
+  return 1
+}
+wait_node_push() {  # wait_node_push START_EPOCH: like wait_node_signal, push first. Sets NODE_UP_VIA=push|s3.
+  local t0="$1" end head_end _t0 s3pid="" s3f s3done=0 _polls=0
+  _t0="$(_trace_now_ms)"; end=$(( SECONDS + START_NODE_WAIT )); head_end=$(( SECONDS + START_PUSH_HEAD ))
+  NODE_UP_COMMIT=""; NODE_UP_BOOT=""; NODE_UP_VIA=""
+  s3f="$(mktemp)" || return 1
+  while [ "$SECONDS" -lt "$end" ]; do
+    _polls=$((_polls + 1))
+    if push_scan "$t0"; then
+      NODE_UP_VIA=push
+      [ -z "$s3pid" ] || { kill "$s3pid" 2>/dev/null; wait "$s3pid" 2>/dev/null; }
+      rm -f "$s3f"
+      _trace_event wait_node_push "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,push,ok,boot=${NODE_UP_BOOT:0:8},commit=$NODE_UP_COMMIT"
+      return 0
+    fi
+    if [ -z "$s3pid" ] && [ "$s3done" = 0 ] && { [ "$SECONDS" -ge "$head_end" ] || ! kill -0 "$PUSH_PID" 2>/dev/null; }; then
+      ( wait_node_signal "$t0" $(( end - SECONDS )) && echo "$NODE_UP_COMMIT $NODE_UP_BOOT" > "$s3f" ) >/dev/null 2>&1 &
+      s3pid=$!
+    fi
+    if [ -n "$s3pid" ] && ! kill -0 "$s3pid" 2>/dev/null; then
+      wait "$s3pid" 2>/dev/null; s3pid=""; s3done=1
+      if [ -s "$s3f" ]; then
+        read -r NODE_UP_COMMIT NODE_UP_BOOT < "$s3f"; NODE_UP_VIA=s3; rm -f "$s3f"
+        _trace_event wait_node_push "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,s3_first,ok,boot=${NODE_UP_BOOT:0:8},commit=$NODE_UP_COMMIT"
+        return 0
+      fi
+    fi
+    sleep 0.2
+  done
+  [ -z "$s3pid" ] || { kill "$s3pid" 2>/dev/null; wait "$s3pid" 2>/dev/null; }
+  rm -f "$s3f"
+  _trace_event wait_node_push "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,timeout,s3_started=$s3done"
   return 1
 }
 

@@ -92,6 +92,31 @@ START_WAIT=node ./start.sh aws-east2
 
 A node needs a code update before it writes the marker; until then the wait times out and falls back.
 
+### Hearing the node as a push (`START_PUSH=1`)
+
+With `START_WAIT=node`, the S3 poll notices "up" 2-4 s late, because each `aws` call from WSL costs about 2 s.\
+`START_PUSH=1` adds a push, so the laptop hears the node the moment it says so. It is off by default.
+The 2-4 s saving is an estimate from that call cost; it has not been measured on a real node.
+
+* **Node side:** with `PISOT_UP_PUSH=1` and `PISOT_NTFY_TOPIC` in `node.env`, `run.sh` posts one message per boot.
+  It goes to the topic `<PISOT_NTFY_TOPIC>-up` on `https://ntfy.sh`, so the phone's own topic never buzzes.
+  The text is `up node=<name> boot=<id> ts=<epoch> commit=<hash>`, sent right after the up marker is queued, in the background, best effort.
+* **Why not the `started` notice:** it is sent after the self-test and carries no boot id or time, so it arrives later than the up marker.
+* **Laptop side:** `start.sh` opens `curl -sN .../<topic>-up/json?since=<start time - skew>` before the cloud start.
+  The topic comes from the cluster file's `PISOT_NTFY_TOPIC`. The first message for this node with `ts` not older than the start command wins.
+* **Fallback:** the S3 poll joins after `START_PUSH_HEAD` seconds (default 20), or at once if the stream ends.
+  Whichever answers first wins; with neither, SSH is used as before.
+* **Cost of the head start:** if the node never sends the push (`PISOT_UP_PUSH` unset) and boots in under `START_PUSH_HEAD` s, "up" is noticed up to that much later than plain `START_WAIT=node`.
+* **Without it:** no topic in the cluster file, no `curl` (`START_PUSH_CURL`), or `START_WAIT` not `node` all mean the plain S3 poll. `START_PUSH_SERVER` changes the server.
+* **Cleanup:** the `curl` stream has a time limit and is killed when `start.sh` ends, however it ends.
+* **Trace:** `PISOT_START_TRACE` records `wait_node_push` (`push,ok`, `s3_first,ok` or `timeout`). The topic is never logged.
+
+```
+START_WAIT=node START_PUSH=1 ./start.sh aws-east2
+```
+
+A node needs a code update and `PISOT_UP_PUSH=1` before it sends the push.
+
 ## One SSH connection per node (`SSH_REUSE`)
 
 The scripts make many SSH calls to a node (`wait_ssh`, `wait_service`, `show_update_line`, drains).\

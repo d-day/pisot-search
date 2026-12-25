@@ -385,4 +385,24 @@ grep -q 'phase=up_marker sec=.* note=cached' "$TMP/run.log" || fail "a second st
 up_clean; run_node HOME="$TMP/home" PISOT_POST=off PISOT_STATUS_S3_URI=s3://bkt/status_x.json PISOT_UP_MARKER=0 | grep -q 'exit=0' || fail "marker off: node did not finish"
 [ -e "$STUB_ARGS_LOG.aws" ] && fail "PISOT_UP_MARKER=0 still wrote the marker"
 
+# 13. Up push: with PISOT_UP_PUSH=1 and a topic, one tiny ntfy message per boot goes to
+#     "<topic>-up" (ops/start.sh START_PUSH=1 listens). Off by default; never the phone's own topic.
+printf '#!/bin/sh\necho "$*" >> "$STUB_ARGS_LOG.curl"\n' > "$TMP/bin/curl"; chmod +x "$TMP/bin/curl"
+cp "$TMP/bin/curl" "$TMP/home/.local/bin/curl"
+FAKE_TOPIC=sekrit   # a variable, so the secret scan sees no literal topic
+wait_push() { local i; for i in 1 2 3 4 5 6 7 8 9 10; do [ -s "$TMP/data/up_pushed" ] && return 0; sleep 0.3; done; return 1; }
+push_clean() { rm -f "$STUB_ARGS_LOG.curl" "$TMP/data/up_pushed"; }
+push_clean; run_node HOME="$TMP/home" PISOT_POST=off PISOT_NTFY_TOPIC=$FAKE_TOPIC | grep -q 'exit=0' || fail "up push default: node did not finish"
+[ -e "$STUB_ARGS_LOG.curl" ] && fail "the up push was sent without PISOT_UP_PUSH=1"
+push_clean; run_node HOME="$TMP/home" PISOT_POST=off PISOT_UP_PUSH=1 | grep -q 'exit=0' || fail "up push, no topic: node did not finish"
+[ -e "$STUB_ARGS_LOG.curl" ] && fail "the up push was sent without a topic"
+push_clean; run_node HOME="$TMP/home" PISOT_POST=off PISOT_UP_PUSH=1 PISOT_NTFY_TOPIC=$FAKE_TOPIC | grep -q 'exit=0' || fail "up push: node did not finish"
+wait_push || fail "the up push was never recorded as sent"
+grep -q "https://ntfy.sh/$FAKE_TOPIC-up" "$STUB_ARGS_LOG.curl" || fail "the up push went to the wrong topic: $(cat "$STUB_ARGS_LOG.curl")"
+grep -q -- '-d up node=test boot=[^ ]* ts=[0-9]* commit=deadbee' "$STUB_ARGS_LOG.curl" || fail "up push body wrong: $(cat "$STUB_ARGS_LOG.curl")"
+grep -q '\[startup\] phase=up_push sec=.* note=queued' "$TMP/run.log" || fail "missing [startup] up_push marker"
+run_node HOME="$TMP/home" PISOT_POST=off PISOT_UP_PUSH=1 PISOT_NTFY_TOPIC=$FAKE_TOPIC | grep -q 'exit=0' || fail "up push again: node did not finish"
+[ "$(wc -l < "$STUB_ARGS_LOG.curl")" = 1 ] || fail "the up push was sent twice for one boot"
+grep -q 'phase=up_push sec=.* note=cached' "$TMP/run.log" || fail "a second start in one boot did not say cached"
+
 echo "test_run.sh: all passed"
