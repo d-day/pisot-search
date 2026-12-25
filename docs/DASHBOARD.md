@@ -204,27 +204,33 @@ The header's `Intro ↗` link opens it.
 
 * **Steps:** `Why Pisot?`, `The question`, `The grid`, `The sweep`, `AI at work`, `The detail` and `Where we are`.\
   A step can be linked, such as `intro.html#4`.
-* **Grid:** drawn the way the exclusion explorer draws it, from the same data (`docs/exclusion_library.json`).\
-  Step 5 replays its timeline as a quick montage; step 6 gives one card per exclusion (who, how big, saving, status); step 7 adds the certified rows from `docs/certified_rows.json`, read when the page opens.
+* **Grid:** drawn like the exclusion explorer's, from the same data (`docs/exclusion_library.json`).\
+  It has no hover or click detail, and rows `t=8` and `t=9` are counted but not drawn.\
+  Step 5 replays its timeline as a quick montage.\
+  Step 6 gives one tile per find (who, how big, saving, status).\
+  Step 7 adds the certified rows (`docs/certified_rows.json`).
 * **Step 1:** explains Pisot numbers through the golden ratio, with a power slider.\
   The numbers are computed in the page; the build test checks the three other examples.
 * **L=1 column:** step 3 draws it as plain squares, with the square of the known degree-38 polynomial marked ★.\
   It is not part of the 560 searched squares, so later steps hide it.
-* **One screen:** each step is meant to fit without scrolling (the stage ends near 900 px on a 1200 px wide window).\
-  Step 6 uses small tiles, and step 7 keeps the cost chart behind a toggle.
-* **Collection:** step 5 shows one box with the count, the current exclusion and four slots, one per model.\
-  A slot shows `? ? ?` until the replay reaches that model's first exclusion, then lights up and stays lit.
+* **One screen:** each step is meant to fit without scrolling (the stage ends by about 610 px on a 1290 × 728 window).\
+  The notes and claims sit in a drop-down in the header, and there is no footer.\
+  Step 7 puts the status and cost boxes in the left column, with the cost chart behind a toggle.
+* **Collection:** step 5 shows one box with the count and the current exclusion on top, and the model slots and buttons below.\
+  A slot shows `? ? ?` until the replay reaches that model's first find, then stays lit.\
+  Two spare `+` slots are left for future finds.\
+  The project's scope rule (the squares past degree 37) is not a find, so steps 5 and 6 leave it out; step 7 still shows it.
 * **Next button:** on step 4 the first press starts the search; after that it moves on.
 * **Roots:** step 2 plots the roots of the trace −1 and trace −2 polynomials.\
   They are computed at build time from the recurrence in `docs/Pisot-family-conjecture.md` and checked against the recorded values.
 * **Numbers:** the cost figures are read at build time from `ETA_ROWS`, `ROOT_CAP_KEEP`, `etaSpeed` and `etaBurn` in `docs/dashboard.html`.\
   The first-design figure (`10²¹` nodes at `t = 17`) and its 25–30× growth come from `muse-resume/pipeline/README.md`.\
   The degrees 16, 38, 72, 122 and 188 come from the table in `README.md`.
-* **Illustration:** step 3's green is not the real search state, and the page says so.\
+* **Illustration:** step 4's green is not the real search state, and the page says so.\
   Step 7 is the real one.
 * **Savings:** only two exclusions have a documented time or money figure (the root caps and the root-coordinate proposal).\
   The other cards say that no saving was measured.
-* **Query:** `?end` jumps the sweep to its end, `?k=7` starts the step 5 montage at exclusion 7.
+* **Query:** `?end` jumps the sweep to its end, `?k=6` starts the step 5 montage at find 6 (the last).
 * **Built by:** `python3 analysis/exclusion_library/build_library.py`, with the explorer.\
   `--check` fails when a source changed and the page was not rebuilt.
 
