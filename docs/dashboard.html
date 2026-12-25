@@ -735,9 +735,6 @@
 
 
 
-  <!-- Simulator (docs/dashboard_sim.js): its controls are always here, further down the Live view, but its switch starts off.
-       Off, the page shows only real feeds. On, it shows made-up runs and reads no feed. ?simulate starts with the switch on. -->
-  <section id="simHost" class="card"></section>
 
   <!-- One box per test run on the page: its lines, its cells, its event counts -->
   <div id="testBoxes"></div>
@@ -750,6 +747,10 @@
     </div>
     <div id="actList" style="color:var(--muted);font-size:0.82rem;">No active tasks</div>
   </section>
+
+  <!-- Simulator (docs/dashboard_sim.js): its controls are always here, at the bottom of the Live view, but its switch starts off.
+       Off, the page shows only real feeds. On, it shows made-up runs and reads no feed. ?simulate starts with the switch on. -->
+  <section id="simHost" class="card"></section>
   </div> <!-- /viewLive -->
 
   <div id="viewBench" class="hidden">
