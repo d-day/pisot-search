@@ -328,9 +328,9 @@ def disk_sections(fleet):
     out = ['## Disk sizes\n',
            'A disk is where a machine keeps its files.\n'
            'Now is the size that exists, or is planned for a node that is not made yet.\n'
-           'Smallest is the least the provider will make for the image we use.\n'
-           'Largest is the most one disk of ours could be, given what the account allows today.\n'
            'Sizes are in gigabytes (GB).\n',
+           'Smallest is the least the provider will make for the image we use.\n'
+           'Largest is the most one disk of ours could be, given what the account allows today.\n',
            table(nodes, [('Node', lambda n: f"`{n['name']}`"),
                          ('Now', lambda n: gb(node_disk(fleet, n)[1])),
                          ('Smallest', lambda n: gb(node_disk(fleet, n)[0])),
@@ -349,7 +349,7 @@ def disk_sections(fleet):
     out += ['## Frozen disks\n',
             'A frozen disk is storage that keeps billing while no machine is using it.\n'
             'Most are snapshots, which are saved copies of a disk.\n'
-            'They are listed so none is forgotten and none is deleted before its work is done.\n'
+            'They are listed so none is forgotten and none is deleted before its work is done.\n',
             'A snapshot is billed on the data it holds, so its size here is an upper bound.\n',
             f"Last listed from the clouds: `{disks['verified_on']}`.\n"]
     rows = []
@@ -370,7 +370,7 @@ def disk_sections(fleet):
         out.append(f"* **`{d['alias']}`:** {d['purpose']}{extra} Keep until: {d['keep_until']}{'' if d['keep_until'].endswith('.') else '.'}")
     out += ['', 'Each alias stands for one cloud id.\n'
             f"The ids are in `{disks['ids_file']}` on the laptop, and git ignores that file.\n"
-            f"{disks['ids_note']}\n"
+            f"{disks['ids_note']}\n",
             'The disk of each node has an id there too, under `disk:` and the node name.\n']
     return out
 

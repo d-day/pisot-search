@@ -105,9 +105,10 @@ docs/ORACLE.md. Oracle may now publish 4 OCPU and 24 GB; that was not verified, 
 
 A disk is where a machine keeps its files.
 Now is the size that exists, or is planned for a node that is not made yet.
+Sizes are in gigabytes (GB).
+
 Smallest is the least the provider will make for the image we use.
 Largest is the most one disk of ours could be, given what the account allows today.
-Sizes are in gigabytes (GB).
 
 | Node | Now | Smallest | Largest | Billed while the node is off |
 |---|---|---|---|---|
@@ -136,6 +137,7 @@ A job that needs more room than a node has is the reason to make a disk bigger t
 A frozen disk is storage that keeps billing while no machine is using it.
 Most are snapshots, which are saved copies of a disk.
 They are listed so none is forgotten and none is deleted before its work is done.
+
 A snapshot is billed on the data it holds, so its size here is an upper bound.
 
 Last listed from the clouds: `2026-12-25`.
@@ -169,6 +171,7 @@ Last listed from the clouds: `2026-12-25`.
 Each alias stands for one cloud id.
 The ids are in `docs/disk_ids.local.json` on the laptop, and git ignores that file.
 This repository is public, so no cloud id is written anywhere in it.
+
 The disk of each node has an id there too, under `disk:` and the node name.
 
 ## Templates
