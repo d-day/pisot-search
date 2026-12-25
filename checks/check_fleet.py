@@ -179,6 +179,17 @@ def problems(fleet, clusters_dir=CLUSTERS, html=None, today=None):
         if n.get('proven') is False and not n.get('proven_note'):
             err.append(f"node {n['name']}: `proven` is false but there is no `proven_note` saying what is missing")
 
+    # 6d. The standing preference must be written down.
+    pref = fleet.get('preference', {})
+    order = pref.get('order', [])
+    if [o.get('cloud') for o in order] != ['oracle', 'google', 'aws']:
+        err.append("preference.order must list oracle, google, aws in that order, each with a `why`")
+    for o in order:
+        if not o.get('why'):
+            err.append(f"preference.order: `{o.get('cloud')}` has no `why`")
+    if not pref.get('other_credits'):
+        err.append("preference.other_credits is missing")
+
     # 7. Freshness (a warning only).
     try:
         seen = datetime.date.fromisoformat(fleet['verified_on'])
@@ -226,8 +237,12 @@ def render(fleet):
            'It is the one place that says how many nodes each cloud has.\n',
            f"Last looked at the clouds: `{fleet['verified_on']}`.\n"
            'The state column is what a person saw on that day, not a live feed.\n',
+           '## Which cloud first\n',
+           'We prefer to use the clouds in this order.\n\n'
+           + '\n'.join(f"{i}. **{o['cloud'].capitalize() if o['cloud'] != 'aws' else 'AWS'}.** {o['why']}" for i, o in enumerate(fleet['preference']['order'], 1)) + '\n'
+           '* **Other credits:** ' + fleet['preference']['other_credits'] + '\n',
            '## The Oracle rule\n',
-           'You can have **either** the Oracle small group **or** the Oracle big node, **but not both**.\n'
+           'You can have **either** the Oracle small group **or** the Oracle big node, **but not both**.\n\n'
            '* **Small group:** ' + ', '.join(f"`{n['name']}`" for n in g('oracle-small')) + f" ({len(g('oracle-small'))} nodes).\n"
            '* **Big node:** ' + ', '.join(f"`{n['name']}`" for n in g('oracle-big')) + f" ({len(g('oracle-big'))} node).\n"
            '* **Why:** ' + ora['why_exclusive'] + '\n'

@@ -241,5 +241,22 @@
       "state_note": "Off most of the time. The dashboard shows it only while a run is going.",
       "notes": ""
     }
-  ]
+  ],
+  "preference": {
+    "order": [
+      {
+        "cloud": "oracle",
+        "why": "Its $300 trial credit lasts only 30 days from signup (docs/ORACLE.md), so it runs out soonest. Spend it first."
+      },
+      {
+        "cloud": "google",
+        "why": "Second: its cap is higher than AWS ($300 against $200, docs/BILLED_COST.md)."
+      },
+      {
+        "cloud": "aws",
+        "why": "Third: the lowest cap ($200), but the strongest cluster (three c7i.8xlarge nodes, 96 vCPU in all)."
+      }
+    ],
+    "other_credits": "The end dates of the Google and AWS credits are not recorded here. Check each cloud's billing page and add them."
+  }
 }

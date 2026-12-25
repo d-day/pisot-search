@@ -91,6 +91,23 @@ class Fleet(unittest.TestCase):
         for name in ('oci-e5-ad1', 'oci-e3-ad2', 'oci-s3-ad1', 'oci-big-1'):
             self.assertIn(f'`{name}`', text.split('## The plan')[0])
 
+    def test_page_says_oracle_first(self):
+        text = cf.render(cf.load())
+        self.assertIn('## Which cloud first', text)
+        self.assertIn('1. **Oracle.**', text)
+        self.assertIn('2. **Google.**', text)
+        self.assertIn('3. **AWS.**', text)
+
+    def test_preference_is_required(self):
+        err, _ = broken(lambda f: f.pop('preference'))
+        self.assertTrue(any('preference.order' in e for e in err), err)
+
+    def test_preference_order_is_enforced(self):
+        def go(f):
+            f['preference']['order'].reverse()
+        err, _ = broken(go)
+        self.assertTrue(any('oracle, google, aws' in e for e in err), err)
+
     def test_stale_date_only_warns(self):
         err, warn = cf.problems(cf.load(), today=datetime.date(2027, 6, 1))
         self.assertEqual(err, [])

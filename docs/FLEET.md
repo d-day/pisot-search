@@ -8,9 +8,19 @@ It is the one place that says how many nodes each cloud has.
 Last looked at the clouds: `2026-12-25`.
 The state column is what a person saw on that day, not a live feed.
 
+## Which cloud first
+
+We prefer to use the clouds in this order.
+
+1. **Oracle.** Its $300 trial credit lasts only 30 days from signup (docs/ORACLE.md), so it runs out soonest. Spend it first.
+2. **Google.** Second: its cap is higher than AWS ($300 against $200, docs/BILLED_COST.md).
+3. **AWS.** Third: the lowest cap ($200), but the strongest cluster (three c7i.8xlarge nodes, 96 vCPU in all).
+* **Other credits:** The end dates of the Google and AWS credits are not recorded here. Check each cloud's billing page and add them.
+
 ## The Oracle rule
 
 You can have **either** the Oracle small group **or** the Oracle big node, **but not both**.
+
 * **Small group:** `oci-e5-ad1`, `oci-e3-ad2`, `oci-s3-ad1` (3 nodes).
 * **Big node:** `oci-big-1` (1 node).
 * **Why:** The trial credit fits one group at a time, because a stopped node still holds its share. Switch by deleting one group, then creating the other (docs/ORACLE.md, Small group and big node).
