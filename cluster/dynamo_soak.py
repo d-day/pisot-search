@@ -51,9 +51,10 @@ before <out> was copied to S3, the new node starts with an empty <out>, sees no 
 the plan again (up to twice the units).  Run it under supervision, with the caps.
 
 Every attempt is counted against `--max-units` and none is given back, even one the table throttled:
-the client may have sent it more than once and an earlier send may have landed.  So the cap holds,
-and `total_units` (landed, reply seen) can be well under what the table charged.  A write whose
-reply was lost, or whose resend found our own item, is reported as `uncertain_units` and
+the client may have sent it more than once and an earlier send may have landed.  So the cap holds.
+`total_units` (landed, reply seen) is the lower bound and `budget_used` the upper one: a throttled
+attempt may still have landed after the client's own resends, and a heavily throttled burst can use
+up the budget without writing much.  A write whose reply was lost, or whose resend found our own item, is reported as `uncertain_units` and
 `total_units_at_most`; `ok` is then false.
 
 In the result, a rate stage has `tail_units_per_s` (its last 120 s, the best figure for the
@@ -463,6 +464,7 @@ def run_plan(store, run, plan, item_kb, workers, max_units, max_seconds, window,
     res['total_units'] = units                      # writes whose reply said "written"
     res['uncertain_units'] = uncertain              # writes whose reply was lost or doubled: they may have landed
     res['total_units_at_most'] = units + uncertain
+    res['budget_used'] = budget.used                # every attempt, throttled or not: the most the table can have taken
     res['total_seconds'] = round(clock() - t0, 1)
     c = getattr(store, 'counters', {}) or {}
     res['store_counters'] = {k: c[k] for k in sorted(c)}
