@@ -227,15 +227,31 @@ class IntroPage(unittest.TestCase):
             block = re.search(r'const %s = \{(.*?)\n\};' % name, self.html, re.S).group(1)
             self.assertEqual(re.findall(r"^  '([\w-]+)':", block, re.M), ids, name)
 
-    def test_the_tour_has_six_steps_and_no_wall_step(self):
+    def test_the_tour_has_seven_steps_and_no_wall_step(self):
         steps = re.search(r'const STEPS = \[(.*?)\n\];', self.html, re.S).group(1)
-        self.assertEqual(len(re.findall(r"\{ name: '", steps)), 6)
+        self.assertEqual(len(re.findall(r"\{ name: '", steps)), 7)
         self.assertNotIn('pWall', self.html)
         self.assertIn('pDetail', self.html)
+        self.assertIn('pWhy', self.html)
 
     def test_it_says_the_conjecture_is_a_persons_not_an_ais(self):
         self.assertIn('a person and not an AI', self.html)
         self.assertIn("<code>D(2) = 38</code> is the author's conjecture", self.html)
+
+    def test_the_pisot_examples_on_step_one_are_pisot(self):
+        """Each example's big root is the one root outside the circle, and the powers of phi land on whole numbers."""
+        polys = {'Silver ratio': [1, -2, -1], 'Tribonacci number': [1, -1, -1, -1], 'Plastic number': [1, 0, -1, -1]}
+        shown = re.findall(r"\{ name: '([^']+)', poly: '[^']+', big: ([\d.]+)", self.html)
+        self.assertEqual(sorted(n for n, _ in shown), sorted(polys))
+        for name, big in shown:
+            roots = lib.poly_roots(polys[name])
+            outside = [z for z in roots if abs(z) > 1]
+            self.assertEqual(len(outside), 1, name)
+            self.assertAlmostEqual(outside[0].real, float(big), places=4, msg=name)
+        phi = (1 + 5 ** 0.5) / 2
+        for n, lucas in ((5, 11), (10, 123), (20, 15127)):
+            self.assertAlmostEqual(phi ** n + (1 - phi) ** n, lucas, places=6)
+        self.assertEqual(len(lib.poly_roots([1, -1, -1])), 2)
 
     def test_it_makes_no_requests_beyond_its_own_folder(self):
         self.assertEqual(re.findall(r'fetch\(([^,)]*)', self.html), ["'certified_rows.json'"])

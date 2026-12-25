@@ -198,24 +198,26 @@ Sizes come from `docs/SMOKE_TESTS.md` where it has them: about 150,000 nodes a s
 
 ## Intro page
 
-The intro (`docs/intro.html`) is a six-step visual tour for someone new to the project.\
+The intro (`docs/intro.html`) is a seven-step visual tour for someone new to the project.\
 It explains the question, the grid, why a plain sweep is too expensive, the exclusions that cut it down, and where the search stands.\
 The header's `Intro ↗` link opens it.
 
-* **Steps:** `The question`, `The grid`, `The sweep`, `AI at work`, `The detail` and `Where we are`.\
+* **Steps:** `Why Pisot?`, `The question`, `The grid`, `The sweep`, `AI at work`, `The detail` and `Where we are`.\
   A step can be linked, such as `intro.html#4`.
 * **Grid:** drawn the way the exclusion explorer draws it, from the same data (`docs/exclusion_library.json`).\
-  Step 4 replays its timeline as a quick montage; step 5 gives one card per exclusion (who, how big, saving, status); step 6 adds the certified rows from `docs/certified_rows.json`, read when the page opens.
-* **Roots:** step 1 plots the roots of the trace −1 and trace −2 polynomials.\
+  Step 5 replays its timeline as a quick montage; step 6 gives one card per exclusion (who, how big, saving, status); step 7 adds the certified rows from `docs/certified_rows.json`, read when the page opens.
+* **Step 1:** explains Pisot numbers through the golden ratio, with a power slider.\
+  The numbers are computed in the page; the build test checks the three other examples.
+* **Roots:** step 2 plots the roots of the trace −1 and trace −2 polynomials.\
   They are computed at build time from the recurrence in `docs/Pisot-family-conjecture.md` and checked against the recorded values.
 * **Numbers:** the cost figures are read at build time from `ETA_ROWS`, `ROOT_CAP_KEEP`, `etaSpeed` and `etaBurn` in `docs/dashboard.html`.\
   The first-design figure (`10²¹` nodes at `t = 17`) and its 25–30× growth come from `muse-resume/pipeline/README.md`.\
   The degrees 16, 38, 72, 122 and 188 come from the table in `README.md`.
 * **Illustration:** step 3's green is not the real search state, and the page says so.\
-  Step 6 is the real one.
+  Step 7 is the real one.
 * **Savings:** only two exclusions have a documented time or money figure (the root caps and the root-coordinate proposal).\
   The other cards say that no saving was measured.
-* **Query:** `?end` jumps the sweep to its end, `?k=7` starts the step 4 montage at exclusion 7.
+* **Query:** `?end` jumps the sweep to its end, `?k=7` starts the step 5 montage at exclusion 7.
 * **Built by:** `python3 analysis/exclusion_library/build_library.py`, with the explorer.\
   `--check` fails when a source changed and the page was not rebuilt.
 
