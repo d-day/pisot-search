@@ -318,8 +318,10 @@ A sample taken before a step of more than 2 seconds is not used, so the state is
 
 * Only one refresh runs at a time; a second thread waits for its answer instead of passing as `unknown`.
 * A refresh that gets no answer (a read that times out) is not counted as tried: the next call asks again at once.
-* Only a refresh whose reply had no `Date` header at all arms the 5 second rate limit; after one that brought a sample, or one spoiled by a step of the clock, the next call asks again at once.
-* Threads that waited for a refresh which then got no answer fail with `S3Transient` at once, instead of repeating the failing read one after another.
+* Only a refresh whose own reply had no `Date` header at all arms the 5 second rate limit; after one that brought a sample, or one spoiled by a step of the clock, the next call asks again at once.
+  A reply without a header on another thread, or a call that timed out there, does not count.
+* Threads that waited for a refresh which then got no answer fail at once, instead of repeating the failing read one after another.
+  They fail with the same kind of error: `DynamoPermanent` if the refresh was refused (access denied), otherwise `S3Transient`.
 * `trusted()` never waits behind another thread's refresh; it answers from the samples it has.
 * Known limit: a step of the clock that lands inside the refresh read itself leaves that one call `unknown`, so it is allowed; the next call asks again.
 * A sample whose call saw a step of the wall clock is thrown away (`skew_bad_samples`).
@@ -700,7 +702,7 @@ They matter because the library cannot see the program, only what the runner tel
   The runner keeps the result on local disk and retries for minutes, with a pause, until it gets `'written'` or `'exists'`.
 * **Treat `DynamoPermanent`, `ResultStoreError` and `ResultTooLarge` as a stop,** not as something to retry.\
   `DynamoPermanent` is a kind of `S3Transient` in the code (`cluster/piece_store_dynamo.py`).\
-  So catch `DynamoPermanent` first; a plain `except S3Transient` would retry "access denied" for ever.
+  So catch `DynamoPermanent` first, or ask `work_list.retryable(exc)`; a plain `except S3Transient` would retry "access denied" for ever.
 * **Handle `S3Transient` from `claim_next`, `try_claim` and `renew` as a short outage,** not as a fatal error.\
   After one failed clock refresh, every thread that waited for it raises `S3Transient` at once.\
   The runner pauses a few seconds and asks again, and keeps the program running as long as `trusted()` allows.

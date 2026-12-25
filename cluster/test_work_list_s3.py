@@ -452,6 +452,17 @@ class OrphansAndRaces(unittest.TestCase):
         self.assertEqual((ptr['attempt'], ptr['owner']), (2, 'n2/w1'))
         self.assertEqual((w.counters['pointer_orphaned'], w2.counters['pointer_written']), (1, 1))
 
+    def test_a_repeated_finish_with_a_different_large_result_is_not_taken_for_ours(self):
+        w, f, clock, s3, res = mk()
+        a = w.claim('i000')
+        first = {'blob': 'a' * 60_000}
+        second = {'blob': 'b' * 60_000}                       # same owner, same attempt, other bytes: another pointer
+        self.assertEqual(w.finish(a, first, complete=True), 'written')
+        self.assertEqual(w.finish(a, second, complete=True), 'exists')
+        self.assertEqual(w.counters['finish_resent'], 0)
+        self.assertEqual(w.fetch_result('i000'), first)
+        self.assertEqual(w.counters['pointer_orphaned'], 1)
+
     def test_two_attempts_never_share_a_key_even_for_the_same_bytes(self):
         w, f, clock, s3, res = mk()
         self.assertNotEqual(res.key_for(LIST, 'i000', 1, 'ab' * 32),

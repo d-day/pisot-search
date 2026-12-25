@@ -50,8 +50,9 @@ Rules:
 
 Errors are those of DynamoPieceStore: throttling is retried with jittered
 backoff and then raises S3Transient; an error that will not fix itself raises
-DynamoPermanent at once; a result over the item limit raises ItemTooLarge
-before anything is written.
+DynamoPermanent at once (a kind of S3Transient: use retryable(exc), not
+isinstance, to decide whether asking again can help); a result over the item
+limit raises ItemTooLarge before anything is written.
 """
 import collections, email.utils, hashlib, json, os, random, re, sys, threading, time, weakref
 
@@ -90,6 +91,15 @@ class PayloadTooLarge(ValueError):
 class ItemConflict(ValueError):
     """An item id already exists with a different payload; nothing was written
     by the call that raised it."""
+
+
+def retryable(e):
+    """True when `e` is an S3Transient that asking again can fix.  A
+    DynamoPermanent (access denied, no table) is a kind of S3Transient in the
+    code, so `isinstance(e, S3Transient)` alone is true for it too and a
+    runner that retries on that test would retry "access denied" for ever.
+    Use this instead."""
+    return isinstance(e, S3Transient) and not getattr(e, 'permanent', False)
 
 
 class ClockSkew(RuntimeError):
@@ -271,7 +281,8 @@ class WorkList:
         self._refresh_lock = threading.Lock()   # one refresh at a time; the others wait for its answer
         self._refresh_gen = 0         # refreshes finished; a thread that waited sees if one ended while it waited
         self._refresh_failed = False  # the last finished refresh got no answer
-        self._nodate = 0              # replies seen without a Date header
+        self._refresh_permanent = False   # ... and the error was a permanent one
+        self._tl = threading.local()  # per thread: replies seen without a Date header
         if not isinstance(store.ddb, _Tap):
             store.ddb = _Tap(store.ddb)
         store.ddb.add(self)
@@ -299,8 +310,7 @@ class WorkList:
             headers = ((resp or {}).get('ResponseMetadata') or {}).get('HTTPHeaders') or {}
             raw = next((v for k, v in headers.items() if str(k).lower() == 'date'), None)
             if raw is None:
-                with self._lock:
-                    self._nodate += 1
+                self._tl.nodate = getattr(self._tl, 'nodate', 0) + 1   # this thread's own reply only
                 return
             d = self.date_parser(raw)
             recv = self.clock()
@@ -416,28 +426,31 @@ class WorkList:
                 return st
             with self._lock:
                 ended_while_waiting, failed = self._refresh_gen != gen, self._refresh_failed
+                permanent = self._refresh_permanent
             if ended_while_waiting and failed:
                 # The refresh that ran while we waited got no answer.  Do not repeat the read
                 # one thread after the other during an outage: this call fails the same way.
-                raise S3Transient('clock refresh: the read that ran just before got no answer')
+                msg = 'clock refresh: the read that ran just before got no answer'
+                raise (DynamoPermanent if permanent else S3Transient)(msg)
             now = self.mono()
             last = self._refresh_mono
             if last is not None and now - last < SKEW_REFRESH_MIN_S:
                 return st
             self._bump('skew_stale')
-            with self._lock:
-                nodate0 = self._nodate
+            nodate0 = getattr(self._tl, 'nodate', 0)
             try:
                 st = self.check_clock()      # raises when the read gets no answer: nothing is recorded,
-            except BaseException:            # so the next call asks again
+            except BaseException as e:       # so the next call asks again
                 with self._lock:
                     self._refresh_gen += 1
                     self._refresh_failed = True
+                    self._refresh_permanent = not retryable(e) and isinstance(e, S3Transient)
                 raise
             with self._lock:
                 self._refresh_gen += 1
                 self._refresh_failed = False
-                no_header = self._nodate > nodate0
+                self._refresh_permanent = False
+            no_header = getattr(self._tl, 'nodate', 0) > nodate0   # only this refresh's own replies
             # Only a refresh whose reply had no Date header at all arms the rate limit: after one
             # that brought a sample, or a bad or step-spoiled one, the next call asks again.
             self._refresh_mono = now if (st['status'] == 'unknown' and no_header) else None
