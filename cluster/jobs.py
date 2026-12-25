@@ -535,6 +535,9 @@ class JobStore:
     def _read(self, sub, name):
         return self.q._get_json_with_etag(self._key(sub, name))
 
+    def _read_json(self, sub, name):
+        return self.q._get_json(self._key(sub, name))
+
     def _write(self, sub, name, obj, **cond):
         if sub == 'spec':
             obj = stored(obj)
@@ -547,7 +550,7 @@ class JobStore:
         for name, tag in self._list('spec').items():
             old = self._cache.get(name)
             if old is None or tag is None or old[0] != tag:
-                raw, _ = self._read('spec', name)
+                raw = self._read_json('spec', name)
                 if raw is not None:
                     try:
                         job = check(raw)
@@ -565,7 +568,7 @@ class JobStore:
         return good, bad
 
     def get(self, job_id):
-        raw, _ = self._read('spec', job_id)
+        raw = self._read_json('spec', job_id)
         return None if raw is None else check(raw)
 
     def add(self, job):
@@ -594,7 +597,7 @@ class JobStore:
     # A job with "shared": false keeps its progress on one node, so the first node to
     # take it keeps it, also when it is stopped and started again.
     def owner(self, job_id):
-        raw, _ = self._read('claims', job_id)
+        raw = self._read_json('claims', job_id)
         return raw.get('node') if isinstance(raw, dict) else None
 
     def claim(self, job_id, node):
@@ -611,7 +614,7 @@ class JobStore:
     def nodes(self):
         out = {}
         for name in self._list('nodes'):
-            raw, _ = self._read('nodes', name)
+            raw = self._read_json('nodes', name)
             if isinstance(raw, dict):
                 out[name] = raw
         return out
