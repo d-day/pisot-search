@@ -529,7 +529,7 @@ def main(argv=None):
     a = parser().parse_args(argv)
     now = int(time.time())
     try:
-        store = J.JobStore(jobs_uri(a.jobs))
+        store = J.JobStore(jobs_uri(a.jobs), cache_dir=J.default_cache_dir())
         if a.cmd == 'list':
             good, bad = store.jobs()
             print(listing(good, bad, store.nodes(), now, a.all))

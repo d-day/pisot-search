@@ -3,9 +3,8 @@
 The expanded rows come only from the status_orchestrator.json feed, never from
 the fleet plan, so the Oracle small group and the big node (which cannot exist
 at once) can never both be listed. A provider switched off above hides its
-rows here too. Copy buttons copy a complete ops command, and only where one
-would run as pasted: the ops scripts take a cluster-file name, so the oci-*
-burst nodes, which have none, get no button.
+rows here too. Each row has seven cells in a fixed order (name, provider tag,
+state, facts, spent, parked reason, jump button) and no command buttons.
 
 Run: python3 analysis/test_dashboard_orchbar.py
 
@@ -77,16 +76,23 @@ def test_expand_rows_come_from_the_feed_only():
     # Nothing from the fleet plan leaks in: no big node beside the small group.
     assert 'oci-big-1' not in rows and 'oci-s3-ad1' not in rows, rows
     assert 'ORA-SMALL' in rows and 'watch-only' in rows, rows
-    assert 'parked: stopped by stop.sh' in rows and 'parked: created held' in rows, rows
+    assert '>parked: stop.sh</span>' in rows and '>parked: created held</span>' in rows, rows
+    assert 'parked: stopped by' not in rows, 'the "stopped by" lead-in is shortened away'
     assert rows.count('parked: ') == 3, rows  # only the parked nodes say so
 
-    # Copy buttons only where the command runs as pasted, cluster file and all.
-    assert 'data-copy="bash cluster/ops/start.sh gcp-central"' in rows, rows
-    assert 'data-copy="bash cluster/ops/start.sh aws-east1"' in rows, rows
-    assert 'start.sh gcs-cent1' not in rows, 'node name is not the cluster file'
-    assert 'start.sh oci-e5-ad1' not in rows and 'no cluster file' in rows, rows
-    assert rows.count('orch-copy') == 2, rows  # running and unparked nodes get none
+    # No command buttons: starting a node is done from the laptop, not from this page.
+    assert 'start.sh' not in rows and 'orch-copy' not in rows and 'data-copy' not in rows, rows
+    assert 'no cluster file' not in rows, rows
     assert 'ops/stop.sh' not in rows and 'ops/release.sh' not in rows, rows
+    # Every row has the same seven cells in the same order, so the CSS grid can line them up.
+    cells = ('orch-name', 'svc-tag', 'orch-state', 'orch-facts', 'orch-spent', 'orch-why', 'orch-act')
+    node_rows = [r for r in rows.split('<div class="orch-node-row">')[1:]]
+    assert len(node_rows) == 6, rows
+    for r in node_rows:
+        at = [r.index(f'class="{c}') for c in cells]
+        assert at == sorted(at), ('cells out of order', r)
+    for r in node_rows:
+        assert r.count('<span class="orch-facts">') == 1 and r.count('class="orch-why"') == 1, r
     # Every row whose provider box is shown can jump to it.
     for name, card in (('gcs-cent1', 'cardGcp'), ('aws-east2', 'cardAws'), ('oci-e3-ad2', 'cardOra'), ('local-pc', 'cardLocal')):
         assert f'data-jump="{name}" data-card="{card}"' in rows, (name, rows)
@@ -97,8 +103,34 @@ def test_expand_rows_come_from_the_feed_only():
     assert again['orch']['nodesShown'] and body(again['orch']['nodes']) == body(rows), again['orch']
     assert 'last check <b>31s ago</b>' in again['orch']['nodes'], again['orch']['nodes']
     assert not reclosed['orch']['nodesShown'] and reclosed['orch']['expandAria'] == 'false'
-    print('[ok] expand: feed rows only, parked reasons, copy only with a cluster file; '
+    print('[ok] expand: feed rows only, parked reasons, no copy buttons, seven cells per row; '
           'survives re-render, closes again')
+
+
+def test_parked_reason_is_short_and_the_tooltip_keeps_the_full_text():
+    """The row says "parked: stop.sh" or "parked: self: budget cap"; hovering shows the marker's own words.
+    Reasons nobody wrote a short form for are shown as written."""
+    cases = [
+        ('stopped by stop.sh', 'stop.sh'),
+        ('stopped by test.sh end', 'test.sh end'),
+        ('powered itself off: budget cap', 'self: budget cap'),
+        ('powered itself off: self-test failed', 'self: self-test failed'),
+        ('parked', 'parked'),
+        ('created held', 'created held'),
+    ]
+    nodes = [{'name': 'gcs-cent1', 'provider': 'gcp', 'state': 'stopped', 'hold': full} for full, _ in cases]
+    pages = tr.render({'now': NOW, 'orch': _orch(nodes), 'orchClick': 'expand'})
+    if pages is None:
+        return
+    rows = pages[0]['orch']['nodes']
+    for full, short in cases:
+        cell = f'<span class="orch-why" title="{full}">parked: {short}</span>'
+        assert cell in rows, (cell, rows)
+    # A node that is not parked has an empty cell, with no tooltip.
+    plain = tr.render({'now': NOW, 'orch': _orch([{'name': 'aws-east2', 'provider': 'aws', 'state': 'running'}]),
+                       'orchClick': 'expand'})
+    assert '<span class="orch-why"></span>' in plain[0]['orch']['nodes'], plain[0]['orch']['nodes']
+    print('[ok] parked reasons are shortened (stop.sh, self: ...), tooltip keeps the full text, unknown ones unchanged')
 
 
 def test_provider_switches_hide_rows():
@@ -314,6 +346,7 @@ def test_billed_pill():
 
 if __name__ == '__main__':
     test_expand_rows_come_from_the_feed_only()
+    test_parked_reason_is_short_and_the_tooltip_keeps_the_full_text()
     test_provider_switches_hide_rows()
     test_rows_show_what_the_node_is_doing()
     test_states()

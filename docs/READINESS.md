@@ -138,7 +138,7 @@ Only the full plan above does.
   A cloud power-off takes about 6 minutes to confirm, so planned event
   times slip.\
   Starting a spot node right after it was stopped fails with
-  `IncorrectSpotRequestState`; `node_start` now retries for up to 5 minutes.
+  `IncorrectSpotRequestState`; `node_start` now retries every 5 seconds (`SPOT_RETRY_SEC`) for up to 5 minutes.
 * **Nodes that block a test.**\
   `test.sh start` refuses a node with `PISOT_JOBS` set (left by a
   job run) and a node that is on another test run.\

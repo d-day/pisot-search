@@ -150,7 +150,6 @@
   .orch-btn.on{background:#1d3a5f;border-color:#38bdf8;color:#38bdf8}
   .orch-btn:disabled{opacity:.45;cursor:default}
   .orch-btn:disabled:hover{border-color:var(--border)}
-  .orch-btn.copied{border-color:var(--green);color:var(--green)}
   @media(max-width:640px){.orch-parked{display:none}}
   @media(max-width:640px){.orch-bar .orch-row{gap:4px}}
   @media(max-width:460px){.orch-spark{display:none}}
@@ -161,20 +160,52 @@
   .orch-nodes .orch-head{padding:0 0 6px;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
   .orch-nodes .dot{display:inline-block;vertical-align:middle}
   .orch-nodes .orch-head b{color:var(--text);font-weight:600}
-  .orch-node-row .orch-cpu{display:inline-flex;align-items:center;gap:5px}
+  .orch-node-row .orch-cpu{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
   .orch-node-row .orch-cpu i{display:inline-block;width:42px;height:5px;border-radius:3px;background:#263354;overflow:hidden}
   .orch-node-row .orch-cpu i b{display:block;height:100%;background:var(--green)}
   .orch-node-row .orch-task{color:var(--text);overflow-wrap:anywhere}
+  /* One row per node, always the same seven cells in the same order: name, provider tag, state, facts (CPU,
+     cost per hour, task), spent, parked reason, jump button. Wide screens give each cell a fixed column, sized
+     for the longest content (the ORA-SMALL tag, "pending · watch-only", a three-digit CPU), so rows line up and an
+     empty cell keeps its place. Narrow screens let the cells wrap and hide the empty ones. */
   .orch-node-row{display:flex;flex-wrap:wrap;align-items:center;gap:3px 10px;padding:4px 0;border-bottom:1px solid rgba(30,42,74,.55);min-width:0}
   .orch-node-row:last-child{border-bottom:none}
   .orch-node-row .orch-name{color:var(--text);font-weight:600;min-width:104px;overflow-wrap:anywhere}
+  .orch-node-row .orch-state{white-space:nowrap}
+  .orch-node-row .orch-facts{display:flex;flex-wrap:wrap;align-items:center;gap:3px 10px;min-width:0}
+  .orch-node-row .orch-facts > :empty,.orch-node-row .orch-spent:empty,.orch-node-row .orch-act:empty{display:none}
+  .orch-node-row .orch-spent{white-space:nowrap}
   .orch-node-row .orch-why{color:var(--amber);overflow-wrap:anywhere;min-width:0}
-  .orch-node-row .orch-btn{margin-left:auto}
-  .orch-node-row .orch-btn + .orch-btn{margin-left:0}
+  .orch-node-row .orch-act{margin-left:auto}
+  .orch-node-row .svc-tag{white-space:nowrap}
+  .orch-nodes{container-type:inline-size}
+  /* Widths are for the worst case: name oci-free-a1, tag ORA-SMALL, state "pending · watch-only", CPU "100% of 128c",
+     cost "$12.34/h", spent "$100.00 spent". Two grids, by the card's width:
+     740px and up: six columns, with the parked reason on a second line under the state, facts and spent;
+     900px and up: seven columns, the parked reason in its own column on the same line (it is short: "stop.sh"). */
+  @container (min-width:740px){
+    .orch-node-row{display:grid;gap:0 10px;grid-template-columns:7.5em 7em 11.5em minmax(16em,1fr) 7em 5.5em}
+    .orch-node-row .orch-name{min-width:0;grid-area:1/1}
+    .orch-node-row .svc-tag{justify-self:start;grid-area:1/2}
+    .orch-node-row .orch-state{grid-area:1/3}
+    .orch-node-row .orch-facts{display:grid;grid-template-columns:9.5em 4.5em minmax(0,1fr);gap:0 10px;grid-area:1/4}
+    .orch-node-row .orch-facts > :empty,.orch-node-row .orch-spent:empty,.orch-node-row .orch-act:empty{display:block}
+    .orch-node-row .orch-spent{text-align:right;grid-area:1/5}
+    .orch-node-row .orch-why{grid-area:2/3/3/6}
+    .orch-node-row .orch-why:empty{display:none}
+    .orch-node-row .orch-act{margin-left:0;justify-self:end;grid-area:1/6}
+  }
+  @container (min-width:900px){
+    .orch-node-row{grid-template-columns:7.5em 7em 11.5em minmax(22em,1.2fr) 7em minmax(0,1fr) 5.5em}
+    .orch-node-row .orch-facts{grid-template-columns:9.5em 4.5em minmax(0,1fr)}
+    .orch-node-row .orch-why{grid-area:1/6}
+    .orch-node-row .orch-why:empty{display:block}
+    .orch-node-row .orch-act{grid-area:1/7}
+  }
   .svc-card.flash{box-shadow:0 0 0 2px #38bdf8,0 0 18px rgba(56,189,248,.45);transition:box-shadow .2s}
   .pill.flash{outline:2px solid var(--text);outline-offset:1px}
   .orch-nodes-note{padding:4px 0;overflow-wrap:anywhere}
-  @media (max-width:480px){.orch-node-row .orch-name{min-width:0}.orch-node-row .orch-btn{margin-left:0}}
+  @media (max-width:480px){.orch-node-row .orch-name{min-width:0}.orch-node-row .orch-act{margin-left:0}}
   .svc-card.offline { opacity: 0.55; }
   /* Simulator (?simulate, docs/dashboard_sim.js): buttons that play out each kind of test run from made-up feeds. */
   .sim-banner { display: none; }
@@ -312,6 +343,20 @@
   .tab-btn.active { background: #1e3a5f; color: var(--text); }
   a.tab-btn { display: inline-block; text-decoration: none; }
   a.tab-btn:hover { color: var(--text); }
+  /* the tutorial button: large, bright and pulsing, so a newcomer finds it first */
+  .tour-btn { display:inline-flex; align-items:center; gap:7px; text-decoration:none; font-size:.95rem; font-weight:750; color:#06121f;
+    background:linear-gradient(135deg,#38bdf8,#2ee6a8); border:0; border-radius:999px; padding:8px 18px; cursor:pointer; white-space:nowrap;
+    animation:tourPulse 2.2s ease-out infinite; }
+  .tour-btn:hover { filter:brightness(1.12); }
+  .tour-btn:focus-visible { outline:2px solid #fff; outline-offset:3px; }
+  @keyframes tourPulse { 0% { box-shadow:0 0 0 0 rgba(56,189,248,.7); } 70% { box-shadow:0 0 0 15px rgba(56,189,248,0); } 100% { box-shadow:0 0 0 0 rgba(56,189,248,0); } }
+  /* the first-visit callout */
+  .tour-callout { display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; justify-content:space-between; margin:0 0 12px; padding:12px 16px;
+    border:1px solid rgba(56,189,248,.5); border-left:5px solid #38bdf8; border-radius:12px; background:rgba(56,189,248,.08); }
+  .tour-callout .tc-text { font-size:.9rem; color:var(--text); flex:1 1 300px; }
+  .tour-callout .tc-text b { display:block; font-size:1rem; margin-bottom:2px; }
+  .tour-callout .tc-btns { display:flex; gap:10px; align-items:center; flex:none; }
+  @media (prefers-reduced-motion: reduce) { .tour-btn { animation:none; box-shadow:0 0 0 3px rgba(56,189,248,.4); } }
   .eta-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; font-variant-numeric: tabular-nums; }
   .eta-table th, .eta-table td { padding: 6px 6px; text-align: right; border-top: 1px solid rgba(30,42,74,0.6); }
   .eta-table th { color: var(--muted); font-weight: 600; border-top: none; font-size: 0.70rem; text-transform: uppercase; }
@@ -451,13 +496,13 @@
   <header>
     <h1>Pisot Trace −2 · Multi-Cloud Search</h1>
     <div class="top-row">
+      <a id="tourBtn" class="tour-btn" href="intro.html" title="A short visual tutorial: what the search is, why it is so expensive, and what has cut it down">▶ Take the tutorial</a>
       <div class="view-tabs">
         <a class="tab-btn" href="https://github.com/d-day/pisot-search" target="_blank" rel="noopener noreferrer" title="Open the project on GitHub">GitHub ↗</a>
       </div>
       <div class="view-tabs">
         <button id="btnLive" class="tab-btn active" onclick="setView('live')">Live</button>
         <button id="btnBench" class="tab-btn" onclick="setView('bench')">Bench &amp; ETA</button>
-        <a class="tab-btn" href="exclusion_library.html" title="Every exclusion, work in progress and tree cut, on one map">Exclusions ↗</a>
       </div>
       <!-- Orchestrator: the always-on machine that watches the nodes (status_orchestrator.json).
            One short line (nodes up, parked, alerts), a dot per provider feed, and the Nodes list. -->
@@ -485,6 +530,12 @@
     </div>
   </header>
   <div id="orchNodes" class="card orch-nodes hidden"></div>
+
+  <!-- Offered on a first visit, and again after the search has made major progress (see tourDue). -->
+  <section id="tourCallout" class="tour-callout hidden" aria-label="Start the tutorial">
+    <div class="tc-text"><b id="tcTitle">New here?</b><span id="tcBody"></span></div>
+    <div class="tc-btns"><a id="tcGo" class="tour-btn" href="intro.html">▶ Start the tutorial</a><button type="button" id="tcNo" class="orch-btn">Not now</button></div>
+  </section>
 
   <div id="foundBanner" class="found-banner hidden" role="alert"></div>
   <!-- Safety: filled when a provider was switched off while it was up and
@@ -3384,12 +3435,8 @@ function mergeFeeds(feeds, svc, tagPrefix, drawPills = true) {
 // The Nodes button expands one row per node in the feed, and only the feed:
 // the fleet plan is never listed, so the Oracle small group and the big node
 // (which cannot exist at once) can never both appear. A provider switched
-// off above hides its rows here too. Copy buttons copy a complete laptop
-// command, and only where one would run as pasted: the ops scripts take a
-// cluster-file name, so nodes without one (the oci-* burst nodes) get none.
-const ORCH_CLUSTER_FILE = { 'gcs-cent1': 'gcp-central', 'aws-east1': 'aws-east1',
-  'aws-east2': 'aws-east2', 'aws-west2': 'aws-west2', 'local-pc': 'local-pc',
-  'oci-free-a1': 'oci-free-a1' };
+// off above hides its rows here too. The rows have no copy buttons: starting a
+// node is done from the laptop, not from this page.
 let orchExpanded = false;
 let lastOrch = null;
 const orchEsc = v => String(v ?? '').replace(/[&<>"]/g,
@@ -3401,54 +3448,58 @@ function orchProviderKey(n) {
   const key = PROVIDER_ALIASES[k] || k;
   return key === 'ora' && /^oci-big-/.test(String(n.name || '')) ? 'orb' : key;
 }
+// The parked marker's reason, shortened to fit a row (the tooltip keeps the full text). People's scripts write
+// "stopped by stop.sh" or "stopped by test.sh end"; a node that powered itself off writes "powered itself off: <why>"
+// (cluster/ops/lib.sh park_node, cluster/node/run.sh park_self). Anything else is shown as written.
+function orchHoldShort(hold) {
+  const h = String(hold || '');
+  let m = /^stopped by (.+)$/.exec(h);
+  if (m) return m[1];
+  m = /^powered itself off: (.+)$/.exec(h);
+  return m ? `self: ${m[1]}` : h;
+}
 // One row of the Nodes list: name, provider, state, then from the node's own feed (when it has one) its CPU,
-// cost per hour and what it is working on, then why it is parked and the start command where one runs.
+// cost per hour and what it is working on, then what it has spent and why it is parked.
 function orchNodeRow(n, d) {
   const key = orchProviderKey(n);
   const known = PROVIDERS.some(p => p.key === key);
   const tag = known ? providerName(key) : String(n.provider || '?').toUpperCase();
-  const cluster = ORCH_CLUSTER_FILE[n.name];
-  // Start is the only command offered: the watchdog is start-only by design,
-  // and a stopped, parked node is the one case a laptop start is the remedy.
-  const cmd = n.state === 'stopped' && n.hold && cluster
-    ? `bash cluster/ops/start.sh ${cluster}` : null;
   const live = isLive(d);
   const stateCls = n.state === 'running' ? (d && !live ? 'stale' : 'live') : n.state === 'pending' ? 'stale' : '';
-  const facts = [];
+  // Three fixed slots (CPU or feed age, cost per hour, task). A slot with nothing to say stays an empty
+  // <span>, so the columns line up from one row to the next.
+  let slotCpu = '', slotHourly = '', slotTask = '';
   if (live) {
     if (Number.isFinite(d.cpu_pct)) {
       const pct = Math.max(0, Math.min(100, d.cpu_pct));
-      facts.push(`<span class="orch-cpu" title="CPU use of the whole machine"><i><b style="width:${pct.toFixed(0)}%"></b></i>` +
-        `${pct.toFixed(0)}%${d.vcpus ? ` of ${d.vcpus}c` : ''}</span>`);
-    } else if (d.vcpus) facts.push(`<span>${d.vcpus}c</span>`);
+      slotCpu = `<span class="orch-cpu" title="CPU use of the whole machine"><i><b style="width:${pct.toFixed(0)}%"></b></i>` +
+        `${pct.toFixed(0)}%${d.vcpus ? ` of ${d.vcpus}c` : ''}</span>`;
+    } else if (d.vcpus) slotCpu = `<span>${d.vcpus}c</span>`;
     const hourly = feedHourlyUsd(d);
-    if (hourly > 0) facts.push(`<span title="What it costs per hour now (modelled)">$${hourly.toFixed(2)}/h</span>`);
+    if (hourly > 0) slotHourly = `<span title="What it costs per hour now (modelled)">$${hourly.toFixed(2)}/h</span>`;
     const tasks = d.active_tasks || [];
     const taskName = a => a.label || `${a.case || ''}${a.t ?? ''} d${a.delta ?? '?'} L${a.L ?? '?'}`;
     const um = unmanagedOf(d) || cpuBusyOf(d);
-    facts.push(tasks.length
+    slotTask = tasks.length
       ? `<span class="orch-task" title="${orchEsc(tasks.map(taskName).join('\n'))}">${orchEsc(taskName(tasks[0]))}${tasks.length > 1 ? ` +${tasks.length - 1}` : ''}</span>`
-      : um && !(d.active_nodes > 0) ? `<span class="orch-hold">unmanaged · ${orchEsc(coresText(um))}</span>` : '<span>idle</span>');
-  } else if (d) facts.push(`<span title="The node's feed stopped updating">feed ${orchEsc(fmtDur(Math.round(feedAgeSec(d) || 0)))} old</span>`);
-  if (n.spend_usd != null && Number(n.spend_usd) > 0)
-    facts.push(`<span title="Spend the watchdog has counted for this node">$${Number(n.spend_usd).toFixed(2)} spent</span>`);
+      : um && !(d.active_nodes > 0) ? `<span class="orch-hold">unmanaged · ${orchEsc(coresText(um))}</span>` : '<span>idle</span>';
+  } else if (d) slotCpu = `<span title="The node's feed stopped updating">feed ${orchEsc(fmtDur(Math.round(feedAgeSec(d) || 0)))} old</span>`;
+  const spent = n.spend_usd != null && Number(n.spend_usd) > 0
+    ? `<span title="Spend the watchdog has counted for this node">$${Number(n.spend_usd).toFixed(2)} spent</span>` : '';
   // Jump: scroll to the node's provider box and flash its pill. Only while that box is shown.
   const prov = PROVIDERS.find(p => p.key === key);
   const jump = prov && providerOn(key)
     ? `<button type="button" class="orch-btn orch-jump" data-jump="${orchEsc(n.name)}" data-card="card${prov.prefix}" ` +
       `title="Scroll to the ${orchEsc(tag)} box and flash this node">→ card</button>` : '';
+  // Always these seven cells, in this order (the CSS grid gives each its column).
   return `<div class="orch-node-row">` +
     `<span class="orch-name">${orchEsc(n.name)}</span>` +
     `<span class="svc-tag ${known ? key : ''}">${orchEsc(tag)}</span>` +
-    `<span><span class="dot ${stateCls}"></span> ${orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
-    facts.join('') +
-    (n.hold ? `<span class="orch-why">parked: ${orchEsc(n.hold)}</span>` : '') +
-    (cmd ? `<button type="button" class="orch-btn orch-copy" data-copy="${orchEsc(cmd)}" ` +
-           `title="Copy: ${orchEsc(cmd)}">⧉ start.sh</button>`
-         : n.state === 'stopped' && n.hold
-           ? '<span title="The ops scripts take a cluster-file name and this node has none yet, ' +
-             'so there is no command to copy">no cluster file</span>' : '') +
-    jump +
+    `<span class="orch-state"><span class="dot ${stateCls}"></span> ${orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
+    `<span class="orch-facts">${slotCpu || '<span></span>'}${slotHourly || '<span></span>'}${slotTask || '<span></span>'}</span>` +
+    `<span class="orch-spent">${spent}</span>` +
+    `<span class="orch-why"${n.hold ? ` title="${orchEsc(n.hold)}"` : ''}>${n.hold ? `parked: ${orchEsc(orchHoldShort(n.hold))}` : ''}</span>` +
+    `<span class="orch-act">${jump}</span>` +
     `</div>`;
 }
 // The bar says only what needs a look: nodes up, parked, alerts, a stopped watchdog, an old feed.
@@ -3584,7 +3635,7 @@ function renderOrch(o, nodeFeeds) {
     sparkBox.addEventListener('pointerleave', () => { if (orchSparkHeld) { orchSparkHeld = false; renderOrch(lastOrch); } });
   }
   const nodesBox = document.getElementById('orchNodes');
-  if (nodesBox) nodesBox.addEventListener('click', async e => {
+  if (nodesBox) nodesBox.addEventListener('click', e => {
     const j = e.target && e.target.closest ? e.target.closest('.orch-jump') : null;
     if (j && j.dataset.card) {
       const card = document.getElementById(j.dataset.card);
@@ -3593,18 +3644,51 @@ function renderOrch(o, nodeFeeds) {
       const pill = card.querySelector ? card.querySelector(`.pill[data-node="${j.dataset.jump}"]`) : null;
       for (const el of [card, pill]) if (el) el.classList.add('flash');
       setTimeout(() => { for (const el of [card, pill]) if (el) el.classList.remove('flash'); }, 1600);
-      return;
     }
-    const b = e.target && e.target.closest ? e.target.closest('.orch-copy') : null;
-    if (!b || !b.dataset.copy) return;
-    const old = b.textContent;
-    try { await navigator.clipboard.writeText(b.dataset.copy); } catch (err) { /* title carries the command */ }
-    b.textContent = '⧉ copied';
-    b.classList.add('copied');
-    setTimeout(() => { b.textContent = old; b.classList.remove('copied'); }, 1400);
   });
 }
 let certRowsAt = 0;
+// ---- the tutorial callout ----
+// <tour-due>
+const TOUR_REV = 1;                    // bump when the tutorial changes enough that returning visitors should be offered it again
+const TOUR_KEY = 'pisotTourSeenV1';
+// raw: what localStorage held (a JSON string, or null). rows: certified rows now, or null if not loaded yet.
+// Due on a first visit, when the tutorial was revised, or when more rows are certified than at the last visit.
+function tourDue(raw, rev, rows) {
+  let s = null; try { s = JSON.parse(raw); } catch (e) { s = null; }
+  if (!s || typeof s !== 'object' || !(s.rev >= 0)) return { due: true, first: true, newRows: 0, revised: false };
+  const newRows = rows !== null && Number.isFinite(s.rows) ? Math.max(0, rows - s.rows) : 0;
+  const revised = s.rev < rev;
+  return { due: revised || newRows > 0, first: false, newRows, revised };
+}
+// </tour-due>
+let tourRows = null, tourShown = false;
+function tourMark() {                  // remember what the visitor has been offered, so we do not nag
+  try {
+    let old = null; try { old = JSON.parse(localStorage.getItem(TOUR_KEY)); } catch (e) {}
+    const rows = tourRows !== null ? tourRows : (old && Number.isFinite(old.rows) ? old.rows : null);
+    localStorage.setItem(TOUR_KEY, JSON.stringify({ rev: TOUR_REV, rows }));
+  } catch (e) { /* storage blocked: the callout simply will not show */ }
+}
+function maybeShowTour() {             // once per page load, after the certified rows have been tried
+  if (tourShown) return; tourShown = true;
+  const q = new URLSearchParams(location.search);
+  if (q.has('notour')) return;
+  let raw = null, ok = true;
+  try { raw = localStorage.getItem(TOUR_KEY); } catch (e) { ok = false; }
+  const d = tourDue(raw, TOUR_REV, tourRows);
+  if (!(q.has('tour') || (ok && d.due))) return;
+  const first = d.first || !ok;
+  document.getElementById('tcTitle').textContent = first ? 'New here?' : d.revised && !d.newRows ? 'The tutorial has been updated.' : 'The search has moved on.';
+  document.getElementById('tcBody').textContent = first
+    ? 'A short visual tutorial explains what this search is, why it is so expensive, and what has cut it down. Seven short steps.'
+    : d.newRows ? `${d.newRows} more row${d.newRows === 1 ? ' is' : 's are'} certified since you last looked. Want the short tutorial on where things stand?`
+                : 'Want to see what changed?';
+  document.getElementById('tourCallout').classList.remove('hidden');
+}
+document.getElementById('tourBtn').addEventListener('click', tourMark);
+document.getElementById('tcGo').addEventListener('click', tourMark);
+document.getElementById('tcNo').addEventListener('click', () => { tourMark(); document.getElementById('tourCallout').classList.add('hidden'); });
 let lastFull = { gcp: null, local: null, orch: null, aws: DEFAULT_AWS_LIST.map(item => ({ tag: item.tag, data: null })),
   ora: DEFAULT_ORA_LIST.map(item => ({ tag: item.tag, data: null })) };
 let fullAt = 0;
@@ -3617,7 +3701,8 @@ async function pollFull() {
     if (summary) costLedger = summary;
     const billedDoc = await fetchOpt(BILLED_SUMMARY);
     if (billedDoc) { billedData = billedDoc; billedNow = billedSummary(billedData); }
-    if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); }
+    if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); tourRows = certifiedRows.size; }
+    maybeShowTour();
   }
   const nAws = DEFAULT_AWS_LIST.length;
   const [gcp, local, orch, ...rest] = await Promise.all([

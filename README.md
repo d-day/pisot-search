@@ -10,6 +10,14 @@
 Computational and analytic research into<br>
 **minimal-degree irreducible Pisot polynomials of negative trace** ($-1, -2, -3, \dots$).
 
+## [▶ Take the visual tour](https://d-day.github.io/pisot-search/intro.html)
+
+**[How the search works, in seven short interactive steps →](https://d-day.github.io/pisot-search/intro.html)**
+
+[![The tour, step 5: AI assistants cut the grid down](docs/assets/intro-tour.png)](https://d-day.github.io/pisot-search/intro.html)
+
+*No maths needed. About five minutes.*
+
 **[Live dashboard](https://d-day.github.io/pisot-search/dashboard.html)** ·
 [Goal](#project-goal) ·
 [Results](#whats-proven-and-whats-open) ·

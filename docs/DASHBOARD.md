@@ -196,8 +196,58 @@ Sizes come from `docs/SMOKE_TESTS.md` where it has them: about 150,000 nodes a s
 * **Reads and sends nothing:** it does no `fetch`, opens no socket and touches no browser storage.
 * **Same code as a real run:** the feeds go through `render()` like any other, so a change to a box shows up in the simulator too.
 
+## Intro page
+
+The intro (`docs/intro.html`) is a seven-step visual tour for someone new to the project.\
+It explains the question, the grid, why a plain sweep is too expensive, the exclusions that cut it down, and where the search stands.
+
+The pulsing `▶ Take the tutorial` button in the header opens it.\
+The explorer has no header tab; the heat-map box links to it.
+
+* **Callout:** a box under the nodes list offers the tutorial on a first visit, or when the search has moved on.\
+  It shows when the page has more certified rows than at the last mark, or when `TOUR_REV` was raised.\
+  The mark is kept in the browser (`pisotTourSeenV1`), set by the button, `Start the tutorial` or `Not now`.\
+  `?tour` forces the callout and `?notour` hides it.
+* **Steps:** `Why Pisot?`, `The question`, `The grid`, `The sweep`, `AI at work`, `The detail` and `Where we are`.\
+  A step can be linked, such as `intro.html#4`.
+* **Grid:** drawn the way the exclusion explorer draws it, from the same data (`docs/exclusion_library.json`).\
+  It has no hover or click detail for a cell.\
+  Step 5 replays its timeline as a quick montage.\
+  Step 6 gives one tile per find (who, how big, saving, status).\
+  Step 7 adds the certified rows (`docs/certified_rows.json`).
+* **Step 1:** explains Pisot numbers through the golden ratio, with a power slider.\
+  The numbers are computed in the page; the build test checks the three other examples.
+* **L=1 column:** step 3 draws it as plain squares, with the square of the known degree-38 polynomial marked ★.\
+  It is not part of the 560 searched squares, so later steps hide it.
+* **One screen:** each step is meant to fit without scrolling (the stage ends by about 700 px on a 1290 × 728 window).\
+  The notes and claims sit in a drop-down in the header, and there is no footer.\
+  Steps 4 and 7 put their result and cost boxes in the left column.
+* **Fixed grid:** steps 3, 4 and 5 share one space above the grid (a goal box, the clock, the collection).\
+  Rows have the same height with or without the `L=1` column, so the grid does not move between them.
+* **Collection:** step 5 shows one box: the count and the current find on top, the model slots and buttons below.\
+  A slot shows `? ? ?` until the replay reaches that model's first find, then stays lit.\
+  Two spare `+` slots are left for future finds.\
+  The project's scope rule (the squares past degree 37) is not a find, so steps 5 and 6 leave it out.
+* **Stepping:** on step 5 the `◀` and `▶` buttons move one find at a time and pause the replay.
+* **Step 6:** the find that closes no grid square (the `L=1` column) is drawn as a column on the left of its mini-map.
+* **Next button:** on step 4 the first press starts the search; after that it moves on.
+* **Roots:** step 2 plots the roots of the trace −1 and trace −2 polynomials.\
+  They are computed at build time from the recurrence in `docs/Pisot-family-conjecture.md` and checked against the recorded values.
+* **Numbers:** the cost figures are read at build time from `ETA_ROWS`, `ROOT_CAP_KEEP`, `etaSpeed` and `etaBurn` in `docs/dashboard.html`.\
+  The first-design figure (`10²¹` nodes at `t = 17`) and its 25–30× growth come from `muse-resume/pipeline/README.md`.\
+  The degrees 16, 38, 72, 122 and 188 come from the table in `README.md`.
+* **Illustration:** step 4's green is not the real search state, and the page says so.\
+  Step 7 is the real one.
+* **Savings:** only two exclusions have a documented time or money figure (the root caps and the root-coordinate proposal).\
+  The other cards say that no saving was measured.
+* **Query:** `?end` jumps the sweep to its end, `?k=6` starts the step 5 montage at find 6 (the last).
+* **Built by:** `python3 analysis/exclusion_library/build_library.py`, with the explorer.\
+  `--check` fails when a source changed and the page was not rebuilt.
+
 ## Checks
 
+* **Intro page:** `python3 analysis/test_exclusion_library.py` (class `IntroPage`).
+* **Tutorial callout:** `python3 analysis/test_dashboard_tour.py` (also run by `make test-scripts`).
 * **Simulator:** `python3 analysis/test_dashboard_sim.py` (also run by `make test-scripts`).\
   It checks the cells and feed keys against `watch_status.py`, draws all nine kinds of run with and without a failure through the real page, and checks that the switch starts off, greys the controls out and gives no feed until it is on.
 * **Safety rule:** `python3 analysis/test_dashboard_hidden.py` (also run by `make test-scripts`).
