@@ -349,6 +349,31 @@ class WorkList:
         self._ddb('get_item', True, Key={'pk': {'S': pk}, 'sk': {'S': sk}}, ConsistentRead=True)
         return self.skew_state()
 
+    def require_clock(self):
+        """The check the runner makes once at start, before the first claim (the
+        user's decision on open question 11: fail closed).  Takes a sample like
+        check_clock() and returns the state only when it is 'ok'.  Raises
+        ClockSkew when the clock is 'skewed', and also when it is 'unknown'
+        (no usable `Date` header: DynamoDB always sends one, so a missing one
+        means a proxy or a broken client, and the guard could not protect this
+        node).  The message says which.  Does nothing when the guard is off
+        (`skew_limit_s` None).  Only start is fail-closed: once a node has had
+        samples, a later 'unknown' is still counted and allowed (see
+        _fresh_state)."""
+        if self.skew_limit_s is None:
+            return self.skew_state()
+        st = self.check_clock()
+        if st['status'] == 'skewed':
+            self._bump('skew_refusals')
+            raise ClockSkew(f'start refused: this node is {st["estimate_s"]:+.1f} s '
+                            f'(+- {st["bound_s"]:.1f}) from DynamoDB\'s clock; limit '
+                            f'{self.skew_limit_s} s')
+        if st['status'] == 'unknown':
+            self._bump('skew_refusals')
+            raise ClockSkew('start refused: DynamoDB\'s replies carry no usable Date header, '
+                            'so this node\'s clock cannot be checked')
+        return st
+
     def _fresh_state(self):
         """skew_state(), but when this node HAS had samples and all of them are
         too old (an idle wait, a backoff after ClockSkew) take a fresh one first

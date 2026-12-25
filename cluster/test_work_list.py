@@ -1749,6 +1749,35 @@ class SkewGuard(unittest.TestCase):
         self.assertEqual(w.counters['skew_unknown'], 2)                # one claim, one renew
         self.assertEqual(w.counters['skew_refusals'], 0)
 
+    def test_require_clock_fails_closed_at_start_when_the_clock_is_unknown(self):
+        w, f, clock = make(2)                                          # the fake sends no Date
+        with self.assertRaises(wl.ClockSkew) as cm:
+            w.require_clock()
+        self.assertIn('no usable Date header', str(cm.exception))
+        self.assertEqual(w.counters['skew_refusals'], 1)
+        for junk in ('not a date', ''):
+            w, f, clock = make(2)
+            f.attach_clock(clock, 0.0)
+            f.date_override = junk
+            with self.assertRaises(wl.ClockSkew):
+                w.require_clock()
+
+    def test_require_clock_refuses_a_skewed_node_and_passes_a_good_one(self):
+        w, f, clock = make(2)
+        f.attach_clock(clock, 100.0)
+        with self.assertRaises(wl.ClockSkew) as cm:
+            w.require_clock()
+        self.assertIn('+99.5', str(cm.exception).replace(' ', ''))
+        w, f, clock = make(2)
+        f.attach_clock(clock, 3.0)
+        st = w.require_clock()
+        self.assertEqual(st['status'], 'ok')
+        self.assertIsNotNone(w.claim_next())
+
+    def test_require_clock_does_nothing_when_the_guard_is_off(self):
+        w, f, clock = make(2, skew_limit_s=None)
+        self.assertEqual(w.require_clock()['status'], 'unknown')       # no raise, no extra read
+
     def test_a_malformed_header_is_ignored_and_counted(self):
         for junk in ('not a date', '', 'Fri, 99 Dec 2026 13:47:01 GMT'):
             w, f, clock = make(2)

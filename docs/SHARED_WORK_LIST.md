@@ -306,8 +306,9 @@ A node whose refresh brings no header counts both `skew_stale` and `skew_unknown
 
 `check_clock()` makes one cheap read (the manifest) purely to take a sample and returns `skew_state()`: `status` is `ok`, `skewed` or `unknown`, with `estimate_s`, `bound_s`, `samples`, `used`, `age_s` and `limit_s`.
 
-The runner must call it once at start, before the first claim (see "Runner requirements").\
-When it returns `unknown`, what the runner does is open question 11: the reviewer and the builder disagree, and the user decides.
+The runner must call `require_clock()` once at start, before the first claim (see "Runner requirements").\
+It takes the same sample, returns the state when it is `ok`, and raises `ClockSkew` when it is `skewed` and also when it is `unknown`: the user decided on 2026-12-25 that the start fails closed (open question 11).\
+Only the start is fail-closed: a node that has had samples and later gets none is still counted and allowed (`skew_unknown`), after the refresh described above.
 
 The counters are `skew_refusals`, `skew_stale`, `skew_unknown` and `skew_bad_samples`.
 
@@ -684,8 +685,8 @@ They matter because the library cannot see the program, only what the runner tel
   The runner reads `failures` from `status()` and waits longer as it grows.
 * **Renew from the runner,** whenever `due()` says so, and stop the program when `trusted()` is false or `renew` returns `False`.
 * **Release every held lease on a stop,** with `release(lease)`.
-* **Call `check_clock()` once at start, before the first claim.**\
-  On `skewed`, stop and tell the user the estimate; on `unknown`, see open question 11.
+* **Call `require_clock()` once at start, before the first claim.**\
+  It raises `ClockSkew` on `skewed` (stop and tell the user the estimate) and on `unknown` (no usable `Date` header; stop and say so).
 * **Handle `ClockSkew`:** stop claiming, release held leases, report the estimate from `skew_state()`.\
   Do not retry in a tight loop; wait for the clock to be fixed.\
   A retry after a long wait is checked again with a fresh sample, so it is refused again if the clock is still wrong.
@@ -813,20 +814,16 @@ Each question has my recommendation first.
 10. **How often may an idle worker re-scan?**\
     Recommended: one scan per node, every 60 seconds.
 11. **What should a node do when `check_clock()` says `unknown`?**\
-    **The reviewer and the builder disagree; the user decides.**
-
-    * **Reviewer's recommendation (first):** fail closed at start.\
-      DynamoDB always sends `Date`, so `unknown` at start means something is wrong (a proxy, a broken client).\
-      Mid-run, refresh the sample instead of letting the call pass; that is now built (`skew_stale`).
-    * **Builder's earlier recommendation:** log loudly and go on.\
-      Refusing would stop every node behind a proxy that removes the header, and the guard then protects nothing anyway.
-
-    The library works either way: `check_clock()` only reports, and the choice is the runner's.
+    Decided by the user on 2026-12-25: fail closed at start.\
+    Built as `require_clock()`; the runner calls it before the first claim.\
+    Later in a run, a node that had samples and now gets none is refreshed, and if the refresh brings no header it is counted and allowed.
 
 12. **Which S3 prefix holds the results, and may the node role write there?**\
     Recommended: a prefix of its own under the job's output, with `s3:PutObject`, `s3:GetObject` (needed for `head_object` too) and `s3:ListBucket` on that prefix, and no delete.\
     Without `s3:ListBucket`, S3 answers 403 for a missing key, and the audit cannot tell missing from not allowed.\
-    Put the job or run namespace in the prefix you pass (for example `<job output>/<run id>`), so two runs never share keys; the list id and item id are already in the key.
+    Put the job or run namespace in the prefix you pass (for example `<job output>/<run id>`), so two runs never share keys; the list id and item id are already in the key.\
+    Decided by the user on 2026-12-25: agreed as the design (put, get and list on one results prefix, no delete).\
+    No AWS change has been made; the IAM change needs its own approval.
 
 ## How this relates to Plan B
 
