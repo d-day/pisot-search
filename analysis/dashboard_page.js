@@ -140,6 +140,7 @@ for (const step of steps) {
         beat: el('dot' + k).classList.contains('beat'), delay: el('dot' + k).style['--beat-delay'] ?? null }])) },
     short: (step.short || []).map(page.fmtShort),
     leg: [...el('sparkLeg').innerHTML.matchAll(/class="leg-txt"[^>]*>([^<]*)</g)].map(m => m[1]),
+    legTags: [...el('sparkLeg').innerHTML.matchAll(/class="svc-tag [^"]*">([^<]*)</g)].map(m => m[1]),
     spark: el('spark').innerHTML, bench: ['bVcpus', 'bRatePerCore', 'bFleetMeta', 'eSpeed', 'eBurn']
       .map(i => el(i).textContent + el(i).innerHTML),
     tip: el('heatTooltip').style.opacity ? el('heatTooltip').innerHTML : '',

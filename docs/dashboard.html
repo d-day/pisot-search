@@ -220,8 +220,13 @@
   .leg-swatch.aws { background: var(--aws); border-top: 2px dashed var(--aws); background: none; height: 0; }
   .leg-swatch.local { border-top: 2px dotted var(--local); height: 0; }
   .spark-mode { display: inline-flex; gap: 4px; }
-  .spark-leg { gap: 3px 12px; margin-top: 6px; font-size: 0.7rem; }
-  .spark-leg .leg-item.off { opacity: .5; }
+  /* One line: [TAG] node node  [TAG] node ... A provider's tag and nodes wrap together, never apart. */
+  .spark-leg { gap: 4px 8px; margin-top: 6px; font-size: 0.62rem; }
+  .spark-leg .leg-group { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .spark-leg .svc-tag { font-size: 0.54rem; letter-spacing: 0.02em; padding: 1px 4px; }
+  .spark-leg .leg-item { gap: 2px; }
+  .spark-leg .leg-item.off { opacity: .45; }
+  .spark-leg .leg-line { width: 7px; height: 0; border-top: 2px solid; display: inline-block; }
 
   svg.chart { width: 100%; height: 130px; display: block; overflow: visible; }
   .bar-row {
@@ -1496,23 +1501,32 @@ function setSparkMode(mode, save = true) {
 }
 const SVC_COLOR = { gcp: '#38bdf8', aws: '#f59e0b', ora: '#fb7185', orb: '#fecdd3', local: '#a78bfa' };
 const SPARK_DASH = ['', '6,3', '2,3', '8,2,2,2'];
+// The legend swatch for each SPARK_DASH entry, as a CSS border style.
+const SPARK_LINE_STYLE = ['solid', 'dashed', 'dotted', 'dashed'];
+// The legend sits under a tag naming the provider, so a node drops its provider prefix there (aws-east1 -> east1).
+const SVC_NODE_PREFIX = { gcp: 'gcs-', aws: 'aws-', ora: 'oci-', orb: 'oci-', local: 'local-' };
+const sparkShortName = (svc, name) => {
+  const p = SVC_NODE_PREFIX[svc] || '';
+  return p && name.startsWith(p) && name.length > p.length ? name.slice(p.length) : name;
+};
+// n.short is the name shown in the legend; a node that is not live shows only its name, dimmed.
 function sparkLegendText(n, pts) {
   const d = n.d, live = isLive(d);
-  if (!live) return `${n.name} off`;
+  if (!live) return n.short;
   const um = unmanagedOf(d) || cpuBusyOf(d);
   const searching = (d.active_nodes || 0) > 0 || (d.active_tasks || []).length > 0;
   if (sparkMode === 'cpu') {
     const cpu = Number.isFinite(d.cpu_pct) ? d.cpu_pct : null;
-    if (cpu == null) return `${n.name} CPU ?`;
-    if (cpu < IDLE_BELOW_CPU_PCT && !searching) return `${n.name} idle`;
-    return `${n.name} ${cpu.toFixed(0)}%${!searching && um ? ' · unmanaged' : ''}`;
+    if (cpu == null) return `${n.short} CPU ?`;
+    if (cpu < IDLE_BELOW_CPU_PCT && !searching) return `${n.short} idle`;
+    return `${n.short} ${cpu.toFixed(0)}%${!searching && um ? ' · unmanaged' : ''}`;
   }
   // Throughput is searching only: a node busy with something else is not "idle".
-  const none = um && !searching ? `${n.name} unmanaged · ${coresText(um)}` : `${n.name} idle`;
+  const none = um && !searching ? `${n.short} unmanaged · ${coresText(um)}` : `${n.short} idle`;
   if (!pts.length || pts.every(p => p.v === 0)) return none;
   const cur = pts[pts.length - 1].v;
   const avg = pts.reduce((t, p) => t + p.v, 0) / pts.length;
-  return `${n.name} ${cur.toFixed(2)}M (avg ${avg.toFixed(2)}M)`;
+  return `${n.short} ${cur.toFixed(2)}M (avg ${avg.toFixed(2)}M)`;
 }
 function drawSpark(nodes) {
   const svg = document.getElementById('spark');
@@ -1524,16 +1538,24 @@ function drawSpark(nodes) {
     const pts = h.map(x => ({ ts: x.ts || 0, v: cpu ? Number(x.cpu) : (x.nps || 0) / 1e6 }))
       .filter(p => Number.isFinite(p.v));
     const i = perSvc[n.svc] = (perSvc[n.svc] ?? -1) + 1;
-    return { ...n, pts, color: SVC_COLOR[n.svc] || '#94a3b8', dash: SPARK_DASH[i % SPARK_DASH.length] };
+    return { ...n, pts, short: sparkShortName(n.svc, n.name), color: SVC_COLOR[n.svc] || '#94a3b8',
+      dash: SPARK_DASH[i % SPARK_DASH.length], lineStyle: SPARK_LINE_STYLE[i % SPARK_LINE_STYLE.length] };
   });
   const esc = v => String(v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-  const legHtml = series.map(x => {
+  const legItem = x => {
     const text = sparkLegendText(x, x.pts);
     const off = !isLive(x.d);
     return `<span class="leg-item${off ? ' off' : ''}" data-node="${esc(x.name)}" title="${esc(x.name)}: ${off ? 'not live' : 'live'}">` +
-      `<span class="leg-swatch" style="background:${x.color}"></span>` +
+      `<span class="leg-line" style="border-top-style:${x.lineStyle};border-top-color:${x.color}"></span>` +
       `<span class="leg-txt" style="color:${x.color}">${esc(text)}</span></span>`;
-  }).join('') || '<span class="leg-item">every provider is switched off</span>';
+  };
+  // One group per provider, in node order (GCP AWS ORA-SMALL ORA-BIG LOCAL): its tag, then its nodes.
+  const groups = new Map();
+  for (const x of series) { if (!groups.has(x.svc)) groups.set(x.svc, []); groups.get(x.svc).push(x); }
+  const legHtml = [...groups].map(([svc, xs]) =>
+    `<span class="leg-group" data-svc="${esc(svc)}"><span class="svc-tag ${esc(svc)}">${esc(providerName(svc))}</span>` +
+    xs.map(legItem).join('') + `</span>`
+  ).join('') || '<span class="leg-item">every provider is switched off</span>';
   if (leg && leg.innerHTML !== legHtml) leg.innerHTML = legHtml;
 
   const drawn = series.filter(x => x.pts.length >= 2);
