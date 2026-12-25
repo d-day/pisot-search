@@ -43,7 +43,7 @@ This lists each message and what triggers it.
 
 | Event | Headline (shown in capitals) | Priority | Sent by |
 |---|---|---|---|
-| 1.<br>Started, with benchmark | `started` | default | `run.sh`, once per boot and configuration |
+| 1.<br>Started (optional benchmark) | `started` | default | `run.sh`, once per boot and configuration (`PISOT_STARTUP_BENCH=1` adds the speed test for search workers) |
 | 2.<br>Valid Pisot in a result | `valid Pisot found` | urgent | `watch_status.py` |
 | 2.<br>Valid Pisot on recheck | `Pisot found` | urgent | `recertify.py` |
 | 2.<br>Valid Pisot in a test run | `test run: valid Pisot` | high | `watch_status.py` |
