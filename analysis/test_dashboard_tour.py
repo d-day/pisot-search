@@ -27,6 +27,9 @@ def test_static_wiring():
     # a calm look for a visitor who has taken it, and a short label so the orchestrator bar keeps its row
     assert re.search(r'\.tour-btn\.calm \{[^}]*animation:none', HTML)
     assert '>▶ Tutorial</a>' in HTML
+    # in the header it is sized like the tab buttons, and the orchestrator box cannot be squeezed below one line
+    assert re.search(r'\.top-row \.tour-btn \{[^}]*font-size:\.74rem', HTML)
+    assert re.search(r'\.orch-bar\{[^}]*min-width:min\(100%,445px\)', HTML)
     # it pulses, and stops pulsing for people who ask for less motion
     assert '@keyframes tourPulse' in HTML
     assert re.search(r'prefers-reduced-motion: reduce\) \{ \.tour-btn \{ animation:none', HTML)
