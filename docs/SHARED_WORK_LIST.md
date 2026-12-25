@@ -306,10 +306,12 @@ A node whose refresh brings no header counts both `skew_stale` and `skew_unknown
 
 `check_clock()` makes one cheap read (the manifest) purely to take a sample and returns `skew_state()`: `status` is `ok`, `skewed` or `unknown`, with `estimate_s`, `bound_s`, `samples`, `used`, `age_s` and `limit_s`.
 
-The runner must call `require_clock()` once at start, before the first claim (see "Runner requirements").\
+The runner must call `require_clock()` once at start, before the first claim (see "Runner requirements").
+
 It takes the same sample and returns the state when it is `ok`.\
 It raises `ClockSkew` when the state is `skewed`, and also when it is `unknown`.\
-The user decided on 2026-12-25 that the start fails closed (open question 11).\
+The user decided on 2026-12-25 that the start fails closed (open question 11).
+
 Only the start is fail-closed: a node that has had samples and later gets none is still counted and allowed (`skew_unknown`), after the refresh described above.
 
 The counters are `skew_refusals`, `skew_stale`, `skew_unknown` and `skew_bad_samples`.
