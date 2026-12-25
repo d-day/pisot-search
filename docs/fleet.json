@@ -1,14 +1,136 @@
 {
   "schema": 1,
   "verified_on": "2026-12-25",
-  "verified_how": "Read-only listing of the three clouds from the laptop (oci compute instance list, aws ec2 describe-instances in three regions, gcloud compute instances list), plus the Always Free quota read with oci limits resource-availability get.",
+  "verified_how": "Read-only listings of the three clouds from the laptop (oci compute instance list, aws ec2 describe-instances in three regions, gcloud compute instances list), plus the Always Free quota read with oci limits resource-availability get. The micro node was also checked over SSH and its orchestrator install tested.",
   "plan": {
     "gcp": 1,
     "aws": 3,
     "oracle_small": 3,
     "oracle_big": 1,
     "oracle_free_a1": 1,
+    "oracle_free_micro": 1,
     "local": 1
+  },
+  "disk_limits": {
+    "read_on": "2026-12-25",
+    "what": "Per provider: the smallest disk the provider will make for the image we use, and the biggest one node disk we could ask for. A node can override the maximum.",
+    "aws": {
+      "min_gb": 8,
+      "max_gb": 16384,
+      "basis": "Minimum: the Ubuntu 24.04 image used by the three nodes has an 8 GB root volume (read from the image). Maximum: AWS's documented limit of 16 TiB for one gp3 volume, not read from the API. The regional gp3 quota read in all three regions is 50 TiB, so the one-volume limit is the tighter one."
+    },
+    "gcp": {
+      "min_gb": 10,
+      "max_gb": 4096,
+      "basis": "Minimum: the Ubuntu 24.04 image is 10 GB (read). Maximum: the regional DISKS_TOTAL_GB quota in us-central1, 4096 GB (read). The node's Hyperdisk is not counted in that quota (usage reads 0), so the real Hyperdisk limit was not found; 4096 is a cautious cap."
+    },
+    "oci": {
+      "min_gb": 50,
+      "max_gb": 30720,
+      "basis": "Minimum: Oracle's documented 50 GB boot-volume minimum, not read from the API. Maximum: the block-storage limit in availability domain 1, 30,620 GB free plus 100 GB used. Every disk in that domain shares it."
+    },
+    "local": {
+      "min_gb": null,
+      "max_gb": 60,
+      "basis": "No minimum is set. Maximum: free space on the laptop's C: drive, 60 GB. The WSL disk is a file that grows into it, so the laptop's own 1 TB virtual disk is not the limit."
+    }
+  },
+  "disks": {
+    "verified_on": "2026-12-25",
+    "verified_how": "Read-only listing from the laptop: aws ec2 describe-snapshots, describe-volumes and describe-images in three regions; gcloud compute snapshots, disks and images list; oci bv boot-volume, volume, backup and boot-volume-backup list in the pisot compartment. Nothing was created, changed or deleted.",
+    "ids_file": "docs/disk_ids.local.json",
+    "ids_note": "This repository is public, so no cloud id is written anywhere in it.",
+    "frozen": [
+      {
+        "alias": "aws-e1-unwind",
+        "kind": "snapshot",
+        "provider": "aws",
+        "place": "us-east-1",
+        "size_gb": 30,
+        "made_on": "2026-12-20",
+        "source_node": "aws-east1",
+        "purpose": "Copy of the E1 disk taken when the old E1 machine was unwound.",
+        "keep_until": "The redeployed E1 is verified (docs/CONTROL_SUMMARY.md)."
+      },
+      {
+        "alias": "aws-e1-archive",
+        "kind": "snapshot",
+        "provider": "aws",
+        "place": "us-east-1",
+        "size_gb": 100,
+        "made_on": "2026-12-21",
+        "source_node": "aws-east1",
+        "purpose": "Copy of the E1 disk kept for a read-only check of its checkpoints.",
+        "keep_until": "undecided"
+      },
+      {
+        "alias": "aws-e2-copy-of-e1-unwind",
+        "kind": "snapshot",
+        "provider": "aws",
+        "place": "us-east-2",
+        "size_gb": 30,
+        "made_on": "2026-12-20",
+        "source_node": "aws-east1",
+        "purpose": "The E1 unwind snapshot copied to us-east-2, so it can be read next to the E2 machine.",
+        "keep_until": "The redeployed E1 is verified (docs/CONTROL_SUMMARY.md)."
+      },
+      {
+        "alias": "aws-e2-copy-of-w2-unwind",
+        "kind": "snapshot",
+        "provider": "aws",
+        "place": "us-east-2",
+        "size_gb": 30,
+        "made_on": "2026-12-20",
+        "source_node": "aws-west2",
+        "purpose": "The W2 unwind snapshot copied to us-east-2, so it can be read next to the E2 machine.",
+        "keep_until": "The redeployed W2 is verified (docs/CONTROL_SUMMARY.md)."
+      },
+      {
+        "alias": "aws-e2-old-final",
+        "kind": "snapshot",
+        "provider": "aws",
+        "place": "us-east-2",
+        "size_gb": 30,
+        "made_on": "2026-12-21",
+        "source_node": "aws-east2",
+        "purpose": "Final copy of the old E2 disk, taken just before that machine was retired.",
+        "keep_until": "undecided"
+      },
+      {
+        "alias": "aws-w2-unwind",
+        "kind": "snapshot",
+        "provider": "aws",
+        "place": "us-west-2",
+        "size_gb": 30,
+        "made_on": "2026-12-20",
+        "source_node": "aws-west2",
+        "purpose": "Copy of the W2 disk taken when the old W2 machine was unwound.",
+        "keep_until": "The redeployed W2 is verified (docs/CONTROL_SUMMARY.md)."
+      },
+      {
+        "alias": "aws-w2-archive",
+        "kind": "snapshot",
+        "provider": "aws",
+        "place": "us-west-2",
+        "size_gb": 100,
+        "made_on": "2026-12-21",
+        "source_node": "aws-west2",
+        "purpose": "Copy of the W2 disk taken before its Spot request was cancelled.",
+        "keep_until": "undecided"
+      },
+      {
+        "alias": "gcp-t12-final",
+        "kind": "snapshot",
+        "provider": "gcp",
+        "place": "us-central1",
+        "size_gb": 30,
+        "stored_gb": 1.79,
+        "made_on": "2026-12-20",
+        "source_node": "gcs-cent1",
+        "purpose": "Backup of the retired pisot-t12 machine's disk, taken before it was replaced by gcs-cent1.",
+        "keep_until": "undecided"
+      }
+    ]
   },
   "oracle": {
     "groups_are_exclusive": true,
@@ -17,7 +139,8 @@
     "free_allowance": {
       "a1_ocpus": 2,
       "a1_memory_gb": 12,
-      "source": "docs/ORACLE.md. Oracle may now publish 4 OCPU and 24 GB; that was not verified, so the smaller figure is the limit here."
+      "source": "Oracle's Always Free documentation (checked 2026-12-25): 2 OCPU and 12 GB of A1 in total, cut from 4 OCPU and 24 GB around August 2026. Up to 2 free x86 micro machines.",
+      "micro_count": 2
     }
   },
   "templates": {
@@ -132,8 +255,8 @@
       "disk_gb": 50,
       "hourly_usd": 0.14,
       "hourly_basis": "docs/ORACLE.md list price, unverified (5 OCPU x $0.025 + 10 GB x $0.0015)",
-      "state": "held",
-      "state_note": "Created 2026-12-25 and running, but held: it does no search until release.sh. It bills from creation until deleted.",
+      "state": "stopped",
+      "state_note": "Stopped and parked on 2026-12-25 (the orchestrator leaves it off until start.sh). A stopped node still holds its share of the trial credit and bills until deleted.",
       "notes": "The third node of the small group, made by cluster/ops/oci_burst.sh with BURST_ADS=\"2\". Availability domain 1 had no E3 capacity on 2026-12-24 or 2026-12-25. 5 OCPU is the most that fits under the trial cap."
     },
     {
@@ -194,8 +317,32 @@
       "hourly_usd": 0.04,
       "hourly_basis": "PISOT_HOURLY_USD in the example cluster file (billed only above the free allowance)",
       "state": "planned",
-      "state_note": "Not created. The A1 quota shows 41 cores free and 0 used in each availability domain on 2026-12-24.",
-      "notes": "Arm: test runs only until the parity test passes (docs/ORACLE.md). The orchestrator is meant to live on this allowance too (docs/ORCHESTRATOR.md), so the role of this node is not decided."
+      "state_note": "Not created. On 2026-12-25 Oracle rejected 2 OCPU/12 GB and 1 OCPU/6 GB with LimitExceeded in availability domain 1 (domains 2 and 3 not tried). The A1 quota shows 41 cores free and 0 used. The likely cause is the trial credit cap (about $0.412 to $0.43 an hour in all, an inference): a free machine seems to count at list price, about $0.019/h for 1 OCPU/6 GB, and the three stopped nodes leave less room than that. The free micro node was accepted because its list price is $0.",
+      "notes": "Arm: test runs only until the parity test passes (docs/ORACLE.md). The orchestrator is meant to live on this allowance too (docs/ORCHESTRATOR.md), so the role of this node is not decided.",
+      "disk_max_gb": 200,
+      "disk_max_note": "Always Free block storage is 200 GB in total (limit total-free-storage-gb, read on 2026-12-25); more is billed."
+    },
+    {
+      "name": "oci-free-micro",
+      "group": "oracle-free-micro",
+      "provider": "oci",
+      "cluster_file": null,
+      "dashboard_tag": null,
+      "dashboard_note": "Not on the dashboard: status_oci_free_micro.json is published but is not listed in DEFAULT_ORA_LIST in docs/dashboard.html.",
+      "status_feed": "status_oci_free_micro.json",
+      "place": "us-ashburn-1, availability domain 2",
+      "shape": "VM.Standard.E2.1.Micro",
+      "ocpus": 1,
+      "vcpus": 2,
+      "memory_gb": 1,
+      "spot": false,
+      "disk_gb": 50,
+      "hourly_usd": 0,
+      "hourly_basis": "Always Free: no charge within the free allowance",
+      "state": "held",
+      "state_note": "Created 2026-12-25 and running, held: no search runs on it. Booted, reachable over SSH, agent active at repo 4e333c7. Its power-on self-test (fast, t=8..9) passed in 1082 s, about 18 minutes, and its status feed object exists.",
+      "notes": "Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Orchestrator test, 2026-12-25: cluster/orchestrator/setup.sh installed the gcloud and oci CLIs (aws was already there, version 1), and watchdog.py --once --dry-run ran in 0.24 s using 21 MB. Memory peaked at 724 of 952 MB with the node agent running and no swap. No cloud credentials were given, so it never read real node states. The orchestrator service is installed but disabled. First-boot updates held the package lock for over 40 minutes, so installs on this machine are slow.",
+      "proven": true
     },
     {
       "name": "local-pc",
@@ -216,5 +363,22 @@
       "state_note": "Off most of the time. The dashboard shows it only while a run is going.",
       "notes": ""
     }
-  ]
+  ],
+  "preference": {
+    "order": [
+      {
+        "cloud": "oracle",
+        "why": "Its $300 trial credit lasts only 30 days from signup (docs/ORACLE.md), so it runs out soonest. Spend it first."
+      },
+      {
+        "cloud": "google",
+        "why": "Second: its cap is higher than AWS ($300 against $200, docs/BILLED_COST.md)."
+      },
+      {
+        "cloud": "aws",
+        "why": "Third: the lowest cap ($200), but the strongest cluster (three c7i.8xlarge nodes, 96 vCPU in all)."
+      }
+    ],
+    "other_credits": "The end dates of the Google and AWS credits are not recorded here. Check each cloud's billing page and add them."
+  }
 }

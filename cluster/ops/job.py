@@ -10,6 +10,7 @@
                                            a program job: a program from a commit, on one node
   job.py start bench-1                     start a stopped job again, where it was
   job.py start bench-1 --priority 5        change its priority
+  job.py start big-1 --t 14 --disk-gb 400  say roughly how much disk it needs (warns if a node is short)
   job.py stop bench-1                      nodes save their place and move on
   job.py show bench-1
 
@@ -83,7 +84,7 @@ def wanted(a):
     if a.t:
         out['t_min'], out['t_max'] = a.t
     for name in ('queue', 'caps_mode', 'sub_timeout', 'priority', 'kind', 'by',
-                 'searcher', 'verifier', 'survivors', 'per_cell', 'note', 'code', 'workdir'):
+                 'searcher', 'verifier', 'survivors', 'per_cell', 'note', 'code', 'workdir', 'disk_gb'):
         if getattr(a, name) is not None:
             out[name] = getattr(a, name)
     if a.program is not None:
@@ -141,12 +142,30 @@ def start(store, a, now):
         job = store.change(a.id, edit)
         print(f'{a.id}: {job["state"]}, priority {job["priority"]}')
     try:
-        up = [n for n, r in store.nodes().items() if now - r.get('ts', 0) < FRESH_SEC
-              and (not job['nodes'] or n in job['nodes'])]
+        reports = store.nodes()
     except J.S3Transient:
         return
+    up = [n for n, r in reports.items() if now - r.get('ts', 0) < FRESH_SEC
+          and (not job['nodes'] or n in job['nodes'])]
     print(f'nodes that can take it: {", ".join(sorted(up))}' if up else
           'no node that can take it has reported in the last 15 minutes; start one with start.sh')
+    for line in disk_notes(job, reports, now):
+        print(line)
+
+
+def disk_notes(job, reports, now):
+    """Lines about whether the nodes that report have room for the job. Advice only: nothing is refused."""
+    if not job['disk_gb']:
+        return []
+    short, unknown = J.disk_fit(job, reports, now, FRESH_SEC)
+    out = [f'warning: {n} has {free:g} GB free and {job["id"]} needs about {need} GB '
+           f'({job["disk_gb"]} GB estimated, plus {round((J.DISK_HEADROOM - 1) * 100)}% room). '
+           'It will still take the job: make its disk bigger first (docs/JOBS.md, "Disk size").'
+           for n, free, need in short]
+    if unknown:
+        out.append(f'note: {", ".join(unknown)} did not report free disk space (older code), so the estimate '
+                   'was not checked against them')
+    return out
 
 
 def wake_for(store, a):
@@ -164,6 +183,15 @@ def stop(store, a):
                                       f'"start {a.id}" goes on from there' if job['state'] == 'stopped' else ''))
 
 
+def disk_text(job, nodes):
+    """' disk: about 400 GB, measured 310 GB on aws-east1' for the list, or ''."""
+    grew = J.disk_growth(job['id'], nodes)
+    if not job['disk_gb'] and not grew:
+        return ''
+    return ' disk: ' + (f'about {job["disk_gb"]} GB' if job['disk_gb'] else 'no estimate') \
+        + (f', grew {grew[0]:g} GB on {grew[1]}' if grew else '')
+
+
 def listing(jobs, bad, nodes, now, everything=False):
     out = []
     rows = [j for j in sorted(jobs.values(), key=J.order) if everything or j['state'] != 'done']
@@ -179,7 +207,8 @@ def listing(jobs, bad, nodes, now, everything=False):
                        + (f' {len(j["cells"])} cell(s) only' if j['cells'] else '')
                        + (f' on {", ".join(on)}' if on else ' waiting' if state == 'on' else '')
                        + (f' only for {", ".join(j["nodes"])}' if j['nodes'] else '')
-                       + (f' GIVEN UP by {", ".join(gave_up)}' if gave_up else ''))
+                       + (f' GIVEN UP by {", ".join(gave_up)}' if gave_up else '')
+                       + disk_text(j, nodes))
     out += [f'refused  {name}: {why}' for name, why in sorted(bad.items())]
     hidden = sum(j['state'] == 'done' for j in jobs.values())
     if not out:
@@ -191,7 +220,9 @@ def listing(jobs, bad, nodes, now, everything=False):
         age = now - r.get('ts', 0)
         doing = r.get('job') or r.get('state', '?')
         out.append(f'  {name:<16} ' + (doing if age < FRESH_SEC else f'silent (last: {doing})')
-                   + f', {ago(r.get("ts"), now)} ago')
+                   + f', {ago(r.get("ts"), now)} ago'
+                   + (f', disk {r["disk_free_gb"]:g} of {r["disk_total_gb"]:g} GB free'
+                      if r.get('disk_free_gb') is not None and r.get('disk_total_gb') is not None else ''))
         out += [f'    gave up {j}: {why}' for j, why in sorted((r.get('given_up') or {}).items())]
     if not nodes:
         out.append('  none has reported yet')
@@ -236,6 +267,9 @@ def parser():
     p.add_argument('--workdir', help='a program job: the folder in the commit to run it from')
     p.add_argument('--pip', nargs='+', metavar='NAME==VERSION',
                    help='a program job: packages to install for it, every one pinned (no others are pulled in)')
+    p.add_argument('--disk-gb', type=int, metavar='GB',
+                   help='roughly how many GB of disk the job adds on a node (output, checkpoints, scratch). '
+                        'Warns when a reporting node has less free; can be corrected later')
     p.add_argument('--note', help='free text, 200 characters')
     p.add_argument('--wake', type=int, metavar='N', help='then start up to N nodes for it (docs/JOBS.md)')
     p.add_argument('--yes', action='store_true', help='with --wake: do not ask before starting')

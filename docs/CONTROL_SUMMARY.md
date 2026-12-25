@@ -29,7 +29,7 @@ This lists the machines as they were on 2026-12-20.
 - **Nothing is on a timer.**\
   The GCP node keeps billing until someone stops it.\
   Per `AGENTS.md`, show the available resources and costs and let Drew choose before launching or restarting anything.
-- **Retained on AWS:** 4 EBS snapshots (1 in `us-east-1`, 2 in `us-east-2`, 1 in `us-west-2`) pending redeploy of E1/W2.
+- **Retained on AWS:** 7 EBS snapshots on 2026-12-25 (2 in `us-east-1`, 3 in `us-east-2`, 2 in `us-west-2`), plus 1 Google snapshot. The list with what each is for is in `docs/FLEET.md`, "Frozen disks".
 - **Cloud CLIs (in WSL Ubuntu):** `gcloud` (`~/google-cloud-sdk/bin/gcloud`), `aws` (`~/.local/bin/aws`), and `gh` on Windows (`C:\Program Files\GitHub CLI\gh.exe`, signed in as `d-day`).\
   Exact IDs and bucket URIs stay in local `docs/operational_secrets.md` / `docs/CONTROL_HISTORY.md` (gitignored).
 - **Quotas:** AWS Paid Plan (free credits first), 32 Spot vCPUs in us-east-1/us-east-2/us-west-2/eu-north-1, 5 elsewhere; GCP stays at 32 vCPUs (96-vCPU request denied).
@@ -119,7 +119,7 @@ These are problems with running the project from a Windows computer.
 3. **Status feed key names:** Reuse `status_aws.json` for `AWS-e1` and `status_aws_west2.json` for `AWS-w2` so the dashboard quadrants resume seamlessly.
 4. **Never `git reset --hard` on an instance:** Because `q_search_results.jsonl` is git-tracked, a hard reset wipes local progress.\
    Always update scripts with single-file checkout (`git fetch origin main && git checkout origin/main -- muse-resume/pipeline/watch_status.py`).
-5. **Post-redeploy cleanup:** Once replacement instances are verified running and reporting green, delete the 4 retained EBS snapshots (listed in local `docs/operational_secrets.md`) and add the new instance IDs to `cluster/all_shards_watchdog.sh`.
+5. **Post-redeploy cleanup:** Once replacement instances are verified running and reporting green, delete the retained snapshots that `docs/FLEET.md` ("Frozen disks") says are kept until the redeploy; their ids are in the local `docs/disk_ids.local.json` and add the new instance IDs to `cluster/all_shards_watchdog.sh`.
 6. **Prefer the node agent for new nodes:** `cluster/ops/deploy.sh <cluster>` creates a node that installs `cluster/node/` itself, and `stop.sh` / `start.sh` / `update.sh` / `teardown.sh` manage it.\
    Restore the unwind archive into the node's `/var/lib/pisot/data` before its first worker start (the same checkpoint rules apply).
 

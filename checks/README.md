@@ -20,7 +20,7 @@ GitHub Actions runs them on every pull request and every push to `main`, alongsi
 This says what each check looks for, so you know why one failed.
 
 - **Secret scan:** lines added since the base.\
-  It catches cloud keys, tokens, private keys, real-looking EC2 instance IDs, AWS account IDs in ARNs or bucket URLs, literal ntfy topics, and files such as `*.pem` or real `cluster/ops/clusters/*.env`.\
+  It catches cloud keys, tokens, private keys, real-looking EC2 instance IDs, EBS snapshot and volume IDs, Oracle OCIDs, AWS account IDs in ARNs or bucket URLs, literal ntfy topics, and files such as `*.pem` or real `cluster/ops/clusters/*.env`.\
   Placeholders like `i-0123456789abcdef0` pass.
 - **Results ledger guard:** `muse-resume/pipeline/q_search_results.jsonl`.\
   Every line must be exactly as `json.dumps` writes it, with no repeated task.\
@@ -34,6 +34,8 @@ This says what each check looks for, so you know why one failed.
 - **Test descriptions:** `docs/test_notes.json`, by the rules every test run's description must meet (`cluster/run_about.py`): three answers, short sentences, no code words, no text copied from another run.
 - **Fleet list:** `docs/fleet.json`, the list of every node ([FLEET.md](../docs/FLEET.md)).\
   Node counts must match the plan, each cluster example file and the dashboard must match the list, and the small and big Oracle groups cannot both exist.\
+  It also checks each node's disk against its smallest and largest size, and the list of frozen disks (snapshots and the like) by alias: the file may hold no cloud id.\
+  On the laptop it also compares the aliases with the private `docs/disk_ids.local.json`.\
   It never contacts a cloud; `verified_on` older than 30 days only warns.
 - **Docs lint:** Markdown files added or changed since the base.\
   It warns about prose paragraphs over 3 sentences or 50 words.

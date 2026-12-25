@@ -347,6 +347,23 @@ Cloud logs and clocks can be easy to misread.
   B finishes seconds after A (B13 δ0 L8 took 2 s), and a second node cannot speed it up.\
   The wait is the A cell's queue.
 
+## Listing disks
+
+Traps met while listing every disk for `docs/fleet.json`.
+
+- **Oracle resources are not in the root compartment.**\
+  **Symptom:** `oci bv boot-volume list` and `oci compute instance list` return nothing.\
+  **Cause:** the nodes live in the `pisot` compartment, and the tenancy (root) compartment holds none of them.\
+  **Fix:** find it with `oci iam compartment list --compartment-id <tenancy>` and pass its id.
+- **`aws ec2 describe-*` wraps its list in one key** (`Snapshots`, `Volumes`, `Images`).\
+  Unwrap it before you loop, or you iterate over the key name.
+- **A Google Hyperdisk is not counted in the regional disk quotas** (`gcloud compute regions describe` shows `DISKS_TOTAL_GB` usage 0 with a 100 GB Hyperdisk attached).\
+  Those quotas do not show how large a Hyperdisk may be.
+- **Snapshot sizes are the size of the source disk, not what is billed.**\
+  Snapshots are billed on the blocks they hold (`storageBytes` on Google).
+- **Never paste cloud ids into a document.**\
+  Use the alias in `docs/fleet.json` and keep the id in `docs/disk_ids.local.json`; `make check` refuses ids in tracked files.
+
 ## Before destructive cloud actions
 
 Some actions erase a machine's disk for good, so check these first.
