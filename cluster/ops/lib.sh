@@ -20,6 +20,15 @@ SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
 die()  { echo "error: $*" >&2; exit 1; }
 warn() { echo "warning: $*" >&2; }
 say()  { echo "$*"; }
+# Optional JSONL startup trace: off unless PISOT_START_TRACE names a file path.
+_trace_now_ms() { date +%s%3N 2>/dev/null || echo "$(( $(date +%s) * 1000 ))"; }
+_trace_event() {  # _trace_event phase elapsed_ms [detail]
+  [ -n "${PISOT_START_TRACE:-}" ] || return 0
+  local ph="$1" ms="${2:-0}" det="${3:-}"
+  det="${det//\\/}"; det="${det//\"/\'}"
+  printf '{"ts":%s,"cluster":"%s","phase":"%s","elapsed_ms":%s,"detail":"%s"}\n' \
+    "$(date +%s)" "${CLUSTER:-}" "$ph" "$ms" "$det" >> "$PISOT_START_TRACE" 2>/dev/null || true
+}
 
 # Mutating commands go through run(); with --dry-run they are only printed.
 run() {
@@ -338,44 +347,72 @@ unpark_node() {
   [ "$PROVIDER" = local ] && return 0
   local u; u="$(parked_uri)" || return 0
   if [ "$DRY_RUN" = 1 ]; then echo "[dry-run] unpark $CLUSTER: $u"; return 0; fi
+  local _t0; _t0="$(_trace_now_ms)"
   aws s3 rm "$u" --only-show-errors >/dev/null 2>&1 || true
+  _trace_event unpark "$(( $(_trace_now_ms) - _t0 ))"
 }
 
 # ---- waiting ---------------------------------------------------------------
 wait_state() {  # wait_state running 300
   [ "$DRY_RUN" = 1 ] && return 0
-  local want="$1" secs="$2" end=$(( SECONDS + $2 )) st
+  local want="$1" secs="$2" end=$(( SECONDS + $2 )) st _t0 _polls=0
+  _t0="$(_trace_now_ms)"
   while [ "$SECONDS" -lt "$end" ]; do
-    st="$(node_state)"; [ "$st" = "$want" ] && return 0
+    _polls=$((_polls + 1))
+    st="$(node_state)"
+    if [ "$st" = "$want" ]; then
+      _trace_event "wait_state_$want" "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,ok"
+      return 0
+    fi
     sleep "$START_POLL"
   done
+  _trace_event "wait_state_$want" "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,timeout"
   return 1
 }
 wait_ssh() {
   [ "$DRY_RUN" = 1 ] && return 0
-  local end=$(( SECONDS + SSH_WAIT )) rc
+  local end=$(( SECONDS + SSH_WAIT )) _t0 _pt0 _pms _rc _kind _polls=0 _to_ms=$(( (SSH_PROBE_TIMEOUT - 1) * 1000 ))
+  _t0="$(_trace_now_ms)"
   while [ "$SECONDS" -lt "$end" ]; do
+    _polls=$((_polls + 1)); _pt0="$(_trace_now_ms)"
     cache_node_ip
-    SSH_CONNECT_TIMEOUT="$SSH_PROBE_TIMEOUT" node_ssh true >/dev/null 2>&1 && return 0
-    rc=$?
-    [ "$rc" = 255 ] && _CACHED_NODE_IP=""
+    if SSH_CONNECT_TIMEOUT="$SSH_PROBE_TIMEOUT" node_ssh true >/dev/null 2>&1; then
+      _pms=$(( $(_trace_now_ms) - _pt0 ))
+      _trace_event ssh_probe "$_pms" "poll=$_polls,rc=0,ok"
+      _trace_event wait_ssh "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,ok"
+      return 0
+    fi
+    _rc=$?; _pms=$(( $(_trace_now_ms) - _pt0 ))
+    [ "$_rc" = 255 ] && _CACHED_NODE_IP=""
+    if [ "$_pms" -ge "$_to_ms" ] && [ "$_to_ms" -gt 0 ]; then _kind=timeout; elif [ "$_rc" = 255 ]; then _kind=rst_or_no_ip; else _kind=other; fi
+    _trace_event ssh_probe "$_pms" "poll=$_polls,rc=$_rc,$_kind"
     sleep "$START_POLL"
   done
+  _trace_event wait_ssh "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,timeout"
   return 1
 }
 wait_service() {
   [ "$DRY_RUN" = 1 ] && return 0
-  local end=$(( SECONDS + ${1:-900} )) out st n
+  local end=$(( SECONDS + ${1:-900} )) out st n _t0 _polls=0
+  _t0="$(_trace_now_ms)"
   cache_node_ip
   while [ "$SECONDS" -lt "$end" ]; do
+    _polls=$((_polls + 1))
     out="$(node_ssh "$SYSTEMCTL show -p ActiveState -p NRestarts pisot-node" 2>/dev/null)"
     st="$(sed -n 's/^ActiveState=//p' <<<"$out" | head -n 1)"
     n="$(sed -n 's/^NRestarts=//p' <<<"$out" | head -n 1)"
-    case "$st" in active) return 0 ;; failed) return 1 ;; esac
-    [ "${n:-0}" -ge 3 ] 2>/dev/null && { warn "$CLUSTER: the service keeps failing and restarting"; return 1; }
+    case "$st" in
+      active) _trace_event wait_service "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,active"; return 0 ;;
+      failed) _trace_event wait_service "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,failed"; return 1 ;;
+    esac
+    if [ "${n:-0}" -ge 3 ] 2>/dev/null; then
+      _trace_event wait_service "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,restarts=$n"
+      warn "$CLUSTER: the service keeps failing and restarting"; return 1
+    fi
     [ -z "$out" ] && { _CACHED_NODE_IP=""; cache_node_ip; }
     sleep "$START_POLL"
   done
+  _trace_event wait_service "$(( $(_trace_now_ms) - _t0 ))" "polls=$_polls,timeout"
   return 1
 }
 

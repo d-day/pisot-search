@@ -579,4 +579,10 @@ PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-aw
 check "normal node_ssh keeps ConnectTimeout=15"     logged 'ConnectTimeout=15'
 check "IP cache clears on stop/start/terminate"     bash -c "PATH='$T/bin:$PATH' HOME='$T/home' bash -c \". '$T/ops/lib.sh'; load_cluster t-aws; _CACHED_NODE_IP=1.2.3.4; node_stop_cloud; [ -z \\\"\$_CACHED_NODE_IP\\\" ] && _CACHED_NODE_IP=1.2.3.4; node_start; [ -z \\\"\$_CACHED_NODE_IP\\\" ]\""
 
+# --- optional PISOT_START_TRACE JSONL ---
+TRACE="$T/start_trace.jsonl"; rm -f "$TRACE"
+echo stopped > "$T/state"; reset
+PISOT_START_TRACE="$TRACE" ops start.sh t-aws >/dev/null
+check "PISOT_START_TRACE records wait_state, ssh, service" bash -c "grep -q '\"phase\":\"wait_state_running\"' '$TRACE' && grep -q '\"phase\":\"wait_ssh\"' '$TRACE' && grep -q '\"phase\":\"wait_service\"' '$TRACE'"
+
 echo; echo "passed $PASS, failed $FAIL"; [ "$FAIL" = 0 ]

@@ -204,6 +204,7 @@ do_start() {
     > "$LOCAL_DROPIN/test-run.conf"
   systemctl --user daemon-reload
   node_start
+  local _rt0; _rt0="$(_trace_now_ms)"
   end=$(( SECONDS + 900 ))
   until [ -s "$(run_dir "$RUN")/run.json" ]; do
     sleep "$POLL"
@@ -212,6 +213,7 @@ do_start() {
     esac
     [ "$SECONDS" -lt "$end" ] || die "$CLUSTER: the run did not begin in 15 minutes; see $NODE/data/worker.log"
   done
+  _trace_event run_json_ready "$(( $(_trace_now_ms) - _rt0 ))" "run=$RUN"
   say "$CLUSTER: working at $(git -C "$src" rev-parse --short HEAD). Results: $(run_dir "$RUN")"
   say "Follow it: test.sh $CLUSTER wait     Finish: test.sh $CLUSTER end"
 }
@@ -402,11 +404,12 @@ printf '# Written by cluster/ops/test.sh.\n[Service]\nEnvironmentFile=-%s\n' $C_
 systemctl daemon-reload
 systemctl restart --no-block pisot-node
 EOF
-  local end=$(( SECONDS + 900 ))
+  local end=$(( SECONDS + 900 )) _rt0; _rt0="$(_trace_now_ms)"
   until node_ssh "sudo test -s $C_DATA/speculative/$RUN/run.json" 2>/dev/null; do
     [ "$SECONDS" -lt "$end" ] || die "$CLUSTER: the run did not begin in 15 minutes; see $C_DATA/worker.log on the node"
     sleep "$POLL"
   done
+  _trace_event run_json_ready "$(( $(_trace_now_ms) - _rt0 ))" "run=$RUN"
   if [ -n "$WATCH_UNIT" ]; then
     say "$CLUSTER: $RUN is watching; it is on the dashboard as a test box. The node's own budget cap is unchanged."
     say "Follow it: test.sh $CLUSTER wait     Stop watching, program untouched: test.sh $CLUSTER end (the node stays on, held)"

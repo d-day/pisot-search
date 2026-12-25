@@ -37,6 +37,11 @@ if [ ! -e "$PIPE/q_search_checkpoint" ]; then ln -s "$DATA/q_search_checkpoint" 
 mkdir -p "$DATA/q_search_checkpoint" 2>/dev/null || true
 
 log() { echo "[node $NAME] $*"; }
+_now_ms() { date +%s%3N 2>/dev/null || echo "$(( $(date +%s) * 1000 ))"; }
+startup_log() {  # startup_log phase start_ms note
+  local _dt=$(( $(_now_ms) - $2 ))
+  echo "[startup] phase=$1 sec=$(printf '%d.%03d' $((_dt / 1000)) $((_dt % 1000))) note=$3"
+}
 notify() {  # KIND key=value ...: a notice from the catalog in pisot_ntfy.py
   [ -n "${PISOT_NTFY_TOPIC:-}" ] || return 0
   python3 "$PIPE/pisot_ntfy.py" "$@" </dev/null >/dev/null 2>&1 || true
@@ -183,6 +188,15 @@ ALREADY_DONE=0
 
 WORKERS="${PISOT_WORKERS:-$(nproc)}"
 WINDOW="${PISOT_WINDOW:-$((WORKERS + 2))}"
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_WINDOW:-}" ]; then
+  case "$PISOT_TEST_WINDOW" in
+    ''|*[!0-9]*|0) log "bad PISOT_TEST_WINDOW=$PISOT_TEST_WINDOW (expected 1 to 128)"; exit 2 ;;
+  esac
+  if [ "$PISOT_TEST_WINDOW" -gt 128 ]; then
+    log "bad PISOT_TEST_WINDOW=$PISOT_TEST_WINDOW (expected 1 to 128)"; exit 2
+  fi
+  WINDOW="$PISOT_TEST_WINDOW"
+fi
 ARGS=(--t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" --caps-mode "${PISOT_CAPS_MODE:-certified}"
       --workers "$WORKERS" --window "$WINDOW" --sub-timeout "${PISOT_SUB_TIMEOUT:-120}"
       --results-file "$DATA/q_search_results.jsonl")
@@ -226,10 +240,18 @@ export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
 # choose for itself (test.sh --set PISOT_TEST_AWS_LIB=1, or 0). Without the library: as before.
 unset PISOT_AWS_LIB_DIR
 AWS_LIB="${PISOT_AWS_LIB:-0}"; [ "$MODE" = speculative ] && AWS_LIB="${PISOT_TEST_AWS_LIB:-$AWS_LIB}"
+_t_aws="$(_now_ms)"
 if [ "$AWS_LIB" = 1 ]; then
   PISOT_AWS_LIB_DIR="$(python3 "$SRC/cluster/node/aws_lib.py" --root "$DATA/../aws_lib" </dev/null 2>>"$DATA/aws_lib.log")" \
     && export PISOT_AWS_LIB_DIR || unset PISOT_AWS_LIB_DIR
   log "aws library: ${PISOT_AWS_LIB_DIR:-not available, using the aws command (see $DATA/aws_lib.log)}"
+  if [ -n "${PISOT_AWS_LIB_DIR:-}" ]; then
+    [ $(( $(_now_ms) - _t_aws )) -ge 2000 ] && startup_log aws_lib "$_t_aws" installed || startup_log aws_lib "$_t_aws" ready_hit
+  else
+    startup_log aws_lib "$_t_aws" failed
+  fi
+else
+  startup_log aws_lib "$_t_aws" off
 fi
 
 COMMIT=$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null)
@@ -256,7 +278,10 @@ self_test() {
     *) log "bad PISOT_POST_T_MAX=$PISOT_POST_T_MAX (expected 8 to 11)"; exit 2 ;;
   esac
   key="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo noboot)|$COMMIT|$kind|$tmax"
-  [ "$(cat "$DATA/post_passed" 2>/dev/null)" = "$key" ] && return 0
+  if [ "$(cat "$DATA/post_passed" 2>/dev/null)" = "$key" ]; then
+    startup_log self_test "$(_now_ms)" cache_hit
+    return 0
+  fi
   for dir in "$DATA"/speculative/post-*/; do   # keep only failed ones, as evidence
     [ -f "$dir/passed" ] && rm -rf "$dir"
   done
@@ -281,15 +306,16 @@ self_test() {
   elif ! python3 "$SRC/analysis/check_test_run.py" --run-dir "$dir" >"$dir/check.txt" 2>&1; then
     POST_FAIL="$(grep -m1 DIFFERENCE "$dir/check.txt" 2>/dev/null || echo 'the check did not run')"
   fi
-  if [ -n "$POST_FAIL" ]; then log "self-test FAILED: $POST_FAIL (see $dir)"; return 0; fi
+  if [ -n "$POST_FAIL" ]; then log "self-test FAILED: $POST_FAIL (see $dir)"; startup_log self_test "$((t0 * 1000))" failed; return 0; fi
   touch "$dir/passed"; echo "$key" > "$DATA/post_passed"
   log "self-test ($kind) passed in $(( $(date +%s) - t0 )) s"
+  startup_log self_test "$((t0 * 1000))" "ran,$kind"
 }
 if [ -z "${PISOT_POST:-}" ]; then
   PISOT_POST=fast; [ "$MODE" = speculative ] && PISOT_POST=off
 fi
 case "$PISOT_POST" in
-  off|0) ;;
+  off|0) startup_log self_test "$(_now_ms)" off ;;
   *) if [ "$ALREADY_DONE" = 0 ] || [ "${PISOT_HOLD:-0}" = 1 ] || [ -n "$JOBS" ]; then self_test "$PISOT_POST"; fi ;;
 esac
 
@@ -458,21 +484,30 @@ NOTIFY_PID=""
 wait_notify() { [ -n "${NOTIFY_PID:-}" ] && wait "$NOTIFY_PID" 2>/dev/null || true; }
 trap 'wait_notify' EXIT
 startup_notice() {
-  [ -n "${PISOT_NTFY_TOPIC:-}" ] || return 0
+  local _t_ntfy _t_bench _bench_on
+  _bench_on="${PISOT_STARTUP_BENCH:-0}"
+  [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_STARTUP_BENCH:-}" ] && _bench_on="$PISOT_TEST_STARTUP_BENCH"
+  [ -n "${PISOT_NTFY_TOPIC:-}" ] || { startup_log notify_started "$(_now_ms)" off; return 0; }
   local key bench=""
   key="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo noboot)|$SIG"
-  [ "$(cat "$DATA/started_notified" 2>/dev/null)" = "$key" ] && return 0
+  [ "$(cat "$DATA/started_notified" 2>/dev/null)" = "$key" ] && { startup_log notify_started "$(_now_ms)" cached; return 0; }
   echo "$key" > "$DATA/started_notified"
-  if [ "${PISOT_STARTUP_BENCH:-0}" = 1 ] && [ "$(basename "$WORKER")" = worker.py ] && [ -x "$PIPE/enum_q" ]; then
+  _t_bench="$(_now_ms)"
+  if [ "$_bench_on" = 1 ] && [ "$(basename "$WORKER")" = worker.py ] && [ -x "$PIPE/enum_q" ]; then
     # Only the measured speed is reported; the bench's own time and cost guesses
     # assume this node does every cell alone, so they are left out.
     bench=$(timeout 180 python3 -u "$SRC/cluster/startup_bench.py" --workers "$WORKERS" \
       --t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" 2>/dev/null) || bench=failed
+    startup_log startup_bench "$_t_bench" "$([ "$bench" = failed ] && echo failed || echo ran)"
+  else
+    startup_log startup_bench "$_t_bench" off
   fi
+  _t_ntfy="$(_now_ms)"
   notify started commit="$COMMIT" mode="$MODE" tmin="${PISOT_T_MIN:-1}" tmax="${PISOT_T_MAX:-0}" \
     workers="$WORKERS" machine="${PISOT_MACHINE_TYPE:-}" rate="${PISOT_HOURLY_USD:-}" \
     budget="${PISOT_BUDGET_USD:-}" data="$DATA" bench="$bench" &
   NOTIFY_PID=$!
+  startup_log notify_started "$_t_ntfy" queued
 }
 
 if [ -n "$POST_FAIL" ]; then
@@ -523,6 +558,7 @@ fi
 # A check that itself fails lets the run start: the guard must never keep a node idle.
 stray_guard() {
   [ "$MODE" = speculative ] && [ "${PISOT_STRAY_GUARD:-1}" != 0 ] || return 0
+  local _t_sg; _t_sg="$(_now_ms)"
   local out rc waited=0 told=-300 poll="${PISOT_STRAY_POLL:-30}"   # PISOT_STRAY_POLL: for tests
   case "$poll" in ''|*[!0-9]*|0) poll=30 ;; esac
   [ -z "${PISOT_JOB_ID:-}" ] &&
@@ -534,6 +570,7 @@ stray_guard() {
       if [ "$rc" != 0 ]; then log "stray guard: could not check (status $rc); starting anyway"
       elif [ "$waited" -gt 0 ]; then log "stray guard: the other copy of $RUN_ID ended after ${waited}s; starting"
       else log "stray guard: no other copy of $RUN_ID is running"; fi
+      startup_log stray_guard "$_t_sg" "rc=$rc,waited=${waited}s"
       [ -z "${PISOT_JOB_ID:-}" ] && trap - TERM INT USR1
       return 0
     fi
