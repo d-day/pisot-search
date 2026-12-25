@@ -853,6 +853,24 @@ class Nodes(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.results('sent'), 'report.md')))
         self.assertIn('does not copy its results', self.job('results', 'plain').stderr)
 
+    def test_the_copy_has_the_part_of_worker_log_written_while_the_job_ran(self):
+        log = os.path.join(self.t, 'data', 'n1', 'worker.log')
+        os.makedirs(os.path.dirname(log))
+        with open(log, 'w') as f:
+            f.write('LINE FROM AN EARLIER JOB\n')
+        self.ok('start', 'sent', '--t', '9', '--copy-results')
+        self.node()
+        self.until('n1 sent started')
+        with open(log, 'a') as f:
+            f.write('LINE FROM THIS JOB\n')
+        self.write('end.sent', '0')
+        self.state('sent', 'done')
+        with open(os.path.join(self.results('sent'), 'worker_excerpt.log')) as f:
+            text = f.read()
+        self.assertIn('LINE FROM THIS JOB', text)
+        self.assertNotIn('EARLIER JOB', text)
+        self.assertIn('n1 worker.log', text.splitlines()[0])
+
     def test_a_copy_that_fails_does_not_hold_up_the_job(self):
         self.stub_checkers()
         self.ok('start', 'crt', '--certs', '~/certs', '--node', 'n1', *self.ABOUT)
@@ -1147,6 +1165,11 @@ class OneWay(unittest.TestCase):
         for v in ('0', '1'):        # the library on or off for one test run (cluster/node/run.sh)
             lib = J.check(job(settings={'PISOT_TEST_AWS_LIB': v}))
             self.assertEqual(J.job_env({}, 'n1', URI, lib)['PISOT_TEST_AWS_LIB'], v)
+        for name, v in (('PISOT_TEST_PIECE_MIRROR', 'dynamo'), ('PISOT_TEST_PIECE_MIRROR', '0'),
+                        ('PISOT_TEST_PIECE_MIRROR_DRAIN_SEC', '900'), ('PISOT_TEST_PIECE_MIRROR_WRITERS', '16')):
+            with self.subTest(name=name, value=v):      # the piece mirror's settings reach a search job
+                mirror = J.check(job(settings={name: v}))
+                self.assertEqual(J.job_env({}, 'n1', URI, mirror)[name], v)
         chk = dict(survivors='a/s.jsonl', shared=False, t_min=None, t_max=None)
         env = J.job_env({}, 'n1', URI, J.check(job(settings={'PISOT_TEST_WALK_CAP_B': '0'}, workers=6, **chk)))
         self.assertEqual([env[k] for k in ('PISOT_TEST_WALK_CAP_B', 'PISOT_WORKERS', 'PISOT_T_MIN', 'PISOT_T_MAX')],
@@ -1155,6 +1178,9 @@ class OneWay(unittest.TestCase):
                             ('PISOT_TEST_SHARED', '1'), ('PISOT_TEST_OVERLAY', '/etc/pisot/node.env'), ('PATH', 'x'),
                             ('PISOT_TEST_LEASE_TTL', '0'), ('PISOT_TEST_LEASE_TTL', '60 '), ('PISOT_TEST_LEASE_TTL', 60),
                             ('PISOT_TEST_AWS_LIB', '2'), ('PISOT_TEST_AWS_LIB', 1),
+                            ('PISOT_TEST_PIECE_MIRROR', '1'), ('PISOT_TEST_PIECE_MIRROR', 'yes'),
+                            ('PISOT_TEST_PIECE_MIRROR_DRAIN_SEC', '0'), ('PISOT_TEST_PIECE_MIRROR_DRAIN_SEC', '-5'),
+                            ('PISOT_TEST_PIECE_MIRROR_WRITERS', '0'), ('PISOT_TEST_PIECE_MIRROR_WRITERS', '17'),
                             ('PISOT_TEST_BB', 'c')):        # BB belongs to a checker run
             with self.subTest(name=name, value=value), self.assertRaises(J.BadJob):
                 J.check(job(settings={name: value}))

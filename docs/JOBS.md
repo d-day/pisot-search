@@ -85,6 +85,10 @@ python3 cluster/ops/job.py results recheck-1     # copy what the nodes have sent
 * **Where results go:** each node copies its run folder to `<bucket>/queue/test-runs/<id>/results/<node>/`.\
   The commands copy that to `~/pisot-test-runs/<id>/<node>/` (or `$TEST_RUNS_DIR`) and print `report.md`.
 * **What is copied:** everything but code, builds, checkpoints and packages.
+* **The worker's log:** the copy also has `worker_excerpt.log`, the lines `worker.log` gained while this node ran the job (the last 4 MB at most).\
+  `worker.log` itself is shared by every job on the node, so it is not copied whole.\
+  The S3 call counts of a search are in it.\
+  A node that restarts its job loop in the middle of a job starts the excerpt again from that point.
 * **When:** each time the job ends or stops on a node, and before the job is marked done.
 * **For which jobs:** certificate checks, rechecks and watches always, because their results are on one machine's disk.\
   Searches and checker runs send theirs only with `--copy-results`.\
@@ -129,6 +133,9 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_FOREIGN_WAIT` | `--watch-unit` | seconds to wait for it to start |
 | `PISOT_TEST_LEASE_TTL` | searches | seconds a claim lasts without a sign of life |
 | `PISOT_TEST_AWS_LIB` | searches | `1`: queue calls use the pinned library; `0`: the `aws` command |
+| `PISOT_TEST_PIECE_MIRROR` | searches | `dynamo`: copy each piece outcome to DynamoDB; `0`: off |
+| `PISOT_TEST_PIECE_MIRROR_DRAIN_SEC` | searches | seconds the end waits for the mirror's writer, 1 to 7200 |
+| `PISOT_TEST_PIECE_MIRROR_WRITERS` | searches | writer threads for the mirror, 1 to 16 |
 | `PISOT_TEST_BB` | `--survivors` | `python` or `c` |
 | `PISOT_TEST_BB_THREADS` | `--survivors` | threads per survivor |
 | `PISOT_TEST_FIRST_HIT` | `--survivors` | `0` or `1` |

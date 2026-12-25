@@ -61,6 +61,11 @@ SETTINGS = {
     'PISOT_TEST_FOREIGN_WAIT': ('[1-9][0-9]{0,6}', 'watch'),
     'PISOT_TEST_LEASE_TTL': ('[1-9][0-9]{0,5}', 'search'),
     'PISOT_TEST_AWS_LIB': ('[01]', 'search'),
+    # The piece mirror (muse-resume/pipeline/piece_mirror.py). The worker refuses the mirror outside a
+    # shared test run and checks the ranges (drain 1..7200, writers 1..16) before anything starts.
+    'PISOT_TEST_PIECE_MIRROR': ('dynamo|0', 'search'),
+    'PISOT_TEST_PIECE_MIRROR_DRAIN_SEC': ('[1-9][0-9]{0,3}', 'search'),
+    'PISOT_TEST_PIECE_MIRROR_WRITERS': ('[1-9]|1[0-6]', 'search'),
     'PISOT_TEST_BB': ('python|c', 'survivors'),
     'PISOT_TEST_BB_THREADS': ('[1-9][0-9]{0,3}', 'survivors'),
     'PISOT_TEST_FIRST_HIT': ('[01]', 'survivors'),
