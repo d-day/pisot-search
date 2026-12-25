@@ -30,6 +30,7 @@ test-cluster:
 	$(PYTHON) -m unittest cluster.test_aws_lib -v
 	$(PYTHON) -m unittest cluster.test_piece_store -v
 	$(PYTHON) -m unittest cluster.test_piece_store_dynamo -v
+	$(PYTHON) -m unittest cluster.test_work_list -v
 	$(PYTHON) -m unittest cluster.test_audit_cell -v
 	$(PYTHON) -m unittest cluster.test_dynamo_latency -v
 	$(PYTHON) -m unittest cluster.node.test_strays -v
