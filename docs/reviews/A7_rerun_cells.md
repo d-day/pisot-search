@@ -63,3 +63,44 @@ the corrected searcher, is Drew's decision.
 aws-east1, aws-east2 and local-pc are on `main` with the fix built. gcs-cent1 and aws-west2
 take it at their next start; runs in progress on them at the time still used the old
 constant for B, δ=1.
+
+## The job, ready to start
+
+Not started. `AGENTS.md` wants one proposal (live node list with cores and cost per hour,
+time estimate, cost, recommendation) and Drew's go before it runs. The command is fixed
+here so that nothing else has to be decided:
+
+```
+python3 cluster/ops/job.py start phi3-rerun-1 \
+  --cells B13.1.7 B13.1.8 --kind verification --by Drew --node <node> \
+  --what "Search B13 delta=1 L=7 and L=8 again with the corrected Phi3 constant (PR #128). The old constant forced Q(1)=0 on E1 slices 125 and 141-143 without a proof." \
+  --learn "Whether the corrected searcher finds any Q in these two cells. None means the earlier empty result stands; one means the old constant hid it." \
+  --series "Phi3 constant fix recheck"
+```
+
+Pick `<node>` from the nodes with the fix (see the last section) when proposing. A cell the
+proof queue already marks done is not reopened by a verification job; this run is evidence,
+not the record.
+
+## Proposal, shelved (2026-12-23)
+
+Written under `AGENTS.md`; Drew shelved it, so **nothing has been started.** Node data was
+read live at 00:15 UTC on 2026-12-23 and will be out of date when this is picked up: read
+it again first.
+
+| Node | State | Cores | $/h | Spent / cap | Code | Fit |
+|---|---|---|---|---|---|---|
+| aws-west2 | stopped | 32 | 0.60 | 1.89 / 8 (about 10 h left) | old, updates on start | best paid choice |
+| local-pc | stopped | 8 | 0 | free | old, updates on start | free, about 4× slower |
+| gcs-cent1 | running another thread's test | 32 | 0.45 | 3.23 / 8 (about 10 h left) | has the fix | wait for that test |
+| aws-east1 | idle | 32 | 0.475 | 11.02 / 15 (about 8 h left) | has the fix | cap too tight |
+| aws-east2 | running, no status feed, hold flag unchecked | 32 | 0.40 | 12.61 / 15 at last check | has the fix | cap too tight |
+
+**Time:** unmeasured. The neighbouring cell A13 δ=1 L=7 took 1.2×10¹¹ nodes; at 1–5 M
+nodes/s on 32 cores that is 7–33 h per cell, so 14–66 h for both if they are the same size.
+**Cost:** $0.60/h on aws-west2, about $8–40 for the whole job; west2 has about $6 of cap left.
+
+**Recommendation, two legs.** (1) Start the job on aws-west2 and local-pc together
+(`--node aws-west2 --node local-pc`), let it run about 2 h, and read the real nodes/s.
+(2) Propose the rest from that number, adding gcs-cent1 once its test is done and asking
+whether to raise a cap. Starting the nodes is a deploy and needs Drew's approval.

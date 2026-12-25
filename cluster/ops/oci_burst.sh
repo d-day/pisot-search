@@ -138,7 +138,7 @@ show_plan() {
   say "  group       ${BURST_GROUP:-(none: the original ungrouped nodes)}"
   say "  budget      \$$(fnum "$BURST_BUDGET_USD") total${BURST_END_DATE:+, stop by $BURST_END_DATE}"
   say "  market      $([ "$BURST_PREEMPTIBLE" = 1 ] && echo 'preemptible: about half price, DELETED when Oracle reclaims it (work returns to the shared queue)' || echo 'on demand')"
-  say "  disk        ${BURST_BOOT_GB} GB boot volume per node (the work files are small; the default 100 GB is not needed)"
+  say "  disk        ${BURST_BOOT_GB} GB boot volume per node (default for small-disk jobs; large-dataset jobs declare --disk-gb)"
   say ""
   printf '  %-14s %-22s %-3s %-10s %-7s %s\n' node shape AD OCPU/vCPU memory '$/h'
   for i in $(seq 0 $((PLAN_N - 1))); do

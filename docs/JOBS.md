@@ -306,26 +306,37 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
 ## Disk size
 
 A job can outgrow a node's disk, and a full disk loses work.\
-So a job can say roughly how much room it needs, and the nodes record how much it used.\
-Nothing here refuses a job yet: it only warns.
+So a job can say roughly how much room it needs, and nodes skip jobs that do not fit.
 
 * **The estimate:** `--disk-gb N` is the GB the job adds on a node, such as its output, checkpoints and scratch files.\
   It leaves out the system and the code.\
   It can be corrected later with `start <id> --disk-gb N`.\
-  Without it, nobody has said (0).
-* **The warning:** when you start a job, each node that reported lately and could take it is compared with the estimate plus 20% room.\
-  A node with less free space is named.\
-  Nodes on older code do not report disk space; they are named in a note.
+  Without it, nobody has said (`0`), and no node checks disk space for the job.
+* **Enforcement on nodes:** a node skips any job whose estimate plus 20% room exceeds its free disk space, and reports `skipped_disk` so `job.py list` and `job.py wait` say why.\
+  A node resuming a job it already ran credits the GB it already wrote for that job (`jobs_disk_growth.json`), so its own data does not lock it out.\
+  Lowering `--disk-gb` or freeing space lets the node take the job without `--retry`.
+* **Enforcement in `--wake`:** `job.py wake` and `start --wake` skip nodes whose last report shows too little free space (or no disk report at all) for a `--disk-gb` job.\
+  A running node that is too small does not count toward the requested node count.
 * **What nodes record:** every report to the job list has the data disk's total and free GB (free in steps of 5 GB) and, for each recent job, the most the disk grew while that node ran it.\
   The growth is kept on the node's disk (`jobs_disk_growth.json` in its data folder), so a restart keeps it.\
   It is a rough figure: the disk is looked at every 10 seconds, and other files written meanwhile are counted too.
-* **Where you see it:** `job.py list` shows `disk: about 400 GB, grew 310 GB on aws-east1` for a job, and each node's free space.\
+* **Where you see it:** `job.py list` shows `disk: about 400 GB, grew 310 GB on aws-east1` for a job, each node's free space, and any job a node skipped for disk space.\
   Use the grown figure to correct the next estimate.
-* **Sizing a node:** a node's disk is chosen when it is made, from the largest estimate of the jobs it will take, plus the system and room (`AGENTS.md`).\
-  Each node's smallest, current and largest disk are in `docs/FLEET.md`, "Disk sizes".\
-  Making a disk bigger on a cloud machine is a cloud change, so it needs your approval like any other.
-* **Not done yet:** refusing a job on a node that is too small, and `--wake` skipping such a node.\
-  Both wait until the estimates have been compared with what really happened.
+* **Sizing a node:** most jobs only need a small disk, so nodes stay on a small default (`50 GB` on Oracle) unless a job declares a larger `--disk-gb`.\
+  When a larger disk is needed, calculate the size from `--disk-gb` plus the system and room, within the limits in `docs/FLEET.md` ("Disk sizes"), instead of asking the user to pick a size.\
+  Changing a cloud disk size still follows the normal cloud-change approval (`AGENTS.md`).
+
+## Local datasets and node affinity
+
+Some datasets are too large to copy between machines.\
+A job that resumes or reads a large local dataset stays on the node that holds it.
+
+* **Resuming a single-node job:** any `"shared": false` job (`--alone`, `--program`, `--survivors`, `--certs`, `--recheck`, `--watch-unit`) keeps its owner in `claims/<job id>.json`.\
+  `job.py wake` honours that claim and wakes only the owning node, never a cheaper machine that could not take it.
+* **Follow-up jobs (`--same-node-as`):** `job.py start follow-up --same-node-as earlier-job ...` pins a new job to whichever node owns or ran `earlier-job`.\
+  If `earlier-job` already ran on one node, `job.py start` fills `--node` automatically (including for `--certs` and `--recheck`).\
+  If `earlier-job` has not run yet, nodes and `job.py wake` wait until it claims a node, then run the follow-up only there.
+* **What nodes remember:** each node records recent job IDs it has started in `jobs_ran.json` and reports them as `ran_jobs`, so `--same-node-as` also works after shared jobs.
 
 ## What a node does
 

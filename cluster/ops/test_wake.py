@@ -72,6 +72,24 @@ class Judge(unittest.TestCase):
         self.assertEqual(verdict(node('a', feed={'cum_usd': 7.7})), 'skip')              # 95% of $8
         self.assertEqual(verdict(node('a', feed={'cum_usd': 7.5})), 'start')
 
+    def test_disk_gb_skips_short_and_older_nodes_and_credits_resumed_growth(self):
+        big = dict(JOB, disk_gb=200)            # needs 240 GB
+        self.assertEqual(verdict(node('a', report=dict(GOOD_REPORT, disk_free_gb=100)), big), 'skip')
+        self.assertEqual(verdict(node('a', state='running', report=dict(GOOD_REPORT, disk_free_gb=100)), big), 'skip')
+        self.assertEqual(verdict(node('a', report=dict(GOOD_REPORT)), big), 'skip')      # no disk_free_gb
+        self.assertEqual(verdict(node('a', report=dict(GOOD_REPORT, disk_free_gb=240)), big), 'start')
+        resuming = dict(GOOD_REPORT, disk_free_gb=100, disk_job_growth_gb={'cut-1': 150})
+        self.assertEqual(verdict(node('a', report=resuming), big), 'start')
+
+    def test_owner_and_same_node_as_pin_wake_to_that_node(self):
+        self.assertEqual(wake.judge(node('a'), dict(JOB, shared=False), owner='b')[0], 'skip')
+        self.assertEqual(wake.judge(node('b'), dict(JOB, shared=False), owner='b')[0], 'start')
+        self.assertEqual(wake.judge(node('a', state='running'), dict(JOB, shared=False), owner='b')[0], 'skip')
+        aff = dict(JOB, same_node_as='prev-1')
+        self.assertEqual(wake.judge(node('a'), aff, allowed_nodes=[])[0], 'skip')
+        self.assertEqual(wake.judge(node('a'), aff, allowed_nodes=['b'])[0], 'skip')
+        self.assertEqual(wake.judge(node('b'), aff, allowed_nodes=['b'])[0], 'start')
+
 
 class Plan(unittest.TestCase):
     def actions(self, clusters, wanted, job=JOB, **kw):
@@ -110,6 +128,19 @@ class Plan(unittest.TestCase):
         got = wake.plan(JOB, [node('a')], 1, fleet_spent=155.0)
         self.assertEqual(got[0][1], 'start')
         self.assertIn('WARNING', got[0][2])
+
+    def test_running_small_disk_node_does_not_block_waking_a_big_disk_node(self):
+        big = dict(JOB, disk_gb=200)
+        cs = [node('small', state='running', hourly=0.2, report=dict(GOOD_REPORT, disk_free_gb=50)),
+              node('big', state='stopped', hourly=0.6, report=dict(GOOD_REPORT, disk_free_gb=300))]
+        got = self.actions(cs, 1, big)
+        self.assertEqual((got['small'], got['big']), ('skip', 'start'))
+
+    def test_alone_job_with_owner_wakes_only_its_owner_even_if_dearer(self):
+        alone = dict(JOB, shared=False)
+        cs = [node('cheap', hourly=0.2), node('owner', hourly=0.8)]
+        got = {n: a for n, a, _ in wake.plan(alone, cs, 1, owner='owner')}
+        self.assertEqual((got['cheap'], got['owner']), ('skip', 'start'))
 
 
 class Fakes:
@@ -184,6 +215,28 @@ class Run(unittest.TestCase):
     def test_two_runs_choose_the_same_nodes(self):
         f1, f2 = self.fakes(), self.fakes()
         self.assertEqual(self.go(f1, yes=True)[0], self.go(f2, yes=True)[0])
+
+    def test_run_honours_owner_and_same_node_as_from_store(self):
+        class OwnedStore(Store):
+            def owner(self, jid):
+                return 'b' if jid in ('cut-1', 'prev-1') else None
+
+            def job_nodes(self, jid, reports=None):
+                return ['b'] if jid == 'prev-1' else []
+
+        f = self.fakes()
+        lines = []
+        started = wake.run(dict(JOB, shared=False), OwnedStore(), 1, yes=True, say=lines.append,
+                           ops=f.ops, read=f.read, names=['a', 'b'])
+        self.assertEqual(started, ['b'])
+        f2 = self.fakes()
+        started2 = wake.run(dict(JOB, same_node_as='prev-1'), OwnedStore(), 1, yes=True, say=lines.append,
+                            ops=f2.ops, read=f2.read, names=['a', 'b'])
+        self.assertEqual(started2, ['b'])
+        f3 = self.fakes()
+        started3 = wake.run(dict(JOB, same_node_as='unrun-1'), OwnedStore(), 1, yes=True, say=lines.append,
+                            ops=f3.ops, read=f3.read, names=['a', 'b'])
+        self.assertEqual(started3, [])
 
 
 class Commands(unittest.TestCase):
