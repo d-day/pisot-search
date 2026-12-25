@@ -392,7 +392,7 @@ def story():
             raise SystemExit(f'P_{k}: expected one root outside the circle and trace -{k}')
         roots[str(k)] = {'degree': len(coeffs) - 1, 'beta': round(outside[0].real, 9),
                          'inner_max': round(max(abs(z) for z in inside), 6),
-                         'roots': [[round(z.real, 5), round(z.imag, 5)] for z in sorted(zs, key=lambda z: (round(z.real, 9), z.imag))]}
+                         'roots': [[round(z.real, 5) + 0.0, round(z.imag, 5) + 0.0] for z in sorted(zs, key=lambda z: (round(z.real, 9), z.imag))]}
     return {
         'roots': roots,
         'raw': {str(t): v for t, v in sorted(raw.items())},
