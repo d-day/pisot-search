@@ -367,5 +367,4 @@ every prune site of `enum_q.c` and its tests already run as half of every `A1B0`
 selects it, and its own |Q(0)|, |Q(4)| floor (⌊0.5/F0⌋ + 1, capped at 2 in `A1B0`) has never run on proof work.
 Step 3 (test runs on one node, same code): t = 11 L6 separate trees took 2,029 core-s against 2,364 for the
 shared tree (−14%, with 8.5% more nodes); the pure `A1` tree alone took 1,144 core-s with 0 lines, so the premise
-that it is small fails. Numbers: `C6_STEP3.md`. Drew stopped C6 here as a dead end; it is listed in
-`docs/archive/README.md`.
+that it is small fails. Numbers: `C6_STEP3.md`. Drew stopped C6 here as a dead end; the result is kept in `C6_STEP3.md`.
