@@ -9,6 +9,7 @@ Behaviour comes from one config file, `/etc/pisot/node.env`
 | `bootstrap.sh` | One-time idempotent setup of a fresh Ubuntu machine (packages, `pisot` user, build, systemd unit). |
 | `pisot-node.service` | System unit.<br>`ExecStartPre` runs `update.sh`; `ExecStart` runs `run.sh`. |
 | `pisot-node.user.service` | Same, as a user service under `~/.pisot` (no sudo). |
+| `cloud_init_once.sh` | Makes later boots skip cloud-init, on AWS only (see "Faster boots").<br>Called last by `bootstrap.sh`. |
 | `update.sh` | Safe self-update.<br>Holds back an update that would discard in-flight work. |
 | `run.sh` | Starts the worker, status feed and cost guard; forwards stop signals; reports how it ended. |
 | `job_loop.py` | Takes jobs from the shared list when `PISOT_JOBS` is set, and starts `run.sh` for each (`docs/JOBS.md`). |
@@ -25,8 +26,34 @@ Behaviour comes from one config file, `/etc/pisot/node.env`
 | `test_foreign_watch.py` | Tests for the watch-only run, with a fake systemctl and cgroup tree. |
 | `test_jobs.py` | Tests for jobs: the format, the list and nodes taking them. |
 | `test_notices.py` | Tests for the phone notices, the grace period and the budget warnings. |
+| `test_cloud_init_once.py` | Tests for `cloud_init_once.sh` and its call from `bootstrap.sh`. |
 
 Phone notices are listed in `docs/NOTIFICATIONS.md`.
+
+## Faster boots
+
+cloud-init is the cloud's first-boot helper: it sets up SSH keys, the host name, the network file and runs our setup script.\
+After a node's first boot it has nothing left to do, but it still costs about 2.5 s on every start.\
+That figure is inferred from `systemd-analyze blame` on a live AWS node (`cloud-init-local` 2.05 s, `cloud-init` 0.35 s, `cloud-final` 0.26 s, `cloud-config` 0.25 s). It is not measured with this change.
+
+At the end of a successful first-boot setup, `bootstrap.sh` runs `cloud_init_once.sh`.\
+It writes `/etc/cloud/cloud-init.disabled`, the standard Ubuntu marker that makes later boots skip cloud-init.
+
+- **AWS only.** The script checks that the firmware says `Amazon EC2`.\
+  AWS Ubuntu keeps `authorized_keys` and the netplan network file on disk after the first boot.
+- **Google and Oracle machines are left alone.**\
+  We have not checked what they still use cloud-init for on later boots (SSH keys, network, extra NICs).
+- **On by default.** `PISOT_CLOUD_INIT_ONCE=0` in `node.env` (or the environment) keeps cloud-init on.
+- **Undo on a node:** `sudo bash /opt/pisot/src/cluster/node/cloud_init_once.sh --undo`, or `sudo rm /etc/cloud/cloud-init.disabled`.
+- **Look:** `bash /opt/pisot/src/cluster/node/cloud_init_once.sh --status`.
+
+Nodes that already exist are not changed by an update.\
+`update.sh` runs as the `pisot` user, which may only power the machine off (`/etc/sudoers.d/pisot-node`), and we do not widen that.\
+To switch an existing AWS node over, run this once while logged in as its admin user:
+
+```
+sudo bash /opt/pisot/src/cluster/node/cloud_init_once.sh
+```
 
 ## Mode: proof vs speculative
 
