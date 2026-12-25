@@ -180,15 +180,27 @@
   .orch-node-row .svc-tag{white-space:nowrap}
   .orch-nodes{container-type:inline-size}
   /* Widths are for the worst case: name oci-free-a1, tag ORA-SMALL, state "pending · watch-only", CPU "100% of 128c",
-     cost "$12.34/h", spent "$100.00 spent". The grid starts once the card is wide enough to hold them all. */
-  @container (min-width:940px){
-    .orch-node-row{display:grid;gap:0 10px;grid-template-columns:8em 7em 12em minmax(23em,1.2fr) 8em minmax(0,1fr) 6em}
-    .orch-node-row .orch-name{min-width:0}
-    .orch-node-row .svc-tag{justify-self:start}
-    .orch-node-row .orch-facts{display:grid;grid-template-columns:10em 4.5em minmax(0,1fr);gap:0 10px}
+     cost "$12.34/h", spent "$100.00 spent". Two grids, by the card's width:
+     740px and up: six columns, with the parked reason on a second line under the state, facts and spent;
+     940px and up: seven columns, the parked reason in its own column on the same line. */
+  @container (min-width:740px){
+    .orch-node-row{display:grid;gap:0 10px;grid-template-columns:7.5em 7em 11.5em minmax(16em,1fr) 7em 5.5em}
+    .orch-node-row .orch-name{min-width:0;grid-area:1/1}
+    .orch-node-row .svc-tag{justify-self:start;grid-area:1/2}
+    .orch-node-row .orch-state{grid-area:1/3}
+    .orch-node-row .orch-facts{display:grid;grid-template-columns:9.5em 4.5em minmax(0,1fr);gap:0 10px;grid-area:1/4}
     .orch-node-row .orch-facts > :empty,.orch-node-row .orch-spent:empty,.orch-node-row .orch-act:empty{display:block}
-    .orch-node-row .orch-spent{text-align:right}
-    .orch-node-row .orch-act{margin-left:0;justify-self:end}
+    .orch-node-row .orch-spent{text-align:right;grid-area:1/5}
+    .orch-node-row .orch-why{grid-area:2/3/3/6}
+    .orch-node-row .orch-why:empty{display:none}
+    .orch-node-row .orch-act{margin-left:0;justify-self:end;grid-area:1/6}
+  }
+  @container (min-width:940px){
+    .orch-node-row{grid-template-columns:8em 7em 12em minmax(23em,1.2fr) 8em minmax(0,1fr) 6em}
+    .orch-node-row .orch-facts{grid-template-columns:10em 4.5em minmax(0,1fr)}
+    .orch-node-row .orch-why{grid-area:1/6}
+    .orch-node-row .orch-why:empty{display:block}
+    .orch-node-row .orch-act{grid-area:1/7}
   }
   .svc-card.flash{box-shadow:0 0 0 2px #38bdf8,0 0 18px rgba(56,189,248,.45);transition:box-shadow .2s}
   .pill.flash{outline:2px solid var(--text);outline-offset:1px}
