@@ -7,17 +7,24 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 usage() { sed -n '2,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
+finish_unpark() { [ -z "${UNPARK_PID:-}" ] || { wait "$UNPARK_PID" 2>/dev/null; UNPARK_PID=""; }; }
+
 do_start() {
   local st t0=""; st="$(node_state)"
-  [ "$st" = none ] || unpark_node   # wanted on again: the watchdog may restart it after a preemption
+  # Wanted on again: remove the parked marker (else the watchdog may restart it after a preemption).
+  # It runs beside the cloud start, not before it, and is always waited for (finish_unpark) before
+  # this script reports anything. unpark_node never fails (see lib.sh), so there is no error to lose.
+  UNPARK_PID=""; trap finish_unpark EXIT
+  [ "$st" = none ] || { unpark_node & UNPARK_PID=$!; }
   case "$st" in
     none)    die "$CLUSTER: no node found (deploy it first: deploy.sh $CLUSTER)" ;;
-    running) say "$CLUSTER: already running"; return 0 ;;
+    running) finish_unpark; say "$CLUSTER: already running"; return 0 ;;
     pending) say "$CLUSTER: already starting" ;;
     stopping) say "$CLUSTER: still stopping; waiting"; wait_state stopped 300 || die "$CLUSTER: did not reach stopped"; t0="$(date -u +%s)"; node_start ;;
     stopped) say "$CLUSTER: starting"; t0="$(date -u +%s)"; node_start ;;
     *) die "$CLUSTER: unexpected state '$st'" ;;
   esac
+  finish_unpark
   [ "$NO_WAIT" = 1 ] && return 0
   # START_WAIT=node: trust the node's own "up" signal for this boot instead of SSH. Only when
   # this script issued the start (t0 set); a node found already starting may carry an older signal.

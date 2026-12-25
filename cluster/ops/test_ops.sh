@@ -16,11 +16,13 @@ echo "aws \$*" >> "$LOG"
 st() { cat "$T/state"; }
 case "\$*" in
   *"s3 cp - "*) cat > "$T/parked_body" ;;
+  *"s3 rm "*"/parked/"*) [ -f "$T/rm_slow" ] && /bin/sleep 1; [ -f "$T/rm_fail" ] && exit 1; echo done > "$T/rm_done" ;;
   *"s3 cp s3://"*"/up/"*) cat "$T/up_body" 2>/dev/null || exit 1 ;;
   *"get-parameter"*) echo ami-test ;;
   *"describe-spot-price-history"*) echo "0.40 us-east-1a" ;;
   *"run-instances"*) echo running > "$T/state"; echo i-test ;;
-  *"start-instances"*) n=\$(cat "$T/spot_fails" 2>/dev/null || echo 0)
+  *"start-instances"*) [ -f "$T/rm_done" ] || echo overlap > "$T/start_before_rm_done"
+     n=\$(cat "$T/spot_fails" 2>/dev/null || echo 0)
      if [ "\$n" -gt 0 ]; then echo \$((n-1)) > "$T/spot_fails"
        echo "An error occurred (IncorrectSpotRequestState) when calling the StartInstances operation" >&2; exit 254; fi
      echo running > "$T/state" ;;
@@ -504,7 +506,22 @@ reset; ops stop.sh t-aws >/dev/null
 check "stop on a stopped node parks it too"         logged 'parked/t-aws.json'
 reset; ops start.sh t-aws >/dev/null
 check "start removes the parked marker"             logged 'aws s3 rm s3://bucket/parked/t-aws.json'
-check "unpark comes before the start"               bash -c "[ \$(grep -n 'parked/t-aws' '$LOG' | head -1 | cut -d: -f1) -lt \$(grep -n start-instances '$LOG' | cut -d: -f1) ]"
+# The unpark now runs beside the cloud start (it used to come first). The rule: both happen, the
+# unpark is launched no later than the start, and start.sh waits for both before it reports.
+check "unpark and start both happen"                bash -c "grep -q 'parked/t-aws' '$LOG' && grep -q start-instances '$LOG'"
+check "unpark is launched no later than the start"  bash -c "[ \$(grep -n 'parked/t-aws' '$LOG' | head -1 | cut -d: -f1) -le \$(grep -n start-instances '$LOG' | cut -d: -f1) ]"
+rm -f "$T/rm_done" "$T/start_before_rm_done"; : > "$T/rm_slow"
+echo stopped > "$T/state"; reset; out="$(ops start.sh t-aws --no-wait)"
+check "a slow unpark does not hold the start back"  test -f "$T/start_before_rm_done"
+check "start.sh waits for the unpark before it ends" test -f "$T/rm_done"
+check "start still says it is starting"             grep -q 't-aws: starting' <<<"$out"
+rm -f "$T/rm_done" "$T/start_before_rm_done"; echo running > "$T/state"; reset; out="$(ops start.sh t-aws)"
+check "already running: waits for the unpark too"   bash -c "test -f '$T/rm_done' && grep -q 'already running' <<<'$out'"
+rm -f "$T/rm_slow" "$T/rm_done"; : > "$T/rm_fail"; echo stopped > "$T/state"; reset; out="$(ops start.sh t-aws --no-wait)"
+check "a failed unpark is as quiet as before"       bash -c "grep -q 't-aws: starting' <<<'$out' && grep -q start-instances '$LOG'"
+rm -f "$T/rm_fail"
+echo stopped > "$T/state"; reset; out="$(ops start.sh t-aws --dry-run)"
+check "dry-run still shows the unpark"              grep -q '\[dry-run\] unpark t-aws' <<<"$out"
 reset; ops stop.sh t-aws --dry-run >/dev/null
 check "dry-run stop writes no marker"               not_logged 's3 cp -'
 echo running > "$T/state"; reset; out="$(ops stop.sh t-gcp)"
