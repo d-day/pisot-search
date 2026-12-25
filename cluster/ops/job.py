@@ -16,7 +16,9 @@
                                            show a program the harness did not start
   job.py start bench-1                     start a stopped job again, where it was
   job.py start bench-1 --priority 5        change its priority
-  job.py start big-1 --t 14 --disk-gb 400  say roughly how much disk it needs (warns if a node is short)
+  job.py start big-1 --t 14 --disk-gb 400  say roughly how much disk it needs (short nodes skip it)
+  job.py start follow-1 --same-node-as big-1 ...
+                                           run on the node that ran big-1 (keeps local data there)
   job.py stop bench-1                      nodes save their place and move on
   job.py show bench-1
   job.py wait recheck-1                    progress until it is over, then its results and report
@@ -46,7 +48,8 @@ FRESH_SEC = 900     # nodes report every 5 minutes
 # Settings of a job. Changing them halfway would mix two kinds of work in one run.
 FIXED = ('t_min', 't_max', 'proof', 'queue', 'caps_mode', 'sub_timeout', 'shared',
          'kind', 'by', 'searcher', 'verifier', 'survivors', 'per_cell', 'enum_q', 'cells',
-         'program', 'code', 'workdir', 'pip', 'certs', 'recheck', 'watch', 'watch_log', 'workers', 'settings')
+         'program', 'code', 'workdir', 'pip', 'same_node_as', 'certs', 'recheck', 'watch', 'watch_log',
+         'workers', 'settings')
 
 
 def jobs_uri(arg):
@@ -102,7 +105,7 @@ def wanted(a):
         out['t_min'], out['t_max'] = a.t
     for name in ('queue', 'caps_mode', 'sub_timeout', 'priority', 'kind', 'by',
                  'searcher', 'verifier', 'survivors', 'per_cell', 'note', 'code', 'workdir', 'disk_gb',
-                 'certs', 'recheck', 'watch', 'watch_log', 'workers', 'budget_usd'):
+                 'same_node_as', 'certs', 'recheck', 'watch', 'watch_log', 'workers', 'budget_usd'):
         if getattr(a, name) is not None:
             out[name] = getattr(a, name)
     if a.program is not None:
@@ -141,6 +144,22 @@ def start(store, a, now):
             sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9, --t 12-13 or --cells B13.1.7, '
                      'which program to run: --program and --code, what to check: --survivors, --certs or --recheck, '
                      'or what to watch: --watch-unit')
+        if want.get('same_node_as'):
+            ref_id = want['same_node_as']
+            if store.get(ref_id) is None:
+                sys.exit(f'error: no job {ref_id} in the job list')
+            ref_nodes = store.job_nodes(ref_id)
+            if ref_nodes:
+                if 'nodes' in want:
+                    overlap = sorted(set(want['nodes']) & set(ref_nodes))
+                    if not overlap:
+                        sys.exit(f'error: --node {", ".join(want["nodes"])} does not match where '
+                                 f'{ref_id} ran ({", ".join(ref_nodes)})')
+                    want['nodes'] = overlap
+                else:
+                    want['nodes'] = ref_nodes
+            elif any(k in want for k in J.ON_ONE_MACHINE):
+                sys.exit(f'error: {ref_id} has not run on any node yet, so its files are not on a machine yet')
         job = J.check(dict(want, id=a.id, created_ts=now, started_ts=now, about={}))
         if not job['proof']:
             others = [(k, j['about']) for k, j in store.jobs()[0].items() if j['about']]
@@ -172,8 +191,9 @@ def start(store, a, now):
         reports = store.nodes()
     except J.S3Transient:
         return
+    short_nodes = {n for n, _, _ in J.disk_fit(job, reports, now, FRESH_SEC)[0]}
     up = [n for n, r in reports.items() if now - r.get('ts', 0) < FRESH_SEC
-          and (not job['nodes'] or n in job['nodes'])]
+          and (not job['nodes'] or n in job['nodes']) and n not in short_nodes]
     print(f'nodes that can take it: {", ".join(sorted(up))}' if up else
           'no node that can take it has reported in the last 15 minutes; start one with start.sh')
     for line in disk_notes(job, reports, now):
@@ -181,13 +201,13 @@ def start(store, a, now):
 
 
 def disk_notes(job, reports, now):
-    """Lines about whether the nodes that report have room for the job. Advice only: nothing is refused."""
+    """Lines about whether the nodes that report have room for the job."""
     if not job['disk_gb']:
         return []
     short, unknown = J.disk_fit(job, reports, now, FRESH_SEC)
     out = [f'warning: {n} has {free:g} GB free and {job["id"]} needs about {need} GB '
            f'({job["disk_gb"]} GB estimated, plus {round((J.DISK_HEADROOM - 1) * 100)}% room). '
-           'It will still take the job: make its disk bigger first (docs/JOBS.md, "Disk size").'
+           'It will skip the job until it has room (or --disk-gb is lowered; docs/JOBS.md, "Disk size").'
            for n, free, need in short]
     if unknown:
         out.append(f'note: {", ".join(unknown)} did not report free disk space (older code), so the estimate '
@@ -324,11 +344,15 @@ def wait(store, a, sleep=time.sleep, clock=time.time):
                      and (not job['nodes'] or n in job['nodes'])}
             gave_up, nobody_left = who_gave_up(store, job, nodes, now)
             on = []
+            short = []
             for n, r in sorted(fresh.items()):
                 if r.get('job') == a.id:
                     p = r.get('progress')
                     on.append(n + (f' {p[0]}/{p[1]}' if p and p[1] else ''))
-            line = f'{job["state"]}: ' + (', '.join(on) or 'no node is working on it')
+                elif (r.get('skipped_disk') or {}).get(a.id):
+                    short.append(f'{n}: {r["skipped_disk"][a.id]}')
+            idle_msg = 'no node is working on it' + (f' (too little disk on {"; ".join(short)})' if short else '')
+            line = f'{job["state"]}: ' + (', '.join(on) or idle_msg)
             # A node reports its next step only after it has copied its results.
             over = (job['state'] != 'on' and not on) or (nobody_left and not on)
         if line != last:
@@ -375,6 +399,7 @@ def listing(jobs, bad, nodes, now, everything=False):
                        + (f' {len(j["cells"])} cell(s) only' if j['cells'] else '')
                        + (f' on {", ".join(on)}' if on else ' waiting' if state == 'on' else '')
                        + (f' only for {", ".join(j["nodes"])}' if j['nodes'] else '')
+                       + (f' same node as {j["same_node_as"]}' if j.get('same_node_as') else '')
                        + (f' GIVEN UP by {", ".join(gave_up)}' if gave_up else '')
                        + (f' at most ${j["budget_usd"]:g} a node' if j['budget_usd'] else '')
                        + disk_text(j, nodes))
@@ -393,6 +418,8 @@ def listing(jobs, bad, nodes, now, everything=False):
                    + (f', disk {r["disk_free_gb"]:g} of {r["disk_total_gb"]:g} GB free'
                       if r.get('disk_free_gb') is not None and r.get('disk_total_gb') is not None else ''))
         out += [f'    gave up {j}: {why}' for j, why in sorted((r.get('given_up') or {}).items())]
+        out += [f'    skipped {j}: too little disk ({why})'
+                for j, why in sorted((r.get('skipped_disk') or {}).items())]
         out += [f'    cannot read job {j}: {why}' for j, why in sorted((r.get('refused') or {}).items()) if j not in bad]
         out += [f'    could not copy the results of {j} to S3; they are on the node'
                 for j in sorted(r.get('not_copied') or [])]
@@ -441,7 +468,9 @@ def parser():
                    help='a program job: packages to install for it, every one pinned (no others are pulled in)')
     p.add_argument('--disk-gb', type=int, metavar='GB',
                    help='roughly how many GB of disk the job adds on a node (output, checkpoints, scratch). '
-                        'Warns when a reporting node has less free; can be corrected later')
+                        'Nodes with less free space (plus 20% room) skip it; can be corrected later')
+    p.add_argument('--same-node-as', metavar='JOB_ID',
+                   help='run on the node that ran JOB_ID, so large local data does not have to be transferred')
     p.add_argument('--certs', metavar='DIR', help='check a folder of certificates on the node (absolute or ~/...) '
                    'with the Rust checker; needs --node')
     p.add_argument('--recheck', metavar='FOLDER', help='check saved certificates again with the exact checker: '

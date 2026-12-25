@@ -50,6 +50,7 @@ NOT_COPIED = ('code/*', 'bin/*', 'ckpt/*', 'pylib/*', 'out/*', '*.tmp')
 GB = 1 << 30
 DISK_SAMPLE_SEC = 10        # how often the data disk is looked at, so a short peak is not missed
 DISK_KEEP = 30              # growth is remembered for this many jobs
+RAN_KEEP = 100              # recent job ids run on this node, for --same-node-as affinity
 
 
 def _int_or(text, default):
@@ -129,6 +130,14 @@ class Loop:
                 self.disk_growth = {str(k): float(v) for k, v in json.load(f).items()}
         except (OSError, ValueError, AttributeError, TypeError):
             self.disk_growth = {}                   # job id -> most GB the disk grew while it ran here
+        self.ran_path = os.path.join(data, 'jobs_ran.json')
+        try:
+            with open(self.ran_path) as f:
+                raw_ran = json.load(f)
+            self.ran_jobs = [str(k) for k in raw_ran] if isinstance(raw_ran, list) else []
+        except (OSError, ValueError, AttributeError, TypeError):
+            self.ran_jobs = []                      # job ids this node has started (newest last)
+        self.skipped_disk = {}                      # active job id -> why it did not fit on this disk
         self.rate = hourly_usd(env)
         self.spent_at = None                        # clock time up to which the job is paid for
         self.spent_path = os.path.join(data, 'jobs_spent.json')
@@ -194,9 +203,26 @@ class Loop:
         if watched != self.watched:
             self.watched = watched
             self.save(self.watched_path, watched)
+        for jid in list(self.skipped_disk):
+            if self.jobs.get(jid, {}).get('state') != 'on':
+                del self.skipped_disk[jid]
+
+    def disk_short_reason(self, job):
+        """Plain-English reason this node does not have enough free disk for `job`, or None."""
+        if not job.get('disk_gb'):
+            return None
+        self.look_at_disk()
+        if self.disk_total is None:
+            return None
+        free = max(0.0, self.disk_total - self.disk_used)
+        grown = self.disk_growth.get(job['id'], 0.0)
+        fits, need = J.disk_ok(job, free, grown)
+        if fits:
+            return None
+        return f'{int(free)} GB free, needs {need} GB ({job["disk_gb"]} GB + room)'
 
     def open_to_me(self, job):
-        """May this node take the job now? Reads S3 only for owned or held jobs."""
+        """May this node take the job now? Reads S3 only for owned, affine or held jobs."""
         jid = job['id']
         if job['state'] != 'on' or (job['nodes'] and self.node not in job['nodes']):
             return False
@@ -204,6 +230,21 @@ class Loop:
             return False
         if self.clock() < self.not_before.get(jid, 0.0):
             return False
+        ref = job.get('same_node_as')
+        if ref:
+            owner = self.store.owner(ref)
+            if owner is not None:
+                if owner != self.node:
+                    return False
+            elif ref not in self.ran_jobs and ref not in self.disk_growth:
+                return False
+        short = self.disk_short_reason(job)
+        if short:
+            if self.skipped_disk.get(jid) != short:
+                log(f'{jid}: skipping; {short}')
+                self.skipped_disk[jid] = short
+            return False
+        self.skipped_disk.pop(jid, None)
         if not job['shared']:
             return self.store.owner(jid) in (None, self.node)
         if jid in self.held:
@@ -238,6 +279,10 @@ class Loop:
             why = f'its budget of ${self.job["budget_usd"]:g} is spent on this node'
             self.give_up(self.job, why)
             return why
+        short = self.disk_short_reason(self.job)
+        if short:
+            self.skipped_disk[self.job['id']] = short
+            return f'too little disk ({short})'
         other = self.best(above=self.job['priority'])
         return f'{other["id"]} is more important' if other else None
 
@@ -346,6 +391,13 @@ class Loop:
                     if self.rate else f'{job["id"]}: this machine has no price in its settings, so '
                     f'the budget of ${job["budget_usd"]:g} cannot be kept here')
         self.job, self.asked, self.passed_on = job, False, False
+        if job is not None:
+            jid = job['id']
+            if jid in self.ran_jobs:
+                self.ran_jobs.remove(jid)
+            self.ran_jobs.append(jid)
+            del self.ran_jobs[:-RAN_KEEP]
+            self.save(self.ran_path, self.ran_jobs)
         self.spent_at = self.clock()
         self.disk_base = None
         self.look_at_disk(force=True)           # the disk as the job finds it
@@ -511,6 +563,13 @@ class Loop:
             what['refused'] = {k: str(v)[:200] for k, v in sorted(self.bad.items())[:20]}
         if self.not_copied:
             what['not_copied'] = sorted(self.not_copied)
+        if self.skipped_disk:
+            what['skipped_disk'] = {k: v for k, v in sorted(self.skipped_disk.items())
+                                    if self.jobs.get(k, {}).get('state') == 'on'}
+            if not what['skipped_disk']:
+                del what['skipped_disk']
+        if self.ran_jobs:
+            what['ran_jobs'] = list(self.ran_jobs)
         if self.job and not self.job['proof']:
             what['progress'] = run_progress(self.run_dir(self.job))
         what.update(self.disk_fields())
