@@ -96,7 +96,13 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
 * **The bar's line:** only what needs a look: nodes up (`1/6 up`), parked nodes, alerts, a watchdog that is not running, and a feed that has gone old.\
   The orchestrator's own name, shape and last check are in the bar's tooltip and at the top of the Nodes list.\
   Spend is not repeated there: the cost card above the provider boxes has it.
+* **Heartbeat:** the ring beats whenever a source that drives the system publishes something newer than it has shown.\
+  The sources are every node feed and the orchestrator's file, which counts as live for 5 of its own check intervals.\
+  The number beside it is the age of the newest beat from any of them.
 * **Provider dots:** the status pills, one per provider switched on (see Pills above).
+* **Pulsing dots:** a live dot pulses like the ring, once for each publish of its own feed.\
+  That covers the corner dot on each provider pill, each node chip in a provider box and the orchestrator bar's dot.\
+  A stale or offline dot stays still. `analysis/test_dashboard_beats.py` checks it.
 * **Nodes:** opens a list under the header with one row per node the orchestrator lists.\
   A row shows the node's state and, from its own feed when it has one, its CPU, cost per hour and current task, then why it is parked.\
   A stopped, parked node with a cluster file gets a button that copies its `start.sh` command.

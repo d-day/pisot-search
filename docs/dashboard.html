@@ -52,6 +52,11 @@
   .dot.live { background: var(--green); box-shadow: 0 0 8px var(--green); }
   .dot.stale { background: var(--amber); }
   .dot.err { background: var(--red); }
+  /* A live dot pulses like the heartbeat ring each time its own feed publishes (beatPhase in the script).
+     --beat-delay carries on an animation that a redraw restarted part-way through. */
+  .dot.live.beat:after { content: ''; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid var(--green);
+    pointer-events: none; animation: pingRing .9s ease-out var(--beat-delay, 0s) both; }
+  #orchState .dot { position: relative; }
 
   .kpis {
     display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 12px;
@@ -411,7 +416,7 @@
   .ping-ring.beat{opacity:1}
   .ping-ring.beat:after{content:'';position:absolute;inset:-2px;border-radius:50%;border:2px solid #2ee6a8;animation:pingRing .9s ease-out}
   @keyframes pingRing{0%{transform:scale(.6);opacity:1}100%{transform:scale(1.9);opacity:0}}
-  @media(prefers-reduced-motion:reduce){.work-fill{transition:none}.ping-ring.beat:after{animation:none}}
+  @media(prefers-reduced-motion:reduce){.work-fill{transition:none}.ping-ring.beat:after,.dot.live.beat:after{animation:none}}
 </style>
 </head>
 <body>
@@ -1065,6 +1070,9 @@ const LIVE_SEC_FIXED = params.get('liveSec') != null
 const MISSED_PUBLISHES = 5;
 function liveSecFor(d) {
   if (LIVE_SEC_FIXED != null) return LIVE_SEC_FIXED;
+  // The orchestrator's file has no publish cadence, only how often its watchdog checks (the bar's own rule).
+  if (d && d.publish_interval_sec == null && d.check_interval_sec != null)
+    return MISSED_PUBLISHES * Math.max(30, Number(d.check_interval_sec) || 120);
   if (!d || d.publish_interval_sec == null) return 150;
   const cadence = Math.max(Number(d.publish_interval_sec) || 0,
                            Number(d.publish_period_sec) || 0);
@@ -1087,6 +1095,25 @@ function liveUntilMs(d) {
 }
 function isLive(d) {
   return !!d && Date.now() <= liveUntilMs(d);
+}
+// How far into its pulse a dot is: milliseconds since this feed's newest publish was first seen, while the
+// pulse still shows, else null (feed not live, or the pulse is over). Each key is one feed. The page redraws
+// about once a second, so a pulse can span redraws: callers pass the phase on as a negative animation delay.
+const BEAT_MS = 900;
+const dotBeats = {};
+function beatPhase(key, d) {
+  if (!isLive(d)) return null;
+  const ms = feedMs(d);
+  if (!ms) return null;
+  const s = dotBeats[key] || (dotBeats[key] = { ms: 0, at: 0 });
+  if (ms > s.ms) { s.ms = ms; s.at = Date.now(); }
+  const ago = Date.now() - s.at;
+  return ago < BEAT_MS ? ago : null;
+}
+// The classes and style for a dot in markup written as a string (the dot's own colour class is passed in).
+function dotAttrs(cls, key, d) {
+  const ph = cls === 'live' ? beatPhase(key, d) : null;
+  return ph == null ? `class="dot ${cls}"` : `class="dot ${cls} beat" style="--beat-delay:-${ph}ms"`;
 }
 // The local feed while a run is going on that PC, else null: not when it is off,
 // and not once its test run was stopped or its finished row has been cleared.
@@ -1188,6 +1215,7 @@ function runningText(svc, d) {
 function nodePill(svc, name, d, node = '') {
   const live = isLive(d);
   const cls = live ? 'live' : '';
+  const ph = live ? beatPhase(node || svc + name, d) : null;
   const cpu = (live && d.cpu_pct != null) ? ` ${d.cpu_pct.toFixed(0)}%` : '';
   const vc = d ? `${d.vcpus || '?'}c` : 'off';
   const pct = cpu ? Math.max(0, Math.min(100, d.cpu_pct)).toFixed(0) : 0;
@@ -1195,7 +1223,7 @@ function nodePill(svc, name, d, node = '') {
   const fill = `background-image:linear-gradient(90deg,rgba(${rgb},0.38) ${pct}%,transparent ${pct}%);`;
   const age = feedAgeSec(d) != null ? Math.round(feedAgeSec(d)) : null;
   const tip = `${name}: ${live ? 'live' : d ? 'stale' : 'offline'}${age != null ? ` · feed ${age}s old` : ''}${cpu ? ` · CPU${cpu}` : ''}`;
-  return `<span class="pill ${svc}"${node ? ` data-node="${node}"` : ''} title="${tip}" style="padding:2px 7px;font-size:0.68rem;${fill}"><span class="dot ${cls}" style="width:6px;height:6px;"></span>${name} ${vc}${cpu}</span>`;
+  return `<span class="pill ${svc}"${node ? ` data-node="${node}"` : ''} title="${tip}" style="padding:2px 7px;font-size:0.68rem;${fill}"><span class="dot ${cls}${ph == null ? '' : ' beat'}" style="width:6px;height:6px;position:relative;${ph == null ? '' : `--beat-delay:-${ph}ms;`}"></span>${name} ${vc}${cpu}</span>`;
 }
 
 // A stopped node's feed keeps its last history forever. Once it is no longer
@@ -1357,6 +1385,12 @@ function renderServiceCard(prefix, d) {
   const live = isLive(d);
   card.classList.toggle('offline', !live);
   dot.className = 'dot ' + (live ? 'live' : 'stale');
+  const ph = live ? beatPhase(p, d) : null;
+  if (ph != null) {  // restart the pulse at the phase it has reached, as a new element would
+    void dot.offsetWidth;
+    dot.classList.add('beat');
+    dot.style.setProperty('--beat-delay', `-${ph}ms`);
+  }
   stEl.textContent = live ? `${label}: LIVE · ${ageSec}s` : `${label}: STALE · ${fmtDur(ageSec)}`;
   document.getElementById('pill' + prefix).title =
     `${label}: ${live ? 'live' : 'stale'} · feed ${fmtDur(ageSec)} old · ${runningText(p, d)}`;
@@ -1882,7 +1916,8 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
 
   const svcs = [gcp, aws, ora, local].filter(Boolean);
   const liveSvcs = svcs.filter(isLive);
-  beatHeartbeat(svcs);
+  // Anything that drives the whole system beats the heartbeat: the nodes' feeds and the orchestrator's file.
+  beatHeartbeat([...svcs, orch].filter(Boolean));
 
   const totNps = liveSvcs.reduce((s, d) => s + (d.current_nps || 0), 0);
   const totActNodes = liveSvcs.reduce((s, d) => s + (d.active_nodes || 0), 0);
@@ -3364,7 +3399,7 @@ function renderOrch(o, nodeFeeds) {
   const ago = ts => ts ? fmtDur(Math.max(0, nowS - ts)) + ' ago' : '—';
   const wdState = wd.state || 'unknown';
   const parts = [
-    `<span class="dot ${fresh ? 'live' : 'stale'}"></span> <b>${up.length}/${nodes.length} up</b>`,
+    `<span ${dotAttrs(fresh ? 'live' : 'stale', 'orch', o)}></span> <b>${up.length}/${nodes.length} up</b>`,
   ];
   if (parked.length) parts.push(`<span class="orch-hold" title="${orchEsc(parked.map(n => `${n.name}: ${n.hold}`).join('\n'))}">${parked.length} parked</span>`);
   if (wdState !== 'running') parts.push(`<span class="orch-alert" title="The watchdog is not running, so nothing restarts preempted nodes">watchdog ${orchEsc(wdState)}</span>`);
