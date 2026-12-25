@@ -22,8 +22,8 @@ const assert = require('assert');
 let NOW = 1_800_000_000_000;
 const realDate = Date;
 Date = class extends realDate { static now() { return NOW; } };
-const feedMs = d => d.updated_ms;
-const isLive = () => true;
+let feedMs = d => d.updated_ms;
+let isLive = () => true;
 let lastBeatTs = 0;
 const age = { textContent: '—' };
 const ring = { classList: { remove() {}, add() {} }, offsetWidth: 1 };
@@ -66,6 +66,49 @@ for (let i = 0; i < 31; i++) { NOW += 1000; tt += 1000; beatHeartbeat([publish(t
 NOW += 100; tickHeartbeatAge();
 assert.strictEqual(age.textContent, '0.3s', age.textContent);
 console.log('[ok] the skew is forgotten once the clock is right');
+
+// The orchestrator's status file beats the heartbeat too: with every node stopped it is the only publisher.
+// It publishes once a check_interval_sec (a whole second stamp, no updated_ms).
+const real = (() => { const LIVE_SEC_FIXED = null, MISSED_PUBLISHES = 5; __LIVE__; return { feedMs, isLive }; })();
+isLive = real.isLive;   // the page's own liveness rules, from here on
+feedMs = real.feedMs;
+beatHeartbeat.lags = []; lastBeatTs = 0;
+NOW = 1_800_000_300_000;
+const orch = ago => ({ updated_ts: Math.floor(NOW / 1000) - ago, check_interval_sec: 120 });
+assert.strictEqual(orchAsFeed(null), null);
+assert.strictEqual(orchAsFeed({}), null, 'an empty status has no publish time');
+assert.strictEqual(beatHeartbeat([null, orchAsFeed(orch(10))]), true, 'a fresh orchestrator publish beats');
+assert.strictEqual(beatHeartbeat([null, orchAsFeed(orch(10))]), false, 'the same publish does not beat twice');
+NOW += 120_000;
+assert.strictEqual(beatHeartbeat([orchAsFeed(orch(0))]), true, 'the next check beats again');
+// A feed older than 5 missed checks is stale: no beat (the orchestrator bar's own fresh window).
+NOW += 1_000_000;
+assert.strictEqual(beatHeartbeat([orchAsFeed(orch(700))]), false, 'a stalled watchdog does not beat');
+console.log('[ok] the orchestrator beats the heartbeat when no node publishes');
+
+// A node that publishes after the orchestrator wins, and the orchestrator's older stamp does not pull it back.
+beatHeartbeat.lags = []; lastBeatTs = 0;
+NOW = 1_800_000_400_000;
+assert.strictEqual(beatHeartbeat([publish(NOW - 500), orchAsFeed(orch(30))]), true);
+assert.strictEqual(age.textContent, '0.5s', age.textContent);
+console.log('[ok] a newer node publish still sets the age');
+
+// The orchestrator's dot pings once per new publish, and only while the feed is fresh.
+let lastOrchBeatTs = 0;
+const makeDot = () => { const c = new Set(); return { classList: { add: x => c.add(x), remove: x => c.delete(x), has: x => c.has(x) }, offsetWidth: 1 }; };
+const barOf = dot => ({ querySelector: sel => sel === '.dot' ? dot : null });
+let dot = makeDot();
+assert.strictEqual(pingOrchDot(barOf(dot), { updated_ts: 100 }, true), true);
+assert.ok(dot.classList.has('beat'), 'the dot rings on a new publish');
+dot.classList.remove('beat');
+assert.strictEqual(pingOrchDot(barOf(dot), { updated_ts: 100 }, true), false, 'a re-render of the same publish stays quiet');
+assert.ok(!dot.classList.has('beat'));
+assert.strictEqual(pingOrchDot(barOf(dot), { updated_ts: 220 }, true), true, 'the next publish rings again');
+dot.classList.remove('beat');
+assert.strictEqual(pingOrchDot(barOf(dot), { updated_ts: 340 }, false), false, 'a stale feed does not ring');
+assert.ok(!dot.classList.has('beat'));
+assert.strictEqual(pingOrchDot(barOf(dot), null, true), false);
+console.log('[ok] the orchestrator dot pings once per fresh publish');
 """
 
 
@@ -75,8 +118,16 @@ def test_heartbeat_js():
         return
     tick = re.search(r'^function tickHeartbeatAge\(.*?^\}\n', HTML, re.S | re.M)
     beat = re.search(r'^function beatHeartbeat\(.*?^\}\n', HTML, re.S | re.M)
-    assert tick and beat, 'heartbeat functions not found in dashboard.html'
-    js = JS_TEST.replace('__BEAT__', tick.group(0) + beat.group(0))
+    orch = re.search(r'^function orchAsFeed\(.*?^\}\n', HTML, re.S | re.M)
+    ping = re.search(r'^function pingOrchDot\(.*?^\}\n', HTML, re.S | re.M)
+    assert tick and beat and orch and ping, 'heartbeat functions not found in dashboard.html'
+    assert 'beatHeartbeat([...svcs, orchAsFeed(orch)])' in HTML, 'renderAll must pass the orchestrator to the heartbeat'
+    assert 'pingOrchDot(st, o, fresh)' in HTML, 'renderOrch must ping the orchestrator dot'
+    assert '.orch-bar .dot.beat:after' in HTML, 'the orchestrator dot needs its ring style'
+    live = ''.join(re.search(r'^function %s\(.*?^\}\n' % name, HTML, re.S | re.M).group(0)
+                   for name in ('liveSecFor', 'feedMs', 'liveUntilMs', 'isLive'))
+    js = JS_TEST.replace('__BEAT__', tick.group(0) + beat.group(0) + orch.group(0) + ping.group(0))
+    js = js.replace('__LIVE__', live)
     with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as f:
         f.write(js)
         path = f.name

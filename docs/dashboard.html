@@ -116,7 +116,10 @@
   .top-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%}
   .orch-bar{flex:1 1 260px;min-width:0;padding:5px 8px 5px 10px;margin-bottom:0;border-radius:10px;border-left:3px solid #64748b;font-size:0.74rem;color:var(--muted);font-variant-numeric:tabular-nums}
   .orch-bar .orch-row{gap:4px 8px}
-  .orch-bar .dot{display:inline-block;vertical-align:middle}
+  .orch-bar .dot{display:inline-block;vertical-align:middle;position:relative}
+  /* The orchestrator's dot gives the heartbeat's ping when the watchdog publishes a new status. */
+  .orch-bar .dot.beat:after{content:'';position:absolute;inset:-2px;border-radius:50%;border:2px solid var(--green);animation:pingRing .9s ease-out}
+  @media(prefers-reduced-motion:reduce){.orch-bar .dot.beat:after{animation:none}}
   .orch-bar.live{border-left-color:var(--green)}.orch-bar.stale{border-left-color:var(--amber)}.orch-bar.alert{border-left-color:var(--red)}
   .orch-bar b{color:var(--text);font-weight:600}.orch-bar .orch-tag{font-weight:700;letter-spacing:.05em;color:var(--text);font-size:0.68rem}
   .orch-bar .orch-hold{color:var(--amber)}.orch-bar .orch-alert{color:var(--red)}
@@ -426,7 +429,7 @@
         <button id="btnBench" class="tab-btn" onclick="setView('bench')">Bench &amp; ETA</button>
         <a class="tab-btn" href="exclusion_library.html" title="Every exclusion, work in progress and tree cut, on one map">Exclusions ↗</a>
       </div>
-      <span class="heartbeat-wrap" title="Last publish age · ring beats on each fresh feed publish"><span id="heartbeat" class="ping-ring" role="img" aria-label="feed heartbeat"></span><span id="heartbeat-age" class="heartbeat-age">—</span></span>
+      <span class="heartbeat-wrap" title="Last publish age (any node or the orchestrator) · ring beats on each fresh publish"><span id="heartbeat" class="ping-ring" role="img" aria-label="feed heartbeat"></span><span id="heartbeat-age" class="heartbeat-age">—</span></span>
       <!-- Orchestrator: the always-on machine that watches the nodes (status_orchestrator.json).
            One short line (nodes up, parked, alerts), a dot per provider feed, and the Nodes list. -->
       <section id="orchBar" class="card orch-bar" title="Orchestrator: the always-on machine that runs the watchdog">
@@ -1527,6 +1530,12 @@ function tickHeartbeatAge() {
     ? `${Math.max(0, (Date.now() - lastBeatTs - skew) / 1000).toFixed(1)}s`
     : '—';
 }
+// The orchestrator's status file is a publish like a node's, only slower (every check_interval_sec). Given
+// its cadence it is live for 5 missed checks, the same window the orchestrator bar calls fresh, so a fleet
+// with every node stopped still beats whenever the watchdog publishes.
+function orchAsFeed(o) {
+  return o && o.updated_ts ? { updated_ts: o.updated_ts, publish_interval_sec: Number(o.check_interval_sec) || 120 } : null;
+}
 function beatHeartbeat(svcs) {
   // Millisecond publish time when the feed has it: at a 1s cadence two
   // publishes can share an updated_ts second.
@@ -1860,7 +1869,7 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
 
   const svcs = [gcp, aws, ora, local].filter(Boolean);
   const liveSvcs = svcs.filter(isLive);
-  beatHeartbeat(svcs);
+  beatHeartbeat([...svcs, orchAsFeed(orch)]);
 
   const totNps = liveSvcs.reduce((s, d) => s + (d.current_nps || 0), 0);
   const totActNodes = liveSvcs.reduce((s, d) => s + (d.active_nodes || 0), 0);
@@ -3306,6 +3315,16 @@ function orchNodeRow(n, d) {
 // Who the orchestrator is, its watchdog and its last check head the Nodes list and the bar's tooltip.
 // Spend is not repeated here: the Total Billed Cost card above has it.
 let lastNodeFeeds = {};
+let lastOrchBeatTs = 0;
+// Ping the orchestrator's dot once per new publish, only while the feed is fresh (the heartbeat ring's rule).
+function pingOrchDot(st, o, fresh) {
+  if (!o || !o.updated_ts || o.updated_ts <= lastOrchBeatTs) return false;
+  lastOrchBeatTs = o.updated_ts;
+  const dotEl = st.querySelector('.dot');
+  if (!dotEl || !fresh) return false;
+  dotEl.classList.remove('beat'); void dotEl.offsetWidth; dotEl.classList.add('beat');
+  return true;
+}
 function renderOrch(o, nodeFeeds) {
   const bar = document.getElementById('orchBar'), st = document.getElementById('orchState');
   if (!bar || !st) return;
@@ -3350,6 +3369,7 @@ function renderOrch(o, nodeFeeds) {
   if (!fresh) parts.push(`<span class="orch-hold">feed ${age != null ? fmtDur(age) : '?'} old</span>`);
   const line = parts.join(' · ');
   if (st.innerHTML !== line) st.innerHTML = line;
+  pingOrchDot(st, o, fresh);
   const who = `Orchestrator ${o.host || '?'}${o.shape ? ` (${o.shape})` : ''} · watchdog ${wdState} · last check ${ago(wd.last_check_ts)}`;
   bar.title = [who, ...nodes.map(n => `${n.name} (${n.provider || '?'}): ${n.state || '?'}${n.hold ? ' · parked: ' + n.hold : ''}`)].join('\n');
   if (nodesBox) {
