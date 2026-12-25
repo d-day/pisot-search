@@ -1327,15 +1327,58 @@ class DiskSize(unittest.TestCase):
         self.assertEqual(J.disk_fit(J.check(job(disk_gb=100)), {'x': {'ts': 1000, 'disk_total_gb': 130,
                                                                    'disk_free_gb': 120}}, 1100), ([], []))
 
-    def test_the_command_warns_but_refuses_nothing(self):
+    def test_the_command_warns_that_short_nodes_will_skip_it(self):
         nodes = {'small': {'ts': 1000, 'disk_total_gb': 100, 'disk_free_gb': 95}, 'old': {'ts': 1000}}
         lines = cli.disk_notes(J.check(job('big-1', disk_gb=100)), nodes, 1100)
         self.assertEqual(len(lines), 2)
         self.assertIn('small has 95 GB free', lines[0])
         self.assertIn('needs about 120 GB', lines[0])
-        self.assertIn('still take the job', lines[0])
+        self.assertIn('skip the job', lines[0])
         self.assertIn('old did not report', lines[1])
         self.assertEqual(cli.disk_notes(J.check(job()), nodes, 1100), [])
+
+    def test_resuming_node_credits_its_own_growth(self):
+        nodes = {'n1': {'ts': 1000, 'disk_total_gb': 500, 'disk_free_gb': 190,
+                        'disk_job_growth_gb': {'big-1': 310}}}
+        j = J.check(job('big-1', disk_gb=400))
+        self.assertEqual(J.disk_fit(j, nodes, 1100), ([], []))
+        self.assertEqual(J.disk_fit(J.check(job('other', disk_gb=400)), nodes, 1100)[0], [('n1', 190, 480)])
+
+    def test_the_loop_skips_jobs_that_do_not_fit_and_credits_resumed_growth(self):
+        free = [100 * job_loop.GB]
+        real = shutil.disk_usage
+        shutil.disk_usage = lambda p: shutil._ntuple_diskusage(500 * job_loop.GB, 500 * job_loop.GB - free[0], free[0])
+        self.addCleanup(setattr, shutil, 'disk_usage', real)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        now = [1000.0]
+        j_big = job('big', disk_gb=200)
+        j_small = job('small', disk_gb=50)
+        x = job_loop.Loop(Rules.Store([j_big, j_small]), 'n1', {}, d, d, clock=lambda: now[0])
+        x.refresh()
+        self.assertEqual(x.best()['id'], 'small')           # big needs 240 GB; only 100 GB free
+        self.assertIn('big', x.skipped_disk)
+        sent = []
+        x.store.report = lambda node, what: sent.append(what) or True
+        x.report()
+        self.assertIn('big', sent[-1]['skipped_disk'])
+        # Resuming node already wrote 150 GB for `big`: 100 free + 150 grown >= 240 -> allowed.
+        x.disk_growth['big'] = 150.0
+        self.assertEqual(x.best()['id'], 'big')
+        self.assertNotIn('big', x.skipped_disk)
+        # If disk_gb is raised while running so it no longer fits, reason_to_leave drains it.
+        x.job = x.jobs['big']
+        x.jobs['big'] = J.check(job('big', disk_gb=400))
+        self.assertIn('too little disk', x.reason_to_leave())
+
+    def test_list_and_wait_show_skipped_disk_diagnostics(self):
+        nodes = {'n1': {'ts': 9990, 'state': 'idle', 'disk_total_gb': 100, 'disk_free_gb': 80,
+                        'skipped_disk': {'big': '80 GB free, needs 480 GB (400 GB + room)'}}}
+        text = cli.listing({'big': J.check(job('big', disk_gb=400))}, {}, nodes, 10000)
+        self.assertIn('skipped big: too little disk (80 GB free, needs 480 GB', text)
+        w = OneWay()
+        self.assertEqual(w.follow(J.check(job('big', disk_gb=400)), nodes, looks=2), 'still waiting')
+        self.assertIn('too little disk on n1: 80 GB free, needs 480 GB', w.said)
 
     def test_the_start_command_takes_the_estimate(self):
         a = cli.parser().parse_args(['start', 'x', '--t', '9', '--disk-gb', '300'])
@@ -1396,6 +1439,96 @@ class DiskSize(unittest.TestCase):
         self.addCleanup(setattr, shutil, 'disk_usage', real)
         x.look_at_disk(force=True)
         self.assertEqual(x.disk_fields(), {})
+
+
+class LocalDataAffinity(unittest.TestCase):
+    """A follow-up job with --same-node-as stays on the machine where the earlier job's data lives."""
+
+    def test_same_node_as_format_and_storage(self):
+        self.assertEqual(J.check(job())['same_node_as'], '')
+        self.assertNotIn('same_node_as', J.stored(J.check(job())))
+        g = J.check(job('b', same_node_as='a'))
+        self.assertEqual(g['same_node_as'], 'a')
+        self.assertEqual(J.stored(g)['same_node_as'], 'a')
+        for bad in ('b', '../a', 'a b', 123):
+            with self.subTest(bad), self.assertRaises(J.BadJob):
+                J.check(job('b', same_node_as=bad))
+        self.assertIn('same_node_as', cli.FIXED)
+
+    def test_loop_enforces_same_node_as_from_owner_or_ran_jobs(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        store = Rules.Store([job('a', shared=False), job('b', same_node_as='a')])
+        n1 = job_loop.Loop(store, 'n1', {}, d, d)
+        n2 = job_loop.Loop(store, 'n2', {}, d, d)
+        n1.refresh()
+        n2.refresh()
+        # Before `a` has run anywhere, neither node takes `b`.
+        self.assertFalse(n1.open_to_me(n1.jobs['b']))
+        self.assertFalse(n2.open_to_me(n2.jobs['b']))
+        # Once `n1` owns `a`, only `n1` takes `b`.
+        store.owners['a'] = 'n1'
+        self.assertTrue(n1.open_to_me(n1.jobs['b']))
+        self.assertFalse(n2.open_to_me(n2.jobs['b']))
+        # For a shared earlier job (no owner), ran_jobs on the node decides.
+        store.owners.clear()
+        n2.ran_jobs.append('a')
+        self.assertFalse(n1.open_to_me(n1.jobs['b']))
+        self.assertTrue(n2.open_to_me(n2.jobs['b']))
+
+    def test_job_start_resolves_same_node_as_and_checks_conflicts(self):
+        class MemStore:
+            def __init__(self):
+                self.specs = {'build-1': J.check(job('build-1', shared=False))}
+                self.owners = {'build-1': 'aws-east1'}
+                self.reps = {'aws-east1': {'ts': 9000, 'ran_jobs': ['build-1']},
+                             'aws-east2': {'ts': 9000}}
+
+            def get(self, jid):
+                return self.specs.get(jid)
+
+            def jobs(self):
+                return dict(self.specs), {}
+
+            def add(self, j):
+                self.specs[j['id']] = j
+                return True
+
+            def owner(self, jid):
+                return self.owners.get(jid)
+
+            def nodes(self):
+                return dict(self.reps)
+
+            def job_nodes(self, jid, reports=None):
+                return J.JobStore.job_nodes(self, jid, reports=reports)
+
+        about = ['--what', 'Saved certificate files from build-1 are checked again on the same machine.',
+                 '--learn', 'Whether the follow-up job lands on the node that holds the dataset.',
+                 '--series', 'This test stands alone and has no follow-up.']
+        st = MemStore()
+        # --certs needs one node: --same-node-as resolves it automatically from build-1's owner.
+        a = cli.parser().parse_args(['start', 'chk-1', '--certs', '/var/lib/pisot/data/out',
+                                     '--same-node-as', 'build-1', *about])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cli.start(st, a, 9100)
+        self.assertEqual(st.specs['chk-1']['nodes'], ['aws-east1'])
+        self.assertEqual(st.specs['chk-1']['same_node_as'], 'build-1')
+        # Conflicting --node is refused.
+        bad = cli.parser().parse_args(['start', 'chk-2', '--t', '9', '--same-node-as', 'build-1',
+                                       '--node', 'aws-east2', *about])
+        with self.assertRaises(SystemExit) as cm:
+            cli.start(st, bad, 9100)
+        self.assertIn('does not match where build-1 ran', str(cm.exception))
+        # Missing referenced job is refused.
+        miss = cli.parser().parse_args(['start', 'chk-3', '--t', '9', '--same-node-as', 'no-such', *about])
+        with self.assertRaises(SystemExit) as cm:
+            cli.start(st, miss, 9100)
+        self.assertIn('no job no-such', str(cm.exception))
+        # Listing shows the affinity.
+        text = cli.listing(st.specs, {}, st.reps, 9100)
+        self.assertIn('same node as build-1', text)
 
 
 if __name__ == '__main__':
