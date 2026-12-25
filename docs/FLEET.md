@@ -1,0 +1,120 @@
+<!-- Generated from docs/fleet.json by `python3 checks/check_fleet.py --write`. Do not edit by hand. -->
+
+# Fleet
+
+This page lists every machine the search can use, and which ones can exist together.
+It is the one place that says how many nodes each cloud has.
+
+Last looked at the clouds: `2026-12-24`.
+The state column is what a person saw on that day, not a live feed.
+
+## The plan
+
+These counts are what the fleet is meant to be.
+`make check` fails if the nodes below, the cluster files or the dashboard disagree with them.
+
+| Group | Nodes | Name in `fleet.json` |
+|---|---|---|
+| Google cluster | 1 | `gcp` |
+| AWS cluster | 3 | `aws` |
+| Oracle, small group | 3 | `oracle-small` |
+| Oracle, big group | 1 | `oracle-big` |
+| Oracle, Always Free Arm | 1 | `oracle-free` |
+| Local | 1 | `local` |
+
+Active Oracle group: `small`.
+
+## Google
+
+
+| Node | Shape | Place | Size | Dashboard | Cost | State |
+|---|---|---|---|---|---|---|
+| `gcs-cent1` | `c4-highcpu-32` | us-central1-a | 32 vCPU | `GCP` | $0.45/h | stopped |
+
+* **`gcs-cent1`:** Google reports this as TERMINATED, which is its word for stopped. The machine and its disk still exist. Has no S3 access yet, so it takes a fixed slice (PISOT_SHARD) instead of the shared queue.
+
+
+## AWS
+
+
+| Node | Shape | Place | Size | Dashboard | Cost | State |
+|---|---|---|---|---|---|---|
+| `aws-east1` | `c7i.8xlarge` | us-east-1 | 32 vCPU | `AWS-E1` | $0.63/h | stopped |
+| `aws-east2` | `c7i.8xlarge` | us-east-2 | 32 vCPU | `AWS-E2` | $0.39/h | stopped |
+| `aws-west2` | `c7i.8xlarge` | us-west-2 | 32 vCPU | `AWS-W2` | $0.52/h | stopped |
+
+* **`aws-east1`:** A Spot instance that exists and is stopped.
+
+* **`aws-east2`:** A Spot instance that exists and is stopped.
+
+* **`aws-west2`:** A Spot instance that exists and is stopped.
+
+
+## Oracle small group
+
+The small group and the big group are mutually exclusive.
+The trial credit fits one group at a time, because a stopped node still holds its share. Switch by deleting one group, then creating the other (docs/ORACLE.md, Small group and big node).
+
+| Node | Shape | Place | Size | Dashboard | Cost | State |
+|---|---|---|---|---|---|---|
+| `oci-e5-ad1` | `VM.Standard.E5.Flex` | us-ashburn-1, availability domain 1 | 4 OCPU, 8 vCPU, 8 GB | `ORA-E5` | $0.136/h | stopped |
+| `oci-e3-ad1` | `VM.Standard.E3.Flex` | us-ashburn-1, availability domain 1 | 4 OCPU, 8 vCPU | `ORA-E3` | n/a | absent |
+| `oci-s3-ad1` | `VM.Standard3.Flex` | us-ashburn-1, availability domain 1 | 3 OCPU, 6 vCPU, 6 GB | `ORA-S3` | $0.129/h | stopped |
+
+* **`oci-e5-ad1`:** A stopped node still holds its share of the trial credit. Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held.
+
+* **`oci-e3-ad1`:** Oracle answered out of host capacity in availability domain 1 on 2026-12-24. Other domains were not tried. The third node of the small group. Until it exists, the small group has two nodes, not three.
+
+* **`oci-s3-ad1`:** A stopped node still holds its share of the trial credit. Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held.
+
+
+## Oracle big group
+
+One node, as much compute as the allowance fits. It cannot exist while the small group does.
+
+| Node | Shape | Place | Size | Dashboard | Cost | State |
+|---|---|---|---|---|---|---|
+| `oci-big-1` | `VM.Standard.E5.Flex` | us-ashburn-1 | 12 OCPU, 24 vCPU, 24 GB | `ORA-BIG` | $0.408/h | terminated |
+
+* **`oci-big-1`:** Deleted. 12 OCPU is the most the trial account accepted for E5. Made by cluster/ops/oci_burst.sh with BURST_GROUP=big. Cannot exist while the small group does.
+
+
+## Oracle Always Free Arm
+
+Always Free allowance: 2 OCPU and 12 GB of A1 in total.
+docs/ORACLE.md. Oracle may now publish 4 OCPU and 24 GB; that was not verified, so the smaller figure is the limit here.
+
+| Node | Shape | Place | Size | Dashboard | Cost | State |
+|---|---|---|---|---|---|---|
+| `oci-free-a1` | `VM.Standard.A1.Flex` | us-ashburn-1 | 2 OCPU, 2 vCPU, 12 GB | none | $0.04/h | planned |
+
+* **`oci-free-a1`:** Not created. The A1 quota shows 41 cores free and 0 used in each availability domain on 2026-12-24. Arm: test runs only until the parity test passes (docs/ORACLE.md). The orchestrator is meant to live on this allowance too (docs/ORCHESTRATOR.md), so the role of this node is not decided. Not on the dashboard yet. Its feed, status_oci_free_a1.json, is not in DEFAULT_ORA_LIST in docs/dashboard.html.
+
+
+## Local
+
+
+| Node | Shape | Place | Size | Dashboard | Cost | State |
+|---|---|---|---|---|---|---|
+| `local-pc` | `local` | the laptop, under WSL | 2 workers | `LOCAL` | $0 | stopped |
+
+* **`local-pc`:** Off most of the time. The dashboard shows it only while a run is going.
+
+
+## Templates
+
+Example cluster files that are not nodes.
+
+* `oci-prod`: Example cluster file for one Oracle x86 node. It is a starting point, not a node in the fleet.
+
+## How this is kept right
+
+Change `docs/fleet.json` in the same pull request that deploys, resizes or deletes a node.
+Then run `python3 checks/check_fleet.py --write` and commit `docs/FLEET.md`.
+
+* **Counts:** `plan` must equal the nodes listed.
+* **Cluster files:** each `cluster/ops/clusters/*.env.example` is a node or a template, and its shape, place, disk, workers and cost match.
+* **Dashboard:** each tag and status feed in `docs/dashboard.html` is a node here, and the other way round.
+* **Exclusive groups:** the small and big Oracle groups cannot both exist.
+* **Free Arm:** the A1 nodes together stay inside the free allowance.
+* **Not checked:** the live clouds. This file is only as new as `verified_on`; it warns after 30 days.

@@ -1,6 +1,6 @@
 # Repository checks
 
-Five checks that turn rules in [AGENTS.md](../AGENTS.md) into automated tests.\
+Six checks that turn rules in [AGENTS.md](../AGENTS.md) into automated tests.\
 They use only the Python standard library and git.
 
 | Check | Command | On failure |
@@ -9,9 +9,10 @@ They use only the Python standard library and git.
 | **Results ledger guard** | `make check-results` | Fails the build |
 | **Survivor check** | `make check-survivors` | Fails the build |
 | **Test descriptions** | `make check-test-notes` | Fails the build |
+| **Fleet list** | `make check-fleet` | Fails the build |
 | **Docs lint** | `make check-docs` | Warns only |
 
-Run all five with `make check`.\
+Run all six with `make check`.\
 GitHub Actions runs them on every pull request and every push to `main`, alongside `make test`.
 
 ## What each one checks
@@ -31,6 +32,9 @@ This says what each check looks for, so you know why one failed.
   Repeated survivors are only noted.\
   It does not show that the search found every candidate, and it does not redo the LLL step.
 - **Test descriptions:** `docs/test_notes.json`, by the rules every test run's description must meet (`cluster/run_about.py`): three answers, short sentences, no code words, no text copied from another run.
+- **Fleet list:** `docs/fleet.json`, the list of every node ([FLEET.md](../docs/FLEET.md)).\
+  Node counts must match the plan, each cluster example file and the dashboard must match the list, and the small and big Oracle groups cannot both exist.\
+  It never contacts a cloud; `verified_on` older than 30 days only warns.
 - **Docs lint:** Markdown files added or changed since the base.\
   It warns about prose paragraphs over 3 sentences or 50 words.
 
