@@ -8,7 +8,7 @@ An exclusion is a proof, or a claim, that a block of the search holds no Pisot p
 The search then need not look there.
 
 The interactive version is [exclusion_library.html](exclusion_library.html), the "exclusion explorer".\
-The dashboard links to it twice: `Exclusions ↗` in the header next to `Bench & ETA`, and `Exclusion explorer ↗` above the heat map.\
+The dashboard links to it twice: `Exclusions ↗` in the header next to `Bench & ETA`, and `Exclusion explorer ↗` at the top right of the heat map.\
 Open it from a checkout in any browser.
 
 ## The map, from blank to today
