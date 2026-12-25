@@ -668,7 +668,7 @@ check "stale and other-node pushes are ignored"      bash -c "! grep -q 'commit 
 check "then the S3 poll answers (stream had ended)"  grep -q 't-push: working (node signal via s3: commit fresh77' <<<"$out"
 rm -f "$T/push_body" "$T/up_body"; : > "$T/push_hang"
 echo stopped > "$T/state"; reset; out="$(START_WAIT=node START_PUSH=1 START_PUSH_HEAD=1 START_NODE_WAIT=3 ops start.sh t-push)"
-check "no push: S3 poll joins after the head start"  logged 'aws s3 cp s3://bucket/up/t-push.json -'
+check "no push: S3 poll joins after the head start"  logged 'aws s3 cp s3://bucket/queue/up/t-push.json -'
 check "no push, no S3: falls back to ssh"            bash -c "grep -q '^ssh ' '$LOG' && grep -q 'no fresh up signal' <<<'$out'"
 check "the curl stream is killed on exit"            bash -c "! kill -0 \$(cat '$T/curl.pid') 2>/dev/null"
 rm -f "$T/push_hang"; up_json bootfresh1234 "$(( $(now_s) + 3 ))" fresh77
