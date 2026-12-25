@@ -110,7 +110,7 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
   * **Layout:** the rows share one grid, so each column is only as wide as its widest entry.
   * **Narrow card:** the cells wrap instead of lining up in columns.
   * **Buttons:** there are none in the rows.
-* **Refresh:** fetches `status_orchestrator.json` again at once.
+* **No refresh button:** the bar redraws with the rest of the page each time it polls. `Nodes` is its only button; `analysis/test_dashboard_orchbar.py` checks that.
 
 ## Node activity sparkline
 
