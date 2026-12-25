@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -136,7 +137,7 @@ def _gather_one(name, reports, ops, read):
     num = lambda x: float(x) if x.replace('.', '', 1).isdigit() else 0.0
     c = {'name': name, 'provider': provider, 'wake': wake, 'node': node, 'budget': num(budget),
          'hourly': num(hourly), 'state': (state[0] if state else '') or '', 'marker': None,
-         'feed': None, 'report': reports.get(node)}
+         'feed': None, 'report': reports.get(node) if reports else None}
     if status and provider != 'local':
         if wake == 'auto':
             kind, raw = read(W.parked_uri(status, name))
@@ -156,14 +157,55 @@ def _gather_one(name, reports, ops, read):
     return c
 
 
-def gather(names, reports, ops=W.ops, read=W.s3_read):
+def gather_facts(names, ops=W.ops, read=W.s3_read):
+    """Everything about the clusters that does not depend on the job or on the job list's reports
+    (cluster file, cloud state, parked marker, status feed). 'report' is left empty: see attach_reports()."""
     if not names:
         return []
     if len(names) == 1:
-        one = _gather_one(names[0], reports, ops, read)
+        one = _gather_one(names[0], {}, ops, read)
         return [] if one is None else [one]
     with ThreadPoolExecutor(max_workers=min(8, len(names))) as pool:
-        return [c for c in pool.map(lambda n: _gather_one(n, reports, ops, read), names) if c is not None]
+        return [c for c in pool.map(lambda n: _gather_one(n, {}, ops, read), names) if c is not None]
+
+
+def attach_reports(clusters, reports):
+    for c in clusters:
+        c['report'] = reports.get(c['node'])
+    return clusters
+
+
+def gather(names, reports, ops=W.ops, read=W.s3_read):
+    return attach_reports(gather_facts(names, ops, read), reports)
+
+
+class Prefetch:
+    """gather_facts() running in a background thread, started before the job is written, so the slow
+    cloud reads overlap the job-list work. It decides nothing: run() still plans, checks and starts only
+    after the job is in the list, from these facts plus the reports read afterwards."""
+
+    def __init__(self, names=None, ops=W.ops, read=W.s3_read, clock=time.time):
+        self.clock = clock
+        self.began = clock()
+        self.finished = None
+        self._value = self._error = None
+        self._thread = threading.Thread(target=self._work, args=(names, ops, read), daemon=True)
+        self._thread.start()
+
+    def _work(self, names, ops, read):
+        try:
+            self._value = gather_facts(_list_clusters(ops) if names is None else names, ops, read)
+        except BaseException as e:  # re-raised in result(), where run() would have raised it before
+            self._error = e
+        self.finished = self.clock()
+
+    def result(self):
+        """(clusters, seconds the gathering took, seconds this call waited for it)."""
+        asked = self.clock()
+        self._thread.join()
+        if self._error is not None:
+            raise self._error
+        return self._value, self.finished - self.began, max(0.0, self.finished - asked)
 
 
 def start_node(name, ops=W.ops):
@@ -172,16 +214,23 @@ def start_node(name, ops=W.ops):
 
 
 def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=W.ops, read=W.s3_read,
-        names=None, reports=None):
-    """Plan and (after confirmation) start nodes for the job. Returns the names started."""
+        names=None, reports=None, prefetch=None, clock=time.time):
+    """Plan and (after confirmation) start nodes for the job. Returns the names started.
+    prefetch: a Prefetch begun earlier; its facts replace the cloud reads done here."""
     reports = store.nodes() if reports is None else reports
     owner = None if job.get('shared', True) else getattr(store, 'owner', lambda _: None)(job['id'])
     allowed_nodes = None
     if job.get('same_node_as'):
         finder = getattr(store, 'job_nodes', None)
         allowed_nodes = finder(job['same_node_as'], reports=reports) if finder else []
-    names = names if names is not None else _list_clusters(ops)
-    clusters = gather(names, reports, ops, read)
+    if prefetch is not None:
+        facts, took, waited = prefetch.result()
+        clusters = attach_reports(facts, reports)
+        say(f'wake: cloud facts took {took:.1f} s; {took - waited:.1f} s of that overlapped the job-list work, '
+            f'the plan waited {waited:.1f} s for the rest')
+    else:
+        names = names if names is not None else _list_clusters(ops)
+        clusters = gather(names, reports, ops, read)
     fleet = sum(float((c['feed'] or {}).get('cum_usd', 0) or 0) for c in clusters)
     steps = plan(job, clusters, wanted, fleet_spent=fleet, owner=owner, allowed_nodes=allowed_nodes)
     for name, action, why in steps:
@@ -196,13 +245,25 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
     if not yes and ask(f'Start {", ".join(todo)}? This costs money while they run. [y/N] ').strip().lower() != 'y':
         say('not started')
         return []
-    started = []
-    for name in todo:
-        if start_node(name, ops):
+    # The job is already in the list (the caller wrote it before asking), so the nodes may start at once,
+    # all together; each message is still said in plan order.
+    launched = clock()
+    say(f'wake: launching {len(todo)} start(s) together' if len(todo) > 1 else 'wake: launching the start')
+    started, timing = [], []
+
+    def one(name):
+        t = clock()
+        return start_node(name, ops), clock() - t
+    with ThreadPoolExecutor(max_workers=len(todo)) as pool:
+        results = list(pool.map(one, todo))
+    for name, (ok, took) in zip(todo, results):
+        if ok:
             started.append(name)
             say(f'{name}: starting')
+            timing.append(f'{name} {took:.1f} s')
         else:
             say(f'{name}: could not start it; run the command again to try another node')
+    say(f'wake: start asked for in {clock() - launched:.1f} s ({"; ".join(timing) or "none succeeded"})')
     return started
 
 
