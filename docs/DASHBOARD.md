@@ -103,11 +103,13 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
 * **Pulsing dots:** a live dot pulses like the ring, once for each publish of its own feed.\
   That covers the corner dot on each provider pill, each node chip in a provider box and the orchestrator bar's dot.\
   A stale or offline dot stays still. `analysis/test_dashboard_beats.py` checks it.
-* **Nodes:** opens a list under the header with one row per node the orchestrator lists.\
-  A row shows the node's state and, from its own feed when it has one, its CPU, cost per hour and current task, then why it is parked.\
-  A stopped, parked node with a cluster file gets a button that copies its `start.sh` command.
-* **Jump:** each row whose provider box is shown has a `→ card` button.\
-  It scrolls to that box and flashes the node's pill there.
+* **Nodes:** opens a list under the header with one row per node the orchestrator lists.
+  * **Cells:** provider, state, spend and why it is parked.
+  * **With a feed:** a node that has its own feed also shows its CPU, cost per hour and current task.
+  * **Parked reason:** short (`stop.sh`, `self: budget cap`); hover it for the marker's full text.
+  * **Layout:** the rows share one grid, so each column is only as wide as its widest entry.
+  * **Narrow card:** the cells wrap instead of lining up in columns.
+  * **Buttons:** there are none in the rows.
 * **Refresh:** fetches `status_orchestrator.json` again at once.
 
 ## Node activity sparkline
