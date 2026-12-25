@@ -468,6 +468,7 @@ def fetch_gcp_billed(table, since, project='', run=subprocess.run):
 
 _OCID_RE = re.compile(r'^ocid1\.tenancy\.[A-Za-z0-9._-]{10,200}$')
 _PROFILE_RE = re.compile(r'^[A-Za-z0-9_.-]{1,64}$')
+_AUTH_RE = re.compile(r'^[A-Za-z_]{1,40}$')
 OCI_MAX_PAGES = 20
 
 
@@ -479,7 +480,7 @@ def _oci_bin():
     return 'oci'
 
 
-def fetch_oci_billed(tenancy, start, end, profile='', run=subprocess.run):
+def fetch_oci_billed(tenancy, start, end, profile='', run=subprocess.run, auth=''):
     """{day: {"usd", "by_service", "estimated"}} for [start, end) from Oracle's usage API (free to call).
     `computed-amount` is before credits, so it is what was used, not what was paid. The newest day is
     still growing and is marked estimated. Oracle's usage reports run up to a day behind."""
@@ -487,12 +488,16 @@ def fetch_oci_billed(tenancy, start, end, profile='', run=subprocess.run):
         raise ValueError('the Oracle tenancy id does not look like ocid1.tenancy.…')
     if profile and not _PROFILE_RE.match(profile):
         raise ValueError('the Oracle profile name has odd characters')
+    if auth and not _AUTH_RE.match(auth):
+        raise ValueError('the Oracle auth mode has odd characters')
     last = (datetime.date.fromisoformat(end) - datetime.timedelta(days=1)).isoformat()
     out, page = {}, None
     for _ in range(OCI_MAX_PAGES):
         cmd = [_oci_bin(), 'usage-api', 'usage-summary', 'request-summarized-usages', '--tenant-id', tenancy,
                '--time-usage-started', f'{start}T00:00:00Z', '--time-usage-ended', f'{end}T00:00:00Z',
                '--granularity', 'DAILY', '--query-type', 'COST', '--group-by', '["service"]', '--output', 'json']
+        if auth:
+            cmd += ['--auth', auth]
         if profile:
             cmd += ['--profile', profile]
         if page:
@@ -585,13 +590,14 @@ def gcp_table(arg):
 
 def sync_billed(prev, now, since, aws_run, gcp_table_name, gcp_project='', caps=None,
                 fetch_aws=fetch_aws_billed, fetch_gcp=fetch_gcp_billed, run=subprocess.run,
-                oci_tenancy='', oci_profile='', fetch_oci=fetch_oci_billed):
+                oci_tenancy='', oci_profile='', oci_auth='', fetch_oci=fetch_oci_billed):
     """One round of fetching. Returns (summary, notes). aws_run False: AWS is not asked at all.
     Oracle is asked only when a tenancy is given; without one it is left out of the summary."""
     results, notes = {}, []
     if oci_tenancy:
         try:
-            days = fetch_oci(oci_tenancy, since, day_of(now + 86400), oci_profile, run=run)
+            oci_kw = {'run': run, 'auth': oci_auth} if oci_auth else {'run': run}
+            days = fetch_oci(oci_tenancy, since, day_of(now + 86400), oci_profile, **oci_kw)
             if days:
                 results['oci'] = ('ok', days)
                 notes.append('oci: ok')
@@ -827,7 +833,8 @@ def sync_command(a):
     summary, notes = sync_billed(prev, time.time(), a.since, a.run, gcp_table(a.gcp_table),
                                  a.gcp_project or os.environ.get('PISOT_GCP_PROJECT', ''), caps,
                                  oci_tenancy=a.oci_tenancy or os.environ.get('PISOT_OCI_TENANCY', ''),
-                                 oci_profile=a.oci_profile or os.environ.get('PISOT_OCI_PROFILE', ''))
+                                 oci_profile=a.oci_profile or os.environ.get('PISOT_OCI_PROFILE', ''),
+                                 oci_auth=a.oci_auth or os.environ.get('OCI_AUTH', ''))
     for n in notes:
         log(n)
     body = json.dumps(summary, indent=1)
@@ -880,6 +887,7 @@ def main(argv=None):
     p.add_argument('--gcp-project', default='', help='count only this Google project id')
     p.add_argument('--oci-tenancy', default='', help='Oracle tenancy id (ocid1.tenancy...): also total Oracle usage')
     p.add_argument('--oci-profile', default='', help='profile in ~/.oci/config to use for it')
+    p.add_argument('--oci-auth', default='', help='Oracle CLI auth mode, e.g. instance_principal (default: OCI_AUTH env)')
     p.add_argument('--cap', action='append', default=[], metavar='CLOUD=USD', help='spend limit to show, e.g. aws=200')
     p.add_argument('--dry-run', action='store_true', help='print the summary, write nothing')
     p = sub.add_parser('compare', help="check a node's ledger against its cost_state.json")

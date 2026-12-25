@@ -58,6 +58,8 @@ These steps turn on the billed figures.
    Point `REPO=` at a checkout of `main` once this is merged.\
    The dashboard picks the file up within 5 minutes.
 
+   To run it from the orchestrator instead, see `pisot-billed-sync.timer` in [ORCHESTRATOR.md](ORCHESTRATOR.md) (off by default).
+
 ## What is published
 
 Only totals are made public, with nothing that identifies the accounts.

@@ -8,6 +8,7 @@
 #   PISOT_GCP_PROJECT=<project id>          (count only this Google project; optional)
 #   PISOT_OCI_TENANCY=ocid1.tenancy.oc1..…  (also total Oracle usage; optional)
 #   PISOT_OCI_PROFILE=DEFAULT               (profile in ~/.oci/config for it; optional)
+#   OCI_AUTH=instance_principal             (use Oracle instance principal instead of ~/.oci/config; optional)
 #   BILLED_CAPS="aws=200 gcp=300 oci=300"    (limits to show on the dashboard; optional)
 #   BILLED_SINCE=2026-12-01                 (first day to total; optional)
 #

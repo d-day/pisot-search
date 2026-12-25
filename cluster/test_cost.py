@@ -495,6 +495,16 @@ class OciFetchTest(unittest.TestCase):
                 cost.fetch_oci_billed(bad, '2026-12-01', '2026-12-25', run=self.runner([]))
         with self.assertRaises(ValueError):
             cost.fetch_oci_billed(self.TEN, '2026-12-01', '2026-12-25', profile='a b; x', run=self.runner([]))
+        with self.assertRaises(ValueError):
+            cost.fetch_oci_billed(self.TEN, '2026-12-01', '2026-12-25', auth='bad auth; x', run=self.runner([]))
+
+    def test_instance_principal_auth_is_passed_through(self):
+        page = {'data': {'items': [self.row('2026-12-24', 'COMPUTE', 0.4)]}}
+        out = cost.fetch_oci_billed(self.TEN, '2026-12-01', '2026-12-25',
+                                    run=self.runner([page]), auth='instance_principal')
+        self.assertEqual(out['2026-12-24']['usd'], 0.4)
+        cmd = self.cmds[0][0]
+        self.assertEqual(cmd[cmd.index('--auth') + 1], 'instance_principal')
 
 
 class BilledSyncTest(unittest.TestCase):
@@ -616,6 +626,17 @@ class BilledSyncTest(unittest.TestCase):
         summary, _ = self.sync(tenancy=self.TENANCY)
         self.assertNotIn(self.TENANCY, json.dumps(summary))
         self.assertNotIn('by_service', json.dumps(summary))
+
+    def test_sync_billed_forwards_oci_auth(self):
+        seen = {}
+
+        def fo(t, start, end, profile='', run=None, auth=''):
+            seen['auth'] = auth
+            return self.OCI
+        summary, _ = cost.sync_billed(None, T0, '2026-12-01', False, '', oci_tenancy=self.TENANCY,
+                                      oci_auth='instance_principal', fetch_oci=fo)
+        self.assertEqual(seen['auth'], 'instance_principal')
+        self.assertEqual(summary['clouds']['oci']['total_usd'], 1.65)
 
     def test_the_query_checks_what_goes_into_it(self):
         sql = cost.gcp_query('proj.ds.gcp_billing_export_v1_X', '2026-12-01', 'my-proj-123')
