@@ -5,6 +5,7 @@
 //     "hover": run id, "notes": test_notes.json, "pulse": feed,
 //     "ora": {tag: feed}, "orch": status_orchestrator.json, "oraconfig": status_oci_config.json,
 //     "disable": [provider keys the user switches off before this render],
+//     "orchClick": "expand" or "refresh" to press that orchestrator-bar button after this render,
 //     "proposed": true to press the Proposed exclusions toggle before this render}, ...]}
 // hover: the mouse goes onto that run's about button after the render
 // pulse: laid over the gcp feed, as from the relay
@@ -16,12 +17,16 @@ const els = new Map();
 function el(id) {
   if (!els.has(id)) {
     const classes = new Set();
+    const attrs = {}, listeners = {};
     els.set(id, new Proxy({ id, innerHTML: '', textContent: '', title: '', className: '',
       style: {}, dataset: {}, classList: { add: c => classes.add(c), remove: c => classes.delete(c),
         toggle: (c, on) => (on ?? !classes.has(c) ? classes.add(c) : classes.delete(c)),
         contains: c => classes.has(c) },
-      querySelector: () => null, querySelectorAll: () => [], addEventListener() {},
-      setAttribute() {}, getAttribute: () => null, getBoundingClientRect: () => ({ width: 900 }),
+      querySelector: () => null, querySelectorAll: () => [],
+      addEventListener(type, fn) { (listeners[type] ??= []).push(fn); },
+      __listeners: listeners,
+      setAttribute(k, v) { attrs[k] = v; }, getAttribute: k => attrs[k] ?? null,
+      getBoundingClientRect: () => ({ width: 900 }),
       offsetWidth: id === 'heatTooltip' ? 262 : 900, offsetHeight: 300, clientWidth: 900, clientHeight: 100 },
       { get: (t, k) => (k in t ? t[k] : undefined) }));
   }
@@ -37,15 +42,18 @@ const docOn = {};  // what the page listens to on the document
 const document = { hidden: true, body: Object.assign(el('body'), { getBoundingClientRect: () => ({ left: 290 }) }), lastModified: '2026-01-01', getElementById: el,
   querySelector: () => el('q'), querySelectorAll: () => [], addEventListener(type, fn) { docOn[type] = fn; },
   createElement: () => el('new') };
+const fetchLog = [];  // every URL the page fetched, per step
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
   script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, withPulse, fmtShort, disabledProviders, setOracleConfig, setProposedExclusions };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
-  { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate, async () => ({ ok: false }),
+  { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate,
+  async url => { fetchLog.push(String(url)); return { ok: false }; },
   () => 0, () => 0, () => {}, class {}, 1400, 900, {});
 
 for (const step of steps) {
   NOW = step.now;
+  fetchLog.length = 0;
   for (const k of Object.keys(stored)) delete stored[k];  // stored: this step's writes only
   page.setTestNotes(step.notes);
   page.setProposedExclusions(!!step.proposed, false);  // the toggle's state before this render, off unless asked
@@ -56,6 +64,10 @@ for (const step of steps) {
   const ora = page.DEFAULT_ORA_LIST.map(x => ({ tag: x.tag, data: (step.ora || {})[x.tag] || null }));
   page.renderAll(step.gcp || null, page.mergeAwsFeeds(aws), step.local || null,
                  page.mergeOraFeeds(ora), step.orch || null);
+  if (step.orchClick) {  // press an orchestrator-bar button, as a click would
+    const btn = el(step.orchClick === 'expand' ? 'orchExpand' : 'orchRefresh');
+    for (const fn of btn.__listeners.click || []) fn({ target: btn, currentTarget: btn });
+  }
   if (step.hover) {
     const target = { dataset: { testAbout: step.hover }, closest: () => target,
       getBoundingClientRect: () => ({ left: 50, top: 100, right: 100, bottom: 120 }) };
@@ -107,7 +119,11 @@ for (const step of steps) {
         k === 'NodesRow' ? el(p + k).innerHTML : el(p + k).textContent]).concat(
       [['idleShown', !el(p + 'Idle').classList.contains('hidden')], ['offline', el('card' + p[0].toUpperCase() + p.slice(1)).classList.contains('offline')]]))])),
     orch: { html: el('orchState').innerHTML, title: el('orchBar').title,
-      cls: ['live', 'stale', 'alert'].filter(c => el('orchBar').classList.contains(c)) },
+      cls: ['live', 'stale', 'alert'].filter(c => el('orchBar').classList.contains(c)),
+      nodes: el('orchNodes').innerHTML, nodesShown: !el('orchNodes').classList.contains('hidden'),
+      expandText: el('orchExpand').textContent, expandDisabled: !!el('orchExpand').disabled,
+      expandAria: el('orchExpand').getAttribute('aria-expanded'),
+      refreshDisabled: !!el('orchRefresh').disabled, fetches: [...fetchLog] },
     short: (step.short || []).map(page.fmtShort),
     leg: ['legGcp', 'legAws', 'legLocal'].map(i => el(i).textContent),
     spark: el('spark').innerHTML, bench: ['bVcpus', 'bRatePerCore', 'bFleetMeta', 'eSpeed', 'eBurn']
