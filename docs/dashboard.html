@@ -492,30 +492,6 @@
   <div id="hiddenWarn" class="found-banner alarm hidden" role="alert"></div>
   <div id="viewLive">
 
-  <!-- Combined Totals -->
-  <section class="kpis">
-    <div class="card kpi" title="Live nodes/sec, GCP + AWS">
-      <div class="kpi-label">Combined Speed</div>
-      <div id="kpiNps" class="kpi-val">—</div>
-      <div id="kpiNodes" class="kpi-sub">0 nodes active</div>
-    </div>
-    <div class="card kpi" title="Enumeration tasks finished, GCP + AWS">
-      <div class="kpi-label">Tasks Done</div>
-      <div id="kpiDone" class="kpi-val">—</div>
-      <div id="kpiDoneSub" class="kpi-sub">GCP + AWS</div>
-    </div>
-    <div class="card kpi" title="Survivors / proven EMPTY; valid = FOUND">
-      <div class="kpi-label">Survivors / Dead</div>
-      <div id="kpiSurv" class="kpi-val">—</div>
-      <div id="kpiSurvSub" class="kpi-sub">AM-GM · dead · valid</div>
-    </div>
-    <div class="card kpi" id="kpiCostCard" title="Modelled spend (elapsed x fixed $/h per node), not the bill">
-      <div id="kpiCostLabel" class="kpi-label">Modelled Run Cost</div>
-      <div id="kpiCost" class="kpi-val">—</div>
-      <div id="kpiElapsed" class="kpi-sub">modelled, not billed</div>
-    </div>
-  </section>
-
   <!-- Coverage Heatmap: t x L, quadrants Aδ0 Aδ1 / Bδ0 Bδ1 -->
   <section class="heat-card">
     <div class="heat-head">
@@ -551,6 +527,30 @@
     <div class="cell-detail" id="heatDetail" aria-live="polite"></div>
   </section>
   <div id="heatTooltip"></div>
+
+  <!-- Combined Totals -->
+  <section class="kpis">
+    <div class="card kpi" title="Live nodes/sec, GCP + AWS">
+      <div class="kpi-label">Combined Speed</div>
+      <div id="kpiNps" class="kpi-val">—</div>
+      <div id="kpiNodes" class="kpi-sub">0 nodes active</div>
+    </div>
+    <div class="card kpi" title="Enumeration tasks finished, GCP + AWS">
+      <div class="kpi-label">Tasks Done</div>
+      <div id="kpiDone" class="kpi-val">—</div>
+      <div id="kpiDoneSub" class="kpi-sub">GCP + AWS</div>
+    </div>
+    <div class="card kpi" title="Survivors / proven EMPTY; valid = FOUND">
+      <div class="kpi-label">Survivors / Dead</div>
+      <div id="kpiSurv" class="kpi-val">—</div>
+      <div id="kpiSurvSub" class="kpi-sub">AM-GM · dead · valid</div>
+    </div>
+    <div class="card kpi" id="kpiCostCard" title="Modelled spend (elapsed x fixed $/h per node), not the bill">
+      <div id="kpiCostLabel" class="kpi-label">Modelled Run Cost</div>
+      <div id="kpiCost" class="kpi-val">—</div>
+      <div id="kpiElapsed" class="kpi-sub">modelled, not billed</div>
+    </div>
+  </section>
 
   <!-- Provider on/off switches: a switched-off provider's card and status
        pill are removed and the remaining boxes widen to fill the width. Its
