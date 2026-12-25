@@ -36,7 +36,9 @@ This says what each check looks for, so you know why one failed.
   Node counts must match the plan, each cluster example file and the dashboard must match the list, and the small and big Oracle groups cannot both exist.\
   It also checks each node's disk against its smallest and largest size, and the list of frozen disks (snapshots and the like) by alias: the file may hold no cloud id.\
   On the laptop it also compares the aliases with the private `docs/disk_ids.local.json`.\
-  It never contacts a cloud; `verified_on` older than 30 days only warns.
+  It never contacts a cloud; `verified_on` older than 30 days only warns.\
+  The file records whether a machine exists, never whether it is running; the dashboard shows that.\
+  `python3 checks/check_fleet.py --refresh` (read-only, WSL) compares the file with the clouds and prints differences; it changes nothing.
 - **Docs lint:** Markdown files added or changed since the base.\
   It warns about prose paragraphs over 3 sentences or 50 words.
 

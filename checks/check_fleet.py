@@ -3,6 +3,7 @@
 
     python3 checks/check_fleet.py            check; exit 1 on any problem
     python3 checks/check_fleet.py --write    rewrite docs/FLEET.md from docs/fleet.json
+    python3 checks/check_fleet.py --refresh  read the clouds and print how they differ; writes nothing
 
 What it compares (all offline; it never talks to a cloud):
   * the node counts the plan promises (1 Google, 3 AWS, Oracle small 3 or big 1, Arm 1, local 1)
@@ -15,8 +16,13 @@ What it compares (all offline; it never talks to a cloud):
     that bill while nothing runs. Only aliases are written here; the cloud ids live in a gitignored file
   * docs/FLEET.md is exactly what the JSON renders to
 An out-of-date verified_on date only warns: the file records what a person last looked at.
+
+The file says whether a machine EXISTS, not whether it is running: that changes by the hour and
+went stale within a day. Whether it is running is on the dashboard (status_orchestrator.json).
+--refresh reads the clouds through cluster/ops/lib.sh (so run it where those cluster files and the
+cloud CLIs are, in WSL) and prints what differs. It never changes a file.
 """
-import argparse, datetime, json, os, re, sys
+import argparse, datetime, json, os, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_secrets
 
@@ -28,8 +34,8 @@ CLUSTERS = os.path.join(ROOT, 'cluster', 'ops', 'clusters')
 DISK_IDS = os.path.join(ROOT, 'docs', 'disk_ids.local.json')    # gitignored: alias -> the cloud's own id
 STALE_DAYS = 30
 
-STATES = {'running', 'stopped', 'held', 'terminated', 'absent', 'planned'}
-EXISTS = {'running', 'stopped', 'held'}          # the machine, or its share of the allowance, is in use
+STATES = {'exists', 'terminated', 'absent', 'planned'}
+EXISTS = {'exists'}                              # the machine, or its share of the allowance, is in use
 GROUPS = {'gcp', 'aws', 'oracle-small', 'oracle-big', 'oracle-free', 'oracle-free-micro', 'local'}
 PLAN_KEY = {'gcp': 'gcp', 'aws': 'aws', 'oracle-small': 'oracle_small', 'oracle-big': 'oracle_big',
             'oracle-free': 'oracle_free_a1', 'oracle-free-micro': 'oracle_free_micro', 'local': 'local'}
@@ -39,7 +45,7 @@ PROVIDERS = ('aws', 'gcp', 'oci', 'local')
 FROZEN_KINDS = {'snapshot', 'volume', 'image', 'backup'}
 FROZEN_REQUIRED = ('alias', 'kind', 'provider', 'place', 'size_gb', 'made_on', 'source_node', 'purpose', 'keep_until')
 ALIAS_RE = re.compile(r'[a-z0-9][a-z0-9-]{2,60}')
-HELD = {'stopped', 'held'}                       # the machine is off but its disk still bills
+DISK_BILLS = EXISTS                              # a machine that exists has a disk that bills even while it is off
 
 
 def load(path=FLEET_JSON):
@@ -358,7 +364,7 @@ def disk_sections(fleet):
                          ('Smallest', lambda n: gb(node_disk(fleet, n)[0])),
                          ('Largest', lambda n: gb(node_disk(fleet, n)[2])),
                          ('Billed while the node is off', lambda n: 'n/a' if n['provider'] == 'local'
-                          else 'yes' if n['state'] in HELD else 'no')])]
+                          else 'yes' if n['state'] in DISK_BILLS else 'no')])]
     out.append(f"Limits were read on `{lim['read_on']}`.\n"
                'A job that needs more room than a node has is the reason to make a disk bigger than the smallest one (docs/JOBS.md, "Disk size").\n')
     for prov in PROVIDERS:
@@ -377,11 +383,11 @@ def disk_sections(fleet):
     rows = []
     for prov in PROVIDERS:
         mine = [d for d in frozen if d['provider'] == prov]
-        held = [n.get('disk_gb') or 0 for n in nodes if n['provider'] == prov and n['state'] in HELD]
+        held = [n.get('disk_gb') or 0 for n in nodes if n['provider'] == prov and n['state'] in DISK_BILLS]
         if prov != 'local':
             rows.append((CLOUD[prov], len(mine), sum(d['size_gb'] for d in mine), len(held), sum(held)))
     out.append(table(rows, [('Cloud', lambda r: r[0]), ('Frozen disks', lambda r: r[1]),
-                            ('Their size (GB)', lambda r: gb(r[2])), ('Stopped nodes', lambda r: r[3]),
+                            ('Their size (GB)', lambda r: gb(r[2])), ('Nodes that exist', lambda r: r[3]),
                             ('Their disks (GB)', lambda r: gb(r[4]))]))
     out.append(table(frozen, [('Alias', lambda d: f"`{d['alias']}`"), ('Kind', lambda d: d['kind']),
                               ('Cloud', lambda d: CLOUD[d['provider']]), ('Place', lambda d: d['place']),
@@ -405,7 +411,9 @@ def render(fleet):
            'This page lists every machine the search can use, and which ones can exist together.\n'
            'It is the one place that says how many nodes each cloud has.\n',
            f"Last looked at the clouds: `{fleet['verified_on']}`.\n"
-           'The state column is what a person saw on that day, not a live feed.\n',
+           'The state column says whether a machine exists, not whether it is running.\n'
+           'Running or stopped changes by the hour, so it is not recorded here.\n'
+           "The dashboard's orchestrator bar shows it, and `python3 checks/check_fleet.py --refresh` prints how the clouds differ from this page.\n",
            '## Which cloud first\n',
            'We prefer to use the clouds in this order.\n\n'
            + '\n'.join(f"{i}. **{o['cloud'].capitalize() if o['cloud'] != 'aws' else 'AWS'}.** {o['why']}" for i, o in enumerate(fleet['preference']['order'], 1)) + '\n'
@@ -459,16 +467,99 @@ def render(fleet):
             '* **Disk sizes:** each node\'s disk is between its smallest and largest, and a largest that differs from the provider\'s has a reason.',
             '* **Frozen disks:** each has an alias, size, date, source node and a keep-until; the file holds no cloud id (the secret scan rules apply to it).',
             '* **Private ids:** on the laptop, which has `docs/disk_ids.local.json`, every frozen disk must have an id there, and an id with no entry here is a warning. Elsewhere this is skipped.',
-            '* **Not checked:** the live clouds. This file is only as new as `verified_on`; it warns after 30 days.',
+            '* **Not checked:** the live clouds. This file is only as new as `verified_on`; it warns after 30 days. `--refresh` reads the clouds and prints the differences, and changes nothing.',
             '']
     return '\n'.join(out).rstrip('\n') + '\n'
+
+
+# ---------- --refresh: read the clouds, print the differences, change nothing ----------
+
+LIVE_STATES = ('running', 'stopped')                # what cluster/ops/lib.sh node_state says for a machine that exists
+PRICE_DRIFT = 0.20                                  # report a recorded price that is this far from the Spot price
+
+
+def real_run(cmd, timeout=120):
+    """(returncode, stdout) of a command; never raises."""
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=ROOT)
+        return p.returncode, p.stdout
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 127, str(e)
+
+
+def live_state(name, run, clusters=CLUSTERS):
+    """'running', 'stopped', 'none' (no such machine), 'no cluster file' or 'unreadable'."""
+    if not os.path.exists(os.path.join(clusters, name + '.env')):
+        return 'no cluster file'
+    script = f'cd cluster/ops && . ./lib.sh && load_cluster {name} >/dev/null 2>&1 && node_state'
+    rc, out = run(['bash', '-c', script])
+    lines = [x.strip() for x in out.splitlines() if x.strip()]
+    return lines[-1] if rc == 0 and lines else 'unreadable'
+
+
+def spot_range(n, run):
+    """(low, high) of the latest Spot price per availability zone, or None."""
+    region = n.get('place')
+    if n.get('provider') != 'aws' or not n.get('spot') or not region:
+        return None
+    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    rc, out = run(['aws', 'ec2', 'describe-spot-price-history', '--region', region, '--instance-types', n['shape'],
+                   '--product-descriptions', 'Linux/UNIX', '--start-time', since,
+                   '--query', 'SpotPriceHistory[].[AvailabilityZone,Timestamp,SpotPrice]', '--output', 'text'])
+    if rc != 0:
+        return None
+    newest = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 3 and (parts[0] not in newest or parts[1] > newest[parts[0]][0]):
+            try:
+                newest[parts[0]] = (parts[1], float(parts[2]))
+            except ValueError:
+                pass
+    prices = [p for _, p in newest.values()]
+    return (min(prices), max(prices)) if prices else None
+
+
+def refresh_report(fleet, run=real_run, clusters=CLUSTERS):
+    """Lines saying how the clouds differ from the file. Reads only; the caller writes nothing."""
+    lines, differ = [], 0
+    for n in fleet['nodes']:
+        if n['provider'] == 'local':
+            continue
+        live = live_state(n['name'], run, clusters)          # the real cluster file is named after the node
+        exists_now = live in LIVE_STATES
+        recorded = n['state']
+        if live in ('no cluster file', 'unreadable'):
+            lines.append(f"?    {n['name']}: file says {recorded}; could not read the cloud ({live})")
+        elif exists_now and recorded not in EXISTS:
+            differ += 1
+            lines.append(f"DIFF {n['name']}: file says {recorded}; the cloud has it ({live})")
+        elif not exists_now and recorded in EXISTS:
+            differ += 1
+            lines.append(f"DIFF {n['name']}: file says it exists; the cloud has no such machine")
+        else:
+            lines.append(f"ok   {n['name']}: file says {recorded}; the cloud says {live} (running or stopped is not recorded)")
+        band = spot_range(n, run)
+        if band and n.get('hourly_usd'):
+            lo, hi = band
+            rec = n['hourly_usd']
+            if rec < lo * (1 - PRICE_DRIFT) or rec > hi * (1 + PRICE_DRIFT) + 0.05:
+                differ += 1
+                lines.append(f"DIFF {n['name']}: file says ${rec:g}/h; Spot is now ${lo:.3f} to ${hi:.3f} per hour, "
+                             "plus about $0.02 for the disk and address")
+    lines.append(f"refresh: {differ} difference(s); nothing was changed. Change docs/fleet.json in a pull request if one is real.")
+    return lines
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--write', action='store_true', help='rewrite docs/FLEET.md from docs/fleet.json')
+    ap.add_argument('--refresh', action='store_true', help='read the clouds and print how they differ; writes nothing')
     a = ap.parse_args(argv)
     fleet = load()
+    if a.refresh:
+        print('\n'.join(refresh_report(fleet)))
+        return 0
     if a.write:
         with open(FLEET_MD, 'w', encoding='utf-8', newline='\n') as f:
             f.write(render(fleet))
