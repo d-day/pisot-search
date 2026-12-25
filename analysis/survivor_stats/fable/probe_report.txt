@@ -1,0 +1,205 @@
+== case B: LLL-only B&B nodes (budget 300k) by column; rows are stratified samples, T0 and hard listed apart ==
+B12 d1 L3 s=1.5  LF0=1.00 T0   n= 10 (col     13) nodes p10       9 med      23 p90      44  >50k   0 >300k   0  lat_vol med 3.2e-07  box med 3.8e+02
+B12 d1 L3 s=2.5  LF0=1.67 T0   n= 10 (col   1080) nodes p10     323 med    1109 p90    1962  >50k   0 >300k   0  lat_vol med 4.5e-05  box med 6.3e+04
+B12 d1 L3 s=3.5  LF0=2.33 T0   n= 10 (col    949) nodes p10    2096 med    8565 p90    9910  >50k   0 >300k   0  lat_vol med 5.5e-04  box med 7.2e+05
+B12 d1 L3 s=4.5  LF0=3.00 T0   n= 10 (col    223) nodes p10   16731 med   38210 p90   48665  >50k   0 >300k   0  lat_vol med 3.1e-03  box med 8.1e+06
+B12 d1 L3 s=4.5  LF0=3.00 HARD n=  3 (col      3) nodes p10   60430 med   90107 p90  124923  >50k   3 >300k   0  lat_vol med 6.4e-03  box med 2.7e+07
+B12 d1 L3 s=5.5  LF0=3.67 T0   n= 10 (col     24) nodes p10   13636 med   32176 p90   46869  >50k   0 >300k   0  lat_vol med 6.5e-03  box med 8.7e+06
+B12 d1 L3 s=5.5  LF0=3.67 HARD n= 10 (col     10) nodes p10   56460 med   77083 p90   88535  >50k  10 >300k   0  lat_vol med 1.0e-02  box med 2.1e+07
+B12 d1 L3 s=6.5  LF0=4.33 T0   n= 10 (col     38) nodes p10  171924 med  300001 p90  300001  >50k  10 >300k   7  lat_vol med 8.4e-02  box med 2.2e+08
+B12 d1 L3 s=7.5  LF0=5.00 T0   n=  2 (col      2) nodes p10  300001 med  300001 p90  300001  >50k   2 >300k   2  lat_vol med 7.6e-02  box med 9.8e+07
+B12 d1 L4 s=2.0  LF0=1.00 T0   n= 10 (col     90) nodes p10       8 med      11 p90      14  >50k   0 >300k   0  lat_vol med 5.3e-08  box med 6.4e+01
+B12 d1 L4 s=3.0  LF0=1.50 T0   n= 10 (col   6693) nodes p10      38 med     137 p90     247  >50k   0 >300k   0  lat_vol med 3.5e-06  box med 4.5e+03
+B12 d1 L4 s=4.0  LF0=2.00 T0   n= 10 (col   5998) nodes p10     571 med    1998 p90    2946  >50k   0 >300k   0  lat_vol med 9.1e-05  box med 1.6e+05
+B12 d1 L4 s=5.0  LF0=2.50 T0   n= 10 (col   4540) nodes p10     999 med    2664 p90    8380  >50k   1 >300k   0  lat_vol med 1.2e-04  box med 2.8e+05
+B12 d1 L4 s=6.0  LF0=3.00 T0   n= 10 (col    986) nodes p10    1131 med    3487 p90    4645  >50k   0 >300k   0  lat_vol med 2.3e-04  box med 3.1e+05
+B12 d1 L4 s=7.0  LF0=3.50 T0   n= 10 (col    131) nodes p10    3279 med    5937 p90   10636  >50k   0 >300k   0  lat_vol med 9.1e-04  box med 7.5e+05
+B12 d1 L4 s=8.0  LF0=4.00 T0   n= 10 (col     16) nodes p10    2007 med    5183 p90    6776  >50k   0 >300k   0  lat_vol med 2.7e-04  box med 1.4e+06
+B12 d1 L4 s=9.0  LF0=4.50 T0   n=  1 (col      1) nodes p10    8865 med    8865 p90    8865  >50k   0 >300k   0  lat_vol med 2.0e-03  box med 4.1e+06
+B13 d0 L4 s=2.0  LF0=1.00 T0   n= 10 (col   6933) nodes p10       1 med       9 p90      11  >50k   0 >300k   0  lat_vol med 2.8e-08  box med 4.0e+01
+B13 d0 L4 s=3.0  LF0=1.50 T0   n= 10 (col   2685) nodes p10      41 med      90 p90     201  >50k   0 >300k   0  lat_vol med 8.1e-07  box med 2.0e+03
+B13 d0 L4 s=4.0  LF0=2.00 T0   n= 10 (col    600) nodes p10     197 med     388 p90     578  >50k   0 >300k   0  lat_vol med 7.9e-06  box med 1.2e+04
+B13 d0 L4 s=5.0  LF0=2.50 T0   n= 10 (col     90) nodes p10     393 med    1260 p90    2121  >50k   0 >300k   0  lat_vol med 3.1e-05  box med 7.6e+04
+B13 d0 L4 s=6.0  LF0=3.00 T0   n=  4 (col      4) nodes p10     657 med    1753 p90    1773  >50k   0 >300k   0  lat_vol med 5.8e-05  box med 6.7e+04
+B13 d0 L4 s=7.0  LF0=3.50 T0   n=  1 (col      1) nodes p10    2165 med    2165 p90    2165  >50k   0 >300k   0  lat_vol med 1.1e-04  box med 2.2e+05
+B13 d0 L5 s=1.5  LF0=0.60 T0   n= 10 (col    153) nodes p10       0 med       0 p90       0  >50k   0 >300k   0  lat_vol med 1.7e-10  box med 0.0e+00
+B13 d0 L5 s=2.5  LF0=1.00 T0   n= 10 (col  20870) nodes p10       0 med       1 p90       1  >50k   0 >300k   0  lat_vol med 4.9e-09  box med 6.0e+00
+B13 d0 L5 s=3.5  LF0=1.40 T0   n= 10 (col   9454) nodes p10       1 med      19 p90      41  >50k   0 >300k   0  lat_vol med 1.3e-07  box med 8.0e+01
+B13 d0 L5 s=4.5  LF0=1.80 T0   n= 10 (col   2630) nodes p10      24 med     168 p90     262  >50k   0 >300k   0  lat_vol med 9.8e-07  box med 1.8e+03
+B13 d0 L5 s=5.5  LF0=2.20 T0   n= 10 (col    583) nodes p10      32 med     263 p90     503  >50k   0 >300k   0  lat_vol med 2.6e-06  box med 7.7e+03
+B13 d0 L5 s=6.5  LF0=2.60 T0   n= 10 (col     75) nodes p10     175 med     438 p90     635  >50k   0 >300k   0  lat_vol med 8.4e-06  box med 1.2e+04
+B13 d0 L5 s=7.5  LF0=3.00 T0   n=  8 (col      8) nodes p10     200 med     260 p90     423  >50k   0 >300k   0  lat_vol med 6.9e-06  box med 6.5e+03
+B13 d1 L2 s=2.0  LF0=2.00 T0   n= 20 (col     38) nodes p10   19195 med  116050 p90  229439  >50k  15 >300k   1  lat_vol med 5.7e-04  box med 2.4e+07
+B13 d1 L2 s=3.0  LF0=3.00 T0   n=  8 (col      8) nodes p10  300001 med  300001 p90  300001  >50k   8 >300k   8  lat_vol med 7.2e-02  box med 2.8e+09
+B13 d1 L2 s=3.0  LF0=3.00 HARD n= 18 (col     18) nodes p10  125828 med  263070 p90  300001  >50k  18 >300k   7  lat_vol med 1.1e-02  box med 3.2e+08
+B13 d1 L2 s=4.0  LF0=4.00 T0   n= 10 (col     10) nodes p10  300001 med  300001 p90  300001  >50k  10 >300k  10  lat_vol med 2.6e-01  box med 8.5e+09
+B13 d1 L2 s=4.0  LF0=4.00 HARD n=  1 (col      1) nodes p10  300001 med  300001 p90  300001  >50k   1 >300k   1  lat_vol med 1.3e-01  box med 5.1e+09
+B13 d1 L2 s=5.0  LF0=5.00 HARD n=  1 (col      1) nodes p10  300001 med  300001 p90  300001  >50k   1 >300k   1  lat_vol med 4.5e-01  box med 1.8e+10
+B13 d1 L3 s=1.5  LF0=1.00 T0   n= 20 (col    573) nodes p10      27 med      77 p90     186  >50k   0 >300k   0  lat_vol med 1.0e-07  box med 2.3e+03
+B13 d1 L3 s=2.5  LF0=1.67 T0   n= 20 (col   5930) nodes p10    1042 med    3942 p90    7530  >50k   0 >300k   0  lat_vol med 2.6e-05  box med 4.9e+05
+B13 d1 L3 s=3.5  LF0=2.33 T0   n= 20 (col   4083) nodes p10    9350 med   23898 p90   58341  >50k   5 >300k   0  lat_vol med 4.2e-04  box med 8.5e+06
+B13 d1 L3 s=4.5  LF0=3.00 T0   n= 20 (col    998) nodes p10   23533 med  121575 p90  300001  >50k  15 >300k   5  lat_vol med 2.0e-03  box med 4.8e+07
+B13 d1 L3 s=4.5  LF0=3.00 HARD n= 20 (col    141) nodes p10   70315 med  110027 p90  203561  >50k  20 >300k   0  lat_vol med 2.2e-03  box med 5.9e+07
+B13 d1 L3 s=5.5  LF0=3.67 T0   n= 20 (col     48) nodes p10   22486 med  143584 p90  300001  >50k  10 >300k   8  lat_vol med 5.9e-03  box med 1.1e+08
+B13 d1 L3 s=5.5  LF0=3.67 HARD n= 20 (col    201) nodes p10   80308 med  300001 p90  300001  >50k  20 >300k  11  lat_vol med 6.5e-03  box med 1.6e+08
+B13 d1 L3 s=6.5  LF0=4.33 T0   n= 20 (col    101) nodes p10  300001 med  300001 p90  300001  >50k  20 >300k  20  lat_vol med 6.8e-02  box med 3.8e+09
+B13 d1 L3 s=6.5  LF0=4.33 HARD n= 13 (col     13) nodes p10  102759 med  300001 p90  300001  >50k  13 >300k   8  lat_vol med 2.0e-02  box med 2.2e+08
+B13 d1 L3 s=7.5  LF0=5.00 T0   n= 11 (col     11) nodes p10  300001 med  300001 p90  300001  >50k  11 >300k  11  lat_vol med 1.7e-01  box med 6.9e+09
+B13 d1 L3 s=7.5  LF0=5.00 HARD n=  1 (col      1) nodes p10  148092 med  148092 p90  148092  >50k   1 >300k   0  lat_vol med 9.4e-03  box med 2.2e+08
+B13 d1 L3 s=8.5  LF0=5.67 HARD n=  1 (col      1) nodes p10  300001 med  300001 p90  300001  >50k   1 >300k   1  lat_vol med 2.4e-01  box med 1.3e+10
+B13 d1 L4 s=2.0  LF0=1.00 T0   n= 20 (col   5980) nodes p10       1 med      14 p90      40  >50k   0 >300k   0  lat_vol med 1.3e-08  box med 3.8e+02
+B13 d1 L4 s=3.0  LF0=1.50 T0   n= 20 (col  50480) nodes p10      58 med     364 p90    1362  >50k   0 >300k   0  lat_vol med 8.8e-07  box med 1.9e+04
+B13 d1 L4 s=4.0  LF0=2.00 T0   n= 20 (col  38746) nodes p10    1424 med    3508 p90    7402  >50k   0 >300k   0  lat_vol med 3.0e-05  box med 5.8e+05
+B13 d1 L4 s=5.0  LF0=2.50 T0   n= 20 (col  24688) nodes p10    6192 med   13092 p90   34406  >50k   1 >300k   0  lat_vol med 1.1e-04  box med 2.2e+06
+B13 d1 L4 s=6.0  LF0=3.00 T0   n= 20 (col   5849) nodes p10    8195 med   26216 p90   79633  >50k   6 >300k   0  lat_vol med 3.8e-04  box med 6.1e+06
+B13 d1 L4 s=6.0  LF0=3.00 HARD n= 20 (col     74) nodes p10   58369 med   75113 p90  126057  >50k  20 >300k   0  lat_vol med 5.7e-04  box med 2.8e+07
+B13 d1 L4 s=7.0  LF0=3.50 T0   n= 20 (col    625) nodes p10    7158 med   25760 p90   45344  >50k   2 >300k   0  lat_vol med 6.4e-04  box med 9.0e+06
+B13 d1 L4 s=7.0  LF0=3.50 HARD n= 20 (col    487) nodes p10   58180 med   80089 p90  166703  >50k  20 >300k   2  lat_vol med 1.1e-03  box med 2.1e+07
+B13 d1 L4 s=8.0  LF0=4.00 T0   n= 20 (col     62) nodes p10    7063 med   29225 p90   46848  >50k   0 >300k   0  lat_vol med 4.3e-04  box med 1.0e+07
+B13 d1 L4 s=8.0  LF0=4.00 HARD n= 20 (col     63) nodes p10   62395 med  108543 p90  255311  >50k  20 >300k   1  lat_vol med 1.5e-03  box med 4.1e+07
+B13 d1 L4 s=9.0  LF0=4.50 T0   n=  4 (col      4) nodes p10   15346 med   44126 p90   45375  >50k   0 >300k   0  lat_vol med 6.4e-04  box med 1.2e+07
+B13 d1 L4 s=9.0  LF0=4.50 HARD n= 10 (col     10) nodes p10  105894 med  157239 p90  264235  >50k  10 >300k   0  lat_vol med 3.0e-03  box med 1.6e+08
+B13 d1 L4 s=10.0 LF0=5.00 T0   n=  1 (col      1) nodes p10   38458 med   38458 p90   38458  >50k   0 >300k   0  lat_vol med 7.1e-04  box med 1.9e+07
+B13 d1 L5 s=2.5  LF0=1.00 T0   n= 15 (col   1982) nodes p10       0 med       1 p90      11  >50k   0 >300k   0  lat_vol med 1.7e-09  box med 3.2e+01
+B13 d1 L5 s=3.5  LF0=1.40 T0   n= 15 (col  46212) nodes p10      11 med      38 p90      98  >50k   0 >300k   0  lat_vol med 7.0e-08  box med 1.5e+03
+B13 d1 L5 s=4.5  LF0=1.80 T0   n= 15 (col  67995) nodes p10      56 med     195 p90     517  >50k   0 >300k   0  lat_vol med 7.5e-07  box med 1.4e+04
+B13 d1 L5 s=5.5  LF0=2.20 T0   n= 15 (col  24271) nodes p10     138 med     658 p90    1134  >50k   0 >300k   0  lat_vol med 1.7e-06  box med 3.5e+04
+B13 d1 L5 s=6.5  LF0=2.60 T0   n= 15 (col  31079) nodes p10     894 med    4531 p90   13788  >50k   0 >300k   0  lat_vol med 2.5e-05  box med 7.0e+05
+B13 d1 L5 s=7.5  LF0=3.00 T0   n= 15 (col  10667) nodes p10    2602 med    5073 p90   11698  >50k   0 >300k   0  lat_vol med 3.8e-05  box med 8.4e+05
+B13 d1 L5 s=8.5  LF0=3.40 T0   n= 15 (col   2126) nodes p10    2642 med    5893 p90   12165  >50k   0 >300k   0  lat_vol med 6.6e-05  box med 7.5e+05
+B13 d1 L5 s=9.5  LF0=3.80 T0   n= 15 (col    290) nodes p10    3715 med   11400 p90   25337  >50k   0 >300k   0  lat_vol med 1.7e-04  box med 2.6e+06
+B13 d1 L5 s=9.5  LF0=3.80 HARD n=  7 (col      7) nodes p10   52616 med   54741 p90   89777  >50k   7 >300k   0  lat_vol med 5.7e-04  box med 9.3e+06
+B13 d1 L5 s=10.5 LF0=4.20 T0   n= 15 (col     30) nodes p10    2431 med    9182 p90   34438  >50k   0 >300k   0  lat_vol med 1.4e-04  box med 1.5e+06
+B13 d1 L5 s=10.5 LF0=4.20 HARD n=  1 (col      1) nodes p10   77258 med   77258 p90   77258  >50k   1 >300k   0  lat_vol med 1.9e-04  box med 8.8e+06
+B13 d1 L5 s=11.5 LF0=4.60 T0   n=  3 (col      3) nodes p10    7362 med   12536 p90   13963  >50k   0 >300k   0  lat_vol med 4.1e-05  box med 1.7e+06
+B13 d1 L6 s=4.0  LF0=1.33 T0   n= 10 (col   3086) nodes p10       0 med       1 p90       9  >50k   0 >300k   0  lat_vol med 4.3e-09  box med 1.6e+01
+B13 d1 L6 s=5.0  LF0=1.67 T0   n= 10 (col  11945) nodes p10       0 med      23 p90      59  >50k   0 >300k   0  lat_vol med 5.7e-08  box med 2.9e+02
+B13 d1 L6 s=6.0  LF0=2.00 T0   n= 10 (col  14921) nodes p10      52 med     167 p90     341  >50k   0 >300k   0  lat_vol med 6.3e-07  box med 9.1e+03
+B13 d1 L6 s=7.0  LF0=2.33 T0   n= 10 (col   8576) nodes p10      37 med     157 p90     389  >50k   0 >300k   0  lat_vol med 5.6e-07  box med 6.2e+03
+B13 d1 L6 s=8.0  LF0=2.67 T0   n= 10 (col   2108) nodes p10      49 med     254 p90     626  >50k   0 >300k   0  lat_vol med 8.7e-07  box med 1.1e+04
+B13 d1 L6 s=9.0  LF0=3.00 T0   n= 10 (col   2582) nodes p10     299 med    1923 p90    5684  >50k   0 >300k   0  lat_vol med 1.4e-05  box med 2.6e+05
+B13 d1 L6 s=10.0 LF0=3.33 T0   n= 10 (col   1273) nodes p10    1561 med    4928 p90    8337  >50k   0 >300k   0  lat_vol med 2.5e-05  box med 5.7e+05
+B13 d1 L6 s=11.0 LF0=3.67 T0   n= 10 (col    297) nodes p10     742 med    4220 p90    7638  >50k   0 >300k   0  lat_vol med 1.8e-05  box med 3.9e+05
+B13 d1 L6 s=12.0 LF0=4.00 T0   n= 10 (col     43) nodes p10    1753 med    3513 p90    5106  >50k   0 >300k   0  lat_vol med 1.4e-05  box med 3.1e+05
+B13 d1 L6 s=13.0 LF0=4.33 T0   n=  2 (col      2) nodes p10    1623 med    5481 p90    5481  >50k   0 >300k   0  lat_vol med 1.5e-05  box med 3.1e+05
+
+== correlations with log10(LLL nodes), case B delta 1 t=13 sample (budget-exceeded rows set to 300k) ==
+  F0           r = +0.84
+  L*F0         r = +0.75
+  log lat_vol  r = +0.96
+  log lll_box  r = +0.98
+  LB/F0        r = -0.27
+  |Q0|         r = -0.78
+  L            r = -0.59
+  within L=3 (n=186): F0 +0.86  log lat_vol +0.96  log box +0.96  LB/F0 -0.09
+  within L=4 (n=215): F0 +0.85  log lat_vol +0.96  log box +0.98  LB/F0 -0.38
+  within L=5 (n=146): F0 +0.89  log lat_vol +0.96  log box +0.98  LB/F0 -0.54
+
+== case B: Astra walk (cap 2,000) by column ==
+B12 d1 L3 s=1.5  LF0=1.00 n= 1  empty  1  cands  0  cut at cap  0  prefixes med     1  sec med 0.04 max 0.0
+B12 d1 L3 s=2.5  LF0=1.67 n= 3  empty  3  cands  0  cut at cap  0  prefixes med     9  sec med 0.06 max 0.2
+B12 d1 L3 s=3.5  LF0=2.33 n= 1  empty  1  cands  0  cut at cap  0  prefixes med   128  sec med 0.42 max 0.4
+B12 d1 L3 s=4.5  LF0=3.00 n= 3  empty  2  cands  0  cut at cap  1  prefixes med  1354  sec med 5.67 max 10.2
+B12 d1 L3 s=6.5  LF0=4.33 n= 2  empty  2  cands  0  cut at cap  0  prefixes med     5  sec med 0.04 max 0.0
+B12 d1 L4 s=2.0  LF0=1.00 n= 2  empty  2  cands  0  cut at cap  0  prefixes med     1  sec med 0.02 max 0.0
+B12 d1 L4 s=3.0  LF0=1.50 n= 3  empty  3  cands  0  cut at cap  0  prefixes med     1  sec med 0.03 max 0.0
+B12 d1 L4 s=4.0  LF0=2.00 n= 2  empty  2  cands  0  cut at cap  0  prefixes med    94  sec med 0.35 max 0.3
+B12 d1 L4 s=5.0  LF0=2.50 n= 3  empty  3  cands  0  cut at cap  0  prefixes med   237  sec med 0.78 max 1.1
+B12 d1 L4 s=6.0  LF0=3.00 n= 3  empty  3  cands  0  cut at cap  0  prefixes med   130  sec med 0.57 max 0.9
+B12 d1 L4 s=7.0  LF0=3.50 n= 4  empty  0  cands  0  cut at cap  4  prefixes med  2001  sec med 10.83 max 11.7
+B12 d1 L4 s=8.0  LF0=4.00 n= 3  empty  1  cands  0  cut at cap  2  prefixes med  2001  sec med 8.18 max 10.5
+B13 d0 L4 s=2.0  LF0=1.00 n= 2  empty  2  cands  0  cut at cap  0  prefixes med     4  sec med 0.05 max 0.1
+B13 d0 L4 s=3.0  LF0=1.50 n= 2  empty  2  cands  0  cut at cap  0  prefixes med    13  sec med 0.16 max 0.2
+B13 d0 L4 s=4.0  LF0=2.00 n= 1  empty  1  cands  0  cut at cap  0  prefixes med   957  sec med 3.89 max 3.9
+B13 d0 L4 s=6.0  LF0=3.00 n= 1  empty  1  cands  0  cut at cap  0  prefixes med   244  sec med 0.79 max 0.8
+B13 d0 L5 s=1.5  LF0=0.60 n= 3  empty  3  cands  0  cut at cap  0  prefixes med     1  sec med 0.03 max 0.0
+B13 d0 L5 s=2.5  LF0=1.00 n= 2  empty  2  cands  0  cut at cap  0  prefixes med    12  sec med 0.29 max 0.3
+B13 d0 L5 s=3.5  LF0=1.40 n= 2  empty  2  cands  0  cut at cap  0  prefixes med     3  sec med 0.04 max 0.0
+B13 d0 L5 s=4.5  LF0=1.80 n= 3  empty  3  cands  0  cut at cap  0  prefixes med   187  sec med 0.73 max 1.3
+B13 d0 L5 s=5.5  LF0=2.20 n= 2  empty  2  cands  0  cut at cap  0  prefixes med    13  sec med 0.10 max 0.1
+B13 d0 L5 s=6.5  LF0=2.60 n= 2  empty  1  cands  0  cut at cap  1  prefixes med  2001  sec med 7.55 max 7.5
+B13 d0 L5 s=7.5  LF0=3.00 n= 2  empty  2  cands  0  cut at cap  0  prefixes med  1912  sec med 8.55 max 8.6
+B13 d1 L2 s=2.0  LF0=2.00 n= 3  empty  3  cands  0  cut at cap  0  prefixes med    10  sec med 0.09 max 0.2
+B13 d1 L2 s=3.0  LF0=3.00 n= 6  empty  2  cands  0  cut at cap  4  prefixes med  2001  sec med 9.43 max 10.3
+B13 d1 L2 s=4.0  LF0=4.00 n= 4  empty  4  cands  0  cut at cap  0  prefixes med   999  sec med 4.35 max 5.3
+B13 d1 L3 s=1.5  LF0=1.00 n= 5  empty  5  cands  0  cut at cap  0  prefixes med     1  sec med 0.03 max 0.0
+B13 d1 L3 s=2.5  LF0=1.67 n= 6  empty  6  cands  0  cut at cap  0  prefixes med    10  sec med 0.08 max 0.1
+B13 d1 L3 s=3.5  LF0=2.33 n= 4  empty  4  cands  0  cut at cap  0  prefixes med    22  sec med 0.20 max 0.3
+B13 d1 L3 s=4.5  LF0=3.00 n= 6  empty  2  cands  0  cut at cap  4  prefixes med  2001  sec med 7.76 max 11.7
+B13 d1 L3 s=5.5  LF0=3.67 n= 4  empty  1  cands  0  cut at cap  3  prefixes med  2001  sec med 7.56 max 9.3
+B13 d1 L3 s=6.5  LF0=4.33 n=10  empty  7  cands  0  cut at cap  3  prefixes med     3  sec med 0.04 max 7.2
+B13 d1 L3 s=7.5  LF0=5.00 n= 3  empty  2  cands  0  cut at cap  1  prefixes med  1374  sec med 5.77 max 6.6
+B13 d1 L3 s=8.5  LF0=5.67 n= 1  empty  0  cands  0  cut at cap  1  prefixes med  2001  sec med 7.53 max 7.5
+B13 d1 L4 s=2.0  LF0=1.00 n= 7  empty  7  cands  0  cut at cap  0  prefixes med     1  sec med 0.03 max 0.0
+B13 d1 L4 s=3.0  LF0=1.50 n= 2  empty  2  cands  0  cut at cap  0  prefixes med    23  sec med 0.20 max 0.2
+B13 d1 L4 s=4.0  LF0=2.00 n= 7  empty  7  cands  0  cut at cap  0  prefixes med     1  sec med 0.03 max 0.1
+B13 d1 L4 s=5.0  LF0=2.50 n= 1  empty  1  cands  0  cut at cap  0  prefixes med     3  sec med 0.04 max 0.0
+B13 d1 L4 s=6.0  LF0=3.00 n= 6  empty  4  cands  0  cut at cap  2  prefixes med  1595  sec med 8.26 max 9.6
+B13 d1 L4 s=7.0  LF0=3.50 n= 9  empty  0  cands  0  cut at cap  9  prefixes med  2001  sec med 12.08 max 14.5
+B13 d1 L4 s=8.0  LF0=4.00 n=12  empty  0  cands  0  cut at cap 12  prefixes med  2001  sec med 7.84 max 8.7
+B13 d1 L4 s=9.0  LF0=4.50 n= 4  empty  0  cands  0  cut at cap  4  prefixes med  2001  sec med 6.80 max 7.0
+B13 d1 L5 s=2.5  LF0=1.00 n= 5  empty  5  cands  0  cut at cap  0  prefixes med     1  sec med 0.03 max 0.0
+B13 d1 L5 s=3.5  LF0=1.40 n= 2  empty  2  cands  0  cut at cap  0  prefixes med    13  sec med 0.25 max 0.2
+B13 d1 L5 s=4.5  LF0=1.80 n= 3  empty  3  cands  0  cut at cap  0  prefixes med     1  sec med 0.03 max 0.1
+B13 d1 L5 s=5.5  LF0=2.20 n= 3  empty  3  cands  0  cut at cap  0  prefixes med     3  sec med 0.05 max 0.1
+B13 d1 L5 s=6.5  LF0=2.60 n= 4  empty  4  cands  0  cut at cap  0  prefixes med     2  sec med 0.05 max 0.1
+B13 d1 L5 s=7.5  LF0=3.00 n= 1  empty  1  cands  0  cut at cap  0  prefixes med    26  sec med 0.21 max 0.2
+B13 d1 L5 s=8.5  LF0=3.40 n= 5  empty  3  cands  0  cut at cap  2  prefixes med   259  sec med 1.34 max 11.2
+B13 d1 L5 s=9.5  LF0=3.80 n= 3  empty  1  cands  0  cut at cap  2  prefixes med  2001  sec med 12.72 max 13.2
+B13 d1 L5 s=10.5 LF0=4.20 n= 3  empty  0  cands  0  cut at cap  3  prefixes med  2001  sec med 8.87 max 8.9
+B13 d1 L6 s=4.0  LF0=1.33 n= 2  empty  2  cands  0  cut at cap  0  prefixes med     2  sec med 0.03 max 0.0
+B13 d1 L6 s=5.0  LF0=1.67 n= 4  empty  4  cands  0  cut at cap  0  prefixes med     2  sec med 0.04 max 0.1
+B13 d1 L6 s=6.0  LF0=2.00 n= 3  empty  3  cands  0  cut at cap  0  prefixes med     1  sec med 0.03 max 0.1
+B13 d1 L6 s=7.0  LF0=2.33 n= 2  empty  2  cands  0  cut at cap  0  prefixes med     1  sec med 0.03 max 0.0
+B13 d1 L6 s=8.0  LF0=2.67 n= 2  empty  2  cands  0  cut at cap  0  prefixes med    86  sec med 0.58 max 0.6
+B13 d1 L6 s=9.0  LF0=3.00 n= 1  empty  1  cands  0  cut at cap  0  prefixes med     2  sec med 0.04 max 0.0
+B13 d1 L6 s=10.0 LF0=3.33 n= 2  empty  2  cands  0  cut at cap  0  prefixes med    10  sec med 0.14 max 0.1
+B13 d1 L6 s=11.0 LF0=3.67 n= 3  empty  3  cands  0  cut at cap  0  prefixes med   220  sec med 0.97 max 1.3
+
+== case A: LLL-only nodes (budget 300k), subsample of 165 ==
+A12 d1 L3 tier 0 n=  8  LLL <=50k   1  50k-300k   2  >300k   5   walk: empty   8 cands   0 cut   0
+A13 d0 L5 tier 0 n=  5  LLL <=50k   5  50k-300k   0  >300k   0   walk: empty   2 cands   3 cut   0
+A13 d1 L2 tier 0 n=  2  LLL <=50k   0  50k-300k   0  >300k   2   walk: empty   2 cands   0 cut   0
+A13 d1 L2 tier 3 n=  6  LLL <=50k   0  50k-300k   0  >300k   6   walk: empty   0 cands   5 cut   1
+A13 d1 L3 tier 0 n= 44  LLL <=50k   1  50k-300k   3  >300k  40   walk: empty  44 cands   0 cut   0
+A13 d1 L3 tier 2 n=  1  LLL <=50k   0  50k-300k   0  >300k   1   walk: empty   0 cands   1 cut   0
+A13 d1 L3 tier 3 n= 14  LLL <=50k   0  50k-300k   0  >300k  14   walk: empty   0 cands  14 cut   0
+A13 d1 L4 tier 0 n= 46  LLL <=50k   5  50k-300k  12  >300k  29   walk: empty  46 cands   0 cut   0
+A13 d1 L4 tier 1 n=  3  LLL <=50k   0  50k-300k   2  >300k   1   walk: empty   0 cands   3 cut   0
+A13 d1 L4 tier 3 n=  4  LLL <=50k   0  50k-300k   0  >300k   4   walk: empty   0 cands   4 cut   0
+A13 d1 L5 tier 0 n= 32  LLL <=50k  13  50k-300k   9  >300k  10   walk: empty  32 cands   0 cut   0
+
+== case A: Astra walk outcome by column (both A files; cap 2,000 or 3,000) ==
+A12 d1 L2 s=2.0  LF0=2.00 n=  1 tiers [1, 0, 0, 0]   walk empty   1 (tiers [1, 0, 0, 0])  cands   0 (tiers [0, 0, 0, 0])  cut  0  prefixes med    1 p90     1
+A12 d1 L2 s=3.0  LF0=3.00 n=  1 tiers [0, 0, 0, 1]   walk empty   0 (tiers [0, 0, 0, 0])  cands   1 (tiers [0, 0, 0, 1])  cut  0  prefixes med   37 p90    37
+A12 d1 L2 s=4.0  LF0=4.00 n=  1 tiers [0, 0, 0, 1]   walk empty   0 (tiers [0, 0, 0, 0])  cands   1 (tiers [0, 0, 0, 1])  cut  0  prefixes med   71 p90    71
+A12 d1 L2 s=5.0  LF0=5.00 n=  1 tiers [0, 0, 0, 1]   walk empty   0 (tiers [0, 0, 0, 0])  cands   0 (tiers [0, 0, 0, 0])  cut  1  prefixes med 3001 p90  3001
+A12 d1 L3 s=2.5  LF0=1.67 n= 16 tiers [16, 0, 0, 0]  walk empty  16 (tiers [16, 0, 0, 0])  cands   0 (tiers [0, 0, 0, 0])  cut  0  prefixes med    1 p90     4
+A12 d1 L3 s=3.5  LF0=2.33 n= 10 tiers [9, 0, 1, 0]   walk empty   9 (tiers [9, 0, 0, 0])  cands   1 (tiers [0, 0, 1, 0])  cut  0  prefixes med    2 p90    21
+A12 d1 L3 s=4.5  LF0=3.00 n= 12 tiers [10, 1, 1, 0]  walk empty  10 (tiers [10, 0, 0, 0])  cands   2 (tiers [0, 1, 1, 0])  cut  0  prefixes med    3 p90    16
+A12 d1 L3 s=5.5  LF0=3.67 n=  7 tiers [7, 0, 0, 0]   walk empty   7 (tiers [7, 0, 0, 0])  cands   0 (tiers [0, 0, 0, 0])  cut  0  prefixes med    8 p90    12
+A13 d0 L5 s=2.5  LF0=1.00 n= 15 tiers [15, 0, 0, 0]  walk empty  15 (tiers [15, 0, 0, 0])  cands   0 (tiers [0, 0, 0, 0])  cut  0  prefixes med    2 p90     7
+A13 d0 L5 s=3.5  LF0=1.40 n= 15 tiers [15, 0, 0, 0]  walk empty  13 (tiers [13, 0, 0, 0])  cands   2 (tiers [2, 0, 0, 0])  cut  0  prefixes med    5 p90    26
+A13 d0 L5 s=4.5  LF0=1.80 n=  3 tiers [3, 0, 0, 0]   walk empty   0 (tiers [0, 0, 0, 0])  cands   3 (tiers [3, 0, 0, 0])  cut  0  prefixes med   96 p90    96
+A13 d1 L2 s=3.0  LF0=3.00 n=  8 tiers [2, 0, 0, 6]   walk empty   2 (tiers [2, 0, 0, 0])  cands   6 (tiers [0, 0, 0, 6])  cut  0  prefixes med   99 p90   114
+A13 d1 L2 s=4.0  LF0=4.00 n= 13 tiers [0, 0, 0, 13]  walk empty   0 (tiers [0, 0, 0, 0])  cands  10 (tiers [0, 0, 0, 10])  cut  3  prefixes med  232 p90  3001
+A13 d1 L3 s=2.5  LF0=1.67 n= 40 tiers [40, 0, 0, 0]  walk empty  40 (tiers [40, 0, 0, 0])  cands   0 (tiers [0, 0, 0, 0])  cut  0  prefixes med    1 p90     7
+A13 d1 L3 s=3.5  LF0=2.33 n= 44 tiers [40, 0, 0, 4]  walk empty  40 (tiers [40, 0, 0, 0])  cands   4 (tiers [0, 0, 0, 4])  cut  0  prefixes med    2 p90    24
+A13 d1 L3 s=4.5  LF0=3.00 n= 58 tiers [40, 0, 1, 17] walk empty  40 (tiers [40, 0, 0, 0])  cands  18 (tiers [0, 0, 1, 17])  cut  0  prefixes med    6 p90    89
+A13 d1 L3 s=5.5  LF0=3.67 n= 76 tiers [40, 0, 0, 36] walk empty  40 (tiers [40, 0, 0, 0])  cands  29 (tiers [0, 0, 0, 29])  cut  7  prefixes med   24 p90  2952
+A13 d1 L3 s=6.5  LF0=4.33 n= 19 tiers [9, 0, 0, 10]  walk empty   9 (tiers [9, 0, 0, 0])  cands  10 (tiers [0, 0, 0, 10])  cut  0  prefixes med  426 p90   708
+A13 d1 L3 s=7.5  LF0=5.00 n=  2 tiers [1, 0, 0, 1]   walk empty   1 (tiers [1, 0, 0, 0])  cands   1 (tiers [0, 0, 0, 1])  cut  0  prefixes med   28 p90    28
+A13 d1 L4 s=3.0  LF0=1.50 n= 40 tiers [40, 0, 0, 0]  walk empty  40 (tiers [40, 0, 0, 0])  cands   0 (tiers [0, 0, 0, 0])  cut  0  prefixes med    3 p90     6
+A13 d1 L4 s=4.0  LF0=2.00 n= 45 tiers [40, 5, 0, 0]  walk empty  40 (tiers [40, 0, 0, 0])  cands   5 (tiers [0, 5, 0, 0])  cut  0  prefixes med    3 p90    23
+A13 d1 L4 s=5.0  LF0=2.50 n= 53 tiers [40, 9, 0, 4]  walk empty  40 (tiers [40, 0, 0, 0])  cands  13 (tiers [0, 9, 0, 4])  cut  0  prefixes med    3 p90    90
+A13 d1 L4 s=6.0  LF0=3.00 n= 43 tiers [40, 1, 0, 2]  walk empty  40 (tiers [40, 0, 0, 0])  cands   3 (tiers [0, 1, 0, 2])  cut  0  prefixes med    2 p90    10
+A13 d1 L4 s=7.0  LF0=3.50 n= 45 tiers [40, 0, 0, 5]  walk empty  40 (tiers [40, 0, 0, 0])  cands   5 (tiers [0, 0, 0, 5])  cut  0  prefixes med    6 p90    27
+A13 d1 L4 s=8.0  LF0=4.00 n=  4 tiers [4, 0, 0, 0]   walk empty   4 (tiers [4, 0, 0, 0])  cands   0 (tiers [0, 0, 0, 0])  cut  0  prefixes med    8 p90     8
+A13 d1 L5 s=3.5  LF0=1.40 n=  8 tiers [8, 0, 0, 0]   walk empty   8 (tiers [8, 0, 0, 0])  cands   0 (tiers [0, 0, 0, 0])  cut  0  prefixes med    2 p90     2
+A13 d1 L5 s=4.5  LF0=1.80 n= 30 tiers [30, 0, 0, 0]  walk empty  30 (tiers [30, 0, 0, 0])  cands   0 (tiers [0, 0, 0, 0])  cut  0  prefixes med    2 p90     6
+A13 d1 L5 s=5.5  LF0=2.20 n= 32 tiers [30, 2, 0, 0]  walk empty  29 (tiers [29, 0, 0, 0])  cands   3 (tiers [1, 2, 0, 0])  cut  0  prefixes med    2 p90    31
+A13 d1 L5 s=6.5  LF0=2.60 n= 32 tiers [30, 2, 0, 0]  walk empty  30 (tiers [30, 0, 0, 0])  cands   2 (tiers [0, 2, 0, 0])  cut  0  prefixes med    5 p90    14
+A13 d1 L5 s=7.5  LF0=3.00 n=  7 tiers [4, 1, 2, 0]   walk empty   4 (tiers [4, 0, 0, 0])  cands   3 (tiers [0, 1, 2, 0])  cut  0  prefixes med   16 p90    31
+  walk empty                     n=548  tiers [548, 0, 0, 0]
+  walk complete with candidates  n=122  tiers [6, 21, 5, 90]
+  walk cut at cap                n= 11  tiers [0, 0, 0, 11]
