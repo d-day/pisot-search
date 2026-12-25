@@ -2,7 +2,9 @@
 import json
 import os
 import sys
+import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -301,7 +303,7 @@ class Commands(unittest.TestCase):
                 return {'a': dict(GOOD_REPORT)}
 
         seen = {}
-        real_run = wake.run
+        real_run, real_prefetch = wake.run, wake.Prefetch
         wake.run = lambda j, s, w, **kw: seen.update(job=j, reports=kw.get('reports'))
         try:
             j = dict(JOB, watch=None)
@@ -311,6 +313,116 @@ class Commands(unittest.TestCase):
             wake.run = real_run
         self.assertEqual(called, {'get': 0, 'nodes': 0})
         self.assertEqual(seen['reports'], {'a': dict(GOOD_REPORT)})
+
+
+class Parallel(unittest.TestCase):
+    """job.py start --wake: the cloud reads overlap the job write; the start waits for the write."""
+
+    def run_main(self, fail=(), start_fails=False, env=None, argv_extra=()):
+        import job
+        t0 = time.time()
+        events = []
+        mark = lambda what: events.append((what, round(time.time() - t0, 2)))
+        text = {'a': cluster_text('a')}
+
+        def ops(name, script, dry_run=False, timeout=180):
+            if 'start.sh' in script:
+                mark('start-asked')
+                time.sleep(0.2)
+                return (1, '') if fail else (0, '')
+            mark('facts-begin')
+            time.sleep(0.4)                 # the slow cloud reads
+            return 0, text.get(name, '')
+
+        def read(uri):
+            return ('missing', None) if '/parked/' in uri else ('ok', json.dumps({'cum_usd': 1.0}).encode())
+
+        def slow_start(store, a, now):
+            time.sleep(0.5)                 # the slow job-list reading and writing
+            mark('job-written')
+            if start_fails:
+                sys.exit('error: could not add x: S3 refused the write, or the id was just taken')
+            return dict(JOB, watch=None), {'a': dict(GOOD_REPORT)}
+
+        real_run, real_prefetch = wake.run, wake.Prefetch
+        with mock.patch.object(job, 'start', slow_start), mock.patch.object(job.J, 'JobStore', lambda *a, **k: object()), \
+                mock.patch.object(wake, 'Prefetch', lambda: real_prefetch(['a'], ops, read)), \
+                mock.patch.object(wake, 'run', lambda *a, **kw: real_run(*a, ops=ops, read=read, names=['a'], **kw)), \
+                mock.patch.dict(os.environ, env or {}):
+            import io
+            import contextlib
+            out, code = io.StringIO(), 0
+            with contextlib.redirect_stdout(out):
+                try:
+                    code = job.main(['--jobs', 's3://b/queue/jobs', 'start', 'x', '--t', '9', '--wake', '1', '--yes', *argv_extra])
+                except SystemExit as e:
+                    code = e.code
+        return events, out.getvalue(), code, time.time() - t0
+
+    def test_cloud_reads_begin_before_the_job_write_ends_and_the_start_follows_it(self):
+        events, out, code, took = self.run_main()
+        at = dict(events)
+        self.assertEqual(code, 0)
+        self.assertLess(at['facts-begin'], at['job-written'])      # overlapped
+        self.assertLessEqual(at['job-written'], at['start-asked'])  # never before the job exists
+        self.assertLess(took, 0.5 + 0.4 + 0.2 + 0.25)             # one 0.4 s read hidden inside the 0.5 s write
+        self.assertIn('wake: cloud facts took', out)
+        self.assertIn('wake: launching the start', out)
+        self.assertIn('wake: start asked for in', out)
+        self.assertIn('a: starting', out)
+
+    def test_the_opt_out_goes_back_to_one_step_after_the_other(self):
+        events, out, code, took = self.run_main(env={'PISOT_WAKE_PARALLEL': '0'})
+        at = dict(events)
+        self.assertGreaterEqual(at['facts-begin'], at['job-written'])
+        self.assertNotIn('wake: cloud facts took', out)
+        self.assertIn('a: starting', out)
+
+    def test_a_start_the_cloud_refuses_is_reported_as_before(self):
+        events, out, code, _ = self.run_main(fail=True)
+        self.assertIn('a: could not start it; run the command again to try another node', out)
+        self.assertNotIn('a: starting', out)
+        self.assertEqual(code, 0)       # same as before this change: the command itself ends 0
+
+    def test_a_refused_job_write_starts_nothing_and_still_exits_with_the_error(self):
+        events, out, code, _ = self.run_main(start_fails=True)
+        self.assertEqual(code, 'error: could not add x: S3 refused the write, or the id was just taken')
+        self.assertNotIn('start-asked', dict(events))
+
+    def test_a_watched_program_gets_no_prefetch(self):
+        import job
+        with mock.patch.object(wake, 'Prefetch', side_effect=AssertionError('prefetch')):
+            with self.assertRaises(SystemExit) as cm:
+                job.main(['--jobs', 's3://b/queue/jobs', 'start', 'x', '--watch-unit', 'u@*.service', '--wake', '1'])
+        self.assertIn('--watch-unit', str(cm.exception.code))
+
+    def test_a_failing_prefetch_surfaces_like_the_old_read(self):
+        def boom(name, script, dry_run=False, timeout=180):
+            raise OSError('no bash')
+        p = wake.Prefetch(['a'], boom, lambda u: ('missing', None))
+        with self.assertRaises(OSError):
+            p.result()
+
+    def test_two_starts_are_asked_for_together(self):
+        text = {'a': cluster_text('a'), 'b': cluster_text('b')}
+        asked = []
+
+        def ops(name, script, dry_run=False, timeout=180):
+            if 'start.sh' in script:
+                asked.append(time.time())
+                time.sleep(0.3)
+                return 0, ''
+            return 0, text[name]
+
+        class S(Store):
+            pass
+        t = time.time()
+        started = wake.run(dict(JOB), S(), 2, yes=True, say=lambda l: None, ops=ops,
+                           read=lambda u: ('missing', None) if '/parked/' in u else ('ok', b'{"cum_usd": 1}'),
+                           names=['a', 'b'])
+        self.assertEqual(started, ['a', 'b'])
+        self.assertLess(asked[1] - asked[0], 0.15)
+        self.assertLess(time.time() - t, 0.55)
 
 
 if __name__ == '__main__':

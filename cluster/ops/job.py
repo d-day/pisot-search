@@ -230,13 +230,13 @@ def disk_notes(job, reports, now):
     return out
 
 
-def wake_for(store, a, job=None, reports=None):
+def wake_for(store, a, job=None, reports=None, prefetch=None):
     job = store.get(a.id) if job is None else job
     if job is None or job['state'] != 'on':
         sys.exit(f'error: {a.id} is not a job that is on, so no node would take it')
     if job['watch']:
         sys.exit(f'error: {a.id} watches a running program, and a node that is off runs none: no node was started')
-    wake.run(job, store, a.wake, dry_run=a.dry_run, yes=a.yes, reports=reports)
+    wake.run(job, store, a.wake, dry_run=a.dry_run, yes=a.yes, reports=reports, prefetch=prefetch)
 
 
 def stop(store, a):
@@ -528,6 +528,14 @@ def parser():
 def main(argv=None):
     a = parser().parse_args(argv)
     now = int(time.time())
+    # --wake: the cloud reads that do not depend on the job (cluster files, machine state, parked markers,
+    # status feeds) run in the background while the job list is read and the job written. Nothing is
+    # decided or started from them until the job is in the list. PISOT_WAKE_PARALLEL=0 turns this off.
+    prefetch = None
+    # (Only for `start`: `wake` has no job write to overlap, and --watch-unit with --wake is refused before any start.)
+    if (a.cmd == 'start' and a.wake and not a.watch
+            and os.environ.get('PISOT_WAKE_PARALLEL', '1') != '0'):
+        prefetch = wake.Prefetch()
     try:
         store = J.JobStore(jobs_uri(a.jobs), cache_dir=J.default_cache_dir())
         if a.cmd == 'list':
@@ -536,7 +544,9 @@ def main(argv=None):
         elif a.cmd == 'start':
             job, reports = start(store, a, now)
             if a.wake:
-                wake_for(store, a, job=job, reports=reports)
+                if prefetch:
+                    print(f'wake: job is in the list {time.time() - prefetch.began:.1f} s after the cloud reads began')
+                wake_for(store, a, job=job, reports=reports, prefetch=prefetch)
         elif a.cmd == 'wake':
             wake_for(store, a)
         elif a.cmd == 'stop':

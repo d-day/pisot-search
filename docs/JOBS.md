@@ -178,6 +178,15 @@ node with its price and what it decided, and asks before starting anything (`--y
 Nothing runs in the background.\
 Nodes power themselves off after the grace period, so nothing here stops one.
 
+`job.py start --wake` does the slow cloud reads in the background while it reads the job list and writes the job.\
+The reads are the cluster files, machine state, parked markers and status feeds.
+
+Nothing is decided or started from them until the job is in the list, so a node can never wake before its job exists.\
+Which nodes start, and every check below, are unchanged; only the waiting overlaps.
+
+It prints `wake: cloud facts took ...` and `wake: start asked for in ...` so you can see what overlapped.\
+`PISOT_WAKE_PARALLEL=0` goes back to one step after the other.
+
 A node is started only if all of these hold.\
 Anything unreadable means no.
 
