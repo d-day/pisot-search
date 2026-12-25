@@ -27,6 +27,7 @@ case " $* " in *worker.py*|*check_run.py*|*recheck_run.py*|*foreign_watch.py*)
     echo "pid=99 uid=1 worker.py --test-run ${PISOT_SPECULATIVE_RUN_ID:-x}"; exit 1
   fi
   exit "${STUB_STRAYS_RC:-0}" ;;
+*aws_lib.py*) echo "$*" >> "$STUB_ARGS_LOG.awslib"; [ -n "${STUB_LIB:-}" ] || exit 1; echo "$STUB_LIB" ;;
 *wind_down.py*) echo "wind_down $*" >> "$STUB_ARGS_LOG.runs" ;;
 *pisot_ntfy.py*) echo "notice $*" >> "$STUB_ARGS_LOG.runs" ;;
 esac
@@ -297,5 +298,27 @@ fresh; run_node "${SPEC_ARGS[@]}" STUB_STRAYS_RC=3 | grep -q 'exit=0' || fail "a
 grep -q 'could not check (status 3); starting anyway' "$TMP/run.log" || fail "a failing check was not reported"
 fresh; run_node PISOT_POST=off STUB_STRAYS=9999 | grep -q 'exit=0' || fail "the guard held back a proof run"
 [ -e "$STUB_ARGS_LOG.strays" ] && fail "the guard looked for strays on a proof run"
+
+# 9. AWS library: off by default; on, the worker gets the folder the installer names. A test
+#    run can choose for itself, and a failed install goes on with the aws command.
+lib_run() { rm -f "$STUB_ARGS_LOG.awslib" "$STUB_ARGS_LOG.env"; fresh; run_node PISOT_POST=off "$@" | grep -q 'exit=0' || fail "library run ($*) did not exit 0"; }
+got_lib() { grep -qx 'PISOT_AWS_LIB_DIR=/lib/x' "$STUB_ARGS_LOG.env"; }
+lib_run STUB_LIB=/lib/x PISOT_AWS_LIB_DIR=/stale
+[ -e "$STUB_ARGS_LOG.awslib" ] && fail "the library was installed while switched off"
+grep -q 'PISOT_AWS_LIB_DIR' "$STUB_ARGS_LOG.env" && fail "the worker got a library folder while switched off"
+lib_run STUB_LIB=/lib/x PISOT_AWS_LIB=1
+got_lib || fail "PISOT_AWS_LIB=1: the worker did not get the folder"
+grep -q -- "--root $TMP/data/../aws_lib" "$STUB_ARGS_LOG.awslib" || fail "the library is not beside the data folder"
+grep -q 'aws library: /lib/x' "$TMP/run.log" || fail "the library in use was not logged"
+lib_run PISOT_AWS_LIB=1
+grep -q 'PISOT_AWS_LIB_DIR' "$STUB_ARGS_LOG.env" && fail "a failed install still named a folder"
+grep -q 'aws library: not available, using the aws command' "$TMP/run.log" || fail "a failed install was not logged"
+SPEC_LIB=(STUB_LIB=/lib/x PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=bench-a)
+lib_run "${SPEC_LIB[@]}" PISOT_TEST_AWS_LIB=1
+got_lib || fail "PISOT_TEST_AWS_LIB=1 did not turn the library on for a test run"
+lib_run "${SPEC_LIB[@]}" PISOT_AWS_LIB=1 PISOT_TEST_AWS_LIB=0
+got_lib && fail "PISOT_TEST_AWS_LIB=0 did not turn the library off for a test run"
+lib_run STUB_LIB=/lib/x PISOT_TEST_AWS_LIB=1
+got_lib && fail "PISOT_TEST_AWS_LIB must not change proof work"
 
 echo "test_run.sh: all passed"

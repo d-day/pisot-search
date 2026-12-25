@@ -34,6 +34,7 @@ This lists the machines as they were on 2026-12-20.
   Exact IDs and bucket URIs stay in local `docs/operational_secrets.md` / `docs/CONTROL_HISTORY.md` (gitignored).
 - **Quotas:** AWS Paid Plan (free credits first), 32 Spot vCPUs in us-east-1/us-east-2/us-west-2/eu-north-1, 5 elsewhere; GCP stays at 32 vCPUs (96-vCPU request denied).
 - **S3 Work-Stealing Queue (`s3://<status-bucket>/queue/t12-13/{done,claims}/`):** conditional `IfNoneMatch` / `IfMatch` leases (`lease_ttl=1800s`, heartbeat); `cluster/s3_queue.py` falls back to `awscli` on Ubuntu 24.04.\
+  Nodes with `PISOT_AWS_LIB=1` use a pinned `boto3` of their own instead (off by default; `cluster/node/README.md`).\
   Nodes now **release their leases when stopped** (`release_all()`), so another node can take the tasks immediately.
 - **Generic node agent (new, PR #36):** `cluster/node/` runs the same way on any machine, configured by one `node.env`.\
   `cluster/ops/` has local bash scripts `deploy / start / stop / update / teardown <cluster>` for `PROVIDER=aws|gcp|local` (see `cluster/ops/README.md`; real `clusters/*.env` are gitignored).\

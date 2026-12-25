@@ -198,6 +198,7 @@ These are reasons tests can fail or be skipped on the laptop.
 **Testing with boto3.**\
 `cluster/s3_queue.py` falls back to `ClientError = Exception` when boto3 is missing, which changes which errors count as "absent" and which count as "transient".\
 Run queue tests both ways.\
+`cluster/test_aws_lib.py` runs the queue through the nodes' pinned `boto3`; its first lines give the command.\
 To get boto3 without touching system Python:
 
 ```sh
@@ -286,7 +287,8 @@ Each of these has cost a powered-off node, a duplicate run or an idle bill at le
 - **A self-poweroff disables a persistent Spot request** (`instance-stopped-by-user`), so AWS never restarts that node.\
   A Spot interruption leaves it open, so AWS restarts the node by itself when capacity returns, with no human involved.
 - **Ubuntu 24.04's apt `botocore` predates S3 conditional writes**, so on nodes `s3_queue.py` falls back to the `aws` CLI.\
-  The CLI path is the one that runs in production: test it, and remember its per-call timeouts (15–30 s).
+  The CLI path is the one that runs in production: test it, and remember its per-call timeouts (15–30 s).\
+  A node with `PISOT_AWS_LIB=1` installs its own pinned `boto3` and does not use the CLI for the queue (`cluster/node/README.md`, "AWS library").
 - **A watchdog that restarts stopped VMs** also restarts finished ones, which then sit idle and billing because the job-done marker stops the worker.\
   A finished node needs its watchdog entry removed, not just a poweroff.
 - **`@reboot`/startup scripts that fail** have fallen through to poweroff (a double-escaped `\$VAR` in a launch heredoc once meant the startup step never ran). After editing a launch script, read the rendered user-data on the node.
