@@ -74,7 +74,7 @@ Each SSH call from WSL costs about 2.5 s, even when it works.
 
 With `START_WAIT=node`, `start.sh` instead waits for the node's own signal. It is off by default.
 
-* **The signal:** `run.sh` writes `s3://<status bucket>/up/<node>.json` once per boot.
+* **The signal:** `run.sh` writes `s3://<status bucket>/queue/up/<node>.json` once per boot.
   It holds `boot_id`, `up_ts` and `commit`.
   It is a background write with a 10 s limit, like the parked marker. `PISOT_UP_MARKER=0` in `node.env` turns it off.
 * **Fresh only:** the signal counts when `up_ts` is not older than this start command (minus `START_NODE_SKEW`, default 5 s).
