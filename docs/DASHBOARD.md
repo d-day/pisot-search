@@ -240,6 +240,10 @@ The explorer has no header tab; the heat-map box links to it.
 * **Next button:** on step 4 the first press starts the search; after that it moves on.
 * **Fixed buttons:** the stage has one minimum height, and `Back` and `Next` sit at the foot of the left column.\
   They are in the same place on all seven steps; the last step adds `Open the dashboard →` beside `Start over`.
+* **Standard size:** step 3 (`The grid`) sets the stage height, `615px`, and every step is held to it.\
+  A step whose text runs longer grows the stage and moves the buttons, so shorten the text.\
+  `test_every_step_has_step_threes_size_and_button_place` measures all seven steps in a real browser.
+* **Step 5 button:** the first `Show me the advances` press plays the advances; the next press moves on.
 * **Roots:** step 2 plots the roots of the trace −1 and trace −2 polynomials.\
   They are computed at build time from the recurrence in `docs/Pisot-family-conjecture.md` and checked against the recorded values.
 * **Numbers:** the cost figures are read at build time from `ETA_ROWS`, `ROOT_CAP_KEEP`, `etaSpeed` and `etaBurn` in `docs/dashboard.html`.\
