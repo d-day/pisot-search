@@ -35,7 +35,7 @@ else:
     from piece_store import pid_of
     from piece_store_dynamo import DynamoPieceStore
     from s3_queue import S3WorkQueue
-    from test_piece_store import PieceBucket
+    from test_piece_store import FakeClientError, PieceBucket
     from test_piece_store_dynamo import FakeDynamo
     REAL_BOTOCORE_PROBLEM = piece_mirror.botocore_problem
 
@@ -63,10 +63,10 @@ class TableFake(FakeDynamo if _SKIP is None else object):
     """The DynamoDB client fake of test_piece_store_dynamo.py (items: (pk, sk)
     -> bytes; puts: every put_item key in order; put_script: per put_item
     step such as 'throttle'), plus get_fail: (pk, sk) -> how many reads of
-    that item time out."""
+    that item time out.  latency: seconds every call takes (default 0)."""
 
-    def __init__(self):
-        super().__init__(page=1000)
+    def __init__(self, latency=0.0):
+        super().__init__(page=1000, latency=latency)
         self.get_fail = {}
 
     def get_item(self, TableName, Key, ConsistentRead=None, **kw):
@@ -131,7 +131,15 @@ def hang_limit(sec):
     return deco
 
 
+#: Writer threads of the mirrors make_mirror builds.  The tests written for
+#: the one-writer mirror run with 1 (a valid setting, and the one whose
+#: strict first-in-first-out commit order they check); the *Writers4 classes
+#: near the end run the same tests again with 4 (the default of build()).
+_UNDER_TEST = {'writers': 1}
+
+
 def make_mirror(store, log=None, **kw):
+    kw.setdefault('writers', _UNDER_TEST['writers'])
     m = piece_mirror.PieceMirror(store, piece_store, RUN,
                                  {'mode': 'certified', 'version': 'abc123'},
                                  trace_k=2, host='h1', log=log or Log(), **kw)
@@ -1752,6 +1760,630 @@ class AuditThroughDynamo(Base):
             audit_cell.main(['--s3-queue', f's3://b/{PREFIX}', '--cell', 'A5.0.2',
                              '--results', 'x'])
         self.assertEqual(cm.exception.code, 2)
+
+
+# ---------------------------------------------------------------------------
+# Several writer threads (PISOT_TEST_PIECE_MIRROR_WRITERS; build() uses 4)
+# ---------------------------------------------------------------------------
+class _Writers4:
+    """Mixin: every test of the class it is mixed into, again with 4 writer
+    threads.  A test whose check holds only for one writer (strict commit
+    order, at most one call before a failure is seen) is replaced in the
+    subclass by the rule that holds for several; the original still runs,
+    unchanged, with one writer."""
+
+    def setUp(self):
+        super().setUp()
+        old = _UNDER_TEST['writers']
+        _UNDER_TEST['writers'] = 4
+        self.addCleanup(_UNDER_TEST.__setitem__, 'writers', old)
+
+
+class MirrorLeavesLocalAloneWriters4(_Writers4, MirrorLeavesLocalAlone):
+    def test_failure_disables_once_and_changes_nothing(self):
+        # One writer: put_data is called once.  Four: the cell's other jobs
+        # start as soon as roots.json is settled, so up to one call per
+        # writer may already be under way when the first failure switches
+        # the mirror off; none starts after that.
+        a, b = self.tmp(), self.tmp()
+        simulate(a, clean_script, None)
+        store, table, _ = make_store()
+        calls = []
+
+        def boom(*args):
+            calls.append(args)
+            raise RuntimeError('DynamoDB is down')
+        store.put_data = boom
+        log = Log()
+        m = make_mirror(store, log)
+        simulate(b, clean_script, m)
+        self.assertEqual(tree(a), tree(b))
+        self.assertFalse(m.on)
+        self.assertGreaterEqual(len(calls), 1)
+        self.assertLessEqual(len(calls), 4)
+        self.assertEqual(sum('disabled' in ln for ln in log.lines), 1)
+        n = m.n
+        self.assertEqual(n['queued'], n['committed'] + n['already_committed'] + n['dropped']
+                         + n['skipped'])
+
+
+class WriterThreadWriters4(_Writers4, WriterThread):
+    # Already runs with build()'s default of 4 writers in WriterThread, and
+    # takes a minute: not repeated.
+    test_real_exit_after_a_cut_off_wait_exits_0 = None
+
+    @hang_limit(60)
+    def test_order_roots_then_data_then_commit_in_finish_order(self):
+        # Several writers: roots.json first, each piece's data before its
+        # commit, every finished piece committed exactly once (in any order).
+        store, _, _ = make_store()
+        slow = SlowStore(store, 0.02)
+        m = make_mirror(slow)
+        finished = []
+        real = m._enqueue
+        m._enqueue = lambda job: (finished.append(job['pid']), real(job))
+        simulate(self.tmp(), clean_script, m)
+        self.assertEqual(slow.calls[0], ('roots', CELL))
+        commits = [c[2] for c in slow.calls if c[0] == 'commit']
+        self.assertEqual(sorted(commits), sorted(finished))
+        self.assertEqual(len(set(commits)), len(commits))
+        for pid in finished:
+            ops = [i for i, c in enumerate(slow.calls) if len(c) > 2 and c[2] == pid]
+            kinds = [slow.calls[i][0] for i in ops]
+            self.assertEqual(kinds[-1], 'commit', pid)
+            self.assertTrue(all(k == 'data' for k in kinds[:-1]), kinds)
+
+    @hang_limit(60)
+    def test_writer_error_disables_once_drops_rest_and_changes_nothing(self):
+        # One writer: nothing commits after the failed commit.  Four: jobs
+        # other writers had already started may still commit; each is then
+        # committed once, the failed piece never, and every job is counted once.
+        a, b = self.tmp(), self.tmp()
+        simulate(a, clean_script, None)
+        store, table, _ = make_store()
+        slow = SlowStore(store, 0.01)
+        calls, failed = [], []
+
+        def commit_once_broken(cell, rec):
+            calls.append(rec['pid'])
+            if len(calls) == 1:
+                failed.append(rec['pid'])
+                raise RuntimeError('DynamoDB said no')
+            return store.commit_out(cell, rec)
+        slow.commit_out = commit_once_broken
+        log = Log()
+        m = make_mirror(slow, log)
+        simulate(b, clean_script, m)
+        self.assertEqual(tree(a), tree(b))
+        self.assertFalse(m.on)
+        self.assertLessEqual(len(calls), 4)
+        outs = self.outs(table)
+        self.assertNotIn(failed[0], outs)
+        self.assertEqual(m.n['committed'], len(outs))
+        out_puts = [k for k in table.puts if k[1].startswith('out/')]
+        self.assertEqual(len(out_puts), len(set(out_puts)))     # no piece written twice
+        n = m.n
+        self.assertEqual(n['queued'], n['committed'] + n['already_committed'] + n['dropped']
+                         + n['skipped'])
+        self.assertGreaterEqual(n['dropped'], 12 - 3)
+        self.assertEqual(sum('disabled' in ln for ln in log.lines), 1)
+        self.assertTrue(log.has('writer failed'))
+
+    @hang_limit(60)
+    def test_late_close_estimate_uses_the_rate_so_far(self):
+        # Four writers finish 12 jobs of 0.05 s writes inside 0.4 s; slower
+        # writes keep the wait cut off, as in the one-writer test.
+        store, _, _ = make_store()
+        log = Log()
+        m = make_mirror(SlowStore(store, 0.2), log)
+        simulate(self.tmp(), clean_script, m, close=False)
+        m.close(timeout=0.5)
+        self.assertTrue(log.has('per job so far they need about'))
+        self.assertTrue(log.has('Raise PISOT_TEST_PIECE_MIRROR_DRAIN_SEC'))
+
+
+class ExitWaitWriters4(_Writers4, ExitWait):
+    pass
+
+
+class ThrottlingWriters4(_Writers4, Throttling):
+    pass
+
+
+class AuditPassesWriters4(_Writers4, AuditPasses):
+    pass
+
+
+class AuditCatchesWriters4(_Writers4, AuditCatches):
+    pass
+
+
+class OversizeWriters4(_Writers4, Oversize):
+    pass
+
+
+class GuardedAndStopWriters4(_Writers4, GuardedAndStop):
+    pass
+
+
+class SplitDepthsWriters4(_Writers4, SplitDepths):
+    pass
+
+
+class ErrorOutcomeWriters4(_Writers4, ErrorOutcome):
+    pass
+
+
+def synthetic_jobs(m, n, key=KEY, carrier=True):
+    """n finished ('done') pieces of one cell, as _after queues them; with
+    carrier, the first carries the cell's first queue (it writes roots.json)."""
+    ident = m.identity(key)
+    specs = [{'synthetic': i} for i in range(n)]
+    jobs = []
+    for i, spec in enumerate(specs):
+        lines = [f'syn{i} q{j}' for j in range(2)]
+        jobs.append({'key': key, 'kind': 'done', 'pid': pid_of(spec), 'spec': spec,
+                     'children': [], 'cursor': None, 'split_depth': 4, 'identity': ident,
+                     'first_queue': [specs[0]] if carrier and i == 0 else None,
+                     'q_bytes': ('\n'.join(lines) + '\n').encode(),
+                     'surv_json': json.dumps([{'Q': lines[0], 'lll_status': 'EMPTY'}]),
+                     'Q_count': 2, 'nodes': 3})
+    return jobs
+
+
+def feed(m, jobs):
+    """Queue jobs the way the dispatch thread does (_after's last step)."""
+    for job in jobs:
+        m._queue_job(job['key'], job)
+
+
+class CappedTable(TableFake if _SKIP is None else object):
+    """A table that accepts at most `wcu` writes per second (a token bucket
+    holding one second of writes) and answers throttling beyond that, as a
+    provisioned DynamoDB table does (the real one also banks up to 300 s of
+    unused capacity, which this does not).  Every call takes `latency`."""
+
+    def __init__(self, wcu, latency):
+        super().__init__(latency=latency)
+        self.wcu = wcu
+        self.tokens = float(wcu)
+        self.t = time.monotonic()
+        self.cap_lock = threading.Lock()
+        self.accepted = []          # monotonic time of every accepted write
+
+    def put_item(self, *a, **kw):
+        with self.cap_lock:
+            now = time.monotonic()
+            self.tokens = min(self.wcu, self.tokens + (now - self.t) * self.wcu)
+            self.t = now
+            ok = self.tokens >= 1
+            if ok:
+                self.tokens -= 1
+                self.accepted.append(now)
+        if not ok:
+            self._wait()
+            raise FakeClientError('ProvisionedThroughputExceededException', 400)
+        return super().put_item(*a, **kw)
+
+
+class TimedStore:
+    """The real store, with the start and end of every call logged in order
+    (from any thread), and an optional extra wait before some calls."""
+
+    def __init__(self, store, slow=None):
+        self.s, self.slow = store, dict(slow or {})
+        self.events, self.lock = [], threading.Lock()
+        self.counters, self.pushback = store.counters, store.pushback
+
+    def _call(self, op, pid, name, fn, *a):
+        with self.lock:
+            self.events.append(('start', op, pid, name))
+        try:
+            time.sleep(self.slow.get(op, 0))
+            return fn(*a)
+        finally:
+            with self.lock:
+                self.events.append(('end', op, pid, name))
+
+    def put_roots(self, cell, ident, roots):
+        return self._call('roots', None, None, self.s.put_roots, cell, ident, roots)
+
+    def get_roots(self, cell):
+        return self._call('get_roots', None, None, self.s.get_roots, cell)
+
+    def put_data(self, cell, pid, attempt, name, blob):
+        return self._call('data', pid, name, self.s.put_data, cell, pid, attempt, name, blob)
+
+    def commit_out(self, cell, rec):
+        return self._call('commit', rec['pid'], None, self.s.commit_out, cell, rec)
+
+    def index(self, *ev):
+        return self.events.index(ev)
+
+
+class RacyDict(dict):
+    """A counter dict that pauses between reading a value and handing it
+    back, so `d[k] += v` from two threads without a lock loses updates."""
+
+    def __getitem__(self, k):
+        v = dict.__getitem__(self, k)
+        time.sleep(0.0002)
+        return v
+
+
+class ConcurrentWriters(Base):
+    """The writer pool: throughput, order, roots once, back-off, drain, counters."""
+
+    build_with = MirrorGate.build_with
+
+    def store_on(self, table, **kw):
+        kw.setdefault('backoff', 0)
+        return DynamoPieceStore(client=table, host='h1', namespace=NS, **kw)
+
+    def timed_run(self, writers, n, table, **store_kw):
+        store = self.store_on(table, **store_kw)
+        m = make_mirror(store, Log(), writers=writers)
+        jobs = synthetic_jobs(m, n)
+        t0 = time.perf_counter()
+        feed(m, jobs)
+        m.close(timeout=60)
+        return time.perf_counter() - t0, m, store
+
+    def assertSums(self, m):
+        n = m.n
+        self.assertEqual(n['queued'], n['committed'] + n['already_committed'] + n['dropped']
+                         + n['skipped'], n)
+
+    # ---- the setting -------------------------------------------------------
+    def test_writers_setting(self):
+        self.assertEqual(piece_mirror.WRITERS_ENV, 'PISOT_TEST_PIECE_MIRROR_WRITERS')
+        self.assertEqual(piece_mirror.writers_setting({}), 4)
+        for ok in ('1', '8', '16'):
+            self.assertEqual(piece_mirror.writers_setting({piece_mirror.WRITERS_ENV: ok}),
+                             int(ok))
+            self.assertIsNone(piece_mirror.check_args(
+                RUN, f's3://b/{PREFIX}', dict(ON, PISOT_TEST_PIECE_MIRROR_WRITERS=ok)))
+        for bad in ('0', '17', '-1', '2.5', 'x', '4 4'):
+            msg = piece_mirror.check_args(RUN, f's3://b/{PREFIX}',
+                                          dict(ON, PISOT_TEST_PIECE_MIRROR_WRITERS=bad))
+            self.assertIsNotNone(msg, bad)
+            self.assertIn('use a whole number from 1 to 16', msg)
+            self.assertIn(repr(bad), msg)
+        for bad in (0, 17):
+            with self.assertRaises(ValueError):
+                make_mirror(make_store()[0], writers=bad)
+
+    def test_writers_setting_passes_test_sh_set(self):
+        import re
+        src = open(os.path.join(HERE, 'ops', 'test.sh'), encoding='utf-8').read()
+        name = re.search(r"^SET_OK='([^']+)'", src, re.M).group(1)
+        self.assertTrue(re.search(name, piece_mirror.WRITERS_ENV))
+        val = re.search(r'\[\[ "\$v" =~ (\^[^ ]+\$) \]\]', src).group(1)
+        for v in ('1', '4', '16'):
+            self.assertTrue(re.fullmatch(val, v), (val, v))
+
+    def test_build_sizes_the_connection_pool_for_its_writers(self):
+        for env, want in ((ON, 4), (dict(ON, PISOT_TEST_PIECE_MIRROR_WRITERS='8'), 8)):
+            mods, made = fake_botocore(TableFake())
+            with mock.patch.dict(sys.modules, mods):
+                m, log, _ = self.build_with(env, client=None)
+            self.assertEqual(m.writers, want)
+            self.assertEqual(len(m._threads), want)
+            self.assertTrue(all(t.daemon and t.is_alive() for t in m._threads))
+            cfg = made[0][2]
+            # Each writer has at most one call in flight; the pool is never
+            # smaller than the number of threads that call at once.
+            self.assertGreaterEqual(cfg['max_pool_connections'], want)
+            self.assertEqual(m.store.max_pool_connections, cfg['max_pool_connections'])
+            self.assertTrue(log.has(f'{want} writer thread(s)'))
+
+    # ---- throughput ----------------------------------------------------------
+    @hang_limit(120)
+    def test_more_writers_more_throughput_on_a_slow_table(self):
+        # Every call takes 30 ms (a far-away region); a piece needs 3 calls.
+        sec = {}
+        for w in (1, 2, 4):
+            took, m, _ = self.timed_run(w, 24, TableFake(latency=0.03))
+            self.assertEqual(m.n['committed'], 24, m.n)
+            self.assertSums(m)
+            sec[w] = took
+        self.assertGreater(sec[1] / sec[2], 1.6, sec)       # ideal 2
+        self.assertGreater(sec[1] / sec[4], 2.8, sec)       # ideal about 3.5 (roots go first)
+
+    @hang_limit(120)
+    def test_throttling_halves_the_writers_and_everything_still_commits(self):
+        # 8 writers against a table that takes 40 writes/s: they would send
+        # far more, so the table throttles; the writers halve, the store
+        # backs off, and every piece still commits.
+        table = CappedTable(wcu=40, latency=0.02)
+        store = self.store_on(table, backoff=0.02, max_backoff=0.3, retries=12)
+        log = Log()
+        m = make_mirror(store, log, writers=8)
+        feed(m, synthetic_jobs(m, 40))
+        m.close(timeout=90)
+        self.assertTrue(m.on, log.lines)
+        self.assertEqual(m.n['committed'], 40)
+        self.assertSums(m)
+        self.assertGreater(store.counters['throttled'], 0)
+        self.assertGreaterEqual(m._gate.cuts, 1)
+        self.assertLess(m._gate.min_limit, 8)
+        self.assertTrue(log.has('"writer_cuts": '))
+
+    # ---- order ---------------------------------------------------------------
+    @hang_limit(60)
+    def test_commit_only_after_both_data_files_have_ended(self):
+        timed = TimedStore(self.store_on(TableFake(latency=0.01)))
+        m = make_mirror(timed, Log(), writers=4)
+        jobs = synthetic_jobs(m, 24)
+        feed(m, jobs)
+        m.close(timeout=60)
+        self.assertEqual(m.n['committed'], 24)
+        roots_end = timed.index('end', 'roots', None, None)
+        overlap = 0
+        for job in jobs:
+            pid = job['pid']
+            c = timed.index('start', 'commit', pid, None)
+            self.assertGreater(c, timed.index('end', 'data', pid, 'q.txt.gz'), pid)
+            self.assertGreater(c, timed.index('end', 'data', pid, 'surv.jsonl.gz'), pid)
+            self.assertGreater(timed.index('start', 'data', pid, 'q.txt.gz'), roots_end, pid)
+        # and pieces really did run at the same time
+        running, top = set(), 0
+        for kind, op, pid, name in timed.events:
+            if op in ('data', 'commit'):
+                (running.add if kind == 'start' else running.discard)((op, pid, name))
+                top = max(top, len({p for _, p, _ in running}))
+        self.assertGreater(top, 1)
+
+    @hang_limit(60)
+    def test_simulated_cell_with_4_writers_passes_the_audit(self):
+        timed = TimedStore(self.store_on(TableFake(latency=0.005)))
+        m = make_mirror(timed, Log(), writers=4)
+        ckpt = self.tmp()
+        st, row = simulate(ckpt, clean_script, m)
+        local_q, src = audit_cell.read_local_q(KEY, ckpt_dir=ckpt)
+        rep = audit_cell.audit(timed.s, KEY, row, local_q, local_source=src)
+        self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
+        self.assertEqual(m.n['committed'], 12)
+        roots_end = timed.index('end', 'roots', None, None)
+        commits = [i for i, e in enumerate(timed.events) if e[:2] == ('start', 'commit')]
+        self.assertGreater(min(commits), roots_end)
+
+    # ---- roots.json once -----------------------------------------------------
+    @hang_limit(60)
+    def test_roots_created_once_and_first_under_concurrency(self):
+        table = TableFake(latency=0.005)
+        timed = TimedStore(self.store_on(table), slow={'roots': 0.3})
+        m = make_mirror(timed, Log(), writers=4)
+        feed(m, synthetic_jobs(m, 12))
+        m.close(timeout=60)
+        ops = [e[1] for e in timed.events if e[0] == 'start']
+        self.assertEqual(ops.count('roots'), 1)
+        self.assertEqual(ops.count('get_roots'), 0)        # nobody looked before it existed
+        self.assertEqual((m.n['roots_created'], m.n['roots_existed']), (1, 0))
+        self.assertEqual((m.n['committed'], m.n['skipped'], m.n['cells_skipped']), (12, 0, 0))
+        roots_end = timed.index('end', 'roots', None, None)
+        first_data = min(i for i, e in enumerate(timed.events) if e[:2] == ('start', 'data'))
+        self.assertGreater(first_data, roots_end)
+        # commit_out reads the cell's roots.json once for its identity check,
+        # not once per writer.
+        self.assertEqual(table.gets.count((PK, 'roots.json')), 1)
+
+    @hang_limit(60)
+    def test_roots_first_even_when_the_first_job_is_late(self):
+        # The writer holding the cell's first job is held up (descheduled)
+        # before it starts; the cell's later jobs, on other writers, must
+        # wait for its roots.json instead of finding none and skipping the cell.
+        table = TableFake(latency=0.005)
+        timed = TimedStore(self.store_on(table))
+        m = make_mirror(timed, Log(), writers=4)
+        real = m._write
+
+        def late_first(job):
+            if job['first_queue'] is not None:
+                time.sleep(0.3)
+            return real(job)
+        m._write = late_first
+        feed(m, synthetic_jobs(m, 12))
+        m.close(timeout=60)
+        ops = [e[1] for e in timed.events if e[0] == 'start']
+        self.assertEqual((ops.count('roots'), ops.count('get_roots')), (1, 0))
+        self.assertEqual((m.n['committed'], m.n['skipped'], m.n['cells_skipped']), (12, 0, 0))
+
+    @hang_limit(60)
+    def test_roots_checked_once_on_a_second_node(self):
+        # The cell's roots.json exists (another node made it); no job here
+        # carries the first queue, so every job would look it up.
+        table = TableFake(latency=0.005)
+        store = self.store_on(table)
+        m = make_mirror(TimedStore(store, slow={'get_roots': 0.3}), Log(), writers=4)
+        jobs = synthetic_jobs(m, 12, carrier=False)
+        store.put_roots(CELL, jobs[0]['identity'], [jobs[0]['spec']])
+        feed(m, jobs)
+        m.close(timeout=60)
+        ops = [e[1] for e in m.store.events if e[0] == 'start']
+        self.assertEqual(ops.count('get_roots'), 1)
+        self.assertEqual((m.n['roots_created'], m.n['roots_existed']), (0, 1))
+        self.assertEqual(m.n['committed'], 12)
+
+    @hang_limit(60)
+    def test_a_cell_skipped_while_jobs_wait_commits_nothing(self):
+        store = self.store_on(TableFake(latency=0.005))
+        timed = TimedStore(store, slow={'roots': 0.2})
+        timed.put_roots = lambda cell, ident, roots: (time.sleep(0.2), 'exists_different')[1]
+        log = Log()
+        m = make_mirror(timed, log, writers=4)
+        feed(m, synthetic_jobs(m, 12))
+        m.close(timeout=60)
+        n = m.n
+        self.assertEqual((n['queued'], n['skipped'], n['committed'], n['cells_skipped']),
+                         (12, 12, 0, 1))
+        self.assertFalse([e for e in timed.events if e[1] in ('data', 'commit')])
+
+    @hang_limit(60)
+    def test_jobs_mid_write_when_their_cell_is_skipped_never_commit(self):
+        # Jobs 0-2 are writing their data (slowly) when job 3 finds a Q count
+        # that does not match and stops mirroring the cell: none of the cell's
+        # pieces commits after that, and every job is counted once.
+        store = self.store_on(TableFake(latency=0.005))
+        timed = TimedStore(store, slow={'data': 0.2})
+        log = Log()
+        m = make_mirror(timed, log, writers=4)
+        jobs = synthetic_jobs(m, 8)
+        jobs[3]['Q_count'] = 5
+        feed(m, jobs)
+        m.close(timeout=60)
+        self.assertIn(KEY, m.cell_off)
+        self.assertTrue(log.has('Q lines in its part file, 5 reported'))
+        self.assertFalse([e for e in timed.events if e[1] == 'commit'])
+        n = m.n
+        self.assertEqual((n['committed'], n['skipped'], n['queued']), (0, 8, 8))
+
+    # ---- back-off ------------------------------------------------------------
+    def test_back_off_halves_once_per_burst_floors_at_1_and_grows_back(self):
+        push, now = [0], [100.0]
+        g = piece_mirror.Concurrency(8, lambda: push[0], gap=1.0, clock=lambda: now[0])
+        tickets = [g.acquire() for _ in range(8)]
+        push[0] += 5                       # one burst, seen by all 8 running jobs
+        for t in tickets:
+            g.release(t)
+        self.assertEqual((g.limit, g.cuts), (4, 1))
+
+        def one_job(throttled):
+            if throttled:
+                now[0] += 1.5
+                push[0] += 1
+            g.release(g.acquire())
+        one_job(True)
+        self.assertEqual(g.limit, 2)
+        one_job(True)
+        self.assertEqual(g.limit, 1)
+        one_job(True)
+        self.assertEqual((g.limit, g.cuts, g.min_limit), (1, 3, 1))   # never below 1
+        # Recovery: one more slot after `limit` clean jobs in a row.
+        grown = []
+        for _ in range(40):
+            one_job(False)
+            grown.append(g.limit)
+        self.assertEqual(grown[0], 2)
+        self.assertEqual(grown.index(8), 1 + 2 + 3 + 4 + 5 + 6 + 7 - 1)
+        self.assertEqual(max(grown), 8)                                 # never above top
+        self.assertEqual(g.grows, 7)
+
+    @hang_limit(10)
+    def test_back_off_makes_writers_wait_without_spinning(self):
+        g = piece_mirror.Concurrency(2, lambda: 0)
+        first = g.acquire()
+        g.acquire()
+        got = threading.Event()
+        t = threading.Thread(target=lambda: (g.acquire(), got.set()), daemon=True)
+        t.start()
+        self.assertFalse(got.wait(0.3))                 # waits while 2 are running
+        g.release(first)
+        self.assertTrue(got.wait(2))
+        self.assertEqual(g.active, 2)
+
+    def test_store_pushback_counts_throttles_and_botocore_retries(self):
+        table = TableFake()
+        store = self.store_on(table)
+        table.put_script = ['throttle']
+        store.put_if_absent('pieces/c/out/a.json', b'{}')
+        self.assertEqual(store.pushback(), 1)
+        real = table.put_item
+        table.put_item = lambda **kw: (real(**kw), {'ResponseMetadata': {'RetryAttempts': 2}})[1]
+        store.put_if_absent('pieces/c/out/b.json', b'{}')
+        self.assertEqual((store.counters['sdk_retried'], store.pushback()), (2, 3))
+
+    # ---- shutdown --------------------------------------------------------------
+    @hang_limit(30)
+    def test_drain_with_several_writers_keeps_its_limit(self):
+        store = self.store_on(TableFake(latency=0.05))
+        log = Log()
+        m = make_mirror(store, log, writers=4)
+        feed(m, synthetic_jobs(m, 80))          # about 3 s of writes
+        t0 = time.perf_counter()
+        m.close(timeout=0.5)
+        self.assertLess(time.perf_counter() - t0, 1.2)
+        self.assertTrue(log.has('writer still busy after 0.5s (end of run)'), log.lines)
+        self.assertSums(m)
+        self.assertGreater(m.n['dropped'], 0)
+        frozen = dict(m.n)
+        for t in m._threads:
+            t.join(10)
+        self.assertFalse(any(t.is_alive() for t in m._threads))
+        self.assertEqual(m.n, frozen)
+        self.assertEqual(sum('hook_sec=' in ln for ln in log.lines), 1)
+
+    @hang_limit(30)
+    def test_a_full_drain_stops_every_writer(self):
+        store = self.store_on(TableFake(latency=0.01))
+        log = Log()
+        m = make_mirror(store, log, writers=6)
+        feed(m, synthetic_jobs(m, 30))
+        m.close(timeout=30)
+        self.assertFalse(any(t.is_alive() for t in m._threads))
+        self.assertEqual(m.n['committed'], 30)
+        self.assertFalse(log.has('writer still busy'))
+
+    @hang_limit(30)
+    def test_a_stop_signal_with_several_busy_writers(self):
+        stop, on_signal = worker_stop_handler()
+        store = self.store_on(TableFake(latency=0.05))
+        log = Log()
+        m = make_mirror(store, log, writers=4, drain=600, stop_state=stop)
+        ExitWait.short_stop_drain(self, 0.3)
+        feed(m, synthetic_jobs(m, 80))
+        on_signal(15, None)
+        t0 = time.perf_counter()
+        m.close_at_exit()
+        self.assertLess(time.perf_counter() - t0, 1.5)
+        self.assertTrue(log.has('writer still busy after 0.3s (the worker is stopping on a '
+                                'signal)'), log.lines)
+        self.assertSums(m)
+
+    # ---- counters and failures ---------------------------------------------------
+    @hang_limit(60)
+    def test_counters_exact_with_8_writers(self):
+        store = self.store_on(TableFake(latency=0.002))
+        m = make_mirror(store, Log(), writers=8)
+        m.n = RacyDict(m.n)                     # widen every read-then-write window
+        feed(m, synthetic_jobs(m, 48))
+        m.close(timeout=60)
+        n = m.n
+        self.assertEqual((n['queued'], n['committed'], n['jobs_done']), (48, 48, 48), n)
+        self.assertSums(m)
+        c = store.counters
+        self.assertEqual(c['put_written'], 1 + 3 * 48, c)
+
+    @hang_limit(60)
+    def test_one_failed_commit_loses_and_doubles_nothing_else(self):
+        table = TableFake(latency=0.01)
+        store = self.store_on(table)
+        real = store.commit_out
+        jobs = None
+
+        def commit(cell, rec):
+            if rec['pid'] == jobs[5]['pid']:
+                raise RuntimeError('DynamoDB said no')
+            return real(cell, rec)
+        store.commit_out = commit
+        log = Log()
+        m = make_mirror(store, log, writers=4)
+        jobs = synthetic_jobs(m, 24)
+        feed(m, jobs)
+        m.close(timeout=60)
+        self.assertFalse(m.on)
+        outs = store.list_out(CELL)
+        self.assertNotIn(jobs[5]['pid'], outs)
+        self.assertEqual(len(outs), m.n['committed'])
+        self.assertGreaterEqual(m.n['committed'], 5)        # the five before it, at least
+        out_puts = [k for k in table.puts if k[1].startswith('out/')]
+        self.assertEqual(len(out_puts), len(set(out_puts)))
+        for pid, rec in outs.items():              # each commit's data exist and match
+            piece_store.validate_out(rec)
+            for ref in rec['data']:
+                store.get_data(CELL, ref)
+        self.assertSums(m)
+        self.assertEqual(sum('disabled' in ln for ln in log.lines), 1)
 
 
 if __name__ == '__main__':

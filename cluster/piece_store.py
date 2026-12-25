@@ -40,7 +40,7 @@ key and leave no place for the attempt that does the work, so validate_out()
 rejects any record whose children include its own pid.  The caller commits
 nothing and the piece is retried, as after an atomic timeout or an error.
 """
-import gzip, hashlib, json, os, re, subprocess, sys, tempfile, time, uuid
+import gzip, hashlib, json, os, re, subprocess, sys, tempfile, threading, time, uuid
 from dataclasses import asdict, dataclass, field
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -551,11 +551,19 @@ class PieceStore:
         self.retries = max(1, int(retries))
         self.backoff = float(backoff)
         self.host = host or getattr(queue, 'host', '')
-        # Diagnostics: how often each path ran.
+        # Diagnostics: how often each path ran.  One store may serve several
+        # threads (the piece mirror's writers), so counters change only
+        # through _bump, under a lock.
         self.counters = {'put_written': 0, 'put_exists': 0, 'put_conflict': 0,
                          'put_unknown': 0, 'readback': 0, 'read_transient': 0}
+        self._counters_lock = threading.Lock()
         # roots.json is write-once, so a copy read once stays true.
         self._roots = {}
+        self._roots_lock = threading.Lock()   # one strict read per cell, not one per thread
+
+    def _bump(self, k, v=1):
+        with self._counters_lock:
+            self.counters[k] = self.counters.get(k, 0) + v
 
     # ---- transport --------------------------------------------------------
     def _key(self, name):
@@ -571,7 +579,7 @@ class PieceStore:
         'unknown' (timeout, other error, lost reply: the write may or may not
         have landed).  Never raises for S3 errors."""
         r = self._put_once(self._key(name), body, content_type)
-        self.counters['put_' + r] += 1
+        self._bump('put_' + r)
         return r
 
     def _put_once(self, s3_key, body, content_type):
@@ -611,7 +619,7 @@ class PieceStore:
                 return self._get_once(s3_key)
             except S3Transient as e:
                 last = e
-                self.counters['read_transient'] += 1
+                self._bump('read_transient')
                 if i + 1 < self.retries:
                     self._sleep(i)
         raise last
@@ -672,7 +680,7 @@ class PieceStore:
                     r = self._list_page(pfx, token)
                     break
                 except S3Transient:
-                    self.counters['read_transient'] += 1
+                    self._bump('read_transient')
                     if i + 1 >= self.retries:
                         raise
                     self._sleep(i)
@@ -722,7 +730,7 @@ class PieceStore:
                 self._sleep(i)
                 continue
             # 'exists' or 'unknown': look at what is there.
-            self.counters['readback'] += 1
+            self._bump('readback')
             cur = self.get_bytes(name)   # raises S3Transient if unreadable
             if cur is None:
                 if r == 'exists':
@@ -769,10 +777,14 @@ class PieceStore:
     def _cell_roots(self, cell):
         """roots.json of the cell, from this store's cache or a strict read.
         Absent: ValueError (roots must be created first).  Unreadable:
-        S3Transient."""
+        S3Transient.  Threads that need the same cell at once share one
+        read (the lock is held only until the cell is cached)."""
         rec = self._roots.get(cell_key(cell))
         if rec is None:
-            rec = self.get_roots(cell)
+            with self._roots_lock:
+                rec = self._roots.get(cell_key(cell))
+                if rec is None:
+                    rec = self.get_roots(cell)
         if rec is None:
             raise ValueError(f'cell {cell_key(cell)} has no roots.json: roots must be '
                              f'created (put_roots) before any piece is committed')

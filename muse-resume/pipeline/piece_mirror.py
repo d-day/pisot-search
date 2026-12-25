@@ -28,9 +28,9 @@ passed.  A roots.json or out record over the limit stops the cell being
 mirrored (one printed line); the audit then fails the cell.
 
 Throttling (the table is provisioned at 25 writes/s) is retried in the
-writer thread with the store's bounded, jittered backoff, so it never slows
+writer threads with the store's bounded, jittered backoff, so it never slows
 the search; the store's `throttled` counter is in the summary.  If the
-writer falls behind and the queue fills, the existing rule applies (below):
+writers fall behind and the queue fills, the existing rule applies (below):
 the mirror switches off, counts it, prints it, and the audit fails the cell
 for the records that are missing.
 
@@ -39,24 +39,47 @@ The hooks worker.py calls (cell_loaded, before, after, qcache_finished) run
 on its dispatch thread and only READ the worker's state, through JSON or
 byte copies: they copy the spec and its children and read the attempt's Q
 part file bytes and survivors (before cleanup_split can remove the parts
-folder), put one job on a bounded queue and return.  ONE background writer
-thread per mirror takes the jobs in order (first in, first out), so for each
-cell roots.json comes first, and every piece's data files come before its
-commit record, and pieces commit in the order they finished.  Compression,
-hashing and every DynamoDB call happen in that thread.  Besides its jobs, the store
-and the counters, the writer changes only the mirror's own `cell_off` and
-`first_queue` dicts (through _skip_cell, single dict operations), never
-anything of the worker's.
+folder), put one job on a bounded queue and return.
 
-The writer never touches stdout or stderr: its messages wait in a list that
-the dispatch thread prints at its next hook, and close() prints before it
-returns.  A message the writer makes after close() stopped waiting is
+Writers.  A small pool of background writer threads (WRITERS = 4 by default;
+PISOT_TEST_PIECE_MIRROR_WRITERS, whole numbers 1..16) takes the jobs from
+that one queue, first in, first out.  Each DynamoDB call costs one network
+round trip (about 0.18 s from a laptop far from the region), and a finished
+piece needs three, so one writer managed about 2 pieces/s; jobs are for
+different pieces and independent, so several run at once.  What stays fixed:
+  * per cell, roots.json is created (or checked) exactly once, before any
+    piece of the cell commits: the job that carries the cell's first queue
+    does it, under a per-cell lock, and the cell's other jobs wait for it
+    (before taking a writer slot, so the wait cannot deadlock);
+  * per piece, its data files are written first, one after the other, and
+    its commit record only after both succeeded (or were skipped for size);
+  * the one-winner commit, read-backs, identity checks and every error rule
+    are the store's, unchanged; a job of a cell that stopped being mirrored
+    never starts, and never commits once the cell is skipped;
+  * every counter changes under one lock, so the sums below stay exact.
+Pieces of a cell may now commit in any order (the audit reads the finished
+table, so order never mattered to it).
+
+Back-off.  The table allows about 25 writes/s for the whole fleet, so more
+writers only help until it pushes back.  The number of jobs running at once
+starts at the writer count, halves (never below 1) when the store reports
+throttling or botocore's own retries (DynamoPieceStore.pushback), at most
+once per HALVE_GAP seconds, and grows back by one after that many jobs in a
+row finish with no push-back.  A throttled call itself waits in the store's
+jittered backoff; nothing here retries in a loop.
+
+The writers never touch stdout or stderr: their messages wait in a list
+that the dispatch thread prints at its next hook, and close() prints before
+it returns.  A message a writer makes after close() stopped waiting is
 dropped, so a writer still running at interpreter exit cannot make Python
-abort.
+abort.  Besides its jobs, the store and the counters, a writer changes only
+the mirror's own `cell_off`, `first_queue` and `roots_ok` (single operations
+under the lock), never anything of the worker's.
 
 Any unexpected error, in a hook or in the thread, prints once and switches
 the mirror off for the rest of the run (the jobs still queued are dropped and
-counted).  If the queue is full (MAX_QUEUE jobs) a hook never waits: the
+counted; jobs other writers had already started finish, each committed or
+counted once).  If the queue is full (MAX_QUEUE jobs) a hook never waits: the
 mirror switches off with "mirror fell behind".  A cell it cannot copy
 faithfully (resumed from a checkpoint before its first queue was seen,
 finished from the A1 qcache) is skipped with one printed line, never guessed.
@@ -69,15 +92,17 @@ cell is no longer mirrored.
 
 Cost: the dispatch thread pays only for the copies (counter hook_sec).  The
 DynamoDB latency, about 3 writes per piece (more with read-backs and
-throttling retries), lands in the writer thread (counter mirror_sec).  At the end of the run the
+throttling retries), lands in the writer threads (counter mirror_sec: the
+time of every job added up, so with several writers it can exceed the wall
+time).  At the end of the run the
 worker waits for the queue to drain, for at most PISOT_TEST_PIECE_MIRROR_DRAIN_SEC
 seconds (default DRAIN_SEC = 120, allowed 1..7200), then reports the jobs it
 could not write.  When the worker stops because of a signal (worker._STOP)
 it waits only STOP_DRAIN_SEC = 10 s, so it still exits before systemd's
 TimeoutStopSec (75 s); a further stop signal during either wait ends it at
-once.  The thread is a daemon, so a stuck DynamoDB call cannot keep the
+once.  The threads are daemons, so a stuck DynamoDB call cannot keep the
 process alive.  Name few cells (test.sh --cells) all the same: a cell has
-hundreds of pieces, and a writer far behind the search ends the run with
+hundreds of pieces, and writers far behind the search end the run with
 dropped jobs.
 
 After a cut-off wait, a request the writer already sent can still land after
@@ -104,7 +129,11 @@ DRAIN_SEC = 120              # how long the run's end waits for the writer, by d
 DRAIN_ENV = ENV + '_DRAIN_SEC'   # whole seconds, 1..DRAIN_MAX
 DRAIN_MAX = 7200
 STOP_DRAIN_SEC = 10          # the wait when the worker stops because of a signal
-_STOP = object()             # put by close(): the writer exits when it reaches it
+WRITERS = 4                  # writer threads, by default
+WRITERS_ENV = ENV + '_WRITERS'   # whole number, 1..WRITERS_MAX
+WRITERS_MAX = 16
+HALVE_GAP = 1.0              # seconds: one burst of push-back halves the writers once
+_STOP = object()             # put by close(): each writer exits when it reaches it
 
 
 ON = 'dynamo'                # the one value that turns the mirror on
@@ -154,9 +183,28 @@ def drain_sec(env=None):
     return int(v)
 
 
+def writers_setting(env=None):
+    """Writer threads: PISOT_TEST_PIECE_MIRROR_WRITERS (whole number, 1..16) or
+    WRITERS.  Raises ValueError with a plain message for anything else."""
+    env = os.environ if env is None else env
+    v = env.get(WRITERS_ENV, '').strip()
+    if v == '':
+        return WRITERS
+    if not v.isdigit() or not 1 <= int(v) <= WRITERS_MAX:
+        raise ValueError(f'{WRITERS_ENV}={v!r}: use a whole number from 1 to {WRITERS_MAX} '
+                         f'(default {WRITERS}).')
+    return int(v)
+
+
+def pool_size(writers):
+    """HTTP connections the store's client keeps open: each writer has at
+    most two calls in flight (its piece's two data files), plus room to spare."""
+    return max(10, 2 * writers + 2)
+
+
 def check_args(test_run, s3_queue, env=None):
     """Refusal message for PISOT_TEST_PIECE_MIRROR outside a shared test run,
-    with a value other than dynamo or 0, a bad drain setting, or without
+    with a value other than dynamo or 0, a bad drain or writers setting, or without
     botocore; or None.  worker.py calls it before anything runs, so a mirror
     that cannot work stops the worker at start, never mid-run."""
     env = os.environ if env is None else env
@@ -174,6 +222,7 @@ def check_args(test_run, s3_queue, env=None):
                 '--shared). Unset it for a run that works alone.')
     try:
         drain_sec(env)
+        writers_setting(env)
     except ValueError as e:
         return str(e)
     why = botocore_problem()
@@ -225,11 +274,80 @@ def _too_big(exc):
     return mod is not None and isinstance(exc, mod.ItemTooLarge)
 
 
+def _pushback_of(store):
+    """A function giving the store's push-back count (throttling replies and
+    botocore retries; it only grows), or 0 for a store that has none."""
+    fn = getattr(store, 'pushback', None)
+    if callable(fn):
+        return fn
+    return lambda: 0
+
+
+class Concurrency:
+    """How many jobs may run at once: additive increase, multiplicative
+    decrease.  Starts at `top`.  When a job ends and `pushback()` has grown
+    since it was last looked at, the limit halves (never below 1), at most
+    once per `gap` seconds, so one burst seen by every running job halves it
+    once.  After `limit` jobs in a row end with no push-back it grows by one,
+    up to `top`; a job that started before the last cut never counts toward
+    that (it ran at the old, too high, level).  acquire() waits (on a
+    condition, never spinning) for a slot and returns a ticket for release()."""
+
+    def __init__(self, top, pushback, gap=HALVE_GAP, clock=time.monotonic):
+        self.top = self.limit = self.min_limit = max(1, int(top))
+        self.active = 0
+        self.cuts = self.grows = 0
+        self._pushback, self._gap, self._clock = pushback, gap, clock
+        self._seen = self._safe_pushback()
+        self._clean = 0
+        self._last_cut = None
+        self._epoch = 0             # goes up at every cut
+        self._cv = threading.Condition()
+
+    def _safe_pushback(self):
+        try:
+            return int(self._pushback())
+        except Exception:
+            return 0
+
+    def acquire(self):
+        with self._cv:
+            while self.active >= self.limit:
+                self._cv.wait()
+            self.active += 1
+            return self._epoch
+
+    def release(self, ticket):
+        cur = self._safe_pushback()
+        with self._cv:
+            self.active -= 1
+            if cur > self._seen:
+                self._seen = cur
+                self._clean = 0
+                now = self._clock()
+                if self._last_cut is None or now - self._last_cut >= self._gap:
+                    self._last_cut = now
+                    if self.limit > 1:
+                        self.limit = max(1, self.limit // 2)
+                        self.cuts += 1
+                        self._epoch += 1
+                        self.min_limit = min(self.min_limit, self.limit)
+            elif ticket != self._epoch:
+                pass                # started before the last cut: no evidence either way
+            else:
+                self._clean += 1
+                if self.limit < self.top and self._clean >= self.limit:
+                    self.limit += 1
+                    self.grows += 1
+                    self._clean = 0
+            self._cv.notify_all()
+
+
 class PieceMirror:
     """Copies piece outcomes to a PieceStore.  See the module docstring."""
 
     def __init__(self, store, ps, test_run, caps, trace_k=2, host='', log=print,
-                 max_queue=MAX_QUEUE, drain=DRAIN_SEC, stop_state=None):
+                 max_queue=MAX_QUEUE, drain=DRAIN_SEC, stop_state=None, writers=WRITERS):
         self.store = store          # cluster/piece_store_dynamo.DynamoPieceStore
         self.ps = ps                # the piece_store module (pid_of, make_identity)
         self.test_run = test_run
@@ -239,7 +357,7 @@ class PieceMirror:
         self.log = log
         self.on = True
         self.first_queue = {}       # dispatch thread: key -> first queue, until queued
-        self.roots_ok = set()       # writer thread: keys whose roots.json agrees
+        self.roots_ok = set()       # writers: keys whose roots.json agrees
         self.cell_off = {}          # key -> why this cell is not mirrored
         self.n = {'roots_created': 0, 'roots_existed': 0, 'committed': 0,
                   'already_committed': 0, 'no_progress': 0, 'cells_skipped': 0, 'bytes': 0,
@@ -255,20 +373,34 @@ class PieceMirror:
         self._closed = False        # close() has begun: a second close() does nothing
         self._muted = False         # close() stopped waiting: the writer's messages are dropped
         self._frozen = False        # the wait ran out: counters no longer change
-        self._thread = threading.Thread(target=self._run, name='piece-mirror-writer',
-                                        daemon=True)
-        self._thread.start()
+        self._tls = threading.local()   # .writer is True in writer and helper threads
+        self._cell_locks = {}       # key -> lock: roots.json is settled once per cell
+        self._roots_pending = {}    # key -> Event, set once the cell's first job settled roots
+        writers = int(writers)
+        if not 1 <= writers <= WRITERS_MAX:
+            raise ValueError(f'writers={writers}: use 1..{WRITERS_MAX}')
+        self.writers = writers
+        self._gate = Concurrency(writers, _pushback_of(store))
+        self._threads = [threading.Thread(target=self._run, name=f'piece-mirror-writer-{i}',
+                                          daemon=True) for i in range(writers)]
+        self._thread = self._threads[0]
+        for t in self._threads:
+            t.start()
 
     # ---- safety -----------------------------------------------------------
     def _count(self, k, v=1):
+        """Add to a counter under the lock; returns its new value, or None
+        once the counters are frozen."""
         with self._lock:
             if not self._frozen:
                 self.n[k] += v
+                return self.n[k]
+            return None
 
     def _say(self, msg):
-        """Print on the dispatch thread; from the writer, only queue the line
-        (dropped once close() stopped waiting): the writer never touches stdio."""
-        if threading.current_thread() is self._thread:
+        """Print on the dispatch thread; from a writer, only queue the line
+        (dropped once close() stopped waiting): writers never touch stdio."""
+        if getattr(self._tls, 'writer', False):
             if not self._muted:
                 self._msgs.append(msg)
             return
@@ -328,17 +460,24 @@ class PieceMirror:
         sc = getattr(self.store, 'counters', None)
         if isinstance(sc, dict) and 'throttled' in sc:
             n['throttled'] = sc['throttled']      # DynamoDB throttling replies, all retried
+        if isinstance(sc, dict) and 'sdk_retried' in sc:
+            n['sdk_retried'] = sc['sdk_retried']  # retries botocore made inside calls
+        g = self._gate
+        n['writers'], n['writers_now'], n['writers_min'], n['writer_cuts'] = \
+            g.top, g.limit, g.min_limit, g.cuts
         n['hook_sec'], n['mirror_sec'] = round(n['hook_sec'], 3), round(n['mirror_sec'], 3)
         return (f'piece mirror: hook_sec={n["hook_sec"]} (dispatch thread) '
-                f'mirror_sec={n["mirror_sec"]} (writer thread) ' + json.dumps(n, sort_keys=True))
+                f'mirror_sec={n["mirror_sec"]} (writer threads, added up) '
+                + json.dumps(n, sort_keys=True))
 
     def _estimate(self, jobs):
-        """Plain words: how long `jobs` more writes would take at the rate so far."""
+        """Plain words: how long `jobs` more writes would take at the rate so
+        far, with as many running at once as the writers do now."""
         with self._lock:
             done, sec = self.n['jobs_done'], self.n['mirror_sec']
         if not done:
             return 'no write has finished yet, so there is no estimate'
-        per = sec / done
+        per = sec / done / max(1, self._gate.limit)
         return f'at {per:.2f}s per job so far they need about {jobs * per:.0f}s more'
 
     # ---- writer thread ----------------------------------------------------
@@ -352,13 +491,25 @@ class PieceMirror:
                           f'({self._estimate(waiting)}). Mirror fewer cells (test.sh '
                           f'--cells); {DRAIN_ENV} only sets how long the end of the run '
                           'waits for the writer')
-            return
+            return False
         with self._lock:
             self.n['queued'] += 1
             self.n['max_queue_depth'] = max(self.n['max_queue_depth'], self._jobs.qsize())
+        return True
+
+    def _wait_for_roots(self, job):
+        """A writer, before taking a slot: a job of a cell whose first job (the
+        one carrying its first queue) has not yet settled roots.json waits
+        for it, so no piece of the cell can commit, or look for roots.json,
+        before it exists.  The first job is earlier in the queue and never
+        waits, so this cannot deadlock."""
+        ev = self._roots_pending.get(job['key'])
+        if ev is not None and job.get('roots_ready') is not ev:
+            ev.wait()
 
     def _run(self):
-        """The writer thread.  Never prints, never raises (see the docstring)."""
+        """A writer thread.  Never prints, never raises (see the docstring)."""
+        self._tls.writer = True
         while True:
             try:
                 job = self._jobs.get(timeout=0.2)
@@ -370,23 +521,33 @@ class PieceMirror:
                 return
             if job is _STOP:
                 self._jobs.task_done()
+                try:
+                    self._jobs.put_nowait(_STOP)   # pass it on: every writer stops
+                except BaseException:
+                    pass
                 return
-            t0 = time.perf_counter()
             try:
+                self._wait_for_roots(job)
                 if not self.on:
                     self._count('dropped')
                     continue
+                ticket = self._gate.acquire()
+                t0 = time.perf_counter()
                 try:
                     self._write(job)
                 except Exception as exc:  # never raise into the worker
                     self._count('dropped')
                     self._disable(f'writer failed: {exc!r}')
                 finally:
+                    self._gate.release(ticket)
                     self._count('jobs_done')
                     self._count('mirror_sec', time.perf_counter() - t0)
             except BaseException:
                 return
             finally:
+                ev = job.get('roots_ready')
+                if ev is not None:
+                    ev.set()        # however it ended, the cell's other jobs may go
                 self._jobs.task_done()
 
     def close_at_exit(self):
@@ -398,7 +559,7 @@ class PieceMirror:
                    why='the worker is stopping on a signal' if by_signal else 'end of run')
 
     def close(self, timeout=DRAIN_SEC, why='end of run'):
-        """Let the writer finish the queued jobs, for at most `timeout`
+        """Let the writers finish the queued jobs, for at most `timeout`
         seconds (less if a further stop signal arrives), then print the
         counters.  Never raises, never waits longer.  A second call does nothing."""
         if self._closed:
@@ -407,19 +568,22 @@ class PieceMirror:
         try:
             self._closing.set()
             try:
-                self._jobs.put_nowait(_STOP)   # wakes the writer at once when done
+                self._jobs.put_nowait(_STOP)   # wakes the writers at once when done
             except queue.Full:
-                pass                           # it sees _closing once the queue is empty
+                pass                           # they see _closing once the queue is empty
             stop = self.stop_state
             signals = (stop or {}).get('count', 0)
             end = time.monotonic() + timeout
             cut = ''
-            while self._thread.is_alive():
+            while True:
+                alive = [t for t in self._threads if t.is_alive()]
+                if not alive:
+                    break
                 left_sec = end - time.monotonic()
                 if left_sec <= 0:
                     cut = f'after {timeout:g}s ({why})'
                     break
-                self._thread.join(min(0.2, left_sec))
+                alive[0].join(min(0.2, left_sec))
                 if stop is not None and stop.get('count', 0) > signals:
                     cut = 'on a further stop signal'
                     break
@@ -534,7 +698,7 @@ class PieceMirror:
                 return
             surv_json = json.dumps(res.get('survivors') or [])
         split_depth = q_search._split_depth(t)
-        self._enqueue({
+        job = {
             'key': key, 'kind': kind, 'pid': pid, 'spec': spec, 'children': children,
             'cursor': _copy(res.get('resume_cursor')) if kind == 'partial' else None,
             # The depth the local call really used: apply_spec_outcome splits
@@ -542,12 +706,42 @@ class PieceMirror:
             'split_depth': (split_depth or 3) if kind == 'split' else split_depth,
             'identity': self.identity(key), 'first_queue': self.first_queue.pop(key, None),
             'q_bytes': q_bytes, 'surv_json': surv_json,
-            'Q_count': res.get('Q_count', 0), 'nodes': res.get('nodes', 0)})
+            'Q_count': res.get('Q_count', 0), 'nodes': res.get('nodes', 0)}
+        self._queue_job(key, job)
+
+    def _queue_job(self, key, job):
+        """Dispatch thread: put one job on the queue; the job carrying a
+        cell's first queue gets the event its cell's later jobs wait for."""
+        ready = None
+        if job['first_queue'] is not None:
+            # This job writes roots.json; the cell's later jobs wait for it
+            # (registered before it is queued, so they always see it).
+            ready = job['roots_ready'] = threading.Event()
+            self._roots_pending[key] = ready
+        if not self._enqueue(job) and ready is not None:
+            ready.set()
 
     # ---- the work (writer thread) ------------------------------------------
+    def _cell_lock(self, key):
+        with self._lock:
+            lk = self._cell_locks.get(key)
+            if lk is None:
+                lk = self._cell_locks[key] = threading.Lock()
+            return lk
+
     def _ensure_roots(self, key, ident, queue_=None):
+        """roots.json of the cell is created or checked once (per-cell lock;
+        a writer that waited finds the answer already there)."""
         if key in self.roots_ok:
             return True
+        with self._cell_lock(key):
+            if key in self.roots_ok:
+                return True
+            if key in self.cell_off:
+                return False
+            return self._settle_roots(key, ident, queue_)
+
+    def _settle_roots(self, key, ident, queue_):
         cell = self._cell(key)
         if queue_ is None:
             have = self.store.get_roots(cell)
@@ -590,7 +784,11 @@ class PieceMirror:
                 return
             surv = json.loads(job['surv_json'])
             surv_text = ''.join(json.dumps(s, sort_keys=True) + '\n' for s in surv)
-        if not self._ensure_roots(key, job['identity'], job['first_queue']):
+        ok = self._ensure_roots(key, job['identity'], job['first_queue'])
+        ready = job.get('roots_ready')
+        if ready is not None:
+            ready.set()             # roots settled: the cell's other jobs may go now
+        if not ok:
             self._count('skipped')
             return
         cell = self._cell(key)
@@ -635,6 +833,11 @@ class PieceMirror:
                'host': self.host, 'ts': int(time.time())}
         if skipped:
             rec['data_skipped'] = skipped
+        if key in self.cell_off:
+            # Another writer stopped mirroring this cell while these data
+            # files were written: nothing of the cell commits after that.
+            self._count('skipped')
+            return
         try:
             result, stored = self.store.commit_out(cell, rec)
         except ValueError as exc:
@@ -645,8 +848,8 @@ class PieceMirror:
             self._count('skipped')
             return
         if result == 'committed':
-            self._count('committed')
-            if self.n['committed'] % SUMMARY_EVERY == 0:
+            c = self._count('committed')
+            if c is not None and c % SUMMARY_EVERY == 0:
                 self._say(self.summary())
         else:
             self._count('already_committed')
@@ -688,18 +891,21 @@ def build(s3q, test_run, caps, trace_k=2, host='', log=print, env=None, stop_sta
         import piece_store
         import piece_store_dynamo
         drain = drain_sec(env)          # checked at startup by check_args
+        writers = writers_setting(env)  # so is this
         store = piece_store_dynamo.DynamoPieceStore(namespace=f'test-runs/{test_run}',
-                                                    client=client, host=host)
+                                                    client=client, host=host,
+                                                    max_pool_connections=pool_size(writers))
         m = PieceMirror(store, piece_store, test_run, caps,
                         trace_k=trace_k, host=host, log=log, drain=drain,
-                        stop_state=stop_state)
+                        stop_state=stop_state, writers=writers)
     except Exception as exc:
         log(f'piece mirror not started: {exc!r}; the search goes on unchanged', flush=True)
         return None
     log(f'piece mirror on: copying piece outcomes to DynamoDB table {store.table} '
         f'({store.region}) under {store.namespace}/pieces/ '
         f'(test run, measurement only), drain up to {drain}s at the end '
-        f'({min(drain, STOP_DRAIN_SEC)}s on a stop signal)', flush=True)
+        f'({min(drain, STOP_DRAIN_SEC)}s on a stop signal), {writers} writer thread(s) '
+        f'that halve on throttling', flush=True)
 
     # Every way the worker ends (normal end, SystemExit after a signal or a
     # refusal, max_subtasks return) runs atexit: drain, then print counters.

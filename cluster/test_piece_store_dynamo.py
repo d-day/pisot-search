@@ -13,7 +13,7 @@ file's helpers (ident, gz, done_rec, split_rec, partial_rec, CELL, ROOT_*).
 
 Run:  python3 -m unittest cluster.test_piece_store_dynamo -v
 """
-import gzip, json, os, sys, threading, unittest
+import gzip, json, os, sys, threading, time, unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -28,10 +28,12 @@ THROTTLE = ('ProvisionedThroughputExceededException', 400)
 
 
 class FakeDynamo:
-    """Just enough of botocore's dynamodb client."""
-    def __init__(self, page=2):
+    """Just enough of botocore's dynamodb client.  latency: seconds every
+    call takes (a network round trip), 0 by default."""
+    def __init__(self, page=2, latency=0.0):
         self.items = {}               # (pk, sk) -> bytes
         self.page = page
+        self.latency = latency
         self.put_script = []          # per put_item: step or None
         self.get_script = []          # per get_item
         self.query_script = []        # per query
@@ -40,6 +42,15 @@ class FakeDynamo:
         self.gets = []
         self.queries = []
         self.lock = threading.Lock()
+
+    def _next(self, script):
+        """The next scripted step, or None; safe when several threads call."""
+        with self.lock:
+            return script.pop(0) if script else None
+
+    def _wait(self):
+        if self.latency:
+            time.sleep(self.latency)
 
     @staticmethod
     def _raise(step):
@@ -61,9 +72,10 @@ class FakeDynamo:
     def put_item(self, TableName, Item, ConditionExpression=None, **kw):
         assert ConditionExpression == 'attribute_not_exists(pk)', ConditionExpression
         assert TableName == 'pisot-pieces'
+        self._wait()
         key = (Item['pk']['S'], Item['sk']['S'])
         self.puts.append(key)
-        step = self.put_script.pop(0) if self.put_script else None
+        step = self._next(self.put_script)
         if step != 'lost':
             self._raise(step)
         with self.lock:
@@ -76,11 +88,12 @@ class FakeDynamo:
 
     def get_item(self, TableName, Key, ConsistentRead=None, **kw):
         assert ConsistentRead is True, 'reads must be strongly consistent'
+        self._wait()
         key = (Key['pk']['S'], Key['sk']['S'])
         self.gets.append(key)
         if self.get_fail_all:
             raise TimeoutError('read timed out')
-        step = self.get_script.pop(0) if self.get_script else None
+        step = self._next(self.get_script)
         self._raise(step)
         if key not in self.items:
             return {}                 # DynamoDB: no 'Item' key at all
@@ -90,8 +103,9 @@ class FakeDynamo:
     def query(self, TableName, KeyConditionExpression, ExpressionAttributeValues,
               ConsistentRead=None, ExclusiveStartKey=None, **kw):
         assert ConsistentRead is True
+        self._wait()
         self.queries.append(KeyConditionExpression)
-        step = self.query_script.pop(0) if self.query_script else None
+        step = self._next(self.query_script)
         self._raise(step)
         pk = ExpressionAttributeValues[':p']['S']
         pre = ExpressionAttributeValues.get(':s', {}).get('S', '')
@@ -712,6 +726,64 @@ class Backoff(unittest.TestCase):
         with mock.patch('piece_store_dynamo.time.sleep') as sl:
             self.assertEqual(s.put_roots(CELL, ident(), [ROOT_A]), 'created')
         self.assertEqual(sl.call_count, 2)
+
+
+# ---------------------------------------------------------------------------
+class RacyCounters(dict):
+    """A counters dict that pauses between reading a value and handing it
+    back, so an unlocked `c[k] = c.get(k) + 1` from two threads loses updates."""
+
+    def get(self, k, default=None):
+        v = dict.get(self, k, default)
+        time.sleep(0.0002)
+        return v
+
+    def __getitem__(self, k):
+        v = dict.__getitem__(self, k)
+        time.sleep(0.0002)
+        return v
+
+
+class SharedAcrossThreads(unittest.TestCase):
+    """One store (one client) used by several threads, as the piece mirror's
+    writers do: counters stay exact, roots.json is read once per cell."""
+
+    def test_counters_exact_from_8_threads(self):
+        s, f = store(FakeDynamo(latency=0.001))
+        s.counters = RacyCounters(s.counters)
+        f.put_script = ['throttle'] * 16                 # some throttling too, retried
+
+        def run(n):
+            for i in range(25):
+                s._create(f'pieces/{CELL}/data/t{n}/{i}', b'x', lambda b: b == b'x')
+        ts = [threading.Thread(target=run, args=(n,)) for n in range(8)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(len(f.items), 200)
+        self.assertEqual(s.counters['put_written'], 200)
+        self.assertEqual(s.counters['put_conflict'], 16)
+        self.assertEqual(s.counters['throttled'], 16)
+        self.assertEqual(s.pushback(), 16)
+
+    def test_roots_read_once_for_many_threads(self):
+        f = FakeDynamo(latency=0.02)
+        maker, _ = store(f)
+        specs = [[[i, i], [1, None], [1, None]] for i in range(1, 9)]
+        maker.put_roots(CELL, ident(), specs)
+        s, _ = store(f)                                  # its roots.json cache is empty
+        recs = [done_rec(maker, sp) for sp in specs]
+        n_gets = len(f.gets)
+        out, barrier = [], threading.Barrier(len(recs))
+
+        def run(r):
+            barrier.wait()
+            out.append(s.commit_out(CELL, r)[0])
+        ts = [threading.Thread(target=run, args=(r,)) for r in recs]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(out, ['committed'] * 8)
+        roots_key = (f'pieces/{CELL}', 'roots.json')
+        self.assertEqual(f.gets[n_gets:].count(roots_key), 1)
 
 
 if __name__ == '__main__':
