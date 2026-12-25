@@ -27,6 +27,7 @@ The dates, people, pull requests and review states are the one thing that lives 
 each with the commit or document that records it.
 """
 import ast
+import cmath
 import json
 import os
 import re
@@ -260,6 +261,85 @@ def _num(text):
     return float(text)
 
 
+
+def _poly_mul(a, b):
+    out = [0] * (len(a) + len(b) - 1)
+    for i, x in enumerate(a):
+        for j, y in enumerate(b):
+            out[i + j] += x * y
+    return out
+
+
+def _poly_sub(a, b):
+    n = max(len(a), len(b))
+    a, b = [0] * (n - len(a)) + list(a), [0] * (n - len(b)) + list(b)
+    return [x - y for x, y in zip(a, b)]
+
+
+def _primes(n):
+    out, k = [], 2
+    while len(out) < n:
+        if all(k % p for p in out):
+            out.append(k)
+        k += 1
+    return out
+
+
+def _bracket(n):
+    """[n](z) = 1 + z + ... + z^(n-1), as descending coefficients."""
+    return [1] * n
+
+
+def pisot_polynomials():
+    """P_1 and P_2, the degree-16 and degree-38 examples, built the way docs/Pisot-family-conjecture.md says.
+
+    P_1 is the McKee-Smyth seed whose coefficients that file lists.  P_{k+1} = [a][b] P_k - z A_k [a+b],
+    with a, b the primes p_{2k+3}, p_{2k+4} and A_k the product of [p_j] for j = 1..2k+2.  Descending coefficients.
+    """
+    doc = read('docs/Pisot-family-conjecture.md')
+    m = re.search(r'descending order are\s+((?:-?\d+,\s*)+-?\d+)', doc)
+    if not m:
+        raise SystemExit('docs/Pisot-family-conjecture.md no longer lists the degree-16 coefficients')
+    p1 = [int(x) for x in m.group(1).split(',')]
+    pr = _primes(8)                                        # p_1 .. p_8
+    k = 1
+    a, b = pr[2 * k + 2], pr[2 * k + 3]                    # p_{2k+3}, p_{2k+4}
+    A = [1]
+    for j in range(2 * k + 2):
+        A = _poly_mul(A, _bracket(pr[j]))
+    main = _poly_mul(_poly_mul(_bracket(a), _bracket(b)), p1)
+    corr = _poly_mul(A, _bracket(a + b)) + [0]             # times z: a trailing zero in descending order
+    return {1: p1, 2: _poly_sub(main, corr)}
+
+
+def poly_roots(coeffs):
+    """All complex roots of a monic integer polynomial (descending coefficients), by Aberth-Ehrlich iteration."""
+    n = len(coeffs) - 1
+    c = [complex(x) for x in coeffs]
+
+    def val(z):
+        p = d = 0
+        for x in c:
+            d = d * z + p
+            p = p * z + x
+        return p, d
+    z = [1.3 * cmath.exp(2j * cmath.pi * (k + .25) / n) for k in range(n)]
+    for _ in range(500):
+        worst = 0.0
+        for k in range(n):
+            p, d = val(z[k])
+            if p == 0:
+                continue
+            ratio = p / d
+            s = sum(1 / (z[k] - z[j]) for j in range(n) if j != k)
+            step = ratio / (1 - ratio * s)
+            z[k] -= step
+            worst = max(worst, abs(step))
+        if worst < 1e-14:
+            break
+    return z
+
+
 def story():
     """The numbers the introduction quotes, read from the files that own them.
 
@@ -273,7 +353,7 @@ def story():
     if not (keep_src and rows_src and fleet_src):
         raise SystemExit('dashboard.html no longer has ROOT_CAP_KEEP, ETA_ROWS and etaSpeed/etaBurn in the shape intro.html reads')
     keep = {int(t): (_num(a), _num(b)) for t, a, b in re.findall(r'(\d+): \[([\d.]+), ([\d.]+)\]', keep_src.group(1))}
-    today = {}
+    today, raw, kept = {}, {}, {}
     for line in rows_src.group(1).splitlines():
         m = re.match(r'\s*\{ t:(\d+), totalTasks:(\d+), nodes:\[(.*?)\],\s*verdict:', line)
         if not m:
@@ -284,6 +364,8 @@ def story():
             raise SystemExit(f'ETA_ROWS t={t}: expected two node counts, found {nums}')
         k = keep.get(t, (1, 1)) if 'rootKept' in m.group(3) else (1, 1)
         today[t] = [nums[0] * k[0], nums[1] * k[1]]
+        raw[t] = [nums[0], nums[1]]
+        kept[t] = list(k)
     if sorted(today) != list(range(12, 18)):
         raise SystemExit(f'ETA_ROWS no longer covers t = 12..17: {sorted(today)}')
     # The pilot's own extrapolation, the earliest figure the repository has for the whole search.
@@ -295,7 +377,27 @@ def story():
     degrees = [[int(k), int(d)] for k, d in re.findall(r'^\| (\d+) \| (\d+) \|$', read('README.md'), re.M)][:5]
     if [d for _, d in degrees] != [16, 38, 72, 122, 188]:
         raise SystemExit(f'README.md degree table changed: {degrees}')
+    prop = re.search(r'const PROPOSED_T14_NODES = \[([\d.e]+), ([\d.e]+)\]', page)
+    if not prop:
+        raise SystemExit('dashboard.html lost PROPOSED_T14_NODES')
+    # Root-bound caps (PR #146): what the dashboard says they save, in nodes, from the raw row to the kept share.
+    saved = [sum(raw[t][i] * (1 - kept[t][i]) for t in range(14, 18)) for i in (0, 1)]
+    polys = pisot_polynomials()
+    roots = {}
+    for k, coeffs in polys.items():
+        zs = poly_roots(coeffs)
+        outside = [z for z in zs if abs(z) > 1]
+        inside = [z for z in zs if abs(z) <= 1]
+        if len(outside) != 1 or abs(sum(zs).real + k) > 1e-6:
+            raise SystemExit(f'P_{k}: expected one root outside the circle and trace -{k}')
+        roots[str(k)] = {'degree': len(coeffs) - 1, 'beta': round(outside[0].real, 9),
+                         'inner_max': round(max(abs(z) for z in inside), 6),
+                         'roots': [[round(z.real, 5), round(z.imag, 5)] for z in sorted(zs, key=lambda z: (round(z.real, 9), z.imag))]}
     return {
+        'roots': roots,
+        'raw': {str(t): v for t, v in sorted(raw.items())},
+        'root_caps_saved_nodes': saved,
+        'proposed_t14': [_num(prop.group(1)), _num(prop.group(2))],
         'degrees': degrees,
         'd_max': D_MAX,
         'speed_mnps': _num(fleet_src.group(1)),      # millions of nodes a second: the dashboard's default

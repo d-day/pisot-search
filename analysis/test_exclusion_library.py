@@ -209,6 +209,34 @@ class IntroPage(unittest.TestCase):
         for t, nodes in raw.items():
             self.assertAlmostEqual(self.story['today'][str(t)][0] / (nodes * keep[t]), 1.0, places=9)
 
+    def test_the_roots_on_step_one_are_the_pisot_polynomials_own(self):
+        roots = self.story['roots']
+        self.assertEqual(sorted(roots), ['1', '2'])
+        for k, degree, beta in ((1, 16, 2.015560586), (2, 38, 3.001386943)):
+            r = roots[str(k)]
+            self.assertEqual((r['degree'], len(r['roots'])), (degree, degree))
+            self.assertAlmostEqual(r['beta'], beta, places=8)
+            self.assertLess(r['inner_max'], 1)
+            outside = [z for z in r['roots'] if (z[0] ** 2 + z[1] ** 2) ** 0.5 > 1]
+            self.assertEqual(len(outside), 1)
+            self.assertAlmostEqual(sum(z[0] for z in r['roots']), -k, delta=1e-3)  # roots are stored to 5 decimals
+
+    def test_every_exclusion_has_a_model_and_a_plain_line(self):
+        ids = [e['id'] for e in lib.build()['events']]
+        for name in ('WHO', 'SIMPLE'):
+            block = re.search(r'const %s = \{(.*?)\n\};' % name, self.html, re.S).group(1)
+            self.assertEqual(re.findall(r"^  '([\w-]+)':", block, re.M), ids, name)
+
+    def test_the_tour_has_six_steps_and_no_wall_step(self):
+        steps = re.search(r'const STEPS = \[(.*?)\n\];', self.html, re.S).group(1)
+        self.assertEqual(len(re.findall(r"\{ name: '", steps)), 6)
+        self.assertNotIn('pWall', self.html)
+        self.assertIn('pDetail', self.html)
+
+    def test_it_says_the_conjecture_is_a_persons_not_an_ais(self):
+        self.assertIn('a person and not an AI', self.html)
+        self.assertIn("<code>D(2) = 38</code> is the author's conjecture", self.html)
+
     def test_it_makes_no_requests_beyond_its_own_folder(self):
         self.assertEqual(re.findall(r'fetch\(([^,)]*)', self.html), ["'certified_rows.json'"])
         self.assertNotRegex(self.html, r'(src|href)="(?!#)(https?:)?//(?!github\.com/d-day/)')

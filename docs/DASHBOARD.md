@@ -202,16 +202,21 @@ The intro (`docs/intro.html`) is a six-step visual tour for someone new to the p
 It explains the question, the grid, why a plain sweep is too expensive, the exclusions that cut it down, and where the search stands.\
 The header's `Intro ↗` link opens it.
 
-* **Steps:** `The question`, `The grid`, `The sweep`, `The wall`, `The exclusions` and `Where we are`.\
+* **Steps:** `The question`, `The grid`, `The sweep`, `AI at work`, `The detail` and `Where we are`.\
   A step can be linked, such as `intro.html#4`.
 * **Grid:** drawn the way the exclusion explorer draws it, from the same data (`docs/exclusion_library.json`).\
-  Step 5 replays its timeline; step 6 adds the certified rows from `docs/certified_rows.json`, read when the page opens.
+  Step 4 replays its timeline as a quick montage; step 5 gives one card per exclusion (who, how big, saving, status); step 6 adds the certified rows from `docs/certified_rows.json`, read when the page opens.
+* **Roots:** step 1 plots the roots of the trace −1 and trace −2 polynomials.\
+  They are computed at build time from the recurrence in `docs/Pisot-family-conjecture.md` and checked against the recorded values.
 * **Numbers:** the cost figures are read at build time from `ETA_ROWS`, `ROOT_CAP_KEEP`, `etaSpeed` and `etaBurn` in `docs/dashboard.html`.\
   The first-design figure (`10²¹` nodes at `t = 17`) and its 25–30× growth come from `muse-resume/pipeline/README.md`.\
   The degrees 16, 38, 72, 122 and 188 come from the table in `README.md`.
 * **Illustration:** step 3's green is not the real search state, and the page says so.\
   Step 6 is the real one.
-* **Query:** `?end` jumps the sweep to its end, and `?k=7` starts the exclusion replay at step 7.
+* **Savings:** only two exclusions have a documented time or money figure (the root caps and the root-coordinate proposal).\
+  The other cards say that no saving was measured.
+* **Query:** `?end` jumps the sweep to its end, `?k=7` starts the step 4 montage at exclusion 7, and `?v=a` or `?v=b` picks the step 1 layout.\
+  The A/B switch on step 1 is temporary and goes once a layout is chosen.
 * **Built by:** `python3 analysis/exclusion_library/build_library.py`, with the explorer.\
   `--check` fails when a source changed and the page was not rebuilt.
 
