@@ -422,7 +422,9 @@
   .heat-legend .li.off{opacity:.4}
   .sw.failed{background:#dc2626;box-shadow:inset 0 0 0 1px #fca5a5}
   .heat-legend.heat-options{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center;border-top:1px solid #1f2b4d;padding-top:8px;margin:10px 0 0}
-  .heat-legend.heat-options .leg-k{width:78px;margin-right:-6px}
+  .heat-foot{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 16px;border-top:1px solid #1f2b4d;padding-top:8px;margin-top:10px}
+  .heat-foot .heat-legend.heat-options{border:0;padding:0;margin:0}
+  .heat-foot .peak-caption{margin:0;text-align:right}
   @media(max-width:640px){.heat-head{flex-wrap:wrap}.heat-legend .leg-group{grid-template-columns:1fr;gap:2px}}
   .sw.rc{background:transparent;box-shadow:inset 0 0 0 2px #e879f9}.heat-legend label.li{cursor:pointer}.heat-legend label.li input{margin:0;accent-color:#e879f9}
   .stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:8px;margin:2px 0 12px}.stage{background:#0e1528;border:1px solid #26345c;border-radius:8px;padding:8px 10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#8d9cbd}.stage b{display:block;font-size:17px;color:#e7edf9;margin:2px 0}.stage em{font-style:normal;color:#2ee6a8}.stage.long b{font-size:13px;overflow-wrap:anywhere}.stage.hot{border-color:#fbbf24}.stage.hot b,.stage.hot em{color:#fbbf24}.stage.bad{border-color:#f87171}.stage.bad b,.stage.bad em{color:#f87171}
@@ -590,12 +592,14 @@
       </div>
     </div>
     <div class="heat-grid" id="heatGrid" role="grid" aria-label="Coverage by half-degree t and L"></div>
-    <div class="heat-legend heat-options" role="group" aria-label="Show">
-      <span class="leg-k">Show</span>
-      <label class="li" title="Quadrants that the root-coordinate certificates close beyond the caps (analysis/root_coordinate_cuts). Not a cap: nothing here skips them, and the certificates are not reviewed yet."><input type="checkbox" id="heatRc" checked aria-label="Show quadrants closed by root-coordinate certificates"><span class="sw rc"></span>closed by certificates, unreviewed</label>
-      <label class="li" title="Each row's little node marks: one for every node on the dashboard (switched-off boxes leave out theirs), dimmed unless that node is working for the row. Tick to draw only the nodes that are working for the row."><input type="checkbox" id="heatWorkOnly" aria-label="Show node marks only for nodes working on the row">only working nodes' marks</label>
+    <div class="heat-foot">
+      <div class="heat-legend heat-options" role="group" aria-label="Show">
+        <span class="leg-k">Show</span>
+        <label class="li" title="Quadrants that the root-coordinate certificates close beyond the caps (analysis/root_coordinate_cuts). Not a cap: nothing here skips them, and the certificates are not reviewed yet."><input type="checkbox" id="heatRc" checked aria-label="Show quadrants closed by root-coordinate certificates"><span class="sw rc"></span>closed by certificates, unreviewed</label>
+        <label class="li" title="Each row's little node marks: one for every node on the dashboard (switched-off boxes leave out theirs), dimmed unless that node is working for the row. Tick to draw only the nodes that are working for the row."><input type="checkbox" id="heatWorkOnly" aria-label="Show node marks only for nodes working on the row">only working nodes' marks</label>
+      </div>
+      <div class="peak-caption" title="Peak-cost columns">▲ L = 4–7: peak-cost band</div>
     </div>
-    <div class="peak-caption" title="Peak-cost columns">▲ L = 4–7 is the peak-cost band — most of the remaining work lives in those four columns</div>
     <div class="event-key" id="heatEventKey" aria-label="Action emoji key and event counts"></div>
     <div class="cell-detail" id="heatDetail" aria-live="polite"></div>
   </section>
@@ -2386,9 +2390,9 @@ const HEAT_SLOT_COLORS = HEAT_NODE_ORDER.map(tag => HEAT_CLUSTER[tag].color);
 const ACTION_DEFS = [
   ['claim', '📌', 'claim'], ['steal', '🔄', 'steal'],
   ['split', '✂️', 'split'], ['timeout', '⏱️', 'timeout'],
-  ['qcache', '♻️', 'qcache'], ['waiting', '⏳', 'waiting'],
-  ['release', '↩️', 'release'], ['complete', '✅', 'complete'],
-  ['recertify', '🔍', 'recertify'], ['fault', '⚠️', 'fault'],
+  ['qcache', '♻️', 'cache'], ['waiting', '⏳', 'wait'],
+  ['release', '↩️', 'drop'], ['complete', '✅', 'finish'],
+  ['recertify', '🔍', 'recheck'], ['fault', '⚠️', 'fault'],
 ];
 const ACTION_EMOJI = Object.fromEntries(ACTION_DEFS.map(([name, emoji]) => [name, emoji]));
 const ACTION_TIPS = {
@@ -2822,10 +2826,10 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
   const sinceTs = Math.min(...proofFeeds.map(f =>
     (f.data.action_feed || {}).since_ts || Infinity));
   const sinceLabel = Number.isFinite(sinceTs)
-    ? `since watcher start ${new Date(sinceTs * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`
-    : 'since watcher start';
+    ? `since ${new Date(sinceTs * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`
+    : 'since start';
   document.getElementById('heatEventKey').innerHTML =
-    eventKeyHtml(proofFeeds, sinceLabel, 'Action counts reset when a watcher restarts; zero means none since then');
+    eventKeyHtml(proofFeeds, sinceLabel, 'Action counts since watcher start; they reset when a watcher restarts, and zero means none since then');
 
   const addAct = (map, feed) => { for (const a of (feed.data.active_tasks || [])) {
     let t = a.t, L = a.L, cs = a.case, dl = a.delta;
