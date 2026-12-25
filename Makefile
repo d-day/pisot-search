@@ -37,6 +37,7 @@ test-cluster:
 	$(PYTHON) -m unittest cluster.node.test_foreign_watch -v
 	$(PYTHON) -m unittest cluster.test_run_about -v
 	$(PYTHON) -m unittest cluster.test_cost -v
+	$(PYTHON) -m unittest cluster.test_gcp_budget_guard -v
 	$(PYTHON) -m unittest cluster.test_evaluate -v
 	$(PYTHON) -m unittest cluster.ops.test_wake -v
 	$(PYTHON) -m unittest cluster.orchestrator.test_watchdog -v

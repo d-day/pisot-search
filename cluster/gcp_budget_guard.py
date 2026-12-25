@@ -45,6 +45,8 @@ CONSERVATIVE_HOURLY_USD = {
     'c3-highcpu-22':  0.30,
     'c3-highcpu-44':  0.60,
     'c3-highcpu-88':  1.20,
+    # Always Free shapes (no runtime cap from estimated rate)
+    'VM.Standard.E2.1.Micro': 0.0,
 }
 
 
@@ -70,6 +72,8 @@ def calc_max_minutes(machine_type, budget_usd, override_hourly=0.0):
             f'${HARD_ACCOUNT_CEILING_USD:.2f} (protecting $310 credit).'
         )
     rate = conservative_rate(machine_type, override_hourly)
+    if rate <= 0:
+        return 0, 0.0
     mins = max(10, int((budget_usd / rate) * 60))
     return mins, rate
 
@@ -222,10 +226,15 @@ def main():
     if args.calc:
         mins, rate = calc_max_minutes(args.machine_type, args.budget_usd, args.hourly_usd)
         print(f'{mins}m')
-        sys.stderr.write(
-            f'[budget_guard] {args.machine_type} budget=${args.budget_usd:.2f} '
-            f'@ conservative ${rate:.2f}/hr -> hard GCP cap --max-run-duration={mins}m\n'
-        )
+        if rate <= 0:
+            sys.stderr.write(
+                f'[budget_guard] {args.machine_type} is $0.00/hr -> no runtime cap\n'
+            )
+        else:
+            sys.stderr.write(
+                f'[budget_guard] {args.machine_type} budget=${args.budget_usd:.2f} '
+                f'@ conservative ${rate:.2f}/hr -> hard GCP cap --max-run-duration={mins}m\n'
+            )
     elif args.watch:
         calc_max_minutes(args.machine_type, args.budget_usd, args.hourly_usd)  # enforce ceiling
         watch_budget(args.machine_type, args.budget_usd, args.ntfy_topic,
