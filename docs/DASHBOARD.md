@@ -96,8 +96,72 @@ The proof's rows and each test run's rows are drawn by the same function, so a c
   The rule for test runs is in [TEST_RUNS.md](TEST_RUNS.md), "The shared visuals".
 * **A new kind of row:** add a view and call `heatRowHtml`; do not copy the row markup.
 
+## Simulator
+
+The simulator plays each kind of test run on the dashboard from made-up data.\
+You can watch the page do its work without starting a machine.
+
+The buttons are always on the page, but the `Simulator` switch next to them starts off.\
+While it is off the buttons are greyed out and the page shows the real fleet, as before.
+
+![The simulator panel with its switch off: the buttons are greyed out](assets/dashboard-simulator-off.png)
+
+Turning the switch on stops the page reading any feed.\
+A yellow `SIMULATED` banner shows the whole time, so a screenshot cannot be taken for a real run.
+
+Turning it off puts the real feeds back and reads them again at once.\
+An address ending in `?simulate` starts with the switch on.
+
+![A simulated search of the t=11 row on three machines](assets/dashboard-simulator-search.png)
+
+A simulated self-test that fails: one cell turns red, and the machine is parked.
+
+![A simulated power-on self-test that fails](assets/dashboard-simulator-self-test-failed.png)
+
+* **Switch:** `Simulator`, off until you turn it on.\
+  Nothing below works while it is off.
+* **Buttons:** nine, one for each kind of test run.\
+  Each plays a run from start to end and draws it with the page's own code.
+* **Search:** a plain test of the whole t=11 row on three machines that share one list of cells, with a 2 s split timer (the box is labelled `Test`).
+* **Smoke:** the whole t=9 row on one worker, about a minute of work.
+* **Benchmark:** four of the largest cells on eight workers.
+* **Verification:** the whole t=10 row on eight workers.
+* **Recheck:** saved certificates for t=9 and t=10 checked again, one group at a time.
+* **Survivors:** the checker run on the 220 candidates left in t=10: short walk, LLL, long walk, final check.
+* **Program:** a five-step gate program: build, search t=8, one parity cell, checksums, sanitizers.
+* **Watched:** a long program started by hand, watched from outside: time, CPU, memory and progress, with no cells.
+* **Self-test:** the power-on self-test of a machine, over t=8 and t=9, shown in slow motion.
+* **Show a failure:** a tick box.\
+  With it on, each run ends badly in its own way: a failed certificate group, an undecided candidate, a failed step, a program that exits with code 3, or a self-test cell that disagrees.
+* **Speed, Pause, Reset:** speed is ×0.5 to ×4 on top of each run's own pace; Pause freezes the run; Reset empties the page.
+
+### Where the numbers come from
+
+The cells are the ones the watcher really enumerates for the run.\
+The page draws them exactly as it draws a real run.
+
+Sizes come from `docs/SMOKE_TESTS.md` where it has them: about 150,000 nodes a second for each worker, 9.41M nodes for t=9, about 105M for t=10, and the four benchmark cells.
+
+* **Guessed:** certificate sizes in a recheck, how a watched program's memory and disk move, and the t=11 survivor count.
+* **No money:** cost stays at `$0.00`, because the repository has no price to use and a made-up one would look real.
+* **Proof rows:** rows t=8 to t=11 are drawn as done, as the committed ledger has them.\
+  Nothing else of the proof is simulated.
+* **No steals:** a steal is a machine taking over another's lapsed lease, which needs a dead machine, so no run shows one.
+* **The orchestrator bar:** it follows the run.\
+  Machines the run does not use read as parked, and a machine that fails its self-test reads `powered itself off: self-test failed`.
+
+### How it is built
+
+* **`docs/dashboard_sim.js`:** builds the feeds, the switch and the buttons.\
+  The page loads it on every visit, but it does nothing until the switch is on.
+* **`docs/dashboard.html`:** about 40 lines, mostly styles: the switch, a place for the buttons, and a `simTick` that sets the feeds in place of the network poll while the switch is on.
+* **Reads and sends nothing:** it does no `fetch`, opens no socket and touches no browser storage.
+* **Same code as a real run:** the feeds go through `render()` like any other, so a change to a box shows up in the simulator too.
+
 ## Checks
 
+* **Simulator:** `python3 analysis/test_dashboard_sim.py` (also run by `make test-scripts`).\
+  It checks the cells and feed keys against `watch_status.py`, draws all nine buttons with and without a failure through the real page, and checks that the switch starts off, greys the buttons out and gives no feed until it is on.
 * **Safety rule:** `python3 analysis/test_dashboard_hidden.py` (also run by `make test-scripts`).
 * **Row marks:** `python3 analysis/test_dashboard_markers.py`.
 * **Switch wiring:** `python3 analysis/test_dashboard_providers.py`.
