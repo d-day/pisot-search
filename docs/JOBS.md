@@ -321,11 +321,13 @@ Nothing here refuses a job yet: it only warns.
   It is a rough figure: the disk is looked at every 10 seconds, and other files written meanwhile are counted too.
 * **Where you see it:** `job.py list` shows `disk: about 400 GB, grew 310 GB on aws-east1` for a job, and each node's free space.\
   Use the grown figure to correct the next estimate.
-* **Sizing a node:** a node's disk is chosen when it is made, from the largest estimate of the jobs it will take, plus the system and room (`AGENTS.md`).\
-  Each node's smallest, current and largest disk are in `docs/FLEET.md`, "Disk sizes".\
-  Making a disk bigger on a cloud machine is a cloud change, so it needs your approval like any other.
-* **Not done yet:** refusing a job on a node that is too small, and `--wake` skipping such a node.\
-  Both wait until the estimates have been compared with what really happened.
+* **Sizing a node:** most jobs only need a small disk, so nodes stay on a small default (`50 GB` on Oracle) unless a job declares a larger `--disk-gb`.\
+  When a larger disk is needed, calculate the size from `--disk-gb` plus the system and room, within the limits in `docs/FLEET.md` ("Disk sizes"), instead of asking the user to pick a size.\
+  Changing a cloud disk size still follows the normal cloud-change approval (`AGENTS.md`).
+* **Local datasets:** some datasets are too large to copy between machines.\
+  A job that resumes or reads a large dataset on one node should return to that same node, rather than moving to another machine.\
+  Single-node jobs (`"shared": false`) already stay pinned to their first node in `claims/<job id>.json`, and `--node` pins any job explicitly.
+* **Not done yet:** refusing a job on a node that is too small, `--wake` skipping too-small nodes and honouring job ownership, and pinning a follow-up job to whichever node ran an earlier job.
 
 ## What a node does
 
