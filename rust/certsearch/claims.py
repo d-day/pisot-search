@@ -321,13 +321,24 @@ def link(src, dst):
             raise ClaimsError('cannot link %s to %s (no copy is made): %r' % (src, dst, ex))
 
 
-def merge(folders, flat_root, ts):
-    """One flat folder of links per t.  Returns ({t: folder}, stats)."""
+def stem_of(fname):
+    """The file name without its ending: a result file and its certificate file share one stem."""
+    return re.sub(r'\.(res\.json|jsonl\.gz|jsonl)$', '', fname)
+
+
+def merge(folders, flat_root, ts, first_wins=False):
+    """One flat folder of links per t.  Returns ({t: folder}, stats).
+
+    Two files of one name with different content stop the run, unless first_wins: then the first source that holds
+    a stem (a result file and its certificate files) owns it, every file of that stem in a later source is left out
+    (also one the owner lacks, so a result file is never paired with the other run's certificates), and each is listed
+    in stats['overridden']."""
     shutil.rmtree(flat_root, ignore_errors=True)
     if os.path.lexists(flat_root):
         raise ClaimsError('%s cannot be emptied' % flat_root)
     plan = {t: {} for t in ts}
-    stats = dict(files=0, duplicates=0, other_t=0, skipped=0)
+    owner = {}
+    stats = dict(files=0, duplicates=0, other_t=0, skipped=0, overridden=[])
     for name, folder in folders:
         files, skipped = source_files(folder)
         stats['skipped'] += skipped
@@ -337,6 +348,14 @@ def merge(folders, flat_root, ts):
                 stats['other_t'] += 1
                 continue
             have = plan[t].get(fname)
+            if first_wins:
+                who = owner.setdefault((t, stem_of(fname)), name)
+                if who != name:
+                    if have and same_content(have[1], path):
+                        stats['duplicates'] += 1
+                    else:
+                        stats['overridden'].append(dict(file=fname, kept=who, left_out=name))
+                    continue
             if have:
                 if not same_content(have[1], path):
                     raise ClaimsError('two different files named %s: %s (source %s) and %s (source %s); refused, nothing was checked' % (
@@ -827,10 +846,14 @@ def run(a, out):
     feed.end('inventory')
 
     feed.begin('merge')
-    flats, stats = merge([(s['name'], f) for s, f, _sh in got], os.path.join(data, 'flat'), a.t)
+    flats, stats = merge([(s['name'], f) for s, f, _sh in got], os.path.join(data, 'flat'), a.t, first_wins=a.first_wins)
     report['merge'] = stats
     step_line('merge', True, '%d files linked into %s (%d found twice with the same content, %d of another t, %d other files not taken)' % (
         stats['files'], ', '.join(flats.values()), stats['duplicates'], stats['other_t'], stats['skipped']))
+    if stats['overridden']:
+        report['notes'].append('FIRST SOURCE WINS: %d files had a copy of another content in a later source; the first source\'s copy was used and '
+                               'the other was left out (%s)' % (len(stats['overridden']), '; '.join(
+                                   '%(file)s: kept %(kept)s, left out %(left_out)s' % o for o in stats['overridden'][:5])))
     feed.end('merge')
 
     feed.begin('clean')
@@ -1017,6 +1040,8 @@ def main(argv=None):
     ap.add_argument('--source', action='append', required=True, help='a job id (its output in S3), ID:PATH, or a local folder; repeat')
     ap.add_argument('--t', action='append', type=int, required=True, help='the t to build claims for; repeat')
     ap.add_argument('--level2', action='store_true', help='also level-2 claims (collect_l2.py)')
+    ap.add_argument('--first-wins', action='store_true', help='when two sources hold a file of one name with different content, use the '
+                    'first source\'s copy (and leave the other out), and say so in the report; without this the run is refused')
     ap.add_argument('--engine', default='rust', choices=('rust', 'python'))
     ap.add_argument('--check', help='the %s binary (default: built from this checkout)' % CHECK_CRATE)
     ap.add_argument('--check-sha256', help='refuse a checker binary with another sha256')

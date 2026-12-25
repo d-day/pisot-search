@@ -423,6 +423,65 @@ class Merge(Fixture):
         self.assertIn('two different files named %s' % name, text)
         self.assertFalse(os.path.exists(os.environ['STUB_CC_LOG']))
 
+    def changed_second_source(self):
+        a, _ = self.source('a')
+        b, fb = self.source('b')
+        name = 'root_t15_A0_L2_m0_c%d%d_9_12.res.json' % self.classes[0]
+        r = get(os.path.join(fb, name))
+        r['sec'] = 9.9
+        put(os.path.join(fb, name), r)
+        return a, b, name
+
+    def linked_from(self, name):
+        return os.path.realpath(os.path.join(self.data, 'flat', 't%d' % T, name))
+
+    def test_first_wins_uses_the_first_sources_copy_and_says_so(self):
+        a, b, name = self.changed_second_source()
+        rc, text = self.go('--first-wins', sources=[a, b])
+        self.assertEqual(rc, 0, text)
+        self.assertTrue(self.linked_from(name).startswith(os.path.realpath(a)), self.linked_from(name))
+        rep = get(os.path.join(self.out, 'claims_report.json'))
+        self.assertEqual([o['file'] for o in rep['merge']['overridden']], [name])
+        self.assertNotEqual(rep['merge']['overridden'][0]['kept'], rep['merge']['overridden'][0]['left_out'])
+        self.assertEqual(rep['merge']['files'], 2 * len(self.classes))
+        self.assertIn('NOTE: FIRST SOURCE WINS: 1 files had a copy of another content in a later source', text)
+        self.assertIn(name, text)
+
+    def test_first_wins_follows_the_order_of_the_sources(self):
+        a, b, name = self.changed_second_source()
+        rc, text = self.go('--first-wins', sources=[b, a])
+        self.assertEqual(rc, 0, text)
+        self.assertTrue(self.linked_from(name).startswith(os.path.realpath(b)), self.linked_from(name))
+
+    def test_without_first_wins_the_conflict_still_stops_the_run(self):
+        a, b, name = self.changed_second_source()
+        rc, text = self.go(sources=[a, b])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('two different files named %s' % name, text)
+
+    def test_first_wins_with_nothing_in_conflict_says_nothing(self):
+        a, _ = self.source('a')
+        b, _ = self.source('b')
+        rc, text = self.go('--first-wins', sources=[a, b])
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(get(os.path.join(self.out, 'claims_report.json'))['merge']['overridden'], [])
+        self.assertNotIn('FIRST SOURCE WINS', text)
+
+    def test_first_wins_leaves_out_the_whole_stem_of_a_later_source(self):
+        """A result file of the first source is never paired with the certificate file of the other run."""
+        a = os.path.join(self.tmp.name, 'ma')
+        b = os.path.join(self.tmp.name, 'mb')
+        stem = 'root_t15_A0_L2_m0_c00_9_12'
+        put(os.path.join(a, stem + '.res.json'), dict(n=1))
+        put(os.path.join(b, stem + '.res.json'), dict(n=2))
+        put(os.path.join(b, stem + '.jsonl'), '{"x": 1}\n')
+        put(os.path.join(b, 'root_t15_A0_L2_m0_c01_9_12.res.json'), dict(n=3))
+        flats, stats = claims.merge([('a', a), ('b', b)], os.path.join(self.tmp.name, 'flat'), [T], first_wins=True)
+        self.assertEqual(sorted(os.listdir(flats[T])), [stem + '.res.json', 'root_t15_A0_L2_m0_c01_9_12.res.json'])
+        self.assertEqual(sorted(o['file'] for o in stats['overridden']), [stem + '.jsonl', stem + '.res.json'])
+        self.assertTrue(all(o['kept'] == 'a' and o['left_out'] == 'b' for o in stats['overridden']))
+        self.assertEqual(json.load(open(os.path.join(flats[T], stem + '.res.json'))), dict(n=1))
+
     def test_the_same_file_in_two_sources_is_taken_once(self):
         a, _ = self.source('a')
         b, _ = self.source('b')

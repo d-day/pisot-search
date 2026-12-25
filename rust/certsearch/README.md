@@ -647,7 +647,9 @@ What it does, step by step (each prints `CLAIMS step NAME: ...`):
 - `inventory`: `sweep.certificate_inventory` on each source on its own, before anything is merged.\
   Every result file must hold exactly the certificate lines it promises, and no certificate file may lack its result file; any problem in any source stops the run.
 - `merge`: one flat folder per t of links to every `root_`, `fb_` and `l2_` file.\
-  Two different files with one name stop the run; claims, tables and logs of the sources are not taken.
+  Two different files with one name stop the run; claims, tables and logs of the sources are not taken.\
+  `--first-wins` changes that: the first `--source` that holds a result file (or its certificate file) owns it, every file of that name in a later source is left out, and the report says which.\
+  Two runs of one cell give different certificates for the same result, as `certsearch-stage1a-1` and `certsearch-fin-1` do for 10 level-2 cells, so the order of the `--source` lines then decides which copy is checked.
 - `clean`: `clean_partial.py`, then every certificate file must end with a full line.
 - `inspect`: a result file with an `err` stops the run, and so does a result file whose certificate file is missing.\
   Every mask of the windows must have results of every admissible class for every A_1; if not, it is `NOT FINISHED`.
@@ -673,6 +675,8 @@ It never says a window is closed.
 Named lines in the report, to look at whatever the verdict:
 
 - `WATCH`: t=14 A0 L=7 A_1=46, which stage 1a excluded with one certificate per class in 0.0 s.
+- `FIRST SOURCE WINS`: with `--first-wins`, files whose copy in a later source had other content and was left out.\
+  The claims then rest on the first source's copy only, which may exclude less than the other copy.
 - `THIN EXCLUSIONS`: root jobs with at most one certificate per excluded A_1.
 - `CLAIM WITHOUT CERTIFICATE FILE`: a claimed A_1 whose excluding result files wrote no certificate.\
   The checker covers it only if its patterns are empty.
