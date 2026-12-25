@@ -67,12 +67,13 @@ Every `PISOT_*` line in a cluster file is written to the node's `node.env`
 (values must be plain: no spaces or quotes).\
 See `../node/node.env.example` for what each means.
 
-## Confirming a start without SSH (`START_WAIT=node`)
+## Confirming a start without SSH (`START_WAIT=node`, the default)
 
-`start.sh` normally confirms a start over SSH: wait for SSH, ask systemd, read the `[update]` line.\
+`start.sh` used to confirm a start over SSH: wait for SSH, ask systemd, read the `[update]` line.\
 Each SSH call from WSL costs about 2.5 s, even when it works.
 
-With `START_WAIT=node`, `start.sh` instead waits for the node's own signal. It is off by default.
+`start.sh` now waits for the node's own signal instead. It is the default since 2026-12-25; `START_WAIT=ssh` goes back to the SSH checks.\
+Measured on `aws-west2`: `start.sh` took 21 s this way, against about 30 s over SSH.
 
 * **The signal:** `run.sh` writes `s3://<status bucket>/queue/up/<node>.json` once per boot.
   It holds `boot_id`, `up_ts` and `commit`.
@@ -87,10 +88,11 @@ With `START_WAIT=node`, `start.sh` instead waits for the node's own signal. It i
 * **Trace:** with `PISOT_START_TRACE`, the wait is recorded as `wait_node_signal`.
 
 ```
-START_WAIT=node ./start.sh aws-east2
+./start.sh aws-east2                  # the node's signal (default)
+START_WAIT=ssh ./start.sh aws-east2   # the SSH checks
 ```
 
-A node needs a code update before it writes the marker; until then the wait times out and falls back.
+A node writes the marker only once it runs this code. A node whose update is held back runs older code: the wait then times out after `START_NODE_WAIT` (90 s) and falls back to SSH.
 
 ### Hearing the node as a push (`START_PUSH=1`)
 
