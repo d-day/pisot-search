@@ -187,9 +187,26 @@ def test_states_and_refresh():
     print('[ok] not set up / stale / alert render as before; refresh refetches the feed')
 
 
+def test_a_pulse_does_not_hide_a_stuck_check_loop():
+    """With a relay the watchdog's stamp moves every second, so 'feed old' can no longer catch a hung loop.
+    The bar then goes by the watchdog's own last check: older than 5 check intervals is stale and says so."""
+    now_s = NOW // 1000
+    ok, stuck, nocheck = tr.render(
+        {'now': NOW, 'orch': _orch(age_s=1, watchdog={'state': 'running', 'last_check_ts': now_s - 100})},
+        {'now': NOW, 'orch': _orch(age_s=1, watchdog={'state': 'running', 'last_check_ts': now_s - 900})},
+        {'now': NOW, 'orch': _orch(age_s=1, watchdog={'state': 'running', 'last_check_ts': None})})
+    assert ok['orch']['cls'] == ['live'] and 'no check for' not in ok['orch']['html'], ok['orch']
+    assert stuck['orch']['cls'] == ['stale'], stuck['orch']
+    assert '>no check for 15.0m</span>' in stuck['orch']['html'], stuck['orch']
+    assert '<span class="dot stale"></span>' in stuck['orch']['html'], stuck['orch']['html']
+    assert nocheck['orch']['cls'] == ['live'], 'before the first round there is no last check to judge by'
+    print('[ok] a pulsing watchdog with a stuck check loop shows stale and says how long')
+
+
 if __name__ == '__main__':
     test_expand_rows_come_from_the_feed_only()
     test_provider_switches_hide_rows()
     test_rows_show_what_the_node_is_doing()
     test_states_and_refresh()
+    test_a_pulse_does_not_hide_a_stuck_check_loop()
     print('all orchestrator bar checks passed')

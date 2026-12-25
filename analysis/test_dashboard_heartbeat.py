@@ -69,9 +69,10 @@ console.log('[ok] the skew is forgotten once the clock is right');
 
 // The orchestrator's status file beats the heartbeat too: with every node stopped it is the only publisher.
 // It publishes once a check_interval_sec (a whole second stamp, no updated_ms).
-const real = (() => { const LIVE_SEC_FIXED = null, MISSED_PUBLISHES = 5; __LIVE__; return { feedMs, isLive }; })();
+const real = (() => { const LIVE_SEC_FIXED = null, MISSED_PUBLISHES = 5; __LIVE__; return { feedMs, isLive, withPulse }; })();
 isLive = real.isLive;   // the page's own liveness rules, from here on
 feedMs = real.feedMs;
+const withPulse = real.withPulse;
 beatHeartbeat.lags = []; lastBeatTs = 0;
 NOW = 1_800_000_300_000;
 const orch = ago => ({ updated_ts: Math.floor(NOW / 1000) - ago, check_interval_sec: 120 });
@@ -94,7 +95,7 @@ assert.strictEqual(age.textContent, '0.5s', age.textContent);
 console.log('[ok] a newer node publish still sets the age');
 
 // The orchestrator's dot pings once per new publish, and only while the feed is fresh.
-let lastOrchBeatTs = 0;
+var lastOrchBeatTs = 0;
 const makeDot = () => { const c = new Set(); return { classList: { add: x => c.add(x), remove: x => c.delete(x), has: x => c.has(x) }, offsetWidth: 1 }; };
 const barOf = dot => ({ querySelector: sel => sel === '.dot' ? dot : null });
 let dot = makeDot();
@@ -109,6 +110,37 @@ assert.strictEqual(pingOrchDot(barOf(dot), { updated_ts: 340 }, false), false, '
 assert.ok(!dot.classList.has('beat'));
 assert.strictEqual(pingOrchDot(barOf(dot), null, true), false);
 console.log('[ok] the orchestrator dot pings once per fresh publish');
+
+// The watchdog's relay pulse (every second, millisecond stamp) is laid over its file like a node's: the file
+// keeps the node list and the slow cadence, the pulse moves the stamp, so the ring and dot beat every second.
+beatHeartbeat.lags = []; lastBeatTs = 0; lastOrchBeatTs = 0;
+NOW = 1_800_000_500_000;
+const file = { updated_ts: Math.floor(NOW / 1000) - 90, check_interval_sec: 120, nodes: [{ name: 'aws-east2' }],
+               watchdog: { state: 'running', last_check_ts: Math.floor(NOW / 1000) - 90, started_ts: 1 } };
+const pulseAt = t => ({ kind: 'pulse', updated_ts: Math.floor(t / 1000), updated_ms: t, publish_interval_sec: 1,
+                        watchdog: { state: 'running', last_check_ts: Math.floor(NOW / 1000) - 90, started_ts: 1 } });
+const stDot = makeDot(); stDot.classList.add('dot');
+let rings = 0, beats = 0;
+for (let i = 0; i < 5; i++) {
+  NOW += 1000;
+  const merged = withPulse(file, pulseAt(NOW - 100));
+  assert.deepStrictEqual(merged.nodes, file.nodes, 'the pulse keeps the file\'s node list');
+  assert.strictEqual(merged.updated_ms, NOW - 100, 'the pulse moves the stamp');
+  assert.strictEqual(merged.check_interval_sec, 120);
+  if (beatHeartbeat([null, orchAsFeed(merged)])) beats++;
+  if (pingOrchDot(barOf(stDot), merged, true)) rings++;
+}
+assert.strictEqual(beats, 5, 'the heartbeat beats on every pulse, not once per check: ' + beats);
+assert.strictEqual(rings, 5, 'the orchestrator dot rings on every pulse: ' + rings);
+assert.strictEqual(age.textContent, '0.1s', age.textContent);
+// Two pulses inside one whole second still both beat (the stamp is in milliseconds).
+const a = withPulse(file, pulseAt(NOW + 100)), b = withPulse(file, pulseAt(NOW + 600));
+assert.strictEqual(a.updated_ts, b.updated_ts);
+assert.strictEqual(pingOrchDot(barOf(stDot), a, true), true);
+assert.strictEqual(pingOrchDot(barOf(stDot), b, true), true);
+// The relay drops: the file alone is back, with its whole-second stamp, and no new beat until a new one.
+assert.strictEqual(pingOrchDot(barOf(stDot), file, true), false, 'an older file does not ring');
+console.log('[ok] the relay pulse makes the ring and the orchestrator dot beat every second');
 """
 
 
@@ -122,10 +154,12 @@ def test_heartbeat_js():
     ping = re.search(r'^function pingOrchDot\(.*?^\}\n', HTML, re.S | re.M)
     assert tick and beat and orch and ping, 'heartbeat functions not found in dashboard.html'
     assert 'beatHeartbeat([...svcs, orchAsFeed(orch)])' in HTML, 'renderAll must pass the orchestrator to the heartbeat'
-    assert 'pingOrchDot(st, o, fresh)' in HTML, 'renderOrch must ping the orchestrator dot'
+    assert 'pingOrchDot(st, o, fresh && !checkStuck)' in HTML, 'renderOrch must ping the orchestrator dot'
+    assert "withPulse(lastFull.orch, pulseOf(feedIdOf(DEFAULT_ORCH)))" in HTML, 'render must lay the relay pulse over the orchestrator file'
+    assert 'local, orch]));' in HTML, 'the relay address may come from the orchestrator file'
     assert '.orch-bar .dot.beat:after' in HTML, 'the orchestrator dot needs its ring style'
     live = ''.join(re.search(r'^function %s\(.*?^\}\n' % name, HTML, re.S | re.M).group(0)
-                   for name in ('liveSecFor', 'feedMs', 'liveUntilMs', 'isLive'))
+                   for name in ('liveSecFor', 'feedMs', 'liveUntilMs', 'isLive', 'withPulse'))
     js = JS_TEST.replace('__BEAT__', tick.group(0) + beat.group(0) + orch.group(0) + ping.group(0))
     js = js.replace('__LIVE__', live)
     with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as f:

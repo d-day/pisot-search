@@ -17,6 +17,9 @@ Settings (environment, or KEY=value lines in ~/.config/pisot/orchestrator.env):
   ORCH_STATUS_S3_URI   where to publish the status file (optional)
   ORCH_HOST, ORCH_SHAPE  labels for the bar (default: hostname, none)
   ORCH_BUDGET_USD      total budget shown on the bar (optional)
+  ORCH_PULSE_URL       pulse relay base URL (cluster/relay): with ORCH_PULSE_TOKEN, a small pulse goes
+                       out every second, so the dashboard's orchestrator dot beats like a node's
+  ORCH_PULSE_TOKEN     the relay's node token; keep it in the env file (chmod 600), never in git
   NTFY_TOPIC           alerts: budget cap, repeated failed starts, unreadable markers
 
 A stopped node is started again only when all of these hold:
@@ -41,8 +44,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 OPS = os.environ.get('PISOT_OPS_DIR') or os.path.join(REPO, 'cluster', 'ops')
 CONF = os.environ.get('PISOT_ORCH_ENV') or os.path.expanduser('~/.config/pisot/orchestrator.env')
+PIPELINE = os.path.join(REPO, 'muse-resume', 'pipeline')
 FAILS_BEFORE_ALERT = 3
 BUDGET_FRACTION = 0.95
+PULSE_EVERY_SEC = 1.0
+PULSE_LOG_EVERY_SEC = 300
 
 
 def log(msg):
@@ -142,6 +148,12 @@ class Watchdog:
         self.fails, self.alerted, self.alerts = {}, set(), []
         self.started_ts = int(time.time())
         self.last_check_ts = None
+        self.pulse = None            # a PulseSender (or any object with submit/close) while pulses are on
+        self.pulse_feed = None
+        self.pulse_url = None        # the dashboard's read-only relay address, advertised in the status file
+        self.pulse_stop = None
+        self.pulse_thread = None
+        self.state = 'running'
 
     def notify(self, title, body, key=None):
         """One alert per key until it clears. Kept for the bar either way."""
@@ -244,7 +256,78 @@ class Watchdog:
         }
         if self.conf.get('ORCH_BUDGET_USD'):
             doc['budget_usd'] = float(self.conf['ORCH_BUDGET_USD'])
+        if self.pulse is not None:
+            # Lets the dashboard find the relay when no node feed is up, and shows the sender's health.
+            doc['pulse_url'] = self.pulse_url
+            doc['pulse'] = {'feed': self.pulse_feed, 'sent': getattr(self.pulse, 'sent', 0),
+                            'failures': getattr(self.pulse, 'failures', 0)}
         return doc
+
+    # ---- pulse (the heartbeat the dashboard's orchestrator dot follows) -------------------------
+    def pulse_payload(self, now=None):
+        """The per-second pulse: only what changes every second, merged over the status file by the page.
+        It proves the process is up; `watchdog.last_check_ts` says whether the check loop still turns."""
+        now = time.time() if now is None else now
+        return {'v': 1, 'kind': 'pulse', 'feed': self.pulse_feed,
+                'updated_ts': int(now), 'updated_ms': int(now * 1000),
+                'publish_interval_sec': PULSE_EVERY_SEC, 'publish_period_sec': PULSE_EVERY_SEC,
+                'watchdog': {'state': self.state, 'last_check_ts': self.last_check_ts,
+                             'started_ts': self.started_ts}}
+
+    def start_pulse(self, sender=None):
+        """Off unless ORCH_PULSE_URL and ORCH_PULSE_TOKEN are both set (or a sender is given, for tests).
+        Never raises: a bad relay setting costs the pulse, not the watchdog."""
+        import threading
+        if self.dry_run:
+            return False
+        url = self.conf.get('ORCH_PULSE_URL', '').strip()
+        token = self.conf.get('ORCH_PULSE_TOKEN', '').strip()
+        uri = self.conf.get('ORCH_STATUS_S3_URI', '')
+        name = uri.rstrip('/').rsplit('/', 1)[-1] if uri else ''
+        name = name[:-5] if name.endswith('.json') else name
+        self.pulse_feed = ''.join(c if (c.isalnum() or c in '_.-') else '_' for c in name)[:64] or 'status_orchestrator'
+        if sender is None:
+            if not url:
+                return False
+            if not token:
+                log('pulse relay disabled: ORCH_PULSE_TOKEN is not set')
+                return False
+            try:
+                if PIPELINE not in sys.path:
+                    sys.path.insert(0, PIPELINE)
+                from watch_status import PulseSender    # standard library only, like this file
+                sender = PulseSender(url, token, self.pulse_feed)
+                self.pulse_url = PulseSender.viewer_url(url)
+            except Exception as exc:
+                log(f'pulse relay disabled: {type(exc).__name__}: {exc}')
+                return False
+        self.pulse = sender
+        self.pulse_stop = threading.Event()
+        self.pulse_thread = threading.Thread(target=self._pulse_loop, daemon=True, name='orch-pulse')
+        self.pulse_thread.start()
+        log(f'pulse relay on: feed {self.pulse_feed}, one pulse a second')
+        return True
+
+    def _pulse_loop(self):
+        last_log = time.monotonic()
+        while not self.pulse_stop.wait(PULSE_EVERY_SEC):
+            try:
+                self.pulse.submit(json.dumps(self.pulse_payload(), separators=(',', ':')))
+            except Exception as exc:                     # this thread must not die
+                log(f'pulse submit error (will retry): {exc!r}')
+            if time.monotonic() - last_log >= PULSE_LOG_EVERY_SEC:
+                last_log = time.monotonic()
+                log(f'pulse relay: sent {getattr(self.pulse, "sent", "?")}, failures {getattr(self.pulse, "failures", "?")}')
+
+    def stop_pulse(self):
+        if self.pulse_stop is not None:
+            self.pulse_stop.set()
+            self.pulse_thread.join(timeout=3)
+        if self.pulse is not None and hasattr(self.pulse, 'close'):
+            try:
+                self.pulse.close()
+            except Exception:
+                pass
 
     def publish(self, doc):
         uri = self.conf.get('ORCH_STATUS_S3_URI', '')
@@ -272,6 +355,8 @@ class Watchdog:
         log(f'watching {len(self.clusters)} cluster(s) every {self.every}s'
             + (' (dry run: starts nothing)' if self.dry_run else ''))
         rows = []
+        if not once:
+            self.start_pulse()
         try:
             while True:
                 rows = self.round()
@@ -283,7 +368,9 @@ class Watchdog:
             pass
         finally:
             if not once:
+                self.state = 'stopped'
                 self.publish(self.status(rows, state='stopped'))
+            self.stop_pulse()
         return 0
 
 

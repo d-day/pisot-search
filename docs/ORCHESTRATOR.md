@@ -62,6 +62,20 @@ It goes to `ORCH_STATUS_S3_URI` and to `~/.cache/pisot/status_orchestrator.json`
 The dashboard bar turns amber when the file is more than 5 rounds old, and red when there are alerts.\
 Without the file it says "not set up".
 
+## One-second pulse (optional, off by default)
+
+Without a relay, the bar's dot and the header heartbeat move once per round, about every two minutes.\
+With a relay, the dot and the heartbeat beat every second, like the nodes' dots.
+
+* **Turn on:** set `ORCH_PULSE_URL` (the relay's base URL) and `ORCH_PULSE_TOKEN` (its node token) in `~/.config/pisot/orchestrator.env`, then restart the service.
+* **Keep the token private:** the file is `chmod 600` and outside every checkout; never put the token in git or on a command line.
+* **What is sent:** a pulse of about 250 bytes each second: the time, and the watchdog's state and last check.
+* **How the page uses it:** the file keeps the node list; the pulse moves only the time and the watchdog fields.
+* **Cost:** one more feed on the relay: about 4,300 billable requests a day (86,400 messages at 20 to 1), against the free plan's 100,000 ([cluster/relay/README.md](../cluster/relay/README.md)).
+* **A hung loop still shows:** the pulse proves the process is up, not that it still checks. The bar goes amber with "no check for …" once the last check is older than 5 rounds.
+* **Diagnostics:** the status file gains `pulse_url` and `pulse` (`feed`, `sent`, `failures`) while it is on, and the log has one line every 5 minutes.
+* **Without a token or URL:** nothing changes; a relay that is down only costs the pulse.
+
 ## Set it up
 
 These steps install it.
