@@ -1,6 +1,6 @@
 # Granular Work: Split-at-Cursor and Shared Pieces
 
-Status: Part A is implemented, in a different shape than designed. Part B is a design only.
+Status: Part A is implemented, in a different shape than designed. Part B has its record layer built and measured; running work through it is still a design.
 Written 2026-12-21 from the t=12..13 run; this note was added afterwards.
 
 ## Update: what is on `main`
@@ -16,8 +16,23 @@ Written 2026-12-21 from the t=12..13 run; this note was added afterwards.
   There is no "keep cores fed" rule and no `PISOT_SPLIT_AFTER_RESUMES`.
 * **Section 2.6 is PR #261.**
   It adds the `split_at_cursor` shadow ledger event: parent hash, cursor length, split depth and child hashes.
-* **Part B (section 3) is not built.**
-  Sections 3 and 4 still describe the plan as written.
+* **Part B: the record layer is built, running work through it is not.**
+  `cluster/piece_store.py` (#263) reads and writes piece records safely.
+  `cluster/piece_store_dynamo.py` (#268) does the same in DynamoDB.
+  The test-run mirror and `cluster/audit_cell.py` (#266, #301) copy and check the records.
+  The mirror runs in test runs only; no search reads these records yet.
+* **The records live in DynamoDB, not S3.**
+  They are items in the table `pisot-pieces` (`us-east-1`), called inside Python over one open connection.
+  The `aws` command line is never used for records: on the nodes it started a program per call, about 9.7 s per piece.
+  Large data files may still go to S3 later; that is the one place the command line would be acceptable.
+* **Measured on a real run** (a laptop far from the table, two small cells, `piece-mirror-3` and `piece-mirror-4`):
+  the mirror cost the search under 0.1 s in total;
+  one writer took 0.54 s per record and finished about 80 s after the search;
+  four writers with one write per piece took about 0.19 s of writer time per record and kept up with the search.
+  Not measured: a node near the table, and throttling under real fleet load.
+* **The table allows 25 writes per second for the whole fleet** (the always-free size).
+  Sections 3.2, 3.3 and 3.7 below were written for S3 and are read with the notes in section 3.0.
+* **Sections 3 and 4 otherwise still describe the plan as written.**
   Re-check them against the current queue, leases and claim order before building.
 
 ## 1. Problem
@@ -144,7 +159,31 @@ Estimated size: about a day of work plus the parity run.
 
 ---
 
-## 3. Part B: Shared pieces through S3
+## 3. Part B: Shared pieces through S3 (stored in DynamoDB)
+
+This part lets any node run any open piece of any active cell.
+It matters because the run's end is then set by the largest piece, not the largest cell.
+
+### 3.0 What changed since this was written: DynamoDB, not S3
+
+This section explains how to read the S3 words below.
+The design is the same; only where the records live changed.
+
+* **An "S3 object" is now a table item.**
+  `pieces/<cell>/<rest>` is the item with `pk = pieces/<cell>` and `sk = <rest>`.
+  For a test run the `pk` is prefixed with `test-runs/<run id>/`, so runs with different ids never meet.
+* **`If-None-Match: *` is now a conditional put** (`attribute_not_exists(pk)`).
+  Exactly one writer wins, and the loser reads the winner back.
+* **A finished piece is one item.**
+  Its small data files are inside the record (record version 2, base64, each checked by sha256, size and line count).
+  A record over 400 KiB falls back to separate data items, and a data file too big for one item is marked `data_skipped` so the audit says "could not check".
+  Version 1 records (data in separate items) stay valid.
+* **Nodes cannot delete items.**
+  Records are write-once, so a test run's items stay in the table.
+* **Request volume is bounded by the table, not by price.**
+  The table allows 25 writes per second for the whole fleet, shared by every node.
+  With one write per finished piece that is about 25 finished pieces per second.
+  The writers slow down when the table pushes back.
 
 ### 3.1 Goal
 
