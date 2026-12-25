@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Certified survivor statistics</title>
+<meta name="claude:search" content="A data report on the AM-GM survivors of the certified rows t = 2 to 13 of a trace -2 Pisot polynomial search. Heat maps of where survivors and hard-to-settle survivors sit on the case, delta, t, L grid, and inside each cell by the first two Q coefficients. Includes difficulty tiers, node counts, and a data dictionary for further analysis.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Caslon+Text:wght@400;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0d1416);--ink:light-dark(#14161a,#e7eceb);--mut:light-dark(#5b636b,#9aa6a8);
+--rule:light-dark(#dfe3e6,#26363a);--teal:light-dark(#0b5d63,#5cc8c0);--acc:light-dark(#d9480f,#ff8a4c);
+--panel:light-dark(#f4f7f7,#121e21);--empty:light-dark(#f3f5f6,#162427);--tip:light-dark(#14161a,#e7eceb);--tipink:light-dark(#fff,#0d1416)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere;font-size:.9em}
+html{scroll-padding-top:72px}
+main{max-width:1240px;margin:0 auto;padding:0 20px 80px}
+h1,h2{font-family:"Libre Caslon Text",Georgia,serif;font-weight:400;line-height:1.08;margin:0}
+h1{font-size:clamp(32px,5vw,50px);max-width:20ch}
+h2{font-size:clamp(24px,3vw,32px);margin-top:56px;max-width:32ch}
+h3{font-size:17px;margin:28px 0 6px}
+p{max-width:70ch}
+.lede{font-size:18px;color:var(--mut);margin:14px 0 0}
+header{padding:40px 0 8px;border-bottom:1px solid var(--rule)}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:0;margin:24px 0 0;border-top:1px solid var(--rule)}
+.fig{padding:14px 16px 14px 0;border-bottom:1px solid var(--rule)}
+.fig b{display:block;font:400 34px/1.1 "Libre Caslon Text",Georgia,serif}
+.fig.a b{color:var(--acc)}
+.fig span{font-size:14px;color:var(--mut)}
+.toolbar{display:flex;flex-wrap:wrap;gap:6px;margin:22px 0 12px}
+.toolbar button{font:500 14px Inter,sans-serif;min-height:40px;padding:0 14px;border:1px solid var(--rule);background:var(--bg);color:var(--ink);border-radius:20px;cursor:pointer}
+.toolbar button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,500px),1fr));gap:20px 28px}
+.panel h3{margin:0 0 4px;font-size:15px}
+.panel svg{width:100%;display:block}
+.legend{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--mut);margin:10px 0 0}
+.legend .ramp{height:10px;width:180px;border-radius:2px}
+.sw{display:inline-block;width:14px;height:14px;border-radius:2px;vertical-align:-2px;margin-right:4px}
+#tip{position:fixed;pointer-events:none;background:var(--tip);color:var(--tipink);font-size:13px;line-height:1.45;padding:8px 10px;border-radius:6px;max-width:280px;z-index:9;display:none}
+table{border-collapse:collapse;font-size:14px;width:100%}
+th,td{padding:6px 10px;text-align:right;border-bottom:1px solid var(--rule);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{font-weight:600;color:var(--mut);font-size:13px}
+.heat td{text-align:center;font-size:12px;padding:0;height:34px;min-width:52px;border:2px solid var(--bg)}
+.heat td:first-child{text-align:left;padding:0 10px 0 0;font-size:13px;font-weight:600;border:0}
+.note{font-size:14px;color:var(--mut)}
+.grid4{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:20px}
+.callout{border-left:3px solid var(--acc);padding:2px 0 2px 16px;margin:18px 0}
+ol li,ul li{max-width:70ch;margin:6px 0}
+dl{display:grid;grid-template-columns:minmax(0,max-content) minmax(0,1fr);gap:4px 18px;font-size:14px}
+dt{font-family:ui-monospace,Consolas,monospace;font-size:13px}
+dd{margin:0;color:var(--mut)}
+@media(max-width:600px){table{font-size:13px}dl{grid-template-columns:1fr}dd{margin-bottom:8px}}
+@media(prefers-reduced-motion:no-preference){.panel rect{transition:fill .2s}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Hard survivors sit at the top edge of q₁, in small-L cells</h1>
+<p class="lede">Every AM-GM survivor in the certified rows of trace −2 (t ≤ 13, all 510,855 of them, all EMPTY). Where they fall on the case × δ × t × L grid, how hard each was to settle, and where the hard ones sit inside their cells.</p>
+<div class="figs" id="figs"></div>
+</header>
+
+<h2>Where survivors are on the grid</h2>
+<p>One panel per case and δ; columns are t, rows are L. Pick what the colour measures. Dashed cells are in the search universe but have no ledger record yet (t = 14–17). Rows t ≤ 8 have no survivors at all.</p>
+<div class="toolbar" id="metrics" role="group" aria-label="Colour measures"></div>
+<div class="panels" id="panels"></div>
+<div class="legend" id="legend"></div>
+
+<h2>How hard each survivor was to settle</h2>
+<p>Tier is the cheapest step that settled the survivor. T0: inline in the search (LLL budget 50k for most records, 1M for the newest; Astra's exact check first). T1: recheck at 2M nodes. T2: recheck at 20M. T3: failed LLL at 20M and settled by <code>astra_candidates</code> (Astra's prefixes, then LLL per prefix).</p>
+<div class="scroll"><table id="tiers"></table></div>
+
+<h2>Inside a cell: hard survivors live in the top five values of q₁</h2>
+<p>Q is written with descending coefficients, so q₀ = L and q₁ is the next one (−q₁/L is the sum of Q's roots). For each cell, take the largest (least negative) q₁ any survivor has, and count down from there. Every one of the 1,167 survivors that needed a recheck has offset 0–4. Below that sit 303,346 survivors, none of which needed one.</p>
+<div class="scroll"><table class="heat" id="pooled"></table></div>
+<h3>The same, cell by cell</h3>
+<p class="note">Each square: hard / total survivors at that q₁ offset. Colour is the hard fraction. Only cells with at least one hard survivor.</p>
+<div class="scroll"><table class="heat" id="q1cells"></table></div>
+
+<h3>q₁ × q₂ in the four cells with the most hard survivors</h3>
+<p class="note">Columns are q₁; rows are q₂ minus the lowest q₂ in that q₁ column (0 at the bottom). Teal: number of survivors. Orange square inside: share that were hard (full square = all). The hard ones sit at the top q₁ values and at the bottom of each column.</p>
+<div class="grid4" id="grids"></div>
+
+<h2>The 110 hardest: Verifier C node counts</h2>
+<p>Tiers T2 and T3 (110 survivors) were re-run through the C search loop (<code>bb_walk.c</code>) in test runs <code>bbd-110-c8x4</code> (2G budget, 103 settled) and <code>bbe-open7-20g</code> (20G, the last 7). Test runs only, not ledger evidence. Each dot is one survivor; nodes on a log scale.</p>
+<div id="cloop"></div>
+<div class="legend"><span><i class="sw" style="background:var(--teal)"></i>T2: settled by LLL at 20M</span><span><i class="sw" style="background:var(--acc)"></i>T3: needed astra_candidates</span></div>
+
+<h2>What does not separate them</h2>
+<ul>
+<li><b>AM-GM slack.</b> LB/F0 (how close the survivor came to being cut) has median 0.924 for T0, 0.887 for T1, 0.941 for T2, 0.961 for T3. Overlapping ranges; correlation with log C-loop nodes over the 110 is 0.17.</li>
+<li><b>Astra prefix count.</b> Prefixes left by the exact check correlate −0.23 with C-loop nodes: the hardest survivors for LLL often leave few prefixes.</li>
+<li><b>Q(0) does lean.</b> T3 survivors have |Q(0)| = 1 in 66 of 101 cases; among T0 survivors the commonest Q(0) values are −5, −3, −2, −7.</li>
+</ul>
+<div class="callout"><p><b>Two kinds of hard.</b> Case B T1 survivors (B13 δ1 L3–L4) only beat the old 50k inline budget and settle at 2M. Case A δ1 at L = 2–4 holds 98 of the 101 T3 survivors: there LLL fails at 20M and needs Astra's prefixes or the C loop's billions of nodes. Both kinds share the top-of-q₁ location.</p></div>
+
+<h2>Handed to Fable</h2>
+<p>The folder <code>survivor-stats/</code> holds the full data and the scripts that rebuild it from main <code>9b8f464</code> (asserted equal to <code>docs/certified_rows.json</code> per row). Suggested questions:</p>
+<ol>
+<li>Why is the top of the q₁ window hard? Is it near the cap boundary where the L-cap or ceiling becomes tight, so the LLL box is badly conditioned?</li>
+<li>Can the q₁ offset (plus q₂ within a q₁ column, |Q(0)|) predict tier well enough to route survivors straight to <code>astra_candidates</code> or the C loop and skip doomed LLL attempts?</li>
+<li>Does the pattern let you predict where t = 14's hard survivors will be, and how many?</li>
+<li>Is there a sharper exact condition for case A δ1, small L, near the top of q₁?</li>
+</ol>
+<dl id="dict"></dl>
+<p class="note" style="margin-top:28px">Sources: ledger <code>muse-resume/pipeline/q_search_results.jsonl</code> + <code>ledger/t13/*.json.gz</code>, recheck evidence <code>certificates/recert_results.jsonl</code>, <code>analysis/survivor_budgets/*</code> on main 9b8f464 (2026-12-22); C-loop numbers from test runs on the test-only branch <code>test/verifier-bb-c-runs</code>. Duplicate ledger records are merged per survivor.</p>
+</main>
+<div id="tip" role="tooltip"></div>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=n=>n==null?'–':n>=1e9?(n/1e9).toFixed(n>=1e10?0:1)+'G':n>=1e6?(n/1e6).toFixed(n>=1e7?0:1)+'M':n>=1e4?Math.round(n/1e3)+'k':n>=1e3?(n/1e3).toFixed(1)+'k':String(Math.round(n));
+const big=n=>n.toLocaleString('en-US');
+const dark=()=>{const t=document.documentElement.dataset.theme;return t?t==='dark':matchMedia('(prefers-color-scheme: dark)').matches};
+const lerp=(a,b,x)=>a.map((v,i)=>Math.round(v+(b[i]-v)*x));
+const hx=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+const rgb=a=>`rgb(${a.join(',')})`;
+const ramp=(x,hue)=>{x=Math.max(0,Math.min(1,x));const R=hue==='acc'?(dark()?['#3a2118','#ff8a4c']:['#fde6db','#c2410c']):(dark()?['#183a3c','#7fe0d8']:['#dcefee','#0b4f54']);return rgb(lerp(hx(R[0]),hx(R[1]),x))};
+const tip=$('#tip');
+const showTip=(e,html)=>{tip.innerHTML=html;tip.style.display='block';const w=tip.offsetWidth,h=tip.offsetHeight;tip.style.left=Math.min(innerWidth-w-8,e.clientX+14)+'px';tip.style.top=(e.clientY+h+20>innerHeight?e.clientY-h-12:e.clientY+14)+'px'};
+const hideTip=()=>tip.style.display='none';
+
+fetch('report_data.json').then(r=>r.ok?r:fetch('data/report_data.json')).then(r=>r.json()).then(D=>{
+const cells=D.cells, hard=D.hard;
+const hardN=hard.length, top=hard.filter(h=>h.tier>=2).length;
+const deep=D.pooled.filter(p=>p[0]>=5).reduce((a,p)=>a+p[1],0);
+$('#figs').innerHTML=[
+ [big(D.total),'survivors in certified rows (t = 9–13; t ≤ 8 has none)'],
+ [big(hardN),'needed a recheck beyond the inline check (0.23%)'],
+ [String(top),'needed 20M nodes or Astra candidates',1],
+ ['0 of '+big(deep),'survivors below the top five q₁ values of their cell that needed a recheck',1]
+].map(([b,s,a])=>`<div class="fig${a?' a':''}"><b>${b}</b><span>${s}</span></div>`).join('');
+
+/* ---------- grid heat map ---------- */
+const M=[
+ {id:'s',name:'Survivors',v:c=>c.s,log:1,hue:'teal'},
+ {id:'dens',name:'Survivors per Q',v:c=>c.Q?c.s/c.Q:0,hue:'teal',f:x=>x?(x*100).toFixed(x<.01?2:0)+'%':'0'},
+ {id:'hard',name:'Hard (T1–T3)',v:c=>c.t1+c.t2+c.t3,log:1,hue:'acc'},
+ {id:'t3',name:'Hardest (T2–T3)',v:c=>c.t2+c.t3,log:1,hue:'acc'},
+ {id:'cl',name:'Max C-loop nodes',v:c=>c.cl||0,log:1,hue:'acc'},
+ {id:'Q',name:'Q lines enumerated',v:c=>c.Q||0,log:1,hue:'teal'},
+ {id:'el',name:'Search time (s)',v:c=>c.el||0,log:1,hue:'teal'}];
+let cur=M[0];
+try{const s=localStorage.getItem('surv-metric');if(s)cur=M.find(m=>m.id===s)||cur}catch(e){}
+const P=[['A',0],['A',1],['B',0],['B',1]];
+const T=[...Array(16)].map((_,i)=>i+2), Ls=[...Array(9)].map((_,i)=>i+2);
+$('#panels').innerHTML=P.map(([c,d])=>`<div class="panel"><h3>Case ${c}, δ = ${d}</h3><svg id="p${c}${d}" role="img" aria-label="Heat map case ${c} delta ${d}"></svg></div>`).join('');
+const byKey={};cells.forEach(c=>byKey[c.c+c.dl+'_'+c.t+'_'+c.L]=c);
+function draw(){
+ const vals=cells.map(cur.v).filter(v=>v>0), mx=Math.max(...vals,1), mn=Math.min(...vals,mx);
+ const sc=v=>v<=0?0:cur.log?(mx===mn?1:(Math.log10(v)-Math.log10(mn))/(Math.log10(mx)-Math.log10(mn)))*0.85+0.15:v/mx*0.85+0.15;
+ const ff=cur.f||fmt;
+ P.forEach(([c,d])=>{
+  const svg=$('#p'+c+d), W=svg.clientWidth||500, lw=28, bh=22, cw=(W-lw)/16, ch=Math.max(22,Math.min(34,cw*0.9)), H=Ls.length*ch+bh;
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.setAttribute('height',H);
+  let s='';
+  Ls.forEach((L,j)=>{const y=(Ls.length-1-j)*ch;s+=`<text x="${lw-6}" y="${y+ch/2+4}" text-anchor="end" font-size="11" fill="var(--mut)">${L}</text>`;
+   T.forEach((t,i)=>{const x=lw+i*cw,cell=byKey[c+d+'_'+t+'_'+L];if(!cell)return;
+    if(!cell.rec){s+=`<rect x="${x+1.5}" y="${y+1.5}" width="${cw-3}" height="${ch-3}" rx="3" fill="none" stroke="var(--mut)" stroke-dasharray="3 3" data-k="${c+d+'_'+t+'_'+L}"/>`;return}
+    const v=cur.v(cell),z=sc(v),fill=v>0?ramp(z,cur.hue):'var(--empty)';
+    s+=`<rect x="${x+1}" y="${y+1}" width="${cw-2}" height="${ch-2}" rx="3" fill="${fill}" data-k="${c+d+'_'+t+'_'+L}"/>`;
+    if(v>0&&cw>=26){const lbl=ff(v);s+=`<text x="${x+cw/2}" y="${y+ch/2+4}" text-anchor="middle" font-size="${cw>34?11:9.5}" pointer-events="none" fill="${z>.55?(dark()?'#0d1416':'#fff'):'var(--ink)'}">${esc(lbl)}</text>`}
+   })});
+  T.forEach((t,i)=>s+=`<text x="${lw+i*cw+cw/2}" y="${H-6}" text-anchor="middle" font-size="11" fill="var(--mut)">${t}</text>`);
+  s+=`<text x="2" y="12" font-size="11" fill="var(--mut)">L</text>`;
+  svg.innerHTML=s;
+ });
+ $('#legend').innerHTML=`<span>${esc(cur.name)}${cur.log?' (log scale)':''}</span><span>${esc(ff(mn))}</span><span class="ramp" style="background:linear-gradient(90deg,${ramp(.15,cur.hue)},${ramp(1,cur.hue)})"></span><span>${esc(ff(mx))}</span><span><i class="sw" style="background:var(--empty)"></i>0</span><span><i class="sw" style="border:1px dashed var(--mut)"></i>not run yet</span><span>columns t, rows L</span>`;
+}
+$('#metrics').innerHTML=M.map(m=>`<button type="button" data-m="${m.id}" aria-pressed="${m===cur}">${esc(m.name)}</button>`).join('');
+$('#metrics').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;cur=M.find(m=>m.id===b.dataset.m);
+ document.querySelectorAll('#metrics button').forEach(x=>x.setAttribute('aria-pressed',x===b));try{localStorage.setItem('surv-metric',cur.id)}catch(e){}draw()});
+$('#panels').addEventListener('pointermove',e=>{const k=e.target.dataset&&e.target.dataset.k;if(!k)return hideTip();const c=byKey[k];
+ showTip(e,c.rec?`<b>${c.c}${c.t} δ${c.dl} L${c.L}</b> · degree ${c.d}<br>Q lines ${fmt(c.Q)} · survivors ${big(c.s)}<br>T1 ${c.t1} · T2 ${c.t2} · T3 ${c.t3}${c.cl?'<br>max C-loop nodes '+fmt(c.cl):''}<br>search ${fmt(c.el)} s${c.cert?' · certified':''}`:`<b>${c.c}${c.t} δ${c.dl} L${c.L}</b> · degree ${c.d}<br>in the universe, no ledger record yet`)});
+$('#panels').addEventListener('pointerleave',hideTip);
+
+/* ---------- tiers table ---------- */
+const ts=Object.keys(D.by_t).sort((a,b)=>a-b);
+const tsum=[0,1,2,3].map(i=>ts.reduce((a,t)=>a+D.by_t[t][i],0));
+$('#tiers').innerHTML='<thead><tr><th>t</th><th>Survivors</th><th>T0 inline</th><th>T1 ≤2M</th><th>T2 ≤20M</th><th>T3 astra_candidates</th><th>Hard share</th></tr></thead><tbody>'+
+ ts.map(t=>{const r=D.by_t[t],n=r.reduce((a,b)=>a+b,0);return `<tr><td>${t}</td><td>${big(n)}</td>${r.map(x=>`<td>${big(x)}</td>`).join('')}<td>${((n-r[0])/n*100).toFixed(2)}%</td></tr>`}).join('')+
+ `<tr><td><b>All</b></td><td><b>${big(D.total)}</b></td>${tsum.map(x=>`<td><b>${big(x)}</b></td>`).join('')}<td><b>${((D.total-tsum[0])/D.total*100).toFixed(2)}%</b></td></tr></tbody>`;
+
+/* ---------- pooled q1 offset ---------- */
+const hcell=(h,n)=>{const f=n?h/n:0;return `<td style="background:${h?ramp(.15+.85*f,'acc'):'var(--empty)'};color:${f>.45?(dark()?'#0d1416':'#fff'):'var(--ink)'}" title="${h} of ${n}">${h}/${fmt(n)}</td>`};
+$('#pooled').innerHTML=`<tr><td>q₁ offset from top</td>${D.pooled.map(p=>`<td style="border:0;font-weight:600">${p[0]}</td>`).join('')}</tr>`+
+ `<tr><td>hard / survivors</td>${D.pooled.map(p=>hcell(p[2],p[1])).join('')}</tr>`+
+ `<tr><td>hard share</td>${D.pooled.map(p=>`<td style="border:0">${(p[2]/p[1]*100).toFixed(p[2]?1:0)}%</td>`).join('')}</tr>`+
+ `<tr><td>of which T3</td>${D.pooled.map(p=>`<td style="border:0">${p[3]}</td>`).join('')}</tr>`+
+ `<tr><td>median LB/F0</td>${D.pooled.map(p=>`<td style="border:0">${p[4].toFixed(3)}</td>`).join('')}</tr>`;
+
+/* ---------- per-cell q1 offset heat table ---------- */
+const hk=Object.keys(D.q1prof).filter(k=>D.q1prof[k].some(r=>r[2]>0)).sort((a,b)=>{const p=k=>[k[0],+k.slice(1,3),k.slice(3)];const A=p(a),B=p(b);return A[0]<B[0]?-1:A[0]>B[0]?1:A[1]-B[1]||A[2].localeCompare(B[2],'en',{numeric:true})});
+const maxOff=9;
+$('#q1cells').innerHTML=`<tr><td>cell \\ offset</td>${[...Array(maxOff+1)].map((_,i)=>`<td style="border:0;font-weight:600">${i}</td>`).join('')}</tr>`+
+ hk.map(k=>{const prof=D.q1prof[k],tq=prof[prof.length-1][0],m={};prof.forEach(r=>m[tq-r[0]]=r);
+  return `<tr><td>${k.replace(/^([AB])(\d+)d(\d)L(\d+)/,'$1$2 δ$3 L$4')}</td>${[...Array(maxOff+1)].map((_,o)=>m[o]?hcell(m[o][2],m[o][1]):'<td></td>').join('')}</tr>`}).join('');
+
+/* ---------- q1 x q2 grids ---------- */
+const gk=Object.keys(D.grids);
+$('#grids').innerHTML=gk.map(k=>`<div class="panel"><h3>${k.replace(/^([AB])(\d+)d(\d)L(\d+)/,'$1$2 δ$3 L$4')}</h3><svg id="g${k}" role="img" aria-label="q1 by q2 grid ${k}"></svg></div>`).join('');
+function drawGrids(){gk.forEach(k=>{
+ const g=D.grids[k],svg=document.getElementById('g'+k),W=svg.clientWidth||300;
+ const q1s=[...new Set(g.map(r=>r[0]))].sort((a,b)=>a-b),q2min=Math.min(...g.map(r=>r[1])),q2max=Math.max(...g.map(r=>r[1]));
+ const lw=34,bh=20,nx=q1s[q1s.length-1]-q1s[0]+1,ny=q2max-q2min+1,cw=(W-lw)/nx,ch=Math.max(6,Math.min(14,240/ny)),H=ny*ch+bh;
+ const mx=Math.max(...g.map(r=>r[2]));
+ svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.setAttribute('height',H);
+ let s='';
+ g.forEach(([a,b,n,h])=>{const x=lw+(a-q1s[0])*cw,y=(q2max-b)*ch;
+  s+=`<rect x="${x+.5}" y="${y}" width="${cw-1}" height="${ch}" fill="${ramp(.15+.85*Math.log10(n+1)/Math.log10(mx+1),'teal')}" data-g="${a},${b},${n},${h}"/>`;
+  if(h){const f=Math.sqrt(h/n),w=(cw-1)*f,hh=Math.max(ch*f,2);s+=`<rect x="${x+.5+(cw-1-w)/2}" y="${y+(ch-hh)/2}" width="${w}" height="${hh}" fill="var(--acc)" pointer-events="none"/>`}});
+ for(let a=q1s[0];a<=q1s[q1s.length-1];a++)if(cw>=18||a%2===0)s+=`<text x="${lw+(a-q1s[0])*cw+cw/2}" y="${H-5}" text-anchor="middle" font-size="10" fill="var(--mut)">${a}</text>`;
+ s+=`<text x="${lw-4}" y="10" text-anchor="end" font-size="10" fill="var(--mut)">+${q2max}</text><text x="${lw-4}" y="${ny*ch}" text-anchor="end" font-size="10" fill="var(--mut)">0</text>`;
+ svg.innerHTML=s;})}
+$('#grids').addEventListener('pointermove',e=>{const v=e.target.dataset&&e.target.dataset.g;if(!v)return hideTip();const [a,b,n,h]=v.split(',');showTip(e,`q₁ = ${a}, q₂ = lowest + ${b}<br>${n} survivors, ${h} hard`)});
+$('#grids').addEventListener('pointerleave',hideTip);
+
+/* ---------- C-loop dot strip ---------- */
+const cl=hard.filter(h=>h.cl!=null);
+const ck=[...new Set(cl.map(h=>h.k))].sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
+const cdiv=$('#cloop');cdiv.innerHTML='<svg id="clsvg" role="img" aria-label="C-loop nodes per hard survivor" style="width:100%;display:block"></svg>';
+function drawCl(){const svg=$('#clsvg'),W=svg.clientWidth||600,lw=96,rh=34,H=ck.length*rh+30,x0=5,x1=11;
+ const X=v=>lw+(Math.log10(Math.max(v,1e5))-x0)/(x1-x0)*(W-lw-12);
+ svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.setAttribute('height',H);let s='';
+ for(let p=x0;p<=x1;p++)s+=`<line x1="${X(10**p)}" x2="${X(10**p)}" y1="0" y2="${H-24}" stroke="var(--rule)"/><text x="${X(10**p)}" y="${H-8}" text-anchor="middle" font-size="11" fill="var(--mut)">${fmt(10**p)}</text>`;
+ [[2e9,'2G budget'],[2e7,'20M']].forEach(([v,l])=>s+=`<line x1="${X(v)}" x2="${X(v)}" y1="0" y2="${H-24}" stroke="var(--mut)" stroke-dasharray="4 3"/><text x="${X(v)+4}" y="11" font-size="10" fill="var(--mut)">${l}</text>`);
+ ck.forEach((k,j)=>{const y=j*rh+rh/2+6;s+=`<text x="0" y="${y+4}" font-size="12" fill="var(--ink)">${k.replace(/^([AB])(\d+)d(\d)L(\d+)/,'$1$2 δ$3 L$4')}</text>`;
+  cl.filter(h=>h.k===k).forEach((h,i)=>{s+=`<circle cx="${X(h.cl)}" cy="${y+((i%5)-2)*3}" r="4.5" fill="${h.tier===3?'var(--acc)':'var(--teal)'}" stroke="var(--bg)" stroke-width="1.5" data-h="${hard.indexOf(h)}"/>`})});
+ svg.innerHTML=s}
+cdiv.addEventListener('pointermove',e=>{const i=e.target.dataset&&e.target.dataset.h;if(i==null)return hideTip();const h=hard[i];
+ showTip(e,`<b>${h.k}</b> · T${h.tier}<br>C-loop ${fmt(h.cl)} nodes, ${h.cs.toFixed(1)} s<br>q₁ offset ${h.q1off} · Q(0) ${h.q0} · LB/F0 ${h.ratio}${h.pref!=null?'<br>Astra prefixes '+h.pref:''}`)});
+cdiv.addEventListener('pointerleave',hideTip);
+
+/* ---------- data dictionary ---------- */
+const dict=[['data/survivors.csv.gz','510,855 rows, one per unique survivor (case, t, delta, L, Q). Columns below.'],
+ ['case, t, delta, L, d','cell coordinates; d = degree of the Pisot candidate'],['Q, q1, q_last','Q coefficients descending (space-separated); q1 = second coefficient; q_last = Q(0)'],
+ ['F0, LB, amgm_ratio','AM-GM target and lower bound from amgm_filter; ratio = LB/F0 (survives when < 1)'],
+ ['inline_status/method/nodes/sec','inline check result (method and nodes recorded only in the newest records)'],
+ ['tier, tier_name','0 inline · 1 recheck 2M · 2 recheck 20M · 3 astra_candidates'],
+ ['recheck_*, settle_*','attempts, failed budgets, and the record that settled it (method, budget, bb_nodes, seconds, Astra prefixes)'],
+ ['hard_set_*, probe_*, cand_*','fields from analysis/survivor_budgets (hard list, Astra probe at caps 2k/200k, candidates run)'],
+ ['cloop_nodes/sec/leaves/budget','Verifier C test-run result (110 hardest only)'],
+ ['data/cells.csv','424 universe cells t = 2–17: Q_count, survivors, tier counts, search time, nodes_total, max C-loop nodes'],
+ ['data/hard_survivors.jsonl','the 1,167 tier ≥ 1 survivors, all columns'],
+ ['data/report_data.json','aggregates this page draws'],
+ ['build_dataset.py, build_report_data.py','rebuild everything from a main checkout plus the two test-run survivor files']];
+$('#dict').innerHTML=dict.map(([a,b])=>`<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('');
+
+const all=()=>{draw();drawGrids();drawCl()};
+const ro=new ResizeObserver(all);ro.observe($('#panels'));
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',all);
+const mo=new MutationObserver(all);mo.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+all();
+}).catch(err=>{$('#figs').textContent='Could not load report_data.json: '+err});
+}
+</script>
+</body>
+</html>
