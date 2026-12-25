@@ -263,6 +263,14 @@ class IntroPage(unittest.TestCase):
         who = re.search(r'const WHO = \{(.*?)\n\};', self.html, re.S).group(1)
         self.assertEqual(sorted(set(re.findall(r"m: '(\w+)'", who))), sorted(re.findall(r'^  (\w+): \{ name', models, re.M)))
 
+    def test_the_grid_step_draws_the_l1_column_with_the_known_example_marked(self):
+        self.assertIn('showL1: true', self.html)
+        self.assertIn('star38', self.html)
+        # the marked square is the one whose degree is 38 in the last row: degree = 2t + delta + (3 if A else 2)
+        t = self.story['degrees'][1][1]
+        self.assertEqual(t, 38)
+        self.assertEqual([q for q in ('A0', 'A1', 'B0', 'B1') if 2 * 17 + int(q[1]) + (3 if q[0] == 'A' else 2) == 38], ['A1'])
+
     def test_it_makes_no_requests_beyond_its_own_folder(self):
         self.assertEqual(re.findall(r'fetch\(([^,)]*)', self.html), ["'certified_rows.json'"])
         self.assertNotRegex(self.html, r'(src|href)="(?!#)(https?:)?//(?!github\.com/d-day/)')

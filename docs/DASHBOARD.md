@@ -208,6 +208,10 @@ The header's `Intro ↗` link opens it.
   Step 5 replays its timeline as a quick montage; step 6 gives one card per exclusion (who, how big, saving, status); step 7 adds the certified rows from `docs/certified_rows.json`, read when the page opens.
 * **Step 1:** explains Pisot numbers through the golden ratio, with a power slider.\
   The numbers are computed in the page; the build test checks the three other examples.
+* **L=1 column:** step 3 draws it as plain squares, with the square of the known degree-38 polynomial marked ★.\
+  It is not part of the 560 searched squares, so later steps hide it.
+* **One screen:** each step is meant to fit without scrolling (the stage ends near 900 px on a 1200 px wide window).\
+  Step 6 uses small tiles, and step 7 keeps the cost chart behind a toggle.
 * **Collection:** step 5 shows one box with the count, the current exclusion and four slots, one per model.\
   A slot shows `? ? ?` until the replay reaches that model's first exclusion, then lights up and stays lit.
 * **Next button:** on step 4 the first press starts the search; after that it moves on.

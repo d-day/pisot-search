@@ -77,6 +77,14 @@
   .rl { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12.5px; font-weight:600; }
   .rl small { display:block; font-weight:400; font-size:10px; color:var(--muted); }
   .rl .star { color:var(--amber); }
+  /* the L=1 column: drawn on the grid step only, as plain squares, with the known example's square marked */
+  .l1c, .hrow.head .l1h { display:none; }
+  .heat.showl1 .hrow { grid-template-columns:54px repeat(15,minmax(0,1fr)) 78px; }
+  .heat.showl1 .l1c { display:grid; position:relative; width:100%; aspect-ratio:1.12; padding:3px; border:1px solid transparent; border-radius:8px;
+                      grid-template-columns:1fr 1fr; grid-template-rows:1fr 1fr; gap:3px; }
+  .heat.showl1 .hrow.head .l1h { display:block; }
+  .q.star38 { box-shadow:inset 0 0 0 2px var(--amber); position:relative; }
+  .q.star38::after { content:'★'; position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:12px; line-height:1; color:var(--amber); }
   .rp { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:11px; color:var(--muted); text-align:right; line-height:1.2; }
   .rp b { color:#cbd5e1; font-weight:600; }
   .rp .hot { color:var(--amber); } .rp .bad { color:var(--red); }
@@ -121,7 +129,8 @@
   .mcap { border-top:1px solid var(--border); margin-top:9px; padding-top:8px; }
   .mcap .t { font-weight:650; font-size:14.5px; }
   .mcap .m { font-size:12px; color:var(--muted); margin-top:2px; display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; }
-  .entry { background:var(--card2); border:1px solid var(--border2); border-left:5px solid var(--accent); border-radius:10px; padding:10px 14px; margin-bottom:10px; }
+  .entry { background:var(--card2); border:1px solid var(--border2); border-left:5px solid var(--accent); border-radius:10px; padding:8px 14px; margin-bottom:8px; }
+  .entry > p:only-child { margin:0; }
   .entry .t { font-weight:650; font-size:14.5px; }
   .entry .m { font-size:12px; color:var(--muted); margin:2px 0 6px; display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; }
   .entry p { font-size:13px; color:#cdd7ec; }
@@ -154,22 +163,22 @@
   .seg button:last-child { border-right:0; }
   .seg button[aria-pressed=true] { background:var(--accent); color:#06121f; font-weight:650; }
 
-  /* step 6: one card for each piece of AI work */
+  /* step 6: one small tile for each piece of AI work */
   .dsum { font-size:13px; color:#cdd7ec; margin-bottom:10px; }
-  .dcard { background:var(--card2); border:1px solid var(--border); border-left:5px solid var(--m,#64748b); border-radius:10px; padding:10px 14px 12px; margin-bottom:10px; }
-  .dcard .dh { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; }
-  .dcard h3 { font-size:14.5px; font-weight:650; }
-  .dcard .by { font-size:12px; color:var(--muted); }
-  .dcard .dd { margin-left:auto; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:11.5px; color:var(--muted); }
-  .dcard .db { display:grid; grid-template-columns:150px minmax(0,1fr); gap:6px 16px; margin-top:8px; align-items:start; }
-  .dcard .one { font-size:13px; color:#cdd7ec; margin-top:6px; }
-  .mini { width:150px; height:auto; background:#0e1530; border:1px solid var(--border); border-radius:6px; }
-  .facts { display:grid; grid-template-columns:92px minmax(0,1fr); gap:5px 10px; font-size:12.5px; color:#cdd7ec; align-content:start; }
-  .facts .k { color:var(--muted); }
-  .bar { height:8px; background:#1a2342; border-radius:99px; overflow:hidden; margin:5px 0 3px; }
+  #dcards { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  .dcard { background:var(--card2); border:1px solid var(--border); border-left:5px solid var(--m,#64748b); border-radius:10px; padding:9px 11px 10px; min-width:0; }
+  .dcard .dh { display:flex; flex-wrap:wrap; gap:3px 8px; align-items:center; }
+  .dcard h3 { font-size:13.5px; font-weight:650; line-height:1.25; }
+  .dcard .db { display:grid; grid-template-columns:78px minmax(0,1fr); gap:4px 10px; margin-top:7px; align-items:start; }
+  .mini { width:78px; height:auto; background:#0e1530; border:1px solid var(--border); border-radius:5px; }
+  .facts { display:grid; gap:4px; font-size:12px; color:#cdd7ec; align-content:start; min-width:0; }
+  .facts .sz b { font-size:13px; }
+  .bar { height:6px; background:#1a2342; border-radius:99px; overflow:hidden; margin:3px 0 0; }
   .bar i { display:block; height:100%; background:var(--m,#64748b); border-radius:99px; }
-  .dcard.group { border-left-style:dashed; }
-  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:10px; margin:12px 0 4px; }
+  .dfoot { grid-column:1 / -1; font-size:12px; color:var(--muted); padding:2px 2px 0; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:10px; margin:0 0 8px; }
+  .wallbox .cards { margin-top:10px; }
+  .chartd { margin-top:6px; } .chartd summary { cursor:pointer; font-size:13px; color:var(--accent); padding:4px 0; } .chartd .controls { margin-top:6px; }
   .card2 { background:var(--card2); border:1px solid var(--border); border-radius:10px; padding:9px 12px; font-size:12.5px; color:var(--muted); }
   .card2 b { display:block; font-size:19px; font-variant-numeric:tabular-nums; line-height:1.2; margin:2px 0; }
   .card2.first b { color:var(--red); } .card2.now b { color:var(--teal); }
@@ -358,14 +367,16 @@ const rangeText = (a, b, f) => { const x = f(a), y = f(b); return x === y ? x : 
 const SQ = [];                    // every square: { t, q, L, ok, el, cell }
 const CELLS = new Map();          // 't|L' -> cell element
 function buildGrid() {
-  let h = '<div class="hrow head"><span>t \\ L</span>' + Ls.map(L => `<span>${L}</span>`).join('') + '<span></span></div>';
+  let h = '<div class="hrow head"><span>t \\ L</span><span class="l1h">1</span>' + Ls.map(L => `<span>${L}</span>`).join('') + '<span></span></div>';
   for (const t of Ts) {
-    let cells = '';
+    // the L=1 column: not part of the search grid (not in SQ or CELLS); shown on the grid step only
+    let cells = `<div class="l1c" aria-label="t ${t}, L 1">` +
+      QUADS.map(q => `<div class="q${t === GT1 && degreeOf(q, t) === 38 ? ' star38' : ''}"${t === GT1 && degreeOf(q, t) === 38 ? ' title="The known degree-38 polynomial belongs to this square"' : ''}></div>`).join('') + '</div>';
     for (const L of Ls) {
       cells += `<button type="button" class="hcell" data-t="${t}" data-l="${L}" aria-label="t ${t}, L ${L}">` +
         QUADS.map(q => `<div class="q" data-k="${t}|${q}|${L}"></div>`).join('') + '<span class="x">✕</span></button>';
     }
-    h += `<div class="hrow" data-t="${t}"><div class="rl">t=${t}${t === GT1 ? ' <span class="star" title="Where the degree-38 example would sit, just past the grid\'s edge">★</span>' : ''}<small>d≈${2 * t + 3}</small></div>${cells}<div class="rp" id="rp${t}"></div></div>`;
+    h += `<div class="hrow" data-t="${t}"><div class="rl">t=${t}<small>d≈${2 * t + 3}</small></div>${cells}<div class="rp" id="rp${t}"></div></div>`;
   }
   $('heat').innerHTML = h;
   $('heat').querySelectorAll('.hcell').forEach(c => {
@@ -463,7 +474,7 @@ function whyRead(n) {
     `<p class="rcap">So the big root's power is only <b>${Math.abs(small).toFixed(6)}</b> away from the whole number <b>${a}</b>.${n < 10 ? ' Slide further right: the gap keeps shrinking.' : ''}</p>`;
 }
 function drawWhy() {
-  const cx = 170, cy = 126, sc = 100, W = 440, H = 238;
+  const cx = 140, cy = 94, sc = 76, W = 520, H = 188;
   const svg = `<svg class="roots" viewBox="0 0 ${W} ${H}" role="img" aria-label="The two roots of x squared minus x minus 1 on the plane: 1.618 outside the unit circle and minus 0.618 inside it">` +
     `<line x1="8" y1="${cy}" x2="${W - 8}" y2="${cy}" stroke="#2a3a66"/><line x1="${cx}" y1="8" x2="${cx}" y2="${H - 8}" stroke="#2a3a66"/>` +
     `<circle cx="${cx}" cy="${cy}" r="${sc}" fill="rgba(56,189,248,.07)" stroke="#5b7bb5" stroke-width="1.5"/>` +
@@ -661,10 +672,12 @@ function drawWall(box) {
   Ts.forEach(t => { s += `<rect class="whit" data-t="${t}" x="${X(t) - pw / (GT1 - GT0) / 2}" y="${mt}" width="${pw / (GT1 - GT0)}" height="${ph}" fill="transparent" style="cursor:pointer"/>`; });
 
   const seg = [1, 10, 100, 1000].map(n => `<button type="button" data-f="${n}" aria-pressed="${f === n}">${n}×</button>`).join('');
-  box.innerHTML = `<div class="controls"><span class="muted">Fleet size</span><span class="seg" role="group" aria-label="Fleet size">${seg}</span>` +
+  box.innerHTML = `<div class="cards"></div><details class="chartd"${state.chartOpen ? ' open' : ''}><summary>Show the cost chart and change the fleet size</summary>` +
+    `<div class="controls"><span class="muted">Fleet size</span><span class="seg" role="group" aria-label="Fleet size">${seg}</span>` +
     `<span class="muted">1× = ${STORY.speed_mnps} million nodes a second, $${BURN.toFixed(2)}/h (the dashboard's default). A bigger fleet shortens the wait, not the bill.</span></div>` +
     `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Log-scale chart of nodes to search per row, t=8 to t=17, for the first design and for today's estimate">${s}</svg>` +
-    `<div class="wallinfo" aria-live="polite"></div><div class="cards"></div>`;
+    `<div class="wallinfo" aria-live="polite"></div></details>`;
+  box.querySelector('.chartd').ontoggle = e => { state.chartOpen = e.target.open; };
   box.querySelectorAll('.seg button').forEach(b => b.onclick = () => { state.fleet = +b.dataset.f; redrawWalls(); });
   const info = box.querySelector('.wallinfo'), line = box.querySelector('#wsel');
   const pick = t => {
@@ -749,41 +762,36 @@ function savingText(e) {
   const plain = e.plain || '';
   if (e.id === 'root-caps') {
     const [a, b] = STORY.root_caps_saved_nodes;
-    return `Saves about <b>${rangeText(a, b, x => fmtDur(secs(x)))}</b> of fleet time and <b>${rangeText(a, b, x => fmtUSD(usd(x)))}</b> in rows t=14 to t=17 (the dashboard's own estimate).`;
+    return `Saves about <b>${rangeText(a, b, x => fmtDur(secs(x)))}</b> and <b>${rangeText(a, b, x => fmtUSD(usd(x)))}</b>`;
   }
   if (e.id === 'root-coord') {
     const t14 = todayNodes(14), p = STORY.proposed_t14;
-    return `Not in use yet. If adopted, row t=14 could drop from about <b>${rangeText(t14[0], t14[1], x => fmtDur(secs(x)))}</b> to about <b>${rangeText(p[0], p[1], x => fmtDur(secs(x)))}</b> (the dashboard's proposal estimate).`;
+    return `Not in use yet. Could cut row t=14 from <b>${rangeText(t14[0], t14[1], x => fmtDur(secs(x)))}</b> to <b>${rangeText(p[0], p[1], x => fmtDur(secs(x)))}</b>`;
   }
   if (e.id === 'astra-pr7') {
     const m = plain.match(/skip (\d+) of (\d+) tasks/);
-    return (m ? `Workers skip <b>${m[1]} of ${m[2]}</b> search tasks because of it. ` : '') + 'No separate time figure was recorded; the dashboard\'s estimates already assume it.';
+    return (m ? `Workers skip <b>${m[1]} of ${m[2]}</b> tasks. ` : '') + 'No time figure recorded';
   }
-  if (e.id === 'low-t-certs') return 'No new time saved: the search already skipped these squares. The proofs make that skip safe.';
-  if (e.id === 'range-d37') return 'Nothing to save: this part was never part of the question.';
-  if (e.id === 'claimed-caps') return 'It cut the search short at the low rows, but no saving was measured, and the cuts were guesses.';
-  return 'No separate saving was measured.';
+  if (e.id === 'low-t-certs') return 'Nothing new saved: it makes an existing skip safe';
+  if (e.id === 'range-d37') return 'Nothing to save: out of scope';
+  return 'No saving measured';
 }
 function drawDetail() {
   const total = SQUARES().length;
   const closed = SQUARES().filter(s => quadInfo(LIB.events, s.t, s.q, s.L)).length;
-  $('dsum').innerHTML = `Seven pieces of work, oldest first. Together they close <b>${closed} of ${total}</b> squares. For each: <b>who</b> did it, <b>how big</b> the cut is, what it <b>saves</b>, and <b>how solid</b> it is.`;
+  $('dsum').innerHTML = `Oldest first. Together these close <b>${closed} of ${total}</b> squares. Each tile shows <b>who</b>, <b>how big</b>, <b>what it saves</b> and <b>how solid</b>.`;
   let h = '';
   for (const e of EVENTS) {
     const w = WHO[e.id], m = MODELS[w.m], n = e.grid_new_quadrants || 0, pct = Math.round(100 * n / total);
-    h += `<article class="dcard" style="--m:${m.color}"><div class="dh">${mchip(w.m)}<h3>${esc(SIMPLE[e.id].title)}</h3><span class="by">${esc(w.by)}</span><span class="dd">${e.date}</span></div>` +
+    h += `<article class="dcard" style="--m:${m.color}" title="${esc(SIMPLE[e.id].line)}"><div class="dh">${mchip(w.m)}<h3>${esc(SIMPLE[e.id].title)}</h3></div>` +
       `<div class="db">${miniMap(e, m.color)}<div class="facts">` +
-      `<span class="k">Size of the cut</span><div><b>${n ? n + ' squares' : 'a column beside the grid'}</b>${n ? ` <span class="muted">(${pct}% of the grid)</span>` : ''}<div class="bar"><i style="width:${Math.max(n ? 2 : 0, pct)}%"></i></div></div>` +
-      `<span class="k">Time and money</span><div>${savingText(e)}</div>` +
-      `<span class="k">How solid</span><div>${chip(e.status)} <span class="muted">${STATUS_PLAIN[e.status]}</span></div>` +
-      `</div></div><p class="one">${esc(SIMPLE[e.id].line)}</p></article>`;
+      `<div class="sz"><b>${n ? n + ' squares' : 'a column beside the grid'}</b>${n ? ` <span class="muted">(${pct}%)</span>` : ''}<div class="bar"><i style="width:${Math.max(n ? 2 : 0, pct)}%"></i></div></div>` +
+      `<div>${savingText(e)}</div><div title="${esc(STATUS_PLAIN[e.status])}">${chip(e.status)}</div>` +
+      `</div></div></article>`;
   }
   const inProg = new Set(); LIB.progress.forEach(p => (p.cells || []).forEach(c => inProg.add(c)));
-  h += `<article class="dcard group" style="--m:#f472b6"><div class="dh"><h3>Still in progress</h3><span class="by">Fable and sweep jobs</span></div>` +
-    `<p class="one">Work is under way on <b>${inProg.size}</b> more squares in the last rows. Nothing is closed yet, so none of it is counted above.</p></article>`;
-  const cutsOn = LIB.cuts.filter(c => c.on), rev = cutsOn.filter(c => c.status === 'reviewed').length;
-  h += `<article class="dcard group" style="--m:#38bdf8"><div class="dh"><h3>And inside the search itself</h3><span class="by">ASTRA, Fable, MUSE and others</span></div>` +
-    `<p class="one">Besides whole blocks, <b>${cutsOn.length}</b> smaller cuts prune the search as it runs; <b>${rev}</b> have been reviewed. None closes a whole block, so none shows on the grid, but they are part of why today's estimate is years and not millions of years.</p></article>`;
+  const cutsOn = LIB.cuts.filter(c => c.on);
+  h += `<p class="dfoot">Also: work is under way on <b>${inProg.size}</b> more squares (not counted), and <b>${cutsOn.length}</b> smaller cuts prune the search as it runs. Hover a tile for one plain sentence about it.</p>`;
   $('dcards').innerHTML = h;
 }
 
@@ -813,11 +821,7 @@ function drawNow() {
   $('legend').innerHTML = (cert ? `<span>${dot('#14532d')}searched and certified</span>` : '') +
     Object.entries(ST).sort((a, b) => b[1].rank - a[1].rank).map(([k, s]) => `<span title="${esc(s.text)}">${dot(s.color)}${s.label}</span>`).join('') +
     `<span>${dot('var(--pend)')}still open</span><span><span class="sw q prog-partial" style="background-color:var(--blank)"></span>work in progress</span><span class="muted">✕ = all four squares of the cell are gone</span>`;
-  const sumLo = [14, 15, 16, 17].reduce((a, t) => a + todayNodes(t)[0], 0), sumHi = [14, 15, 16, 17].reduce((a, t) => a + todayNodes(t)[1], 0);
-  const f = state.fleet;
-  $('nowBox').innerHTML = `<div class="t">Where we are now</div><div class="m"><span>${cert ? `rows t=${rowsDone[0]}–${rowsDone[rowsDone.length - 1]} certified` : 'row status not loaded'}</span></div>` +
-    `<p>${cert ? `Rows <b>t=${rowsDone[0]} to t=${rowsDone[rowsDone.length - 1]}</b> are searched and certified. ` : ''}In the rows still open, exclusions already remove <b>${exIn} of ${totIn}</b> squares${cert ? `, leaving <b>${nOpen}</b>` : ''}.</p>` +
-    `<p>The estimate for rows t=14 to t=17 is <b>${rangeText(sumLo, sumHi, x => fmtDur(secs(x, f)))}</b> and <b>${rangeText(sumLo, sumHi, x => fmtUSD(usd(x)))}</b> ${f === 1 ? 'at the default fleet' : `with a fleet ${f}× the default`}. A bigger fleet cuts the time, not the bill.</p>`;
+  $('nowBox').innerHTML = `<p>${cert ? `Rows <b>t=${rowsDone[0]} to t=${rowsDone[rowsDone.length - 1]}</b> are searched and certified. ` : 'Row status could not be loaded. '}In the open rows, exclusions already remove <b>${exIn} of ${totIn}</b> squares${cert ? `, leaving <b>${nOpen}</b>` : ''}.</p>`;
   showCellInfo();
 }
 async function loadCert() {
@@ -833,7 +837,7 @@ async function loadCert() {
 }
 
 // ---- the steps ----
-const state = { step: 0, k: 0, fleet: 1, cert: null, certTried: false, sweep: null, rootsK: 2 };
+const state = { chartOpen: false, step: 0, k: 0, fleet: 1, cert: null, certTried: false, sweep: null, rootsK: 2 };
 const P = (...s) => s.map(x => `<p>${x}</p>`).join('');
 const STEPS = [
   { name: 'Why Pisot?', panel: 'pWhy',
@@ -842,13 +846,13 @@ const STEPS = [
   { name: 'The question', panel: 'pLadder',
     text: () => `<div class="kicker">Step 2 of 7</div><div id="rootsLeft"></div>`,
     enter() { drawRoots($('rootsLeft')); $('ladderText').innerHTML = introText(); drawLadder(); animateLadder(); } },
-  { name: 'The grid', panel: 'pGrid',
+  { name: 'The grid', panel: 'pGrid', showL1: true,
     text: () => `<div class="kicker">Step 3 of 7</div><h2>Turn the question into a grid</h2>` +
       P('Every candidate polynomial of degree 37 or less belongs to exactly one square of this grid. Show that every square holds nothing new, and degree 38 is the smallest.') +
       P('Each row is <code>t</code>, a half-degree: row <code>t</code> covers degrees around <code>2t + 3</code>. Each column is <code>L</code>, a leading coefficient that sizes the candidates. A cell holds four squares, the cases <code>A0</code> and <code>A1</code> on top and <code>B0</code> and <code>B1</code> below.') +
-      `<p class="callout">★ marks where the degree-38 example would sit: row <code>t=17</code>, just past the left edge. The column <code>L=1</code> is not drawn because an exact argument settles it.</p>` +
+      `<p class="callout">★ is the known degree-38 polynomial: row <code>t=17</code>, column <code>L=1</code>, square <code>A1</code>. Column <code>L=1</code> is drawn here only; step 5 meets the exclusion that settles it, so the search counts later leave it out.</p>` +
       P('<span class="note">Hover or tap a cell to see its four squares and their degrees.</span>'),
-    enter() { $('controls').innerHTML = ''; paint(blankPaint); setRowText(null); $('legend').innerHTML = `<span><span class="sw q" style="background:var(--blank);box-shadow:inset 0 0 0 1px var(--blankline)"></span>a square to search</span><span><span class="sw q na"></span>not a block of the search</span>`; $('count').textContent = `${SQUARES().length} squares in ${CELLS.size} cells, t=${GT0}–${GT1}, L=${GL0}–${GL1}`; showCellInfo(); } },
+    enter() { $('controls').innerHTML = ''; paint(blankPaint); setRowText(null); $('legend').innerHTML = `<span><span class="sw q" style="background:var(--blank);box-shadow:inset 0 0 0 1px var(--blankline)"></span>a square to search</span><span><span class="sw q na"></span>not a block of the search</span><span style="color:var(--amber)">★ the known degree-38 polynomial</span>`; $('count').textContent = `${SQUARES().length} squares in ${CELLS.size} cells, t=${GT0}–${GT1}, L=${GL0}–${GL1} (plus the column L=1)`; showCellInfo(); } },
   { name: 'The sweep', panel: 'pGrid', startsSearch: true,
     text: () => `<div class="kicker">Step 4 of 7</div><h2>Search it from the top to the bottom</h2>` +
       P('The plan is brute force with care: visit every square in order, from row <code>t=8</code> down to row <code>t=17</code>, and show that each one holds nothing new.') +
@@ -868,14 +872,13 @@ const STEPS = [
     leave() { stopAll(); } },
   { name: 'The detail', panel: 'pDetail',
     text: () => `<div class="kicker">Step 6 of 7</div><h2>What each one did</h2>` +
-      P('Each card is one piece of work: who did it, how many squares it closed, what that saved, and how solid it is.') +
-      P('The small map shows where on the grid it cut. The badge is the repository\'s own review status; nothing here is rated by this page.') +
-      `<p class="callout">Only two have a time or money figure on record. Where none was measured, the card says so.</p>`,
+      P('One tile for each piece of work. The colour says who did it, the small map shows where it cut, and the badge is the repository\'s own review status.') +
+      `<p class="callout">Only two have a time or money figure on record. The others say so.</p>`,
     enter() { drawDetail(); } },
   { name: 'Where we are', panel: 'pGrid',
     text: () => `<div class="kicker">Step 7 of 7</div><h2>Where we are now</h2>` +
-      P('Here is the real picture, from the repository: certified rows in green, every exclusion in its status colour, and what is still open.') +
-      P('The chart adds today\'s estimate (teal) to the first design (red). The exclusions and cuts took the cost from impossible to merely expensive, and the last rows are the hard part.') +
+      P('The real picture from the repository: certified rows in green, every exclusion in its status colour, and what is still open.') +
+      P('The exclusions took the cost from impossible to merely expensive. Open the chart to compare today\'s estimate (teal) with the first design (red).') +
       `<p class="callout">Not finished: some exclusions still need a second reviewer, and degree 38 stays the author's conjecture until every square is settled.</p>` +
       `<p class="note"><a href="dashboard.html">Live dashboard</a> · <a href="exclusion_library.html">Exclusion explorer</a> · <a href="https://github.com/d-day/pisot-search#readme" target="_blank" rel="noopener noreferrer">README</a></p>`,
     enter() { certMarkup(); $('wall6').hidden = false; drawNow(); drawWall($('wall6')); loadCert(); },
@@ -886,6 +889,7 @@ function enter(i) {
   const s = STEPS[i];
   ['pWhy', 'pLadder', 'pGrid', 'pDetail'].forEach(id => { $(id).hidden = id !== s.panel; });
   $('wall6').hidden = i !== 6;
+  $('heat').classList.toggle('showl1', !!s.showL1);
   s.enter();
 }
 // On the sweep step the first press of Next starts the search; once it has started, Next moves on.
