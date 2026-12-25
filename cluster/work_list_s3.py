@@ -14,7 +14,7 @@ Order of a write (WorkList.finish does the second and third step):
   3. only then write the done record (write-once) with the pointer.
 If step 1 or 2 fails, no record is written.  If step 3 fails or loses the
 race, the object stays: nobody reads it, and nothing here deletes anything
-(the node role may not).  An object left behind is harmless and can be removed
+(the node role is given no delete right on this prefix).  An object left behind is harmless and can be removed
 later by a person with the right to.
 
 Reads are checked, never trusted: fetch() and check() read the object in
