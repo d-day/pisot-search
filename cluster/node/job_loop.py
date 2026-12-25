@@ -162,6 +162,7 @@ class Loop:
             self.watched = {}       # job id -> [unit pattern, seconds without it that mean it ended]
         self.unit_seen = {}         # job id -> (clock time, unit) when it was last running
         self.idle_up = False        # is the idle run.sh one that never powers off?
+        self.first_refresh = True
         self.given_up_path = os.path.join(data, 'jobs_given_up.json')
         try:
             with open(self.given_up_path) as f:
@@ -188,6 +189,7 @@ class Loop:
 
     # ---- choosing --------------------------------------------------------
     def refresh(self):
+        t0 = time.monotonic()
         try:
             self.jobs, bad = self.store.jobs()
         except J.S3Transient as e:
@@ -195,6 +197,10 @@ class Loop:
                 log(f'the job list cannot be read; keeping on with what is known ({e})')
             self.readable = False
             return
+        if self.first_refresh:
+            self.first_refresh = False
+            print(f'[startup] phase=jobs_refresh sec={time.monotonic() - t0:.3f} '
+                  f'note=spec={len(self.jobs)},bad={len(bad)}', flush=True)
         if self.readable is False:
             log('the job list can be read again')
         self.readable = True

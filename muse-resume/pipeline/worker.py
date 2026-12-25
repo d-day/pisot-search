@@ -651,6 +651,8 @@ def main():
         os.makedirs(ckpt_dir, exist_ok=True)
         print(f'isolated run: ckpt_dir={ckpt_dir} results={results_path}', flush=True)
     t0 = time.time()
+    t_proc_start = time.perf_counter()
+    init_phases = {}
     # Stage A exact check
     if trace_k == 2:
         A = A_poly([2, 3, 5, 7, 11, 13])
@@ -717,7 +719,9 @@ def main():
     s3q = None
     if args.s3_queue:
         sys.path.insert(0, os.path.abspath(os.path.join(BASE, '..', '..', 'cluster')))
-        from s3_queue import S3WorkQueue
+        from s3_queue import S3WorkQueue, STATS as _S3_STATS
+        _c0 = _S3_STATS.n
+        _tp = time.perf_counter()
         s3q = S3WorkQueue(args.s3_queue, lease_ttl=args.lease_ttl)
         try:
             s3q.verify_access()
@@ -726,11 +730,18 @@ def main():
             # otherwise look like every task is taken, and the node would power off.
             print(f'FATAL: work queue unusable: {e}', flush=True)
             raise SystemExit(2)
+        init_phases['verify_access_sec'] = round(time.perf_counter() - _tp, 4)
         if args.test_run:
+            _tp = time.perf_counter()
             refusal = check_shared_run_env(s3q, args.test_run)
+            init_phases['shared_env_sec'] = round(time.perf_counter() - _tp, 4)
             if refusal:
                 raise SystemExit('ERROR: ' + refusal)
+        _tp = time.perf_counter()
         done.update(remote_done(s3q))
+        init_phases['remote_done_sec'] = round(time.perf_counter() - _tp, 4)
+        init_phases['s3_init_calls'] = _S3_STATS.n - _c0
+    _t_plan_start = time.perf_counter()
     # Portable checkpoints: the lease holder uploads its split state, and a new
     # claimant resumes from the furthest copy instead of starting over.
     ckpt_sync = None
@@ -857,6 +868,8 @@ def main():
             'enum_q_env': enum_q_env(),
             'cells': [list(k) for k in universe if k not in live_caps.keys]})
     _write_run_file()
+    init_phases['plan_sec'] = round(time.perf_counter() - _t_plan_start, 4)
+    init_phases['total_init_sec'] = round(time.perf_counter() - t_proc_start, 4)
     shadow.emit('run_start', host=socket.gethostname(), vcpus=os.cpu_count(),
                 cpu_model=_cpu_model(), git_sha=git_sha, git_dirty=git_dirty,
                 enum_q_sha256=_file_sha256(q_search.ENUM_Q),
@@ -867,8 +880,10 @@ def main():
                 s3_queue=bool(args.s3_queue), isolated=bool(args.ckpt_dir),
                 pending_tasks=len(pending), done_tasks=tasks_done,
                 max_subtasks=args.max_subtasks or None,
-                inline_lll=os.environ.get('STAGE2_INLINE_LLL', '1') != '0')
+                inline_lll=os.environ.get('STAGE2_INLINE_LLL', '1') != '0',
+                init_phases=init_phases)
     submit_info = {}   # Future -> (submit wall time, eff_timeout, atomic_round)
+    submit_since_start = {}  # Future -> perf_counter offset from worker start
     subtasks_run = 0
     active = []        # keys currently admitted into the active window
     states = {}        # key -> loaded split state dict
@@ -1224,12 +1239,18 @@ def main():
                 continue
             case, t, delta, L = nxt
             was_preclaimed = nxt in preclaimed
+            claim_sec = None
+            ckpt_pull_sec = None
             if s3q is not None:
                 if was_preclaimed:
                     preclaimed.discard(nxt)
-                elif not _claim(nxt):
-                    held_elsewhere.add(nxt)   # leased elsewhere (or S3 slow): retry later
-                    continue
+                else:
+                    _tc = time.perf_counter()
+                    claimed_ok = _claim(nxt)
+                    claim_sec = round(time.perf_counter() - _tc, 4)
+                    if not claimed_ok:
+                        held_elsewhere.add(nxt)   # leased elsewhere (or S3 slow): retry later
+                        continue
                 held['idle_since'] = None
                 # Paired A1+B0 claim in S3-queue mode: reserve B0 twin on the
                 # same node so B0 gets a 100% local qcache hit instead of 2x work.
@@ -1239,7 +1260,9 @@ def main():
                         preclaimed.add(b0_key)
                 if ckpt_sync is not None:
                     if not _b0_cache_ready(nxt):
+                        _tpull = time.perf_counter()
                         _ckpt_pull(nxt)
+                        ckpt_pull_sec = round(time.perf_counter() - _tpull, 4)
                     last_push[nxt] = time.time()
             c_load = time.perf_counter()
             st = load_or_init_split(case, t, delta, L, trace_k=trace_k)
@@ -1252,7 +1275,9 @@ def main():
                         nodes_total=st.get('nodes_total', 0),
                         queue_len=len(st.get('queue', [])),
                         load_sec=round(time.perf_counter() - c_load, 6),
-                        b0_preclaimed=was_preclaimed)
+                        b0_preclaimed=was_preclaimed,
+                        **({'claim_sec': claim_sec} if claim_sec is not None else {}),
+                        **({'ckpt_pull_sec': ckpt_pull_sec} if ckpt_pull_sec is not None else {}))
             active.append(nxt)
             states[nxt] = st
             in_flight_specs[nxt] = set()
@@ -1416,6 +1441,7 @@ def main():
                         )
                         in_flight[fut_new] = (k, 'qcache', '__qcache__')
                         submit_info[fut_new] = (time.time(), args.sub_timeout, 0)
+                        submit_since_start[fut_new] = round(time.perf_counter() - t_proc_start, 4)
                     else:
                         sp, sp_key = payload
                         eff_timeout = args.sub_timeout * (2 ** min(st.get('atomic_round', 0), 4))
@@ -1427,6 +1453,7 @@ def main():
                         in_flight[fut_new] = (k, 'spec', sp_key)
                         submit_info[fut_new] = (time.time(), eff_timeout,
                                                 st.get('atomic_round', 0))
+                        submit_since_start[fut_new] = round(time.perf_counter() - t_proc_start, 4)
             if share_sec and not stop_requested and 0 < len(in_flight) < workers \
                     and time.time() - share_at >= min(1.0, share_sec):
                 share_at = time.time()
@@ -1469,6 +1496,7 @@ def main():
                 _reconcile()
                 key, kind, sp_key = in_flight.pop(fut)
                 sub_ts, sub_timeout_eff, sub_round = submit_info.pop(fut, (None, None, None))
+                sub_since_start = submit_since_start.pop(fut, None)
                 if _STOP['at'] is not None and stop_requested:
                     drain['end'] = time.time()
                     drain['busy_core_sec'] += max(0.0, drain['end'] - _STOP['at'])
@@ -1570,6 +1598,7 @@ def main():
                             checkpoint_sec=round(ckpt_sec, 6),
                             result_lag_sec=(round(t_done - t_end, 6) if t_end else None),
                             attempt_wall_sec=(round(t_done - sub_ts, 6) if sub_ts else None),
+                            submit_since_start_sec=sub_since_start,
                             eff_timeout=sub_timeout_eff, atomic_round=sub_round,
                             **({'cube_pair': res['cube_pair']}
                                if res.get('cube_pair') else {}),

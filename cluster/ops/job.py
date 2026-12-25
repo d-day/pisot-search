@@ -187,10 +187,11 @@ def start(store, a, now):
         print(f'{a.id}: {job["state"]}, priority {job["priority"]}')
     if job['budget_usd'] and job['state'] == 'on':
         print(f'each node may spend up to ${job["budget_usd"]:g} on it from this start')
+    reports = None
     try:
         reports = store.nodes()
     except J.S3Transient:
-        return
+        return job, None
     short_nodes = {n for n, _, _ in J.disk_fit(job, reports, now, FRESH_SEC)[0]}
     up = [n for n, r in reports.items() if now - r.get('ts', 0) < FRESH_SEC
           and (not job['nodes'] or n in job['nodes']) and n not in short_nodes]
@@ -198,6 +199,7 @@ def start(store, a, now):
           'no node that can take it has reported in the last 15 minutes; start one with start.sh')
     for line in disk_notes(job, reports, now):
         print(line)
+    return job, reports
 
 
 def disk_notes(job, reports, now):
@@ -215,13 +217,13 @@ def disk_notes(job, reports, now):
     return out
 
 
-def wake_for(store, a):
-    job = store.get(a.id)
+def wake_for(store, a, job=None, reports=None):
+    job = store.get(a.id) if job is None else job
     if job is None or job['state'] != 'on':
         sys.exit(f'error: {a.id} is not a job that is on, so no node would take it')
     if job['watch']:
         sys.exit(f'error: {a.id} watches a running program, and a node that is off runs none: no node was started')
-    wake.run(job, store, a.wake, dry_run=a.dry_run, yes=a.yes)
+    wake.run(job, store, a.wake, dry_run=a.dry_run, yes=a.yes, reports=reports)
 
 
 def stop(store, a):
@@ -519,9 +521,9 @@ def main(argv=None):
             good, bad = store.jobs()
             print(listing(good, bad, store.nodes(), now, a.all))
         elif a.cmd == 'start':
-            start(store, a, now)
+            job, reports = start(store, a, now)
             if a.wake:
-                wake_for(store, a)
+                wake_for(store, a, job=job, reports=reports)
         elif a.cmd == 'wake':
             wake_for(store, a)
         elif a.cmd == 'stop':

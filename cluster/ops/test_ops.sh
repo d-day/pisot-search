@@ -22,6 +22,7 @@ case "\$*" in
   *"start-instances"*) echo running > "$T/state" ;;
   *"stop-instances"*) echo stopped > "$T/state" ;;
   *"terminate-instances"*) echo none > "$T/state" ;;
+  *"describe-instances"*"--filters"*"State.Name"*) [ "\$(st)" = none ] || st ;;
   *"describe-instances"*"--filters"*) [ "\$(st)" = none ] || echo i-test ;;
   *"State.Name"*) st ;;
   *"PublicIpAddress"*) echo 1.2.3.4 ;;
@@ -46,6 +47,8 @@ cat > "$T/bin/oci" <<STUB
 echo "oci \$*" >> "$LOG"
 case "\$*" in
   *"compute instance list-vnics"*) echo 5.6.7.8 ;;
+  *"compute instance list"*'."lifecycle-state" | [0]'*)
+    case "\$(cat "$T/state")" in none) echo null ;; running) echo RUNNING ;; stopped) echo STOPPED ;; esac ;;
   *"compute instance list"*) [ "\$(cat "$T/state")" = none ] && echo null || echo ocid1.instance.test ;;
   *"compute instance get"*) case "\$(cat "$T/state")" in none) exit 1 ;; running) echo RUNNING ;; stopped) echo STOPPED ;; esac ;;
   *"compute instance launch"*) echo running > "$T/state"; echo ocid1.instance.test ;;
@@ -58,7 +61,7 @@ esac
 STUB
 cat > "$T/bin/ssh" <<STUB
 #!/bin/bash
-cmd="\${@: -1}"; echo "ssh \$cmd" >> "$LOG"
+cmd="\${@: -1}"; echo "ssh \$*" >> "$LOG"
 # Scripts sent on stdin (test.sh on a cloud node): keep them, answer from files.
 if [ "\$cmd" = "sudo bash -s" ]; then
   in="\$(cat)"; echo "\$in" >> "$T/remote.log"
@@ -71,6 +74,9 @@ if [ "\$cmd" = "sudo bash -s" ]; then
 fi
 case "\$cmd" in
   "sudo tar "*) cat "$T/run.tgz" 2>/dev/null ;;
+  *"show -p ActiveState -p NRestarts pisot-node"*)
+    [ -f "$T/inactive" ] && echo "ActiveState=inactive" || echo "ActiveState=active"
+    echo "NRestarts=\$(cat "$T/nrestarts" 2>/dev/null || echo 0)" ;;
   *"is-active pisot-node"*) [ -f "$T/inactive" ] && echo inactive || echo active ;;
   *sha256sum*) echo "$DATA_SUM  /tmp/x" ;;
   *journalctl*) echo "[update] up to date at abc1234" ;;
@@ -86,6 +92,9 @@ cat > "$T/bin/systemctl" <<STUB
 echo "systemctl \$*" >> "$LOG"
 case "\$*" in
   *show-environment*) exit 0 ;;
+  *"show -p ActiveState -p NRestarts"*)
+    if [ "\$(cat "$T/lstate")" = active ]; then echo "ActiveState=active"; else echo "ActiveState=inactive"; fi
+    echo "NRestarts=0" ;;
   *is-active*) if [ "\$(cat "$T/lstate")" = active ]; then echo active; else echo inactive; exit 3; fi ;;
   *" cat "*) [ "\$(cat "$T/lstate")" != none ] || exit 1 ;;
   *" start"*) echo active > "$T/lstate"
@@ -547,5 +556,33 @@ check "oci user-data has no AWS key unless asked"   bash -c "$(declare -f oci_ud
 printf 'OCI_AWS_CREDENTIALS_FILE=%s\nOCI_AWS_REGION=us-east-1\n' "$T/ocikey" >> "$T/ops/clusters/t-oci.env"
 check "oci user-data carries the AWS key when configured" bash -c "$(declare -f oci_ud); T='$T'; oci_ud | grep -q '^AWS_ACCESS_KEY_ID=AKIAOCITEST0000000$' && oci_ud | grep -q '^AWS_DEFAULT_REGION=us-east-1$'"
 check "an unknown provider is refused"              bash -c "printf 'PROVIDER=azure\n' > '$T/ops/clusters/t-bad.env'; PATH='$T/bin:$PATH' bash '$T/ops/start.sh' t-bad 2>&1 | grep -q 'aws, gcp, oci or local'"
+
+# --- fast start/wait regressions ---
+echo running > "$T/state"; reset
+st="$(PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-aws; node_state")"
+check "aws node_state returns running in 1 call"    bash -c "[ '$st' = running ] && [ \$(grep -c 'ec2 describe-instances' '$LOG') -eq 1 ]"
+reset
+st="$(PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-oci; node_state")"
+check "oci node_state returns running in 1 call"    bash -c "[ '$st' = running ] && [ \$(grep -c '^oci compute instance' '$LOG') -eq 1 ]"
+reset
+PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-aws; wait_service 5" >/dev/null
+check "wait_service makes 1 ssh call when active"   bash -c "[ \$(grep -c '^ssh ' '$LOG') -eq 1 ]"
+touch "$T/inactive"; echo 3 > "$T/nrestarts"; reset
+PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-aws; wait_service 5" >/dev/null 2>&1; rc=$?
+check "wait_service fails fast on NRestarts=3"      bash -c "[ $rc != 0 ] && [ \$(grep -c '^ssh ' '$LOG') -eq 1 ]"
+rm -f "$T/inactive" "$T/nrestarts"
+reset
+PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-aws; wait_ssh" >/dev/null
+check "wait_ssh uses ConnectTimeout=5"              logged 'ConnectTimeout=5'
+reset
+PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-aws; node_ssh true" >/dev/null
+check "normal node_ssh keeps ConnectTimeout=15"     logged 'ConnectTimeout=15'
+check "IP cache clears on stop/start/terminate"     bash -c "PATH='$T/bin:$PATH' HOME='$T/home' bash -c \". '$T/ops/lib.sh'; load_cluster t-aws; _CACHED_NODE_IP=1.2.3.4; node_stop_cloud; [ -z \\\"\$_CACHED_NODE_IP\\\" ] && _CACHED_NODE_IP=1.2.3.4; node_start; [ -z \\\"\$_CACHED_NODE_IP\\\" ]\""
+
+# --- optional PISOT_START_TRACE JSONL ---
+TRACE="$T/start_trace.jsonl"; rm -f "$TRACE"
+echo stopped > "$T/state"; reset
+PISOT_START_TRACE="$TRACE" ops start.sh t-aws >/dev/null
+check "PISOT_START_TRACE records wait_state, ssh, service" bash -c "grep -q '\"phase\":\"wait_state_running\"' '$TRACE' && grep -q '\"phase\":\"wait_ssh\"' '$TRACE' && grep -q '\"phase\":\"wait_service\"' '$TRACE'"
 
 echo; echo "passed $PASS, failed $FAIL"; [ "$FAIL" = 0 ]
