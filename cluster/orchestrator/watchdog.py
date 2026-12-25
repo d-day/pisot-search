@@ -14,6 +14,8 @@ more than that (docs/ORCHESTRATOR.md).
 Settings (environment, or KEY=value lines in ~/.config/pisot/orchestrator.env):
   ORCH_CLUSTERS        cluster names under cluster/ops/clusters/; NAME:watch = report only
   ORCH_CHECK_SEC       seconds between rounds (default 120)
+  ORCH_PUBLISH_SEC     seconds between status-file uploads inside a round (default 30, at least 10; 0 = once
+                       per round). Keeps the file's time and CPU line fresh between the slower checks
   ORCH_STATUS_S3_URI   where to publish the status file (optional)
   ORCH_HOST, ORCH_SHAPE  labels for the bar (default: hostname, none)
   ORCH_BUDGET_USD      total budget shown on the bar (optional)
@@ -50,6 +52,8 @@ PIPELINE = os.path.join(REPO, 'muse-resume', 'pipeline')
 FAILS_BEFORE_ALERT = 3
 BUDGET_FRACTION = 0.95
 PULSE_EVERY_SEC = 1.0
+PUBLISH_EVERY_SEC = 30      # default for ORCH_PUBLISH_SEC
+PUBLISH_MIN_SEC = 10        # the least it may be set to (0 turns it off)
 PULSE_LOG_EVERY_SEC = 300
 CPU_SAMPLE_SEC = 1.0        # this machine's CPU, one reading a second (the dashboard bar's sparkline)
 CPU_KEEP = 120              # readings kept for the status file: the last two minutes
@@ -161,6 +165,20 @@ def feed_verdict(feed, budget):
     return None
 
 
+def publish_every(value, every):
+    """Seconds between status uploads inside a round: ORCH_PUBLISH_SEC, or 0 for "once per round".
+    Empty or unreadable means the default; below PUBLISH_MIN_SEC means the minimum; 0, or a value that
+    reaches the round length, means off."""
+    try:
+        n = PUBLISH_EVERY_SEC if value in (None, '') else int(value)
+    except ValueError:
+        n = PUBLISH_EVERY_SEC
+    if n <= 0:
+        return 0
+    n = max(PUBLISH_MIN_SEC, n)
+    return n if n < every else 0
+
+
 class Watchdog:
     def __init__(self, conf, dry_run=False):
         self.conf, self.dry_run = conf, dry_run
@@ -169,6 +187,8 @@ class Watchdog:
             name, _, mode = item.partition(':')
             self.clusters.append((name, mode or 'restart'))
         self.every = max(30, int(conf.get('ORCH_CHECK_SEC', '120') or 120))
+        self.publish_every = publish_every(conf.get('ORCH_PUBLISH_SEC'), self.every)
+        self.republished = 0
         self.fails, self.alerted, self.alerts = {}, set(), []
         self.started_ts = int(time.time())
         self.last_check_ts = None
@@ -289,6 +309,9 @@ class Watchdog:
         if self.conf.get('ORCH_BUDGET_USD'):
             doc['budget_usd'] = float(self.conf['ORCH_BUDGET_USD'])
         doc.update(self.cpu_fields(full=True))
+        if self.publish_every:
+            doc['publish_every_sec'] = self.publish_every
+            doc['republished'] = self.republished
         if self.pulse is not None:
             # Lets the dashboard find the relay when no node feed is up, and shows the sender's health.
             doc['pulse_url'] = self.pulse_url
@@ -430,6 +453,22 @@ class Watchdog:
         self.last_check_ts = int(time.time())
         return rows
 
+    def idle(self, rows):
+        """Wait out the rest of the round. Every publish_every seconds the status file goes up again with a fresh
+        time and CPU line, and the same rows and last_check_ts, so the dashboard sees the watchdog alive without
+        a check being claimed that did not happen. A failed upload is logged and tried again at the next one."""
+        slept = 0
+        while slept < self.every:
+            step = min(self.publish_every or self.every, self.every - slept)
+            time.sleep(step)
+            slept += step
+            if slept < self.every:      # the round's own upload follows the next check
+                try:
+                    self.publish(self.status(rows))
+                    self.republished += 1
+                except Exception as e:
+                    log(f'status upload failed: {e}')
+
     def run(self, once=False):
         if not self.clusters:
             log('ORCH_CLUSTERS is empty: nothing to watch')
@@ -445,7 +484,7 @@ class Watchdog:
                 self.publish(self.status(rows))
                 if once:
                     return 0
-                time.sleep(self.every)
+                self.idle(rows)
         except KeyboardInterrupt:
             pass
         finally:
