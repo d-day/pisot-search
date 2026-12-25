@@ -123,10 +123,12 @@ class ExclusionLibrary(unittest.TestCase):
         self.assertEqual(unlisted, {'exact-tree-prunes', 'leaf-factored', 'parity-b0', 'stage2-filters', 'lll-certifier'})
         self.assertEqual(on, listed | unlisted)       # everything not on the review list is on, and nothing else is
 
-    def test_the_dashboard_links_to_the_explorer_twice(self):
+    def test_the_dashboard_links_to_the_explorer_from_the_heat_map_box_only(self):
+        # The header's "Exclusions" tab was removed on purpose; the heat-map box keeps the one link.
         with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
             html = f.read()
-        self.assertEqual(html.count('href="exclusion_library.html"'), 2)
+        self.assertEqual(html.count('href="exclusion_library.html"'), 1)
+        self.assertRegex(html, r'class="heat-hint" href="exclusion_library.html"')
         self.assertTrue(os.path.exists(os.path.join(REPO, 'docs', 'exclusion_library.html')))
 
 
@@ -176,9 +178,9 @@ class IntroPage(unittest.TestCase):
             cls.html = f.read()
         cls.story = lib.story()
 
-    def test_the_dashboard_links_to_it_once(self):
+    def test_the_dashboard_links_to_it_from_the_header_button_and_the_callout(self):
         with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
-            self.assertEqual(f.read().count('href="intro.html"'), 1)
+            self.assertEqual(f.read().count('href="intro.html"'), 2)
 
     def test_the_page_carries_the_library_and_the_story_it_was_built_from(self):
         self.assertNotIn('/*__', self.html)

@@ -312,6 +312,20 @@
   .tab-btn.active { background: #1e3a5f; color: var(--text); }
   a.tab-btn { display: inline-block; text-decoration: none; }
   a.tab-btn:hover { color: var(--text); }
+  /* the tutorial button: large, bright and pulsing, so a newcomer finds it first */
+  .tour-btn { display:inline-flex; align-items:center; gap:7px; text-decoration:none; font-size:.95rem; font-weight:750; color:#06121f;
+    background:linear-gradient(135deg,#38bdf8,#2ee6a8); border:0; border-radius:999px; padding:8px 18px; cursor:pointer; white-space:nowrap;
+    animation:tourPulse 2.2s ease-out infinite; }
+  .tour-btn:hover { filter:brightness(1.12); }
+  .tour-btn:focus-visible { outline:2px solid #fff; outline-offset:3px; }
+  @keyframes tourPulse { 0% { box-shadow:0 0 0 0 rgba(56,189,248,.7); } 70% { box-shadow:0 0 0 15px rgba(56,189,248,0); } 100% { box-shadow:0 0 0 0 rgba(56,189,248,0); } }
+  /* the first-visit callout */
+  .tour-callout { display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; justify-content:space-between; margin:0 0 12px; padding:12px 16px;
+    border:1px solid rgba(56,189,248,.5); border-left:5px solid #38bdf8; border-radius:12px; background:rgba(56,189,248,.08); }
+  .tour-callout .tc-text { font-size:.9rem; color:var(--text); flex:1 1 300px; }
+  .tour-callout .tc-text b { display:block; font-size:1rem; margin-bottom:2px; }
+  .tour-callout .tc-btns { display:flex; gap:10px; align-items:center; flex:none; }
+  @media (prefers-reduced-motion: reduce) { .tour-btn { animation:none; box-shadow:0 0 0 3px rgba(56,189,248,.4); } }
   .eta-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; font-variant-numeric: tabular-nums; }
   .eta-table th, .eta-table td { padding: 6px 6px; text-align: right; border-top: 1px solid rgba(30,42,74,0.6); }
   .eta-table th { color: var(--muted); font-weight: 600; border-top: none; font-size: 0.70rem; text-transform: uppercase; }
@@ -451,14 +465,13 @@
   <header>
     <h1>Pisot Trace −2 · Multi-Cloud Search</h1>
     <div class="top-row">
+      <a id="tourBtn" class="tour-btn" href="intro.html" title="A short visual tutorial: what the search is, why it is so expensive, and what has cut it down">▶ Take the tutorial</a>
       <div class="view-tabs">
-        <a class="tab-btn" href="intro.html" title="A short visual tour: what the search is, why it is so expensive, and what has cut it down">Intro ↗</a>
         <a class="tab-btn" href="https://github.com/d-day/pisot-search" target="_blank" rel="noopener noreferrer" title="Open the project on GitHub">GitHub ↗</a>
       </div>
       <div class="view-tabs">
         <button id="btnLive" class="tab-btn active" onclick="setView('live')">Live</button>
         <button id="btnBench" class="tab-btn" onclick="setView('bench')">Bench &amp; ETA</button>
-        <a class="tab-btn" href="exclusion_library.html" title="Every exclusion, work in progress and tree cut, on one map">Exclusions ↗</a>
       </div>
       <!-- Orchestrator: the always-on machine that watches the nodes (status_orchestrator.json).
            One short line (nodes up, parked, alerts), a dot per provider feed, and the Nodes list. -->
@@ -486,6 +499,12 @@
     </div>
   </header>
   <div id="orchNodes" class="card orch-nodes hidden"></div>
+
+  <!-- Offered on a first visit, and again after the search has made major progress (see tourDue). -->
+  <section id="tourCallout" class="tour-callout hidden" aria-label="Start the tutorial">
+    <div class="tc-text"><b id="tcTitle">New here?</b><span id="tcBody"></span></div>
+    <div class="tc-btns"><a id="tcGo" class="tour-btn" href="intro.html">▶ Start the tutorial</a><button type="button" id="tcNo" class="orch-btn">Not now</button></div>
+  </section>
 
   <div id="foundBanner" class="found-banner hidden" role="alert"></div>
   <!-- Safety: filled when a provider was switched off while it was up and
@@ -3605,6 +3624,47 @@ function renderOrch(o, nodeFeeds) {
   });
 }
 let certRowsAt = 0;
+// ---- the tutorial callout ----
+// <tour-due>
+const TOUR_REV = 1;                    // bump when the tutorial changes enough that returning visitors should be offered it again
+const TOUR_KEY = 'pisotTourSeenV1';
+// raw: what localStorage held (a JSON string, or null). rows: certified rows now, or null if not loaded yet.
+// Due on a first visit, when the tutorial was revised, or when more rows are certified than at the last visit.
+function tourDue(raw, rev, rows) {
+  let s = null; try { s = JSON.parse(raw); } catch (e) { s = null; }
+  if (!s || typeof s !== 'object' || !(s.rev >= 0)) return { due: true, first: true, newRows: 0, revised: false };
+  const newRows = rows !== null && Number.isFinite(s.rows) ? Math.max(0, rows - s.rows) : 0;
+  const revised = s.rev < rev;
+  return { due: revised || newRows > 0, first: false, newRows, revised };
+}
+// </tour-due>
+let tourRows = null, tourShown = false;
+function tourMark() {                  // remember what the visitor has been offered, so we do not nag
+  try {
+    let old = null; try { old = JSON.parse(localStorage.getItem(TOUR_KEY)); } catch (e) {}
+    const rows = tourRows !== null ? tourRows : (old && Number.isFinite(old.rows) ? old.rows : null);
+    localStorage.setItem(TOUR_KEY, JSON.stringify({ rev: TOUR_REV, rows }));
+  } catch (e) { /* storage blocked: the callout simply will not show */ }
+}
+function maybeShowTour() {             // once per page load, after the certified rows have been tried
+  if (tourShown) return; tourShown = true;
+  const q = new URLSearchParams(location.search);
+  if (q.has('notour')) return;
+  let raw = null, ok = true;
+  try { raw = localStorage.getItem(TOUR_KEY); } catch (e) { ok = false; }
+  const d = tourDue(raw, TOUR_REV, tourRows);
+  if (!(q.has('tour') || (ok && d.due))) return;
+  const first = d.first || !ok;
+  document.getElementById('tcTitle').textContent = first ? 'New here?' : d.revised && !d.newRows ? 'The tutorial has been updated.' : 'The search has moved on.';
+  document.getElementById('tcBody').textContent = first
+    ? 'A short visual tutorial explains what this search is, why it is so expensive, and what has cut it down. Seven short steps.'
+    : d.newRows ? `${d.newRows} more row${d.newRows === 1 ? ' is' : 's are'} certified since you last looked. Want the short tutorial on where things stand?`
+                : 'Want to see what changed?';
+  document.getElementById('tourCallout').classList.remove('hidden');
+}
+document.getElementById('tourBtn').addEventListener('click', tourMark);
+document.getElementById('tcGo').addEventListener('click', tourMark);
+document.getElementById('tcNo').addEventListener('click', () => { tourMark(); document.getElementById('tourCallout').classList.add('hidden'); });
 let lastFull = { gcp: null, local: null, orch: null, aws: DEFAULT_AWS_LIST.map(item => ({ tag: item.tag, data: null })),
   ora: DEFAULT_ORA_LIST.map(item => ({ tag: item.tag, data: null })) };
 let fullAt = 0;
@@ -3617,7 +3677,8 @@ async function pollFull() {
     if (summary) costLedger = summary;
     const billedDoc = await fetchOpt(BILLED_SUMMARY);
     if (billedDoc) { billedData = billedDoc; billedNow = billedSummary(billedData); }
-    if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); }
+    if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); tourRows = certifiedRows.size; }
+    maybeShowTour();
   }
   const nAws = DEFAULT_AWS_LIST.length;
   const [gcp, local, orch, ...rest] = await Promise.all([

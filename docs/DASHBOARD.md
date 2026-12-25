@@ -199,9 +199,15 @@ Sizes come from `docs/SMOKE_TESTS.md` where it has them: about 150,000 nodes a s
 ## Intro page
 
 The intro (`docs/intro.html`) is a seven-step visual tour for someone new to the project.\
-It explains the question, the grid, why a plain sweep is too expensive, the exclusions that cut it down, and where the search stands.\
-The header's `Intro ↗` link opens it.
+It explains the question, the grid, why a plain sweep is too expensive, the exclusions that cut it down, and where the search stands.
 
+The pulsing `▶ Take the tutorial` button in the header opens it.\
+The explorer has no header tab; the heat-map box links to it.
+
+* **Callout:** a box under the nodes list offers the tutorial on a first visit, or when the search has moved on.\
+  It shows when the page has more certified rows than at the last mark, or when `TOUR_REV` was raised.\
+  The mark is kept in the browser (`pisotTourSeenV1`), set by the button, `Start the tutorial` or `Not now`.\
+  `?tour` forces the callout and `?notour` hides it.
 * **Steps:** `Why Pisot?`, `The question`, `The grid`, `The sweep`, `AI at work`, `The detail` and `Where we are`.\
   A step can be linked, such as `intro.html#4`.
 * **Grid:** drawn the way the exclusion explorer draws it, from the same data (`docs/exclusion_library.json`).\
@@ -241,6 +247,7 @@ The header's `Intro ↗` link opens it.
 ## Checks
 
 * **Intro page:** `python3 analysis/test_exclusion_library.py` (class `IntroPage`).
+* **Tutorial callout:** `python3 analysis/test_dashboard_tour.py` (also run by `make test-scripts`).
 * **Simulator:** `python3 analysis/test_dashboard_sim.py` (also run by `make test-scripts`).\
   It checks the cells and feed keys against `watch_status.py`, draws all nine kinds of run with and without a failure through the real page, and checks that the switch starts off, greys the controls out and gives no feed until it is on.
 * **Safety rule:** `python3 analysis/test_dashboard_hidden.py` (also run by `make test-scripts`).

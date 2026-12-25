@@ -58,7 +58,7 @@
   .muted { color:var(--muted); }
 
   .controls { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; margin-bottom:10px; font-size:13px; }
-  #controls.fixed { height:124px; }
+  #controls.fixed { min-height:124px; }
   .goalbox { background:var(--card2); border:1px solid var(--border); border-radius:10px; padding:8px 14px 6px; height:116px; display:flex; flex-direction:column; justify-content:space-between; }
   .goalstats { display:flex; flex-wrap:wrap; gap:4px 26px; align-items:flex-start; }
   .goalstats div { display:flex; flex-direction:column; }
@@ -123,14 +123,15 @@
   .mbox { background:var(--card2); border:1px solid var(--border2); border-left:5px solid var(--mc,var(--accent)); border-radius:10px; padding:6px 14px 8px; margin-bottom:7px; }
   .mtop { display:flex; flex-wrap:wrap; gap:6px 22px; align-items:center; justify-content:space-between; }
   .mbot { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:flex-end; justify-content:space-between; border-top:1px solid var(--border); margin-top:6px; padding-top:6px; }
-  .mbtns { display:flex; gap:8px; }
+  .mbtns { display:flex; gap:6px; flex:none; }
+  .mbtns .btn { padding:4px 11px; }
   .mcount { display:flex; flex-direction:column; }
   .mcount b { font-size:20px; font-variant-numeric:tabular-nums; color:var(--green); line-height:1.15; }
   .mcount small, .mdexcap { font-size:11px; color:var(--muted); }
   .mdexwrap { display:flex; flex-direction:column; gap:3px; }
   .mdex { display:flex; flex-wrap:wrap; gap:6px; }
   .dexc { font-size:12px; font-weight:650; padding:2px 10px; border-radius:7px; border:1px dashed var(--border2); color:#4d5d85; white-space:nowrap; letter-spacing:.04em; }
-  .dexc.spare { opacity:.45; padding:2px 12px; }
+  .dexc.spare { opacity:.45; padding:2px 8px; }
   .dexc.got { border:1px solid transparent; background:var(--c); color:#06121f; letter-spacing:0; }
   .dexc.got small { font-weight:500; opacity:.75; margin-left:5px; }
   .dexc.fresh { animation:dexpop .7s ease-out; }
@@ -701,7 +702,7 @@ function montageMarkup() {
     '<div class="mbox" id="mBox"><div class="mtop"><div class="mcount"><b id="mN">0</b><small>squares closed without being searched</small></div>' +
     '<div class="mcap" id="mCap"></div></div>' +
     '<div class="mbot"><div class="mdexwrap"><div class="mdex" id="mDex"></div><div class="mdexcap" id="mDexCap"></div></div>' +
-    '<div class="mbtns"><button class="btn" id="mPrev" type="button" aria-label="Previous find" title="Previous find">◀</button><button class="btn primary" id="mPlay" type="button">❚❚ Pause</button><button class="btn" id="mFwd" type="button" aria-label="Next find" title="Next find">▶</button><button class="btn" id="mSkip" type="button">Skip to the end</button></div></div></div>';
+    '<div class="mbtns"><button class="btn" id="mPrev" type="button" aria-label="Previous find" title="Previous find">◀</button><button class="btn primary" id="mPlay" type="button">❚❚ Pause</button><button class="btn" id="mFwd" type="button" aria-label="Next find" title="Next find">▶</button><button class="btn" id="mSkip" type="button">Skip to end</button></div></div></div>';
   state.seen = new Set();
   $('mPlay').onclick = montageToggle; $('mSkip').onclick = () => { stopAll(); setK(EVENTS.length); };
   $('mPrev').onclick = () => montageStep(-1); $('mFwd').onclick = () => montageStep(1);
