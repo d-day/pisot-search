@@ -19,7 +19,8 @@ rules apply unchanged):
                     has and a hash of their ids and payloads, written by
                     add_items AFTER the last item.  Until it exists and matches
                     the items present, claim and status raise ListIncomplete.
-  sk = lease/<id> may also hold e, the count of attempts that ended incomplete.
+  sk = lease/<id> may also hold fs, the set of attempt numbers that ended
+                    incomplete (its size is the failure count).
 
 State of an item, from its records:
   open     no lease record
@@ -34,16 +35,16 @@ Rules:
   * A renewal extends x only while o and a still match (and f is absent).
   * The result is the write-once done record (put_if_absent), carrying owner,
     attempt and `complete` (true).  finish(..., complete=False) writes no
-    result: it gives the lease back and counts a failure (e).  The lease is
+    result: it gives the lease back and counts a failure (fs).  The lease is
     sealed (f set) after a complete result so nobody claims it again.
     The done record is the truth; the seal only stops needless claims.  A seal
     that never landed is healed by the next claim, which finds the result.
   * Nothing here deletes anything (the node role may not delete).  A lease
     is given back by setting its expiry to 0.
   * Expiry is judged on the claimant's own wall clock plus a margin; the
-    owner's own "is my lease still good" timers use a monotonic clock.  A
-    second runner of an item can only duplicate work: the result is
-    write-once.
+    owner's own "is my lease still good" timers take the older age of the
+    monotonic and the wall clock.  A second runner of an item can only
+    duplicate work: the result is write-once.
 
 Errors are those of DynamoPieceStore: throttling is retried with jittered
 backoff and then raises S3Transient; an error that will not fix itself raises
@@ -159,9 +160,10 @@ class WorkList:
     skew_s    margin added to expiry before a lease may be taken over
     clock     seconds since the epoch (tests pass a fake); used for the expiry
               written to the table and for judging other owners' expiry
-    mono      monotonic seconds (tests pass a fake); used only for the owner's
-              own timers (due, trusted), so a step of the wall clock cannot
-              extend trust in a lease
+    mono      monotonic seconds (tests pass a fake); with the wall clock it
+              ages the owner's own timers (due, trusted): the older age wins,
+              so a step back of the wall clock cannot extend trust and a
+              suspend that stops the monotonic clock cannot hide the age
     """
 
     def __init__(self, store, list_id, owner, lease_s=DEFAULT_LEASE_S,
@@ -285,7 +287,8 @@ class WorkList:
     def _lease_row(it):
         return {'owner': it.get('o', {}).get('S'), 'attempt': _num(it.get('a'), 0),
                 'expires_ms': _num(it.get('x'), 0), 'nonce': it.get('n', {}).get('S'),
-                'sealed': 'f' in it, 'failures': _num(it.get('e'), 0)}
+                'sealed': 'f' in it,
+                'failures': len((it.get('fs') or {}).get('NS') or [])}
 
     def _get_lease_row(self, item_id):
         pk, sk = self._key('lease', item_id)
@@ -504,12 +507,15 @@ class WorkList:
     def release(self, lease, failed=False):
         """Give the item back now (expiry 0), e.g. on a clean stop.  Only if
         still the owner with the same attempt.  True if released.  failed=True
-        also adds 1 to the item's failure count `e`, which is kept apart from
-        the attempt number (the attempt grows at every claim, failed or not)."""
+        also records this attempt number in the set `fs` of failed attempts;
+        the failure count is the size of that set.  It is kept apart from the
+        attempt number (which grows at every claim, failed or not), and adding
+        the same attempt twice changes nothing, so a resend after a lost reply
+        cannot count one failure twice."""
         if failed:
-            ok = self._lease_update(lease, 'SET #x = :x, #e = if_not_exists(#e, :z) + :one',
-                                    {':x': {'N': '0'}, ':z': {'N': '0'}, ':one': {'N': '1'}},
-                                    {'#e': 'e'})
+            ok = self._lease_update(lease, 'SET #x = :x ADD #fs :s',
+                                    {':x': {'N': '0'}, ':s': {'NS': [str(lease.attempt)]}},
+                                    {'#fs': 'fs'})
         else:
             ok = self._lease_update(lease, 'SET #x = :x', {':x': {'N': '0'}})
         if ok:
@@ -519,18 +525,28 @@ class WorkList:
         lease.lost = True
         return False
 
+    def _age_ms(self, lease):
+        """Age of the last confirmed renewal, the larger of what the monotonic
+        clock and the wall clock say.  The monotonic clock cannot be set back
+        by an NTP step, but it may stand still while a virtual machine is
+        suspended; the wall clock jumps over a suspend.  Either one saying
+        "old" is enough, so a step back never extends trust and a suspend
+        never hides the age.  A step forward makes the owner stop early, which
+        only costs a little work."""
+        return max((self.mono() - lease.confirmed_mono) * 1000,
+                   self.now_ms() - lease.confirmed_ms)
+
     def due(self, lease):
         """True when a renewal is due (a third of the lease has passed since
-        the last confirmed one)."""
-        return (self.mono() - lease.confirmed_mono) * 1000 >= self.lease_ms / 3
+        the last confirmed one, by either clock)."""
+        return self._age_ms(lease) >= self.lease_ms / 3
 
     def trusted(self, lease):
         """False once the last confirmed renewal is older than two thirds of
-        the lease, or the lease is known lost: stop working then, because
-        another node may take the item soon (as s3_queue.py does).  Measured
-        on the monotonic clock: a step of the wall clock changes nothing."""
-        return (not lease.lost
-                and (self.mono() - lease.confirmed_mono) * 1000 < self.lease_ms * 2 / 3)
+        the lease by either clock (see _age_ms), or the lease is known lost:
+        stop working then, because another node may take the item soon (as
+        s3_queue.py does)."""
+        return not lease.lost and self._age_ms(lease) < self.lease_ms * 2 / 3
 
     # ---- finish ------------------------------------------------------------
     def finish(self, lease, result, program=None, *, complete):

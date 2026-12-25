@@ -91,7 +91,7 @@ The sort key `sk` and the attributes are:
   * `x` (number): expiry, in milliseconds since 1970
   * `n` (string): a random nonce, used to recognise our own claim when a reply is lost
   * `f` (number): the seal, present once the item has a result
-  * `e` (number): failure count, present after the first incomplete attempt
+  * `fs` (number set): the attempt numbers that ended incomplete; its size is the failure count
 * `sk = done/<id>`: the result, write-once.
   * binary attribute `b` = the result record as JSON (see "Results and what an audit can see")
   * written by `put_if_absent`
@@ -142,7 +142,7 @@ add_items          claim                  finish
    With `complete=True`, `finish` writes `done/<id>` with `put_if_absent`: `'written'` for the first, `'exists'` for any later one.\
    It then sets the seal `f` on the lease, so nobody claims the item again.
 
-   With `complete=False` it writes no result, gives the lease back (expiry 0) and adds 1 to `e`; the item is open again and `'incomplete'` is returned.
+   With `complete=False` it writes no result, gives the lease back (expiry 0) and adds the attempt number to `fs`; the item is open again and `'incomplete'` is returned.
 5. **Takeover.**\
    A claim that finds an expired, unsealed lease takes it and raises the attempt.
 
@@ -205,11 +205,18 @@ A node with a clock off by minutes could waste a whole run this way.
 A worker could compare it with its own clock after every call, and stop claiming and renewing when they differ by more than about 30 seconds.\
 This would turn a bad clock into a loud stop (open question 9).
 
-**The owner's own timers use the monotonic clock.**\
-`due()` and `trusted()` read `time.monotonic` (a clock that only counts forward and ignores clock steps).\
+**The owner's own timers take the older of two ages.**\
+`due()` and `trusted()` measure the age of the last confirmed renewal on the monotonic clock (`time.monotonic`, which ignores clock steps) and on the wall clock, and use the larger.
+
 The expiry written to the table stays wall time, since other nodes must compare it.
 
-So an NTP step cannot make an owner trust a lease longer than it should, and the test `MonotonicTimers` shows a step of 100,000 seconds changing no decision.
+A step back of the wall clock cannot extend trust, because the monotonic age still counts.\
+A suspended virtual machine can stop the monotonic clock, but the wall clock jumps over the suspend, so the owner sees the age and stops.
+
+A step forward of the wall clock makes the owner stop early, which costs a little work and nothing else.
+
+The monotonic clock is not guaranteed to count through a suspend, so it is not the only one used.\
+The tests `MonotonicTimers` cover a step back, a step forward and a suspend.
 
 ### When two nodes both think they own an item
 
@@ -232,7 +239,7 @@ The rules then are:
 The attempt number grows at every claim, including after a clean `release` or a stop, so it cannot tell a crashing item from a busy fleet.\
 A cap on attempts would fail items that never crashed.
 
-So the attempt stays only a fencing token, and failures are counted apart in `e`, by `finish(complete=False)` and `release(failed=True)`.\
+So the attempt stays only a fencing token, and failures are counted apart in the set `fs`, by `finish(complete=False)` and `release(failed=True)`.\
 A crash that never reaches `finish` is not counted; only the runner knows an exit status.
 
 ## Results and what an audit can see
@@ -337,7 +344,10 @@ The average is small; the bursts are not.
 
   It now looks again after 3 lost claims in a row: 244 to 316 lost claims over 30 runs, about 370 to 410 write units in the burst including the 96 wins, 15 to 16 seconds of the whole table.
 
-  The burst also reads 170 to 195 read units, 7 to 8 seconds of the table's reads.\
+  The burst also reads about 165 to 195 read units, 7 to 8 seconds of the table's reads, if the 160 workers share one `WorkList` per node.
+
+  If every worker has its own `WorkList`, each one reads the manifest and the item list once, and the burst reads about 640 to 670 read units, 26 seconds of the table's reads (also simulated on the fake).
+
   The test `Burst` fails if lost claims reach 600.
 * **End, if all 96 results land within a minute:** 96 × 21 = 2,016 write units, 81 seconds of the whole table in 60 seconds.
 
@@ -379,11 +389,12 @@ It matters because each row says what it costs and who has to act.
 | seal write fails, transient | result stands, next claim heals | 1 attempt number used |
 | seal write refused | `DynamoPermanent` raised | result is written; fix access |
 | `add_items` dies midway | no manifest: claim and status refuse | run `add_items` again |
-| list has extra or changed items | `ListComplete` or `ListIncomplete` | nothing written or claimed |
+| list has extra or changed items | `ListComplete` or `ListIncomplete` | nothing wrong is claimed |
+| two nodes add different lists | list id becomes unusable | new list id needed |
 | result over 400 KB | `ItemTooLarge`, nothing written | caller uses a pointer |
 | payload over 4 KB | `PayloadTooLarge`, nothing written | none |
 | access denied, no table | `DynamoPermanent` at once | job fails loudly |
-| item that always fails | failure count `e` grows | no cap built (question 2) |
+| item that always fails | failure count grows | no cap built (question 2) |
 
 "Access denied" is raised, never read as "everything is held", the mistake `S3WorkQueue.verify_access` guards against.
 
@@ -393,13 +404,20 @@ This section describes, without building, how a program job would use the list.\
 It matters because the library alone changes nothing; the runner has to drive it.
 
 * **An `--items` file:** one JSON line per item, `{"id": ..., "payload": {...}}`, committed in the `runs/<id>` branch beside the program.\
-  `job.py start` would read it and pass the list id (the job id) to the nodes.
+  `job.py start` would read it and pass the list id (the job id) to the nodes.\
+  `job.py start` must be the only one that calls `add_items`.
+
+  Two nodes adding different item sets to one list id can leave it unusable: if node B writes a manifest for 95 items while node A is writing its 96th, A gets `ListComplete`, and every node gets `ListIncomplete` from then on.
+
+  Nothing wrong is ever claimed, but nodes cannot delete, so the list id is lost and a new one is needed.
+
 * **The job spec** would gain the items file, the lease length and a "shared" setting.\
   Today program jobs are `"shared": false`; whether `cluster/jobs.py` can accept a shared program job was not checked.
 * **The claim loop** would sit in the runner, not in the program:
   * at job start, call `add_items` with the whole list (safe to repeat on every node)
   * ask `claim_next()` for an item
   * write its payload to a file and run the program with `{item}` and `{item_out}` in the command
+
   * renew the lease from a runner thread while the program process is alive
   * when the program ends, call `finish` with `complete=True` or `complete=False` (see below)
   * stop when `claim_next()` returns nothing and `counts()` shows nothing is leased
@@ -433,6 +451,9 @@ They matter because the library cannot see the program, only what the runner tel
   The runner reads `failures` from `status()` and waits longer as it grows.
 * **Renew from the runner,** whenever `due()` says so, and stop the program when `trusted()` is false or `renew` returns `False`.
 * **Release every held lease on a stop,** with `release(lease)`.
+* **Use one `WorkList` per node,** shared by all its workers.\
+  Each object reads the manifest and the item list once to check them.\
+  With one per worker, the 160-worker start burst reads about 640 to 670 read units instead of about 165 to 195 (simulated on the fake).
 * **Handle `ListIncomplete`:** wait and ask again for a short while (another node may still be adding the list), then fail loudly.
 
 ## What carries over, and what is new
@@ -477,7 +498,7 @@ It matters because each omission is a place where the real job needs something e
 * **No S3 data files.**\
   Results are small inline records; a pointer is described, not built.
 * **No cap on failures and no priorities.**\
-  The failure count `e` is kept, but nothing acts on it.
+  The failure count is kept (the set `fs`), but nothing acts on it.
 * **No heartbeat thread, no clock-skew check, no job-runner change, no new job type.**
 * **No cleanup.**\
   Items stay; cleanup is by namespace, by someone with delete rights.
@@ -489,7 +510,7 @@ It matters because the numbers above would otherwise read as facts.
 
 Measured by this work (on the fake, not on the real table):
 
-* The library passes the offline tests in `cluster/test_work_list.py` on an in-memory fake, and each of 37 deliberate breakages of `cluster/work_list.py` makes at least one test fail.
+* The library passes the offline tests in `cluster/test_work_list.py` on an in-memory fake, and each of 40 deliberate breakages of `cluster/work_list.py` makes at least one test fail.
 * The fake's own unit counts match the table in "Cost of one item" for small records.
 * The start burst figures in "A worked example" come from a simulation on the fake with 160 threads.
 
@@ -512,7 +533,7 @@ Each question has my recommendation first.
    Recommended: yes for the first run; they are constructor arguments.
 2. **Cap on failures for an item that always fails?**\
    The attempt number cannot be the cap, because it also grows when a worker is merely stopped.\
-   The library now counts failures apart (`failures`, the `e` attribute); the cap is not built.\
+   The library now counts failures apart (`failures`, the set `fs`); the cap is not built.\
    Recommended: a cap of 5 failures, after which `status()` would show the item as `failed`.
 3. **Who writes the list?**\
    Recommended: `job.py start` from the committed `--items` file.

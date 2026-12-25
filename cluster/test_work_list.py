@@ -157,16 +157,32 @@ class Expr:
 
     # update: SET a = expr, b = expr
     def update(self, item):
-        self.eat('set')
-        sets = {}
-        while True:
-            attr = self.name(self.eat())
-            self.eat('=')
-            sets[attr] = self.arith(item)
-            if self.peek() == ',':
-                self.eat()
-                continue
-            break
+        """SET a = expr, ... and ADD a :numberset, ... clauses, in any order.
+        ADD works on number sets only (union), the one form work_list.py uses."""
+        sets, seen = {}, set()
+        while self.peek() is not None:
+            clause = self.eat().lower()
+            if clause not in ('set', 'add') or clause in seen:
+                raise Invalid(f'unsupported or repeated update clause {clause!r}')
+            seen.add(clause)
+            while True:
+                attr = self.name(self.eat())
+                if clause == 'set':
+                    self.eat('=')
+                    sets[attr] = self.arith(item)
+                else:
+                    val = self.operand(item)
+                    if val is None or list(val) != ['NS']:
+                        raise Invalid('ADD is supported for number sets only')
+                    have = (item or {}).get(attr)
+                    if have is not None and list(have) != ['NS']:
+                        raise Invalid('ADD to a non-set attribute')
+                    merged = set((have or {'NS': []})['NS']) | set(val['NS'])
+                    sets[attr] = {'NS': sorted(merged, key=int)}
+                if self.peek() == ',':
+                    self.eat()
+                    continue
+                break
         self.done()
         return sets
 
@@ -452,6 +468,17 @@ class Evaluator(unittest.TestCase):
         sets = apply_update('SET #a = if_not_exists(#a, :z) + :one', None, {'#a': 'a'},
                             {':z': {'N': '0'}, ':one': {'N': '1'}})
         self.assertEqual(sets, {'a': {'N': '1'}})
+
+    def test_add_unions_a_number_set(self):
+        names, vals = {'#x': 'x', '#fs': 'fs'}, {':x': {'N': '0'}, ':s': {'NS': ['3']}}
+        sets = apply_update('SET #x = :x ADD #fs :s', {'fs': {'NS': ['1', '3']}}, names, vals)
+        self.assertEqual(sets, {'x': {'N': '0'}, 'fs': {'NS': ['1', '3']}})   # 3 was there
+        sets = apply_update('SET #x = :x ADD #fs :s', None, names, vals)
+        self.assertEqual(sets['fs'], {'NS': ['3']})
+        with self.assertRaises(Invalid):
+            apply_update('ADD #fs :s', {'fs': {'N': '1'}}, {'#fs': 'fs'}, {':s': {'NS': ['3']}})
+        with self.assertRaises(Invalid):
+            apply_update('SET #x = :x SET #x = :x', None, {'#x': 'x'}, {':x': {'N': '1'}})
 
     def test_refuses_what_it_does_not_know(self):
         for bad in ('#a <> :v', 'contains(#a, :v)', 'size(#a) > :v', 'a = :v', '#a = :v AND'):
@@ -1224,6 +1251,23 @@ class Manifest(unittest.TestCase):
         self.assertEqual(len(f.puts), n)                         # refused before writing anything
         self.assertNotIn((PK, 'manifest/list'), f.rows)
 
+    def test_crash_after_every_item_and_before_the_manifest_is_healed(self):
+        w, f, _ = make()
+        items = {f'i{k}': {'k': k} for k in range(4)}
+        f.put_script = [None] * 4 + ['denied']                   # all items land, the manifest does not
+        with self.assertRaises(DynamoPermanent):
+            w.add_items(items)
+        self.assertEqual(len([k for k in f.rows if k[1].startswith('item/')]), 4)
+        self.assertNotIn((PK, 'manifest/list'), f.rows)
+        v = other(w, 'n2/w1')
+        with self.assertRaises(ListIncomplete):
+            v.claim_next()
+        # nothing new to write, yet the manifest must follow
+        self.assertEqual(v.add_items(items), {'written': 0, 'same': 4})
+        self.assertIn((PK, 'manifest/list'), f.rows)
+        self.assertEqual(v.counters['manifests_written'], 1)
+        self.assertIsNotNone(other(w, 'n3/w1').claim_next())
+
     def test_empty_list_is_refused(self):
         w, f, _ = make()
         with self.assertRaises(ValueError):
@@ -1336,14 +1380,14 @@ class Incomplete(unittest.TestCase):
         self.assertEqual(w.finish(lease, {'part': 1}, complete=False), 'incomplete')
         self.assertFalse([k for k in f.rows if k[1].startswith('done/')])
         row = f.lease(PK, 'i000')
-        self.assertEqual((row['x'], row['e']), ('0', '1'))
+        self.assertEqual((row['x'], row['fs']), ('0', ['1']))
         self.assertNotIn('f', row)                                # not sealed
         self.assertEqual(w.status()['i000'].state, 'expired')     # claimable at once
         self.assertEqual(w.status()['i000'].failures, 1)
         again = w2.claim('i000')
         self.assertEqual(again.attempt, 2)                        # the attempt number still counts claims
         self.assertEqual(w2.finish(again, {'part': 2}, complete=False), 'incomplete')
-        self.assertEqual(f.lease(PK, 'i000')['e'], '2')           # the failure count is its own
+        self.assertEqual(f.lease(PK, 'i000')['fs'], ['1', '2'])  # the failure count is its own
         third = w.claim('i000')
         self.assertEqual(w.finish(third, {'all': 1}, complete=True), 'written')
         self.assertEqual(w.status()['i000'].state, 'done')
@@ -1355,11 +1399,25 @@ class Incomplete(unittest.TestCase):
         self.assertTrue(rep['rows'][0]['complete'])
         self.assertTrue(w.read_result('i000')['complete'])
 
+    def test_a_lost_reply_does_not_count_a_failure_twice(self):
+        w, f, _ = make(1)
+        lease = w.claim('i000')
+        f.update_script = ['lost']                        # the write landed, the reply did not
+        self.assertEqual(w.finish(lease, 'x', complete=False), 'incomplete')
+        self.assertEqual(len(f.updates), 3)               # the claim, the update, its resend
+        self.assertEqual(f.lease(PK, 'i000')['fs'], ['1'])
+        self.assertEqual(w.status()['i000'].failures, 1)
+        self.assertFalse(lease.lost)
+        again = w.claim('i000')
+        f.update_script = ['lost', 'lost']
+        w.finish(again, 'x', complete=False)
+        self.assertEqual(w.status()['i000'].failures, 2)  # one more attempt, one more failure
+
     def test_releasing_without_failure_does_not_count_one(self):
         w, f, _ = make(1)
         lease = w.claim('i000')
         w.release(lease)
-        self.assertNotIn('e', f.lease(PK, 'i000'))
+        self.assertNotIn('fs', f.lease(PK, 'i000'))
         self.assertEqual(w.status()['i000'].failures, 0)
 
     def test_a_stale_incomplete_finish_does_not_disturb_the_new_owner(self):
@@ -1371,7 +1429,7 @@ class Incomplete(unittest.TestCase):
         self.assertEqual(w.finish(stale, 'x', complete=False), 'incomplete')
         row = f.lease(PK, 'i000')
         self.assertEqual((row['o'], row['a'], row['x']), ('n2/w1', '2', str(fresh.expires_ms)))
-        self.assertNotIn('e', row)
+        self.assertNotIn('fs', row)
         self.assertTrue(w2.renew(fresh))
 
     def test_audit_counts_missing_and_not_complete_results_as_gaps(self):
@@ -1437,13 +1495,10 @@ class SdkRetry(unittest.TestCase):
 
 
 class MonotonicTimers(unittest.TestCase):
-    def test_a_wall_clock_step_changes_no_decision_of_the_owner(self):
+    def test_a_step_back_of_the_wall_clock_changes_no_decision_of_the_owner(self):
         w, f, clock = make(1)
         lease = w.claim('i000')
-        clock.jump_wall(100_000)                          # NTP steps forward
-        self.assertFalse(w.due(lease))
-        self.assertTrue(w.trusted(lease))
-        clock.jump_wall(-300_000)                         # and back
+        clock.jump_wall(-300_000)                         # NTP steps back
         self.assertFalse(w.due(lease))
         self.assertTrue(w.trusted(lease))
         clock.t += 301                                    # real time passes
@@ -1451,6 +1506,21 @@ class MonotonicTimers(unittest.TestCase):
         self.assertTrue(w.trusted(lease))
         clock.t += 300
         self.assertFalse(w.trusted(lease))
+
+    def test_wall_clock_says_too_old_while_monotonic_says_fine(self):
+        """A suspended virtual machine: the monotonic clock stood still, the
+        wall clock did not.  The owner must not go on trusting the lease."""
+        w, f, clock = make(1)
+        lease = w.claim('i000')
+        clock.jump_wall(100)                              # wall: 100 s, monotonic: 0 s
+        self.assertTrue(w.trusted(lease))
+        self.assertFalse(w.due(lease))
+        clock.jump_wall(1000)                             # wall: 1,100 s, monotonic: 0 s
+        self.assertEqual(clock.mono(), 1_000_000.0)       # monotonic really did not move
+        self.assertFalse(w.trusted(lease))
+        self.assertTrue(w.due(lease))
+        self.assertTrue(w.renew(lease))                   # a confirmed renewal restores trust
+        self.assertTrue(w.trusted(lease))
 
     def test_a_step_back_cannot_extend_trust(self):
         w, f, clock = make(1)
