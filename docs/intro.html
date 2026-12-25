@@ -123,8 +123,6 @@
   .rootsbox .rcap { font-size:13px; color:#cdd7ec; margin-top:6px; min-height:40px; }
   .rootsbox .rleg { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:11.5px; color:var(--muted); margin-top:4px; }
   .rootsbox .rleg i { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; vertical-align:0; }
-  .vbar { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; font-size:12px; color:var(--muted); background:rgba(251,191,36,.07);
-          border:1px dashed rgba(251,191,36,.5); border-radius:10px; padding:6px 10px; margin-bottom:12px; }
   .ladder-note { font-size:12.5px; color:var(--muted); margin-top:6px; }
   .seg { display:inline-flex; border:1px solid var(--border2); border-radius:8px; overflow:hidden; }
   .seg button { background:var(--card2); color:var(--text); border:0; border-right:1px solid var(--border2); padding:5px 11px; font:inherit; font-size:12.5px; cursor:pointer; }
@@ -191,8 +189,6 @@
 
     <div class="viz">
       <div class="panel" id="pLadder" hidden>
-        <div class="vbar" id="vbar"></div>
-        <div class="story" id="ladderText"></div>
         <div id="rootsRight"></div>
         <svg id="ladder" viewBox="0 0 700 215" role="img" aria-label="A degree line from 0 to 40: no negative-trace Pisot numbers below 16, the trace minus 1 minimum at 16, the open range 16 to 37 for trace minus 2, and the known example at 38"></svg>
         <p class="ladder-note" id="ladderNote"></p>
@@ -475,17 +471,6 @@ function animateLadder() {
     star.style.transition = 'opacity .8s ease 2s'; star.style.opacity = '1';
   }));
 }
-function drawVBar() {
-  $('vbar').innerHTML = `<b>Design choice for this step:</b><span class="seg" role="group" aria-label="Layout">` +
-    `<button type="button" data-v="a" aria-pressed="${state.v === 'a'}">A · picture on the left</button>` +
-    `<button type="button" data-v="b" aria-pressed="${state.v === 'b'}">B · words on the left</button></span>`;
-  $('vbar').querySelectorAll('button').forEach(b => b.onclick = () => {
-    state.v = b.dataset.v;
-    try { const u = new URL(location.href); u.searchParams.set('v', state.v); history.replaceState(null, '', u); } catch (e) { /* file: */ }
-    go(0, true);
-  });
-}
-
 // ---- step 3: the sweep ----
 function sweepPlan() {
   const rows = []; let at = 0, cum = 0;
@@ -764,16 +749,12 @@ async function loadCert() {
 }
 
 // ---- the steps ----
-const state = { step: 0, k: 0, fleet: 1, cert: null, certTried: false, sweep: null, v: 'a', rootsK: 2 };
+const state = { step: 0, k: 0, fleet: 1, cert: null, certTried: false, sweep: null, rootsK: 2 };
 const P = (...s) => s.map(x => `<p>${x}</p>`).join('');
 const STEPS = [
   { name: 'The question', panel: 'pLadder',
-    text: () => `<div class="kicker">Step 1 of 6</div>` + (state.v === 'a' ? '<div id="rootsLeft"></div>' : introText()),
-    enter() {
-      drawVBar(); drawLadder(); animateLadder();
-      if (state.v === 'a') { drawRoots($('rootsLeft')); $('ladderText').innerHTML = introText(); $('rootsRight').innerHTML = ''; }
-      else { drawRoots($('rootsRight')); $('ladderText').innerHTML = ''; }
-    } },
+    text: () => `<div class="kicker">Step 1 of 6</div>` + introText(),
+    enter() { drawRoots($('rootsRight')); drawLadder(); animateLadder(); } },
   { name: 'The grid', panel: 'pGrid',
     text: () => `<div class="kicker">Step 2 of 6</div><h2>Turn the question into a grid</h2>` +
       P('Every candidate polynomial of degree 37 or less belongs to exactly one square of this grid. Show that every square holds nothing new, and degree 38 is the smallest.') +
@@ -835,9 +816,8 @@ function go(i, fromHash) {
 
 const INIT = (() => {
   const q = new URLSearchParams(location.search);
-  return { end: q.has('end'), k: q.has('k') ? Math.max(0, Math.min(EVENTS.length, +q.get('k') || 0)) : null, v: q.get('v') === 'b' ? 'b' : 'a' };
+  return { end: q.has('end'), k: q.has('k') ? Math.max(0, Math.min(EVENTS.length, +q.get('k') || 0)) : null };
 })();
-state.v = INIT.v;
 $('pills').innerHTML = STEPS.map((s, i) => `<li><button type="button" class="pill" data-i="${i}"><b>${i + 1}</b><span>${s.name}</span></button></li>`).join('');
 $('pills').addEventListener('click', e => { const b = e.target.closest('.pill'); if (b) go(+b.dataset.i); });
 $('back').onclick = () => go(state.step - 1);

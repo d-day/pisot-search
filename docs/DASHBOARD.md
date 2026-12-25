@@ -215,8 +215,7 @@ The header's `Intro ↗` link opens it.
   Step 6 is the real one.
 * **Savings:** only two exclusions have a documented time or money figure (the root caps and the root-coordinate proposal).\
   The other cards say that no saving was measured.
-* **Query:** `?end` jumps the sweep to its end, `?k=7` starts the step 4 montage at exclusion 7, and `?v=a` or `?v=b` picks the step 1 layout.\
-  The A/B switch on step 1 is temporary and goes once a layout is chosen.
+* **Query:** `?end` jumps the sweep to its end, `?k=7` starts the step 4 montage at exclusion 7.
 * **Built by:** `python3 analysis/exclusion_library/build_library.py`, with the explorer.\
   `--check` fails when a source changed and the page was not rebuilt.
 
