@@ -627,6 +627,22 @@ class PythonEngine(Fixture):
         self.assertEqual(rc, 3, out)
         self.assertIn('is not the pinned certify2.py', out)
 
+    def test_a_python_run_that_checks_nothing_is_incomplete_never_passed(self):
+        for more in (('--sample', '0'), ('--only', 'B1')):
+            rc, out = self.go('--engine', 'python', *more)
+            rep = get(os.path.join(self.out, 'claims_report.json'))
+            self.assertEqual((rc, rep['verdict']), (4, 'INCOMPLETE'), '%s: %s' % (more, out))
+            self.assertIn('nothing was checked', out)
+            self.assertEqual(rep['totals']['claims'], 0)
+
+    def test_a_t_with_no_claim_checked_is_incomplete_never_passed(self):
+        """--t 14 next to --t 15, with results and windows of t=15 only: t=14 has nothing and must not ride on t=15's check."""
+        rc, out = self.go('--t', '14')
+        rep = get(os.path.join(self.out, 'claims_report.json'))
+        self.assertNotEqual(rep['verdict'], 'PASSED', out)
+        self.assertNotEqual(rc, 0, out)
+        self.assertNotIn('CLAIMS PASSED', out)
+
     def test_choose(self):
         cl = [dict(case=c, L=l, mask=m) for c in ('A0', 'B1') for l in (2, 3) for m in range(8)]
         self.assertEqual(len(claims.choose(cl, None, 1, 'A0:3')), 8)

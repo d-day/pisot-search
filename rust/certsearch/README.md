@@ -666,25 +666,34 @@ How the end reads:
 | Verdict | When | Exit status |
 |---|---|---|
 | PASSED | every claim checked and covered, no certificate failed, every mask finished | 0 |
-| INCOMPLETE | nothing wrong, but masks not finished, level-2 cells without the root results `collect_l2.py` needs, or only a subset checked | 4 |
+| INCOMPLETE | nothing wrong, but masks not finished, level-2 cells without the root results `collect_l2.py` needs, only a subset checked, or a `t` asked for with no claim checked | 4 |
 | FAILED | anything wrong, including an unexpected error | 3 |
 | stopped | `job.py stop` (SIGTERM) | 75 |
 
 The verdict line says how many claims were built from how many result files, and how many were checked and uncovered.\
+A run says PASSED only if every `--t` asked for had at least one claim checked.\
+`--engine python` with `--sample 0`, or with an `--only` that matches no claim, checks nothing and is INCOMPLETE.\
 It never says a window is closed.
 
 Named lines in the report, to look at whatever the verdict:
 
-- `WATCH`: t=14 A0 L=7 A_1=46, which stage 1a excluded with one certificate per class in 0.0 s.
+- `WATCH`: t=14 A0 L=7 A_1=46, which stage 1a excluded with one certificate per class in 0.0 s; it appears only when `--t 14` is given.
 - `FIRST SOURCE WINS`: with `--first-wins`, files whose copy in a later source had other content and was left out.\
   Only the clashing names take the first source's copy; files of other names from later sources are still merged, so a claim can rest on files of both sources (the checker checks each claim against all certificates of its cell).
   The first source's copy may exclude less than the one left out.
+- `WINDOWS FROM SHARDS ONLY`: the windows were built from the shard files of the listed sources.\
+  A source that is not listed does not show as `NOT FINISHED`: its A_1 are simply not in the windows, and the claims made stay true.\
+  Give `--windows FILE`, the file the shards were cut from (for stage 1b, `full_windows.py 15 W.json 6`), to see an unlisted source's A_1 as not finished.
 - `THIN EXCLUSIONS`: root jobs with at most one certificate per excluded A_1.
 - `CLAIM WITHOUT CERTIFICATE FILE`: a claimed A_1 whose excluding result files wrote no certificate.\
+  The report counts (A_1, class) pairs, not claims.\
   The checker covers it only if its patterns are empty.
 - `LEVEL-2 CELL WITHOUT ROOT RESULTS`: `collect_l2.py` learns from root results which classes survive level 1.\
   Without them it builds no level-2 claim.\
   The stage 1a sources hold no root results for its level-2 cells (L=2 to 5), so those need the t=14 root search as another source.
+
+The job harness treats any exit other than 0 and 75 as a crash and tries the job again, up to 3 runs in a row (`docs/JOBS.md`).\
+After a FAILED or INCOMPLETE verdict, stop the job with `job.py stop` so the check is not run again.
 
 Tests: `python3 -m unittest analysis.test_certsearch_claims` (stand-in certcheck-fast and `aws`; the real `collect.py`, `collect_l2.py` and `clean_partial.py`; two tests read the stage 1a and 1b result files in `~/s1a_small` and `~/s1b_small` when they exist).
 

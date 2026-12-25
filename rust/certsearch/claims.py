@@ -888,6 +888,8 @@ def run(a, out):
         windows = read_json(windows_path)
     else:
         windows = windows_from_shards(shards, a.t)
+        report['notes'].append('WINDOWS FROM SHARDS ONLY: the windows come from the shard files of the %d sources listed; an A_1 of a source that '
+                               'is not listed does not show as NOT FINISHED. Give --windows FILE (the file the shards were cut from) to see it' % len(shards))
         windows_path = os.path.join(data, 'windows.json')
         write_json(windows_path, windows)
     os.makedirs(os.path.join(out, 'claims'), exist_ok=True)
@@ -937,7 +939,7 @@ def run(a, out):
         lines = cross_check(d, claims[t], results[t])
         pt['cross_check'] = lines
         if lines:
-            report['notes'].append('%d claimed (A_1, class) of t=%d have no result file with a certificate file that excludes them '
+            report['notes'].append('%d claimed (A_1, class) pairs of t=%d have no result file with a certificate file that excludes them '
                                    '(CLAIM WITHOUT ...; first: %s). Such an A_1 is covered only if the checker finds its patterns '
                                    'empty without a certificate; the check below decides, the list is in cross_check of '
                                    'claims_report.json' % (len(lines), t, lines[0]))
@@ -963,7 +965,8 @@ def run(a, out):
         else:
             pick = choose(claims[t], a.sample, a.seed, a.only)
             if not pick:
-                report['notes'].append('SUBSET t=%d: no claim matches --only %s' % (t, a.only))
+                report['incomplete'].append('SUBSET t=%d: none of the %d claims was chosen (--sample %s, --only %s); nothing was checked' % (
+                    t, len(claims[t]), a.sample, a.only))
                 continue
             facts, problems, root, l2 = check_python(d, pick, os.path.join(data, 'subset', 't%d' % t), max(1, a.workers))
             facts['subset'] = dict(chosen=len(pick), of=len(claims[t]), sample=a.sample, seed=a.seed, only=a.only)
@@ -989,6 +992,10 @@ def finish(a, out, report, feed, pin, check_bin, windows_path):
         for k in tot:
             tot[k] += int(c['facts'].get(k) or 0)
     report['totals'] = tot
+    if not report['problems'] and not report['incomplete']:
+        for t in a.t:        # a run says PASSED only if every t asked for had a claim checked
+            if str(t) not in (report.get('check') or {}):
+                report['incomplete'].append('NOT CHECKED t=%d: no claim of t=%d was checked, so this run says nothing about it' % (t, t))
     verdict = 'FAILED' if report['problems'] else 'INCOMPLETE' if report['incomplete'] else 'PASSED'
     report['verdict'] = verdict
     line = ('claims built from %d result files: %d; %d claims checked, %d uncovered; %d certificates checked, %d failed (engine %s)' % (
