@@ -1,8 +1,8 @@
-"""Checks for the dashboard's tutorial button and first-visit callout.
+"""Checks for the dashboard's tutorial button.
 
-The header holds one large, pulsing "Take the tutorial" button (the Exclusions tab is gone; the heat-map box still links
-to the explorer). A callout offers the tutorial on a first visit, and again when the tutorial was revised or more rows
-are certified than at the last visit.
+The header holds one small `Tutorial` button. It is bright and pulsing until the visitor has taken the tutorial, then
+goes quiet; it pulses again when the tutorial was revised or more rows are certified than at the last visit. There is no
+callout. The Exclusions tab is gone (the heat-map box still links to the explorer).
 
 Run: python3 analysis/test_dashboard_tour.py
 """
@@ -21,10 +21,12 @@ def test_static_wiring():
     assert 'exclusion_library.html' not in header, 'the Exclusions tab should be gone from the header'
     # the grid box still links to the explorer
     assert re.search(r'class="heat-hint" href="exclusion_library.html"', HTML)
-    # the callout and its buttons
-    for needle in ('id="tourCallout"', 'id="tcGo"', 'id="tcNo"', 'id="tcTitle"', 'id="tcBody"'):
-        assert needle in HTML, needle
-    assert re.search(r'#tourCallout|\.tour-callout', HTML)
+    # no callout any more
+    for needle in ('tourCallout', 'tour-callout', 'tcGo', 'tcNo', 'maybeShowTour'):
+        assert needle not in HTML, needle + ' should be gone'
+    # a calm look for a visitor who has taken it, and a short label so the orchestrator bar keeps its row
+    assert re.search(r'\.tour-btn\.calm \{[^}]*animation:none', HTML)
+    assert '>▶ Tutorial</a>' in HTML
     # it pulses, and stops pulsing for people who ask for less motion
     assert '@keyframes tourPulse' in HTML
     assert re.search(r'prefers-reduced-motion: reduce\) \{ \.tour-btn \{ animation:none', HTML)

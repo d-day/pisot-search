@@ -201,13 +201,16 @@ Sizes come from `docs/SMOKE_TESTS.md` where it has them: about 150,000 nodes a s
 The intro (`docs/intro.html`) is a seven-step visual tour for someone new to the project.\
 It explains the question, the grid, why a plain sweep is too expensive, the exclusions that cut it down, and where the search stands.
 
-The pulsing `▶ Take the tutorial` button in the header opens it.\
+The `▶ Tutorial` button in the header opens it.\
 The explorer has no header tab; the heat-map box links to it.
 
-* **Callout:** a box under the nodes list offers the tutorial on a first visit, or when the search has moved on.\
-  It shows when the page has more certified rows than at the last mark, or when `TOUR_REV` was raised.\
-  The mark is kept in the browser (`pisotTourSeenV1`), set by the button, `Start the tutorial` or `Not now`.\
-  `?tour` forces the callout and `?notour` hides it.
+* **Header button:** it pulses until the tutorial has been taken, then goes quiet (outlined, no pulse).\
+  It pulses again when the tutorial was revised (`TOUR_REV`) or more rows are certified than at the last visit.\
+  There is no pop-up; the button is the only prompt.
+* **Taken:** a click on the button, or the last step's `Open the dashboard` link (`dashboard.html?toured`).\
+  The note is kept in the browser (`pisotTourSeenV1`); the intro page keeps nothing itself.\
+  `?tour` forces the pulsing look and `?notour` the quiet one.
+* **Short label:** the button is kept small so the orchestrator bar stays on one line.
 * **Steps:** `Why Pisot?`, `The question`, `The grid`, `The sweep`, `AI at work`, `The detail` and `Where we are`.\
   A step can be linked, such as `intro.html#4`.
 * **Grid:** drawn the way the exclusion explorer draws it, from the same data (`docs/exclusion_library.json`).\
@@ -231,6 +234,8 @@ The explorer has no header tab; the heat-map box links to it.
 * **Stepping:** on step 5 the `◀` and `▶` buttons move one find at a time and pause the replay.
 * **Step 6:** the find that closes no grid square (the `L=1` column) is drawn as a column on the left of its mini-map.
 * **Next button:** on step 4 the first press starts the search; after that it moves on.
+* **Fixed buttons:** the stage has one minimum height, and `Back` and `Next` sit at the foot of the left column.\
+  They are in the same place on all seven steps; the last step adds `Open the dashboard →` beside `Start over`.
 * **Roots:** step 2 plots the roots of the trace −1 and trace −2 polynomials.\
   They are computed at build time from the recurrence in `docs/Pisot-family-conjecture.md` and checked against the recorded values.
 * **Numbers:** the cost figures are read at build time from `ETA_ROWS`, `ROOT_CAP_KEEP`, `etaSpeed` and `etaBurn` in `docs/dashboard.html`.\
@@ -247,7 +252,7 @@ The explorer has no header tab; the heat-map box links to it.
 ## Checks
 
 * **Intro page:** `python3 analysis/test_exclusion_library.py` (class `IntroPage`).
-* **Tutorial callout:** `python3 analysis/test_dashboard_tour.py` (also run by `make test-scripts`).
+* **Tutorial button:** `python3 analysis/test_dashboard_tour.py` (also run by `make test-scripts`).
 * **Simulator:** `python3 analysis/test_dashboard_sim.py` (also run by `make test-scripts`).\
   It checks the cells and feed keys against `watch_status.py`, draws all nine kinds of run with and without a failure through the real page, and checks that the switch starts off, greys the controls out and gives no feed until it is on.
 * **Safety rule:** `python3 analysis/test_dashboard_hidden.py` (also run by `make test-scripts`).
