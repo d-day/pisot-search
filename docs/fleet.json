@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "verified_on": "2026-12-24",
+  "verified_on": "2026-12-25",
   "verified_how": "Read-only listing of the three clouds from the laptop (oci compute instance list, aws ec2 describe-instances in three regions, gcloud compute instances list), plus the Always Free quota read with oci limits resource-availability get.",
   "plan": {
     "gcp": 1,
@@ -117,24 +117,24 @@
       "notes": "Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held."
     },
     {
-      "name": "oci-e3-ad1",
+      "name": "oci-e3-ad2",
       "group": "oracle-small",
       "provider": "oci",
       "cluster_file": null,
       "dashboard_tag": "ORA-E3",
-      "status_feed": "status_oci_e3_ad1.json",
-      "place": "us-ashburn-1, availability domain 1",
+      "status_feed": "status_oci_e3_ad2.json",
+      "place": "us-ashburn-1, availability domain 2",
       "shape": "VM.Standard.E3.Flex",
-      "ocpus": 4,
-      "vcpus": 8,
-      "memory_gb": null,
+      "ocpus": 5,
+      "vcpus": 10,
+      "memory_gb": 10,
       "spot": false,
       "disk_gb": 50,
-      "hourly_usd": null,
-      "hourly_basis": "not priced: the node does not exist",
-      "state": "absent",
-      "state_note": "Oracle answered out of host capacity in availability domain 1 on 2026-12-24. Other domains were not tried.",
-      "notes": "The third node of the small group. Until it exists, the small group has two nodes, not three."
+      "hourly_usd": 0.14,
+      "hourly_basis": "docs/ORACLE.md list price, unverified (5 OCPU x $0.025 + 10 GB x $0.0015)",
+      "state": "held",
+      "state_note": "Created 2026-12-25 and running, but held: it does no search until release.sh. It bills from creation until deleted.",
+      "notes": "The third node of the small group, made by cluster/ops/oci_burst.sh with BURST_ADS=\"2\". Availability domain 1 had no E3 capacity on 2026-12-24 or 2026-12-25. 5 OCPU is the most that fits under the trial cap."
     },
     {
       "name": "oci-s3-ad1",

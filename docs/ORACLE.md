@@ -103,6 +103,7 @@ A one-time burst spends a fixed credit, such as the $300 trial, on as many x86 n
 * **Plan:** `bash cluster/ops/oci_burst.sh` prints the nodes, the list-price cost per hour and how long the budget lasts. It creates nothing and writes no files.
 * **Go:** `oci_burst.sh go` asks you to type `burst`, then runs the ordinary `deploy.sh` for each node. A node Oracle has no capacity for is skipped and reported. Any other launch error stops the run.
 * **Smaller sizes:** an account that is not on pay-as-you-go can get `LimitExceeded` for a size the limits list shows as free. `go` then retries the node smaller (`BURST_SHRINK_STEPS`, on by default) until Oracle accepts one, and reports the planned and accepted sizes. A rejected launch creates nothing and costs nothing.
+* **Availability domains:** `BURST_ADS="2 3"` limits the plan to those domains, by number. Empty means all, starting at 1. Use it when Oracle has no capacity in one domain.
 * **Held nodes:** burst nodes are created held (`PISOT_HOLD=1`) and bill from creation. `release.sh <node>` starts the work.
 * **Budget guard:** each node gets its share of the budget as `PISOT_BUDGET_USD`, so the node's own guard stops it at that point.
 * **Status and teardown:** `oci_burst.sh status` estimates the spend from creation times, and `oci_burst.sh teardown` deletes every burst node, saving each one's data first.
@@ -181,6 +182,7 @@ It is the small group, so the dashboard shows it as ORA-SMALL.
 #### What happened on 2026-12-24
 
 Only two of the three nodes were created.
+The third, E3, was created the next day in availability domain 2 (see "What happened on 2026-12-25").
 
 | Node | Asked for | Result |
 |---|---|---|
@@ -188,12 +190,26 @@ Only two of the three nodes were created.
 | `oci-s3-ad1` | Standard3, 3 OCPU | created (6 vCPU, 6 GB, about $0.129/h) |
 | `oci-e3-ad1` | E3, 4 OCPU | not created: "out of host capacity" in the first availability domain |
 
-* **E3 is not checked elsewhere:** `oci_burst.sh` always uses the first availability domain that has quota and has no setting to choose another.\
-  The other two availability domains may have E3 capacity. That was not tried.
+* **E3 was only tried in the first domain:** `oci_burst.sh` used the first availability domain that has quota. `BURST_ADS` (below) now picks another.
 * **Capacity is the cause, not the quota:** the quota check passed and Oracle then refused on capacity, the same as the `E3, 14 OCPU` row above.
 * **A skip does not stop the run:** `go` treats "out of host capacity" as a skip, not an error, so a run of three settings files carries on to the next shape.
 * **Spend while held:** the two nodes bill from creation until deleted, about $0.265 an hour at list price.
-* **Not claimed:** this is not a working three-node group yet. Retry E3 later, or add a way to pick the availability domain.
+* **Not claimed on 2026-12-24:** the group was not complete that day. The next section says what changed.
+
+#### What happened on 2026-12-25
+
+The E3 node was created, so the group has its three nodes.
+
+| Node | Asked for | Result |
+|---|---|---|
+| `oci-e3-ad1` | E3, 5 OCPU, availability domain 1 | not created: "out of host capacity" again |
+| `oci-e3-ad2` | E3, 5 OCPU, availability domain 2 | created (10 vCPU, 10 GB, about $0.14/h) |
+
+* **Why 5 OCPU:** the group's list price must stay under the trial cap, between about $0.412 and $0.43 an hour (an inference, see above). The E5 and Standard3 nodes cost about $0.265 an hour, so E3 can add about $0.147 to $0.165. At $0.028 per OCPU-hour (2 GB each), 5 OCPU is $0.14 and 6 would be $0.168.
+* **How:** `BURST_ADS="2"` in the E3 settings file, then `oci_burst.sh --conf <file> go --yes`. Oracle first rejected 16 OCPU with `LimitExceeded` (the planner starts at the quota), then accepted 5.
+* **Total for the group:** about $0.405 an hour at list price (unverified), billed from creation until deleted, even while stopped.
+* **Name and feed:** the node is `oci-e3-ad2` and publishes `status_oci_e3_ad2.json`. The dashboard's `ORA-E3` pill reads that feed.
+* **Held:** like the others, it does no work until `release.sh oci-e3-ad2`.
 
 ## Dashboard
 
@@ -203,7 +219,7 @@ This is how Oracle machines appear on the dashboard.
   **ORA-SMALL** is the group of several nodes (more nodes, less compute each).\
   **ORA-BIG** is the one big node (one node, as much compute as the allowance fits).
 * **ORA-SMALL:** shows three pills: `E5`, `E3` and `S3` (the burst nodes).\
-  The burst feeds are `status_oci_e5_ad1.json`, `status_oci_e3_ad1.json` and `status_oci_s3_ad1.json`.\
+  The burst feeds are `status_oci_e5_ad1.json`, `status_oci_e3_ad2.json` and `status_oci_s3_ad1.json`.\
   The trial account has room for about one node of each family, so only availability domain 1 is listed.\
   A node in another domain, or a new node, needs its feed added to `DEFAULT_ORA_LIST` in `docs/dashboard.html`.
 * **ORA-BIG:** shows one pill, `BIG`, and reads `status_oci_big_1.json`.\

@@ -5,7 +5,7 @@
 This page lists every machine the search can use, and which ones can exist together.
 It is the one place that says how many nodes each cloud has.
 
-Last looked at the clouds: `2026-12-24`.
+Last looked at the clouds: `2026-12-25`.
 The state column is what a person saw on that day, not a live feed.
 
 ## The plan
@@ -58,12 +58,12 @@ The trial credit fits one group at a time, because a stopped node still holds it
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
 | `oci-e5-ad1` | `VM.Standard.E5.Flex` | us-ashburn-1, availability domain 1 | 4 OCPU, 8 vCPU, 8 GB | `ORA-E5` | $0.136/h | stopped |
-| `oci-e3-ad1` | `VM.Standard.E3.Flex` | us-ashburn-1, availability domain 1 | 4 OCPU, 8 vCPU | `ORA-E3` | n/a | absent |
+| `oci-e3-ad2` | `VM.Standard.E3.Flex` | us-ashburn-1, availability domain 2 | 5 OCPU, 10 vCPU, 10 GB | `ORA-E3` | $0.14/h | held |
 | `oci-s3-ad1` | `VM.Standard3.Flex` | us-ashburn-1, availability domain 1 | 3 OCPU, 6 vCPU, 6 GB | `ORA-S3` | $0.129/h | stopped |
 
 * **`oci-e5-ad1`:** A stopped node still holds its share of the trial credit. Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held.
 
-* **`oci-e3-ad1`:** Oracle answered out of host capacity in availability domain 1 on 2026-12-24. Other domains were not tried. The third node of the small group. Until it exists, the small group has two nodes, not three.
+* **`oci-e3-ad2`:** Created 2026-12-25 and running, but held: it does no search until release.sh. It bills from creation until deleted. The third node of the small group, made by cluster/ops/oci_burst.sh with BURST_ADS="2". Availability domain 1 had no E3 capacity on 2026-12-24 or 2026-12-25. 5 OCPU is the most that fits under the trial cap.
 
 * **`oci-s3-ad1`:** A stopped node still holds its share of the trial credit. Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held.
 

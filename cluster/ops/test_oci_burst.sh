@@ -80,6 +80,10 @@ EOF2
 }
 conf "$T/burst.conf"
 conf "$T/burst3.conf" "BURST_MAX_NODES=3"
+conf "$T/burstad.conf" "BURST_PREFS=VM.Standard.E3.Flex
+BURST_MAX_NODES=1
+BURST_ADS=\"2 3\""
+conf "$T/burstbadad.conf" "BURST_ADS=two"
 conf "$T/burstsoon.conf" "BURST_END_DATE=$(date -u -d "+1 day" +%F)"
 
 PASS=0; FAIL=0
@@ -106,6 +110,10 @@ check "plan writes no cluster files"            test "$(nfiles)" = 0
 out="$(burst --conf "$T/burst3.conf")"
 check "BURST_MAX_NODES caps the plan"           grep -q '3 nodes' <<<"$out"
 check "preference order: E5 AD1, E5 AD2, then E3" bash -c 'grep -q "oci-e5-ad2" <<<"$1" && grep -q "oci-e3-ad1" <<<"$1" && ! grep -q "oci-s3" <<<"$1"' _ "$out"
+out="$(burst --conf "$T/burstad.conf")"
+check "BURST_ADS skips availability domain 1"   bash -c 'grep -q "oci-e3-ad2" <<<"$1" && ! grep -q "oci-e3-ad1" <<<"$1"' _ "$out"
+out="$(burst --conf "$T/burstbadad.conf")"
+check "BURST_ADS rejects anything but numbers"  grep -q 'BURST_ADS must be' <<<"$out"
 out="$(burst --conf "$T/burstsoon.conf")"
 check "plan warns when the budget outlasts the end date" grep -q 'budget outlasts' <<<"$out"
 echo 3 > "$T/limfail"
