@@ -10,6 +10,7 @@
 //     "saved": [provider keys off as if saved on an earlier visit, not switched by hand],
 //     "spark": "cpu" or "nps" to pick what the sparkline shows (default cpu),
 //     "orchClick": "expand" to press the orchestrator bar's Nodes button after this render,
+//     "sparkEvent": "pointerenter" or "pointerleave" (optional "pointerType") on the CPU line after this render,
 //     "beats": true to read back the heartbeat ring and the provider dots (the "beat" field, else null),
 //     "proposed": true to press the Proposed exclusions toggle before this render}, ...]}
 // hover: the mouse goes onto that run's about button after the render
@@ -77,6 +78,10 @@ for (const step of steps) {
   if (step.orchClick) {  // press an orchestrator-bar button, as a click would
     const btn = el('orchExpand');
     for (const fn of btn.__listeners.click || []) fn({ target: btn, currentTarget: btn });
+  }
+  if (step.sparkEvent) {  // the mouse enters or leaves the CPU line
+    const sp = el('orchSpark');
+    for (const fn of sp.__listeners[step.sparkEvent] || []) fn({ pointerType: step.pointerType || 'mouse', target: sp });
   }
   if (step.hover) {
     const target = { dataset: { testAbout: step.hover }, closest: () => target,

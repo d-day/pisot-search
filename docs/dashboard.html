@@ -3396,6 +3396,9 @@ let lastNodeFeeds = {};
 // file never rewinds what pulses already drew.
 const ORCH_CPU_KEEP_MS = 120000;
 let orchCpuPts = [];
+// The line gets a new point every second, and drawing it replaces the <svg> under the pointer, which closes its
+// native tooltip. While a mouse is over the line it stays as drawn (the tooltip holds still) and catches up on leave.
+let orchSparkHeld = false;
 function noteOrchCpu(o) {
   if (!o) return;
   const add = (t, v) => {
@@ -3481,7 +3484,8 @@ function renderOrch(o, nodeFeeds) {
   if (st.innerHTML !== line) st.innerHTML = line;
   if (sparkEl) {
     sparkEl.classList.toggle('hidden', !sparkHtml);
-    if (sparkEl.innerHTML !== sparkHtml) sparkEl.innerHTML = sparkHtml;
+    if (!sparkHtml) orchSparkHeld = false;     // a hidden line cannot be hovered
+    if (!orchSparkHeld && sparkEl.innerHTML !== sparkHtml) sparkEl.innerHTML = sparkHtml;
   }
   const who = `Orchestrator ${o.host || '?'}${o.shape ? ` (${o.shape})` : ''} · watchdog ${wdState} · last check ${ago(wd.last_check_ts)}`;
   bar.title = [who, ...nodes.map(n => `${n.name} (${n.provider || '?'}): ${n.state || '?'}${n.hold ? ' · parked: ' + n.hold : ''}`)].join('\n');
@@ -3510,6 +3514,11 @@ function renderOrch(o, nodeFeeds) {
     orchExpanded = !orchExpanded;
     renderOrch(lastOrch);
   });
+  const sparkBox = document.getElementById('orchSpark');
+  if (sparkBox) {
+    sparkBox.addEventListener('pointerenter', e => { if (!e.pointerType || e.pointerType === 'mouse') orchSparkHeld = true; });
+    sparkBox.addEventListener('pointerleave', () => { if (orchSparkHeld) { orchSparkHeld = false; renderOrch(lastOrch); } });
+  }
   const nodesBox = document.getElementById('orchNodes');
   if (nodesBox) nodesBox.addEventListener('click', async e => {
     const j = e.target && e.target.closest ? e.target.closest('.orch-jump') : null;
