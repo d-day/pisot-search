@@ -184,7 +184,9 @@ check() { # check "name" command...
   local n="$1"; shift
   if "$@"; then PASS=$((PASS+1)); echo "ok   $n"; else FAIL=$((FAIL+1)); echo "FAIL $n"; fi
 }
-ops() { PATH="$T/bin:$PATH" HOME="$T/home" bash "$T/ops/$1" "${@:2}" 2>&1; }
+# START_WAIT is node by default; the older checks below confirm starts over SSH, so ops() keeps
+# ssh unless a check sets START_WAIT itself (START_WAIT= , set but empty, means the real default).
+ops() { START_WAIT="${START_WAIT-ssh}" PATH="$T/bin:$PATH" HOME="$T/home" bash "$T/ops/$1" "${@:2}" 2>&1; }
 logged() { grep -q -- "$1" "$LOG"; }
 not() { ! "$@"; }
 not_logged() { ! grep -q -- "$1" "$LOG"; }
@@ -626,8 +628,10 @@ now_s() { date -u +%s; }
 up_json() { printf '{"cluster":"t-aws","boot_id":"%s","up_ts":%s,"commit":"%s"}\n' "$1" "$2" "$3" > "$T/up_body"; }
 rm -f "$T/up_body"
 echo stopped > "$T/state"; reset; out="$(ops start.sh t-aws)"
-check "default start still confirms over ssh"        bash -c "grep -q '^ssh ' '$LOG' && ! grep -q 'queue/up/t-aws.json' '$LOG'"
+check "START_WAIT=ssh still confirms over ssh"       bash -c "grep -q '^ssh ' '$LOG' && ! grep -q 'queue/up/t-aws.json' '$LOG'"
 up_json bootfresh1234 "$(( $(now_s) + 3 ))" fresh77
+echo stopped > "$T/state"; reset; out="$(START_WAIT= ops start.sh t-aws)"
+check "the default is the node signal (no ssh)"      bash -c "grep -q 'working (node signal: commit fresh77' <<<'$out' && ! grep -q '^ssh ' '$LOG'"
 echo stopped > "$T/state"; reset; out="$(START_WAIT=node ops start.sh t-aws)"
 check "node signal: start succeeds"                  grep -q 't-aws: working (node signal: commit fresh77, boot bootfres)' <<<"$out"
 check "node signal: reads the up object"             logged 'aws s3 cp s3://bucket/queue/up/t-aws.json -'

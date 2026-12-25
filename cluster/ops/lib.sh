@@ -14,7 +14,7 @@ _POLL_EXPLICIT="${POLL+1}"
 POLL="${POLL:-5}"
 START_POLL="${START_POLL:-$([ -n "$_POLL_EXPLICIT" ] && echo "$POLL" || echo 2)}"
 SSH_PROBE_TIMEOUT="${SSH_PROBE_TIMEOUT:-5}"
-START_WAIT="${START_WAIT:-ssh}"        # ssh (default) | node: confirm start.sh from the node's own up signal
+START_WAIT="${START_WAIT:-node}"       # node (default): confirm start.sh from the node's own up signal | ssh
 START_NODE_WAIT="${START_NODE_WAIT:-90}"   # seconds to wait for that signal before falling back to SSH
 START_NODE_SKEW="${START_NODE_SKEW:-5}"    # seconds of clock difference between laptop and node to forgive
 START_PUSH="${START_PUSH:-0}"          # 1: with START_WAIT=node, also listen for the node's ntfy "up" push (off by default)
