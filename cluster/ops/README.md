@@ -92,6 +92,25 @@ START_WAIT=node ./start.sh aws-east2
 
 A node needs a code update before it writes the marker; until then the wait times out and falls back.
 
+## One SSH connection per node (`SSH_REUSE`)
+
+The scripts make many SSH calls to a node (`wait_ssh`, `wait_service`, `show_update_line`, drains).\
+Each new connection costs about 2.5 s from WSL, so the scripts now share one connection per node.
+
+It is on by default. `SSH_REUSE=0` goes back to a new connection every call.
+
+* **What:** OpenSSH `ControlMaster=auto`, `ControlPersist=60` (`SSH_CONTROL_PERSIST` changes the seconds).
+  It applies to `node_ssh` and `node_scp_from` on AWS and Oracle nodes only.
+  GCP (`gcloud compute ssh`) and the local node are unchanged.
+* **Where:** sockets are `~/.cache/pisot/ssh/<cluster>-%C`, folder mode `700`.
+  `%C` is a hash of the node's address, so a new address never meets an old connection.
+  If `$HOME` is so long that the path would pass about 103 characters, the folder is `/tmp/pisot-ssh-<uid>` instead.
+* **Stale connections:** `node_start`, `node_stop_cloud` and `node_terminate` first close the node's connection (`ssh -O exit`).
+  A node that is stopped by something else (a preemption, the watchdog) leaves its connection until `ServerAliveInterval` (15 s) notices or `ControlPersist` (60 s) ends it.
+  If a call hangs after such a stop, run `SSH_REUSE=0` once or delete `~/.cache/pisot/ssh/<cluster>-*`.
+* **Saving:** the 2nd and later calls should cost about 0.1 s instead of 2.5 s.
+  That figure is inferred from the measured cost of one connection, not measured with reuse on.
+
 ## Safety
 
 These points keep private details out of git and stop surprise costs.

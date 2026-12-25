@@ -635,4 +635,42 @@ TRACE="$T/node_trace.jsonl"; rm -f "$TRACE"; echo stopped > "$T/state"; reset
 START_WAIT=node PISOT_START_TRACE="$TRACE" ops start.sh t-aws >/dev/null
 check "trace records wait_node_signal"               grep -q '"phase":"wait_node_signal".*polls=1,ok' "$TRACE"
 
+# --- SSH connection reuse (ControlMaster) ---
+SH="$(mktemp -d -p /tmp pisot.XXXX)"   # short HOME: the control socket path must fit the limit
+lib() { PATH="$T/bin:$PATH" HOME="${LIBHOME:-$SH}" bash -c ". '$T/ops/lib.sh'; $1" 2>&1; }
+MUXDIR="$SH/.cache/pisot/ssh"
+reset; lib "load_cluster t-aws; node_ssh true" >/dev/null
+check "ssh reuse is on by default (ControlMaster)"    logged '^ssh .*-o ControlMaster=auto'
+check "control path is under ~/.cache/pisot/ssh"      logged "ControlPath=$MUXDIR/t-aws-%C"
+check "control persist is 60 s"                       logged 'ControlPersist=60'
+check "control dir has mode 700"                      bash -c "[ \$(stat -c %a '$MUXDIR') = 700 ]"
+check "control path stays short (macOS limit)"        bash -c "[ \$(( \${#MUXDIR} + 6 + 1 + 40 + 20 )) -lt 104 ]"
+reset; lib "load_cluster t-aws; node_scp_from /x '$T'" >/dev/null
+check "scp reuses the connection too"                 logged '^scp .*-o ControlMaster=auto'
+reset; lib "load_cluster t-oci; node_ssh true" >/dev/null
+check "oci ssh reuses the connection"                 logged '^ssh .*-o ControlMaster=auto'
+reset; SSH_REUSE=0 lib "load_cluster t-aws; node_ssh true" >/dev/null
+check "SSH_REUSE=0 passes no ControlMaster"           bash -c "grep -q '^ssh ' '$LOG' && ! grep -q 'Control' '$LOG'"
+reset; lib "load_cluster t-gcp; node_ssh true" >/dev/null
+check "gcloud ssh is left alone"                      bash -c "grep -q '^gcloud compute ssh' '$LOG' && ! grep -q 'Control' '$LOG'"
+# a stale master must be closed when the node is stopped or started (new host, maybe same address)
+mkdir -p "$MUXDIR"; : > "$MUXDIR/t-aws-abc123"; : > "$MUXDIR/t-oci-zzz"
+reset; lib "load_cluster t-aws; _CACHED_NODE_IP=1.2.3.4; node_stop_cloud" >/dev/null
+check "stop closes the shared connection"             logged "^ssh -o ControlPath=$MUXDIR/t-aws-abc123 -O exit"
+check "stop leaves another node's connection alone"   not_logged 't-oci-zzz'
+mkdir -p "$T/failbin"; printf '#!/bin/bash\nexit 255\n' > "$T/failbin/ssh"; chmod +x "$T/failbin/ssh"
+: > "$MUXDIR/t-aws-dead"
+PATH="$T/failbin:$T/bin:$PATH" HOME="$SH" bash -c ". '$T/ops/lib.sh'; load_cluster t-aws; ssh_close_master" >/dev/null 2>&1
+check "a socket that will not close is removed"       bash -c "[ ! -e '$MUXDIR/t-aws-dead' ]"
+: > "$MUXDIR/t-aws-abc123"; echo stopped > "$T/state"
+reset; lib "load_cluster t-aws; node_start" >/dev/null
+check "start closes the shared connection"            logged "^ssh -o ControlPath=$MUXDIR/t-aws-abc123 -O exit"
+: > "$MUXDIR/t-aws-abc123"; echo running > "$T/state"
+reset; SSH_REUSE=0 lib "load_cluster t-aws; node_stop_cloud" >/dev/null
+check "SSH_REUSE=0 closes nothing"                    not_logged '-O exit'
+reset; lib "load_cluster t-aws; DRY_RUN=1; node_stop_cloud" >/dev/null
+check "dry-run closes nothing"                        not_logged '-O exit'
+check "a long HOME falls back to a short path in /tmp"   bash -c "LIBHOME=\"$T/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"; mkdir -p \"\$LIBHOME\"; PATH=\"$T/bin:\$PATH\" HOME=\"\$LIBHOME\" bash -c \". $T/ops/lib.sh; load_cluster t-aws; _ssh_mux_dir\" | grep -q \"^/tmp/pisot-ssh-\""
+rm -rf "$MUXDIR" "$SH"
+
 echo; echo "passed $PASS, failed $FAIL"; [ "$FAIL" = 0 ]

@@ -10,7 +10,9 @@ The dashboard has two kinds, and both belong to a provider.
 
 * **Status pill:** one per provider, drawn as a small ringed initial in the orchestrator bar at the top right: `G`, `A`, `OS` (ORA-SMALL), `OB` (ORA-BIG) and `L` (LOCAL).\
   Its corner dot shows whether the provider's feed is live.\
-  Hovering it shows the full status, such as `AWS: live · feed 0s old · 1/3 up (32 vCPUs)`.\
+  Its ring is a CPU gauge: a dim track in the provider's colour, with a bright arc from 12 o'clock clockwise that is that provider's `cpu_pct` (a full circle is 100%).\
+  A stale or offline feed shows a bare track.\
+  Hovering it shows the full status, such as `AWS: live · feed 0s old · CPU 35% · 1/3 up (32 vCPUs)`.\
   LOCAL always stands and reads offline while the PC is idle; only its switch hides it.
 * **Node pill:** one per machine inside the provider's card, such as `E5 4c 100%` (name, vCPUs, CPU use).\
   A machine reads `off` until it publishes.
@@ -103,12 +105,14 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
 * **Pulsing dots:** a live dot pulses like the ring, once for each publish of its own feed.\
   That covers the corner dot on each provider pill, each node chip in a provider box and the orchestrator bar's dot.\
   A stale or offline dot stays still. `analysis/test_dashboard_beats.py` checks it.
-* **Nodes:** opens a list under the header with one row per node the orchestrator lists.\
-  A row shows the node's state and, from its own feed when it has one, its CPU, cost per hour and current task, then why it is parked.\
-  A stopped, parked node with a cluster file gets a button that copies its `start.sh` command.
-* **Jump:** each row whose provider box is shown has a `→ card` button.\
-  It scrolls to that box and flashes the node's pill there.
-* **Refresh:** fetches `status_orchestrator.json` again at once.
+* **Nodes:** opens a list under the header with one row per node the orchestrator lists.
+  * **Cells:** provider, state, spend and why it is parked.
+  * **With a feed:** a node that has its own feed also shows its CPU, cost per hour and current task.
+  * **Parked reason:** short (`stop.sh`, `self: budget cap`); hover it for the marker's full text.
+  * **Layout:** the rows share one grid, so each column is only as wide as its widest entry.
+  * **Narrow card:** the cells wrap instead of lining up in columns.
+  * **Buttons:** there are none in the rows.
+* **No refresh button:** the bar redraws with the rest of the page each time it polls. `Nodes` is its only button; `analysis/test_dashboard_orchbar.py` checks that.
 
 ## Node activity sparkline
 
@@ -201,13 +205,16 @@ Sizes come from `docs/SMOKE_TESTS.md` where it has them: about 150,000 nodes a s
 The intro (`docs/intro.html`) is a seven-step visual tour for someone new to the project.\
 It explains the question, the grid, why a plain sweep is too expensive, the exclusions that cut it down, and where the search stands.
 
-The pulsing `▶ Take the tutorial` button in the header opens it.\
+The `▶ Tutorial` button in the header opens it.\
 The explorer has no header tab; the heat-map box links to it.
 
-* **Callout:** a box under the nodes list offers the tutorial on a first visit, or when the search has moved on.\
-  It shows when the page has more certified rows than at the last mark, or when `TOUR_REV` was raised.\
-  The mark is kept in the browser (`pisotTourSeenV1`), set by the button, `Start the tutorial` or `Not now`.\
-  `?tour` forces the callout and `?notour` hides it.
+* **Header button:** it pulses until the tutorial has been taken, then goes quiet (outlined, no pulse).\
+  It pulses again when the tutorial was revised (`TOUR_REV`) or more rows are certified than at the last visit.\
+  There is no pop-up; the button is the only prompt.
+* **Taken:** a click on the button, or the last step's `Open the dashboard` link (`dashboard.html?toured`).\
+  The note is kept in the browser (`pisotTourSeenV1`); the intro page keeps nothing itself.\
+  `?tour` forces the pulsing look and `?notour` the quiet one.
+* **Short label:** the button is kept small so the orchestrator bar stays on one line.
 * **Steps:** `Why Pisot?`, `The question`, `The grid`, `The sweep`, `AI at work`, `The detail` and `Where we are`.\
   A step can be linked, such as `intro.html#4`.
 * **Grid:** drawn the way the exclusion explorer draws it, from the same data (`docs/exclusion_library.json`).\
@@ -231,6 +238,8 @@ The explorer has no header tab; the heat-map box links to it.
 * **Stepping:** on step 5 the `◀` and `▶` buttons move one find at a time and pause the replay.
 * **Step 6:** the find that closes no grid square (the `L=1` column) is drawn as a column on the left of its mini-map.
 * **Next button:** on step 4 the first press starts the search; after that it moves on.
+* **Fixed buttons:** the stage has one minimum height, and `Back` and `Next` sit at the foot of the left column.\
+  They are in the same place on all seven steps; the last step adds `Open the dashboard →` beside `Start over`.
 * **Roots:** step 2 plots the roots of the trace −1 and trace −2 polynomials.\
   They are computed at build time from the recurrence in `docs/Pisot-family-conjecture.md` and checked against the recorded values.
 * **Numbers:** the cost figures are read at build time from `ETA_ROWS`, `ROOT_CAP_KEEP`, `etaSpeed` and `etaBurn` in `docs/dashboard.html`.\
@@ -247,7 +256,7 @@ The explorer has no header tab; the heat-map box links to it.
 ## Checks
 
 * **Intro page:** `python3 analysis/test_exclusion_library.py` (class `IntroPage`).
-* **Tutorial callout:** `python3 analysis/test_dashboard_tour.py` (also run by `make test-scripts`).
+* **Tutorial button:** `python3 analysis/test_dashboard_tour.py` (also run by `make test-scripts`).
 * **Simulator:** `python3 analysis/test_dashboard_sim.py` (also run by `make test-scripts`).\
   It checks the cells and feed keys against `watch_status.py`, draws all nine kinds of run with and without a failure through the real page, and checks that the switch starts off, greys the controls out and gives no feed until it is on.
 * **Safety rule:** `python3 analysis/test_dashboard_hidden.py` (also run by `make test-scripts`).

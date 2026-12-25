@@ -3,8 +3,9 @@
 The expanded rows come only from the status_orchestrator.json feed, never from
 the fleet plan, so the Oracle small group and the big node (which cannot exist
 at once) can never both be listed. A provider switched off above hides its
-rows here too. Each row has seven cells in a fixed order (name, provider tag,
-state, facts, spent, parked reason, jump button) and no command buttons.
+rows here too. Each row has the same cells in a fixed order (name, provider tag,
+state, three facts, spent, parked reason) and no buttons. The rows sit in one
+shared grid, so each column is only as wide as its widest content.
 
 Run: python3 analysis/test_dashboard_orchbar.py
 
@@ -84,26 +85,30 @@ def test_expand_rows_come_from_the_feed_only():
     assert 'start.sh' not in rows and 'orch-copy' not in rows and 'data-copy' not in rows, rows
     assert 'no cluster file' not in rows, rows
     assert 'ops/stop.sh' not in rows and 'ops/release.sh' not in rows, rows
-    # Every row has the same seven cells in the same order, so the CSS grid can line them up.
-    cells = ('orch-name', 'svc-tag', 'orch-state', 'orch-facts', 'orch-spent', 'orch-why', 'orch-act')
+    # No buttons of any kind in the rows (the "→ card" jump button is gone too).
+    assert '<button' not in rows and 'orch-jump' not in rows and 'data-card' not in rows and 'orch-act' not in rows, rows
+    # Every row has the same cells in the same order, so the shared CSS grid can line them up.
+    cells = ('orch-name', 'svc-tag', 'orch-state', 'orch-facts', 'orch-spent', 'orch-why')
+    assert rows.count('<div class="orch-rows">') == 1, 'one grid holds all the rows'
     node_rows = [r for r in rows.split('<div class="orch-node-row">')[1:]]
     assert len(node_rows) == 6, rows
     for r in node_rows:
         at = [r.index(f'class="{c}') for c in cells]
         assert at == sorted(at), ('cells out of order', r)
-    for r in node_rows:
+        facts = r.split('<span class="orch-facts">')[1].split('</span><span class="orch-spent">')[0]
+        assert facts.count('<span') - facts.count('<span class="dot') >= 3, ('three fact slots', r)
         assert r.count('<span class="orch-facts">') == 1 and r.count('class="orch-why"') == 1, r
-    # Every row whose provider box is shown can jump to it.
-    for name, card in (('gcs-cent1', 'cardGcp'), ('aws-east2', 'cardAws'), ('oci-e3-ad2', 'cardOra'), ('local-pc', 'cardLocal')):
-        assert f'data-jump="{name}" data-card="{card}"' in rows, (name, rows)
-    assert rows.count('orch-jump') == 6, rows
+    with open(os.path.join(tr.REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
+        css = f.read()
+    assert 'grid-template-columns:subgrid' in css and '.orch-node-row .orch-facts{display:contents}' in css, \
+        'rows are subgrids of one shared grid, so a column is as wide as its widest content'
 
     # The expansion survives the next render, and the button closes it again.
     body = lambda r: r.split('</div>', 1)[1]  # noqa: E731  the rows, after the head (its "last check" ticks)
     assert again['orch']['nodesShown'] and body(again['orch']['nodes']) == body(rows), again['orch']
     assert 'last check <b>31s ago</b>' in again['orch']['nodes'], again['orch']['nodes']
     assert not reclosed['orch']['nodesShown'] and reclosed['orch']['expandAria'] == 'false'
-    print('[ok] expand: feed rows only, parked reasons, no copy buttons, seven cells per row; '
+    print('[ok] expand: feed rows only, parked reasons, no buttons, same cells per row in one shared grid; '
           'survives re-render, closes again')
 
 
@@ -148,7 +153,7 @@ def test_provider_switches_hide_rows():
     assert 'oci-big-1' not in rows, rows
     assert '3 nodes hidden by the provider switches' in rows, rows
     assert 'gcs-cent1' in rows and 'aws-east1' in rows, rows
-    assert 'data-card="cardOra"' not in rows and 'data-card="cardOrb"' not in rows, 'no jump to a hidden box'
+    assert 'orch-jump' not in rows and 'data-card' not in rows, 'no jump buttons'
 
     # The Oracle boxes start off, so stopped Oracle nodes are hidden with no switch touched;
     # switching the small group on by hand shows its rows and keeps the big node hidden.
