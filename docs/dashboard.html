@@ -45,6 +45,17 @@
   .feed-pills .pill.ora { color: var(--ora); border-color: var(--ora); }
   .feed-pills .pill.orb { color: var(--orb); border-color: var(--orb); }
   .feed-pills .pill.local { color: var(--local); border-color: var(--local); }
+  /* Each cluster ring is also a CPU gauge: the ring is a dim track in the provider colour and a bright arc, from
+     12 o'clock clockwise, shows that provider's CPU (--cpu, 0 to 100, set in renderServiceCard). 0% is a bare track.
+     The billing pill is not a cluster, so it keeps its plain ring. */
+  @property --cpu { syntax: '<number>'; inherits: true; initial-value: 0; }  /* inherits: the ::before arc reads the pill's value */
+  .feed-pills .pill:not(.billed) { --arc: currentColor; --cpu: 0; transition: --cpu .6s ease-out;
+    border-color: color-mix(in srgb, currentColor 28%, transparent); }
+  .feed-pills .pill:not(.billed)::before { content: ''; position: absolute; inset: -2px; border-radius: 50%; pointer-events: none;
+    background: conic-gradient(from 0deg, var(--arc) calc(var(--cpu) * 1%), transparent 0%);
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px));
+            mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px)); }
+  @media(prefers-reduced-motion:reduce){ .feed-pills .pill:not(.billed){ transition: none; } }
   .feed-pills .pill .dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border: 2px solid var(--card); box-sizing: content-box; }
   .feed-pills .pill .dot.live { box-shadow: none; }
   .feed-pills .pill.billed { color: var(--muted); border-color: var(--border); }
@@ -1501,6 +1512,7 @@ function renderServiceCard(prefix, d) {
     dot.className = 'dot';
     stEl.textContent = `${label}: Offline`;
     document.getElementById('pill' + prefix).title = `${label}: offline · ${runningText(prefix.toLowerCase(), null)}`;
+    document.getElementById('pill' + prefix).style.setProperty('--cpu', 0);
     document.getElementById(prefix.toLowerCase() + 'Host').textContent = runningText(prefix.toLowerCase(), null);
     document.getElementById(prefix.toLowerCase() + 'Cpu').textContent = '—';
     document.getElementById(prefix.toLowerCase() + 'Nps').textContent = '—';
@@ -1530,8 +1542,12 @@ function renderServiceCard(prefix, d) {
     dot.style.setProperty('--beat-delay', `-${ph}ms`);
   }
   stEl.textContent = live ? `${label}: LIVE · ${ageSec}s` : `${label}: STALE · ${fmtDur(ageSec)}`;
+  // The ring's arc is this provider's CPU; a stale feed has no current reading, so it shows a bare track.
+  const ringCpu = (live && d.cpu_pct != null) ? Math.max(0, Math.min(100, d.cpu_pct)) : null;
+  document.getElementById('pill' + prefix).style.setProperty('--cpu', ringCpu ?? 0);
   document.getElementById('pill' + prefix).title =
-    `${label}: ${live ? 'live' : 'stale'} · feed ${fmtDur(ageSec)} old · ${runningText(p, d)}`;
+    `${label}: ${live ? 'live' : 'stale'} · feed ${fmtDur(ageSec)} old · ` +
+    `${ringCpu != null ? `CPU ${Math.round(ringCpu)}% · ` : ''}${runningText(p, d)}`;
 
   document.getElementById(p + 'Host').textContent = runningText(p, d);
   document.getElementById(p + 'Cpu').textContent = (live && d.cpu_pct != null) ? `CPU ${d.cpu_pct.toFixed(1)}%` : '—';

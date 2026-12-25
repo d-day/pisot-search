@@ -10,7 +10,9 @@ The dashboard has two kinds, and both belong to a provider.
 
 * **Status pill:** one per provider, drawn as a small ringed initial in the orchestrator bar at the top right: `G`, `A`, `OS` (ORA-SMALL), `OB` (ORA-BIG) and `L` (LOCAL).\
   Its corner dot shows whether the provider's feed is live.\
-  Hovering it shows the full status, such as `AWS: live · feed 0s old · 1/3 up (32 vCPUs)`.\
+  Its ring is a CPU gauge: a dim track in the provider's colour, with a bright arc from 12 o'clock clockwise that is that provider's `cpu_pct` (a full circle is 100%).\
+  A stale or offline feed shows a bare track.\
+  Hovering it shows the full status, such as `AWS: live · feed 0s old · CPU 35% · 1/3 up (32 vCPUs)`.\
   LOCAL always stands and reads offline while the PC is idle; only its switch hides it.
 * **Node pill:** one per machine inside the provider's card, such as `E5 4c 100%` (name, vCPUs, CPU use).\
   A machine reads `off` until it publishes.

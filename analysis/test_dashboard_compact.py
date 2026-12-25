@@ -107,6 +107,9 @@ def test_cards_and_bar():
     # A live ORA-SMALL node switches its box on; ORA-BIG has no feed here and stays off.
     assert full['switches']['ora']['pill'] and not full['switches']['orb']['pill'], full['switches']
     assert full['status']['pills']['Ora'].startswith('ORA-SMALL: live · feed ') and full['status']['pills']['Ora'].endswith(' · 1/3 up (16 vCPUs)'), full['status']['pills']
+    # The ring of each cluster pill is a CPU gauge: its arc is the feed's cpu_pct, and an offline feed is a bare track.
+    assert full['status']['pillCpu']['Ora'] == 90 and 'CPU 90% · ' in full['status']['pills']['Ora'], full['status']
+    assert plain['status']['pillCpu']['Ora'] == 0, plain['status']['pillCpu']
     assert 'svc-tag ora' in full['active'], 'Oracle work is listed with its own tag'
     assert full['kpi']['speed'] == '4.00M/s'
     row = tr._rows(full, False)[12]
