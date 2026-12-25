@@ -142,6 +142,9 @@
   .orch-node-row .orch-name{color:var(--text);font-weight:600;min-width:104px;overflow-wrap:anywhere}
   .orch-node-row .orch-why{color:var(--amber);overflow-wrap:anywhere;min-width:0}
   .orch-node-row .orch-btn{margin-left:auto}
+  .orch-node-row .orch-btn + .orch-btn{margin-left:0}
+  .svc-card.flash{box-shadow:0 0 0 2px #38bdf8,0 0 18px rgba(56,189,248,.45);transition:box-shadow .2s}
+  .pill.flash{outline:2px solid var(--text);outline-offset:1px}
   .orch-nodes-note{padding:4px 0;overflow-wrap:anywhere}
   @media (max-width:480px){.orch-node-row .orch-name{min-width:0}.orch-node-row .orch-btn{margin-left:0}}
   .svc-card.offline { opacity: 0.55; }
@@ -1168,7 +1171,8 @@ function runningText(svc, d) {
 
 // Small per-instance bubble, e.g. "E2 32c 100%", filled left to right by
 // that node's own CPU. No CPU text or fill unless live.
-function nodePill(svc, name, d) {
+// node: the machine name (FEED_NODE_NAME), so the Nodes list's jump button can find the pill.
+function nodePill(svc, name, d, node = '') {
   const live = isLive(d);
   const cls = live ? 'live' : '';
   const cpu = (live && d.cpu_pct != null) ? ` ${d.cpu_pct.toFixed(0)}%` : '';
@@ -1178,7 +1182,7 @@ function nodePill(svc, name, d) {
   const fill = `background-image:linear-gradient(90deg,rgba(${rgb},0.38) ${pct}%,transparent ${pct}%);`;
   const age = feedAgeSec(d) != null ? Math.round(feedAgeSec(d)) : null;
   const tip = `${name}: ${live ? 'live' : d ? 'stale' : 'offline'}${age != null ? ` · feed ${age}s old` : ''}${cpu ? ` · CPU${cpu}` : ''}`;
-  return `<span class="pill ${svc}" title="${tip}" style="padding:2px 7px;font-size:0.68rem;${fill}"><span class="dot ${cls}" style="width:6px;height:6px;"></span>${name} ${vc}${cpu}</span>`;
+  return `<span class="pill ${svc}"${node ? ` data-node="${node}"` : ''} title="${tip}" style="padding:2px 7px;font-size:0.68rem;${fill}"><span class="dot ${cls}" style="width:6px;height:6px;"></span>${name} ${vc}${cpu}</span>`;
 }
 
 // A stopped node's feed keeps its last history forever. Once it is no longer
@@ -1847,12 +1851,12 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   ];
   renderOrch(orch, Object.fromEntries(allNodes.filter(n => n.d).map(n => [n.name, n.d])));
   renderServiceCard('Gcp', gcp);
-  document.getElementById('gcpNodesRow').innerHTML = nodePill('gcp', 'C1', gcp);
+  document.getElementById('gcpNodesRow').innerHTML = nodePill('gcp', 'C1', gcp, FEED_NODE_NAME.GCP);
   renderServiceCard('Aws', aws);
   renderServiceCard('Ora', oraGroups.small);
   renderServiceCard('Orb', oraGroups.big);
   renderServiceCard('Local', local);
-  document.getElementById('localNodesRow').innerHTML = nodePill('local', 'PC', local);
+  document.getElementById('localNodesRow').innerHTML = nodePill('local', 'PC', local, FEED_NODE_NAME.LOCAL);
 
   const svcs = [gcp, aws, ora, local].filter(Boolean);
   const liveSvcs = svcs.filter(isLive);
@@ -3143,7 +3147,7 @@ function mergeFeeds(feeds, svc, tagPrefix, drawPills = true) {
   const valid = feeds.filter(x => x.data);
   if (!valid.length) {
     const el = drawPills && document.getElementById(svc + 'NodesRow');
-    if (el) el.innerHTML = feeds.map(x => nodePill(svc, x.tag.replace(tagPrefix, ''), null)).join('');
+    if (el) el.innerHTML = feeds.map(x => nodePill(svc, x.tag.replace(tagPrefix, ''), null, FEED_NODE_NAME[x.tag] || '')).join('');
     return null;
   }
   const live = valid.filter(x => isLive(x.data));
@@ -3183,7 +3187,7 @@ function mergeFeeds(feeds, svc, tagPrefix, drawPills = true) {
   }
   const nodesEl = drawPills && document.getElementById(svc + 'NodesRow');
   if (nodesEl) {
-    nodesEl.innerHTML = feeds.map(x => nodePill(svc, x.tag.replace(tagPrefix, ''), x.data)).join('');
+    nodesEl.innerHTML = feeds.map(x => nodePill(svc, x.tag.replace(tagPrefix, ''), x.data, FEED_NODE_NAME[x.tag] || '')).join('');
   }
   return {
     live_count: live.length,
@@ -3279,6 +3283,11 @@ function orchNodeRow(n, d) {
   } else if (d) facts.push(`<span title="The node's feed stopped updating">feed ${orchEsc(fmtDur(Math.round(feedAgeSec(d) || 0)))} old</span>`);
   if (n.spend_usd != null && Number(n.spend_usd) > 0)
     facts.push(`<span title="Spend the watchdog has counted for this node">$${Number(n.spend_usd).toFixed(2)} spent</span>`);
+  // Jump: scroll to the node's provider box and flash its pill. Only while that box is shown.
+  const prov = PROVIDERS.find(p => p.key === key);
+  const jump = prov && providerOn(key)
+    ? `<button type="button" class="orch-btn orch-jump" data-jump="${orchEsc(n.name)}" data-card="card${prov.prefix}" ` +
+      `title="Scroll to the ${orchEsc(tag)} box and flash this node">→ card</button>` : '';
   return `<div class="orch-node-row">` +
     `<span class="orch-name">${orchEsc(n.name)}</span>` +
     `<span class="svc-tag ${known ? key : ''}">${orchEsc(tag)}</span>` +
@@ -3290,6 +3299,7 @@ function orchNodeRow(n, d) {
          : n.state === 'stopped' && n.hold
            ? '<span title="The ops scripts take a cluster-file name and this node has none yet, ' +
              'so there is no command to copy">no cluster file</span>' : '') +
+    jump +
     `</div>`;
 }
 // The bar says only what needs a look: nodes up, parked, alerts, a stopped watchdog, an old feed.
@@ -3379,6 +3389,16 @@ function renderOrch(o, nodeFeeds) {
   });
   const nodesBox = document.getElementById('orchNodes');
   if (nodesBox) nodesBox.addEventListener('click', async e => {
+    const j = e.target && e.target.closest ? e.target.closest('.orch-jump') : null;
+    if (j && j.dataset.card) {
+      const card = document.getElementById(j.dataset.card);
+      if (!card) return;
+      if (card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const pill = card.querySelector ? card.querySelector(`.pill[data-node="${j.dataset.jump}"]`) : null;
+      for (const el of [card, pill]) if (el) el.classList.add('flash');
+      setTimeout(() => { for (const el of [card, pill]) if (el) el.classList.remove('flash'); }, 1600);
+      return;
+    }
     const b = e.target && e.target.closest ? e.target.closest('.orch-copy') : null;
     if (!b || !b.dataset.copy) return;
     const old = b.textContent;

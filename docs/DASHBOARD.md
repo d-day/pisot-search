@@ -98,6 +98,8 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
 * **Nodes:** opens a list under the header with one row per node the orchestrator lists.\
   A row shows the node's state and, from its own feed when it has one, its CPU, cost per hour and current task, then why it is parked.\
   A stopped, parked node with a cluster file gets a button that copies its `start.sh` command.
+* **Jump:** each row whose provider box is shown has a `→ card` button.\
+  It scrolls to that box and flashes the node's pill there.
 * **Refresh:** fetches `status_orchestrator.json` again at once.
 
 ## Node activity sparkline

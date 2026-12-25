@@ -85,6 +85,10 @@ def test_expand_rows_come_from_the_feed_only():
     assert 'start.sh oci-e5-ad1' not in rows and 'no cluster file' in rows, rows
     assert rows.count('orch-copy') == 2, rows  # running and unparked nodes get none
     assert 'ops/stop.sh' not in rows and 'ops/release.sh' not in rows, rows
+    # Every row whose provider box is shown can jump to it.
+    for name, card in (('gcs-cent1', 'cardGcp'), ('aws-east2', 'cardAws'), ('oci-e3-ad2', 'cardOra'), ('local-pc', 'cardLocal')):
+        assert f'data-jump="{name}" data-card="{card}"' in rows, (name, rows)
+    assert rows.count('orch-jump') == 6, rows
 
     # The expansion survives the next render, and the button closes it again.
     body = lambda r: r.split('</div>', 1)[1]  # noqa: E731  the rows, after the head (its "last check" ticks)
@@ -110,6 +114,7 @@ def test_provider_switches_hide_rows():
     assert 'oci-big-1' not in rows, rows
     assert '3 nodes hidden by the provider switches' in rows, rows
     assert 'gcs-cent1' in rows and 'aws-east1' in rows, rows
+    assert 'data-card="cardOra"' not in rows and 'data-card="cardOrb"' not in rows, 'no jump to a hidden box'
 
     # The Oracle boxes start off, so stopped Oracle nodes are hidden with no switch touched;
     # switching the small group on by hand shows its rows and keeps the big node hidden.
