@@ -178,7 +178,11 @@ This is the main check that rules out candidates the search could not discard qu
 - **Found 2026-12-22 during the review of item 5.**\
   This list had the endpoint-first work under section C as "an experiment with no production change".\
   Two production survivors at t = 11 are no longer printed because of this cut; both had already been certified empty.
-- **Status:** not reviewed.
+- **Status:** reviewed 2026-12-25 by Fable, no gap found in the argument or the C code: [reviews/A11_endpoint_first.md](reviews/A11_endpoint_first.md).\
+  The floating-point margins are measured, not proved, and the cut still depends on items 1, 3 and 6.\
+  The "certified interval" above is floating point with margins; the code applies the cut at every trace, not only trace −2.\
+  The two t = 11 survivors were not reproduced.\
+  A second reviewer is still wanted.
 
 ![Where the endpoint-first cut acts: case B1 (lit)](images/exclusions/cut-b1.png)
 
@@ -292,3 +296,4 @@ This records each review and what it found.
 | 2026-12-22 | A.8 ASTRA mass-moment prune | Fable | No gap found in the argument.<br>Floating-point margins measured, not proved | [reviews/A8_astra_mass_moment.md](reviews/A8_astra_mass_moment.md) |
 | 2026-12-22 | A.5 Integer-lattice tail | Fable | No gap found in the lattice step, given item 6: 31,849 rejected nodes decided again exactly, none wrong.<br>**Gap found in the older leaf test (new item 12): real polynomials are lost from t = 15.**<br>Also found a production cut missing from the list (new item 11).<br>Second reviewer still wanted | [reviews/A5_integer_lattice_tail.md](reviews/A5_integer_lattice_tail.md) |
 | 2026-12-23 | A.12 Leaf test discriminant | Fable (design), Claude Sonnet 5.5 (code) | Fix made in PR #173: a certified bound decides again every leaf the double test would reject.<br>Reruns of t ≥ 14 cells and a second reviewer open | [reviews/A12_leaf_exact_discriminant.md](reviews/A12_leaf_exact_discriminant.md) |
+| 2026-12-25 | A.11 ASTRA endpoint-first integer cut | Fable | No gap found in the argument or the C code.<br>Floating-point margins measured, not proved; on/off outputs identical on 27 cells.<br>Second reviewer still wanted | [reviews/A11_endpoint_first.md](reviews/A11_endpoint_first.md) |
