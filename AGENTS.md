@@ -50,7 +50,8 @@ These words have ordinary mathematical or engineering meanings here:
 - **Off by default.** New behaviour stays off until it is approved.
 - **Prove what works.** Show evidence for each claim: tests, identical output against `main`, or measured numbers.
 - **Build in diagnostics from the start.** New code paths report counters or logs that show whether they ran and what they did.
-- **Use the smallest practical disk.** When creating a node, size its disk to what the planned work needs plus some headroom, not to the script's default. State the size and the reason in the deployment proposal.
+- **Size a disk to the work.** When creating or resizing a node, size its disk to the largest planned job's estimate (`--disk-gb`, [docs/JOBS.md](docs/JOBS.md)) plus the system and some headroom, not to the script's default and not to a fixed minimum. Stay within the node's largest size in [docs/FLEET.md](docs/FLEET.md). State the size and the reason in the deployment proposal.
+- **Track disks, never their ids.** Every node's disk sizes and every frozen disk (a snapshot or other disk that bills while nothing runs) are in `docs/fleet.json`, by alias. The cloud's own ids stay in the gitignored `docs/disk_ids.local.json`. Change `docs/fleet.json` in the pull request that makes or deletes one.
 
 ## Testing and benchmarking: on the dashboard, after a proposal
 

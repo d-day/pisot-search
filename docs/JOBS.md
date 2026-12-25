@@ -48,6 +48,8 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
   cells are.\
   A cell the queue already marks done is not searched again: naming it does not
   reopen it.
+* **`--disk-gb 400`** says roughly how much disk the job adds on a node (see "Disk size").\
+  It is advice only; nothing is refused.
 * **`--node aws-east1`** limits a job to that node.\
   Repeat it for more nodes.
 * **`--searcher`, `--verifier` and `--enum-q`** swap code or searcher switches, in test jobs only
@@ -205,6 +207,30 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
     A program that writes none of it still shows its
     description, with an empty grid.\
     Read `program.log` in S3 (`job.py show` prints the address).
+
+## Disk size
+
+A job can outgrow a node's disk, and a full disk loses work.\
+So a job can say roughly how much room it needs, and the nodes record how much it used.\
+Nothing here refuses a job yet: it only warns.
+
+* **The estimate:** `--disk-gb N` is the GB the job adds on a node, such as its output, checkpoints and scratch files.\
+  It leaves out the system and the code.\
+  It can be corrected later with `start <id> --disk-gb N`.\
+  Without it, nobody has said (0).
+* **The warning:** when you start a job, each node that reported lately and could take it is compared with the estimate plus 20% room.\
+  A node with less free space is named.\
+  Nodes on older code do not report disk space; they are named in a note.
+* **What nodes record:** every report to the job list has the data disk's total and free GB (free in steps of 5 GB) and, for each recent job, the most the disk grew while that node ran it.\
+  The growth is kept on the node's disk (`jobs_disk_growth.json` in its data folder), so a restart keeps it.\
+  It is a rough figure: the disk is looked at every 10 seconds, and other files written meanwhile are counted too.
+* **Where you see it:** `job.py list` shows `disk: about 400 GB, grew 310 GB on aws-east1` for a job, and each node's free space.\
+  Use the grown figure to correct the next estimate.
+* **Sizing a node:** a node's disk is chosen when it is made, from the largest estimate of the jobs it will take, plus the system and room (`AGENTS.md`).\
+  Each node's smallest, current and largest disk are in `docs/FLEET.md`, "Disk sizes".\
+  Making a disk bigger on a cloud machine is a cloud change, so it needs your approval like any other.
+* **Not done yet:** refusing a job on a node that is too small, and `--wake` skipping such a node.\
+  Both wait until the estimates have been compared with what really happened.
 
 ## What a node does
 

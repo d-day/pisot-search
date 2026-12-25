@@ -5,7 +5,7 @@
     python3 checks/check_secrets.py --all           audit every tracked file (report only, exit 0)
 
 The repository is public (see AGENTS.md). This blocks keys, tokens, private keys,
-real-looking EC2 instance IDs, AWS account IDs in ARNs/URLs, literal ntfy topics and
+real-looking EC2 instance IDs, EBS snapshot and volume IDs, Oracle OCIDs, AWS account IDs in ARNs/URLs, literal ntfy topics and
 files that should never be committed. Placeholders such as i-0123456789abcdef0 pass.
 
 A deliberately public value (for example the status bucket the dashboard reads) is
@@ -26,15 +26,17 @@ RULES = [
     ('Slack token', re.compile(r'\bxox[baprs]-[A-Za-z0-9-]{10,}')),
     ('service-account private key', re.compile(r'"private_key"\s*:\s*"-----BEGIN')),
     ('EC2 instance ID', re.compile(r'\bi-[0-9a-f]{17}\b')),
+    ('EBS snapshot or volume ID', re.compile(r'\b(?:snap|vol)-[0-9a-f]{17}\b')),
+    ('Oracle resource ID (OCID)', re.compile(r'\bocid1\.[a-z0-9_]+\.oc1\.[a-z0-9-]*\.[a-z0-9]{20,}')),
     ('AWS account ID', re.compile(r'arn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:\d{12}:|\b\d{12}\.dkr\.ecr\.|-\d{12}\.s3[.-]|(?i:account[_ -]?id)\W{1,4}\d{12}\b')),
     ('ntfy topic', re.compile(r'ntfy\.sh/[A-Za-z0-9_-]{3,}|NTFY_TOPIC=["\']?(?:\$\{NTFY_TOPIC:-)?[A-Za-z0-9_-]{3,}')),
 ]
 
-PLACEHOLDER = re.compile(r'^i-(?:0123456789abcdef0|x+)$|^i-([0-9a-f])\1{16}$')
+PLACEHOLDER = re.compile(r'^(?:i|snap|vol)-(?:0123456789abcdef0|x+)$|^(?:i|snap|vol)-([0-9a-f])\1{16}$')
 
 FORBIDDEN_FILES = ['*.pem', '*.key', '*.p12', 'id_rsa*', 'id_ed25519*', '.env', '*/.env',
                    'credentials.json', '*/credentials.json', '*service-account*.json',
-                   'docs/operational_secrets.md', 'docs/CONTROL_HISTORY*.md',
+                   'docs/operational_secrets.md', 'docs/disk_ids.local.json', 'docs/CONTROL_HISTORY*.md',
                    'cluster/ops/clusters/*.env']
 
 ALLOW_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'secret_allowlist.txt')
@@ -61,7 +63,9 @@ def scan_line(text, allow=frozenset()):
     for name, rx in RULES:
         for m in rx.finditer(text):
             s = m.group(0)
-            if name == 'EC2 instance ID' and PLACEHOLDER.match(s):
+            if name in ('EC2 instance ID', 'EBS snapshot or volume ID') and PLACEHOLDER.match(s):
+                continue
+            if name == 'Oracle resource ID (OCID)' and 'example' in s:     # the placeholder style in cluster/test_cost.py
                 continue
             if name == 'ntfy topic' and re.search(r'(?:ntfy\.sh/|NTFY_TOPIC=["\']?)\$(?!\{NTFY_TOPIC:-)', s):
                 continue
