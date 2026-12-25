@@ -2161,6 +2161,97 @@ class SecondReview(unittest.TestCase):
         self.assertIsInstance(out['t2'], wl.ClockSkew)          # not waved through as 'unknown'
         self.assertEqual(a.counters['claims_won'], 0)
 
+    def _stale_fast_node(self):
+        w, f, clock = make(3)
+        ca = Clock(clock.t + 3600)                              # A: an hour fast
+        f.attach_clock(ca, 3600.0)
+        a = WorkList(w.store, LIST, 'n2/w1', clock=ca, mono=ca.mono)
+        a.check_clock()
+        a._verify()
+        clock.t += 301
+        ca.t += 301                                             # every sample is too old
+        return a, f, clock, ca
+
+    def _block_first_read(self, f):
+        entered, gate, first = threading.Event(), threading.Event(), []
+        orig = f.get_item
+
+        def slow_get(*args, **kw):
+            if not first:
+                first.append(1)
+                entered.set()
+                gate.wait(10)
+                f.get_fail_all = True                           # and then the table does not answer
+            return orig(*args, **kw)
+        f.get_item = slow_get
+        return entered, gate
+
+    def test_during_an_outage_waiting_threads_do_not_each_repeat_the_failing_read(self):
+        a, f, clock, ca = self._stale_fast_node()
+        entered, gate = self._block_first_read(f)
+        out = {}
+
+        def run(name):
+            try:
+                out[name] = a.try_claim('i000')
+            except Exception as exc:                            # noqa: BLE001
+                out[name] = exc
+        ts = [threading.Thread(target=run, args=(f't{k}',)) for k in range(4)]
+        before = len(f.gets)
+        ts[0].start()
+        self.assertTrue(entered.wait(5))
+        for t in ts[1:]:
+            t.start()
+        time.sleep(0.3)                                         # the others wait for the first read
+        gate.set()
+        for t in ts:
+            t.join(15)
+        reads = len(f.gets) - before
+        self.assertTrue(all(isinstance(v, S3Transient) for v in out.values()), out)
+        self.assertLessEqual(reads, a.store.retries)            # one failed refresh, not four after one another
+
+    def test_trusted_does_not_wait_behind_a_slow_refresh(self):
+        a, f, clock, ca = self._stale_fast_node()
+        entered, gate = self._block_first_read(f)
+        t = threading.Thread(target=self._swallow, args=(a.try_claim, 'i000'))
+        t.start()
+        self.assertTrue(entered.wait(5))
+        lease = wl.Lease(LIST, 'i001', 'n2/w1', 1, 'n', 0, a.now_ms(), a.mono())
+        t0 = time.monotonic()
+        a.trusted(lease)
+        self.assertLess(time.monotonic() - t0, 1.0)             # not held up for the other thread's read
+        gate.set()
+        t.join(15)
+
+    @staticmethod
+    def _swallow(fn, *args):
+        try:
+            fn(*args)
+        except Exception:                                       # noqa: BLE001
+            pass
+
+    def test_a_step_inside_the_refresh_read_does_not_arm_the_rate_limit(self):
+        w, f, clock = make(2)
+        f.attach_clock(clock, 0.0)
+        w.check_clock()
+        w._verify()
+        clock.t += 301                                          # stale: the next guarded call refreshes
+        orig = f.get_item
+        first = []
+
+        def stepping(*args, **kw):
+            if not first:
+                first.append(1)
+                clock.jump_wall(3600)                           # the step lands inside the refresh read
+                f.theta = 3600.0
+            return orig(*args, **kw)
+        f.get_item = stepping
+        self.assertEqual(w._fresh_state()['status'], 'unknown')           # the spoiled sample is thrown away
+        self.assertEqual(w.counters['skew_stale'], 1)
+        clock.t += 1
+        self.assertEqual(w._fresh_state()['status'], 'skewed')            # the next call asks again, at once
+        self.assertEqual(w.counters['skew_stale'], 2)
+
     def test_a_step_right_after_a_good_refresh_is_seen_at_once(self):
         w, f, clock = make(2)
         f.attach_clock(clock, 0.0)

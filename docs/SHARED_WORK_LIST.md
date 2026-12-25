@@ -318,7 +318,10 @@ A sample taken before a step of more than 2 seconds is not used, so the state is
 
 * Only one refresh runs at a time; a second thread waits for its answer instead of passing as `unknown`.
 * A refresh that gets no answer (a read that times out) is not counted as tried: the next call asks again at once.
-* Only a refresh that brought no sample at all (no `Date` header) arms the 5 second rate limit; after one that did, a step of the clock is seen at once.
+* Only a refresh whose reply had no `Date` header at all arms the 5 second rate limit; after one that brought a sample, or one spoiled by a step of the clock, the next call asks again at once.
+* Threads that waited for a refresh which then got no answer fail with `S3Transient` at once, instead of repeating the failing read one after another.
+* `trusted()` never waits behind another thread's refresh; it answers from the samples it has.
+* Known limit: a step of the clock that lands inside the refresh read itself leaves that one call `unknown`, so it is allowed; the next call asks again.
 * A sample whose call saw a step of the wall clock is thrown away (`skew_bad_samples`).
 
 Only the start is fail-closed: a node that has had samples and later gets none is still counted and allowed (`skew_unknown`), after the refresh described above.

@@ -269,6 +269,9 @@ class WorkList:
         self._samples = collections.deque(maxlen=SKEW_WINDOW)   # (mono, lo, hi, wall - mono)
         self._refresh_mono = None     # when the last refresh that got NO sample was tried
         self._refresh_lock = threading.Lock()   # one refresh at a time; the others wait for its answer
+        self._refresh_gen = 0         # refreshes finished; a thread that waited sees if one ended while it waited
+        self._refresh_failed = False  # the last finished refresh got no answer
+        self._nodate = 0              # replies seen without a Date header
         if not isinstance(store.ddb, _Tap):
             store.ddb = _Tap(store.ddb)
         store.ddb.add(self)
@@ -296,6 +299,8 @@ class WorkList:
             headers = ((resp or {}).get('ResponseMetadata') or {}).get('HTTPHeaders') or {}
             raw = next((v for k, v in headers.items() if str(k).lower() == 'date'), None)
             if raw is None:
+                with self._lock:
+                    self._nodate += 1
                 return
             d = self.date_parser(raw)
             recv = self.clock()
@@ -386,7 +391,7 @@ class WorkList:
                             'so this node\'s clock cannot be checked')
         return st
 
-    def _fresh_state(self):
+    def _fresh_state(self, wait=True):
         """skew_state(), but when this node HAS had samples and all of them are
         too old (an idle wait, a backoff after ClockSkew) take a fresh one first
         with check_clock(), so that "no fresh sample" cannot pass a skewed node.
@@ -398,21 +403,47 @@ class WorkList:
         st = self.skew_state()
         if self.skew_limit_s is None or st['status'] != 'unknown' or not st['samples']:
             return st
-        with self._refresh_lock:             # a second thread waits here for the first one's answer,
-            st = self.skew_state()           # and does not pass as 'unknown' while that read is in flight
+        with self._lock:
+            gen = self._refresh_gen
+        if not wait:                         # trusted(): never wait behind another thread's slow read
+            if not self._refresh_lock.acquire(blocking=False):
+                return st
+        else:
+            self._refresh_lock.acquire()
+        try:
+            st = self.skew_state()           # another thread may have refreshed while we waited
             if st['status'] != 'unknown':
                 return st
+            with self._lock:
+                ended_while_waiting, failed = self._refresh_gen != gen, self._refresh_failed
+            if ended_while_waiting and failed:
+                # The refresh that ran while we waited got no answer.  Do not repeat the read
+                # one thread after the other during an outage: this call fails the same way.
+                raise S3Transient('clock refresh: the read that ran just before got no answer')
             now = self.mono()
             last = self._refresh_mono
             if last is not None and now - last < SKEW_REFRESH_MIN_S:
                 return st
             self._bump('skew_stale')
-            st = self.check_clock()          # raises when the read gets no answer: nothing is recorded,
-            #                                  so the next call asks again
-            # Only a refresh that brought no sample arms the rate limit: after one that did, a
-            # step of the clock a moment later must be seen at once.
-            self._refresh_mono = now if st['status'] == 'unknown' else None
+            with self._lock:
+                nodate0 = self._nodate
+            try:
+                st = self.check_clock()      # raises when the read gets no answer: nothing is recorded,
+            except BaseException:            # so the next call asks again
+                with self._lock:
+                    self._refresh_gen += 1
+                    self._refresh_failed = True
+                raise
+            with self._lock:
+                self._refresh_gen += 1
+                self._refresh_failed = False
+                no_header = self._nodate > nodate0
+            # Only a refresh whose reply had no Date header at all arms the rate limit: after one
+            # that brought a sample, or a bad or step-spoiled one, the next call asks again.
+            self._refresh_mono = now if (st['status'] == 'unknown' and no_header) else None
             return st
+        finally:
+            self._refresh_lock.release()
 
     def _guard(self, what, count_unknown=True):
         """Raise ClockSkew if the clock is off.  When only old samples exist,
@@ -838,7 +869,7 @@ class WorkList:
         samples are all too old this reads the table once to get a fresh one."""
         if self.skew_limit_s is not None:
             try:
-                st = self._fresh_state()       # may read the table once, if samples are stale
+                st = self._fresh_state(wait=False)   # may read the table once, if samples are stale
             except (S3Transient, DynamoPermanent):
                 st = self.skew_state()         # cannot ask: renew will fail the same way
             if st['status'] == 'skewed':
