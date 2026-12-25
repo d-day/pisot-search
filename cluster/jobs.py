@@ -21,6 +21,7 @@ import re
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'node'))
@@ -491,16 +492,78 @@ def order(job):
     return (-job['priority'], job['created_ts'], job['id'])
 
 
+# Reads of many small files (job specs, node reports) go out this many at a time.
+# Each aws command costs ~0.5-2.5 s to start, so one at a time took minutes on 40+ jobs.
+READERS = max(1, int(os.environ.get('PISOT_JOBS_READERS', '8') or 8))
+
+
+def default_cache_dir():
+    """Where cluster/ops/job.py keeps the specs it has read, by ETag, between runs.
+    PISOT_JOBS_CACHE_DIR=off turns it off."""
+    d = os.environ.get('PISOT_JOBS_CACHE_DIR')
+    if d is not None:
+        return None if d.strip().lower() in ('', '0', 'off', 'no') else d
+    base = os.environ.get('XDG_CACHE_HOME') or os.path.join(os.path.expanduser('~'), '.cache')
+    return os.path.join(base, 'pisot')
+
+
+def read_many(fn, names):
+    """{name: fn(name)}, READERS at a time. fn must not raise."""
+    names = list(names)
+    if len(names) <= 1 or READERS == 1:
+        return {n: fn(n) for n in names}
+    with ThreadPoolExecutor(max_workers=min(READERS, len(names))) as ex:
+        return dict(zip(names, ex.map(fn, names)))
+
+
 class JobStore:
     """The job list in S3. Changes are conditional on what was read, so two
-    writers cannot undo each other."""
+    writers cannot undo each other.
 
-    def __init__(self, uri, client=None):
+    cache_dir: keep the spec files read, by ETag, in a file there, so the next run
+    (a new process) reads only the specs that changed. An ETag names one exact
+    content, so a cached copy is used only when S3 lists that same ETag. For the
+    short-lived ops commands; nodes keep their store in memory."""
+
+    def __init__(self, uri, client=None, cache_dir=None):
         if not QUEUE_RE.fullmatch(uri.rstrip('/')):
             raise BadJob(f'PISOT_JOBS must look like s3://<bucket>/queue/jobs, not {uri!r}')
         self.uri = uri.rstrip('/')
         self.q = S3WorkQueue(self.uri, client=client)
         self._cache = {}     # job id -> (etag, job or BadJob)
+        self._disk_path = None
+        if cache_dir:
+            safe = re.sub(r'[^A-Za-z0-9._-]', '_', self.uri[len('s3://'):])
+            self._disk_path = os.path.join(cache_dir, f'jobs-{safe}.json')
+        self._disk = None    # job id -> (etag, raw spec), loaded on first use
+
+    def _disk_load(self):
+        if self._disk is None:
+            self._disk = {}
+            path = getattr(self, '_disk_path', None)
+            if path:
+                try:
+                    with open(path) as f:
+                        got = json.load(f)
+                    self._disk = {n: (v[0], v[1]) for n, v in got.items()
+                                  if isinstance(v, list) and len(v) == 2 and v[0]}
+                except (OSError, ValueError, AttributeError, TypeError):
+                    self._disk = {}
+        return self._disk
+
+    def _disk_save(self, keep):
+        """Best effort: write {id: (etag, raw)} for the specs listed now."""
+        path = getattr(self, '_disk_path', None)
+        if not path:
+            return
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = f'{path}.{os.getpid()}.new'
+            with open(tmp, 'w') as f:
+                json.dump({n: [t, raw] for n, (t, raw) in keep.items()}, f)
+            os.replace(tmp, path)
+        except OSError:
+            pass
 
     def _list(self, sub):
         """{name: etag}. Raises S3Transient when S3 cannot be read: an outage must
@@ -549,10 +612,22 @@ class JobStore:
         """({id: job}, {id: why it was refused}). Reads only what changed. A job that
         cannot be read just now is reported as last seen."""
         good, bad = {}, {}
-        for name, tag in self._list('spec').items():
+        listed = self._list('spec')
+        disk = self._disk_load() if getattr(self, '_disk_path', None) else {}
+        need, raws = [], {}
+        for name, tag in listed.items():
             old = self._cache.get(name)
-            if old is None or tag is None or old[0] != tag:
-                raw = self._read_json('spec', name)
+            if old is not None and tag is not None and old[0] == tag:
+                continue
+            hit = disk.get(name) if tag is not None else None
+            if hit is not None and hit[0] == tag:
+                raws[name] = hit[1]
+            else:
+                need.append(name)
+        raws.update(read_many(lambda n: self._read_json('spec', n), need))
+        for name, tag in listed.items():
+            if name in raws:
+                raw = raws[name]
                 if raw is not None:
                     try:
                         job = check(raw)
@@ -560,13 +635,20 @@ class JobStore:
                             raise BadJob(f'the file is named {name}, the job {job["id"]}')
                     except BadJob as e:
                         job = e
-                    old = self._cache[name] = (tag, job)
+                    self._cache[name] = (tag, job)
+                    if tag is not None:
+                        disk[name] = (tag, raw)
+            old = self._cache.get(name)
             if old is None:
                 bad[name] = 'could not be read'
             elif isinstance(old[1], BadJob):
                 bad[name] = str(old[1])
             else:
                 good[name] = old[1]
+        if getattr(self, '_disk_path', None) and (raws or set(disk) - set(listed)):
+            keep = {n: v for n, v in disk.items() if n in listed}
+            self._disk = keep
+            self._disk_save(keep)
         return good, bad
 
     def get(self, job_id):
@@ -614,12 +696,8 @@ class JobStore:
         return self._write('nodes', node, dict(info, node=node, ts=int(time.time())))
 
     def nodes(self):
-        out = {}
-        for name in self._list('nodes'):
-            raw = self._read_json('nodes', name)
-            if isinstance(raw, dict):
-                out[name] = raw
-        return out
+        got = read_many(lambda n: self._read_json('nodes', n), self._list('nodes'))
+        return {name: raw for name, raw in got.items() if isinstance(raw, dict)}
 
     def job_nodes(self, job_id, reports=None):
         """Which node(s) own or have run `job_id`, sorted. Empty if it has not run anywhere yet."""
