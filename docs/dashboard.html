@@ -777,7 +777,7 @@ const COST_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'cost_su
 const BILLED_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_billed.json');
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
 
-// Provider on/off switches. Default: all on except the two Oracle boxes (below). The off set persists in
+// Provider on/off switches. Default: all on except the Oracle box the fleet list does not configure (below). The off set persists in
 // localStorage; ?disable=ora,aws (aliases: oracle/oci, google, amazon,
 // pc) replaces it for this visit without persisting. A switch only changes
 // what is shown: a switched-off provider loses its card and status pill and
@@ -805,12 +805,25 @@ if (params.get('disable') != null) {
     JSON.parse(localStorage.getItem('pisotDisabledProviders') || '[]').join(',')); }
   catch (e) { disabledProviders = new Set(); }
 }
-// The Oracle boxes start off on every visit: the trial allowance fits one group at a time (docs/ORACLE.md)
-// and usually neither runs. A box switches itself on, without a banner, once one of its nodes runs
-// (unhideRunningProviders), and stays on for the visit. Switching one on by hand also keeps it on.
+// The trial allowance fits one Oracle group at a time (docs/ORACLE.md), and docs/fleet.json says which one is
+// configured (oracle.active_group: small is ORA-SMALL, big is ORA-BIG). That box starts on, the other starts off.
+// Until the file has been read, or when it cannot be (no network, no active group), both start off.
+// A box also switches itself on, without a banner, once one of its nodes runs (unhideRunningProviders), and stays on
+// for the visit. Switching one on by hand also keeps it on, and a box you switched off by hand stays off.
 // This default is never written down: only the user's own switch changes are.
 const DEFAULT_OFF = ['ora', 'orb'];
 const configOff = new Set(DEFAULT_OFF);   // providers off by default and not yet switched on this visit
+let fleetOracle = null;   // 'ora' or 'orb': the box docs/fleet.json says is configured, once that file has been read
+// doc: docs/fleet.json. Switches the configured Oracle box on; the next render draws it. If the configured group
+// changes during a visit, the new box comes on and the old one stays as it is until the page is reloaded.
+function applyConfiguredOracle(doc) {
+  const group = doc && doc.oracle ? doc.oracle.active_group : null;
+  const key = group === 'small' ? 'ora' : group === 'big' ? 'orb' : null;
+  if (!key || key === fleetOracle) return false;
+  fleetOracle = key;
+  configOff.delete(key);
+  return true;
+}
 // Providers the user switched off by hand this visit. Only these get the red banner when the page has to
 // switch them back on because they run; a provider that was off from the start comes back quietly.
 const userHid = new Set();
@@ -3424,6 +3437,7 @@ let fullAt = 0;
 async function pollFull() {
   if (Date.now() - certRowsAt > 5 * 60 * 1000) {
     const doc = await fetchOpt('certified_rows.json');
+    applyConfiguredOracle(await fetchOpt('fleet.json'));
     setTestNotes(await fetchOpt('test_notes.json'));
     const summary = await fetchOpt(COST_SUMMARY);
     if (summary) costLedger = summary;

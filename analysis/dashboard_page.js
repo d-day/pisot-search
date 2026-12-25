@@ -6,6 +6,7 @@
 //     "ora": {tag: feed}, "orch": status_orchestrator.json,
 //     "disable": [provider keys the user switches off before this render],
 //     "enable": [provider keys the user switches on before this render],
+//     "fleet": docs/fleet.json (or part of it), read before this render, as the page does every few minutes,
 //     "saved": [provider keys off as if saved on an earlier visit, not switched by hand],
 //     "spark": "cpu" or "nps" to pick what the sparkline shows (default cpu),
 //     "orchClick": "expand" or "refresh" to press that orchestrator-bar button after this render,
@@ -48,7 +49,7 @@ const document = { hidden: true, body: Object.assign(el('body'), { getBoundingCl
 const fetchLog = [];  // every URL the page fetched, per step
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, withPulse, fmtShort, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, withPulse, fmtShort, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate,
   async url => { fetchLog.push(String(url)); return { ok: false }; },
@@ -63,6 +64,7 @@ for (const step of steps) {
   for (const k of step.saved || []) page.disabledProviders.add(k);  // off from an earlier visit
   for (const k of step.disable || []) page.setUserSwitch(k, false);  // as the switch's change handler does
   for (const k of step.enable || []) page.setUserSwitch(k, true);
+  if (step.fleet) page.applyConfiguredOracle(step.fleet);
   if (step.spark) page.setSparkMode(step.spark, false);
   if (step.pulse) step.gcp = page.withPulse(step.gcp, step.pulse);
   const aws = page.DEFAULT_AWS_LIST.map(x => ({ tag: x.tag, data: (step.aws || {})[x.tag] || null }));
