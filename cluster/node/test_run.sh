@@ -235,7 +235,7 @@ fresh() { rm -rf "$TMP/data/post_passed" "$TMP/data/speculative/"post-*; }
 post_node >/dev/null
 [ "$(starts speculative)" = 0 ] || fail "a self-test ran with PISOT_POST=off"
 post_node PISOT_POST= >/dev/null
-[ "$(grep -c 'kind=post-fast' "$RUNS")" = 1 ] || fail "a proof node must run the fast self-test by default"
+[ "$(starts speculative)" = 0 ] || fail "PISOT_POST unset must default to off"
 fresh; post_node PISOT_POST= PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=bench-a >/dev/null
 [ "$(grep -c 'kind=post-' "$RUNS")" = 0 ] || fail "a test-run node must not self-test unless asked"
 post_node PISOT_POST=fast | grep -q 'exit=0' || fail "fast self-test: node did not finish"

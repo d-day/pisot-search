@@ -312,7 +312,7 @@ self_test() {
   startup_log self_test "$((t0 * 1000))" "ran,$kind"
 }
 if [ -z "${PISOT_POST:-}" ]; then
-  PISOT_POST=fast; [ "$MODE" = speculative ] && PISOT_POST=off
+  PISOT_POST=off
 fi
 case "$PISOT_POST" in
   off|0) startup_log self_test "$(_now_ms)" off ;;

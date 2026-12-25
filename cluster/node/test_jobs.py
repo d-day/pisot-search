@@ -279,7 +279,9 @@ class Nodes(unittest.TestCase):
                 os.killpg(p.pid, signal.SIGKILL)
             p.wait()
 
-    def node(self, name='n1', **env):
+    def node(self, name='n1', post_passed=True, **env):
+        if post_passed:
+            self.write(f'data/{name}/post_passed', 'test-boot|test-sha|fast|9\n')
         log = open(os.path.join(self.t, f'log.{name}'), 'a')
         self.addCleanup(log.close)
         p = subprocess.Popen(['bash', os.path.join(HERE, 'run.sh')], stdout=log, stderr=log,
@@ -1631,6 +1633,23 @@ class JobStoreReads(unittest.TestCase):
         self.assertEqual(calls[0][0], 'etag')
         self.assertEqual(calls[1][0], 'put')
         self.assertEqual(calls[1][2], {'if_match': 'etag-1'})
+
+
+class ProofSelfTestGate(unittest.TestCase):
+    def test_proof_job_waits_for_selftest_job_or_marker(self):
+        with tempfile.TemporaryDirectory() as td:
+            loop = object.__new__(job_loop.Loop)
+            loop.node, loop.data, loop.jobs = 'n1', td, {}
+            self.assertFalse(loop.proof_selftest_ok())
+            loop.jobs = {'post-fast-1': {'id': 'post-fast-1', 'kind': 'post-fast', 'state': 'on', 'proof': False, 'nodes': ['n1']}}
+            self.assertFalse(loop.proof_selftest_ok())
+            loop.jobs['post-fast-1']['state'] = 'done'
+            self.assertTrue(loop.proof_selftest_ok())
+            loop.jobs['post-fast-1']['nodes'] = ['other']
+            self.assertFalse(loop.proof_selftest_ok())
+            with open(os.path.join(td, 'post_passed'), 'w') as f:
+                f.write('boot|sha|fast|9\n')
+            self.assertTrue(loop.proof_selftest_ok())
 
 
 if __name__ == '__main__':
