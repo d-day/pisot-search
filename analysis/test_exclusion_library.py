@@ -178,9 +178,26 @@ class IntroPage(unittest.TestCase):
             cls.html = f.read()
         cls.story = lib.story()
 
-    def test_the_dashboard_links_to_it_from_the_header_button_and_the_callout(self):
+    def test_the_dashboard_links_to_it_from_the_header_button_only(self):
         with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
-            self.assertEqual(f.read().count('href="intro.html"'), 2)
+            self.assertEqual(f.read().count('href="intro.html"'), 1)
+
+    def test_back_and_next_sit_at_the_foot_of_a_fixed_height_stage(self):
+        # the buttons must fall in the same place on every step: the stage has a minimum height tall enough for the
+        # tallest step, and the pager is pushed to its foot
+        self.assertRegex(self.html, r'\.stage \{[^}]*min-height:\s*\d+px')
+        self.assertRegex(self.html, r'#story \{ display:flex; flex-direction:column;')
+        self.assertRegex(self.html, r'\.pager \{[^}]*margin-top:auto')
+
+    def test_the_last_step_offers_the_dashboard_next_to_start_over(self):
+        self.assertRegex(self.html, r'<a class="btn dashgo" id="dashGo" href="dashboard.html\?toured" hidden>')
+        self.assertIn("$('dashGo').hidden = !last;", self.html)
+
+    def test_the_dashboard_link_on_the_last_step_tells_the_dashboard_the_tour_was_taken(self):
+        # the intro page itself keeps nothing in the browser; the dashboard records it when it sees ?toured
+        self.assertIn('href="dashboard.html?toured"', self.html)
+        with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
+            self.assertIn("has('toured')", f.read())
 
     def test_the_page_carries_the_library_and_the_story_it_was_built_from(self):
         self.assertNotIn('/*__', self.html)

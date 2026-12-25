@@ -41,8 +41,9 @@
   .pill.seen b { background:#14532d; color:#bbf7d0; }
 
   .stage { display:grid; grid-template-columns:minmax(280px,370px) minmax(0,1fr); gap:20px; background:var(--card);
-           border:1px solid var(--border); border-radius:14px; padding:18px 22px; }
+           border:1px solid var(--border); border-radius:14px; padding:18px 22px; min-height:614px; }
   .story { min-width:0; }
+  #story { display:flex; flex-direction:column; }   /* the Back and Next buttons sit at the foot of the left column, in the same place on every step */
   .story p { font-size:14.5px; color:#cdd7ec; margin:0 0 11px; }
   .story ul { margin:0 0 11px 18px; font-size:14.5px; color:#cdd7ec; }
   .story li { margin-bottom:6px; }
@@ -51,8 +52,12 @@
   .story .callout { border-left:3px solid var(--amber); background:rgba(251,191,36,.07); padding:7px 11px; border-radius:0 8px 8px 0;
                     font-size:13.5px; color:#e8dcb5; margin:0 0 11px; }
   .story .author { border-left:3px solid var(--green); background:rgba(52,211,153,.07); padding:7px 11px; border-radius:0 8px 8px 0; font-size:14px; color:#d3f2e5; }
-  .pager { display:flex; gap:8px; align-items:center; margin-top:14px; flex-wrap:wrap; }
-  .pager .hint { color:var(--muted); font-size:12px; margin-left:auto; }
+  .pager { display:flex; gap:8px; align-items:center; margin-top:auto; padding-top:14px; flex-wrap:wrap; }
+  .pager .btn { height:28px; display:inline-flex; align-items:center; justify-content:center; }
+  [hidden] { display:none !important; }
+  .btn.dashgo { background:linear-gradient(135deg,#38bdf8,#2ee6a8); border-color:transparent; color:#06121f; font-weight:750; padding:4px 12px; }
+  .btn.dashgo:hover { filter:brightness(1.12); }
+  .pager .hint { color:var(--muted); font-size:12px; flex-basis:100%; }
   .viz { min-width:0; }
   .panel[hidden] { display:none; }
   .muted { color:var(--muted); }
@@ -250,7 +255,8 @@
       <div class="pager">
         <button class="btn" id="back" type="button">← Back</button>
         <button class="btn primary" id="next" type="button">Next →</button>
-        <span class="hint">Arrow keys also work</span>
+        <a class="btn dashgo" id="dashGo" href="dashboard.html?toured" hidden>Open the dashboard →</a>
+        <span class="hint" id="pagerHint">Arrow keys also work</span>
       </div>
     </div>
 
@@ -903,6 +909,8 @@ function enter(i) {
 // On the sweep step the first press of Next starts the search; once it has started, Next moves on.
 const nextStartsSearch = () => !!(STEPS[state.step] && STEPS[state.step].startsSearch && state.sweep && !state.sweep.started);
 function refreshNext() {
+  const last = state.step === STEPS.length - 1;
+  $('dashGo').hidden = !last;
   $('next').textContent = state.step === STEPS.length - 1 ? 'Start over ↺' : nextStartsSearch() ? 'Next (start the search)' : STEPS[state.step].nextLabel ? STEPS[state.step].nextLabel + ' →' : 'Next →';
 }
 function go(i, fromHash) {
