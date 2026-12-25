@@ -109,32 +109,37 @@ The claims check is the step that makes a result count: it builds the claims and
   Starting the node again resumed the job.
 * **aws-east2 needs `m4` installed to build the Rust checker.**\
   Its first start of a job failed to build `certcheck-fast` once, for a reason not found, and a retry worked.\
-  Its cluster file still holds `PISOT_HOLD=1` while the node runs with 0.
+  Its cluster file holds `PISOT_HOLD=0` (read on 2026-12-25).
 * **`test.sh` refuses a node that takes jobs** (`PISOT_JOBS` set), so a recheck and a program job needed the setting switched between them.\
   `job.py start <id> --recheck FOLDER --node <node>` now starts a recheck on such a node (`docs/JOBS.md`).
-* **All four cloud nodes are stopped** after stage 1b.
+* **All four cloud nodes were stopped** after stage 1b.\
+  What runs now is in `docs/FLEET.md` and the live feeds, not here.
 
 ## The nodes
 
 A node is a machine that takes jobs.\
 This section lists what the plan uses, so that each job has a place.
 
-| Node | Provider | Size | Price per hour | Used here |
-|---|---|---|---|---|
-| aws-east1 | AWS | 32 vCPU | $0.65 | recheck, then a sweep job |
-| aws-east2 | AWS | 32 vCPU | $0.40 | a sweep job |
-| aws-west2 | AWS | 32 vCPU | $0.40 | a sweep job |
-| gcs-cent1 | Google | 32 vCPU | $0.45 | the pilot and completion job |
-| oracle-big | Oracle | not recorded here | not recorded here | a sweep job, once its shape and price are confirmed |
-| oracle-small | Oracle | not recorded here | not recorded here | not used |
-| local | this PC | a quarter of the cores | none | not used, it is kept light |
+This table says only what each node is used for here.\
+Sizes, prices and states are in `docs/FLEET.md`, which is made from `docs/fleet.json`.
 
-* **Sizes and prices** come from the cluster example files and from `PISOT_MACHINE_TYPE` and `PISOT_HOURLY_USD` in the AWS and Google cluster files.\
-  The Oracle files were not read, so nothing is assumed about them.
-* **When this plan was first written** the three AWS nodes were powered off.\
-  Their cluster files showed `PISOT_HOLD=1` on aws-east1 and aws-west2, and `PISOT_HOLD=0` on aws-east2.\
-  Since then the three AWS nodes and gcs-cent1 were set to take jobs (`PISOT_HOLD=0` and `PISOT_JOBS`), and all four are stopped again after stage 1b.\
-  A cluster file can be out of date, so the live node settings are checked first.
+| Node | Used here |
+|---|---|
+| `aws-east1` | recheck, then a sweep job |
+| `aws-east2` | a sweep job |
+| `aws-west2` | a sweep job |
+| `gcs-cent1` | the pilot and completion job |
+| `oci-big-1` | a sweep job, once it exists again; it is torn down, and it cannot exist while the Oracle small group does |
+| `oci-e5-ad1`, `oci-e3-ad2`, `oci-s3-ad1` | not used |
+| `oci-free-a1`, `oci-free-micro` | not used; the micro runs the orchestrator |
+| `local-pc` | not used, it is kept light |
+
+* **Sizes and prices** are in `docs/FLEET.md`.\
+  They were copied here once and drifted: `aws-west2` read $0.40 here and $0.52 there.
+* **Settings:** the cluster files of `aws-east2` and `gcs-cent1` were read on 2026-12-25.\
+  `aws-east2` has `PISOT_HOLD=0`.\
+  `gcs-cent1` has `PISOT_HOLD=1` and sets `PISOT_JOBS`, the work queue and the status feed.\
+  The others were not read again, and a cluster file can be out of date, so the live node settings are checked first.
 * **Budgets:** $30 per node, $200 for AWS in total and $300 for Google in total.\
   `job.py wake` refuses to start nodes if the fleet's modelled spend plus their remaining budgets would pass $200.
 
@@ -306,7 +311,8 @@ Stages 0 and 1 do not depend on it.
 ## Not checked
 
 * live node state beyond "stopped" for the three AWS nodes
-* the Oracle cluster files and the Google node's live settings
+* the live settings of the Oracle nodes and of the Google node; only the `aws-east2` and `gcs-cent1` cluster files were read, on 2026-12-25
+* why `job.py list` shows `certsearch-stage2-1`, `certsearch-stage2b-1` and `claims-t14-1` as given up by `aws-east1` after 3 crashes, when this plan says the first two ended `INCOMPLETE` at their caps
 * the Rust source and the mathematics
 * every cost and time figure, which is an estimate
 * whether `test.sh` accepts a node that has `PISOT_JOBS` set

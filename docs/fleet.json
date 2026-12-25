@@ -169,7 +169,7 @@
       "hourly_basis": "PISOT_HOURLY_USD in the example cluster file",
       "state": "stopped",
       "state_note": "Google reports this as TERMINATED, which is its word for stopped. The machine and its disk still exist.",
-      "notes": "Has no S3 access yet, so it takes a fixed slice (PISOT_SHARD) instead of the shared queue."
+      "notes": "Reaches S3: its cluster file sets PISOT_JOBS, the work queue and the status feed, and the job list shows it reporting and taking certsearch-stage2b-3 (read 2026-12-25). Whether its credentials work from the node was not tested. The file holds PISOT_HOLD=1. The example file gcp-central.env.example still says it has no S3 access."
     },
     {
       "name": "aws-east1",
@@ -185,8 +185,8 @@
       "disk_gb": 100,
       "hourly_usd": 0.63,
       "hourly_basis": "PISOT_HOURLY_USD in the example cluster file",
-      "state": "running",
-      "state_note": "Running when read at 07:26 UTC on 2026-12-25 (launched 07:10 UTC); it was stopped earlier that day. Not started by the orchestrator or by this session. A Spot instance.",
+      "state": "stopped",
+      "state_note": "Running when read at 07:26 UTC on 2026-12-25 (launched 07:10 UTC); it was stopped earlier that day. Not started by the orchestrator or by this session, and who started it is not known. Its status feed showed it idle in proof mode with no active tasks at 07:35 and 08:08 UTC. Read stopped later that day with aws ec2 describe-instances. A Spot instance.",
       "notes": ""
     },
     {
