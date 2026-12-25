@@ -52,7 +52,18 @@ Errors:
                                        never read as absent
 Retries use jittered exponential backoff and are bounded by `retries`.
 
-An item over 400 KB raises ItemTooLarge (a ValueError) before any call.
+Threads: one store (and its one botocore client) may be used by several
+threads at once, as the piece mirror's writers do.  Counters change only
+under a lock (PieceStore._bump) and the per-cell roots.json cache is filled
+by one strict read.  pushback() (throttling replies plus botocore's own
+retries) lets a caller slow down when the table pushes back.
+
+An item over 400 KB raises ItemTooLarge (a ValueError) before it is written:
+no write happens before the size check (commit_out may first read the cell's
+roots.json, once per cell, for its identity check).
+The piece mirror relies on that: it first tries a finished piece as one
+version 2 out record (data files inline, base64), and only when that record
+raises ItemTooLarge writes the version 1 way (data items, then the record).
 """
 import os, random, re, sys, time
 
@@ -141,6 +152,13 @@ class DynamoPieceStore(PieceStore):
         self.region = region or os.environ.get('PISOT_PIECES_REGION') or DEFAULT_REGION
         self.max_backoff = float(max_backoff)
         self.counters['throttled'] = 0
+        self.counters['sdk_retried'] = 0
+        # One botocore client serves every thread that uses this store
+        # (botocore clients are safe to share for requests); each thread
+        # holds at most one connection at a time, so max_pool_connections
+        # must be at least the number of threads making calls at once, or
+        # urllib3 opens throwaway connections and logs a warning.
+        self.max_pool_connections = int(max_pool_connections)
         if client is None:
             # Imported here so the module loads on a machine without botocore.
             import botocore.session
@@ -183,19 +201,38 @@ class DynamoPieceStore(PieceStore):
             raise ItemTooLarge(name, size)
         return super().put_if_absent(name, body, content_type)
 
+    def _note_sdk_retries(self, resp):
+        """Count the retries botocore made inside one call (its own throttling
+        and 5xx retries, which never reach this module as errors), so a
+        caller can see the table pushing back before a call fails."""
+        try:
+            n = int(((resp or {}).get('ResponseMetadata') or {}).get('RetryAttempts') or 0)
+        except (AttributeError, TypeError, ValueError):
+            return
+        if n > 0:
+            self._bump('sdk_retried', n)
+
+    def pushback(self):
+        """Throttling replies seen so far plus botocore's own retries: only
+        ever grows.  The piece mirror backs off when it grows."""
+        c = self.counters
+        return c.get('throttled', 0) + c.get('sdk_retried', 0)
+
     def _put_once(self, key, body, content_type):
         pk, sk = key
         try:
-            self.ddb.put_item(TableName=self.table,
-                              Item={'pk': {'S': pk}, 'sk': {'S': sk}, _ATTR: {'B': body}},
-                              ConditionExpression='attribute_not_exists(pk)')
+            r = self.ddb.put_item(TableName=self.table,
+                                  Item={'pk': {'S': pk}, 'sk': {'S': sk}, _ATTR: {'B': body}},
+                                  ConditionExpression='attribute_not_exists(pk)')
+            self._note_sdk_retries(r)
             return 'written'
         except Exception as e:
+            self._note_sdk_retries(getattr(e, 'response', None))
             kind = classify_dynamo_error(e)
             if kind == 'exists':
                 return 'exists'
             if kind == 'throttled':
-                self.counters['throttled'] += 1
+                self._bump('throttled')
                 return 'conflict'
             if kind == 'permanent':
                 raise DynamoPermanent(f'put {pk}/{sk}: {e!r}') from e
@@ -214,7 +251,7 @@ class DynamoPieceStore(PieceStore):
                 raise
             except S3Transient as e:
                 last = e
-                self.counters['read_transient'] += 1
+                self._bump('read_transient')
                 if i + 1 < self.retries:
                     self._sleep(i)
         raise last
@@ -228,7 +265,7 @@ class DynamoPieceStore(PieceStore):
         except Exception as e:
             kind = classify_dynamo_error(e)
             if kind == 'throttled':
-                self.counters['throttled'] += 1
+                self._bump('throttled')
             cls = DynamoPermanent if kind == 'permanent' else S3Transient
             raise cls(f'get {pk}/{sk}: {e!r}') from e
         item = r.get('Item')
@@ -262,7 +299,7 @@ class DynamoPieceStore(PieceStore):
                 except DynamoPermanent:
                     raise
                 except S3Transient:
-                    self.counters['read_transient'] += 1
+                    self._bump('read_transient')
                     if i + 1 >= self.retries:
                         raise
                     self._sleep(i)
@@ -290,6 +327,6 @@ class DynamoPieceStore(PieceStore):
         except Exception as e:
             kind = classify_dynamo_error(e)
             if kind == 'throttled':
-                self.counters['throttled'] += 1
+                self._bump('throttled')
             cls = DynamoPermanent if kind == 'permanent' else S3Transient
             raise cls(f'list {pk}/{sk_prefix}: {e!r}') from e

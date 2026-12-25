@@ -12,7 +12,8 @@ run's namespace test-runs/<run>, as the mirror uses it.
 Run:  python3 -m unittest cluster.test_audit_cell -v
 Needs sympy and mpmath (q_search imports them); skipped with a message if not.
 """
-import functools, gzip, json, os, shutil, subprocess, sys, tempfile, threading, time, types, unittest
+import base64, functools, gzip, json, os, shutil, subprocess, sys, tempfile, threading, time
+import types, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -35,7 +36,7 @@ else:
     from piece_store import pid_of
     from piece_store_dynamo import DynamoPieceStore
     from s3_queue import S3WorkQueue
-    from test_piece_store import PieceBucket
+    from test_piece_store import FakeClientError, PieceBucket
     from test_piece_store_dynamo import FakeDynamo
     REAL_BOTOCORE_PROBLEM = piece_mirror.botocore_problem
 
@@ -63,10 +64,10 @@ class TableFake(FakeDynamo if _SKIP is None else object):
     """The DynamoDB client fake of test_piece_store_dynamo.py (items: (pk, sk)
     -> bytes; puts: every put_item key in order; put_script: per put_item
     step such as 'throttle'), plus get_fail: (pk, sk) -> how many reads of
-    that item time out."""
+    that item time out.  latency: seconds every call takes (default 0)."""
 
-    def __init__(self):
-        super().__init__(page=1000)
+    def __init__(self, latency=0.0):
+        super().__init__(page=1000, latency=latency)
         self.get_fail = {}
 
     def get_item(self, TableName, Key, ConsistentRead=None, **kw):
@@ -131,7 +132,22 @@ def hang_limit(sec):
     return deco
 
 
+#: Writer threads of the mirrors make_mirror builds.  The tests written for
+#: the one-writer mirror run with 1 (a valid setting, and the one whose
+#: strict first-in-first-out commit order they check); the *Writers4 classes
+#: near the end run the same tests again with 4 (the default of build()).
+#: inline: the tests written before version 2 records check the version 1
+#: layout (data items, then the record), which the mirror still writes when
+#: a version 2 record does not fit; they run with inline=False, unchanged.
+#: The *Inline classes near the end run them again with inline=True (the
+#: default of build() and PieceMirror), each layout-bound check replaced by
+#: its version 2 rule.
+_UNDER_TEST = {'writers': 1, 'inline': False}
+
+
 def make_mirror(store, log=None, **kw):
+    kw.setdefault('writers', _UNDER_TEST['writers'])
+    kw.setdefault('inline', _UNDER_TEST['inline'])
     m = piece_mirror.PieceMirror(store, piece_store, RUN,
                                  {'mode': 'certified', 'version': 'abc123'},
                                  trace_k=2, host='h1', log=log or Log(), **kw)
@@ -474,6 +490,18 @@ class MirrorLeavesLocalAlone(Base):
         self.assertIn(KEY, m.cell_off)
         self.assertTrue(log.has('not mirrored'))
         self.assertFalse(any(sk.startswith('out/') for _, sk in table.items))
+
+    def test_outcomes_after_the_switch_off_are_counted(self):
+        # Every finished piece lands in one counter: once the mirror is off
+        # the hooks queue nothing, and each turned-away outcome is counted.
+        store, table, _ = make_store()
+        log = Log()
+        m = make_mirror(store, log)
+        m._disable('switched off for the test')
+        simulate(self.tmp(), clean_script, m)
+        self.assertEqual((m.n['queued'], m.n['after_while_off']), (0, 12), m.n)
+        self.assertTrue(log.has('"after_while_off": 12'))
+        self.assertEqual(table.puts, [])
 
     def test_qcache_cell_is_skipped(self):
         store, _, _ = make_store()
@@ -1752,6 +1780,1505 @@ class AuditThroughDynamo(Base):
             audit_cell.main(['--s3-queue', f's3://b/{PREFIX}', '--cell', 'A5.0.2',
                              '--results', 'x'])
         self.assertEqual(cm.exception.code, 2)
+
+
+# ---------------------------------------------------------------------------
+# Several writer threads (PISOT_TEST_PIECE_MIRROR_WRITERS; build() uses 4)
+# ---------------------------------------------------------------------------
+class _Writers4:
+    """Mixin: every test of the class it is mixed into, again with 4 writer
+    threads.  A test whose check holds only for one writer (strict commit
+    order, at most one call before a failure is seen) is replaced in the
+    subclass by the rule that holds for several; the original still runs,
+    unchanged, with one writer."""
+
+    def setUp(self):
+        super().setUp()
+        old = _UNDER_TEST['writers']
+        _UNDER_TEST['writers'] = 4
+        self.addCleanup(_UNDER_TEST.__setitem__, 'writers', old)
+
+
+class MirrorLeavesLocalAloneWriters4(_Writers4, MirrorLeavesLocalAlone):
+    def test_failure_disables_once_and_changes_nothing(self):
+        # One writer: put_data is called once.  Four: the cell's other jobs
+        # start as soon as roots.json is settled, so up to one call per
+        # writer may already be under way when the first failure switches
+        # the mirror off; none starts after that.
+        a, b = self.tmp(), self.tmp()
+        simulate(a, clean_script, None)
+        store, table, _ = make_store()
+        calls = []
+
+        def boom(*args):
+            calls.append(args)
+            raise RuntimeError('DynamoDB is down')
+        store.put_data = boom
+        log = Log()
+        m = make_mirror(store, log)
+        simulate(b, clean_script, m)
+        self.assertEqual(tree(a), tree(b))
+        self.assertFalse(m.on)
+        self.assertGreaterEqual(len(calls), 1)
+        self.assertLessEqual(len(calls), 4)
+        self.assertEqual(sum('disabled' in ln for ln in log.lines), 1)
+        n = m.n
+        self.assertEqual(n['queued'], n['committed'] + n['already_committed'] + n['dropped']
+                         + n['skipped'])
+
+
+class WriterThreadWriters4(_Writers4, WriterThread):
+    # Already runs with build()'s default of 4 writers in WriterThread, and
+    # takes a minute: not repeated.
+    test_real_exit_after_a_cut_off_wait_exits_0 = None
+
+    @hang_limit(60)
+    def test_order_roots_then_data_then_commit_in_finish_order(self):
+        # Several writers: roots.json first, each piece's data before its
+        # commit, every finished piece committed exactly once (in any order).
+        store, _, _ = make_store()
+        slow = SlowStore(store, 0.02)
+        m = make_mirror(slow)
+        finished = []
+        real = m._enqueue
+        m._enqueue = lambda job: (finished.append(job['pid']), real(job))
+        simulate(self.tmp(), clean_script, m)
+        self.assertEqual(slow.calls[0], ('roots', CELL))
+        commits = [c[2] for c in slow.calls if c[0] == 'commit']
+        self.assertEqual(sorted(commits), sorted(finished))
+        self.assertEqual(len(set(commits)), len(commits))
+        for pid in finished:
+            ops = [i for i, c in enumerate(slow.calls) if len(c) > 2 and c[2] == pid]
+            kinds = [slow.calls[i][0] for i in ops]
+            self.assertEqual(kinds[-1], 'commit', pid)
+            self.assertTrue(all(k == 'data' for k in kinds[:-1]), kinds)
+
+    @hang_limit(60)
+    def test_writer_error_disables_once_drops_rest_and_changes_nothing(self):
+        # One writer: nothing commits after the failed commit.  Four: jobs
+        # other writers had already started may still commit; each is then
+        # committed once, the failed piece never, and every job is counted once.
+        a, b = self.tmp(), self.tmp()
+        simulate(a, clean_script, None)
+        store, table, _ = make_store()
+        slow = SlowStore(store, 0.01)
+        calls, failed = [], []
+
+        def commit_once_broken(cell, rec):
+            calls.append(rec['pid'])
+            if len(calls) == 1:
+                failed.append(rec['pid'])
+                raise RuntimeError('DynamoDB said no')
+            return store.commit_out(cell, rec)
+        slow.commit_out = commit_once_broken
+        log = Log()
+        m = make_mirror(slow, log)
+        simulate(b, clean_script, m)
+        self.assertEqual(tree(a), tree(b))
+        self.assertFalse(m.on)
+        self.assertLessEqual(len(calls), 4)
+        outs = self.outs(table)
+        self.assertNotIn(failed[0], outs)
+        self.assertEqual(m.n['committed'], len(outs))
+        out_puts = [k for k in table.puts if k[1].startswith('out/')]
+        self.assertEqual(len(out_puts), len(set(out_puts)))     # no piece written twice
+        n = m.n
+        self.assertEqual(n['queued'], n['committed'] + n['already_committed'] + n['dropped']
+                         + n['skipped'])
+        # Every one of the 12 finished pieces is accounted for exactly once:
+        # queued (then in one of the counters above), or reported by the
+        # worker after the switch-off, when the hooks queue nothing.  (This
+        # replaced `dropped >= 12 - 3`, which assumed all 12 were queued
+        # before the failure: true only when the search outran the writers.)
+        self.assertEqual(n['queued'] + n['fell_behind'] + n['after_while_off'], 12, n)
+        # Of the queued jobs, at most the 3 other writers' (already started)
+        # may commit; every other one is dropped.
+        self.assertGreaterEqual(n['dropped'], n['queued'] - 3, n)
+        self.assertEqual(sum('disabled' in ln for ln in log.lines), 1)
+        self.assertTrue(log.has('writer failed'))
+
+    @hang_limit(60)
+    def test_late_close_estimate_uses_the_rate_so_far(self):
+        # Four writers finish 12 jobs of 0.05 s writes inside 0.4 s; slower
+        # writes keep the wait cut off, as in the one-writer test.
+        store, _, _ = make_store()
+        log = Log()
+        m = make_mirror(SlowStore(store, 0.2), log)
+        simulate(self.tmp(), clean_script, m, close=False)
+        m.close(timeout=0.5)
+        self.assertTrue(log.has('per job so far they need about'))
+        self.assertTrue(log.has('Raise PISOT_TEST_PIECE_MIRROR_DRAIN_SEC'))
+
+
+class ExitWaitWriters4(_Writers4, ExitWait):
+    pass
+
+
+class ThrottlingWriters4(_Writers4, Throttling):
+    pass
+
+
+class AuditPassesWriters4(_Writers4, AuditPasses):
+    pass
+
+
+class AuditCatchesWriters4(_Writers4, AuditCatches):
+    pass
+
+
+class OversizeWriters4(_Writers4, Oversize):
+    pass
+
+
+class GuardedAndStopWriters4(_Writers4, GuardedAndStop):
+    pass
+
+
+class SplitDepthsWriters4(_Writers4, SplitDepths):
+    pass
+
+
+class ErrorOutcomeWriters4(_Writers4, ErrorOutcome):
+    pass
+
+
+def synthetic_jobs(m, n, key=KEY, carrier=True):
+    """n finished ('done') pieces of one cell, as _after queues them; with
+    carrier, the first carries the cell's first queue (it writes roots.json)."""
+    ident = m.identity(key)
+    specs = [{'synthetic': i} for i in range(n)]
+    jobs = []
+    for i, spec in enumerate(specs):
+        lines = [f'syn{i} q{j}' for j in range(2)]
+        jobs.append({'key': key, 'kind': 'done', 'pid': pid_of(spec), 'spec': spec,
+                     'children': [], 'cursor': None, 'split_depth': 4, 'identity': ident,
+                     'first_queue': [specs[0]] if carrier and i == 0 else None,
+                     'q_bytes': ('\n'.join(lines) + '\n').encode(),
+                     'surv_json': json.dumps([{'Q': lines[0], 'lll_status': 'EMPTY'}]),
+                     'Q_count': 2, 'nodes': 3})
+    return jobs
+
+
+def feed(m, jobs):
+    """Queue jobs the way the dispatch thread does (_after's last step)."""
+    for job in jobs:
+        m._queue_job(job['key'], job)
+
+
+class CappedTable(TableFake if _SKIP is None else object):
+    """A table that accepts at most `wcu` writes per second (a token bucket
+    holding one second of writes) and answers throttling beyond that, as a
+    provisioned DynamoDB table does (the real one also banks up to 300 s of
+    unused capacity, which this does not).  Every call takes `latency`."""
+
+    def __init__(self, wcu, latency):
+        super().__init__(latency=latency)
+        self.wcu = wcu
+        self.tokens = float(wcu)
+        self.t = time.monotonic()
+        self.cap_lock = threading.Lock()
+        self.accepted = []          # monotonic time of every accepted write
+
+    def put_item(self, *a, **kw):
+        with self.cap_lock:
+            now = time.monotonic()
+            self.tokens = min(self.wcu, self.tokens + (now - self.t) * self.wcu)
+            self.t = now
+            ok = self.tokens >= 1
+            if ok:
+                self.tokens -= 1
+                self.accepted.append(now)
+        if not ok:
+            self._wait()
+            raise FakeClientError('ProvisionedThroughputExceededException', 400)
+        return super().put_item(*a, **kw)
+
+
+class TimedStore:
+    """The real store, with the start and end of every call logged in order
+    (from any thread), and an optional extra wait before some calls."""
+
+    def __init__(self, store, slow=None):
+        self.s, self.slow = store, dict(slow or {})
+        self.events, self.lock = [], threading.Lock()
+        self.counters, self.pushback = store.counters, store.pushback
+
+    def _call(self, op, pid, name, fn, *a):
+        with self.lock:
+            self.events.append(('start', op, pid, name))
+        try:
+            time.sleep(self.slow.get(op, 0))
+            return fn(*a)
+        finally:
+            with self.lock:
+                self.events.append(('end', op, pid, name))
+
+    def put_roots(self, cell, ident, roots):
+        return self._call('roots', None, None, self.s.put_roots, cell, ident, roots)
+
+    def get_roots(self, cell):
+        return self._call('get_roots', None, None, self.s.get_roots, cell)
+
+    def put_data(self, cell, pid, attempt, name, blob):
+        return self._call('data', pid, name, self.s.put_data, cell, pid, attempt, name, blob)
+
+    def commit_out(self, cell, rec):
+        return self._call('commit', rec['pid'], None, self.s.commit_out, cell, rec)
+
+    def index(self, *ev):
+        return self.events.index(ev)
+
+
+class RacyDict(dict):
+    """A counter dict that pauses between reading a value and handing it
+    back, so `d[k] += v` from two threads without a lock loses updates."""
+
+    def __getitem__(self, k):
+        v = dict.__getitem__(self, k)
+        time.sleep(0.0002)
+        return v
+
+
+class ConcurrentWriters(Base):
+    """The writer pool: throughput, order, roots once, back-off, drain, counters."""
+
+    build_with = MirrorGate.build_with
+
+    def store_on(self, table, **kw):
+        kw.setdefault('backoff', 0)
+        return DynamoPieceStore(client=table, host='h1', namespace=NS, **kw)
+
+    def timed_run(self, writers, n, table, **store_kw):
+        store = self.store_on(table, **store_kw)
+        m = make_mirror(store, Log(), writers=writers)
+        jobs = synthetic_jobs(m, n)
+        t0 = time.perf_counter()
+        feed(m, jobs)
+        m.close(timeout=60)
+        return time.perf_counter() - t0, m, store
+
+    def assertSums(self, m):
+        n = m.n
+        self.assertEqual(n['queued'], n['committed'] + n['already_committed'] + n['dropped']
+                         + n['skipped'], n)
+
+    # ---- the setting -------------------------------------------------------
+    def test_writers_setting(self):
+        self.assertEqual(piece_mirror.WRITERS_ENV, 'PISOT_TEST_PIECE_MIRROR_WRITERS')
+        self.assertEqual(piece_mirror.writers_setting({}), 4)
+        for ok in ('1', '8', '16'):
+            self.assertEqual(piece_mirror.writers_setting({piece_mirror.WRITERS_ENV: ok}),
+                             int(ok))
+            self.assertIsNone(piece_mirror.check_args(
+                RUN, f's3://b/{PREFIX}', dict(ON, PISOT_TEST_PIECE_MIRROR_WRITERS=ok)))
+        for bad in ('0', '17', '-1', '2.5', 'x', '4 4'):
+            msg = piece_mirror.check_args(RUN, f's3://b/{PREFIX}',
+                                          dict(ON, PISOT_TEST_PIECE_MIRROR_WRITERS=bad))
+            self.assertIsNotNone(msg, bad)
+            self.assertIn('use a whole number from 1 to 16', msg)
+            self.assertIn(repr(bad), msg)
+        for bad in (0, 17):
+            with self.assertRaises(ValueError):
+                make_mirror(make_store()[0], writers=bad)
+
+    def test_writers_setting_passes_test_sh_set(self):
+        import re
+        src = open(os.path.join(HERE, 'ops', 'test.sh'), encoding='utf-8').read()
+        name = re.search(r"^SET_OK='([^']+)'", src, re.M).group(1)
+        self.assertTrue(re.search(name, piece_mirror.WRITERS_ENV))
+        val = re.search(r'\[\[ "\$v" =~ (\^[^ ]+\$) \]\]', src).group(1)
+        for v in ('1', '4', '16'):
+            self.assertTrue(re.fullmatch(val, v), (val, v))
+
+    def test_build_sizes_the_connection_pool_for_its_writers(self):
+        for env, want in ((ON, 4), (dict(ON, PISOT_TEST_PIECE_MIRROR_WRITERS='8'), 8)):
+            mods, made = fake_botocore(TableFake())
+            with mock.patch.dict(sys.modules, mods):
+                m, log, _ = self.build_with(env, client=None)
+            self.assertEqual(m.writers, want)
+            self.assertEqual(len(m._threads), want)
+            self.assertTrue(all(t.daemon and t.is_alive() for t in m._threads))
+            cfg = made[0][2]
+            # Each writer has at most one call in flight; the pool is never
+            # smaller than the number of threads that call at once.
+            self.assertGreaterEqual(cfg['max_pool_connections'], want)
+            self.assertEqual(m.store.max_pool_connections, cfg['max_pool_connections'])
+            self.assertTrue(log.has(f'{want} writer thread(s)'))
+
+    # ---- throughput ----------------------------------------------------------
+    @hang_limit(120)
+    def test_more_writers_more_throughput_on_a_slow_table(self):
+        # Every call takes 30 ms (a far-away region); a piece needs 3 calls.
+        sec = {}
+        for w in (1, 2, 4):
+            took, m, _ = self.timed_run(w, 24, TableFake(latency=0.03))
+            self.assertEqual(m.n['committed'], 24, m.n)
+            self.assertSums(m)
+            sec[w] = took
+        self.assertGreater(sec[1] / sec[2], 1.6, sec)       # ideal 2
+        self.assertGreater(sec[1] / sec[4], 2.8, sec)       # ideal about 3.5 (roots go first)
+
+    @hang_limit(120)
+    def test_throttling_halves_the_writers_and_everything_still_commits(self):
+        # 8 writers against a table that takes 40 writes/s: they would send
+        # far more, so the table throttles; the writers halve, the store
+        # backs off, and every piece still commits.
+        table = CappedTable(wcu=40, latency=0.02)
+        store = self.store_on(table, backoff=0.02, max_backoff=0.3, retries=12)
+        log = Log()
+        m = make_mirror(store, log, writers=8)
+        feed(m, synthetic_jobs(m, 40))
+        m.close(timeout=90)
+        self.assertTrue(m.on, log.lines)
+        self.assertEqual(m.n['committed'], 40)
+        self.assertSums(m)
+        self.assertGreater(store.counters['throttled'], 0)
+        self.assertGreaterEqual(m._gate.cuts, 1)
+        self.assertLess(m._gate.min_limit, 8)
+        self.assertTrue(log.has('"writer_cuts": '))
+
+    # ---- order ---------------------------------------------------------------
+    @hang_limit(60)
+    def test_commit_only_after_both_data_files_have_ended(self):
+        timed = TimedStore(self.store_on(TableFake(latency=0.01)))
+        m = make_mirror(timed, Log(), writers=4)
+        jobs = synthetic_jobs(m, 24)
+        feed(m, jobs)
+        m.close(timeout=60)
+        self.assertEqual(m.n['committed'], 24)
+        roots_end = timed.index('end', 'roots', None, None)
+        overlap = 0
+        for job in jobs:
+            pid = job['pid']
+            c = timed.index('start', 'commit', pid, None)
+            self.assertGreater(c, timed.index('end', 'data', pid, 'q.txt.gz'), pid)
+            self.assertGreater(c, timed.index('end', 'data', pid, 'surv.jsonl.gz'), pid)
+            self.assertGreater(timed.index('start', 'data', pid, 'q.txt.gz'), roots_end, pid)
+        # and pieces really did run at the same time
+        running, top = set(), 0
+        for kind, op, pid, name in timed.events:
+            if op in ('data', 'commit'):
+                (running.add if kind == 'start' else running.discard)((op, pid, name))
+                top = max(top, len({p for _, p, _ in running}))
+        self.assertGreater(top, 1)
+
+    @hang_limit(60)
+    def test_simulated_cell_with_4_writers_passes_the_audit(self):
+        timed = TimedStore(self.store_on(TableFake(latency=0.005)))
+        m = make_mirror(timed, Log(), writers=4)
+        ckpt = self.tmp()
+        st, row = simulate(ckpt, clean_script, m)
+        local_q, src = audit_cell.read_local_q(KEY, ckpt_dir=ckpt)
+        rep = audit_cell.audit(timed.s, KEY, row, local_q, local_source=src)
+        self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
+        self.assertEqual(m.n['committed'], 12)
+        roots_end = timed.index('end', 'roots', None, None)
+        commits = [i for i, e in enumerate(timed.events) if e[:2] == ('start', 'commit')]
+        self.assertGreater(min(commits), roots_end)
+
+    # ---- roots.json once -----------------------------------------------------
+    @hang_limit(60)
+    def test_roots_created_once_and_first_under_concurrency(self):
+        table = TableFake(latency=0.005)
+        timed = TimedStore(self.store_on(table), slow={'roots': 0.3})
+        m = make_mirror(timed, Log(), writers=4)
+        feed(m, synthetic_jobs(m, 12))
+        m.close(timeout=60)
+        ops = [e[1] for e in timed.events if e[0] == 'start']
+        self.assertEqual(ops.count('roots'), 1)
+        self.assertEqual(ops.count('get_roots'), 0)        # nobody looked before it existed
+        self.assertEqual((m.n['roots_created'], m.n['roots_existed']), (1, 0))
+        self.assertEqual((m.n['committed'], m.n['skipped'], m.n['cells_skipped']), (12, 0, 0))
+        roots_end = timed.index('end', 'roots', None, None)
+        first_data = min(i for i, e in enumerate(timed.events) if e[:2] == ('start', 'data'))
+        self.assertGreater(first_data, roots_end)
+        # commit_out reads the cell's roots.json once for its identity check,
+        # not once per writer.
+        self.assertEqual(table.gets.count((PK, 'roots.json')), 1)
+
+    @hang_limit(60)
+    def test_roots_first_even_when_the_first_job_is_late(self):
+        # The writer holding the cell's first job is held up (descheduled)
+        # before it starts; the cell's later jobs, on other writers, must
+        # wait for its roots.json instead of finding none and skipping the cell.
+        table = TableFake(latency=0.005)
+        timed = TimedStore(self.store_on(table))
+        m = make_mirror(timed, Log(), writers=4)
+        real = m._write
+
+        def late_first(job):
+            if job['first_queue'] is not None:
+                time.sleep(0.3)
+            return real(job)
+        m._write = late_first
+        feed(m, synthetic_jobs(m, 12))
+        m.close(timeout=60)
+        ops = [e[1] for e in timed.events if e[0] == 'start']
+        self.assertEqual((ops.count('roots'), ops.count('get_roots')), (1, 0))
+        self.assertEqual((m.n['committed'], m.n['skipped'], m.n['cells_skipped']), (12, 0, 0))
+
+    @hang_limit(60)
+    def test_roots_checked_once_on_a_second_node(self):
+        # The cell's roots.json exists (another node made it); no job here
+        # carries the first queue, so every job would look it up.
+        table = TableFake(latency=0.005)
+        store = self.store_on(table)
+        m = make_mirror(TimedStore(store, slow={'get_roots': 0.3}), Log(), writers=4)
+        jobs = synthetic_jobs(m, 12, carrier=False)
+        store.put_roots(CELL, jobs[0]['identity'], [jobs[0]['spec']])
+        feed(m, jobs)
+        m.close(timeout=60)
+        ops = [e[1] for e in m.store.events if e[0] == 'start']
+        self.assertEqual(ops.count('get_roots'), 1)
+        self.assertEqual((m.n['roots_created'], m.n['roots_existed']), (0, 1))
+        self.assertEqual(m.n['committed'], 12)
+
+    @hang_limit(60)
+    def test_a_cell_skipped_while_jobs_wait_commits_nothing(self):
+        store = self.store_on(TableFake(latency=0.005))
+        timed = TimedStore(store, slow={'roots': 0.2})
+        timed.put_roots = lambda cell, ident, roots: (time.sleep(0.2), 'exists_different')[1]
+        log = Log()
+        m = make_mirror(timed, log, writers=4)
+        feed(m, synthetic_jobs(m, 12))
+        m.close(timeout=60)
+        n = m.n
+        self.assertEqual((n['queued'], n['skipped'], n['committed'], n['cells_skipped']),
+                         (12, 12, 0, 1))
+        self.assertFalse([e for e in timed.events if e[1] in ('data', 'commit')])
+
+    @hang_limit(60)
+    def test_jobs_mid_write_when_their_cell_is_skipped_never_commit(self):
+        # Jobs 0-2 are writing their data (slowly) when job 3 finds a Q count
+        # that does not match and stops mirroring the cell: none of the cell's
+        # pieces commits after that, and every job is counted once.
+        store = self.store_on(TableFake(latency=0.005))
+        timed = TimedStore(store, slow={'data': 0.2})
+        log = Log()
+        m = make_mirror(timed, log, writers=4)
+        jobs = synthetic_jobs(m, 8)
+        jobs[3]['Q_count'] = 5
+        feed(m, jobs)
+        m.close(timeout=60)
+        self.assertIn(KEY, m.cell_off)
+        self.assertTrue(log.has('Q lines in its part file, 5 reported'))
+        self.assertFalse([e for e in timed.events if e[1] == 'commit'])
+        n = m.n
+        self.assertEqual((n['committed'], n['skipped'], n['queued']), (0, 8, 8))
+
+    # ---- back-off ------------------------------------------------------------
+    def test_back_off_halves_once_per_burst_floors_at_1_and_grows_back(self):
+        push, now = [0], [100.0]
+        g = piece_mirror.Concurrency(8, lambda: push[0], gap=1.0, clock=lambda: now[0])
+        tickets = [g.acquire() for _ in range(8)]
+        push[0] += 5                       # one burst, seen by all 8 running jobs
+        for t in tickets:
+            g.release(t)
+        self.assertEqual((g.limit, g.cuts), (4, 1))
+
+        def one_job(throttled):
+            if throttled:
+                now[0] += 1.5
+                push[0] += 1
+            g.release(g.acquire())
+        one_job(True)
+        self.assertEqual(g.limit, 2)
+        one_job(True)
+        self.assertEqual(g.limit, 1)
+        one_job(True)
+        self.assertEqual((g.limit, g.cuts, g.min_limit), (1, 3, 1))   # never below 1
+        # No growing back within GROW_WAIT gaps of the last cut, however
+        # many jobs end cleanly (fast jobs would otherwise climb straight
+        # back into the throttling).
+        for _ in range(20):
+            one_job(False)
+        self.assertEqual(g.limit, 1)
+        now[0] += piece_mirror.GROW_WAIT * 1.0
+        # Then: one more slot after `limit` clean jobs in a row.
+        grown = []
+        for _ in range(40):
+            one_job(False)
+            grown.append(g.limit)
+        self.assertEqual(grown[0], 2)
+        self.assertEqual(grown.index(8), 1 + 2 + 3 + 4 + 5 + 6 + 7 - 1)
+        self.assertEqual(max(grown), 8)                                 # never above top
+        self.assertEqual(g.grows, 7)
+
+    def test_jobs_started_before_a_cut_never_count_toward_growing_back(self):
+        # Slow jobs that started at the old, too high, level and end long
+        # after the cut say nothing about the new level.
+        push, now = [0], [100.0]
+        g = piece_mirror.Concurrency(8, lambda: push[0], gap=1.0, clock=lambda: now[0])
+        tickets = [g.acquire() for _ in range(8)]
+        push[0] += 1
+        g.release(tickets[0])                       # the cut: 8 -> 4
+        now[0] += piece_mirror.GROW_WAIT * 1.0 + 1  # long after it
+        for t in tickets[1:]:
+            g.release(t)
+        self.assertEqual((g.limit, g.grows), (4, 0))
+        for _ in range(4):                          # jobs started after the cut do count
+            g.release(g.acquire())
+        self.assertEqual((g.limit, g.grows), (5, 1))
+
+    @hang_limit(10)
+    def test_back_off_makes_writers_wait_without_spinning(self):
+        g = piece_mirror.Concurrency(2, lambda: 0)
+        first = g.acquire()
+        g.acquire()
+        got = threading.Event()
+        t = threading.Thread(target=lambda: (g.acquire(), got.set()), daemon=True)
+        t.start()
+        self.assertFalse(got.wait(0.3))                 # waits while 2 are running
+        g.release(first)
+        self.assertTrue(got.wait(2))
+        self.assertEqual(g.active, 2)
+
+    def test_store_pushback_counts_throttles_and_botocore_retries(self):
+        table = TableFake()
+        store = self.store_on(table)
+        table.put_script = ['throttle']
+        store.put_if_absent('pieces/c/out/a.json', b'{}')
+        self.assertEqual(store.pushback(), 1)
+        real = table.put_item
+        table.put_item = lambda **kw: (real(**kw), {'ResponseMetadata': {'RetryAttempts': 2}})[1]
+        store.put_if_absent('pieces/c/out/b.json', b'{}')
+        self.assertEqual((store.counters['sdk_retried'], store.pushback()), (2, 3))
+
+    # ---- shutdown --------------------------------------------------------------
+    @hang_limit(30)
+    def test_drain_with_several_writers_keeps_its_limit(self):
+        store = self.store_on(TableFake(latency=0.05))
+        log = Log()
+        m = make_mirror(store, log, writers=4)
+        feed(m, synthetic_jobs(m, 80))          # about 3 s of writes
+        t0 = time.perf_counter()
+        m.close(timeout=0.5)
+        self.assertLess(time.perf_counter() - t0, 1.2)
+        self.assertTrue(log.has('writer still busy after 0.5s (end of run)'), log.lines)
+        self.assertSums(m)
+        self.assertGreater(m.n['dropped'], 0)
+        frozen = dict(m.n)
+        for t in m._threads:
+            t.join(10)
+        self.assertFalse(any(t.is_alive() for t in m._threads))
+        self.assertEqual(m.n, frozen)
+        self.assertEqual(sum('hook_sec=' in ln for ln in log.lines), 1)
+
+    @hang_limit(30)
+    def test_a_full_drain_stops_every_writer(self):
+        store = self.store_on(TableFake(latency=0.01))
+        log = Log()
+        m = make_mirror(store, log, writers=6)
+        feed(m, synthetic_jobs(m, 30))
+        m.close(timeout=30)
+        self.assertFalse(any(t.is_alive() for t in m._threads))
+        self.assertEqual(m.n['committed'], 30)
+        self.assertFalse(log.has('writer still busy'))
+
+    @hang_limit(30)
+    def test_a_stop_signal_with_several_busy_writers(self):
+        stop, on_signal = worker_stop_handler()
+        store = self.store_on(TableFake(latency=0.05))
+        log = Log()
+        m = make_mirror(store, log, writers=4, drain=600, stop_state=stop)
+        ExitWait.short_stop_drain(self, 0.3)
+        feed(m, synthetic_jobs(m, 80))
+        on_signal(15, None)
+        t0 = time.perf_counter()
+        m.close_at_exit()
+        self.assertLess(time.perf_counter() - t0, 1.5)
+        self.assertTrue(log.has('writer still busy after 0.3s (the worker is stopping on a '
+                                'signal)'), log.lines)
+        self.assertSums(m)
+
+    # ---- counters and failures ---------------------------------------------------
+    @hang_limit(60)
+    def test_counters_exact_with_8_writers(self):
+        store = self.store_on(TableFake(latency=0.002))
+        m = make_mirror(store, Log(), writers=8)
+        m.n = RacyDict(m.n)                     # widen every read-then-write window
+        feed(m, synthetic_jobs(m, 48))
+        m.close(timeout=60)
+        n = m.n
+        self.assertEqual((n['queued'], n['committed'], n['jobs_done']), (48, 48, 48), n)
+        self.assertSums(m)
+        c = store.counters
+        self.assertEqual(c['put_written'], 1 + 3 * 48, c)
+
+    @hang_limit(60)
+    def test_one_failed_commit_loses_and_doubles_nothing_else(self):
+        table = TableFake(latency=0.01)
+        store = self.store_on(table)
+        real = store.commit_out
+        jobs = None
+
+        def commit(cell, rec):
+            if rec['pid'] == jobs[5]['pid']:
+                raise RuntimeError('DynamoDB said no')
+            return real(cell, rec)
+        store.commit_out = commit
+        log = Log()
+        m = make_mirror(store, log, writers=4)
+        jobs = synthetic_jobs(m, 24)
+        feed(m, jobs)
+        m.close(timeout=60)
+        self.assertFalse(m.on)
+        outs = store.list_out(CELL)
+        self.assertNotIn(jobs[5]['pid'], outs)
+        self.assertEqual(len(outs), m.n['committed'])
+        self.assertGreaterEqual(m.n['committed'], 5)        # the five before it, at least
+        out_puts = [k for k in table.puts if k[1].startswith('out/')]
+        self.assertEqual(len(out_puts), len(set(out_puts)))
+        for pid, rec in outs.items():              # each commit's data exist and match
+            piece_store.validate_out(rec)
+            for ref in rec['data']:
+                store.get_data(CELL, ref)
+        self.assertSums(m)
+        self.assertEqual(sum('disabled' in ln for ln in log.lines), 1)
+
+    # ---- review fixes: the roots wait and the gate ---------------------------
+    @hang_limit(30)
+    def test_a_later_first_queue_carrier_never_strands_earlier_jobs(self):
+        # Review repro: 2 writers, 6 jobs, job 4 carries the cell's first
+        # queue too.  Each job must wait on the carrier pending when it was
+        # queued, not on whichever carrier was queued last (job 4, which no
+        # writer reaches while both wait on it).
+        store = self.store_on(TableFake(latency=0.002))
+        log = Log()
+        m = make_mirror(store, log, writers=2)
+        jobs = synthetic_jobs(m, 6)
+        jobs[4]['first_queue'] = list(jobs[0]['first_queue'])
+        feed(m, jobs)
+        m.close(timeout=5)
+        self.assertFalse(log.has('writer still busy'), log.lines)
+        self.assertEqual((m.n['committed'], m.n['dropped'], m.n['roots_wait_timeout']),
+                         (6, 0, 0), m.n)
+        self.assertEqual((m.n['roots_created'], m.n['roots_existed']), (1, 0))
+        self.assertSums(m)
+
+    @hang_limit(30)
+    def test_a_lost_roots_event_strands_no_writer(self):
+        # An event nobody will ever set (a lost carrier): every job stops
+        # waiting after roots_wait, is counted, one line says so, and then
+        # finds the cell's roots.json (made by another node) and commits.
+        store = self.store_on(TableFake(latency=0.002))
+        log = Log()
+        m = make_mirror(store, log, writers=2)
+        m.roots_wait = 0.3
+        jobs = synthetic_jobs(m, 4, carrier=False)
+        store.put_roots(CELL, jobs[0]['identity'], [jobs[0]['spec']])
+        m._roots_pending[KEY] = threading.Event()          # never set
+        t0 = time.perf_counter()
+        feed(m, jobs)
+        m.close(timeout=10)
+        self.assertLess(time.perf_counter() - t0, 5)
+        self.assertEqual((m.n['committed'], m.n['roots_wait_timeout']), (4, 4), m.n)
+        self.assertEqual(sum('goes on without it' in ln for ln in log.lines), 1, log.lines)
+        self.assertTrue(log.has('"roots_wait_timeout": 4'))
+        self.assertSums(m)
+
+    def test_roots_wait_is_tied_to_the_drain(self):
+        store = self.store_on(TableFake())
+        self.assertEqual(make_mirror(store, drain=1).roots_wait, piece_mirror.ROOTS_WAIT_MIN)
+        self.assertEqual(make_mirror(store).roots_wait, piece_mirror.DRAIN_SEC)
+        self.assertEqual(make_mirror(store, drain=600).roots_wait, 600)
+        self.assertEqual(make_mirror(store, drain=10 ** 6).roots_wait, piece_mirror.DRAIN_MAX)
+
+    @hang_limit(30)
+    def test_a_roots_wait_that_runs_out_skips_the_cell_saying_why(self):
+        # The carrier (the job with the cell's first queue) starts late; the
+        # cell's next job stops waiting after roots_wait, finds no roots.json
+        # and skips the cell, saying the first-queue job had not finished
+        # (not "resumed from a checkpoint").  Fail closed: the audit FAILs.
+        store = self.store_on(TableFake(latency=0.002))
+        log = Log()
+        m = make_mirror(store, log, writers=2)
+        m.roots_wait = 0.3
+        real = m._write
+
+        def late_carrier(job):
+            if job['first_queue'] is not None:
+                time.sleep(1.0)
+            return real(job)
+        m._write = late_carrier
+        feed(m, synthetic_jobs(m, 2))
+        m.close(timeout=10)
+        why = m.cell_off.get(KEY, '')
+        self.assertIn('the job carrying its first queue had not settled roots.json after '
+                      '0.3s (roots_wait)', why)
+        self.assertNotIn('resumed from a checkpoint', why)
+        self.assertTrue(log.has('not mirrored: the job carrying its first queue'), log.lines)
+        n = m.n
+        self.assertEqual((n['committed'], n['skipped'], n['roots_wait_timeout']), (0, 2, 1), n)
+        self.assertSums(m)
+        rep = audit_cell.audit(store, KEY, None, None)
+        self.assertEqual(rep.status, audit_cell.FAIL, rep.text(CELL))
+
+    @hang_limit(30)
+    def test_writers_waiting_at_the_gate_start_nothing_once_switched_off(self):
+        # 4 writers, the gate held at 1: the first commit fails and switches
+        # the mirror off while the other writers wait for the slot; none of
+        # them may start a write after that.
+        store = self.store_on(TableFake(latency=0.002))
+        timed = TimedStore(store, slow={'data': 0.05, 'commit': 0.05})
+        real = timed.commit_out
+        failed = []
+
+        def commit(cell, rec):
+            if not failed:
+                failed.append(rec['pid'])
+                with timed.lock:
+                    timed.events.append(('fail', 'commit', rec['pid'], None))
+                time.sleep(0.2)          # the other writers are at the gate by now
+                raise RuntimeError('DynamoDB said no')
+            return real(cell, rec)
+        timed.commit_out = commit
+        log = Log()
+        m = make_mirror(timed, log, writers=4)
+        m._gate.limit = m._gate.min_limit = 1
+        jobs = synthetic_jobs(m, 8)
+        t0 = time.perf_counter()
+        feed(m, jobs)
+        m.close(timeout=20)
+        # A writer that drops its job gives the slot back: the rest drain at
+        # once instead of waiting out close()'s deadline.
+        self.assertLess(time.perf_counter() - t0, 5)
+        self.assertFalse(log.has('writer still busy'), log.lines)
+        self.assertFalse(m.on)
+        at = timed.events.index(('fail', 'commit', failed[0], None))
+        late = [e for e in timed.events[at:] if e[0] == 'start' and e[1] in ('data', 'commit')]
+        self.assertEqual(late, [])
+        self.assertEqual(m.n['committed'], 0)
+        self.assertEqual(m.n['dropped'], 8)
+        self.assertSums(m)
+        self.assertEqual(sum('disabled' in ln for ln in log.lines), 1)
+
+
+# ---------------------------------------------------------------------------
+# Version 2 records: a finished piece's data files inside its out record
+# ---------------------------------------------------------------------------
+class _Inline:
+    """Mixin: every test of the class it is mixed into, again with the mirror
+    writing version 2 records (inline=True, the default of build()).  A test
+    whose check is bound to the version 1 layout (data items, three writes
+    per piece) is replaced in the subclass by the version 2 rule; the
+    original still runs, unchanged, with inline=False."""
+
+    def setUp(self):
+        super().setUp()
+        old = _UNDER_TEST['inline']
+        _UNDER_TEST['inline'] = True
+        self.addCleanup(_UNDER_TEST.__setitem__, 'inline', old)
+
+
+def ref_of(rec, name):
+    return next(d for d in rec['data'] if d['name'] == name)
+
+
+def set_inline(ref, raw):
+    ref['b64'] = base64.b64encode(raw).decode('ascii')
+
+
+def flip_last(raw):
+    return raw[:-1] + bytes([raw[-1] ^ 1])
+
+
+class MirrorLeavesLocalAloneInline(_Inline, MirrorLeavesLocalAlone):
+    def test_failure_disables_once_and_changes_nothing(self):
+        # Version 2 never calls put_data: the one call of a piece is commit_out.
+        a, b = self.tmp(), self.tmp()
+        simulate(a, clean_script, None)
+        store, table, _ = make_store()
+        calls, data_calls = [], []
+
+        def boom(*args):
+            calls.append(args)
+            raise RuntimeError('DynamoDB is down')
+        store.commit_out = boom
+        store.put_data = lambda *args: data_calls.append(args)
+        log = Log()
+        m = make_mirror(store, log)
+        simulate(b, clean_script, m)
+        self.assertEqual(tree(a), tree(b))
+        self.assertFalse(m.on)
+        self.assertEqual(len(calls), 1)            # never called again
+        self.assertEqual(data_calls, [])
+        self.assertEqual(sum('disabled' in ln for ln in log.lines), 1)
+
+
+class WriterThreadInline(_Inline, WriterThread):
+    # build() already writes version 2 there, and it takes a minute: not repeated.
+    test_real_exit_after_a_cut_off_wait_exits_0 = None
+
+    @hang_limit(60)
+    def test_hooks_do_not_wait_for_s3(self):
+        store, table, slow, m, log, hooks, row, local_q = self.slow_run()
+        writes = len(slow.calls)
+        self.assertEqual(writes, 1 + 11 + 1)               # roots; 10 done + 1 partial; 1 split
+        self.assertEqual([c for c in slow.calls if c[0] == 'data'], [])
+        self.assertGreaterEqual(m.n['mirror_sec'], writes * self.DELAY * 0.9)
+        self.assertLess(max(hooks), self.DELAY / 2)
+        self.assertLess(m.n['hook_sec'], m.n['mirror_sec'] / 20)
+        self.assertGreater(m.n['hook_sec'], 0)
+        self.assertEqual(m.n['committed'], 12)
+        self.assertEqual((m.n['queued'], m.n['dropped'], m.n['skipped']), (12, 0, 0))
+        self.assertGreater(m.n['max_queue_depth'], 1)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
+
+    @hang_limit(60)
+    def test_order_roots_then_data_then_commit_in_finish_order(self):
+        # Version 2: roots.json, then exactly one commit per piece, in finish order.
+        store, _, _ = make_store()
+        slow = SlowStore(store, 0.02)
+        m = make_mirror(slow)
+        finished = []
+        real = m._enqueue
+        m._enqueue = lambda job: (finished.append(job['pid']), real(job))
+        simulate(self.tmp(), clean_script, m)
+        self.assertEqual(slow.calls[0], ('roots', CELL))
+        self.assertEqual([c[0] for c in slow.calls[1:]], ['commit'] * len(finished))
+        self.assertEqual([c[2] for c in slow.calls[1:]], finished)
+
+
+class AuditPassesInline(_Inline, AuditPasses):
+    pass
+
+
+class AuditCatchesInline(_Inline, AuditCatches):
+    def test_corrupted_data_file(self):
+        store, table, _, row, local_q = self.run_cell()
+        self.assertEqual([k for k in table.items if k[1].startswith('data/')], [])
+        pid, rec = next((p, r) for p, r in sorted(self.outs(table).items())
+                        if r['kind'] == 'done')
+        ref = ref_of(rec, 'q.txt.gz')
+        set_inline(ref, flip_last(base64.b64decode(ref['b64'])))
+        self.put_json(table, self.okey(pid), rec)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, f'piece {pid}: record is malformed', 'q.txt.gz', 'sha256')
+
+    def test_duplicate_q_line(self):
+        store, table, _, row, local_q = self.run_cell()
+        outs = self.outs(table)
+        done = [(p, r) for p, r in sorted(outs.items()) if r['kind'] == 'done']
+        (p1, r1), (p2, r2) = done[0], done[1]
+        self.assertEqual((r1['v'], r2['v']), (2, 2))
+        get = lambda rec: gzip.decompress(store.get_data(CELL, ref_of(rec, 'q.txt.gz'))).decode()
+        text = get(r1) + get(r2).splitlines()[0] + '\n'   # a line of another piece
+        surv = store.get_data(CELL, ref_of(r1, 'surv.jsonl.gz'))
+        r1['data'] = [piece_store.inline_entry('q.txt.gz', gzip.compress(text.encode())),
+                      piece_store.inline_entry('surv.jsonl.gz', surv)]
+        r1['Q_count'] += 1
+        self.put_json(table, self.okey(p1), r1)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, 'appear in more than one piece', 'local Q_count')
+
+
+class AuditCatchesCountsInline(_Inline, AuditCatchesCounts):
+    """Version 2: an entry whose size or line count does not match its
+    inline bytes makes the record malformed (FAIL), as a wrong count fails
+    a version 1 record."""
+
+    def test_entry_lines_wrong(self):
+        store, table, _, row, local_q = self.run_cell()
+        pid, rec = self.first_done(table)
+        self.ref_of(rec, 'q.txt.gz')['lines'] += 1
+        self.put_json(table, self.okey(pid), rec)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, f'piece {pid}: record is malformed: data q.txt.gz: inline '
+                              f'bytes hold 2 lines, its entry says 3')
+
+    def test_entry_bytes_wrong(self):
+        store, table, _, row, local_q = self.run_cell()
+        pid, rec = self.first_done(table)
+        ref = self.ref_of(rec, 'surv.jsonl.gz')
+        ref['bytes'] += 1
+        self.put_json(table, self.okey(pid), rec)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, f'piece {pid}: record is malformed: data surv.jsonl.gz: inline '
+                              f'bytes are {ref["bytes"] - 1} bytes, its entry says {ref["bytes"]}')
+
+    def test_records_sum_disagrees_with_files_when_a_file_is_missing(self):
+        # Version 2: a data file missing from its record is a malformed record.
+        store, table, _, row, local_q = self.run_cell()
+        pid, rec = self.first_done(table)
+        del self.ref_of(rec, 'q.txt.gz')['b64']
+        self.put_json(table, self.okey(pid), rec)
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertFails(rep, f'piece {pid}: record is malformed: data q.txt.gz: no inline '
+                              'bytes')
+
+
+class ExitWaitInline(_Inline, ExitWait):
+    pass
+
+
+class ThrottlingInline(_Inline, Throttling):
+    @hang_limit(60)
+    def test_hook_sec_stays_tiny_with_a_slow_table(self):
+        delay = 0.03
+        store, table, _ = make_store(SlowDynamo(delay))
+        log = Log()
+        m = make_mirror(store, log)
+        hooks = []
+        ckpt = self.tmp()
+        st, row = simulate(ckpt, clean_script, m, after_hook=hooks.append)
+        self.assertEqual(len(table.puts), 1 + 11 + 1)      # one write per piece
+        self.assertGreaterEqual(m.n['mirror_sec'], len(table.puts) * delay * 0.9)
+        self.assertLess(max(hooks), delay / 2)
+        self.assertLess(m.n['hook_sec'], m.n['mirror_sec'] / 20)
+        self.assertGreater(m.n['max_queue_depth'], 1)
+        local_q, _ = audit_cell.read_local_q(KEY, ckpt_dir=ckpt)
+        self.assertEqual(audit_cell.audit(store, KEY, row, local_q).status, audit_cell.PASS)
+
+
+class SplitDepthsInline(_Inline, SplitDepths):
+    pass
+
+
+class ErrorOutcomeInline(_Inline, ErrorOutcome):
+    pass
+
+
+class GuardedAndStopInline(_Inline, GuardedAndStop):
+    pass
+
+
+class AuditPassesInlineWriters4(_Writers4, AuditPassesInline):
+    pass
+
+
+class AuditCatchesInlineWriters4(_Writers4, AuditCatchesInline):
+    pass
+
+
+class ThrottlingInlineWriters4(_Writers4, ThrottlingInline):
+    pass
+
+
+class ConcurrentWritersInline(_Inline, ConcurrentWriters):
+    @hang_limit(120)
+    def test_throttling_halves_the_writers_and_everything_still_commits(self):
+        # One write per piece now: 120 pieces send as many writes (121) as
+        # 40 did the version 1 way, against the same 40 writes/s table.
+        table = CappedTable(wcu=40, latency=0.02)
+        store = self.store_on(table, backoff=0.02, max_backoff=0.3, retries=12)
+        log = Log()
+        m = make_mirror(store, log, writers=8)
+        feed(m, synthetic_jobs(m, 120))
+        m.close(timeout=90)
+        self.assertTrue(m.on, log.lines)
+        self.assertEqual(m.n['committed'], 120)
+        self.assertSums(m)
+        self.assertGreater(store.counters['throttled'], 0)
+        self.assertGreaterEqual(m._gate.cuts, 1)
+        self.assertLess(m._gate.min_limit, 8)
+        self.assertTrue(log.has('"writer_cuts": '))
+
+    @hang_limit(60)
+    def test_commit_only_after_both_data_files_have_ended(self):
+        # Version 2 has no data calls: one commit per piece, after roots.json,
+        # several pieces at the same time.
+        timed = TimedStore(self.store_on(TableFake(latency=0.01)))
+        m = make_mirror(timed, Log(), writers=4)
+        jobs = synthetic_jobs(m, 24)
+        feed(m, jobs)
+        m.close(timeout=60)
+        self.assertEqual(m.n['committed'], 24)
+        self.assertEqual([e for e in timed.events if e[1] == 'data'], [])
+        roots_end = timed.index('end', 'roots', None, None)
+        for job in jobs:
+            starts = [i for i, e in enumerate(timed.events)
+                      if e == ('start', 'commit', job['pid'], None)]
+            self.assertEqual(len(starts), 1, job['pid'])
+            self.assertGreater(starts[0], roots_end)
+        running, top = set(), 0
+        for kind, op, pid, name in timed.events:
+            if op == 'commit':
+                (running.add if kind == 'start' else running.discard)(pid)
+                top = max(top, len(running))
+        self.assertGreater(top, 1)
+
+    @hang_limit(60)
+    def test_roots_created_once_and_first_under_concurrency(self):
+        table = TableFake(latency=0.005)
+        timed = TimedStore(self.store_on(table), slow={'roots': 0.3})
+        m = make_mirror(timed, Log(), writers=4)
+        feed(m, synthetic_jobs(m, 12))
+        m.close(timeout=60)
+        ops = [e[1] for e in timed.events if e[0] == 'start']
+        self.assertEqual(ops.count('roots'), 1)
+        self.assertEqual(ops.count('get_roots'), 0)
+        self.assertEqual(ops.count('data'), 0)
+        self.assertEqual((m.n['roots_created'], m.n['roots_existed']), (1, 0))
+        self.assertEqual((m.n['committed'], m.n['skipped'], m.n['cells_skipped']), (12, 0, 0))
+        roots_end = timed.index('end', 'roots', None, None)
+        first_commit = min(i for i, e in enumerate(timed.events) if e[:2] == ('start', 'commit'))
+        self.assertGreater(first_commit, roots_end)
+        self.assertEqual(table.gets.count((PK, 'roots.json')), 1)
+
+    @hang_limit(60)
+    def test_jobs_mid_write_when_their_cell_is_skipped_never_commit(self):
+        # Version 2 has no data writes to be caught in; the window is between
+        # a job's start and its one commit.  A job is held there (in
+        # inline_entry) while its cell stops being mirrored: it never commits.
+        store = self.store_on(TableFake(latency=0.005))
+        timed = TimedStore(store)
+        log = Log()
+        m = make_mirror(timed, log, writers=1)     # job 0 has committed before job 1 starts
+        jobs = synthetic_jobs(m, 2)
+        entered, release = threading.Event(), threading.Event()
+        real = piece_store.inline_entry
+
+        def entry(name, blob):
+            if b'syn1 ' in gzip.decompress(blob):  # the second job
+                entered.set()
+                release.wait(10)
+            return real(name, blob)
+        with mock.patch.object(piece_store, 'inline_entry', entry):
+            feed(m, jobs)
+            self.assertTrue(entered.wait(10))
+            m._skip_cell(KEY, 'stopped for the test')
+            release.set()
+            m.close(timeout=60)
+        commits = [e[2] for e in timed.events if e[:2] == ('start', 'commit')]
+        self.assertEqual(commits, [jobs[0]['pid']])
+        n = m.n
+        self.assertEqual((n['committed'], n['skipped'], n['queued']), (1, 1, 2))
+        self.assertSums(m)
+
+    @hang_limit(60)
+    def test_counters_exact_with_8_writers(self):
+        store = self.store_on(TableFake(latency=0.002))
+        m = make_mirror(store, Log(), writers=8)
+        m.n = RacyDict(m.n)
+        feed(m, synthetic_jobs(m, 48))
+        m.close(timeout=60)
+        n = m.n
+        self.assertEqual((n['queued'], n['committed'], n['jobs_done']), (48, 48, 48), n)
+        self.assertSums(m)
+        self.assertEqual(store.counters['put_written'], 1 + 48, store.counters)
+
+
+class InlineRecords(Base):
+    """Version 2 end to end: one write per finished piece, version 1 records
+    still valid and never rewritten, mixed cells, tampered inline bytes
+    always FAIL, the size fallback, and one verdict whatever the version."""
+
+    def run_v(self, inline, script=clean_script, store=None):
+        if store is None:
+            store, table, _ = make_store()
+        else:
+            table = store.ddb
+        self.log = Log()
+        m = make_mirror(store, self.log, inline=inline)
+        ckpt = self.tmp()
+        st, row = simulate(ckpt, script, m)
+        local_q, self.source = audit_cell.read_local_q(KEY, ckpt_dir=ckpt)
+        return store, table, m, row, local_q
+
+    def first_done(self, table):
+        return next((p, r) for p, r in sorted(self.outs(table).items()) if r['kind'] == 'done')
+
+    def test_finished_pieces_are_one_version_2_write_each(self):
+        store, table, m, row, local_q = self.run_v(True)
+        outs = self.outs(table)
+        self.assertEqual(len(outs), 12)
+        for pid, rec in outs.items():
+            self.assertEqual(rec['v'], 1 if rec['kind'] == 'split' else 2, rec['kind'])
+            for d in rec['data']:
+                self.assertNotIn('key', d)
+                self.assertEqual(store.get_data(CELL, d), base64.b64decode(d['b64']))
+        self.assertEqual([sk for _, sk in table.items if sk.startswith('data/')], [])
+        self.assertEqual(len(table.puts), 1 + 12)          # roots + one write per piece
+        self.assertEqual((m.n['committed'], m.n['inline_too_big'], m.n['data_skipped']),
+                         (12, 0, 0))
+        self.assertTrue(self.log.has('"inline_too_big": 0'))
+        rep = audit_cell.audit(store, KEY, row, local_q, local_source=self.source)
+        self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
+
+    @hang_limit(60)
+    def test_one_write_per_finished_piece_with_4_writers(self):
+        table = TableFake(latency=0.002)
+        store = DynamoPieceStore(client=table, host='h1', backoff=0, namespace=NS)
+        m = make_mirror(store, Log(), writers=4, inline=True)
+        feed(m, synthetic_jobs(m, 40))
+        m.close(timeout=60)
+        self.assertEqual(m.n['committed'], 40)
+        sks = [sk for _, sk in table.puts]
+        self.assertEqual(sks.count('roots.json'), 1)
+        self.assertEqual(len([s for s in sks if s.startswith('out/')]), 40)
+        self.assertEqual(len(sks), 41)                     # no data item, no second try
+        self.assertEqual(store.counters['put_written'], 41)
+        for pid, rec in store.list_out(CELL).items():
+            piece_store.validate_out(rec)
+            self.assertEqual(rec['v'], 2)
+            for ref in rec['data']:
+                store.get_data(CELL, ref)
+
+    def test_version_1_records_stay_valid_and_are_never_rewritten(self):
+        store, table, m, row, local_q = self.run_v(False)
+        before = dict(table.items)
+        self.assertEqual({r['v'] for r in self.outs(table).values()}, {1})
+        self.assertTrue([sk for _, sk in table.items if sk.startswith('data/')])
+        rep = audit_cell.audit(store, KEY, row, local_q)
+        self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
+        # A version 2 mirror on the same cell (a second launch of the run):
+        # every piece is already committed, nothing is rewritten.
+        _, _, again, row2, local_q2 = self.run_v(True, store=store)
+        self.assertEqual((again.n['committed'], again.n['already_committed']), (0, 12))
+        for k, v in before.items():
+            self.assertEqual(table.items[k], v, k)
+        self.assertEqual({r['v'] for r in self.outs(table).values()}, {1})
+        self.assertEqual(audit_cell.audit(store, KEY, row2, local_q2).status, audit_cell.PASS)
+
+    def test_a_cell_mixing_both_versions_passes(self):
+        store, table, _ = make_store()
+        m = make_mirror(store, Log(), inline=True)
+        real, n = m._write, [0]
+
+        def alternate(job):
+            m.inline = n[0] % 2 == 0
+            n[0] += 1
+            return real(job)
+        m._write = alternate
+        ckpt = self.tmp()
+        st, row = simulate(ckpt, clean_script, m)
+        local_q, src = audit_cell.read_local_q(KEY, ckpt_dir=ckpt)
+        vs = {r['v'] for r in self.outs(table).values() if r['kind'] != 'split'}
+        self.assertEqual(vs, {1, 2})
+        rep = audit_cell.audit(store, KEY, row, local_q, local_source=src)
+        self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
+        cov, _, _ = store.assemble(CELL)
+        self.assertTrue(cov.complete, cov.problems())
+
+    def test_same_verdict_for_version_1_and_2_of_the_same_content(self):
+        def ref(rec, name):
+            return ref_of(rec, name)
+
+        def flip_content(store, table, rec):
+            r = ref(rec, 'q.txt.gz')
+            if rec['v'] == 1:
+                k = store._key(r['key'])
+                table.items[k] = flip_last(table.items[k])
+            else:
+                set_inline(r, flip_last(base64.b64decode(r['b64'])))
+        cases = {
+            'untouched': lambda s, t, rec: None,
+            'entry lines': lambda s, t, rec: ref(rec, 'q.txt.gz').__setitem__(
+                'lines', ref(rec, 'q.txt.gz')['lines'] + 1),
+            'entry bytes': lambda s, t, rec: ref(rec, 'surv.jsonl.gz').__setitem__(
+                'bytes', ref(rec, 'surv.jsonl.gz')['bytes'] + 1),
+            'entry sha256': lambda s, t, rec: ref(rec, 'q.txt.gz').__setitem__('sha256', '0' * 64),
+            'content': flip_content,
+            'Q_count': lambda s, t, rec: rec.__setitem__('Q_count', rec['Q_count'] + 1),
+            'survivors': lambda s, t, rec: rec.__setitem__('survivors', rec['survivors'] + 1),
+        }
+        for name, tamper in cases.items():
+            reps = {}
+            for inline in (False, True):
+                store, table, m, row, local_q = self.run_v(inline)
+                pid, rec = self.first_done(table)
+                self.assertEqual(rec['v'], 2 if inline else 1)
+                tamper(store, table, rec)
+                self.put_json(table, self.okey(pid), rec)
+                reps[inline] = audit_cell.audit(store, KEY, row, local_q)
+                if name == 'untouched':
+                    reps[str(inline)] = audit_cell.audit(store, KEY, row, None)
+            self.assertEqual(reps[False].status, reps[True].status,
+                             f'{name}:\n{reps[False].text(CELL)}\n{reps[True].text(CELL)}')
+            want = audit_cell.PASS if name == 'untouched' else audit_cell.FAIL
+            self.assertEqual(reps[True].status, want, f'{name}: {reps[True].text(CELL)}')
+            if name == 'untouched':
+                self.assertEqual(reps[False].text(CELL), reps[True].text(CELL))
+                self.assertEqual(reps['False'].status, audit_cell.UNCHECKED)
+                self.assertEqual(reps['True'].status, audit_cell.UNCHECKED)
+
+    def test_tampered_inline_bytes_always_fail_never_unchecked(self):
+        store, table, m, row, local_q = self.run_v(True)
+        pid, orig = self.first_done(table)
+        q = ref_of(orig, 'q.txt.gz')
+        raw = base64.b64decode(q['b64'])
+        other_sha = 'a' * 64 if q['sha256'] != 'a' * 64 else 'b' * 64
+        cases = {
+            'flip a byte': (lambda rec, r: set_inline(r, flip_last(raw)), 'sha256'),
+            'wrong sha256': (lambda rec, r: r.__setitem__('sha256', other_sha), 'sha256'),
+            'wrong lines': (lambda rec, r: r.__setitem__('lines', r['lines'] + 1), 'lines'),
+            'wrong bytes': (lambda rec, r: r.__setitem__('bytes', r['bytes'] + 1), 'bytes'),
+            'truncated base64 (3)': (lambda rec, r: r.__setitem__('b64', r['b64'][:-3]),
+                                     'not valid base64'),
+            'truncated base64 (4)': (lambda rec, r: r.__setitem__('b64', r['b64'][:-4]),
+                                     'bytes, its entry says'),
+            'not base64': (lambda rec, r: r.__setitem__('b64', '!' + r['b64'][1:]),
+                           'not valid base64'),
+            'empty base64': (lambda rec, r: r.__setitem__('b64', ''), 'bytes, its entry says'),
+            'b64 not text': (lambda rec, r: r.__setitem__('b64', 7), 'no inline bytes'),
+            'missing b64': (lambda rec, r: r.pop('b64'), 'no inline bytes'),
+            'a key as well': (lambda rec, r: r.__setitem__(
+                'key', piece_store.data_name(CELL, pid, rec['attempt'], 'q.txt.gz')),
+                "no 'key'"),
+            'a skipped marker': (lambda rec, r: r.__setitem__('skipped', 'too big'),
+                                 "no 'skipped'"),
+            'data_skipped': (lambda rec, r: rec.__setitem__('data_skipped', ['q.txt.gz']),
+                             'no data_skipped'),
+        }
+        for name, (tamper, text) in cases.items():
+            rec = json.loads(json.dumps(orig))
+            tamper(rec, ref_of(rec, 'q.txt.gz'))
+            self.put_json(table, self.okey(pid), rec)
+            rep = audit_cell.audit(store, KEY, row, local_q)
+            self.assertFails(rep, f'piece {pid}: record is malformed', text)
+            with self.assertRaises(ValueError, msg=name):
+                piece_store.validate_out(rec)
+        self.put_json(table, self.okey(pid), orig)
+        self.assertEqual(audit_cell.audit(store, KEY, row, local_q).status, audit_cell.PASS)
+
+    def test_the_data_check_fails_bad_inline_bytes_even_past_validate_out(self):
+        # Belt and braces: if validate_out let a bad version 2 entry through,
+        # step 4 of the audit (store.get_data) must still fail it, never pass it.
+        store, table, m, row, local_q = self.run_v(True)
+        pid, orig = self.first_done(table)
+        for change in ('content', 'lines', 'sha256'):
+            rec = json.loads(json.dumps(orig))
+            r = ref_of(rec, 'q.txt.gz')
+            if change == 'content':
+                set_inline(r, flip_last(base64.b64decode(r['b64'])))
+            elif change == 'lines':
+                r['lines'] += 1
+            else:
+                r['sha256'] = '0' * 64
+            self.put_json(table, self.okey(pid), rec)
+            with mock.patch.object(piece_store, 'validate_out', lambda rec: None):
+                rep = audit_cell.audit(store, KEY, row, local_q)
+            self.assertFails(rep, f'piece {pid}: q.txt.gz is corrupted')
+
+    def test_a_record_too_big_for_version_2_goes_the_version_1_way(self):
+        box = []
+        store, table, m, row, local_q = self.run_v(True, big_q_script(box, n_lines=5000))
+        big = box[0]
+        rec = self.outs(table)[big]
+        self.assertEqual(rec['v'], 1)
+        self.assertNotIn('data_skipped', rec)
+        q = ref_of(rec, 'q.txt.gz')
+        # The scenario is real: the Q file fits in an item of its own, but not
+        # as base64 inside a record.
+        self.assertLess(q['bytes'], piece_store_dynamo.MAX_ITEM_BYTES - 1000)
+        self.assertGreater(len(base64.b64encode(b'x' * q['bytes'])),
+                           piece_store_dynamo.MAX_ITEM_BYTES)
+        for d in rec['data']:
+            self.assertIn(store._key(d['key']), table.items)          # both stored
+        self.assertEqual((m.n['inline_too_big'], m.n['data_skipped'], m.n['committed']),
+                         (1, 0, 12))
+        others = [r for p, r in self.outs(table).items() if p != big and r['kind'] != 'split']
+        self.assertEqual({r['v'] for r in others}, {2})
+        # roots + split + 10 one-write pieces + the big one's 2 data items and record;
+        # the version 2 try wrote nothing.
+        self.assertEqual(len(table.puts), 1 + 1 + 10 + 3)
+        rep = audit_cell.audit(store, KEY, row, local_q, local_source=self.source)
+        self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
+
+    def test_a_data_file_too_big_is_still_skipped_and_not_checked(self):
+        box = []
+        store, table, m, row, local_q = self.run_v(True, big_q_script(box))
+        big = box[0]
+        rec = self.outs(table)[big]
+        self.assertEqual((rec['v'], rec['data_skipped']), (1, ['q.txt.gz']))
+        self.assertEqual((m.n['inline_too_big'], m.n['data_skipped'], m.n['committed']),
+                         (1, 1, 12))
+        rep = audit_cell.audit(store, KEY, row, local_q, local_source=self.source)
+        self.assertEqual(rep.status, audit_cell.UNCHECKED, rep.text(CELL))
+        self.assertEqual(rep.failed, [])
+        self.assertIn(f'piece {big}: q.txt.gz', rep.text(CELL))
+        self.assertIn('was not stored', rep.text(CELL))
+
+    def test_a_data_file_that_unpacks_too_far_fails_in_either_version(self):
+        # A small, highly packed file (100 MiB of zeros in about 100 KB) is
+        # refused at piece_store.MAX_UNPACKED (8 MiB) unpacked, quickly: FAIL,
+        # never PASS or "not checked".
+        import zlib
+        co = zlib.compressobj(9, zlib.DEFLATED, 31)
+        bomb = b''.join(co.compress(b'\0' * (1 << 20)) for _ in range(100)) + co.flush()
+        for inline in (True, False):
+            store, table, m, row, local_q = self.run_v(inline)
+            pid, rec = self.first_done(table)
+            ref = ref_of(rec, 'q.txt.gz')
+            ref.update(sha256=__import__('hashlib').sha256(bomb).hexdigest(), bytes=len(bomb))
+            if inline:
+                set_inline(ref, bomb)
+            else:
+                table.items[store._key(ref['key'])] = bomb
+            self.put_json(table, self.okey(pid), rec)
+            t0 = time.perf_counter()
+            rep = audit_cell.audit(store, KEY, row, local_q)
+            self.assertLess(time.perf_counter() - t0, 20)
+            self.assertFails(rep, 'more than')
+            self.assertFails(rep, f'piece {pid}: record is malformed' if inline else
+                             f'piece {pid}: q.txt.gz is corrupted')
+
+    def put_q(self, store, table, inline, pid, rec, packed, n):
+        """Make piece pid's Q file `packed` (n lines), its entry and Q_count
+        agreeing with it, in either version."""
+        ref = ref_of(rec, 'q.txt.gz')
+        if inline:
+            ref.update(piece_store.inline_entry('q.txt.gz', packed))
+        else:
+            table.items[store._key(ref['key'])] = packed
+            ref.update(sha256=__import__('hashlib').sha256(packed).hexdigest(),
+                       bytes=len(packed), lines=n)
+        rec['Q_count'] = n
+        self.put_json(table, self.okey(pid), rec)
+
+    def test_a_packed_file_under_the_cap_is_streamed_in_bounded_memory(self):
+        # Review: a 63 KB gzip of "ab\n" over and over passed the old 64 MiB
+        # cap and made step 4 peak at 1.45 GB.  Just under the 8 MiB cap,
+        # with an entry and Q_count that agree with it, the audit streams it:
+        # FAIL (its lines repeat), with a small measured peak.
+        import tracemalloc
+        n = (piece_store.MAX_UNPACKED - 1) // 3
+        packed = gzip.compress(b'ab\n' * n, compresslevel=9, mtime=0)
+        for inline in (True, False):
+            store, table, m, row, local_q = self.run_v(inline)
+            pid, rec = self.first_done(table)
+            self.put_q(store, table, inline, pid, rec, packed, n)
+            tracemalloc.start()
+            try:
+                t0 = time.perf_counter()
+                rep = audit_cell.audit(store, KEY, row, local_q)
+                took = time.perf_counter() - t0
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+            self.assertFails(rep, f'{n - 1} Q line(s) appear in more than one piece',
+                             'local Q_count')
+            self.assertLess(peak, 16 << 20, f'{peak} bytes')   # whole text + list: ~200 MB
+            self.assertLess(took, 120)
+
+    def distinct_lines(self, row, local_q):
+        """Distinct Q lines and survivors of a clean cell: what the audit keeps."""
+        return (len({audit_cell.digest(ln) for ln in local_q})
+                + len({audit_cell.canon(s) for s in row['survivors']}))
+
+    def test_a_cell_just_within_the_kept_line_limit_passes(self):
+        for inline in (True, False):
+            store, table, m, row, local_q = self.run_v(inline)
+            most = self.distinct_lines(row, local_q)
+            self.assertGreater(most, 10)
+            rep = audit_cell.audit(store, KEY, row, local_q, max_kept_lines=most)
+            self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
+
+    def test_a_cell_over_the_kept_line_limit_is_not_checked_never_failed(self):
+        for inline in (True, False):
+            store, table, m, row, local_q = self.run_v(inline)
+            most = self.distinct_lines(row, local_q) - 1
+            with_data = sum(r['kind'] in ('done', 'partial') for r in self.outs(table).values())
+            rep = audit_cell.audit(store, KEY, row, local_q, max_kept_lines=most)
+            text = rep.text(CELL)
+            self.assertEqual(rep.status, audit_cell.UNCHECKED, text)
+            self.assertEqual(rep.failed, [], text)
+            self.assertIn(f'could not check: the cell has more than {most} distinct Q lines '
+                          'and survivors (the --max-kept-lines limit)', text)
+            self.assertRegex(text, rf'so the lines of {with_data - 1} of {with_data} pieces were audited')
+            for what in ('duplicate Q lines were not checked', 'survivors were not compared',
+                         'the Q set was not compared'):
+                self.assertIn(what, text)
+            # The counts are still checked.
+            self.assertIn('Q_count matches the local result', text)
+            # A wrong record still FAILs past the limit.
+            rep = audit_cell.audit(store, KEY, dict(row, Q_count=row['Q_count'] + 1),
+                                   local_q, max_kept_lines=most)
+            self.assertFails(rep, 'local Q_count is')
+            rep = audit_cell.audit(store, KEY, row, local_q, max_kept_lines=0)
+            self.assertEqual(rep.status, audit_cell.UNCHECKED, rep.text(CELL))
+            self.assertIn(f'the lines of 0 of {with_data} pieces were audited', rep.text(CELL))
+
+    def test_a_bomb_still_fails_with_a_kept_line_limit(self):
+        import zlib
+        co = zlib.compressobj(9, zlib.DEFLATED, 31)
+        bomb = b''.join(co.compress(b'\0' * (1 << 20)) for _ in range(20)) + co.flush()
+        for inline in (True, False):
+            store, table, m, row, local_q = self.run_v(inline)
+            pid, rec = self.first_done(table)
+            ref = ref_of(rec, 'q.txt.gz')
+            ref.update(sha256=__import__('hashlib').sha256(bomb).hexdigest(), bytes=len(bomb))
+            if inline:
+                set_inline(ref, bomb)
+            else:
+                table.items[store._key(ref['key'])] = bomb
+            self.put_json(table, self.okey(pid), rec)
+            for most in (0, 5, audit_cell.MAX_KEPT_LINES):
+                rep = audit_cell.audit(store, KEY, row, local_q, max_kept_lines=most)
+                self.assertFails(rep, 'more than')
+
+    def test_the_limit_from_the_command_line_exits_2_or_0(self):
+        import contextlib, io as _io
+        store, table, m, row, local_q = self.run_v(True)
+        most = self.distinct_lines(row, local_q)
+        res = os.path.join(self.tmp(), 'results.jsonl')
+        with open(res, 'w') as f:
+            f.write(json.dumps(row) + '\n')
+        for limit, want in ((most - 1, 2), (most, 0)):
+            out = _io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = audit_cell.main(['--test-run', RUN, '--cell', 'A5.0.2', '--results', res,
+                                      '--ckpt-dir', q_search.CKPT_DIR,
+                                      '--max-kept-lines', str(limit)], store=store)
+            self.assertEqual(rc, want, out.getvalue())
+            if want == 2:
+                self.assertIn('INCOMPLETE', out.getvalue())
+                self.assertIn('could not check: the cell has more than', out.getvalue())
+
+    def test_digests_tell_apart_lines_a_weak_hash_would_merge(self):
+        # The Q set and survivor comparisons rest on the digest: it must be a
+        # fixed cryptographic hash of the exact line, not hash() or a sum.
+        import hashlib
+        self.assertEqual(audit_cell.digest('Q1 2 3'), int.from_bytes(
+            hashlib.blake2b(b'Q1 2 3', digest_size=16).digest(), 'big'))
+        pairs = [('1 2 3', '3 2 1'), ('a', 'a '), ('ab', 'ba'), ('1 22', '12 2'),
+                 ('a\tb', 'a b'), ('é', 'e\u0301')]
+        for x, y in pairs:
+            self.assertNotEqual(audit_cell.digest(x), audit_cell.digest(y), (x, y))
+        # Same length and byte sum, other order: the pieces differ from the local set.
+        for inline in (True, False):
+            store, table, m, row, local_q = self.run_v(inline)
+            other = list(local_q)
+            other[0] = ''.join(reversed(other[0]))
+            self.assertNotEqual(other[0], local_q[0])
+            self.assertEqual(sorted(other[0]), sorted(local_q[0]))
+            rep = audit_cell.audit(store, KEY, row, other)
+            self.assertFails(rep, 'the Q set of the pieces')
+            surv = [dict(s) for s in row['survivors']]
+            if surv:
+                k = sorted(surv[0])[0]
+                surv[0][k] = str(surv[0][k])[::-1] + ' '
+                rep = audit_cell.audit(store, KEY, dict(row, survivors=surv), local_q)
+                self.assertFails(rep, 'survivors that are not the')
+
+    def test_streamed_lines_equal_the_whole_text_split(self):
+        import random
+        rnd = random.Random(5)
+        texts = ['', 'a', 'a\n', 'a\r\nb\r\n', 'a\rb\x0bc\x0cd\x1ce\x85f\u2028g\u2029h\n',
+                 '\n\n  \n\tx\n', 'é' * 70000 + '\nü\n',         # a character across chunks
+                 ''.join(f'{rnd.getrandbits(200):x}\n' for _ in range(20000))]
+        for text in texts:
+            raw = gzip.compress(text.encode('utf-8'), mtime=0)
+            self.assertEqual(list(audit_cell.iter_q_lines(raw)),
+                             audit_cell.q_lines(piece_store.gunzip(raw).decode('utf-8')),
+                             repr(text[:20]))
+        bad = gzip.compress('ok\n'.encode() + b'\xff\xfe\n', mtime=0)
+        with self.assertRaises(ValueError):
+            list(audit_cell.iter_q_lines(bad))
+
+    def test_unknown_versions_are_refused(self):
+        store, table, m, row, local_q = self.run_v(True)
+        pid, orig = self.first_done(table)
+        for v in (3, 0, -1, '2', 2.0, True, None):
+            rec = dict(orig, v=v)
+            self.put_json(table, self.okey(pid), rec)
+            rep = audit_cell.audit(store, KEY, row, local_q)
+            self.assertFails(rep, f'piece {pid}: record is malformed: unknown record version')
+        absent = {k: v for k, v in orig.items() if k != 'v'}
+        self.put_json(table, self.okey(pid), absent)
+        self.assertFails(audit_cell.audit(store, KEY, row, local_q), 'unknown record version')
 
 
 if __name__ == '__main__':

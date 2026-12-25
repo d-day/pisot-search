@@ -12,6 +12,18 @@ Layout under the queue prefix of an S3WorkQueue:
   pieces/<cell>/data/<pid>/<attempt>/q.txt.gz       Q lines of that attempt
   pieces/<cell>/data/<pid>/<attempt>/surv.jsonl.gz  survivors of that attempt
 
+Out records come in two versions; a cell may hold both:
+  v 1  each data file of a `done`/`partial` record is its own object (the
+       data/ keys above); the entry names it by `key`.
+  v 2  each data file sits INSIDE the out record: the entry carries the
+       gzipped bytes as base64 in `b64` (no `key`, no data object), next to
+       the same name, sha256, bytes and lines.  One write per finished
+       piece instead of three.  validate_out() decodes the bytes and checks
+       them against the entry's size, sha256 and line count, so a v2 record
+       whose inline bytes are missing, undecodable or do not match is
+       invalid.
+Any other version is refused, as before.  roots.json and claims stay v 1.
+
 A piece id (pid) is the first 16 hex of sha256 of json.dumps(spec,
 sort_keys=True): the same value the shadow ledger calls spec_hash.
 
@@ -40,13 +52,23 @@ key and leave no place for the attempt that does the work, so validate_out()
 rejects any record whose children include its own pid.  The caller commits
 nothing and the piece is retried, as after an atomic timeout or an error.
 """
-import gzip, hashlib, json, os, re, subprocess, sys, tempfile, time, uuid
+import base64, binascii, hashlib, json, os, re, subprocess, sys, tempfile, threading, time
+import uuid, zlib
 from dataclasses import asdict, dataclass, field
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from s3_queue import S3Transient  # noqa: E402
 
 RECORD_VERSION = 1
+INLINE_VERSION = 2                       # out records whose data files sit inside them
+OUT_VERSIONS = (RECORD_VERSION, INLINE_VERSION)
+# The most a reader unpacks of one data file.  Chosen from real files (700
+# Q parts, 10 cell Q files, 23 survivor files from t=8..12 runs, packed as
+# piece_mirror does): the largest unpacks to 1,567,150 bytes and the highest
+# unpacked/packed ratio is 8.9; a stored file also fits one 400 KiB item, so
+# at that ratio about 3.6 MB.  8 MiB is over 4x the first and 2x the second.
+MAX_UNPACKED = 8 * 1024 * 1024
+_UNPACK_CHUNK = 1 << 16
 KINDS = ('done', 'partial', 'split')
 DATA_NAMES = ('q.txt.gz', 'surv.jsonl.gz')
 IDENTITY_KEYS = ('enum_q_version', 'code_id', 'mode', 'trace_k', 'split_depth',
@@ -242,14 +264,25 @@ def validate_out(rec):
     pid and attempt.  No child may equal the record itself: that is a stop
     with no progress, which must not be committed (the piece is retried).
     It does not compare Q_count or survivors with the data files' line
-    counts; the audit (PR-2) checks those."""
+    counts; the audit (PR-2) checks those.
+
+    Version 1 or 2 (an int; anything else, 2.0 and true included, is an
+    unknown version); a split record is always version 1.  A v1 data entry
+    names its object by `key` and carries no inline bytes.  A v2 data entry
+    has no `key` and no `skipped`, the record no `data_skipped`, and its
+    `b64` bytes must decode and match the entry's bytes, sha256 and lines
+    (inline_bytes())."""
     if not isinstance(rec, dict):
         raise ValueError('out record is not an object')
-    if rec.get('v') != RECORD_VERSION:
-        raise ValueError(f'unknown record version {rec.get("v")!r}')
+    v = rec.get('v')
+    if type(v) is not int or v not in OUT_VERSIONS:
+        raise ValueError(f'unknown record version {v!r}')
     kind = rec.get('kind')
     if kind not in KINDS:
         raise ValueError(f'kind {kind!r} is not one of {KINDS}')
+    if kind == 'split' and v != RECORD_VERSION:
+        raise ValueError(f'a split record keeps no data, so it is version {RECORD_VERSION}, '
+                         f'not {v!r}')
     if 'spec' not in rec:
         raise ValueError('record has no spec')
     pid = rec.get('pid')
@@ -313,20 +346,36 @@ def validate_out(rec):
         if len(names) != len(data) or names != sorted(DATA_NAMES):
             raise ValueError(f'{kind} record needs exactly the data files {DATA_NAMES}')
         for d in data:
-            want = data_name(cell, pid, attempt, d['name'])
-            if d.get('key') != want:
-                raise ValueError(f'data key {d.get("key")!r} should be {want!r}')
+            if v == RECORD_VERSION:
+                want = data_name(cell, pid, attempt, d['name'])
+                if d.get('key') != want:
+                    raise ValueError(f'data key {d.get("key")!r} should be {want!r}')
+                if 'b64' in d:
+                    raise ValueError(f'data {d["name"]}: a version 1 entry names its object '
+                                     f'and carries no inline bytes (b64)')
+            else:
+                for k in ('key', 'skipped'):
+                    if k in d:
+                        raise ValueError(f'data {d["name"]}: a version 2 entry has its bytes '
+                                         f'inline and no {k!r}')
             if not isinstance(d.get('sha256'), str) or not _HEX64.match(d['sha256']):
                 raise ValueError(f'data {d["name"]}: sha256 is not 64 lowercase hex')
             for k in ('bytes', 'lines'):
                 if not _nonneg_int(d.get(k)):
                     raise ValueError(f'data {d["name"]}: {k} is not an int >= 0')
+            if v == INLINE_VERSION:
+                inline_bytes(d)
+    if v == INLINE_VERSION and 'data_skipped' in rec:
+        raise ValueError('a version 2 record keeps every data file inline, so it has no '
+                         'data_skipped')
 
 
 def make_out(kind, spec, cell, attempt, identity, *, split_depth, children=(), data=(),
-             cursor=None, Q_count=0, survivors=0, nodes=0, host='', ts=None):
+             cursor=None, Q_count=0, survivors=0, nodes=0, host='', ts=None,
+             version=RECORD_VERSION):
     """Build (and validate) an out record.  children are specs; their pids
-    are computed here.
+    are computed here.  version 1 takes data entries from put_data(),
+    version 2 entries from inline_entry().
 
     split_depth is required and is the depth the local call ACTUALLY used to
     make the children, not the identity's value: for `split`,
@@ -335,7 +384,7 @@ def make_out(kind, spec, cell, attempt, identity, *, split_depth, children=(), d
     `done` pass `_split_depth(t)`.  The audit recomputes the children with
     exactly this depth."""
     spec = _canon(spec)
-    rec = {'v': RECORD_VERSION, 'kind': kind, 'pid': pid_of(spec), 'spec': spec,
+    rec = {'v': version, 'kind': kind, 'pid': pid_of(spec), 'spec': spec,
            'cell': cell_key(cell), 'attempt': attempt, 'identity': _canon(identity),
            'cursor': _canon(cursor) if cursor is not None else None,
            'split_depth': split_depth,
@@ -354,14 +403,139 @@ def make_claim(cell, pid, host, ts=None, session=None):
             'ts': int(time.time()) if ts is None else ts}
 
 
-def count_lines(data_bytes, name):
-    """Lines in a data file (gunzipped when the name ends in .gz).  A last line
-    without a newline still counts."""
-    raw = gzip.decompress(data_bytes) if name.endswith('.gz') else data_bytes
-    n = raw.count(b'\n')
-    if raw and not raw.endswith(b'\n'):
+def iter_gunzip(data_bytes, cap=MAX_UNPACKED):
+    """The unpacked bytes of gzip data, in chunks, never more than `cap`
+    bytes in all members together (None: no cap; only for data this process
+    just packed).  Accepts nothing at all, or one or more gzip members with
+    NUL padding after a member.  It never accepts what gzip.decompress
+    refuses (fuzzed against it, about 14,000 inputs), and it is stricter on
+    purpose: zlib refuses reserved header flag bits and a bad header CRC
+    (FHCRC), which gzip.decompress accepts (or, on Python 3.15, refuses).
+    Raises ValueError for anything it refuses (not gzip, cut short, trailing
+    garbage, those header faults) and as soon as the unpacked size passes
+    `cap`, so a small, highly packed file cannot make a reader unpack more
+    than `cap` bytes.  What a caller keeps of the chunks is up to it."""
+    rest = bytes(data_bytes)
+    if not rest:
+        return
+    total = 0
+    while True:
+        d = zlib.decompressobj(wbits=31)            # one gzip member
+        buf = rest
+        try:
+            while True:
+                out = d.decompress(buf, _UNPACK_CHUNK)
+                if out:
+                    total += len(out)
+                    if cap is not None and total > cap:
+                        raise ValueError(f'gzip data unpacks to more than {cap} bytes '
+                                         f'(the limit); not unpacked further')
+                    yield out
+                buf = d.unconsumed_tail
+                if d.eof:
+                    break
+                if not buf and not out:
+                    raise ValueError('gzip data ends before the end of its stream')
+        except zlib.error as e:
+            raise ValueError(f'not valid gzip data ({e})') from e
+        rest = d.unused_data.lstrip(b'\0')
+        if not rest:
+            return
+
+
+def gunzip(data_bytes, cap=MAX_UNPACKED):
+    """iter_gunzip joined: the whole unpacked bytes.  The output is at most
+    `cap` bytes; memory peaks at about twice that while the chunks are
+    joined.  Streaming readers use iter_gunzip or iter_lines instead."""
+    return b''.join(iter_gunzip(data_bytes, cap))
+
+
+def iter_lines(data_bytes, cap=MAX_UNPACKED):
+    """The lines of gzip data as bytes, without their b'\\n', streamed
+    through iter_gunzip (ValueError past `cap` unpacked bytes).  Only the
+    current chunk and the line being built are held.  A last line without
+    a newline is still yielded; empty data yields nothing."""
+    held = []                       # pieces of the line being built
+    for chunk in iter_gunzip(data_bytes, cap):
+        parts = chunk.split(b'\n')
+        if len(parts) == 1:
+            held.append(chunk)
+            continue
+        held.append(parts[0])
+        yield b''.join(held)
+        yield from parts[1:-1]
+        held = [parts[-1]]
+    tail = b''.join(held)
+    if tail:
+        yield tail
+
+
+def count_lines(data_bytes, name, cap=MAX_UNPACKED):
+    """Lines in a data file (gunzipped when the name ends in .gz, streamed
+    through iter_gunzip, so never more than `cap` bytes unpacked: ValueError
+    above it).  A last line without a newline still counts."""
+    if not name.endswith('.gz'):
+        raw = bytes(data_bytes)
+        n = raw.count(b'\n')
+        if raw and not raw.endswith(b'\n'):
+            n += 1
+        return n
+    n, last = 0, None
+    for chunk in iter_gunzip(data_bytes, cap):
+        n += chunk.count(b'\n')
+        last = chunk[-1:]
+    if last is not None and last != b'\n':
         n += 1
     return n
+
+
+def inline_entry(name, data_bytes):
+    """The version 2 `data` entry of one data file: name, sha256, bytes and
+    lines (computed here, as put_data does) and the bytes themselves as
+    base64 text in `b64`.  Nothing is written.  The writer packed these
+    bytes itself, so their lines are counted without the reader's cap (a
+    reader still refuses them above it)."""
+    if name not in DATA_NAMES:
+        raise ValueError(f'data name {name!r} is not one of {DATA_NAMES}')
+    data_bytes = bytes(data_bytes)
+    return {'name': name, 'sha256': hashlib.sha256(data_bytes).hexdigest(),
+            'bytes': len(data_bytes), 'lines': count_lines(data_bytes, name, cap=None),
+            'b64': base64.b64encode(data_bytes).decode('ascii')}
+
+
+def inline_bytes(ref):
+    """The bytes of a version 2 data entry, checked: `b64` must be canonical
+    base64 that decodes to exactly `bytes` bytes with sha256 `sha256` and,
+    unpacked, `lines` lines.  Raises ValueError otherwise (missing,
+    undecodable and mismatching bytes alike: never "absent")."""
+    name = ref.get('name') if isinstance(ref, dict) else None
+    b64 = ref.get('b64') if isinstance(ref, dict) else None
+    if not isinstance(b64, str):
+        raise ValueError(f'data {name}: no inline bytes (b64)')
+    for k in ('bytes', 'lines'):
+        if not _nonneg_int(ref.get(k)):
+            raise ValueError(f'data {name}: {k} is not an int >= 0')
+    try:
+        raw = base64.b64decode(b64.encode('ascii'), validate=True)
+    except (binascii.Error, ValueError) as e:
+        raise ValueError(f'data {name}: inline bytes are not valid base64 ({e})') from e
+    if base64.b64encode(raw).decode('ascii') != b64:
+        raise ValueError(f'data {name}: inline bytes are not valid base64 (not canonical)')
+    if len(raw) != ref.get('bytes'):
+        raise ValueError(f'data {name}: inline bytes are {len(raw)} bytes, '
+                         f'its entry says {ref.get("bytes")}')
+    sha = hashlib.sha256(raw).hexdigest()
+    if sha != ref.get('sha256'):
+        raise ValueError(f'data {name}: inline bytes have sha256 {sha}, its entry says '
+                         f'{ref.get("sha256")}')
+    try:
+        n = count_lines(raw, str(name))
+    except Exception as e:
+        raise ValueError(f'data {name}: inline bytes do not unpack ({e!r})') from e
+    if n != ref.get('lines'):
+        raise ValueError(f'data {name}: inline bytes hold {n} lines, its entry says '
+                         f'{ref.get("lines")}')
+    return raw
 
 
 @dataclass
@@ -377,7 +551,7 @@ class Coverage:
     invalid        [(pid or 'roots', reason)] records that fail validation,
                    sit under the wrong key, or carry another cell or identity
     data_refs      data entries of reachable `done`/`partial` records, each a
-                   copy with 'pid' added
+                   copy with 'pid' added (a v2 entry keeps its inline `b64`)
     complete       no missing, duplicates, orphans or invalid,
                    and at least one leaf
     """
@@ -551,11 +725,19 @@ class PieceStore:
         self.retries = max(1, int(retries))
         self.backoff = float(backoff)
         self.host = host or getattr(queue, 'host', '')
-        # Diagnostics: how often each path ran.
+        # Diagnostics: how often each path ran.  One store may serve several
+        # threads (the piece mirror's writers), so counters change only
+        # through _bump, under a lock.
         self.counters = {'put_written': 0, 'put_exists': 0, 'put_conflict': 0,
                          'put_unknown': 0, 'readback': 0, 'read_transient': 0}
+        self._counters_lock = threading.Lock()
         # roots.json is write-once, so a copy read once stays true.
         self._roots = {}
+        self._roots_lock = threading.Lock()   # one strict read per cell, not one per thread
+
+    def _bump(self, k, v=1):
+        with self._counters_lock:
+            self.counters[k] = self.counters.get(k, 0) + v
 
     # ---- transport --------------------------------------------------------
     def _key(self, name):
@@ -571,7 +753,7 @@ class PieceStore:
         'unknown' (timeout, other error, lost reply: the write may or may not
         have landed).  Never raises for S3 errors."""
         r = self._put_once(self._key(name), body, content_type)
-        self.counters['put_' + r] += 1
+        self._bump('put_' + r)
         return r
 
     def _put_once(self, s3_key, body, content_type):
@@ -611,7 +793,7 @@ class PieceStore:
                 return self._get_once(s3_key)
             except S3Transient as e:
                 last = e
-                self.counters['read_transient'] += 1
+                self._bump('read_transient')
                 if i + 1 < self.retries:
                     self._sleep(i)
         raise last
@@ -672,7 +854,7 @@ class PieceStore:
                     r = self._list_page(pfx, token)
                     break
                 except S3Transient:
-                    self.counters['read_transient'] += 1
+                    self._bump('read_transient')
                     if i + 1 >= self.retries:
                         raise
                     self._sleep(i)
@@ -722,7 +904,7 @@ class PieceStore:
                 self._sleep(i)
                 continue
             # 'exists' or 'unknown': look at what is there.
-            self.counters['readback'] += 1
+            self._bump('readback')
             cur = self.get_bytes(name)   # raises S3Transient if unreadable
             if cur is None:
                 if r == 'exists':
@@ -769,10 +951,14 @@ class PieceStore:
     def _cell_roots(self, cell):
         """roots.json of the cell, from this store's cache or a strict read.
         Absent: ValueError (roots must be created first).  Unreadable:
-        S3Transient."""
+        S3Transient.  Threads that need the same cell at once share one
+        read (the lock is held only until the cell is cached)."""
         rec = self._roots.get(cell_key(cell))
         if rec is None:
-            rec = self.get_roots(cell)
+            with self._roots_lock:
+                rec = self._roots.get(cell_key(cell))
+                if rec is None:
+                    rec = self.get_roots(cell)
         if rec is None:
             raise ValueError(f'cell {cell_key(cell)} has no roots.json: roots must be '
                              f'created (put_roots) before any piece is committed')
@@ -810,7 +996,7 @@ class PieceStore:
         data_bytes = bytes(data_bytes)
         sha = hashlib.sha256(data_bytes).hexdigest()
         entry = {'name': name, 'key': key, 'sha256': sha, 'bytes': len(data_bytes),
-                 'lines': count_lines(data_bytes, name)}
+                 'lines': count_lines(data_bytes, name, cap=None)}   # bytes we packed
         ctype = 'application/gzip' if name.endswith('.gz') else 'application/octet-stream'
         r, _ = self._create(key, data_bytes,
                             lambda b: hashlib.sha256(b).hexdigest() == sha, ctype)
@@ -820,7 +1006,17 @@ class PieceStore:
 
     def get_data(self, cell, ref):
         """Bytes of a data entry, checked against its sha256 and size.
-        Raises ValueError on mismatch or if the object is missing."""
+        Raises ValueError on mismatch or if the object is missing.
+
+        A version 2 entry (it has `b64`) holds its bytes itself: they come
+        from the entry, never from the store, and inline_bytes() checks
+        them (size, sha256 and line count).  An entry with both `b64` and
+        `key` is refused: which bytes count would be a guess."""
+        if isinstance(ref, dict) and 'b64' in ref:
+            if 'key' in ref:
+                raise ValueError(f'data entry {ref.get("name")!r} has both inline bytes and '
+                                 f'a key {ref.get("key")!r}')
+            return inline_bytes(ref)
         key = ref.get('key') if isinstance(ref, dict) else None
         if not isinstance(key, str) or not key.startswith(f'pieces/{cell_key(cell)}/data/'):
             raise ValueError(f'data ref {key!r} is not a data file of cell {cell_key(cell)}')
