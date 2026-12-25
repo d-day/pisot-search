@@ -59,6 +59,7 @@ SETTINGS = {
     'PISOT_TEST_FOREIGN_GAP': ('[1-9][0-9]{0,6}', 'watch'),
     'PISOT_TEST_FOREIGN_WAIT': ('[1-9][0-9]{0,6}', 'watch'),
     'PISOT_TEST_LEASE_TTL': ('[1-9][0-9]{0,5}', 'search'),
+    'PISOT_TEST_AWS_LIB': ('[01]', 'search'),
     'PISOT_TEST_BB': ('python|c', 'survivors'),
     'PISOT_TEST_BB_THREADS': ('[1-9][0-9]{0,3}', 'survivors'),
     'PISOT_TEST_FIRST_HIT': ('[01]', 'survivors'),
