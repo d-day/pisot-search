@@ -201,9 +201,7 @@ Neither kind of wrong clock gives a wrong result.\
 Results are write-once and audited, so the damage is duplicated work, items that bounce between nodes, or an item that a node cannot hold.\
 A node with a clock off by minutes could waste a whole run this way.
 
-**Not built:** each DynamoDB reply carries an HTTP `Date` header.\
-A worker could compare it with its own clock after every call, and stop claiming and renewing when they differ by more than about 30 seconds.\
-This would turn a bad clock into a loud stop (open question 9).
+The guard in the next section turns a bad clock into a loud stop.
 
 **The owner's own timers take the older of two ages.**\
 `due()` and `trusted()` measure the age of the last confirmed renewal on the monotonic clock (`time.monotonic`, which ignores clock steps) and on the wall clock, and use the larger.
@@ -217,6 +215,76 @@ A step forward of the wall clock makes the owner stop early, which costs a littl
 
 The monotonic clock is not guaranteed to count through a suspend, so it is not the only one used.\
 The tests `MonotonicTimers` cover a step back, a step forward and a suspend.
+
+### The clock-skew guard
+
+The guard compares the node's clock with DynamoDB's and stops the node when they differ too much.\
+It matters because a bad clock otherwise shows up only as wasted work, hours later.\
+It was decided on 2026-12-25 (open question 9: yes).
+
+**Where the samples come from.**\
+Every DynamoDB reply carries an HTTP `Date` header, in RFC 1123 form (`Fri, 25 Dec 2026 13:47:01 GMT`), with a resolution of one second.\
+The library reads it from `ResponseMetadata.HTTPHeaders.date` on every call it already makes: claim, renew, finish, scan, read.
+
+A thin wrapper around the store's client (`_Tap`) hands each response to every `WorkList` that uses the store.\
+Nothing else about the calls changes, and no extra call is made, except one read in `check_clock()`.
+
+**How the estimate is formed.**\
+The node writes down its own clock when it sends a call and when the reply arrives.\
+The header says the server's clock read `D` (rounded down) when it wrote the reply, so it really read something from `D` up to `D + 1`.
+
+The moment it wrote the reply lies somewhere between the send and the arrival.
+
+Call the offset the node's clock minus the server's, so a positive offset means the node is ahead.\
+Then the offset lies in this interval:
+
+```
+[ sent - (D + 1) ,  received - D ]
+```
+
+* **The estimate** is the middle of the interval.
+* **The error bound** is half its width: (call duration + 1 second) / 2.\
+  A call that took 4 seconds gives a bound of 2.5 seconds, and the bound is never smaller than 0.5 seconds.
+* **Several samples** are folded together: the newest, and older ones that agree with it (their intervals overlap), by taking the overlap.\
+  The overlap is narrower than any single sample, if the offset did not change.\
+  A sample that disagrees stops the folding, so after a clock is fixed the newest sample alone counts.
+* **Window:** the last 16 samples are kept, and a sample older than 300 seconds (monotonic clock) is not used.
+* **The bound is not the whole error.**\
+  It assumes the server's `Date` is true and that the offset stayed constant between the samples used.\
+  A sample taken while the node's clock was being stepped is dropped if the clock ran backwards during the call, and otherwise trusted.
+
+**What the guard does.**\
+It acts only when the estimate is certainly over the limit: `|estimate| - bound > limit`, where the limit defaults to 30 seconds (`skew_limit_s`).\
+So the measurement's own error never causes a refusal.
+
+A node 31.4 seconds ahead is refused on a quick call (bound 0.5), but not on a call that took 4 seconds (bound 2.5), where the guard cannot be sure; the next quick call settles it.
+
+| Operation | If the clock is off | Why |
+|---|---|---|
+| `claim`, `try_claim`, `claim_next`, `iter_claim` | raises `ClockSkew`, writes nothing | a bad clock would write wrong expiries |
+| `renew` | returns `False`, writes nothing | the owner must stop |
+| `trusted()` | returns `False` | the owner stops without a call |
+| `release` | allowed | gives the item back |
+| `finish` | allowed, records the estimate | results are write-once and audited |
+
+* **Why an error and not "nothing to claim":** a worker that gets `None` from `claim_next` reads it as "the list is finished" and leaves quietly.\
+  `ClockSkew` (a `RuntimeError`) cannot be mistaken for that, so the existing API style of raising for refusals (`ListIncomplete`) is kept.
+* **Why `renew` returns `False` and does not raise:** the worker's loop already stops on `False`.\
+  The lease is not lost in the table, so `lease.lost` stays `False` and `lease.skewed` is set; the lease runs out by itself or is released.
+* **Why `finish` is never refused:** refusing would throw away finished work.\
+  The record carries `skew` (`estimate_s`, `bound_s`, `samples`, or `null` when unknown), and `audit()` shows it per item, so an auditor can see which results came from a node with a doubtful clock.
+* **Recovery:** when the clock is fixed, the next sample disagrees with the old ones, the estimate follows it, and claims work again.
+
+**When the clock cannot be told.**\
+A node with no usable sample (no `Date` header, for example behind a proxy that removes it, or a header that does not parse) behaves exactly as without the guard.\
+Each guarded operation then counts `skew_unknown`, and each bad header counts `skew_bad_samples`.
+
+`check_clock()` makes one cheap read (the manifest) purely to take a sample and returns `skew_state()`: `status` is `ok`, `skewed` or `unknown`, with `estimate_s`, `bound_s`, `samples`, `used`, `age_s` and `limit_s`.
+
+The runner must call it once at start, before the first claim (see "Runner requirements").\
+When it returns `unknown`, the runner logs that loudly and goes on, because refusing would stop every node behind such a proxy; the user may choose otherwise (open question 11).
+
+The counters are `skew_refusals`, `skew_unknown` and `skew_bad_samples`.
 
 ### When two nodes both think they own an item
 
@@ -378,7 +446,8 @@ It matters because each row says what it costs and who has to act.
 | two claim at once | one wins, one gets "held" | 1 write unit lost |
 | claimant clock fast | may take over early | duplicate work only |
 | claimant clock slow | takes over late | delay only |
-| clock off by minutes | items bounce or cannot be held | wasted work, no wrong result |
+| clock off by over 30 s | claims refused, `renew` stops owner | loud stop, `skew_refusals` |
+| clock off, header missing | guard cannot tell, counts `skew_unknown` | as without the guard |
 | claim landed, reply lost | nonce read back, counted once | 1 extra read |
 | same, after botocore retry | condition fails; nonce read back | 1 extra read |
 | `finish` landed, reply lost | read back, same bytes = written | 1 extra read |
@@ -451,6 +520,11 @@ They matter because the library cannot see the program, only what the runner tel
   The runner reads `failures` from `status()` and waits longer as it grows.
 * **Renew from the runner,** whenever `due()` says so, and stop the program when `trusted()` is false or `renew` returns `False`.
 * **Release every held lease on a stop,** with `release(lease)`.
+* **Call `check_clock()` once at start, before the first claim.**\
+  On `skewed`, stop and tell the user the estimate; on `unknown`, log it loudly and go on.
+* **Handle `ClockSkew`:** stop claiming, release held leases, report the estimate from `skew_state()`.\
+  Do not retry in a tight loop; wait for the clock to be fixed.
+* **Treat `renew` returning `False` as "stop"** whether `lease.lost` or `lease.skewed` is set.
 * **Use one `WorkList` per node,** shared by all its workers.\
   Each object reads the manifest and the item list once to check them.\
   With one per worker, the 160-worker start burst reads about 640 to 670 read units instead of about 165 to 195 (simulated on the fake).
@@ -499,7 +573,7 @@ It matters because each omission is a place where the real job needs something e
   Results are small inline records; a pointer is described, not built.
 * **No cap on failures and no priorities.**\
   The failure count is kept (the set `fs`), but nothing acts on it.
-* **No heartbeat thread, no clock-skew check, no job-runner change, no new job type.**
+* **No heartbeat thread, no job-runner change, no new job type.**
 * **No cleanup.**\
   Items stay; cleanup is by namespace, by someone with delete rights.
 
@@ -510,13 +584,18 @@ It matters because the numbers above would otherwise read as facts.
 
 Measured by this work (on the fake, not on the real table):
 
-* The library passes the offline tests in `cluster/test_work_list.py` on an in-memory fake, and each of 40 deliberate breakages of `cluster/work_list.py` makes at least one test fail.
+* The library passes the offline tests in `cluster/test_work_list.py` on an in-memory fake, and each of 54 deliberate breakages of `cluster/work_list.py` makes at least one test fail (40 earlier, 14 for the skew guard).
 * The fake's own unit counts match the table in "Cost of one item" for small records.
 * The start burst figures in "A worked example" come from a simulation on the fake with 160 threads.
+
+* The skew guard's arithmetic is tested against a fake server clock that is a known number of seconds away, including the error bound at the limit.
 
 Nothing new is measured on the real table, the real network or the real nodes.
 
 Assumed:
+
+* the real DynamoDB reply carries a `Date` header in `ResponseMetadata.HTTPHeaders.date`, in RFC 1123 form, within a second of the server's clock (botocore's usual shape; the fake builds it, the real client was not run)
+* the server's clock is true
 
 * the fake behaves like DynamoDB for the expression forms used (a small evaluator written for exactly them, not the real service)
 * the real botocore client reports `RetryAttempts` in the error response of a resent call, as `DynamoPieceStore._note_sdk_retries` reads it; the fake raises such an error, the real client was not run
@@ -547,11 +626,13 @@ Each question has my recommendation first.
    Recommended: yes, at the 96-item scale, after you approve it (it slows every other user of the table).
 8. **May I check the nodes' clocks (read-only, for example `chronyc tracking`)?**\
    Recommended: yes, before first use.
-9. **Build the clock-skew guard (not built)?**\
-   It would compare the `Date` header of every DynamoDB reply with the node's clock and stop claiming and renewing beyond about 30 seconds.\
-   Recommended: yes, before the first real multi-node run, because a bad clock otherwise only shows up as wasted work.
+9. **Build the clock-skew guard?**\
+   Decided by the user on 2026-12-25: yes.\
+   Built in this branch (section "The clock-skew guard").
 10. **How often may an idle worker re-scan?**\
     Recommended: one scan per node, every 60 seconds.
+11. **What should a node do when `check_clock()` says `unknown`?**\
+    Recommended: log loudly and go on, because the guard then protects nothing but refusing would stop nodes behind a proxy that removes the header.
 
 ## How this relates to Plan B
 
