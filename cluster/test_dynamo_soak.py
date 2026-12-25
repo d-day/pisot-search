@@ -436,7 +436,7 @@ class Main(unittest.TestCase):
     def test_the_soak_makes_one_send_per_attempt(self):
         with tempfile.TemporaryDirectory() as d:
             self.run_main([d, '4', '--go', '--plan', 'burst:2', '--item-kb', '1'])
-        self.assertEqual(self.seen_kw['max_attempts'], 1)           # botocore must not resend: a resend may land twice
+        self.assertEqual(self.seen_kw['total_sends'], 1)           # botocore must not resend: a resend may land twice
         self.assertEqual(self.seen_kw['retries'], 1)
 
     def test_without_go_nothing_is_written(self):

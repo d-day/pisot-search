@@ -146,9 +146,9 @@ class Construction(unittest.TestCase):
             s = DynamoPieceStore(table='t-arg', region='us-west-2', client=FakeDynamo())
             self.assertEqual((s.table, s.region), ('t-arg', 'us-west-2'))
 
-    def test_the_number_of_botocore_attempts_is_a_setting_and_defaults_to_three(self):
-        """The client is built with botocore's standard retry mode; max_attempts says how many
-        sends one call may make (3 by default; 1 means one call is exactly one send)."""
+    def test_total_sends_is_a_setting_and_the_default_is_unchanged(self):
+        """Standard retry mode.  Default: botocore's legacy `max_attempts: 3` (3 retries, up to 4 sends,
+        as before).  total_sends=1 asks for `total_max_attempts: 1`, which is one send."""
         import types
         seen = {}
 
@@ -164,8 +164,53 @@ class Construction(unittest.TestCase):
         with mock.patch.dict(sys.modules, mods):
             DynamoPieceStore()
             self.assertEqual(seen['retries'], {'mode': 'standard', 'max_attempts': 3})
-            DynamoPieceStore(max_attempts=1)
-            self.assertEqual(seen['retries'], {'mode': 'standard', 'max_attempts': 1})
+            DynamoPieceStore(total_sends=1)
+            self.assertEqual(seen['retries'], {'mode': 'standard', 'total_max_attempts': 1})
+
+    def test_with_real_botocore_total_sends_decides_how_many_sends_a_call_makes(self):
+        """Counts real sends against a local server that always answers 500 (a retryable error):
+        1 for total_sends=1 and 2 for 2; the default is unchanged (4).  Skipped without botocore."""
+        try:
+            import botocore.session
+        except ImportError:
+            self.skipTest('botocore is not installed')
+        import http.server
+        hits = [0]
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                hits[0] += 1
+                self.rfile.read(int(self.headers.get('Content-Length', 0)))
+                body = b'{"__type":"com.amazonaws.dynamodb.v20120810#InternalServerError","message":"x"}'
+                self.send_response(500)
+                self.send_header('Content-Type', 'application/x-amz-json-1.0')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        env = {'AWS_ACCESS_KEY_ID': 'x', 'AWS_SECRET_ACCESS_KEY': 'x', 'AWS_EC2_METADATA_DISABLED': 'true',
+               'AWS_CONFIG_FILE': os.devnull, 'AWS_SHARED_CREDENTIALS_FILE': os.devnull}
+        sends = {}
+        for want, kw in ((4, {}), (1, {'total_sends': 1}), (2, {'total_sends': 2})):
+            with mock.patch.dict(os.environ, env):
+                for k in ('AWS_MAX_ATTEMPTS', 'AWS_RETRY_MODE', 'AWS_PROFILE'):
+                    os.environ.pop(k, None)
+                s = DynamoPieceStore(table='t', region='us-east-1', backoff=0, **kw)
+                # the store's own client config (retries included), pointed at the local server
+                c = botocore.session.get_session().create_client(
+                    'dynamodb', region_name='us-east-1', config=s.ddb.meta.config,
+                    endpoint_url=f'http://127.0.0.1:{srv.server_port}')
+                hits[0] = 0
+                with self.assertRaises(Exception):
+                    c.put_item(TableName='t', Item={'pk': {'S': 'a'}})
+                sends[want] = hits[0]
+        self.assertEqual(sends, {4: 4, 1: 1, 2: 2})
 
     def test_key_mapping(self):
         self.assertEqual(pd.split_name(f'pieces/{CELL}/out/ab.json'), (f'pieces/{CELL}', 'out/ab.json'))
