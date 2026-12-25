@@ -28,3 +28,6 @@ BURST_BOOT_GB=50
 # Money. One node, so the node's own guard is the whole budget.
 BURST_BUDGET_USD=270
 #BURST_END_DATE=2027-01-18
+# WAKE=auto in each generated cluster file: job.py --wake may then start the node when a test is queued
+# (docs/JOBS.md, "Wake nodes"). Leave it unset and no node is ever started that way.
+#BURST_WAKE=auto
