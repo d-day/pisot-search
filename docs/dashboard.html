@@ -164,48 +164,34 @@
   .orch-node-row .orch-cpu i{display:inline-block;width:42px;height:5px;border-radius:3px;background:#263354;overflow:hidden}
   .orch-node-row .orch-cpu i b{display:block;height:100%;background:var(--green)}
   .orch-node-row .orch-task{color:var(--text);overflow-wrap:anywhere}
-  /* One row per node, always the same seven cells in the same order: name, provider tag, state, facts (CPU,
-     cost per hour, task), spent, parked reason, jump button. Wide screens give each cell a fixed column, sized
-     for the longest content (the ORA-SMALL tag, "pending · watch-only", a three-digit CPU), so rows line up and an
-     empty cell keeps its place. Narrow screens let the cells wrap and hide the empty ones. */
+  /* One row per node, always the same eight cells in the same order: name, provider tag, state, CPU (or feed age),
+     cost per hour, task, spent, parked reason. On a wide card all rows share ONE grid (each row is a subgrid), so a
+     column is as wide as its widest content in this list and no wider: no space is kept back for a CPU bar or a task
+     that no node is showing, and an empty cell still keeps its place. A narrow card lets the cells wrap instead. */
   .orch-node-row{display:flex;flex-wrap:wrap;align-items:center;gap:3px 10px;padding:4px 0;border-bottom:1px solid rgba(30,42,74,.55);min-width:0}
   .orch-node-row:last-child{border-bottom:none}
   .orch-node-row .orch-name{color:var(--text);font-weight:600;min-width:104px;overflow-wrap:anywhere}
   .orch-node-row .orch-state{white-space:nowrap}
   .orch-node-row .orch-facts{display:flex;flex-wrap:wrap;align-items:center;gap:3px 10px;min-width:0}
-  .orch-node-row .orch-facts > :empty,.orch-node-row .orch-spent:empty,.orch-node-row .orch-act:empty{display:none}
+  .orch-node-row .orch-facts > :empty,.orch-node-row .orch-spent:empty,.orch-node-row .orch-why:empty{display:none}
   .orch-node-row .orch-spent{white-space:nowrap}
   .orch-node-row .orch-why{color:var(--amber);overflow-wrap:anywhere;min-width:0}
-  .orch-node-row .orch-act{margin-left:auto}
   .orch-node-row .svc-tag{white-space:nowrap}
   .orch-nodes{container-type:inline-size}
-  /* Widths are for the worst case: name oci-free-a1, tag ORA-SMALL, state "pending · watch-only", CPU "100% of 128c",
-     cost "$12.34/h", spent "$100.00 spent". Two grids, by the card's width:
-     740px and up: six columns, with the parked reason on a second line under the state, facts and spent;
-     900px and up: seven columns, the parked reason in its own column on the same line (it is short: "stop.sh"). */
-  @container (min-width:740px){
-    .orch-node-row{display:grid;gap:0 10px;grid-template-columns:7.5em 7em 11.5em minmax(16em,1fr) 7em 5.5em}
-    .orch-node-row .orch-name{min-width:0;grid-area:1/1}
-    .orch-node-row .svc-tag{justify-self:start;grid-area:1/2}
-    .orch-node-row .orch-state{grid-area:1/3}
-    .orch-node-row .orch-facts{display:grid;grid-template-columns:9.5em 4.5em minmax(0,1fr);gap:0 10px;grid-area:1/4}
-    .orch-node-row .orch-facts > :empty,.orch-node-row .orch-spent:empty,.orch-node-row .orch-act:empty{display:block}
-    .orch-node-row .orch-spent{text-align:right;grid-area:1/5}
-    .orch-node-row .orch-why{grid-area:2/3/3/6}
-    .orch-node-row .orch-why:empty{display:none}
-    .orch-node-row .orch-act{margin-left:0;justify-self:end;grid-area:1/6}
+  @container (min-width:700px){
+    .orch-rows{display:grid;column-gap:10px;
+      grid-template-columns:max-content max-content max-content max-content max-content fit-content(16em) max-content minmax(8em,1fr)}
+    .orch-node-row{display:grid;grid-template-columns:subgrid;grid-column:1/-1}
+    .orch-node-row .orch-facts{display:contents}
+    .orch-node-row .orch-facts > *{white-space:nowrap}
+    .orch-node-row .orch-facts > .orch-task{white-space:normal}
+    .orch-node-row .orch-facts > :empty,.orch-node-row .orch-spent:empty,.orch-node-row .orch-why:empty{display:block}
+    .orch-node-row .orch-name{min-width:0}
+    .orch-node-row .svc-tag{justify-self:start}
+    .orch-node-row .orch-spent{text-align:right}
   }
-  @container (min-width:900px){
-    .orch-node-row{grid-template-columns:7.5em 7em 11.5em minmax(22em,1.2fr) 7em minmax(0,1fr) 5.5em}
-    .orch-node-row .orch-facts{grid-template-columns:9.5em 4.5em minmax(0,1fr)}
-    .orch-node-row .orch-why{grid-area:1/6}
-    .orch-node-row .orch-why:empty{display:block}
-    .orch-node-row .orch-act{grid-area:1/7}
-  }
-  .svc-card.flash{box-shadow:0 0 0 2px #38bdf8,0 0 18px rgba(56,189,248,.45);transition:box-shadow .2s}
-  .pill.flash{outline:2px solid var(--text);outline-offset:1px}
   .orch-nodes-note{padding:4px 0;overflow-wrap:anywhere}
-  @media (max-width:480px){.orch-node-row .orch-name{min-width:0}.orch-node-row .orch-act{margin-left:0}}
+  @media (max-width:480px){.orch-node-row .orch-name{min-width:0}}
   .svc-card.offline { opacity: 0.55; }
   /* Simulator (?simulate, docs/dashboard_sim.js): buttons that play out each kind of test run from made-up feeds. */
   .sim-banner { display: none; }
@@ -3485,12 +3471,7 @@ function orchNodeRow(n, d) {
   } else if (d) slotCpu = `<span title="The node's feed stopped updating">feed ${orchEsc(fmtDur(Math.round(feedAgeSec(d) || 0)))} old</span>`;
   const spent = n.spend_usd != null && Number(n.spend_usd) > 0
     ? `<span title="Spend the watchdog has counted for this node">$${Number(n.spend_usd).toFixed(2)} spent</span>` : '';
-  // Jump: scroll to the node's provider box and flash its pill. Only while that box is shown.
-  const prov = PROVIDERS.find(p => p.key === key);
-  const jump = prov && providerOn(key)
-    ? `<button type="button" class="orch-btn orch-jump" data-jump="${orchEsc(n.name)}" data-card="card${prov.prefix}" ` +
-      `title="Scroll to the ${orchEsc(tag)} box and flash this node">→ card</button>` : '';
-  // Always these seven cells, in this order (the CSS grid gives each its column).
+  // Always these cells, in this order (the facts are three, so a row has eight; the CSS grid gives each its column).
   return `<div class="orch-node-row">` +
     `<span class="orch-name">${orchEsc(n.name)}</span>` +
     `<span class="svc-tag ${known ? key : ''}">${orchEsc(tag)}</span>` +
@@ -3498,7 +3479,6 @@ function orchNodeRow(n, d) {
     `<span class="orch-facts">${slotCpu || '<span></span>'}${slotHourly || '<span></span>'}${slotTask || '<span></span>'}</span>` +
     `<span class="orch-spent">${spent}</span>` +
     `<span class="orch-why"${n.hold ? ` title="${orchEsc(n.hold)}"` : ''}>${n.hold ? `parked: ${orchEsc(orchHoldShort(n.hold))}` : ''}</span>` +
-    `<span class="orch-act">${jump}</span>` +
     `</div>`;
 }
 // The bar says only what needs a look: nodes up, parked, alerts, a stopped watchdog, an old feed.
@@ -3613,7 +3593,7 @@ function renderOrch(o, nodeFeeds) {
       (o.shape ? ` <span style="opacity:.75">${orchEsc(o.shape)}</span>` : '') +
       ` · watchdog <b>${orchEsc(wdState)}</b> · last check <b>${ago(wd.last_check_ts)}</b>` +
       (alerts.length ? ` · <span class="orch-alert">${alerts.map(orchEsc).join(' · ')}</span>` : '') + `</div>`;
-    const rows = head + shown.map(n => orchNodeRow(n, feeds[n.name])).join('') +
+    const rows = head + `<div class="orch-rows">${shown.map(n => orchNodeRow(n, feeds[n.name])).join('')}</div>` +
       (hiddenCount ? `<div class="orch-nodes-note">${hiddenCount} node${hiddenCount > 1 ? 's' : ''} ` +
         'hidden by the provider switches</div>' : '') +
       (!shown.length && !hiddenCount ? '<div class="orch-nodes-note">no nodes listed</div>' : '');
@@ -3633,18 +3613,6 @@ function renderOrch(o, nodeFeeds) {
     sparkBox.addEventListener('pointerenter', e => { if (!e.pointerType || e.pointerType === 'mouse') orchSparkHeld = true; });
     sparkBox.addEventListener('pointerleave', () => { if (orchSparkHeld) { orchSparkHeld = false; renderOrch(lastOrch); } });
   }
-  const nodesBox = document.getElementById('orchNodes');
-  if (nodesBox) nodesBox.addEventListener('click', e => {
-    const j = e.target && e.target.closest ? e.target.closest('.orch-jump') : null;
-    if (j && j.dataset.card) {
-      const card = document.getElementById(j.dataset.card);
-      if (!card) return;
-      if (card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      const pill = card.querySelector ? card.querySelector(`.pill[data-node="${j.dataset.jump}"]`) : null;
-      for (const el of [card, pill]) if (el) el.classList.add('flash');
-      setTimeout(() => { for (const el of [card, pill]) if (el) el.classList.remove('flash'); }, 1600);
-    }
-  });
 }
 let certRowsAt = 0;
 // ---- the tutorial callout ----
