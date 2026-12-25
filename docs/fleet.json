@@ -140,7 +140,13 @@
       "a1_ocpus": 2,
       "a1_memory_gb": 12,
       "source": "Oracle's Always Free documentation (checked 2026-12-25): 2 OCPU and 12 GB of A1 in total, cut from 4 OCPU and 24 GB around August 2026. Up to 2 free x86 micro machines.",
-      "micro_count": 2
+      "micro_count": 2,
+      "idle_rule": {
+        "cpu_pct": 20,
+        "percentile": 95,
+        "days": 7,
+        "source": "docs/ORACLE.md, Always Free. Oracle may stop a free machine that stays under this for 7 days; keepalive.py reads these numbers."
+      }
     }
   },
   "templates": {
@@ -341,7 +347,7 @@
       "hourly_basis": "Always Free: no charge within the free allowance",
       "state": "held",
       "state_note": "Created 2026-12-25 and running, held: no search runs on it. Booted, reachable over SSH, agent active at repo 4e333c7. Its power-on self-test (fast, t=8..9) passed in 1082 s, about 18 minutes, and its status feed object exists.",
-      "notes": "Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Orchestrator test, 2026-12-25: cluster/orchestrator/setup.sh installed the gcloud and oci CLIs (aws was already there, version 1), and watchdog.py --once --dry-run ran in 0.24 s using 21 MB. Memory peaked at 724 of 952 MB with the node agent running and no swap. No cloud credentials were given, so it never read real node states. The orchestrator service is installed but disabled. First-boot updates held the package lock for over 40 minutes, so installs on this machine are slow. Orchestrator live since 2026-12-25 07:27 UTC: the pisot-orchestrator service runs in watch-only mode every 120 s (a round takes about 65 s on this machine) and publishes status_orchestrator.json. It reads AWS (IAM user pisot-orchestrator) and Oracle (instance principal, dynamic group pisot-orchestrator) correctly. The start permissions exist but every node is listed as `:watch`, so it starts nothing. Google is not watched: the project blocks service-account key creation, so gcs-cent1 cannot be read from here.",
+      "notes": "Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Orchestrator test, 2026-12-25: cluster/orchestrator/setup.sh installed the gcloud and oci CLIs (aws was already there, version 1), and watchdog.py --once --dry-run ran in 0.24 s using 21 MB. Memory peaked at 724 of 952 MB with the node agent running and no swap. No cloud credentials were given, so it never read real node states. The orchestrator service is installed but disabled. First-boot updates held the package lock for over 40 minutes, so installs on this machine are slow. Orchestrator live since 2026-12-25 07:27 UTC: the pisot-orchestrator service runs in watch-only mode every 120 s (a round takes about 65 s on this machine) and publishes status_orchestrator.json. It reads AWS (IAM user pisot-orchestrator) and Oracle (instance principal, dynamic group pisot-orchestrator) correctly. The start permissions exist but every node is listed as `:watch`, so it starts nothing. Google is not watched: the project blocks service-account key creation, so gcs-cent1 cannot be read from here. CPU measured through Oracle on 2026-12-25 (steady state, 40 minutes): median 28%, 95th percentile 99%, 60% of minutes at or over 20%, so the orchestrator alone keeps it above Oracle's idle line. cluster/orchestrator/keepalive.py (off by default) measures this and would queue a small checker job only if it fell short.",
       "proven": true,
       "role": "orchestrator host (watch-only)"
     },
