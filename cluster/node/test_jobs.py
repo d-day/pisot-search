@@ -321,6 +321,22 @@ class Nodes(unittest.TestCase):
                     logs += f.read()
         self.fail(f'never saw {want!r} x{count}\nevents: {self.events()}\n{logs}')
 
+    def until_logged(self, node, text, timeout=30):
+        """The node's worker.log says `text`. A program job says 'the output so far is kept and
+        uploaded' only after its last upload, which comes after the program has stopped and
+        after the job's state has changed: killing the node before that loses the output."""
+        path = os.path.join(self.t, 'data', node, 'worker.log')
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                with open(path, errors='replace') as f:
+                    if text in f.read():
+                        return
+            except OSError:
+                pass
+            time.sleep(0.05)
+        self.fail(f'{node}: worker.log never said {text!r}')
+
     def state(self, jid, want, timeout=20):
         end = time.time() + timeout
         while time.time() < end:
@@ -669,6 +685,7 @@ class Nodes(unittest.TestCase):
         self.ok('stop', 'moved')
         self.until('prog stopped')
         self.state('moved', 'stopped')
+        self.until_logged('n1', 'the output so far is kept and uploaded')
         os.killpg(n1.pid, signal.SIGKILL)
         n1.wait()
         # The branch moves on, then another node takes the job: it runs the first commit,
@@ -689,6 +706,7 @@ class Nodes(unittest.TestCase):
         self.ok('stop', 'moved')
         self.until('prog stopped', 2)
         self.state('moved', 'stopped')
+        self.until_logged('n2', 'the output so far is kept and uploaded')
         os.killpg(n2.pid, signal.SIGKILL)
         n2.wait()
         self.ok('release', 'moved')
