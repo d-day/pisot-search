@@ -1,4 +1,5 @@
-// Dashboard simulator. Loaded by docs/dashboard.html only when the address has ?simulate.
+// Dashboard simulator. Loaded by docs/dashboard.html on every visit; it draws its buttons but stays off until the
+// switch is turned on (or the address has ?simulate), and while off the page reads only real feeds.
 //
 // It plays out each kind of test run with made-up status feeds, so the page can be seen doing
 // its work (docs/DASHBOARD.md, "Simulator"). Nothing is fetched and nothing is sent: every feed
@@ -447,11 +448,15 @@ function frame(id, elapsedSec, nowMs, opts) {
 }
 
 // ---------------------------------------------------------------- the buttons
-function mount(host, getNow) {
+// `onToggle(on)` is called when the switch is flipped. The switch starts off (or on, with `startOn`), and the buttons
+// stay greyed out until it is on. While it is off the page shows only real feeds.
+function mount(host, getNow, onToggle, startOn) {
   const now = getNow || Date.now;
-  const state = { id: null, startedAt: 0, pausedAt: null, speed: 1, fail: false };
+  const state = { id: null, startedAt: 0, pausedAt: null, speed: 1, fail: false, on: !!startOn };
   host.innerHTML = '<div class="sim-banner">SIMULATED · nothing on this page is real, no machine is running, and no feed is read</div>' +
-    '<div class="sim-bar"><span class="sim-label">Simulate</span><span class="sim-buttons"></span>' +
+    '<div class="sim-bar"><label class="sim-switch" title="Off: the page shows the real fleet. On: the page shows made-up runs and reads no feed.">' +
+    '<input type="checkbox" id="simOn"><span class="sim-label">Simulator</span><span id="simOnText">off</span></label>' +
+    '<span class="sim-buttons"></span>' +
     '<label class="sim-opt" title="Make the run end badly: a failed check, a mismatch, a program that exits with an error"><input type="checkbox" id="simFail">show a failure</label>' +
     '<label class="sim-opt">speed <select id="simSpeed"><option value="0.5">×0.5</option><option value="1" selected>×1</option><option value="2">×2</option><option value="4">×4</option></select></label>' +
     '<button type="button" id="simPause">Pause</button><button type="button" id="simReset">Reset</button></div>' +
@@ -465,6 +470,17 @@ function mount(host, getNow) {
   }
   const start = id => { state.id = id; state.startedAt = now(); state.pausedAt = null; state.fail = host.querySelector('#simFail').checked; mark(); };
   const mark = () => { for (const b of btns.children) b.classList.toggle('on', b.dataset.sim === state.id); host.querySelector('#simPause').textContent = state.pausedAt ? 'Resume' : 'Pause'; };
+  const OFF_TEXT = 'Simulator off: the page shows the real fleet. Switch it on to play a test.';
+  const apply = () => {
+    host.classList.toggle('sim-on', state.on);
+    host.querySelector('#simOn').checked = state.on;
+    host.querySelector('#simOnText').textContent = state.on ? 'on' : 'off';
+    for (const el of host.querySelectorAll('.sim-bar button, .sim-bar select, #simFail')) el.disabled = !state.on;
+    if (!state.on) { state.id = null; state.pausedAt = null; mark(); host.querySelector('#simStatus').textContent = OFF_TEXT; }
+    else if (!state.id) host.querySelector('#simStatus').textContent = 'Pick a test to play it. Each one is drawn by the same code that draws a real run.';
+  };
+  host.querySelector('#simOn').addEventListener('change', e => { state.on = e.target.checked; apply(); if (onToggle) onToggle(state.on); });
+  apply();
   host.querySelector('#simPause').addEventListener('click', () => {
     if (!state.id) return;
     if (state.pausedAt) { state.startedAt += now() - state.pausedAt; state.pausedAt = null; } else state.pausedAt = now();
@@ -480,7 +496,7 @@ function mount(host, getNow) {
     state,
     // The feeds for this moment, or null before a button is pressed.
     current() {
-      if (!state.id) return null;
+      if (!state.on || !state.id) return null;
       const t = state.pausedAt || now();
       const f = frame(state.id, Math.max(0, (t - state.startedAt) / 1000), t, { fail: state.fail, speed: state.speed });
       const m = f.meta;

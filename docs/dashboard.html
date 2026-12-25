@@ -110,6 +110,11 @@
   .orch-bar .orch-hold{color:var(--amber)}.orch-bar .orch-alert{color:var(--red)}
   .svc-card.offline { opacity: 0.55; }
   /* Simulator (?simulate, docs/dashboard_sim.js): buttons that play out each kind of test run from made-up feeds. */
+  .sim-banner { display: none; }
+  .sim-on .sim-banner { display: block; }
+  .sim-switch { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .sim-bar button:disabled, .sim-bar select:disabled, .sim-bar input:disabled { opacity: .4; cursor: default; }
+  .sim-bar button:disabled:hover { border-color: var(--border); }
   .sim-banner { background: var(--amber); color: #0b1020; font-weight: 700; font-size: 0.74rem; letter-spacing: .03em; padding: 5px 10px; border-radius: 8px; margin-bottom: 8px; }
   .sim-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 0.74rem; color: var(--muted); }
   .sim-bar .sim-label { text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.68rem; }
@@ -418,8 +423,9 @@
     <span class="orch-tag">ORCH</span><span id="orchState">not set up</span>
   </section>
 
-  <!-- Simulator: only with ?simulate (docs/dashboard_sim.js). Hidden otherwise. -->
-  <section id="simHost" class="card hidden"></section>
+  <!-- Simulator (docs/dashboard_sim.js): its buttons are always here, but its switch starts off. Off, the page shows
+       only real feeds. On, it shows made-up runs and reads no feed. ?simulate starts with the switch on. -->
+  <section id="simHost" class="card"></section>
 
   <!-- Provider on/off switches: a switched-off provider's card and status
        pill are removed and the remaining boxes widen to fill the width. Its
@@ -673,6 +679,7 @@
     Auto-refreshes in place every 10s · <span id="pageBuilt" title="When this copy of the page was published. If it is old, hard-reload (Ctrl+Shift+R)."></span> · <a href="https://github.com/d-day/pisot-search" style="color:var(--gcp);text-decoration:none;">d-day/pisot-search</a>
   </footer>
 
+<script src="dashboard_sim.js"></script>
 <script>
 const DEFAULT_GCP = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_gcs_cent1.json';
 const DEFAULT_AWS_LIST = [
@@ -3224,6 +3231,7 @@ async function pollFull() {
       data: await fetchOpt(item.url) })),
   ]);
   const awsRes = rest.slice(0, nAws), oraRes = rest.slice(nAws);
+  if (simOn()) { realFull = { gcp, local, orch, aws: awsRes, ora: oraRes }; return; }   // the simulator was switched on during this poll
   lastFull = { gcp, local, orch, aws: awsRes, ora: oraRes };
   fullAt = Date.now();
   ensureRelay(relayUrlFrom([gcp, ...awsRes.map(x => x.data), ...oraRes.map(x => x.data), local]));
@@ -3256,16 +3264,17 @@ function retryRelay() {
 }
 
 function render() {
-  const gcp = withPulse(lastFull.gcp, pulses.get(feedIdOf(SRC_GCP)));
+  const pulseOf = id => (simOn() ? undefined : pulses.get(id));   // no real pulse is laid over a simulated feed
+  const gcp = withPulse(lastFull.gcp, pulseOf(feedIdOf(SRC_GCP)));
   const awsRes = DEFAULT_AWS_LIST.map((item, i) => ({
     tag: item.tag,
-    data: withPulse((lastFull.aws[i] || {}).data, pulses.get(feedIdOf(item.url))),
+    data: withPulse((lastFull.aws[i] || {}).data, pulseOf(feedIdOf(item.url))),
   }));
   const oraRes = DEFAULT_ORA_LIST.map((item, i) => ({
     tag: item.tag,
-    data: withPulse((lastFull.ora[i] || {}).data, pulses.get(feedIdOf(item.url))),
+    data: withPulse((lastFull.ora[i] || {}).data, pulseOf(feedIdOf(item.url))),
   }));
-  const local = withPulse(lastFull.local, pulses.get(feedIdOf(DEFAULT_LOCAL)));
+  const local = withPulse(lastFull.local, pulseOf(feedIdOf(DEFAULT_LOCAL)));
   renderAll(gcp,
     mergeAwsFeeds(awsRes),
     local,
@@ -3283,18 +3292,30 @@ function scheduleRender() {
   setTimeout(() => { renderQueued = false; if (!document.hidden) render(); },
              Math.max(0, RENDER_GAP_MS - (Date.now() - lastRender)));
 }
-// Simulator: with ?simulate the page reads no feed. docs/dashboard_sim.js builds feeds of the same shape for the
-// kind of test run a button plays, and they go through render() like any other. Without ?simulate none of this runs.
-const SIMULATE = params.has('simulate');
+// Simulator: its buttons are always on the page, but its switch starts off (or on, with ?simulate). While the switch
+// is off nothing here runs and the page reads the real feeds. While it is on the page reads no feed at all:
+// docs/dashboard_sim.js builds feeds of the same shape for the kind of test run a button plays, and they go
+// through render() like any other. Turning it off puts the real feeds back and polls again at once.
+const simHost = document.getElementById('simHost');
+const realTitle = document.title;
 let simCtl = null;
+let realFull = null;   // the real feeds, kept while the simulator is on
+const simOn = () => !!(simCtl && simCtl.state.on);
+function simToggled(on) {
+  document.title = on ? 'SIMULATED · ' + realTitle : realTitle;
+  if (on) { realFull = lastFull; return simTick(); }
+  if (realFull) lastFull = realFull;
+  realFull = null;
+  fullAt = 0;            // poll the real feeds on the next tick
+  render();
+}
+if (typeof PisotSim !== 'undefined') {
+  simCtl = PisotSim.mount(simHost, undefined, simToggled, params.has('simulate'));
+  if (simOn()) simToggled(true);
+} else {
+  simHost.textContent = 'The simulator script, dashboard_sim.js, did not load. The rest of the page is not affected.';
+}
 function simTick() {
-  if (!window.PisotSim) return;   // the script is still loading
-  if (!simCtl) {
-    const host = document.getElementById('simHost');
-    host.classList.remove('hidden');
-    simCtl = window.PisotSim.mount(host);
-    document.title = 'SIMULATED · ' + document.title;
-  }
   const f = simCtl.current();
   const pick = list => list.map(item => ({ tag: item.tag, data: (f && f.aws[item.tag]) || null }));
   lastFull = { gcp: f ? f.gcp : null, local: null, orch: f ? f.orch : null,
@@ -3302,13 +3323,9 @@ function simTick() {
   fullAt = Date.now();
   render();
 }
-if (SIMULATE) {
-  const s = document.createElement('script'); s.src = 'dashboard_sim.js'; document.head.appendChild(s);
-  s.onerror = () => { const h = document.getElementById('simHost'); h.classList.remove('hidden'); h.textContent = 'The simulator script, dashboard_sim.js, did not load.'; };
-}
 async function uiTick() {
   if (document.hidden) return;   // hidden tab: no polls, no renders
-  if (SIMULATE) return simTick();
+  if (simOn()) return simTick();
   if (!polling && Date.now() - fullAt >= fullPollMs([lastFull.gcp, ...lastFull.aws.map(x => x.data), ...lastFull.ora.map(x => x.data)])) {
     polling = true;              // one poll at a time on a slow network
     try { await pollFull(); } finally { polling = false; }

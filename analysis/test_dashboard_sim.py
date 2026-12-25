@@ -1,4 +1,4 @@
-"""The dashboard simulator (docs/dashboard_sim.js) draws each kind of test run, and only when asked.
+"""The dashboard simulator (docs/dashboard_sim.js) draws each kind of test run, and only when its switch is on.
 
 Run: python3 analysis/test_dashboard_sim.py
 
@@ -6,7 +6,8 @@ The simulator builds status feeds by hand. These checks keep them honest:
   * the cells are the ones the watcher enumerates, and the feed has the keys the watcher publishes;
   * each of the nine buttons draws the box its kind of run gets on the real page (the real
     docs/dashboard.html runs in node through analysis/dashboard_page.js), with and without a failure;
-  * the page does nothing different without ?simulate, and the simulator reads no network;
+  * the buttons are always on the page but the switch starts off, and then the page does nothing different;
+  * the simulator reads no network;
   * the about texts pass the rules for a real run (cluster/run_about.py).
 Skipped, and says so, where node is missing.
 """
@@ -196,15 +197,82 @@ def test_a_failed_self_test_is_red_and_the_node_goes_off():
 def test_off_unless_asked():
     with open(PAGE, encoding='utf-8') as f:
         html = f.read()
-    assert "const SIMULATE = params.has('simulate');" in html
-    assert html.count("s.src = 'dashboard_sim.js'") == 1, 'the page loads the simulator in more than one place'
-    assert re.search(r"if \(SIMULATE\) \{\s*const s = document\.createElement\('script'\); s\.src = 'dashboard_sim\.js'", html)
-    assert 'if (SIMULATE) return simTick();' in html
+    # The buttons are always on the page; only the switch decides whether anything is simulated.
+    assert html.count('<script src="dashboard_sim.js"></script>') == 1, 'the page must name the simulator script once'
+    assert '<section id="simHost" class="card"></section>' in html, 'the simulator panel is always on the page'
+    assert "PisotSim.mount(simHost, undefined, simToggled, params.has('simulate'))" in html, 'the switch starts off unless ?simulate'
+    assert 'if (simOn()) return simTick();' in html, 'a poll must be skipped only while the switch is on'
+    assert 'simOn() ? undefined : pulses.get(id)' in html, 'no real pulse may be laid over a simulated feed'
+    assert 'if (simOn()) { realFull = ' in html, 'a poll finishing while the switch is on must not replace the simulated feeds'
     with open(SIM, encoding='utf-8') as f:
         sim = f.read()
     for word in ('fetch(', 'XMLHttpRequest', 'WebSocket', 'sendBeacon', 'localStorage', 'cookie'):
         assert word not in sim, 'the simulator must read and write nothing outside the page: %s' % word
-    print('[ok] simulator: named once, started only by ?simulate, touches no network or storage')
+    print('[ok] simulator: on the page every visit, but its switch starts off; it touches no network or storage')
+
+
+FAKE_PAGE = r"""
+const S = require(process.argv[1]);
+const reg = {};
+function mk(tag) {
+  const cls = new Set(), on = {};
+  return { tag, children: [], disabled: false, checked: false, textContent: '', dataset: {}, title: '', type: '',
+    classList: { toggle: (c, v) => (v ?? !cls.has(c) ? cls.add(c) : cls.delete(c)), contains: c => cls.has(c) },
+    addEventListener: (t, fn) => { on[t] = fn; }, fire: (t, e) => on[t] && on[t](e || { target: this }),
+    appendChild(c) { this.children.push(c); } };
+}
+const sel = ['.sim-buttons', '#simFail', '#simPause', '#simReset', '#simSpeed', '#simStatus', '#simOn', '#simOnText'];
+const host = mk('host');
+Object.defineProperty(host, 'innerHTML', { set() { for (const k of sel) reg[k] = mk(k); }, get: () => '' });
+host.querySelector = k => reg[k];
+host.querySelectorAll = () => [reg['#simFail'], reg['#simPause'], reg['#simReset'], reg['#simSpeed'], ...reg['.sim-buttons'].children];
+global.document = { createElement: mk };
+let clock = 0, toggled = [];
+const out = {};
+const ctl = S.mount(host, () => clock, on => toggled.push(on));
+out.startsOn = ctl.state.on;
+out.buttons = reg['.sim-buttons'].children.length;
+out.buttonsDisabledOff = reg['.sim-buttons'].children.every(b => b.disabled);
+out.controlsDisabledOff = [reg['#simPause'], reg['#simReset'], reg['#simSpeed'], reg['#simFail']].every(e => e.disabled);
+out.statusOff = reg['#simStatus'].textContent;
+out.feedOff = ctl.current();
+out.bannerOff = host.classList.contains('sim-on');
+reg['#simOn'].checked = true; reg['#simOn'].fire('change', { target: reg['#simOn'] });
+out.startsOnAfter = ctl.state.on;
+out.buttonsEnabledOn = reg['.sim-buttons'].children.every(b => !b.disabled);
+out.bannerOn = host.classList.contains('sim-on');
+out.feedBeforePick = ctl.current();
+reg['.sim-buttons'].children[1].fire('click');
+clock = 5000;
+const f = ctl.current();
+out.feedOnPick = !!(f && f.gcp);
+reg['#simOn'].checked = false; reg['#simOn'].fire('change', { target: reg['#simOn'] });
+out.feedAfterOff = ctl.current();
+out.stateAfterOff = ctl.state.id;
+out.toggled = toggled;
+const ctl2 = S.mount(host, () => clock, null, true);
+out.startOn = ctl2.state.on;
+console.log(JSON.stringify(out));
+"""
+
+
+def test_the_switch_starts_off_and_gates_everything():
+    if not shutil.which('node'):
+        print('[skip] node missing')
+        return
+    out = json.loads(node(FAKE_PAGE, SIM.replace('\\', '/')))
+    assert out['startsOn'] is False, 'the switch must start off'
+    assert out['buttons'] == 9
+    assert out['buttonsDisabledOff'] and out['controlsDisabledOff'], 'the buttons must be greyed out while the switch is off'
+    assert out['feedOff'] is None and not out['bannerOff'], 'off: no feed and no SIMULATED banner'
+    assert 'off' in out['statusOff'].lower()
+    assert out['startsOnAfter'] and out['buttonsEnabledOn'] and out['bannerOn']
+    assert out['feedBeforePick'] is None, 'on, but no button pressed yet: still no feed'
+    assert out['feedOnPick'], 'a pressed button must give a feed'
+    assert out['feedAfterOff'] is None and out['stateAfterOff'] is None, 'switching off must drop the run'
+    assert out['toggled'] == [True, False]
+    assert out['startOn'] is True, '?simulate must start with the switch on'
+    print('[ok] simulator: the switch starts off, greys the buttons out, and gives no feed until it is on')
 
 
 if __name__ == '__main__':
@@ -217,4 +285,5 @@ if __name__ == '__main__':
     test_the_stages_say_what_the_kind_says()
     test_a_failed_self_test_is_red_and_the_node_goes_off()
     test_off_unless_asked()
+    test_the_switch_starts_off_and_gates_everything()
     print('test_dashboard_sim: all passed')

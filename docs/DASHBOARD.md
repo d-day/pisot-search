@@ -101,8 +101,16 @@ The proof's rows and each test run's rows are drawn by the same function, so a c
 The simulator plays each kind of test run on the dashboard from made-up data.\
 You can watch the page do its work without starting a machine.
 
-It is off unless the address ends in `?simulate`.\
-A yellow banner says `SIMULATED` the whole time, so a screenshot cannot be taken for a real run.
+The buttons are always on the page, but the `Simulator` switch next to them starts off.\
+While it is off the buttons are greyed out and the page shows the real fleet, as before.
+
+![The simulator panel with its switch off: the buttons are greyed out](assets/dashboard-simulator-off.png)
+
+Turning the switch on stops the page reading any feed.\
+A yellow `SIMULATED` banner shows the whole time, so a screenshot cannot be taken for a real run.
+
+Turning it off puts the real feeds back and reads them again at once.\
+An address ending in `?simulate` starts with the switch on.
 
 ![A simulated search of the t=11 row on three machines](assets/dashboard-simulator-search.png)
 
@@ -110,6 +118,8 @@ A simulated self-test that fails: one cell turns red, and the machine is parked.
 
 ![A simulated power-on self-test that fails](assets/dashboard-simulator-self-test-failed.png)
 
+* **Switch:** `Simulator`, off until you turn it on.\
+  Nothing below works while it is off.
 * **Buttons:** nine, one for each kind of test run.\
   Each plays a run from start to end and draws it with the page's own code.
 * **Search:** a plain test of the whole t=11 row on three machines that share one list of cells, with a 2 s split timer (the box is labelled `Test`).
@@ -142,16 +152,16 @@ Sizes come from `docs/SMOKE_TESTS.md` where it has them: about 150,000 nodes a s
 
 ### How it is built
 
-* **`docs/dashboard_sim.js`:** builds the feeds and the buttons.\
-  It is loaded only when the address has `?simulate`.
-* **`docs/dashboard.html`:** about 40 lines, mostly styles: the switch, a place for the buttons, and a `simTick` that sets the feeds in place of the network poll.
+* **`docs/dashboard_sim.js`:** builds the feeds, the switch and the buttons.\
+  The page loads it on every visit, but it does nothing until the switch is on.
+* **`docs/dashboard.html`:** about 40 lines, mostly styles: the switch, a place for the buttons, and a `simTick` that sets the feeds in place of the network poll while the switch is on.
 * **Reads and sends nothing:** it does no `fetch`, opens no socket and touches no browser storage.
 * **Same code as a real run:** the feeds go through `render()` like any other, so a change to a box shows up in the simulator too.
 
 ## Checks
 
 * **Simulator:** `python3 analysis/test_dashboard_sim.py` (also run by `make test-scripts`).\
-  It checks the cells and feed keys against `watch_status.py`, draws all nine buttons with and without a failure through the real page, and checks that the page loads the simulator only with `?simulate`.
+  It checks the cells and feed keys against `watch_status.py`, draws all nine buttons with and without a failure through the real page, and checks that the switch starts off, greys the buttons out and gives no feed until it is on.
 * **Safety rule:** `python3 analysis/test_dashboard_hidden.py` (also run by `make test-scripts`).
 * **Row marks:** `python3 analysis/test_dashboard_markers.py`.
 * **Switch wiring:** `python3 analysis/test_dashboard_providers.py`.
