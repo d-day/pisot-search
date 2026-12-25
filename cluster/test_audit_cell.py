@@ -2416,6 +2416,88 @@ class ConcurrentWriters(Base):
         self.assertSums(m)
         self.assertEqual(sum('disabled' in ln for ln in log.lines), 1)
 
+    # ---- review fixes: the roots wait and the gate ---------------------------
+    @hang_limit(30)
+    def test_a_later_first_queue_carrier_never_strands_earlier_jobs(self):
+        # Review repro: 2 writers, 6 jobs, job 4 carries the cell's first
+        # queue too.  Each job must wait on the carrier pending when it was
+        # queued, not on whichever carrier was queued last (job 4, which no
+        # writer reaches while both wait on it).
+        store = self.store_on(TableFake(latency=0.002))
+        log = Log()
+        m = make_mirror(store, log, writers=2)
+        jobs = synthetic_jobs(m, 6)
+        jobs[4]['first_queue'] = list(jobs[0]['first_queue'])
+        feed(m, jobs)
+        m.close(timeout=5)
+        self.assertFalse(log.has('writer still busy'), log.lines)
+        self.assertEqual((m.n['committed'], m.n['dropped'], m.n['roots_wait_timeout']),
+                         (6, 0, 0), m.n)
+        self.assertEqual((m.n['roots_created'], m.n['roots_existed']), (1, 0))
+        self.assertSums(m)
+
+    @hang_limit(30)
+    def test_a_lost_roots_event_strands_no_writer(self):
+        # An event nobody will ever set (a lost carrier): every job stops
+        # waiting after roots_wait, is counted, one line says so, and then
+        # finds the cell's roots.json (made by another node) and commits.
+        store = self.store_on(TableFake(latency=0.002))
+        log = Log()
+        m = make_mirror(store, log, writers=2)
+        m.roots_wait = 0.3
+        jobs = synthetic_jobs(m, 4, carrier=False)
+        store.put_roots(CELL, jobs[0]['identity'], [jobs[0]['spec']])
+        m._roots_pending[KEY] = threading.Event()          # never set
+        t0 = time.perf_counter()
+        feed(m, jobs)
+        m.close(timeout=10)
+        self.assertLess(time.perf_counter() - t0, 5)
+        self.assertEqual((m.n['committed'], m.n['roots_wait_timeout']), (4, 4), m.n)
+        self.assertEqual(sum('goes on without it' in ln for ln in log.lines), 1, log.lines)
+        self.assertTrue(log.has('"roots_wait_timeout": 4'))
+        self.assertSums(m)
+
+    def test_roots_wait_is_tied_to_the_drain(self):
+        store = self.store_on(TableFake())
+        self.assertEqual(make_mirror(store, drain=1).roots_wait, piece_mirror.ROOTS_WAIT_MIN)
+        self.assertEqual(make_mirror(store).roots_wait, piece_mirror.DRAIN_SEC)
+        self.assertEqual(make_mirror(store, drain=600).roots_wait, 600)
+        self.assertEqual(make_mirror(store, drain=10 ** 6).roots_wait, piece_mirror.DRAIN_MAX)
+
+    @hang_limit(30)
+    def test_writers_waiting_at_the_gate_start_nothing_once_switched_off(self):
+        # 4 writers, the gate held at 1: the first commit fails and switches
+        # the mirror off while the other writers wait for the slot; none of
+        # them may start a write after that.
+        store = self.store_on(TableFake(latency=0.002))
+        timed = TimedStore(store, slow={'data': 0.05, 'commit': 0.05})
+        real = timed.commit_out
+        failed = []
+
+        def commit(cell, rec):
+            if not failed:
+                failed.append(rec['pid'])
+                with timed.lock:
+                    timed.events.append(('fail', 'commit', rec['pid'], None))
+                time.sleep(0.2)          # the other writers are at the gate by now
+                raise RuntimeError('DynamoDB said no')
+            return real(cell, rec)
+        timed.commit_out = commit
+        log = Log()
+        m = make_mirror(timed, log, writers=4)
+        m._gate.limit = m._gate.min_limit = 1
+        jobs = synthetic_jobs(m, 8)
+        feed(m, jobs)
+        m.close(timeout=20)
+        self.assertFalse(m.on)
+        at = timed.events.index(('fail', 'commit', failed[0], None))
+        late = [e for e in timed.events[at:] if e[0] == 'start' and e[1] in ('data', 'commit')]
+        self.assertEqual(late, [])
+        self.assertEqual(m.n['committed'], 0)
+        self.assertEqual(m.n['dropped'], 8)
+        self.assertSums(m)
+        self.assertEqual(sum('disabled' in ln for ln in log.lines), 1)
+
 
 # ---------------------------------------------------------------------------
 # Version 2 records: a finished piece's data files inside its out record

@@ -62,7 +62,12 @@ different pieces and independent, so several run at once.  What stays fixed:
   * per cell, roots.json is created (or checked) exactly once, before any
     piece of the cell commits: the job that carries the cell's first queue
     does it, under a per-cell lock, and the cell's other jobs wait for it
-    (before taking a writer slot, so the wait cannot deadlock);
+    (before taking a writer slot, so the wait cannot deadlock); each job
+    waits on the carrier that was pending when the job was queued, never on
+    a later one, and for at most roots_wait seconds (counted as
+    roots_wait_timeout and printed when it runs out);
+  * a writer that waited for a slot re-checks that the mirror is still on
+    before it starts the job (else the job is dropped);
   * per piece, a version 2 record is its only write; on the version 1 way
     its data files are written first, one after the other, and its commit
     record only after both succeeded (or were skipped for size);
@@ -133,7 +138,8 @@ write failed, or the end-of-run wait ran out; `fell_behind` counts the one
 job turned away by a full queue (it was never queued); `data_skipped` counts
 data files left out for size (their pieces are committed); `inline_too_big`
 counts finished pieces whose version 2 record did not fit, so they went the
-version 1 way.
+version 1 way; `roots_wait_timeout` counts jobs that stopped waiting for
+their cell's roots.json after roots_wait seconds.
 """
 import atexit, collections, gzip, hashlib, json, os, queue, sys, threading, time, uuid
 
@@ -151,6 +157,7 @@ WRITERS_ENV = ENV + '_WRITERS'   # whole number, 1..WRITERS_MAX
 WRITERS_MAX = 16
 HALVE_GAP = 1.0              # seconds: one burst of push-back halves the writers once
 GROW_WAIT = 5                # no growing back for this many HALVE_GAPs after a cut
+ROOTS_WAIT_MIN = 60          # seconds: the least a job waits for its cell's roots.json
 _STOP = object()             # put by close(): each writer exits when it reaches it
 
 
@@ -215,8 +222,10 @@ def writers_setting(env=None):
 
 
 def pool_size(writers):
-    """HTTP connections the store's client keeps open: each writer has at
-    most two calls in flight (its piece's two data files), plus room to spare."""
+    """HTTP connections the store's client keeps open.  A writer makes its
+    calls one after another, so it has at most one in flight (a version 2
+    piece is one call; a version 1 piece is three, in turn): twice the
+    writers plus two leaves room to spare, and never fewer than 10."""
     return max(10, 2 * writers + 2)
 
 
@@ -386,9 +395,13 @@ class PieceMirror:
                   'already_committed': 0, 'no_progress': 0, 'cells_skipped': 0, 'bytes': 0,
                   'queued': 0, 'dropped': 0, 'skipped': 0, 'fell_behind': 0,
                   'max_queue_depth': 0, 'jobs_done': 0, 'data_skipped': 0,
-                  'inline_too_big': 0,
+                  'inline_too_big': 0, 'roots_wait_timeout': 0,
                   'hook_sec': 0.0, 'mirror_sec': 0.0}
         self.drain = drain          # the normal end-of-run wait (seconds)
+        # Longest a job waits for its cell's roots.json to be settled by an
+        # earlier job: the end-of-run wait, but never under ROOTS_WAIT_MIN
+        # (a throttled roots.json write can take a while) nor over DRAIN_MAX.
+        self.roots_wait = min(max(float(drain), ROOTS_WAIT_MIN), DRAIN_MAX)
         self.stop_state = stop_state  # worker._STOP: 'sig' set on a stop signal, 'count' of them
         self._lock = threading.Lock()
         self._jobs = queue.Queue(maxsize=max_queue)
@@ -522,14 +535,27 @@ class PieceMirror:
         return True
 
     def _wait_for_roots(self, job):
-        """A writer, before taking a slot: a job of a cell whose first job (the
-        one carrying its first queue) has not yet settled roots.json waits
-        for it, so no piece of the cell can commit, or look for roots.json,
-        before it exists.  The first job is earlier in the queue and never
-        waits, so this cannot deadlock."""
-        ev = self._roots_pending.get(job['key'])
-        if ev is not None and job.get('roots_ready') is not ev:
-            ev.wait()
+        """A writer, before taking a slot: a job waits for the event that was
+        pending for its cell when the job was QUEUED (job['wait_for'], set by
+        _queue_job): the one of the last earlier job carrying the cell's
+        first queue, which settles roots.json.  So no piece of the cell can
+        commit, or look for roots.json, before it exists.  That job is
+        earlier in the queue, and it waits only on jobs earlier still, so
+        this cannot deadlock (a later carrier's event is never waited on by
+        an earlier job).
+
+        The wait is bounded (roots_wait seconds) so a lost event can never
+        strand a writer: when it runs out, the job is counted in
+        roots_wait_timeout, one line says so, and the job goes on; it then
+        finds roots.json or skips the cell (commit_out refuses a cell
+        without one), never guesses."""
+        ev = job.get('wait_for')
+        if ev is None or ev.wait(self.roots_wait):
+            return
+        if self._count('roots_wait_timeout') == 1:
+            self._say(f'piece mirror: {self._cell(job["key"])} piece {job["pid"]} waited '
+                      f'{self.roots_wait:g}s for its cell\'s roots.json to be settled and '
+                      'goes on without it (counted as roots_wait_timeout from now on)')
 
     def _run(self):
         """A writer thread.  Never prints, never raises (see the docstring)."""
@@ -556,6 +582,12 @@ class PieceMirror:
                     self._count('dropped')
                     continue
                 ticket = self._gate.acquire()
+                if not self.on or self._frozen:
+                    # Switched off (or the end-of-run wait ran out) while this
+                    # writer waited for a slot: start nothing new.
+                    self._gate.release(ticket)
+                    self._count('dropped')
+                    continue
                 t0 = time.perf_counter()
                 try:
                     self._write(job)
@@ -737,6 +769,9 @@ class PieceMirror:
         """Dispatch thread: put one job on the queue; the job carrying a
         cell's first queue gets the event its cell's later jobs wait for."""
         ready = None
+        # What this job waits for is fixed now, at queue time: the event of
+        # the last earlier carrier of the cell's first queue (or nothing).
+        job['wait_for'] = self._roots_pending.get(key)
         if job['first_queue'] is not None:
             # This job writes roots.json; the cell's later jobs wait for it
             # (registered before it is queued, so they always see it).
