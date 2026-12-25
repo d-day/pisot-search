@@ -196,8 +196,28 @@ Sizes come from `docs/SMOKE_TESTS.md` where it has them: about 150,000 nodes a s
 * **Reads and sends nothing:** it does no `fetch`, opens no socket and touches no browser storage.
 * **Same code as a real run:** the feeds go through `render()` like any other, so a change to a box shows up in the simulator too.
 
+## Intro page
+
+The intro (`docs/intro.html`) is a six-step visual tour for someone new to the project.\
+It explains the question, the grid, why a plain sweep is too expensive, the exclusions that cut it down, and where the search stands.\
+The header's `Intro ↗` link opens it.
+
+* **Steps:** `The question`, `The grid`, `The sweep`, `The wall`, `The exclusions` and `Where we are`.\
+  A step can be linked, such as `intro.html#4`.
+* **Grid:** drawn the way the exclusion explorer draws it, from the same data (`docs/exclusion_library.json`).\
+  Step 5 replays its timeline; step 6 adds the certified rows from `docs/certified_rows.json`, read when the page opens.
+* **Numbers:** the cost figures are read at build time from `ETA_ROWS`, `ROOT_CAP_KEEP`, `etaSpeed` and `etaBurn` in `docs/dashboard.html`.\
+  The first-design figure (`10²¹` nodes at `t = 17`) and its 25–30× growth come from `muse-resume/pipeline/README.md`.\
+  The degrees 16, 38, 72, 122 and 188 come from the table in `README.md`.
+* **Illustration:** step 3's green is not the real search state, and the page says so.\
+  Step 6 is the real one.
+* **Query:** `?end` jumps the sweep to its end, and `?k=7` starts the exclusion replay at step 7.
+* **Built by:** `python3 analysis/exclusion_library/build_library.py`, with the explorer.\
+  `--check` fails when a source changed and the page was not rebuilt.
+
 ## Checks
 
+* **Intro page:** `python3 analysis/test_exclusion_library.py` (class `IntroPage`).
 * **Simulator:** `python3 analysis/test_dashboard_sim.py` (also run by `make test-scripts`).\
   It checks the cells and feed keys against `watch_status.py`, draws all nine kinds of run with and without a failure through the real page, and checks that the switch starts off, greys the controls out and gives no feed until it is on.
 * **Safety rule:** `python3 analysis/test_dashboard_hidden.py` (also run by `make test-scripts`).

@@ -234,6 +234,7 @@ To add an entry:
 2. Run `python3 analysis/exclusion_library/build_library.py`.
 3. Run `python3 analysis/test_exclusion_library.py`.
 
+The same build also writes the visual introduction, `docs/intro.html` ([DASHBOARD.md](DASHBOARD.md), "Intro page").\
 The test fails if the page, the JSON or the dashboard's cap table drift apart.\
 To refresh the sweep squares after a branch moves or is re-cut, run `python3 analysis/exclusion_library/snapshot_sweeps.py`; it reads the shard files each branch has.
 

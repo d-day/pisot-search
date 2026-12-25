@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Build the exclusion library from the repository's own tables.
 
-    python3 analysis/exclusion_library/build_library.py           write the two files
+    python3 analysis/exclusion_library/build_library.py           write the three files
     python3 analysis/exclusion_library/build_library.py --check   exit 1 if they are stale
 
-Writes docs/exclusion_library.json (the data) and docs/exclusion_library.html (a page that
-carries the same data, so it opens from disk).  Standard library only.
+Writes docs/exclusion_library.json (the data), docs/exclusion_library.html (a page that
+carries the same data, so it opens from disk) and docs/intro.html (the visual introduction,
+which carries the same data plus the few numbers its story quotes; see story()).
+Standard library only.
 
 An exclusion is a statement that a block of the search holds no Pisot polynomial of trace -2,
 so the search need not look there.  The block here is a quadrant: one (t, case, delta, L), the
@@ -17,6 +19,9 @@ of the repository, never typed in here:
     81 certificates for t = 2..11        analysis/astra/caps_check_run.txt
     root-coordinate certificates         analysis/root_coordinate_cuts/certs/summary.json
     the sweep branches' target squares   analysis/exclusion_library/sweep_snapshot.json
+    the intro's cost figures             docs/dashboard.html (ETA_ROWS, ROOT_CAP_KEEP, etaSpeed, etaBurn)
+    the intro's first-design figure      muse-resume/pipeline/README.md (the pilot's extrapolation)
+    the intro's degrees 16, 38, 72 ...   README.md (the table of k and degree)
 
 The dates, people, pull requests and review states are the one thing that lives in entries.py,
 each with the commit or document that records it.
@@ -33,7 +38,9 @@ from entries import CUT_STATUS, CUTS, EVENTS, PROGRESS, PROGRESS_STATUS, STATUS 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT_JSON = os.path.join(REPO, 'docs', 'exclusion_library.json')
 OUT_HTML = os.path.join(REPO, 'docs', 'exclusion_library.html')
+OUT_INTRO = os.path.join(REPO, 'docs', 'intro.html')
 TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'template.html')
+INTRO_TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'intro_template.html')
 SNAPSHOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sweep_snapshot.json')
 D_MAX = 37                    # the search covers degrees up to 37; the known example has degree 38
 QUADS = ('A0', 'A1', 'B0', 'B1')
@@ -249,19 +256,80 @@ def render(library):
     return data + '\n', page.replace(marker, json.dumps(library, ensure_ascii=False).replace('</', '<\\/'))
 
 
+def _num(text):
+    return float(text)
+
+
+def story():
+    """The numbers the introduction quotes, read from the files that own them.
+
+    Nothing here is typed in: if one of those files changes shape, this raises and says which.
+    """
+    page = read('docs/dashboard.html')
+    # What the dashboard's Bench & ETA tab says each row costs today (nodes), after the root-bound caps.
+    keep_src = re.search(r'const ROOT_CAP_KEEP = \{(.*?)\};', page, re.S)
+    rows_src = re.search(r'const ETA_ROWS = \[(.*?)\n\];', page, re.S)
+    fleet_src = re.search(r'etaSpeed = ([\d.]+), etaBurn = ([\d.]+)', page)
+    if not (keep_src and rows_src and fleet_src):
+        raise SystemExit('dashboard.html no longer has ROOT_CAP_KEEP, ETA_ROWS and etaSpeed/etaBurn in the shape intro.html reads')
+    keep = {int(t): (_num(a), _num(b)) for t, a, b in re.findall(r'(\d+): \[([\d.]+), ([\d.]+)\]', keep_src.group(1))}
+    today = {}
+    for line in rows_src.group(1).splitlines():
+        m = re.match(r'\s*\{ t:(\d+), totalTasks:(\d+), nodes:\[(.*?)\],\s*verdict:', line)
+        if not m:
+            continue
+        t = int(m.group(1))
+        nums = [_num(x) for x in re.findall(r'\d+(?:\.\d+)?e\d+', m.group(3))]
+        if len(nums) != 2:
+            raise SystemExit(f'ETA_ROWS t={t}: expected two node counts, found {nums}')
+        k = keep.get(t, (1, 1)) if 'rootKept' in m.group(3) else (1, 1)
+        today[t] = [nums[0] * k[0], nums[1] * k[1]]
+    if sorted(today) != list(range(12, 18)):
+        raise SystemExit(f'ETA_ROWS no longer covers t = 12..17: {sorted(today)}')
+    # The pilot's own extrapolation, the earliest figure the repository has for the whole search.
+    pilot = read('muse-resume/pipeline/README.md')
+    m1 = re.search(r't=17 astronomically infeasible\s*\(~(\d+e\d+) nodes\)', pilot)
+    m2 = re.search(r'Growth ~(\d+)-(\d+)x nodes per t', pilot)
+    if not (m1 and m2):
+        raise SystemExit('muse-resume/pipeline/README.md lost the pilot extrapolation (1e21 nodes, 25-30x per t)')
+    degrees = [[int(k), int(d)] for k, d in re.findall(r'^\| (\d+) \| (\d+) \|$', read('README.md'), re.M)][:5]
+    if [d for _, d in degrees] != [16, 38, 72, 122, 188]:
+        raise SystemExit(f'README.md degree table changed: {degrees}')
+    return {
+        'degrees': degrees,
+        'd_max': D_MAX,
+        'speed_mnps': _num(fleet_src.group(1)),      # millions of nodes a second: the dashboard's default
+        'burn_usd_h': _num(fleet_src.group(2)),      # dollars an hour: the dashboard's default
+        'today': {str(t): v for t, v in sorted(today.items())},
+        'first_design': {'t17_nodes': _num(m1.group(1)), 'growth': [int(m2.group(1)), int(m2.group(2))]},
+    }
+
+
+def render_intro(library):
+    with open(INTRO_TEMPLATE, encoding='utf8') as f:
+        page = f.read()
+    for marker in ('/*__LIBRARY__*/null', '/*__STORY__*/null'):
+        if marker not in page:
+            raise SystemExit(f'intro_template.html lost its {marker} marker')
+    safe = lambda obj: json.dumps(obj, ensure_ascii=False).replace('</', '<\\/')
+    return page.replace('/*__LIBRARY__*/null', safe(library)).replace('/*__STORY__*/null', safe(story()))
+
+
 def main(argv):
-    as_json, as_html = render(build())
+    library = build()
+    as_json, as_html = render(library)
+    as_intro = render_intro(library)
     if '--check' in argv:
         def current(path):
             if not os.path.exists(path):
                 return None
             with open(path, encoding='utf8', newline='') as f:
                 return f.read().replace('\r\n', '\n')      # a Windows checkout may add CR
-        stale = [p for p, want in ((OUT_JSON, as_json), (OUT_HTML, as_html)) if current(p) != want]
+        stale = [p for p, want in ((OUT_JSON, as_json), (OUT_HTML, as_html), (OUT_INTRO, as_intro)) if current(p) != want]
         for p in stale:
             print('stale:', os.path.relpath(p, REPO))
         return 1 if stale else 0
-    for path, text in ((OUT_JSON, as_json), (OUT_HTML, as_html)):
+    for path, text in ((OUT_JSON, as_json), (OUT_HTML, as_html), (OUT_INTRO, as_intro)):
         with open(path, 'w', encoding='utf8', newline='\n') as f:
             f.write(text)
         print('wrote', os.path.relpath(path, REPO))

@@ -5,6 +5,8 @@
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import unittest
 
@@ -163,6 +165,66 @@ class ExclusionLibrary(unittest.TestCase):
         for stage, data in snap['stages'].items():
             self.assertRegex(data['tip'], r'^[0-9a-f]{40}$')
             self.assertTrue(data['files'], stage)
+
+
+class IntroPage(unittest.TestCase):
+    """docs/intro.html, the visual introduction the dashboard links to."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(REPO, 'docs', 'intro.html'), encoding='utf-8') as f:
+            cls.html = f.read()
+        cls.story = lib.story()
+
+    def test_the_dashboard_links_to_it_once(self):
+        with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
+            self.assertEqual(f.read().count('href="intro.html"'), 1)
+
+    def test_the_page_carries_the_library_and_the_story_it_was_built_from(self):
+        self.assertNotIn('/*__', self.html)
+        self.assertIn(json.dumps(self.story, ensure_ascii=False).replace('</', '<\\/'), self.html)
+        self.assertIn(json.dumps(lib.build()['timeline'], ensure_ascii=False), self.html)
+
+    def test_story_numbers_are_the_dashboards(self):
+        rows = self.story['today']
+        self.assertEqual(sorted(rows), ['12', '13', '14', '15', '16', '17'])
+        for t, (lo, hi) in rows.items():
+            self.assertLess(lo, hi, t)
+        # each row costs more than the one above it, as the page says
+        mids = [sum(rows[str(t)]) for t in range(12, 18)]
+        self.assertEqual(mids, sorted(mids))
+        self.assertEqual([d for _, d in self.story['degrees']], [16, 38, 72, 122, 188])
+        self.assertEqual(self.story['d_max'], lib.D_MAX)
+        self.assertGreater(self.story['speed_mnps'], 0)
+        self.assertGreater(self.story['burn_usd_h'], 0)
+
+    def test_the_root_caps_scale_the_t14_to_t17_rows(self):
+        """The dashboard multiplies those rows by ROOT_CAP_KEEP; the story must do the same."""
+        with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
+            page = f.read()
+        raw = {int(t): float(a) for t, a in re.findall(r'rootKept\((\d+), ([\d.]+e\d+), 0\)', page)}
+        keep = {int(t): float(a) for t, a, _ in re.findall(r'(\d+): \[([\d.]+), ([\d.]+)\]',
+                                                          re.search(r'const ROOT_CAP_KEEP = \{(.*?)\};', page, re.S).group(1))}
+        self.assertEqual(sorted(raw), [14, 15, 16, 17])
+        for t, nodes in raw.items():
+            self.assertAlmostEqual(self.story['today'][str(t)][0] / (nodes * keep[t]), 1.0, places=9)
+
+    def test_it_makes_no_requests_beyond_its_own_folder(self):
+        self.assertEqual(re.findall(r'fetch\(([^,)]*)', self.html), ["'certified_rows.json'"])
+        self.assertNotRegex(self.html, r'(src|href)="(?!#)(https?:)?//(?!github\.com/d-day/)')
+        self.assertNotIn('XMLHttpRequest', self.html)
+        self.assertNotIn('localStorage', self.html)
+
+    def test_it_keeps_the_claim_levels_the_readme_keeps(self):
+        for needle in ('not yet refereed', 'draft', 'conjecture', 'second reviewer', 'not a measurement', 'units'):
+            self.assertIn(needle, self.html)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_its_script_parses(self):
+        script = re.search(r'<script>([\s\S]*?)</script>', self.html).group(1)
+        r = subprocess.run(['node', '--input-type=commonjs', '-e', 'new Function(require("fs").readFileSync(0, "utf8"))'],
+                           input=script.encode(), capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stderr.decode()[-800:])
 
 
 if __name__ == '__main__':
