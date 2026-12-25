@@ -188,9 +188,59 @@ def test_states_and_refresh():
     print('[ok] not set up / stale / alert render as before; refresh refetches the feed')
 
 
+def test_a_pulse_does_not_hide_a_stuck_check_loop():
+    """With a relay the watchdog's stamp moves every second, so 'feed old' can no longer catch a hung loop.
+    The bar then goes by the watchdog's own last check: older than 5 check intervals is stale and says so."""
+    now_s = NOW // 1000
+    ok, stuck, nocheck = tr.render(
+        {'now': NOW, 'orch': _orch(age_s=1, watchdog={'state': 'running', 'last_check_ts': now_s - 100})},
+        {'now': NOW, 'orch': _orch(age_s=1, watchdog={'state': 'running', 'last_check_ts': now_s - 900})},
+        {'now': NOW, 'orch': _orch(age_s=1, watchdog={'state': 'running', 'last_check_ts': None})})
+    assert ok['orch']['cls'] == ['live'] and 'no check for' not in ok['orch']['html'], ok['orch']
+    assert stuck['orch']['cls'] == ['stale'], stuck['orch']
+    assert '>no check for 15.0m</span>' in stuck['orch']['html'], stuck['orch']
+    assert '<span class="dot stale"></span>' in stuck['orch']['html'], stuck['orch']['html']
+    assert nocheck['orch']['cls'] == ['live'], 'before the first round there is no last check to judge by'
+    print('[ok] a pulsing watchdog with a stuck check loop shows stale and says how long')
+
+
+def test_cpu_sparkline_stands_in_for_the_parked_words():
+    """Once the watchdog reports its machine's CPU the bar draws a small line instead of '3 parked'; the count
+    moves to the line's tooltip. Without CPU data (an older watchdog, or no /proc/stat) the words stay."""
+    hist = [2.0, 3.5, 2.5, 40.0, 12.0, 3.0] * 10
+    with_cpu = _orch(cpu_pct=3.0, cpu_hist=hist, cpu_hist_ms=NOW - 1000, cpu_step_sec=1.0)
+    plain, drawn, hidden_again = tr.render(
+        {'now': NOW, 'orch': _orch()},
+        {'now': NOW + 1000, 'orch': with_cpu},
+        {'now': NOW + 2000, 'orch': None})
+    assert plain['orch']['sparkHidden'] and plain['orch']['spark'] == '', plain['orch']['spark']
+    assert '>3 parked</span>' in plain['orch']['html'], 'no CPU data: the words stay'
+
+    assert not drawn['orch']['sparkHidden'], 'the line is shown'
+    svg = drawn['orch']['spark']
+    assert svg.startswith('<svg ') and svg.count('<polyline') == 1, svg
+    assert 'parked' not in drawn['orch']['html'], drawn['orch']['html']
+    assert '<b>2/6 up</b>' in drawn['orch']['html'], 'nodes up still leads the bar'
+    tip = svg.split('<title>')[1].split('</title>')[0]
+    assert 'Orchestrator CPU 3%' in tip and 'scale 0–40%' in tip, tip
+    assert '3 parked: gcs-cent1, aws-east1, oci-e5-ad1' in tip, 'what the bar no longer prints is in the tooltip: ' + tip
+    pts = svg.split('points="')[1].split('"')[0].split()
+    assert len(pts) == 60, len(pts)
+    xs = [float(p.split(',')[0]) for p in pts]
+    assert xs == sorted(xs) and xs[-1] <= 56.0 and xs[0] >= 0.0, xs[:3]
+    # the 40% reading is the top of the box, the 2% ones near the bottom
+    ys = {float(p.split(',')[1]) for p in pts}
+    assert min(ys) == 1.5 and max(ys) > 13.0, (min(ys), max(ys))
+
+    assert hidden_again['orch']['sparkHidden'], 'no feed: no line'
+    print('[ok] CPU sparkline replaces "N parked" when the watchdog reports CPU; the words stay without it')
+
+
 if __name__ == '__main__':
     test_expand_rows_come_from_the_feed_only()
     test_provider_switches_hide_rows()
     test_rows_show_what_the_node_is_doing()
     test_states_and_refresh()
+    test_a_pulse_does_not_hide_a_stuck_check_loop()
+    test_cpu_sparkline_stands_in_for_the_parked_words()
     print('all orchestrator bar checks passed')

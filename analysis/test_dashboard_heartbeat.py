@@ -22,8 +22,8 @@ const assert = require('assert');
 let NOW = 1_800_000_000_000;
 const realDate = Date;
 Date = class extends realDate { static now() { return NOW; } };
-const feedMs = d => d.updated_ms;
-const isLive = () => true;
+let feedMs = d => d.updated_ms;
+let isLive = () => true;
 let lastBeatTs = 0;
 const age = { textContent: '—' };
 const ring = { classList: { remove() {}, add() {} }, offsetWidth: 1 };
@@ -66,6 +66,62 @@ for (let i = 0; i < 31; i++) { NOW += 1000; tt += 1000; beatHeartbeat([publish(t
 NOW += 100; tickHeartbeatAge();
 assert.strictEqual(age.textContent, '0.3s', age.textContent);
 console.log('[ok] the skew is forgotten once the clock is right');
+
+// The orchestrator's file beats the heartbeat and its dot too (main's code: liveSecFor gives it 5 checks).
+// With every node stopped it is the only publisher. The relay pulse (every second, millisecond stamp) is laid
+// over the file like a node's, so the ring and the dot beat every second instead of once per round.
+const real = (() => {
+  const LIVE_SEC_FIXED = null, MISSED_PUBLISHES = 5, BEAT_MS = 900, dotBeats = {};
+  __LIVE__;
+  return { feedMs, isLive, withPulse, beatPhase, dotAttrs };
+})();
+isLive = real.isLive;   // the page's own liveness rules, from here on
+feedMs = real.feedMs;
+const { withPulse, beatPhase, dotAttrs } = real;
+
+beatHeartbeat.lags = []; lastBeatTs = 0;
+NOW = 1_800_000_300_000;
+const sec = () => Math.floor(NOW / 1000);
+const file = ago => ({ updated_ts: sec() - ago, check_interval_sec: 120, nodes: [{ name: 'aws-east2' }],
+                       watchdog: { state: 'running', last_check_ts: sec() - ago, started_ts: 1 } });
+assert.strictEqual(beatHeartbeat([file(10)]), true, 'a fresh orchestrator publish beats');
+assert.strictEqual(beatHeartbeat([file(10)]), false, 'the same publish does not beat twice');
+NOW += 120_000;
+assert.strictEqual(beatHeartbeat([file(0)]), true, 'the next check beats again');
+NOW += 1_000_000;
+assert.strictEqual(beatHeartbeat([file(700)]), false, 'a watchdog silent for 5 checks is stale: no beat');
+console.log('[ok] the orchestrator beats the heartbeat when no node publishes');
+
+// A newer node publish still sets the age; the orchestrator's older stamp does not pull it back.
+beatHeartbeat.lags = []; lastBeatTs = 0;
+NOW = 1_800_000_400_000;
+assert.strictEqual(beatHeartbeat([publish(NOW - 500), file(30)]), true);
+assert.strictEqual(age.textContent, '0.5s', age.textContent);
+console.log('[ok] a newer node publish still sets the age');
+
+// The relay pulse, merged over the file: the file keeps the node list, the pulse moves the stamp.
+beatHeartbeat.lags = []; lastBeatTs = 0;
+NOW = 1_800_000_500_000;
+const base = file(90);
+const pulseAt = t => ({ kind: 'pulse', updated_ts: Math.floor(t / 1000), updated_ms: t, publish_interval_sec: 1,
+                        watchdog: base.watchdog });
+let beats = 0, rings = 0;
+for (let i = 0; i < 5; i++) {
+  NOW += 1000;
+  const merged = withPulse(base, pulseAt(NOW - 100));
+  assert.deepStrictEqual(merged.nodes, base.nodes, 'the pulse keeps the file\'s node list');
+  assert.strictEqual(merged.check_interval_sec, 120);
+  if (beatHeartbeat([merged])) beats++;
+  const ph = beatPhase('orch', merged);                 // what the dot's markup is built from
+  if (ph != null && /beat/.test(dotAttrs('live', 'orch', merged))) rings++;
+}
+assert.strictEqual(beats, 5, 'the heartbeat beats on every pulse, not once per check: ' + beats);
+assert.strictEqual(rings, 5, 'the orchestrator dot pulses on every pulse: ' + rings);
+assert.strictEqual(age.textContent, '0.1s', age.textContent);
+// A relay pulse that stops: the file alone is back; its older stamp is not a new beat.
+NOW += 3000;
+assert.strictEqual(beatHeartbeat([withPulse(base, pulseAt(NOW - 3100))]), false);
+console.log('[ok] the relay pulse makes the ring and the orchestrator dot beat every second');
 """
 
 
@@ -76,7 +132,13 @@ def test_heartbeat_js():
     tick = re.search(r'^function tickHeartbeatAge\(.*?^\}\n', HTML, re.S | re.M)
     beat = re.search(r'^function beatHeartbeat\(.*?^\}\n', HTML, re.S | re.M)
     assert tick and beat, 'heartbeat functions not found in dashboard.html'
+    assert 'beatHeartbeat([...svcs, orch].filter(Boolean))' in HTML, 'renderAll must pass the orchestrator to the heartbeat'
+    assert "withPulse(lastFull.orch, pulseOf(feedIdOf(DEFAULT_ORCH)))" in HTML, 'render must lay the relay pulse over the orchestrator file'
+    assert 'local, orch]));' in HTML, 'the relay address may come from the orchestrator file'
+    live = ''.join(re.search(r'^function %s\(.*?^\}\n' % name, HTML, re.S | re.M).group(0)
+                   for name in ('liveSecFor', 'feedMs', 'liveUntilMs', 'isLive', 'withPulse', 'beatPhase', 'dotAttrs'))
     js = JS_TEST.replace('__BEAT__', tick.group(0) + beat.group(0))
+    js = js.replace('__LIVE__', live)
     with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as f:
         f.write(js)
         path = f.name

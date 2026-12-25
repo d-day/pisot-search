@@ -12,6 +12,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -209,6 +211,223 @@ class WatchdogTest(unittest.TestCase):
             self.assertNotIn(f"'{word}'", src)
             self.assertNotIn(f'ops(name, "{word}', src)
         self.assertNotIn("ops(name, 'node_stop", src)
+
+
+class FakeSender:
+    """Stands in for watch_status.PulseSender: keeps what was submitted."""
+    def __init__(self):
+        self.texts, self.sent, self.failures, self.closed = [], 0, 0, False
+        self.got = threading.Event()
+
+    def submit(self, text):
+        self.texts.append(text)
+        self.sent += 1
+        self.got.set()
+
+    def close(self):
+        self.closed = True
+
+
+class PulseTest(unittest.TestCase):
+    """The one-second pulse that makes the dashboard's orchestrator dot beat (cluster/relay)."""
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+        self.conf = {'ORCH_STATUS_S3_URI': 's3://bkt/status_orchestrator.json'}
+
+    def make(self, **conf):
+        return self.wd.Watchdog(dict(self.conf, **conf))
+
+    def test_off_by_default(self):
+        w = self.make()
+        self.assertFalse(w.start_pulse())
+        self.assertIsNone(w.pulse)
+        doc = w.status([])
+        self.assertNotIn('pulse', doc)
+        self.assertNotIn('pulse_url', doc)
+
+    def test_url_without_token_stays_off(self):
+        w = self.make(ORCH_PULSE_URL='https://relay.example/')
+        self.assertFalse(w.start_pulse())
+        self.assertIsNone(w.pulse)
+
+    def test_dry_run_never_pulses(self):
+        w = self.wd.Watchdog(dict(self.conf, ORCH_PULSE_URL='https://relay.example/', ORCH_PULSE_TOKEN='t'), dry_run=True)
+        self.assertFalse(w.start_pulse(sender=FakeSender()))
+
+    def test_payload_is_small_and_names_the_feed(self):
+        w = self.make()
+        w.pulse_feed, w.last_check_ts = 'status_orchestrator', 1_800_000_000
+        p = w.pulse_payload(now=1_800_000_123.456)
+        self.assertEqual((p['kind'], p['v'], p['feed']), ('pulse', 1, 'status_orchestrator'))
+        self.assertEqual((p['updated_ts'], p['updated_ms']), (1_800_000_123, 1_800_000_123_456))
+        self.assertEqual(p['publish_interval_sec'], 1.0)
+        self.assertEqual(p['watchdog'], {'state': 'running', 'last_check_ts': 1_800_000_000,
+                                         'started_ts': w.started_ts})
+        self.assertLess(len(json.dumps(p)), 400)
+
+    def test_pulses_flow_every_second_and_stop_cleanly(self):
+        w = self.make()
+        old, self.wd.PULSE_EVERY_SEC = self.wd.PULSE_EVERY_SEC, 0.05     # a fast clock, same code
+        try:
+            s = FakeSender()
+            self.assertTrue(w.start_pulse(sender=s))
+            deadline = time.time() + 5
+            while len(s.texts) < 3 and time.time() < deadline:
+                time.sleep(0.02)
+            w.stop_pulse()
+        finally:
+            self.wd.PULSE_EVERY_SEC = old
+        self.assertGreaterEqual(len(s.texts), 3)
+        self.assertTrue(s.closed)
+        stamps = [json.loads(t)['updated_ms'] for t in s.texts]
+        self.assertEqual(stamps, sorted(stamps))
+        self.assertEqual(json.loads(s.texts[0])['feed'], 'status_orchestrator')
+        n = len(s.texts)
+        time.sleep(0.2)
+        self.assertEqual(len(s.texts), n, 'no pulse after stop')
+
+    def test_status_advertises_the_relay_and_counters_when_on(self):
+        w = self.make()
+        s = FakeSender()
+        w.start_pulse(sender=s)
+        w.pulse_url = 'wss://relay.example/ws'
+        s.sent, s.failures = 7, 2
+        doc = w.status([])
+        w.stop_pulse()
+        self.assertEqual(doc['pulse_url'], 'wss://relay.example/ws')
+        self.assertEqual(doc['pulse'], {'feed': 'status_orchestrator', 'sent': 7, 'failures': 2})
+
+    def test_a_failing_sender_does_not_kill_the_loop(self):
+        w = self.make()
+        old, self.wd.PULSE_EVERY_SEC = self.wd.PULSE_EVERY_SEC, 0.05
+
+        class Bad(FakeSender):
+            def submit(self, text):
+                self.sent += 1
+                raise OSError('relay down')
+        try:
+            s = Bad()
+            w.start_pulse(sender=s)
+            deadline = time.time() + 5
+            while s.sent < 3 and time.time() < deadline:
+                time.sleep(0.02)
+            alive = w.pulse_thread.is_alive()
+            w.stop_pulse()
+        finally:
+            self.wd.PULSE_EVERY_SEC = old
+        self.assertGreaterEqual(s.sent, 3)
+        self.assertTrue(alive)
+
+    def test_real_sender_class_is_importable_and_feed_name_is_valid(self):
+        """The real PulseSender (standard library) loads from the pipeline folder, and the feed name
+        passes the relay's /^[A-Za-z0-9_.-]{1,64}$/."""
+        import re
+        sys.path.insert(0, self.wd.PIPELINE)
+        from watch_status import PulseSender
+        self.assertTrue(callable(PulseSender.viewer_url))
+        self.assertEqual(PulseSender.viewer_url('https://r.example/x'), 'wss://r.example/x/ws')
+        w = self.make(ORCH_STATUS_S3_URI='s3://bkt/odd name!.json')
+        w.start_pulse(sender=FakeSender())
+        w.stop_pulse()
+        self.assertTrue(re.match(r'^[A-Za-z0-9_.-]{1,64}$', w.pulse_feed), w.pulse_feed)
+
+
+class CpuTest(unittest.TestCase):
+    """This machine's CPU for the dashboard bar's sparkline: read from /proc/stat, sent in the pulse and the file."""
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+
+    def stat(self, text):
+        p = os.path.join(tempfile.mkdtemp(), 'stat')
+        with open(p, 'w') as f:
+            f.write(text)
+        self.addCleanup(shutil.rmtree, os.path.dirname(p), True)
+        return p
+
+    def test_reads_busy_and_total_from_proc_stat(self):
+        # user nice system idle iowait irq softirq steal, then guest (already counted in user, so ignored)
+        p = self.stat('cpu  100 10 50 800 40 0 0 0 99 0\ncpu0 1 1 1 1 1 0 0 0 0 0\n')
+        self.assertEqual(self.wd.read_cpu_times(p), (160, 1000))        # busy = total - idle - iowait
+
+    def test_no_proc_stat_or_garbage_is_none(self):
+        self.assertIsNone(self.wd.read_cpu_times(os.path.join(tempfile.gettempdir(), 'no-such-stat-file')))
+        self.assertIsNone(self.wd.read_cpu_times(self.stat('hello world\n')))
+        self.assertIsNone(self.wd.read_cpu_times(self.stat('cpu  a b c d e\n')))
+
+    def test_percent_between_readings(self):
+        self.assertEqual(self.wd.cpu_pct((10, 100), (30, 200)), 20.0)
+        self.assertEqual(self.wd.cpu_pct((10, 100), (110, 200)), 100.0)
+        self.assertIsNone(self.wd.cpu_pct(None, (1, 2)))
+        self.assertIsNone(self.wd.cpu_pct((5, 5), (5, 5)), 'no time passed: nothing to say')
+
+    def make(self, readings):
+        w = self.wd.Watchdog({'ORCH_STATUS_S3_URI': 's3://bkt/status_orchestrator.json'})
+        it = iter(readings)
+        w.cpu_reader = lambda: next(it)
+        return w
+
+    def test_first_reading_is_only_a_baseline(self):
+        w = self.make([(0, 0), (10, 100), (60, 200)])
+        self.assertIsNone(w.sample_cpu(now=1000.0))
+        self.assertEqual(w.cpu_fields(), {})
+        self.assertEqual(w.sample_cpu(now=1001.0), 10.0)
+        self.assertEqual(w.sample_cpu(now=1002.0), 50.0)
+        self.assertEqual(w.cpu_fields(), {'cpu_pct': 50.0})
+
+    def test_status_file_carries_two_minutes_and_the_pulse_only_the_latest(self):
+        w = self.make([(0, 0)] + [(5 * i, 100 * i) for i in range(1, 150)])
+        for i in range(150):
+            w.sample_cpu(now=1000.0 + i)
+        doc = w.status([])
+        self.assertEqual(len(doc['cpu_hist']), self.wd.CPU_KEEP)
+        self.assertEqual(doc['cpu_pct'], 5.0)
+        self.assertEqual(doc['cpu_hist_ms'], (1000 + 149) * 1000)    # the last of 150 samples, taken at now=1149
+        self.assertEqual(doc['cpu_step_sec'], 1.0)
+        w.pulse_feed = 'status_orchestrator'
+        p = w.pulse_payload(now=2000.0)
+        self.assertEqual(p['cpu_pct'], 5.0)
+        self.assertNotIn('cpu_hist', p)
+        self.assertLess(len(json.dumps(p)), 400)
+
+    def test_no_cpu_fields_where_there_is_no_proc_stat(self):
+        w = self.make([None, None])
+        self.assertIsNone(w.sample_cpu())
+        self.assertIsNone(w.sample_cpu())
+        doc = w.status([])
+        self.assertTrue(not any(k.startswith('cpu') for k in doc), doc)
+
+    def test_sampler_thread_runs_and_stops(self):
+        w = self.wd.Watchdog({})
+        n = {'i': 0}
+
+        def reader():
+            n['i'] += 1
+            return (n['i'], n['i'] * 10)
+        w.cpu_reader = reader
+        old, self.wd.CPU_SAMPLE_SEC = self.wd.CPU_SAMPLE_SEC, 0.02
+        try:
+            self.assertTrue(w.start_cpu())
+            deadline = time.time() + 5
+            while len(w.cpu_hist) < 3 and time.time() < deadline:
+                time.sleep(0.02)
+            w.stop_cpu()
+        finally:
+            self.wd.CPU_SAMPLE_SEC = old
+        self.assertGreaterEqual(len(w.cpu_hist), 3)
+        self.assertEqual(w.cpu_pct, 10.0)
+        seen = n['i']
+        time.sleep(0.1)
+        self.assertEqual(n['i'], seen, 'no reading after stop')
+
+    def test_sampler_stays_off_without_proc_stat(self):
+        w = self.wd.Watchdog({})
+        w.cpu_reader = lambda: None
+        self.assertFalse(w.start_cpu())
+        self.assertIsNone(w.cpu_thread)
 
 
 if __name__ == '__main__':

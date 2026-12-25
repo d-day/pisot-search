@@ -128,6 +128,7 @@ for (const step of steps) {
         k === 'NodesRow' ? el(p + k).innerHTML : el(p + k).textContent]).concat(
       [['idleShown', !el(p + 'Idle').classList.contains('hidden')], ['offline', el('card' + p[0].toUpperCase() + p.slice(1)).classList.contains('offline')]]))])),
     orch: { html: el('orchState').innerHTML, title: el('orchBar').title,
+      spark: el('orchSpark').innerHTML, sparkHidden: el('orchSpark').classList.contains('hidden'),
       cls: ['live', 'stale', 'alert'].filter(c => el('orchBar').classList.contains(c)),
       nodes: el('orchNodes').innerHTML, nodesShown: !el('orchNodes').classList.contains('hidden'),
       expandText: el('orchExpand').textContent, expandDisabled: !!el('orchExpand').disabled,
