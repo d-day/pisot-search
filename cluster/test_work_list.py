@@ -2049,5 +2049,93 @@ class StaleSamples(unittest.TestCase):
         self.assertEqual(len(f.updates), gets + 1)
 
 
+class SecondReview(unittest.TestCase):
+    """The independent review of 2026-12-25: holes that let a node with a bad clock
+    claim, a claim that landed late, and a repeated finish."""
+
+    def test_a_failed_refresh_does_not_let_the_next_claim_through(self):
+        w, f, clock = make(3)                                   # B, true time
+        ca = Clock(clock.t + 3600)                              # A: an hour fast
+        f.attach_clock(ca, 3600.0)
+        a = WorkList(w.store, LIST, 'n2/w1', clock=ca, mono=ca.mono)
+        self.assertEqual(a.check_clock()['status'], 'skewed')
+        a._verify()                                             # the manifest is read once and kept
+        clock.t += 301
+        ca.t += 301                                             # every sample is too old
+        f.get_fail_all = True                                   # the refresh read gets no answer
+        with self.assertRaises(S3Transient):
+            a.try_claim('i000')
+        f.get_fail_all = False
+        clock.t += 1
+        ca.t += 1                                               # a second later: inside the 5 s rate limit
+        updates = len(f.updates)
+        with self.assertRaises(wl.ClockSkew):                   # the retry must ask again, not be waved through
+            a.try_claim('i000')
+        self.assertEqual(len(f.updates), updates)
+        self.assertEqual(a.counters['claims_won'], 0)
+        lease = w.claim('i000')                                 # and B's own claim is untouched by all this
+        self.assertEqual(lease.attempt, 1)
+
+    def test_a_step_of_the_wall_clock_drops_the_old_samples(self):
+        w, f, clock = make(2)
+        f.attach_clock(clock, 0.0)
+        self.assertEqual(w.check_clock()['status'], 'ok')
+        clock.jump_wall(3600)                                   # NTP steps the clock an hour; monotonic does not move
+        f.theta = 3600.0                                        # the server did not move
+        self.assertEqual(w.skew_state()['status'], 'unknown')   # the old sample says nothing now
+        updates = len(f.updates)
+        with self.assertRaises(wl.ClockSkew):                   # try_claim asks again and refuses
+            w.try_claim('i000')
+        self.assertEqual(len(f.updates), updates)
+        self.assertEqual(w.counters['skew_stale'], 1)
+
+    def test_a_small_step_leaves_the_samples_alone(self):
+        w, f, clock = make(2)
+        f.attach_clock(clock, 0.0)
+        w.check_clock()
+        clock.jump_wall(1.0)                                    # inside SKEW_STEP_TOL_S
+        self.assertEqual(w.skew_state()['status'], 'ok')
+
+    def test_a_claim_whose_first_send_lands_late_is_still_ours(self):
+        w, f, clock = make(1)
+        f.update_script = ['timeout']                           # the first send gets no answer
+        seen = {}
+        orig = f.update_item
+
+        def spy(*a, **kw):
+            seen['kw'] = kw
+            return orig(*a, **kw)
+        f.update_item = spy
+        orig_row = w._get_lease_row
+        landed = []
+
+        def late(item_id):
+            r = orig_row(item_id)                               # the read-back finds nothing ...
+            if not landed:
+                landed.append(1)
+                orig(**seen['kw'])                              # ... and then the first send lands
+            return r
+        w._get_lease_row = late
+        lease, why = w.try_claim('i000')
+        self.assertIsNotNone(lease, why)                        # not "held" by ourselves
+        self.assertEqual((lease.attempt, why), (1, 'won'))
+        self.assertEqual(w.counters['claims_won'], 1)
+
+    def test_finish_called_again_after_it_landed_is_still_written(self):
+        w, f, clock = make(1)
+        lease = w.claim('i000')
+        self.assertEqual(w.finish(lease, {'x': 1}, complete=True), 'written')
+        clock.t += 5                                            # a new finish time, so the bytes differ
+        self.assertEqual(w.finish(lease, {'x': 1}, complete=True), 'written')
+        self.assertEqual(w.counters['finish_resent'], 1)
+        self.assertEqual(w.finish(lease, {'x': 2}, complete=True), 'exists')   # a different result is not ours
+        w2 = other(w, 'n2/w9')
+        self.assertEqual(w2.finish(wl.Lease(LIST, 'i000', 'n2/w9', 1, 'n', 0, 0, 0.0), {'x': 1}, complete=True),
+                         'exists')                              # nor another worker's
+        again = wl.Lease(LIST, 'i000', w.owner, 2, 'n', 0, 0, 0.0)           # nor a later attempt of the same worker
+        self.assertEqual(w.finish(again, {'x': 1}, complete=True), 'exists')
+
+
+
 if __name__ == '__main__':
     unittest.main()

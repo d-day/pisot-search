@@ -70,12 +70,13 @@ DEFAULT_SKEW_LIMIT_S = 30      # node clock may differ from the server's by this
 SKEW_WINDOW = 16               # recent clock samples kept
 SKEW_SAMPLE_TTL_S = 300        # a sample older than this (monotonic) is not used
 SKEW_REFRESH_MIN_S = 5         # a refresh that got no sample is not repeated sooner than this
+SKEW_STEP_TOL_S = 2.0          # wall minus monotonic may move this much before old samples are dropped
 _MAX_PASSES = 20               # rescans in one claim_next call
 _LOSSES_BEFORE_RESCAN = 3      # lost claims in a row before the scan is redone
 
 COUNTER_NAMES = ('claims_won', 'claims_lost', 'takeovers', 'healed',
                  'renewals', 'lost_leases', 'releases',
-                 'finish_written', 'finish_exists', 'finish_incomplete',
+                 'finish_written', 'finish_exists', 'finish_incomplete', 'finish_resent',
                  'seals', 'seal_failed', 'items_written', 'items_same',
                  'manifests_written', 'throttled',
                  'skew_refusals', 'skew_unknown', 'skew_stale', 'skew_bad_samples',
@@ -265,7 +266,7 @@ class WorkList:
         self.skew_limit_s = skew_limit_s
         self.date_parser = date_parser or parse_http_date
         self.results = results
-        self._samples = collections.deque(maxlen=SKEW_WINDOW)   # (mono, lo, hi)
+        self._samples = collections.deque(maxlen=SKEW_WINDOW)   # (mono, lo, hi, wall - mono)
         self._refresh_mono = None     # when the last stale-sample refresh was tried
         if not isinstance(store.ddb, _Tap):
             store.ddb = _Tap(store.ddb)
@@ -303,7 +304,8 @@ class WorkList:
             self._bump('skew_bad_samples')
             return
         with self._lock:
-            self._samples.append((self.mono(), sent - (d + 1), recv - d))
+            m = self.mono()
+            self._samples.append((m, sent - (d + 1), recv - d, self.clock() - m))
 
     def skew_state(self):
         """The node's clock against DynamoDB's, from the recent samples:
@@ -313,7 +315,9 @@ class WorkList:
         estimate_s +- bound_s, assuming the offset did not change over the
         samples used.  The newest sample is used, and older ones are folded in
         (their intervals intersected) as long as they agree with it.  Samples
-        older than SKEW_SAMPLE_TTL_S, or none at all, give 'unknown'.  Status
+        older than SKEW_SAMPLE_TTL_S, taken before a step of the wall clock
+        (wall minus monotonic moved by more than SKEW_STEP_TOL_S), or none at
+        all, give 'unknown'.  Status
         is 'skewed' only when |estimate_s| - bound_s is over the limit, so the
         measurement's own error never causes a refusal."""
         with self._lock:
@@ -323,7 +327,12 @@ class WorkList:
                'samples': len(samples), 'used': 0,
                'age_s': (now - samples[-1][0]) if samples else None,
                'limit_s': self.skew_limit_s}
-        fresh = [x for x in samples if now - x[0] <= SKEW_SAMPLE_TTL_S]
+        # A step of the wall clock (NTP, a resume from suspend) moves wall minus monotonic.
+        # A sample taken before it says nothing about the clock now: it is not used, so
+        # the state is 'unknown' and the guarded call asks again (see _fresh_state).
+        wm = self.clock() - now
+        fresh = [x[:3] for x in samples
+                 if now - x[0] <= SKEW_SAMPLE_TTL_S and abs(wm - x[3]) <= SKEW_STEP_TOL_S]
         if not fresh:
             return out
         _, lo, hi = fresh[-1]
@@ -393,7 +402,12 @@ class WorkList:
                 return st
             self._refresh_mono = now
         self._bump('skew_stale')
-        return self.check_clock()
+        try:
+            return self.check_clock()
+        except BaseException:
+            with self._lock:                 # the read got no answer: the next call must try again,
+                self._refresh_mono = last    # not be waved through as 'unknown' by the rate limit
+            raise
 
     def _guard(self, what, count_unknown=True):
         """Raise ClockSkew if the clock is off.  When only old samples exist,
@@ -510,6 +524,23 @@ class WorkList:
             if i + 1 < store.retries:
                 store._sleep(i)
         raise S3Transient(f'put {name}: gave up after {store.retries} tries')
+
+    def _is_our_record(self, lease, rec):
+        """True when the stored result is this worker's own, for this attempt, with
+        the same result, program and pointer: only `finished_ms` and `skew` differ,
+        as they do between two sends of one finish."""
+        have = self.store.get_bytes(self._name('done', lease.item_id))
+        if have is None:
+            return False
+        try:
+            old = json.loads(have)
+        except ValueError:
+            return False
+        if not isinstance(old, dict) or old.get('owner') != lease.owner or old.get('attempt') != lease.attempt:
+            return False
+        a = {k: v for k, v in old.items() if k not in ('finished_ms', 'skew')}
+        b = {k: v for k, v in rec.items() if k not in ('finished_ms', 'skew')}
+        return a == b
 
     @staticmethod
     def _lease_row(it):
@@ -665,13 +696,15 @@ class WorkList:
                                             ':cut': {'N': str(now - self.skew_ms)}},
               'ReturnValues': 'ALL_NEW'}
         attempt = None
+        maybe_landed = False                 # an earlier send in this call got no answer
         for _ in range(self.store.retries):
             st, r = self._ddb('update_item', False, **kw)
             if st == 'exists':
                 # botocore resends a call whose reply was lost; if the first send
-                # landed, the resend fails the condition against our own write.
-                # So after an SDK retry, look: is the lease ours (same nonce)?
-                if self._sdk_retried(r):
+                # landed, the resend fails the condition against our own write.  Our
+                # own retry after an 'unknown' answer can fail the same way, when the
+                # first send landed late.  So after either, look: is the lease ours?
+                if maybe_landed or self._sdk_retried(r):
                     row = self._get_lease_row(item_id)
                     if row and row['owner'] == self.owner and row['nonce'] == nonce:
                         attempt = row['attempt']
@@ -682,6 +715,7 @@ class WorkList:
                 attempt = _num((r.get('Attributes') or {}).get('a'))
                 break
             # 'unknown': the update may have landed and its reply been lost.
+            maybe_landed = True
             row = self._get_lease_row(item_id)
             if row and row['owner'] == self.owner and row['nonce'] == nonce:
                 attempt = row['attempt']
@@ -857,6 +891,9 @@ class WorkList:
         if pointer is not None:
             rec['pointer'] = pointer
         out = self._put_once(self._name('done', lease.item_id), _dumps(rec))
+        if out == 'exists' and self._is_our_record(lease, rec):
+            out = 'written'                  # an earlier finish of ours landed (its read-back failed)
+            self._bump('finish_resent')
         self._bump('finish_' + out)
         if pointer is not None:
             self._bump('pointer_written' if out == 'written' else 'pointer_orphaned')

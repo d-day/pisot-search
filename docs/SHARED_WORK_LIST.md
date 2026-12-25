@@ -312,6 +312,11 @@ It takes the same sample and returns the state when it is `ok`.\
 It raises `ClockSkew` when the state is `skewed`, and also when it is `unknown`.\
 The user decided on 2026-12-25 that the start fails closed (open question 11).
 
+A step of the wall clock (an NTP step, a resume from suspend) moves the wall clock against the monotonic one.
+A sample taken before a step of more than 2 seconds is not used, so the state is `unknown` and the next guarded call asks again.
+
+A refresh that gets no answer (a read that times out) is not counted as tried: the next call asks again at once, and is not waved through by the 5 second rate limit.
+
 Only the start is fail-closed: a node that has had samples and later gets none is still counted and allowed (`skew_unknown`), after the refresh described above.
 
 The counters are `skew_refusals`, `skew_stale`, `skew_unknown` and `skew_bad_samples`.
@@ -564,6 +569,7 @@ The average is small; the bursts are not.
 * **What a throttled `finish` does:** the store retries 5 times with jittered backoff, about 3 seconds in total, then `finish` raises `S3Transient`.\
   The library does not wait longer.\
   The runner must keep the result and call `finish` again for minutes (see "Runner requirements"), or the work is lost.
+  A second `finish` after the first one landed returns `written` and counts `finish_resent`: the stored record is compared with the new one without `finished_ms` and `skew`, and it must be this worker's, for this attempt, with the same result, program and pointer.
 * **Bigger results:** at 200 KB each, 96 results cost 19,200 write units, about 13 minutes of the whole table.
 
   Above 50 KB a pointer to S3 is used instead (see "Large results"; the limit is a decision, not a measured optimum).
