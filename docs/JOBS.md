@@ -129,6 +129,9 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_FOREIGN_WAIT` | `--watch-unit` | seconds to wait for it to start |
 | `PISOT_TEST_LEASE_TTL` | searches | seconds a claim lasts without a sign of life |
 | `PISOT_TEST_AWS_LIB` | searches | `1`: queue calls use the pinned library; `0`: the `aws` command |
+| `PISOT_TEST_PIECE_MIRROR` | searches | `dynamo`: copy every finished piece to the DynamoDB table; `0`: off |
+| `PISOT_TEST_PIECE_MIRROR_WRITERS` | searches | writer threads, 1 to 16 (default 4) |
+| `PISOT_TEST_PIECE_MIRROR_DRAIN_SEC` | searches | seconds the end of the run waits for the writers, 1 to 7200 (default 120) |
 | `PISOT_TEST_BB` | `--survivors` | `python` or `c` |
 | `PISOT_TEST_BB_THREADS` | `--survivors` | threads per survivor |
 | `PISOT_TEST_FIRST_HIT` | `--survivors` | `0` or `1` |

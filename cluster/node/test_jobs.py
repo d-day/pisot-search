@@ -1159,6 +1159,50 @@ class OneWay(unittest.TestCase):
             with self.subTest(name=name, value=value), self.assertRaises(J.BadJob):
                 J.check(job(settings={name: value}))
 
+    def test_the_piece_mirror_settings_allow_what_the_mirror_accepts(self):
+        """A job may carry exactly the values piece_mirror.py itself takes, no more and no fewer."""
+        import re
+        import sys
+        sys.path.insert(0, os.path.join(REPO, 'muse-resume', 'pipeline'))
+        try:
+            import piece_mirror as pm
+        except ImportError as e:        # piece_mirror needs mpmath, like the search
+            self.skipTest(f'needs the search libraries: {e}')
+        def mirror_takes(fn, env_name, value):
+            try:
+                fn({env_name: value})
+            except ValueError:
+                return False
+            return True
+        def job_takes(name, value):
+            return re.fullmatch(J.SETTINGS[name][0], value) is not None
+        junk = ['', ' ', 'x', '-1', '1.5', '01', '1 ', '+3', '1e2', '99999']
+        for v in [str(i) for i in range(0, 20)] + junk:
+            if v.strip() == '':
+                continue            # the mirror reads an empty value as "not set"; a job leaves it out
+            with self.subTest(setting='WRITERS', value=v):
+                if v.isascii() and v == v.strip() and not (len(v) > 1 and v[0] == '0'):
+                    self.assertEqual(job_takes(pm.WRITERS_ENV, v), mirror_takes(pm.writers_setting, pm.WRITERS_ENV, v))
+                else:
+                    self.assertFalse(job_takes(pm.WRITERS_ENV, v))
+        for v in [str(i) for i in list(range(0, 12)) + list(range(95, 105)) + list(range(995, 1005))
+                  + list(range(7190, 7210))] + junk:
+            if v.strip() == '':
+                continue
+            with self.subTest(setting='DRAIN_SEC', value=v):
+                if v.isascii() and v == v.strip() and not (len(v) > 1 and v[0] == '0'):
+                    self.assertEqual(job_takes(pm.DRAIN_ENV, v), mirror_takes(pm.drain_sec, pm.DRAIN_ENV, v))
+                else:
+                    self.assertFalse(job_takes(pm.DRAIN_ENV, v))
+        for v in ('dynamo', '0'):
+            self.assertTrue(job_takes(pm.ENV, v))
+            self.assertEqual(J.check(job(settings={pm.ENV: v}))['settings'], {pm.ENV: v})
+        for v in ('1', 'yes', 'DYNAMO', 'dynamo ', 'dynamo|0', ''):     # a leftover 1 is refused by the mirror too
+            with self.subTest(setting='MIRROR', value=v), self.assertRaises(J.BadJob):
+                J.check(job(settings={pm.ENV: v}))
+        with self.assertRaises(J.BadJob):       # it belongs to a search, not to a checker run
+            J.check(job(settings={pm.ENV: 'dynamo'}, survivors='a/s.jsonl', shared=False, t_min=None, t_max=None))
+
     def test_every_setting_test_sh_can_pass_has_a_place_in_a_job(self):
         """A new PISOT_TEST_ setting somewhere in the node's code must be given to jobs too."""
         import re
