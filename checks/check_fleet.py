@@ -10,7 +10,7 @@ What it compares (all offline; it never talks to a cloud):
   * each node's shape, place, disk, workers and modelled $/h against its example file
   * each node's dashboard tag and status feed against docs/dashboard.html
   * the Oracle small and big groups never exist at the same time
-  * the free Arm allowance is not oversubscribed
+  * the free Arm and micro allowances are not oversubscribed, and an unproven node says why
   * each node's disk (smallest, now, largest) and the list of frozen disks: snapshots and the like
     that bill while nothing runs. Only aliases are written here; the cloud ids live in a gitignored file
   * docs/FLEET.md is exactly what the JSON renders to
@@ -30,9 +30,9 @@ STALE_DAYS = 30
 
 STATES = {'running', 'stopped', 'held', 'terminated', 'absent', 'planned'}
 EXISTS = {'running', 'stopped', 'held'}          # the machine, or its share of the allowance, is in use
-GROUPS = {'gcp', 'aws', 'oracle-small', 'oracle-big', 'oracle-free', 'local'}
+GROUPS = {'gcp', 'aws', 'oracle-small', 'oracle-big', 'oracle-free', 'oracle-free-micro', 'local'}
 PLAN_KEY = {'gcp': 'gcp', 'aws': 'aws', 'oracle-small': 'oracle_small', 'oracle-big': 'oracle_big',
-            'oracle-free': 'oracle_free_a1', 'local': 'local'}
+            'oracle-free': 'oracle_free_a1', 'oracle-free-micro': 'oracle_free_micro', 'local': 'local'}
 REQUIRED = ('name', 'group', 'provider', 'status_feed', 'place', 'shape', 'state', 'state_note',
             'hourly_usd', 'hourly_basis')
 PROVIDERS = ('aws', 'gcp', 'oci', 'local')
@@ -273,6 +273,27 @@ def problems(fleet, clusters_dir=CLUSTERS, html=None, today=None, ids=False):
     if sum(n.get('memory_gb') or 0 for n in a1) > allow.get('a1_memory_gb', 0):
         err.append("the A1 nodes need more memory than the free allowance")
 
+    # 6b. The free x86 micro machines.
+    micro = [n for n in nodes if n.get('shape') == 'VM.Standard.E2.1.Micro' and n.get('state') in EXISTS | {'planned'}]
+    if len(micro) > allow.get('micro_count', 0):
+        err.append("more free micro nodes than the free allowance (VM.Standard.E2.1.Micro)")
+
+    # 6c. A node marked unproven must say what has not been seen.
+    for n in nodes:
+        if n.get('proven') is False and not n.get('proven_note'):
+            err.append(f"node {n['name']}: `proven` is false but there is no `proven_note` saying what is missing")
+
+    # 6d. The standing preference must be written down.
+    pref = fleet.get('preference', {})
+    order = pref.get('order', [])
+    if [o.get('cloud') for o in order] != ['oracle', 'google', 'aws']:
+        err.append("preference.order must list oracle, google, aws in that order, each with a `why`")
+    for o in order:
+        if not o.get('why'):
+            err.append(f"preference.order: `{o.get('cloud')}` has no `why`")
+    if not pref.get('other_credits'):
+        err.append("preference.other_credits is missing")
+
     # 7. Disk sizes and the frozen disks.
     e, w = disk_problems(fleet, read_ids() if ids is False else ids, today)
     err += e
@@ -312,7 +333,8 @@ def cols():
     return [('Node', lambda n: f"`{n['name']}`"), ('Shape', lambda n: f"`{n['shape']}`"),
             ('Place', lambda n: n['place']), ('Size', size),
             ('Dashboard', lambda n: f"`{n['dashboard_tag']}`" if n.get('dashboard_tag') else 'none'),
-            ('Cost', lambda n: money(n['hourly_usd'])), ('State', lambda n: n['state'])]
+            ('Cost', lambda n: money(n['hourly_usd'])),
+            ('State', lambda n: n['state'] + (' (unproven)' if n.get('proven') is False else ''))]
 
 
 CLOUD = {'aws': 'AWS', 'gcp': 'Google', 'oci': 'Oracle', 'local': 'Laptop'}
@@ -384,6 +406,17 @@ def render(fleet):
            'It is the one place that says how many nodes each cloud has.\n',
            f"Last looked at the clouds: `{fleet['verified_on']}`.\n"
            'The state column is what a person saw on that day, not a live feed.\n',
+           '## Which cloud first\n',
+           'We prefer to use the clouds in this order.\n\n'
+           + '\n'.join(f"{i}. **{o['cloud'].capitalize() if o['cloud'] != 'aws' else 'AWS'}.** {o['why']}" for i, o in enumerate(fleet['preference']['order'], 1)) + '\n'
+           '* **Other credits:** ' + fleet['preference']['other_credits'] + '\n',
+           '## The Oracle rule\n',
+           'You can have **either** the Oracle small group **or** the Oracle big node, **but not both**.\n\n'
+           '* **Small group:** ' + ', '.join(f"`{n['name']}`" for n in g('oracle-small')) + f" ({len(g('oracle-small'))} nodes).\n"
+           '* **Big node:** ' + ', '.join(f"`{n['name']}`" for n in g('oracle-big')) + f" ({len(g('oracle-big'))} node).\n"
+           '* **Why:** ' + ora['why_exclusive'] + '\n'
+           '* **Free nodes:** outside this rule, but each still has to fit inside the trial credit cap.\n'
+           '* **Enforced:** `make check` fails if a node of the inactive group exists.\n',
            '## The plan\n',
            'These counts are what the fleet is meant to be.\n'
            '`make check` fails if the nodes below, the cluster files or the dashboard disagree with them.\n',
@@ -391,21 +424,25 @@ def render(fleet):
                   ('Oracle, small group', plan['oracle_small'], '`oracle-small`'),
                   ('Oracle, big group', plan['oracle_big'], '`oracle-big`'),
                   ('Oracle, Always Free Arm', plan['oracle_free_a1'], '`oracle-free`'),
+                  ('Oracle, Always Free x86 micro', plan['oracle_free_micro'], '`oracle-free-micro`'),
                   ('Local', plan['local'], '`local`')],
                  [('Group', lambda r: r[0]), ('Nodes', lambda r: r[1]), ('Name in `fleet.json`', lambda r: r[2])]),
            f"Active Oracle group: `{ora['active_group']}`.\n"]
     sections = [('Google', 'gcp'), ('AWS', 'aws'), ('Oracle small group', 'oracle-small'),
-                ('Oracle big group', 'oracle-big'), ('Oracle Always Free Arm', 'oracle-free'), ('Local', 'local')]
-    intro = {'oracle-small': 'The small group and the big group are mutually exclusive.\n'
-                             + ora['why_exclusive'] + '\n',
-             'oracle-big': 'One node, as much compute as the allowance fits. It cannot exist while the small group does.\n',
+                ('Oracle big group', 'oracle-big'), ('Oracle Always Free Arm', 'oracle-free'),
+                ('Oracle Always Free x86 micro', 'oracle-free-micro'), ('Local', 'local')]
+    intro = {'oracle-small': 'Either this group or the big node, never both (see "The Oracle rule" above).\n',
+             'oracle-big': 'Either this node or the small group, never both (see "The Oracle rule" above). One node, as much compute as the allowance fits.\n',
              'oracle-free': 'Always Free allowance: ' + f"{ora['free_allowance']['a1_ocpus']} OCPU and "
                             f"{ora['free_allowance']['a1_memory_gb']} GB of A1 in total.\n"
-                            + ora['free_allowance']['source'] + '\n'}
+                            + ora['free_allowance']['source'] + '\n',
+             'oracle-free-micro': 'Oracle lets a tenancy keep up to ' + f"{ora['free_allowance']['micro_count']} free x86 micro machines "
+                                  '(about 1/8 of a core and 1 GB each). Too small to run the search; useful as a monitor or spare.\n'}
     for title, grp in sections:
         out += [f'## {title}\n', intro.get(grp, ''), table(g(grp), cols())]
         for n in g(grp):
-            out.append(f"* **`{n['name']}`:** {n['state_note']}" + (f" {n['notes']}" if n.get('notes') else '')
+            out.append(f"* **`{n['name']}`:** {n['state_note']}" + (f" Unproven: {n['proven_note']}" if n.get('proven_note') else '')
+                       + (f" {n['notes']}" if n.get('notes') else '')
                        + (f" {n['dashboard_note']}" if n.get('dashboard_note') else '') + '\n')
         out.append('')
     out += disk_sections(fleet)
