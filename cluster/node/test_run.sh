@@ -368,7 +368,8 @@ grep -qx '8' "$STUB_ARGS_LOG" && fail "PISOT_TEST_WINDOW must not change proof w
 # 12. Up marker: with a status bucket, one tiny object per boot tells the laptop (ops/start.sh,
 #     START_WAIT=node) that this boot is up. Written in the background; PISOT_UP_MARKER=0 turns it off.
 printf '#!/bin/sh\necho "$*" >> "$STUB_ARGS_LOG.aws"\ncat >> "$STUB_ARGS_LOG.awsbody"\n' > "$TMP/bin/aws"; chmod +x "$TMP/bin/aws"
-mkdir -p "$TMP/home"   # run.sh puts $HOME/.local/bin first on PATH: keep the real aws out of the test
+mkdir -p "$TMP/home/.local/bin"   # run.sh puts $HOME/.local/bin and /usr/local/bin first on PATH; a real aws
+cp "$TMP/bin/aws" "$TMP/home/.local/bin/aws"   # there (GitHub runners) must not beat the stub
 wait_up() { local i; for i in 1 2 3 4 5 6 7 8 9 10; do [ -s "$TMP/data/up_marked" ] && return 0; sleep 0.3; done; return 1; }
 up_clean() { rm -f "$STUB_ARGS_LOG.aws" "$STUB_ARGS_LOG.awsbody" "$TMP/data/up_marked"; }
 up_clean; run_node HOME="$TMP/home" PISOT_POST=off | grep -q 'exit=0' || fail "no status bucket: node did not finish"
