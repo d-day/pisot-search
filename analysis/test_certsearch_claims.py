@@ -444,7 +444,8 @@ class Merge(Fixture):
         self.assertEqual([o['file'] for o in rep['merge']['overridden']], [name])
         self.assertNotEqual(rep['merge']['overridden'][0]['kept'], rep['merge']['overridden'][0]['left_out'])
         self.assertEqual(rep['merge']['files'], 2 * len(self.classes))
-        self.assertIn('NOTE: FIRST SOURCE WINS: 1 files had a copy of another content in a later source', text)
+        self.assertIn('NOTE: FIRST SOURCE WINS: 1 files of a later source were left out', text)
+        self.assertIn('merge.overridden', text)
         self.assertIn(name, text)
 
     def test_first_wins_follows_the_order_of_the_sources(self):
@@ -481,6 +482,32 @@ class Merge(Fixture):
         self.assertEqual(sorted(o['file'] for o in stats['overridden']), [stem + '.jsonl', stem + '.res.json'])
         self.assertTrue(all(o['kept'] == 'a' and o['left_out'] == 'b' for o in stats['overridden']))
         self.assertEqual(json.load(open(os.path.join(flats[T], stem + '.res.json'))), dict(n=1))
+
+    def test_first_wins_a_gz_certificate_file_of_the_first_source_owns_the_stem(self):
+        a = os.path.join(self.tmp.name, 'ga')
+        b = os.path.join(self.tmp.name, 'gb')
+        stem = 'root_t15_A0_L2_m0_c00_9_12'
+        put(os.path.join(a, stem + '.res.json'), dict(n=1))
+        put(os.path.join(a, stem + '.jsonl.gz'), 'gz-a')
+        put(os.path.join(b, stem + '.res.json'), dict(n=1))
+        put(os.path.join(b, stem + '.jsonl'), '{"x": 1}\n')
+        flats, stats = claims.merge([('a', a), ('b', b)], os.path.join(self.tmp.name, 'flat'), [T], first_wins=True)
+        self.assertEqual(sorted(os.listdir(flats[T])), [stem + '.jsonl.gz', stem + '.res.json'])
+        self.assertEqual([o['file'] for o in stats['overridden']], [stem + '.jsonl'])
+
+    def test_first_wins_files_of_other_names_of_a_later_source_are_still_merged(self):
+        """Ownership is per name, not per cell: a retry file only a later source holds is taken (and the clash is only listed for the root file)."""
+        a = os.path.join(self.tmp.name, 'ra')
+        b = os.path.join(self.tmp.name, 'rb')
+        root = 'root_t15_A0_L2_m0_c00_9_12.res.json'
+        fb = 'fb_t15_A0_L2_m0_c00_10_w.res.json'
+        put(os.path.join(a, root), dict(n=1))
+        put(os.path.join(b, root), dict(n=2))
+        put(os.path.join(b, fb), dict(n=3))
+        flats, stats = claims.merge([('a', a), ('b', b)], os.path.join(self.tmp.name, 'flat'), [T], first_wins=True)
+        self.assertEqual(sorted(os.listdir(flats[T])), sorted([root, fb]))
+        self.assertEqual([o['file'] for o in stats['overridden']], [root])
+        self.assertEqual(json.load(open(os.path.join(flats[T], root))), dict(n=1))
 
     def test_the_same_file_in_two_sources_is_taken_once(self):
         a, _ = self.source('a')

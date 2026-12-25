@@ -4,7 +4,7 @@ against the certificates.  One program job on one node (docs/JOBS.md, "Program j
 
   python3 claims.py OUT --source ID[:PATH] [--source ...] --t T [--t T ...] [--level2]
                         [--engine rust|python] [--check BIN] [--check-sha256 HEX]
-                        [--sample N] [--seed S] [--only CASE[:L[:MASK]]]
+                        [--first-wins] [--sample N] [--seed S] [--only CASE[:L[:MASK]]]
                         [--shard FILE ...] [--windows FILE] [--data DIR] [--s3-base s3://BUCKET/queue/test-runs]
                         [--workers N] [--aws PATH] [--feed DIR]
 
@@ -22,7 +22,9 @@ that any branch is closed.  This program does the rest, in this order (each step
             fin/results) is counted through a view of the files the merge takes.
   merge     one flat folder per t, DATA/flat/t<T>/, of symbolic links (hard links where links cannot be made; never
             copies) to every root_/fb_/l2_ result and certificate file of every source.  Two files of one name with
-            different content stop the run.  Files of other names (claims, tables, logs) are not taken.
+            different content stop the run, unless --first-wins: then the first source that holds a result file or its
+            certificate file owns that name and later copies are left out (listed in the report).  Files of other names
+            (claims, tables, logs) are not taken.
   clean     clean_partial.py on each flat folder (removes the links of cut-off certificate files, never their targets),
             then every certificate file must end with a full line.
   inspect   every result file read: one with an `err` stops the run; a result file that says it wrote certificates and
@@ -851,9 +853,10 @@ def run(a, out):
     step_line('merge', True, '%d files linked into %s (%d found twice with the same content, %d of another t, %d other files not taken)' % (
         stats['files'], ', '.join(flats.values()), stats['duplicates'], stats['other_t'], stats['skipped']))
     if stats['overridden']:
-        report['notes'].append('FIRST SOURCE WINS: %d files had a copy of another content in a later source; the first source\'s copy was used and '
-                               'the other was left out (%s)' % (len(stats['overridden']), '; '.join(
-                                   '%(file)s: kept %(kept)s, left out %(left_out)s' % o for o in stats['overridden'][:5])))
+        report['notes'].append('FIRST SOURCE WINS: %d files of a later source were left out, because their name belongs to an earlier source and the '
+                               'copy differs there or is missing (first %d: %s); the full list is merge.overridden in claims_report.json' % (
+                                   len(stats['overridden']), min(5, len(stats['overridden'])), '; '.join(
+                                       '%(file)s: kept %(kept)s, left out %(left_out)s' % o for o in stats['overridden'][:5])))
     feed.end('merge')
 
     feed.begin('clean')

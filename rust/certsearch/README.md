@@ -676,7 +676,8 @@ Named lines in the report, to look at whatever the verdict:
 
 - `WATCH`: t=14 A0 L=7 A_1=46, which stage 1a excluded with one certificate per class in 0.0 s.
 - `FIRST SOURCE WINS`: with `--first-wins`, files whose copy in a later source had other content and was left out.\
-  The claims then rest on the first source's copy only, which may exclude less than the other copy.
+  Only the clashing names take the first source's copy; files of other names from later sources are still merged, so a claim can rest on files of both sources (the checker checks each claim against all certificates of its cell).
+  The first source's copy may exclude less than the one left out.
 - `THIN EXCLUSIONS`: root jobs with at most one certificate per excluded A_1.
 - `CLAIM WITHOUT CERTIFICATE FILE`: a claimed A_1 whose excluding result files wrote no certificate.\
   The checker covers it only if its patterns are empty.
