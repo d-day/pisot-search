@@ -251,6 +251,28 @@ def test_cpu_sparkline_stands_in_for_the_parked_words():
     print('[ok] CPU sparkline replaces "N parked" when the watchdog reports CPU; the words stay without it')
 
 
+def test_the_cpu_line_holds_still_under_the_mouse_so_its_tooltip_can_be_read():
+    """The line gets a new point every second and drawing it replaces the <svg> that holds the tooltip, which makes
+    the tooltip blink out. While a mouse is over the line it keeps its drawing, and it catches up on leave. A touch
+    does not hold it (a tap fires the enter event but no leave until the next tap)."""
+    hist = [2.0, 3.5, 2.5, 40.0, 12.0, 3.0] * 10
+    a = _orch(cpu_pct=3.0, cpu_hist=hist, cpu_hist_ms=NOW - 1000, cpu_step_sec=1.0)
+    b = _orch(cpu_pct=55.0, cpu_hist=hist + [55.0], cpu_hist_ms=NOW, cpu_step_sec=1.0)
+    drawn, held, caught_up, later, touch_a, touch_b = tr.render(
+        {'now': NOW, 'orch': a, 'sparkEvent': 'pointerenter'},
+        {'now': NOW + 1000, 'orch': b},
+        {'now': NOW + 1000, 'orch': b, 'sparkEvent': 'pointerleave'},
+        {'now': NOW + 2000, 'orch': b},
+        {'now': NOW, 'orch': a, 'sparkEvent': 'pointerenter', 'pointerType': 'touch'},
+        {'now': NOW + 1000, 'orch': b})
+    first, second = drawn['orch']['spark'], later['orch']['spark']
+    assert first and second and first != second, 'a new point changes the drawing'
+    assert held['orch']['spark'] == first, 'under the mouse the drawing (and its tooltip) is not replaced'
+    assert caught_up['orch']['spark'] == second, 'on leave it catches up at once'
+    assert touch_b['orch']['spark'] == second, 'a touch does not hold the line'
+    print('[ok] the CPU line stays as drawn while the mouse is over it, so its tooltip does not blink; it catches up on leave')
+
+
 if __name__ == '__main__':
     test_expand_rows_come_from_the_feed_only()
     test_provider_switches_hide_rows()
@@ -259,4 +281,5 @@ if __name__ == '__main__':
     test_the_heartbeat_sits_in_the_bar_and_nodes_is_its_one_button()
     test_a_pulse_does_not_hide_a_stuck_check_loop()
     test_cpu_sparkline_stands_in_for_the_parked_words()
+    test_the_cpu_line_holds_still_under_the_mouse_so_its_tooltip_can_be_read()
     print('all orchestrator bar checks passed')
