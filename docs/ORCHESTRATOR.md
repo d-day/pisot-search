@@ -141,9 +141,64 @@ Each cloud gets its own identity, and none of the laptop's keys.
 * **Nodes:** each node's own S3 key needs `s3:PutObject` on `parked/*` as well as on its status file, so it can park itself.\
   Without it, the watchdog still reads "finished" or "budget" from the feed.
 
+## Keep-alive for the free micro
+
+Oracle may stop a free machine that stays idle for 7 days ([ORACLE.md](ORACLE.md#always-free)).\
+`cluster/orchestrator/keepalive.py` checks that the micro is not idle, and queues a small verification job only if it is.\
+It is off by default, and queues nothing without `--submit`.
+
+```
+python3 cluster/orchestrator/keepalive.py measure         # read-only: the numbers
+python3 cluster/orchestrator/keepalive.py plan            # what it would queue, if anything
+python3 cluster/orchestrator/keepalive.py run --submit    # queue it
+```
+
+* **The rule:** it comes from `oracle.free_allowance.idle_rule` in `docs/fleet.json` (20%, 95th percentile, 7 days), which `docs/ORACLE.md` repeats.\
+  A test fails if the two disagree.
+* **The load it asks for:** the 95th percentile reaches 20% only if more than 5% of the minutes are at or over 20%.\
+  It asks for twice that over the last 24 hours, read from Oracle's CPU metric for the machine.
+* **What it queues:** a checker run on known survivors ([TEST_RUNS.md](TEST_RUNS.md)), through the normal jobs queue ([JOBS.md](JOBS.md)).\
+  It goes to one node at the lowest priority and counts toward nothing.\
+  `KEEPALIVE_PER_CELL` sets how long it runs, and `KEEPALIVE_MIN_GAP_H` spaces the jobs.
+* **Who queues jobs on the micro:** only the keep-alive.\
+  Drew will never queue a job there by hand, so every job the micro takes is a `keepalive-*` job pinned with `--node oci-free-micro`.\
+  `pisot-node` stays enabled on it, because that service is what takes jobs; it is held, so it does no search work.
+* **Measured on 2026-12-25:** the orchestrator alone gave 60% of the minutes at or over 20%, so it queues nothing.\
+  How long the checker takes on the micro is not measured.\
+  My estimate is about 40 seconds per survivor, and up to 14 survivors with `KEEPALIVE_PER_CELL=1`.
+* **Too little data:** a machine younger than the window has too few minutes to judge, so it decides nothing and exits 5.\
+  That is normal on the first day.
+* **Memory:** the micro has 1 GB, and the orchestrator and node agent already peaked at 724 MB.\
+  The checker's memory use there is unmeasured and could hurt the watchdog.\
+  The first run needs a proposal and a look at the numbers ([AGENTS.md](../AGENTS.md), testing on the dashboard).
+* **Before it can run on the micro** each of these needs your approval:
+  1. A policy that lets the orchestrator's group read metrics in the node compartment.
+  2. Access to the jobs queue for whoever runs it; the orchestrator's AWS user has none.
+  3. The micro taking jobs (`PISOT_JOBS` in its `node.env`), changed only while the node is drained.\
+     Whether a job-taking node would also pick up jobs that name no node is not checked; look at `job_loop.py` first.
+  4. A timer that runs `run --submit` now and then.
+
+## Daily billed cost sync (optional)
+
+`setup.sh` also installs `pisot-billed-sync.service` and `pisot-billed-sync.timer` to run [billed_sync.sh](../cluster/ops/billed_sync.sh) once a day at 12:00 UTC ([BILLED_COST.md](BILLED_COST.md)).\
+The timer runs as a separate oneshot job with `Nice=10` so it never blocks `watchdog.py`.\
+It stays disabled until `~/.config/pisot/billed.env` exists without `CHANGE-ME`.
+
+Before enabling it on the orchestrator, grant these extra read/publish permissions:
+
+* **AWS:** add `ce:GetCostAndUsage` (resource `*`) and `s3:PutObject` on `arn:aws:s3:::BUCKET/status_billed.json`.\
+  `s3:GetObject` on `status_*.json` is already covered.
+* **Oracle:** add `Allow dynamic-group pisot-orchestrator to read usage-reports in tenancy`, and set `OCI_AUTH=instance_principal` in `billed.env`.\
+  (`usage-data` is rejected by Oracle IAM with `"No permissions found"`.)\
+  `cost.py sync` forwards `OCI_AUTH` (or `--oci-auth`) to `oci --auth`.
+* **Google:** ensure the orchestrator's GCP identity has `roles/bigquery.jobUser` on the project and `roles/bigquery.dataViewer` (or dataset `READER`) on the billing export dataset.\
+  If the orchestrator authenticates via Workload Identity Federation (`gcp-wif.env`), add a drop-in `/etc/systemd/system/pisot-billed-sync.service.d/gcp-keyless.conf` with `EnvironmentFile=/home/ubuntu/.config/pisot/gcp-wif.env` (matching `pisot-orchestrator.service`).
+* **Cutover:** disable the laptop's scheduled task (`Pisot billed sync`) once the timer publishes cleanly so Cost Explorer is only called once a day.
+
 ## Tests
 
 Its rules can be tested without any cloud account.
 
 `python3 -m unittest cluster.orchestrator.test_watchdog -v` runs every rule against stub aws, gcloud and oci programs.\
+`python3 -m unittest cluster.orchestrator.test_keepalive -v` checks the keep-alive's arithmetic and what it queues, with `oci` and `job.py` replaced.\
 `bash cluster/ops/test_ops.sh` covers parking in `stop.sh`, `start.sh` and `teardown.sh`.

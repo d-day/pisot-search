@@ -6,7 +6,9 @@ This page lists every machine the search can use, and which ones can exist toget
 It is the one place that says how many nodes each cloud has.
 
 Last looked at the clouds: `2026-12-25`.
-The state column is what a person saw on that day, not a live feed.
+The state column says whether a machine exists, not whether it is running.
+Running or stopped changes by the hour, so it is not recorded here.
+The dashboard's orchestrator bar shows it, and `python3 checks/check_fleet.py --refresh` prints how the clouds differ from this page.
 
 ## Which cloud first
 
@@ -49,9 +51,9 @@ Active Oracle group: `small`.
 
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
-| `gcs-cent1` | `c4-highcpu-32` | us-central1-a | 32 vCPU | `GCP` | $0.45/h | stopped |
+| `gcs-cent1` | `c4-highcpu-32` | us-central1-a | 32 vCPU | `GCP` | $0.45/h | exists |
 
-* **`gcs-cent1`:** Google reports this as TERMINATED, which is its word for stopped. The machine and its disk still exist. Has no S3 access yet, so it takes a fixed slice (PISOT_SHARD) instead of the shared queue.
+* **`gcs-cent1`:** The machine and its disk exist whether or not it is running. Google calls a stopped machine TERMINATED. Reaches S3: its cluster file sets PISOT_JOBS, the work queue and the status feed, and the job list shows it reporting and taking certsearch-stage2b-3 (read 2026-12-25). Whether its credentials work from the node was not tested. The file holds PISOT_HOLD=1. The example file gcp-central.env.example still says it has no S3 access.
 
 
 ## AWS
@@ -59,15 +61,15 @@ Active Oracle group: `small`.
 
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
-| `aws-east1` | `c7i.8xlarge` | us-east-1 | 32 vCPU | `AWS-E1` | $0.63/h | running |
-| `aws-east2` | `c7i.8xlarge` | us-east-2 | 32 vCPU | `AWS-E2` | $0.39/h | stopped |
-| `aws-west2` | `c7i.8xlarge` | us-west-2 | 32 vCPU | `AWS-W2` | $0.52/h | stopped |
+| `aws-east1` | `c7i.8xlarge` | us-east-1 | 32 vCPU | `AWS-E1` | $0.63/h | exists |
+| `aws-east2` | `c7i.8xlarge` | us-east-2 | 32 vCPU | `AWS-E2` | $0.39/h | exists |
+| `aws-west2` | `c7i.8xlarge` | us-west-2 | 32 vCPU | `AWS-W2` | $0.52/h | exists |
 
-* **`aws-east1`:** Running when read at 07:26 UTC on 2026-12-25 (launched 07:10 UTC); it was stopped earlier that day. Not started by the orchestrator or by this session. A Spot instance.
+* **`aws-east1`:** A Spot instance. The machine and its disk exist whether or not it is running.
 
-* **`aws-east2`:** A Spot instance that exists and is stopped.
+* **`aws-east2`:** A Spot instance. The machine and its disk exist whether or not it is running.
 
-* **`aws-west2`:** A Spot instance that exists and is stopped.
+* **`aws-west2`:** A Spot instance. The machine and its disk exist whether or not it is running.
 
 
 ## Oracle small group
@@ -76,13 +78,13 @@ Either this group or the big node, never both (see "The Oracle rule" above).
 
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
-| `oci-e5-ad1` | `VM.Standard.E5.Flex` | us-ashburn-1, availability domain 1 | 4 OCPU, 8 vCPU, 8 GB | `ORA-E5` | $0.136/h | stopped |
-| `oci-e3-ad2` | `VM.Standard.E3.Flex` | us-ashburn-1, availability domain 2 | 5 OCPU, 10 vCPU, 10 GB | `ORA-E3` | $0.14/h | stopped |
-| `oci-s3-ad1` | `VM.Standard3.Flex` | us-ashburn-1, availability domain 1 | 3 OCPU, 6 vCPU, 6 GB | `ORA-S3` | $0.129/h | stopped |
+| `oci-e5-ad1` | `VM.Standard.E5.Flex` | us-ashburn-1, availability domain 1 | 4 OCPU, 8 vCPU, 8 GB | `ORA-E5` | $0.136/h | exists |
+| `oci-e3-ad2` | `VM.Standard.E3.Flex` | us-ashburn-1, availability domain 2 | 5 OCPU, 10 vCPU, 10 GB | `ORA-E3` | $0.14/h | exists |
+| `oci-s3-ad1` | `VM.Standard3.Flex` | us-ashburn-1, availability domain 1 | 3 OCPU, 6 vCPU, 6 GB | `ORA-S3` | $0.129/h | exists |
 
 * **`oci-e5-ad1`:** A stopped node still holds its share of the trial credit. Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held.
 
-* **`oci-e3-ad2`:** Stopped and parked on 2026-12-25 (the orchestrator leaves it off until start.sh). A stopped node still holds its share of the trial credit and bills until deleted. The third node of the small group, made by cluster/ops/oci_burst.sh with BURST_ADS="2". Availability domain 1 had no E3 capacity on 2026-12-24 or 2026-12-25. 5 OCPU is the most that fits under the trial cap.
+* **`oci-e3-ad2`:** A stopped node still holds its share of the trial credit and bills until deleted. The third node of the small group, made by cluster/ops/oci_burst.sh with BURST_ADS="2". Availability domain 1 had no E3 capacity on 2026-12-24 or 2026-12-25. 5 OCPU is the most that fits under the trial cap.
 
 * **`oci-s3-ad1`:** A stopped node still holds its share of the trial credit. Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held.
 
@@ -116,9 +118,9 @@ Oracle lets a tenancy keep up to 2 free x86 micro machines (about 1/8 of a core 
 
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
-| `oci-free-micro` | `VM.Standard.E2.1.Micro` | us-ashburn-1, availability domain 2 | 1 OCPU, 2 vCPU, 1 GB | none | $0 | held |
+| `oci-free-micro` | `VM.Standard.E2.1.Micro` | us-ashburn-1, availability domain 2 | 1 OCPU, 2 vCPU, 1 GB | none | $0 | exists |
 
-* **`oci-free-micro`:** Created 2026-12-25 and running, held: no search runs on it. Booted, reachable over SSH, agent active at repo 4e333c7. Its power-on self-test (fast, t=8..9) passed in 1082 s, about 18 minutes, and its status feed object exists. Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Orchestrator test, 2026-12-25: cluster/orchestrator/setup.sh installed the gcloud and oci CLIs (aws was already there, version 1), and watchdog.py --once --dry-run ran in 0.24 s using 21 MB. Memory peaked at 724 of 952 MB with the node agent running and no swap. No cloud credentials were given, so it never read real node states. The orchestrator service is installed but disabled. First-boot updates held the package lock for over 40 minutes, so installs on this machine are slow. Orchestrator live since 2026-12-25 07:27 UTC: the pisot-orchestrator service runs in watch-only mode every 120 s (a round takes about 65 s on this machine) and publishes status_orchestrator.json. It reads AWS (IAM user pisot-orchestrator) and Oracle (instance principal, dynamic group pisot-orchestrator) correctly. The start permissions exist but every node is listed as `:watch`, so it starts nothing. Google is not watched: the project blocks service-account key creation, so gcs-cent1 cannot be read from here. Not on the dashboard: status_oci_free_micro.json is published but is not listed in DEFAULT_ORA_LIST in docs/dashboard.html.
+* **`oci-free-micro`:** Created 2026-12-25. Held: no search runs on it. Its power-on self-test (fast, t=8..9) passed in 1082 s, about 18 minutes, and its status feed object exists. Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Orchestrator test, 2026-12-25: cluster/orchestrator/setup.sh installed the gcloud and oci CLIs (aws was already there, version 1), and watchdog.py --once --dry-run ran in 0.24 s using 21 MB. Memory peaked at 724 of 952 MB with the node agent running and no swap. No cloud credentials were given, so it never read real node states. The orchestrator service is installed but disabled. First-boot updates held the package lock for over 40 minutes, so installs on this machine are slow. Orchestrator live since 2026-12-25 07:27 UTC: the pisot-orchestrator service runs in watch-only mode every 120 s (a round takes about 65 s on this machine) and publishes status_orchestrator.json. It reads AWS (IAM user pisot-orchestrator) and Oracle (instance principal, dynamic group pisot-orchestrator) correctly. The start permissions exist but every node is listed as `:watch`, so it starts nothing. Google is not watched: the project blocks service-account key creation, so gcs-cent1 cannot be read from here. CPU measured through Oracle on 2026-12-25 (steady state, 40 minutes): median 28%, 95th percentile 99%, 60% of minutes at or over 20%, so the orchestrator alone keeps it above Oracle's idle line. cluster/orchestrator/keepalive.py (off by default) measures this and would queue a small checker job only if it fell short. Not on the dashboard: status_oci_free_micro.json is published but is not listed in DEFAULT_ORA_LIST in docs/dashboard.html.
 
 
 ## Local
@@ -126,7 +128,7 @@ Oracle lets a tenancy keep up to 2 free x86 micro machines (about 1/8 of a core 
 
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
-| `local-pc` | `local` | the laptop, under WSL | 2 workers | `LOCAL` | $0 | stopped |
+| `local-pc` | `local` | the laptop, under WSL | 2 workers | `LOCAL` | $0 | exists |
 
 * **`local-pc`:** Off most of the time. The dashboard shows it only while a run is going.
 
@@ -143,7 +145,7 @@ Largest is the most one disk of ours could be, given what the account allows tod
 | Node | Now | Smallest | Largest | Billed while the node is off |
 |---|---|---|---|---|
 | `gcs-cent1` | 100 | 10 | 4,096 | yes |
-| `aws-east1` | 100 | 8 | 16,384 | no |
+| `aws-east1` | 100 | 8 | 16,384 | yes |
 | `aws-east2` | 100 | 8 | 16,384 | yes |
 | `aws-west2` | 100 | 8 | 16,384 | yes |
 | `oci-e5-ad1` | 50 | 50 | 30,720 | yes |
@@ -173,9 +175,9 @@ A snapshot is billed on the data it holds, so its size here is an upper bound.
 
 Last listed from the clouds: `2026-12-25`.
 
-| Cloud | Frozen disks | Their size (GB) | Stopped nodes | Their disks (GB) |
+| Cloud | Frozen disks | Their size (GB) | Nodes that exist | Their disks (GB) |
 |---|---|---|---|---|
-| AWS | 7 | 350 | 2 | 200 |
+| AWS | 7 | 350 | 3 | 300 |
 | Google | 1 | 30 | 1 | 100 |
 | Oracle | 0 | 0 | 4 | 200 |
 
@@ -224,4 +226,4 @@ Then run `python3 checks/check_fleet.py --write` and commit `docs/FLEET.md`.
 * **Disk sizes:** each node's disk is between its smallest and largest, and a largest that differs from the provider's has a reason.
 * **Frozen disks:** each has an alias, size, date, source node and a keep-until; the file holds no cloud id (the secret scan rules apply to it).
 * **Private ids:** on the laptop, which has `docs/disk_ids.local.json`, every frozen disk must have an id there, and an id with no entry here is a warning. Elsewhere this is skipped.
-* **Not checked:** the live clouds. This file is only as new as `verified_on`; it warns after 30 days.
+* **Not checked:** the live clouds. This file is only as new as `verified_on`; it warns after 30 days. `--refresh` reads the clouds and prints the differences, and changes nothing.

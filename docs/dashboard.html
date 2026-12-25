@@ -52,6 +52,11 @@
   .dot.live { background: var(--green); box-shadow: 0 0 8px var(--green); }
   .dot.stale { background: var(--amber); }
   .dot.err { background: var(--red); }
+  /* A live dot pulses like the heartbeat ring each time its own feed publishes (beatPhase in the script).
+     --beat-delay carries on an animation that a redraw restarted part-way through. */
+  .dot.live.beat:after { content: ''; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid var(--green);
+    pointer-events: none; animation: pingRing .9s ease-out var(--beat-delay, 0s) both; }
+  #orchState .dot { position: relative; }
 
   .kpis {
     display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 12px;
@@ -116,10 +121,7 @@
   .top-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%}
   .orch-bar{flex:1 1 260px;min-width:0;padding:5px 8px 5px 10px;margin-bottom:0;border-radius:10px;border-left:3px solid #64748b;font-size:0.74rem;color:var(--muted);font-variant-numeric:tabular-nums}
   .orch-bar .orch-row{gap:4px 8px}
-  .orch-bar .dot{display:inline-block;vertical-align:middle;position:relative}
-  /* The orchestrator's dot gives the heartbeat's ping when the watchdog publishes a new status. */
-  .orch-bar .dot.beat:after{content:'';position:absolute;inset:-2px;border-radius:50%;border:2px solid var(--green);animation:pingRing .9s ease-out}
-  @media(prefers-reduced-motion:reduce){.orch-bar .dot.beat:after{animation:none}}
+  .orch-bar .dot{display:inline-block;vertical-align:middle}
   .orch-bar.live{border-left-color:var(--green)}.orch-bar.stale{border-left-color:var(--amber)}.orch-bar.alert{border-left-color:var(--red)}
   .orch-bar b{color:var(--text);font-weight:600}.orch-bar .orch-tag{font-weight:700;letter-spacing:.05em;color:var(--text);font-size:0.68rem}
   .orch-bar .orch-hold{color:var(--amber)}.orch-bar .orch-alert{color:var(--red)}
@@ -416,7 +418,7 @@
   .ping-ring.beat{opacity:1}
   .ping-ring.beat:after{content:'';position:absolute;inset:-2px;border-radius:50%;border:2px solid #2ee6a8;animation:pingRing .9s ease-out}
   @keyframes pingRing{0%{transform:scale(.6);opacity:1}100%{transform:scale(1.9);opacity:0}}
-  @media(prefers-reduced-motion:reduce){.work-fill{transition:none}.ping-ring.beat:after{animation:none}}
+  @media(prefers-reduced-motion:reduce){.work-fill{transition:none}.ping-ring.beat:after,.dot.live.beat:after{animation:none}}
 </style>
 </head>
 <body>
@@ -784,7 +786,7 @@ const COST_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'cost_su
 const BILLED_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_billed.json');
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
 
-// Provider on/off switches. Default: all on except the two Oracle boxes (below). The off set persists in
+// Provider on/off switches. Default: all on except the Oracle box the fleet list does not configure (below). The off set persists in
 // localStorage; ?disable=ora,aws (aliases: oracle/oci, google, amazon,
 // pc) replaces it for this visit without persisting. A switch only changes
 // what is shown: a switched-off provider loses its card and status pill and
@@ -812,12 +814,25 @@ if (params.get('disable') != null) {
     JSON.parse(localStorage.getItem('pisotDisabledProviders') || '[]').join(',')); }
   catch (e) { disabledProviders = new Set(); }
 }
-// The Oracle boxes start off on every visit: the trial allowance fits one group at a time (docs/ORACLE.md)
-// and usually neither runs. A box switches itself on, without a banner, once one of its nodes runs
-// (unhideRunningProviders), and stays on for the visit. Switching one on by hand also keeps it on.
+// The trial allowance fits one Oracle group at a time (docs/ORACLE.md), and docs/fleet.json says which one is
+// configured (oracle.active_group: small is ORA-SMALL, big is ORA-BIG). That box starts on, the other starts off.
+// Until the file has been read, or when it cannot be (no network, no active group), both start off.
+// A box also switches itself on, without a banner, once one of its nodes runs (unhideRunningProviders), and stays on
+// for the visit. Switching one on by hand also keeps it on, and a box you switched off by hand stays off.
 // This default is never written down: only the user's own switch changes are.
 const DEFAULT_OFF = ['ora', 'orb'];
 const configOff = new Set(DEFAULT_OFF);   // providers off by default and not yet switched on this visit
+let fleetOracle = null;   // 'ora' or 'orb': the box docs/fleet.json says is configured, once that file has been read
+// doc: docs/fleet.json. Switches the configured Oracle box on; the next render draws it. If the configured group
+// changes during a visit, the new box comes on and the old one stays as it is until the page is reloaded.
+function applyConfiguredOracle(doc) {
+  const group = doc && doc.oracle ? doc.oracle.active_group : null;
+  const key = group === 'small' ? 'ora' : group === 'big' ? 'orb' : null;
+  if (!key || key === fleetOracle) return false;
+  fleetOracle = key;
+  configOff.delete(key);
+  return true;
+}
 // Providers the user switched off by hand this visit. Only these get the red banner when the page has to
 // switch them back on because they run; a provider that was off from the start comes back quietly.
 const userHid = new Set();
@@ -1059,6 +1074,9 @@ const LIVE_SEC_FIXED = params.get('liveSec') != null
 const MISSED_PUBLISHES = 5;
 function liveSecFor(d) {
   if (LIVE_SEC_FIXED != null) return LIVE_SEC_FIXED;
+  // The orchestrator's file has no publish cadence, only how often its watchdog checks (the bar's own rule).
+  if (d && d.publish_interval_sec == null && d.check_interval_sec != null)
+    return MISSED_PUBLISHES * Math.max(30, Number(d.check_interval_sec) || 120);
   if (!d || d.publish_interval_sec == null) return 150;
   const cadence = Math.max(Number(d.publish_interval_sec) || 0,
                            Number(d.publish_period_sec) || 0);
@@ -1081,6 +1099,25 @@ function liveUntilMs(d) {
 }
 function isLive(d) {
   return !!d && Date.now() <= liveUntilMs(d);
+}
+// How far into its pulse a dot is: milliseconds since this feed's newest publish was first seen, while the
+// pulse still shows, else null (feed not live, or the pulse is over). Each key is one feed. The page redraws
+// about once a second, so a pulse can span redraws: callers pass the phase on as a negative animation delay.
+const BEAT_MS = 900;
+const dotBeats = {};
+function beatPhase(key, d) {
+  if (!isLive(d)) return null;
+  const ms = feedMs(d);
+  if (!ms) return null;
+  const s = dotBeats[key] || (dotBeats[key] = { ms: 0, at: 0 });
+  if (ms > s.ms) { s.ms = ms; s.at = Date.now(); }
+  const ago = Date.now() - s.at;
+  return ago < BEAT_MS ? ago : null;
+}
+// The classes and style for a dot in markup written as a string (the dot's own colour class is passed in).
+function dotAttrs(cls, key, d) {
+  const ph = cls === 'live' ? beatPhase(key, d) : null;
+  return ph == null ? `class="dot ${cls}"` : `class="dot ${cls} beat" style="--beat-delay:-${ph}ms"`;
 }
 // The local feed while a run is going on that PC, else null: not when it is off,
 // and not once its test run was stopped or its finished row has been cleared.
@@ -1182,6 +1219,7 @@ function runningText(svc, d) {
 function nodePill(svc, name, d, node = '') {
   const live = isLive(d);
   const cls = live ? 'live' : '';
+  const ph = live ? beatPhase(node || svc + name, d) : null;
   const cpu = (live && d.cpu_pct != null) ? ` ${d.cpu_pct.toFixed(0)}%` : '';
   const vc = d ? `${d.vcpus || '?'}c` : 'off';
   const pct = cpu ? Math.max(0, Math.min(100, d.cpu_pct)).toFixed(0) : 0;
@@ -1189,7 +1227,7 @@ function nodePill(svc, name, d, node = '') {
   const fill = `background-image:linear-gradient(90deg,rgba(${rgb},0.38) ${pct}%,transparent ${pct}%);`;
   const age = feedAgeSec(d) != null ? Math.round(feedAgeSec(d)) : null;
   const tip = `${name}: ${live ? 'live' : d ? 'stale' : 'offline'}${age != null ? ` · feed ${age}s old` : ''}${cpu ? ` · CPU${cpu}` : ''}`;
-  return `<span class="pill ${svc}"${node ? ` data-node="${node}"` : ''} title="${tip}" style="padding:2px 7px;font-size:0.68rem;${fill}"><span class="dot ${cls}" style="width:6px;height:6px;"></span>${name} ${vc}${cpu}</span>`;
+  return `<span class="pill ${svc}"${node ? ` data-node="${node}"` : ''} title="${tip}" style="padding:2px 7px;font-size:0.68rem;${fill}"><span class="dot ${cls}${ph == null ? '' : ' beat'}" style="width:6px;height:6px;position:relative;${ph == null ? '' : `--beat-delay:-${ph}ms;`}"></span>${name} ${vc}${cpu}</span>`;
 }
 
 // A stopped node's feed keeps its last history forever. Once it is no longer
@@ -1351,6 +1389,12 @@ function renderServiceCard(prefix, d) {
   const live = isLive(d);
   card.classList.toggle('offline', !live);
   dot.className = 'dot ' + (live ? 'live' : 'stale');
+  const ph = live ? beatPhase(p, d) : null;
+  if (ph != null) {  // restart the pulse at the phase it has reached, as a new element would
+    void dot.offsetWidth;
+    dot.classList.add('beat');
+    dot.style.setProperty('--beat-delay', `-${ph}ms`);
+  }
   stEl.textContent = live ? `${label}: LIVE · ${ageSec}s` : `${label}: STALE · ${fmtDur(ageSec)}`;
   document.getElementById('pill' + prefix).title =
     `${label}: ${live ? 'live' : 'stale'} · feed ${fmtDur(ageSec)} old · ${runningText(p, d)}`;
@@ -1534,14 +1578,6 @@ function tickHeartbeatAge() {
     ? `${Math.max(0, (Date.now() - lastBeatTs - skew) / 1000).toFixed(1)}s`
     : '—';
 }
-// The orchestrator's status file is a publish like a node's, only slower (every check_interval_sec). Given
-// its cadence it is live for 5 missed checks, the same window the orchestrator bar calls fresh, so a fleet
-// with every node stopped still beats whenever the watchdog publishes. A pulse (every second, from the relay)
-// carries updated_ms; the file alone has only whole seconds, every check.
-function orchAsFeed(o) {
-  return o && o.updated_ts
-    ? { updated_ts: o.updated_ts, updated_ms: o.updated_ms, publish_interval_sec: Number(o.check_interval_sec) || 120 } : null;
-}
 function beatHeartbeat(svcs) {
   // Millisecond publish time when the feed has it: at a 1s cadence two
   // publishes can share an updated_ts second.
@@ -1663,10 +1699,18 @@ function programStagesHtml(s, n, box) {
   const clock = v => { v = stageNum(v); return v >= 3600 ? `${Math.floor(v / 3600)} h ${Math.floor(v % 3600 / 60)} min`
     : v >= 60 ? `${Math.floor(v / 60)} min ${v % 60} s` : `${v} s`; };
   const now = String(s.now || '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 40);
-  const ended = ['passed', 'FAILED', 'stopped'].includes(s.result);
-  // Before the end this is a status, not a verdict.
-  const verdict = s.result === 'passed' ? ['passed', 'all steps passed', '']
+  const ended = ['passed', 'FAILED', 'stopped', 'INCOMPLETE'].includes(s.result);
+  // Before the end this is a status, not a verdict. A sweep (rust/certsearch/sweep.py) also ends INCOMPLETE (cells not
+  // searched) and says whether its exact re-check ran.
+  const rc = String(s.recheck || '');
+  const recheck = rc.startsWith('not asked') ? ' · no exact re-check ran' : rc.startsWith('not run') ? ' · exact re-check not run'
+    : rc === 'FAILED' ? ' · exact re-check FAILED' : '';
+  // A sweep cell with jobs that decided nothing (node limit, retry error) still passes; the box says how many there are.
+  const und = Array.isArray(s.undecided) ? s.undecided.length : 0;
+  const undNote = und ? ` · ${n(und)} with undecided jobs` : '';
+  const verdict = s.result === 'passed' ? ['passed', 'all steps passed' + recheck + undNote, und ? 'hot' : '']
     : s.result === 'FAILED' ? ['FAILED', 'see the report', 'bad']
+    : s.result === 'INCOMPLETE' ? ['incomplete', 'cells not searched; see the report', 'bad']
     : s.result === 'stopped' ? ['stopped', 'resumes where it was', 'hot']
     : s.result === 'building' ? ['building', 'before the first step', '']
     : ['running', `${n(s.cells_done)}/${n(s.cells)} cells done`, ''];
@@ -1676,6 +1720,7 @@ function programStagesHtml(s, n, box) {
     box('Step now', now || '–', now ? `for ${stageNum(s.now_sec) ? clock(s.now_sec) : 'under a second'}` : 'between steps',
       now.length > 16 ? 'long' : ''),
     box('Elapsed', clock(s.sec), ended ? 'in all' : stageNum(s.eta_sec) ? `about ${clock(s.eta_sec)} left` : 'so far'),
+    ...(und ? [box('Undecided', n(und), und === 1 ? 'cell: jobs decided nothing' : 'cells: jobs decided nothing', 'hot')] : []),
     box(ended ? 'Verdict' : 'Status', verdict[0], verdict[1], verdict[2]),
   ];
   return `<div class="stages">${out.join('')}</div>`;
@@ -1875,7 +1920,8 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
 
   const svcs = [gcp, aws, ora, local].filter(Boolean);
   const liveSvcs = svcs.filter(isLive);
-  beatHeartbeat([...svcs, orchAsFeed(orch)]);
+  // Anything that drives the whole system beats the heartbeat: the nodes' feeds and the orchestrator's file.
+  beatHeartbeat([...svcs, orch].filter(Boolean));
 
   const totNps = liveSvcs.reduce((s, d) => s + (d.current_nps || 0), 0);
   const totActNodes = liveSvcs.reduce((s, d) => s + (d.active_nodes || 0), 0);
@@ -3321,7 +3367,6 @@ function orchNodeRow(n, d) {
 // Who the orchestrator is, its watchdog and its last check head the Nodes list and the bar's tooltip.
 // Spend is not repeated here: the Total Billed Cost card above has it.
 let lastNodeFeeds = {};
-let lastOrchBeatTs = 0;
 // The orchestrator machine's CPU (watchdog.py): the file carries the last two minutes at one reading a second,
 // the relay pulse carries the latest. Points are (watchdog time ms, percent); older ones are ignored, so a new
 // file never rewinds what pulses already drew.
@@ -3357,16 +3402,6 @@ function orchSparkSvg(pts, note = '') {
     `<title>${orchEsc(tip)}</title>` +
     `<line x1="0" y1="${H - pad}" x2="${W}" y2="${H - pad}" stroke="#1e2a4a" stroke-width="1"/>` +
     `<polyline points="${xy}" fill="none" stroke="#2ee6a8" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
-}
-// Ping the orchestrator's dot once per new publish, only while the feed is fresh (the heartbeat ring's rule).
-function pingOrchDot(st, o, fresh) {
-  const ms = feedMs(o);
-  if (!ms || ms <= lastOrchBeatTs) return false;
-  lastOrchBeatTs = ms;
-  const dotEl = st.querySelector('.dot');
-  if (!dotEl || !fresh) return false;
-  dotEl.classList.remove('beat'); void dotEl.offsetWidth; dotEl.classList.add('beat');
-  return true;
 }
 function renderOrch(o, nodeFeeds) {
   const bar = document.getElementById('orchBar'), st = document.getElementById('orchState');
@@ -3409,7 +3444,7 @@ function renderOrch(o, nodeFeeds) {
   const ago = ts => ts ? fmtDur(Math.max(0, nowS - ts)) + ' ago' : '—';
   const wdState = wd.state || 'unknown';
   const parts = [
-    `<span class="dot ${fresh && !checkStuck ? 'live' : 'stale'}"></span> <b>${up.length}/${nodes.length} up</b>`,
+    `<span ${dotAttrs(fresh && !checkStuck ? 'live' : 'stale', 'orch', o)}></span> <b>${up.length}/${nodes.length} up</b>`,
   ];
   noteOrchCpu(o);
   const parkedNote = parked.length ? `${parked.length} parked: ${parked.map(n => n.name).join(', ')}` : '';
@@ -3422,7 +3457,6 @@ function renderOrch(o, nodeFeeds) {
   else if (checkStuck) parts.push(`<span class="orch-alert" title="The watchdog is up but its last check was long ago">no check for ${fmtDur(checkAge)}</span>`);
   const line = parts.join(' · ');
   if (st.innerHTML !== line) st.innerHTML = line;
-  pingOrchDot(st, o, fresh && !checkStuck);
   if (sparkEl) {
     sparkEl.classList.toggle('hidden', !sparkHtml);
     if (sparkEl.innerHTML !== sparkHtml) sparkEl.innerHTML = sparkHtml;
@@ -3492,6 +3526,7 @@ let fullAt = 0;
 async function pollFull() {
   if (Date.now() - certRowsAt > 5 * 60 * 1000) {
     const doc = await fetchOpt('certified_rows.json');
+    applyConfiguredOracle(await fetchOpt('fleet.json'));
     setTestNotes(await fetchOpt('test_notes.json'));
     const summary = await fetchOpt(COST_SUMMARY);
     if (summary) costLedger = summary;

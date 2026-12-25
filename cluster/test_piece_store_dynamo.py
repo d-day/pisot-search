@@ -13,7 +13,7 @@ file's helpers (ident, gz, done_rec, split_rec, partial_rec, CELL, ROOT_*).
 
 Run:  python3 -m unittest cluster.test_piece_store_dynamo -v
 """
-import gzip, json, os, sys, threading, unittest
+import gzip, json, os, sys, threading, time, unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -22,16 +22,18 @@ import piece_store_dynamo as pd  # noqa: E402
 from piece_store import S3Transient, pid_of  # noqa: E402
 from piece_store_dynamo import DynamoPermanent, DynamoPieceStore  # noqa: E402
 from test_piece_store import (CELL, ROOT_A, ROOT_B, KID_A1, KID_A2, FakeClientError,  # noqa: E402
-                              done_rec, gz, ident, partial_rec, split_rec)
+                              done_rec, done_rec2, gz, ident, partial_rec, split_rec)
 
 THROTTLE = ('ProvisionedThroughputExceededException', 400)
 
 
 class FakeDynamo:
-    """Just enough of botocore's dynamodb client."""
-    def __init__(self, page=2):
+    """Just enough of botocore's dynamodb client.  latency: seconds every
+    call takes (a network round trip), 0 by default."""
+    def __init__(self, page=2, latency=0.0):
         self.items = {}               # (pk, sk) -> bytes
         self.page = page
+        self.latency = latency
         self.put_script = []          # per put_item: step or None
         self.get_script = []          # per get_item
         self.query_script = []        # per query
@@ -40,6 +42,15 @@ class FakeDynamo:
         self.gets = []
         self.queries = []
         self.lock = threading.Lock()
+
+    def _next(self, script):
+        """The next scripted step, or None; safe when several threads call."""
+        with self.lock:
+            return script.pop(0) if script else None
+
+    def _wait(self):
+        if self.latency:
+            time.sleep(self.latency)
 
     @staticmethod
     def _raise(step):
@@ -61,9 +72,10 @@ class FakeDynamo:
     def put_item(self, TableName, Item, ConditionExpression=None, **kw):
         assert ConditionExpression == 'attribute_not_exists(pk)', ConditionExpression
         assert TableName == 'pisot-pieces'
+        self._wait()
         key = (Item['pk']['S'], Item['sk']['S'])
         self.puts.append(key)
-        step = self.put_script.pop(0) if self.put_script else None
+        step = self._next(self.put_script)
         if step != 'lost':
             self._raise(step)
         with self.lock:
@@ -76,11 +88,12 @@ class FakeDynamo:
 
     def get_item(self, TableName, Key, ConsistentRead=None, **kw):
         assert ConsistentRead is True, 'reads must be strongly consistent'
+        self._wait()
         key = (Key['pk']['S'], Key['sk']['S'])
         self.gets.append(key)
         if self.get_fail_all:
             raise TimeoutError('read timed out')
-        step = self.get_script.pop(0) if self.get_script else None
+        step = self._next(self.get_script)
         self._raise(step)
         if key not in self.items:
             return {}                 # DynamoDB: no 'Item' key at all
@@ -90,8 +103,9 @@ class FakeDynamo:
     def query(self, TableName, KeyConditionExpression, ExpressionAttributeValues,
               ConsistentRead=None, ExclusiveStartKey=None, **kw):
         assert ConsistentRead is True
+        self._wait()
         self.queries.append(KeyConditionExpression)
-        step = self.query_script.pop(0) if self.query_script else None
+        step = self._next(self.query_script)
         self._raise(step)
         pk = ExpressionAttributeValues[':p']['S']
         pre = ExpressionAttributeValues.get(':s', {}).get('S', '')
@@ -591,6 +605,14 @@ class Data(unittest.TestCase):
                             gzip.compress(os.urandom(450 * 1024)))
         self.assertEqual(len(self.f.puts), 1)                # the big ones never left
 
+    def test_size_error_is_its_own_valueerror(self):
+        with self.assertRaises(pd.ItemTooLarge) as cm:
+            self.s.put_data(CELL, pid_of(ROOT_A), ps.new_attempt(), 'q.txt.gz',
+                            gzip.compress(os.urandom(450 * 1024)))
+        self.assertIsInstance(cm.exception, ValueError)
+        self.assertGreater(cm.exception.size, pd.MAX_ITEM_BYTES)
+        self.assertEqual(self.f.puts, [])
+
     def test_bad_names_refused(self):
         with self.assertRaises(ValueError):
             self.s.put_data(CELL, pid_of(ROOT_A), ps.new_attempt(), 'other.gz', gz(''))
@@ -633,6 +655,121 @@ class OpenAndAssemble(unittest.TestCase):
         self.assertEqual(self.s.get_out(CELL, pid_of(ROOT_A)), rec)
 
 
+class InlineRecords(unittest.TestCase):
+    """Version 2 out records (data files inside the record) on DynamoDB."""
+
+    def setUp(self):
+        self.s, self.f = store()
+        self.s.put_roots(CELL, ident(), [ROOT_A, ROOT_B])
+
+    def test_one_put_and_roundtrip(self):
+        rec = done_rec2(ROOT_B, q='Q1\nQ2\n', surv='{"Q": "Q1"}\n')
+        n = len(self.f.puts)
+        self.assertEqual(self.s.commit_out(CELL, rec), ('committed', rec))
+        self.assertEqual(self.f.puts[n:], [okey(pid_of(ROOT_B))])        # exactly one put
+        got = self.s.get_out(CELL, pid_of(ROOT_B))
+        self.assertEqual(got, rec)
+        for ref in got['data']:
+            self.assertEqual(self.s.get_data(CELL, ref), ps.inline_bytes(ref))
+        self.assertFalse([k for k in self.f.items if k[1].startswith('data/')])
+
+    def test_lost_reply_reads_back_and_race_has_one_winner(self):
+        rec = done_rec2(ROOT_B)
+        self.f.put_script = ['lost']
+        self.assertEqual(self.s.commit_out(CELL, rec)[0], 'committed')
+        other = done_rec2(ROOT_B, q='Q9\n')
+        self.assertEqual(self.s.commit_out(CELL, other), ('exists', rec))
+
+    def test_too_big_raises_item_too_large_and_writes_nothing(self):
+        # Two files that each fit in an item of their own, but not together
+        # as base64 inside one record: the mirror then goes the version 1 way.
+        blob = gzip.compress(os.urandom(170 * 1024))      # incompressible
+        data = [ps.inline_entry('q.txt.gz', blob), ps.inline_entry('surv.jsonl.gz', blob)]
+        rec = ps.make_out('done', ROOT_B, CELL, ps.new_attempt(), ident(), data=data,
+                          split_depth=6, Q_count=data[0]['lines'],
+                          survivors=data[1]['lines'], host='h1', version=2)
+        n = len(self.f.puts)
+        with self.assertRaises(pd.ItemTooLarge):
+            self.s.commit_out(CELL, rec)
+        self.assertEqual(len(self.f.puts), n)
+        att = ps.new_attempt()
+        for name in ps.DATA_NAMES:                         # each fits on its own
+            self.s.put_data(CELL, pid_of(ROOT_B), att, name, blob)
+
+    def test_mixed_cell_assembles_complete(self):
+        self.s.commit_out(CELL, split_rec(ROOT_A, [KID_A1, KID_A2]))
+        self.s.commit_out(CELL, done_rec(self.s, KID_A1))
+        self.s.commit_out(CELL, done_rec2(KID_A2))
+        self.s.commit_out(CELL, done_rec2(ROOT_B))
+        cov, roots, outs = self.s.assemble(CELL)
+        self.assertTrue(cov.complete, cov.problems())
+        self.assertEqual({r['v'] for r in outs.values()}, {1, 2})
+        for ref in cov.data_refs:
+            self.s.get_data(CELL, ref)
+
+    def test_stored_tampered_record_is_invalid_on_read(self):
+        rec = done_rec2(ROOT_B)
+        self.s.commit_out(CELL, rec)
+        bad = json.loads(json.dumps(rec))
+        bad['data'][0]['b64'] = bad['data'][0]['b64'][:-3]
+        self.f.items[okey(pid_of(ROOT_B))] = json.dumps(bad, sort_keys=True).encode()
+        cov, _, _ = self.s.assemble(CELL)
+        self.assertIn(pid_of(ROOT_B), [p for p, _ in cov.invalid])
+        self.assertTrue(any('not valid base64' in why for _, why in cov.invalid))
+        # and a writer that loses the race to it refuses to hand it back
+        with self.assertRaisesRegex(S3Transient, 'not a valid out record'):
+            self.s.commit_out(CELL, done_rec2(ROOT_B, q='Q8\n'))
+
+
+class Namespace(unittest.TestCase):
+    """namespace= puts every item of a store under '<namespace>/pieces/<cell>'."""
+
+    def test_keys_listing_and_records_under_the_namespace(self):
+        f = FakeDynamo()
+        a, _ = store(f, namespace='test-runs/r1')
+        b, _ = store(f, namespace='test-runs/r2')
+        plain, _ = store(f)
+        a.put_roots(CELL, ident(), [ROOT_A])
+        rec = done_rec(a, ROOT_A)
+        self.assertEqual(a.commit_out(CELL, rec)[0], 'committed')
+        self.assertIn((f'test-runs/r1/pieces/{CELL}', 'roots.json'), f.items)
+        self.assertIn((f'test-runs/r1/pieces/{CELL}', f'out/{pid_of(ROOT_A)}.json'), f.items)
+        self.assertTrue(all(k[0].startswith('test-runs/r1/') for k in f.items))
+        # Names, data keys and listings read exactly as without a namespace.
+        self.assertEqual(a.list_names(f'pieces/{CELL}/out'),
+                         [f'pieces/{CELL}/out/{pid_of(ROOT_A)}.json'])
+        self.assertEqual(a.list_out(CELL), {pid_of(ROOT_A): rec})
+        for ref in rec['data']:
+            self.assertTrue(ref['key'].startswith(f'pieces/{CELL}/data/'))
+            a.get_data(CELL, ref)
+        cov, _, _ = a.assemble(CELL)
+        self.assertTrue(cov.complete, cov.problems())
+        # Another run, and the plain store, see nothing of it.
+        for other in (b, plain):
+            self.assertIsNone(other.get_roots(CELL))
+            self.assertEqual(other.list_out(CELL), {})
+        self.assertEqual(b.put_roots(CELL, ident(), [ROOT_B]), 'created')
+
+    def test_other_names_are_namespaced_too(self):
+        s, f = store(namespace='ns')
+        self.assertEqual(s.put_if_absent('misc/a.json', b'{}'), 'written')
+        self.assertEqual(f.puts, [('ns/_', 'misc/a.json')])
+        self.assertEqual(s.list_names('misc'), ['misc/a.json'])
+
+    def test_size_counts_the_namespace(self):
+        s, f = store(namespace='test-runs/' + 'r' * 60)
+        pk, sk = s._key(ps.roots_name(CELL))
+        room = pd.MAX_ITEM_BYTES - pd.item_bytes(pk, sk, b'')
+        with self.assertRaises(pd.ItemTooLarge):
+            s.put_if_absent(ps.roots_name(CELL), b'x' * (room + 1))
+        self.assertEqual(s.put_if_absent(ps.roots_name(CELL), b'x' * room), 'written')
+
+    def test_bad_namespace_refused(self):
+        for bad in ('/x', 'x/', 'a//b', 'a b', 'test-runs/r1/'):
+            with self.assertRaises(ValueError, msg=bad):
+                store(namespace=bad)
+
+
 class Backoff(unittest.TestCase):
     def test_jittered_bounded_and_sleeps(self):
         s, _ = store(backoff=0.25, max_backoff=4.0)
@@ -655,6 +792,67 @@ class Backoff(unittest.TestCase):
         with mock.patch('piece_store_dynamo.time.sleep') as sl:
             self.assertEqual(s.put_roots(CELL, ident(), [ROOT_A]), 'created')
         self.assertEqual(sl.call_count, 2)
+
+
+# ---------------------------------------------------------------------------
+class RacyCounters(dict):
+    """A counters dict that pauses between reading a value and handing it
+    back, so an unlocked `c[k] = c.get(k) + 1` from two threads loses updates."""
+
+    def get(self, k, default=None):
+        v = dict.get(self, k, default)
+        time.sleep(0.0002)
+        return v
+
+    def __getitem__(self, k):
+        v = dict.__getitem__(self, k)
+        time.sleep(0.0002)
+        return v
+
+
+class SharedAcrossThreads(unittest.TestCase):
+    """One store (one client) used by several threads, as the piece mirror's
+    writers do: counters stay exact, roots.json is read once per cell."""
+
+    def test_counters_exact_from_8_threads(self):
+        # retries=20, more than the 16 scripted throttles: under CPU load one
+        # thread could take 5 of them in a row, give up (S3Transient, as
+        # designed) and leave its 25 items unwritten.
+        s, f = store(FakeDynamo(latency=0.001), retries=20)
+        s.counters = RacyCounters(s.counters)
+        f.put_script = ['throttle'] * 16                 # some throttling too, retried
+
+        def run(n):
+            for i in range(25):
+                s._create(f'pieces/{CELL}/data/t{n}/{i}', b'x', lambda b: b == b'x')
+        ts = [threading.Thread(target=run, args=(n,)) for n in range(8)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(len(f.items), 200)
+        self.assertEqual(s.counters['put_written'], 200)
+        self.assertEqual(s.counters['put_conflict'], 16)
+        self.assertEqual(s.counters['throttled'], 16)
+        self.assertEqual(s.pushback(), 16)
+
+    def test_roots_read_once_for_many_threads(self):
+        f = FakeDynamo(latency=0.02)
+        maker, _ = store(f)
+        specs = [[[i, i], [1, None], [1, None]] for i in range(1, 9)]
+        maker.put_roots(CELL, ident(), specs)
+        s, _ = store(f)                                  # its roots.json cache is empty
+        recs = [done_rec(maker, sp) for sp in specs]
+        n_gets = len(f.gets)
+        out, barrier = [], threading.Barrier(len(recs))
+
+        def run(r):
+            barrier.wait()
+            out.append(s.commit_out(CELL, r)[0])
+        ts = [threading.Thread(target=run, args=(r,)) for r in recs]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(out, ['committed'] * 8)
+        roots_key = (f'pieces/{CELL}', 'roots.json')
+        self.assertEqual(f.gets[n_gets:].count(roots_key), 1)
 
 
 if __name__ == '__main__':

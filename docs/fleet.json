@@ -140,7 +140,13 @@
       "a1_ocpus": 2,
       "a1_memory_gb": 12,
       "source": "Oracle's Always Free documentation (checked 2026-12-25): 2 OCPU and 12 GB of A1 in total, cut from 4 OCPU and 24 GB around August 2026. Up to 2 free x86 micro machines.",
-      "micro_count": 2
+      "micro_count": 2,
+      "idle_rule": {
+        "cpu_pct": 20,
+        "percentile": 95,
+        "days": 7,
+        "source": "docs/ORACLE.md, Always Free. Oracle may stop a free machine that stays under this for 7 days; keepalive.py reads these numbers."
+      }
     }
   },
   "templates": {
@@ -161,9 +167,9 @@
       "disk_gb": 100,
       "hourly_usd": 0.45,
       "hourly_basis": "PISOT_HOURLY_USD in the example cluster file",
-      "state": "stopped",
-      "state_note": "Google reports this as TERMINATED, which is its word for stopped. The machine and its disk still exist.",
-      "notes": "Has no S3 access yet, so it takes a fixed slice (PISOT_SHARD) instead of the shared queue."
+      "state": "exists",
+      "state_note": "The machine and its disk exist whether or not it is running. Google calls a stopped machine TERMINATED.",
+      "notes": "Reaches S3: its cluster file sets PISOT_JOBS, the work queue and the status feed, and the job list shows it reporting and taking certsearch-stage2b-3 (read 2026-12-25). Whether its credentials work from the node was not tested. The file holds PISOT_HOLD=1. The example file gcp-central.env.example still says it has no S3 access."
     },
     {
       "name": "aws-east1",
@@ -179,8 +185,8 @@
       "disk_gb": 100,
       "hourly_usd": 0.63,
       "hourly_basis": "PISOT_HOURLY_USD in the example cluster file",
-      "state": "running",
-      "state_note": "Running when read at 07:26 UTC on 2026-12-25 (launched 07:10 UTC); it was stopped earlier that day. Not started by the orchestrator or by this session. A Spot instance.",
+      "state": "exists",
+      "state_note": "A Spot instance. The machine and its disk exist whether or not it is running.",
       "notes": ""
     },
     {
@@ -197,8 +203,8 @@
       "disk_gb": 100,
       "hourly_usd": 0.39,
       "hourly_basis": "PISOT_HOURLY_USD in the example cluster file",
-      "state": "stopped",
-      "state_note": "A Spot instance that exists and is stopped.",
+      "state": "exists",
+      "state_note": "A Spot instance. The machine and its disk exist whether or not it is running.",
       "notes": ""
     },
     {
@@ -215,8 +221,8 @@
       "disk_gb": 100,
       "hourly_usd": 0.52,
       "hourly_basis": "PISOT_HOURLY_USD in the example cluster file",
-      "state": "stopped",
-      "state_note": "A Spot instance that exists and is stopped.",
+      "state": "exists",
+      "state_note": "A Spot instance. The machine and its disk exist whether or not it is running.",
       "notes": ""
     },
     {
@@ -235,7 +241,7 @@
       "disk_gb": 50,
       "hourly_usd": 0.136,
       "hourly_basis": "docs/ORACLE.md list price, unverified",
-      "state": "stopped",
+      "state": "exists",
       "state_note": "A stopped node still holds its share of the trial credit.",
       "notes": "Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held."
     },
@@ -255,8 +261,8 @@
       "disk_gb": 50,
       "hourly_usd": 0.14,
       "hourly_basis": "docs/ORACLE.md list price, unverified (5 OCPU x $0.025 + 10 GB x $0.0015)",
-      "state": "stopped",
-      "state_note": "Stopped and parked on 2026-12-25 (the orchestrator leaves it off until start.sh). A stopped node still holds its share of the trial credit and bills until deleted.",
+      "state": "exists",
+      "state_note": "A stopped node still holds its share of the trial credit and bills until deleted.",
       "notes": "The third node of the small group, made by cluster/ops/oci_burst.sh with BURST_ADS=\"2\". Availability domain 1 had no E3 capacity on 2026-12-24 or 2026-12-25. 5 OCPU is the most that fits under the trial cap."
     },
     {
@@ -275,7 +281,7 @@
       "disk_gb": 50,
       "hourly_usd": 0.129,
       "hourly_basis": "docs/ORACLE.md list price, unverified",
-      "state": "stopped",
+      "state": "exists",
       "state_note": "A stopped node still holds its share of the trial credit.",
       "notes": "Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held."
     },
@@ -339,9 +345,9 @@
       "disk_gb": 50,
       "hourly_usd": 0,
       "hourly_basis": "Always Free: no charge within the free allowance",
-      "state": "held",
-      "state_note": "Created 2026-12-25 and running, held: no search runs on it. Booted, reachable over SSH, agent active at repo 4e333c7. Its power-on self-test (fast, t=8..9) passed in 1082 s, about 18 minutes, and its status feed object exists.",
-      "notes": "Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Orchestrator test, 2026-12-25: cluster/orchestrator/setup.sh installed the gcloud and oci CLIs (aws was already there, version 1), and watchdog.py --once --dry-run ran in 0.24 s using 21 MB. Memory peaked at 724 of 952 MB with the node agent running and no swap. No cloud credentials were given, so it never read real node states. The orchestrator service is installed but disabled. First-boot updates held the package lock for over 40 minutes, so installs on this machine are slow. Orchestrator live since 2026-12-25 07:27 UTC: the pisot-orchestrator service runs in watch-only mode every 120 s (a round takes about 65 s on this machine) and publishes status_orchestrator.json. It reads AWS (IAM user pisot-orchestrator) and Oracle (instance principal, dynamic group pisot-orchestrator) correctly. The start permissions exist but every node is listed as `:watch`, so it starts nothing. Google is not watched: the project blocks service-account key creation, so gcs-cent1 cannot be read from here.",
+      "state": "exists",
+      "state_note": "Created 2026-12-25. Held: no search runs on it. Its power-on self-test (fast, t=8..9) passed in 1082 s, about 18 minutes, and its status feed object exists.",
+      "notes": "Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Orchestrator test, 2026-12-25: cluster/orchestrator/setup.sh installed the gcloud and oci CLIs (aws was already there, version 1), and watchdog.py --once --dry-run ran in 0.24 s using 21 MB. Memory peaked at 724 of 952 MB with the node agent running and no swap. No cloud credentials were given, so it never read real node states. The orchestrator service is installed but disabled. First-boot updates held the package lock for over 40 minutes, so installs on this machine are slow. Orchestrator live since 2026-12-25 07:27 UTC: the pisot-orchestrator service runs in watch-only mode every 120 s (a round takes about 65 s on this machine) and publishes status_orchestrator.json. It reads AWS (IAM user pisot-orchestrator) and Oracle (instance principal, dynamic group pisot-orchestrator) correctly. The start permissions exist but every node is listed as `:watch`, so it starts nothing. Google is not watched: the project blocks service-account key creation, so gcs-cent1 cannot be read from here. CPU measured through Oracle on 2026-12-25 (steady state, 40 minutes): median 28%, 95th percentile 99%, 60% of minutes at or over 20%, so the orchestrator alone keeps it above Oracle's idle line. cluster/orchestrator/keepalive.py (off by default) measures this and would queue a small checker job only if it fell short.",
       "proven": true,
       "role": "orchestrator host (watch-only)"
     },
@@ -360,7 +366,7 @@
       "disk_gb": null,
       "hourly_usd": 0,
       "hourly_basis": "no cloud cost",
-      "state": "stopped",
+      "state": "exists",
       "state_note": "Off most of the time. The dashboard shows it only while a run is going.",
       "notes": ""
     }

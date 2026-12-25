@@ -57,14 +57,14 @@ class Fleet(unittest.TestCase):
 
     def test_small_and_big_cannot_both_exist(self):
         def go(f):
-            node(f, 'oci-big-1')['state'] = 'stopped'
+            node(f, 'oci-big-1')['state'] = 'exists'
         err, _ = broken(go)
         self.assertTrue(any('oci-big-1' in e and 'cannot both exist' in e for e in err), err)
 
     def test_switching_group_is_allowed_when_the_other_is_gone(self):
         def go(f):
             f['oracle']['active_group'] = 'big'
-            node(f, 'oci-big-1')['state'] = 'running'
+            node(f, 'oci-big-1')['state'] = 'exists'
             for n in f['nodes']:
                 if n['group'] == 'oracle-small':
                     n['state'] = 'terminated'
@@ -210,6 +210,87 @@ class Disks(unittest.TestCase):
         page = cf.render(cf.load())
         for d in cf.load()['disks']['frozen']:
             self.assertIn(d['alias'], page)
+
+
+class NoLiveState(unittest.TestCase):
+    """The file says whether a machine exists, never whether it is running."""
+
+    def test_states_are_only_about_existing(self):
+        self.assertEqual({n['state'] for n in cf.load()['nodes']} - cf.STATES, set())
+        self.assertEqual(cf.STATES, {'exists', 'planned', 'terminated', 'absent'})
+
+    def test_running_and_stopped_are_refused(self):
+        for word in ('running', 'stopped', 'held'):
+            def go(f, word=word):
+                node(f, 'local-pc')['state'] = word
+            err, _ = broken(go)
+            self.assertTrue(any(word in e for e in err), (word, err))
+
+    def test_the_page_does_not_claim_a_power_state(self):
+        page = cf.render(cf.load())
+        self.assertIn('not whether it is running', page)
+        self.assertNotIn('| stopped |', page)
+        self.assertNotIn('| running |', page)
+
+
+class Refresh(unittest.TestCase):
+    """--refresh reads the clouds through a command runner and writes nothing."""
+
+    def setUp(self):
+        import tempfile
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__('shutil').rmtree(self.dir, ignore_errors=True))
+        for n in cf.load()['nodes']:
+            if n['provider'] != 'local' and n['state'] != 'terminated':
+                open(os.path.join(self.dir, n['name'] + '.env'), 'w').close()
+
+    def report(self, states, prices=''):
+        calls = []
+
+        def run(cmd):
+            calls.append(cmd)
+            if cmd[0] == 'aws':
+                return 0, prices
+            name = cmd[-1].split('load_cluster ')[1].split(' ')[0]
+            return 0, states.get(name, 'none' if name == 'oci-free-a1' else 'stopped') + '\n'
+        return cf.refresh_report(cf.load(), run, self.dir), calls
+
+    def test_matching_clouds_report_no_difference(self):
+        lines, _ = self.report({})
+        self.assertTrue(lines[-1].startswith('refresh: 0 difference(s)'), lines)
+        self.assertFalse(any(x.startswith('DIFF') for x in lines), lines)
+
+    def test_a_machine_the_cloud_does_not_have_is_a_difference(self):
+        lines, _ = self.report({'aws-east2': 'none'})
+        self.assertTrue(any(x.startswith('DIFF aws-east2') for x in lines), lines)
+
+    def test_running_is_shown_but_is_not_a_difference(self):
+        lines, _ = self.report({'aws-east1': 'running'})
+        self.assertTrue(any('aws-east1' in x and 'running' in x and x.startswith('ok') for x in lines), lines)
+
+    def test_a_missing_cluster_file_is_not_a_difference(self):
+        os.remove(os.path.join(self.dir, 'gcs-cent1.env'))
+        lines, _ = self.report({})
+        self.assertTrue(any(x.startswith('?') and 'gcs-cent1' in x for x in lines), lines)
+
+    def test_a_spot_price_far_from_the_recorded_one_is_a_difference(self):
+        lines, _ = self.report({}, 'us-east-1a\t2026-12-25T09:00:00+00:00\t0.900\n')
+        self.assertTrue(any(x.startswith('DIFF aws-east1') and '$' in x for x in lines), lines)
+
+    def test_a_close_spot_price_is_not(self):
+        lines, _ = self.report({}, 'us-east-1a\t2026-12-25T09:00:00+00:00\t0.620\n')
+        self.assertFalse(any(x.startswith('DIFF aws-east1') for x in lines), lines)
+
+    def test_it_changes_no_file(self):
+        def snap():
+            out = []
+            for path in (cf.FLEET_JSON, cf.FLEET_MD):
+                with open(path, 'rb') as f:
+                    out.append(f.read())
+            return out
+        before = snap()
+        self.report({'aws-east2': 'none'})
+        self.assertEqual(before, snap())
 
 
 if __name__ == '__main__':

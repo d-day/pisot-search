@@ -1,9 +1,9 @@
 # Multi-node plan for the t=14 and t=15 exclusions
 
-**Status: stages 0, 1 and 2 have run (2026-12-24 and 2026-12-25), and the claims check has run on the `t=15` stage 1b results.**\
+**Status: stages 0, 1 and 2 have run (2026-12-24 and 2026-12-25), and the claims check has run on the `t=14` and `t=15` results of stages 1a and 1b.**\
 "Results so far" below says what ran and what it showed.\
 Every result is computed and unreviewed.\
-The claims check has not run on `t=14`, on stage 1a or on stage 2.\
+The claims check has not run on stage 2.\
 The cost and time figures in the stage descriptions are estimates made before the runs, scaled from Python log times and the speedups recorded in the repository.
 
 ## What this plan is for
@@ -62,9 +62,10 @@ It does not mean any branch is closed: that needs claims, and only the claims of
   The sweep suite (PR #247) now checks with the Rust checker by default and fails closed on any failure, missing line or count that is too low.
 * **One cell needs a closer look.**\
   t=14, case A0, L=7, A_1 = 46 was excluded with one leaf per class in 0.0 seconds, although it was closed before only with the baseline's certificate.\
-  Its claim has not been checked.
+  The claims check `claims-t14-2` covers it: the accepted root claims for `t=14 A0 L=7 mask=0` include `A_1` 46 to 46.\
+  A reviewer should still look at it.
 * **Open before anything counts:**
-  * the claims of `t=14`, stage 1a and stage 2, built with `collect.py` and `collect_l2.py` and checked
+  * the claims of stage 2, built with `collect.py` and checked
   * a review of PR #247 by someone other than its author (it was reviewed twice by a fresh reviewer; the fixes are in `cee733f`)
   * ASTRA's review of PR #184
 
@@ -80,22 +81,35 @@ The claims check is the step that makes a result count: it builds the claims and
 | Stage 2b: the 61 unfinished cells, dealt again | `aws-east1`, `aws-east2`, `gcs-cent1` | `certsearch-stage2b-2` passed with its exact re-check; `certsearch-stage2b-1` ended `INCOMPLETE` at the 120-minute cap with 11 cells unfinished; `certsearch-stage2b-3` stopped at 7 of 23 steps when `gcs-cent1` was powered off at about 22:27 UTC, by a cause not found |
 | Stage 2 yield | read-only count on the nodes | about 11.6% of 536 retried survivors closed (62), counted during the first jobs; computed and not checked |
 | Claims check `claims-stage1b-1` | `aws-east1` | passed: 255 claims from 7,896 result files, 0 uncovered; 2,092,309 certificates, 0 failed; Rust engine, all four `certsearch-stage1b-*` sources, `t=15` only |
+| Claims check `claims-t14-1` | `aws-east1` | failed at the merge step, before anything was checked: `certsearch-stage1a-1` and `certsearch-fin-1:fin/results` hold different copies of 10 level-2 cells |
+| Claims check `claims-t14-2` | `aws-east1` | passed with `--first-wins`: 974 claims from 12,130 result files, 0 uncovered; 12,170,024 certificates, 0 failed; `t=14`, `t=15` and level 2; about $0.71 |
 
+* **"Given up after 3 crashes" in the job list is the same `INCOMPLETE` ending.**\
+  A sweep that ends `INCOMPLETE` exits with status 4, and the job loop counts any exit that is not 0 as a crash.\
+  `certsearch-stage2-1` ended `INCOMPLETE` on its first start, at the 150-minute cap, then was started again 3 times.\
+  Each restart ended `INCOMPLETE` within about a minute with the same 35 steps and 0 failed, and the node then gave the job up.\
+  `certsearch-stage2b-1` did the same: 4 starts, last status 4, 24 steps, 0 failed.\
+  Read from the jobs' `program.json` and `program.log` in S3 on 2026-12-25.\
+  Nothing crashed, but the restarts did no new work.
 * **The code of the claims check is PR #258.**\
-  It ran from `runs/claims-1`, which is the head `e924d41` of `feat/certsearch-claims-step`.\
-  The PR is a draft and has been reviewed once by a fresh reviewer.
-* **The report carries two notes for the reviewer.**\
-  4,004 root jobs excluded an `A_1` value with at most one certificate each ("thin exclusions").\
-  5,554 claimed (`A_1`, class) pairs have no result file with a certificate file that excludes them, so they are covered only because the checker found their patterns empty.\
-  The checker accepted both, but a reviewer should look at them.
+  `claims-stage1b-1` and `claims-t14-1` ran from `runs/claims-1`, which is the head `e924d41` of `feat/certsearch-claims-step`.\
+  `claims-t14-2` ran from `runs/claims-2`, which is the head `caf1837`; it adds `--first-wins`.\
+  The PR is a draft and the code has been reviewed once by a fresh reviewer, before `--first-wins`.
+* **`--first-wins` lets the first source decide a name clash.**\
+  The two runs of the 10 cells have the same result counts and different certificates.\
+  The first `--source`, `certsearch-stage1a-1`, owns those 20 files, and the `certsearch-fin-1` copies are left out and listed in the report.
+* **The report carries notes for the reviewer.**\
+  632 root jobs at `t=14` and 4,004 at `t=15` excluded an `A_1` value with at most one certificate each ("thin exclusions").\
+  5,554 claimed (`A_1`, class) pairs of `t=15` have no result file with a certificate file that excludes them, so they are covered only because the checker found their patterns empty.\
+  The checker accepted all of them, but a reviewer should look at them.
+* **Level 2 is not closed.**\
+  355 (cell, mask, `A_1`) entries have accepted claims, and all 355 still have an open `A_2`.
 * **Not covered by any claims check yet:**
-  * `t=14`, which includes the oddity `t=14 A0 L7 A_1=46`, because the run did not pass `--t 14`
-  * level 2 and the stage 1a results
-  * the stage 2 and 2b results, which may be only on the nodes' disks; whether they are in S3 is not confirmed
+  * the stage 2 and 2b results, which are in S3 (about 36 GB over six jobs) but have not been used as sources
 * **About 27 cells were never searched** (11 from `certsearch-stage2b-1` and 16 from `certsearch-stage2b-3`).\
   Finishing them is not recommended before the claims check covers the stage 2 results.
 * **Spend for stage 2 and 2b was about $7 over three nodes.**\
-  The claims check cost well under $0.50 on `aws-east1`.\
+  The last claims check, `claims-t14-2`, cost about $0.71 of node time on `aws-east1`, and the two before it cost less.\
   All four cloud nodes are stopped.
 
 ### Things learned about the machines
@@ -109,32 +123,37 @@ The claims check is the step that makes a result count: it builds the claims and
   Starting the node again resumed the job.
 * **aws-east2 needs `m4` installed to build the Rust checker.**\
   Its first start of a job failed to build `certcheck-fast` once, for a reason not found, and a retry worked.\
-  Its cluster file still holds `PISOT_HOLD=1` while the node runs with 0.
+  Its cluster file holds `PISOT_HOLD=0` (read on 2026-12-25).
 * **`test.sh` refuses a node that takes jobs** (`PISOT_JOBS` set), so a recheck and a program job needed the setting switched between them.\
   `job.py start <id> --recheck FOLDER --node <node>` now starts a recheck on such a node (`docs/JOBS.md`).
-* **All four cloud nodes are stopped** after stage 1b.
+* **All four cloud nodes were stopped** after stage 1b.\
+  What runs now is in `docs/FLEET.md` and the live feeds, not here.
 
 ## The nodes
 
 A node is a machine that takes jobs.\
 This section lists what the plan uses, so that each job has a place.
 
-| Node | Provider | Size | Price per hour | Used here |
-|---|---|---|---|---|
-| aws-east1 | AWS | 32 vCPU | $0.65 | recheck, then a sweep job |
-| aws-east2 | AWS | 32 vCPU | $0.40 | a sweep job |
-| aws-west2 | AWS | 32 vCPU | $0.40 | a sweep job |
-| gcs-cent1 | Google | 32 vCPU | $0.45 | the pilot and completion job |
-| oracle-big | Oracle | not recorded here | not recorded here | a sweep job, once its shape and price are confirmed |
-| oracle-small | Oracle | not recorded here | not recorded here | not used |
-| local | this PC | a quarter of the cores | none | not used, it is kept light |
+This table says only what each node is used for here.\
+Sizes, prices and states are in `docs/FLEET.md`, which is made from `docs/fleet.json`.
 
-* **Sizes and prices** come from the cluster example files and from `PISOT_MACHINE_TYPE` and `PISOT_HOURLY_USD` in the AWS and Google cluster files.\
-  The Oracle files were not read, so nothing is assumed about them.
-* **When this plan was first written** the three AWS nodes were powered off.\
-  Their cluster files showed `PISOT_HOLD=1` on aws-east1 and aws-west2, and `PISOT_HOLD=0` on aws-east2.\
-  Since then the three AWS nodes and gcs-cent1 were set to take jobs (`PISOT_HOLD=0` and `PISOT_JOBS`), and all four are stopped again after stage 1b.\
-  A cluster file can be out of date, so the live node settings are checked first.
+| Node | Used here |
+|---|---|
+| `aws-east1` | recheck, then a sweep job |
+| `aws-east2` | a sweep job |
+| `aws-west2` | a sweep job |
+| `gcs-cent1` | the pilot and completion job |
+| `oci-big-1` | a sweep job, once it exists again; it is torn down, and it cannot exist while the Oracle small group does |
+| `oci-e5-ad1`, `oci-e3-ad2`, `oci-s3-ad1` | not used |
+| `oci-free-a1`, `oci-free-micro` | not used; the micro runs the orchestrator |
+| `local-pc` | not used, it is kept light |
+
+* **Sizes and prices** are in `docs/FLEET.md`.\
+  They were copied here once and drifted: `aws-west2` read $0.40 here and $0.52 there.
+* **Settings:** the cluster files of `aws-east2` and `gcs-cent1` were read on 2026-12-25.\
+  `aws-east2` has `PISOT_HOLD=0`.\
+  `gcs-cent1` has `PISOT_HOLD=1` and sets `PISOT_JOBS`, the work queue and the status feed.\
+  The others were not read again, and a cluster file can be out of date, so the live node settings are checked first.
 * **Budgets:** $30 per node, $200 for AWS in total and $300 for Google in total.\
   `job.py wake` refuses to start nodes if the fleet's modelled spend plus their remaining budgets would pass $200.
 
@@ -306,7 +325,7 @@ Stages 0 and 1 do not depend on it.
 ## Not checked
 
 * live node state beyond "stopped" for the three AWS nodes
-* the Oracle cluster files and the Google node's live settings
+* the live settings of the Oracle nodes and of the Google node; only the `aws-east2` and `gcs-cent1` cluster files were read, on 2026-12-25
 * the Rust source and the mathematics
 * every cost and time figure, which is an estimate
 * whether `test.sh` accepts a node that has `PISOT_JOBS` set

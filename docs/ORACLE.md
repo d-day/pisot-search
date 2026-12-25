@@ -60,7 +60,11 @@ Oracle gives a small machine at no cost, with conditions.
 * **Shared:** if the orchestrator uses the whole A1 allowance, any other A1 node is billed.
 * **Idle reclamation:** on a free-tier account Oracle may stop an Always Free machine that stays idle for 7 days.\
   Idle means CPU, network and memory all under 20% at the 95th percentile.\
-  The orchestrator is that idle, so upgrade the account to pay-as-you-go, which keeps the free allowance and ends reclamation.
+  Upgrading the account to pay-as-you-go keeps the free allowance and ends reclamation.
+* **The micro is not idle:** on 2026-12-25 the orchestrator alone kept `oci-free-micro` at or over 20% CPU in about 60% of minutes, with a 95th percentile near 99%.\
+  The machine is about 1/8 of a core, so the orchestrator's `gcloud`, `oci` and `aws` calls fill it.\
+  `cluster/orchestrator/keepalive.py` measures this and queues a small verification job only if it ever falls short ([ORCHESTRATOR.md](ORCHESTRATOR.md#keep-alive-for-the-free-micro)).\
+  Those keep-alive jobs are the only jobs the micro takes; nobody queues work there by hand.
 * **Trial:** the $300 trial credit lasts 30 days.
 
 ## Arm and the proof
@@ -165,7 +169,7 @@ Each way is a group of nodes with its own settings file.
   A failed write only warns.\
   It holds node names and a time, nothing else.
 * **What the dashboard does with it:** nothing any more.\
-  Both Oracle boxes start off on every visit, and a box switches itself on once one of its nodes runs ([DASHBOARD.md](DASHBOARD.md), "Provider switches").\
+  The Oracle box for the configured group (`oracle.active_group` in `docs/fleet.json`) starts on, the other starts off, and a box also switches itself on once one of its nodes runs ([DASHBOARD.md](DASHBOARD.md), "Provider switches").\
   The file is still written, for scripts and people who want to know which group exists.
 
 ### `oracle-small-3`

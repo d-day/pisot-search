@@ -786,6 +786,38 @@ def test_dashboard_draws_a_program_run():
     print('[ok] dashboard: a program run shows its cells, a failed one in red, and its steps')
 
 
+def test_dashboard_shows_the_undecided_cells_of_a_sweep():
+    """A sweep (rust/certsearch/suite.py --suites sweep) passes with cells whose jobs decided nothing (stages.json
+    `undecided`): the verdict stays `passed`, and the box says how many such cells there are, in an amber box of its own.
+    With none, nothing extra is shown."""
+    cells = [('A', 15, 0, 7), ('B', 15, 0, 7)]
+    with ProofDir() as tmp:
+        n = Node(tmp, 'n1', cells, run='prog')
+        n.write_run(work='program', kind='program')
+        n.finish(cells[0])
+        n.working(cells[1])                    # as in the program-run test above: a run with nothing in progress has no box
+        stages = {'work': 'program', 'total': 4, 'done': 4, 'failed': 0, 'cells': 2, 'cells_done': 2, 'now': '', 'sec': 43.0,
+                  'eta_sec': 0, 'result': 'passed', 'recheck': 'passed'}
+
+        def box(**more):
+            with open(os.path.join(n.dir, 'stages.json'), 'w') as f:
+                json.dump(dict(stages, **more), f)
+            page, = render({'now': NOW, 'gcp': n.feed(NOW)}) or [None]
+            return None if page is None else page['boxes'][0]['html']
+
+        html = box(undecided=[])
+        if html is None:
+            return
+        assert 'Verdict<b>passed</b><em>all steps passed</em>' in html and 'Undecided' not in html, html
+        html = box(undecided=['sweep-001-t15-A0-L7-root-m0', 'sweep-002-t15-A0-L7-root-m1'])
+        assert 'class="stage hot">Undecided<b>2</b><em>cells: jobs decided nothing</em>' in html, html
+        assert 'class="stage hot">Verdict<b>passed</b><em>all steps passed · 2 with undecided jobs</em>' in html, html
+        html = box(undecided=['sweep-001-t15-A0-L7-root-m0'], recheck='not asked (no exact re-check ran)')
+        assert 'Undecided<b>1</b><em>cell: jobs decided nothing</em>' in html, html
+        assert 'all steps passed · no exact re-check ran · 1 with undecided jobs' in html, html
+    print('[ok] dashboard: a sweep that passed with undecided cells says how many, without changing the verdict')
+
+
 def test_dashboard_draws_cells_that_share_one_progress_as_one_row():
     """A program run whose steps work on all its cells together (the fin run) names those cells in stages.json
     (shared_cells): they are lit on the grid as before, but the task list has one row, not one identical bar each."""

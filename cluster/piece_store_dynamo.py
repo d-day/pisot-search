@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """DynamoPieceStore: the PieceStore of piece_store.py, kept in a DynamoDB
-table instead of S3.  Library only; nothing calls it yet.
+table instead of S3.  Used by the test-run piece mirror
+(muse-resume/pipeline/piece_mirror.py) and cluster/audit_cell.py.
 
 Why: on the nodes Ubuntu's apt botocore predates S3 conditional writes, so
 s3_queue.py spawns the `aws` CLI for every call (measured about 9.7 s per
@@ -28,6 +29,16 @@ so list_names('pieces/<cell>/out') is one Query: pk = ... AND begins_with(sk,
 are one binary attribute 'b'.  Nothing here ever deletes an item (node
 identities may not).
 
+namespace (optional, e.g. 'test-runs/<run id>') goes in front of every pk:
+pk = '<namespace>/pieces/<cell>'.  Object names, data keys inside records and
+list_names() results stay exactly as without it, so the same records read
+back the same way; only the partition differs.  Runs with different ids never
+meet.  The SAME id is one run: a restart, or test.sh --run-id X used again,
+continues it, and records written by an earlier launch count as this run's
+(nothing can be deleted to make room).  So a passing audit says the stored
+records cover the cell, not that the latest launch wrote them; a test of the
+mirror itself needs a fresh run id.
+
 Errors:
   ConditionalCheckFailedException      the item exists            -> 'exists'
   throttling (ProvisionedThroughputExceededException, ThrottlingException,
@@ -40,8 +51,21 @@ Errors:
                                        .permanent set: raised at once, never retried,
                                        never read as absent
 Retries use jittered exponential backoff and are bounded by `retries`.
+
+Threads: one store (and its one botocore client) may be used by several
+threads at once, as the piece mirror's writers do.  Counters change only
+under a lock (PieceStore._bump) and the per-cell roots.json cache is filled
+by one strict read.  pushback() (throttling replies plus botocore's own
+retries) lets a caller slow down when the table pushes back.
+
+An item over 400 KB raises ItemTooLarge (a ValueError) before it is written:
+no write happens before the size check (commit_out may first read the cell's
+roots.json, once per cell, for its identity check).
+The piece mirror relies on that: it first tries a finished piece as one
+version 2 out record (data files inline, base64), and only when that record
+raises ItemTooLarge writes the version 1 way (data items, then the record).
 """
-import os, random, sys, time
+import os, random, re, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from piece_store import PieceStore, S3Transient, _client_error_code  # noqa: E402
@@ -51,6 +75,7 @@ DEFAULT_REGION = 'us-east-1'
 # DynamoDB item limit is 400 KB (409600 bytes), counting key and attribute names.
 MAX_ITEM_BYTES = 400 * 1024
 _ATTR = 'b'
+_NAMESPACE_OK = re.compile(r'^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$')
 
 _EXISTS_CODES = {'ConditionalCheckFailedException'}
 _THROTTLE_CODES = {'ProvisionedThroughputExceededException', 'ThrottlingException',
@@ -69,6 +94,16 @@ class DynamoPermanent(S3Transient):
     table, validation).  Is an S3Transient so existing callers still catch it,
     but it is raised at once instead of being retried."""
     permanent = True
+
+
+class ItemTooLarge(ValueError):
+    """The object does not fit in one DynamoDB item (400 KB); nothing was
+    written.  A ValueError, as before; its own class so a caller can tell it
+    from a malformed record."""
+    def __init__(self, name, size):
+        super().__init__(f'{name}: {size} bytes does not fit in one DynamoDB item '
+                         f'(limit {MAX_ITEM_BYTES}); nothing was written')
+        self.name, self.size = name, size
 
 
 def classify_dynamo_error(exc):
@@ -107,12 +142,23 @@ def item_bytes(pk, sk, body):
 class DynamoPieceStore(PieceStore):
     def __init__(self, table=None, region=None, client=None, retries=5, backoff=0.25,
                  host=None, max_backoff=4.0, connect_timeout=3, read_timeout=5,
-                 max_pool_connections=10):
+                 max_pool_connections=10, namespace=''):
         super().__init__(None, retries=retries, backoff=backoff, host=host or '')
+        if namespace and not _NAMESPACE_OK.match(namespace):
+            raise ValueError(f'namespace {namespace!r}: use segments of letters, digits, '
+                             f'".", "_" or "-" joined by "/", e.g. test-runs/r1')
+        self.namespace = namespace or ''
         self.table = table or os.environ.get('PISOT_PIECES_TABLE') or DEFAULT_TABLE
         self.region = region or os.environ.get('PISOT_PIECES_REGION') or DEFAULT_REGION
         self.max_backoff = float(max_backoff)
         self.counters['throttled'] = 0
+        self.counters['sdk_retried'] = 0
+        # One botocore client serves every thread that uses this store
+        # (botocore clients are safe to share for requests); each thread
+        # holds at most one connection at a time, so max_pool_connections
+        # must be at least the number of threads making calls at once, or
+        # urllib3 opens throwaway connections and logs a warning.
+        self.max_pool_connections = int(max_pool_connections)
         if client is None:
             # Imported here so the module loads on a machine without botocore.
             import botocore.session
@@ -125,8 +171,12 @@ class DynamoPieceStore(PieceStore):
         self.ddb = client
 
     # ---- transport --------------------------------------------------------
+    def _pk(self, pk):
+        return f'{self.namespace}/{pk}' if self.namespace else pk
+
     def _key(self, name):
-        return split_name(name)
+        pk, sk = split_name(name)
+        return self._pk(pk), sk
 
     def delay(self, i):
         """Seconds to wait after failed try i: exponential, capped, half of it
@@ -140,30 +190,49 @@ class DynamoPieceStore(PieceStore):
 
     def put_if_absent(self, name, body, content_type='application/json'):
         """As PieceStore.put_if_absent ('written' | 'exists' | 'conflict' |
-        'unknown'), on DynamoDB.  Raises ValueError for a record that does not
-        fit in one item (nothing is truncated) and DynamoPermanent for an
-        error that retrying cannot fix.  content_type is not stored."""
+        'unknown'), on DynamoDB.  Raises ItemTooLarge (a ValueError) for a
+        record that does not fit in one item (nothing is truncated) and
+        DynamoPermanent for an error that retrying cannot fix.  content_type
+        is not stored."""
         body = bytes(body)
         pk, sk = self._key(name)
         size = item_bytes(pk, sk, body)
         if size > MAX_ITEM_BYTES:
-            raise ValueError(f'{name}: {size} bytes does not fit in one DynamoDB item '
-                             f'(limit {MAX_ITEM_BYTES}); nothing was written')
+            raise ItemTooLarge(name, size)
         return super().put_if_absent(name, body, content_type)
+
+    def _note_sdk_retries(self, resp):
+        """Count the retries botocore made inside one call (its own throttling
+        and 5xx retries, which never reach this module as errors), so a
+        caller can see the table pushing back before a call fails."""
+        try:
+            n = int(((resp or {}).get('ResponseMetadata') or {}).get('RetryAttempts') or 0)
+        except (AttributeError, TypeError, ValueError):
+            return
+        if n > 0:
+            self._bump('sdk_retried', n)
+
+    def pushback(self):
+        """Throttling replies seen so far plus botocore's own retries: only
+        ever grows.  The piece mirror backs off when it grows."""
+        c = self.counters
+        return c.get('throttled', 0) + c.get('sdk_retried', 0)
 
     def _put_once(self, key, body, content_type):
         pk, sk = key
         try:
-            self.ddb.put_item(TableName=self.table,
-                              Item={'pk': {'S': pk}, 'sk': {'S': sk}, _ATTR: {'B': body}},
-                              ConditionExpression='attribute_not_exists(pk)')
+            r = self.ddb.put_item(TableName=self.table,
+                                  Item={'pk': {'S': pk}, 'sk': {'S': sk}, _ATTR: {'B': body}},
+                                  ConditionExpression='attribute_not_exists(pk)')
+            self._note_sdk_retries(r)
             return 'written'
         except Exception as e:
+            self._note_sdk_retries(getattr(e, 'response', None))
             kind = classify_dynamo_error(e)
             if kind == 'exists':
                 return 'exists'
             if kind == 'throttled':
-                self.counters['throttled'] += 1
+                self._bump('throttled')
                 return 'conflict'
             if kind == 'permanent':
                 raise DynamoPermanent(f'put {pk}/{sk}: {e!r}') from e
@@ -182,7 +251,7 @@ class DynamoPieceStore(PieceStore):
                 raise
             except S3Transient as e:
                 last = e
-                self.counters['read_transient'] += 1
+                self._bump('read_transient')
                 if i + 1 < self.retries:
                     self._sleep(i)
         raise last
@@ -196,7 +265,7 @@ class DynamoPieceStore(PieceStore):
         except Exception as e:
             kind = classify_dynamo_error(e)
             if kind == 'throttled':
-                self.counters['throttled'] += 1
+                self._bump('throttled')
             cls = DynamoPermanent if kind == 'permanent' else S3Transient
             raise cls(f'get {pk}/{sk}: {e!r}') from e
         item = r.get('Item')
@@ -216,10 +285,11 @@ class DynamoPieceStore(PieceStore):
         if parts[0] == 'pieces':
             if len(parts) < 2 or not all(parts):
                 raise ValueError(f'cannot list {sub!r}: name a cell, e.g. pieces/<cell>/out')
-            pk = f'pieces/{parts[1]}'
+            base = f'pieces/{parts[1]}'
             sk_prefix = '/'.join(parts[2:]) + '/' if len(parts) > 2 else ''
         else:
-            pk, sk_prefix = '_', '/'.join(parts) + '/'
+            base, sk_prefix = '_', '/'.join(parts) + '/'
+        pk = self._pk(base)
         names, start = [], None
         while True:
             for i in range(self.retries):
@@ -229,13 +299,13 @@ class DynamoPieceStore(PieceStore):
                 except DynamoPermanent:
                     raise
                 except S3Transient:
-                    self.counters['read_transient'] += 1
+                    self._bump('read_transient')
                     if i + 1 >= self.retries:
                         raise
                     self._sleep(i)
             for it in r.get('Items', []):
                 s = it['sk']['S']
-                names.append(s if pk == '_' else f'{pk}/{s}')
+                names.append(s if base == '_' else f'{base}/{s}')
             start = r.get('LastEvaluatedKey')
             if not start:
                 return names
@@ -257,6 +327,6 @@ class DynamoPieceStore(PieceStore):
         except Exception as e:
             kind = classify_dynamo_error(e)
             if kind == 'throttled':
-                self.counters['throttled'] += 1
+                self._bump('throttled')
             cls = DynamoPermanent if kind == 'permanent' else S3Transient
             raise cls(f'list {pk}/{sk_prefix}: {e!r}') from e

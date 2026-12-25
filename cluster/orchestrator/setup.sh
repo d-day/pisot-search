@@ -11,6 +11,9 @@ die() { echo "error: $*" >&2; exit 1; }
 run() { if [ "$DRY" = 1 ]; then printf '[dry-run]'; printf ' %q' "$@"; printf '\n'; else "$@"; fi; }
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ME="$(id -un)"; CONF="$HOME/.config/pisot/orchestrator.env"; UNIT=/etc/systemd/system/pisot-orchestrator.service
+BILLED_CONF="$HOME/.config/pisot/billed.env"
+BILLED_UNIT=/etc/systemd/system/pisot-billed-sync.service
+BILLED_TIMER=/etc/systemd/system/pisot-billed-sync.timer
 case "$(uname -m)" in
   aarch64) AWS_ZIP=awscli-exe-linux-aarch64.zip ;;
   x86_64)  AWS_ZIP=awscli-exe-linux-x86_64.zip ;;
@@ -61,13 +64,23 @@ if [ -e "$CONF" ]; then echo "keeping $CONF"
 else run install -m 600 "$REPO/cluster/orchestrator/orchestrator.env.example" "$CONF"; fi
 
 echo "== service"
-if [ "$DRY" = 1 ]; then echo "[dry-run] write $UNIT for $ME, repo $REPO"
+if [ "$DRY" = 1 ]; then echo "[dry-run] write $UNIT, $BILLED_UNIT and $BILLED_TIMER for $ME, repo $REPO"
 else
   sed -e "s#@USER@#$ME#g" -e "s#@REPO@#$REPO#g" "$REPO/cluster/orchestrator/pisot-orchestrator.service" \
     | sudo tee "$UNIT" >/dev/null
+  sed -e "s#@USER@#$ME#g" -e "s#@REPO@#$REPO#g" "$REPO/cluster/orchestrator/pisot-billed-sync.service" \
+    | sudo tee "$BILLED_UNIT" >/dev/null
+  sudo install -m 644 "$REPO/cluster/orchestrator/pisot-billed-sync.timer" "$BILLED_TIMER"
 fi
 run sudo systemctl daemon-reload
 run sudo systemctl enable pisot-orchestrator
+
+# Off by default: enable the daily billed-cost timer only when billed.env is filled in.
+if [ -f "$BILLED_CONF" ] && ! grep -q CHANGE-ME "$BILLED_CONF" 2>/dev/null; then
+  run sudo systemctl enable --now pisot-billed-sync.timer
+else
+  echo "pisot-billed-sync.timer installed but left disabled (no $BILLED_CONF yet; see docs/ORCHESTRATOR.md)"
+fi
 
 if [ "$DRY" = 0 ] && ! grep -q CHANGE-ME "$CONF" 2>/dev/null; then
   run sudo systemctl restart pisot-orchestrator

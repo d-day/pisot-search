@@ -66,10 +66,12 @@ The node pills sit inside the card, so they go with it.
 * **One visit only:** `?disable=ora,aws` hides those providers for that visit and saves nothing.
 * **Totals still count:** the totals, the heat map and its work marks include every provider, switched on or not.\
   The sparkline draws the nodes of the providers switched on.
-* **Oracle starts off:** the ORA-SMALL and ORA-BIG switches are off whenever the page opens, because usually neither group runs.\
-  A box switches itself on, with no banner, once one of its nodes runs, and stays on for the visit.\
-  Switching one on by hand also keeps it on for the visit.\
-  This default is never saved; only your own switch changes are.
+* **Oracle starts on for the configured group:** the page reads `docs/fleet.json` and switches on the box for `oracle.active_group`.\
+  `small` is ORA-SMALL and `big` is ORA-BIG; the other box starts off.
+  * **No file:** if it cannot be read, or names no group, both boxes start off.
+  * **Running:** a box also switches itself on, with no banner, once one of its nodes runs, and stays on for the visit.\
+    Switching one on by hand also keeps it on.
+  * **Never saved:** this default is not written down; only your own switch changes are.
 
 ## Running compute is never hidden
 
@@ -78,7 +80,7 @@ So the page does not let a running provider stay hidden.
 
 * **What happens:** if a provider is switched off while it is running, the page switches it back on.\
   If you switched it off by hand during this visit, a red banner names the provider and says why, and stays until you press Dismiss.\
-  A provider that was off from the start (the Oracle boxes, or a choice saved on an earlier visit) comes back on quietly.
+  A provider that was off from the start (the unconfigured Oracle box, or a choice saved earlier) comes back on quietly.
 * **What counts as running:** a live feed, or a node that a fresh orchestrator file lists as `running` ([ORCHESTRATOR.md](ORCHESTRATOR.md)).\
   A stale feed or an old orchestrator file does not count.
 * **When a switch works again:** once the provider has stopped, switching it off sticks.
@@ -94,7 +96,13 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
 * **The bar's line:** only what needs a look: nodes up (`1/6 up`), parked nodes, alerts, a watchdog that is not running, and a feed that has gone old.\
   The orchestrator's own name, shape and last check are in the bar's tooltip and at the top of the Nodes list.\
   Spend is not repeated there: the cost card above the provider boxes has it.
+* **Heartbeat:** the ring beats whenever a source that drives the system publishes something newer than it has shown.\
+  The sources are every node feed and the orchestrator's file, which counts as live for 5 of its own check intervals.\
+  The number beside it is the age of the newest beat from any of them.
 * **Provider dots:** the status pills, one per provider switched on (see Pills above).
+* **Pulsing dots:** a live dot pulses like the ring, once for each publish of its own feed.\
+  That covers the corner dot on each provider pill, each node chip in a provider box and the orchestrator bar's dot.\
+  A stale or offline dot stays still. `analysis/test_dashboard_beats.py` checks it.
 * **Nodes:** opens a list under the header with one row per node the orchestrator lists.\
   A row shows the node's state and, from its own feed when it has one, its CPU, cost per hour and current task, then why it is parked.\
   A stopped, parked node with a cluster file gets a button that copies its `start.sh` command.
@@ -135,8 +143,6 @@ Its bar sits under the coverage heat map: the `Simulator` switch, a menu of the 
 The switch starts off; while it is off the controls are greyed out and the page shows the real fleet.
 
 ![The simulator panel with its switch off: the controls are greyed out](assets/dashboard-simulator-off.png)
-
-The screenshots in this section were taken before the simulator bar became a menu and moved under the heat map.
 
 Turning the switch on stops the page reading any feed.\
 A yellow `SIMULATED` banner shows the whole time, so a screenshot cannot be taken for a real run.
@@ -197,5 +203,5 @@ Sizes come from `docs/SMOKE_TESTS.md` where it has them: about 150,000 nodes a s
 * **Safety rule:** `python3 analysis/test_dashboard_hidden.py` (also run by `make test-scripts`).
 * **Row marks:** `python3 analysis/test_dashboard_markers.py`.
 * **Switch wiring:** `python3 analysis/test_dashboard_providers.py`.
-* **Oracle starts off:** `python3 analysis/test_dashboard_oradefault.py`.
+* **Oracle default:** `python3 analysis/test_dashboard_oradefault.py`.
 * **Orchestrator bar and Nodes list:** `python3 analysis/test_dashboard_orchbar.py`.

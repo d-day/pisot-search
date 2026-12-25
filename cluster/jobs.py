@@ -15,6 +15,7 @@ A test job's cells are in <parent of PISOT_JOBS>/test-runs/<job id>, never in a
 proof queue. The run folders nodes copy there are in results/<node>/ below it. A proof job names its proof queue itself.
 """
 import json
+import math
 import os
 import re
 import subprocess
@@ -59,6 +60,7 @@ SETTINGS = {
     'PISOT_TEST_FOREIGN_GAP': ('[1-9][0-9]{0,6}', 'watch'),
     'PISOT_TEST_FOREIGN_WAIT': ('[1-9][0-9]{0,6}', 'watch'),
     'PISOT_TEST_LEASE_TTL': ('[1-9][0-9]{0,5}', 'search'),
+    'PISOT_TEST_AWS_LIB': ('[01]', 'search'),
     'PISOT_TEST_BB': ('python|c', 'survivors'),
     'PISOT_TEST_BB_THREADS': ('[1-9][0-9]{0,3}', 'survivors'),
     'PISOT_TEST_FIRST_HIT': ('[01]', 'survivors'),
@@ -85,6 +87,8 @@ DEFAULTS = {
     # Rough GB of disk the job adds on a node (its output, checkpoints and scratch files),
     # not counting the system and the code. 0 means nobody said.
     'disk_gb': 0,
+    # Run on the node that ran this earlier job, so large local data stays on that machine.
+    'same_node_as': '',
     # Work on one machine's own files or programs (docs/JOBS.md, "Certificates and watches").
     'certs': '',        # a folder of certificates for the Rust checker
     'recheck': '',      # a folder under $DATA/recheck_inputs for the exact checker
@@ -182,6 +186,11 @@ def check(raw):
     if not isinstance(job['nodes'], list) or \
             not all(isinstance(n, str) and ID_RE.fullmatch(n) for n in job['nodes']):
         raise BadJob('nodes must be a list of node names')
+    if not isinstance(job['same_node_as'], str) or (
+            job['same_node_as'] and not ID_RE.fullmatch(job['same_node_as'])):
+        raise BadJob(f'bad same_node_as: {job["same_node_as"]!r}')
+    if job['same_node_as'] == job['id']:
+        raise BadJob('same_node_as cannot name the job itself')
     for name, rx in (('kind', LABEL_RE), ('by', LABEL_RE),
                      ('searcher', COMMIT_RE), ('verifier', COMMIT_RE),
                      ('survivors', PATH_RE)):
@@ -310,8 +319,8 @@ def _check_program(job):
 
 # Fields newer than some nodes' code. Left out of a job that does not use them, so a
 # node that has not updated yet still reads every other job, and then updates.
-NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'disk_gb', 'certs', 'recheck', 'watch', 'watch_log',
-                'workers', 'settings', 'budget_usd', 'copy')
+NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'disk_gb', 'same_node_as', 'certs', 'recheck',
+                'watch', 'watch_log', 'workers', 'settings', 'budget_usd', 'copy')
 
 
 def stored(job):
@@ -319,25 +328,34 @@ def stored(job):
     return {k: v for k, v in job.items() if not (k in NEWER_FIELDS and v == DEFAULTS[k])}
 
 
+def disk_ok(job, free_gb, grown_gb=0):
+    """(fits, need_gb) for a node with `free_gb` free and `grown_gb` already written by this job."""
+    if not job.get('disk_gb'):
+        return True, 0
+    need = job['disk_gb'] * DISK_HEADROOM
+    return free_gb + (grown_gb or 0) >= need, math.ceil(need)
+
+
 def disk_fit(job, nodes, now, fresh=900):
     """Which nodes that could take `job` have less free disk than its estimate needs.
 
     nodes is the store's node reports. Returns (short, unknown): short lists
     (node, free GB, needed GB); unknown the nodes that reported lately but did not say how big their
-    disk is (they run older code). Both are empty when the job gives no estimate. It only informs:
-    nothing is refused by it."""
+    disk is (they run older code). Both are empty when the job gives no estimate."""
     short, unknown = [], []
     if not job.get('disk_gb'):
         return short, unknown
-    need = job['disk_gb'] * DISK_HEADROOM
     for name, r in sorted(nodes.items()):
         if now - r.get('ts', 0) >= fresh or (job['nodes'] and name not in job['nodes']):
             continue
         total, free = r.get('disk_total_gb'), r.get('disk_free_gb')
         if total is None or free is None:
             unknown.append(name)
-        elif free < need:
-            short.append((name, free, int(need + 0.999)))
+        else:
+            grew = (r.get('disk_job_growth_gb') or {}).get(job['id'], 0)
+            fits, need = disk_ok(job, free, grew)
+            if not fits:
+                short.append((name, free, need))
     return short, unknown
 
 
@@ -593,6 +611,25 @@ class JobStore:
                 out[name] = raw
         return out
 
+    def job_nodes(self, job_id, reports=None):
+        """Which node(s) own or have run `job_id`, sorted. Empty if it has not run anywhere yet."""
+        owner = self.owner(job_id)
+        if owner:
+            return [owner]
+        reps = self.nodes() if reports is None else reports
+        found = sorted(
+            name for name, r in reps.items()
+            if job_id in (r.get('ran_jobs') or ())
+            or job_id in (r.get('disk_job_growth_gb') or {})
+            or r.get('job') == job_id
+        )
+        if found:
+            return found
+        ref = self.get(job_id)
+        if ref and len(ref['nodes']) == 1:
+            return list(ref['nodes'])
+        return []
+
 
 def queue_state(queue_uri, lease_ttl=1800, client=None, now=None):
     """(finished cells, is a claimed cell free to take?) for a job whose remaining
@@ -610,6 +647,6 @@ def queue_state(queue_uri, lease_ttl=1800, client=None, now=None):
     return len(done), False
 
 
-__all__ = ['BadJob', 'JobStore', 'S3Transient', 'cell_key', 'check', 'child_env', 'copies_results', 'job_env',
-           'lease_args', 'order', 'program_output', 'queue_of', 'queue_state', 'results_of', 's3_queue',
-           'test_queue', 'work_of']
+__all__ = ['BadJob', 'JobStore', 'S3Transient', 'cell_key', 'check', 'child_env', 'copies_results', 'disk_fit',
+           'disk_growth', 'disk_ok', 'job_env', 'lease_args', 'order', 'program_output', 'queue_of', 'queue_state',
+           'results_of', 's3_queue', 'test_queue', 'work_of']

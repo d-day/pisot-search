@@ -51,12 +51,13 @@ def test_expand_rows_come_from_the_feed_only():
         return
     closed, opened, again, reclosed = pages
 
+    # (The bar's dot pulses the first time a fresh file is drawn: test_dashboard_beats.py.)
     # Collapsed: one short line, nodes up and parked, with the buttons beside it. The host, its watchdog,
     # its last check and the spend are not on it: the first three are in the tooltip, spend is on the cost card.
     assert closed['orch']['cls'] == ['live'], closed['orch']
     assert not closed['orch']['nodesShown'] and closed['orch']['expandAria'] == 'false'
     assert closed['orch']['expandText'] == 'Nodes ▾' and not closed['orch']['expandDisabled']
-    assert closed['orch']['html'].startswith('<span class="dot live"></span> <b>2/6 up</b> · '), closed['orch']['html']
+    assert closed['orch']['html'].startswith('<span class="dot live beat" style="--beat-delay:-0ms"></span> <b>2/6 up</b> · '), closed['orch']['html']
     assert '>3 parked</span>' in closed['orch']['html'], closed['orch']['html']
     for gone in ('oci-free-a1', 'watchdog', 'last check', 'spend', '$'):
         assert gone not in closed['orch']['html'], (gone, closed['orch']['html'])

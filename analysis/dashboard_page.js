@@ -6,9 +6,11 @@
 //     "ora": {tag: feed}, "orch": status_orchestrator.json,
 //     "disable": [provider keys the user switches off before this render],
 //     "enable": [provider keys the user switches on before this render],
+//     "fleet": docs/fleet.json (or part of it), read before this render, as the page does every few minutes,
 //     "saved": [provider keys off as if saved on an earlier visit, not switched by hand],
 //     "spark": "cpu" or "nps" to pick what the sparkline shows (default cpu),
 //     "orchClick": "expand" or "refresh" to press that orchestrator-bar button after this render,
+//     "beats": true to read back the heartbeat ring and the provider dots (the "beat" field, else null),
 //     "proposed": true to press the Proposed exclusions toggle before this render}, ...]}
 // hover: the mouse goes onto that run's about button after the render
 // pulse: laid over the gcp feed, as from the relay
@@ -22,7 +24,7 @@ function el(id) {
     const classes = new Set();
     const attrs = {}, listeners = {};
     els.set(id, new Proxy({ id, innerHTML: '', textContent: '', title: '', className: '',
-      style: {}, dataset: {}, classList: { add: c => classes.add(c), remove: c => classes.delete(c),
+      style: { setProperty(k, v) { this[k] = v; } }, dataset: {}, classList: { add: c => classes.add(c), remove: c => classes.delete(c),
         toggle: (c, on) => (on ?? !classes.has(c) ? classes.add(c) : classes.delete(c)),
         contains: c => classes.has(c) },
       querySelector: () => null, querySelectorAll: () => [],
@@ -48,7 +50,7 @@ const document = { hidden: true, body: Object.assign(el('body'), { getBoundingCl
 const fetchLog = [];  // every URL the page fetched, per step
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, withPulse, fmtShort, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, withPulse, fmtShort, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate,
   async url => { fetchLog.push(String(url)); return { ok: false }; },
@@ -57,12 +59,15 @@ const page = new Function('document', 'location', 'history', 'localStorage', 'Da
 for (const step of steps) {
   NOW = step.now;
   fetchLog.length = 0;
+  el('heartbeat').classList.remove('beat');  // the ring beats again only on a newer publish
+  for (const k of ['Gcp', 'Aws', 'Ora', 'Orb', 'Local']) el('dot' + k).classList.remove('beat');  // a redraw clears it, as setting className does
   for (const k of Object.keys(stored)) delete stored[k];  // stored: this step's writes only
   page.setTestNotes(step.notes);
   page.setProposedExclusions(!!step.proposed, false);  // the toggle's state before this render, off unless asked
   for (const k of step.saved || []) page.disabledProviders.add(k);  // off from an earlier visit
   for (const k of step.disable || []) page.setUserSwitch(k, false);  // as the switch's change handler does
   for (const k of step.enable || []) page.setUserSwitch(k, true);
+  if (step.fleet) page.applyConfiguredOracle(step.fleet);
   if (step.spark) page.setSparkMode(step.spark, false);
   if (step.pulse) step.gcp = page.withPulse(step.gcp, step.pulse);
   const aws = page.DEFAULT_AWS_LIST.map(x => ({ tag: x.tag, data: (step.aws || {})[x.tag] || null }));
@@ -129,6 +134,10 @@ for (const step of steps) {
       expandText: el('orchExpand').textContent, expandDisabled: !!el('orchExpand').disabled,
       expandAria: el('orchExpand').getAttribute('aria-expanded'),
       refreshDisabled: !!el('orchRefresh').disabled, fetches: [...fetchLog] },
+    // the heartbeat ring, and each provider pill's corner dot (class, whether it pulses, how far into the pulse)
+    beat: !step.beats ? null : { ring: el('heartbeat').classList.contains('beat'), age: el('heartbeat-age').textContent,
+      dots: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Orb', 'Local'].map(k => [k, { cls: el('dot' + k).className,
+        beat: el('dot' + k).classList.contains('beat'), delay: el('dot' + k).style['--beat-delay'] ?? null }])) },
     short: (step.short || []).map(page.fmtShort),
     leg: [...el('sparkLeg').innerHTML.matchAll(/class="leg-txt"[^>]*>([^<]*)</g)].map(m => m[1]),
     spark: el('spark').innerHTML, bench: ['bVcpus', 'bRatePerCore', 'bFleetMeta', 'eSpeed', 'eBurn']
