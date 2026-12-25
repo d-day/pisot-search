@@ -856,5 +856,102 @@ class Rules(unittest.TestCase):
 
 
 
+class DiskSize(unittest.TestCase):
+    """A job says roughly how much disk it needs; nodes say how much they have and how much a job used."""
+
+    def test_the_estimate_is_checked_and_left_out_when_unused(self):
+        self.assertEqual(J.check(job())['disk_gb'], 0)
+        self.assertEqual(J.check(job(disk_gb=400))['disk_gb'], 400)
+        self.assertNotIn('disk_gb', J.stored(J.check(job())))       # nodes on older code still read the job
+        self.assertEqual(J.stored(J.check(job(disk_gb=400)))['disk_gb'], 400)
+        for bad in (-1, 1.5, '400', True, J.DISK_MAX_GB + 1):
+            with self.subTest(bad), self.assertRaises(J.BadJob):
+                J.check(job(disk_gb=bad))
+
+    def test_which_nodes_are_short(self):
+        nodes = {'big': {'ts': 1000, 'disk_total_gb': 1000, 'disk_free_gb': 900},
+                 'small': {'ts': 1000, 'disk_total_gb': 100, 'disk_free_gb': 95},
+                 'old': {'ts': 1000},
+                 'silent': {'ts': 1, 'disk_total_gb': 10, 'disk_free_gb': 5}}
+        j = J.check(job(disk_gb=100))
+        short, unknown = J.disk_fit(j, nodes, 1100)
+        self.assertEqual(short, [('small', 95, 120)])                 # 100 GB plus 20% room
+        self.assertEqual(unknown, ['old'])
+        self.assertEqual(J.disk_fit(J.check(job()), nodes, 1100), ([], []))          # no estimate, no opinion
+        self.assertEqual(J.disk_fit(J.check(job(disk_gb=100, nodes=['big'])), nodes, 1100), ([], []))
+        self.assertEqual(J.disk_fit(J.check(job(disk_gb=100)), {'x': {'ts': 1000, 'disk_total_gb': 130,
+                                                                   'disk_free_gb': 120}}, 1100), ([], []))
+
+    def test_the_command_warns_but_refuses_nothing(self):
+        nodes = {'small': {'ts': 1000, 'disk_total_gb': 100, 'disk_free_gb': 95}, 'old': {'ts': 1000}}
+        lines = cli.disk_notes(J.check(job('big-1', disk_gb=100)), nodes, 1100)
+        self.assertEqual(len(lines), 2)
+        self.assertIn('small has 95 GB free', lines[0])
+        self.assertIn('needs about 120 GB', lines[0])
+        self.assertIn('still take the job', lines[0])
+        self.assertIn('old did not report', lines[1])
+        self.assertEqual(cli.disk_notes(J.check(job()), nodes, 1100), [])
+
+    def test_the_start_command_takes_the_estimate(self):
+        a = cli.parser().parse_args(['start', 'x', '--t', '9', '--disk-gb', '300'])
+        self.assertEqual(cli.wanted(a)['disk_gb'], 300)
+        self.assertNotIn('disk_gb', cli.wanted(cli.parser().parse_args(['start', 'x', '--t', '9'])))
+        self.assertNotIn('disk_gb', cli.FIXED)             # an estimate can be corrected later
+
+    def test_the_list_shows_estimate_and_measurement(self):
+        nodes = {'n1': {'ts': 9000, 'job': 'a', 'disk_total_gb': 500, 'disk_free_gb': 200,
+                        'disk_job_growth_gb': {'a': 140}},
+                 'n2': {'ts': 9000, 'disk_job_growth_gb': {'a': 90}}}
+        text = cli.listing({'a': J.check(job('a', disk_gb=150)), 'b': J.check(job('b'))}, {}, nodes, 9100)
+        self.assertRegex(text, r'a +t=9.*disk: about 150 GB, grew 140 GB on n1')
+        self.assertNotRegex(text, r'\bb .*disk:')                      # no estimate and no measurement: silent
+        self.assertIn('disk 200 of 500 GB free', text)
+
+    def test_the_loop_measures_growth_remembers_it_and_reports_it(self):
+        used = [100 * job_loop.GB]
+        real = shutil.disk_usage
+        shutil.disk_usage = lambda p: shutil._ntuple_diskusage(1000 * job_loop.GB, used[0], 1000 * job_loop.GB - used[0])
+        self.addCleanup(setattr, shutil, 'disk_usage', real)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        now = [1000.0]
+        make = lambda: job_loop.Loop(Rules.Store([job('a')]), 'n1', {}, d, d, clock=lambda: now[0])
+        x = make()
+        x.refresh()
+        x.job = x.best()
+        x.look_at_disk(force=True)                      # as start() does
+        for gb in (130, 190, 160):                      # grows to 190, then some is cleaned up
+            now[0] += 20
+            used[0] = gb * job_loop.GB
+            x.look_at_disk()
+        self.assertEqual(x.disk_growth, {'a': 90.0})
+        sent = []
+        x.store.report = lambda node, what: sent.append(what) or True
+        x.report()
+        self.assertEqual(sent[-1]['disk_total_gb'], 1000)
+        self.assertEqual(sent[-1]['disk_free_gb'], 840)             # 840 free, in steps of 5
+        self.assertEqual(sent[-1]['disk_job_growth_gb'], {'a': 90})
+        used[0] = 163 * job_loop.GB                                  # a change in the disk numbers alone ...
+        now[0] += 30
+        x.look_at_disk()
+        x.report()
+        self.assertEqual(len(sent), 1)                               # ... waits for the next regular report
+        now[0] += job_loop.REPORT_SEC
+        x.look_at_disk()
+        x.report()
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(make().disk_growth, {'a': 90.0})            # a restarted loop still knows
+
+    def test_an_unreadable_disk_is_left_out_of_the_report(self):
+        x = Rules().loop()
+        real = shutil.disk_usage
+        def broken(path):
+            raise OSError('no')
+        shutil.disk_usage = broken
+        self.addCleanup(setattr, shutil, 'disk_usage', real)
+        x.look_at_disk(force=True)
+        self.assertEqual(x.disk_fields(), {})
+
+
 if __name__ == '__main__':
     unittest.main()

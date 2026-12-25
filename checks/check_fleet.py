@@ -11,16 +11,21 @@ What it compares (all offline; it never talks to a cloud):
   * each node's dashboard tag and status feed against docs/dashboard.html
   * the Oracle small and big groups never exist at the same time
   * the free Arm allowance is not oversubscribed
+  * each node's disk (smallest, now, largest) and the list of frozen disks: snapshots and the like
+    that bill while nothing runs. Only aliases are written here; the cloud ids live in a gitignored file
   * docs/FLEET.md is exactly what the JSON renders to
 An out-of-date verified_on date only warns: the file records what a person last looked at.
 """
 import argparse, datetime, json, os, re, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import check_secrets
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FLEET_JSON = os.path.join(ROOT, 'docs', 'fleet.json')
 FLEET_MD = os.path.join(ROOT, 'docs', 'FLEET.md')
 DASHBOARD = os.path.join(ROOT, 'docs', 'dashboard.html')
 CLUSTERS = os.path.join(ROOT, 'cluster', 'ops', 'clusters')
+DISK_IDS = os.path.join(ROOT, 'docs', 'disk_ids.local.json')    # gitignored: alias -> the cloud's own id
 STALE_DAYS = 30
 
 STATES = {'running', 'stopped', 'held', 'terminated', 'absent', 'planned'}
@@ -30,6 +35,11 @@ PLAN_KEY = {'gcp': 'gcp', 'aws': 'aws', 'oracle-small': 'oracle_small', 'oracle-
             'oracle-free': 'oracle_free_a1', 'local': 'local'}
 REQUIRED = ('name', 'group', 'provider', 'status_feed', 'place', 'shape', 'state', 'state_note',
             'hourly_usd', 'hourly_basis')
+PROVIDERS = ('aws', 'gcp', 'oci', 'local')
+FROZEN_KINDS = {'snapshot', 'volume', 'image', 'backup'}
+FROZEN_REQUIRED = ('alias', 'kind', 'provider', 'place', 'size_gb', 'made_on', 'source_node', 'purpose', 'keep_until')
+ALIAS_RE = re.compile(r'[a-z0-9][a-z0-9-]{2,60}')
+HELD = {'stopped', 'held'}                       # the machine is off but its disk still bills
 
 
 def load(path=FLEET_JSON):
@@ -66,8 +76,102 @@ def num(s):
         return None
 
 
-def problems(fleet, clusters_dir=CLUSTERS, html=None, today=None):
-    """Return (errors, warnings), two lists of plain-English lines."""
+def node_disk(fleet, n):
+    """(smallest, now, largest) in GB for a node; None where not known. The largest is the node's own
+    override if it has one, else its provider's."""
+    lim = fleet.get('disk_limits', {}).get(n.get('provider'), {})
+    big = n['disk_max_gb'] if n.get('disk_max_gb') is not None else lim.get('max_gb')
+    return lim.get('min_gb'), n.get('disk_gb'), big
+
+
+def read_ids(path=DISK_IDS):
+    """alias -> id from the gitignored local file, or None when this machine does not have it."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            return {k: v.get('id') for k, v in json.load(f).get('ids', {}).items()}
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, AttributeError) as e:
+        raise ValueError(f'{os.path.basename(path)} is not readable: {e}')
+
+
+def date_ok(text):
+    try:
+        datetime.date.fromisoformat(text)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def disk_problems(fleet, ids, today=None):
+    """Errors and warnings about disk sizes and the frozen-disk list."""
+    err, warn = [], []
+    nodes = fleet.get('nodes', [])
+    names = {n.get('name') for n in nodes}
+    limits = fleet.get('disk_limits', {})
+    for prov in sorted({n.get('provider') for n in nodes} | set(PROVIDERS)):
+        lim = limits.get(prov)
+        if not isinstance(lim, dict) or 'max_gb' not in lim or 'min_gb' not in lim or not lim.get('basis'):
+            err.append(f"disk_limits.{prov} needs min_gb, max_gb and a basis saying where they come from")
+    for n in nodes:
+        lo, now, hi = node_disk(fleet, n)
+        if n.get('disk_max_gb') is not None and not n.get('disk_max_note'):
+            err.append(f"node {n['name']}: disk_max_gb needs a disk_max_note saying why it differs from the provider's")
+        if now is not None and lo is not None and now < lo:
+            err.append(f"node {n['name']}: disk is {now} GB, below the {lo} GB minimum")
+        if now is not None and hi is not None and now > hi:
+            err.append(f"node {n['name']}: disk is {now} GB, above the {hi} GB maximum")
+        if lo is not None and hi is not None and lo > hi:
+            err.append(f"node {n['name']}: disk minimum {lo} GB is above the maximum {hi} GB")
+
+    disks = fleet.get('disks')
+    if not isinstance(disks, dict):
+        return err + ['`disks` is missing from fleet.json'], warn
+    if not date_ok(disks.get('verified_on')):
+        err.append('disks.verified_on must be a date like 2026-12-25')
+    else:
+        age = ((today or datetime.date.today()) - datetime.date.fromisoformat(disks['verified_on'])).days
+        if age > STALE_DAYS:
+            warn.append(f"disks.verified_on is {age} days old: list the clouds' disks again and update docs/fleet.json")
+    seen = set()
+    for d in disks.get('frozen', []):
+        a = d.get('alias', '?')
+        for k in FROZEN_REQUIRED:
+            if d.get(k) in (None, ''):
+                err.append(f"frozen disk {a}: missing field `{k}`")
+        if not ALIAS_RE.fullmatch(str(a)):
+            err.append(f"frozen disk alias `{a}`: use lowercase letters, digits and dashes")
+        if a in seen:
+            err.append(f"frozen disk alias `{a}` appears twice")
+        seen.add(a)
+        if d.get('kind') not in FROZEN_KINDS:
+            err.append(f"frozen disk {a}: kind `{d.get('kind')}` is not one of {sorted(FROZEN_KINDS)}")
+        if d.get('provider') not in PROVIDERS:
+            err.append(f"frozen disk {a}: unknown provider `{d.get('provider')}`")
+        if not isinstance(d.get('size_gb'), (int, float)) or isinstance(d.get('size_gb'), bool) or d.get('size_gb', 0) <= 0:
+            err.append(f"frozen disk {a}: size_gb must be a positive number")
+        if d.get('made_on') and not date_ok(d['made_on']):
+            err.append(f"frozen disk {a}: made_on must be a date like 2026-12-20")
+        if d.get('source_node') and d['source_node'] not in names:
+            err.append(f"frozen disk {a}: source_node `{d['source_node']}` is not a node in fleet.json")
+    # The repository is public. Nothing in this file may look like a cloud's own id.
+    for i, line in enumerate(json.dumps(fleet, indent=1).splitlines(), 1):
+        for rule, _ in check_secrets.scan_line(line):
+            err.append(f"fleet.json holds something that looks like a private identifier ({rule}); "
+                       "write an alias and keep the id in docs/disk_ids.local.json")
+    if ids is not None:                          # only on a machine that has the private file
+        for d in disks.get('frozen', []):
+            if not ids.get(d.get('alias')):
+                err.append(f"frozen disk {d.get('alias')}: no id in docs/disk_ids.local.json")
+        known = seen | {f'disk:{n}' for n in names}
+        for a in sorted(set(ids) - known):
+            warn.append(f"docs/disk_ids.local.json has `{a}`, which fleet.json does not list: track it or forget it")
+    return err, warn
+
+
+def problems(fleet, clusters_dir=CLUSTERS, html=None, today=None, ids=False):
+    """Return (errors, warnings), two lists of plain-English lines. ids=False reads the private
+    id file if this machine has one; pass None to say there is none, or a dict to supply it."""
     err, warn = [], []
     nodes = fleet.get('nodes', [])
     by_name = {}
@@ -169,7 +273,12 @@ def problems(fleet, clusters_dir=CLUSTERS, html=None, today=None):
     if sum(n.get('memory_gb') or 0 for n in a1) > allow.get('a1_memory_gb', 0):
         err.append("the A1 nodes need more memory than the free allowance")
 
-    # 7. Freshness (a warning only).
+    # 7. Disk sizes and the frozen disks.
+    e, w = disk_problems(fleet, read_ids() if ids is False else ids, today)
+    err += e
+    warn += w
+
+    # 8. Freshness (a warning only).
     try:
         seen = datetime.date.fromisoformat(fleet['verified_on'])
         age = ((today or datetime.date.today()) - seen).days
@@ -206,6 +315,66 @@ def cols():
             ('Cost', lambda n: money(n['hourly_usd'])), ('State', lambda n: n['state'])]
 
 
+CLOUD = {'aws': 'AWS', 'gcp': 'Google', 'oci': 'Oracle', 'local': 'Laptop'}
+
+
+def gb(x):
+    return 'n/a' if x is None else f'{x:,.0f}' if float(x).is_integer() else f'{x:,g}'
+
+
+def disk_sections(fleet):
+    """The 'Disk sizes' and 'Frozen disks' sections of docs/FLEET.md."""
+    nodes, lim, disks = fleet['nodes'], fleet['disk_limits'], fleet['disks']
+    out = ['## Disk sizes\n',
+           'A disk is where a machine keeps its files.\n'
+           'Now is the size that exists, or is planned for a node that is not made yet.\n'
+           'Sizes are in gigabytes (GB).\n',
+           'Smallest is the least the provider will make for the image we use.\n'
+           'Largest is the most one disk of ours could be, given what the account allows today.\n',
+           table(nodes, [('Node', lambda n: f"`{n['name']}`"),
+                         ('Now', lambda n: gb(node_disk(fleet, n)[1])),
+                         ('Smallest', lambda n: gb(node_disk(fleet, n)[0])),
+                         ('Largest', lambda n: gb(node_disk(fleet, n)[2])),
+                         ('Billed while the node is off', lambda n: 'n/a' if n['provider'] == 'local'
+                          else 'yes' if n['state'] in HELD else 'no')])]
+    out.append(f"Limits were read on `{lim['read_on']}`.\n"
+               'A job that needs more room than a node has is the reason to make a disk bigger than the smallest one (docs/JOBS.md, "Disk size").\n')
+    for prov in PROVIDERS:
+        out.append(f"* **{CLOUD[prov]}:** {lim[prov]['basis']}")
+    for n in nodes:
+        if n.get('disk_max_gb') is not None:
+            out.append(f"* **`{n['name']}`:** {n['disk_max_note']}")
+    out.append('')
+    frozen = disks['frozen']
+    out += ['## Frozen disks\n',
+            'A frozen disk is storage that keeps billing while no machine is using it.\n'
+            'Most are snapshots, which are saved copies of a disk.\n'
+            'They are listed so none is forgotten and none is deleted before its work is done.\n',
+            'A snapshot is billed on the data it holds, so its size here is an upper bound.\n',
+            f"Last listed from the clouds: `{disks['verified_on']}`.\n"]
+    rows = []
+    for prov in PROVIDERS:
+        mine = [d for d in frozen if d['provider'] == prov]
+        held = [n.get('disk_gb') or 0 for n in nodes if n['provider'] == prov and n['state'] in HELD]
+        if prov != 'local':
+            rows.append((CLOUD[prov], len(mine), sum(d['size_gb'] for d in mine), len(held), sum(held)))
+    out.append(table(rows, [('Cloud', lambda r: r[0]), ('Frozen disks', lambda r: r[1]),
+                            ('Their size (GB)', lambda r: gb(r[2])), ('Stopped nodes', lambda r: r[3]),
+                            ('Their disks (GB)', lambda r: gb(r[4]))]))
+    out.append(table(frozen, [('Alias', lambda d: f"`{d['alias']}`"), ('Kind', lambda d: d['kind']),
+                              ('Cloud', lambda d: CLOUD[d['provider']]), ('Place', lambda d: d['place']),
+                              ('Size (GB)', lambda d: gb(d['size_gb'])), ('Made', lambda d: d['made_on']),
+                              ('From node', lambda d: f"`{d['source_node']}`")]))
+    for d in frozen:
+        extra = f" It holds {d['stored_gb']:g} GB of data." if d.get('stored_gb') else ''
+        out.append(f"* **`{d['alias']}`:** {d['purpose']}{extra} Keep until: {d['keep_until']}{'' if d['keep_until'].endswith('.') else '.'}")
+    out += ['', 'Each alias stands for one cloud id.\n'
+            f"The ids are in `{disks['ids_file']}` on the laptop, and git ignores that file.\n"
+            f"{disks['ids_note']}\n",
+            'The disk of each node has an id there too, under `disk:` and the node name.\n']
+    return out
+
+
 def render(fleet):
     nodes, plan, ora = fleet['nodes'], fleet['plan'], fleet['oracle']
     g = lambda grp: [n for n in nodes if n['group'] == grp]
@@ -239,6 +408,7 @@ def render(fleet):
             out.append(f"* **`{n['name']}`:** {n['state_note']}" + (f" {n['notes']}" if n.get('notes') else '')
                        + (f" {n['dashboard_note']}" if n.get('dashboard_note') else '') + '\n')
         out.append('')
+    out += disk_sections(fleet)
     out += ['## Templates\n', 'Example cluster files that are not nodes.\n']
     out += [f"* `{k}`: {v}" for k, v in fleet.get('templates', {}).items()]
     out += ['', '## How this is kept right\n',
@@ -249,6 +419,9 @@ def render(fleet):
             '* **Dashboard:** each tag and status feed in `docs/dashboard.html` is a node here, and the other way round.',
             '* **Exclusive groups:** the small and big Oracle groups cannot both exist.',
             '* **Free Arm:** the A1 nodes together stay inside the free allowance.',
+            '* **Disk sizes:** each node\'s disk is between its smallest and largest, and a largest that differs from the provider\'s has a reason.',
+            '* **Frozen disks:** each has an alias, size, date, source node and a keep-until; the file holds no cloud id (the secret scan rules apply to it).',
+            '* **Private ids:** on the laptop, which has `docs/disk_ids.local.json`, every frozen disk must have an id there, and an id with no entry here is a warning. Elsewhere this is skipped.',
             '* **Not checked:** the live clouds. This file is only as new as `verified_on`; it warns after 30 days.',
             '']
     return '\n'.join(out).rstrip('\n') + '\n'

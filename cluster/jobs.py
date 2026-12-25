@@ -38,6 +38,8 @@ MAX_CELLS = 400
 T_LIMIT = 20
 PIP_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,60}==[A-Za-z0-9][A-Za-z0-9.+!_-]{0,30}')
 MAX_ARGS = 64
+DISK_MAX_GB = 100000
+DISK_HEADROOM = 1.2     # a node should have this times the job's estimate free (docs/JOBS.md, "Disk size")
 
 # Everything a job may contain, with the value used when it is left out.
 DEFAULTS = {
@@ -51,6 +53,9 @@ DEFAULTS = {
     # A program job: the program (a path in the commit) and its arguments, the commit
     # or branch it comes from, the folder to run it in and pinned packages.
     'program': [], 'code': '', 'workdir': '', 'pip': [],
+    # Rough GB of disk the job adds on a node (its output, checkpoints and scratch files),
+    # not counting the system and the code. 0 means nobody said.
+    'disk_gb': 0,
 }
 
 
@@ -104,6 +109,7 @@ def check(raw):
     _int(job, 'sub_timeout', 1, 86400)
     _int(job, 'priority', -100, 100)
     _int(job, 'per_cell', 0, 10 ** 6)
+    _int(job, 'disk_gb', 0, DISK_MAX_GB)
     _int(job, 'created_ts', 0, 2 ** 40)
     _int(job, 'started_ts', 0, 2 ** 40)
     if job['caps_mode'] not in CAPS:
@@ -193,12 +199,44 @@ def _check_program(job):
 
 # Fields newer than some nodes' code. Left out of a job that does not use them, so a
 # node that has not updated yet still reads every other job, and then updates.
-NEWER_FIELDS = ('program', 'code', 'workdir', 'pip')
+NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'disk_gb')
 
 
 def stored(job):
     """The job as written to S3: newer fields only when they are used."""
     return {k: v for k, v in job.items() if not (k in NEWER_FIELDS and v == DEFAULTS[k])}
+
+
+def disk_fit(job, nodes, now, fresh=900):
+    """Which nodes that could take `job` have less free disk than its estimate needs.
+
+    nodes is the store's node reports. Returns (short, unknown): short lists
+    (node, free GB, needed GB); unknown the nodes that reported lately but did not say how big their
+    disk is (they run older code). Both are empty when the job gives no estimate. It only informs:
+    nothing is refused by it."""
+    short, unknown = [], []
+    if not job.get('disk_gb'):
+        return short, unknown
+    need = job['disk_gb'] * DISK_HEADROOM
+    for name, r in sorted(nodes.items()):
+        if now - r.get('ts', 0) >= fresh or (job['nodes'] and name not in job['nodes']):
+            continue
+        total, free = r.get('disk_total_gb'), r.get('disk_free_gb')
+        if total is None or free is None:
+            unknown.append(name)
+        elif free < need:
+            short.append((name, free, int(need + 0.999)))
+    return short, unknown
+
+
+def disk_growth(job_id, nodes):
+    """The most the disk grew while this job ran, as the nodes' reports say: (GB, node) or None."""
+    best = None
+    for name, r in sorted(nodes.items()):
+        gb = (r.get('disk_job_growth_gb') or {}).get(job_id)
+        if isinstance(gb, (int, float)) and (best is None or gb > best[0]):
+            best = (gb, name)
+    return best
 
 
 def test_queue(jobs_uri, job_id):
