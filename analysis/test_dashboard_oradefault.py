@@ -1,8 +1,9 @@
-"""The two Oracle boxes start off and switch themselves on, quietly, while they run.
+"""The configured Oracle box starts on, the other off, and a running box switches itself on, quietly.
 
 Oracle's trial allowance fits one group at a time: the small group of nodes (ORA-SMALL) or the one
-big node (ORA-BIG), and most of the time neither runs. So both boxes are off when the page opens.
-A box switches itself on, with no banner, once one of its nodes runs, and stays on for the visit.
+big node (ORA-BIG). docs/fleet.json says which is configured (oracle.active_group), and the page
+switches that box on. Until the file has been read, or when it names no group, both boxes are off.
+A box also switches itself on, with no banner, once one of its nodes runs, and stays on for the visit.
 The red banner is kept for one case only: the user switched a provider off by hand while it ran.
 The default is never written down; only the user's own switch changes are.
 
@@ -11,6 +12,7 @@ Run: python3 analysis/test_dashboard_oradefault.py
 Renders the real docs/dashboard.html in node (analysis/dashboard_page.js).
 Skipped, and says so, where node is missing.
 """
+import json
 import os
 import sys
 
@@ -50,7 +52,7 @@ def _fresh(step):
 
 
 def test_both_boxes_start_off():
-    page = _fresh({'now': NOW})
+    page = _fresh({'now': NOW})   # no fleet.json read: the page cannot know which group is configured
     if page is None:
         return
     assert _shown(page, 'ora') == (False, False) and _shown(page, 'orb') == (False, False), page['switches']
@@ -59,6 +61,36 @@ def test_both_boxes_start_off():
     assert page['warn']['html'] == '', page['warn']
     assert STORE not in page['stored'], 'the default is never written down'
     print('[ok] ORA-SMALL and ORA-BIG start off; the other providers start on; nothing is saved')
+
+
+def test_the_configured_group_starts_on():
+    def group(g):
+        return {'oracle': {'active_group': g}}
+    on, off = (True, True), (False, False)
+    small, big, none_, by_hand = (_fresh({'now': NOW, 'fleet': group(g), **extra})
+                                  for g, extra in (('small', {}), ('big', {}), ('none', {}),
+                                                   ('small', {'disable': ['ora']})))
+    if None in (small, big, none_, by_hand):
+        return
+    assert (_shown(small, 'ora'), _shown(small, 'orb')) == (on, off), small['switches']
+    assert (_shown(big, 'ora'), _shown(big, 'orb')) == (off, on), big['switches']
+    assert (_shown(none_, 'ora'), _shown(none_, 'orb')) == (off, off), none_['switches']
+    assert (_shown(by_hand, 'ora'), _shown(by_hand, 'orb')) == (off, off), 'switched off by hand: stays off'
+    for page in (small, big, none_, by_hand):
+        for k in ('gcp', 'aws', 'local'):
+            assert _shown(page, k) == on, (k, page['switches'])
+    for page in (small, big):
+        assert page['warn']['html'] == '' and STORE not in page['stored'], (page['warn'], page['stored'])
+    print('[ok] the group fleet.json configures starts on, the other off; nothing saved, no banner')
+
+
+def test_the_page_reads_fleet_json_and_the_fleet_list_names_a_group():
+    html = open(HTML, encoding='utf-8').read()
+    assert "applyConfiguredOracle(await fetchOpt('fleet.json'))" in html
+    with open(os.path.join(tr.REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
+        group = json.load(f)['oracle']['active_group']
+    assert group in ('small', 'big', 'none'), group   # the three values the page maps to a box
+    print('[ok] the page reads fleet.json; its oracle.active_group is one the page understands')
 
 
 def test_a_running_box_comes_on_quietly():
@@ -121,6 +153,8 @@ def test_no_oracle_config_label():
 
 if __name__ == '__main__':
     test_both_boxes_start_off()
+    test_the_configured_group_starts_on()
+    test_the_page_reads_fleet_json_and_the_fleet_list_names_a_group()
     test_a_running_box_comes_on_quietly()
     test_it_stays_on_for_the_visit()
     test_only_a_switch_off_by_hand_warns()

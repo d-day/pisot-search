@@ -165,7 +165,7 @@ Each way is a group of nodes with its own settings file.
   A failed write only warns.\
   It holds node names and a time, nothing else.
 * **What the dashboard does with it:** nothing any more.\
-  Both Oracle boxes start off on every visit, and a box switches itself on once one of its nodes runs ([DASHBOARD.md](DASHBOARD.md), "Provider switches").\
+  The Oracle box for the configured group (`oracle.active_group` in `docs/fleet.json`) starts on, the other starts off, and a box also switches itself on once one of its nodes runs ([DASHBOARD.md](DASHBOARD.md), "Provider switches").\
   The file is still written, for scripts and people who want to know which group exists.
 
 ### `oracle-small-3`
