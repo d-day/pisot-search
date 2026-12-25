@@ -8,6 +8,25 @@ It is the one place that says how many nodes each cloud has.
 Last looked at the clouds: `2026-12-25`.
 The state column is what a person saw on that day, not a live feed.
 
+## Which cloud first
+
+We prefer to use the clouds in this order.
+
+1. **Oracle.** Its $300 trial credit lasts only 30 days from signup (docs/ORACLE.md), so it runs out soonest. Spend it first.
+2. **Google.** Second: its cap is higher than AWS ($300 against $200, docs/BILLED_COST.md).
+3. **AWS.** Third: the lowest cap ($200), but the strongest cluster (three c7i.8xlarge nodes, 96 vCPU in all).
+* **Other credits:** The end dates of the Google and AWS credits are not recorded here. Check each cloud's billing page and add them.
+
+## The Oracle rule
+
+You can have **either** the Oracle small group **or** the Oracle big node, **but not both**.
+
+* **Small group:** `oci-e5-ad1`, `oci-e3-ad2`, `oci-s3-ad1` (3 nodes).
+* **Big node:** `oci-big-1` (1 node).
+* **Why:** The trial credit fits one group at a time, because a stopped node still holds its share. Switch by deleting one group, then creating the other (docs/ORACLE.md, Small group and big node).
+* **Free nodes:** outside this rule, but each still has to fit inside the trial credit cap.
+* **Enforced:** `make check` fails if a node of the inactive group exists.
+
 ## The plan
 
 These counts are what the fleet is meant to be.
@@ -20,6 +39,7 @@ These counts are what the fleet is meant to be.
 | Oracle, small group | 3 | `oracle-small` |
 | Oracle, big group | 1 | `oracle-big` |
 | Oracle, Always Free Arm | 1 | `oracle-free` |
+| Oracle, Always Free x86 micro | 1 | `oracle-free-micro` |
 | Local | 1 | `local` |
 
 Active Oracle group: `small`.
@@ -52,25 +72,24 @@ Active Oracle group: `small`.
 
 ## Oracle small group
 
-The small group and the big group are mutually exclusive.
-The trial credit fits one group at a time, because a stopped node still holds its share. Switch by deleting one group, then creating the other (docs/ORACLE.md, Small group and big node).
+Either this group or the big node, never both (see "The Oracle rule" above).
 
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
 | `oci-e5-ad1` | `VM.Standard.E5.Flex` | us-ashburn-1, availability domain 1 | 4 OCPU, 8 vCPU, 8 GB | `ORA-E5` | $0.136/h | stopped |
-| `oci-e3-ad2` | `VM.Standard.E3.Flex` | us-ashburn-1, availability domain 2 | 5 OCPU, 10 vCPU, 10 GB | `ORA-E3` | $0.14/h | held |
+| `oci-e3-ad2` | `VM.Standard.E3.Flex` | us-ashburn-1, availability domain 2 | 5 OCPU, 10 vCPU, 10 GB | `ORA-E3` | $0.14/h | stopped |
 | `oci-s3-ad1` | `VM.Standard3.Flex` | us-ashburn-1, availability domain 1 | 3 OCPU, 6 vCPU, 6 GB | `ORA-S3` | $0.129/h | stopped |
 
 * **`oci-e5-ad1`:** A stopped node still holds its share of the trial credit. Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held.
 
-* **`oci-e3-ad2`:** Created 2026-12-25 and running, but held: it does no search until release.sh. It bills from creation until deleted. The third node of the small group, made by cluster/ops/oci_burst.sh with BURST_ADS="2". Availability domain 1 had no E3 capacity on 2026-12-24 or 2026-12-25. 5 OCPU is the most that fits under the trial cap.
+* **`oci-e3-ad2`:** Stopped and parked on 2026-12-25 (the orchestrator leaves it off until start.sh). A stopped node still holds its share of the trial credit and bills until deleted. The third node of the small group, made by cluster/ops/oci_burst.sh with BURST_ADS="2". Availability domain 1 had no E3 capacity on 2026-12-24 or 2026-12-25. 5 OCPU is the most that fits under the trial cap.
 
 * **`oci-s3-ad1`:** A stopped node still holds its share of the trial credit. Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held.
 
 
 ## Oracle big group
 
-One node, as much compute as the allowance fits. It cannot exist while the small group does.
+Either this node or the small group, never both (see "The Oracle rule" above). One node, as much compute as the allowance fits.
 
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
@@ -82,13 +101,24 @@ One node, as much compute as the allowance fits. It cannot exist while the small
 ## Oracle Always Free Arm
 
 Always Free allowance: 2 OCPU and 12 GB of A1 in total.
-docs/ORACLE.md. Oracle may now publish 4 OCPU and 24 GB; that was not verified, so the smaller figure is the limit here.
+Oracle's Always Free documentation (checked 2026-12-25): 2 OCPU and 12 GB of A1 in total, cut from 4 OCPU and 24 GB around August 2026. Up to 2 free x86 micro machines.
 
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
 | `oci-free-a1` | `VM.Standard.A1.Flex` | us-ashburn-1 | 2 OCPU, 2 vCPU, 12 GB | none | $0.04/h | planned |
 
-* **`oci-free-a1`:** Not created. The A1 quota shows 41 cores free and 0 used in each availability domain on 2026-12-24. Arm: test runs only until the parity test passes (docs/ORACLE.md). The orchestrator is meant to live on this allowance too (docs/ORCHESTRATOR.md), so the role of this node is not decided. Not on the dashboard yet. Its feed, status_oci_free_a1.json, is not in DEFAULT_ORA_LIST in docs/dashboard.html.
+* **`oci-free-a1`:** Not created. On 2026-12-25 Oracle rejected 2 OCPU/12 GB and 1 OCPU/6 GB with LimitExceeded in availability domain 1 (domains 2 and 3 not tried). The A1 quota shows 41 cores free and 0 used. The likely cause is the trial credit cap (about $0.412 to $0.43 an hour in all, an inference): a free machine seems to count at list price, about $0.019/h for 1 OCPU/6 GB, and the three stopped nodes leave less room than that. The free micro node was accepted because its list price is $0. Arm: test runs only until the parity test passes (docs/ORACLE.md). The orchestrator is meant to live on this allowance too (docs/ORCHESTRATOR.md), so the role of this node is not decided. Not on the dashboard yet. Its feed, status_oci_free_a1.json, is not in DEFAULT_ORA_LIST in docs/dashboard.html.
+
+
+## Oracle Always Free x86 micro
+
+Oracle lets a tenancy keep up to 2 free x86 micro machines (about 1/8 of a core and 1 GB each). Too small to run the search; useful as a monitor or spare.
+
+| Node | Shape | Place | Size | Dashboard | Cost | State |
+|---|---|---|---|---|---|---|
+| `oci-free-micro` | `VM.Standard.E2.1.Micro` | us-ashburn-1, availability domain 2 | 1 OCPU, 2 vCPU, 1 GB | none | $0 | held |
+
+* **`oci-free-micro`:** Created 2026-12-25 and running, held: no search runs on it. Booted, reachable over SSH, agent active at repo 4e333c7. Its power-on self-test (fast, t=8..9) passed in 1082 s, about 18 minutes, and its status feed object exists. Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Orchestrator test, 2026-12-25: cluster/orchestrator/setup.sh installed the gcloud and oci CLIs (aws was already there, version 1), and watchdog.py --once --dry-run ran in 0.24 s using 21 MB. Memory peaked at 724 of 952 MB with the node agent running and no swap. No cloud credentials were given, so it never read real node states. The orchestrator service is installed but disabled. First-boot updates held the package lock for over 40 minutes, so installs on this machine are slow. Not on the dashboard: status_oci_free_micro.json is published but is not listed in DEFAULT_ORA_LIST in docs/dashboard.html.
 
 
 ## Local
@@ -117,10 +147,11 @@ Largest is the most one disk of ours could be, given what the account allows tod
 | `aws-east2` | 100 | 8 | 16,384 | yes |
 | `aws-west2` | 100 | 8 | 16,384 | yes |
 | `oci-e5-ad1` | 50 | 50 | 30,720 | yes |
-| `oci-e3-ad1` | 50 | 50 | 30,720 | no |
+| `oci-e3-ad2` | 50 | 50 | 30,720 | yes |
 | `oci-s3-ad1` | 50 | 50 | 30,720 | yes |
 | `oci-big-1` | 50 | 50 | 30,720 | no |
 | `oci-free-a1` | 50 | 50 | 200 | no |
+| `oci-free-micro` | 50 | 50 | 30,720 | yes |
 | `local-pc` | n/a | n/a | 60 | n/a |
 
 Limits were read on `2026-12-25`.
@@ -146,7 +177,7 @@ Last listed from the clouds: `2026-12-25`.
 |---|---|---|---|---|
 | AWS | 7 | 350 | 3 | 300 |
 | Google | 1 | 30 | 1 | 100 |
-| Oracle | 0 | 0 | 2 | 100 |
+| Oracle | 0 | 0 | 4 | 200 |
 
 | Alias | Kind | Cloud | Place | Size (GB) | Made | From node |
 |---|---|---|---|---|---|---|
