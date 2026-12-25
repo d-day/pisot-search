@@ -19,7 +19,9 @@ This process never stops a job because S3 cannot be read. SIGTERM, SIGINT and
 SIGUSR1 are passed on, and the loop ends when the work has drained (exit 75).
 """
 import json
+import math
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -33,6 +35,9 @@ EXIT_STOPPED = 75
 EXIT_STRAY = 77             # run.sh found a copy of the run started by hand (stray guard)
 MAX_CRASHES = 3
 REPORT_SEC = 300
+GB = 1 << 30
+DISK_SAMPLE_SEC = 10        # how often the data disk is looked at, so a short peak is not missed
+DISK_KEEP = 30              # growth is remembered for this many jobs
 
 
 def _int_or(text, default):
@@ -64,6 +69,15 @@ class Loop:
         self.not_before = {}        # job id -> clock time of the next try
         self.updated_at = clock()   # run.sh's service updated the code at this start
         self.reported = (None, 0.0)
+        self.disk_total = self.disk_used = None     # GB of the data disk, last looked at
+        self.disk_seen = None                       # clock time of that look
+        self.disk_base = None                       # (job id, GB used when it started)
+        self.disk_path = os.path.join(data, 'jobs_disk_growth.json')
+        try:
+            with open(self.disk_path) as f:
+                self.disk_growth = {str(k): float(v) for k, v in json.load(f).items()}
+        except (OSError, ValueError, AttributeError, TypeError):
+            self.disk_growth = {}                   # job id -> most GB the disk grew while it ran here
         self.given_up_path = os.path.join(data, 'jobs_given_up.json')
         try:
             with open(self.given_up_path) as f:
@@ -165,15 +179,57 @@ class Loop:
             log(f'starting {job["id"]}: {what}, '
                 f'{"proof" if job["proof"] else "test"}, priority {job["priority"]}')
         self.job, self.asked, self.passed_on = job, False, False
+        self.disk_base = None
+        self.look_at_disk(force=True)           # the disk as the job finds it
         self.child = subprocess.Popen(['bash', os.path.join(HERE, 'run.sh')], env=env,
                                       stdin=subprocess.DEVNULL)
         self.pass_on()              # a stop may have arrived while it was starting
         self.report()
 
+    def look_at_disk(self, force=False):
+        """Note how full the data disk is, and how much it has grown since this job started.
+        Looks at most every DISK_SAMPLE_SEC. Free space, and the growth per job (the node's
+        own record of what a job needed), are for the report and for `job.py list`."""
+        now = self.clock()
+        if not force and self.disk_seen is not None and now - self.disk_seen < DISK_SAMPLE_SEC:
+            return
+        self.disk_seen = now
+        try:
+            u = shutil.disk_usage(self.data)
+        except OSError:
+            return
+        self.disk_total, self.disk_used = u.total / GB, u.used / GB
+        if self.job is None:
+            self.disk_base = None
+            return
+        jid = self.job['id']
+        if self.disk_base is None or self.disk_base[0] != jid:
+            self.disk_base = (jid, self.disk_used)
+        grew = max(0.0, self.disk_used - self.disk_base[1])
+        if grew > self.disk_growth.get(jid, 0.0):
+            self.disk_growth[jid] = grew
+            for old in list(self.disk_growth)[:-DISK_KEEP]:
+                del self.disk_growth[old]
+            try:
+                with open(self.disk_path + '.tmp', 'w') as f:
+                    json.dump(self.disk_growth, f)
+                os.replace(self.disk_path + '.tmp', self.disk_path)
+            except OSError as e:
+                log(f'could not save disk growth: {e}')
+
+    def disk_fields(self):
+        """The disk part of the report, in whole GB, so it changes only when it matters."""
+        if self.disk_total is None:
+            return {}
+        return {'disk_total_gb': round(self.disk_total),
+                'disk_free_gb': int((self.disk_total - self.disk_used) // 5 * 5),
+                'disk_job_growth_gb': {k: math.ceil(v) for k, v in self.disk_growth.items()}}
+
     def wait(self, seconds):
         """The child's exit status, or None if it is still running after `seconds`."""
         end = self.clock() + seconds
         while True:
+            self.look_at_disk()
             rc = self.child.poll()
             if rc is not None:
                 self.child = None
@@ -197,6 +253,7 @@ class Loop:
     def ended(self, rc):
         """The child is gone. Returns the loop's own exit status, or None to go on."""
         job, asked = self.job, self.asked
+        self.look_at_disk(force=True)           # last look while the job still counts as running
         self.job = None
         if self.stop is not None:
             log('stopped on request')
@@ -273,7 +330,11 @@ class Loop:
                 'job': self.job['id'] if self.job else None,
                 'given_up': {k: v['why'] for k, v in self.given_up.items()
                              if self.jobs.get(k, {}).get('started_ts') == v.get('started_ts')}}
-        if what == self.reported[0] and self.clock() - self.reported[1] < REPORT_SEC:
+        what.update(self.disk_fields())
+        # A change in the disk numbers alone waits for the next regular report; anything else goes at once.
+        last, at = self.reported
+        core = lambda d: {k: v for k, v in d.items() if not k.startswith('disk_')}
+        if last is not None and core(what) == core(last) and self.clock() - at < REPORT_SEC:
             return
         try:
             if self.store.report(self.node, what):

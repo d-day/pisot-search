@@ -116,9 +116,9 @@ Oracle lets a tenancy keep up to 2 free x86 micro machines (about 1/8 of a core 
 
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
-| `oci-free-micro` | `VM.Standard.E2.1.Micro` | us-ashburn-1, availability domain 2 | 1 OCPU, 2 vCPU, 1 GB | none | $0 | held (unproven) |
+| `oci-free-micro` | `VM.Standard.E2.1.Micro` | us-ashburn-1, availability domain 2 | 1 OCPU, 2 vCPU, 1 GB | none | $0 | held |
 
-* **`oci-free-micro`:** Created 2026-12-25 and running, held: no search runs on it. Booted, reachable over SSH, 952 MB of RAM, agent service active at repo 4e333c7. Unproven: its power-on self-test had started but not finished, and no status feed had appeared, about 3 minutes after the agent started. Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Not on the dashboard. No feed is published yet and none is listed in DEFAULT_ORA_LIST in docs/dashboard.html.
+* **`oci-free-micro`:** Created 2026-12-25 and running, held: no search runs on it. Booted, reachable over SSH, agent active at repo 4e333c7. Its power-on self-test (fast, t=8..9) passed in 1082 s, about 18 minutes, and its status feed object exists. Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Orchestrator test, 2026-12-25: cluster/orchestrator/setup.sh installed the gcloud and oci CLIs (aws was already there, version 1), and watchdog.py --once --dry-run ran in 0.24 s using 21 MB. Memory peaked at 724 of 952 MB with the node agent running and no swap. No cloud credentials were given, so it never read real node states. The orchestrator service is installed but disabled. First-boot updates held the package lock for over 40 minutes, so installs on this machine are slow. Not on the dashboard: status_oci_free_micro.json is published but is not listed in DEFAULT_ORA_LIST in docs/dashboard.html.
 
 
 ## Local
@@ -130,6 +130,80 @@ Oracle lets a tenancy keep up to 2 free x86 micro machines (about 1/8 of a core 
 
 * **`local-pc`:** Off most of the time. The dashboard shows it only while a run is going.
 
+
+## Disk sizes
+
+A disk is where a machine keeps its files.
+Now is the size that exists, or is planned for a node that is not made yet.
+Sizes are in gigabytes (GB).
+
+Smallest is the least the provider will make for the image we use.
+Largest is the most one disk of ours could be, given what the account allows today.
+
+| Node | Now | Smallest | Largest | Billed while the node is off |
+|---|---|---|---|---|
+| `gcs-cent1` | 100 | 10 | 4,096 | yes |
+| `aws-east1` | 100 | 8 | 16,384 | yes |
+| `aws-east2` | 100 | 8 | 16,384 | yes |
+| `aws-west2` | 100 | 8 | 16,384 | yes |
+| `oci-e5-ad1` | 50 | 50 | 30,720 | yes |
+| `oci-e3-ad2` | 50 | 50 | 30,720 | yes |
+| `oci-s3-ad1` | 50 | 50 | 30,720 | yes |
+| `oci-big-1` | 50 | 50 | 30,720 | no |
+| `oci-free-a1` | 50 | 50 | 200 | no |
+| `oci-free-micro` | 50 | 50 | 30,720 | yes |
+| `local-pc` | n/a | n/a | 60 | n/a |
+
+Limits were read on `2026-12-25`.
+A job that needs more room than a node has is the reason to make a disk bigger than the smallest one (docs/JOBS.md, "Disk size").
+
+* **AWS:** Minimum: the Ubuntu 24.04 image used by the three nodes has an 8 GB root volume (read from the image). Maximum: AWS's documented limit of 16 TiB for one gp3 volume, not read from the API. The regional gp3 quota read in all three regions is 50 TiB, so the one-volume limit is the tighter one.
+* **Google:** Minimum: the Ubuntu 24.04 image is 10 GB (read). Maximum: the regional DISKS_TOTAL_GB quota in us-central1, 4096 GB (read). The node's Hyperdisk is not counted in that quota (usage reads 0), so the real Hyperdisk limit was not found; 4096 is a cautious cap.
+* **Oracle:** Minimum: Oracle's documented 50 GB boot-volume minimum, not read from the API. Maximum: the block-storage limit in availability domain 1, 30,620 GB free plus 100 GB used. Every disk in that domain shares it.
+* **Laptop:** No minimum is set. Maximum: free space on the laptop's C: drive, 60 GB. The WSL disk is a file that grows into it, so the laptop's own 1 TB virtual disk is not the limit.
+* **`oci-free-a1`:** Always Free block storage is 200 GB in total (limit total-free-storage-gb, read on 2026-12-25); more is billed.
+
+## Frozen disks
+
+A frozen disk is storage that keeps billing while no machine is using it.
+Most are snapshots, which are saved copies of a disk.
+They are listed so none is forgotten and none is deleted before its work is done.
+
+A snapshot is billed on the data it holds, so its size here is an upper bound.
+
+Last listed from the clouds: `2026-12-25`.
+
+| Cloud | Frozen disks | Their size (GB) | Stopped nodes | Their disks (GB) |
+|---|---|---|---|---|
+| AWS | 7 | 350 | 3 | 300 |
+| Google | 1 | 30 | 1 | 100 |
+| Oracle | 0 | 0 | 4 | 200 |
+
+| Alias | Kind | Cloud | Place | Size (GB) | Made | From node |
+|---|---|---|---|---|---|---|
+| `aws-e1-unwind` | snapshot | AWS | us-east-1 | 30 | 2026-12-20 | `aws-east1` |
+| `aws-e1-archive` | snapshot | AWS | us-east-1 | 100 | 2026-12-21 | `aws-east1` |
+| `aws-e2-copy-of-e1-unwind` | snapshot | AWS | us-east-2 | 30 | 2026-12-20 | `aws-east1` |
+| `aws-e2-copy-of-w2-unwind` | snapshot | AWS | us-east-2 | 30 | 2026-12-20 | `aws-west2` |
+| `aws-e2-old-final` | snapshot | AWS | us-east-2 | 30 | 2026-12-21 | `aws-east2` |
+| `aws-w2-unwind` | snapshot | AWS | us-west-2 | 30 | 2026-12-20 | `aws-west2` |
+| `aws-w2-archive` | snapshot | AWS | us-west-2 | 100 | 2026-12-21 | `aws-west2` |
+| `gcp-t12-final` | snapshot | Google | us-central1 | 30 | 2026-12-20 | `gcs-cent1` |
+
+* **`aws-e1-unwind`:** Copy of the E1 disk taken when the old E1 machine was unwound. Keep until: The redeployed E1 is verified (docs/CONTROL_SUMMARY.md).
+* **`aws-e1-archive`:** Copy of the E1 disk kept for a read-only check of its checkpoints. Keep until: undecided.
+* **`aws-e2-copy-of-e1-unwind`:** The E1 unwind snapshot copied to us-east-2, so it can be read next to the E2 machine. Keep until: The redeployed E1 is verified (docs/CONTROL_SUMMARY.md).
+* **`aws-e2-copy-of-w2-unwind`:** The W2 unwind snapshot copied to us-east-2, so it can be read next to the E2 machine. Keep until: The redeployed W2 is verified (docs/CONTROL_SUMMARY.md).
+* **`aws-e2-old-final`:** Final copy of the old E2 disk, taken just before that machine was retired. Keep until: undecided.
+* **`aws-w2-unwind`:** Copy of the W2 disk taken when the old W2 machine was unwound. Keep until: The redeployed W2 is verified (docs/CONTROL_SUMMARY.md).
+* **`aws-w2-archive`:** Copy of the W2 disk taken before its Spot request was cancelled. Keep until: undecided.
+* **`gcp-t12-final`:** Backup of the retired pisot-t12 machine's disk, taken before it was replaced by gcs-cent1. It holds 1.79 GB of data. Keep until: undecided.
+
+Each alias stands for one cloud id.
+The ids are in `docs/disk_ids.local.json` on the laptop, and git ignores that file.
+This repository is public, so no cloud id is written anywhere in it.
+
+The disk of each node has an id there too, under `disk:` and the node name.
 
 ## Templates
 
@@ -147,4 +221,7 @@ Then run `python3 checks/check_fleet.py --write` and commit `docs/FLEET.md`.
 * **Dashboard:** each tag and status feed in `docs/dashboard.html` is a node here, and the other way round.
 * **Exclusive groups:** the small and big Oracle groups cannot both exist.
 * **Free Arm:** the A1 nodes together stay inside the free allowance.
+* **Disk sizes:** each node's disk is between its smallest and largest, and a largest that differs from the provider's has a reason.
+* **Frozen disks:** each has an alias, size, date, source node and a keep-until; the file holds no cloud id (the secret scan rules apply to it).
+* **Private ids:** on the laptop, which has `docs/disk_ids.local.json`, every frozen disk must have an id there, and an id with no entry here is a warning. Elsewhere this is skipped.
 * **Not checked:** the live clouds. This file is only as new as `verified_on`; it warns after 30 days.
