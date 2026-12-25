@@ -516,6 +516,42 @@
     </div>
   </section>
 
+  <!-- Coverage Heatmap: t x L, quadrants Aδ0 Aδ1 / Bδ0 Bδ1 -->
+  <section class="heat-card">
+    <div class="heat-head">
+      <h2>Coverage heatmap — where the proof stands</h2>
+      <span class="heat-hint" title="Certified caps: excluded cells need no enumeration">t = half-degree · d = 2t+3 · caps_mode=certified</span>
+      <a class="heat-hint" href="exclusion_library.html" title="Open the exclusion explorer: every exclusion, work in progress and tree cut">Exclusion explorer ↗</a>
+    </div>
+    <div class="heat-legend">
+      <span class="li" title="Enumerated; not yet certified"><span class="sw done"></span>done</span>
+      <span class="li" title="All cells recorded; every survivor EMPTY"><span class="sw cert"></span>CERTIFIED <span class="emoji-fixed">🔒</span></span>
+      <span class="li" title="Active: running on GCP now"><span class="sw gcp"></span>GCP</span>
+      <span class="li" title="Active: running on AWS-E1 now"><span class="sw aws1"></span>E1</span>
+      <span class="li" title="Active: running on AWS-E2 now"><span class="sw aws2"></span>E2</span>
+      <span class="li" title="Active: running on AWS-W2 now"><span class="sw aws3"></span>W2</span>
+      <span id="heatLegLocal" class="li hidden" title="Active: running on the local PC now"><span class="sw local"></span>LOCAL</span>
+      <span id="heatLegOraE5" class="li hidden" title="Active: running on the Oracle E5 node now"><span class="sw ora"></span>O-E5</span>
+      <span id="heatLegOraE3" class="li hidden" title="Active: running on the Oracle E3 node now"><span class="sw ora3"></span>O-E3</span>
+      <span id="heatLegOraS3" class="li hidden" title="Active: running on the Oracle Standard3 node now"><span class="sw oras3"></span>O-S3</span>
+      <span id="heatLegOraBig" class="li hidden" title="Active: running on the big Oracle node now"><span class="sw orabig"></span>O-BIG</span>
+      <span class="li" title="Survivor neither EMPTY nor FOUND; blocks certification"><span class="sw undspot"></span>undecided</span>
+      <span class="li" title="⏱️ = hit max LLL budget"><span class="sw hardspot"></span>max-budget</span>
+      <span class="li" title="Test/speculative run; never certifies"><span class="sw test"></span>test</span>
+      <span class="li" title="Not started"><span class="sw pending"></span>pending</span>
+      <span class="li" title="Excluded by branch caps: no candidate possible; not enumerated"><span class="sw excluded">✕</span>excluded</span>
+      <span class="li" title="Expected witness A17 δ1 L=1 · degree 38 · β≈3.001386942833"><span class="sw expected">★</span>★ witness A17δ1</span>
+      <label class="li" title="Quadrants that the root-coordinate certificates close beyond the caps (analysis/root_coordinate_cuts). Not a cap: nothing here skips them, and the certificates are not reviewed yet."><input type="checkbox" id="heatRc" checked aria-label="Show quadrants closed by root-coordinate certificates"><span class="sw rc"></span>closed by certificates, unreviewed</label>
+      <label class="li" title="Each row's little node marks: one for every node on the dashboard (switched-off boxes leave out theirs), dimmed unless that node is working for the row. Tick to draw only the nodes that are working for the row."><input type="checkbox" id="heatWorkOnly" aria-label="Show node marks only for nodes working on the row">only working nodes' marks</label>
+      <span class="quad-note" title="Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">Aδ0·Aδ1 / Bδ0·Bδ1</span>
+    </div>
+    <div class="heat-grid" id="heatGrid" role="grid" aria-label="Coverage by half-degree t and L"></div>
+    <div class="peak-caption" title="Peak-cost columns">▲ L = 4–7 is the peak-cost band — most of the remaining work lives in those four columns</div>
+    <div class="event-key" id="heatEventKey" aria-label="Action emoji key and event counts"></div>
+    <div class="cell-detail" id="heatDetail" aria-live="polite"></div>
+  </section>
+  <div id="heatTooltip"></div>
+
   <!-- Provider on/off switches: a switched-off provider's card and status
        pill are removed and the remaining boxes widen to fill the width. Its
        work still counts in the totals. Persisted in localStorage;
@@ -621,43 +657,8 @@
   </section>
 
 
-  <!-- Coverage Heatmap: t x L, quadrants Aδ0 Aδ1 / Bδ0 Bδ1 -->
-  <section class="heat-card">
-    <div class="heat-head">
-      <h2>Coverage heatmap — where the proof stands</h2>
-      <span class="heat-hint" title="Certified caps: excluded cells need no enumeration">t = half-degree · d = 2t+3 · caps_mode=certified</span>
-      <a class="heat-hint" href="exclusion_library.html" title="Open the exclusion explorer: every exclusion, work in progress and tree cut">Exclusion explorer ↗</a>
-    </div>
-    <div class="heat-legend">
-      <span class="li" title="Enumerated; not yet certified"><span class="sw done"></span>done</span>
-      <span class="li" title="All cells recorded; every survivor EMPTY"><span class="sw cert"></span>CERTIFIED <span class="emoji-fixed">🔒</span></span>
-      <span class="li" title="Active: running on GCP now"><span class="sw gcp"></span>GCP</span>
-      <span class="li" title="Active: running on AWS-E1 now"><span class="sw aws1"></span>E1</span>
-      <span class="li" title="Active: running on AWS-E2 now"><span class="sw aws2"></span>E2</span>
-      <span class="li" title="Active: running on AWS-W2 now"><span class="sw aws3"></span>W2</span>
-      <span id="heatLegLocal" class="li hidden" title="Active: running on the local PC now"><span class="sw local"></span>LOCAL</span>
-      <span id="heatLegOraE5" class="li hidden" title="Active: running on the Oracle E5 node now"><span class="sw ora"></span>O-E5</span>
-      <span id="heatLegOraE3" class="li hidden" title="Active: running on the Oracle E3 node now"><span class="sw ora3"></span>O-E3</span>
-      <span id="heatLegOraS3" class="li hidden" title="Active: running on the Oracle Standard3 node now"><span class="sw oras3"></span>O-S3</span>
-      <span id="heatLegOraBig" class="li hidden" title="Active: running on the big Oracle node now"><span class="sw orabig"></span>O-BIG</span>
-      <span class="li" title="Survivor neither EMPTY nor FOUND; blocks certification"><span class="sw undspot"></span>undecided</span>
-      <span class="li" title="⏱️ = hit max LLL budget"><span class="sw hardspot"></span>max-budget</span>
-      <span class="li" title="Test/speculative run; never certifies"><span class="sw test"></span>test</span>
-      <span class="li" title="Not started"><span class="sw pending"></span>pending</span>
-      <span class="li" title="Excluded by branch caps: no candidate possible; not enumerated"><span class="sw excluded">✕</span>excluded</span>
-      <span class="li" title="Expected witness A17 δ1 L=1 · degree 38 · β≈3.001386942833"><span class="sw expected">★</span>★ witness A17δ1</span>
-      <label class="li" title="Quadrants that the root-coordinate certificates close beyond the caps (analysis/root_coordinate_cuts). Not a cap: nothing here skips them, and the certificates are not reviewed yet."><input type="checkbox" id="heatRc" checked aria-label="Show quadrants closed by root-coordinate certificates"><span class="sw rc"></span>closed by certificates, unreviewed</label>
-      <label class="li" title="Each row's little node marks: one for every node on the dashboard (switched-off boxes leave out theirs), dimmed unless that node is working for the row. Tick to draw only the nodes that are working for the row."><input type="checkbox" id="heatWorkOnly" aria-label="Show node marks only for nodes working on the row">only working nodes' marks</label>
-      <span class="quad-note" title="Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">Aδ0·Aδ1 / Bδ0·Bδ1</span>
-    </div>
-    <div class="heat-grid" id="heatGrid" role="grid" aria-label="Coverage by half-degree t and L"></div>
-    <div class="peak-caption" title="Peak-cost columns">▲ L = 4–7 is the peak-cost band — most of the remaining work lives in those four columns</div>
-    <div class="event-key" id="heatEventKey" aria-label="Action emoji key and event counts"></div>
-    <div class="cell-detail" id="heatDetail" aria-live="polite"></div>
-  </section>
-  <div id="heatTooltip"></div>
 
-  <!-- Simulator (docs/dashboard_sim.js): its controls are always here, under the heat map, but its switch starts off.
+  <!-- Simulator (docs/dashboard_sim.js): its controls are always here, further down the Live view, but its switch starts off.
        Off, the page shows only real feeds. On, it shows made-up runs and reads no feed. ?simulate starts with the switch on. -->
   <section id="simHost" class="card"></section>
 
