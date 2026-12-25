@@ -162,10 +162,12 @@ Before enabling it on the orchestrator, grant these extra read/publish permissio
 
 * **AWS:** add `ce:GetCostAndUsage` (resource `*`) and `s3:PutObject` on `arn:aws:s3:::BUCKET/status_billed.json`.\
   `s3:GetObject` on `status_*.json` is already covered.
-* **Oracle:** add `Allow dynamic-group pisot-orchestrator to read usage-data in tenancy`, and set `OCI_AUTH=instance_principal` in `billed.env`.\
+* **Oracle:** add `Allow dynamic-group pisot-orchestrator to read usage-reports in tenancy`, and set `OCI_AUTH=instance_principal` in `billed.env`.\
+  (`usage-data` is rejected by Oracle IAM with `"No permissions found"`.)\
   `cost.py sync` forwards `OCI_AUTH` (or `--oci-auth`) to `oci --auth`.
-* **Google:** ensure the orchestrator's GCP identity has `roles/bigquery.jobUser` on the project and `roles/bigquery.dataViewer` on the billing export dataset.
-* **Cutover:** disable the laptop's scheduled task ("Pisot billed sync") once the timer publishes cleanly so Cost Explorer is only called once a day.
+* **Google:** ensure the orchestrator's GCP identity has `roles/bigquery.jobUser` on the project and `roles/bigquery.dataViewer` (or dataset `READER`) on the billing export dataset.\
+  If the orchestrator authenticates via Workload Identity Federation (`gcp-wif.env`), add a drop-in `/etc/systemd/system/pisot-billed-sync.service.d/gcp-keyless.conf` with `EnvironmentFile=/home/ubuntu/.config/pisot/gcp-wif.env` (matching `pisot-orchestrator.service`).
+* **Cutover:** disable the laptop's scheduled task (`Pisot billed sync`) once the timer publishes cleanly so Cost Explorer is only called once a day.
 
 ## Tests
 
