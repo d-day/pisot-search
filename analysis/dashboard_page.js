@@ -124,7 +124,7 @@ for (const step of steps) {
     warn: { cls: el('hiddenWarn').className, html: el('hiddenWarn').innerHTML },
     stored: { ...stored },
     local: Object.fromEntries(['cardLocal', 'pillLocal', 'heatLegLocal']
-      .map(i => [i, !el(i).classList.contains('hidden')])),
+      .map(i => [i, !el(i).classList.contains(i === 'heatLegLocal' ? 'off' : 'hidden')])),
     localCard: Object.fromEntries(['Host', 'Nps', 'Cost', 'Elapsed', 'NodesRow'].map(k =>
       [k, el('local' + k)[k === 'NodesRow' ? 'innerHTML' : 'textContent']])),
     status: { local: el('statusLocal').textContent, ora: el('statusOra').textContent, orb: el('statusOrb').textContent,

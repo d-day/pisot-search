@@ -52,8 +52,8 @@ def test_local_node():
     without, both, alone, nothing, just_done, stopped, finished, off, silent, shared = pages
 
     # No run going on it: exactly the page without it. The LOC column and the
-    # LOCAL pill (the fifth on the feed row) always stand, dimmed; its legends
-    # and markers do not. (The idle card's own text is left out of the comparison.)
+    # LOCAL pill (the fifth on the feed row) always stand, dimmed; so does its legend
+    # entry (lit only while a run is going on it). Its markers do not. (The idle card's own text is left out of the comparison.)
     assert without['local'] == {'cardLocal': True, 'pillLocal': True,
                                 'heatLegLocal': False}, without['local']
     for name, page, plain in (('stopped', stopped, without), ('finished', finished, without),

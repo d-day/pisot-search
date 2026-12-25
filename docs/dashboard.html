@@ -408,20 +408,21 @@
   .hquad.faint{box-shadow:inset 0 0 0 1px rgba(38,51,84,.6)}
   /* Closed by the root-coordinate certificates (not a cap, not reviewed): an outline over whatever the quadrant shows. */
   .hquad[data-rc]{outline:2px solid #e879f9;outline-offset:-2px}.heat-card.rc-off .hquad[data-rc]{outline:none}
-  /* Heat map header: title and key facts on the left, the explorer link on the right. The legend is one row per kind of label. */
+  /* Heat map header: title on the left, the explorer link on the right. The legend is one aligned row per kind of label. */
   .heat-head{align-items:flex-start;flex-wrap:nowrap}
   .heat-titles{min-width:0}
-  .heat-sub{display:flex;flex-wrap:wrap;gap:2px 14px;margin-top:4px}
-  .heat-sub .quad-note{margin-left:0}
   .heat-explore{flex:none;font-size:12px;color:#8d9cbd;text-decoration:none;white-space:nowrap;background:#16223d;border:1px solid #2a3a66;border-radius:999px;padding:4px 12px}
   .heat-explore:hover{color:#e7edf9;border-color:#38bdf8}
   .heat-explore:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
-  .heat-legend{border-top:1px solid #1f2b4d;padding-top:10px;margin-bottom:12px}
-  .heat-legend .leg-group{flex:1 1 100%;display:grid;grid-template-columns:104px 1fr;gap:4px 12px;align-items:baseline}
+  .heat-legend{border-top:1px solid #1f2b4d;padding-top:9px;margin-bottom:10px;row-gap:6px}
+  .heat-legend .leg-group{flex:1 1 100%;display:grid;grid-template-columns:78px 1fr;gap:4px 10px;align-items:center}
   .heat-legend .leg-k{font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:#5f6f94}
-  .heat-legend .leg-items{display:flex;flex-wrap:wrap;gap:5px 14px;align-items:center}
-  .heat-legend .leg-pre{font-size:11px;color:#5f6f94;margin-right:-8px}
+  .heat-legend .leg-items{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center}
+  .heat-legend .li small{font-size:inherit;color:#5f6f94;margin-right:-5px}
+  .heat-legend .li.off{opacity:.4}
   .sw.failed{background:#dc2626;box-shadow:inset 0 0 0 1px #fca5a5}
+  .heat-legend.heat-options{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center;border-top:1px solid #1f2b4d;padding-top:8px;margin:10px 0 0}
+  .heat-legend.heat-options .leg-k{width:78px;margin-right:-6px}
   @media(max-width:640px){.heat-head{flex-wrap:wrap}.heat-legend .leg-group{grid-template-columns:1fr;gap:2px}}
   .sw.rc{background:transparent;box-shadow:inset 0 0 0 2px #e879f9}.heat-legend label.li{cursor:pointer}.heat-legend label.li input{margin:0;accent-color:#e879f9}
   .stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:8px;margin:2px 0 12px}.stage{background:#0e1528;border:1px solid #26345c;border-radius:8px;padding:8px 10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#8d9cbd}.stage b{display:block;font-size:17px;color:#e7edf9;margin:2px 0}.stage em{font-style:normal;color:#2ee6a8}.stage.long b{font-size:13px;overflow-wrap:anywhere}.stage.hot{border-color:#fbbf24}.stage.hot b,.stage.hot em{color:#fbbf24}.stage.bad{border-color:#f87171}.stage.bad b,.stage.bad em{color:#f87171}
@@ -552,15 +553,12 @@
   <section class="heat-card">
     <div class="heat-head">
       <div class="heat-titles">
-        <h2>Coverage heatmap — where the proof stands</h2>
-        <div class="heat-sub">
-          <span class="heat-hint" title="Certified caps: excluded cells need no enumeration">t = half-degree · d = 2t+3 · caps_mode=certified</span>
-          <span class="quad-note" title="Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">each cell: Aδ0 Aδ1 / Bδ0 Bδ1</span>
-        </div>
+        <h2 title="Certified caps: excluded cells need no enumeration. t = half-degree · d = 2t+3 · caps_mode=certified. Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">Coverage heatmap — where the proof stands</h2>
       </div>
       <a class="heat-explore" href="exclusion_library.html" title="Open the exclusion explorer: every exclusion, work in progress and tree cut">Exclusion explorer ↗</a>
     </div>
-    <!-- Legend, grouped by what the colour says: the state of a cell, who is working on it, test runs, display options. -->
+    <!-- Legend: one aligned row per kind of label. Cell state is what a cell looks like; Running on is which node is working on
+         it; Test runs are the two looks only test and checker runs have. The display options are below the grid. -->
     <div class="heat-legend">
       <div class="leg-group" role="group" aria-label="Cell state">
         <span class="leg-k">Cell state</span>
@@ -575,18 +573,17 @@
         </div>
       </div>
       <div class="leg-group" role="group" aria-label="Running on">
-        <span class="leg-k" title="Cells a node is working on right now">Running on</span>
+        <span class="leg-k" title="Cells a node is working on right now; dimmed while the node is not">Running on</span>
         <div class="leg-items">
           <span class="li" title="Active: running on GCP now"><span class="sw gcp"></span>GCP</span>
-          <span class="leg-pre" title="Amazon: the three AWS nodes">AWS</span>
-          <span class="li" title="Active: running on AWS-E1 now"><span class="sw aws1"></span>E1</span>
-          <span class="li" title="Active: running on AWS-E2 now"><span class="sw aws2"></span>E2</span>
-          <span class="li" title="Active: running on AWS-W2 now"><span class="sw aws3"></span>W2</span>
-          <span id="heatLegLocal" class="li hidden" title="Active: running on the local PC now"><span class="sw local"></span>LOCAL</span>
-          <span id="heatLegOraE5" class="li hidden" title="Active: running on the Oracle E5 node now"><span class="sw ora"></span>O-E5</span>
-          <span id="heatLegOraE3" class="li hidden" title="Active: running on the Oracle E3 node now"><span class="sw ora3"></span>O-E3</span>
-          <span id="heatLegOraS3" class="li hidden" title="Active: running on the Oracle Standard3 node now"><span class="sw oras3"></span>O-S3</span>
-          <span id="heatLegOraBig" class="li hidden" title="Active: running on the big Oracle node now"><span class="sw orabig"></span>O-BIG</span>
+          <span class="li" title="Active: running on AWS-E1 now"><span class="sw aws1"></span><small>AWS-</small>E1</span>
+          <span class="li" title="Active: running on AWS-E2 now"><span class="sw aws2"></span><small>AWS-</small>E2</span>
+          <span class="li" title="Active: running on AWS-W2 now"><span class="sw aws3"></span><small>AWS-</small>W2</span>
+          <span id="heatLegLocal" class="li off" title="Active: running on the local PC now (dimmed while it is not)"><span class="sw local"></span>LOCAL</span>
+          <span id="heatLegOraE5" class="li off" title="Active: running on the Oracle E5 node now (dimmed while it is not)"><span class="sw ora"></span>O-E5</span>
+          <span id="heatLegOraE3" class="li off" title="Active: running on the Oracle E3 node now (dimmed while it is not)"><span class="sw ora3"></span>O-E3</span>
+          <span id="heatLegOraS3" class="li off" title="Active: running on the Oracle Standard3 node now (dimmed while it is not)"><span class="sw oras3"></span>O-S3</span>
+          <span id="heatLegOraBig" class="li off" title="Active: running on the big Oracle node now (dimmed while it is not)"><span class="sw orabig"></span>O-BIG</span>
         </div>
       </div>
       <div class="leg-group" role="group" aria-label="Test runs">
@@ -596,15 +593,13 @@
           <span class="li" title="The certificate checker rejected this quadrant (checker runs only)"><span class="sw failed"></span>check failed</span>
         </div>
       </div>
-      <div class="leg-group" role="group" aria-label="Show">
-        <span class="leg-k">Show</span>
-        <div class="leg-items">
-          <label class="li" title="Quadrants that the root-coordinate certificates close beyond the caps (analysis/root_coordinate_cuts). Not a cap: nothing here skips them, and the certificates are not reviewed yet."><input type="checkbox" id="heatRc" checked aria-label="Show quadrants closed by root-coordinate certificates"><span class="sw rc"></span>closed by certificates, unreviewed</label>
-          <label class="li" title="Each row's little node marks: one for every node on the dashboard (switched-off boxes leave out theirs), dimmed unless that node is working for the row. Tick to draw only the nodes that are working for the row."><input type="checkbox" id="heatWorkOnly" aria-label="Show node marks only for nodes working on the row">only working nodes' marks</label>
-        </div>
-      </div>
     </div>
     <div class="heat-grid" id="heatGrid" role="grid" aria-label="Coverage by half-degree t and L"></div>
+    <div class="heat-legend heat-options" role="group" aria-label="Show">
+      <span class="leg-k">Show</span>
+      <label class="li" title="Quadrants that the root-coordinate certificates close beyond the caps (analysis/root_coordinate_cuts). Not a cap: nothing here skips them, and the certificates are not reviewed yet."><input type="checkbox" id="heatRc" checked aria-label="Show quadrants closed by root-coordinate certificates"><span class="sw rc"></span>closed by certificates, unreviewed</label>
+      <label class="li" title="Each row's little node marks: one for every node on the dashboard (switched-off boxes leave out theirs), dimmed unless that node is working for the row. Tick to draw only the nodes that are working for the row."><input type="checkbox" id="heatWorkOnly" aria-label="Show node marks only for nodes working on the row">only working nodes' marks</label>
+    </div>
     <div class="peak-caption" title="Peak-cost columns">▲ L = 4–7 is the peak-cost band — most of the remaining work lives in those four columns</div>
     <div class="event-key" id="heatEventKey" aria-label="Action emoji key and event counts"></div>
     <div class="cell-detail" id="heatDetail" aria-live="polite"></div>
@@ -2068,7 +2063,7 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
   unhideRunningProviders({ gcp, aws, ora: oraGroups.small, orb: oraGroups.big, local }, orch);  // before any switch is applied
   // The LOC column always stands (dimmed when the PC is idle); the rest of
   // the PC's marks appear only while a run is going on it.
-  document.getElementById('heatLegLocal').classList.toggle('hidden', !local);
+  document.getElementById('heatLegLocal').classList.toggle('off', !local);
   if (!providerOn('local')) document.getElementById('pillLocal').classList.add('hidden');
   applyProviderSwitches();  // card/pill visibility + grid width follow the switches
   // Every node of each provider, by machine name, for the Nodes list and the sparkline.
@@ -2377,7 +2372,7 @@ const ORA_MARK = { 'ORA-E5': { cls: 'active-ora', color: '#fb7185' },
   'ORA-E3': { cls: 'active-ora-e3', color: '#e879f9' },
   'ORA-S3': { cls: 'active-ora-s3', color: '#e11d48' },
   'ORA-BIG': { cls: 'active-ora-big', color: '#fecdd3' } };
-// Legend entries for the Oracle nodes, drawn only while the node is live.
+// Legend entries for the Oracle nodes: always drawn, dimmed while the node is not live.
 const ORA_LEGEND = [['heatLegOraE5', 'ORA-E5'], ['heatLegOraE3', 'ORA-E3'], ['heatLegOraS3', 'ORA-S3'], ['heatLegOraBig', 'ORA-BIG']];
 const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
   'AWS-E1':{name:'AWS-E1',cls:'active-aws1',color:'#fbbf24'},
@@ -2818,7 +2813,7 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
   ].filter(feed => feed.data);
   heatLiveTags = new Set(feeds.filter(feed => isLive(feed.data)).map(feed => feed.tag));
   for (const [id, tag] of ORA_LEGEND)
-    document.getElementById(id).classList.toggle('hidden', !heatLiveTags.has(tag));
+    document.getElementById(id).classList.toggle('off', !heatLiveTags.has(tag));
   const expectedFound = feeds.some(feed =>
     (feed.data.valid_cells || []).some(isExpectedWitness));
   const proofFeeds = feeds.filter(feed => heatFeedMode(feed.data) === 'proof');
