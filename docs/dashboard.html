@@ -2649,20 +2649,25 @@ function mergeTestRuns(feeds) {
                    work: '', shared: false, caps: '', stages: null, about: null }; runs.set(run.id, m); }
     if (run.shared === true) m.shared = true;
     m.feeds.push(feed);
-    if (isLive(feed.data) && !run.ended) m.working = true;
+    // Who started it, the kind, the timer and the code are facts about the nodes still running the run:
+    // a node that has ended (idle, failed, stopped) or whose feed has gone quiet is no longer running it.
+    const working = isLive(feed.data) && !run.ended;
+    if (working) m.working = true;
     if (run.finished_ts) m.finishedMs = Math.min(m.finishedMs, run.finished_ts * 1000);
     m.valid = Math.max(m.valid, run.valid || 0);
     if (run.started_ts) m.startedMs = Math.min(m.startedMs, run.started_ts * 1000);
-    m.kind = m.kind || testWord(run.kind);
-    m.by = m.by || testWord(run.by);
-    m.searcher = m.searcher || testWord(run.searcher);
-    m.verifier = m.verifier || testWord(run.verifier);
-    m.timer = m.timer || Number(run.sub_timeout) || 0;
-    m.caps = m.caps || testWord(run.caps_mode);
+    if (working) {
+      m.kind = m.kind || testWord(run.kind);
+      m.by = m.by || testWord(run.by);
+      m.searcher = m.searcher || testWord(run.searcher);
+      m.verifier = m.verifier || testWord(run.verifier);
+      m.timer = m.timer || Number(run.sub_timeout) || 0;
+      m.caps = m.caps || testWord(run.caps_mode);
+    }
     m.about = m.about || testAnswers(run.about);
     if (Object.hasOwn(RUN_MARKS, run.work)) m.work = run.work;
     if (run.stages && stageNum(run.stages.done) >= stageNum((m.stages || {}).done)) m.stages = run.stages;
-    if (/^[0-9a-f]{7,40}$/.test(run.git_sha || '')) m.code.add(run.git_sha.slice(0, 7));
+    if (working && /^[0-9a-f]{7,40}$/.test(run.git_sha || '')) m.code.add(run.git_sha.slice(0, 7));
     if (run.cells_sha) m.shas.add(run.cells_sha);
     for (const r of (run.rows || [])) {
       let row = m.rows.get(r.t);
