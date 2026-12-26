@@ -1,17 +1,16 @@
 # Work-list jobs
 
 A work-list job is a program job that many nodes do together.\
-Today a program job runs on one node.
+Today an ordinary program job runs on one node.
 
 With a work list, the job has many small items.\
-Every node that can take the job takes the next free item, runs the program on it, and records the answer.
+Every node that takes the job takes the next free item, runs the program on it, and records the answer.
 
-This note is a design, not code.\
-Nothing here is built.\
-It is written so that you can say yes or no to the shape before anyone writes the runner.
+The code is built and tested on a fake table.\
+It has not run on a real node yet: that needs a test run with its own proposal and your OK.
 
-The library it would use is already on `main`: `cluster/work_list.py` and `cluster/work_list_s3.py` (design: `docs/SHARED_WORK_LIST.md`).\
-The runner and `job.py` do not use it yet.
+The library it uses is `cluster/work_list.py` and `cluster/work_list_s3.py` (design: `docs/SHARED_WORK_LIST.md`).\
+The claim loop is `cluster/node/work_list_runner.py`; `cluster/node/program_job.py` calls it.
 
 ## What it is for
 
@@ -31,46 +30,68 @@ python3 cluster/ops/job.py start sweep-1 --code runs/sweep-1 --workdir rust/cert
     --what ... --learn ... --series ...
 ```
 
-* **`--items items.jsonl`** is a file in the commit named by `--code`.\
-  Each line is one item: `{"id": "case-0007", "payload": {...}}`.
+* **`--items items.jsonl`** is a file in the commit named by `--code`, found from `--workdir`.\
+  Each line is one item: `{"id": "case-0007", "payload": {...}}`.\
+  The first version takes at most 2000 items, each payload at most 4096 bytes.
 * **`{item}`** becomes the path of a file holding that item's payload.\
-  **`{item_out}`** becomes the folder the program writes this item's output to.
-* **`--lease-min`** says how long a node may hold an item without renewing it (default 15).
+  **`{item_out}`** becomes the folder the program writes this item's output to: `{out}/<item id>/<attempt>/`.
+* **`--lease-min`** says how long a node may hold an item without renewing it (default 15).\
+  It is stored as `lease_s`, 60 to 3600 seconds.
 * **Without `--items`,** a program job works as it does today, on one node.
 
 ## What changes in the job
 
-A job gets three new fields: `items` (the path of the items file), `lease_s` and the existing `shared` set to true.\
-Today `cluster/jobs.py` refuses a shared program job (`_check_program`: "a program job is done by one node"), so that check changes.
+A job gets two new fields: `items` (the path of the items file) and `lease_s`.\
+`shared` is true for a work-list job and false for any other program job; `cluster/jobs.py` refuses the other combinations.
 
-* **`shared: true` is allowed for a program job only together with `items`.**\
-  Without items it stays refused.
 * **A work-list job is still always a test:** no proof queue, no cells, no other searcher.
-* **The start writes the list once.**\
-  `job.py start` reads the items file from the commit and calls `add_items`.\
-  No node ever adds items; two writers of different lists can make a list unusable (`docs/SHARED_WORK_LIST.md`, "How a program job would use it").
 * **The list id is the job id.**\
   Items live in the table under `wl.<job id>`.
-* **Nodes that cannot take it** are left alone as for any job: an older node code, a node not named in `--node`, a node that is not x86-64 is fine for test jobs.
+* **Every node writes the list when it starts the job.**\
+  `add_items` is idempotent: an identical list is not written twice, so many nodes may call it.\
+  A different list under the same job id is refused (exit status 2), so a changed items file needs a new job id.
+* **Older nodes** do not read the new fields and refuse the job as they refuse any newer program job.
 
 ## What a node does
 
-The runner (`cluster/node/program_job.py`) gets a second way to run, beside the one-program way.
+`Run.run_list` in `cluster/node/program_job.py` runs the loop after the commit is checked out and the packages are installed.
 
-1. **Start:** check out the commit, install the pinned packages, open one `WorkList` for the job, and call `require_clock()`.\
-   If the clock is skewed or cannot be checked, the node stops and says so.
-2. **Claim:** ask `claim_next()` for an item.\
-   If it returns none and nothing is leased, the job is finished for this node.
+1. **Start:** read the items file, open one `WorkList` for the job, write the list, and call `require_clock()`.\
+   If the clock is skewed or cannot be checked, the node stops with status 1 and says so.
+2. **Claim:** read the status of all items and take a free one that has failed fewer than 3 times, in random order.\
+   When every item has a result or has failed 3 times, the list is settled and the node is finished.
 3. **Run:** write the payload to a file and start the program with `{item}` and `{item_out}`.\
-   `{item_out}` is `{out}/<item id>/<attempt>/`, so two runs of one item never mix.
+   The program also finds `PISOT_ITEM_ID`, `PISOT_ITEM_ATTEMPT` and `PISOT_ITEM_OUT`.
 4. **Renew:** while the program runs, renew the lease whenever `due()` says so.\
-   If `renew` returns false, or `trusted()` is false, stop the program: the item may go to another node.
-5. **Finish:** when the program ends, call `finish` with `complete=True` only if the program exited 0 and its own marker (`{item_out}/result.json` with `"complete": true`) says it covered the whole item.\
-   Otherwise call it with `complete=False`: the lease is given back and the item's failure count goes up.
-6. **Next item,** or back off when the item failed.
+   If `renew` says the lease is lost, or `trusted()` is false, the program is stopped and nothing is recorded: the item may go to another node.
+5. **Finish:** `complete=True` only if the program exited 0 and `{item_out}/result.json` says `"complete": true`.\
+   Otherwise `complete=False`: the lease is given back and the failure count goes up.\
+   The result is the contents of `result.json`; it must fit in a table record.
+6. **A result that cannot be recorded at once** is kept and sent again for up to 10 minutes, and the lease is renewed meanwhile.\
+   A result too big for a record counts as a failure of that item.
+7. **Next item,** after a pause that grows with the failures of the item just run.
 
-The things the runner must do for the guarantees to hold are in `docs/SHARED_WORK_LIST.md`, "Runner requirements".\
-This note does not repeat them; the build follows that list.
+The rules the loop follows are the "Runner requirements" in `docs/SHARED_WORK_LIST.md`.\
+In short: access denied ends the node's work and is never retried, and a short outage is asked again.
+
+## How it ends
+
+| Status | Meaning |
+|---|---|
+| 0 | the list is settled on this node |
+| 75 | stopped on request; held items were given back |
+| 1 | the clock or the table failed; the job loop tries again, then gives up |
+| 2 | refused: no items file, a bad file, or a different list under this job id |
+
+* **Settled** means every item has a result, or has failed 3 times and is skipped.\
+  The node writes `{out}/work_list_summary.json` with the status, the counts and the skipped items.\
+  A list with skipped items logs `INCOMPLETE` and the item names; the job still ends with status 0, so read the summary before trusting the sweep.
+* **A node that finds nothing free** because others hold the rest waits and asks again.\
+  A held item whose node died becomes free when its lease runs out.
+* **`job.py stop`:** a node running an item stops the program, gives the lease back, and exits with 75.\
+  `job.py start` again: the list is already there and nodes carry on; items with a result are never claimed again.
+* **A node that dies or is reclaimed:** its leases run out after `--lease-min`, and another node takes the items.\
+  An item run twice records one result; the first result stands.
 
 ## Where things are kept
 
@@ -78,42 +99,29 @@ This note does not repeat them; the build follows that list.
 |---|---|
 | items, leases, results | table `pisot-pieces`, under `wl.<job id>` |
 | program output | `queue/test-runs/<id>/out/<item>/<attempt>/` in S3 |
-| big results (over about 50 KB) | an S3 prefix, with a pointer in the table |
+| summary of a node's end | `queue/test-runs/<id>/out/work_list_summary.json` |
 
 * **Program output** uses the copy that program jobs already have: every 5 minutes and once at the end.
-* **Big results** need a place the nodes may write without delete rights.\
-  That is the Q12 decision: you chose on 2026-12-25 to wait with the AWS change until the runner exists.\
-  The first version can therefore keep results small enough to stay in the table, and refuse a result that does not fit.
+* **Results stay small** in the first version.\
+  Big results need a place the nodes may write without delete rights.\
+  You chose on 2026-12-25 to wait with that AWS change; a result that does not fit is a failure of its item, with a clear log line.
 * **The table is shared by the whole fleet** at 25 write units per second.\
   The soak run measured about 24 to 25 units per second sustained (issue #312).
 
   One item costs about 34 write units over its life, by hand arithmetic, not measured on a real run.\
   So 100 items cost about 3,400 units, a few minutes of the table at the limit.
 
-## Stop, start, and a node that dies
+## What you see
 
-* **`job.py stop`:** every node running an item releases its lease (`release`), then stops.\
-  The items stay open for the next start.
-* **`job.py start` again:** the list is already there; nodes carry on.\
-  Items with a result are never claimed again.
-* **A node that dies or is reclaimed:** its leases run out after `--lease-min`, and another node takes the items.\
-  An item run twice writes a result once; the first result stands (write-once).
-* **A program that crashes on an item** gives the item back with a failure count.\
-  After 3 failures in a row the item is skipped and the job ends `INCOMPLETE`, not stuck.
-
-## Done, and what you see
-
-* **Done:** every item has a result.\
-  `job.py list` shows the job as done.
-* **While running:** `job.py list` and `job.py show` show items open, held, done and failed, from `counts()`.
-* **The dashboard** shows the job as a test run, with the numbers above.\
-  Its grid stays empty unless the program fills it, as for any program job (`docs/JOBS.md`).
-* **Cost:** time is labelled `test:<id>` in the cost ledger, as for any program job.
+* **`job.py list` and `show`:** the job as any program job.\
+  They do not yet show items open, held and done; the counts are in `work_list_summary.json` when a node ends.
+* **The dashboard** shows the job as a test run with an empty grid, as for any program job (`docs/JOBS.md`).
+* **Cost:** time is labelled `test:<id>` in the cost ledger.
 
 ## Checks before the first real use
 
 * **The table:** the node role already has the table policy (`pisot-pieces-table`, no delete).
-* **The library on the node:** the work list needs a recent botocore on the node (`PISOT_AWS_LIB=1`, `docs/SHARED_WORK_LIST.md`).\
+* **The library on the node:** the work list needs a recent botocore on the node (`PISOT_AWS_LIB=1`, the default).\
   Not checked on any node yet.
 * **The clock:** `require_clock()` runs at start.\
   The soak run showed an AWS node about 2 microseconds off its time source.\
@@ -121,36 +129,25 @@ This note does not repeat them; the build follows that list.
 * **A one-node test first,** as a program job through `job.py`, with its own proposal (node, time, cost) for your OK.\
   Then two nodes, to see an item taken over.
 
-## What is not in this note
+## What is not built
 
+* **Big results in S3,** until the AWS decision is taken up again.
+* **Several items at once on one node.**\
+  The first version runs one item at a time per node, with the program using all cores (`{workers}`).
+* **Counts of open, held and done items in `job.py list`.**
 * **Making jobs the only way to run work** (removing `PISOT_MODE`, the test settings file, `PISOT_HOLD`, and turning `test.sh` into a front for `job.py`).\
   The steps are in `docs/JOBS.md`, "What is left before jobs are the only way".\
   They change real nodes and are separate pull requests, each with its own approval.
-* **Big results in S3,** until the Q12 decision is taken up again.
-* **Several items at once on one node.**\
-  The first version runs one item at a time per node, with the program using all cores (`{workers}`), as program jobs do today.
 
-## Questions for you
+## Choices made
 
-Each has a recommendation.
+These were open questions in the design.\
+Each took the recommended answer; say so if you want one changed.
 
-1. **One item at a time per node?**\
-   Recommended: yes.\
-   It keeps the first version simple and the program uses the node's cores.
-2. **Results kept small in the first version?**\
-   Recommended: yes.\
-   A result that does not fit in a table record is refused with a clear message.\
-   Big results wait for the S3 permission.
-3. **Who decides an item is complete?**\
-   Recommended: the program, through `result.json` with `"complete": true`, plus exit status 0.
-4. **Failure cap per item?**\
-   Recommended: 3 failures, then the item is skipped and the job ends `INCOMPLETE`.
-5. **Lease length?**\
-   Recommended: 15 minutes, renewed every 5.
-
-## Order of work
-
-1. This note, reviewed.
-2. `cluster/jobs.py` and `job.py start --items` (the spec and the one-time `add_items`), with tests, no node.
-3. The runner's claim loop in `program_job.py`, tested on the fake table.
-4. A one-node test, then a two-node test, each as a program job with its own proposal.
+1. **One item at a time per node:** yes.
+2. **Results kept small:** yes.
+3. **The program decides an item is complete,** through `result.json` with `"complete": true`, plus exit status 0.
+4. **Failure cap per item:** 3, then the item is skipped and the list ends `INCOMPLETE`.
+5. **Lease length:** 15 minutes by default.\
+   The loop renews when a third of it has passed.
+6. **The list is written by each node at start,** not once by `job.py start`: `job.py` runs on the laptop, which has no table client, and `add_items` is safe to repeat.

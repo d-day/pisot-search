@@ -11,9 +11,14 @@ job, through the environment:
   PISOT_TEST_WORKDIR   folder in the commit to run it from ('' for the top)
   PISOT_TEST_PIP       pinned packages, "numpy==2.5.5 scipy==1.18.1", installed for this job
   PISOT_TEST_UPLOAD    s3://... where the output folder is copied ('' for nowhere)
+  PISOT_TEST_ITEMS     a work-list job: the items file (JSON lines) in the work folder of the commit
+  PISOT_TEST_LEASE_S   a work-list job: seconds a node may hold an item without renewing it
 
 In the arguments, {out} is the job's output folder, {workers} the number of cores to use,
 {pylib} the folder the packages went to and {code} the top of the checked-out commit.
+A work-list job (docs/WORK_LIST_JOBS.md) also has {item}, a file holding the item's payload, and
+{item_out}, a folder for that item's output: the program runs once per item, on every node that
+takes the job, and cluster/node/work_list_runner.py does the claiming.
 The program also finds them as PISOT_OUT, PISOT_WORKERS, PISOT_PYLIB and PISOT_CODE.
 PISOT_RESUME=1 says the output folder already holds files from an earlier start: a program
 that is stopped and started again should skip the work it finds done there.
@@ -28,6 +33,7 @@ to the repository can make a node run a program.
 Exit status, read by run.sh and the job loop:
   0   the program finished (exit 0); the output is uploaded
   75  stopped on request: the program was told to stop, then the output was uploaded
+      (a work-list job gives its held items back first)
   2   the job cannot run as given (no such program in the commit)
   78  the program ran to its end but did not pass: it exited 3 (a check failed) or 4 (the
       result is incomplete). The output is uploaded. Trying again would change nothing, so
@@ -278,6 +284,15 @@ class Run:
             self.stop = signum
             log(f'asked to stop ({signal.Signals(signum).name})')
 
+    def list_settings(self):
+        """(items file, lease seconds) of a work-list job, ('', 0) for an ordinary program job."""
+        items = self.env.get('PISOT_TEST_ITEMS', '')
+        try:
+            lease = int(self.env.get('PISOT_TEST_LEASE_S') or 900)
+        except ValueError:
+            raise Refused('PISOT_TEST_LEASE_S is not a number')
+        return items, lease
+
     def settings(self):
         e = self.env
         try:
@@ -306,6 +321,7 @@ class Run:
             info = {}
         try:
             program, ref, workdir, pip, upload = self.settings()
+            items_rel, lease_s = self.list_settings()
             up = Uploader(a.aws, out, upload, os.path.join(run_dir, 'upload.err'))
             # S3 says where the job was last run. If that was another node, or a later
             # start than this node knows of, its commit is kept and its output fetched
@@ -364,6 +380,9 @@ class Run:
             return 1
         self.write_run_file(run_dir, sha, program)
         logf = os.path.join(run_dir, 'program.log')
+        if items_rel:
+            return self.run_list(up, info, info_path, logf, run_dir, out, cwd, code, items_rel, lease_s,
+                                 argv, values, subst, sha)
         log(f'running {" ".join(program)} from {ref} ({sha[:12]})'
             + (f' in {workdir}' if workdir else '') + (', resuming' if resume else ''))
         with open(logf, 'a') as lf:
@@ -413,6 +432,109 @@ class Run:
         except OSError:
             pass
         return 1
+
+    def run_list(self, up, info, info_path, logf, run_dir, out, cwd, code, items_rel, lease_s,
+                 argv, values, subst, sha):
+        """A work-list job: write the list (the same every time, so every node may), then claim
+        and run items until the list is settled, or until asked to stop.  Same exit statuses as
+        a single program: 0 settled, 75 stopped, 1 failed."""
+        # Only a work-list job loads this (and, with it, the table client): an ordinary program job does not.
+        import work_list_runner as WLR
+        wl = WLR.wl
+        job_id = self.env.get('PISOT_JOB_ID', '')
+        node = self.env.get('PISOT_NODE_NAME', '') or 'node'
+        path = os.path.join(cwd, items_rel)
+        try:
+            if not (os.path.isfile(path) and inside(code, path)):
+                raise WLR.Refused(f'commit {sha[:12]} has no items file {os.path.join(info.get("workdir", ""), items_rel)}')
+            items = WLR.parse_items(path)
+            work = WLR.make_list(job_id, node, lease_s, self.env)
+            # add_items repeats safely: an identical list is not written twice, a different one is refused
+            self.retry_short(lambda: work.add_items(items), 'writing the list', WLR.S3Transient, wl.retryable)
+        except WLR.Refused as e:
+            log(f'refused: {e}')
+            return 2
+        except (wl.ItemConflict, wl.ListComplete, wl.PayloadTooLarge) as e:
+            log(f'refused: this list differs from the one already in the table, or an item is too big: {e}')
+            return 2
+        except (WLR.S3Transient, wl.ClockSkew, ImportError, OSError, ValueError) as e:
+            log(f'could not set up the list: {e!r}'[:300])
+            return 1
+        last_sync = [time.monotonic()]
+
+        def kick():
+            if time.monotonic() - last_sync[0] >= self.a.sync_sec:
+                up.kick()
+                up.put(logf)
+                last_sync[0] = time.monotonic()
+
+        def spawn(item_file, item_out, item_id, attempt):
+            sub = dict(subst, **{'{item}': item_file, '{item_out}': item_out})
+
+            def fill(arg):
+                for k, v in sub.items():
+                    arg = arg.replace(k, v)
+                return arg
+            args = argv[:2] + [fill(x) for x in argv[2:]]
+            env = dict(values, PISOT_ITEM_ID=item_id, PISOT_ITEM_ATTEMPT=str(attempt), PISOT_ITEM_OUT=item_out)
+            with open(logf, 'a') as lf:
+                lf.write(f'--- item {item_id} attempt {attempt} at {time.strftime("%Y-%m-%d %H:%M:%S")} UTC\n')
+                lf.flush()
+                child = subprocess.Popen(args, cwd=cwd, env=program_env(self.env, env), stdout=lf,
+                                         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                         start_new_session=True)
+            self.child = child
+            return child
+
+        def kill(child):
+            self.child = child
+            self.halt()
+            self.clear_group()
+
+        runner = WLR.ListRunner(work, out, run_dir, spawn, kill, lambda: self.stop is not None, log=log,
+                                program={'sha': sha, 'program': info.get('program')}, kick=kick)
+        log(f'work list {job_id}: {len(items)} items, one at a time, lease {lease_s} s')
+        try:
+            status = runner.run()
+        finally:
+            self.clear_group()
+        summary = {'list': job_id, 'status': status, 'items': len(items), 'done_here': runner.done_here,
+                   'failed_here': runner.failed_here, 'skipped': runner.skipped, 'fatal': runner.fatal}
+        try:
+            counts = work.counts()
+            summary['counts'] = counts
+        except Exception:                                   # noqa: BLE001  (best effort: a report only)
+            pass
+        self.save(os.path.join(out, 'work_list_summary.json'), summary)
+        info.update(last_end=int(time.time()), last_rc=status)
+        self.save(info_path, info)
+        failed = up.finish([logf, info_path])
+        if failed:
+            log(f'{failed} file(s) could not be uploaded; they are in {run_dir} on this node')
+        if status == 'stopped':
+            log('stopped; held items were given back, the output so far is uploaded')
+            return 75
+        if status == 'failed':
+            log(f'the work list stopped on this node: {runner.fatal}')
+            return 1
+        if status == 'incomplete':
+            log(f'INCOMPLETE: {len(runner.skipped)} item(s) failed {WLR.FAIL_CAP} times and were skipped: '
+                + ', '.join(runner.skipped[:20]))
+        else:
+            log('every item has a result')
+        return 0
+
+    def retry_short(self, fn, what, error, retryable, minutes=5.0):
+        """fn(), asked again for a few minutes when the table does not answer."""
+        t0 = time.monotonic()
+        while True:
+            try:
+                return fn()
+            except error as e:
+                if not retryable(e) or time.monotonic() - t0 > minutes * 60 or self.stop is not None:
+                    raise
+                log(f'{what}: the table did not answer ({e!r}); asking again')
+                time.sleep(5)
 
     def halt(self):
         """Tell the program to stop, wait for it, then make sure it is gone."""

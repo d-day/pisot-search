@@ -40,6 +40,7 @@ test-cluster:
 	$(PYTHON) -m unittest cluster.node.test_notices -v
 	$(PYTHON) -m unittest cluster.node.test_cloud_init_once -v
 	$(PYTHON) -m unittest cluster.node.test_jobs -v
+	$(PYTHON) -m unittest cluster.node.test_work_list_runner -v
 	$(PYTHON) -m unittest cluster.node.test_foreign_watch -v
 	$(PYTHON) -m unittest cluster.test_run_about -v
 	$(PYTHON) -m unittest cluster.test_cost -v

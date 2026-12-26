@@ -92,6 +92,10 @@ DEFAULTS = {
     # A program job: the program (a path in the commit) and its arguments, the commit
     # or branch it comes from, the folder to run it in and pinned packages.
     'program': [], 'code': '', 'workdir': '', 'pip': [],
+    # A work-list job: a program job that many nodes do together, one item at a time
+    # (docs/WORK_LIST_JOBS.md). `items` is a JSON-lines file in the work folder of the commit,
+    # `lease_s` how long a node may hold an item without renewing it. The job is then shared.
+    'items': '', 'lease_s': 900,
     # Rough GB of disk the job adds on a node (its output, checkpoints and scratch files),
     # not counting the system and the code. 0 means nobody said.
     'disk_gb': 0,
@@ -160,7 +164,7 @@ def check(raw):
         raise BadJob('one kind of work per job: a program, survivors, certs, recheck or watch')
     work = work_of(job)
     if work != 'program':
-        for name in ('code', 'workdir', 'pip'):
+        for name in ('code', 'workdir', 'pip', 'items'):
             if job[name]:
                 raise BadJob(f'{name} belongs to a program job: give the program too')
     if job['watch_log'] and work != 'watch':
@@ -317,8 +321,19 @@ def _check_program(job):
         raise BadJob('a program job searches no lines: leave out --t')
     if job['proof']:
         raise BadJob('a program job is never proof work')
-    if job['shared']:
-        raise BadJob('a program job is done by one node: it needs "shared": false')
+    if job['items']:
+        if not isinstance(job['items'], str) or not PATH_RE.fullmatch(job['items']) or \
+                not job['items'].endswith('.jsonl'):
+            raise BadJob(f'items {job["items"]!r}: a .jsonl file, as a path in the commit (from the work folder)')
+        _int(job, 'lease_s', 60, 3600)
+        if not job['shared']:
+            raise BadJob('a work-list job is done by many nodes: it needs "shared": true')
+    else:
+        if job['shared']:
+            raise BadJob('a program job is done by one node: it needs "shared": false '
+                         '(or items, to be a work-list job)')
+        if job['lease_s'] != DEFAULTS['lease_s']:
+            raise BadJob('lease_s belongs to a work-list job: give items too')
     for name, empty in (('cells', []), ('survivors', ''), ('searcher', ''), ('verifier', ''),
                         ('enum_q', {}), ('queue', '')):
         if job[name] != empty:
@@ -327,7 +342,7 @@ def _check_program(job):
 
 # Fields newer than some nodes' code. Left out of a job that does not use them, so a
 # node that has not updated yet still reads every other job, and then updates.
-NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'disk_gb', 'same_node_as', 'certs', 'recheck',
+NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'items', 'lease_s', 'disk_gb', 'same_node_as', 'certs', 'recheck',
                 'watch', 'watch_log', 'workers', 'settings', 'budget_usd', 'copy')
 
 
@@ -454,6 +469,8 @@ def job_env(env, node, jobs_uri, job):
                    PISOT_TEST_WORKDIR=job['workdir'], PISOT_TEST_PIP=' '.join(job['pip']),
                    PISOT_TEST_UPLOAD=program_output(jobs_uri, job['id']),
                    PISOT_T_MIN='1', PISOT_T_MAX='0', PISOT_STARTUP_BENCH='0')
+        if job['items']:
+            out.update(PISOT_TEST_ITEMS=job['items'], PISOT_TEST_LEASE_S=str(job['lease_s']))
         if job['about']:
             out[run_about.ENV] = run_about.encode(job['about'])
         return out

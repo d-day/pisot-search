@@ -1,0 +1,318 @@
+"""The claim loop of a work-list job (work_list_runner.py), on the real WorkList over the fake table
+of cluster/test_work_list.py.  The items' programs are real child processes (tiny python scripts).
+
+  python3 -m unittest cluster.node.test_work_list_runner -v
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(REPO, 'cluster'))
+sys.path.insert(0, HERE)
+import program_job as PJ  # noqa: E402
+import work_list as wl  # noqa: E402
+import work_list_runner as R  # noqa: E402
+from test_work_list import LIST, make, other  # noqa: E402
+
+OK = ('import json,sys; p=json.load(open(sys.argv[1])); '
+      'json.dump({"complete": True, "k": p["k"]}, open(sys.argv[2]+"/result.json","w"))')
+FAIL = 'import sys; sys.exit(1)'
+NO_MARK = 'import json,sys; json.dump({"complete": False}, open(sys.argv[2]+"/result.json","w"))'
+SLOW = ('import json,sys,time; time.sleep(0.6); '
+        'json.dump({"complete": True}, open(sys.argv[2]+"/result.json","w"))')
+HANG = 'import time; time.sleep(60)'
+
+
+class Env:
+    """A fake table with n items, a clock that the loop's sleeps move, and a runner for a program."""
+
+    def __init__(self, n=3, owner='n1/1', **kw):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.w, self.f, self.clock = make(n, owner=owner, **kw)
+        self.f.attach_clock(self.clock, 0.0)
+        self.logs = []
+        self.children = []
+        self.stopped = False
+
+    def close(self):
+        for c in self.children:
+            if c.poll() is None:
+                c.kill()
+                c.wait()
+        self.tmp.cleanup()
+
+    def sleep(self, s):
+        self.clock.t += s                 # time passes for the lease; the real wait is short
+        time.sleep(0.02)
+
+    def runner(self, script, w=None, **kw):
+        w = w or self.w
+        run_dir = os.path.join(self.tmp.name, w.owner.replace('/', '_'))
+        out = os.path.join(run_dir, 'out')
+        os.makedirs(out, exist_ok=True)
+
+        def spawn(item_file, item_out, item_id, attempt):
+            c = subprocess.Popen([sys.executable, '-c', script, item_file, item_out],
+                                 start_new_session=True)
+            self.children.append(c)
+            return c
+        args = dict(spawn=spawn, kill=lambda c: R.kill_group(c, grace=0.2, sleep=time.sleep),
+                    stop=lambda: self.stopped, log=self.logs.append, sleep=self.sleep, tick=1.0,
+                    idle_poll=1.0, pause=1.0, finish_retry_s=100.0, max_outage_s=100.0, clock=self.clock.mono)
+        args.update(kw)
+        return R.ListRunner(w, out, run_dir, **args)
+
+
+class Loop(unittest.TestCase):
+    def setUp(self):
+        self.e = Env()
+        self.addCleanup(self.e.close)
+
+    def test_one_node_does_every_item_once_and_the_results_are_recorded(self):
+        r = self.e.runner(OK)
+        self.assertEqual(r.run(), 'done')
+        self.assertEqual(sorted(r.done_here), ['i000', 'i001', 'i002'])
+        self.assertEqual(self.e.w.counts()['done'], 3)
+        rec = self.e.w.read_result('i001')
+        self.assertEqual((rec['complete'], rec['result']['k']), (True, 1))
+        self.assertTrue(os.path.isfile(os.path.join(r.out, 'i001', '1', 'result.json')))
+
+    def test_an_item_that_keeps_failing_is_skipped_after_three_and_the_list_is_incomplete(self):
+        def spawn(item_file, item_out, item_id, attempt):
+            script = FAIL if item_id == 'i000' else OK
+            c = subprocess.Popen([sys.executable, '-c', script, item_file, item_out], start_new_session=True)
+            self.e.children.append(c)
+            return c
+        in_order = type('InOrder', (), {'shuffle': staticmethod(lambda x: None)})()     # the failing item is first
+        r = self.e.runner(OK, spawn=spawn, rng=in_order)
+        self.assertEqual(r.run(), 'incomplete')
+        self.assertEqual(r.skipped, ['i000'])
+        self.assertEqual(r.failed_here.count('i000'), 3)
+        self.assertEqual(sorted(r.done_here), ['i001', 'i002'])
+        self.assertEqual(self.e.w.status()['i000'].failures, 3)        # not tried a 4th time
+
+    def test_exit_0_without_the_complete_mark_is_a_failure_not_a_result(self):
+        r = self.e.runner(NO_MARK, fail_cap=1)
+        self.assertEqual(r.run(), 'incomplete')
+        self.assertEqual(r.done_here, [])
+        self.assertEqual(self.e.w.counts()['done'], 0)
+        self.assertTrue(any('complete' in s for s in self.e.logs))
+
+    def test_a_result_file_does_not_count_when_the_program_exited_with_an_error(self):
+        script = ('import json,sys; json.dump({"complete": True}, open(sys.argv[2]+"/result.json","w")); sys.exit(3)')
+        r = self.e.runner(script, fail_cap=1)
+        self.assertEqual(r.run(), 'incomplete')
+        self.assertEqual(self.e.w.counts()['done'], 0)
+
+    def test_a_clock_that_cannot_be_checked_stops_the_node_before_it_claims(self):
+        self.e.f.date_override = 'not a date'                  # replies with no usable Date header
+        r = self.e.runner(OK)
+        self.assertEqual(r.run(), 'failed')
+        self.assertIn('clock', r.fatal)
+        self.assertEqual(self.e.children, [])
+
+    def test_the_lease_is_renewed_while_the_program_runs(self):
+        e = Env(1, lease_s=30)
+        self.addCleanup(e.close)
+        r = e.runner(SLOW)
+        self.assertEqual(r.run(), 'done')
+        self.assertGreaterEqual(e.w.counters['renewals'], 1)
+
+    def test_a_stop_request_ends_the_program_and_gives_the_lease_back(self):
+        r = self.e.runner(HANG)
+        calls = []
+
+        def stop():
+            calls.append(1)
+            return len(calls) > 6            # asked for after the program has started
+        r.stop = stop
+        self.assertEqual(r.run(), 'stopped')
+        self.assertEqual(r.done_here, [])
+        self.assertTrue(all(c.poll() is not None for c in self.e.children))     # nothing left running
+        self.assertEqual(self.e.w.counts()['leased'], 0)                       # given back, claimable at once
+        self.assertEqual(max(s.failures for s in self.e.w.status().values()), 0)   # a stop is not a failure
+
+    def test_a_lost_lease_stops_the_program_and_records_nothing(self):
+        e = Env(1)
+        self.addCleanup(e.close)
+        r = e.runner(HANG)
+        real = e.w.renew
+        e.w.due = lambda lease: True
+        e.w.renew = lambda lease: (setattr(lease, 'lost', True) or False)
+        calls = []
+
+        def stop():
+            calls.append(1)
+            return len(calls) > 40           # safety: the test must not hang
+        r.stop = stop
+        r._work(e.w.try_claim('i000')[0])
+        self.assertTrue(any('lost' in s for s in e.logs))
+        self.assertTrue(all(c.poll() is not None for c in e.children))
+        self.assertEqual(e.w.counts()['done'], 0)
+        self.assertEqual(e.w.status()['i000'].failures, 0)
+        del real
+
+    def test_a_skewed_clock_stops_the_node_before_it_claims_anything(self):
+        e = Env(2)
+        self.addCleanup(e.close)
+        e.f.attach_clock(e.clock, 3600.0)                    # this node is an hour ahead of the table
+        r = e.runner(OK)
+        self.assertEqual(r.run(), 'failed')
+        self.assertIn('clock', r.fatal)
+        self.assertEqual(e.children, [])
+        self.assertEqual(e.w.counters['claims_won'], 0)
+
+    def test_access_denied_ends_the_node_and_is_not_retried(self):
+        self.e.f.update_script = ['denied'] * 20
+        r = self.e.runner(OK)
+        self.assertEqual(r.run(), 'failed')
+        self.assertIn('refused', r.fatal)
+        self.assertEqual(self.e.children, [])
+
+    def test_a_result_that_cannot_be_recorded_at_once_is_kept_and_sent_again(self):
+        e = Env(1)
+        self.addCleanup(e.close)
+        e.f.put_script = ['throttle'] * 5                    # the first finish gives up after its 5 tries
+        r = e.runner(OK)
+        self.assertEqual(r.run(), 'done')
+        rec = e.w.read_result('i000')
+        self.assertEqual((rec['result']['k'], rec['attempt']), (0, 1))          # the first run's result, kept and sent again
+        self.assertEqual(len(e.children), 1)                                   # the program did not run a second time
+
+    def test_a_result_too_big_for_the_table_counts_as_a_failure(self):
+        e = Env(1)
+        self.addCleanup(e.close)
+        big = ('import json,sys; json.dump({"complete": True, "pad": "x"*500000}, '
+               'open(sys.argv[2]+"/result.json","w"))')
+        r = e.runner(big, fail_cap=1)
+        self.assertEqual(r.run(), 'incomplete')
+        self.assertEqual(e.w.status()['i000'].failures, 1)
+        self.assertTrue(any('cannot be stored' in s for s in e.logs))
+
+    def test_two_nodes_share_the_list_and_each_item_has_one_result(self):
+        e = Env(8)
+        self.addCleanup(e.close)
+        w2 = other(e.w, 'n2/1')
+        runs = [e.runner(OK), e.runner(OK, w=w2)]
+        out = {}
+
+        def go(i):
+            out[i] = runs[i].run()
+        ts = [threading.Thread(target=go, args=(i,)) for i in (0, 1)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join(60)
+        self.assertEqual(out, {0: 'done', 1: 'done'})
+        self.assertEqual(e.w.counts()['done'], 8)
+        got = sorted(runs[0].done_here + runs[1].done_here)
+        self.assertEqual(got, sorted(f'i{k:03d}' for k in range(8)))     # nothing done twice
+
+
+class Items(unittest.TestCase):
+    def _file(self, text):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        p = os.path.join(d.name, 'items.jsonl')
+        with open(p, 'w', encoding='utf-8') as f:
+            f.write(text)
+        return p
+
+    def test_a_good_file(self):
+        p = self._file('{"id": "a", "payload": {"k": 1}}\n\n{"id": "b"}\n')
+        self.assertEqual(R.parse_items(p), {'a': {'k': 1}, 'b': {}})
+
+    def test_bad_files_are_refused_with_the_line_number(self):
+        for text, word in (('', 'no items'), ('not json\n', 'line 1'), ('{"id": "a b"}\n', 'line 1'),
+                           ('{"id": "a"}\n{"id": "a"}\n', 'twice'), ('{"payload": 1}\n', 'line 1')):
+            with self.assertRaises(R.Refused) as cm:
+                R.parse_items(self._file(text))
+            self.assertIn(word, str(cm.exception))
+        with self.assertRaises(R.Refused):
+            R.parse_items('/no/such/file')
+
+    def test_too_many_items_are_refused(self):
+        text = ''.join(f'{{"id": "i{n}"}}\n' for n in range(R.MAX_ITEMS + 1))
+        with self.assertRaises(R.Refused) as cm:
+            R.parse_items(self._file(text))
+        self.assertIn('at most', str(cm.exception))
+
+
+@unittest.skipUnless(hasattr(os, 'killpg'), 'process groups: a node (Linux) only')
+class RunList(unittest.TestCase):
+    """Run.run_list of program_job.py: the list is written, items run, the exit status says how it ended."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.d = self.tmp.name
+        self.cwd = os.path.join(self.d, 'code', 'work')
+        os.makedirs(self.cwd)
+        with open(os.path.join(self.cwd, 'run_item.py'), 'w') as f:
+            f.write(OK.replace('; ', '\n'))
+        self.items = os.path.join(self.cwd, 'items.jsonl')
+        self.write_items(3)
+        self.w, self.f, self.clock = make(0)
+        self.f.attach_clock(self.clock, 0.0)
+
+    def write_items(self, n):
+        with open(self.items, 'w') as f:
+            for k in range(n):
+                f.write(json.dumps({'id': f'i{k:03d}', 'payload': {'k': k}}) + '\n')
+
+    def run_it(self, items_rel='items.jsonl', stop=None):
+        a = type('A', (), {'sync_sec': 1e9, 'tick': 0.05, 'workers': 1, 'aws': 'aws'})()
+        run = PJ.Run(a, {'PISOT_JOB_ID': LIST, 'PISOT_NODE_NAME': 'n1'})
+        run.stop = stop
+        out = os.path.join(self.d, 'out')
+        os.makedirs(out, exist_ok=True)
+        up = PJ.Uploader('aws', out, '', os.path.join(self.d, 'err'))
+        argv = [sys.executable, os.path.join(self.cwd, 'run_item.py'), '{item}', '{item_out}']
+        info = {'program': ['run_item.py']}
+        with mock.patch.object(R, 'make_list', return_value=self.w), \
+                mock.patch.object(R.time, 'sleep', lambda s: setattr(self.clock, 't', self.clock.t + s)):
+            rc = run.run_list(up, info, os.path.join(self.d, 'program.json'), os.path.join(self.d, 'program.log'),
+                              self.d, out, self.cwd, os.path.join(self.d, 'code'), items_rel, 900, argv,
+                              {'PISOT_OUT': out}, {'{out}': out}, 'a' * 40)
+        return rc, out
+
+    def test_every_item_runs_once_and_the_status_is_0(self):
+        rc, out = self.run_it()
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.w.counts()['done'], 3)
+        with open(os.path.join(out, 'work_list_summary.json')) as f:
+            s = json.load(f)
+        self.assertEqual((s['status'], s['counts']['done'], len(s['done_here'])), ('done', 3, 3))
+        self.assertEqual(self.w.read_result('i002')['result']['k'], 2)
+
+    def test_a_missing_or_different_items_file_is_refused_with_status_2(self):
+        self.assertEqual(self.run_it('nothere.jsonl')[0], 2)
+        self.assertEqual(self.run_it('../../../etc/passwd')[0], 2)
+        self.assertEqual(self.run_it()[0], 0)
+        self.write_items(4)                                   # a different list under the same job id
+        self.assertEqual(self.run_it()[0], 2)
+
+    def test_a_stop_request_gives_status_75(self):
+        rc, out = self.run_it(stop=signal_stop())
+        self.assertEqual(rc, 75)
+
+    def test_a_skewed_clock_gives_status_1(self):
+        self.f.attach_clock(self.clock, 3600.0)
+        self.assertEqual(self.run_it()[0], 1)
+
+
+def signal_stop():
+    import signal
+    return signal.SIGTERM
+
+
+if __name__ == '__main__':
+    unittest.main()
