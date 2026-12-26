@@ -121,10 +121,11 @@ class ExclusionLibrary(unittest.TestCase):
             self.assertIn(needle, doc)
         on = {c['id'] for c in self.data['cuts'] if c['on']}
         listed = {'energy-bounds', 'leaf-disc', 'astra-moment', 'endpoint-first', 'endpoint-dual',
-                  'phi3', 'lattice-tail', 'astra-exact', 'walk-leftovers'}
+                  'phi3', 'lattice-tail', 'exact-tree-prunes', 'leaf-factored', 'parity-b0',
+                  'shared-a1b0', 'astra-exact', 'walk-leftovers', 'stage2-filters', 'lll-certifier'}
         unlisted = {c['id'] for c in self.data['cuts'] if c['status'] == 'unlisted'}
-        self.assertEqual(unlisted, {'exact-tree-prunes', 'leaf-factored', 'parity-b0', 'stage2-filters', 'lll-certifier'})
-        self.assertEqual(on, listed | unlisted)       # everything not on the review list is on, and nothing else is
+        self.assertEqual(unlisted, set())
+        self.assertEqual(on, listed)                  # every active production cut is on docs/FABLE_REVIEW.md
 
     def test_the_dashboard_links_to_the_explorer_from_the_heat_map_box_only(self):
         # The header's "Exclusions" tab was removed on purpose; the heat-map box keeps the one link.
@@ -148,7 +149,7 @@ class ExclusionLibrary(unittest.TestCase):
     def test_cut_scope_says_whether_a_map_is_worth_drawing(self):
         scope = {c['id']: c['scope'] for c in self.data['cuts']}
         self.assertEqual({k for k, v in scope.items() if v == 'subset'},
-                         {'astra-moment', 'endpoint-first', 'endpoint-dual', 'phi3', 'parity-b0', 'cube-pair', 'exact-leaf-rc'})
+                         {'astra-moment', 'endpoint-first', 'endpoint-dual', 'phi3', 'parity-b0', 'shared-a1b0', 'cube-pair', 'exact-leaf-rc'})
         self.assertEqual({k for k, v in scope.items() if v == 'unrecorded'}, {'tp-fast', 'astra-walk', 'claude-pruning'})
         for c in self.data['cuts']:
             if c['scope'] == 'subset':
