@@ -32,16 +32,22 @@ cluster/ops/start.sh for that.
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'node'))
 import jobs as J  # noqa: E402
 import wake  # noqa: E402
 import run_about  # noqa: E402
+import work_list as WL  # noqa: E402
+import work_list_runner as WLR  # noqa: E402
 
 URI_FILE = '~/.config/pisot/jobs_uri'
 FRESH_SEC = 900     # nodes report every 5 minutes
@@ -138,6 +144,59 @@ def wanted(a):
     return out
 
 
+def preflight_program(want, repo=REPO, say=print):
+    """Validate --program / --items against local git when --code is present locally.
+    Resolves branch/ref names to a 40-char SHA for work-list jobs so bad paths or JSONL fail at $0."""
+    if not want.get('program') or not want.get('code'):
+        return
+    git = shutil.which('git')
+    if not git or not os.path.exists(os.path.join(repo, '.git')):
+        return
+    ref = want['code']
+    p = subprocess.run([git, '-C', repo, 'rev-parse', '-q', '--verify', f'{ref}^{{commit}}'],
+                       capture_output=True, text=True, check=False)
+    if p.returncode != 0:
+        return  # commit only on remote or synthetic test commit: let remote resolve it
+    sha = p.stdout.strip()
+    if not re.fullmatch(r'[0-9a-f]{40}', sha):
+        return
+    if want.get('items') and ref != sha:
+        want['code'] = sha
+        say(f'resolved --code {ref} -> {sha}')
+    wd = (want.get('workdir') or '').strip('/')
+    rel = lambda name: f'{wd}/{name}' if wd else name
+    prog_rel = rel(want['program'][0])
+    chk = subprocess.run([git, '-C', repo, 'cat-file', '-e', f'{sha}:{prog_rel}'],
+                         capture_output=True, text=True, check=False)
+    if chk.returncode != 0:
+        raise J.BadJob(f'local preflight: commit {sha[:12]} has no {prog_rel}')
+    if want.get('items'):
+        items_rel = rel(want['items'])
+        show = subprocess.run([git, '-C', repo, 'show', f'{sha}:{items_rel}'],
+                              capture_output=True, text=True, encoding='utf-8', check=False)
+        if show.returncode != 0:
+            raise J.BadJob(f'local preflight: commit {sha[:12]} has no {items_rel}')
+        with tempfile.NamedTemporaryFile('w', suffix='.jsonl', encoding='utf-8', delete=False) as tf:
+            tf.write(show.stdout)
+            tmp_path = tf.name
+        try:
+            items = WLR.parse_items(tmp_path)
+        except WLR.Refused as e:
+            raise J.BadJob(f'local preflight: {e}') from e
+        finally:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        for item_id, payload in items.items():
+            raw_len = len(json.dumps(payload, separators=(',', ':')).encode('utf-8'))
+            if raw_len > WL.MAX_PAYLOAD_BYTES:
+                raise J.BadJob(
+                    f'local preflight: item {item_id!r} payload is {raw_len} bytes '
+                    f'(limit {WL.MAX_PAYLOAD_BYTES})'
+                )
+
+
 def start(store, a, now):
     want = wanted(a)
     dry = a.dry_run and not a.wake      # nothing is written; with --wake the job is, and only the start is dry
@@ -149,6 +208,7 @@ def start(store, a, now):
             sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9, --t 12-13 or --cells B13.1.7, '
                      'which program to run: --program and --code, what to check: --survivors, --certs or --recheck, '
                      'or what to watch: --watch-unit')
+        preflight_program(want)
         if want.get('same_node_as'):
             ref_id = want['same_node_as']
             if store.get(ref_id) is None:
@@ -462,6 +522,8 @@ def parser():
     sub = ap.add_subparsers(dest='cmd', required=True)
     p = sub.add_parser('list', help='jobs and nodes')
     p.add_argument('--all', action='store_true', help='finished jobs too')
+    p = sub.add_parser('fleet', help='read-only live status, cores, disk, price and budget of every configured node')
+    p.add_argument('--json', action='store_true', help='emit structured JSON')
     p = sub.add_parser('start', help='add a job, start it again, or change its priority')
     p.add_argument('id')
     p.add_argument('--t', type=t_range, help='what to search: 9 or 12-13')
@@ -559,6 +621,15 @@ def main(argv=None):
             and os.environ.get('PISOT_WAKE_PARALLEL', '1') != '0'):
         prefetch = wake.Prefetch()
     try:
+        if a.cmd == 'fleet':
+            reports = {}
+            try:
+                reports = J.JobStore(jobs_uri(a.jobs), cache_dir=J.default_cache_dir()).nodes()
+            except (SystemExit, J.BadJob, J.S3Transient, RuntimeError):
+                pass
+            rows = wake.fleet_snapshot(reports=reports)
+            print(json.dumps(rows, indent=1) if a.json else wake.format_fleet(rows))
+            return 0
         store = J.JobStore(jobs_uri(a.jobs), cache_dir=J.default_cache_dir())
         if a.cmd == 'list':
             good, bad = store.jobs()

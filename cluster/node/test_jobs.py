@@ -1937,5 +1937,50 @@ class ProofSelfTestGate(unittest.TestCase):
             self.assertTrue(loop.proof_selftest_ok())
 
 
+class ProgramPreflight(unittest.TestCase):
+    def _make_repo(self, td, files):
+        subprocess.run(['git', 'init', '-q', td], check=True)
+        subprocess.run(['git', '-C', td, 'config', 'user.email', 't@example.com'], check=True)
+        subprocess.run(['git', '-C', td, 'config', 'user.name', 'Test'], check=True)
+        for rel, content in files.items():
+            full = os.path.join(td, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, 'w', encoding='utf-8') as f:
+                f.write(content)
+        subprocess.run(['git', '-C', td, 'add', '.'], check=True)
+        subprocess.run(['git', '-C', td, 'commit', '-q', '-m', 'init'], check=True)
+        return subprocess.run(['git', '-C', td, 'rev-parse', 'HEAD'],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def test_preflight_resolves_branch_and_accepts_valid_items(self):
+        with tempfile.TemporaryDirectory() as td:
+            sha = self._make_repo(td, {
+                'exp/run.py': 'print("ok")\n',
+                'exp/items.jsonl': '{"id": "a1", "payload": {"k": 1}}\n',
+            })
+            want = {'program': ['run.py', '{item}', '{item_out}'], 'code': 'HEAD',
+                    'workdir': 'exp', 'items': 'items.jsonl'}
+            notes = []
+            cli.preflight_program(want, repo=td, say=notes.append)
+            self.assertEqual(want['code'], sha)
+            self.assertTrue(any(sha in n for n in notes))
+
+    def test_preflight_rejects_missing_program_and_bad_or_oversize_items(self):
+        with tempfile.TemporaryDirectory() as td:
+            self._make_repo(td, {
+                'exp/run.py': 'print("ok")\n',
+                'exp/bad.jsonl': 'not-json\n',
+                'exp/big.jsonl': json.dumps({'id': 'a1', 'payload': {'blob': 'x' * 5000}}) + '\n',
+            })
+            with self.assertRaises(J.BadJob):
+                cli.preflight_program({'program': ['missing.py'], 'code': 'HEAD', 'workdir': 'exp'}, repo=td)
+            with self.assertRaises(J.BadJob):
+                cli.preflight_program({'program': ['run.py'], 'code': 'HEAD', 'workdir': 'exp',
+                                       'items': 'bad.jsonl'}, repo=td)
+            with self.assertRaises(J.BadJob):
+                cli.preflight_program({'program': ['run.py'], 'code': 'HEAD', 'workdir': 'exp',
+                                       'items': 'big.jsonl'}, repo=td)
+
+
 if __name__ == '__main__':
     unittest.main()
