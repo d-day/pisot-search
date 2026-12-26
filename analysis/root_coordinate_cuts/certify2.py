@@ -1031,6 +1031,21 @@ def leaf_bound(cert):
     on the pattern, where every f >= 0 and every slack_c > 0 at a Pisot unit.  G is concave on the convex set where the atoms keep their
     signs, so  G(x) <= G(x*) + grad G(x*).(x - x*);  the linear term is bounded over a box that
     contains the cell.  Returns (bound at range[0], bound at range[1], some kap > 0)."""
+    if not __debug__:
+        raise ValueError('certify2 requires assertions; do not use Python -O')
+    ty = cert.get('type')
+    if ty not in ('leaf', 'leaf2', 'qleaf'):
+        raise ValueError('invalid certificate type')
+    if (ty == 'qleaf') != ('Q' in cert):
+        raise ValueError('Q is required only for qleaf')
+    level2_fields = ('a2', 'mu2', 'sg2')
+    if ty == 'leaf2':
+        if not all(name in cert for name in level2_fields):
+            raise ValueError('leaf2 requires a2, mu2 and sg2')
+        if int(cert['range'][0]) != int(cert['range'][1]) or int(cert['a2'][0]) > int(cert['a2'][1]):
+            raise ValueError('leaf2 requires one A1 and an ordered A2 range')
+    elif any(name in cert for name in level2_fields):
+        raise ValueError('level-2 fields require leaf2')
     t, case, L = cert['t'], cert['case'], cert['L']
     gst = dict(cert.get('gst', {}))
     if 'Q' in cert:                          # leaf mode: Q known
@@ -1181,6 +1196,9 @@ def nodekey(r):
 
 
 def main(paths):
+    if not __debug__:
+        print('FAIL certify2 requires assertions; do not use Python -O')
+        return 1
     leaves, splits, claims = {}, {}, []
     leaves2, claims2 = {}, []
     qleaves, qsplits, qclaims = {}, {}, []
@@ -1195,6 +1213,10 @@ def main(paths):
                 r = json.loads(line)
                 ty = r.get('type')
                 if ty in ('qleaf', 'qsplit', 'qclaim'):
+                    if 'Q' not in r:
+                        nfail += 1
+                        print('FAIL %s:%d  missing Q' % (path, ln))
+                        continue
                     qk = (r['t'], r['case'], r['L'], tuple(r['Q']))
                     nk = (tuple(sorted(r.get('gst', {}).items())), tuple(sorted((str(p), int(v)) for p, v in r.get('wpos', {}).items())))
                     if ty == 'qleaf':
