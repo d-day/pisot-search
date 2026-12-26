@@ -12,7 +12,7 @@ BASE ?=
 # imports them but runs nothing, so they are started one by one. Not listed:
 # test_test_runs (slow, has its own target),
 # test_v04_bounds (needs a built enum_q and numpy).
-SCRIPT_TESTS = certify_rows dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_eta dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_providers dashboard_sim dashboard_spark dashboard_spent dashboard_tour dashboard_unmanaged quickfix recertify \
+SCRIPT_TESTS = certify_rows dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_eta dashboard_fable dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_providers dashboard_sim dashboard_spark dashboard_spent dashboard_tour dashboard_unmanaged quickfix recertify \
                shadow_egress shadow_ledger split_deep watch_speed
 
 .PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-fleet test-cluster test-cluster-jobs test-cluster-rest test-scripts test-shell test-rust test-rust-certcheck test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
@@ -90,6 +90,7 @@ CLUSTER_REST_TESTS = \
 	"$(PYTHON) -m unittest cluster.node.test_notices -v" \
 	"$(PYTHON) -m unittest cluster.node.test_grace_commitment -v" \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_keepalive -v" \
+	"$(PYTHON) -m unittest cluster.orchestrator.test_fable_observatory -v" \
 	"$(PYTHON) -m unittest cluster.test_run_about -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_disk_sizes -v" \
 	"$(PYTHON) -m unittest cluster.test_s3_queue -v" \
