@@ -609,7 +609,10 @@ class Nodes(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(src, "new_file")))   # never during a job
         self.write("end.a", "0")
         self.until("n1 b started")
-        self.assertTrue(os.path.exists(os.path.join(src, "new_file")))
+        with open(os.path.join(self.t, "log.n1"), errors="replace") as f:
+            node_log = f.read()
+        self.assertTrue(os.path.exists(os.path.join(src, "new_file")),
+                        "b started without the new code; the node said:\n" + node_log[-3000:])
         with open(os.path.join(self.t, "log.n1")) as f:
             self.assertEqual(f.read().count("new code: starting again"), 1)
         self.assertIsNone(n.poll())                      # the same process: systemd sees no restart
