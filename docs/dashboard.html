@@ -3821,7 +3821,7 @@ async function pollFull() {
   if (simOn()) { realFull = { gcp, local, orch, orchNode, aws: awsRes, ora: oraRes }; return; }   // the simulator was switched on during this poll
   lastFull = { gcp, local, orch, orchNode, aws: awsRes, ora: oraRes };
   fullAt = Date.now();
-  ensureRelay(relayUrlFrom([gcp, ...awsRes.map(x => x.data), ...oraRes.map(x => x.data), local, orch, orchNode]));
+  ensureRelay(relayUrlFrom([gcp, ...awsRes.map(x => x.data), ...oraRes.map(x => x.data), local, orch]));
 }
 
 // Pulse relay client: newest pulse per feed; reconnects with backoff.
