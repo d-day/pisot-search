@@ -1,7 +1,8 @@
-"""The orchestrator's own machine (the always-free micro) has a list of its own in the Nodes list: ORCH.
+"""The orchestrator's own machine (the always-free micro) leads the Nodes list: ORCH.
 
-It never runs the search and costs nothing, so it is not a provider card, not behind a provider switch
-and not one of the compute rows. Its row has the same cells as every other row, and says `free`.
+It never runs the search and costs nothing, so it is not a provider card and not behind a provider switch,
+but it sits at the top of the same aligned grid as every other machine, showing `$0.00/h`,
+`watchdog (upd. … ago)` and `$0.00 spent`.
 
 Run: python3 analysis/test_dashboard_orchnode.py
 
@@ -36,10 +37,15 @@ def _micro_feed(age_s=5, cpu=28.0):
 
 
 def _own(page):
-    """(the compute part, the own-machine part) of the expanded Nodes list."""
+    """(the compute rows html, the orchestrator row html) of the expanded Nodes list."""
     html = page['orch']['nodes']
-    assert '<div class="orch-sub">' in html, html
-    return html.split('<div class="orch-sub">', 1)
+    assert 'orch-sub' not in html and 'orch-head' not in html, html
+    assert html.count('<div class="orch-rows">') == 1, html
+    parts = html.split('<div class="orch-node-row">')
+    assert len(parts) >= 2, html
+    own = '<div class="orch-node-row">' + parts[1]
+    compute = '<div class="orch-node-row">'.join([''] + parts[2:])
+    return compute, own
 
 
 def test_the_micro_has_a_list_of_its_own():
@@ -47,21 +53,21 @@ def test_the_micro_has_a_list_of_its_own():
     if pages is None:
         return
     compute, own = _own(pages[0])
-    assert 'oci-free-micro' not in compute.split('<div class="orch-rows">', 1)[1], 'not one of the compute rows (the head names it as the host)'
+    assert 'oci-free-micro' not in compute, 'orchestrator row is first, not repeated in compute rows'
     assert compute.count('orch-node-row') == len(COMPUTE), compute
-    assert "The orchestrator's own machine</div>" in own, own
     assert own.count('<div class="orch-node-row">') == 1, own
     assert '<span class="svc-tag orch">ORCH</span>' in own, own
     assert 'ORA-SMALL' not in own and 'ORA-BIG' not in own, 'neither Oracle group'
     assert 'class="orch-name">oci-free-micro<' in own, own
-    assert 'running' in own and 'watchdog running' in own, own
-    assert '>free</span>' in own, 'always free: no spend is counted'
+    assert 'running' in own and 'watchdog running' not in own, own
+    assert 'watchdog' in own and '(upd. 10s ago)' in own, own
+    assert '$0.00/h</span>' in own and '>$0.00 spent</span>' in own and '>free</span>' not in own, own
     assert '28%' in own and 'of 2c' in own, ('CPU comes from its own feed', own)
     # the same cells, in the same order, as every other row
-    cells = ('orch-name', 'svc-tag', 'orch-state', 'orch-facts', 'orch-spent', 'orch-why')
+    cells = ('orch-name', 'svc-tag', 'orch-state', 'orch-facts', 'orch-spent', 'orch-frozen')
     at = [own.index(f'class="{c}') for c in cells]
     assert at == sorted(at), own
-    print('[ok] ORCH: the micro is in a list of its own, with the same cells, free, and its own CPU')
+    print('[ok] ORCH: the micro leads the shared grid, with $0.00/h, watchdog (upd. ... ago), $0.00 spent, and its own CPU')
 
 
 def test_not_behind_a_provider_switch():
@@ -99,7 +105,7 @@ def test_no_orchestrator_file_no_list():
     pages = tr.render({'now': NOW, 'orch': None, 'orchNode': _micro_feed(), 'orchClick': 'expand'})
     if pages is None:
         return
-    assert 'orch-sub' not in pages[0]['orch']['nodes'], pages[0]['orch']['nodes']
+    assert pages[0]['orch']['nodes'] == '', pages[0]['orch']['nodes']
     print('[ok] ORCH: without the orchestrator file there is no list')
 
 

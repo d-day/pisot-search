@@ -188,13 +188,14 @@ class Watching(unittest.TestCase):
 
         def now():
             return clock['t']
-        real_time, real_sleep = fw.time.time, fw.time.sleep
-        fw.time.time = now
 
         def sleep(sec):
             clock['t'] += 30.0
             clock['i'] += 1
-        fw.time.sleep = sleep
+        real_time_mod = fw.time
+        # Replace fw.time as a module attribute rather than mutating global time.sleep,
+        # which subprocess.run() also calls while waiting for the fake systemctl child.
+        fw.time = type('T', (), {'time': staticmethod(now), 'sleep': staticmethod(sleep)})()
         orig_active = sd.active
 
         def active(pattern):
@@ -214,7 +215,7 @@ class Watching(unittest.TestCase):
         try:
             rc = run.main()
         finally:
-            fw.time.time, fw.time.sleep = real_time, real_sleep
+            fw.time = real_time_mod
         return rc, d.name
 
     def stages(self, d):

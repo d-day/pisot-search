@@ -14,8 +14,8 @@
 #                   starts nothing, and the job loop tries again later (stray guard)
 #   anything else   crash -> exit non-zero so systemd restarts it; a crash loop
 #                   systemd would give up on powers off after the grace period
-# The grace period (PISOT_IDLE_GRACE_MIN, default 10) keeps an out-of-work node up
-# so it can be used for tests. wind_down.py sends one notice with the poweroff time
+# The grace period (PISOT_IDLE_GRACE_MIN, default 5) keeps an out-of-work node up
+# so data can be collected from it, test or not. wind_down.py sends one notice with the poweroff time
 # and the cost of the wait; `touch $DATA/stay_up` keeps the node up. Notices:
 # docs/NOTIFICATIONS.md.
 set -u
@@ -51,8 +51,8 @@ notify() {  # KIND key=value ...: a notice from the catalog in pisot_ntfy.py
 # What this machine is doing now, for the cost ledger (cluster/cost.py watch reads it). Does
 # nothing unless the ledger is on (PISOT_COST_LEDGER).
 act() { [ -n "${PISOT_COST_LEDGER:-}" ] || return 0; printf '%s\n' "$1" > "$DATA/activity.tmp" 2>/dev/null && mv -f "$DATA/activity.tmp" "$DATA/activity"; return 0; }
-GRACE="${PISOT_IDLE_GRACE_MIN:-10}"
-case "$GRACE" in ''|*[!0-9]*) GRACE=10 ;; esac
+GRACE="${PISOT_IDLE_GRACE_MIN:-5}"
+case "$GRACE" in ''|*[!0-9]*) GRACE=5 ;; esac
 STAY="$DATA/stay_up"
 
 # PISOT_JOBS: this node takes jobs from a shared list (job_loop.py, docs/JOBS.md). What to
@@ -719,7 +719,7 @@ case "$rc" in
       fi
       stop_sidecars; [ "$MODE" = speculative ] && final_status
       exit 76 ;;   # systemd Restart=on-failure retries the claims in 30 s
-  78) # A program job's program ended with a failed or incomplete result (exit 3 or 4).
+  78) # A program job's program ended with a failed or incomplete result (exit 3 or 4, or items skipped in a work list).
       # Not done, and not a crash: no crash count, no crash notice. The output was uploaded.
       log "the program ended without a pass; job not finished, not tried again by itself"
       stop_sidecars; end_test failed; test_report
