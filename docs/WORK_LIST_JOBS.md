@@ -71,17 +71,23 @@ A job gets two new fields: `items` (the path of the items file) and `lease_s`.\
 5. **When the program ends,** the same check is made once more, so a node whose lease ran out in that moment records nothing.\
    Whatever the program started in its process group is ended with it, so nothing runs on into the next item.\
    A program that starts a new session (`setsid`) is not reached.
-6. **Finish:** `complete=True` only if the program exited 0 and `{item_out}/result.json` says `"complete": true`.\
+6. **Save:** when the program says the item is complete, its output folder is copied to S3 first.
+   * A result is recorded only after that copy worked, so a node that is lost cannot leave an item that counts as done and has no files.
+   * The copy is tried again for up to 10 minutes, and the lease is renewed meanwhile.
+   * If it cannot be made, nothing is recorded and the item is run again; it is not a failure of the item.
+   * After 3 items in a row whose output could not be copied, the node stops with status 1: it cannot do this job.
+   * A failed attempt is not copied before it is reported; its folder goes with the periodic copy.
+7. **Finish:** `complete=True` only if the program exited 0 and `{item_out}/result.json` says `"complete": true`.\
    Otherwise `complete=False`: the lease is given back and the failure count goes up.\
    The result is the contents of `result.json`; it must fit in a table record.
-7. **A result that cannot be recorded at once** is kept and sent again, and the lease is renewed meanwhile.
+8. **A result that cannot be recorded at once** is kept and sent again, and the lease is renewed meanwhile.
    * It is kept for up to 10 minutes.
    * If the table stays silent, the lease can no longer be trusted after two thirds of its length (about 10 minutes of a 15-minute lease), and the result is dropped then.
    * If the lease turns out to be lost, the result is dropped.
    * If a stop comes first, the lease is given back.
    * A dropped result means the item is run again, by this or another node.
    * A result too big for a record counts as a failure of that item.
-8. **Next item,** after a pause that grows with the failures of the item just run.
+9. **Next item,** after a pause that grows with the failures of the item just run.
 
 The rules the loop follows are the "Runner requirements" in `docs/SHARED_WORK_LIST.md`.\
 In short: access denied ends the node's work and is never retried, and a short outage is asked again.
@@ -121,7 +127,8 @@ In short: access denied ends the node's work and is never retried, and a short o
 | summary of a node's end | `queue/test-runs/<id>/out/<node>/work_list_summary.json` |
 | log and start record | `queue/test-runs/<id>/<node>.program.log` and `<node>.program.json` |
 
-* **Program output** uses the copy that program jobs already have: every 5 minutes and once at the end.
+* **Program output** uses the copy that program jobs already have: every 5 minutes and once at the end.\
+  A complete item's folder is also copied at once, before its result is recorded (step 6).
 * **Each node has its own folder and file names,** and fetches nothing from the others.\
   With one shared folder a node that started later would put its older copies of a file back over a finished one.
 * **Results stay small** in the first version.\

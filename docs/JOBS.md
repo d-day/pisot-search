@@ -346,7 +346,8 @@ python3 cluster/ops/job.py start sweep-1 --code <commit id> --workdir rust/certs
 * **An item that fails 3 times** is skipped.\
   The nodes then end with status 78 and the job shows as `GIVEN UP`.\
   `--retry` does not reset those items: use a new id for them.\
-  Each node copies its output to its own folder `<node>/`, with `work_list_summary.json` in it.
+  Each node copies its output to its own folder `<node>/`, with `work_list_summary.json` in it.\
+  A complete item's folder is copied before its result is recorded, so a lost node cannot leave a finished item with no files.
 * **Not run on a node yet.**\
   The first real run needs a test run with its own proposal.
 * **Everything else** (leases, stopping, a node that dies, what is kept where) is in `docs/WORK_LIST_JOBS.md`.

@@ -118,7 +118,7 @@ class ListRunner:
     def __init__(self, work, out, run_dir, spawn, kill, stop, log=print, program=None,
                  sleep=None, clock=time.monotonic, rng=None, tick=1.0, fail_cap=FAIL_CAP,
                  idle_poll=IDLE_POLL_S, finish_retry_s=FINISH_RETRY_S, pause=OUTAGE_PAUSE_S,
-                 max_outage_s=MAX_OUTAGE_S, kick=None):
+                 max_outage_s=MAX_OUTAGE_S, kick=None, save=None):
         self.wl, self.out, self.run_dir = work, out, run_dir
         self.spawn, self.kill, self.stop, self.log = spawn, kill, stop, log
         self.program = program or {}
@@ -128,6 +128,9 @@ class ListRunner:
         self.tick, self.cap, self.idle_poll = tick, fail_cap, idle_poll
         self.finish_retry_s, self.pause, self.max_outage_s = finish_retry_s, pause, max_outage_s
         self.kick = kick or (lambda: None)           # the periodic copy of the output folder
+        # save(item_out, 'item/attempt') -> True once that folder is in S3.  A result is recorded only after it.
+        self.save = save
+        self.unsaved = 0                             # items in a row whose output could not be copied
         self.done_here = []                          # items this node finished
         self.failed_here = []
         self.skipped = []
@@ -241,6 +244,23 @@ class ListRunner:
         finally:
             # Also when the program ended by itself: whatever it started must not run on into the next item.
             self.kill(child)
+        if why is not None:
+            return self._drop(lease, item_id, why)
+        rc = child.poll()
+        result, complete, note = self._read_result(item_out, rc)
+        if complete and self.save is not None:
+            # The table keeps the result at once, so the files must be in S3 first: a node that is lost
+            # after recording would leave an item that counts as done and has no output.
+            why = self._save_output(lease, item_id, attempt, item_out)
+            if why is not None:
+                return self._drop(lease, item_id, why)
+            self.unsaved = 0
+        self._finish(lease, result, complete, note)
+        self.kick()
+        return None
+
+    def _drop(self, lease, item_id, why):
+        """The item ends here with no result: 'stopped' for a stop, else None."""
         if why == 'stop':
             self._give_back(lease, failed=False)
             self.log(f'item {item_id}: stopped, the lease is given back')
@@ -248,18 +268,35 @@ class ListRunner:
         if why == 'fatal':                  # self.fatal says why; run() ends with 'failed'
             self._give_back(lease, failed=False)
             return None
-        if why is not None:
-            # The item may already belong to another node: the program is stopped, nothing is
-            # recorded, and the lease is released only if it is still ours.
-            self.log(f'item {item_id}: lease {why}; the program was stopped, nothing recorded')
-            if why != 'lost':
-                self._give_back(lease, failed=False)
+        if why == 'unsaved':
+            self.unsaved += 1
+            self.log(f'item {item_id}: its output could not be copied to S3, so nothing is recorded and the item '
+                     'is run again')
+            if self.unsaved >= 3:
+                self.fatal = 'the output of 3 items in a row could not be copied to S3: this node cannot do the job'
+            self._give_back(lease, failed=False)
             return None
-        rc = child.poll()
-        result, complete, note = self._read_result(item_out, rc)
-        self._finish(lease, result, complete, note)
-        self.kick()
+        # The item may already belong to another node: the program is stopped, nothing is
+        # recorded, and the lease is released only if it is still ours.
+        self.log(f'item {item_id}: lease {why}; the program was stopped, nothing recorded')
+        if why != 'lost':
+            self._give_back(lease, failed=False)
         return None
+
+    def _save_output(self, lease, item_id, attempt, item_out):
+        """None once the item's output is in S3 and the lease is still ours, else why not."""
+        t0 = self.clock()
+        while True:
+            if self.save(item_out, f'{item_id}/{attempt}'):
+                return self._confirm(lease)
+            if self.stop():
+                return 'stop'
+            if self.clock() - t0 > self.finish_retry_s:
+                return 'unsaved'
+            why = self._confirm(lease)          # the lease is renewed while the copy is tried again
+            if why is not None:
+                return why
+            self.sleep(self.pause)
 
     def _confirm(self, lease):
         """None while the lease is held and trusted; else why not: 'lost', 'skewed', 'untrusted' or 'fatal'.

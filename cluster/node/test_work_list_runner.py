@@ -473,6 +473,53 @@ class Safety(unittest.TestCase):
         self.assertEqual(r.run(), 'failed')
         self.assertIn('did not answer', r.fatal)
 
+    def test_the_output_is_copied_to_s3_before_the_result_is_recorded(self):
+        saved = []
+
+        def save(path, name):
+            saved.append((os.path.basename(os.path.dirname(path)), name, self.e.w.counts()['done']))
+            return True
+        r = self.runner(OK, save=save)
+        self.assertEqual(r.run(), 'done')
+        self.assertEqual(saved, [('i000', 'i000/1', 0)])           # nothing recorded yet when it was copied
+        self.assertEqual(self.e.w.counts()['done'], 1)
+
+    def test_a_result_is_not_recorded_while_the_output_cannot_be_copied_and_the_node_gives_up_after_three(self):
+        r = self.runner(OK, save=lambda path, name: False, pause=5.0, finish_retry_s=20.0)
+        self.assertEqual(r.run(), 'failed')
+        self.assertIn('could not be copied', r.fatal)
+        self.assertEqual(self.e.w.counts()['done'], 0)
+        self.assertEqual(self.e.w.counts()['leased'], 0)
+        self.assertEqual(len(self.e.children), 3)                    # run again each time, then the node stops
+        self.assertEqual(self.e.w.status()['i000'].failures, 0)      # an outage is not a failure of the item
+
+    def test_an_output_that_is_copied_at_the_second_try_is_recorded(self):
+        tries = []
+
+        def save(path, name):
+            tries.append(1)
+            return len(tries) > 1
+        r = self.runner(OK, save=save, pause=5.0, finish_retry_s=100.0)
+        self.assertEqual(r.run(), 'done')
+        self.assertEqual((len(tries), len(self.e.children)), (2, 1))
+
+    def test_a_failed_item_is_not_copied_before_it_is_reported(self):
+        saved = []
+        r = self.runner(FAIL, save=lambda path, name: saved.append(name) or True, fail_cap=1)
+        self.assertEqual(r.run(), 'incomplete')
+        self.assertEqual(saved, [])
+
+    def test_a_stop_while_the_output_is_copied_gives_the_lease_back(self):
+        asked = []
+
+        def stop():
+            return len(asked) >= 1
+        r = self.runner(OK, save=lambda path, name: asked.append(1) and False, stop=stop, pause=5.0)
+        self.assertEqual(r.run(), 'stopped')
+        self.assertEqual((len(asked), r.unsaved), (1, 0))             # not asked again, and a stop is not a failed copy
+        self.assertEqual(self.e.w.counts()['done'], 0)
+        self.assertEqual(self.e.w.counts()['leased'], 0)
+
     def test_an_item_named_like_the_summary_file_is_refused(self):
         with self.assertRaises(R.Refused):
             R.parse_items(self._file_with('{"id": "work_list_summary.json"}\n'))
@@ -605,7 +652,8 @@ class RunList(unittest.TestCase):
         self.assertEqual(rc, 0)
         syncs = [c for c in seen if c[:2] == ['s3', 'sync']]
         self.assertGreaterEqual(len(syncs), 2)                               # during the job, and at the end
-        self.assertTrue(all(c[3] == 's3://bkt/test-runs/x/out/aws-east-1' for c in syncs), syncs)
+        base = 's3://bkt/test-runs/x/out/aws-east-1'                         # the node's folder, and an item's under it
+        self.assertTrue(all(c[3] == base or c[3].startswith(base + '/') for c in syncs), syncs)
         self.assertTrue(any(c[3] == 's3://bkt/test-runs/x/aws-east-1.program.log' for c in seen), seen)
 
     def test_access_denied_while_the_list_is_written_gives_status_1_at_once_and_no_account_number_is_logged(self):
@@ -674,6 +722,9 @@ class RunList(unittest.TestCase):
         self.assertEqual(self.w.counts()['done'], 3)
         out, top = os.path.join(a.run_dir, 'out'), 's3://bkt/test-runs/x'
         self.assertIn(['s3', 'sync', out, f'{top}/out/n1', '--only-show-errors', '--no-progress'], seen)
+        for item in ('i000', 'i001', 'i002'):                       # each item's folder, before its result was recorded
+            self.assertIn(['s3', 'sync', os.path.join(out, item, '1'), f'{top}/out/n1/{item}/1', '--only-show-errors',
+                           '--no-progress'], seen)
         self.assertTrue(any(c[:3] == ['s3', 'cp', os.path.join(a.run_dir, 'program.log')]
                             and c[3] == f'{top}/n1.program.log' for c in seen), seen)
         self.assertTrue(any(c[:3] == ['s3', 'cp', os.path.join(a.run_dir, 'program.json')]

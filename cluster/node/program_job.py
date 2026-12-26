@@ -221,6 +221,17 @@ class Uploader:
             log(f'could not copy {name}: {err}')
         return ok
 
+    def put_dir(self, path, name, timeout=120):
+        """One folder of the output (an item's) to its place under this node's folder in S3, at once.
+        True if copied.  The wait is short: a work-list lease is not renewed while it lasts."""
+        if not self.uri:
+            return True
+        ok, err = aws_run(self.aws, 's3', 'sync', path, f'{self.dest}/{name}', '--only-show-errors', '--no-progress',
+                          timeout=timeout)
+        if not ok:
+            log(f'could not copy {name}: {err}')
+        return ok
+
     def finish(self, extra=(), timeout=3600):
         """Wait for a running copy, then copy everything once more. Returns the number of
         copies that failed."""
@@ -510,7 +521,8 @@ class Run:
             self.clear_group()
 
         runner = WLR.ListRunner(work, out, run_dir, spawn, kill, lambda: self.stop is not None, log=log,
-                                program={'sha': sha, 'program': info.get('program')}, kick=kick)
+                                program={'sha': sha, 'program': info.get('program')}, kick=kick,
+                                save=up.put_dir)
         log(f'work list {job_id}: {len(items)} items, one at a time, lease {lease_s} s')
         try:
             status = runner.run()
