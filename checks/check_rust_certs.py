@@ -49,9 +49,25 @@ def run(checker, folder):
     return subprocess.run([checker, folder, str(os.cpu_count() or 2)], capture_output=True, text=True)
 
 
-def main(checkers):
+def main(argv):
+    case = None
+    checkers = []
+    i = 0
+    while i < len(argv):
+        if argv[i] == '--case' and i + 1 < len(argv):
+            case = argv[i + 1]
+            i += 2
+        elif argv[i].startswith('--case='):
+            case = argv[i].split('=', 1)[1]
+            i += 1
+        else:
+            checkers.append(argv[i])
+            i += 1
     if not checkers:
-        raise SystemExit('usage: check_rust_certs.py CHECKER [CHECKER ...]')
+        raise SystemExit('usage: check_rust_certs.py [--case unchanged|negated|missing] CHECKER [CHECKER ...]')
+    case_map = {'negated': 'negated multiplier', 'missing': 'missing certificate file'}
+    if case is not None and case not in ('unchanged', 'negated', 'missing'):
+        raise SystemExit(f'unknown --case {case!r}: expected unchanged, negated or missing')
     failed = []
     with tempfile.TemporaryDirectory() as tmp:
         good = os.path.join(tmp, 'good')
@@ -59,12 +75,18 @@ def main(checkers):
             tar.extractall(good, filter='data')
         folders = {}
         for name, damage in BROKEN.items():
+            if case is not None and case_map[case] != name:
+                continue
             folders[name] = os.path.join(tmp, name.replace(' ', '_'))
             shutil.copytree(good, folders[name])
             damage(folders[name])
+        cases = []
+        if case is None or case == 'unchanged':
+            cases.append(('unchanged sample', good, 0))
+        cases.extend((n, f, 1) for n, f in folders.items())
         for checker in checkers:
             label = os.path.basename(checker)
-            for name, folder, want in [('unchanged sample', good, 0)] + [(n, f, 1) for n, f in folders.items()]:
+            for name, folder, want in cases:
                 r = run(checker, folder)
                 ok = r.returncode == want and (want == 1 or ACCEPTED in r.stdout)
                 print(f'{"ok  " if ok else "FAIL"} {label}: {name}: exit {r.returncode}, expected {want}', flush=True)
