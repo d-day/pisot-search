@@ -106,13 +106,46 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
   That covers the corner dot on each provider pill, each node chip in a provider box and the orchestrator bar's dot.\
   A stale or offline dot stays still. `analysis/test_dashboard_beats.py` checks it.
 * **Nodes:** opens a list under the header with one row per node the orchestrator lists.
-  * **Cells:** provider, state, spend and why it is parked.
+  * **Cells:** provider, state, spend, why it is parked and its frozen disks.
   * **With a feed:** a node that has its own feed also shows its CPU, cost per hour and current task.
   * **Parked reason:** short (`stop.sh`, `self: budget cap`); hover it for the marker's full text.
+  * **Frozen disks:** the last cell, described in "Frozen disks in the Nodes list" below.
   * **Layout:** the rows share one grid, so each column is only as wide as its widest entry.
   * **Narrow card:** the cells wrap instead of lining up in columns.
   * **Buttons:** there are none in the rows.
 * **No refresh button:** the bar redraws with the rest of the page each time it polls. `Nodes` is its only button; `analysis/test_dashboard_orchbar.py` checks that.
+
+## Frozen disks in the Nodes list
+
+A frozen disk is a snapshot, or a similar copy, that keeps billing while nothing runs.\
+The last cell of each node's row shows the ones made from that node, so what it costs to keep them sits beside the node.
+
+* **What it shows:** `🧊 3`, a bar, `28.65/160 GB` and `≤$1.43/mo`.\
+  That is how many there are, the data they hold out of the size they were made at, and the monthly cost of holding that data.
+* **Where it comes from:** `docs/fleet.json` (`disks.frozen` and `disks.rates`), which the page already reads every few minutes.\
+  A disk counts under its `source_node`, wherever it is stored.
+* **`≤` before a cost:** the figure is at most the bill.\
+  AWS bills only the blocks a snapshot adds to its chain, and the size AWS reports is the whole snapshot.
+* **Not read yet:** a disk with no `stored_gb` shows `≤30 GB` and `held not read`, and no cost.
+* **No rate:** the data held still shows, and the cost does not.
+* **Hover:** one line per disk, with its data, its cost and a note when its keep-until is `undecided`.
+* **Size:** the cell is a fixed `18.5em`, the last column of the shared grid, so no other cell loses its place.
+* **Gigabytes:** the clouds' own, where 1 GB is `2^30` bytes. Disk sizes and prices use the same unit.
+
+### Keeping the figures current
+
+The sizes and rates are written into `docs/fleet.json`.\
+They are only as new as the day they were read, which the hover shows.
+
+* **Read them:** `python3 cluster/ops/disk_sizes.py`, in WSL where the cloud tools and the private id file are.\
+  It lists and describes snapshots, which is free, and matches each one to its alias by the id file.\
+  It prints no id and writes nothing.
+* **Record them:** add `--write`, then run `python3 checks/check_fleet.py --write` so `docs/FLEET.md` follows.
+* **Rates:** `disks.rates` in `docs/fleet.json`, each with its source and the day it was read.\
+  Change them by hand when a cloud changes its price.
+* **Checked:** `make check-fleet` fails on a missing rate, a stored size above the disk's size, or a stored size with no date.\
+  It only warns about a disk whose data has not been read.
+* **Tests:** `analysis/test_dashboard_frozen.py` (what the page draws), `cluster/ops/test_disk_sizes.py` (the reader, against a fake cloud) and `checks/test_fleet.py`.
 
 ## Node activity sparkline
 

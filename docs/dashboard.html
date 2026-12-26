@@ -174,8 +174,8 @@
   .orch-node-row .orch-cpu i{display:inline-block;width:42px;height:5px;border-radius:3px;background:#263354;overflow:hidden}
   .orch-node-row .orch-cpu i b{display:block;height:100%;background:var(--green)}
   .orch-node-row .orch-task{color:var(--text);overflow-wrap:anywhere}
-  /* One row per node, always the same eight cells in the same order: name, provider tag, state, CPU (or feed age),
-     cost per hour, task, spent, parked reason. On a wide card all rows share ONE grid (each row is a subgrid), so a
+  /* One row per node, always the same nine cells in the same order: name, provider tag, state, CPU (or feed age),
+     cost per hour, task, spent, parked reason, frozen disks. On a wide card all rows share ONE grid (each row is a subgrid), so a
      column is as wide as its widest content in this list and no wider: no space is kept back for a CPU bar or a task
      that no node is showing, and an empty cell still keeps its place. A narrow card lets the cells wrap instead. */
   .orch-node-row{display:flex;flex-wrap:wrap;align-items:center;gap:3px 10px;padding:4px 0;border-bottom:1px solid rgba(30,42,74,.55);min-width:0}
@@ -187,10 +187,22 @@
   .orch-node-row .orch-spent{white-space:nowrap}
   .orch-node-row .orch-why{color:var(--amber);overflow-wrap:anywhere;min-width:0}
   .orch-node-row .svc-tag{white-space:nowrap}
+  /* The frozen-disks cell (docs/fleet.json): a fixed 18.5em, so every row's cell is the same size:
+     snowflake and count, a bar of data held over size made, the GB, and the cost a month. */
+  .orch-node-row .orch-frozen{display:flex;align-items:center;gap:.43em;white-space:nowrap;flex:0 1 18.5em;width:18.5em;max-width:100%;min-width:0;overflow:hidden}
+  .orch-frozen .fz-n{flex:none;width:2.3em;color:#7dd3fc;font-weight:700}
+  .orch-frozen .fz-bar{flex:none;width:2.7em;height:5px;border-radius:3px;background:#263354;overflow:hidden}
+  .orch-frozen .fz-bar i{display:block;height:100%;background:#7dd3fc}
+  .orch-frozen .fz-gb{flex:none}
+  .orch-frozen .fz-gb b,.orch-frozen .fz-cost{color:var(--text);font-weight:700}
+  .orch-frozen .fz-cost{margin-left:auto}
+  .orch-frozen .fz-none,.orch-frozen .fz-unread{opacity:.6}
+  .orch-node-row .orch-frozen:empty{display:none}
   .orch-nodes{container-type:inline-size}
   @container (min-width:700px){
     .orch-rows{display:grid;column-gap:10px;
-      grid-template-columns:max-content max-content max-content max-content max-content fit-content(16em) max-content minmax(8em,1fr)}
+      grid-template-columns:max-content max-content max-content max-content max-content fit-content(16em) max-content minmax(8em,1fr) 18.5em}
+    .orch-node-row .orch-frozen:empty{display:block}
     .orch-node-row{display:grid;grid-template-columns:subgrid;grid-column:1/-1}
     .orch-node-row .orch-facts{display:contents}
     .orch-node-row .orch-facts > *{white-space:nowrap}
@@ -927,7 +939,10 @@ const configOff = new Set(DEFAULT_OFF);   // providers off by default and not ye
 let fleetOracle = null;   // 'ora' or 'orb': the box docs/fleet.json says is configured, once that file has been read
 // doc: docs/fleet.json. Switches the configured Oracle box on; the next render draws it. If the configured group
 // changes during a visit, the new box comes on and the old one stays as it is until the page is reloaded.
+// This is the page's one entry point for fleet.json, so the frozen-disk cell (applyFrozenDisks) is fed from here too
+// and the file is still fetched once.
 function applyConfiguredOracle(doc) {
+  applyFrozenDisks(doc);
   const group = doc && doc.oracle ? doc.oracle.active_group : null;
   const key = group === 'small' ? 'ora' : group === 'big' ? 'orb' : null;
   if (!key || key === fleetOracle) return false;
@@ -3487,8 +3502,59 @@ function orchHoldShort(hold) {
   m = /^powered itself off: (.+)$/.exec(h);
   return m ? `self: ${m[1]}` : h;
 }
+// Frozen disks in the Nodes list (docs/fleet.json: disks.frozen and disks.rates, docs/FLEET.md "Frozen disks").
+// A frozen disk is a snapshot or the like that bills while nothing runs. Each node's row ends with one cell for
+// the ones made from that node (source_node): how many, the data they hold of the size they were made at, and what
+// holding that data costs a month. The page already reads fleet.json every few minutes, so this adds no request.
+// Where a snapshot's size has not been read (cluster/ops/disk_sizes.py) the cell shows only the size, and no cost.
+let frozenByNode = null;      // null until fleet.json has been read; then node name -> summary
+function applyFrozenDisks(doc) {
+  const disks = doc && doc.disks;
+  if (!disks || !Array.isArray(disks.frozen)) return false;
+  const rates = disks.rates || {};
+  const by = {};
+  for (const d of disks.frozen) {
+    if (!d || !d.source_node) continue;
+    const g = by[d.source_node] || (by[d.source_node] = { n: 0, size: 0, items: [] });
+    const rate = rates[d.provider] || {};
+    const held = Number.isFinite(d.stored_gb) ? d.stored_gb : null;
+    const cost = held != null && Number.isFinite(rate.usd_per_gb_month) ? held * rate.usd_per_gb_month : null;
+    const size = Number(d.size_gb) || 0;
+    g.n++; g.size += size;
+    g.items.push({ alias: d.alias, place: d.place, size, held, cost, upper: !!rate.upper_bound,
+      keep: String(d.keep_until || ''), on: d.stored_on || '' });
+  }
+  frozenByNode = by;
+  return true;
+}
+const fzSize = v => Number.isInteger(v) ? String(v) : v.toFixed(1);
+const fzHeld = v => v >= 100 ? v.toFixed(1) : v.toFixed(2);   // two places, so the cell equals the sum worked out from fleet.json
+const fzCost = c => c < 0.005 ? '<$0.01' : `$${c.toFixed(2)}`;
+function orchFrozenCell(name) {
+  if (!frozenByNode) return '<span class="orch-frozen"></span>';             // fleet.json not read: the cell keeps its place, empty
+  const g = frozenByNode[name];
+  if (!g) return '<span class="orch-frozen"><span class="fz-none">no frozen disks</span></span>';
+  const known = g.items.every(i => i.held != null);
+  const priced = g.items.every(i => i.cost != null);
+  const held = g.items.reduce((s, i) => s + (i.held || 0), 0);
+  const cost = g.items.reduce((s, i) => s + (i.cost || 0), 0);
+  const upper = g.items.some(i => i.upper);
+  const pct = g.size > 0 ? Math.min(100, Math.max(held > 0 ? 3 : 0, held / g.size * 100)) : 0;
+  const lines = g.items.map(i => `${i.alias} · ${i.place} · ` +
+    (i.held != null ? `${fzHeld(i.held)} of ${fzSize(i.size)} GB` : `size ${fzSize(i.size)} GB, data held not read`) +
+    (i.cost != null ? ` · ${i.upper ? 'at most ' : ''}${fzCost(i.cost)}/mo` : '') +
+    (/^undecided/i.test(i.keep) ? ' · keep-until undecided' : ''));
+  const on = g.items.map(i => i.on).filter(Boolean).sort()[0];
+  const tip = [`${name}: ${g.n} frozen disk${g.n > 1 ? 's' : ''}, billed while nothing runs`, ...lines,
+    `GB are the clouds' own (2^30 bytes)${on ? `; read ${on}` : ''}. Rates and sizes: docs/fleet.json, docs/FLEET.md`].join('\n');
+  return `<span class="orch-frozen" title="${orchEsc(tip)}"><b class="fz-n">🧊 ${g.n}</b>` +
+    (known
+      ? `<span class="fz-bar"><i style="width:${pct.toFixed(0)}%"></i></span><span class="fz-gb"><b>${fzHeld(held)}</b>/${fzSize(g.size)} GB</span>`
+      : `<span class="fz-gb">≤${fzSize(g.size)} GB</span><span class="fz-unread">held not read</span>`) +
+    (priced ? `<span class="fz-cost">${upper ? '≤' : ''}${fzCost(cost)}/mo</span>` : '') + `</span>`;
+}
 // One row of the Nodes list: name, provider, state, then from the node's own feed (when it has one) its CPU,
-// cost per hour and what it is working on, then what it has spent and why it is parked.
+// cost per hour and what it is working on, then what it has spent, why it is parked and its frozen disks.
 function orchNodeRow(n, d) {
   const key = orchProviderKey(n);
   const known = PROVIDERS.some(p => p.key === key);
@@ -3515,7 +3581,7 @@ function orchNodeRow(n, d) {
   } else if (d) slotCpu = `<span title="The node's feed stopped updating">feed ${orchEsc(fmtDur(Math.round(feedAgeSec(d) || 0)))} old</span>`;
   const spent = n.spend_usd != null && Number(n.spend_usd) > 0
     ? `<span title="Spend the watchdog has counted for this node">$${Number(n.spend_usd).toFixed(2)} spent</span>` : '';
-  // Always these cells, in this order (the facts are three, so a row has eight; the CSS grid gives each its column).
+  // Always these cells, in this order (the facts are three, so a row has nine; the CSS grid gives each its column).
   return `<div class="orch-node-row">` +
     `<span class="orch-name">${orchEsc(n.name)}</span>` +
     `<span class="svc-tag ${known ? key : ''}">${orchEsc(tag)}</span>` +
@@ -3523,6 +3589,7 @@ function orchNodeRow(n, d) {
     `<span class="orch-facts">${slotCpu || '<span></span>'}${slotHourly || '<span></span>'}${slotTask || '<span></span>'}</span>` +
     `<span class="orch-spent">${spent}</span>` +
     `<span class="orch-why"${n.hold ? ` title="${orchEsc(n.hold)}"` : ''}>${n.hold ? `parked: ${orchEsc(orchHoldShort(n.hold))}` : ''}</span>` +
+    orchFrozenCell(n.name) +
     `</div>`;
 }
 // The bar says only what needs a look: nodes up, parked, alerts, a stopped watchdog, an old feed.

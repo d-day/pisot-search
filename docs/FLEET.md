@@ -192,14 +192,20 @@ Last listed from the clouds: `2026-12-25`.
 | `aws-w2-archive` | snapshot | AWS | us-west-2 | 100 | 2026-12-21 | `aws-west2` |
 | `gcp-t12-final` | snapshot | Google | us-central1 | 30 | 2026-12-20 | `gcs-cent1` |
 
-* **`aws-e1-unwind`:** Copy of the E1 disk taken when the old E1 machine was unwound. Keep until: The redeployed E1 is verified (docs/CONTROL_SUMMARY.md).
-* **`aws-e1-archive`:** Copy of the E1 disk kept for a read-only check of its checkpoints. Keep until: undecided.
-* **`aws-e2-copy-of-e1-unwind`:** The E1 unwind snapshot copied to us-east-2, so it can be read next to the E2 machine. Keep until: The redeployed E1 is verified (docs/CONTROL_SUMMARY.md).
-* **`aws-e2-copy-of-w2-unwind`:** The W2 unwind snapshot copied to us-east-2, so it can be read next to the E2 machine. Keep until: The redeployed W2 is verified (docs/CONTROL_SUMMARY.md).
-* **`aws-e2-old-final`:** Final copy of the old E2 disk, taken just before that machine was retired. Keep until: undecided.
-* **`aws-w2-unwind`:** Copy of the W2 disk taken when the old W2 machine was unwound. Keep until: The redeployed W2 is verified (docs/CONTROL_SUMMARY.md).
-* **`aws-w2-archive`:** Copy of the W2 disk taken before its Spot request was cancelled. Keep until: undecided.
-* **`gcp-t12-final`:** Backup of the retired pisot-t12 machine's disk, taken before it was replaced by gcs-cent1. It holds 1.79 GB of data. Keep until: undecided.
+* **`aws-e1-unwind`:** Copy of the E1 disk taken when the old E1 machine was unwound. It holds 8.83 GB of data (read 2026-12-25), at most $0.44 a month. Keep until: The redeployed E1 is verified (docs/CONTROL_SUMMARY.md).
+* **`aws-e1-archive`:** Copy of the E1 disk kept for a read-only check of its checkpoints. It holds 10.99 GB of data (read 2026-12-25), at most $0.55 a month. Keep until: undecided.
+* **`aws-e2-copy-of-e1-unwind`:** The E1 unwind snapshot copied to us-east-2, so it can be read next to the E2 machine. It holds 8.83 GB of data (read 2026-12-25), at most $0.44 a month. Keep until: The redeployed E1 is verified (docs/CONTROL_SUMMARY.md).
+* **`aws-e2-copy-of-w2-unwind`:** The W2 unwind snapshot copied to us-east-2, so it can be read next to the E2 machine. It holds 8.75 GB of data (read 2026-12-25), at most $0.44 a month. Keep until: The redeployed W2 is verified (docs/CONTROL_SUMMARY.md).
+* **`aws-e2-old-final`:** Final copy of the old E2 disk, taken just before that machine was retired. It holds 8.8 GB of data (read 2026-12-25), at most $0.44 a month. Keep until: undecided.
+* **`aws-w2-unwind`:** Copy of the W2 disk taken when the old W2 machine was unwound. It holds 8.75 GB of data (read 2026-12-25), at most $0.44 a month. Keep until: The redeployed W2 is verified (docs/CONTROL_SUMMARY.md).
+* **`aws-w2-archive`:** Copy of the W2 disk taken before its Spot request was cancelled. It holds 10.97 GB of data (read 2026-12-25), at most $0.55 a month. Keep until: undecided.
+* **`gcp-t12-final`:** Backup of the retired pisot-t12 machine's disk, taken before it was replaced by gcs-cent1. It holds 1.67 GB of data (read 2026-12-25), about $0.14 a month. Keep until: undecided.
+
+What a stored GB costs a month, used for the figures above and on the dashboard.
+Gigabytes here are the clouds' own: 1 GB is 2^30 bytes.
+
+* **AWS:** $0.05 per GB-month (read 2026-12-25). Standard-tier EBS snapshot storage, $0.05 per GB-month in us-east-1, us-east-2 and us-west-2, read from the AWS Pricing API. AWS bills only the blocks a snapshot adds to its chain, so a cost worked out from the size each snapshot reports is at most the bill.
+* **Google:** $0.083 per GB-month (read 2026-12-25). Multi-regional standard snapshot storage: Google's disk and image pricing page lists $0.000113699 per GB-hour, times 730 hours. The snapshot's storage location is `us` (multi-regional), so this rate applies and not the $0.05 regional one.
 
 Each alias stands for one cloud id.
 The ids are in `docs/disk_ids.local.json` on the laptop, and git ignores that file.
