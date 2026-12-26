@@ -1391,6 +1391,13 @@ class OneWay(unittest.TestCase):
         for v in ('0', '1'):        # the library on or off for one test run (cluster/node/run.sh)
             lib = J.check(job(settings={'PISOT_TEST_AWS_LIB': v}))
             self.assertEqual(J.job_env({}, 'n1', URI, lib)['PISOT_TEST_AWS_LIB'], v)
+        for v in ('0', '10', '2.5', '599.999', '600'):     # sharing of long pieces on one node (worker.py share_long_sec)
+            with self.subTest(share_long_sec=v):
+                sl = J.check(job(settings={'PISOT_TEST_SHARE_LONG_SEC': v}))
+                self.assertEqual(J.job_env({}, 'n1', URI, sl)['PISOT_TEST_SHARE_LONG_SEC'], v)
+        for v in ('601', '600.5', '-1', '1e3', '.5', '5.', 'abc', '10 ', '', 10):
+            with self.subTest(bad_share_long_sec=v), self.assertRaises(J.BadJob):
+                J.check(job(settings={'PISOT_TEST_SHARE_LONG_SEC': v}))
         for name, v in (('PISOT_TEST_PIECE_MIRROR', 'dynamo'), ('PISOT_TEST_PIECE_MIRROR', '0'),
                         ('PISOT_TEST_PIECE_MIRROR_DRAIN_SEC', '900'), ('PISOT_TEST_PIECE_MIRROR_WRITERS', '16')):
             with self.subTest(name=name, value=v):      # the piece mirror's settings reach a search job

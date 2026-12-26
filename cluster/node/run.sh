@@ -199,6 +199,18 @@ if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_WINDOW:-}" ]; then
   fi
   WINDOW="$PISOT_TEST_WINDOW"
 fi
+# A test run can switch sharing of long pieces on or off for itself (0 = off, up to 600 s); it replaces the
+# node's own PISOT_SHARE_LONG_SEC. Proof work never reads it. worker.py prints "sharing pieces older than ..."
+# and writes a pieces_shared event for every request, so a run shows whether it did anything.
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SHARE_LONG_SEC:-}" ]; then
+  case "$PISOT_TEST_SHARE_LONG_SEC" in
+    ''|*[!0-9.]*|*.*.*|.*|*.) log "bad PISOT_TEST_SHARE_LONG_SEC=$PISOT_TEST_SHARE_LONG_SEC (expected 0 to 600 seconds)"; exit 2 ;;
+  esac
+  if [ "$(awk -v v="$PISOT_TEST_SHARE_LONG_SEC" 'BEGIN { print (v + 0 > 600) ? 1 : 0 }')" = 1 ]; then
+    log "bad PISOT_TEST_SHARE_LONG_SEC=$PISOT_TEST_SHARE_LONG_SEC (expected 0 to 600 seconds)"; exit 2
+  fi
+  export PISOT_SHARE_LONG_SEC="$PISOT_TEST_SHARE_LONG_SEC"
+fi
 ARGS=(--t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" --caps-mode "${PISOT_CAPS_MODE:-certified}"
       --workers "$WORKERS" --window "$WINDOW" --sub-timeout "${PISOT_SUB_TIMEOUT:-120}"
       --results-file "$DATA/q_search_results.jsonl")
