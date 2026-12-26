@@ -33,6 +33,8 @@ jobs:
             jobs: 6
           - suite: fleet-2
             jobs: 6
+          - suite: fleet-share
+            jobs: 1
           - suite: cluster-jobs
             jobs: 6
           - suite: cluster-rest-1
@@ -62,7 +64,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [certcheck, fast]
+        suite: [certcheck, certsearch, fast]
     env:
       # The version rust/build.sh pins for the nodes.
       RUSTUP_TOOLCHAIN: "1.100.1"

@@ -15,7 +15,7 @@ BASE ?=
 SCRIPT_TESTS = certify_rows dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_eta dashboard_fable dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_providers dashboard_sim dashboard_spark dashboard_spent dashboard_tour dashboard_unmanaged quickfix recertify \
                shadow_egress shadow_ledger split_deep watch_speed
 
-.PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-analysis-4 test-analysis-5 test-analysis-6 test-fleet test-fleet-1 test-fleet-2 test-cluster test-cluster-jobs test-cluster-rest test-cluster-rest-1 test-cluster-rest-2 test-scripts test-shell test-math test-rust test-rust-certcheck test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
+.PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-analysis-4 test-analysis-5 test-analysis-6 test-fleet test-fleet-1 test-fleet-2 test-fleet-share test-cluster test-cluster-jobs test-cluster-rest test-cluster-rest-1 test-cluster-rest-2 test-scripts test-shell test-math test-rust test-rust-certcheck test-rust-certsearch test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
 # With TEST_JOBS > 1 (the default), run analysis, fleet and cluster together in one pool
 # so all local cores stay busy without waiting at suite boundaries.
 test:
@@ -85,10 +85,13 @@ test-fleet:
 	fi
 
 test-fleet-1:
-	printf '%s\n' $(FLEET_SHARDS_1) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin
+	PISOT_SKIP_TEST_RUN=test_two_nodes_share_a_run printf '%s\n' $(FLEET_SHARDS_1) | PISOT_SKIP_TEST_RUN=test_two_nodes_share_a_run $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin
 
 test-fleet-2:
-	printf '%s\n' $(FLEET_SHARDS_2) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin
+	PISOT_SKIP_TEST_RUN=test_two_nodes_share_a_run printf '%s\n' $(FLEET_SHARDS_2) | PISOT_SKIP_TEST_RUN=test_two_nodes_share_a_run $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin
+
+test-fleet-share:
+	$(PYTHON) analysis/test_test_runs.py --only test_two_nodes_share_a_run
 
 # Slowest cluster suites first so parallel workers stay balanced.
 CLUSTER_REST_1 = \
@@ -181,10 +184,15 @@ test-rust:
 	$(PYTHON) checks/check_rust_certs.py "$(RUST_TARGET)/release/certcheck" "$(RUST_TARGET)/release/certcheck-fast"
 
 test-rust-certcheck:
-	@set -e; for c in certcheck certsearch; do echo "== rust/$$c"; \
-	  cargo test --release --locked --manifest-path rust/$$c/Cargo.toml --target-dir "$(RUST_TARGET)"; \
-	  cargo build --release --locked --manifest-path rust/$$c/Cargo.toml --target-dir "$(RUST_TARGET)"; done
+	@set -e; echo "== rust/certcheck"; \
+	  cargo test --release --locked --manifest-path rust/certcheck/Cargo.toml --target-dir "$(RUST_TARGET)"; \
+	  cargo build --release --locked --manifest-path rust/certcheck/Cargo.toml --target-dir "$(RUST_TARGET)"
 	$(PYTHON) checks/check_rust_certs.py "$(RUST_TARGET)/release/certcheck"
+
+test-rust-certsearch:
+	@set -e; echo "== rust/certsearch"; \
+	  cargo test --release --locked --manifest-path rust/certsearch/Cargo.toml --target-dir "$(RUST_TARGET)"; \
+	  cargo build --release --locked --manifest-path rust/certsearch/Cargo.toml --target-dir "$(RUST_TARGET)"
 
 test-rust-fast:
 	@set -e; echo "== rust/certcheck-fast"; \
