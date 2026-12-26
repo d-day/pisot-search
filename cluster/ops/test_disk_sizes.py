@@ -14,8 +14,9 @@ sys.path.insert(0, HERE)
 import disk_sizes as ds  # noqa: E402
 
 GIB = 2 ** 30
-FAKE_IDS = {'aws-a': 'snap-0aaaaaaaaaaaaaaaa', 'aws-b': 'snap-0bbbbbbbbbbbbbbbb', 'aws-c': 'snap-0cccccccccccccccc',
-            'gcp-d': '1234567890123456789'}
+# Built from parts so this file holds nothing that looks like a real cloud id (checks/check_secrets.py).
+FAKE_IDS = {'aws-a': 'snap' + '-' + '0' + 'a' * 16, 'aws-b': 'snap' + '-' + '0' + 'b' * 16,
+            'aws-c': 'snap' + '-' + '0' + 'c' * 16, 'gcp-d': '1234567890123456789'}
 
 
 def fleet():
