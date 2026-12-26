@@ -122,23 +122,33 @@ Apply the style to new documents, and to living documents (this file, `README.md
 
 ## Model routing
 
-Drew keeps the main session on Sonnet to save credits. Hard work goes to a subagent on a stronger model; the main session does not switch model.
+Use a routine model for everyday work to save credits.\
+ChatGPT may use these substitutes directly or as subagents with the following default reasoning effort (`reasoningEffort`).
+
+- **`Sonnet` → `gpt-6.1-terra`** at `medium` for routine work.
+- **`hard-opus` → `gpt-6.2-sol`** at `high` for difficult work outside mathematical research.
+- **`math-fable` → `gpt-6.3-astra`** at `high` for mathematical research.
+
+Apply the same role, cost guard, approval and independent review rules to each substitute.\
+If the main agent already matches the model and effort for the role, it may work directly unless independent review is required.\
+Otherwise delegate hard work without switching the main session's model.
 
 - **Where the rules live:** this section, [docs/MODEL_ROUTING.md](docs/MODEL_ROUTING.md) and the subagents in [.claude/agents/](.claude/agents/): `math-fable` (Fable), `hard-opus` (Opus) and `hard-opus-5-5` (safety-stop retries).
 - **Permission:** this section is Drew's standing permission to spawn these subagents and to name a costlier model for them.
 - **Sonnet:** implementation from a clear spec, dashboard, tests, docs, ops checks, PR preparation and mechanical edits.
 - **`hard-opus`:** ambiguous debugging, design decisions, code review, and planning anything irreversible or fleet-affecting.
-- **`math-fable`:** new cuts, proof steps, judging a prune, survivor characterisation, and the items in [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md).
+- **`math-fable` or `ASTRA`:** new cuts, proof steps, judging a prune, survivor characterisation, and the items in [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md).
 
 ### Cost guard
 
 This replaces the general `COST-GUARD`.
 
-**Applies when** the session model (named in the system prompt) is Opus or Fable and the task is simple (a question, lookup, explanation, small edit, or anything on the Sonnet list), or when Sonnet would spawn `hard-opus` or `math-fable` for Sonnet-list work.
+**Applies when** a simple task would use `Opus`, `Fable` or `ASTRA` in the main session or as a subagent.\
+Simple tasks include questions, lookups, explanations, small edits and anything on the `Sonnet` list.
 
 **Do first:** no tools, no partial answer. Show an `AskUserQuestion` box naming the model and task, with:
 
-1. **Cheaper subagent (recommended):** spawn a subagent with `model: "sonnet"` (`"haiku"` for a trivial lookup) and relay its answer.
+1. **Cheaper subagent (recommended):** use `gpt-6.1-terra` at `medium` in ChatGPT or `sonnet` in Claude (`haiku` for a trivial Claude lookup) and relay its answer.
 2. **Stop so Drew can switch:** end the turn; Drew runs `/model` and resends. A session cannot switch itself.
 3. **Continue on this model.**
 
@@ -149,9 +159,13 @@ This replaces the general `COST-GUARD`.
 - **No box available** (tool fails, non-interactive): ask in plain text and stop. Silence is never consent.
 - **No box** for tasks on the `hard-opus` or `math-fable` lists or the triggers below.
 
-### Always delegate to `math-fable` here
+### Mathematical research and review
 
-Anything that changes or judges what the search excludes:
+`ASTRA` is a qualified research agent and may substitute for `math-fable` on any assignment.\
+When `ASTRA` is the main agent, it may do the work directly without delegation.\
+Independent review still requires someone other than the author.
+
+For anything that changes or judges what the search excludes, use `math-fable` or `ASTRA`.
 
 - **Caps and exclusions:** `ASTRA_EXCL_L`, `CLAIMED` and `range(2, 61)` in `worker.py`, and `analysis/root_caps/`.
 - **Cuts in `enum_q.c`:** endpoint-dual, endpoint-first, Φ₃ forcing, ASTRA moment prune, lattice tail, energy-LP and Toeplitz bounds.
@@ -159,7 +173,8 @@ Anything that changes or judges what the search excludes:
 
 ### Delegating
 
-- **Say it in one line first:** "Delegating to math-fable: <task>, because <reason>." Then spawn it in the foreground, with a full brief.
+- **When delegating**, name the chosen agent, task and reason in one line first.\
+  Then spawn it in the foreground with a full brief.
 - **Sonnet never certifies** a proof step or prune on its own; it relays the subagent's verdict and gaps unchanged.
 - **Spot-check before relaying:** re-check at least one `verified` claim and the highest-stakes claim against the files, and tell Drew which were checked.
 - **Safety stops:** retry once on the previous revision of the model, with the vocabulary note at the top of this file in the brief. Never retry on a stronger model or a newer revision.
