@@ -91,7 +91,7 @@ test-fleet-2:
 	printf '%s\n' $(FLEET_SHARDS_2) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin
 
 # Slowest cluster suites first so parallel workers stay balanced.
-CLUSTER_REST_TESTS = \
+CLUSTER_REST_1 = \
 	"bash cluster/node/test_run.sh" \
 	"bash cluster/ops/test_ops.sh" \
 	"bash cluster/ops/test_oci_burst.sh" \
@@ -103,7 +103,9 @@ CLUSTER_REST_TESTS = \
 	"$(PYTHON) -m unittest cluster.test_work_list -v" \
 	"$(PYTHON) -m unittest cluster.test_job_helpers -v" \
 	"$(PYTHON) -m unittest cluster.test_evaluate -v" \
-	"$(PYTHON) -m unittest cluster.test_cost -v" \
+	"$(PYTHON) -m unittest cluster.test_cost -v"
+
+CLUSTER_REST_2 = \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_watchdog -v" \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_lease -v" \
 	"bash cluster/node/test_run_budget.sh" \
@@ -127,6 +129,8 @@ CLUSTER_REST_TESTS = \
 	"$(PYTHON) -m unittest cluster.test_gcp_budget_guard -v" \
 	"$(PYTHON) -m unittest discover -s checks -p test_*.py -v"
 
+CLUSTER_REST_TESTS = $(CLUSTER_REST_1) $(CLUSTER_REST_2)
+
 test-cluster-jobs:
 	@job_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && job_shards=4; \
 	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.node.test_jobs:$$job_shards
@@ -136,10 +140,10 @@ test-cluster-rest:
 	printf '%s\n' $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:$$audit_shards --stdin
 
 test-cluster-rest-1:
-	@printf '%s\n' $(wordlist 1,14,$(CLUSTER_REST_TESTS)) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:4 --stdin
+	@printf '%s\n' $(CLUSTER_REST_1) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --stdin
 
 test-cluster-rest-2:
-	@printf '%s\n' $(wordlist 15,99,$(CLUSTER_REST_TESTS)) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --stdin
+	@printf '%s\n' $(CLUSTER_REST_2) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:4 --stdin
 
 test-cluster:
 	@job_shards=1; audit_shards=1; \
