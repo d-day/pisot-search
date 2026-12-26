@@ -108,8 +108,8 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
 * **Nodes:** opens a list under the header with one row per node the orchestrator lists.
   * **Cells:** provider, state, spend, why it is parked and its frozen disks.
   * **Spend:** the best figure there is, in this order.\
-    A cloud with one machine (Google) gives it the whole bill, shown as `$x` with no mark.\
-    Another cloud's real bill is shared out by each day's modelled machine time and shown as `$x (est.)`; the machines add up to the bill.
+    A cloud's own per-node figure (Google's one machine, AWS by the node tag) is shown as `$x` with no mark.\
+    Days the cloud does not name are shared out by each day's modelled machine time, so a figure with any such day says `$x (est.)`; the tooltip says how much of it is the cloud's own.
   * **Spend, last resort:** the node's own modelled total (hours on x its hourly rate), frozen at its feed's last publish, also `$x (est.)`.\
     The first two come from `billed_by_node` in `status_cost.json`; the tooltip says which days they cover and how much fell outside them.
   * **With a feed:** a node that has its own feed also shows its CPU, cost per hour and current task.

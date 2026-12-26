@@ -385,14 +385,22 @@ CE_USAGE = ['Usage', 'DiscountedUsage', 'SavingsPlanCoveredUsage']
 CE_FILTER = json.dumps({'Dimensions': {'Key': 'RECORD_TYPE', 'Values': CE_USAGE}})
 
 
+NODE_TAG = 'pisot-cluster'      # deploy.sh puts it on every instance and volume; its value is the node's name
+
+
 def fetch_aws_billed(start, end, run=subprocess.run):
-    """{day: {"usd", "by_service", "estimated"}} for [start, end) from Cost Explorer. Credits and
-    refunds are not in the figure, so it is what was used, not what was paid. About one cent a call."""
+    """{day: {"usd", "by_service", "estimated", "by_node"?}} for [start, end) from Cost Explorer. Credits and
+    refunds are not in the figure, so it is what was used, not what was paid. About one cent a call.
+
+    The same call groups by the node tag, so AWS itself says what each node cost. `by_node` is there only for a day
+    on which some cost carries the tag: the tag counts for billing only from the day it was switched on, and what
+    is not tagged (S3, the public address, old volumes) is the day's total minus the tagged sum."""
     out, token = {}, None
     while True:
         cmd = [_aws_bin(), 'ce', 'get-cost-and-usage', '--time-period', f'Start={start},End={end}',
                '--granularity', 'DAILY', '--metrics', 'UnblendedCost',
-               '--group-by', 'Type=DIMENSION,Key=SERVICE', '--filter', CE_FILTER, '--output', 'json']
+               '--group-by', 'Type=DIMENSION,Key=SERVICE', f'Type=TAG,Key={NODE_TAG}',
+               '--filter', CE_FILTER, '--output', 'json']
         if token:
             cmd += ['--next-page-token', token]
         p = run(cmd, capture_output=True, text=True, timeout=120, check=False)
@@ -405,6 +413,11 @@ def fetch_aws_billed(start, end, run=subprocess.run):
             for g in row.get('Groups', []):
                 amount = round(float(g['Metrics']['UnblendedCost']['Amount']), 4)
                 by['by_service'][g['Keys'][0]] = round(by['by_service'].get(g['Keys'][0], 0.0) + amount, 4)
+                # the tag key reads 'pisot-cluster$<node>'; no value after the $ means untagged
+                node = g['Keys'][1].partition('$')[2] if len(g['Keys']) > 1 else ''
+                if node:
+                    nodes = by.setdefault('by_node', {})
+                    nodes[node] = round(nodes.get(node, 0.0) + amount, 4)
             by['usd'] = round(sum(by['by_service'].values()), 4)
             by['estimated'] = by['estimated'] or bool(row.get('Estimated', False))
         token = answer.get('NextPageToken')
@@ -420,7 +433,7 @@ def record_billed(store, cloud, day, usd, source, note='', by_service=None, fina
 
 # ---- billed figures for the dashboard (docs/BILLED_COST.md) -------------------
 # `sync` fetches what each cloud billed, keeps the last good figure of a cloud that fails, and
-# publishes daily totals only: no account, no billing account, no service breakdown.
+# publishes daily totals only (and AWS's per-node figures by tag): no account, no billing account, no service breakdown.
 BILLED_NAME = 'status_billed.json'      # the bucket makes only status_*.json public
 GCP_TABLE_FILE = '~/.config/pisot/gcp_billing_table'
 CE_MIN_GAP_SEC = 3600            # Cost Explorer costs a cent a request: never twice in an hour
@@ -525,7 +538,8 @@ def fetch_oci_billed(tenancy, start, end, profile='', run=subprocess.run, auth='
 
 
 def _cloud_entry(days, now, state='ok', error='', fetched_ts=None, cap=None):
-    rows = [{'date': d, 'usd': round(v['usd'], 4), 'final': not v.get('estimated', False)}
+    rows = [dict({'date': d, 'usd': round(v['usd'], 4), 'final': not v.get('estimated', False)},
+                 **({'by_node': v['by_node']} if v.get('by_node') else {}))
             for d, v in sorted(days.items())]
     e = {'state': state, 'days': rows, 'total_usd': round(sum(r['usd'] for r in rows), 2),
          'through': rows[-1]['date'] if rows else '', 'fetched_ts': int(fetched_ts or now)}
@@ -762,9 +776,14 @@ def attribute_billed(recs, clouds, nodes_cloud):
     """What each node cost, from what its cloud billed. No cloud is asked per node, so:
 
     - a cloud with one node (Google here) gives that node its whole bill: basis 'billed';
-    - any other cloud's bill for a day is shared out by the nodes' modelled machine time that day
-      (ledger records): basis 'est.', and it adds up to the bill;
+    - a day on which the cloud itself names the node (`by_node`, AWS by tag) gives that node what the cloud said,
+      and the rest of that day (what carries no tag) goes to `unattributed`;
+    - any other day is shared out by the nodes' modelled machine time that day (ledger records), and adds up to
+      the bill: basis 'est.';
     - a billed day with no modelled time at all goes to `unattributed`, never spread.
+
+    A node with only the cloud's own figures is 'billed'; with any shared-out day it is 'est.', and `billed_usd`
+    says how much of its total is the cloud's own.
 
     recs: ledger records; clouds: the published summary's `clouds`; nodes_cloud: {node: cloud}."""
     by_cd = {}
@@ -784,18 +803,31 @@ def attribute_billed(recs, clouds, nodes_cloud):
             nodes[names[0]] = {'usd': round(sum(d['usd'] for d in days), 4), 'basis': 'billed', 'days': len(days),
                                'cloud': cloud}
             continue
-        got, lost, counted = {}, 0.0, {}
+        est, own, lost, counted = {}, {}, 0.0, {}
         for d in days:
+            named = d.get('by_node') or {}
+            if named:
+                tagged = 0.0
+                for n, v in named.items():
+                    if nodes_cloud.get(n) == cloud:
+                        own[n] = own.get(n, 0.0) + v
+                        counted[n] = counted.get(n, 0) + 1
+                        tagged += v
+                lost += max(0.0, d['usd'] - tagged)
+                continue
             share = by_cd.get((cloud, d['date']), {})
             total = sum(share.values())
             if total <= 0:
                 lost += d['usd']
                 continue
             for n, v in share.items():
-                got[n] = got.get(n, 0.0) + d['usd'] * v / total
+                est[n] = est.get(n, 0.0) + d['usd'] * v / total
                 counted[n] = counted.get(n, 0) + 1
-        for n, usd in got.items():
-            nodes[n] = {'usd': round(usd, 4), 'basis': 'est.', 'days': counted[n], 'cloud': cloud}
+        for n in sorted(set(est) | set(own)):
+            nodes[n] = {'usd': round(est.get(n, 0.0) + own.get(n, 0.0), 4), 'basis': 'est.' if n in est else 'billed',
+                        'days': counted[n], 'cloud': cloud}
+            if n in own:
+                nodes[n]['billed_usd'] = round(own[n], 4)
         if lost:
             unattributed[cloud] = round(lost, 4)
     return {'nodes': nodes, 'unattributed': unattributed, 'through': through}

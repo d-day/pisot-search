@@ -58,7 +58,7 @@ def _three(spend):
 
 
 def _row(html, name):
-    return html.split(f'class="orch-name">{name}<', 1)[1].split('class="orch-why"', 1)[0]
+    return html.split(f'class="orch-name">{name}<', 1)[1].split('class="orch-frozen"', 1)[0]
 
 
 def test_the_bill_beats_the_model():
@@ -77,18 +77,42 @@ def test_the_bill_beats_the_model():
     print('[ok] spent: Google shows its bill, AWS a share of the real bill (est.), the rest their own model (est.)')
 
 
+TAGGED = {'billed_by_node': {
+    'since': '2026-12-01', 'through': {'aws': '2026-12-27'}, 'unattributed': {'aws': 3.25},
+    'nodes': {'aws-east1': {'usd': 9.0, 'basis': 'est.', 'days': 3, 'cloud': 'aws', 'billed_usd': 4.0},
+              'aws-east2': {'usd': 5.5, 'basis': 'billed', 'days': 2, 'cloud': 'aws', 'billed_usd': 5.5}}}}
+
+
+def test_the_clouds_own_per_node_figure_is_billed_and_a_mix_says_how_much():
+    o = on._orch()
+    o['nodes'] = [{'name': 'aws-east1', 'provider': 'aws', 'state': 'stopped', 'spend_usd': 1.5},
+                  {'name': 'aws-east2', 'provider': 'aws', 'state': 'stopped', 'spend_usd': 1.5}]
+    pages = tr.render({'now': NOW, 'orch': o, 'orchNode': on._micro_feed(), 'orchClick': 'expand', 'costLedger': TAGGED})
+    if pages is None:
+        return
+    compute = on._own(pages[0])[0]
+    e1, e2 = _row(compute, 'aws-east1'), _row(compute, 'aws-east2')
+    assert '$9.00 (est.)</span>' in e1, ('some of the days are shared out, so it is an estimate', e1)
+    assert "$4.00 of this is AWS's own figure for this node (its tag)" in e1 and 'before the tag counted' in e1, e1
+    assert '$5.50</span>' in e2 and '(est.)' not in e2, ("only AWS's own figures: billed, no mark", e2)
+    assert 'Billed by AWS to this node by its tag, 2 days (up to 2026-12-27)' in e2, e2
+    assert '$3.25 of the AWS bill is in no row: what carries no tag' in e2, e2
+    print("[ok] spent: AWS's own tagged figure shows as billed; a mix says how much is AWS's own")
+
+
 def test_free_and_empty_rows_are_unchanged():
     pages = tr.render({'now': NOW, 'orch': _orch([0, None]), 'orchNode': on._micro_feed(), 'orchClick': 'expand'})
     if pages is None:
         return
     compute, own = on._own(pages[0])
     assert '(est.)' not in compute, 'nothing counted, nothing shown'
-    assert '>free</span>' in own and '(est.)' not in own, own
-    print('[ok] spent: nothing counted shows nothing, and the always-free micro still says free')
+    assert '>$0.00 spent</span>' in own and '(est.)' not in own, own
+    print('[ok] spent: nothing counted shows nothing, and the always-free micro says $0.00 spent')
 
 
 if __name__ == '__main__':
     test_a_counted_spend_says_est()
     test_the_bill_beats_the_model()
+    test_the_clouds_own_per_node_figure_is_billed_and_a_mix_says_how_much()
     test_free_and_empty_rows_are_unchanged()
     print('all spent label checks passed')

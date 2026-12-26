@@ -116,11 +116,14 @@ These are the costs and errors the ledger cannot see.
   `cluster/ops/billed_sync.sh` does this on its daily run when `COST_PUBLISH_URI` and `COST_LEDGER_URI` are set.\
   Without them nothing publishes it.
 - **Billed per node:** `report --billed-uri s3://<status bucket>/status_billed.json` adds `billed_by_node` to the summary, and `billed_sync.sh` passes it.\
-  No cloud is asked per node.\
-  A cloud with one machine (Google) gives it the whole bill (`basis` is `billed`); any other cloud's bill for a day is shared out by the nodes' modelled time that day (`est.`).\
+  A cloud with one machine (Google) gives it the whole bill (`basis` is `billed`).\
+  AWS names each node itself: the daily request also groups by the `pisot-cluster` tag, and a day on which any cost carries it has `by_node` in `status_billed.json`.\
+  On such a day each node gets AWS's figure (`billed_usd`), and the rest of the day (S3, the address, anything untagged) goes to `unattributed`.\
+  Any other day, and any other cloud, is shared out by the nodes' modelled time that day, and a node with any such day says `est.`.\
   A billed day with no ledger time is left in `unattributed`, never spread, so days before the ledger started show up there.\
   Nodes are mapped to clouds with the `nodes` setting, or `docs/fleet.json` when that is empty.\
-  Per-node billed figures from the clouds themselves need the `pisot-cluster` tag switched on for billing (AWS) and a tag the Oracle usage API can group by.
+  The tag counts for AWS billing only from the day it was switched on (2026-12-26), so older days stay shared out.\
+  Oracle's usage API did not group by the freeform tag, so Oracle stays shared out.
 - **Gaps at the edges:** the sidecar belongs to `run.sh`.\
   It misses the time between the last `stop_sidecars` and power-off, and a boot where `run.sh` stops for good.\
   A boot-time unit of its own is planned for a later PR.

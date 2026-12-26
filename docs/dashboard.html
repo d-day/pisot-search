@@ -169,54 +169,49 @@
   /* On a phone the Nodes button shrinks to a round "?" like the provider chips, so the bar fits on one line. */
   @media(max-width:640px){#orchExpand{width:22px;height:22px;padding:0;border-radius:50%;font-size:0;display:inline-flex;align-items:center;justify-content:center;flex:none}
     #orchExpand:after{content:'?';font-size:.7rem;font-weight:700}}
-  .orch-nodes{font-size:0.74rem;color:var(--muted);font-variant-numeric:tabular-nums;padding:8px 12px}
-  .orch-nodes .orch-head{padding:0 0 6px;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+  .orch-nodes{font-size:0.71rem;color:var(--muted);font-variant-numeric:tabular-nums;padding:8px 10px;overflow-x:auto}
   .orch-nodes .dot{display:inline-block;vertical-align:middle}
-  .orch-nodes .orch-head b{color:var(--text);font-weight:600}
-  .orch-node-row .orch-cpu{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
-  .orch-node-row .orch-cpu i{display:inline-block;width:42px;height:5px;border-radius:3px;background:#263354;overflow:hidden}
+  .orch-node-row .orch-cpu{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+  .orch-node-row .orch-cpu i{display:inline-block;width:24px;height:5px;border-radius:3px;background:#263354;overflow:hidden}
   .orch-node-row .orch-cpu i b{display:block;height:100%;background:var(--green)}
-  .orch-node-row .orch-task{color:var(--text);overflow-wrap:anywhere}
-  /* One row per node, always the same nine cells in the same order: name, provider tag, state, CPU (or feed age),
-     cost per hour, task, spent, parked reason, frozen disks. On a wide card all rows share ONE grid (each row is a subgrid), so a
-     column is as wide as its widest content in this list and no wider: no space is kept back for a CPU bar or a task
-     that no node is showing, and an empty cell still keeps its place. A narrow card lets the cells wrap instead. */
-  .orch-node-row{display:flex;flex-wrap:wrap;align-items:center;gap:3px 10px;padding:4px 0;border-bottom:1px solid rgba(30,42,74,.55);min-width:0}
+  .orch-node-row .orch-task{color:var(--text);white-space:nowrap}
+  /* One row per node, always the same eight cells in the same order: name, provider tag, state, CPU (or feed age),
+     cost per hour, task (or parked reason), spent, disk (when active) or frozen disks (when inactive).
+     On a wide card all rows share ONE grid (each row is a subgrid), so columns line up cleanly and never crush a cell. */
+  .orch-node-row{display:flex;flex-wrap:wrap;align-items:center;gap:3px 6px;padding:4px 0;border-bottom:1px solid rgba(30,42,74,.55);min-width:0}
   .orch-node-row:last-child{border-bottom:none}
   .orch-node-row .orch-name{color:var(--text);font-weight:600;min-width:104px;overflow-wrap:anywhere}
   .orch-node-row .orch-state{white-space:nowrap}
-  .orch-node-row .orch-facts{display:flex;flex-wrap:wrap;align-items:center;gap:3px 10px;min-width:0}
-  .orch-node-row .orch-facts > :empty,.orch-node-row .orch-spent:empty,.orch-node-row .orch-why:empty{display:none}
+  .orch-node-row .orch-facts{display:flex;flex-wrap:wrap;align-items:center;gap:3px 6px;min-width:0}
+  .orch-node-row .orch-facts > :empty,.orch-node-row .orch-spent:empty{display:none}
   .orch-node-row .orch-spent{white-space:nowrap}
-  .orch-node-row .orch-why{color:var(--amber);overflow-wrap:anywhere;min-width:0}
-  .orch-node-row .orch-why .orch-disk{color:var(--muted);white-space:nowrap}
-  .orch-node-row .orch-why .orch-disk.low{color:var(--amber)}
-  .orch-node-row .svc-tag{white-space:nowrap}
-  /* The frozen-disks cell (docs/fleet.json): a fixed 15.5em, so every row's cell is the same size:
-     snowflake and count, the data held over the size made (GB), and the cost a month. No bar: the numbers say it. */
-  .orch-node-row .orch-frozen{display:flex;align-items:center;gap:.43em;white-space:nowrap;flex:0 1 15.5em;width:15.5em;max-width:100%;min-width:0;overflow:hidden}
-  .orch-frozen .fz-n{flex:none;width:2.3em;color:#7dd3fc;font-weight:700}
+  .orch-node-row .orch-why{color:var(--amber);white-space:nowrap}
+  .orch-node-row .orch-disk{color:var(--muted);white-space:nowrap}
+  .orch-node-row .orch-disk.low{color:var(--amber)}
+  .orch-node-row .svc-tag{white-space:nowrap;font-size:0.64rem;padding:1px 5px}
+  /* The last cell (disk when active, frozen disks when inactive): sizes to content so it stays inside the card. */
+  .orch-node-row .orch-frozen{display:flex;align-items:center;gap:.35em;white-space:nowrap;min-width:0}
+  .orch-frozen .fz-n{flex:none;color:#7dd3fc;font-weight:700}
   .orch-frozen .fz-gb{flex:none}
   .orch-frozen .fz-gb b,.orch-frozen .fz-cost{color:var(--text);font-weight:700}
   .orch-frozen .fz-cost{margin-left:auto}
   .orch-frozen .fz-none,.orch-frozen .fz-unread{opacity:.6}
   .orch-node-row .orch-frozen:empty{display:none}
   .orch-nodes{container-type:inline-size}
-  @container (min-width:700px){
-    .orch-rows{display:grid;column-gap:10px;
-      grid-template-columns:max-content max-content max-content max-content max-content fit-content(16em) max-content minmax(8em,1fr) 15.5em}
+  @container (min-width:660px){
+    .orch-rows{display:grid;column-gap:6px;
+      grid-template-columns:max-content max-content max-content max-content max-content minmax(max-content,1fr) max-content max-content}
     .orch-node-row .orch-frozen:empty{display:block}
     .orch-node-row{display:grid;grid-template-columns:subgrid;grid-column:1/-1}
     .orch-node-row .orch-facts{display:contents}
     .orch-node-row .orch-facts > *{white-space:nowrap}
-    .orch-node-row .orch-facts > .orch-task{white-space:normal}
-    .orch-node-row .orch-facts > :empty,.orch-node-row .orch-spent:empty,.orch-node-row .orch-why:empty{display:block}
+    .orch-node-row .orch-facts > :empty,.orch-node-row .orch-spent:empty{display:block}
     .orch-node-row .orch-name{min-width:0}
     .orch-node-row .svc-tag{justify-self:start}
     .orch-node-row .orch-spent{text-align:right}
+    .orch-node-row .orch-frozen{width:100%}
   }
   .orch-nodes-note{padding:4px 0;overflow-wrap:anywhere}
-  .orch-nodes .orch-sub{padding:8px 0 2px;border-top:1px solid var(--border);margin-top:6px;font-size:0.68rem;letter-spacing:.04em;text-transform:uppercase}
   @media (max-width:480px){.orch-node-row .orch-name{min-width:0}}
   .svc-card.offline { opacity: 0.55; }
   /* Simulator (?simulate, docs/dashboard_sim.js): buttons that play out each kind of test run from made-up feeds. */
@@ -3557,8 +3552,8 @@ function orchFrozenCell(name) {
     `GB are the clouds' own (2^30 bytes)${on ? `; read ${on}` : ''}. Rates and sizes: docs/fleet.json, docs/FLEET.md`].join('\n');
   return `<span class="orch-frozen" title="${orchEsc(tip)}"><b class="fz-n">🧊 ${g.n}</b>` +
     (known
-      ? `<span class="fz-gb"><b>${fzHeld(held)}</b>/${fzSize(g.size)} GB</span>`
-      : `<span class="fz-gb">≤${fzSize(g.size)} GB</span><span class="fz-unread">held not read</span>`) +
+      ? `<span class="fz-gb"><b>${Math.round(held)}</b>/${Math.round(g.size)} GB</span>`
+      : `<span class="fz-gb">≤${Math.round(g.size)} GB</span><span class="fz-unread">held not read</span>`) +
     (priced ? `<span class="fz-cost">${upper ? '≤' : ''}${fzCost(cost)}/mo</span>` : '') + `</span>`;
 }
 // What a row's money figure is. The billed totals we pull (cluster/cost.py sync) are per cloud and day, not per node, so
@@ -3573,18 +3568,26 @@ const SPENT_TIP = 'Estimated, not billed: the node\'s hours on times its hourly 
 // cost report (cost.py report --billed-uri, status_cost.json `billed_by_node`).
 const CLOUD_NAME = { aws: 'AWS', gcp: 'Google', oci: 'Oracle' };
 function orchSpentSpan(n) {
-  if (n.free) return '<span title="Oracle Always Free: no charge, so nothing is counted">free</span>';
+  if (n.free) return '<span title="Oracle Always Free: no charge, so nothing is counted">$0.00 spent</span>';
   const b = costLedger && costLedger.billed_by_node, got = b && b.nodes && b.nodes[n.name];
   if (got && Number.isFinite(got.usd)) {
     const cloud = CLOUD_NAME[got.cloud] || got.cloud, thru = b.through && b.through[got.cloud];
     const when = `${b.since ? ` from ${b.since}` : ''}${thru ? ` through ${thru}` : ''}`;
     const lost = b.unattributed && b.unattributed[got.cloud];
     const days = `${got.days} day${got.days === 1 ? '' : 's'}`;
+    // billed_usd: the part the cloud itself named to this node (AWS, by the node tag). The rest of an (est.) is shared out.
+    const own = Number(got.billed_usd) > 0 ? Number(got.billed_usd) : 0;
+    const lostTxt = !lost ? ''
+      : own ? ` $${Number(lost).toFixed(2)} of the ${cloud} bill is in no row: what carries no tag, or fell on days with no machine time recorded.`
+      : ` $${Number(lost).toFixed(2)} of the ${cloud} bill fell on days with no machine time recorded, before the ledger started, and is in no row.`;
+    const shared = `the real ${cloud} bill for the ${days} with machine time recorded${thru ? ` (up to ${thru})` : ''}, each day's bill shared out by each machine's modelled time that day, so the machines add up to the bill.`;
     const tip = got.basis === 'billed'
-      ? `Billed by ${cloud}${when}, before credits: the whole ${cloud} bill, because this is the only machine there. Bills run up to two days behind.`
-      : `Estimated from the real ${cloud} bill, for the ${days} with machine time recorded${thru ? ` (up to ${thru})` : ''}: each day's bill shared out by each machine's modelled time that day, so the machines add up to the bill.` +
-        (lost ? ` $${Number(lost).toFixed(2)} of the ${cloud} bill fell on days with no machine time recorded, before the ledger started, and is in no row.` : '') +
-        ' Bills run up to two days behind.';
+      ? (own ? `Billed by ${cloud} to this node by its tag, ${days}${thru ? ` (up to ${thru})` : ''}, before credits.` + lostTxt
+             : `Billed by ${cloud}${when}, before credits: the whole ${cloud} bill, because this is the only machine there.`) +
+        ' Bills run up to two days behind.'
+      : (own ? `$${own.toFixed(2)} of this is ${cloud}'s own figure for this node (its tag); the rest is estimated for days before the tag counted from ${shared}`
+             : `Estimated from ${shared.replace('bill for the', 'bill, for the')}`) +
+        lostTxt + ' Bills run up to two days behind.';
     return `<span title="${orchEsc(tip)}">$${got.usd.toFixed(2)}${got.basis === 'billed' ? '' : ' (est.)'}</span>`;
   }
   return n.spend_usd != null && Number(n.spend_usd) > 0
@@ -3598,7 +3601,7 @@ function orchDiskSpan(d) {
   const full = k.used_gb / k.total_gb;
   const tip = `Disk use measured on the node itself: ${k.used_gb} of ${k.total_gb} GB used` +
     (Number.isFinite(k.free_gb) ? `, ${k.free_gb} GB free` : '') + ` (GB of 2^30 bytes, as the clouds count). Planned sizes: docs/fleet.json`;
-  return `<span class="orch-disk${full >= 0.85 ? ' low' : ''}" title="${orchEsc(tip)}">disk ${k.used_gb.toFixed(1)}/${k.total_gb.toFixed(0)} GB</span>`;
+  return `<span class="orch-disk${full >= 0.85 ? ' low' : ''}" title="${orchEsc(tip)}">disk ${Math.round(k.used_gb)}/${Math.round(k.total_gb)} GB</span>`;
 }
 // One row of the Nodes list: name, provider, state, then from the node's own feed (when it has one) its CPU,
 // cost per hour and what it is working on, then what it has spent, why it is parked and its frozen disks.
@@ -3606,7 +3609,9 @@ function orchNodeRow(n, d) {
   const key = orchProviderKey(n);
   const known = PROVIDERS.some(p => p.key === key);
   const tag = known ? providerName(key) : n.tagText || String(n.provider || '?').toUpperCase();
-  const live = isLive(d);
+  // The watchdog asks the cloud for `state`; the feed is the node's own last report and stays "live" for a few
+  // minutes after the machine is stopped. A stopped node shows its feed's age, not a CPU or task it no longer has.
+  const live = isLive(d) && n.state !== 'stopped';
   const stateCls = n.state === 'running' ? (d && !live ? 'stale' : 'live') : n.state === 'pending' ? 'stale' : '';
   // Three fixed slots (CPU or feed age, cost per hour, task). A slot with nothing to say stays an empty
   // <span>, so the columns line up from one row to the next.
@@ -3618,25 +3623,33 @@ function orchNodeRow(n, d) {
         `${pct.toFixed(0)}%${d.vcpus ? ` of ${d.vcpus}c` : ''}</span>`;
     } else if (d.vcpus) slotCpu = `<span>${d.vcpus}c</span>`;
     const hourly = feedHourlyUsd(d);
-    if (hourly > 0) slotHourly = `<span title="What it costs per hour now (modelled)">$${hourly.toFixed(2)}/h</span>`;
+    if (n.free) slotHourly = '<span title="Oracle Always Free: no charge">$0.00/h</span>';
+    else if (hourly > 0) slotHourly = `<span title="What it costs per hour now (modelled)">$${hourly.toFixed(2)}/h</span>`;
     const tasks = d.active_tasks || [];
     const taskName = a => a.label || `${a.case || ''}${a.t ?? ''} d${a.delta ?? '?'} L${a.L ?? '?'}`;
     const um = unmanagedOf(d) || cpuBusyOf(d);
     slotTask = tasks.length
       ? `<span class="orch-task" title="${orchEsc(tasks.map(taskName).join('\n'))}">${orchEsc(taskName(tasks[0]))}${tasks.length > 1 ? ` +${tasks.length - 1}` : ''}</span>`
-      : n.task ? `<span class="orch-task">${orchEsc(n.task)}</span>`
+      : n.task ? `<span class="orch-task">${orchEsc(n.task)}${n.taskSub ? ` <span style="color:var(--muted);font-weight:400">${orchEsc(n.taskSub)}</span>` : ''}</span>`
       : um && !(d.active_nodes > 0) ? `<span class="orch-hold">unmanaged · ${orchEsc(coresText(um))}</span>` : '<span>idle</span>';
   } else if (d) slotCpu = `<span title="The node's feed stopped updating">feed ${orchEsc(fmtDur(Math.round(feedAgeSec(d) || 0)))} old</span>`;
+  if (n.hold) {
+    const why = `<span class="orch-why" title="${orchEsc(n.hold)}">parked: ${orchEsc(orchHoldShort(n.hold))}</span>`;
+    slotTask = slotTask ? `<span>${slotTask} · ${why}</span>` : why;
+  }
   const spent = orchSpentSpan(n);
-  // Always these cells, in this order (the facts are three, so a row has nine; the CSS grid gives each its column).
+  const active = n.state === 'running' || n.state === 'pending';
+  const diskOrFrozen = active
+    ? `<span class="orch-frozen">${orchDiskSpan(d)}</span>`
+    : orchFrozenCell(n.name);
+  // Always these eight cells, in this order (the facts are three; the CSS grid gives each its column).
   return `<div class="orch-node-row">` +
     `<span class="orch-name">${orchEsc(n.name)}</span>` +
     `<span class="svc-tag ${known ? key : n.tagClass || ''}">${orchEsc(tag)}</span>` +
     `<span class="orch-state"><span class="dot ${stateCls}"></span> ${orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
     `<span class="orch-facts">${slotCpu || '<span></span>'}${slotHourly || '<span></span>'}${slotTask || '<span></span>'}</span>` +
     `<span class="orch-spent">${spent}</span>` +
-    `<span class="orch-why"${n.hold ? ` title="${orchEsc(n.hold)}"` : ''}>${n.hold ? `parked: ${orchEsc(orchHoldShort(n.hold))}` : orchDiskSpan(d)}</span>` +
-    orchFrozenCell(n.name) +
+    diskOrFrozen +
     `</div>`;
 }
 // The bar says only what needs a look: nodes up, parked, alerts, a stopped watchdog, an old feed.
@@ -3689,10 +3702,16 @@ function orchSparkSvg(pts, note = '') {
 function orchSelfRow(o, d) {
   if (!o || !o.host) return '';
   const wd = o.watchdog || {};
+  const nowS = Date.now() / 1000;
   const every = Math.max(30, Number(o.check_interval_sec) || 120);
-  const fresh = o.updated_ts && Date.now() / 1000 - o.updated_ts <= 5 * every;
+  const fresh = o.updated_ts && nowS - o.updated_ts <= 5 * every;
+  const wdState = wd.state || 'unknown';
+  const updTs = wd.last_check_ts || o.updated_ts;
+  const updAgo = updTs ? fmtDur(Math.max(0, nowS - updTs)) + ' ago' : '—';
   const n = { name: o.host, provider: 'orch', tagText: 'ORCH', tagClass: 'orch', free: true,
-    state: fresh || (d && isLive(d)) ? 'running' : 'unknown', task: `watchdog ${wd.state || 'unknown'}` };
+    state: fresh || (d && isLive(d)) ? 'running' : 'unknown',
+    task: wdState === 'running' ? 'watchdog' : `watchdog ${wdState}`,
+    taskSub: `(upd. ${updAgo})` };
   return orchNodeRow(n, d);
 }
 function renderOrch(o, nodeFeeds, orchNodeFeed) {
@@ -3761,17 +3780,12 @@ function renderOrch(o, nodeFeeds, orchNodeFeed) {
       return !PROVIDERS.some(p => p.key === key) || providerOn(key);
     });
     const hiddenCount = nodes.length - shown.length;
-    const head = `<div class="orch-head">Orchestrator <b>${orchEsc(o.host || '?')}</b>` +
-      (o.shape ? ` <span style="opacity:.75">${orchEsc(o.shape)}</span>` : '') +
-      ` · watchdog <b>${orchEsc(wdState)}</b> · last check <b>${ago(wd.last_check_ts)}</b>` +
-      (alerts.length ? ` · <span class="orch-alert">${alerts.map(orchEsc).join(' · ')}</span>` : '') + `</div>`;
-    // The orchestrator's own machine, in a list of its own: never behind a provider switch, never counted as compute.
+    // The orchestrator's own machine leads the single aligned list: never behind a provider switch, never counted as compute.
     const own = orchSelfRow(o, lastOrchNode);
-    const rows = head + `<div class="orch-rows">${shown.map(n => orchNodeRow(n, feeds[n.name])).join('')}</div>` +
-      (own ? `<div class="orch-sub">The orchestrator's own machine</div><div class="orch-rows">${own}</div>` : '') +
+    const rows = `<div class="orch-rows">${own}${shown.map(n => orchNodeRow(n, feeds[n.name])).join('')}</div>` +
       (hiddenCount ? `<div class="orch-nodes-note">${hiddenCount} node${hiddenCount > 1 ? 's' : ''} ` +
         'hidden by the provider switches</div>' : '') +
-      (!shown.length && !hiddenCount ? '<div class="orch-nodes-note">no nodes listed</div>' : '');
+      (!shown.length && !hiddenCount && !own ? '<div class="orch-nodes-note">no nodes listed</div>' : '');
     // Rewrite only on change, so a focused copy button survives the 1s re-render.
     if (nodesBox.innerHTML !== rows) nodesBox.innerHTML = rows;
     nodesBox.classList.toggle('hidden', !orchExpanded);
