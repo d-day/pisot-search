@@ -120,7 +120,7 @@ With `stay_up` it stays up until someone powers it off.
 ## Changes made from outside the node
 
 Everything above is sent by the node itself.\
-A node that is off, or being deleted, cannot send anything, and a node that is told to start or stop does not always announce it.\
+A node that is off, or being deleted, cannot send anything.\
 So the tools that change a node send a notice of their own, right after the change succeeded.
 
 - **Where:** `notify` in `cluster/ops/lib.sh` wraps the three cloud actions (`node_start`, `node_stop_cloud`, `node_terminate`), so every script and the orchestrator is covered at once.\

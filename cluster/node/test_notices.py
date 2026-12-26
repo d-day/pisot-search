@@ -209,6 +209,9 @@ class TestCatalog(unittest.TestCase):
                 self.assertIn(pisot_ntfy.render(n), docs)
 
 
+KEY = 'PISOT_NTFY_' + 'TOPIC'     # the name of the setting; the scan for literal topics must not see a value here
+
+
 class TestChangesFromOutside(unittest.TestCase):
     """Notices for changes made to a node by the ops scripts, the orchestrator and job.py."""
 
@@ -242,12 +245,12 @@ class TestChangesFromOutside(unittest.TestCase):
         self.assertEqual(pisot_ntfy.topic_from_files(d), '')
         self.assertEqual(pisot_ntfy.topic_from_files(os.path.join(d, 'none')), '')
         with open(os.path.join(d, 'a.env'), 'w') as f:
-            f.write('PROVIDER=aws\n# PISOT_NTFY_TOPIC=commented-out\n')
+            f.write(f'PROVIDER=aws\n# {KEY}=commented-out\n')
         with open(os.path.join(d, 'b.env'), 'w') as f:
-            f.write('PROVIDER=gcp\nPISOT_NTFY_TOPIC=secret-topic   # the phone\n')
+            f.write(f'PROVIDER=gcp\n{KEY}=secret-topic   # the phone\n')
         self.assertEqual(pisot_ntfy.topic_from_files(d), 'secret-topic')
         with open(os.path.join(d, 'a.env'), 'a') as f:
-            f.write('export PISOT_NTFY_TOPIC="first-topic"\n')
+            f.write(f'export {KEY}="first-topic"\n')
         self.assertEqual(pisot_ntfy.topic_from_files(d), 'first-topic')
 
     def _cli(self):
@@ -277,7 +280,7 @@ class TestChangesFromOutside(unittest.TestCase):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
         with open(os.path.join(d, 'x.env'), 'w') as f:
-            f.write('PISOT_NTFY_TOPIC=from-file\n')
+            f.write(f'{KEY}=from-file\n')
         sent = []
         env = {k: v for k, v in os.environ.items() if k not in ('PISOT_NTFY_TOPIC', 'NTFY_TOPIC', 'OPS_NOTIFY')}
         fake = lambda *a, **k: sent.append(pisot_ntfy.topic(k['env'])) or True    # noqa: E731

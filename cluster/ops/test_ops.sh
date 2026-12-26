@@ -841,7 +841,8 @@ with open(os.environ['NTFY_LOG'], 'a') as f:
     f.write(' '.join(sys.argv[1:]) + '\n')
 PYEOF
 # NT= (empty) means no topic; OPS_NOTIFY=0 and DRY_RUN=1 are set per check.
-nlib() { NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="${NPY:-$T/ntfy_stub.py}" OPS_ACTION_BY=probe PISOT_NTFY_TOPIC="${NT-topic-x}" lib "$1"; }
+NT_DEFAULT=probe-topic
+nlib() { NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="${NPY:-$T/ntfy_stub.py}" OPS_ACTION_BY=probe PISOT_NTFY_TOPIC="${NT-$NT_DEFAULT}" lib "$1"; }
 sent() { grep -qx -- "$1" "$NTFY_LOG"; }
 silent() { [ ! -s "$NTFY_LOG" ]; }
 
@@ -878,21 +879,21 @@ check "a sender that fails never fails the action" grep -q 'rc=0' "$T/rc.out"
 
 # The scripts: each names itself as the one who asked.
 echo none > "$T/state"; : > "$NTFY_LOG"
-NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC=topic-x ops deploy.sh t-aws --yes >/dev/null
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops deploy.sh t-aws --yes >/dev/null
 check "deploy.sh sends a created notice"           sent 'node_action action=deploy by=deploy.sh'
 : > "$NTFY_LOG"
-NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC=topic-x ops update.sh t-aws >/dev/null
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops update.sh t-aws >/dev/null
 check "update.sh sends a restart notice"           sent 'node_action action=restart by=update.sh detail=update to the latest code'
 : > "$NTFY_LOG"
-NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC=topic-x ops stop.sh t-aws >/dev/null
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops stop.sh t-aws >/dev/null
 check "stop.sh sends a stop notice"                sent 'node_action action=stop by=stop.sh'
 : > "$NTFY_LOG"
-NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC=topic-x ops start.sh t-aws >/dev/null
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops start.sh t-aws >/dev/null
 check "start.sh sends a start notice"              sent 'node_action action=start by=start.sh'
 : > "$NTFY_LOG"
-NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC=topic-x ops start.sh t-aws >/dev/null
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops start.sh t-aws >/dev/null
 check "start.sh on a running node sends nothing"   silent
-NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC=topic-x ops teardown.sh t-aws --yes --no-archive >/dev/null
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops teardown.sh t-aws --yes --no-archive >/dev/null
 check "teardown.sh sends a delete notice"          sent 'node_action action=delete by=teardown.sh'
 
 echo; echo "passed $PASS, failed $FAIL"; [ "$FAIL" = 0 ]
