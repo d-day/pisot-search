@@ -6,11 +6,11 @@ The effort column gives the default reasoning setting (`reasoningEffort`) when s
 
 | Role | Model | Effort |
 |---|---|---|
-| `Sonnet` | `gpt-6.2-sol` | `medium` |
+| `Sonnet` | `gpt-6.1-terra` | `medium` |
 | `hard-opus` | `gpt-6.2-sol` | `high` |
 | `math-fable` | `gpt-6.3-astra` | `high` |
 
-- **`gpt-6.2-sol` can replace `Sonnet`** for routine implementation, tests, documentation, operations checks and pull request preparation.
+- **`gpt-6.1-terra` can replace `Sonnet`** for routine implementation, tests, documentation, operations checks and pull request preparation.
 - **`gpt-6.2-sol` at `high` can replace `hard-opus`** for difficult debugging, design, code review and planning irreversible or fleet changes outside mathematical research.
 
 Each substitute inherits the original role's cost guard, approval limits and review requirements.\

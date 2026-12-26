@@ -125,7 +125,7 @@ Apply the style to new documents, and to living documents (this file, `README.md
 Use a routine model for everyday work to save credits.\
 ChatGPT may use these substitutes directly or as subagents with the following default reasoning effort (`reasoningEffort`).
 
-- **`Sonnet` → `gpt-6.2-sol`** at `medium` for routine work.
+- **`Sonnet` → `gpt-6.1-terra`** at `medium` for routine work.
 - **`hard-opus` → `gpt-6.2-sol`** at `high` for difficult work outside mathematical research.
 - **`math-fable` → `gpt-6.3-astra`** at `high` for mathematical research.
 
@@ -148,7 +148,7 @@ Simple tasks include questions, lookups, explanations, small edits and anything 
 
 **Do first:** no tools, no partial answer. Show an `AskUserQuestion` box naming the model and task, with:
 
-1. **Cheaper subagent (recommended):** use `gpt-6.2-sol` in ChatGPT or `sonnet` in Claude (`haiku` for a trivial Claude lookup) and relay its answer.
+1. **Cheaper subagent (recommended):** use `gpt-6.1-terra` at `medium` in ChatGPT or `sonnet` in Claude (`haiku` for a trivial Claude lookup) and relay its answer.
 2. **Stop so Drew can switch:** end the turn; Drew runs `/model` and resends. A session cannot switch itself.
 3. **Continue on this model.**
 
