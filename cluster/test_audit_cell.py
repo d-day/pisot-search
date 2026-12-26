@@ -3136,13 +3136,15 @@ class InlineRecords(Base):
         self.put_json(table, self.okey(pid), rec)
 
     def test_a_packed_file_under_the_cap_is_streamed_in_bounded_memory(self):
-        # Review: a 63 KB gzip of "ab\n" over and over passed the old 64 MiB
-        # cap and made step 4 peak at 1.45 GB.  Just under the 8 MiB cap,
-        # with an entry and Q_count that agree with it, the audit streams it:
-        # FAIL (its lines repeat), with a small measured peak.
+        # Review: a 63 KB gzip of repeated lines passed the old 64 MiB cap
+        # and made step 4 peak at 1.45 GB.  Just under the 8 MiB cap, with
+        # an entry and Q_count that agree with it, the audit streams it:
+        # FAIL (its lines repeat), with a small measured peak.  16-byte lines
+        # (~524K lines at 8 MiB) still blow past the 16 MiB cap if materialized.
         import tracemalloc
-        n = (piece_store.MAX_UNPACKED - 1) // 3
-        packed = gzip.compress(b'ab\n' * n, compresslevel=9, mtime=0)
+        line = b'0123456789abcde\n'
+        n = (piece_store.MAX_UNPACKED - 1) // len(line)
+        packed = gzip.compress(line * n, compresslevel=9, mtime=0)
         for inline in (True, False):
             store, table, m, row, local_q = self.run_v(inline)
             pid, rec = self.first_done(table)
@@ -3157,7 +3159,7 @@ class InlineRecords(Base):
                 tracemalloc.stop()
             self.assertFails(rep, f'{n - 1} Q line(s) appear in more than one piece',
                              'local Q_count')
-            self.assertLess(peak, 16 << 20, f'{peak} bytes')   # whole text + list: ~200 MB
+            self.assertLess(peak, 16 << 20, f'{peak} bytes')   # whole text + list: >40 MB
             self.assertLess(took, 120)
 
     def distinct_lines(self, row, local_q):

@@ -146,6 +146,8 @@
   .top-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%}
   .orch-bar{flex:1 1 260px;min-width:min(100%,445px);padding:5px 6px 5px 8px;margin-bottom:0;border-radius:10px;border-left:3px solid #64748b;font-size:0.74rem;color:var(--muted);font-variant-numeric:tabular-nums}
   .orch-bar .orch-row{gap:4px 5px}
+  /* Two groups: state and CPU line pinned to the left edge, heartbeat, provider dots and Nodes button pinned to the right edge. */
+  .orch-bar .heartbeat-wrap{margin-left:auto}
   .orch-bar .orch-btn{padding:3px 8px}
   .orch-bar .dot{display:inline-block;vertical-align:middle}
   .orch-bar.live{border-left-color:var(--green)}.orch-bar.stale{border-left-color:var(--amber)}.orch-bar.alert{border-left-color:var(--red)}
@@ -187,6 +189,8 @@
   .orch-node-row .orch-facts > :empty,.orch-node-row .orch-spent:empty,.orch-node-row .orch-why:empty{display:none}
   .orch-node-row .orch-spent{white-space:nowrap}
   .orch-node-row .orch-why{color:var(--amber);overflow-wrap:anywhere;min-width:0}
+  .orch-node-row .orch-why .orch-disk{color:var(--muted);white-space:nowrap}
+  .orch-node-row .orch-why .orch-disk.low{color:var(--amber)}
   .orch-node-row .svc-tag{white-space:nowrap}
   /* The frozen-disks cell (docs/fleet.json): a fixed 15.5em, so every row's cell is the same size:
      snowflake and count, the data held over the size made (GB), and the cost a month. No bar: the numbers say it. */
@@ -3586,6 +3590,16 @@ function orchSpentSpan(n) {
   return n.spend_usd != null && Number(n.spend_usd) > 0
     ? `<span title="${orchEsc(SPENT_TIP)}">$${Number(n.spend_usd).toFixed(2)} (est.)</span>` : '';
 }
+// How full the node's disk is, as the node itself measured it (watch_status.py, GB of 2^30 bytes). Only a live
+// feed has it: a stopped node's last reading is old, so it shows nothing. It turns amber at 85% full.
+function orchDiskSpan(d) {
+  const k = d && d.disk;
+  if (!k || !isLive(d) || !Number.isFinite(k.used_gb) || !Number.isFinite(k.total_gb) || k.total_gb <= 0) return '';
+  const full = k.used_gb / k.total_gb;
+  const tip = `Disk use measured on the node itself: ${k.used_gb} of ${k.total_gb} GB used` +
+    (Number.isFinite(k.free_gb) ? `, ${k.free_gb} GB free` : '') + ` (GB of 2^30 bytes, as the clouds count). Planned sizes: docs/fleet.json`;
+  return `<span class="orch-disk${full >= 0.85 ? ' low' : ''}" title="${orchEsc(tip)}">disk ${k.used_gb.toFixed(1)}/${k.total_gb.toFixed(0)} GB</span>`;
+}
 // One row of the Nodes list: name, provider, state, then from the node's own feed (when it has one) its CPU,
 // cost per hour and what it is working on, then what it has spent, why it is parked and its frozen disks.
 function orchNodeRow(n, d) {
@@ -3621,7 +3635,7 @@ function orchNodeRow(n, d) {
     `<span class="orch-state"><span class="dot ${stateCls}"></span> ${orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
     `<span class="orch-facts">${slotCpu || '<span></span>'}${slotHourly || '<span></span>'}${slotTask || '<span></span>'}</span>` +
     `<span class="orch-spent">${spent}</span>` +
-    `<span class="orch-why"${n.hold ? ` title="${orchEsc(n.hold)}"` : ''}>${n.hold ? `parked: ${orchEsc(orchHoldShort(n.hold))}` : ''}</span>` +
+    `<span class="orch-why"${n.hold ? ` title="${orchEsc(n.hold)}"` : ''}>${n.hold ? `parked: ${orchEsc(orchHoldShort(n.hold))}` : orchDiskSpan(d)}</span>` +
     orchFrozenCell(n.name) +
     `</div>`;
 }
