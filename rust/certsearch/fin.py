@@ -240,7 +240,7 @@ def tree_size(path):
 
 # Settings that would change what a step searches or where it writes: a program job inherits the runner's environment,
 # and none of these may reach the steps.  (T14CUTS_SUFFIX is set by the push step itself.)
-DROPPED = ('T14CUTS_L2OUT', 'T14CUTS_ONLY', 'T14CUTS_LMIN', 'T14CUTS_LMAX', 'T14CUTS_FBQUICK', 'T14CUTS_SUFFIX', 'T14CUTS_M3')
+DROPPED = ('T14CUTS_L2OUT', 'T14CUTS_ONLY', 'T14CUTS_LMIN', 'T14CUTS_LMAX', 'T14CUTS_FBQUICK', 'T14CUTS_SUFFIX', 'T14CUTS_M3', 'T14CUTS_FBREFUSALS')
 
 
 def engine_env(cfg, base_env=None):

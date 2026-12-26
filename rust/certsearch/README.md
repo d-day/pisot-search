@@ -385,6 +385,12 @@ Two options change what is run.\
 The folder holds only the asked jobs, so nothing else is searched.\
 For example, `--compare-engines rust --maxnodes 200000` asks whether a larger node limit settles the jobs that ran out of nodes.
 
+A run error of the Rust engine also says what the exact judge refused.\
+`compare-rust` sets `T14CUTS_FBREFUSALS=1`, so the status of an error reads `... [judge: asked N, refused M; reasons {...}]`.\
+`asked 0` means the float search found no certificate to offer; `refused M` with M above 0 means the judge turned every offered certificate down, and the reasons are its own words with the digits cut out.\
+The Python engine has no such call and writes its status as before.\
+The switch is for diagnosis only: no other suite sets it, and the fin suite drops it from the environment.
+
 The two engine steps share `--limit-min` as the fin search steps do; a step the limit stops ends `PARTIAL` and the report says which jobs have no result.\
 The jobs are not cells of the grid, so the dashboard shows the step counter only, as the gate does.
 

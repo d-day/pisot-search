@@ -138,6 +138,34 @@ class CrashLeavesNothingCutOff(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(out, 'root_t14_A0_L5_m0_c00_28_28.jsonl')))
 
 
+@unittest.skipUnless(POSIX, 'needs a shell script as the binary')
+class RefusalsInTheRetryStatus(unittest.TestCase):
+    ERR = "error RuntimeError('empty cell without a certificate: [[1]] A1=8')"
+    OUT = {'result': ERR, 'solves': 9, 'stats': {'judged': 4, 'refused': 4, 'refusals': {'the cut is not valid': 4}}}
+
+    def status(self, d, **env):
+        out = os.path.join(d, 'out')
+        os.makedirs(out)
+        binary = fake_binary(d, "cat <<'EOF'\n%s\nEOF\n" % json.dumps(self.OUT))
+        code = ("import sys, json; sys.path.insert(0, %r); import rs_fallback as m; "
+                "print(json.dumps(m.job((14, 'A1', 2, 0, (0, 0), 8, %r, []))))" % (DRIVERS, out))
+        p = subprocess.run([sys.executable, '-c', code], env=dict(os.environ, CERTSEARCH=binary, T14CUTS_T='14', **env),
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout.strip().splitlines()[-1])['log'][0][1]
+
+    def test_without_the_switch_the_status_is_what_it_always_was(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.status(d), self.ERR)
+
+    def test_with_the_switch_a_run_error_also_says_what_the_judge_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            st = self.status(d, T14CUTS_FBREFUSALS='1')
+            self.assertTrue(st.startswith(self.ERR), st)
+            self.assertIn('judge: asked 4, refused 4', st)
+            self.assertIn('the cut is not valid', st)
+
+
 class LogLine(unittest.TestCase):
     def test_names_the_binary_its_hash_and_the_settings(self):
         with tempfile.TemporaryDirectory() as d:

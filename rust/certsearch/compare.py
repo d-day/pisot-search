@@ -203,6 +203,8 @@ def run(out, engine, workers, budget):
     if budget is not None and budget <= 0:
         return say(True, '%s skipped: the time budget is used up. PARTIAL: the comparison is incomplete' % engine)
     env = fin.engine_env(engine_cfg(cfg, engine))
+    if engine == 'rust':
+        env['T14CUTS_FBREFUSALS'] = '1'        # a run error then also says what the exact judge refused (the Python engine has no such call)
     print('engine %s; settings: %s' % (engine, fin.settings(env) or 'none set'), flush=True)
     if cfg.get('push'):
         cmd = [sys.executable, os.path.join(GEN, 'engine.py'), 'run', 'push.py', lib(out), d, str(workers), str(T), '0',
@@ -274,7 +276,7 @@ def report(out):
             for gs, kind, full, nodes in log:
                 print('           set %-24s %-34s %7s nodes' % ('+'.join(gs) or '(none)', kind, nodes), flush=True)
                 if kind.startswith('error'):
-                    print('             %s' % full[:300], flush=True)
+                    print('             %s' % full[:900], flush=True)
         if all(res[e] is not None for e in engines):
             found += 1
             if len(engines) < 2:
