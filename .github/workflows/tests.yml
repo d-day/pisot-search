@@ -22,10 +22,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: cluster/requirements.txt
       - name: Install Python dependencies
         run: pip install -r cluster/requirements.txt
       - name: Run the ${{ matrix.suite }} tests
-        run: make test-${{ matrix.suite }}
+        run: make test-${{ matrix.suite }} TEST_JOBS=4
       - name: Install the nodes' pinned AWS library and run the work queue through it
         if: matrix.suite == 'cluster' && (success() || failure())
         run: |

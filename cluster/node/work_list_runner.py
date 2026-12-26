@@ -1,0 +1,415 @@
+#!/usr/bin/env python3
+"""The claim loop of a work-list job (docs/WORK_LIST_JOBS.md): many nodes, one list of items.
+
+program_job.py calls `ListRunner.run()` instead of starting its program once.  The loop takes
+the next free item from the shared list (cluster/work_list.py), runs the job's program on it,
+keeps the lease alive while the program runs, and records the answer.  It follows the
+"Runner requirements" of docs/SHARED_WORK_LIST.md:
+
+  * require_clock() before the first claim; a skewed or unreadable clock stops the node.
+  * Items whose failure count reached the cap are not claimed again; when every item is done or
+    capped the list is settled and the loop ends ('done', or 'incomplete' if some are capped).
+  * renew whenever due(); stop the program when trusted() is false or renew says the lease is lost.
+  * complete=True only when the program exited 0 AND wrote {item_out}/result.json with
+    "complete": true; anything else is finish(complete=False): the failure count goes up.
+  * finish is repeated for minutes on a transient error, with the result kept.  A permanent
+    error (access denied, no table) ends the node's work: retryable() is false for it.
+  * a stop request gives every held lease back (release) and ends the loop.
+
+The loop does one item at a time per node; the program uses the node's cores.
+"""
+import json
+import os
+import random
+import re
+import signal
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import work_list as wl  # noqa: E402
+from piece_store import S3Transient  # noqa: E402
+
+FAIL_CAP = 3                    # failures of one item before the list skips it
+MAX_ITEMS = 2000                # a list this size costs about 70,000 write units over its life
+IDLE_POLL_S = 15.0              # nothing free to claim (others hold the rest): look again
+FINISH_RETRY_S = 600.0          # how long a result is kept and sent again
+OUTAGE_PAUSE_S = 5.0
+MAX_OUTAGE_S = 900.0            # a table that does not answer for this long ends the node's work
+# An item id is a folder name under the output folder: no dot first (so never "." or ".."), no newline.
+SAFE_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
+RESERVED_IDS = ('work_list_summary.json',)      # a name this node writes in the output folder itself
+_ACCOUNT = re.compile(r'\b\d{12}\b')
+_ARN = re.compile(r'arn:aws[a-z-]*:\S+')
+
+
+class Refused(Exception):
+    """The list cannot run as given; starting again would not help."""
+
+
+class Failed(Exception):
+    """This start failed; a later one may work."""
+
+
+class _Stopped(Exception):
+    """A stop was asked for while the table did not answer."""
+
+
+def safe_id(item_id):
+    return bool(SAFE_ID.fullmatch(item_id)) and item_id not in RESERVED_IDS
+
+
+def clean(text):
+    """An error text without account numbers or ARNs: the log and the summary are copied to S3."""
+    return _ARN.sub('<arn>', _ACCOUNT.sub('<account>', str(text)))
+
+
+def _why(e):
+    return clean(repr(e))
+
+
+def parse_items(path):
+    """{id: payload} from a JSON-lines file: one {"id": ..., "payload": ...} per line."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            lines = [ln for ln in f.read().split('\n') if ln.strip()]     # not splitlines(): U+2028 is legal inside JSON text
+    except (OSError, UnicodeDecodeError) as e:
+        raise Refused(f'cannot read the items file {path}: {e}')
+    if not lines:
+        raise Refused(f'the items file {path} has no items')
+    if len(lines) > MAX_ITEMS:
+        raise Refused(f'the items file has {len(lines)} items; the first version takes at most {MAX_ITEMS}')
+    items = {}
+    for n, line in enumerate(lines, 1):
+        try:
+            row = json.loads(line)
+            item_id = row['id']
+            payload = row.get('payload', {})
+        except (ValueError, KeyError, AttributeError, TypeError):
+            raise Refused(f'items line {n} is not {{"id": ..., "payload": ...}}')
+        try:
+            wl.check_id('item id', item_id)
+        except ValueError as e:
+            raise Refused(f'items line {n}: {e}')
+        if not safe_id(item_id):
+            raise Refused(f'items line {n}: id {item_id!r} must start with a letter or digit, have no '
+                          'other characters than letters, digits, ".", "_" and "-", and not be '
+                          + ' or '.join(RESERVED_IDS))
+        if item_id in items:
+            raise Refused(f'items line {n}: id {item_id!r} is given twice')
+        items[item_id] = payload
+    return items
+
+
+def make_list(job_id, node, lease_s, env):
+    """The WorkList of this job on this node (list id = job id).  No results store: a result must
+    fit in a table record in the first version."""
+    from piece_store_dynamo import DynamoPieceStore
+    store = DynamoPieceStore(host=node, namespace='')
+    return wl.WorkList(store, job_id, f'{node}/1', lease_s=lease_s)
+
+
+class ListRunner:
+    """Runs the claim loop.  `spawn(argv_for_item, item_id, attempt)` is given by the caller and
+    returns a subprocess-like object (poll, pid); `kill(child)` ends it and everything it started.
+    `stop()` returns a truthy value when a stop was asked for."""
+
+    def __init__(self, work, out, run_dir, spawn, kill, stop, log=print, program=None,
+                 sleep=None, clock=time.monotonic, rng=None, tick=1.0, fail_cap=FAIL_CAP,
+                 idle_poll=IDLE_POLL_S, finish_retry_s=FINISH_RETRY_S, pause=OUTAGE_PAUSE_S,
+                 max_outage_s=MAX_OUTAGE_S, kick=None, save=None):
+        self.wl, self.out, self.run_dir = work, out, run_dir
+        self.spawn, self.kill, self.stop, self.log = spawn, kill, stop, log
+        self.program = program or {}
+        self.sleep = sleep or (lambda seconds: time.sleep(seconds))      # looked up when called, so a test can move it
+        self.clock = clock
+        self.rng = rng or random.Random()
+        self.tick, self.cap, self.idle_poll = tick, fail_cap, idle_poll
+        self.finish_retry_s, self.pause, self.max_outage_s = finish_retry_s, pause, max_outage_s
+        self.kick = kick or (lambda: None)           # the periodic copy of the output folder
+        # save(item_out, 'item/attempt') -> True once that folder is in S3.  A result is recorded only after it.
+        self.save = save
+        self.unsaved = 0                             # items in a row whose output could not be copied
+        self.done_here = []                          # items this node finished
+        self.failed_here = []
+        self.skipped = []
+        self.uncounted = {}                          # failures this node could not record in the table
+        self.fatal = None
+
+    # ---- table calls that may meet a short outage ---------------------------------
+    def _retry(self, what, fn):
+        """fn(), asked again after a pause when the error is one asking again can fix, for up to
+        max_outage_s.  A permanent error, or an outage that lasts, is raised."""
+        t0 = self.clock()
+        while True:
+            try:
+                return fn()
+            except wl.ClockSkew:
+                raise
+            except S3Transient as e:
+                if not wl.retryable(e) or self.clock() - t0 > self.max_outage_s:
+                    raise
+                self.log(f'{what}: the table did not answer ({_why(e)}); asking again')
+                if self.stop():
+                    raise _Stopped()
+                self.sleep(self.pause)
+
+    # ---- the loop ----------------------------------------------------------------------
+    def run(self):
+        """'done', 'incomplete' (some items were skipped after {cap} failures), 'stopped', or
+        'failed' (self.fatal says why: a skewed clock, access denied, a table that stays silent)."""
+        try:
+            self._retry('clock', self.wl.require_clock)
+            while True:
+                if self.fatal:
+                    return 'failed'
+                if self.stop():
+                    return 'stopped'
+                states = self._retry('status', self.wl.status)
+                final = [s for s in states.values() if s.state == 'done' or self._capped(s)]
+                if len(final) == len(states):
+                    skipped = sorted(s.item_id for s in states.values()
+                                     if s.state != 'done' and self._capped(s))
+                    self.skipped = skipped
+                    return 'incomplete' if skipped else 'done'
+                lease = self._take(states)
+                if lease is None:
+                    self.kick()
+                    self.sleep(self.idle_poll)
+                    continue
+                if self._work(lease) == 'stopped':
+                    return 'stopped'
+        except _Stopped:
+            return 'stopped'
+        except wl.ClockSkew as e:
+            self.fatal = f'the clock cannot be trusted: {clean(e)}'
+        except S3Transient as e:
+            self.fatal = (f'the table refused this node ({_why(e)})' if not wl.retryable(e)
+                          else f'the table did not answer for {self.max_outage_s:.0f} s ({_why(e)})')
+        return 'failed'
+
+    def _capped(self, s):
+        return s.failures + self.uncounted.get(s.item_id, 0) >= self.cap
+
+    def _take(self, states):
+        cand = [i for i, s in states.items()
+                if s.state in ('open', 'expired') and not self._capped(s) and safe_id(i)]
+        self.rng.shuffle(cand)
+        payloads = self.wl.items()
+        for item_id in cand:
+            if self.stop():
+                return None
+            lease, _why = self._retry('claim', lambda: self.wl.try_claim(item_id))
+            if lease is not None:
+                lease.payload = payloads.get(item_id)
+                return lease
+        return None
+
+    # ---- one item ------------------------------------------------------------------------
+    def _work(self, lease):
+        item_id, attempt = lease.item_id, lease.attempt
+        item_out = os.path.join(self.out, item_id, str(attempt))
+        try:
+            os.makedirs(item_out, exist_ok=True)
+            os.makedirs(os.path.join(self.run_dir, 'items'), exist_ok=True)
+            item_file = os.path.join(self.run_dir, 'items', f'{item_id}.{attempt}.json')
+            with open(item_file, 'w', encoding='utf-8') as f:
+                json.dump(lease.payload, f)
+            self.log(f'item {item_id}, attempt {attempt}: running')
+            child = self.spawn(item_file, item_out, item_id, attempt)
+        except OSError as e:                # a full disk, or a program that cannot be started: a fault of this node
+            self.fatal = f'cannot start item {item_id} ({clean(e)}); the lease is given back'
+            self.log(self.fatal)
+            self._give_back(lease, failed=False)
+            return None
+        why = None
+        try:
+            while True:
+                rc = child.poll()
+                if rc is not None:
+                    break
+                if self.stop():
+                    why = 'stop'
+                    break
+                why = self._confirm(lease)
+                if why is not None:
+                    break
+                self.kick()
+                self.sleep(self.tick)
+            if why is None:
+                # The program may have ended in the tick in which a renewal was due: the result is
+                # recorded only by a node that still holds the lease.
+                why = self._confirm(lease)
+        finally:
+            # Also when the program ended by itself: whatever it started must not run on into the next item.
+            self.kill(child)
+        if why is not None:
+            return self._drop(lease, item_id, why)
+        rc = child.poll()
+        result, complete, note = self._read_result(item_out, rc)
+        if complete and self.save is not None:
+            # The table keeps the result at once, so the files must be in S3 first: a node that is lost
+            # after recording would leave an item that counts as done and has no output.
+            why = self._save_output(lease, item_id, attempt, item_out)
+            if why is not None:
+                return self._drop(lease, item_id, why)
+            self.unsaved = 0
+        self._finish(lease, result, complete, note)
+        self.kick()
+        return None
+
+    def _drop(self, lease, item_id, why):
+        """The item ends here with no result: 'stopped' for a stop, else None."""
+        if why == 'stop':
+            self._give_back(lease, failed=False)
+            self.log(f'item {item_id}: stopped, the lease is given back')
+            return 'stopped'
+        if why == 'fatal':                  # self.fatal says why; run() ends with 'failed'
+            self._give_back(lease, failed=False)
+            return None
+        if why == 'skipped':
+            self.unsaved = 0                # the copy itself works
+            self.log(f'item {item_id}: some files of its output cannot be copied (a broken link, a pipe or an '
+                     'unreadable file), so nothing is recorded; counted as a failure of the item')
+            self._give_back(lease, failed=True)
+            return None
+        if why == 'unsaved':
+            self.unsaved += 1
+            self.log(f'item {item_id}: its output could not be copied to S3, so nothing is recorded and the item '
+                     'is run again')
+            if self.unsaved >= 3:
+                self.fatal = 'the output of 3 items in a row could not be copied to S3: this node cannot do the job'
+            self._give_back(lease, failed=False)
+            return None
+        # The item may already belong to another node: the program is stopped, nothing is
+        # recorded, and the lease is released only if it is still ours.
+        self.log(f'item {item_id}: lease {why}; the program was stopped, nothing recorded')
+        if why != 'lost':
+            self._give_back(lease, failed=False)
+        return None
+
+    def _save_output(self, lease, item_id, attempt, item_out):
+        """None once the item's output is in S3 and the lease is still ours, else why not."""
+        t0 = self.clock()
+        while True:
+            saved = self.save(item_out, f'{item_id}/{attempt}')
+            if saved == 'skipped':          # the copy worked but left files out: the item's own fault, not an outage
+                return 'skipped'
+            if saved:
+                return self._confirm(lease)
+            if self.stop():
+                return 'stop'
+            if self.clock() - t0 > self.finish_retry_s:
+                return 'unsaved'
+            why = self._confirm(lease)          # the lease is renewed while the copy is tried again
+            if why is not None:
+                return why
+            self.sleep(self.pause)
+
+    def _confirm(self, lease):
+        """None while the lease is held and trusted; else why not: 'lost', 'skewed', 'untrusted' or 'fatal'.
+        Renews when a renewal is due."""
+        try:
+            if self.wl.due(lease) and not self.wl.renew(lease):
+                return 'skewed' if lease.skewed else 'lost'
+            if not self.wl.trusted(lease):
+                return 'untrusted'
+        except wl.ClockSkew:
+            return 'skewed'
+        except S3Transient as e:
+            if not wl.retryable(e):
+                self.fatal = f'the table refused this node ({_why(e)})'
+                return 'fatal'
+            # unconfirmed: trusted() stops the program once two thirds of the lease have passed
+            if not self.wl.trusted(lease):
+                return 'untrusted'
+        return None
+
+    @staticmethod
+    def _read_result(item_out, rc):
+        """(result, complete, note).  Complete only if the program exited 0 and its
+        result.json says "complete": true."""
+        path = os.path.join(item_out, 'result.json')
+        if rc != 0:
+            return None, False, f'the program exited with status {rc}'
+        try:
+            with open(path, encoding='utf-8') as f:
+                res = json.load(f)
+        except (OSError, ValueError) as e:
+            return None, False, f'no readable {os.path.basename(path)}: {e}'
+        if not isinstance(res, dict) or res.get('complete') is not True:
+            return res, False, 'result.json does not say "complete": true'
+        return res, True, ''
+
+    def _finish(self, lease, result, complete, note):
+        item_id = lease.item_id
+        t0 = self.clock()
+        while True:
+            try:
+                out = self.wl.finish(lease, result, self.program, complete=complete)
+                break
+            except (wl.ItemTooLarge, ValueError) as e:      # a result that cannot be stored will not fit next time
+                self.log(f'item {item_id}: the result cannot be stored ({clean(e)}); counted as a failure')
+                self._give_back(lease, failed=True)
+                self.failed_here.append(item_id)
+                return
+            except S3Transient as e:
+                if not wl.retryable(e):
+                    self.fatal = f'the table refused this node ({_why(e)})'
+                    return
+                if self.stop():
+                    self.log(f'item {item_id}: stopped while the result waited ({_why(e)}); '
+                             'the lease is given back and the item is run again')
+                    self._give_back(lease, failed=False)
+                    return
+                if self.clock() - t0 > self.finish_retry_s:
+                    self.log(f'item {item_id}: the result could not be recorded ({_why(e)}); '
+                             'the lease runs out and the item is taken again')
+                    if not complete:       # the table does not know this failure: this node counts it
+                        self.uncounted[item_id] = self.uncounted.get(item_id, 0) + 1
+                    return
+                # The lease must not run out while the result waits, and a result is recorded only
+                # while it is still ours.
+                why = self._confirm(lease)
+                if why is not None:
+                    self.log(f'item {item_id}: the lease is no longer ours ({why}); the result is dropped')
+                    if why in ('skewed', 'untrusted'):
+                        self._give_back(lease, failed=False)
+                    return
+                self.sleep(self.pause)
+        if complete:
+            self.done_here.append(item_id)
+            self.log(f'item {item_id}: done ({out})')
+        else:
+            self.failed_here.append(item_id)
+            self.log(f'item {item_id}: failed ({note}); the item is given back')
+            # back off: a failing item is claimable again at once, by this node too
+            self.sleep(min(60.0, 5.0 * self.failed_here.count(item_id)))
+
+    def _give_back(self, lease, failed):
+        try:
+            self.wl.release(lease, failed=failed)
+        except (S3Transient, wl.ClockSkew) as e:
+            self.log(f'item {lease.item_id}: could not give the lease back ({_why(e)}); it runs out by itself')
+            if failed:      # the table does not know this failure: this node counts it, so the cap still holds
+                self.uncounted[lease.item_id] = self.uncounted.get(lease.item_id, 0) + 1
+
+
+def kill_group(child, grace=2.0, sleep=time.sleep):
+    """End the program and anything it started (its own process group)."""
+    if not hasattr(os, 'killpg'):                   # a laptop running the tests; nodes are Linux
+        child.terminate()
+        sleep(0)
+        child.kill()
+    else:
+        for sig, pause in ((signal.SIGTERM, grace), (signal.SIGKILL, 0)):
+            try:
+                os.killpg(child.pid, sig)
+            except OSError:
+                break
+            sleep(pause)
+    try:
+        child.wait(timeout=10)
+    except (subprocess.TimeoutExpired, OSError):
+        pass

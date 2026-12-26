@@ -65,13 +65,12 @@ def test_expand_rows_come_from_the_feed_only():
     assert closed['orch']['title'].startswith(
         'Orchestrator oci-free-a1 (VM.Standard.A1.Flex 2c/12GB) · watchdog running · last check 30s ago\n'), closed['orch']['title']
 
-    # Expanded: one row per feed node, provider tag, state and parked reason.
+    # Expanded: the orchestrator row leads one shared grid, followed by one row per feed node.
     rows = opened['orch']['nodes']
     assert opened['orch']['nodesShown'] and opened['orch']['expandAria'] == 'true'
     assert opened['orch']['expandText'] == 'Nodes ▴'
-    # The list opens with who the orchestrator is.
-    assert rows.startswith('<div class="orch-head">Orchestrator <b>oci-free-a1</b>'), rows
-    assert 'watchdog <b>running</b> · last check <b>30s ago</b>' in rows, rows
+    assert rows.startswith('<div class="orch-rows"><div class="orch-node-row"><span class="orch-name">oci-free-a1</span>'), rows
+    assert 'orch-head' not in rows and 'orch-sub' not in rows, rows
     for name in ('gcs-cent1', 'aws-east1', 'aws-east2', 'oci-e5-ad1', 'oci-e3-ad2', 'local-pc'):
         assert name in rows, (name, rows)
     # Nothing from the fleet plan leaks in: no big node beside the small group.
@@ -88,29 +87,25 @@ def test_expand_rows_come_from_the_feed_only():
     # No buttons of any kind in the rows (the "→ card" jump button is gone too).
     assert '<button' not in rows and 'orch-jump' not in rows and 'data-card' not in rows and 'orch-act' not in rows, rows
     # Every row has the same cells in the same order, so the shared CSS grid can line them up.
-    cells = ('orch-name', 'svc-tag', 'orch-state', 'orch-facts', 'orch-spent', 'orch-why')
-    # The compute nodes share one grid. The orchestrator's own machine is a second list after them (test_dashboard_orchnode.py).
-    compute = rows.split('<div class="orch-sub">')[0]
-    assert compute.count('<div class="orch-rows">') == 1, 'one grid holds all the compute rows'
-    node_rows = [r for r in compute.split('<div class="orch-node-row">')[1:]]
-    assert len(node_rows) == 6, rows
+    cells = ('orch-name', 'svc-tag', 'orch-state', 'orch-facts', 'orch-spent', 'orch-frozen')
+    assert rows.count('<div class="orch-rows">') == 1, 'one grid holds the orchestrator and all compute rows'
+    node_rows = [r for r in rows.split('<div class="orch-node-row">')[1:]]
+    assert len(node_rows) == 7, rows
     for r in node_rows:
         at = [r.index(f'class="{c}') for c in cells]
         assert at == sorted(at), ('cells out of order', r)
         facts = r.split('<span class="orch-facts">')[1].split('</span><span class="orch-spent">')[0]
         assert facts.count('<span') - facts.count('<span class="dot') >= 3, ('three fact slots', r)
-        assert r.count('<span class="orch-facts">') == 1 and r.count('class="orch-why"') == 1, r
+        assert r.count('<span class="orch-facts">') == 1 and r.count('class="orch-frozen"') == 1, r
     with open(os.path.join(tr.REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
         css = f.read()
     assert 'grid-template-columns:subgrid' in css and '.orch-node-row .orch-facts{display:contents}' in css, \
         'rows are subgrids of one shared grid, so a column is as wide as its widest content'
 
     # The expansion survives the next render, and the button closes it again.
-    body = lambda r: r.split('</div>', 1)[1]  # noqa: E731  the rows, after the head (its "last check" ticks)
-    assert again['orch']['nodesShown'] and body(again['orch']['nodes']) == body(rows), again['orch']
-    assert 'last check <b>31s ago</b>' in again['orch']['nodes'], again['orch']['nodes']
+    assert again['orch']['nodesShown'] and again['orch']['nodes'] == rows, again['orch']
     assert not reclosed['orch']['nodesShown'] and reclosed['orch']['expandAria'] == 'false'
-    print('[ok] expand: feed rows only, parked reasons, no buttons, same cells per row in one shared grid; '
+    print('[ok] expand: orchestrator leads feed rows, parked reasons, no buttons, same cells per row in one shared grid; '
           'survives re-render, closes again')
 
 
@@ -133,10 +128,10 @@ def test_parked_reason_is_short_and_the_tooltip_keeps_the_full_text():
     for full, short in cases:
         cell = f'<span class="orch-why" title="{full}">parked: {short}</span>'
         assert cell in rows, (cell, rows)
-    # A node that is not parked has an empty cell, with no tooltip.
+    # A node that is not parked has no orch-why span and no parked tooltip.
     plain = tr.render({'now': NOW, 'orch': _orch([{'name': 'aws-east2', 'provider': 'aws', 'state': 'running'}]),
                        'orchClick': 'expand'})
-    assert '<span class="orch-why"></span>' in plain[0]['orch']['nodes'], plain[0]['orch']['nodes']
+    assert 'orch-why' not in plain[0]['orch']['nodes'], plain[0]['orch']['nodes']
     print('[ok] parked reasons are shortened (stop.sh, self: ...), tooltip keeps the full text, unknown ones unchanged')
 
 
@@ -198,6 +193,23 @@ def test_rows_show_what_the_node_is_doing():
     west = rows.split('<span class="orch-name">gcs-cent1</span>')[1].split('</div>')[0]
     assert 'orch-cpu' not in west and '/h' not in west, west
     print('[ok] Nodes rows: CPU, cost per hour and task from the node\'s own feed')
+
+
+def test_a_stopped_node_shows_no_live_facts_beside_its_parked_reason():
+    """The cloud says stopped, but the node's last feed is still inside its live window: the row must not say
+    "idle" or show a CPU and cost per hour next to "parked"."""
+    pages = tr.render({'now': NOW, 'orch': _orch(), 'aws': {'AWS-E1': _live(active_tasks=[], active_nodes=0,
+                                                                          cpu_pct=1.0)},
+                       'orchClick': 'expand'})
+    if pages is None:
+        return
+    rows = pages[0]['orch']['nodes']
+    east1 = rows.split('<span class="orch-name">aws-east1</span>')[1].split('</div>')[0]
+    assert 'parked: stop.sh' in east1, east1
+    for gone in ('orch-cpu', '/h</span>', '>idle<', 'unmanaged'):
+        assert gone not in east1, (gone, east1)
+    assert 'feed ' in east1 and ' old' in east1, east1
+    print('[ok] a stopped node with a fresh feed shows its feed age, not idle/CPU/cost, beside "parked"')
 
 
 def test_states():
@@ -379,6 +391,7 @@ if __name__ == '__main__':
     test_parked_reason_is_short_and_the_tooltip_keeps_the_full_text()
     test_provider_switches_hide_rows()
     test_rows_show_what_the_node_is_doing()
+    test_a_stopped_node_shows_no_live_facts_beside_its_parked_reason()
     test_states()
     test_the_heartbeat_sits_in_the_bar_and_nodes_is_its_one_button()
     test_a_pulse_does_not_hide_a_stuck_check_loop()
