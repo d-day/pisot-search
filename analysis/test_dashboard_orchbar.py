@@ -89,8 +89,10 @@ def test_expand_rows_come_from_the_feed_only():
     assert '<button' not in rows and 'orch-jump' not in rows and 'data-card' not in rows and 'orch-act' not in rows, rows
     # Every row has the same cells in the same order, so the shared CSS grid can line them up.
     cells = ('orch-name', 'svc-tag', 'orch-state', 'orch-facts', 'orch-spent', 'orch-why')
-    assert rows.count('<div class="orch-rows">') == 1, 'one grid holds all the rows'
-    node_rows = [r for r in rows.split('<div class="orch-node-row">')[1:]]
+    # The compute nodes share one grid. The orchestrator's own machine is a second list after them (test_dashboard_orchnode.py).
+    compute = rows.split('<div class="orch-sub">')[0]
+    assert compute.count('<div class="orch-rows">') == 1, 'one grid holds all the compute rows'
+    node_rows = [r for r in compute.split('<div class="orch-node-row">')[1:]]
     assert len(node_rows) == 6, rows
     for r in node_rows:
         at = [r.index(f'class="{c}') for c in cells]

@@ -3,7 +3,7 @@
 //   node -e "$(cat dashboard_page.js)" < {"html": <the page>,
 //     "steps": [{"now": ms, "gcp": feed, "aws": {tag: feed}, "local": feed,
 //     "hover": run id, "notes": test_notes.json, "pulse": feed,
-//     "ora": {tag: feed}, "orch": status_orchestrator.json,
+//     "ora": {tag: feed}, "orch": status_orchestrator.json, "orchNode": the orchestrator machine's own feed,
 //     "disable": [provider keys the user switches off before this render],
 //     "enable": [provider keys the user switches on before this render],
 //     "fleet": docs/fleet.json (or part of it), read before this render, as the page does every few minutes,
@@ -77,7 +77,7 @@ for (const step of steps) {
   const aws = page.DEFAULT_AWS_LIST.map(x => ({ tag: x.tag, data: (step.aws || {})[x.tag] || null }));
   const ora = page.DEFAULT_ORA_LIST.map(x => ({ tag: x.tag, data: (step.ora || {})[x.tag] || null }));
   page.renderAll(step.gcp || null, page.mergeAwsFeeds(aws), step.local || null,
-                 page.mergeOraFeeds(ora), step.orch || null);
+                 page.mergeOraFeeds(ora), step.orch || null, step.orchNode || null);
   if (step.orchClick) {  // press an orchestrator-bar button, as a click would
     const btn = el('orchExpand');
     for (const fn of btn.__listeners.click || []) fn({ target: btn, currentTarget: btn });

@@ -113,6 +113,9 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
   * **Layout:** the rows share one grid, so each column is only as wide as its widest entry.
   * **Narrow card:** the cells wrap instead of lining up in columns.
   * **Buttons:** there are none in the rows.
+  * **ORCH:** the orchestrator's own machine (the always-free micro) is a list of its own below the compute rows, with the tag `ORCH`.\
+    It is no provider card, no provider switch and not a compute row, and it says `free` where the others show spend.\
+    It reads its own feed (`status_oci_free_micro.json`); while the orchestrator's file is fresh the row says `running`, because that file comes from the same machine.
 * **No refresh button:** the bar redraws with the rest of the page each time it polls. `Nodes` is its only button; `analysis/test_dashboard_orchbar.py` checks that.
 
 ## Frozen disks in the Nodes list
@@ -301,3 +304,4 @@ The explorer has no header tab; the heat-map box links to it.
 * **Switch wiring:** `python3 analysis/test_dashboard_providers.py`.
 * **Oracle default:** `python3 analysis/test_dashboard_oradefault.py`.
 * **Orchestrator bar and Nodes list:** `python3 analysis/test_dashboard_orchbar.py`.
+* **ORCH list:** `python3 analysis/test_dashboard_orchnode.py` (also run by `make test-scripts`).
