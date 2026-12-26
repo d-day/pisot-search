@@ -68,6 +68,7 @@ TRANSIENT_GIVE_UP_SEC = 900.0  # the table or S3 unreachable this long ends the 
 B0_QCACHE_TRIES = 3            # times filtering a cell from the qcache may fail before it is searched the usual way
 REFRESH_EVERY_SEC = 10.0       # how often the list of finished cells is read
 IDLE_POLL_SEC = 4.0
+PIECES_PROGRESS_SEC = 10.0     # how often pieces.json (the dashboard's piece counts) is rewritten
 MAX_PROACTIVE_ROUNDS = 8       # splits a new cell gets before its search starts; more come while it runs
 MAX_FANOUT = 16                # most splits one stopped piece's children get (setting FANOUT)
 MAX_SHARE_ASK = 8              # pieces one node asks to have split in one go
@@ -446,6 +447,7 @@ def run_piece_queue(
     mono=time.monotonic,
     rng=None,
     notify=None,
+    progress_path=None,
 ):
     """Main dispatch loop for DynamoDB piece-shared search.
 
@@ -1112,6 +1114,37 @@ def run_piece_queue(
             _try_assemble_cells(todo)
         return True
 
+    progress_at = [0.0]
+
+    def _write_pieces_progress(force=False):
+        """pieces.json, read by the status feed: how many pieces of the cells this node knows about
+        are open, leased or done, from the local view (no extra table reads), and what the fleet
+        looks like.  A status file is never worth stopping the search for."""
+        if not progress_path or (not force and mono() < progress_at[0]):
+            return
+        progress_at[0] = mono() + PIECES_PROGRESS_SEC
+        try:
+            cells = {}
+            for k in seeded:
+                c = label(k)
+                if c not in assembled_done and c not in blocked:
+                    cells[c] = pq.cell_counts(c)
+            demand = keeper.demand
+            doc = {'ts': int(time.time()), 'node': pq.owner.split('/')[0], 'cells': cells,
+                   'cells_done': len(assembled_done),
+                   'fleet': {'nodes': demand.get('nodes', 1), 'cores': demand.get('total_cores', workers),
+                             'idle_cores': demand.get('idle_cores', 0)},
+                   'in_flight': len(in_flight), 'to_commit': len(to_commit),
+                   'counters': {n: pq.counters.get(n, 0) for n in
+                                ('pieces_claimed', 'pieces_stolen', 'pieces_healed',
+                                 'pieces_committed_split', 'pieces_committed_done')}}
+            tmp = progress_path + '.tmp'
+            with open(tmp, 'w') as f:
+                json.dump(doc, f)
+            os.replace(tmp, progress_path)
+        except Exception:
+            pass
+
     def _busy_pieces():
         """Pieces this node is running or holds a result for: never claimed a second time, even if
         their lease looks lapsed from here."""
@@ -1190,6 +1223,7 @@ def run_piece_queue(
                         transient_n, transient_since = 0, None
                     if not stop_requested:
                         _refresh_done_cells()
+                    _write_pieces_progress()
                     if not reconcile_checked and not stop_requested:
                         # The start could not read the list of cells: until it has, a cell this file
                         # calls done may still be open in the table, and the run must not end.
