@@ -418,6 +418,7 @@ printf '# Written by cluster/ops/test.sh.\n[Service]\nEnvironmentFile=-%s\n' $C_
 systemctl daemon-reload
 systemctl restart --no-block pisot-node
 EOF
+  notify node_action action=restart by="$(ops_by)" detail="test run $RUN started"
   local end=$(( SECONDS + 900 )) _rt0; _rt0="$(_trace_now_ms)"
   until node_ssh "sudo test -s $C_DATA/speculative/$RUN/run.json" 2>/dev/null; do
     [ "$SECONDS" -lt "$end" ] || die "$CLUSTER: the run did not begin in 15 minutes; see $C_DATA/worker.log on the node"
@@ -490,6 +491,7 @@ c_end() {
     # settings (held) and stays on.
     node_ssh "sudo rm -f $C_OVERLAY $C_DROPIN; sudo systemctl daemon-reload; sudo systemctl restart --no-block pisot-node" \
       || die "$CLUSTER: could not remove the watch settings"
+    notify node_action action=restart by="$(ops_by)" detail="the watch ended"
     say "$CLUSTER: watch ended; the node is back on its own settings and still on; the watched program was not touched"
     return 0
   fi

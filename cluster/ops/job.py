@@ -43,7 +43,9 @@ import time
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'node'))
+sys.path.append(os.path.join(REPO, 'muse-resume', 'pipeline'))
 import jobs as J  # noqa: E402
+import pisot_ntfy  # noqa: E402
 import wake  # noqa: E402
 import run_about  # noqa: E402
 import work_list as WL  # noqa: E402
@@ -56,6 +58,29 @@ FIXED = ('t_min', 't_max', 'proof', 'queue', 'caps_mode', 'sub_timeout', 'shared
          'kind', 'by', 'searcher', 'verifier', 'survivors', 'per_cell', 'enum_q', 'cells',
          'program', 'code', 'workdir', 'pip', 'items', 'lease_s', 'item_concurrency', 'same_node_as', 'certs', 'recheck', 'watch', 'watch_log',
          'workers', 'settings')
+
+
+def tell(action, job_id, detail='', by=None):
+    """A phone notice that the job list changed (docs/NOTIFICATIONS.md, "Changes made from outside the
+    node"). The topic is PISOT_NTFY_TOPIC, else the first cluster file that sets one; with none, nothing
+    is sent. OPS_NOTIFY=0 turns it off. A failed send never fails the command."""
+    if os.environ.get('OPS_NOTIFY', '1') == '0':
+        return
+    try:
+        env = dict(os.environ, PISOT_NODE_NAME='jobs')
+        env['PISOT_NTFY_TOPIC'] = pisot_ntfy.topic(env) or pisot_ntfy.topic_from_files(wake.W.clusters_dir())
+        pisot_ntfy.send_notice(pisot_ntfy.job_action(action, job_id, detail, by or 'job.py'), env=env)
+    except Exception as e:
+        print(f'note: no phone notice sent: {e}', file=sys.stderr)
+
+
+def what_it_runs(job):
+    """One line for the notice: proof or test, and what it searches or runs."""
+    kind = 'proof' if job.get('proof') else 'test'
+    if job.get('t_min') is not None:
+        t = f"t={job['t_min']}" if job['t_min'] == job.get('t_max') else f"t={job['t_min']}..{job.get('t_max')}"
+        return f'{kind} job, {t}'
+    return f'{kind} job'
 
 
 def jobs_uri(arg):
@@ -356,9 +381,12 @@ def wake_for(store, a, job=None, reports=None, prefetch=None):
 
 
 def stop(store, a):
-    if store.get(a.id) is None:
+    before = store.get(a.id)
+    if before is None:
         sys.exit(f'error: no job {a.id}, or it cannot be read')
     job = store.change(a.id, lambda j: dict(j, state='stopped') if j['state'] == 'on' else None)
+    if before.get('state') == 'on' and job.get('state') == 'stopped':
+        tell('stop', a.id, what_it_runs(job))
     print(f'{a.id}: {job["state"]}' + ('. Nodes on it save their place within a minute or so; '
                                       f'"start {a.id}" goes on from there' if job['state'] == 'stopped' else ''))
     if job['watch'] and job['state'] == 'stopped':
@@ -789,6 +817,8 @@ def main(argv=None):
             print(listing(good, bad, store.nodes(), now, a.all))
         elif a.cmd == 'start':
             job, reports = start(store, a, now)
+            if job.get('state') == 'on' and not (a.dry_run and not a.wake):     # --dry-run writes nothing
+                tell('start', a.id, what_it_runs(job), by=a.by)
             if a.wake:
                 if prefetch:
                     print(f'wake: job is in the list {time.time() - prefetch.began:.1f} s after the cloud reads began')
@@ -819,6 +849,7 @@ def main(argv=None):
                 sys.exit(f'error: {a.id} must be an --alone job that is stopped first')
             store.release(a.id)
             print(f'{a.id}: any node may take it now, starting from zero')
+            tell('release', a.id, what_it_runs(job))
     except (J.BadJob, run_about.BadAbout, J.S3Transient, RuntimeError) as e:
         sys.exit(f'error: {e}')
     return 0
