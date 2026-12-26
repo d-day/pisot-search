@@ -770,5 +770,17 @@ class ReviewedAgain(unittest.TestCase):
         self.assertEqual(clock.t, before)
 
 
+    def test_a_released_lease_is_marked_so_a_keeper_never_renews_it_again(self):
+        t = FakeTable()
+        q, clock = seeded(t, roots=(ROOT_A,))
+        l = q.claim_next([CELL])[0][0]
+        self.assertTrue(q.release(l))
+        self.assertTrue(l.lost)
+        clock.t += q.lease_ms / 1000 / 2
+        writes = t.count('update_item')
+        self.assertFalse(q.renew(l))
+        self.assertEqual(t.count('update_item'), writes)
+
+
 if __name__ == '__main__':
     unittest.main()

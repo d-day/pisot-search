@@ -892,6 +892,7 @@ class DynamoPieceQueue:
         ok = self._lease_update(lease, 'SET #x = :x', {':x': {'N': '0'}})
         if ok:
             lease.expires_ms = 0
+            lease.lost = True       # given back: a lease keeper must not renew it again
             self._bump('leases_released')
             return True
         lease.lost = True
