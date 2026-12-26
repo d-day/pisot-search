@@ -611,7 +611,9 @@ class Watchdog:
                     'n': node_name,
                     's': r.get('state') or 'unknown',
                     'c': cpu_n,
-                    'j': job_id or (r.get('hold') if r.get('hold') else None),
+                    # The job only. A parked node's hold already reaches the page as `hold` in the status
+                    # file; sending it here too made the dashboard print it twice (task text and "parked: ...").
+                    'j': job_id,
                 })
             p['nodes'] = compact
         return p

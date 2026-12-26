@@ -878,8 +878,21 @@ class PulseNodesTest(unittest.TestCase):
         p = w.pulse_payload(now=2000.0)
         self.assertEqual(p['nodes'], [
             {'n': 'aws-east1', 's': 'running', 'c': 47.2, 'j': 'bench-1'},
-            {'n': 'aws-east2', 's': 'stopped', 'c': None, 'j': 'stop.sh'},
+            {'n': 'aws-east2', 's': 'stopped', 'c': None, 'j': None},
         ])
+
+    def test_hold_is_not_sent_as_the_job(self):
+        """A parked node's hold reaches the page in the status file; as `j` too it showed twice on the dashboard."""
+        w = self.wd.Watchdog({'ORCH_STATUS_S3_URI': 's3://bkt/status_orchestrator.json', 'ORCH_PULSE_NODES': '1'})
+        w.pulse_feed = 'status_orchestrator'
+        w.last_rows = [
+            {'name': 'oci-e3-ad2', 'state': 'running', 'hold': 'powered itself off: out of work'},
+            {'name': 'aws-east1', 'state': 'running', 'hold': 'stop.sh'},
+        ]
+        w.last_reports = {'aws-east1': {'job': 'bench-1'}}
+        p = w.pulse_payload(now=2000.0)
+        self.assertEqual([x['j'] for x in p['nodes']], [None, 'bench-1'])
+        self.assertNotIn('powered itself off', json.dumps(p))
 
 
 if __name__ == '__main__':
