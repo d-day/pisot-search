@@ -142,7 +142,7 @@ def item_bytes(pk, sk, body):
 class DynamoPieceStore(PieceStore):
     def __init__(self, table=None, region=None, client=None, retries=5, backoff=0.25,
                  host=None, max_backoff=4.0, connect_timeout=3, read_timeout=5,
-                 max_pool_connections=10, namespace=''):
+                 max_pool_connections=10, namespace='', total_sends=None):
         super().__init__(None, retries=retries, backoff=backoff, host=host or '')
         if namespace and not _NAMESPACE_OK.match(namespace):
             raise ValueError(f'namespace {namespace!r}: use segments of letters, digits, '
@@ -163,8 +163,13 @@ class DynamoPieceStore(PieceStore):
             # Imported here so the module loads on a machine without botocore.
             import botocore.session
             from botocore.config import Config
+            # Unchanged default: botocore's legacy `max_attempts: 3` means 3 RETRIES, so up to 4 sends.
+            # total_sends=1 is one send, no hidden resend (a resend that lands a write the first send
+            # already made costs units again).
+            retries = ({'mode': 'standard', 'max_attempts': 3} if total_sends is None
+                       else {'mode': 'standard', 'total_max_attempts': int(total_sends)})
             cfg = Config(connect_timeout=connect_timeout, read_timeout=read_timeout,
-                         retries={'mode': 'standard', 'max_attempts': 3},
+                         retries=retries,
                          max_pool_connections=max_pool_connections)
             client = botocore.session.get_session().create_client(
                 'dynamodb', region_name=self.region, config=cfg)

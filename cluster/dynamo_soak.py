@@ -50,6 +50,10 @@ Known limit: the marker is a file in <out>.  If the node is lost and another nod
 before <out> was copied to S3, the new node starts with an empty <out>, sees no marker and writes
 the plan again (up to twice the units).  Run it under supervision, with the caps.
 
+The client is built with `total_sends=1` (botocore `total_max_attempts: 1`), so one attempt is exactly one send: botocore makes no hidden
+resend that could land after the first one.  (The nodes' normal client resends up to 3 times; this probe
+measures the table, not that client behaviour.)
+
 Every attempt is counted against `--max-units` and none is given back, even one the table throttled:
 the client may have sent it more than once and an earlier send may have landed.  So the cap holds.
 `total_units` (landed, reply seen) is the lower bound and `budget_used` the upper one: a throttled
@@ -464,7 +468,7 @@ def run_plan(store, run, plan, item_kb, workers, max_units, max_seconds, window,
     res['total_units'] = units                      # writes whose reply said "written"
     res['uncertain_units'] = uncertain              # writes whose reply was lost or doubled: they may have landed
     res['total_units_at_most'] = units + uncertain
-    res['budget_used'] = budget.used                # every attempt, throttled or not: the most the table can have taken
+    res['budget_used'] = budget.used                # every attempt, throttled or not; each is sent once (total_sends=1), so the most the table can have taken
     res['total_seconds'] = round(clock() - t0, 1)
     c = getattr(store, 'counters', {}) or {}
     res['store_counters'] = {k: c[k] for k in sorted(c)}
@@ -592,7 +596,8 @@ def main(argv=None):
         store = piece_store_dynamo.DynamoPieceStore(
             table=a.table, region=a.region, namespace=f'soak/{run}',
             host=os.environ.get('PISOT_NODE_NAME', ''), retries=1, backoff=0.0,
-            max_pool_connections=max(10, a.threads + 2))
+            max_pool_connections=max(10, a.threads + 2),
+            total_sends=1)              # one attempt is one send: no hidden resend that could land twice
     except ImportError as exc:
         print(f'error: botocore (the in-process DynamoDB client) cannot be imported: {exc}', file=sys.stderr)
         return 2
@@ -621,6 +626,7 @@ def main(argv=None):
             print(f'error: the soak stopped: {exc!r}', file=sys.stderr)
             res = partial_result(marker, read_rows(prog), f'the soak stopped with an error: {exc!r}')
             res['error'] = repr(exc)
+            res['budget_used'] = budget.used            # known here, unlike after a restart
         res['node'] = os.environ.get('PISOT_NODE_NAME', '')
         res['clock'] = clock_info()
         res['table'] = store.table

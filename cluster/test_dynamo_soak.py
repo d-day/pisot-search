@@ -422,6 +422,7 @@ class Main(unittest.TestCase):
         f = fake or UnitTable(rate=10 ** 6, burst=10 ** 6)
 
         def make(**kw):
+            self.seen_kw = dict(kw)
             for k in ('table', 'region', 'client', 'retries', 'backoff'):
                 kw.pop(k, None)
             return real(client=f, backoff=0, **kw)
@@ -431,6 +432,12 @@ class Main(unittest.TestCase):
                 redirect_stdout(out), mock.patch('sys.stderr', err):
             code = ds.main(args)
         return code, out.getvalue(), err.getvalue(), f
+
+    def test_the_soak_makes_one_send_per_attempt(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.run_main([d, '4', '--go', '--plan', 'burst:2', '--item-kb', '1'])
+        self.assertEqual(self.seen_kw['total_sends'], 1)           # botocore must not resend: a resend may land twice
+        self.assertEqual(self.seen_kw['retries'], 1)
 
     def test_without_go_nothing_is_written(self):
         with tempfile.TemporaryDirectory() as d, mock.patch('dynamo_soak.run_plan', side_effect=AssertionError('wrote')):
@@ -541,6 +548,7 @@ class Main(unittest.TestCase):
     def test_a_crash_inside_the_run_still_writes_a_result_and_exits_0(self):
         def boom(store, run, plan, item_kb, workers, mu, ms, window, progress=None, budget=None):
             progress({'units': 7, 'secs': 1.0, 't': 0})
+            budget.reserve(5)                                       # an attempt that was sent before the crash
             raise RuntimeError('kaput')
         with tempfile.TemporaryDirectory() as d, mock.patch('dynamo_soak.run_plan', side_effect=boom):
             code, out, err, f = self.run_main([d, '4', '--go', '--plan', 'burst:3'])
@@ -550,6 +558,7 @@ class Main(unittest.TestCase):
             self.assertTrue(res['partial'])
             self.assertIn('kaput', res['error'])
             self.assertEqual(res['total_units'], 7)                 # what the progress file held
+            self.assertEqual(res['budget_used'], 5)                 # the upper bound is known in this process, so it is kept
             self.assertFalse(res['ok'])
 
     def test_the_marker_is_written_before_the_first_write(self):
