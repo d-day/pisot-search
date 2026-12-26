@@ -1384,6 +1384,7 @@ let costLedger = null;  // status_cost.json, fetched in pollFull
 let billedData = null;  // status_billed.json, fetched in pollFull
 let billedNow = null;   // billedSummary(billedData), for the provider cards
 function setBilledData(doc) { billedData = doc || null; billedNow = billedSummary(billedData); }
+function setCostLedger(doc) { costLedger = doc || null; }
 function feedHourlyUsd(d) {
   if (!d) return 0;
   if (d.hourly_usd > 0) return d.hourly_usd;
@@ -3566,6 +3567,29 @@ function orchFrozenCell(name) {
 // really billed is the Total Billed Cost card, per cloud.
 const SPENT_TIP = 'Estimated, not billed: the node\'s hours on times its hourly rate, as of its last published feed. ' +
   'What each cloud actually billed is in the Total Billed Cost card, by cloud (the totals we pull are per cloud, not per node).';
+// A row's money figure, in order of how much it is worth: (1) what the cloud billed, when the cloud has only this one
+// machine; (2) the cloud's real bill shared out to its machines by each day's modelled machine time, marked (est.) because
+// the share is a guess though the total is real; (3) the node's own modelled total, also (est.). 1 and 2 come from the
+// cost report (cost.py report --billed-uri, status_cost.json `billed_by_node`).
+const CLOUD_NAME = { aws: 'AWS', gcp: 'Google', oci: 'Oracle' };
+function orchSpentSpan(n) {
+  if (n.free) return '<span title="Oracle Always Free: no charge, so nothing is counted">free</span>';
+  const b = costLedger && costLedger.billed_by_node, got = b && b.nodes && b.nodes[n.name];
+  if (got && Number.isFinite(got.usd)) {
+    const cloud = CLOUD_NAME[got.cloud] || got.cloud, thru = b.through && b.through[got.cloud];
+    const when = `${b.since ? ` from ${b.since}` : ''}${thru ? ` through ${thru}` : ''}`;
+    const lost = b.unattributed && b.unattributed[got.cloud];
+    const days = `${got.days} day${got.days === 1 ? '' : 's'}`;
+    const tip = got.basis === 'billed'
+      ? `Billed by ${cloud}${when}, before credits: the whole ${cloud} bill, because this is the only machine there. Bills run up to two days behind.`
+      : `Estimated from the real ${cloud} bill, for the ${days} with machine time recorded${thru ? ` (up to ${thru})` : ''}: each day's bill shared out by each machine's modelled time that day, so the machines add up to the bill.` +
+        (lost ? ` $${Number(lost).toFixed(2)} of the ${cloud} bill fell on days with no machine time recorded, before the ledger started, and is in no row.` : '') +
+        ' Bills run up to two days behind.';
+    return `<span title="${orchEsc(tip)}">$${got.usd.toFixed(2)}${got.basis === 'billed' ? '' : ' (est.)'}</span>`;
+  }
+  return n.spend_usd != null && Number(n.spend_usd) > 0
+    ? `<span title="${orchEsc(SPENT_TIP)}">$${Number(n.spend_usd).toFixed(2)} (est.)</span>` : '';
+}
 // How full the node's disk is, as the node itself measured it (watch_status.py, GB of 2^30 bytes). Only a live
 // feed has it: a stopped node's last reading is old, so it shows nothing. It turns amber at 85% full.
 function orchDiskSpan(d) {
@@ -3603,8 +3627,7 @@ function orchNodeRow(n, d) {
       : n.task ? `<span class="orch-task">${orchEsc(n.task)}</span>`
       : um && !(d.active_nodes > 0) ? `<span class="orch-hold">unmanaged · ${orchEsc(coresText(um))}</span>` : '<span>idle</span>';
   } else if (d) slotCpu = `<span title="The node's feed stopped updating">feed ${orchEsc(fmtDur(Math.round(feedAgeSec(d) || 0)))} old</span>`;
-  const spent = n.free ? '<span title="Oracle Always Free: no charge, so nothing is counted">free</span>' : n.spend_usd != null && Number(n.spend_usd) > 0
-    ? `<span title="${orchEsc(SPENT_TIP)}">$${Number(n.spend_usd).toFixed(2)} (est.)</span>` : '';
+  const spent = orchSpentSpan(n);
   // Always these cells, in this order (the facts are three, so a row has nine; the CSS grid gives each its column).
   return `<div class="orch-node-row">` +
     `<span class="orch-name">${orchEsc(n.name)}</span>` +

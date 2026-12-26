@@ -33,7 +33,7 @@ rc=$?
 if [ -n "${COST_PUBLISH_URI:-}" ] && [ -n "${COST_LEDGER_URI:-}" ]; then
   case " $* " in
     *" --dry-run "*) ;;
-    *) python3 "$HERE/../cost.py" report --uri "$COST_LEDGER_URI" --json --publish "$COST_PUBLISH_URI" >/dev/null \
+    *) python3 "$HERE/../cost.py" report --uri "$COST_LEDGER_URI" --json --publish "$COST_PUBLISH_URI" --billed-uri "$BILLED_PUBLISH_URI" >/dev/null \
          || { echo "billed_sync: could not publish the cost summary to $COST_PUBLISH_URI" >&2; rc=1; } ;;
   esac
 fi

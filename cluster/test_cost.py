@@ -708,6 +708,7 @@ class BilledSyncScriptTest(unittest.TestCase):
         self.assertEqual([c.split()[0] for c in calls], ['sync', 'report'])
         self.assertIn('--uri s3://b/cost', calls[1])
         self.assertIn('--publish s3://b/status_cost.json', calls[1])
+        self.assertIn('--billed-uri s3://b/status_billed.json', calls[1])     # so the report can share the bill out to nodes
 
     def test_dry_run_writes_nothing(self):
         rc, calls, _ = self.run_script(self.BOTH, args=('--dry-run',))
@@ -729,6 +730,57 @@ class CompareTest(unittest.TestCase):
                 json.dump({'cum_usd': v}, f)
         led, old = cost.compare(os.path.join(d, 'l.jsonl'), os.path.join(d, 'end.json'), os.path.join(d, 'start.json'))
         self.assertEqual((led, old), (0.15, 0.15))
+
+
+class AttributeBilledTest(unittest.TestCase):
+    """What each node cost, from what its cloud billed (cost.attribute_billed)."""
+    D1, D2 = '2026-12-20', '2026-12-21'
+
+    def rec(self, node, day, usd):
+        return {'ts': cost.day_start(day) + 3600, 'secs': 3600, 'node': node, 'kind': 'proof', 'id': '', 'rate': usd,
+                'usd': usd}
+
+    def clouds(self):
+        days = lambda *rows: {'days': [{'date': d, 'usd': u, 'final': True} for d, u in rows]}  # noqa: E731
+        return {'aws': days((self.D1, 10.0), (self.D2, 6.0)), 'gcp': days((self.D1, 4.0), (self.D2, 5.0)),
+                'oci': days((self.D1, 1.0))}
+
+    CLOUD = {'a1': 'aws', 'a2': 'aws', 'g1': 'gcp', 'o1': 'oci', 'o2': 'oci', 'pc': 'local'}
+
+    def test_a_cloud_with_one_node_gives_it_the_whole_bill(self):
+        out = cost.attribute_billed([], self.clouds(), self.CLOUD)       # no ledger needed
+        self.assertEqual(out['nodes']['g1'], {'usd': 9.0, 'basis': 'billed', 'days': 2, 'cloud': 'gcp'})
+
+    def test_a_shared_cloud_splits_each_day_by_modelled_time_and_adds_up(self):
+        recs = [self.rec('a1', self.D1, 3.0), self.rec('a2', self.D1, 1.0),       # day 1: 75% / 25%
+                self.rec('a1', self.D2, 1.0), self.rec('a2', self.D2, 1.0)]       # day 2: 50% / 50%
+        out = cost.attribute_billed(recs, self.clouds(), self.CLOUD)
+        self.assertEqual(out['nodes']['a1']['basis'], 'est.')
+        self.assertAlmostEqual(out['nodes']['a1']['usd'], 10 * .75 + 6 * .5, places=4)
+        self.assertAlmostEqual(out['nodes']['a2']['usd'], 10 * .25 + 6 * .5, places=4)
+        self.assertAlmostEqual(out['nodes']['a1']['usd'] + out['nodes']['a2']['usd'], 16.0, places=4)
+        self.assertEqual(out['unattributed'], {'oci': 1.0})             # oracle had no ledger time: said, not spread
+
+    def test_a_billed_day_with_no_ledger_time_is_not_spread(self):
+        recs = [self.rec('a1', self.D1, 2.0)]                           # day 2 has no records at all
+        out = cost.attribute_billed(recs, self.clouds(), self.CLOUD)
+        self.assertAlmostEqual(out['nodes']['a1']['usd'], 10.0, places=4)
+        self.assertEqual(out['unattributed']['aws'], 6.0)
+        self.assertNotIn('a2', out['nodes'])
+
+    def test_unknown_and_local_nodes_and_unbilled_clouds_are_ignored(self):
+        recs = [self.rec('pc', self.D1, 5.0), self.rec('mystery', self.D1, 5.0)]
+        out = cost.attribute_billed(recs, {'aws': {'days': []}}, self.CLOUD)
+        self.assertEqual(out, {'nodes': {}, 'unattributed': {}, 'through': {}})
+
+    def test_through_names_the_last_billed_day(self):
+        self.assertEqual(cost.attribute_billed([], self.clouds(), self.CLOUD)['through']['gcp'], self.D2)
+
+    def test_the_fleet_file_maps_every_node_to_a_cloud(self):
+        m = cost.fleet_clouds()
+        self.assertEqual(m.get('gcs-cent1'), 'gcp')
+        self.assertEqual(m.get('aws-east1'), 'aws')
+        self.assertEqual(cost.fleet_clouds('/no/such/file.json'), {})
 
 
 if __name__ == '__main__':

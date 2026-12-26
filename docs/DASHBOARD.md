@@ -107,9 +107,11 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
   A stale or offline dot stays still. `analysis/test_dashboard_beats.py` checks it.
 * **Nodes:** opens a list under the header with one row per node the orchestrator lists.
   * **Cells:** provider, state, spend, why it is parked and its frozen disks.
-  * **Spend:** shown as `$x (est.)`.\
-    The billed totals we pull are per cloud and day, not per node, so it is the node's modelled total (hours on x its hourly rate), frozen at its feed's last publish.\
-    What each cloud actually billed is the Total Billed Cost card, by cloud.
+  * **Spend:** the best figure there is, in this order.\
+    A cloud with one machine (Google) gives it the whole bill, shown as `$x` with no mark.\
+    Another cloud's real bill is shared out by each day's modelled machine time and shown as `$x (est.)`; the machines add up to the bill.
+  * **Spend, last resort:** the node's own modelled total (hours on x its hourly rate), frozen at its feed's last publish, also `$x (est.)`.\
+    The first two come from `billed_by_node` in `status_cost.json`; the tooltip says which days they cover and how much fell outside them.
   * **With a feed:** a node that has its own feed also shows its CPU, cost per hour and current task.
   * **Parked reason:** short (`stop.sh`, `self: budget cap`); hover it for the marker's full text.
   * **Frozen disks:** the last cell, described in "Frozen disks in the Nodes list" below.
