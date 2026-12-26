@@ -196,6 +196,14 @@ All new orchestrator publishers and leasing stay **off by default** until Drew a
 
 ### Cloudflare relay budget for live node and job status
 
+| Path | Speed | Payload |
+|---|---|---|
+| Cloudflare WebSocket | 1 s (existing) | Live node pulse, tasks, `cpu_pct` |
+| S3 `status_orchestrator.json` | 30 s (unchanged) | Orchestrator bar, CPU |
+| S3 `status_fleet.json` | 30 s (~`$0.014/day`) | Fleet state, `cpu_pct`, `availability`, disk |
+| S3 `status_jobs.json` | 120 s (~`$0.004/day`) | Job summary (`on`, `stopped`, 20 `done`) |
+| Cloud CLI checks | 120 s (unchanged) | Same `aws`/`oci`/`gcloud` polling rate |
+
 - **Fits easily on the free tier:** Cloudflare Workers Free gives `100,000` requests/day, `13,000` GB-s/day Durable Object duration, and free bandwidth. One object awake all day already uses `~10,800` GB-s (`83%`).
 - **Incoming WebSocket messages count 20:1:** riding the existing single Durable Object WebSocket with compact node/job status + `cpu_pct` every `30 s` adds only `~144` requests/day (`0.14%`). Even every `1 s` is `~4,320` requests/day (`4.3%`). Outgoing viewer messages are free.
 - **Avoid:** a second Durable Object (pushes duration past `13,000` GB-s/day) and per-item HTTP POSTs (counted `1:1`).
