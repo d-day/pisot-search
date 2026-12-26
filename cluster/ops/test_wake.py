@@ -32,6 +32,13 @@ class Judge(unittest.TestCase):
     def test_the_cluster_file_must_say_auto(self):
         self.assertEqual(verdict(node('a', wake='')), 'skip')
 
+    def test_the_orchestrators_machine_is_never_woken(self):
+        # the real docs/fleet.json: oci-free-micro has takes_jobs: false, even with WAKE=auto and a good report
+        self.assertEqual(verdict(node('oci-free-micro')), 'skip')
+        self.assertIn('takes no jobs', wake.judge(node('x', node='oci-free-micro'), JOB)[1])
+        self.assertEqual(verdict(node('oci-free-micro'), dict(JOB, nodes=['oci-free-micro'])), 'skip')
+        self.assertEqual(wake.nodes_that_take_no_jobs('/no/such/file.json'), set())     # cannot look: does not block
+
     def test_this_pcs_own_node_is_never_woken(self):
         self.assertEqual(verdict(node('a', provider='local')), 'skip')
 

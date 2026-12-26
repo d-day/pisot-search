@@ -202,6 +202,9 @@ def preflight_program(want, repo=REPO, say=print):
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
+nodes_that_take_no_jobs = wake.nodes_that_take_no_jobs      # one list, read by start here and by wake
+
+
 def commit_has(repo, code, path):
     """True or False: the commit has this file.  None: this clone does not have the commit, so it cannot be told."""
     def git(*args):
@@ -234,6 +237,10 @@ def check_files_in_commit(job, repo=None):
 
 def start(store, a, now):
     want = wanted(a)
+    bad = sorted(set(want.get('nodes') or ()) & nodes_that_take_no_jobs())
+    if bad:
+        sys.exit(f'error: --node {", ".join(bad)}: that machine runs the orchestrator and takes no jobs '
+                 '(`takes_jobs` is false in docs/fleet.json). Nothing was added.')
     dry = a.dry_run and not a.wake      # nothing is written; with --wake the job is, and only the start is dry
     if a.wake and want.get('watch'):
         sys.exit('error: --wake with --watch-unit: a node that is off runs no program to watch. Nothing was added.')

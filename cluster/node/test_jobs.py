@@ -589,6 +589,18 @@ class Nodes(unittest.TestCase):
         self.assertNotIn('n1 mine started', self.events())
         self.assertRegex(self.ok('list'), r'both .* on n1(, n2)?')
 
+    def test_a_node_that_takes_no_jobs_is_refused_before_the_job_is_added(self):
+        p = self.job('start', 'micro-1', '--t', '9', '--node', 'oci-free-micro')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn('oci-free-micro', p.stderr)
+        self.assertIn('takes no jobs', p.stderr)
+        self.assertIn('Nothing was added', p.stderr)
+        self.assertNotIn('micro-1', self.ok('list'))
+        p = self.job('start', 'micro-2', '--t', '9', '--node', 'aws-east1', '--node', 'oci-free-micro')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)             # one bad name among good ones
+        self.assertEqual(cli.nodes_that_take_no_jobs('/no/such/file.json'), set())   # cannot look: does not block
+        self.assertIn('oci-free-micro', cli.nodes_that_take_no_jobs())
+
     def test_node_stopped_at_its_budget_cap_takes_no_more_jobs(self):
         self.ok('start', 'a', '--t', '9')
         self.ok('start', 'b', '--t', '9')
