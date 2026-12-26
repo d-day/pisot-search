@@ -401,6 +401,21 @@ class RunParallel(unittest.TestCase):
         self.assertEqual(names[:2], ['test_slow.py', 'test_s1.py'])
         self.assertNotIn('test_skip.py', names)
 
+    def test_priority_ignores_the_directory_name(self):
+        # mkdtemp() picks a random name; one that contains a priority word ("s1") once made
+        # every command match it and broke the order about 1 run in 200.
+        import run_parallel
+        d = os.path.join(tempfile.mkdtemp(), 'tmps1dir')
+        os.mkdir(d)
+        for name in ('test_a.py', 'test_b.py', 'test_slow.py'):
+            with open(os.path.join(d, name), 'w') as f:
+                f.write('')
+        ap = type('A', (), dict(discover_dir=d, skip=[], script_dir=d,
+                                scripts=['s1'], priority=['test_slow.py', 's1'],
+                                python=sys.executable, stdin=False, shard=None, shard_unittest=[]))()
+        names = [os.path.basename(lbl) for lbl, _ in run_parallel.build_commands(ap)]
+        self.assertEqual(names[:2], ['test_slow.py', 'test_s1.py'])
+
     def test_sharding_partitions_all_commands_without_overlap(self):
         import run_parallel
         d = tempfile.mkdtemp()
