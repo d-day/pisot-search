@@ -60,6 +60,8 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
 * **`--certs`, `--recheck` and `--watch-unit`** check certificates or watch a running program (see "Certificates and watches").
 * **`--budget 2`** stops a node's work on the job once that node has spent 2 dollars on it (see "Budget of a job").
 * **`--workers 16`** uses 16 cores in place of the node's own number, in test jobs only.
+* **`--dry-run`** checks the job and says what would happen, and writes nothing.\
+  With `--wake` the job is still written, and only the start of nodes is a dry run.
 * **`--set PISOT_TEST_...=value`** passes a test setting (see "Test settings").
 * **`--copy-results`** makes each node send its run folder to S3 (see "Follow a job and read its results").
 * **`--program` with `--code`** makes a program job: a program from a commit, no search (see "Program jobs").

@@ -1586,6 +1586,95 @@ class LocalDataAffinity(unittest.TestCase):
         self.assertIn('same node as build-1', text)
 
 
+    def test_dry_run_checks_the_job_and_writes_nothing(self):
+        class MemStore:
+            def __init__(self):
+                self.specs = {'old-1': J.check(job('old-1'))}
+                self.writes = []
+
+            def get(self, jid):
+                return self.specs.get(jid)
+
+            def jobs(self):
+                return dict(self.specs), {}
+
+            def add(self, j):
+                self.writes.append(('add', j['id']))
+                self.specs[j['id']] = j
+                return True
+
+            def change(self, jid, edit):
+                self.writes.append(('change', jid))
+                self.specs[jid] = edit(self.specs[jid])
+                return self.specs[jid]
+
+            def nodes(self):
+                return {}
+
+        about = ['--what', 'A short search of one line is run again to see the dry run print.',
+                 '--learn', 'Whether a dry run says what would happen and leaves the list alone.',
+                 '--series', 'This test stands alone and has no follow-up.']
+
+        def run(st, *args):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                cli.start(st, cli.parser().parse_args(['start', *args]), 9100)
+            return buf.getvalue()
+
+        st = MemStore()
+        text = run(st, 'new-1', '--t', '9', '--dry-run', *about)
+        self.assertIn('new-1: dry run, nothing written; it would be added as a test job', text)
+        self.assertEqual((st.writes, 'new-1' in st.specs), ([], False))
+        run(st, 'new-1', '--t', '9', *about)                                  # the same without it adds
+        self.assertEqual(st.writes, [('add', 'new-1')])
+        st = MemStore()
+        text = run(st, 'old-1', '--priority', '5', '--dry-run')
+        self.assertIn('old-1: dry run, nothing written; it would be on, priority 5', text)
+        self.assertEqual((st.writes, st.specs['old-1']['priority']), ([], 0))
+        run(st, 'old-1', '--priority', '5')                                   # the same without it changes
+        self.assertEqual((st.writes, st.specs['old-1']['priority']), ([('change', 'old-1')], 5))
+
+    def test_dry_run_still_refuses_what_a_real_start_refuses(self):
+        class MemStore:
+            specs = {'old-1': J.check(job('old-1'))}
+            def get(self, jid): return self.specs.get(jid)
+            def jobs(self): return dict(self.specs), {}
+            def add(self, j): raise AssertionError('written')
+            def change(self, jid, edit): raise AssertionError('written')
+            def nodes(self): return {}
+
+        def start(*args):
+            a = cli.parser().parse_args(['start', *args, '--dry-run'])
+            with contextlib.redirect_stdout(io.StringIO()):
+                cli.start(MemStore(), a, 9100)
+
+        with self.assertRaises(SystemExit) as cm:
+            start('old-1', '--t', '12')                                       # other settings than the job has
+        self.assertIn('exists with other settings', str(cm.exception))
+        with self.assertRaises(SystemExit) as cm:
+            start('new-1')                                                    # nothing says what to run
+        self.assertIn('no job new-1 yet', str(cm.exception))
+        with self.assertRaises(Exception):
+            start('new-1', '--t', '9')                                        # a new test with no description
+
+    def test_dry_run_with_wake_still_writes_the_job(self):
+        added = []
+
+        class MemStore:
+            def get(self, jid): return None
+            def jobs(self): return {}, {}
+            def add(self, j): added.append(j['id']); return True
+            def nodes(self): return {}
+
+        about = ['--what', 'A short search of one line is run again to see the dry run print.',
+                 '--learn', 'Whether a dry run says what would happen and leaves the list alone.',
+                 '--series', 'This test stands alone and has no follow-up.']
+        a = cli.parser().parse_args(['start', 'new-1', '--t', '9', '--wake', '1', '--dry-run', *about])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.start(MemStore(), a, 9100)
+        self.assertEqual(added, ['new-1'])          # wake needs the job in the list: only the start is dry
+
+
 class JobStoreReads(unittest.TestCase):
     def test_readonly_methods_skip_etag_head_while_change_keeps_it(self):
         calls = []
