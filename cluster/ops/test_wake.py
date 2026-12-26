@@ -447,5 +447,86 @@ class Fleet(unittest.TestCase):
         self.assertIn('65/100G', text)
 
 
+class FleetFromOrchestrator(unittest.TestCase):
+    FEED = {'updated_ts': 1000, 'nodes': [
+        {'name': 'aws-e2', 'mode': 'watch', 'provider': 'aws', 'state': 'stopped', 'spend_usd': 18.371,
+         'hold': 'powered itself off: out of work'},
+        {'name': 'oci-x', 'mode': 'watch', 'provider': 'oci', 'state': 'running', 'spend_usd': 0.2, 'hold': None}]}
+
+    def rows(self, **kw):
+        import tempfile
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, 'fleet.json')
+        with open(p, 'w') as f:
+            json.dump({'nodes': [{'name': 'aws-e2', 'vcpus': 32, 'hourly_usd': 0.5}]}, f)
+        args = dict(read=lambda u: ('ok', json.dumps(self.FEED).encode()), fleet_path=p, now=1025)
+        args.update(kw)
+        return wake.orchestrator_fleet('s3://b/status_orchestrator.json', reports={'aws-e2': {'job': 'j1', 'disk_free_gb': 40, 'disk_total_gb': 50}}, **args)
+
+    def test_rows_carry_state_spend_cores_and_reports(self):
+        rows = {r['node']: r for r in self.rows()}
+        self.assertEqual(rows['aws-e2']['state'], 'stopped')
+        self.assertEqual(rows['aws-e2']['workers'], 32)
+        self.assertEqual(rows['aws-e2']['hourly_usd'], 0.5)
+        self.assertEqual(rows['aws-e2']['spent_usd'], 18.37)
+        self.assertEqual(rows['aws-e2']['job'], 'j1')
+        self.assertEqual(rows['aws-e2']['feed_age_sec'], 25)
+        self.assertIsNone(rows['oci-x']['workers'])
+
+    def test_format_says_where_the_state_came_from(self):
+        text = wake.format_fleet(self.rows())
+        self.assertIn("orchestrator's feed, 25 s old", text)
+        self.assertIn('$18.37 used', text)
+        self.assertIn('aws-e2: powered itself off: out of work', text)
+
+    def test_unreadable_feed_or_no_address_gives_no_rows(self):
+        self.assertEqual(self.rows(read=lambda u: ('error', 'denied')), [])
+        self.assertEqual(self.rows(read=lambda u: ('ok', b'not json')), [])
+        self.assertEqual(wake.orchestrator_fleet('', read=lambda u: self.fail('read with no address')), [])
+
+    def test_status_address_comes_from_the_job_list_bucket(self):
+        self.assertEqual(wake.orchestrator_status_uri('s3://bkt/queue/jobs', environ={}), 's3://bkt/status_orchestrator.json')
+        self.assertEqual(wake.orchestrator_status_uri('s3://bkt/queue/jobs', environ={'ORCH_STATUS_S3_URI': 's3://o/s.json'}), 's3://o/s.json')
+        self.assertEqual(wake.orchestrator_status_uri('/tmp/jobs', environ={}), '')
+
+
+class ClustersDir(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.t = tempfile.mkdtemp()
+
+    def mk(self, *parts, files=()):
+        d = os.path.join(self.t, *parts)
+        os.makedirs(d)
+        for f in files:
+            open(os.path.join(d, f), 'w').close()
+        return d
+
+    def test_checkout_without_real_files_falls_back_to_the_ops_clone(self):
+        ops = self.mk('repo', 'clusters', files=['a.env.example'])
+        clone = self.mk('home', 'pisot-ops-main', 'cluster', 'ops', 'clusters', files=['a.env', 'a.env.bak-1'])
+        self.assertEqual(wake.W.clusters_dir(home=os.path.join(self.t, 'home'), ops_dir=os.path.dirname(ops), environ={}), clone)
+
+    def test_the_checkouts_own_files_win_when_present(self):
+        ops = self.mk('repo', 'clusters', files=['a.env'])
+        self.mk('home', 'pisot-ops-main', 'cluster', 'ops', 'clusters', files=['b.env'])
+        self.assertEqual(wake.W.clusters_dir(home=os.path.join(self.t, 'home'), ops_dir=os.path.dirname(ops), environ={}), ops)
+
+    def test_env_var_and_config_file_come_before_the_clone(self):
+        ops = self.mk('repo', 'clusters', files=['a.env.example'])
+        mine = self.mk('mine', files=['m.env'])
+        self.mk('home', 'pisot-ops-main', 'cluster', 'ops', 'clusters', files=['b.env'])
+        home = os.path.join(self.t, 'home')
+        self.assertEqual(wake.W.clusters_dir(home=home, ops_dir=os.path.dirname(ops), environ={'PISOT_CLUSTERS_DIR': mine}), mine)
+        os.makedirs(os.path.join(home, '.config', 'pisot'))
+        with open(os.path.join(home, '.config', 'pisot', 'clusters_dir'), 'w') as f:
+            f.write(mine + '\n')
+        self.assertEqual(wake.W.clusters_dir(home=home, ops_dir=os.path.dirname(ops), environ={}), mine)
+
+    def test_nothing_anywhere_returns_the_checkouts_folder(self):
+        ops = self.mk('repo', 'clusters')
+        self.assertEqual(wake.W.clusters_dir(home=os.path.join(self.t, 'nohome'), ops_dir=os.path.dirname(ops), environ={}), ops)
+
+
 if __name__ == '__main__':
     unittest.main()

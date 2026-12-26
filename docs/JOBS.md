@@ -25,6 +25,12 @@ python3 cluster/ops/job.py stop bench-1                  # its place is saved
 python3 cluster/ops/job.py start bench-1                 # goes on from there
 ```
 
+* **`fleet` finds its nodes in this order:**
+  * the real cluster files: `PISOT_CLUSTERS_DIR`, then `cluster/ops/clusters/` beside the checkout, then the path in
+    `~/.config/pisot/clusters_dir`, then the WSL ops clone `~/pisot-ops-main` (live cloud state, cores, price, budget);
+  * the orchestrator's `status_orchestrator.json` in the job list's bucket (`ORCH_STATUS_S3_URI` overrides),
+    when there are no cluster files, as on the Windows checkout; it shows state, spend and why a node is parked,
+    with cores and `$/hr` from `docs/fleet.json`, and no budgets or PC node.
 * **A job is a test unless you say `--proof`.**\
   A proof job also has to name its queue.
 * **Starting a job starts no machine,** unless you add `--wake N` (see "Wake nodes").\
