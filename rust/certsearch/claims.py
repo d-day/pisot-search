@@ -26,7 +26,8 @@ that any branch is closed.  This program does the rest, in this order (each step
   merge     one flat folder per t, DATA/flat/t<T>/, of symbolic links (hard links where links cannot be made; never
             copies) to every root_/fb_/l2_ result and certificate file of every source.  Two files of one name with
             different content stop the run, unless --first-wins: then the first source that holds a result file or its
-            certificate file owns that name and later copies are left out (listed in the report).  Files of other names
+            certificate file owns that name and later copies are left out (listed in the report; their certificates are
+            checked on their own, without claims, and a failed one fails the run).  Files of other names
             (claims, tables, logs) are not taken.
   clean     clean_partial.py on each flat folder (removes the links of cut-off certificate files, never their targets),
             then every certificate file must end with a full line.
@@ -409,6 +410,36 @@ def merge(folders, flat_root, ts, first_wins=False):
     return out, stats
 
 
+def left_out_folders(overridden, root):
+    """{source: {t: folder}}: links to the files --first-wins left out, one folder per source and t (two sources may leave out
+    files of one name)."""
+    shutil.rmtree(root, ignore_errors=True)
+    out = {}
+    for o in overridden:
+        t = int(FILE_RE.match(o['file']).group(2))
+        d = os.path.join(root, o['left_out'], 't%d' % t)
+        os.makedirs(d, exist_ok=True)
+        link(o['path'], os.path.join(d, o['file']))
+        out.setdefault(o['left_out'], {})[t] = d
+    return out
+
+
+def check_left_out(folders, binpath, pin, workers):
+    """The certificates of the files --first-wins left out, through the same checker (certificates only, no claim).  Returns
+    ({source: dict(certificates, failed)}, problems).  A folder with no certificate file is not run."""
+    done, problems = {}, []
+    for source, per_t in sorted(folders.items()):
+        for t, d in sorted(per_t.items()):
+            if not any(n.endswith(('.jsonl', '.jsonl.gz')) for n in os.listdir(d)):
+                continue
+            facts, probs, _root, _l2 = check_rust(d, binpath, pin, workers, need_claims=False)
+            got = done.setdefault(source, dict(certificates=0, failed=0))
+            got['certificates'] += int(facts.get('certificates') or 0)
+            got['failed'] += int(facts.get('failed') or 0)
+            problems += ['left-out copies of source %s, t=%d: %s' % (source, t, p) for p in probs]
+    return done, problems
+
+
 # ---------------------------------------------------------------- clean
 
 def clean(folder):
@@ -738,8 +769,9 @@ def parse_tables(text):
     return root, l2
 
 
-def check_rust(folder, binpath, pin, workers):
-    """certcheck-fast in mode both on one flat folder.  Returns (facts, problems, root table, level-2 table)."""
+def check_rust(folder, binpath, pin, workers, need_claims=True):
+    """certcheck-fast in mode both on one flat folder.  Returns (facts, problems, root table, level-2 table).  With
+    need_claims=False the folder holds certificates only (the copies --first-wins left out): no claim is expected."""
     now = fin.sha256(binpath) if os.path.isfile(binpath) else None
     if now != pin:
         return {}, ['%s was replaced since this run pinned it (sha256 %s, pinned %s): not run' % (binpath, now, pin)], {}, []
@@ -774,7 +806,7 @@ def check_rust(folder, binpath, pin, workers):
         problems.append('%d certificates checked, but the result files imply at least %d' % (facts['certificates'], expect))
     elif 'certificates' in facts and facts['certificates'] > expect:
         problems.append('%d certificates checked, but the files hold %d certificate lines' % (facts['certificates'], expect))
-    if want_claims == 0:
+    if want_claims == 0 and need_claims:
         problems.append('no claim to check in %s' % folder)
     root, l2 = parse_tables(text)
     facts.pop('group_lines', None)
@@ -958,6 +990,10 @@ def run(a, out):
             except (OSError, ValueError) as ex:
                 report['problems'].append('FIRST SOURCE WINS left out %s of %s, and it cannot be read (%r)' % (o['file'], o['left_out'], ex))
                 continue
+            if isinstance(left, dict) and any(isinstance(x, (list, tuple)) and len(x) > 1 and str(x[1]).startswith('error')
+                                              for x in (left.get('log') or [])):
+                report['incomplete'].append('RETRY ERROR (left-out copy) %s of %s: an attempt ended in an error, which the sweep counts as undecided' % (
+                    o['file'], o['left_out']))
             if isinstance(left, dict) and left.get('err'):
                 report['problems'].append('FIRST SOURCE WINS left out %s of %s, and that copy records an error (err: %s): refused, as for any result file' % (
                     o['file'], o['left_out'], str(left['err'])[:120]))
@@ -1103,6 +1139,10 @@ def run(a, out):
         report['check'][str(t)] = dict(facts=facts, problems=problems,
                                        accepted_root={'%d %s L=%d mask=%d' % k: v for k, v in sorted(root.items())}, accepted_level2=l2)
         report['problems'] += ['t=%d: %s' % (t, p) for p in problems]
+    if stats['overridden'] and a.engine == 'rust':
+        report['left_out_check'], more = check_left_out(left_out_folders(stats['overridden'], os.path.join(data, 'flat_left')),
+                                                        check_bin, pin, max(1, a.workers))
+        report['problems'] += more
     step_line('check', not report['problems'], '; '.join('t=%s: %s certificates, %s failed, %s claims, %s uncovered' % (
         t, c['facts'].get('certificates'), c['facts'].get('failed'), c['facts'].get('claims'), c['facts'].get('uncovered'))
         for t, c in sorted(report['check'].items())) or 'nothing checked')
@@ -1131,7 +1171,14 @@ def finish(a, out, report, feed, pin, check_bin, windows_path):
         tot['failed'], a.engine))
     left_out = len((report.get('merge') or {}).get('overridden') or [])
     if left_out:
-        line += '; %d files left out by --first-wins (their certificates were not checked)' % left_out
+        lc = report.get('left_out_check')
+        if lc is None:
+            how = 'their certificates were not checked'
+        elif not lc:
+            how = 'no certificate file among them'
+        else:
+            how = 'their certificates: %d checked, %d failed' % (sum(v['certificates'] for v in lc.values()), sum(v['failed'] for v in lc.values()))
+        line += '; %d files left out by --first-wins (%s)' % (left_out, how)
     report['verdict_line'] = line
     write_json(os.path.join(out, 'claims_report.json'), report)
     write_text(os.path.join(out, 'claims_report.txt'), text_report(report))

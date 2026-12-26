@@ -710,7 +710,7 @@ INCOMPLETE means one of these:
 FAILED covers anything wrong, including an unexpected error.
 
 The verdict line says how many claims were built from how many result files, and how many were checked and uncovered.\
-When `--first-wins` left files out, the verdict line says how many; their certificates were not checked.\
+When `--first-wins` left files out, the verdict line says how many, and how many of their certificates were checked and failed.\
 `--engine python` with `--sample 0`, or with an `--only` that matches no claim, checks nothing and is INCOMPLETE.\
 It never says a window is closed.
 
@@ -720,9 +720,9 @@ Named lines in the report, to look at whatever the verdict:
 - `FIRST SOURCE WINS`: with `--first-wins`, files whose copy in a later source had other content and was left out.\
   Only the clashing names take the first source's copy; files of other names from later sources are still merged, so a claim can rest on files of both sources (the checker checks each claim against all certificates of its cell).
   The first source's copy may exclude less than the one left out.\
-  The certificates of the files left out are not checked, and the verdict line says how many files that is.\
+  The certificates of the files left out are checked too, on their own and without claims, by the same checker (`left_out_check` in the report); a failed one fails the run.\
   A left-out result file that records an `err` stops the run.\
-  An error attempt inside a left-out retry (`fb_`) file is not seen, so the order of the `--source` lines can decide whether `RETRY ERROR` shows.
+  A left-out retry (`fb_`) file with an error attempt is `RETRY ERROR (left-out copy)`, whichever source comes first.
 - `WINDOWS FROM SHARDS ONLY`: the windows were built from the shard files of the listed sources.\
   A source that is not listed does not show as `NOT FINISHED`, and a listed source without a shard file adds no window either (an S3 source with `ID:PATH` has none).\
   Its results then exclude A_1 outside the windows; those show as `RESULTS WITHOUT A CLAIM`, and the claims made stay true.\

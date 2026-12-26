@@ -32,7 +32,7 @@ POSIX = os.name == 'posix'
 S1A = os.path.expanduser('~/s1a_small')
 S1B = os.path.expanduser('~/s1b_small/1')
 STAGE1B_SHARD = os.path.join(CS, 'data', 'sweep_stage1b_1.json')
-KNOBS = ('STUB_CC_FAIL', 'STUB_CC_NOSUMMARY', 'STUB_CC_DROP', 'STUB_CC_SKIPCLAIM', 'STUB_CC_LOG', 'STUB_CC_EXIT')
+KNOBS = ('STUB_CC_FAIL', 'STUB_CC_FAIL_IN', 'STUB_CC_NOSUMMARY', 'STUB_CC_DROP', 'STUB_CC_SKIPCLAIM', 'STUB_CC_LOG', 'STUB_CC_EXIT')
 
 CERTCHECK_STUB = textwrap.dedent('''\
     #!/usr/bin/env python3
@@ -77,7 +77,7 @@ CERTCHECK_STUB = textwrap.dedent('''\
     for i, n in enumerate(names):
         recs = groups[n]
         c = len(recs) - (1 if env.get('STUB_CC_DROP') and i == 0 else 0)
-        f = 1 if env.get('STUB_CC_FAIL') and i == 0 else 0
+        f = 1 if (env.get('STUB_CC_FAIL') or (env.get('STUB_CC_FAIL_IN') and env['STUB_CC_FAIL_IN'] in d)) and i == 0 else 0
         if f:
             print('GROUP FAILED ' + n)
             print('FAIL x.jsonl:1: the bound is not negative')
@@ -926,7 +926,47 @@ class ReviewFindings(Fixture):
         put(os.path.join(fb, name), r)
         rc, text = self.go('--first-wins', sources=[a, b])
         self.assertEqual(rc, 0, text)
-        self.assertIn('1 files left out by --first-wins (their certificates were not checked)', get(os.path.join(self.out, 'claims_report.json'))['verdict_line'])
+        self.assertIn('1 files left out by --first-wins (no certificate file among them)', get(os.path.join(self.out, 'claims_report.json'))['verdict_line'])
+
+    def two_runs_of_one_cell(self, bad_error=False):
+        """Source b holds another run of the same result files: other seconds, certificate lines in another order, and with
+        bad_error a retry file that records an error attempt (a retry file a holds without one)."""
+        a, fa = self.source('a')
+        b, fb = self.source('b')
+        for c in self.classes:
+            name = 'root_t15_A0_L2_m0_c%d%d_9_12' % c
+            r = get(os.path.join(fb, name + '.res.json'))
+            r['sec'] = 7.7
+            put(os.path.join(fb, name + '.res.json'), r)
+            put(os.path.join(fb, name + '.jsonl'), ''.join(leaf(T, CASE, L, MASK, c, x, x) for x in reversed(A1S)))
+        retry = 'fb_t15_A0_L2_m0_c%d%d_12_w' % self.classes[0]
+        for folder, log in ((fa, []), (fb, [[['c5'], 'error: boom']] if bad_error else [])):
+            put(os.path.join(folder, retry + '.res.json'), dict(case=CASE, L=L, mask=MASK, cls=list(self.classes[0]), A1=12, won=None, log=log, sec=0.1))
+        return a, b
+
+    def test_a_retry_error_in_a_left_out_copy_shows_in_either_order(self):
+        a, b = self.two_runs_of_one_cell(bad_error=True)
+        for order in ([a, b], [b, a]):
+            rc, text = self.go('--first-wins', sources=order)
+            self.assertEqual(rc, 4, text)
+            self.assertIn('RETRY ERROR', text)
+
+    def test_the_certificates_of_the_files_first_wins_left_out_are_checked_too(self):
+        a, b = self.two_runs_of_one_cell()
+        rc, text = self.go('--first-wins', sources=[a, b])
+        self.assertEqual(rc, 0, text)
+        rep = get(os.path.join(self.out, 'claims_report.json'))
+        (only,) = rep['left_out_check'].values()            # one source left files out
+        self.assertEqual((only['certificates'], only['failed']), (4 * len(self.classes), 0))
+        self.assertIn('(their certificates: %d checked, 0 failed)' % (4 * len(self.classes)), rep['verdict_line'])
+        self.assertEqual(rep['totals']['certificates'], 4 * len(self.classes), 'the totals stay those of the copies the claims rest on')
+
+    def test_a_failed_certificate_in_a_left_out_copy_fails_the_run(self):
+        a, b = self.two_runs_of_one_cell()
+        os.environ['STUB_CC_FAIL_IN'] = 'flat_left'
+        rc, text = self.go('--first-wins', sources=[a, b])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('PROBLEM: left-out copies of source', text)
 
     # -- 6: .jsonl against .jsonl.gz
     def test_a_jsonl_and_a_jsonl_gz_of_one_result_in_two_sources_are_refused(self):
