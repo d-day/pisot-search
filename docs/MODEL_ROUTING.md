@@ -1,7 +1,14 @@
 # Model routing
 
-Drew keeps the main session on Sonnet to save credits.\
-Hard work goes to a subagent on a stronger model, and the main session does not switch model.
+Use a routine model for everyday work to save credits.\
+ChatGPT may use the following models in the main session or as subagents.
+
+- **`gpt-6.2-sol` can replace `Sonnet`** for routine implementation, tests, documentation, operations checks and pull request preparation.
+- **`gpt-6.3-astra` can replace `hard-opus`** for difficult debugging, design, code review and planning irreversible or fleet changes outside mathematical research.
+
+Each substitute inherits the original role's cost guard, approval limits and review requirements.\
+A qualified main agent may work directly unless independent review is required.\
+Otherwise delegate hard work without switching the main session's model.
 
 `ASTRA` is a qualified research agent for every `math-fable` assignment.\
 It can take the assignment as a subagent or do the work directly when it is the main agent.\
@@ -17,8 +24,8 @@ The subagents are in [`.claude/agents/`](../.claude/agents/).
   Then spawn it in the foreground.
 - **Give a full brief:** the subagent starts cold. Name the files, the claim or bug, what was already tried, and what to return.
 - **One subagent per question.** Send follow-ups to the same one instead of starting a fresh one.
-- **Mechanical work stays on Sonnet,** even inside a hard task: the subagent decides, Sonnet edits, tests and opens the pull request.
-- **Sonnet never certifies** a proof step or prune on its own; it relays the subagent's verdict and gaps unchanged.
+- **Mechanical work stays with the routine agent**, which edits, tests and opens the pull request.
+- **The routine agent never certifies** a proof step or prune on its own and relays the research agent's verdict and gaps unchanged.
 - **Spot-check before relaying.** Re-check at least one `verified` claim and the highest-stakes claim against the files yourself, using the evidence the subagent cited. A claim that fails goes back to the subagent. Tell Drew which claims were spot-checked and which were not.
   - **Mathematics:** the spot-check confirms that the cited evidence exists and says what the claim says. It is not a certification.
 - **Independence:** Fable wrote items 6, 9 and 10 in [`FABLE_REVIEW.md`](FABLE_REVIEW.md), so `math-fable` cannot be their independent reviewer. Use `hard-opus` or ASTRA.

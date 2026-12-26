@@ -122,7 +122,16 @@ Apply the style to new documents, and to living documents (this file, `README.md
 
 ## Model routing
 
-Drew keeps the main session on Sonnet to save credits. Hard work goes to a subagent on a stronger model; the main session does not switch model.
+Use a routine model for everyday work to save credits.\
+ChatGPT may use these substitutes directly or as subagents.
+
+- **`Sonnet` → `gpt-6.2-sol`** for routine work.
+- **`hard-opus` → `gpt-6.3-astra`** for difficult work outside mathematical research.
+- **`math-fable` → `ASTRA`** for mathematical research.
+
+Apply the same role, cost guard, approval and independent review rules to each substitute.\
+If the main agent already qualifies, it may handle the assignment directly unless independent review is required.\
+Otherwise delegate hard work without switching the main session's model.
 
 - **Where the rules live:** this section, [docs/MODEL_ROUTING.md](docs/MODEL_ROUTING.md) and the subagents in [.claude/agents/](.claude/agents/): `math-fable` (Fable), `hard-opus` (Opus) and `hard-opus-5-5` (safety-stop retries).
 - **Permission:** this section is Drew's standing permission to spawn these subagents and to name a costlier model for them.
@@ -134,11 +143,12 @@ Drew keeps the main session on Sonnet to save credits. Hard work goes to a subag
 
 This replaces the general `COST-GUARD`.
 
-**Applies when** the session model (named in the system prompt) is Opus or Fable and the task is simple (a question, lookup, explanation, small edit, or anything on the Sonnet list), or when Sonnet would spawn `hard-opus` or `math-fable` for Sonnet-list work.
+**Applies when** a simple task would use `Opus`, `Fable` or `ASTRA` in the main session or as a subagent.\
+Simple tasks include questions, lookups, explanations, small edits and anything on the `Sonnet` list.
 
 **Do first:** no tools, no partial answer. Show an `AskUserQuestion` box naming the model and task, with:
 
-1. **Cheaper subagent (recommended):** spawn a subagent with `model: "sonnet"` (`"haiku"` for a trivial lookup) and relay its answer.
+1. **Cheaper subagent (recommended):** use `gpt-6.2-sol` in ChatGPT or `sonnet` in Claude (`haiku` for a trivial Claude lookup) and relay its answer.
 2. **Stop so Drew can switch:** end the turn; Drew runs `/model` and resends. A session cannot switch itself.
 3. **Continue on this model.**
 
