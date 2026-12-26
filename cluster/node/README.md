@@ -121,10 +121,19 @@ A node can be stopped at any time without losing finished work.
 
 ## Running out of work
 
-A node with nothing left to do stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 10) before
-it powers off, so it can be used for tests.\
+A node with nothing left to do stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 5) before
+it powers off, so data can be collected from it.\
 This covers exit 0, exit 76, a crash loop, and a
 restart after the job was already done.
+
+**The commitment:** a node never powers itself off sooner than `PISOT_IDLE_GRACE_MIN` after it runs out of work, test or not.\
+Only three things end it early:
+
+* **Budget cap:** the cost guard powers off at once.
+* **`PISOT_IDLE_GRACE_MIN=0`:** the operator chose an immediate poweroff.
+* **A Spot reclaim:** the cloud takes the machine, and nothing can prevent it.
+
+`cluster/node/test_grace_commitment.py` fails if any other `poweroff` is added.
 
 * **The notice:** one ntfy message gives the poweroff time and the cost of the wait
   (minutes / 60 × `PISOT_HOURLY_USD`).

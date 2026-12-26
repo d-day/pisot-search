@@ -1162,7 +1162,7 @@ class Rules(unittest.TestCase):
             x.report()
             self.assertEqual(sent[-1]['idle_poweroff'], want, env)
         self.assertEqual(sent[-1]['grace_min'], 10)
-        self.assertEqual(sent[0]['grace_min'], 10)
+        self.assertEqual(sent[0]['grace_min'], 5)   # the default
 
     def test_order(self):
         x = self.loop(job('new', created_ts=9), job('old', created_ts=2), job('top', created_ts=10, priority=1),

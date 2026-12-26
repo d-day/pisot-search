@@ -52,7 +52,7 @@ with `stop.sh`. The certificates also stay on the node's disk under `~/t14run/t1
 ## Things that bit me
 
 - **Idle power-off.** A held node with no fleet work powers itself off after
-  `PISOT_IDLE_GRACE_MIN` (5–10 minutes on these nodes), whatever else is running on it.
+  `PISOT_IDLE_GRACE_MIN` (5 minutes by default), whatever else is running on it.
   aws-east1 went down this way 10 minutes into a leaf run. The documented switch is
   `touch /var/lib/pisot/data/stay_up` (`cluster/node/README.md`, "Running out of work");
   `setup_node.sh` sets it and `node_do.sh <cluster> unstay` removes it. **Remove it when done,

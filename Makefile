@@ -58,6 +58,7 @@ CLUSTER_TESTS = \
 	"$(PYTHON) -m unittest cluster.node.test_strays -v" \
 	"$(PYTHON) -m unittest cluster.test_work_list_s3 -v" \
 	"$(PYTHON) -m unittest cluster.node.test_notices -v" \
+	"$(PYTHON) -m unittest cluster.node.test_grace_commitment -v" \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_keepalive -v" \
 	"$(PYTHON) -m unittest cluster.test_run_about -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_disk_sizes -v" \
