@@ -390,7 +390,7 @@ A run error of the Rust engine also says what the exact judge refused.\
 The push driver (`--maxnodes`) does not read the switch: its errors have no such suffix.\
 `N` and `M` count the whole attempt, so they are a hint, not a statement about the failing cell alone: `asked 0` means the float search offered no certificate at all, and `refused M` with M equal to N means the judge turned every offered certificate down.\
 The reasons are the judge's own words with the digits cut out, at most 70 characters each.\
-The gap is the largest minimal gap of the last start program that called a cell empty; it is not written when no such program ran since.\
+The gap is the largest minimal gap of the last start program that called a cell empty; it reads `None` when no such program ran since.\
 The Python engine has no such call and writes its status as before.\
 The switch is for diagnosis only: no other suite sets it, and the fin suite drops it from the environment.
 
