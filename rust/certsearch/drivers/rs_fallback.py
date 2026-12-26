@@ -7,12 +7,18 @@ from multiprocessing import Pool
 import rsbin
 GSETS = [(), ('c5',), ('c7',), ('c5', 'c7'), ('c5', 'c7', 'c9'), ('c5', 'c7', 'c8', 'c12'),
          ('c5', 'c7', 'c11'), ('c5', 'c7', 'c14', 'c18')]
+REFUSALS = bool(os.environ.get('T14CUTS_FBREFUSALS'))    # diagnosis only: a run error's status also says how many certificates the
+                                                           # exact judge was asked about and why it refused them (compare.py sets it)
 QUICK = int(os.environ.get('T14CUTS_FBQUICK', '0'))      # quick sweep: node limit per set, sets () and (c5,c7) only;
                                                            # a survivor of the quick sweep leaves no result file, so the full pass retries it
 def attempt(T, case, L, mask, cls, A1, tmp, mx, gs):
     out, err = rsbin.call(['one', T, case, L, mask, '%d%d' % tuple(cls), A1, tmp, mx, rsbin.gl(gs)])
     if err is not None or out is None:
         return 'error %s' % (err,), (out or {}).get('solves', 0)
+    if REFUSALS and out['result'].startswith('error'):
+        st = out.get('stats') or {}
+        return '%s [judge: asked %s, refused %s; reasons %s]' % (out['result'], st.get('judged'), st.get('refused'),
+                                                                json.dumps(st.get('refusals'), sort_keys=True)), out['solves']
     return out['result'], out['solves']
 def job(a):
     T, case, L, mask, cls, A1, outdir, tried = a
