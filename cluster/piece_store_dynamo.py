@@ -142,8 +142,9 @@ def item_bytes(pk, sk, body):
 class DynamoPieceStore(PieceStore):
     def __init__(self, table=None, region=None, client=None, retries=5, backoff=0.25,
                  host=None, max_backoff=4.0, connect_timeout=3, read_timeout=5,
-                 max_pool_connections=10, namespace='', total_sends=None):
-        super().__init__(None, retries=retries, backoff=backoff, host=host or '')
+                 max_pool_connections=10, namespace='', total_sends=None, blob_store=None):
+        super().__init__(None, retries=retries, backoff=backoff, host=host or '',
+                         blob_store=blob_store)
         if namespace and not _NAMESPACE_OK.match(namespace):
             raise ValueError(f'namespace {namespace!r}: use segments of letters, digits, '
                              f'".", "_" or "-" joined by "/", e.g. test-runs/r1')

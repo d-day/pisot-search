@@ -71,6 +71,14 @@ SETTINGS = {
     'PISOT_TEST_PIECE_MIRROR': ('dynamo|0', 'search'),
     'PISOT_TEST_PIECE_MIRROR_DRAIN_SEC': ('[1-9][0-9]{0,3}', 'search'),
     'PISOT_TEST_PIECE_MIRROR_WRITERS': ('[1-9]|1[0-6]', 'search'),
+    # The piece queue (muse-resume/pipeline/piece_worker.py, cluster/piece_queue_dynamo.py). The worker
+    # refuses it outside a shared test run and checks the ranges before anything starts.
+    'PISOT_TEST_PIECE_QUEUE': ('dynamo|0', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_LEASE_SEC': ('[6-9][0-9]|[1-9][0-9]{2,3}', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_SPILL_BYTES': ('[0-9]{1,6}', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_SHARE_SEC': ('[0-9]{1,3}(\\.[0-9]{1,3})?', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': ('[0-9]{1,2}', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT': ('[01]', 'search'),
     'PISOT_TEST_BB': ('python|c', 'survivors'),
     'PISOT_TEST_BB_THREADS': ('[1-9][0-9]{0,3}', 'survivors'),
     'PISOT_TEST_FIRST_HIT': ('[01]', 'survivors'),

@@ -957,7 +957,8 @@ class InlineRecords(unittest.TestCase):
             validate_out(dict(v1, v=2))
 
     def test_unknown_versions_are_refused(self):
-        for v in (3, 0, -1, '2', '1', 2.0, 1.0, True, False, None, [2]):
+        # Version 3 (data spilled to S3 behind a pointer) is now known; 4 is the first unknown.
+        for v in (4, 0, -1, '2', '1', 2.0, 1.0, True, False, None, [2]):
             self.bad('unknown record version', v=v)
         rec = json.loads(json.dumps(self.good))
         del rec['v']
@@ -966,7 +967,7 @@ class InlineRecords(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unknown record version'):
             ps.make_out('done', ROOT_A, CELL, ps.new_attempt(), ident(),
                         data=self.good['data'], split_depth=6, Q_count=3, survivors=1,
-                        version=3)
+                        version=4)
 
     def test_split_and_partial_records(self):
         # A split keeps no data: the writer makes it version 1, and a
@@ -1064,6 +1065,114 @@ class CliFallback(unittest.TestCase):
             s.list_out(CELL)
         s = self._store('exit 0')                     # empty prefix: no output
         self.assertEqual(s.list_out(CELL), {})
+
+
+def spill_ptr(cell, pid, name, raw, attempt=1, bucket='bkt', prefix='pfx', **over):
+    """The pointer work_list_s3.S3Results.upload returns for one data file of one piece."""
+    sha = hashlib.sha256(raw).hexdigest()
+    ptr = {'s3_uri': f's3://{bucket}/{prefix}/wl.cell.{cell}/{pid}.{name}/a{attempt}-{sha[:16]}',
+           'sha256': sha, 'size': len(raw), 'attempt': attempt, 'owner': 'h1',
+           'content_type': 'application/gzip'}
+    ptr.update(over)
+    return ptr
+
+
+class FakeBlobStore:
+    """Stands in for S3Results: fetch(ptr) returns the bytes it was given for that uri."""
+
+    def __init__(self):
+        self.bodies = {}
+
+    def put(self, ptr, raw):
+        self.bodies[ptr['s3_uri']] = raw
+
+    def fetch(self, ptr):
+        return self.bodies[ptr['s3_uri']]
+
+
+class SpillRecords(unittest.TestCase):
+    """Version 3 out records: a data file spilled to S3 behind a pointer.  The pointer must
+    name this piece's own data file, with exact sizes, and the record cannot be all inline."""
+
+    def setUp(self):
+        self.q = gz('Q1\nQ2\nQ3\n')
+        self.surv = gz('{"Q": "Q1"}\n')
+        self.pid = pid_of(ROOT_A)
+        self.ptr = spill_ptr(CELL, self.pid, 'q.txt.gz', self.q)
+        self.good = self.make(self.ptr)
+
+    def make(self, ptr, surv_inline=True, cell=CELL, version=3):
+        q_entry = ps.pointer_entry('q.txt.gz', self.q, ptr)
+        s_entry = (ps.inline_entry('surv.jsonl.gz', self.surv) if surv_inline else
+                   ps.pointer_entry('surv.jsonl.gz', self.surv,
+                                    spill_ptr(cell, self.pid, 'surv.jsonl.gz', self.surv)))
+        return ps.make_out('done', ROOT_A, cell, ps.new_attempt(), ident(),
+                           data=[q_entry, s_entry], split_depth=6, Q_count=3, survivors=1,
+                           nodes=10, host='h1', version=version)
+
+    def refused(self, msg, **over):
+        with self.assertRaisesRegex(ValueError, msg):
+            self.make(spill_ptr(CELL, self.pid, 'q.txt.gz', self.q, **over))
+
+    def test_a_good_spill_record_validates_and_reads_back(self):
+        validate_out(self.good)
+        bs = FakeBlobStore()
+        bs.put(self.ptr, self.q)
+        s, _ = store()
+        s.blob_store = bs
+        q = next(d for d in self.good['data'] if d['name'] == 'q.txt.gz')
+        self.assertEqual(s.get_data(CELL, q), self.q)
+
+    def test_a_record_with_no_pointer_is_version_2_not_3(self):
+        data = [ps.inline_entry('q.txt.gz', self.q), ps.inline_entry('surv.jsonl.gz', self.surv)]
+        with self.assertRaisesRegex(ValueError, 'spills at least one data file'):
+            ps.make_out('done', ROOT_A, CELL, ps.new_attempt(), ident(), data=data,
+                        split_depth=6, Q_count=3, survivors=1, version=3)
+
+    def test_version_4_is_unknown(self):
+        self.bad_rec = dict(self.good, v=4)
+        with self.assertRaisesRegex(ValueError, 'unknown record version'):
+            validate_out(self.bad_rec)
+
+    def test_pointer_to_another_cell_is_refused_at_commit(self):
+        other = spill_ptr('A_13_d0_L8', self.pid, 'q.txt.gz', self.q)
+        with self.assertRaisesRegex(ValueError, 'not this piece'):
+            self.make(other)
+
+    def test_pointer_to_another_piece_or_file_is_refused(self):
+        with self.assertRaisesRegex(ValueError, 'not this piece'):
+            self.make(spill_ptr(CELL, pid_of(KID_A1), 'q.txt.gz', self.q))
+        with self.assertRaisesRegex(ValueError, 'not this piece'):
+            self.make(spill_ptr(CELL, self.pid, 'surv.jsonl.gz', self.q))
+
+    def test_pointer_whose_key_hash_or_attempt_disagrees_is_refused(self):
+        bad_hash = dict(self.ptr, s3_uri=self.ptr['s3_uri'][:-16] + '0' * 16)
+        with self.assertRaisesRegex(ValueError, 'not this piece'):
+            self.make(bad_hash)
+        with self.assertRaisesRegex(ValueError, 'not this piece'):
+            self.make(dict(self.ptr, attempt=2))
+
+    def test_malformed_pointer_addresses_and_sizes_are_refused_at_commit(self):
+        for uri in ('s3://', 's3:///k', 'http://bkt/k', 's3://bkt/', 's3://bkt//x', 's3://bkt/a/../b'):
+            self.refused('s3_uri', s3_uri=uri)
+        self.refused('exact int', size=float(len(self.q)))
+        self.refused('exact int', size=True)
+        self.refused('exact int', size=-1)
+
+    def test_data_that_could_never_be_read_back_is_refused_before_commit(self):
+        big = gzip.compress(b'x' * (ps.MAX_UNPACKED + 1))
+        with self.assertRaises(ValueError):
+            ps.pointer_entry('q.txt.gz', big, spill_ptr(CELL, self.pid, 'q.txt.gz', big))
+
+    def test_get_data_refuses_a_pointer_into_another_cell(self):
+        bs = FakeBlobStore()
+        foreign = spill_ptr('A_13_d0_L8', self.pid, 'q.txt.gz', self.q)
+        bs.put(foreign, self.q)
+        s, _ = store()
+        s.blob_store = bs
+        entry = ps.pointer_entry('q.txt.gz', self.q, foreign)
+        with self.assertRaisesRegex(ValueError, 'not this piece'):
+            s.get_data(CELL, entry)
 
 
 if __name__ == '__main__':

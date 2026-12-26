@@ -215,6 +215,37 @@ def test_nodes_joining_a_shared_run_must_match_its_settings():
     assert 'could not' in msg
 
 
+def test_piece_queue_nodes_and_whole_cell_nodes_cannot_share_a_run():
+    w = _worker()
+    if w is None:
+        return
+    store = {}
+    pq, plain = {'PISOT_TEST_PIECE_QUEUE': 'dynamo'}, {}
+    assert w.check_shared_run_env(_OnceQueue(store), RUN, pq) is None
+    assert json.loads(store[w.RUN_SETTINGS])['piece_queue'] == 'dynamo'
+    assert w.check_shared_run_env(_OnceQueue(store), RUN, pq) is None
+    for other in (plain, {'PISOT_TEST_PIECE_QUEUE': '0'}):                # both mean "off"
+        assert 'PISOT_TEST_PIECE_QUEUE' in w.check_shared_run_env(_OnceQueue(store), RUN, other)
+    store = {}
+    assert w.check_shared_run_env(_OnceQueue(store), RUN, plain) is None
+    # With the setting off the run is recorded exactly as before this field existed.
+    assert set(json.loads(store[w.RUN_SETTINGS])) == {'run_id', 'enum_q_env', 'host', 'ts'}
+    assert w.check_shared_run_env(_OnceQueue(store), RUN, {'PISOT_TEST_PIECE_QUEUE': '0'}) is None
+    assert 'PISOT_TEST_PIECE_QUEUE' in w.check_shared_run_env(_OnceQueue(store), RUN, pq)
+    # Nodes that split to different depths cannot share a run either.
+    store = {}
+    deep = dict(pq, PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH='6')
+    assert w.check_shared_run_env(_OnceQueue(store), RUN, deep) is None
+    assert w.check_shared_run_env(_OnceQueue(store), RUN, deep) is None
+    assert 'split depth' in w.check_shared_run_env(_OnceQueue(store), RUN, pq)
+    assert 'split depth' in w.check_shared_run_env(
+        _OnceQueue(store), RUN, dict(pq, PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH='5'))
+    # A run recorded before this field existed counts as off.
+    store[w.RUN_SETTINGS] = json.dumps({'run_id': RUN, 'enum_q_env': {}}).encode()
+    assert w.check_shared_run_env(_OnceQueue(store), RUN, plain) is None
+    assert 'PISOT_TEST_PIECE_QUEUE' in w.check_shared_run_env(_OnceQueue(store), RUN, pq)
+
+
 def test_only_cells_leaves_just_the_named_cells():
     import only_cells as oc
     keep = [oc.parse_cell('B13.1.5'), oc.parse_cell('A13.0.4')]

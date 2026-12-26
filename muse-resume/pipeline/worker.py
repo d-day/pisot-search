@@ -21,6 +21,7 @@ L caps modes (--caps-mode):
 import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, os, re, signal, socket, subprocess, sys, threading, time, uuid
 import q_search
 import piece_mirror
+import piece_worker
 from reconcile import Exclusions, Results, Poll, label, remote_done
 from stage1 import A_poly, write_progress
 from q_search import (run_case, amgm_filter, ceiling, degree_d,
@@ -394,9 +395,16 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
     writes them to the run's queue folder (create-only, so two first nodes
     cannot both win); every later node, including one added partway, compares."""
     now = enum_q_env(env)
-    body = json.dumps({'run_id': run_id, 'enum_q_env': now,
-                       'host': socket.gethostname(), 'ts': int(time.time())},
-                      sort_keys=True).encode()
+    env_ = os.environ if env is None else env
+    # Nodes working pieces and nodes working whole cells must not share a run: both would
+    # search the same cell. A run recorded before this field counts as "off".
+    pq = env_.get('PISOT_TEST_PIECE_QUEUE', '').strip()
+    pq = '' if pq == '0' else pq
+    rec = {'run_id': run_id, 'enum_q_env': now, 'host': socket.gethostname(), 'ts': int(time.time())}
+    if pq:          # recorded only when on, so a run without it is recorded exactly as before
+        rec['piece_queue'] = pq
+        rec['piece_queue_depth'] = env_.get('PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH', '').strip()
+    body = json.dumps(rec, sort_keys=True).encode()
     for attempt in range(tries):
         if queue.put_blob_once(RUN_SETTINGS, body):
             return None
@@ -412,6 +420,13 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
                 return (f'test run {run_id} was started (on {old.get("host", "?")}) '
                         f'with ENUM_Q settings {old["enum_q_env"]}, not {now}. '
                         'Use the same settings on every node of a run, or a new run id.')
+            if str(old.get('piece_queue', '')) != pq or (
+                    pq and str(old.get('piece_queue_depth', '')) != rec['piece_queue_depth']):
+                return (f'test run {run_id} was started (on {old.get("host", "?")}) with '
+                        f'PISOT_TEST_PIECE_QUEUE={old.get("piece_queue", "") or "off"} (split depth '
+                        f'{old.get("piece_queue_depth", "") or "default"}), this node has '
+                        f'{pq or "off"} ({rec.get("piece_queue_depth", "") or "default"}). Use the same '
+                        'settings on every node of a run, or a new run id.')
             return None
         time.sleep(wait * (attempt + 1))
     return (f'test run {run_id}: could not write or read {RUN_SETTINGS} in the queue, '
@@ -626,7 +641,8 @@ def main():
     refusal = check_test_run_args(args.test_run, args.s3_queue,
                                   args.results_file, args.ckpt_dir) \
         or check_research_env(args.test_run) \
-        or piece_mirror.check_args(args.test_run, args.s3_queue)
+        or piece_mirror.check_args(args.test_run, args.s3_queue) \
+        or piece_worker.check_args(args.test_run, args.s3_queue)
     if refusal:
         raise SystemExit('ERROR: ' + refusal)
     if args.ckpt_dir:
@@ -1382,6 +1398,42 @@ def main():
         except OSError as exc:
             print('could not write last_drain.json', exc, flush=True)
         raise SystemExit(EXIT_STOPPED)
+
+    if piece_worker.requested():
+        try:
+            pq, pq_cfg = piece_worker.build_queue(s3q, args.test_run, socket.gethostname())
+        except piece_worker.PieceQueueFatal as exc:
+            raise SystemExit('ERROR: piece queue: ' + str(exc))
+        pq_res = piece_worker.run_piece_queue(
+            pq=pq, cfg=pq_cfg, pending=pending, done=done, s3q=s3q,
+            results_path=results_path,
+            caps={'mode': caps_mode, 'version': caps_version},
+            trace_k=trace_k, workers=workers, sub_timeout=args.sub_timeout,
+            max_subtasks=args.max_subtasks, shadow=shadow, live_caps=live_caps,
+            stop_state=_STOP, pool_init=_pool_init, pause_enum_q=_pause_enum_q,
+            share_long_pieces=_share_long_pieces,
+            kill_pool_children=_kill_pool_children,
+            start_recertify=_start_recertify, write_progress=write_progress, t0=t0,
+            notify=lambda k, why: __import__('pisot_ntfy').send_notice(
+                __import__('pisot_ntfy').task_quarantined(k, why)),
+        )
+        write_progress({0: 'pipeline_done', 75: 'pipeline_paused_signal'}.get(
+                           pq_res['exit_code'], 'pipeline_failed'),
+                       time.time() - t0, pq_res['tasks_done'], 0, total_candidates, '')
+        shadow.emit('run_end',
+                    reason={0: 'done', 75: 'signal'}.get(pq_res['exit_code'], 'error'),
+                    error=pq_res.get('error') or None,
+                    subtasks_run=pq_res['subtasks_run'],
+                    pieces_shared=pq_res['pieces_shared'],
+                    tasks_done=pq_res['tasks_done'],
+                    piece_queue=pq_res['counters'],
+                    wall_sec=round(time.time() - t0, 3))
+        shadow.close()
+        if s3q is not None:
+            s3q.close()
+        if pq_res['exit_code']:
+            raise SystemExit(pq_res['exit_code'])
+        return
 
     stop_requested = False
     abandoned = False
