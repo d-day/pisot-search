@@ -74,7 +74,7 @@ class SameSearchTest(unittest.TestCase):
             with open(excl, 'w') as f:
                 json.dump({'version': 1, 'trace_k': 2, 'exclude': skip}, f)
             got = {}
-            for name, sec in (('off', ''), ('on', '0.3')):
+            def _run_case(name, sec):
                 d = os.path.join(tmp, name)
                 os.makedirs(d)
                 env = dict(os.environ, PISOT_SHARE_LONG_SEC=sec, PISOT_RECERTIFY='0', PISOT_EXCLUSIONS=excl,
@@ -90,9 +90,9 @@ class SameSearchTest(unittest.TestCase):
                     rows = [json.loads(x) for x in f]
                 with open(os.path.join(d, 'shadow.jsonl')) as f:
                     ev = [json.loads(x) for x in f]
-                got[name] = {(r['case'], r['t'], r['delta'], r['L']):
-                             (r['Q_count'], sorted(json.dumps(s['Q']) for s in r['survivors']))
-                             for r in rows}
+                res = {(r['case'], r['t'], r['delta'], r['L']):
+                       (r['Q_count'], sorted(json.dumps(s['Q']) for s in r['survivors']))
+                       for r in rows}
                 shared = [e for e in ev if e['event'] == 'pieces_shared']
                 resumed = sum(e.get('status') == 'resumed' for e in ev)
                 end = [e for e in ev if e['event'] == 'run_end'][-1]
@@ -103,8 +103,14 @@ class SameSearchTest(unittest.TestCase):
                     self.assertGreater(resumed, 0)      # pieces really were cut short
                     for e in shared:
                         self.assertLessEqual(e['asked'], e['idle'])
-                print(f'[{name}: {len(rows)} cells, {end["pieces_shared"]} asked, {resumed} '
-                      f'resumed, {time.time() - t0:.0f}s]', end=' ')
+                return name, res, f'[{name}: {len(rows)} cells, {end["pieces_shared"]} asked, {resumed} resumed, {time.time() - t0:.0f}s]'
+            import concurrent.futures
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                futs = [pool.submit(_run_case, n, s) for n, s in (('off', ''), ('on', '0.3'))]
+                for fut in futs:
+                    name, res, msg = fut.result()
+                    got[name] = res
+                    print(msg, end=' ')
             self.assertGreater(sum(v[0] for v in got['off'].values()), 0)
             self.assertEqual(got['on'], got['off'])
 
