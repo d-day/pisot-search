@@ -237,7 +237,9 @@ class Ops:
                 continue
             self.test_sh(n, 'wait', check=False)
         for n in a.nodes:
-            self.test_sh(n, 'end', check=False)
+            # --skip-grace: a readiness run sets its own --keep (a crashed node's lease must lapse
+            # first) and has just copied each run folder with `wait`, so it ends its nodes here.
+            self.test_sh(n, 'end', '--skip-grace', check=False)
         self.plan['end'] = time.time()
         self.save()
         if self.dry:

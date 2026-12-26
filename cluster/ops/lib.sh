@@ -7,7 +7,7 @@ REPO_ROOT="$(cd "$OPS_DIR/../.." && pwd)"
 export PATH="$HOME/.local/bin:$HOME/google-cloud-sdk/bin:$HOME/bin:$PATH"
 export AWS_PAGER=""
 
-DRY_RUN="${DRY_RUN:-0}"; YES=0; NO_WAIT=0; NOW=0; FORCE=0; CHECK=0; NO_ARCHIVE=0
+DRY_RUN="${DRY_RUN:-0}"; YES=0; NO_WAIT=0; NOW=0; FORCE=0; CHECK=0; NO_ARCHIVE=0; SKIP_GRACE=0
 DRAIN_WAIT="${DRAIN_WAIT:-210}"        # seconds to let a planned stop finish in-flight work
 SSH_WAIT="${SSH_WAIT:-600}"            # seconds to wait for a node to accept SSH
 _POLL_EXPLICIT="${POLL+1}"
@@ -403,6 +403,25 @@ unpark_node() {
   _trace_event unpark "$(( $(_trace_now_ms) - _t0 ))"
 }
 
+# ---- the grace period: a node that ran out of work stays up for its data -------------
+# A node with nothing left to do waits PISOT_IDLE_GRACE_MIN minutes before it powers itself
+# off (cluster/node/README.md, "Running out of work"), so its data can be collected. While
+# wind_down.py runs, the node is in that wait. grace_guard refuses to power such a node off
+# unless --skip-grace was given. A node that cannot be reached is not refused: the guard
+# cannot tell, and a stop must still work on a node whose SSH is down.
+grace_seconds() {   # prints how long the node has been in its grace period; nothing if it is not
+  [ "$PROVIDER" = local ] && return 0
+  node_ssh "p=\$(pgrep -f '[w]ind_down.py' | head -n 1); [ -n \"\$p\" ] && ps -o etimes= -p \"\$p\"" 2>/dev/null \
+    | tr -d ' \r\n' | grep -E '^[0-9]+$' || true
+}
+grace_guard() {   # grace_guard "what you were about to do"
+  [ "$SKIP_GRACE" = 1 ] && return 0
+  [ "$DRY_RUN" = 1 ] && return 0
+  local secs; secs="$(grace_seconds)"
+  [ -n "$secs" ] || return 0
+  die "$CLUSTER: the node is in its grace period (waiting for $((secs / 60)) min $((secs % 60)) s); it ran out of work and stays up so its data can be collected, then powers itself off. Collect its data first. To $1 anyway, add --skip-grace"
+}
+
 # ---- waiting ---------------------------------------------------------------
 wait_state() {  # wait_state running 300
   [ "$DRY_RUN" = 1 ] && return 0
@@ -599,7 +618,7 @@ parse_args() {
     case "$a" in
       --yes|-y) YES=1 ;;         --dry-run) DRY_RUN=1 ;;     --no-wait) NO_WAIT=1 ;;
       --now) NOW=1 ;;            --force) FORCE=1 ;;         --check) CHECK=1 ;;
-      --no-archive) NO_ARCHIVE=1 ;;
+      --no-archive) NO_ARCHIVE=1 ;;  --skip-grace) SKIP_GRACE=1 ;;
       -h|--help) usage; exit 0 ;;
       -*) usage >&2; die "unknown option $a" ;;
       all) mapfile -t NAMES < <(list_clusters) ;;

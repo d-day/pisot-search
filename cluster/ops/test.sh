@@ -10,8 +10,10 @@
 #                     --what TEXT --learn TEXT --series TEXT [--run-id ID] [--by NAME]
 #   test.sh <cluster> wait    print progress until the run is over; for a cloud node,
 #                             then copy its folder here and print its report
-#   test.sh <cluster> end     drain if still working, put the node back as it was;
-#                             a cloud node is then powered off
+#   test.sh <cluster> end [--skip-grace]
+#                             drain if still working, put the node back as it was;
+#                             a cloud node is then powered off, unless it is in its grace period
+#                             (it ran out of work and stays up so its data can be collected)
 # --what, --learn, --series: what is going on, what we will learn, and the larger set of
 #   tests this belongs to (or that it stands alone). Plain English, shown on the dashboard;
 #   cluster/run_about.py refuses code words and jargon.
@@ -42,7 +44,7 @@
 #   (default ~/pisot-test-runs)/<run id>/.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-usage() { sed -n '2,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,44p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 NODE="$HOME/.pisot"
 OVERLAY="$NODE/test.env"
@@ -467,6 +469,7 @@ c_end() {
   if [ "$DRY_RUN" = 1 ]; then echo "[dry-run] drain, copy the results, remove $C_OVERLAY, power off"; return 0; fi
   info="$(c_info)" || die "$CLUSTER: cannot reach the node; nothing changed"
   IFS='|' read -r hold id over cum jobs foreign <<<"$info"
+  [ -n "$foreign" ] || grace_guard "end the run and power it off"
   if [ -n "$id" ]; then
     say "$CLUSTER: draining $id"
     drain_node patient
@@ -511,6 +514,7 @@ while [ $# -gt 0 ]; do
     --budget) BUDGET="$2"; shift ;;
     --cells) CELLS="${CELLS:+$CELLS,}$2"; shift ;;
     --shared) SHARED=1 ;;             --dry-run) DRY_RUN=1 ;;
+    --skip-grace) SKIP_GRACE=1 ;;
     *) usage >&2; die "unknown option $1" ;;
   esac
   shift
