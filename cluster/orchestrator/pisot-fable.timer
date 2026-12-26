@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the Pisot Fable observatory every two hours
+
+[Timer]
+OnCalendar=*-*-* 00/2:15:00 UTC
+Persistent=false
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

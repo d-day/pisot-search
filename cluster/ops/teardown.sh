@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Delete a node and everything billed with it, after saving its data.
-#   teardown.sh <cluster> [--no-archive] [--yes] [--dry-run]
+#   teardown.sh <cluster> [--no-archive] [--skip-grace] [--yes] [--dry-run]
 # Saves /var/lib/pisot/data (results, cost state, checkpoints, logs) to
 #   $ARCHIVE_DIR (default ~/pisot-archives) as <cluster>-<UTC time>.tgz with a sha256,
 #   verifies the copy, and only then deletes. A stopped node is started briefly to read it.
@@ -33,6 +33,7 @@ do_teardown() {
   say "Teardown of $CLUSTER (state: $st): this DELETES the machine and its disk."
   [ "$NO_ARCHIVE" = 1 ] && say "  --no-archive: its data will NOT be saved."
   confirm_typed "" || die "aborted"
+  [ "$st" = running ] && grace_guard "delete it"   # a node in its grace period is not deleted before its data is collected
   if [ "$NO_ARCHIVE" != 1 ]; then
     if [ "$st" = stopped ]; then
       say "$CLUSTER: starting briefly to read its data"; node_start

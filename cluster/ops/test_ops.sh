@@ -79,6 +79,7 @@ if [ "\$cmd" = "sudo bash -s" ]; then
   exit 0
 fi
 case "\$cmd" in
+  *wind_down*) cat "$T/in_grace" 2>/dev/null ;;   # seconds in the grace period, if any
   "sudo tar "*) cat "$T/run.tgz" 2>/dev/null ;;
   *"show -p ActiveState -p NRestarts pisot-node"*)
     [ -f "$T/inactive" ] && echo "ActiveState=inactive" || echo "ActiveState=active"
@@ -227,6 +228,35 @@ check "update --force passes --force"           logged 'update.sh --force'
 reset; ops stop.sh t-aws --now >/dev/null
 check "stop --now skips the patient drain"      not_logged 'USR1'
 check "stop --now still stops the service"      logged 'systemctl stop pisot-node'
+
+# --- the grace period: a node that ran out of work stays up so its data can be collected ---
+echo running > "$T/state"; echo 125 > "$T/in_grace"; reset; out="$(ops stop.sh t-aws)"
+check "stop refuses a node in its grace period"  grep -q 'in its grace period (waiting for 2 min 5 s)' <<<"$out"
+check "...and says how to override"              grep -q -- '--skip-grace' <<<"$out"
+check "...and does not drain it"                 not_logged 'USR1'
+check "...and does not power it off"             not_logged 'stop-instances'
+check "...and does not park it"                  not_logged '/parked/'
+reset; out="$(ops stop.sh t-aws --dry-run)"
+check "stop --dry-run does not refuse"           not grep -q 'grace period' <<<"$out"
+reset; out="$(ops stop.sh t-aws --skip-grace)"
+check "stop --skip-grace stops it anyway"        logged 'stop-instances'
+check "...after the usual drain"                 logged 'USR1'
+echo running > "$T/state"; : > "$T/in_grace"; reset; out="$(ops stop.sh t-aws)"
+check "stop does not refuse a node doing work"   logged 'stop-instances'
+echo running > "$T/state"; echo 125 > "$T/in_grace"; reset
+out="$(ops stop.sh t-aws --now --no-wait)"
+check "stop --now is refused in the grace period too" not_logged 'stop-instances'
+reset; out="$(ops teardown.sh t-aws --yes --no-archive)"
+check "teardown refuses a node in its grace period" grep -q 'in its grace period' <<<"$out"
+check "...and deletes nothing"                   not_logged 'terminate-instances'
+reset; out="$(ops teardown.sh t-aws --yes --no-archive --skip-grace)"
+check "teardown --skip-grace deletes it anyway"  logged 'terminate-instances'
+rm -f "$T/in_grace"
+# The probe must match the grace process, and nothing that only mentions the file or itself.
+pat="$(sed -n "s/.*pgrep -f '\([^']*\)'.*/\1/p" "$HERE/lib.sh" | head -1 | sed 's/\\\\/\\/g')"
+check "grace probe matches the wait itself"      bash -c "echo 'python3 -u /opt/pisot/src/cluster/node/wind_down.py --headline idle' | grep -Eq '$pat'"
+check "grace probe ignores a pager on the file"  bash -c "! echo 'less /opt/pisot/src/cluster/node/wind_down.py' | grep -Eq '$pat'"
+check "grace probe ignores its own command"      bash -c "! echo \"pgrep -f '$pat'\" | grep -Eq '$pat'"
 
 # --- several clusters at once ---
 echo none > "$T/state"; reset
@@ -477,6 +507,13 @@ reset; out="$(ops test.sh t-gcp end)"
 check "end drains the run"                         logged 'USR1 pisot-node'
 check "end removes the test settings"              logged 'rm -f /var/lib/pisot/data/test.env /etc/systemd/system/pisot-node.service.d/test-run.conf'
 check "end powers the node off"                    logged 'instances stop'
+echo running > "$T/state"; echo 200 > "$T/in_grace"; reset; out="$(ops test.sh t-gcp end)"
+check "end refuses a node in its grace period"     grep -q 'in its grace period (waiting for 3 min 20 s)' <<<"$out"
+check "...changing nothing"                        bash -c "! grep -q -e USR1 -e 'rm -f' -e 'instances stop' '$LOG'"
+reset; out="$(ops test.sh t-gcp end --skip-grace)"
+check "end --skip-grace ends it anyway"            logged 'instances stop'
+rm -f "$T/in_grace"; echo running > "$T/state"; reset; out="$(ops test.sh t-gcp end)"
+check "end does not refuse a node doing work"      logged 'instances stop'
 reset; out="$(ops test.sh t-gcp end)"
 check "end on a stopped node does nothing"         bash -c "grep -q 'already stopped' <<<'$out' && ! grep -q ssh '$LOG'"
 
