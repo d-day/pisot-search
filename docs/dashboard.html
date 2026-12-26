@@ -3528,7 +3528,7 @@ function applyFrozenDisks(doc) {
   return true;
 }
 const fzSize = v => Number.isInteger(v) ? String(v) : v.toFixed(1);
-const fzHeld = v => v >= 10 ? v.toFixed(1) : v.toFixed(2);
+const fzHeld = v => v >= 100 ? v.toFixed(1) : v.toFixed(2);   // two places, so the cell equals the sum worked out from fleet.json
 const fzCost = c => c < 0.005 ? '<$0.01' : `$${c.toFixed(2)}`;
 function orchFrozenCell(name) {
   if (!frozenByNode) return '<span class="orch-frozen"></span>';             // fleet.json not read: the cell keeps its place, empty

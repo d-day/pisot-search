@@ -96,7 +96,7 @@ def test_count_data_held_and_cost_per_node():
     a = cells['aws-east1']
     # three disks from aws-east1 (one made in another region): 8 + 10 + 8.5 held of 30 + 100 + 30
     assert '<b class="fz-n">🧊 3</b>' in a, a
-    assert '<b>26.5</b>/160 GB' in a, a
+    assert '<b>26.50</b>/160 GB' in a, a
     assert 'style="width:17%"' in a, ('26.5 of 160 is 16.6% of the bar', a)
     assert '<span class="fz-cost">≤$1.06/mo</span>' in a, ('AWS rate is an upper bound: 26.5 GB x $0.04', a)
     g = cells['gcs-cent1']
@@ -130,7 +130,7 @@ def test_no_rate_means_no_cost():
     if cells is None:
         return
     a = cells['aws-east1']
-    assert '<b>26.5</b>/160 GB' in a and 'fz-cost' not in a, ('data held is shown, a cost without a rate is not', a)
+    assert '<b>26.50</b>/160 GB' in a and 'fz-cost' not in a, ('data held is shown, a cost without a rate is not', a)
     print('[ok] no rate, no cost: the data held still shows')
 
 
@@ -141,7 +141,7 @@ def test_the_tooltip_lists_each_disk():
     tip = re.search(r'class="orch-frozen" title="([^"]*)"', cells['aws-east1']).group(1)
     for want in ('aws-east1: 3 frozen disks, billed while nothing runs',
                  'aws-a · us-east-1 · 8.00 of 30 GB · at most $0.32/mo',
-                 'aws-b · us-east-1 · 10.0 of 100 GB · at most $0.40/mo · keep-until undecided',
+                 'aws-b · us-east-1 · 10.00 of 100 GB · at most $0.40/mo · keep-until undecided',
                  'aws-c · us-east-2 · 8.50 of 30 GB · at most $0.34/mo',
                  '(2^30 bytes); read 2026-12-25'):
         assert want in tip, (want, tip)
@@ -171,7 +171,7 @@ def test_the_real_file_renders_and_matches_its_own_numbers():
         c = cells[n]
         assert f'🧊 {len(mine)}</b>' in c, (n, c)
         shown_held, shown_size = re.search(r'<b>([\d.]+)</b>/(\d+(?:\.\d)?) GB', c).groups()
-        assert abs(float(shown_held) - held) < 0.06 and float(shown_size) == size, (n, c, held, size)
+        assert abs(float(shown_held) - held) < 0.006 and float(shown_size) == size, (n, c, held, size)
         shown_cost = float(re.search(r'fz-cost">≤?\$([\d.]+)/mo', c).group(1))
         assert abs(shown_cost - cost) < 0.006, (n, shown_cost, cost)
     print(f'[ok] fleet.json: {len(nodes)} nodes with frozen disks, each cell equals the sums worked out from the file')
