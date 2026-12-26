@@ -58,7 +58,7 @@ def _three(spend):
 
 
 def _row(html, name):
-    return html.split(f'class="orch-name">{name}<', 1)[1].split('class="orch-why"', 1)[0]
+    return html.split(f'class="orch-name">{name}<', 1)[1].split('class="orch-frozen"', 1)[0]
 
 
 def test_the_bill_beats_the_model():
@@ -83,8 +83,8 @@ def test_free_and_empty_rows_are_unchanged():
         return
     compute, own = on._own(pages[0])
     assert '(est.)' not in compute, 'nothing counted, nothing shown'
-    assert '>free</span>' in own and '(est.)' not in own, own
-    print('[ok] spent: nothing counted shows nothing, and the always-free micro still says free')
+    assert '>$0.00 spent</span>' in own and '(est.)' not in own, own
+    print('[ok] spent: nothing counted shows nothing, and the always-free micro says $0.00 spent')
 
 
 if __name__ == '__main__':
