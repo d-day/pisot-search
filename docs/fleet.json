@@ -7,7 +7,7 @@
     "aws": 3,
     "oracle_small": 3,
     "oracle_big": 1,
-    "oracle_free_a1": 1,
+    "oracle_free_a1": 0,
     "oracle_free_micro": 1,
     "local": 1
   },
@@ -333,29 +333,6 @@
       "state": "terminated",
       "state_note": "Deleted. 12 OCPU is the most the trial account accepted for E5.",
       "notes": "Made by cluster/ops/oci_burst.sh with BURST_GROUP=big. Cannot exist while the small group does."
-    },
-    {
-      "name": "oci-free-a1",
-      "group": "oracle-free",
-      "provider": "oci",
-      "cluster_file": "oci-free-a1",
-      "dashboard_tag": null,
-      "dashboard_note": "Not on the dashboard yet. Its feed, status_oci_free_a1.json, is not in DEFAULT_ORA_LIST in docs/dashboard.html.",
-      "status_feed": "status_oci_free_a1.json",
-      "place": "us-ashburn-1",
-      "shape": "VM.Standard.A1.Flex",
-      "ocpus": 2,
-      "vcpus": 2,
-      "memory_gb": 12,
-      "spot": false,
-      "disk_gb": 50,
-      "hourly_usd": 0.04,
-      "hourly_basis": "PISOT_HOURLY_USD in the example cluster file (billed only above the free allowance)",
-      "state": "planned",
-      "state_note": "Not created. On 2026-12-25 Oracle rejected 2 OCPU/12 GB and 1 OCPU/6 GB with LimitExceeded in availability domain 1 (domains 2 and 3 not tried). The A1 quota shows 41 cores free and 0 used. The likely cause is the trial credit cap (about $0.412 to $0.43 an hour in all, an inference): a free machine seems to count at list price, about $0.019/h for 1 OCPU/6 GB, and the three stopped nodes leave less room than that. The free micro node was accepted because its list price is $0.",
-      "notes": "Arm: test runs only until the parity test passes (docs/ORACLE.md). The orchestrator is meant to live on this allowance too (docs/ORCHESTRATOR.md), so the role of this node is not decided.",
-      "disk_max_gb": 200,
-      "disk_max_note": "Always Free block storage is 200 GB in total (limit total-free-storage-gb, read on 2026-12-25); more is billed."
     },
     {
       "name": "oci-free-micro",

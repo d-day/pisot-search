@@ -92,7 +92,7 @@ These steps get an Oracle machine ready.
 1. **CLI:** install the `oci` CLI on the machine that runs the ops scripts, then sign in with `oci setup config`.
 2. **Network:** make a VCN with a public subnet and an internet gateway.\
    Only SSH (port 22) needs to be open inbound.
-3. **Cluster file:** copy `cluster/ops/clusters/oci-prod.env.example` or `oci-free-a1.env.example` to a `.env` beside it and fill in the OCIDs and key paths.
+3. **Cluster file:** copy `cluster/ops/clusters/oci-prod.env.example` to a `.env` beside it and fill in the OCIDs and key paths.
 4. **Status key:** give the node a narrowly scoped AWS key for the status bucket (`OCI_AWS_CREDENTIALS_FILE`), so it can publish its status.\
    The dashboard reads only the three burst feeds below; a node from the example files shows once its feed is added to `DEFAULT_ORA_LIST`.
 5. **Deploy:** run `./deploy.sh oci-prod`.\

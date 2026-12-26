@@ -8,7 +8,7 @@
   <rect x="14" y="56" width="3" height="38" fill="#34d399"/>
   <text x="26" y="79" fill="#e6edf7" font-size="11" font-weight="700">ORCH</text>
   <circle cx="74" cy="75" r="3.5" fill="#34d399"/>
-  <text x="84" y="79" fill="#8ea0c2" font-size="12"><tspan fill="#e6edf7" font-weight="600">oci-free-a1</tspan> VM.Standard.A1.Flex 2c/12GB · watchdog <tspan fill="#e6edf7" font-weight="600">running</tspan> · last check <tspan fill="#e6edf7" font-weight="600">38s ago</tspan> · nodes <tspan fill="#e6edf7" font-weight="600">2</tspan> up / 6 · <tspan fill="#fbbf24">3 parked</tspan> · spend <tspan fill="#e6edf7" font-weight="600">$1.25</tspan> / $80</text>
+  <text x="84" y="79" fill="#8ea0c2" font-size="12"><tspan fill="#e6edf7" font-weight="600">oci-free-micro</tspan> VM.Standard.E2.1.Micro 2c/1GB · watchdog <tspan fill="#e6edf7" font-weight="600">running</tspan> · last check <tspan fill="#e6edf7" font-weight="600">38s ago</tspan> · nodes <tspan fill="#e6edf7" font-weight="600">2</tspan> up / 6 · <tspan fill="#fbbf24">3 parked</tspan> · spend <tspan fill="#e6edf7" font-weight="600">$1.25</tspan> / $80</text>
   <rect x="700" y="65" width="62" height="20" rx="10" fill="#16223d" stroke="#1e2a4a"/>
   <text x="712" y="79" fill="#e6edf7" font-size="11">Nodes ▾</text>
   <rect x="768" y="65" width="26" height="20" rx="10" fill="#16223d" stroke="#1e2a4a"/>
@@ -20,7 +20,7 @@
   <rect x="14" y="126" width="3" height="196" fill="#34d399"/>
   <text x="26" y="149" fill="#e6edf7" font-size="11" font-weight="700">ORCH</text>
   <circle cx="74" cy="145" r="3.5" fill="#34d399"/>
-  <text x="84" y="149" fill="#8ea0c2" font-size="12"><tspan fill="#e6edf7" font-weight="600">oci-free-a1</tspan> · watchdog <tspan fill="#e6edf7" font-weight="600">running</tspan> · nodes <tspan fill="#e6edf7" font-weight="600">2</tspan> up / 6 · <tspan fill="#fbbf24">3 parked</tspan></text>
+  <text x="84" y="149" fill="#8ea0c2" font-size="12"><tspan fill="#e6edf7" font-weight="600">oci-free-micro</tspan> · watchdog <tspan fill="#e6edf7" font-weight="600">running</tspan> · nodes <tspan fill="#e6edf7" font-weight="600">2</tspan> up / 6 · <tspan fill="#fbbf24">3 parked</tspan></text>
   <rect x="700" y="135" width="62" height="20" rx="10" fill="#1d3a5f" stroke="#38bdf8"/>
   <text x="712" y="149" fill="#38bdf8" font-size="11">Nodes ▴</text>
   <rect x="768" y="135" width="26" height="20" rx="10" fill="#16223d" stroke="#1e2a4a"/>
@@ -69,7 +69,7 @@
   <rect x="14" y="354" width="3" height="30" fill="#fbbf24"/>
   <text x="26" y="373" fill="#e6edf7" font-size="11" font-weight="700">ORCH</text>
   <circle cx="74" cy="369" r="3.5" fill="#fbbf24"/>
-  <text x="84" y="373" fill="#8ea0c2" font-size="12"><tspan fill="#e6edf7" font-weight="600">oci-free-a1</tspan> · watchdog <tspan fill="#e6edf7" font-weight="600">unknown</tspan> · last check <tspan fill="#e6edf7" font-weight="600">47m ago</tspan> · <tspan fill="#fbbf24">feed 47m old</tspan></text>
+  <text x="84" y="373" fill="#8ea0c2" font-size="12"><tspan fill="#e6edf7" font-weight="600">oci-free-micro</tspan> · watchdog <tspan fill="#e6edf7" font-weight="600">unknown</tspan> · last check <tspan fill="#e6edf7" font-weight="600">47m ago</tspan> · <tspan fill="#fbbf24">feed 47m old</tspan></text>
 
   <!-- alert / not set up -->
   <text x="14" y="408" fill="#8ea0c2" font-size="11">alert: red left border, ⚠ count on the line, alert text in the tooltip · not set up: “not set up · no status_orchestrator.json yet”, Nodes disabled, ⟳ live</text>
