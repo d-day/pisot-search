@@ -39,7 +39,8 @@ Run these as a test run (this page) or a job ([JOBS.md](JOBS.md)), on the PC's o
 - **Grace before power-off:** a node stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 5) after it runs out of work, test or not.\
   This is a firm commitment ([`cluster/node/README.md`](../cluster/node/README.md), "Running out of work").\
   `--keep` and `PISOT_IDLE_GRACE_MIN` already do this and stay at 5 or more.\
-  Whoever started the run does not call `stop.sh` or `test.sh end` earlier, except at a budget cap or an abandon rule, and the report says so.\
+  `stop.sh`, `teardown.sh` and `test.sh <node> end` refuse a node in its grace period.\
+  `--skip-grace` overrides that, only at a budget cap or an abandon rule, and the report says so.\
   Readiness runs set it to 30–40 for that run, because a crashed node's lease lasts 30 minutes.
 - **Collect before off:** copy the node's data in that time: journal, `worker.log`, `post.log`, the run folder and its settings.\
   `job.py wait` copies only the run folder, so it is not enough.\
@@ -164,7 +165,7 @@ The same script runs a test on a held cloud node (`PISOT_HOLD=1`), from WSL:
 ./test.sh gcs-cent1 start --t 9 --kind smoke --by Drew       # powers it on if it is off
 ./test.sh gcs-cent1 wait                                     # progress, then copies the results and prints the report
 ./test.sh gcs-cent1 start --survivors <file> --run-id next   # within --keep minutes: the same node, no boot
-./test.sh gcs-cent1 end                                      # drain if needed, power off
+./test.sh gcs-cent1 end                                      # drain if needed, power off (not in its grace period)
 ```
 
 * **Stays on:** after a run the node waits `--keep` minutes (default 20) for the next test.\
