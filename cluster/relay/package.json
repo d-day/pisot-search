@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "check": "node --check src/index.js"
+    "check": "node --check src/index.js && node --check src/ask.js",
+    "test": "node --test test_ask.mjs test_ask_route.mjs"
   }
 }

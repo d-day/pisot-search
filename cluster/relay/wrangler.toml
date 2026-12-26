@@ -18,3 +18,15 @@ new_sqlite_classes = ["Relay"]
 # clients send no Origin and are allowed; the data is public anyway).
 ALLOWED_ORIGINS = "https://d-day.github.io,http://localhost:8000,http://127.0.0.1:8000"
 MAX_VIEWERS = "100"
+
+# "Ask Fable" (POST /ask, src/ask.js). Off: it answers 503 until ASK_ENABLED is "1" AND the two secrets
+# (ANTHROPIC_API_KEY, ASK_TOKEN) are set AND both prices below are filled in. See README.md, "Ask Fable".
+ASK_ENABLED = "0"
+ASK_MODEL = "claude-fable-5-2"
+# A slice of the weekly Fable budget, in USD, and the share of it that is a hard stop.
+ASK_WEEKLY_CAP_USD = "10"
+ASK_HARD_STOP_FRAC = "0.95"
+ASK_MAX_TOKENS = "700"
+# USD per million tokens, from Anthropic's pricing page. Required; with no price nothing is sent.
+ASK_PRICE_IN = ""
+ASK_PRICE_OUT = ""

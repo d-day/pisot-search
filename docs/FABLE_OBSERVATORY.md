@@ -80,8 +80,8 @@ Read-only check at any time: `python3 cluster/orchestrator/fable_observatory.py 
 - **No discovery loop.**\
   Nothing here asks Fable for new inequalities or tests them against the witness library.\
   The spotlight shows items if `status_fable.json` carries them, but nothing writes them yet.
-- **No live questions.**\
-  Asking Fable about a cell from the browser is a separate change (the relay's `/ask`).
+- **Live questions are separate.**\
+  The browser `Ask Fable 🔒` button talks to the relay's `/ask` route ([relay README](../cluster/relay/README.md)), which has its own cap.\
 - **No deployment.**\
   Nothing was installed, enabled or paid for by this change.
 

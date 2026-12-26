@@ -129,6 +129,40 @@ The relay overwrites
 `pulse.feed` with the feed the token connected as and adds `relay_ms`.\
 Counters for the last minute can be lost if Cloudflare restarts the object.
 
+## Ask Fable (optional, off)
+
+`POST /ask` lets the owner ask Claude Fable one question about a heatmap cell and watch the answer stream in.\
+It is off until four things are true: `ASK_ENABLED = "1"`, two secrets, and both prices.\
+Until then it answers `503`, and nothing is called.
+
+- **Who:** the owner only.\
+  The request needs `Authorization: Bearer <ASK_TOKEN>`, and a browser origin must be in `ALLOWED_ORIGINS`.
+- **Money:** a weekly cap, `ASK_WEEKLY_CAP_USD` (default `10`), with a hard stop at `ASK_HARD_STOP_FRAC` of it.\
+  The worst-case cost is reserved before the call and settled with the real usage when the answer ends.\
+  A viewer who walks away mid-answer is charged the worst case.
+- **Prices:** `ASK_PRICE_IN` and `ASK_PRICE_OUT`, USD per million tokens, have no default.\
+  Without them the cap could not be kept, so nothing is sent.
+- **Pace:** one question every 3 seconds, at most 1000 characters, with at most 4000 characters of counted facts.
+- **Never forwarded:** the API key, and any error text from the API.\
+  A refused call says `the API answered <status>` and nothing more.
+
+The cap is a slice of the weekly Fable budget, so lower `FABLE_WEEKLY_CAP_USD` for the publisher by the same amount ([FABLE_OBSERVATORY.md](../../docs/FABLE_OBSERVATORY.md)).\
+The two budgets are counted separately, one on the orchestrator and one in this object.
+
+To turn it on (Drew's step, after reading the cap above):
+
+```sh
+npx wrangler@4 secret put ANTHROPIC_API_KEY     # an API key made for this, with its own spend limit
+npx wrangler@4 secret put ASK_TOKEN             # the passphrase you will type on the dashboard
+# edit wrangler.toml: ASK_ENABLED = "1", ASK_PRICE_IN, ASK_PRICE_OUT
+npx wrangler@4 deploy
+```
+
+On the dashboard, a button `Ask Fable 🔒` appears under the cell note once the relay's address is known.\
+The passphrase is kept in that tab's `sessionStorage` only.
+
+Test without the network: `npm test` in this directory (Node 18 or newer).
+
 ## Local test
 
 This runs the relay on your own computer, to try it before going live.
