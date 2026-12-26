@@ -36,6 +36,7 @@ test-fleet:
 # Slowest cluster suites first so parallel workers stay balanced.
 CLUSTER_TESTS = \
 	"$(PYTHON) -m unittest cluster.node.test_jobs -v" \
+	"$(PYTHON) -m unittest cluster.node.test_work_list_runner -v" \
 	"$(PYTHON) -m unittest cluster.test_audit_cell -v" \
 	"bash cluster/node/test_run.sh" \
 	"bash cluster/ops/test_ops.sh" \

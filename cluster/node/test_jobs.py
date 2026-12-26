@@ -136,6 +136,78 @@ class Format(unittest.TestCase):
             with self.subTest(kw), self.assertRaises(J.BadJob):
                 J.check(job(**kw))      # program settings without a program
 
+    def test_a_work_list_job(self):
+        wlj = dict(program=['run_item.py', '{item}', '{item_out}'], code='a1' * 20, shared=True,
+                   workdir='rust/certsearch', t_min=None, t_max=None, items='items.jsonl', lease_s=600)
+        good = J.check(job(**wlj))
+        self.assertEqual((good['shared'], good['items'], good['lease_s']), (True, 'items.jsonl', 600))
+        env = J.job_env({}, 'n1', URI, good)
+        self.assertEqual((env['PISOT_TEST_ITEMS'], env['PISOT_TEST_LEASE_S'], env['PISOT_TEST_SHARED']),
+                         ('items.jsonl', '600', '0'))          # no cell queue: the work list is in the table
+        self.assertEqual(J.queue_of(URI, good), 's3://bucket/queue/test-runs/a')     # shared: nodes do not claim it
+        self.assertIn('items', J.stored(good))
+        plain = J.stored(J.check(job(**dict(wlj, items='', shared=False, lease_s=900))))
+        self.assertNotIn('items', plain)                       # older nodes read an ordinary program job as before
+        self.assertNotIn('lease_s', plain)
+        env = J.job_env({}, 'n1', URI, J.check(job(**dict(wlj, items='', shared=False, lease_s=900))))
+        self.assertNotIn('PISOT_TEST_ITEMS', env)
+        for kw in (dict(shared=False), dict(items='items.json'), dict(items='/etc/x.jsonl'),
+                   dict(items='../x.jsonl'), dict(items='a b.jsonl'), dict(lease_s=599), dict(lease_s=3601),
+                   dict(lease_s='900'), dict(lease_s=True),
+                   dict(code='runs/sweep-1'), dict(code='main'), dict(code='A1' * 20), dict(code='a1' * 19)):
+            with self.subTest(kw), self.assertRaises(J.BadJob):
+                J.check(job(**dict(wlj, **kw)))
+        for kw in (dict(items='', shared=True), dict(items='', shared=False, lease_s=600)):
+            with self.subTest(kw), self.assertRaises(J.BadJob):
+                J.check(job(**dict(wlj, **kw)))
+        with self.assertRaises(J.BadJob):
+            J.check(job(items='items.jsonl'))                  # items without a program
+
+    def test_items_and_lease_belong_to_a_work_list_job_and_to_nothing_else(self):
+        for kw in (dict(lease_s=600), dict(lease_s='junk'), dict(lease_s=True), dict(lease_s=None),
+                   dict(items=[]), dict(items=None), dict(items=5), dict(items='items.jsonl')):
+            with self.subTest(msg='a search', kw=kw), self.assertRaises(J.BadJob):
+                J.check(job(**kw))
+        prog = dict(program=['x.py'], code='main', shared=False, t_min=None, t_max=None)
+        for kw in (dict(items=[]), dict(items=None), dict(items=5), dict(lease_s='junk'), dict(lease_s=600)):
+            with self.subTest(msg='a program', kw=kw), self.assertRaises(J.BadJob):
+                J.check(job(**dict(prog, **kw)))
+        self.assertEqual(J.check(job(**prog))['lease_s'], 900)        # the default stays valid
+
+    def test_job_py_start_makes_a_work_list_job_from_items_and_lease_min(self):
+        base = ['start', 'sweep-1', '--code', 'b2' * 20, '--workdir', 'rust', '--program', 'run_item.py {item} {item_out}',
+                '--what', 'x', '--learn', 'y', '--series', 'z']
+        w = cli.wanted(cli.parser().parse_args(base + ['--items', 'items.jsonl', '--lease-min', '10']))
+        with self.assertRaises(J.BadJob):              # a search job takes no lease
+            J.check(job(**cli.wanted(cli.parser().parse_args(
+                ['start', 'x', '--t', '9', '--lease-min', '10'])), about={}))
+        self.assertEqual((w['shared'], w['items'], w['lease_s']), (True, 'items.jsonl', 600))
+        J.check(job(**dict(w, t_min=None, t_max=None, about={})))      # the description is checked on its own
+        one = cli.wanted(cli.parser().parse_args(base))
+        self.assertEqual((one['shared'], 'items' in one, 'lease_s' in one), (False, False, False))
+
+    def test_retry_starts_a_work_list_job_again_like_any_other_job(self):
+        # After a crash or an outage it is the right command. It does not reset item failures (the docs say so).
+        class Store:
+            def __init__(self, spec):
+                self.spec = spec
+
+            def get(self, jid):
+                return self.spec
+
+            def change(self, jid, edit):
+                self.spec = edit(self.spec)
+                return self.spec
+
+            def nodes(self):
+                return {}
+        wlj = J.check(job(id='sweep-1', program=['run_item.py', '{item}', '{item_out}'], code='a1' * 20, shared=True,
+                          t_min=None, t_max=None, items='items.jsonl', lease_s=600, state='stopped', started_ts=1))
+        st = Store(wlj)
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.start(st, cli.parser().parse_args(['start', 'sweep-1', '--retry']), 9100)
+        self.assertEqual((st.spec['state'], st.spec['started_ts']), ('on', 9100))     # nodes that gave up try again
+
     def test_jobs_without_a_program_are_stored_as_older_nodes_read_them(self):
         plain = J.stored(J.check(job()))
         self.assertFalse(set(J.NEWER_FIELDS) & set(plain))
@@ -1223,7 +1295,8 @@ class OneWay(unittest.TestCase):
         """A new PISOT_TEST_ setting somewhere in the node's code must be given to jobs too."""
         import re
         own = {'ABOUT', 'BY', 'CELLS', 'CERTS', 'CODE', 'FOREIGN', 'FOREIGN_LOG', 'KIND', 'PER_CELL', 'PIP', 'PROGRAM',
-               'QUEUE', 'RECHECK', 'SEARCHER', 'SHARED', 'SURVIVORS', 'UPLOAD', 'VERIFIER', 'WORKDIR'}      # fields of a job
+               'QUEUE', 'RECHECK', 'SEARCHER', 'SHARED', 'SURVIVORS', 'UPLOAD', 'VERIFIER', 'WORKDIR',
+               'ITEMS', 'LEASE_S'}      # fields of a job
         made = {'DIR', 'RUN_ID', 'GIT_SHA', 'SEARCHER_LABEL', 'VERIFIER_LABEL', 'OVERLAY'}      # made on the node
         used = set()
         for folder in ('cluster/node', 'muse-resume/pipeline'):
