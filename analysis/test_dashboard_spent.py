@@ -1,8 +1,11 @@
-"""A row's money figure in the Nodes list says it is an estimate.
+"""A row's money figure in the Nodes list says what it is: billed, or an estimate.
 
-The billed totals we pull are per cloud and day, not per node, so there is no actual figure for a row: it is the node's own modelled total
-(hours on x its hourly rate), frozen at its feed's last publish. The row says `(est.)` and its tooltip says
-where the billed totals are. The micro still says `free`, and a node with nothing counted shows nothing.
+The clouds' bills we pull are per cloud and day, not per node, so a row's figure is one of three things, best first:
+- billed: a cloud with one machine (Google here) gives that machine its whole bill, no `(est.)`;
+- `(est.)` from the real bill: the cloud's bill shared out to its machines by modelled time (`billed_by_node` in the
+  cost report, cost.py report --billed-uri), so the machines add up to the bill;
+- `(est.)` from the node's own modelled total (hours on x its hourly rate), frozen at its feed's last publish.
+The micro still says `free`, and a node with nothing counted shows nothing.
 
 Run: python3 analysis/test_dashboard_spent.py
 
@@ -40,6 +43,40 @@ def test_a_counted_spend_says_est():
     print('[ok] spent: a counted figure reads "$x (est.)", with a tooltip saying it is not billed')
 
 
+LEDGER = {'billed_by_node': {
+    'since': '2026-12-01', 'through': {'gcp': '2026-12-23', 'aws': '2026-12-25'}, 'unattributed': {'aws': 2.5},
+    'nodes': {'gcs-cent1': {'usd': 32.07, 'basis': 'billed', 'days': 5, 'cloud': 'gcp'},
+              'aws-east1': {'usd': 41.236, 'basis': 'est.', 'days': 20, 'cloud': 'aws'}}}}
+
+
+def _three(spend):
+    o = on._orch()
+    o['nodes'] = [{'name': 'gcs-cent1', 'provider': 'gcp', 'state': 'stopped', 'spend_usd': spend},
+                  {'name': 'aws-east1', 'provider': 'aws', 'state': 'stopped', 'spend_usd': spend},
+                  {'name': 'oci-e5-ad1', 'provider': 'oci', 'state': 'running', 'spend_usd': spend}]
+    return o
+
+
+def _row(html, name):
+    return html.split(f'class="orch-name">{name}<', 1)[1].split('class="orch-why"', 1)[0]
+
+
+def test_the_bill_beats_the_model():
+    pages = tr.render({'now': NOW, 'orch': _three(1.5), 'orchNode': on._micro_feed(), 'orchClick': 'expand',
+                       'costLedger': LEDGER})
+    if pages is None:
+        return
+    compute = on._own(pages[0])[0]
+    g, a, o = _row(compute, 'gcs-cent1'), _row(compute, 'aws-east1'), _row(compute, 'oci-e5-ad1')
+    assert '$32.07</span>' in g and '(est.)' not in g, ('Google has one machine: its whole bill, not an estimate', g)
+    assert 'Billed by Google' in g and 'through 2026-12-23' in g and 'only machine' in g, g
+    assert '$41.24 (est.)</span>' in a, ('a share of the real AWS bill is an estimate', a)
+    assert 'Estimated from the real AWS bill, for the 20 days with machine time recorded' in a, a
+    assert '$2.50 of the AWS bill fell on days with no machine time recorded' in a, a
+    assert '$1.50 (est.)</span>' in o and 'Estimated, not billed' in o, ('no share known: the node\'s own model', o)
+    print('[ok] spent: Google shows its bill, AWS a share of the real bill (est.), the rest their own model (est.)')
+
+
 def test_free_and_empty_rows_are_unchanged():
     pages = tr.render({'now': NOW, 'orch': _orch([0, None]), 'orchNode': on._micro_feed(), 'orchClick': 'expand'})
     if pages is None:
@@ -52,5 +89,6 @@ def test_free_and_empty_rows_are_unchanged():
 
 if __name__ == '__main__':
     test_a_counted_spend_says_est()
+    test_the_bill_beats_the_model()
     test_free_and_empty_rows_are_unchanged()
     print('all spent label checks passed')

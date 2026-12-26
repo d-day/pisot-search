@@ -115,6 +115,12 @@ These are the costs and errors the ledger cannot see.
   Publish it with `report --publish s3://<status bucket>/status_cost.json`, after `billed`.\
   `cluster/ops/billed_sync.sh` does this on its daily run when `COST_PUBLISH_URI` and `COST_LEDGER_URI` are set.\
   Without them nothing publishes it.
+- **Billed per node:** `report --billed-uri s3://<status bucket>/status_billed.json` adds `billed_by_node` to the summary, and `billed_sync.sh` passes it.\
+  No cloud is asked per node.\
+  A cloud with one machine (Google) gives it the whole bill (`basis` is `billed`); any other cloud's bill for a day is shared out by the nodes' modelled time that day (`est.`).\
+  A billed day with no ledger time is left in `unattributed`, never spread, so days before the ledger started show up there.\
+  Nodes are mapped to clouds with the `nodes` setting, or `docs/fleet.json` when that is empty.\
+  Per-node billed figures from the clouds themselves need the `pisot-cluster` tag switched on for billing (AWS) and a tag the Oracle usage API can group by.
 - **Gaps at the edges:** the sidecar belongs to `run.sh`.\
   It misses the time between the last `stop_sidecars` and power-off, and a boot where `run.sh` stops for good.\
   A boot-time unit of its own is planned for a later PR.

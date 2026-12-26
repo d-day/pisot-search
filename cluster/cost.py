@@ -746,6 +746,61 @@ def build_report(recs, standing_rows, billed_rows, nodes_cloud, since, until, co
             'generated_ts': int(time.time())}
 
 
+def fleet_clouds(path=None):
+    """{node: cloud} from docs/fleet.json, the node list kept in the repo, or {} when it cannot be read."""
+    path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docs', 'fleet.json')
+    try:
+        with open(path) as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {n['name']: n['provider'] for n in doc.get('nodes', [])
+            if isinstance(n, dict) and n.get('name') and n.get('provider')}
+
+
+def attribute_billed(recs, clouds, nodes_cloud):
+    """What each node cost, from what its cloud billed. No cloud is asked per node, so:
+
+    - a cloud with one node (Google here) gives that node its whole bill: basis 'billed';
+    - any other cloud's bill for a day is shared out by the nodes' modelled machine time that day
+      (ledger records): basis 'est.', and it adds up to the bill;
+    - a billed day with no modelled time at all goes to `unattributed`, never spread.
+
+    recs: ledger records; clouds: the published summary's `clouds`; nodes_cloud: {node: cloud}."""
+    by_cd = {}
+    for r in recs:
+        cloud = nodes_cloud.get(r['node'])
+        if cloud is not None:
+            d = by_cd.setdefault((cloud, day_of(r['ts'])), {})
+            d[r['node']] = d.get(r['node'], 0.0) + r['usd']
+    nodes, unattributed, through = {}, {}, {}
+    for cloud, ent in sorted(clouds.items()):
+        days = [d for d in (ent.get('days') or []) if isinstance(d.get('usd'), (int, float))]
+        names = sorted(n for n, c in nodes_cloud.items() if c == cloud)
+        if not days or not names:
+            continue
+        through[cloud] = max(d['date'] for d in days)
+        if len(names) == 1:
+            nodes[names[0]] = {'usd': round(sum(d['usd'] for d in days), 4), 'basis': 'billed', 'days': len(days),
+                               'cloud': cloud}
+            continue
+        got, lost, counted = {}, 0.0, {}
+        for d in days:
+            share = by_cd.get((cloud, d['date']), {})
+            total = sum(share.values())
+            if total <= 0:
+                lost += d['usd']
+                continue
+            for n, v in share.items():
+                got[n] = got.get(n, 0.0) + d['usd'] * v / total
+                counted[n] = counted.get(n, 0) + 1
+        for n, usd in got.items():
+            nodes[n] = {'usd': round(usd, 4), 'basis': 'est.', 'days': counted[n], 'cloud': cloud}
+        if lost:
+            unattributed[cloud] = round(lost, 4)
+    return {'nodes': nodes, 'unattributed': unattributed, 'through': through}
+
+
 def format_report(rep):
     money = lambda v: f'${v:,.2f}'  # noqa: E731
     out = [f'Cost ledger, {rep["since"]} to {rep["until"]} (UTC days)', '',
@@ -879,6 +934,8 @@ def main(argv=None):
     p.add_argument('--until')
     p.add_argument('--json', action='store_true')
     p.add_argument('--publish', default='', help='also write the summary to this s3:// object')
+    p.add_argument('--billed-uri', default='', help="the published billed summary (s3://.../status_billed.json): "
+                   'adds billed_by_node, what each node cost from what its cloud billed')
     p = sub.add_parser('sync', help='fetch what AWS and Google billed and publish the daily totals')
     p.add_argument('--publish', required=True, help='s3:// object to write, e.g. s3://<status bucket>/status_billed.json')
     p.add_argument('--since', default=DEFAULT_SINCE, help='first day to total (UTC)')
@@ -933,6 +990,15 @@ def main(argv=None):
         until = a.until or today
         since = a.since or day_of(day_start(until) - 6 * 86400)
         rep = report(store, cfg, since, until)
+        if a.billed_uri:
+            billed = read_published(a.billed_uri)
+            if billed and billed.get('clouds'):
+                first = billed.get('since') or since
+                recs, _ = read_minutes(store, first, until)
+                rep['billed_by_node'] = dict(attribute_billed(recs, billed['clouds'], cfg['nodes'] or fleet_clouds()),
+                                             since=first)
+            else:
+                log('no billed summary to share out; billed_by_node left out')
         print(json.dumps(rep, indent=1) if a.json else format_report(rep))
         if a.publish:
             bucket, key = parse_s3_uri(a.publish)
