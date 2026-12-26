@@ -1285,6 +1285,11 @@ function dotAttrs(cls, key, d) {
   const ph = cls === 'live' ? beatPhase(key, d) : null;
   return ph == null ? `class="dot ${cls}"` : `class="dot ${cls} beat" style="--beat-delay:-${ph}ms"`;
 }
+// Pulse any dot (green, amber, or stopped gray) when a 1 s orchestrator pulse.nodes update arrives.
+function orchRowDotAttrs(cls, key, pulseMs) {
+  const ph = pulseMs ? beatPhase(key, { updated_ms: pulseMs }) : null;
+  return ph == null ? `class="dot ${cls}"` : `class="dot ${cls} beat" style="--beat-delay:-${ph}ms"`;
+}
 // The local feed while a run is going on that PC, else null: not when it is off,
 // and not once its test run was stopped or its finished row has been cleared.
 function runningLocal(d) {
@@ -1327,6 +1332,8 @@ function withPulse(full, pulse) {
       if (p.s) out.state = p.s;
       if (Number.isFinite(p.c)) out.pulse_cpu_pct = p.c;
       if (typeof p.j === 'string' && p.j) out.pulse_task = p.j;
+      const pms = feedMs(pulse);
+      if (pms) out.pulse_ts_ms = pms;
       return out;
     });
   }
@@ -3948,7 +3955,7 @@ function orchNodeRow(n, d) {
   return `<div class="orch-node-row">` +
     `<span class="orch-name">${orchEsc(n.name)}</span>` +
     `<span class="svc-tag ${known ? key : n.tagClass || ''}">${orchEsc(tag)}</span>` +
-    `<span class="orch-state"><span class="dot ${stateCls}"></span> ${orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
+    `<span class="orch-state"><span ${orchRowDotAttrs(stateCls, 'orch-row-' + n.name, n.pulse_ts_ms)}></span> ${orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
     `<span class="orch-facts">${slotCpu || '<span></span>'}${slotHourly || '<span></span>'}${slotTask || '<span></span>'}</span>` +
     `<span class="orch-spent">${spent}</span>` +
     diskOrFrozen +
