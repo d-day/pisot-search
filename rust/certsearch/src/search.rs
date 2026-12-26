@@ -315,7 +315,14 @@ impl Search {
                     }
                     if let Some(fk) = &o.farkas {
                         let mut cands = farkas_candidates(pat.n, pat.tf, &fm.chains, fk, a_lo, a_hi);
-                        cands.extend(exact_candidates(pat.n, pat.tf, &fm.chains, &fm.b, fk, a_lo, a_hi));
+                        match exact_candidates(pat.n, pat.tf, &fm.chains, &fm.b, a_lo, a_hi) {
+                            Exact::Found(c) => {
+                                prof::add(&prof::EXACT_FOUND, 1);
+                                cands.push(c)
+                            }
+                            Exact::Infeasible => prof::add(&prof::EXACT_INFEASIBLE, 1),
+                            Exact::GaveUp => prof::add(&prof::EXACT_GAVEUP, 1),
+                        }
                         for c in cands {
                             if self.accept(key, &c) {
                                 let rec = leaf_json(&cell, self.cls, key, &c);

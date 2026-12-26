@@ -24,13 +24,10 @@ pub mod prof {
     pub static KNOWN: AtomicU64 = AtomicU64::new(0);
     /// bits of the largest minimal gap of the last start program that called its cell empty (NaN bits: none yet); diagnosis only
     pub static EMPTY_MARGIN: AtomicU64 = AtomicU64::new(0x7ff8_0000_0000_0000);
-    /// exact candidates of cert::exact_candidates, for diagnosis: built with / without the bound equation, systems with no
-    /// solution, solutions with a negative multiplier, and the bits of the bound (the left side of the bound equation) of the last one
-    pub static EXACT_WITH: AtomicU64 = AtomicU64::new(0);
-    pub static EXACT_WITHOUT: AtomicU64 = AtomicU64::new(0);
-    pub static EXACT_NOSOL: AtomicU64 = AtomicU64::new(0);
-    pub static EXACT_NEG: AtomicU64 = AtomicU64::new(0);
-    pub static EXACT_BOUND: AtomicU64 = AtomicU64::new(0x7ff8_0000_0000_0000);
+    /// cert::exact_candidates, for diagnosis: how often it found multipliers, found that none exist, or gave up
+    pub static EXACT_FOUND: AtomicU64 = AtomicU64::new(0);
+    pub static EXACT_INFEASIBLE: AtomicU64 = AtomicU64::new(0);
+    pub static EXACT_GAVEUP: AtomicU64 = AtomicU64::new(0);
     pub fn add(c: &AtomicU64, v: u64) {
         c.fetch_add(v, Relaxed);
     }
