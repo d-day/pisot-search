@@ -376,3 +376,21 @@ Some actions erase a machine's disk for good, so check these first.
   To pause a node, stop its service and leave the request alone.
 - To read a stopped node's disk without starting it (which would start its worker), make a volume from a snapshot, attach it to a throwaway stock-Ubuntu helper in the same availability zone, and mount it `-o ro,noload`.\
   Then tear the helper and the copy volume down.
+
+- **The orchestrator's `git pull` fails on the micro.**\
+  **Symptom:** `fatal: detected dubious ownership in repository at '/opt/pisot/src'` in `journalctl -u pisot-orchestrator`, once per start, and the orchestrator never gets newer code.\
+  **Cause:** the micro's checkout belongs to the `pisot` user and sits on a detached `HEAD`, kept by the node agent's `update.sh`.\
+  The unit's own `git pull --ff-only` runs as `ubuntu`, so git refuses it; `-` on `ExecStartPre` hid the failure.\
+  Even as `pisot`, `git pull` cannot work on a detached `HEAD`, and `git config safe.directory` would not help.\
+  **Do this:** on the micro, a drop-in `/etc/systemd/system/pisot-orchestrator.service.d/update.conf` runs the node agent's own safe update as the owner:
+
+  ```
+  [Service]
+  ExecStartPre=
+  ExecStartPre=-+/usr/sbin/runuser -u pisot -- /usr/bin/bash /opt/pisot/src/cluster/node/update.sh
+  ```
+
+  Then `sudo systemctl daemon-reload`.\
+  `update.sh` holds back an update that would lose work, so the new line cannot make things worse.\
+  Check it with `sudo runuser -u pisot -- bash /opt/pisot/src/cluster/node/update.sh --check`.\
+  The unit in `cluster/orchestrator/` assumes a normal clone owned by the admin user (the A1 layout), so a machine laid out like the node agent's needs this drop-in.
