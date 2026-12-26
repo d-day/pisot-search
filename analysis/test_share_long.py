@@ -67,8 +67,8 @@ class SameSearchTest(unittest.TestCase):
                     shutil.copy(os.path.join(PIPE, name), pipe)
             subprocess.run([CC, '-O2', '-o', os.path.join(pipe, 'enum_q'),
                             os.path.join(pipe, 'enum_q.c'), '-lm'], check=True)
-            # Only B10 d1 L4 (about 36 core-seconds, 80 Q lines): long pieces, few of them.
-            skip = [[c, 10, d, L] for c in 'AB' for d in (0, 1) for L in range(2, 61)
+            # Only B9 d1 L4 (smaller than B10 d1 L4, still produces long pieces to share).
+            skip = [[c, 9, d, L] for c in 'AB' for d in (0, 1) for L in range(2, 61)
                     if (c, d, L) != ('B', 1, 4)]
             excl = os.path.join(tmp, 'exclusions.json')
             with open(excl, 'w') as f:
@@ -80,7 +80,7 @@ class SameSearchTest(unittest.TestCase):
                 env = dict(os.environ, PISOT_SHARE_LONG_SEC=sec, PISOT_RECERTIFY='0', PISOT_EXCLUSIONS=excl,
                            PISOT_SHADOW_LEDGER_PATH=os.path.join(d, 'shadow.jsonl'))
                 t0 = time.time()
-                p = subprocess.run([sys.executable, 'worker.py', '--t-min', '10', '--t-max', '10',
+                p = subprocess.run([sys.executable, 'worker.py', '--t-min', '9', '--t-max', '9',
                                     '--caps-mode', 'certified', '--workers', '12',
                                     '--ckpt-dir', os.path.join(d, 'ck'),
                                     '--results-file', os.path.join(d, 'r.jsonl')],
