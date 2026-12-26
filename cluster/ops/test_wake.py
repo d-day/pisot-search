@@ -563,5 +563,89 @@ class ClustersDir(unittest.TestCase):
         self.assertEqual(wake.W.clusters_dir(home=os.path.join(self.t, 'nohome'), ops_dir=os.path.dirname(ops), environ={}), ops)
 
 
+class FastFleetAndStatusTest(unittest.TestCase):
+    """PR 3 (FULL-ORCHESTRATION): fast-first status_fleet.json / status_jobs.json and job.py status."""
+
+    def _fleet_doc(self, updated_ts=1000, last_check_ts=990):
+        return json.dumps({
+            'v': 1, 'updated_ts': updated_ts, 'last_check_ts': last_check_ts,
+            'owner': 'oci-free-micro', 'includes_local': False, 'cpu_pct': 12.0,
+            'nodes': [{
+                'name': 'oci-s3-ad1', 'cluster': 'oci-s3-ad1', 'provider': 'oci',
+                'mode': 'restart', 'state': 'stopped', 'availability': 'STOPPED_WAKEABLE',
+                'vcpus': 6, 'cpu_pct': 0.0, 'hourly_usd': 0.13, 'budget_usd': 8.0,
+                'spend_usd': 1.5, 'remaining_usd': 6.5, 'wake': 'auto',
+                'disk_free_gb': 41, 'disk_total_gb': 50, 'job': None,
+            }],
+        }).encode()
+
+    def _jobs_doc(self, updated_ts=1000):
+        return json.dumps({
+            'v': 1, 'updated_ts': updated_ts, 'owner': 'oci-free-micro', 'done_limit': 20,
+            'counts': {'on': 1, 'stopped': 0, 'done': 5, 'refused': 0},
+            'jobs': [{
+                'id': 'bench-1', 'state': 'on', 'proof': False, 'work': 'search',
+                't_min': 9, 't_max': 9, 'priority': 0, 'nodes': ['aws-east2'],
+                'active_nodes': ['aws-east2'], 'given_up_nodes': [], 'budget_usd': 2.0, 'disk_gb': 0,
+            }],
+        }).encode()
+
+    def test_fresh_fleet_skips_live_cloud_calls(self):
+        import job, io, contextlib
+        buf = io.StringIO()
+        with mock.patch.object(wake, 'fleet_from_status', return_value=([
+            {'cluster': 'oci-s3-ad1', 'node': 'oci-s3-ad1', 'provider': 'oci', 'state': 'stopped',
+             'availability': 'STOPPED_WAKEABLE', 'workers': 6, 'cpu_pct': 0.0, 'hourly_usd': 0.13,
+             'budget_usd': 8.0, 'spent_usd': 1.5, 'remaining_usd': 6.5, 'wake': 'auto', 'job': None,
+             'disk_free_gb': 41, 'disk_total_gb': 50, 'source': 'status_fleet', 'check_age_sec': 10,
+             'feed_age_sec': 10, 'stale': False, 'owner': 'oci-free-micro', 'includes_local': False}
+        ], {'source': 'status_fleet', 'stale': False, 'age_sec': 10, 'check_age_sec': 10,
+            'owner': 'oci-free-micro', 'includes_local': False})), \
+                mock.patch.object(wake, 'fleet_snapshot', side_effect=AssertionError('must not call live cloud')), \
+                contextlib.redirect_stdout(buf):
+            rc = job.main(['fleet', '--json'])
+        self.assertEqual(rc, 0)
+        rows = json.loads(buf.getvalue())
+        self.assertEqual(rows[0]['node'], 'oci-s3-ad1')
+        self.assertEqual(rows[0]['source'], 'status_fleet')
+
+    def test_status_reads_both_feeds_and_returns_exit_codes(self):
+        import job, io, contextlib
+        def fake_http(url, timeout=10):
+            if url.endswith('status_fleet.json'):
+                return 'ok', self._fleet_doc(updated_ts=1000, last_check_ts=990)
+            if url.endswith('status_jobs.json'):
+                return 'ok', self._jobs_doc(updated_ts=1000)
+            return 'missing', None
+
+        buf = io.StringIO()
+        with mock.patch.object(wake, 'http_read', fake_http), \
+                mock.patch.object(job.time, 'time', return_value=1020), \
+                contextlib.redirect_stdout(buf):
+            rc = job.main(['status'])
+        self.assertEqual(rc, 0)
+        out = buf.getvalue()
+        self.assertIn('STOPPED_WAKEABLE', out)
+        self.assertIn('bench-1', out)
+        self.assertIn('local-pc is not in this feed', out)
+
+    def test_status_partial_returns_2_and_stale_warns(self):
+        import job, io, contextlib
+        def fake_http(url, timeout=10):
+            if url.endswith('status_fleet.json'):
+                return 'ok', self._fleet_doc(updated_ts=100, last_check_ts=100)
+            return 'missing', None
+
+        buf = io.StringIO()
+        with mock.patch.object(wake, 'http_read', fake_http), \
+                mock.patch.object(wake, 'fleet_snapshot', return_value=[]), \
+                mock.patch.object(job.time, 'time', return_value=1000), \
+                contextlib.redirect_stdout(buf), \
+                contextlib.redirect_stderr(io.StringIO()):
+            rc = job.main(['status'])
+        self.assertEqual(rc, 2)
+        self.assertIn('WARNING: STALE DATA', buf.getvalue())
+
+
 if __name__ == '__main__':
     unittest.main()

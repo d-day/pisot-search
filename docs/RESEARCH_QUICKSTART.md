@@ -144,6 +144,6 @@ These details have surprised agents on their first cluster run.
 * **Never hand-edit `node.env` or write `test.env` yourself.**\
   Always queue work through `job.py` or `evaluate.py` so reports, answer checks, and dashboard cards work.
 * **Check live fleet state before proposing.**\
-  Read `python3 cluster/ops/job.py list` and `docs/FLEET.md` rather than relying on older handoff notes.
+  Read `python3 cluster/ops/job.py status` and `docs/FLEET.md` rather than relying on older handoff notes.
 * **Do not count `BUDGET_EXCEEDED` or partial runs as exclusions.**\
   Unfinished work is undecided until an exact checker verifies complete coverage.

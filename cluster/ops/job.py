@@ -565,8 +565,13 @@ def parser():
     sub = ap.add_subparsers(dest='cmd', required=True)
     p = sub.add_parser('list', help='jobs and nodes')
     p.add_argument('--all', action='store_true', help='finished jobs too')
-    p = sub.add_parser('fleet', help='read-only live status, cores, disk, price and budget of every configured node')
+    p = sub.add_parser('fleet', help='read-only status, cores, CPU, disk, price and budget of every configured node')
     p.add_argument('--json', action='store_true', help='emit structured JSON')
+    p.add_argument('--live', action='store_true', help='bypass cached status_fleet.json and query clouds directly')
+    p = sub.add_parser('status', help='fast combined view of fleet nodes and queued jobs (~0.7 s, no credentials)')
+    p.add_argument('--json', action='store_true', help='emit structured JSON')
+    p.add_argument('--all', action='store_true', help='include recent done jobs')
+    p.add_argument('--live', action='store_true', help='bypass cached HTTPS feeds and query live sources')
     p = sub.add_parser('start', help='add a job, start it again, or change its priority')
     p.add_argument('id')
     p.add_argument('--t', type=t_range, help='what to search: 9 or 12-13')
@@ -654,6 +659,78 @@ def parser():
     return ap
 
 
+def resolve_fleet(a, now, pre_fleet=None):
+    """Fast-first fleet resolution: fresh status_fleet.json -> live clouds -> status_orchestrator.json -> stale."""
+    stale_rows, stale_meta = [], None
+    if not a.live:
+        rows, meta = pre_fleet if pre_fleet is not None else wake.fleet_from_status(wake.fleet_status_url(), now=now)
+        if rows and not meta['stale']:
+            return rows, meta
+        if rows and meta['stale']:
+            stale_rows, stale_meta = rows, meta
+            print(f"note: status_fleet.json is stale ({meta['check_age_sec']} s old); falling back to live check",
+                  file=sys.stderr)
+    reports, uri = {}, ''
+    try:
+        uri = jobs_uri(a.jobs)
+        reports = J.JobStore(uri, cache_dir=J.default_cache_dir()).nodes()
+    except (SystemExit, J.BadJob, J.S3Transient, RuntimeError):
+        pass
+    rows = wake.fleet_snapshot(reports=reports)
+    if rows:
+        return rows, {'source': 'live', 'stale': False, 'age_sec': 0, 'check_age_sec': 0,
+                      'includes_local': any(r.get('provider') == 'local' for r in rows)}
+    if stale_rows:
+        return stale_rows, stale_meta
+    orch_uri = wake.orchestrator_status_uri(uri) or f'{wake.public_status_base()}/status_orchestrator.json'
+    rows = wake.orchestrator_fleet(orch_uri, reports=reports, now=now)
+    if rows:
+        age = rows[0].get('feed_age_sec')
+        return rows, {'source': 'orchestrator', 'stale': bool(age is not None and age > wake.STATUS_STALE_SEC),
+                      'age_sec': age, 'check_age_sec': age, 'includes_local': False}
+    return [], {'source': 'none', 'stale': False, 'age_sec': None, 'check_age_sec': None, 'includes_local': False}
+
+
+def format_jobs_summary(doc, meta, everything=False):
+    counts = doc.get('counts') or {}
+    age = meta.get('age_sec')
+    head = (f"== Jobs (source: status_jobs.json, updated {age} s ago; "
+            f"{counts.get('on', 0)} on, {counts.get('stopped', 0)} stopped, {counts.get('done', 0)} done)")
+    out = [head]
+    if meta.get('stale'):
+        out.append(f"WARNING: STALE JOBS DATA (updated {age} s ago; threshold {wake.STATUS_STALE_SEC} s) "
+                   "— run 'job.py list --all' for live S3.")
+    shown = 0
+    for j in doc.get('jobs') or []:
+        st = j.get('state', 'on')
+        if st == 'done' and not everything:
+            continue
+        shown += 1
+        kind = 'PROOF' if j.get('proof') else 'test'
+        t_min, t_max = j.get('t_min'), j.get('t_max')
+        what = (f"t={t_min}" if t_min == t_max else f"t={t_min}-{t_max}") if t_min is not None else (j.get('work') or '-')
+        active = j.get('active_nodes') or []
+        where = f"on {','.join(active)}" if active else 'waiting'
+        extra = []
+        if j.get('nodes'):
+            extra.append(f"only for {','.join(j['nodes'])}")
+        if j.get('same_node_as'):
+            extra.append(f"same node as {j['same_node_as']}")
+        if j.get('given_up_nodes'):
+            extra.append(f"GIVEN UP by {','.join(j['given_up_nodes'])}")
+        if j.get('budget_usd'):
+            extra.append(f"at most ${j['budget_usd']:.2f}")
+        if j.get('disk_gb'):
+            extra.append(f"disk: {j['disk_gb']}G")
+        tail = ('  ' + '  '.join(extra)) if extra else ''
+        out.append(f"{st:<8} {kind:<6} {j.get('id', ''):<28} {what:<9} priority {j.get('priority', 0):<4} {where}{tail}")
+    if not shown:
+        out.append('(no open jobs)')
+    if not everything and counts.get('done'):
+        out.append(f"({counts['done']} done; --all shows recent {doc.get('done_limit', 20)}, job.py list --all shows all)")
+    return '\n'.join(out)
+
+
 def main(argv=None):
     a = parser().parse_args(argv)
     now = int(time.time())
@@ -667,18 +744,45 @@ def main(argv=None):
         prefetch = wake.Prefetch()
     try:
         if a.cmd == 'fleet':
-            reports, uri = {}, ''
-            try:
-                uri = jobs_uri(a.jobs)
-                reports = J.JobStore(uri, cache_dir=J.default_cache_dir()).nodes()
-            except (SystemExit, J.BadJob, J.S3Transient, RuntimeError):
-                pass
-            rows = wake.fleet_snapshot(reports=reports)
-            if not rows:
-                # No cluster files on this machine (the Windows checkout, a fresh clone): ask the orchestrator's feed.
-                rows = wake.orchestrator_fleet(wake.orchestrator_status_uri(uri), reports=reports)
+            rows, _ = resolve_fleet(a, now)
             print(json.dumps(rows, indent=1) if a.json else wake.format_fleet(rows))
-            return 0
+            return 0 if rows else 1
+        if a.cmd == 'status':
+            from concurrent.futures import ThreadPoolExecutor
+            pre_fleet, pre_jobs = None, (None, {'source': 'none', 'stale': False, 'age_sec': None})
+            if not a.live:
+                with ThreadPoolExecutor(max_workers=2) as ex:
+                    ff = ex.submit(wake.fleet_from_status, wake.fleet_status_url(), wake.http_read, now)
+                    fj = ex.submit(wake.jobs_from_status, wake.jobs_status_url(), wake.http_read, now)
+                    pre_fleet, pre_jobs = ff.result(), fj.result()
+            fleet_rows, fleet_meta = resolve_fleet(a, now, pre_fleet=pre_fleet)
+            jobs_doc, jobs_meta = pre_jobs
+            if a.json:
+                print(json.dumps({
+                    'fleet': {
+                        'source': fleet_meta['source'], 'stale': fleet_meta['stale'],
+                        'age_sec': fleet_meta['check_age_sec'], 'includes_local': fleet_meta['includes_local'],
+                        'nodes': fleet_rows,
+                    },
+                    'jobs': {
+                        'source': jobs_meta['source'], 'stale': jobs_meta['stale'],
+                        'age_sec': jobs_meta['age_sec'],
+                        'counts': (jobs_doc or {}).get('counts'),
+                        'jobs': (jobs_doc or {}).get('jobs') if jobs_doc else None,
+                    },
+                }, indent=1))
+            else:
+                owner = fleet_meta.get('owner') or '-'
+                print(f"== Fleet (source: {fleet_meta['source']}, owner: {owner}, checked {fleet_meta.get('check_age_sec')} s ago)")
+                print(wake.format_fleet(fleet_rows) if fleet_rows else '(fleet unavailable)')
+                print()
+                if jobs_doc is not None:
+                    print(format_jobs_summary(jobs_doc, jobs_meta, everything=a.all))
+                else:
+                    print('== Jobs (unavailable — run job.py list --all with AWS credentials)')
+                print('\nnext: job.py fleet --live (fresh cloud query) | job.py start <id> --help | job.py list --all')
+            ok_f, ok_j = bool(fleet_rows), jobs_doc is not None
+            return 0 if (ok_f and ok_j) else (2 if (ok_f or ok_j) else 1)
         store = J.JobStore(jobs_uri(a.jobs), cache_dir=J.default_cache_dir())
         if a.cmd == 'list':
             good, bad = store.jobs()
