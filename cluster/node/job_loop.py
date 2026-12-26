@@ -27,11 +27,13 @@ SIGUSR1 are passed on, and the loop ends when the work has drained (exit 75).
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
@@ -51,6 +53,21 @@ COPY_STOP_SEC = 25          # ... and once the node itself was asked to stop
 NOT_COPIED = ('code/*', 'bin/*', 'ckpt/*', 'pylib/*', 'out/*', '*.tmp')
 LOG_EXCERPT = 'worker_excerpt.log'   # what worker.log gained while this node ran the job
 LOG_EXCERPT_BYTES = 4_000_000       # the end of it, when it is longer
+# What a job's copy also holds about the node, so nothing has to be read from the machine by hand
+# after it powers off: its journal while the job ran, and its settings.
+JOURNAL_EXCERPT = 'journal_excerpt.log'
+JOURNAL_BYTES = 2_000_000
+JOURNAL_SEC = 30
+SETTINGS_FILE = 'node_settings.txt'
+# Settings shown with their value. Any other PISOT_ name is listed as set, without its value, so a
+# setting added later (a topic, a token, a bucket) stays private until someone decides otherwise.
+SHOWN_SETTINGS = frozenset((
+    'ALLOW_ARM_PROOF AUTO_UPDATE AWS_LIB BUDGET_USD CAPS_MODE COST_LEDGER DISK_WARN_PCT DRAIN_SECONDS '
+    'HARNESS_CGROUP HOLD HOURLY_USD IDLE_GRACE_MIN MACHINE_TYPE MODE NODE_NAME ONLY_CELLS '
+    'PATIENT_DRAIN_SECONDS POST POST_T_MAX POWEROFF_WHEN_DONE POWEROFF_WHEN_IDLE REF SHARD SHARE_LONG_SEC '
+    'SPECULATIVE_RUN_ID STARTUP_BENCH STATUS_FULL_SEC SUB_TIMEOUT T_MAX T_MIN WINDOW WORKERS').split())
+# The value of a setting with one of these words in its name is blanked out of the journal text.
+PRIVATE_NAME = re.compile(r'TOKEN|SECRET|TOPIC|KEY|PASSWORD|AUTH|URL|URI|BUCKET|JOBS|QUEUE|CREDENTIAL', re.I)
 GB = 1 << 30
 DISK_SAMPLE_SEC = 10        # how often the data disk is looked at, so a short peak is not missed
 DISK_KEEP = 30              # growth is remembered for this many jobs
@@ -154,6 +171,7 @@ class Loop:
             self.spent = {}         # job id -> {"started_ts", "usd"}, jobs with a budget only
         self.not_copied = set()     # jobs whose run folder could not be copied to S3
         self.log_from = {}          # job id -> size of worker.log when this process first started it
+        self.started_at = {}        # job id -> time this process first started it
         self.sd = foreign_watch.Systemd()
         # Programs this node was asked to watch, kept on disk: a node that starts while the
         # list cannot be read must not power off under one.
@@ -365,6 +383,7 @@ class Loop:
 
     def note_log_start(self, jid):
         """Remember how long worker.log is, so the copy can include only this job's part of it."""
+        self.started_at.setdefault(jid, time.time())
         try:
             self.log_from.setdefault(jid, os.path.getsize(os.path.join(self.data, 'worker.log')))
         except OSError:
@@ -392,6 +411,70 @@ class Loop:
         except OSError as e:
             log(f'{job["id"]}: could not write {LOG_EXCERPT}: {e}')
 
+    def private_values(self):
+        """Values of this node's settings that must never be written into a copy."""
+        vals = {v for k, v in self.env.items() if PRIVATE_NAME.search(k) and len(v) >= 6}
+        for v in list(vals):            # a bucket name is private too, wherever it turns up
+            m = re.match(r'(?:s3|gs)://([^/]+)', v)
+            if m and len(m.group(1)) >= 6:
+                vals.add(m.group(1))
+        return sorted(vals, key=len, reverse=True)
+
+    def scrub(self, text):
+        for v in self.private_values():
+            text = text.replace(v, '***')
+        return text
+
+    def write_settings(self, src):
+        """node_settings.txt: the settings that matter for reading a run, with their values; any
+        other PISOT_ setting only by name. A failure here only leaves the file out."""
+        lines = ['# settings of this node when the job ended (values of private settings are not shown)']
+        for k in sorted(self.env):
+            if not k.startswith('PISOT_'):
+                continue
+            lines.append(f'{k}={self.env[k]}' if k[len('PISOT_'):] in SHOWN_SETTINGS and not PRIVATE_NAME.search(k)
+                         else f'{k}=(set, not shown)')
+        self.write_text(os.path.join(src, SETTINGS_FILE), '\n'.join(lines) + '\n')
+
+    def write_journal(self, job, src):
+        """journal_excerpt.log: this service's journal since this process started the job. It holds
+        what worker.log lacks: the service stopped and started, updates, and the exit statuses.
+        Private values are blanked out. The node's user needs the systemd-journal group to read it;
+        without that the file says so, and a failure never holds up the job."""
+        final = os.path.join(src, JOURNAL_EXCERPT)
+        began = self.started_at.get(job['id'])
+        if began is None:
+            return
+        since = (datetime.fromtimestamp(began, timezone.utc) - timedelta(minutes=1)).strftime('%Y-%m-%d %H:%M:%S UTC')
+        head = f'# {self.node} journal of pisot-node since {since}'
+        try:
+            p = subprocess.run(['journalctl', '-u', 'pisot-node', '--since', since, '--no-pager', '-o', 'short-iso'],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, errors='replace',
+                               timeout=JOURNAL_SEC, check=False)
+            out, err = p.stdout, p.stderr
+            readable = p.returncode == 0 and out.strip() and 'No entries' not in out \
+                and 'insufficient permissions' not in err and 'not seeing messages' not in err + out
+            if readable:
+                out = self.scrub(out)
+                if len(out) > JOURNAL_BYTES:
+                    out = '[the start of it was cut]\n' + out[-JOURNAL_BYTES:]
+                text = f'{head}\n{out}'
+            else:
+                text = (f'{head}\n# not available: this node\'s user could not read the journal '
+                        f'(exit {p.returncode}). The service needs SupplementaryGroups=systemd-journal; '
+                        f'see docs/JOBS.md, "Follow a job and read its results".\n')
+        except (OSError, subprocess.SubprocessError) as e:
+            text = f'{head}\n# not available: {type(e).__name__}\n'
+        self.write_text(final, text)
+
+    def write_text(self, final, text):
+        try:
+            with open(final + '.tmp', 'w', encoding='utf-8') as f:
+                f.write(text)
+            os.replace(final + '.tmp', final)
+        except OSError as e:
+            log(f'could not write {os.path.basename(final)}: {e}')
+
     def copy_results(self, job):
         """Copy the job's run folder to S3, so its report can be read with this machine off.
         A copy that fails is reported (`job.py list`) and never holds up the job."""
@@ -399,6 +482,8 @@ class Loop:
         if job['proof'] or not J.copies_results(job) or not os.path.isdir(src):
             return
         self.write_log_excerpt(job, src)
+        self.write_settings(src)
+        self.write_journal(job, src)
         jid, dest = job['id'], f'{J.results_of(self.store.uri, job["id"])}/{self.node}'
         cmd = ['aws', 's3', 'sync', src, dest, '--only-show-errors', '--no-progress']
         for pattern in NOT_COPIED:

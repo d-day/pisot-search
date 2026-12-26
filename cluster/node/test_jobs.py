@@ -830,8 +830,10 @@ class Nodes(unittest.TestCase):
         self.write('end.crt', '0')
         self.until('n1 rck started')
         self.state('crt', 'done')
-        # Its results were there before it was marked done, without code and checkpoints.
-        self.assertEqual(sorted(os.listdir(self.results('crt'))), ['job_done', 'report.md', 'worker_out.txt'])
+        # Its results were there before it was marked done, without code and checkpoints. The
+        # node's journal and settings come with them.
+        self.assertEqual(sorted(os.listdir(self.results('crt'))),
+                         ['job_done', 'journal_excerpt.log', 'node_settings.txt', 'report.md', 'worker_out.txt'])
         seen = self.seen('n1', 'rck')
         self.assertEqual(seen['argv'][-4:], ['--dir', os.path.join(self.t, 'data/n1/recheck_inputs/t14/out/root'),
                                              '--workers', '1'])         # back to the node's own number
@@ -896,6 +898,57 @@ class Nodes(unittest.TestCase):
         self.assertIn('LINE FROM THIS JOB', text)
         self.assertNotIn('EARLIER JOB', text)
         self.assertIn('n1 worker.log', text.splitlines()[0])
+
+    def copy_with_journal(self, journal, **env):
+        """Run a copied job on a node whose journalctl prints `journal`; return the results folder."""
+        self.write('home/.local/bin/journalctl', f'#!/bin/sh\necho "ARGS $*"\ncat <<"EOF"\n{journal}\nEOF\n', 0o755)
+        self.ok('start', 'sent', '--t', '9', '--copy-results')
+        self.write('end.sent', '0')
+        self.node(**env)
+        self.state('sent', 'done')
+        return self.results('sent')
+
+    def read(self, folder, name):
+        with open(os.path.join(folder, name)) as f:
+            return f.read()
+
+    def test_the_copy_has_the_nodes_journal_with_private_values_blanked(self):
+        folder = self.copy_with_journal(
+            'Dec 26 04:00:01 n1 systemd[1]: Stopping pisot-node.service\n'
+            'Dec 26 04:00:02 n1 run.sh[1]: notice sent to https://ntfy.sh/sekret-topic-123\n'
+            'Dec 26 04:00:03 n1 run.sh[1]: wrote privatestore/parked/n1.json',
+            PISOT_NTFY_TOPIC='sekret-topic-123', PISOT_EXTRA_BUCKET='s3://privatestore/other')
+        text = self.read(folder, 'journal_excerpt.log')
+        self.assertIn('n1 journal of pisot-node since ', text.splitlines()[0])
+        self.assertIn('ARGS -u pisot-node --since ', text)
+        self.assertIn('Stopping pisot-node.service', text)
+        self.assertNotIn('sekret-topic-123', text)
+        self.assertNotIn('privatestore', text)      # the bucket of an s3:// setting is blanked on its own too
+        self.assertIn('https://ntfy.sh/***', text)
+
+    def test_a_journal_the_node_cannot_read_says_so_and_does_not_stop_the_copy(self):
+        folder = self.copy_with_journal('-- No entries --')
+        text = self.read(folder, 'journal_excerpt.log')
+        self.assertIn('not available', text)
+        self.assertIn('systemd-journal', text)
+        self.assertTrue(os.path.exists(os.path.join(folder, 'node_settings.txt')))   # the rest was still copied
+
+    def test_the_service_may_read_its_own_journal(self):
+        """Without this group the journal copy says "not available" on every node."""
+        with open(os.path.join(HERE, 'pisot-node.service')) as f:
+            self.assertIn('SupplementaryGroups=systemd-journal', f.read().splitlines())
+
+    def test_the_copy_has_the_nodes_settings_and_hides_what_is_private(self):
+        folder = self.copy_with_journal('x', PISOT_NTFY_TOPIC='sekret-topic-123', PISOT_BUDGET_USD='9',
+                                        PISOT_NEW_THING='shown-by-mistake', AWS_SECRET_ACCESS_KEY='aws-sekret-1')
+        text = self.read(folder, 'node_settings.txt')
+        self.assertIn('PISOT_BUDGET_USD=9', text)
+        self.assertIn('PISOT_WORKERS=1', text)
+        self.assertIn('PISOT_NTFY_TOPIC=(set, not shown)', text)
+        self.assertIn('PISOT_JOBS=(set, not shown)', text)
+        self.assertIn('PISOT_NEW_THING=(set, not shown)', text)     # a setting nobody listed is private
+        for secret in ('sekret-topic-123', 'shown-by-mistake', 'aws-sekret-1', URI):
+            self.assertNotIn(secret, text)
 
     def test_a_copy_that_fails_does_not_hold_up_the_job(self):
         self.stub_checkers()
