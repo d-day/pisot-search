@@ -146,6 +146,8 @@
   .top-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%}
   .orch-bar{flex:1 1 260px;min-width:min(100%,445px);padding:5px 6px 5px 8px;margin-bottom:0;border-radius:10px;border-left:3px solid #64748b;font-size:0.74rem;color:var(--muted);font-variant-numeric:tabular-nums}
   .orch-bar .orch-row{gap:4px 5px}
+  /* Two groups: state and CPU line pinned to the left edge, heartbeat, provider dots and Nodes button pinned to the right edge. */
+  .orch-bar .heartbeat-wrap{margin-left:auto}
   .orch-bar .orch-btn{padding:3px 8px}
   .orch-bar .dot{display:inline-block;vertical-align:middle}
   .orch-bar.live{border-left-color:var(--green)}.orch-bar.stale{border-left-color:var(--amber)}.orch-bar.alert{border-left-color:var(--red)}
