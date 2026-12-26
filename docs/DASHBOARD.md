@@ -107,6 +107,9 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
   A stale or offline dot stays still. `analysis/test_dashboard_beats.py` checks it.
 * **Nodes:** opens a list under the header with one row per node the orchestrator lists.
   * **Cells:** provider, state, spend, why it is parked and its frozen disks.
+  * **Spend:** shown as `$x (est.)`.\
+    No cloud bills per node, so it is the node's modelled total (hours on x its hourly rate), frozen at its feed's last publish.\
+    What each cloud actually billed is the Total Billed Cost card, by cloud.
   * **With a feed:** a node that has its own feed also shows its CPU, cost per hour and current task.
   * **Parked reason:** short (`stop.sh`, `self: budget cap`); hover it for the marker's full text.
   * **Frozen disks:** the last cell, described in "Frozen disks in the Nodes list" below.
@@ -305,3 +308,4 @@ The explorer has no header tab; the heat-map box links to it.
 * **Oracle default:** `python3 analysis/test_dashboard_oradefault.py`.
 * **Orchestrator bar and Nodes list:** `python3 analysis/test_dashboard_orchbar.py`.
 * **ORCH list:** `python3 analysis/test_dashboard_orchnode.py` (also run by `make test-scripts`).
+* **Spend label:** `python3 analysis/test_dashboard_spent.py`.
