@@ -294,6 +294,16 @@ def test_cpu_sparkline_sits_beside_the_parked_words():
     print('[ok] the CPU line sits beside "N parked" (phones hide the words); without CPU data only the words show')
 
 
+def test_the_cpu_line_stays_on_a_phone_drawn_smaller():
+    """Below 460px the line used to be hidden outright, so a phone never showed it. It is kept and drawn at 28px
+    instead of 44px. (Whether the bar still fits on one line is checked by eye at 390px: node has no layout.)"""
+    with open(os.path.join(tr.REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
+        css = f.read()
+    assert '.orch-spark{display:none}' not in css, 'no width hides the CPU line any more'
+    assert '@media(max-width:460px){.orch-spark svg{width:28px;height:auto}}' in css, 'a phone draws it smaller'
+    print('[ok] a phone keeps the CPU line, drawn at 28px')
+
+
 def test_the_cpu_line_holds_still_under_the_mouse_so_its_tooltip_can_be_read():
     """The line gets a new point every second and drawing it replaces the <svg> that holds the tooltip, which makes
     the tooltip blink out. While a mouse is over the line it keeps its drawing, and it catches up on leave. A touch
@@ -360,6 +370,7 @@ if __name__ == '__main__':
     test_the_heartbeat_sits_in_the_bar_and_nodes_is_its_one_button()
     test_a_pulse_does_not_hide_a_stuck_check_loop()
     test_cpu_sparkline_sits_beside_the_parked_words()
+    test_the_cpu_line_stays_on_a_phone_drawn_smaller()
     test_the_cpu_line_holds_still_under_the_mouse_so_its_tooltip_can_be_read()
     test_billed_pill()
     print('all orchestrator bar checks passed')
