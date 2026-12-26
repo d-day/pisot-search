@@ -37,10 +37,11 @@ def test_a_live_feed_shows_its_disk():
     if pages is None:
         return
     own = _own(pages)
-    assert 'disk 12.3/47 GB' in own, own
+    assert 'disk 12/47 GB' in own, own
+    assert '<span class="orch-frozen"><span class="orch-disk"' in own, 'live disk sits in the last column'
     assert 'orch-disk low' not in own, 'a quarter full is not a warning'
-    assert 'measured on the node itself' in own and '34.7 GB free' in own, 'the tooltip says it is a measurement'
-    print('[ok] disk: a live feed shows used/total GB, measured on the node')
+    assert 'measured on the node itself' in own and '12.34 of 47 GB used' in own and '34.7 GB free' in own, 'the tooltip keeps exact figures'
+    print('[ok] disk: a live feed shows rounded used/total GB in the last column, exact in tooltip')
 
 
 def test_a_nearly_full_disk_is_amber():
@@ -61,7 +62,7 @@ def test_no_figure_without_a_live_feed_or_a_disk():
     if pages is None:
         return
     for i in range(4):
-        assert 'orch-disk' not in _own(pages, i) and 'disk ' not in _own(pages, i).split('orch-why', 1)[1], (i, _own(pages, i))
+        assert 'orch-disk' not in _own(pages, i) and 'disk ' not in _own(pages, i), (i, _own(pages, i))
     print('[ok] disk: a stale feed, a missing field or an unreadable one shows nothing, never a made-up number')
 
 
