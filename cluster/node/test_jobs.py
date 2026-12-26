@@ -987,12 +987,12 @@ class Nodes(unittest.TestCase):
                    f'esac\n{real}\n', 0o755)
         self.ok('start', 'crt', '--certs', '~/certs', '--node', 'n1', *self.ABOUT)
         self.write('end.crt', '0')
-        n = self.node()
+        n = self.node(PISOT_JOBS_COPY_STOP_SEC='2')
         self.until('copying')
         t0 = time.time()
         os.kill(n.pid, signal.SIGTERM)
         self.assertEqual(n.wait(50), 75)
-        self.assertLess(time.time() - t0, job_loop.COPY_STOP_SEC + 10)
+        self.assertLess(time.time() - t0, 2 + 10)
         self.assertEqual(self.store.get('crt')['state'], 'done')
 
     def test_a_job_that_has_spent_its_budget_is_stopped_and_the_node_goes_on(self):
