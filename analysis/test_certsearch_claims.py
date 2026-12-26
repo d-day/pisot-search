@@ -1017,6 +1017,132 @@ def fake_certificates(src, dst, skip_l2=False):
 
 
 @unittest.skipUnless(POSIX and os.path.isdir(S1B), 'needs ~/s1b_small/1 (result files of stage 1b, part 1)')
+class RetrySources(Fixture):
+    """--retry-source: retry results (fb_*.res.json) of another job settle an error attempt of the sources when they re-ran that
+    polynomial set without an error.  They never exclude anything and build no claim."""
+
+    def job_with_error(self, sets=('c5',)):
+        """A source whose retry file for A_1 = 12 has an error attempt on each of `sets`; returns (top, retry file stem)."""
+        top, folder = self.source(shard=False)
+        c = self.classes[0]
+        stem = 'fb_t15_A0_L2_m0_c%d%d_12_w' % c
+        put(os.path.join(folder, stem + '.res.json'), dict(case=CASE, L=L, mask=MASK, cls=list(c), A1=12, won=None, sec=0.1,
+                                                           log=[[[x], 'survives', 3] for x in ('c7',)] + [[list(x.split(',')), "error RuntimeError('node budget exhausted')", 9] for x in sets]))
+        return top, stem
+
+    def retry_folder(self, log, name='retry1', suffix='x', **fields):
+        c = self.classes[0]
+        folder = os.path.join(self.tmp.name, name)
+        put(os.path.join(folder, 'fb_t15_A0_L2_m0_c%d%d_12_%s.res.json' % (c[0], c[1], suffix)),
+            dict(dict(case=CASE, L=L, mask=MASK, cls=list(c), A1=12, won=None, log=log, sec=1.0), **fields))
+        return folder
+
+    def test_a_retry_error_that_a_retry_source_re_ran_without_error_is_settled(self):
+        top, _stem = self.job_with_error()
+        r = self.retry_folder([[['c5'], 'survives', 900]])
+        rc, text = self.go('--retry-source', r, '--shard', self.shard_of(top), sources=[top])
+        self.assertEqual(rc, 0, text)
+        rep = get(os.path.join(self.out, 'claims_report.json'))
+        self.assertEqual(rep['verdict'], 'PASSED')
+        self.assertIn('RETRY SETTLED t=15', text)
+        self.assertEqual(rep['retry']['settled_jobs'], 1)
+
+    def shard_of(self, top):
+        path = os.path.join(self.tmp.name, 'own.shard.json')
+        put(path, dict(v=1, cells=[dict(t=T, case=CASE, L=L, level='root', mask=MASK, A1=A1S, sets=['c5,c7'])]))
+        return path
+
+    def test_without_the_retry_source_the_same_error_is_still_incomplete(self):
+        top, _stem = self.job_with_error()
+        rc, text = self.go('--shard', self.shard_of(top), sources=[top])
+        self.assertEqual(rc, 4, text)
+        self.assertIn('RETRY ERROR t=15', text)
+
+    def test_a_retry_of_another_set_settles_nothing(self):
+        top, _stem = self.job_with_error()
+        r = self.retry_folder([[['c5', 'c11'], 'survives', 900]])
+        rc, text = self.go('--retry-source', r, '--shard', self.shard_of(top), sources=[top])
+        self.assertEqual(rc, 4, text)
+        self.assertIn('RETRY ERROR t=15', text)
+
+    def test_a_retry_that_ends_in_an_error_again_settles_nothing(self):
+        top, _stem = self.job_with_error()
+        r = self.retry_folder([[['c5'], "error RuntimeError('empty cell without a certificate: x A1=12')", 7]])
+        rc, text = self.go('--retry-source', r, '--shard', self.shard_of(top), sources=[top])
+        self.assertEqual(rc, 4, text)
+        self.assertIn('RETRY ERROR t=15', text)
+
+    def test_every_error_set_of_a_file_has_to_be_re_run(self):
+        top, _stem = self.job_with_error(sets=('c5', 'c5,c11'))
+        r = self.retry_folder([[['c5'], 'survives', 900]])
+        rc, text = self.go('--retry-source', r, '--shard', self.shard_of(top), sources=[top])
+        self.assertEqual(rc, 4, text)
+        r2 = self.retry_folder([[['c5'], 'survives', 900], [['c11', 'c5'], 'survives', 800]], name='retry2')
+        rc, text = self.go('--retry-source', r2, '--shard', self.shard_of(top), sources=[top])
+        self.assertEqual(rc, 0, text)                  # the order of the names in a set does not matter
+
+    def test_an_undecided_retry_error_of_cell_json_is_settled_the_same_way(self):
+        top, folder = self.source()
+        c = self.classes[0]
+        job = 'fb_t15_A0_L2_m0_c%d%d_12_w' % c
+        entry = dict(job=job, why='retry error', attempts=[['c5,c7,c11', "error RuntimeError('node budget exhausted')"]])
+        put(os.path.join(os.path.dirname(folder), 'cell.json'), dict(cell='001-t15-A0-L2-root-m0', undecided=[entry], crashed=[]))
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 4, text)
+        self.assertIn('CELL WITH UNDECIDED JOBS', text)
+        r = self.retry_folder([[['c5', 'c7', 'c11'], 'survives', 5000]])
+        rc, text = self.go('--retry-source', r, sources=[top])
+        self.assertEqual(rc, 0, text)
+        self.assertIn('RETRY SETTLED source', text)
+
+    def test_another_kind_of_undecided_job_is_not_settled(self):
+        top, folder = self.source()
+        c = self.classes[0]
+        entry = dict(job='fb_t15_A0_L2_m0_c%d%d_12_w' % c, why='node limit', attempts=[['c5', "error RuntimeError('node budget exhausted')"]])
+        put(os.path.join(os.path.dirname(folder), 'cell.json'), dict(cell='001-t15-A0-L2-root-m0', undecided=[entry], crashed=[]))
+        r = self.retry_folder([[['c5'], 'survives', 5000]])
+        rc, text = self.go('--retry-source', r, sources=[top])
+        self.assertEqual(rc, 4, text)
+
+    def test_a_retry_source_with_an_exclusion_is_refused(self):
+        top, _stem = self.job_with_error()
+        r = self.retry_folder([[['c5'], 'excluded', 900]], won=['c5'])
+        rc, text = self.go('--retry-source', r, '--shard', self.shard_of(top), sources=[top])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('RETRY SOURCE WITH AN EXCLUSION', text)
+
+    def test_a_retry_file_that_says_another_job_than_its_name_is_refused(self):
+        top, _stem = self.job_with_error()
+        r = self.retry_folder([[['c5'], 'survives', 900]], A1=13)
+        rc, text = self.go('--retry-source', r, '--shard', self.shard_of(top), sources=[top])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('says another job than its name', text)
+
+    def test_a_retry_job_that_asks_about_no_error_is_listed(self):
+        top, folder = self.source()
+        r = self.retry_folder([[['c5'], 'survives', 900]])
+        rc, text = self.go('--retry-source', r, sources=[top])
+        self.assertEqual(rc, 0, text)
+        self.assertIn('RETRY SOURCE FILES WITHOUT A MATCH', text)
+
+    def test_a_retry_source_is_fetched_from_s3_with_its_own_filter(self):
+        top, _stem = self.job_with_error()
+        bucket = os.path.join(self.tmp.name, 'bucket')
+        aws = os.path.join(self.tmp.name, 'bin', 'aws')
+        put(aws, AWS_STUB)
+        os.chmod(aws, 0o755)
+        os.environ['STUB_BUCKET'] = bucket
+        os.environ['PISOT_TEST_UPLOAD'] = 's3://bucket/queue/test-runs/claims-1/out'
+        r = self.retry_folder([[['c5'], 'survives', 900]])
+        shutil.copytree(r, os.path.join(bucket, 'queue', 'test-runs', 'retry-1', 'out', 'compare', 'rust'))
+        rc, text = self.go('--retry-source', 'retry-1', '--aws', aws, '--shard', self.shard_of(top), sources=[top])
+        self.assertEqual(rc, 0, text)
+        with open(os.path.join(self.tmp.name, 'aws.log')) as f:
+            log = f.read()
+        self.assertIn('s3 sync s3://bucket/queue/test-runs/retry-1/out/compare/rust', log)
+        self.assertIn('--include fb_*.res.json', log)
+
+
 class RealStage1b(Fixture):
     def test_part_1_of_stage_1b_with_fake_certificates(self):
         src = os.path.join(self.tmp.name, 's1b')

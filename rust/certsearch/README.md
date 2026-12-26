@@ -672,7 +672,13 @@ What it does, step by step (each prints `CLAIMS step NAME: ...`):
   Every mask of the windows must have results of every admissible class for every A_1; if not, it is `NOT FINISHED`.\
   A root or retry result file that excludes an A_1 no window holds alive is `RESULTS WITHOUT A CLAIM`: no claim can cover that A_1.\
   That makes the run INCOMPLETE; `--allow-unclaimed` turns it into a note.\
-  A retry file with an attempt that ended in an error is `RETRY ERROR`, also INCOMPLETE, because the sweep counts such a job as undecided.
+  A retry file with an attempt that ended in an error is `RETRY ERROR`, also INCOMPLETE, because the sweep counts such a job as undecided.\
+  `--retry-source ID[:PATH]` (repeat it; PATH is `compare/rust` unless given; a local folder also works) names retry results that re-ran such an attempt.\
+  An error attempt of a set counts as settled when a retry source holds a retry file of the same job with that set and no error on it.\
+  A file or an undecided job of `cell.json` (only `why` `retry error`) whose every error attempt is settled is the note `RETRY SETTLED`, not INCOMPLETE.\
+  The A_1 stay alive and the retry results are not certified: a retry source only settles an error attempt, it never excludes anything and builds no claim.\
+  A retry file that excludes an A_1 (`won`), records an `err`, or says another job than its name stops the run (`RETRY SOURCE WITH AN EXCLUSION OR AN ERROR`).\
+  A retry job that no error attempt asked about is the note `RETRY SOURCE FILES WITHOUT A MATCH`.
 - `collect`: `collect.py` per t, and with `--level2` also `collect_l2.py`.\
   The windows come from the root cells of the shard files (`--windows FILE` overrides them).\
   With `--level2`, each (case, L, mask, A_1) with a level-2 result file that excludes A_2 values needs a level-2 claim or a root claim that closes that A_1.\
@@ -704,7 +710,7 @@ INCOMPLETE means one of these:
 - masks or cells not finished;
 - level-2 cells without the root results `collect_l2.py` needs;
 - results without a claim, or level-2 results that no claim covers;
-- a retry with an error attempt;
+- a retry with an error attempt that no `--retry-source` re-ran without error;
 - only a subset checked, or a `t` asked for with no claim checked.
 
 FAILED covers anything wrong, including an unexpected error.
