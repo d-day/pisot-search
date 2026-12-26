@@ -491,7 +491,7 @@ class S3WorkQueue:
         no = {'claimed': False, 'kind': None, 'previous_host': None}
         try:
             if self._head(self._k('done', task_key)) is not None:
-                return no
+                return dict(no, reason='done')
             claim_key = self._k('claims', task_key)
             if self._put(claim_key, self._payload(task_key), if_none_match=True):
                 self._own(task_key, claim_key)
