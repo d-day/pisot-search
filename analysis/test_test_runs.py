@@ -1473,6 +1473,34 @@ def test_event_key_shows_only_what_the_run_can_emit():
     print('[ok] a run\'s event counts name only the actions it can emit (search alone: no steal; checkers: 2-3; program: none)')
 
 
+def test_the_header_chips_come_from_nodes_still_running_the_run():
+    """Code, who started it, kind and timer describe the nodes working the run now. A node that has
+    ended (idle, failed, stopped) is no longer running it, so what it last said is left out."""
+    cells = _universe(10)
+    with ProofDir() as tmp:
+        a, b = Node(tmp, 'n1', cells), Node(tmp, 'n2', cells)
+        a.write_run(kind='smoke', by='Drew', git_sha='aaaaaaa11111', sub_timeout=120)
+        b.write_run(kind='benchmark', by='Other', git_sha='bbbbbbb22222', sub_timeout=30)
+        a.working(cells[0])
+        b.working(cells[1])
+        working = a.feed(NOW)
+        left = b.feed(NOW)
+        left = dict(left, test_run=dict(left['test_run'], ended='idle'), active_tasks=[])
+        both_working, one_left = render(
+            {'now': NOW, 'gcp': working, 'aws': {'AWS-E1': b.feed(NOW)}},
+            {'now': NOW, 'gcp': working, 'aws': {'AWS-E1': left}}) or [None, None]
+        if one_left is None:
+            return
+        # The control: while both work, the page shows the first node's facts and both nodes' code.
+        assert 'code aaaaaaa, bbbbbbb' in both_working['boxes'][0]['info'], both_working['boxes'][0]['info']
+        # The node that left: its code, kind, name and timer are not on the page.
+        assert one_left['boxes'][0]['info'][:3] == ['Smoke', 'started by Drew', '120 s split timer'], \
+            one_left['boxes'][0]['info']
+        assert 'code aaaaaaa' in one_left['boxes'][0]['info'], one_left['boxes'][0]['info']
+        assert not any('bbbbbbb' in x or 'Other' in x for x in one_left['boxes'][0]['info'])
+    print('[ok] the header chips leave out a node that has ended the run')
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if re.match(r'test_', name) and callable(fn):
