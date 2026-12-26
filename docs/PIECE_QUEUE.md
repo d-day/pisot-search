@@ -34,7 +34,7 @@ No run with this setting has been done yet.
 - **Write once.** A piece's result and a cell's summary are written once and never replaced.
 - **Counts are checked twice.** A piece is refused at commit if its Q or survivor lines do not number what it reported; the cell is refused at assembly if the pieces' files do not add up.
 - **Coverage is proved.** `piece_store.walk()` must find every piece reached exactly once, with no orphans, before a cell is assembled.
-- **Finish is repeatable.** The results row is written once per file, then the S3 marker, then `done/cell.json`; a crash between steps repeats the step.
+- **Finish is repeatable.** The results row is written once per file, then the S3 marker, then `done/cell.json`; a crash between steps repeats the step, and a restarted node finishes any cell its results file calls done but the table still shows open.
 - **A cell's B0 qcache is tied to A1.** B0 is filtered from A1's saved Q lines only if the blob's hash and line count are the ones A1's summary recorded.
 
 ## The table budget
@@ -46,6 +46,12 @@ A pacing wait shows as `paced_sec` in the summary line.
 - **Pieces are cheap.** A piece whose packed data is up to `PISOT_TEST_PIECE_QUEUE_SPILL_BYTES` (3,000) stays in its record; bigger files go to S3 behind a pointer.
 - **Scans are cached.** A node reads a cell's pieces and leases about every 8 seconds, using the cheaper eventually consistent read, and learns its own changes at once.
 - **Idle demand is shared.** Each busy node answers its share of the idle cores, at most 8 splits at a time.
+- **Renewals and heartbeats never wait.** A second thread renews leases and sends the heartbeat, and its calls skip the pacing wait, so a long assembly cannot make a node look dead.
+
+## What it needs
+
+An S3 location for big pieces (the run's shared S3 queue) and the in-process AWS library.
+Without them the worker refuses to start, because pieces written whole into the table would not fit the free table.
 
 ## What to look at in a run
 
@@ -55,6 +61,7 @@ The worker prints `piece queue summary: {...}` at the end, and the shadow ledger
 - `pieces_refused`: pieces that failed a count or size check (should be 0).
 - `throttled`, `paced_sec`, `units_read`, `units_written`: how close the run came to the table's limit.
 - `quarantined`, `blocked_cells`: pieces given up after 3 errors, cells that could not be assembled (both end the run with exit code 1).
+- `claims_cut_short`, `seals_failed`: bad moments the node rode out; a table or S3 outage of 15 minutes ends the run with exit code 1.
 
 Exit codes: `0` done, `75` drained, `1` the run cannot finish by itself (see the `ERROR:` line).
 

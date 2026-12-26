@@ -31,6 +31,7 @@ class FakeTable:
         self.script = {}                  # op -> [step or None, ...]
         self.calls = []                   # (op, pk, sk or prefix, consistent)
         self.units = {'r': 0.0, 'w': 0.0}
+        self.fail_when = None             # callable(op, pk, sk) -> True: the call times out
 
     # ---- plumbing -------------------------------------------------------
     def _step(self, op):
@@ -47,6 +48,10 @@ class FakeTable:
         codes = {'throttle': 'ProvisionedThroughputExceededException', '5xx': 'InternalServerError',
                  'denied': 'AccessDeniedException'}
         raise FakeClientError(codes[step], 500 if step == '5xx' else 400)
+
+    def _maybe_fail(self, op, pk, sk):
+        if self.fail_when is not None and self.fail_when(op, pk, sk):
+            raise TimeoutError('timed out')
 
     def count(self, op):
         return sum(1 for c in self.calls if c[0] == op)
@@ -142,6 +147,7 @@ class FakeTable:
         assert ConditionExpression == 'attribute_not_exists(pk)', ConditionExpression
         key = (Item['pk']['S'], Item['sk']['S'])
         self.calls.append(('put_item', key[0], key[1], True))
+        self._maybe_fail('put_item', *key)
         step = self._step('put_item')
         self._raise(step)
         with self.lock:
@@ -156,6 +162,7 @@ class FakeTable:
     def get_item(self, TableName, Key, ConsistentRead=None, **kw):
         key = (Key['pk']['S'], Key['sk']['S'])
         self.calls.append(('get_item', key[0], key[1], bool(ConsistentRead)))
+        self._maybe_fail('get_item', *key)
         self._raise(self._step('get_item'))
         with self.lock:
             it = self.items.get(key)
@@ -170,6 +177,7 @@ class FakeTable:
         pk = ExpressionAttributeValues[':p']['S']
         pre = ExpressionAttributeValues.get(':s', {}).get('S', '')
         self.calls.append(('query', pk, pre, bool(ConsistentRead)))
+        self._maybe_fail('query', pk, pre)
         self._raise(self._step('query'))
         with self.lock:
             keys = sorted(k for k in self.items if k[0] == pk and k[1].startswith(pre))
@@ -188,6 +196,7 @@ class FakeTable:
                     ExpressionAttributeNames=None, ConditionExpression=None, ReturnValues=None, **kw):
         key = (Key['pk']['S'], Key['sk']['S'])
         self.calls.append(('update_item', key[0], key[1], True))
+        self._maybe_fail('update_item', *key)
         step = self._step('update_item')
         self._raise(step)
         names, vals = ExpressionAttributeNames or {}, ExpressionAttributeValues or {}
@@ -206,6 +215,30 @@ class FakeTable:
         if ReturnValues == 'ALL_NEW':
             r['Attributes'] = {k: dict(v) for k, v in new.items()}
         return r
+
+
+class Crash(BaseException):
+    """The process died here (a BaseException, so no `except Exception` in the code can save it)."""
+
+
+class Mortal:
+    """A client that dies at its n-th call and stays dead: everything after raises Crash too."""
+
+    def __init__(self, table, die_at):
+        self._t, self.die_at, self.n, self.dead = table, die_at, 0, False
+
+    def __getattr__(self, name):
+        fn = getattr(self._t, name)
+        if name not in ('put_item', 'get_item', 'query', 'update_item'):
+            return fn
+
+        def call(**kw):
+            self.n += 1
+            if self.dead or self.n >= self.die_at:
+                self.dead = True
+                raise Crash(f'died at call {self.n}')
+            return fn(**kw)
+        return call
 
 
 class Clock:
@@ -583,6 +616,106 @@ class Heartbeats(unittest.TestCase):
         self.assertEqual(d['other_idle_cores'], 10)
         clock.t += 100
         self.assertEqual(qs[0].fleet_demand()['nodes'], 0)       # heartbeats expire
+
+
+class Reviewed(unittest.TestCase):
+    """What a fresh review of the first version found, kept as tests."""
+
+    def test_two_owners_with_different_outcomes_first_commit_wins_and_only_its_children_count(self):
+        t = FakeTable()
+        a, clock = seeded(t, roots=(ROOT_A,))
+        b, _ = make_queue(t, owner='n2/bbbb', clock=clock)
+        la = a.claim_next([CELL])[0][0]
+        clock.t += 400
+        lb = b.claim_next([CELL])[0][0]                       # b took the expired lease over
+        self.assertEqual((la.pid, lb.attempt), (lb.pid, 2))
+        self.assertEqual(b.commit_piece(lb, kind='split', identity=ident(), split_depth=6,
+                                        children=[KID_A1, KID_A2])[0], 'committed')
+        other = [[[1, 2], [1, None], [1, None]], [[3, 5], [1, None], [1, None]]]
+        outcome, winning = a.commit_piece(la, kind='split', identity=ident(), split_depth=6,
+                                          children=other)
+        self.assertEqual(outcome, 'exists')
+        self.assertEqual({c['pid'] for c in winning['children']}, {pid_of(KID_A1), pid_of(KID_A2)})
+        opened = {k[1] for k in t.items if k[1].startswith('open/')}
+        self.assertEqual(opened, {f'open/{pid_of(KID_A1)}.json', f'open/{pid_of(KID_A2)}.json'})
+
+    def test_a_seal_that_cannot_be_written_does_not_make_the_piece_live_for_ever(self):
+        t = FakeTable()
+        q, clock = seeded(t, roots=(ROOT_A,))
+        l = q.claim_next([CELL])[0][0]
+        t.fail_when = lambda op, pk, sk: op == 'update_item' and sk == f'lease/{l.pid}'
+        finish(q, l, nq=1, ns=0, q_bytes=b'Q\n')              # committed; the seal times out
+        t.fail_when = None
+        self.assertEqual(q.counters['seals_failed'], 1)
+        got, st = q.claim_next([CELL])                         # still its own unexpired lease
+        self.assertEqual(got, [])
+        clock.t += 400
+        q.scan(CELL, force=True)
+        got, st = q.claim_next([CELL])                         # now it is healed, not stuck
+        self.assertEqual((got, q.counters['pieces_healed']), ([], 1))
+        self.assertTrue(q.scan(CELL, force=True)['leases'][l.pid]['sealed'])
+        self.assertEqual(q.claim_next([CELL])[1]['ready_to_assemble'], [CELL])
+
+    def test_open_pieces_follows_other_nodes_once_the_view_is_old(self):
+        t = FakeTable()
+        a, clock = seeded(t)
+        b, _ = make_queue(t, owner='n2/bbbb', clock=clock)
+        self.assertEqual(a.open_pieces([CELL]), 2)
+        for l in b.claim_next([CELL], max_claims=5)[0]:
+            pass
+        self.assertEqual(a.open_pieces([CELL]), 2)             # a's view is still young
+        clock.t += a.scan_s * 2
+        self.assertEqual(a.open_pieces([CELL]), 0)
+        self.assertEqual(a.open_pieces([CELL], skip={(CELL, pid_of(ROOT_A))}), 0)
+
+    def test_a_transient_error_after_a_win_returns_the_win_and_hands_it_over_at_once(self):
+        t = FakeTable()
+        q, clock = seeded(t)
+        wins = []
+        n = {'u': 0}
+
+        def fail_second_claim(op, pk, sk):
+            if op == 'update_item' and sk.startswith('lease/'):
+                n['u'] += 1
+                return n['u'] >= 2
+            return False
+        t.fail_when = fail_second_claim
+        got, st = q.claim_next([CELL], max_claims=2, on_claim=wins.append)
+        self.assertEqual(len(got), 1)
+        self.assertEqual(wins, got)                            # the keeper had it before anything else
+        self.assertEqual(q.counters['claims_cut_short'], 1)
+        t.fail_when = lambda op, pk, sk: op == 'update_item'
+        with self.assertRaises(S3Transient):
+            q.claim_next([CELL], max_claims=2)                 # nothing won: the error is raised
+
+    def test_without_an_s3_store_big_pieces_stay_whole_or_are_refused(self):
+        t = FakeTable()
+        q, _ = seeded(t, spill_bytes=10)
+        a, b = q.claim_next([CELL], max_claims=2)[0]
+        import random
+        rnd = random.Random(3)
+        noisy = ''.join(f'B{rnd.getrandbits(60):015x}\n' for _ in range(900)).encode()
+        finish(q, a, nq=900, ns=0, q_bytes=noisy)
+        self.assertEqual(q.list_out_fast(CELL)[a.pid]['v'], ps.INLINE_VERSION)
+        huge = ''.join(f'C{rnd.getrandbits(60):015x}\n' for _ in range(40000)).encode()
+        with self.assertRaises(PieceTooBig):
+            finish(q, b, nq=40000, ns=0, q_bytes=huge)         # does not fit one item, nowhere to spill
+
+    def test_an_urgent_call_never_waits_for_the_budget(self):
+        t = FakeTable()
+        clock = Clock()
+        c = BudgetedClient(t, 1, 1, mono=clock, sleep=clock.sleep, burst_s=1.0)
+        for _ in range(5):
+            c.put_item(TableName='t', Item={'pk': {'S': 'p'}, 'sk': {'S': f's{_}'}, 'b': {'B': b'x' * 2000}},
+                       ConditionExpression='attribute_not_exists(pk)')
+        before = clock.t
+        with c.urgent():
+            c.put_item(TableName='t', Item={'pk': {'S': 'p'}, 'sk': {'S': 'urgent'}, 'b': {'B': b'x'}},
+                       ConditionExpression='attribute_not_exists(pk)')
+        self.assertEqual(clock.t, before)
+        c.put_item(TableName='t', Item={'pk': {'S': 'p'}, 'sk': {'S': 'later'}, 'b': {'B': b'x'}},
+                   ConditionExpression='attribute_not_exists(pk)')
+        self.assertGreater(clock.t, before)                    # the debt is still paid by the next ordinary call
 
 
 if __name__ == '__main__':

@@ -32,6 +32,7 @@ children are always published before sealing the parent lease, takeovers heal
 any crashed post-commit publish, and assembly requires piece_store.walk().complete.
 """
 import collections
+import contextlib
 import gzip
 import json
 import os
@@ -70,6 +71,7 @@ COUNTER_NAMES = (
     'blobs_inline', 'blobs_spilled',
     'leases_renewed', 'leases_lost', 'leases_released', 'leases_sealed',
     'heartbeats_sent', 'throttled', 'scans', 'scans_skipped', 'pieces_refused',
+    'claims_cut_short', 'seals_failed',
     'skew_refusals', 'skew_unknown', 'skew_stale', 'skew_bad_samples',
 )
 
@@ -165,6 +167,18 @@ class BudgetedClient:
         self.used = {'r': 0.0, 'w': 0.0}
         self.calls = 0
         self.waited_s = 0.0
+        self._local = threading.local()
+
+    @contextlib.contextmanager
+    def urgent(self):
+        """Calls made inside are charged but never made to wait: a lease renewal or a heartbeat
+        is one small write, and must not queue behind a big read that has run the bucket into debt."""
+        depth = getattr(self._local, 'urgent', 0)
+        self._local.urgent = depth + 1
+        try:
+            yield
+        finally:
+            self._local.urgent = depth
 
     def set_rates(self, read_units_s, write_units_s):
         with self._lock:
@@ -177,6 +191,8 @@ class BudgetedClient:
             self._tokens[k] = min(self.rate[k] * self.burst_s, self._tokens[k] + dt * self.rate[k])
 
     def _pay_debt(self, kind):
+        if getattr(self._local, 'urgent', 0):
+            return
         with self._lock:
             self._refill()
             wait = -self._tokens[kind] / self.rate[kind] if self._tokens[kind] < 0 else 0.0
@@ -297,6 +313,10 @@ class DynamoPieceQueue:
             self._sync_skew_counters()
 
     # ---- helpers ----------------------------------------------------------
+    def _urgent(self):
+        """A context in which this queue's calls are never delayed by the unit budget."""
+        return self.budget.urgent() if self.budget is not None else contextlib.nullcontext()
+
     def _bump(self, k, v=1):
         with self._lock:
             self.counters[k] += v
@@ -364,18 +384,19 @@ class DynamoPieceQueue:
         long-running pieces aggressively."""
         now = self.now_ms()
         exp = now + self.heartbeat_ttl_ms
-        self._ddb(
-            'update_item', True,
-            Key={'pk': {'S': self._pk_run()}, 'sk': {'S': f'heartbeat/{self.owner}'}},
-            UpdateExpression='SET #c = :c, #i = :i, #x = :x, #u = :u',
-            ExpressionAttributeNames={'#c': 'c', '#i': 'i', '#x': 'x', '#u': 'u'},
-            ExpressionAttributeValues={
-                ':c': {'N': str(int(total_cores))},
-                ':i': {'N': str(max(0, int(idle_cores)))},
-                ':x': {'N': str(exp)},
-                ':u': {'N': str(now)},
-            },
-        )
+        with self._urgent():
+            self._ddb(
+                'update_item', True,
+                Key={'pk': {'S': self._pk_run()}, 'sk': {'S': f'heartbeat/{self.owner}'}},
+                UpdateExpression='SET #c = :c, #i = :i, #x = :x, #u = :u',
+                ExpressionAttributeNames={'#c': 'c', '#i': 'i', '#x': 'x', '#u': 'u'},
+                ExpressionAttributeValues={
+                    ':c': {'N': str(int(total_cores))},
+                    ':i': {'N': str(max(0, int(idle_cores)))},
+                    ':x': {'N': str(exp)},
+                    ':u': {'N': str(now)},
+                },
+            )
         self._bump('heartbeats_sent')
 
     def fleet_demand(self):
@@ -535,8 +556,10 @@ class DynamoPieceQueue:
                 self._bump('scans_skipped')
                 return v
         used0 = self.budget.used['r'] if self.budget is not None else None
-        specs = self._known_specs(cell, consistent=False)
+        # Leases first: a parent is sealed only after its children are published, so specs read
+        # after the leases include the children of every parent the leases show as sealed.
         leases = self._leases(cell, consistent=False)
+        specs = self._known_specs(cell, consistent=False)
         if used0 is not None:
             self._scan_cost[cell] = max(0.5, self.budget.used['r'] - used0)
         with self._lock:
@@ -692,12 +715,28 @@ class DynamoPieceQueue:
         self._bump('pieces_claimed')
         return lease, why
 
-    def claim_next(self, cells, *, max_claims=1, skip=()):
+    def open_pieces(self, cells, skip=()):
+        """How many pieces of `cells` are free to claim right now, from the local view (no read
+        unless the view is older than the scan interval)."""
+        skip, n = set(skip), 0
+        for raw in cells:
+            cell = ps.cell_key(raw)
+            if self.get_roots(cell) is None:
+                continue
+            self.scan(cell)
+            fresh_open, expired, _, _ = self._classify(cell, skip)
+            n += len(fresh_open) + len(expired)
+        return n
+
+    def claim_next(self, cells, *, max_claims=1, skip=(), on_claim=None):
         """Claim up to `max_claims` open/expired pieces across `cells` (in order), never one in
         `skip` ((cell, pid) pairs this node has given up on).  Returns (leases, stats), stats =
         {'open_left': claimable pieces not claimed, 'live_leased': pieces somebody holds,
         'unsealed': pieces without a seal, 'ready_to_assemble': [cell]}.
-        Raises ClockSkew if this node's clock is off."""
+        `on_claim(lease)` is called the moment a lease is won, so the caller can start renewing it
+        before anything slower happens.  A transient error after at least one lease was won ends
+        the call with what it has; with none won it is raised (S3Transient, DynamoPermanent,
+        ClockSkew)."""
         self._guard('claim')
         max_claims = max(1, int(max_claims))
         skip = set(skip)
@@ -728,11 +767,22 @@ class DynamoPieceQueue:
                 for pid in cand:
                     if len(claimed) >= max_claims:
                         break
-                    self._guard('claim', count_unknown=False)
                     tried += 1
-                    lease, why = self.try_claim_piece(cell, pid, specs[pid])
+                    try:
+                        self._guard('claim', count_unknown=False)
+                        lease, why = self.try_claim_piece(cell, pid, specs[pid])
+                    except DynamoPermanent:
+                        raise
+                    except (S3Transient, wl.ClockSkew):
+                        if not claimed:
+                            raise
+                        self._bump('claims_cut_short')
+                        return claimed, {'open_left': open_left, 'live_leased': live_leased,
+                                         'unsealed': unsealed_all, 'ready_to_assemble': ready_to_assemble}
                     if lease is not None:
                         claimed.append(lease)
+                        if on_claim is not None:
+                            on_claim(lease)
                         lost = 0
                     elif why == 'held':
                         lost += 1
@@ -758,14 +808,15 @@ class DynamoPieceQueue:
         pk = self._pk_cell(lease.cell)
         vals = {':o': {'S': lease.owner}, ':a': {'N': str(lease.attempt)}}
         vals.update(expr_values)
-        st, _ = self._ddb(
-            'update_item', True,
-            Key={'pk': {'S': pk}, 'sk': {'S': f'lease/{lease.pid}'}},
-            UpdateExpression=set_expr,
-            ConditionExpression='#o = :o AND #a = :a AND attribute_not_exists(#f)',
-            ExpressionAttributeNames={'#o': 'o', '#a': 'a', '#x': 'x', '#f': 'f'},
-            ExpressionAttributeValues=vals,
-        )
+        with self._urgent():
+            st, _ = self._ddb(
+                'update_item', True,
+                Key={'pk': {'S': pk}, 'sk': {'S': f'lease/{lease.pid}'}},
+                UpdateExpression=set_expr,
+                ConditionExpression='#o = :o AND #a = :a AND attribute_not_exists(#f)',
+                ExpressionAttributeNames={'#o': 'o', '#a': 'a', '#x': 'x', '#f': 'f'},
+                ExpressionAttributeValues=vals,
+            )
         return st == 'ok'
 
     def _age_ms(self, lease):
@@ -788,6 +839,10 @@ class DynamoPieceQueue:
                 and self._age_ms(lease) < self.lease_ms * 2 / 3)
 
     def renew(self, lease):
+        with self._urgent():
+            return self._renew(lease)
+
+    def _renew(self, lease):
         if lease.lost:
             return False       # somebody else holds it now: asking again only costs a refused write
         if self._skew_wl.skew_limit_s is not None:
@@ -845,7 +900,13 @@ class DynamoPieceQueue:
         except DynamoPermanent:
             raise
         except S3Transient:
-            pass     # out record is truth; next takeover heals the seal
+            # The out record is the truth and a later takeover seals the lease.  Until then this
+            # node must not count the piece as its own live work: show it as free to claim again
+            # (the claim waits for the lease to run out) instead of live for ever.
+            self._bump('seals_failed')
+            with self._lock:
+                self._mine.discard((cell, pid))
+            self._note(cell, pid, expires_ms=0)
 
     # ---- publishing children & committing piece outcomes ------------------
     def _publish_children(self, cell, parent_pid, children):
@@ -865,19 +926,16 @@ class DynamoPieceQueue:
         """(version, data_entries).  Keeps both files inside the record (v2, one item) when
         together they are at most `spill_bytes`; above that, files bigger than KEEP_INLINE_BYTES
         go to S3 through the in-process boto3 store and the record holds pointers (v3).  A write
-        unit is 1 KB, so a small record is the cheap one.  Without an S3 store the files become
-        separate DynamoDB items (v1)."""
+        unit is 1 KB, so a small record is the cheap one.  Without an S3 store the record always
+        holds its files (v2); the worker refuses to start without one."""
         files = [('q.txt.gz', q_gz), ('surv.jsonl.gz', surv_gz)]
         total = len(q_gz) + len(surv_gz)
-        if not force_spill and (total <= self.spill_bytes):
+        if self.blob_store is None or (not force_spill and total <= self.spill_bytes):
+            # Without an S3 store everything stays in the one record; one that does not fit in
+            # an item is then refused (PieceTooBig) by commit_piece.
             entries = [ps.inline_entry(name, raw) for name, raw in files]
             self._bump('blobs_inline', len(entries))
             return ps.INLINE_VERSION, entries
-        if self.blob_store is None:
-            # No S3 blob store configured: fall back to v1 separate DynamoDB items.
-            entries = [self.store.put_data(cell, pid, attempt, name, raw) for name, raw in files]
-            self._bump('blobs_inline', len(entries))
-            return ps.RECORD_VERSION, entries
         entries, spilled = [], 0
         list_tag = f'cell.{cell}'
         for name, raw in files:
@@ -942,7 +1000,10 @@ class DynamoPieceQueue:
             )
             try:
                 outcome, winning = self.store.commit_out(cell, rec)
-            except ItemTooLarge:
+            except ItemTooLarge as exc:
+                if self.blob_store is None:
+                    self._bump('pieces_refused')
+                    raise PieceTooBig(f'{cell}/{pid}: {exc}; there is no S3 store to spill to') from exc
                 ver, data = self._build_data_entries(cell, pid, lease.attempt, q_gz, surv_gz,
                                                      force_spill=True)
                 rec = ps.make_out(

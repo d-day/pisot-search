@@ -400,9 +400,11 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
     # search the same cell. A run recorded before this field counts as "off".
     pq = env_.get('PISOT_TEST_PIECE_QUEUE', '').strip()
     pq = '' if pq == '0' else pq
-    body = json.dumps({'run_id': run_id, 'enum_q_env': now, 'piece_queue': pq,
-                       'host': socket.gethostname(), 'ts': int(time.time())},
-                      sort_keys=True).encode()
+    rec = {'run_id': run_id, 'enum_q_env': now, 'host': socket.gethostname(), 'ts': int(time.time())}
+    if pq:          # recorded only when on, so a run without it is recorded exactly as before
+        rec['piece_queue'] = pq
+        rec['piece_queue_depth'] = env_.get('PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH', '').strip()
+    body = json.dumps(rec, sort_keys=True).encode()
     for attempt in range(tries):
         if queue.put_blob_once(RUN_SETTINGS, body):
             return None
@@ -418,10 +420,13 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
                 return (f'test run {run_id} was started (on {old.get("host", "?")}) '
                         f'with ENUM_Q settings {old["enum_q_env"]}, not {now}. '
                         'Use the same settings on every node of a run, or a new run id.')
-            if str(old.get('piece_queue', '')) != pq:
+            if str(old.get('piece_queue', '')) != pq or (
+                    pq and str(old.get('piece_queue_depth', '')) != rec['piece_queue_depth']):
                 return (f'test run {run_id} was started (on {old.get("host", "?")}) with '
-                        f'PISOT_TEST_PIECE_QUEUE={old.get("piece_queue", "") or "off"}, this node has '
-                        f'{pq or "off"}. Use the same setting on every node of a run, or a new run id.')
+                        f'PISOT_TEST_PIECE_QUEUE={old.get("piece_queue", "") or "off"} (split depth '
+                        f'{old.get("piece_queue_depth", "") or "default"}), this node has '
+                        f'{pq or "off"} ({rec.get("piece_queue_depth", "") or "default"}). Use the same '
+                        'settings on every node of a run, or a new run id.')
             return None
         time.sleep(wait * (attempt + 1))
     return (f'test run {run_id}: could not write or read {RUN_SETTINGS} in the queue, '
@@ -1395,7 +1400,10 @@ def main():
         raise SystemExit(EXIT_STOPPED)
 
     if piece_worker.requested():
-        pq, pq_cfg = piece_worker.build_queue(s3q, args.test_run, socket.gethostname())
+        try:
+            pq, pq_cfg = piece_worker.build_queue(s3q, args.test_run, socket.gethostname())
+        except piece_worker.PieceQueueFatal as exc:
+            raise SystemExit('ERROR: piece queue: ' + str(exc))
         pq_res = piece_worker.run_piece_queue(
             pq=pq, cfg=pq_cfg, pending=pending, done=done, s3q=s3q,
             results_path=results_path,

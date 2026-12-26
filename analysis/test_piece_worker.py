@@ -29,7 +29,7 @@ try:
     import q_search
     import piece_store as ps
     from piece_store import S3Transient
-    from test_piece_queue_dynamo import Clock, FakeTable, make_queue
+    from test_piece_queue_dynamo import Clock, Crash, FakeTable, Mortal, make_queue
     HAVE = True
 except Exception as exc:           # pragma: no cover - the maths packages are missing
     HAVE, WHY = False, repr(exc)
@@ -67,7 +67,7 @@ class FakeS3Q:
     def mark_done(self, cell, row):
         if self.fail_mark:
             self.fail_mark -= 1
-            raise S3Transient('mark_done: gave up')
+            raise RuntimeError('mark_done: S3 said no')       # the real queue raises RuntimeError
         self.marked.append(cell)
 
 
@@ -108,9 +108,12 @@ def cfg(**over):
 
 
 def run(table, clock, plan, tmp, *, name='n1', workers=2, s3q=None, pending=None, stop_state=None,
-        shadow=None, done=None, config=None, lease_s=300, **kw):
-    pq, _ = make_queue(table, owner=f'{name}/aaaa', clock=clock, spill_bytes=3000, lease_s=lease_s)
-    results = os.path.join(tmp, f'results-{name}.jsonl')
+        shadow=None, done=None, config=None, lease_s=300, client=None, results_name=None,
+        share=None, **kw):
+    from test_piece_queue_dynamo import FakeBlobs
+    pq, _ = make_queue(client or table, owner=f'{name}/aaaa', clock=clock, spill_bytes=3000,
+                       lease_s=lease_s, blob_store=FakeBlobs())
+    results = os.path.join(tmp, results_name or f'results-{name}.jsonl')
     done = set() if done is None else done
     with mock.patch.object(pw, '_run_piece_isolated', plan), \
             mock.patch.object(pw, '_first_queue_for', lambda k, tk: [list(r) for r in ROOTS]), \
@@ -120,7 +123,7 @@ def run(table, clock, plan, tmp, *, name='n1', workers=2, s3q=None, pending=None
             results_path=results, caps={'mode': 'x', 'version': 1}, trace_k=2, workers=workers,
             sub_timeout=60, max_subtasks=0, shadow=shadow or Shadow(),
             live_caps=types.SimpleNamespace(keys=set()), stop_state={} if stop_state is None else stop_state,
-            pool_init=None, pause_enum_q=lambda: None, share_long_pieces=lambda *a: 0,
+            pool_init=None, pause_enum_q=lambda: None, share_long_pieces=share or (lambda *a: 0),
             kill_pool_children=lambda: None, start_recertify=lambda *a: None,
             write_progress=lambda *a, **k: None, t0=0.0, log=lambda *a, **k: None,
             require_clock=False, sleep=clock.sleep, mono=clock,
@@ -227,7 +230,7 @@ class Loop(unittest.TestCase):
         self.assertEqual(rows(res['results']), [])
 
     def test_a_failed_marker_write_does_not_write_the_row_twice(self):
-        self.s3q.fail_mark = 2
+        self.s3q.fail_mark = 6
         res = self.run_one()
         self.assertEqual(res['exit_code'], 0, res['error'])
         self.assertEqual(len(rows(res['results'])), 1)
@@ -316,12 +319,13 @@ class Helpers(unittest.TestCase):
         pq, _ = make_queue(t, clock=clock)
         pq.seed_cell(CELL, __import__('test_piece_store').ident(), [list(r) for r in ROOTS])
         a, b = pq.claim_next([CELL], max_claims=2)[0]
-        keeper = pw.LeaseKeeper(pq, every=0.01)
+        keeper = pw.LeaseKeeper(pq, 2, every=0.01, mono=clock)
         keeper.add(a)
         keeper.add(b)
         b.lost = True
         clock.t += pq.lease_ms / 1000 / 2
-        before = t.count('update_item')
+        lease_writes = lambda: sum(1 for c in t.calls if c[0] == 'update_item' and c[2].startswith('lease/'))
+        before = lease_writes()
         keeper.start()
         deadline = __import__('time').time() + 5
         while keeper.renewed < 1 and __import__('time').time() < deadline:
@@ -329,7 +333,7 @@ class Helpers(unittest.TestCase):
         keeper.stop()
         keeper.join(5)
         self.assertGreaterEqual(keeper.renewed, 1)
-        renewed_rows = t.count('update_item') - before
+        renewed_rows = lease_writes() - before
         self.assertEqual(renewed_rows, keeper.renewed)               # nothing was written for b
         self.assertFalse(a.lost)
 
@@ -338,6 +342,227 @@ class Helpers(unittest.TestCase):
         self.assertLessEqual(s['spill_bytes'], 4000)
         with self.assertRaises(ValueError):
             pw.settings({'PISOT_TEST_PIECE_QUEUE_LEASE_SEC': '5'})
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class Survival(unittest.TestCase):
+    """Bad moments and dead processes at every step of a cell's life."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def clean_run(self):
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        res = run(t, clock, Plan(), self.tmp, s3q=s3q, results_name='clean.jsonl', workers=1)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        return len(t.calls)
+
+    def test_a_burst_of_failed_calls_at_any_point_never_loses_or_doubles_the_cell(self):
+        n = self.clean_run()
+        for start in range(0, n, max(1, n // 24)):
+            with self.subTest(burst_from_call=start):
+                t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+                t.fail_when = lambda op, pk, sk, a=start: a <= len(t.calls) - 1 < a + 7
+                name = f'burst{start}.jsonl'
+                res = run(t, clock, Plan(), self.tmp, s3q=s3q, results_name=name, workers=1)
+                self.assertEqual(res['exit_code'], 0, res['error'])
+                r = rows(res['results'])
+                self.assertEqual((len(r), r[0]['Q_count']), (1, 4))
+                self.assertEqual(res['pq'].get_cell_done(CELL)['Q_count'], 4)
+
+    def test_a_process_that_dies_at_any_step_leaves_a_cell_the_next_run_finishes_once(self):
+        n = self.clean_run()
+        crashes = 0
+        for die_at in range(1, n + 4, max(1, n // 24)):
+            with self.subTest(dies_at_call=die_at):
+                t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+                name = f'die{die_at}.jsonl'
+                crashed = False
+                try:
+                    with mock.patch.object(threading, 'excepthook', lambda args: None):
+                        run(t, clock, Plan(), self.tmp, s3q=s3q, client=Mortal(t, die_at),
+                            results_name=name, workers=1)
+                except Crash:
+                    crashed = True
+                    crashes += 1
+                clock.t += 1000                                  # every lease the dead node held ran out
+                path = os.path.join(self.tmp, name)
+                done = {(r['case'], r['t'], r['delta'], r['L']) for r in rows(path)}
+                res = run(t, clock, Plan(), self.tmp, s3q=s3q, name='n2', results_name=name,
+                          workers=1, done=done, pending=[] if done else [CELL_KEY])
+                self.assertEqual(res['exit_code'], 0, (crashed, res['error']))
+                self.assertEqual(len(rows(path)), 1)             # one row, however it was cut short
+                summary = res['pq'].get_cell_done(CELL)
+                self.assertEqual(summary['Q_count'], 4)          # and the cell is finished for everyone
+                self.assertIn(CELL, s3q.marked)
+        self.assertGreaterEqual(crashes, 15)          # most of the points really were mid-run
+
+    def test_a_failed_seal_does_not_hang_a_lone_node(self):
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        seals = {'n': 0}
+
+        def fail_first_seals(op, pk, sk):
+            if op == 'update_item' and sk.startswith('lease/') and 'lease/__' not in sk:
+                seals['n'] += 1
+                return 7 <= seals['n'] <= 14
+            return False
+        t.fail_when = fail_first_seals
+        res = run(t, clock, Plan(), self.tmp, s3q=s3q, results_name='seal.jsonl', workers=1)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(len(rows(res['results'])), 1)
+
+    def test_a_cell_whose_last_run_stopped_before_its_summary_is_finished_on_the_next_start(self):
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        first = run(t, clock, Plan(), self.tmp, s3q=s3q, results_name='r.jsonl', workers=1)
+        self.assertEqual(first['exit_code'], 0)
+        # Take the summary away, as if the node had died between its row and done/cell.json.
+        pk = first['pq']._pk_cell(CELL)
+        del t.items[(pk, 'done/cell.json')]
+        t.items[(pk, 'lease/__assemble__')].pop('f', None)      # the dead node never sealed it
+        run_pk = first['pq']._pk_run()
+        t.items[(run_pk, f'cell/{CELL}')] = {'pk': {'S': run_pk}, 'sk': {'S': f'cell/{CELL}'},
+                                             's': {'S': 'open'}}
+        clock.t += 1000
+        done = {CELL_KEY}
+        again = run(t, clock, Plan(), self.tmp, s3q=s3q, name='n1', results_name='r.jsonl',
+                    workers=1, done=done, pending=[])
+        self.assertEqual(again['exit_code'], 0, again['error'])
+        self.assertEqual(len(rows(first['results'])), 1)
+        self.assertEqual(again['pq'].get_cell_done(CELL)['Q_count'], 4)
+
+    def test_a_busy_node_splits_for_idle_cores_on_another_node(self):
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        other, _ = make_queue(t, owner='n2/bbbb', clock=clock)
+        other.heartbeat(8, 8)                                # another node with 8 idle cores
+        asks, release = [], threading.Event()
+
+        class Slow(Plan):
+            def __call__(self, *a):
+                release.wait(20)
+                return super().__call__(*a)
+
+        def share(n, sec, asked):
+            asks.append(n)
+            release.set()
+            return n
+        res = run(t, clock, Slow(), self.tmp, s3q=s3q, results_name='share.jsonl', workers=2,
+                  config=cfg(share_sec=1.0), share=share)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertTrue(asks and asks[0] == 2, asks)         # both busy cores asked to split at once
+        self.assertGreaterEqual(res['pieces_shared'], 2)
+
+    def test_leases_won_but_never_started_are_given_back_when_seeding_hits_a_bad_moment(self):
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        second = ('A', 6, 1, 5)
+        n = {'k': 0}
+
+        def fail_second_roots(op, pk, sk):
+            if op == 'put_item' and sk == 'roots.json' and 'A_6_d1_L5' in pk:
+                n['k'] += 1
+                return n['k'] <= 12                  # outlasts the store's own retries once
+            return False
+        t.fail_when = fail_second_roots
+        out = {}
+        th = threading.Thread(target=lambda: out.update(res=run(
+            t, clock, Plan(), self.tmp, s3q=s3q, results_name='orph.jsonl', workers=3,
+            pending=[CELL_KEY, second])))
+        th.start()
+        th.join(60)
+        self.assertFalse(th.is_alive(), 'the worker holds leases it never started')
+        self.assertEqual(out['res']['exit_code'], 0, out['res']['error'])
+        self.assertEqual(len(rows(out['res']['results'])), 2)
+
+    def test_a_cell_whose_pieces_fail_the_assembly_check_is_blocked_and_the_run_ends_with_exit_1(self):
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        state = {'done': False}
+
+        def tamper(op, pk, sk):
+            if op == 'query' and sk == 'out/' and not state['done']:
+                state['done'] = True
+                for key, item in t.items.items():
+                    if key[1].startswith('out/'):
+                        rec = json.loads(bytes(item['b']['B']))
+                        if rec['kind'] == 'done':
+                            rec['Q_count'] = 9                 # the record claims lines the file lacks
+                            item['b'] = {'B': json.dumps(rec).encode()}
+                            break
+            return False
+        t.fail_when = tamper
+        res = run(t, clock, Plan(), self.tmp, s3q=s3q, results_name='block.jsonl', workers=1)
+        self.assertEqual(res['exit_code'], 1)
+        self.assertIn('cannot be assembled', res['error'])
+        self.assertIn('Q_count=9', res['error'])
+        self.assertEqual(rows(res['results']), [])
+        self.assertEqual(s3q.marked, [])
+        self.assertEqual(res['counters']['blocked_cells'], 1)
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class FromTheQcache(unittest.TestCase):
+    """B0 is filtered from A1's saved Q lines only when they are the ones A1 recorded."""
+
+    B0 = ('B', 6, 0, 4)
+
+    def run_both(self, tamper=False):
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        tmp = tempfile.mkdtemp()
+        orig = pw.cleanup_piece
+        filtered = []
+
+        def fake_filter(case, t_, delta, L, lines, trace_k):
+            filtered.append(len(lines))
+            return [], {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
+
+        class Tamper(FakeS3Q):
+            def get_blob(self, name):
+                blob = super().get_blob(name)
+                if tamper and blob is not None:
+                    return gzip.compress(gzip.decompress(blob).replace(b'-0', b'-9'), mtime=0)
+                return blob
+        s3q = Tamper()
+        with mock.patch.object(pw, '_filter_chunk', fake_filter):
+            res = run(t, clock, Plan(), tmp, s3q=s3q, pending=[CELL_KEY, self.B0], workers=2)
+        return res, filtered
+
+    def test_b0_is_filtered_from_the_qcache_a1_recorded(self):
+        res, filtered = self.run_both()
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        got = {(r['case'], r['delta']): r for r in rows(res['results'])}
+        self.assertTrue(got[('B', 0)]['qcache_hit'])
+        self.assertEqual(filtered and sum(filtered), 4)         # all of A1's four lines
+
+    def test_b0_is_searched_the_usual_way_when_the_blob_is_not_the_one_a1_recorded(self):
+        res, filtered = self.run_both(tamper=True)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        got = {(r['case'], r['delta']): r for r in rows(res['results'])}
+        self.assertFalse(got[('B', 0)]['qcache_hit'])
+        self.assertEqual(filtered, [])
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class Keeper(unittest.TestCase):
+    def test_the_heartbeat_comes_from_the_keeper_at_the_right_pace_and_offers_no_cores_on_a_drain(self):
+        t, clock = FakeTable(), Clock()
+        pq, _ = make_queue(t, clock=clock)
+        keeper = pw.LeaseKeeper(pq, 4, every=1.0, mono=clock)
+        keeper.idle = 4
+        for _ in range(25):                  # 25 s of fake time
+            keeper.tick()
+            clock.t += 1.0
+        self.assertEqual(keeper.beats, 3)                       # every 10 s, not every second
+        keeper.idle = 0
+        keeper.tick()
+        self.assertEqual(keeper.beats, 4)                       # a busy/idle flip is sent soon
+        clock.t += 3
+        keeper.idle = 4
+        keeper.tick()
+        self.assertEqual(keeper.beats, 5)
+        clock.t += 3
+        keeper.stopping = True
+        keeper.tick()
+        self.assertEqual(keeper.beats, 6)
+        hb = [v for k, v in t.items.items() if k[1].startswith('heartbeat/')][0]
+        self.assertEqual(int(hb['i']['N']), 0)                  # nothing offered while draining
 
 
 if __name__ == '__main__':
