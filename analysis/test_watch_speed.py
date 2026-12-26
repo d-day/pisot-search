@@ -564,6 +564,27 @@ def test_gzip_upload_commands():
     print('[ok] status uploads carry Content-Encoding: gzip; shadow chunks do not')
 
 
+def test_s3_putter_with_pinned_library():
+    """A node with the pinned AWS library (PISOT_AWS_LIB_DIR, the default since run.sh turns it on)
+    must start its feed. `_s3_putter` once used `sys` without importing it, so the feed died on
+    every start; the other tests stub `_s3_putter` and never saw it."""
+    lib = tempfile.mkdtemp()
+    old_env = os.environ.get('PISOT_AWS_LIB_DIR')
+    old_path = list(sys.path)
+    os.environ['PISOT_AWS_LIB_DIR'] = lib
+    try:
+        ws._s3_putter('s3://bkt/status_x.json')     # a client, or None when botocore is absent; never an error
+        assert sys.path[0] == lib, 'the pinned library directory was not put first on the path'
+    finally:
+        sys.path[:] = old_path
+        if old_env is None:
+            os.environ.pop('PISOT_AWS_LIB_DIR', None)
+        else:
+            os.environ['PISOT_AWS_LIB_DIR'] = old_env
+        shutil.rmtree(lib, ignore_errors=True)
+    print('[ok] the S3 putter starts with PISOT_AWS_LIB_DIR set')
+
+
 def test_main_split_cadence():
     """Run the real watcher loop: pulses every tick to a relay, gzipped full
     uploads every --full-interval, and early (2s minimum gap) when a cell
@@ -874,6 +895,7 @@ if __name__ == '__main__':
     test_valid_cells_compact_equals_full_walk()
     test_pulse_payload_and_feed_id()
     test_gzip_upload_commands()
+    test_s3_putter_with_pinned_library()
     test_pulse_sender_websocket()
     test_main_split_cadence()
     test_feed_meter_report()
