@@ -15,7 +15,7 @@ BASE ?=
 SCRIPT_TESTS = certify_rows dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_eta dashboard_fable dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_providers dashboard_sim dashboard_spark dashboard_spent dashboard_tour dashboard_unmanaged quickfix recertify \
                shadow_egress shadow_ledger split_deep watch_speed
 
-.PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-analysis-4 test-fleet test-fleet-1 test-fleet-2 test-cluster test-cluster-jobs test-cluster-rest test-scripts test-shell test-math test-rust test-rust-certcheck test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
+.PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-analysis-4 test-analysis-5 test-analysis-6 test-fleet test-fleet-1 test-fleet-2 test-cluster test-cluster-jobs test-cluster-rest test-cluster-rest-1 test-cluster-rest-2 test-scripts test-shell test-math test-rust test-rust-certcheck test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
 # With TEST_JOBS > 1 (the default), run analysis, fleet and cluster together in one pool
 # so all local cores stay busy without waiting at suite boundaries.
 test:
@@ -41,28 +41,38 @@ test-analysis:
 	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS)
 
 test-analysis-1:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 1/4
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 1/6
 
 test-analysis-2:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 2/4
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 2/6
 
 test-analysis-3:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 3/4
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 3/6
 
 test-analysis-4:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 4/4
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 4/6
+
+test-analysis-5:
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 5/6
+
+test-analysis-6:
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 6/6
 
 FLEET_SHARDS_1 = \
-	"$(PYTHON) analysis/test_test_runs.py --shard 1/8" \
-	"$(PYTHON) analysis/test_test_runs.py --shard 2/8" \
-	"$(PYTHON) analysis/test_test_runs.py --shard 3/8" \
-	"$(PYTHON) analysis/test_test_runs.py --shard 4/8"
+	"$(PYTHON) analysis/test_test_runs.py --shard 1/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 3/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 5/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 7/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 9/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 11/12"
 
 FLEET_SHARDS_2 = \
-	"$(PYTHON) analysis/test_test_runs.py --shard 5/8" \
-	"$(PYTHON) analysis/test_test_runs.py --shard 6/8" \
-	"$(PYTHON) analysis/test_test_runs.py --shard 7/8" \
-	"$(PYTHON) analysis/test_test_runs.py --shard 8/8"
+	"$(PYTHON) analysis/test_test_runs.py --shard 2/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 4/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 6/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 8/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 10/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 12/12"
 
 FLEET_SHARDS = $(FLEET_SHARDS_1) $(FLEET_SHARDS_2)
 
@@ -124,6 +134,12 @@ test-cluster-jobs:
 test-cluster-rest:
 	@audit_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && audit_shards=4; \
 	printf '%s\n' $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:$$audit_shards --stdin
+
+test-cluster-rest-1:
+	@printf '%s\n' $(wordlist 1,14,$(CLUSTER_REST_TESTS)) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:4 --stdin
+
+test-cluster-rest-2:
+	@printf '%s\n' $(wordlist 15,99,$(CLUSTER_REST_TESTS)) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --stdin
 
 test-cluster:
 	@job_shards=1; audit_shards=1; \
