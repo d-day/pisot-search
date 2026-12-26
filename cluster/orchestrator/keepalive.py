@@ -4,7 +4,8 @@
 Oracle may stop an Always Free machine whose CPU stays under 20% at the 95th percentile for 7 days.
 That rule is read from docs/fleet.json (oracle.free_allowance.idle_rule), not written in here.
 At the 95th percentile, 20% or more in more than 5% of the minutes is enough; this asks for twice that.
-On 2026-12-25 the orchestrator alone gave 60% of the minutes, so normally this queues nothing.
+How much CPU the orchestrator alone gives has not been measured; the watchdog's CPU minute log
+(docs/ORCHESTRATOR.md) records it, and this queues nothing while enough minutes are at or over the line.
 
     python3 cluster/orchestrator/keepalive.py measure          # read-only: the numbers
     python3 cluster/orchestrator/keepalive.py plan             # measure, say what it would queue; queues nothing

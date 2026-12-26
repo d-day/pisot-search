@@ -430,6 +430,165 @@ class CpuTest(unittest.TestCase):
         self.assertIsNone(w.cpu_thread)
 
 
+class CpuMinutesTest(unittest.TestCase):
+    """The CPU minute log (ORCH_CPU_MINUTES): one mean a minute on disk, and Oracle's idle rule applied to it.
+    It exists because nothing recorded the micro's CPU over days, so the keep-alive claim had no data behind it."""
+    START = 6000                                   # a whole minute (6000 = 100 * 60)
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.path = os.path.join(self.dir, 'sub', 'cpu_minutes.jsonl')
+
+    def make(self, on=True, **conf):
+        c = dict(conf)
+        if on:
+            c.update(ORCH_CPU_MINUTES='1', ORCH_CPU_MINUTES_FILE=self.path)
+        w = self.wd.Watchdog(c)
+        w.cpu_reader = lambda: None
+        w.rule = dict(self.wd.IDLE_RULE_DEFAULT)
+        return w
+
+    def drive(self, w, start, busy_per_sec):
+        """Feed one reading a second from `start` (the first is only a baseline), 100 jiffies a second in all."""
+        readings, busy = [], 0
+        for i, b in enumerate([0] + list(busy_per_sec)):
+            busy += b
+            readings.append((busy, 100 * i))
+        it = iter(readings)
+        w.cpu_reader = lambda: next(it)
+        for i in range(len(readings)):
+            w.sample_cpu(now=float(start - 1 + i))
+
+    def lines(self):
+        with open(self.path, encoding='utf-8') as f:
+            return [json.loads(x) for x in f if x.strip()]
+
+    def test_off_by_default_writes_nothing_and_adds_no_field(self):
+        w = self.make(on=False)
+        self.assertFalse(w.open_cpu_log())
+        self.drive(w, self.START, [50] * 200)
+        self.assertFalse(os.path.exists(os.path.dirname(self.path)))
+        self.assertNotIn('cpu_minutes', w.status([]))
+        for v in ('', '0', 'off', 'no'):
+            self.assertFalse(self.make(on=False, ORCH_CPU_MINUTES=v).open_cpu_log(), v)
+
+    def test_a_finished_minute_is_the_mean_of_its_seconds_and_goes_to_the_file(self):
+        w = self.make()
+        self.assertTrue(w.open_cpu_log(now=self.START))
+        # minute 6000: 30 s at 10% then 30 s at 90% = 50%. Minute 6060: all at 20%. Minute 6120 is left open.
+        self.drive(w, self.START, [10] * 30 + [90] * 30 + [20] * 60 + [5] * 10)
+        self.assertEqual(self.lines(), [{'ts': 6000, 'pct': 50.0, 'n': 60}, {'ts': 6060, 'pct': 20.0, 'n': 60}])
+        doc = w.cpu_fields(full=True, now=self.START + 200)['cpu_minutes']
+        self.assertEqual((doc['minutes'], doc['written'], doc['errors'], doc['loaded']), (2, 2, 0, 0))
+        self.assertIn('cpu_minutes', w.status([]), 'the status file carries it')
+
+    def test_a_partial_minute_is_not_recorded(self):
+        w = self.make()
+        w.open_cpu_log(now=self.START)
+        # Starts 20 s into the minute (a restart): only 40 readings that minute, under the 45 needed.
+        self.drive(w, self.START + 20, [90] * 40 + [10] * 70)
+        self.assertEqual([x['ts'] for x in self.lines()], [6060])
+
+    def test_the_summary_is_what_oracles_rule_sees(self):
+        w = self.make()
+        w.open_cpu_log(now=self.START)
+        # Ten whole minutes at 1% and two at 60%: 2 of 12 minutes are at or over 20%.
+        busy = [1] * 600 + [60] * 120 + [1]
+        self.drive(w, self.START, busy)
+        doc = w.cpu_fields(full=True, now=self.START + 800)['cpu_minutes']
+        self.assertEqual((doc['minutes'], doc['minutes_over'], doc['since_ts'], doc['last_ts']), (12, 2, 6000, 6660))
+        self.assertEqual((doc['median'], doc['pct'], doc['verdict']), (1.0, 60.0, 'above'))
+        self.assertEqual(doc['rule_cpu_pct'], 20.0)
+        self.assertEqual(doc['minutes_expected'], 7 * 1440)
+        self.assertLess(doc['coverage'], 0.01)
+
+    def test_quiet_minutes_give_a_below_verdict(self):
+        w = self.make()
+        w.open_cpu_log(now=self.START)
+        self.drive(w, self.START, [3] * 400)
+        doc = w.cpu_fields(full=True, now=self.START + 400)['cpu_minutes']
+        self.assertEqual((doc['pct'], doc['minutes_over'], doc['verdict']), (3.0, 0, 'below'))
+
+    def test_the_summary_agrees_with_the_keep_alive(self):
+        import keepalive
+        rule = {'cpu_pct': 20.0, 'percentile': 95.0, 'days': 1.0}
+        vals = [float((i * 7) % 41) for i in range(1440)]
+        mins = [(i * 60, v) for i, v in enumerate(vals)]
+        got = self.wd.summarize_minutes(mins, 1440 * 60, rule)
+        want = keepalive.judge(vals, 24, rule, 1)
+        self.assertEqual((got['pct'], got['median'], got['minutes_over'], got['need_share']),
+                         (want['pct'], want['median'], want['minutes_over'], want['need_share']))
+
+    def test_old_minutes_fall_out_of_the_window(self):
+        rule = {'cpu_pct': 20.0, 'percentile': 95.0, 'days': 1.0}
+        now = 10 * 86400
+        got = self.wd.summarize_minutes([(now - 2 * 86400, 99.0), (now - 100, 1.0)], now, rule)
+        self.assertEqual((got['minutes'], got['pct'], got['verdict']), (1, 1.0, 'below'))
+        self.assertEqual(self.wd.summarize_minutes([], now, rule)['minutes'], 0)
+
+    def test_a_restart_reads_the_file_back_and_drops_old_repeated_and_broken_lines(self):
+        os.makedirs(os.path.dirname(self.path))
+        now = 20 * 86400
+        with open(self.path, 'w') as f:
+            f.write(json.dumps({'ts': now - 30 * 86400, 'pct': 50.0}) + '\n')      # older than window + slack
+            f.write(json.dumps({'ts': now - 600, 'pct': 7.0}) + '\n')
+            f.write(json.dumps({'ts': now - 600, 'pct': 99.0}) + '\n')             # a repeated minute: first kept
+            f.write('not json\n{"ts": 1}\n{"ts": 5, "pct": 500}\n')
+            f.write(json.dumps({'ts': now - 540, 'pct': 9.0}) + '\n')
+        w = self.make()
+        self.assertTrue(w.open_cpu_log(now=now))
+        self.assertEqual(list(w.cpu_minutes), [(now - 600, 7.0), (now - 540, 9.0)])
+        self.assertEqual(w.cpu_log_loaded, 2)
+        self.assertEqual([(x['ts'], x['pct']) for x in self.lines()], [(now - 600, 7.0), (now - 540, 9.0)])
+
+    def test_a_minute_already_in_the_file_is_not_written_twice(self):
+        w = self.make()
+        w.open_cpu_log(now=self.START)
+        self.drive(w, self.START, [10] * 70)
+        w2 = self.make()
+        w2.open_cpu_log(now=self.START + 100)
+        self.drive(w2, self.START, [10] * 70)                    # the same minute again, after a restart
+        self.assertEqual([x['ts'] for x in self.lines()], [6000])
+
+    def test_the_file_is_trimmed_once_it_is_a_day_longer_than_what_is_kept(self):
+        w = self.make()
+        w.open_cpu_log(now=self.START)
+        w.cpu_log_lines = 1440 + 2                               # pretend a long run has filled it
+        self.drive(w, self.START, [10] * 70)
+        self.assertEqual(w.cpu_log_lines, 1)
+        self.assertEqual([x['ts'] for x in self.lines()], [6000])
+
+    def test_a_file_that_cannot_be_written_is_counted_and_never_stops_sampling(self):
+        w = self.make()
+        w.open_cpu_log(now=self.START)
+        w.cpu_log = os.path.join(self.dir, 'missing-dir', 'x.jsonl')
+        self.drive(w, self.START, [10] * 130)
+        self.assertEqual(w.cpu_log_errors, 2)
+        self.assertEqual(w.cpu_log_written, 0)
+        self.assertEqual(len(w.cpu_minutes), 2, 'the minutes are still kept in memory for the status file')
+
+    def test_a_file_that_cannot_be_opened_leaves_recording_off(self):
+        blocker = os.path.join(self.dir, 'sub')
+        with open(blocker, 'w') as f:
+            f.write('a file where the folder should be')
+        w = self.make()
+        self.assertFalse(w.open_cpu_log(now=self.START))
+        self.assertIsNone(w.cpu_log)
+
+    def test_the_rule_comes_from_the_fleet_list_with_a_fallback(self):
+        import keepalive
+        self.assertEqual(self.wd.idle_rule(), keepalive.load_rule())
+        self.assertEqual(self.wd.idle_rule(os.path.join(self.dir, 'none.json')), self.wd.IDLE_RULE_DEFAULT)
+        bad = os.path.join(self.dir, 'bad.json')
+        with open(bad, 'w') as f:
+            json.dump({'oracle': {'free_allowance': {'idle_rule': {'cpu_pct': 200, 'percentile': 95, 'days': 7}}}}, f)
+        self.assertEqual(self.wd.idle_rule(bad), self.wd.IDLE_RULE_DEFAULT)
+
+
 class PublishTest(unittest.TestCase):
     """The status file goes up again every ORCH_PUBLISH_SEC inside a round, so its time and CPU stay fresh."""
     def setUp(self):
