@@ -42,7 +42,9 @@ This says what each check looks for, so you know why one failed.
   The file records whether a machine exists, never whether it is running; the dashboard shows that.\
   `python3 checks/check_fleet.py --refresh` (read-only, WSL) compares the file with the clouds and prints differences; it changes nothing.
 - **Docs lint:** Markdown files added or changed since the base.\
-  It warns about prose paragraphs over 3 sentences or 50 words.
+  It warns about prose paragraphs over 3 sentences or 50 words.\
+  It also warns about tables over 3 columns, headers over 2 words, cells over 6 words, sections opening without prose, and a `Plain English:` label.\
+  It does not judge jargon, the rendered page, or screenshot currency.
 
 ## Choosing the base
 
