@@ -1317,6 +1317,19 @@ function withPulse(full, pulse) {
   if (!pulse) return full;
   const base = full || {};
   const merged = feedMs(pulse) > feedMs(base) ? { ...base, ...pulse } : { ...base };
+  // Compact orchestrator pulse.nodes ({n, s, c, j}) merges by name onto full.nodes instead of replacing them.
+  if (Array.isArray(base.nodes) && Array.isArray(pulse.nodes)) {
+    const byName = Object.fromEntries(pulse.nodes.filter(x => x && x.n).map(x => [x.n, x]));
+    merged.nodes = base.nodes.map(n => {
+      const p = byName[n.name];
+      if (!p) return n;
+      const out = { ...n };
+      if (p.s) out.state = p.s;
+      if (Number.isFinite(p.c)) out.pulse_cpu_pct = p.c;
+      if (typeof p.j === 'string' && p.j) out.pulse_task = p.j;
+      return out;
+    });
+  }
   // A run's description is only in the full file.
   const was = base.test_run, is = merged.test_run;
   if (is && was && was.id === is.id && was.about && !is.about) merged.test_run = { ...is, about: was.about };
@@ -4209,24 +4222,9 @@ function render() {
     data: withPulse((lastFull.ora[i] || {}).data, pulseOf(feedIdOf(item.url))),
   }));
   const local = withPulse(lastFull.local, pulseOf(feedIdOf(DEFAULT_LOCAL)));
-function mergeOrchPulse(full, pulse) {
-  const merged = withPulse(full, pulse);
-  if (!full || !pulse || !Array.isArray(full.nodes) || !Array.isArray(pulse.nodes)) return merged;
-  const byName = Object.fromEntries(pulse.nodes.filter(x => x && x.n).map(x => [x.n, x]));
-  merged.nodes = full.nodes.map(n => {
-    const p = byName[n.name];
-    if (!p) return n;
-    const out = { ...n };
-    if (p.s) out.state = p.s;
-    if (Number.isFinite(p.c)) out.pulse_cpu_pct = p.c;
-    if (typeof p.j === 'string' && p.j) out.pulse_task = p.j;
-    return out;
-  });
-  return merged;
-}
-// The watchdog pulses every second when it has a relay (cluster/orchestrator/watchdog.py).
-// Compact pulse.nodes ({n, s, c, j}) is merged by name onto full.nodes so nothing is dropped.
-const orch = lastFull.orch ? mergeOrchPulse(lastFull.orch, pulseOf(feedIdOf(DEFAULT_ORCH))) : lastFull.orch;
+  // The watchdog pulses every second when it has a relay (cluster/orchestrator/watchdog.py).
+  // Compact pulse.nodes ({n, s, c, j}) is merged by name onto full.nodes inside withPulse().
+  const orch = lastFull.orch ? withPulse(lastFull.orch, pulseOf(feedIdOf(DEFAULT_ORCH))) : lastFull.orch;
   const orchNode = simOn() ? null : withPulse(lastFull.orchNode, pulseOf(feedIdOf(DEFAULT_ORCH_NODE)));
   renderAll(gcp,
     mergeAwsFeeds(awsRes),
