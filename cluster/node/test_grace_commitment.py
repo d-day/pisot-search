@@ -2,12 +2,14 @@
 PISOT_IDLE_GRACE_MIN after it runs out of work (cluster/node/README.md, "Running out of work").
 
 Only three things end it early: the budget cap, PISOT_IDLE_GRACE_MIN=0, and a Spot reclaim.
-This test lists every place in the node code that runs `poweroff`. A new one fails here,
+This test lists every place in the node code that powers the machine off (poweroff, shutdown, halt,
+reboot, with or without sudo or a path). A new one fails here,
 so whoever adds it must route it through `power_off_after_grace` or make it a budget stop,
 and then say so in the allow-list below.
 
 Run: python3 -m unittest cluster.node.test_grace_commitment -v
 """
+import ast
 import os
 import re
 import unittest
@@ -16,40 +18,56 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CLUSTER = os.path.dirname(HERE)
 
 # Code that can run on a node. Tests, docs and the ops scripts on the laptop are not listed.
-NODE_CODE = [
-    os.path.join(HERE, name) for name in sorted(os.listdir(HERE))
-    if name.endswith(('.sh', '.py')) and not name.startswith('test_')
-] + [os.path.join(CLUSTER, 'gcp_budget_guard.py')]
+def node_code():
+    found = []
+    for folder in (HERE, CLUSTER):
+        for name in sorted(os.listdir(folder)):
+            path = os.path.join(folder, name)
+            if os.path.isfile(path) and name.endswith(('.sh', '.py')) and not name.startswith('test_'):
+                found.append(path)
+    return found
 
-# An executable poweroff: a shell command (.sh) or a subprocess argument list (.py), not
-# a comment, a docstring or a message.
-SH_CALL = re.compile(r"sudo\s+poweroff")
-PY_CALL = re.compile(r"\[\s*'sudo'\s*,\s*'poweroff'\s*\]")
+
+# Any way to stop the machine: poweroff, shutdown, halt or reboot, as a command, with or without
+# sudo and a path, or as a list element of a subprocess call, or `systemctl poweroff`. Comments,
+# docstrings, messages and names such as idle_poweroff are not calls.
+VERB = r'(?:poweroff|shutdown|halt|reboot)'
+SH_CALL = re.compile(r'(?:^|[;&|(`]|\s)(?:sudo\s+(?:-\S+\s+)*)?(?:/(?:usr/)?s?bin/)?' + VERB + r'(?:\s|;|$|\))'
+                     r'|systemctl\s+' + VERB + r'\b')
+PY_ELEMENT = re.compile(r'^(?:sudo\s+(?:-\S+\s+)*)?(?:/(?:usr/)?s?bin/)?(?:systemctl\s+)?' + VERB + r'(?:\s.*)?$')
 
 # (file, why it is allowed). Each file's count must match exactly.
 ALLOWED = {
     'run.sh': (2, 'power_off_after_grace (after wind_down.py), and the budget-cap stop'),
     'gcp_budget_guard.py': (2, 'the budget cap, and the idle backstop set at grace + 10 minutes'),
+    'bootstrap.sh': (1, 'the sudoers line that lets the node user power off; it runs nothing'),
 }
 
 
-def code_lines(path):
+def sh_hits(path):
     with open(path, encoding='utf-8') as f:
-        for n, line in enumerate(f, 1):
-            if line.lstrip().startswith('#'):
-                continue
-            yield n, line.rstrip('\n')
+        return [(n, line.rstrip('\n')) for n, line in enumerate(f, 1)
+                if not line.lstrip().startswith('#') and SH_CALL.search(line)]
+
+
+def py_hits(path):
+    with open(path, encoding='utf-8') as f:
+        tree = ast.parse(f.read())
+    docstrings = {id(n.value) for n in ast.walk(tree)
+                  if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)}
+    return [(n.lineno, n.value) for n in ast.walk(tree)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docstrings
+            and PY_ELEMENT.search(n.value.strip())]
 
 
 def poweroff_calls(path):
-    call = SH_CALL if path.endswith('.sh') else PY_CALL
-    return [(n, line) for n, line in code_lines(path) if call.search(line)]
+    return sh_hits(path) if path.endswith('.sh') else py_hits(path)
 
 
 class GraceCommitment(unittest.TestCase):
 
     def test_every_poweroff_site_is_known(self):
-        found = {os.path.basename(p): poweroff_calls(p) for p in NODE_CODE}
+        found = {os.path.basename(p): poweroff_calls(p) for p in node_code()}
         found = {name: hits for name, hits in found.items() if hits}
         unknown = sorted(set(found) - set(ALLOWED))
         self.assertEqual(
@@ -77,6 +95,27 @@ class GraceCommitment(unittest.TestCase):
         self.assertLess(wait, hits[0], 'poweroff comes before wind_down.py in power_off_after_grace')
         window = '\n'.join(text[hits[1] - 8:hits[1]])
         self.assertIn('BUDGET_HIT', window, 'second poweroff is not the budget-cap branch')
+
+    def test_the_scan_sees_every_way_to_power_off(self):
+        """The scan itself: each of these must count, and ordinary words and names must not."""
+        for line in ('sudo poweroff', 'sleep 5; sudo poweroff; exit 75', 'sudo systemctl poweroff',
+                     'sudo shutdown -h now', 'sudo /usr/sbin/poweroff', 'sudo -n poweroff',
+                     'systemctl reboot', '  halt', 'if x; then poweroff; fi'):
+            self.assertTrue(SH_CALL.search(line), line)
+        for line in ('log "powering off ($1)"', 'idle_poweroff=1', 'PISOT_POWEROFF_WHEN_IDLE=1', 'shutting_down && off_notice',
+                     'echo the machine shut down', 'off_notice "machine shut down"'):
+            self.assertFalse(SH_CALL.search(line), line)
+        tree = ast.parse("import subprocess\n"
+                         "subprocess.run(['sudo', 'poweroff'])\n"
+                         'subprocess.run(["sudo", "poweroff"])\n'
+                         "subprocess.run(['sudo', 'shutdown', '-h', 'now'])\n"
+                         "subprocess.run(['systemctl', 'poweroff'])\n"
+                         "os.system('sudo systemctl poweroff')\n"
+                         "d = {'idle_poweroff': 1}\n"
+                         "msg = 'powered off'\n")
+        seen = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                and PY_ELEMENT.search(n.value.strip())]
+        self.assertEqual(sorted(seen), ['poweroff', 'poweroff', 'poweroff', 'shutdown', 'sudo systemctl poweroff'])
 
     def test_idle_backstop_fires_after_the_grace_period(self):
         """The guard's idle poweroff must not undercut the grace period."""
