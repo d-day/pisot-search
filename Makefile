@@ -3,8 +3,8 @@
 # hosts without them; everything else is plain unittest.
 
 PYTHON ?= python3
-# Parallel test workers (1 = sequential, default; CI passes TEST_JOBS=4).
-TEST_JOBS ?= 1
+# Parallel test workers (defaults to local CPU count, capped at 8; pass TEST_JOBS=1 for sequential).
+TEST_JOBS ?= $(shell $(PYTHON) -c "import os; print(max(1, min(os.cpu_count() or 1, 8)))" 2>/dev/null || echo 1)
 # Diff base for the checks; empty means the merge base with origin/main.
 BASE ?=
 
@@ -16,8 +16,20 @@ SCRIPT_TESTS = certify_rows dashboard_actions dashboard_beats dashboard_compact 
                shadow_egress shadow_ledger split_deep watch_speed
 
 .PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-fleet test-cluster test-cluster-jobs test-cluster-rest test-scripts test-shell test-rust test-rust-certcheck test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
-# CI runs these in parallel, so every suite belongs in exactly one.
-test: test-analysis test-fleet test-cluster
+# With TEST_JOBS > 1 (the default), run analysis, fleet and cluster together in one pool
+# so all local cores stay busy without waiting at suite boundaries.
+test:
+	@if [ "$(TEST_JOBS)" -le 1 ]; then \
+	  $(MAKE) --no-print-directory test-analysis TEST_JOBS=1 && \
+	  $(MAKE) --no-print-directory test-fleet TEST_JOBS=1 && \
+	  $(MAKE) --no-print-directory test-cluster TEST_JOBS=1; \
+	else \
+	  printf '%s\n' $(FLEET_SHARDS) $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) \
+	    $(ANALYSIS_ARGS) \
+	    --shard-unittest cluster.node.test_jobs:4 cluster.test_audit_cell:3 \
+	    --priority test_test_runs.py $(ANALYSIS_PRIORITY) cluster.node.test_jobs cluster.test_audit_cell test_run.sh test_ops.sh \
+	    --stdin; \
+	fi
 
 # Slowest analysis suites scheduled first when TEST_JOBS > 1.
 ANALYSIS_PRIORITY = test_certsearch_sweep.py test_certsearch_suite.py test_fast_drain.py test_share_long.py recertify test_certsearch_fin.py test_exclusion_library.py certify_rows watch_speed test_phi3_weight.py
@@ -37,18 +49,19 @@ test-analysis-2:
 test-analysis-3:
 	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 3/3
 
+FLEET_SHARDS = \
+	"$(PYTHON) analysis/test_test_runs.py --shard 1/5" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 2/5" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 3/5" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 4/5" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 5/5"
+
 # Real workers on a throwaway queue.
 test-fleet:
 	@if [ "$(TEST_JOBS)" -le 1 ]; then \
 	  $(PYTHON) analysis/test_test_runs.py; \
 	else \
-	  printf '%s\n' \
-	    "$(PYTHON) analysis/test_test_runs.py --shard 1/5" \
-	    "$(PYTHON) analysis/test_test_runs.py --shard 2/5" \
-	    "$(PYTHON) analysis/test_test_runs.py --shard 3/5" \
-	    "$(PYTHON) analysis/test_test_runs.py --shard 4/5" \
-	    "$(PYTHON) analysis/test_test_runs.py --shard 5/5" \
-	  | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin; \
+	  printf '%s\n' $(FLEET_SHARDS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin; \
 	fi
 
 # Slowest cluster suites first so parallel workers stay balanced.
@@ -84,23 +97,29 @@ CLUSTER_REST_TESTS = \
 	"$(PYTHON) -m unittest discover -s checks -p test_*.py -v"
 
 test-cluster-jobs:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.node.test_jobs:$(TEST_JOBS)
+	@job_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && job_shards=4; \
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.node.test_jobs:$$job_shards
 
 test-cluster-rest:
 	@audit_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && audit_shards=3; \
 	printf '%s\n' $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:$$audit_shards --stdin
 
-test-cluster: test-cluster-jobs test-cluster-rest
+test-cluster:
+	@job_shards=1; audit_shards=1; \
+	if [ "$(TEST_JOBS)" -gt 1 ]; then job_shards=4; audit_shards=3; fi; \
+	printf '%s\n' $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" \
+	  --shard-unittest cluster.node.test_jobs:$$job_shards cluster.test_audit_cell:$$audit_shards --stdin
 
 test-scripts:
-	@rc=0; for s in $(SCRIPT_TESTS); do echo "== analysis/test_$$s.py"; \
-	  $(PYTHON) analysis/test_$$s.py || { rc=1; echo "FAILED: analysis/test_$$s.py"; }; done; exit $$rc
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --script-dir analysis --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY)
 
 test-shell:
-	bash cluster/ops/test_ops.sh
-	bash cluster/ops/test_oci_burst.sh
-	bash cluster/node/test_run.sh
-	bash cluster/node/test_run_budget.sh
+	@printf '%s\n' \
+	  "bash cluster/ops/test_ops.sh" \
+	  "bash cluster/ops/test_oci_burst.sh" \
+	  "bash cluster/node/test_run.sh" \
+	  "bash cluster/node/test_run_budget.sh" \
+	| $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin
 
 # The Rust certificate tools: unit tests, then both checkers on a real sample and on broken
 # copies of it. Needs cargo, gcc and m4. Not part of `test`: the first build compiles GMP.
