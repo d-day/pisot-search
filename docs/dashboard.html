@@ -162,7 +162,8 @@
   .orch-btn:disabled:hover{border-color:var(--border)}
   @media(max-width:640px){.orch-parked{display:none}}
   @media(max-width:640px){.orch-bar .orch-row{gap:4px}}
-  @media(max-width:460px){.orch-spark{display:none}}
+  /* On a phone the CPU line is kept but drawn smaller (28px, was 44px), so the bar still fits on one line. */
+  @media(max-width:460px){.orch-spark svg{width:28px;height:auto}}
   /* On a phone the Nodes button shrinks to a round "?" like the provider chips, so the bar fits on one line. */
   @media(max-width:640px){#orchExpand{width:22px;height:22px;padding:0;border-radius:50%;font-size:0;display:inline-flex;align-items:center;justify-content:center;flex:none}
     #orchExpand:after{content:'?';font-size:.7rem;font-weight:700}}
