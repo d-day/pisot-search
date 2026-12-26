@@ -319,6 +319,7 @@ The explorer has no header tab; the heat-map box links to it.
 * **Switch wiring:** `python3 analysis/test_dashboard_providers.py`.
 * **Oracle default:** `python3 analysis/test_dashboard_oradefault.py`.
 * **Orchestrator bar and Nodes list:** `python3 analysis/test_dashboard_orchbar.py`.
+* **Fable pill, cell note and spotlight:** `python3 analysis/test_dashboard_fable.py` ([FABLE_OBSERVATORY.md](FABLE_OBSERVATORY.md)).
 * **ORCH list:** `python3 analysis/test_dashboard_orchnode.py` (also run by `make test-scripts`).
 * **Spend label:** `python3 analysis/test_dashboard_spent.py`.
 * **Disk figure:** `python3 analysis/test_dashboard_orchdisk.py`; the watcher side is in `analysis/test_watch_speed.py`.
