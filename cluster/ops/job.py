@@ -138,6 +138,39 @@ def wanted(a):
     return out
 
 
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def commit_has(repo, code, path):
+    """True or False: the commit has this file.  None: this clone does not have the commit, so it cannot be told."""
+    def git(*args):
+        return subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, check=False, timeout=30)
+    try:
+        if git('cat-file', '-e', f'{code}^{{commit}}').returncode:
+            return None
+        return git('cat-file', '-e', f'{code}:{path}').returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def check_files_in_commit(job, repo=None):
+    """A program job names its program and its items file from --workdir.  A name that is wrong would only
+    show on the node as "settings refused", so look in the commit now, when this clone has it."""
+    if not job.get('program') or not job.get('code'):
+        return
+    names = [('the program', job['program'][0])] + ([('the items file', job['items'])] if job.get('items') else [])
+    for what, rel in names:
+        path = '/'.join(p for p in (job.get('workdir', ''), rel) if p)
+        found = commit_has(repo or REPO_ROOT, job['code'], path)
+        if found is None:
+            print(f'note: commit {job["code"][:12]} is not in this clone, so {what} was not looked for in it '
+                  '(git fetch first to check)')
+            return
+        if not found:
+            sys.exit(f'error: commit {job["code"][:12]} has no {path} ({what}; it is named from --workdir '
+                     f'{job.get("workdir") or "(the top)"}). Nothing was added.')
+
+
 def start(store, a, now):
     want = wanted(a)
     dry = a.dry_run and not a.wake      # nothing is written; with --wake the job is, and only the start is dry
@@ -166,6 +199,7 @@ def start(store, a, now):
             elif any(k in want for k in J.ON_ONE_MACHINE):
                 sys.exit(f'error: {ref_id} has not run on any node yet, so its files are not on a machine yet')
         job = J.check(dict(want, id=a.id, created_ts=now, started_ts=now, about={}))
+        check_files_in_commit(job)
         if not job['proof']:
             others = [(k, j['about']) for k, j in store.jobs()[0].items() if j['about']]
             job['about'] = run_about.check(want.get('about', {}), others + run_about.noted(a.id))

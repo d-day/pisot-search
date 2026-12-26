@@ -181,6 +181,7 @@ class Loop:
             self.spent = {}         # job id -> {"started_ts", "usd"}, jobs with a budget only
         self.not_copied = set()     # jobs whose run folder could not be copied to S3
         self.log_from = {}          # job id -> size of worker.log when this process first started it
+        self.log_mark = {}          # the same, but 0 when there was no worker.log yet: for last_refusal
         self.started_path = os.path.join(data, 'jobs_started.json')
         try:
             with open(self.started_path) as f:
@@ -404,9 +405,30 @@ class Loop:
                 del self.started_at[old]
             self.save(self.started_path, self.started_at)
         try:
-            self.log_from.setdefault(jid, os.path.getsize(os.path.join(self.data, 'worker.log')))
+            size = os.path.getsize(os.path.join(self.data, 'worker.log'))
         except OSError:
-            pass
+            size = None
+        self.log_mark.setdefault(jid, size or 0)        # no worker.log yet (a new node): all of it will be this job's
+        if size is not None:
+            self.log_from.setdefault(jid, size)
+
+    def last_refusal(self, jid):
+        """The reason the program gave when it refused the job (its last `refused:` line in worker.log since
+        this process started the job), cleaned of private values and cut short; '' if there is none.
+        `job.py list` shows it, so a refusal can be read without a login to the node."""
+        start = self.log_mark.get(jid)
+        if start is None:
+            return ''
+        try:
+            with open(os.path.join(self.data, 'worker.log'), 'rb') as f:
+                size = f.seek(0, os.SEEK_END)
+                begin = max(start if start <= size else 0, size - 20000)
+                f.seek(begin)
+                text = f.read().decode('utf-8', errors='replace')
+        except OSError:
+            return ''
+        found = re.findall(r'^\[program\] refused: (.*)$', text, re.M)
+        return self.scrub(found[-1].strip())[:240] if found else ''
 
     def write_log_excerpt(self, job, src):
         """Put what worker.log gained since this process started the job into the run folder, so
@@ -676,7 +698,9 @@ class Loop:
             return None
         self.crashes.pop(jid, None)
         if rc == 2:
-            self.give_up(job, 'its settings were refused (see the lines above)')
+            why = self.last_refusal(jid)
+            self.give_up(job, f'its settings were refused: {why}' if why
+                         else 'its settings were refused (see the lines above)')
         elif rc == EXIT_UNFINISHED:
             self.give_up(job, 'its program ended without a pass (exit 3 or 4, or items skipped in a work list; '
                               'see program.log); '

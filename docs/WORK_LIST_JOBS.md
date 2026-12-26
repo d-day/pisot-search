@@ -30,7 +30,8 @@ python3 cluster/ops/job.py start sweep-1 --code <commit id> --workdir rust/certs
     --what ... --learn ... --series ...
 ```
 
-* **`--items items.jsonl`** is a file in the commit named by `--code`, found from `--workdir`.\
+* **`--items items.jsonl`** is a file in the commit named by `--code`, found from `--workdir`: with `--workdir rust/certsearch` it is `rust/certsearch/items.jsonl`.\
+  `job.py start` looks for it, and for the program, in the commit when this clone has the commit, and refuses a name that is not there.\
   Each line is one item: `{"id": "case-0007", "payload": {...}}`.\
   The first version takes at most 2000 items, each payload at most 4096 bytes.
 * **`{item}`** becomes the path of a file holding that item's payload.\

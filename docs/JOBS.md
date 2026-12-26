@@ -262,6 +262,10 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
   moves later does not change the job, even when another node takes it over.\
   Never force-push a
   `runs/` branch: a job whose commit can no longer be fetched fails and is given up.
+* **A refused job says why** in `job.py list`, under the node: "its settings were refused: commit ... has no ...".\
+  The reason is the program's last `refused:` line in the node's `worker.log`, with private values removed.
+* **`job.py start` checks the files** the job names, the program and (for a work list) the items file, against the commit, when this clone has the commit.\
+  It says so when it does not have it (`git fetch` first).
 * **`--program`** is the program, a `.py` or `.sh` path from `--workdir`, then its arguments, in
   one quoted string.\
   On the node `{out}` becomes the output folder, `{workers}` the number of
