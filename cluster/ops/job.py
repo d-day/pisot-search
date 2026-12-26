@@ -136,6 +136,7 @@ def wanted(a):
 
 def start(store, a, now):
     want = wanted(a)
+    dry = a.dry_run and not a.wake      # nothing is written; with --wake the job is, and only the start is dry
     if a.wake and want.get('watch'):
         sys.exit('error: --wake with --watch-unit: a node that is off runs no program to watch. Nothing was added.')
     old = store.get(a.id)
@@ -164,9 +165,13 @@ def start(store, a, now):
         if not job['proof']:
             others = [(k, j['about']) for k, j in store.jobs()[0].items() if j['about']]
             job['about'] = run_about.check(want.get('about', {}), others + run_about.noted(a.id))
-        if not store.add(job):
+        kind = 'PROOF' if job['proof'] else 'test'
+        if dry:
+            print(f'{a.id}: dry run, nothing written; it would be added as a {kind} job')
+        elif not store.add(job):
             sys.exit(f'error: could not add {a.id}: S3 refused the write, or the id was just taken')
-        print(f'{a.id}: added as a {"PROOF" if job["proof"] else "test"} job')
+        else:
+            print(f'{a.id}: added as a {kind} job')
     else:
         clash = [k for k in FIXED if k in want and want[k] != old[k]]
         if clash:
@@ -183,8 +188,12 @@ def start(store, a, now):
                 return None
             again = {} if j['state'] == 'on' and not a.retry else {'state': 'on', 'started_ts': now}
             return dict(j, **extra, **again)
-        job = store.change(a.id, edit)
-        print(f'{a.id}: {job["state"]}, priority {job["priority"]}')
+        if dry:
+            job = edit(old)
+            print(f'{a.id}: dry run, nothing written; it would be {job["state"]}, priority {job["priority"]}')
+        else:
+            job = store.change(a.id, edit)
+            print(f'{a.id}: {job["state"]}, priority {job["priority"]}')
     if job['budget_usd'] and job['state'] == 'on':
         print(f'each node may spend up to ${job["budget_usd"]:g} on it from this start')
     if job['proof'] and job['state'] == 'on':
@@ -504,7 +513,9 @@ def parser():
     p.add_argument('--note', help='free text, 200 characters')
     p.add_argument('--wake', type=int, metavar='N', help='then start up to N nodes for it (docs/JOBS.md)')
     p.add_argument('--yes', action='store_true', help='with --wake: do not ask before starting')
-    p.add_argument('--dry-run', action='store_true', help='with --wake: only say what would start')
+    p.add_argument('--dry-run', action='store_true',
+                   help='check the job and say what would happen, and write nothing; with --wake the job is '
+                        'still written, and only the start of nodes is a dry run')
     p.add_argument('--retry', action='store_true', help='let nodes that gave up on it try again')
     p = sub.add_parser('wake', help='start nodes for a job that is queued')
     p.add_argument('id')
