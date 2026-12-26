@@ -98,8 +98,15 @@ def build_commands(args):
         def _key(item):
             label = item[0]
             base = os.path.basename(label)
+            # Match the substring against the label without the directory we were given:
+            # a directory name such as /tmp/tmps1x9 must not make every command match "s1".
+            rel = label
+            for d in (args.discover_dir, args.script_dir):
+                if d and label.startswith(d):
+                    rel = label[len(d):].lstrip('/\\')
+                    break
             for i, p in enumerate(args.priority):
-                if base == p or base == f'test_{p}.py' or p in label:
+                if base == p or base == f'test_{p}.py' or p in rel:
                     return (i, label)
             return (len(args.priority), label)
         cmds.sort(key=_key)
