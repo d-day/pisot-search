@@ -355,6 +355,31 @@ class StandingAndBilled(unittest.TestCase):
         self.assertTrue(out['2026-12-21']['estimated'])
         self.assertIn('p2', calls[1])
 
+    def test_cost_explorer_groups_by_the_node_tag(self):
+        g = lambda svc, tag, usd: {'Keys': [svc, f'pisot-cluster${tag}'], 'Metrics': {'UnblendedCost': {'Amount': str(usd)}}}  # noqa: E731
+        answer = {'ResultsByTime': [
+            {'TimePeriod': {'Start': '2026-12-26'}, 'Groups': [g('Amazon EC2', 'aws-east1', 8.0), g('Amazon EC2', 'aws-east2', 2.0),
+                                                                g('Amazon EC2', 'aws-east1', 0.5), g('Amazon S3', '', 0.5)]},
+            {'TimePeriod': {'Start': '2026-12-25'}, 'Groups': [g('Amazon EC2', '', 4.0)]}]}   # before the tag counted: nothing tagged
+
+        class P:
+            returncode, stdout, stderr = 0, json.dumps(answer), ''
+        seen = {}
+
+        def run(cmd, **kw):
+            seen['cmd'] = cmd
+            return P()
+        out = cost.fetch_aws_billed('2026-12-25', '2026-12-27', run=run)
+        self.assertIn('Type=TAG,Key=pisot-cluster', seen['cmd'])                           # one request: service and tag together
+        self.assertEqual(out['2026-12-26']['by_node'], {'aws-east1': 8.5, 'aws-east2': 2.0})
+        self.assertEqual(out['2026-12-26']['usd'], 11.0)                                   # the untagged $0.50 is still in the day
+        self.assertNotIn('by_node', out['2026-12-25'])                                     # no tag data: not a day of zeros
+        summary = cost.build_billed_summary(None, {'aws': ('ok', out)}, 1.0, '2026-12-01')
+        rows = {r['date']: r for r in summary['clouds']['aws']['days']}
+        self.assertEqual(rows['2026-12-26']['by_node'], {'aws-east1': 8.5, 'aws-east2': 2.0})
+        self.assertNotIn('by_node', rows['2026-12-25'])
+        self.assertNotIn('by_service', json.dumps(summary))                                # still no service breakdown
+
     def test_cost_explorer_failure_raises(self):
         class P:
             returncode, stdout, stderr = 255, '', 'AccessDenied'
@@ -772,6 +797,31 @@ class AttributeBilledTest(unittest.TestCase):
         recs = [self.rec('pc', self.D1, 5.0), self.rec('mystery', self.D1, 5.0)]
         out = cost.attribute_billed(recs, {'aws': {'days': []}}, self.CLOUD)
         self.assertEqual(out, {'nodes': {}, 'unattributed': {}, 'through': {}})
+
+    def tagged(self, **by_node):
+        return {'aws': {'days': [
+            {'date': self.D1, 'usd': 10.0, 'final': True},                                   # before the tag counted
+            {'date': self.D2, 'usd': 6.0, 'final': True, 'by_node': by_node}]}}
+
+    def test_the_cloud_naming_a_node_beats_the_share(self):
+        out = cost.attribute_billed([self.rec('a1', self.D1, 1.0), self.rec('a2', self.D1, 1.0)],
+                                    self.tagged(a1=4.0, a2=1.0), self.CLOUD)
+        a1, a2 = out['nodes']['a1'], out['nodes']['a2']
+        self.assertEqual((a1['billed_usd'], a2['billed_usd']), (4.0, 1.0))
+        self.assertAlmostEqual(a1['usd'], 5.0 + 4.0, places=4)          # day 1 half of $10 (est.) + day 2 tagged $4
+        self.assertEqual((a1['basis'], a1['days']), ('est.', 2))        # a share is in the total, so it says est.
+        self.assertEqual(out['unattributed'], {'aws': 1.0})             # $6 - $5 tagged: S3, address, old disks
+
+    def test_only_the_clouds_own_figures_make_a_node_billed(self):
+        c = {'aws': {'days': [{'date': self.D2, 'usd': 6.0, 'final': True, 'by_node': {'a1': 4.0, 'a2': 1.0}}]}}
+        out = cost.attribute_billed([], c, self.CLOUD)
+        self.assertEqual(out['nodes']['a1'], {'usd': 4.0, 'basis': 'billed', 'days': 1, 'cloud': 'aws', 'billed_usd': 4.0})
+
+    def test_a_tag_value_that_is_not_a_node_of_that_cloud_is_unattributed(self):
+        c = {'aws': {'days': [{'date': self.D2, 'usd': 6.0, 'final': True, 'by_node': {'a1': 4.0, 'ghost': 1.5, 'g1': 0.5}}]}}
+        out = cost.attribute_billed([], c, self.CLOUD)
+        self.assertEqual(sorted(out['nodes']), ['a1'])
+        self.assertEqual(out['unattributed'], {'aws': 2.0})             # ghost and a Google node's tag on an AWS bill
 
     def test_through_names_the_last_billed_day(self):
         self.assertEqual(cost.attribute_billed([], self.clouds(), self.CLOUD)['through']['gcp'], self.D2)
