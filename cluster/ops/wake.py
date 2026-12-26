@@ -268,7 +268,7 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
 
 
 def _list_clusters(ops):
-    d = os.path.join(W.OPS, 'clusters')
+    d = W.clusters_dir()
     try:
         return sorted(f[:-4] for f in os.listdir(d) if f.endswith('.env'))
     except OSError:
@@ -328,18 +328,73 @@ def fleet_snapshot(reports=None, ops=W.ops, read=W.s3_read, names=None):
     return sorted(rows, key=lambda r: (r['hourly_usd'], r['cluster']))
 
 
+def orchestrator_status_uri(jobs_uri, environ=None):
+    """Where the orchestrator publishes its feed: ORCH_STATUS_S3_URI, else beside the job list's bucket."""
+    environ = os.environ if environ is None else environ
+    if environ.get('ORCH_STATUS_S3_URI'):
+        return environ['ORCH_STATUS_S3_URI']
+    if jobs_uri.startswith('s3://'):
+        return f"s3://{jobs_uri[len('s3://'):].split('/', 1)[0]}/status_orchestrator.json"
+    return ''
+
+
+def orchestrator_fleet(status_uri, reports=None, read=W.s3_read, fleet_path=W.FLEET, now=None):
+    """Node rows from the orchestrator's published feed: no cluster files or cloud calls needed.
+    The feed gives state, spend and why a node is parked; cores and $/hr come from docs/fleet.json,
+    disk and job from the job list's reports. Budget and the PC's local node are not in it.
+    Returns [] when the feed cannot be read."""
+    if not status_uri:
+        return []
+    kind, raw = read(status_uri)
+    if kind != 'ok':
+        return []
+    try:
+        feed = W.parse_json(raw)
+        nodes = feed['nodes']
+    except (ValueError, KeyError, TypeError):
+        return []
+    try:
+        with open(fleet_path, encoding='utf-8') as f:
+            known = {n['name']: n for n in json.load(f).get('nodes', [])}
+    except (OSError, ValueError, TypeError, AttributeError):
+        known = {}
+    age = int((now if now is not None else time.time()) - float(feed.get('updated_ts') or 0))
+    reports = reports or {}
+    rows = []
+    for n in nodes:
+        name = n.get('name', '')
+        rep, info = reports.get(name) or {}, known.get(name) or {}
+        rows.append({
+            'cluster': name, 'node': name, 'provider': n.get('provider') or info.get('provider') or 'unknown',
+            'state': n.get('state') or 'unknown', 'workers': info.get('vcpus'),
+            'hourly_usd': float(info.get('hourly_usd') or 0), 'budget_usd': 0.0,
+            'spent_usd': round(float(n.get('spend_usd') or 0), 2), 'remaining_usd': None,
+            'wake': '-', 'orchestrator_mode': n.get('mode'), 'job': rep.get('job'),
+            'disk_free_gb': rep.get('disk_free_gb'), 'disk_total_gb': rep.get('disk_total_gb'),
+            'hold': n.get('hold'), 'source': 'orchestrator', 'feed_age_sec': age,
+        })
+    return sorted(rows, key=lambda r: (r['hourly_usd'], r['cluster']))
+
+
 def format_fleet(rows):
     if not rows:
-        return 'no configured clusters found under cluster/ops/clusters/*.env'
+        return (f'no cluster files (*.env) found in {W.clusters_dir()}\n'
+                'The real ones live in the WSL ops clone ~/pisot-ops-main/cluster/ops/clusters. '
+                'Run this from WSL, or set PISOT_CLUSTERS_DIR (or put the path in ~/.config/pisot/clusters_dir).')
     out = ['node             prov   state     cores  $/hr   budget rem     disk free   wake   job']
     for r in rows:
         cores = str(r['workers']) if r['workers'] is not None else '-'
         rate = f"${r['hourly_usd']:.2f}" if r['hourly_usd'] else '$0.00'
-        rem = f"${r['remaining_usd']:.2f}/{r['budget_usd']:.0f}" if r['remaining_usd'] is not None else '-'
+        rem = f"${r['remaining_usd']:.2f}/{r['budget_usd']:.0f}" if r['remaining_usd'] is not None else (
+            f"${r['spent_usd']:.2f} used" if r.get('source') == 'orchestrator' else '-')
         disk = (f"{r['disk_free_gb']:g}/{r['disk_total_gb']:g}G"
                 if r['disk_free_gb'] is not None and r['disk_total_gb'] is not None else '-')
         out.append(
             f"{r['node']:<16} {r['provider']:<6} {r['state']:<9} {cores:<6} {rate:<6} "
             f"{rem:<14} {disk:<11} {r['wake']:<6} {r['job'] or '-'}"
         )
+    if any(r.get('source') == 'orchestrator' for r in rows):
+        out.append(f"state is from the orchestrator's feed, {rows[0].get('feed_age_sec', '?')} s old; "
+                   'cores and $/hr are from docs/fleet.json; budgets and the PC node are not in it.')
+        out += [f"  {r['node']}: {r['hold']}" for r in rows if r.get('hold') and r['state'] != 'running']
     return '\n'.join(out)

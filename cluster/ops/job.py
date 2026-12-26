@@ -660,12 +660,16 @@ def main(argv=None):
         prefetch = wake.Prefetch()
     try:
         if a.cmd == 'fleet':
-            reports = {}
+            reports, uri = {}, ''
             try:
-                reports = J.JobStore(jobs_uri(a.jobs), cache_dir=J.default_cache_dir()).nodes()
+                uri = jobs_uri(a.jobs)
+                reports = J.JobStore(uri, cache_dir=J.default_cache_dir()).nodes()
             except (SystemExit, J.BadJob, J.S3Transient, RuntimeError):
                 pass
             rows = wake.fleet_snapshot(reports=reports)
+            if not rows:
+                # No cluster files on this machine (the Windows checkout, a fresh clone): ask the orchestrator's feed.
+                rows = wake.orchestrator_fleet(wake.orchestrator_status_uri(uri), reports=reports)
             print(json.dumps(rows, indent=1) if a.json else wake.format_fleet(rows))
             return 0
         store = J.JobStore(jobs_uri(a.jobs), cache_dir=J.default_cache_dir())

@@ -273,6 +273,14 @@ These are problems met when working on the cloud machines.
 - Read the node's `KeyName` from `aws ec2 describe-instances`.
 - Match `aws ec2 describe-key-pairs` fingerprints against `ssh-keygen -lf ~/.ssh/<file>` (both `SHA256:` for ed25519).
 
+**Symptom:** `job.py fleet`, `start.sh` or `--wake` says no cluster files, or `fleet` shows no nodes, when run from the Windows checkout.\
+**Cause:** the real `cluster/ops/clusters/*.env` files exist only in the WSL clone `~/pisot-ops-main`; the checkout has only `.example` files.\
+**Do this:**
+
+- Run from WSL; the tools now look in `PISOT_CLUSTERS_DIR`, `~/.config/pisot/clusters_dir`, then `~/pisot-ops-main`.
+- With no cluster files at all, `job.py fleet` reads the orchestrator's `status_orchestrator.json` instead (state and spend, about 30 s old).
+- A node's job report in the job list is as old as its last run, so a stopped node's report is hours old by design; use state from the feed.
+
 ## Node lifecycle traps (from the operations history)
 
 Each of these has cost a powered-off node, a duplicate run or an idle bill at least once.

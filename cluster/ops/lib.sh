@@ -88,13 +88,16 @@ confirm_typed() {
 }
 
 # ---- cluster files ---------------------------------------------------------
-list_clusters() { local f; for f in "$OPS_DIR"/clusters/*.env; do [ -e "$f" ] && basename "$f" .env; done; }
+# PISOT_CLUSTERS_DIR points at the real cluster files when they are not beside this checkout
+# (they live in one ops clone, e.g. WSL ~/pisot-ops-main; the Windows checkout has only .example files).
+CLUSTERS_DIR="${PISOT_CLUSTERS_DIR:-$OPS_DIR/clusters}"
+list_clusters() { local f; for f in "$CLUSTERS_DIR"/*.env; do [ -e "$f" ] && basename "$f" .env; done; }
 
 load_cluster() {
   CLUSTER="$1"
   _CACHED_NODE_ID=""
   _CACHED_NODE_IP=""
-  local f="$OPS_DIR/clusters/$CLUSTER.env"
+  local f="$CLUSTERS_DIR/$CLUSTER.env"
   [ -r "$f" ] || die "no cluster file clusters/$CLUSTER.env (copy clusters/$CLUSTER.env.example and fill it in)"
   set -a; . "$f"; set +a
   : "${PISOT_NODE_NAME:=$CLUSTER}" "${PISOT_REPO_URL:=https://github.com/d-day/pisot-search.git}" "${PISOT_REF:=main}"

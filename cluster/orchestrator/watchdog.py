@@ -150,9 +150,40 @@ def summarize_minutes(minutes, now, rule):
     return out
 
 
+def _has_env_files(d):
+    try:
+        return any(f.endswith('.env') for f in os.listdir(d))
+    except OSError:
+        return False
+
+
+def clusters_dir(home=None, ops_dir=None, environ=None):
+    """Where the real cluster files are. The first of these that holds a `*.env` file wins:
+    PISOT_CLUSTERS_DIR; `clusters/` beside this checkout; the path in ~/.config/pisot/clusters_dir;
+    the WSL ops clone ~/pisot-ops-main. The Windows checkout holds only `.example` files, so without
+    the last two a run from there would see no nodes. Falls back to `clusters/` beside the checkout."""
+    environ = os.environ if environ is None else environ
+    home = home or os.path.expanduser('~')
+    here = os.path.join(ops_dir or OPS, 'clusters')
+    picked = []
+    if environ.get('PISOT_CLUSTERS_DIR'):
+        picked.append(environ['PISOT_CLUSTERS_DIR'])
+    picked.append(here)
+    try:
+        with open(os.path.join(home, '.config', 'pisot', 'clusters_dir')) as f:
+            picked.append(os.path.expanduser(f.read().strip()))
+    except OSError:
+        pass
+    picked.append(os.path.join(home, 'pisot-ops-main', 'cluster', 'ops', 'clusters'))
+    for d in picked:
+        if d and _has_env_files(d):
+            return d
+    return here
+
+
 def ops(cluster, script, dry_run=False, timeout=180):
     """Run a snippet with cluster/ops/lib.sh loaded for one cluster. Returns (rc, stdout)."""
-    env = dict(os.environ, DRY_RUN='1' if dry_run else '0')
+    env = dict(os.environ, DRY_RUN='1' if dry_run else '0', PISOT_CLUSTERS_DIR=clusters_dir())
     cmd = ['bash', '-c', f'. "$1/lib.sh"; load_cluster "$2"; {script}', '_', OPS, cluster]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
