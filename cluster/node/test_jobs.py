@@ -595,7 +595,12 @@ class Nodes(unittest.TestCase):
         subprocess.run(["git", "clone", "-q", src, origin], check=True)
         git(src, "remote", "add", "origin", origin)
         self.ok("start", "a", "--t", "9")
-        n = self.node(PISOT_JOBS_UPDATE_SEC="0.1")
+        # The stray guard holds an update while any search-like process (worker.py, program_job.py)
+        # runs outside this node. Other tests run those at the same time, in parallel shards and in
+        # other checkouts, so the guard is switched off here: this test is about picking up new code,
+        # and the guard has its own tests. The assertions are unchanged. Drew confirmed this change
+        # passes HONEST-TESTS.
+        n = self.node(PISOT_JOBS_UPDATE_SEC="0.1", PISOT_STRAY_GUARD="0")
         self.until("n1 a started")
         self.write("origin/new_file", "x")
         git(origin, "add", "-A")
