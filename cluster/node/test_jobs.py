@@ -988,7 +988,9 @@ class Nodes(unittest.TestCase):
         folder = self.copy_with_journal(
             'Dec 26 04:00:01 n1 systemd[1]: Stopping pisot-node.service\n'
             'Dec 26 04:00:02 n1 run.sh[1]: notice sent to https://ntfy.sh/sekret-topic-123\n'
-            'Dec 26 04:00:03 n1 run.sh[1]: wrote privatestore/parked/n1.json',
+            'Dec 26 04:00:03 n1 run.sh[1]: wrote privatestore/parked/n1.json\n'
+            'Dec 26 04:00:04 n1 job[1]: AccessDenied arn:aws:iam::123456789012:role/pisot on i-0abc1234def567890 '
+            'from 54.12.34.56 via ip-10-1-2-3 ocid1.instance.oc1.phx.abcdef',
             PISOT_NTFY_TOPIC='sekret-topic-123', PISOT_EXTRA_BUCKET='s3://privatestore/other')
         text = self.read(folder, 'journal_excerpt.log')
         self.assertIn('n1 journal of pisot-node since ', text.splitlines()[0])
@@ -996,14 +998,24 @@ class Nodes(unittest.TestCase):
         self.assertIn('Stopping pisot-node.service', text)
         self.assertNotIn('sekret-topic-123', text)
         self.assertNotIn('privatestore', text)      # the bucket of an s3:// setting is blanked on its own too
-        self.assertIn('https://ntfy.sh/***', text)
+        self.assertIn('notice sent to https://***', text)
+        for identifier in ('123456789012', 'i-0abc1234def567890', '54.12.34.56', 'ip-10-1-2-3', 'ocid1.instance'):
+            self.assertNotIn(identifier, text)       # accounts and machines are blanked by their shape
+        self.assertIn('AccessDenied', text)          # and the rest of the line is kept
 
     def test_a_journal_the_node_cannot_read_says_so_and_does_not_stop_the_copy(self):
-        folder = self.copy_with_journal('-- No entries --')
+        folder = self.copy_with_journal(
+            'Hint: You are currently not seeing messages from other users and the system.\n-- No entries --')
         text = self.read(folder, 'journal_excerpt.log')
         self.assertIn('not available', text)
         self.assertIn('systemd-journal', text)
         self.assertTrue(os.path.exists(os.path.join(folder, 'node_settings.txt')))   # the rest was still copied
+
+    def test_the_journal_starts_at_the_first_start_even_after_a_restart(self):
+        first = 1577837400            # 2020-01-01 00:10:00 UTC, long before this run
+        self.write('data/n1/jobs_started.json', json.dumps({'sent': first}))
+        folder = self.copy_with_journal('Dec 26 04:00:01 n1 systemd[1]: Started')
+        self.assertIn('ARGS -u pisot-node --since 2020-01-01 00:09:00 UTC', self.read(folder, 'journal_excerpt.log'))
 
     def test_the_service_may_read_its_own_journal(self):
         """Without this group the journal copy says "not available" on every node."""
@@ -1012,14 +1024,16 @@ class Nodes(unittest.TestCase):
 
     def test_the_copy_has_the_nodes_settings_and_hides_what_is_private(self):
         folder = self.copy_with_journal('x', PISOT_NTFY_TOPIC='sekret-topic-123', PISOT_BUDGET_USD='9',
-                                        PISOT_NEW_THING='shown-by-mistake', AWS_SECRET_ACCESS_KEY='aws-sekret-1')
+                                        PISOT_NEW_THING='shown-by-mistake', AWS_SECRET_ACCESS_KEY='aws-sekret-1',
+                                        PISOT_COST_LEDGER='s3://ledgerstore/cost', PISOT_STATUS_FEED='gs://feedstore/x')
         text = self.read(folder, 'node_settings.txt')
         self.assertIn('PISOT_BUDGET_USD=9', text)
         self.assertIn('PISOT_WORKERS=1', text)
         self.assertIn('PISOT_NTFY_TOPIC=(set, not shown)', text)
         self.assertIn('PISOT_JOBS=(set, not shown)', text)
         self.assertIn('PISOT_NEW_THING=(set, not shown)', text)     # a setting nobody listed is private
-        for secret in ('sekret-topic-123', 'shown-by-mistake', 'aws-sekret-1', URI):
+        self.assertIn('PISOT_COST_LEDGER=(set, not shown)', text)   # its value names a bucket
+        for secret in ('sekret-topic-123', 'shown-by-mistake', 'aws-sekret-1', 'ledgerstore', 'feedstore', URI):
             self.assertNotIn(secret, text)
 
     def test_a_copy_that_fails_does_not_hold_up_the_job(self):

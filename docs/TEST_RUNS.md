@@ -42,7 +42,7 @@ Run these as a test run (this page) or a job ([JOBS.md](JOBS.md)), on the PC's o
   Whoever started the run does not call `stop.sh` or `test.sh end` earlier, except at a budget cap or an abandon rule, and the report says so.\
   Readiness runs set it to 30–40 for that run, because a crashed node's lease lasts 30 minutes.
 - **Collect before off:** copy the node's data in that time: journal, `worker.log`, `post.log`, the run folder and its settings.\
-  `job.py wait` copies only the run folder, so it is not enough.\
+  A job with `--copy-results` copies the run folder with the node's journal and settings ([JOBS.md](JOBS.md)); any other run, and `post.log`, is collected by hand.\
   Never reboot a node to read what a run left behind.
 - **Stops and restarts:** stop with `test.sh <node> end`, then `test.sh <node> start` again with the same `--run-id`: the run resumes where it stopped. Repeat for several stops.
 

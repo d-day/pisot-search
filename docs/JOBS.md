@@ -93,10 +93,13 @@ python3 cluster/ops/job.py results recheck-1     # copy what the nodes have sent
   A node that restarts its job loop in the middle of a job starts the excerpt again from that point.
 * **The node's journal and settings:** the copy also has `journal_excerpt.log` and `node_settings.txt`, so nothing has to be read from the node by hand after it powers off.
   The journal is the service's own (`journalctl -u pisot-node`) since the node started the job, the last 2 MB at most.\
-  It shows stops, restarts and updates that `worker.log` does not.\
-  The values of private settings (topics, tokens, keys, URLs, buckets) are blanked out of it.
+  It shows stops, restarts and updates that `worker.log` does not.
+* **What is blanked out:** the values of private settings (topics, tokens, keys, URLs, buckets).\
+  So is text that names an account or a machine: ARNs, 12-digit account numbers, instance ids, IP addresses, and `s3://` or `ntfy.sh/` addresses.\
+  `worker_excerpt.log` is blanked the same way.
 * **The settings file:** it lists known-safe settings with their values, and every other `PISOT_` setting by name only, as `(set, not shown)`.\
-  A new setting is therefore private until it is added to `SHOWN_SETTINGS` in `cluster/node/job_loop.py`.
+  A new setting is therefore private until it is added to `SHOWN_SETTINGS` in `cluster/node/job_loop.py`.\
+  A value that starts with `s3://` or `gs://` is never shown, whatever the setting is called.
 * **Nodes that cannot read the journal:** the unit needs `SupplementaryGroups=systemd-journal`, which `bootstrap.sh` installs.\
   A node set up earlier writes `not available` in the file until its unit file is replaced once, as root. Nothing else is held up.
 * **When:** each time the job ends or stops on a node, and before the job is marked done.
