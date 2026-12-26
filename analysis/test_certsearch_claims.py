@@ -225,7 +225,7 @@ class Fixture(unittest.TestCase):
         for c in (self.classes if cells is None else cells):
             root_job(folder, T, CASE, L, MASK, c, A1S[0], A1S[-1], A1S)
         if shard:
-            put(os.path.join(os.path.dirname(folder), 'cell.json'), dict(undecided=[], crashed=[]))     # the sweep writes it when a cell is done
+            put(os.path.join(os.path.dirname(folder), 'cell.json'), dict(cell=os.path.basename(os.path.dirname(folder)), undecided=[], crashed=[]))     # the sweep writes it when a cell is done
             put(os.path.join(top, 'sweep', 'shard.json'), dict(v=1, cells=[dict(t=T, case=CASE, L=L, level='root', mask=MASK,
                                                                                A1=A1S, sets=['c5,c7'])]))
         return top, folder
@@ -578,6 +578,7 @@ class S3Sources(Fixture):
         self.assertTrue(os.path.isdir(os.path.join(self.data, 'src', 'stage-1', 'sweep', 'cells', '001-t15-A0-L2-root-m0', 'root')))
         with open(os.path.join(self.tmp.name, 'aws.log')) as f:
             log = f.read()
+        self.assertIn('--include */cell.json', log)          # the cell markers come with the files (the stand-in ignores filters)
         self.assertIn('s3 sync s3://bucket/queue/test-runs/stage-1/out/sweep/cells', log)
         self.assertIn('s3 cp s3://bucket/queue/test-runs/stage-1/out/sweep/shard.json', log)
         # nothing of the certificates in OUT, whose files go back to S3
@@ -710,27 +711,35 @@ class ReviewFindings(Fixture):
         self.assertEqual(rc, 0, text)
         self.assertNotIn('RESULTS WITHOUT A CLAIM', text)
 
-    def level2_results_without_a_claim(self):
+    def level2_results_without_a_claim(self, l=3):
+        """A level-2 result file of (A0, L=l, mask 0, A_1=12).  With l=3 no root result or window exists for it, so no claim can
+        come of it; with l=2 level 1 already excludes A_1=12 in every class and the root claim covers it."""
         top, folder = self.source()
         c = self.classes[0]
-        lo, hi = claims.certify2().a2_range(T, L, 12)
+        lo, hi = claims.certify2().a2_range(T, l, 12)
         l2 = os.path.join(top, 'sweep', 'cells', '002-l2', 'l2')
-        name = 'l2_t15_A0_L2_m0_c%d%d_12' % c
-        put(os.path.join(l2, name + '.jsonl'), json.dumps(dict(type='leaf2', t=T, case=CASE, L=L, mask=MASK, cls=list(c), range=[12, 12],
+        name = 'l2_t15_A0_L%d_m0_c%d%d_12' % ((l,) + c)
+        put(os.path.join(l2, name + '.jsonl'), json.dumps(dict(type='leaf2', t=T, case=CASE, L=l, mask=MASK, cls=list(c), range=[12, 12],
                                                                a2=[lo, hi])) + '\n')
-        put(os.path.join(l2, name + '.res.json'), dict(t=T, case=CASE, L=L, mask=MASK, cls=list(c), A1=12, groups=['c5', 'c7'], bmin=lo,
+        put(os.path.join(l2, name + '.res.json'), dict(t=T, case=CASE, L=l, mask=MASK, cls=list(c), A1=12, groups=['c5', 'c7'], bmin=lo,
                                                        bmax=hi, excluded=list(range(lo, hi + 1)), survivors=[], err=None, solves=1, records=1))
         return top
 
-    def test_level2_asked_for_and_result_files_but_no_level2_claim_is_incomplete(self):
-        """A_1=12 is excluded at level 1 in every class, so no level-2 claim can come of its level-2 file."""
-        rc, text = self.go('--level2', sources=[self.level2_results_without_a_claim()])
+    def test_level2_asked_for_and_a_level2_result_no_claim_covers_is_incomplete(self):
+        """One root claim exists (L=2), so a count of level-2 claims being zero would not show the lost L=3 result."""
+        rc, text = self.go('--level2', sources=[self.level2_results_without_a_claim(3)])
         rep = get(os.path.join(self.out, 'claims_report.json'))
         self.assertEqual((rc, rep['verdict']), (4, 'INCOMPLETE'), text)
         self.assertIn('LEVEL-2 RESULTS WITHOUT A CLAIM t=15', text)
+        self.assertEqual(rep['per_t']['15']['level2_without_claim'], ['A0 L=3 mask=0 A_1=12'])
+
+    def test_a_level2_result_of_an_a1_the_root_claim_closes_is_not_lost(self):
+        rc, text = self.go('--level2', sources=[self.level2_results_without_a_claim(2)])
+        self.assertEqual(rc, 0, text)
+        self.assertNotIn('LEVEL-2 RESULTS WITHOUT A CLAIM', text)
 
     def test_level2_result_files_without_the_flag_are_named(self):
-        rc, text = self.go(sources=[self.level2_results_without_a_claim()])
+        rc, text = self.go(sources=[self.level2_results_without_a_claim(2)])
         self.assertEqual(rc, 0, text)
         self.assertIn('NOTE: LEVEL 2 NOT REQUESTED t=15', text)
 
@@ -824,14 +833,45 @@ class ReviewFindings(Fixture):
 
     def test_a_cell_with_undecided_jobs_is_incomplete(self):
         top, folder = self.source()
-        put(os.path.join(os.path.dirname(folder), 'cell.json'), dict(undecided=[dict(job='x', why='retry error')], crashed=[]))
+        put(os.path.join(os.path.dirname(folder), 'cell.json'), dict(cell='001-t15-A0-L2-root-m0', undecided=[dict(job='x', why='retry error')], crashed=[]))
         rc, text = self.go(sources=[top])
         self.assertEqual(rc, 4, text)
         self.assertIn('CELL WITH UNDECIDED JOBS', text)
 
+    def test_the_cells_folder_itself_as_a_source_is_checked_for_cell_json_too(self):
+        top, folder = self.source()
+        os.remove(os.path.join(os.path.dirname(folder), 'cell.json'))
+        rc, text = self.go(sources=[os.path.join(top, 'sweep', 'cells')])
+        self.assertEqual(rc, 4, text)
+        self.assertIn('CELL NOT FINISHED', text)
+
+    def test_a_cell_json_that_is_not_the_sweeps_record_of_the_cell_fails(self):
+        for bad in ({}, dict(cell='another-cell', undecided=[], crashed=[]), dict(cell='001-t15-A0-L2-root-m0')):
+            top, folder = self.source('s%d' % len(json.dumps(bad)))
+            put(os.path.join(os.path.dirname(folder), 'cell.json'), bad)
+            rc, text = self.go(sources=[top])
+            self.assertEqual(rc, 3, '%s: %s' % (bad, text))
+            self.assertIn('not the sweep', text)
+
+    def test_a_shard_whose_cell_folders_are_nowhere_is_incomplete(self):
+        """A flat source with a shard file beside its files: the shard names cells, and no folder of theirs can be found."""
+        flat = os.path.join(self.tmp.name, 'flat_src')
+        for c in self.classes:
+            root_job(flat, T, CASE, L, MASK, c, A1S[0], A1S[-1], A1S)
+        put(os.path.join(flat, 'shard.json'), dict(v=1, cells=[dict(t=T, case=CASE, L=L, level='root', mask=MASK, A1=A1S, sets=['c5,c7'])]))
+        rc, text = self.go(sources=[flat])
+        self.assertEqual(rc, 4, text)
+        self.assertIn('SHARD CELLS NOT FOUND', text)
+
+    def test_shard_files_without_a_source_are_named(self):
+        a, _ = self.source('a')
+        rc, text = self.go('--shard', self.shard_of(a), sources=[a])
+        self.assertEqual(rc, 0, text)
+        self.assertIn('NOTE: SHARD FILES WITHOUT A SOURCE: 1 --shard files', text)
+
     def test_a_cell_with_crashed_jobs_fails(self):
         top, folder = self.source()
-        put(os.path.join(os.path.dirname(folder), 'cell.json'), dict(undecided=[], crashed=['root_x']))
+        put(os.path.join(os.path.dirname(folder), 'cell.json'), dict(cell='001-t15-A0-L2-root-m0', undecided=[], crashed=['root_x']))
         rc, text = self.go(sources=[top])
         self.assertEqual(rc, 3, text)
         self.assertIn('CELL WITH CRASHED JOBS', text)
@@ -850,6 +890,19 @@ class ReviewFindings(Fixture):
         path = os.path.join(self.tmp.name, 'own.shard.json')
         put(path, dict(v=1, cells=[dict(t=T, case=CASE, L=L, level='root', mask=MASK, A1=A1S, sets=['c5,c7'])]))
         return path
+
+    def test_two_sources_that_share_one_local_folder_are_refused(self):
+        rc, text = run_main(self.out, '--t', '15', '--data', self.data, '--check', self.cc, '--source', 'j:fin/results', '--source', 'j:fin_results')
+        self.assertEqual(rc, 3, text)
+        self.assertIn('would share the local folder', text)
+
+    def test_an_input_inside_the_folder_a_run_empties_is_refused_before_anything_is_deleted(self):
+        a, _ = self.source('a')
+        self.assertEqual(self.go(sources=[a])[0], 0)
+        windows = os.path.join(self.out, 'claims', 'windows.json')
+        with self.assertRaises(SystemExit):
+            self.go('--windows', windows, sources=[a])
+        self.assertTrue(os.path.exists(windows), 'refused before the deletion')
 
     # -- 5: first-wins and the copy that is left out
     def test_first_wins_refuses_a_left_out_result_file_with_an_error(self):

@@ -470,17 +470,21 @@ def unfinished_cells(source, folder, shard, ts):
     """(problems, incomplete) for the cells of a source's own shard file: each cell of a t asked for must have its cell.json
     (the sweep writes it when the cell is done), with no crashed job; undecided jobs (node limit, retry error) leave the
     cell not finished.  The search of a cell with no cell.json may not have run to the end."""
-    cells = cells_folder(source, folder)
-    if not shard or not cells:
+    if not shard:
         return [], []
     try:
         _doc, shard_cells = sweep.load_shard(shard)
     except sweep.ShardError as ex:
         raise ClaimsError('the shard file %s is refused: %s' % (shard, ex))
+    mine = [c for c in shard_cells if c['t'] in ts]
+    cells = cells_folder(source, folder)
+    if not cells and any(os.path.isdir(os.path.join(folder, c['id'])) for c in shard_cells):
+        cells = folder                  # the source is the cells/ folder itself, its shard file lies beside it
+    if not cells:
+        return [], (['SHARD CELLS NOT FOUND source %s: its shard file %s lists %d cells of the t asked for, and none of their folders '
+                     'is in %s, so no cell.json can be checked' % (source['name'], shard, len(mine), folder)] if mine else [])
     problems, incomplete = [], []
-    for c in shard_cells:
-        if c['t'] not in ts:
-            continue
+    for c in mine:
         marker = os.path.join(cells, c['id'], 'cell.json')
         if not os.path.isfile(marker):
             incomplete.append('CELL NOT FINISHED source %s cell %s: it has no cell.json, so the search of it did not run to the end' % (
@@ -491,8 +495,10 @@ def unfinished_cells(source, folder, shard, ts):
         except (OSError, ValueError) as ex:
             problems.append('source %s cell %s: its cell.json cannot be read (%r)' % (source['name'], c['id'], ex))
             continue
-        if not isinstance(doc, dict):
-            problems.append('source %s cell %s: its cell.json is not a JSON object' % (source['name'], c['id']))
+        if not isinstance(doc, dict) or not isinstance(doc.get('crashed'), list) or not isinstance(doc.get('undecided'), list) \
+                or doc.get('cell') != c['id']:
+            problems.append('source %s cell %s: its cell.json is not the sweep\'s record of this cell (it needs "cell": the id, and the lists '
+                            '"crashed" and "undecided")' % (source['name'], c['id']))
             continue
         if doc.get('crashed'):
             problems.append('CELL WITH CRASHED JOBS source %s cell %s: %d jobs ended with an error, e.g. %s' % (
@@ -910,6 +916,10 @@ def run(a, out):
         pin = pin_check(check_bin, a.check_sha256)
         say('checker %s %s sha256 %s (pinned for this run)' % (CHECK_CRATE, check_bin, pin))
     sources = [parse_source(s) for s in a.source]
+    spec_of = {}
+    for spec, s in zip(a.source, sources):
+        if spec_of.setdefault(s['name'], spec) != spec:
+            raise ClaimsError('--source %s and --source %s would share the local folder %s: refused' % (spec_of[s['name']], spec, s['name']))
     for s in sources:
         if s['kind'] == 'local' and (inside(data, s['path']) or inside(s['path'], data) or inside(out, s['path'])):
             raise ClaimsError('the local source %s and the data folder %s (or OUT) contain each other: refused' % (s['path'], data))
@@ -975,6 +985,9 @@ def run(a, out):
 
     feed.begin('inspect')
     shards = [sh for _s, _f, sh in got if sh] + [os.path.abspath(p) for p in (a.shard or [])]
+    if a.shard:
+        report['notes'].append('SHARD FILES WITHOUT A SOURCE: %d --shard files give windows, but belong to no source, so their cells are not checked '
+                               'for cell.json' % len(a.shard))
     if a.windows:
         windows_path = os.path.abspath(a.windows)
         windows = read_json(windows_path)
@@ -1035,10 +1048,15 @@ def run(a, out):
         if a.level2:
             path2, cl2, table2, _t2 = run_collect_l2(d, t)
             pt['level2_claims'] = len(cl2)
-            n_l2 = sum(1 for r in results[t] if r['_kind'] == 'l2' and r.get('excluded'))
-            if n_l2 and not cl2:
-                report['incomplete'].append('LEVEL-2 RESULTS WITHOUT A CLAIM t=%d: %d level-2 result files exclude A_2 values, and no level-2 claim '
-                                            'was built from them (their A_1 may be excluded at level 1, or have no root results)' % (t, n_l2))
+            rows = {(row['case'], int(row['L']), int(row['mask']), int(row['A1'])) for row in table2}
+            closed = [(c['case'], int(c['L']), int(c['mask']), int(c['range'][0]), int(c['range'][1])) for c in cl if c.get('type') == 'claim']
+            lost = sorted({(r['case'], int(r['L']), int(r['mask']), int(r['A1'])) for r in results[t] if r['_kind'] == 'l2' and r.get('excluded')}
+                          - rows - {k[:3] + (a,) for k in closed for a in range(k[3], k[4] + 1)})
+            pt['level2_without_claim'] = ['%s L=%d mask=%d A_1=%d' % k for k in lost]
+            if lost:
+                report['incomplete'].append('LEVEL-2 RESULTS WITHOUT A CLAIM t=%d: %d (case, L, mask, A_1) have level-2 result files that exclude A_2 '
+                                            'values, and neither a level-2 claim nor a root claim covers that A_1 (first: %s); collect_l2.py builds '
+                                            'no claim where the root results are missing' % (t, len(lost), '; '.join(pt['level2_without_claim'][:3])))
             pt['table_l2'] = table2
             claims[t] += cl2
             shutil.copyfile(path2, os.path.join(out, 'claims', os.path.basename(path2)))
@@ -1199,6 +1217,10 @@ def main(argv=None):
     a.t = sorted(set(a.t))
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
+    claims_dir = os.path.join(out, 'claims')
+    inputs = [a.windows, a.check] + list(a.shard or []) + [x for x in a.source if os.path.isabs(x) or os.path.isdir(x)]
+    if [x for x in inputs if x and inside(claims_dir, x)]:
+        ap.error('an input (--windows, --shard, --check or a local --source) lies inside %s, which a run empties before it starts' % claims_dir)
     for stale in ('claims_report.json', 'claims_report.txt'):         # a run that stops or dies must not leave the last run's verdict
         if os.path.lexists(os.path.join(out, stale)):
             os.remove(os.path.join(out, stale))

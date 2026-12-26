@@ -645,7 +645,8 @@ What it does, step by step (each prints `CLAIMS step NAME: ...`):
   `--source ID:PATH` takes another folder of a job's output, for example `certsearch-fin-1:fin/results`.\
   A local folder also works as a source (for tests).\
   Each run starts with an empty copy of an S3 source, so a file removed from S3 cannot stay behind.\
-  A run also starts by deleting the last run's `claims_report.json`, `claims_report.txt` and `{out}/claims/`, so a stopped or failed run never leaves an old `PASSED` beside it.
+  A run also starts by deleting the last run's `claims_report.json`, `claims_report.txt` and `{out}/claims/`, so a stopped or failed run never leaves an old `PASSED` beside it.\
+  An input inside `{out}/claims/` (`--windows`, `--shard`, `--check`, a local `--source`) is refused before anything is deleted.
 - `inventory`: `sweep.certificate_inventory` on each source on its own, before anything is merged.\
   A root result file must hold exactly the certificate lines it promises.\
   A retry (`fb_`) result file that won must have at least one, because it does not say how many.\
@@ -654,10 +655,14 @@ What it does, step by step (each prints `CLAIMS step NAME: ...`):
   In a source in a sweep's layout, the files counted and the files the merge takes must be the same files.\
   The count looks only at `cells/<cell>/root`, `l2` and `l2_set<k>`, and it follows a linked folder; the merge walks everything under the source and follows no link.\
   So a result or certificate file in any other place, a counted file whose name the merge does not know, and a linked cell folder all stop the run.\
-  S3 files outside `sweep/cells` are never looked at.\
-  A source's own shard file (`out/sweep/shard.json`) also lists its cells: each cell of a `--t` asked for must have its `cell.json`, which the sweep writes when a cell is done.\
-  No `cell.json` or undecided jobs in it make the run INCOMPLETE, and crashed jobs make it FAILED.\
-  A shard file given with `--shard` belongs to no source, so its cells are not checked this way.
+  S3 files outside the folder a source names (`sweep/cells`, or the `PATH`) are never looked at.\
+  A source's own shard file (`out/sweep/shard.json`, or one beside the folder) also lists its cells: each cell of a `--t` asked for must have its `cell.json`, which the sweep writes when a cell is done.\
+  The file must be the sweep's record of that cell, with its id and the lists `crashed` and `undecided`.\
+  No `cell.json` or undecided jobs in it make the run INCOMPLETE, and crashed jobs, or a file that is not that record, make it FAILED.\
+  A shard whose cell folders cannot be found is INCOMPLETE (`SHARD CELLS NOT FOUND`).\
+  A shard file given with `--shard` belongs to no source, so its cells are not checked this way, and the report says so (`SHARD FILES WITHOUT A SOURCE`).\
+  A source that is an S3 folder other than `sweep/cells` (`ID:PATH`) has no shard file and no layout, so none of this applies to it.\
+  Two `--source` lines that would use one local folder (for example `j:fin/results` and `j:fin_results`) are refused.
 - `merge`: one flat folder per t of links to every `root_`, `fb_` and `l2_` file.\
   Two different files with one name stop the run, and so do a `.jsonl` and a `.jsonl.gz` of one result in two sources; claims, tables and logs of the sources are not taken.\
   `--first-wins` changes that: the first `--source` that holds a result file (or its certificate file) owns it, every file of that name in a later source is left out, and the report says which.\
@@ -670,7 +675,8 @@ What it does, step by step (each prints `CLAIMS step NAME: ...`):
   A retry file with an attempt that ended in an error is `RETRY ERROR`, also INCOMPLETE, because the sweep counts such a job as undecided.
 - `collect`: `collect.py` per t, and with `--level2` also `collect_l2.py`.\
   The windows come from the root cells of the shard files (`--windows FILE` overrides them).\
-  With `--level2`, level-2 result files of a t that yield no level-2 claim at all make the run INCOMPLETE (`LEVEL-2 RESULTS WITHOUT A CLAIM`).\
+  With `--level2`, each (case, L, mask, A_1) with a level-2 result file that excludes A_2 values needs a level-2 claim or a root claim that closes that A_1.\
+  If neither exists the run is INCOMPLETE (`LEVEL-2 RESULTS WITHOUT A CLAIM`); `collect_l2.py` builds no level-2 claim where the root results are missing.\
   Without `--level2`, level-2 result files and shard cells are only named (`LEVEL 2 NOT REQUESTED`).
 - `check`: `rust/certcheck-fast` in mode `both` (built from this commit, or `--check BIN`), pinned to its sha256 at the start and hashed again before each call.\
   The rules are the sweep check's, with its per-group rule (certcheck's count for each group equals the certificate lines of the group's files), plus: as many claims checked as written, 0 uncovered, and no claim without certificate files.\
@@ -697,7 +703,7 @@ INCOMPLETE means one of these:
 
 - masks or cells not finished;
 - level-2 cells without the root results `collect_l2.py` needs;
-- results without a claim, or level-2 results without any level-2 claim;
+- results without a claim, or level-2 results that no claim covers;
 - a retry with an error attempt;
 - only a subset checked, or a `t` asked for with no claim checked.
 
@@ -715,7 +721,8 @@ Named lines in the report, to look at whatever the verdict:
   Only the clashing names take the first source's copy; files of other names from later sources are still merged, so a claim can rest on files of both sources (the checker checks each claim against all certificates of its cell).
   The first source's copy may exclude less than the one left out.\
   The certificates of the files left out are not checked, and the verdict line says how many files that is.\
-  A left-out result file that records an `err` stops the run.
+  A left-out result file that records an `err` stops the run.\
+  An error attempt inside a left-out retry (`fb_`) file is not seen, so the order of the `--source` lines can decide whether `RETRY ERROR` shows.
 - `WINDOWS FROM SHARDS ONLY`: the windows were built from the shard files of the listed sources.\
   A source that is not listed does not show as `NOT FINISHED`, and a listed source without a shard file adds no window either (an S3 source with `ID:PATH` has none).\
   Its results then exclude A_1 outside the windows; those show as `RESULTS WITHOUT A CLAIM`, and the claims made stay true.\
