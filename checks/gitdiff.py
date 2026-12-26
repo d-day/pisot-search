@@ -6,7 +6,7 @@ ZERO = '0' * 40
 
 
 def git(*args, check=True):
-    p = subprocess.run(['git', *args], capture_output=True, text=True)
+    p = subprocess.run(['git', *args], capture_output=True, text=True, errors='replace')
     if check and p.returncode != 0:
         raise RuntimeError(f'git {" ".join(args)} failed: {p.stderr.strip()}')
     return p.stdout
@@ -40,7 +40,7 @@ def added_lines(base):
         return
     out = git('diff', '-U0', '--no-color', '--no-ext-diff', base, 'HEAD')
     path, line = None, 0
-    for raw in out.splitlines():
+    for raw in out.split('\n'):        # not splitlines(): it also splits on form feed and other control characters
         if raw.startswith('+++ '):
             p = raw[4:]
             path = None if p == '/dev/null' else p[2:] if p.startswith('b/') else p

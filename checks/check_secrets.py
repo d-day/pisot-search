@@ -8,11 +8,15 @@ The repository is public (see AGENTS.md). This blocks keys, tokens, private keys
 real-looking EC2 instance IDs, EBS snapshot and volume IDs, Oracle OCIDs, AWS account IDs in ARNs/URLs, literal ntfy topics and
 files that should never be committed. Placeholders such as i-0123456789abcdef0 pass.
 
+Zip archives are opened and their text files scanned with the same rules, including zips inside zips
+and archives split into `name.zip.part001`, `.part002`, ... pieces. An archive that cannot be read, or is
+too large to scan, fails the check: not scanned counts as not cleared.
+
 A deliberately public value (for example the status bucket the dashboard reads) is
 allowed by listing the SHA-256 of the exact matched text in checks/secret_allowlist.txt
 with a reason, so the allowlist itself does not repeat the value.
 """
-import argparse, fnmatch, hashlib, os, re, sys
+import argparse, fnmatch, hashlib, io, os, re, subprocess, sys, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gitdiff import added_lines, annotate, changed_files, git, resolve_base
 
@@ -41,6 +45,10 @@ FORBIDDEN_FILES = ['*.pem', '*.key', '*.p12', 'id_rsa*', 'id_ed25519*', '.env', 
 
 ALLOW_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'secret_allowlist.txt')
 SKIP_SUFFIXES = ('.zip', '.png', '.jpg', '.gif', '.pdf', '.svg')
+PART = re.compile(r'^(?P<zip>.+\.zip)\.part\d+$')
+MAX_MEMBER = 64 * 2**20           # bytes read from one file inside a zip
+MAX_TOTAL = 1024 * 2**20          # bytes read from one archive, nested ones included
+MAX_DEPTH = 3                     # zips inside zips
 
 
 def load_allow(path=ALLOW_FILE):
@@ -79,6 +87,76 @@ def forbidden(path):
     return any(fnmatch.fnmatch(path, pat) for pat in FORBIDDEN_FILES) and not path.endswith('.example')
 
 
+def zip_root(path):
+    """`a/b.zip` for `a/b.zip` and `a/b.zip.part003`, else None."""
+    if path.endswith('.zip'):
+        return path
+    m = PART.match(path)
+    return m.group('zip') if m else None
+
+
+def zip_bytes_at(rev, root):
+    """Whole archive `root` at rev (joining numbered parts in name order), or None if absent."""
+    names = [root] if git('ls-tree', '--name-only', rev, '--', root, check=False).strip() else []
+    if not names:
+        d = os.path.dirname(root)
+        listing = git('ls-tree', '--name-only', rev, (d + '/') if d else '.', check=False).split()
+        names = sorted(n for n in listing if n.startswith(root + '.part') and PART.match(n))
+    if not names:
+        return None
+    out = []
+    for n in names:
+        p = subprocess.run(['git', 'show', f'{rev}:{n}'], capture_output=True)
+        if p.returncode != 0:
+            return None
+        out.append(p.stdout)
+    return b''.join(out)
+
+
+def scan_zip(data, label, allow, _depth=0, _used=None):
+    """Scan the text files inside a zip. Return (findings, problems).
+
+    findings: [(member_path, line_no, rule, matched_text)]
+    problems: [(path, message)], for anything that could not be read or was too big to read.
+    """
+    findings, problems = [], []
+    used = _used if _used is not None else [0]
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except (zipfile.BadZipFile, OSError) as e:
+        return findings, [(label, f'not readable as a zip ({e}); not scanned')]
+    for info in zf.infolist():
+        if info.is_dir():
+            continue
+        name = f'{label}!{info.filename}'
+        if forbidden(info.filename):
+            problems.append((name, 'this file type must never be committed (see AGENTS.md)'))
+        low = info.filename.lower()
+        if low.endswith(SKIP_SUFFIXES) and not low.endswith('.zip'):
+            continue
+        if info.file_size > MAX_MEMBER or used[0] + info.file_size > MAX_TOTAL:
+            problems.append((name, f'{info.file_size} bytes is over the scan limit; not scanned'))
+            continue
+        try:
+            raw = zf.read(info)
+        except (RuntimeError, zipfile.BadZipFile, NotImplementedError, OSError) as e:
+            problems.append((name, f'could not be read ({e}); not scanned'))
+            continue
+        used[0] += len(raw)
+        if low.endswith('.zip'):
+            if _depth + 1 >= MAX_DEPTH:
+                problems.append((name, f'zips nested more than {MAX_DEPTH} deep; not scanned'))
+                continue
+            f2, p2 = scan_zip(raw, name, allow, _depth + 1, used)
+            findings += f2
+            problems += p2
+            continue
+        for i, text in enumerate(raw.decode('utf-8', errors='replace').splitlines(), 1):
+            for rule, s in scan_line(text, allow):
+                findings.append((name, i, rule, s))
+    return findings, problems
+
+
 def redact(s):
     return s[:6] + '…' if len(s) > 8 else '…'
 
@@ -102,7 +180,23 @@ def main(argv=None):
                 for name, s in scan_line(text, allow):
                     findings += 1
                     annotate('warning', path, i, f'{name} ({redact(s)}, sha256 {sha(s)[:12]})')
-        print(f'audit: {findings} finding(s) in tracked files')
+        seen = set()
+        for path in git('ls-files').splitlines():
+            root = zip_root(path)
+            if not root or root in seen:
+                continue
+            seen.add(root)
+            data = zip_bytes_at('HEAD', root)
+            if data is None:
+                continue
+            f, problems = scan_zip(data, root, allow)
+            for name, line, rule, s in f:
+                findings += 1
+                annotate('warning', name, line, f'{rule} ({redact(s)}, sha256 {sha(s)[:12]})')
+            for name, msg in problems:
+                findings += 1
+                annotate('warning', name, 0, msg)
+        print(f'audit: {findings} finding(s) in tracked files and zips')
         return 0
     base = resolve_base(a.base)
     for path in changed_files(base, 'A'):
@@ -110,13 +204,27 @@ def main(argv=None):
             findings += 1
             annotate('error', path, 0, 'this file type must never be committed (see AGENTS.md)')
     for path, line, text in added_lines(base):
-        if path.endswith(SKIP_SUFFIXES):
+        if path.endswith(SKIP_SUFFIXES) or PART.match(path):    # zips and their parts: scanned below
             continue
         for name, s in scan_line(text, allow):
             findings += 1
             annotate('error', path, line, f'{name} ({redact(s)}). If this is deliberately public, '
                      f'add sha256 {sha(s)} to checks/secret_allowlist.txt with a reason.')
-    print(f'secret scan: {findings} finding(s) in lines added since {base or "(no base)"}')
+    roots = sorted({zip_root(p) for p in changed_files(base, 'AM') if zip_root(p)})
+    for root in roots:
+        data = zip_bytes_at('HEAD', root)
+        if data is None:
+            continue
+        f, problems = scan_zip(data, root, allow)
+        for name, line, rule, s in f:
+            findings += 1
+            annotate('error', name, line, f'{rule} ({redact(s)}), inside a zip. If this is deliberately '
+                     f'public, add sha256 {sha(s)} to checks/secret_allowlist.txt with a reason.')
+        for name, msg in problems:
+            findings += 1
+            annotate('error', name, 0, msg)
+    print(f'secret scan: {findings} finding(s) in lines added since {base or "(no base)"}'
+          f' and in {len(roots)} added or changed zip(s)')
     return 1 if findings else 0
 
 
