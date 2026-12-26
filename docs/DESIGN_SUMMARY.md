@@ -1,5 +1,9 @@
 # DESIGN Handoff Summary — Pisot Trace `-2` Search (`d-day/pisot-search`)
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 > **Historical snapshot (2026-12-20).**\
 > Proof progress and next-step notes below are from 2026-12-20.\
 > For the current frontier, active cuts, and job commands, read [`README.md`](../README.md), [`RESEARCH_QUICKSTART.md`](RESEARCH_QUICKSTART.md), [`CUTS_AND_EXCLUSIONS.md`](CUTS_AND_EXCLUSIONS.md), and [`FABLE_REVIEW.md`](FABLE_REVIEW.md).

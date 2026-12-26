@@ -1,5 +1,9 @@
 # Job recipes (run inside ~/t14run/t14cuts2/gen on a node; LIB=$HOME/t14run/lib)
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 All long jobs are started with `nohup setsid ... > ../logs/NAME.log 2>&1 &` so they survive the SSH
 session. Every driver is resumable: a finished job leaves `NAME.res.json` and is skipped on restart.
 

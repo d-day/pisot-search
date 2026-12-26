@@ -1,5 +1,9 @@
 # Optimization review #2 — for Neon to double-check (2026-12-20, @ 96bd662)
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 Context: v0.6.2 implemented review-#1 item 2 (lifted EW/AU/ph2/ph4, pre-loop
 interval, memoized tp_pen); v0.6.3 implemented part of item 1 (depth-1 Phi3
 forced Q(1)=0, B1 only).\

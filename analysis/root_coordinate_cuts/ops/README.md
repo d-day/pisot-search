@@ -1,5 +1,9 @@
 # Running the certificate search on fleet nodes
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 Status: working notes from the runs of 2026-12-22 and 23. These jobs are **not** fleet jobs: they do not
 use the queue, the worker or the dashboard. They run as the admin user in `~/t14run` on a node,
 next to the node's own service, and touch nothing under `/opt/pisot`.

@@ -1,5 +1,9 @@
 # Survivor certification budgets: data and open problem
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 *Data gathered 2026-12-22 on aws-east2 from the S3 done records, the committed
 ledger, every recheck attempt in `recert_results.jsonl`, and a probe of
 Astra's exact check.\

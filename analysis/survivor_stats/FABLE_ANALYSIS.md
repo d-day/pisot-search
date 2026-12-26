@@ -1,5 +1,9 @@
 # Survivor characterisation, t ≤ 13 (trace −2): Fable's notes
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 *2026-12-22. Analysis only: no production code, ledger or branch was changed. Code read from
 `origin/main` at `4f6624b`. Scripts, probe data and outputs are in `fable/`.*
 

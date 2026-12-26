@@ -1,5 +1,9 @@
 # Verification of handoff claim 1 (Herglotz family)
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 **Verdict: correct**, with two clarifications: (i) `p_j` must be distinct
 primes (the first `r` primes for the degree numbers), `m` an integer;
 (ii) the sentence "only D(2)=38 remains open" is overbroad if read

@@ -1,5 +1,9 @@
 # Round-2 Research Brief for GPT-6.3-Astra
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 *Prepared: 2026-12-19 | Repository base: `main` at `e480efc`*  
 *Principal Investigator & Attribution: Drew (`d-day`)*
 

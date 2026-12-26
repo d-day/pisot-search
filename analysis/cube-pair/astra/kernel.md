@@ -1,5 +1,9 @@
 # Charged kernel appendix
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 Extracted from the earlier ASTRA branch note. Here D is the degree, F is the total mass and the fourth-root charge can be set to zero throughout.
 
 ### 1. Inputs and factor cases
