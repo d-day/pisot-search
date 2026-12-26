@@ -1016,7 +1016,6 @@ def fake_certificates(src, dst, skip_l2=False):
                 put(q[:-len('.res.json')] + '.jsonl', ''.join(lines))
 
 
-@unittest.skipUnless(POSIX and os.path.isdir(S1B), 'needs ~/s1b_small/1 (result files of stage 1b, part 1)')
 class RetrySources(Fixture):
     """--retry-source: retry results (fb_*.res.json) of another job settle an error attempt of the sources when they re-ran that
     polynomial set without an error.  They never exclude anything and build no claim."""
@@ -1143,6 +1142,7 @@ class RetrySources(Fixture):
         self.assertIn('--include fb_*.res.json', log)
 
 
+@unittest.skipUnless(POSIX and os.path.isdir(S1B), 'needs ~/s1b_small/1 (result files of stage 1b, part 1)')
 class RealStage1b(Fixture):
     def test_part_1_of_stage_1b_with_fake_certificates(self):
         src = os.path.join(self.tmp.name, 's1b')
