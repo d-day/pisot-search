@@ -565,5 +565,136 @@ class Keeper(unittest.TestCase):
         self.assertEqual(int(hb['i']['N']), 0)                  # nothing offered while draining
 
 
+def run_bounded(*a, seconds=60, **kw):
+    """run(), but a hang is a failed test, not a stuck suite."""
+    out = {}
+
+    def go():
+        try:
+            out['res'] = run(*a, **kw)
+        except BaseException as exc:          # noqa: BLE001 - reported below
+            out['exc'] = exc
+    th = threading.Thread(target=go, daemon=True)
+    th.start()
+    th.join(seconds)
+    if th.is_alive():
+        raise AssertionError('the worker did not finish: it hangs')
+    if 'exc' in out:
+        raise out['exc']
+    return out['res']
+
+
+class MarkerOutage(FakeS3Q):
+    """The S3 marker cannot be written while the fake clock is inside [start, start + seconds)."""
+
+    def __init__(self, clock, seconds):
+        super().__init__()
+        self.clock, self.start, self.seconds = clock, clock.t, seconds
+
+    def mark_done(self, cell, row):
+        if self.start <= self.clock.t < self.start + self.seconds:
+            raise RuntimeError('mark_done: S3 said no')
+        super().mark_done(cell, row)
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class ReviewedAgain(unittest.TestCase):
+    """What the second fresh review found: hangs, a restart that gave up early, a torn last line."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def clean_calls(self, **kw):
+        t, clock = FakeTable(), Clock()
+        res = run(t, clock, Plan(), self.tmp, s3q=FakeS3Q(), results_name='clean.jsonl', **kw)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        return len(t.calls)
+
+    def test_a_burst_of_failures_during_the_first_splits_does_not_hang_a_lone_node(self):
+        n = self.clean_calls(workers=2, config=cfg(proactive_split=True))
+        for start in range(0, n, max(1, n // 16)):
+            with self.subTest(burst_from_call=start):
+                t, clock = FakeTable(), Clock()
+                t.fail_when = lambda op, pk, sk, a=start: a <= len(t.calls) - 1 < a + 9
+                res = run_bounded(t, clock, Plan(), self.tmp, s3q=FakeS3Q(), workers=2,
+                                  config=cfg(proactive_split=True), results_name=f'p{start}.jsonl')
+                self.assertEqual(res['exit_code'], 0, res['error'])
+                self.assertEqual(len(rows(res['results'])), 1)
+
+    def test_an_upload_that_never_works_ends_the_run_with_exit_1_after_fifteen_minutes(self):
+        t, clock = FakeTable(), Clock()
+        t.fail_when = lambda op, pk, sk: op == 'put_item' and sk.startswith('out/')
+        res = run_bounded(t, clock, Plan(), self.tmp, s3q=FakeS3Q(), workers=1,
+                          results_name='nope.jsonl')
+        self.assertEqual(res['exit_code'], 1)
+        self.assertIn('could not be committed', res['error'])
+        self.assertEqual(rows(res['results']), [])
+
+    def test_a_b0_filter_that_always_fails_ends_with_the_cell_searched_the_usual_way(self):
+        b0 = ('B', 6, 0, 4)
+
+        def broken(*a, **k):
+            raise RuntimeError('the filter is broken')
+        t, clock = FakeTable(), Clock()
+        with mock.patch.object(pw, '_filter_chunk', broken):
+            res = run_bounded(t, clock, Plan(), self.tmp, s3q=FakeS3Q(), workers=2,
+                              pending=[CELL_KEY, b0], results_name='b0.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        got = {(r['case'], r['delta']): r for r in rows(res['results'])}
+        self.assertEqual(set(got), {('A', 1), ('B', 0)})
+        self.assertFalse(got[('B', 0)]['qcache_hit'])
+
+    def test_a_restart_before_the_dead_runs_assembly_lease_runs_out_still_finishes_the_cell(self):
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        first = run(t, clock, Plan(), self.tmp, s3q=s3q, results_name='r.jsonl', workers=1)
+        self.assertEqual(first['exit_code'], 0)
+        pk = first['pq']._pk_cell(CELL)
+        del t.items[(pk, 'done/cell.json')]
+        lease = t.items[(pk, 'lease/__assemble__')]
+        lease.pop('f', None)                                    # never sealed
+        lease['o'] = {'S': 'dead/zzzz'}
+        lease['x'] = {'N': str(int(clock.t * 1000) + 120_000)}  # still held for two more minutes
+        run_pk = first['pq']._pk_run()
+        t.items[(run_pk, f'cell/{CELL}')] = {'pk': {'S': run_pk}, 'sk': {'S': f'cell/{CELL}'},
+                                             's': {'S': 'open'}}
+        again = run_bounded(t, clock, Plan(), self.tmp, s3q=s3q, name='n1', results_name='r.jsonl',
+                            workers=1, done={CELL_KEY}, pending=[])
+        self.assertEqual(again['exit_code'], 0, again['error'])
+        self.assertEqual(again['pq'].get_cell_done(CELL)['Q_count'], 4)
+        self.assertEqual(len(rows(first['results'])), 1)
+
+    def test_a_marker_outage_of_a_few_minutes_is_waited_out_and_a_long_one_ends_the_run(self):
+        t, clock = FakeTable(), Clock()
+        res = run_bounded(t, clock, Plan(), self.tmp, s3q=MarkerOutage(clock, 240), workers=1,
+                          results_name='short.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(len(rows(res['results'])), 1)
+        t, clock = FakeTable(), Clock()
+        res = run_bounded(t, clock, Plan(), self.tmp, s3q=MarkerOutage(clock, 5000), workers=1,
+                          results_name='long.jsonl')
+        self.assertEqual(res['exit_code'], 1)
+        self.assertIn('could not be finished', res['error'])
+
+    def test_a_half_written_last_line_does_not_swallow_the_next_row(self):
+        path = os.path.join(self.tmp, 'torn.jsonl')
+        with open(path, 'w') as f:
+            f.write(json.dumps({'case': 'A', 't': 5, 'delta': 1, 'L': 3}) + '\n{"case": "A", "t"')
+        self.assertTrue(pw._append_row_once(path, {'case': 'A', 't': 6, 'delta': 1, 'L': 4}))
+        lines = open(path).read().splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertEqual(json.loads(lines[2])['t'], 6)          # the new row is a line of its own
+        self.assertEqual(json.loads(lines[0])['t'], 5)
+
+    def test_an_error_nobody_planned_for_ends_the_run_with_exit_1_and_a_summary(self):
+        t, clock = FakeTable(), Clock()
+        from piece_queue_dynamo import DynamoPieceQueue
+        with mock.patch.object(DynamoPieceQueue, 'seed_cell', side_effect=ValueError('odd roots')):
+            res = run_bounded(t, clock, Plan(), self.tmp, s3q=FakeS3Q(), workers=1,
+                              results_name='odd.jsonl')
+        self.assertEqual(res['exit_code'], 1)
+        self.assertIn('odd roots', res['error'])
+        self.assertIn('counters', res)
+
+
 if __name__ == '__main__':
     unittest.main()

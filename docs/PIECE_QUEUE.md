@@ -35,6 +35,9 @@ No run with this setting has been done yet.
 - **Counts are checked twice.** A piece is refused at commit if its Q or survivor lines do not number what it reported; the cell is refused at assembly if the pieces' files do not add up.
 - **Coverage is proved.** `piece_store.walk()` must find every piece reached exactly once, with no orphans, before a cell is assembled.
 - **Finish is repeatable.** The results row is written once per file, then the S3 marker, then `done/cell.json`; a crash between steps repeats the step, and a restarted node finishes any cell its results file calls done but the table still shows open.
+- **Nothing waits for ever.** A lease won but never started lapses from the local view after two lease lengths; a commit, an assembly or a table outage that lasts 15 minutes ends the run with exit code 1; a quick restart keeps retrying the cell the dead run left unfinished until its lease runs out.
+- **A B0 that cannot be filtered is searched.** After 3 failed filters from the qcache, B0 is searched the usual way, piece by piece.
+- **A torn last line is kept apart.** A results file that ends in half a line gets a line break before the next row.
 - **A cell's B0 qcache is tied to A1.** B0 is filtered from A1's saved Q lines only if the blob's hash and line count are the ones A1's summary recorded.
 
 ## The table budget
@@ -69,5 +72,6 @@ Exit codes: `0` done, `75` drained, `1` the run cannot finish by itself (see the
 
 - **No real run.** Everything above is tested against an in-memory table, not the real one.
 - **Result rows do not record `elapsed` or `stats`.** They are zero for cells finished by pieces, so these rows cannot be used for timing.
+- **Two rows are possible in a rare case.** Only the holder of the assembly lease writes a cell's row, and it renews the lease first; but if the lease still runs out during the finish, a second node can write a second row in its own results file, and `checks/check_results.py` would flag the duplicate. Rows from test runs are not merged into the ledger.
 - **No whole-cell comparison.** That a cell finished by pieces equals the same cell searched whole is checked by `cluster/audit_cell.py` on the piece records, not yet by a side-by-side run.
 - **`math-fable` has not reviewed** the B0 cache rule or the assembly checks.

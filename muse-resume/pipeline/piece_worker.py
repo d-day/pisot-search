@@ -40,6 +40,7 @@ import socket
 import sys
 import tempfile
 import threading
+import traceback
 import time
 import uuid
 
@@ -62,7 +63,7 @@ DEFAULT_SPLIT_DEPTH = 99      # q_search._split_depth(t) clamps to t - 1
 HEARTBEAT_EVERY_SEC = 10.0
 STUCK_POLLS = 10               # idle polls with nothing anyone can do before a node gives up
 TRANSIENT_GIVE_UP_SEC = 900.0  # the table or S3 unreachable this long ends the run (exit 1)
-SOFT_ASSEMBLY_FAILS = 12       # failed assembly attempts that are not a check failing, before blocking
+B0_QCACHE_TRIES = 3            # times filtering a cell from the qcache may fail before it is searched the usual way
 REFRESH_EVERY_SEC = 10.0       # how often the list of finished cells is read
 IDLE_POLL_SEC = 4.0
 MAX_PROACTIVE_ROUNDS = 8       # splits a new cell gets before its search starts; more come while it runs
@@ -214,6 +215,8 @@ class LeaseKeeper(threading.Thread):
 
     def stop(self):
         self._halt.set()
+        if self.is_alive() and threading.current_thread() is not self:
+            self.join(timeout=5.0)      # a renewal still under way must not undo a release
 
     def tick(self):
         for lease in self.held():
@@ -263,8 +266,18 @@ def _append_row_once(results_path, row):
                     return False
     except OSError:
         pass
+    lead = ''
+    try:
+        with open(results_path, 'rb') as f:     # a half-written last line (a crash) must not take the row
+            f.seek(0, os.SEEK_END)
+            if f.tell() > 0:
+                f.seek(-1, os.SEEK_END)
+                if f.read(1) != b'\n':
+                    lead = '\n'
+    except OSError:
+        pass
     with open(results_path, 'a') as f:
-        f.write(json.dumps(row) + '\n')
+        f.write(lead + json.dumps(row) + '\n')
         f.flush()
         os.fsync(f.fileno())
     return True
@@ -445,14 +458,16 @@ def run_piece_queue(
     cell_t_depth = {}     # cell_str -> (t, split_depth)
     assembled_done = set(label(k) for k in done)
     b0_waiting = set()
+    b0_fails = {}         # B0 cell -> times filtering it from the qcache failed
     b0_retry_at = {}      # B0 cell -> mono time before which its qcache path is not tried again
-    asm_soft = {}         # cell -> assembly attempts that failed for a reason other than a check
+    asm_soft = {}         # cell -> (first, last) mono time of assembly attempts that failed for a reason other than a check
     quarantined = set()   # (cell, pid) pieces this node gave up on after 3 errors
     piece_errors = {}     # (cell, pid) -> consecutive errors
     atomic_round = {}     # (cell, pid) -> times it ran out of time and could not be split
     asm_next_at = {}      # cell -> mono time of the next assembly attempt
     asm_fail = {}         # cell -> assembly attempts that failed a check
     blocked = {}          # cell -> why it cannot be assembled
+    reconcile_left = []   # cells finished in this file but not yet in the table: retried until done
     to_commit = []        # finished pieces whose commit hit a transient error: dicts
     fatal = []
 
@@ -535,18 +550,23 @@ def run_piece_queue(
             if not leases:
                 return
             lease = leases[0]
-            if q_search._spec_resume(lease.spec):
-                pq.release(lease)
-                return
-            kids = q_search._split_spec(q_search._spec_ranges(lease.spec), t, L, ceil,
-                                        depth=split_depth)
-            if not kids:
-                pq.release(lease)
-                return
-            pq.commit_piece(
-                lease, kind='split', identity=ident,
-                split_depth=split_depth, children=kids, nodes=0,
-            )
+            try:
+                if q_search._spec_resume(lease.spec):
+                    pq.release(lease)
+                    return
+                kids = q_search._split_spec(q_search._spec_ranges(lease.spec), t, L, ceil,
+                                            depth=split_depth)
+                if not kids:
+                    pq.release(lease)
+                    return
+                pq.commit_piece(
+                    lease, kind='split', identity=ident,
+                    split_depth=split_depth, children=kids, nodes=0,
+                )
+            except BaseException:
+                # Won here, handed to nobody: give it back, or this node waits for its own lease.
+                _release_quietly(lease)
+                raise
 
     def _seed_next_cell(ex, target_open):
         """Seed the next unseeded cell (lowest t first).  For a B0 cell whose A1
@@ -565,7 +585,8 @@ def run_piece_queue(
                           waiting_on=f'A{k[1]} d1 L{k[3]}')
                 continue
             # Fast B0 qcache path: A1's assembled qcache, if it is the one A1's summary names.
-            if (k[0], k[2]) == ('B', 0) and s3q is not None:
+            if (k[0], k[2]) == ('B', 0) and s3q is not None \
+                    and b0_fails.get(cell_str, 0) < B0_QCACHE_TRIES:
                 qblob = s3q.get_blob(_qcache_blob_name(k[1], k[3], trace_k))
                 twin = label(('A', k[1], 1, k[3]))
                 if qblob is not None and qcache_matches_a1(pq.get_cell_done(twin), qblob):
@@ -575,10 +596,14 @@ def run_piece_queue(
                     except (DynamoPermanent, ResultStoreError):
                         raise
                     except Exception as exc:
+                        b0_fails[cell_str] = b0_fails.get(cell_str, 0) + 1
+                        left = B0_QCACHE_TRIES - b0_fails[cell_str]
                         log(f'piece queue: filtering {cell_str} from the qcache failed: {exc!r}; '
-                            'it is searched the usual way if this keeps happening', flush=True)
-                        b0_retry_at[cell_str] = mono() + 60.0
-                        continue
+                            + (f'trying again ({left} more)' if left > 0
+                               else 'searching it the usual way instead'), flush=True)
+                        b0_retry_at[cell_str] = mono() + (60.0 if left > 0 else 0.0)
+                        if left > 0:
+                            continue
                     # Another node is already assembling B0; skip seeding B0 for enum_q.
                     b0_retry_at[cell_str] = mono() + 20.0
                     continue
@@ -615,6 +640,10 @@ def run_piece_queue(
             assembled_done.add(cell_str)
             log(f'piece queue: {cell_str} was finished by another node; no second row', flush=True)
             return
+        # Only the holder of the assembly lease writes the row: renew it first, so the window in
+        # which another node could take the cell and write a second row is as short as it can be.
+        if not pq.renew(asm_lease) or not pq.trusted(asm_lease):
+            raise LeaseLost(f'assembly lease of {cell_str} was lost before its row was written')
         if not _append_row_once(results_path, row):
             log(f'piece queue: {cell_str} already has its row in {results_path}', flush=True)
         summary = {
@@ -636,6 +665,8 @@ def run_piece_queue(
         if not pq.renew(asm_lease):
             raise LeaseLost(f'assembly lease of {cell_str} was lost before it could be finished')
         pq.finish_assemble(cell_str, asm_lease, summary)
+        keeper.drop(asm_lease)
+        asm_soft.pop(cell_str, None)
         done.add(k)
         assembled_done.add(cell_str)
         if k in remaining:
@@ -714,7 +745,7 @@ def run_piece_queue(
         asm_next_at[cell_str] = mono() + delay * (0.75 + 0.5 * rng.random())
         log(f'piece queue: assembly of {cell_str} failed ({n}/5): {why}; trying again in '
             f'{delay:.0f}s', flush=True)
-        if hard and (n >= 5 or asm_soft.get(cell_str, 0) >= SOFT_ASSEMBLY_FAILS) and cell_str not in blocked:
+        if hard and n >= 5 and cell_str not in blocked:
             blocked[cell_str] = why
             log(f'ERROR: piece queue: {cell_str} cannot be assembled: {why}', flush=True)
             _note('task_blocked', cell=cell_str, reason=str(why)[:500])
@@ -726,13 +757,27 @@ def run_piece_queue(
                 continue
             if asm_next_at.get(cell_str, 0.0) > mono():
                 continue
+            taken = []
+
+            def _hand_on(lease, taken=taken):
+                taken.append(lease)
+                keeper.add(lease)       # renewed from the keeper thread while the pieces are listed
             try:
-                status, info = pq.try_assemble(cell_str)
+                status, info = pq.try_assemble(cell_str, on_claim=_hand_on)
             except DynamoPermanent:
                 raise
             except S3Transient as exc:
+                for lease in taken:
+                    keeper.drop(lease)
                 _assembly_failed(cell_str, repr(exc), hard=False)
                 continue
+            except BaseException:
+                for lease in taken:
+                    keeper.drop(lease)
+                raise
+            if status != 'ready':
+                for lease in taken:
+                    keeper.drop(lease)
             if status == 'already_done':
                 done.add(k)
                 assembled_done.add(cell_str)
@@ -787,13 +832,20 @@ def run_piece_queue(
             except (AssemblyError, ValueError, KeyError) as exc:
                 # A check failed or the data is malformed: never retried as if it were bad luck.
                 _release_quietly(asm_lease)
+                asm_soft.pop(cell_str, None)
                 _assembly_failed(cell_str, repr(exc), hard=True)
             except Exception as exc:
                 # The table, S3 or the S3 queue (its errors are RuntimeError) had a bad moment.
                 _release_quietly(asm_lease)
-                asm_soft[cell_str] = asm_soft.get(cell_str, 0) + 1
-                _assembly_failed(cell_str, repr(exc), hard=asm_soft[cell_str] >= SOFT_ASSEMBLY_FAILS
-                                 and cell_str not in blocked)
+                # A bad moment, not a bad cell: try again for as long as other outages are waited out.
+                first, last = asm_soft.get(cell_str, (mono(), mono()))
+                if mono() - last > 120.0:
+                    first = mono()
+                asm_soft[cell_str] = (first, mono())
+                if mono() - first > TRANSIENT_GIVE_UP_SEC:
+                    raise PieceQueueFatal(f'{cell_str} could not be finished for '
+                                          f'{mono() - first:.0f}s: {exc!r}')
+                _assembly_failed(cell_str, repr(exc), hard=False)
 
     def _release_quietly(lease):
         keeper.drop(lease)
@@ -836,6 +888,10 @@ def run_piece_queue(
             return True
         except S3Transient as exc:
             entry['tries'] += 1
+            since = entry.setdefault('since', mono())
+            if mono() - since > TRANSIENT_GIVE_UP_SEC:
+                raise PieceQueueFatal(f'piece {lease.cell}/{lease.pid} could not be committed for '
+                                      f'{mono() - since:.0f}s: {exc!r}')
             entry['next_at'] = mono() + min(60.0, 2.0 ** entry['tries']) * (0.75 + 0.5 * rng.random())
             log(f'piece {lease.cell}/{lease.pid}: commit failed ({exc!r}); keeping the result and '
                 f'trying again (try {entry["tries"]})', flush=True)
@@ -873,6 +929,7 @@ def run_piece_queue(
         if todo:
             log(f'piece queue: finishing {len(todo)} cell(s) whose last run stopped before its '
                 f'summary was written: {", ".join(sorted(todo))}', flush=True)
+            reconcile_left.extend(c for c in todo if c not in reconcile_left)
             _try_assemble_cells(todo)
 
     def _nap(seconds):
@@ -918,7 +975,15 @@ def run_piece_queue(
                 try:
                     if not stop_requested:
                         _refresh_done_cells()
-                    if not remaining and not in_flight and not to_commit:
+                    if reconcile_left:
+                        # A quick restart can find the dead run's assembly lease still held: retry.
+                        reconcile_left[:] = [c for c in reconcile_left if c not in assembled_done]
+                        if reconcile_left and all(c in blocked for c in reconcile_left):
+                            raise PieceQueueFatal('cannot finish: ' + '; '.join(
+                                f'{c}: {blocked[c]}' for c in reconcile_left[:3]))
+                        if reconcile_left and not stop_requested:
+                            _try_assemble_cells(list(reconcile_left))
+                    if not remaining and not in_flight and not to_commit and not reconcile_left:
                         break
                     if max_subtasks and subtasks_run >= max_subtasks and not in_flight and not to_commit:
                         break
@@ -1015,7 +1080,15 @@ def run_piece_queue(
                                       remote_idle=remote_idle, total=pieces_shared)
 
                     if not in_flight:
-                        if stop_requested or (not remaining and not to_commit):
+                        if stop_requested:
+                            for entry in list(to_commit):       # one last try; else it is searched again
+                                entry['next_at'] = 0.0
+                            try:
+                                _flush_commits()
+                            except (S3Transient, wl.ClockSkew):
+                                pass
+                            break
+                        if not remaining and not to_commit and not reconcile_left:
                             break
                         if to_commit:
                             _nap(1.0)
@@ -1024,7 +1097,7 @@ def run_piece_queue(
                         # node is idle, so busy nodes split them.  Cells whose pieces are all sealed
                         # are assembled (rate-limited per cell); then wait, with a little jitter.
                         _refresh_done_cells()
-                        if not remaining:
+                        if not remaining and not reconcile_left:
                             break
                         # A node with nothing to do and nothing anyone else is doing is stuck:
                         # every piece left was given up on, or every cell left cannot be assembled.
@@ -1157,6 +1230,9 @@ def run_piece_queue(
     except (DynamoPermanent, ResultStoreError) as exc:
         error = f'permanent error: {exc!r}'
         log(f'ERROR: piece queue: {error}', flush=True)
+    except Exception as exc:
+        error = f'unexpected error: {exc!r}'
+        log(f'ERROR: piece queue: {error}\n{traceback.format_exc()}', flush=True)
     finally:
         keeper.stop()
         # Release any remaining leases on exit and restore PISOT_SPLIT_DEPTH.

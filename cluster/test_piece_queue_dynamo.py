@@ -718,5 +718,57 @@ class Reviewed(unittest.TestCase):
         self.assertGreater(clock.t, before)                    # the debt is still paid by the next ordinary call
 
 
+class ReviewedAgain(unittest.TestCase):
+    """What the second fresh review found, kept as tests."""
+
+    def test_a_lease_won_and_dropped_on_the_floor_does_not_count_as_live_for_ever(self):
+        t = FakeTable()
+        q, clock = seeded(t, roots=(ROOT_A,))
+        lost, _ = q._try_claim_raw(CELL, pid_of(ROOT_A), ROOT_A)     # won, never handed to a keeper
+        self.assertIsNotNone(lost)
+        self.assertEqual(q.claim_next([CELL])[0], [])                 # held: its own, unexpired
+        clock.t += q.lease_ms / 1000 * 2.5                            # nobody renewed it
+        got, st = q.claim_next([CELL])
+        self.assertEqual([l.pid for l in got], [pid_of(ROOT_A)])
+        self.assertEqual(got[0].attempt, 2)
+        self.assertEqual(st['live_leased'], 0)
+
+    def test_a_takeover_that_fails_after_winning_forgets_the_lease_it_cannot_use(self):
+        t = FakeTable()
+        a, clock = seeded(t, roots=(ROOT_A,))
+        b, _ = make_queue(t, owner='n2/bbbb', clock=clock)
+        la = a.claim_next([CELL])[0][0]
+        t.fail_when = lambda op, pk, sk: op == 'update_item' and sk == f'lease/{la.pid}'
+        a.commit_piece(la, kind='split', identity=ident(), split_depth=6, children=[KID_A1, KID_A2])
+        t.fail_when = None                                  # committed, but the seal never landed
+        clock.t += 400
+        t.fail_when = lambda op, pk, sk: op == 'get_item' and sk == f'out/{la.pid}.json'
+        with self.assertRaises(S3Transient):
+            b.try_claim_piece(CELL, la.pid, ROOT_A)
+        t.fail_when = None
+        self.assertNotIn((CELL, la.pid), b._mine)
+
+    def test_the_assembly_lease_is_handed_on_before_the_pieces_are_listed(self):
+        t = FakeTable()
+        q, clock = seeded(t, roots=(ROOT_A,))
+        l = q.claim_next([CELL])[0][0]
+        finish(q, l, nq=1, ns=0, q_bytes=b'Q\n')
+        order = []
+        real = q.list_out_fast
+        q.list_out_fast = lambda cell: (order.append('list'), real(cell))[1]
+        status, info = q.try_assemble(CELL, on_claim=lambda lease: order.append('claimed'))
+        self.assertEqual(status, 'ready')
+        self.assertEqual(order[:2], ['claimed', 'list'])
+
+    def test_the_fleet_demand_read_is_never_made_to_wait_for_the_budget(self):
+        t = FakeTable()
+        clock = Clock()
+        q, _ = make_queue(t, clock=clock, units_per_s=1)
+        q.budget._tokens = {'r': -500.0, 'w': -500.0}          # deep in debt
+        before = clock.t
+        q.fleet_demand()
+        self.assertEqual(clock.t, before)
+
+
 if __name__ == '__main__':
     unittest.main()
