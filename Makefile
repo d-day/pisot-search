@@ -15,33 +15,45 @@ BASE ?=
 SCRIPT_TESTS = certify_rows dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_eta dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_providers dashboard_sim dashboard_spent dashboard_tour dashboard_unmanaged quickfix recertify \
                shadow_egress shadow_ledger split_deep watch_speed
 
-.PHONY: test test-analysis test-fleet test-cluster test-scripts test-shell check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
-# CI runs these three in parallel, so every suite belongs in exactly one.
+.PHONY: test test-analysis test-analysis-1 test-analysis-2 test-fleet test-cluster test-cluster-jobs test-cluster-rest test-scripts test-shell test-rust test-rust-certcheck test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
+# CI runs these in parallel, so every suite belongs in exactly one.
 test: test-analysis test-fleet test-cluster
 
 # Slowest analysis suites scheduled first when TEST_JOBS > 1.
 ANALYSIS_PRIORITY = test_certsearch_sweep.py test_certsearch_suite.py test_fast_drain.py test_share_long.py recertify test_certsearch_fin.py test_exclusion_library.py certify_rows watch_speed test_phi3_weight.py
+ANALYSIS_ARGS = --python "$(PYTHON)" --discover-dir analysis \
+  --skip test_test_runs.py test_v04_bounds.py test_run_report.py $(addprefix test_,$(addsuffix .py,$(SCRIPT_TESTS))) \
+  --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY)
 
 test-analysis:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" \
-	  --discover-dir analysis \
-	  --skip test_test_runs.py test_v04_bounds.py test_run_report.py $(addprefix test_,$(addsuffix .py,$(SCRIPT_TESTS))) \
-	  --scripts $(SCRIPT_TESTS) \
-	  --priority $(ANALYSIS_PRIORITY)
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS)
+
+test-analysis-1:
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 1/2
+
+test-analysis-2:
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 2/2
 
 # Real workers on a throwaway queue.
 test-fleet:
-	$(PYTHON) analysis/test_test_runs.py
+	@if [ "$(TEST_JOBS)" -le 1 ]; then \
+	  $(PYTHON) analysis/test_test_runs.py; \
+	else \
+	  printf '%s\n' \
+	    "$(PYTHON) analysis/test_test_runs.py --shard 1/4" \
+	    "$(PYTHON) analysis/test_test_runs.py --shard 2/4" \
+	    "$(PYTHON) analysis/test_test_runs.py --shard 3/4" \
+	    "$(PYTHON) analysis/test_test_runs.py --shard 4/4" \
+	  | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin; \
+	fi
 
 # Slowest cluster suites first so parallel workers stay balanced.
-CLUSTER_TESTS = \
-	"$(PYTHON) -m unittest cluster.node.test_jobs -v" \
-	"$(PYTHON) -m unittest cluster.node.test_work_list_runner -v" \
-	"$(PYTHON) -m unittest cluster.test_audit_cell -v" \
+CLUSTER_REST_TESTS = \
 	"bash cluster/node/test_run.sh" \
 	"bash cluster/ops/test_ops.sh" \
-	"$(PYTHON) -m unittest cluster.test_dynamo_soak -v" \
 	"bash cluster/ops/test_oci_burst.sh" \
+	"$(PYTHON) -m unittest cluster.node.test_work_list_runner -v" \
+	"$(PYTHON) -m unittest cluster.test_dynamo_soak -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_wake -v" \
 	"$(PYTHON) -m unittest cluster.node.test_update -v" \
 	"$(PYTHON) -m unittest cluster.test_work_list -v" \
@@ -66,8 +78,14 @@ CLUSTER_TESTS = \
 	"$(PYTHON) -m unittest cluster.test_gcp_budget_guard -v" \
 	"$(PYTHON) -m unittest discover -s checks -p test_*.py -v"
 
-test-cluster:
-	@printf '%s\n' $(CLUSTER_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin
+test-cluster-jobs:
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.node.test_jobs:$(TEST_JOBS)
+
+test-cluster-rest:
+	@audit_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && audit_shards=3; \
+	printf '%s\n' $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:$$audit_shards --stdin
+
+test-cluster: test-cluster-jobs test-cluster-rest
 
 test-scripts:
 	@rc=0; for s in $(SCRIPT_TESTS); do echo "== analysis/test_$$s.py"; \
@@ -87,6 +105,18 @@ test-rust:
 	  cargo test --release --locked --manifest-path rust/$$c/Cargo.toml --target-dir "$(RUST_TARGET)"; \
 	  cargo build --release --locked --manifest-path rust/$$c/Cargo.toml --target-dir "$(RUST_TARGET)"; done
 	$(PYTHON) checks/check_rust_certs.py "$(RUST_TARGET)/release/certcheck" "$(RUST_TARGET)/release/certcheck-fast"
+
+test-rust-certcheck:
+	@set -e; for c in certcheck certsearch; do echo "== rust/$$c"; \
+	  cargo test --release --locked --manifest-path rust/$$c/Cargo.toml --target-dir "$(RUST_TARGET)"; \
+	  cargo build --release --locked --manifest-path rust/$$c/Cargo.toml --target-dir "$(RUST_TARGET)"; done
+	$(PYTHON) checks/check_rust_certs.py "$(RUST_TARGET)/release/certcheck"
+
+test-rust-fast:
+	@set -e; echo "== rust/certcheck-fast"; \
+	  cargo test --release --locked --manifest-path rust/certcheck-fast/Cargo.toml --target-dir "$(RUST_TARGET)"; \
+	  cargo build --release --locked --manifest-path rust/certcheck-fast/Cargo.toml --target-dir "$(RUST_TARGET)"
+	$(PYTHON) checks/check_rust_certs.py "$(RUST_TARGET)/release/certcheck-fast"
 
 # Repository checks (see checks/README.md). Docs only warn; the others fail.
 check:
