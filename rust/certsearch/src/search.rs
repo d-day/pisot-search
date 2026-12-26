@@ -314,26 +314,41 @@ impl Search {
                         return Ok(true);
                     }
                     if let Some(fk) = &o.farkas {
+                        // the rounded multipliers first; the exact ones only when the judge refused every rounded one
                         let mut cands = farkas_candidates(pat.n, pat.tf, &fm.chains, fk, a_lo, a_hi);
-                        match exact_candidates(pat.n, pat.tf, &fm.chains, &fm.b, a_lo, a_hi) {
-                            Exact::Found(c) => {
-                                prof::add(&prof::EXACT_FOUND, 1);
-                                cands.push(c)
-                            }
-                            Exact::Infeasible => prof::add(&prof::EXACT_INFEASIBLE, 1),
-                            Exact::GaveUp => prof::add(&prof::EXACT_GAVEUP, 1),
-                        }
-                        for c in cands {
+                        let mut accepted: Option<Cert> = None;
+                        for c in cands.drain(..) {
                             if self.accept(key, &c) {
-                                let rec = leaf_json(&cell, self.cls, key, &c);
-                                self.emit(&rec, true)?;
-                                if l2.is_some() {
-                                    self.store().dead.insert(key.clone());
-                                } else {
-                                    self.store().leaves.entry(key.clone()).or_default().push((lo, hi));
-                                }
-                                return Ok(true);
+                                accepted = Some(c);
+                                break;
                             }
+                        }
+                        if accepted.is_none() {
+                            match exact_candidates(pat.n, pat.tf, &fm.chains, &fm.b, a_lo, a_hi) {
+                                Exact::Found(c) => {
+                                    prof::add(&prof::EXACT_FOUND, 1);
+                                    cands.push(c)
+                                }
+                                Exact::Infeasible => prof::add(&prof::EXACT_INFEASIBLE, 1),
+                                Exact::GaveUp => prof::add(&prof::EXACT_GAVEUP, 1),
+                            }
+                        }
+                        if accepted.is_none() {
+                            if let Some(c) = cands.pop() {
+                                if self.accept(key, &c) {
+                                    accepted = Some(c);
+                                }
+                            }
+                        }
+                        if let Some(c) = accepted {
+                            let rec = leaf_json(&cell, self.cls, key, &c);
+                            self.emit(&rec, true)?;
+                            if l2.is_some() {
+                                self.store().dead.insert(key.clone());
+                            } else {
+                                self.store().leaves.entry(key.clone()).or_default().push((lo, hi));
+                            }
+                            return Ok(true);
                         }
                     }
                     if l2.is_none() && lo < hi {
