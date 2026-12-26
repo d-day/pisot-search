@@ -30,12 +30,26 @@ if AWS_LIB_DIR and AWS_LIB_DIR not in sys.path:
 # (0 or 1), so a run with the library can be compared with one without it.
 REPORT = bool(os.environ.get('PISOT_AWS_LIB') or os.environ.get('PISOT_TEST_AWS_LIB'))
 
+BOTO3_IMPORT_ERROR = ''     # why boto3 could not be imported, kept so the log can say it
 try:
     import boto3
     from botocore.exceptions import ClientError
-except Exception:  # pragma: no cover - CLI fallback
+except Exception as _exc:  # pragma: no cover - CLI fallback
     boto3 = None
     ClientError = Exception
+    BOTO3_IMPORT_ERROR = f'{type(_exc).__name__}: {_exc}'
+
+
+def import_facts():
+    """One line on where this program looks for boto3: its Python, the pinned folder and
+    whether that folder is on the path. For the message that says boto3 is missing, which
+    on its own never says why."""
+    if not AWS_LIB_DIR:
+        folder = 'PISOT_AWS_LIB_DIR not set'
+    else:
+        folder = (f'PISOT_AWS_LIB_DIR={AWS_LIB_DIR} ({"exists" if os.path.isdir(AWS_LIB_DIR) else "missing"}, '
+                  f'{"on" if AWS_LIB_DIR in sys.path else "not on"} sys.path)')
+    return f'python {sys.version.split()[0]} at {sys.executable}; {folder}'
 
 
 class S3Transient(Exception):
@@ -142,11 +156,15 @@ class S3WorkQueue:
                 self.s3 = cand
                 self.aws = None
             else:
+                _say(f'boto3 {boto3.__version__} from {os.path.dirname(boto3.__file__)} cannot do '
+                     f'conditional writes (IfNoneMatch/IfMatch); using the aws command. {import_facts()}')
                 self.s3 = None
                 self.aws = _aws_bin()
                 if not (self.aws and os.path.exists(self.aws)):
                     raise RuntimeError('botocore lacks IfNoneMatch/IfMatch and aws CLI unavailable')
         else:
+            _say(f'boto3 could not be imported ({BOTO3_IMPORT_ERROR or "no error recorded"}); '
+                 f'using the aws command. {import_facts()}')
             self.s3 = None
             self.aws = _aws_bin()
             if not (self.aws and os.path.exists(self.aws)):
