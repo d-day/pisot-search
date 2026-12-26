@@ -62,6 +62,16 @@ def test_fuel_pill_shows_spend_and_pace():
     print('[ok] fable: the pill shows spend of the cap, and says paced, stopped or stale')
 
 
+def test_the_pill_sits_in_the_heatmap_header():
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, '..', 'docs', 'dashboard.html'), encoding='utf-8') as f:
+        page = f.read()
+    head = page[page.index('<div class="heat-head">'):]
+    head = head[:head.index('Exclusion explorer')]
+    assert page.count('id="fableFuel"') == 1 and 'id="fableFuel"' in head, 'the pill belongs in the heatmap header'
+    print('[ok] fable: the pill sits in the heatmap header, once')
+
+
 def test_a_note_for_the_selected_cell_is_labelled_and_escaped():
     pages = tr.render({'now': NOW, 'fable': {'status': _status(), 'dossiers': _dossiers()}})
     if pages is None:
