@@ -38,7 +38,10 @@ Run these as a test run (this page) or a job ([JOBS.md](JOBS.md)), on the PC's o
 - **Re-read this section before every new test,** also when continuing earlier work. A driver script left over from an earlier run is not a reason to skip the harness.
 - **Grace before power-off:** a run that ends leaves its node on for at least 5 minutes, so its data can be collected without a reboot.\
   `--keep` and `PISOT_IDLE_GRACE_MIN` already do this and stay at 5 or more.\
-  Whoever started the run does not call `stop.sh` earlier, except at a budget cap or an abandon rule.
+  Whoever started the run does not call `stop.sh` earlier, except at a budget cap or an abandon rule, and the report says so.
+- **Collect before off:** copy the node's data in that time: journal, `worker.log`, `post.log`, the run folder and its settings.\
+  `job.py wait` copies only the run folder, so it is not enough.\
+  Never reboot a node to read what a run left behind.
 - **Stops and restarts:** stop with `test.sh <node> end`, then `test.sh <node> start` again with the same `--run-id`: the run resumes where it stopped. Repeat for several stops.
 
 ### Before you start: propose, then wait
