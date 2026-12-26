@@ -190,7 +190,7 @@ Last listed from the clouds: `2026-12-25`.
 | `aws-e2-old-final` | snapshot | AWS | us-east-2 | 30 | 2026-12-21 | `aws-east2` |
 | `aws-w2-unwind` | snapshot | AWS | us-west-2 | 30 | 2026-12-20 | `aws-west2` |
 | `aws-w2-archive` | snapshot | AWS | us-west-2 | 100 | 2026-12-21 | `aws-west2` |
-| `gcp-t12-final` | snapshot | Google | us-central1 | 30 | 2026-12-20 | `gcs-cent1` |
+| `gcp-t12-final` | snapshot | Google | us | 30 | 2026-12-20 | `gcs-cent1` |
 
 * **`aws-e1-unwind`:** Copy of the E1 disk taken when the old E1 machine was unwound. It holds 8.83 GB of data (read 2026-12-25), at most $0.44 a month. Keep until: The redeployed E1 is verified (docs/CONTROL_SUMMARY.md).
 * **`aws-e1-archive`:** Copy of the E1 disk kept for a read-only check of its checkpoints. It holds 10.99 GB of data (read 2026-12-25), at most $0.55 a month. Keep until: undecided.
