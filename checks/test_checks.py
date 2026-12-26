@@ -266,12 +266,30 @@ class Docs(unittest.TestCase):
 
     def test_lists_code_tables_maths_skipped(self):
         long = ' '.join(['word'] * 80)
-        text = f'- {long}\n\n| {long} |\n\n```\n{long}\n```\n\n$$\n{long}\n$$\n\n# {long}\n'
+        text = f'- {long}\n\n| A | B |\n|---|---|\n| x | y |\n\n```\n{long}\n```\n\n$$\n{long}\n$$\n\n# {long}\n'
         self.assertEqual(check_docs.check_file(self.write(text)), [])
 
     def test_abbreviations_and_decimals_not_sentences(self):
         s, _ = check_docs.measure('Use e.g. v0.8 and 1.5 s, i.e. fast. Then stop.')
         self.assertEqual(s, 2)
+
+    def test_table_shape_warns(self):
+        wide = '| A | B | C | D |\n|---|---|---|---|\n| 1 | 2 | 3 | 4 |\n'
+        self.assertEqual(len(check_docs.check_file(self.write(wide))), 1)
+        long_head = '| A very long header | B |\n|---|---|\n| 1 | 2 |\n'
+        self.assertEqual(len(check_docs.check_file(self.write(long_head))), 1)
+        long_cell = '| A | B |\n|---|---|\n| one two three four five six seven | 2 |\n'
+        self.assertEqual(len(check_docs.check_file(self.write(long_cell))), 1)
+        ok = '| A | B |\n|---|---|\n| short cell | 2 |\n'
+        self.assertEqual(check_docs.check_file(self.write(ok)), [])
+
+    def test_section_opening_and_plain_label_warn(self):
+        no_prose = '## Things\n\n| A | B |\n|---|---|\n| 1 | 2 |\n'
+        self.assertEqual(len(check_docs.check_file(self.write(no_prose))), 1)
+        prose = '## Things\n\nThese things matter here.\n\n| A | B |\n|---|---|\n| 1 | 2 |\n'
+        self.assertEqual(check_docs.check_file(self.write(prose)), [])
+        labelled = 'Plain English: short version.\n'
+        self.assertEqual(len(check_docs.check_file(self.write(labelled))), 1)
 
     def test_opt_out_and_exempt_paths(self):
         long = ' '.join(['One sentence here.'] * 4)

@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Warn about Markdown paragraphs over the AGENTS.md cap (3 sentences or 50 words).
+"""Warn about Markdown breaking the mechanical AGENTS.md / WRITING.md rules.
 
     python3 checks/check_docs.py [--base REV]       Markdown files added or changed since REV
     python3 checks/check_docs.py FILE.md ...        the given files
     python3 checks/check_docs.py --strict ...       exit 1 on any warning (default: always exit 0)
 
-Only plain prose paragraphs are measured. Headings, lists, tables, block quotes, HTML,
-fenced code and $$ maths blocks are skipped. Historical and pinned files are exempt,
+Checked: prose paragraphs over the cap, tables over 3 columns, table headers
+over 2 words, table cells over 6 words, sections (## and deeper) opening
+without prose, and a 'Plain English:' label. Headings, lists, block quotes,
+HTML, fenced code and $$ maths blocks are skipped for the paragraph cap.
+Jargon quality, the rendered page and screenshot currency are not checked. Historical and pinned files are exempt,
 as AGENTS.md says, and so is any file containing `<!-- docs-lint: off -->`.
 """
 import argparse, os, re, sys
@@ -64,6 +67,73 @@ def measure(par):
     return sentences, words
 
 
+def _cells(row):
+    return [c.strip() for c in row.strip().strip('|').split('|')]
+
+
+def tables(text):
+    """Yield (first_line_no, rows) for Markdown tables outside code/maths."""
+    buf, start, fence, math = [], 0, False, False
+    for i, ln in enumerate(text.splitlines() + [''], 1):
+        s = ln.strip()
+        if s.startswith('```') or s.startswith('~~~'):
+            fence = not fence
+            buf = []
+            continue
+        if s.startswith('$$'):
+            math = not math if s.count('$$') == 1 else math
+            buf = []
+            continue
+        if not fence and not math and s.startswith('|'):
+            if not buf:
+                start = i
+            buf.append(s)
+        else:
+            if len(buf) >= 2:
+                yield start, buf
+            buf = []
+
+
+def table_warnings(text):
+    out = []
+    for line, rows in tables(text):
+        header = _cells(rows[0])
+        if len(header) > 3:
+            out.append((line, f'table has {len(header)} columns (cap 3); '
+                              'split it or use a list (TABLES)'))
+        for h in header:
+            if len(re.sub(r'[*`]', '', h).split()) > 2:
+                out.append((line, f'table header {h!r} over 2 words (TABLES)'))
+        for row in rows[2:]:
+            for c in _cells(row):
+                if len(c.split()) > 6:
+                    out.append((line, 'table cell over 6 words; '
+                                      'put details in bullets below (TABLES)'))
+                    break
+    return out
+
+
+def section_warnings(text):
+    """Sections (## and deeper) should open with prose, not a table or list."""
+    out, fence = [], False
+    lines = text.splitlines()
+    for i, ln in enumerate(lines):
+        if ln.strip().startswith('```'):
+            fence = not fence
+            continue
+        if fence or not re.match(r'^#{2,6}\s', ln):
+            continue
+        for nxt in lines[i + 1:]:
+            s = nxt.strip()
+            if not s:
+                continue
+            if s.startswith(('#', '|', '- ', '* ', '>')) or re.match(r'^\d+[.)]\s', s):
+                out.append((i + 1, 'section opens without prose; '
+                                   'say what it means first (WRITING.md)'))
+            break
+    return out
+
+
 def check_file(path):
     """Return [(line, message)] for one file (empty if exempt)."""
     if exempt(path):
@@ -72,6 +142,12 @@ def check_file(path):
     if OFF in text:
         return []
     out = []
+    for i, ln in enumerate(text.splitlines(), 1):
+        if re.match(r'\s*(?:\*\*)?plain english\s*:', ln, re.I):
+            out.append((i, "uses a 'Plain English:' label; write plainly, "
+                           'never label it (PLAIN-FIRST)'))
+    out += table_warnings(text)
+    out += section_warnings(text)
     for line, par in paragraphs(text):
         s, w = measure(par)
         if s > MAX_SENTENCES or w > MAX_WORDS:
