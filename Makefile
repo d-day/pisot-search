@@ -15,7 +15,7 @@ BASE ?=
 SCRIPT_TESTS = certify_rows dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_eta dashboard_fable dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_providers dashboard_sim dashboard_spark dashboard_spent dashboard_tour dashboard_unmanaged quickfix recertify \
                shadow_egress shadow_ledger split_deep watch_speed
 
-.PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-fleet test-cluster test-cluster-jobs test-cluster-rest test-scripts test-shell test-rust test-rust-certcheck test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
+.PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-fleet test-cluster test-cluster-jobs test-cluster-rest test-scripts test-shell test-math test-rust test-rust-certcheck test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
 # With TEST_JOBS > 1 (the default), run analysis, fleet and cluster together in one pool
 # so all local cores stay busy without waiting at suite boundaries.
 test:
@@ -122,6 +122,15 @@ test-shell:
 	  "bash cluster/node/test_run.sh" \
 	  "bash cluster/node/test_run_budget.sh" \
 	| $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin
+
+# Fast local mathematical parity and witness gates before proposing a cluster run.
+# Not part of `test`: builds enum_q locally and checks trace -1 parity plus exact certificates.
+test-math:
+	gcc -O2 -o muse-resume/pipeline/enum_q muse-resume/pipeline/enum_q.c -lm
+	$(PYTHON) muse-resume/pipeline/pisot_solver.py --self-test
+	$(PYTHON) analysis/astra/verify.py
+	$(PYTHON) analysis/root_caps/check_caps.py witnesses
+	cd muse-resume/pipeline && $(PYTHON) bench_trace1.py
 
 # The Rust certificate tools: unit tests, then both checkers on a real sample and on broken
 # copies of it. Needs cargo, gcc and m4. Not part of `test`: the first build compiles GMP.
