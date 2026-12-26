@@ -3609,7 +3609,9 @@ function orchNodeRow(n, d) {
   const key = orchProviderKey(n);
   const known = PROVIDERS.some(p => p.key === key);
   const tag = known ? providerName(key) : n.tagText || String(n.provider || '?').toUpperCase();
-  const live = isLive(d);
+  // The watchdog asks the cloud for `state`; the feed is the node's own last report and stays "live" for a few
+  // minutes after the machine is stopped. A stopped node shows its feed's age, not a CPU or task it no longer has.
+  const live = isLive(d) && n.state !== 'stopped';
   const stateCls = n.state === 'running' ? (d && !live ? 'stale' : 'live') : n.state === 'pending' ? 'stale' : '';
   // Three fixed slots (CPU or feed age, cost per hour, task). A slot with nothing to say stays an empty
   // <span>, so the columns line up from one row to the next.

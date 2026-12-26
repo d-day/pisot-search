@@ -195,6 +195,23 @@ def test_rows_show_what_the_node_is_doing():
     print('[ok] Nodes rows: CPU, cost per hour and task from the node\'s own feed')
 
 
+def test_a_stopped_node_shows_no_live_facts_beside_its_parked_reason():
+    """The cloud says stopped, but the node's last feed is still inside its live window: the row must not say
+    "idle" or show a CPU and cost per hour next to "parked"."""
+    pages = tr.render({'now': NOW, 'orch': _orch(), 'aws': {'AWS-E1': _live(active_tasks=[], active_nodes=0,
+                                                                          cpu_pct=1.0)},
+                       'orchClick': 'expand'})
+    if pages is None:
+        return
+    rows = pages[0]['orch']['nodes']
+    east1 = rows.split('<span class="orch-name">aws-east1</span>')[1].split('</div>')[0]
+    assert 'parked: stop.sh' in east1, east1
+    for gone in ('orch-cpu', '/h</span>', '>idle<', 'unmanaged'):
+        assert gone not in east1, (gone, east1)
+    assert 'feed ' in east1 and ' old' in east1, east1
+    print('[ok] a stopped node with a fresh feed shows its feed age, not idle/CPU/cost, beside "parked"')
+
+
 def test_states():
     pages = tr.render(
         {'now': NOW},                                                            # no feed
@@ -374,6 +391,7 @@ if __name__ == '__main__':
     test_parked_reason_is_short_and_the_tooltip_keeps_the_full_text()
     test_provider_switches_hide_rows()
     test_rows_show_what_the_node_is_doing()
+    test_a_stopped_node_shows_no_live_facts_beside_its_parked_reason()
     test_states()
     test_the_heartbeat_sits_in_the_bar_and_nodes_is_its_one_button()
     test_a_pulse_does_not_hide_a_stuck_check_loop()
