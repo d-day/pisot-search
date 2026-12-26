@@ -452,6 +452,20 @@ park_self() {  # park_self "why"
     | timeout 20 aws s3 cp - "s3://$b/parked/$NAME.json" --content-type application/json --only-show-errors >/dev/null 2>&1 || true
 }
 
+# wind_down.py failed (a bad setting, a crash, a kill): the grace period is a commitment, so
+# it is waited out here, in 5-second steps. A stay_up file starts the count again, a budget
+# cap ends it (GRC=3: the guard powers off itself), and a stop request ends it too.
+grace_fallback_wait() {
+  local n=0 total=$((GRACE * 12))
+  trap 'STOP_ASKED=1' TERM INT USR1
+  while [ "$n" -lt "$total" ] && [ "$STOP_ASKED" = 0 ]; do
+    if [ -f "$BUDGET_HIT" ]; then GRC=3; break; fi
+    [ -f "$STAY" ] && n=0
+    sleep 5; n=$((n + 1))
+  done
+  trap - TERM INT USR1
+}
+
 # Out of work: keep the node up for the grace period (wind_down.py sends the notice
 # with the poweroff time and the cost of the wait), then power off. The sidecars keep
 # running meanwhile, so the budget cap still applies. Returns 1, without powering
@@ -471,6 +485,10 @@ power_off_after_grace() {  # headline detail [priority] [tags]
       kill -0 "$GPID" 2>/dev/null || break
     done
     trap - TERM INT USR1
+    if [ "$STOP_ASKED" = 0 ] && [ "$GRC" != 0 ] && [ "$GRC" != 3 ]; then
+      log "wind_down.py ended with status $GRC; waiting out the grace period here"
+      grace_fallback_wait
+    fi
     if [ "$STOP_ASKED" = 1 ]; then
       log "stopped during the grace period; not powering off"
       stop_sidecars

@@ -16,7 +16,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [analysis, fleet, cluster]
+        include:
+          - suite: analysis-1
+            jobs: 3
+          - suite: analysis-2
+            jobs: 3
+          - suite: analysis-3
+            jobs: 3
+          - suite: fleet
+            jobs: 4
+          - suite: cluster-jobs
+            jobs: 4
+          - suite: cluster-rest
+            jobs: 4
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -27,9 +39,9 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r cluster/requirements.txt
       - name: Run the ${{ matrix.suite }} tests
-        run: make test-${{ matrix.suite }} TEST_JOBS=4
+        run: make test-${{ matrix.suite }} TEST_JOBS=${{ matrix.jobs }}
       - name: Install the nodes' pinned AWS library and run the work queue through it
-        if: matrix.suite == 'cluster' && (success() || failure())
+        if: matrix.suite == 'cluster-jobs' && (success() || failure())
         run: |
           PISOT_AWS_LIB_DIR="$(python3 cluster/node/aws_lib.py --root "$RUNNER_TEMP/aws_lib")"
           export PISOT_AWS_LIB_DIR
@@ -37,6 +49,10 @@ jobs:
 
   rust:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [certcheck, fast]
     env:
       # The version rust/build.sh pins for the nodes.
       RUSTUP_TOOLCHAIN: "1.100.1"
@@ -55,9 +71,11 @@ jobs:
           path: |
             ~/.cargo/registry
             .rust-target
-          key: rust-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('rust/*/Cargo.lock') }}
-      - name: Rust tests, and both checkers on a sample and on broken copies of it
-        run: make test-rust
+          key: rust-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ matrix.suite }}-${{ hashFiles('rust/*/Cargo.lock') }}
+          restore-keys: |
+            rust-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('rust/*/Cargo.lock') }}
+      - name: Rust tests, and checker on a sample and on broken copies of it
+        run: make test-rust-${{ matrix.suite }}
 
   checks:
     runs-on: ubuntu-latest
