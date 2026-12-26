@@ -241,7 +241,8 @@ class Survivors(unittest.TestCase):
     def test_exit_codes(self):
         d = tempfile.mkdtemp()
         p = os.path.join(d, 'ledger.jsonl')
-        self.assertEqual(check_survivors.main(['--ledger', p]), 1)      # nothing checked
+        arch = os.path.join(d, 'no-archive')
+        self.assertEqual(check_survivors.main(['--ledger', p, '--archive', arch]), 1)  # nothing checked
         good = {'case': 'B', 't': 2, 'delta': 0, 'L': 1, 'd': 6, 'survivors': [
             {'Q': [1, -5, 7], 'A_coeffs_asc': [1, -1, 3, -1, 1], 'F0': 1.5, 'LB': 1.0,
              'lll_status': 'EMPTY'}]}
@@ -249,7 +250,7 @@ class Survivors(unittest.TestCase):
                            (json.dumps(dict(good, d=7)) + '\n', 1)):
             with open(p, 'w', encoding='utf-8') as f:
                 f.write(text)
-            self.assertEqual(check_survivors.main(['--ledger', p]), code, text)
+            self.assertEqual(check_survivors.main(['--ledger', p, '--archive', arch]), code, text)
 
 
 class Docs(unittest.TestCase):
