@@ -202,6 +202,16 @@ def preflight_program(want, repo=REPO, say=print):
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
+def nodes_that_take_no_jobs(path=None):
+    """Names of the nodes docs/fleet.json marks `takes_jobs: false` (the machine that runs the orchestrator).
+    An unreadable file gives none, as commit_has does for a missing commit: a guard that cannot look does not block."""
+    try:
+        with open(path or os.path.join(REPO_ROOT, 'docs', 'fleet.json'), encoding='utf-8') as f:
+            return {n['name'] for n in json.load(f).get('nodes', []) if n.get('takes_jobs') is False}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
+
+
 def commit_has(repo, code, path):
     """True or False: the commit has this file.  None: this clone does not have the commit, so it cannot be told."""
     def git(*args):
@@ -234,6 +244,10 @@ def check_files_in_commit(job, repo=None):
 
 def start(store, a, now):
     want = wanted(a)
+    bad = sorted(set(want.get('nodes') or ()) & nodes_that_take_no_jobs())
+    if bad:
+        sys.exit(f'error: --node {", ".join(bad)}: that machine runs the orchestrator and takes no jobs '
+                 '(`takes_jobs` is false in docs/fleet.json). Nothing was added.')
     dry = a.dry_run and not a.wake      # nothing is written; with --wake the job is, and only the start is dry
     if a.wake and want.get('watch'):
         sys.exit('error: --wake with --watch-unit: a node that is off runs no program to watch. Nothing was added.')

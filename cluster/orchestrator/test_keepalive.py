@@ -1,15 +1,14 @@
-"""Offline test of the micro's keep-alive (cluster/orchestrator/keepalive.py).
+"""Offline test of the micro's keep-alive check (cluster/orchestrator/keepalive.py).
 
     python3 -m unittest cluster.orchestrator.test_keepalive -v
 
-Nothing is touched: the `oci` call and the `job.py` call are replaced, and the settings and state files
+Nothing is touched: the `oci` call and every other subprocess call are replaced, and the settings and state files
 live in a temporary folder. The one real file read is docs/fleet.json, whose idle rule the script uses.
 """
 import contextlib
 import io
 import json
 import os
-import re
 import sys
 import tempfile
 import unittest
@@ -116,27 +115,6 @@ class ReadCpu(unittest.TestCase):
         self.assertEqual(cm.exception.code, keepalive.EXIT_SETTING)
 
 
-class JobCommand(unittest.TestCase):
-    def test_the_job_is_a_low_priority_checker_run_on_one_node(self):
-        job_id, cmd = keepalive.job_command({}, now=0)
-        self.assertEqual(job_id, 'keepalive-19700101-0000')
-        pairs = {cmd[i]: cmd[i + 1] for i in range(len(cmd) - 1) if cmd[i].startswith('--')}
-        self.assertEqual(pairs['--node'], 'oci-free-micro')
-        self.assertEqual(pairs['--per-cell'], '1')
-        self.assertEqual(pairs['--kind'], 'verification')
-        self.assertIn('--priority=-10', cmd)
-        self.assertTrue(os.path.exists(os.path.join(REPO, pairs['--survivors'])), 'the survivors file exists')
-        self.assertNotIn('--proof', cmd)                      # a test: it counts toward nothing
-        self.assertTrue(all(pairs[k].strip() for k in ('--what', '--learn', '--series')))
-
-    def test_every_flag_it_uses_is_one_job_py_accepts(self):
-        with open(os.path.join(REPO, 'cluster', 'ops', 'job.py'), encoding='utf-8') as f:
-            source = f.read()
-        known = set(re.findall(r"add_argument\(\s*'(--[a-z-]+)'", source))
-        used = {re.sub(r'=.*', '', c) for c in keepalive.job_command({})[1] if c.startswith('--')}
-        self.assertEqual(used - known, set(), 'job.py no longer has these flags')
-
-
 class Main(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -164,51 +142,28 @@ class Main(unittest.TestCase):
         with open(self.state, encoding='utf-8') as f:
             return json.load(f)
 
-    def test_measure_and_plan_never_queue(self):
-        for mode in ('measure', 'plan'):
-            rc, out = self.run_main([1.0] * DAY, mode)
-            self.assertEqual(rc, 0, out)
-        self.assertEqual(self.job_calls, [])
-        self.assertEqual(self.saved()['last_decision']['action'], 'planned')
-
-    def test_run_without_submit_queues_nothing(self):
-        rc, out = self.run_main([1.0] * DAY, 'run')
+    def test_a_short_machine_is_reported_and_nothing_is_queued(self):
+        rc, out = self.run_main([1.0] * DAY, 'measure')
         self.assertEqual((rc, self.job_calls), (0, []))
-        self.assertIn('add --submit', out)
+        self.assertIn('takes no jobs', out)
+        self.assertEqual(self.saved()['last_measure']['verdict'], 'short')
 
-    def test_a_busy_machine_queues_nothing_even_with_submit(self):
-        rc, out = self.run_main([60.0] * DAY, 'run', '--submit')
+    def test_a_busy_machine_needs_nothing(self):
+        rc, out = self.run_main([60.0] * DAY, 'measure')
         self.assertEqual((rc, self.job_calls), (0, []))
-        self.assertIn('nothing queued', out)
-        self.assertEqual(self.saved()['last_decision']['why'], 'enough')
+        self.assertNotIn('takes no jobs', out)
+        self.assertEqual(self.saved()['last_measure']['verdict'], 'enough')
 
-    def test_too_little_data_queues_nothing_and_says_so(self):
-        rc, out = self.run_main([1.0] * 30, 'run', '--submit')
+    def test_too_little_data_decides_nothing_and_says_so(self):
+        rc, out = self.run_main([1.0] * 30, 'measure')
         self.assertEqual((rc, self.job_calls), (keepalive.EXIT_DATA, []))
-        self.assertIn('too little data', out)
+        self.assertIn('not enough to decide', out)
 
-    def test_an_idle_machine_queues_one_job_and_then_waits(self):
-        rc, _ = self.run_main([1.0] * DAY, 'run', '--submit')
-        self.assertEqual(rc, 0)
-        self.assertEqual(len(self.job_calls), 1)
-        cmd = self.job_calls[0]
-        self.assertIn('start', cmd)
-        self.assertIn('oci-free-micro', cmd)
-        job = self.saved()['last_submit']['job']
-        self.assertTrue(job.startswith('keepalive-'))
-        rc, out = self.run_main([1.0] * DAY, 'run', '--submit')           # inside the 6 hour gap
-        self.assertEqual((rc, len(self.job_calls)), (0, 1))
-        self.assertIn('waiting', out)
-        with mock.patch.dict(os.environ, {'KEEPALIVE_MIN_GAP_H': '0'}):    # gap over: another one
-            self.run_main([1.0] * DAY, 'run', '--submit')
-        self.assertEqual(len(self.job_calls), 2)
-
-    def test_a_failed_queue_call_is_reported_and_not_remembered(self):
-        rc, out = self.run_main([1.0] * DAY, 'run', '--submit', job_rc=1)
-        self.assertEqual(rc, keepalive.EXIT_QUEUE)
-        self.assertIn('nothing was queued', out)
-        self.assertNotIn('last_submit', self.saved())
-        self.assertEqual(self.saved()['last_decision']['action'], 'failed')
+    def test_the_modes_that_queued_a_job_are_gone(self):
+        for mode in (['plan'], ['run'], ['run', '--submit']):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                self.run_main([1.0] * DAY, *mode)
+        self.assertEqual(self.job_calls, [])
 
     def test_the_numbers_are_kept_for_looking_at_later(self):
         self.run_main([30.0] * DAY, 'measure', '--json')

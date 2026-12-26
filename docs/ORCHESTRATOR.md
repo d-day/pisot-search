@@ -179,43 +179,27 @@ Each cloud gets its own identity, and none of the laptop's keys.
 * **Nodes:** each node's own S3 key needs `s3:PutObject` on `parked/*` as well as on its status file, so it can park itself.\
   Without it, the watchdog still reads "finished" or "budget" from the feed.
 
-## Keep-alive for the free micro
+## Keep-alive check for the free micro
 
 Oracle may stop a free machine that stays idle for 7 days ([ORACLE.md](ORACLE.md#always-free)).\
-`cluster/orchestrator/keepalive.py` checks that the micro is not idle, and queues a small verification job only if it is.\
-It is off by default, and queues nothing without `--submit`.
+`cluster/orchestrator/keepalive.py` checks that the micro is not idle.\
+It only measures: the micro takes no jobs, so it queues nothing.
 
 ```
 python3 cluster/orchestrator/keepalive.py measure         # read-only: the numbers
-python3 cluster/orchestrator/keepalive.py plan            # what it would queue, if anything
-python3 cluster/orchestrator/keepalive.py run --submit    # queue it
 ```
 
 * **The rule:** it comes from `oracle.free_allowance.idle_rule` in `docs/fleet.json` (20%, 95th percentile, 7 days), which `docs/ORACLE.md` repeats.\
   A test fails if the two disagree.
 * **The load it asks for:** the 95th percentile reaches 20% only if more than 5% of the minutes are at or over 20%.\
   It asks for twice that over the last 24 hours, read from Oracle's CPU metric for the machine.
-* **What it queues:** a checker run on known survivors ([TEST_RUNS.md](TEST_RUNS.md)), through the normal jobs queue ([JOBS.md](JOBS.md)).\
-  It goes to one node at the lowest priority and counts toward nothing.\
-  `KEEPALIVE_PER_CELL` sets how long it runs, and `KEEPALIVE_MIN_GAP_H` spaces the jobs.
-* **Who queues jobs on the micro:** only the keep-alive.\
-  Drew will never queue a job there by hand, so every job the micro takes is a `keepalive-*` job pinned with `--node oci-free-micro`.\
-  `pisot-node` stays enabled on it, because that service is what takes jobs; it is held, so it does no search work.
+* **No jobs on the micro:** `docs/fleet.json` marks it `takes_jobs: false`.\
+  `job.py start` refuses `--node oci-free-micro`, and the keep-alive check queues nothing.\
+  If the load falls short, the fix is something the orchestrator itself does, not a job.
 * **Not measured yet:** an earlier note said the orchestrator alone gave 60% of the minutes at or over 20%, but no data backed it.\
-  Turn on the [CPU minute log](#cpu-minute-log) first, and decide from a week of it.\
-  How long the checker takes on the micro is not measured.\
-  My estimate is about 40 seconds per survivor, and up to 14 survivors with `KEEPALIVE_PER_CELL=1`.
+  Turn on the [CPU minute log](#cpu-minute-log) first, and decide from a week of it.
 * **Too little data:** a machine younger than the window has too few minutes to judge, so it decides nothing and exits 5.\
   That is normal on the first day.
-* **Memory:** the micro has 1 GB, and the orchestrator and node agent already peaked at 724 MB.\
-  The checker's memory use there is unmeasured and could hurt the watchdog.\
-  The first run needs a proposal and a look at the numbers ([AGENTS.md](../AGENTS.md), testing on the dashboard).
-* **Before it can run on the micro** each of these needs your approval:
-  1. A policy that lets the orchestrator's group read metrics in the node compartment.
-  2. Access to the jobs queue for whoever runs it; the orchestrator's AWS user has none.
-  3. The micro taking jobs (`PISOT_JOBS` in its `node.env`), changed only while the node is drained.\
-     Whether a job-taking node would also pick up jobs that name no node is not checked; look at `job_loop.py` first.
-  4. A timer that runs `run --submit` now and then.
 
 ## Daily billed cost sync (optional)
 

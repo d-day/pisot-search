@@ -79,6 +79,11 @@ class Fleet(unittest.TestCase):
         err, _ = broken(go)
         self.assertTrue(any('free allowance' in e for e in err), err)
 
+    def test_the_orchestrator_host_takes_no_jobs(self):
+        self.assertIs(node(cf.load(), 'oci-free-micro').get('takes_jobs'), False)
+        err, _ = broken(lambda f: node(f, 'oci-free-micro').update(takes_jobs='no'))
+        self.assertTrue(any('takes_jobs' in e for e in err), err)
+
     def test_unproven_node_must_say_why(self):
         def go(f):
             node(f, 'oci-free-micro')['proven'] = False

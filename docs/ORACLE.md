@@ -64,8 +64,8 @@ Oracle gives a small machine at no cost, with conditions.
 * **Whether the micro is idle is not measured yet:** nothing recorded its CPU over days.\
   An earlier note here said the orchestrator kept `oci-free-micro` at or over 20% in about 60% of minutes; no data backed that, and the dashboard's CPU line looks low with short spikes.\
   The orchestrator's CPU minute log now records it, off until turned on ([ORCHESTRATOR.md](ORCHESTRATOR.md#cpu-minute-log)).\
-  `cluster/orchestrator/keepalive.py` can queue a small verification job if the numbers fall short ([ORCHESTRATOR.md](ORCHESTRATOR.md#keep-alive-for-the-free-micro)).\
-  Those keep-alive jobs are the only jobs the micro takes; nobody queues work there by hand.
+  `cluster/orchestrator/keepalive.py` reports whether the numbers fall short ([ORCHESTRATOR.md](ORCHESTRATOR.md#keep-alive-check-for-the-free-micro)).\
+  The micro takes no jobs.
 * **Trial:** the $300 trial credit lasts 30 days.
 
 ## Arm and the proof
