@@ -225,6 +225,7 @@ class Fixture(unittest.TestCase):
         for c in (self.classes if cells is None else cells):
             root_job(folder, T, CASE, L, MASK, c, A1S[0], A1S[-1], A1S)
         if shard:
+            put(os.path.join(os.path.dirname(folder), 'cell.json'), dict(undecided=[], crashed=[]))     # the sweep writes it when a cell is done
             put(os.path.join(top, 'sweep', 'shard.json'), dict(v=1, cells=[dict(t=T, case=CASE, L=L, level='root', mask=MASK,
                                                                                A1=A1S, sets=['c5,c7'])]))
         return top, folder
@@ -556,7 +557,7 @@ class Merge(Fixture):
         put(os.path.join(folder, 'table_t15.json'), {})
         flats, stats = claims.merge([('a', top)], os.path.join(self.tmp.name, 'flat'), [T])
         self.assertEqual(sorted(os.listdir(flats[T])), sorted(n for n in os.listdir(folder) if n.startswith('root_')))
-        self.assertEqual(stats['skipped'], 3)          # and the sweep's shard.json
+        self.assertEqual(stats['skipped'], 4)          # claims_t15, table_t15, the sweep's shard.json and the cell's cell.json
 
 
 class S3Sources(Fixture):
@@ -675,6 +676,217 @@ class Level2(Fixture):
         self.assertEqual(len(rep['check']['15']['accepted_level2']), 1)
 
 
+class ReviewFindings(Fixture):
+    """The gaps a fresh review of e05872b found: each of these said PASSED (or left an old PASSED behind) before the fix."""
+
+    def other_l_source(self, name='b'):
+        """A source without a shard whose result files are of a cell (L=3) that no window holds."""
+        top = os.path.join(self.tmp.name, name)
+        folder = os.path.join(top, 'sweep', 'cells', '001-other', 'root')
+        for c in self.classes:
+            root_job(folder, T, CASE, 3, MASK, c, 9, 12, A1S)
+        return top
+
+    # -- 1: results no claim covers
+    def test_result_files_outside_every_window_are_incomplete_never_passed(self):
+        a, _ = self.source('a')
+        rc, text = self.go(sources=[a, self.other_l_source()])
+        rep = get(os.path.join(self.out, 'claims_report.json'))
+        self.assertEqual((rc, rep['verdict']), (4, 'INCOMPLETE'), text)
+        self.assertIn('RESULTS WITHOUT A CLAIM t=15', text)
+        self.assertEqual(len(rep['per_t']['15']['outside_windows']), len(self.classes))
+
+    def test_allow_unclaimed_keeps_the_count_as_a_note(self):
+        a, _ = self.source('a')
+        rc, text = self.go('--allow-unclaimed', sources=[a, self.other_l_source()])
+        self.assertEqual(rc, 0, text)
+        self.assertIn('NOTE: RESULTS WITHOUT A CLAIM t=15', text)
+
+    def test_a_result_that_survives_in_another_class_is_not_outside_the_windows(self):
+        top, folder = self.source(cells=[])
+        for i, c in enumerate(self.classes):
+            root_job(folder, T, CASE, L, MASK, c, 9, 12, A1S if i == 0 else [9, 10])
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 0, text)
+        self.assertNotIn('RESULTS WITHOUT A CLAIM', text)
+
+    def level2_results_without_a_claim(self):
+        top, folder = self.source()
+        c = self.classes[0]
+        lo, hi = claims.certify2().a2_range(T, L, 12)
+        l2 = os.path.join(top, 'sweep', 'cells', '002-l2', 'l2')
+        name = 'l2_t15_A0_L2_m0_c%d%d_12' % c
+        put(os.path.join(l2, name + '.jsonl'), json.dumps(dict(type='leaf2', t=T, case=CASE, L=L, mask=MASK, cls=list(c), range=[12, 12],
+                                                               a2=[lo, hi])) + '\n')
+        put(os.path.join(l2, name + '.res.json'), dict(t=T, case=CASE, L=L, mask=MASK, cls=list(c), A1=12, groups=['c5', 'c7'], bmin=lo,
+                                                       bmax=hi, excluded=list(range(lo, hi + 1)), survivors=[], err=None, solves=1, records=1))
+        return top
+
+    def test_level2_asked_for_and_result_files_but_no_level2_claim_is_incomplete(self):
+        """A_1=12 is excluded at level 1 in every class, so no level-2 claim can come of its level-2 file."""
+        rc, text = self.go('--level2', sources=[self.level2_results_without_a_claim()])
+        rep = get(os.path.join(self.out, 'claims_report.json'))
+        self.assertEqual((rc, rep['verdict']), (4, 'INCOMPLETE'), text)
+        self.assertIn('LEVEL-2 RESULTS WITHOUT A CLAIM t=15', text)
+
+    def test_level2_result_files_without_the_flag_are_named(self):
+        rc, text = self.go(sources=[self.level2_results_without_a_claim()])
+        self.assertEqual(rc, 0, text)
+        self.assertIn('NOTE: LEVEL 2 NOT REQUESTED t=15', text)
+
+    # -- 2: old state
+    def test_a_failed_rerun_leaves_no_old_passed_report_behind(self):
+        a, _ = self.source('a')
+        rc, _text = self.go(sources=[a])
+        self.assertEqual(rc, 0)
+        self.assertIn('Verdict: PASSED', open(os.path.join(self.out, 'claims_report.txt')).read())
+        rc, text = run_main(self.out, '--t', '15', '--data', self.data, '--check', os.path.join(self.tmp.name, 'no-such-binary'),
+                            '--source', a)
+        self.assertEqual(rc, 3, text)
+        self.assertEqual(get(os.path.join(self.out, 'claims_report.json'))['verdict'], 'FAILED')
+        self.assertNotIn('PASSED', open(os.path.join(self.out, 'claims_report.txt')).read())
+        self.assertFalse(os.path.exists(os.path.join(self.out, 'claims')), 'the claim files of the earlier run are gone')
+
+    def test_the_old_reports_are_gone_before_the_run_starts(self):
+        """A run that is stopped (SIGTERM ends the process at once) must not leave the last run's PASSED beside it."""
+        a, _ = self.source('a')
+        self.assertEqual(self.go(sources=[a])[0], 0)
+        seen = []
+
+        def spy(args, out):
+            seen.append(sorted(os.listdir(out)))
+            return 75
+        with mock.patch.object(claims, 'run', spy):
+            self.go(sources=[a])
+        self.assertEqual(len(seen), 1)
+        self.assertFalse([n for n in seen[0] if n.startswith('claims')], seen)
+
+    def test_a_file_removed_from_s3_does_not_survive_in_the_local_copy(self):
+        bucket = os.path.join(self.tmp.name, 'bucket')
+        aws = os.path.join(self.tmp.name, 'bin', 'aws')
+        put(aws, AWS_STUB)
+        os.chmod(aws, 0o755)
+        os.environ['STUB_BUCKET'] = bucket
+        os.environ['PISOT_TEST_UPLOAD'] = 's3://bucket/queue/test-runs/claims-1/out'
+        top, _ = self.source('src1')
+        remote = os.path.join(bucket, 'queue', 'test-runs', 'stage-1', 'out')
+        shutil.copytree(top, remote)
+        args = [self.out, '--t', '15', '--data', self.data, '--check', self.cc, '--aws', aws, '--source', 'stage-1']
+        self.assertEqual(run_main(*args)[0], 0)
+        gone = [n for n in os.listdir(os.path.join(remote, 'sweep', 'cells', '001-t15-A0-L2-root-m0', 'root')) if '_c%d%d_' % self.classes[0] in n]
+        for n in gone:
+            os.remove(os.path.join(remote, 'sweep', 'cells', '001-t15-A0-L2-root-m0', 'root', n))
+        rc, text = run_main(*args)
+        self.assertEqual(rc, 4, text)
+        self.assertIn('NOT FINISHED', text)
+
+    # -- 3: what is counted is what is merged
+    def test_a_file_in_a_cell_folder_but_not_in_root_is_refused(self):
+        top, _ = self.source()
+        root_job(os.path.join(top, 'sweep', 'cells', '001-t15-A0-L2-root-m0'), T, CASE, L, MASK, self.classes[0], 13, 13, [13])
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('the per-file count does not look', text)
+
+    def test_a_file_in_a_subfolder_of_root_is_refused(self):
+        top, folder = self.source()
+        root_job(os.path.join(folder, 'old'), T, CASE, L, MASK, self.classes[0], 13, 13, [13])
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('the per-file count does not look', text)
+
+    def test_a_counted_file_the_merge_would_not_take_is_refused(self):
+        top, folder = self.source()
+        put(os.path.join(folder, 'root_t15_A0_L2_mask0.res.json'), dict(leaves=0))
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('the merge would not take', text)
+
+    @unittest.skipUnless(hasattr(os, 'symlink'), 'needs symbolic links')
+    def test_a_symlinked_cell_folder_is_refused(self):
+        top, _ = self.source()
+        real = os.path.join(self.tmp.name, 'elsewhere')
+        for c in self.classes:
+            root_job(os.path.join(real, 'root'), T, CASE, L, MASK, c, 20, 21, [20, 21])
+        os.symlink(real, os.path.join(top, 'sweep', 'cells', '002-linked'))
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('the merge would not take', text)
+
+    # -- 4: cells the sweep did not finish
+    def test_a_shard_cell_without_cell_json_is_incomplete(self):
+        top, folder = self.source()
+        os.remove(os.path.join(os.path.dirname(folder), 'cell.json'))
+        rc, text = self.go(sources=[top])
+        rep = get(os.path.join(self.out, 'claims_report.json'))
+        self.assertEqual((rc, rep['verdict']), (4, 'INCOMPLETE'), text)
+        self.assertIn('CELL NOT FINISHED', text)
+
+    def test_a_cell_with_undecided_jobs_is_incomplete(self):
+        top, folder = self.source()
+        put(os.path.join(os.path.dirname(folder), 'cell.json'), dict(undecided=[dict(job='x', why='retry error')], crashed=[]))
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 4, text)
+        self.assertIn('CELL WITH UNDECIDED JOBS', text)
+
+    def test_a_cell_with_crashed_jobs_fails(self):
+        top, folder = self.source()
+        put(os.path.join(os.path.dirname(folder), 'cell.json'), dict(undecided=[], crashed=['root_x']))
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('CELL WITH CRASHED JOBS', text)
+
+    def test_a_retry_file_with_an_error_attempt_is_incomplete_even_without_a_shard(self):
+        top, folder = self.source(shard=False)
+        c = self.classes[0]
+        fb = 'fb_t15_A0_L2_m0_c%d%d_12_w' % c
+        put(os.path.join(folder, fb + '.res.json'), dict(case=CASE, L=L, mask=MASK, cls=list(c), A1=12, won=None,
+                                                         log=[[['c5'], 'error: node limit']], sec=0.1))
+        rc, text = self.go('--shard', self.shard_of(top), sources=[top])
+        self.assertEqual(rc, 4, text)
+        self.assertIn('RETRY ERROR t=15', text)
+
+    def shard_of(self, top):
+        path = os.path.join(self.tmp.name, 'own.shard.json')
+        put(path, dict(v=1, cells=[dict(t=T, case=CASE, L=L, level='root', mask=MASK, A1=A1S, sets=['c5,c7'])]))
+        return path
+
+    # -- 5: first-wins and the copy that is left out
+    def test_first_wins_refuses_a_left_out_result_file_with_an_error(self):
+        a, _ = self.source('a')
+        b, fb = self.source('b')
+        name = 'root_t15_A0_L2_m0_c%d%d_9_12.res.json' % self.classes[0]
+        r = get(os.path.join(fb, name))
+        r['err'] = 'node limit exceeded'
+        put(os.path.join(fb, name), r)
+        rc, text = self.go('--first-wins', sources=[a, b])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('left out', text)
+        self.assertIn(name, text)
+
+    def test_the_verdict_line_says_how_many_files_first_wins_left_out(self):
+        a, _ = self.source('a')
+        b, fb = self.source('b')
+        name = 'root_t15_A0_L2_m0_c%d%d_9_12.res.json' % self.classes[0]
+        r = get(os.path.join(fb, name))
+        r['sec'] = 9.9
+        put(os.path.join(fb, name), r)
+        rc, text = self.go('--first-wins', sources=[a, b])
+        self.assertEqual(rc, 0, text)
+        self.assertIn('1 files left out by --first-wins (their certificates were not checked)', get(os.path.join(self.out, 'claims_report.json'))['verdict_line'])
+
+    # -- 6: .jsonl against .jsonl.gz
+    def test_a_jsonl_and_a_jsonl_gz_of_one_result_in_two_sources_are_refused(self):
+        a = os.path.join(self.tmp.name, 'za')
+        b = os.path.join(self.tmp.name, 'zb')
+        stem = 'root_t15_A0_L2_m0_c00_9_12'
+        put(os.path.join(a, stem + '.jsonl'), '{"x": 1}\n')
+        put(os.path.join(b, stem + '.jsonl.gz'), 'gz-b')
+        with self.assertRaises(claims.ClaimsError) as ex:
+            claims.merge([('a', a), ('b', b)], os.path.join(self.tmp.name, 'flat'), [T])
+        self.assertIn('two certificate files for one result', str(ex.exception))
+
+
 # ---------------------------------------------------------------- the real result files of stage 1a and stage 1b
 
 def fake_certificates(src, dst, skip_l2=False):
@@ -732,6 +944,9 @@ class RealStage1b(Fixture):
         else:
             self.assertEqual(rc, 3, text[-2000:])
             self.assertTrue(rep['totals']['uncovered'] and fewer, text[-2000:])
+        windows = get(os.path.join(self.out, 'claims', 'windows.json'))
+        self.assertTrue(all(k.startswith('t=15 ') for k in windows))
+        self.assertIn('claims built from %d result files' % rep['result_files'], text)
 
     @staticmethod
     def _a1(text):
@@ -740,9 +955,6 @@ class RealStage1b(Fixture):
             lo, _, hi = part.partition('..')
             out += list(range(int(lo), int(hi or lo) + 1))
         return out
-        windows = get(os.path.join(self.out, 'claims', 'windows.json'))
-        self.assertTrue(all(k.startswith('t=15 ') for k in windows))
-        self.assertIn('claims built from %d result files' % rep['result_files'], text)
 
 
 @unittest.skipUnless(POSIX and os.path.isdir(S1A), 'needs ~/s1a_small (result files of stage 1a)')

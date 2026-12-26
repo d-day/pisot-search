@@ -643,19 +643,35 @@ What it does, step by step (each prints `CLAIMS step NAME: ...`):
 - `pull`: each `--source` job's `out/sweep/cells` (result and certificate files only) and its `out/sweep/shard.json`, with `aws s3 sync`.\
   The files go to `claims_data/` next to `{out}`, never into `{out}`, so the certificates are not copied back to S3.\
   `--source ID:PATH` takes another folder of a job's output, for example `certsearch-fin-1:fin/results`.\
-  A local folder also works as a source (for tests).
+  A local folder also works as a source (for tests).\
+  Each run starts with an empty copy of an S3 source, so a file removed from S3 cannot stay behind.\
+  A run also starts by deleting the last run's `claims_report.json`, `claims_report.txt` and `{out}/claims/`, so a stopped or failed run never leaves an old `PASSED` beside it.
 - `inventory`: `sweep.certificate_inventory` on each source on its own, before anything is merged.\
-  Every result file must hold exactly the certificate lines it promises, and no certificate file may lack its result file; any problem in any source stops the run.\
-  A local source in a sweep's layout must also hold no result or certificate file outside its `cells/` folder, because the count does not look there and the merge would take such a file uncounted.
+  A root result file must hold exactly the certificate lines it promises.\
+  A retry (`fb_`) result file that won must have at least one, because it does not say how many.\
+  A level-2 result file counts certificates and splits together, so it cannot tell a missing certificate from one replaced by a split.\
+  No certificate file may lack its result file; any problem in any source stops the run.\
+  In a source in a sweep's layout, the files counted and the files the merge takes must be the same files.\
+  The count looks only at `cells/<cell>/root`, `l2` and `l2_set<k>`, and it follows a linked folder; the merge walks everything under the source and follows no link.\
+  So a result or certificate file in any other place, a counted file whose name the merge does not know, and a linked cell folder all stop the run.\
+  S3 files outside `sweep/cells` are never looked at.\
+  A source's own shard file (`out/sweep/shard.json`) also lists its cells: each cell of a `--t` asked for must have its `cell.json`, which the sweep writes when a cell is done.\
+  No `cell.json` or undecided jobs in it make the run INCOMPLETE, and crashed jobs make it FAILED.\
+  A shard file given with `--shard` belongs to no source, so its cells are not checked this way.
 - `merge`: one flat folder per t of links to every `root_`, `fb_` and `l2_` file.\
-  Two different files with one name stop the run; claims, tables and logs of the sources are not taken.\
+  Two different files with one name stop the run, and so do a `.jsonl` and a `.jsonl.gz` of one result in two sources; claims, tables and logs of the sources are not taken.\
   `--first-wins` changes that: the first `--source` that holds a result file (or its certificate file) owns it, every file of that name in a later source is left out, and the report says which.\
   Two runs of one cell give different certificates for the same result, as `certsearch-stage1a-1` and `certsearch-fin-1` do for 10 level-2 cells, so the order of the `--source` lines then decides which copy is checked.
-- `clean`: `clean_partial.py`, then every certificate file must end with a full line.
+- `clean`: `clean_partial.py`, then every plain `.jsonl` certificate file must end with a full line (a `.jsonl.gz` file is not opened here).
 - `inspect`: a result file with an `err` stops the run, and so does a result file whose certificate file is missing.\
-  Every mask of the windows must have results of every admissible class for every A_1; if not, it is `NOT FINISHED`.
+  Every mask of the windows must have results of every admissible class for every A_1; if not, it is `NOT FINISHED`.\
+  A root or retry result file that excludes an A_1 no window holds alive is `RESULTS WITHOUT A CLAIM`: no claim can cover that A_1.\
+  That makes the run INCOMPLETE; `--allow-unclaimed` turns it into a note.\
+  A retry file with an attempt that ended in an error is `RETRY ERROR`, also INCOMPLETE, because the sweep counts such a job as undecided.
 - `collect`: `collect.py` per t, and with `--level2` also `collect_l2.py`.\
-  The windows come from the root cells of the shard files (`--windows FILE` overrides them).
+  The windows come from the root cells of the shard files (`--windows FILE` overrides them).\
+  With `--level2`, level-2 result files of a t that yield no level-2 claim at all make the run INCOMPLETE (`LEVEL-2 RESULTS WITHOUT A CLAIM`).\
+  Without `--level2`, level-2 result files and shard cells are only named (`LEVEL 2 NOT REQUESTED`).
 - `check`: `rust/certcheck-fast` in mode `both` (built from this commit, or `--check BIN`), pinned to its sha256 at the start and hashed again before each call.\
   The rules are the sweep check's, with its per-group rule (certcheck's count for each group equals the certificate lines of the group's files), plus: as many claims checked as written, 0 uncovered, and no claim without certificate files.\
   `--engine python` runs `certify2.py` (the checker of record) instead, on a subset only (`--sample N`, `--only CASE[:L[:MASK]]`).
@@ -665,13 +681,30 @@ How the end reads:
 
 | Verdict | When | Exit status |
 |---|---|---|
-| PASSED | every claim checked and covered, no certificate failed, every mask finished | 0 |
-| INCOMPLETE | nothing wrong, but masks not finished, level-2 cells without the root results `collect_l2.py` needs, only a subset checked, or a `t` asked for with no claim checked | 4 |
-| FAILED | anything wrong, including an unexpected error | 3 |
+| PASSED | every claim checked, nothing left over | 0 |
+| INCOMPLETE | nothing wrong, but something not done | 4 |
+| FAILED | anything wrong | 3 |
 | stopped | `job.py stop` (SIGTERM) | 75 |
 
+PASSED means all of these:
+
+- every claim was checked and covered, and no certificate failed;
+- every mask of the windows is finished, and every cell of a source's own shard has its `cell.json` with no undecided job;
+- no result file excludes an A_1 outside the windows (unless `--allow-unclaimed`);
+- every `--t` asked for had at least one claim checked.
+
+INCOMPLETE means one of these:
+
+- masks or cells not finished;
+- level-2 cells without the root results `collect_l2.py` needs;
+- results without a claim, or level-2 results without any level-2 claim;
+- a retry with an error attempt;
+- only a subset checked, or a `t` asked for with no claim checked.
+
+FAILED covers anything wrong, including an unexpected error.
+
 The verdict line says how many claims were built from how many result files, and how many were checked and uncovered.\
-A run says PASSED only if every `--t` asked for had at least one claim checked.\
+When `--first-wins` left files out, the verdict line says how many; their certificates were not checked.\
 `--engine python` with `--sample 0`, or with an `--only` that matches no claim, checks nothing and is INCOMPLETE.\
 It never says a window is closed.
 
@@ -680,9 +713,12 @@ Named lines in the report, to look at whatever the verdict:
 - `WATCH`: t=14 A0 L=7 A_1=46, which stage 1a excluded with one certificate per class in 0.0 s; it appears only when `--t 14` is given.
 - `FIRST SOURCE WINS`: with `--first-wins`, files whose copy in a later source had other content and was left out.\
   Only the clashing names take the first source's copy; files of other names from later sources are still merged, so a claim can rest on files of both sources (the checker checks each claim against all certificates of its cell).
-  The first source's copy may exclude less than the one left out.
+  The first source's copy may exclude less than the one left out.\
+  The certificates of the files left out are not checked, and the verdict line says how many files that is.\
+  A left-out result file that records an `err` stops the run.
 - `WINDOWS FROM SHARDS ONLY`: the windows were built from the shard files of the listed sources.\
-  A source that is not listed does not show as `NOT FINISHED`: its A_1 are simply not in the windows, and the claims made stay true.\
+  A source that is not listed does not show as `NOT FINISHED`, and a listed source without a shard file adds no window either (an S3 source with `ID:PATH` has none).\
+  Its results then exclude A_1 outside the windows; those show as `RESULTS WITHOUT A CLAIM`, and the claims made stay true.\
   Give `--windows FILE`, the file the shards were cut from (for stage 1b, `full_windows.py 15 W.json 6`), to see an unlisted source's A_1 as not finished.
 - `THIN EXCLUSIONS`: root jobs with at most one certificate per excluded A_1.
 - `CLAIM WITHOUT CERTIFICATE FILE`: a claimed A_1 whose excluding result files wrote no certificate.\

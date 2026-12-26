@@ -4,7 +4,7 @@ against the certificates.  One program job on one node (docs/JOBS.md, "Program j
 
   python3 claims.py OUT --source ID[:PATH] [--source ...] --t T [--t T ...] [--level2]
                         [--engine rust|python] [--check BIN] [--check-sha256 HEX]
-                        [--first-wins] [--sample N] [--seed S] [--only CASE[:L[:MASK]]]
+                        [--first-wins] [--allow-unclaimed] [--sample N] [--seed S] [--only CASE[:L[:MASK]]]
                         [--shard FILE ...] [--windows FILE] [--data DIR] [--s3-base s3://BUCKET/queue/test-runs]
                         [--workers N] [--aws PATH] [--feed DIR]
 
@@ -17,10 +17,12 @@ that any branch is closed.  This program does the rest, in this order (each step
             never copied back to S3 with the job's output.  The shard file of each job (out/sweep/shard.json) comes too.
   inventory sweep.certificate_inventory over each source on its own, before anything is merged: every result file must
             have exactly the certificate lines it promises (root: "leaves", l2: "records", a won fb_: at least one, a lost
-            fb_: none), and no certificate file may lack its result file, and no such file may lie outside a sweep-layout
-            source's cells/ folder (the merge would take it uncounted).  Any problem in any source stops the run.  A
-            source in a sweep's layout (cells/<cell>/root|l2|l2_set<k>) is counted as it is; a flat source (for example
-            fin/results) is counted through a view of the files the merge takes.
+            fb_: none), and no certificate file may lack its result file.  In a sweep-layout source the files counted and
+            the files the merge takes must be the same files (a file elsewhere, a name the merge does not know, or a
+            linked folder stops the run).  Any problem in any source stops the run.  A source in a sweep's layout
+            (cells/<cell>/root|l2|l2_set<k>) is counted as it is; a flat source (for example fin/results) is counted
+            through a view of the files the merge takes.  A source's own shard file also lists its cells: each cell of a
+            t asked for needs its cell.json (none, or undecided jobs in it: INCOMPLETE; crashed jobs: FAILED).
   merge     one flat folder per t, DATA/flat/t<T>/, of symbolic links (hard links where links cannot be made; never
             copies) to every root_/fb_/l2_ result and certificate file of every source.  Two files of one name with
             different content stop the run, unless --first-wins: then the first source that holds a result file or its
@@ -30,7 +32,9 @@ that any branch is closed.  This program does the rest, in this order (each step
             then every certificate file must end with a full line.
   inspect   every result file read: one with an `err` stops the run; a result file that says it wrote certificates and
             has no certificate file stops the run; every (case, L, mask) of the windows must have result files of every
-            admissible class for every live A_1 (else the mask is NOT FINISHED and the run is INCOMPLETE).  Named lines for
+            admissible class for every live A_1 (else the mask is NOT FINISHED and the run is INCOMPLETE); a root or retry
+            result that excludes an A_1 no window holds alive is RESULTS WITHOUT A CLAIM (INCOMPLETE, or a note with
+            --allow-unclaimed); a retry attempt that ended in an error is RETRY ERROR (INCOMPLETE).  Named lines for
             what needs a closer look: the watch list (WATCH), exclusions with at most one certificate per excluded A_1.
   collect   collect.py (root claims, per t) on the flat folder with the windows (--windows, or built from the root cells of
             the shard files), and with --level2 collect_l2.py (level-2 claims).  Their claim files go into the flat folder
@@ -55,8 +59,8 @@ that any branch is closed.  This program does the rest, in this order (each step
 Nothing here says a window is closed.  The verdict line says only how many claims were built from how many result files, how
 many were checked and how many were uncovered.  Exit status: 0 PASSED (every claim checked and covered, every certificate
 passed, every mask of the windows finished), 3 FAILED (anything wrong), 4 INCOMPLETE (nothing wrong, but masks not finished
-or only a subset checked), 75 stopped on request (SIGTERM/SIGINT), 2 bad arguments.  Started again it does everything
-again (the S3 copy only fetches what is new)."""
+or only a subset checked), 75 stopped on request (SIGTERM/SIGINT), 2 bad arguments.  A run starts by deleting the last
+run's reports and claim files and by emptying each S3 copy, so started again it does everything again."""
 import argparse
 import glob
 import json
@@ -230,6 +234,9 @@ def pull(sources, data, base, aws):
         say('source %s: %s holds %d objects, %.2f GB; %.1f GB free in %s' % (s['name'], uri, objects or -1, size / 1e9, free / 1e9, data))
         if free < 1.2 * size:
             raise ClaimsError('not enough disk for %s: %.1f GB needed, %.1f GB free' % (uri, 1.2 * size / 1e9, free / 1e9))
+        shutil.rmtree(dest, ignore_errors=True)         # an earlier copy may hold files that are gone from S3 now
+        if os.path.lexists(dest):
+            raise ClaimsError('%s cannot be emptied' % dest)
         os.makedirs(dest, exist_ok=True)
         t0 = time.time()
         rc, text, _ = fin.run_logged([aws, 's3', 'sync', uri, dest, '--only-show-errors', '--no-progress', '--exclude', '*',
@@ -283,14 +290,24 @@ def source_inventory(source, folder, data):
     inv = sweep.certificate_inventory(top)
     if not inv['folders']:
         inv['problems'].append('source %s: no result or certificate file at all' % source['name'])
-    if cells and os.path.realpath(cells) != os.path.realpath(folder):
-        # the merge takes every file under folder, the count above looks at cells/ only: nothing may lie outside it
-        root = os.path.realpath(cells)
-        outside = [p for _n, p in source_files(folder)[0] if os.path.commonpath([os.path.realpath(p), root]) != root]
-        if outside:
-            inv['problems'].append('source %s: %d result or certificate files lie outside %s, where the per-file count does not look, '
-                                   'so the merge would take them uncounted (first: %s)' % (
-                                       source['name'], len(outside), cells, ', '.join(outside[:3])))
+    if cells:
+        # the files counted above and the files the merge takes must be the same files: the count looks at cells/<cell>/root,
+        # l2 and l2_set<k> only (and follows a linked folder), the merge walks everything under the source (and no linked folder)
+        counted = set()
+        for rel in inv['folders']:
+            d = os.path.realpath(os.path.join(top, 'sweep', rel))
+            counted.update(os.path.realpath(os.path.join(d, n)) for n in os.listdir(d)
+                           if n.endswith(sweep.RESULT_SUFFIX) or n.endswith(sweep.CERT_SUFFIXES))
+        merged = {os.path.realpath(p) for _n, p in source_files(folder)[0]}
+        uncounted, untaken = sorted(merged - counted), sorted(counted - merged)
+        if uncounted:
+            inv['problems'].append('source %s: %d result or certificate files lie outside the folders where the per-file count does not look '
+                                   '(cells/<cell>/root, l2 and l2_set<k>), so the merge would take them uncounted (first: %s)' % (
+                                       source['name'], len(uncounted), ', '.join(uncounted[:3])))
+        if untaken:
+            inv['problems'].append('source %s: %d result or certificate files are counted but the merge would not take them '
+                                   '(a name that is not root_/fb_/l2_t<T>_<case>_L<L>_m<mask>_..., or a linked folder) (first: %s)' % (
+                                       source['name'], len(untaken), ', '.join(untaken[:3])))
     return inv
 
 
@@ -349,6 +366,7 @@ def merge(folders, flat_root, ts, first_wins=False):
         raise ClaimsError('%s cannot be emptied' % flat_root)
     plan = {t: {} for t in ts}
     owner = {}
+    cert_of = {}            # (t, stem) -> (file name, source) of the certificate file, to see a .jsonl against a .jsonl.gz
     stats = dict(files=0, duplicates=0, other_t=0, skipped=0, overridden=[])
     for name, folder in folders:
         files, skipped = source_files(folder)
@@ -365,8 +383,14 @@ def merge(folders, flat_root, ts, first_wins=False):
                     if have and same_content(have[1], path):
                         stats['duplicates'] += 1
                     else:
-                        stats['overridden'].append(dict(file=fname, kept=who, left_out=name))
+                        stats['overridden'].append(dict(file=fname, kept=who, left_out=name, path=path))
                     continue
+            if fname.endswith(('.jsonl', '.jsonl.gz')):
+                key = (t, stem_of(fname))
+                other = cert_of.setdefault(key, (fname, name))
+                if other[0] != fname:
+                    raise ClaimsError('two certificate files for one result: %s (source %s) and %s (source %s); refused, nothing was checked' % (
+                        other[0], other[1], fname, name))
             if have:
                 if not same_content(have[1], path):
                     raise ClaimsError('two different files named %s: %s (source %s) and %s (source %s); refused, nothing was checked' % (
@@ -442,6 +466,43 @@ def level2_cells(shards, ts):
     return out
 
 
+def unfinished_cells(source, folder, shard, ts):
+    """(problems, incomplete) for the cells of a source's own shard file: each cell of a t asked for must have its cell.json
+    (the sweep writes it when the cell is done), with no crashed job; undecided jobs (node limit, retry error) leave the
+    cell not finished.  The search of a cell with no cell.json may not have run to the end."""
+    cells = cells_folder(source, folder)
+    if not shard or not cells:
+        return [], []
+    try:
+        _doc, shard_cells = sweep.load_shard(shard)
+    except sweep.ShardError as ex:
+        raise ClaimsError('the shard file %s is refused: %s' % (shard, ex))
+    problems, incomplete = [], []
+    for c in shard_cells:
+        if c['t'] not in ts:
+            continue
+        marker = os.path.join(cells, c['id'], 'cell.json')
+        if not os.path.isfile(marker):
+            incomplete.append('CELL NOT FINISHED source %s cell %s: it has no cell.json, so the search of it did not run to the end' % (
+                source['name'], c['id']))
+            continue
+        try:
+            doc = read_json(marker)
+        except (OSError, ValueError) as ex:
+            problems.append('source %s cell %s: its cell.json cannot be read (%r)' % (source['name'], c['id'], ex))
+            continue
+        if not isinstance(doc, dict):
+            problems.append('source %s cell %s: its cell.json is not a JSON object' % (source['name'], c['id']))
+            continue
+        if doc.get('crashed'):
+            problems.append('CELL WITH CRASHED JOBS source %s cell %s: %d jobs ended with an error, e.g. %s' % (
+                source['name'], c['id'], len(doc['crashed']), doc['crashed'][0]))
+        if doc.get('undecided'):
+            incomplete.append('CELL WITH UNDECIDED JOBS source %s cell %s: %d jobs decided nothing (node limit or retry error), e.g. %s' % (
+                source['name'], c['id'], len(doc['undecided']), json.dumps(doc['undecided'][0], sort_keys=True)[:160]))
+    return problems, incomplete
+
+
 # ---------------------------------------------------------------- inspect
 
 def load_results(folder):
@@ -475,6 +536,11 @@ def inspect(folder, results, windows, t):
     errs = [r['_name'] for r in results if r.get('err')]
     if errs:
         problems.append('%d result files record an error (err), e.g. %s: refused, as the brief asks (fail closed)' % (len(errs), ', '.join(errs[:3])))
+    retry_err = [r['_name'] for r in results if r['_kind'] == 'fb' and any(
+        isinstance(x, (list, tuple)) and len(x) > 1 and str(x[1]).startswith('error') for x in (r.get('log') or []))]
+    if retry_err:
+        incomplete.append('RETRY ERROR t=%d: %d retry files have an attempt that ended in an error, which the sweep counts as undecided '
+                          '(first: %s)' % (t, len(retry_err), ', '.join(retry_err[:3])))
     missing = [r['_name'] for r in results if certificates_promised(r) and not (
         os.path.exists(os.path.join(folder, r['_cert'])) or os.path.exists(os.path.join(folder, r['_cert'] + '.gz')))]
     if missing:
@@ -501,6 +567,18 @@ def inspect(folder, results, windows, t):
             if gaps:
                 incomplete.append('NOT FINISHED t=%d %s L=%d mask=%d: no root result for class(es) %s; collect.py keeps these A_1 alive' % (
                     t, case, L, mask, '; '.join('%s at A_1 %s' % kv for kv in sorted(gaps.items()))))
+    outside = []            # root and retry results that exclude an A_1 no window holds alive: no claim can cover that A_1
+    for r in results:
+        if r['_kind'] == 'root':
+            ex = [int(a) for a in r.get('excluded') or []]
+        elif r['_kind'] == 'fb' and r.get('won') is not None:
+            ex = [int(r['A1'])]
+        else:
+            continue
+        alive = set(windows.get('t=%d %s L=%d' % (t, r['case'], int(r['L'])), {}).get('alive', {}).get(str(int(r['mask'])), []))
+        gone = sorted(a for a in ex if a not in alive)
+        if gone:
+            outside.append(dict(file=r['_name'], case=r['case'], L=int(r['L']), mask=int(r['mask']), A1=rng_text(gone)))
     thin = []
     for r in results:
         if r['_kind'] == 'root' and r.get('excluded') and int(r.get('leaves') or 0) <= len(r['excluded']):
@@ -524,7 +602,8 @@ def inspect(folder, results, windows, t):
             t, w['case'], w['L'], w['A1'], w['why'], len(hits),
             '; '.join('%s excluded=%s leaves=%s sec=%s' % (h['file'], h['excluded'], h['leaves'], h['sec']) for h in hits[:8]) or
             'none in these results'))
-    return problems, incomplete, notes, dict(thin_exclusions=thin, watch=watch, errors=errs, missing_certificate_files=missing)
+    return problems, incomplete, notes, dict(thin_exclusions=thin, watch=watch, errors=errs, missing_certificate_files=missing,
+                                             outside_windows=outside)
 
 
 def level2_preflight(cells, results, t):
@@ -844,8 +923,11 @@ def run(a, out):
     feed.begin('inventory')
     report['inventory'] = {}
     bad = []
-    for s, f, _sh in got:
+    for s, f, sh in got:
         inv = source_inventory(s, f, data)
+        cell_problems, cell_incomplete = unfinished_cells(s, f, sh, a.t)
+        inv['problems'] += cell_problems
+        report['incomplete'] += cell_incomplete
         report['inventory'][s['name']] = dict(folders=len(inv['folders']), certificate_lines=sum(x['expected'] for x in inv['folders'].values()),
                                               problems=inv['problems'])
         bad += ['source %s: %s' % (s['name'], p) for p in inv['problems']]
@@ -859,6 +941,16 @@ def run(a, out):
     feed.begin('merge')
     flats, stats = merge([(s['name'], f) for s, f, _sh in got], os.path.join(data, 'flat'), a.t, first_wins=a.first_wins)
     report['merge'] = stats
+    for o in stats['overridden']:
+        if o['file'].endswith('.res.json'):
+            try:
+                left = read_json(o['path'])
+            except (OSError, ValueError) as ex:
+                report['problems'].append('FIRST SOURCE WINS left out %s of %s, and it cannot be read (%r)' % (o['file'], o['left_out'], ex))
+                continue
+            if isinstance(left, dict) and left.get('err'):
+                report['problems'].append('FIRST SOURCE WINS left out %s of %s, and that copy records an error (err: %s): refused, as for any result file' % (
+                    o['file'], o['left_out'], str(left['err'])[:120]))
     step_line('merge', True, '%d files linked into %s (%d found twice with the same content, %d of another t, %d other files not taken)' % (
         stats['files'], ', '.join(flats.values()), stats['duplicates'], stats['other_t'], stats['skipped']))
     if stats['overridden']:
@@ -901,6 +993,20 @@ def run(a, out):
         problems, incomplete, notes, extra = inspect(d, results[t], windows, t)
         if a.level2:
             incomplete += level2_preflight(l2cells, results[t], t)
+        if extra['outside_windows']:
+            line = ('RESULTS WITHOUT A CLAIM t=%d: %d result files exclude A_1 values that no window holds alive, so no claim covers them '
+                    '(first: %s); the check says nothing about those A_1 (the full list is outside_windows of t=%d in claims_report.json)' % (
+                        t, len(extra['outside_windows']), '; '.join('%(file)s A_1 %(A1)s' % o for o in extra['outside_windows'][:3]), t))
+            if a.allow_unclaimed:
+                notes.append(line + '; accepted with --allow-unclaimed')
+            else:
+                incomplete.append(line + '. Give the windows of those results with --windows FILE, or --allow-unclaimed to leave them out of the verdict')
+        if not a.level2:
+            n_l2 = sum(1 for r in results[t] if r['_kind'] == 'l2')
+            n_cells = len([c for c in level2_cells(shards, [t])])
+            if n_l2 or n_cells:
+                notes.append('LEVEL 2 NOT REQUESTED t=%d: %d level-2 result files and %d level-2 shard cells are in the sources; without --level2 '
+                             'no level-2 claim is built or checked' % (t, n_l2, n_cells))
         report['problems'] += problems
         report['incomplete'] += incomplete
         report['notes'] += notes
@@ -929,6 +1035,10 @@ def run(a, out):
         if a.level2:
             path2, cl2, table2, _t2 = run_collect_l2(d, t)
             pt['level2_claims'] = len(cl2)
+            n_l2 = sum(1 for r in results[t] if r['_kind'] == 'l2' and r.get('excluded'))
+            if n_l2 and not cl2:
+                report['incomplete'].append('LEVEL-2 RESULTS WITHOUT A CLAIM t=%d: %d level-2 result files exclude A_2 values, and no level-2 claim '
+                                            'was built from them (their A_1 may be excluded at level 1, or have no root results)' % (t, n_l2))
             pt['table_l2'] = table2
             claims[t] += cl2
             shutil.copyfile(path2, os.path.join(out, 'claims', os.path.basename(path2)))
@@ -1001,6 +1111,9 @@ def finish(a, out, report, feed, pin, check_bin, windows_path):
     line = ('claims built from %d result files: %d; %d claims checked, %d uncovered; %d certificates checked, %d failed (engine %s)' % (
         report.get('result_files', 0), report.get('claims_written', 0), tot['claims'], tot['uncovered'], tot['certificates'],
         tot['failed'], a.engine))
+    left_out = len((report.get('merge') or {}).get('overridden') or [])
+    if left_out:
+        line += '; %d files left out by --first-wins (their certificates were not checked)' % left_out
     report['verdict_line'] = line
     write_json(os.path.join(out, 'claims_report.json'), report)
     write_text(os.path.join(out, 'claims_report.txt'), text_report(report))
@@ -1061,6 +1174,8 @@ def main(argv=None):
     ap.add_argument('--level2', action='store_true', help='also level-2 claims (collect_l2.py)')
     ap.add_argument('--first-wins', action='store_true', help='when two sources hold a file of one name with different content, use the '
                     'first source\'s copy (and leave the other out), and say so in the report; without this the run is refused')
+    ap.add_argument('--allow-unclaimed', action='store_true', help='result files that exclude A_1 values no window holds alive (so no claim '
+                    'covers them) are a note, not INCOMPLETE')
     ap.add_argument('--engine', default='rust', choices=('rust', 'python'))
     ap.add_argument('--check', help='the %s binary (default: built from this checkout)' % CHECK_CRATE)
     ap.add_argument('--check-sha256', help='refuse a checker binary with another sha256')
@@ -1084,6 +1199,10 @@ def main(argv=None):
     a.t = sorted(set(a.t))
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
+    for stale in ('claims_report.json', 'claims_report.txt'):         # a run that stops or dies must not leave the last run's verdict
+        if os.path.lexists(os.path.join(out, stale)):
+            os.remove(os.path.join(out, stale))
+    shutil.rmtree(os.path.join(out, 'claims'), ignore_errors=True)
     old = {}
     if os.name == 'posix' and threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGTERM, signal.SIGINT):
@@ -1098,6 +1217,7 @@ def main(argv=None):
         say('PROBLEM: %s' % ex)
         say('CLAIMS FAILED: %s' % ex)
         write_json(os.path.join(out, 'claims_report.json'), dict(status='computed, unreviewed', verdict='FAILED', problems=[str(ex)]))
+        write_text(os.path.join(out, 'claims_report.txt'), '# Claims check (computed, unreviewed)\n\nVerdict: FAILED\n%s\n' % ex)
         if FEED[0]:
             FEED[0].finish('FAILED', claims=str(ex))
         return EXIT_FAILED
