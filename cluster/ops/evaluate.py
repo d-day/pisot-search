@@ -29,6 +29,12 @@ REFERENCE = os.path.join(REPO, 'analysis', 'reference_cells.json')
 SECONDS_MAX = 2500      # ledger seconds of a single reference cell
 PAIR_MAX = 15000        # ledger seconds of the first cell of a pair (see pick)
 T_RANGE, L_RANGE = (11, 13), (5, 8)     # fixed, so a later row in the ledger does not change the set
+# Named cell presets for targeted cuts (B1 cuts do not touch the default t=11 A0/A1/B0 reference set).
+PROFILES = {
+    'default': None,  # load analysis/reference_cells.json
+    'b1': ('B10.1.4', 'B10.1.5', 'B10.1.6', 'B10.1.7'),
+    'b1-heavy': ('B11.1.4', 'B11.1.5', 'B12.1.4'),
+}
 
 
 def key_of(cell):
@@ -194,12 +200,31 @@ def format_report(job_id, ref_cells, found, verdict, cost_by_kind, state=None):
     return '\n'.join(lines)
 
 
+def resolve_cells(profile, cells_arg, reference_path):
+    """Cell list for `run`: explicit --cells, else named --profile, else reference_cells.json."""
+    if cells_arg:
+        out = [c.strip() for group in cells_arg for part in group for c in part.split(',') if c.strip()]
+        for c in out:
+            key_of(c)
+        return out
+    preset = PROFILES.get(profile or 'default')
+    if preset is not None:
+        return list(preset)
+    return [c['cell'] for c in load_reference(reference_path)]
+
+
 def cmd_run(a):
     import job as jobcmd
-    cells = [c['cell'] for c in load_reference(a.reference)]
+    cells = resolve_cells(a.profile, a.cells, a.reference)
     argv = ['start', a.id, '--cells', ','.join(cells), '--kind', 'verification', '--by', a.by or 'evaluate',
             '--priority', str(a.priority), '--what', a.what, '--learn', a.learn, '--series', a.series]
     argv += ['--searcher', a.searcher]
+    if a.verifier:
+        argv += ['--verifier', a.verifier]
+    if a.alone:
+        argv += ['--alone']
+    if a.budget is not None:
+        argv += ['--budget', str(a.budget)]
     for kv in a.enum_q or []:
         argv += ['--enum-q', kv]
     if a.wake:
@@ -207,6 +232,14 @@ def cmd_run(a):
     if a.jobs:
         argv = ['--jobs', a.jobs] + argv
     return jobcmd.main(argv)
+
+
+def cmd_wait(a):
+    import job as jobcmd
+    argv = (['--jobs', a.jobs] if a.jobs else []) + ['wait', a.id, '--poll', f'{a.poll:g}']
+    rc = jobcmd.main(argv)
+    rep_rc = cmd_report(a)
+    return rep_rc if rep_rc != 0 else rc
 
 
 def cmd_report(a):
@@ -220,7 +253,8 @@ def cmd_report(a):
         sys.exit(f'error: no job {a.id}, or it cannot be read')
     if job['proof']:
         sys.exit(f'error: {a.id} is a proof job; evaluations are test jobs')
-    ref_cells = load_reference(a.reference)
+    job_cells = job.get('cells') or []
+    ref_cells = [{'cell': c} for c in job_cells] if job_cells else load_reference(a.reference)
     keys = [key_of(c['cell']) for c in ref_cells]
     queue_uri = J.queue_of(store.uri, job)
     if not queue_uri:
@@ -245,9 +279,16 @@ def main(argv=None):
     ap.add_argument('--jobs', help='address of the job list, s3://<bucket>/queue/jobs')
     ap.add_argument('--reference', default=REFERENCE)
     sub = ap.add_subparsers(dest='cmd', required=True)
-    p = sub.add_parser('run', help='add a test job for the reference cells')
+    p = sub.add_parser('run', help='add a test job for the reference cells (or a named profile / --cells)')
     p.add_argument('id')
     p.add_argument('--searcher', required=True, help='enum_q.c of this commit (every node must run the same code)')
+    p.add_argument('--verifier', help='pisot_solver.py of this commit')
+    p.add_argument('--profile', choices=sorted(PROFILES), default='default',
+                   help='named cell set: default (reference_cells.json), b1 (B10.1.4..7), or b1-heavy (B11.1.4..5, B12.1.4)')
+    p.add_argument('--cells', nargs='+', action='append', metavar='CELL',
+                   help='explicit cells instead of --profile, e.g. B11.1.5,B12.1.4')
+    p.add_argument('--alone', action='store_true', help='run all cells on one node for same-machine timing')
+    p.add_argument('--budget', type=float, metavar='USD', help='per-node spending cap for this evaluation')
     p.add_argument('--enum-q', action='append', metavar='ENUM_Q_NAME=VALUE')
     p.add_argument('--what', required=True)
     p.add_argument('--learn', required=True)
@@ -257,6 +298,10 @@ def main(argv=None):
     p.add_argument('--wake', type=int, metavar='N', help='then start up to N nodes (docs/JOBS.md)')
     p.add_argument('--yes', action='store_true')
     p.add_argument('--dry-run', action='store_true')
+    p = sub.add_parser('wait', help='wait for an evaluation job to finish, then print its report')
+    p.add_argument('id')
+    p.add_argument('--poll', type=float, default=15, metavar='SEC', help='how often to look (default 15)')
+    p.add_argument('--ledger', help='address of the cost ledger, s3://<bucket>/cost')
     p = sub.add_parser('report', help='answers, search size and cost of a finished evaluation')
     p.add_argument('id')
     p.add_argument('--ledger', help='address of the cost ledger, s3://<bucket>/cost')
@@ -267,6 +312,8 @@ def main(argv=None):
         print(json.dumps({'about': 'Reference cells for evaluate.py: ridge cells of t>=11, L 5..8, '
                                    f'each at most {SECONDS_MAX} s in the ledger.', 'cells': cells}, indent=1))
         return 0
+    if a.cmd == 'wait':
+        return cmd_wait(a)
     return cmd_run(a) if a.cmd == 'run' else cmd_report(a)
 
 

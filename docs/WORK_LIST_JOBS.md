@@ -30,7 +30,8 @@ python3 cluster/ops/job.py start sweep-1 --code <commit id> --workdir rust/certs
     --what ... --learn ... --series ...
 ```
 
-* **`--items items.jsonl`** is a file in the commit named by `--code`, found from `--workdir`.\
+* **`--items items.jsonl`** is a file in the commit named by `--code`, found from `--workdir`: with `--workdir rust/certsearch` it is `rust/certsearch/items.jsonl`.\
+  `job.py start` looks for it, and for the program, in the commit when this clone has the commit, and refuses a name that is not there.\
   Each line is one item: `{"id": "case-0007", "payload": {...}}`.\
   The first version takes at most 2000 items, each payload at most 4096 bytes.
 * **`{item}`** becomes the path of a file holding that item's payload.\
@@ -41,6 +42,9 @@ python3 cluster/ops/job.py start sweep-1 --code <commit id> --workdir rust/certs
   It is stored as `lease_s`, 600 to 3600 seconds.\
   The least is 10 minutes, because some waits do not renew the lease.\
   A stop waits up to 3 minutes for the program, and a copy of the log takes up to 2.
+* **`--item-concurrency N`** (1 to 64, default 1) lets one node claim and run `N` items at once, useful for single-threaded scripts.\
+  `{workers}` and `PISOT_WORKERS` are divided as `max(1, cores // N)` per item.\
+  Keep the fleet-wide completion rate under ~0.5 items/s so the shared DynamoDB table stays within its 25 write units/s budget (~34 write units per item).
 * **Without `--items`,** a program job works as it does today, on one node.
 
 ## What changes in the job
@@ -129,6 +133,7 @@ In short: access denied ends the node's work and is never retried, and a short o
 | items, leases, results | table `pisot-pieces`, under `wl.<job id>` |
 | program output | `queue/test-runs/<id>/out/<node>/<item>/<attempt>/` in S3 |
 | summary of a node's end | `queue/test-runs/<id>/out/<node>/work_list_summary.json` |
+| canonical winning results | `queue/test-runs/<id>/out/<node>/winning_results.jsonl` |
 | log and start record | `queue/test-runs/<id>/<node>.program.log` and `<node>.program.json` |
 
 * **Program output** uses the copy that program jobs already have: every 5 minutes and once at the end.\
@@ -148,9 +153,9 @@ In short: access denied ends the node's work and is never retried, and a short o
 
 ## What you see
 
-* **`job.py list` and `show`:** the job as any program job.\
-  They do not yet show items open, held and done; the counts are in `work_list_summary.json` when a node ends.
-* **The dashboard** shows the job as a test run with an empty grid, as for any program job (`docs/JOBS.md`).
+* **`job.py wait` and the dashboard:** `work_list_runner.py` writes `stages.json` with fleet-wide `done` and `total` item counts, skipped count, active item, elapsed time, and ETA.\
+  The dashboard shows those counts in the program-run box, and `job.py wait` prints `done/total` progress as items finish.
+* **`job.py results`:** copies each node's output folder, including `work_list_summary.json` and `winning_results.jsonl` (the canonical winning attempt per item read from the table when the list settles).
 * **Cost:** time is labelled `test:<id>` in the cost ledger.
 
 ## Checks before the first real use
@@ -167,8 +172,6 @@ In short: access denied ends the node's work and is never retried, and a short o
 ## What is not built
 
 * **Big results in S3,** until the AWS decision is taken up again.
-* **Several items at once on one node.**\
-  The first version runs one item at a time per node, with the program using all cores (`{workers}`).
 * **Counts of open, held and done items in `job.py list`.**
 * **Making jobs the only way to run work** (removing `PISOT_MODE`, the test settings file, `PISOT_HOLD`, and turning `test.sh` into a front for `job.py`).\
   The steps are in `docs/JOBS.md`, "What is left before jobs are the only way".\

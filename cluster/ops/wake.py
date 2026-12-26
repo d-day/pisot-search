@@ -273,3 +273,73 @@ def _list_clusters(ops):
         return sorted(f[:-4] for f in os.listdir(d) if f.endswith('.env'))
     except OSError:
         return []
+
+
+def _fleet_one(name, reports, ops, read):
+    """Read-only live snapshot of one configured cluster (including local and non-WAKE=auto nodes)."""
+    rc, text = ops(name, 'printf "%s\\n" "$PROVIDER" "${WAKE:-}" "${PISOT_NODE_NAME:-$CLUSTER}" '
+                         '"${PISOT_STATUS_S3_URI:-}" "${PISOT_BUDGET_USD:-0}" "${PISOT_HOURLY_USD:-0}" '
+                         '"${PISOT_WORKERS:-}"; '
+                         'node_state 2>/dev/null || echo ""')
+    if rc:
+        return None
+    lines = (text.splitlines() + [''] * 8)[:8]
+    provider, wake_flag, node, status, budget, hourly, workers, state = lines
+    num = lambda x: float(x) if x.replace('.', '', 1).isdigit() else 0.0
+    rep = reports.get(node) if reports else None
+    feed = None
+    if status and provider != 'local':
+        kind, raw = read(status)
+        if kind == 'ok':
+            try:
+                feed = W.parse_json(raw)
+            except ValueError:
+                pass
+    spent = float((feed or {}).get('cum_usd', (feed or {}).get('est_usd', 0)) or 0)
+    b = num(budget)
+    return {
+        'cluster': name,
+        'node': node or name,
+        'provider': provider or 'unknown',
+        'state': state or ('local' if provider == 'local' else 'unknown'),
+        'workers': int(workers) if workers.isdigit() else None,
+        'hourly_usd': num(hourly),
+        'budget_usd': b,
+        'spent_usd': round(spent, 2),
+        'remaining_usd': round(max(0.0, b - spent), 2) if b > 0 else None,
+        'wake': wake_flag or 'off',
+        'job': (rep or {}).get('job'),
+        'disk_free_gb': (rep or {}).get('disk_free_gb'),
+        'disk_total_gb': (rep or {}).get('disk_total_gb'),
+    }
+
+
+def fleet_snapshot(reports=None, ops=W.ops, read=W.s3_read, names=None):
+    """Live read-only summary of every configured cluster, for proposal preparation."""
+    names = _list_clusters(ops) if names is None else list(names)
+    if not names:
+        return []
+    reports = reports or {}
+    if len(names) == 1:
+        one = _fleet_one(names[0], reports, ops, read)
+        return [] if one is None else [one]
+    with ThreadPoolExecutor(max_workers=min(8, len(names))) as pool:
+        rows = [r for r in pool.map(lambda n: _fleet_one(n, reports, ops, read), names) if r is not None]
+    return sorted(rows, key=lambda r: (r['hourly_usd'], r['cluster']))
+
+
+def format_fleet(rows):
+    if not rows:
+        return 'no configured clusters found under cluster/ops/clusters/*.env'
+    out = ['node             prov   state     cores  $/hr   budget rem     disk free   wake   job']
+    for r in rows:
+        cores = str(r['workers']) if r['workers'] is not None else '-'
+        rate = f"${r['hourly_usd']:.2f}" if r['hourly_usd'] else '$0.00'
+        rem = f"${r['remaining_usd']:.2f}/{r['budget_usd']:.0f}" if r['remaining_usd'] is not None else '-'
+        disk = (f"{r['disk_free_gb']:g}/{r['disk_total_gb']:g}G"
+                if r['disk_free_gb'] is not None and r['disk_total_gb'] is not None else '-')
+        out.append(
+            f"{r['node']:<16} {r['provider']:<6} {r['state']:<9} {cores:<6} {rate:<6} "
+            f"{rem:<14} {disk:<11} {r['wake']:<6} {r['job'] or '-'}"
+        )
+    return '\n'.join(out)

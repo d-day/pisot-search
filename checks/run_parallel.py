@@ -93,14 +93,15 @@ def build_commands(args):
                 continue
             argv = shlex.split(line)
             cmds.append((line, argv))
-    if args.priority and len(cmds) > 1 and args.discover_dir and args.scripts:
-        # Interleave discovered and script suites by priority so slowest ones start first.
+    if args.priority and len(cmds) > 1:
+        # Schedule slowest suites/shards first so parallel workers finish together.
         def _key(item):
-            base = os.path.basename(item[0])
+            label = item[0]
+            base = os.path.basename(label)
             for i, p in enumerate(args.priority):
-                if base == p or base == f'test_{p}.py':
-                    return (i, item[0])
-            return (len(args.priority), item[0])
+                if base == p or base == f'test_{p}.py' or p in label:
+                    return (i, label)
+            return (len(args.priority), label)
         cmds.sort(key=_key)
     if args.shard:
         k, n = _parse_shard(args.shard)

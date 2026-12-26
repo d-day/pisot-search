@@ -58,6 +58,30 @@
   @media(prefers-reduced-motion:reduce){ .feed-pills .pill:not(.billed){ transition: none; } }
   .feed-pills .pill .dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border: 2px solid var(--card); box-sizing: content-box; }
   .feed-pills .pill .dot.live { box-shadow: none; }
+  .fable-fuel { font:600 0.72rem ui-monospace,Menlo,Consolas,monospace; padding:2px 8px; border:1px solid var(--border); border-radius:999px; color:var(--muted); white-space:nowrap; }
+  .fable-fuel i { display:inline-block; width:38px; height:5px; margin:0 5px 1px; border-radius:3px; background:var(--border); vertical-align:middle; overflow:hidden; }
+  .fable-fuel i b { display:block; height:100%; background:var(--green); }
+  .fable-fuel.paced { color:var(--amber); border-color:var(--amber); } .fable-fuel.paced i b { background:var(--amber); }
+  .fable-fuel.stopped, .fable-fuel.stale { color:var(--red); border-color:var(--red); } .fable-fuel.stopped i b { background:var(--red); }
+  .fable-dossier { margin-top:10px; border:1px solid #3b2f63; border-left:3px solid #8b5cf6; border-radius:10px; padding:12px 16px; background:linear-gradient(180deg,#171233 0%,#121a2f 100%); }
+  .fable-dossier .fd-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .fable-dossier .fd-tag { color:#c4b5fd; font-weight:700; font-size:0.92rem; font-family:ui-sans-serif,system-ui,sans-serif; }
+  .fable-dossier .fd-chip { font:600 0.66rem ui-sans-serif,system-ui,sans-serif; letter-spacing:.03em; padding:1px 8px; border-radius:999px; border:1px solid #4a3d7d; color:#b4a7e8; background:#1b1540; }
+  .fable-dossier .fd-chip.fd-stale { color:var(--amber); border-color:var(--amber); background:transparent; }
+  .fable-dossier .fd-text { color:#e6edf7; margin:9px 0 12px; max-width:70ch; font-family:ui-sans-serif,system-ui,sans-serif; font-size:14.5px; line-height:1.65; }
+  .fable-dossier .fd-text p { margin:0 0 8px; } .fable-dossier .fd-text p:last-child { margin:0; }
+  .fable-dossier .fd-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; }
+  .fable-dossier .fd-tile { background:#0e1427; border:1px solid var(--border); border-radius:8px; padding:7px 10px; min-width:0; }
+  .fable-dossier .fd-k { font:600 0.66rem ui-sans-serif,system-ui,sans-serif; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+  .fable-dossier .fd-v { font:700 1.15rem ui-sans-serif,system-ui,sans-serif; color:var(--text); margin-top:1px; font-variant-numeric:tabular-nums; }
+  .fable-dossier .fd-sub { font:0.72rem/1.35 ui-sans-serif,system-ui,sans-serif; color:#93a4c7; margin-top:2px; }
+  .fable-dossier .fd-tile.warn { border-color:var(--amber); } .fable-dossier .fd-tile.warn .fd-v { color:var(--amber); }
+  .fable-dossier .fd-tile.good .fd-v { color:var(--green); }
+  .fable-dossier .fd-foot { margin-top:8px; font:0.7rem ui-sans-serif,system-ui,sans-serif; color:var(--muted); }
+  .fable-spot { margin-top:8px; border:1px solid #3b2f63; border-radius:10px; padding:9px 14px; background:#120f26; font-size:12.5px; }
+  .fable-spot h3 { margin:0 0 4px; font-size:0.82rem; color:#c4b5fd; }
+  .fable-spot .sp { padding:5px 0; border-top:1px solid #241d46; }
+  .fable-spot .sp-k { color:#fbbf24; font-weight:700; }
   .feed-pills .pill.billed { color: var(--muted); border-color: var(--border); }
   .feed-pills .pill.billed.live { color: var(--green); border-color: var(--green); }
   .feed-pills .pill.billed.stale { color: var(--amber); border-color: var(--amber); }
@@ -435,6 +459,7 @@
   .heat-head{align-items:flex-start;flex-wrap:nowrap}
   .heat-titles{min-width:0}
   .heat-head > a.heat-hint{flex:none;font-family:inherit;font-size:12px;color:#8d9cbd;text-decoration:none;white-space:nowrap;background:#16223d;border:1px solid #2a3a66;border-radius:999px;padding:4px 12px}
+  .heat-head > .fable-fuel{margin-left:auto;align-self:center;flex:none}
   .heat-head > a.heat-hint:hover{color:#e7edf9;border-color:#38bdf8}
   .heat-head > a.heat-hint:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
   .heat-legend{border-top:1px solid #1f2b4d;padding-top:9px;margin-bottom:10px;row-gap:6px}
@@ -579,6 +604,8 @@
       <div class="heat-titles">
         <h2 title="Certified caps: excluded cells need no enumeration. t = half-degree · d = 2t+3 · caps_mode=certified. Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">Coverage heatmap — where the proof stands</h2>
       </div>
+      <!-- Fable observatory fuel gauge: this week's API spend against its cap (status_fable.json). Hidden until the file exists. -->
+      <span id="fableFuel" class="fable-fuel hidden" role="status"></span>
       <a class="heat-hint" href="exclusion_library.html" title="Open the exclusion explorer: every exclusion, work in progress and tree cut">Exclusion explorer ↗</a>
     </div>
     <!-- Legend: one aligned row per kind of label. Cell state is what a cell looks like (a test run's dashed cell and the
@@ -624,6 +651,9 @@
     </div>
     <div class="event-key" id="heatEventKey" aria-label="Action emoji key and event counts"></div>
     <div class="cell-detail" id="heatDetail" aria-live="polite"></div>
+    <!-- Fable's plain-English note on the selected cell (status_fable_dossiers.json). Hidden until there is one. -->
+    <div class="cell-detail fable-dossier hidden" id="fableDossier" aria-live="polite"></div>
+    <div class="fable-spot hidden" id="fableSpotlight"></div>
   </section>
   <div id="heatTooltip"></div>
 
@@ -1532,6 +1562,100 @@ function renderBilledPill(summary, billed) {
   dot.className = st.dot;
   pill.title = st.title;
   sr.textContent = st.text;
+}
+
+// ---- Fable observatory (cluster/orchestrator/fable_observatory.py, docs/FABLE_OBSERVATORY.md) -------------------------
+// Two public files, both optional: status_fable.json (this week's spend, optional spotlight items) and
+// status_fable_dossiers.json (one note per cell). The notes are written by a model and unreviewed: they are shown
+// apart from the counted facts and never say what is certified (the grid does that).
+const FABLE_STATUS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_fable.json');
+const FABLE_DOSSIERS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_fable_dossiers.json');
+const FABLE_STALE_MS = 6 * 3600 * 1000;
+let fableStatus = null, fableDossiers = null;
+function setFableData(status, dossiers) { fableStatus = status || null; fableDossiers = dossiers || null; renderFable(); }
+function fableFuelState(st, nowMs) {
+  const w = st && st.week;
+  if (!w || typeof w.spent_usd !== 'number' || !(w.cap_usd > 0)) return null;
+  const ageMs = nowMs - (st.updated_ts || 0) * 1000;
+  const stale = ageMs > FABLE_STALE_MS;
+  const pct = Math.min(100, Math.max(0, 100 * w.spent_usd / w.cap_usd));
+  const cls = stale ? 'stale' : (w.state === 'stopped' ? 'stopped' : w.state === 'paced' ? 'paced' : '');
+  const title = `Fable API spend, week of ${w.week_start}: $${w.spent_usd.toFixed(2)} of $${w.cap_usd} cap, ${w.calls} calls. ` +
+    `Hard stop $${w.hard_stop_usd}; the pace allows $${w.pace_usd_today} so far. ` +
+    (w.state === 'paced' ? 'Waiting for the pace to catch up. ' : '') + (w.state === 'stopped' ? 'Stopped at the hard stop. ' : '') +
+    (stale ? `Last published ${fmtDur(ageMs / 1000)} ago.` : '');
+  return { text: `$${Math.round(w.spent_usd)}/$${Math.round(w.cap_usd)} wk`, cls, title, pct };
+}
+// A note as plain paragraphs. The model is told to write plain text; this also cleans notes written before that
+// (markdown bold, headings, list marks) so they never show stray symbols.
+function fablePlain(text) {
+  return String(text ?? '').replace(/(\*\*|__|`)/g, '').replace(/^\s{0,3}#{1,6}\s*/gm, '')
+    .replace(/^\s*(?:[-*•]|\d+[.)])\s+/gm, '').replace(/[ \t]+/g, ' ').trim()
+    .split(/\n\s*\n/).map(p => p.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
+}
+const fableNum = n => Number.isFinite(+n) && n !== null && n !== '' ? (+n).toLocaleString('en-US') : '?';
+// A length of time in the words a person would use.
+function fableSpan(s) {
+  s = +s;
+  if (!(s > 0)) return null;
+  if (s < 90) return `${Math.round(s)} seconds`;
+  if (s < 5400) return `about ${Math.round(s / 60)} minutes`;
+  if (s < 172800) return `about ${Math.round(s / 3600)} hours`;
+  const d = s / 86400;
+  return `about ${d < 10 ? d.toFixed(1) : Math.round(d)} days`;
+}
+// Survivor statuses in plain words. Only the two we know are translated; any other is shown as it is.
+const FABLE_STATUS_WORDS = { EMPTY: 'checked, nothing found', BUDGET_EXCEEDED: 'still undecided (ran out of budget)' };
+function fableDossierHtml(doc, t, L) {
+  const c = doc && doc.cells && doc.cells[`${t}-${L}`];
+  if (!c || !c.narrative) return '';
+  const f = c.facts || {};
+  const paras = fablePlain(c.narrative);
+  if (!paras.length) return '';
+  const by = Object.entries(f.survivors_by_status || {});
+  const total = by.reduce((a, [, n]) => a + (+n || 0), 0);
+  const subs = by.map(([k, n]) => `${fableNum(n)} ${orchEsc(FABLE_STATUS_WORDS[k] || String(k).toLowerCase().replace(/_/g, ' '))}`).join('<br>');
+  const undecided = +f.survivors_undecided || 0;
+  const span = fableSpan(f.enum_seconds);
+  const tile = (k, v, sub, cls) => `<div class="fd-tile${cls ? ' ' + cls : ''}"><div class="fd-k">${k}</div><div class="fd-v">${v}</div>` +
+    `${sub ? `<div class="fd-sub">${sub}</div>` : ''}</div>`;
+  return `<div class="fd-head"><span class="fd-tag" title="Written by a model from the counted facts below. Not reviewed, not a proof.">Fable's note</span>` +
+    `<span class="fd-chip" title="Written by a model from the counted facts below. Not reviewed, not a proof.">AI-written, unreviewed</span>` +
+    `${c.stale ? '<span class="fd-chip fd-stale" title="The counts changed after this note was written">older than the counts</span>' : ''}</div>` +
+    `<div class="fd-text">${paras.map(p => `<p>${orchEsc(p)}</p>`).join('')}</div>` +
+    `<div class="fd-grid" title="Counted from the main ledger file by code, not by the model.">` +
+    tile('Search pieces', fableNum(f.quadrants_recorded), 'recorded for this cell') +
+    tile('Candidates tried', fableNum(f.candidates_enumerated), span ? `${orchEsc(span)} of computing` : '') +
+    tile('Left after filtering', fableNum(total), subs || 'none') +
+    tile('Undecided', undecided ? fableNum(undecided) : 'none', undecided ? 'still open, not ruled out' : 'no undecided cases recorded', undecided ? 'warn' : 'good') +
+    `</div><div class="fd-foot">Counted by code from the main results file. Cells kept in the archive are not included.</div>`;
+}
+function fableSpotlightHtml(st) {
+  const items = (st && Array.isArray(st.spotlight) ? st.spotlight : []).slice(0, 5);
+  if (!items.length) return '';
+  const link = u => /^https:\/\/github\.com\/d-day\/pisot-search\//.test(u || '')
+    ? ` · <a href="${orchEsc(u)}" target="_blank" rel="noopener noreferrer">draft ↗</a>` : '';
+  return '<h3>Spotlight · found by Fable, unreviewed</h3>' + items.map(i =>
+    `<div class="sp"><span class="sp-k">${orchEsc(i.kind || 'note')}</span> ${i.cell ? `<b>${orchEsc(i.cell)}</b> · ` : ''}${orchEsc(i.title || '')}` +
+    `<div>${orchEsc(i.text || '')}</div>` +
+    `${i.witness_checks != null ? `<div style="color:var(--muted)">checked against ${orchEsc(i.witness_checks)} known Pisot witnesses, none wrongly excluded</div>` : ''}${link(i.pr_url)}</div>`).join('');
+}
+function renderFable() {
+  const fuel = document.getElementById('fableFuel');
+  if (fuel) {
+    const st = fableFuelState(fableStatus, Date.now());
+    fuel.classList.toggle('hidden', !st);
+    if (st) {
+      fuel.className = 'fable-fuel' + (st.cls ? ' ' + st.cls : '');
+      fuel.innerHTML = `Fable <i><b style="width:${st.pct.toFixed(0)}%"></b></i>${orchEsc(st.text)}`;
+      fuel.title = st.title;
+    }
+  }
+  const spot = document.getElementById('fableSpotlight');
+  if (spot) { const h = fableSpotlightHtml(fableStatus); spot.innerHTML = h; spot.classList.toggle('hidden', !h); }
+  const [, t, L] = String(typeof heatSelected === 'string' ? heatSelected : '').split('|');
+  const box = document.getElementById('fableDossier');
+  if (box) { const h = t ? fableDossierHtml(fableDossiers, +t, +L) : ''; box.innerHTML = h; box.classList.toggle('hidden', !h); }
 }
 
 // What a card's pill calls it; any other card is its prefix in capitals.
@@ -3298,6 +3422,7 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     document.getElementById('heatDetail').innerHTML = detailHtml(mode, t, L) +
       ` <button type="button" class="copy-cell" data-copy="${cellId}" ` +
       `title="Copy cell ID ${cellId}">⧉ ${cellId}</button>`;
+    renderFable();
     const btn = document.querySelector('#heatDetail .copy-cell');
     if (btn) btn.addEventListener('click', () => {
       if (navigator.clipboard) navigator.clipboard.writeText(cellId);
@@ -4016,6 +4141,7 @@ async function pollFull() {
     if (summary) costLedger = summary;
     const billedDoc = await fetchOpt(BILLED_SUMMARY);
     if (billedDoc) { billedData = billedDoc; billedNow = billedSummary(billedData); }
+    setFableData(await fetchOpt(FABLE_STATUS), await fetchOpt(FABLE_DOSSIERS));
     if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); tourRows = certifiedRows.size; }
     tourButton();
   }

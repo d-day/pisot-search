@@ -10,17 +10,19 @@ The ledger is the baseline.
 These commands run a trial of a new idea for skipping work.
 
 ```
-python3 cluster/ops/evaluate.py run cut-7 --searcher <commit> [--enum-q ENUM_Q_NAME=value] \
+python3 cluster/ops/evaluate.py run cut-7 --searcher <commit> [--profile default|b1|b1-heavy] \
+    [--cells B11.1.5,B12.1.4] [--budget 2] [--enum-q ENUM_Q_NAME=value] \
     --what "..." --learn "..." --series "..."
 # start nodes with cluster/ops/start.sh, or let the job wait for them
+python3 cluster/ops/evaluate.py wait cut-7 --ledger s3://<bucket>/cost
 python3 cluster/ops/evaluate.py report cut-7 --ledger s3://<bucket>/cost
 ```
 
-* **`run`** adds a test job (`docs/JOBS.md`) for the reference cells.\
+* **`run`** adds a test job (`docs/JOBS.md`) for the reference cells (or `--profile b1`, `--profile b1-heavy`, or explicit `--cells`).\
   It starts no machine.\
-  The job
-  is shared, so any node that takes jobs may do part of it.
-* **`report`** reads the finished cells from the job's queue in S3.\
+  Use `--budget` to cap per-node spend, `--alone` for same-machine timing, or `--verifier` to swap `pisot_solver.py` too.
+* **`wait`** waits for the job (`job.py wait`) and then prints `report`.
+* **`report`** reads the finished cells from the job's queue in S3 (using the job's own `cells` list when set).\
   It does not copy anything from a node.
 * **`--searcher`** is required, so every node runs the same code.\
   **`--what`, `--learn`, `--series`** are required, as for any test job (`docs/TEST_RUNS.md`).

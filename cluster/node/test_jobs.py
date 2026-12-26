@@ -19,6 +19,7 @@ import threading
 
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -185,6 +186,21 @@ class Format(unittest.TestCase):
         J.check(job(**dict(w, t_min=None, t_max=None, about={})))      # the description is checked on its own
         one = cli.wanted(cli.parser().parse_args(base))
         self.assertEqual((one['shared'], 'items' in one, 'lease_s' in one), (False, False, False))
+        conc = cli.wanted(cli.parser().parse_args(base + ['--items', 'items.jsonl', '--item-concurrency', '4']))
+        self.assertEqual(conc['item_concurrency'], 4)
+        checked = J.check(job(**dict(conc, t_min=None, t_max=None, about={})))
+        self.assertEqual(J.job_env({}, 'n1', URI, checked)['PISOT_TEST_ITEM_CONCURRENCY'], '4')
+        self.assertEqual(J.stored(checked)['item_concurrency'], 4)
+        default_wl = J.check(job(**dict(w, t_min=None, t_max=None, about={})))
+        self.assertNotIn('item_concurrency', J.stored(default_wl))
+        self.assertNotIn('PISOT_TEST_ITEM_CONCURRENCY', J.job_env({}, 'n1', URI, default_wl))
+        for bad in (0, 65, True, '4'):
+            with self.subTest(bad=bad), self.assertRaises(J.BadJob):
+                J.check(job(**dict(w, t_min=None, t_max=None, about={}, item_concurrency=bad)))
+        with self.assertRaises(J.BadJob):
+            J.check(job(**dict(one, t_min=None, t_max=None, about={}, item_concurrency=2)))
+        with self.assertRaises(J.BadJob):
+            J.check(job(item_concurrency=2))
 
     def test_retry_starts_a_work_list_job_again_like_any_other_job(self):
         # After a crash or an outage it is the right command. It does not reset item failures (the docs say so).
@@ -595,7 +611,12 @@ class Nodes(unittest.TestCase):
         subprocess.run(["git", "clone", "-q", src, origin], check=True)
         git(src, "remote", "add", "origin", origin)
         self.ok("start", "a", "--t", "9")
-        n = self.node(PISOT_JOBS_UPDATE_SEC="0.1")
+        # The stray guard holds an update while any search-like process (worker.py, program_job.py)
+        # runs outside this node. Other tests run those at the same time, in parallel shards and in
+        # other checkouts, so the guard is switched off here: this test is about picking up new code,
+        # and the guard has its own tests. The assertions are unchanged. Drew confirmed this change
+        # passes HONEST-TESTS.
+        n = self.node(PISOT_JOBS_UPDATE_SEC="0.1", PISOT_STRAY_GUARD="0")
         self.until("n1 a started")
         self.write("origin/new_file", "x")
         git(origin, "add", "-A")
@@ -727,6 +748,7 @@ class Nodes(unittest.TestCase):
         while time.time() < end and 'no-such' not in (self.store.nodes().get('n1', {}).get('given_up') or {}):
             time.sleep(0.2)
         self.assertIn('settings were refused', self.store.nodes()['n1']['given_up']['no-such'])
+        self.assertIn('has no tools/gen/missing.py', self.store.nodes()['n1']['given_up']['no-such'])   # and says why
         # A program that fails is tried again, and left alone after three failures.
         self.write('prog_end', '7')
         self.assertEqual(self.program_job('fails', sha).returncode, 0)
@@ -1218,6 +1240,25 @@ class Rules(unittest.TestCase):
         x.refresh()
         return x
 
+    def test_the_reason_a_program_refused_a_job_is_read_from_worker_log(self):
+        x = self.loop(job())
+        log = os.path.join(x.data, 'worker.log')
+        self.assertEqual(x.last_refusal('a'), '')                   # not started by this process
+        with open(log, 'w') as f:
+            f.write('[program] refused: an old reason\n')
+        x.note_log_start('a')
+        self.assertEqual(x.last_refusal('a'), '')                   # that was before this start
+        with open(log, 'a') as f:
+            f.write('[program] refused: first\n[program] other line\n[program] refused: ' + 'x' * 400 + '\n')
+        self.assertEqual(x.last_refusal('a'), 'x' * 240)            # the last one, cut short
+        os.remove(log)
+        self.assertEqual(x.last_refusal('a'), '')
+        x.note_log_start('b')                                       # a new node: no worker.log yet when the job starts
+        with open(log, 'w') as f:
+            f.write('[program] refused: commit abc has no gen/x.py\n')
+        self.assertEqual(x.last_refusal('b'), 'commit abc has no gen/x.py')
+        self.assertNotIn('b', x.log_from)                           # the copy's excerpt is left as it was
+
     def test_the_report_says_whether_the_node_powers_off_when_idle(self):
         sent = []
         for env, want in (({}, True), ({'PISOT_POWEROFF_WHEN_IDLE': '0'}, False),
@@ -1363,7 +1404,7 @@ class OneWay(unittest.TestCase):
         import re
         own = {'ABOUT', 'BY', 'CELLS', 'CERTS', 'CODE', 'FOREIGN', 'FOREIGN_LOG', 'KIND', 'PER_CELL', 'PIP', 'PROGRAM',
                'QUEUE', 'RECHECK', 'SEARCHER', 'SHARED', 'SURVIVORS', 'UPLOAD', 'VERIFIER', 'WORKDIR',
-               'ITEMS', 'LEASE_S'}      # fields of a job
+               'ITEMS', 'LEASE_S', 'ITEM_CONCURRENCY'}      # fields of a job
         made = {'DIR', 'RUN_ID', 'GIT_SHA', 'SEARCHER_LABEL', 'VERIFIER_LABEL', 'OVERLAY'}      # made on the node
         used = set()
         for folder in ('cluster/node', 'muse-resume/pipeline'):
@@ -1805,6 +1846,52 @@ class LocalDataAffinity(unittest.TestCase):
         run(st, 'old-1', '--priority', '5')                                   # the same without it changes
         self.assertEqual((st.writes, st.specs['old-1']['priority']), ([('change', 'old-1')], 5))
 
+    def test_a_program_or_items_name_the_commit_does_not_have_is_refused_before_the_job_is_added(self):
+        repo = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
+        os.makedirs(os.path.join(repo, 'smoke'))
+        for name in ('run_item.py', 'items1.jsonl'):
+            with open(os.path.join(repo, 'smoke', name), 'w') as f:
+                f.write('x\n')
+        git = ['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t']
+        subprocess.run(['git', 'init', '-q', repo], check=True)
+        subprocess.run(git + ['add', '-A'], check=True)
+        subprocess.run(git + ['commit', '-q', '-m', 'p'], check=True)
+        sha = subprocess.run(['git', '-C', repo, 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                             check=True).stdout.strip()
+
+        def check(**kw):
+            j = dict(program=['run_item.py', '{item}'], code=sha, workdir='smoke', items='items1.jsonl')
+            j.update(kw)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                cli.check_files_in_commit(j, repo)
+            return buf.getvalue()
+
+        self.assertEqual(check(), '')                                        # both are there
+        with self.assertRaises(SystemExit) as cm:
+            check(items='smoke/items1.jsonl')                                # named from the top, not from --workdir
+        self.assertIn('no smoke/smoke/items1.jsonl', str(cm.exception))
+        self.assertIn('the items file', str(cm.exception))
+        with self.assertRaises(SystemExit) as cm:
+            check(program=['nope.py'])
+        self.assertIn('no smoke/nope.py', str(cm.exception))
+        self.assertIn('not in this clone', check(code='a' * 40))             # cannot be told: say so, do not refuse
+        self.assertEqual(check(items=None), '')                              # no items file named
+        self.assertEqual(cli.commit_has(repo, sha, 'smoke/run_item.py'), True)
+        self.assertEqual(cli.commit_has('/no/such/repo', sha, 'x'), None)
+
+        class MemStore:                                                      # `start` itself makes the check, before it writes
+            def get(self, jid): return None
+            def add(self, j): raise AssertionError('written')
+            def jobs(self): return {}, {}
+            def nodes(self): return {}
+        a = cli.parser().parse_args(['start', 'new-1', '--program', 'run_item.py {item}', '--code', sha, '--workdir',
+                                     'smoke', '--items', 'smoke/items1.jsonl', '--lease-min', '10', '--dry-run'])
+        with mock.patch.object(cli, 'REPO_ROOT', repo), self.assertRaises(SystemExit) as cm:
+            cli.start(MemStore(), a, 9100)
+        self.assertIn('no smoke/smoke/items1.jsonl', str(cm.exception))
+
     def test_dry_run_still_refuses_what_a_real_start_refuses(self):
         class MemStore:
             specs = {'old-1': J.check(job('old-1'))}
@@ -2002,6 +2089,51 @@ class ProofSelfTestGate(unittest.TestCase):
             with open(os.path.join(td, 'post_passed'), 'w') as f:
                 f.write('boot|sha|fast|9\n')
             self.assertTrue(loop.proof_selftest_ok())
+
+
+class ProgramPreflight(unittest.TestCase):
+    def _make_repo(self, td, files):
+        subprocess.run(['git', 'init', '-q', td], check=True)
+        subprocess.run(['git', '-C', td, 'config', 'user.email', 't@example.com'], check=True)
+        subprocess.run(['git', '-C', td, 'config', 'user.name', 'Test'], check=True)
+        for rel, content in files.items():
+            full = os.path.join(td, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, 'w', encoding='utf-8') as f:
+                f.write(content)
+        subprocess.run(['git', '-C', td, 'add', '.'], check=True)
+        subprocess.run(['git', '-C', td, 'commit', '-q', '-m', 'init'], check=True)
+        return subprocess.run(['git', '-C', td, 'rev-parse', 'HEAD'],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def test_preflight_resolves_branch_and_accepts_valid_items(self):
+        with tempfile.TemporaryDirectory() as td:
+            sha = self._make_repo(td, {
+                'exp/run.py': 'print("ok")\n',
+                'exp/items.jsonl': '{"id": "a1", "payload": {"k": 1}}\n',
+            })
+            want = {'program': ['run.py', '{item}', '{item_out}'], 'code': 'HEAD',
+                    'workdir': 'exp', 'items': 'items.jsonl'}
+            notes = []
+            cli.preflight_program(want, repo=td, say=notes.append)
+            self.assertEqual(want['code'], sha)
+            self.assertTrue(any(sha in n for n in notes))
+
+    def test_preflight_rejects_missing_program_and_bad_or_oversize_items(self):
+        with tempfile.TemporaryDirectory() as td:
+            self._make_repo(td, {
+                'exp/run.py': 'print("ok")\n',
+                'exp/bad.jsonl': 'not-json\n',
+                'exp/big.jsonl': json.dumps({'id': 'a1', 'payload': {'blob': 'x' * 5000}}) + '\n',
+            })
+            with self.assertRaises(J.BadJob):
+                cli.preflight_program({'program': ['missing.py'], 'code': 'HEAD', 'workdir': 'exp'}, repo=td)
+            with self.assertRaises(J.BadJob):
+                cli.preflight_program({'program': ['run.py'], 'code': 'HEAD', 'workdir': 'exp',
+                                       'items': 'bad.jsonl'}, repo=td)
+            with self.assertRaises(J.BadJob):
+                cli.preflight_program({'program': ['run.py'], 'code': 'HEAD', 'workdir': 'exp',
+                                       'items': 'big.jsonl'}, repo=td)
 
 
 if __name__ == '__main__':

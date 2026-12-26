@@ -425,5 +425,27 @@ class Parallel(unittest.TestCase):
         self.assertLess(time.time() - t, 0.55)
 
 
+class Fleet(unittest.TestCase):
+    def test_fleet_snapshot_and_format_cover_cloud_and_local_nodes(self):
+        def ops(name, script, dry_run=False, timeout=180):
+            if name == 'local-pc':
+                return 0, 'local\n\nlocal-pc\n\n0\n0\n2\nstopped\n'
+            return 0, f'aws\nauto\n{name}\ns3://b/status_{name}.json\n20\n0.50\n32\nrunning\n'
+
+        def read(uri):
+            return 'ok', json.dumps({'cum_usd': 4.25}).encode()
+
+        reports = {'aws-e2': {'job': 'cut-1', 'disk_free_gb': 65, 'disk_total_gb': 100}}
+        rows = wake.fleet_snapshot(reports=reports, ops=ops, read=read, names=['aws-e2', 'local-pc'])
+        self.assertEqual([r['node'] for r in rows], ['local-pc', 'aws-e2'])
+        self.assertEqual(rows[1]['remaining_usd'], 15.75)
+        self.assertEqual(rows[1]['job'], 'cut-1')
+        text = wake.format_fleet(rows)
+        self.assertIn('local-pc', text)
+        self.assertIn('aws-e2', text)
+        self.assertIn('$15.75/20', text)
+        self.assertIn('65/100G', text)
+
+
 if __name__ == '__main__':
     unittest.main()
