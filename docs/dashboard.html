@@ -69,6 +69,12 @@
   .fable-dossier .fd-facts { color:#93a4c7; font-size:11.5px; }
   .fable-dossier .fd-stale { color:var(--amber); }
   .fable-spot { margin-top:8px; border:1px solid #3b2f63; border-radius:10px; padding:9px 14px; background:#120f26; font-size:12.5px; }
+  .fable-ask { margin-top:8px; font-size:12.5px; }
+  .fable-ask form { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; }
+  .fable-ask input { flex:1 1 220px; min-width:0; background:#0e1528; color:#e7edf9; border:1px solid #1f2b4d; border-radius:8px; padding:5px 8px; font:inherit; }
+  .fable-ask #askPass { flex:0 1 130px; }
+  .fable-ask .ask-out { white-space:pre-wrap; color:#dbe4f7; font-family:ui-sans-serif,system-ui,sans-serif; font-size:13.5px; line-height:1.55; margin-top:4px; }
+  .fable-ask .ask-meta { color:var(--muted); font-size:11.5px; margin-top:3px; }
   .fable-spot h3 { margin:0 0 4px; font-size:0.82rem; color:#c4b5fd; }
   .fable-spot .sp { padding:5px 0; border-top:1px solid #241d46; }
   .fable-spot .sp-k { color:#fbbf24; font-weight:700; }
@@ -643,6 +649,8 @@
     <!-- Fable's plain-English note on the selected cell (status_fable_dossiers.json). Hidden until there is one. -->
     <div class="cell-detail fable-dossier hidden" id="fableDossier" aria-live="polite"></div>
     <div class="fable-spot hidden" id="fableSpotlight"></div>
+    <!-- "Ask Fable": a private question about the selected cell, through the relay's /ask. Hidden until the relay's address is known. -->
+    <div class="fable-ask hidden" id="fableAsk"></div>
   </section>
   <div id="heatTooltip"></div>
 
@@ -1613,6 +1621,92 @@ function renderFable() {
   const [, t, L] = String(typeof heatSelected === 'string' ? heatSelected : '').split('|');
   const box = document.getElementById('fableDossier');
   if (box) { const h = t ? fableDossierHtml(fableDossiers, +t, +L) : ''; box.innerHTML = h; box.classList.toggle('hidden', !h); }
+  renderAsk(t, L);
+}
+
+// ---- "Ask Fable" (the relay's POST /ask, cluster/relay/src/ask.js) ---------------------------------------------
+// Only for the owner: the relay answers only with the passphrase, which this tab keeps in sessionStorage and never
+// in the page, the URL or localStorage. Hidden until the page knows the relay's address. The answer is plain text.
+function askUrlFrom(wsUrl) {
+  try {
+    const u = new URL(wsUrl);
+    u.protocol = u.protocol === 'wss:' ? 'https:' : 'http:';
+    u.pathname = u.pathname.replace(/\/ws$/, '/ask');
+    u.search = '';
+    return u.href;
+  } catch (e) { return null; }
+}
+function askPayload(question, cell, doc) {
+  const c = doc && doc.cells && doc.cells[`${cell.t}-${cell.L}`];
+  return { question, cell: { t: cell.t, L: cell.L }, context: c && c.facts ? JSON.stringify(c.facts) : '' };
+}
+// Text of one streamed event from the Messages API, or ''.
+function askDelta(dataLine) {
+  try {
+    const ev = JSON.parse(dataLine.replace(/^data:\s*/, ''));
+    return ev.type === 'content_block_delta' && ev.delta && typeof ev.delta.text === 'string' ? ev.delta.text : '';
+  } catch (e) { return ''; }
+}
+let askCell = null, askBusy = false;
+function renderAsk(t, L) {
+  const box = document.getElementById('fableAsk');
+  if (!box) return;
+  const url = relayUrl ? askUrlFrom(relayUrl) : null;
+  box.classList.toggle('hidden', !url || !t);
+  if (!url || !t) return;
+  askCell = { t: +t, L: +L };
+  if (!box.dataset.built) {      // built once, so a refresh never wipes what is being typed
+    box.dataset.built = '1';
+    box.innerHTML = `<button type="button" class="orch-btn" id="askToggle" aria-expanded="false" title="Ask Fable a question about the selected cell. Needs your passphrase; counts against a weekly cap.">Ask Fable 🔒 <span id="askLabel"></span></button>` +
+      `<form id="askForm" class="hidden"><input id="askQ" type="text" maxlength="1000" placeholder="What would you like to know about this cell?" aria-label="Question">` +
+      `<input id="askPass" type="password" autocomplete="off" placeholder="passphrase" aria-label="Passphrase"><button type="submit" class="orch-btn" id="askGo">Ask</button></form>` +
+      `<div id="askOut" class="ask-out" aria-live="polite"></div><div id="askMeta" class="ask-meta"></div>`;
+    document.getElementById('askToggle').addEventListener('click', () => {
+      const f = document.getElementById('askForm'), open = f.classList.contains('hidden');
+      f.classList.toggle('hidden', !open);
+      document.getElementById('askToggle').setAttribute('aria-expanded', String(open));
+    });
+    document.getElementById('askForm').addEventListener('submit', ev => { ev.preventDefault(); askFable(); });
+  }
+  document.getElementById('askLabel').textContent = `t=${t} · L=${L}`;
+}
+async function askFable() {
+  if (askBusy || !askCell) return;
+  const q = document.getElementById('askQ').value.trim();
+  const out = document.getElementById('askOut'), meta = document.getElementById('askMeta');
+  const passEl = document.getElementById('askPass');
+  let pass = passEl.value;
+  try { if (pass) sessionStorage.setItem('pisotAsk', pass); else pass = sessionStorage.getItem('pisotAsk') || ''; } catch (e) { /* private mode */ }
+  if (!q) { meta.textContent = 'Type a question first.'; return; }
+  if (!pass) { meta.textContent = 'Enter the passphrase.'; return; }
+  askBusy = true;
+  out.textContent = ''; meta.textContent = 'asking…';
+  try {
+    const res = await fetch(askUrlFrom(relayUrl), { method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer ' + pass },
+      body: JSON.stringify(askPayload(q, askCell, fableDossiers)) });
+    if (!res.ok) {
+      let msg = 'HTTP ' + res.status;
+      try { msg = (await res.json()).error || msg; } catch (e) { /* not JSON */ }
+      if (res.status === 401) { try { sessionStorage.removeItem('pisotAsk'); } catch (e) { /* ignore */ } }
+      meta.textContent = 'Not answered: ' + msg; return;
+    }
+    const reader = res.body.getReader(), dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 1);
+        if (line.startsWith('data:')) out.textContent += askDelta(line);
+      }
+    }
+    const spent = res.headers.get('x-ask-spent-usd'), cap = res.headers.get('x-ask-cap-usd');
+    meta.textContent = 'AI-written, unreviewed, not a proof.' + (spent ? ` Ask budget before this question: $${(+spent).toFixed(2)} of $${cap} this week.` : '');
+  } catch (e) {
+    meta.textContent = 'Could not reach the relay.';
+  } finally { askBusy = false; }
 }
 
 // What a card's pill calls it; any other card is its prefix in capitals.

@@ -9,11 +9,16 @@
 //   GET /latest           newest pulse per feed (JSON)
 //   GET /stats            usage counters per UTC day (JSON)
 //   GET /health           "ok"
+//   POST /ask             "Ask Fable": one question about a cell, streamed back. Off unless ASK_ENABLED=1 and the
+//                         secrets are set; Authorization: Bearer <ASK_TOKEN>; weekly dollar cap (src/ask.js)
 //
 // Free plan budget (4 nodes at 1/s): incoming WebSocket messages bill at
 // 20:1, so ~17k of 100k requests/day; one always-awake object uses ~10.8k
 // of 13k GB-s/day. Outgoing messages and bandwidth are free. Over a free
 // limit, calls fail until 00:00 UTC; nothing is billed.
+
+import { API_URL, MIN_ASK_GAP_MS, UsageTap, askConfig, buildRequest, parseAsk, planBudget, weekStartMs,
+         worstCaseUsd } from './ask.js';
 
 const FEED_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const MAX_PULSE_BYTES = 16 * 1024;
@@ -42,11 +47,44 @@ function originOk(req, env) {
   return String(env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).includes(origin);
 }
 
+// /ask answers only to a listed browser origin (or no Origin at all, for curl), and says exactly which one.
+function askHeaders(req, env, extra = {}) {
+  const origin = req.headers.get('Origin');
+  const h = { 'cache-control': 'no-store', vary: 'Origin', ...extra };
+  if (origin && originOk(req, env)) {
+    h['access-control-allow-origin'] = origin;
+    h['access-control-expose-headers'] = 'x-ask-spent-usd, x-ask-cap-usd';
+  }
+  return h;
+}
+const askJson = (req, env, obj, status) => new Response(JSON.stringify(obj), {
+  status, headers: askHeaders(req, env, { 'content-type': 'application/json' }) });
+
+async function askGate(req, env) {
+  if (req.method === 'OPTIONS') {
+    if (!originOk(req, env)) return new Response(null, { status: 403 });
+    return new Response(null, { status: 204, headers: askHeaders(req, env, {
+      'access-control-allow-methods': 'POST', 'access-control-allow-headers': 'authorization, content-type',
+      'access-control-max-age': '600' }) });
+  }
+  if (req.method !== 'POST') return askJson(req, env, { error: 'POST only' }, 405);
+  if (!originOk(req, env)) return askJson(req, env, { error: 'origin not allowed' }, 403);
+  const cfg = askConfig(env);
+  if (!cfg.ok) return askJson(req, env, { error: cfg.why }, 503);
+  if (!(await tokenOk(req.headers.get('Authorization'), env.ASK_TOKEN))) return askJson(req, env, { error: 'unauthorized' }, 401);
+  return null;                                   // allowed: the Durable Object takes it from here
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     const upgrade = (req.headers.get('Upgrade') || '').toLowerCase() === 'websocket';
     if (url.pathname === '/health') return new Response('ok');
+    if (url.pathname === '/ask') {
+      const refused = await askGate(req, env);
+      if (refused) return refused;
+      return env.RELAY.get(env.RELAY.idFromName('fleet')).fetch(req);
+    }
     if (url.pathname === '/node') {
       if (!upgrade) return new Response('WebSocket only', { status: 426 });
       if (!FEED_RE.test(url.searchParams.get('feed') || '')) return new Response('bad feed', { status: 400 });
@@ -82,8 +120,70 @@ export class Relay {
 
   viewers() { return this.ctx.getWebSockets('viewer'); }
 
+  // One question to the Messages API, streamed to the browser. The weekly budget lives in this object's storage:
+  // the worst-case cost is reserved before the call and settled with the real usage when the stream ends.
+  // A dropped connection is charged the worst case, so a cap can only be missed on the safe side.
+  async ask(req) {
+    const cfg = askConfig(this.env);
+    if (!cfg.ok) return askJson(req, this.env, { error: cfg.why }, 503);
+    let body;
+    try { body = await req.json(); } catch (e) { return askJson(req, this.env, { error: 'send JSON' }, 400); }
+    const parsed = parseAsk(body);
+    if (parsed.error) return askJson(req, this.env, { error: parsed.error }, 400);
+    const now = Date.now();
+    if (now - (this.lastAskAt || 0) < MIN_ASK_GAP_MS) return askJson(req, this.env, { error: 'one question every few seconds' }, 429);
+    const key = 'ask:' + new Date(weekStartMs(now)).toISOString().slice(0, 10);
+    const state = (await this.ctx.storage.get(key)) || { spent: 0, reserved: 0, calls: 0 };
+    const upstreamBody = JSON.stringify(buildRequest(cfg, parsed));
+    const worst = worstCaseUsd(upstreamBody.length, cfg.maxTokens, cfg.prices);
+    const plan = planBudget(state, cfg, worst);
+    if (!plan.allow) return askJson(req, this.env, { error: plan.reason, spent_usd: +state.spent.toFixed(4), cap_usd: cfg.cap }, 402);
+    this.lastAskAt = now;
+    state.reserved += worst;
+    await this.ctx.storage.put(key, state);
+    // Move `usd` out of the reservation and into spend. Done once per call.
+    let settled = false;
+    const settle = async (usd, ok) => {
+      if (settled) return;
+      settled = true;
+      const cur = (await this.ctx.storage.get(key)) || { spent: 0, reserved: 0, calls: 0 };
+      cur.reserved = Math.max(0, cur.reserved - worst);
+      cur.spent += usd;
+      if (ok) cur.calls += 1;
+      await this.ctx.storage.put(key, cur);
+    };
+    let upstream;
+    try {
+      upstream = await fetch(API_URL, { method: 'POST', body: upstreamBody, headers: {
+        'content-type': 'application/json', 'x-api-key': this.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' } });
+    } catch (e) {
+      await settle(0, false);
+      return askJson(req, this.env, { error: 'could not reach the API' }, 502);
+    }
+    if (!upstream.ok || !upstream.body) {
+      await settle(0, false);
+      return askJson(req, this.env, { error: `the API answered ${upstream.status}` }, 502);   // never forwards its text
+    }
+    const tap = new UsageTap();
+    const reader = upstream.body.getReader();
+    const out = new ReadableStream({
+      async pull(ctrl) {
+        let done, value;
+        try { ({ done, value } = await reader.read()); }
+        catch (e) { await settle(worst, false); ctrl.error(e); return; }   // a broken stream is charged the worst case
+        if (done) { await settle(tap.finalUsd(cfg.prices) ?? worst, tap.sawEnd); ctrl.close(); return; }
+        tap.push(value);
+        ctrl.enqueue(value);
+      },
+      async cancel() { try { await reader.cancel(); } catch (e) {} await settle(worst, false); },
+    });
+    return new Response(out, { status: 200, headers: askHeaders(req, this.env, {
+      'content-type': 'text/event-stream', 'x-ask-spent-usd': state.spent.toFixed(4), 'x-ask-cap-usd': String(cfg.cap) }) });
+  }
+
   async fetch(req) {
     const url = new URL(req.url);
+    if (url.pathname === '/ask') return this.ask(req);
     if (url.pathname === '/latest') {
       const feeds = {};
       for (const [k, v] of this.latest) feeds[k] = JSON.parse(v);

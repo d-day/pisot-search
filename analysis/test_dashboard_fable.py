@@ -88,6 +88,35 @@ def test_a_cell_without_a_note_hides_the_box_and_a_stale_note_says_so():
     print('[ok] fable: no note, no box; a note older than its counts says so')
 
 
+RELAY = 'wss://pisot-relay.example.workers.dev/ws'
+
+
+def test_ask_is_hidden_until_the_relay_is_known():
+    pages = tr.render({'now': NOW}, {'now': NOW, 'relay': RELAY})
+    if pages is None:
+        return
+    assert _fable(pages, 0)['ask']['hidden'], 'no relay address, no Ask box'
+    ask = _fable(pages, 1)['ask']
+    assert not ask['hidden'] and 'Ask Fable 🔒' in ask['html'], ask
+    assert 'type="password"' in ask['html'] and 'maxlength="1000"' in ask['html'], ask['html']
+    assert ask['label'] == 't=13 · L=3', ask['label']
+    print('[ok] ask: hidden without a relay address, then a locked form for the selected cell')
+
+
+def test_ask_posts_to_the_relays_ask_path_with_the_cells_counted_facts_only():
+    pages = tr.render({'now': NOW, 'relay': RELAY, 'fable': {'status': _status(), 'dossiers': _dossiers()}})
+    if pages is None:
+        return
+    fns = _fable(pages)['askFns']
+    assert fns['url'] == 'https://pisot-relay.example.workers.dev/ask', fns['url']
+    assert fns['bad'] is None
+    p = fns['payload']
+    assert p['question'] == 'why?' and p['cell'] == {'t': 13, 'L': 3}, p
+    assert '"survivors_undecided":1' in p['context'] and 'Quiet cell' not in p['context'], 'facts only, never the model note'
+    assert fns['delta'] == ['hi', '', ''], fns['delta']
+    print('[ok] ask: the request goes to /ask with the counted facts, not the note; only text deltas are shown')
+
+
 def test_spotlight_only_links_to_this_repository():
     items = [{'kind': 'barrier', 'cell': '14-6', 'title': 'Open <i>LP</i> point', 'text': 'x', 'witness_checks': 40,
               'pr_url': 'https://github.com/d-day/pisot-search/pull/1'},

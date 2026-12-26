@@ -91,6 +91,7 @@ CLUSTER_REST_TESTS = \
 	"$(PYTHON) -m unittest cluster.node.test_grace_commitment -v" \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_keepalive -v" \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_fable_observatory -v" \
+	"$(PYTHON) -m unittest cluster.relay.test_relay_ask -v" \
 	"$(PYTHON) -m unittest cluster.test_run_about -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_disk_sizes -v" \
 	"$(PYTHON) -m unittest cluster.test_s3_queue -v" \

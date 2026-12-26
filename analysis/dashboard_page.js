@@ -53,7 +53,7 @@ const document = { hidden: true, body: Object.assign(el('body'), { getBoundingCl
 const fetchLog = [];  // every URL the page fetched, per step
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle, setFableData };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle, setFableData, ensureRelay, askUrlFrom, askPayload, askDelta };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate,
   async url => { fetchLog.push(String(url)); return { ok: false }; },
@@ -73,6 +73,7 @@ for (const step of steps) {
   for (const k of step.disable || []) page.setUserSwitch(k, false);  // as the switch's change handler does
   for (const k of step.enable || []) page.setUserSwitch(k, true);
   if (step.fleet) page.applyConfiguredOracle(step.fleet);
+  if (step.relay) page.ensureRelay(step.relay);   // the relay's address, as a feed's pulse_url gives it
   page.setFableData(step.fable && step.fable.status, step.fable && step.fable.dossiers);   // status_fable*.json, none unless a step brings them
   if (step.spark) page.setSparkMode(step.spark, false);
   if (step.pulse) step.gcp = page.withPulse(step.gcp, step.pulse);
@@ -129,7 +130,10 @@ for (const step of steps) {
     stored: { ...stored },
     fable: { fuel: { html: el('fableFuel').innerHTML, cls: el('fableFuel').className, hidden: el('fableFuel').classList.contains('hidden'), title: el('fableFuel').title },
       dossier: { html: el('fableDossier').innerHTML, hidden: el('fableDossier').classList.contains('hidden') },
-      spotlight: { html: el('fableSpotlight').innerHTML, hidden: el('fableSpotlight').classList.contains('hidden') } },
+      spotlight: { html: el('fableSpotlight').innerHTML, hidden: el('fableSpotlight').classList.contains('hidden') },
+      ask: { hidden: el('fableAsk').classList.contains('hidden'), html: el('fableAsk').innerHTML, label: el('askLabel').textContent },
+      askFns: { url: page.askUrlFrom(step.relay || ''), bad: page.askUrlFrom('nonsense'), payload: page.askPayload('why?', { t: 13, L: 3 }, step.fable && step.fable.dossiers),
+        delta: [page.askDelta('data: {"type":"content_block_delta","delta":{"text":"hi"}}'), page.askDelta('data: {"type":"message_stop"}'), page.askDelta('data: oops')] } },
     local: Object.fromEntries(['cardLocal', 'pillLocal', 'heatLegLocal']
       .map(i => [i, !el(i).classList.contains(i === 'heatLegLocal' ? 'off' : 'hidden')])),
     localCard: Object.fromEntries(['Host', 'Nps', 'Cost', 'Elapsed', 'NodesRow'].map(k =>
