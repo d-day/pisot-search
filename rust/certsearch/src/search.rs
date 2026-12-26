@@ -314,7 +314,9 @@ impl Search {
                         return Ok(true);
                     }
                     if let Some(fk) = &o.farkas {
-                        for c in farkas_candidates(pat.n, pat.tf, &fm.chains, fk, a_lo, a_hi) {
+                        let mut cands = farkas_candidates(pat.n, pat.tf, &fm.chains, fk, a_lo, a_hi);
+                        cands.extend(exact_candidates(pat.n, pat.tf, &fm.chains, &fm.b, fk, a_lo, a_hi));
+                        for c in cands {
                             if self.accept(key, &c) {
                                 let rec = leaf_json(&cell, self.cls, key, &c);
                                 self.emit(&rec, true)?;

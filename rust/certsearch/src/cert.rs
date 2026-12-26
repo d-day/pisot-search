@@ -158,6 +158,225 @@ pub fn farkas_candidates(n: usize, tf: usize, chains: &[(CT, CT)], fark: &(Vec<f
     out.into_iter().map(|(_, c)| c).collect()
 }
 
+/// Exact candidates for an empty cell of one A_1: the multipliers are solved, not rounded.
+///
+/// `farkas_candidates` rounds the float dual and hopes that the rounded multipliers still cancel on every free
+/// coordinate and still give a bound below zero.  When the largest minimal gap of the cell is exactly zero the
+/// bound of an exact certificate is exactly zero, and any rounding that does not cancel exactly puts it above
+/// zero, so the judge refuses every candidate.  Here the support of the float dual (the chains it uses) is kept
+/// and the multipliers on it are the exact rational solution of the equations that the certificate must meet:
+///
+///   * every coordinate cancels:  nu(group of v) + sum of the multipliers of the chains that end at v
+///     - sum of those that start at v = 0;
+///   * the bound is zero:  sum of the multipliers times (end constant - start constant) - nu0 b0 - nu1 b1 = 0
+///     (a second variant leaves this equation out and lets the judge decide);
+///   * the multipliers of the chains add up to 1.
+///
+/// Constants are the floats of the model turned into the nearest fraction with a denominator below 10^9.
+/// Whatever this returns is only a candidate: the judge decides.  Free unknowns of the system are taken from the
+/// float dual, rounded to denominators up to 4096.  Only for one A_1 (lo == hi) and the two equations of level 1.
+pub fn exact_candidates(n: usize, tf: usize, chains: &[(CT, CT)], b: &[f64], fark: &(Vec<f64>, Vec<f64>), lo: i64, hi: i64) -> Vec<Cert> {
+    let (kap, nu) = fark;
+    let tot: f64 = kap.iter().sum();
+    if lo != hi || nu.len() != 2 || b.len() != 2 || !(tot > 0.0) || kap.len() > chains.len() {
+        return Vec::new();
+    }
+    let support: Vec<usize> = (0..kap.len()).filter(|&i| kap[i] / tot > 1e-12).collect();
+    let m = support.len() + 2;
+    let constant = |c: &CT| -> Option<Rational> {
+        match *c {
+            CT::X(_) => Some(Rational::new()),
+            CT::C(v) => limit_den(v, 1_000_000_000),
+        }
+    };
+    let (b0, b1) = match (limit_den(b[0], 1_000_000_000), limit_den(b[1], 1_000_000_000)) {
+        (Some(x), Some(y)) => (x, y),
+        _ => return Vec::new(),
+    };
+    // the rows of the system, each with m coefficients and a right-hand side
+    let mut stat: Vec<Vec<Rational>> = Vec::new();
+    for v in 0..n {
+        let mut row = vec![Rational::new(); m + 1];
+        for (j, &i) in support.iter().enumerate() {
+            let (l, h) = &chains[i];
+            if let CT::X(w) = *h {
+                if w == v {
+                    row[j] += 1;
+                }
+            }
+            if let CT::X(w) = *l {
+                if w == v {
+                    row[j] -= 1;
+                }
+            }
+        }
+        row[support.len() + if v < tf { 0 } else { 1 }] += 1;
+        stat.push(row);
+    }
+    let mut obj = vec![Rational::new(); m + 1];
+    for (j, &i) in support.iter().enumerate() {
+        let (l, h) = &chains[i];
+        match (constant(h), constant(l)) {
+            (Some(ch), Some(cl)) => obj[j] = Rational::from(&ch - &cl),
+            _ => return Vec::new(),
+        }
+    }
+    obj[support.len()] = Rational::from(-&b0);
+    obj[support.len() + 1] = Rational::from(-&b1);
+    let mut norm = vec![Rational::new(); m + 1];
+    for j in 0..support.len() {
+        norm[j] = Rational::from(1);
+    }
+    norm[m] = Rational::from(1);
+    let mut out: Vec<Cert> = Vec::new();
+    for with_bound in [true, false] {
+        let mut rows = stat.clone();
+        if with_bound {
+            rows.push(obj.clone());
+        }
+        rows.push(norm.clone());
+        let sol = match reduce(rows, m) {
+            Some(r) => r,
+            None => continue,
+        };
+        let free: Vec<usize> = (0..m).filter(|c| !sol.pivots.contains(c)).collect();
+        let nu_free = free.iter().any(|&c| c >= support.len());
+        for sign in if nu_free { vec![1i64, -1] } else { vec![1i64] } {
+            let mut val = vec![Rational::new(); m];
+            for &c in &free {
+                let z = if c < support.len() { kap[support[c]] / tot } else { sign as f64 * nu[c - support.len()] / tot };
+                match limit_den(z, 4096) {
+                    Some(q) => val[c] = q,
+                    None => return out,
+                }
+            }
+            for (r, &c) in sol.pivots.iter().enumerate() {
+                let mut v = sol.rows[r][m].clone();
+                for &f in &free {
+                    v -= Rational::from(&sol.rows[r][f] * &val[f]);
+                }
+                val[c] = v;
+            }
+            if val[..support.len()].iter().any(|q| *q < 0) {
+                continue;
+            }
+            let mut den = Integer::from(1);
+            for q in &val {
+                den = den.lcm(q.denom());
+            }
+            let lden = match den.to_i64() {
+                Some(d) if d > 0 => d,
+                _ => continue,
+            };
+            let scaled = |q: &Rational| -> Option<i64> { Integer::from(q.numer() * Integer::from(&den / q.denom())).to_i64() };
+            let ints: Option<Vec<i64>> = val.iter().map(scaled).collect();
+            let ints = match ints {
+                Some(v) => v,
+                None => continue,
+            };
+            let kapm: BTreeMap<String, i64> = support.iter().enumerate().filter(|(j, _)| ints[*j] > 0).map(|(j, &i)| (i.to_string(), ints[j])).collect();
+            if kapm.is_empty() {
+                continue;
+            }
+            let nu2 = [ints[support.len()], ints[support.len() + 1]];
+            let cert = Cert { range: [lo, hi], den: 1, lden, lam: BTreeMap::new(), kap: Some(kapm), nu: nu2, x: vec![0; n], l2: None };
+            if !out.iter().any(|c| c.lden == cert.lden && c.nu == cert.nu && c.kap == cert.kap) {
+                out.push(cert);
+            }
+        }
+    }
+    out
+}
+
+/// Row-reduced system: the rows in reduced echelon form (the zero rows dropped) and the pivot column of each.
+struct Reduced {
+    rows: Vec<Vec<Rational>>,
+    pivots: Vec<usize>,
+}
+
+/// Exact Gauss-Jordan elimination of rows of m coefficients and a right-hand side; None if the system has no solution.
+fn reduce(mut rows: Vec<Vec<Rational>>, m: usize) -> Option<Reduced> {
+    let mut pivots: Vec<usize> = Vec::new();
+    let mut r = 0;
+    for c in 0..m {
+        let p = match (r..rows.len()).find(|&i| rows[i][c].cmp0() != std::cmp::Ordering::Equal) {
+            Some(p) => p,
+            None => continue,
+        };
+        rows.swap(r, p);
+        let piv = rows[r][c].clone();
+        for x in rows[r].iter_mut() {
+            *x /= &piv;
+        }
+        for i in 0..rows.len() {
+            if i != r && rows[i][c].cmp0() != std::cmp::Ordering::Equal {
+                let f = rows[i][c].clone();
+                for k in 0..=m {
+                    let d = Rational::from(&f * &rows[r][k]);
+                    rows[i][k] -= d;
+                }
+            }
+        }
+        pivots.push(c);
+        r += 1;
+    }
+    if rows[r..].iter().any(|row| row[m].cmp0() != std::cmp::Ordering::Equal) {
+        return None;
+    }
+    rows.truncate(r);
+    Some(Reduced { rows, pivots })
+}
+
+#[cfg(test)]
+mod exact_tests {
+    use super::*;
+
+    #[test]
+    fn noisy_multipliers_of_two_opposite_chains_become_exact_halves() {
+        // x0 < x1 and x1 < x0: empty, with the multipliers 1/2 and 1/2; the float dual is off by 1e-7
+        let chains = vec![(CT::X(0), CT::X(1)), (CT::X(1), CT::X(0))];
+        let fark = (vec![0.5000001, 0.4999999], vec![0.0, 0.0]);
+        let cs = exact_candidates(2, 2, &chains, &[0.0, 0.0], &fark, 7, 7);
+        assert!(!cs.is_empty());
+        let c = &cs[0];
+        assert_eq!(c.lden, 2);
+        assert_eq!(c.kap.as_ref().unwrap().get("0"), Some(&1));
+        assert_eq!(c.kap.as_ref().unwrap().get("1"), Some(&1));
+        assert_eq!(c.nu[0], 0);
+        assert_eq!(c.range, [7, 7]);
+    }
+
+    #[test]
+    fn a_bound_of_zero_with_constants_fixes_the_multipliers() {
+        // x0 < 1/2 and 1/2 < x0: the bound is zero only for equal multipliers; the float dual is off by 1e-7
+        let chains = vec![(CT::X(0), CT::C(0.5)), (CT::C(0.5), CT::X(0))];
+        let fark = (vec![0.4999999, 0.5000001], vec![0.0, 0.0]);
+        let cs = exact_candidates(1, 1, &chains, &[0.0, 0.0], &fark, 3, 3);
+        assert!(!cs.is_empty());
+        for c in &cs {
+            let k = c.kap.as_ref().unwrap();
+            assert_eq!((c.lden, k.get("0"), k.get("1"), c.nu[0]), (2, Some(&1), Some(&1), 0));
+        }
+    }
+
+    #[test]
+    fn when_the_bound_cannot_be_zero_only_the_variant_without_it_gives_a_candidate() {
+        // x0 > ... only one chain, x0 < 1/2: stationarity gives nu0 = k and the bound row 0.5 k - nu0 b0 = 0 has no solution with k = 1
+        let chains = vec![(CT::X(0), CT::C(0.5))];
+        let fark = (vec![1.0], vec![0.0, 0.0]);
+        let cs = exact_candidates(1, 1, &chains, &[1.0, 0.0], &fark, 3, 3);
+        assert_eq!(cs.len(), 1);
+        assert_eq!((cs[0].nu[0], cs[0].lden), (1, 1));
+    }
+
+    #[test]
+    fn an_interval_of_a_1_is_not_handled() {
+        let chains = vec![(CT::X(0), CT::X(1)), (CT::X(1), CT::X(0))];
+        let fark = (vec![0.5, 0.5], vec![0.0, 0.0]);
+        assert!(exact_candidates(2, 2, &chains, &[0.0, 0.0], &fark, 7, 8).is_empty());
+    }
+}
+
 pub fn key_json(key: &Key) -> Value {
     json!([
         key.gst.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
