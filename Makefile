@@ -45,6 +45,7 @@ CLUSTER_TESTS = \
 	"$(PYTHON) -m unittest cluster.ops.test_wake -v" \
 	"$(PYTHON) -m unittest cluster.node.test_update -v" \
 	"$(PYTHON) -m unittest cluster.test_work_list -v" \
+	"$(PYTHON) -m unittest cluster.test_job_helpers -v" \
 	"$(PYTHON) -m unittest cluster.test_evaluate -v" \
 	"$(PYTHON) -m unittest cluster.test_cost -v" \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_watchdog -v" \
