@@ -94,6 +94,8 @@ class GraceCommitment(unittest.TestCase):
             (os.path.join(HERE, 'run.sh'), r"\*\[!0-9\]\*\) GRACE=5 ;;"),
             (os.path.join(HERE, 'job_loop.py'), r"PISOT_IDLE_GRACE_MIN'\), 5\)"),
             (os.path.join(HERE, 'node.env.example'), r'^PISOT_IDLE_GRACE_MIN=5$'),
+            # test.sh warns when a node's own node.env differs from the default.
+            (os.path.join(CLUSTER, 'ops', 'test.sh'), r'^DEFAULT_GRACE_MIN=5$'),
         ]
         for path, pattern in checks:
             with open(path, encoding='utf-8') as f:
