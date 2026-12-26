@@ -659,6 +659,7 @@ What it does, step by step (each prints `CLAIMS step NAME: ...`):
   A source's own shard file (`out/sweep/shard.json`, or one beside the folder) also lists its cells: each cell of a `--t` asked for must have its `cell.json`, which the sweep writes when a cell is done.\
   The file must be the sweep's record of that cell, with its id and the lists `crashed` and `undecided`.\
   No `cell.json` or undecided jobs in it make the run INCOMPLETE, and crashed jobs, or a file that is not that record, make it FAILED.\
+  A root job that the node limit stopped writes an `err` in its result file, which stops the run (FAILED); only a retry job's undecided status is INCOMPLETE.\
   A shard whose cell folders cannot be found is INCOMPLETE (`SHARD CELLS NOT FOUND`).\
   A shard file given with `--shard` belongs to no source, so its cells are not checked this way, and the report says so (`SHARD FILES WITHOUT A SOURCE`).\
   A source that is an S3 folder other than `sweep/cells` (`ID:PATH`) has no shard file and no layout, so none of this applies to it.\
@@ -670,14 +671,17 @@ What it does, step by step (each prints `CLAIMS step NAME: ...`):
 - `clean`: `clean_partial.py`, then every plain `.jsonl` certificate file must end with a full line (a `.jsonl.gz` file is not opened here).
 - `inspect`: a result file with an `err` stops the run, and so does a result file whose certificate file is missing.\
   Every mask of the windows must have results of every admissible class for every A_1; if not, it is `NOT FINISHED`.\
+  A root result with an error survivor (status `error ...`), or an A_1 in neither its `excluded` nor its `survivors` list, is `UNDECIDED A_1`, also INCOMPLETE: the engines can write such a file with `err` null.\
   A root or retry result file that excludes an A_1 no window holds alive is `RESULTS WITHOUT A CLAIM`: no claim can cover that A_1.\
   That makes the run INCOMPLETE; `--allow-unclaimed` turns it into a note.\
   A retry file with an attempt that ended in an error is `RETRY ERROR`, also INCOMPLETE, because the sweep counts such a job as undecided.\
   `--retry-source ID[:PATH]` (repeat it; PATH is `compare/rust` unless given; a local folder also works) names retry results that re-ran such an attempt.\
-  An error attempt of a set counts as settled when a retry source holds a retry file of the same job with that set and no error on it.\
+  An error attempt of a set counts as settled when a retry source holds a retry file of the same job with that set and the status `survives`.\
   A file or an undecided job of `cell.json` (only `why` `retry error`) whose every error attempt is settled is the note `RETRY SETTLED`, not INCOMPLETE.\
-  The A_1 stay alive and the retry results are not certified: a retry source only settles an error attempt, it never excludes anything and builds no claim.\
-  A retry file that excludes an A_1 (`won`), records an `err`, or says another job than its name stops the run (`RETRY SOURCE WITH AN EXCLUSION OR AN ERROR`).\
+  The retry adds no exclusion and its results are not certified: a retry source only settles an error attempt, it never excludes anything and builds no claim.\
+  A retry file that excludes an A_1 (`won`) or records an `err` stops the run (`RETRY SOURCE WITH AN EXCLUSION OR AN ERROR`).\
+  So does one that says another job (or another t) than its name, one with a status other than `survives` or an error, one where a set says both, and a retry source with no retry files at all.\
+  Two `--retry-source` lines that would use one folder are refused.\
   A retry job that no error attempt asked about is the note `RETRY SOURCE FILES WITHOUT A MATCH`.
 - `collect`: `collect.py` per t, and with `--level2` also `collect_l2.py`.\
   The windows come from the root cells of the shard files (`--windows FILE` overrides them).\

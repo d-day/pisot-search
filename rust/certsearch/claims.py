@@ -37,7 +37,7 @@ that any branch is closed.  This program does the rest, in this order (each step
             result that excludes an A_1 no window holds alive is RESULTS WITHOUT A CLAIM (INCOMPLETE, or a note with
             --allow-unclaimed); a retry attempt that ended in an error is RETRY ERROR (INCOMPLETE)
             unless a --retry-source (PATH default compare/rust, only fb_*.res.json) re-ran that polynomial set without an error:
-            then it is the note RETRY SETTLED, the A_1 stay alive, and the retry results are not certified (they never exclude
+            then it is the note RETRY SETTLED: the retry adds no exclusion and its results are not certified (they never exclude
             or claim).  Named lines for
             what needs a closer look: the watch list (WATCH), exclusions with at most one certificate per excluded A_1.
   collect   collect.py (root claims, per t) on the flat folder with the windows (--windows, or built from the root cells of
@@ -325,6 +325,22 @@ class RetryIndex:
         return sorted(set(self.sets) - self.seen)
 
 
+def retry_log_problem(log):
+    """Why a retry log cannot be used, or None.  Every attempt must be [set, status, ...] with the status `survives` or an error
+    (a retry file that excluded something has `won`, and is refused elsewhere), and one set must not say both."""
+    outcome = {}
+    for x in log:
+        if not (isinstance(x, (list, tuple)) and len(x) > 1 and isinstance(x[1], str)):
+            return 'an attempt of its log is not [set, status, ...]'
+        if not (is_error(x[1]) or x[1] == 'survives'):
+            return 'an attempt has the status %r, which is neither survives nor an error' % x[1][:40]
+        got = outcome.setdefault(set_key(x[0]), set())
+        got.add('error' if is_error(x[1]) else 'ok')
+        if len(got) > 1:
+            return 'the set %s says both survives and an error' % ','.join(set_key(x[0]))
+    return None
+
+
 def pull_retry(sources, data, base, aws):
     """Each retry source into a local folder (only fb_*.res.json); returns [(source, folder)]."""
     got = []
@@ -351,7 +367,10 @@ def load_retry(got):
     error of its own is refused: its certificate is not checked here, so it cannot be used."""
     idx, problems = RetryIndex(), []
     for s, folder in got:
-        for p in sorted(glob.glob(os.path.join(folder, 'fb_*.res.json'))):
+        found = sorted(glob.glob(os.path.join(folder, 'fb_*.res.json')))
+        if not found:
+            problems.append('RETRY SOURCE WITHOUT RETRY FILES: %s has no fb_*.res.json in %s (a wrong path, or one folder level too high?)' % (s['name'], folder))
+        for p in found:
             name = os.path.basename(p)
             key = job_key(name)
             if key is None:
@@ -365,12 +384,16 @@ def load_retry(got):
             if not isinstance(r, dict) or not isinstance(r.get('log'), list):
                 problems.append('retry source %s: %s is not a retry result (no log)' % (s['name'], name))
                 continue
-            if (r.get('case'), r.get('L'), r.get('mask'), tuple(r.get('cls') or ()), r.get('A1')) != key[1:]:
+            if r.get('t', key[0]) != key[0] or (r.get('case'), r.get('L'), r.get('mask'), tuple(r.get('cls') or ()), r.get('A1')) != key[1:]:
                 problems.append('retry source %s: %s says another job than its name' % (s['name'], name))
                 continue
             if r.get('won') is not None or r.get('err'):
                 problems.append('RETRY SOURCE WITH AN EXCLUSION OR AN ERROR: %s of %s has %s; a retry source cannot carry a certificate '
                                 '(it is not checked here), so it is refused' % (name, s['name'], 'an exclusion' if r.get('won') is not None else 'err'))
+                continue
+            odd = retry_log_problem(r['log'])
+            if odd:
+                problems.append('RETRY SOURCE FILE REFUSED: %s of %s: %s' % (name, s['name'], odd))
                 continue
             idx.add(key, r['log'], s['name'])
     return idx, problems
@@ -658,7 +681,7 @@ def unfinished_cells(source, folder, shard, ts, retry=None):
         left = [u for u in doc.get('undecided') or [] if not (retry and undecided_is_settled(u, retry))]
         if len(left) < len(doc.get('undecided') or []):
             notes.append('RETRY SETTLED source %s cell %s: %d of %d undecided jobs had only retry errors that a --retry-source re-ran without '
-                         'error; their A_1 stay alive, and the retry results are not certified' % (
+                         'error; the retry adds no exclusion, and its results are not certified' % (
                              source['name'], c['id'], len(doc['undecided']) - len(left), len(doc['undecided'])))
         if left:
             incomplete.append('CELL WITH UNDECIDED JOBS source %s cell %s: %d jobs decided nothing (node limit or retry error), e.g. %s' % (
@@ -708,14 +731,26 @@ def inspect(folder, results, windows, t, retry=None):
     errs = [r['_name'] for r in results if r.get('err')]
     if errs:
         problems.append('%d result files record an error (err), e.g. %s: refused, as the brief asks (fail closed)' % (len(errs), ', '.join(errs[:3])))
+    unsure = []         # a root file whose range holds an A_1 that is an error survivor, or is in neither list: undecided, stays alive
+    for r in results:
+        if r['_kind'] != 'root' or r.get('err'):
+            continue
+        surv = r.get('survivors') if isinstance(r.get('survivors'), dict) else {}
+        listed = {int(a) for a in r.get('excluded') or []} | {int(a) for a in surv}
+        if any(isinstance(w, dict) and str(w.get('status', '')).startswith('error') for w in surv.values()) or \
+                any(a not in listed for a in range(int(r['lo']), int(r['hi']) + 1)):
+            unsure.append(r['_name'])
+    if unsure:
+        incomplete.append('UNDECIDED A_1 t=%d: %d root files have an A_1 that is an error survivor or is in neither the excluded nor the survivors '
+                          'list (first: %s); collect.py keeps these A_1 alive' % (t, len(unsure), ', '.join(unsure[:3])))
     retry_err, retry_settled = [], []
     for r in results:
         errors = error_sets(r.get('log')) if r['_kind'] == 'fb' else []
         if errors:
             (retry_settled if retry and retry.settles(job_key(r['_name']), errors) else retry_err).append(r['_name'])
     if retry_settled:
-        notes.append('RETRY SETTLED t=%d: %d retry files had error attempts that a --retry-source re-ran without error (first: %s); their A_1 '
-                     'stay alive, and the retry results are not certified' % (t, len(retry_settled), ', '.join(retry_settled[:3])))
+        notes.append('RETRY SETTLED t=%d: %d retry files had error attempts that a --retry-source re-ran without error (first: %s); the retry '
+                     'adds no exclusion, and its results are not certified' % (t, len(retry_settled), ', '.join(retry_settled[:3])))
     if retry_err:
         incomplete.append('RETRY ERROR t=%d: %d retry files have an attempt that ended in an error, which the sweep counts as undecided '
                           '(first: %s)' % (t, len(retry_err), ', '.join(retry_err[:3])))
@@ -1099,6 +1134,10 @@ def run(a, out):
 
     feed.begin('pull')
     retry_sources = [parse_source(x, RETRY_SUB) for x in a.retry_source]
+    retry_spec_of = {}
+    for spec, s in zip(a.retry_source, retry_sources):
+        if retry_spec_of.setdefault(s['name'], spec) != spec:
+            raise ClaimsError('--retry-source %s and --retry-source %s would share the folder %s: refused' % (retry_spec_of[s['name']], spec, s['name']))
     base = s3_base(a.s3_base, os.environ) if any(s['kind'] == 's3' for s in sources + retry_sources) else None
     got = pull(sources, data, base, a.aws)
     retry, retry_problems = load_retry(pull_retry(retry_sources, data, base, a.aws)) if retry_sources else (None, [])

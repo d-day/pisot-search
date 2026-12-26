@@ -1141,6 +1141,74 @@ class RetrySources(Fixture):
         self.assertIn('s3 sync s3://bucket/queue/test-runs/retry-1/out/compare/rust', log)
         self.assertIn('--include fb_*.res.json', log)
 
+    def refused(self, log, text_in, **fields):
+        top, _stem = self.job_with_error()
+        r = self.retry_folder(log, **fields)
+        rc, text = self.go('--retry-source', r, '--shard', self.shard_of(top), sources=[top])
+        self.assertEqual(rc, 3, text)
+        self.assertIn(text_in, text)
+
+    def test_a_status_that_is_neither_survives_nor_an_error_is_refused(self):
+        self.refused([[['c5'], 'feasible', 900]], 'neither survives nor an error')
+
+    def test_a_set_that_says_both_survives_and_an_error_is_refused(self):
+        self.refused([[['c5'], 'survives', 900], [['c5'], "error RuntimeError('x')", 3]], 'says both survives and an error')
+
+    def test_a_retry_file_with_an_err_is_refused(self):
+        self.refused([[['c5'], 'survives', 900]], 'RETRY SOURCE WITH AN EXCLUSION OR AN ERROR', err='RuntimeError')
+
+    def test_a_retry_file_without_a_log_is_refused(self):
+        self.refused(None, 'is not a retry result (no log)')
+
+    def test_a_retry_file_of_another_t_than_its_name_is_refused(self):
+        self.refused([[['c5'], 'survives', 900]], 'says another job than its name', t=14)
+
+    def test_a_retry_source_without_retry_files_is_refused(self):
+        top, _stem = self.job_with_error()
+        empty = os.path.join(self.tmp.name, 'empty_retry')
+        os.makedirs(empty)
+        rc, text = self.go('--retry-source', empty, '--shard', self.shard_of(top), sources=[top])
+        self.assertEqual(rc, 3, text)
+        self.assertIn('RETRY SOURCE WITHOUT RETRY FILES', text)
+
+    def test_two_retry_sources_that_would_share_one_folder_are_refused(self):
+        rc, text = run_main(self.out, '--t', '15', '--data', self.data, '--check', self.cc, '--source', 'j',
+                            '--retry-source', 'r:a/b', '--retry-source', 'r:a_b')
+        self.assertEqual(rc, 3, text)
+        self.assertIn('would share the folder', text)
+
+
+class UndecidedRootValues(Fixture):
+    """A root result with err null can still leave an A_1 undecided: an error survivor, or a value in neither list."""
+
+    def patched(self, edit):
+        top, folder = self.source()
+        c = self.classes[0]
+        path = os.path.join(folder, 'root_t15_A0_L2_m0_c%d%d_9_12.res.json' % c)
+        r = get(path)
+        edit(r)
+        put(path, r)
+        return top
+
+    def test_an_error_survivor_is_undecided_not_passed(self):
+        top = self.patched(lambda r: r['survivors'].update({'12': {'A1': [12, 12], 'status': "error RuntimeError('singular matrix')"}}) or r['excluded'].remove(12))
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 4, text)
+        self.assertIn('UNDECIDED A_1 t=15', text)
+
+    def test_a_value_in_neither_list_is_undecided_not_passed(self):
+        def drop(r):
+            r['excluded'].remove(12)
+        top = self.patched(drop)
+        rc, text = self.go(sources=[top])
+        self.assertEqual(rc, 4, text)
+        self.assertIn('UNDECIDED A_1 t=15', text)
+
+    def test_an_ordinary_feasible_survivor_is_not_undecided(self):
+        top = self.patched(lambda r: (r['excluded'].remove(12), r['survivors'].update({'12': {'status': 'feasible'}})))
+        rc, text = self.go(sources=[top])
+        self.assertNotIn('UNDECIDED A_1', text)
+
 
 @unittest.skipUnless(POSIX and os.path.isdir(S1B), 'needs ~/s1b_small/1 (result files of stage 1b, part 1)')
 class RealStage1b(Fixture):
