@@ -22,6 +22,7 @@ case "$*" in
     echo "wind_down $*" >> "$T/calls.log"
     if [ "$SCENARIO" = grace_stop ]; then touch "$T/grace_up"; exec /bin/sleep 30; fi
     [ "$SCENARIO" = grace_cap ] && exit 3   # budget cap hit during the grace period
+    [ "$SCENARIO" = grace_fail ] && exit 2  # wind_down.py itself failed (bad setting, crash)
     exit 0 ;;
   *fleet_done.py*)
     [ "${FLEET:-}" = won ] && { echo 263; exit 0; }; exit 1 ;;
@@ -35,7 +36,7 @@ case "$*" in
 esac
 STUB
 printf '#!/bin/bash\necho "$*" >> "$T/sudo.log"; echo "sudo $*" >> "$T/calls.log"\n' > "$T/bin/sudo"
-printf '#!/bin/bash\nexit 0\n' > "$T/bin/sleep"
+printf '#!/bin/bash\necho "sleep $*" >> "$T/calls.log"\nexit 0\n' > "$T/bin/sleep"
 printf '#!/bin/bash\necho "${SYSTEM_STATE:-running}"\n' > "$T/bin/systemctl"
 chmod +x "$T"/bin/*
 export T HOME="$T/home" PISOT_SRC="$T/src" PISOT_BUDGET_USD=15 PISOT_MACHINE_TYPE=x PISOT_WORKERS=1
@@ -136,6 +137,13 @@ run done commit_default WORKER_RC=0 PISOT_IDLE_GRACE_MIN=
 check "commitment: an empty setting falls back to 5 minutes" "$(has '--grace-min 5 ')" 1
 run budget commit_cap
 check "commitment: only the budget cap powers off with no wait" "$(has wind_down)" 0
+
+# wind_down.py failing must not end the wait: the node waits the grace period out itself.
+run done grace_fail WORKER_RC=0 PISOT_IDLE_GRACE_MIN=2 SCENARIO=grace_fail
+check "failed wind_down: waits the grace period out (24 steps of 5 s, then 5 s before poweroff)" "$(has 'sleep 5')" 25
+check "failed wind_down: says so" "$(grep -c 'wind_down.py ended with status 2' "$T/out")" 1
+check "failed wind_down: then powers off" "$(cat "$T/sudo.log")" poweroff
+check "failed wind_down: poweroff comes after the waiting" "$(order 'sleep 5')" before
 
 run grace_cap grace_cap WORKER_RC=0
 check "budget cap during the grace period powers off" "$(cat "$T/sudo.log")" poweroff

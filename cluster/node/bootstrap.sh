@@ -26,6 +26,9 @@ printf 'pisot ALL=(root) NOPASSWD: /usr/sbin/poweroff, /sbin/poweroff, /usr/bin/
 chmod 440 /etc/sudoers.d/pisot-node
 visudo -cf /etc/sudoers.d/pisot-node >/dev/null || { rm -f /etc/sudoers.d/pisot-node; echo "bad sudoers" >&2; exit 1; }
 
+# Automatic security updates must not restart pisot-node in the middle of a job.
+install -D -m 644 "$SRC/cluster/node/needrestart-pisot.conf" /etc/needrestart/conf.d/pisot.conf
+
 # Build the search binary once; later updates rebuild only when enum_q.c changes.
 if [ ! -x "$SRC/muse-resume/pipeline/enum_q" ]; then
   runuser -u pisot -- bash "$SRC/cluster/build_linux.sh" >/var/log/pisot-build.log 2>&1 \

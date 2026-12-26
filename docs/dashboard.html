@@ -58,6 +58,20 @@
   @media(prefers-reduced-motion:reduce){ .feed-pills .pill:not(.billed){ transition: none; } }
   .feed-pills .pill .dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border: 2px solid var(--card); box-sizing: content-box; }
   .feed-pills .pill .dot.live { box-shadow: none; }
+  .fable-fuel { font:600 0.72rem ui-monospace,Menlo,Consolas,monospace; padding:2px 8px; border:1px solid var(--border); border-radius:999px; color:var(--muted); white-space:nowrap; }
+  .fable-fuel i { display:inline-block; width:38px; height:5px; margin:0 5px 1px; border-radius:3px; background:var(--border); vertical-align:middle; overflow:hidden; }
+  .fable-fuel i b { display:block; height:100%; background:var(--green); }
+  .fable-fuel.paced { color:var(--amber); border-color:var(--amber); } .fable-fuel.paced i b { background:var(--amber); }
+  .fable-fuel.stopped, .fable-fuel.stale { color:var(--red); border-color:var(--red); } .fable-fuel.stopped i b { background:var(--red); }
+  .fable-dossier { margin-top:8px; border-color:#3b2f63; }
+  .fable-dossier .fd-tag { color:#c4b5fd; font-weight:700; }
+  .fable-dossier .fd-text { color:#dbe4f7; margin:4px 0; font-family:ui-sans-serif,system-ui,sans-serif; font-size:13.5px; line-height:1.55; }
+  .fable-dossier .fd-facts { color:#93a4c7; font-size:11.5px; }
+  .fable-dossier .fd-stale { color:var(--amber); }
+  .fable-spot { margin-top:8px; border:1px solid #3b2f63; border-radius:10px; padding:9px 14px; background:#120f26; font-size:12.5px; }
+  .fable-spot h3 { margin:0 0 4px; font-size:0.82rem; color:#c4b5fd; }
+  .fable-spot .sp { padding:5px 0; border-top:1px solid #241d46; }
+  .fable-spot .sp-k { color:#fbbf24; font-weight:700; }
   .feed-pills .pill.billed { color: var(--muted); border-color: var(--border); }
   .feed-pills .pill.billed.live { color: var(--green); border-color: var(--green); }
   .feed-pills .pill.billed.stale { color: var(--amber); border-color: var(--amber); }
@@ -559,6 +573,8 @@
             <span class="pill local" id="pillLocal" title="Local PC feed">L<span id="dotLocal" class="dot"></span><span id="statusLocal" class="sr-only">LOCAL</span></span>
             <span class="pill billed" id="pillBilled" title="Billing sync: loading">$<span id="dotBilled" class="dot"></span><span id="statusBilled" class="sr-only">Billing: Loading</span></span>
           </span>
+          <!-- Fable observatory fuel gauge: this week's API spend against its cap (status_fable.json). Hidden until the file exists. -->
+          <span id="fableFuel" class="fable-fuel hidden" role="status"></span>
           <button type="button" class="orch-btn" id="orchExpand" aria-expanded="false" aria-controls="orchNodes"
             title="Show every node the watchdog sees: state, CPU, cost per hour, what it is working on, why it is parked">Nodes ▾</button>
         </div>
@@ -624,6 +640,9 @@
     </div>
     <div class="event-key" id="heatEventKey" aria-label="Action emoji key and event counts"></div>
     <div class="cell-detail" id="heatDetail" aria-live="polite"></div>
+    <!-- Fable's plain-English note on the selected cell (status_fable_dossiers.json). Hidden until there is one. -->
+    <div class="cell-detail fable-dossier hidden" id="fableDossier" aria-live="polite"></div>
+    <div class="fable-spot hidden" id="fableSpotlight"></div>
   </section>
   <div id="heatTooltip"></div>
 
@@ -1532,6 +1551,68 @@ function renderBilledPill(summary, billed) {
   dot.className = st.dot;
   pill.title = st.title;
   sr.textContent = st.text;
+}
+
+// ---- Fable observatory (cluster/orchestrator/fable_observatory.py, docs/FABLE_OBSERVATORY.md) -------------------------
+// Two public files, both optional: status_fable.json (this week's spend, optional spotlight items) and
+// status_fable_dossiers.json (one note per cell). The notes are written by a model and unreviewed: they are shown
+// apart from the counted facts and never say what is certified (the grid does that).
+const FABLE_STATUS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_fable.json');
+const FABLE_DOSSIERS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_fable_dossiers.json');
+const FABLE_STALE_MS = 6 * 3600 * 1000;
+let fableStatus = null, fableDossiers = null;
+function setFableData(status, dossiers) { fableStatus = status || null; fableDossiers = dossiers || null; renderFable(); }
+function fableFuelState(st, nowMs) {
+  const w = st && st.week;
+  if (!w || typeof w.spent_usd !== 'number' || !(w.cap_usd > 0)) return null;
+  const ageMs = nowMs - (st.updated_ts || 0) * 1000;
+  const stale = ageMs > FABLE_STALE_MS;
+  const pct = Math.min(100, Math.max(0, 100 * w.spent_usd / w.cap_usd));
+  const cls = stale ? 'stale' : (w.state === 'stopped' ? 'stopped' : w.state === 'paced' ? 'paced' : '');
+  const title = `Fable API spend, week of ${w.week_start}: $${w.spent_usd.toFixed(2)} of $${w.cap_usd} cap, ${w.calls} calls. ` +
+    `Hard stop $${w.hard_stop_usd}; the pace allows $${w.pace_usd_today} so far. ` +
+    (w.state === 'paced' ? 'Waiting for the pace to catch up. ' : '') + (w.state === 'stopped' ? 'Stopped at the hard stop. ' : '') +
+    (stale ? `Last published ${fmtDur(ageMs / 1000)} ago.` : '');
+  return { text: `$${Math.round(w.spent_usd)}/$${Math.round(w.cap_usd)} wk`, cls, title, pct };
+}
+function fableDossierHtml(doc, t, L) {
+  const c = doc && doc.cells && doc.cells[`${t}-${L}`];
+  if (!c || !c.narrative) return '';
+  const f = c.facts || {};
+  const sv = Object.entries(f.survivors_by_status || {}).map(([k, n]) => `${orchEsc(n)} ${orchEsc(k)}`).join(', ') || 'none';
+  return `<div><span class="fd-tag" title="Written by a model from the counted facts below. Not reviewed, not a proof.">Fable's note · AI-written, unreviewed</span>` +
+    `${c.stale ? ' <span class="fd-stale" title="The counts changed after this note was written">· older than the counts</span>' : ''}</div>` +
+    `<div class="fd-text">${orchEsc(c.narrative)}</div>` +
+    `<div class="fd-facts" title="Counted from the main ledger file by code, not by the model. Cells kept in the ledger archive are not included.">` +
+    `counted: ${orchEsc(f.quadrants_recorded ?? '?')} quadrants recorded · ${orchEsc(f.candidates_enumerated ?? '?')} candidates · survivors: ${sv}` +
+    `${f.survivors_undecided ? ` · <b>${orchEsc(f.survivors_undecided)} undecided</b>` : ''}</div>`;
+}
+function fableSpotlightHtml(st) {
+  const items = (st && Array.isArray(st.spotlight) ? st.spotlight : []).slice(0, 5);
+  if (!items.length) return '';
+  const link = u => /^https:\/\/github\.com\/d-day\/pisot-search\//.test(u || '')
+    ? ` · <a href="${orchEsc(u)}" target="_blank" rel="noopener noreferrer">draft ↗</a>` : '';
+  return '<h3>Spotlight · found by Fable, unreviewed</h3>' + items.map(i =>
+    `<div class="sp"><span class="sp-k">${orchEsc(i.kind || 'note')}</span> ${i.cell ? `<b>${orchEsc(i.cell)}</b> · ` : ''}${orchEsc(i.title || '')}` +
+    `<div>${orchEsc(i.text || '')}</div>` +
+    `${i.witness_checks != null ? `<div style="color:var(--muted)">checked against ${orchEsc(i.witness_checks)} known Pisot witnesses, none wrongly excluded</div>` : ''}${link(i.pr_url)}</div>`).join('');
+}
+function renderFable() {
+  const fuel = document.getElementById('fableFuel');
+  if (fuel) {
+    const st = fableFuelState(fableStatus, Date.now());
+    fuel.classList.toggle('hidden', !st);
+    if (st) {
+      fuel.className = 'fable-fuel' + (st.cls ? ' ' + st.cls : '');
+      fuel.innerHTML = `Fable <i><b style="width:${st.pct.toFixed(0)}%"></b></i>${orchEsc(st.text)}`;
+      fuel.title = st.title;
+    }
+  }
+  const spot = document.getElementById('fableSpotlight');
+  if (spot) { const h = fableSpotlightHtml(fableStatus); spot.innerHTML = h; spot.classList.toggle('hidden', !h); }
+  const [, t, L] = String(typeof heatSelected === 'string' ? heatSelected : '').split('|');
+  const box = document.getElementById('fableDossier');
+  if (box) { const h = t ? fableDossierHtml(fableDossiers, +t, +L) : ''; box.innerHTML = h; box.classList.toggle('hidden', !h); }
 }
 
 // What a card's pill calls it; any other card is its prefix in capitals.
@@ -2649,20 +2730,25 @@ function mergeTestRuns(feeds) {
                    work: '', shared: false, caps: '', stages: null, about: null }; runs.set(run.id, m); }
     if (run.shared === true) m.shared = true;
     m.feeds.push(feed);
-    if (isLive(feed.data) && !run.ended) m.working = true;
+    // Who started it, the kind, the timer and the code are facts about the nodes still running the run:
+    // a node that has ended (idle, failed, stopped) or whose feed has gone quiet is no longer running it.
+    const working = isLive(feed.data) && !run.ended;
+    if (working) m.working = true;
     if (run.finished_ts) m.finishedMs = Math.min(m.finishedMs, run.finished_ts * 1000);
     m.valid = Math.max(m.valid, run.valid || 0);
     if (run.started_ts) m.startedMs = Math.min(m.startedMs, run.started_ts * 1000);
-    m.kind = m.kind || testWord(run.kind);
-    m.by = m.by || testWord(run.by);
-    m.searcher = m.searcher || testWord(run.searcher);
-    m.verifier = m.verifier || testWord(run.verifier);
-    m.timer = m.timer || Number(run.sub_timeout) || 0;
-    m.caps = m.caps || testWord(run.caps_mode);
+    if (working) {
+      m.kind = m.kind || testWord(run.kind);
+      m.by = m.by || testWord(run.by);
+      m.searcher = m.searcher || testWord(run.searcher);
+      m.verifier = m.verifier || testWord(run.verifier);
+      m.timer = m.timer || Number(run.sub_timeout) || 0;
+      m.caps = m.caps || testWord(run.caps_mode);
+    }
     m.about = m.about || testAnswers(run.about);
     if (Object.hasOwn(RUN_MARKS, run.work)) m.work = run.work;
     if (run.stages && stageNum(run.stages.done) >= stageNum((m.stages || {}).done)) m.stages = run.stages;
-    if (/^[0-9a-f]{7,40}$/.test(run.git_sha || '')) m.code.add(run.git_sha.slice(0, 7));
+    if (working && /^[0-9a-f]{7,40}$/.test(run.git_sha || '')) m.code.add(run.git_sha.slice(0, 7));
     if (run.cells_sha) m.shas.add(run.cells_sha);
     for (const r of (run.rows || [])) {
       let row = m.rows.get(r.t);
@@ -3293,6 +3379,7 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     document.getElementById('heatDetail').innerHTML = detailHtml(mode, t, L) +
       ` <button type="button" class="copy-cell" data-copy="${cellId}" ` +
       `title="Copy cell ID ${cellId}">⧉ ${cellId}</button>`;
+    renderFable();
     const btn = document.querySelector('#heatDetail .copy-cell');
     if (btn) btn.addEventListener('click', () => {
       if (navigator.clipboard) navigator.clipboard.writeText(cellId);
@@ -4011,6 +4098,7 @@ async function pollFull() {
     if (summary) costLedger = summary;
     const billedDoc = await fetchOpt(BILLED_SUMMARY);
     if (billedDoc) { billedData = billedDoc; billedNow = billedSummary(billedData); }
+    setFableData(await fetchOpt(FABLE_STATUS), await fetchOpt(FABLE_DOSSIERS));
     if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); tourRows = certifiedRows.size; }
     tourButton();
   }
