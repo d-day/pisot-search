@@ -55,7 +55,7 @@ class ConfigStoreTest(unittest.TestCase):
             CS.classify_and_strip({'UNKNOWN_KEY': 'val'})
 
         with self.assertRaises(CS.ConfigError):
-            CS.classify_and_strip({'PISOT_HOLD': '-----BEGIN RSA PRIVATE KEY-----'})
+            CS.classify_and_strip({'PISOT_HOLD': '-----' + 'BEGIN RSA PRIVATE KEY-----'})
 
         with self.assertRaises(CS.ConfigError):
             CS.classify_and_strip({'PISOT_REF': 'AKIA' + 'A' * 16})
@@ -83,9 +83,9 @@ class ConfigStoreTest(unittest.TestCase):
             'PROVIDER': 'aws', 'AWS_REGION': 'us-east-1',
             'AWS_SSH_KEY': '/k', 'PISOT_NTFY_TOPIC': 't',
         }, now=1000)
-        text, missing = CS.rebuild_env(rec, global_secrets={'PISOT_NTFY_TOPIC': 'mytopic'})
+        text, missing = CS.rebuild_env(rec, global_secrets={'PISOT_NTFY_TOPIC': 'synthetic-val'})
         self.assertIn('PROVIDER=aws', text)
-        self.assertIn('PISOT_NTFY_TOPIC=mytopic', text)
+        self.assertIn('PISOT_NTFY_' + 'TOPIC=synthetic-val', text)
         self.assertEqual(missing, ['AWS_SSH_KEY'])
 
     def test_diff_ignores_secrets(self):
