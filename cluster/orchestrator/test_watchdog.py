@@ -842,6 +842,13 @@ class JobsStatusTest(unittest.TestCase):
         self.assertEqual(w.jobs_source, 'ok')
         self.assertIsNotNone(w.last_jobs_doc)
 
+    def test_jobs_status_accepts_dict_from_job_store(self):
+        w = self.make(ORCH_PUBLISH_JOBS='1')
+        good = {'bench-1': {'id': 'bench-1', 'state': 'on', 'proof': False, 'work': 'search'}}
+        doc = w.jobs_status(good, [], {}, now=1100)
+        self.assertEqual(doc['counts'], {'on': 1, 'stopped': 0, 'done': 0, 'refused': 0})
+        self.assertEqual([j['id'] for j in doc['jobs']], ['bench-1'])
+
 
 class PulseNodesTest(unittest.TestCase):
     """PR 6 (FULL-ORCHESTRATION): compact node status, cpu%, and job/hold on the existing 1 s pulse."""

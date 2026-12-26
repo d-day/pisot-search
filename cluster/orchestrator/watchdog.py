@@ -306,8 +306,41 @@ def cluster_info(cluster):
     }
 
 
+_S3_CLIENT = None
+_S3_CLIENT_TRIED = False
+
+
+def _s3_client():
+    """Return a shared boto3 S3 client if installed, else None (falls back to aws CLI)."""
+    global _S3_CLIENT, _S3_CLIENT_TRIED
+    if not _S3_CLIENT_TRIED:
+        _S3_CLIENT_TRIED = True
+        try:
+            import boto3
+            _S3_CLIENT = boto3.client('s3')
+        except Exception:
+            _S3_CLIENT = None
+    return _S3_CLIENT
+
+
+def _split_s3_uri(uri):
+    rest = uri[len('s3://'):]
+    return rest.split('/', 1)
+
+
 def s3_read(uri):
-    """('ok', bytes) | ('missing', None) | ('error', message). Uses the aws CLI's credentials."""
+    """('ok', bytes) | ('missing', None) | ('error', message). Prefers boto3, falls back to aws CLI."""
+    client = _s3_client() if uri.startswith('s3://') else None
+    if client is not None:
+        try:
+            bucket, key = _split_s3_uri(uri)
+            r = client.get_object(Bucket=bucket, Key=key)
+            return 'ok', r['Body'].read()
+        except Exception as exc:
+            code = getattr(exc, 'response', {}).get('Error', {}).get('Code', '')
+            if code in ('NoSuchKey', '404'):
+                return 'missing', None
+            return 'error', str(exc)[:200]
     try:
         r = subprocess.run(['aws', 's3', 'cp', uri, '-', '--only-show-errors'],
                            capture_output=True, timeout=60)
@@ -913,6 +946,16 @@ class Watchdog:
             f.write(text)
         if not uri or self.dry_run:
             return True
+        client = _s3_client() if uri.startswith('s3://') else None
+        if client is not None:
+            try:
+                bucket, key = _split_s3_uri(uri)
+                client.put_object(Bucket=bucket, Key=key, Body=text.encode('utf-8'),
+                                  ContentType='application/json', CacheControl='no-cache, max-age=0')
+                return True
+            except Exception as exc:
+                log(f'publish {label} failed (boto3): {exc}')
+                return False
         r = subprocess.run(['aws', 's3', 'cp', local, uri, '--content-type', 'application/json',
                             '--cache-control', 'no-cache, max-age=0', '--only-show-errors'],
                            capture_output=True, text=True, timeout=60)
@@ -938,7 +981,7 @@ class Watchdog:
         os.environ.setdefault('PISOT_JOBS_READERS', str(self.conf.get('PISOT_JOBS_READERS', '1') or '1'))
         import jobs as J
         self.jobs_mod = J
-        self.job_store = J.JobStore(self.jobs_uri, cache_dir=None)
+        self.job_store = J.JobStore(self.jobs_uri, client=_s3_client(), cache_dir=None)
         return self.job_store
 
     def _read_jobs_round(self, now=None):
@@ -969,7 +1012,10 @@ class Watchdog:
         reports = reports if isinstance(reports, dict) else {}
         counts = {'on': 0, 'stopped': 0, 'done': 0, 'refused': len(bad or [])}
         open_jobs, done_jobs = [], []
-        for job in (good or []):
+        items = good.values() if isinstance(good, dict) else (good or [])
+        for job in items:
+            if not isinstance(job, dict):
+                continue
             st = job.get('state', 'on')
             if st in counts:
                 counts[st] += 1
