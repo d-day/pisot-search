@@ -400,10 +400,19 @@ class Watchdog:
         self.state = 'running'
         # Rich public status_fleet.json (off by default unless ORCH_PUBLISH_FLEET=1)
         self.publish_fleet = is_truthy(conf.get('ORCH_PUBLISH_FLEET'))
+        self.publish_jobs = is_truthy(conf.get('ORCH_PUBLISH_JOBS'))
+        self.jobs_uri = conf.get('ORCH_JOBS_URI', '').strip()
+        try:
+            self.jobs_done_limit = max(0, int(conf.get('ORCH_JOBS_DONE_LIMIT', '20') or 20))
+        except ValueError:
+            self.jobs_done_limit = 20
+        self.job_store = None
+        self.jobs_mod = None
         self.fleet_meta_static = load_fleet_meta()
         self.last_fleet_meta = {}
         self.last_feeds = {}
         self.last_reports = {}
+        self.last_jobs_doc = None
         self.jobs_source = 'off'
         self.leak_blocks = 0
         self.owner = self.conf.get('ORCH_HOST') or socket.gethostname()
@@ -891,17 +900,138 @@ class Watchdog:
         local = os.path.expanduser(self.conf.get('ORCH_STATUS_FILE', '~/.cache/pisot/status_orchestrator.json'))
         self.publish_file(doc, uri, local, label='status_orchestrator', check_leak=False)
 
-    def publish_extras(self, rows):
+    def _init_job_store(self):
+        """Lazy in-memory JobStore with READERS bounded to 1 on the orchestrator (1 GB RAM safety)."""
+        if self.job_store is not None:
+            return self.job_store
+        if not self.jobs_uri:
+            return None
+        cluster_dir = os.path.dirname(HERE)
+        if cluster_dir not in sys.path:
+            sys.path.insert(0, cluster_dir)
+        os.environ.setdefault('PISOT_JOBS_READERS', str(self.conf.get('PISOT_JOBS_READERS', '1') or '1'))
+        import jobs as J
+        self.jobs_mod = J
+        self.job_store = J.JobStore(self.jobs_uri, cache_dir=None)
+        return self.job_store
+
+    def _read_jobs_round(self, now=None):
+        """Read node reports (and job specs if ORCH_PUBLISH_JOBS=1) once per round."""
+        if not (self.publish_fleet or self.publish_jobs) or not self.jobs_uri:
+            self.jobs_source = 'off'
+            return
+        try:
+            store = self._init_job_store()
+            if store is None:
+                self.jobs_source = 'off'
+                return
+            reports = store.nodes()
+            self.last_reports = reports if isinstance(reports, dict) else {}
+            self.jobs_source = 'ok'
+            if self.publish_jobs:
+                good, bad = store.jobs()
+                self.last_jobs_doc = self.jobs_status(good, bad, self.last_reports, now=now)
+        except Exception as exc:
+            self.jobs_source = 'error'
+            log(f'jobs read failed (keeping previous cache): {exc}')
+
+    def jobs_status(self, good, bad, reports, now=None, done_limit=None):
+        """Build strict-allowlist secret-free v1 status_jobs.json."""
+        now_i = int(time.time() if now is None else now)
+        limit = self.jobs_done_limit if done_limit is None else max(0, int(done_limit))
+        J = self.jobs_mod
+        reports = reports if isinstance(reports, dict) else {}
+        counts = {'on': 0, 'stopped': 0, 'done': 0, 'refused': len(bad or [])}
+        open_jobs, done_jobs = [], []
+        for job in (good or []):
+            st = job.get('state', 'on')
+            if st in counts:
+                counts[st] += 1
+            if st == 'done':
+                done_jobs.append(job)
+            else:
+                open_jobs.append(job)
+        if J is not None and hasattr(J, 'order'):
+            open_jobs.sort(key=J.order)
+        done_jobs.sort(key=lambda j: int(j.get('started_ts') or j.get('created_ts') or 0), reverse=True)
+        selected = open_jobs + done_jobs[:limit]
+        out_jobs = []
+        for job in selected:
+            jid = str(job.get('id') or '')
+            work = J.work_of(job) if (J is not None and hasattr(J, 'work_of')) else str(job.get('work') or 'search')
+            active_nodes = sorted(
+                n for n, rep in reports.items()
+                if isinstance(rep, dict) and rep.get('job') == jid
+                and (now_i - float(rep.get('ts') or 0)) < REPORT_SILENT_SEC
+            )
+            given_up_nodes = sorted(
+                n for n, rep in reports.items()
+                if isinstance(rep, dict) and jid in (rep.get('given_up') or {})
+            )
+            grew_gb, grew_node = (None, None)
+            if J is not None and hasattr(J, 'disk_growth'):
+                grew_gb, grew_node = J.disk_growth(jid, reports)
+            raw_about = job.get('about') if isinstance(job.get('about'), dict) else {}
+            about = {k: str(raw_about[k]) for k in ('what', 'learn', 'series') if raw_about.get(k)} or None
+            cells = job.get('cells') if isinstance(job.get('cells'), list) else []
+            out_jobs.append({
+                'id': jid,
+                'state': job.get('state', 'on'),
+                'proof': bool(job.get('proof')),
+                'work': work,
+                't_min': job.get('t_min'),
+                't_max': job.get('t_max'),
+                'cells_count': len(cells),
+                'priority': int(job.get('priority') or 0),
+                'shared': bool(job.get('shared')),
+                'nodes': list(job.get('nodes') or []),
+                'active_nodes': active_nodes,
+                'given_up_nodes': given_up_nodes,
+                'same_node_as': job.get('same_node_as') or None,
+                'kind': str(job.get('kind') or ''),
+                'by': str(job.get('by') or ''),
+                'created_ts': int(job.get('created_ts') or 0),
+                'started_ts': int(job.get('started_ts') or 0),
+                'disk_gb': int(job.get('disk_gb') or 0),
+                'disk_grew_gb': grew_gb,
+                'disk_grew_node': grew_node,
+                'budget_usd': float(job.get('budget_usd') or 0.0),
+                'about': about,
+            })
+        return {
+            'v': 1,
+            'generated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now_i)),
+            'updated_ts': now_i,
+            'check_interval_sec': self.every,
+            'stale_after_sec': STATUS_STALE_SEC,
+            'owner': self.owner,
+            'done_limit': limit,
+            'counts': counts,
+            'notes': {
+                'scope': 'Active, stopped, and recent done jobs only (counts.done has full total). No queue cells, claims, or S3 URIs.',
+                'proof': 'true counts toward the mathematical proof; false is a test run.',
+                'commands': 'Full archive/refused: job.py list --all | One job: job.py show <id>',
+            },
+            'jobs': out_jobs,
+        }
+
+    def publish_extras(self, rows, include_jobs=False):
         """Publish optional public summary feeds (off by default)."""
         if self.publish_fleet:
             uri = self.conf.get('ORCH_FLEET_S3_URI') or sibling_s3_uri(
                 self.conf.get('ORCH_STATUS_S3_URI', ''), 'status_fleet.json')
             local = os.path.expanduser(self.conf.get('ORCH_FLEET_FILE', '~/.cache/pisot/status_fleet.json'))
             self.publish_file(self.fleet_status(rows), uri, local, label='status_fleet', check_leak=True)
+        if include_jobs and self.publish_jobs and self.last_jobs_doc is not None:
+            uri = self.conf.get('ORCH_JOBS_S3_URI') or sibling_s3_uri(
+                self.conf.get('ORCH_STATUS_S3_URI', ''), 'status_jobs.json')
+            local = os.path.expanduser(self.conf.get('ORCH_JOBS_FILE', '~/.cache/pisot/status_jobs.json'))
+            self.publish_file(self.last_jobs_doc, uri, local, label='status_jobs', check_leak=True)
 
     def round(self):
         self.alerts = [a for a in self.alerts if not a.startswith('Orchestrator: ')][-10:]
         rows = [self.check(n, m) for n, m in self.clusters]
+        self._read_jobs_round()
         self.last_check_ts = int(time.time())
         return rows
 
@@ -936,7 +1066,7 @@ class Watchdog:
             while True:
                 rows = self.round()
                 self.publish(self.status(rows))
-                self.publish_extras(rows)
+                self.publish_extras(rows, include_jobs=True)
                 if once:
                     return 0
                 self.idle(rows)

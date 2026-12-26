@@ -72,6 +72,15 @@ It is public via the bucket's existing `status_*.json` policy, carries no secret
 * **Leak guard:** before upload, the serialized JSON is scanned for `s3://`, `gs://`, `ntfy.sh/`, `ocid1.`, `arn:aws`, `i-<17hex>`, `AKIA`/`ASIA`, and `-----BEGIN`. Any match blocks the upload and raises an alert.
 * **IAM permission:** add `arn:aws:s3:::BUCKET/status_fleet.json` to `s3:PutObject` before enabling on a live host.
 
+## Job summary feed (`status_jobs.json`, off by default)
+
+When `ORCH_PUBLISH_JOBS=1` and `ORCH_JOBS_URI` are set, `watchdog.py` reads the job store once per round (`120 s`), shares `store.nodes()` with `status_fleet.json`, and publishes a strict-allowlist `status_jobs.json`.
+
+* **Memory safety:** defaults `PISOT_JOBS_READERS=1` on the orchestrator so the 1 GB swapless micro VM never spawns 8 concurrent `aws` CLIs.
+* **Bounded size:** includes all `on` and `stopped` jobs plus the newest `ORCH_JOBS_DONE_LIMIT` (`20`) `done` jobs; `counts` holds the full totals (`on`, `stopped`, `done`, `refused`).
+* **Excluded:** `queue`, `program`, `code`, `workdir`, `pip`, `items`, `certs`, `recheck`, `watch`, `settings`, `enum_q`, `note`, cell lists, claims, S3 URIs, and raw error text.
+* **IAM permissions:** add `s3:GetObject` on `queue/jobs/spec/*` and `queue/jobs/nodes/*`, `s3:ListBucket` prefixes for both, and `s3:PutObject` on `status_jobs.json`.
+
 ## CPU line on the bar
 
 The bar shows a small line of the orchestrator machine's own CPU, after the "N/M up" count.\

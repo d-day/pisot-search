@@ -758,5 +758,90 @@ class FleetStatusTest(unittest.TestCase):
         self.assertEqual(ca('stopping'), 'STOPPING')
 
 
+class JobsStatusTest(unittest.TestCase):
+    """PR 2 (FULL-ORCHESTRATION): strict-allowlist status_jobs.json, off by default."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def make(self, **conf):
+        c = {
+            'ORCH_STATUS_S3_URI': 's3://bkt/status_orchestrator.json',
+            'ORCH_JOBS_FILE': os.path.join(self.dir, 'status_jobs.json'),
+            'ORCH_FLEET_FILE': os.path.join(self.dir, 'status_fleet.json'),
+            'ORCH_HOST': 'oci-free-micro',
+        }
+        c.update(conf)
+        return self.wd.Watchdog(c, dry_run=True)
+
+    def test_off_by_default_writes_nothing(self):
+        w = self.make()
+        self.assertFalse(w.publish_jobs)
+        w.publish_extras([], include_jobs=True)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'status_jobs.json')))
+
+    def test_strict_allowlist_counts_and_done_limit(self):
+        w = self.make(ORCH_PUBLISH_JOBS='1', ORCH_JOBS_DONE_LIMIT='2')
+        good = [
+            {
+                'id': 'bench-1', 'state': 'on', 'proof': False, 'work': 'search',
+                't_min': 9, 't_max': 9, 'cells': ['B9.1.1', 'B9.1.2'],
+                'priority': 1, 'shared': False, 'nodes': ['aws-east2'],
+                'kind': 'benchmark', 'by': 'Drew', 'created_ts': 1000, 'started_ts': 1005,
+                'disk_gb': 10, 'budget_usd': 2.0,
+                'about': {'what': 'speed test', 'learn': 'throughput', 'series': 'bench', 'extra': 'drop-me'},
+                'queue': 's3://secret-bucket/queue/bench-1',
+                'program': '/opt/secret/run.sh',
+                'note': 'private note with s3://foo',
+                'settings': {'ENUM_Q': 'secret'},
+            },
+            {'id': 'done-1', 'state': 'done', 'started_ts': 100},
+            {'id': 'done-2', 'state': 'done', 'started_ts': 200},
+            {'id': 'done-3', 'state': 'done', 'started_ts': 300},
+        ]
+        bad = [{'id': 'bad-1', 'error': 'raw secret'}]
+        reports = {
+            'aws-east2': {'job': 'bench-1', 'ts': 1050, 'given_up': {}},
+            'oci-s3-ad1': {'job': 'other', 'ts': 100, 'given_up': {'bench-1': 'raw secret error'}},
+        }
+        doc = w.jobs_status(good, bad, reports, now=1100)
+        self.assertEqual(doc['counts'], {'on': 1, 'stopped': 0, 'done': 3, 'refused': 1})
+        self.assertEqual(doc['done_limit'], 2)
+        self.assertEqual([j['id'] for j in doc['jobs']], ['bench-1', 'done-3', 'done-2'])
+        j0 = doc['jobs'][0]
+        self.assertEqual(j0['cells_count'], 2)
+        self.assertEqual(j0['active_nodes'], ['aws-east2'])
+        self.assertEqual(j0['given_up_nodes'], ['oci-s3-ad1'])
+        self.assertEqual(j0['about'], {'what': 'speed test', 'learn': 'throughput', 'series': 'bench'})
+        for forbidden in ('queue', 'program', 'note', 'settings', 'cells'):
+            self.assertNotIn(forbidden, j0)
+        self.assertNotIn('raw secret error', json.dumps(doc))
+        self.assertNotIn('secret-bucket', json.dumps(doc))
+        self.assertIsNone(self.wd.has_private_leak(json.dumps(doc)))
+
+    def test_shared_nodes_read_once_per_round(self):
+        w = self.make(ORCH_PUBLISH_FLEET='1', ORCH_PUBLISH_JOBS='1', ORCH_JOBS_URI='s3://bkt/queue/jobs')
+        calls = {'nodes': 0, 'jobs': 0}
+
+        class FakeStore:
+            def nodes(self):
+                calls['nodes'] += 1
+                return {'aws-east2': {'ts': 1000, 'disk_free_gb': 50, 'disk_total_gb': 100, 'job': 'j1'}}
+
+            def jobs(self):
+                calls['jobs'] += 1
+                return ([{'id': 'j1', 'state': 'on'}], [])
+
+        w.job_store = FakeStore()
+        w._read_jobs_round(now=1020)
+        self.assertEqual(calls, {'nodes': 1, 'jobs': 1})
+        self.assertEqual(w.jobs_source, 'ok')
+        self.assertIsNotNone(w.last_jobs_doc)
+
+
 if __name__ == '__main__':
     unittest.main()
