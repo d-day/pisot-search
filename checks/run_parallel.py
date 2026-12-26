@@ -128,9 +128,11 @@ def _run_one(label, argv, capture):
     return label, p.returncode, time.monotonic() - t0, out
 
 
-def run_all(cmds, jobs=1):
+def run_all(cmds, jobs=1, warn_sec=60.0):
     """Run (label, argv) pairs with up to `jobs` workers. Return (rc, results)."""
     jobs = max(1, int(jobs))
+    warn_sec = float(warn_sec or 0)
+    in_gha = os.environ.get('GITHUB_ACTIONS') == 'true'
     t0 = time.monotonic()
     results = []
     if jobs == 1:
@@ -139,6 +141,9 @@ def run_all(cmds, jobs=1):
             results.append(res)
             if res[1] != 0:
                 print(f'FAILED: {label} (exit {res[1]}, {res[2]:.1f}s)', flush=True)
+            elif warn_sec > 0 and res[2] > warn_sec:
+                msg = f'slow suite (>{warn_sec:g}s): {label} ({res[2]:.1f}s)'
+                print(f'::warning::{msg}' if in_gha else f'WARNING: {msg}', flush=True)
     else:
         lock = threading.Lock()
         with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
@@ -154,6 +159,9 @@ def run_all(cmds, jobs=1):
                         if not out.endswith('\n'):
                             sys.stdout.write('\n')
                         sys.stdout.flush()
+                    if rc == 0 and warn_sec > 0 and dt > warn_sec:
+                        msg = f'slow suite (>{warn_sec:g}s): {label} ({dt:.1f}s)'
+                        print(f'::warning::{msg}' if in_gha else f'WARNING: {msg}', flush=True)
     failed = [(lbl, rc, dt) for lbl, rc, dt, _ in results if rc != 0]
     wall = time.monotonic() - t0
     passed = len(results) - len(failed)
@@ -179,6 +187,8 @@ def main(argv=None):
     ap.add_argument('--run-unittest-shard', nargs=3, metavar=('MODULE', 'K', 'N'),
                     help='internal: execute shard K of N for unittest MODULE')
     ap.add_argument('--stdin', action='store_true', help='read commands (one per line) from stdin')
+    ap.add_argument('--warn-sec', type=float, default=60.0,
+                    help='warn when a passing suite takes longer than this many seconds (0 disables)')
     args = ap.parse_args(argv)
     if args.run_unittest_shard:
         mod, k, n = args.run_unittest_shard
@@ -187,7 +197,7 @@ def main(argv=None):
     if not cmds:
         print('[parallel] no commands to run', file=sys.stderr)
         return 1
-    rc, _ = run_all(cmds, jobs=args.jobs)
+    rc, _ = run_all(cmds, jobs=args.jobs, warn_sec=args.warn_sec)
     return rc
 
 
