@@ -1,5 +1,9 @@
 # CONTROL Handoff Summary — 128-vCPU Multi-Cloud Cluster Ops
 
+> **Historical snapshot (2026-12-20).**\
+> Machine states, `PISOT_AWS_LIB` defaults, and legacy launch commands below are from 2026-12-20.\
+> For live fleet state and current job commands, read [`FLEET.md`](FLEET.md), [`JOBS.md`](JOBS.md), [`cluster/node/README.md`](../cluster/node/README.md), and [`RESEARCH_QUICKSTART.md`](RESEARCH_QUICKSTART.md).
+
 > **Cleanup note.**\
 > Files this record names that no longer exist (for example `cluster/control/`, `docs/control-mockup.html`, `cluster/all_shards_watchdog.sh`, `muse-resume/old_racer/`, `docs/archive/`, `analysis/test_patches.py`) were removed in the dead-code cleanup.\
 > The last copy of each is in git tag `archive-2026-12`.\

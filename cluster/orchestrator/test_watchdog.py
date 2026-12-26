@@ -658,5 +658,229 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(docs[2]['republished'], 1)      # uploads made before this one
 
 
+class FleetStatusTest(unittest.TestCase):
+    """PR 1 (FULL-ORCHESTRATION): secret-free status_fleet.json, off by default."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def make(self, **conf):
+        c = {
+            'ORCH_STATUS_S3_URI': 's3://bkt/status_orchestrator.json',
+            'ORCH_FLEET_FILE': os.path.join(self.dir, 'status_fleet.json'),
+            'ORCH_HOST': 'oci-free-micro',
+        }
+        c.update(conf)
+        return self.wd.Watchdog(c, dry_run=True)
+
+    def test_off_by_default_writes_nothing(self):
+        w = self.make()
+        self.assertFalse(w.publish_fleet)
+        w.publish_extras([{'name': 'aws-east1', 'provider': 'aws', 'state': 'running'}])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'status_fleet.json')))
+
+    def test_schema_fallbacks_cpu_and_availability(self):
+        w = self.make(ORCH_PUBLISH_FLEET='1')
+        w.cpu_pct = 12.3
+        w.last_check_ts = 1000
+        w.last_fleet_meta = {
+            'oci-s3-ad1': {
+                'node_name': 'oci-s3-ad1', 'provider': 'oci', 'wake': 'auto',
+                'budget': 8.0, 'hourly_usd': 0.13, 'workers': 6,
+                'jobs_enabled': True, 'queue_enabled': True, 'hold_by': None,
+            },
+            'aws-east2': {
+                'node_name': 'aws-east2', 'provider': 'aws', 'wake': 'auto',
+                'budget': 8.0, 'hourly_usd': 0.39, 'workers': 32,
+                'jobs_enabled': True, 'queue_enabled': False, 'hold_by': 'person',
+            },
+            'aws-east1': {
+                'node_name': 'aws-east1', 'provider': 'aws', 'wake': 'off',
+                'budget': 8.0, 'hourly_usd': 0.39, 'workers': 16,
+                'jobs_enabled': True, 'queue_enabled': False, 'hold_by': None,
+            },
+        }
+        w.last_feeds = {
+            'oci-s3-ad1': {'vcpus': 6, 'cpu_pct': 0.0, 'updated_ts': 900, 'disk': {'free_gb': 40, 'total_gb': 50}},
+            'aws-east1': {'vcpus': 16, 'cpu_pct': 87.6, 'updated_ts': 1020},
+        }
+        w.last_reports = {
+            'aws-east1': {'ts': 1010, 'disk_free_gb': 65, 'disk_total_gb': 100, 'job': 'bench-1', 'idle_poweroff': True},
+        }
+        rows = [
+            {'name': 'oci-s3-ad1', 'mode': 'restart', 'provider': 'oci', 'state': 'stopped', 'spend_usd': 1.5},
+            {'name': 'aws-east2', 'mode': 'watch', 'provider': 'aws', 'state': 'stopped', 'spend_usd': 1.25, 'hold': 'stop.sh'},
+            {'name': 'aws-east1', 'mode': 'watch', 'provider': 'aws', 'state': 'running', 'spend_usd': 2.0},
+        ]
+        doc = w.fleet_status(rows, now=1030)
+        self.assertEqual(doc['v'], 1)
+        self.assertEqual(doc['age_sec'], 30)
+        self.assertEqual(doc['stale_after_sec'], 300)
+        self.assertEqual(doc['cpu_pct'], 12.3)
+        self.assertFalse(doc['includes_local'])
+        self.assertIn('notes', doc)
+        by_name = {n['name']: n for n in doc['nodes']}
+        self.assertEqual(by_name['oci-s3-ad1']['availability'], 'STOPPED_WAKEABLE')
+        self.assertEqual(by_name['oci-s3-ad1']['disk_source'], 'status_feed')
+        self.assertEqual(by_name['oci-s3-ad1']['remaining_usd'], 6.5)
+        self.assertEqual(by_name['aws-east2']['availability'], 'PARKED')
+        self.assertEqual(by_name['aws-east2']['hold_by'], 'person')
+        self.assertEqual(by_name['aws-east1']['availability'], 'RUNNING_BUSY')
+        self.assertEqual(by_name['aws-east1']['cpu_pct'], 87.6)
+        self.assertEqual(by_name['aws-east1']['disk_source'], 'job_report')
+        self.assertEqual(by_name['aws-east1']['disk_free_gb'], 65)
+        self.assertEqual(by_name['aws-east1']['job'], 'bench-1')
+        self.assertEqual(by_name['aws-east1']['report_age_sec'], 20)
+        self.assertIsNone(self.wd.has_private_leak(json.dumps(doc)))
+
+    def test_leak_guard_blocks_upload(self):
+        w = self.make(ORCH_PUBLISH_FLEET='1')
+        bad = {'nodes': [{'note': 's3://secret-bucket/queue/x'}]}
+        ok = w.publish_file(bad, 's3://bkt/status_fleet.json',
+                            os.path.join(self.dir, 'blocked.json'), label='status_fleet', check_leak=True)
+        self.assertFalse(ok)
+        self.assertEqual(w.leak_blocks, 1)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'blocked.json')))
+
+    def test_compute_availability_edge_cases(self):
+        ca = self.wd.compute_availability
+        self.assertEqual(ca('running', report_age_sec=901), 'RUNNING_SILENT')
+        self.assertEqual(ca('running', report_age_sec=60), 'RUNNING_IDLE')
+        self.assertEqual(ca('stopped', hold='powered itself off: out of work', hold_by='node', wake='auto'), 'STOPPED_WAKEABLE')
+        self.assertEqual(ca('stopped', hold='powered itself off: budget cap', hold_by='node', wake='auto'), 'PARKED')
+        self.assertEqual(ca('stopped', budget_usd=10.0, spend_usd=9.5, wake='auto'), 'BUDGET_CAP')
+        self.assertEqual(ca('stopped', wake='off'), 'STOPPED_MANUAL')
+        self.assertEqual(ca('pending'), 'PENDING')
+        self.assertEqual(ca('stopping'), 'STOPPING')
+
+
+class JobsStatusTest(unittest.TestCase):
+    """PR 2 (FULL-ORCHESTRATION): strict-allowlist status_jobs.json, off by default."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def make(self, **conf):
+        c = {
+            'ORCH_STATUS_S3_URI': 's3://bkt/status_orchestrator.json',
+            'ORCH_JOBS_FILE': os.path.join(self.dir, 'status_jobs.json'),
+            'ORCH_FLEET_FILE': os.path.join(self.dir, 'status_fleet.json'),
+            'ORCH_HOST': 'oci-free-micro',
+        }
+        c.update(conf)
+        return self.wd.Watchdog(c, dry_run=True)
+
+    def test_off_by_default_writes_nothing(self):
+        w = self.make()
+        self.assertFalse(w.publish_jobs)
+        w.publish_extras([], include_jobs=True)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'status_jobs.json')))
+
+    def test_strict_allowlist_counts_and_done_limit(self):
+        w = self.make(ORCH_PUBLISH_JOBS='1', ORCH_JOBS_DONE_LIMIT='2')
+        good = [
+            {
+                'id': 'bench-1', 'state': 'on', 'proof': False, 'work': 'search',
+                't_min': 9, 't_max': 9, 'cells': ['B9.1.1', 'B9.1.2'],
+                'priority': 1, 'shared': False, 'nodes': ['aws-east2'],
+                'kind': 'benchmark', 'by': 'Drew', 'created_ts': 1000, 'started_ts': 1005,
+                'disk_gb': 10, 'budget_usd': 2.0,
+                'about': {'what': 'speed test', 'learn': 'throughput', 'series': 'bench', 'extra': 'drop-me'},
+                'queue': 's3://secret-bucket/queue/bench-1',
+                'program': '/opt/secret/run.sh',
+                'note': 'private note with s3://foo',
+                'settings': {'ENUM_Q': 'secret'},
+            },
+            {'id': 'done-1', 'state': 'done', 'started_ts': 100},
+            {'id': 'done-2', 'state': 'done', 'started_ts': 200},
+            {'id': 'done-3', 'state': 'done', 'started_ts': 300},
+        ]
+        bad = [{'id': 'bad-1', 'error': 'raw secret'}]
+        reports = {
+            'aws-east2': {'job': 'bench-1', 'ts': 1050, 'given_up': {}},
+            'oci-s3-ad1': {'job': 'other', 'ts': 100, 'given_up': {'bench-1': 'raw secret error'}},
+        }
+        doc = w.jobs_status(good, bad, reports, now=1100)
+        self.assertEqual(doc['counts'], {'on': 1, 'stopped': 0, 'done': 3, 'refused': 1})
+        self.assertEqual(doc['done_limit'], 2)
+        self.assertEqual([j['id'] for j in doc['jobs']], ['bench-1', 'done-3', 'done-2'])
+        j0 = doc['jobs'][0]
+        self.assertEqual(j0['cells_count'], 2)
+        self.assertEqual(j0['active_nodes'], ['aws-east2'])
+        self.assertEqual(j0['given_up_nodes'], ['oci-s3-ad1'])
+        self.assertEqual(j0['about'], {'what': 'speed test', 'learn': 'throughput', 'series': 'bench'})
+        for forbidden in ('queue', 'program', 'note', 'settings', 'cells'):
+            self.assertNotIn(forbidden, j0)
+        self.assertNotIn('raw secret error', json.dumps(doc))
+        self.assertNotIn('secret-bucket', json.dumps(doc))
+        self.assertIsNone(self.wd.has_private_leak(json.dumps(doc)))
+
+    def test_shared_nodes_read_once_per_round(self):
+        w = self.make(ORCH_PUBLISH_FLEET='1', ORCH_PUBLISH_JOBS='1', ORCH_JOBS_URI='s3://bkt/queue/jobs')
+        calls = {'nodes': 0, 'jobs': 0}
+
+        class FakeStore:
+            def nodes(self):
+                calls['nodes'] += 1
+                return {'aws-east2': {'ts': 1000, 'disk_free_gb': 50, 'disk_total_gb': 100, 'job': 'j1'}}
+
+            def jobs(self):
+                calls['jobs'] += 1
+                return ([{'id': 'j1', 'state': 'on'}], [])
+
+        w.job_store = FakeStore()
+        w._read_jobs_round(now=1020)
+        self.assertEqual(calls, {'nodes': 1, 'jobs': 1})
+        self.assertEqual(w.jobs_source, 'ok')
+        self.assertIsNotNone(w.last_jobs_doc)
+
+    def test_jobs_status_accepts_dict_from_job_store(self):
+        w = self.make(ORCH_PUBLISH_JOBS='1')
+        good = {'bench-1': {'id': 'bench-1', 'state': 'on', 'proof': False, 'work': 'search'}}
+        doc = w.jobs_status(good, [], {}, now=1100)
+        self.assertEqual(doc['counts'], {'on': 1, 'stopped': 0, 'done': 0, 'refused': 0})
+        self.assertEqual([j['id'] for j in doc['jobs']], ['bench-1'])
+
+
+class PulseNodesTest(unittest.TestCase):
+    """PR 6 (FULL-ORCHESTRATION): compact node status, cpu%, and job/hold on the existing 1 s pulse."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+
+    def test_off_by_default_keeps_pulse_small(self):
+        w = self.wd.Watchdog({'ORCH_STATUS_S3_URI': 's3://bkt/status_orchestrator.json'})
+        w.pulse_feed = 'status_orchestrator'
+        w.last_rows = [{'name': 'aws-east1', 'state': 'running'}]
+        p = w.pulse_payload(now=2000.0)
+        self.assertNotIn('nodes', p)
+        self.assertLess(len(json.dumps(p)), 400)
+
+    def test_on_includes_compact_status_cpu_and_task(self):
+        w = self.wd.Watchdog({'ORCH_STATUS_S3_URI': 's3://bkt/status_orchestrator.json', 'ORCH_PULSE_NODES': '1'})
+        w.pulse_feed = 'status_orchestrator'
+        w.last_rows = [
+            {'name': 'aws-east1', 'state': 'running'},
+            {'name': 'aws-east2', 'state': 'stopped', 'hold': 'stop.sh'},
+        ]
+        w.last_feeds = {'aws-east1': {'cpu_pct': 47.2}}
+        w.last_reports = {'aws-east1': {'job': 'bench-1'}}
+        p = w.pulse_payload(now=2000.0)
+        self.assertEqual(p['nodes'], [
+            {'n': 'aws-east1', 's': 'running', 'c': 47.2, 'j': 'bench-1'},
+            {'n': 'aws-east2', 's': 'stopped', 'c': None, 'j': 'stop.sh'},
+        ])
+
+
 if __name__ == '__main__':
     unittest.main()

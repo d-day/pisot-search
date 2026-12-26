@@ -48,6 +48,11 @@ They are **not verified**, because the price pages refused automated reads, so c
   Oracle **deletes** a preemptible node when it takes it back; it is never stopped.\
   `deploy.sh` allows `OCI_PREEMPTIBLE=1` only with `PISOT_S3_QUEUE`, so the node's work goes back to the shared queue.
 * **Stopped nodes:** a stopped x86 node pays only for its boot volume.
+* **A node that powers itself off stays `RUNNING`:** observed 2026-12-26 on `oci-s3-ad1`, `oci-e5-ad1` and `oci-e3-ad2`.\
+  After `sudo poweroff` from inside, Oracle kept the instance `RUNNING` for six hours (still billed), while AWS and Google moved theirs to stopped.\
+  `node_state` (`cluster/ops/lib.sh`) now reports `stopped` when the node's own parked marker exists and its status feed has not updated since (`guest_parked_off`).\
+  `start.sh` then stops the instance first and starts it; `stop.sh` stops it so billing ends.\
+  Anything unreadable counts as running, so a working node is never reported stopped.
 * **Budget guard:** set `PISOT_HOURLY_USD` in the cluster file.\
   Without it the guard assumes $1.50/h for an Oracle shape name.
 * **`deploy.sh`:** prints the estimate from these rates and labels it unverified.
@@ -64,8 +69,8 @@ Oracle gives a small machine at no cost, with conditions.
 * **Whether the micro is idle is not measured yet:** nothing recorded its CPU over days.\
   An earlier note here said the orchestrator kept `oci-free-micro` at or over 20% in about 60% of minutes; no data backed that, and the dashboard's CPU line looks low with short spikes.\
   The orchestrator's CPU minute log now records it, off until turned on ([ORCHESTRATOR.md](ORCHESTRATOR.md#cpu-minute-log)).\
-  `cluster/orchestrator/keepalive.py` can queue a small verification job if the numbers fall short ([ORCHESTRATOR.md](ORCHESTRATOR.md#keep-alive-for-the-free-micro)).\
-  Those keep-alive jobs are the only jobs the micro takes; nobody queues work there by hand.
+  `cluster/orchestrator/keepalive.py` reports whether the numbers fall short ([ORCHESTRATOR.md](ORCHESTRATOR.md#keep-alive-check-for-the-free-micro)).
+* **Jobs:** the micro takes none.
 * **Trial:** the $300 trial credit lasts 30 days.
 
 ## Arm and the proof
@@ -92,7 +97,7 @@ These steps get an Oracle machine ready.
 1. **CLI:** install the `oci` CLI on the machine that runs the ops scripts, then sign in with `oci setup config`.
 2. **Network:** make a VCN with a public subnet and an internet gateway.\
    Only SSH (port 22) needs to be open inbound.
-3. **Cluster file:** copy `cluster/ops/clusters/oci-prod.env.example` or `oci-free-a1.env.example` to a `.env` beside it and fill in the OCIDs and key paths.
+3. **Cluster file:** copy `cluster/ops/clusters/oci-prod.env.example` to a `.env` beside it and fill in the OCIDs and key paths.
 4. **Status key:** give the node a narrowly scoped AWS key for the status bucket (`OCI_AWS_CREDENTIALS_FILE`), so it can publish its status.\
    The dashboard reads only the three burst feeds below; a node from the example files shows once its feed is added to `DEFAULT_ORA_LIST`.
 5. **Deploy:** run `./deploy.sh oci-prod`.\

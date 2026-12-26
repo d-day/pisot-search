@@ -17,7 +17,13 @@ do_stop() {
   local st; st="$(node_state)"
   case "$st" in
     none|terminated) say "$CLUSTER: no node"; return 0 ;;
-    stopped) say "$CLUSTER: already stopped"; park_node "stopped by stop.sh"; return 0 ;;
+    stopped)
+      if [ "$PROVIDER" = oci ] && guest_parked_off; then
+        say "$CLUSTER: its guest is powered off but Oracle still lists it as running, and bills it; stopping it"
+        node_stop_cloud; park_node "stopped by stop.sh"
+      else
+        say "$CLUSTER: already stopped"; park_node "stopped by stop.sh"; return 0
+      fi ;;
     stopping) say "$CLUSTER: already stopping" ;;
     running|pending)
       if [ "$st" = running ] && node_ssh true >/dev/null 2>&1; then

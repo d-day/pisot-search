@@ -1,5 +1,9 @@
 # New-pipeline worker (trace -2, units)
 
+> **Historical engineering log (2026-12-18 to 2026-12-21).**\
+> Launch examples below use legacy direct `worker.py` commands.\
+> For current cluster runs and cut trials, use [`docs/RESEARCH_QUICKSTART.md`](../../docs/RESEARCH_QUICKSTART.md), [`docs/JOBS.md`](../../docs/JOBS.md), and [`docs/EVALUATE.md`](../../docs/EVALUATE.md).
+
 ## Verdicts on revised handoff claims
 
 ### 1. d=37 c0=-1 L=1 Z[omega] kill: CORRECT (exact)

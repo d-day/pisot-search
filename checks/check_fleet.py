@@ -136,6 +136,8 @@ def disk_problems(fleet, ids, today=None):
             err.append(f"disk_limits.{prov} needs min_gb, max_gb and a basis saying where they come from")
     for n in nodes:
         lo, now, hi = node_disk(fleet, n)
+        if 'takes_jobs' in n and not isinstance(n['takes_jobs'], bool):
+            err.append(f"node {n['name']}: `takes_jobs` must be true or false")
         if n.get('disk_max_gb') is not None and not n.get('disk_max_note'):
             err.append(f"node {n['name']}: disk_max_gb needs a disk_max_note saying why it differs from the provider's")
         if now is not None and lo is not None and now < lo:

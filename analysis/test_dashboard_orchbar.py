@@ -34,8 +34,8 @@ NODES = [
 
 
 def _orch(nodes=NODES, age_s=30, **extra):
-    base = {'updated_ts': NOW // 1000 - age_s, 'host': 'oci-free-a1',
-            'shape': 'VM.Standard.A1.Flex 2c/12GB', 'check_interval_sec': 120,
+    base = {'updated_ts': NOW // 1000 - age_s, 'host': 'oci-free-micro',
+            'shape': 'VM.Standard.E2.1.Micro 2c/1GB', 'check_interval_sec': 120,
             'watchdog': {'state': 'running', 'last_check_ts': NOW // 1000 - age_s},
             'nodes': nodes, 'spend_usd': 1.25, 'budget_usd': 80, 'alerts': []}
     base.update(extra)
@@ -60,16 +60,16 @@ def test_expand_rows_come_from_the_feed_only():
     assert closed['orch']['expandText'] == 'Nodes ▾' and not closed['orch']['expandDisabled']
     assert closed['orch']['html'].startswith('<span class="dot live beat" style="--beat-delay:-0ms"></span> <b>2/6 up</b> <span class="orch-parked">· '), closed['orch']['html']
     assert '>3 parked</span>' in closed['orch']['html'], closed['orch']['html']
-    for gone in ('oci-free-a1', 'watchdog', 'last check', 'spend', '$'):
+    for gone in ('oci-free-micro', 'watchdog', 'last check', 'spend', '$'):
         assert gone not in closed['orch']['html'], (gone, closed['orch']['html'])
     assert closed['orch']['title'].startswith(
-        'Orchestrator oci-free-a1 (VM.Standard.A1.Flex 2c/12GB) · watchdog running · last check 30s ago\n'), closed['orch']['title']
+        'Orchestrator oci-free-micro (VM.Standard.E2.1.Micro 2c/1GB) · watchdog running · last check 30s ago\n'), closed['orch']['title']
 
     # Expanded: the orchestrator row leads one shared grid, followed by one row per feed node.
     rows = opened['orch']['nodes']
     assert opened['orch']['nodesShown'] and opened['orch']['expandAria'] == 'true'
     assert opened['orch']['expandText'] == 'Nodes ▴'
-    assert rows.startswith('<div class="orch-rows"><div class="orch-node-row"><span class="orch-name">oci-free-a1</span>'), rows
+    assert rows.startswith('<div class="orch-rows"><div class="orch-node-row"><span class="orch-name">oci-free-micro</span>'), rows
     assert 'orch-head' not in rows and 'orch-sub' not in rows, rows
     for name in ('gcs-cent1', 'aws-east1', 'aws-east2', 'oci-e5-ad1', 'oci-e3-ad2', 'local-pc'):
         assert name in rows, (name, rows)

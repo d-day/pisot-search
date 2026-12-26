@@ -34,6 +34,7 @@ before anything is sent), downloads straight to a file, removing objects.
 import base64, hashlib, os, re, sys, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import s3_queue  # noqa: E402  (for import_facts)
 from piece_store import (S3Transient, _client_absent, _client_error_code,  # noqa: E402
                          classify_client_error)
 
@@ -73,8 +74,10 @@ def make_client():
         import boto3
         from botocore.config import Config
     except ImportError as e:
+        # Say why: the bare message left a whole fleet's failure unexplained.
         raise ResultStoreError('boto3 is needed for the S3 result store (no aws command '
-                               'fallback is used)') from e
+                               f'fallback is used): {type(e).__name__}: {e}; '
+                               f'{s3_queue.import_facts()}') from e
     client = boto3.client('s3', config=Config(
         connect_timeout=15, read_timeout=60,
         retries={'mode': 'standard', 'total_max_attempts': 2}))

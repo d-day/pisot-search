@@ -1223,6 +1223,8 @@ def main():
         if info.get('claimed'):
             claim_kinds[key] = info.get('kind') or 'claim'
             return True
+        if info.get('reason') == 'done':
+            done.add(key)
         return False
 
     def _report_waiting():
@@ -1269,7 +1271,8 @@ def main():
                     claimed_ok = _claim(nxt)
                     claim_sec = round(time.perf_counter() - _tc, 4)
                     if not claimed_ok:
-                        held_elsewhere.add(nxt)   # leased elsewhere (or S3 slow): retry later
+                        if nxt not in done:
+                            held_elsewhere.add(nxt)   # leased elsewhere (or S3 slow): retry later
                         continue
                 held['idle_since'] = None
                 # Paired A1+B0 claim in S3-queue mode: reserve B0 twin on the

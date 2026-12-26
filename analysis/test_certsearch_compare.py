@@ -29,7 +29,7 @@ import suite  # noqa: E402
 
 POSIX = os.name == 'posix'
 ENV_KEYS = ('CERTSEARCH', 'T14CUTS_ENGINE', 'T14CUTS_RS_DIR', 'T14CUTS_RS_SHA256', 'T14CUTS_RS_ALLOW_UNPINNED',
-            'STUB_FAIL', 'STUB_SKIP', 'STUB_SLEEP')
+            'STUB_FAIL', 'STUB_SKIP', 'STUB_SLEEP', 'T14CUTS_FBREFUSALS')
 JOBS = 'B1:3:2:01:11;B1:4:0:11:15;B1:4:0:11:16'
 
 # What a retry driver leaves: one fb_*.res.json per survivor.  The two stand-ins differ on purpose: the rust one runs out of
@@ -39,7 +39,7 @@ FALLBACK_STUB = textwrap.dedent('''\
     ENGINE = %(engine)r
     out = sys.argv[2]
     json.dump(dict(argv=sys.argv[1:], engine=ENGINE, binary=os.environ.get('CERTSEARCH'), rs_dir=os.environ.get('T14CUTS_RS_DIR'),
-                   env_engine=os.environ.get('T14CUTS_ENGINE')), open(os.path.join(out, 'call_%%s.json' %% ENGINE), 'w'))
+                   env_engine=os.environ.get('T14CUTS_ENGINE'), refusals=os.environ.get('T14CUTS_FBREFUSALS')), open(os.path.join(out, 'call_%%s.json' %% ENGINE), 'w'))
     if os.environ.get('STUB_SLEEP'):
         import time
         open(os.path.join(out, 'fb_t14_B1_L3_m2_c01_11.tmp'), 'w').write('{"cut')
@@ -297,6 +297,15 @@ class Run(Fixture):
         call = get(os.path.join(compare.folder(self.out, 'rust'), 'call_rust.json'))
         self.assertEqual(call['argv'], [compare.lib(self.out), compare.folder(self.out, 'rust'), '3', '14'])
         self.assertEqual((call['binary'], call['rs_dir'], call['env_engine']), (self.binary, self.rs, 'rust'))
+
+    def test_only_the_rust_engine_is_asked_for_the_judges_refusals(self):
+        with mock.patch.dict(os.environ, {'T14CUTS_FBREFUSALS': 'from-the-caller'}):
+            main('run', self.out, '--engine', 'python')
+        call = get(os.path.join(compare.folder(self.out, 'python'), 'call_python.json'))
+        self.assertIsNone(call['refusals'])           # the python engine has no such call, and the caller's value is dropped
+        main('run', self.out, '--engine', 'rust')
+        call = get(os.path.join(compare.folder(self.out, 'rust'), 'call_rust.json'))
+        self.assertEqual(call['refusals'], '1')
 
     def test_the_python_engine_runs_the_python_driver_and_no_binary(self):
         rc, text = main('run', self.out, '--engine', 'python')

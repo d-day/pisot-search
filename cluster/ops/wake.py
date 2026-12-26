@@ -9,6 +9,7 @@ It runs once, on this machine, and starts nothing without a confirmation (or --y
 themselves off after the grace period when no job is left, so nothing here stops a machine.
 
 A node is started only when ALL of these hold; anything unreadable means no:
+  * it is not a machine docs/fleet.json marks `takes_jobs: false` (the orchestrator's);
   * its cluster file says WAKE=auto (not local, and inside the job's --node / owner / --same-node-as set);
   * if the job sets --disk-gb, its last report shows enough free disk (+ 20% room, crediting prior growth);
   * no person parked it. A marker the node wrote itself for "out of work", "idle" or "job done"
@@ -24,7 +25,12 @@ import sys
 import threading
 import time
 
+import urllib.error
+import urllib.request
+
 HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_STATUS_BASE_URL = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com'
+STATUS_STALE_SEC = 300
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, 'cluster'))
 sys.path.insert(0, os.path.join(REPO, 'cluster', 'orchestrator'))
@@ -37,6 +43,16 @@ FLEET_HARD, FLEET_WARN = 200.0, 160.0   # the smaller cloud total (Amazon, $200)
 BUDGET_FRACTION = 0.95
 # What a node writes in its own marker when it powers off with nothing wrong (run.sh).
 OK_NODE_REASONS = ('out of work', 'idle', 'job done', 'test run done', 'job done earlier')
+
+
+def nodes_that_take_no_jobs(path=None):
+    """Names of the nodes docs/fleet.json marks `takes_jobs: false` (the machine that runs the orchestrator).
+    An unreadable file gives none: a guard that cannot look does not block."""
+    try:
+        with open(path or os.path.join(REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
+            return {n['name'] for n in json.load(f).get('nodes', []) if n.get('takes_jobs') is False}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
 
 
 def marker_verdict(marker):
@@ -55,6 +71,8 @@ def judge(c, job, owner=None, allowed_nodes=None):
     """('start' | 'up' | 'skip', why) for one cluster. c is a dict from gather()."""
     if c['provider'] == 'local':
         return 'skip', 'this PC runs its own node: use test.sh'
+    if c['name'] in nodes_that_take_no_jobs() or c['node'] in nodes_that_take_no_jobs():
+        return 'skip', 'it runs the orchestrator and takes no jobs (takes_jobs is false in docs/fleet.json)'
     if c['wake'] != 'auto':
         return 'skip', 'WAKE=auto is not set in its cluster file'
     if job['nodes'] and c['node'] not in job['nodes']:
@@ -268,8 +286,290 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
 
 
 def _list_clusters(ops):
-    d = os.path.join(W.OPS, 'clusters')
+    d = W.clusters_dir()
     try:
         return sorted(f[:-4] for f in os.listdir(d) if f.endswith('.env'))
     except OSError:
         return []
+
+
+SILENT_SEC = 900    # the job list's own "has reported lately" limit (job.py FRESH_SEC)
+
+
+def _report_age(rep, now):
+    """Seconds since the node last reported to the job list, or None if it never did."""
+    try:
+        return max(0, int(now - float(rep['ts'])))
+    except (TypeError, KeyError, ValueError):
+        return None
+
+
+def _fleet_one(name, reports, ops, read):
+    """Read-only live snapshot of one configured cluster (including local and non-WAKE=auto nodes)."""
+    rc, text = ops(name, 'printf "%s\\n" "$PROVIDER" "${WAKE:-}" "${PISOT_NODE_NAME:-$CLUSTER}" '
+                         '"${PISOT_STATUS_S3_URI:-}" "${PISOT_BUDGET_USD:-0}" "${PISOT_HOURLY_USD:-0}" '
+                         '"${PISOT_WORKERS:-}"; '
+                         'node_state 2>/dev/null || echo ""')
+    if rc:
+        return None
+    lines = (text.splitlines() + [''] * 8)[:8]
+    provider, wake_flag, node, status, budget, hourly, workers, state = lines
+    num = lambda x: float(x) if x.replace('.', '', 1).isdigit() else 0.0
+    rep = reports.get(node) if reports else None
+    feed = None
+    if status and provider != 'local':
+        kind, raw = read(status)
+        if kind == 'ok':
+            try:
+                feed = W.parse_json(raw)
+            except ValueError:
+                pass
+    spent = float((feed or {}).get('cum_usd', (feed or {}).get('est_usd', 0)) or 0)
+    b = num(budget)
+    return {
+        'cluster': name,
+        'node': node or name,
+        'provider': provider or 'unknown',
+        'state': state or ('local' if provider == 'local' else 'unknown'),
+        'workers': int(workers) if workers.isdigit() else None,
+        'hourly_usd': num(hourly),
+        'budget_usd': b,
+        'spent_usd': round(spent, 2),
+        'remaining_usd': round(max(0.0, b - spent), 2) if b > 0 else None,
+        'wake': wake_flag or 'off',
+        'job': (rep or {}).get('job'),
+        'disk_free_gb': (rep or {}).get('disk_free_gb'),
+        'disk_total_gb': (rep or {}).get('disk_total_gb'),
+        'report_age_sec': _report_age(rep, time.time()),
+    }
+
+
+def fleet_snapshot(reports=None, ops=W.ops, read=W.s3_read, names=None):
+    """Live read-only summary of every configured cluster, for proposal preparation."""
+    names = _list_clusters(ops) if names is None else list(names)
+    if not names:
+        return []
+    reports = reports or {}
+    if len(names) == 1:
+        one = _fleet_one(names[0], reports, ops, read)
+        return [] if one is None else [one]
+    with ThreadPoolExecutor(max_workers=min(8, len(names))) as pool:
+        rows = [r for r in pool.map(lambda n: _fleet_one(n, reports, ops, read), names) if r is not None]
+    return sorted(rows, key=lambda r: (r['hourly_usd'], r['cluster']))
+
+
+def orchestrator_status_uri(jobs_uri, environ=None):
+    """Where the orchestrator publishes its feed: ORCH_STATUS_S3_URI, else beside the job list's bucket."""
+    environ = os.environ if environ is None else environ
+    if environ.get('ORCH_STATUS_S3_URI'):
+        return environ['ORCH_STATUS_S3_URI']
+    if jobs_uri.startswith('s3://'):
+        return f"s3://{jobs_uri[len('s3://'):].split('/', 1)[0]}/status_orchestrator.json"
+    return ''
+
+
+def public_status_base(environ=None):
+    """Public HTTPS base URL of the status bucket (no credentials needed)."""
+    environ = os.environ if environ is None else environ
+    if environ.get('PISOT_STATUS_URL'):
+        return environ['PISOT_STATUS_URL'].rstrip('/')
+    try:
+        with open(os.path.expanduser('~/.config/pisot/status_url'), encoding='utf-8') as f:
+            u = f.read().strip().rstrip('/')
+            if u:
+                return u
+    except OSError:
+        pass
+    return DEFAULT_STATUS_BASE_URL
+
+
+def fleet_status_url(environ=None):
+    environ = os.environ if environ is None else environ
+    return environ.get('PISOT_FLEET_URL') or f'{public_status_base(environ)}/status_fleet.json'
+
+
+def jobs_status_url(environ=None):
+    environ = os.environ if environ is None else environ
+    return environ.get('PISOT_JOBS_STATUS_URL') or f'{public_status_base(environ)}/status_jobs.json'
+
+
+def http_read(url, timeout=10):
+    """Anonymous HTTPS GET -> ('ok', bytes) | ('missing', None) | ('error', msg)."""
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return 'ok', resp.read()
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return 'missing', None
+        return 'error', f'HTTP {exc.code}'
+    except Exception as exc:
+        return 'error', str(exc)[:120]
+
+
+def fleet_from_status(url, read_http=http_read, now=None, max_age=STATUS_STALE_SEC):
+    """Read v1 status_fleet.json over HTTPS. Returns (rows, meta) or ([], meta)."""
+    now_f = float(time.time() if now is None else now)
+    meta = {'source': 'none', 'stale': False, 'age_sec': None, 'check_age_sec': None,
+            'includes_local': False, 'owner': None, 'cpu_pct': None}
+    if not url:
+        return [], meta
+    kind, raw = read_http(url)
+    if kind != 'ok':
+        return [], meta
+    try:
+        doc = W.parse_json(raw)
+        nodes = doc['nodes']
+        if not isinstance(nodes, list):
+            return [], meta
+    except (ValueError, KeyError, TypeError, OSError):
+        return [], meta
+    updated_ts = float(doc.get('updated_ts') or 0)
+    last_check_ts = float(doc.get('last_check_ts') or updated_ts or 0)
+    pub_age = max(0, int(now_f - updated_ts)) if updated_ts else 0
+    check_age = max(0, int(now_f - last_check_ts)) if last_check_ts else pub_age
+    stale = bool(pub_age > max_age or check_age > max_age)
+    meta.update(
+        source='status_fleet', stale=stale, age_sec=pub_age, check_age_sec=check_age,
+        includes_local=bool(doc.get('includes_local')), owner=doc.get('owner') or doc.get('host'),
+        cpu_pct=doc.get('cpu_pct'),
+    )
+    rows = []
+    for n in nodes:
+        if not isinstance(n, dict):
+            continue
+        rows.append({
+            'cluster': n.get('cluster') or n.get('name', ''),
+            'node': n.get('name', ''),
+            'provider': n.get('provider') or 'unknown',
+            'state': n.get('state') or 'unknown',
+            'availability': n.get('availability') or '',
+            'workers': n.get('vcpus'),
+            'cpu_pct': n.get('cpu_pct'),
+            'hourly_usd': float(n.get('hourly_usd') or 0),
+            'budget_usd': float(n.get('budget_usd') or 0),
+            'spent_usd': n.get('spend_usd'),
+            'remaining_usd': n.get('remaining_usd'),
+            'wake': n.get('wake') or '-',
+            'orchestrator_mode': n.get('mode'),
+            'job': n.get('job'),
+            'disk_free_gb': n.get('disk_free_gb'),
+            'disk_total_gb': n.get('disk_total_gb'),
+            'hold': n.get('hold'),
+            'hold_by': n.get('hold_by'),
+            'report_age_sec': n.get('report_age_sec'),
+            'source': 'status_fleet',
+            'feed_age_sec': pub_age,
+            'check_age_sec': check_age,
+            'stale': stale,
+            'owner': meta['owner'],
+            'includes_local': meta['includes_local'],
+        })
+    return sorted(rows, key=lambda r: (r['hourly_usd'], r['cluster'])), meta
+
+
+def jobs_from_status(url, read_http=http_read, now=None, max_age=STATUS_STALE_SEC):
+    """Read v1 status_jobs.json over HTTPS. Returns (doc_or_None, meta)."""
+    now_f = float(time.time() if now is None else now)
+    meta = {'source': 'none', 'stale': False, 'age_sec': None, 'owner': None}
+    if not url:
+        return None, meta
+    kind, raw = read_http(url)
+    if kind != 'ok':
+        return None, meta
+    try:
+        doc = W.parse_json(raw)
+        if not isinstance(doc.get('jobs'), list) or not isinstance(doc.get('counts'), dict):
+            return None, meta
+    except (ValueError, KeyError, TypeError, OSError):
+        return None, meta
+    updated_ts = float(doc.get('updated_ts') or 0)
+    age = max(0, int(now_f - updated_ts)) if updated_ts else 0
+    stale = bool(age > max_age)
+    meta.update(source='status_jobs', stale=stale, age_sec=age, owner=doc.get('owner'))
+    return doc, meta
+
+
+def orchestrator_fleet(status_uri, reports=None, read=W.s3_read, fleet_path=W.FLEET, now=None):
+    """Node rows from the orchestrator's published feed: no cluster files or cloud calls needed.
+    The feed gives state, spend and why a node is parked; cores and $/hr come from docs/fleet.json,
+    disk and job from the job list's reports. Budget and the PC's local node are not in it.
+    Returns [] when the feed cannot be read."""
+    if not status_uri:
+        return []
+    reader = http_read if status_uri.startswith(('http://', 'https://')) else read
+    kind, raw = reader(status_uri)
+    if kind != 'ok':
+        return []
+    try:
+        feed = W.parse_json(raw)
+        nodes = feed['nodes']
+    except (ValueError, KeyError, TypeError):
+        return []
+    try:
+        with open(fleet_path, encoding='utf-8') as f:
+            known = {n['name']: n for n in json.load(f).get('nodes', [])}
+    except (OSError, ValueError, TypeError, AttributeError):
+        known = {}
+    age = int((now if now is not None else time.time()) - float(feed.get('updated_ts') or 0))
+    reports = reports or {}
+    rows = []
+    for n in nodes:
+        name = n.get('name', '')
+        rep, info = reports.get(name) or {}, known.get(name) or {}
+        rows.append({
+            'cluster': name, 'node': name, 'provider': n.get('provider') or info.get('provider') or 'unknown',
+            'state': n.get('state') or 'unknown', 'workers': info.get('vcpus'),
+            'hourly_usd': float(info.get('hourly_usd') or 0), 'budget_usd': 0.0,
+            'spent_usd': round(float(n.get('spend_usd') or 0), 2), 'remaining_usd': None,
+            'wake': '-', 'orchestrator_mode': n.get('mode'), 'job': rep.get('job'),
+            'disk_free_gb': rep.get('disk_free_gb'), 'disk_total_gb': rep.get('disk_total_gb'),
+            'hold': n.get('hold'), 'source': 'orchestrator', 'feed_age_sec': age,
+            'report_age_sec': _report_age(rep, now if now is not None else time.time()),
+        })
+    return sorted(rows, key=lambda r: (r['hourly_usd'], r['cluster']))
+
+
+def format_fleet(rows):
+    if not rows:
+        return (f'no cluster files (*.env) found in {W.clusters_dir()}\n'
+                'The real ones live in the WSL ops clone ~/pisot-ops-main/cluster/ops/clusters. '
+                'Run this from WSL, or set PISOT_CLUSTERS_DIR (or put the path in ~/.config/pisot/clusters_dir).')
+    out = ['node             prov   status             cores  cpu%   $/hr   budget rem     disk free   wake   job']
+    for r in rows:
+        status = r.get('availability') or r['state']
+        if status == 'PARKED' and r.get('hold'):
+            status = f"PARKED ({str(r['hold'])[:18]})"
+        cores = str(r['workers']) if r['workers'] is not None else '-'
+        cpu = f"{r['cpu_pct']:.0f}%" if isinstance(r.get('cpu_pct'), (int, float)) else '-'
+        rate = f"${r['hourly_usd']:.2f}" if r['hourly_usd'] else '$0.00'
+        rem = f"${r['remaining_usd']:.2f}/{r['budget_usd']:.0f}" if r['remaining_usd'] is not None else (
+            f"${r['spent_usd']:.2f} used" if r.get('source') in ('orchestrator', 'status_fleet') and r.get('spent_usd') is not None else '-')
+        disk = (f"{r['disk_free_gb']:g}/{r['disk_total_gb']:g}G"
+                if r['disk_free_gb'] is not None and r['disk_total_gb'] is not None else '-')
+        out.append(
+            f"{r['node']:<16} {r['provider']:<6} {status:<18} {cores:<6} {cpu:<6} {rate:<6} "
+            f"{rem:<14} {disk:<11} {r['wake']:<6} {r['job'] or '-'}"
+        )
+    # The cloud calling a node running proves only that the machine is on. A node that takes jobs reports
+    # to the job list every few minutes, so a long silence means the guest is off or its agent is stuck.
+    for r in rows:
+        age = r.get('report_age_sec')
+        if r['state'] == 'running' and r['provider'] != 'local' and age is not None and age > SILENT_SEC:
+            out.append(f"  {r['node']}: the cloud says running, but it has not reported to the job list for "
+                       f"{age / 3600:.1f} h (its guest may be off or its job agent stuck); check before queueing work for it")
+    src = rows[0].get('source')
+    if src == 'status_fleet':
+        check_age = rows[0].get('check_age_sec', rows[0].get('feed_age_sec', '?'))
+        owner = rows[0].get('owner') or 'orchestrator'
+        if rows[0].get('stale'):
+            out.append(f"WARNING: STALE DATA (status_fleet.json checked {check_age} s ago; threshold {STATUS_STALE_SEC} s) "
+                       "— run 'job.py fleet --live' or check orchestrator.")
+        else:
+            out.append(f"source: status_fleet.json (owner: {owner}, checked {check_age} s ago).")
+        if not rows[0].get('includes_local'):
+            out.append('note: local-pc is not in this feed (check locally); oci-free-micro is the orchestrator host (never compute).')
+    elif src == 'orchestrator':
+        out.append(f"state is from the orchestrator's feed, {rows[0].get('feed_age_sec', '?')} s old; "
+                   'cores and $/hr are from docs/fleet.json; budgets and the PC node are not in it.')
+        out += [f"  {r['node']}: {r['hold']}" for r in rows if r.get('hold') and r['state'] != 'running']
+    return '\n'.join(out)

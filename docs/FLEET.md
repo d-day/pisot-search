@@ -40,7 +40,7 @@ These counts are what the fleet is meant to be.
 | AWS cluster | 3 | `aws` |
 | Oracle, small group | 3 | `oracle-small` |
 | Oracle, big group | 1 | `oracle-big` |
-| Oracle, Always Free Arm | 1 | `oracle-free` |
+| Oracle, Always Free Arm | 0 | `oracle-free` |
 | Oracle, Always Free x86 micro | 1 | `oracle-free-micro` |
 | Local | 1 | `local` |
 
@@ -107,9 +107,6 @@ Oracle's Always Free documentation (checked 2026-12-25): 2 OCPU and 12 GB of A1 
 
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
-| `oci-free-a1` | `VM.Standard.A1.Flex` | us-ashburn-1 | 2 OCPU, 2 vCPU, 12 GB | none | $0.04/h | planned |
-
-* **`oci-free-a1`:** Not created. On 2026-12-25 Oracle rejected 2 OCPU/12 GB and 1 OCPU/6 GB with LimitExceeded in availability domain 1 (domains 2 and 3 not tried). The A1 quota shows 41 cores free and 0 used. The likely cause is the trial credit cap (about $0.412 to $0.43 an hour in all, an inference): a free machine seems to count at list price, about $0.019/h for 1 OCPU/6 GB, and the three stopped nodes leave less room than that. The free micro node was accepted because its list price is $0. Arm: test runs only until the parity test passes (docs/ORACLE.md). The orchestrator is meant to live on this allowance too (docs/ORCHESTRATOR.md), so the role of this node is not decided. Not on the dashboard yet. Its feed, status_oci_free_a1.json, is not in DEFAULT_ORA_LIST in docs/dashboard.html.
 
 
 ## Oracle Always Free x86 micro
@@ -120,7 +117,7 @@ Oracle lets a tenancy keep up to 2 free x86 micro machines (about 1/8 of a core 
 |---|---|---|---|---|---|---|
 | `oci-free-micro` | `VM.Standard.E2.1.Micro` | us-ashburn-1, availability domain 2 | 1 OCPU, 2 vCPU, 1 GB | `ORCH` | $0 | exists |
 
-* **`oci-free-micro`:** Created 2026-12-25. Held: no search runs on it. Its power-on self-test (fast, t=8..9) passed in 1082 s, about 18 minutes, and its status feed object exists. Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Orchestrator test, 2026-12-25: cluster/orchestrator/setup.sh installed the gcloud and oci CLIs (aws was already there, version 1), and watchdog.py --once --dry-run ran in 0.24 s using 21 MB. Memory peaked at 724 of 952 MB with the node agent running and no swap. No cloud credentials were given, so it never read real node states. The orchestrator service is installed but disabled. First-boot updates held the package lock for over 40 minutes, so installs on this machine are slow. Orchestrator live since 2026-12-25 07:27 UTC: the pisot-orchestrator service runs in watch-only mode every 120 s (a round takes about 65 s on this machine) and publishes status_orchestrator.json. It reads AWS (IAM user pisot-orchestrator) and Oracle (instance principal, dynamic group pisot-orchestrator) correctly. The start permissions exist but every node is listed as `:watch`, so it starts nothing. Google is watched without a key file: the project blocks service-account key creation, so the orchestrator signs in through workload identity federation (pool pisot-orchestrator, which trusts only its AWS user). The live feed listed gcs-cent1 as provider gcp, mode watch (read 2026-12-26). CPU measured through Oracle on 2026-12-25 (steady state, 40 minutes): median 28%, 95th percentile 99%, 60% of minutes at or over 20%, so the orchestrator alone keeps it above Oracle's idle line. cluster/orchestrator/keepalive.py (off by default) measures this and would queue a small checker job only if it fell short.
+* **`oci-free-micro`:** Created 2026-12-25. Held: no search runs on it. Its power-on self-test (fast, t=8..9) passed in 1082 s, about 18 minutes, and its status feed object exists. Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Orchestrator test, 2026-12-25: cluster/orchestrator/setup.sh installed the gcloud and oci CLIs (aws was already there, version 1), and watchdog.py --once --dry-run ran in 0.24 s using 21 MB. Memory peaked at 724 of 952 MB with the node agent running and no swap. No cloud credentials were given, so it never read real node states. The orchestrator service is installed but disabled. First-boot updates held the package lock for over 40 minutes, so installs on this machine are slow. Orchestrator live since 2026-12-25 07:27 UTC: the pisot-orchestrator service runs in watch-only mode every 120 s (a round takes about 65 s on this machine) and publishes status_orchestrator.json. It reads AWS (IAM user pisot-orchestrator) and Oracle (instance principal, dynamic group pisot-orchestrator) correctly. The start permissions exist but every node is listed as `:watch`, so it starts nothing. Google is watched without a key file: the project blocks service-account key creation, so the orchestrator signs in through workload identity federation (pool pisot-orchestrator, which trusts only its AWS user). The live feed listed gcs-cent1 as provider gcp, mode watch (read 2026-12-26). CPU measured through Oracle on 2026-12-25 (steady state, 40 minutes): median 28%, 95th percentile 99%, 60% of minutes at or over 20%, so the orchestrator alone keeps it above Oracle's idle line. cluster/orchestrator/keepalive.py (off by default) only measures this; it queues nothing, because this machine takes no jobs.
 
 
 ## Local
@@ -152,7 +149,6 @@ Largest is the most one disk of ours could be, given what the account allows tod
 | `oci-e3-ad2` | 50 | 50 | 30,720 | yes |
 | `oci-s3-ad1` | 50 | 50 | 30,720 | yes |
 | `oci-big-1` | 50 | 50 | 30,720 | no |
-| `oci-free-a1` | 50 | 50 | 200 | no |
 | `oci-free-micro` | 50 | 50 | 30,720 | yes |
 | `local-pc` | n/a | n/a | 60 | n/a |
 
@@ -163,7 +159,6 @@ A job that needs more room than a node has is the reason to make a disk bigger t
 * **Google:** Minimum: the Ubuntu 24.04 image is 10 GB (read). Maximum: the regional DISKS_TOTAL_GB quota in us-central1, 4096 GB (read). The node's Hyperdisk is not counted in that quota (usage reads 0), so the real Hyperdisk limit was not found; 4096 is a cautious cap.
 * **Oracle:** Minimum: Oracle's documented 50 GB boot-volume minimum, not read from the API. Maximum: the block-storage limit in availability domain 1, 30,620 GB free plus 100 GB used. Every disk in that domain shares it.
 * **Laptop:** No minimum is set. Maximum: free space on the laptop's C: drive, 60 GB. The WSL disk is a file that grows into it, so the laptop's own 1 TB virtual disk is not the limit.
-* **`oci-free-a1`:** Always Free block storage is 200 GB in total (limit total-free-storage-gb, read on 2026-12-25); more is billed.
 
 ## Frozen disks
 

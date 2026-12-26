@@ -591,8 +591,8 @@ These commands build the search and check some of its results.
 # Build enum_q (v0.5) and run self-tests
 bash cluster/build_linux.sh
 
-# Run Astra's exact residue-moment verifier on the partial certificate (~4.5s)
-python3 analysis/astra/verify.py certificates/trace2_partial_certificate.json
+# Run Astra's exact residue-moment verifier on its pinned 250-row snapshot (~4.5s)
+python3 analysis/astra/verify.py
 
 # Run trace -1 parity benchmark (420/420 exact parity)
 cd muse-resume/pipeline && python3 bench_trace1.py
@@ -626,6 +626,8 @@ These explain how the project is run and checked.
 
 | Document | |
 |:--|:--|
+| [`RESEARCH_QUICKSTART.md`](docs/RESEARCH_QUICKSTART.md) | Researcher quickstart: codebase map and job recipes |
+| [`CUTS_AUDIT.md`](docs/CUTS_AUDIT.md) | Complete audit of cuts, exclusions, dead ends and open work |
 | [`CUTS_AND_EXCLUSIONS.md`](docs/CUTS_AND_EXCLUSIONS.md) | Cuts and exclusions that work |
 | [`EXCLUSION_LIBRARY.md`](docs/EXCLUSION_LIBRARY.md) | Every exclusion, with an interactive map |
 | [`FABLE_REVIEW.md`](docs/FABLE_REVIEW.md) | Claims awaiting review |

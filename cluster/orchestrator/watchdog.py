@@ -41,6 +41,7 @@ import gzip
 import json
 import math
 import os
+import re
 import threading
 import socket
 import subprocess
@@ -67,6 +68,12 @@ CPU_LOG_SLACK_DAYS = 1      # the minutes file keeps this many days past the rul
 CPU_LOG_DEFAULT = '~/.cache/pisot/cpu_minutes.jsonl'
 FLEET = os.path.join(REPO, 'docs', 'fleet.json')
 IDLE_RULE_DEFAULT = {'cpu_pct': 20.0, 'percentile': 95.0, 'days': 7.0}    # used only if fleet.json cannot be read
+STATUS_STALE_SEC = 300
+REPORT_SILENT_SEC = 900
+LEAK_RE = re.compile(
+    r'(?:s3://|gs://|ntfy\.sh/|ocid1\.|arn:aws|\bi-[0-9a-f]{17}\b|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|-----BEGIN)'
+)
+OK_NODE_REASONS = ('out of work', 'idle', 'finished', 'completed')
 
 
 def log(msg):
@@ -150,9 +157,40 @@ def summarize_minutes(minutes, now, rule):
     return out
 
 
+def _has_env_files(d):
+    try:
+        return any(f.endswith('.env') for f in os.listdir(d))
+    except OSError:
+        return False
+
+
+def clusters_dir(home=None, ops_dir=None, environ=None):
+    """Where the real cluster files are. The first of these that holds a `*.env` file wins:
+    PISOT_CLUSTERS_DIR; `clusters/` beside this checkout; the path in ~/.config/pisot/clusters_dir;
+    the WSL ops clone ~/pisot-ops-main. The Windows checkout holds only `.example` files, so without
+    the last two a run from there would see no nodes. Falls back to `clusters/` beside the checkout."""
+    environ = os.environ if environ is None else environ
+    home = home or os.path.expanduser('~')
+    here = os.path.join(ops_dir or OPS, 'clusters')
+    picked = []
+    if environ.get('PISOT_CLUSTERS_DIR'):
+        picked.append(environ['PISOT_CLUSTERS_DIR'])
+    picked.append(here)
+    try:
+        with open(os.path.join(home, '.config', 'pisot', 'clusters_dir')) as f:
+            picked.append(os.path.expanduser(f.read().strip()))
+    except OSError:
+        pass
+    picked.append(os.path.join(home, 'pisot-ops-main', 'cluster', 'ops', 'clusters'))
+    for d in picked:
+        if d and _has_env_files(d):
+            return d
+    return here
+
+
 def ops(cluster, script, dry_run=False, timeout=180):
     """Run a snippet with cluster/ops/lib.sh loaded for one cluster. Returns (rc, stdout)."""
-    env = dict(os.environ, DRY_RUN='1' if dry_run else '0')
+    env = dict(os.environ, DRY_RUN='1' if dry_run else '0', PISOT_CLUSTERS_DIR=clusters_dir())
     cmd = ['bash', '-c', f'. "$1/lib.sh"; load_cluster "$2"; {script}', '_', OPS, cluster]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
@@ -163,20 +201,146 @@ def ops(cluster, script, dry_run=False, timeout=180):
     return r.returncode, r.stdout
 
 
+def is_truthy(val):
+    return str(val or '').strip().lower() in ('1', 'on', 'yes', 'true')
+
+
+def has_private_leak(text):
+    """Return the matched pattern name/snippet if a public JSON payload looks like it contains a secret or URI."""
+    m = LEAK_RE.search(text or '')
+    return m.group(0) if m else None
+
+
+def sibling_s3_uri(status_uri, filename):
+    """s3://bucket/status_orchestrator.json -> s3://bucket/<filename>."""
+    if not status_uri or not status_uri.startswith('s3://'):
+        return ''
+    bucket = status_uri[len('s3://'):].split('/', 1)[0]
+    return f's3://{bucket}/{filename}' if bucket else ''
+
+
+def load_fleet_meta(path=FLEET):
+    """Static fallback {node_name: {'vcpus': int|None, 'hourly_usd': float|None}} from docs/fleet.json."""
+    out = {}
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+        for n in data.get('nodes', []):
+            name = n.get('name')
+            if not name:
+                continue
+            v = n.get('vcpus')
+            h = n.get('hourly_usd')
+            out[name] = {
+                'vcpus': int(v) if isinstance(v, (int, float)) and v > 0 else None,
+                'hourly_usd': float(h) if isinstance(h, (int, float)) and h >= 0 else None,
+            }
+    except (OSError, ValueError, TypeError):
+        return {}
+    return out
+
+
+def compute_availability(state, hold=None, hold_by=None, wake='off', budget_usd=None, spend_usd=None,
+                         job=None, report_age_sec=None):
+    """Unambiguous availability label shared with job.py status and cold research AIs."""
+    st = (state or 'unknown').lower()
+    if st in ('pending', 'starting'):
+        return 'PENDING'
+    if st in ('stopping', 'shutting-down'):
+        return 'STOPPING'
+    if st == 'running':
+        if job:
+            return 'RUNNING_BUSY'
+        if report_age_sec is not None and report_age_sec > REPORT_SILENT_SEC:
+            return 'RUNNING_SILENT'
+        return 'RUNNING_IDLE'
+    if st == 'stopped':
+        if budget_usd and budget_usd > 0 and spend_usd is not None and spend_usd >= budget_usd * BUDGET_FRACTION:
+            return 'BUDGET_CAP'
+        if hold:
+            reason_l = str(hold).lower()
+            is_ok_node_stop = (hold_by == 'node' and any(tok in reason_l for tok in OK_NODE_REASONS))
+            if not is_ok_node_stop:
+                return 'PARKED'
+        return 'STOPPED_WAKEABLE' if wake == 'auto' else 'STOPPED_MANUAL'
+    return 'UNKNOWN'
+
+
 def cluster_info(cluster):
-    rc, out = ops(cluster, 'printf "%s\\n" "$PROVIDER" "${PISOT_STATUS_S3_URI:-}" "${PISOT_BUDGET_USD:-0}"')
+    fmt = (
+        'printf "%s\\n" "$PROVIDER" "${PISOT_STATUS_S3_URI:-}" "${PISOT_BUDGET_USD:-0}" '
+        '"${PISOT_NODE_NAME:-}" "${WAKE:-}" "${PISOT_HOURLY_USD:-}" "${PISOT_WORKERS:-}" '
+        '"${PISOT_JOBS:+1}" "${PISOT_S3_QUEUE:+1}"'
+    )
+    rc, out = ops(cluster, fmt)
     if rc:
         return None
-    provider, status, budget = (out.splitlines() + ['', '', ''])[:3]
+    parts = (out.splitlines() + [''] * 9)[:9]
+    provider, status, budget, node_name, wake, hourly, workers, has_jobs, has_queue = parts
     try:
         budget = float(budget or 0)
     except ValueError:
         budget = 0.0
-    return {'provider': provider, 'status_uri': status, 'budget': budget}
+    try:
+        hourly_usd = float(hourly) if hourly != '' else None
+        if hourly_usd is not None and hourly_usd < 0:
+            hourly_usd = None
+    except ValueError:
+        hourly_usd = None
+    try:
+        workers_n = int(workers) if workers != '' else None
+        if workers_n is not None and workers_n <= 0:
+            workers_n = None
+    except ValueError:
+        workers_n = None
+    return {
+        'provider': provider,
+        'status_uri': status,
+        'budget': budget,
+        'node_name': node_name or cluster,
+        'wake': 'auto' if wake.strip().lower() == 'auto' else 'off',
+        'hourly_usd': hourly_usd,
+        'workers': workers_n,
+        'jobs_enabled': bool(has_jobs),
+        'queue_enabled': bool(has_queue),
+    }
+
+
+_S3_CLIENT = None
+_S3_CLIENT_TRIED = False
+
+
+def _s3_client():
+    """Return a shared boto3 S3 client if installed, else None (falls back to aws CLI)."""
+    global _S3_CLIENT, _S3_CLIENT_TRIED
+    if not _S3_CLIENT_TRIED:
+        _S3_CLIENT_TRIED = True
+        try:
+            import boto3
+            _S3_CLIENT = boto3.client('s3')
+        except Exception:
+            _S3_CLIENT = None
+    return _S3_CLIENT
+
+
+def _split_s3_uri(uri):
+    rest = uri[len('s3://'):]
+    return rest.split('/', 1)
 
 
 def s3_read(uri):
-    """('ok', bytes) | ('missing', None) | ('error', message). Uses the aws CLI's credentials."""
+    """('ok', bytes) | ('missing', None) | ('error', message). Prefers boto3, falls back to aws CLI."""
+    client = _s3_client() if uri.startswith('s3://') else None
+    if client is not None:
+        try:
+            bucket, key = _split_s3_uri(uri)
+            r = client.get_object(Bucket=bucket, Key=key)
+            return 'ok', r['Body'].read()
+        except Exception as exc:
+            code = getattr(exc, 'response', {}).get('Error', {}).get('Code', '')
+            if code in ('NoSuchKey', '404'):
+                return 'missing', None
+            return 'error', str(exc)[:200]
     try:
         r = subprocess.run(['aws', 's3', 'cp', uri, '-', '--only-show-errors'],
                            capture_output=True, timeout=60)
@@ -267,6 +431,33 @@ class Watchdog:
         self.pulse_stop = None
         self.pulse_thread = None
         self.state = 'running'
+        # Rich public status_fleet.json (off by default unless ORCH_PUBLISH_FLEET=1)
+        self.publish_fleet = is_truthy(conf.get('ORCH_PUBLISH_FLEET'))
+        self.publish_jobs = is_truthy(conf.get('ORCH_PUBLISH_JOBS'))
+        self.jobs_uri = conf.get('ORCH_JOBS_URI', '').strip()
+        try:
+            self.jobs_done_limit = max(0, int(conf.get('ORCH_JOBS_DONE_LIMIT', '20') or 20))
+        except ValueError:
+            self.jobs_done_limit = 20
+        self.job_store = None
+        self.jobs_mod = None
+        self.fleet_meta_static = load_fleet_meta()
+        self.last_fleet_meta = {}
+        self.last_feeds = {}
+        self.last_reports = {}
+        self.last_rows = []
+        self.last_jobs_doc = None
+        self.publish_pulse_nodes = is_truthy(conf.get('ORCH_PULSE_NODES'))
+        self.jobs_source = 'off'
+        self.leak_blocks = 0
+        self.owner = self.conf.get('ORCH_HOST') or socket.gethostname()
+        self.lease_expires_ts = None
+        # Active/standby multi-orchestrator (off by default: ORCH_LEASE_ENABLED=0)
+        self.lease_enabled = is_truthy(conf.get('ORCH_LEASE_ENABLED'))
+        self.orch_mode = (conf.get('ORCH_MODE') or ('auto' if self.lease_enabled else 'active')).strip().lower()
+        self.host_feed_enabled = self.lease_enabled or is_truthy(conf.get('ORCH_HOST_FEED'))
+        self.lease = None
+        self.role = 'standby' if self.orch_mode == 'standby' else 'active'
 
     def notify(self, title, body, key=None):
         """One alert per key until it clears. Kept for the bar either way."""
@@ -292,6 +483,10 @@ class Watchdog:
         info = cluster_info(name)
         if info is None:
             row.update(provider='?', state='unknown', note='cluster file unreadable')
+            self.last_fleet_meta[name] = {'node_name': name, 'wake': 'off', 'budget': 0.0,
+                                          'hourly_usd': None, 'workers': None,
+                                          'jobs_enabled': False, 'queue_enabled': False, 'hold_by': None}
+            self.last_feeds.pop(name, None)
             self.notify('Orchestrator: bad cluster file', f'{name}: cannot load clusters/{name}.env', key=('conf', name))
             return row
         row['provider'] = info['provider']
@@ -299,6 +494,7 @@ class Watchdog:
         state = out.strip() if rc == 0 else 'unknown'
         row['state'] = state
         feed = None
+        hold_by = None
         if info['status_uri']:
             kind, raw = s3_read(info['status_uri'])
             if kind == 'ok':
@@ -310,12 +506,21 @@ class Watchdog:
             kind, raw = s3_read(parked_uri(info['status_uri'], name))
             if kind == 'ok':
                 try:
-                    row['hold'] = parse_json(raw).get('reason') or 'parked'
+                    marker = parse_json(raw)
+                    row['hold'] = marker.get('reason') or 'parked'
+                    by = str(marker.get('by') or '').strip().lower()
+                    hold_by = 'node' if by == 'node' else ('person' if by else 'unknown')
                 except (ValueError, OSError):
                     row['hold'] = 'parked'
+                    hold_by = 'unknown'
             elif kind == 'error':
                 row['hold'] = None
                 row['note'] = f'parked marker unreadable: {raw}'
+        self.last_fleet_meta[name] = dict(info, hold_by=hold_by)
+        if feed is not None:
+            self.last_feeds[name] = feed
+        else:
+            self.last_feeds.pop(name, None)
         if state != 'stopped' or mode != 'restart':
             if state in ('running', 'pending'):
                 self.fails[name] = 0
@@ -391,6 +596,24 @@ class Watchdog:
              'watchdog': {'state': self.state, 'last_check_ts': self.last_check_ts,
                           'started_ts': self.started_ts}}
         p.update(self.cpu_fields())
+        if self.publish_pulse_nodes and self.last_rows:
+            compact = []
+            for r in self.last_rows:
+                cluster = r.get('name', '')
+                meta = self.last_fleet_meta.get(cluster) or {}
+                feed = self.last_feeds.get(cluster) or {}
+                node_name = meta.get('node_name') or cluster
+                rep = self.last_reports.get(node_name) or self.last_reports.get(cluster) or {}
+                cpu_val = feed.get('cpu_pct')
+                cpu_n = round(float(cpu_val), 1) if isinstance(cpu_val, (int, float)) and 0 <= cpu_val <= 100 else None
+                job_id = rep.get('job') if isinstance(rep.get('job'), str) and rep.get('job') else None
+                compact.append({
+                    'n': node_name,
+                    's': r.get('state') or 'unknown',
+                    'c': cpu_n,
+                    'j': job_id or (r.get('hold') if r.get('hold') else None),
+                })
+            p['nodes'] = compact
         return p
 
     # ---- this machine's CPU (the dashboard bar's sparkline) -------------------------------------
@@ -594,23 +817,296 @@ class Watchdog:
             except Exception:
                 pass
 
-    def publish(self, doc):
-        uri = self.conf.get('ORCH_STATUS_S3_URI', '')
-        local = os.path.expanduser(self.conf.get('ORCH_STATUS_FILE', '~/.cache/pisot/status_orchestrator.json'))
+    def fleet_status(self, rows, reports=None, now=None):
+        """Build secret-free v1 status_fleet.json from the cached round snapshot."""
+        now_i = int(time.time() if now is None else now)
+        reports = self.last_reports if reports is None else reports
+        last_check = self.last_check_ts
+        age_sec = max(0, now_i - last_check) if last_check is not None else 0
+        host = self.conf.get('ORCH_HOST') or socket.gethostname()
+        nodes = []
+        includes_local = False
+        for r in rows:
+            cluster = r.get('name', '')
+            meta = self.last_fleet_meta.get(cluster) or {}
+            feed = self.last_feeds.get(cluster) or {}
+            node_name = meta.get('node_name') or cluster
+            static = self.fleet_meta_static.get(node_name) or self.fleet_meta_static.get(cluster) or {}
+            provider = r.get('provider') or meta.get('provider') or 'unknown'
+            if provider == 'local':
+                includes_local = True
+            rep = reports.get(node_name) or reports.get(cluster) or {}
+            vcpus = feed.get('vcpus') if isinstance(feed.get('vcpus'), int) and feed.get('vcpus') > 0 else None
+            if vcpus is None:
+                vcpus = static.get('vcpus') or meta.get('workers')
+            hourly = meta.get('hourly_usd')
+            if hourly is None:
+                fh = feed.get('hourly_usd')
+                hourly = float(fh) if isinstance(fh, (int, float)) and fh >= 0 else static.get('hourly_usd')
+            budget = float(meta.get('budget') or 0)
+            budget_usd = round(budget, 2) if budget > 0 else None
+            spend_raw = r.get('spend_usd')
+            spend_usd = round(float(spend_raw), 2) if isinstance(spend_raw, (int, float)) else None
+            remaining_usd = round(max(0.0, budget_usd - spend_usd), 2) if (budget_usd is not None and spend_usd is not None) else None
+            disk_free = rep.get('disk_free_gb')
+            disk_total = rep.get('disk_total_gb')
+            disk_source = None
+            if disk_free is not None or disk_total is not None:
+                disk_source = 'job_report'
+            elif isinstance(feed.get('disk'), dict):
+                disk_free = feed['disk'].get('free_gb')
+                disk_total = feed['disk'].get('total_gb')
+                if disk_free is not None or disk_total is not None:
+                    disk_source = 'status_feed'
+            last_report_ts = rep.get('ts') if isinstance(rep.get('ts'), (int, float)) else None
+            last_report_ts = int(last_report_ts) if last_report_ts else None
+            report_age_sec = max(0, now_i - last_report_ts) if last_report_ts is not None else None
+            feed_ts = feed.get('updated_ts')
+            feed_updated_ts = int(feed_ts) if isinstance(feed_ts, (int, float)) and feed_ts > 0 else None
+            cpu_val = feed.get('cpu_pct')
+            cpu_node = round(float(cpu_val), 1) if isinstance(cpu_val, (int, float)) and 0 <= cpu_val <= 100 else None
+            hold = r.get('hold')
+            hold_by = meta.get('hold_by') if hold else None
+            wake = meta.get('wake') or 'off'
+            job_id = rep.get('job') if isinstance(rep.get('job'), str) and rep.get('job') else None
+            state = r.get('state') or 'unknown'
+            note = r.get('note')
+            if note and has_private_leak(str(note)):
+                note = 'note redacted'
+            nodes.append({
+                'name': node_name,
+                'cluster': cluster,
+                'provider': provider,
+                'mode': r.get('mode') or 'restart',
+                'state': state,
+                'availability': compute_availability(
+                    state, hold=hold, hold_by=hold_by, wake=wake,
+                    budget_usd=budget_usd, spend_usd=spend_usd,
+                    job=job_id, report_age_sec=report_age_sec,
+                ),
+                'hold': hold,
+                'hold_by': hold_by,
+                'vcpus': vcpus,
+                'cpu_pct': cpu_node,
+                'hourly_usd': round(hourly, 4) if hourly is not None else None,
+                'budget_usd': budget_usd,
+                'spend_usd': spend_usd,
+                'remaining_usd': remaining_usd,
+                'wake': wake,
+                'jobs_enabled': bool(meta.get('jobs_enabled')),
+                'queue_enabled': bool(meta.get('queue_enabled')),
+                'disk_free_gb': disk_free,
+                'disk_total_gb': disk_total,
+                'disk_source': disk_source,
+                'last_report_ts': last_report_ts,
+                'report_age_sec': report_age_sec,
+                'feed_updated_ts': feed_updated_ts,
+                'job': job_id,
+                'idle_poweroff': rep.get('idle_poweroff') if isinstance(rep.get('idle_poweroff'), bool) else None,
+                'note': note,
+            })
+        nodes.sort(key=lambda n: (n['hourly_usd'] or 0.0, n['name']))
+        with self.cpu_lock:
+            orch_cpu = self.cpu_pct
+        return {
+            'v': 1,
+            'generated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now_i)),
+            'updated_ts': now_i,
+            'last_check_ts': last_check,
+            'age_sec': age_sec,
+            'stale_after_sec': STATUS_STALE_SEC,
+            'check_interval_sec': self.every,
+            'publish_every_sec': self.publish_every,
+            'host': host,
+            'owner': self.owner,
+            'lease_expires_ts': self.lease_expires_ts,
+            'cpu_pct': orch_cpu,
+            'includes_local': includes_local,
+            'jobs_source': self.jobs_source,
+            'notes': {
+                'scope': 'Cloud compute nodes watched by the orchestrator. Excludes local-pc (check locally) and the orchestrator host itself (never compute).',
+                'availability': 'RUNNING_BUSY | RUNNING_IDLE | RUNNING_SILENT | STOPPED_WAKEABLE | STOPPED_MANUAL | PARKED | BUDGET_CAP | PENDING | STOPPING | UNKNOWN.',
+                'commands': 'Fast: python3 cluster/ops/job.py status | Fresh cloud check: job.py fleet --live',
+            },
+            'nodes': nodes,
+        }
+
+    def publish_file(self, doc, uri, local, label='status', check_leak=False):
+        """Write JSON locally and upload to S3 (unless dry_run or uri empty). Returns True if published/written."""
+        text = json.dumps(doc, indent=1)
+        if check_leak:
+            hit = has_private_leak(text)
+            if hit:
+                self.leak_blocks += 1
+                self.notify(f'Orchestrator: leak blocked ({label})',
+                            f'refused to publish {label}: matched {hit}', key=('leak', label))
+                return False
         os.makedirs(os.path.dirname(local), exist_ok=True)
-        with open(local, 'w') as f:
-            json.dump(doc, f, indent=1)
+        with open(local, 'w', encoding='utf-8') as f:
+            f.write(text)
         if not uri or self.dry_run:
-            return
+            return True
+        client = _s3_client() if uri.startswith('s3://') else None
+        if client is not None:
+            try:
+                bucket, key = _split_s3_uri(uri)
+                client.put_object(Bucket=bucket, Key=key, Body=text.encode('utf-8'),
+                                  ContentType='application/json', CacheControl='no-cache, max-age=0')
+                return True
+            except Exception as exc:
+                log(f'publish {label} failed (boto3): {exc}')
+                return False
         r = subprocess.run(['aws', 's3', 'cp', local, uri, '--content-type', 'application/json',
                             '--cache-control', 'no-cache, max-age=0', '--only-show-errors'],
                            capture_output=True, text=True, timeout=60)
         if r.returncode:
-            log(f'publish failed: {r.stderr.strip()[-200:]}')
+            log(f'publish {label} failed: {r.stderr.strip()[-200:]}')
+            return False
+        return True
+
+    def publish(self, doc):
+        uri = self.conf.get('ORCH_STATUS_S3_URI', '')
+        local = os.path.expanduser(self.conf.get('ORCH_STATUS_FILE', '~/.cache/pisot/status_orchestrator.json'))
+        self.publish_file(doc, uri, local, label='status_orchestrator', check_leak=False)
+
+    def _init_job_store(self):
+        """Lazy in-memory JobStore with READERS bounded to 1 on the orchestrator (1 GB RAM safety)."""
+        if self.job_store is not None:
+            return self.job_store
+        if not self.jobs_uri:
+            return None
+        cluster_dir = os.path.dirname(HERE)
+        if cluster_dir not in sys.path:
+            sys.path.insert(0, cluster_dir)
+        os.environ.setdefault('PISOT_JOBS_READERS', str(self.conf.get('PISOT_JOBS_READERS', '1') or '1'))
+        import jobs as J
+        self.jobs_mod = J
+        self.job_store = J.JobStore(self.jobs_uri, client=_s3_client(), cache_dir=None)
+        return self.job_store
+
+    def _read_jobs_round(self, now=None):
+        """Read node reports (and job specs if ORCH_PUBLISH_JOBS=1) once per round."""
+        if not (self.publish_fleet or self.publish_jobs) or not self.jobs_uri:
+            self.jobs_source = 'off'
+            return
+        try:
+            store = self._init_job_store()
+            if store is None:
+                self.jobs_source = 'off'
+                return
+            reports = store.nodes()
+            self.last_reports = reports if isinstance(reports, dict) else {}
+            self.jobs_source = 'ok'
+            if self.publish_jobs:
+                good, bad = store.jobs()
+                self.last_jobs_doc = self.jobs_status(good, bad, self.last_reports, now=now)
+        except Exception as exc:
+            self.jobs_source = 'error'
+            log(f'jobs read failed (keeping previous cache): {exc}')
+
+    def jobs_status(self, good, bad, reports, now=None, done_limit=None):
+        """Build strict-allowlist secret-free v1 status_jobs.json."""
+        now_i = int(time.time() if now is None else now)
+        limit = self.jobs_done_limit if done_limit is None else max(0, int(done_limit))
+        J = self.jobs_mod
+        reports = reports if isinstance(reports, dict) else {}
+        counts = {'on': 0, 'stopped': 0, 'done': 0, 'refused': len(bad or [])}
+        open_jobs, done_jobs = [], []
+        items = good.values() if isinstance(good, dict) else (good or [])
+        for job in items:
+            if not isinstance(job, dict):
+                continue
+            st = job.get('state', 'on')
+            if st in counts:
+                counts[st] += 1
+            if st == 'done':
+                done_jobs.append(job)
+            else:
+                open_jobs.append(job)
+        if J is not None and hasattr(J, 'order'):
+            open_jobs.sort(key=J.order)
+        done_jobs.sort(key=lambda j: int(j.get('started_ts') or j.get('created_ts') or 0), reverse=True)
+        selected = open_jobs + done_jobs[:limit]
+        out_jobs = []
+        for job in selected:
+            jid = str(job.get('id') or '')
+            work = J.work_of(job) if (J is not None and hasattr(J, 'work_of')) else str(job.get('work') or 'search')
+            active_nodes = sorted(
+                n for n, rep in reports.items()
+                if isinstance(rep, dict) and rep.get('job') == jid
+                and (now_i - float(rep.get('ts') or 0)) < REPORT_SILENT_SEC
+            )
+            given_up_nodes = sorted(
+                n for n, rep in reports.items()
+                if isinstance(rep, dict) and jid in (rep.get('given_up') or {})
+            )
+            grew_gb, grew_node = (None, None)
+            if J is not None and hasattr(J, 'disk_growth'):
+                dg = J.disk_growth(jid, reports)
+                if dg:
+                    grew_gb, grew_node = dg
+            raw_about = job.get('about') if isinstance(job.get('about'), dict) else {}
+            about = {k: str(raw_about[k]) for k in ('what', 'learn', 'series') if raw_about.get(k)} or None
+            cells = job.get('cells') if isinstance(job.get('cells'), list) else []
+            out_jobs.append({
+                'id': jid,
+                'state': job.get('state', 'on'),
+                'proof': bool(job.get('proof')),
+                'work': work,
+                't_min': job.get('t_min'),
+                't_max': job.get('t_max'),
+                'cells_count': len(cells),
+                'priority': int(job.get('priority') or 0),
+                'shared': bool(job.get('shared')),
+                'nodes': list(job.get('nodes') or []),
+                'active_nodes': active_nodes,
+                'given_up_nodes': given_up_nodes,
+                'same_node_as': job.get('same_node_as') or None,
+                'kind': str(job.get('kind') or ''),
+                'by': str(job.get('by') or ''),
+                'created_ts': int(job.get('created_ts') or 0),
+                'started_ts': int(job.get('started_ts') or 0),
+                'disk_gb': int(job.get('disk_gb') or 0),
+                'disk_grew_gb': grew_gb,
+                'disk_grew_node': grew_node,
+                'budget_usd': float(job.get('budget_usd') or 0.0),
+                'about': about,
+            })
+        return {
+            'v': 1,
+            'generated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now_i)),
+            'updated_ts': now_i,
+            'check_interval_sec': self.every,
+            'stale_after_sec': STATUS_STALE_SEC,
+            'owner': self.owner,
+            'done_limit': limit,
+            'counts': counts,
+            'notes': {
+                'scope': 'Active, stopped, and recent done jobs only (counts.done has full total). No queue cells, claims, or S3 URIs.',
+                'proof': 'true counts toward the mathematical proof; false is a test run.',
+                'commands': 'Full archive/refused: job.py list --all | One job: job.py show <id>',
+            },
+            'jobs': out_jobs,
+        }
+
+    def publish_extras(self, rows, include_jobs=False):
+        """Publish optional public summary feeds (off by default)."""
+        if self.publish_fleet:
+            uri = self.conf.get('ORCH_FLEET_S3_URI') or sibling_s3_uri(
+                self.conf.get('ORCH_STATUS_S3_URI', ''), 'status_fleet.json')
+            local = os.path.expanduser(self.conf.get('ORCH_FLEET_FILE', '~/.cache/pisot/status_fleet.json'))
+            self.publish_file(self.fleet_status(rows), uri, local, label='status_fleet', check_leak=True)
+        if include_jobs and self.publish_jobs and self.last_jobs_doc is not None:
+            uri = self.conf.get('ORCH_JOBS_S3_URI') or sibling_s3_uri(
+                self.conf.get('ORCH_STATUS_S3_URI', ''), 'status_jobs.json')
+            local = os.path.expanduser(self.conf.get('ORCH_JOBS_FILE', '~/.cache/pisot/status_jobs.json'))
+            self.publish_file(self.last_jobs_doc, uri, local, label='status_jobs', check_leak=True)
 
     def round(self):
         self.alerts = [a for a in self.alerts if not a.startswith('Orchestrator: ')][-10:]
         rows = [self.check(n, m) for n, m in self.clusters]
+        self._read_jobs_round()
+        self.last_rows = list(rows)
         self.last_check_ts = int(time.time())
         return rows
 
@@ -626,9 +1122,82 @@ class Watchdog:
             if slept < self.every:      # the round's own upload follows the next check
                 try:
                     self.publish(self.status(rows))
+                    self.publish_extras(rows)
                     self.republished += 1
                 except Exception as e:
                     log(f'status upload failed: {e}')
+
+    def host_status(self, now=None):
+        """Per-host public heartbeat status_orch_<host_slug>.json so multiple orchestrators never collide."""
+        now_i = int(time.time() if now is None else now)
+        with self.cpu_lock:
+            orch_cpu = self.cpu_pct
+        return {
+            'v': 1,
+            'host': self.conf.get('ORCH_HOST') or socket.gethostname(),
+            'role': self.role,
+            'lease_enabled': self.lease_enabled,
+            'lease_owner': self.lease.lease_owner if self.lease else self.owner,
+            'lease_expires_ts': self.lease.expires_ts if self.lease else self.lease_expires_ts,
+            'updated_ts': now_i,
+            'started_ts': self.started_ts,
+            'last_check_ts': self.last_check_ts,
+            'shape': self.conf.get('ORCH_SHAPE', ''),
+            'cpu_pct': orch_cpu,
+        }
+
+    def publish_host_feed(self):
+        if not self.host_feed_enabled:
+            return
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        import lease as L
+        slug = L.host_slug(self.conf.get('ORCH_HOST') or socket.gethostname())
+        filename = f'status_orch_{slug}.json'
+        uri = sibling_s3_uri(self.conf.get('ORCH_STATUS_S3_URI', ''), filename)
+        local = os.path.expanduser(f'~/.cache/pisot/{filename}')
+        self.publish_file(self.host_status(), uri, local, label=filename[:-5], check_leak=True)
+
+    def _init_lease(self):
+        """Set up active/standby lease only when ORCH_LEASE_ENABLED=1. Refuses active without conditional writes."""
+        if not self.lease_enabled or self.orch_mode == 'standby':
+            return
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        import lease as L
+        lease_uri = self.conf.get('ORCH_LEASE_S3_URI') or sibling_s3_uri(
+            self.conf.get('ORCH_STATUS_S3_URI', ''), 'leases/orchestrator.json')
+        ok, why = L.supports_conditional_writes()
+        if not ok:
+            log(f'lease disabled ({why}): staying standby (never falling back to unconditional writes)')
+            self.role = 'standby'
+            return
+        ttl = int(self.conf.get('ORCH_LEASE_TTL_SEC', str(L.DEFAULT_TTL_SEC)) or L.DEFAULT_TTL_SEC)
+        host = self.conf.get('ORCH_HOST') or socket.gethostname()
+        self.lease = L.Lease(host, L.S3LeaseBackend(lease_uri), ttl_sec=ttl)
+
+    def _refresh_role(self):
+        if self.orch_mode == 'standby':
+            self.role = 'standby'
+            return False
+        if not self.lease_enabled:
+            self.role = 'active'
+            return True
+        if self.lease is None:
+            self.role = 'standby'
+            return False
+        active = self.lease.acquire_or_renew()
+        self.role = 'active' if active else 'standby'
+        self.owner = self.lease.lease_owner
+        self.lease_expires_ts = self.lease.expires_ts
+        return active
+
+    def _can_act(self):
+        if self.role != 'active':
+            return False
+        if self.lease is not None and not self.lease.is_fenced_ok():
+            return self._refresh_role()
+        return True
 
     def run(self, once=False):
         if not self.clusters:
@@ -636,23 +1205,35 @@ class Watchdog:
         log(f'watching {len(self.clusters)} cluster(s) every {self.every}s'
             + (' (dry run: starts nothing)' if self.dry_run else ''))
         rows = []
+        self._init_lease()
         if not once:
             self.open_cpu_log()
             self.start_cpu()
             self.start_pulse()
         try:
             while True:
-                rows = self.round()
-                self.publish(self.status(rows))
+                if self._refresh_role():
+                    rows = self.round()
+                    if self._can_act():
+                        self.publish(self.status(rows))
+                        self.publish_extras(rows, include_jobs=True)
+                self.publish_host_feed()
                 if once:
                     return 0
-                self.idle(rows)
+                if self.role == 'active':
+                    self.idle(rows)
+                else:
+                    time.sleep(self.every)
         except KeyboardInterrupt:
             pass
         finally:
             if not once:
                 self.state = 'stopped'
-                self.publish(self.status(rows, state='stopped'))
+                if self.role == 'active' and self._can_act():
+                    self.publish(self.status(rows, state='stopped'))
+                self.publish_host_feed()
+                if self.lease is not None and self.lease.is_active:
+                    self.lease.release()
             self.stop_pulse()
             self.stop_cpu()
         return 0

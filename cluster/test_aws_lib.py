@@ -260,6 +260,7 @@ class Queue(unittest.TestCase):
         self.assertEqual(self.b.list_done(), {'A_8_d0_L3'})
         self.assertNotIn('q/claims/A_8_d0_L3.json', FakeS3.objs)
         self.assertFalse(self.b.try_claim('A_8_d0_L3'))
+        self.assertEqual(self.b.try_claim_info('A_8_d0_L3').get('reason'), 'done')
 
     def test_a_released_or_stale_claim_can_be_taken_once(self):
         self.assertTrue(self.a.try_claim('A_8_d0_L3'))

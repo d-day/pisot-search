@@ -651,10 +651,10 @@
    "date": "2026-12-24",
    "status": "ran",
    "title": "Sweep stage 1a: nearly closed squares and level 2 at t = 14",
-   "who": "PR #247, run by the plan of 2026-12-24",
-   "plain": "One node searched the blocks the root-coordinate run left nearly closed, and level 2 of t = 14 at L = 2 to 5. 68 cells: 84,991 excluded (the plan gives no unit), 4,733 survivors in 57 cells, 6,504,888 certificates checked, none failed; two jobs decided nothing (cells 006 and 008). No claim is built, so no block is closed.",
-   "where": "branch runs/sweep-stage1a (never merged); results on the node",
-   "review": "Computed, unreviewed. Open: the claims (the plan builds them with collect.py; PR #258, still open, adds claims.py), and a review of PR #247 by someone other than its author. The plan also flags one cell: t = 14, A0, L = 7, A_1 = 46 was excluded with one leaf per class in 0.0 seconds, and its claim has not been checked. That is the one open first coefficient of a partly closed square.",
+   "who": "PR #247 (merged), run by the plan of 2026-12-24",
+   "plain": "One node searched the blocks the root-coordinate run left nearly closed, and level 2 of t = 14 at L = 2 to 5. 68 cells: 84,991 excluded, 4,733 survivors in 57 cells, 6,504,888 certificates checked, none failed; two jobs decided nothing (cells 006 and 008). Claims check claims-t14-2 passed (974 claims, 12.17M certs) with --first-wins, while stricter claims-t14-5/6 ended INCOMPLETE.",
+   "where": "branch runs/sweep-stage1a (never merged); results on the node and in S3",
+   "review": "Computed, unreviewed. Open: merging PR #258, resolving the unclaimed/undecided items in claims-t14-5/6, and ASTRA review of PR #184 (#215). claims-t14-2 covered the watched cell t = 14, A0, L = 7, A_1 = 46, which a reviewer should still inspect.",
    "history": [
     [
      "2026-12-24",
@@ -663,19 +663,27 @@
     [
      "2026-12-24",
      "Ran on aws-west2; the certificate check passed."
+    ],
+    [
+     "2026-12-25",
+     "PR #247 merged; claims-t14-2 passed (974 claims, 12,170,024 certs, 0 failed); stricter claims-t14-5/6 after review fixes ended INCOMPLETE (exit 3/4)."
     ]
    ],
    "source": [
     {
      "label": "plan and results",
-     "url": "https://github.com/d-day/pisot-search/blob/docs/t14-t15-multinode-plan/docs/T14_T15_MULTINODE_PLAN.md"
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/T14_T15_MULTINODE_PLAN.md"
+    },
+    {
+     "label": "PR #247 (merged)",
+     "url": "https://github.com/d-day/pisot-search/pull/247"
     },
     {
      "label": "branch runs/sweep-stage1a",
      "url": "https://github.com/d-day/pisot-search/tree/runs/sweep-stage1a"
     },
     {
-     "label": "PR #258, claims.py (open)",
+     "label": "PR #258, claims.py (draft)",
      "url": "https://github.com/d-day/pisot-search/pull/258"
     }
    ],
@@ -738,24 +746,36 @@
    "date": "2026-12-24",
    "status": "ran",
    "title": "Sweep stage 1b: t = 15, L = 2 to 6, whole window",
-   "who": "PR #247, run by the plan of 2026-12-24",
-   "plain": "Root-level search over every first coefficient for the 20 blocks of t = 15 at L = 2 to 6. Four nodes took a quarter each: 2,092,309 certificates checked, none failed, 1,526 root survivor entries left. Nothing is closed until claims are built.",
-   "where": "branch runs/sweep-stage1b (never merged); results on the nodes",
-   "review": "Computed, unreviewed. The claims are open as for stage 1a.",
+   "who": "PR #247 (merged), run by the plan of 2026-12-24",
+   "plain": "Root-level search over every first coefficient for the 20 blocks of t = 15 at L = 2 to 6. Four nodes took a quarter each: 2,092,309 certificates checked, none failed, 1,526 root survivor entries left. Claims check claims-stage1b-1 passed (255 claims, 0 uncovered).",
+   "where": "branch runs/sweep-stage1b (never merged); results in S3",
+   "review": "Computed, unreviewed. claims-stage1b-1 passed with the Rust checker (255 claims, 0 failed); still needs PR #258 merged and independent review of PR #184 (#215).",
    "history": [
     [
      "2026-12-24",
      "Four jobs on aws-east1, aws-east2, aws-west2 and gcs-cent1, 9 to 11 minutes each; all passed."
+    ],
+    [
+     "2026-12-25",
+     "claims-stage1b-1 passed on aws-east1 (255 claims, 2,092,309 certs, 0 uncovered)."
     ]
    ],
    "source": [
     {
      "label": "plan and results",
-     "url": "https://github.com/d-day/pisot-search/blob/docs/t14-t15-multinode-plan/docs/T14_T15_MULTINODE_PLAN.md"
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/T14_T15_MULTINODE_PLAN.md"
+    },
+    {
+     "label": "PR #247 (merged)",
+     "url": "https://github.com/d-day/pisot-search/pull/247"
     },
     {
      "label": "branch runs/sweep-stage1b",
      "url": "https://github.com/d-day/pisot-search/tree/runs/sweep-stage1b"
+    },
+    {
+     "label": "PR #258, claims.py (draft)",
+     "url": "https://github.com/d-day/pisot-search/pull/258"
     }
    ],
    "cells": [
@@ -811,26 +831,34 @@
   {
    "id": "sweep-2",
    "date": "2026-12-24",
-   "status": "prepared",
-   "title": "Sweep stage 2: larger polynomial sets on the t = 15 survivors",
-   "who": "PR #247",
-   "plain": "The survivors of stage 1b, retried with larger sets of auxiliary polynomials. The shard files exist. No run of stage 2 is recorded in the repository or on the plan. The branch was re-cut into three shards on 2026-12-24.",
-   "where": "branch runs/sweep-stage2 (never merged)",
-   "review": "Nothing to review yet.",
+   "status": "ran",
+   "title": "Sweep stage 2 / 2b: larger polynomial sets on the t = 15 survivors",
+   "who": "PR #247 (merged)",
+   "plain": "The survivors of stage 1b retried with larger sets of auxiliary polynomials. Stage 2 finished 35 of 96 cells (~11.6% yield: 62 of 536 retried survivors closed); stage 2b finished 2b-2 with exact recheck while 2b-1 and 2b-3 stopped with ~27 cells unsearched. About 36 GB of results sit in S3; claims-stage2-1 was stopped.",
+   "where": "branches runs/sweep-stage2 and runs/sweep-stage2b (never merged); results in S3",
+   "review": "Computed, unreviewed. Stage 2 and 2b results have not yet completed a claims check (claims-stage2-1 stopped).",
    "history": [
     [
      "2026-12-24",
-     "Shard files written, then re-cut into three shards. The plan still calls stage 2 a proposal."
+     "Shard files written, then re-cut into three shards; stage 2 jobs ran to 150-min cap (35/96 cells)."
+    ],
+    [
+     "2026-12-25",
+     "Stage 2b ran: 2b-2 passed, 2b-1 and 2b-3 stopped (~27 cells left); claims-stage2-1 stopped."
     ]
    ],
    "source": [
     {
-     "label": "plan",
-     "url": "https://github.com/d-day/pisot-search/blob/docs/t14-t15-multinode-plan/docs/T14_T15_MULTINODE_PLAN.md"
+     "label": "plan and results",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/T14_T15_MULTINODE_PLAN.md"
     },
     {
      "label": "branch runs/sweep-stage2",
      "url": "https://github.com/d-day/pisot-search/tree/runs/sweep-stage2"
+    },
+    {
+     "label": "PR #258, claims.py (draft)",
+     "url": "https://github.com/d-day/pisot-search/pull/258"
     }
    ],
    "cells": [
@@ -1043,13 +1071,13 @@
   {
    "id": "endpoint-first",
    "date": "2026-12-20",
-   "status": "unreviewed",
+   "status": "reviewed",
    "on": true,
    "kind": "tree",
    "title": "ASTRA endpoint-first cut and parity rule",
    "version": "enum_q v0.6",
    "who": "ASTRA (commit e54d1da)",
-   "plain": "With two to four coefficients unknown, every integer value of Q(0) in a certified interval is tried with its endpoint mass charged, and the node is rejected if none fits.",
+   "plain": "With two to four coefficients unknown, every integer value of Q(0) in a floating-point interval is tried with its endpoint mass charged, and the node is rejected if none fits.",
    "acts": "case B, delta 1, every t and L",
    "footprint": {
     "cases": [
@@ -1065,7 +1093,7 @@
     ]
    },
    "where": "ep_on; ENUM_Q_EP_CUT=0 disables",
-   "review": "Item A.11: not reviewed. The C version is floating point with fixed margins.",
+   "review": "Item A.11: reviewed 2026-12-25 by Fable (PR #367), no gap found in the argument or C code. Floating-point margins are measured, not proved; second reviewer wanted.",
    "check": null,
    "history": [
     [
@@ -1075,6 +1103,10 @@
     [
      "2026-12-22",
      "Found missing from the review list during item A.5."
+    ],
+    [
+     "2026-12-25",
+     "Fable review, no gap (margins measured): docs/reviews/A11_endpoint_first.md."
     ]
    ],
    "source": [
@@ -1085,6 +1117,10 @@
     {
      "label": "docs/ASTRA-tree.md",
      "url": "https://github.com/d-day/pisot-search/blob/main/docs/ASTRA-tree.md"
+    },
+    {
+     "label": "docs/reviews/A11_endpoint_first.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/A11_endpoint_first.md"
     }
    ],
    "grid_quadrants": 140,
@@ -1250,7 +1286,7 @@
   {
    "id": "exact-tree-prunes",
    "date": "2026-12-19",
-   "status": "unlisted",
+   "status": "unreviewed",
    "on": true,
    "kind": "tree",
    "title": "Older exact prunes inside the enumeration",
@@ -1275,7 +1311,7 @@
     ]
    },
    "where": "header comment of enum_q.c; vb_whole_lb, calc_whole_lb, mode_whole_lb",
-   "review": "Not on docs/FABLE_REVIEW.md, and the repository records no review of them.",
+   "review": "Item A.14 (added 2026-12-26): not reviewed. Base root-separation and leaf sign checks use double precision.",
    "check": null,
    "history": [
     [
@@ -1311,7 +1347,7 @@
   {
    "id": "leaf-factored",
    "date": "2026-12-20",
-   "status": "unlisted",
+   "status": "unreviewed",
    "on": true,
    "kind": "tree",
    "title": "Leaf factored AM-GM test",
@@ -1336,8 +1372,8 @@
     ]
    },
    "where": "lf_reject in enum_q.c; ENUM_Q_LEAF_FACTORED=0 disables",
-   "review": "No item of its own in docs/FABLE_REVIEW.md. Item A.12 reviews the discriminant bound it relies on.",
-   "check": null,
+   "review": "Item A.15 (added 2026-12-26): not reviewed. Item A.12 fixed and reviewed its discriminant input.",
+   "check": "python3 analysis/test_v04_bounds.py",
    "history": [
     [
      "2026-12-20",
@@ -1368,13 +1404,13 @@
   {
    "id": "parity-b0",
    "date": "2026-12-20",
-   "status": "unlisted",
+   "status": "unreviewed",
    "on": true,
    "kind": "tree",
    "title": "Mod-2 parity rule for case B, delta 0",
    "version": "enum_q.c par_B0; q_search.py",
    "who": "commits 743bec8 (enum_q.c) and e480efc (q_search.py)",
-   "plain": "An exact mod-2 theorem: in case B with even degree, Q(0) must be even. The enumeration skips branches that break it, and the stage-2 step rejects any Q that does.",
+   "plain": "An exact mod-2 theorem: in case B with even degree, Q(0) and Q(4) must be even. The enumeration skips branches that break it, and the stage-2 step rejects any Q that does.",
    "acts": "case B, delta 0, every t and L",
    "footprint": {
     "cases": [
@@ -1390,7 +1426,7 @@
     ]
    },
    "where": "par_B0 in enum_q.c; the mod2 rule in q_search.py",
-   "review": "Not on docs/FABLE_REVIEW.md, and the repository records no review of it.",
+   "review": "Item A.16 (added 2026-12-26): theorem proved in handoff_verify2/caps/REPORT.md section 4; code not independently reviewed.",
    "check": null,
    "history": [
     [
@@ -1417,6 +1453,61 @@
     }
    ],
    "grid_quadrants": 140,
+   "scope": "subset"
+  },
+  {
+   "id": "shared-a1b0",
+   "date": "2026-12-19",
+   "status": "unreviewed",
+   "on": true,
+   "kind": "tree",
+   "title": "Shared A1B0 tree rule",
+   "version": "enum_q.c MODE_A1B0; q_search.py",
+   "who": "commits 6cda40a and e480efc",
+   "plain": "Runs case A delta 1 in MODE_A1B0 (pruning only when both A1 and B0 bounds fail) so case B delta 0 can filter the cached Q list instead of building its own tree.",
+   "acts": "cases A1 and B0, every t and L",
+   "footprint": {
+    "cases": [
+     "A1",
+     "B0"
+    ],
+    "t": [
+     2,
+     17
+    ],
+    "L": [
+     1,
+     99
+    ]
+   },
+   "where": "MODE_A1B0 in enum_q.c; _enum_q_mode and qcache in q_search.py",
+   "review": "Item A.17 (added 2026-12-26): not reviewed.",
+   "check": null,
+   "history": [
+    [
+     "2026-12-19",
+     "Added as shared A1/B0 qcache mode."
+    ],
+    [
+     "2026-12-23",
+     "Separate-tree test (C6) measured -14% time, +8.5% nodes; stopped as dead end."
+    ]
+   ],
+   "source": [
+    {
+     "label": "commit 6cda40a",
+     "url": "https://github.com/d-day/pisot-search/commit/6cda40a"
+    },
+    {
+     "label": "enum_q.c",
+     "url": "https://github.com/d-day/pisot-search/blob/main/muse-resume/pipeline/enum_q.c"
+    },
+    {
+     "label": "q_search.py",
+     "url": "https://github.com/d-day/pisot-search/blob/main/muse-resume/pipeline/q_search.py"
+    }
+   ],
+   "grid_quadrants": 280,
    "scope": "subset"
   },
   {
@@ -1524,7 +1615,7 @@
   {
    "id": "stage2-filters",
    "date": "2026-12-19",
-   "status": "unlisted",
+   "status": "unreviewed",
    "on": true,
    "kind": "survivors",
    "title": "Stage-2 whole-polynomial and factored AM-GM filters",
@@ -1549,7 +1640,7 @@
     ]
    },
    "where": "top docstring and prefilter_rejects in q_search.py",
-   "review": "Not on docs/FABLE_REVIEW.md, and the repository records no review of it.",
+   "review": "Item A.18 (added 2026-12-26): not reviewed.",
    "check": null,
    "history": [
     [
@@ -1573,7 +1664,7 @@
   {
    "id": "lll-certifier",
    "date": "2026-12-19",
-   "status": "unlisted",
+   "status": "unreviewed",
    "on": true,
    "kind": "survivors",
    "title": "LLL certifier for survivors",
@@ -1597,13 +1688,17 @@
      99
     ]
    },
-   "where": "method 'lll' in pisot_solver.py; inline_lll in worker.py and q_search.py",
-   "review": "Not on docs/FABLE_REVIEW.md, and the repository records no review of it.",
-   "check": null,
+   "where": "method 'lll' in pisot_solver.py; bb_walk.c (test-only); inline_lll in worker.py and q_search.py",
+   "review": "Item A.19 (added 2026-12-26): C loop and drift-free sums reviewed by Opus 5.5 (V1, PR #156); outer LLL setup not reviewed.",
+   "check": "python3 analysis/test_recertify.py",
    "history": [
     [
      "2026-12-19",
      "Exact LLL Stage-1 certifier added with v0.3 (c0ec25f) and renamed in e480efc."
+    ],
+    [
+     "2026-12-22",
+     "Opus 5.5 review V1 of bb_walk.c found linear running-sum drift; fixed in both loops (PR #156)."
     ]
    ],
    "source": [
@@ -1614,6 +1709,10 @@
     {
      "label": "pisot_solver.py",
      "url": "https://github.com/d-day/pisot-search/blob/main/muse-resume/pipeline/pisot_solver.py"
+    },
+    {
+     "label": "docs/reviews/V1_verifier_c_loop.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/V1_verifier_c_loop.md"
     }
    ],
    "grid_quadrants": 560,
@@ -1725,7 +1824,11 @@
     ],
     [
      "2026-12-24",
-     "PR #71 closed without merging; the archive PR #67 is still open."
+     "PR #71 closed without merging (branch kept)."
+    ],
+    [
+     "2026-12-25",
+     "PR #67 closed without merging; archives moved to release archive-astra-bundles-2026-12-21."
     ]
    ],
    "source": [

@@ -32,23 +32,29 @@ cluster/ops/start.sh for that.
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'node'))
 import jobs as J  # noqa: E402
 import wake  # noqa: E402
 import run_about  # noqa: E402
+import work_list as WL  # noqa: E402
+import work_list_runner as WLR  # noqa: E402
 
 URI_FILE = '~/.config/pisot/jobs_uri'
 FRESH_SEC = 900     # nodes report every 5 minutes
 # Settings of a job. Changing them halfway would mix two kinds of work in one run.
 FIXED = ('t_min', 't_max', 'proof', 'queue', 'caps_mode', 'sub_timeout', 'shared',
          'kind', 'by', 'searcher', 'verifier', 'survivors', 'per_cell', 'enum_q', 'cells',
-         'program', 'code', 'workdir', 'pip', 'items', 'lease_s', 'same_node_as', 'certs', 'recheck', 'watch', 'watch_log',
+         'program', 'code', 'workdir', 'pip', 'items', 'lease_s', 'item_concurrency', 'same_node_as', 'certs', 'recheck', 'watch', 'watch_log',
          'workers', 'settings')
 
 
@@ -118,6 +124,8 @@ def wanted(a):
         out['items'] = a.items
     if a.lease_min is not None:
         out['lease_s'] = a.lease_min * 60
+    if a.item_concurrency is not None:
+        out['item_concurrency'] = a.item_concurrency
     if a.pip:
         out['pip'] = sorted(set(a.pip))
     if a.proof:
@@ -138,8 +146,101 @@ def wanted(a):
     return out
 
 
+def preflight_program(want, repo=REPO, say=print):
+    """Validate --program / --items against local git when --code is present locally.
+    Resolves branch/ref names to a 40-char SHA for work-list jobs so bad paths or JSONL fail at $0."""
+    if not want.get('program') or not want.get('code'):
+        return
+    git = shutil.which('git')
+    if not git or not os.path.exists(os.path.join(repo, '.git')):
+        return
+    ref = want['code']
+    p = subprocess.run([git, '-C', repo, 'rev-parse', '-q', '--verify', f'{ref}^{{commit}}'],
+                       capture_output=True, text=True, check=False)
+    if p.returncode != 0:
+        return  # commit only on remote or synthetic test commit: let remote resolve it
+    sha = p.stdout.strip()
+    if not re.fullmatch(r'[0-9a-f]{40}', sha):
+        return
+    if want.get('items') and ref != sha:
+        want['code'] = sha
+        say(f'resolved --code {ref} -> {sha}')
+    wd = (want.get('workdir') or '').strip('/')
+    rel = lambda name: f'{wd}/{name}' if wd else name
+    prog_rel = rel(want['program'][0])
+    chk = subprocess.run([git, '-C', repo, 'cat-file', '-e', f'{sha}:{prog_rel}'],
+                         capture_output=True, text=True, check=False)
+    if chk.returncode != 0:
+        raise J.BadJob(f'local preflight: commit {sha[:12]} has no {prog_rel}')
+    if want.get('items'):
+        items_rel = rel(want['items'])
+        show = subprocess.run([git, '-C', repo, 'show', f'{sha}:{items_rel}'],
+                              capture_output=True, text=True, encoding='utf-8', check=False)
+        if show.returncode != 0:
+            raise J.BadJob(f'local preflight: commit {sha[:12]} has no {items_rel}')
+        with tempfile.NamedTemporaryFile('w', suffix='.jsonl', encoding='utf-8', delete=False) as tf:
+            tf.write(show.stdout)
+            tmp_path = tf.name
+        try:
+            items = WLR.parse_items(tmp_path)
+        except WLR.Refused as e:
+            raise J.BadJob(f'local preflight: {e}') from e
+        finally:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        for item_id, payload in items.items():
+            raw_len = len(json.dumps(payload, separators=(',', ':')).encode('utf-8'))
+            if raw_len > WL.MAX_PAYLOAD_BYTES:
+                raise J.BadJob(
+                    f'local preflight: item {item_id!r} payload is {raw_len} bytes '
+                    f'(limit {WL.MAX_PAYLOAD_BYTES})'
+                )
+
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+nodes_that_take_no_jobs = wake.nodes_that_take_no_jobs      # one list, read by start here and by wake
+
+
+def commit_has(repo, code, path):
+    """True or False: the commit has this file.  None: this clone does not have the commit, so it cannot be told."""
+    def git(*args):
+        return subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, check=False, timeout=30)
+    try:
+        if git('cat-file', '-e', f'{code}^{{commit}}').returncode:
+            return None
+        return git('cat-file', '-e', f'{code}:{path}').returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def check_files_in_commit(job, repo=None):
+    """A program job names its program and its items file from --workdir.  A name that is wrong would only
+    show on the node as "settings refused", so look in the commit now, when this clone has it."""
+    if not job.get('program') or not job.get('code'):
+        return
+    names = [('the program', job['program'][0])] + ([('the items file', job['items'])] if job.get('items') else [])
+    for what, rel in names:
+        path = '/'.join(p for p in (job.get('workdir', ''), rel) if p)
+        found = commit_has(repo or REPO_ROOT, job['code'], path)
+        if found is None:
+            print(f'note: commit {job["code"][:12]} is not in this clone, so {what} was not looked for in it '
+                  '(git fetch first to check)')
+            return
+        if not found:
+            sys.exit(f'error: commit {job["code"][:12]} has no {path} ({what}; it is named from --workdir '
+                     f'{job.get("workdir") or "(the top)"}). Nothing was added.')
+
+
 def start(store, a, now):
     want = wanted(a)
+    bad = sorted(set(want.get('nodes') or ()) & nodes_that_take_no_jobs())
+    if bad:
+        sys.exit(f'error: --node {", ".join(bad)}: that machine runs the orchestrator and takes no jobs '
+                 '(`takes_jobs` is false in docs/fleet.json). Nothing was added.')
     dry = a.dry_run and not a.wake      # nothing is written; with --wake the job is, and only the start is dry
     if a.wake and want.get('watch'):
         sys.exit('error: --wake with --watch-unit: a node that is off runs no program to watch. Nothing was added.')
@@ -149,6 +250,7 @@ def start(store, a, now):
             sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9, --t 12-13 or --cells B13.1.7, '
                      'which program to run: --program and --code, what to check: --survivors, --certs or --recheck, '
                      'or what to watch: --watch-unit')
+        preflight_program(want)
         if want.get('same_node_as'):
             ref_id = want['same_node_as']
             if store.get(ref_id) is None:
@@ -166,6 +268,7 @@ def start(store, a, now):
             elif any(k in want for k in J.ON_ONE_MACHINE):
                 sys.exit(f'error: {ref_id} has not run on any node yet, so its files are not on a machine yet')
         job = J.check(dict(want, id=a.id, created_ts=now, started_ts=now, about={}))
+        check_files_in_commit(job)
         if not job['proof']:
             others = [(k, j['about']) for k, j in store.jobs()[0].items() if j['about']]
             job['about'] = run_about.check(want.get('about', {}), others + run_about.noted(a.id))
@@ -462,6 +565,13 @@ def parser():
     sub = ap.add_subparsers(dest='cmd', required=True)
     p = sub.add_parser('list', help='jobs and nodes')
     p.add_argument('--all', action='store_true', help='finished jobs too')
+    p = sub.add_parser('fleet', help='read-only status, cores, CPU, disk, price and budget of every configured node')
+    p.add_argument('--json', action='store_true', help='emit structured JSON')
+    p.add_argument('--live', action='store_true', help='bypass cached status_fleet.json and query clouds directly')
+    p = sub.add_parser('status', help='fast combined view of fleet nodes and queued jobs (~0.7 s, no credentials)')
+    p.add_argument('--json', action='store_true', help='emit structured JSON')
+    p.add_argument('--all', action='store_true', help='include recent done jobs')
+    p.add_argument('--live', action='store_true', help='bypass cached HTTPS feeds and query live sources')
     p = sub.add_parser('start', help='add a job, start it again, or change its priority')
     p.add_argument('id')
     p.add_argument('--t', type=t_range, help='what to search: 9 or 12-13')
@@ -497,6 +607,8 @@ def parser():
                    '(a folder for the item\'s output) are filled in. See docs/WORK_LIST_JOBS.md')
     p.add_argument('--lease-min', type=int, metavar='MIN',
                    help='a work-list job: minutes a node may hold an item without renewing it (10 to 60, default 15)')
+    p.add_argument('--item-concurrency', type=int, metavar='N',
+                   help='a work-list job: items one node runs at once (1 to 64, default 1; {workers} is divided per item)')
     p.add_argument('--code', help='a program job: the commit or branch the program comes from')
     p.add_argument('--workdir', help='a program job: the folder in the commit to run it from')
     p.add_argument('--pip', nargs='+', metavar='NAME==VERSION',
@@ -547,6 +659,78 @@ def parser():
     return ap
 
 
+def resolve_fleet(a, now, pre_fleet=None):
+    """Fast-first fleet resolution: fresh status_fleet.json -> live clouds -> status_orchestrator.json -> stale."""
+    stale_rows, stale_meta = [], None
+    if not a.live:
+        rows, meta = pre_fleet if pre_fleet is not None else wake.fleet_from_status(wake.fleet_status_url(), now=now)
+        if rows and not meta['stale']:
+            return rows, meta
+        if rows and meta['stale']:
+            stale_rows, stale_meta = rows, meta
+            print(f"note: status_fleet.json is stale ({meta['check_age_sec']} s old); falling back to live check",
+                  file=sys.stderr)
+    reports, uri = {}, ''
+    try:
+        uri = jobs_uri(a.jobs)
+        reports = J.JobStore(uri, cache_dir=J.default_cache_dir()).nodes()
+    except (SystemExit, J.BadJob, J.S3Transient, RuntimeError):
+        pass
+    rows = wake.fleet_snapshot(reports=reports)
+    if rows:
+        return rows, {'source': 'live', 'stale': False, 'age_sec': 0, 'check_age_sec': 0,
+                      'includes_local': any(r.get('provider') == 'local' for r in rows)}
+    if stale_rows:
+        return stale_rows, stale_meta
+    orch_uri = wake.orchestrator_status_uri(uri) or f'{wake.public_status_base()}/status_orchestrator.json'
+    rows = wake.orchestrator_fleet(orch_uri, reports=reports, now=now)
+    if rows:
+        age = rows[0].get('feed_age_sec')
+        return rows, {'source': 'orchestrator', 'stale': bool(age is not None and age > wake.STATUS_STALE_SEC),
+                      'age_sec': age, 'check_age_sec': age, 'includes_local': False}
+    return [], {'source': 'none', 'stale': False, 'age_sec': None, 'check_age_sec': None, 'includes_local': False}
+
+
+def format_jobs_summary(doc, meta, everything=False):
+    counts = doc.get('counts') or {}
+    age = meta.get('age_sec')
+    head = (f"== Jobs (source: status_jobs.json, updated {age} s ago; "
+            f"{counts.get('on', 0)} on, {counts.get('stopped', 0)} stopped, {counts.get('done', 0)} done)")
+    out = [head]
+    if meta.get('stale'):
+        out.append(f"WARNING: STALE JOBS DATA (updated {age} s ago; threshold {wake.STATUS_STALE_SEC} s) "
+                   "— run 'job.py list --all' for live S3.")
+    shown = 0
+    for j in doc.get('jobs') or []:
+        st = j.get('state', 'on')
+        if st == 'done' and not everything:
+            continue
+        shown += 1
+        kind = 'PROOF' if j.get('proof') else 'test'
+        t_min, t_max = j.get('t_min'), j.get('t_max')
+        what = (f"t={t_min}" if t_min == t_max else f"t={t_min}-{t_max}") if t_min is not None else (j.get('work') or '-')
+        active = j.get('active_nodes') or []
+        where = f"on {','.join(active)}" if active else 'waiting'
+        extra = []
+        if j.get('nodes'):
+            extra.append(f"only for {','.join(j['nodes'])}")
+        if j.get('same_node_as'):
+            extra.append(f"same node as {j['same_node_as']}")
+        if j.get('given_up_nodes'):
+            extra.append(f"GIVEN UP by {','.join(j['given_up_nodes'])}")
+        if j.get('budget_usd'):
+            extra.append(f"at most ${j['budget_usd']:.2f}")
+        if j.get('disk_gb'):
+            extra.append(f"disk: {j['disk_gb']}G")
+        tail = ('  ' + '  '.join(extra)) if extra else ''
+        out.append(f"{st:<8} {kind:<6} {j.get('id', ''):<28} {what:<9} priority {j.get('priority', 0):<4} {where}{tail}")
+    if not shown:
+        out.append('(no open jobs)')
+    if not everything and counts.get('done'):
+        out.append(f"({counts['done']} done; --all shows recent {doc.get('done_limit', 20)}, job.py list --all shows all)")
+    return '\n'.join(out)
+
+
 def main(argv=None):
     a = parser().parse_args(argv)
     now = int(time.time())
@@ -559,6 +743,46 @@ def main(argv=None):
             and os.environ.get('PISOT_WAKE_PARALLEL', '1') != '0'):
         prefetch = wake.Prefetch()
     try:
+        if a.cmd == 'fleet':
+            rows, _ = resolve_fleet(a, now)
+            print(json.dumps(rows, indent=1) if a.json else wake.format_fleet(rows))
+            return 0 if rows else 1
+        if a.cmd == 'status':
+            from concurrent.futures import ThreadPoolExecutor
+            pre_fleet, pre_jobs = None, (None, {'source': 'none', 'stale': False, 'age_sec': None})
+            if not a.live:
+                with ThreadPoolExecutor(max_workers=2) as ex:
+                    ff = ex.submit(wake.fleet_from_status, wake.fleet_status_url(), wake.http_read, now)
+                    fj = ex.submit(wake.jobs_from_status, wake.jobs_status_url(), wake.http_read, now)
+                    pre_fleet, pre_jobs = ff.result(), fj.result()
+            fleet_rows, fleet_meta = resolve_fleet(a, now, pre_fleet=pre_fleet)
+            jobs_doc, jobs_meta = pre_jobs
+            if a.json:
+                print(json.dumps({
+                    'fleet': {
+                        'source': fleet_meta['source'], 'stale': fleet_meta['stale'],
+                        'age_sec': fleet_meta['check_age_sec'], 'includes_local': fleet_meta['includes_local'],
+                        'nodes': fleet_rows,
+                    },
+                    'jobs': {
+                        'source': jobs_meta['source'], 'stale': jobs_meta['stale'],
+                        'age_sec': jobs_meta['age_sec'],
+                        'counts': (jobs_doc or {}).get('counts'),
+                        'jobs': (jobs_doc or {}).get('jobs') if jobs_doc else None,
+                    },
+                }, indent=1))
+            else:
+                owner = fleet_meta.get('owner') or '-'
+                print(f"== Fleet (source: {fleet_meta['source']}, owner: {owner}, checked {fleet_meta.get('check_age_sec')} s ago)")
+                print(wake.format_fleet(fleet_rows) if fleet_rows else '(fleet unavailable)')
+                print()
+                if jobs_doc is not None:
+                    print(format_jobs_summary(jobs_doc, jobs_meta, everything=a.all))
+                else:
+                    print('== Jobs (unavailable — run job.py list --all with AWS credentials)')
+                print('\nnext: job.py fleet --live (fresh cloud query) | job.py start <id> --help | job.py list --all')
+            ok_f, ok_j = bool(fleet_rows), jobs_doc is not None
+            return 0 if (ok_f and ok_j) else (2 if (ok_f or ok_j) else 1)
         store = J.JobStore(jobs_uri(a.jobs), cache_dir=J.default_cache_dir())
         if a.cmd == 'list':
             good, bad = store.jobs()
