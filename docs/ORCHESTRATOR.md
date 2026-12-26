@@ -74,6 +74,31 @@ On desktop the "N parked" words stay beside it; on a phone they are hidden so th
 * **Where there is no `/proc/stat`** (not Linux), or the watchdog is older than this change, the file has no CPU fields and the bar has no line.
 * **Scale:** 0 to at least 20%, so a quiet machine is a low line; the tooltip gives the number and the scale.
 
+## CPU minute log
+
+Oracle may stop a free machine whose CPU stays low for 7 days ([ORACLE.md](ORACLE.md#always-free)).\
+This log records the micro's CPU as one average per minute, so we can check that rule against real numbers instead of a guess.\
+It is off by default.
+
+* **Turn on:** set `ORCH_CPU_MINUTES=1` in `~/.config/pisot/orchestrator.env`, then restart the service.
+* **What is recorded:** the mean busy share of each whole minute, from the same `/proc/stat` readings as the CPU line, so it matches Oracle's one-minute mean.\
+  A minute with fewer than 45 readings (start-up, a stall) is skipped.
+* **Where:** `~/.cache/pisot/cpu_minutes.jsonl`, or `ORCH_CPU_MINUTES_FILE`.\
+  One line per minute, `{"ts":…,"pct":…,"n":…}`: the minute's start (Unix seconds), the mean, and the readings behind it.
+* **Size:** about 1,440 lines (roughly 50 KB) a day.\
+  It keeps the rule's 7 days plus 1, and drops older lines when it is about a day over.
+* **After a restart:** the file is read back, so the window carries on; a minute already in it is not written twice.
+* **In the status file:** `cpu_minutes` holds what Oracle's rule would see over the last 7 days, and the dashboard ignores it.
+  * `minutes`, `minutes_expected`, `coverage`: how much of the window is recorded.
+  * `median`, `pct`: the median and the 95th percentile of the minutes.
+  * `minutes_over`, `share_over`, `need_share`: minutes at or over 20%, and the share the rule needs.
+  * `verdict`: `above` if the 95th percentile reaches 20% (not idle by the rule), `below` if not.
+  * `written`, `errors`, `loaded`: counters showing the log ran; `errors` counts failed file writes, and the minutes still reach the status file.
+* **The rule's numbers** come from `oracle.free_allowance.idle_rule` in `docs/fleet.json`, as in the [keep-alive](#keep-alive-for-the-free-micro).
+* **Reading it by hand:** `tail -n 60 ~/.cache/pisot/cpu_minutes.jsonl` on the micro shows the last hour.
+* **Not covered:** Oracle's rule also looks at network and memory, and this log records CPU only.\
+  Oracle's own metric (`keepalive.py measure`) stays the authority once its policy is approved.
+
 ## Status file refresh
 
 The watchdog checks the nodes every `ORCH_CHECK_SEC` (120 s), but uploads the status file more often.\
@@ -176,7 +201,8 @@ python3 cluster/orchestrator/keepalive.py run --submit    # queue it
 * **Who queues jobs on the micro:** only the keep-alive.\
   Drew will never queue a job there by hand, so every job the micro takes is a `keepalive-*` job pinned with `--node oci-free-micro`.\
   `pisot-node` stays enabled on it, because that service is what takes jobs; it is held, so it does no search work.
-* **Measured on 2026-12-25:** the orchestrator alone gave 60% of the minutes at or over 20%, so it queues nothing.\
+* **Not measured yet:** an earlier note said the orchestrator alone gave 60% of the minutes at or over 20%, but no data backed it.\
+  Turn on the [CPU minute log](#cpu-minute-log) first, and decide from a week of it.\
   How long the checker takes on the micro is not measured.\
   My estimate is about 40 seconds per survivor, and up to 14 survivors with `KEEPALIVE_PER_CELL=1`.
 * **Too little data:** a machine younger than the window has too few minutes to judge, so it decides nothing and exits 5.\
