@@ -2,9 +2,11 @@
 
 Run:  python3 -m unittest cluster/test_s3_queue.py -v
 """
-import io, json, os, stat, sys, tempfile, unittest
+import contextlib, io, json, os, stat, sys, tempfile, unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import s3_queue
 from s3_queue import S3WorkQueue
 
 
@@ -174,6 +176,34 @@ class LeaseRobustness(unittest.TestCase):
         body = json.loads(self.b.objs['q/claims/A_13_d1_L8.json'][0])
         self.assertEqual((body['session'], body['ts']), (None, 0))
         self.assertTrue(self.c.try_claim('A_13_d1_L8'))
+
+
+class WhyTheLibraryIsNotUsed(unittest.TestCase):
+    """2026-12-26: six nodes logged 'S3 calls go through the aws command' and the piece queue
+    then said boto3 was needed, and nothing said why boto3 could not be imported."""
+
+    def _queue_without_boto3(self, error, lib_dir):
+        err = io.StringIO()
+        with mock.patch.object(s3_queue, 'boto3', None), \
+                mock.patch.object(s3_queue, 'BOTO3_IMPORT_ERROR', error), \
+                mock.patch.object(s3_queue, 'AWS_LIB_DIR', lib_dir), \
+                mock.patch.object(s3_queue, '_aws_bin', return_value=sys.executable), \
+                contextlib.redirect_stderr(err):
+            S3WorkQueue('s3://b/q')
+        return err.getvalue()
+
+    def test_a_failed_import_is_logged_with_its_reason_and_the_search_path(self):
+        said = self._queue_without_boto3("ModuleNotFoundError: No module named 'boto3'", '/nope/aws_lib')
+        self.assertIn("ModuleNotFoundError: No module named 'boto3'", said)
+        self.assertIn('PISOT_AWS_LIB_DIR=/nope/aws_lib (missing, not on sys.path)', said)
+        self.assertIn('using the aws command', said)
+
+    def test_the_facts_name_the_folder_when_it_is_there_and_on_the_path(self):
+        d = tempfile.mkdtemp()
+        with mock.patch.object(s3_queue, 'AWS_LIB_DIR', d), mock.patch.object(sys, 'path', [d]):
+            self.assertIn(f'PISOT_AWS_LIB_DIR={d} (exists, on sys.path)', s3_queue.import_facts())
+        with mock.patch.object(s3_queue, 'AWS_LIB_DIR', ''):
+            self.assertIn('PISOT_AWS_LIB_DIR not set', s3_queue.import_facts())
 
 
 if __name__ == '__main__':
