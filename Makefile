@@ -15,7 +15,7 @@ BASE ?=
 SCRIPT_TESTS = certify_rows dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_eta dashboard_fable dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_providers dashboard_sim dashboard_spark dashboard_spent dashboard_tour dashboard_unmanaged quickfix recertify \
                shadow_egress shadow_ledger split_deep watch_speed
 
-.PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-analysis-4 test-analysis-5 test-analysis-6 test-fleet test-fleet-1 test-fleet-2 test-fleet-share test-cluster test-cluster-jobs test-cluster-rest test-cluster-rest-1 test-cluster-rest-2 test-scripts test-shell test-math test-rust test-rust-certcheck test-rust-certsearch test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
+.PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-analysis-4 test-analysis-5 test-analysis-6 test-fleet test-fleet-1 test-fleet-2 test-fleet-share test-cluster test-cluster-jobs test-cluster-rest test-cluster-rest-1 test-cluster-rest-2 test-scripts test-shell test-math test-rust test-rust-certcheck test-rust-certcheck-unchanged test-rust-certcheck-negated test-rust-certcheck-missing test-rust-certsearch test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
 # With TEST_JOBS > 1 (the default), run analysis, fleet and cluster together in one pool
 # so all local cores stay busy without waiting at suite boundaries.
 test:
@@ -37,26 +37,41 @@ ANALYSIS_ARGS = --python "$(PYTHON)" --discover-dir analysis \
   --skip test_test_runs.py test_v04_bounds.py test_run_report.py $(addprefix test_,$(addsuffix .py,$(SCRIPT_TESTS))) \
   --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY)
 
+ANALYSIS_SLOW_SKIP = test_certsearch_sweep.py test_certsearch_claims.py test_certsearch_suite.py test_fast_drain.py test_share_long.py
+ANALYSIS_FAST_ARGS = --python "$(PYTHON)" --discover-dir analysis \
+  --skip test_test_runs.py test_v04_bounds.py test_run_report.py $(ANALYSIS_SLOW_SKIP) $(addprefix test_,$(addsuffix .py,$(SCRIPT_TESTS))) \
+  --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY)
+
 test-analysis:
 	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS)
 
 test-analysis-1:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 1/6
+	$(PYTHON) checks/run_parallel.py -j 2 $(ANALYSIS_FAST_ARGS) --shard 1/6 & p1=$$!; \
+	$(PYTHON) checks/run_parallel.py -j 4 --python "$(PYTHON)" --shard-unittest analysis.test_certsearch_sweep:4 & p2=$$!; \
+	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
 
 test-analysis-2:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 2/6
+	$(PYTHON) checks/run_parallel.py -j 2 $(ANALYSIS_FAST_ARGS) --shard 2/6 & p1=$$!; \
+	$(PYTHON) checks/run_parallel.py -j 4 --python "$(PYTHON)" --shard-unittest analysis.test_certsearch_suite:4 & p2=$$!; \
+	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
 
 test-analysis-3:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 3/6
+	$(PYTHON) checks/run_parallel.py -j 2 $(ANALYSIS_FAST_ARGS) --shard 3/6 & p1=$$!; \
+	$(PYTHON) checks/run_parallel.py -j 3 --python "$(PYTHON)" --shard-unittest analysis.test_fast_drain:3 & p2=$$!; \
+	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
 
 test-analysis-4:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 4/6
+	$(PYTHON) checks/run_parallel.py -j 2 $(ANALYSIS_FAST_ARGS) --shard 4/6 & p1=$$!; \
+	$(PYTHON) checks/run_parallel.py -j 3 --python "$(PYTHON)" --shard-unittest analysis.test_share_long:3 & p2=$$!; \
+	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
 
 test-analysis-5:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 5/6
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_FAST_ARGS) --shard 5/6
 
 test-analysis-6:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 6/6
+	$(PYTHON) checks/run_parallel.py -j 2 $(ANALYSIS_FAST_ARGS) --shard 6/6 & p1=$$!; \
+	$(PYTHON) checks/run_parallel.py -j 3 --python "$(PYTHON)" --shard-unittest analysis.test_certsearch_claims:3 & p2=$$!; \
+	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
 
 FLEET_SHARDS_1 = \
 	"$(PYTHON) analysis/test_test_runs.py --shard 1/12" \
@@ -98,7 +113,6 @@ CLUSTER_REST_1 = \
 	"bash cluster/node/test_run.sh" \
 	"bash cluster/ops/test_ops.sh" \
 	"bash cluster/ops/test_oci_burst.sh" \
-	"$(PYTHON) -m unittest cluster.node.test_work_list_runner -v" \
 	"$(PYTHON) -m unittest cluster.test_dynamo_soak -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_wake -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_config_store -v" \
@@ -135,24 +149,26 @@ CLUSTER_REST_2 = \
 CLUSTER_REST_TESTS = $(CLUSTER_REST_1) $(CLUSTER_REST_2)
 
 test-cluster-jobs:
-	@job_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && job_shards=4; \
+	@job_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && job_shards=8; \
 	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.node.test_jobs:$$job_shards
 
 test-cluster-rest:
-	@audit_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && audit_shards=4; \
-	printf '%s\n' $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:$$audit_shards --stdin
+	@audit_shards=1; wl_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && { audit_shards=8; wl_shards=3; }; \
+	printf '%s\n' $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:$$audit_shards cluster.node.test_work_list_runner:$$wl_shards --stdin
 
 test-cluster-rest-1:
-	@printf '%s\n' $(CLUSTER_REST_1) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --stdin
+	@wl_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && wl_shards=3; \
+	printf '%s\n' $(CLUSTER_REST_1) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.node.test_work_list_runner:$$wl_shards --stdin
 
 test-cluster-rest-2:
-	@printf '%s\n' $(CLUSTER_REST_2) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:4 --stdin
+	@audit_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && audit_shards=8; \
+	printf '%s\n' $(CLUSTER_REST_2) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:$$audit_shards --stdin
 
 test-cluster:
-	@job_shards=1; audit_shards=1; \
-	if [ "$(TEST_JOBS)" -gt 1 ]; then job_shards=4; audit_shards=3; fi; \
+	@job_shards=1; audit_shards=1; wl_shards=1; \
+	if [ "$(TEST_JOBS)" -gt 1 ]; then job_shards=8; audit_shards=8; wl_shards=3; fi; \
 	printf '%s\n' $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" \
-	  --shard-unittest cluster.node.test_jobs:$$job_shards cluster.test_audit_cell:$$audit_shards --stdin
+	  --shard-unittest cluster.node.test_jobs:$$job_shards cluster.test_audit_cell:$$audit_shards cluster.node.test_work_list_runner:$$wl_shards --stdin
 
 test-scripts:
 	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --script-dir analysis --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY)
@@ -188,6 +204,22 @@ test-rust-certcheck:
 	  cargo test --release --locked --manifest-path rust/certcheck/Cargo.toml --target-dir "$(RUST_TARGET)"; \
 	  cargo build --release --locked --manifest-path rust/certcheck/Cargo.toml --target-dir "$(RUST_TARGET)"
 	$(PYTHON) checks/check_rust_certs.py "$(RUST_TARGET)/release/certcheck"
+
+test-rust-certcheck-unchanged:
+	@set -e; echo "== rust/certcheck (unchanged)"; \
+	  cargo test --release --locked --manifest-path rust/certcheck/Cargo.toml --target-dir "$(RUST_TARGET)"; \
+	  cargo build --release --locked --manifest-path rust/certcheck/Cargo.toml --target-dir "$(RUST_TARGET)"
+	$(PYTHON) checks/check_rust_certs.py --case unchanged "$(RUST_TARGET)/release/certcheck"
+
+test-rust-certcheck-negated:
+	@set -e; echo "== rust/certcheck (negated)"; \
+	  cargo build --release --locked --manifest-path rust/certcheck/Cargo.toml --target-dir "$(RUST_TARGET)"
+	$(PYTHON) checks/check_rust_certs.py --case negated "$(RUST_TARGET)/release/certcheck"
+
+test-rust-certcheck-missing:
+	@set -e; echo "== rust/certcheck (missing)"; \
+	  cargo build --release --locked --manifest-path rust/certcheck/Cargo.toml --target-dir "$(RUST_TARGET)"
+	$(PYTHON) checks/check_rust_certs.py --case missing "$(RUST_TARGET)/release/certcheck"
 
 test-rust-certsearch:
 	@set -e; echo "== rust/certsearch"; \
