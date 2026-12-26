@@ -34,7 +34,7 @@ case "$*" in
     for _ in $(seq 100); do [ -f "$T/worker_stop" ] && exit 75; /bin/sleep 0.1; done; exit 9 ;;
 esac
 STUB
-printf '#!/bin/bash\necho "$*" >> "$T/sudo.log"\n' > "$T/bin/sudo"
+printf '#!/bin/bash\necho "$*" >> "$T/sudo.log"; echo "sudo $*" >> "$T/calls.log"\n' > "$T/bin/sudo"
 printf '#!/bin/bash\nexit 0\n' > "$T/bin/sleep"
 printf '#!/bin/bash\necho "${SYSTEM_STATE:-running}"\n' > "$T/bin/systemctl"
 chmod +x "$T"/bin/*
@@ -80,7 +80,7 @@ run done done WORKER_RC=0
 check "job done exits 0" "$RC" 0
 check "job done is marked" "$([ -f "$PISOT_DATA/job_done" ] && echo yes)" yes
 check "job done waits out the grace period" "$(has '--headline job done --detail')" 1
-check "grace period is 10 min by default" "$(has '--grace-min 10 ')" 1
+check "grace period is 5 min by default" "$(has '--grace-min 5 ')" 1
 check "job done then powers off" "$(cat "$T/sudo.log")" poweroff
 check "one notice, not two (grace notice doubles as job done)" "$(has 'pisot_ntfy.py job_done')" 0
 check "powered off after the grace period" "$(has 'pisot_ntfy.py powered_off')" 1
@@ -108,10 +108,34 @@ check "grace 0: one notice" "$(grep -c -- 'pisot_ntfy.py' "$T/calls.log")" 2   #
 
 run done fleet WORKER_RC=0 PISOT_S3_QUEUE=s3://b/q FLEET=won
 check "first node to finish announces the fleet" \
-  "$(has '--headline FLEET DONE --detail 263 cells finished (t=1..0) --grace-min 10 --priority high --tags tada')" 1
+  "$(has '--headline FLEET DONE --detail 263 cells finished (t=1..0) --grace-min 5 --priority high --tags tada')" 1
 run done fleet_lost WORKER_RC=0 PISOT_S3_QUEUE=s3://b/q
 check "other nodes just say job done" \
-  "$(has '--headline job done --detail t=1..0 finished --grace-min 10 --priority default')" 1
+  "$(has '--headline job done --detail t=1..0 finished --grace-min 5 --priority default')" 1
+
+# The commitment: a node stays up PISOT_IDLE_GRACE_MIN after running out of work, always.
+# Whatever the setting, every ending that powers off waits first (wind_down.py), then powers off.
+order() { # first-line-pattern, then "sudo poweroff": did the wait come first?
+  local a b
+  a=$(grep -n -- "$1" "$T/calls.log" | head -1 | cut -d: -f1)
+  b=$(grep -n -- 'sudo poweroff' "$T/calls.log" | head -1 | cut -d: -f1)
+  if [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; then echo before; else echo "a=$a b=$b"; fi
+}
+run done commit_done WORKER_RC=0 PISOT_IDLE_GRACE_MIN=25
+check "commitment: job done honours a custom grace" "$(has '--headline job done --detail t=1..0 finished --grace-min 25 ')" 1
+check "commitment: job done waits before it powers off" "$(order wind_down)" before
+run done commit_fleet WORKER_RC=0 PISOT_S3_QUEUE=s3://b/q FLEET=won PISOT_IDLE_GRACE_MIN=25
+check "commitment: fleet done honours a custom grace" "$(has '--headline FLEET DONE --detail 263 cells finished (t=1..0) --grace-min 25 ')" 1
+check "commitment: fleet done waits before it powers off" "$(order wind_down)" before
+run idle commit_idle WORKER_RC=76 PISOT_IDLE_GRACE_MIN=25
+check "commitment: idle honours a custom grace" "$(has '--headline idle --detail other nodes hold the remaining cells --grace-min 25 ')" 1
+check "commitment: idle waits before it powers off" "$(order wind_down)" before
+run done commit_junk WORKER_RC=0 PISOT_IDLE_GRACE_MIN=abc
+check "commitment: a junk setting falls back to 5 minutes" "$(has '--grace-min 5 ')" 1
+run done commit_default WORKER_RC=0 PISOT_IDLE_GRACE_MIN=
+check "commitment: an empty setting falls back to 5 minutes" "$(has '--grace-min 5 ')" 1
+run budget commit_cap
+check "commitment: only the budget cap powers off with no wait" "$(has wind_down)" 0
 
 run grace_cap grace_cap WORKER_RC=0
 check "budget cap during the grace period powers off" "$(cat "$T/sudo.log")" poweroff
@@ -120,7 +144,7 @@ check "budget cap during the grace period: no extra notice" "$(has 'pisot_ntfy.p
 run idle idle WORKER_RC=76
 check "idle exits 0 after the grace period" "$RC" 0
 check "idle waits out the grace period" \
-  "$(has '--headline idle --detail other nodes hold the remaining cells --grace-min 10 --priority default --tags zzz')" 1
+  "$(has '--headline idle --detail other nodes hold the remaining cells --grace-min 5 --priority default --tags zzz')" 1
 check "idle powers off" "$(cat "$T/sudo.log")" poweroff
 check "idle never marks the job done" "$([ -f "$PISOT_DATA/job_done" ] && echo yes)" ""
 

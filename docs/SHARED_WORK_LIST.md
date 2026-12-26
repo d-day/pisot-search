@@ -5,8 +5,8 @@ It matters because today a multi-node sweep is dealt out by hand, and the stage 
 
 A prototype exists: `cluster/work_list.py`, tested offline by `cluster/test_work_list.py`.\
 Large results go to S3 through `cluster/work_list_s3.py`, tested by `cluster/test_work_list_s3.py`.\
-Nothing in the job runner, `cluster/node/job_loop.py`, `cluster/ops/job.py` or `cluster/jobs.py` uses it.\
-It has never touched the real table.
+Work-list jobs use it: `cluster/node/work_list_runner.py` is the runner (`docs/WORK_LIST_JOBS.md`).\
+Nothing else does yet, and it has never touched the real table.
 
 ## What it is for
 

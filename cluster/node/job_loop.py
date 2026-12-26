@@ -11,7 +11,7 @@ How a job's run.sh ended decides what happens to the job:
   0    every cell is done: mark the job done
   75   stopped: by this loop, to change jobs, or by the node itself (budget cap)
   76   other nodes hold the remaining cells: look again when that changes
-  78   a program job's program ended without a pass (exit 3 or 4): leave the job alone at once
+  78   a program job's program ended without a pass (exit 3 or 4, or items skipped in a work list): leave the job alone at once
   77   a copy of this run started by hand is running here: not a crash; try again in a minute
   2    the job's settings are refused: this node leaves the job alone
   else a crash: try again, and leave the job alone after 3 crashes
@@ -654,8 +654,10 @@ class Loop:
         if rc == 2:
             self.give_up(job, 'its settings were refused (see the lines above)')
         elif rc == EXIT_UNFINISHED:
-            self.give_up(job, 'its program ended without a pass (exit 3 or 4, see program.log); '
-                              'start it again with --retry when there is more to try')
+            self.give_up(job, 'its program ended without a pass (exit 3 or 4, or items skipped in a work list; '
+                              'see program.log); '
+                              'start it again with --retry when there is more to try '
+                              '(items that failed 3 times stay skipped: they need a new job id)')
         elif rc == 75 and not asked:
             log('stopped by the node itself, as at the budget cap')
             return EXIT_STOPPED
@@ -708,7 +710,7 @@ class Loop:
                 'idle_poweroff': self.env.get('PISOT_POWEROFF_WHEN_IDLE', '1') == '1'
                                  and self.env.get('PISOT_HOLD', '0') != '1'
                                  and not (self.job is None and self.idle_up),
-                'grace_min': _int_or(self.env.get('PISOT_IDLE_GRACE_MIN'), 10),
+                'grace_min': _int_or(self.env.get('PISOT_IDLE_GRACE_MIN'), 5),
                 'job': self.job['id'] if self.job else None,
                 'given_up': {k: v['why'] for k, v in self.given_up.items()
                              if self.jobs.get(k, {}).get('started_ts') == v.get('started_ts')}}
