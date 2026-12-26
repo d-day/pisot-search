@@ -417,6 +417,12 @@ class Watchdog:
         self.leak_blocks = 0
         self.owner = self.conf.get('ORCH_HOST') or socket.gethostname()
         self.lease_expires_ts = None
+        # Active/standby multi-orchestrator (off by default: ORCH_LEASE_ENABLED=0)
+        self.lease_enabled = is_truthy(conf.get('ORCH_LEASE_ENABLED'))
+        self.orch_mode = (conf.get('ORCH_MODE') or ('auto' if self.lease_enabled else 'active')).strip().lower()
+        self.host_feed_enabled = self.lease_enabled or is_truthy(conf.get('ORCH_HOST_FEED'))
+        self.lease = None
+        self.role = 'standby' if self.orch_mode == 'standby' else 'active'
 
     def notify(self, title, body, key=None):
         """One alert per key until it clears. Kept for the bar either way."""
@@ -1052,30 +1058,113 @@ class Watchdog:
                 except Exception as e:
                     log(f'status upload failed: {e}')
 
+    def host_status(self, now=None):
+        """Per-host public heartbeat status_orch_<host_slug>.json so multiple orchestrators never collide."""
+        now_i = int(time.time() if now is None else now)
+        with self.cpu_lock:
+            orch_cpu = self.cpu_pct
+        return {
+            'v': 1,
+            'host': self.conf.get('ORCH_HOST') or socket.gethostname(),
+            'role': self.role,
+            'lease_enabled': self.lease_enabled,
+            'lease_owner': self.lease.lease_owner if self.lease else self.owner,
+            'lease_expires_ts': self.lease.expires_ts if self.lease else self.lease_expires_ts,
+            'updated_ts': now_i,
+            'started_ts': self.started_ts,
+            'last_check_ts': self.last_check_ts,
+            'shape': self.conf.get('ORCH_SHAPE', ''),
+            'cpu_pct': orch_cpu,
+        }
+
+    def publish_host_feed(self):
+        if not self.host_feed_enabled:
+            return
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        import lease as L
+        slug = L.host_slug(self.conf.get('ORCH_HOST') or socket.gethostname())
+        filename = f'status_orch_{slug}.json'
+        uri = sibling_s3_uri(self.conf.get('ORCH_STATUS_S3_URI', ''), filename)
+        local = os.path.expanduser(f'~/.cache/pisot/{filename}')
+        self.publish_file(self.host_status(), uri, local, label=filename[:-5], check_leak=True)
+
+    def _init_lease(self):
+        """Set up active/standby lease only when ORCH_LEASE_ENABLED=1. Refuses active without conditional writes."""
+        if not self.lease_enabled or self.orch_mode == 'standby':
+            return
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        import lease as L
+        lease_uri = self.conf.get('ORCH_LEASE_S3_URI') or sibling_s3_uri(
+            self.conf.get('ORCH_STATUS_S3_URI', ''), 'leases/orchestrator.json')
+        ok, why = L.supports_conditional_writes()
+        if not ok:
+            log(f'lease disabled ({why}): staying standby (never falling back to unconditional writes)')
+            self.role = 'standby'
+            return
+        ttl = int(self.conf.get('ORCH_LEASE_TTL_SEC', str(L.DEFAULT_TTL_SEC)) or L.DEFAULT_TTL_SEC)
+        host = self.conf.get('ORCH_HOST') or socket.gethostname()
+        self.lease = L.Lease(host, L.S3LeaseBackend(lease_uri), ttl_sec=ttl)
+
+    def _refresh_role(self):
+        if self.orch_mode == 'standby':
+            self.role = 'standby'
+            return False
+        if not self.lease_enabled:
+            self.role = 'active'
+            return True
+        if self.lease is None:
+            self.role = 'standby'
+            return False
+        active = self.lease.acquire_or_renew()
+        self.role = 'active' if active else 'standby'
+        self.owner = self.lease.lease_owner
+        self.lease_expires_ts = self.lease.expires_ts
+        return active
+
+    def _can_act(self):
+        if self.role != 'active':
+            return False
+        if self.lease is not None and not self.lease.is_fenced_ok():
+            return self._refresh_role()
+        return True
+
     def run(self, once=False):
         if not self.clusters:
             log('ORCH_CLUSTERS is empty: nothing to watch')
         log(f'watching {len(self.clusters)} cluster(s) every {self.every}s'
             + (' (dry run: starts nothing)' if self.dry_run else ''))
         rows = []
+        self._init_lease()
         if not once:
             self.open_cpu_log()
             self.start_cpu()
             self.start_pulse()
         try:
             while True:
-                rows = self.round()
-                self.publish(self.status(rows))
-                self.publish_extras(rows, include_jobs=True)
+                if self._refresh_role():
+                    rows = self.round()
+                    if self._can_act():
+                        self.publish(self.status(rows))
+                        self.publish_extras(rows, include_jobs=True)
+                self.publish_host_feed()
                 if once:
                     return 0
-                self.idle(rows)
+                if self.role == 'active':
+                    self.idle(rows)
+                else:
+                    time.sleep(self.every)
         except KeyboardInterrupt:
             pass
         finally:
             if not once:
                 self.state = 'stopped'
-                self.publish(self.status(rows, state='stopped'))
+                if self.role == 'active' and self._can_act():
+                    self.publish(self.status(rows, state='stopped'))
+                self.publish_host_feed()
+                if self.lease is not None and self.lease.is_active:
+                    self.lease.release()
             self.stop_pulse()
             self.stop_cpu()
         return 0

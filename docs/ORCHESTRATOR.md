@@ -81,6 +81,16 @@ When `ORCH_PUBLISH_JOBS=1` and `ORCH_JOBS_URI` are set, `watchdog.py` reads the 
 * **Excluded:** `queue`, `program`, `code`, `workdir`, `pip`, `items`, `certs`, `recheck`, `watch`, `settings`, `enum_q`, `note`, cell lists, claims, S3 URIs, and raw error text.
 * **IAM permissions:** add `s3:GetObject` on `queue/jobs/spec/*` and `queue/jobs/nodes/*`, `s3:ListBucket` prefixes for both, and `s3:PutObject` on `status_jobs.json`.
 
+## Active/standby multi-orchestrator (off by default)
+
+To run a standby orchestrator (for example, on your laptop) or copy this project without an Oracle VM, turn on `ORCH_LEASE_ENABLED=1` (or set `ORCH_MODE=standby` manually).
+
+* **Per-host feed:** each orchestrator writes only its own public `status_orch_<host_slug>.json` so heartbeats never collide.
+* **Atomic lease:** private `leases/orchestrator.json` (`owner`, `session`, `acquired_ts`, `renewed_ts`, `expires_ts`, `ttl_sec=420`) uses conditional S3 `PutObject` (`IfNoneMatch`/`IfMatch`). Only the active lease holder publishes shared `status_*.json`, sends alerts, and starts nodes.
+* **Graceful release:** on shutdown, conditional `PutObject` sets `expires_ts: 0` (no `s3:DeleteObject` needed).
+* **AWS CLI v1 guard:** `lease.py` probes conditional-write support at startup and stays `standby` if neither `boto3` (`cluster/node/aws_lib.py`) nor AWS CLI `>= 2.17.30` is present.
+* **Sleep/wake fencing:** checks both `time.monotonic()` and `time.time()` deltas against the last confirmed renewal before acting or uploading shared feeds.
+
 ## CPU line on the bar
 
 The bar shows a small line of the orchestrator machine's own CPU, after the "N/M up" count.\

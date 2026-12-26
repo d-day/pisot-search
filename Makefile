@@ -79,6 +79,7 @@ CLUSTER_REST_TESTS = \
 	"$(PYTHON) -m unittest cluster.test_evaluate -v" \
 	"$(PYTHON) -m unittest cluster.test_cost -v" \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_watchdog -v" \
+	"$(PYTHON) -m unittest cluster.orchestrator.test_lease -v" \
 	"bash cluster/node/test_run_budget.sh" \
 	"$(PYTHON) -m unittest cluster.node.test_foreign_watch -v" \
 	"$(PYTHON) -m unittest cluster.test_piece_store_dynamo -v" \
