@@ -146,7 +146,7 @@ Sizes, prices and states are in `docs/FLEET.md`, which is made from `docs/fleet.
 | `gcs-cent1` | the pilot and completion job |
 | `oci-big-1` | a sweep job, once it exists again; it is torn down, and it cannot exist while the Oracle small group does |
 | `oci-e5-ad1`, `oci-e3-ad2`, `oci-s3-ad1` | not used |
-| `oci-free-a1`, `oci-free-micro` | not used; the micro runs the orchestrator |
+| `oci-free-micro` | not used; the micro runs the orchestrator |
 | `local-pc` | not used, it is kept light |
 
 * **Sizes and prices** are in `docs/FLEET.md`.\

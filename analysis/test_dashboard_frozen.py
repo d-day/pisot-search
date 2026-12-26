@@ -34,7 +34,7 @@ NODES = [
 
 
 def _orch():
-    return {'updated_ts': NOW // 1000 - 30, 'host': 'oci-free-a1', 'check_interval_sec': 120,
+    return {'updated_ts': NOW // 1000 - 30, 'host': 'oci-free-micro', 'check_interval_sec': 120,
             'watchdog': {'state': 'running', 'last_check_ts': NOW // 1000 - 30},
             'nodes': NODES, 'spend_usd': 1.25, 'alerts': []}
 
@@ -84,7 +84,7 @@ def test_empty_cells_until_the_file_is_read():
     cells = _cells()
     if cells is None:
         return
-    assert set(cells) == {'oci-free-a1'} | {n['name'] for n in NODES}, cells
+    assert set(cells) == {'oci-free-micro'} | {n['name'] for n in NODES}, cells
     assert all(c == '<span class="orch-frozen"></span>' for c in cells.values()), cells
     # a file with no disk section changes nothing either
     cells = _cells({'oracle': {'active_group': 'small'}})
@@ -107,7 +107,7 @@ def test_count_data_held_and_cost_per_node():
     assert '<span class="fz-cost">$0.20/mo</span>' in g, ('Google is exact: no ≤', g)
     # running nodes hide frozen disks in the last column
     assert cells['aws-west2'] == '<span class="orch-frozen"></span>', cells['aws-west2']
-    assert cells['oci-free-a1'] == '<span class="orch-frozen"></span>', cells['oci-free-a1']
+    assert cells['oci-free-micro'] == '<span class="orch-frozen"></span>', cells['oci-free-micro']
     print('[ok] count, rounded data held of size made, and cost a month on stopped nodes; hidden on running nodes')
 
 

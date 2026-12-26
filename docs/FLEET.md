@@ -40,7 +40,7 @@ These counts are what the fleet is meant to be.
 | AWS cluster | 3 | `aws` |
 | Oracle, small group | 3 | `oracle-small` |
 | Oracle, big group | 1 | `oracle-big` |
-| Oracle, Always Free Arm | 1 | `oracle-free` |
+| Oracle, Always Free Arm | 0 | `oracle-free` |
 | Oracle, Always Free x86 micro | 1 | `oracle-free-micro` |
 | Local | 1 | `local` |
 
@@ -107,9 +107,6 @@ Oracle's Always Free documentation (checked 2026-12-25): 2 OCPU and 12 GB of A1 
 
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
-| `oci-free-a1` | `VM.Standard.A1.Flex` | us-ashburn-1 | 2 OCPU, 2 vCPU, 12 GB | none | $0.04/h | planned |
-
-* **`oci-free-a1`:** Not created. On 2026-12-25 Oracle rejected 2 OCPU/12 GB and 1 OCPU/6 GB with LimitExceeded in availability domain 1 (domains 2 and 3 not tried). The A1 quota shows 41 cores free and 0 used. The likely cause is the trial credit cap (about $0.412 to $0.43 an hour in all, an inference): a free machine seems to count at list price, about $0.019/h for 1 OCPU/6 GB, and the three stopped nodes leave less room than that. The free micro node was accepted because its list price is $0. Arm: test runs only until the parity test passes (docs/ORACLE.md). The orchestrator is meant to live on this allowance too (docs/ORCHESTRATOR.md), so the role of this node is not decided. Not on the dashboard yet. Its feed, status_oci_free_a1.json, is not in DEFAULT_ORA_LIST in docs/dashboard.html.
 
 
 ## Oracle Always Free x86 micro
@@ -152,7 +149,6 @@ Largest is the most one disk of ours could be, given what the account allows tod
 | `oci-e3-ad2` | 50 | 50 | 30,720 | yes |
 | `oci-s3-ad1` | 50 | 50 | 30,720 | yes |
 | `oci-big-1` | 50 | 50 | 30,720 | no |
-| `oci-free-a1` | 50 | 50 | 200 | no |
 | `oci-free-micro` | 50 | 50 | 30,720 | yes |
 | `local-pc` | n/a | n/a | 60 | n/a |
 
@@ -163,7 +159,6 @@ A job that needs more room than a node has is the reason to make a disk bigger t
 * **Google:** Minimum: the Ubuntu 24.04 image is 10 GB (read). Maximum: the regional DISKS_TOTAL_GB quota in us-central1, 4096 GB (read). The node's Hyperdisk is not counted in that quota (usage reads 0), so the real Hyperdisk limit was not found; 4096 is a cautious cap.
 * **Oracle:** Minimum: Oracle's documented 50 GB boot-volume minimum, not read from the API. Maximum: the block-storage limit in availability domain 1, 30,620 GB free plus 100 GB used. Every disk in that domain shares it.
 * **Laptop:** No minimum is set. Maximum: free space on the laptop's C: drive, 60 GB. The WSL disk is a file that grows into it, so the laptop's own 1 TB virtual disk is not the limit.
-* **`oci-free-a1`:** Always Free block storage is 200 GB in total (limit total-free-storage-gb, read on 2026-12-25); more is billed.
 
 ## Frozen disks
 

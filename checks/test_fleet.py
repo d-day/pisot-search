@@ -73,9 +73,11 @@ class Fleet(unittest.TestCase):
 
     def test_free_arm_allowance_is_not_oversubscribed(self):
         def go(f):
-            f['nodes'].append(dict(node(f, 'oci-free-a1'), name='second-a1', status_feed='status_second.json',
-                                   cluster_file=None, dashboard_tag=None, dashboard_note='x'))
-            f['plan']['oracle_free_a1'] = 2
+            f['nodes'].append(dict(node(f, 'oci-free-micro'), name='an-a1', group='oracle-free',
+                                   shape='VM.Standard.A1.Flex', ocpus=4, vcpus=4, memory_gb=24,
+                                   status_feed='status_an_a1.json', cluster_file=None, dashboard_tag=None,
+                                   dashboard_note='x'))
+            f['plan']['oracle_free_a1'] = 1
         err, _ = broken(go)
         self.assertTrue(any('free allowance' in e for e in err), err)
 
@@ -143,13 +145,14 @@ class Disks(unittest.TestCase):
 
     def test_a_different_maximum_needs_a_reason(self):
         def go(f):
-            del node(f, 'oci-free-a1')['disk_max_note']
+            node(f, 'oci-s3-ad1').update(disk_max_gb=200)       # a limit of its own, with no reason given
         err, _ = broken(go)
         self.assertTrue(any('disk_max_note' in e for e in err), err)
 
     def test_node_disk_uses_the_override_else_the_provider(self):
         fleet = cf.load()
-        self.assertEqual(cf.node_disk(fleet, node(fleet, 'oci-free-a1')), (50, 50, 200))
+        own = dict(node(fleet, 'oci-s3-ad1'), disk_max_gb=200)
+        self.assertEqual(cf.node_disk(fleet, own), (50, 50, 200))
         self.assertEqual(cf.node_disk(fleet, node(fleet, 'oci-s3-ad1'))[2], 30720)
 
     def test_missing_limits_for_a_provider(self):
@@ -285,7 +288,7 @@ class Refresh(unittest.TestCase):
             if cmd[0] == 'aws':
                 return 0, prices
             name = cmd[-1].split('load_cluster ')[1].split(' ')[0]
-            return 0, states.get(name, 'none' if name == 'oci-free-a1' else 'stopped') + '\n'
+            return 0, states.get(name, 'stopped') + '\n'
         return cf.refresh_report(cf.load(), run, self.dir), calls
 
     def test_matching_clouds_report_no_difference(self):
