@@ -8,8 +8,9 @@ Each has a time. On or after that time, whoever starts a session runs the check,
 | 2026-12-28 00:00 | `orch-cpu-first-look` | open |
 | 2027-01-03 00:00 | `orch-cpu-week` | open |
 
-These dates assume the CPU minute log was turned on by 2026-12-26 12:00 UTC.\
-If it was turned on later, move both dates to match (2 days and 7 days after it started) in the pull request that records it.
+The CPU minute log was turned on at 2026-12-26 01:39 UTC (its first full minute is the line with `ts` 1798249140).\
+The dates are about 2 days and 7 days after that, rounded to the nearest midnight.\
+If the log has gaps (the watchdog was down), do not count the missed time toward the 7 days.
 
 ## `orch-cpu-first-look`
 
