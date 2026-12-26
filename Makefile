@@ -3,6 +3,8 @@
 # hosts without them; everything else is plain unittest.
 
 PYTHON ?= python3
+# Parallel test workers (1 = sequential, default; CI passes TEST_JOBS=4).
+TEST_JOBS ?= 1
 # Diff base for the checks; empty means the merge base with origin/main.
 BASE ?=
 
@@ -10,47 +12,61 @@ BASE ?=
 # imports them but runs nothing, so they are started one by one. Not listed:
 # test_test_runs (slow, has its own target),
 # test_v04_bounds (needs a built enum_q and numpy).
-SCRIPT_TESTS = certify_rows dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_eta dashboard_foreign dashboard_heartbeat dashboard_hidden dashboard_labels dashboard_local dashboard_marks dashboard_orchcpu dashboard_sim dashboard_tour dashboard_unmanaged quickfix recertify \
+SCRIPT_TESTS = certify_rows dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_eta dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_providers dashboard_sim dashboard_spent dashboard_tour dashboard_unmanaged quickfix recertify \
                shadow_egress shadow_ledger split_deep watch_speed
 
 .PHONY: test test-analysis test-fleet test-cluster test-scripts test-shell check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
 # CI runs these three in parallel, so every suite belongs in exactly one.
 test: test-analysis test-fleet test-cluster
 
+# Slowest analysis suites scheduled first when TEST_JOBS > 1.
+ANALYSIS_PRIORITY = test_certsearch_sweep.py test_certsearch_suite.py test_fast_drain.py test_share_long.py recertify test_certsearch_fin.py test_exclusion_library.py certify_rows watch_speed test_phi3_weight.py
+
 test-analysis:
-	$(PYTHON) -m unittest discover -s analysis -p 'test_*.py' -v
-	@$(MAKE) --no-print-directory test-scripts
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" \
+	  --discover-dir analysis \
+	  --skip test_test_runs.py test_v04_bounds.py test_run_report.py $(addprefix test_,$(addsuffix .py,$(SCRIPT_TESTS))) \
+	  --scripts $(SCRIPT_TESTS) \
+	  --priority $(ANALYSIS_PRIORITY)
 
 # Real workers on a throwaway queue.
 test-fleet:
 	$(PYTHON) analysis/test_test_runs.py
 
+# Slowest cluster suites first so parallel workers stay balanced.
+CLUSTER_TESTS = \
+	"$(PYTHON) -m unittest cluster.node.test_jobs -v" \
+	"$(PYTHON) -m unittest cluster.node.test_work_list_runner -v" \
+	"$(PYTHON) -m unittest cluster.test_audit_cell -v" \
+	"bash cluster/node/test_run.sh" \
+	"bash cluster/ops/test_ops.sh" \
+	"$(PYTHON) -m unittest cluster.test_dynamo_soak -v" \
+	"bash cluster/ops/test_oci_burst.sh" \
+	"$(PYTHON) -m unittest cluster.ops.test_wake -v" \
+	"$(PYTHON) -m unittest cluster.node.test_update -v" \
+	"$(PYTHON) -m unittest cluster.test_work_list -v" \
+	"$(PYTHON) -m unittest cluster.test_evaluate -v" \
+	"$(PYTHON) -m unittest cluster.test_cost -v" \
+	"$(PYTHON) -m unittest cluster.orchestrator.test_watchdog -v" \
+	"bash cluster/node/test_run_budget.sh" \
+	"$(PYTHON) -m unittest cluster.node.test_foreign_watch -v" \
+	"$(PYTHON) -m unittest cluster.test_piece_store_dynamo -v" \
+	"$(PYTHON) -m unittest cluster.test_piece_store -v" \
+	"$(PYTHON) -m unittest cluster.test_dynamo_latency -v" \
+	"$(PYTHON) -m unittest cluster.node.test_cloud_init_once -v" \
+	"$(PYTHON) -m unittest cluster.test_aws_lib -v" \
+	"$(PYTHON) -m unittest cluster.node.test_strays -v" \
+	"$(PYTHON) -m unittest cluster.test_work_list_s3 -v" \
+	"$(PYTHON) -m unittest cluster.node.test_notices -v" \
+	"$(PYTHON) -m unittest cluster.orchestrator.test_keepalive -v" \
+	"$(PYTHON) -m unittest cluster.test_run_about -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_disk_sizes -v" \
+	"$(PYTHON) -m unittest cluster.test_s3_queue -v" \
+	"$(PYTHON) -m unittest cluster.test_gcp_budget_guard -v" \
+	"$(PYTHON) -m unittest discover -s checks -p test_*.py -v"
+
 test-cluster:
-	$(PYTHON) -m unittest cluster.test_s3_queue -v
-	$(PYTHON) -m unittest cluster.test_aws_lib -v
-	$(PYTHON) -m unittest cluster.test_piece_store -v
-	$(PYTHON) -m unittest cluster.test_piece_store_dynamo -v
-	$(PYTHON) -m unittest cluster.test_work_list -v
-	$(PYTHON) -m unittest cluster.test_work_list_s3 -v
-	$(PYTHON) -m unittest cluster.test_audit_cell -v
-	$(PYTHON) -m unittest cluster.test_dynamo_latency -v
-	$(PYTHON) -m unittest cluster.test_dynamo_soak -v
-	$(PYTHON) -m unittest cluster.node.test_strays -v
-	$(PYTHON) -m unittest cluster.node.test_update -v
-	$(PYTHON) -m unittest cluster.node.test_notices -v
-	$(PYTHON) -m unittest cluster.node.test_cloud_init_once -v
-	$(PYTHON) -m unittest cluster.node.test_jobs -v
-	$(PYTHON) -m unittest cluster.node.test_work_list_runner -v
-	$(PYTHON) -m unittest cluster.node.test_foreign_watch -v
-	$(PYTHON) -m unittest cluster.test_run_about -v
-	$(PYTHON) -m unittest cluster.test_cost -v
-	$(PYTHON) -m unittest cluster.test_gcp_budget_guard -v
-	$(PYTHON) -m unittest cluster.test_evaluate -v
-	$(PYTHON) -m unittest cluster.ops.test_wake -v
-	$(PYTHON) -m unittest cluster.orchestrator.test_watchdog -v
-	$(PYTHON) -m unittest cluster.orchestrator.test_keepalive -v
-	$(PYTHON) -m unittest discover -s checks -p 'test_*.py' -v
-	@$(MAKE) --no-print-directory test-shell
+	@printf '%s\n' $(CLUSTER_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin
 
 test-scripts:
 	@rc=0; for s in $(SCRIPT_TESTS); do echo "== analysis/test_$$s.py"; \

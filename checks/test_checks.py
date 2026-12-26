@@ -241,7 +241,8 @@ class Survivors(unittest.TestCase):
     def test_exit_codes(self):
         d = tempfile.mkdtemp()
         p = os.path.join(d, 'ledger.jsonl')
-        self.assertEqual(check_survivors.main(['--ledger', p]), 1)      # nothing checked
+        arch = os.path.join(d, 'no-archive')
+        self.assertEqual(check_survivors.main(['--ledger', p, '--archive', arch]), 1)  # nothing checked
         good = {'case': 'B', 't': 2, 'delta': 0, 'L': 1, 'd': 6, 'survivors': [
             {'Q': [1, -5, 7], 'A_coeffs_asc': [1, -1, 3, -1, 1], 'F0': 1.5, 'LB': 1.0,
              'lll_status': 'EMPTY'}]}
@@ -249,7 +250,7 @@ class Survivors(unittest.TestCase):
                            (json.dumps(dict(good, d=7)) + '\n', 1)):
             with open(p, 'w', encoding='utf-8') as f:
                 f.write(text)
-            self.assertEqual(check_survivors.main(['--ledger', p]), code, text)
+            self.assertEqual(check_survivors.main(['--ledger', p, '--archive', arch]), code, text)
 
 
 class Docs(unittest.TestCase):
@@ -373,6 +374,32 @@ class EndToEnd(unittest.TestCase):
         open('notes.md', 'a').write('\nUnrelated.\n')
         self.commit('new')
         self.assertEqual(check_secrets.main(['--base', 'HEAD~1']), 0)
+
+
+class RunParallel(unittest.TestCase):
+    def test_parallel_passes_and_propagates_failure(self):
+        import run_parallel
+        ok = [(f'ok-{i}', [sys.executable, '-c', f'print("hi {i}")']) for i in range(4)]
+        rc, res = run_parallel.run_all(ok, jobs=2)
+        self.assertEqual((rc, len(res)), (0, 4))
+        bad = ok + [('fail', [sys.executable, '-c', 'import sys; sys.exit(3)'])]
+        rc, res = run_parallel.run_all(bad, jobs=2)
+        self.assertEqual(rc, 1)
+        self.assertEqual([r[0] for r in res if r[1] != 0], ['fail'])
+
+    def test_priority_orders_slowest_first(self):
+        import run_parallel
+        d = tempfile.mkdtemp()
+        for name in ('test_a.py', 'test_b.py', 'test_slow.py', 'test_skip.py'):
+            with open(os.path.join(d, name), 'w') as f:
+                f.write('')
+        ap = type('A', (), dict(discover_dir=d, skip=['test_skip.py'], script_dir=d,
+                                scripts=['s1'], priority=['test_slow.py', 's1'],
+                                python=sys.executable, stdin=False))()
+        cmds = run_parallel.build_commands(ap)
+        names = [os.path.basename(lbl) for lbl, _ in cmds]
+        self.assertEqual(names[:2], ['test_slow.py', 'test_s1.py'])
+        self.assertNotIn('test_skip.py', names)
 
 
 if __name__ == '__main__':

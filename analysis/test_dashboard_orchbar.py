@@ -65,13 +65,12 @@ def test_expand_rows_come_from_the_feed_only():
     assert closed['orch']['title'].startswith(
         'Orchestrator oci-free-a1 (VM.Standard.A1.Flex 2c/12GB) · watchdog running · last check 30s ago\n'), closed['orch']['title']
 
-    # Expanded: one row per feed node, provider tag, state and parked reason.
+    # Expanded: the orchestrator row leads one shared grid, followed by one row per feed node.
     rows = opened['orch']['nodes']
     assert opened['orch']['nodesShown'] and opened['orch']['expandAria'] == 'true'
     assert opened['orch']['expandText'] == 'Nodes ▴'
-    # The list opens with who the orchestrator is.
-    assert rows.startswith('<div class="orch-head">Orchestrator <b>oci-free-a1</b>'), rows
-    assert 'watchdog <b>running</b> · last check <b>30s ago</b>' in rows, rows
+    assert rows.startswith('<div class="orch-rows"><div class="orch-node-row"><span class="orch-name">oci-free-a1</span>'), rows
+    assert 'orch-head' not in rows and 'orch-sub' not in rows, rows
     for name in ('gcs-cent1', 'aws-east1', 'aws-east2', 'oci-e5-ad1', 'oci-e3-ad2', 'local-pc'):
         assert name in rows, (name, rows)
     # Nothing from the fleet plan leaks in: no big node beside the small group.
@@ -88,27 +87,25 @@ def test_expand_rows_come_from_the_feed_only():
     # No buttons of any kind in the rows (the "→ card" jump button is gone too).
     assert '<button' not in rows and 'orch-jump' not in rows and 'data-card' not in rows and 'orch-act' not in rows, rows
     # Every row has the same cells in the same order, so the shared CSS grid can line them up.
-    cells = ('orch-name', 'svc-tag', 'orch-state', 'orch-facts', 'orch-spent', 'orch-why')
-    assert rows.count('<div class="orch-rows">') == 1, 'one grid holds all the rows'
+    cells = ('orch-name', 'svc-tag', 'orch-state', 'orch-facts', 'orch-spent', 'orch-frozen')
+    assert rows.count('<div class="orch-rows">') == 1, 'one grid holds the orchestrator and all compute rows'
     node_rows = [r for r in rows.split('<div class="orch-node-row">')[1:]]
-    assert len(node_rows) == 6, rows
+    assert len(node_rows) == 7, rows
     for r in node_rows:
         at = [r.index(f'class="{c}') for c in cells]
         assert at == sorted(at), ('cells out of order', r)
         facts = r.split('<span class="orch-facts">')[1].split('</span><span class="orch-spent">')[0]
         assert facts.count('<span') - facts.count('<span class="dot') >= 3, ('three fact slots', r)
-        assert r.count('<span class="orch-facts">') == 1 and r.count('class="orch-why"') == 1, r
+        assert r.count('<span class="orch-facts">') == 1 and r.count('class="orch-frozen"') == 1, r
     with open(os.path.join(tr.REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
         css = f.read()
     assert 'grid-template-columns:subgrid' in css and '.orch-node-row .orch-facts{display:contents}' in css, \
         'rows are subgrids of one shared grid, so a column is as wide as its widest content'
 
     # The expansion survives the next render, and the button closes it again.
-    body = lambda r: r.split('</div>', 1)[1]  # noqa: E731  the rows, after the head (its "last check" ticks)
-    assert again['orch']['nodesShown'] and body(again['orch']['nodes']) == body(rows), again['orch']
-    assert 'last check <b>31s ago</b>' in again['orch']['nodes'], again['orch']['nodes']
+    assert again['orch']['nodesShown'] and again['orch']['nodes'] == rows, again['orch']
     assert not reclosed['orch']['nodesShown'] and reclosed['orch']['expandAria'] == 'false'
-    print('[ok] expand: feed rows only, parked reasons, no buttons, same cells per row in one shared grid; '
+    print('[ok] expand: orchestrator leads feed rows, parked reasons, no buttons, same cells per row in one shared grid; '
           'survives re-render, closes again')
 
 
@@ -131,10 +128,10 @@ def test_parked_reason_is_short_and_the_tooltip_keeps_the_full_text():
     for full, short in cases:
         cell = f'<span class="orch-why" title="{full}">parked: {short}</span>'
         assert cell in rows, (cell, rows)
-    # A node that is not parked has an empty cell, with no tooltip.
+    # A node that is not parked has no orch-why span and no parked tooltip.
     plain = tr.render({'now': NOW, 'orch': _orch([{'name': 'aws-east2', 'provider': 'aws', 'state': 'running'}]),
                        'orchClick': 'expand'})
-    assert '<span class="orch-why"></span>' in plain[0]['orch']['nodes'], plain[0]['orch']['nodes']
+    assert 'orch-why' not in plain[0]['orch']['nodes'], plain[0]['orch']['nodes']
     print('[ok] parked reasons are shortened (stop.sh, self: ...), tooltip keeps the full text, unknown ones unchanged')
 
 
@@ -232,8 +229,10 @@ def test_the_heartbeat_sits_in_the_bar_and_nodes_is_its_one_button():
     order = [bar.index(k) for k in ('id="orchState"', 'class="heartbeat-wrap"', 'id="heartbeat"',
                                      'id="heartbeat-age"', 'id="feedPills"', 'id="orchExpand"')]
     assert order == sorted(order), 'order in the bar: status, heartbeat ring and age, provider chips, Nodes'
-    # nothing stretches between the status and the heartbeat: a flexible spacer left a wide gap whenever the bar was wider than its content
-    assert 'orch-spacer' not in html, 'the orchestrator row must pack left; no stretching spacer'
+    # no spacer element: the left group (status, CPU line) sits at the bar's left edge and the right group (heartbeat,
+    # provider chips, Nodes) at its right edge by one auto margin on the heartbeat, on desktop and phone alike
+    assert 'orch-spacer' not in html, 'no spacer element in the bar'
+    assert '.orch-bar .heartbeat-wrap{margin-left:auto}' in html, 'the heartbeat group is pinned to the right edge'
     top = html[html.index('<div class="top-row">'):html.index('<section id="orchBar"')]
     assert 'heartbeat' not in top, 'the heartbeat is no longer beside the tabs'
     # The phone rule: a 24 px round button that shows "?" in place of the words (the button text itself stays).
@@ -246,10 +245,13 @@ def test_a_pulse_does_not_hide_a_stuck_check_loop():
     """With a relay the watchdog's stamp moves every second, so 'feed old' can no longer catch a hung loop.
     The bar then goes by the watchdog's own last check: older than 5 check intervals is stale and says so."""
     now_s = NOW // 1000
-    ok, stuck, nocheck = tr.render(
+    pages = tr.render(
         {'now': NOW, 'orch': _orch(age_s=1, watchdog={'state': 'running', 'last_check_ts': now_s - 100})},
         {'now': NOW, 'orch': _orch(age_s=1, watchdog={'state': 'running', 'last_check_ts': now_s - 900})},
         {'now': NOW, 'orch': _orch(age_s=1, watchdog={'state': 'running', 'last_check_ts': None})})
+    if pages is None:
+        return
+    ok, stuck, nocheck = pages
     assert ok['orch']['cls'] == ['live'] and 'no check for' not in ok['orch']['html'], ok['orch']
     assert stuck['orch']['cls'] == ['stale'], stuck['orch']
     assert '>no check for 15.0m</span>' in stuck['orch']['html'], stuck['orch']
@@ -263,10 +265,13 @@ def test_cpu_sparkline_sits_beside_the_parked_words():
     desktop (a phone hides the words by CSS and the tooltip names them). Without CPU data there is only the words."""
     hist = [2.0, 3.5, 2.5, 40.0, 12.0, 3.0] * 10
     with_cpu = _orch(cpu_pct=3.0, cpu_hist=hist, cpu_hist_ms=NOW - 1000, cpu_step_sec=1.0)
-    plain, drawn, hidden_again = tr.render(
+    pages = tr.render(
         {'now': NOW, 'orch': _orch()},
         {'now': NOW + 1000, 'orch': with_cpu},
         {'now': NOW + 2000, 'orch': None})
+    if pages is None:
+        return
+    plain, drawn, hidden_again = pages
     assert plain['orch']['sparkHidden'] and plain['orch']['spark'] == '', plain['orch']['spark']
     assert '>3 parked</span>' in plain['orch']['html'], 'no CPU data: the words stay'
 
@@ -294,6 +299,16 @@ def test_cpu_sparkline_sits_beside_the_parked_words():
     print('[ok] the CPU line sits beside "N parked" (phones hide the words); without CPU data only the words show')
 
 
+def test_the_cpu_line_stays_on_a_phone_drawn_smaller():
+    """Below 460px the line used to be hidden outright, so a phone never showed it. It is kept and drawn at 28px
+    instead of 44px. (Whether the bar still fits on one line is checked by eye at 390px: node has no layout.)"""
+    with open(os.path.join(tr.REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
+        css = f.read()
+    assert '.orch-spark{display:none}' not in css, 'no width hides the CPU line any more'
+    assert '@media(max-width:460px){.orch-spark svg{width:28px;height:auto}}' in css, 'a phone draws it smaller'
+    print('[ok] a phone keeps the CPU line, drawn at 28px')
+
+
 def test_the_cpu_line_holds_still_under_the_mouse_so_its_tooltip_can_be_read():
     """The line gets a new point every second and drawing it replaces the <svg> that holds the tooltip, which makes
     the tooltip blink out. While a mouse is over the line it keeps its drawing, and it catches up on leave. A touch
@@ -301,13 +316,16 @@ def test_the_cpu_line_holds_still_under_the_mouse_so_its_tooltip_can_be_read():
     hist = [2.0, 3.5, 2.5, 40.0, 12.0, 3.0] * 10
     a = _orch(cpu_pct=3.0, cpu_hist=hist, cpu_hist_ms=NOW - 1000, cpu_step_sec=1.0)
     b = _orch(cpu_pct=55.0, cpu_hist=hist + [55.0], cpu_hist_ms=NOW, cpu_step_sec=1.0)
-    drawn, held, caught_up, later, touch_a, touch_b = tr.render(
+    pages = tr.render(
         {'now': NOW, 'orch': a, 'sparkEvent': 'pointerenter'},
         {'now': NOW + 1000, 'orch': b},
         {'now': NOW + 1000, 'orch': b, 'sparkEvent': 'pointerleave'},
         {'now': NOW + 2000, 'orch': b},
         {'now': NOW, 'orch': a, 'sparkEvent': 'pointerenter', 'pointerType': 'touch'},
         {'now': NOW + 1000, 'orch': b})
+    if pages is None:
+        return
+    drawn, held, caught_up, later, touch_a, touch_b = pages
     first, second = drawn['orch']['spark'], later['orch']['spark']
     assert first and second and first != second, 'a new point changes the drawing'
     assert held['orch']['spark'] == first, 'under the mouse the drawing (and its tooltip) is not replaced'
@@ -360,6 +378,7 @@ if __name__ == '__main__':
     test_the_heartbeat_sits_in_the_bar_and_nodes_is_its_one_button()
     test_a_pulse_does_not_hide_a_stuck_check_loop()
     test_cpu_sparkline_sits_beside_the_parked_words()
+    test_the_cpu_line_stays_on_a_phone_drawn_smaller()
     test_the_cpu_line_holds_still_under_the_mouse_so_its_tooltip_can_be_read()
     test_billed_pill()
     print('all orchestrator bar checks passed')

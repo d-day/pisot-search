@@ -385,14 +385,22 @@ CE_USAGE = ['Usage', 'DiscountedUsage', 'SavingsPlanCoveredUsage']
 CE_FILTER = json.dumps({'Dimensions': {'Key': 'RECORD_TYPE', 'Values': CE_USAGE}})
 
 
+NODE_TAG = 'pisot-cluster'      # deploy.sh puts it on every instance and volume; its value is the node's name
+
+
 def fetch_aws_billed(start, end, run=subprocess.run):
-    """{day: {"usd", "by_service", "estimated"}} for [start, end) from Cost Explorer. Credits and
-    refunds are not in the figure, so it is what was used, not what was paid. About one cent a call."""
+    """{day: {"usd", "by_service", "estimated", "by_node"?}} for [start, end) from Cost Explorer. Credits and
+    refunds are not in the figure, so it is what was used, not what was paid. About one cent a call.
+
+    The same call groups by the node tag, so AWS itself says what each node cost. `by_node` is there only for a day
+    on which some cost carries the tag: the tag counts for billing only from the day it was switched on, and what
+    is not tagged (S3, the public address, old volumes) is the day's total minus the tagged sum."""
     out, token = {}, None
     while True:
         cmd = [_aws_bin(), 'ce', 'get-cost-and-usage', '--time-period', f'Start={start},End={end}',
                '--granularity', 'DAILY', '--metrics', 'UnblendedCost',
-               '--group-by', 'Type=DIMENSION,Key=SERVICE', '--filter', CE_FILTER, '--output', 'json']
+               '--group-by', 'Type=DIMENSION,Key=SERVICE', f'Type=TAG,Key={NODE_TAG}',
+               '--filter', CE_FILTER, '--output', 'json']
         if token:
             cmd += ['--next-page-token', token]
         p = run(cmd, capture_output=True, text=True, timeout=120, check=False)
@@ -405,6 +413,11 @@ def fetch_aws_billed(start, end, run=subprocess.run):
             for g in row.get('Groups', []):
                 amount = round(float(g['Metrics']['UnblendedCost']['Amount']), 4)
                 by['by_service'][g['Keys'][0]] = round(by['by_service'].get(g['Keys'][0], 0.0) + amount, 4)
+                # the tag key reads 'pisot-cluster$<node>'; no value after the $ means untagged
+                node = g['Keys'][1].partition('$')[2] if len(g['Keys']) > 1 else ''
+                if node:
+                    nodes = by.setdefault('by_node', {})
+                    nodes[node] = round(nodes.get(node, 0.0) + amount, 4)
             by['usd'] = round(sum(by['by_service'].values()), 4)
             by['estimated'] = by['estimated'] or bool(row.get('Estimated', False))
         token = answer.get('NextPageToken')
@@ -420,7 +433,7 @@ def record_billed(store, cloud, day, usd, source, note='', by_service=None, fina
 
 # ---- billed figures for the dashboard (docs/BILLED_COST.md) -------------------
 # `sync` fetches what each cloud billed, keeps the last good figure of a cloud that fails, and
-# publishes daily totals only: no account, no billing account, no service breakdown.
+# publishes daily totals only (and AWS's per-node figures by tag): no account, no billing account, no service breakdown.
 BILLED_NAME = 'status_billed.json'      # the bucket makes only status_*.json public
 GCP_TABLE_FILE = '~/.config/pisot/gcp_billing_table'
 CE_MIN_GAP_SEC = 3600            # Cost Explorer costs a cent a request: never twice in an hour
@@ -525,7 +538,8 @@ def fetch_oci_billed(tenancy, start, end, profile='', run=subprocess.run, auth='
 
 
 def _cloud_entry(days, now, state='ok', error='', fetched_ts=None, cap=None):
-    rows = [{'date': d, 'usd': round(v['usd'], 4), 'final': not v.get('estimated', False)}
+    rows = [dict({'date': d, 'usd': round(v['usd'], 4), 'final': not v.get('estimated', False)},
+                 **({'by_node': v['by_node']} if v.get('by_node') else {}))
             for d, v in sorted(days.items())]
     e = {'state': state, 'days': rows, 'total_usd': round(sum(r['usd'] for r in rows), 2),
          'through': rows[-1]['date'] if rows else '', 'fetched_ts': int(fetched_ts or now)}
@@ -746,6 +760,79 @@ def build_report(recs, standing_rows, billed_rows, nodes_cloud, since, until, co
             'generated_ts': int(time.time())}
 
 
+def fleet_clouds(path=None):
+    """{node: cloud} from docs/fleet.json, the node list kept in the repo, or {} when it cannot be read."""
+    path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docs', 'fleet.json')
+    try:
+        with open(path) as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {n['name']: n['provider'] for n in doc.get('nodes', [])
+            if isinstance(n, dict) and n.get('name') and n.get('provider')}
+
+
+def attribute_billed(recs, clouds, nodes_cloud):
+    """What each node cost, from what its cloud billed. No cloud is asked per node, so:
+
+    - a cloud with one node (Google here) gives that node its whole bill: basis 'billed';
+    - a day on which the cloud itself names the node (`by_node`, AWS by tag) gives that node what the cloud said,
+      and the rest of that day (what carries no tag) goes to `unattributed`;
+    - any other day is shared out by the nodes' modelled machine time that day (ledger records), and adds up to
+      the bill: basis 'est.';
+    - a billed day with no modelled time at all goes to `unattributed`, never spread.
+
+    A node with only the cloud's own figures is 'billed'; with any shared-out day it is 'est.', and `billed_usd`
+    says how much of its total is the cloud's own.
+
+    recs: ledger records; clouds: the published summary's `clouds`; nodes_cloud: {node: cloud}."""
+    by_cd = {}
+    for r in recs:
+        cloud = nodes_cloud.get(r['node'])
+        if cloud is not None:
+            d = by_cd.setdefault((cloud, day_of(r['ts'])), {})
+            d[r['node']] = d.get(r['node'], 0.0) + r['usd']
+    nodes, unattributed, through = {}, {}, {}
+    for cloud, ent in sorted(clouds.items()):
+        days = [d for d in (ent.get('days') or []) if isinstance(d.get('usd'), (int, float))]
+        names = sorted(n for n, c in nodes_cloud.items() if c == cloud)
+        if not days or not names:
+            continue
+        through[cloud] = max(d['date'] for d in days)
+        if len(names) == 1:
+            nodes[names[0]] = {'usd': round(sum(d['usd'] for d in days), 4), 'basis': 'billed', 'days': len(days),
+                               'cloud': cloud}
+            continue
+        est, own, lost, counted = {}, {}, 0.0, {}
+        for d in days:
+            named = d.get('by_node') or {}
+            if named:
+                tagged = 0.0
+                for n, v in named.items():
+                    if nodes_cloud.get(n) == cloud:
+                        own[n] = own.get(n, 0.0) + v
+                        counted[n] = counted.get(n, 0) + 1
+                        tagged += v
+                lost += max(0.0, d['usd'] - tagged)
+                continue
+            share = by_cd.get((cloud, d['date']), {})
+            total = sum(share.values())
+            if total <= 0:
+                lost += d['usd']
+                continue
+            for n, v in share.items():
+                est[n] = est.get(n, 0.0) + d['usd'] * v / total
+                counted[n] = counted.get(n, 0) + 1
+        for n in sorted(set(est) | set(own)):
+            nodes[n] = {'usd': round(est.get(n, 0.0) + own.get(n, 0.0), 4), 'basis': 'est.' if n in est else 'billed',
+                        'days': counted[n], 'cloud': cloud}
+            if n in own:
+                nodes[n]['billed_usd'] = round(own[n], 4)
+        if lost:
+            unattributed[cloud] = round(lost, 4)
+    return {'nodes': nodes, 'unattributed': unattributed, 'through': through}
+
+
 def format_report(rep):
     money = lambda v: f'${v:,.2f}'  # noqa: E731
     out = [f'Cost ledger, {rep["since"]} to {rep["until"]} (UTC days)', '',
@@ -879,6 +966,8 @@ def main(argv=None):
     p.add_argument('--until')
     p.add_argument('--json', action='store_true')
     p.add_argument('--publish', default='', help='also write the summary to this s3:// object')
+    p.add_argument('--billed-uri', default='', help="the published billed summary (s3://.../status_billed.json): "
+                   'adds billed_by_node, what each node cost from what its cloud billed')
     p = sub.add_parser('sync', help='fetch what AWS and Google billed and publish the daily totals')
     p.add_argument('--publish', required=True, help='s3:// object to write, e.g. s3://<status bucket>/status_billed.json')
     p.add_argument('--since', default=DEFAULT_SINCE, help='first day to total (UTC)')
@@ -933,6 +1022,15 @@ def main(argv=None):
         until = a.until or today
         since = a.since or day_of(day_start(until) - 6 * 86400)
         rep = report(store, cfg, since, until)
+        if a.billed_uri:
+            billed = read_published(a.billed_uri)
+            if billed and billed.get('clouds'):
+                first = billed.get('since') or since
+                recs, _ = read_minutes(store, first, until)
+                rep['billed_by_node'] = dict(attribute_billed(recs, billed['clouds'], cfg['nodes'] or fleet_clouds()),
+                                             since=first)
+            else:
+                log('no billed summary to share out; billed_by_node left out')
         print(json.dumps(rep, indent=1) if a.json else format_report(rep))
         if a.publish:
             bucket, key = parse_s3_uri(a.publish)

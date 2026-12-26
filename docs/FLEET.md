@@ -118,9 +118,9 @@ Oracle lets a tenancy keep up to 2 free x86 micro machines (about 1/8 of a core 
 
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
-| `oci-free-micro` | `VM.Standard.E2.1.Micro` | us-ashburn-1, availability domain 2 | 1 OCPU, 2 vCPU, 1 GB | none | $0 | exists |
+| `oci-free-micro` | `VM.Standard.E2.1.Micro` | us-ashburn-1, availability domain 2 | 1 OCPU, 2 vCPU, 1 GB | `ORCH` | $0 | exists |
 
-* **`oci-free-micro`:** Created 2026-12-25. Held: no search runs on it. Its power-on self-test (fast, t=8..9) passed in 1082 s, about 18 minutes, and its status feed object exists. Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Orchestrator test, 2026-12-25: cluster/orchestrator/setup.sh installed the gcloud and oci CLIs (aws was already there, version 1), and watchdog.py --once --dry-run ran in 0.24 s using 21 MB. Memory peaked at 724 of 952 MB with the node agent running and no swap. No cloud credentials were given, so it never read real node states. The orchestrator service is installed but disabled. First-boot updates held the package lock for over 40 minutes, so installs on this machine are slow. Orchestrator live since 2026-12-25 07:27 UTC: the pisot-orchestrator service runs in watch-only mode every 120 s (a round takes about 65 s on this machine) and publishes status_orchestrator.json. It reads AWS (IAM user pisot-orchestrator) and Oracle (instance principal, dynamic group pisot-orchestrator) correctly. The start permissions exist but every node is listed as `:watch`, so it starts nothing. Google is not watched: the project blocks service-account key creation, so gcs-cent1 cannot be read from here. CPU measured through Oracle on 2026-12-25 (steady state, 40 minutes): median 28%, 95th percentile 99%, 60% of minutes at or over 20%, so the orchestrator alone keeps it above Oracle's idle line. cluster/orchestrator/keepalive.py (off by default) measures this and would queue a small checker job only if it fell short. Not on the dashboard: status_oci_free_micro.json is published but is not listed in DEFAULT_ORA_LIST in docs/dashboard.html.
+* **`oci-free-micro`:** Created 2026-12-25. Held: no search runs on it. Its power-on self-test (fast, t=8..9) passed in 1082 s, about 18 minutes, and its status feed object exists. Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Orchestrator test, 2026-12-25: cluster/orchestrator/setup.sh installed the gcloud and oci CLIs (aws was already there, version 1), and watchdog.py --once --dry-run ran in 0.24 s using 21 MB. Memory peaked at 724 of 952 MB with the node agent running and no swap. No cloud credentials were given, so it never read real node states. The orchestrator service is installed but disabled. First-boot updates held the package lock for over 40 minutes, so installs on this machine are slow. Orchestrator live since 2026-12-25 07:27 UTC: the pisot-orchestrator service runs in watch-only mode every 120 s (a round takes about 65 s on this machine) and publishes status_orchestrator.json. It reads AWS (IAM user pisot-orchestrator) and Oracle (instance principal, dynamic group pisot-orchestrator) correctly. The start permissions exist but every node is listed as `:watch`, so it starts nothing. Google is watched without a key file: the project blocks service-account key creation, so the orchestrator signs in through workload identity federation (pool pisot-orchestrator, which trusts only its AWS user). The live feed listed gcs-cent1 as provider gcp, mode watch (read 2026-12-26). CPU measured through Oracle on 2026-12-25 (steady state, 40 minutes): median 28%, 95th percentile 99%, 60% of minutes at or over 20%, so the orchestrator alone keeps it above Oracle's idle line. cluster/orchestrator/keepalive.py (off by default) measures this and would queue a small checker job only if it fell short.
 
 
 ## Local
@@ -190,16 +190,22 @@ Last listed from the clouds: `2026-12-25`.
 | `aws-e2-old-final` | snapshot | AWS | us-east-2 | 30 | 2026-12-21 | `aws-east2` |
 | `aws-w2-unwind` | snapshot | AWS | us-west-2 | 30 | 2026-12-20 | `aws-west2` |
 | `aws-w2-archive` | snapshot | AWS | us-west-2 | 100 | 2026-12-21 | `aws-west2` |
-| `gcp-t12-final` | snapshot | Google | us-central1 | 30 | 2026-12-20 | `gcs-cent1` |
+| `gcp-t12-final` | snapshot | Google | us | 30 | 2026-12-20 | `gcs-cent1` |
 
-* **`aws-e1-unwind`:** Copy of the E1 disk taken when the old E1 machine was unwound. Keep until: The redeployed E1 is verified (docs/CONTROL_SUMMARY.md).
-* **`aws-e1-archive`:** Copy of the E1 disk kept for a read-only check of its checkpoints. Keep until: undecided.
-* **`aws-e2-copy-of-e1-unwind`:** The E1 unwind snapshot copied to us-east-2, so it can be read next to the E2 machine. Keep until: The redeployed E1 is verified (docs/CONTROL_SUMMARY.md).
-* **`aws-e2-copy-of-w2-unwind`:** The W2 unwind snapshot copied to us-east-2, so it can be read next to the E2 machine. Keep until: The redeployed W2 is verified (docs/CONTROL_SUMMARY.md).
-* **`aws-e2-old-final`:** Final copy of the old E2 disk, taken just before that machine was retired. Keep until: undecided.
-* **`aws-w2-unwind`:** Copy of the W2 disk taken when the old W2 machine was unwound. Keep until: The redeployed W2 is verified (docs/CONTROL_SUMMARY.md).
-* **`aws-w2-archive`:** Copy of the W2 disk taken before its Spot request was cancelled. Keep until: undecided.
-* **`gcp-t12-final`:** Backup of the retired pisot-t12 machine's disk, taken before it was replaced by gcs-cent1. It holds 1.79 GB of data. Keep until: undecided.
+* **`aws-e1-unwind`:** Copy of the E1 disk taken when the old E1 machine was unwound. It holds 8.83 GB of data (read 2026-12-25), at most $0.44 a month. Keep until: The redeployed E1 is verified (docs/CONTROL_SUMMARY.md).
+* **`aws-e1-archive`:** Copy of the E1 disk kept for a read-only check of its checkpoints. It holds 10.99 GB of data (read 2026-12-25), at most $0.55 a month. Keep until: undecided.
+* **`aws-e2-copy-of-e1-unwind`:** The E1 unwind snapshot copied to us-east-2, so it can be read next to the E2 machine. It holds 8.83 GB of data (read 2026-12-25), at most $0.44 a month. Keep until: The redeployed E1 is verified (docs/CONTROL_SUMMARY.md).
+* **`aws-e2-copy-of-w2-unwind`:** The W2 unwind snapshot copied to us-east-2, so it can be read next to the E2 machine. It holds 8.75 GB of data (read 2026-12-25), at most $0.44 a month. Keep until: The redeployed W2 is verified (docs/CONTROL_SUMMARY.md).
+* **`aws-e2-old-final`:** Final copy of the old E2 disk, taken just before that machine was retired. It holds 8.8 GB of data (read 2026-12-25), at most $0.44 a month. Keep until: undecided.
+* **`aws-w2-unwind`:** Copy of the W2 disk taken when the old W2 machine was unwound. It holds 8.75 GB of data (read 2026-12-25), at most $0.44 a month. Keep until: The redeployed W2 is verified (docs/CONTROL_SUMMARY.md).
+* **`aws-w2-archive`:** Copy of the W2 disk taken before its Spot request was cancelled. It holds 10.97 GB of data (read 2026-12-25), at most $0.55 a month. Keep until: undecided.
+* **`gcp-t12-final`:** Backup of the retired pisot-t12 machine's disk, taken before it was replaced by gcs-cent1. It holds 1.67 GB of data (read 2026-12-25), about $0.14 a month. Keep until: undecided.
+
+What a stored GB costs a month, used for the figures above and on the dashboard.
+Gigabytes here are the clouds' own: 1 GB is 2^30 bytes.
+
+* **AWS:** $0.05 per GB-month (read 2026-12-25). Standard-tier EBS snapshot storage, $0.05 per GB-month in us-east-1, us-east-2 and us-west-2, read from the AWS Pricing API. AWS bills only the blocks a snapshot adds to its chain, so a cost worked out from the size each snapshot reports is at most the bill.
+* **Google:** $0.083 per GB-month (read 2026-12-25). Multi-regional standard snapshot storage: Google's disk and image pricing page lists $0.000113699 per GB-hour, times 730 hours. The snapshot's storage location is `us` (multi-regional), so this rate applies and not the $0.05 regional one.
 
 Each alias stands for one cloud id.
 The ids are in `docs/disk_ids.local.json` on the laptop, and git ignores that file.

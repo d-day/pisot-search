@@ -166,6 +166,39 @@ class Disks(unittest.TestCase):
         for word in ('keep_until', 'no-such-node', 'size_gb', 'cake'):
             self.assertTrue(any(word in e for e in err), (word, err))
 
+    def test_stored_data_and_rates_are_checked(self):
+        def go(f):
+            self.frozen(f)[0]['stored_gb'] = 999            # more than the disk's size
+            self.frozen(f)[1]['stored_gb'] = -1             # not positive
+            del self.frozen(f)[2]['stored_on']              # no day it was read
+            del f['disks']['rates']['gcp']                  # a stored Google disk with no rate
+            f['disks']['rates']['aws']['usd_per_gb_month'] = 0
+            del f['disks']['rates']['aws']['basis']
+        err, _ = broken(go)
+        for word in ('more than size_gb', 'stored_gb must be a positive', 'stored_on date', 'disks.rates.gcp is missing',
+                     'usd_per_gb_month must be a positive', 'missing field `basis`'):
+            self.assertTrue(any(word in e for e in err), (word, err))
+
+    def test_a_disk_with_no_stored_size_only_warns(self):
+        def go(f):
+            del self.frozen(f)[0]['stored_gb'], self.frozen(f)[0]['stored_on']
+        err, warn = broken(go)
+        self.assertEqual(err, [])
+        self.assertTrue(any(self.frozen(cf.load())[0]['alias'] in w and 'disk_sizes.py' in w for w in warn), warn)
+
+    def test_the_real_file_has_every_stored_size_and_a_rate_for_each_cloud_that_has_one(self):
+        fleet = cf.load()
+        for d in fleet['disks']['frozen']:
+            self.assertGreater(d.get('stored_gb', 0), 0, d['alias'])
+            self.assertLessEqual(d['stored_gb'], d['size_gb'], d['alias'])
+            self.assertIsNotNone(cf.month_usd(d, fleet['disks']['rates']), d['alias'])
+
+    def test_month_cost_is_data_held_times_the_rate(self):
+        rates = {'aws': {'usd_per_gb_month': 0.05}}
+        self.assertAlmostEqual(cf.month_usd({'provider': 'aws', 'stored_gb': 20}, rates), 1.0)
+        self.assertIsNone(cf.month_usd({'provider': 'aws'}, rates))
+        self.assertIsNone(cf.month_usd({'provider': 'gcp', 'stored_gb': 5}, rates))
+
     def test_duplicate_alias(self):
         def go(f):
             self.frozen(f)[1]['alias'] = self.frozen(f)[0]['alias']

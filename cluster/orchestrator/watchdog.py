@@ -19,6 +19,10 @@ Settings (environment, or KEY=value lines in ~/.config/pisot/orchestrator.env):
   ORCH_STATUS_S3_URI   where to publish the status file (optional)
   ORCH_HOST, ORCH_SHAPE  labels for the bar (default: hostname, none)
   ORCH_BUDGET_USD      total budget shown on the bar (optional)
+  ORCH_CPU_MINUTES     1 = record this machine's CPU as one mean per minute, and put the last 7 days' median,
+                       95th percentile and share of minutes at or over Oracle's idle line in the status file
+                       (off by default; docs/ORCHESTRATOR.md, "CPU minute log")
+  ORCH_CPU_MINUTES_FILE  where the minutes go (default ~/.cache/pisot/cpu_minutes.jsonl)
   ORCH_PULSE_URL       pulse relay base URL (cluster/relay): with ORCH_PULSE_TOKEN, a small pulse goes
                        out every second, so the dashboard's orchestrator dot beats like a node's
   ORCH_PULSE_TOKEN     the relay's node token; keep it in the env file (chmod 600), never in git
@@ -35,6 +39,7 @@ import argparse
 import collections
 import gzip
 import json
+import math
 import os
 import threading
 import socket
@@ -57,6 +62,11 @@ PUBLISH_MIN_SEC = 10        # the least it may be set to (0 turns it off)
 PULSE_LOG_EVERY_SEC = 300
 CPU_SAMPLE_SEC = 1.0        # this machine's CPU, one reading a second (the dashboard bar's sparkline)
 CPU_KEEP = 120              # readings kept for the status file: the last two minutes
+CPU_MINUTE_MIN_SAMPLES = 45  # a minute with fewer one-second readings (start-up, a stall) is not recorded
+CPU_LOG_SLACK_DAYS = 1      # the minutes file keeps this many days past the rule's window before it is rewritten
+CPU_LOG_DEFAULT = '~/.cache/pisot/cpu_minutes.jsonl'
+FLEET = os.path.join(REPO, 'docs', 'fleet.json')
+IDLE_RULE_DEFAULT = {'cpu_pct': 20.0, 'percentile': 95.0, 'days': 7.0}    # used only if fleet.json cannot be read
 
 
 def log(msg):
@@ -97,6 +107,47 @@ def cpu_pct(prev, cur):
     if not prev or not cur or cur[1] <= prev[1]:
         return None
     return round(max(0.0, min(100.0, 100.0 * (cur[0] - prev[0]) / (cur[1] - prev[1]))), 1)
+
+
+def idle_rule(path=FLEET):
+    """Oracle's idle rule {cpu_pct, percentile, days} from docs/fleet.json (oracle.free_allowance.idle_rule),
+    the same place keepalive.py reads it. The built-in numbers are used only if the file cannot be read."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            rule = json.load(f)['oracle']['free_allowance']['idle_rule']
+        out = {k: float(rule[k]) for k in ('cpu_pct', 'percentile', 'days')}
+    except (OSError, KeyError, TypeError, ValueError):
+        return dict(IDLE_RULE_DEFAULT)
+    if not (0 < out['cpu_pct'] < 100 and 0 < out['percentile'] < 100 and out['days'] > 0):
+        return dict(IDLE_RULE_DEFAULT)
+    return out
+
+
+def nearest_rank(values, p):
+    """Nearest rank, as keepalive.py does: the smallest value with at least p% of the values at or below it."""
+    v = sorted(values)
+    return v[max(0, math.ceil(p / 100.0 * len(v)) - 1)]
+
+
+def summarize_minutes(minutes, now, rule):
+    """What Oracle's rule would see in the recorded minutes: [(minute_start_ts, mean_cpu_pct)], newest last.
+    The rule calls a machine idle when the percentile-th value of the last `days` days is under cpu_pct,
+    which happens when no more than (100 - percentile)% of the minutes are at or over it."""
+    expected = int(rule['days'] * 1440)
+    pts = [(ts, p) for ts, p in minutes if ts >= now - rule['days'] * 86400]
+    out = {'rule_cpu_pct': rule['cpu_pct'], 'rule_percentile': rule['percentile'], 'rule_days': rule['days'],
+           'minutes': len(pts), 'minutes_expected': expected, 'coverage': round(len(pts) / expected, 3)}
+    if not pts:
+        return out
+    vals = [p for _, p in pts]
+    n = len(vals)
+    over = sum(1 for p in vals if p >= rule['cpu_pct'])
+    pct = nearest_rank(vals, rule['percentile'])
+    out.update(since_ts=pts[0][0], last_ts=pts[-1][0], median=round(nearest_rank(vals, 50), 2), pct=round(pct, 2),
+               minutes_over=over, share_over=round(over / n, 4),
+               need_share=round((n - math.ceil(rule['percentile'] / 100.0 * n) + 1) / n, 4),
+               verdict='above' if pct >= rule['cpu_pct'] else 'below')
+    return out
 
 
 def ops(cluster, script, dry_run=False, timeout=180):
@@ -200,7 +251,17 @@ class Watchdog:
         self.cpu_hist_ms = None
         self.cpu_stop = None
         self.cpu_thread = None
-        self.pulse = None            # a PulseSender (or any object with submit/close) while pulses are on
+        # CPU minute log (ORCH_CPU_MINUTES): one mean a minute, kept for the rule's window and summarised in the file
+        self.cpu_log = None                     # the minutes file's path while recording is on
+        self.cpu_minutes = collections.deque()  # (minute start ts, mean busy %), newest last
+        self.cpu_bucket = None                  # [minute number, busy jiffies, total jiffies, readings]
+        self.cpu_summary = None                 # cached summary, dropped whenever a minute is added
+        self.cpu_log_lines = 0                  # lines now in the file
+        self.cpu_log_written = 0                # minutes appended since this start
+        self.cpu_log_errors = 0                 # file writes that failed since this start
+        self.cpu_log_loaded = 0                 # minutes read back from the file at start
+        self.rule = idle_rule()
+        self.pulse = None           # a PulseSender (or any object with submit/close) while pulses are on
         self.pulse_feed = None
         self.pulse_url = None        # the dashboard's read-only relay address, advertised in the status file
         self.pulse_stop = None
@@ -336,27 +397,127 @@ class Watchdog:
     def sample_cpu(self, now=None):
         """One reading. The first only sets the baseline. Returns the busy percent, or None."""
         cur = self.cpu_reader()
-        pct = cpu_pct(self.cpu_prev, cur)
+        prev = self.cpu_prev
+        pct = cpu_pct(prev, cur)
         self.cpu_prev = cur
         if pct is None:
             return None
         now = time.time() if now is None else now
+        done = None
         with self.cpu_lock:
             self.cpu_pct, self.cpu_hist_ms = pct, int(now * 1000)
             self.cpu_hist.append(pct)
+            if self.cpu_log:
+                done = self._add_to_minute(now, cur[0] - prev[0], cur[1] - prev[1])
+        if done:
+            self._append_cpu_minute(*done)
         return pct
 
-    def cpu_fields(self, full=False):
-        """The latest reading (every pulse), and with full=True the last two minutes for the status file.
-        Empty where the machine has no /proc/stat, so the bar falls back to its text."""
+    def cpu_fields(self, full=False, now=None):
+        """The latest reading (every pulse), and with full=True the last two minutes for the status file, plus the
+        minute-log summary when that is on. Empty where the machine has no /proc/stat, so the bar falls back to its text."""
         with self.cpu_lock:
-            if self.cpu_pct is None:
-                return {}
-            out = {'cpu_pct': self.cpu_pct}
-            if full:
-                out.update({'cpu_hist': list(self.cpu_hist), 'cpu_hist_ms': self.cpu_hist_ms,
-                            'cpu_step_sec': CPU_SAMPLE_SEC})
+            out = {}
+            if self.cpu_pct is not None:
+                out['cpu_pct'] = self.cpu_pct
+                if full:
+                    out.update({'cpu_hist': list(self.cpu_hist), 'cpu_hist_ms': self.cpu_hist_ms,
+                                'cpu_step_sec': CPU_SAMPLE_SEC})
+            if full and self.cpu_log:
+                if self.cpu_summary is None:
+                    self.cpu_summary = summarize_minutes(list(self.cpu_minutes),
+                                                         time.time() if now is None else now, self.rule)
+                out['cpu_minutes'] = dict(self.cpu_summary, written=self.cpu_log_written,
+                                          errors=self.cpu_log_errors, loaded=self.cpu_log_loaded)
             return out
+
+    # ---- CPU minute log: the evidence for Oracle's idle rule (docs/ORCHESTRATOR.md) -------------
+    def open_cpu_log(self, now=None):
+        """Turn recording on if ORCH_CPU_MINUTES says so, and read back the minutes already in the file.
+        Never raises: a file that cannot be used costs the log, not the watchdog."""
+        if str(self.conf.get('ORCH_CPU_MINUTES', '')).strip().lower() not in ('1', 'on', 'yes', 'true'):
+            return False
+        path = os.path.expanduser(self.conf.get('ORCH_CPU_MINUTES_FILE') or CPU_LOG_DEFAULT)
+        now = time.time() if now is None else now
+        keep_from = now - (self.rule['days'] + CPU_LOG_SLACK_DAYS) * 86400
+        lines, found = 0, []
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            if os.path.exists(path):
+                with open(path, encoding='utf-8') as f:
+                    for line in f:
+                        lines += 1
+                        try:
+                            d = json.loads(line)
+                            ts, pct = int(d['ts']), float(d['pct'])
+                        except (ValueError, KeyError, TypeError):
+                            continue
+                        if ts >= keep_from and 0 <= pct <= 100:
+                            found.append((ts, pct))
+        except OSError as exc:
+            log(f'cpu minute log off: cannot use {path}: {exc}')
+            return False
+        found.sort(key=lambda m: m[0])            # a stable sort: for a repeated minute the file's first line wins
+        mins = []
+        for ts, pct in found:
+            if not mins or ts > mins[-1][0]:      # a restart can repeat a minute: keep the first
+                mins.append((ts, pct))
+        with self.cpu_lock:
+            self.cpu_log, self.cpu_minutes = path, collections.deque(mins)
+            self.cpu_log_lines, self.cpu_log_loaded, self.cpu_summary = lines, len(mins), None
+        if lines != len(mins):
+            self._rewrite_cpu_log()
+        log(f'cpu minute log on: {len(mins)} minutes read back, one mean a minute added, kept {self.rule["days"]:g}+{CPU_LOG_SLACK_DAYS} days')
+        return True
+
+    def _add_to_minute(self, now, busy, total):
+        """Add one second's jiffies to the current minute (the lock is held). When the minute changes, the one that
+        ended is recorded if it has enough readings; returns (minute start, mean %, readings) for the file, or None.
+        The mean is busy over total jiffies for the minute, the same thing Oracle's one-minute mean measures."""
+        idx, done, b = int(now // 60), None, self.cpu_bucket
+        if b is not None and b[0] != idx:
+            ts = b[0] * 60
+            if b[3] >= CPU_MINUTE_MIN_SAMPLES and b[2] > 0 and (not self.cpu_minutes or ts > self.cpu_minutes[-1][0]):
+                pct = round(max(0.0, min(100.0, 100.0 * b[1] / b[2])), 2)
+                self.cpu_minutes.append((ts, pct))
+                self.cpu_summary = None
+                done = (ts, pct, b[3])
+            horizon = now - (self.rule['days'] + CPU_LOG_SLACK_DAYS) * 86400
+            while self.cpu_minutes and self.cpu_minutes[0][0] < horizon:
+                self.cpu_minutes.popleft()
+            b = None
+        if b is None:
+            b = self.cpu_bucket = [idx, 0, 0, 0]
+        b[1] += busy
+        b[2] += total
+        b[3] += 1
+        return done
+
+    def _append_cpu_minute(self, ts, pct, n):
+        try:
+            with open(self.cpu_log, 'a', encoding='utf-8') as f:
+                f.write(json.dumps({'ts': ts, 'pct': pct, 'n': n}, separators=(',', ':')) + '\n')
+            self.cpu_log_written += 1
+            self.cpu_log_lines += 1
+            if self.cpu_log_lines > len(self.cpu_minutes) + 1440 * CPU_LOG_SLACK_DAYS:
+                self._rewrite_cpu_log()        # the file has grown a day past what is kept: drop the old lines
+        except OSError as exc:
+            self.cpu_log_errors += 1
+            log(f'cpu minute log: write failed ({self.cpu_log_errors} so far): {exc}')
+
+    def _rewrite_cpu_log(self):
+        with self.cpu_lock:
+            mins = list(self.cpu_minutes)
+        tmp = self.cpu_log + '.tmp'
+        try:
+            with open(tmp, 'w', encoding='utf-8') as f:
+                for ts, pct in mins:
+                    f.write(json.dumps({'ts': ts, 'pct': pct}, separators=(',', ':')) + '\n')
+            os.replace(tmp, self.cpu_log)
+            self.cpu_log_lines = len(mins)
+        except OSError as exc:
+            self.cpu_log_errors += 1
+            log(f'cpu minute log: rewrite failed: {exc}')
 
     def start_cpu(self):
         if self.cpu_reader() is None:
@@ -476,6 +637,7 @@ class Watchdog:
             + (' (dry run: starts nothing)' if self.dry_run else ''))
         rows = []
         if not once:
+            self.open_cpu_log()
             self.start_cpu()
             self.start_pulse()
         try:

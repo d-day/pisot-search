@@ -186,7 +186,7 @@ check() { # check "name" command...
 }
 # START_WAIT is node by default; the older checks below confirm starts over SSH, so ops() keeps
 # ssh unless a check sets START_WAIT itself (START_WAIT= , set but empty, means the real default).
-ops() { START_WAIT="${START_WAIT-ssh}" PATH="$T/bin:$PATH" HOME="$T/home" bash "$T/ops/$1" "${@:2}" 2>&1; }
+ops() { START_WAIT="${START_WAIT-ssh}" START_NODE_WAIT="${START_NODE_WAIT:-5}" PATH="$T/bin:$PATH" HOME="$T/home" bash "$T/ops/$1" "${@:2}" 2>&1; }
 logged() { grep -q -- "$1" "$LOG"; }
 not() { ! "$@"; }
 not_logged() { ! grep -q -- "$1" "$LOG"; }
@@ -670,7 +670,7 @@ FAKE_TOPIC=sekrit   # a variable, so the secret scan sees no literal topic
 push_msg() {  # push_msg NODE TS BOOT COMMIT: one line of ntfy's JSON stream
   printf '{"id":"x%s","time":%s,"expires":1,"event":"message","topic":"sekrit-up","title":"%s","message":"up node=%s boot=%s ts=%s commit=%s"}\n' "$2" "$2" "$1" "$1" "$3" "$2" "$4" >> "$T/push_body"; }
 rm -f "$T/up_body" "$T/push_body" "$T/push_hang" "$T/curl.pid"
-echo stopped > "$T/state"; reset; out="$(START_WAIT=node ops start.sh t-push)"
+echo stopped > "$T/state"; reset; out="$(START_WAIT=node START_NODE_WAIT=1 ops start.sh t-push)"
 check "push off by default: no curl"                 not_logged '^curl '
 push_msg t-push "$(( $(now_s) + 3 ))" bootpush9999 push77
 echo stopped > "$T/state"; reset; out="$(START_WAIT=node START_PUSH=1 START_PUSH_HEAD=5 ops start.sh t-push)"

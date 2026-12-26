@@ -80,7 +80,7 @@ These commands show the totals.
 
 ```
 python3 cluster/cost.py report --uri s3://<bucket>/cost --since 2026-12-20
-python3 cluster/cost.py report --json --publish s3://<bucket>/cost_summary.json
+python3 cluster/cost.py report --json --publish s3://<bucket>/status_cost.json
 ```
 
 The report gives the total, then cost by node, by activity and by job.\
@@ -110,10 +110,20 @@ These are the costs and errors the ledger cannot see.
   Put those in `standing` if they matter.
 - **No budgets yet:** the budget guard still reads `cost_state.json`.\
   Moving it to the ledger comes later.
-- **Dashboard:** it reads `cost_summary.json` from the status bucket.\
-  Publish it there with `report --publish s3://<status bucket>/cost_summary.json`, after `billed`.\
-  The object must be publicly readable, like the status feeds.\
-  Nothing publishes it on a schedule.
+- **Dashboard:** it reads `status_cost.json` from the status bucket.\
+  The bucket serves only `status_*.json` publicly, so the object must have that name.\
+  Publish it with `report --publish s3://<status bucket>/status_cost.json`, after `billed`.\
+  `cluster/ops/billed_sync.sh` does this on its daily run when `COST_PUBLISH_URI` and `COST_LEDGER_URI` are set.\
+  Without them nothing publishes it.
+- **Billed per node:** `report --billed-uri s3://<status bucket>/status_billed.json` adds `billed_by_node` to the summary, and `billed_sync.sh` passes it.\
+  A cloud with one machine (Google) gives it the whole bill (`basis` is `billed`).\
+  AWS names each node itself: the daily request also groups by the `pisot-cluster` tag, and a day on which any cost carries it has `by_node` in `status_billed.json`.\
+  On such a day each node gets AWS's figure (`billed_usd`), and the rest of the day (S3, the address, anything untagged) goes to `unattributed`.\
+  Any other day, and any other cloud, is shared out by the nodes' modelled time that day, and a node with any such day says `est.`.\
+  A billed day with no ledger time is left in `unattributed`, never spread, so days before the ledger started show up there.\
+  Nodes are mapped to clouds with the `nodes` setting, or `docs/fleet.json` when that is empty.\
+  The tag counts for AWS billing only from the day it was switched on (2026-12-26), so older days stay shared out.\
+  Oracle's usage API did not group by the freeform tag, so Oracle stays shared out.
 - **Gaps at the edges:** the sidecar belongs to `run.sh`.\
   It misses the time between the last `stop_sidecars` and power-off, and a boot where `run.sh` stops for good.\
   A boot-time unit of its own is planned for a later PR.

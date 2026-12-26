@@ -355,6 +355,31 @@ class StandingAndBilled(unittest.TestCase):
         self.assertTrue(out['2026-12-21']['estimated'])
         self.assertIn('p2', calls[1])
 
+    def test_cost_explorer_groups_by_the_node_tag(self):
+        g = lambda svc, tag, usd: {'Keys': [svc, f'pisot-cluster${tag}'], 'Metrics': {'UnblendedCost': {'Amount': str(usd)}}}  # noqa: E731
+        answer = {'ResultsByTime': [
+            {'TimePeriod': {'Start': '2026-12-26'}, 'Groups': [g('Amazon EC2', 'aws-east1', 8.0), g('Amazon EC2', 'aws-east2', 2.0),
+                                                                g('Amazon EC2', 'aws-east1', 0.5), g('Amazon S3', '', 0.5)]},
+            {'TimePeriod': {'Start': '2026-12-25'}, 'Groups': [g('Amazon EC2', '', 4.0)]}]}   # before the tag counted: nothing tagged
+
+        class P:
+            returncode, stdout, stderr = 0, json.dumps(answer), ''
+        seen = {}
+
+        def run(cmd, **kw):
+            seen['cmd'] = cmd
+            return P()
+        out = cost.fetch_aws_billed('2026-12-25', '2026-12-27', run=run)
+        self.assertIn('Type=TAG,Key=pisot-cluster', seen['cmd'])                           # one request: service and tag together
+        self.assertEqual(out['2026-12-26']['by_node'], {'aws-east1': 8.5, 'aws-east2': 2.0})
+        self.assertEqual(out['2026-12-26']['usd'], 11.0)                                   # the untagged $0.50 is still in the day
+        self.assertNotIn('by_node', out['2026-12-25'])                                     # no tag data: not a day of zeros
+        summary = cost.build_billed_summary(None, {'aws': ('ok', out)}, 1.0, '2026-12-01')
+        rows = {r['date']: r for r in summary['clouds']['aws']['days']}
+        self.assertEqual(rows['2026-12-26']['by_node'], {'aws-east1': 8.5, 'aws-east2': 2.0})
+        self.assertNotIn('by_node', rows['2026-12-25'])
+        self.assertNotIn('by_service', json.dumps(summary))                                # still no service breakdown
+
     def test_cost_explorer_failure_raises(self):
         class P:
             returncode, stdout, stderr = 255, '', 'AccessDenied'
@@ -673,6 +698,53 @@ class BilledSyncTest(unittest.TestCase):
         self.assertEqual(json.loads(q.get_blob(cost.BILLED_NAME))['clouds']['aws']['total_usd'], 17.34)
 
 
+class BilledSyncScriptTest(unittest.TestCase):
+    """cluster/ops/billed_sync.sh also publishes the ledger's summary as status_cost.json, but
+    only when both COST_* settings are given. A stub `python3` records what the script runs."""
+    SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ops', 'billed_sync.sh')
+
+    def run_script(self, extra_env=None, args=(), report_rc=0):
+        d = tempfile.mkdtemp()
+        log = os.path.join(d, 'calls.log')
+        stub = os.path.join(d, 'bin')
+        os.mkdir(stub)
+        with open(os.path.join(stub, 'python3'), 'w', newline='\n') as f:
+            f.write('#!/bin/bash\necho "${@:2}" >> "%s"\n[ "$2" = report ] && exit %d\nexit 0\n' % (log, report_rc))
+        os.chmod(os.path.join(stub, 'python3'), 0o755)
+        env = {'PATH': stub + os.pathsep + os.environ['PATH'], 'HOME': d, 'PISOT_BILLED_ENV': os.path.join(d, 'none'),
+               'BILLED_PUBLISH_URI': 's3://b/status_billed.json'}
+        env.update(extra_env or {})
+        p = subprocess.run(['bash', self.SCRIPT, *args], env=env, capture_output=True, text=True)
+        calls = open(log).read().splitlines() if os.path.exists(log) else []
+        return p.returncode, calls, p.stderr
+
+    BOTH = {'COST_PUBLISH_URI': 's3://b/status_cost.json', 'COST_LEDGER_URI': 's3://b/cost'}
+
+    def test_off_without_the_settings(self):
+        rc, calls, _ = self.run_script()
+        self.assertEqual(rc, 0)
+        self.assertEqual([c.split()[0] for c in calls], ['sync'])
+        rc, calls, _ = self.run_script({'COST_PUBLISH_URI': 's3://b/status_cost.json'})   # one setting is not enough
+        self.assertEqual([c.split()[0] for c in calls], ['sync'])
+
+    def test_publishes_the_summary_after_the_sync(self):
+        rc, calls, _ = self.run_script(self.BOTH)
+        self.assertEqual(rc, 0)
+        self.assertEqual([c.split()[0] for c in calls], ['sync', 'report'])
+        self.assertIn('--uri s3://b/cost', calls[1])
+        self.assertIn('--publish s3://b/status_cost.json', calls[1])
+        self.assertIn('--billed-uri s3://b/status_billed.json', calls[1])     # so the report can share the bill out to nodes
+
+    def test_dry_run_writes_nothing(self):
+        rc, calls, _ = self.run_script(self.BOTH, args=('--dry-run',))
+        self.assertEqual([c.split()[0] for c in calls], ['sync'])
+
+    def test_a_failed_publish_fails_the_run(self):
+        rc, calls, err = self.run_script(self.BOTH, report_rc=1)
+        self.assertEqual(rc, 1)
+        self.assertIn('could not publish the cost summary', err)
+
+
 class CompareTest(unittest.TestCase):
     def test_ledger_against_cost_state(self):
         d = tempfile.mkdtemp()
@@ -683,6 +755,82 @@ class CompareTest(unittest.TestCase):
                 json.dump({'cum_usd': v}, f)
         led, old = cost.compare(os.path.join(d, 'l.jsonl'), os.path.join(d, 'end.json'), os.path.join(d, 'start.json'))
         self.assertEqual((led, old), (0.15, 0.15))
+
+
+class AttributeBilledTest(unittest.TestCase):
+    """What each node cost, from what its cloud billed (cost.attribute_billed)."""
+    D1, D2 = '2026-12-20', '2026-12-21'
+
+    def rec(self, node, day, usd):
+        return {'ts': cost.day_start(day) + 3600, 'secs': 3600, 'node': node, 'kind': 'proof', 'id': '', 'rate': usd,
+                'usd': usd}
+
+    def clouds(self):
+        days = lambda *rows: {'days': [{'date': d, 'usd': u, 'final': True} for d, u in rows]}  # noqa: E731
+        return {'aws': days((self.D1, 10.0), (self.D2, 6.0)), 'gcp': days((self.D1, 4.0), (self.D2, 5.0)),
+                'oci': days((self.D1, 1.0))}
+
+    CLOUD = {'a1': 'aws', 'a2': 'aws', 'g1': 'gcp', 'o1': 'oci', 'o2': 'oci', 'pc': 'local'}
+
+    def test_a_cloud_with_one_node_gives_it_the_whole_bill(self):
+        out = cost.attribute_billed([], self.clouds(), self.CLOUD)       # no ledger needed
+        self.assertEqual(out['nodes']['g1'], {'usd': 9.0, 'basis': 'billed', 'days': 2, 'cloud': 'gcp'})
+
+    def test_a_shared_cloud_splits_each_day_by_modelled_time_and_adds_up(self):
+        recs = [self.rec('a1', self.D1, 3.0), self.rec('a2', self.D1, 1.0),       # day 1: 75% / 25%
+                self.rec('a1', self.D2, 1.0), self.rec('a2', self.D2, 1.0)]       # day 2: 50% / 50%
+        out = cost.attribute_billed(recs, self.clouds(), self.CLOUD)
+        self.assertEqual(out['nodes']['a1']['basis'], 'est.')
+        self.assertAlmostEqual(out['nodes']['a1']['usd'], 10 * .75 + 6 * .5, places=4)
+        self.assertAlmostEqual(out['nodes']['a2']['usd'], 10 * .25 + 6 * .5, places=4)
+        self.assertAlmostEqual(out['nodes']['a1']['usd'] + out['nodes']['a2']['usd'], 16.0, places=4)
+        self.assertEqual(out['unattributed'], {'oci': 1.0})             # oracle had no ledger time: said, not spread
+
+    def test_a_billed_day_with_no_ledger_time_is_not_spread(self):
+        recs = [self.rec('a1', self.D1, 2.0)]                           # day 2 has no records at all
+        out = cost.attribute_billed(recs, self.clouds(), self.CLOUD)
+        self.assertAlmostEqual(out['nodes']['a1']['usd'], 10.0, places=4)
+        self.assertEqual(out['unattributed']['aws'], 6.0)
+        self.assertNotIn('a2', out['nodes'])
+
+    def test_unknown_and_local_nodes_and_unbilled_clouds_are_ignored(self):
+        recs = [self.rec('pc', self.D1, 5.0), self.rec('mystery', self.D1, 5.0)]
+        out = cost.attribute_billed(recs, {'aws': {'days': []}}, self.CLOUD)
+        self.assertEqual(out, {'nodes': {}, 'unattributed': {}, 'through': {}})
+
+    def tagged(self, **by_node):
+        return {'aws': {'days': [
+            {'date': self.D1, 'usd': 10.0, 'final': True},                                   # before the tag counted
+            {'date': self.D2, 'usd': 6.0, 'final': True, 'by_node': by_node}]}}
+
+    def test_the_cloud_naming_a_node_beats_the_share(self):
+        out = cost.attribute_billed([self.rec('a1', self.D1, 1.0), self.rec('a2', self.D1, 1.0)],
+                                    self.tagged(a1=4.0, a2=1.0), self.CLOUD)
+        a1, a2 = out['nodes']['a1'], out['nodes']['a2']
+        self.assertEqual((a1['billed_usd'], a2['billed_usd']), (4.0, 1.0))
+        self.assertAlmostEqual(a1['usd'], 5.0 + 4.0, places=4)          # day 1 half of $10 (est.) + day 2 tagged $4
+        self.assertEqual((a1['basis'], a1['days']), ('est.', 2))        # a share is in the total, so it says est.
+        self.assertEqual(out['unattributed'], {'aws': 1.0})             # $6 - $5 tagged: S3, address, old disks
+
+    def test_only_the_clouds_own_figures_make_a_node_billed(self):
+        c = {'aws': {'days': [{'date': self.D2, 'usd': 6.0, 'final': True, 'by_node': {'a1': 4.0, 'a2': 1.0}}]}}
+        out = cost.attribute_billed([], c, self.CLOUD)
+        self.assertEqual(out['nodes']['a1'], {'usd': 4.0, 'basis': 'billed', 'days': 1, 'cloud': 'aws', 'billed_usd': 4.0})
+
+    def test_a_tag_value_that_is_not_a_node_of_that_cloud_is_unattributed(self):
+        c = {'aws': {'days': [{'date': self.D2, 'usd': 6.0, 'final': True, 'by_node': {'a1': 4.0, 'ghost': 1.5, 'g1': 0.5}}]}}
+        out = cost.attribute_billed([], c, self.CLOUD)
+        self.assertEqual(sorted(out['nodes']), ['a1'])
+        self.assertEqual(out['unattributed'], {'aws': 2.0})             # ghost and a Google node's tag on an AWS bill
+
+    def test_through_names_the_last_billed_day(self):
+        self.assertEqual(cost.attribute_billed([], self.clouds(), self.CLOUD)['through']['gcp'], self.D2)
+
+    def test_the_fleet_file_maps_every_node_to_a_cloud(self):
+        m = cost.fleet_clouds()
+        self.assertEqual(m.get('gcs-cent1'), 'gcp')
+        self.assertEqual(m.get('aws-east1'), 'aws')
+        self.assertEqual(cost.fleet_clouds('/no/such/file.json'), {})
 
 
 if __name__ == '__main__':

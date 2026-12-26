@@ -564,6 +564,40 @@ def test_gzip_upload_commands():
     print('[ok] status uploads carry Content-Encoding: gzip; shadow chunks do not')
 
 
+def test_s3_putter_with_pinned_library():
+    """A node with the pinned AWS library (PISOT_AWS_LIB_DIR, the default since run.sh turns it on)
+    must start its feed. `_s3_putter` once used `sys` without importing it, so the feed died on
+    every start; the other tests stub `_s3_putter` and never saw it."""
+    lib = tempfile.mkdtemp()
+    old_env = os.environ.get('PISOT_AWS_LIB_DIR')
+    old_path = list(sys.path)
+    os.environ['PISOT_AWS_LIB_DIR'] = lib
+    try:
+        ws._s3_putter('s3://bkt/status_x.json')     # a client, or None when botocore is absent; never an error
+        assert sys.path[0] == lib, 'the pinned library directory was not put first on the path'
+    finally:
+        sys.path[:] = old_path
+        if old_env is None:
+            os.environ.pop('PISOT_AWS_LIB_DIR', None)
+        else:
+            os.environ['PISOT_AWS_LIB_DIR'] = old_env
+        shutil.rmtree(lib, ignore_errors=True)
+    print('[ok] the S3 putter starts with PISOT_AWS_LIB_DIR set')
+
+
+def test_read_disk():
+    """The disk figure is measured (used and total in the clouds' GB, 2**30 bytes) and never raises:
+    an unreadable path gives None, which the feed publishes as null."""
+    d = ws.read_disk(tempfile.gettempdir())
+    assert set(d) == {'total_gb', 'used_gb', 'free_gb'}, d
+    assert d['total_gb'] > 0 and 0 <= d['used_gb'] <= d['total_gb'], d
+    u = shutil.disk_usage(tempfile.gettempdir())
+    assert abs(d['total_gb'] - u.total / 2**30) < 0.06, 'GB must be 2**30 bytes, as the clouds count'
+    assert ws.read_disk(os.path.join(tempfile.gettempdir(), 'no', 'such', 'dir')) is None
+    assert 'disk' not in ws.PULSE_FIELDS
+    print('[ok] disk use: measured in cloud GB, None when unreadable, full upload only')
+
+
 def test_main_split_cadence():
     """Run the real watcher loop: pulses every tick to a relay, gzipped full
     uploads every --full-interval, and early (2s minimum gap) when a cell
@@ -624,6 +658,9 @@ def test_main_split_cadence():
         assert full['completed_tasks'] == 2 and full['publish_interval_sec'] == 5.0
         assert full['pulse_url'] == f'ws://127.0.0.1:{srv.port}/ws'
         assert full['feed_id'] == 'status_test_node'
+        d = full['disk']      # measured use of the disk, in every full upload but not in the pulse
+        assert d and 0 < d['used_gb'] <= d['total_gb'] and d['free_gb'] >= 0, d
+        assert 'disk' not in pulse, 'disk use changes slowly and belongs to the full upload only'
         m = full['meter']   # counters as of that upload: one full upload done, ~2s of pulses
         assert m['full_uploads'] == 1 and m['full_bytes'] == len(uploads[0][1]), m
         assert m['pulses'] >= 15 and m['pulse_connects'] == 1, m
@@ -874,6 +911,8 @@ if __name__ == '__main__':
     test_valid_cells_compact_equals_full_walk()
     test_pulse_payload_and_feed_id()
     test_gzip_upload_commands()
+    test_s3_putter_with_pinned_library()
+    test_read_disk()
     test_pulse_sender_websocket()
     test_main_split_cadence()
     test_feed_meter_report()

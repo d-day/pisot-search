@@ -31,6 +31,7 @@ where money is spent and what is deleted.
 | `update.sh [--check\|--force]` | Running node: drain and restart so the safe updater runs.<br>Stopped node: updates at next start. | `--check` only reports.<br>`--force` restarts in-flight tasks. |
 | `test.sh <cluster> start\|wait\|end` | Test run on this machine's node or a held cloud node ([docs/TEST_RUNS.md](../../docs/TEST_RUNS.md)). | Leaves `node.env` alone.<br>A cloud node stays on `--keep` minutes after a run. |
 | `job.py list\|start\|stop\|wait\|results` | Work for the nodes that take jobs, of every kind `test.sh` has and more ([docs/JOBS.md](../../docs/JOBS.md)). | Reads and writes the job list in S3, not the node.<br>Starts no machine unless you add `--wake`. |
+| `disk_sizes.py [--write]` | Reads how much data each frozen disk holds and records it in `docs/fleet.json` ([docs/DASHBOARD.md](../../docs/DASHBOARD.md), "Frozen disks"). | Lists and describes snapshots only, which is free.<br>Run it in WSL; it needs `docs/disk_ids.local.json` and prints no id. |
 | `teardown.sh [--no-archive]` | Typed confirmation; drains; copies `data/` to `$ARCHIVE_DIR` (default `~/pisot-archives`) with a verified sha256; then deletes. | AWS also cancels the persistent Spot request. |
 
 ## Providers

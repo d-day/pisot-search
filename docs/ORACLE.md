@@ -61,9 +61,10 @@ Oracle gives a small machine at no cost, with conditions.
 * **Idle reclamation:** on a free-tier account Oracle may stop an Always Free machine that stays idle for 7 days.\
   Idle means CPU, network and memory all under 20% at the 95th percentile.\
   Upgrading the account to pay-as-you-go keeps the free allowance and ends reclamation.
-* **The micro is not idle:** on 2026-12-25 the orchestrator alone kept `oci-free-micro` at or over 20% CPU in about 60% of minutes, with a 95th percentile near 99%.\
-  The machine is about 1/8 of a core, so the orchestrator's `gcloud`, `oci` and `aws` calls fill it.\
-  `cluster/orchestrator/keepalive.py` measures this and queues a small verification job only if it ever falls short ([ORCHESTRATOR.md](ORCHESTRATOR.md#keep-alive-for-the-free-micro)).\
+* **Whether the micro is idle is not measured yet:** nothing recorded its CPU over days.\
+  An earlier note here said the orchestrator kept `oci-free-micro` at or over 20% in about 60% of minutes; no data backed that, and the dashboard's CPU line looks low with short spikes.\
+  The orchestrator's CPU minute log now records it, off until turned on ([ORCHESTRATOR.md](ORCHESTRATOR.md#cpu-minute-log)).\
+  `cluster/orchestrator/keepalive.py` can queue a small verification job if the numbers fall short ([ORCHESTRATOR.md](ORCHESTRATOR.md#keep-alive-for-the-free-micro)).\
   Those keep-alive jobs are the only jobs the micro takes; nobody queues work there by hand.
 * **Trial:** the $300 trial credit lasts 30 days.
 

@@ -3,7 +3,7 @@
 //   node -e "$(cat dashboard_page.js)" < {"html": <the page>,
 //     "steps": [{"now": ms, "gcp": feed, "aws": {tag: feed}, "local": feed,
 //     "hover": run id, "notes": test_notes.json, "pulse": feed,
-//     "ora": {tag: feed}, "orch": status_orchestrator.json,
+//     "ora": {tag: feed}, "orch": status_orchestrator.json, "orchNode": the orchestrator machine's own feed,
 //     "disable": [provider keys the user switches off before this render],
 //     "enable": [provider keys the user switches on before this render],
 //     "fleet": docs/fleet.json (or part of it), read before this render, as the page does every few minutes,
@@ -53,7 +53,7 @@ const document = { hidden: true, body: Object.assign(el('body'), { getBoundingCl
 const fetchLog = [];  // every URL the page fetched, per step
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, withPulse, fmtShort, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate,
   async url => { fetchLog.push(String(url)); return { ok: false }; },
@@ -67,6 +67,7 @@ for (const step of steps) {
   for (const k of Object.keys(stored)) delete stored[k];  // stored: this step's writes only
   page.setTestNotes(step.notes);
   if ('billed' in step) page.setBilledData(step.billed);
+  page.setCostLedger(step.costLedger || null);   // the cost report (status_cost.json), none unless a step brings one
   page.setProposedExclusions(!!step.proposed, false);  // the toggle's state before this render, off unless asked
   for (const k of step.saved || []) page.disabledProviders.add(k);  // off from an earlier visit
   for (const k of step.disable || []) page.setUserSwitch(k, false);  // as the switch's change handler does
@@ -77,7 +78,7 @@ for (const step of steps) {
   const aws = page.DEFAULT_AWS_LIST.map(x => ({ tag: x.tag, data: (step.aws || {})[x.tag] || null }));
   const ora = page.DEFAULT_ORA_LIST.map(x => ({ tag: x.tag, data: (step.ora || {})[x.tag] || null }));
   page.renderAll(step.gcp || null, page.mergeAwsFeeds(aws), step.local || null,
-                 page.mergeOraFeeds(ora), step.orch || null);
+                 page.mergeOraFeeds(ora), step.orch || null, step.orchNode || null);
   if (step.orchClick) {  // press an orchestrator-bar button, as a click would
     const btn = el('orchExpand');
     for (const fn of btn.__listeners.click || []) fn({ target: btn, currentTarget: btn });
