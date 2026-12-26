@@ -11,6 +11,7 @@ How a job's run.sh ended decides what happens to the job:
   0    every cell is done: mark the job done
   75   stopped: by this loop, to change jobs, or by the node itself (budget cap)
   76   other nodes hold the remaining cells: look again when that changes
+  78   a program job's program ended without a pass (exit 3 or 4): leave the job alone at once
   77   a copy of this run started by hand is running here: not a crash; try again in a minute
   2    the job's settings are refused: this node leaves the job alone
   else a crash: try again, and leave the job alone after 3 crashes
@@ -39,6 +40,7 @@ import gcp_budget_guard  # noqa: E402  (what an hour of this machine costs)
 import jobs as J  # noqa: E402
 
 EXIT_STOPPED = 75
+EXIT_UNFINISHED = 78        # a program job's program ended with a failed or incomplete result
 EXIT_STRAY = 77             # run.sh found a copy of the run started by hand (stray guard)
 MAX_CRASHES = 3
 REPORT_SEC = 300
@@ -555,7 +557,7 @@ class Loop:
             return None
         jid = job['id']
         log(f'{jid} ended with status {rc}')
-        if rc not in (0, 2, 75, 76, EXIT_STRAY):
+        if rc not in (0, 2, 75, 76, EXIT_STRAY, EXIT_UNFINISHED):
             n = self.crashes[jid] = self.crashes.get(jid, 0) + 1
             if n >= MAX_CRASHES:
                 self.crashes.pop(jid)
@@ -566,6 +568,9 @@ class Loop:
         self.crashes.pop(jid, None)
         if rc == 2:
             self.give_up(job, 'its settings were refused (see the lines above)')
+        elif rc == EXIT_UNFINISHED:
+            self.give_up(job, 'its program ended without a pass (exit 3 or 4, see program.log); '
+                              'start it again with --retry when there is more to try')
         elif rc == 75 and not asked:
             log('stopped by the node itself, as at the budget cap')
             return EXIT_STOPPED

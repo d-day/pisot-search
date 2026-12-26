@@ -8,6 +8,8 @@
 #                   (a budget-cap stop powers off at once: no grace at the cap)
 #   worker exit 76  idle, remaining cells leased by other nodes -> NOT done;
 #                   power off after the grace period (PISOT_POWEROFF_WHEN_IDLE=1)
+#   worker exit 78  a program job's program ran to its end but did not pass (it exited 3
+#                   or 4): NOT done, and not a crash; the job loop does not retry it
 #   run.sh exit 77  a job node found another copy of the test run started by hand: it
 #                   starts nothing, and the job loop tries again later (stray guard)
 #   anything else   crash -> exit non-zero so systemd restarts it; a crash loop
@@ -717,6 +719,11 @@ case "$rc" in
       fi
       stop_sidecars; [ "$MODE" = speculative ] && final_status
       exit 76 ;;   # systemd Restart=on-failure retries the claims in 30 s
+  78) # A program job's program ended with a failed or incomplete result (exit 3 or 4).
+      # Not done, and not a crash: no crash count, no crash notice. The output was uploaded.
+      log "the program ended without a pass; job not finished, not tried again by itself"
+      stop_sidecars; end_test failed; test_report
+      exit 78 ;;
   *)  log "worker exited with status $rc"
       handle_crash "$rc"
       exit "$rc" ;;
