@@ -168,6 +168,17 @@ def aws_run(aws, *args, timeout=300):
     return p.returncode == 0, (p.stderr or p.stdout).strip()[-300:]
 
 
+def aws_code(aws, *args, timeout=300):
+    """(exit status, error text) for one aws call; the status is None if aws could not run or took too long."""
+    try:
+        p = subprocess.run([aws, *args], capture_output=True, text=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        return None, f'aws {args[1]} took more than {timeout} s'
+    except OSError as e:
+        return None, f'cannot run aws: {e}'
+    return p.returncode, (p.stderr or p.stdout).strip()[-300:]
+
+
 class Uploader:
     """Copies the output folder to S3 with `aws s3 sync`, in the background while the
     program runs, so a long copy of the output does not hold up a stop request (the log
@@ -221,16 +232,32 @@ class Uploader:
             log(f'could not copy {name}: {err}')
         return ok
 
+    def stop_sync(self):
+        """End the background copy, if one runs.  An older copy of a file must not land after a newer one."""
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+        self.proc = None
+
     def put_dir(self, path, name, timeout=120):
         """One folder of the output (an item's) to its place under this node's folder in S3, at once.
-        True if copied.  The wait is short: a work-list lease is not renewed while it lasts."""
+        True if copied, False if not (try again), 'skipped' if aws copied what it could but left files out
+        (a broken link, a pipe, an unreadable file: it exits with status 2).  The background copy is ended first,
+        and `cp` is used, not `sync`: sync skips a file of the same size that S3 holds a newer copy of, which
+        is what an older background copy leaves behind."""
         if not self.uri:
             return True
-        ok, err = aws_run(self.aws, 's3', 'sync', path, f'{self.dest}/{name}', '--only-show-errors', '--no-progress',
-                          timeout=timeout)
-        if not ok:
-            log(f'could not copy {name}: {err}')
-        return ok
+        self.stop_sync()
+        rc, err = aws_code(self.aws, 's3', 'cp', '--recursive', path, f'{self.dest}/{name}', '--only-show-errors',
+                           '--no-progress', timeout=timeout)
+        if rc == 0:
+            return True
+        log(f'could not copy {name}: {err}')
+        return 'skipped' if rc == 2 else False
 
     def finish(self, extra=(), timeout=3600):
         """Wait for a running copy, then copy everything once more. Returns the number of

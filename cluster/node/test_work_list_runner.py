@@ -520,6 +520,45 @@ class Safety(unittest.TestCase):
         self.assertEqual(self.e.w.counts()['done'], 0)
         self.assertEqual(self.e.w.counts()['leased'], 0)
 
+    def test_an_output_with_files_left_out_counts_as_a_failure_of_the_item(self):
+        r = self.runner(OK, save=lambda path, name: 'skipped', fail_cap=1)
+        self.assertEqual(r.run(), 'incomplete')
+        self.assertEqual(self.e.w.counts()['done'], 0)
+        self.assertEqual(self.e.w.status()['i000'].failures, 1)      # not an outage: the item itself is at fault
+        self.assertTrue(any('cannot be copied' in s for s in self.e.logs), self.e.logs)
+
+    def test_a_lease_lost_while_the_output_is_copied_records_nothing(self):
+        lease = self.lease()
+        self.e.w.due = lambda lease: True
+        self.e.w.renew = lambda lease: (setattr(lease, 'lost', True) or False)
+        r = self.runner(OK, save=lambda path, name: False, pause=5.0, finish_retry_s=100.0)
+        self.assertEqual(r._save_output(lease, 'i000', 1, '/x'), 'lost')
+        # and a copy that works but ends after the lease was lost does not count either
+        r = self.runner(OK, save=lambda path, name: True)
+        self.assertEqual(r._save_output(lease, 'i000', 1, '/x'), 'lost')
+        self.assertEqual(self.e.w.counts()['done'], 0)
+
+    def test_the_lease_is_renewed_while_the_copy_is_tried_again(self):
+        e = Env(1, lease_s=30)
+        self.addCleanup(e.close)
+        tries = []
+
+        def save(path, name):
+            tries.append(1)
+            return len(tries) > 8                       # eight tries, 5 s apart: 40 s, longer than the lease
+        r = self.runner(OK, e=e, save=save, pause=5.0, finish_retry_s=1000.0)
+        self.assertEqual(r.run(), 'done')
+        self.assertGreaterEqual(e.w.counters['renewals'], 1)
+        self.assertEqual(len(e.children), 1)
+
+    def test_a_good_copy_between_bad_ones_ends_the_count_of_three_in_a_row(self):
+        e = Env(3)
+        self.addCleanup(e.close)
+        answers = iter([False, False, True, False, False, True, True])
+        r = self.runner(OK, e=e, save=lambda path, name: next(answers), finish_retry_s=-1.0)
+        self.assertEqual(r.run(), 'done')               # 4 bad copies, never 3 in a row
+        self.assertEqual(e.w.counts()['done'], 3)
+
     def test_an_item_named_like_the_summary_file_is_refused(self):
         with self.assertRaises(R.Refused):
             R.parse_items(self._file_with('{"id": "work_list_summary.json"}\n'))
@@ -550,6 +589,10 @@ class Items(unittest.TestCase):
     def test_a_good_file(self):
         p = self._file('{"id": "a", "payload": {"k": 1}}\n\n{"id": "b"}\n')
         self.assertEqual(R.parse_items(p), {'a': {'k': 1}, 'b': {}})
+
+    def test_a_line_separator_inside_a_text_does_not_split_the_line(self):
+        p = self._file('{"id": "a", "payload": {"t": "x\u2028y"}}\n'.replace('\\u2028', '\u2028'))
+        self.assertEqual(R.parse_items(p), {'a': {'t': 'x\u2028y'}})
 
     def test_bad_files_are_refused_with_the_line_number(self):
         for text, word in (('', 'no items'), ('not json\n', 'line 1'), ('{"id": "a b"}\n', 'line 1'),
@@ -723,14 +766,72 @@ class RunList(unittest.TestCase):
         out, top = os.path.join(a.run_dir, 'out'), 's3://bkt/test-runs/x'
         self.assertIn(['s3', 'sync', out, f'{top}/out/n1', '--only-show-errors', '--no-progress'], seen)
         for item in ('i000', 'i001', 'i002'):                       # each item's folder, before its result was recorded
-            self.assertIn(['s3', 'sync', os.path.join(out, item, '1'), f'{top}/out/n1/{item}/1', '--only-show-errors',
-                           '--no-progress'], seen)
+            self.assertIn(['s3', 'cp', '--recursive', os.path.join(out, item, '1'), f'{top}/out/n1/{item}/1',
+                           '--only-show-errors', '--no-progress'], seen)
         self.assertTrue(any(c[:3] == ['s3', 'cp', os.path.join(a.run_dir, 'program.log')]
                             and c[3] == f'{top}/n1.program.log' for c in seen), seen)
         self.assertTrue(any(c[:3] == ['s3', 'cp', os.path.join(a.run_dir, 'program.json')]
                             and c[3] == f'{top}/n1.program.json' for c in seen), seen)
         # nothing is read from S3: no other node's output, and no program.json to take the commit from
         self.assertEqual([c for c in seen if c[:2] in (['s3', 'sync'], ['s3', 'cp']) and c[2].startswith('s3://')], [])
+
+
+@unittest.skipUnless(hasattr(os, 'killpg'), 'a fake aws script: a node (Linux) only')
+class Copy(unittest.TestCase):
+    """Uploader.put_dir against a fake aws that logs its arguments, exits as FAKE_RC says, and sleeps on `sync`."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.d = self.tmp.name
+        self.calls = os.path.join(self.d, 'calls')
+        self.aws = os.path.join(self.d, 'aws')
+        with open(self.aws, 'w') as f:
+            f.write(f'#!{sys.executable}\nimport json, os, sys, time\n'
+                    f'open({self.calls!r}, "a").write(json.dumps(sys.argv[1:]) + "\\n")\n'
+                    'if sys.argv[2] == "sync":\n    time.sleep(30)\n'
+                    'sys.exit(int(os.environ.get("FAKE_RC", "0")))\n')
+        os.chmod(self.aws, 0o755)
+        self.out = os.path.join(self.d, 'out')
+        os.makedirs(self.out)
+        self.up = PJ.Uploader(self.aws, self.out, 's3://bkt/x/out', os.path.join(self.d, 'err'), node='n1')
+        self.addCleanup(self.up.stop_sync)
+
+    def calls_seen(self):
+        with open(self.calls) as f:
+            return [json.loads(line) for line in f]
+
+    def test_the_item_folder_is_copied_with_cp_to_the_nodes_folder(self):
+        self.assertIs(self.up.put_dir(self.out, 'i000/1'), True)
+        self.assertEqual(self.calls_seen(), [['s3', 'cp', '--recursive', self.out, 's3://bkt/x/out/n1/i000/1',
+                                              '--only-show-errors', '--no-progress']])
+
+    def test_the_background_copy_is_ended_before_the_folder_is_copied(self):
+        self.up.kick()
+        child = self.up.proc
+        self.assertIsNotNone(child)
+        time.sleep(0.3)
+        self.assertIsNone(child.poll())                 # the old copy is still running
+        self.assertIs(self.up.put_dir(self.out, 'i000/1'), True)
+        self.assertIsNotNone(child.poll())              # and cannot land after the new one
+        self.assertIsNone(self.up.proc)
+
+    def test_the_exit_status_says_try_again_or_skipped(self):
+        for rc, want in (('1', False), ('2', 'skipped'), ('0', True)):
+            with mock.patch.dict(os.environ, {'FAKE_RC': rc}):
+                self.assertEqual(self.up.put_dir(self.out, 'i000/1'), want, rc)
+
+    def test_a_copy_that_takes_too_long_is_a_failed_copy(self):
+        self.up.aws = os.path.join(self.d, 'slow')
+        with open(self.up.aws, 'w') as f:
+            f.write(f'#!{sys.executable}\nimport time\ntime.sleep(30)\n')
+        os.chmod(self.up.aws, 0o755)
+        self.assertIs(self.up.put_dir(self.out, 'i000/1', timeout=1), False)
+
+    def test_no_upload_folder_means_nothing_to_copy(self):
+        up = PJ.Uploader(self.aws, self.out, '', os.path.join(self.d, 'err'))
+        self.assertIs(up.put_dir(self.out, 'i000/1'), True)
+        self.assertFalse(os.path.exists(self.calls))
 
 
 def signal_stop():

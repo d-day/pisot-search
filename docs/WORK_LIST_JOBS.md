@@ -74,7 +74,11 @@ A job gets two new fields: `items` (the path of the items file) and `lease_s`.\
 6. **Save:** when the program says the item is complete, its output folder is copied to S3 first.
    * A result is recorded only after that copy worked, so a node that is lost cannot leave an item that counts as done and has no files.
    * The copy is tried again for up to 10 minutes, and the lease is renewed meanwhile.
+   * The periodic copy is ended first and the folder is copied with `aws s3 cp --recursive`, so an older background copy cannot land on top of the finished files.
    * If it cannot be made, nothing is recorded and the item is run again; it is not a failure of the item.
+   * If `aws` copies what it can but leaves files out (a broken link, a pipe, an unreadable file; exit status 2), that is a failure of the item: it is counted, and after 3 the item is skipped.
+   * One try waits up to 2 minutes.\
+     A machine shutdown ends the node after 75 seconds, so a copy cut off then leaves the lease to run out by itself.
    * After 3 items in a row whose output could not be copied, the node stops with status 1: it cannot do this job.
    * A failed attempt is not copied before it is reported; its folder goes with the periodic copy.
 7. **Finish:** `complete=True` only if the program exited 0 and `{item_out}/result.json` says `"complete": true`.\
@@ -99,7 +103,7 @@ In short: access denied ends the node's work and is never retried, and a short o
 | 0 | every item has a result |
 | 78 | some items failed 3 times and were skipped; the job is left alone |
 | 75 | stopped on request; held items were given back |
-| 1 | the clock or the table failed, or access was denied; the job loop tries again, then gives up |
+| 1 | the clock or the table failed, access was denied, the program could not be started, or the output of 3 items in a row could not be copied; the job loop tries again, then gives up |
 | 2 | refused: no items file, a bad file, or a different list under this job id |
 
 * **Settled** means every item has a result, or has failed 3 times and is skipped.\
@@ -129,6 +133,8 @@ In short: access denied ends the node's work and is never retried, and a short o
 
 * **Program output** uses the copy that program jobs already have: every 5 minutes and once at the end.\
   A complete item's folder is also copied at once, before its result is recorded (step 6).
+* **Which attempt counts** is told by the table, not by S3.\
+  Several attempts of one item can each leave a `result.json` that says complete; the record under `wl.<job id>` names the owner and attempt whose result stands.
 * **Each node has its own folder and file names,** and fetches nothing from the others.\
   With one shared folder a node that started later would put its older copies of a file back over a finished one.
 * **Results stay small** in the first version.\

@@ -73,7 +73,7 @@ def parse_items(path):
     """{id: payload} from a JSON-lines file: one {"id": ..., "payload": ...} per line."""
     try:
         with open(path, encoding='utf-8') as f:
-            lines = [ln for ln in f.read().splitlines() if ln.strip()]
+            lines = [ln for ln in f.read().split('\n') if ln.strip()]     # not splitlines(): U+2028 is legal inside JSON text
     except (OSError, UnicodeDecodeError) as e:
         raise Refused(f'cannot read the items file {path}: {e}')
     if not lines:
@@ -268,6 +268,12 @@ class ListRunner:
         if why == 'fatal':                  # self.fatal says why; run() ends with 'failed'
             self._give_back(lease, failed=False)
             return None
+        if why == 'skipped':
+            self.unsaved = 0                # the copy itself works
+            self.log(f'item {item_id}: some files of its output cannot be copied (a broken link, a pipe or an '
+                     'unreadable file), so nothing is recorded; counted as a failure of the item')
+            self._give_back(lease, failed=True)
+            return None
         if why == 'unsaved':
             self.unsaved += 1
             self.log(f'item {item_id}: its output could not be copied to S3, so nothing is recorded and the item '
@@ -287,7 +293,10 @@ class ListRunner:
         """None once the item's output is in S3 and the lease is still ours, else why not."""
         t0 = self.clock()
         while True:
-            if self.save(item_out, f'{item_id}/{attempt}'):
+            saved = self.save(item_out, f'{item_id}/{attempt}')
+            if saved == 'skipped':          # the copy worked but left files out: the item's own fault, not an outage
+                return 'skipped'
+            if saved:
                 return self._confirm(lease)
             if self.stop():
                 return 'stop'
