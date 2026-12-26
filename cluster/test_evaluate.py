@@ -183,6 +183,39 @@ class Run(unittest.TestCase):
         cells = argv[argv.index('--cells') + 1].split(',')
         self.assertEqual(cells, [c['cell'] for c in ev.load_reference()])
 
+    def test_run_supports_named_profiles_explicit_cells_budget_alone_and_verifier(self):
+        import job
+        seen = []
+        real, job.main = job.main, lambda argv: seen.append(argv) or 0
+        try:
+            ev.main(['run', 'cut-b1', '--searcher', 'abc1234', '--profile', 'b1',
+                     '--budget', '2', '--alone', '--verifier', 'def5678',
+                     '--what', 'w', '--learn', 'l', '--series', 's'])
+            ev.main(['run', 'cut-custom', '--searcher', 'abc1234', '--cells', 'B11.1.5,B12.1.4',
+                     '--what', 'w', '--learn', 'l', '--series', 's'])
+        finally:
+            job.main = real
+        a1, a2 = seen
+        self.assertEqual(a1[a1.index('--cells') + 1].split(','), list(ev.PROFILES['b1']))
+        self.assertEqual(a1[a1.index('--budget') + 1], '2.0')
+        self.assertEqual(a1[a1.index('--verifier') + 1], 'def5678')
+        self.assertIn('--alone', a1)
+        self.assertEqual(a2[a2.index('--cells') + 1].split(','), ['B11.1.5', 'B12.1.4'])
+
+    def test_wait_runs_job_wait_then_report(self):
+        import job
+        calls = []
+        real_job, real_rep = job.main, ev.cmd_report
+        job.main = lambda argv: calls.append(('job', argv)) or 0
+        ev.cmd_report = lambda a: calls.append(('report', a.id)) or 0
+        try:
+            rc = ev.main(['--jobs', 's3://b/queue/jobs', 'wait', 'cut-1', '--poll', '5'])
+        finally:
+            job.main, ev.cmd_report = real_job, real_rep
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, [('job', ['--jobs', 's3://b/queue/jobs', 'wait', 'cut-1', '--poll', '5']),
+                                 ('report', 'cut-1')])
+
 
 class ReportCommand(unittest.TestCase):
     """cmd_report end to end, with the job list and the queue replaced."""
@@ -229,6 +262,34 @@ class ReportCommand(unittest.TestCase):
     def test_a_proof_job_is_refused(self):
         with self.assertRaises(SystemExit):
             self.run_report(done=1, proof=True)
+
+    def test_report_uses_the_jobs_own_cells_when_present(self):
+        import io
+        import contextlib
+        import jobs
+        import s3_queue
+        k = ('B', 10, 1, 4)
+        job = {'proof': False, 'shared': True, 'queue': 's3://b/q', 'id': 'cut-b1', 'state': 'done',
+               'cells': ['B10.1.4'], 'created_ts': 1797933600, 'started_ts': 1797933600}
+
+        class Store:
+            uri = 's3://b/queue/jobs'
+            def __init__(self, uri): pass
+            def get(self, i): return job
+
+        saved = (jobs.JobStore, jobs.queue_of, s3_queue.S3WorkQueue, ev.jobcmd_uri, ev.ledger_rows)
+        jobs.JobStore, jobs.queue_of = Store, lambda uri, j: 's3://b/queue/test-runs/cut-b1'
+        s3_queue.S3WorkQueue = lambda uri: FakeQueue({k: row(k, nodes=50)})
+        ev.jobcmd_uri, ev.ledger_rows = lambda a: 's3://b/queue/jobs', lambda: {k: row(k, nodes=100)}
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                code = ev.main(['report', 'cut-b1'])
+        finally:
+            jobs.JobStore, jobs.queue_of, s3_queue.S3WorkQueue, ev.jobcmd_uri, ev.ledger_rows = saved
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertIn('1 of 1 reference cells finished', out.getvalue())
+        self.assertIn('0.50x', out.getvalue())
 
 
 if __name__ == '__main__':
