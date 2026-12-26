@@ -1502,7 +1502,13 @@ def test_the_header_chips_come_from_nodes_still_running_the_run():
 
 
 if __name__ == '__main__':
-    for name, fn in list(globals().items()):
-        if re.match(r'test_', name) and callable(fn):
-            fn()
+    fns = [(name, fn) for name, fn in list(globals().items())
+           if re.match(r'test_', name) and callable(fn)]
+    if len(sys.argv) == 3 and sys.argv[1] == '--shard':
+        k_s, n_s = sys.argv[2].split('/', 1)
+        k, n = int(k_s), int(n_s)
+        assert 1 <= k <= n, sys.argv[2]
+        fns = [pair for i, pair in enumerate(fns) if i % n == k - 1]
+    for name, fn in fns:
+        fn()
     print('all test-run checks passed')

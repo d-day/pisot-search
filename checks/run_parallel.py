@@ -2,7 +2,8 @@
 """Run independent test commands sequentially (default) or in parallel.
 
     python3 checks/run_parallel.py -j 4 --stdin < commands.txt
-    python3 checks/run_parallel.py -j 4 --discover-dir analysis --skip ... --scripts ...
+    python3 checks/run_parallel.py -j 4 --discover-dir analysis --shard 1/2 ...
+    python3 checks/run_parallel.py -j 4 --shard-unittest cluster.node.test_jobs:4
 
 With -j 1 (the default), commands run one by one with live output. With -j N (N > 1),
 up to N commands run concurrently; each command's output is printed whole as it ends so
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import unittest
 
 
 def _order(items, priority):
@@ -24,9 +26,48 @@ def _order(items, priority):
     return sorted(items, key=lambda x: (rank.get(x, len(rank)), x))
 
 
+def _iter_test_ids(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from _iter_test_ids(item)
+        else:
+            yield item.id()
+
+
+def run_unittest_shard(module_name, shard_idx, shard_total):
+    """Run 1-indexed shard `shard_idx` of `shard_total` for unittest `module_name`."""
+    cwd = os.getcwd()
+    if cwd not in sys.path:
+        sys.path.insert(0, cwd)
+    loader = unittest.TestLoader()
+    all_ids = sorted(_iter_test_ids(loader.loadTestsFromName(module_name)))
+    mine = [tid for i, tid in enumerate(all_ids) if i % shard_total == shard_idx - 1]
+    suite = loader.loadTestsFromNames(mine)
+    res = unittest.TextTestRunner(verbosity=2).run(suite)
+    return 0 if res.wasSuccessful() else 1
+
+
+def _parse_shard(text):
+    k_str, n_str = text.split('/', 1)
+    k, n = int(k_str), int(n_str)
+    if not (1 <= k <= n):
+        raise ValueError(f'invalid shard {text!r}')
+    return k, n
+
+
 def build_commands(args):
     """Return a list of (label, argv) pairs in scheduling order."""
     cmds = []
+    here = os.path.abspath(__file__)
+    for spec in args.shard_unittest:
+        mod, n_str = spec.rsplit(':', 1)
+        n = max(1, int(n_str))
+        if n == 1:
+            cmds.append((f'{mod}', [args.python, '-m', 'unittest', mod, '-v']))
+        else:
+            for k in range(1, n + 1):
+                cmds.append((f'{mod} [{k}/{n}]',
+                             [args.python, here, '--run-unittest-shard', mod, str(k), str(n)]))
     if args.discover_dir:
         skip = set(args.skip)
         found = []
@@ -61,6 +102,9 @@ def build_commands(args):
                     return (i, item[0])
             return (len(args.priority), item[0])
         cmds.sort(key=_key)
+    if args.shard:
+        k, n = _parse_shard(args.shard)
+        cmds = [c for i, c in enumerate(cmds) if i % n == k - 1]
     return cmds
 
 
@@ -122,8 +166,15 @@ def main(argv=None):
     ap.add_argument('--script-dir', help='directory for --scripts (default: --discover-dir)')
     ap.add_argument('--scripts', nargs='*', default=[], help='script test stems (without test_/.py)')
     ap.add_argument('--priority', nargs='*', default=[], help='slowest test filenames to schedule first')
+    ap.add_argument('--shard', help='run only 1-indexed K/N slice of commands (round-robin)')
+    ap.add_argument('--shard-unittest', nargs='*', default=[], help='MODULE:N unittest shards to run')
+    ap.add_argument('--run-unittest-shard', nargs=3, metavar=('MODULE', 'K', 'N'),
+                    help='internal: execute shard K of N for unittest MODULE')
     ap.add_argument('--stdin', action='store_true', help='read commands (one per line) from stdin')
     args = ap.parse_args(argv)
+    if args.run_unittest_shard:
+        mod, k, n = args.run_unittest_shard
+        return run_unittest_shard(mod, int(k), int(n))
     cmds = build_commands(args)
     if not cmds:
         print('[parallel] no commands to run', file=sys.stderr)
