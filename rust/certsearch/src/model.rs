@@ -345,6 +345,8 @@ impl FModel {
         let (nz, g, h) = build(None);
         let mut c = vec![0.0; nz];
         c[nz - 1] = 1.0;
+        // the gap of the last start program only: a cell that is infeasible or fails later must not show an earlier gap
+        prof::EMPTY_MARGIN.store(f64::NAN.to_bits(), std::sync::atomic::Ordering::Relaxed);
         let (z, lam) = match lp_max(nz, &g, &h, &c) {
             LpOut::Infeasible => return (None, None),
             LpOut::Opt { z, lam, .. } => (z, lam),
