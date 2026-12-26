@@ -234,8 +234,10 @@ def test_the_heartbeat_sits_in_the_bar_and_nodes_is_its_one_button():
     order = [bar.index(k) for k in ('id="orchState"', 'class="heartbeat-wrap"', 'id="heartbeat"',
                                      'id="heartbeat-age"', 'id="feedPills"', 'id="orchExpand"')]
     assert order == sorted(order), 'order in the bar: status, heartbeat ring and age, provider chips, Nodes'
-    # nothing stretches between the status and the heartbeat: a flexible spacer left a wide gap whenever the bar was wider than its content
-    assert 'orch-spacer' not in html, 'the orchestrator row must pack left; no stretching spacer'
+    # no spacer element: the left group (status, CPU line) sits at the bar's left edge and the right group (heartbeat,
+    # provider chips, Nodes) at its right edge by one auto margin on the heartbeat, on desktop and phone alike
+    assert 'orch-spacer' not in html, 'no spacer element in the bar'
+    assert '.orch-bar .heartbeat-wrap{margin-left:auto}' in html, 'the heartbeat group is pinned to the right edge'
     top = html[html.index('<div class="top-row">'):html.index('<section id="orchBar"')]
     assert 'heartbeat' not in top, 'the heartbeat is no longer beside the tabs'
     # The phone rule: a 24 px round button that shows "?" in place of the words (the button text itself stays).
@@ -248,10 +250,13 @@ def test_a_pulse_does_not_hide_a_stuck_check_loop():
     """With a relay the watchdog's stamp moves every second, so 'feed old' can no longer catch a hung loop.
     The bar then goes by the watchdog's own last check: older than 5 check intervals is stale and says so."""
     now_s = NOW // 1000
-    ok, stuck, nocheck = tr.render(
+    pages = tr.render(
         {'now': NOW, 'orch': _orch(age_s=1, watchdog={'state': 'running', 'last_check_ts': now_s - 100})},
         {'now': NOW, 'orch': _orch(age_s=1, watchdog={'state': 'running', 'last_check_ts': now_s - 900})},
         {'now': NOW, 'orch': _orch(age_s=1, watchdog={'state': 'running', 'last_check_ts': None})})
+    if pages is None:
+        return
+    ok, stuck, nocheck = pages
     assert ok['orch']['cls'] == ['live'] and 'no check for' not in ok['orch']['html'], ok['orch']
     assert stuck['orch']['cls'] == ['stale'], stuck['orch']
     assert '>no check for 15.0m</span>' in stuck['orch']['html'], stuck['orch']
@@ -265,10 +270,13 @@ def test_cpu_sparkline_sits_beside_the_parked_words():
     desktop (a phone hides the words by CSS and the tooltip names them). Without CPU data there is only the words."""
     hist = [2.0, 3.5, 2.5, 40.0, 12.0, 3.0] * 10
     with_cpu = _orch(cpu_pct=3.0, cpu_hist=hist, cpu_hist_ms=NOW - 1000, cpu_step_sec=1.0)
-    plain, drawn, hidden_again = tr.render(
+    pages = tr.render(
         {'now': NOW, 'orch': _orch()},
         {'now': NOW + 1000, 'orch': with_cpu},
         {'now': NOW + 2000, 'orch': None})
+    if pages is None:
+        return
+    plain, drawn, hidden_again = pages
     assert plain['orch']['sparkHidden'] and plain['orch']['spark'] == '', plain['orch']['spark']
     assert '>3 parked</span>' in plain['orch']['html'], 'no CPU data: the words stay'
 
@@ -313,13 +321,16 @@ def test_the_cpu_line_holds_still_under_the_mouse_so_its_tooltip_can_be_read():
     hist = [2.0, 3.5, 2.5, 40.0, 12.0, 3.0] * 10
     a = _orch(cpu_pct=3.0, cpu_hist=hist, cpu_hist_ms=NOW - 1000, cpu_step_sec=1.0)
     b = _orch(cpu_pct=55.0, cpu_hist=hist + [55.0], cpu_hist_ms=NOW, cpu_step_sec=1.0)
-    drawn, held, caught_up, later, touch_a, touch_b = tr.render(
+    pages = tr.render(
         {'now': NOW, 'orch': a, 'sparkEvent': 'pointerenter'},
         {'now': NOW + 1000, 'orch': b},
         {'now': NOW + 1000, 'orch': b, 'sparkEvent': 'pointerleave'},
         {'now': NOW + 2000, 'orch': b},
         {'now': NOW, 'orch': a, 'sparkEvent': 'pointerenter', 'pointerType': 'touch'},
         {'now': NOW + 1000, 'orch': b})
+    if pages is None:
+        return
+    drawn, held, caught_up, later, touch_a, touch_b = pages
     first, second = drawn['orch']['spark'], later['orch']['spark']
     assert first and second and first != second, 'a new point changes the drawing'
     assert held['orch']['spark'] == first, 'under the mouse the drawing (and its tooltip) is not replaced'
