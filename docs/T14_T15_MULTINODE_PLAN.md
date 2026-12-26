@@ -84,8 +84,9 @@ The claims check is the step that makes a result count: it builds the claims and
 | Claims check `claims-t14-1` | `aws-east1` | failed at the merge step, before anything was checked: `certsearch-stage1a-1` and `certsearch-fin-1:fin/results` hold different copies of 10 level-2 cells |
 | Claims check `claims-t14-2` | `aws-east1` | passed with `--first-wins`: 974 claims from 12,130 result files, 0 uncovered; 12,170,024 certificates, 0 failed; `t=14`, `t=15` and level 2; about $0.71 |
 
-* **"Given up after 3 crashes" in the job list is the same `INCOMPLETE` ending.**\
-  A sweep that ends `INCOMPLETE` exits with status 4, and the job loop counts any exit that is not 0 as a crash.\
+* **"Given up after 3 crashes" in the job list is the same `INCOMPLETE` ending (fixed since).**\
+  At the time of stage 2, a sweep that ended `INCOMPLETE` (exit `4`) was counted as a crash and retried 3 times.\
+  `program_job.py` now maps program exit `3` and `4` to `78`, so `job_loop.py` leaves such a job alone at once without retrying (`docs/JOBS.md`, "Program jobs").\
   `certsearch-stage2-1` ended `INCOMPLETE` on its first start, at the 150-minute cap, then was started again 3 times.\
   Each restart ended `INCOMPLETE` within about a minute with the same 35 steps and 0 failed, and the node then gave the job up.\
   `certsearch-stage2b-1` did the same: 4 starts, last status 4, 24 steps, 0 failed.\
