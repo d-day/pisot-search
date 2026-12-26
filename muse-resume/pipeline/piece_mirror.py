@@ -190,9 +190,21 @@ def value_problem(env=None):
     return f'{ENV}={v!r}: use {ON} (on) or 0 (off).'
 
 
+def _pin_aws_lib():
+    """Put the node's pinned boto3/botocore folder (PISOT_AWS_LIB_DIR, cluster/node/aws_lib.py)
+    first on the path, as cluster/s3_queue.py does.  It must happen before the first botocore
+    import: a botocore already loaded from the system (an older one) stays in sys.modules, and
+    the pinned boto3 then fails to load on top of it (2026-12-26: "No module named
+    'botocore.vendored'", every shared piece-queue test)."""
+    d = os.environ.get('PISOT_AWS_LIB_DIR', '')
+    if d and d not in sys.path:
+        sys.path.insert(0, d)
+
+
 def botocore_problem():
     """None if botocore (the in-process DynamoDB client) can be imported,
     else the reason in plain words."""
+    _pin_aws_lib()
     try:
         import botocore.session      # noqa: F401
         import botocore.config       # noqa: F401
