@@ -51,7 +51,9 @@ Run these as a test run (this page) or a job ([JOBS.md](JOBS.md)), on the PC's o
 
 Give Drew one proposal and wait for his choice. It has four parts:
 
-1. **Available nodes.** List every node that could take the work now, including the PC's own node: its state (running, stopped, busy with what), cores and cost per hour. Read the current state; do not list from memory.
+1. **Available nodes.** List every node that could take the work now, including the PC's own node: its state (running, stopped, busy with what), cores and cost per hour.\
+   Read the state with `python3 cluster/ops/job.py status` (the orchestrator's feed), and quote its source and age in the proposal, for example "orchestrator feed, checked 87 s ago".\
+   Never take node state from memory, from `docs/FLEET.md`, or from `job.py fleet` in an old ops clone: `status` prints its source and age, and an old checkout may not have it.
 2. **Time estimates.** For each option, the expected wall time and what the estimate is based on (a measured run, the benchmark history, or a guess, said as such).
 3. **Cost and what it shows.** For each option, the cost in dollars and what the result can and cannot show.
 4. **A recommendation.** Say which option you would pick and why, from the three parts above.
