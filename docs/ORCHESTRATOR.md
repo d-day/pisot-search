@@ -62,6 +62,16 @@ It goes to `ORCH_STATUS_S3_URI` and to `~/.cache/pisot/status_orchestrator.json`
 The dashboard bar turns amber when the file is more than 5 rounds old, and red when there are alerts.\
 Without the file it says "not set up".
 
+## Rich fleet feed (`status_fleet.json`, off by default)
+
+When `ORCH_PUBLISH_FLEET=1` is set, `watchdog.py` also publishes `status_fleet.json` beside `status_orchestrator.json` on every round (`120 s`) and republish tick (`30 s`).\
+It is public via the bucket's existing `status_*.json` policy, carries no secrets or URIs, and leaves `status_orchestrator.json` unchanged.
+
+* **Top-level fields:** `v` (`1`), `generated_at`, `updated_ts`, `last_check_ts`, `age_sec`, `stale_after_sec` (`300`), `check_interval_sec`, `publish_every_sec`, `host`, `owner`, `lease_expires_ts`, `cpu_pct`, `includes_local`, `jobs_source`, `notes`, `nodes[]`.
+* **Per-node fields:** `name`, `cluster`, `provider`, `mode`, `state`, `availability`, `hold`, `hold_by`, `vcpus`, `cpu_pct`, `hourly_usd`, `budget_usd`, `spend_usd`, `remaining_usd`, `wake`, `jobs_enabled`, `queue_enabled`, `disk_free_gb`, `disk_total_gb`, `disk_source`, `last_report_ts`, `report_age_sec`, `feed_updated_ts`, `job`, `idle_poweroff`, `note`.
+* **Leak guard:** before upload, the serialized JSON is scanned for `s3://`, `gs://`, `ntfy.sh/`, `ocid1.`, `arn:aws`, `i-<17hex>`, `AKIA`/`ASIA`, and `-----BEGIN`. Any match blocks the upload and raises an alert.
+* **IAM permission:** add `arn:aws:s3:::BUCKET/status_fleet.json` to `s3:PutObject` before enabling on a live host.
+
 ## CPU line on the bar
 
 The bar shows a small line of the orchestrator machine's own CPU, after the "N/M up" count.\
