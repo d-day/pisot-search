@@ -1,5 +1,9 @@
 # Verification of handoff claim groups 2+3 (non-units, |c0| >= 2)
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 > **Cleanup note.** `verify.py`, named below, was removed in the dead-code cleanup. It is in git tag `archive-2026-12`.
 
 Setup: P(z) = z^d + 2z^{d-1} + ... + c1 z + c0 in Z[z], trace -2, beta > 1 real,

@@ -1,5 +1,9 @@
 # Multi-node plan for the t=14 and t=15 exclusions
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 **Status: stages 0, 1 and 2 have run (2026-12-24 and 2026-12-25), and the claims check has run on the `t=14` and `t=15` results of stages 1a and 1b.**\
 "Results so far" below says what ran and what it showed.\
 Every result is computed and unreviewed.\

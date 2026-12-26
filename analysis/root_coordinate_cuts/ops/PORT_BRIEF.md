@@ -1,5 +1,9 @@
 # Brief: port the certificate checker and the search to Rust
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 For a fresh session. Status of everything referred to here: **computed, unreviewed**.
 
 ## Goal

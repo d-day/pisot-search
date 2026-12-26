@@ -1,5 +1,9 @@
 # New-pipeline worker (trace -2, units)
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 > **Historical engineering log (2026-12-18 to 2026-12-21).**\
 > Launch examples below use legacy direct `worker.py` commands.\
 > For current cluster runs and cut trials, use [`docs/RESEARCH_QUICKSTART.md`](../../docs/RESEARCH_QUICKSTART.md), [`docs/JOBS.md`](../../docs/JOBS.md), and [`docs/EVALUATE.md`](../../docs/EVALUATE.md).

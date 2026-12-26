@@ -1,5 +1,9 @@
 # Dashboard speed plan
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 ## Goal
 
 Make the dashboard **as fast as possible, as informative as possible, and as

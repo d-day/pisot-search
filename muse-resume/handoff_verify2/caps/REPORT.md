@@ -1,5 +1,9 @@
 # Claim group 1 verification: degree-dependent L caps
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 > **Cleanup note.** `lp2.py`, `weaker_caps.py` and `lpS.py` are kept here. `energy.py`, `joint.py` and `lp_explore.py`, which this report also names, were removed in the dead-code cleanup; they are in git tag `archive-2026-12`.
 
 ## Verdict summary

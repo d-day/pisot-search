@@ -1,5 +1,9 @@
 # C6 step 3: separate A1 / B0 trees vs the shared A1B0 tree (2026-12-23)
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 Test runs on aws-west2 (c7i.8xlarge, 32 workers), code `test/a1-mode-split` @ 77fa200 (test-only branch;
 `PISOT_TEST_A1_MODE=1` runs case A delta 1 in mode A1). Both runs: answers match the committed ledger.
 

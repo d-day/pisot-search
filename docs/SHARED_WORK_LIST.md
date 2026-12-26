@@ -1,5 +1,9 @@
 # Shared work list
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 This note designs a shared list of independent items that many nodes work through together.\
 It matters because today a multi-node sweep is dealt out by hand, and the stage 2 runs lost work that way.
 

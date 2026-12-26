@@ -1,5 +1,9 @@
 # Claim groups 4+5 verification: low-L counts, simplex volumes, enumeration size
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 > **Cleanup note.** The scripts this report says are "in this dir" were removed in the dead-code cleanup. They are in git tag `archive-2026-12`. They read a ledger outside this repository, so they could not be rerun from it.
 
 Scope: read handoff `muse-handoff-126db6cb.md`; parsed pipeline

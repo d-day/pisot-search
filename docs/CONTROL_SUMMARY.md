@@ -1,5 +1,9 @@
 # CONTROL Handoff Summary — 128-vCPU Multi-Cloud Cluster Ops
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 > **Historical snapshot (2026-12-20).**\
 > Machine states, `PISOT_AWS_LIB` defaults, and legacy launch commands below are from 2026-12-20.\
 > For live fleet state and current job commands, read [`FLEET.md`](FLEET.md), [`JOBS.md`](JOBS.md), [`cluster/node/README.md`](../cluster/node/README.md), and [`RESEARCH_QUICKSTART.md`](RESEARCH_QUICKSTART.md).

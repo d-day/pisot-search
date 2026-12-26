@@ -1,5 +1,9 @@
 # ASTRA | Pruning the trace −2 search at L = 4–7
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 **Recommendation.** Test both possibilities for the cube-root factor as soon as a coefficient is chosen. With four coefficients left, require the same two integers $Q(0)$ and $Q(1)$ to work across multiple energy bounds.
 
 This leaves **72 of 3,974** sampled B1 prefixes that passed a reconstruction of the single-endpoint test. Only **10 of the 72** pass a further necessary test for an isolated central real root within radius ½. Keep all 72 for a complete search.

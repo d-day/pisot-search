@@ -1,5 +1,9 @@
 # Claim 4 verification: L=1 cyclotomic scan (trace −2)
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 **Verdict: reproduced exactly**, conditional on the handoff's factorization,
 residue budget F0, and AM–GM bound (those inputs were taken as given, not
 re-derived here). No extra survivors from composite cyclotomics or Phi_1.

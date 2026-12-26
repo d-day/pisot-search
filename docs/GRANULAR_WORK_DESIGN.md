@@ -1,5 +1,9 @@
 # Granular Work: Split-at-Cursor and Shared Pieces
 
+> **Archived 2026-12-26.**
+> Historical record, not current truth.
+> See `docs/INDEX.md` for the current map.
+
 Status: Part A is implemented, in a different shape than designed. Part B has its record layer built and measured; running work through it is still a design.
 Written 2026-12-21 from the t=12..13 run; this note was added afterwards.
 
