@@ -1,14 +1,30 @@
 # Model routing
 
 Use a routine model for everyday work to save credits.\
-ChatGPT may use these models in the main session or as subagents.\
-The effort column gives the default reasoning setting (`reasoningEffort`) when selecting an agent.
+This page maps each role to its models across Claude, ChatGPT and Antigravity.
+
+Any vendor's model may ask any other vendor's model as a subagent.\
+For example, `gemini-helium` can ask `hard-opus`, `math-fable` or `gpt-6.3-astra`.\
+Use whichever model fits the role and is available.
+
+ChatGPT sets effort with `reasoningEffort`:
 
 | Role | Model | Effort |
 |---|---|---|
 | `Sonnet` | `gpt-6.1-terra` | `medium` |
 | `hard-opus` | `gpt-6.2-sol` | `high` |
 | `math-fable` | `gpt-6.3-astra` | `high` |
+
+Antigravity sets effort with `thought_level`:
+
+| Role | Model | Level |
+|---|---|---|
+| `Sonnet` | `gemini-helium` | `medium` |
+| `hard-opus` | `gemini-4-neon` | `high` |
+| `math-fable` | None | — |
+
+`gemini-helium` does not substitute for `math-fable` or `ASTRA`, even at `high` or `xhigh`.\
+For Antigravity math research, ask `claude-fable-5-2` or `gpt-6.3-astra` at `high`.
 
 Each row covers more than its short name suggests.
 
@@ -18,9 +34,9 @@ Each row covers more than its short name suggests.
   - **Anything that changes or judges what the search excludes** goes here, even when the file is code: caps and exclusions, cuts in `enum_q.c`, verifiers and certificates.
   - **The full list** is under "Mathematical research and review" in `AGENTS.md`.
 
-Each substitute inherits the original role's cost guard, approval limits and review requirements.\
-A main agent that matches the model and effort for the role may work directly unless independent review is required.\
-Otherwise delegate hard work without switching the main session's model.
+Every substitute inherits the original role's cost guard, approval limits and review requirements.\
+If the main agent already matches the role and effort, it may work directly unless independent review is required.\
+Otherwise ask a matching subagent without switching the main session's model.
 
 `ASTRA` is a qualified research agent for every `math-fable` assignment.\
 It can take the assignment as a subagent or do the work directly when it is the main agent.\
