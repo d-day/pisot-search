@@ -134,9 +134,7 @@ class FastDrainTest(unittest.TestCase):
 
     def test_worker_drains_fast_and_resumes_to_the_same_results(self):
         a, b = os.path.join(self.tmp, 'a'), os.path.join(self.tmp, 'b')
-        p = self.worker(a)
-        out, _ = p.communicate(timeout=900)
-        self.assertEqual(p.returncode, 0, out[-2000:])
+        p_a = self.worker(a)
         drains = 0
         for sig in (signal.SIGUSR1, signal.SIGTERM, signal.SIGUSR1):
             p = self.worker(b)
@@ -159,6 +157,8 @@ class FastDrainTest(unittest.TestCase):
         p = self.worker(b)
         out, _ = p.communicate(timeout=900)
         self.assertEqual(p.returncode, 0, out[-2000:])
+        out_a, _ = p_a.communicate(timeout=900)
+        self.assertEqual(p_a.returncode, 0, out_a[-2000:])
         self.assertGreater(drains, 0)
         self.assertEqual(self.results(a), self.results(b))
         print(f'[{drains} drains, last {m}]', end=' ')
