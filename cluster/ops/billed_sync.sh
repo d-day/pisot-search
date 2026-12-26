@@ -11,6 +11,9 @@
 #   OCI_AUTH=instance_principal             (use Oracle instance principal instead of ~/.oci/config; optional)
 #   BILLED_CAPS="aws=200 gcp=300 oci=300"    (limits to show on the dashboard; optional)
 #   BILLED_SINCE=2026-12-01                 (first day to total; optional)
+#   COST_PUBLISH_URI=s3://<status bucket>/status_cost.json   (also publish the cost ledger's summary; optional,
+#   COST_LEDGER_URI=s3://<status bucket>/cost                 needs both; the name must be status_*.json, the only
+#                                                             public pattern. docs/COST_LEDGER.md)
 #
 # aws and gcloud/bq must be on PATH or in the usual places. Cost Explorer costs about a cent a
 # request and cost.py never asks it twice in an hour. Pass --dry-run to print the summary only.
@@ -23,4 +26,15 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 args=(--publish "$BILLED_PUBLISH_URI" --run)
 [ -n "${BILLED_SINCE:-}" ] && args+=(--since "$BILLED_SINCE")
 for c in ${BILLED_CAPS:-}; do args+=(--cap "$c"); done
-exec python3 "$HERE/../cost.py" sync "${args[@]}" "$@"
+python3 "$HERE/../cost.py" sync "${args[@]}" "$@"
+rc=$?
+# The ledger's summary, for the dashboard's cost card. Off unless both settings are given;
+# a dry run writes nothing. A failure here fails the run, so the timer shows it.
+if [ -n "${COST_PUBLISH_URI:-}" ] && [ -n "${COST_LEDGER_URI:-}" ]; then
+  case " $* " in
+    *" --dry-run "*) ;;
+    *) python3 "$HERE/../cost.py" report --uri "$COST_LEDGER_URI" --json --publish "$COST_PUBLISH_URI" >/dev/null \
+         || { echo "billed_sync: could not publish the cost summary to $COST_PUBLISH_URI" >&2; rc=1; } ;;
+  esac
+fi
+exit $rc

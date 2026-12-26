@@ -896,7 +896,7 @@ const oraIsBig = x => ORA_BIG_TAGS.has(x.tag);
 const DEFAULT_ORCH = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_orchestrator.json';
 const params = new URLSearchParams(location.search);
 // The cost ledger's summary, beside the status feeds (cluster/cost.py report --publish).
-const COST_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'cost_summary.json');
+const COST_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_cost.json');
 // What AWS and Google billed, daily totals (cluster/cost.py sync, docs/BILLED_COST.md).
 const BILLED_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_billed.json');
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
@@ -1373,7 +1373,7 @@ function historyToNow(d) {
 // published a summary with billed figures (cluster/cost.py report --publish,
 // docs/COST_LEDGER.md) -- the gap between bill and model ON THE SAME DAYS.
 // Billed figures are never invented here; no summary = no gap shown.
-let costLedger = null;  // cost_summary.json, fetched in pollFull
+let costLedger = null;  // status_cost.json, fetched in pollFull
 let billedData = null;  // status_billed.json, fetched in pollFull
 let billedNow = null;   // billedSummary(billedData), for the provider cards
 function setBilledData(doc) { billedData = doc || null; billedNow = billedSummary(billedData); }
@@ -1385,7 +1385,7 @@ function feedHourlyUsd(d) {
   return 0;
 }
 function costSummary(named, ledger, liveCount, activeNodes) {
-  // named: [[key, label, feedOrNull, live], ...]; ledger: parsed cost_summary.json or null.
+  // named: [[key, label, feedOrNull, live], ...]; ledger: parsed status_cost.json or null.
   const rows = named.filter(([, , d]) => d).map(([key, label, d, live]) => ({
     key, label,
     cum: d.cum_usd != null ? d.cum_usd : (d.est_usd || 0),
