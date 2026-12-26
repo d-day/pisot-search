@@ -7,6 +7,8 @@ warnings in cluster/gcp_budget_guard.py. Nothing touches the network: senders
 are replaced with recorders and time is simulated.
   python3 -m unittest cluster.node.test_notices -v
 """
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -186,7 +188,8 @@ class TestCatalog(unittest.TestCase):
         import inspect
         import re
         found = 0
-        for rel in ('cluster/node/run.sh', 'cluster/node/update.sh'):
+        for rel in ('cluster/node/run.sh', 'cluster/node/update.sh', 'cluster/ops/lib.sh', 'cluster/ops/deploy.sh',
+                    'cluster/ops/update.sh', 'cluster/ops/release.sh', 'cluster/ops/test.sh'):
             with open(os.path.join(ROOT, rel)) as f:
                 text = f.read().replace('\\\n', ' ')
             for kind, rest in re.findall(r'(?m)^[ \t]*notify ([a-z_]+)(.*)$', text):
@@ -196,7 +199,7 @@ class TestCatalog(unittest.TestCase):
                     params = set(inspect.signature(pisot_ntfy.KINDS[kind]).parameters)
                     for key in re.findall(r'(?:^|\s)([a-z_]+)=', rest):
                         self.assertIn(key, params | {'data'})
-        self.assertGreaterEqual(found, 7)
+        self.assertGreaterEqual(found, 7 + 7)       # run.sh and update.sh, then the ops scripts
 
     def test_docs_show_every_example(self):
         with open(os.path.join(ROOT, 'docs', 'NOTIFICATIONS.md'), encoding='utf-8') as f:
@@ -204,6 +207,140 @@ class TestCatalog(unittest.TestCase):
         for label, n in pisot_ntfy.EXAMPLES:
             with self.subTest(label):
                 self.assertIn(pisot_ntfy.render(n), docs)
+
+
+class TestChangesFromOutside(unittest.TestCase):
+    """Notices for changes made to a node by the ops scripts, the orchestrator and job.py."""
+
+    def test_node_action_says_what_happened_and_who_asked(self):
+        n = pisot_ntfy.node_action('delete', 'teardown.sh')
+        self.assertEqual((n.text, n.priority), ('node deleted', 'high'))
+        self.assertIn('teardown.sh asked for it', n.body)
+        n = pisot_ntfy.node_action('restart', 'release.sh', 'the hold was lifted')
+        self.assertEqual(n.body.splitlines()[-1], 'the hold was lifted')
+        for action in pisot_ntfy.NODE_ACTIONS:
+            self.assertIn('asked for it', pisot_ntfy.node_action(action, 'orchestrator').body)
+
+    def test_unknown_actions_are_refused_by_the_cli(self):
+        with mock.patch.object(pisot_ntfy, 'send_notice') as send:
+            self.assertEqual(pisot_ntfy.main(['node_action', 'action=explode', 'by=x']), 2)
+            self.assertEqual(pisot_ntfy.main(['job_action', 'action=explode', 'job=a']), 2)
+            send.assert_not_called()
+
+    def test_cli_sends_a_node_action_from_the_ops_scripts_arguments(self):
+        sent = []
+        with mock.patch.object(pisot_ntfy, 'send_notice', sent.append):
+            self.assertEqual(pisot_ntfy.main(['node_action', 'action=restart', 'by=update.sh',
+                                              'detail=update to the latest code']), 0)
+        [n] = sent
+        self.assertEqual(n.text, 'node service restarting')
+        self.assertIn('update to the latest code', n.body)
+
+    def test_topic_from_cluster_files(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        self.assertEqual(pisot_ntfy.topic_from_files(d), '')
+        self.assertEqual(pisot_ntfy.topic_from_files(os.path.join(d, 'none')), '')
+        with open(os.path.join(d, 'a.env'), 'w') as f:
+            f.write('PROVIDER=aws\n# PISOT_NTFY_TOPIC=commented-out\n')
+        with open(os.path.join(d, 'b.env'), 'w') as f:
+            f.write('PROVIDER=gcp\nPISOT_NTFY_TOPIC=secret-topic   # the phone\n')
+        self.assertEqual(pisot_ntfy.topic_from_files(d), 'secret-topic')
+        with open(os.path.join(d, 'a.env'), 'a') as f:
+            f.write('export PISOT_NTFY_TOPIC="first-topic"\n')
+        self.assertEqual(pisot_ntfy.topic_from_files(d), 'first-topic')
+
+    def _cli(self):
+        for sub in ('ops', 'node'):
+            p = os.path.join(ROOT, 'cluster', sub)
+            if p not in sys.path:
+                sys.path.insert(0, p)
+        import job
+        return job
+
+    def test_job_tell_titles_the_notice_jobs_and_uses_the_topic(self):
+        job = self._cli()
+        sent = []
+        env = {k: v for k, v in os.environ.items() if k not in ('PISOT_NTFY_TOPIC', 'NTFY_TOPIC', 'OPS_NOTIFY')}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.dict(os.environ, {'PISOT_NTFY_TOPIC': 'my-topic'}), \
+                mock.patch.object(pisot_ntfy, 'send', lambda *a, **k: sent.append((a, k)) or True):
+            job.tell('start', 'bench-1', 'test job, t=9', by='drew')
+        [(args, kw)] = sent
+        self.assertEqual(args[0], 'job started')
+        self.assertIn('drew asked for it', args[1])
+        self.assertEqual(pisot_ntfy.node_name(kw['env']), 'jobs')
+        self.assertEqual(pisot_ntfy.topic(kw['env']), 'my-topic')
+
+    def test_job_tell_falls_back_to_the_cluster_files_and_obeys_the_off_switch(self):
+        job = self._cli()
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        with open(os.path.join(d, 'x.env'), 'w') as f:
+            f.write('PISOT_NTFY_TOPIC=from-file\n')
+        sent = []
+        env = {k: v for k, v in os.environ.items() if k not in ('PISOT_NTFY_TOPIC', 'NTFY_TOPIC', 'OPS_NOTIFY')}
+        fake = lambda *a, **k: sent.append(pisot_ntfy.topic(k['env'])) or True    # noqa: E731
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(pisot_ntfy, 'send', fake), \
+                mock.patch.object(job.wake.W, 'clusters_dir', lambda: d):
+            job.tell('stop', 'bench-1')
+            with mock.patch.dict(os.environ, {'OPS_NOTIFY': '0'}):
+                job.tell('stop', 'bench-1')
+        self.assertEqual(sent, ['from-file'])           # the second call was switched off
+
+    def test_a_job_stop_is_announced_once_and_a_stopped_job_stays_quiet(self):
+        job = self._cli()
+
+        class Store:
+            def __init__(self, state):
+                self.spec = {'id': 'a', 'state': state, 'proof': False, 't_min': 9, 't_max': 9, 'watch': None}
+
+            def get(self, jid):
+                return dict(self.spec)
+
+            def change(self, jid, edit):
+                self.spec = edit(self.spec) or self.spec
+                return dict(self.spec)
+        told = []
+        with mock.patch.object(job, 'tell', lambda *a, **k: told.append(a)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            job.stop(Store('on'), SimpleNamespace(id='a'))
+            job.stop(Store('stopped'), SimpleNamespace(id='a'))
+        self.assertEqual(told, [('stop', 'a', 'test job, t=9')])
+
+    def test_main_announces_a_start_but_not_a_dry_run(self):
+        job = self._cli()
+
+        class Store:
+            def __init__(self):
+                self.spec = job.J.check({'id': 'a', 't_min': 9, 't_max': 9, 'created_ts': 1, 'started_ts': 1,
+                                         'state': 'stopped', 'about': {}, 'by': 'drew'})
+
+            def get(self, jid):
+                return dict(self.spec)
+
+            def change(self, jid, edit):
+                self.spec = edit(self.spec) or self.spec
+                return dict(self.spec)
+
+            def nodes(self):
+                return {}
+        told = []
+        for extra, expected in (([], 1), (['--dry-run'], 0)):
+            with mock.patch.object(job, 'tell', lambda *a, **k: told.append((a, k))), \
+                    mock.patch.object(job, 'jobs_uri', lambda arg: 's3://b/queue/jobs'), \
+                    mock.patch.object(job.J, 'JobStore', lambda *a, **k: Store()), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                told.clear()
+                self.assertEqual(job.main(['start', 'a', '--by', 'drew', *extra]), 0)
+            self.assertEqual(len(told), expected, extra)
+        with mock.patch.object(job, 'tell', lambda *a, **k: told.append((a, k))), \
+                mock.patch.object(job, 'jobs_uri', lambda arg: 's3://b/queue/jobs'), \
+                mock.patch.object(job.J, 'JobStore', lambda *a, **k: Store()), \
+                contextlib.redirect_stdout(io.StringIO()):
+            told.clear()
+            job.main(['start', 'a', '--by', 'drew'])
+        self.assertEqual(told, [(('start', 'a', 'test job, t=9'), {'by': 'drew'})])
 
 
 class Clock:

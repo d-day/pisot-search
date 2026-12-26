@@ -547,7 +547,7 @@ class Watchdog:
                 self.notify(f'Orchestrator: budget cap ({name})', f'{name} stays off: {why}', key=('budget', name))
             return row
         log(f'{name}: stopped, not parked, work left: starting it')
-        rc, _ = ops(name, 'node_start', dry_run=self.dry_run, timeout=300)
+        rc, _ = ops(name, 'OPS_ACTION_BY=orchestrator node_start', dry_run=self.dry_run, timeout=300)
         if rc == 0:
             row['state'] = 'pending'
             row['note'] = 'started by the watchdog' + (' (dry run)' if self.dry_run else '')

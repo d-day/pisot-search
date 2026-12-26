@@ -66,6 +66,14 @@ This lists each message and what triggers it.
 | Code updated | `code updated` | default | `update.sh` |
 | Update held back | `update held` | default | `update.sh`, once per held commit |
 | Update build failed | `update failed` | high | `update.sh` |
+| Node started from outside | `node starting` | default | `cluster/ops/lib.sh` (`start.sh`, `test.sh`, `teardown.sh`, the orchestrator) |
+| Node stopped from outside | `node stopping` | default | `cluster/ops/lib.sh` (`stop.sh`, `test.sh`) |
+| Node created | `node created` | default | `deploy.sh` |
+| Node deleted | `node deleted` | high | `cluster/ops/lib.sh` (`teardown.sh`) |
+| Node service restarted | `node service restarting` | default | `update.sh`, `release.sh`, `test.sh` |
+| Job started or restarted | `job started` | default | `job.py start` |
+| Job stopped | `job stopped` | default | `job.py stop` |
+| Job released | `job released` | default | `job.py release` |
 
 **Shard imbalance:** the S3 queue has no fixed shards, so no node falls behind on its own share.\
 The imbalance left is at the end of a job: one node is out of work while others still hold cells.\
@@ -108,6 +116,25 @@ sudo poweroff powers off now
 
 A node without `PISOT_BUDGET_USD` has no budget guard.\
 With `stay_up` it stays up until someone powers it off.
+
+## Changes made from outside the node
+
+Everything above is sent by the node itself.\
+A node that is off, or being deleted, cannot send anything, and a node that is told to start or stop does not always announce it.\
+So the tools that change a node send a notice of their own, right after the change succeeded.
+
+- **Where:** `notify` in `cluster/ops/lib.sh` wraps the three cloud actions (`node_start`, `node_stop_cloud`, `node_terminate`), so every script and the orchestrator is covered at once.\
+  `deploy.sh`, `update.sh`, `release.sh` and `test.sh` add their own for creating a machine and restarting a service.\
+  `job.py` sends one when it starts, stops or releases a job.
+- **Who:** the notice says which script asked (`start.sh`, `stop.sh`, ...) or `orchestrator` when the watchdog restarted a stopped node (`OPS_ACTION_BY`).
+- **Title:** the node name.\
+  `job.py` has no node, so its title is `jobs`.
+- **Topic:** `PISOT_NTFY_TOPIC` in the cluster file (`cluster/ops/clusters/<name>.env`).\
+  `job.py` takes it from its environment, else from the first cluster file that sets one.\
+  With no topic nothing is sent.
+- **Not sent:** on `--dry-run`, when the action fails, and when the script has nothing to do (a node that is already running is not "started" again).
+- **Off switch:** `OPS_NOTIFY=0`, for the ops scripts, the orchestrator and `job.py` alike.
+- **A failed send never fails the action.**
 
 ## Fleet, spot, shutdown, updates and disk
 
@@ -440,6 +467,57 @@ UPDATE FAILED
 a09135f failed to build
 14c0979 still running (rolled back)
 /tmp/pisot-build.log has the details
+
+--- node started from outside
+aws-east2   [default]
+▶️
+NODE STARTING
+the machine is being powered on
+start.sh asked for it
+
+--- node stopped from outside
+aws-east2   [default]
+⏹️
+NODE STOPPING
+the machine is being powered off
+stop.sh asked for it
+
+--- node created
+aws-east2   [default]
+📦
+NODE CREATED
+a new machine was launched
+deploy.sh asked for it
+
+--- node deleted
+aws-east2   [high]
+🗑️
+NODE DELETED
+the machine and its disk are gone
+teardown.sh asked for it
+
+--- node service restarted
+aws-east2   [default]
+🔁
+NODE SERVICE RESTARTING
+the machine stays on
+release.sh asked for it
+the hold was lifted
+
+--- job started
+aws-east2   [default]
+📋
+JOB STARTED
+bench-1 job
+test job, t=9
+job.py asked for it
+
+--- job stopped
+aws-east2   [default]
+⏹️
+JOB STOPPED
+bench-1 job
+job.py asked for it
 ```
 
 ## Review: where notices were dropped

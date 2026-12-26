@@ -10,6 +10,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import wake  # noqa: E402
 
+# These tests run job.main: it must never send a real phone notice from a laptop that has cluster files.
+os.environ['OPS_NOTIFY'] = '0'
+
 JOB = {'id': 'cut-1', 'nodes': [], 'shared': True, 'state': 'on'}
 GOOD_REPORT = {'idle_poweroff': True, 'grace_min': 30}
 
