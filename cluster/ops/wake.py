@@ -275,6 +275,17 @@ def _list_clusters(ops):
         return []
 
 
+SILENT_SEC = 900    # the job list's own "has reported lately" limit (job.py FRESH_SEC)
+
+
+def _report_age(rep, now):
+    """Seconds since the node last reported to the job list, or None if it never did."""
+    try:
+        return max(0, int(now - float(rep['ts'])))
+    except (TypeError, KeyError, ValueError):
+        return None
+
+
 def _fleet_one(name, reports, ops, read):
     """Read-only live snapshot of one configured cluster (including local and non-WAKE=auto nodes)."""
     rc, text = ops(name, 'printf "%s\\n" "$PROVIDER" "${WAKE:-}" "${PISOT_NODE_NAME:-$CLUSTER}" '
@@ -311,6 +322,7 @@ def _fleet_one(name, reports, ops, read):
         'job': (rep or {}).get('job'),
         'disk_free_gb': (rep or {}).get('disk_free_gb'),
         'disk_total_gb': (rep or {}).get('disk_total_gb'),
+        'report_age_sec': _report_age(rep, time.time()),
     }
 
 
@@ -372,6 +384,7 @@ def orchestrator_fleet(status_uri, reports=None, read=W.s3_read, fleet_path=W.FL
             'wake': '-', 'orchestrator_mode': n.get('mode'), 'job': rep.get('job'),
             'disk_free_gb': rep.get('disk_free_gb'), 'disk_total_gb': rep.get('disk_total_gb'),
             'hold': n.get('hold'), 'source': 'orchestrator', 'feed_age_sec': age,
+            'report_age_sec': _report_age(rep, now if now is not None else time.time()),
         })
     return sorted(rows, key=lambda r: (r['hourly_usd'], r['cluster']))
 
@@ -393,6 +406,13 @@ def format_fleet(rows):
             f"{r['node']:<16} {r['provider']:<6} {r['state']:<9} {cores:<6} {rate:<6} "
             f"{rem:<14} {disk:<11} {r['wake']:<6} {r['job'] or '-'}"
         )
+    # The cloud calling a node running proves only that the machine is on. A node that takes jobs reports
+    # to the job list every few minutes, so a long silence means the guest is off or its agent is stuck.
+    for r in rows:
+        age = r.get('report_age_sec')
+        if r['state'] == 'running' and r['provider'] != 'local' and age is not None and age > SILENT_SEC:
+            out.append(f"  {r['node']}: the cloud says running, but it has not reported to the job list for "
+                       f"{age / 3600:.1f} h (its guest may be off or its job agent stuck); check before queueing work for it")
     if any(r.get('source') == 'orchestrator' for r in rows):
         out.append(f"state is from the orchestrator's feed, {rows[0].get('feed_age_sec', '?')} s old; "
                    'cores and $/hr are from docs/fleet.json; budgets and the PC node are not in it.')

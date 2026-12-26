@@ -15,6 +15,9 @@ do_start() {
   # It runs beside the cloud start, not before it, and is always waited for (finish_unpark) before
   # this script reports anything. unpark_node never fails (see lib.sh), so there is no error to lose.
   # The START_PUSH=1 curl stream never outlives this script either.
+  # An Oracle guest that powered itself off is still RUNNING to Oracle, so node_start must STOP it before it
+  # can START it. Its proof is the parked marker, which unpark_node removes, so ask first (lib.sh guest_parked_off).
+  GUEST_OFF=0; [ "$st" = stopped ] && [ "$PROVIDER" = oci ] && guest_parked_off && GUEST_OFF=1
   UNPARK_PID=""; trap 'push_listen_stop; finish_unpark' EXIT
   [ "$st" = none ] || { unpark_node & UNPARK_PID=$!; }
   case "$st" in

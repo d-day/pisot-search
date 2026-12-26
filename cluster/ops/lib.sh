@@ -252,7 +252,39 @@ cache_node_ip() {
   return 0
 }
 
+# Oracle keeps an instance RUNNING (and bills it) after its guest powers itself off; AWS and Google move
+# it to stopped. A node that powers itself off writes a parked marker with by="node" (run.sh park_self) as
+# its last act, so "that marker, and no status-feed update since" means the guest is off. Anything unreadable
+# counts as not off, so a working node is never reported stopped. PISOT_GUEST_OFF_SEC (120) lets the
+# shutdown finish before the answer changes.
+guest_parked_off() {
+  local u f m; u="$(parked_uri 2>/dev/null)" || return 1; f="${PISOT_STATUS_S3_URI:-}"
+  m="$(aws s3 cp "$u" - --only-show-errors 2>/dev/null)" || return 1
+  [ -n "$m" ] || return 1
+  aws s3 cp "$f" - --only-show-errors 2>/dev/null | MARKER="$m" OFF_SEC="${PISOT_GUEST_OFF_SEC:-120}" python3 -c '
+import gzip, json, os, sys, time
+try:
+    m = json.loads(os.environ["MARKER"])
+    raw = sys.stdin.buffer.read()
+    raw = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
+    parked, fed = int(m["parked_ts"]), int(json.loads(raw).get("updated_ts") or 0)
+    off = m.get("by") == "node" and time.time() - parked > float(os.environ["OFF_SEC"]) and fed <= parked + 30
+except Exception:
+    off = False
+sys.exit(0 if off else 1)'
+}
+# Waits for Oracle to report STOPPED (after a STOP), up to $1 seconds.
+oci_wait_stopped() {
+  local i
+  for ((i = 0; i < ${1:-180}; i += 3)); do
+    [ "$(oci_cli compute instance get --instance-id "$(oci_id)" --query 'data."lifecycle-state"' --raw-output 2>/dev/null)" = STOPPED ] && return 0
+    sleep 3
+  done
+  return 1
+}
+
 # none | pending | running | stopping | stopped | terminated | (gcp: PROVISIONING STAGING SUSPENDING ...)
+# (oci: stopped also covers a RUNNING instance whose guest powered itself off; see guest_parked_off)
 node_state() {
   local id st
   case "$PROVIDER" in
@@ -280,7 +312,9 @@ node_state() {
                  --query 'data[?"lifecycle-state"!=`TERMINATED` && "lifecycle-state"!=`TERMINATING`]."lifecycle-state" | [0]' --raw-output 2>/dev/null)" || st=""
          fi
          [ "$st" = null ] && st=""
-         case "$st" in "") echo none ;; RUNNING) echo running ;; STOPPED) echo stopped ;;
+         case "$st" in "") echo none ;;
+                       RUNNING) if guest_parked_off; then echo stopped; else echo running; fi ;;
+                       STOPPED) echo stopped ;;
                        PROVISIONING|STARTING) echo pending ;; STOPPING) echo stopping ;;
                        TERMINATING|TERMINATED) echo terminated ;; *) echo "$st" ;; esac ;;
     gcp) st="$(gcloud compute instances describe "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" \
@@ -314,7 +348,15 @@ node_start() {
          done
          echo "$out" >&2; return 1 ;;
     gcp) run gcloud compute instances start "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet ;;
-    oci) cache_node_id; run oci_cli compute instance action --instance-id "$(oci_id)" --action START >/dev/null ;;
+    oci) cache_node_id
+         # A guest that powered itself off is still RUNNING to Oracle, which refuses START for it: STOP it
+         # first (nothing is lost, the guest is already off), then start it.
+         # (GUEST_OFF=1 is start.sh's answer, taken before it removed the parked marker.)
+         if [ "${GUEST_OFF:-0}" = 1 ] || guest_parked_off; then
+           run oci_cli compute instance action --instance-id "$(oci_id)" --action STOP >/dev/null
+           if [ "$DRY_RUN" != 1 ]; then oci_wait_stopped 180 || { echo "$CLUSTER: Oracle did not report STOPPED within 180 s" >&2; return 1; }; fi
+         fi
+         run oci_cli compute instance action --instance-id "$(oci_id)" --action START >/dev/null ;;
     local) run systemctl --user start --no-block pisot-node ;;
   esac
 }
@@ -324,7 +366,8 @@ node_stop_cloud() {
   case "$PROVIDER" in
     aws) cache_node_id; run aws_cli ec2 stop-instances --instance-ids "$(aws_id)" >/dev/null ;;
     gcp) run gcloud compute instances stop "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet ;;
-    oci) cache_node_id; run oci_cli compute instance action --instance-id "$(oci_id)" --action SOFTSTOP >/dev/null ;;  # ACPI: graceful
+    oci) cache_node_id; local act=SOFTSTOP; guest_parked_off && act=STOP   # ACPI (graceful) unless the guest is already off
+         run oci_cli compute instance action --instance-id "$(oci_id)" --action "$act" >/dev/null ;;
     local) run systemctl --user stop pisot-node ;;   # no machine to power off; the service is the node
   esac
 }
