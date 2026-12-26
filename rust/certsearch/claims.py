@@ -732,13 +732,16 @@ def inspect(folder, results, windows, t, retry=None):
     if errs:
         problems.append('%d result files record an error (err), e.g. %s: refused, as the brief asks (fail closed)' % (len(errs), ', '.join(errs[:3])))
     unsure = []         # a root file whose range holds an A_1 that is an error survivor, or is in neither list: undecided, stays alive
+    won = {(r['case'], int(r['L']), int(r['mask']), tuple(r['cls']), int(r['A1'])) for r in results if r['_kind'] == 'fb' and r.get('won') is not None}
     for r in results:
         if r['_kind'] != 'root' or r.get('err'):
             continue
         surv = r.get('survivors') if isinstance(r.get('survivors'), dict) else {}
         listed = {int(a) for a in r.get('excluded') or []} | {int(a) for a in surv}
-        if any(isinstance(w, dict) and str(w.get('status', '')).startswith('error') for w in surv.values()) or \
-                any(a not in listed for a in range(int(r['lo']), int(r['hi']) + 1)):
+        open_ = {int(a) for a, w in surv.items() if isinstance(w, dict) and str(w.get('status', '')).startswith('error')} | \
+            {a for a in range(int(r['lo']), int(r['hi']) + 1) if a not in listed}
+        # an A_1 that a retry file of the same class excluded (with a certificate) is decided
+        if any((r['case'], int(r['L']), int(r['mask']), tuple(r['cls']), a) not in won for a in open_):
             unsure.append(r['_name'])
     if unsure:
         incomplete.append('UNDECIDED A_1 t=%d: %d root files have an A_1 that is an error survivor or is in neither the excluded nor the survivors '

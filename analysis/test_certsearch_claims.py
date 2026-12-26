@@ -1204,6 +1204,16 @@ class UndecidedRootValues(Fixture):
         self.assertEqual(rc, 4, text)
         self.assertIn('UNDECIDED A_1 t=15', text)
 
+    def test_an_error_survivor_that_a_retry_excluded_with_a_certificate_is_decided(self):
+        top = self.patched(lambda r: r['survivors'].update({'12': {'A1': [12, 12], 'status': "error RuntimeError('singular matrix')"}}) or r['excluded'].remove(12))
+        c = self.classes[0]
+        stem = 'fb_t15_A0_L2_m0_c%d%d_12' % c
+        folder = os.path.join(top, 'sweep', 'cells', '001-t15-A0-L2-root-m0', 'root')
+        put(os.path.join(folder, stem + '.jsonl'), leaf(T, CASE, L, MASK, c, 12, 12))
+        put(os.path.join(folder, stem + '.res.json'), dict(case=CASE, L=L, mask=MASK, cls=list(c), A1=12, won=['c5'], sec=0.1, log=[[['c5'], 'excluded', 5]]))
+        rc, text = self.go(sources=[top])
+        self.assertNotIn('UNDECIDED A_1', text)
+
     def test_an_ordinary_feasible_survivor_is_not_undecided(self):
         top = self.patched(lambda r: (r['excluded'].remove(12), r['survivors'].update({'12': {'status': 'feasible'}})))
         rc, text = self.go(sources=[top])

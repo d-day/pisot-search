@@ -672,6 +672,7 @@ What it does, step by step (each prints `CLAIMS step NAME: ...`):
 - `inspect`: a result file with an `err` stops the run, and so does a result file whose certificate file is missing.\
   Every mask of the windows must have results of every admissible class for every A_1; if not, it is `NOT FINISHED`.\
   A root result with an error survivor (status `error ...`), or an A_1 in neither its `excluded` nor its `survivors` list, is `UNDECIDED A_1`, also INCOMPLETE: the engines can write such a file with `err` null.\
+  A retry file of the same class that excluded that A_1 (`won`) decides it; a survivor with the status `undecided` is not looked at (it stays alive anyway).\
   A root or retry result file that excludes an A_1 no window holds alive is `RESULTS WITHOUT A CLAIM`: no claim can cover that A_1.\
   That makes the run INCOMPLETE; `--allow-unclaimed` turns it into a note.\
   A retry file with an attempt that ended in an error is `RETRY ERROR`, also INCOMPLETE, because the sweep counts such a job as undecided.\
