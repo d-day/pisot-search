@@ -7,6 +7,8 @@ Keep this file current: add new mathematical claims, and record each review's ou
 This is a list of the mathematical claims in this repository that have not been independently reviewed.\
 Each entry gives the claim, where it is used, what to read and how to run its checker.
 
+For the complete audit of active cuts, proposed cuts, dead ends and certified coverage, see [CUTS_AUDIT.md](CUTS_AUDIT.md).
+
 The mathematics is number theory: integer polynomials, their roots, energy bounds and exact rational arithmetic.\
 There is no cryptography.\
 See [AGENTS.md](../AGENTS.md) for vocabulary that sounds like security jargon but is not.
@@ -238,17 +240,62 @@ This is the main check that rules out candidates the search could not discard qu
 
 ![Where the root-bound caps sit on the exclusion map (ringed: the 15 squares they added)](images/exclusions/root-caps.png)
 
+### 14. Base derivative chain and v0.2/v0.3 exact prunes — commits `72b0c07`, `6cda40a`, `c0ec25f`
+
+- **Claim:** the derivative-chain enumeration, exact `__int128` `y`/`w`/`u` bounds, Schur–Hermite and Schur `[0, 4]` discriminant caps, `F0`-coupled `Q(0)`/`Q(4)` integer floors, and v0.6.2 lifted pre-loop bounds never drop a valid `Q`.
+- **Used:** every mode in `muse-resume/pipeline/enum_q.c` (`rec()`, `mode_whole_lb()`, `cur_q0_floor`, `cur_q4_floor`).
+- **Open:** root finding and sign checks in `rec()` use double precision with fixed guards (`rr[i]-rr[i-1] < 1e-8`, `rr[n-1] >= 4 - 1e-10`, leaf `|hv[i]+c| <= 1e-13`, `ceil(high*L - 1e-7)`), which are not proved.
+- **Status:** not reviewed (added 2026-12-26 during the comprehensive cuts audit).
+
+### 15. Leaf factored AM–GM test — PR [#1](https://github.com/d-day/pisot-search/pull/1), commit `743bec8`
+
+- **Claim:** splitting cyclotomic factors `h_m` of degree ≤ 3 (`m ∈ {3,4,5,6,7,8,9,10,12,14,18}`) at the leaf gives a valid lower bound below or equal to the exact factored AM–GM bound.
+- **Used:** `lf_reject` in `muse-resume/pipeline/enum_q.c`, on by default (`ENUM_Q_LEAF_FACTORED=0` disables).
+- **Note:** its discriminant input was fixed to use the certified bound of item 12 in PR #173; divisibility is exact `__int128`, `Q'(y_w)` is evaluated in `long double`.
+- **Check:** `python3 analysis/test_v04_bounds.py` (test 5).
+- **Status:** not reviewed (added 2026-12-26).
+
+### 16. Mod-2 parity rule for Case B, δ = 0 — commits `e480efc`, `743bec8`
+
+- **Claim:** in Case B with even degree (`δ = 0`), `2 | Q(0)` and `2 | Q(4)`, so standalone `B0` may enforce `Q(0), Q(4) ≥ 2` and skip odd `E_t` and `EW_t`.
+- **Used:** `par_B0` in `muse-resume/pipeline/enum_q.c` and the mod-2 filter in `muse-resume/pipeline/q_search.py`.
+- **Read:** `muse-resume/handoff_verify2/caps/REPORT.md` §4 (proves `2 | Q(0)` and `2 | Q(4)`).
+- **Status:** proved in `handoff_verify2/caps/REPORT.md` §4; code implementation not independently reviewed (added 2026-12-26).
+
+### 17. Shared `A1B0` tree rule — `MODE_A1B0` in `enum_q.c` and `q_search.py`
+
+- **Claim:** running `A1` in `MODE_A1B0` (pruning only when both `A1` and `B0` bounds fail, and taking `q_floor = min(A1_floor, 2)`) produces a superset of every valid `Q` for both `A1` and `B0`, so `B0` may filter `A1`'s cache instead of searching its own tree.
+- **Used:** `MODE_A1B0` in `muse-resume/pipeline/enum_q.c` and `_enum_q_mode` / `qcache` in `muse-resume/pipeline/q_search.py`.
+- **Status:** not reviewed (added 2026-12-26).
+
+### 18. Stage-2 Python AM–GM prefilter and factored filter — commit `e480efc`
+
+- **Claim:** `prefilter_rejects` (exact Bareiss discriminant + exact `Fraction` in the `1e-9` margin zone) and `amgm_filter` (exact SymPy ZZ factorization + `Z[ω]` Φ₃ integrality `2/gcd(a,b)` + `B1` parity `2/res`) reject only `Q` that cannot come from a Pisot unit.
+- **Used:** every emitted `Q` in `muse-resume/pipeline/q_search.py`.
+- **Status:** not reviewed (added 2026-12-26).
+
+### 19. LLL survivor certifier and C branch-and-bound loop — commit `e480efc`, PRs [#148](https://github.com/d-day/pisot-search/pull/148), [#150](https://github.com/d-day/pisot-search/pull/150), [#156](https://github.com/d-day/pisot-search/pull/156)
+
+- **Claim:** the LLL-reduced interval branch-and-bound search in `pisot_solver.py` (and its opt-in C loop `bb_walk.c`) returns `EMPTY` only when no Pisot polynomial lies in the survivor's residue simplex.
+- **Used:** fallback survivor certifier in `muse-resume/pipeline/pisot_solver.py` (`method='lll'`); `bb_engine='c'` is opt-in for test runs only.
+- **Read:** [reviews/V1_verifier_c_loop.md](reviews/V1_verifier_c_loop.md) (Opus 5.5 review of PR #148/#150 and the running-sum drift fix in PR #156).
+- **Open:** `V1` reviewed `bb_walk.c`, `first_hit`, and the drift-free sums fix, and explicitly left the outer LLL table construction, `ranges` widening, and `rem_max` unchecked.
+- **Status:** C loop and drift-free sums reviewed by Opus 5.5 ([reviews/V1_verifier_c_loop.md](reviews/V1_verifier_c_loop.md)); outer LLL setup not reviewed (added 2026-12-26).
+
 ## B. Proposed, not used yet
 
 Review before any of these is switched on for proof nodes.
 
 | Item | What to review | Read |
 |---|---|---|
-| **ASTRA integer walk** — [#71](https://github.com/d-day/pisot-search/pull/71), archive in [#67](https://github.com/d-day/pisot-search/pull/67) | The premises (Foundations.md, Methods.md, kernel.md in `ASTRA-batch1.zip`), the corrected `independent.py`, and the +1 budget margin | `docs/ASTRA_WALK.md` on the #71 branch |
-| **Cube-pair cut** — [#43](https://github.com/d-day/pisot-search/pull/43) | The cut itself, and how to make it exact (it is floating point with a −1e-5 margin) | `analysis/cube-pair/astra/ASTRA-central.md` |
-| **TP_FAST** — [#42](https://github.com/d-day/pisot-search/pull/42) | The claim that the looser double-precision rounding keeps the tail-penalty bound valid | The PR description and the comment in its `enum_q.c` diff |
-| **Trace −3 piggyback** — [#60](https://github.com/d-day/pisot-search/pull/60) | The claim that the trace −3 search space is a subset of trace −2's at each cell | `docs/TRACE3_PIGGYBACK.md` |
-| **Claude pruning proofs** — [#14](https://github.com/d-day/pisot-search/pull/14) | The draft proofs, including the non-unit sign choice | [docs/CLAUDE_PRUNING_PROPOSALS.md](CLAUDE_PRUNING_PROPOSALS.md) |
+| **Root-coordinate certificates & Rust tools** — [#184](https://github.com/d-day/pisot-search/pull/184), [#189](https://github.com/d-day/pisot-search/pull/189), [#212](https://github.com/d-day/pisot-search/pull/212), [#247](https://github.com/d-day/pisot-search/pull/247), draft [#258](https://github.com/d-day/pisot-search/pull/258), issue [#215](https://github.com/d-day/pisot-search/issues/215) | Independent non-Anthropic review of `DERIVATION2.md` (Theorems 1–4, §10 coverage, §15 gaps) and `certify2.py` / `rust/certcheck`; `hard-opus` reviewed PR #184 ("sound as far as checked", same vendor) | `analysis/root_coordinate_cuts/DERIVATION2.md`, `rust/certcheck/README.md`, `docs/T14_T15_MULTINODE_PLAN.md` |
+| **ASTRA integer walk & adaptive energy screen** — closed [#71](https://github.com/d-day/pisot-search/pull/71), closed [#67](https://github.com/d-day/pisot-search/pull/67) (release `archive-astra-bundles-2026-12-21`), issue [#297](https://github.com/d-day/pisot-search/issues/297) | The premises (`Foundations.md`, `Methods.md`, `kernel.md` in `ASTRA-batch1.zip`), the corrected `independent.py`, the +1 budget margin, and extending arithmetic past `L^(2t-1) ≤ 2^72` for `t ≥ 14` | `docs/ASTRA_WALK.md` on `feat/astra-walk-optin`; issue `#297` |
+| **Cube-pair cut** — [#43](https://github.com/d-day/pisot-search/pull/43), [#107](https://github.com/d-day/pisot-search/pull/107) | The cut itself (`ENUM_Q_CUBE_PAIR`, off by default), whole-cell parity at `t = 13`, and how to certify or make exact its `-1e-5` floating-point margin | `analysis/cube-pair/README.md`, `analysis/cube-pair/astra/ASTRA-central.md` |
+| **TP_FAST** — [#42](https://github.com/d-day/pisot-search/pull/42) | The claim that the looser double-precision rounding keeps the tail-penalty bound valid (`ENUM_Q_TP_FAST=1`, off by default; proposed to kill in `#345`) | PR #42 description and `tp_pen` in `enum_q.c` |
+| **Extended Case-A walk** — closed [#171](https://github.com/d-day/pisot-search/pull/171) | Conjectured soundness of continuing ASTRA's walk past `d/2` in Case A (verifier only; proposed to kill in `#345` since `A.9` settles leftovers) | `analysis/survivor_stats/FABLE_ANALYSIS.md` §4.1; branch `analysis/case-a-extended-walk` |
+| **Trace −3 piggyback** — closed [#60](https://github.com/d-day/pisot-search/pull/60), issue [#296](https://github.com/d-day/pisot-search/issues/296) | The claim that the trace −3 search space is a subset of trace −2's at each cell (caveats for `k = 2`-specific B1 cuts and caps; proposed to kill in `#345`) | Issue `#296`; branch `hanna/trace3-piggyback-doc` |
+| **Non-unit branch (`\|c_0\| ≥ 2`)** — issue [#295](https://github.com/d-day/pisot-search/issues/295) | Unverified `c_1` windows, `c_0 ≤ -10` kill, and even-`d` `Q_T` root location; needs a new one-root-below-0 enumerator | `muse-resume/handoff_verify2/nonunit/REPORT.md`, `docs/CLAUDE_PRUNING_PROPOSALS.md` §1–2 |
+| **Claude pruning proposals** — [#14](https://github.com/d-day/pisot-search/pull/14) | Draft proofs, including the non-unit pair sign/mass identity and dead-end record | [docs/CLAUDE_PRUNING_PROPOSALS.md](CLAUDE_PRUNING_PROPOSALS.md) |
 
 ## C. Results not used by the search
 
@@ -295,5 +342,7 @@ This records each review and what it found.
 | 2026-12-22 | A.7 MUSE Φ₃ forced Q(1) = 0 | Fable | **Gap found:** wrong constant in the test, fixed in PR #128. 25 of 98 affected slices rerun, no Q lost; 73 open | [reviews/A7_phi3_forced_q1.md](reviews/A7_phi3_forced_q1.md) |
 | 2026-12-22 | A.8 ASTRA mass-moment prune | Fable | No gap found in the argument.<br>Floating-point margins measured, not proved | [reviews/A8_astra_mass_moment.md](reviews/A8_astra_mass_moment.md) |
 | 2026-12-22 | A.5 Integer-lattice tail | Fable | No gap found in the lattice step, given item 6: 31,849 rejected nodes decided again exactly, none wrong.<br>**Gap found in the older leaf test (new item 12): real polynomials are lost from t = 15.**<br>Also found a production cut missing from the list (new item 11).<br>Second reviewer still wanted | [reviews/A5_integer_lattice_tail.md](reviews/A5_integer_lattice_tail.md) |
-| 2026-12-23 | A.12 Leaf test discriminant | Fable (design), Claude Sonnet 5.5 (code) | Fix made in PR #173: a certified bound decides again every leaf the double test would reject.<br>Reruns of t ≥ 14 cells and a second reviewer open | [reviews/A12_leaf_exact_discriminant.md](reviews/A12_leaf_exact_discriminant.md) |
+| 2026-12-22 | A.19 (`V1`) Verifier C loop (`bb_walk.c`) & FOUND-on-budget | Claude Opus 5.5 | Safe for test runs; found linear running-sum drift in both Python and C loops (fixed in PR #156).<br>Outer LLL setup not checked | [reviews/V1_verifier_c_loop.md](reviews/V1_verifier_c_loop.md) |
+| 2026-12-23 | A.12 Leaf test discriminant | Fable (design), Claude Sonnet 5.5 (code), Claude Opus (review) | Fix merged in PR #173 and reviewed by Opus (long checks not rerun).<br>0 `t ≥ 14` search results exist to rerun; `t = 13` measured, not proved | [reviews/A12_leaf_exact_discriminant.md](reviews/A12_leaf_exact_discriminant.md) |
+| 2026-12-23 | B. Root-coordinate cuts (PR #184) | `hard-opus` (same vendor) | Sound as far as checked; 3 should-fix items addressed (`recheck.py` checker hash, window check, `out/hard` relabelled).<br>Independent non-Anthropic review (ASTRA) still needed (`#215`) | [PR #184 comment](https://github.com/d-day/pisot-search/pull/184#issuecomment-8003477684) |
 | 2026-12-25 | A.11 ASTRA endpoint-first integer cut | Fable | No gap found in the argument or the C code.<br>Floating-point margins measured, not proved; on/off outputs identical on 27 cells.<br>Second reviewer still wanted | [reviews/A11_endpoint_first.md](reviews/A11_endpoint_first.md) |

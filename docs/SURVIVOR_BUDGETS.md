@@ -172,7 +172,7 @@ This argues that the new method cannot wrongly rule a candidate out.
   every Pisot polynomial in the simplex passes its necessary conditions.\
   The
   new method relies on exactly that, and then examines the polynomials left.\
-  (That premise is item A.2 of the review list in PR #74 and is still unreviewed.)
+  (That premise is item A.2 of `docs/FABLE_REVIEW.md`; Fable reviewed it on 2026-12-22 with no gap found, and a second reviewer from another model is still wanted.)
 * Each P left has no root on the unit circle, because Astra keeps it only when
   `resultant(P, P*) ≠ 0`.\
   So P is Pisot exactly when it has one root outside
