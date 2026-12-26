@@ -1827,6 +1827,20 @@ class RateLimit:
         return False
 
 
+def read_disk(path):
+    """How full the disk holding `path` is, in the clouds' own GB (2**30 bytes), or None.
+
+    Measured, not planned: docs/fleet.json has the planned size. The feed carries
+    no path, only the three numbers (the feed is public)."""
+    try:
+        u = shutil.disk_usage(path)
+    except (OSError, ValueError):
+        return None
+    gb = float(1 << 30)
+    return {'total_gb': round(u.total / gb, 1), 'used_gb': round(u.used / gb, 1),
+            'free_gb': round(u.free / gb, 1)}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--once', action='store_true')
@@ -2028,6 +2042,10 @@ def main():
     print_gate = RateLimit(args.history_sec)
     last_tick = {'at': None}
     err_gate = RateLimit(60)
+    # How full this node's disk is: read once a minute (it moves slowly), published in every full upload.
+    disk_path = os.environ.get('PISOT_DISK_PATH', '').strip() or BASE
+    disk_gate = RateLimit(60)
+    disk_seen = {'v': None, 'logged': False}
 
     def tick(first=False):
         nonlocal prev_valid, prev_test_valid
@@ -2061,6 +2079,15 @@ def main():
                 if dtot > 0:
                     cpu_pct = round(100.0 * dbusy / dtot, 1)
 
+        if disk_gate.ready(force=first):
+            disk_seen['v'] = read_disk(disk_path)
+            if disk_seen['v'] is None:
+                if err_gate.ready():
+                    print(f'[disk] could not measure {disk_path}', flush=True)
+            elif not disk_seen['logged']:
+                disk_seen['logged'] = True
+                print(f'[disk] publishing use of the disk holding {disk_path}: '
+                      f'{disk_seen["v"]["used_gb"]} of {disk_seen["v"]["total_gb"]} GB', flush=True)
         try:
             unmanaged = unmanaged_meter.sample(now)
         except Exception as e:      # a display extra must never stop the feed
@@ -2116,6 +2143,8 @@ def main():
             'cpu_pct': cpu_pct,
             # CPU used outside the node's own service: busy, none or unknown, no names.
             'unmanaged': unmanaged,
+            # Measured use of the node's disk (used_gb, total_gb, free_gb), or None when it could not be read.
+            'disk': disk_seen['v'],
             'completed_tasks': st['completed_tasks'],
             'session_completed': max(0, st['completed_tasks'] - base_done),
             'surv_done': st['surv_done'],
