@@ -3560,6 +3560,12 @@ function orchFrozenCell(name) {
       : `<span class="fz-gb">≤${fzSize(g.size)} GB</span><span class="fz-unread">held not read</span>`) +
     (priced ? `<span class="fz-cost">${upper ? '≤' : ''}${fzCost(cost)}/mo</span>` : '') + `</span>`;
 }
+// What a row's money figure is. The billed totals we pull (cluster/cost.py sync) are per cloud and day, not per node, so
+// there is no actual to show here: the figure is the node's
+// own modelled total (hours on x its hourly rate, from its feed), frozen at the feed's last publish. What the clouds
+// really billed is the Total Billed Cost card, per cloud.
+const SPENT_TIP = 'Estimated, not billed: the node\'s hours on times its hourly rate, as of its last published feed. ' +
+  'What each cloud actually billed is in the Total Billed Cost card, by cloud (the totals we pull are per cloud, not per node).';
 // How full the node's disk is, as the node itself measured it (watch_status.py, GB of 2^30 bytes). Only a live
 // feed has it: a stopped node's last reading is old, so it shows nothing. It turns amber at 85% full.
 function orchDiskSpan(d) {
@@ -3598,7 +3604,7 @@ function orchNodeRow(n, d) {
       : um && !(d.active_nodes > 0) ? `<span class="orch-hold">unmanaged · ${orchEsc(coresText(um))}</span>` : '<span>idle</span>';
   } else if (d) slotCpu = `<span title="The node's feed stopped updating">feed ${orchEsc(fmtDur(Math.round(feedAgeSec(d) || 0)))} old</span>`;
   const spent = n.free ? '<span title="Oracle Always Free: no charge, so nothing is counted">free</span>' : n.spend_usd != null && Number(n.spend_usd) > 0
-    ? `<span title="Spend the watchdog has counted for this node">$${Number(n.spend_usd).toFixed(2)} spent</span>` : '';
+    ? `<span title="${orchEsc(SPENT_TIP)}">$${Number(n.spend_usd).toFixed(2)} (est.)</span>` : '';
   // Always these cells, in this order (the facts are three, so a row has nine; the CSS grid gives each its column).
   return `<div class="orch-node-row">` +
     `<span class="orch-name">${orchEsc(n.name)}</span>` +
