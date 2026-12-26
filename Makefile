@@ -70,6 +70,7 @@ CLUSTER_REST_TESTS = \
 	"$(PYTHON) -m unittest cluster.test_piece_store -v" \
 	"$(PYTHON) -m unittest cluster.test_dynamo_latency -v" \
 	"$(PYTHON) -m unittest cluster.node.test_cloud_init_once -v" \
+	"$(PYTHON) -m unittest cluster.node.test_needrestart -v" \
 	"$(PYTHON) -m unittest cluster.test_aws_lib -v" \
 	"$(PYTHON) -m unittest cluster.node.test_strays -v" \
 	"$(PYTHON) -m unittest cluster.test_work_list_s3 -v" \
