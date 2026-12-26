@@ -958,5 +958,91 @@ class ReviewedThrice(unittest.TestCase):
         self.assertEqual(len(rows(res['results'])) + len(rows(second['res']['results'])), 1)
 
 
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class ReviewedFourth(unittest.TestCase):
+    """What the fourth review found: nodes resetting each other's outage clock, a restart that could
+    not read the list of cells and so ended with the cell unfinished, a second B0 row."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_two_nodes_that_cannot_list_the_pieces_both_end_the_run(self):
+        t, clock = FakeTable(), Clock()
+        def listing_fails(op, pk, sk):
+            if op == 'query' and sk == 'out/':
+                clock.sleep(10)                 # a timed-out read costs ten seconds
+                return True
+            return False
+        t.fail_when = listing_fails
+        out = {}
+
+        def go(name):
+            out[name] = run(t, clock, Plan(), self.tmp, name=name, s3q=FakeS3Q(), workers=1,
+                            results_name=f'{name}.jsonl')
+        threads = [threading.Thread(target=go, args=(n,), daemon=True) for n in ('n1', 'n2')]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join(90)
+        self.assertFalse(any(th.is_alive() for th in threads), 'two nodes keep each other waiting')
+        self.assertEqual({r['exit_code'] for r in out.values()}, {1})
+
+    def test_a_restart_that_cannot_read_the_list_of_cells_at_first_still_finishes_the_cell(self):
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        first = run(t, clock, Plan(), self.tmp, s3q=s3q, results_name='r.jsonl', workers=1)
+        self.assertEqual(first['exit_code'], 0)
+        pk = first['pq']._pk_cell(CELL)
+        del t.items[(pk, 'done/cell.json')]
+        t.items[(pk, 'lease/__assemble__')].pop('f', None)
+        clock.t += 1000
+        run_pk = first['pq']._pk_run()
+        t.items[(run_pk, f'cell/{CELL}')] = {'pk': {'S': run_pk}, 'sk': {'S': f'cell/{CELL}'},
+                                             's': {'S': 'open'}}
+        n = {'k': 0}
+
+        def list_fails_at_first(op, pk_, sk):
+            if op == 'query' and sk == 'cell/':
+                n['k'] += 1
+                return n['k'] <= 12
+            return False
+        t.fail_when = list_fails_at_first
+        again = run_bounded(t, clock, Plan(), self.tmp, s3q=s3q, name='n1', results_name='r.jsonl',
+                            workers=1, done={CELL_KEY}, pending=[])
+        self.assertEqual(again['exit_code'], 0, again['error'])
+        self.assertIsNotNone(again['pq'].get_cell_done(CELL))
+
+    def test_a_failed_marker_while_b0_finishes_does_not_give_the_cell_a_second_row(self):
+        t, clock = FakeTable(), Clock()
+        second = {}
+        plan = Plan()
+
+        class OnceDown(FakeS3Q):
+            failed = False
+
+            def mark_done(self, cell, row):
+                if cell.startswith('B') and not self.failed:
+                    self.failed = True
+                    second['th'] = threading.Thread(target=lambda: second.update(res=run(
+                        t, clock, plan, self.tmp_dir, name='n2', s3q=self, workers=1, lease_s=3600,
+                        pending=[CELL_KEY, ('B', 6, 0, 4)], results_name='n2.jsonl')), daemon=True)
+                    second['th'].start()
+                    time.sleep(0.3)
+                    raise RuntimeError('S3 said no')
+                super().mark_done(cell, row)
+        s3q = OnceDown()
+        s3q.tmp_dir = self.tmp
+
+        def fake_filter(case, t_, delta, L, lines, trace_k):
+            return [], {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
+        with mock.patch.object(pw, '_filter_chunk', fake_filter):
+            res = run_bounded(t, clock, plan, self.tmp, name='n1', s3q=s3q, workers=2, lease_s=3600,
+                              pending=[CELL_KEY, ('B', 6, 0, 4)], results_name='n1.jsonl')
+            second['th'].join(60)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(second['res']['exit_code'], 0, second['res']['error'])
+        b_rows = [r for r in rows(res['results']) + rows(second['res']['results']) if r['case'] == 'B']
+        self.assertEqual(len(b_rows), 1)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -490,6 +490,7 @@ def run_piece_queue(
     asm_next_at = {}      # cell -> mono time of the next assembly attempt
     asm_fail = {}         # cell -> assembly attempts that failed a check
     blocked = {}          # cell -> why it cannot be assembled
+    reconcile_checked = False   # the list of cells in the table has been read once since the start
     reconcile_left = []   # cells finished in this file but not yet in the table: retried until done
     to_commit = []        # finished pieces whose commit hit a transient error: dicts
     fatal = []
@@ -505,8 +506,9 @@ def run_piece_queue(
 
     # Timing counters (diagnostics only; nothing here changes what the worker does).  `dsec` holds
     # the seconds the single dispatch thread spent in each call.  The names do not nest, except
-    # that the three assembly_* parts are included in `assemble`.  They are logged in the
-    # summary as `dispatch_<name>_sec` and `dispatch_<name>_n`.
+    # that the three assembly_* parts are included in `assemble`, and that an `assemble` which
+    # repeats the end of a cell's finish while seeding is included in `seed`.  They are logged in
+    # the summary as `dispatch_<name>_sec` and `dispatch_<name>_n`.
     dsec = collections.Counter()
     dcnt = collections.Counter()
 
@@ -664,6 +666,9 @@ def run_piece_queue(
         cores right away instead of re-enumerating."""
         for k in list(remaining):
             cell_str = label(k)
+            if cell_str in pending_finish:
+                _try_assemble_cells([cell_str])     # its row is written: repeat the steps after it
+                continue
             if cell_str in seeded_set or cell_str in assembled_done or cell_str in blocked:
                 continue
             if b0_retry_at.get(cell_str, 0.0) > mono() and (k[0], k[2]) == ('B', 0):
@@ -842,7 +847,8 @@ def run_piece_queue(
             _record_finished_cell(k, row, asm_lease)
             return True
         except Exception:
-            pending_finish.pop(cell_str, None)      # this path never retries with the lease held
+            if cell_str in pending_finish:
+                raise           # the row is in the file: keep the lease, _try_assemble_cells repeats the steps
             try:
                 pq.release(asm_lease)
             except Exception:
@@ -926,7 +932,11 @@ def run_piece_queue(
                 _assembly_failed(cell_str, '; '.join(info.problems()), hard=True)
                 continue
             if status != 'ready':
-                asm_soft.pop(cell_str, None)        # pieces still open: the finish is not what is failing
+                # Pieces still open: the finish is not what is failing.  Another node merely holding
+                # the assembly lease says nothing about it, so that does not stop the clock.
+                held = isinstance(info, dict) and info.get('why') not in (None, 'incomplete', 'no_roots')
+                if not held:
+                    asm_soft.pop(cell_str, None)
                 asm_next_at[cell_str] = mono() + 5.0 * (0.75 + 0.5 * rng.random())
                 continue
             asm_lease, roots, outs, cov = info['lease'], info['roots'], info['outs'], info['cov']
@@ -1079,7 +1089,7 @@ def run_piece_queue(
             if _commit_now(entry):
                 to_commit.remove(entry)
 
-    def _reconcile_finished():
+    def _reconcile_finished(strict=False):
         """A cell this node's results file or the S3 markers call done, but the table still shows
         open, had its finish cut short (a crash between the row, the marker and done/cell.json).
         Finish it now, so B0 can use A1's qcache and every node sees it done.  The row is not
@@ -1088,7 +1098,9 @@ def run_piece_queue(
         try:
             cells_map = pq.list_cells()
         except S3Transient:
-            return
+            if strict:
+                raise           # the main loop's outage clock decides how long to wait
+            return False
         todo = [c for c, st in cells_map.items() if st == 'open' and c in by_label]
         for c in todo:
             key_by_cell.setdefault(c, by_label[c])
@@ -1098,6 +1110,7 @@ def run_piece_queue(
                 f'summary was written: {", ".join(sorted(todo))}', flush=True)
             reconcile_left.extend(c for c in todo if c not in reconcile_left)
             _try_assemble_cells(todo)
+        return True
 
     def _busy_pieces():
         """Pieces this node is running or holds a result for: never claimed a second time, even if
@@ -1166,7 +1179,7 @@ def run_piece_queue(
     try:
         with executor_factory() as ex:
             try:
-                _reconcile_finished()
+                reconcile_checked = bool(_reconcile_finished())
             except (S3Transient, wl.ClockSkew) as exc:
                 log(f'piece queue: could not check for unfinished cells yet: {exc!r}', flush=True)
             while True:
@@ -1177,6 +1190,10 @@ def run_piece_queue(
                         transient_n, transient_since = 0, None
                     if not stop_requested:
                         _refresh_done_cells()
+                    if not reconcile_checked and not stop_requested:
+                        # The start could not read the list of cells: until it has, a cell this file
+                        # calls done may still be open in the table, and the run must not end.
+                        reconcile_checked = bool(_reconcile_finished(strict=True))
                     if reconcile_left:
                         # A quick restart can find the dead run's assembly lease still held: retry.
                         reconcile_left[:] = [c for c in reconcile_left if c not in assembled_done]
@@ -1191,7 +1208,8 @@ def run_piece_queue(
                                                       f'{mono() - since:.0f}s')
                         if reconcile_left and not stop_requested:
                             _try_assemble_cells(list(reconcile_left))
-                    if not remaining and not in_flight and not to_commit and not reconcile_left:
+                    if not remaining and not in_flight and not to_commit and not reconcile_left \
+                            and reconcile_checked:
                         break
                     if max_subtasks and subtasks_run >= max_subtasks and not in_flight and not to_commit:
                         break
@@ -1298,10 +1316,10 @@ def run_piece_queue(
                                         break
                                     if _commit_now(entry):
                                         to_commit.remove(entry)
-                            except (S3Transient, wl.ClockSkew):
-                                pass
+                            except (S3Transient, wl.ClockSkew, PieceQueueFatal):
+                                pass            # a drain leaves with exit 75; the piece is searched again
                             break
-                        if not remaining and not to_commit and not reconcile_left:
+                        if not remaining and not to_commit and not reconcile_left and reconcile_checked:
                             break
                         if to_commit:
                             _nap(1.0)
@@ -1310,7 +1328,7 @@ def run_piece_queue(
                         # node is idle, so busy nodes split them.  Cells whose pieces are all sealed
                         # are assembled (rate-limited per cell); then wait, with a little jitter.
                         _refresh_done_cells()
-                        if not remaining and not reconcile_left:
+                        if not remaining and not reconcile_left and reconcile_checked:
                             break
                         # A node with nothing to do and nothing anyone else is doing is stuck:
                         # every piece left was given up on, or every cell left cannot be assembled.
@@ -1435,7 +1453,8 @@ def run_piece_queue(
                     failed_last_round = True
                     for lease in keeper.held():
                         if not any(lease is v[1] for v in in_flight.values()) \
-                                and not any(e['lease'] is lease for e in to_commit):
+                                and not any(e['lease'] is lease for e in to_commit) \
+                                and not any(lease is p['lease'] for p in pending_finish.values()):
                             _release_quietly(lease)
                     if now_m - transient_since > TRANSIENT_GIVE_UP_SEC:
                         raise PieceQueueFatal(f'the table, S3 or the clock failed for '
