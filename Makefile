@@ -12,7 +12,7 @@ BASE ?=
 # imports them but runs nothing, so they are started one by one. Not listed:
 # test_test_runs (slow, has its own target),
 # test_v04_bounds (needs a built enum_q and numpy).
-SCRIPT_TESTS = certify_rows dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_eta dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_providers dashboard_sim dashboard_spent dashboard_tour dashboard_unmanaged quickfix recertify \
+SCRIPT_TESTS = certify_rows dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_eta dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_providers dashboard_sim dashboard_spark dashboard_spent dashboard_tour dashboard_unmanaged quickfix recertify \
                shadow_egress shadow_ledger split_deep watch_speed
 
 .PHONY: test test-analysis test-fleet test-cluster test-scripts test-shell check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
