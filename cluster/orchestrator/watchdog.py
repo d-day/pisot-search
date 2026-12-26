@@ -1042,7 +1042,9 @@ class Watchdog:
             )
             grew_gb, grew_node = (None, None)
             if J is not None and hasattr(J, 'disk_growth'):
-                grew_gb, grew_node = J.disk_growth(jid, reports)
+                dg = J.disk_growth(jid, reports)
+                if dg:
+                    grew_gb, grew_node = dg
             raw_about = job.get('about') if isinstance(job.get('about'), dict) else {}
             about = {k: str(raw_about[k]) for k in ('what', 'learn', 'series') if raw_about.get(k)} or None
             cells = job.get('cells') if isinstance(job.get('cells'), list) else []
