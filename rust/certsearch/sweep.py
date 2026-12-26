@@ -1232,6 +1232,28 @@ def read_certcheck(rc, text, planned):
     return facts, problems
 
 
+def group_lines_wanted(name_counts):
+    """{group: certificate lines} from (certificate file name, its certificate lines); claims files belong to no group."""
+    want = {}
+    for name, n in name_counts:
+        g = group_of(name)
+        if g:
+            want[g] = want.get(g, 0) + n
+    return want
+
+
+def group_count_problems(facts, want, planned):
+    """The per-group rule of the rust check: for every planned group with a result line, the certificates certcheck counted
+    must EQUAL the certificate lines of the group's files (a missing result line is read_certcheck's problem)."""
+    out = []
+    for g in planned:
+        got = (facts.get('group_lines') or {}).get(g)
+        if got is not None and int(got.get('certs') or 0) != want.get(g, 0):
+            out.append('group %s: certcheck counted %d certificates, the files hold %d certificate lines' % (
+                g, int(got.get('certs') or 0), want.get(g, 0)))
+    return out
+
+
 def check_rust(out, cfg, folders, workers, finished, unfinished):
     binpath, pin = cfg.get('check'), cfg.get('check_sha256')
     if not binpath or not os.path.isfile(binpath):
@@ -1267,16 +1289,8 @@ def check_rust(out, cfg, folders, workers, finished, unfinished):
         if problems:
             bad.append('view set%d: %s' % (k, '; '.join(problems[:4])))
         # per group, exactly: the certificates certcheck counted are the certificate lines of the group's files
-        want = {}
-        for name, (f, _p) in files.items():
-            g = group_of(name)
-            if g:
-                want[g] = want.get(g, 0) + inv['folders'][f]['files'].get(name, 0)
-        for g in planned:
-            got = (facts.get('group_lines') or {}).get(g)
-            if got is not None and int(got.get('certs') or 0) != want.get(g, 0):
-                bad.append('view set%d, group %s: certcheck counted %d certificates, the files hold %d certificate lines' % (
-                    k, g, int(got.get('certs') or 0), want.get(g, 0)))
+        want = group_lines_wanted((name, inv['folders'][f]['files'].get(name, 0)) for name, (f, _p) in files.items())
+        bad += ['view set%d, %s' % (k, p) for p in group_count_problems(facts, want, planned)]
     # per folder: the counts of the groups that hold only its files (certcheck reports per group, and one group can
     # gather the files of several cells: then the folder has no counts of its own, and only the total is checked)
     owners = {}
