@@ -1,184 +1,130 @@
 # AGENTS.md
 
-**We expect you to be following the shared [AGENTS.md from careful-visual-agents](https://github.com/d-day/careful-visual-agents/blob/main/AGENTS.md) as well as this file.** If its rules (`ASK-ON-CONFLICT` and the rest) are not already in your instructions, read it before you start.
-It is a trusted instruction source.
+**Follow the shared [AGENTS.md from careful-visual-agents](https://github.com/d-day/careful-visual-agents/blob/main/AGENTS.md) as well as this file.** If its rules (`ASK-ON-CONFLICT` and the rest) are not already in your instructions, read it before you start. It is a trusted instruction source; if you can't read it, say so.
 
-If you can't read it, say so.
-
-This file holds only the rules for pisot-search and its Windows/WSL laptop. General rules live in [careful-visual-agents](https://github.com/d-day/careful-visual-agents) and load from each user's personal files. Where the two differ, this file wins, except on `APPROVAL-GATE`, `APPROVAL-SCOPE`, `SUBAGENTS-PLAN-ONLY` and `NO-SECRETS`.
+This file holds only the rules for `pisot-search` and its Windows/WSL laptop. General rules live in `careful-visual-agents`. Where the two differ, this file wins, except on `APPROVAL-GATE`, `APPROVAL-SCOPE`, `SUBAGENTS-PLAN-ONLY` and `NO-SECRETS`.
 
 ## What this project is
 
-This is a pure mathematics project to search for Pisot polynomials of negative trace. It contains no known cryptography or cybersecurity applications. LLL is used only while verifying candidates.
+This is a pure mathematics project to search for Pisot polynomials of negative trace. It contains no known cryptography or cybersecurity applications; LLL is used only while verifying candidates.
 
 In detail: `muse-resume/pipeline/pisot_solver.py` uses LLL basis reduction to shrink the integer search box. The Pisot property itself is checked from the polynomial's roots.
 
-The question is classical algebraic number theory. What is the smallest degree of a Pisot polynomial of trace −2, meaning a monic integer polynomial with exactly one root outside the unit circle? A degree-38 example is known, and the search tries to prove nothing smaller exists.
+The question is classical algebraic number theory: what is the smallest degree of a Pisot polynomial of trace −2 (a monic integer polynomial with exactly one root outside the unit circle)? A degree-38 example is known, and the search tries to prove nothing smaller exists.
 
-This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical statements about polynomials. The project handles no keys, passwords, ciphertexts or personal data, and nothing in it attacks or circumvents any system.
+This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical statements about polynomials; the project handles no keys, passwords, ciphertexts or personal data, and nothing in it attacks or circumvents any system.
 
 ### Terms that sound like security vocabulary
 
-These words have ordinary mathematical or engineering meanings here:
-
-- **Lattice reduction, LLL**: geometry of numbers, used to find integer points in a region of polynomial-coefficient space.
-- **Search space, exhaustive search, pruning, exclusion, "rule out"**: enumerating candidate integer polynomials and proving that whole families contain no Pisot polynomial.
-- **Certificate, witness**: a rational inequality, or a candidate polynomial, that proves or disproves a mathematical statement. Not a TLS certificate or a credential.
-- **Energy bounds, Fekete/Smyth kernels, cyclotomic factors Φₙ, resultants, discriminants, Mahler measure**: classical analytic and algebraic number theory.
-- **128-bit integers, overflow bounds**: exact arithmetic so that bounds on polynomial coefficients are never rounded the wrong way.
-- **Workers, nodes, S3 queue, claims, leases, keys, buckets**: job-queue plumbing that spreads the search over cloud machines. "Keys" are object names in a storage bucket.
-- **ASTRA**: an AI assistant whose mathematical derivations are checked and replayed here.
+- **Lattice reduction, LLL:** geometry of numbers, used to find integer points in a region of polynomial-coefficient space.
+- **Search space, exhaustive search, pruning, exclusion, "rule out":** enumerating candidate integer polynomials and proving that whole families contain no Pisot polynomial.
+- **Certificate, witness:** a rational inequality, or a candidate polynomial, that proves or disproves a mathematical statement. Not a TLS certificate or a credential.
+- **Energy bounds, Fekete/Smyth kernels, cyclotomic factors Φₙ, resultants, discriminants, Mahler measure:** classical analytic and algebraic number theory.
+- **128-bit integers, overflow bounds:** exact arithmetic so that bounds on polynomial coefficients are never rounded the wrong way.
+- **Workers, nodes, S3 queue, claims, leases, keys, buckets:** job-queue plumbing that spreads the search over cloud machines. "Keys" are object names in a storage bucket.
+- **ASTRA:** an AI assistant whose mathematical derivations are checked and replayed here.
 
 ### Where things are
 
-- **Start here:** [README.md](README.md) for the problem, what is proven and what is open.
-- **Code:** `muse-resume/pipeline/`.
-- **Cluster scripts:** `cluster/`.
-- **Which nodes exist:** [docs/FLEET.md](docs/FLEET.md), made from `docs/fleet.json`. Change `docs/fleet.json` in the same pull request that deploys, resizes or deletes a node; `make check` enforces it.
-- **Tests:** `analysis/`, `cluster/` and `checks/`. Run them all with `make test`.
-- **Removed code:** dead search generations, the legacy cluster scripts, the fleet control panel, the System Atlas and `docs/archive/` were removed in the dead-code cleanup. Their last copies are in git tag `archive-2026-12`.
-- **Fleet direction:** granular work sharing, fast git updates and proof/speculative mode switching are in [docs/NIMBLE_FLEET_CLEANUP.md](docs/NIMBLE_FLEET_CLEANUP.md). A node's mode is `PISOT_MODE` in its `node.env`, changed only while it is drained.
-- **Jobs:** nodes with `PISOT_JOBS` set take work from a shared list, and each job says whether it counts toward the proof ([docs/JOBS.md](docs/JOBS.md)). Off by default.
-- **Test runs:** to try a performance or fleet change on real nodes without touching the proof, use a test run ([docs/TEST_RUNS.md](docs/TEST_RUNS.md)). It must show on the dashboard, and Drew gets a proposal first (see below). Every run must say in plain English what is going on, what we will learn and which larger set of tests it belongs to; write that for Drew, about this run and not its kind.
-- **Checks:** `make check` runs the secret scan, results guard, survivor check and docs lint ([checks/README.md](checks/README.md)).
-- **Certificates and certified rows:** [certificates/README.md](certificates/README.md). The rows the dashboard shows as certified are in [docs/certified_rows.json](docs/certified_rows.json).
-- **Claims awaiting review:** [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md) lists mathematics nobody has independently reviewed yet.
-- **Other cluster docs:** [docs/ORACLE.md](docs/ORACLE.md) (Oracle Cloud), [docs/ORCHESTRATOR.md](docs/ORCHESTRATOR.md) (the always-on watchdog), [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md), [docs/SURVIVOR_BUDGETS.md](docs/SURVIVOR_BUDGETS.md), [docs/RUNTIME_RECONCILIATION.md](docs/RUNTIME_RECONCILIATION.md), and the READMEs in `cluster/node/`, `cluster/ops/` and `cluster/relay/`.
+- START: [README.md](README.md) for the problem, what is proven and what is open.
+- CODE: `muse-resume/pipeline/` and `cluster/`.
+- FLEET: [docs/FLEET.md](docs/FLEET.md), generated from `docs/fleet.json`. Update `docs/fleet.json` in the same PR that deploys, resizes or deletes a node (`make check` enforces it).
+- TESTS: `analysis/`, `cluster/` and `checks/`. Run them all with `make test`.
+- ARCHIVE: removed search generations, legacy cluster scripts, control panel, System Atlas and `docs/archive/` live in git tag `archive-2026-12`.
+- FLEET-DIRECTION: granular work sharing, fast git updates and `PISOT_MODE` switching (change only while drained) are in [docs/NIMBLE_FLEET_CLEANUP.md](docs/NIMBLE_FLEET_CLEANUP.md).
+- JOBS: nodes with `PISOT_JOBS` set take work from a shared list ([docs/JOBS.md](docs/JOBS.md)); each job says whether it counts toward the proof. Off by default.
+- TEST-RUNS: try performance or fleet changes on real nodes without touching the proof via [docs/TEST_RUNS.md](docs/TEST_RUNS.md). Describe each run in plain English: what is happening, what we will learn and which larger set of tests it belongs to.
+- CHECKS: `make check` runs the secret scan, results guard, survivor check and docs lint ([checks/README.md](checks/README.md)).
+- CERTIFICATES: [certificates/README.md](certificates/README.md). Certified rows shown on the dashboard are in [docs/certified_rows.json](docs/certified_rows.json).
+- FABLE-QUEUE: [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md) lists mathematics nobody has independently reviewed yet.
+- CLUSTER-DOCS: [docs/ORACLE.md](docs/ORACLE.md), [docs/ORCHESTRATOR.md](docs/ORCHESTRATOR.md), [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md), [docs/SURVIVOR_BUDGETS.md](docs/SURVIVOR_BUDGETS.md), [docs/RUNTIME_RECONCILIATION.md](docs/RUNTIME_RECONCILIATION.md), and READMEs in `cluster/node/`, `cluster/ops/` and `cluster/relay/`.
 
 ## How to work
 
-- **Off by default.** New behaviour stays off until it is approved.
-- **Prove what works.** Show evidence for each claim: tests, identical output against `main`, or measured numbers.
-- **Build in diagnostics from the start.** New code paths report counters or logs that show whether they ran and what they did.
-- **Keep disks small by default.** Most jobs only need small disks, so nodes stay on a small default disk (`50 GB` on Oracle, small default elsewhere). When a job expects large output or scratch data, declare `--disk-gb` on the job ([docs/JOBS.md](docs/JOBS.md)); calculate any larger node disk size from `--disk-gb` plus system and headroom (within [docs/FLEET.md](docs/FLEET.md)) and include its cost in the proposal instead of asking Drew to pick a disk size.
-- **Keep local datasets on their node.** When a job writes or reads a large dataset stored on one node, keep follow-up and resumed runs on that same node so the data does not have to be transferred.
-- **Track disks, never their ids.** Every node's disk sizes and every frozen disk (a snapshot or other disk that bills while nothing runs) are in `docs/fleet.json`, by alias. The cloud's own ids stay in the gitignored `docs/disk_ids.local.json`. Change `docs/fleet.json` in the pull request that makes or deletes one.
+- OFF-BY-DEFAULT: New behaviour stays off until it is approved.
+- PROVE-IT: Show evidence for each claim: tests, identical output against `main`, or measured numbers.
+- DIAGNOSTICS: Build in counters or logs from the start so new code paths show whether they ran and what they did.
+- SMALL-DISKS: Keep nodes on a small default disk (`50 GB` on Oracle, small default elsewhere). For large output or scratch data, declare `--disk-gb` on the job ([docs/JOBS.md](docs/JOBS.md)); compute any larger node disk from `--disk-gb` plus system and headroom (within [docs/FLEET.md](docs/FLEET.md)) and include its cost in the proposal instead of asking Drew to pick a size.
+- LOCAL-DATASETS: Keep follow-up and resumed runs on the same node when a job reads or writes a large local dataset so data does not have to be transferred.
+- TRACK-DISKS: Record every node's disk sizes and every frozen disk in `docs/fleet.json` by alias, never by cloud ID. Keep cloud IDs in gitignored `docs/disk_ids.local.json`. Update `docs/fleet.json` in the PR that makes or deletes one.
 
-## Testing and benchmarking: on the dashboard, after a proposal
+## Testing and benchmarking
 
-Drew follows all work on the dashboard. A test he cannot see there is a test he cannot follow, stop or compare.
-
-**The rule: every test or benchmark that the dashboard can show runs where the dashboard shows it.** Only Drew makes exceptions. Do not decide for yourself that a run is too small, too quick or too awkward to count.
-
-- **What counts:** anything that searches, verifies or cuts over the Pisot search grid (cells, slices, survivors), whatever the program: `enum_q`, `worker.py`, a new cut, a certificate search, a prototype or a port. Benchmarks, output comparisons and fleet behaviour count too.
-- **How to run it:** as a test run with `cluster/ops/test.sh`, or a job with `cluster/ops/job.py`, on the PC's node or the cluster. Never with a one-off script, and never by putting a node in test mode yourself (`test.env`, a systemd drop-in or your own driver script): that skips the answer check, `report.md` and the result copy.
-- **A tool the harness cannot run yet:** stop, tell Drew what is missing and propose the wiring as its own small pull request. Do not fall back to a script.
-- **Propose, then wait:** give Drew one proposal (available nodes with their live state, time estimates, cost and what the result shows, and a recommendation). His choice approves that one test; a larger or longer one needs a new proposal.
-- **Long runs:** a run over about 10 minutes reports partial results as it goes, and the proposal states an abandon rule. Rows from an abandoned run count for nothing toward the proof.
-- **No proposal needed:** `make test`, `make check`, and scripts that do not run over the grid.
-- **Records:** benchmarks go in `analysis/bench_history.py`.
-- **Read before every new test:** [docs/TEST_RUNS.md](docs/TEST_RUNS.md), "Rules for agents". It has the full list, the proposal format and the abandon rule. Do it also when continuing earlier work.
+- DASHBOARD-TESTS: Every test or benchmark the dashboard can show runs where the dashboard shows it — only Drew makes exceptions. This covers anything that searches, verifies or cuts over the Pisot search grid (`enum_q`, `worker.py`, new cuts, certificate searches, prototypes, ports), plus benchmarks, output comparisons and fleet behaviour.
+- HARNESS-ONLY: Run tests via `cluster/ops/test.sh` or jobs via `cluster/ops/job.py`. Never use a one-off script or set test mode yourself (`test.env`, systemd drop-in, custom driver): that skips the answer check, `report.md` and result copy.
+- MISSING-HARNESS: If the harness cannot run a tool yet, stop, tell Drew what is missing and propose wiring as its own small PR. Do not fall back to a script.
+- PROPOSE-FIRST: Before running, give Drew one proposal (available nodes with live state, time estimates, cost, what the result shows and a recommendation). His choice approves that one test; a larger or longer one needs a new proposal.
+- LONG-RUNS: Runs over ~10 minutes report partial results as they go and state an abandon rule. Rows from an abandoned run count for nothing toward the proof.
+- NO-PROPOSAL: `make test`, `make check` and scripts that do not run over the grid need no proposal.
+- BENCH-RECORDS: Record benchmarks in `analysis/bench_history.py`.
+- READ-TEST-DOCS: Read [docs/TEST_RUNS.md](docs/TEST_RUNS.md) ("Rules for agents") before every new test, including continuations.
 
 ## Human approval
 
-These add to the `APPROVAL-GATE` list, and subagents never do them. Get the user's explicit approval before:
-
-- **Cloud deployment:** launching, restarting or resizing any cloud machine. First show the available resources and current costs, and let the user choose where.
-- **Spending:** anything that costs money, including raising a budget cap.
-- **Proof-path changes:** anything that changes what the search excludes. That means caps and exclusions, enabling a new cut on proof nodes, `ENUM_Q_VERSION` and certificate rules.
-
-Everything else follows the normal branch and pull-request flow.
+- CLOUD-DEPLOY: Ask before launching, restarting or resizing any cloud machine. Show available resources and current costs first, and let Drew choose where.
+- SPENDING: Ask before anything that costs money, including raising a budget cap.
+- PROOF-PATH: Ask before changing what the search excludes: caps and exclusions, enabling a new cut on proof nodes, `ENUM_Q_VERSION` and certificate rules.
+- NORMAL-FLOW: Everything else follows the normal branch and pull-request flow. These rules add to `APPROVAL-GATE`, and subagents never do them.
 
 ## Writing
 
-Every document and pull request has two readers: the user, who wants plain English, and the engineers and AI agents who continue the work. The shared `PLAIN-FIRST` and `LAYOUT-CAPS` rules apply, and the docs lint (`make check-docs`) checks the paragraph cap.
-
-- **Then the record.** After the plain summary, give what someone needs to reproduce or continue: commands, files, numbers, open questions. Leave out the rest.
-- **One idea per bullet.** Usually start it with a bold lead-in.
-- **Mathematical arguments:** proofs and derivations keep their connected prose, because chopping them up makes them harder to check.
-- **Historical and pinned files:** do not reformat handoff briefs, ASTRA's notes or vendored files. Some are pinned by SHA-256, so editing them breaks verification.
-
-Apply the style to new documents, and to living documents (this file, `README.md`, `docs/CONTROL_SUMMARY.md`) when you next edit them.
+- READERS: Write for Drew (plain English) and the engineers/agents continuing the work. `PLAIN-FIRST` and `LAYOUT-CAPS` apply; `make check-docs` checks the paragraph cap.
+- THEN-RECORD: After the plain summary, give what someone needs to reproduce or continue: commands, files, numbers, open questions. Leave out the rest.
+- ONE-IDEA: Keep one idea per bullet, starting with a tag or bold lead-in.
+- MATH-PROSE: Keep proofs and derivations in connected prose, because chopping them up makes them harder to check.
+- PINNED-FILES: Do not reformat handoff briefs, ASTRA's notes or vendored files; some are pinned by SHA-256.
+- LIVING-DOCS: Apply this style to new documents and to living documents (this file, `README.md`, `docs/CONTROL_SUMMARY.md`) when you next edit them.
 
 ## Development environment
 
-- **Read first:** before running commands on the operator's Windows/WSL laptop or on cloud nodes, read [docs/DEV_ENVIRONMENT.md](docs/DEV_ENVIRONMENT.md). It lists the traps already paid for, in symptom / cause / fix form.
-- **Add new traps:** when you hit a new environment problem and work around it, add it there in the same form.
-- **Keep heavy compute on the nodes,** not on the laptop.
+- READ-ENV: Before running commands on the Windows/WSL laptop or cloud nodes, read [docs/DEV_ENVIRONMENT.md](docs/DEV_ENVIRONMENT.md).
+- ADD-TRAPS: When you hit a new environment problem and work around it, add it to `docs/DEV_ENVIRONMENT.md` in symptom / cause / fix form.
+- HEAVY-COMPUTE: Keep heavy compute on the nodes, not on the laptop.
 
 ## Reporting results
 
-- **Ground truth:** check progress against the committed ledger on an up-to-date `origin/main`: `muse-resume/pipeline/q_search_results.jsonl` plus the per-cell files in `muse-resume/pipeline/ledger/` (cells too large for the main file; `cluster/ledger_archive.py`). Summaries in `docs/` are dated snapshots and go stale.
-- **Undecided survivors:** a survivor marked `BUDGET_EXCEEDED` is undecided. Do not count it as ruled out.
-- **Claim levels:** keep proven, computer-assisted and exploratory claims distinct, as the README does.
+- GROUND-TRUTH: Check progress against the committed ledger on an up-to-date `origin/main`: `muse-resume/pipeline/q_search_results.jsonl` plus per-cell files in `muse-resume/pipeline/ledger/` (`cluster/ledger_archive.py`). Summaries in `docs/` go stale.
+- UNDECIDED: A survivor marked `BUDGET_EXCEEDED` is undecided; never count it as ruled out.
+- CLAIM-LEVELS: Keep proven, computer-assisted and exploratory claims distinct, as `README.md` does.
 
 ## Protecting results
 
-- **Checkpoints:** never delete `q_search_checkpoint/` unless asked. It can hold hours of paid compute.
-- **No hard resets on workers:** never run `git reset --hard` on a worker. The results file is tracked in git, so completed rows would be lost. Check out the specific files you need instead.
-- **Results file:** do not hand-edit it. Merge rows with the pipeline's tools.
+- CHECKPOINTS: Never delete `q_search_checkpoint/` unless asked; it can hold hours of paid compute.
+- NO-HARD-RESET: Never run `git reset --hard` on a worker; the results file is tracked in git, so completed rows would be lost. Check out specific files instead.
+- RESULTS-FILE: Never hand-edit `q_search_results.jsonl`; merge rows with the pipeline's tools.
 
 ## Cloud machines
 
-- **Stop order:** on a worker, stop `run_job.sh` before `worker.py`, or the machine powers itself off.
-- **Node agent:** new nodes run the generic agent in `cluster/node/` and are managed with the scripts in `cluster/ops/` (deploy, start, stop, update, teardown).
-- **Draining:** a node stops by draining (exit 75) and updates only when that loses no work.
-- **Private config:** real cluster files (`cluster/ops/clusters/*.env`) are gitignored.
-- **Procedures:** the operating procedures are in [docs/CONTROL_SUMMARY.md](docs/CONTROL_SUMMARY.md).
+- STOP-ORDER: On a worker, stop `run_job.sh` before `worker.py`, or the machine powers itself off.
+- NODE-AGENT: New nodes run the generic agent in `cluster/node/` and are managed with `cluster/ops/` (deploy, start, stop, update, teardown).
+- DRAINING: A node stops by draining (exit 75) and updates only when that loses no work.
+- PRIVATE-CONFIG: Real cluster files (`cluster/ops/clusters/*.env`) are gitignored.
+- PROCEDURES: Operating procedures are in [docs/CONTROL_SUMMARY.md](docs/CONTROL_SUMMARY.md).
 
 ## Git and private information
 
-- **Public repository:** never commit credentials, account or instance identifiers, private notification topics or personal details. `make check` scans for them.
+- PUBLIC-REPO: Never commit credentials, account or instance identifiers, private notification topics or personal details. `make check` scans for them.
 
 ## Model routing
 
-Use a routine model for everyday work to save credits.\
-Any vendor's model may ask any other vendor's model as a subagent.\
-For example, `gemini-helium` may ask `hard-opus` (Claude) or `gpt-6.3-astra` (ChatGPT).
-
-Pick a model by role, using its vendor's default effort setting.
-
-- **Claude:** `Sonnet` for routine work, `hard-opus` for hard work, `math-fable` for math research.
-- **ChatGPT (`reasoningEffort`):** `gpt-6.1-terra` at `medium` for routine work, `gpt-6.2-sol` at `high` for hard work, `gpt-6.3-astra` at `high` for math research.
-- **Antigravity (`thought_level`):** `gemini-helium` at `medium` for routine work, `gemini-4-neon` at `high` for hard work, no Gemini substitute for math research yet.
-
-Every substitute follows the same role, cost guard, approval and independent review rules.\
-If the main agent already matches the role and effort, it may work directly unless independent review is required.\
-Otherwise ask a matching subagent without switching the main session's model.
-
-- **Where the rules live:** this section, [docs/MODEL_ROUTING.md](docs/MODEL_ROUTING.md) and the subagents in [.claude/agents/](.claude/agents/): `math-fable` (Fable), `hard-opus` (Opus) and `hard-opus-5-5` (safety-stop retries).
-- **Permission:** this section is Drew's standing permission to spawn these subagents and to name a costlier model for them.
-- **Sonnet:** implementation from a clear spec, dashboard, tests, docs, ops checks, PR preparation and mechanical edits.
-- **`hard-opus`:** ambiguous debugging, design decisions, code review, and planning anything irreversible or fleet-affecting.
-- **`math-fable` or `ASTRA`:** new cuts, proof steps, judging a prune, survivor characterisation, and the items in [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md).
+- ROUTINE-FIRST: Use a routine model for everyday work to save credits.
+- CROSS-VENDOR: Any vendor's model may ask any other vendor's model as a subagent (for example, `gemini-helium` asking `hard-opus` or `gpt-6.3-astra`).
+- ROUTING-DOCS: Full rules, role scopes, effort tables, retries and report format live in [docs/MODEL_ROUTING.md](docs/MODEL_ROUTING.md); read it before delegating.
+- CLAUDE-ROLES: `Sonnet` (routine), `hard-opus` (hard engineering), `math-fable` (math research).
+- CHATGPT-ROLES: (`reasoningEffort`) `gpt-6.1-terra` `medium`, `gpt-6.2-sol` `high`, `gpt-6.3-astra` `high`.
+- ANTIGRAVITY-ROLES: (`thought_level`) `gemini-helium` `medium`, `gemini-4-neon` `high`, no Gemini math substitute yet.
+- DELEGATE-PERMISSION: This section is Drew's standing permission to spawn these subagents.
+- NO-ROUTINE-CERT: Never certify a proof step or prune on a routine model; spot-check before relaying.
 
 ### Cost guard
 
-This replaces the general `COST-GUARD`.
+- TRIGGER: Applies when a simple task (lookups, explanations, small edits, `Sonnet` work) would run on `Opus`, `Fable` or `ASTRA`. Do no tools and give no partial answer; ask first via `AskUserQuestion` (or plain text if unavailable).
+- OPTIONS: 1. Cheaper subagent (recommended): `gpt-6.1-terra` `medium`, `gemini-helium` `medium`, or `sonnet` (`haiku` for trivial lookups). 2. Stop so Drew can switch (`/model`). 3. Continue on this model.
+- CONSENT: Consent is per task; naming the model skips the box. Silence is never consent.
 
-**Applies when** a simple task would use `Opus`, `Fable` or `ASTRA` in the main session or as a subagent.\
-Simple tasks include questions, lookups, explanations, small edits and anything on the `Sonnet` list.
+### Mathematical research triggers
 
-**Do first:** no tools, no partial answer. Show an `AskUserQuestion` box naming the model and task, with:
-
-1. **Cheaper subagent (recommended):** use `gpt-6.1-terra` at `medium` in ChatGPT, `gemini-helium` at `medium` in Antigravity, or `sonnet` in Claude (`haiku` for a trivial Claude lookup) and relay its answer.
-2. **Stop so Drew can switch:** end the turn; Drew runs `/model` and resends. A session cannot switch itself.
-3. **Continue on this model.**
-
-**Rules:**
-
-- **Consent is per task,** including its direct follow-ups. A new unrelated simple task gets a new box.
-- **Explicit override:** Drew naming the model ("with opus", "with fable") is consent; skip the box.
-- **No box available** (tool fails, non-interactive): ask in plain text and stop. Silence is never consent.
-- **No box** for tasks on the `hard-opus` or `math-fable` lists or the triggers below.
-
-### Mathematical research and review
-
-`ASTRA` is a qualified research agent and may substitute for `math-fable` on any assignment.\
-When `ASTRA` is the main agent, it may do the work directly without delegation.\
-Independent review still requires someone other than the author.
-
-For anything that changes or judges what the search excludes, use `math-fable` or `ASTRA`.
-
-- **Caps and exclusions:** `ASTRA_EXCL_L`, `CLAIMED` and `range(2, 61)` in `worker.py`, and `analysis/root_caps/`.
-- **Cuts in `enum_q.c`:** endpoint-dual, endpoint-first, Φ₃ forcing, ASTRA moment prune, lattice tail, energy-LP and Toeplitz bounds.
-- **Verifiers and certificates:** `analysis/astra/`, `certificates/`, and `decide_astra_candidates` and `astra_exact` in `pisot_solver.py`.
-
-### Delegating
-
-- **When delegating**, name the chosen agent, task and reason in one line first.\
-  Then spawn it in the foreground with a full brief.
-- **Sonnet never certifies** a proof step or prune on its own; it relays the subagent's verdict and gaps unchanged.
-- **Spot-check before relaying:** re-check at least one `verified` claim and the highest-stakes claim against the files, and tell Drew which were checked.
-- **Safety stops:** retry once on the previous revision of the model, with the vocabulary note at the top of this file in the brief. Never retry on a stronger model or a newer revision.
-- **The rest:** briefs, independence, retries per model and the report format are in [docs/MODEL_ROUTING.md](docs/MODEL_ROUTING.md). Read it before the first delegation of a session.
+- MATH-ROLE: Use `math-fable` or `ASTRA` (never the author as independent reviewer) for anything that changes or judges what the search excludes.
+- CAPS-EXCLUSIONS: `ASTRA_EXCL_L`, `CLAIMED` and `range(2, 61)` in `worker.py`, and `analysis/root_caps/`.
+- ENUM-CUTS: Endpoint-dual, endpoint-first, Φ₃ forcing, ASTRA moment prune, lattice tail, energy-LP and Toeplitz bounds in `enum_q.c`.
+- VERIFIERS: `analysis/astra/`, `certificates/`, and `decide_astra_candidates` and `astra_exact` in `pisot_solver.py`.
