@@ -289,6 +289,11 @@ Each of these has cost a powered-off node, a duplicate run or an idle bill at le
 - **Ubuntu 24.04's apt `botocore` predates S3 conditional writes**, so on nodes `s3_queue.py` falls back to the `aws` CLI.\
   The CLI path is the one that runs in production: test it, and remember its per-call timeouts (15–30 s).\
   A node with `PISOT_AWS_LIB=1` installs its own pinned `boto3` and does not use the CLI for the queue (`cluster/node/README.md`, "AWS library").
+- **Ubuntu's automatic updates restart `pisot-node` mid-job.**\
+  Symptom: a SIGTERM at about 04:00 UTC, a clean drain, and the job resuming 8 seconds later on newer code (`oci-e5-ad1`, 2026-12-26).\
+  Cause: `unattended-upgrade` installs a library, and `needrestart` restarts every service that has the old one loaded.\
+  Fix: `cluster/node/needrestart-pisot.conf`, installed by `bootstrap.sh` as `/etc/needrestart/conf.d/pisot.conf`.\
+  Nodes bootstrapped before it need that file written once, as root. The updates also use CPU, so treat benchmark timing on a node with updates in progress as disturbed.
 - **A watchdog that restarts stopped VMs** also restarts finished ones, which then sit idle and billing because the job-done marker stops the worker.\
   A finished node needs its watchdog entry removed, not just a poweroff.
 - **`@reboot`/startup scripts that fail** have fallen through to poweroff (a double-escaped `\$VAR` in a launch heredoc once meant the startup step never ran). After editing a launch script, read the rendered user-data on the node.
