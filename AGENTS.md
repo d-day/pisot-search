@@ -49,6 +49,11 @@ These words have ordinary mathematical or engineering meanings here:
 
 - **Off by default.** New behaviour stays off until it is approved.
 - **Prove what works.** Show evidence for each claim: tests, identical output against `main`, or measured numbers.
+- **CI takes about 2 minutes.** Pull request runs of `tests.yml` finish in 100 to 125 seconds (measured 2026-12-26; one run took 258). Don't wait on a guess from older numbers.
+  - **After a push:** look at `gh pr checks <number>` once about 2 minutes later, not before and not at long intervals.
+  - **Still pending at 5 minutes:** open the run and read which job is slow or stuck, instead of waiting on.
+  - **Watching a PR:** end the turn after `watch_pull_request`; the wake comes when checks finish. Don't add your own `sleep` or `ScheduleWakeup` on top.
+  - **When it changes:** update this number in the pull request that changes CI speed.
 - **Build in diagnostics from the start.** New code paths report counters or logs that show whether they ran and what they did.
 - **Keep disks small by default.** Most jobs only need small disks, so nodes stay on a small default disk (`50 GB` on Oracle, small default elsewhere). When a job expects large output or scratch data, declare `--disk-gb` on the job ([docs/JOBS.md](docs/JOBS.md)); calculate any larger node disk size from `--disk-gb` plus system and headroom (within [docs/FLEET.md](docs/FLEET.md)) and include its cost in the proposal instead of asking Drew to pick a disk size.
 - **Keep local datasets on their node.** When a job writes or reads a large dataset stored on one node, keep follow-up and resumed runs on that same node so the data does not have to be transferred.
