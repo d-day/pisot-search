@@ -447,6 +447,34 @@ class Fleet(unittest.TestCase):
         self.assertIn('65/100G', text)
 
 
+class FleetSilence(unittest.TestCase):
+    def rows(self, ts_by_node):
+        def ops(name, script, dry_run=False, timeout=180):
+            prov = 'local' if name == 'pc' else 'oci'
+            return 0, f'{prov}\nauto\n{name}\ns3://b/s_{name}.json\n0\n0.1\n4\nrunning\n'
+        now = time.time()
+        reports = {n: {'ts': now - age} for n, age in ts_by_node.items()}
+        return wake.fleet_snapshot(reports=reports, ops=ops, read=lambda u: ('missing', None), names=list(ts_by_node))
+
+    def test_a_running_node_silent_for_hours_is_called_out(self):
+        text = wake.format_fleet(self.rows({'quiet': 6 * 3600}))
+        self.assertIn('quiet: the cloud says running, but it has not reported to the job list for 6.0 h', text)
+
+    def test_a_node_that_reported_lately_gets_no_note(self):
+        self.assertNotIn('has not reported', wake.format_fleet(self.rows({'fresh': 120})))
+
+    def test_a_node_that_never_reported_or_is_local_gets_no_note(self):
+        self.assertNotIn('has not reported', wake.format_fleet(self.rows({'pc': 6 * 3600})))
+        rows = self.rows({'new': 0})
+        rows[0]['report_age_sec'] = None
+        self.assertNotIn('has not reported', wake.format_fleet(rows))
+
+    def test_a_stopped_node_is_not_called_silent(self):
+        rows = self.rows({'quiet': 6 * 3600})
+        rows[0]['state'] = 'stopped'
+        self.assertNotIn('has not reported', wake.format_fleet(rows))
+
+
 class FleetFromOrchestrator(unittest.TestCase):
     FEED = {'updated_ts': 1000, 'nodes': [
         {'name': 'aws-e2', 'mode': 'watch', 'provider': 'aws', 'state': 'stopped', 'spend_usd': 18.371,

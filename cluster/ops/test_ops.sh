@@ -16,7 +16,9 @@ echo "aws \$*" >> "$LOG"
 st() { cat "$T/state"; }
 case "\$*" in
   *"s3 cp - "*) cat > "$T/parked_body" ;;
-  *"s3 rm "*"/parked/"*) [ -f "$T/rm_slow" ] && /bin/sleep 1; [ -f "$T/rm_fail" ] && exit 1; echo done > "$T/rm_done" ;;
+  *"s3 rm "*"/parked/"*) [ -f "$T/rm_slow" ] && /bin/sleep 1; [ -f "$T/rm_fail" ] && exit 1; echo done > "$T/rm_done"; rm -f "$T/marker_body" ;;
+  *"s3 cp s3://"*"/parked/"*) cat "$T/marker_body" 2>/dev/null || exit 1 ;;
+  *"s3 cp s3://"*"/status_t_ocig.json"*) cat "$T/feed_body" 2>/dev/null || exit 1 ;;
   *"s3 cp s3://"*"/queue/up/"*) cat "$T/up_body" 2>/dev/null || exit 1 ;;
   *"get-parameter"*) echo ami-test ;;
   *"describe-spot-price-history"*) echo "0.40 us-east-1a" ;;
@@ -60,6 +62,7 @@ case "\$*" in
   *"compute instance launch"*) echo running > "$T/state"; echo ocid1.instance.test ;;
   *"--action START"*) echo running > "$T/state" ;;
   *"--action SOFTSTOP"*) echo stopped > "$T/state" ;;
+  *"--action STOP"*) echo stopped > "$T/state" ;;
   *"compute instance terminate"*) echo none > "$T/state" ;;
   *"availability-domain list"*) echo AD-TEST-1 ;;
   *"compute image list"*) echo ocid1.image.test ;;
@@ -601,6 +604,43 @@ out="$(ops teardown.sh t-oci --yes)"; echo "$out" | tail -2
 check "oci teardown archives through scp"           bash -c "grep -q 'scp .*ubuntu@5.6.7.8:/tmp/t-oci-' '$LOG' && ls '$T/arch'/t-oci-*.tgz >/dev/null 2>&1"
 check "oci teardown deletes the boot volume too"    logged 'instance terminate --instance-id ocid1.instance.test --preserve-boot-volume false --force'
 check "oci node with no instance reads none"        bash -c "PATH='$T/bin:$PATH' bash -c \". '$T/ops/lib.sh'; load_cluster t-oci; node_state\" | grep -qx none"
+echo none > "$T/state"
+
+# --- Oracle: the guest powered itself off, but Oracle still says RUNNING (and bills it) ---
+{ cat "$T/ops/clusters/t-oci.env"; echo "PISOT_STATUS_S3_URI=s3://bkt/status_t_ocig.json"; } > "$T/ops/clusters/t-ocig.env"
+NOW="$(date -u +%s)"
+marker() { printf '{"cluster":"t-ocig","parked_ts":%s,"reason":"powered itself off: out of work","by":"%s"}\n' "$1" "$2" > "$T/marker_body"; }
+feed() { printf '{"updated_ts": %s}\n' "$1" > "$T/feed_body"; }
+nstate() { PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-ocig; node_state" 2>/dev/null; }
+echo running > "$T/state"; rm -f "$T/marker_body" "$T/feed_body"
+check "oci RUNNING with no parked marker reads running"          bash -c "[ '$(nstate)' = running ]"
+marker $((NOW-3600)) node; feed $((NOW-3600))
+check "oci RUNNING, parked by the node, silent since: stopped"   bash -c "[ '$(nstate)' = stopped ]"
+feed $((NOW-100))
+check "oci RUNNING but the node reported after parking: running" bash -c "[ '$(nstate)' = running ]"
+feed $((NOW-3600)); marker $((NOW-3600)) alice
+check "oci RUNNING, parked by a person, not the node: running"   bash -c "[ '$(nstate)' = running ]"
+marker $((NOW-30)) node; feed $((NOW-30))
+check "oci RUNNING, parked 30 s ago, still shutting down: running" bash -c "[ '$(nstate)' = running ]"
+marker $((NOW-3600)) node; rm -f "$T/feed_body"
+check "oci RUNNING with an unreadable feed reads running"        bash -c "[ '$(nstate)' = running ]"
+printf 'not json\n' > "$T/marker_body"; feed $((NOW-3600))
+check "oci RUNNING with an unreadable marker reads running"      bash -c "[ '$(nstate)' = running ]"
+
+marker $((NOW-3600)) node; feed $((NOW-3600)); echo running > "$T/state"; reset
+out="$(ops start.sh t-ocig)"
+check "oci start of a parked-off RUNNING guest stops it first"   logged 'action STOP'
+check "oci start then starts it"                                 logged 'action START'
+check "oci start does not call it already running"               not grep -q 'already running' <<<"$out"
+check "oci start stops before it starts"                         bash -c "[ \$(grep -n 'action STOP' '$LOG' | head -1 | cut -d: -f1) -lt \$(grep -n 'action START' '$LOG' | head -1 | cut -d: -f1) ]"
+marker $((NOW-3600)) node; feed $((NOW-3600)); echo running > "$T/state"; reset
+out="$(ops stop.sh t-ocig)"
+check "oci stop of a parked-off RUNNING guest ends the billing"  logged 'action STOP'
+check "oci stop of it is not the ACPI soft stop"                 not_logged 'action SOFTSTOP'
+check "oci stop of it says why"                                  grep -q 'powered off but Oracle still lists it as running' <<<"$out"
+rm -f "$T/marker_body" "$T/feed_body"; echo running > "$T/state"; reset
+out="$(ops start.sh t-ocig)"
+check "oci start of a really running node changes nothing"       not_logged 'action'
 echo none > "$T/state"
 { cat "$T/ops/clusters/t-oci.env"; echo OCI_PREEMPTIBLE=1; } > "$T/ops/clusters/t-ocip.env"
 out="$(ops deploy.sh t-ocip --yes --dry-run)"

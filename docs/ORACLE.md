@@ -48,6 +48,11 @@ They are **not verified**, because the price pages refused automated reads, so c
   Oracle **deletes** a preemptible node when it takes it back; it is never stopped.\
   `deploy.sh` allows `OCI_PREEMPTIBLE=1` only with `PISOT_S3_QUEUE`, so the node's work goes back to the shared queue.
 * **Stopped nodes:** a stopped x86 node pays only for its boot volume.
+* **A node that powers itself off stays `RUNNING`:** observed 2026-12-26 on `oci-s3-ad1`, `oci-e5-ad1` and `oci-e3-ad2`.\
+  After `sudo poweroff` from inside, Oracle kept the instance `RUNNING` for six hours (still billed), while AWS and Google moved theirs to stopped.\
+  `node_state` (`cluster/ops/lib.sh`) now reports `stopped` when the node's own parked marker exists and its status feed has not updated since (`guest_parked_off`).\
+  `start.sh` then stops the instance first and starts it; `stop.sh` stops it so billing ends.\
+  Anything unreadable counts as running, so a working node is never reported stopped.
 * **Budget guard:** set `PISOT_HOURLY_USD` in the cluster file.\
   Without it the guard assumes $1.50/h for an Oracle shape name.
 * **`deploy.sh`:** prints the estimate from these rates and labels it unverified.
