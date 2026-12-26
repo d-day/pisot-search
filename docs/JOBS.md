@@ -15,8 +15,9 @@ without it, the node works from `PISOT_MODE` and `PISOT_T_MIN`/`PISOT_T_MAX` as 
 These commands list, start and manage jobs.
 
 ```
+python3 cluster/ops/job.py status [--json] [--all] [--live] # fast fleet + jobs (~0.7 s, no credentials)
+python3 cluster/ops/job.py fleet [--json] [--live]         # nodes, cores, cpu%, free disk, price and budget
 python3 cluster/ops/job.py list
-python3 cluster/ops/job.py fleet [--json]                # live nodes, cores, free disk, price and budget
 python3 cluster/ops/job.py start bench-1 --t 9 --kind benchmark --by Drew --alone
 python3 cluster/ops/job.py start redo-1 --cells B13.1.7 B13.1.8 --kind verification --by Drew
 python3 cluster/ops/job.py start t14 --t 14 --proof --queue s3://<bucket>/queue/t14
@@ -26,11 +27,10 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
 ```
 
 * **`fleet` finds its nodes in this order:**
-  * the real cluster files: `PISOT_CLUSTERS_DIR`, then `cluster/ops/clusters/` beside the checkout, then the path in
-    `~/.config/pisot/clusters_dir`, then the WSL ops clone `~/pisot-ops-main` (live cloud state, cores, price, budget);
-  * the orchestrator's `status_orchestrator.json` in the job list's bucket (`ORCH_STATUS_S3_URI` overrides),
-    when there are no cluster files, as on the Windows checkout; it shows state, spend and why a node is parked,
-    with cores and `$/hr` from `docs/fleet.json`, and no budgets or PC node.
+  * the orchestrator's public HTTPS `status_fleet.json` (fresh within `5 min`, `~0.7 s`, no cluster files or credentials); skipped with `--live`;
+  * the real cluster files: `PISOT_CLUSTERS_DIR`, then `cluster/ops/clusters/` beside the checkout, then `~/.config/pisot/clusters_dir`, then `~/pisot-ops-main` (live cloud state, cores, price, budget);
+  * the orchestrator's `status_orchestrator.json` fallback (state, spend, parked reason; cores and `$/hr` from `docs/fleet.json`).
+* **`status` exits `0`** when both fleet and jobs are read, **`2`** when only one is available, and **`1`** when neither is. `local-pc` is not in the orchestrator feed; check it locally.
 * **A job is a test unless you say `--proof`.**\
   A proof job also has to name its queue.
 * **Starting a job starts no machine,** unless you add `--wake N` (see "Wake nodes").\

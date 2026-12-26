@@ -277,9 +277,9 @@ These are problems met when working on the cloud machines.
 **Cause:** the real `cluster/ops/clusters/*.env` files exist only in the WSL clone `~/pisot-ops-main`; the checkout has only `.example` files.\
 **Do this:**
 
-- Run from WSL; the tools now look in `PISOT_CLUSTERS_DIR`, `~/.config/pisot/clusters_dir`, then `~/pisot-ops-main`.
-- With no cluster files at all, `job.py fleet` reads the orchestrator's `status_orchestrator.json` instead (state and spend, about 30 s old).
-- A node's job report in the job list is as old as its last run, so a stopped node's report is hours old by design; use state from the feed.
+- `job.py status` and `job.py fleet` now read public HTTPS `status_fleet.json` / `status_jobs.json` first (`~0.7 s`, no WSL or cluster files needed) and fall back to cluster files + cloud CLIs, then `status_orchestrator.json`, if stale (`> 5 min`) or with `--live`.
+- Run from WSL for writes (`start.sh`, `stop.sh`, `job.py start`) or `--live`; the tools look in `PISOT_CLUSTERS_DIR`, `~/.config/pisot/clusters_dir`, then `~/pisot-ops-main`.
+- A node's job report in the job list is as old as its last run, so a stopped node's report is hours old by design; use state from the feed (which includes the `#442` Oracle guest-off fix).
 
 **Symptom:** an Oracle node shows `running` in `job.py fleet`, the orchestrator feed and `start.sh` ("already running"), but never claims a job, `ssh` times out on port 22 and its report in the job list is hours old.\
 **Cause:** the node powered itself off after running out of work. Oracle leaves the instance `RUNNING` (and bills it); AWS and Google show stopped.\

@@ -29,6 +29,7 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 - START: [README.md](README.md) for the problem, what is proven and what is open.
 - CODE: `muse-resume/pipeline/` and `cluster/`.
 - FLEET: [docs/FLEET.md](docs/FLEET.md), generated from `docs/fleet.json`. Update `docs/fleet.json` in the same PR that deploys, resizes or deletes a node (`make check` enforces it).
+- FLEET-STATUS: Live node states and queued jobs are read via `python3 cluster/ops/job.py status` (`~0.7 s`, no cluster files or credentials needed) from `https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_fleet.json` and `.../status_jobs.json`. Use `job.py fleet --live` for a fresh cloud check.
 - TESTS: `analysis/`, `cluster/` and `checks/`. Run them all with `make test`.
 - ARCHIVE: removed search generations, legacy cluster scripts, control panel, System Atlas and `docs/archive/` live in git tag `archive-2026-12`.
 - FLEET-DIRECTION: granular work sharing, fast git updates and `PISOT_MODE` switching (change only while drained) are in [docs/NIMBLE_FLEET_CLEANUP.md](docs/NIMBLE_FLEET_CLEANUP.md).
