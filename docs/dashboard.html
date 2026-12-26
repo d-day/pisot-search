@@ -3575,11 +3575,19 @@ function orchSpentSpan(n) {
     const when = `${b.since ? ` from ${b.since}` : ''}${thru ? ` through ${thru}` : ''}`;
     const lost = b.unattributed && b.unattributed[got.cloud];
     const days = `${got.days} day${got.days === 1 ? '' : 's'}`;
+    // billed_usd: the part the cloud itself named to this node (AWS, by the node tag). The rest of an (est.) is shared out.
+    const own = Number(got.billed_usd) > 0 ? Number(got.billed_usd) : 0;
+    const lostTxt = !lost ? ''
+      : own ? ` $${Number(lost).toFixed(2)} of the ${cloud} bill is in no row: what carries no tag, or fell on days with no machine time recorded.`
+      : ` $${Number(lost).toFixed(2)} of the ${cloud} bill fell on days with no machine time recorded, before the ledger started, and is in no row.`;
+    const shared = `the real ${cloud} bill for the ${days} with machine time recorded${thru ? ` (up to ${thru})` : ''}, each day's bill shared out by each machine's modelled time that day, so the machines add up to the bill.`;
     const tip = got.basis === 'billed'
-      ? `Billed by ${cloud}${when}, before credits: the whole ${cloud} bill, because this is the only machine there. Bills run up to two days behind.`
-      : `Estimated from the real ${cloud} bill, for the ${days} with machine time recorded${thru ? ` (up to ${thru})` : ''}: each day's bill shared out by each machine's modelled time that day, so the machines add up to the bill.` +
-        (lost ? ` $${Number(lost).toFixed(2)} of the ${cloud} bill fell on days with no machine time recorded, before the ledger started, and is in no row.` : '') +
-        ' Bills run up to two days behind.';
+      ? (own ? `Billed by ${cloud} to this node by its tag, ${days}${thru ? ` (up to ${thru})` : ''}, before credits.` + lostTxt
+             : `Billed by ${cloud}${when}, before credits: the whole ${cloud} bill, because this is the only machine there.`) +
+        ' Bills run up to two days behind.'
+      : (own ? `$${own.toFixed(2)} of this is ${cloud}'s own figure for this node (its tag); the rest is estimated for days before the tag counted from ${shared}`
+             : `Estimated from ${shared.replace('bill for the', 'bill, for the')}`) +
+        lostTxt + ' Bills run up to two days behind.';
     return `<span title="${orchEsc(tip)}">$${got.usd.toFixed(2)}${got.basis === 'billed' ? '' : ' (est.)'}</span>`;
   }
   return n.spend_usd != null && Number(n.spend_usd) > 0
