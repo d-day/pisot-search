@@ -237,7 +237,10 @@ pub fn exact_candidates(n: usize, tf: usize, chains: &[(CT, CT)], b: &[f64], far
         rows.push(norm.clone());
         let sol = match reduce(rows, m) {
             Some(r) => r,
-            None => continue,
+            None => {
+                crate::model::prof::add(&crate::model::prof::EXACT_NOSOL, 1);
+                continue;
+            }
         };
         let free: Vec<usize> = (0..m).filter(|c| !sol.pivots.contains(c)).collect();
         let nu_free = free.iter().any(|&c| c >= support.len());
@@ -258,8 +261,15 @@ pub fn exact_candidates(n: usize, tf: usize, chains: &[(CT, CT)], b: &[f64], far
                 val[c] = v;
             }
             if val[..support.len()].iter().any(|q| *q < 0) {
+                crate::model::prof::add(&crate::model::prof::EXACT_NEG, 1);
                 continue;
             }
+            let mut bound = Rational::new();
+            for j in 0..m {
+                bound += Rational::from(&obj[j] * &val[j]);
+            }
+            crate::model::prof::EXACT_BOUND.store(bound.to_f64().to_bits(), std::sync::atomic::Ordering::Relaxed);
+            crate::model::prof::add(if with_bound { &crate::model::prof::EXACT_WITH } else { &crate::model::prof::EXACT_WITHOUT }, 1);
             let mut den = Integer::from(1);
             for q in &val {
                 den = den.lcm(q.denom());

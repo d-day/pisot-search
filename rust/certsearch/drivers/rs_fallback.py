@@ -17,8 +17,9 @@ def attempt(T, case, L, mask, cls, A1, tmp, mx, gs):
         return 'error %s' % (err,), (out or {}).get('solves', 0)
     if REFUSALS and out['result'].startswith('error'):
         st = out.get('stats') or {}
-        return '%s [judge: asked %s, refused %s; reasons %s; largest gap of the last empty cell %s]' % (
-            out['result'], st.get('judged'), st.get('refused'), json.dumps(st.get('refusals'), sort_keys=True), st.get('empty_margin')), out['solves']
+        return '%s [judge: asked %s, refused %s; reasons %s; largest gap of the last empty cell %s; exact candidates %s]' % (
+            out['result'], st.get('judged'), st.get('refused'), json.dumps(st.get('refusals'), sort_keys=True), st.get('empty_margin'),
+            json.dumps(st.get('exact'), sort_keys=True)), out['solves']
     return out['result'], out['solves']
 def job(a):
     T, case, L, mask, cls, A1, outdir, tried = a

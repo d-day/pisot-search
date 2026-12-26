@@ -64,7 +64,8 @@ fn stats(s: &Search, sec: f64) -> Value {
     use model::prof as p;
     json!({"engine": "certsearch", "solve_sec": s.t_solve.as_secs_f64(), "judge_sec": s.t_judge.as_secs_f64(),
            "newton": p::get(&p::NEWTON), "merit": p::get(&p::MERIT), "stages": p::get(&p::STAGES), "lp": p::get(&p::LP), "pivots": lp::PIVOTS.load(std::sync::atomic::Ordering::Relaxed), "seeded": p::get(&p::SEEDED), "skipped": p::get(&p::SKIPPED), "lp2same": p::get(&p::LP2SAME), "known": p::get(&p::KNOWN), "lp_sec": p::get(&p::LP_NS) as f64 * 1e-9,
-           "judged": s.njudge, "refused": s.nrefused, "refusals": s.refusals, "empty_margin": f64::from_bits(p::get(&p::EMPTY_MARGIN)), "sec": sec})
+           "judged": s.njudge, "refused": s.nrefused, "refusals": s.refusals, "empty_margin": f64::from_bits(p::get(&p::EMPTY_MARGIN)),
+           "exact": {"with_bound": p::get(&p::EXACT_WITH), "without_bound": p::get(&p::EXACT_WITHOUT), "no_solution": p::get(&p::EXACT_NOSOL), "negative": p::get(&p::EXACT_NEG), "bound": f64::from_bits(p::get(&p::EXACT_BOUND))}, "sec": sec})
 }
 fn survivors_json(surv: &[(i64, Value)]) -> Value {
     Value::Object(surv.iter().map(|(a, w)| (a.to_string(), w.clone())).collect())
