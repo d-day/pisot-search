@@ -10,8 +10,13 @@ The effort column gives the default reasoning setting (`reasoningEffort`) when s
 | `hard-opus` | `gpt-6.2-sol` | `high` |
 | `math-fable` | `gpt-6.3-astra` | `high` |
 
-- **`gpt-6.1-terra` can replace `Sonnet`** for routine implementation, tests, documentation, operations checks and pull request preparation.
-- **`gpt-6.2-sol` at `high` can replace `hard-opus`** for difficult debugging, design, code review and planning irreversible or fleet changes outside mathematical research.
+Each row covers more than its short name suggests.
+
+- **`Sonnet` row, routine work:** implementation from a clear spec, dashboard, tests, documentation, operations checks, pull request preparation and mechanical edits.
+- **`hard-opus` row, difficult engineering, review and irreversible planning:** ambiguous debugging, design decisions, code review, and planning anything irreversible or fleet-affecting, outside mathematical research.
+- **`math-fable` row, research and exclusions:** new cuts, proof steps, judging a prune, survivor characterisation and the items in [`FABLE_REVIEW.md`](FABLE_REVIEW.md).
+  - **Anything that changes or judges what the search excludes** goes here, even when the file is code: caps and exclusions, cuts in `enum_q.c`, verifiers and certificates.
+  - **The full list** is under "Mathematical research and review" in `AGENTS.md`.
 
 Each substitute inherits the original role's cost guard, approval limits and review requirements.\
 A main agent that matches the model and effort for the role may work directly unless independent review is required.\
@@ -20,6 +25,19 @@ Otherwise delegate hard work without switching the main session's model.
 `ASTRA` is a qualified research agent for every `math-fable` assignment.\
 It can take the assignment as a subagent or do the work directly when it is the main agent.\
 Neither agent may independently review its own work.
+
+## Limits on every row
+
+The table says which model does which work.\
+These limits apply to every row and the table cannot show them.
+
+- **Cost guard:** a simple task that would use the `hard-opus` or `math-fable` row gets an `AskUserQuestion` box first.
+  - **Skipped when** Drew names the model.
+  - **Not asked** for tasks on the `hard-opus` or `math-fable` lists.
+- **Independent review:** the author never reviews their own work.
+  - **The routine agent** never certifies a proof step or prune.
+- **Approvals:** subagents never do anything on the `APPROVAL-GATE` list, whatever their row.
+- **Safety stops:** retry once on the previous revision, as set out under "Rules for delegated work" below.
 
 `AGENTS.md` holds the short rules that apply to every session: who does what, the cost guard and the `math-fable` triggers.\
 This page holds the longer rules for delegating and for what a subagent must return.\
