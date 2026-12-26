@@ -7,14 +7,14 @@ The effort column gives the default reasoning setting (`reasoningEffort`) when s
 | Role | Model | Effort |
 |---|---|---|
 | `Sonnet` | `gpt-6.2-sol` | `medium` |
-| `hard-opus` | `gpt-6.3-astra` | `high` |
+| `hard-opus` | `gpt-6.2-sol` | `high` |
 | `math-fable` | `gpt-6.3-astra` | `high` |
 
 - **`gpt-6.2-sol` can replace `Sonnet`** for routine implementation, tests, documentation, operations checks and pull request preparation.
-- **`gpt-6.3-astra` can replace `hard-opus`** for difficult debugging, design, code review and planning irreversible or fleet changes outside mathematical research.
+- **`gpt-6.2-sol` at `high` can replace `hard-opus`** for difficult debugging, design, code review and planning irreversible or fleet changes outside mathematical research.
 
 Each substitute inherits the original role's cost guard, approval limits and review requirements.\
-A qualified main agent may work directly unless independent review is required.\
+A main agent that matches the model and effort for the role may work directly unless independent review is required.\
 Otherwise delegate hard work without switching the main session's model.
 
 `ASTRA` is a qualified research agent for every `math-fable` assignment.\

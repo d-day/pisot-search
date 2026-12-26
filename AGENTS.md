@@ -126,11 +126,11 @@ Use a routine model for everyday work to save credits.\
 ChatGPT may use these substitutes directly or as subagents with the following default reasoning effort (`reasoningEffort`).
 
 - **`Sonnet` → `gpt-6.2-sol`** at `medium` for routine work.
-- **`hard-opus` → `gpt-6.3-astra`** at `high` for difficult work outside mathematical research.
+- **`hard-opus` → `gpt-6.2-sol`** at `high` for difficult work outside mathematical research.
 - **`math-fable` → `gpt-6.3-astra`** at `high` for mathematical research.
 
 Apply the same role, cost guard, approval and independent review rules to each substitute.\
-If the main agent already qualifies, it may handle the assignment directly unless independent review is required.\
+If the main agent already matches the model and effort for the role, it may work directly unless independent review is required.\
 Otherwise delegate hard work without switching the main session's model.
 
 - **Where the rules live:** this section, [docs/MODEL_ROUTING.md](docs/MODEL_ROUTING.md) and the subagents in [.claude/agents/](.claude/agents/): `math-fable` (Fable), `hard-opus` (Opus) and `hard-opus-5-5` (safety-stop retries).
