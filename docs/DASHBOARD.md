@@ -123,7 +123,7 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
 A frozen disk is a snapshot, or a similar copy, that keeps billing while nothing runs.\
 The last cell of each node's row shows the ones made from that node, so what it costs to keep them sits beside the node.
 
-* **What it shows:** `🧊 3`, a bar, `28.65/160 GB` and `≤$1.43/mo`.\
+* **What it shows:** `🧊 3`, `28.65/160 GB` and `≤$1.43/mo`.\
   That is how many there are, the data they hold out of the size they were made at, and the monthly cost of holding that data.
 * **Where it comes from:** `docs/fleet.json` (`disks.frozen` and `disks.rates`), which the page already reads every few minutes.\
   A disk counts under its `source_node`, wherever it is stored.
@@ -132,7 +132,7 @@ The last cell of each node's row shows the ones made from that node, so what it 
 * **Not read yet:** a disk with no `stored_gb` shows `≤30 GB` and `held not read`, and no cost.
 * **No rate:** the data held still shows, and the cost does not.
 * **Hover:** one line per disk, with its data, its cost and a note when its keep-until is `undecided`.
-* **Size:** the cell is a fixed `18.5em`, the last column of the shared grid, so no other cell loses its place.
+* **Size:** the cell is a fixed `15.5em`, the last column of the shared grid, so no other cell loses its place.
 * **Gigabytes:** the clouds' own, where 1 GB is `2^30` bytes. Disk sizes and prices use the same unit.
 
 ### Keeping the figures current

@@ -188,12 +188,10 @@
   .orch-node-row .orch-spent{white-space:nowrap}
   .orch-node-row .orch-why{color:var(--amber);overflow-wrap:anywhere;min-width:0}
   .orch-node-row .svc-tag{white-space:nowrap}
-  /* The frozen-disks cell (docs/fleet.json): a fixed 18.5em, so every row's cell is the same size:
-     snowflake and count, a bar of data held over size made, the GB, and the cost a month. */
-  .orch-node-row .orch-frozen{display:flex;align-items:center;gap:.43em;white-space:nowrap;flex:0 1 18.5em;width:18.5em;max-width:100%;min-width:0;overflow:hidden}
+  /* The frozen-disks cell (docs/fleet.json): a fixed 15.5em, so every row's cell is the same size:
+     snowflake and count, the data held over the size made (GB), and the cost a month. No bar: the numbers say it. */
+  .orch-node-row .orch-frozen{display:flex;align-items:center;gap:.43em;white-space:nowrap;flex:0 1 15.5em;width:15.5em;max-width:100%;min-width:0;overflow:hidden}
   .orch-frozen .fz-n{flex:none;width:2.3em;color:#7dd3fc;font-weight:700}
-  .orch-frozen .fz-bar{flex:none;width:2.7em;height:5px;border-radius:3px;background:#263354;overflow:hidden}
-  .orch-frozen .fz-bar i{display:block;height:100%;background:#7dd3fc}
   .orch-frozen .fz-gb{flex:none}
   .orch-frozen .fz-gb b,.orch-frozen .fz-cost{color:var(--text);font-weight:700}
   .orch-frozen .fz-cost{margin-left:auto}
@@ -202,7 +200,7 @@
   .orch-nodes{container-type:inline-size}
   @container (min-width:700px){
     .orch-rows{display:grid;column-gap:10px;
-      grid-template-columns:max-content max-content max-content max-content max-content fit-content(16em) max-content minmax(8em,1fr) 18.5em}
+      grid-template-columns:max-content max-content max-content max-content max-content fit-content(16em) max-content minmax(8em,1fr) 15.5em}
     .orch-node-row .orch-frozen:empty{display:block}
     .orch-node-row{display:grid;grid-template-columns:subgrid;grid-column:1/-1}
     .orch-node-row .orch-facts{display:contents}
@@ -901,7 +899,7 @@ const DEFAULT_ORCH = 'https://pisot-search-status-773643949985.s3.us-east-2.amaz
 const DEFAULT_ORCH_NODE = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_free_micro.json';
 const params = new URLSearchParams(location.search);
 // The cost ledger's summary, beside the status feeds (cluster/cost.py report --publish).
-const COST_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'cost_summary.json');
+const COST_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_cost.json');
 // What AWS and Google billed, daily totals (cluster/cost.py sync, docs/BILLED_COST.md).
 const BILLED_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_billed.json');
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
@@ -1378,7 +1376,7 @@ function historyToNow(d) {
 // published a summary with billed figures (cluster/cost.py report --publish,
 // docs/COST_LEDGER.md) -- the gap between bill and model ON THE SAME DAYS.
 // Billed figures are never invented here; no summary = no gap shown.
-let costLedger = null;  // cost_summary.json, fetched in pollFull
+let costLedger = null;  // status_cost.json, fetched in pollFull
 let billedData = null;  // status_billed.json, fetched in pollFull
 let billedNow = null;   // billedSummary(billedData), for the provider cards
 function setBilledData(doc) { billedData = doc || null; billedNow = billedSummary(billedData); }
@@ -1390,7 +1388,7 @@ function feedHourlyUsd(d) {
   return 0;
 }
 function costSummary(named, ledger, liveCount, activeNodes) {
-  // named: [[key, label, feedOrNull, live], ...]; ledger: parsed cost_summary.json or null.
+  // named: [[key, label, feedOrNull, live], ...]; ledger: parsed status_cost.json or null.
   const rows = named.filter(([, , d]) => d).map(([key, label, d, live]) => ({
     key, label,
     cum: d.cum_usd != null ? d.cum_usd : (d.est_usd || 0),
@@ -3545,7 +3543,6 @@ function orchFrozenCell(name) {
   const held = g.items.reduce((s, i) => s + (i.held || 0), 0);
   const cost = g.items.reduce((s, i) => s + (i.cost || 0), 0);
   const upper = g.items.some(i => i.upper);
-  const pct = g.size > 0 ? Math.min(100, Math.max(held > 0 ? 3 : 0, held / g.size * 100)) : 0;
   const lines = g.items.map(i => `${i.alias} · ${i.place} · ` +
     (i.held != null ? `${fzHeld(i.held)} of ${fzSize(i.size)} GB` : `size ${fzSize(i.size)} GB, data held not read`) +
     (i.cost != null ? ` · ${i.upper ? 'at most ' : ''}${fzCost(i.cost)}/mo` : '') +
@@ -3555,7 +3552,7 @@ function orchFrozenCell(name) {
     `GB are the clouds' own (2^30 bytes)${on ? `; read ${on}` : ''}. Rates and sizes: docs/fleet.json, docs/FLEET.md`].join('\n');
   return `<span class="orch-frozen" title="${orchEsc(tip)}"><b class="fz-n">🧊 ${g.n}</b>` +
     (known
-      ? `<span class="fz-bar"><i style="width:${pct.toFixed(0)}%"></i></span><span class="fz-gb"><b>${fzHeld(held)}</b>/${fzSize(g.size)} GB</span>`
+      ? `<span class="fz-gb"><b>${fzHeld(held)}</b>/${fzSize(g.size)} GB</span>`
       : `<span class="fz-gb">≤${fzSize(g.size)} GB</span><span class="fz-unread">held not read</span>`) +
     (priced ? `<span class="fz-cost">${upper ? '≤' : ''}${fzCost(cost)}/mo</span>` : '') + `</span>`;
 }
