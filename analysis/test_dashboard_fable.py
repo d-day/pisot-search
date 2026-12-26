@@ -26,8 +26,8 @@ def _status(spent=42.4, state='ok', age_s=60, spotlight=None):
 
 
 def _dossiers(text='Quiet cell. <b>no</b> survivors.', stale=False):
-    facts = {'quadrants_recorded': 4, 'candidates_enumerated': 12, 'survivors_by_status': {'BUDGET_EXCEEDED': 1, 'EMPTY': 2},
-             'survivors_undecided': 1, 'row_certified': False}
+    facts = {'quadrants_recorded': 4, 'candidates_enumerated': 4017, 'survivors_by_status': {'BUDGET_EXCEEDED': 1, 'EMPTY': 2},
+             'survivors_undecided': 1, 'enum_seconds': 459348.1, 'row_certified': False}
     return {'schema': 1, 'ai_written': True, 'reviewed': False,
             'cells': {'13-3': {'facts': facts, 'narrative': text, 'stale': stale, 'model': 'm', 'written_ts': 1}}}
 
@@ -68,12 +68,39 @@ def test_a_note_for_the_selected_cell_is_labelled_and_escaped():
         return
     d = _fable(pages)['dossier']
     assert not d['hidden'], d
-    assert "Fable's note · AI-written, unreviewed" in d['html'], d['html']
-    assert '&lt;b&gt;no&lt;/b&gt;' in d['html'] and '<b>no</b>' not in d['html'], 'the model text must be escaped'
-    assert 'counted: 4 quadrants recorded · 12 candidates' in d['html'], d['html']
-    assert '1 BUDGET_EXCEEDED, 2 EMPTY' in d['html'] and '<b>1 undecided</b>' in d['html'], d['html']
-    assert 'certified' not in d['html'].lower().replace('not reviewed', ''), 'the note never speaks for the grid'
-    print('[ok] fable: the note is labelled AI-written, escaped, and shows the counted facts apart')
+    h = d['html']
+    assert "Fable's note" in h and 'AI-written, unreviewed' in h, h
+    assert '&lt;b&gt;no&lt;/b&gt;' in h and '<b>no</b>' not in h, 'the model text must be escaped'
+    # the counted facts sit apart from the note, in plain words and with readable numbers
+    assert 'Search pieces' in h and 'Candidates tried' in h and '4,017' in h, h
+    assert 'about 5.3 days of computing' in h, h
+    assert '2 checked, nothing found' in h and '1 still undecided (ran out of budget)' in h, h
+    assert 'quadrants' not in h and 'BUDGET_EXCEEDED' not in h and 'EMPTY' not in h, 'no jargon or status codes'
+    assert 'fd-tile warn' in h and 'still open, not ruled out' in h, 'undecided cases are flagged'
+    assert 'certified' not in h.lower().replace('not reviewed', ''), 'the note never speaks for the grid'
+    print('[ok] fable: the note is labelled AI-written, escaped, and shows the counted facts apart in plain words')
+
+
+def test_old_notes_with_markdown_show_as_clean_paragraphs():
+    text = '**Cell t = 13, L = 3**\n\nFirst part with `code`.\n- a list mark\n\nSecond   paragraph.'
+    pages = tr.render({'now': NOW, 'fable': {'status': _status(), 'dossiers': _dossiers(text=text)}})
+    if pages is None:
+        return
+    h = _fable(pages)['dossier']['html']
+    assert '**' not in h and '`' not in h and '- a list mark' not in h, h
+    assert h.count('<p>') == 3 and '<p>Second paragraph.</p>' in h, h
+    print('[ok] fable: markdown in an old note is cleaned and shown as paragraphs')
+
+
+def test_an_all_clear_cell_shows_no_warning():
+    d = _dossiers()
+    d['cells']['13-3']['facts'].update(survivors_by_status={'EMPTY': 5}, survivors_undecided=0)
+    pages = tr.render({'now': NOW, 'fable': {'status': _status(), 'dossiers': d}})
+    if pages is None:
+        return
+    h = _fable(pages)['dossier']['html']
+    assert 'fd-tile warn' not in h and 'fd-tile good' in h and 'no undecided cases recorded' in h, h
+    print('[ok] fable: a cell with nothing undecided shows no warning')
 
 
 def test_a_cell_without_a_note_hides_the_box_and_a_stale_note_says_so():

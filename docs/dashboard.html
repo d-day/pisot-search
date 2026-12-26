@@ -63,11 +63,21 @@
   .fable-fuel i b { display:block; height:100%; background:var(--green); }
   .fable-fuel.paced { color:var(--amber); border-color:var(--amber); } .fable-fuel.paced i b { background:var(--amber); }
   .fable-fuel.stopped, .fable-fuel.stale { color:var(--red); border-color:var(--red); } .fable-fuel.stopped i b { background:var(--red); }
-  .fable-dossier { margin-top:8px; border-color:#3b2f63; }
-  .fable-dossier .fd-tag { color:#c4b5fd; font-weight:700; }
-  .fable-dossier .fd-text { color:#dbe4f7; margin:4px 0; font-family:ui-sans-serif,system-ui,sans-serif; font-size:13.5px; line-height:1.55; }
-  .fable-dossier .fd-facts { color:#93a4c7; font-size:11.5px; }
-  .fable-dossier .fd-stale { color:var(--amber); }
+  .fable-dossier { margin-top:10px; border:1px solid #3b2f63; border-left:3px solid #8b5cf6; border-radius:10px; padding:12px 16px; background:linear-gradient(180deg,#171233 0%,#121a2f 100%); }
+  .fable-dossier .fd-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .fable-dossier .fd-tag { color:#c4b5fd; font-weight:700; font-size:0.92rem; font-family:ui-sans-serif,system-ui,sans-serif; }
+  .fable-dossier .fd-chip { font:600 0.66rem ui-sans-serif,system-ui,sans-serif; letter-spacing:.03em; padding:1px 8px; border-radius:999px; border:1px solid #4a3d7d; color:#b4a7e8; background:#1b1540; }
+  .fable-dossier .fd-chip.fd-stale { color:var(--amber); border-color:var(--amber); background:transparent; }
+  .fable-dossier .fd-text { color:#e6edf7; margin:9px 0 12px; max-width:70ch; font-family:ui-sans-serif,system-ui,sans-serif; font-size:14.5px; line-height:1.65; }
+  .fable-dossier .fd-text p { margin:0 0 8px; } .fable-dossier .fd-text p:last-child { margin:0; }
+  .fable-dossier .fd-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; }
+  .fable-dossier .fd-tile { background:#0e1427; border:1px solid var(--border); border-radius:8px; padding:7px 10px; min-width:0; }
+  .fable-dossier .fd-k { font:600 0.66rem ui-sans-serif,system-ui,sans-serif; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+  .fable-dossier .fd-v { font:700 1.15rem ui-sans-serif,system-ui,sans-serif; color:var(--text); margin-top:1px; font-variant-numeric:tabular-nums; }
+  .fable-dossier .fd-sub { font:0.72rem/1.35 ui-sans-serif,system-ui,sans-serif; color:#93a4c7; margin-top:2px; }
+  .fable-dossier .fd-tile.warn { border-color:var(--amber); } .fable-dossier .fd-tile.warn .fd-v { color:var(--amber); }
+  .fable-dossier .fd-tile.good .fd-v { color:var(--green); }
+  .fable-dossier .fd-foot { margin-top:8px; font:0.7rem ui-sans-serif,system-ui,sans-serif; color:var(--muted); }
   .fable-spot { margin-top:8px; border:1px solid #3b2f63; border-radius:10px; padding:9px 14px; background:#120f26; font-size:12.5px; }
   .fable-spot h3 { margin:0 0 4px; font-size:0.82rem; color:#c4b5fd; }
   .fable-spot .sp { padding:5px 0; border-top:1px solid #241d46; }
@@ -1575,17 +1585,49 @@ function fableFuelState(st, nowMs) {
     (stale ? `Last published ${fmtDur(ageMs / 1000)} ago.` : '');
   return { text: `$${Math.round(w.spent_usd)}/$${Math.round(w.cap_usd)} wk`, cls, title, pct };
 }
+// A note as plain paragraphs. The model is told to write plain text; this also cleans notes written before that
+// (markdown bold, headings, list marks) so they never show stray symbols.
+function fablePlain(text) {
+  return String(text ?? '').replace(/(\*\*|__|`)/g, '').replace(/^\s{0,3}#{1,6}\s*/gm, '')
+    .replace(/^\s*(?:[-*•]|\d+[.)])\s+/gm, '').replace(/[ \t]+/g, ' ').trim()
+    .split(/\n\s*\n/).map(p => p.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
+}
+const fableNum = n => Number.isFinite(+n) && n !== null && n !== '' ? (+n).toLocaleString('en-US') : '?';
+// A length of time in the words a person would use.
+function fableSpan(s) {
+  s = +s;
+  if (!(s > 0)) return null;
+  if (s < 90) return `${Math.round(s)} seconds`;
+  if (s < 5400) return `about ${Math.round(s / 60)} minutes`;
+  if (s < 172800) return `about ${Math.round(s / 3600)} hours`;
+  const d = s / 86400;
+  return `about ${d < 10 ? d.toFixed(1) : Math.round(d)} days`;
+}
+// Survivor statuses in plain words. Only the two we know are translated; any other is shown as it is.
+const FABLE_STATUS_WORDS = { EMPTY: 'checked, nothing found', BUDGET_EXCEEDED: 'still undecided (ran out of budget)' };
 function fableDossierHtml(doc, t, L) {
   const c = doc && doc.cells && doc.cells[`${t}-${L}`];
   if (!c || !c.narrative) return '';
   const f = c.facts || {};
-  const sv = Object.entries(f.survivors_by_status || {}).map(([k, n]) => `${orchEsc(n)} ${orchEsc(k)}`).join(', ') || 'none';
-  return `<div><span class="fd-tag" title="Written by a model from the counted facts below. Not reviewed, not a proof.">Fable's note · AI-written, unreviewed</span>` +
-    `${c.stale ? ' <span class="fd-stale" title="The counts changed after this note was written">· older than the counts</span>' : ''}</div>` +
-    `<div class="fd-text">${orchEsc(c.narrative)}</div>` +
-    `<div class="fd-facts" title="Counted from the main ledger file by code, not by the model. Cells kept in the ledger archive are not included.">` +
-    `counted: ${orchEsc(f.quadrants_recorded ?? '?')} quadrants recorded · ${orchEsc(f.candidates_enumerated ?? '?')} candidates · survivors: ${sv}` +
-    `${f.survivors_undecided ? ` · <b>${orchEsc(f.survivors_undecided)} undecided</b>` : ''}</div>`;
+  const paras = fablePlain(c.narrative);
+  if (!paras.length) return '';
+  const by = Object.entries(f.survivors_by_status || {});
+  const total = by.reduce((a, [, n]) => a + (+n || 0), 0);
+  const subs = by.map(([k, n]) => `${fableNum(n)} ${orchEsc(FABLE_STATUS_WORDS[k] || String(k).toLowerCase().replace(/_/g, ' '))}`).join('<br>');
+  const undecided = +f.survivors_undecided || 0;
+  const span = fableSpan(f.enum_seconds);
+  const tile = (k, v, sub, cls) => `<div class="fd-tile${cls ? ' ' + cls : ''}"><div class="fd-k">${k}</div><div class="fd-v">${v}</div>` +
+    `${sub ? `<div class="fd-sub">${sub}</div>` : ''}</div>`;
+  return `<div class="fd-head"><span class="fd-tag" title="Written by a model from the counted facts below. Not reviewed, not a proof.">Fable's note</span>` +
+    `<span class="fd-chip" title="Written by a model from the counted facts below. Not reviewed, not a proof.">AI-written, unreviewed</span>` +
+    `${c.stale ? '<span class="fd-chip fd-stale" title="The counts changed after this note was written">older than the counts</span>' : ''}</div>` +
+    `<div class="fd-text">${paras.map(p => `<p>${orchEsc(p)}</p>`).join('')}</div>` +
+    `<div class="fd-grid" title="Counted from the main ledger file by code, not by the model.">` +
+    tile('Search pieces', fableNum(f.quadrants_recorded), 'recorded for this cell') +
+    tile('Candidates tried', fableNum(f.candidates_enumerated), span ? `${orchEsc(span)} of computing` : '') +
+    tile('Left after filtering', fableNum(total), subs || 'none') +
+    tile('Undecided', undecided ? fableNum(undecided) : 'none', undecided ? 'still open, not ruled out' : 'no undecided cases recorded', undecided ? 'warn' : 'good') +
+    `</div><div class="fd-foot">Counted by code from the main results file. Cells kept in the archive are not included.</div>`;
 }
 function fableSpotlightHtml(st) {
   const items = (st && Array.isArray(st.spotlight) ? st.spotlight : []).slice(0, 5);
