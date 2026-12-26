@@ -7,7 +7,7 @@ file, so the cell adds no request. Each disk is counted under the node it was ma
 * Before the file is read, every row keeps an empty cell, so the grid does not jump when it arrives.
 * A node with no frozen disk says so. A disk whose data has not been read shows its size only and no cost.
 * A cloud whose rate is an upper bound (AWS) shows its cost with a leading "≤"; Google's exact one does not.
-* The cell is a fixed 18.5em wide, the last column of the shared grid, so no other cell loses its place.
+* The cell is a fixed 15.5em wide, the last column of the shared grid, so no other cell loses its place.
 
 Run: python3 analysis/test_dashboard_frozen.py
 
@@ -97,7 +97,7 @@ def test_count_data_held_and_cost_per_node():
     # three disks from aws-east1 (one made in another region): 8 + 10 + 8.5 held of 30 + 100 + 30
     assert '<b class="fz-n">🧊 3</b>' in a, a
     assert '<b>26.50</b>/160 GB' in a, a
-    assert 'style="width:17%"' in a, ('26.5 of 160 is 16.6% of the bar', a)
+    assert 'fz-bar' not in a and 'style="width:' not in a, ('no bar: the GB figures say it', a)
     assert '<span class="fz-cost">≤$1.06/mo</span>' in a, ('AWS rate is an upper bound: 26.5 GB x $0.04', a)
     g = cells['gcs-cent1']
     assert '🧊 1' in g and '<b>2.00</b>/30 GB' in g, g
@@ -111,7 +111,7 @@ def test_unread_size_shows_the_size_only():
         return
     e = cells['aws-east2']
     assert '🧊 1' in e and '≤30 GB' in e and 'held not read' in e, e
-    assert 'fz-cost' not in e and 'fz-bar' not in e, ('no cost or bar without a stored size', e)
+    assert 'fz-cost' not in e, ('no cost without a stored size', e)
     print('[ok] a disk whose data was not read shows its size and no cost')
 
 
@@ -180,9 +180,9 @@ def test_the_real_file_renders_and_matches_its_own_numbers():
 def test_the_cell_is_the_last_fixed_column_of_the_shared_grid():
     with open(os.path.join(tr.REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
         css = f.read()
-    assert 'minmax(8em,1fr) 18.5em}' in css, 'the grid ends with the frozen column, after the parked reason'
-    assert 'flex:0 1 18.5em;width:18.5em' in css, 'the cell itself is 18.5em wide'
-    print('[ok] the frozen cell is a fixed 18.5em, the last column')
+    assert 'minmax(8em,1fr) 15.5em}' in css, 'the grid ends with the frozen column, after the parked reason'
+    assert 'flex:0 1 15.5em;width:15.5em' in css, 'the cell itself is 15.5em wide'
+    print('[ok] the frozen cell is a fixed 15.5em, the last column')
 
 
 if __name__ == '__main__':
