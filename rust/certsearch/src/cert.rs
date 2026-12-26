@@ -168,11 +168,13 @@ pub fn farkas_candidates(n: usize, tf: usize, chains: &[(CT, CT)], fark: &(Vec<f
 ///
 ///   * every coordinate cancels:  nu(group of v) + sum of the multipliers of the chains that end at v
 ///     - sum of those that start at v = 0;
-///   * the bound is zero:  sum of the multipliers times (end constant - start constant) - nu0 b0 - nu1 b1 = 0
-///     (a second variant leaves this equation out and lets the judge decide);
+///   * every position that the chains name cancels: the multipliers of the chains that end at it minus those that start at it
+///     are 0 (the judge keeps a position as a symbol, so a position that does not cancel costs the width of its enclosure);
+///   * the rest of the bound is zero:  nu0 b0 + nu1 b1 = 0  (a second variant leaves this equation out and lets the judge decide);
 ///   * the multipliers of the chains add up to 1.
 ///
-/// Constants are the floats of the model turned into the nearest fraction with a denominator below 10^9.
+/// Positions are told apart by the value of their float; b0, b1 are the floats of the model turned into the nearest fraction with a
+/// denominator below 10^9.
 /// Whatever this returns is only a candidate: the judge decides.  Free unknowns of the system are taken from the
 /// float dual, rounded to denominators up to 4096.  Only for one A_1 (lo == hi) and the two equations of level 1.
 pub fn exact_candidates(n: usize, tf: usize, chains: &[(CT, CT)], b: &[f64], fark: &(Vec<f64>, Vec<f64>), lo: i64, hi: i64) -> Vec<Cert> {
@@ -223,6 +225,37 @@ pub fn exact_candidates(n: usize, tf: usize, chains: &[(CT, CT)], b: &[f64], far
     }
     obj[support.len()] = Rational::from(-&b0);
     obj[support.len() + 1] = Rational::from(-&b1);
+    // one row for every position (value of a constant end) that the support names
+    let mut pos_rows: Vec<Vec<Rational>> = Vec::new();
+    {
+        let mut seen: Vec<u64> = Vec::new();
+        for &i in &support {
+            for e in [&chains[i].0, &chains[i].1] {
+                if let CT::C(v) = *e {
+                    if !seen.contains(&v.to_bits()) {
+                        seen.push(v.to_bits());
+                        let mut row = vec![Rational::new(); m + 1];
+                        for (j, &i2) in support.iter().enumerate() {
+                            if let CT::C(w) = chains[i2].1 {
+                                if w.to_bits() == v.to_bits() {
+                                    row[j] += 1;
+                                }
+                            }
+                            if let CT::C(w) = chains[i2].0 {
+                                if w.to_bits() == v.to_bits() {
+                                    row[j] -= 1;
+                                }
+                            }
+                        }
+                        pos_rows.push(row);
+                    }
+                }
+            }
+        }
+    }
+    let mut bnd = vec![Rational::new(); m + 1];
+    bnd[support.len()] = Rational::from(-&b0);
+    bnd[support.len() + 1] = Rational::from(-&b1);
     let mut norm = vec![Rational::new(); m + 1];
     for j in 0..support.len() {
         norm[j] = Rational::from(1);
@@ -231,8 +264,9 @@ pub fn exact_candidates(n: usize, tf: usize, chains: &[(CT, CT)], b: &[f64], far
     let mut out: Vec<Cert> = Vec::new();
     for with_bound in [true, false] {
         let mut rows = stat.clone();
+        rows.extend(pos_rows.iter().cloned());
         if with_bound {
-            rows.push(obj.clone());
+            rows.push(bnd.clone());
         }
         rows.push(norm.clone());
         let sol = match reduce(rows, m) {
@@ -370,13 +404,22 @@ mod exact_tests {
     }
 
     #[test]
-    fn when_the_bound_cannot_be_zero_only_the_variant_without_it_gives_a_candidate() {
-        // x0 > ... only one chain, x0 < 1/2: stationarity gives nu0 = k and the bound row 0.5 k - nu0 b0 = 0 has no solution with k = 1
+    fn a_position_that_does_not_cancel_gives_no_candidate() {
+        // x0 < 1/2 alone: the position 1/2 would be left with the coefficient k, which the judge pays for with an enclosure
         let chains = vec![(CT::X(0), CT::C(0.5))];
         let fark = (vec![1.0], vec![0.0, 0.0]);
-        let cs = exact_candidates(1, 1, &chains, &[1.0, 0.0], &fark, 3, 3);
-        assert_eq!(cs.len(), 1);
-        assert_eq!((cs[0].nu[0], cs[0].lden), (1, 1));
+        assert!(exact_candidates(1, 1, &chains, &[1.0, 0.0], &fark, 3, 3).is_empty());
+    }
+
+    #[test]
+    fn the_bound_equation_on_the_equality_constants_picks_the_variant() {
+        // nu0 b0 = 0 with b0 = 1 forces nu0 = 0; the stationarity x0 < x1, x1 < x0 allows it. With b0 = 1 the first variant still
+        // gives the halves, and no multiplier on the equality
+        let chains = vec![(CT::X(0), CT::X(1)), (CT::X(1), CT::X(0))];
+        let fark = (vec![0.5, 0.5], vec![0.0, 0.0]);
+        let cs = exact_candidates(2, 2, &chains, &[1.0, 0.0], &fark, 7, 7);
+        assert!(!cs.is_empty());
+        assert!(cs.iter().all(|c| c.nu[0] == 0));
     }
 
     #[test]
