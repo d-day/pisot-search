@@ -149,6 +149,12 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_PIECE_MIRROR` | searches | `dynamo`: copy each piece outcome to DynamoDB; `0`: off |
 | `PISOT_TEST_PIECE_MIRROR_DRAIN_SEC` | searches | seconds the end waits for the mirror's writer, 1 to 7200 |
 | `PISOT_TEST_PIECE_MIRROR_WRITERS` | searches | writer threads for the mirror, 1 to 16 |
+| `PISOT_TEST_PIECE_QUEUE` | searches | `dynamo`: every node shares single pieces through DynamoDB; `0`: off ([PIECE_QUEUE.md](PIECE_QUEUE.md)) |
+| `PISOT_TEST_PIECE_QUEUE_LEASE_SEC` | searches | seconds a piece lease lasts, 60 to 3600 |
+| `PISOT_TEST_PIECE_QUEUE_SPILL_BYTES` | searches | pieces with more packed data than this keep it in S3, 0 to 350000 |
+| `PISOT_TEST_PIECE_QUEUE_SHARE_SEC` | searches | seconds a piece must have run before it can be split for an idle core, 0 to 600 |
+| `PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH` | searches | how deep pieces split, 0 to 99 |
+| `PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT` | searches | `1`: split a new cell before searching it; `0`: off |
 | `PISOT_TEST_BB` | `--survivors` | `python` or `c` |
 | `PISOT_TEST_BB_THREADS` | `--survivors` | threads per survivor |
 | `PISOT_TEST_FIRST_HIT` | `--survivors` | `0` or `1` |

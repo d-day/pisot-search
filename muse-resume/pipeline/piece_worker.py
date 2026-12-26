@@ -1,0 +1,1124 @@
+#!/usr/bin/env python3
+"""Piece-shared search worker over DynamoPieceQueue (Part B of
+docs/GRANULAR_WORK_DESIGN.md, test runs only while gated by
+PISOT_TEST_PIECE_QUEUE=dynamo).
+
+Instead of leasing whole (case, t, delta, L) cells in S3, every node shares
+individual prefix-range pieces of every active cell through the DynamoDB table
+`pisot-pieces` (cluster/piece_queue_dynamo.py).  Small piece outputs stay inline
+in DynamoDB (v2); larger blobs (> PISOT_TEST_PIECE_QUEUE_SPILL_BYTES, default 3 KB)
+spill to S3 via in-process boto3 (cluster/work_list_s3.py, never the aws CLI).
+
+Aggressive splitting across cores AND across nodes:
+  * Cells are seeded on demand (lowest t first, respecting A1 before B0) with
+    exact load_or_init_split roots.json (compatible with cluster/audit_cell.py).
+  * When a freshly seeded cell has fewer open pieces than the fleet's cores,
+    proactive pure-Python _split_spec commits fan the root ranges out before
+    enum_q even starts, so every node lights up immediately.
+  * Each node publishes a lightweight heartbeat (total_cores, idle_cores) to
+    DynamoDB.  Whenever local cores OR any other live node has idle cores and
+    open pieces are scarce, busy nodes send SIGUSR2 to their longest-running
+    enum_q processes (older than PISOT_TEST_PIECE_QUEUE_SHARE_SEC, default 10 s),
+    committing a partial record and publishing all disjoint _continue_specs
+    children (up to depth t-1) to DynamoDB open/ for any idle core or node to
+    claim immediately.
+  * When every piece of a cell is sealed, one node claims lease/__assemble__,
+    runs piece_store.walk() to positively prove 100% tree coverage, merges and
+    verifies all Q lines and survivors, writes results.jsonl + S3 done/, uploads
+    the A1 qcache for any node to filter B0 in parallel across its cores, and
+    seals the cell done.
+"""
+import concurrent.futures
+import gzip
+import hashlib
+import json
+import multiprocessing
+import os
+import random
+import signal
+import socket
+import sys
+import tempfile
+import threading
+import time
+import uuid
+
+import piece_mirror
+import q_search
+from reconcile import label
+
+ENV = 'PISOT_TEST_PIECE_QUEUE'
+ON = 'dynamo'
+LEASE_ENV = ENV + '_LEASE_SEC'
+SPILL_ENV = ENV + '_SPILL_BYTES'
+SHARE_ENV = ENV + '_SHARE_SEC'
+DEPTH_ENV = ENV + '_SPLIT_DEPTH'
+PROACTIVE_ENV = ENV + '_PROACTIVE_SPLIT'
+
+DEFAULT_LEASE_SEC = 300
+DEFAULT_SPILL_BYTES = 3_000
+DEFAULT_SHARE_SEC = 10.0
+DEFAULT_SPLIT_DEPTH = 99      # q_search._split_depth(t) clamps to t - 1
+HEARTBEAT_EVERY_SEC = 10.0
+REFRESH_EVERY_SEC = 10.0       # how often the list of finished cells is read
+IDLE_POLL_SEC = 4.0
+MAX_SHARE_ASK = 8              # pieces one node asks to have split in one go
+DEFAULT_UNITS_PER_S = 3.0      # read and write units a second until the fleet size is known
+PAUSE_EVERY_SEC = 0.5
+B0_CHUNK_LINES = 256          # lines per worker process when filtering A1 qcache in parallel
+
+
+def requested(env=None):
+    env = os.environ if env is None else env
+    return env.get(ENV, '').strip() not in ('', '0')
+
+
+def _parse_int(env, name, default, lo, hi):
+    raw = env.get(name, '').strip()
+    if raw == '':
+        return default
+    if not raw.isdigit() or not lo <= int(raw) <= hi:
+        raise ValueError(f'{name}={raw!r}: use a whole number from {lo} to {hi} (default {default}).')
+    return int(raw)
+
+
+def _parse_float(env, name, default, lo, hi):
+    raw = env.get(name, '').strip()
+    if raw == '':
+        return default
+    try:
+        v = float(raw)
+    except ValueError:
+        v = -1.0
+    if not lo <= v <= hi:
+        raise ValueError(f'{name}={raw!r}: use a number from {lo} to {hi} (default {default}).')
+    return v
+
+
+def settings(env=None):
+    env = os.environ if env is None else env
+    return {
+        'lease_s': _parse_int(env, LEASE_ENV, DEFAULT_LEASE_SEC, 60, 3600),
+        'spill_bytes': _parse_int(env, SPILL_ENV, DEFAULT_SPILL_BYTES, 0, 350_000),
+        'share_sec': _parse_float(env, SHARE_ENV, DEFAULT_SHARE_SEC, 0.0, 600.0),
+        'split_depth': _parse_int(env, DEPTH_ENV, DEFAULT_SPLIT_DEPTH, 0, 99),
+        'proactive_split': env.get(PROACTIVE_ENV, '1').strip() != '0',
+    }
+
+
+def check_args(test_run, s3_queue, env=None):
+    """Refusal message for PISOT_TEST_PIECE_QUEUE, or None when off/valid."""
+    env = os.environ if env is None else env
+    v = env.get(ENV, '').strip()
+    if v in ('', '0'):
+        return None
+    if v != ON:
+        return f'{ENV}={v!r}: use {ON} (on) or 0 (off).'
+    if not test_run:
+        return (f'{ENV}={ON} is for test runs only until parity is verified and proof '
+                'rollout is approved. Pass --test-run, or unset it for proof work.')
+    if not s3_queue:
+        return (f'{ENV}={ON} needs the test run\'s shared S3 queue (--s3-queue) for '
+                'done markers, settings checks and S3 blob spill.')
+    if piece_mirror.requested(env):
+        return (f'{ENV}={ON} already writes piece records to DynamoDB; unset '
+                f'{piece_mirror.ENV} so the two do not double-write.')
+    try:
+        settings(env)
+    except ValueError as e:
+        return str(e)
+    why = piece_mirror.botocore_problem()
+    if why:
+        return (f'{ENV}={ON} needs botocore (in-process DynamoDB client), but it cannot '
+                f'be imported here: {why}.')
+    return None
+
+
+def _cluster_dir():
+    return os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                        '..', '..', 'cluster'))
+
+
+def _ensure_cluster_path():
+    d = _cluster_dir()
+    if d not in sys.path:
+        sys.path.insert(0, d)
+
+
+def _cell_identity(key, caps, trace_k, split_depth):
+    _ensure_cluster_path()
+    import piece_store as ps
+    case, t, delta, L = key
+    mode = q_search._enum_q_mode(case, delta)
+    research = piece_mirror.research_list()
+    return ps.make_identity(
+        enum_q_version=q_search.ENUM_Q_VERSION,
+        code_id=json.dumps([q_search.ENUM_Q_VERSION, trace_k, mode, ','.join(research)],
+                           separators=(',', ':')),
+        mode=mode, trace_k=trace_k, split_depth=split_depth,
+        research=research, caps=caps,
+    )
+
+
+def _first_queue_for(key, trace_k):
+    """Exact initial queue from q_search.load_or_init_split without touching CKPT_DIR."""
+    old = q_search.CKPT_DIR
+    with tempfile.TemporaryDirectory() as d:
+        q_search.CKPT_DIR = d
+        try:
+            return q_search.load_or_init_split(*key, trace_k=trace_k)['queue']
+        finally:
+            q_search.CKPT_DIR = old
+
+
+class PieceQueueFatal(RuntimeError):
+    """The run cannot go on and no other node can mend it: the worker ends with exit code 1."""
+
+
+class LeaseKeeper(threading.Thread):
+    """Renews every lease the worker holds, on its own thread, so a long step in the main loop
+    (an assembly, a survivor filter, a slow commit) cannot let a lease run out.  A lost lease is
+    left alone: asking again only costs a refused write."""
+
+    def __init__(self, pq, every=1.0, log=print):
+        super().__init__(name='piece-lease-keeper', daemon=True)
+        self.pq, self.every, self.log = pq, every, log
+        self._leases = {}
+        self._mutex = threading.Lock()
+        self._halt = threading.Event()
+        self.renewed = 0
+        self.failed = 0
+
+    def add(self, lease):
+        with self._mutex:
+            self._leases[(lease.cell, lease.pid)] = lease
+
+    def drop(self, lease):
+        with self._mutex:
+            self._leases.pop((lease.cell, lease.pid), None)
+
+    def held(self):
+        with self._mutex:
+            return list(self._leases.values())
+
+    def stop(self):
+        self._halt.set()
+
+    def run(self):
+        while not self._halt.wait(self.every):
+            for lease in self.held():
+                if lease.lost:
+                    continue
+                try:
+                    if self.pq.due(lease) and self.pq.renew(lease):
+                        self.renewed += 1
+                except Exception as exc:    # the main loop meets the same error on its own call
+                    self.failed += 1
+                    self.log(f'piece queue: renewing {lease.cell}/{lease.pid}: {exc!r}', flush=True)
+
+
+def _append_row_once(results_path, row):
+    """Append a finished cell's row unless this file already holds one for the cell, so a retry
+    after a failed step later in the finish never writes the row twice.  True when written."""
+    key = (row['case'], row['t'], row['delta'], row['L'])
+    try:
+        with open(results_path) as f:
+            for ln in f:
+                try:
+                    r = json.loads(ln)
+                except ValueError:
+                    continue
+                if isinstance(r, dict) and (r.get('case'), r.get('t'), r.get('delta'), r.get('L')) == key:
+                    return False
+    except OSError:
+        pass
+    with open(results_path, 'a') as f:
+        f.write(json.dumps(row) + '\n')
+        f.flush()
+        os.fsync(f.fileno())
+    return True
+
+
+def _run_piece_isolated(case, t, delta, L, spec, eff_timeout, trace_k):
+    """Run one spec in a pool worker and return its outcome + raw Q bytes so the
+    parent can commit straight to DynamoDB without depending on local split files.
+    The Q file stays on disk until the commit has landed (cleanup_piece), so a commit that
+    has to be retried does not search the piece again."""
+    res = q_search.run_spec_isolated(case, t, delta, L, spec, eff_timeout, trace_k)
+    if res.get('status') in ('done', 'resumed'):
+        pdir = q_search._parts_dir(case, t, delta, L)
+        q_path = os.path.join(pdir, q_search._spec_tag(spec) + '.txt')
+        with open(q_path, 'rb') as f:       # unreadable is an error, never an empty piece
+            res['q_bytes'] = f.read()
+    return res
+
+
+def cleanup_piece(case, t, delta, L, spec):
+    """Remove a committed piece's saved search state and its Q file."""
+    try:
+        q_search.clear_saved_check(case, t, delta, L, spec)
+        os.remove(os.path.join(q_search._parts_dir(case, t, delta, L),
+                               q_search._spec_tag(spec) + '.txt'))
+    except OSError:
+        pass
+
+
+def _filter_chunk(case, t, delta, L, lines, trace_k):
+    """Filter one slice of A1 qcache lines in a worker process (for parallel B0)."""
+    return q_search.filter_lines(case, t, delta, L, lines, trace_k=trace_k)
+
+
+def _qcache_blob_name(t, L, trace_k):
+    return f'qcache/A1B0_t{t}_L{L}_tr{trace_k}_v{q_search.ENUM_Q_VERSION}.txt.gz'
+
+
+def qcache_matches_a1(summary, blob):
+    """True when `summary` (A1's done/cell.json) records exactly this qcache: its sha256 and its
+    line count.  B0 is filtered from that blob, so it must be the very one A1's assembly wrote."""
+    if not isinstance(summary, dict) or not isinstance(blob, (bytes, bytearray)):
+        return False
+    if summary.get('qcache_sha256') != hashlib.sha256(blob).hexdigest():
+        return False
+    try:
+        n = sum(1 for ln in gzip.decompress(blob).decode('utf-8').splitlines() if ln.strip())
+    except (OSError, ValueError, EOFError):
+        return False
+    return summary.get('qcache_lines') == n == summary.get('Q_count')
+
+
+def _filter_b0_from_qcache(ex, key, lines, workers, trace_k, stop_state, on_tick=None):
+    """Filter A1's Q lines for B0 across all local worker processes in parallel.
+    Returns (survivors, stats, elapsed) or None if stopped early."""
+    case, t, delta, L = key
+    t0 = time.time()
+    if not lines:
+        return [], {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}, 0.0
+    chunk_sz = max(1, min(B0_CHUNK_LINES, (len(lines) + max(1, workers * 4) - 1) // max(1, workers * 4)))
+    chunks = [lines[i:i + chunk_sz] for i in range(0, len(lines), chunk_sz)]
+    futs = [ex.submit(_filter_chunk, case, t, delta, L, ch, trace_k) for ch in chunks]
+    all_surv = []
+    tot_stats = {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
+    for fut in futs:
+        while not fut.done():
+            if stop_state.get('sig') is not None:
+                for f in futs:
+                    f.cancel()
+                return None
+            if on_tick is not None and not on_tick():
+                for f in futs:
+                    f.cancel()
+                return None
+            time.sleep(0.1)
+        surv, st = fut.result()
+        all_surv.extend(surv)
+        for k in tot_stats:
+            tot_stats[k] += st.get(k, 0)
+    return all_surv, tot_stats, time.time() - t0
+
+
+def build_queue(s3q, test_run, host, *, env=None, client=None, blob_store=None,
+                clock=None, mono=None, rng=None, skew_limit_s=30, units_per_s=DEFAULT_UNITS_PER_S):
+    """Construct DynamoPieceQueue for a shared test run."""
+    _ensure_cluster_path()
+    from piece_queue_dynamo import DynamoPieceQueue
+    from piece_store_dynamo import DynamoPieceStore
+    from work_list_s3 import S3Results, ResultStoreError
+
+    cfg = settings(env)
+    if blob_store is None and s3q is not None:
+        blob_uri = f's3://{s3q.bucket}/{s3q._blob_key("piece-blobs")}'
+        try:
+            if s3q.s3 is not None:
+                blob_store = S3Results(blob_uri, client=s3q.s3)
+            else:
+                blob_store = S3Results(blob_uri)
+        except (ResultStoreError, ValueError) as exc:
+            print(f'piece queue: S3 blob spill unavailable ({exc}); keeping blobs in DynamoDB',
+                  flush=True)
+            blob_store = None
+    store = DynamoPieceStore(
+        client=client, host=host, namespace=f'test-runs/{test_run}',
+        max_pool_connections=16, blob_store=blob_store,
+    )
+    owner = f'{host}/{uuid.uuid4().hex[:8]}'
+    pq = DynamoPieceQueue(
+        store, owner, lease_s=cfg['lease_s'], spill_bytes=cfg['spill_bytes'],
+        blob_store=blob_store, skew_limit_s=skew_limit_s,
+        clock=clock, mono=mono, rng=rng, units_per_s=units_per_s,
+    )
+    return pq, cfg
+
+
+def run_piece_queue(
+    *,
+    pq,
+    cfg,
+    pending,
+    done,
+    s3q,
+    results_path,
+    caps,
+    trace_k,
+    workers,
+    sub_timeout,
+    max_subtasks,
+    shadow,
+    live_caps,
+    stop_state,
+    pool_init,
+    pause_enum_q,
+    share_long_pieces,
+    kill_pool_children,
+    start_recertify,
+    write_progress,
+    t0,
+    log=print,
+    require_clock=True,
+    executor_factory=None,
+    sleep=time.sleep,
+    mono=time.monotonic,
+    rng=None,
+    notify=None,
+):
+    """Main dispatch loop for DynamoDB piece-shared search.
+
+    Returns {'exit_code': 0|1|75, 'tasks_done': int, 'subtasks_run': int,
+             'pieces_shared': int, 'counters': dict, 'error': str}.  Exit 1 means the run cannot
+    finish by itself (a piece given up on after three errors, a cell that cannot be assembled, a
+    permanent table or bucket error); 75 is a drain.
+    """
+    _ensure_cluster_path()
+    import piece_store as ps
+    from piece_store import S3Transient
+    from piece_store_dynamo import DynamoPermanent
+    from piece_queue_dynamo import AssemblyError, LeaseLost, PieceRefused
+    from work_list_s3 import ResultStoreError
+
+    rng = rng or random.Random()
+    if require_clock:
+        pq.require_clock()
+
+    # Apply requested split depth for this process and pool workers.
+    old_depth_env = os.environ.get('PISOT_SPLIT_DEPTH')
+    if cfg['split_depth'] is not None:
+        os.environ['PISOT_SPLIT_DEPTH'] = str(cfg['split_depth'])
+
+    key_by_cell = {label(k): k for k in pending}
+    remaining = list(pending)
+    seeded = []           # cell keys seeded locally or seen open in DynamoDB
+    seeded_set = set()
+    identities = {}       # cell_str -> identity dict
+    cell_t_depth = {}     # cell_str -> (t, split_depth)
+    assembled_done = set(label(k) for k in done)
+    b0_waiting = set()
+    quarantined = set()   # (cell, pid) pieces this node gave up on after 3 errors
+    piece_errors = {}     # (cell, pid) -> consecutive errors
+    atomic_round = {}     # (cell, pid) -> times it ran out of time and could not be split
+    asm_next_at = {}      # cell -> mono time of the next assembly attempt
+    asm_fail = {}         # cell -> assembly attempts that failed a check
+    blocked = {}          # cell -> why it cannot be assembled
+    to_commit = []        # finished pieces whose commit hit a transient error: dicts
+    fatal = []
+
+    keeper = LeaseKeeper(pq, every=1.0, log=log)
+
+    def _held(lease):
+        keeper.add(lease)
+        return lease
+
+    def _note(event, **fields):
+        try:
+            shadow.emit(event, **fields)
+        except Exception:
+            pass
+
+    def _b0_waits_pq(k):
+        if not (k[0] == 'B' and k[2] == 0):
+            return False
+        twin = ('A', k[1], 1, k[3])
+        if twin in done or label(twin) in assembled_done or twin in live_caps.keys:
+            return False
+        return twin in remaining or label(twin) in seeded_set
+
+    refresh_at = [0.0]
+
+    def _refresh_done_cells(force=False):
+        """Sync done cells from the DynamoDB _run index, at most every REFRESH_EVERY_SEC (a
+        cell's own finish updates the local sets at once)."""
+        nonlocal remaining
+        if not force and mono() < refresh_at[0]:
+            return
+        refresh_at[0] = mono() + REFRESH_EVERY_SEC * (0.75 + 0.5 * rng.random())
+        try:
+            cells_map = pq.list_cells()
+        except S3Transient:
+            cells_map = {}
+        for cell_str, st in cells_map.items():
+            if st == 'done':
+                assembled_done.add(cell_str)
+                k = key_by_cell.get(cell_str)
+                if k is not None:
+                    done.add(k)
+            elif st == 'open' and cell_str in key_by_cell and cell_str not in seeded_set:
+                k = key_by_cell[cell_str]
+                if not _b0_waits_pq(k):
+                    seeded.append(k)
+                    seeded_set.add(cell_str)
+        remaining = [k for k in remaining if k not in done and label(k) not in assembled_done
+                     and k not in live_caps.keys]
+        seeded[:] = [k for k in seeded if k not in done and label(k) not in assembled_done
+                     and k not in live_caps.keys]
+        seeded.sort(key=lambda k: (k[1], k[3], 0 if (k[0], k[2]) == ('B', 1) else
+                                   1 if (k[0], k[2]) == ('A', 1) else
+                                   2 if (k[0], k[2]) == ('B', 0) else 3))
+
+    def _ensure_identity(k):
+        cell_str = label(k)
+        if cell_str not in identities:
+            _, t, _, _ = k
+            sd = q_search._split_depth(t)
+            identities[cell_str] = _cell_identity(k, caps, trace_k, sd)
+            cell_t_depth[cell_str] = (t, sd)
+        return identities[cell_str]
+
+    def _proactive_split_cell(k, target_open):
+        """If a freshly seeded cell has fewer open pieces than target_open,
+        halve splittable specs in Python (0 ms CPU, a few write units per split) so every core
+        on every node gets work immediately."""
+        if not cfg['proactive_split']:
+            return
+        cell_str = label(k)
+        case, t, delta, L = k
+        ceil = q_search.ceiling(case, t, delta, L, trace_k=trace_k)
+        split_depth = q_search._split_depth(t) or 3
+        ident = _ensure_identity(k)
+        max_rounds = min(64, max(4, target_open))
+        for _ in range(max_rounds):
+            if stop_state.get('sig') is not None:
+                return
+            cnt = pq.cell_counts(cell_str)
+            if cnt['open'] >= target_open:
+                return
+            leases, _ = pq.claim_next([cell_str], max_claims=1, skip=quarantined)
+            if not leases:
+                return
+            lease = leases[0]
+            if q_search._spec_resume(lease.spec):
+                pq.release(lease)
+                return
+            kids = q_search._split_spec(q_search._spec_ranges(lease.spec), t, L, ceil,
+                                        depth=split_depth)
+            if not kids:
+                pq.release(lease)
+                return
+            pq.commit_piece(
+                lease, kind='split', identity=ident,
+                split_depth=split_depth, children=kids, nodes=0,
+            )
+
+    def _seed_next_cell(ex, target_open):
+        """Seed the next unseeded cell (lowest t first).  For a B0 cell whose A1
+        qcache exists in S3 and matches what A1's assembly recorded, filter it across all local
+        cores right away instead of re-enumerating."""
+        for k in list(remaining):
+            cell_str = label(k)
+            if cell_str in seeded_set or cell_str in assembled_done or cell_str in blocked:
+                continue
+            if _b0_waits_pq(k):
+                if k not in b0_waiting:
+                    b0_waiting.add(k)
+                    _note('task_waiting', case=k[0], t=k[1], delta=k[2], L=k[3],
+                          waiting_on=f'A{k[1]} d1 L{k[3]}')
+                continue
+            # Fast B0 qcache path: A1's assembled qcache, if it is the one A1's summary names.
+            if (k[0], k[2]) == ('B', 0) and s3q is not None:
+                qblob = s3q.get_blob(_qcache_blob_name(k[1], k[3], trace_k))
+                twin = label(('A', k[1], 1, k[3]))
+                if qblob is not None and qcache_matches_a1(pq.get_cell_done(twin), qblob):
+                    if _try_finish_b0_qcache(ex, k, qblob):
+                        return True
+                    # Another node is already assembling B0; skip seeding B0 for enum_q.
+                    continue
+            ident = _ensure_identity(k)
+            roots = _first_queue_for(k, trace_k)
+            res = pq.seed_cell(cell_str, ident, roots)
+            seeded.append(k)
+            seeded_set.add(cell_str)
+            if res == 'created':
+                log(f'piece queue: seeded {cell_str} ({len(roots)} root pieces)', flush=True)
+                _note('task_claim', case=k[0], t=k[1], delta=k[2], L=k[3],
+                      claim_kind='seed', queue_len=len(roots))
+                _proactive_split_cell(k, target_open)
+            return True
+        return False
+
+    def _asm_keeper(asm_lease):
+        def keep():
+            if pq.due(asm_lease) and not pq.renew(asm_lease):
+                raise LeaseLost(f'assembly lease of {asm_lease.cell} was lost')
+            if not pq.trusted(asm_lease):
+                raise LeaseLost(f'assembly lease of {asm_lease.cell} can no longer be trusted')
+        return keep
+
+    def _record_finished_cell(k, row, asm_lease, qcache_blob=None, cov=None):
+        """Finish a cell in an order a crash can repeat: the results row (once), the S3 marker,
+        and only then done/cell.json, the record every node believes."""
+        case, t, delta, L = k
+        cell_str = label(k)
+        if pq.get_cell_done(cell_str) is not None:
+            # Another node finished it while this one worked (its lease ran out): its row stands.
+            _release_quietly(asm_lease)
+            done.add(k)
+            assembled_done.add(cell_str)
+            log(f'piece queue: {cell_str} was finished by another node; no second row', flush=True)
+            return
+        if not _append_row_once(results_path, row):
+            log(f'piece queue: {cell_str} already has its row in {results_path}', flush=True)
+        summary = {
+            'cell': cell_str, 'Q_count': row['Q_count'],
+            'survivors': len(row['survivors']),
+            'nodes_total': (row.get('split') or {}).get('nodes_total', 0),
+            'qcache_hit': bool(row.get('qcache_hit')),
+            'assembled_by': pq.owner, 'ts': time.time(),
+        }
+        if cov is not None:
+            summary.update(leaves=len(cov.leaves), splits=len(cov.splits))
+        if s3q is not None:
+            if qcache_blob is not None:
+                s3q.put_blob(_qcache_blob_name(t, L, trace_k), qcache_blob,
+                             content_type='application/gzip')
+                summary['qcache_sha256'] = hashlib.sha256(qcache_blob).hexdigest()
+                summary['qcache_lines'] = row['Q_count']
+            s3q.mark_done(cell_str, row)
+        if not pq.renew(asm_lease):
+            raise LeaseLost(f'assembly lease of {cell_str} was lost before it could be finished')
+        pq.finish_assemble(cell_str, asm_lease, summary)
+        done.add(k)
+        assembled_done.add(cell_str)
+        if k in remaining:
+            remaining.remove(k)
+        if k in seeded:
+            seeded.remove(k)
+        log(f'{k} COMPLETE (piece-queue) Q {row["Q_count"]} surv {len(row["survivors"])}',
+            flush=True)
+        n_undecided = sum(1 for s in row['survivors']
+                          if s.get('lll_status') in ('BUDGET_EXCEEDED', 'ERROR'))
+        if n_undecided:
+            start_recertify(k, n_undecided)
+        _note('task_finish', case=case, t=t, delta=delta, L=L,
+              Q_count=row['Q_count'], survivors=len(row['survivors']),
+              nodes_total=summary['nodes_total'],
+              qcache_hit=bool(row.get('qcache_hit')))
+
+    def _try_finish_b0_qcache(ex, k, qblob):
+        """Claim B0's assembly lease, filter A1's qcache across all cores, write done."""
+        case, t, delta, L = k
+        cell_str = label(k)
+        if pq.get_cell_done(cell_str) is not None:
+            done.add(k)
+            assembled_done.add(cell_str)
+            return True
+        asm_lease, _ = pq._try_claim_raw(cell_str, '__assemble__', None)
+        if asm_lease is None:
+            return False
+        try:
+            if pq.get_cell_done(cell_str) is not None:
+                pq._seal(cell_str, '__assemble__')
+                done.add(k)
+                assembled_done.add(cell_str)
+                return True
+            raw_text = gzip.decompress(qblob).decode('utf-8')
+            lines = [ln for ln in raw_text.splitlines() if ln.strip()]
+            keep = _asm_keeper(asm_lease)
+
+            def _tick():
+                try:
+                    keep()
+                    return True
+                except LeaseLost:
+                    return False
+                except S3Transient:
+                    return pq.trusted(asm_lease)
+
+            res = _filter_b0_from_qcache(ex, k, lines, workers, trace_k, stop_state, on_tick=_tick)
+            if res is None:
+                pq.release(asm_lease)
+                return False
+            surv, stats, elapsed = res
+            row = {
+                'case': case, 't': t, 'delta': delta, 'L': L,
+                'd': q_search.degree_d(case, t, delta),
+                'ceiling': float(q_search.ceiling(case, t, delta, L, trace_k=trace_k)),
+                'Q_count': len(lines), 'survivors': surv,
+                'stderr': 'qcache_hit (piece-queue parallel)',
+                'elapsed': round(elapsed, 3), 'stats': stats,
+                'resumed_from': 0, 'qcache_hit': True,
+                'split': {'subtasks_done': 1, 'splits': 0, 'timeouts': 0, 'nodes_total': 0},
+            }
+            _record_finished_cell(k, row, asm_lease)
+            return True
+        except Exception:
+            try:
+                pq.release(asm_lease)
+            except Exception:
+                pass
+            raise
+
+    def _assembly_failed(cell_str, why, hard):
+        n = asm_fail.get(cell_str, 0) + (1 if hard else 0)
+        asm_fail[cell_str] = n
+        delay = min(300.0, 5.0 * (2 ** min(n + (0 if hard else 1), 6)))
+        asm_next_at[cell_str] = mono() + delay * (0.75 + 0.5 * rng.random())
+        log(f'piece queue: assembly of {cell_str} failed ({n}/5): {why}; trying again in '
+            f'{delay:.0f}s', flush=True)
+        if hard and n >= 5 and cell_str not in blocked:
+            blocked[cell_str] = why
+            log(f'ERROR: piece queue: {cell_str} cannot be assembled: {why}', flush=True)
+            _note('task_blocked', cell=cell_str, reason=str(why)[:500])
+
+    def _try_assemble_cells(cells_to_check):
+        for cell_str in cells_to_check:
+            k = key_by_cell.get(cell_str)
+            if k is None or cell_str in assembled_done or cell_str in blocked:
+                continue
+            if asm_next_at.get(cell_str, 0.0) > mono():
+                continue
+            try:
+                status, info = pq.try_assemble(cell_str)
+            except DynamoPermanent:
+                raise
+            except S3Transient as exc:
+                _assembly_failed(cell_str, repr(exc), hard=False)
+                continue
+            if status == 'already_done':
+                done.add(k)
+                assembled_done.add(cell_str)
+                continue
+            if status == 'repaired':
+                log(f'piece queue: repaired {info["repaired"]} unpublished child(ren) in {cell_str}',
+                    flush=True)
+                continue
+            if status == 'invalid':
+                _assembly_failed(cell_str, '; '.join(info.problems()), hard=True)
+                continue
+            if status != 'ready':
+                asm_next_at[cell_str] = mono() + 5.0 * (0.75 + 0.5 * rng.random())
+                continue
+            asm_lease, roots, outs, cov = info['lease'], info['roots'], info['outs'], info['cov']
+            try:
+                data = pq.assemble_data(cell_str, cov, outs, keep=_asm_keeper(asm_lease))
+                case, t, delta, L = k
+                q_lines = data['q_lines']
+                surv = data['survivors']
+                row = {
+                    'case': case, 't': t, 'delta': delta, 'L': L,
+                    'd': q_search.degree_d(case, t, delta),
+                    'ceiling': float(q_search.ceiling(case, t, delta, L, trace_k=trace_k)),
+                    'Q_count': len(q_lines), 'survivors': surv,
+                    'stderr': (f'piece_queue leaves={data["leaves"]} splits={data["splits"]} '
+                               f'nodes_total={data["nodes_total"]}'),
+                    'elapsed': 0.0,       # not tracked per piece in this version
+                    'stats': {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0},
+                    'resumed_from': 0, 'qcache_hit': False,
+                    'split': {'subtasks_done': data['leaves'], 'splits': data['splits'],
+                              'timeouts': 0, 'nodes_total': data['nodes_total']},
+                    'coverage': {'roots_sha256': roots['roots_sha256'],
+                                 'leaves': data['leaves'], 'splits': data['splits'],
+                                 'nodes_total': data['nodes_total']},
+                }
+                qcache_gz = None
+                if (case, delta) == ('A', 1):
+                    qtext = ('\n'.join(q_lines) + ('\n' if q_lines else '')).encode('utf-8')
+                    qcache_gz = gzip.compress(qtext, mtime=0)
+                    # Also populate local qcache for convenience.
+                    ceil = q_search.ceiling(case, t, delta, L, trace_k=trace_k)
+                    q_search._atomic_write(
+                        q_search._qcache_path(t, L, ceil, mode='A1B0', trace_k=trace_k),
+                        qtext.decode('utf-8'),
+                    )
+                _record_finished_cell(k, row, asm_lease, qcache_blob=qcache_gz, cov=cov)
+            except DynamoPermanent:
+                raise
+            except (AssemblyError, ValueError) as exc:
+                _release_quietly(asm_lease)
+                _assembly_failed(cell_str, repr(exc), hard=True)
+            except (S3Transient, LeaseLost, OSError) as exc:
+                _release_quietly(asm_lease)
+                _assembly_failed(cell_str, repr(exc), hard=False)
+            except ResultStoreError:
+                raise
+            except Exception as exc:
+                _release_quietly(asm_lease)
+                _assembly_failed(cell_str, repr(exc), hard=True)
+
+    def _release_quietly(lease):
+        keeper.drop(lease)
+        try:
+            pq.release(lease)
+        except Exception:
+            pass
+
+    def _give_up(k, lease, reason):
+        """A piece failed.  Count it; after three in a row this node stops claiming it."""
+        cell_str = lease.cell
+        key = (cell_str, lease.pid)
+        piece_errors[key] = piece_errors.get(key, 0) + 1
+        log(f'piece {cell_str}/{lease.pid} ERROR {piece_errors[key]}/3: {reason}', flush=True)
+        _release_quietly(lease)
+        if piece_errors[key] >= 3 and key not in quarantined:
+            quarantined.add(key)
+            log(f'piece {cell_str}/{lease.pid} QUARANTINED on this node (3 errors; other nodes '
+                'may still try it)', flush=True)
+            _note('task_quarantined', case=k[0], t=k[1], delta=k[2], L=k[3],
+                  piece=lease.pid, reason=str(reason)[:500])
+            if notify is not None:
+                try:
+                    notify(k, reason)
+                except Exception:
+                    pass
+
+    def _commit_now(entry):
+        """Commit one finished piece.  True when it is settled (committed, refused or given up),
+        False when a transient error means try again later."""
+        k, lease = entry['k'], entry['lease']
+        try:
+            pq.commit_piece(lease, **entry['kwargs'])
+        except DynamoPermanent:
+            raise
+        except ResultStoreError:
+            raise
+        except PieceRefused as exc:
+            _give_up(k, lease, f'refused: {exc}')
+            return True
+        except S3Transient as exc:
+            entry['tries'] += 1
+            entry['next_at'] = mono() + min(60.0, 2.0 ** entry['tries']) * (0.75 + 0.5 * rng.random())
+            log(f'piece {lease.cell}/{lease.pid}: commit failed ({exc!r}); keeping the result and '
+                f'trying again (try {entry["tries"]})', flush=True)
+            return False
+        except ValueError as exc:       # e.g. identity differs from roots.json: never retried
+            _give_up(k, lease, f'refused: {exc}')
+            return True
+        keeper.drop(lease)
+        piece_errors.pop((lease.cell, lease.pid), None)
+        if entry.get('cleanup'):
+            cleanup_piece(*entry['cleanup'])
+        return True
+
+    def _flush_commits():
+        for entry in list(to_commit):
+            if entry['next_at'] > mono():
+                continue
+            if _commit_now(entry):
+                to_commit.remove(entry)
+
+    def _nap(seconds):
+        end = mono() + seconds
+        while mono() < end and stop_state.get('sig') is None:
+            sleep(min(0.5, max(0.0, end - mono())))
+
+    # ---- main loop --------------------------------------------------------
+    filter_stop = multiprocessing.Event()
+    in_flight = {}          # Future -> (key, PieceLease, eff_timeout, submit_ts)
+    subtasks_run = 0
+    pieces_shared = 0
+    share_asked = set()
+    share_at = 0.0
+    last_hb = -HEARTBEAT_EVERY_SEC
+    last_idle_reported = None
+    last_demand = {'nodes': 1, 'total_cores': workers, 'idle_cores': workers,
+                   'other_idle_cores': 0, 'busy_nodes': 0}
+    last_demand_at = -HEARTBEAT_EVERY_SEC
+    open_hint = 0
+    stop_requested = False
+    paused_at = 0.0
+    stuck_polls = 0
+    error = ''
+
+    if executor_factory is None:
+        def executor_factory():
+            return concurrent.futures.ProcessPoolExecutor(
+                max_workers=workers, initializer=pool_init,
+                initargs=(q_search.CKPT_DIR, filter_stop),
+            )
+
+    log(f'piece queue ON (dynamo): owner={pq.owner} workers={workers} '
+        f'lease={cfg["lease_s"]}s spill={cfg["spill_bytes"]}B '
+        f'share={cfg["share_sec"]:g}s split_depth={cfg["split_depth"]}', flush=True)
+
+    keeper.start()
+    try:
+        with executor_factory() as ex:
+            while True:
+                if not stop_requested:
+                    _refresh_done_cells()
+                if not remaining and not in_flight and not to_commit:
+                    break
+                if max_subtasks and subtasks_run >= max_subtasks and not in_flight and not to_commit:
+                    break
+
+                # Stop signal handling
+                if stop_state.get('sig') is not None:
+                    if not stop_requested:
+                        stop_requested = True
+                        filter_stop.set()
+                        log(f'piece queue: stop signal {stop_state["sig"]}; pausing '
+                            f'{len(in_flight)} in-flight piece(s)', flush=True)
+                    if in_flight and time.time() >= (stop_state.get('deadline') or 0):
+                        log(f'piece queue: drain deadline; releasing {len(in_flight)} lease(s)',
+                            flush=True)
+                        kill_pool_children()
+                        for _f, (_k, lease, _et, _ts) in list(in_flight.items()):
+                            _release_quietly(lease)
+                        in_flight.clear()
+                        ex.shutdown(wait=False, cancel_futures=True)
+                        break
+                    if in_flight and time.time() - paused_at >= PAUSE_EVERY_SEC:
+                        pause_enum_q()
+                        paused_at = time.time()
+
+                _flush_commits()
+
+                # Heartbeat & fleet demand check
+                now_mono = mono()
+                local_idle = max(0, workers - len(in_flight))
+                if not stop_requested and (
+                    now_mono - last_hb >= HEARTBEAT_EVERY_SEC
+                    or (last_idle_reported is not None and (local_idle == 0) != (last_idle_reported == 0))
+                ):
+                    try:
+                        pq.heartbeat(workers, local_idle)
+                        last_hb = now_mono
+                        last_idle_reported = local_idle
+                    except DynamoPermanent:
+                        raise
+                    except S3Transient:
+                        pass
+                if not stop_requested and now_mono - last_demand_at >= HEARTBEAT_EVERY_SEC:
+                    try:
+                        last_demand = pq.fleet_demand()
+                        last_demand_at = now_mono
+                        pq.set_fleet_nodes(max(1, last_demand.get('nodes', 1)))
+                    except DynamoPermanent:
+                        raise
+                    except S3Transient:
+                        pass
+
+                # Refill local worker slots from DynamoDB pieces
+                claim_stats = None
+                if not stop_requested and (not max_subtasks or subtasks_run < max_subtasks):
+                    slots = workers - len(in_flight)
+                    if max_subtasks:
+                        slots = min(slots, max_subtasks - subtasks_run - len(in_flight))
+                    if slots > 0:
+                        fleet_cores = max(workers, last_demand.get('total_cores', workers))
+                        target_open = max(2 * workers, 2 * fleet_cores)
+                        if not seeded:
+                            _seed_next_cell(ex, target_open)
+                            _refresh_done_cells(force=True)
+                        active_cells = [label(k) for k in seeded if label(k) not in blocked]
+                        claimed, claim_stats = pq.claim_next(active_cells, max_claims=slots,
+                                                             skip=quarantined)
+                        open_hint = claim_stats['open_left']
+                        if claim_stats['ready_to_assemble']:
+                            _try_assemble_cells(claim_stats['ready_to_assemble'])
+                        # If still have idle slots, seed another cell so work never starves!
+                        while len(claimed) < slots and _seed_next_cell(ex, target_open):
+                            _refresh_done_cells(force=True)
+                            active_cells = [label(k) for k in seeded if label(k) not in blocked]
+                            more, claim_stats = pq.claim_next(active_cells, max_claims=slots - len(claimed),
+                                                              skip=quarantined)
+                            claimed.extend(more)
+                            open_hint = claim_stats['open_left']
+                            if claim_stats['ready_to_assemble']:
+                                _try_assemble_cells(claim_stats['ready_to_assemble'])
+                            if not more:
+                                break
+                        for lease in claimed:
+                            k = key_by_cell[lease.cell]
+                            case, t, delta, L = k
+                            _ensure_identity(k)
+                            _held(lease)
+                            # A piece that ran out of time and could not be split gets longer.
+                            rounds = atomic_round.get((lease.cell, lease.pid), 0)
+                            eff = sub_timeout * (2 ** min(rounds, 4))
+                            fut = ex.submit(_run_piece_isolated, case, t, delta, L,
+                                            lease.spec, eff, trace_k)
+                            in_flight[fut] = (k, lease, eff, time.time())
+
+                # Aggressive splitting across BOTH local cores AND remote idle nodes!  The idle
+                # demand is divided among the busy nodes: each answers its share, not all of it.
+                share_sec = cfg['share_sec']
+                if share_sec > 0 and not stop_requested and in_flight:
+                    local_idle = max(0, workers - len(in_flight))
+                    remote_idle = last_demand.get('other_idle_cores', 0)
+                    busy = max(1, last_demand.get('busy_nodes', 0))
+                    my_share = -(-remote_idle // busy)
+                    need_splits = local_idle + my_share
+                    if need_splits > 0 and open_hint < need_splits \
+                            and time.time() - share_at >= min(1.0, share_sec):
+                        share_at = time.time()
+                        ask_n = min(len(in_flight), max(1, need_splits), MAX_SHARE_ASK)
+                        n = share_long_pieces(ask_n, share_sec, share_asked)
+                        if n:
+                            pieces_shared += n
+                            _note('pieces_shared', asked=n, idle=local_idle,
+                                  remote_idle=remote_idle, total=pieces_shared)
+
+                if not in_flight:
+                    if stop_requested or (not remaining and not to_commit):
+                        break
+                    if to_commit:
+                        _nap(1.0)
+                        continue
+                    # Other nodes hold the last in-flight pieces: the heartbeat above says this
+                    # node is idle, so busy nodes split them.  Cells whose pieces are all sealed
+                    # are assembled (rate-limited per cell); then wait, with a little jitter.
+                    _refresh_done_cells()
+                    if not remaining:
+                        break
+                    # A node with nothing to do and nothing anyone else is doing is stuck:
+                    # every piece left was given up on, or every cell left cannot be assembled.
+                    if claim_stats is not None and (quarantined or blocked):
+                        idle_all = (claim_stats['open_left'] == 0 and claim_stats['live_leased'] == 0
+                                    and not claim_stats['ready_to_assemble'])
+                        only_blocked = all(label(k) in blocked for k in remaining)
+                        stuck_polls = stuck_polls + 1 if (idle_all or only_blocked) else 0
+                        if stuck_polls >= 3:
+                            error = (f'stuck: {len(quarantined)} piece(s) given up on and '
+                                     f'{len(blocked)} cell(s) that cannot be assembled '
+                                     f'({"; ".join(f"{c}: {w}" for c, w in list(blocked.items())[:3])})')
+                            raise PieceQueueFatal(error)
+                    else:
+                        stuck_polls = 0
+                    _nap(IDLE_POLL_SEC * (0.75 + 0.5 * rng.random()))
+                    continue
+
+                write_progress(
+                    f'stage2_piece_queue_{len(in_flight)}',
+                    time.time() - t0, len(done), 0, 0,
+                    f'workers={workers} in_flight={[v[0] for v in in_flight.values()]}\n',
+                )
+                done_futs, _ = concurrent.futures.wait(
+                    in_flight.keys(),
+                    timeout=PAUSE_EVERY_SEC if stop_requested else 1.0,
+                    return_when=concurrent.futures.FIRST_COMPLETED,
+                )
+                for fut in done_futs:
+                    k, lease, eff_timeout, sub_ts = in_flight.pop(fut)
+                    case, t, delta, L = k
+                    cell_str = lease.cell
+                    ident = _ensure_identity(k)
+                    split_depth = q_search._split_depth(t)
+                    try:
+                        res = fut.result()
+                    except Exception as exc:
+                        _give_up(k, lease, f'exception {exc!r}')
+                        continue
+
+                    st_kind = res.get('status')
+                    if st_kind == 'paused':
+                        _release_quietly(lease)
+                        continue
+                    if st_kind == 'error':
+                        # Never split on an error: that would hide it behind a storm of children.
+                        _give_up(k, lease, f'enum_q error: {res.get("error")}')
+                        continue
+                    if st_kind == 'timeout':
+                        ceil = q_search.ceiling(case, t, delta, L, trace_k=trace_k)
+                        kids = (None if q_search._spec_resume(lease.spec)
+                                else q_search._split_spec(q_search._spec_ranges(lease.spec),
+                                                          t, L, ceil, depth=split_depth or 3))
+                        if kids:
+                            entry = {'k': k, 'lease': lease, 'tries': 0, 'next_at': 0.0,
+                                     'kwargs': dict(kind='split', identity=ident,
+                                                    split_depth=split_depth or 3, children=kids,
+                                                    nodes=0)}
+                            if not _commit_now(entry):
+                                to_commit.append(entry)
+                            subtasks_run += 1
+                        else:
+                            key = (cell_str, lease.pid)
+                            atomic_round[key] = atomic_round.get(key, 0) + 1
+                            _release_quietly(lease)
+                        continue
+
+                    q_bytes = res.get('q_bytes')
+                    surv = res.get('survivors') or []
+                    surv_bytes = ('\n'.join(json.dumps(s) for s in surv)
+                                  + ('\n' if surv else '')).encode('utf-8')
+                    q_count = int(res.get('Q_count', 0))
+                    nodes = int(res.get('nodes', 0))
+                    if q_bytes is None:
+                        _give_up(k, lease, 'the search returned no Q lines')
+                        continue
+
+                    if st_kind == 'resumed':
+                        ceil = q_search.ceiling(case, t, delta, L, trace_k=trace_k)
+                        cursor = res.get('resume_cursor')
+                        kids = q_search._continue_specs(lease.spec, cursor, t, L, ceil,
+                                                        depth=split_depth)
+                        if any(ps.pid_of(c) == lease.pid for c in kids):
+                            # No-progress stop: never commit (validate_out refuses self-child).
+                            # Run it again with more time.
+                            key = (cell_str, lease.pid)
+                            atomic_round[key] = atomic_round.get(key, 0) + 1
+                            _release_quietly(lease)
+                            continue
+                        kwargs = dict(kind='partial', identity=ident, split_depth=split_depth,
+                                      children=kids, q_bytes=q_bytes, surv_jsonl_bytes=surv_bytes,
+                                      cursor=cursor, Q_count=q_count, survivors=len(surv),
+                                      nodes=nodes)
+                    else:
+                        kwargs = dict(kind='done', identity=ident, split_depth=split_depth,
+                                      children=(), q_bytes=q_bytes, surv_jsonl_bytes=surv_bytes,
+                                      cursor=None, Q_count=q_count, survivors=len(surv),
+                                      nodes=nodes)
+                    entry = {'k': k, 'lease': lease, 'tries': 0, 'next_at': 0.0, 'kwargs': kwargs,
+                             'cleanup': (case, t, delta, L, lease.spec)}
+                    if not _commit_now(entry):
+                        to_commit.append(entry)
+                    subtasks_run += 1
+                    _note('subtask_attempt', case=case, t=t, delta=delta, L=L,
+                          kind='piece', spec_hash=lease.pid, status=st_kind,
+                          Q_count=q_count, survivors=len(surv), nodes=nodes,
+                          attempt_wall_sec=round(time.time() - sub_ts, 4))
+    except PieceQueueFatal as exc:
+        error = str(exc)
+        log(f'ERROR: piece queue: {error}', flush=True)
+    except (DynamoPermanent, ResultStoreError) as exc:
+        error = f'permanent error: {exc!r}'
+        log(f'ERROR: piece queue: {error}', flush=True)
+    finally:
+        keeper.stop()
+        # Release any remaining leases on exit and restore PISOT_SPLIT_DEPTH.
+        for lease in keeper.held():
+            try:
+                pq.release(lease)
+            except Exception:
+                pass
+        try:
+            pq.heartbeat(workers, 0)
+        except Exception:
+            pass
+        if old_depth_env is None:
+            os.environ.pop('PISOT_SPLIT_DEPTH', None)
+        else:
+            os.environ['PISOT_SPLIT_DEPTH'] = old_depth_env
+
+    counters = dict(pq.counters)
+    counters.update(keeper_renewed=keeper.renewed, keeper_failed=keeper.failed,
+                    quarantined=len(quarantined), blocked_cells=len(blocked))
+    if pq.budget is not None:
+        counters.update(units_read=round(pq.budget.used['r'], 1),
+                        units_written=round(pq.budget.used['w'], 1),
+                        paced_sec=round(pq.budget.waited_s, 1))
+    log(f'piece queue summary: {json.dumps(counters, sort_keys=True)}', flush=True)
+    return {
+        'exit_code': 1 if error else (75 if stop_requested else 0),
+        'error': error,
+        'tasks_done': len(done),
+        'subtasks_run': subtasks_run,
+        'pieces_shared': pieces_shared,
+        'counters': counters,
+    }

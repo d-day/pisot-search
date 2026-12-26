@@ -80,6 +80,7 @@ CLUSTER_REST_TESTS = \
 	"bash cluster/node/test_run_budget.sh" \
 	"$(PYTHON) -m unittest cluster.node.test_foreign_watch -v" \
 	"$(PYTHON) -m unittest cluster.test_piece_store_dynamo -v" \
+	"$(PYTHON) -m unittest cluster.test_piece_queue_dynamo -v" \
 	"$(PYTHON) -m unittest cluster.test_piece_store -v" \
 	"$(PYTHON) -m unittest cluster.test_dynamo_latency -v" \
 	"$(PYTHON) -m unittest cluster.node.test_cloud_init_once -v" \

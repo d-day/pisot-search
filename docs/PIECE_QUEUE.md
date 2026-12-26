@@ -1,0 +1,66 @@
+# The piece queue
+
+This lets every node in a shared test run work on single pieces of a cell, not whole cells.
+Fast nodes can no longer hoard the grid while late or small nodes sit idle.
+It is off by default, it runs in test runs only, and nothing here counts toward the proof.
+
+## What it does
+
+Each cell is cut into pieces (ranges of the first search levels).
+The pieces and their leases live in the DynamoDB table `pisot-pieces`, one lease per piece, a few minutes long.
+A node that finishes early splits its long pieces so that idle cores, here or on another node, get work.
+
+When every piece of a cell is finished, one node checks that the pieces cover the cell exactly once.
+It then adds up the pieces' Q lines and survivors, writes the cell's result row, and marks the cell done.
+Only that last step makes the cell final.
+
+## Turning it on
+
+It needs a shared test run and a job that carries the setting:
+
+```
+cluster/ops/job.py start <id> --t 12 --set PISOT_TEST_PIECE_QUEUE=dynamo ...
+```
+
+Every node of the run must use the same setting.
+The worker refuses a node that differs from the run (the first node writes the setting into `run_settings.json`).
+A run cannot also use `PISOT_TEST_PIECE_MIRROR`, which writes the same records.
+
+Any test run needs a proposal first (`docs/TEST_RUNS.md`).
+No run with this setting has been done yet.
+
+## What keeps it safe
+
+- **Write once.** A piece's result and a cell's summary are written once and never replaced.
+- **Counts are checked twice.** A piece is refused at commit if its Q or survivor lines do not number what it reported; the cell is refused at assembly if the pieces' files do not add up.
+- **Coverage is proved.** `piece_store.walk()` must find every piece reached exactly once, with no orphans, before a cell is assembled.
+- **Finish is repeatable.** The results row is written once per file, then the S3 marker, then `done/cell.json`; a crash between steps repeats the step.
+- **A cell's B0 qcache is tied to A1.** B0 is filtered from A1's saved Q lines only if the blob's hash and line count are the ones A1's summary recorded.
+
+## The table budget
+
+The table is free only up to 25 read and 25 write units per second for the whole fleet.
+Every call a node makes is paced to its share of 80% of that, divided by the live nodes (`BudgetedClient`).
+A pacing wait shows as `paced_sec` in the summary line.
+
+- **Pieces are cheap.** A piece whose packed data is up to `PISOT_TEST_PIECE_QUEUE_SPILL_BYTES` (3,000) stays in its record; bigger files go to S3 behind a pointer.
+- **Scans are cached.** A node reads a cell's pieces and leases about every 8 seconds, using the cheaper eventually consistent read, and learns its own changes at once.
+- **Idle demand is shared.** Each busy node answers its share of the idle cores, at most 8 splits at a time.
+
+## What to look at in a run
+
+The worker prints `piece queue summary: {...}` at the end, and the shadow ledger carries the same counters in `run_end`.
+
+- `pieces_claimed`, `pieces_stolen`, `pieces_healed`: work taken, taken over from a dead owner, finished for a dead owner.
+- `pieces_refused`: pieces that failed a count or size check (should be 0).
+- `throttled`, `paced_sec`, `units_read`, `units_written`: how close the run came to the table's limit.
+- `quarantined`, `blocked_cells`: pieces given up after 3 errors, cells that could not be assembled (both end the run with exit code 1).
+
+Exit codes: `0` done, `75` drained, `1` the run cannot finish by itself (see the `ERROR:` line).
+
+## Not done yet
+
+- **No real run.** Everything above is tested against an in-memory table, not the real one.
+- **Result rows do not record `elapsed` or `stats`.** They are zero for cells finished by pieces, so these rows cannot be used for timing.
+- **No whole-cell comparison.** That a cell finished by pieces equals the same cell searched whole is checked by `cluster/audit_cell.py` on the piece records, not yet by a side-by-side run.
+- **`math-fable` has not reviewed** the B0 cache rule or the assembly checks.

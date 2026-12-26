@@ -379,6 +379,12 @@ def audit(store, key, row, local_q=None, trace_k=None, local_source='the given l
                         except ValueError as e:
                             json_err = e
             except ValueError as e:
+                if 'no blob_store' in str(e):
+                    rep.skip(f'piece {pid}: {name} points to S3 but --blob-uri was not given, '
+                             'so it was not checked.')
+                    not_stored[name].append(pid)
+                    piece_kept = False
+                    continue
                 rep.fail(f'piece {pid}: {name} is corrupted: {e}')
                 data_bad += 1
                 piece_kept = False
@@ -572,14 +578,23 @@ def local_trace_k(store, cell):
     return tk if isinstance(tk, int) and not isinstance(tk, bool) else 2
 
 
-def open_store(test_run, table, region):
+def open_store(test_run, table, region, blob_uri=''):
     """DynamoPieceStore of the test run's namespace (test-runs/<run id>)."""
     if not RUN_ID_RE.fullmatch(test_run or ''):
         raise CouldNotCheck(f'--test-run {test_run!r}: use 1-64 letters, digits, ".", "_" '
                             'or "-", starting with a letter or digit.')
     from piece_store_dynamo import DynamoPieceStore
+    blob_store = None
+    if blob_uri:
+        from work_list_s3 import S3Results, ResultStoreError
+        try:
+            blob_store = S3Results(blob_uri)
+        except (ResultStoreError, ValueError) as e:
+            raise CouldNotCheck(f'--blob-uri {blob_uri!r}: {e}') from e
     try:
-        return DynamoPieceStore(table=table, region=region, namespace=f'test-runs/{test_run}')
+        return DynamoPieceStore(table=table, region=region,
+                                namespace=f'test-runs/{test_run}',
+                                blob_store=blob_store)
     except ImportError as e:
         raise CouldNotCheck(f'botocore, the in-process DynamoDB client, cannot be imported '
                             f'({e}); records are never read through the aws command '
@@ -602,11 +617,14 @@ def main(argv=None, store=None):
                     help='Q and survivor lines whose digests are kept at most (default '
                          f'{MAX_KEPT_LINES}); a bigger cell is reported as not checked. '
                          'Raising it costs about 80 MB of memory per million lines.')
+    ap.add_argument('--blob-uri', default='',
+                    help='optional s3://<bucket>/<prefix> for version 3 S3-spilled piece blobs')
     args = ap.parse_args(argv)          # a usage error exits 2 with argparse's message
     try:
         key = parse_cell(args.cell)
         if store is None:
-            store = open_store(args.test_run, args.table, args.region)
+            store = (open_store(args.test_run, args.table, args.region, blob_uri=args.blob_uri)
+                     if args.blob_uri else open_store(args.test_run, args.table, args.region))
         try:
             row = read_row(args.results, key)
         except OSError as e:

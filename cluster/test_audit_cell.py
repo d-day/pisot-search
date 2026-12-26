@@ -3280,7 +3280,8 @@ class InlineRecords(Base):
     def test_unknown_versions_are_refused(self):
         store, table, m, row, local_q = self.run_v(True)
         pid, orig = self.first_done(table)
-        for v in (3, 0, -1, '2', 2.0, True, None):
+        # Version 3 (data spilled to S3 behind a pointer) is known now; 4 is the first unknown.
+        for v in (4, 0, -1, '2', 2.0, True, None):
             rec = dict(orig, v=v)
             self.put_json(table, self.okey(pid), rec)
             rep = audit_cell.audit(store, KEY, row, local_q)
