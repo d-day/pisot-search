@@ -30,6 +30,11 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
   * the orchestrator's public HTTPS `status_fleet.json` (fresh within `5 min`, `~0.7 s`, no cluster files or credentials); skipped with `--live`;
   * the real cluster files: `PISOT_CLUSTERS_DIR`, then `cluster/ops/clusters/` beside the checkout, then `~/.config/pisot/clusters_dir`, then `~/pisot-ops-main` (live cloud state, cores, price, budget);
   * the orchestrator's `status_orchestrator.json` fallback (state, spend, parked reason; cores and `$/hr` from `docs/fleet.json`).
+* **`fleet` says where its list came from.**\
+  The first line is `== Fleet (source: ...; checked N s ago)`; with `--json` that line goes to stderr, so stdout stays JSON.
+* **Both warn when the checkout is behind `origin/main`:** `WARNING: this checkout is N commits behind origin/main`.\
+  A checkout that is behind can lack a rule in `AGENTS.md` or a command; when you see the warning, run `git fetch` and read `git show origin/main:AGENTS.md`.\
+  The tool fetches `origin main` itself at most once an hour and never fails on it; `PISOT_NO_BEHIND_CHECK=1` turns the check off.
 * **`status` exits `0`** when both fleet and jobs are read, **`2`** when only one is available, and **`1`** when neither is. `local-pc` is not in the orchestrator feed; check it locally.
 * **A job is a test unless you say `--proof`.**\
   A proof job also has to name its queue.

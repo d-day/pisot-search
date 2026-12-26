@@ -691,6 +691,66 @@ def resolve_fleet(a, now, pre_fleet=None):
     return [], {'source': 'none', 'stale': False, 'age_sec': None, 'check_age_sec': None, 'includes_local': False}
 
 
+BEHIND_REFRESH_SEC = 3600   # `git fetch` for the behind-main check at most this often
+
+
+def behind_main_note(repo=REPO, now=None, env=None, run=subprocess.run):
+    """One warning line when this checkout is behind origin/main, else ''.
+
+    Agents read node state, instructions (AGENTS.md) and these very tools from the checkout they stand in.
+    A checkout behind main can be missing a rule or a command (a 36-commit-old one once hid FLEET-STATUS).
+    It uses the last fetch, and runs `git fetch origin main` itself when its own stamp is over an hour old,
+    so nobody has to. It says nothing when it cannot tell (not a git checkout, no origin/main, no network).
+    PISOT_NO_BEHIND_CHECK=1 turns it off (the tests do).
+    """
+    env = os.environ if env is None else env
+    if env.get('PISOT_NO_BEHIND_CHECK'):
+        return ''
+    now = time.time() if now is None else now
+
+    def git(*args, timeout=5):
+        try:
+            r = run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=timeout)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return r.stdout.strip() if r.returncode == 0 else None
+
+    stamp = git('rev-parse', '--git-path', 'pisot_behind_check')
+    if stamp is None:
+        return ''
+    stamp = stamp if os.path.isabs(stamp) else os.path.join(repo, stamp)
+    try:
+        last = os.path.getmtime(stamp)
+    except OSError:
+        last = 0
+    if now - last > BEHIND_REFRESH_SEC:
+        git('fetch', '--quiet', 'origin', 'main', timeout=20)
+        try:                                   # stamped after a failure too, so offline runs do not wait every time
+            with open(stamp, 'w') as f:
+                f.write(str(int(now)))
+        except OSError:
+            pass
+    behind = git('rev-list', '--count', 'HEAD..origin/main')
+    if not behind or not behind.isdigit() or int(behind) == 0:
+        return ''
+    n = int(behind)
+    return (f"WARNING: this checkout is {n} commit{'s' if n != 1 else ''} behind origin/main, so its AGENTS.md and "
+            "tools may be out of date. Run 'git fetch', then read 'git show origin/main:AGENTS.md' "
+            "before you propose or run anything.")
+
+
+def fleet_header(meta):
+    """The first line of `job.py fleet`: where the node list came from and how old it is."""
+    src = meta.get('source') or 'none'
+    age = meta.get('check_age_sec')
+    how = {'live': 'live cloud query through the cluster files, this machine only',
+           'orchestrator': 'orchestrator feed',
+           'status_fleet': 'orchestrator feed (status_fleet.json)'}.get(src, src)
+    when = 'just now' if src == 'live' else (f'checked {age} s ago' if age is not None else 'age unknown')
+    stale = ' - STALE, do not trust it' if meta.get('stale') else ''
+    return f'== Fleet (source: {how}; {when}){stale}'
+
+
 def format_jobs_summary(doc, meta, everything=False):
     counts = doc.get('counts') or {}
     age = meta.get('age_sec')
@@ -744,8 +804,15 @@ def main(argv=None):
         prefetch = wake.Prefetch()
     try:
         if a.cmd == 'fleet':
-            rows, _ = resolve_fleet(a, now)
-            print(json.dumps(rows, indent=1) if a.json else wake.format_fleet(rows))
+            rows, meta = resolve_fleet(a, now)
+            note = behind_main_note()
+            if a.json:         # stdout stays valid JSON: the header and the warning go to stderr
+                for line in (note, fleet_header(meta)):
+                    if line:
+                        print(line, file=sys.stderr)
+                print(json.dumps(rows, indent=1))
+            else:
+                print('\n'.join(filter(None, (note, fleet_header(meta), wake.format_fleet(rows)))))
             return 0 if rows else 1
         if a.cmd == 'status':
             from concurrent.futures import ThreadPoolExecutor
@@ -757,6 +824,9 @@ def main(argv=None):
                     pre_fleet, pre_jobs = ff.result(), fj.result()
             fleet_rows, fleet_meta = resolve_fleet(a, now, pre_fleet=pre_fleet)
             jobs_doc, jobs_meta = pre_jobs
+            note = behind_main_note()
+            if note:
+                print(note, file=sys.stderr if a.json else sys.stdout)
             if a.json:
                 print(json.dumps({
                     'fleet': {
