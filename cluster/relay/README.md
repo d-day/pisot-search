@@ -37,6 +37,7 @@ Per day:
   This sets the ceiling of about one relay per account; more nodes cost
   requests, not duration.
 - **Bandwidth:** free.
+- **Optional orchestrator node summary (`ORCH_PULSE_NODES=1`):** rides the same single Durable Object WebSocket with compact per-node `{n, s, c, j}` (name, status, `cpu_pct`, current job or hold) at `~4,320` requests/day (`4.3%`) at 1 s or `~144`/day (`0.14%`) at 30 s. Off by default.
 
 S3 still serves the full feed.\
 Gzipped every 30 s, that costs about

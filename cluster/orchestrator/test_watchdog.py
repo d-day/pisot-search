@@ -843,5 +843,37 @@ class JobsStatusTest(unittest.TestCase):
         self.assertIsNotNone(w.last_jobs_doc)
 
 
+class PulseNodesTest(unittest.TestCase):
+    """PR 6 (FULL-ORCHESTRATION): compact node status, cpu%, and job/hold on the existing 1 s pulse."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+
+    def test_off_by_default_keeps_pulse_small(self):
+        w = self.wd.Watchdog({'ORCH_STATUS_S3_URI': 's3://bkt/status_orchestrator.json'})
+        w.pulse_feed = 'status_orchestrator'
+        w.last_rows = [{'name': 'aws-east1', 'state': 'running'}]
+        p = w.pulse_payload(now=2000.0)
+        self.assertNotIn('nodes', p)
+        self.assertLess(len(json.dumps(p)), 400)
+
+    def test_on_includes_compact_status_cpu_and_task(self):
+        w = self.wd.Watchdog({'ORCH_STATUS_S3_URI': 's3://bkt/status_orchestrator.json', 'ORCH_PULSE_NODES': '1'})
+        w.pulse_feed = 'status_orchestrator'
+        w.last_rows = [
+            {'name': 'aws-east1', 'state': 'running'},
+            {'name': 'aws-east2', 'state': 'stopped', 'hold': 'stop.sh'},
+        ]
+        w.last_feeds = {'aws-east1': {'cpu_pct': 47.2}}
+        w.last_reports = {'aws-east1': {'job': 'bench-1'}}
+        p = w.pulse_payload(now=2000.0)
+        self.assertEqual(p['nodes'], [
+            {'n': 'aws-east1', 's': 'running', 'c': 47.2, 'j': 'bench-1'},
+            {'n': 'aws-east2', 's': 'stopped', 'c': None, 'j': 'stop.sh'},
+        ])
+
+
 if __name__ == '__main__':
     unittest.main()
