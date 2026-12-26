@@ -1,6 +1,6 @@
 """A row's money figure in the Nodes list says it is an estimate.
 
-No cloud bills per node, so there is no actual figure for a row: it is the node's own modelled total
+The billed totals we pull are per cloud and day, not per node, so there is no actual figure for a row: it is the node's own modelled total
 (hours on x its hourly rate), frozen at its feed's last publish. The row says `(est.)` and its tooltip says
 where the billed totals are. The micro still says `free`, and a node with nothing counted shows nothing.
 

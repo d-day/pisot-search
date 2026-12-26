@@ -108,7 +108,7 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
 * **Nodes:** opens a list under the header with one row per node the orchestrator lists.
   * **Cells:** provider, state, spend, why it is parked and its frozen disks.
   * **Spend:** shown as `$x (est.)`.\
-    No cloud bills per node, so it is the node's modelled total (hours on x its hourly rate), frozen at its feed's last publish.\
+    The billed totals we pull are per cloud and day, not per node, so it is the node's modelled total (hours on x its hourly rate), frozen at its feed's last publish.\
     What each cloud actually billed is the Total Billed Cost card, by cloud.
   * **With a feed:** a node that has its own feed also shows its CPU, cost per hour and current task.
   * **Parked reason:** short (`stop.sh`, `self: budget cap`); hover it for the marker's full text.

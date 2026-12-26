@@ -3556,11 +3556,12 @@ function orchFrozenCell(name) {
       : `<span class="fz-gb">≤${fzSize(g.size)} GB</span><span class="fz-unread">held not read</span>`) +
     (priced ? `<span class="fz-cost">${upper ? '≤' : ''}${fzCost(cost)}/mo</span>` : '') + `</span>`;
 }
-// What a row's money figure is. No cloud bills per node, so there is no actual to show here: the figure is the node's
+// What a row's money figure is. The billed totals we pull (cluster/cost.py sync) are per cloud and day, not per node, so
+// there is no actual to show here: the figure is the node's
 // own modelled total (hours on x its hourly rate, from its feed), frozen at the feed's last publish. What the clouds
 // really billed is the Total Billed Cost card, per cloud.
 const SPENT_TIP = 'Estimated, not billed: the node\'s hours on times its hourly rate, as of its last published feed. ' +
-  'What each cloud actually billed is in the Total Billed Cost card, by cloud (the clouds do not bill per node).';
+  'What each cloud actually billed is in the Total Billed Cost card, by cloud (the totals we pull are per cloud, not per node).';
 // One row of the Nodes list: name, provider, state, then from the node's own feed (when it has one) its CPU,
 // cost per hour and what it is working on, then what it has spent, why it is parked and its frozen disks.
 function orchNodeRow(n, d) {
