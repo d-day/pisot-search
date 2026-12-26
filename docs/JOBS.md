@@ -16,6 +16,7 @@ These commands list, start and manage jobs.
 
 ```
 python3 cluster/ops/job.py list
+python3 cluster/ops/job.py fleet [--json]                # live nodes, cores, free disk, price and budget
 python3 cluster/ops/job.py start bench-1 --t 9 --kind benchmark --by Drew --alone
 python3 cluster/ops/job.py start redo-1 --cells B13.1.7 B13.1.8 --kind verification --by Drew
 python3 cluster/ops/job.py start t14 --t 14 --proof --queue s3://<bucket>/queue/t14
@@ -359,7 +360,8 @@ python3 cluster/ops/job.py start sweep-1 --code <commit id> --workdir rust/certs
 
 * **The program** runs once per item, with `{item}` (a file holding the payload) and `{item_out}` (its output folder).\
   It writes `{item_out}/result.json` with `"complete": true` when it covered the whole item.
-* **`--code` is a full commit id,** so every node runs the same code.
+* **`--code` is a full commit id,** so every node runs the same code.\
+  When `--code` is a local branch or commit present in this checkout, `job.py start` resolves it to its 40-digit commit id and validates `--workdir`, `--program` and `--items` locally before writing the job.
 * **An item that fails 3 times** is skipped.\
   The nodes then end with status 78 and the job shows as `GIVEN UP`.\
   `--retry` does not reset those items: use a new id for them.\
