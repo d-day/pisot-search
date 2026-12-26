@@ -22,6 +22,8 @@ pub mod prof {
     pub static SKIPPED: AtomicU64 = AtomicU64::new(0);
     pub static LP2SAME: AtomicU64 = AtomicU64::new(0);
     pub static KNOWN: AtomicU64 = AtomicU64::new(0);
+    /// bits of the largest minimal gap of the last start program that called its cell empty (NaN bits: none yet); diagnosis only
+    pub static EMPTY_MARGIN: AtomicU64 = AtomicU64::new(0x7ff8_0000_0000_0000);
     pub fn add(c: &AtomicU64, v: u64) {
         c.fetch_add(v, Relaxed);
     }
@@ -348,6 +350,7 @@ impl FModel {
             LpOut::Opt { z, lam, .. } => (z, lam),
         };
         if !(z[nz - 1] > 1e-9) {
+            prof::EMPTY_MARGIN.store(z[nz - 1].to_bits(), std::sync::atomic::Ordering::Relaxed);
             let kap: Vec<f64> = lam[..nch].iter().map(|&x| x.max(0.0)).collect();
             // sign: G = sum kap * slack + nu * (equality) is stationary with nu = -(dual of the equality)
             let nu: Vec<f64> = (0..neq).map(|e| -(lam[nch + 2 * e] - lam[nch + 2 * e + 1])).collect();

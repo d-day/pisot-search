@@ -141,7 +141,7 @@ class CrashLeavesNothingCutOff(unittest.TestCase):
 @unittest.skipUnless(POSIX, 'needs a shell script as the binary')
 class RefusalsInTheRetryStatus(unittest.TestCase):
     ERR = "error RuntimeError('empty cell without a certificate: [[1]] A1=8')"
-    OUT = {'result': ERR, 'solves': 9, 'stats': {'judged': 4, 'refused': 4, 'refusals': {'the cut is not valid': 4}}}
+    OUT = {'result': ERR, 'solves': 9, 'stats': {'judged': 4, 'refused': 4, 'refusals': {'the cut is not valid': 4}, 'empty_margin': 3.5e-10}}
 
     def status(self, d, **env):
         out = os.path.join(d, 'out')
@@ -164,6 +164,7 @@ class RefusalsInTheRetryStatus(unittest.TestCase):
             self.assertTrue(st.startswith(self.ERR), st)
             self.assertIn('judge: asked 4, refused 4', st)
             self.assertIn('the cut is not valid', st)
+            self.assertIn('largest gap of the last empty cell 3.5e-10', st)
 
 
 class LogLine(unittest.TestCase):
