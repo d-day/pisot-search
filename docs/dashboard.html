@@ -103,9 +103,12 @@
   .dot.err { background: var(--red); }
   /* A live dot pulses like the heartbeat ring each time its own feed publishes (beatPhase in the script).
      --beat-delay carries on an animation that a redraw restarted part-way through. */
-  .dot.live.beat:after { content: ''; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid var(--green);
+  .dot.beat:after { content: ''; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid var(--muted);
     pointer-events: none; animation: pingRing .9s ease-out var(--beat-delay, 0s) both; }
-  #orchState .dot { position: relative; }
+  .dot.live.beat:after { border-color: var(--green); }
+  .dot.stale.beat:after { border-color: var(--amber); }
+  .dot.err.beat:after { border-color: var(--red); }
+  #orchState .dot, .orch-state .dot { position: relative; }
 
   .kpis {
     display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 12px;
@@ -551,7 +554,7 @@
   .ping-ring.beat{opacity:1}
   .ping-ring.beat:after{content:'';position:absolute;inset:-2px;border-radius:50%;border:2px solid #2ee6a8;animation:pingRing .9s ease-out}
   @keyframes pingRing{0%{transform:scale(.6);opacity:1}100%{transform:scale(1.9);opacity:0}}
-  @media(prefers-reduced-motion:reduce){.work-fill{transition:none}.ping-ring.beat:after,.dot.live.beat:after{animation:none}}
+  @media(prefers-reduced-motion:reduce){.work-fill{transition:none}.ping-ring.beat:after,.dot.beat:after{animation:none}}
 </style>
 </head>
 <body>
