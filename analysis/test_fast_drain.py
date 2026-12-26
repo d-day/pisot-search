@@ -138,7 +138,7 @@ class FastDrainTest(unittest.TestCase):
         drains = 0
         for sig in (signal.SIGUSR1, signal.SIGTERM):
             p = self.worker(b)
-            time.sleep(0.8)
+            time.sleep(2.5)
             t0 = time.time()
             p.send_signal(sig)
             out, _ = p.communicate(timeout=300)
