@@ -673,6 +673,52 @@ class BilledSyncTest(unittest.TestCase):
         self.assertEqual(json.loads(q.get_blob(cost.BILLED_NAME))['clouds']['aws']['total_usd'], 17.34)
 
 
+class BilledSyncScriptTest(unittest.TestCase):
+    """cluster/ops/billed_sync.sh also publishes the ledger's summary as status_cost.json, but
+    only when both COST_* settings are given. A stub `python3` records what the script runs."""
+    SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ops', 'billed_sync.sh')
+
+    def run_script(self, extra_env=None, args=(), report_rc=0):
+        d = tempfile.mkdtemp()
+        log = os.path.join(d, 'calls.log')
+        stub = os.path.join(d, 'bin')
+        os.mkdir(stub)
+        with open(os.path.join(stub, 'python3'), 'w', newline='\n') as f:
+            f.write('#!/bin/bash\necho "${@:2}" >> "%s"\n[ "$2" = report ] && exit %d\nexit 0\n' % (log, report_rc))
+        os.chmod(os.path.join(stub, 'python3'), 0o755)
+        env = {'PATH': stub + os.pathsep + os.environ['PATH'], 'HOME': d, 'PISOT_BILLED_ENV': os.path.join(d, 'none'),
+               'BILLED_PUBLISH_URI': 's3://b/status_billed.json'}
+        env.update(extra_env or {})
+        p = subprocess.run(['bash', self.SCRIPT, *args], env=env, capture_output=True, text=True)
+        calls = open(log).read().splitlines() if os.path.exists(log) else []
+        return p.returncode, calls, p.stderr
+
+    BOTH = {'COST_PUBLISH_URI': 's3://b/status_cost.json', 'COST_LEDGER_URI': 's3://b/cost'}
+
+    def test_off_without_the_settings(self):
+        rc, calls, _ = self.run_script()
+        self.assertEqual(rc, 0)
+        self.assertEqual([c.split()[0] for c in calls], ['sync'])
+        rc, calls, _ = self.run_script({'COST_PUBLISH_URI': 's3://b/status_cost.json'})   # one setting is not enough
+        self.assertEqual([c.split()[0] for c in calls], ['sync'])
+
+    def test_publishes_the_summary_after_the_sync(self):
+        rc, calls, _ = self.run_script(self.BOTH)
+        self.assertEqual(rc, 0)
+        self.assertEqual([c.split()[0] for c in calls], ['sync', 'report'])
+        self.assertIn('--uri s3://b/cost', calls[1])
+        self.assertIn('--publish s3://b/status_cost.json', calls[1])
+
+    def test_dry_run_writes_nothing(self):
+        rc, calls, _ = self.run_script(self.BOTH, args=('--dry-run',))
+        self.assertEqual([c.split()[0] for c in calls], ['sync'])
+
+    def test_a_failed_publish_fails_the_run(self):
+        rc, calls, err = self.run_script(self.BOTH, report_rc=1)
+        self.assertEqual(rc, 1)
+        self.assertIn('could not publish the cost summary', err)
+
+
 class CompareTest(unittest.TestCase):
     def test_ledger_against_cost_state(self):
         d = tempfile.mkdtemp()
