@@ -834,6 +834,85 @@ class Copy(unittest.TestCase):
         self.assertFalse(os.path.exists(self.calls))
 
 
+class Concurrency(unittest.TestCase):
+    def test_four_slots_run_four_items_in_parallel_without_duplicate_claims(self):
+        e = Env(n=4)
+        self.addCleanup(e.close)
+        started = []
+        lock = threading.Lock()
+        barrier = threading.Barrier(4, timeout=5.0)
+
+        def spawn(item_file, item_out, item_id, attempt):
+            with lock:
+                started.append(item_id)
+            barrier.wait()  # proves all 4 slots are running concurrently
+            c = subprocess.Popen([sys.executable, '-c', OK, item_file, item_out], start_new_session=True)
+            with lock:
+                e.children.append(c)
+            return c
+
+        r = e.runner(OK, spawn=spawn, concurrency=4, tick=0.05)
+        self.assertEqual(r.run(), 'done')
+        self.assertEqual(sorted(started), ['i000', 'i001', 'i002', 'i003'])
+        self.assertEqual(sorted(r.done_here), ['i000', 'i001', 'i002', 'i003'])
+        self.assertEqual(e.w.counts()['done'], 4)
+
+    def test_stop_releases_all_concurrent_leases(self):
+        e = Env(n=3)
+        self.addCleanup(e.close)
+        barrier = threading.Barrier(3, timeout=5.0)
+
+        def spawn(item_file, item_out, item_id, attempt):
+            c = subprocess.Popen([sys.executable, '-c', HANG, item_file, item_out], start_new_session=True)
+            e.children.append(c)
+            barrier.wait()
+            e.stopped = True
+            return c
+
+        r = e.runner(HANG, spawn=spawn, concurrency=3, tick=0.05)
+        self.assertEqual(r.run(), 'stopped')
+        self.assertEqual(e.w.counts()['done'], 0)
+        # All 3 leases were released cleanly so another node can claim them at once.
+        self.assertEqual(len(e.w.list_open()), 3)
+
+    def test_run_list_divides_workers_per_concurrent_slot(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        repo = os.path.join(tmp.name, 'repo')
+        subprocess.run(['git', 'init', '-q', repo], check=True)
+        subprocess.run(['git', '-C', repo, 'config', 'user.email', 't@example.com'], check=True)
+        subprocess.run(['git', '-C', repo, 'config', 'user.name', 'Test'], check=True)
+        with open(os.path.join(repo, 'prog.py'), 'w', encoding='utf-8') as f:
+            f.write('import json, os, sys\n'
+                    'json.dump({"complete": True, "w_arg": int(sys.argv[3]), '
+                    '"w_env": int(os.environ["PISOT_WORKERS"])}, '
+                    'open(os.path.join(sys.argv[2], "result.json"), "w"))\n')
+        with open(os.path.join(repo, 'items.jsonl'), 'w', encoding='utf-8') as f:
+            for i in range(4):
+                f.write(json.dumps({'id': f'i{i}', 'payload': {'k': i}}) + '\n')
+        subprocess.run(['git', '-C', repo, 'add', '.'], check=True)
+        subprocess.run(['git', '-C', repo, 'commit', '-q', '-m', 'init'], check=True)
+        sha = subprocess.run(['git', '-C', repo, 'rev-parse', 'HEAD'],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        w, f_store, clock = make(0)
+        f_store.attach_clock(clock, 0.0)
+        run_dir = os.path.join(tmp.name, 'run')
+        env = {
+            'PISOT_JOB_ID': 'wl-conc-1', 'PISOT_NODE_NAME': 'n1',
+            'PISOT_TEST_PROGRAM': json.dumps(['prog.py', '{item}', '{item_out}', '{workers}']),
+            'PISOT_TEST_CODE': sha, 'PISOT_TEST_WORKDIR': '',
+            'PISOT_TEST_ITEMS': 'items.jsonl', 'PISOT_TEST_LEASE_S': '600',
+            'PISOT_TEST_ITEM_CONCURRENCY': '4',
+        }
+        with mock.patch.object(R, 'make_list', return_value=w):
+            rc = PJ.Run(PJ.argparse.Namespace(run_dir=run_dir, src=repo, workers=16, sync_sec=300,
+                                              tick=0.05, aws='aws'), env).main()
+        self.assertEqual(rc, 0)
+        for i in range(4):
+            rec = w.read_result(f'i{i}')
+            self.assertEqual((rec['result']['w_arg'], rec['result']['w_env']), (4, 4))
+
+
 def signal_stop():
     import signal
     return signal.SIGTERM
