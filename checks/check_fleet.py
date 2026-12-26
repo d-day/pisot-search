@@ -71,7 +71,7 @@ def parse_env(path):
 def dashboard_feeds(html):
     """tag -> feed for the lists in dashboard.html, plus the GCP and local feeds."""
     tags = dict(re.findall(r"tag:\s*'([A-Z0-9-]+)',\s*url:\s*'[^']*/(status_[a-z0-9_]+\.json)'", html))
-    for key, tag in (('GCP', 'GCP'), ('LOCAL', 'LOCAL')):
+    for key, tag in (('GCP', 'GCP'), ('LOCAL', 'LOCAL'), ('ORCH_NODE', 'ORCH')):
         m = re.search(r"const DEFAULT_%s\s*=\s*'[^']*/(status_[a-z0-9_]+\.json)'" % key, html)
         if m:
             tags[tag] = m.group(1)

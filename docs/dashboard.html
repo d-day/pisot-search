@@ -212,6 +212,7 @@
     .orch-node-row .orch-spent{text-align:right}
   }
   .orch-nodes-note{padding:4px 0;overflow-wrap:anywhere}
+  .orch-nodes .orch-sub{padding:8px 0 2px;border-top:1px solid var(--border);margin-top:6px;font-size:0.68rem;letter-spacing:.04em;text-transform:uppercase}
   @media (max-width:480px){.orch-node-row .orch-name{min-width:0}}
   .svc-card.offline { opacity: 0.55; }
   /* Simulator (?simulate, docs/dashboard_sim.js): buttons that play out each kind of test run from made-up feeds. */
@@ -258,6 +259,7 @@
   .svc-tag.ora { background: rgba(251, 113, 133, 0.18); color: var(--ora); }
   .svc-tag.orb { background: rgba(254, 205, 211, 0.16); color: var(--orb); }
   .svc-tag.local { background: rgba(167, 139, 250, 0.20); color: var(--local); }
+  .svc-tag.orch { background: rgba(148, 163, 184, 0.18); color: var(--text); }
   .svc-metrics {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px;
     font-variant-numeric: tabular-nums;
@@ -892,6 +894,9 @@ const oraIsBig = x => ORA_BIG_TAGS.has(x.tag);
 // The orchestrator (cluster/orchestrator): the always-on machine running the
 // watchdog. Optional: without the file the bar says "not set up".
 const DEFAULT_ORCH = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_orchestrator.json';
+// The orchestrator's own machine (the always-free micro, tag ORCH in docs/fleet.json). It never runs the search and
+// costs nothing, so it is no provider card and no switch: the Nodes list shows it in a list of its own.
+const DEFAULT_ORCH_NODE = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_free_micro.json';
 const params = new URLSearchParams(location.search);
 // The cost ledger's summary, beside the status feeds (cluster/cost.py report --publish).
 const COST_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_cost.json');
@@ -2072,7 +2077,7 @@ function checkpointRows(tasks, marks = SEARCH_MARKS, shared = new Set()) {
     </div>`;
   }).join('');
 }
-function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
+function renderAll(gcp, aws, localFeed = null, ora = null, orch = null, orchNode = null) {
   const local = runningLocal(localFeed);
   // Totals, the heat map and the task list use every Oracle node; the two boxes show their own group.
   const oraGroups = (ora && ora._groups) || { small: ora, big: null };
@@ -2090,7 +2095,7 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null) {
     ...DEFAULT_ORA_LIST.map(x => ({ name: FEED_NODE_NAME[x.tag] || x.tag, svc: oraIsBig(x) ? 'orb' : 'ora', d: (feedOf(ora, x.tag) || {}).data || null })),
     { name: FEED_NODE_NAME.LOCAL, svc: 'local', d: local },
   ];
-  renderOrch(orch, Object.fromEntries(allNodes.filter(n => n.d).map(n => [n.name, n.d])));
+  renderOrch(orch, Object.fromEntries(allNodes.filter(n => n.d).map(n => [n.name, n.d])), orchNode);
   renderServiceCard('Gcp', gcp);
   document.getElementById('gcpNodesRow').innerHTML = nodePill('gcp', 'C1', gcp, FEED_NODE_NAME.GCP);
   renderServiceCard('Aws', aws);
@@ -3556,7 +3561,7 @@ function orchFrozenCell(name) {
 function orchNodeRow(n, d) {
   const key = orchProviderKey(n);
   const known = PROVIDERS.some(p => p.key === key);
-  const tag = known ? providerName(key) : String(n.provider || '?').toUpperCase();
+  const tag = known ? providerName(key) : n.tagText || String(n.provider || '?').toUpperCase();
   const live = isLive(d);
   const stateCls = n.state === 'running' ? (d && !live ? 'stale' : 'live') : n.state === 'pending' ? 'stale' : '';
   // Three fixed slots (CPU or feed age, cost per hour, task). A slot with nothing to say stays an empty
@@ -3575,14 +3580,15 @@ function orchNodeRow(n, d) {
     const um = unmanagedOf(d) || cpuBusyOf(d);
     slotTask = tasks.length
       ? `<span class="orch-task" title="${orchEsc(tasks.map(taskName).join('\n'))}">${orchEsc(taskName(tasks[0]))}${tasks.length > 1 ? ` +${tasks.length - 1}` : ''}</span>`
+      : n.task ? `<span class="orch-task">${orchEsc(n.task)}</span>`
       : um && !(d.active_nodes > 0) ? `<span class="orch-hold">unmanaged · ${orchEsc(coresText(um))}</span>` : '<span>idle</span>';
   } else if (d) slotCpu = `<span title="The node's feed stopped updating">feed ${orchEsc(fmtDur(Math.round(feedAgeSec(d) || 0)))} old</span>`;
-  const spent = n.spend_usd != null && Number(n.spend_usd) > 0
+  const spent = n.free ? '<span title="Oracle Always Free: no charge, so nothing is counted">free</span>' : n.spend_usd != null && Number(n.spend_usd) > 0
     ? `<span title="Spend the watchdog has counted for this node">$${Number(n.spend_usd).toFixed(2)} spent</span>` : '';
   // Always these cells, in this order (the facts are three, so a row has nine; the CSS grid gives each its column).
   return `<div class="orch-node-row">` +
     `<span class="orch-name">${orchEsc(n.name)}</span>` +
-    `<span class="svc-tag ${known ? key : ''}">${orchEsc(tag)}</span>` +
+    `<span class="svc-tag ${known ? key : n.tagClass || ''}">${orchEsc(tag)}</span>` +
     `<span class="orch-state"><span class="dot ${stateCls}"></span> ${orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
     `<span class="orch-facts">${slotCpu || '<span></span>'}${slotHourly || '<span></span>'}${slotTask || '<span></span>'}</span>` +
     `<span class="orch-spent">${spent}</span>` +
@@ -3594,6 +3600,7 @@ function orchNodeRow(n, d) {
 // Who the orchestrator is, its watchdog and its last check head the Nodes list and the bar's tooltip.
 // Spend is not repeated here: the Total Billed Cost card above has it.
 let lastNodeFeeds = {};
+let lastOrchNode = null;
 // The orchestrator machine's CPU (watchdog.py): the file carries the last two minutes at one reading a second,
 // the relay pulse carries the latest. Points are (watchdog time ms, percent); older ones are ignored, so a new
 // file never rewinds what pulses already drew.
@@ -3633,11 +3640,24 @@ function orchSparkSvg(pts, note = '') {
     `<line x1="0" y1="${H - pad}" x2="${W}" y2="${H - pad}" stroke="#1e2a4a" stroke-width="1"/>` +
     `<polyline points="${xy}" fill="none" stroke="#2ee6a8" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
 }
-function renderOrch(o, nodeFeeds) {
+// The row of the machine that runs the watchdog. It is in the orchestrator's file as `host`; its own feed (ORCH) gives CPU.
+// With no feed it still has a row: the orchestrator's file is published by this very machine, so while that file is
+// fresh (the bar's own test) the machine is running. Its feed adds CPU and, while live, the watchdog's state.
+function orchSelfRow(o, d) {
+  if (!o || !o.host) return '';
+  const wd = o.watchdog || {};
+  const every = Math.max(30, Number(o.check_interval_sec) || 120);
+  const fresh = o.updated_ts && Date.now() / 1000 - o.updated_ts <= 5 * every;
+  const n = { name: o.host, provider: 'orch', tagText: 'ORCH', tagClass: 'orch', free: true,
+    state: fresh || (d && isLive(d)) ? 'running' : 'unknown', task: `watchdog ${wd.state || 'unknown'}` };
+  return orchNodeRow(n, d);
+}
+function renderOrch(o, nodeFeeds, orchNodeFeed) {
   const bar = document.getElementById('orchBar'), st = document.getElementById('orchState');
   if (!bar || !st) return;
   lastOrch = o || null;
   if (nodeFeeds) lastNodeFeeds = nodeFeeds;
+  if (orchNodeFeed !== undefined) lastOrchNode = orchNodeFeed;
   const feeds = lastNodeFeeds;
   const expandBtn = document.getElementById('orchExpand');
   const nodesBox = document.getElementById('orchNodes');
@@ -3702,7 +3722,10 @@ function renderOrch(o, nodeFeeds) {
       (o.shape ? ` <span style="opacity:.75">${orchEsc(o.shape)}</span>` : '') +
       ` · watchdog <b>${orchEsc(wdState)}</b> · last check <b>${ago(wd.last_check_ts)}</b>` +
       (alerts.length ? ` · <span class="orch-alert">${alerts.map(orchEsc).join(' · ')}</span>` : '') + `</div>`;
+    // The orchestrator's own machine, in a list of its own: never behind a provider switch, never counted as compute.
+    const own = orchSelfRow(o, lastOrchNode);
     const rows = head + `<div class="orch-rows">${shown.map(n => orchNodeRow(n, feeds[n.name])).join('')}</div>` +
+      (own ? `<div class="orch-sub">The orchestrator's own machine</div><div class="orch-rows">${own}</div>` : '') +
       (hiddenCount ? `<div class="orch-nodes-note">${hiddenCount} node${hiddenCount > 1 ? 's' : ''} ` +
         'hidden by the provider switches</div>' : '') +
       (!shown.length && !hiddenCount ? '<div class="orch-nodes-note">no nodes listed</div>' : '');
@@ -3768,7 +3791,7 @@ if (new URLSearchParams(location.search).has('toured')) {
   try { const u = new URL(location.href); u.searchParams.delete('toured'); history.replaceState(null, '', u); } catch (e) { /* file: pages may refuse */ }
 }
 tourButton();
-let lastFull = { gcp: null, local: null, orch: null, aws: DEFAULT_AWS_LIST.map(item => ({ tag: item.tag, data: null })),
+let lastFull = { gcp: null, local: null, orch: null, orchNode: null, aws: DEFAULT_AWS_LIST.map(item => ({ tag: item.tag, data: null })),
   ora: DEFAULT_ORA_LIST.map(item => ({ tag: item.tag, data: null })) };
 let fullAt = 0;
 async function pollFull() {
@@ -3784,18 +3807,19 @@ async function pollFull() {
     tourButton();
   }
   const nAws = DEFAULT_AWS_LIST.length;
-  const [gcp, local, orch, ...rest] = await Promise.all([
+  const [gcp, local, orch, orchNode, ...rest] = await Promise.all([
     fetchOpt(SRC_GCP),
     fetchOpt(DEFAULT_LOCAL),
     fetchOpt(DEFAULT_ORCH),
+    fetchOpt(DEFAULT_ORCH_NODE),
     ...DEFAULT_AWS_LIST.map(async item => ({ tag: item.tag,
       data: await fetchOpt(item.url) })),
     ...DEFAULT_ORA_LIST.map(async item => ({ tag: item.tag,
       data: await fetchOpt(item.url) })),
   ]);
   const awsRes = rest.slice(0, nAws), oraRes = rest.slice(nAws);
-  if (simOn()) { realFull = { gcp, local, orch, aws: awsRes, ora: oraRes }; return; }   // the simulator was switched on during this poll
-  lastFull = { gcp, local, orch, aws: awsRes, ora: oraRes };
+  if (simOn()) { realFull = { gcp, local, orch, orchNode, aws: awsRes, ora: oraRes }; return; }   // the simulator was switched on during this poll
+  lastFull = { gcp, local, orch, orchNode, aws: awsRes, ora: oraRes };
   fullAt = Date.now();
   ensureRelay(relayUrlFrom([gcp, ...awsRes.map(x => x.data), ...oraRes.map(x => x.data), local, orch]));
 }
@@ -3841,11 +3865,13 @@ function render() {
   // The watchdog pulses every second when it has a relay (cluster/orchestrator/watchdog.py). A pulse carries no
   // node list, so it is laid over the full file only once that has arrived.
   const orch = lastFull.orch ? withPulse(lastFull.orch, pulseOf(feedIdOf(DEFAULT_ORCH))) : lastFull.orch;
+  const orchNode = simOn() ? null : withPulse(lastFull.orchNode, pulseOf(feedIdOf(DEFAULT_ORCH_NODE)));
   renderAll(gcp,
     mergeAwsFeeds(awsRes),
     local,
     mergeOraFeeds(oraRes),
-    orch);
+    orch,
+    orchNode);
   lastRender = Date.now();
 }
 // About one render a second: pulses from several nodes arrive at different

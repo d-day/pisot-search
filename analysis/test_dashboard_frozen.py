@@ -68,7 +68,8 @@ def _cells(fleet=None, **extra):
     pages = tr.render(step)
     if pages is None:
         return None
-    rows = pages[0]['orch']['nodes'].split('<div class="orch-node-row">')[1:]
+    # the compute nodes only: the orchestrator's own machine has a list of its own (test_dashboard_orchnode.py)
+    rows = pages[0]['orch']['nodes'].split('<div class="orch-sub">')[0].split('<div class="orch-node-row">')[1:]
     out = {}
     for r in rows:
         name = re.search(r'class="orch-name">([^<]*)<', r).group(1)
