@@ -70,21 +70,21 @@ All are on by default.
 
 | Cut | Where it acts | Review status |
 |---|---|---|
-| **Base derivative chain & v0.2/v0.3 exact prunes** | Every mode | Not reviewed (A.14) |
-| **Energy-LP, Toeplitz and tail-penalty bounds** (v0.4/v0.5) | Every non-RAW mode | Not reviewed (A.6) |
-| **ASTRA mass-moment prefix prune** (v0.5) | L ≥ 7 | Reviewed by Fable (A.8) |
-| **ASTRA endpoint-first cut and parity rule** (v0.6) | B1 | Reviewed by Fable (A.11) |
-| **ASTRA endpoint-dual cut** (v0.6.1) | B1 | Reviewed by Fable (A.3) |
-| **MUSE Φ₃ forced Q(1) = 0** (v0.6.3) | B1 | Gap found and fixed (A.7); 2 `t = 13` cells still to rerun (`#349`) |
-| **Integer-lattice tail** (v0.8) | Every non-RAW mode | Reviewed by Fable (A.5, conditional on A.6) |
-| **Leaf discriminant test** (v0.9, PR #173) | Every non-RAW leaf | Gap fixed & reviewed by Opus (A.12); `t = 13` measured, not proved |
-| **Leaf factored AM-GM test** (v0.4) | Every non-RAW leaf | Not reviewed (A.15; disc fixed in A.12) |
-| **Mod-2 parity rule (`par_B0`)** | Case B0 | Proved in `handoff_verify2/caps/REPORT.md` §4; code not reviewed (A.16) |
-| **Shared `A1B0` tree rule** | Cases A1 and B0 | Not reviewed (A.17) |
-| **Stage-2 Python AM-GM & Φ₃ filters** (`q_search.py`) | Settling candidates | Not reviewed (A.18) |
-| **ASTRA exact verifier** | Settling survivors | Reviewed by Fable (A.2; second reviewer wanted) |
-| **Direct test of the walk's leftovers** | Settling survivors | Not reviewed (A.9) |
-| **LLL survivor certifier & opt-in C loop** | Settling survivors | C loop & drift fix reviewed by Opus 5.5 (`V1`); outer LLL setup not reviewed (A.19) |
+| **Base derivative chain & v0.2/v0.3 exact prunes** | Every mode | Not reviewed (`A.14`) |
+| **Energy-LP, Toeplitz and tail-penalty bounds** (v0.4/v0.5) | Every non-`RAW` mode | Not reviewed (`A.6`) |
+| **ASTRA mass-moment prefix prune** (v0.5) | `L ≥ 7` | Reviewed by Fable (`A.8`) |
+| **ASTRA endpoint-first cut and parity rule** (v0.6) | `B1` | Reviewed by Fable (`A.11`) |
+| **ASTRA endpoint-dual cut** (v0.6.1) | `B1` | Reviewed by Fable (`A.3`) |
+| **MUSE Φ₃ forced `Q(1) = 0`** (v0.6.3) | `B1` | Gap fixed (`A.7`); `2` cells to rerun (`#349`) |
+| **Integer-lattice tail** (v0.8) | Every non-`RAW` mode | Reviewed by Fable (`A.5`, needs `A.6`) |
+| **Leaf discriminant test** (v0.9, `PR #173`) | Every non-`RAW` leaf | Fixed, reviewed (`A.12`); `t = 13` measured |
+| **Leaf factored AM-GM test** (v0.4) | Every non-`RAW` leaf | Not reviewed (`A.15`; disc fixed in `A.12`) |
+| **Mod-2 parity rule (`par_B0`)** | `B0` | Math proved; code unreviewed (`A.16`) |
+| **Shared `A1B0` tree rule** | `A1` and `B0` | Not reviewed (`A.17`) |
+| **Stage-2 Python AM-GM & Φ₃ filters** (`q_search.py`) | Settling candidates | Not reviewed (`A.18`) |
+| **ASTRA exact verifier** | Settling survivors | Reviewed by Fable (`A.2`; second wanted) |
+| **Direct test of the walk's leftovers** | Settling survivors | Not reviewed (`A.9`) |
+| **LLL survivor certifier & opt-in C loop** | Settling survivors | C loop reviewed (`V1`); outer unreviewed (`A.19`) |
 
 ### Where the cuts act
 

@@ -1,191 +1,443 @@
-# Comprehensive audit of cuts, exclusions, and tree cuts
+# Audit of cuts, exclusions and tree cuts
 
-*Audited 2026-12-26 against `origin/main` (`98075e8`).*
+*Audited 2026-12-26 against `origin/main` (`98075e8`).*\
 *Audience: any researcher or frontier model handed this repository.*
 
-This document is the single map of what the trace −2 Pisot minimality search (`D(2) = 38`, units `|c_0| = 1`, `d ≤ 37`) trusts today, what is certified, what is still unreviewed, what proposed cuts can still work, and what has already failed.
+This page maps every rule the trace −2 Pisot minimality search uses to skip work, trim its search tree, or reject candidate polynomials.\
+It separates what is certified from what is unreviewed, lists every proposed cut that can still work, and records every tested dead end.
 
-## Plain-English summary
+The search tries to prove no Pisot polynomial of trace −2 has degree below `38` (`D(2) = 38`), starting with units (`|c_0| = 1`, `d ≤ 37`).\
+It rules out candidates in three stages: skipping whole blocks before searching, pruning branches inside `enum_q.c`, and testing surviving polynomials in `pisot_solver.py`.
 
-The search rules out candidate polynomials at three stages: skipping whole `(t, case, δ, L)` cells before searching, pruning branches inside the `enum_q.c` coefficient tree, and settling surviving complete `Q` polynomials in `pisot_solver.py`.
+Key terms used below:
 
-- **What is certified today:** rows `t = 2..13` (308 cells, 510,855 survivors, 0 Pisot units found) are locked in [`docs/certified_rows.json`](certified_rows.json), closing unit degrees `d ≤ 29` plus `A13 δ=1` (`d = 30`).
-- **Four open proof-grade caveats on `t ≤ 13`:** two `t = 13` cells (`B13 δ=1 L=7` slice 125; `B13 δ=1 L=8` slices 141–143) need rerunning after the PR #128 Φ₃ fix (`#349`); four production mechanisms (`A.6`, `A.9`, `A.10`, `A.13`) have no independent review; six older production mechanisms (`A.14`–`A.19`) were previously unlisted on the review checklist; and several `enum_q.c` margins are measured in floating point rather than proved.
-- **What is open:** rows `t = 14..17` (116 open unit cells after active caps; `t = 13` took 1,676 core-hours, growing ~8× per row), plus non-units (`|c_0| ≥ 2`, `branch_b.py`, `#295`).
-- **What is progressing:** root-coordinate certificates (PR #184 + Rust `certsearch`/`certcheck-fast` + PR #258 `claims.py`) are the only viable cut actively advancing, but no cluster job is running right now; `claims-stage2-1`, `claims-t14-6`, and the independent review (`#215`) remain open.
-- **Do not re-read stale snapshots as ground truth:** [`certificates/trace2_partial_certificate.json`](../certificates/trace2_partial_certificate.json) stops at `t = 9–10`, and [`docs/DESIGN_SUMMARY.md`](DESIGN_SUMMARY.md) stops at `t = 12–13` partial; read [`docs/certified_rows.json`](certified_rows.json), `muse-resume/pipeline/q_search_results.jsonl`, and `muse-resume/pipeline/ledger/` instead.
+- **Pisot polynomial:** a monic integer polynomial with one root outside the unit circle and all other roots strictly inside it.\
+  Its **trace** is the sum of its roots (so trace −2 means the second coefficient is `+2`).
+- **Unit and non-unit:** a unit has constant term `|c_0| = 1`; a non-unit has `|c_0| ≥ 2`.
+- **Cell:** one `(t, case, δ, L)` block of the search grid.\
+  Here `t` is the half-degree, `case` (`A` or `B`) and `δ` (`0` or `1`) pick the symmetry class (`A0`, `A1`, `B0`, `B1`), and `L` is the leading coefficient of the auxiliary polynomial `Q`.
+- **Survivor:** a complete polynomial `Q` that passes the tree search and stage-2 filters and must be tested for Pisot lifts `P`.
+- **Certificate:** an exact rational or integer inequality that proves a cell or branch holds no Pisot polynomial.
 
----
+Snapshot of where the search stands:
 
-## 1. Ground truth: what is taken as certified (and its exact scope)
-
-Each claim below keeps its evidentiary level separate: **proven** (analytic proof draft), **computer-assisted** (exact or certified arithmetic), **measured** (empirical bound on samples), or **computed, unreviewed** (machine-checked arithmetic whose derivation lacks independent review).
-
-| Claim | Scope | Ground-truth file | Level & caveats |
-|---|---|---|---|
-| **No negative-trace Pisot at `d ≤ 15`** | All negative traces, units and non-units | [`docs/trace-minus-1-proof/pisot-minimum.pdf`](trace-minus-1-proof/pisot-minimum.pdf) | Computer-assisted draft (unrefereed); two independent programs, three checks |
-| **`P_1` unique at `d = 16` (trace −1, units)** | Units `|c_0| = 1`, unconditional `L ≥ 1`, 290 tasks | [`certificates/trace1_d16_certificate.json`](../certificates/trace1_d16_certificate.json) | Computer-assisted; 804/805 empty, uniquely `P_1`; non-units at `d = 16` excluded separately |
-| **Degree-9 extension (`d ≤ 17`, all negative traces)** | Units and non-units, 832,197 pairs | [`analysis/degree16-extension/`](../analysis/degree16-extension/README.md) | **Computed, unreviewed** (`C.1`, `#303`); finds `P_1` and a degree-17 unit `P17`; needs independent derivation and Sturm-sequence replication |
-| **`L = 1` uniqueness (`k = 1, 2, 3`)** | All monic unit denominators (`d ≤ 16, 38, 72`) | [`docs/ASTRA-Round-2.md`](ASTRA-Round-2.md) §3, `cyclo2.py` | Computer-assisted; reviewed once by Fable (`A.4`, no gap); `k = 1, 2` redone independently (16,085 cases); `k = 3` only counted again |
-| **All-Pisot degree bound & `|c_0| ≤ 11`** | All trace −2 Pisot numbers at `d ≤ 37` | [`docs/ASTRA_RESULTS.md`](ASTRA_RESULTS.md) §3 | Analytic proof draft (unrefereed, Section C); gives `β < 12`, `|P(0)| ≤ 11` |
-| **Trace −2 units `t = 2..11` (`d ≤ 25`, `A11 δ1` `d = 26`)** | 254 cells, 5,086 survivors, `caps_mode=certified` | [`docs/certified_rows.json`](certified_rows.json) | Certified empty; `t ≤ 11` caps backed by 81 exact certs (`A.10`, unreviewed); uses `enum_q` double prunes (`A.6` unreviewed) |
-| **Trace −2 units `t = 12` (`d = 26–28`)** | 26 cells, 51,471 survivors (22 by recheck) | [`docs/certified_rows.json`](certified_rows.json) | Certified empty; 3 hard `A12 δ1 L2` survivors settled by `A.9` (`astra_candidates`, unreviewed); `B12 δ1` Φ₃ slices rechecked off-dashboard (0 Q) |
-| **Trace −2 units `t = 13` (`d = 28–30`)** | 28 cells, 454,298 survivors (1,140 by recheck) | [`docs/certified_rows.json`](certified_rows.json) | Certified empty **with open caveats**: `B13.1.7` (slice 125) and `B13.1.8` (slices 141–143) predate PR #128 Φ₃ fix (`#349`); `A.12` leaf error at `t = 13` is measured (78% of margin), not proved; `A.6`, `A.9` unreviewed |
-| **Trace −2 units `t = 14..17` (`d = 30–37`)** | 116 open cells (27, 30, 33, 26) after active caps | [`docs/certified_rows.json`](certified_rows.json) | **Open (0 ledger records)**; 93 of 263 cells in `t = 12..17` excluded by `ASTRA_EXCL_L` (`A.1`, reviewed once) + `ROOT_EXCL_L` (`A.13`, unreviewed) |
-| **Trace −2 non-units (`|c_0| ≥ 2`, `d = 16..37`)** | `c_0 ∈ {±2..±11}` | [`muse-resume/pipeline/branch_b.py`](../muse-resume/pipeline/branch_b.py) | **Unsearched** (`#295`); pilot `c_1` windows and `c_0 ≤ -10` kill are unverified (`handoff_verify2/nonunit/REPORT.md`) |
+- **Certified today:** rows `t = 2..13` (`308` cells, `510,855` survivors, `0` Pisot units found) are locked in [`docs/certified_rows.json`](certified_rows.json).\
+  That closes unit degrees `d ≤ 29` plus `A13 δ=1` (`d = 30`).
+- **Four open caveats on `t ≤ 13`:** two `t = 13` cells (`B13.1.7` slice `125` and `B13.1.8` slices `141–143`) need rerunning after the `PR #128` Φ₃ fix (`#349`).\
+  Four active mechanisms (`A.6`, `A.9`, `A.10`, `A.13`) have never been reviewed, six older active mechanisms (`A.14`–`A.19`) were missing from the review list until now, and several `enum_q.c` rounding margins are measured in floating point rather than proved.
+- **Open search space:** rows `t = 14..17` have `116` open unit cells after active caps (`t = 13` took `1,676` core-hours, growing about `8×` per row).\
+  Non-units (`|c_0| ≥ 2`, `branch_b.py`, `#295`) are unsearched.
+- **What is progressing:** root-coordinate certificates (`PR #184`, `rust/certsearch/`, `rust/certcheck-fast/`, draft `PR #258`) are the only viable cut actively advancing.\
+  Zero cluster jobs are running right now; `claims-stage2-1`, `claims-t14-6`, and the independent review (`#215`) remain open.
+- **Ground truth vs stale snapshots:** read [`docs/certified_rows.json`](certified_rows.json), `muse-resume/pipeline/q_search_results.jsonl`, and `muse-resume/pipeline/ledger/`.\
+  Do not trust [`certificates/trace2_partial_certificate.json`](../certificates/trace2_partial_certificate.json) (stops at `t = 9–10`) or [`docs/DESIGN_SUMMARY.md`](DESIGN_SUMMARY.md) (stops at partial `t = 12–13`) for live coverage.
 
 ---
 
-## 2. Whole-cell exclusions (before `enum_q` runs)
+## 1. Ground truth: what is certified
 
-A cell is one `(t, case, δ, L)` quadrant.
-[`muse-resume/pipeline/worker.py`](../muse-resume/pipeline/worker.py) applies exclusions in `l_cap()` and its main loop.
+This section states what the project currently treats as proved or empty, and how strong the evidence is.\
+Each claim keeps its level separate: analytic proof draft, computer-assisted, measured, or computed without independent review.
 
-| # | Exclusion | Active in `worker.py`? | Scope / blocks removed | Where it lives | Review & independence status |
-|---|---|---|---|---|---|
-| 1 | **Degree scope (`d ≤ 37`)** | Yes | 14 squares (`t = 17, A1, L = 2..15`, `d = 38`) | `degree_d(...) > d_max` in `worker.py` | Definition of search scope; not a theorem |
-| 2 | **`L = 1` cyclotomic uniqueness** | Yes | `L = 1` at every `t` (column left of map) | `range(2, 61)` in `worker.py`; `cyclo2.py` | **Reviewed once** (`A.4`, ASTRA → Fable, no gap); valid only for `worker.py` defaults (`k = 2, d ≤ 37`, or `k = 1, d ≤ 15`) |
-| 3 | **Old claimed `L` caps (`CLAIMED`)** | Yes (`t ≤ 11` only in practice) | 164 grid squares (`t = 8..17`); only active cap at `t ≤ 11` | `CLAIMED` in `worker.py`; `analysis/subagent1_cap_lp.py` | **Unproven as stated** (`A.10`, `handoff_verify2/caps/REPORT.md`); covered completely by #5 below |
-| 4 | **ASTRA whole-branch caps** | Yes | **78 of 263** tasks in `t = 12..17` (23 thresholds, 48 exact rational certs) | `ASTRA_EXCL_L` in `worker.py`; `docs/ASTRA-branches.zip` | **Reviewed once** (`A.1`, ASTRA → Fable, no gap; cross-vendor); second reviewer low priority |
-| 5 | **81 low-`t` exact certificates** | **No** (`worker.py` unchanged) | `t = 2..11`, all 40 cells; strictly tighter than `CLAIMED` everywhere (50 extra grid squares) | `analysis/astra/caps_low_witnesses.json` (PR #117) | **Certified, not independently reviewed** (`A.10`, Fable using ASTRA's method); needs non-Fable reviewer |
-| 6 | **Root-bound caps (`ROOT_EXCL_L`)** | Yes (since PR #146) | **15 more tasks** in `t = 14..17` (total 93/263); 140 exact certs (`old`/`circ`/`disc`) | `ROOT_EXCL_L` in `worker.py`; `analysis/root_caps/` | **Computed, NOT reviewed** (`A.13`, `#348`); Fable wrote both math and checker; review requested from ASTRA ([`ASTRA_REVIEW_ROOT_CAPS.md`](ASTRA_REVIEW_ROOT_CAPS.md)) |
-| 7 | **Root-coordinate certificates** | **No** (proposed only; pink outline on dashboard) | **19 new grid squares** (21 incl. `14 A0 L7` with baseline + `17 A1 L11` `d = 38`); closes `t = 14 L = 7, 8`, `t = 15 L = 8, 9`, `t = 16 L = 10, 11` | `analysis/root_coordinate_cuts/certs/summary.json` (PR #184) | **Computed, unreviewed independently** (`#215`); `hard-opus` reviewed PR #184 (same vendor as author: "sound as far as checked"); needs ASTRA review of `DERIVATION2.md` & `certcheck` |
+| Claim | Scope | Level |
+|---|---|---|
+| No negative-trace Pisot | `d ≤ 15` | Computer-assisted |
+| `P_1` unique, trace −1 units | `d = 16` | Computer-assisted |
+| Degree-9 extension | `d ≤ 17` | Unreviewed |
+| `L = 1` uniqueness | `k = 1, 2, 3` | Reviewed once |
+| All-Pisot degree and `\|c_0\|` | `d ≤ 37` | Proof draft |
+| Trace −2 units `t = 2..11` | `254` cells | Certified, caveats |
+| Trace −2 units `t = 12` | `26` cells | Certified, caveats |
+| Trace −2 units `t = 13` | `28` cells | Certified, caveats |
+| Trace −2 units `t = 14..17` | `116` cells | Open |
+| Trace −2 non-units | `d = 16..37` | Unsearched |
 
-- **Non-nested families:** root-coordinate certificates (#7) and root-bound caps (#6) are distinct inequalities; #6 closes `t = 17 A0 L = 11` and `B1 L = 10`, where #7 leaves 3 and 4 branches.
-- **Unwired proof-cap tables:** `WEAKER` and `--caps-mode large` exist in `worker.py` for non-production runs only; `PISOT_EXCLUSIONS` is used for test-run cell filtering.
+Exact files and caveats for each row:
 
----
-
-## 3. Active in-tree cuts and survivor verifiers (on by default)
-
-Every mechanism below runs by default in production (`enum_q.c` v0.9, `q_search.py`, `pisot_solver.py`).
-All 15 items are now tracked in [`docs/FABLE_REVIEW.md`](FABLE_REVIEW.md) Section A (`A.2`, `A.3`, `A.5`–`A.9`, `A.11`, `A.12`, and newly catalogued `A.14`–`A.19`).
-
-### 3.1 Inside `enum_q.c` (search-tree prunes)
-
-| ID | Cut / Mechanism | Code & env switch | Scope | Arithmetic | Measured effect | Review status |
-|---|---|---|---|---|---|---|
-| **A.14** | **Base derivative chain & v0.2/v0.3 exact prunes** (`y`/`w`/`u` bounds, Schur–Hermite & Schur `[0,4]` disc caps, `F0`-coupled `Q0`/`Q4` floors, v0.6.2 lifted intervals) | `rec()`, `mode_whole_lb()`, `cur_q0_floor`, `cur_q4_floor` (`ENUM_Q_MODE=RAW` keeps only `y`/`w`/`u`) | Every mode & cell | Exact `__int128` for `EW_n`, `AU_n`; **double** root finding (`rr[i]-rr[i-1] < 1e-8`, `rr[n-1] >= 4-1e-10`, leaf `|hv[i]+c| <= 1e-13`, `ceil(high*L-1e-7)`) | Foundation of v0.1–v0.3 search | **Not reviewed** (newly listed as `A.14`; float root-separation & sign-alternation guards unproved) |
-| **A.6** | **Energy-LP (Cohn–Kumar bank `M = N..3N+2`), Toeplitz/Verblunsky feasibility & bound, v0.5 affine tail penalty** | `vb_prepare`, `ck_c_interval`, `vb_ck_mode_lb`, `vb_levinson`, `vb_toep_mode_lb`, `tp_node_prepare`, `tp_pen` (`ENUM_Q_VB=0`, `ENUM_Q_TAIL=0`, `ENUM_Q_TOEP_GATE=0.80`) | Every non-RAW mode & cell | Exact `__int128` moments & rows; `long double` / `double` evaluation (`1e-6` rel margin, `1-alpha^2 < -1e-9L` infeas, bail `< 1e-3L`) | v0.4: **~45×** fewer nodes (`t = 10`); v0.5: **2.1–3.2×** fewer nodes; growth/t `~39× → ~10×` | **NEVER REVIEWED** (`#347`); written by Fable; `A.5`, `A.8`, `A.11` depend on it |
-| **A.8** | **ASTRA mass-moment prefix prune** (Fourier minorant + chord + Levinson DFS) | `astra_mode_prune`, `astra_dfs` (auto on at `L ≥ 7`; `ENUM_Q_ASTRA`, `_BUDGET=32`, `_MIN_N=2`, `_RATIO=0.85`) | `L ≥ 7`, all cases & `t` | Double precision with fixed slacks (`1e-5`, `1e-6`) | Cuts high-`L` branches; dead below `L = 7` | **Reviewed once** (ASTRA → Fable, no gap in argument; 24,325 exact replays 0 wrong; margins **measured, not proved**) |
-| **A.11** | **ASTRA endpoint-first 1D integer cut & B1 parity rule** | `ep_cf_` in `tp_node_prepare`, `ep_ready_` block in `rec()` (`ENUM_Q_EP_CUT=0`) | `B1` only, `u ∈ {2, 3, 4}`, any `ENUM_Q_TRACE` | Exact `__int128` `href`; double QR projection & interval (`1e-5` on `S`, `1e-9` in `err`) | Cuts `B1` near leaves (combined with A.3: 4.3–6.4× fewer nodes) | **Reviewed once** (2026-12-25, ASTRA → Fable, PR #367, no gap; 27 cells parity; margins **measured, not proved**) |
-| **A.3** | **ASTRA endpoint-dual cut** (`M = N`, 11 charges `λ`) | `ed_init`, `ed_prepare`, `ed_cut` (`ENUM_Q_ENDPOINT_DUAL=0/1/2`, default `2`) | `B1` only, `trace_k == 2`, depth `1..t-1` | Double (`val < -1e-6`, `F` raised `1+1e-6`) | 28.3% of depth-1 prefixes; **4.3–6.4×** fewer nodes on `B1` | **Reviewed once** (ASTRA → Fable, no gap; 312,345 exact checks, rounding `750,000×` below margin; **measured, not proved**) |
-| **A.7** | **MUSE Φ₃ forced `Q(1) = 0`** at depth 1 | `phi3_forces_q1_zero`, `force_q1_zero` in `rec()` | `B1` only, `trace_k == 2`, depth 1 | Double (`val < -1e-5`, `F` raised `1+1e-6`) | Forces `E_t` uniquely on 16–22% of surviving `B1` depth-1 slices | **Gap found & fixed** (PR #128 fixed `(μ/2) log L → μ log L`); fix unreviewed; **2 `t = 13` cells still need rerun** (`#349`) |
-| **A.5** | **Integer-lattice tail + quadratic rows `k = n+1..2t-1`** (Fincke–Pohst sphere decoding) | `lat_cf_`, `lat_prune`, `lat_dfs`, `lat_check_leaf` (`ENUM_Q_LAT=0`, `_U=3`, `_QUAD=1`, `_SLACK=15`, `_BUDGET=64`) | Every non-RAW mode, `u ∈ {2, 3}` | Double QR & Newton rows with running magnitude error (`1e-11`, `1e-5`, `1e-4`) | **−38.8% nodes / −24% wall** (`A1B0`), **−21.9% / −7.7%** (`B1`) at `t = 10` | **Reviewed once** (PR #20 → Fable, no gap given `A.6`; 31,849 exact replays 0 wrong; rounding up to 16% of allowance at `t = 17`, **measured**) |
-| **A.12** | **Leaf whole-polynomial AM-GM discriminant test** | Step 4 of `rec()`, `leaf_ld_certified` (`enum_q` v0.9, PR #173) | Every non-RAW mode, leaf `n = t` | Double filter; rejections re-decided by **exact CRT/Garner integer upper bound** (`ld_x ≥ log|disc Q|`) | Prevents losing real Pisots from `t = 14` (6 units were lost before v0.9); negligible wall cost | **Gap found, fixed & reviewed by Opus** (PR #173); open: `t = 13` is measured (78% of margin), not proved; `smode` & other leaf double steps unchanged |
-| **A.15** | **Leaf factored AM-GM** (`h_m`, deg ≤ 3, `m ∈ {3,4,5,6,7,8,9,10,12,14,18}`) | `lf_reject` (`ENUM_Q_LEAF_FACTORED=0`) | Every non-RAW mode, leaf `n = t` | Exact `__int128` divisibility; `long double` `Q'(y_w)`; uses A.12 certified discriminant on rejection | Cuts ~90% of Python/SymPy filter time (`98.5s → 8.4s` on trace −1) | **Not reviewed** (newly listed as `A.15`; discriminant input fixed in PR #173) |
-| **A.16** | **Mod-2 parity rule for Case B, δ = 0** (`2 | Q(0)`, `2 | Q(4)`) | `par_B0` in `enum_q.c` (and `q_search.py`) | Standalone `B0` only (`!smode` or `sm_nS == 0`) | Exact integer parity | Cuts half of `B0` leaves and tightens `base_q_floor = 2` | **Proved in `handoff_verify2/caps/REPORT.md` §4**; newly listed as `A.16` in `FABLE_REVIEW.md` |
-| **A.17** | **Shared `A1B0` tree rule** | `MODE_A1B0` in `enum_q.c`, `_enum_q_mode` in `q_search.py` | `A1` searches; `B0` filters `A1`'s `qcache` | Prunes only when `min(lb_A1, lb_B0) > F0` and both A1/B0 infeasible; `q_floor = min(A1_floor, 2)` | Avoids building separate `B0` tree | **Not reviewed** (newly listed as `A.17`) |
-
-### 3.2 Stage-2 filters & Stage-1 survivor verifiers (`q_search.py`, `pisot_solver.py`)
-
-| ID | Verifier / Filter | Code & env switch | Arithmetic | Role & effect | Review status |
-|---|---|---|---|---|---|
-| **A.18** | **Stage-2 whole-poly prefilter & exact factored AM-GM + `Z[ω]` Φ₃ filter** | `prefilter_rejects`, `whole_lb`, `amgm_filter`, `phi3_integrality_lb` in `q_search.py` | Exact Bareiss `disc_Q` + exact `Fraction` in `1e-9` margin zone + SymPy ZZ factorization + `mpmath` | Filters emitted `Q` into AM-GM survivors; includes B1 parity `2/res` and Φ₃ `2/gcd(a,b)` | **Not reviewed** (newly listed as `A.18`) |
-| **A.2** | **ASTRA exact residue-simplex verifier** | `analysis/astra/verify.py`, `astra_exact` in `pisot_solver.py` (`STAGE1_ASTRA=0`, `PISOT_ASTRA_CAP=2000`) | Exact integer / rational arithmetic (`Fraction`, integer powers, shifted PSD determinant) | Default first check; settles >99% of survivors in milliseconds (median 1–12 prefixes) | **Reviewed once** (ASTRA → Fable, no gap; 5,142 planted units 0 lost); Fable not independent because `A.9` builds on it |
-| **A.9** | **Direct test of ASTRA's leftover candidates** | `decide_astra_candidates`, `roots_outside_unit_circle` in `pisot_solver.py` (PR #103) | Exact integer Schur–Cohn count on `(2z+1)P` + 60-digit `mpmath` root check | Settled all 110 hard `t = 12–13` survivors (incl. 23 LLL-undecided at 20M) in 32 core-min | **NEVER REVIEWED** (`#344`); written by Fable; blocks independent certification of `t = 12–13` |
-| **A.19** | **LLL + interval branch-and-bound certifier & opt-in C loop** | `pisot_solver.py` method `lll` (`PISOT_INLINE_LLL_NODES=1000000`, `STAGE2_INLINE_LLL=0`), `bb_walk.c` (`bb_engine='c'`, test runs only) | 60-digit `mpmath` setup & leaf check; double interval walk (`-1e-6` slack, drift-free per-depth sums since PR #156) | Fallback when ASTRA walk hits cap; `bb_walk.c` settled the 110 hard survivors in 892 s (7 left to 20G pass) | **`bb_walk.c` + drift fix reviewed by Opus 5.5** ([`V1_verifier_c_loop.md`](reviews/V1_verifier_c_loop.md)); outer LLL table construction & `ranges`/`rem_max` unreviewed (newly listed as `A.19`) |
+- **No negative-trace Pisot (`d ≤ 15`):** all negative traces, units and non-units, in [`docs/trace-minus-1-proof/pisot-minimum.pdf`](trace-minus-1-proof/pisot-minimum.pdf).\
+  Unrefereed paper draft backed by two independent programs and three checks.
+- **`P_1` unique at `d = 16` (trace −1 units):** `290` unconditional unit tasks (`L ≥ 1`) in [`certificates/trace1_d16_certificate.json`](../certificates/trace1_d16_certificate.json).\
+  `804` of `805` cases are empty and one recovers `P_1`; non-units at `d = 16` are separate.
+- **Degree-9 extension (`d ≤ 17`, all negative traces):** `832,197` parity-matched pairs, units and non-units, in [`analysis/degree16-extension/README.md`](../analysis/degree16-extension/README.md).\
+  Finds `P_1` and a degree-17 unit `P17`; unreviewed (`C.1`, `#303`) and needs independent derivation plus Sturm-sequence replication.
+- **`L = 1` uniqueness (`k = 1, 2, 3`):** all monic unit denominators (`d ≤ 16, 38, 72`) in [`docs/ASTRA-Round-2.md`](ASTRA-Round-2.md) §3 and `cyclo2.py`.\
+  Reviewed once by Fable (`A.4`, no gap); `k = 1, 2` were redone independently (`16,085` cases), while `k = 3` was only counted again.
+- **All-Pisot degree bound and `|c_0| ≤ 11`:** analytic proof draft in [`docs/ASTRA_RESULTS.md`](ASTRA_RESULTS.md) §3 (unrefereed, Section C of `docs/FABLE_REVIEW.md`).\
+  Gives `β < 12` and `|P(0)| ≤ 11` for trace −2 Pisot numbers at `d ≤ 37`.
+- **Trace −2 units `t = 2..11` (`d ≤ 25`, plus `A11 δ=1` `d = 26`):** `254` cells and `5,086` survivors in [`docs/certified_rows.json`](certified_rows.json) under `caps_mode=certified`.\
+  The `t ≤ 11` caps are backed by `81` exact certificates (`A.10`, unreviewed), and the search used `enum_q.c` double-precision prunes (`A.6`, unreviewed).
+- **Trace −2 units `t = 12` (`d = 26–28`):** `26` cells and `51,471` survivors (`22` by recheck) in [`docs/certified_rows.json`](certified_rows.json).\
+  Three hard `A12 δ=1 L=2` survivors were settled by `A.9` (`astra_candidates`, unreviewed); `B12 δ=1` Φ₃ slices were rechecked off-dashboard (`0` polynomials found).
+- **Trace −2 units `t = 13` (`d = 28–30`):** `28` cells and `454,298` survivors (`1,140` by recheck) in [`docs/certified_rows.json`](certified_rows.json).\
+  Open caveats: `B13.1.7` (slice `125`) and `B13.1.8` (slices `141–143`) predate the `PR #128` Φ₃ fix (`#349`), the `A.12` leaf error at `t = 13` is measured (`78%` of margin) rather than proved, and `A.6` and `A.9` are unreviewed.
+- **Trace −2 units `t = 14..17` (`d = 30–37`):** `116` open cells (`27`, `30`, `33`, `26` per row) with `0` ledger records.\
+  `93` of `263` cells in `t = 12..17` are skipped by `ASTRA_EXCL_L` (`A.1`, reviewed once) and `ROOT_EXCL_L` (`A.13`, unreviewed).
+- **Trace −2 non-units (`|c_0| ≥ 2`, `d = 16..37`):** `c_0 ∈ {±2..±11}` in [`muse-resume/pipeline/branch_b.py`](../muse-resume/pipeline/branch_b.py).\
+  Unsearched (`#295`); pilot `c_1` windows and the `c_0 ≤ -10` kill are unverified (`muse-resume/handoff_verify2/nonunit/REPORT.md`).
 
 ---
 
-## 4. Proposed, parked, and in-progress cuts that can still work
+## 2. Whole-cell exclusions
 
-As of 2026-12-26 (`job.py list --all`), **zero cut or search jobs are running on the cluster** — all nodes are idle or stopped.
-Below is every viable proposed cut across the repository, its exact status, and what is required to finish or decide it.
+A whole-cell exclusion rules out an entire `(t, case, δ, L)` block before `enum_q.c` ever runs.\
+[`muse-resume/pipeline/worker.py`](../muse-resume/pipeline/worker.py) applies active exclusions in `l_cap()` and its main task loop.
 
-| # | Proposed cut | Status | Where it lives | Expected / measured gain | Exact blockers & next steps |
-|---|---|---|---|---|---|
-| 1 | **Root-coordinate certificates + Rust sweeps + `claims.py`** | **Progressing (stalled on claims & review)** | `analysis/root_coordinate_cuts/` (PR #184), `rust/certsearch/` (PRs #189, #212, #247), **open Draft PR #258** (`claims.py`), `docs/T14_T15_MULTINODE_PLAN.md`, issues `#215`, `#216`, `#345` | **19–21 new closed squares** (`t = 14..17`), **97.3×** exact leaf cut, **14–20×** level-2 pairs, Rust **~150×** root search / **~47×** fast check. Stage 0/1a/1b/2/2b ran (~12.2M certs checked in `claims-t14-2`). | 1. Resolve `claims-t14-6` (stopped/exit 3–4) and run `claims-stage2-1` (stopped; ~36 GB stage 2/2b in S3, ~27 stage-2b cells unsearched). 2. Review & merge PR #258. 3. Independent non-Anthropic review (`#215`). 4. Add more trace-2 units to `units1.json` (`#216`, currently only 1). 5. Wire closed caps into `worker.py` after approval. |
-| 2 | **Root-coordinate Level 3** (third power sum `Σ y_i^3` from `A_1, A_2, A_3`) | **Not started** | `analysis/root_coordinate_cuts/README.md` §5.1, issues `#185`, `#346` | Level 2 cut 93–95% of `(A_1, A_2)` pairs at `t = 14 L = 5–6`; depth works in this family | Derive piecewise concave/convex relaxation of `y^3` on sub-boxes; prototype in `certify2.py` / `certsearch` on `t = 14 L = 6` level-2 survivors |
-| 3 | **Root-coordinate full congruence lattice** (`Δ^k U(0) ≡ 0 mod k!`, companion-side & cross-poly mod `p`) | **Not started** | `analysis/root_coordinate_cuts/DERIVATION2.md` §14, README §5.3, `#185` | Reaches 152 of 610 surviving patterns untouched by the 3 pair relations (`m3a/m3b/m4`); cannot touch 39 all-even patterns | Cheap offline check on the 610 surviving patterns (no cluster run needed) before implementing |
-| 4 | **Cube-pair cut (`ENUM_Q_CUBE_PAIR`)** | **Parked (built into `enum_q.c`, off by default, test-only)** | `cp_prepare`/`cp_cut` in `enum_q.c`, `analysis/cube-pair/`, PRs #43 & #107, `#345` | **−37.2% nodes / −37.1% CPU** on 8 heavy `t = 13 B1` windows (`−54%` to `−61%` at `L = 7`), identical outputs | 1. Whole-cell test run on `B13.1.5` or `B13.1.6` (needs Drew proposal). 2. Certify rounding margin (`-1e-5`) or make exact. 3. Check residual value if root-coord closes `L = 7` at `t = 14` |
-| 5 | **Soft Φ₃ / Φ₄ / Φ₆ charge at depth** & **multi-site forced `Q(y_0) = 0` (`y = 2, 3`)** | **Not started (dropped after PR #20 §1+§2)** | `docs/INTEGER_LATTICE_TAIL.md` §3, `docs/OPTIMIZATION_REVIEW_2.md`, `docs/DESIGN_SUMMARY.md` §4.2, `#346` | Est. **0.5–0.7 log D** per candidate at depth `n` (1 extra CK variant, all cases including `A0/A1/B0`) | Prototype behind env flag in `enum_q.c`; evaluate via `evaluate.py` proposal |
-| 6 | **Joint `Q(0)·Q(4)` cap** (`e_k` of `y_j(4-y_j)`) | **Not started** | `docs/OPTIMIZATION_REVIEW_2.md` item 4, `docs/DESIGN_SUMMARY.md` §4.1, `#346` | Tightens `ext` in `vb_ck_logD` (only where `ck0 + ext < ckv`, mainly `A1`), `vb_toep_logD`, and `calc_whole_lb` | **Code note:** in `enum_q.c`, `B0` has `ext = 0` in `vb_ck_logD`, and `ck1` already couples endpoints in `A1`/`B1`/`A0`. Run cheap offline test on saved prefixes first to verify whether `ck0 + ext` ever beats `ck1` |
-| 7 | **ASTRA adaptive energy screen & capped walk (`ENUM_Q_AWALK`)** | **Parked (PR #71 closed 2026-12-24)** | Branches `feat/astra-walk-optin`, `docs/astra-batch1-scaling-t14-t16`, release `archive-astra-bundles-2026-12-21`, issues `#297`, `#345` | **−44–70% nodes** (`A0/B0`), **−30–39%** (`A1B0`) at `t = 10–13 L = 2`; **but** header refuses `L^(2t-1) > 2^72` (unsupported at `t = 14 L ≥ 7`, `t = 15–16 L ≥ 6`, `t = 17 L ≥ 5`) | Decide: extend arithmetic past `2^72` + review premises + measure on `t = 14 L = 5–6`, OR confirm kill (`#345`) |
-| 8 | **Tighter in-tree bound for `A δ=1` at `L = 4–6` (`C4`)** | **Not started** | `analysis/survivor_stats/FABLE_ANALYSIS.md` §8 (C4), `#346` | Unknown (only 0.01–1.4% of `A13 δ1 L4–6` emitted Q pass leaf AM-GM, though most are `A1B0` shared-tree lines kept alive by `B0`) | Dump rejected leaves with `LB/F0` margin on pure `A1` vs `A1B0` (minutes of offline analysis) |
-| 9 | **`ENUM_Q_TP_FAST` (double tail-penalty path)** | **Merged off by default; proposed to kill** | `enum_q.c` (PR #42), `#345` | **+10.6% nodes/s**, **−8.7% to −9.9% wall** at `t = 11–13`, bit-identical survivors | Drew decision (`#345`): review double-precision error padding and enable, or remove dead flag |
-| 10 | **Pure `enum_q.c` engineering speedups** (incremental `CN` in `tp_build`, gate `hz_extend` to `n+1 ≤ t-2 && 2(n+1)-1 > t`, secant root start) | **Not started** | `docs/OPTIMIZATION_REVIEW_2.md` items 2–3, `docs/DESIGN_SUMMARY.md` §4.3 | Est. **5–25% wall-clock speedup**, **zero new math risk** (byte-identical tree & output) | Implement with byte-identical node/survivor gate; no mathematical review needed |
-| 11 | **Basis-change tree: branch on `(Q(0), Q(1), Q(2))` + lattice enum** | **Not started (hard research)** | `docs/FABLE_OPTIMIZATION_RESULTS.md` §5, `docs/CLAUDE_PRUNING_PROPOSALS.md` §6.3, `#346` | Attacks the fundamental projection bottleneck of prefix enumeration `(E_1..E_n)` | Curved-body lattice-reduction design; bundle into Factor-100 prompt (`#185`) |
-| 12 | **Verifier routing & support-aware gap positivity** | **Not started (low priority)** | `analysis/survivor_stats/FABLE_ANALYSIS.md` §2.2, §4.2 | Verifier speed only (skip LLL in Case A; LLL-first in Case B for `L·F0 ≥ 3, |Q(0)| ≥ 2`; gap polys `g(y) = (y-a)(y-b)`) | Revisit when `t = 14` search starts hitting Case A walk caps |
-| 13 | **Extended Case-A walk** | **Closed / proposed to kill** | PR #171 (closed, branch `analysis/case-a-extended-walk`), `#345` | Reduced 91 hard Case A survivors from 1,808 candidates to 0 (verifier only); soundness is a conjecture | Superseded by `A.9` (`astra_candidates`); keep parked unless `A.9` fails review |
-| 14 | **Factor-100 frontier-model prompt** | **Draft not yet sent** | Issues `#183`, `#185`, branch `astra/prompt-kit-185` | Aimed at cutting the ~8×/row exponential growth for `t = 14..17` | Attach this audit; resolve checklist in `#185`; send to frontier model |
-| 15 | **Non-unit branch (`|c_0| ≥ 2`)** | **Scope decision pending** | `branch_b.py`, `docs/CLAUDE_PRUNING_PROPOSALS.md` §1–2, branch `hanna/nonunit-expansion-plan`, `#295` | Required for global `D(2) = 38` (not unit-only); `|c_0| ≤ 11` finite | Needs new one-root-below-0 enumerator, certified `c_1` windows, and Drew decision (`#295`); `d = 16, 17` non-units covered if `C.1` (`#303`) passes review |
+| Exclusion | Active | Review |
+|---|---|---|
+| Degree scope `d ≤ 37` | Yes | Scope rule |
+| `L = 1` uniqueness | Yes | Reviewed once |
+| Old `CLAIMED` caps | Yes (`t ≤ 11`) | Unproven |
+| `ASTRA_EXCL_L` caps | Yes | Reviewed once |
+| `81` low-`t` certs | No | Unreviewed |
+| `ROOT_EXCL_L` caps | Yes | Unreviewed |
+| Root-coord certs | No | Same-vendor only |
 
----
+Details for each exclusion:
 
-## 5. Graveyard: tested dead ends and disproved ideas
+- **Degree scope (`d ≤ 37`):** skips `14` grid squares (`t = 17`, `A1`, `L = 2..15`, which have `d = 38`) via `degree_d(...) > d_max` in `worker.py`.\
+  This defines the search target rather than proving a theorem.
+- **`L = 1` cyclotomic uniqueness (`A.4`):** skips `L = 1` at every `t` via `range(2, 61)` in `worker.py` and `cyclo2.py`.\
+  Reviewed once by Fable (no gap); valid only for `worker.py`'s defaults (`k = 2, d ≤ 37` or `k = 1, d ≤ 15`).
+- **Old claimed `L` caps (`CLAIMED`, `A.10`):** covers `164` squares (`t = 8..17`) in `worker.py`, sourced from `analysis/subagent1_cap_lp.py`.\
+  Only active in practice at `t ≤ 11` because `ASTRA_EXCL_L` is tighter above that; `muse-resume/handoff_verify2/caps/REPORT.md` found all nine caps unproven, and the `81` low-`t` certificates below replace them.
+- **ASTRA whole-branch caps (`ASTRA_EXCL_L`, `A.1`):** skips `78` of `263` tasks in `t = 12..17` (`23` thresholds, `48` exact rational certificates in `docs/ASTRA-branches.zip`).\
+  Reviewed once by Fable (cross-vendor from ASTRA, no gap); a second reviewer is low priority.
+- **`81` low-`t` exact certificates (`A.10`, `PR #117`):** covers all `40` cells in `t = 2..11` in `analysis/astra/caps_low_witnesses.json`, strictly tighter than `CLAIMED` everywhere (`50` extra grid squares).\
+  Not wired into `worker.py`; generated by Fable with ASTRA's method, so it needs a non-Fable reviewer.
+- **Root-bound caps (`ROOT_EXCL_L`, `A.13`, `PR #146`):** skips `15` more tasks in `t = 14..17` (bringing active skips to `93` of `263`) via `140` exact certificates (`old`, `circ`, `disc`) in `analysis/root_caps/`.\
+  Never reviewed (`#348`); Fable wrote both the math and checker, and review is requested from ASTRA in [`docs/ASTRA_REVIEW_ROOT_CAPS.md`](ASTRA_REVIEW_ROOT_CAPS.md).
+- **Root-coordinate certificates (`PR #184`):** covers `19` new grid squares (`21` counting `14 A0 L=7` with the baseline and `17 A1 L=11` at `d = 38`) in `analysis/root_coordinate_cuts/certs/summary.json`, closing `t = 14 L = 7, 8`, `t = 15 L = 8, 9`, and `t = 16 L = 10, 11`.\
+  Proposed only (pink outline on dashboard, not skipped by `worker.py`); `hard-opus` reviewed `PR #184` ("sound as far as checked", same vendor as author), and independent ASTRA review of `DERIVATION2.md` and `rust/certcheck/` is open (`#215`).
 
-Do not spend compute or researcher time retrying any item below without a genuinely new mathematical mechanism.
+Two structural notes on cap tables:
 
-### 5.1 Tree & enumerator dead ends
-
-| Idea | Where tested / recorded | Result | Why it failed |
-|---|---|---|---|
-| **Fixed-factor `S`-mode branching (`Q = h_S Q_rem`)** | `docs/FABLE_OPTIMIZATION_RESULTS.md` §5 (`ENUM_Q_F`/`_S`, `factor_branch2.py`) | `B9 δ1 L4`: `8.43M → 11.14M` nodes (**worse**) | `|Q_rem(1)|` stays undetermined until the leaf in prefix coordinates; 4,148/5,086 survivors are irreducible |
-| **Lagrange dual-basis clipping inside `(E_1..E_t)`** | `archive-2026-12:docs/archive/DUAL_BASIS_NOTES.md` §2 | `B9 δ1 L4`: `1.04×` nodes, `0.85×` wall (**slower**) | Exact CK bounds on `Q(0..3)` still cannot shrink the fat projection of the thin `Q(1)` slab onto early prefixes |
-| **Bottom-up `Q(1+v)` enumeration (Bernstein–Cauchy)** | `archive-2026-12:docs/archive/DUAL_BASIS_NOTES.md` §3 | Depth-2 box `~2.2M` vs `534` in v0.4.1 (**worse**) | Bernstein ellipse wraps around `y = 4` where `|Q(4)|` is large; loses `c_2, c_3, ...` until the end |
-| **Naive `|Q(1)| = 1` as a proof gate** | `docs/ASTRA_RESULTS.md` §5, `archive-2026-12:docs/archive/README.md` | **FALSE** (disproved by `A11 δ1 L2`, which has `Q(1) = 0`) | Counterexample-hunting heuristic only; never an exact filter |
-| **ASTRA mass-moment DFS below `L = 7`** | `docs/DESIGN_SUMMARY.md` §3, `docs/INTEGER_LATTICE_TAIL.md` | `B10 δ1 L4`: `−0.6%` nodes, `+4%` wall (**slower**) | Mass moments depend on unknown coefficients of `P`; interval width `2L·F0` stays too wide below `L = 7` |
-| **Separate `A1` and `B0` trees (`C6`)** | `analysis/survivor_stats/C6_STEP3.md`, `FABLE_ANALYSIS.md` §8.2 | `t = 11 L = 6`: `+8.5%` nodes, `−14%` time (`A1` alone is 48% of shared tree) | Premise that pure `A1` tree is tiny failed; Drew stopped `C6` as a dead end (2026-12-23) |
-| **Prefix version of ASTRA verifier's first levels (`C1`) & top-`L` walk cap (`C2`)** | `analysis/survivor_stats/FABLE_ANALYSIS.md` §8.1 (`wkp-b13d0-L7L8`) | 1,571 survivors still mixed after 6 coefficients; 55% die at levels 2–13 | Level-1 range width is 2–4.3 at `L = 7`; shrinking below 1 needs near-exact leaf resultants & discriminant |
-| **Tighter bound in `s` cutting top `q_1` columns (`C3`)** | `analysis/survivor_stats/FABLE_ANALYSIS.md` §8 | Doubtful / dead | Top columns are populated by valid AM-GM survivors; exact prefix integrality needs `4s/L < 1` (empty of survivors) |
-| **Box-constrained real tail QP** | `docs/INTEGER_LATTICE_TAIL.md`, `docs/DESIGN_SUMMARY.md` §3 | Median gain `0.000` | Unconstrained real minimizer already lies inside Maclaurin box; only **integrality** bites |
-| **`A0` endpoint-dual (`z = +1`)** | `docs/DESIGN_SUMMARY.md` §3 | `ed_prunes = 0` | `c_1 < 0` pushes roots away from `+1` |
-| **Narrow-range tail width gating (`ENUM_Q_TP_MIN_W > 1`)** | `docs/DESIGN_SUMMARY.md` §3, `docs/INTEGER_LATTICE_TAIL.md` | Net loss on `B1`, neutral/worse on `A1B0` | Tail + EP cuts save Newton root-finding even on 1–3 candidates |
-| **Extra tail bank members / dense CK bank / `M ≠ 2N` tail** | `docs/INTEGER_LATTICE_TAIL.md` (t13 knob sweep) | Neutral or much slower | Overhead outweighs marginal node reduction |
-| **`vb_levinson` to `double`** | `docs/DESIGN_SUMMARY.md` §3 | Negligible (`1.1%` of CPU in `gprof`) | Runs once per accepted node, not per candidate |
-| **`-ffast-math` compiler flag** | `docs/DESIGN_SUMMARY.md` §3, `docs/OPTIMIZATION_REVIEW_2.md` §6 | **Unsafe (rejected)** | Breaks `1e-6`/`1e-9` prune margins and `isfinite` guards |
-| **Congruence filters on `Q` alone** | `docs/CLAUDE_PRUNING_PROPOSALS.md` §5.1 | **Mathematically impossible** (except existing `2 | Q(0)` in `B0`) | Every palindromic/anti-palindromic integer `D` with `D(0) = 0` equals `P* - sP` for some integer `P` |
-| **In-tree moment-grid checking** | `docs/CLAUDE_PRUNING_PROPOSALS.md` §5.2 | **No pruning** (`~10^5` grid points at `j = 10`, growing until `j ≈ 50`) | Moment body volume `(2W√π)^j / √(j!)` vastly exceeds lattice cell `L^-j` |
-| **Shifted Newton/Maclaurin, interlacing, root separation** | `docs/INTEGER_LATTICE_TAIL.md` | Zero new pruning | Already implied by the exact derivative-chain `E`-interval |
-| **Symmetry folding across `A0/A1/B0/B1` or interlacing partner `S = P* + sP`** | `docs/CLAUDE_PRUNING_PROPOSALS.md` §5.3–5.4 | **Dead** | `z → -z` flips trace sign; `S` loses fixed mass budget `W` for units |
-| **Global analytic degree bounds (Blaschke + power sums)** | `docs/CLAUDE_PRUNING_PROPOSALS.md` §5.5 | Reaches only `d ≥ 11` at `β = 3, L = 2` | Far below `d = 38` |
-| **Unit-side leaf lemmas (PR #14 §4: component integrality, `A0` parity, `β`-window, Case B `z=1`)** | `docs/CLAUDE_PRUNING_PROPOSALS.md` §4 | 0–7 of 5,086 survivors, **0 tree nodes saved** | Act only at the leaf; 4,148/5,086 survivors are irreducible |
-| **Non-unit sign choice `D = P* - sign(c_0)P` as a speedup & `|c_0| = 2` as a cheap sieve** | `docs/CLAUDE_PRUNING_PROPOSALS.md` §1–2 (corrected) | Candidate ratio `0.5–2.3×` (no reliable saving); `~10^24` raw Salem candidates at `t = 17` | Smaller `L` widens off-circle root range proportionally; still useful for mass identity `W + 2a = -(m+1)/(m-1)` and monic `|c_0| = 2` |
-| **SPOTLIGHT mode (PR #140, #161)** | Closed PRs #140, #161, `#345` | Proves nothing (heuristic counterexample ordering only) | Cannot certify emptiness; proposed to kill (`#345`) |
-| **Trace −3 piggyback (`#296`, closed PR #60)** | Branch `hanna/trace3-piggyback-doc`, `#296`, `#345` | Not proof-grade as-is (`B1` cuts & caps are `k = 2`-specific); reaches only `d ≤ 37` vs `D(3) = 72` | Outside `D(2) = 38` goal; proposed to kill (`#345`) |
-
-### 5.2 Root-coordinate family dead ends & barriers
-
-| Idea | Where tested | Result | Why it failed |
-|---|---|---|---|
-| **Trace-independent lower bounds on resultant square `n`** | `analysis/root_coordinate_cuts/README.md` §2(a) | **Killed** (`|n| = 1` on 97 of 937 real Pisot units across all 4 cases, incl. `P_2` itself) | Any bound `|n| > 1` must use trace −2 specifically |
-| **PSD Toeplitz / localizing matrices in root coordinates** | `analysis/root_coordinate_cuts/README.md` §2(c) | **Killed** | Unknowns are real roots in `(0, 4)` with positive residues, so moment matrices are automatically PSD |
-| **Large prime auxiliary polynomials (`q_N`, prime `N > 30`)** | `analysis/root_coordinate_cuts/README.md` §2, `docs/T14_T15_MULTINODE_PLAN.md` | **Dead** (0 violations on 327 survivors; margins grow: `5.0`, `10.8`, `47.9` for `N = 43, 67, 163`) | Larger degrees only loosen the log resultant slack |
-| **Three mod 3 / mod 4 pair relations (`m3a`, `m3b`, `m4`)** | `analysis/root_coordinate_cuts/DERIVATION2.md` §14 | **0 of 25** excluded at `t = 14 L = 6` (`T14CUTS_M3=1`, off by default) | Sound, but too weak alone; full congruence lattice untested |
-| **More search / larger node caps on root-level `t = 14 L ≤ 6`** | `analysis/root_coordinate_cuts/certs/witness_points_t14_L6.jsonl`, `docs/T14_T15_MULTINODE_PLAN.md` | **Mathematical barrier** (27 explicit feasible point configurations satisfy every constraint) | Non-negative combinations of the same constraints cannot be negative at a feasible point |
-| **Root-coordinate leaf test on the 110 hard survivors** | `analysis/root_coordinate_cuts/README.md` §1, §2(f) | `110 → 106` (float output only, not re-checked) | Hard survivors are near-units in this family and pass almost every constraint |
+- **Non-nested families:** `ROOT_EXCL_L` and root-coordinate certificates use different inequalities.\
+  `ROOT_EXCL_L` closes `t = 17 A0 L = 11` and `B1 L = 10`, where root-coordinate certificates still leave `3` and `4` branches.
+- **Non-production tables:** `WEAKER` and `--caps-mode large` in `worker.py` are not used for proof runs.\
+  `PISOT_EXCLUSIONS` filters cells only during test runs.
 
 ---
 
-## 6. Independent review priority backlog & verification gates
+## 3. Active cuts and verifiers
 
-### 6.1 Bucket 1: production claims needing review or rerun (highest priority)
+Every mechanism below runs by default in the production search (`enum_q.c` v0.9, `q_search.py`, and `pisot_solver.py`).\
+All `15` active items are now listed in [`docs/FABLE_REVIEW.md`](FABLE_REVIEW.md) Section A (`A.2`, `A.3`, `A.5`–`A.9`, `A.11`, `A.12`, and newly catalogued `A.14`–`A.19`).
 
-1. **`A.6` (`#347`):** energy-LP, Toeplitz, and tail-penalty bounds (`enum_q` v0.4/v0.5, PR #1). Used on every node. Written by Fable; needs non-Fable reviewer.
-2. **`A.13` (`#348`):** `ROOT_EXCL_L` 15 whole-cell caps (`analysis/root_caps/`, PR #146). Live in `worker.py`. Written by Fable; review requested from ASTRA.
-3. **`A.7` (`#349`):** rerun `B13 δ=1 L=7` (slice 125) and `B13 δ=1 L=8` (slices 141–143) after PR #128 Φ₃ fix, plus independent review of the PR #128 fix.
-4. **`A.9` (`#344`):** `decide_astra_candidates` (`pisot_solver.py`, PR #103). Settled `t = 12–13` hard survivors. Written by Fable; needs non-Fable reviewer.
-5. **`A.10` (`#344`):** 81 low-`t` certificates (`analysis/astra/caps_low_witnesses.json`, PR #117) replacing unproven `CLAIMED` at `t ≤ 11`. Made by Fable; needs non-Fable reviewer.
-6. **`A.14`–`A.19`:** newly catalogued active production mechanisms (base `enum_q` float guards, `lf_reject`, `par_B0`, `MODE_A1B0`, `q_search.py` filters, outer LLL table/box setup in `pisot_solver.py`).
-7. **Floating-point margins measured, not proved:** `A.3`, `A.5`, `A.8`, `A.11`, `A.12` (at `t = 13`).
-8. **Second-vendor confirmation:** `A.2` (Fable built `A.9` on it), and proposed `PR #184` / `certcheck` (`#215`, Fable/Opus same vendor).
+### 3.1 In-tree prunes
 
-### 6.2 Runnable local verification gates (no cluster proposal needed)
+In-tree prunes run inside `enum_q.c` while building the coefficients of `Q`, cutting branches before they reach full depth.\
+A bad prune here could silently hide a real Pisot polynomial.
+
+Math terms used in this subsection:
+
+- **Discriminant (`disc Q`):** a number measuring how close the roots of `Q` are; small or zero discriminant forbids distinct roots.
+- **Energy-LP (Cohn–Kumar):** a linear program that lower-bounds the pairwise root-repulsion energy from partial coefficients.
+- **Toeplitz and Verblunsky:** moment matrices and reflection numbers that test whether a positive measure can match the known moments.
+- **Fincke–Pohst:** an integer lattice search that checks whether any integer completion lies inside an ellipsoidal energy ball.
+- **Garner / CRT:** computing an exact big integer by combining remainders modulo many `62`-bit primes.
+
+| Item | Cut | Review |
+|---|---|---|
+| `A.14` | Base derivative chain | Not reviewed |
+| `A.6` | Energy-LP and Toeplitz | Never reviewed |
+| `A.8` | Mass-moment prefix prune | Reviewed once |
+| `A.11` | Endpoint-first cut | Reviewed once |
+| `A.3` | Endpoint-dual cut | Reviewed once |
+| `A.7` | Φ₃ forced `Q(1) = 0` | Gap fixed |
+| `A.5` | Integer-lattice tail | Reviewed once |
+| `A.12` | Leaf discriminant test | Fixed, reviewed |
+| `A.15` | Leaf factored AM-GM | Not reviewed |
+| `A.16` | Mod-2 parity `par_B0` | Math proved |
+| `A.17` | Shared `A1B0` tree | Not reviewed |
+
+Exact code, switches, arithmetic, and measured effect for each in-tree cut:
+
+- **`A.14` — Base derivative chain and v0.2/v0.3 prunes:** `rec()`, `mode_whole_lb()`, `cur_q0_floor`, and `cur_q4_floor` in `enum_q.c` (`ENUM_Q_MODE=RAW` keeps only `y`/`w`/`u`).\
+  Acts on every mode and cell using exact `__int128` for `EW_n` and `AU_n`, plus double-precision root finding with unproved guards (`rr[i]-rr[i-1] < 1e-8`, `rr[n-1] >= 4 - 1e-10`, leaf `|hv[i]+c| <= 1e-13`, `ceil(high*L - 1e-7)`).
+- **`A.6` — Energy-LP, Toeplitz/Verblunsky, and v0.5 tail penalty:** `vb_prepare`, `ck_c_interval`, `vb_ck_mode_lb`, `vb_levinson`, `vb_toep_mode_lb`, `tp_node_prepare`, and `tp_pen` (`ENUM_Q_VB=0`, `ENUM_Q_TAIL=0`, `ENUM_Q_TOEP_GATE=0.80`).\
+  Acts on every non-`RAW` mode using exact `__int128` moments and `long double`/`double` evaluation.\
+  Margins: `1e-6` relative, `1 - alpha^2 < -1e-9L` for infeasibility, bail at `< 1e-3L`.\
+  Cut nodes by `~45×` at `t = 10` and `2.1–3.2×` more in v0.5 (growth per `t` fell from `~39×` to `~10×`).\
+  Never reviewed (`#347`); `A.5`, `A.8`, and `A.11` depend on it.
+- **`A.8` — ASTRA mass-moment prefix prune:** `astra_mode_prune` and `astra_dfs` (auto on at `L ≥ 7`; `ENUM_Q_ASTRA`, `ENUM_Q_ASTRA_BUDGET=32`, `ENUM_Q_ASTRA_MIN_N=2`, `ENUM_Q_ASTRA_RATIO=0.85`).\
+  Acts at `L ≥ 7` in all cases using double precision with `1e-5` and `1e-6` slacks.\
+  Reviewed once by Fable (no gap in the argument; `24,325` exact replays had `0` wrong prunes; floating-point margins measured, not proved).
+- **`A.11` — ASTRA endpoint-first 1D cut and `B1` parity rule:** `ep_cf_` in `tp_node_prepare` and `ep_ready_` in `rec()` (`ENUM_Q_EP_CUT=0` disables).\
+  Acts on `B1` for `u ∈ {2, 3, 4}` at any `ENUM_Q_TRACE`, using exact `__int128` `href` and double QR projection (`1e-5` on `S`, `1e-9` in `err`).\
+  Reviewed once by Fable (`PR #367`, 2026-12-25, no gap; identical on `27` cells; margins measured, not proved).
+- **`A.3` — ASTRA endpoint-dual cut (`M = N`, `11` charges `λ`):** `ed_init`, `ed_prepare`, and `ed_cut` (`ENUM_Q_ENDPOINT_DUAL=0/1/2`, default `2`).\
+  Acts on `B1` with `trace_k == 2` at depths `1..t-1` in double precision (`val < -1e-6`, `F` raised by `1 + 1e-6`).\
+  Cuts `28.3%` of depth-1 prefixes (`4.3–6.4×` fewer nodes on `B1` with `A.11`); reviewed once by Fable (`312,345` exact checks, rounding `750,000×` below margin, measured not proved).
+- **`A.7` — MUSE Φ₃ forced `Q(1) = 0` at depth `1`:** `phi3_forces_q1_zero` and `force_q1_zero` in `rec()`.\
+  Acts on `B1` with `trace_k == 2` at depth `1` (`val < -1e-5`, `F` raised by `1 + 1e-6`), fixing `E_t` on `16–22%` of surviving depth-1 slices.\
+  `PR #128` fixed a missing factor of `2` (`(μ/2) log L → μ log L`); the fix is unreviewed and `2` `t = 13` cells still need rerunning (`#349`).
+- **`A.5` — Integer-lattice tail and quadratic rows (`k = n+1..2t-1`):** `lat_cf_`, `lat_prune`, `lat_dfs`, and `lat_check_leaf` (`ENUM_Q_LAT=0`, `ENUM_Q_LAT_U=3`, `ENUM_Q_LAT_QUAD=1`, `ENUM_Q_LAT_SLACK=15`, `ENUM_Q_LAT_BUDGET=64`).\
+  Acts on every non-`RAW` mode for `u ∈ {2, 3}` with double QR and Newton rows (`1e-11`, `1e-5`, `1e-4` guards).\
+  At `t = 10`: `38.8%` fewer nodes (`24%` wall) on `A1B0`, `21.9%` (`7.7%` wall) on `B1`.\
+  Fable reviewed it (no gap given `A.6`; `31,849` exact replays, `0` wrong; rounding `16%` of allowance, measured not proved).
+- **`A.12` — Leaf whole-polynomial AM-GM discriminant test:** step `4` of `rec()` and `leaf_ld_certified` (`enum_q.c` v0.9, `PR #173`).\
+  Acts at every non-`RAW` leaf; when double precision would reject, exact CRT/Garner integer arithmetic computes a certified upper bound `ld_x ≥ log|disc Q|`.\
+  Prevents losing real Pisot units from `t = 14` (`6` were lost before v0.9).\
+  Opus reviewed it at `PR #173`; `t = 13` is measured (`78%` of margin), other leaf double steps are unchanged.
+- **`A.15` — Leaf factored AM-GM (`h_m`, degree `≤ 3`, `m ∈ {3,4,5,6,7,8,9,10,12,14,18}`):** `lf_reject` (`ENUM_Q_LEAF_FACTORED=0` disables).\
+  Acts at every non-`RAW` leaf using exact `__int128` divisibility, `long double` `Q'(y_w)`, and the `A.12` certified discriminant on rejection.\
+  Cuts about `90%` of Python/SymPy filter time (`98.5 s → 8.4 s` on trace −1); not reviewed.
+- **`A.16` — Mod-2 parity rule for Case B, `δ = 0` (`2 | Q(0)` and `2 | Q(4)`):** `par_B0` in `enum_q.c` and `q_search.py`.\
+  Acts on standalone `B0` (`!smode` or `sm_nS == 0`) with exact integer parity, cutting half of `B0` leaves and raising `base_q_floor` to `2`.\
+  Proved in `muse-resume/handoff_verify2/caps/REPORT.md` §4; code implementation not reviewed.
+- **`A.17` — Shared `A1B0` tree rule:** `MODE_A1B0` in `enum_q.c` and `_enum_q_mode` in `q_search.py`.\
+  `A1` runs the tree and prunes only when `min(lb_A1, lb_B0) > F0` and both cases are infeasible (`q_floor = min(A1_floor, 2)`), so `B0` filters `A1`'s `qcache` instead of searching again; not reviewed.
+
+### 3.2 Filters and survivor verifiers
+
+After `enum_q.c` emits complete `Q` polynomials, stage-2 filters discard impossible ones and stage-1 verifiers test whether any survivor lifts to a real Pisot polynomial `P`.\
+Errors here can only matter if a real Pisot polynomial is wrongly marked empty.
+
+Math terms used in this subsection:
+
+- **Resultant:** an integer that equals zero exactly when two polynomials share a common root.
+- **Bareiss algorithm:** exact integer matrix elimination that computes determinants without floating-point rounding.
+- **Schur–Cohn test:** an exact integer recursion that counts how many roots of a polynomial lie outside the unit circle.
+- **LLL:** lattice basis reduction used to shrink an integer search box before branch-and-bound enumeration.
+
+| Item | Verifier | Review |
+|---|---|---|
+| `A.18` | Stage-2 Python filters | Not reviewed |
+| `A.2` | ASTRA exact verifier | Reviewed once |
+| `A.9` | Leftover direct test | Never reviewed |
+| `A.19` | LLL certifier and C loop | Partial (`V1`) |
+
+Exact code, arithmetic, and review status for each verifier:
+
+- **`A.18` — Stage-2 prefilter, factored AM-GM, and `Z[ω]` Φ₃ filter:** `prefilter_rejects`, `whole_lb`, `amgm_filter`, and `phi3_integrality_lb` in `muse-resume/pipeline/q_search.py`.\
+  Uses exact Bareiss `disc_Q`, exact `Fraction` inside the `1e-9` margin zone, SymPy `ZZ` factorization, and `mpmath`, including `B1` parity `2/res` and Φ₃ `2/gcd(a,b)`; not reviewed.
+- **`A.2` — ASTRA exact residue-simplex verifier:** `analysis/astra/verify.py` and `astra_exact` in `muse-resume/pipeline/pisot_solver.py` (`STAGE1_ASTRA=0`, `PISOT_ASTRA_CAP=2000`).\
+  Default first check using exact rational arithmetic (`Fraction`, integer powers, shifted PSD determinant); settles over `99%` of survivors in milliseconds (median `1–12` prefixes).\
+  Reviewed once by Fable (no gap; `5,142` planted units had `0` lost), but Fable is not independent because `A.9` builds on it.
+- **`A.9` — Direct test of ASTRA's leftover candidates (`PR #103`):** `decide_astra_candidates` and `roots_outside_unit_circle` in `muse-resume/pipeline/pisot_solver.py`.\
+  Uses exact integer Schur–Cohn counting on `(2z + 1)P` plus a `60`-digit `mpmath` root check; settled all `110` hard `t = 12–13` survivors (including `23` LLL-undecided at `20M`) in `32` core-minutes.\
+  Written by Fable and never reviewed (`#344`), blocking independent certification of `t = 12–13`.
+- **`A.19` — LLL interval branch-and-bound certifier and C loop:** `method='lll'` in `muse-resume/pipeline/pisot_solver.py` (`PISOT_INLINE_LLL_NODES=1000000`, `STAGE2_INLINE_LLL=0`) and opt-in `bb_walk.c` (`bb_engine='c'`, test runs only).\
+  Uses `60`-digit `mpmath` checks plus a double-precision interval walk (`-1e-6` slack, drift-free since `PR #156`).\
+  `bb_walk.c` settled the `110` hard survivors in `892 s` (`7` left to a `20G` pass).\
+  Opus 5.5 reviewed `bb_walk.c` and the drift fix in [`docs/reviews/V1_verifier_c_loop.md`](reviews/V1_verifier_c_loop.md); outer LLL table construction, `ranges` widening, and `rem_max` are not reviewed.
+
+---
+
+## 4. Proposed cuts that can still work
+
+This section tracks every proposed cut that has not been ruled out, so nothing viable is forgotten.\
+As of 2026-12-26 (`job.py list --all`), zero cut or search jobs are running on the cluster and all nodes are idle or stopped.
+
+| Cut | Status | Priority |
+|---|---|---|
+| Root-coord certs and sweeps | Stalled | High |
+| Root-coord level `3` | Not started | High |
+| Root-coord congruences | Not started | Medium |
+| `ENUM_Q_CUBE_PAIR` | Parked in C | Medium |
+| Soft Φ₃ / Φ₄ / Φ₆ charges | Not started | Medium |
+| Joint `Q(0)·Q(4)` cap | Not started | Low |
+| `ENUM_Q_AWALK` integer walk | Parked (`#71`) | Decision |
+| Pure `A1` margin check (`C4`) | Not started | Low |
+| `ENUM_Q_TP_FAST` flag | Parked in C | Decision |
+| `enum_q.c` engineering speed | Not started | Medium |
+| Basis-change tree | Research | High |
+| Verifier routing and gaps | Not started | Low |
+| Extended Case-A walk | Closed (`#171`) | Kill/park |
+| Factor-100 prompt | Draft | High |
+| Non-unit branch (`\|c_0\| ≥ 2`) | Unstarted | Scope |
+
+Exact locations, measured or expected gains, and next steps for each proposal:
+
+- **Root-coordinate certificates, Rust sweeps, and `claims.py`:** lives in `analysis/root_coordinate_cuts/` (`PR #184`), `rust/certsearch/` (`PR #189`, `PR #212`, `PR #247`), draft `PR #258`, [`docs/T14_T15_MULTINODE_PLAN.md`](T14_T15_MULTINODE_PLAN.md), and issues `#215`, `#216`, `#345`.\
+  Proposes `19–21` new closed squares (`t = 14..17`), a `97.3×` exact leaf cut, `14–20×` level-2 reduction, `~150×` Rust root search, and `~47×` fast checking.\
+  `claims-t14-2` checked `~12.2M` certificates.\
+  Next steps:
+  - Fix `claims-t14-6` (stopped, exit `3–4`).
+  - Run `claims-stage2-1` (stopped; `~36 GB` in S3, `~27` stage-2b cells unsearched).
+  - Review and merge `PR #258`.
+  - Get independent non-Anthropic review (`#215`).
+  - Add more trace −2 units to `units1.json` (`#216`, currently only `1`).
+  - Request approval to wire the caps into `worker.py`.
+- **Root-coordinate level `3` (third power sum `Σ y_i^3`):** lives in `analysis/root_coordinate_cuts/README.md` §5.1 and issues `#185`, `#346`.\
+  Level `2` cut `93–95%` of `(A_1, A_2)` pairs at `t = 14 L = 5–6`; next step is deriving a piecewise concave/convex relaxation of `y^3` on sub-boxes and prototyping on `t = 14 L = 6` level-2 survivors.
+- **Root-coordinate full congruence lattice (`Δ^k U(0) ≡ 0 mod k!`):** lives in `analysis/root_coordinate_cuts/DERIVATION2.md` §14, `README.md` §5.3, and `#185`.\
+  Reaches `152` of `610` surviving patterns untouched by `m3a`/`m3b`/`m4` (cannot touch `39` all-even patterns); run a cheap offline check on the `610` patterns before implementing.
+- **Cube-pair cut (`ENUM_Q_CUBE_PAIR`):** built into `enum_q.c` (`cp_prepare`, `cp_cut`), off by default, from `analysis/cube-pair/`, `PR #43`, `PR #107`, and `#345`.\
+  Measured `−37.2%` nodes and `−37.1%` CPU on `8` heavy `t = 13 B1` windows (`−54%` to `−61%` at `L = 7`) with identical outputs.\
+  Next steps: propose a whole-cell test run on `B13.1.5` or `B13.1.6`, certify or make exact its `-1e-5` margin, and check residual value if root-coordinate cuts close `t = 14 L = 7`.
+- **Soft Φ₃ / Φ₄ / Φ₆ charge at depth and multi-site forced `Q(y_0) = 0` (`y = 2, 3`):** lives in [`docs/INTEGER_LATTICE_TAIL.md`](INTEGER_LATTICE_TAIL.md) §3, [`docs/OPTIMIZATION_REVIEW_2.md`](OPTIMIZATION_REVIEW_2.md), [`docs/DESIGN_SUMMARY.md`](DESIGN_SUMMARY.md) §4.2, and `#346`.\
+  Dropped after `PR #20` §1–§2; estimated `0.5–0.7` in `log D` per candidate across all cases (`A0`, `A1`, `B0`, `B1`), ready to prototype behind an env flag.
+- **Joint `Q(0)·Q(4)` cap (`e_k` of `y_j(4 - y_j)`):** lives in [`docs/OPTIMIZATION_REVIEW_2.md`](OPTIMIZATION_REVIEW_2.md) item `4`, [`docs/DESIGN_SUMMARY.md`](DESIGN_SUMMARY.md) §4.1, and `#346`.\
+  In `enum_q.c`, `B0` already has `ext = 0` in `vb_ck_logD` and `ck1` couples endpoints in `A1`, `B1`, and `A0`, so run a cheap offline check on saved prefixes to see if `ck0 + ext` ever beats `ck1`.
+- **ASTRA adaptive energy screen and capped walk (`ENUM_Q_AWALK`):** closed `PR #71`, closed `PR #67`, branches `feat/astra-walk-optin` and `docs/astra-batch1-scaling-t14-t16`, release `archive-astra-bundles-2026-12-21`, and issues `#297`, `#345`.\
+  Measured `−44%` to `−70%` nodes on `A0`/`B0` and `−30%` to `−39%` on `A1B0` at `t = 10–13 L = 2`, but the header refuses `L^(2t-1) > 2^72` (unsupported at `t = 14 L ≥ 7`, `t = 15–16 L ≥ 6`, `t = 17 L ≥ 5`).\
+  Decision needed (`#345`): extend arithmetic past `2^72` and review premises, or confirm kill.
+- **Tighter in-tree bound for `A δ=1` at `L = 4–6` (`C4`):** lives in `analysis/survivor_stats/FABLE_ANALYSIS.md` §8 and `#346`.\
+  Only `0.01%` to `1.4%` of `A13 δ=1 L=4–6` emitted `Q` pass leaf AM-GM, though many are kept alive by `B0` in `MODE_A1B0`; dump rejected leaves with `LB/F0` margins offline first.
+- **`ENUM_Q_TP_FAST` (double-precision tail-penalty path):** merged off by default in `enum_q.c` (`PR #42`, `#345`).\
+  Measured `+10.6%` nodes/s and `−8.7%` to `−9.9%` wall time at `t = 11–13` with bit-identical survivors; needs a decision in `#345` to either review error padding and enable or delete the dead flag.
+- **Pure `enum_q.c` engineering speedups:** incremental `CN` in `tp_build`, gating `hz_extend` to `n + 1 ≤ t - 2 && 2*(n + 1) - 1 > t`, and secant root starts ([`docs/OPTIMIZATION_REVIEW_2.md`](OPTIMIZATION_REVIEW_2.md) items `2–3`, [`docs/DESIGN_SUMMARY.md`](DESIGN_SUMMARY.md) §4.3).\
+  Estimated `5–25%` wall-clock gain with zero mathematical risk; verify with a byte-identical node and survivor gate.
+- **Basis-change tree (`(Q(0), Q(1), Q(2))` plus lattice enumeration):** lives in [`docs/FABLE_OPTIMIZATION_RESULTS.md`](FABLE_OPTIMIZATION_RESULTS.md) §5, [`docs/CLAUDE_PRUNING_PROPOSALS.md`](CLAUDE_PRUNING_PROPOSALS.md) §6.3, and `#346`.\
+  Hard research direction attacking the projection bottleneck of prefix enumeration `(E_1..E_n)`; bundle into the Factor-100 prompt (`#185`).
+- **Verifier routing and support-aware gap positivity:** lives in `analysis/survivor_stats/FABLE_ANALYSIS.md` §2.2 and §4.2.\
+  Low-priority verifier speedup (skip LLL in Case A; LLL-first in Case B when `L·F0 ≥ 3` and `|Q(0)| ≥ 2`; gap polynomials `g(y) = (y - a)(y - b)`); revisit if `t = 14` hits Case A walk caps.
+- **Extended Case-A walk:** closed `PR #171`, branch `analysis/case-a-extended-walk`, and `#345`.\
+  Cut `91` hard Case A survivors from `1,808` candidates to `0`, but soundness is a conjecture and `A.9` supersedes it; keep parked unless `A.9` fails review.
+- **Factor-100 frontier-model prompt:** issues `#183`, `#185`, and branch `astra/prompt-kit-185`.\
+  Aims to break the `~8×` per-row growth for `t = 14..17`; attach this audit, finish the `#185` checklist, and send.
+- **Non-unit branch (`|c_0| ≥ 2`):** `muse-resume/pipeline/branch_b.py`, [`docs/CLAUDE_PRUNING_PROPOSALS.md`](CLAUDE_PRUNING_PROPOSALS.md) §1–§2, branch `hanna/nonunit-expansion-plan`, and `#295`.\
+  Required for unconditional `D(2) = 38` (beyond units), with finite `|c_0| ≤ 11`; needs a new one-root-below-0 enumerator, certified `c_1` windows, and a scope decision (`#295`), while `d = 16, 17` non-units are covered if `C.1` (`#303`) passes review.
+
+---
+
+## 5. Dead ends and disproved ideas
+
+This section lists every tested idea that failed, slowed down the search, or hit a mathematical barrier.\
+Do not spend compute or researcher time retrying any item here without a genuinely new mathematical mechanism.
+
+### 5.1 Tree and enumerator dead ends
+
+| Idea | Outcome | Record |
+|---|---|---|
+| Fixed-factor `S`-mode branching | Worse nodes | `FABLE_OPTIMIZATION_RESULTS.md` |
+| Lagrange dual-basis clipping | Slower | `archive-2026-12` |
+| Bottom-up `Q(1+v)` box | Much larger | `archive-2026-12` |
+| Naive `\|Q(1)\| = 1` proof gate | Disproved | `ASTRA_RESULTS.md` |
+| Mass-moment DFS at `L < 7` | Slower | `DESIGN_SUMMARY.md` |
+| Separate `A1` and `B0` trees (`C6`) | Worse nodes | `C6_STEP3.md` |
+| Prefix ASTRA walk (`C1`, `C2`) | Too wide | `FABLE_ANALYSIS.md` |
+| Tighter `s` top-`q_1` cut (`C3`) | Dead | `FABLE_ANALYSIS.md` |
+| Box-constrained real tail QP | `0.000` gain | `INTEGER_LATTICE_TAIL.md` |
+| `A0` endpoint-dual (`z = +1`) | `0` prunes | `DESIGN_SUMMARY.md` |
+| Narrow tail width gate | Net loss | `DESIGN_SUMMARY.md` |
+| Extra tail / dense CK bank | Slower | `INTEGER_LATTICE_TAIL.md` |
+| `vb_levinson` to `double` | Negligible | `DESIGN_SUMMARY.md` |
+| `-ffast-math` compiler flag | Unsafe | `OPTIMIZATION_REVIEW_2.md` |
+| Congruence filters on `Q` alone | Impossible | `CLAUDE_PRUNING_PROPOSALS.md` |
+| In-tree moment-grid checking | No pruning | `CLAUDE_PRUNING_PROPOSALS.md` |
+| Shifted Newton / interlacing | Redundant | `INTEGER_LATTICE_TAIL.md` |
+| Case symmetry / partner `S` | Dead | `CLAUDE_PRUNING_PROPOSALS.md` |
+| Global Blaschke degree bound | `d ≥ 11` only | `CLAUDE_PRUNING_PROPOSALS.md` |
+| Unit-side leaf lemmas (`PR #14`) | `0` nodes saved | `CLAUDE_PRUNING_PROPOSALS.md` |
+| Non-unit sign choice / `\|c_0\| = 2` | No saving | `CLAUDE_PRUNING_PROPOSALS.md` |
+| `SPOTLIGHT` ordering mode | Heuristic | `PR #140`, `PR #161` |
+| Trace −3 piggyback (`#296`) | Out of scope | `PR #60`, `#345` |
+
+Measured results and exact reasons for failure:
+
+- **Fixed-factor `S`-mode branching (`Q = h_S Q_rem`):** `B9 δ=1 L=4` went from `8.43M` to `11.14M` nodes (`docs/FABLE_OPTIMIZATION_RESULTS.md` §5, `ENUM_Q_F`/`ENUM_Q_S`, `factor_branch2.py`).\
+  `|Q_rem(1)|` stays unknown until the leaf in prefix coordinates, and `4,148` of `5,086` survivors are irreducible.
+- **Lagrange dual-basis clipping inside `(E_1..E_t)`:** `B9 δ=1 L=4` gave `1.04×` nodes and `0.85×` wall speed (`archive-2026-12:docs/archive/DUAL_BASIS_NOTES.md` §2).\
+  Exact Cohn–Kumar bounds on `Q(0..3)` still cannot shrink the wide projection of the thin `Q(1)` slab onto early prefixes.
+- **Bottom-up `Q(1+v)` enumeration (Bernstein–Cauchy):** depth-2 box was `~2.2M` versus `534` in v0.4.1 (`archive-2026-12:docs/archive/DUAL_BASIS_NOTES.md` §3).\
+  The Bernstein ellipse wraps around `y = 4` where `|Q(4)|` is large and hides `c_2, c_3, ...` until the end.
+- **Naive `|Q(1)| = 1` as a proof gate:** disproved by `A11 δ=1 L=2`, which has `Q(1) = 0` (`docs/ASTRA_RESULTS.md` §5, `archive-2026-12:docs/archive/README.md`).\
+  Counterexample-hunting heuristic only, never an exact filter.
+- **ASTRA mass-moment DFS below `L = 7`:** `B10 δ=1 L=4` gave `−0.6%` nodes and `+4%` wall time (`docs/DESIGN_SUMMARY.md` §3, `docs/INTEGER_LATTICE_TAIL.md`).\
+  Mass moments depend on unknown coefficients of `P`, leaving interval width `2L·F0` too wide below `L = 7`.
+- **Separate `A1` and `B0` trees (`C6`):** `t = 11 L = 6` gave `+8.5%` nodes and `−14%` time because `A1` alone is `48%` of the shared tree (`analysis/survivor_stats/C6_STEP3.md`, `FABLE_ANALYSIS.md` §8.2).\
+  Drew stopped `C6` as a dead end on 2026-12-23.
+- **Prefix ASTRA verifier (`C1`) and top-`L` walk cap (`C2`):** `1,571` survivors stayed mixed after `6` coefficients and `55%` died at levels `2–13` (`analysis/survivor_stats/FABLE_ANALYSIS.md` §8.1, `wkp-b13d0-L7L8`).\
+  Level-1 range width is `2–4.3` at `L = 7`; shrinking below `1` needs near-exact leaf resultants and discriminants.
+- **Tighter bound in `s` cutting top `q_1` columns (`C3`):** top columns hold valid AM-GM survivors (`analysis/survivor_stats/FABLE_ANALYSIS.md` §8).\
+  Exact prefix integrality needs `4s/L < 1`, where no survivors live.
+- **Box-constrained real tail QP:** median gain `0.000` (`docs/INTEGER_LATTICE_TAIL.md`, `docs/DESIGN_SUMMARY.md` §3).\
+  The unconstrained real minimizer already sits inside the Maclaurin box; only integrality bites.
+- **`A0` endpoint-dual (`z = +1`):** `ed_prunes = 0` (`docs/DESIGN_SUMMARY.md` §3).\
+  Negative `c_1` pushes roots away from `+1`.
+- **Narrow-range tail width gating (`ENUM_Q_TP_MIN_W > 1`):** net loss on `B1` and neutral or worse on `A1B0` (`docs/DESIGN_SUMMARY.md` §3, `docs/INTEGER_LATTICE_TAIL.md`).\
+  Tail and endpoint-first cuts save Newton root-finding even on `1–3` candidates.
+- **Extra tail bank members, dense CK bank, and `M ≠ 2N` tail:** neutral or much slower in the `t = 13` knob sweep (`docs/INTEGER_LATTICE_TAIL.md`).\
+  Extra per-node work outweighs the tiny node drop.
+- **`vb_levinson` in `double`:** `vb_levinson` is only `1.1%` of CPU in `gprof` (`docs/DESIGN_SUMMARY.md` §3).\
+  It runs once per accepted node, not per candidate.
+- **`-ffast-math` compiler flag:** rejected as unsafe (`docs/DESIGN_SUMMARY.md` §3, `docs/OPTIMIZATION_REVIEW_2.md` §6).\
+  Breaks `1e-6`/`1e-9` prune margins and `isfinite` guards.
+- **Congruence filters on `Q` alone:** mathematically impossible except existing `2 | Q(0)` in `B0` (`docs/CLAUDE_PRUNING_PROPOSALS.md` §5.1).\
+  Every palindromic or anti-palindromic integer `D` with `D(0) = 0` equals `P* - sP` for some integer `P`.
+- **In-tree moment-grid checking:** about `10^5` grid points at `j = 10`, growing until `j ≈ 50` (`docs/CLAUDE_PRUNING_PROPOSALS.md` §5.2).\
+  Moment body volume `(2W√π)^j / √(j!)` vastly exceeds lattice cell volume `L^(-j)`.
+- **Shifted Newton/Maclaurin, interlacing, and root separation:** zero new pruning (`docs/INTEGER_LATTICE_TAIL.md`).\
+  Already implied by the exact derivative-chain `E`-interval.
+- **Symmetry folding across `A0`/`A1`/`B0`/`B1` or partner `S = P* + sP`:** dead (`docs/CLAUDE_PRUNING_PROPOSALS.md` §5.3–§5.4).\
+  `z → -z` flips trace sign, and `S` loses the fixed mass budget `W` for units.
+- **Global analytic degree bounds (Blaschke plus power sums):** reaches only `d ≥ 11` at `β = 3, L = 2` (`docs/CLAUDE_PRUNING_PROPOSALS.md` §5.5).\
+  Far below `d = 38`.
+- **Unit-side leaf lemmas (`PR #14` §4):** hits `0–7` of `5,086` survivors and saves `0` tree nodes (`docs/CLAUDE_PRUNING_PROPOSALS.md` §4).\
+  Acts only at the leaf, where `4,148` of `5,086` survivors are irreducible.
+- **Non-unit sign choice `D = P* - sign(c_0)P` and `|c_0| = 2` sieve:** candidate ratio `0.5–2.3×` with `~10^24` raw Salem candidates at `t = 17` (`docs/CLAUDE_PRUNING_PROPOSALS.md` §1–§2).\
+  Smaller `L` widens the off-circle root range proportionally; still useful for the mass identity `W + 2a = -(m + 1)/(m - 1)` and monic `|c_0| = 2`.
+- **`SPOTLIGHT` mode (`PR #140`, `PR #161`):** heuristic ordering only (`#345`).\
+  Cannot certify emptiness; proposed to kill.
+- **Trace −3 piggyback (closed `PR #60`, `#296`):** branch `hanna/trace3-piggyback-doc`, proposed to kill in `#345`.\
+  Not proof-grade as-is (`B1` cuts and caps are `k = 2`-specific) and reaches only `d ≤ 37` against `D(3) = 72`.
+
+### 5.2 Root-coordinate barriers
+
+| Idea | Outcome | Record |
+|---|---|---|
+| Trace-free resultant bound | Killed | `root_coordinate_cuts/README.md` |
+| PSD Toeplitz in root coords | Killed | `root_coordinate_cuts/README.md` |
+| Prime `q_N` (`N > 30`) | Dead | `T14_T15_MULTINODE_PLAN.md` |
+| Pair congruences `m3a`/`m3b`/`m4` | `0 / 25` cut | `DERIVATION2.md` §14 |
+| More search at `t = 14 L ≤ 6` | Barrier | `witness_points_t14_L6.jsonl` |
+| Leaf test on `110` hard | `110 → 106` | `root_coordinate_cuts/README.md` |
+
+Exact evidence for each root-coordinate barrier:
+
+- **Trace-independent lower bounds on resultant square `n`:** `|n| = 1` on `97` of `937` real Pisot units across all four cases, including `P_2` itself (`analysis/root_coordinate_cuts/README.md` §2a).\
+  Any bound `|n| > 1` must use trace −2 specifically.
+- **PSD Toeplitz and localizing matrices in root coordinates:** unknowns are real roots in `(0, 4)` with positive residues (`analysis/root_coordinate_cuts/README.md` §2c).\
+  Their moment matrices are automatically PSD, so PSD cuts add nothing.
+- **Large prime auxiliary polynomials (`q_N`, prime `N > 30`):** `0` violations on `327` survivors, with margins growing (`5.0`, `10.8`, `47.9` for `N = 43, 67, 163`) in `analysis/root_coordinate_cuts/README.md` §2 and [`docs/T14_T15_MULTINODE_PLAN.md`](T14_T15_MULTINODE_PLAN.md).\
+  Larger degrees only loosen the log resultant slack.
+- **Three mod `3` / mod `4` pair relations (`m3a`, `m3b`, `m4`):** `0` of `25` excluded at `t = 14 L = 6` (`T14CUTS_M3=1`, off by default, `analysis/root_coordinate_cuts/DERIVATION2.md` §14).\
+  Sound, but too weak alone; the full congruence lattice is still untested.
+- **More search or larger node caps at root-level `t = 14 L ≤ 6`:** `27` explicit feasible point configurations satisfy every current constraint (`analysis/root_coordinate_cuts/certs/witness_points_t14_L6.jsonl`, [`docs/T14_T15_MULTINODE_PLAN.md`](T14_T15_MULTINODE_PLAN.md)).\
+  Non-negative combinations of the same constraints cannot be negative at a feasible point.
+- **Root-coordinate leaf test on the `110` hard survivors:** reduced `110 → 106` in float output only, not re-checked (`analysis/root_coordinate_cuts/README.md` §1, §2f).\
+  Hard survivors are near-units in this family and pass almost every constraint.
+
+---
+
+## 6. Review backlog and verification gates
+
+This section orders the unreviewed production claims by risk and gives the exact local checks anyone can run without a cluster proposal.
+
+### 6.1 Production review priority
+
+1. **`A.6` (`#347`):** energy-LP, Toeplitz, and tail-penalty bounds (`enum_q.c` v0.4/v0.5, `PR #1`).\
+   Runs on every node, written by Fable, needs a non-Fable reviewer.
+2. **`A.13` (`#348`):** `ROOT_EXCL_L` `15` whole-cell caps (`analysis/root_caps/`, `PR #146`).\
+   Live in `worker.py`, written by Fable, review requested from ASTRA.
+3. **`A.7` (`#349`):** rerun `B13.1.7` (slice `125`) and `B13.1.8` (slices `141–143`) after `PR #128`, plus independent review of the `PR #128` fix.
+4. **`A.9` (`#344`):** `decide_astra_candidates` (`muse-resume/pipeline/pisot_solver.py`, `PR #103`).\
+   Settled `t = 12–13` hard survivors, written by Fable, needs a non-Fable reviewer.
+5. **`A.10` (`#344`):** `81` low-`t` certificates (`analysis/astra/caps_low_witnesses.json`, `PR #117`) replacing unproven `CLAIMED` at `t ≤ 11`.\
+   Made by Fable, needs a non-Fable reviewer.
+6. **`A.14`–`A.19`:** newly catalogued active production mechanisms (base `enum_q.c` float guards, `lf_reject`, `par_B0`, `MODE_A1B0`, `q_search.py` filters, outer LLL table and box setup in `pisot_solver.py`).
+7. **Measured floating-point margins:** `A.3`, `A.5`, `A.8`, `A.11`, and `A.12` (at `t = 13`) still rest on empirical rounding measurements rather than proofs.
+8. **Second-vendor confirmation:** `A.2` (Fable built `A.9` on it) and proposed `PR #184` / `rust/certcheck/` (`#215`, Fable and Opus are the same vendor).
+
+### 6.2 Local checks
+
+All commands below run locally without a cluster proposal.
 
 ```bash
 # Build enum_q and run self-tests (WSL)
 bash cluster/build_linux.sh
 
-# Full unit test suite & repo integrity checks (secrets, ledger, survivors, fleet, docs)
+# Full unit test suite and repository checks (secrets, ledger, survivors, fleet, docs)
 make test
 make check
 
-# Trace -1 parity gate (420/420 exact parity; recovers P_1) & solver self-test
+# Trace -1 parity gate (420/420 exact parity; recovers P_1) and solver self-test
 python3 muse-resume/pipeline/bench_trace1.py
 python3 muse-resume/pipeline/pisot_solver.py --self-test
 
-# Exact certificate & cut verification scripts
+# Exact certificate and cut verification scripts
 python3 analysis/astra/caps_check.py witnesses          # A.1 (48 ASTRA caps)
 python3 analysis/astra/caps_check.py low                # A.10 (81 low-t certs)
 python3 analysis/astra/l1_check.py formulas             # A.4 (L = 1 sieve)
@@ -202,7 +454,7 @@ python3 analysis/exclusion_library/build_library.py --check
 python3 cluster/certify_rows.py --check
 ```
 
-### 6.3 Cluster evaluation rule (proposal required)
+### 6.3 Cluster evaluation rule
 
-Any test or benchmark over the Pisot search grid runs through `cluster/ops/evaluate.py` (reference cells in `analysis/reference_cells.json`), `cluster/ops/job.py`, or `cluster/ops/test.sh` so it appears on the live dashboard, and requires a proposal to Drew first ([`docs/TEST_RUNS.md`](TEST_RUNS.md)).
-Record finished benchmarks in [`analysis/bench_history.py`](../analysis/bench_history.py) (`benchmarks/history.jsonl`).
+Any test or benchmark over the Pisot search grid must run on the dashboard via `cluster/ops/evaluate.py` (`analysis/reference_cells.json`), `cluster/ops/job.py`, or `cluster/ops/test.sh`.\
+Send Drew a proposal first following [`docs/TEST_RUNS.md`](TEST_RUNS.md), and record finished benchmarks in [`analysis/bench_history.py`](../analysis/bench_history.py) (`benchmarks/history.jsonl`).

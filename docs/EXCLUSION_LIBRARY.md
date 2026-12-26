@@ -132,17 +132,22 @@ None of it has produced an exclusion: a block counts only once a claim built fro
 | 3 | 2026-12-24 | Sweep stage 1b: `t` = 15, `L` = 2–6, whole window | `Ran and checked, no claim yet` | 20 |
 | 4 | 2026-12-24 | Sweep stage 2 / 2b: larger polynomial sets on the `t` = 15 survivors | `Ran and checked, no claim yet` | 20 |
 
-The Rust certificate search (PR #189, the default engine since PR #212; sweep suite merged in PR #247) is not a row here: it closes the same branches as the Python search in fewer levels and excludes nothing new.
+The Rust certificate search (`PR #189`, the default engine since `PR #212`; sweep suite merged in `PR #247`) is not a row here: it closes the same branches as the Python search in fewer levels and excludes nothing new.
 
 The sweep stages live on branches that are never merged (`runs/sweep-stage1a`, `runs/sweep-stage1b`, `runs/sweep-stage2`, `runs/sweep-stage2b`).\
 `analysis/exclusion_library/sweep_snapshot.json` records the squares their shard files name, with each branch tip and file hash.\
-The figures below come from [T14_T15_MULTINODE_PLAN.md](T14_T15_MULTINODE_PLAN.md) (merged on `main`) and draft PR #258.
+The figures below come from [T14_T15_MULTINODE_PLAN.md](T14_T15_MULTINODE_PLAN.md) (merged on `main`) and draft `PR #258`.
 
-- **Stage 1a:** 68 cells, 84,991 excluded, 4,733 survivors in 57 cells, 6,504,888 certificates checked, none failed; two jobs decided nothing (cells 006 and 008).
-- **Stage 1b:** 20 whole windows split over four nodes, 2,092,309 certificates checked, none failed, 1,526 root survivor entries left; `claims-stage1b-1` passed (255 claims, 0 uncovered).
-- **Stage 2 / 2b:** stage 2 finished 35 of 96 cells (~11.6% yield: 62 of 536 retried survivors closed); stage 2b passed `2b-2` while `2b-1` and `2b-3` stopped (~27 cells unsearched); ~36 GB sit in S3, and `claims-stage2-1` was stopped.
-- **Claims checks & open blockers:** `claims-t14-2` passed (974 claims, 12,170,024 certs, 0 failed) with `--first-wins`; stricter `claims-t14-5` and `claims-t14-6` after two Opus reviews ended `INCOMPLETE` (exit 3/4); PR #258 (`claims.py`) is still draft, and ASTRA review of PR #184 (`#215`) is open.
-- **One cell the plan flags:** `t` = 14, `A0`, `L` = 7, `A_1` = 46 was excluded with one leaf per class in 0.0 seconds; `claims-t14-2` covers it, and a reviewer should still inspect it.
+- **Stage 1a:** `68` cells, `84,991` excluded, `4,733` survivors in `57` cells, `6,504,888` certificates checked, none failed.\
+  Two jobs decided nothing (cells `006` and `008`).
+- **Stage 1b:** `20` whole windows split over four nodes, `2,092,309` certificates checked, none failed, `1,526` root survivor entries left.\
+  `claims-stage1b-1` passed (`255` claims, `0` uncovered).
+- **Stage 2 / 2b:** stage `2` finished `35` of `96` cells (`~11.6%` yield: `62` of `536` retried survivors closed); stage `2b` passed `2b-2` while `2b-1` and `2b-3` stopped (`~27` cells unsearched).\
+  About `36 GB` sit in S3, and `claims-stage2-1` was stopped.
+- **Claims checks and open blockers:** `claims-t14-2` passed (`974` claims, `12,170,024` certs, `0` failed) with `--first-wins`.\
+  Stricter `claims-t14-5` and `claims-t14-6` after two Opus reviews ended `INCOMPLETE` (exit `3`/`4`); `PR #258` (`claims.py`) is still draft, and ASTRA review of `PR #184` (`#215`) is open.
+- **One cell the plan flags:** `t = 14`, `A0`, `L = 7`, `A_1 = 46` was excluded with one leaf per class in `0.0` seconds.\
+  `claims-t14-2` covers it, and a reviewer should still inspect it.
 
 ### 1. Root-coordinate certificates, blocks cut down but not closed
 
@@ -179,21 +184,21 @@ The other cuts act on part of the map: the explorer counts how many act on each 
 | 5 | 2026-12-20 | ASTRA endpoint-dual cut | `Reviewed, no gap found` | yes | case `B1` |
 | 6 | 2026-12-20 | MUSE Φ₃ forced `Q(1) = 0` | `Gap found` | yes | case `B1` |
 | 7 | 2026-12-20 | Integer-lattice tail | `Reviewed, no gap found` | yes | every square |
-| 8 | 2026-12-19 | Older exact prunes inside the enumeration | `Not reviewed` (A.14) | yes | every square |
-| 9 | 2026-12-20 | Leaf factored AM-GM test | `Not reviewed` (A.15) | yes | every square |
-| 10 | 2026-12-20 | Mod-2 parity rule for case B, delta 0 | `Not reviewed` (A.16) | yes | case `B0` |
-| 11 | 2026-12-19 | Shared `A1B0` tree rule | `Not reviewed` (A.17) | yes | cases `A1`, `B0` |
+| 8 | 2026-12-19 | Older exact prunes inside the enumeration | `Not reviewed` (`A.14`) | yes | every square |
+| 9 | 2026-12-20 | Leaf factored AM-GM test | `Not reviewed` (`A.15`) | yes | every square |
+| 10 | 2026-12-20 | Mod-2 parity rule for case `B`, delta `0` | `Not reviewed` (`A.16`) | yes | case `B0` |
+| 11 | 2026-12-19 | Shared `A1B0` tree rule | `Not reviewed` (`A.17`) | yes | cases `A1`, `B0` |
 | 12 | 2026-12-19 | ASTRA exact verifier (settles survivors) | `Reviewed, no gap found` | yes | every square |
 | 13 | 2026-12-22 | Direct test of the polynomials ASTRA's walk leaves (settles survivors) | `Not reviewed` | yes | every square |
-| 14 | 2026-12-19 | Stage-2 whole-polynomial and factored AM-GM filters (settle survivors) | `Not reviewed` (A.18) | yes | every square |
-| 15 | 2026-12-19 | LLL certifier for survivors (settles survivors) | `Not reviewed` (A.19; `V1` reviewed C loop) | yes | every square |
+| 14 | 2026-12-19 | Stage-2 whole-polynomial and factored AM-GM filters (settle survivors) | `Not reviewed` (`A.18`) | yes | every square |
+| 15 | 2026-12-19 | LLL certifier for survivors (settles survivors) | `Not reviewed` (`A.19`; `V1` C loop) | yes | every square |
 | 16 | 2026-12-22 | Cube-pair cut | `Off` | no | case `B1`, `t` = 13–17, `L` = 4–7 |
 | 17 | 2026-12-21 | Double-precision tail-penalty path | `Off` | no | not recorded |
 | 18 | 2026-12-21 | ASTRA integer walk (opt-in) | `Off` | no | not recorded |
 | 19 | 2026-12-20 | Class-level pruning proposals | `Off` | no | nothing was built |
 | 20 | 2026-12-23 | Exact leaf test from the root-coordinate certificates | `Off` | no | survivors of `t` = 9–13 |
 
-Every active production cut is now tracked in [FABLE_REVIEW.md](FABLE_REVIEW.md) (items A.2–A.19).
+Every active production cut is now tracked in [FABLE_REVIEW.md](FABLE_REVIEW.md) (items `A.2`–`A.19`).
 
 Two gaps found by reviews are still open.\
 Row 2 (item A.12): `t` = 13 is measured, not proved, and no `t` ≥ 14 result exists to rerun.\
@@ -246,7 +251,7 @@ To redo a picture, open the page with `#shot=1&ev=ID` (or `#shot=1&step=11&cut=I
 These are not on the map, on purpose.
 
 - **Results kept on nodes:** the sweep's certificates are not in the repository, so only the branch shard files and the plan's figures are used.
-- **Review status of the sweep code:** PR #247 was merged after two reviews; PR #258 (`claims.py`) is still a draft and ASTRA review of PR #184 (`#215`) is open.
+- **Review status of the sweep code:** `PR #247` was merged after two reviews; `PR #258` (`claims.py`) is still a draft and ASTRA review of `PR #184` (`#215`) is open.
 - **Older ASTRA notes:** `docs/ASTRA*.md` are pinned historical files, so their pictures live here and not in them.
 - **Certified searched rows:** `docs/certified_rows.json` (`t` ≤ 13) records rows the search finished with no Pisot polynomial found.\
   That says the same about those blocks as an exclusion, but it is a search result and the dashboard already shows it, so the map leaves it out.
