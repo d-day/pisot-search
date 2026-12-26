@@ -99,7 +99,7 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 - STOP-ORDER: On a worker, stop `run_job.sh` before `worker.py`, or the machine powers itself off.
 - NODE-AGENT: New nodes run the generic agent in `cluster/node/` and are managed with `cluster/ops/` (deploy, start, stop, update, teardown).
 - DRAINING: A node stops by draining (exit 75) and updates only when that loses no work.
-- PRIVATE-CONFIG: Real cluster files (`cluster/ops/clusters/*.env`) are gitignored.
+- PRIVATE-CONFIG: Real cluster files (`cluster/ops/clusters/*.env`) are gitignored. Back up and rebuild non-secret settings + IDs with `cluster/ops/config_store.py` (secrets stay local in `~/.config/pisot/cluster_secrets.env`).
 - PROCEDURES: Operating procedures are in [docs/CONTROL_SUMMARY.md](docs/CONTROL_SUMMARY.md).
 
 ## Git and private information

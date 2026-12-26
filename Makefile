@@ -72,6 +72,7 @@ CLUSTER_REST_TESTS = \
 	"$(PYTHON) -m unittest cluster.node.test_work_list_runner -v" \
 	"$(PYTHON) -m unittest cluster.test_dynamo_soak -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_wake -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_config_store -v" \
 	"$(PYTHON) -m unittest cluster.node.test_update -v" \
 	"$(PYTHON) -m unittest cluster.test_work_list -v" \
 	"$(PYTHON) -m unittest cluster.test_job_helpers -v" \
