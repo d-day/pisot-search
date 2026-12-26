@@ -1,13 +1,13 @@
 # The piece queue
 
-This lets every node in a shared test run work on single pieces of a cell, not whole cells.
-Fast nodes can no longer hoard the grid while late or small nodes sit idle.
+Every node in a shared test run works on single pieces of a cell, not whole cells.
+Fast nodes can no longer hoard the grid while others sit idle.
 It is off by default, it runs in test runs only, and nothing here counts toward the proof.
 
 ## What it does
 
 Each cell is cut into pieces (ranges of the first search levels).
-The pieces and their leases live in the DynamoDB table `pisot-pieces`, one lease per piece, a few minutes long.
+Pieces and leases live in the DynamoDB table `pisot-pieces`: one lease per piece, a few minutes long.
 A node that finishes early splits its long pieces so that idle cores, here or on another node, get work.
 
 When every piece of a cell is finished, one node checks that the pieces cover the cell exactly once.
