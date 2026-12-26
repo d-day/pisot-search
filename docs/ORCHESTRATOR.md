@@ -234,6 +234,11 @@ Before enabling it on the orchestrator, grant these extra read/publish permissio
   If the orchestrator authenticates via Workload Identity Federation (`gcp-wif.env`), add a drop-in `/etc/systemd/system/pisot-billed-sync.service.d/gcp-keyless.conf` with `EnvironmentFile=/home/ubuntu/.config/pisot/gcp-wif.env` (matching `pisot-orchestrator.service`).
 * **Cutover:** disable the laptop's scheduled task (`Pisot billed sync`) once the timer publishes cleanly so Cost Explorer is only called once a day.
 
+## Fable observatory (optional, off)
+
+`setup.sh` also installs `pisot-fable.service` and `pisot-fable.timer`, left disabled.\
+They write plain-English cell notes for the dashboard inside a weekly API budget ([FABLE_OBSERVATORY.md](FABLE_OBSERVATORY.md)).
+
 ## Tests
 
 Its rules can be tested without any cloud account.
