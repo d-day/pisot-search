@@ -39,9 +39,9 @@ Run these as a test run (this page) or a job ([JOBS.md](JOBS.md)), on the PC's o
 - **Grace before power-off:** a node stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 5) after it runs out of work, test or not.\
   This is a firm commitment ([`cluster/node/README.md`](../cluster/node/README.md), "Running out of work").\
   `--keep` and `PISOT_IDLE_GRACE_MIN` already do this and stay at 5 or more.\
-  `stop.sh`, `teardown.sh` and `test.sh <node> end` refuse a node in its grace period.\
-  `--skip-grace` overrides that, only at a budget cap or an abandon rule, and the report says so.\
   Readiness runs set it to 30–40 for that run, because a crashed node's lease lasts 30 minutes.
+- **The tools enforce it:** `stop.sh`, `teardown.sh` and `test.sh <node> end` refuse a node in its grace period.\
+  `--skip-grace` overrides that, only at a budget cap or an abandon rule, and the report says so.
 - **Collect before off:** copy the node's data in that time: journal, `worker.log`, `post.log`, the run folder and its settings.\
   `job.py wait` copies only the run folder, so it is not enough.\
   Never reboot a node to read what a run left behind.
