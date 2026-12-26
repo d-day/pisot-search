@@ -318,8 +318,10 @@ A sample taken before a step of more than 2 seconds is not used, so the state is
 
 * Only one refresh runs at a time; a second thread waits for its answer instead of passing as `unknown`.
 * A refresh that gets no answer (a read that times out) is not counted as tried: the next call asks again at once.
-* Only a refresh whose reply had no `Date` header at all arms the 5 second rate limit; after one that brought a sample, or one spoiled by a step of the clock, the next call asks again at once.
-* Threads that waited for a refresh which then got no answer fail with `S3Transient` at once, instead of repeating the failing read one after another.
+* Only a refresh whose own reply had no `Date` header at all arms the 5 second rate limit; after one that brought a sample, or one spoiled by a step of the clock, the next call asks again at once.
+  A reply without a header on another thread, or a call that timed out there, does not count.
+* Threads that waited for a refresh which then got no answer fail at once, instead of repeating the failing read one after another.
+  They fail with the same kind of error: `DynamoPermanent` if the refresh was refused (access denied), otherwise `S3Transient`.
 * `trusted()` never waits behind another thread's refresh; it answers from the samples it has.
 * Known limit: a step of the clock that lands inside the refresh read itself leaves that one call `unknown`, so it is allowed; the next call asks again.
 * A sample whose call saw a step of the wall clock is thrown away (`skew_bad_samples`).
@@ -466,8 +468,11 @@ The record is the truth, so an object nobody points to changes nothing.
 * **The read-back** is a `head_object` for the size, then a streamed `get_object` that compares the sha256.\
   A throttled reply (`503 SlowDown`) is not read back, because nothing landed.
 * **An orphan** is an object no record points to: from a finisher that lost the race, or a record write that failed and was never repeated.\
-  It is harmless, and `pointer_orphaned` counts the race losers.\
-  Nothing here deletes anything, because the node role may not; a person with the right can list `<prefix>/wl.<list>/` and remove what no pointer names (that tool is not built).
+  It is harmless, and `pointer_orphaned` counts the race losers.
+
+  Nothing here deletes anything, because the node role has no delete right on this prefix.\
+  (It does have one under `queue/`, so the prefix is the choice.)\
+  A person with the right can list `<prefix>/wl.<list>/` and remove what no pointer names (that tool is not built).
 * **A repeated `finish`** after a failed record write uploads the same bytes to the same key, gets `412`, reads it back, and goes on.\
   That costs one extra read of the object.
 
@@ -695,7 +700,14 @@ They matter because the library cannot see the program, only what the runner tel
   A result that is a file stays on disk until `finish` returns.\
   The library gives up after about 3 seconds of throttling.\
   The runner keeps the result on local disk and retries for minutes, with a pause, until it gets `'written'` or `'exists'`.
-* **Treat `DynamoPermanent`, `ResultStoreError` and `ResultTooLarge` as a stop,** not as something to retry.
+* **Treat `DynamoPermanent`, `ResultStoreError` and `ResultTooLarge` as a stop,** not as something to retry.\
+  `DynamoPermanent` is a kind of `S3Transient` in the code (`cluster/piece_store_dynamo.py`).\
+  So catch `DynamoPermanent` first, or ask `work_list.retryable(exc)`; a plain `except S3Transient` would retry "access denied" for ever.
+* **Handle an error from `claim_next`, `try_claim` and `renew` that `work_list.retryable(exc)` accepts as a short outage,** not as a fatal error.\
+  After one failed clock refresh, every thread that waited for it raises the same kind of error at once.\
+  The runner pauses a few seconds, asks again, and keeps the program running as long as `trusted()` allows.
+
+  An error that `retryable` refuses (access denied raises `DynamoPermanent`) is a stop, as above.
 * **Give every `WorkList` of a job the same results store,** or large results stay inline and `bytes` or file results are refused.
 * **Call `verify_results()` in the claims step before trusting any pointer.**\
   Run it on a node: it reads every large result once.
@@ -839,9 +851,9 @@ Each question has my recommendation first.
     Later in a run, a node that had samples and now gets none is refreshed, and if the refresh brings no header it is counted and allowed.
 
 12. **Which S3 prefix holds the results, and may the node role write there?**\
-    Recommended: a prefix of its own under the job's output, with `s3:PutObject`, `s3:GetObject` (needed for `head_object` too) and `s3:ListBucket` on that prefix, and no delete.\
+    Recommended: a prefix of its own, `work-results/`, with `s3:PutObject`, `s3:GetObject` (needed for `head_object` too) and `s3:ListBucket` on that prefix, and no delete.\
     Without `s3:ListBucket`, S3 answers 403 for a missing key, and the audit cannot tell missing from not allowed.\
-    Put the job or run namespace in the prefix you pass (for example `<job output>/<run id>`), so two runs never share keys; the list id and item id are already in the key.\
+    Put the job or run namespace in the prefix you pass (for example `work-results/<job>/<run id>`), so two runs never share keys; the list id and item id are already in the key.\
     Decided by the user on 2026-12-25: agreed as the design (put, get and list on one results prefix, no delete).\
     No AWS change has been made; the IAM change needs its own approval.\
     Finding of 2026-12-25: the node identities (role `pisot-s3-status-role`, users `pisot-gcs-queue` and `pisot-oci-node`) already may put, get, list and delete under `queue/*`, so a prefix under `queue/` works without an AWS change but cannot be made delete-proof.\

@@ -2172,7 +2172,7 @@ class SecondReview(unittest.TestCase):
         ca.t += 301                                             # every sample is too old
         return a, f, clock, ca
 
-    def _block_first_read(self, f):
+    def _block_first_read(self, f, after=None):
         entered, gate, first = threading.Event(), threading.Event(), []
         orig = f.get_item
 
@@ -2181,7 +2181,10 @@ class SecondReview(unittest.TestCase):
                 first.append(1)
                 entered.set()
                 gate.wait(10)
-                f.get_fail_all = True                           # and then the table does not answer
+                if after is None:
+                    f.get_fail_all = True                       # and then the table does not answer
+                else:
+                    after()
             return orig(*args, **kw)
         f.get_item = slow_get
         return entered, gate
@@ -2296,6 +2299,85 @@ class SecondReview(unittest.TestCase):
         again = wl.Lease(LIST, 'i000', w.owner, 2, 'n', 0, 0, 0.0)           # nor a later attempt of the same worker
         self.assertEqual(w.finish(again, {'x': 1}, complete=True), 'exists')
 
+
+    def test_retryable_tells_access_denied_from_an_outage(self):
+        self.assertTrue(wl.retryable(S3Transient('throttled')))
+        self.assertFalse(wl.retryable(DynamoPermanent('access denied')))
+        self.assertFalse(wl.retryable(ValueError('x')))
+        self.assertIsInstance(DynamoPermanent('x'), S3Transient)   # why a plain `except S3Transient` is a trap
+
+    def test_threads_that_waited_for_a_refresh_denied_access_get_the_permanent_error(self):
+        a, f, clock, ca = self._stale_fast_node()
+        entered, gate = self._block_first_read(f, after=lambda: setattr(f, 'get_script', ['denied'] * 50))
+        out = {}
+
+        def run(name):
+            try:
+                out[name] = a.try_claim('i000')
+            except Exception as exc:                            # noqa: BLE001
+                out[name] = exc
+        ts = [threading.Thread(target=run, args=(f't{k}',)) for k in range(3)]
+        ts[0].start()
+        self.assertTrue(entered.wait(5))
+        for t in ts[1:]:
+            t.start()
+        time.sleep(0.3)
+        gate.set()
+        for t in ts:
+            t.join(15)
+        self.assertTrue(all(isinstance(v, DynamoPermanent) for v in out.values()), out)
+        self.assertFalse(any(wl.retryable(v) for v in out.values()))
+
+    def test_a_good_refresh_that_is_still_unknown_clears_the_failed_flag(self):
+        a, f, clock, ca = self._stale_fast_node()
+        f.get_fail_all = True
+        with self.assertRaises(S3Transient):                    # one refresh gets no answer
+            a.try_claim('i000')
+        f.get_fail_all = False
+        f.date_override = 'not a date'                          # the next replies answer, but give no usable sample
+        entered, gate = self._block_first_read(f, after=lambda: None)
+        out = {}
+
+        def run(name, item):
+            try:
+                out[name] = a.try_claim(item)
+            except Exception as exc:                            # noqa: BLE001
+                out[name] = exc
+        t1 = threading.Thread(target=run, args=('t1', 'i000'))
+        t1.start()
+        self.assertTrue(entered.wait(5))
+        t2 = threading.Thread(target=run, args=('t2', 'i001'))
+        t2.start()
+        time.sleep(0.3)
+        gate.set()
+        t1.join(15)
+        t2.join(15)
+        for k in ('t1', 't2'):                                  # answered, so not told that "the refresh got no answer"
+            self.assertNotIsInstance(out[k], Exception, out)
+
+    def test_a_reply_without_a_date_on_another_thread_does_not_arm_the_rate_limit(self):
+        w, f, clock = make(2)
+        f.attach_clock(clock, 0.0)
+        w.check_clock()
+        w._verify()
+        clock.t += 301                                          # stale: the next guarded call refreshes
+        orig = f.get_item
+        first = []
+
+        def stepping(*args, **kw):
+            if not first:
+                first.append(1)
+                clock.jump_wall(3600)                           # the step spoils this refresh's own sample
+                f.theta = 3600.0
+                t = threading.Thread(target=lambda: w._tap_after(w._tap_before(), None))
+                t.start()                                       # a call on another thread ends with no reply at all
+                t.join(5)
+            return orig(*args, **kw)
+        f.get_item = stepping
+        self.assertEqual(w._fresh_state()['status'], 'unknown')
+        clock.t += 1
+        self.assertEqual(w._fresh_state()['status'], 'skewed')  # asked again; the other thread's timeout armed nothing
+        self.assertEqual(w.counters['skew_stale'], 2)
 
 
 if __name__ == '__main__':
