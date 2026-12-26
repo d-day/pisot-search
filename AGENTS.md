@@ -113,6 +113,10 @@ Apply the style to new documents, and to living documents (this file, `README.md
 - **Stop order:** on a worker, stop `run_job.sh` before `worker.py`, or the machine powers itself off.
 - **Node agent:** new nodes run the generic agent in `cluster/node/` and are managed with the scripts in `cluster/ops/` (deploy, start, stop, update, teardown).
 - **Draining:** a node stops by draining (exit 75) and updates only when that loses no work.
+- **Grace after a test:** after any test run or job ends on a node, leave the node on for at least 5 minutes before powering it off, and collect its data in that time (journal, `worker.log`, `post.log`, run folder, settings).\
+  Never reboot a node to read what a run left behind.\
+  Exception: stop at once if a budget cap is hit or an abandon rule says so, and say so in the report.
+- **Collect before off:** `stop.sh` comes after the data is copied off the node, not after `job.py wait` alone, because `wait` copies only the run folder.
 - **Private config:** real cluster files (`cluster/ops/clusters/*.env`) are gitignored.
 - **Procedures:** the operating procedures are in [docs/CONTROL_SUMMARY.md](docs/CONTROL_SUMMARY.md).
 
