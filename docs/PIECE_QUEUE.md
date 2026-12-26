@@ -27,7 +27,8 @@ The worker refuses a node that differs from the run (the first node writes the s
 A run cannot also use `PISOT_TEST_PIECE_MIRROR`, which writes the same records.
 
 Any test run needs a proposal first (`docs/TEST_RUNS.md`).
-No run with this setting has been done yet.
+One run on a single node (`pq-boto3-2`) has worked.
+No run on several nodes has been done.
 
 ## What keeps it safe
 
@@ -74,7 +75,7 @@ Exit codes: `0` done, `75` drained, `1` the run cannot finish by itself (see the
 
 These are the known gaps, so nobody mistakes a passing test suite for a proven queue.
 
-- **No real run.** Everything above is tested against an in-memory table, not the real one.
+- **No multi-node run.** The tests use an in-memory table; the one real run was a single node, so lease takeovers, pacing across nodes and the table budget have not been seen for real.
 - **Result rows do not record `elapsed` or `stats`.** They are zero for cells finished by pieces, so these rows cannot be used for timing.
 - **Two rows are still possible in a rare case.** The node that holds a cell's assembly lease keeps it while it repeats a failed step after writing the row, so another node cannot write a second one. If that node dies for good after its row, another node finishes the cell and writes its own row in its own results file, and `checks/check_results.py` would flag the duplicate. Rows from test runs are not merged into the ledger.
 - **No whole-cell comparison.** That a cell finished by pieces equals the same cell searched whole is checked by `cluster/audit_cell.py` on the piece records, not yet by a side-by-side run.
