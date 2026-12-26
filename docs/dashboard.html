@@ -1317,6 +1317,19 @@ function withPulse(full, pulse) {
   if (!pulse) return full;
   const base = full || {};
   const merged = feedMs(pulse) > feedMs(base) ? { ...base, ...pulse } : { ...base };
+  // Compact orchestrator pulse.nodes ({n, s, c, j}) merges by name onto full.nodes instead of replacing them.
+  if (Array.isArray(base.nodes) && Array.isArray(pulse.nodes)) {
+    const byName = Object.fromEntries(pulse.nodes.filter(x => x && x.n).map(x => [x.n, x]));
+    merged.nodes = base.nodes.map(n => {
+      const p = byName[n.name];
+      if (!p) return n;
+      const out = { ...n };
+      if (p.s) out.state = p.s;
+      if (Number.isFinite(p.c)) out.pulse_cpu_pct = p.c;
+      if (typeof p.j === 'string' && p.j) out.pulse_task = p.j;
+      return out;
+    });
+  }
   // A run's description is only in the full file.
   const was = base.test_run, is = merged.test_run;
   if (is && was && was.id === is.id && was.about && !is.about) merged.test_run = { ...is, about: was.about };
@@ -3912,8 +3925,16 @@ function orchNodeRow(n, d) {
     slotTask = tasks.length
       ? `<span class="orch-task" title="${orchEsc(tasks.map(taskName).join('\n'))}">${orchEsc(taskName(tasks[0]))}${tasks.length > 1 ? ` +${tasks.length - 1}` : ''}</span>`
       : n.task ? `<span class="orch-task">${orchEsc(n.task)}${n.taskSub ? ` <span style="color:var(--muted);font-weight:400">${orchEsc(n.taskSub)}</span>` : ''}</span>`
+      : n.pulse_task ? `<span class="orch-task">${orchEsc(n.pulse_task)}</span>`
       : um && !(d.active_nodes > 0) ? `<span class="orch-hold">unmanaged · ${orchEsc(coresText(um))}</span>` : '<span>idle</span>';
   } else if (d) slotCpu = `<span title="The node's feed stopped updating">feed ${orchEsc(fmtDur(Math.round(feedAgeSec(d) || 0)))} old</span>`;
+  if (!slotCpu && Number.isFinite(n.pulse_cpu_pct)) {
+    const pct = Math.max(0, Math.min(100, n.pulse_cpu_pct));
+    slotCpu = `<span class="orch-cpu" title="CPU use from orchestrator pulse"><i><b style="width:${pct.toFixed(0)}%"></b></i>${pct.toFixed(0)}%</span>`;
+  }
+  if (!slotTask && n.pulse_task && !n.hold) {
+    slotTask = `<span class="orch-task">${orchEsc(n.pulse_task)}</span>`;
+  }
   if (n.hold) {
     const why = `<span class="orch-why" title="${orchEsc(n.hold)}">parked: ${orchEsc(orchHoldShort(n.hold))}</span>`;
     slotTask = slotTask ? `<span>${slotTask} · ${why}</span>` : why;
@@ -4201,8 +4222,8 @@ function render() {
     data: withPulse((lastFull.ora[i] || {}).data, pulseOf(feedIdOf(item.url))),
   }));
   const local = withPulse(lastFull.local, pulseOf(feedIdOf(DEFAULT_LOCAL)));
-  // The watchdog pulses every second when it has a relay (cluster/orchestrator/watchdog.py). A pulse carries no
-  // node list, so it is laid over the full file only once that has arrived.
+  // The watchdog pulses every second when it has a relay (cluster/orchestrator/watchdog.py).
+  // Compact pulse.nodes ({n, s, c, j}) is merged by name onto full.nodes inside withPulse().
   const orch = lastFull.orch ? withPulse(lastFull.orch, pulseOf(feedIdOf(DEFAULT_ORCH))) : lastFull.orch;
   const orchNode = simOn() ? null : withPulse(lastFull.orchNode, pulseOf(feedIdOf(DEFAULT_ORCH_NODE)));
   renderAll(gcp,
