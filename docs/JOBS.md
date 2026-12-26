@@ -335,14 +335,17 @@ A work-list job is a program job that many nodes do together, one item at a time
 The items are lines of a file in the commit, and the nodes share them through the DynamoDB table.
 
 ```
-python3 cluster/ops/job.py start sweep-1 --code runs/sweep-1 --workdir rust/certsearch \
+python3 cluster/ops/job.py start sweep-1 --code <commit id> --workdir rust/certsearch \
     --program "run_item.py {item} {item_out} {workers}" --items items.jsonl --lease-min 15 \
     --what ... --learn ... --series ...
 ```
 
 * **The program** runs once per item, with `{item}` (a file holding the payload) and `{item_out}` (its output folder).\
   It writes `{item_out}/result.json` with `"complete": true` when it covered the whole item.
-* **An item that fails 3 times** is skipped, and the list ends `INCOMPLETE`: read `work_list_summary.json` in the output.
+* **`--code` is a full commit id,** so every node runs the same code.
+* **An item that fails 3 times** is skipped.\
+  The nodes then end with status 78, the job shows as `GIVEN UP`, and `--retry` is refused: use a new id for the skipped items.\
+  Each node copies its output to its own folder `<node>/`, with `work_list_summary.json` in it.
 * **Not run on a node yet.**\
   The first real run needs a test run with its own proposal.
 * **Everything else** (leases, stopping, a node that dies, what is kept where) is in `docs/WORK_LIST_JOBS.md`.

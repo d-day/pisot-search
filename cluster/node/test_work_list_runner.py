@@ -5,6 +5,7 @@ of cluster/test_work_list.py.  The items' programs are real child processes (tin
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,7 @@ sys.path.insert(0, HERE)
 import program_job as PJ  # noqa: E402
 import work_list as wl  # noqa: E402
 import work_list_runner as R  # noqa: E402
+from piece_store import S3Transient  # noqa: E402
 from test_work_list import LIST, make, other  # noqa: E402
 
 OK = ('import json,sys; p=json.load(open(sys.argv[1])); '
@@ -217,6 +219,190 @@ class Loop(unittest.TestCase):
         self.assertEqual(got, sorted(f'i{k:03d}' for k in range(8)))     # nothing done twice
 
 
+class Safety(unittest.TestCase):
+    """What keeps two nodes from recording one item, and a node from outliving its work."""
+
+    def setUp(self):
+        self.e = Env(1)
+        self.addCleanup(self.e.close)
+
+    def runner(self, script, e=None, **kw):
+        e = e or self.e
+        r = e.runner(script, **kw)
+        n = [0]
+
+        def stop():
+            n[0] += 1
+            return n[0] > 60                     # a safety net: a broken loop must not hang the test
+        if 'stop' not in kw:
+            r.stop = stop
+        return r
+
+    def lease(self):
+        lease = self.e.w.try_claim('i000')[0]
+        lease.payload = {'k': 0}
+        return lease
+
+    def nothing_recorded_and_given_back(self):
+        self.assertEqual(self.e.w.counts()['done'], 0)
+        self.assertEqual(self.e.w.counts()['leased'], 0)
+        self.assertEqual(self.e.w.status()['i000'].failures, 0)
+        self.assertTrue(all(c.poll() is not None for c in self.e.children))
+
+    def test_access_denied_while_an_item_runs_ends_the_node_as_failed_and_not_as_stopped(self):
+        r = self.runner(HANG)
+        self.e.w.due = lambda lease: True
+
+        def denied(lease):
+            raise wl.DynamoPermanent('User: arn:aws:sts::123456789012:assumed-role/r/i-1 is not authorized')
+        self.e.w.renew = denied
+        self.assertEqual(r.run(), 'failed')              # a stop would end the whole job service as a budget stop
+        self.assertIn('refused', r.fatal)
+        self.assertNotIn('123456789012', r.fatal)        # the summary goes to S3
+        self.assertEqual(len(self.e.children), 1)        # not claimed again
+        self.nothing_recorded_and_given_back()
+
+    def test_a_lease_that_is_not_trusted_stops_the_program_and_records_nothing(self):
+        r = self.runner(HANG)
+        self.e.w.trusted = lambda lease: False
+        r._work(self.lease())
+        self.assertTrue(any('untrusted' in s for s in self.e.logs), self.e.logs)
+        self.nothing_recorded_and_given_back()
+
+    def test_a_renewal_that_cannot_be_confirmed_stops_the_program_once_the_lease_is_not_trusted(self):
+        r = self.runner(HANG)
+        self.e.w.due = lambda lease: True
+
+        def down(lease):
+            raise S3Transient('the table is down')
+        self.e.w.renew = down
+        self.e.w.trusted = lambda lease: False
+        r._work(self.lease())
+        self.assertTrue(any('untrusted' in s for s in self.e.logs), self.e.logs)
+        self.nothing_recorded_and_given_back()
+
+    def test_a_program_that_ends_as_the_lease_runs_out_records_nothing(self):
+        def spawn(item_file, item_out, item_id, attempt):
+            c = subprocess.Popen([sys.executable, '-c', OK, item_file, item_out], start_new_session=True)
+            c.wait()                                       # it has ended before the first check
+            self.e.children.append(c)
+            return c
+        r = self.runner(OK, spawn=spawn)
+        self.e.w.trusted = lambda lease: False
+        r._work(self.lease())
+        self.nothing_recorded_and_given_back()
+
+    def test_a_result_that_waits_is_dropped_when_the_lease_turns_out_to_be_lost(self):
+        lease = self.lease()
+        self.e.f.put_script = ['throttle'] * 5
+        self.e.w.due = lambda lease: True
+        self.e.w.renew = lambda lease: (setattr(lease, 'lost', True) or False)
+        r = self.runner(OK)
+        r._finish(lease, {'complete': True}, True, '')
+        self.assertEqual(self.e.w.counts()['done'], 0)
+        self.assertTrue(any('no longer ours' in s for s in self.e.logs), self.e.logs)
+
+    def test_a_waiting_result_keeps_the_lease_alive(self):
+        e = Env(1, lease_s=30)
+        self.addCleanup(e.close)
+        e.f.put_script = ['throttle'] * 60                  # twelve rounds of five tries, 5 s apart: 60 s
+        r = self.runner(OK, e=e, pause=5.0, finish_retry_s=1000.0)
+        self.assertEqual(r.run(), 'done')
+        self.assertGreaterEqual(e.w.counters['renewals'], 1)
+        self.assertEqual(len(e.children), 1)
+
+    def test_access_denied_while_a_result_is_recorded_ends_the_node_and_is_not_retried(self):
+        self.e.f.put_script = ['denied']                    # the next put would work
+        r = self.runner(OK)
+        self.assertEqual(r.run(), 'failed')
+        self.assertIn('refused', r.fatal)
+        self.assertEqual(self.e.w.counts()['done'], 0)
+        self.assertEqual(len(self.e.children), 1)
+
+    def test_a_failing_item_waits_longer_each_time_before_it_is_taken_again(self):
+        sleeps = []
+
+        def sleep(s):
+            sleeps.append(s)
+            self.e.sleep(s)
+        r = self.runner(FAIL, sleep=sleep)
+        self.assertEqual(r.run(), 'incomplete')
+        self.assertEqual([s for s in sleeps if s > 1.0], [5.0, 10.0, 15.0])
+
+    def test_a_stop_while_the_table_does_not_answer_is_a_stop_and_not_a_failure(self):
+        self.e.f.query_script = ['5xx'] * 200
+        calls = []
+
+        def stop():
+            calls.append(1)
+            return len(calls) > 3
+        r = self.runner(OK, stop=stop)
+        self.assertEqual(r.run(), 'stopped')
+        self.assertIsNone(r.fatal)
+
+    def test_a_stop_while_a_result_waits_gives_the_lease_back(self):
+        lease = self.lease()
+        self.e.f.put_script = ['throttle'] * 5
+        r = self.runner(OK, stop=lambda: True)
+        r._finish(lease, {'complete': True}, True, '')
+        self.assertEqual(self.e.w.counts()['done'], 0)
+        self.assertEqual(self.e.w.counts()['leased'], 0)
+        self.assertTrue(any('given back' in s for s in self.e.logs), self.e.logs)
+
+    @unittest.skipUnless(hasattr(os, 'killpg'), 'process groups: a node (Linux) only')
+    def test_what_a_program_started_does_not_outlive_its_item(self):
+        script = ('import json,subprocess,sys; '
+                  'b=subprocess.Popen([sys.executable,"-c","import time; time.sleep(60)"]); '
+                  'open(sys.argv[2]+"/bg.pid","w").write(str(b.pid)); '
+                  'json.dump({"complete": True}, open(sys.argv[2]+"/result.json","w"))')
+        r = self.runner(script)
+        self.assertEqual(r.run(), 'done')
+        with open(os.path.join(r.out, 'i000', '1', 'bg.pid')) as f:
+            pid = int(f.read())
+
+        def alive():
+            try:
+                with open(f'/proc/{pid}/stat') as f:
+                    return f.read().rsplit(')', 1)[1].split()[0] != 'Z'
+            except OSError:
+                return False
+        end = time.time() + 5
+        while alive() and time.time() < end:
+            time.sleep(0.05)
+        self.assertFalse(alive(), 'the program left a process behind')
+
+    def test_a_failure_the_table_did_not_record_still_counts_against_the_cap(self):
+        e = Env(1)
+        self.addCleanup(e.close)
+        big = ('import json,sys; json.dump({"complete": True, "pad": "x"*500000}, '
+               'open(sys.argv[2]+"/result.json","w"))')
+
+        def spawn(item_file, item_out, item_id, attempt):
+            e.f.update_script = ['5xx'] * 40                 # the lease cannot be given back with its failure
+            c = subprocess.Popen([sys.executable, '-c', big, item_file, item_out], start_new_session=True)
+            e.children.append(c)
+            return c
+        r = self.runner(OK, e=e, spawn=spawn, fail_cap=1)
+        self.assertEqual(r.run(), 'incomplete')
+        self.assertEqual(len(e.children), 1)
+        self.assertEqual(r.uncounted, {'i000': 1})
+
+    def test_an_item_whose_id_is_not_a_safe_folder_name_is_never_claimed(self):
+        e = Env(0)
+        self.addCleanup(e.close)
+        e.w.add_items({'i000': {'k': 0}, '..': {}, '.hidden': {}})      # as another program might have written them
+        r = self.runner(OK, e=e)
+        states = e.w.status()
+        self.assertEqual(r._take(states).item_id, 'i000')
+        self.assertIsNone(r._take({k: v for k, v in states.items() if k != 'i000'}))
+        self.assertEqual(e.w.counts()['leased'], 1)         # only i000, by the first call
+
+    def test_error_texts_carry_no_account_number_or_role(self):
+        text = R.clean(RuntimeError('User: arn:aws:sts::123456789012:assumed-role/r/i-1 for 123456789012'))
+        self.assertNotIn('123456789012', text)
+        self.assertNotIn('assumed-role', text)
+
+
 class Items(unittest.TestCase):
     def _file(self, text):
         d = tempfile.TemporaryDirectory()
@@ -238,6 +424,12 @@ class Items(unittest.TestCase):
             self.assertIn(word, str(cm.exception))
         with self.assertRaises(R.Refused):
             R.parse_items('/no/such/file')
+
+    def test_ids_that_are_not_safe_folder_names_are_refused(self):
+        for bad in ('..', '.', '.hidden', 'a\\n', 'a/b', '-x', '_x', ''):
+            with self.subTest(bad), self.assertRaises(R.Refused):
+                R.parse_items(self._file(json.dumps({'id': bad}) + '\n'))
+        self.assertEqual(list(R.parse_items(self._file('{"id": "a-1.b_2"}\n'))), ['a-1.b_2'])
 
     def test_too_many_items_are_refused(self):
         text = ''.join(f'{{"id": "i{n}"}}\n' for n in range(R.MAX_ITEMS + 1))
@@ -268,9 +460,13 @@ class RunList(unittest.TestCase):
             for k in range(n):
                 f.write(json.dumps({'id': f'i{k:03d}', 'payload': {'k': k}}) + '\n')
 
-    def run_it(self, items_rel='items.jsonl', stop=None):
+    def program(self, script):
+        with open(os.path.join(self.cwd, 'run_item.py'), 'w') as f:
+            f.write(script.replace('; ', '\n'))
+
+    def run_it(self, items_rel='items.jsonl', stop=None, env=None):
         a = type('A', (), {'sync_sec': 1e9, 'tick': 0.05, 'workers': 1, 'aws': 'aws'})()
-        run = PJ.Run(a, {'PISOT_JOB_ID': LIST, 'PISOT_NODE_NAME': 'n1'})
+        run = PJ.Run(a, dict({'PISOT_JOB_ID': LIST, 'PISOT_NODE_NAME': 'n1'}, **(env or {})))
         run.stop = stop
         out = os.path.join(self.d, 'out')
         os.makedirs(out, exist_ok=True)
@@ -307,6 +503,69 @@ class RunList(unittest.TestCase):
     def test_a_skewed_clock_gives_status_1(self):
         self.f.attach_clock(self.clock, 3600.0)
         self.assertEqual(self.run_it()[0], 1)
+
+    def test_items_that_failed_three_times_give_status_78_and_the_summary_says_which(self):
+        self.program(FAIL)
+        rc, out = self.run_it()
+        self.assertEqual(rc, PJ.EXIT_UNFINISHED)
+        with open(os.path.join(out, 'work_list_summary.json')) as f:
+            s = json.load(f)
+        self.assertEqual((s['status'], s['skipped']), ('incomplete', ['i000', 'i001', 'i002']))
+
+    def test_a_stop_while_the_list_is_being_written_gives_status_75_not_1(self):
+        def down(items):
+            raise R.S3Transient('the table did not answer')
+        self.w.add_items = down
+        with mock.patch.object(PJ.time, 'sleep', lambda s: None):
+            self.assertEqual(self.run_it(stop=signal_stop())[0], 75)
+
+    def test_the_program_is_not_given_cloud_keys_or_notice_tokens(self):
+        self.program('import json,os,sys; json.dump({"complete": True, "env": sorted(os.environ)}, '
+                     'open(sys.argv[2]+"/result.json","w"))')
+        rc, _ = self.run_it(env={'AWS_SECRET_ACCESS_KEY': 'x', 'GOOGLE_APPLICATION_CREDENTIALS': 'y',
+                                 'PISOT_PULSE_TOKEN': 'z'})
+        self.assertEqual(rc, 0)
+        seen = self.w.read_result('i000')['result']['env']
+        for secret in ('AWS_SECRET_ACCESS_KEY', 'GOOGLE_APPLICATION_CREDENTIALS', 'PISOT_PULSE_TOKEN'):
+            self.assertNotIn(secret, seen)
+        self.assertIn('PISOT_ITEM_ID', seen)
+
+    def test_a_work_list_job_started_by_main_copies_to_its_own_folder_and_fetches_nothing(self):
+        src = os.path.join(self.d, 'src')
+        os.makedirs(os.path.join(src, 'work'))
+        shutil.copy(os.path.join(self.cwd, 'run_item.py'), os.path.join(src, 'work', 'run_item.py'))
+        shutil.copy(self.items, os.path.join(src, 'work', 'items.jsonl'))
+        git = ['git', '-C', src, '-c', 'user.name=t', '-c', 'user.email=t@t']
+        subprocess.run(['git', 'init', '-q', src], check=True)
+        subprocess.run(git + ['add', '-A'], check=True)
+        subprocess.run(git + ['commit', '-q', '-m', 'p'], check=True)
+        sha = subprocess.run(['git', '-C', src, 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                             check=True).stdout.strip()
+        calls = os.path.join(self.d, 'aws_calls')
+        aws = os.path.join(self.d, 'aws')
+        with open(aws, 'w') as f:
+            f.write(f'#!{sys.executable}\nimport json, sys\n'
+                    f'open({calls!r}, "a").write(json.dumps(sys.argv[1:]) + "\\n")\n')
+        os.chmod(aws, 0o755)
+        a = type('A', (), {'run_dir': os.path.join(self.d, 'run'), 'src': src, 'workers': 1, 'sync_sec': 1e9,
+                           'tick': 0.05, 'aws': aws})()
+        env = {'PISOT_TEST_PROGRAM': json.dumps(['run_item.py', '{item}', '{item_out}']), 'PISOT_TEST_CODE': sha,
+               'PISOT_TEST_WORKDIR': 'work', 'PISOT_TEST_ITEMS': 'items.jsonl', 'PISOT_TEST_LEASE_S': '600',
+               'PISOT_TEST_UPLOAD': 's3://bkt/test-runs/x/out', 'PISOT_JOB_ID': LIST, 'PISOT_NODE_NAME': 'n1'}
+        with mock.patch.object(R, 'make_list', return_value=self.w):
+            rc = PJ.Run(a, env).main()
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.w.counts()['done'], 3)
+        with open(calls) as f:
+            seen = [json.loads(line) for line in f]
+        out, top = os.path.join(a.run_dir, 'out'), 's3://bkt/test-runs/x'
+        self.assertIn(['s3', 'sync', out, f'{top}/out/n1', '--only-show-errors', '--no-progress'], seen)
+        self.assertTrue(any(c[:3] == ['s3', 'cp', os.path.join(a.run_dir, 'program.log')]
+                            and c[3] == f'{top}/n1.program.log' for c in seen), seen)
+        self.assertTrue(any(c[:3] == ['s3', 'cp', os.path.join(a.run_dir, 'program.json')]
+                            and c[3] == f'{top}/n1.program.json' for c in seen), seen)
+        # nothing is read from S3: no other node's output, and no program.json to take the commit from
+        self.assertEqual([c for c in seen if c[:2] in (['s3', 'sync'], ['s3', 'cp']) and c[2].startswith('s3://')], [])
 
 
 def signal_stop():

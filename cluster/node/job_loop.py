@@ -569,7 +569,8 @@ class Loop:
         if rc == 2:
             self.give_up(job, 'its settings were refused (see the lines above)')
         elif rc == EXIT_UNFINISHED:
-            self.give_up(job, 'its program ended without a pass (exit 3 or 4, see program.log); '
+            self.give_up(job, 'its program ended without a pass (exit 3 or 4, or items skipped in a work list; '
+                              'see program.log); '
                               'start it again with --retry when there is more to try')
         elif rc == 75 and not asked:
             log('stopped by the node itself, as at the budget cap')

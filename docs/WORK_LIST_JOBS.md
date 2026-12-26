@@ -24,7 +24,7 @@ Proof work keeps its own queue of cells (`cluster/s3_queue.py`).
 ## What you type
 
 ```
-python3 cluster/ops/job.py start sweep-1 --code runs/sweep-1 --workdir rust/certsearch \
+python3 cluster/ops/job.py start sweep-1 --code <commit id> --workdir rust/certsearch \
     --program "run_item.py {item} {item_out} {workers}" \
     --items items.jsonl --lease-min 15 \
     --what ... --learn ... --series ...
@@ -35,8 +35,12 @@ python3 cluster/ops/job.py start sweep-1 --code runs/sweep-1 --workdir rust/cert
   The first version takes at most 2000 items, each payload at most 4096 bytes.
 * **`{item}`** becomes the path of a file holding that item's payload.\
   **`{item_out}`** becomes the folder the program writes this item's output to: `{out}/<item id>/<attempt>/`.
-* **`--lease-min`** says how long a node may hold an item without renewing it (default 15).\
-  It is stored as `lease_s`, 60 to 3600 seconds.
+* **`--code`** is a full commit id (40 hex digits), not a branch.\
+  Every node must run the same code, and a branch can move while the job runs.
+* **`--lease-min`** says how long a node may hold an item without renewing it: 10 to 60 minutes, default 15.\
+  It is stored as `lease_s`, 600 to 3600 seconds.\
+  The least is 10 minutes, because some waits do not renew the lease.\
+  A stop waits up to 3 minutes for the program, and a copy of the log takes up to 2.
 * **Without `--items`,** a program job works as it does today, on one node.
 
 ## What changes in the job
@@ -63,13 +67,17 @@ A job gets two new fields: `items` (the path of the items file) and `lease_s`.\
 3. **Run:** write the payload to a file and start the program with `{item}` and `{item_out}`.\
    The program also finds `PISOT_ITEM_ID`, `PISOT_ITEM_ATTEMPT` and `PISOT_ITEM_OUT`.
 4. **Renew:** while the program runs, renew the lease whenever `due()` says so.\
-   If `renew` says the lease is lost, or `trusted()` is false, the program is stopped and nothing is recorded: the item may go to another node.
-5. **Finish:** `complete=True` only if the program exited 0 and `{item_out}/result.json` says `"complete": true`.\
+   If `renew` says the lease is lost, or `trusted()` is false, the program is stopped and nothing is recorded: the item may go to another node.\
+5. **When the program ends,** the same check is made once more, so a node whose lease ran out in that moment records nothing.\
+   Whatever the program started is ended with it, so nothing runs on into the next item.
+6. **Finish:** `complete=True` only if the program exited 0 and `{item_out}/result.json` says `"complete": true`.\
    Otherwise `complete=False`: the lease is given back and the failure count goes up.\
    The result is the contents of `result.json`; it must fit in a table record.
-6. **A result that cannot be recorded at once** is kept and sent again for up to 10 minutes, and the lease is renewed meanwhile.\
+7. **A result that cannot be recorded at once** is kept and sent again for up to 10 minutes, and the lease is renewed meanwhile.\
+   If the lease turns out to be lost, the result is dropped.\
+   If a stop comes first, the lease is given back and the item is run again.\
    A result too big for a record counts as a failure of that item.
-7. **Next item,** after a pause that grows with the failures of the item just run.
+8. **Next item,** after a pause that grows with the failures of the item just run.
 
 The rules the loop follows are the "Runner requirements" in `docs/SHARED_WORK_LIST.md`.\
 In short: access denied ends the node's work and is never retried, and a short outage is asked again.
@@ -78,17 +86,23 @@ In short: access denied ends the node's work and is never retried, and a short o
 
 | Status | Meaning |
 |---|---|
-| 0 | the list is settled on this node |
+| 0 | every item has a result |
+| 78 | some items failed 3 times and were skipped; the job is left alone |
 | 75 | stopped on request; held items were given back |
-| 1 | the clock or the table failed; the job loop tries again, then gives up |
+| 1 | the clock or the table failed, or access was denied; the job loop tries again, then gives up |
 | 2 | refused: no items file, a bad file, or a different list under this job id |
 
 * **Settled** means every item has a result, or has failed 3 times and is skipped.\
-  The node writes `{out}/work_list_summary.json` with the status, the counts and the skipped items.\
-  A list with skipped items logs `INCOMPLETE` and the item names; the job still ends with status 0, so read the summary before trusting the sweep.
+  The node writes `{out}/work_list_summary.json` with the status, the counts and the skipped items.
+* **Status 78** is what the job loop already reads as "the program ended without a pass": it leaves the job alone at once, `list` shows `GIVEN UP`, and `wait` does not call it complete.\
+  The log says `INCOMPLETE` and names the skipped items.
+* **`--retry` is refused** for a work-list job, because it would not reset the failures of its items and every node would stop again at once.\
+  Start a new job id with the items that were skipped.
+* **Access denied** ends the node's work with status 1 and is never retried; the job loop counts it as a crash and gives up after 3.
 * **A node that finds nothing free** because others hold the rest waits and asks again.\
   A held item whose node died becomes free when its lease runs out.
 * **`job.py stop`:** a node running an item stops the program, gives the lease back, and exits with 75.\
+  A stop that comes while the table does not answer also ends with 75.\
   `job.py start` again: the list is already there and nodes carry on; items with a result are never claimed again.
 * **A node that dies or is reclaimed:** its leases run out after `--lease-min`, and another node takes the items.\
   An item run twice records one result; the first result stands.
@@ -98,10 +112,13 @@ In short: access denied ends the node's work and is never retried, and a short o
 | What | Where |
 |---|---|
 | items, leases, results | table `pisot-pieces`, under `wl.<job id>` |
-| program output | `queue/test-runs/<id>/out/<item>/<attempt>/` in S3 |
-| summary of a node's end | `queue/test-runs/<id>/out/work_list_summary.json` |
+| program output | `queue/test-runs/<id>/out/<node>/<item>/<attempt>/` in S3 |
+| summary of a node's end | `queue/test-runs/<id>/out/<node>/work_list_summary.json` |
+| log and start record | `queue/test-runs/<id>/<node>.program.log` and `<node>.program.json` |
 
 * **Program output** uses the copy that program jobs already have: every 5 minutes and once at the end.
+* **Each node has its own folder and file names,** and fetches nothing from the others.\
+  With one shared folder a node that started later would put its older copies of a file back over a finished one.
 * **Results stay small** in the first version.\
   Big results need a place the nodes may write without delete rights.\
   You chose on 2026-12-25 to wait with that AWS change; a result that does not fit is a failure of its item, with a clear log line.
@@ -147,7 +164,10 @@ Each took the recommended answer; say so if you want one changed.
 1. **One item at a time per node:** yes.
 2. **Results kept small:** yes.
 3. **The program decides an item is complete,** through `result.json` with `"complete": true`, plus exit status 0.
-4. **Failure cap per item:** 3, then the item is skipped and the list ends `INCOMPLETE`.
+4. **Failure cap per item:** 3, then the item is skipped and the nodes end with status 78.
 5. **Lease length:** 15 minutes by default.\
    The loop renews when a third of it has passed.
 6. **The list is written by each node at start,** not once by `job.py start`: `job.py` runs on the laptop, which has no table client, and `add_items` is safe to repeat.
+7. **An incomplete list ends with status 78,** not 0 (the independent review of the first version asked for it).
+8. **`--code` is a full commit id,** so no node can pick up a different commit when a branch moves.
+9. **One output folder per node,** found from the review of the first version.

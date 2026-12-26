@@ -597,13 +597,19 @@ class AddItems(unittest.TestCase):
         w.items = real
         self.assertEqual(w.add_items({'a': {'v': 1}}), {'written': 0, 'same': 1})
 
+    def test_check_id_refuses_a_trailing_newline(self):
+        for bad in ('a\n', '\n', 'a\nb', ' a', ''):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                wl.check_id('item id', bad)
+        self.assertEqual(wl.check_id('item id', 'a-1.b_2'), 'a-1.b_2')
+
     def test_payload_cap_and_ids(self):
         w, f, _ = make()
         with self.assertRaises(PayloadTooLarge):
             w.add_items({'a': {'pad': 'x' * (wl.MAX_PAYLOAD_BYTES + 1)}})
         self.assertEqual(f.puts, [])
         w.add_items({'ok': {'pad': 'x' * (wl.MAX_PAYLOAD_BYTES - 20)}})
-        for bad in ('', 'a/b', 'a b', 'x' * 129):
+        for bad in ('', 'a/b', 'a b', 'x' * 129, 'a\n', '\n'):
             with self.assertRaises(ValueError):
                 w.add_items({bad: {}})
         with self.assertRaises(ValueError):

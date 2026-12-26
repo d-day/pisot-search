@@ -183,6 +183,9 @@ def start(store, a, now):
                      'Use a new id, or leave those out to start it again as it is.')
         if old['state'] == 'done':
             sys.exit(f'error: {a.id} is done. To run the same work again, use a new id.')
+        if a.retry and old.get('items'):
+            sys.exit(f'error: {a.id} is a work-list job: --retry does not reset the failures of its items, so it '
+                     'would stop again at once. Use a new id with the items that were skipped (see its summary).')
         extra = {k: v for k, v in want.items() if k not in FIXED}
         if 'about' in extra:        # one answer can be corrected on its own
             extra['about'] = run_about.check(dict(old['about'], **extra['about']))
@@ -496,7 +499,7 @@ def parser():
                    'program on the next free item; {item} (a file with the payload) and {item_out} '
                    '(a folder for the item\'s output) are filled in. See docs/WORK_LIST_JOBS.md')
     p.add_argument('--lease-min', type=int, metavar='MIN',
-                   help='a work-list job: minutes a node may hold an item without renewing it (default 15)')
+                   help='a work-list job: minutes a node may hold an item without renewing it (10 to 60, default 15)')
     p.add_argument('--code', help='a program job: the commit or branch the program comes from')
     p.add_argument('--workdir', help='a program job: the folder in the commit to run it from')
     p.add_argument('--pip', nargs='+', metavar='NAME==VERSION',

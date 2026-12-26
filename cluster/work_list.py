@@ -158,7 +158,7 @@ class ItemState:
 
 
 def check_id(what, value):
-    if not isinstance(value, str) or not _ID_OK.match(value):
+    if not isinstance(value, str) or not _ID_OK.fullmatch(value):
         raise ValueError(f'{what} {value!r}: use 1 to 128 letters, digits, ".", "_" or "-"')
     return value
 

@@ -137,7 +137,7 @@ class Format(unittest.TestCase):
                 J.check(job(**kw))      # program settings without a program
 
     def test_a_work_list_job(self):
-        wlj = dict(program=['run_item.py', '{item}', '{item_out}'], code='runs/sweep-1', shared=True,
+        wlj = dict(program=['run_item.py', '{item}', '{item_out}'], code='a1' * 20, shared=True,
                    workdir='rust/certsearch', t_min=None, t_max=None, items='items.jsonl', lease_s=600)
         good = J.check(job(**wlj))
         self.assertEqual((good['shared'], good['items'], good['lease_s']), (True, 'items.jsonl', 600))
@@ -152,8 +152,9 @@ class Format(unittest.TestCase):
         env = J.job_env({}, 'n1', URI, J.check(job(**dict(wlj, items='', shared=False, lease_s=900))))
         self.assertNotIn('PISOT_TEST_ITEMS', env)
         for kw in (dict(shared=False), dict(items='items.json'), dict(items='/etc/x.jsonl'),
-                   dict(items='../x.jsonl'), dict(items='a b.jsonl'), dict(lease_s=59), dict(lease_s=3601),
-                   dict(lease_s='900'), dict(lease_s=True)):
+                   dict(items='../x.jsonl'), dict(items='a b.jsonl'), dict(lease_s=599), dict(lease_s=3601),
+                   dict(lease_s='900'), dict(lease_s=True),
+                   dict(code='runs/sweep-1'), dict(code='main'), dict(code='A1' * 20), dict(code='a1' * 19)):
             with self.subTest(kw), self.assertRaises(J.BadJob):
                 J.check(job(**dict(wlj, **kw)))
         for kw in (dict(items='', shared=True), dict(items='', shared=False, lease_s=600)):
@@ -162,14 +163,55 @@ class Format(unittest.TestCase):
         with self.assertRaises(J.BadJob):
             J.check(job(items='items.jsonl'))                  # items without a program
 
+    def test_items_and_lease_belong_to_a_work_list_job_and_to_nothing_else(self):
+        for kw in (dict(lease_s=600), dict(lease_s='junk'), dict(lease_s=True), dict(lease_s=None),
+                   dict(items=[]), dict(items=None), dict(items=5), dict(items='items.jsonl')):
+            with self.subTest(msg='a search', kw=kw), self.assertRaises(J.BadJob):
+                J.check(job(**kw))
+        prog = dict(program=['x.py'], code='main', shared=False, t_min=None, t_max=None)
+        for kw in (dict(items=[]), dict(items=None), dict(items=5), dict(lease_s='junk'), dict(lease_s=600)):
+            with self.subTest(msg='a program', kw=kw), self.assertRaises(J.BadJob):
+                J.check(job(**dict(prog, **kw)))
+        self.assertEqual(J.check(job(**prog))['lease_s'], 900)        # the default stays valid
+
     def test_job_py_start_makes_a_work_list_job_from_items_and_lease_min(self):
-        base = ['start', 'sweep-1', '--code', 'runs/s', '--workdir', 'rust', '--program', 'run_item.py {item} {item_out}',
+        base = ['start', 'sweep-1', '--code', 'b2' * 20, '--workdir', 'rust', '--program', 'run_item.py {item} {item_out}',
                 '--what', 'x', '--learn', 'y', '--series', 'z']
         w = cli.wanted(cli.parser().parse_args(base + ['--items', 'items.jsonl', '--lease-min', '10']))
+        with self.assertRaises(J.BadJob):              # a search job takes no lease
+            J.check(job(**cli.wanted(cli.parser().parse_args(
+                ['start', 'x', '--t', '9', '--lease-min', '10'])), about={}))
         self.assertEqual((w['shared'], w['items'], w['lease_s']), (True, 'items.jsonl', 600))
         J.check(job(**dict(w, t_min=None, t_max=None, about={})))      # the description is checked on its own
         one = cli.wanted(cli.parser().parse_args(base))
         self.assertEqual((one['shared'], 'items' in one, 'lease_s' in one), (False, False, False))
+
+    def test_retry_does_not_restart_a_work_list_job_whose_items_were_skipped(self):
+        class MemStore:
+            def __init__(self, spec):
+                self.spec = spec
+
+            def get(self, jid):
+                return self.spec
+
+            def change(self, jid, edit):
+                raise AssertionError('written')
+
+            def nodes(self):
+                return {}
+        wlj = J.check(job(id='sweep-1', program=['run_item.py', '{item}', '{item_out}'], code='a1' * 20, shared=True,
+                          t_min=None, t_max=None, items='items.jsonl', lease_s=600))
+        a = cli.parser().parse_args(['start', 'sweep-1', '--retry'])
+        with self.assertRaises(SystemExit) as cm:
+            cli.start(MemStore(wlj), a, 9100)
+        self.assertIn('--retry does not reset', str(cm.exception))
+        plain = J.check(job(id='p-1', program=['x.py'], code='main', shared=False, t_min=None, t_max=None))
+
+        class Store(MemStore):
+            def change(self, jid, edit):
+                return edit(self.spec)
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.start(Store(plain), cli.parser().parse_args(['start', 'p-1', '--retry']), 9100)    # others still may
 
     def test_jobs_without_a_program_are_stored_as_older_nodes_read_them(self):
         plain = J.stored(J.check(job()))

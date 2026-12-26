@@ -23,7 +23,10 @@ The program also finds them as PISOT_OUT, PISOT_WORKERS, PISOT_PYLIB and PISOT_C
 PISOT_RESUME=1 says the output folder already holds files from an earlier start: a program
 that is stopped and started again should skip the work it finds done there.
 
-The first start fixes the commit, and records it in S3 next to the output: a branch that
+A work-list job is run by many nodes at once, so each node copies its output to its own folder
+(`<upload>/<node>/`), names its log and program.json `<node>.program.log` and
+`<node>.program.json`, and fetches nothing from the others; its commit is fixed in the job.
+Otherwise the first start fixes the commit, and records it in S3 next to the output: a branch that
 moves later does not change a job that has begun, on this node or on one that takes it
 over (which first fetches the output so far). This script does the uploads. Cloud keys
 are left out of the program's environment, but that is not a wall: the program runs as
@@ -38,6 +41,8 @@ Exit status, read by run.sh and the job loop:
   78  the program ran to its end but did not pass: it exited 3 (a check failed) or 4 (the
       result is incomplete). The output is uploaded. Trying again would change nothing, so
       the job loop leaves the job alone at once; `job.py start <id> --retry` runs it again.
+      A work-list job gives 78 when some items failed 3 times and were skipped (`--retry` does
+      not reset their failures: see docs/WORK_LIST_JOBS.md).
   1   anything else: the program failed, or the code or packages could not be fetched.
       The job loop tries again and leaves the job alone after 3 failures in a row.
 """
@@ -168,9 +173,13 @@ class Uploader:
     program runs, so a long copy of the output does not hold up a stop request (the log
     is copied in the foreground, at most 2 minutes)."""
 
-    def __init__(self, aws, out, uri, err_path):
+    def __init__(self, aws, out, uri, err_path, node=''):
         self.aws, self.out, self.uri, self.err_path = aws, out, uri.rstrip('/'), err_path
         self.top = self.uri.rsplit('/', 1)[0]
+        # A work-list job is run by many nodes: each copies to its own folder, and its log and
+        # program.json carry its name, so one node's older files never replace another's.
+        self.node = node
+        self.dest = f'{self.uri}/{node}' if node and self.uri else self.uri
         self.proc = None
         self.warned = False
 
@@ -185,7 +194,7 @@ class Uploader:
         return False
 
     def _sync_cmd(self):
-        return [self.aws, 's3', 'sync', self.out, self.uri, '--only-show-errors', '--no-progress']
+        return [self.aws, 's3', 'sync', self.out, self.dest, '--only-show-errors', '--no-progress']
 
     def kick(self):
         """Start a copy unless one is still running."""
@@ -205,10 +214,11 @@ class Uploader:
         """One file next to the output folder (the log, program.json). True if copied."""
         if not self.uri or not os.path.exists(path):
             return True
-        ok, err = aws_run(self.aws, 's3', 'cp', path, f'{self.top}/{os.path.basename(path)}',
+        name = os.path.basename(path)
+        ok, err = aws_run(self.aws, 's3', 'cp', path, f'{self.top}/{self.node + "." if self.node else ""}{name}',
                           '--only-show-errors', timeout=120)
         if not ok:
-            log(f'could not copy {os.path.basename(path)}: {err}')
+            log(f'could not copy {name}: {err}')
         return ok
 
     def finish(self, extra=(), timeout=3600):
@@ -322,12 +332,15 @@ class Run:
         try:
             program, ref, workdir, pip, upload = self.settings()
             items_rel, lease_s = self.list_settings()
-            up = Uploader(a.aws, out, upload, os.path.join(run_dir, 'upload.err'))
+            me = self.env.get('PISOT_NODE_NAME', '')
+            up = Uploader(a.aws, out, upload, os.path.join(run_dir, 'upload.err'),
+                          node=re.sub(r'[^A-Za-z0-9._-]', '-', me or 'node') if items_rel else '')
             # S3 says where the job was last run. If that was another node, or a later
             # start than this node knows of, its commit is kept and its output fetched
             # first, so this node never uploads older files over newer ones.
-            me = self.env.get('PISOT_NODE_NAME', '')
-            earlier = up.read_earlier(info_path)
+            # A work-list job has no such hand-over: it is run by every node at once, from a commit
+            # id fixed in the job, and each node keeps its own folder in S3.
+            earlier = {} if items_rel else up.read_earlier(info_path)
             if earlier.get('sha') and (not info.get('sha') or earlier.get('node') != me
                                        or earlier.get('starts', 0) > info.get('starts', 0)):
                 if info.get('sha') and info['sha'] != earlier['sha']:
@@ -437,7 +450,8 @@ class Run:
                  argv, values, subst, sha):
         """A work-list job: write the list (the same every time, so every node may), then claim
         and run items until the list is settled, or until asked to stop.  Same exit statuses as
-        a single program: 0 settled, 75 stopped, 1 failed."""
+        a single program: 0 every item has a result, 78 some were skipped after repeated failures,
+        75 stopped, 1 failed."""
         # Only a work-list job loads this (and, with it, the table client): an ordinary program job does not.
         import work_list_runner as WLR
         wl = WLR.wl
@@ -450,7 +464,8 @@ class Run:
             items = WLR.parse_items(path)
             work = WLR.make_list(job_id, node, lease_s, self.env)
             # add_items repeats safely: an identical list is not written twice, a different one is refused
-            self.retry_short(lambda: work.add_items(items), 'writing the list', WLR.S3Transient, wl.retryable)
+            self.retry_short(lambda: work.add_items(items), 'writing the list', WLR.S3Transient, wl.retryable,
+                             show=lambda e: WLR.clean(repr(e)))
         except WLR.Refused as e:
             log(f'refused: {e}')
             return 2
@@ -458,7 +473,10 @@ class Run:
             log(f'refused: this list differs from the one already in the table, or an item is too big: {e}')
             return 2
         except (WLR.S3Transient, wl.ClockSkew, ImportError, OSError, ValueError) as e:
-            log(f'could not set up the list: {e!r}'[:300])
+            if self.stop is not None:
+                log('stopped while the list was being written')
+                return 75
+            log(f'could not set up the list: {WLR.clean(repr(e))}'[:300])
             return 1
         last_sync = [time.monotonic()]
 
@@ -520,11 +538,11 @@ class Run:
         if status == 'incomplete':
             log(f'INCOMPLETE: {len(runner.skipped)} item(s) failed {WLR.FAIL_CAP} times and were skipped: '
                 + ', '.join(runner.skipped[:20]))
-        else:
-            log('every item has a result')
+            return EXIT_UNFINISHED
+        log('every item has a result')
         return 0
 
-    def retry_short(self, fn, what, error, retryable, minutes=5.0):
+    def retry_short(self, fn, what, error, retryable, minutes=5.0, show=repr):
         """fn(), asked again for a few minutes when the table does not answer."""
         t0 = time.monotonic()
         while True:
@@ -533,7 +551,7 @@ class Run:
             except error as e:
                 if not retryable(e) or time.monotonic() - t0 > minutes * 60 or self.stop is not None:
                     raise
-                log(f'{what}: the table did not answer ({e!r}); asking again')
+                log(f'{what}: the table did not answer ({show(e)}); asking again')
                 time.sleep(5)
 
     def halt(self):

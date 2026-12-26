@@ -36,6 +36,7 @@ ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
 LABEL_RE = re.compile(r'[A-Za-z0-9._-]{1,24}')
 COMMIT_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,99}')
 QUEUE_RE = re.compile(r's3://[A-Za-z0-9.-]+(/[A-Za-z0-9._-]+)+')
+LEASE_MIN_S = 600     # a work-list lease must outlast the longest wait with no renewal (a stop drains for up to 180 s)
 PATH_RE = re.compile(r'[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*')
 ENUM_Q_RE = re.compile(r'ENUM_Q_[A-Z0-9_]{1,40}')
 CELL_RE = re.compile(r'([AB])([1-9][0-9]?)\.([01])\.([1-9][0-9]?)')
@@ -163,10 +164,14 @@ def check(raw):
     if sum(bool(job[k]) for k in NO_SEARCH + ('survivors',)) > 1:
         raise BadJob('one kind of work per job: a program, survivors, certs, recheck or watch')
     work = work_of(job)
+    if not isinstance(job['items'], str):
+        raise BadJob('items must be text')
     if work != 'program':
         for name in ('code', 'workdir', 'pip', 'items'):
             if job[name]:
                 raise BadJob(f'{name} belongs to a program job: give the program too')
+        if job['lease_s'] != DEFAULTS['lease_s']:
+            raise BadJob('lease_s belongs to a work-list job')
     if job['watch_log'] and work != 'watch':
         raise BadJob('watch_log goes with watch')
     if work == 'program':
@@ -325,7 +330,10 @@ def _check_program(job):
         if not isinstance(job['items'], str) or not PATH_RE.fullmatch(job['items']) or \
                 not job['items'].endswith('.jsonl'):
             raise BadJob(f'items {job["items"]!r}: a .jsonl file, as a path in the commit (from the work folder)')
-        _int(job, 'lease_s', 60, 3600)
+        _int(job, 'lease_s', LEASE_MIN_S, 3600)
+        if not re.fullmatch(r'[0-9a-f]{40}', job['code']):
+            raise BadJob('a work-list job needs --code as a full commit id (40 hex digits): every node must '
+                         'run the same code, and a branch can move while the job runs')
         if not job['shared']:
             raise BadJob('a work-list job is done by many nodes: it needs "shared": true')
     else:
