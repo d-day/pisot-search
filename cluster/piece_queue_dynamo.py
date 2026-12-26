@@ -403,7 +403,8 @@ class DynamoPieceQueue:
         """Read live node heartbeats from _run in one Query.
         Returns {'nodes', 'total_cores', 'idle_cores', 'other_idle_cores', 'owners'}."""
         now = self.now_ms()
-        rows = self._query(self._pk_run(), 'heartbeat/')
+        with self._urgent():        # read by the lease keeper: a paced read would stop its renewals
+            rows = self._query(self._pk_run(), 'heartbeat/')
         nodes = total_cores = idle_cores = other_idle = busy = 0
         owners = []
         for it in rows:
@@ -567,7 +568,7 @@ class DynamoPieceQueue:
             for (c, pid) in self._mine:
                 if c == cell and pid in specs:
                     row = leases.get(pid)
-                    if row is None or row['owner'] != self.owner or row['expires_ms'] < self.now_ms():
+                    if row is None or row['owner'] != self.owner:
                         leases[pid] = {'owner': self.owner, 'attempt': 0,
                                        'expires_ms': self.now_ms() + self.lease_ms,
                                        'nonce': None, 'sealed': False}
@@ -605,7 +606,7 @@ class DynamoPieceQueue:
             unsealed += 1
             if (cell, pid) in skip:
                 continue
-            if pid in mine:
+            if pid in mine and not self._lapsed(row, cut):
                 live += 1
             elif row is None:
                 fresh_open.append(pid)
@@ -614,6 +615,13 @@ class DynamoPieceQueue:
             else:
                 live += 1
         return fresh_open, expired, live, unsealed
+
+    def _lapsed(self, row, cut):
+        """True for a lease this queue holds that nobody has renewed for a whole lease length.
+        A holder renews every third of a lease, so this only happens when a lease was won and then
+        dropped on the floor (an error between winning and starting it).  Counting it as live would
+        make a lone node wait for ever; the stale entry is forgotten and the piece can be claimed."""
+        return row is not None and row['expires_ms'] + self.lease_ms < cut
 
     def cell_counts(self, cell, fresh=False):
         """{'total', 'open', 'leased', 'expired', 'done'} for one seeded cell, from the local view
@@ -631,7 +639,7 @@ class DynamoPieceQueue:
                 c['open'] += 1
             elif row['sealed']:
                 c['done'] += 1
-            elif pid in mine or row['expires_ms'] >= cut:
+            elif (pid in mine and not self._lapsed(row, cut)) or row['expires_ms'] >= cut:
                 c['leased'] += 1
             else:
                 c['expired'] += 1
@@ -705,12 +713,20 @@ class DynamoPieceQueue:
         # A takeover may land on a piece whose out record already committed
         # before the previous owner crashed while publishing children or sealing.
         if lease.attempt > 1:
-            existing = self.store.get_out(cell, pid)
-            if existing is not None:
-                self._publish_children(cell, pid, existing.get('children') or [])
-                self._seal(cell, pid)
-                self._bump('pieces_healed')
-                return None, 'healed'
+            try:
+                existing = self.store.get_out(cell, pid)
+                if existing is not None:
+                    self._publish_children(cell, pid, existing.get('children') or [])
+                    self._seal(cell, pid)
+                    self._bump('pieces_healed')
+                    return None, 'healed'
+            except BaseException:
+                # Won but never handed on: nobody would renew or release it.  Forget it here so
+                # this node does not wait for a lease it cannot use; it lapses on its own.
+                with self._lock:
+                    self._mine.discard((cell, pid))
+                self._note(cell, pid, owner='?', expires_ms=0)
+                raise
             self._bump('pieces_stolen')
         self._bump('pieces_claimed')
         return lease, why
@@ -1038,7 +1054,7 @@ class DynamoPieceQueue:
             out[pid] = json.loads(bytes(it['b']['B']))
         return out
 
-    def try_assemble(self, cell):
+    def try_assemble(self, cell, on_claim=None):
         """Try to assemble a cell whose pieces appear done.
 
         Returns (status, info):
@@ -1058,6 +1074,8 @@ class DynamoPieceQueue:
         asm_lease, why = self._try_claim_raw(cell, ASSEMBLE_LEASE_PID, None)
         if asm_lease is None:
             return 'busy', {'why': why}
+        if on_claim is not None:
+            on_claim(asm_lease)     # handed on at once, so its renewals do not wait for the listing
         try:
             done_rec = self.get_cell_done(cell)
             if done_rec is not None:
