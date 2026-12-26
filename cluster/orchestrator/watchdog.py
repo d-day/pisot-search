@@ -412,7 +412,9 @@ class Watchdog:
         self.last_fleet_meta = {}
         self.last_feeds = {}
         self.last_reports = {}
+        self.last_rows = []
         self.last_jobs_doc = None
+        self.publish_pulse_nodes = is_truthy(conf.get('ORCH_PULSE_NODES'))
         self.jobs_source = 'off'
         self.leak_blocks = 0
         self.owner = self.conf.get('ORCH_HOST') or socket.gethostname()
@@ -561,6 +563,24 @@ class Watchdog:
              'watchdog': {'state': self.state, 'last_check_ts': self.last_check_ts,
                           'started_ts': self.started_ts}}
         p.update(self.cpu_fields())
+        if self.publish_pulse_nodes and self.last_rows:
+            compact = []
+            for r in self.last_rows:
+                cluster = r.get('name', '')
+                meta = self.last_fleet_meta.get(cluster) or {}
+                feed = self.last_feeds.get(cluster) or {}
+                node_name = meta.get('node_name') or cluster
+                rep = self.last_reports.get(node_name) or self.last_reports.get(cluster) or {}
+                cpu_val = feed.get('cpu_pct')
+                cpu_n = round(float(cpu_val), 1) if isinstance(cpu_val, (int, float)) and 0 <= cpu_val <= 100 else None
+                job_id = rep.get('job') if isinstance(rep.get('job'), str) and rep.get('job') else None
+                compact.append({
+                    'n': node_name,
+                    's': r.get('state') or 'unknown',
+                    'c': cpu_n,
+                    'j': job_id or (r.get('hold') if r.get('hold') else None),
+                })
+            p['nodes'] = compact
         return p
 
     # ---- this machine's CPU (the dashboard bar's sparkline) -------------------------------------
@@ -1038,6 +1058,7 @@ class Watchdog:
         self.alerts = [a for a in self.alerts if not a.startswith('Orchestrator: ')][-10:]
         rows = [self.check(n, m) for n, m in self.clusters]
         self._read_jobs_round()
+        self.last_rows = list(rows)
         self.last_check_ts = int(time.time())
         return rows
 
