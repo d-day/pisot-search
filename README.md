@@ -591,8 +591,8 @@ These commands build the search and check some of its results.
 # Build enum_q (v0.5) and run self-tests
 bash cluster/build_linux.sh
 
-# Run Astra's exact residue-moment verifier on the partial certificate (~4.5s)
-python3 analysis/astra/verify.py certificates/trace2_partial_certificate.json
+# Run Astra's exact residue-moment verifier on its pinned 250-row snapshot (~4.5s)
+python3 analysis/astra/verify.py
 
 # Run trace -1 parity benchmark (420/420 exact parity)
 cd muse-resume/pipeline && python3 bench_trace1.py

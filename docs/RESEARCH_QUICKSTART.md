@@ -43,7 +43,7 @@ python3 muse-resume/pipeline/bench_trace1.py
 python3 muse-resume/pipeline/pisot_solver.py --self-test
 
 # Exact certificate and root-cap checks
-python3 analysis/astra/verify.py certificates/trace2_partial_certificate.json
+python3 analysis/astra/verify.py
 python3 analysis/root_caps/check_caps.py witnesses
 
 # Full repo unit tests and checks
