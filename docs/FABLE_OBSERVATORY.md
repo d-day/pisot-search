@@ -1,8 +1,9 @@
 # Fable observatory
 
-A small timer on the orchestrator asks Claude Fable to write a short plain-English note for each cell of the coverage heatmap.\
-The dashboard shows each note under the selected cell, and shows this week's API spend in the orchestrator bar.\
-Nothing runs until Drew turns it on, and it can never spend past its weekly cap.
+A timer on the orchestrator asks Claude Fable for a short plain-English note on each heatmap cell.\
+The dashboard shows the note under the selected cell, and this week's API spend in the orchestrator bar.
+
+Nothing runs until Drew turns it on, and it never spends past its weekly cap.
 
 ## What you see
 
