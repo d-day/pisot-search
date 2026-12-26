@@ -36,7 +36,7 @@ Run these as a test run (this page) or a job ([JOBS.md](JOBS.md)), on the PC's o
 - **Pictures for the repository:** the dashboard is also where the project's screenshots and GIFs come from. Record notable runs into `docs/assets/`, as `checker-run.gif` was.
 - **Start every test run with `cluster/ops/test.sh`** (jobs: `cluster/ops/job.py`). Never put a node in test mode yourself, by writing its `test.env` or a systemd drop-in or by running your own driver script. A node in test mode does show on the dashboard, but that route skips the harness's answer check, `report.md` and result copy.
 - **Re-read this section before every new test,** also when continuing earlier work. A driver script left over from an earlier run is not a reason to skip the harness.
-- **Grace before power-off:** a node stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 5) after it runs out of work, test or not.\
+- **Grace before power-off:** a node stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 5) after it runs out of work, test or not. `test.sh start` warns when a node's own `node.env` sets a different value, because a run's `--keep` applies only while it runs and the `node.env` value is what the node falls back to.\
   This is a firm commitment ([`cluster/node/README.md`](../cluster/node/README.md), "Running out of work").\
   `--keep` and `PISOT_IDLE_GRACE_MIN` already do this and stay at 5 or more.\
   Readiness runs set it to 30–40 for that run, because a crashed node's lease lasts 30 minutes.

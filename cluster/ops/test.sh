@@ -53,6 +53,9 @@ overlay_id() { sed -n 's/^PISOT_SPECULATIVE_RUN_ID=//p' "$OVERLAY" 2>/dev/null; 
 # On a cloud node: the service user's folder, where run.sh can remove the overlay itself.
 C_DATA=/var/lib/pisot/data
 C_OVERLAY="$C_DATA/test.env"
+# The grace a node gives itself by default (cluster/node/run.sh); test_grace_commitment.py keeps the two equal.
+# A node whose own node.env says otherwise keeps that wait after every run, so start says so.
+DEFAULT_GRACE_MIN=5
 C_DROPIN=/etc/systemd/system/pisot-node.service.d/test-run.conf
 TEST_RUNS_DIR="${TEST_RUNS_DIR:-$HOME/pisot-test-runs}"
 SET_OK='^PISOT_(TEST_[A-Z0-9_]+|REF|POST|POST_T_MAX|CAPS_MODE|SUB_TIMEOUT)$'
@@ -295,7 +298,8 @@ fi
 cum=\$(python3 -c "import json; print(json.load(open('\$D/cost_state.json')).get('cum_usd', 0))" 2>/dev/null || echo 0)
 jobs=\$(sed -n 's/^PISOT_JOBS=//p' /etc/pisot/node.env | tail -n 1)
 foreign=\$(sed -n 's/^PISOT_TEST_FOREIGN=//p' "\$O" 2>/dev/null | tail -n 1)
-echo "\${hold:-0}|\$id|\$over|\$cum|\$jobs|\$foreign"
+grace=\$(sed -n 's/^PISOT_IDLE_GRACE_MIN=//p' /etc/pisot/node.env | tail -n 1)
+echo "\${hold:-0}|\$id|\$over|\$cum|\$jobs|\$foreign|\$grace"
 EOF
 }
 
@@ -362,7 +366,13 @@ c_start() {
     wait_ssh || die "$CLUSTER: no SSH"
   fi
   info="$(c_info)" || die "$CLUSTER: could not read the node's state"
-  IFS='|' read -r hold oid over cum jobs _ <<<"$info"
+  IFS='|' read -r hold oid over cum jobs _ grace <<<"$info"
+  # The test's own --keep wins while it runs (the overlay is removed at power-off); this value is what the
+  # node falls back to afterwards, so a leftover from an earlier run (readiness, chain) shows up here.
+  case "${grace:-$DEFAULT_GRACE_MIN}" in
+    "$DEFAULT_GRACE_MIN") ;;
+    *) warn "$CLUSTER: its node.env sets PISOT_IDLE_GRACE_MIN=$grace, not the default $DEFAULT_GRACE_MIN: after this test it will wait $grace min before powering off. Set it back in /etc/pisot/node.env." ;;
+  esac
   # A node on the job list (docs/JOBS.md) would ignore these settings.
   [ -z "$jobs" ] || die "$CLUSTER: the node takes jobs (PISOT_JOBS); start a test job with cluster/ops/job.py instead"
   if [ -n "$oid" ] && [ "$over" != 1 ]; then

@@ -166,6 +166,13 @@ It shows CPU use by default; the `Throughput` button switches it to nodes search
 * **Legend:** every node of each provider switched on, by machine name, such as `aws-east1 96%`.\
   A node that is not live reads `off`; one that is live but neither searching nor busy reads `idle`.\
   A node busy with work the harness did not start reads `unmanaged`.
+* **Drawing:** at the card's real pixel width, redrawn when it resizes.\
+  Axes read `0`, half and full; the left edge says how long ago the oldest sample is.
+* **Idle lines:** a node that never leaves the idle floor is drawn thin and faint, and is named in the legend only.
+* **Busy lines:** two pixels wide, with a dot at the newest sample.\
+  Up to five are named at their right end; more are left to the legend and hover.
+* **Hover:** a crosshair and a tooltip list every busy node's value at that sample.\
+  Under a mouse the drawing is held still; leaving it catches up at once.
 * **Saved on this device:** the choice of CPU or throughput is kept in `localStorage`.
 * **Where the samples come from:** each feed's `history`, which `watch_status.py` writes with `ts`, `nps` and `cpu`.
 
