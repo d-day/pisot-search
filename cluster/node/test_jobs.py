@@ -186,6 +186,21 @@ class Format(unittest.TestCase):
         J.check(job(**dict(w, t_min=None, t_max=None, about={})))      # the description is checked on its own
         one = cli.wanted(cli.parser().parse_args(base))
         self.assertEqual((one['shared'], 'items' in one, 'lease_s' in one), (False, False, False))
+        conc = cli.wanted(cli.parser().parse_args(base + ['--items', 'items.jsonl', '--item-concurrency', '4']))
+        self.assertEqual(conc['item_concurrency'], 4)
+        checked = J.check(job(**dict(conc, t_min=None, t_max=None, about={})))
+        self.assertEqual(J.job_env({}, 'n1', URI, checked)['PISOT_TEST_ITEM_CONCURRENCY'], '4')
+        self.assertEqual(J.stored(checked)['item_concurrency'], 4)
+        default_wl = J.check(job(**dict(w, t_min=None, t_max=None, about={})))
+        self.assertNotIn('item_concurrency', J.stored(default_wl))
+        self.assertNotIn('PISOT_TEST_ITEM_CONCURRENCY', J.job_env({}, 'n1', URI, default_wl))
+        for bad in (0, 65, True, '4'):
+            with self.subTest(bad=bad), self.assertRaises(J.BadJob):
+                J.check(job(**dict(w, t_min=None, t_max=None, about={}, item_concurrency=bad)))
+        with self.assertRaises(J.BadJob):
+            J.check(job(**dict(one, t_min=None, t_max=None, about={}, item_concurrency=2)))
+        with self.assertRaises(J.BadJob):
+            J.check(job(item_concurrency=2))
 
     def test_retry_starts_a_work_list_job_again_like_any_other_job(self):
         # After a crash or an outage it is the right command. It does not reset item failures (the docs say so).
@@ -1389,7 +1404,7 @@ class OneWay(unittest.TestCase):
         import re
         own = {'ABOUT', 'BY', 'CELLS', 'CERTS', 'CODE', 'FOREIGN', 'FOREIGN_LOG', 'KIND', 'PER_CELL', 'PIP', 'PROGRAM',
                'QUEUE', 'RECHECK', 'SEARCHER', 'SHARED', 'SURVIVORS', 'UPLOAD', 'VERIFIER', 'WORKDIR',
-               'ITEMS', 'LEASE_S'}      # fields of a job
+               'ITEMS', 'LEASE_S', 'ITEM_CONCURRENCY'}      # fields of a job
         made = {'DIR', 'RUN_ID', 'GIT_SHA', 'SEARCHER_LABEL', 'VERIFIER_LABEL', 'OVERLAY'}      # made on the node
         used = set()
         for folder in ('cluster/node', 'muse-resume/pipeline'):

@@ -48,7 +48,7 @@ FRESH_SEC = 900     # nodes report every 5 minutes
 # Settings of a job. Changing them halfway would mix two kinds of work in one run.
 FIXED = ('t_min', 't_max', 'proof', 'queue', 'caps_mode', 'sub_timeout', 'shared',
          'kind', 'by', 'searcher', 'verifier', 'survivors', 'per_cell', 'enum_q', 'cells',
-         'program', 'code', 'workdir', 'pip', 'items', 'lease_s', 'same_node_as', 'certs', 'recheck', 'watch', 'watch_log',
+         'program', 'code', 'workdir', 'pip', 'items', 'lease_s', 'item_concurrency', 'same_node_as', 'certs', 'recheck', 'watch', 'watch_log',
          'workers', 'settings')
 
 
@@ -118,6 +118,8 @@ def wanted(a):
         out['items'] = a.items
     if a.lease_min is not None:
         out['lease_s'] = a.lease_min * 60
+    if a.item_concurrency is not None:
+        out['item_concurrency'] = a.item_concurrency
     if a.pip:
         out['pip'] = sorted(set(a.pip))
     if a.proof:
@@ -531,6 +533,8 @@ def parser():
                    '(a folder for the item\'s output) are filled in. See docs/WORK_LIST_JOBS.md')
     p.add_argument('--lease-min', type=int, metavar='MIN',
                    help='a work-list job: minutes a node may hold an item without renewing it (10 to 60, default 15)')
+    p.add_argument('--item-concurrency', type=int, metavar='N',
+                   help='a work-list job: items one node runs at once (1 to 64, default 1; {workers} is divided per item)')
     p.add_argument('--code', help='a program job: the commit or branch the program comes from')
     p.add_argument('--workdir', help='a program job: the folder in the commit to run it from')
     p.add_argument('--pip', nargs='+', metavar='NAME==VERSION',

@@ -25,6 +25,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -118,7 +119,7 @@ class ListRunner:
     def __init__(self, work, out, run_dir, spawn, kill, stop, log=print, program=None,
                  sleep=None, clock=time.monotonic, rng=None, tick=1.0, fail_cap=FAIL_CAP,
                  idle_poll=IDLE_POLL_S, finish_retry_s=FINISH_RETRY_S, pause=OUTAGE_PAUSE_S,
-                 max_outage_s=MAX_OUTAGE_S, kick=None, save=None):
+                 max_outage_s=MAX_OUTAGE_S, kick=None, save=None, concurrency=1):
         self.wl, self.out, self.run_dir = work, out, run_dir
         self.spawn, self.kill, self.stop, self.log = spawn, kill, stop, log
         self.program = program or {}
@@ -130,6 +131,9 @@ class ListRunner:
         self.kick = kick or (lambda: None)           # the periodic copy of the output folder
         # save(item_out, 'item/attempt') -> True once that folder is in S3.  A result is recorded only after it.
         self.save = save
+        self.concurrency = max(1, int(concurrency))
+        self._lock = threading.Lock()
+        self._active = set()                         # item ids currently claimed/running on this node
         self.unsaved = 0                             # items in a row whose output could not be copied
         self.done_here = []                          # items this node finished
         self.failed_here = []
@@ -140,18 +144,27 @@ class ListRunner:
         self._item_times = []
         self._stage_counts = (0, 0, 0)               # (total, done, failed)
         self._stage_written_at = -1e9
+        self._stage_lock = threading.Lock()          # one stages.json write at a time (several slots)
 
     def _eta_sec(self, left, now_sec):
-        if not self._item_times or left <= 0:
+        with self._lock:
+            times = list(self._item_times)
+        if not times or left <= 0:
             return 0
-        mean = sum(self._item_times) / len(self._item_times)
+        mean = sum(times) / len(times)
         if now_sec >= mean:
             return 0
-        return round(left * mean - now_sec, 1)
+        # this node runs `concurrency` items at once, so its list shrinks that much faster
+        return round(left * mean / self.concurrency - now_sec, 1)
 
     def _write_stages(self, total, done, failed, now_item='', now_sec=0.0, result='running'):
         """Write stages.json for the dashboard and `job.py wait`. Best effort; never fails the run."""
         self._stage_counts = (total, done, failed)
+        if self.concurrency > 1:       # several items run here at once: say which, not just the last one started
+            with self._lock:
+                running = sorted(self._active)
+            if running:
+                now_item = ', '.join(running)[:120]
         elapsed = 0.0 if self._started_at is None else max(0.0, self.clock() - self._started_at)
         left = max(0, total - done - failed)
         data = {
@@ -170,12 +183,13 @@ class ListRunner:
         }
         path = os.path.join(self.run_dir, 'stages.json')
         try:
-            os.makedirs(self.run_dir, exist_ok=True)
-            tmp = path + '.tmp'
-            with open(tmp, 'w', encoding='utf-8') as f:
-                json.dump(data, f, indent=1)
-            os.replace(tmp, path)
-            self._stage_written_at = self.clock()
+            with self._stage_lock:
+                os.makedirs(self.run_dir, exist_ok=True)
+                tmp = path + '.tmp'
+                with open(tmp, 'w', encoding='utf-8') as f:
+                    json.dump(data, f, indent=1)
+                os.replace(tmp, path)
+                self._stage_written_at = self.clock()
         except OSError:
             pass
 
@@ -198,12 +212,18 @@ class ListRunner:
                 self.sleep(self.pause)
 
     # ---- the loop ----------------------------------------------------------------------
-    def run(self):
-        """'done', 'incomplete' (some items were skipped after {cap} failures), 'stopped', or
-        'failed' (self.fatal says why: a skewed clock, access denied, a table that stays silent)."""
-        self._started_at = self.clock()
+    def _halted(self):
+        with self._lock:
+            return bool(self.fatal) or bool(self.stop())
+
+    def _set_fatal(self, msg):
+        with self._lock:
+            if not self.fatal:
+                self.fatal = msg
+
+    def _run_slot(self):
+        """One worker slot: claim and run items until settled, stopped, or fatal."""
         try:
-            self._retry('clock', self.wl.require_clock)
             while True:
                 if self.fatal:
                     self._write_stages(*self._stage_counts, result='FAILED')
@@ -214,10 +234,13 @@ class ListRunner:
                 states = self._retry('status', self.wl.status)
                 total = len(states)
                 done_n = sum(1 for s in states.values() if s.state == 'done')
-                skipped = sorted(s.item_id for s in states.values()
-                                 if s.state != 'done' and self._capped(s))
-                if done_n + len(skipped) == total:
-                    self.skipped = skipped
+                with self._lock:
+                    skipped = sorted(s.item_id for s in states.values()
+                                     if s.state != 'done' and self._capped_unlocked(s))
+                    settled = done_n + len(skipped) == total
+                    if settled:
+                        self.skipped = skipped
+                if settled:
                     res = 'INCOMPLETE' if skipped else 'passed'
                     self._write_stages(total, done_n, len(skipped), result=res)
                     return 'incomplete' if skipped else 'done'
@@ -227,35 +250,94 @@ class ListRunner:
                     self.kick()
                     self.sleep(self.idle_poll)
                     continue
-                if self._work(lease) == 'stopped':
-                    self._write_stages(*self._stage_counts, result='stopped')
-                    return 'stopped'
+                try:
+                    if self._work(lease) == 'stopped':
+                        self._write_stages(*self._stage_counts, result='stopped')
+                        return 'stopped'
+                finally:
+                    with self._lock:
+                        self._active.discard(lease.item_id)
         except _Stopped:
             self._write_stages(*self._stage_counts, result='stopped')
             return 'stopped'
         except wl.ClockSkew as e:
-            self.fatal = f'the clock cannot be trusted: {clean(e)}'
+            self._set_fatal(f'the clock cannot be trusted: {clean(e)}')
         except S3Transient as e:
-            self.fatal = (f'the table refused this node ({_why(e)})' if not wl.retryable(e)
-                          else f'the table did not answer for {self.max_outage_s:.0f} s ({_why(e)})')
+            self._set_fatal(f'the table refused this node ({_why(e)})' if not wl.retryable(e)
+                            else f'the table did not answer for {self.max_outage_s:.0f} s ({_why(e)})')
         self._write_stages(*self._stage_counts, result='FAILED')
         return 'failed'
 
-    def _capped(self, s):
+    def run(self):
+        """'done', 'incomplete' (some items were skipped after {cap} failures), 'stopped', or
+        'failed' (self.fatal says why: a skewed clock, access denied, a table that stays silent)."""
+        self._started_at = self.clock()
+        try:
+            self._retry('clock', self.wl.require_clock)
+        except _Stopped:
+            self._write_stages(*self._stage_counts, result='stopped')
+            return 'stopped'
+        except wl.ClockSkew as e:
+            self._set_fatal(f'the clock cannot be trusted: {clean(e)}')
+            self._write_stages(*self._stage_counts, result='FAILED')
+            return 'failed'
+        except S3Transient as e:
+            self._set_fatal(f'the table refused this node ({_why(e)})' if not wl.retryable(e)
+                            else f'the table did not answer for {self.max_outage_s:.0f} s ({_why(e)})')
+            self._write_stages(*self._stage_counts, result='FAILED')
+            return 'failed'
+        if self.concurrency == 1:
+            return self._run_slot()
+        outcomes = [None] * self.concurrency
+
+        def worker(idx):
+            outcomes[idx] = self._run_slot()
+
+        threads = [threading.Thread(target=worker, args=(i,), daemon=True) for i in range(self.concurrency)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        if self.fatal or 'failed' in outcomes:
+            return 'failed'
+        if self.stop() or 'stopped' in outcomes:
+            return 'stopped'
+        if self.skipped or 'incomplete' in outcomes:
+            return 'incomplete'
+        return 'done'
+
+    def _capped_unlocked(self, s):
         return s.failures + self.uncounted.get(s.item_id, 0) >= self.cap
 
+    def _capped(self, s):
+        with self._lock:
+            return self._capped_unlocked(s)
+
     def _take(self, states):
-        cand = [i for i, s in states.items()
-                if s.state in ('open', 'expired') and not self._capped(s) and safe_id(i)]
-        self.rng.shuffle(cand)
+        with self._lock:
+            cand = [i for i, s in states.items()
+                    if s.state in ('open', 'expired') and not self._capped_unlocked(s)
+                    and safe_id(i) and i not in self._active]
+            self.rng.shuffle(cand)
         payloads = self.wl.items()
         for item_id in cand:
-            if self.stop():
+            if self._halted():
                 return None
-            lease, _why = self._retry('claim', lambda: self.wl.try_claim(item_id))
+            with self._lock:
+                if item_id in self._active:
+                    continue
+                self._active.add(item_id)
+            try:
+                lease, _why = self._retry('claim', lambda iid=item_id: self.wl.try_claim(iid))
+            except BaseException:
+                with self._lock:
+                    self._active.discard(item_id)
+                raise
             if lease is not None:
                 lease.payload = payloads.get(item_id)
                 return lease
+            with self._lock:
+                self._active.discard(item_id)
         return None
 
     # ---- one item ------------------------------------------------------------------------
@@ -273,7 +355,7 @@ class ListRunner:
             self.log(f'item {item_id}, attempt {attempt}: running')
             child = self.spawn(item_file, item_out, item_id, attempt)
         except OSError as e:                # a full disk, or a program that cannot be started: a fault of this node
-            self.fatal = f'cannot start item {item_id} ({clean(e)}); the lease is given back'
+            self._set_fatal(f'cannot start item {item_id} ({clean(e)}); the lease is given back')
             self.log(self.fatal)
             self._give_back(lease, failed=False)
             return None
@@ -285,6 +367,9 @@ class ListRunner:
                     break
                 if self.stop():
                     why = 'stop'
+                    break
+                if self.fatal:
+                    why = 'fatal'
                     break
                 why = self._confirm(lease)
                 if why is not None:
@@ -312,10 +397,12 @@ class ListRunner:
             why = self._save_output(lease, item_id, attempt, item_out)
             if why is not None:
                 return self._drop(lease, item_id, why)
-            self.unsaved = 0
+            with self._lock:
+                self.unsaved = 0
         self._finish(lease, result, complete, note)
         if complete:
-            self._item_times.append(max(0.0, self.clock() - item_started))
+            with self._lock:
+                self._item_times.append(max(0.0, self.clock() - item_started))
         self.kick()
         return None
 
@@ -329,17 +416,20 @@ class ListRunner:
             self._give_back(lease, failed=False)
             return None
         if why == 'skipped':
-            self.unsaved = 0                # the copy itself works
+            with self._lock:
+                self.unsaved = 0                # the copy itself works
             self.log(f'item {item_id}: some files of its output cannot be copied (a broken link, a pipe or an '
                      'unreadable file), so nothing is recorded; counted as a failure of the item')
             self._give_back(lease, failed=True)
             return None
         if why == 'unsaved':
-            self.unsaved += 1
+            with self._lock:
+                self.unsaved += 1
+                too_many = self.unsaved >= 3
             self.log(f'item {item_id}: its output could not be copied to S3, so nothing is recorded and the item '
                      'is run again')
-            if self.unsaved >= 3:
-                self.fatal = 'the output of 3 items in a row could not be copied to S3: this node cannot do the job'
+            if too_many:
+                self._set_fatal('the output of 3 items in a row could not be copied to S3: this node cannot do the job')
             self._give_back(lease, failed=False)
             return None
         # The item may already belong to another node: the program is stopped, nothing is
@@ -379,7 +469,7 @@ class ListRunner:
             return 'skewed'
         except S3Transient as e:
             if not wl.retryable(e):
-                self.fatal = f'the table refused this node ({_why(e)})'
+                self._set_fatal(f'the table refused this node ({_why(e)})')
                 return 'fatal'
             # unconfirmed: trusted() stops the program once two thirds of the lease have passed
             if not self.wl.trusted(lease):
@@ -412,11 +502,12 @@ class ListRunner:
             except (wl.ItemTooLarge, ValueError) as e:      # a result that cannot be stored will not fit next time
                 self.log(f'item {item_id}: the result cannot be stored ({clean(e)}); counted as a failure')
                 self._give_back(lease, failed=True)
-                self.failed_here.append(item_id)
+                with self._lock:
+                    self.failed_here.append(item_id)
                 return
             except S3Transient as e:
                 if not wl.retryable(e):
-                    self.fatal = f'the table refused this node ({_why(e)})'
+                    self._set_fatal(f'the table refused this node ({_why(e)})')
                     return
                 if self.stop():
                     self.log(f'item {item_id}: stopped while the result waited ({_why(e)}); '
@@ -427,7 +518,8 @@ class ListRunner:
                     self.log(f'item {item_id}: the result could not be recorded ({_why(e)}); '
                              'the lease runs out and the item is taken again')
                     if not complete:       # the table does not know this failure: this node counts it
-                        self.uncounted[item_id] = self.uncounted.get(item_id, 0) + 1
+                        with self._lock:
+                            self.uncounted[item_id] = self.uncounted.get(item_id, 0) + 1
                     return
                 # The lease must not run out while the result waits, and a result is recorded only
                 # while it is still ours.
@@ -439,13 +531,16 @@ class ListRunner:
                     return
                 self.sleep(self.pause)
         if complete:
-            self.done_here.append(item_id)
+            with self._lock:
+                self.done_here.append(item_id)
             self.log(f'item {item_id}: done ({out})')
         else:
-            self.failed_here.append(item_id)
+            with self._lock:
+                self.failed_here.append(item_id)
+                fails = self.failed_here.count(item_id)
             self.log(f'item {item_id}: failed ({note}); the item is given back')
             # back off: a failing item is claimable again at once, by this node too
-            self.sleep(min(60.0, 5.0 * self.failed_here.count(item_id)))
+            self.sleep(min(60.0, 5.0 * fails))
 
     def _give_back(self, lease, failed):
         try:
@@ -453,7 +548,8 @@ class ListRunner:
         except (S3Transient, wl.ClockSkew) as e:
             self.log(f'item {lease.item_id}: could not give the lease back ({_why(e)}); it runs out by itself')
             if failed:      # the table does not know this failure: this node counts it, so the cap still holds
-                self.uncounted[lease.item_id] = self.uncounted.get(lease.item_id, 0) + 1
+                with self._lock:
+                    self.uncounted[lease.item_id] = self.uncounted.get(lease.item_id, 0) + 1
 
 
 def kill_group(child, grace=2.0, sleep=time.sleep):

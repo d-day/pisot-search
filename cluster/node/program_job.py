@@ -54,6 +54,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -193,6 +194,7 @@ class Uploader:
         self.dest = f'{self.uri}/{node}' if node and self.uri else self.uri
         self.proc = None
         self.warned = False
+        self._lock = threading.Lock()
 
     def _too_many(self):
         n = sum(len(files) for _, _, files in os.walk(self.out))
@@ -209,17 +211,18 @@ class Uploader:
 
     def kick(self):
         """Start a copy unless one is still running."""
-        if not self.uri or (self.proc is not None and self.proc.poll() is None):
-            return
-        if self._too_many():
-            return
-        try:
-            with open(self.err_path, 'a') as err:
-                self.proc = subprocess.Popen(self._sync_cmd(), stdout=subprocess.DEVNULL, stderr=err,
-                                             stdin=subprocess.DEVNULL)
-        except OSError as e:
-            log(f'cannot run aws: {e}')
-            self.proc = None
+        with self._lock:
+            if not self.uri or (self.proc is not None and self.proc.poll() is None):
+                return
+            if self._too_many():
+                return
+            try:
+                with open(self.err_path, 'a') as err:
+                    self.proc = subprocess.Popen(self._sync_cmd(), stdout=subprocess.DEVNULL, stderr=err,
+                                                 stdin=subprocess.DEVNULL)
+            except OSError as e:
+                log(f'cannot run aws: {e}')
+                self.proc = None
 
     def put(self, path):
         """One file next to the output folder (the log, program.json). True if copied."""
@@ -232,8 +235,7 @@ class Uploader:
             log(f'could not copy {name}: {err}')
         return ok
 
-    def stop_sync(self):
-        """End the background copy, if one runs.  An older copy of a file must not land after a newer one."""
+    def _stop_sync_unlocked(self):
         if self.proc is not None and self.proc.poll() is None:
             self.proc.terminate()
             try:
@@ -243,6 +245,11 @@ class Uploader:
                 self.proc.wait()
         self.proc = None
 
+    def stop_sync(self):
+        """End the background copy, if one runs.  An older copy of a file must not land after a newer one."""
+        with self._lock:
+            self._stop_sync_unlocked()
+
     def put_dir(self, path, name, timeout=120):
         """One folder of the output (an item's) to its place under this node's folder in S3, at once.
         True if copied, False if not (try again), 'skipped' if aws copied what it could but left files out
@@ -251,9 +258,10 @@ class Uploader:
         is what an older background copy leaves behind."""
         if not self.uri:
             return True
-        self.stop_sync()
-        rc, err = aws_code(self.aws, 's3', 'cp', '--recursive', path, f'{self.dest}/{name}', '--only-show-errors',
-                           '--no-progress', timeout=timeout)
+        with self._lock:
+            self._stop_sync_unlocked()
+            rc, err = aws_code(self.aws, 's3', 'cp', '--recursive', path, f'{self.dest}/{name}', '--only-show-errors',
+                               '--no-progress', timeout=timeout)
         if rc == 0:
             return True
         log(f'could not copy {name}: {err}')
@@ -326,6 +334,8 @@ class Run:
         self.a, self.env = a, env
         self.stop = None
         self.child = None
+        self.children = set()
+        self._children_lock = threading.Lock()
 
     def on_signal(self, signum, frame=None):
         if self.stop is None:
@@ -333,13 +343,19 @@ class Run:
             log(f'asked to stop ({signal.Signals(signum).name})')
 
     def list_settings(self):
-        """(items file, lease seconds) of a work-list job, ('', 0) for an ordinary program job."""
+        """(items file, lease seconds, item concurrency) of a work-list job, ('', 0, 1) otherwise."""
         items = self.env.get('PISOT_TEST_ITEMS', '')
         try:
             lease = int(self.env.get('PISOT_TEST_LEASE_S') or 900)
         except ValueError:
             raise Refused('PISOT_TEST_LEASE_S is not a number')
-        return items, lease
+        try:
+            conc = int(self.env.get('PISOT_TEST_ITEM_CONCURRENCY') or 1)
+        except ValueError:
+            raise Refused('PISOT_TEST_ITEM_CONCURRENCY is not a number')
+        if not 1 <= conc <= 64:
+            raise Refused(f'PISOT_TEST_ITEM_CONCURRENCY must be 1 to 64, not {conc}')
+        return items, lease, conc
 
     def settings(self):
         e = self.env
@@ -369,7 +385,7 @@ class Run:
             info = {}
         try:
             program, ref, workdir, pip, upload = self.settings()
-            items_rel, lease_s = self.list_settings()
+            items_rel, lease_s, concurrency = self.list_settings()
             me = self.env.get('PISOT_NODE_NAME', '')
             up = Uploader(a.aws, out, upload, os.path.join(run_dir, 'upload.err'),
                           node=re.sub(r'[^A-Za-z0-9._-]', '-', me or 'node') if items_rel else '')
@@ -411,10 +427,11 @@ class Run:
             return 75
 
         resume = any(files for _, _, files in os.walk(out))
-        values = {'PISOT_OUT': out, 'PISOT_WORKERS': str(a.workers), 'PISOT_CODE': code,
+        item_workers = max(1, int(a.workers) // concurrency) if items_rel else a.workers
+        values = {'PISOT_OUT': out, 'PISOT_WORKERS': str(item_workers), 'PISOT_CODE': code,
                   'PISOT_PYLIB': pylib if pip else '', 'PISOT_RESUME': '1' if resume else '0',
                   'PISOT_JOB_ID': self.env.get('PISOT_JOB_ID', '')}
-        subst = {'{out}': out, '{workers}': str(a.workers), '{pylib}': pylib, '{code}': code}
+        subst = {'{out}': out, '{workers}': str(item_workers), '{pylib}': pylib, '{code}': code}
 
         def fill(arg):
             for k, v in subst.items():
@@ -433,7 +450,7 @@ class Run:
         logf = os.path.join(run_dir, 'program.log')
         if items_rel:
             return self.run_list(up, info, info_path, logf, run_dir, out, cwd, code, items_rel, lease_s,
-                                 argv, values, subst, sha)
+                                 argv, values, subst, sha, concurrency=concurrency)
         log(f'running {" ".join(program)} from {ref} ({sha[:12]})'
             + (f' in {workdir}' if workdir else '') + (', resuming' if resume else ''))
         with open(logf, 'a') as lf:
@@ -485,7 +502,7 @@ class Run:
         return 1
 
     def run_list(self, up, info, info_path, logf, run_dir, out, cwd, code, items_rel, lease_s,
-                 argv, values, subst, sha):
+                 argv, values, subst, sha, concurrency=1):
         """A work-list job: write the list (the same every time, so every node may), then claim
         and run items until the list is settled, or until asked to stop.  Same exit statuses as
         a single program: 0 every item has a result, 78 some were skipped after repeated failures,
@@ -517,12 +534,16 @@ class Run:
             log(f'could not set up the list: {WLR.clean(repr(e))}'[:300])
             return 1
         last_sync = [time.monotonic()]
+        kick_lock = threading.Lock()
+        log_lock = threading.Lock()
+        per_item_workers = max(1, int(self.a.workers) // concurrency)
 
         def kick():
-            if time.monotonic() - last_sync[0] >= self.a.sync_sec:
-                up.kick()
-                up.put(logf)
-                last_sync[0] = time.monotonic()
+            with kick_lock:
+                if time.monotonic() - last_sync[0] >= self.a.sync_sec:
+                    up.kick()
+                    up.put(logf)
+                    last_sync[0] = time.monotonic()
 
         def spawn(item_file, item_out, item_id, attempt):
             sub = dict(subst, **{'{item}': item_file, '{item_out}': item_out})
@@ -533,30 +554,38 @@ class Run:
                 return arg
             args = argv[:2] + [fill(x) for x in argv[2:]]
             env = dict(values, PISOT_ITEM_ID=item_id, PISOT_ITEM_ATTEMPT=str(attempt), PISOT_ITEM_OUT=item_out)
-            with open(logf, 'a') as lf:
+            with log_lock, open(logf, 'a') as lf:
                 lf.write(f'--- item {item_id} attempt {attempt} at {time.strftime("%Y-%m-%d %H:%M:%S")} UTC\n')
                 lf.flush()
                 child = subprocess.Popen(args, cwd=cwd, env=program_env(self.env, env), stdout=lf,
                                          stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                          start_new_session=True)
-            self.child = child
+            with self._children_lock:
+                self.children.add(child)
             return child
 
         def kill(child):
-            self.child = child
-            self.halt()
-            self.clear_group()
+            try:
+                self.halt(child)
+                self.clear_group(child)
+            finally:
+                with self._children_lock:
+                    self.children.discard(child)
 
         runner = WLR.ListRunner(work, out, run_dir, spawn, kill, lambda: self.stop is not None, log=log,
                                 program={'sha': sha, 'program': info.get('program')}, kick=kick,
-                                save=up.put_dir)
-        log(f'work list {job_id}: {len(items)} items, one at a time, lease {lease_s} s')
+                                save=up.put_dir, concurrency=concurrency)
+        how = ('one at a time' if concurrency == 1
+               else f'{concurrency} at a time ({per_item_workers} workers/item)')
+        log(f'work list {job_id}: {len(items)} items, {how}, lease {lease_s} s')
         try:
             status = runner.run()
         finally:
             self.clear_group()
         summary = {'list': job_id, 'status': status, 'items': len(items), 'done_here': runner.done_here,
                    'failed_here': runner.failed_here, 'skipped': runner.skipped, 'fatal': runner.fatal}
+        if concurrency > 1:
+            summary['item_concurrency'] = concurrency
         try:
             counts = work.counts()
             summary['counts'] = counts
@@ -595,41 +624,50 @@ class Run:
                 log(f'{what}: the table did not answer ({show(e)}); asking again')
                 time.sleep(5)
 
-    def halt(self):
+    def halt(self, child=None):
         """Tell the program to stop, wait for it, then make sure it is gone."""
+        target = self.child if child is None else child
+        if target is None:
+            return 0
         patient = self.stop == signal.SIGUSR1
         wait = float(self.env.get('PISOT_PATIENT_DRAIN_SECONDS' if patient else 'PISOT_DRAIN_SECONDS')
                      or (180 if patient else 30))
         try:
-            os.killpg(self.child.pid, signal.SIGTERM)
+            os.killpg(target.pid, signal.SIGTERM)
         except OSError:
             pass
         try:
-            return self.child.wait(timeout=wait)
+            return target.wait(timeout=wait)
         except subprocess.TimeoutExpired:
             log(f'the program did not stop within {wait:.0f} s; killing it')
             try:
-                os.killpg(self.child.pid, signal.SIGKILL)
+                os.killpg(target.pid, signal.SIGKILL)
             except OSError:
                 pass
-            return self.child.wait()
+            return target.wait()
 
-    def clear_group(self):
+    def clear_group(self, child=None):
         """End anything left in the program's process group (children of a program that
         exited, or the program itself if this script failed), then reap the program."""
-        if self.child is None:
-            return
-        for sig, pause in ((signal.SIGTERM, 2.0), (signal.SIGKILL, 0)):
-            try:
-                os.killpg(self.child.pid, sig)
-            except OSError:
-                break                   # the group is empty
-            time.sleep(pause)
-        if self.child.poll() is None:
-            try:
-                self.child.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                pass
+        if child is not None:
+            targets = [child]
+        else:
+            with self._children_lock:
+                targets = list(self.children)
+            if self.child is not None and self.child not in targets:
+                targets.append(self.child)
+        for target in targets:
+            for sig, pause in ((signal.SIGTERM, 2.0), (signal.SIGKILL, 0)):
+                try:
+                    os.killpg(target.pid, sig)
+                except OSError:
+                    break                   # the group is empty
+                time.sleep(pause)
+            if target.poll() is None:
+                try:
+                    target.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    pass
 
     def write_winning_results(self, work, item_ids, path):
         """Export one canonical winning result per item from the table into S3 output, so
