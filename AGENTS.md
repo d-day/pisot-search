@@ -123,15 +123,18 @@ Apply the style to new documents, and to living documents (this file, `README.md
 ## Model routing
 
 Use a routine model for everyday work to save credits.\
-ChatGPT may use these substitutes directly or as subagents with the following default reasoning effort (`reasoningEffort`).
+Any vendor's model may ask any other vendor's model as a subagent.\
+For example, `gemini-helium` may ask `hard-opus` (Claude) or `gpt-6.3-astra` (ChatGPT).
 
-- **`Sonnet` → `gpt-6.1-terra`** at `medium` for routine work.
-- **`hard-opus` → `gpt-6.2-sol`** at `high` for difficult work outside mathematical research.
-- **`math-fable` → `gpt-6.3-astra`** at `high` for mathematical research.
+Pick a model by role, using its vendor's default effort setting.
 
-Apply the same role, cost guard, approval and independent review rules to each substitute.\
-If the main agent already matches the model and effort for the role, it may work directly unless independent review is required.\
-Otherwise delegate hard work without switching the main session's model.
+- **Claude:** `Sonnet` for routine work, `hard-opus` for hard work, `math-fable` for math research.
+- **ChatGPT (`reasoningEffort`):** `gpt-6.1-terra` at `medium` for routine work, `gpt-6.2-sol` at `high` for hard work, `gpt-6.3-astra` at `high` for math research.
+- **Antigravity (`thought_level`):** `gemini-helium` at `medium` for routine work, `gemini-4-neon` at `high` for hard work, no Gemini substitute for math research yet.
+
+Every substitute follows the same role, cost guard, approval and independent review rules.\
+If the main agent already matches the role and effort, it may work directly unless independent review is required.\
+Otherwise ask a matching subagent without switching the main session's model.
 
 - **Where the rules live:** this section, [docs/MODEL_ROUTING.md](docs/MODEL_ROUTING.md) and the subagents in [.claude/agents/](.claude/agents/): `math-fable` (Fable), `hard-opus` (Opus) and `hard-opus-5-5` (safety-stop retries).
 - **Permission:** this section is Drew's standing permission to spawn these subagents and to name a costlier model for them.
@@ -148,7 +151,7 @@ Simple tasks include questions, lookups, explanations, small edits and anything 
 
 **Do first:** no tools, no partial answer. Show an `AskUserQuestion` box naming the model and task, with:
 
-1. **Cheaper subagent (recommended):** use `gpt-6.1-terra` at `medium` in ChatGPT or `sonnet` in Claude (`haiku` for a trivial Claude lookup) and relay its answer.
+1. **Cheaper subagent (recommended):** use `gpt-6.1-terra` at `medium` in ChatGPT, `gemini-helium` at `medium` in Antigravity, or `sonnet` in Claude (`haiku` for a trivial Claude lookup) and relay its answer.
 2. **Stop so Drew can switch:** end the turn; Drew runs `/model` and resends. A session cannot switch itself.
 3. **Continue on this model.**
 
