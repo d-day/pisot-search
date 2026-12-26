@@ -15,7 +15,7 @@ BASE ?=
 SCRIPT_TESTS = certify_rows dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_eta dashboard_fable dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_providers dashboard_sim dashboard_spark dashboard_spent dashboard_tour dashboard_unmanaged quickfix recertify \
                shadow_egress shadow_ledger split_deep watch_speed
 
-.PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-fleet test-cluster test-cluster-jobs test-cluster-rest test-scripts test-shell test-math test-rust test-rust-certcheck test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
+.PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-analysis-4 test-fleet test-fleet-1 test-fleet-2 test-cluster test-cluster-jobs test-cluster-rest test-scripts test-shell test-math test-rust test-rust-certcheck test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
 # With TEST_JOBS > 1 (the default), run analysis, fleet and cluster together in one pool
 # so all local cores stay busy without waiting at suite boundaries.
 test:
@@ -41,20 +41,30 @@ test-analysis:
 	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS)
 
 test-analysis-1:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 1/3
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 1/4
 
 test-analysis-2:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 2/3
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 2/4
 
 test-analysis-3:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 3/3
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 3/4
 
-FLEET_SHARDS = \
-	"$(PYTHON) analysis/test_test_runs.py --shard 1/5" \
-	"$(PYTHON) analysis/test_test_runs.py --shard 2/5" \
-	"$(PYTHON) analysis/test_test_runs.py --shard 3/5" \
-	"$(PYTHON) analysis/test_test_runs.py --shard 4/5" \
-	"$(PYTHON) analysis/test_test_runs.py --shard 5/5"
+test-analysis-4:
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 4/4
+
+FLEET_SHARDS_1 = \
+	"$(PYTHON) analysis/test_test_runs.py --shard 1/8" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 2/8" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 3/8" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 4/8"
+
+FLEET_SHARDS_2 = \
+	"$(PYTHON) analysis/test_test_runs.py --shard 5/8" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 6/8" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 7/8" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 8/8"
+
+FLEET_SHARDS = $(FLEET_SHARDS_1) $(FLEET_SHARDS_2)
 
 # Real workers on a throwaway queue.
 test-fleet:
@@ -63,6 +73,12 @@ test-fleet:
 	else \
 	  printf '%s\n' $(FLEET_SHARDS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin; \
 	fi
+
+test-fleet-1:
+	printf '%s\n' $(FLEET_SHARDS_1) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin
+
+test-fleet-2:
+	printf '%s\n' $(FLEET_SHARDS_2) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin
 
 # Slowest cluster suites first so parallel workers stay balanced.
 CLUSTER_REST_TESTS = \
@@ -106,7 +122,7 @@ test-cluster-jobs:
 	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.node.test_jobs:$$job_shards
 
 test-cluster-rest:
-	@audit_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && audit_shards=3; \
+	@audit_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && audit_shards=4; \
 	printf '%s\n' $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:$$audit_shards --stdin
 
 test-cluster:

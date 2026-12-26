@@ -18,17 +18,21 @@ jobs:
       matrix:
         include:
           - suite: analysis-1
-            jobs: 3
+            jobs: 4
           - suite: analysis-2
-            jobs: 3
+            jobs: 4
           - suite: analysis-3
-            jobs: 3
-          - suite: fleet
+            jobs: 4
+          - suite: analysis-4
+            jobs: 4
+          - suite: fleet-1
+            jobs: 4
+          - suite: fleet-2
             jobs: 4
           - suite: cluster-jobs
             jobs: 4
           - suite: cluster-rest
-            jobs: 4
+            jobs: 6
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -57,6 +61,7 @@ jobs:
       # The version rust/build.sh pins for the nodes.
       RUSTUP_TOOLCHAIN: "1.100.1"
       RUST_TARGET: ${{ github.workspace }}/.rust-target
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
