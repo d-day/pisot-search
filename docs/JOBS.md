@@ -286,9 +286,16 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
   running in its process group is ended too, so a retry never runs beside an old copy.\
   The one
   exception is the job's own runner being killed outright (out of memory, `kill -9`).
-* **Failures:** a program that exits with anything but 0 is tried again, and left alone after 3
+* **Failures:** a program that exits with anything but 0, 3 or 4 is tried again, and left alone after 3
   failures in a row, as for any job.\
   A program missing from the commit is refused at once.
+* **Exit 3 and 4:** these mean the program ran to its end without a pass: 3 a check failed, 4 the result
+  is incomplete (the exit statuses of `rust/certsearch` and the claims check).\
+  Trying again would change nothing, so the job is run once, its output is uploaded, and it is left alone
+  at once.\
+  It is not marked done, and `list` shows `GIVEN UP`.\
+  `start <id> --retry` runs it again, and it resumes from the output it kept.\
+  A program that uses 3 or 4 for something a retry could fix should use another status.
 * **Trust, not a wall:** cloud keys and notice tokens are left out of the program's environment,
   but the program runs as the node's own user.\
   It can read that user's files, including the
@@ -375,6 +382,7 @@ This is the loop each machine follows while it is on.
 | every cell is done | marks the job done |
 | other nodes hold the remaining cells | does other jobs; comes back when a cell is finished or freed |
 | a copy of the run was started by hand on this machine (exit 77) | starts nothing for it; not a crash; offers the job again after a minute |
+| a program job's program exited 3 or 4 (not a pass) | leaves it alone at once, not done; `list` shows `GIVEN UP`; `start <id> --retry` runs it again |
 | it crashed 3 times in a row | leaves it alone; `list` shows `GIVEN UP`; `start <id> --retry` clears that |
 | its settings are refused | leaves it alone |
 | its own budget is spent on this node | leaves it alone; `start <id> --retry` renews the budget |

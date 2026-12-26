@@ -664,6 +664,29 @@ class Nodes(unittest.TestCase):
             time.sleep(0.2)
         self.assertIn('3 crashes', self.store.nodes()['n1']['given_up']['fails'])
 
+    def test_a_program_that_ends_incomplete_or_failed_is_run_once_and_left_alone(self):
+        # Exit 4 (the result is incomplete) and 3 (a check failed) are not crashes: trying again
+        # changes nothing, so the job is given up after the first run, with its output uploaded.
+        sha = self.commit_program()
+        self.node(PISOT_PROGRAM_SYNC_SEC='0.2')
+        for jid, rc in (('incomplete', '4'), ('checkfailed', '3')):
+            self.write('prog_end', rc)
+            self.assertEqual(self.program_job(jid, sha).returncode, 0)
+            self.until(f'prog exit-{rc}', 1, timeout=60)
+            end = time.time() + 30
+            while time.time() < end and jid not in (self.store.nodes().get('n1', {}).get('given_up') or {}):
+                time.sleep(0.2)
+            self.assertIn('without a pass', self.store.nodes()['n1']['given_up'][jid])
+            self.assertNotIn('crashes', self.store.nodes()['n1']['given_up'][jid])
+            self.state(jid, 'on')                                  # not done
+            top = os.path.join(self.t, 's3', 'bucket', 'queue', 'test-runs', jid)
+            with open(os.path.join(top, 'program.json')) as f:
+                info = json.load(f)
+            self.assertEqual((info['starts'], info['last_rc']), (1, int(rc)))
+        time.sleep(3)                                              # a restart would show by now
+        self.assertEqual(self.events().count('prog exit-4'), 1)
+        self.assertEqual(self.events().count('prog exit-3'), 1)
+
     def pid_gone(self, name, timeout=10):
         with open(os.path.join(self.t, name)) as f:
             pid = int(f.read())
@@ -1089,6 +1112,14 @@ class Rules(unittest.TestCase):
             self.now[0] += 100
             state[0] = change or state[0]
             self.assertEqual(x.best() is not None, taken, change)
+
+    def test_a_program_that_ended_without_a_pass_is_given_up_at_once_and_is_no_crash(self):
+        x = self.loop(job('a'))
+        x.job, x.asked = x.best(), False
+        self.assertIsNone(x.ended(job_loop.EXIT_UNFINISHED))
+        self.assertEqual(x.crashes, {})
+        self.assertIn('without a pass', x.given_up['a']['why'])
+        self.assertIsNone(x.best())
 
     def test_a_copy_started_by_hand_is_not_a_crash_and_is_tried_again_later(self):
         x = self.loop(job('a'))

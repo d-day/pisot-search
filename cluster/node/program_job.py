@@ -29,6 +29,9 @@ Exit status, read by run.sh and the job loop:
   0   the program finished (exit 0); the output is uploaded
   75  stopped on request: the program was told to stop, then the output was uploaded
   2   the job cannot run as given (no such program in the commit)
+  78  the program ran to its end but did not pass: it exited 3 (a check failed) or 4 (the
+      result is incomplete). The output is uploaded. Trying again would change nothing, so
+      the job loop leaves the job alone at once; `job.py start <id> --retry` runs it again.
   1   anything else: the program failed, or the code or packages could not be fetched.
       The job loop tries again and leaves the job alone after 3 failures in a row.
 """
@@ -51,6 +54,10 @@ PIP_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,60}==[A-Za-z0-9][A-Za-z0-9.+!_
 # Never handed to the program: it gets the code and its folders, not the node's accounts.
 SECRET_PREFIXES = ('AWS_', 'GOOGLE_', 'CLOUDSDK_', 'OCI_')
 SECRET_NAMES = ('PISOT_PULSE_TOKEN', 'PISOT_NTFY_TOPIC', 'PISOT_RELAY_TOKEN')
+EXIT_UNFINISHED = 78   # the program ran to its end but did not pass; the job loop does not retry it
+# Exit statuses of a program that ran to its end without a pass, as the checkers of this
+# repository use them (rust/certsearch/suite.py, claims.py). Running it again changes nothing.
+UNFINISHED_RC = {3: 'a check failed', 4: 'the result is incomplete'}
 MAX_UPLOAD_FILES = 100000
 
 
@@ -394,6 +401,10 @@ class Run:
         if rc == 0:
             log('the program finished')
             return 0
+        if rc in UNFINISHED_RC:
+            log(f'the program ended with status {rc} ({UNFINISHED_RC[rc]}); the output is kept and uploaded, '
+                f'and the job is not tried again by itself')
+            return EXIT_UNFINISHED
         log(f'the program failed with status {rc}; the end of {logf}:')
         try:
             with open(logf, errors='replace') as f:

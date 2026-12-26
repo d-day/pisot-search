@@ -599,7 +599,7 @@ This says how the end of a run reads, so that an unfinished run never looks like
 | INCOMPLETE | a cell (or the check) has no row, for example after the time limit | 4 | `INCOMPLETE` |
 | FAILED | a step failed | 3 | `FAILED` |
 
-The job loop retries a non-zero exit status a few times and then gives the job up, so neither 3 nor 4 marks the job done.\
+In a program job, 3 and 4 are not retried: the job is left alone at once and is not marked done (any other non-zero status is retried a few times first).\
 `summary.json` and `stages.json` also say whether the exact re-check ran: `recheck` is `not asked`, `not run (cells left)`, `passed` or `FAILED`.
 
 **Dashboard.**
