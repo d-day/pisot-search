@@ -626,6 +626,7 @@ These explain how the project is run and checked.
 
 | Document | |
 |:--|:--|
+| [`RESEARCH_QUICKSTART.md`](docs/RESEARCH_QUICKSTART.md) | Researcher quickstart: codebase map and job recipes |
 | [`CUTS_AND_EXCLUSIONS.md`](docs/CUTS_AND_EXCLUSIONS.md) | Cuts and exclusions that work |
 | [`EXCLUSION_LIBRARY.md`](docs/EXCLUSION_LIBRARY.md) | Every exclusion, with an interactive map |
 | [`FABLE_REVIEW.md`](docs/FABLE_REVIEW.md) | Claims awaiting review |
