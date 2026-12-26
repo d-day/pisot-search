@@ -1,7 +1,14 @@
 # Model routing
 
 Use a routine model for everyday work to save credits.\
-ChatGPT may use the following models in the main session or as subagents.
+ChatGPT may use these models in the main session or as subagents.\
+The effort column gives the default reasoning setting (`reasoningEffort`) when selecting an agent.
+
+| Role | Model | Effort |
+|---|---|---|
+| `Sonnet` | `gpt-6.2-sol` | `medium` |
+| `hard-opus` | `gpt-6.3-astra` | `high` |
+| `math-fable` | `gpt-6.3-astra` | `high` |
 
 - **`gpt-6.2-sol` can replace `Sonnet`** for routine implementation, tests, documentation, operations checks and pull request preparation.
 - **`gpt-6.3-astra` can replace `hard-opus`** for difficult debugging, design, code review and planning irreversible or fleet changes outside mathematical research.

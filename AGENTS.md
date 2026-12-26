@@ -123,11 +123,11 @@ Apply the style to new documents, and to living documents (this file, `README.md
 ## Model routing
 
 Use a routine model for everyday work to save credits.\
-ChatGPT may use these substitutes directly or as subagents.
+ChatGPT may use these substitutes directly or as subagents with the following default reasoning effort (`reasoningEffort`).
 
-- **`Sonnet` → `gpt-6.2-sol`** for routine work.
-- **`hard-opus` → `gpt-6.3-astra`** for difficult work outside mathematical research.
-- **`math-fable` → `ASTRA`** for mathematical research.
+- **`Sonnet` → `gpt-6.2-sol`** at `medium` for routine work.
+- **`hard-opus` → `gpt-6.3-astra`** at `high` for difficult work outside mathematical research.
+- **`math-fable` → `gpt-6.3-astra`** at `high` for mathematical research.
 
 Apply the same role, cost guard, approval and independent review rules to each substitute.\
 If the main agent already qualifies, it may handle the assignment directly unless independent review is required.\
