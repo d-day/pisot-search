@@ -2148,5 +2148,13 @@ class ProgramPreflight(unittest.TestCase):
                                        'items': 'big.jsonl'}, repo=td)
 
 
+class DefaultPollIntervalTest(unittest.TestCase):
+    def test_default_jobs_poll_interval_is_5_seconds(self):
+        import job_loop as L
+        self.assertEqual(L.DEFAULT_POLL_SEC, 5.0)
+        loop = L.Loop(None, 'node', {}, '/tmp/data', '/tmp/src')
+        self.assertEqual(loop.poll, 5.0)
+
+
 if __name__ == '__main__':
     unittest.main()

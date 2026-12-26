@@ -134,8 +134,11 @@ def run_progress(folder):
     return [len(done & cells), len(cells)] if cells else None
 
 
+DEFAULT_POLL_SEC = 5.0
+
+
 class Loop:
-    def __init__(self, store, node, env, data, src, poll=30.0, tick=1.0, crash_wait=30.0,
+    def __init__(self, store, node, env, data, src, poll=DEFAULT_POLL_SEC, tick=1.0, crash_wait=30.0,
                  update_sec=600.0, copy_stop_sec=COPY_STOP_SEC, clock=time.monotonic):
         self.store, self.node, self.env, self.data, self.src = store, node, env, data, src
         self.poll, self.tick, self.crash_wait = poll, min(tick, poll), crash_wait
@@ -854,7 +857,7 @@ def main():
         log(f'cannot use the job list: {e}')
         return 2
     log(f'{node} takes jobs from the shared list')
-    loop = Loop(store, node, env, data, src, poll=float(env.get('PISOT_JOBS_POLL_SEC') or 30),
+    loop = Loop(store, node, env, data, src, poll=float(env.get('PISOT_JOBS_POLL_SEC') or DEFAULT_POLL_SEC),
                 crash_wait=float(env.get('PISOT_JOBS_CRASH_WAIT_SEC') or 30),
                 update_sec=float(env.get('PISOT_JOBS_UPDATE_SEC') or 600),
                 copy_stop_sec=float(env.get('PISOT_JOBS_COPY_STOP_SEC') or COPY_STOP_SEC))
