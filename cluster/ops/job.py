@@ -54,7 +54,7 @@ FRESH_SEC = 900     # nodes report every 5 minutes
 # Settings of a job. Changing them halfway would mix two kinds of work in one run.
 FIXED = ('t_min', 't_max', 'proof', 'queue', 'caps_mode', 'sub_timeout', 'shared',
          'kind', 'by', 'searcher', 'verifier', 'survivors', 'per_cell', 'enum_q', 'cells',
-         'program', 'code', 'workdir', 'pip', 'items', 'lease_s', 'same_node_as', 'certs', 'recheck', 'watch', 'watch_log',
+         'program', 'code', 'workdir', 'pip', 'items', 'lease_s', 'item_concurrency', 'same_node_as', 'certs', 'recheck', 'watch', 'watch_log',
          'workers', 'settings')
 
 
@@ -124,6 +124,8 @@ def wanted(a):
         out['items'] = a.items
     if a.lease_min is not None:
         out['lease_s'] = a.lease_min * 60
+    if a.item_concurrency is not None:
+        out['item_concurrency'] = a.item_concurrency
     if a.pip:
         out['pip'] = sorted(set(a.pip))
     if a.proof:
@@ -197,6 +199,39 @@ def preflight_program(want, repo=REPO, say=print):
                 )
 
 
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def commit_has(repo, code, path):
+    """True or False: the commit has this file.  None: this clone does not have the commit, so it cannot be told."""
+    def git(*args):
+        return subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, check=False, timeout=30)
+    try:
+        if git('cat-file', '-e', f'{code}^{{commit}}').returncode:
+            return None
+        return git('cat-file', '-e', f'{code}:{path}').returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def check_files_in_commit(job, repo=None):
+    """A program job names its program and its items file from --workdir.  A name that is wrong would only
+    show on the node as "settings refused", so look in the commit now, when this clone has it."""
+    if not job.get('program') or not job.get('code'):
+        return
+    names = [('the program', job['program'][0])] + ([('the items file', job['items'])] if job.get('items') else [])
+    for what, rel in names:
+        path = '/'.join(p for p in (job.get('workdir', ''), rel) if p)
+        found = commit_has(repo or REPO_ROOT, job['code'], path)
+        if found is None:
+            print(f'note: commit {job["code"][:12]} is not in this clone, so {what} was not looked for in it '
+                  '(git fetch first to check)')
+            return
+        if not found:
+            sys.exit(f'error: commit {job["code"][:12]} has no {path} ({what}; it is named from --workdir '
+                     f'{job.get("workdir") or "(the top)"}). Nothing was added.')
+
+
 def start(store, a, now):
     want = wanted(a)
     dry = a.dry_run and not a.wake      # nothing is written; with --wake the job is, and only the start is dry
@@ -226,6 +261,7 @@ def start(store, a, now):
             elif any(k in want for k in J.ON_ONE_MACHINE):
                 sys.exit(f'error: {ref_id} has not run on any node yet, so its files are not on a machine yet')
         job = J.check(dict(want, id=a.id, created_ts=now, started_ts=now, about={}))
+        check_files_in_commit(job)
         if not job['proof']:
             others = [(k, j['about']) for k, j in store.jobs()[0].items() if j['about']]
             job['about'] = run_about.check(want.get('about', {}), others + run_about.noted(a.id))
@@ -559,6 +595,8 @@ def parser():
                    '(a folder for the item\'s output) are filled in. See docs/WORK_LIST_JOBS.md')
     p.add_argument('--lease-min', type=int, metavar='MIN',
                    help='a work-list job: minutes a node may hold an item without renewing it (10 to 60, default 15)')
+    p.add_argument('--item-concurrency', type=int, metavar='N',
+                   help='a work-list job: items one node runs at once (1 to 64, default 1; {workers} is divided per item)')
     p.add_argument('--code', help='a program job: the commit or branch the program comes from')
     p.add_argument('--workdir', help='a program job: the folder in the commit to run it from')
     p.add_argument('--pip', nargs='+', metavar='NAME==VERSION',

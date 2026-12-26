@@ -141,6 +141,11 @@ class Bootstrap(unittest.TestCase):
         for f in (SCRIPT, BOOTSTRAP):
             self.assertEqual(subprocess.run(["bash", "-n", f]).returncode, 0, f)
 
+    def test_bootstrap_installs_rust_gmp_build_tools(self):
+        t = self.text()
+        for pkg in ("gcc", "m4", "make", "curl"):
+            self.assertRegex(t, rf"apt-get install[^\n]*\b{pkg}\b")
+
 
 if __name__ == "__main__":
     unittest.main()

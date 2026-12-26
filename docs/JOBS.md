@@ -50,7 +50,7 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
   A cell the queue already marks done is not searched again: naming it does not
   reopen it.
 * **`--disk-gb 400`** says roughly how much disk the job adds on a node (see "Disk size").\
-  It is advice only; nothing is refused.
+  Nodes and `--wake` skip machines without enough free space (estimate plus 20% room).
 * **`--node aws-east1`** limits a job to that node.\
   Repeat it for more nodes.
 * **`--searcher`, `--verifier` and `--enum-q`** swap code or searcher switches, in test jobs only
@@ -147,6 +147,8 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_FOREIGN_WAIT` | `--watch-unit` | seconds to wait for it to start |
 | `PISOT_TEST_LEASE_TTL` | searches | seconds a claim lasts without a sign of life |
 | `PISOT_TEST_AWS_LIB` | searches | `1`: queue calls use the pinned library; `0`: the `aws` command |
+| `PISOT_TEST_WINDOW` | searches | worker round-robin window size, 1 to 128 |
+| `PISOT_TEST_STARTUP_BENCH` | searches | `1`: run the startup benchmark; `0`: skip it |
 | `PISOT_TEST_PIECE_MIRROR` | searches | `dynamo`: copy each piece outcome to DynamoDB; `0`: off |
 | `PISOT_TEST_PIECE_MIRROR_DRAIN_SEC` | searches | seconds the end waits for the mirror's writer, 1 to 7200 |
 | `PISOT_TEST_PIECE_MIRROR_WRITERS` | searches | writer threads for the mirror, 1 to 16 |
@@ -263,6 +265,10 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
   moves later does not change the job, even when another node takes it over.\
   Never force-push a
   `runs/` branch: a job whose commit can no longer be fetched fails and is given up.
+* **A refused job says why** in `job.py list`, under the node: "its settings were refused: commit ... has no ...".\
+  The reason is the program's last `refused:` line in the node's `worker.log`, with private values removed.
+* **`job.py start` checks the files** the job names, the program and (for a work list) the items file, against the commit, when this clone has the commit.\
+  It says so when it does not have it (`git fetch` first).
 * **`--program`** is the program, a `.py` or `.sh` path from `--workdir`, then its arguments, in
   one quoted string.\
   On the node `{out}` becomes the output folder, `{workers}` the number of

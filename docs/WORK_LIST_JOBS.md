@@ -30,7 +30,8 @@ python3 cluster/ops/job.py start sweep-1 --code <commit id> --workdir rust/certs
     --what ... --learn ... --series ...
 ```
 
-* **`--items items.jsonl`** is a file in the commit named by `--code`, found from `--workdir`.\
+* **`--items items.jsonl`** is a file in the commit named by `--code`, found from `--workdir`: with `--workdir rust/certsearch` it is `rust/certsearch/items.jsonl`.\
+  `job.py start` looks for it, and for the program, in the commit when this clone has the commit, and refuses a name that is not there.\
   Each line is one item: `{"id": "case-0007", "payload": {...}}`.\
   The first version takes at most 2000 items, each payload at most 4096 bytes.
 * **`{item}`** becomes the path of a file holding that item's payload.\
@@ -41,6 +42,9 @@ python3 cluster/ops/job.py start sweep-1 --code <commit id> --workdir rust/certs
   It is stored as `lease_s`, 600 to 3600 seconds.\
   The least is 10 minutes, because some waits do not renew the lease.\
   A stop waits up to 3 minutes for the program, and a copy of the log takes up to 2.
+* **`--item-concurrency N`** (1 to 64, default 1) lets one node claim and run `N` items at once, useful for single-threaded scripts.\
+  `{workers}` and `PISOT_WORKERS` are divided as `max(1, cores // N)` per item.\
+  Keep the fleet-wide completion rate under ~0.5 items/s so the shared DynamoDB table stays within its 25 write units/s budget (~34 write units per item).
 * **Without `--items`,** a program job works as it does today, on one node.
 
 ## What changes in the job
@@ -168,8 +172,6 @@ In short: access denied ends the node's work and is never retried, and a short o
 ## What is not built
 
 * **Big results in S3,** until the AWS decision is taken up again.
-* **Several items at once on one node.**\
-  The first version runs one item at a time per node, with the program using all cores (`{workers}`).
 * **Counts of open, held and done items in `job.py list`.**
 * **Making jobs the only way to run work** (removing `PISOT_MODE`, the test settings file, `PISOT_HOLD`, and turning `test.sh` into a front for `job.py`).\
   The steps are in `docs/JOBS.md`, "What is left before jobs are the only way".\
