@@ -18,9 +18,13 @@ Three things appear on the dashboard, each hidden until its file exists.
 
 ## What it is allowed to say
 
-The model gets only the counted facts for one cell and writes at most 90 words.\
-It is told never to call anything proven or ruled out, and to call a `BUDGET_EXCEEDED` survivor undecided.\
-Whether a row is certified comes from `docs/certified_rows.json`, shown by the grid, never by the note.
+The model gets only the counted facts for one cell and writes one plain-text paragraph of at most 70 words.
+
+- **Plain words:** search pieces, not quadrants; no status codes; times in hours or days.
+- **No claims:** it never calls anything proven or ruled out, and a `BUDGET_EXCEEDED` survivor is undecided.
+- **No markdown:** code strips any that slips through, and the dashboard cleans older notes the same way.
+- **New prompt:** `PROMPT_VERSION` is raised, and notes written under an older one are written again, after any cell with no note yet.
+- **Certified rows:** they come from `docs/certified_rows.json`, shown by the grid, never by the note.
 
 Claim level: every note is exploratory narration.\
 It is not a proof step, and it changes nothing the search excludes.

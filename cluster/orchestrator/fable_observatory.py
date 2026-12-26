@@ -26,6 +26,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -49,13 +50,32 @@ SYSTEM = (
     "You write short notes for a public dashboard about a pure-mathematics search for Pisot polynomials of "
     "trace -2 (the smallest known degree is 38; the search tries to show nothing smaller exists). "
     "Each request gives the counted facts for one (t, L) cell of the search grid, as JSON. "
-    "Write at most 90 words of plain English for a curious reader. "
-    "Use only the facts given: never add numbers, never say anything is proven or ruled out beyond "
-    "`row_certified`, and say 'undecided' for survivors whose status is not EMPTY. "
+    "The reader is curious but not a specialist: write the way you would explain it to a friend. "
+    "One paragraph of two or three short sentences, at most 70 words. "
+    "Plain text only: no markdown, no asterisks, no bold, no headings, no lists. "
+    "Do not start with the cell name or its t and L numbers; the page already shows them. "
+    "Say what is covered, how much has been searched, and whether anything is still open, in that order. "
+    "Avoid jargon. Say 'search pieces' for quadrants, 'candidates tried' for candidates enumerated, "
+    "'cases left after filtering' for survivors, and never print status codes such as EMPTY or BUDGET_EXCEEDED. "
+    "For survivors with status EMPTY say 'checked, nothing found'; for every other status say 'still undecided'. "
     "A survivor with status BUDGET_EXCEEDED is undecided, not ruled out. "
-    "If the facts are thin, say so in one short sentence instead of guessing. "
-    "Words like exclusion, certificate and lattice reduction are ordinary mathematics here."
+    "Turn seconds into the nearest hours or days and round big numbers ('about 4,000'). "
+    "Converting units and rounding is fine, but use only the facts given: never add a number that is not in them, "
+    "and never say anything is proven or ruled out beyond `row_certified`. "
+    "Do not mention the ledger, the archive or where the counts come from; the page says that. "
+    "If the facts are thin, say so in one short sentence instead of guessing."
 )
+# Bump when SYSTEM changes: notes written under an older prompt are rewritten, newest cells first (pick_cells).
+PROMPT_VERSION = 2
+
+
+def clean_note(text):
+    """The model's note as plain text. The prompt forbids markdown; this removes any that slips through."""
+    t = re.sub(r'(\*\*|__|`)', '', text or '')
+    t = re.sub(r'(?m)^\s{0,3}#{1,6}\s*', '', t)                 # headings
+    t = re.sub(r'(?m)^\s*(?:[-*•]|\d+[.)])\s+', '', t)          # list markers
+    t = re.sub(r'[ \t]+', ' ', t)
+    return re.sub(r'\n{3,}', '\n\n', t).strip()
 
 
 # ---------------------------------------------------------------- settings
@@ -323,8 +343,8 @@ def pick_cells(facts, state, limit):
     for key, f in facts.items():
         old = (state.get('cells') or {}).get(f'{key[0]}-{key[1]}')
         h = facts_hash(f)
-        if old and old.get('facts_hash') == h:
-            continue
+        if old and old.get('facts_hash') == h and old.get('prompt') == PROMPT_VERSION:
+            continue                    # same counts and written under the current prompt
         todo.append((0 if old is None else 1, -f['survivors_undecided'], -key[0], key[1], key, h))
     todo.sort()
     return [(k, h) for _, _, _, _, k, h in todo[:limit]]
@@ -386,8 +406,8 @@ def run(settings, now=None, transport=http_transport, results=None, certified=No
                                                'tokens': {k: v for k, v in usage.items() if isinstance(v, int)}})
         rows = read_ledger(settings.ledger_path())
         b = budget(settings, now, rows)
-        cells[f'{key[0]}-{key[1]}'] = {'facts_hash': h, 'narrative': text, 'written_ts': int(now.timestamp()),
-                                       'model': settings.model}
+        cells[f'{key[0]}-{key[1]}'] = {'facts_hash': h, 'narrative': clean_note(text), 'written_ts': int(now.timestamp()),
+                                       'model': settings.model, 'prompt': PROMPT_VERSION}
         counters['written'] += 1
         log(f'fable: t={key[0]} L={key[1]} written, ${usd:.4f}; week ${b["spent_usd"]:.2f}')
     if not dry_run:

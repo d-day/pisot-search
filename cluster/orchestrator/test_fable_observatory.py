@@ -95,6 +95,44 @@ class Facts(unittest.TestCase):
         self.assertNotEqual(fo.facts_hash(a), fo.facts_hash(b))
 
 
+class PlainEnglish(unittest.TestCase):
+    """A note is plain text, and a note written under an older prompt is written again."""
+
+    def test_markdown_the_model_slips_in_is_removed(self):
+        raw = '**Cell t = 12, L = 6**\n\n## Heading\n- first point\n* second point\n1. numbered\nSome `code` and __bold__ text.'
+        out = fo.clean_note(raw)
+        for mark in ('**', '__', '`', '##', '\n- ', '\n* ', '1. '):
+            self.assertNotIn(mark, out)
+        self.assertIn('Some code and bold text.', out)
+        self.assertEqual(fo.clean_note(None), '')
+
+    def test_the_prompt_asks_for_plain_text_and_no_jargon(self):
+        low = fo.SYSTEM.lower()
+        for needle in ('no markdown', 'no asterisks', 'search pieces', 'checked, nothing found', 'still undecided',
+                       'never print status codes', 'hours or days'):
+            self.assertIn(needle, low)
+
+    def test_the_note_is_stored_clean_with_its_prompt_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Transport(text='**Bold start.** A plain sentence.')
+            (status, dossiers), code = fo.run(settings(tmp), NOW, t, RESULTS, {}, log=lambda *_: None)
+            self.assertEqual(dossiers['cells']['14-6']['narrative'], 'Bold start. A plain sentence.')
+            state = fo.load_state(settings(tmp).state_path())
+            self.assertEqual({c['prompt'] for c in state['cells'].values()}, {fo.PROMPT_VERSION})
+
+    def test_notes_from_an_older_prompt_are_due_again_after_the_new_cells(self):
+        facts = fo.cell_facts(RESULTS, {})
+        old_h = {f'{k[0]}-{k[1]}': {'facts_hash': fo.facts_hash(f), 'prompt': fo.PROMPT_VERSION - 1}
+                 for k, f in facts.items()}
+        none_old = fo.pick_cells(facts, {'cells': {k: dict(v, prompt=fo.PROMPT_VERSION) for k, v in old_h.items()}}, 10)
+        self.assertEqual(none_old, [])                                    # current prompt, same counts: nothing due
+        due = fo.pick_cells(facts, {'cells': old_h}, 10)
+        self.assertEqual(sorted(k for k, _ in due), sorted(facts))        # older prompt: every cell is due again
+        state = {'cells': {'14-6': old_h['14-6']}}                         # 13-5 was never written
+        first = fo.pick_cells(facts, state, 1)
+        self.assertEqual(first[0][0], (13, 5))                             # never-written cells come first
+
+
 class Streaming(unittest.TestCase):
     """The results ledger is 60 MB; the service has a 200 MB limit on a 1 GB machine. It must be streamed."""
 
