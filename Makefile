@@ -47,7 +47,7 @@ test-analysis:
 
 test-analysis-1:
 	$(PYTHON) checks/run_parallel.py -j 2 $(ANALYSIS_FAST_ARGS) --shard 1/6 & p1=$$!; \
-	$(PYTHON) checks/run_parallel.py -j 5 --python "$(PYTHON)" --shard-unittest analysis.test_certsearch_sweep:4 analysis.test_certsearch_claims:3 & p2=$$!; \
+	$(PYTHON) checks/run_parallel.py -j 4 --python "$(PYTHON)" --shard-unittest analysis.test_certsearch_sweep:4 & p2=$$!; \
 	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
 
 test-analysis-2:
@@ -69,7 +69,9 @@ test-analysis-5:
 	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_FAST_ARGS) --shard 5/6
 
 test-analysis-6:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_FAST_ARGS) --shard 6/6
+	$(PYTHON) checks/run_parallel.py -j 2 $(ANALYSIS_FAST_ARGS) --shard 6/6 & p1=$$!; \
+	$(PYTHON) checks/run_parallel.py -j 3 --python "$(PYTHON)" --shard-unittest analysis.test_certsearch_claims:3 & p2=$$!; \
+	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
 
 FLEET_SHARDS_1 = \
 	"$(PYTHON) analysis/test_test_runs.py --shard 1/12" \

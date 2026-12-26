@@ -75,7 +75,7 @@ def main(argv):
             tar.extractall(good, filter='data')
         folders = {}
         for name, damage in BROKEN.items():
-            if case is not None and case_map[case] != name:
+            if case is not None and case_map.get(case) != name:
                 continue
             folders[name] = os.path.join(tmp, name.replace(' ', '_'))
             shutil.copytree(good, folders[name])
