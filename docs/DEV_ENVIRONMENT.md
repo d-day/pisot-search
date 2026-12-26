@@ -311,6 +311,24 @@ Each of these has cost a powered-off node, a duplicate run or an idle bill at le
   Check the journal for `PISOT_HOLD=1: idle` before assuming a running node is working.\
   Changing hold state is the operator's decision.
 
+- **The orchestrator's `git pull` fails on the micro.**
+  - **Symptom:** `fatal: detected dubious ownership in repository at '/opt/pisot/src'` in `journalctl -u pisot-orchestrator`, once per start, and the orchestrator never gets newer code.
+  - **Cause:** the micro's checkout belongs to the `pisot` user and sits on a detached `HEAD`, kept by the node agent's `update.sh`.\
+    The unit's own `git pull --ff-only` runs as `ubuntu`, so git refuses it, and the `-` on `ExecStartPre` hides the failure.\
+    Even as `pisot`, `git pull` cannot work on a detached `HEAD`, so `safe.directory` would not help.
+  - **Do this:** add a drop-in `/etc/systemd/system/pisot-orchestrator.service.d/update.conf`, then `sudo systemctl daemon-reload`.\
+    It runs the node agent's own safe update as the owner:
+
+    ```
+    [Service]
+    ExecStartPre=
+    ExecStartPre=-+/usr/sbin/runuser -u pisot -- /usr/bin/bash /opt/pisot/src/cluster/node/update.sh
+    ```
+
+  - **Check it:** `sudo runuser -u pisot -- bash /opt/pisot/src/cluster/node/update.sh --check`.\
+    `update.sh` holds back an update that would lose work, so it is safe at every start.
+  - **Why only the micro:** the unit in `cluster/orchestrator/` assumes a normal clone owned by the admin user (the A1 layout).
+
 ## Pipeline and research lessons
 
 - **Nothing is "complete" by absence of failure.**\
