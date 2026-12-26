@@ -963,6 +963,30 @@ def _test_file(name):
         return ''
 
 
+PIECES_MAX_AGE_SEC = 120
+
+
+def _pieces_state():
+    """The piece queue's counts (pieces.json, written by piece_worker.py), summed over the cells it is
+    working on, or None when this run does not use the queue or the file has gone quiet."""
+    try:
+        with open(os.path.join(TEST_DIR, 'pieces.json')) as f:
+            doc = json.load(f)
+        if not isinstance(doc, dict) or time.time() - float(doc['ts']) > PIECES_MAX_AGE_SEC:
+            return None
+        total = {k: 0 for k in ('total', 'open', 'leased', 'expired', 'done')}
+        for c in (doc.get('cells') or {}).values():
+            for k in total:
+                total[k] += int(c.get(k, 0))
+        fleet = doc.get('fleet') or {}
+        return dict(total, ts=int(doc['ts']), cells=len(doc.get('cells') or {}),
+                    cells_done=int(doc.get('cells_done', 0)),
+                    nodes=int(fleet.get('nodes', 0)), cores=int(fleet.get('cores', 0)),
+                    idle_cores=int(fleet.get('idle_cores', 0)))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
 def _test_stages():
     """A checker run's totals (check_run.py writes stages.json), or None."""
     try:
@@ -1070,6 +1094,8 @@ def _test_run_state():
             # (cluster/node/program_job.py) whose program writes its own cells and steps.
             'work': run.get('work'),
             'stages': _test_stages() if run.get('work') in ('survivors', 'certs', 'program', 'foreign', 'recheck') else None,
+            # The piece queue's counts (docs/PIECE_QUEUE.md); None unless the run uses it.
+            'pieces': _pieces_state(),
             'caps_mode': run.get('caps_mode'),
             'sub_timeout': run.get('sub_timeout'),
             'git_sha': (run.get('git_sha') or '')[:12] or None,

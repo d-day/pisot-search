@@ -824,5 +824,27 @@ class ReviewedThrice(unittest.TestCase):
         self.assertEqual(len(rows(res['results'])) + len(rows(second['res']['results'])), 1)
 
 
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class PiecesFile(unittest.TestCase):
+    """pieces.json: the piece counts the status feed shows."""
+
+    def test_a_run_writes_its_piece_counts_when_asked_and_nothing_otherwise(self):
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, 'pieces.json')
+        t, clock = FakeTable(), Clock()
+        res = run(t, clock, Plan(), tmp, s3q=FakeS3Q(), workers=2, progress_path=path)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        with open(path) as f:
+            doc = json.load(f)
+        self.assertEqual(set(doc), {'ts', 'node', 'cells', 'cells_done', 'fleet', 'in_flight',
+                                    'to_commit', 'counters'})
+        self.assertEqual(doc['fleet']['cores'] >= 1, True)
+        for cell in doc['cells'].values():
+            self.assertEqual(set(cell), {'total', 'open', 'leased', 'expired', 'done'})
+        other = tempfile.mkdtemp()
+        run(FakeTable(), Clock(), Plan(), other, s3q=FakeS3Q(), workers=2, results_name='x.jsonl')
+        self.assertEqual(os.listdir(other), ['x.jsonl'])               # no path, no file
+
+
 if __name__ == '__main__':
     unittest.main()

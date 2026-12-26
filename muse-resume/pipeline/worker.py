@@ -1419,6 +1419,7 @@ def main():
             start_recertify=_start_recertify, write_progress=write_progress, t0=t0,
             notify=lambda k, why: __import__('pisot_ntfy').send_notice(
                 __import__('pisot_ntfy').task_quarantined(k, why)),
+            progress_path=os.path.join(os.path.dirname(os.path.abspath(results_path)), 'pieces.json'),
         )
         write_progress({0: 'pipeline_done', 75: 'pipeline_paused_signal'}.get(
                            pq_res['exit_code'], 'pipeline_failed'),

@@ -1532,6 +1532,46 @@ def test_the_header_chips_come_from_nodes_still_running_the_run():
     print('[ok] the header chips leave out a node that has ended the run')
 
 
+def test_piece_counts_reach_the_feed_and_the_page_only_while_fresh():
+    """pieces.json (piece_worker.py) -> the feed's test_run.pieces -> a chip in the run's box."""
+    cells = _universe(10)
+    with ProofDir() as tmp:
+        node = Node(tmp, 'n1', cells)
+        node.working(cells[1])
+        t0 = NOW // 1000
+
+        def write(**over):
+            doc = {'ts': t0, 'node': 'n1', 'cells_done': 1,
+                   'cells': {'A_10_d1_L5': {'total': 30, 'open': 4, 'leased': 6, 'expired': 0, 'done': 20},
+                             'A_10_d1_L6': {'total': 10, 'open': 10, 'leased': 0, 'expired': 0, 'done': 0}},
+                   'fleet': {'nodes': 3, 'cores': 12, 'idle_cores': 2}}
+            doc.update(over)
+            with open(os.path.join(node.dir, 'pieces.json'), 'w') as f:
+                json.dump(doc, f)
+        assert node.state()['test_run']['pieces'] is None             # a run without the queue
+        write()
+        old_time = time.time
+        time.time = lambda: t0 + 30
+        try:
+            pieces = node.state()['test_run']['pieces']
+            assert pieces == {'total': 40, 'open': 14, 'leased': 6, 'expired': 0, 'done': 20, 'ts': t0,
+                              'cells': 2, 'cells_done': 1, 'nodes': 3, 'cores': 12, 'idle_cores': 2}, pieces
+            feed = node.feed(NOW)
+            time.time = lambda: t0 + 600                             # the node stopped writing
+            assert node.state()['test_run']['pieces'] is None
+            with open(os.path.join(node.dir, 'pieces.json'), 'w') as f:
+                f.write('{"ts": ')                                   # half a file is no counts, not a crash
+            assert node.state()['test_run']['pieces'] is None
+        finally:
+            time.time = old_time
+        pages = render({'now': NOW, 'gcp': feed})
+        if pages is None:
+            return
+        (page,) = pages
+        assert 'pieces 20/40 done in 2 open cells · 6 leased · 14 open · 2/12 cores idle on 3 nodes' \
+            in page['boxes'][0]['info'], page['boxes'][0]['info']
+    print('[ok] piece counts reach the feed and the run box while fresh, and vanish when stale or torn')
+
 if __name__ == '__main__':
     fns = [(name, fn) for name, fn in list(globals().items())
            if re.match(r'test_', name) and callable(fn)]

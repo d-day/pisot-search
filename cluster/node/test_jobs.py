@@ -1384,6 +1384,26 @@ class OneWay(unittest.TestCase):
             with self.subTest(kw), self.assertRaises(J.BadJob):
                 J.check(job(proof=True, queue=PROOF_Q, **kw))
 
+    def test_the_piece_queue_is_for_a_shared_test_search_and_its_tuning_needs_it(self):
+        on = {'PISOT_TEST_PIECE_QUEUE': 'dynamo'}
+        ok = J.check(job(settings=dict(on, PISOT_TEST_PIECE_QUEUE_LEASE_SEC='120',
+                                       PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT='0')))
+        env = J.job_env({}, 'n1', URI, ok)
+        self.assertEqual([env['PISOT_TEST_PIECE_QUEUE'], env['PISOT_TEST_PIECE_QUEUE_LEASE_SEC']],
+                         ['dynamo', '120'])
+        J.check(job(settings={'PISOT_TEST_PIECE_QUEUE': '0'}))          # explicitly off is fine
+        for why, kw in (
+                ('tuning without the queue', dict(settings={'PISOT_TEST_PIECE_QUEUE_LEASE_SEC': '120'})),
+                ('tuning with the queue off', dict(settings={'PISOT_TEST_PIECE_QUEUE': '0',
+                                                             'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': '3'})),
+                ('a job one node does alone', dict(settings=on, shared=False)),
+                ('a proof job', dict(settings=on, proof=True, queue=PROOF_Q)),
+                ('with the piece mirror', dict(settings=dict(on, PISOT_TEST_PIECE_MIRROR='dynamo'))),
+                ('a survivor check', dict(settings=on, survivors='a/s.jsonl', t_min=None, t_max=None))):
+            with self.subTest(why), self.assertRaises(J.BadJob):
+                J.check(job(**kw))
+        J.check(job(settings=dict(on, PISOT_TEST_PIECE_MIRROR='0')))     # the mirror explicitly off
+
     def test_settings_are_a_list_of_known_names(self):
         ttl = J.check(job(settings={'PISOT_TEST_LEASE_TTL': '60'}))
         self.assertEqual(J.job_env({}, 'n1', URI, ttl)['PISOT_TEST_LEASE_TTL'], '60')

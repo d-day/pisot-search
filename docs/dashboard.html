@@ -2793,8 +2793,10 @@ function mergeTestRuns(feeds) {
     if (!m) { m = { id: run.id, feeds: [], rows: new Map(), shas: new Set(), valid: 0,
                    working: false, finishedMs: Infinity, startedMs: Infinity,
                    kind: '', by: '', searcher: '', verifier: '', timer: 0, code: new Set(),
-                   work: '', shared: false, caps: '', stages: null, about: null }; runs.set(run.id, m); }
+                   work: '', shared: false, caps: '', stages: null, about: null, pieces: null }; runs.set(run.id, m); }
     if (run.shared === true) m.shared = true;
+    // Piece counts (docs/PIECE_QUEUE.md): each node reports its own view, the newest one is shown.
+    if (run.pieces && (!m.pieces || run.pieces.ts > m.pieces.ts)) m.pieces = run.pieces;
     m.feeds.push(feed);
     // Who started it, the kind, the timer and the code are facts about the nodes still running the run:
     // a node that has ended (idle, failed, stopped) or whose feed has gone quiet is no longer running it.
@@ -3010,6 +3012,8 @@ function testBoxHtml(run, headHtml, linesHtml) {
     [run.verifier && `verifier from ${run.verifier.replace('.', ' · ')}`],
     [run.timer && `${run.timer} s split timer`],
     [took && (over ? `finished in ${took}` : `running ${took}`)],
+    [run.pieces && !over && `pieces ${run.pieces.done}/${run.pieces.total} done in ${run.pieces.cells} open cell${run.pieces.cells === 1 ? '' : 's'}` +
+      ` · ${run.pieces.leased} leased · ${run.pieces.open} open · ${run.pieces.idle_cores}/${run.pieces.cores} cores idle on ${run.pieces.nodes} node${run.pieces.nodes === 1 ? '' : 's'}`],
     [run.code.size && `code ${[...run.code].join(', ')}`],
     [run.work === 'recheck' && 'exact recheck, Python checker'],
     [run.work === 'recheck' && /^[0-9a-f]{64}$/.test((run.stages || {}).checker_sha256 || '')
