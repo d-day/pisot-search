@@ -37,13 +37,14 @@ where money is spent and what is deleted.
 ## The grace period guard
 
 A node that ran out of work stays up for `PISOT_IDLE_GRACE_MIN` minutes so its data can be collected ([cluster/node/README.md](../node/README.md), "Running out of work").\
-`stop.sh` and `test.sh <cluster> end` check for that wait over SSH and refuse to power the node off.
+`stop.sh`, `teardown.sh` and `test.sh <cluster> end` check for that wait over SSH and refuse to power the node off or delete it.
 
-- **How it tells:** `grace_guard` in `lib.sh` looks for the node's `wind_down.py`, which runs only during the wait.
+- **How it tells:** `grace_guard` in `lib.sh` looks for the node's `wind_down.py` process, which runs only during the wait.\
+  It does not see the gap between the end of the work and the start of that wait (the report, the fleet check, a results copy).
 - **Override:** `--skip-grace`. Use it for a budget cap or an abandon rule, and say so in the report.
 - **Unreachable node:** not refused. A stop must still work when SSH is down.
 - **Dry run:** never refused.
-- **Readiness runs:** `readiness.py` ends its nodes with `--skip-grace`. It sets its own `--keep` and has already copied each run folder.
+- **Readiness runs:** `readiness.py` does not skip it. A node still in its grace period is left to power itself off after its `--keep`, and the run goes on. Lower `--keep` to make that shorter.
 
 ## Providers
 

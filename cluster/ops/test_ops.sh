@@ -79,7 +79,7 @@ if [ "\$cmd" = "sudo bash -s" ]; then
   exit 0
 fi
 case "\$cmd" in
-  *'[w]ind_down.py'*) cat "$T/in_grace" 2>/dev/null ;;   # seconds in the grace period, if any
+  *wind_down*) cat "$T/in_grace" 2>/dev/null ;;   # seconds in the grace period, if any
   "sudo tar "*) cat "$T/run.tgz" 2>/dev/null ;;
   *"show -p ActiveState -p NRestarts pisot-node"*)
     [ -f "$T/inactive" ] && echo "ActiveState=inactive" || echo "ActiveState=active"
@@ -246,7 +246,17 @@ check "stop does not refuse a node doing work"   logged 'stop-instances'
 echo running > "$T/state"; echo 125 > "$T/in_grace"; reset
 out="$(ops stop.sh t-aws --now --no-wait)"
 check "stop --now is refused in the grace period too" not_logged 'stop-instances'
+reset; out="$(ops teardown.sh t-aws --yes --no-archive)"
+check "teardown refuses a node in its grace period" grep -q 'in its grace period' <<<"$out"
+check "...and deletes nothing"                   not_logged 'terminate-instances'
+reset; out="$(ops teardown.sh t-aws --yes --no-archive --skip-grace)"
+check "teardown --skip-grace deletes it anyway"  logged 'terminate-instances'
 rm -f "$T/in_grace"
+# The probe must match the grace process, and nothing that only mentions the file or itself.
+pat="$(sed -n "s/.*pgrep -f '\([^']*\)'.*/\1/p" "$HERE/lib.sh" | head -1 | sed 's/\\\\/\\/g')"
+check "grace probe matches the wait itself"      bash -c "echo 'python3 -u /opt/pisot/src/cluster/node/wind_down.py --headline idle' | grep -Eq '$pat'"
+check "grace probe ignores a pager on the file"  bash -c "! echo 'less /opt/pisot/src/cluster/node/wind_down.py' | grep -Eq '$pat'"
+check "grace probe ignores its own command"      bash -c "! echo \"pgrep -f '$pat'\" | grep -Eq '$pat'"
 
 # --- several clusters at once ---
 echo none > "$T/state"; reset

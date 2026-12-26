@@ -419,7 +419,7 @@ EOF
     say "Follow it: test.sh $CLUSTER wait     Stop watching, program untouched: test.sh $CLUSTER end (the node stays on, held)"
   else
     say "$CLUSTER: $RUN is running; it is on the dashboard as a test box. Budget cap \$$cap (spent so far \$${cum:-0})."
-    say "Follow it: test.sh $CLUSTER wait     Stop it and power off: test.sh $CLUSTER end"
+    say "Follow it: test.sh $CLUSTER wait     Stop it: test.sh $CLUSTER end (a node in its grace period is not powered off)"
   fi
 }
 

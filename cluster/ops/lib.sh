@@ -411,7 +411,7 @@ unpark_node() {
 # cannot tell, and a stop must still work on a node whose SSH is down.
 grace_seconds() {   # prints how long the node has been in its grace period; nothing if it is not
   [ "$PROVIDER" = local ] && return 0
-  node_ssh "p=\$(pgrep -f '[w]ind_down.py' | head -n 1); [ -n \"\$p\" ] && ps -o etimes= -p \"\$p\"" 2>/dev/null \
+  node_ssh "p=\$(pgrep -f '[p]ython.*wind_down\\.py' | head -n 1); [ -n \"\$p\" ] && ps -o etimes= -p \"\$p\"" 2>/dev/null \
     | tr -d ' \r\n' | grep -E '^[0-9]+$' || true
 }
 grace_guard() {   # grace_guard "what you were about to do"
@@ -419,7 +419,7 @@ grace_guard() {   # grace_guard "what you were about to do"
   [ "$DRY_RUN" = 1 ] && return 0
   local secs; secs="$(grace_seconds)"
   [ -n "$secs" ] || return 0
-  die "$CLUSTER: the node is in its grace period (waiting for $((secs / 60)) min $((secs % 60)) s); it ran out of work and stays up so its data can be collected, then powers itself off. Collect its data first. To $1 anyway, add --skip-grace"
+  die "$CLUSTER: the node is in its grace period (waiting for $((secs / 60)) min $((secs % 60)) s); it ran out of work and stays up so its data can be collected, then powers itself off (a stay_up file pauses the wait). Collect its data first. To $1 anyway, add --skip-grace"
 }
 
 # ---- waiting ---------------------------------------------------------------
