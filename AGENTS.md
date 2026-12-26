@@ -128,7 +128,7 @@ Drew keeps the main session on Sonnet to save credits. Hard work goes to a subag
 - **Permission:** this section is Drew's standing permission to spawn these subagents and to name a costlier model for them.
 - **Sonnet:** implementation from a clear spec, dashboard, tests, docs, ops checks, PR preparation and mechanical edits.
 - **`hard-opus`:** ambiguous debugging, design decisions, code review, and planning anything irreversible or fleet-affecting.
-- **`math-fable`:** new cuts, proof steps, judging a prune, survivor characterisation, and the items in [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md).
+- **`math-fable` or `ASTRA`:** new cuts, proof steps, judging a prune, survivor characterisation, and the items in [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md).
 
 ### Cost guard
 
@@ -149,9 +149,13 @@ This replaces the general `COST-GUARD`.
 - **No box available** (tool fails, non-interactive): ask in plain text and stop. Silence is never consent.
 - **No box** for tasks on the `hard-opus` or `math-fable` lists or the triggers below.
 
-### Always delegate to `math-fable` here
+### Mathematical research and review
 
-Anything that changes or judges what the search excludes:
+`ASTRA` is a qualified research agent and may substitute for `math-fable` on any assignment.\
+When `ASTRA` is the main agent, it may do the work directly without delegation.\
+Independent review still requires someone other than the author.
+
+For anything that changes or judges what the search excludes, use `math-fable` or `ASTRA`.
 
 - **Caps and exclusions:** `ASTRA_EXCL_L`, `CLAIMED` and `range(2, 61)` in `worker.py`, and `analysis/root_caps/`.
 - **Cuts in `enum_q.c`:** endpoint-dual, endpoint-first, Φ₃ forcing, ASTRA moment prune, lattice tail, energy-LP and Toeplitz bounds.
@@ -159,7 +163,8 @@ Anything that changes or judges what the search excludes:
 
 ### Delegating
 
-- **Say it in one line first:** "Delegating to math-fable: <task>, because <reason>." Then spawn it in the foreground, with a full brief.
+- **When delegating**, name the chosen agent, task and reason in one line first.\
+  Then spawn it in the foreground with a full brief.
 - **Sonnet never certifies** a proof step or prune on its own; it relays the subagent's verdict and gaps unchanged.
 - **Spot-check before relaying:** re-check at least one `verified` claim and the highest-stakes claim against the files, and tell Drew which were checked.
 - **Safety stops:** retry once on the previous revision of the model, with the vocabulary note at the top of this file in the brief. Never retry on a stronger model or a newer revision.

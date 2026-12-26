@@ -3,13 +3,18 @@
 Drew keeps the main session on Sonnet to save credits.\
 Hard work goes to a subagent on a stronger model, and the main session does not switch model.
 
+`ASTRA` is a qualified research agent for every `math-fable` assignment.\
+It can take the assignment as a subagent or do the work directly when it is the main agent.\
+Neither agent may independently review its own work.
+
 `AGENTS.md` holds the short rules that apply to every session: who does what, the cost guard and the `math-fable` triggers.\
 This page holds the longer rules for delegating and for what a subagent must return.\
 The subagents are in [`.claude/agents/`](../.claude/agents/).
 
 ## Rules for delegated work
 
-- **Say it in one line first:** "Delegating to math-fable: <task>, because <reason>." Then spawn it in the foreground.
+- **Say it in one line first:** name the chosen agent, task and reason.\
+  Then spawn it in the foreground.
 - **Give a full brief:** the subagent starts cold. Name the files, the claim or bug, what was already tried, and what to return.
 - **One subagent per question.** Send follow-ups to the same one instead of starting a fresh one.
 - **Mechanical work stays on Sonnet,** even inside a hard task: the subagent decides, Sonnet edits, tests and opens the pull request.
