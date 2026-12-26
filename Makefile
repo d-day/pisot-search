@@ -12,10 +12,10 @@ BASE ?=
 # imports them but runs nothing, so they are started one by one. Not listed:
 # test_test_runs (slow, has its own target),
 # test_v04_bounds (needs a built enum_q and numpy).
-SCRIPT_TESTS = certify_rows dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_eta dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_providers dashboard_sim dashboard_spent dashboard_tour dashboard_unmanaged quickfix recertify \
+SCRIPT_TESTS = certify_rows dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_eta dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_providers dashboard_sim dashboard_spark dashboard_spent dashboard_tour dashboard_unmanaged quickfix recertify \
                shadow_egress shadow_ledger split_deep watch_speed
 
-.PHONY: test test-analysis test-analysis-1 test-analysis-2 test-fleet test-cluster test-cluster-jobs test-cluster-rest test-scripts test-shell test-rust test-rust-certcheck test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
+.PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-fleet test-cluster test-cluster-jobs test-cluster-rest test-scripts test-shell test-rust test-rust-certcheck test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
 # CI runs these in parallel, so every suite belongs in exactly one.
 test: test-analysis test-fleet test-cluster
 
@@ -29,10 +29,13 @@ test-analysis:
 	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS)
 
 test-analysis-1:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 1/2
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 1/3
 
 test-analysis-2:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 2/2
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 2/3
+
+test-analysis-3:
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS) --shard 3/3
 
 # Real workers on a throwaway queue.
 test-fleet:
@@ -40,10 +43,11 @@ test-fleet:
 	  $(PYTHON) analysis/test_test_runs.py; \
 	else \
 	  printf '%s\n' \
-	    "$(PYTHON) analysis/test_test_runs.py --shard 1/4" \
-	    "$(PYTHON) analysis/test_test_runs.py --shard 2/4" \
-	    "$(PYTHON) analysis/test_test_runs.py --shard 3/4" \
-	    "$(PYTHON) analysis/test_test_runs.py --shard 4/4" \
+	    "$(PYTHON) analysis/test_test_runs.py --shard 1/5" \
+	    "$(PYTHON) analysis/test_test_runs.py --shard 2/5" \
+	    "$(PYTHON) analysis/test_test_runs.py --shard 3/5" \
+	    "$(PYTHON) analysis/test_test_runs.py --shard 4/5" \
+	    "$(PYTHON) analysis/test_test_runs.py --shard 5/5" \
 	  | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin; \
 	fi
 
