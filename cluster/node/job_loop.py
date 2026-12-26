@@ -623,7 +623,7 @@ class Loop:
                 'idle_poweroff': self.env.get('PISOT_POWEROFF_WHEN_IDLE', '1') == '1'
                                  and self.env.get('PISOT_HOLD', '0') != '1'
                                  and not (self.job is None and self.idle_up),
-                'grace_min': _int_or(self.env.get('PISOT_IDLE_GRACE_MIN'), 10),
+                'grace_min': _int_or(self.env.get('PISOT_IDLE_GRACE_MIN'), 5),
                 'job': self.job['id'] if self.job else None,
                 'given_up': {k: v['why'] for k, v in self.given_up.items()
                              if self.jobs.get(k, {}).get('started_ts') == v.get('started_ts')}}

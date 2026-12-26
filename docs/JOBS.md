@@ -375,7 +375,7 @@ This is the loop each machine follows while it is on.
    their place and the node moves on.\
    Equal priority waits its turn.
 4. **Between jobs:** it looks for new code, at most every 10 minutes, by the rules of `update.sh`.
-5. **No job left:** the usual grace period and notice, then it powers off.\
+5. **No job left:** the usual grace period (`PISOT_IDLE_GRACE_MIN`, default 5) and notice, then it powers off.\
    A new job in that time
    is taken at once.
 

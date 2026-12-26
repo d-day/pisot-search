@@ -38,6 +38,7 @@ test-cluster:
 	$(PYTHON) -m unittest cluster.node.test_strays -v
 	$(PYTHON) -m unittest cluster.node.test_update -v
 	$(PYTHON) -m unittest cluster.node.test_notices -v
+	$(PYTHON) -m unittest cluster.node.test_grace_commitment -v
 	$(PYTHON) -m unittest cluster.node.test_cloud_init_once -v
 	$(PYTHON) -m unittest cluster.node.test_jobs -v
 	$(PYTHON) -m unittest cluster.node.test_foreign_watch -v
