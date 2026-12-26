@@ -186,8 +186,9 @@ class Format(unittest.TestCase):
         one = cli.wanted(cli.parser().parse_args(base))
         self.assertEqual((one['shared'], 'items' in one, 'lease_s' in one), (False, False, False))
 
-    def test_retry_does_not_restart_a_work_list_job_whose_items_were_skipped(self):
-        class MemStore:
+    def test_retry_starts_a_work_list_job_again_like_any_other_job(self):
+        # After a crash or an outage it is the right command. It does not reset item failures (the docs say so).
+        class Store:
             def __init__(self, spec):
                 self.spec = spec
 
@@ -195,23 +196,17 @@ class Format(unittest.TestCase):
                 return self.spec
 
             def change(self, jid, edit):
-                raise AssertionError('written')
+                self.spec = edit(self.spec)
+                return self.spec
 
             def nodes(self):
                 return {}
         wlj = J.check(job(id='sweep-1', program=['run_item.py', '{item}', '{item_out}'], code='a1' * 20, shared=True,
-                          t_min=None, t_max=None, items='items.jsonl', lease_s=600))
-        a = cli.parser().parse_args(['start', 'sweep-1', '--retry'])
-        with self.assertRaises(SystemExit) as cm:
-            cli.start(MemStore(wlj), a, 9100)
-        self.assertIn('--retry does not reset', str(cm.exception))
-        plain = J.check(job(id='p-1', program=['x.py'], code='main', shared=False, t_min=None, t_max=None))
-
-        class Store(MemStore):
-            def change(self, jid, edit):
-                return edit(self.spec)
+                          t_min=None, t_max=None, items='items.jsonl', lease_s=600, state='stopped', started_ts=1))
+        st = Store(wlj)
         with contextlib.redirect_stdout(io.StringIO()):
-            cli.start(Store(plain), cli.parser().parse_args(['start', 'p-1', '--retry']), 9100)    # others still may
+            cli.start(st, cli.parser().parse_args(['start', 'sweep-1', '--retry']), 9100)
+        self.assertEqual((st.spec['state'], st.spec['started_ts']), ('on', 9100))     # nodes that gave up try again
 
     def test_jobs_without_a_program_are_stored_as_older_nodes_read_them(self):
         plain = J.stored(J.check(job()))

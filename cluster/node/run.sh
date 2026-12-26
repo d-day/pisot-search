@@ -719,7 +719,7 @@ case "$rc" in
       fi
       stop_sidecars; [ "$MODE" = speculative ] && final_status
       exit 76 ;;   # systemd Restart=on-failure retries the claims in 30 s
-  78) # A program job's program ended with a failed or incomplete result (exit 3 or 4).
+  78) # A program job's program ended with a failed or incomplete result (exit 3 or 4, or items skipped in a work list).
       # Not done, and not a crash: no crash count, no crash notice. The output was uploaded.
       log "the program ended without a pass; job not finished, not tried again by itself"
       stop_sidecars; end_test failed; test_report

@@ -183,9 +183,6 @@ def start(store, a, now):
                      'Use a new id, or leave those out to start it again as it is.')
         if old['state'] == 'done':
             sys.exit(f'error: {a.id} is done. To run the same work again, use a new id.')
-        if a.retry and old.get('items'):
-            sys.exit(f'error: {a.id} is a work-list job: --retry does not reset the failures of its items, so it '
-                     'would stop again at once. Use a new id with the items that were skipped (see its summary).')
         extra = {k: v for k, v in want.items() if k not in FIXED}
         if 'about' in extra:        # one answer can be corrected on its own
             extra['about'] = run_about.check(dict(old['about'], **extra['about']))

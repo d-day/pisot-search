@@ -344,7 +344,8 @@ python3 cluster/ops/job.py start sweep-1 --code <commit id> --workdir rust/certs
   It writes `{item_out}/result.json` with `"complete": true` when it covered the whole item.
 * **`--code` is a full commit id,** so every node runs the same code.
 * **An item that fails 3 times** is skipped.\
-  The nodes then end with status 78, the job shows as `GIVEN UP`, and `--retry` is refused: use a new id for the skipped items.\
+  The nodes then end with status 78 and the job shows as `GIVEN UP`.\
+  `--retry` does not reset those items: use a new id for them.\
   Each node copies its output to its own folder `<node>/`, with `work_list_summary.json` in it.
 * **Not run on a node yet.**\
   The first real run needs a test run with its own proposal.

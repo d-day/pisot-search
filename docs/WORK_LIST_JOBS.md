@@ -69,14 +69,18 @@ A job gets two new fields: `items` (the path of the items file) and `lease_s`.\
 4. **Renew:** while the program runs, renew the lease whenever `due()` says so.\
    If `renew` says the lease is lost, or `trusted()` is false, the program is stopped and nothing is recorded: the item may go to another node.\
 5. **When the program ends,** the same check is made once more, so a node whose lease ran out in that moment records nothing.\
-   Whatever the program started is ended with it, so nothing runs on into the next item.
+   Whatever the program started in its process group is ended with it, so nothing runs on into the next item.\
+   A program that starts a new session (`setsid`) is not reached.
 6. **Finish:** `complete=True` only if the program exited 0 and `{item_out}/result.json` says `"complete": true`.\
    Otherwise `complete=False`: the lease is given back and the failure count goes up.\
    The result is the contents of `result.json`; it must fit in a table record.
-7. **A result that cannot be recorded at once** is kept and sent again for up to 10 minutes, and the lease is renewed meanwhile.\
-   If the lease turns out to be lost, the result is dropped.\
-   If a stop comes first, the lease is given back and the item is run again.\
-   A result too big for a record counts as a failure of that item.
+7. **A result that cannot be recorded at once** is kept and sent again, and the lease is renewed meanwhile.
+   * It is kept for up to 10 minutes.
+   * If the table stays silent, the lease can no longer be trusted after two thirds of its length (about 10 minutes of a 15-minute lease), and the result is dropped then.
+   * If the lease turns out to be lost, the result is dropped.
+   * If a stop comes first, the lease is given back.
+   * A dropped result means the item is run again, by this or another node.
+   * A result too big for a record counts as a failure of that item.
 8. **Next item,** after a pause that grows with the failures of the item just run.
 
 The rules the loop follows are the "Runner requirements" in `docs/SHARED_WORK_LIST.md`.\
@@ -96,7 +100,8 @@ In short: access denied ends the node's work and is never retried, and a short o
   The node writes `{out}/work_list_summary.json` with the status, the counts and the skipped items.
 * **Status 78** is what the job loop already reads as "the program ended without a pass": it leaves the job alone at once, `list` shows `GIVEN UP`, and `wait` does not call it complete.\
   The log says `INCOMPLETE` and names the skipped items.
-* **`--retry` is refused** for a work-list job, because it would not reset the failures of its items and every node would stop again at once.\
+* **`--retry` starts the nodes again,** which is right after a crash or an outage.\
+  It does not reset the failures of items: an item that failed 3 times stays skipped, and the nodes end with 78 again at once.\
   Start a new job id with the items that were skipped.
 * **Access denied** ends the node's work with status 1 and is never retried; the job loop counts it as a crash and gives up after 3.
 * **A node that finds nothing free** because others hold the rest waits and asks again.\

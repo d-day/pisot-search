@@ -3,6 +3,8 @@ of cluster/test_work_list.py.  The items' programs are real child processes (tin
 
   python3 -m unittest cluster.node.test_work_list_runner -v
 """
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -31,6 +33,8 @@ NO_MARK = 'import json,sys; json.dump({"complete": False}, open(sys.argv[2]+"/re
 SLOW = ('import json,sys,time; time.sleep(0.6); '
         'json.dump({"complete": True}, open(sys.argv[2]+"/result.json","w"))')
 HANG = 'import time; time.sleep(60)'
+ACCOUNT = '4321' * 3                    # made up, and built here so no real-looking id sits in the source
+ARN = 'arn:aws:sts::' + ACCOUNT + ':assumed-role/r/i-1'
 
 
 class Env:
@@ -254,11 +258,11 @@ class Safety(unittest.TestCase):
         self.e.w.due = lambda lease: True
 
         def denied(lease):
-            raise wl.DynamoPermanent('User: arn:aws:sts::123456789012:assumed-role/r/i-1 is not authorized')
+            raise wl.DynamoPermanent(f'User: {ARN} is not authorized')
         self.e.w.renew = denied
         self.assertEqual(r.run(), 'failed')              # a stop would end the whole job service as a budget stop
         self.assertIn('refused', r.fatal)
-        self.assertNotIn('123456789012', r.fatal)        # the summary goes to S3
+        self.assertNotIn(ACCOUNT, r.fatal)               # the summary goes to S3
         self.assertEqual(len(self.e.children), 1)        # not claimed again
         self.nothing_recorded_and_given_back()
 
@@ -397,9 +401,93 @@ class Safety(unittest.TestCase):
         self.assertIsNone(r._take({k: v for k, v in states.items() if k != 'i000'}))
         self.assertEqual(e.w.counts()['leased'], 1)         # only i000, by the first call
 
+    def test_a_full_disk_or_a_program_that_cannot_start_gives_the_lease_back_and_ends_failed(self):
+        def spawn(item_file, item_out, item_id, attempt):
+            raise OSError(28, 'No space left on device')
+        r = self.runner(OK, spawn=spawn)
+        self.assertEqual(r.run(), 'failed')
+        self.assertIn('cannot start item i000', r.fatal)
+        self.nothing_recorded_and_given_back()
+
+    def test_a_failed_item_whose_report_does_not_reach_the_table_still_counts_against_the_cap(self):
+        e = Env(1)
+        self.addCleanup(e.close)
+
+        def spawn(item_file, item_out, item_id, attempt):
+            e.f.update_script = ['throttle'] * 400          # the failure cannot be recorded
+            c = subprocess.Popen([sys.executable, '-c', FAIL, item_file, item_out], start_new_session=True)
+            e.children.append(c)
+            return c
+        r = self.runner(OK, e=e, spawn=spawn, fail_cap=1, pause=5.0, finish_retry_s=20.0)
+        self.assertEqual(r.run(), 'incomplete')
+        self.assertEqual(r.uncounted, {'i000': 1})
+        self.assertEqual(len(e.children), 1)
+
+    def test_a_result_is_complete_only_when_the_file_says_true(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        path = os.path.join(d.name, 'result.json')
+        for text, complete in (('{"complete": true, "k": 1}', True), ('{"k": 1}', False), ('{"complete": 1}', False),
+                               ('{"complete": "yes"}', False), ('{"complete": false}', False), ('[true]', False),
+                               ('not json', False)):
+            with self.subTest(text):
+                with open(path, 'w') as f:
+                    f.write(text)
+                self.assertEqual(R.ListRunner._read_result(d.name, 0)[1], complete)
+        self.assertFalse(R.ListRunner._read_result(d.name, 1)[1])         # exit status 1 beats the file
+        os.remove(path)
+        self.assertFalse(R.ListRunner._read_result(d.name, 0)[1])         # no file
+
+    def test_the_list_is_opened_for_this_job_and_this_node_with_the_lease_of_the_job(self):
+        seen = {}
+
+        class FakeStore:
+            def __new__(cls, **kw):
+                seen.update(kw)
+                return self.e.w.store
+        import piece_store_dynamo
+        with mock.patch.object(piece_store_dynamo, 'DynamoPieceStore', FakeStore):
+            work = R.make_list('job-7', 'aws-east1', 1200, {})
+        self.assertEqual((seen['host'], seen['namespace']), ('aws-east1', ''))
+        self.assertEqual((work.list_id, work.owner, work.lease_ms), ('job-7', 'aws-east1/1', 1200 * 1000))
+
+    def test_a_renewal_refused_for_the_clock_gives_the_lease_back_and_records_nothing(self):
+        r = self.runner(HANG)
+        self.e.w.due = lambda lease: True
+        self.e.w.renew = lambda lease: (setattr(lease, 'skewed', True) or False)
+        r._work(self.lease())
+        self.assertTrue(any('skewed' in s for s in self.e.logs), self.e.logs)
+        self.nothing_recorded_and_given_back()
+
+    def test_a_result_that_cannot_be_recorded_is_dropped_after_the_resend_limit(self):
+        self.e.f.put_script = ['throttle'] * 400
+        lease = self.lease()
+        r = self.runner(OK, pause=5.0, finish_retry_s=20.0)
+        r._finish(lease, {'complete': True}, True, '')
+        self.assertEqual(self.e.w.counts()['done'], 0)
+        self.assertTrue(any('could not be recorded' in s for s in self.e.logs), self.e.logs)
+
+    def test_a_table_that_does_not_answer_for_too_long_ends_the_node(self):
+        self.e.f.query_script = ['5xx'] * 10000
+        r = self.runner(OK, pause=5.0, max_outage_s=20.0)
+        self.assertEqual(r.run(), 'failed')
+        self.assertIn('did not answer', r.fatal)
+
+    def test_an_item_named_like_the_summary_file_is_refused(self):
+        with self.assertRaises(R.Refused):
+            R.parse_items(self._file_with('{"id": "work_list_summary.json"}\n'))
+
+    def _file_with(self, text):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        p = os.path.join(d.name, 'items.jsonl')
+        with open(p, 'w', encoding='utf-8') as f:
+            f.write(text)
+        return p
+
     def test_error_texts_carry_no_account_number_or_role(self):
-        text = R.clean(RuntimeError('User: arn:aws:sts::123456789012:assumed-role/r/i-1 for 123456789012'))
-        self.assertNotIn('123456789012', text)
+        text = R.clean(RuntimeError(f'User: {ARN} for {ACCOUNT}'))
+        self.assertNotIn(ACCOUNT, text)
         self.assertNotIn('assumed-role', text)
 
 
@@ -512,6 +600,27 @@ class RunList(unittest.TestCase):
             s = json.load(f)
         self.assertEqual((s['status'], s['skipped']), ('incomplete', ['i000', 'i001', 'i002']))
 
+    def test_the_node_name_is_made_safe_for_an_s3_name_and_the_output_is_copied_while_the_job_runs(self):
+        rc, seen, a = self.main_run(node='aws east/1', sync_sec=0.0)
+        self.assertEqual(rc, 0)
+        syncs = [c for c in seen if c[:2] == ['s3', 'sync']]
+        self.assertGreaterEqual(len(syncs), 2)                               # during the job, and at the end
+        self.assertTrue(all(c[3] == 's3://bkt/test-runs/x/out/aws-east-1' for c in syncs), syncs)
+        self.assertTrue(any(c[3] == 's3://bkt/test-runs/x/aws-east-1.program.log' for c in seen), seen)
+
+    def test_access_denied_while_the_list_is_written_gives_status_1_at_once_and_no_account_number_is_logged(self):
+        calls = []
+
+        def denied(items):
+            calls.append(1)
+            raise R.wl.DynamoPermanent(f'User: {ARN} is not authorized')
+        self.w.add_items = denied
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = self.run_it()[0]
+        self.assertEqual((rc, len(calls)), (1, 1))                           # not asked again
+        self.assertNotIn(ACCOUNT, buf.getvalue())
+
     def test_a_stop_while_the_list_is_being_written_gives_status_75_not_1(self):
         def down(items):
             raise R.S3Transient('the table did not answer')
@@ -530,7 +639,8 @@ class RunList(unittest.TestCase):
             self.assertNotIn(secret, seen)
         self.assertIn('PISOT_ITEM_ID', seen)
 
-    def test_a_work_list_job_started_by_main_copies_to_its_own_folder_and_fetches_nothing(self):
+    def main_run(self, node='n1', sync_sec=1e9):
+        """Run.main on a real commit (a git repository made here) and a fake aws that logs its arguments."""
         src = os.path.join(self.d, 'src')
         os.makedirs(os.path.join(src, 'work'))
         shutil.copy(os.path.join(self.cwd, 'run_item.py'), os.path.join(src, 'work', 'run_item.py'))
@@ -547,17 +657,21 @@ class RunList(unittest.TestCase):
             f.write(f'#!{sys.executable}\nimport json, sys\n'
                     f'open({calls!r}, "a").write(json.dumps(sys.argv[1:]) + "\\n")\n')
         os.chmod(aws, 0o755)
-        a = type('A', (), {'run_dir': os.path.join(self.d, 'run'), 'src': src, 'workers': 1, 'sync_sec': 1e9,
+        a = type('A', (), {'run_dir': os.path.join(self.d, 'run'), 'src': src, 'workers': 1, 'sync_sec': sync_sec,
                            'tick': 0.05, 'aws': aws})()
         env = {'PISOT_TEST_PROGRAM': json.dumps(['run_item.py', '{item}', '{item_out}']), 'PISOT_TEST_CODE': sha,
                'PISOT_TEST_WORKDIR': 'work', 'PISOT_TEST_ITEMS': 'items.jsonl', 'PISOT_TEST_LEASE_S': '600',
-               'PISOT_TEST_UPLOAD': 's3://bkt/test-runs/x/out', 'PISOT_JOB_ID': LIST, 'PISOT_NODE_NAME': 'n1'}
+               'PISOT_TEST_UPLOAD': 's3://bkt/test-runs/x/out', 'PISOT_JOB_ID': LIST, 'PISOT_NODE_NAME': node}
         with mock.patch.object(R, 'make_list', return_value=self.w):
             rc = PJ.Run(a, env).main()
-        self.assertEqual(rc, 0)
-        self.assertEqual(self.w.counts()['done'], 3)
         with open(calls) as f:
             seen = [json.loads(line) for line in f]
+        return rc, seen, a
+
+    def test_a_work_list_job_started_by_main_copies_to_its_own_folder_and_fetches_nothing(self):
+        rc, seen, a = self.main_run()
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.w.counts()['done'], 3)
         out, top = os.path.join(a.run_dir, 'out'), 's3://bkt/test-runs/x'
         self.assertIn(['s3', 'sync', out, f'{top}/out/n1', '--only-show-errors', '--no-progress'], seen)
         self.assertTrue(any(c[:3] == ['s3', 'cp', os.path.join(a.run_dir, 'program.log')]

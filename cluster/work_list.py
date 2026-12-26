@@ -3,8 +3,8 @@
 piece_store_dynamo.py.  Many nodes (and many workers per node) take items from
 it; each item has a lease while someone works on it, and one write-once result.
 
-A PROTOTYPE.  Nothing in the job runner or the workers uses it yet.  The design
-and its open questions are in docs/SHARED_WORK_LIST.md; read that first.
+Work-list jobs use it (cluster/node/work_list_runner.py, docs/WORK_LIST_JOBS.md); nothing
+else does yet.  The design and its open questions are in docs/SHARED_WORK_LIST.md.
 
 Records of a list `<L>` (all under the partition `[<namespace>/]pieces/wl.<L>`,
 so the piece store's own put_if_absent, get_bytes, list_names and namespace

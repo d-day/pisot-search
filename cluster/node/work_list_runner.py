@@ -39,6 +39,7 @@ OUTAGE_PAUSE_S = 5.0
 MAX_OUTAGE_S = 900.0            # a table that does not answer for this long ends the node's work
 # An item id is a folder name under the output folder: no dot first (so never "." or ".."), no newline.
 SAFE_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
+RESERVED_IDS = ('work_list_summary.json',)      # a name this node writes in the output folder itself
 _ACCOUNT = re.compile(r'\b\d{12}\b')
 _ARN = re.compile(r'arn:aws[a-z-]*:\S+')
 
@@ -53,6 +54,10 @@ class Failed(Exception):
 
 class _Stopped(Exception):
     """A stop was asked for while the table did not answer."""
+
+
+def safe_id(item_id):
+    return bool(SAFE_ID.fullmatch(item_id)) and item_id not in RESERVED_IDS
 
 
 def clean(text):
@@ -87,9 +92,10 @@ def parse_items(path):
             wl.check_id('item id', item_id)
         except ValueError as e:
             raise Refused(f'items line {n}: {e}')
-        if not SAFE_ID.fullmatch(item_id):
-            raise Refused(f'items line {n}: id {item_id!r} must start with a letter or digit and have no '
-                          'other characters than letters, digits, ".", "_" and "-"')
+        if not safe_id(item_id):
+            raise Refused(f'items line {n}: id {item_id!r} must start with a letter or digit, have no '
+                          'other characters than letters, digits, ".", "_" and "-", and not be '
+                          + ' or '.join(RESERVED_IDS))
         if item_id in items:
             raise Refused(f'items line {n}: id {item_id!r} is given twice')
         items[item_id] = payload
@@ -185,7 +191,7 @@ class ListRunner:
 
     def _take(self, states):
         cand = [i for i, s in states.items()
-                if s.state in ('open', 'expired') and not self._capped(s) and SAFE_ID.fullmatch(i)]
+                if s.state in ('open', 'expired') and not self._capped(s) and safe_id(i)]
         self.rng.shuffle(cand)
         payloads = self.wl.items()
         for item_id in cand:
@@ -201,13 +207,19 @@ class ListRunner:
     def _work(self, lease):
         item_id, attempt = lease.item_id, lease.attempt
         item_out = os.path.join(self.out, item_id, str(attempt))
-        os.makedirs(item_out, exist_ok=True)
-        os.makedirs(os.path.join(self.run_dir, 'items'), exist_ok=True)
-        item_file = os.path.join(self.run_dir, 'items', f'{item_id}.{attempt}.json')
-        with open(item_file, 'w', encoding='utf-8') as f:
-            json.dump(lease.payload, f)
-        self.log(f'item {item_id}, attempt {attempt}: running')
-        child = self.spawn(item_file, item_out, item_id, attempt)
+        try:
+            os.makedirs(item_out, exist_ok=True)
+            os.makedirs(os.path.join(self.run_dir, 'items'), exist_ok=True)
+            item_file = os.path.join(self.run_dir, 'items', f'{item_id}.{attempt}.json')
+            with open(item_file, 'w', encoding='utf-8') as f:
+                json.dump(lease.payload, f)
+            self.log(f'item {item_id}, attempt {attempt}: running')
+            child = self.spawn(item_file, item_out, item_id, attempt)
+        except OSError as e:                # a full disk, or a program that cannot be started: a fault of this node
+            self.fatal = f'cannot start item {item_id} ({clean(e)}); the lease is given back'
+            self.log(self.fatal)
+            self._give_back(lease, failed=False)
+            return None
         why = None
         try:
             while True:
@@ -308,6 +320,8 @@ class ListRunner:
                 if self.clock() - t0 > self.finish_retry_s:
                     self.log(f'item {item_id}: the result could not be recorded ({_why(e)}); '
                              'the lease runs out and the item is taken again')
+                    if not complete:       # the table does not know this failure: this node counts it
+                        self.uncounted[item_id] = self.uncounted.get(item_id, 0) + 1
                     return
                 # The lease must not run out while the result waits, and a result is recorded only
                 # while it is still ours.
