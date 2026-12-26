@@ -158,7 +158,7 @@ class Ops:
     def clean_stop(self, node):
         log(f'{node}: clean stop with test.sh end')
         self.record('stop', node)
-        self.test_sh(node, 'end')
+        self.test_sh(node, 'end', check=False)   # all cells done: the node is in its grace period, so it is not stopped
 
     def crash(self, node):
         log(f'{node}: crashing (immediate power-off: no drain, no hand-back) and parking it')
@@ -237,7 +237,7 @@ class Ops:
                 continue
             self.test_sh(n, 'wait', check=False)
         for n in a.nodes:
-            self.test_sh(n, 'end', check=False)
+            self.test_sh(n, 'end', check=False)    # a node still in its grace period is left to power itself off
         self.plan['end'] = time.time()
         self.save()
         if self.dry:

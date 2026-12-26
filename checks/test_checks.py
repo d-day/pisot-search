@@ -395,11 +395,25 @@ class RunParallel(unittest.TestCase):
                 f.write('')
         ap = type('A', (), dict(discover_dir=d, skip=['test_skip.py'], script_dir=d,
                                 scripts=['s1'], priority=['test_slow.py', 's1'],
-                                python=sys.executable, stdin=False))()
+                                python=sys.executable, stdin=False, shard=None, shard_unittest=[]))()
         cmds = run_parallel.build_commands(ap)
         names = [os.path.basename(lbl) for lbl, _ in cmds]
         self.assertEqual(names[:2], ['test_slow.py', 'test_s1.py'])
         self.assertNotIn('test_skip.py', names)
+
+    def test_sharding_partitions_all_commands_without_overlap(self):
+        import run_parallel
+        d = tempfile.mkdtemp()
+        for name in ('test_a.py', 'test_b.py', 'test_c.py', 'test_d.py', 'test_e.py'):
+            with open(os.path.join(d, name), 'w') as f:
+                f.write('')
+        seen = []
+        for k in (1, 2):
+            ap = type('A', (), dict(discover_dir=d, skip=[], script_dir=d, scripts=[],
+                                    priority=[], python=sys.executable, stdin=False,
+                                    shard=f'{k}/2', shard_unittest=[]))()
+            seen += [os.path.basename(lbl) for lbl, _ in run_parallel.build_commands(ap)]
+        self.assertEqual(sorted(seen), ['test_a.py', 'test_b.py', 'test_c.py', 'test_d.py', 'test_e.py'])
 
 
 if __name__ == '__main__':
