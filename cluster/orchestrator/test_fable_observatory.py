@@ -95,6 +95,58 @@ class Facts(unittest.TestCase):
         self.assertNotEqual(fo.facts_hash(a), fo.facts_hash(b))
 
 
+class Streaming(unittest.TestCase):
+    """The results ledger is 60 MB; the service has a 200 MB limit on a 1 GB machine. It must be streamed."""
+
+    def write(self, tmp, lines):
+        path = os.path.join(tmp, 'results.jsonl')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(''.join(lines))
+        return path
+
+    def test_rows_come_one_at_a_time_and_match_the_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.write(tmp, [json.dumps(r) + '\n' for r in RESULTS] + ['\n'])
+            rows = fo.iter_results(path)
+            self.assertFalse(isinstance(rows, list))
+            self.assertEqual(next(rows), RESULTS[0])                       # one row read, not the file
+            self.assertEqual([RESULTS[0]] + list(rows), RESULTS)
+            self.assertEqual(fo.load_results(path), RESULTS)
+
+    def test_the_facts_are_the_same_from_a_stream_as_from_a_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.write(tmp, [json.dumps(r) + '\n' for r in RESULTS])
+            self.assertEqual(fo.cell_facts(fo.iter_results(path), {13: True}), fo.cell_facts(RESULTS, {13: True}))
+
+    def test_a_missing_file_is_no_rows(self):
+        self.assertEqual(list(fo.iter_results('/nonexistent/results.jsonl')), [])
+
+    def test_a_run_without_given_results_reads_the_stream(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(fo, 'iter_results', side_effect=lambda **kw: iter(RESULTS)) as it:
+                (status, _), code = fo.run(settings(tmp), NOW, Transport(), None, {}, dry_run=True,
+                                           log=lambda *_: None)
+            it.assert_called_once_with(lean=True)
+            self.assertEqual((code, status['last_run']['considered']), (0, 2))
+
+    def test_lean_rows_give_the_same_facts_as_whole_rows(self):
+        odd = [
+            {'case': 'A', 't': 12, 'delta': 1, 'L': 2, 'd': 27, 'Q_count': 3, 'elapsed': 1.5,
+             'survivors': [{'lll_status': 'FOUND', 'poly': [1, 2, 3]}, {'poly': [4]}, {'lll_status': None},
+                           {'lll_status': 'BUDGET_EXCEEDED', 'x': {'lll_status': 'nested'}}]},
+            {'case': 'B', 't': 12, 'delta': 1, 'L': 2, 'd': 27, 'Q_count': 2, 'survivors': None},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.write(tmp, [json.dumps(r) + '\n' for r in RESULTS + odd])
+            whole = fo.cell_facts(fo.iter_results(path), {})
+            lean = fo.cell_facts(fo.iter_results(path, lean=True), {})
+            self.assertEqual(lean, whole)
+            self.assertEqual(whole[(12, 2)]['survivors_by_status'], {'BUDGET_EXCEEDED': 1, 'FOUND': 1, 'UNKNOWN': 2})
+            row = next(fo.iter_results(path, lean=True))
+            self.assertEqual(row['survivors'], ['EMPTY', 'BUDGET_EXCEEDED'])      # the bare statuses
+
+
 class Run(unittest.TestCase):
     def go(self, tmp, transport, **kw):
         return fo.run(settings(tmp, **kw.pop('env', {})), NOW, transport, RESULTS, {}, log=lambda *_: None, **kw)

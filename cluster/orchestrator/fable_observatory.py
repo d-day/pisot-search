@@ -211,16 +211,28 @@ def budget(settings, now, rows):
 
 # ---------------------------------------------------------------- the facts
 
-def load_results(path=RESULTS):
-    rows = []
+def _status_only(d):
+    """json object_hook: a survivor (a dict with `lll_status`) becomes just that status. The facts count nothing
+    else of a survivor, and one ledger row holds 127,000 of them (about 250 MB as Python dicts)."""
+    return d.get('lll_status') if 'lll_status' in d else d
+
+
+def iter_results(path=RESULTS, lean=False):
+    """The ledger rows one at a time. The file is 60 MB and growing, and the orchestrator has 1 GB and a
+    200 MB limit for this service, so a run must never hold all the rows at once.
+    lean=True also shrinks each survivor to its `lll_status` while a row is read (see _status_only)."""
+    hook = _status_only if lean else None
     try:
         with open(path, encoding='utf-8') as f:
             for line in f:
                 if line.strip():
-                    rows.append(json.loads(line))
+                    yield json.loads(line, object_hook=hook)
     except OSError:
-        pass
-    return rows
+        return
+
+
+def load_results(path=RESULTS):
+    return list(iter_results(path))
 
 
 def load_certified(path=CERTIFIED):
@@ -246,7 +258,7 @@ def cell_facts(results, certified):
         c['candidates_enumerated'] += int(r.get('Q_count') or 0)
         c['enum_seconds'] += float(r.get('elapsed') or 0)
         for s in r.get('survivors') or []:
-            st = s.get('lll_status') or 'UNKNOWN'
+            st = (s if isinstance(s, (str, type(None))) else s.get('lll_status')) or 'UNKNOWN'   # a lean row has the bare status
             c['survivors'][st] = c['survivors'].get(st, 0) + 1
     out = {}
     for key, c in sorted(cells.items()):
@@ -339,7 +351,7 @@ def run(settings, now=None, transport=http_transport, results=None, certified=No
     """Write dossiers within the budget. Returns (status doc, dossiers doc, exit code)."""
     now = now or dt.datetime.now(dt.timezone.utc)
     prices = settings.prices()
-    facts = cell_facts(load_results() if results is None else results,
+    facts = cell_facts(iter_results(lean=True) if results is None else results,
                        load_certified() if certified is None else certified)
     state = load_state(settings.state_path())
     cells = dict(state.get('cells') or {})
