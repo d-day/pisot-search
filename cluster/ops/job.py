@@ -202,14 +202,7 @@ def preflight_program(want, repo=REPO, say=print):
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-def nodes_that_take_no_jobs(path=None):
-    """Names of the nodes docs/fleet.json marks `takes_jobs: false` (the machine that runs the orchestrator).
-    An unreadable file gives none, as commit_has does for a missing commit: a guard that cannot look does not block."""
-    try:
-        with open(path or os.path.join(REPO_ROOT, 'docs', 'fleet.json'), encoding='utf-8') as f:
-            return {n['name'] for n in json.load(f).get('nodes', []) if n.get('takes_jobs') is False}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return set()
+nodes_that_take_no_jobs = wake.nodes_that_take_no_jobs      # one list, read by start here and by wake
 
 
 def commit_has(repo, code, path):

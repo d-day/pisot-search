@@ -9,6 +9,7 @@ It runs once, on this machine, and starts nothing without a confirmation (or --y
 themselves off after the grace period when no job is left, so nothing here stops a machine.
 
 A node is started only when ALL of these hold; anything unreadable means no:
+  * it is not a machine docs/fleet.json marks `takes_jobs: false` (the orchestrator's);
   * its cluster file says WAKE=auto (not local, and inside the job's --node / owner / --same-node-as set);
   * if the job sets --disk-gb, its last report shows enough free disk (+ 20% room, crediting prior growth);
   * no person parked it. A marker the node wrote itself for "out of work", "idle" or "job done"
@@ -39,6 +40,16 @@ BUDGET_FRACTION = 0.95
 OK_NODE_REASONS = ('out of work', 'idle', 'job done', 'test run done', 'job done earlier')
 
 
+def nodes_that_take_no_jobs(path=None):
+    """Names of the nodes docs/fleet.json marks `takes_jobs: false` (the machine that runs the orchestrator).
+    An unreadable file gives none: a guard that cannot look does not block."""
+    try:
+        with open(path or os.path.join(REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
+            return {n['name'] for n in json.load(f).get('nodes', []) if n.get('takes_jobs') is False}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
+
+
 def marker_verdict(marker):
     """Why a parked node must stay off, or None if it may start. marker: None, a dict or 'unreadable'."""
     if marker is None:
@@ -55,6 +66,8 @@ def judge(c, job, owner=None, allowed_nodes=None):
     """('start' | 'up' | 'skip', why) for one cluster. c is a dict from gather()."""
     if c['provider'] == 'local':
         return 'skip', 'this PC runs its own node: use test.sh'
+    if c['name'] in nodes_that_take_no_jobs() or c['node'] in nodes_that_take_no_jobs():
+        return 'skip', 'it runs the orchestrator and takes no jobs (takes_jobs is false in docs/fleet.json)'
     if c['wake'] != 'auto':
         return 'skip', 'WAKE=auto is not set in its cluster file'
     if job['nodes'] and c['node'] not in job['nodes']:

@@ -194,7 +194,7 @@ python3 cluster/orchestrator/keepalive.py measure         # read-only: the numbe
 * **The load it asks for:** the 95th percentile reaches 20% only if more than 5% of the minutes are at or over 20%.\
   It asks for twice that over the last 24 hours, read from Oracle's CPU metric for the machine.
 * **No jobs on the micro:** `docs/fleet.json` marks it `takes_jobs: false`.\
-  `job.py start` refuses `--node oci-free-micro`, and the keep-alive check queues nothing.\
+  `job.py start` refuses `--node oci-free-micro`, `job.py wake` never starts it, and the keep-alive check queues nothing.\
   If the load falls short, the fix is something the orchestrator itself does, not a job.
 * **Not measured yet:** an earlier note said the orchestrator alone gave 60% of the minutes at or over 20%, but no data backed it.\
   Turn on the [CPU minute log](#cpu-minute-log) first, and decide from a week of it.
