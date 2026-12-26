@@ -446,7 +446,7 @@ class Run:
         if not up.put(info_path):
             log('could not record the commit in S3; not starting')
             return 1
-        self.write_run_file(run_dir, sha, program)
+        self.write_run_file(run_dir, sha, program, shared=bool(items_rel))
         logf = os.path.join(run_dir, 'program.log')
         if items_rel:
             return self.run_list(up, info, info_path, logf, run_dir, out, cwd, code, items_rel, lease_s,
@@ -592,6 +592,8 @@ class Run:
         except Exception:                                   # noqa: BLE001  (best effort: a report only)
             pass
         self.save(os.path.join(out, 'work_list_summary.json'), summary)
+        if status in ('done', 'incomplete'):
+            self.write_winning_results(work, sorted(items), os.path.join(out, 'winning_results.jsonl'))
         info.update(last_end=int(time.time()), last_rc=status)
         self.save(info_path, info)
         failed = up.finish([logf, info_path])
@@ -667,13 +669,32 @@ class Run:
                 except subprocess.TimeoutExpired:
                     pass
 
-    def write_run_file(self, run_dir, sha, program):
+    def write_winning_results(self, work, item_ids, path):
+        """Export one canonical winning result per item from the table into S3 output, so
+        operators without a DynamoDB client can read which attempt stood. Best effort."""
+        lines = []
+        try:
+            for item_id in item_ids:
+                rec = work.read_result(item_id)
+                if isinstance(rec, dict):
+                    row = dict(rec)
+                    row.setdefault('id', item_id)
+                    lines.append(json.dumps(row, sort_keys=True))
+            tmp = path + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                if lines:
+                    f.write('\n'.join(lines) + '\n')
+            os.replace(tmp, path)
+        except Exception as e:                              # noqa: BLE001  (best effort: a report only)
+            log(f'could not export winning_results.jsonl: {e!r}'[:200])
+
+    def write_run_file(self, run_dir, sha, program, shared=False):
         """run.json, which the status feed reads for the dashboard's box: what kind of run this is, who
         started it, the commit and the plain-English description (PISOT_TEST_ABOUT). A program job has no
         cells, so the list is empty. A restart keeps the first start time. Never fails the job."""
         path = os.path.join(run_dir, 'run.json')
         run_id = self.env.get('PISOT_TEST_RUN_ID') or os.path.basename(run_dir)
-        info = {'v': 1, 'run_id': run_id, 'work': 'program', 'shared': False, 'cells': [], 't_min': 1, 't_max': 0,
+        info = {'v': 1, 'run_id': run_id, 'work': 'program', 'shared': bool(shared), 'cells': [], 't_min': 1, 't_max': 0,
                 'git_sha': sha, 'program': ' '.join(program), 'started_ts': int(time.time())}
         for key, name in (('kind', 'PISOT_TEST_KIND'), ('by', 'PISOT_TEST_BY')):
             v = self.env.get(name, '').strip()

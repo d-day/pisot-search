@@ -132,6 +132,7 @@ In short: access denied ends the node's work and is never retried, and a short o
 | items, leases, results | table `pisot-pieces`, under `wl.<job id>` |
 | program output | `queue/test-runs/<id>/out/<node>/<item>/<attempt>/` in S3 |
 | summary of a node's end | `queue/test-runs/<id>/out/<node>/work_list_summary.json` |
+| canonical winning results | `queue/test-runs/<id>/out/<node>/winning_results.jsonl` |
 | log and start record | `queue/test-runs/<id>/<node>.program.log` and `<node>.program.json` |
 
 * **Program output** uses the copy that program jobs already have: every 5 minutes and once at the end.\
@@ -151,9 +152,9 @@ In short: access denied ends the node's work and is never retried, and a short o
 
 ## What you see
 
-* **`job.py list` and `show`:** the job as any program job.\
-  They do not yet show items open, held and done; the counts are in `work_list_summary.json` when a node ends.
-* **The dashboard** shows the job as a test run with an empty grid, as for any program job (`docs/JOBS.md`).
+* **`job.py wait` and the dashboard:** `work_list_runner.py` writes `stages.json` with fleet-wide `done` and `total` item counts, skipped count, active item, elapsed time, and ETA.\
+  The dashboard shows those counts in the program-run box, and `job.py wait` prints `done/total` progress as items finish.
+* **`job.py results`:** copies each node's output folder, including `work_list_summary.json` and `winning_results.jsonl` (the canonical winning attempt per item read from the table when the list settles).
 * **Cost:** time is labelled `test:<id>` in the cost ledger.
 
 ## Checks before the first real use

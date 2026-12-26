@@ -3,6 +3,7 @@ of cluster/test_work_list.py.  The items' programs are real child processes (tin
 
   python3 -m unittest cluster.node.test_work_list_runner -v
 """
+import argparse
 import contextlib
 import io
 import json
@@ -911,6 +912,76 @@ class Concurrency(unittest.TestCase):
         for i in range(4):
             rec = w.read_result(f'i{i}')
             self.assertEqual((rec['result']['w_arg'], rec['result']['w_env']), (4, 4))
+
+    def test_the_progress_feed_stays_whole_and_counts_every_item_with_several_slots(self):
+        e = Env(n=6)
+        self.addCleanup(e.close)
+        r = e.runner(OK, concurrency=3, tick=0.05)
+        self.assertEqual(r.run(), 'done')
+        with open(os.path.join(r.run_dir, 'stages.json'), encoding='utf-8') as f:
+            st = json.load(f)
+        self.assertEqual((st['done'], st['total'], st['failed']), (6, 6, 0))
+        self.assertEqual(st['result'], 'passed')
+        self.assertFalse(os.path.exists(os.path.join(r.run_dir, 'stages.json.tmp')))
+
+    def test_the_eta_counts_the_slots_that_run_at_once(self):
+        e = Env(n=1)
+        self.addCleanup(e.close)
+        one = e.runner(OK)
+        four = e.runner(OK, concurrency=4)
+        for r in (one, four):
+            r._item_times = [40.0]
+        self.assertEqual(one._eta_sec(8, 0.0), 320.0)
+        self.assertEqual(four._eta_sec(8, 0.0), 80.0)
+
+
+class ProgressAndExport(unittest.TestCase):
+    def setUp(self):
+        self.e = Env()
+        self.addCleanup(self.e.close)
+
+    def test_runner_writes_stages_json_for_dashboard_and_wait(self):
+        r = self.e.runner(OK)
+        self.assertEqual(r.run(), 'done')
+        with open(os.path.join(r.run_dir, 'stages.json'), encoding='utf-8') as f:
+            st = json.load(f)
+        self.assertEqual(st['work'], 'program')
+        self.assertEqual((st['done'], st['total'], st['failed']), (3, 3, 0))
+        self.assertEqual(st['result'], 'passed')
+
+    def test_incomplete_runner_marks_stages_incomplete_with_failed_count(self):
+        def spawn(item_file, item_out, item_id, attempt):
+            script = FAIL if item_id == 'i000' else OK
+            c = subprocess.Popen([sys.executable, '-c', script, item_file, item_out], start_new_session=True)
+            self.e.children.append(c)
+            return c
+        r = self.e.runner(OK, spawn=spawn, fail_cap=1)
+        self.assertEqual(r.run(), 'incomplete')
+        with open(os.path.join(r.run_dir, 'stages.json'), encoding='utf-8') as f:
+            st = json.load(f)
+        self.assertEqual((st['done'], st['total'], st['failed']), (2, 3, 1))
+        self.assertEqual(st['result'], 'INCOMPLETE')
+
+    def test_write_winning_results_exports_canonical_jsonl(self):
+        r = self.e.runner(OK)
+        self.assertEqual(r.run(), 'done')
+        run_obj = PJ.Run(argparse.Namespace(run_dir=r.run_dir, src='.', workers=1, sync_sec=300, tick=1.0, aws='aws'), {})
+        out_path = os.path.join(r.out, 'winning_results.jsonl')
+        run_obj.write_winning_results(self.e.w, ['i000', 'i001', 'i002'], out_path)
+        with open(out_path, encoding='utf-8') as f:
+            rows = [json.loads(line) for line in f if line.strip()]
+        self.assertEqual([row['id'] for row in rows], ['i000', 'i001', 'i002'])
+        self.assertEqual([row['result']['k'] for row in rows], [0, 1, 2])
+        self.assertTrue(all(row['complete'] is True for row in rows))
+
+    def test_write_run_file_records_shared_flag(self):
+        run_obj = PJ.Run(argparse.Namespace(run_dir=self.e.tmp.name, src='.', workers=1, sync_sec=300, tick=1.0, aws='aws'),
+                         {'PISOT_TEST_RUN_ID': 'wl-1'})
+        run_obj.write_run_file(self.e.tmp.name, 'a' * 40, ['run.py'], shared=True)
+        with open(os.path.join(self.e.tmp.name, 'run.json'), encoding='utf-8') as f:
+            info = json.load(f)
+        self.assertIs(info['shared'], True)
+        self.assertEqual(info['work'], 'program')
 
 
 def signal_stop():

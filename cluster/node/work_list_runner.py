@@ -40,7 +40,7 @@ OUTAGE_PAUSE_S = 5.0
 MAX_OUTAGE_S = 900.0            # a table that does not answer for this long ends the node's work
 # An item id is a folder name under the output folder: no dot first (so never "." or ".."), no newline.
 SAFE_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
-RESERVED_IDS = ('work_list_summary.json',)      # a name this node writes in the output folder itself
+RESERVED_IDS = ('work_list_summary.json', 'winning_results.jsonl')      # names this node writes in the output folder itself
 _ACCOUNT = re.compile(r'\b\d{12}\b')
 _ARN = re.compile(r'arn:aws[a-z-]*:\S+')
 
@@ -140,6 +140,58 @@ class ListRunner:
         self.skipped = []
         self.uncounted = {}                          # failures this node could not record in the table
         self.fatal = None
+        self._started_at = None
+        self._item_times = []
+        self._stage_counts = (0, 0, 0)               # (total, done, failed)
+        self._stage_written_at = -1e9
+        self._stage_lock = threading.Lock()          # one stages.json write at a time (several slots)
+
+    def _eta_sec(self, left, now_sec):
+        with self._lock:
+            times = list(self._item_times)
+        if not times or left <= 0:
+            return 0
+        mean = sum(times) / len(times)
+        if now_sec >= mean:
+            return 0
+        # this node runs `concurrency` items at once, so its list shrinks that much faster
+        return round(left * mean / self.concurrency - now_sec, 1)
+
+    def _write_stages(self, total, done, failed, now_item='', now_sec=0.0, result='running'):
+        """Write stages.json for the dashboard and `job.py wait`. Best effort; never fails the run."""
+        self._stage_counts = (total, done, failed)
+        if self.concurrency > 1:       # several items run here at once: say which, not just the last one started
+            with self._lock:
+                running = sorted(self._active)
+            if running:
+                now_item = ', '.join(running)[:120]
+        elapsed = 0.0 if self._started_at is None else max(0.0, self.clock() - self._started_at)
+        left = max(0, total - done - failed)
+        data = {
+            'work': 'program',
+            'total': total,
+            'done': done,
+            'failed': failed,
+            'cells': 0,
+            'cells_done': 0,
+            'failed_cells': [],
+            'now': now_item,
+            'now_sec': round(max(0.0, now_sec), 1),
+            'sec': round(elapsed, 1),
+            'eta_sec': 0 if result != 'running' else self._eta_sec(left, now_sec),
+            'result': result,
+        }
+        path = os.path.join(self.run_dir, 'stages.json')
+        try:
+            with self._stage_lock:
+                os.makedirs(self.run_dir, exist_ok=True)
+                tmp = path + '.tmp'
+                with open(tmp, 'w', encoding='utf-8') as f:
+                    json.dump(data, f, indent=1)
+                os.replace(tmp, path)
+                self._stage_written_at = self.clock()
+        except OSError:
+            pass
 
     # ---- table calls that may meet a short outage ---------------------------------
     def _retry(self, what, fn):
@@ -174,17 +226,25 @@ class ListRunner:
         try:
             while True:
                 if self.fatal:
+                    self._write_stages(*self._stage_counts, result='FAILED')
                     return 'failed'
                 if self.stop():
+                    self._write_stages(*self._stage_counts, result='stopped')
                     return 'stopped'
                 states = self._retry('status', self.wl.status)
+                total = len(states)
+                done_n = sum(1 for s in states.values() if s.state == 'done')
                 with self._lock:
-                    final = [s for s in states.values() if s.state == 'done' or self._capped_unlocked(s)]
-                    if len(final) == len(states):
-                        skipped = sorted(s.item_id for s in states.values()
-                                         if s.state != 'done' and self._capped_unlocked(s))
+                    skipped = sorted(s.item_id for s in states.values()
+                                     if s.state != 'done' and self._capped_unlocked(s))
+                    settled = done_n + len(skipped) == total
+                    if settled:
                         self.skipped = skipped
-                        return 'incomplete' if skipped else 'done'
+                if settled:
+                    res = 'INCOMPLETE' if skipped else 'passed'
+                    self._write_stages(total, done_n, len(skipped), result=res)
+                    return 'incomplete' if skipped else 'done'
+                self._write_stages(total, done_n, len(skipped), result='running')
                 lease = self._take(states)
                 if lease is None:
                     self.kick()
@@ -192,32 +252,39 @@ class ListRunner:
                     continue
                 try:
                     if self._work(lease) == 'stopped':
+                        self._write_stages(*self._stage_counts, result='stopped')
                         return 'stopped'
                 finally:
                     with self._lock:
                         self._active.discard(lease.item_id)
         except _Stopped:
+            self._write_stages(*self._stage_counts, result='stopped')
             return 'stopped'
         except wl.ClockSkew as e:
             self._set_fatal(f'the clock cannot be trusted: {clean(e)}')
         except S3Transient as e:
             self._set_fatal(f'the table refused this node ({_why(e)})' if not wl.retryable(e)
                             else f'the table did not answer for {self.max_outage_s:.0f} s ({_why(e)})')
+        self._write_stages(*self._stage_counts, result='FAILED')
         return 'failed'
 
     def run(self):
         """'done', 'incomplete' (some items were skipped after {cap} failures), 'stopped', or
         'failed' (self.fatal says why: a skewed clock, access denied, a table that stays silent)."""
+        self._started_at = self.clock()
         try:
             self._retry('clock', self.wl.require_clock)
         except _Stopped:
+            self._write_stages(*self._stage_counts, result='stopped')
             return 'stopped'
         except wl.ClockSkew as e:
             self._set_fatal(f'the clock cannot be trusted: {clean(e)}')
+            self._write_stages(*self._stage_counts, result='FAILED')
             return 'failed'
         except S3Transient as e:
             self._set_fatal(f'the table refused this node ({_why(e)})' if not wl.retryable(e)
                             else f'the table did not answer for {self.max_outage_s:.0f} s ({_why(e)})')
+            self._write_stages(*self._stage_counts, result='FAILED')
             return 'failed'
         if self.concurrency == 1:
             return self._run_slot()
@@ -277,6 +344,8 @@ class ListRunner:
     def _work(self, lease):
         item_id, attempt = lease.item_id, lease.attempt
         item_out = os.path.join(self.out, item_id, str(attempt))
+        item_started = self.clock()
+        self._write_stages(*self._stage_counts, now_item=item_id, now_sec=0.0, result='running')
         try:
             os.makedirs(item_out, exist_ok=True)
             os.makedirs(os.path.join(self.run_dir, 'items'), exist_ok=True)
@@ -305,6 +374,10 @@ class ListRunner:
                 why = self._confirm(lease)
                 if why is not None:
                     break
+                now = self.clock()
+                if now - self._stage_written_at >= 10.0:
+                    self._write_stages(*self._stage_counts, now_item=item_id,
+                                       now_sec=now - item_started, result='running')
                 self.kick()
                 self.sleep(self.tick)
             if why is None:
@@ -327,6 +400,9 @@ class ListRunner:
             with self._lock:
                 self.unsaved = 0
         self._finish(lease, result, complete, note)
+        if complete:
+            with self._lock:
+                self._item_times.append(max(0.0, self.clock() - item_started))
         self.kick()
         return None
 
