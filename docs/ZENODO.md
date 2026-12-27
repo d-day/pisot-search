@@ -1,7 +1,9 @@
 # Zenodo for large cell records
 
 Zenodo is a free, public archive run by CERN for research data.
-This page records what we learned about using it to hold the records that are too big for git, and what it would cost us in flexibility.
+This page records what we learned about using it to hold the records that are too big for git.
+It also says what that would cost us in flexibility.
+
 Nothing here is built yet, and no Zenodo account exists for this project.
 
 ## Decision so far
@@ -16,6 +18,7 @@ This is what Drew decided on 2026-12-27.
 
 A cell record is the one line a node writes for a finished cell (`done/<cell>.json` in the S3 queue).
 `cluster/ledger_archive.py` stores each large one as a gzip file under `muse-resume/pipeline/ledger/t<t>/`.
+
 GitHub refuses files over 100 MB, and it warns on files over 50 MB (GitHub's documented behaviour; not re-checked on 2026-12-27).
 Every file committed also stays in the repository history for good, so every clone downloads it.
 
@@ -40,7 +43,7 @@ All figures come from Zenodo's own help, policy and API pages, read on 2026-12-2
 |---|---|---|
 | Per record | 50 GB, 100 files | yes |
 | Per file | 50 GB | yes |
-| Raised quota | up to 200 GB, still 100 files | no |
+| Raised quota | 200 GB, 100 files | no |
 | Records per account | no hard cap | yes |
 | API rate | 100/min, 5000/h | one page |
 | Open drafts | 1 new version at a time | one page |
@@ -97,10 +100,14 @@ Each point below follows from a limit above.
 
 A cell whose record would be 50 MB or more gzipped cannot go into `ledger/`.
 Its record stays in S3 `done/`, and `cluster/certify_rows.py` will show the cell as having no ledger record.
+
 `cluster/ledger_archive.py add --slim` already drops the second copy of each polynomial (`A_coeffs_asc`) and roughly halves a large cell.
 Whether that is acceptable for a given cell is a review question, not decided here.
 
 ## Not verified
+
+These are the points I could not settle from Zenodo's pages.
+Each needs a test or a question to Zenodo support.
 
 - Whether the raised 200 GB quota is self-service or case by case.
 - Whether a published record's files can be changed for 30 days (help page) or only through support (record page).
@@ -119,6 +126,8 @@ Each is its own small pull request, and each needs Drew's go.
 5. **Production:** after the licence and author name are chosen, the real account and the first published bundle.
 
 ## Sources
+
+These are the Zenodo pages read on 2026-12-27.
 
 - [Manage files](https://help.zenodo.org/docs/deposit/manage-files)
 - [Manage storage quota](https://help.zenodo.org/docs/deposit/manage-quota/)
