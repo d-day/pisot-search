@@ -597,7 +597,8 @@ Nothing is lost: an unfinished cell is undecided, never counted as done.
 - **What it does:** after such an exit the node stays on, idle, until a held cell is finished or freed, the job is no longer `on`, or the minutes pass.\
   Then the usual grace period and power-off follow.
 - **Cost:** the node's hourly price for up to that long, and only after such an exit.
-- **Reaching a node:** it needs the code from this change (a node update) and the line in `node.env`.
+- **Reaching a node:** it needs the code from this change (a node update) and the line in `node.env`.\
+  `cluster/ops/set_env.sh <cluster> PISOT_JOBS_STAY_FOR_HELD_MIN=35` writes the line and restarts the node's service; it warns when the node's code is too old to read it.
 
 ## What keeps tests out of the proof
 

@@ -189,7 +189,7 @@ class TestCatalog(unittest.TestCase):
         import re
         found = 0
         for rel in ('cluster/node/run.sh', 'cluster/node/update.sh', 'cluster/ops/lib.sh', 'cluster/ops/deploy.sh',
-                    'cluster/ops/update.sh', 'cluster/ops/release.sh', 'cluster/ops/test.sh'):
+                    'cluster/ops/update.sh', 'cluster/ops/release.sh', 'cluster/ops/set_env.sh', 'cluster/ops/test.sh'):
             with open(os.path.join(ROOT, rel)) as f:
                 text = f.read().replace('\\\n', ' ')
             for kind, rest in re.findall(r'(?m)^[ \t]*notify ([a-z_]+)(.*)$', text):
@@ -199,7 +199,7 @@ class TestCatalog(unittest.TestCase):
                     params = set(inspect.signature(pisot_ntfy.KINDS[kind]).parameters)
                     for key in re.findall(r'(?:^|\s)([a-z_]+)=', rest):
                         self.assertIn(key, params | {'data'})
-        self.assertGreaterEqual(found, 7 + 7)       # run.sh and update.sh, then the ops scripts
+        self.assertGreaterEqual(found, 7 + 8)       # run.sh and update.sh, then the ops scripts
 
     def test_docs_show_every_example(self):
         with open(os.path.join(ROOT, 'docs', 'NOTIFICATIONS.md'), encoding='utf-8') as f:
