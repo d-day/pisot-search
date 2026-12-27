@@ -159,6 +159,12 @@ def check(run_dirs, feeds=(), ledger=LEDGER, partial=False, strict=False, rechec
     # A recheck run has no survivors to compare: its answer is recheck_result.json (test_run_report).
     rechecked = any(r.get('work') == 'recheck' for r in runs)
     ref = read_rows(ledger, only=set(results)) if ledger and not rechecked else {}
+    if ref is not None and ledger and not rechecked:
+        # A cell kept as its own file under ledger/ beside the results file is also in the ledger.
+        import committed_ledger
+        la = committed_ledger.archive()
+        for r in la.iter_rows('', committed_ledger.archive_dir_of(ledger), only=set(results) - set(ref)):
+            ref.setdefault((r['case'], int(r['t']), int(r['delta']), int(r['L'])), []).append(r)
     resolved = ws.recert_resolved([rechecks]) if rechecks else {}
     for key in sorted(ref):
         compared += 1

@@ -46,15 +46,14 @@ def run(t, L, ceil, mode, trace_k, tail, e1=None):
     return [ln for ln in p.stdout.splitlines() if ln.strip()], int(m.group(1)), time.time() - t0
 
 
-def recorded_survivors():
+def recorded_survivors(only=None):
+    """{cell: [Q as text]} from the committed ledger: the main file and the per-cell files."""
+    import committed_ledger
     out = {}
     path = os.path.join(PIPE, 'q_search_results.jsonl')
-    if os.path.exists(path):
-        for ln in open(path):
-            if ln.strip():
-                r = json.loads(ln)
-                out[(r['case'], r['t'], r['delta'], r['L'])] = [' '.join(map(str, s['Q']))
-                                                               for s in r.get('survivors', [])]
+    for r in committed_ledger.archive().iter_rows(path, committed_ledger.archive_dir_of(path), only):
+        out[(r['case'], r['t'], r['delta'], r['L'])] = [' '.join(map(str, s['Q']))
+                                                       for s in r.get('survivors', [])]
     return out
 
 
@@ -118,7 +117,6 @@ if __name__ == '__main__':
     ap.add_argument('--quick', action='store_true')
     a = ap.parse_args()
     run_controls()
-    rec = recorded_survivors()
     suite = []
     for t in ((7, 8) if a.quick else (7, 8, 9)):
         for case in 'AB':
@@ -133,6 +131,7 @@ if __name__ == '__main__':
         suite += [('B', 10, 1, 2, 2, False, None), ('A', 10, 0, 4, 2, False, None),
                   ('A', 10, 1, 2, 2, True, None), ('B', 10, 1, 3, 2, False, None),
                   ('B', 10, 1, 4, 2, False, None), ('B', 11, 1, 2, 2, False, None)]
+    rec = recorded_survivors({(c, t, d, L) for (c, t, d, L, *_) in suite})
     tot = [0, 0, 0.0, 0.0, 0]
     n = 0
     for s in suite:

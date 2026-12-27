@@ -188,32 +188,43 @@ def _queue_done_keys(queue=None):
     return qd['keys']
 
 
-_ARCHIVED_NAME = re.compile(r'^([AB])_(\d+)_d([01])_L(\d+)\.json\.gz$')
-
-
 def archived_keys(archive=None):
     """(case, t, delta, L) of every cell kept as its own gzip file under ledger/.
 
-    Only file names are read: a file is named for the one cell it holds, and
-    checks/check_results.py makes sure of that. An archived cell is not a row of
+    File names only, nothing is opened. An archived cell is not a row of
     q_search_results.jsonl, so without this it counts as done only while its
     queue done marker is in S3, and a cell that ran as a test run never has one.
     """
-    out = set()
+    import committed_ledger
+    return committed_ledger.archived_keys(ARCHIVE_DIR if archive is None else archive)
+
+
+_archived_rows = {}   # summary file -> ((mtime_ns, size), compact row)
+
+
+def archived_rows(archive=None):
+    """Compact rows of the archived cells, from the small summary file beside each one.
+
+    A cell file is too big to open here (the machine has 1 GB), so a cell without a
+    summary file counts as done by name but adds nothing to the totals.
+    """
+    import committed_ledger as la
     root = ARCHIVE_DIR if archive is None else archive
-    try:
-        dirs = [e.path for e in os.scandir(root) if e.is_dir() and re.fullmatch(r't\d+', e.name)]
-    except OSError:
-        return out
-    for d in dirs:
+    out = []
+    for p in sorted(glob.glob(os.path.join(root, 't*', '*' + la.COMPACT_SUFFIX))):
         try:
-            names = os.listdir(d)
+            st = os.stat(p)
         except OSError:
             continue
-        for n in names:
-            m = _ARCHIVED_NAME.match(n)
-            if m:
-                out.add((m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))))
+        sig = (st.st_mtime_ns, st.st_size)
+        hit = _archived_rows.get(p)
+        if not hit or hit[0] != sig:
+            try:
+                hit = (sig, la.read_compact(p))
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            _archived_rows[p] = hit
+        out.append(hit[1])
     return out
 
 
@@ -816,6 +827,9 @@ def collect_state():
     if index is None:
         index = _ledgers[path] = LedgerIndex(path)
     rows = index.refresh()
+    have = {(r['case'], r['t'], r['delta'], r['L']) for r in rows}
+    # The committed ledger is the main file plus the per-cell files (cluster/ledger_archive.py).
+    rows = rows + [r for r in archived_rows() if (r['case'], r['t'], r['delta'], r['L']) not in have]
     done_keys = {(r['case'], r['t'], r['delta'], r['L']) for r in rows}
     done_keys |= _queue_done_keys()
     done_keys |= archived_keys()
