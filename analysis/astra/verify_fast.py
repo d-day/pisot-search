@@ -2,8 +2,11 @@
 
 verify.check stays the reference and the default. This module is used only when a checker
 run sets PISOT_TEST_WALK=fast (docs/TEST_RUNS.md). check() here takes the same arguments
-and must return the same values, raise the same exceptions and fill `info` the same way as
-verify.check for every input. analysis/test_astra_walk_fast.py compares the two.
+and must return the same values and fill `info` the same way as verify.check for ordinary
+integer inputs (the input contract is in docs/ASTRA_WALK_FAST.md). For malformed input the
+exception TEXT can differ (reviewers reproduced a different TypeError message for q=[None]
+and an extra __context__ after a fallback); that is outside what was proven. Tests:
+analysis/test_astra_walk_fast.py and analysis/test_astra_walk_const.py compare the two.
 
 What is the same, line for line: everything before the walk (f0, fixed, mass, the early
 return), the per-level bounds lo and hi with their N-th root bisection, the order in which
