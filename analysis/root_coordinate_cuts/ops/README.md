@@ -2,48 +2,41 @@
 
 Status: working notes from the runs of 2026-12-22 and 23, plus the way to run each step as a job today.
 
-Those runs were done by hand: the scripts here log in to a node over SSH and run as the admin user in `~/t14run`, next to the node's own service.\
+Those runs were done by hand: scripts logged in to a node over SSH and ran as the admin user in `~/t14run`, next to the node's own service.\
 That left nothing on the dashboard but `unmanaged activity`, with no words saying what was running.
 
-**Do not use the scripts here for new work.**\
-Run each step as a program job instead (see "One run, start to finish"), so the run has a box with a plain-English description.
+**The scripts are gone.**\
+Run each step as a program job (see "One run, start to finish"), so the run has a box with a plain-English description.
 
 ## What is here
 
-These are the files of the old by-hand route, and the table says what each did.\
-The job form of each step is in "One run, start to finish".
+The old scripts (`node_do.sh`, `q.sh`, `setup_node.sh`, `make_bundle.sh`, `fin.sh`, `fin2.sh`, `close.sh`) are removed, and git history has them.\
+The table says what is left.
 
 | file | purpose |
 |---|---|
-| `node_do.sh` | state / start / stay / upload / run / fetch for one node, through the ops library |
-| `make_bundle.sh` | packs checker, generators and data files as `bundle.tgz` |
-| `setup_node.sh` | first script on a node: private numpy/scipy, folders, stay-up marker |
-| `fin.sh` | on the node, for one t: retry passes, claims, exact re-check |
-| `fin2.sh` | on the node, for one t and a list of L: level 2, its claims, exact re-check |
-| `close.sh` | on the node, for one t: the time-boxed ending. Stops the search, turns unfinished jobs into per-A_1 retries, runs them for a fixed number of minutes, removes cut-off files, writes claims, runs the exact re-check |
 | `../gen/summarise.py` | reads each node's results (a folder from `job.py results`) and writes `summary.json`; `gen/heatmap.py` draws the picture |
 | `PORT_BRIEF.md` | hand-over brief for a Rust port of the checker and then the search |
-| `q.sh` | a lighter variant of `node_do.sh`: runs a script over plain ssh with a cached address |
-| `jobs.md` | the command for each step |
-| `../gen/engine.py` | the one place that picks the search engine (`T14CUTS_ENGINE`, Rust by default, Python when asked); `fin.sh`, `fin2.sh`, `close.sh` and `redo_errors.py` ask it; stops if the engine cannot be used, never falls back |
+| `jobs.md` | the command of each program, to run as a job |
+| `../gen/engine.py` | the one place that picks the search engine (`T14CUTS_ENGINE`, Rust by default, Python when asked); `redo_errors.py` asks it and the commands in `jobs.md` go through it; stops if the engine cannot be used, never falls back |
 
 ## One run, start to finish
 
 A program job runs a program from a commit on one node and copies its output to S3.\
-Every step of the old route has a job form, and the run gets a box on the dashboard with its description.
+Every step of the old route (all of its scripts are removed) has a job form, and the run gets a box on the dashboard with its description.
 
 `docs/JOBS.md` ("Program jobs") says how they work, and the programs are in `rust/certsearch/`.
 
 | Old step | As a job |
 |---|---|
-| `make_bundle.sh`, `put.sh` (removed) | the commit of the run |
+| `make_bundle.sh`, `put.sh` | the commit of the run |
 | `setup_node.sh` | `--pip` |
 | `node_do.sh ... start` | `--wake auto` |
 | root search, retries | `suite.py --suites sweep` |
 | `fin.sh` for t=14 | `suite.py --suites fin` |
 | `fin.sh`, `fin2.sh`, other t | a sweep, then `claims.py` |
 | exact re-check | `--recheck` on the sweep |
-| `getfile.sh` (removed), `fetch` | `job.py results` |
+| `getfile.sh`, `fetch` | `job.py results` |
 | `stay`, `unstay` | not needed |
 
 - **Which section:** the sweep is "The sweep run", the t=14 fin run is "The fin run" and the claims step is "The claims step after a sweep", all in `rust/certsearch/README.md`.
@@ -92,8 +85,7 @@ The ones about long tails, cut-off files, crashes and re-checks still do.
   `PISOT_IDLE_GRACE_MIN` (5 minutes by default), whatever else is running on it.
   aws-east1 went down this way 10 minutes into a leaf run. The documented switch is
   `touch /var/lib/pisot/data/stay_up` (`cluster/node/README.md`, "Running out of work");
-  `setup_node.sh` sets it and `node_do.sh <cluster> unstay` removes it. **Remove it when done,
-  or the node stays on and keeps billing.**
+  the old `setup_node.sh` set it and `node_do.sh <cluster> unstay` removed it. A job needs no marker.
 - **`start.sh` unparks.** Starting a node removes its parked marker, so the watchdog may start it
   again after a preemption. Stop it with `stop.sh` at the end to park it again.
 - **Hold.** A node with `PISOT_HOLD=0` in `/etc/pisot/node.env` resumes production work when it
@@ -106,14 +98,14 @@ The ones about long tails, cut-off files, crashes and re-checks still do.
   `nohup setsid CMD > LOG 2>&1 < /dev/null &`. Without `< /dev/null`, or with the job behind
   `A || B &`, the ssh call does not return until the job ends.
 - **The laptop.** `gcloud` and `aws` under WSL are slow Python programs and every transfer fills
-  the WSL page cache (it held 6.6 GB of 16 GB). `q.sh` uses plain ssh with the address
+  the WSL page cache (it held 6.6 GB of 16 GB). The old `q.sh` used plain ssh with the address
   cached in a file; after a large fetch run
   `wsl -d Ubuntu -u root -- sh -c "sync; echo 3 > /proc/sys/vm/drop_caches"`.
 - **Long tails.** `drive2.py` ends with a few very long jobs (cells with real survivors). The
-  retry passes, the claims and the re-check do not need them: run `fin.sh` on what is finished
+  retry passes, the claims and the re-check do not need them: run the fin suite on what is finished
   and again at the end; everything is resumable from its `*.res.json` files.
 - **Long tails, second lesson.** One root job covers a whole A_1 window in one process, so a
-  window with a few hard A_1 holds a core for hours while the other cores idle. `close.sh` is
+  window with a few hard A_1 holds a core for hours while the other cores idle. The old `close.sh` was
   the fix that worked: stop the search, let `gen/split_unfinished.py` mark the unfinished jobs,
   and `fallback.py` retries each A_1 of those windows on its own across all cores. It runs a
   quick sweep first (two polynomial sets, 1,500 nodes; 2,915 retries took about 3 minutes on 30
@@ -146,8 +138,7 @@ The ones about long tails, cut-off files, crashes and re-checks still do.
   while another session's Rust checker (`certcheck`, started by `~/t14port/run_final.sh`) was
   23 minutes into a run on the same node. I had to start the node again and start that run
   again. `unstay.sh` (removed since) printed the busiest processes; now `job.py status` shows what each node is running, so read it before `stop.sh`. A
-  Google node also comes back with a new address: refresh the cache with
-  `q.sh <cluster> <script> refresh`, or every helper keeps calling the old one.
+  Google node also comes back with a new address; the removed `q.sh` cached it in `ops/.addr_<cluster>`.
 - **Two retry files for one class.** A pushed retry and a later retry can both exist for the
   same (mask, A_1, class), one of them without success. `collect_l2.py` and `drive_l2.py` now
   take one success as enough; an earlier version counted such a class as alive (it could only

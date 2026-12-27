@@ -24,7 +24,7 @@ A suite run builds the binary on the node.\
 The old by-hand route copied one built on the laptop to `~/t14port/drivers`, with a script that is now removed.
 `T14CUTS_ENGINE=python` runs the Python drivers of `gen/` instead.
 If the engine asked for cannot be used (no binary, no pin or a binary that does not match its pinned sha256, a failed selftest, a driver missing), the step stops with an error.
-Keep one engine per output folder: `fin.sh` and `fin2.sh` use whichever engine is set, so set `T14CUTS_ENGINE=python` for a folder the Python search started.
+Keep one engine per output folder: a later step uses whichever engine is set, so set `T14CUTS_ENGINE=python` for a folder the Python search started.
 It never runs the other engine instead.
 `python3 engine.py check` prints which engine would run and why it cannot, if it cannot.
 `certify2.py` (`recheck.py`) checks the result for either engine and is not part of the switch.
@@ -54,14 +54,14 @@ It never runs the other engine instead.
 | drop results that used an even polynomial under the old class rule | `python3 invalidate_even.py ../out/root T [apply]` | lists (or deletes) retry results won with c8, c12, c16, c24 outside class (1,1) |
 | residue splits (section 14) | set `T14CUTS_M3=1` for `drive2.py`, `fallback.py`, `push.py`, `drive_l2.py` | off by default |
 | survey of what survives (float) | `python3 parity_survey.py $LIB ../out/root NPROC T L` | surviving patterns by parity of the interval counts and residue state |
-| time-boxed ending for one t (old route; the job form is a sweep with `--limit-min`) | `bash ../ops/close.sh T NPROC MINUTES L [L ...]` | split, retry, clean, claims, re-check; appends to `../logs/fin.log` |
+| time-boxed ending for one t | a sweep with `--limit-min` (the old `close.sh` is removed) | split, retry, clean, claims, re-check |
 | picture | on the laptop: `job.py results ID` for each node's job into one folder each, `python gen/summarise.py FOLDER certs`, `python gen/heatmap.py certs/summary.json certs/heatmap_new_exclusions.html` | `summary.json`, the heat map |
 | before/after tables | on the laptop: `python gen/report.py certs/summary.json data/ledger_t13.json > certs/tables.md` | Markdown tables per t, level 2, re-check list |
 | end of a run on one node | `python3 cluster/ops/job.py results ID` (the node powers itself off after the grace) | the output folder, copied from S3 |
-| everything after the root search, for one t (old route; the job forms are `suite.py --suites fin` for t=14, else a sweep and `claims.py`) | `bash ../ops/fin.sh T LMIN NPROC` then `bash ../ops/fin2.sh T NPROC L [L ...]` | appends to `../logs/fin.log` |
+| everything after the root search, for one t | `suite.py --suites fin` for t=14, else a sweep and `claims.py` (the old `fin.sh` and `fin2.sh` are removed) | retry, push, claims, level 2, re-check |
 
-Order for a new t: job list → root search → `fin.sh` (retry, push, claims, re-check) → `fin2.sh`
-(level 2 on what survived, claims, re-check). A push with other polynomial sets is
+Order for a new t: job list → root search → the fin suite (retry, push, claims, re-check) → level 2
+(on what survived, claims, re-check). A push with other polynomial sets is
 `T14CUTS_SUFFIX=y python3 engine.py run push.py ... "c5,c7,c11;c5,c7,c14,c18"`; the suffix keeps its files apart.
 
 `stored_survivors.jsonl` has one line per cell: `{"t":..,"case":"A","delta":1,"L":..,"survivors":[Q,...]}`
