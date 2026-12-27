@@ -223,6 +223,26 @@ class SlimArchive(unittest.TestCase):
         self.assertEqual(self.la.add([src], ledger, archive), 1)              # a full record differs: refused
 
 
+class ArchiveSummaries(unittest.TestCase):
+    def setUp(self):
+        self.root = os.path.join(tempfile.mkdtemp(), 'ledger')
+
+    def test_a_cell_file_without_a_summary_is_reported(self):
+        archive(row(L=5) + '\n', 'B_12_d1_L5', self.root)
+        archive(row(L=6) + '\n', 'B_12_d1_L6', self.root)
+        open(f'{self.root}/t12/B_12_d1_L5.compact.json', 'w').write('{}')
+        got = check_results.check_summaries(self.root)
+        self.assertEqual(len(got), 1)
+        self.assertIn('B_12_d1_L6.json.gz', got[0][0])
+        self.assertIn('summary', got[0][1])
+
+    def test_summary_files_are_not_cell_files(self):
+        archive(row(L=5) + '\n', 'B_12_d1_L5', self.root)
+        open(f'{self.root}/t12/B_12_d1_L5.compact.json', 'w').write('{}')
+        self.assertEqual(check_results.check_summaries(self.root), [])
+        self.assertEqual(len(check_results.archive_files(self.root)), 1)
+
+
 class Survivors(unittest.TestCase):
     # Worked by hand. t=1, Q = 2y - 3: A = 2(z+1)^2 - 3z = 2z^2 + z + 2; delta=1 times (z+1).
     GOOD = {0: [2, 1, 2], 1: [2, 3, 3, 2]}
@@ -440,6 +460,9 @@ class EndToEnd(unittest.TestCase):
     def test_archived_cell_may_be_added_never_changed(self):
         archive(row(L=5) + '\n', 'B_12_d1_L5')
         self.commit('archive a cell')
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 1)   # no summary file beside it yet
+        open(f'{check_results.ARCHIVE}/t12/B_12_d1_L5.compact.json', 'w').write('{}')
+        self.commit('add its summary file')
         self.assertEqual(check_results.main(['--base', 'HEAD~1']), 0)
         self.assertEqual(check_survivors.main([]), 1)   # synthetic rows have no A, LB: checked
         archive(row(L=5, surv=((9, 9),)) + '\n', 'B_12_d1_L5')

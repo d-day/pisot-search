@@ -43,6 +43,7 @@ from fractions import Fraction
 BASE = os.path.dirname(os.path.abspath(__file__))
 RESULTS = os.path.join(BASE, 'q_search_results.jsonl')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
+ARCHIVE_DIR = os.path.join(BASE, 'ledger')   # one gzip file per big cell, cluster/ledger_archive.py
 
 # A node in a test run (PISOT_MODE=speculative; run.sh sets these three) reports
 # the run's own results, checkpoints and queue in a separate 'test_run' block.
@@ -188,6 +189,46 @@ def _queue_done_keys(queue=None):
             qd['thread'] = th
             th.start()
     return qd['keys']
+
+
+def archived_keys(archive=None):
+    """(case, t, delta, L) of every cell kept as its own gzip file under ledger/.
+
+    File names only, nothing is opened. An archived cell is not a row of
+    q_search_results.jsonl, so without this it counts as done only while its
+    queue done marker is in S3, and a cell that ran as a test run never has one.
+    """
+    import committed_ledger
+    return committed_ledger.archived_keys(ARCHIVE_DIR if archive is None else archive)
+
+
+_archived_rows = {}   # summary file -> ((mtime_ns, size), compact row)
+
+
+def archived_rows(archive=None):
+    """Compact rows of the archived cells, from the small summary file beside each one.
+
+    A cell file is too big to open here (the machine has 1 GB), so a cell without a
+    summary file counts as done by name but adds nothing to the totals.
+    """
+    import committed_ledger as la
+    root = ARCHIVE_DIR if archive is None else archive
+    out = []
+    for p in sorted(glob.glob(os.path.join(root, 't*', '*' + la.COMPACT_SUFFIX))):
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        sig = (st.st_mtime_ns, st.st_size)
+        hit = _archived_rows.get(p)
+        if not hit or hit[0] != sig:
+            try:
+                hit = (sig, la.read_compact(p))
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            _archived_rows[p] = hit
+        out.append(hit[1])
+    return out
 
 
 # Dashboard action taxonomy. These names are the contract between the
@@ -376,9 +417,10 @@ def _compact_row(r):
     survivors' raw lll_status values in order (the certificate fingerprint
     hashes that list), and the survivor key of each one not EMPTY/FOUND (so
     recheck evidence can settle it), and which of those are held by an
-    unresolved direct test. `qh` has a hash of every survivor's Q, so a FOUND
-    or unresolved recheck of an inline EMPTY is seen too, and `qz` has the Qs
+    unresolved direct test. `_qh` has a hash of every survivor's Q, so a FOUND
+    or unresolved recheck of an inline EMPTY is seen too, and `_qz` has the Qs
     themselves, compressed, to settle a hash match (hash(-1) == hash(-2)).
+    The summary file of an archived cell has neither (see _overruled).
     `split.nodes_total` is kept for callers that read it.
     """
     surv = r.get('survivors') or []
@@ -412,8 +454,8 @@ def _compact_row(r):
            'nodes': _row_nodes(r), 'raw': raw, 'und': und,
            'und_beta': und_beta, 'found': found, 'd': r.get('d'),
            'n_empty': len(surv) - len(und) - len(found),
-           'n_found': len(found), 'held': held, 'qh': qh,
-           'qz': zlib.compress('\n'.join(qs).encode(), 1)}
+           'n_found': len(found), 'held': held, '_qh': qh,
+           '_qz': zlib.compress('\n'.join(qs).encode(), 1)}
     sp = r.get('split')
     if isinstance(sp, dict) and 'nodes_total' in sp:
         out['split'] = {'nodes_total': sp['nodes_total']}
@@ -443,12 +485,17 @@ def _overruled(cr, strong):
     here = strong.get((cr['case'], cr['t'], cr['delta'], cr['L']))
     if not here:
         return []
+    if '_qh' not in cr:
+        # An archived cell's summary names only its undecided survivors. Any other strong recheck is of an
+        # inline EMPTY, or of a FOUND, and a cell with a FOUND already shows one.
+        named = {k.split('|')[-1] for _, k in cr['und'] if k}
+        return [] if cr['n_found'] else [(-1, v) for q, v in sorted(here.items()) if q not in named]
     other = {i for i, _ in cr['und']} | {i for i, _ in cr['found']}
     hashes = {hash(tuple(map(int, q.split(',')))) for q in here}
-    maybe = [i for i, h in enumerate(cr['qh']) if h in hashes and i not in other]
+    maybe = [i for i, h in enumerate(cr['_qh']) if h in hashes and i not in other]
     if not maybe:
         return []
-    qs = zlib.decompress(cr['qz']).decode().split('\n')
+    qs = zlib.decompress(cr['_qz']).decode().split('\n')
     return [(i, here[qs[i]]) for i in maybe if qs[i] in here]
 
 
@@ -837,8 +884,12 @@ def collect_state():
     if index is None:
         index = _ledgers[path] = LedgerIndex(path)
     rows = index.refresh()
+    have = {(r['case'], r['t'], r['delta'], r['L']) for r in rows}
+    # The committed ledger is the main file plus the per-cell files (cluster/ledger_archive.py).
+    rows = rows + [r for r in archived_rows() if (r['case'], r['t'], r['delta'], r['L']) not in have]
     done_keys = {(r['case'], r['t'], r['delta'], r['L']) for r in rows}
     done_keys |= _queue_done_keys()
+    done_keys |= archived_keys()
 
     resolved = recert_resolved()
     # Identity of FOUND survivors, so the dashboard can tell the expected

@@ -109,18 +109,21 @@ def _run_tr1_task(task):
     }
 
 
-def saved_evidence(rows, ckpts):
+def saved_evidence(rows, ckpts, archived=()):
     """{survivor key: [(where, record), ...]} from everything saved: the ledger, its archive, the committed
     rechecks and those beside the ledger, the checkpoints with their sidecars, and what this machine kept
-    for any cell in `rows` or `ckpts`, also one without a split file."""
-    out = {}
+    for any cell in `rows`, `ckpts` or `archived`, also one without a split file. Archived files are read one
+    at a time, and of a cell that is only there just what a certificate must stop on: they are too big to hold."""
+    out, here = {}, {(r['case'], r['t'], r['delta'], r['L']) for r in rows} | set(ckpts)
 
     def add(where, cell, recs):
         for s in recs:
             out.setdefault(recertify.surv_key(*cell, s['Q']), []).append((where, s))
-    for where, some in (('the ledger', rows), ('the ledger archive', ledger_archive.records(os.path.join(PIPE_DIR, 'ledger')))):
-        for r in some:
-            add(where, (r['case'], r['t'], r['delta'], r['L']), r.get('survivors') or [])
+    for r in rows:
+        add('the ledger', (r['case'], r['t'], r['delta'], r['L']), r.get('survivors') or [])
+    for r in map(ledger_archive.read_record, ledger_archive.archive_files(os.path.join(PIPE_DIR, 'ledger'))):
+        cell = (r['case'], r['t'], r['delta'], r['L'])
+        add('the ledger archive', cell, [s for s in r.get('survivors') or [] if cell in here or _must_stop(s)])
     for path in (os.path.join(CERT_DIR, 'recert_results.jsonl'), os.path.join(PIPE_DIR, 'recert_results.jsonl')):
         if os.path.exists(path):
             with open(path) as f:
@@ -130,9 +133,13 @@ def saved_evidence(rows, ckpts):
                         add('a recheck', (r['case'], r['t'], r['delta'], r['L']), [r])
     for cell, ck in ckpts.items():
         add('a checkpoint', cell, q_search._load_all_survivors(ck))
-    for cell in {(r['case'], r['t'], r['delta'], r['L']) for r in rows} | set(ckpts):
+    for cell in here | set(archived):
         add('evidence kept on this machine', cell, q_search.saved_evidence(*cell))
     return out
+
+
+def _must_stop(s):
+    return evidence.proof_decision(s) in (evidence.FOUND, evidence.UNRESOLVED)
 
 
 def settle_from_evidence(items, saved, cells):
@@ -155,8 +162,8 @@ def settle_from_evidence(items, saved, cells):
     for key, recs in saved.items():
         case, t, delta, L, _ = key.split('|')
         if key not in listed and (case, int(t), int(delta), int(L)) in cells:
-            stop += [f'{key}: {evidence.decision(s)} in {where}, not a survivor of this certificate'
-                     for where, s in recs if evidence.strong(s)]
+            stop += [f'{key}: {evidence.proof_decision(s)} in {where}, not a survivor of this certificate'
+                     for where, s in recs if _must_stop(s)]
     if stop:
         raise RuntimeError(f'{len(stop)} saved answers must be settled by hand before making a certificate: '
                            + '; '.join(stop[:10]))
@@ -323,6 +330,13 @@ def build_trace2_partial_certificate(workers, cert_max_t=11):
     res_path = os.path.join(PIPE_DIR, 'q_search_results.jsonl')
     rows = [json.loads(l) for l in open(res_path) if l.strip()]
     done_map = {(r['case'], r['t'], r['delta'], r['L']): r for r in rows}
+    # Cells kept as their own files under ledger/ are part of the ledger: counted from their
+    # summary files, which are small. Their survivors are all at t >= 13, above cert_max_t.
+    sys.path.insert(0, PIPE_DIR)
+    import committed_ledger
+    la = committed_ledger.archive()
+    archived = {(c['case'], c['t'], c['delta'], c['L']): c
+                for c in la.compact_rows(committed_ledger.archive_dir_of(res_path))}
 
     ckpts = {}
     for p in sorted(glob.glob(os.path.join(PIPE_DIR, 'q_search_checkpoint', 'split_*.json'))):
@@ -347,16 +361,18 @@ def build_trace2_partial_certificate(workers, cert_max_t=11):
                     d = degree_d(case, t, delta)
                     if L <= l_cap(case, d) and ceiling(case, t, delta, L, trace_k=2) > 0 and d <= 37:
                         expected.append((case, t, delta, L))
-        done_keys = [k for k in expected if k in done_map]
-        prog_keys = [k for k in expected if k not in done_map and k in ckpts]
-        unstarted = [k for k in expected if k not in done_map and k not in ckpts]
+        done_keys = [k for k in expected if k in done_map or k in archived]
+        prog_keys = [k for k in expected if k not in done_map and k not in archived and k in ckpts]
+        unstarted = [k for k in expected if k not in done_map and k not in archived and k not in ckpts]
         coverage_by_t[str(t)] = {
             'degrees': f'{2*t+2}-{2*t+4}',
             'expected_tasks': len(expected),
             'completed_tasks': len(done_keys),
             'in_progress_tasks': len(prog_keys),
             'not_started_tasks': len(unstarted),
-            'amgm_survivors_completed': sum(len(done_map[k].get('survivors', [])) for k in done_keys),
+            'amgm_survivors_completed': sum(
+                len(done_map[k].get('survivors', [])) if k in done_map else archived[k]['n_surv']
+                for k in done_keys),
             'amgm_survivors_in_progress': sum(len(ckpts[k].get('survivors', [])) for k in prog_keys),
         }
 
@@ -390,8 +406,8 @@ def build_trace2_partial_certificate(workers, cert_max_t=11):
                 'L': k[3], 'd': degree_d(k[0], k[1], k[2]),
                 'Q': s['Q'], 'F0': s['F0'], 'LB': s['LB'], 'trace_k': 2,
             })
-    settle_from_evidence(precached_results + amgm_items, saved_evidence(rows, ckpts),
-                         set(done_map) | {k for k in ckpts if k[1] <= cert_max_t})
+    settle_from_evidence(precached_results + amgm_items, saved_evidence(rows, ckpts, archived),
+                         set(done_map) | set(archived) | {k for k in ckpts if k[1] <= cert_max_t})
     for r in precached_results:         # they are not checked again, so nothing saved may say otherwise
         if r.pop('saved_empty', None) is not True or 'prior_solutions' in r:
             raise RuntimeError(f"{r['case']}{r['t']} d{r['delta']} L{r['L']} Q={r['Q']} was taken as EMPTY from the "
@@ -434,6 +450,7 @@ def build_trace2_partial_certificate(workers, cert_max_t=11):
         'enum_q_c_sha256': sha256_file(os.path.join(PIPE_DIR, 'enum_q.c')),
         'pisot_solver_py_sha256': sha256_file(os.path.join(PIPE_DIR, 'pisot_solver.py')),
         'q_search_results_jsonl_sha256': sha256_file(res_path),
+        'ledger_archive_cells': len(archived),
         'scope': {
             'trace': -2,
             'target_degrees': 'd <= 37 (testing conjecture D(2) = 38)',
@@ -448,7 +465,7 @@ def build_trace2_partial_certificate(workers, cert_max_t=11):
             ],
         },
         'summary': {
-            'completed_tasks_total': len(rows),
+            'completed_tasks_total': len(rows) + len(archived),
             'active_checkpoints_total': len(active_summary),
             'active_checkpoint_nodes_total': sum(a['nodes_explored'] for a in active_summary),
             'amgm_survivors_total': len(cert_results),

@@ -3689,7 +3689,7 @@ function render() {
 const RENDER_GAP_MS = 900;
 let lastRender = 0, renderQueued = false, polling = false;
 const HOLD_MAX_MS = 8000;
-let drawn = false, resuming = false, pollStartedAt = 0;
+let resuming = false, pollStartedAt = 0;
 const SCROLL_SETTLE_MS = 350, SCROLL_HOLD_MAX_MS = 10000;
 let touching = false, lastScrollAt = -Infinity, scrollHeldSince = 0;
 const scrollStats = { deferred: 0, longestMs: 0 };
@@ -3708,7 +3708,7 @@ function scrollBusy() {
   scrollStats.longestMs = Math.max(scrollStats.longestMs, held);
   return true;
 }
-const holdRender = () => scrollBusy() || (polling && (!drawn || resuming) && Date.now() - pollStartedAt < HOLD_MAX_MS);
+const holdRender = () => scrollBusy() || (polling && resuming && Date.now() - pollStartedAt < HOLD_MAX_MS);
 function scheduleRender() {
   if (document.hidden || renderQueued || holdRender()) return;
   renderQueued = true;
@@ -3748,7 +3748,7 @@ async function uiTick() {
   if (!polling && Date.now() - fullAt >= fullPollMs([lastFull.gcp, ...lastFull.aws.map(x => x.data), ...lastFull.ora.map(x => x.data)])) {
     polling = true;
     pollStartedAt = Date.now();
-    try { await pollFull(); } finally { polling = false; drawn = true; resuming = false; }
+    try { await pollFull(); } finally { polling = false; resuming = false; }
   }
   if (holdRender()) return;      // another tick's poll is still running: its redraw comes when it lands
   if (Date.now() - lastRender >= RENDER_GAP_MS) render();

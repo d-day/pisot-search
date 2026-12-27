@@ -733,6 +733,11 @@ def check_results():
             r = json.loads(ln)
             for s in r.get('survivors', []):
                 survs.append(('done', r['case'], r['t'], r['delta'], r['L'], s))
+    # Cells kept as their own files under ledger/ are part of the ledger too.
+    import committed_ledger
+    for r in committed_ledger.archive().iter_rows('', committed_ledger.archive_dir_of(res_path)):
+        for s in r.get('survivors', []):
+            survs.append(('done', r['case'], r['t'], r['delta'], r['L'], s))
     for p in sorted(glob.glob(os.path.join(BASE, 'q_search_checkpoint', 'split_*.json'))):
         try: d = json.load(open(p))
         except Exception: continue

@@ -27,7 +27,8 @@ This says what each check looks for, so you know why one failed.
 - **Results ledger guard:** `muse-resume/pipeline/q_search_results.jsonl`.\
   Every line must be exactly as `json.dumps` writes it, with no repeated task.\
   Against the base, no task may disappear and no existing survivor set may change.\
-  Cells archived in `muse-resume/pipeline/ledger/` (one gzip file per cell, `cluster/ledger_archive.py`) must hold one such line for the cell their name says, may not also be in the main file, and are never changed or removed.
+  Cells archived in `muse-resume/pipeline/ledger/` (one gzip file per cell, `cluster/ledger_archive.py`) must hold one such line for the cell their name says, may not also be in the main file, and are never changed or removed.\
+  Each also needs its summary file `<cell>.compact.json` beside it (`ledger_archive.py summarize`), which the dashboard reads; `analysis/test_ledger_compact.py` checks that every summary matches its cell file.
 - **Survivor check:** every survivor in the ledger.\
   The saved polynomial must be exactly the one its $Q$ gives, tested without the pipeline's code.\
   A row marked `"slim": ["A_coeffs_asc"]` (`ledger_archive.py add --slim`) may leave the saved polynomial out, to keep a very large cell under GitHub's 100 MB limit.\

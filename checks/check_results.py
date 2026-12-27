@@ -22,6 +22,9 @@ Cells too large for that file live beside it, one gzip file per cell
 (muse-resume/pipeline/ledger/t<t>/<cell>.json.gz, see cluster/ledger_archive.py).
 Each must hold one json.dumps line for the cell its name says, a cell may not be in
 both places or archived twice, and an archived file is never changed or removed.
+Each cell file also has a small summary file beside it (`<cell>.compact.json`, written by
+`cluster/ledger_archive.py`) that the dashboard reads; a cell without one is a failure.
+A summary may be corrected later; analysis/test_ledger_compact.py checks it against its cell file.
 Exit 1 on any failure.
 """
 import argparse, glob, gzip, json, os, sys
@@ -135,6 +138,17 @@ def check_archive(head_rows, archive=ARCHIVE):
     return problems, len(files)
 
 
+def check_summaries(archive=ARCHIVE):
+    """[(path, message)] for each archived cell file with no summary file beside it."""
+    out = []
+    for path in archive_files(archive):
+        path = path.replace(os.sep, '/')
+        summary = path[:-len('.json.gz')] + '.compact.json'
+        if not os.path.exists(summary):
+            out.append((path, 'has no summary file; run python3 cluster/ledger_archive.py summarize'))
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--base', default='')
@@ -148,12 +162,12 @@ def main(argv=None):
         fails += 1
         annotate('error', PATH, line, msg)
     archive_problems, n_archived = check_archive(head_rows)
-    for path, msg in archive_problems:
+    for path, msg in archive_problems + check_summaries():
         fails += 1
         annotate('error', path, 0, msg)
     base = resolve_base(a.base)
     for path in changed_files(base, 'DMRT'):
-        if path.startswith(ARCHIVE + '/'):
+        if path.startswith(ARCHIVE + '/') and path.endswith('.json.gz'):
             fails += 1
             annotate('error', path, 0, 'archived ledger files are never changed, moved or removed')
     if base and PATH in changed_files(base, 'MD'):

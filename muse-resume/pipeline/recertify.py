@@ -82,6 +82,7 @@ def load_recert(path):
 
 def undecided_survivors(results_path, task=None, unresolved=None):
     """[(case, t, delta, L, Q, inline_status)] from the results ledger, deduped.
+    The ledger is the results file plus the per-cell files in the ledger/ folder beside it.
     unresolved: a set that gets the keys whose direct test is on record as unresolved."""
     seen, out = set(), []
     if not os.path.exists(results_path):
@@ -107,6 +108,25 @@ def undecided_survivors(results_path, task=None, unresolved=None):
                 continue
             seen.add(k)
             out.append((*key, list(s['Q']), st))
+    # Cells kept as their own files under ledger/ beside the results file (cluster/ledger_archive.py).
+    # Their summary files list every undecided candidate, so no cell file is opened.
+    import committed_ledger
+    archive = committed_ledger.archive_dir_of(results_path)
+    for cr in committed_ledger.compact_rows(archive):
+        key = (cr['case'], cr['t'], cr['delta'], cr['L'])
+        if task is not None and key != task:
+            continue
+        for i, skey in cr['und']:
+            st = cr['raw'][i]
+            if (st not in UNDECIDED and i not in cr['held']) or skey is None:
+                continue
+            k = surv_key(*key, [int(x) for x in skey.split('|')[-1].split(',')])
+            if unresolved is not None and i in cr['held']:
+                unresolved.add(k)
+            if k in seen:
+                continue
+            seen.add(k)
+            out.append((*key, [int(x) for x in skey.split('|')[-1].split(',')], st))
     return out
 
 

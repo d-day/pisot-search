@@ -205,7 +205,10 @@ These apply to every node that takes this code, whichever walk it runs.
 - **Checks that stop more often:** `checks/check_results.py` fails when an answer is taken back or contradicted, and `cluster/ledger_archive.py add` reports a record that disagrees.
 - **Certificates:** `cluster/certify_rows.py` blocks a row when a recheck names a survivor the ledger does not list.\
   `cluster/generate_certificates.py` reads all saved evidence for every cell it certifies, also what this machine kept without a split file, and stops on a conflict.\
-  It reuses an `EMPTY` from the ledger only if that answer counts toward the proof.
+  It reuses an `EMPTY` from the ledger only if that answer counts toward the proof.\
+  It also stops on a solution or an unresolved decision in an archived cell, which it counts as completed but does not list.
+- **Archived cells:** the summary file beside each one marks its unresolved decisions, so rechecks and the live view keep them.\
+  A summary without any has the same content as before.
 
 ## Provenance
 

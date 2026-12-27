@@ -323,6 +323,39 @@ class Readers(Files):
             strong = watch_status._strong_rechecks(resolved(*some))
             self.assertEqual(watch_status._overruled(crows[0], strong), [(0, 'FOUND'), (1, 'UNRESOLVED')])
 
+    def archived(self, *survivors):
+        """A results file with nothing in it and the cell in the archive beside it; (path, its summary's row)."""
+        import committed_ledger
+        main, archive = self.file('q_search_results.jsonl', []), os.path.join(self.d, 'ledger')
+        shutil.rmtree(archive, ignore_errors=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ledger_archive.add([self.file('done.json', [row(*survivors)])], main, archive), 0)
+            self.assertEqual(ledger_archive.summarize(archive, check=True), 0)
+        return main, next(committed_ledger.compact_rows(archive))
+
+    def test_an_archived_hold_is_still_a_hold(self):
+        """The summary file is all that rechecks and the live view read of an archived cell."""
+        key = recertify.surv_key(*KEY, Q_CAND)
+        for held in (HELD, dict(HELD, lll_status='EMPTY')):
+            main, cr = self.archived(held, surv('EMPTY', q=ROWS[0]))
+            unresolved = set()
+            self.assertEqual([x[4] for x in recertify.undecided_survivors(main, unresolved=unresolved)], [Q_CAND])
+            self.assertEqual(unresolved, {key})
+            self.assertEqual(watch_status._resolved_und(cr, {key: 'EMPTY'}), ('UNRESOLVED',))
+        main, cr = self.archived(OPEN)
+        unresolved = set()
+        self.assertEqual(len(recertify.undecided_survivors(main, unresolved=unresolved)), 1)
+        self.assertEqual(unresolved, set())
+        self.assertEqual(watch_status._resolved_und(cr, {key: 'EMPTY'}), ('EMPTY',))
+
+    def test_a_recheck_that_contradicts_an_archived_empty_is_seen(self):
+        key = recertify.surv_key(*KEY, Q_CAND)
+        for inline, answer, valid, overruled in ((EMPTY, 'FOUND', 1, 1), (EMPTY, 'UNRESOLVED', 0, 1), (EMPTY, 'EMPTY', 0, 0),
+                                                 (OPEN, 'FOUND', 1, 0), (FOUND, 'FOUND', 1, 0)):
+            cr = self.archived(inline)[1]
+            self.assertEqual(len(watch_status._valid_cells([cr], {key: answer})), valid, (inline, answer))
+            self.assertEqual(len(watch_status._overruled(cr, watch_status._strong_rechecks({key: answer}))), overruled)
+
     def watch(self, inline, *rechecks):
         """(undecided, valid, valid cells) of the live view."""
         resolved = watch_status.recert_resolved([self.file('r%d.jsonl' % len(os.listdir(self.d)), rechecks)])
@@ -483,6 +516,26 @@ class Certificates(Files):
                 q_search.keep_evidence(*KEY, [strong])
             with mock.patch.object(shutil, 'rmtree'), self.assertRaises(RuntimeError):      # build() keeps the folder
                 self.build(EMPTY)
+
+    def test_an_answer_of_an_archived_cell_stops_it(self):
+        """The certificate counts archived cells as completed, but does not list their survivors."""
+        import generate_certificates as gc
+        cell = ('A', 13, 1, 2)
+        archive = os.path.join(self.d, 'ledger')
+        for s, stops in ((EMPTY, False), (OPEN, False), (HELD, True), (FOUND, True), (dict(EMPTY, astra_walk={}), True)):
+            with self.subTest(s):
+                shutil.rmtree(archive, ignore_errors=True)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    ledger_archive.add([self.file('done.json', [row(s, key=cell)])], self.file('none.jsonl', []), archive)
+                with mock.patch.object(gc, 'PIPE_DIR', self.d), mock.patch.object(gc, 'CERT_DIR', self.d), \
+                        mock.patch.object(q_search, 'CKPT_DIR', os.path.join(self.d, 'none')):
+                    saved = gc.saved_evidence([], {}, [cell])
+                with self.assertRaises(RuntimeError) if stops else contextlib.nullcontext():
+                    gc.settle_from_evidence([], saved, {cell})
+        with mock.patch.object(q_search, 'CKPT_DIR', self.d), mock.patch.object(gc, 'PIPE_DIR', os.path.join(self.d, 'none')), \
+                mock.patch.object(gc, 'CERT_DIR', self.d), contextlib.redirect_stdout(io.StringIO()):
+            q_search.keep_evidence(*cell, [HELD])
+            self.assertEqual(len(gc.saved_evidence([], {}, [cell])), 1)         # kept on this machine only
 
     def test_an_empty_answer_that_does_not_count_is_not_reused(self):
         for bad in (dict(EMPTY, astra_walk={}), dict(HELD, lll_status='EMPTY')):
