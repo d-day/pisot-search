@@ -27,7 +27,7 @@ Different tools only work in certain command windows.
 | Public status feeds | Plain HTTPS: `curl` from Git Bash works without the AWS CLI. |
 | SSH keys for cloud nodes | WSL `~/.ssh/`.<br>Which key file belongs to which AWS key pair is in the local operational secrets file, not in the repo. |
 | Python | Use WSL (currently 3.14, with mpmath and sympy).<br>On Windows, `python`/`python3` is either the Microsoft Store stub (fails with exit 49) or, in some agent workspaces, a bare install without numpy/scipy/matplotlib.<br>Since 2026-12-22 the Git Bash `python` is 3.15 and runs the repo checks and `cluster/certify_rows.py`; check before relying on it elsewhere. |
-| `pip`, `venv`, `boto3` | Not installed in WSL (no `ensurepip`).<br>See "Testing with boto3". |
+| `pip`, `venv`, `boto3` | System Python in WSL has no `pip` and no `boto3`; `venv` works.<br>The nodes' pinned `boto3` is in the venv `~/.venvs/pisot-aws` (installed 2026-12-27).<br>See "Testing with boto3". |
 | C compiler for `enum_q` | WSL `gcc`. |
 
 ## Running WSL commands from an agent
@@ -198,15 +198,27 @@ These are reasons tests can fail or be skipped on the laptop.
 **Testing with boto3.**\
 `cluster/s3_queue.py` falls back to `ClientError = Exception` when boto3 is missing, which changes which errors count as "absent" and which count as "transient".\
 Run queue tests both ways.\
-`cluster/test_aws_lib.py` runs the queue through the nodes' pinned `boto3`; its first lines give the command.\
-To get boto3 without touching system Python:
+`cluster/test_aws_lib.py` runs the queue through the nodes' pinned `boto3`; its first lines give the command.
+
+Plain `python3` has no `boto3` on purpose, so it is the "without boto3" case.
+`~/.venvs/pisot-aws/bin/python` is the "with boto3" case; it holds exactly the hashed list in `cluster/node/aws_lib.txt`.
 
 ```sh
-curl -sS -o /tmp/get-pip.py https://bootstrap.pypa.io/get-pip.py
-python3 /tmp/get-pip.py -q --target /tmp/pipt
-PYTHONPATH=/tmp/pipt python3 -m pip install -q --target /tmp/bt boto3
-PYTHONPATH=/tmp/bt python3 -m unittest cluster/test_s3_queue.py
+python3 -m unittest cluster/test_s3_queue.py
+~/.venvs/pisot-aws/bin/python -m unittest cluster/test_s3_queue.py
 ```
+
+To rebuild the venv (for example after `aws_lib.txt` changes), without `sudo` and without touching system Python:
+
+```sh
+python3 -m venv --without-pip ~/.venvs/pisot-aws
+curl -sS -o /tmp/get-pip.py https://bootstrap.pypa.io/get-pip.py
+~/.venvs/pisot-aws/bin/python /tmp/get-pip.py -q
+~/.venvs/pisot-aws/bin/python -m pip install -q --require-hashes -r cluster/node/aws_lib.txt
+```
+
+The venv exists on the laptop only; nodes install their own copy when `PISOT_AWS_LIB=1`.
+Only the import was checked after the 2026-12-27 install; the queue tests were not run with it.
 
 **End-to-end worker checks** are skipped unless `muse-resume/pipeline/enum_q` is built:
 `gcc -O2 -o enum_q enum_q.c -lm` in a WSL copy of the tree (see Git and worktrees).\
