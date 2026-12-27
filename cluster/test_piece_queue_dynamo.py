@@ -580,6 +580,8 @@ class Budget(unittest.TestCase):
         q, _ = make_queue(t, units_per_s=5)
         self.assertAlmostEqual(q.set_fleet_nodes(7), 25 * 0.8 / 7)
         self.assertAlmostEqual(q.budget.rate['w'], 25 * 0.8 / 7)
+        self.assertAlmostEqual(q.set_fleet_nodes(4, local_cores=32, total_cores=56), 25 * 0.8 * 32 / 56)
+        self.assertAlmostEqual(q.set_fleet_nodes(4, local_cores=6, total_cores=56), 25 * 0.8 * 6 / 56)
         self.assertEqual(q.set_fleet_nodes(100), 1.0)          # never starves a node
         plain, _ = make_queue(FakeTable())
         self.assertIsNone(plain.set_fleet_nodes(7))
