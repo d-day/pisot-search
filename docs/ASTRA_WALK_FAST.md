@@ -1,12 +1,13 @@
 # The fast Astra walk
 
 The Astra walk is an exact check that tries to rule out every polynomial a survivor still allows.\
-`analysis/astra/verify_fast.py` does the same work with whole numbers instead of fractions, and builds each step on the one before.\
+`analysis/astra/verify_fast.py` does the same work with whole numbers instead of fractions, and builds each step on the one before.
+
 On the node runs below it gave identical results and ran the walk 5.2 times faster on the hard survivors.
 
-It runs in test runs only, and the default stays the original `analysis/astra/verify.py`.\
-Both reviewers said "approve with conditions", and neither approved counting its results toward the proof.\
-The project owner's `PROOF-PATH` approval is still needed, and "Input contract" says how far the equivalence is proven.
+The proof path can select it, but nothing does: the default everywhere is the original `analysis/astra/verify.py`.\
+Both reviewers said "approve with conditions".\
+The project owner's `PROOF-PATH` approval is still needed, and "Before proof use" lists what is done and what is not.
 
 ## What it is
 
@@ -17,8 +18,9 @@ A survivor is a case the search left open; a checker run gives saved survivors t
 The walk builds a candidate polynomial's coefficients one level at a time, as lists called prefixes, and drops a prefix when a test on it fails.\
 The cap (`max_prefixes`) is how many prefixes a walk call may visit before it stops.
 
-- **Switch:** `PISOT_TEST_WALK=fast`, in a `--survivors` checker run only.\
+- **Test switch:** `PISOT_TEST_WALK=fast`, in a `--survivors` checker run only.\
   The default is `python`, the reference walk.
+- **Proof switch:** `PISOT_ASTRA_WALK=fast`, never in a test run; see "Selecting it for proof work".
 - **Trace:** `PISOT_TEST_WALK_TRACE=1` adds `walk_trace` to each survivor's line, with either walk.\
   It holds one entry per walk call: the cap, the return values, `complete`, the number of candidates, `candidates_sha256` (a SHA-256 of the ordered candidate list), or the exception raised.
 - **Counters:** with the fast walk, each survivor's line also has `walk`: calls, fallbacks to `verify.py`, prefixes and seconds.
@@ -40,7 +42,7 @@ Two parts of the work change, and the rest is copied.\
 ## Input contract
 
 This section says for which inputs the fast walk is proven and tested to match `verify.check`, and what can still differ outside them.\
-It matters because the docstring of `verify_fast.py` says "for every input", which is wider than what was proven.
+It matters because equality was proven for ordinary integer inputs, not for every object Python lets a caller pass.
 
 Proven and tested, as reported by both reviewers:
 
@@ -60,8 +62,7 @@ Neither changes a mathematical result.\
 `_astra_attempt` in `muse-resume/pipeline/pisot_solver.py` turns any exception into a fall-through to LLL.\
 Read from the code: `walk_trace.py` records the exception's type and message, so a comparison of two traces would show a text difference.
 
-The module's wording of identical behaviour for every input is therefore too broad.\
-Treat this page as the stricter statement until that docstring is corrected.
+The docstring of `verify_fast.py` says the same and points here.
 
 ## How to run
 
@@ -87,9 +88,28 @@ Details are in "Reproduce".
 ## Evidence
 
 This section lists what was measured and what the reviewers checked.\
-Every number here was reported by the node runs or by the reviewers; the author of this page did not re-run or verify them.
+Numbers come from the node runs or from the reviewers.
 
-Four node runs used the same two survivor sets, once with each walk:
+### The whole survivor population
+
+Every survivor of the certified lines was checked once with each walk, in runs named `walkfull-<set>-py` and `walkfull-<set>-fast`.\
+`compare_walk_runs.py --manifest` was run again on 2026-12-27 on the copied results of all six pairs, and exited 0 each time.
+
+| Set | Survivors | Walk speed-up |
+|---|---|---|
+| `easy1` to `easy4` | 509,688 | 2.4 times |
+| `hard` | 1,167 | 5.5 times |
+| `controls` | 202 | 1.3 times |
+
+- **Differences:** none, in any answer or walk trace.
+- **Fallbacks:** 0.
+- **Exceptions:** 0.
+- **Controls:** 201 known Pisot polynomials were FOUND by both walks; the degree-38 row stops at the cap in both.
+- **Reach:** this evidence stops at `t = 13` and `L = 8`.
+
+### Earlier runs and the reviewers' checks
+
+Four earlier node runs used the same two survivor sets, once with each walk:
 
 - **Hard set:** `walkcmp2-hard-py` and `walkcmp2-hard-fast`, 1,167 hard survivors.
 - **Easy set:** `walkcmp2-easy-py` and `walkcmp2-easy-fast`, a sample of 2,472 easy survivors.
@@ -118,31 +138,105 @@ It matters because only an approved, unchanged version may ever be relied on.
 | ASTRA | approve with conditions |
 | `math-fable` | approve with conditions |
 
-- **No proof use:** neither reviewer approved counting results toward the proof.\
-  The project owner's `PROOF-PATH` approval is still needed, and the default stays `python`.
-- **Reviewed versions:** `verify.py` blob `3526fae` and `verify_fast.py` blob `22eed3b`.\
-  Any later change to either file needs a new review.
-- **Check the versions:** `git hash-object analysis/astra/verify.py analysis/astra/verify_fast.py` prints the two blob ids.\
-  On `origin/main` when this page was written they began `3526fae` and `22eed3b`.
+- **Reviewed versions:** `analysis/astra/walk_reviewed.json` is the one list, with full ids.\
+  They are `verify.py` blob `3526faee1f1dc4254536f49bb4f3a19ca0f9eb2b` and `verify_fast.py` blob `f3d723c90b1c5e77b1bb7e5fc6a8c83c7af25896`.
+- **Since the first review:** the reviewers first read `verify_fast.py` blob `22eed3b`.\
+  The current blob differs only in its docstring and in the check that `import verify` loads the file beside it.
+- **Any change needs a new review:** `analysis/test_astra_walk_reviewed.py` fails, and the fast walk refuses to start, when either file changes by one byte.
+- **To update the list:** get the change reviewed by `math-fable` or ASTRA, not by its author.\
+  Then put the new `git hash-object` id and the SHA-256 of the file with LF line endings in `walk_reviewed.json`, in the same pull request.
+- **Line endings:** both checks read the files as git stores them, so a Windows checkout gives the same ids.
 
-The conditions being worked on:
+## Selecting it for proof work
 
-- **Stricter comparison:** a stricter `analysis/astra/compare_walk_runs.py`.
-- **Constant pinned:** a test that pins the `2**48` constant.
-- **Copies guarded:** a guard that the three copied blocks still equal `verify.py`.
-- **Right module:** a check that `import verify` loads the file beside `verify_fast.py`.
-- **This page:** the reference you are reading.
+This section says how the proof path would be switched, and what keeps the switch from being used by accident.\
+It is off: with `PISOT_ASTRA_WALK` absent, empty or `python`, results, rows and fingerprints are the same as before the setting existed.
 
-## What must happen before proof use
+- **Setting:** `PISOT_ASTRA_WALK=python` or `fast`, in the node's own `node.env`.\
+  Any other value stops the program at start-up.
+- **Read once:** `muse-resume/pipeline/walk_selection.py` reads it, once per process.\
+  Both inline checks in `q_search.py` and the recheck in `recertify.py` pass the engine explicitly, with the caps and LLL budgets they always had.
+- **Never in a test run:** `cluster/node/run.sh` removes it from test work and says so in the log.\
+  `worker.py --test-run`, `check_run.py` and `check_item.py` refuse it, and no job can carry it.
+- **Start-up check:** with `fast`, a worker, a recheck and each pool process check the code once, before the first survivor.\
+  A failed check stops the process instead of writing `ERROR` rows.
+- **What is checked:** both modules come from the solver's own `analysis/astra` folder.\
+  Both files are the reviewed versions, and every function in memory is the one that source compiles to.\
+  `verify_fast` uses the same reference module as the solver.
+
+## Provenance
+
+This section says what a row checked with the fast walk records, so a later defect can be traced to the rows it touched.\
+Each such survivor has an extra field `astra_walk`, in `q_search_results.jsonl`, the ledger archive, the checkpoints and `recert_results.jsonl`.
+
+**No `astra_walk` field means the reference Python walk.**
+
+- **`engine`:** `fast`.
+- **`method`:** what settled the survivor: `astra_exact`, `astra_candidates`, `lll` or `astra_unresolved`.
+- **`source`:** the first 12 digits of the blob ids of `verify.py` and `verify_fast.py`.
+- **`caps`:** `walk` and `late` are the prefix caps, `lll` the node budget; 0 means that step was off.
+- **`calls`, `fallbacks`:** walk calls for this survivor, and how many of them were redone by `verify.py`.
+- **`errors`:** only if a walk call raised: its cap and the exception.
+- **`error`:** only in a search row, if the whole check raised.
+- **`unresolved`, `withheld`:** only for an unresolved decision, described next.
+
+`checks/check_survivors.py` refuses a ledger row whose `astra_walk` is incomplete.\
+A resumable check also has the engine, the walk cap and both blob ids in its fingerprint, so progress made with one walk is never continued with the other.
+
+## Unresolved decisions
+
+This section is about one rare case: the walk finished, but the direct test of a polynomial it left did not settle.\
+An example is an exact count of one root outside the unit circle, which means Pisot, while the numerical root test says no.
+
+- **Reference walk:** the survivor goes on to LLL, whose `EMPTY` is accepted.\
+  LLL's last step is the same numerical root test, so it can hide the conflict.\
+  This behaviour is unchanged.
+- **Fast walk:** no `EMPTY` is accepted for that survivor.\
+  It is stored `BUDGET_EXCEEDED`, which every reader treats as undecided, with the method `astra_unresolved`.
+- **What it records:** `unresolved` has the polynomial, its exact count and the numerical answer.\
+  `withheld` has the answer that was not accepted.
+- **It stays:** `recertify.py`, `cluster/certify_rows.py`, `watch_status.py` and `generate_certificates.py` keep it undecided whatever another record says `EMPTY`.\
+  A `FOUND` still settles it.\
+  Nothing else clears it automatically: it needs a person and an independent check.
+- **A walk that raised:** it is recorded in `errors` and excludes nothing.\
+  LLL then searches the whole box itself, so its `EMPTY` counts, under the method `lll`.
+- **How often:** never seen.\
+  None of the 510,855 survivors above took this path, with either walk.
+
+## Before proof use
 
 This section lists the gates between "reviewed" and "counts toward the proof".\
-None of them is done yet.
+The last ones are open, so results of fast runs still count for nothing.
 
-1. **Conditions done:** every condition above is finished, and the files are re-reviewed if either changed.
-2. **Full comparison:** one recorded comparison over the whole survivor population through the dashboard harness.\
-   It includes the long-walk retries and the known positive controls, and `compare_walk_runs.py` must exit 0.
-3. **Owner approval:** the project owner approves under `PROOF-PATH`.
-4. **Until then:** the default stays `python`, and results of fast runs count for nothing toward the proof.
+1. **Done:** the first review's conditions.\
+   They are a stricter `compare_walk_runs.py`, a test of the `2**48` constant, a guard on the copied blocks, and a check that the right `verify.py` is loaded.
+2. **Done:** the full comparison above, with the long walks and the known-answer controls.
+3. **Built, not reviewed:** the selection, the start-up check, the provenance and the rule for unresolved decisions.\
+   They change verifier code, so `math-fable` or ASTRA must read them.
+4. **Open:** the project owner approves under `PROOF-PATH`.
+5. **Open for each new size:** the gate in the next section.
+
+## First cells at a new size
+
+This section is the gate `math-fable` requires before fast rows count at a `t` the comparison has not covered.\
+It is a procedure for people; no code enforces it.
+
+1. **Reference first:** run the first `t = 14` cells with the reference walk, as today.
+2. **Compare:** run those cells' survivors with each walk through the checker harness, every long walk included.\
+   Then run `compare_walk_runs.py --manifest` with a list of exactly those survivors.
+3. **Pass:** it exits 0 with 0 fallbacks.
+4. **Only then** may fast rows at `t = 14` count.\
+   The same holds for each later `t`.
+
+## Later
+
+This section lists what the reviewers asked for once fast rows exist.\
+None of it is built.
+
+- **Audit sample:** check again, with the reference walk through the harness, a random 1% of the fast rows of each cell and every `astra_candidates` row.
+- **Exceptions:** count the exceptions `_astra_attempt` swallows; each is already recorded in `errors`.
+- **Alert:** send a notice for any `fallbacks` above 0.
+- **Memory:** measure it on the first long walks at `t = 14`.
 
 ## Reproduce
 

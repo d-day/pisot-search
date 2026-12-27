@@ -226,7 +226,8 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_WALK_CAP_B` | `--survivors` | the short walk's cap in case B |
 
 `docs/TEST_RUNS.md` says what each one does.\
-`PISOT_TEST_SURVIVORS_TIER` needs a `.csv.gz` survivor file.
+`PISOT_TEST_SURVIVORS_TIER` needs a `.csv.gz` survivor file.\
+The proof path's own walk setting, `PISOT_ASTRA_WALK`, is not a test setting, so no job can carry it.
 
 ## Budget of a job
 

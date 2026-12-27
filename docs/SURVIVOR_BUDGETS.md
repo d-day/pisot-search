@@ -97,7 +97,8 @@ These changes give each candidate more effort before it is set aside.
   A failure costs
   ~10–15 s inside a 110 s search piece; across t=13 that is a few core-hours.
 * Inline survivors now record `lll_method`, `lll_nodes` and `lll_sec`, so
-  future tuning uses all survivors, not only the ~0.25% that reach a recheck.
+  future tuning uses all survivors, not only the ~0.25% that reach a recheck.\
+  A survivor checked with another walk than the reference also has `astra_walk` ([ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md)).
 * `recertify.py` default budgets: **one pass at 20M** (was 2M then 20M).\
   A
   budget is a ceiling, so easy survivors still stop early; the 2M step only

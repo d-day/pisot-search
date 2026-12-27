@@ -4,7 +4,8 @@ python3 -m unittest discover -s analysis -p test_astra_walk_drift.py
 
 analysis/astra/verify_fast.py re-implements verify.check in integer arithmetic. Everything outside three
 blocks was re-derived and reviewed; those three blocks are COPIED TEXT from verify.check (anchors below).
-Two independent reviewers proved the two walks equal for verify.py blob 3526fae and verify_fast.py blob 22eed3b.
+Two independent reviewers proved the two walks equal for verify.py blob 3526fae and verify_fast.py blob 22eed3b;
+the versions that count as reviewed now are in analysis/astra/walk_reviewed.json (test_astra_walk_reviewed.py pins every byte).
 If verify.py is edited inside a copied block, the fast walk silently keeps the old copy and that proof no longer applies.
 This test compares the blocks as text, found by anchor lines (not line numbers), so such an edit fails here.
 
