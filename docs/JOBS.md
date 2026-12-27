@@ -438,7 +438,7 @@ A job that resumes or reads a large local dataset stays on the node that holds i
 * **Where a job's data lives:** `python3 cluster/ops/job.py where <job id>` names the node or nodes, the size, the folder under the node's data folder, and whether that machine is running or stopped.\
   It exits `1` when nothing is known. `--json` gives the same as a list.
 * **Where that comes from:** a node writes one small note, `where/<job id>@<node>.json` in the job list, when it starts a job and again when it stops working on it.\
-  It holds the folder (`speculative/<job id>`), the most the disk grew while the job ran (`gb`), the first and last time (`first_ts`, `last_ts`), `running` or `ended`, and whether the folder was there (`exists`).\
+  It holds the folder (`speculative/<job id>`), the most the disk grew (`gb`), the first and last time (`first_ts`, `last_ts`), `running` or `ended`, and `exists`.\
   Notes are never deleted and do not grow the node reports.\
   A job that ran before this version has no note.\
   `where` and `--same-node-as` then fall back to the owner claim, the reports and the job's own `--node`.
