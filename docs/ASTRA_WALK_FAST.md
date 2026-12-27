@@ -206,9 +206,11 @@ These apply to every node that takes this code, whichever walk it runs.
 - **Certificates:** `cluster/certify_rows.py` blocks a row when a recheck names a survivor the ledger does not list.\
   `cluster/generate_certificates.py` reads all saved evidence for every cell it certifies, also what this machine kept without a split file, and stops on a conflict.\
   It reuses an `EMPTY` from the ledger only if that answer counts toward the proof.\
-  It also stops on a solution or an unresolved decision in an archived cell, which it counts as completed but does not list.
+  It also stops on a solution or an unresolved decision in an archived cell, which it counts as completed but does not list.\
+  It does not start if an archived cell lacks its summary file, or a summary its cell.
 - **Archived cells:** the summary file beside each one marks its unresolved decisions, so rechecks and the live view keep them.\
-  A summary without any has the same content as before.
+  It also names its solutions, so a recheck of another survivor in the same cell shows in the live view.\
+  A summary without either has the same content as before.
 
 ## Provenance
 
@@ -257,6 +259,7 @@ An example is an exact count of one root outside the unit circle, which means Pi
 - **When progress is dropped:** a changed setting or a further copy from another node can replace saved progress.\
   `FOUND` and unresolved rows in it first go to `kept_<cell>.jsonl` beside the checkpoints, and the cell's result takes them back in.\
   Before a cell is stored, everything saved for it is read once more, the progress of split or abandoned pieces included.\
+  If one of those files is there but cannot be read, the cell is neither stored nor cleaned up: the worker sets it aside, reports it, and goes on with the others.\
   `cluster/ckpt_sync.py` also sends them with the checkpoint, and does not resume a copy made with the other walk.\
   It takes evidence only from a copy that differs in nothing but the walk; a copy of another trace has the same name in the bucket.
 - **Known limit:** kept rows are also dropped from a bucket copy of the same trace made under another `ENUM_Q_VERSION` or research switch.\
@@ -279,7 +282,8 @@ The last ones are open, so results of fast runs still count for nothing.
 3. **Fixes to be reviewed:** the selection, the start-up check, the provenance and the rule for unresolved decisions.\
    `math-fable` approved them at commit `90b5853` in the third review round.\
    ASTRA's final review then asked for three fixes: saved answers of a piece that splits after a restart, evidence without a split file, and reuse of an `EMPTY` that does not count.\
-   They are made, and no reviewer has read them yet.
+   ASTRA confirmed those three at `bc0b980` and asked for two more: saved files that cannot be read, and archived cells without their summary.\
+   Those two are made, and no reviewer has read them yet.
 4. **Open:** the project owner approves under `PROOF-PATH`.
 5. **Open each time the walk is switched:** the rule "One walk per queue" below.
 6. **Open for each new size:** the gate under "First cells at a new size".

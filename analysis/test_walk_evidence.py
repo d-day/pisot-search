@@ -6,6 +6,7 @@ Which code runs, and what happens to an answer when it is merged, reloaded, coun
 All data is made up; needs sympy and mpmath, like the solver.
 """
 import contextlib
+import errno
 import io
 import itertools
 import json
@@ -356,6 +357,21 @@ class Readers(Files):
             self.assertEqual(len(watch_status._valid_cells([cr], {key: answer})), valid, (inline, answer))
             self.assertEqual(len(watch_status._overruled(cr, watch_status._strong_rechecks({key: answer}))), overruled)
 
+    def test_a_cell_with_a_solution_shows_other_rechecks_too(self):
+        """As before archiving: a repeat of the solution counts once, a recheck of another survivor counts."""
+        import committed_ledger
+        a, b = [2, -1], [2, -2]
+        survivors = surv('FOUND', q=a, pisot_solutions=FOUND['pisot_solutions']), surv('EMPTY', q=b)
+        live, (_, cr) = watch_status._compact_row(row(*survivors)), self.archived(*survivors)
+        old = committed_ledger.decode_compact({k: v for k, v in committed_ledger.encode_compact(live).items() if k != 'found_q'})
+        for q, answer, valid, overruled in ((a, 'FOUND', 1, 0), (a, 'UNRESOLVED', 1, 0), (b, 'FOUND', 2, 1), (b, 'UNRESOLVED', 1, 1)):
+            resolved = {recertify.surv_key(*KEY, q): answer}
+            strong = watch_status._strong_rechecks(resolved)
+            for c in (live, cr):
+                self.assertEqual((len(watch_status._valid_cells([c], resolved)), len(watch_status._overruled(c, strong))),
+                                 (valid, overruled), (q, answer))
+            self.assertEqual(len(watch_status._valid_cells([old], resolved)), 1)        # an older summary: its own only
+
     def watch(self, inline, *rechecks):
         """(undecided, valid, valid cells) of the live view."""
         resolved = watch_status.recert_resolved([self.file('r%d.jsonl' % len(os.listdir(self.d)), rechecks)])
@@ -471,7 +487,7 @@ class Readers(Files):
 class Certificates(Files):
     """Review item 3: a certificate is not made over evidence it did not read."""
 
-    def build(self, inline, rechecks=(), archived=(), sidecar=(), fresh='EMPTY', solutions=()):
+    def build(self, inline, rechecks=(), archived=(), sidecar=(), fresh='EMPTY', solutions=(), keep_archive=False):
         import generate_certificates as gc
         for name in ('enum_q.c', 'pisot_solver.py'):
             shutil.copy(os.path.join(PIPE, name), self.d)
@@ -480,12 +496,14 @@ class Certificates(Files):
         cert = os.path.dirname(self.file('certificates/recert_results.jsonl', rechecks))
         ckpt = os.path.join(self.d, 'q_search_checkpoint')
         shutil.rmtree(ckpt, ignore_errors=True)
-        shutil.rmtree(os.path.join(self.d, 'ledger'), ignore_errors=True)
+        if not keep_archive:
+            shutil.rmtree(os.path.join(self.d, 'ledger'), ignore_errors=True)
         if archived:
             p = ledger_archive.archive_path(KEY, os.path.join(self.d, 'ledger'))
             os.makedirs(os.path.dirname(p))
             with open(p, 'wb') as f:
                 f.write(ledger_archive.encode(row(*archived)))
+            ledger_archive.write_compact(row(*archived), os.path.join(self.d, 'ledger'))
         if sidecar:
             self.file('q_search_checkpoint/split_A_t12_d1_L2.json', [dict(row(), survivors=[])])
             self.file('q_search_checkpoint/surv_A_t12_d1_L2.jsonl', sidecar)
@@ -536,6 +554,43 @@ class Certificates(Files):
                 mock.patch.object(gc, 'CERT_DIR', self.d), contextlib.redirect_stdout(io.StringIO()):
             q_search.keep_evidence(*cell, [HELD])
             self.assertEqual(len(gc.saved_evidence([], {}, [cell])), 1)         # kept on this machine only
+
+    def test_an_archive_file_without_its_partner_stops_it(self):
+        """An interruption between the two writes of `ledger_archive.py add` leaves a cell without a summary."""
+        import committed_ledger
+        cell, archive = ('A', 13, 1, 5), os.path.join(self.d, 'ledger')
+        gz, summary = ledger_archive.archive_path(cell, archive), committed_ledger.summary_path(cell, archive)
+
+        def torn():
+            with open(summary, 'w') as f:
+                f.write('{"case":"A"')
+
+        def other_cell():
+            shutil.copy(summary, committed_ledger.summary_path(('A', 13, 1, 6), archive))
+        for s in (EMPTY, HELD, FOUND):
+            for gap in (lambda: os.remove(summary), lambda: os.remove(gz), torn, other_cell, None):
+                self.archive(row(s, key=cell), archive)
+                if gap:
+                    gap()
+                if gap or s is not EMPTY:
+                    with self.assertRaisesRegex(ValueError if gap else RuntimeError, 'unpaired' if gap else 'settled by hand'):
+                        self.build(EMPTY, keep_archive=True)
+                else:
+                    self.assertEqual(len(self.build(EMPTY, keep_archive=True)), 1)
+
+    def archive(self, record, archive):
+        shutil.rmtree(archive, ignore_errors=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ledger_archive.add([self.file('done.json', [record])], self.file('none.jsonl', []), archive), 0)
+
+    def test_an_archive_file_named_for_another_cell_stops_it(self):
+        import generate_certificates as gc
+        archive = os.path.join(self.d, 'ledger')
+        self.archive(row(HELD, key=('A', 13, 1, 5)), archive)
+        gz = ledger_archive.archive_path(('A', 13, 1, 5), archive)
+        os.replace(gz, gz.replace('L5', 'L6'))
+        with mock.patch.object(gc, 'PIPE_DIR', self.d), self.assertRaisesRegex(RuntimeError, 'holds another cell'):
+            gc.saved_evidence([], {})
 
     def test_an_empty_answer_that_does_not_count_is_not_reused(self):
         for bad in (dict(EMPTY, astra_walk={}), dict(HELD, lll_status='EMPTY')):
@@ -666,6 +721,103 @@ class Restart(Files):
                         last, state = q_search.apply_spec_outcome(state, out)
                 self.assertEqual((last, state['splits'], statuses), ('complete', 1, ['EMPTY']))
                 self.published(state, strong)
+
+    @contextlib.contextmanager
+    def unreadable(self, path, times=None):
+        """open() of this file fails with EIO, `times` times or always. (Mode bits do not stop root.)"""
+        real, left = open, [times]
+
+        def fail(p, *a, **k):
+            if os.fspath(p) == path and left[0] != 0:
+                left[0] = left[0] and left[0] - 1
+                raise OSError(errno.EIO, 'Input/output error', path)
+            return real(p, *a, **k)
+        with mock.patch.object(q_search, 'open', fail, create=True):
+            yield
+
+    def test_progress_that_cannot_be_read_is_not_taken_for_none(self):
+        """The cell is not stored, nothing is deleted, and once the file can be read its answer counts."""
+        for strong in (self.held(), dict(FOUND, Q=ROWS[0])):
+            for chunked in (False, True):
+                with self.subTest(strong['lll_status'], chunked=chunked), contextlib.redirect_stdout(io.StringIO()):
+                    state, spec = self.interrupted(strong)
+                    path = q_search._filter_progress_path(q_search._parts_dir(*CELL), q_search._spec_tag(spec))
+                    with open(path) as f:
+                        before = f.read()
+                    enum = mock.patch.object(q_search, '_run_enum_q', lambda *a, **k: (LINES[:1], '', 1, None))
+                    with self.unreadable(path), enum:
+                        if chunked:
+                            _, state = q_search.apply_enum_outcome(state, q_search.run_enum_only(*CELL, spec, 60))
+                            c, = state['pending_checks']
+                            out = q_search.run_check_chunk_isolated(*CELL, c['tag'], c['start'], c['end'])
+                            _, state = q_search.apply_check_chunk_outcome(state, c, out)
+                        else:
+                            with self.assertRaises(OSError):                    # the same piece again
+                                q_search.run_spec_isolated(*CELL, spec, 60)
+                            _, state = q_search.apply_spec_outcome(state, {'status': 'timeout', 'spec': spec, 'elapsed': 0})
+                            while state['queue']:
+                                out = q_search.run_spec_isolated(*CELL, state['queue'][0], 60)
+                                _, state = q_search.apply_spec_outcome(state, out)
+                        self.assertTrue(state['complete'])
+                        with self.assertRaises(OSError):
+                            q_search.split_result(state)
+                        with self.assertRaises(OSError):
+                            q_search._archive_split(*CELL, 'incompatible')
+                    with open(path) as f:
+                        self.assertEqual(f.read(), before)
+                    r = q_search.split_result(state)
+                    self.assertTrue(all(s == strong for s in r['survivors'] if s['Q'] == strong['Q']))
+                    self.assertFalse(certified([r], key=CELL)[0])
+
+    def test_one_failed_read_does_not_replace_the_progress(self):
+        self.progress(self.held())
+        with open(self.path) as f:
+            before = f.read()
+        with self.unreadable(self.path, times=1), self.assertRaises(OSError):
+            self.filter()
+        with open(self.path) as f:
+            self.assertEqual(f.read(), before)
+
+    @unittest.skipUnless(hasattr(os, 'geteuid') and os.geteuid() != 0, 'mode bits stop only an ordinary user')
+    def test_a_file_without_read_permission(self):
+        state, spec = self.interrupted(self.held())
+        path = q_search._filter_progress_path(q_search._parts_dir(*CELL), q_search._spec_tag(spec))
+        os.chmod(path, 0)
+        with contextlib.suppress(PermissionError):
+            with open(path):
+                self.skipTest('this file system has no mode bits')
+        with self.assertRaises(PermissionError):
+            q_search.split_result(state)
+        self.assertTrue(os.path.exists(path))
+
+    def test_a_worker_sets_such_a_cell_aside_and_goes_on(self):
+        """Three finished cells on disk; the progress of two cannot be read (a folder in its place, not text)."""
+        good, bad, junk = ('B', 10, 1, 4), ('A', 10, 1, 2), ('B', 10, 1, 5)
+        with contextlib.redirect_stdout(io.StringIO()):
+            for cell in (good, bad, junk):
+                state = q_search.load_or_init_split(*cell)
+                state.update(queue=[], complete=True)
+                q_search._save_split(state)
+        stuck = os.path.join(q_search._parts_dir(*bad), 'x.filter.jsonl')
+        os.makedirs(stuck)
+        bad_bytes = os.path.join(q_search._parts_dir(*junk), 'x.filter.jsonl')
+        os.makedirs(os.path.dirname(bad_bytes), exist_ok=True)
+        with open(bad_bytes, 'wb') as f:
+            f.write(b'\xff\xfe\n')
+        skip = [[c, 10, d, L] for c in 'AB' for d in (0, 1) for L in range(2, 61) if (c, 10, d, L) not in (good, bad, junk)]
+        excl, results = self.file('exclusions.json', [{'version': 1, 'trace_k': 2, 'exclude': skip}]), os.path.join(self.d, 'r.jsonl')
+        r = run_python('import sys, worker; sys.argv[0] = "worker.py"; worker.main()', '--t-min', '10', '--t-max', '10',
+                       '--caps-mode', 'certified', '--workers', '1', '--ckpt-dir', self.d, '--results-file', results,
+                       PYTHONPATH=PIPE, PISOT_RECERTIFY='0', PISOT_EXCLUSIONS=excl,
+                       PISOT_SHADOW_LEDGER_PATH=os.path.join(self.d, 'shadow.jsonl'))
+        with open(results) as f:
+            self.assertEqual([json.loads(x)['case'] for x in f], ['B'], r.stdout + r.stderr)
+        self.assertEqual(r.stdout.count('saved progress cannot be read'), 2)
+        self.assertTrue(os.path.exists(bad_bytes))
+        self.assertNotIn('Traceback', r.stderr)
+        self.assertNotEqual(r.returncode, 0)                    # the job is not finished
+        self.assertTrue(os.path.isdir(stuck))
+        self.assertTrue(os.path.exists(q_search._split_state_path(*bad)))
 
     def test_the_chunked_check_keeps_the_answer(self):
         """It never reads the progress file, and removes it when the piece is merged."""
