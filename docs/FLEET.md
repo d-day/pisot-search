@@ -172,17 +172,13 @@ Last listed from the clouds: `2026-12-25`.
 
 | Cloud | Frozen disks | Their size (GB) | Nodes that exist | Their disks (GB) |
 |---|---|---|---|---|
-| AWS | 2 | 60 | 3 | 300 |
+| AWS | 0 | 0 | 3 | 300 |
 | Google | 0 | 0 | 1 | 100 |
 | Oracle | 0 | 0 | 4 | 200 |
 
 | Alias | Kind | Cloud | Place | Size (GB) | Made | From node |
 |---|---|---|---|---|---|---|
-| `aws-e1-unwind` | snapshot | AWS | us-east-1 | 30 | 2026-12-20 | `aws-east1` |
-| `aws-w2-unwind` | snapshot | AWS | us-west-2 | 30 | 2026-12-20 | `aws-west2` |
 
-* **`aws-e1-unwind`:** Copy of the E1 disk taken when the old E1 machine was unwound. It holds 8.83 GB of data (read 2026-12-25), at most $0.44 a month. Keep until: The redeployed E1 is verified (docs/CONTROL_SUMMARY.md).
-* **`aws-w2-unwind`:** Copy of the W2 disk taken when the old W2 machine was unwound. It holds 8.75 GB of data (read 2026-12-25), at most $0.44 a month. Keep until: The redeployed W2 is verified (docs/CONTROL_SUMMARY.md).
 
 What a stored GB costs a month, used for the figures above and on the dashboard.
 Gigabytes here are the clouds' own: 1 GB is 2^30 bytes.
