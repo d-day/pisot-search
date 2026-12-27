@@ -202,6 +202,8 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH` | searches | how deep pieces split, 0 to 99 |
 | `PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT` | searches | `1`: split a new cell before searching it; `0`: off |
 | `PISOT_TEST_PIECE_QUEUE_FANOUT` | searches | after a piece stops early, halve its range children this many times in all, 0 to 16; `0`: off (default) |
+| `PISOT_TEST_SURVIVORS_TIER` | `--survivors` | `easy`, `hard` or `all` (default) |
+| `PISOT_TEST_SURVIVORS_PART` | `--survivors` | one part, such as `1/4` |
 | `PISOT_TEST_BB` | `--survivors` | `python` or `c` |
 | `PISOT_TEST_BB_THREADS` | `--survivors` | threads per survivor |
 | `PISOT_TEST_WALK` | `--survivors` | `python` or `fast` ([ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md)) |
@@ -213,7 +215,8 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_WALK_CAP_A` | `--survivors` | the short walk's cap in case A |
 | `PISOT_TEST_WALK_CAP_B` | `--survivors` | the short walk's cap in case B |
 
-`docs/TEST_RUNS.md` says what each one does.
+`docs/TEST_RUNS.md` says what each one does.\
+`PISOT_TEST_SURVIVORS_TIER` needs a `.csv.gz` survivor file.
 
 ## Budget of a job
 

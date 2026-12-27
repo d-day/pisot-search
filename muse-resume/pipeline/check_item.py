@@ -15,7 +15,8 @@ Two uses, both started by cluster/node/program_job.py (docs/WORK_LIST_JOBS.md, "
       It writes ITEM_OUT/survivors.jsonl, one line per survivor with its answer and the seconds of
       each stage, and ITEM_OUT/result.json.
 
-An item is {"file", "t_min", "t_max", "per_cell", "first", "count", "n"}: the survivors first ..
+An item is {"file", "t_min", "t_max", "per_cell", "first", "count", "n"}, and "tier" and "part" when the
+job set PISOT_TEST_SURVIVORS_TIER or _PART: the survivors first ..
 first+count of the sorted list that load_survivors makes from FILE, whose length must be n.  If the
 file gives another length, nothing is checked and the item fails: two nodes must never cut one file in
 different places.
@@ -59,23 +60,25 @@ def inside_repo(path, repo=None):
 def survivors_digest(survivors):
     """SHA-256 of the survivors an item list was cut from (their cells and Q), in the order load_survivors gives.
     The count alone would let two nodes with different files of the same length cut them in different places."""
-    rows = [[it['case'], it['t'], it['delta'], it['L'], list(it['Q'])] for it in survivors]
+    rows = [[it['case'], it['t'], it['delta'], it['L'], list(it['Q'])] + ([it['k']] if 'k' in it else [])
+            for it in survivors]
     return hashlib.sha256(json.dumps(rows, separators=(',', ':')).encode()).hexdigest()
 
 
-def make_items(path, per_item=DEFAULT_PER_ITEM, t_min=1, t_max=99, per_cell=0, rel=None):
+def make_items(path, per_item=DEFAULT_PER_ITEM, t_min=1, t_max=99, per_cell=0, rel=None, tier='all', part=None):
     """[(item id, payload)] for the survivors of PATH.  `rel` is the path the payload names (as the
     nodes find it from the repository root); default PATH itself."""
     if not 1 <= per_item <= MAX_PER_ITEM:
         raise SystemExit(f'ERROR: --per-item must be 1 to {MAX_PER_ITEM}, not {per_item}')
-    survivors = check_run.load_survivors(path, t_min, t_max, per_cell)
+    survivors = check_run.load_survivors(path, t_min, t_max, per_cell, tier, part)
     n = len(survivors)
     if not n:
         raise SystemExit(f'ERROR: no survivors for t={t_min}..{t_max} in {path}')
     out, digest = [], survivors_digest(survivors)
+    choice = {**({'tier': tier} if tier != 'all' else {}), **({'part': list(part)} if part else {})}
     for k, first in enumerate(range(0, n, per_item)):
         out.append((f's{k:05d}', {'file': rel or path, 't_min': t_min, 't_max': t_max, 'per_cell': per_cell,
-                                  'first': first, 'count': min(per_item, n - first), 'n': n, 'digest': digest}))
+                                  'first': first, 'count': min(per_item, n - first), 'n': n, 'digest': digest, **choice}))
     return out
 
 
@@ -141,7 +144,7 @@ def summarise(items, answers, cfg, payload, wall):
     def brief(i):
         it, a = items[i], answers[i]
         return {'case': it['case'], 't': it['t'], 'delta': it['delta'], 'L': it['L'], 'Q': it['Q'],
-                'status': a['status']}
+                'status': a['status'], **({'k': it['k']} if 'k' in it else {})}
     found = [i for i, a in answers.items() if a['status'] == 'FOUND']
     opened = [i for i, a in answers.items() if a['status'] not in SETTLED and a['status'] != 'ERROR']
     return {
@@ -182,7 +185,8 @@ def run_item(item_file, item_out, workers, env=None, repo=REPO, serial=None):
         if not inside_repo(os.path.join(repo, payload['file']), repo):
             raise ValueError(f'{payload["file"]} is not a file of the repository')
         survivors = check_run.load_survivors(os.path.join(repo, payload['file']), payload['t_min'],
-                                             payload['t_max'], payload['per_cell'])
+                                             payload['t_max'], payload['per_cell'],
+                                             payload.get('tier', 'all'), payload.get('part'))
     except (OSError, ValueError, KeyError, SystemExit) as e:
         _write_json(result, {'complete': False, 'note': f'cannot start: {e}'[:300]})
         print(f'cannot start: {e}', flush=True)
@@ -204,7 +208,7 @@ def run_item(item_file, item_out, workers, env=None, repo=REPO, serial=None):
         def on_result(i, res):
             answers[i] = res
             it = batch[i]
-            out.write(json.dumps({**{k: it[k] for k in ('case', 't', 'delta', 'L', 'Q', 'known')}, **res}) + '\n')
+            out.write(json.dumps({**check_run.identity(it), **res}) + '\n')
             out.flush()
             if res['status'] == 'FOUND' or (it['known'] and res['status'] in SETTLED and res['status'] != it['known']):
                 print(f"LOOK: {it['case']}{it['t']} d{it['delta']} L{it['L']} Q={it['Q']} is "
@@ -233,9 +237,10 @@ def main(argv=None):
         a = ap.parse_args(argv[1:])
         if not inside_repo(os.path.join(REPO, a.file)):
             raise SystemExit(f'ERROR: {a.file} is not a file of the repository')
+        tier, part = check_run.survivor_choice_from(os.environ)
         settings_from(os.environ)           # a bad setting refuses the job here, once, not in every item of it
         for item_id, payload in make_items(os.path.join(REPO, a.file), a.per_item, a.t_min, a.t_max,
-                                           a.per_cell, rel=a.file):
+                                           a.per_cell, rel=a.file, tier=tier, part=part):
             print(json.dumps({'id': item_id, 'payload': payload}))
         return 0
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])

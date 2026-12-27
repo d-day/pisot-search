@@ -274,6 +274,34 @@ class StrictChecks(unittest.TestCase):
         rep = self.assert_fails(a, b, 'error_lines', count=4)
         self.assertEqual(rep['differences'], [])
 
+    def test_a_lost_control_fails_even_when_both_walks_agree(self):
+        # known FOUND, both walks say EMPTY: the comparison alone would call that SAME.
+        ref = [dict(self.ref[0], known='FOUND'), self.ref[1]]
+        a, b = self.pair(ref, [fast(r) for r in ref])
+        rep = self.assert_fails(a, b, 'known_answer', count=2)
+        self.assertEqual(rep['differences'], [])
+
+    def test_known_found_that_is_still_undecided_fails(self):
+        ref = [dict(self.ref[0], known='FOUND', status='BUDGET_EXCEEDED'), self.ref[1]]
+        a, b = self.pair(ref, [fast(r) for r in ref])
+        self.assert_fails(a, b, 'known_answer', count=2)
+
+    def test_known_empty_that_is_found_fails_on_one_side(self):
+        fr = [fast(self.ref[0], status='FOUND'), fast(self.ref[1])]
+        a, b = self.pair(fast_rows=fr)
+        rep = self.assert_fails(a, b, 'known_answer', count=1)
+        self.assertEqual(rep['known_answer']['ref'], [])
+
+    def test_known_empty_that_stays_undecided_is_not_a_failure(self):
+        ref = [dict(r, status='BUDGET_EXCEEDED') for r in self.ref]
+        a, b = self.pair(ref, [fast(r) for r in ref])
+        self.assertTrue(cw.compare(a, b)['ok'])
+
+    def test_a_found_control_that_is_found_by_both_passes(self):
+        ref = [dict(r, known='FOUND', status='FOUND') for r in self.ref]
+        a, b = self.pair(ref, [fast(r) for r in ref])
+        self.assertTrue(cw.compare(a, b)['ok'])
+
     # ---- compared fields ----
     def test_search_complete_is_compared(self):
         fr = [fast(self.ref[0]), fast(self.ref[1], search_complete=False)]

@@ -5,7 +5,8 @@
 
 REF and FAST are run folders that hold survivors.jsonl (as job.py wait copies them, for example
 ~/pisot-test-runs/<run>/<node>/) or survivors.jsonl files. REF ran with PISOT_TEST_WALK=python, FAST with
-PISOT_TEST_WALK=fast, both with PISOT_TEST_WALK_TRACE=1. Lines are keyed by (case, t, delta, L, Q).
+PISOT_TEST_WALK=fast, both with PISOT_TEST_WALK_TRACE=1. Lines are keyed by (case, t, delta, L, Q),
+and also by "k" (trace -k) on a line that has one other than the search's 2: the known-answer controls.
 
 The comparison is STRICT by default: a missing record is a failure, never a pass. Exit code 0 means
 zero differences AND every check below passed. Any one of these gives exit code 1:
@@ -26,6 +27,9 @@ zero differences AND every check below passed. Any one of these gives exit code 
   fast_not_fast       a FAST line whose walk.engine is not 'fast' (no walk block counts)
   fallbacks           a FAST line whose walk.fallbacks is not 0 (absent counts)
   error_lines         a line (either side) with status ERROR: that survivor stayed undecided
+  known_answer        a line (either side) that contradicts the answer it was given: known FOUND but
+                      status not FOUND (a real Pisot polynomial lost, or never settled), or known
+                      EMPTY but status FOUND. Known EMPTY and still undecided is not a failure.
   cross_check         a line whose own numbers disagree (see below)
   manifest            with --manifest: a key of the manifest missing on either side, or a key on either
                       side that the manifest does not list
@@ -66,11 +70,14 @@ def survivors_path(path):
 
 
 def key_of(r):
-    return (r['case'], r['t'], r['delta'], r['L'], tuple(int(c) for c in r['Q']))
+    k = r.get('k', 2)           # as check_run.trace_k_of: no k, or 2, is the search's own trace
+    if not _is_int(k):
+        raise ValueError(f'k is not a whole number: {k!r}')
+    return (r['case'], r['t'], r['delta'], r['L'], tuple(int(c) for c in r['Q'])) + ((k,) if k != 2 else ())
 
 
 def kjson(k):
-    return list(k[:4]) + [list(k[4])]
+    return list(k[:4]) + [list(k[4])] + list(k[5:])
 
 
 def read_lines(path):
@@ -183,6 +190,14 @@ def cross_problems(r, fast_side):
     return out
 
 
+def _contradicts_known(r):
+    """True when a line's status contradicts the answer it was given (see known_answer above)."""
+    known, status = r.get('known'), r.get('status')
+    if known == 'FOUND':
+        return status != 'FOUND'
+    return known == 'EMPTY' and status == 'FOUND'
+
+
 def _engine(r):
     w = r.get('walk')
     return w.get('engine') if isinstance(w, dict) else ('<not an object>' if w is not None else None)
@@ -204,6 +219,8 @@ def compare(ref_path, fast_path, manifest=None, allow_missing_trace=False):
                  if _engine(ref[k]) not in (None, 'python')]
     errors = {side: [list(k[:4]) for k in sorted(d) if d[k].get('status') == 'ERROR']
               for side, d in (('ref', ref), ('fast', fast))}
+    wrong_known = {side: [kjson(k) for k in sorted(d) if _contradicts_known(d[k])]
+                   for side, d in (('ref', ref), ('fast', fast))}
     tproblems = {'ref': [], 'fast': []}
     cross = []
     for side, d in (('ref', ref), ('fast', fast)):
@@ -243,7 +260,7 @@ def compare(ref_path, fast_path, manifest=None, allow_missing_trace=False):
         'only_in_ref': [kjson(k) for k in sorted(set(ref) - set(fast))],
         'only_in_fast': [kjson(k) for k in sorted(set(fast) - set(ref))],
         'differences': diffs, 'fast_not_fast': not_fast, 'fallbacks': fallbacks, 'ref_wrong_engine': ref_wrong,
-        'error_lines': errors, 'allow_missing_trace': allow_missing_trace, 'trace_problems': tproblems,
+        'error_lines': errors, 'known_answer': wrong_known, 'allow_missing_trace': allow_missing_trace, 'trace_problems': tproblems,
         'cross_check': cross, 'manifest': man,
         'speed': {'walk_sec': [round(wr, 3), round(wf, 3)], 'walk_ratio': _ratio(wr, wf),
                   'sec': [round(sr, 3), round(sf, 3)], 'sec_ratio': _ratio(sr, sf),
@@ -268,6 +285,7 @@ def failures(rep):
         'ref_wrong_engine': len(rep['ref_wrong_engine']),
         'fast_not_fast': len(rep['fast_not_fast']), 'fallbacks': len(rep['fallbacks']),
         'error_lines': len(rep['error_lines']['ref']) + len(rep['error_lines']['fast']),
+        'known_answer': len(rep['known_answer']['ref']) + len(rep['known_answer']['fast']),
         'cross_check': len(rep['cross_check']),
         'manifest': sum(len(v) for part in (man['missing'], man['extra']) for v in part.values()) if man else 0,
     }
@@ -283,7 +301,8 @@ def summary(rep):
            f"with fallbacks {len(rep['fallbacks'])}, reference on another engine {len(rep['ref_wrong_engine'])}",
            f"trace problems {len(rep['trace_problems']['ref'])} ref / {len(rep['trace_problems']['fast'])} fast, "
            f"cross-check failures {len(rep['cross_check'])}, "
-           f"ERROR lines {len(rep['error_lines']['ref'])} ref / {len(rep['error_lines']['fast'])} fast"]
+           f"ERROR lines {len(rep['error_lines']['ref'])} ref / {len(rep['error_lines']['fast'])} fast, "
+           f"contradicting a known answer {len(rep['known_answer']['ref'])} ref / {len(rep['known_answer']['fast'])} fast"]
     notes = []
     for d in rep['differences'][:SHOWN]:
         out.append(f"  DIFF {d['key'][:4]} {sorted(d['fields'])}")
@@ -292,6 +311,8 @@ def summary(rep):
             out.append(f'  DUPLICATE KEY in {side}: {k}')
         for k in rep['error_lines'][side][:SHOWN]:
             out.append(f'  ERROR LINE in {side}: {k}')
+        for k in rep['known_answer'][side][:SHOWN]:
+            out.append(f'  KNOWN ANSWER CONTRADICTED in {side}: {k}')
         for t in rep['trace_problems'][side][:SHOWN]:
             out.append(f"  TRACE {side} {t['key'][:4]}: {'; '.join(t['problems'][:2])}")
     for c in rep['cross_check'][:SHOWN]:
