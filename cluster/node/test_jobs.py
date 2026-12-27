@@ -1459,7 +1459,12 @@ class Nodes(unittest.TestCase):
         self.write('data/n1/speculative/snap/rows.txt', 'a finished cell\n')
         self.until_file(os.path.join(self.results('snap'), 'rows.txt'), timeout=30)
         self.assertEqual(self.store.get('snap')['state'], 'on')           # the job has not ended
-        self.assertIn('snapshot 1 of the run folder copied to', self.node_logs())
+        # The file reaches S3 while `aws s3 sync` is still running; the node logs the snapshot (and the
+        # report counts it) only after that command ends, so both are waited for, not read at once.
+        self.wait_for_text('snapshot 1 of the run folder copied to')
+        end = time.time() + 20
+        while time.time() < end and 'snapshots' not in self.store.nodes()['n1']:
+            time.sleep(0.1)
         self.assertIn('snapshots', self.store.nodes()['n1'])               # the report counts them
         self.write('data/n1/speculative/snap/rows2.txt', 'a later cell\n')
         self.write('end.snap', '0')
