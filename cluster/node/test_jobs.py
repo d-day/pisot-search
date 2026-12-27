@@ -1739,6 +1739,85 @@ class Rules(unittest.TestCase):
             state[0] = change or state[0]
             self.assertEqual(x.best() is not None, taken, change)
 
+    # ---- staying up while other nodes hold cells (the lease trap, docs/TEST_RUNS.md) ----
+    def held_loop(self, **env):
+        """A node that has just ended job a with 76: the rest of its cells are held by others."""
+        real, J.queue_state = J.queue_state, lambda q, **kw: (5, False)
+        self.addCleanup(setattr, J, 'queue_state', real)
+        x = self.loop(job('a'))
+        x.env = dict(env)
+        x.job, x.asked = x.best(), False
+        self.assertIsNone(x.ended(76))
+        return x
+
+    def begin(self, x, job=None):
+        """What the node passes to the run.sh it starts now, for a job or idle (nothing is really started)."""
+        with mock.patch.object(job_loop.subprocess, 'Popen') as popen, mock.patch.object(x, 'report'):
+            x.start(job)
+        return popen.call_args.kwargs['env']
+
+    def idle_start(self, x):
+        return self.begin(x)
+
+    def test_a_node_stays_up_for_cells_held_by_others_only_when_asked(self):
+        x = self.held_loop()
+        self.assertIsNone(x.stay_reason())
+        env = self.idle_start(x)
+        self.assertEqual(env.get('PISOT_JOB_IDLE'), '1')            # the usual: grace period, then power off
+        self.assertNotIn('PISOT_HOLD', env)
+        y = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='35')
+        self.assertEqual(y.stay_reason(), 'a')
+        env = self.idle_start(y)
+        self.assertEqual(env.get('PISOT_HOLD'), '1')                # held on, so it does not power off
+        self.assertNotIn('PISOT_JOB_IDLE', env)
+        sent = []
+        y.store.report = lambda node, what: sent.append(what) or True
+        y.reported = (None, 0)
+        y.report()
+        self.assertFalse(sent[-1]['idle_poweroff'])                 # `job.py wake` is told it stays up
+
+    def test_the_wait_ends_at_its_deadline_and_never_runs_past_the_cap(self):
+        x = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='35')
+        self.now[0] += 34 * 60
+        self.assertEqual(x.stay_reason(), 'a')
+        self.now[0] += 2 * 60
+        self.assertIsNone(x.stay_reason())                          # 36 minutes on: the usual power-off again
+        self.assertEqual(self.idle_start(x).get('PISOT_JOB_IDLE'), '1')
+        y = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='99999')
+        self.now[0] += (job_loop.STAY_MAX_MIN + 1) * 60
+        self.assertIsNone(y.stay_reason())
+        z = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='soon')     # not a number: off
+        self.assertIsNone(z.stay_reason())
+
+    def test_the_wait_ends_when_the_job_is_over_or_the_node_takes_it_again(self):
+        x = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='35')
+        x.store.now['a']['state'] = 'stopped'
+        x.refresh()
+        self.assertIsNone(x.stay_reason())                          # someone stopped the job
+        y = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='35')
+        self.now[0] += 100
+        J.queue_state = lambda q, **kw: (5, True)                   # a lease ran out: a cell is free
+        self.assertEqual(y.best()['id'], 'a')
+        self.begin(y, y.best())                                     # it takes the job again
+        self.assertEqual(y.stay_until, {})
+
+    def test_the_idle_run_is_started_again_when_the_wait_is_over(self):
+        x = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='35')
+        self.idle_start(x)
+        self.assertTrue(x.idle_stay)
+        sent = []
+        x.send = sent.append
+        x.report = x.snapshot = x.count_cost = lambda *a: None
+        x.wait = lambda seconds: None
+        x.child = mock.Mock()
+        x.job = None
+        self.assertIsNone(x.step())
+        self.assertEqual(sent, [])                                  # still waiting
+        self.now[0] += 36 * 60
+        self.assertIsNone(x.step())
+        self.assertEqual(sent, [signal.SIGTERM])                    # asked to start again, with the power-off
+        self.assertTrue(x.asked)
+
     def test_a_program_that_ended_without_a_pass_is_given_up_at_once_and_is_no_crash(self):
         x = self.loop(job('a'))
         x.job, x.asked = x.best(), False

@@ -830,8 +830,11 @@ Then give the first node a clean stop at 30 and resume it 2 minutes later, with 
 What to keep from the attempts:
 
 - **The lease trap:** a node out of work powers off after the grace (`PISOT_IDLE_GRACE_MIN`, default 5 minutes), but a crashed node's cells stay locked for the lease, up to 30 minutes.\
-  Survivors can be off before those cells are free, so the readiness runs set the grace to 30 to 40 minutes.\
-  Whether a proof job can strand cells the same way has not been checked.
+  Survivors can be off before those cells are free, so the readiness runs set the grace to 30 to 40 minutes.
+- **The same trap for jobs from the job list:** `cluster/jobs.py` gives every search job, proof ones too, `PISOT_HELD_WAIT_SEC=60`, so the worker leaves after a minute.\
+  Found by reading the code on 2026-12-27, not run end to end.\
+  Stranded cells stay undone; none is counted as done.
+- **The fix, off by default:** `PISOT_JOBS_STAY_FOR_HELD_MIN` keeps such a node up while held cells may free up (`docs/JOBS.md`, "Held cells").
 - **A crash test must hold cells:** `t=10` finished in 2.5 minutes on three nodes, before the crash, so the takeover was never tested.
 - **Size the work from a measurement,** not the ledger: ledger core-hours ran about four times too high on current code.
 - **AWS spot:** a cloud power-off takes about 6 minutes to confirm, and starting a node right after a stop fails with `IncorrectSpotRequestState`, so `node_start` retries (`SPOT_RETRY_SEC`).
