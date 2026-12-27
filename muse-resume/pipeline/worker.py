@@ -1653,6 +1653,7 @@ def main():
                         shadow.emit(
                             'subtask_attempt', **_task_fields(key), kind='spec',
                             spec_hash=hashlib.sha256(sp_key.encode()).hexdigest()[:16],
+                            **q_search.spec_prefix_fields(sp_key),
                             status=status, outcome=res.get('status'),
                             nodes=res.get('nodes', 0), Q_count=res.get('Q_count', 0),
                             survivors=len(res.get('survivors') or []),

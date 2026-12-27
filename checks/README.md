@@ -57,8 +57,11 @@ It is a unit test, so `make test` runs it, not `make check`.
   A refused watch still keeps its node from powering off under the program.
 - **Doors:** every script that can run a command on a node is on a list in the test.\
   A new one fails the test until it is wrapped as a job, or joins `HARNESS` with a reason in a pull request that Drew reads.
-- **Open doors:** `OUTSIDE_THE_HARNESS` held the scripts the audit of 2026-12-26 found open, and it is empty now.\
-  The list may only shrink, and a stale entry fails the test.
+- **Open doors:** `OUTSIDE_THE_HARNESS` held the scripts the audit of 2026-12-26 found open.\
+  It is empty now, and a test fails if anything is put back on it.
+- **The library:** `cluster/ops/lib.sh` defines `node_ssh`, which sends any text to a node.\
+  No file outside `cluster/ops/` may load it, except the two in `LIBRARY_USERS` (the orchestrator's `watchdog.py` and `check_fleet.py`), which pass only text they write themselves.\
+  A new loader fails the test, and so does an entry that no longer loads it.
 - **What it cannot do:** stop a person with an SSH key from typing a command.\
   The dashboard's `unmanaged activity` mark shows that case, without saying what the command is.
 

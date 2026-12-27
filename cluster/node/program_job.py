@@ -13,7 +13,9 @@ job, through the environment:
   PISOT_TEST_BUNDLE    s3://... of the job's private input, a tar.gz named <sha256>.tgz ('' for none)
   PISOT_TEST_BUNDLE_SHA  the SHA-256 the bytes must have
   PISOT_TEST_UPLOAD    s3://... where the output folder is copied ('' for nowhere)
-  PISOT_TEST_ITEMS     a work-list job: the items file (JSON lines) in the work folder of the commit
+  PISOT_TEST_ITEMS     a work-list job: the items file (JSON lines) in the work folder of the commit,
+                       or "@generated" when a script of the commit makes the items (PISOT_TEST_ITEMS_GEN)
+  PISOT_TEST_ITEMS_GEN JSON list: that script of the commit and its arguments; every node runs it
   PISOT_TEST_LEASE_S   a work-list job: seconds a node may hold an item without renewing it
 
 In the arguments, {out} is the job's output folder, {workers} the number of cores to use,
@@ -164,6 +166,11 @@ def install(pip, dest, python=sys.executable):
         raise Failed(f'pip could not install {want}: {(p.stderr or p.stdout).strip()[-400:]}')
     with open(mark, 'w') as f:
         f.write(want + '\n')
+
+
+GENERATED = '@generated'        # PISOT_TEST_ITEMS when a script makes the items (cluster/jobs.py)
+GENERATE_TIMEOUT_S = 600
+GENERATE_MAX_BYTES = 16 * 1024 * 1024
 
 
 def scan_bundle(t):
@@ -453,6 +460,19 @@ class Run:
             raise Refused(f'PISOT_TEST_ITEM_CONCURRENCY must be 1 to 64, not {conc}')
         return items, lease, conc
 
+    def split_settings(self):
+        """(split depth, large results in S3) of a work-list job: (0, False) unless the job asks."""
+        try:
+            depth = int(self.env.get('PISOT_TEST_ITEM_SPLIT_DEPTH') or 0)
+        except ValueError:
+            raise Refused('PISOT_TEST_ITEM_SPLIT_DEPTH is not a number')
+        if not 0 <= depth <= 4:
+            raise Refused(f'PISOT_TEST_ITEM_SPLIT_DEPTH must be 0 to 4, not {depth}')
+        big = self.env.get('PISOT_TEST_LIST_RESULTS', '')
+        if big not in ('', 's3'):
+            raise Refused(f'PISOT_TEST_LIST_RESULTS must be empty or s3, not {big!r}')
+        return depth, big == 's3'
+
     def settings(self):
         e = self.env
         try:
@@ -625,20 +645,26 @@ class Run:
         node = self.env.get('PISOT_NODE_NAME', '') or 'node'
         path = os.path.join(cwd, items_rel)
         try:
-            if not (os.path.isfile(path) and inside(code, path)):
+            if items_rel == GENERATED:
+                path = self.generate_items(WLR, cwd, code, run_dir, sha)
+            elif not (os.path.isfile(path) and inside(code, path)):
                 raise WLR.Refused(f'commit {sha[:12]} has no items file {os.path.join(info.get("workdir", ""), items_rel)}')
             items = WLR.parse_items(path)
-            work = WLR.make_list(job_id, node, lease_s, self.env)
+            splits, big_results = self.split_settings()
+            if big_results and not up.uri:
+                raise WLR.Refused('large results go to S3, but this job copies its output nowhere (no upload location)')
+            work = WLR.make_list(job_id, node, lease_s, self.env, splits=splits,
+                                 results_uri=f'{up.top}/list_results' if big_results else '')
             # add_items repeats safely: an identical list is not written twice, a different one is refused
             self.retry_short(lambda: work.add_items(items), 'writing the list', WLR.S3Transient, wl.retryable,
                              show=lambda e: WLR.clean(repr(e)))
-        except WLR.Refused as e:
+        except (WLR.Refused, Refused) as e:
             log(f'refused: {e}')
             return 2
         except (wl.ItemConflict, wl.ListComplete, wl.PayloadTooLarge) as e:
             log(f'refused: this list differs from the one already in the table, or an item is too big: {e}')
             return 2
-        except (WLR.S3Transient, wl.ClockSkew, ImportError, OSError, ValueError) as e:
+        except (WLR.Failed, WLR.S3Transient, wl.ClockSkew, ImportError, OSError, ValueError) as e:
             if self.stop is not None:
                 log('stopped while the list was being written')
                 return 75
@@ -665,6 +691,8 @@ class Run:
                 return arg
             args = argv[:2] + [fill(x) for x in argv[2:]]
             env = dict(values, PISOT_ITEM_ID=item_id, PISOT_ITEM_ATTEMPT=str(attempt), PISOT_ITEM_OUT=item_out)
+            if splits:          # how many more times this item may be split: 0 means it must finish whole
+                env['PISOT_ITEM_SPLIT_LEFT'] = str(runner.split_left(item_id))
             with log_lock, open(logf, 'a') as lf:
                 lf.write(f'--- item {item_id} attempt {attempt} at {time.strftime("%Y-%m-%d %H:%M:%S")} UTC\n')
                 lf.flush()
@@ -697,6 +725,11 @@ class Run:
                    'failed_here': runner.failed_here, 'skipped': runner.skipped, 'fatal': runner.fatal}
         if concurrency > 1:
             summary['item_concurrency'] = concurrency
+        if splits:
+            summary['split_depth'] = splits
+            summary['split_here'] = runner.split_here
+        if big_results:
+            summary['large_results'] = 's3'
         try:
             counts = work.counts()
             summary['counts'] = counts
@@ -704,7 +737,12 @@ class Run:
             pass
         self.save(os.path.join(out, 'work_list_summary.json'), summary)
         if status in ('done', 'incomplete'):
-            self.write_winning_results(work, sorted(items), os.path.join(out, 'winning_results.jsonl'))
+            try:
+                every = sorted(work.items())          # the listed items and, after splits, their children
+            except Exception as e:                    # noqa: BLE001  (best effort: a report only)
+                every = sorted(items)
+                log(f'winning_results.jsonl lists only the listed items, not any children: {e!r}'[:200])
+            self.write_winning_results(work, every, os.path.join(out, 'winning_results.jsonl'))
         info.update(last_end=int(time.time()), last_rc=status)
         self.save(info_path, info)
         failed = up.finish([logf, info_path])
@@ -779,6 +817,36 @@ class Run:
                     target.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     pass
+
+    def generate_items(self, WLR, cwd, code, run_dir, sha):
+        """The items file of a job whose list a script of the commit makes (PISOT_TEST_ITEMS_GEN: the script,
+        then its arguments).  Every node runs the same script on the same commit, so every node writes the same
+        list; add_items refuses a node whose list differs.  Returns the path of the file it wrote."""
+        try:
+            gen = json.loads(self.env.get('PISOT_TEST_ITEMS_GEN') or '[]')
+        except ValueError:
+            raise WLR.Refused('PISOT_TEST_ITEMS_GEN is not JSON')
+        if not (isinstance(gen, list) and gen and all(isinstance(x, str) for x in gen) and gen[0].endswith('.py')):
+            raise WLR.Refused('PISOT_TEST_ITEMS_GEN must be a list: a .py script of the commit, then its arguments')
+        script = os.path.join(cwd, gen[0])
+        if not (os.path.isfile(script) and inside(code, script)):
+            raise WLR.Refused(f'commit {sha[:12]} has no script {gen[0]} to make the items')
+        try:
+            p = subprocess.run([sys.executable, script, *gen[1:]], cwd=cwd, stdin=subprocess.DEVNULL,
+                               env=program_env(self.env, {'PISOT_CODE': code}), capture_output=True, text=True,
+                               timeout=GENERATE_TIMEOUT_S, check=False)
+        except subprocess.TimeoutExpired:
+            raise WLR.Failed(f'the script that makes the items did not end in {GENERATE_TIMEOUT_S} s')
+        if p.returncode != 0:
+            raise WLR.Refused(f'the script that makes the items ended with status {p.returncode}: '
+                              + WLR.clean((p.stderr or p.stdout).strip()[-300:]))
+        if len(p.stdout) > GENERATE_MAX_BYTES:
+            raise WLR.Refused(f'the script that makes the items printed {len(p.stdout)} bytes (limit {GENERATE_MAX_BYTES})')
+        path = os.path.join(run_dir, 'items.generated.jsonl')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(p.stdout)
+        log(f'items made by {gen[0]}: {p.stdout.count(chr(10))} lines')
+        return path
 
     def write_winning_results(self, work, item_ids, path):
         """Export one canonical winning result per item from the table into S3 output, so

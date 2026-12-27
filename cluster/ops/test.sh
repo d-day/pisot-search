@@ -359,7 +359,7 @@ c_start() {
   fi
   if [ "$st" = stopped ]; then
     say "$CLUSTER: powering on"
-    node_start; wait_state running 300 || die "$CLUSTER: did not start"
+    node_start || die "$CLUSTER: not started"; wait_state running 300 || die "$CLUSTER: did not start"
     wait_ssh || die "$CLUSTER: no SSH"
     wait_service 900 || warn "$CLUSTER: the service is not active yet"
   else

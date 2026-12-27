@@ -25,6 +25,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bench_history as bh  # noqa: E402
+import shadow_aggregate as sa  # noqa: E402
 
 STAGES = (('walk', 'Short walk'), ('lll', 'LLL'), ('late', 'Long walk'), ('check', 'Check'))
 
@@ -51,6 +52,28 @@ def _change(then, now, more, less):
 def _dur(sec):
     sec = int(round(sec or 0))
     return f'{sec // 60} min {sec % 60} s' if sec >= 60 else f'{sec} s'
+
+
+def _e1_section(run_dir):
+    """Nodes per first coefficient E_1 (shadow_aggregate.by_first_coefficient), for a run of
+    one cell whose ledger records the piece prefix. A run of several cells gets a pointer to
+    the tool instead, so the report stays one page."""
+    prof = sa.by_first_coefficient(bh._lines(os.path.join(run_dir, 'shadow_ledger.jsonl')))
+    prof = {c: p for c, p in prof.items() if any(r['e1'] is not None for r in p['rows'])}
+    if not prof:
+        return []
+    if len(prof) > 1:
+        return ['', '## Nodes by first coefficient', '',
+                f'* {len(prof)} cells ran. For the table of each, run '
+                '`python3 analysis/shadow_aggregate.py --by-e1 --local-dir <folder with the ledger>` '
+                'or read `shadow_ledger.jsonl` (`subtask_attempt.prefix`).']
+    (case, t, delta, L), = prof
+    p = prof[(case, t, delta, L)]
+    return ['', f'## Nodes by first coefficient, cell {case}{t} d{delta} L{L}', '',
+            'E_1 is the first coefficient of Q; A_1 = 2tL - E_1. Each row is the search effort of '
+            'the pieces with that E_1 (a piece resumed after a stop counts only its own new nodes).', '',
+            *sa.e1_table_lines(prof, (case, t, delta, L)), '',
+            f"{p['nodes']:,} nodes in all."]
 
 
 def _answers_search(run_dir, partial):
@@ -269,6 +292,7 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
         for t, c in row['per_t'].items():
             out.append(f"| {t} | {_num(c.get('cells_done'))}/{_num(c.get('cells'))} | {_num(c.get('nodes'))} "
                        f"| {_num(c.get('search_sec'), 1)} |")
+        out += _e1_section(run_dir)
     base = _baseline(row, history)
     if base:
         n, nodes, secs = bh.compare(base, row)

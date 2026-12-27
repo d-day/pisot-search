@@ -39,7 +39,7 @@ This lists the machines as they were on 2026-12-20.
   Exact IDs and bucket URIs stay in local `docs/operational_secrets.md` / `docs/CONTROL_HISTORY.md` (gitignored).
 - **Quotas:** AWS Paid Plan (free credits first), 32 Spot vCPUs in us-east-1/us-east-2/us-west-2/eu-north-1, 5 elsewhere; GCP stays at 32 vCPUs (96-vCPU request denied).
 - **S3 Work-Stealing Queue (`s3://<status-bucket>/queue/t12-13/{done,claims}/`):** conditional `IfNoneMatch` / `IfMatch` leases (`lease_ttl=1800s`, heartbeat); `cluster/s3_queue.py` falls back to `awscli` on Ubuntu 24.04.\
-  Nodes with `PISOT_AWS_LIB=1` use a pinned `boto3` of their own instead (off by default; `cluster/node/README.md`).\
+  Nodes use a pinned `boto3` of their own instead; this is on by default (`PISOT_AWS_LIB=0` in `node.env` turns it off; `cluster/node/README.md`, "AWS library").\
   Nodes now **release their leases when stopped** (`release_all()`), so another node can take the tasks immediately.
 - **Generic node agent (new, PR #36):** `cluster/node/` runs the same way on any machine, configured by one `node.env`.\
   `cluster/ops/` has local bash scripts `deploy / start / stop / update / teardown <cluster>` for `PROVIDER=aws|gcp|local` (see `cluster/ops/README.md`; real `clusters/*.env` are gitignored).\
@@ -80,13 +80,17 @@ These are the set ways of doing routine jobs, so that no work is lost.
 Never wipe `q_search_checkpoint/` unless explicitly asked (in-flight checkpoints routinely hold 40–120B nodes / $5–$15 of work):
 1. Sync any locally completed `t >= 12` tasks from `q_search_results.jsonl` into `s3://<status-bucket>/queue/t12-13/done/`.
 2. Sync S3 `done/` into GCP `q_search_results.jsonl` and delete duplicate `split_*.json` on GCP (because GCP runs `--shard 0/4` without S3 access).
-3. On each VM via **heredoc SSH** (`ssh ... <<'REMOTE'`):
-   - **CRITICAL:** Kill `run_job.sh` **FIRST** (`pkill -KILL -f '[r]un_job\.sh'`), BEFORE killing `worker.py` — otherwise `run_job.sh` falls through to `sudo poweroff`!
-   - Never run `pkill -f` inline inside `ssh "cmd"` (it kills the SSH shell itself); always use heredoc + `[r]` bracket trick.
-   - **NEVER run `git reset --hard origin/main` on a live worker instance** — `muse-resume/pipeline/q_search_results.jsonl` is tracked in git, so a hard reset silently reverts completed rows!\
-     Instead, `git fetch origin main` and checkout only the specific files you are updating (e.g., `git checkout origin/main -- muse-resume/pipeline/watch_status.py`).
-   - If `enum_q.c` changed: `bash cluster/build_linux.sh` (2-pass PGO + `-fno-math-errno`).
-   - Clear `s3://<status-bucket>/queue/t12-13/claims/` only if ALL S3-queue AWS nodes are stopped, then relaunch `setsid bash ~/run_job.sh </dev/null >>/tmp/run_job.out 2>&1 &`.
+3. Update each node with `cluster/ops/update.sh CLUSTER`, and do not log in to restart a worker by hand.
+   - **What it does:** a running node gets a patient drain and a restart, and its start-up step runs the safe updater (`cluster/node/update.sh`).\
+     A stopped node updates itself the next time it starts.
+   - **What the updater does:** it fetches the newest commit and checks it out detached, never uses `reset --hard` or `clean`, and rebuilds `enum_q` only if `enum_q.c` changed (`cluster/build_linux.sh`).\
+     It holds the update back if tasks are in flight and `ENUM_Q_VERSION` changed.
+   - **Check first:** `update.sh CLUSTER --check` only reports what an update would do.\
+     `--force` restarts in-flight tasks, so ask before using it.
+   - **Never `git reset --hard` on a live worker:** `muse-resume/pipeline/q_search_results.jsonl` is tracked in git, so a hard reset silently reverts completed rows.
+   - **Stop order, if a worker is ever stopped another way:** `run_job.sh` before `worker.py`, or the machine powers itself off (`AGENTS.md`, `STOP-ORDER`).
+   - **Claims:** clear `s3://<status-bucket>/queue/t12-13/claims/` only if ALL S3-queue AWS nodes are stopped.\
+     Then start the nodes with `cluster/ops/start.sh`; a start runs the node's own service, so there is no `run_job.sh` to launch by hand.
 
 ### B. Clean Shutdown + Merge Results
 

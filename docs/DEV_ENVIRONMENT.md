@@ -281,6 +281,14 @@ These are problems met when working on the cloud machines.
 - Run from WSL for writes (`start.sh`, `stop.sh`, `job.py start`) or `--live`; the tools look in `PISOT_CLUSTERS_DIR`, `~/.config/pisot/clusters_dir`, then `~/pisot-ops-main`.
 - A node's job report in the job list is as old as its last run, so a stopped node's report is hours old by design; use state from the feed (which includes the `#442` Oracle guest-off fix).
 
+**Symptom:** in `~/pisot-ops-main`, `git fetch origin` prints nothing, `origin/main` is days old, and `git rev-list HEAD..origin/main` says `0` while `main` has moved on.\
+**Cause:** the clone's fetch setting tracks only `node-agent` (`git config --get-all remote.origin.fetch`), so `origin/main` is never updated; it also sits on a detached `HEAD`, and `git checkout --detach origin/main` there moves it backwards.\
+**Do this:**
+
+- Run `git fetch origin main`, check `git merge-base --is-ancestor HEAD FETCH_HEAD` (a fast-forward), then `git checkout --detach FETCH_HEAD`.
+- Note the old commit first (`git rev-parse --short HEAD`), so you can go back with `git checkout --detach <that commit>`.
+- The gitignored `cluster/ops/clusters/*.env` files stay in place across these moves.
+
 **Symptom:** an Oracle node shows `running` in `job.py fleet`, the orchestrator feed and `start.sh` ("already running"), but never claims a job, `ssh` times out on port 22 and its report in the job list is hours old.\
 **Cause:** the node powered itself off after running out of work. Oracle leaves the instance `RUNNING` (and bills it); AWS and Google show stopped.\
 **Do this:**
@@ -288,6 +296,11 @@ These are problems met when working on the cloud machines.
 - Look for the node's parked marker: `s3://<status bucket>/parked/<node>.json` with `"by":"node"`, and a status feed whose `updated_ts` is not newer.
 - `start.sh <node>` now handles it (stops the instance, then starts it); `stop.sh <node>` ends the billing.
 - A node that is `running` but silent in the job list for over 15 minutes is called out by `job.py fleet` for any provider.
+- **No marker either (seen on `oci-e3-ad2`, 2026-12-27).**\
+  The node had powered off cleanly after its grace period, but `start.sh` still said "already running", because `guest_parked_off` found no `"by":"node"` marker.\
+  `start.sh` now also stops-then-starts when the node's own status feed is over 15 minutes old (`PISOT_GUEST_SILENT_SEC`) and SSH fails 12 probes in a row (`PISOT_SILENT_SSH_TRIES`), in `guest_silent_off` in `cluster/ops/lib.sh`.\
+  An unreadable feed counts as not silent.\
+  It is not yet known why the marker was missing: the write in `park_self` is best effort and leaves no trace when it fails.
 
 ## Node lifecycle traps (from the operations history)
 
@@ -350,6 +363,38 @@ Each of these has cost a powered-off node, a duplicate run or an idle bill at le
     `update.sh` holds back an update that would lose work, so it is safe at every start.
   - **Why only the micro:** the unit in `cluster/orchestrator/` assumes a normal clone owned by the admin user (the A1 layout).
 
+## Test jobs and comparison runs
+
+Each of these cost a test run or a wrong comparison on 2026-12-27.
+
+- **Two queued jobs split the nodes.**\
+  Symptom: each of two nodes runs a different queued job alone.\
+  Cause: a node with nothing left to claim leaves after about 60 s and takes the next job.\
+  Do this: queue a comparison run only after the one before it has finished.
+- **`job.py wake N` counts nodes that are busy elsewhere.**\
+  Symptom: you asked for two nodes and only one started.\
+  The plan says "enough nodes (2) are already wanted".\
+  Cause: the count includes a node that is running another session's job.\
+  Do this: read the plan lines before approving, and pin the job with `--node` when the node set matters.
+- **`--wake auto` starts one node.**\
+  Use `--wake 2` (or more) for a run meant for several nodes, and `--pick-only` to see which ones.
+- **`job.py wait` is what copies results to WSL.**\
+  Symptom: the job is done but `~/pisot-test-runs/<job>` is missing.\
+  Cause: the waiter was killed before it finished.\
+  Do this: run `job.py wait <id>` again; it copies a finished job's results.
+- **Piping `job.py wait` hides its progress.**\
+  `grep` or `cut` between it and a file holds the output back until the end.\
+  Run `python3 -u cluster/ops/job.py wait <id>` and read the file as it grows.
+- **A node you saw running may be off minutes later.**\
+  Nodes power off after their grace period, so a plan that said "already running" is stale by the time you queue the next job.\
+  Check `job.py status` just before you start a run that needs warm nodes.
+- **A new job with the same `--what` text is refused,** even when the older job is stopped.\
+  Say in the new text what is different this time, in 30 words or fewer per sentence.
+- **`--cells` still obeys the caps.**\
+  Symptom: the run reports fewer cells than you listed (4 of 6 on 2026-12-27).\
+  Cause: `--caps-mode certified` skips cells the proof has excluded, here `A12.0.9` and `B12.1.9`.\
+  Do this: compare `cells` in `run.json` with your list before reading a wall time.
+
 ## Pipeline and research lessons
 
 - **Nothing is "complete" by absence of failure.**\
@@ -361,6 +406,10 @@ Each of these has cost a powered-off node, a duplicate run or an idle bill at le
 - **Keep exact arithmetic exact.**\
   In the verifier, `sum(...)/2` produced float `0.0` instead of `Fraction(0)` and tripped an integrality assert.\
   Use `Fraction`/integers end to end in certification code.
+- **Busy time in a piece-queue run includes waiting.**\
+  A piece's `attempt_wall_sec` holds its `collect_wait_sec` (waiting for its children) and `commit_sec`.\
+  In `win-5-pq` those were 2,539 of 10,823 s, and real compute rose about 3%, not 57%.\
+  Compare `phases` (`enum_sec`, `filter_sec`) for work, and use the longest chain of dependent pieces, not core use, to explain a tail.
 - **`BUDGET_EXCEEDED` is undecided,** not ruled out (also in AGENTS.md).\
   A larger LLL budget rarely helps, because the boxes run to 10^10–10^13 points.\
   Exact leftover enumeration plus a root test is the way to close them.

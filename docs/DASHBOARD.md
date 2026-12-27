@@ -251,6 +251,28 @@ Sizes come from `docs/SMOKE_TESTS.md` where it has them: about 150,000 nodes a s
 * **Reads and sends nothing:** it does no `fetch`, opens no socket and touches no browser storage.
 * **Same code as a real run:** the feeds go through `render()` like any other, so a change to a box shows up in the simulator too.
 
+## Layout-jump log (temporary)
+
+On an iPad in Safari the page was seen to scroll by about a screen with no touch.
+No desktop run reproduced it, so a small log records what the iPad sees.
+It is temporary: remove it or switch it off once the cause is found.
+
+* **Where:** a pill at the bottom right (`🐞 N unprompted · M lines`).\
+  Tap it for the log, with `Copy`, `Clear`, `Close` and `Off`.
+* **On by default:** so nobody has to type an address.\
+  `Off` switches it off and the page remembers that on this device.\
+  `?debug=0` does the same, and `?debug` switches it back on.
+* **Scroll lines:** each says `touching`, `after touch` (momentum) or `UNPROMPTED` (nothing touched the page for 3 s).\
+  The pill counts the `UNPROMPTED` ones.
+* **Block lines:** a section changed height, by how much, and whether it lies `above`, `across` or `below` the top of the screen.\
+  Safari does not keep your place when a block above the screen changes height.
+* **Page lines:** hidden, shown, frozen, restored, script errors, window and visual-viewport changes, and `STALL` when timers stop for seconds.
+* **Reloads:** each start of the page is a `LOAD #n` line with how it was reached (`reload`, `navigate`, `back_forward`).\
+  The log is kept in `localStorage`, so a reload or a tab restored after memory pressure shows up in it.
+* **Reads and sends nothing:** it does no `fetch`, opens no socket and sends nothing off the device.\
+  The panel is `position: fixed`, so it adds nothing to the page's height.
+* **Code:** `docs/dashboard_debug.js`, loaded by `docs/dashboard.html`, which calls it once behind a `typeof` guard.
+
 ## Intro page
 
 The intro (`docs/intro.html`) is a seven-step visual tour for someone new to the project.\
@@ -314,6 +336,8 @@ The explorer has no header tab; the heat-map box links to it.
 * **Tutorial button:** `python3 analysis/test_dashboard_tour.py` (also run by `make test-scripts`).
 * **Simulator:** `python3 analysis/test_dashboard_sim.py` (also run by `make test-scripts`).\
   It checks the cells and feed keys against `watch_status.py`, draws all nine kinds of run with and without a failure through the real page, and checks that the switch starts off, greys the controls out and gives no feed until it is on.
+* **Layout-jump log:** `python3 analysis/test_dashboard_debug.py` (also run by `make test-scripts`).\
+  It runs the real script against a fake window and checks the labels, the block placement, the reload, the cap and the Off switch.
 * **Safety rule:** `python3 analysis/test_dashboard_hidden.py` (also run by `make test-scripts`).
 * **Row marks:** `python3 analysis/test_dashboard_markers.py`.
 * **Switch wiring:** `python3 analysis/test_dashboard_providers.py`.

@@ -16,6 +16,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 from unittest import mock
@@ -163,6 +164,140 @@ class Loop(unittest.TestCase):
         # A1's summary names the qcache it uploaded, byte for byte.
         blob = self.s3q.blobs[pw._qcache_blob_name(6, 4, 2)]
         self.assertTrue(pw.qcache_matches_a1(summary, blob))
+
+    # ---- FANOUT: the children of a piece that stopped early are halved at once ----
+
+    CURSOR = [3, 2, 1]
+
+    def stopped_early(self):
+        """A plan whose first root piece stops once at CURSOR (status 'resumed'); the rest is done."""
+        pid0 = ps.pid_of(ROOTS[0])
+        outer = self
+
+        class Stops(Plan):
+            def __call__(self, case, t, delta, L, spec, eff, trace_k):
+                res = super().__call__(case, t, delta, L, spec, eff, trace_k)
+                if ps.pid_of(spec) == pid0 and res['status'] == 'done':
+                    res['status'], res['resume_cursor'] = 'resumed', list(outer.CURSOR)
+                return res
+        kids = q_search._continue_specs(ROOTS[0], self.CURSOR, 6, 4,
+                                        q_search.ceiling('A', 6, 1, 4, trace_k=2),
+                                        depth=q_search._split_depth(6))
+        return Stops(), kids
+
+    def test_fanout_is_off_by_default_and_a_stopped_piece_commits_its_children_whole(self):
+        plan, kids = self.stopped_early()
+        res = self.run_one(plan)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(res['pq'].counters['pieces_committed_split'], 0)
+        self.assertNotIn('fanout_splits', res['counters'])
+        searched = {pid for pid, _ in plan.calls}
+        for kid in kids:
+            self.assertIn(ps.pid_of(kid), searched)
+
+    def test_fanout_halves_the_last_child_then_its_halves_and_the_cell_still_completes(self):
+        plan, kids = self.stopped_early()
+        shadow = Shadow()
+        res = self.run_one(plan, shadow=shadow, config=cfg(fanout=2))
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(len(rows(res['results'])), 1)
+        c = res['counters']
+        self.assertEqual((c['fanout_splits'], c['fanout_partials']), (2, 1))
+        self.assertEqual(res['pq'].counters['pieces_committed_split'], 2)
+        ceil = q_search.ceiling('A', 6, 1, 4, trace_k=2)
+        queue = [k for k in kids if not q_search._spec_resume(k)][-1:]
+        split, made = [], 0
+        while queue and made < 2:
+            spec = queue.pop(0)
+            halves = q_search._split_spec(q_search._spec_ranges(spec), 6, 4, ceil,
+                                          depth=q_search._split_depth(6))
+            if halves:
+                split.append(ps.pid_of(spec))
+                made += 1
+                queue.extend(halves)
+        searched = {pid for pid, _ in plan.calls}
+        self.assertEqual(len(split), 2)
+        self.assertEqual(split[0], ps.pid_of(kids[-1]))        # the last child goes first
+        for pid in split:                       # halved pieces are never searched whole
+            self.assertNotIn(pid, searched)
+        for kid in kids[:-1]:                   # the resume child and the nearer siblings run whole
+            self.assertIn(ps.pid_of(kid), searched)
+        self.assertIn(ps.pid_of([k for k in kids if q_search._spec_resume(k)][0]), searched)
+        fanned = [kw for name, kw in shadow.events if name == 'pieces_fanned']
+        self.assertEqual([kw['splits'] for kw in fanned], [2])
+
+    def test_the_audit_accepts_a_cell_whose_stopped_piece_was_fanned_out(self):
+        import audit_cell
+        plan, _kids = self.stopped_early()
+        res = self.run_one(plan, config=cfg(fanout=3))
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        rep = audit_cell.audit(res['pq'].store, CELL_KEY, rows(res['results'])[0], None)
+        # This harness seeds two made-up first pieces, so the audit's "roots.json is what
+        # load_or_init_split makes" check cannot pass here; every other check must.
+        others = [m for m in rep.failed if not m.startswith('roots.json has')]
+        self.assertEqual(others, [], rep.text(CELL))
+        self.assertTrue(any('lists exactly the children' in m for m in rep.passed), rep.text(CELL))
+
+    def test_fanout_stops_at_its_budget_and_never_splits_the_resume_child(self):
+        plan, kids = self.stopped_early()
+        res = self.run_one(plan, config=cfg(fanout=1))
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(res['counters']['fanout_splits'], 1)
+        resume_pid = ps.pid_of([k for k in kids if q_search._spec_resume(k)][0])
+        self.assertIn(resume_pid, {pid for pid, _ in plan.calls})
+
+    def test_the_fanout_setting_is_a_whole_number_from_0_to_16(self):
+        self.assertEqual(pw.settings({})['fanout'], 0)
+        self.assertEqual(pw.settings({pw.FANOUT_ENV: '16'})['fanout'], 16)
+        for bad in ('17', '-1', 'x', '1.5'):
+            with self.assertRaises(ValueError):
+                pw.settings({pw.FANOUT_ENV: bad})
+
+    def test_each_piece_note_says_where_its_time_went_and_how_long_it_waited(self):
+        class Timed(Plan):
+            def __call__(self, *a):
+                res = super().__call__(*a)
+                res['phases'] = {'enum_sec': 1.25, 'qparts_sec': 0.5, 'filter_sec': 2.0,
+                                 't_end': time.time() - 3.0}
+                return res
+
+        shadow = Shadow()
+        res = self.run_one(Timed(), shadow=shadow)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        notes = [kw for name, kw in shadow.events if name == 'subtask_attempt']
+        self.assertEqual(len(notes), 2)
+        for n in notes:
+            self.assertEqual(n['phases'], {'enum_sec': 1.25, 'qparts_sec': 0.5, 'filter_sec': 2.0})
+            self.assertGreaterEqual(n['collect_wait_sec'], 3.0)      # t_end was 3 s ago
+            self.assertGreaterEqual(n['commit_sec'], 0.0)
+            self.assertEqual((n['n_children'], n['children']), (0, []))
+
+    def test_a_piece_with_no_timings_still_gets_a_note_without_them(self):
+        shadow = Shadow()
+        self.run_one(shadow=shadow)
+        notes = [kw for name, kw in shadow.events if name == 'subtask_attempt']
+        self.assertEqual(len(notes), 2)
+        for n in notes:
+            self.assertEqual(n['phases'], {})
+            self.assertNotIn('collect_wait_sec', n)
+            self.assertIn('commit_sec', n)
+
+    def test_the_summary_counts_the_dispatch_thread_time_and_each_cell_notes_its_assembly(self):
+        shadow = Shadow()
+        res = self.run_one(shadow=shadow)
+        c = res['counters']
+        for name in ('claim', 'commit', 'assemble', 'assembly_try', 'assembly_data',
+                     'assembly_finish', 'refresh', 'wait'):
+            self.assertIn(f'dispatch_{name}_sec', c, name)
+            self.assertIn(f'dispatch_{name}_n', c, name)
+        self.assertEqual(c['dispatch_commit_n'], 2)             # one commit per piece
+        self.assertEqual(c['dispatch_assembly_data_n'], 1)
+        self.assertEqual(c['dispatch_assembly_finish_n'], 1)
+        asm = [kw for name, kw in shadow.events if name == 'cell_assembled']
+        self.assertEqual(len(asm), 1)
+        self.assertEqual(asm[0]['cell'], CELL)
+        for f in ('try_sec', 'data_sec', 'finish_sec', 'leaves', 'splits'):
+            self.assertIn(f, asm[0])
 
     def test_a_piece_that_times_out_is_split_and_the_cell_still_completes(self):
         pid = ps.pid_of(ROOTS[0])

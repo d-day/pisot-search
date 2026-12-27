@@ -910,6 +910,7 @@
   </footer>
 
 <script src="dashboard_sim.js"></script>
+<script src="dashboard_debug.js"></script>
 <script>
 const DEFAULT_GCP = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_gcs_cent1.json';
 const DEFAULT_AWS_LIST = [
@@ -4312,6 +4313,9 @@ document.addEventListener('visibilitychange', () => {
 document.getElementById('pageBuilt').textContent = 'page published ' + new Date(document.lastModified).toLocaleString();
 uiTick();
 setInterval(uiTick, POLL_MS);
+// Layout-jump log (docs/dashboard_debug.js): a small pill at the bottom right. Temporary, on by default so no address
+// has to be typed; its Off button (or ?debug=0) switches it off. It only watches, and the page does not need it.
+if (typeof PisotDebug !== 'undefined') PisotDebug.mount({ getLastRender: () => lastRender });
 </script>
 </body>
 </html>
