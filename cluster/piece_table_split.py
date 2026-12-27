@@ -23,6 +23,7 @@ found in the other.  Test runs get a fresh id per job, so a job's setting is fix
 Off by default: nothing here is used unless the job sets
 PISOT_TEST_PIECE_QUEUE_TABLE2=1 (docs/JOBS.md).
 """
+import concurrent.futures
 import contextlib
 import threading
 import zlib
@@ -50,13 +51,30 @@ class SplitClient:
 
     _KEYED = ('put_item', 'get_item', 'update_item', 'delete_item')
 
-    def __init__(self, clients, tables):
+    def __init__(self, clients, tables, parallel_query=False):
         if len(clients) != 2 or len(tables) != 2:
             raise ValueError('a split needs exactly two clients and two table names')
         self._c = list(clients)
         self._t = list(tables)
         self._lock = threading.Lock()
         self.calls = [0, 0]                 # calls sent to each table (diagnostics)
+        self._parallel_query = bool(parallel_query)
+        self._qpool = (concurrent.futures.ThreadPoolExecutor(max_workers=2)
+                       if self._parallel_query else None)
+
+    def close(self):
+        if self._qpool is not None:
+            self._qpool.shutdown(wait=True)
+            self._qpool = None
+
+    def _query_side(self, side, kw):
+        items, start = [], None
+        while True:
+            r = self._send(side, 'query', dict(kw, **({'ExclusiveStartKey': start} if start else {})))
+            items.extend(r.get('Items', []))
+            start = r.get('LastEvaluatedKey')
+            if not start:
+                return items
 
     def _send(self, side, op, kw):
         with self._lock:
@@ -71,15 +89,12 @@ class SplitClient:
     def query(self, **kw):
         if 'Limit' in kw or 'ExclusiveStartKey' in kw:
             raise ValueError('a split query reads each table to the end: no Limit or ExclusiveStartKey')
-        items = []
-        for side in (0, 1):
-            start = None
-            while True:
-                r = self._send(side, 'query', dict(kw, **({'ExclusiveStartKey': start} if start else {})))
-                items.extend(r.get('Items', []))
-                start = r.get('LastEvaluatedKey')
-                if not start:
-                    break
+        if self._qpool is not None:
+            f0 = self._qpool.submit(self._query_side, 0, kw)
+            f1 = self._qpool.submit(self._query_side, 1, kw)
+            items = f0.result() + f1.result()
+            return {'Items': items, 'Count': len(items)}
+        items = self._query_side(0, kw) + self._query_side(1, kw)
         return {'Items': items, 'Count': len(items)}
 
     def __getattr__(self, name):

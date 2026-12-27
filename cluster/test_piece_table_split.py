@@ -226,8 +226,46 @@ class Worker(unittest.TestCase):
                                       client=t1, client2=t2, blob_store=FakeBlobs())
         self.assertTrue(cfg['table2'])
         self.assertIsInstance(pq.budget, MultiBudget)
+        pq.close()
         pq, cfg = self.pw.build_queue(None, 'r1', 'n1', env={}, client=t1, blob_store=FakeBlobs())
         self.assertFalse(isinstance(pq.budget, MultiBudget))
+        pq.close()
+
+    def test_io_workers_setting_and_parallel_query_claim_publish(self):
+        from test_piece_queue_dynamo import FakeBlobs
+        self.assertEqual(self.pw.settings({})['io_workers'], 1)
+        self.assertEqual(self.pw.settings({'PISOT_TEST_PIECE_QUEUE_IO_WORKERS': '8'})['io_workers'], 8)
+        for bad in ('0', '17', '-1', 'abc'):
+            with self.assertRaises(ValueError):
+                self.pw.settings({'PISOT_TEST_PIECE_QUEUE_IO_WORKERS': bad})
+        t1, t2 = FakeTable(), FakeTable()
+        pq, cfg = self.pw.build_queue(
+            None, 'r1', 'n1',
+            env={'PISOT_TEST_PIECE_QUEUE_TABLE2': '1', 'PISOT_TEST_PIECE_QUEUE_IO_WORKERS': '4'},
+            client=t1, client2=t2, blob_store=FakeBlobs())
+        try:
+            self.assertEqual(cfg['io_workers'], 4)
+            self.assertEqual(pq.io_workers, 4)
+            self.assertTrue(pq.store.ddb._parallel_query)
+            roots = [[[i, i], [1, 2], [1, 2]] for i in range(1, 7)]
+            pq.seed_cell(CELL, ident(), roots)
+            leases, _ = pq.claim_next([CELL], max_claims=6)
+            self.assertEqual(len(leases), 6)
+            # Commit one as split with 4 children to exercise parallel _publish_children
+            kids = [[[100 + i, 100 + i], [1, 2], [1, 2]] for i in range(4)]
+            pq.commit_piece(leases[0], kind='split', identity=ident(), split_depth=3,
+                            children=kids, nodes=0)
+            self.assertEqual(pq.counters['children_published'], 4)
+            for l in leases[1:]:
+                finish(pq, l)
+            more, _ = pq.claim_next([CELL], max_claims=4)
+            self.assertEqual(len(more), 4)
+            for l in more:
+                finish(pq, l)
+            st, _ = pq.try_assemble(CELL)
+            self.assertEqual(st, 'ready')
+        finally:
+            pq.close()
 
 
 if __name__ == '__main__':
