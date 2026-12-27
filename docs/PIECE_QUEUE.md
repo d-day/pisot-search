@@ -106,6 +106,7 @@ The worker prints `piece queue summary: {...}` at the end, and the shadow ledger
   `wait` is the thread idle while every core is busy, so a large `wait` is healthy; `claim` includes any pacing wait.
 - `fanout_splits`, `fanout_partials`: halvings made and partial pieces that got them; present only with `PISOT_TEST_PIECE_QUEUE_FANOUT` on.
 - `table_units`: the `PISOT_TEST_PIECE_QUEUE_TABLE_UNITS` setting, present only when it is not `25`.
+- `io_workers`, `commits_pipelined`: concurrent I/O worker threads and pipelined piece commits; present only when `PISOT_TEST_PIECE_QUEUE_IO_WORKERS` is above `1`.
 - `table2`, `units_read_t1`, `units_written_t1`, `units_read_t2`, `units_written_t2`, `paced_sec_t1`, `paced_sec_t2`: units and pacing waits of each table; present only with `PISOT_TEST_PIECE_QUEUE_TABLE2` on. `units_read` and `units_written` stay the sums.
 
 The shadow ledger also carries notes with the same detail per piece and cell:

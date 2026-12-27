@@ -387,7 +387,35 @@ done
 fresh; run_node PISOT_POST=off PISOT_TEST_SHARE_LONG_SEC=10 | grep -q 'exit=0' || fail "proof run with PISOT_TEST_SHARE_LONG_SEC failed"
 grep -q '^PISOT_SHARE_LONG_SEC=' "$STUB_ARGS_LOG.env" && fail "PISOT_TEST_SHARE_LONG_SEC must not change proof work"
 
-# 11c. PISOT_TEST_FLOWLINE_ENABLED: umbrella flag for non-sweep Flowline defaults; test runs only.
+# 11c. Flowline 1/4: PISOT_TEST_SHARE_FANOUT and PISOT_TEST_SHARE_LOW_WATER (test runs only).
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl1-a PISOT_TEST_SHARE_FANOUT=4 PISOT_TEST_SHARE_LOW_WATER=16 | grep -q 'exit=0' || fail "Flowline 1 settings did not exit 0"
+grep -qx 'PISOT_SHARE_FANOUT=4' "$STUB_ARGS_LOG.env" || fail "worker did not receive PISOT_SHARE_FANOUT=4"
+grep -qx 'PISOT_SHARE_LOW_WATER=16' "$STUB_ARGS_LOG.env" || fail "worker did not receive PISOT_SHARE_LOW_WATER=16"
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl1-bad1 PISOT_TEST_SHARE_FANOUT=17 | grep -q 'exit=2' || fail "PISOT_TEST_SHARE_FANOUT=17 must exit 2"
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl1-bad2 PISOT_TEST_SHARE_LOW_WATER=129 | grep -q 'exit=2' || fail "PISOT_TEST_SHARE_LOW_WATER=129 must exit 2"
+fresh; run_node PISOT_POST=off PISOT_TEST_SHARE_FANOUT=4 PISOT_TEST_SHARE_LOW_WATER=16 | grep -q 'exit=0' || fail "proof run with Flowline 1 settings failed"
+grep -qE '^PISOT_SHARE_(FANOUT|LOW_WATER)=' "$STUB_ARGS_LOG.env" && fail "Flowline 1 test settings must not change proof work"
+
+# 11d. Flowline 2/4: PISOT_TEST_DECOUPLE_CHECK and PISOT_TEST_CHECK_CHUNK_LINES (test runs only).
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl2-a PISOT_TEST_DECOUPLE_CHECK=1 PISOT_TEST_CHECK_CHUNK_LINES=128 | grep -q 'exit=0' || fail "Flowline 2 settings did not exit 0"
+grep -qx 'PISOT_DECOUPLE_CHECK=1' "$STUB_ARGS_LOG.env" || fail "worker did not receive PISOT_DECOUPLE_CHECK=1"
+grep -qx 'PISOT_CHECK_CHUNK_LINES=128' "$STUB_ARGS_LOG.env" || fail "worker did not receive PISOT_CHECK_CHUNK_LINES=128"
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl2-bad1 PISOT_TEST_DECOUPLE_CHECK=2 | grep -q 'exit=2' || fail "PISOT_TEST_DECOUPLE_CHECK=2 must exit 2"
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl2-bad2 PISOT_TEST_CHECK_CHUNK_LINES=0 | grep -q 'exit=2' || fail "PISOT_TEST_CHECK_CHUNK_LINES=0 must exit 2"
+fresh; run_node PISOT_POST=off PISOT_TEST_DECOUPLE_CHECK=1 PISOT_TEST_CHECK_CHUNK_LINES=128 | grep -q 'exit=0' || fail "proof run with Flowline 2 settings failed"
+grep -qE '^PISOT_(DECOUPLE_CHECK|CHECK_CHUNK_LINES)=' "$STUB_ARGS_LOG.env" && fail "Flowline 2 test settings must not change proof work"
+
+# 11e. Flowline 3/4: PISOT_TEST_SPLIT_BIAS_PCT and PISOT_TEST_INIT_E2_GEO (test runs only).
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl3-a PISOT_TEST_SPLIT_BIAS_PCT=25 PISOT_TEST_INIT_E2_GEO=1 | grep -q 'exit=0' || fail "Flowline 3 settings did not exit 0"
+grep -qx 'PISOT_SPLIT_BIAS_PCT=25' "$STUB_ARGS_LOG.env" || fail "worker did not receive PISOT_SPLIT_BIAS_PCT=25"
+grep -qx 'PISOT_INIT_E2_GEO=1' "$STUB_ARGS_LOG.env" || fail "worker did not receive PISOT_INIT_E2_GEO=1"
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl3-bad1 PISOT_TEST_SPLIT_BIAS_PCT=9 | grep -q 'exit=2' || fail "PISOT_TEST_SPLIT_BIAS_PCT=9 must exit 2"
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl3-bad2 PISOT_TEST_SPLIT_BIAS_PCT=91 | grep -q 'exit=2' || fail "PISOT_TEST_SPLIT_BIAS_PCT=91 must exit 2"
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl3-bad3 PISOT_TEST_INIT_E2_GEO=2 | grep -q 'exit=2' || fail "PISOT_TEST_INIT_E2_GEO=2 must exit 2"
+fresh; run_node PISOT_POST=off PISOT_TEST_SPLIT_BIAS_PCT=25 PISOT_TEST_INIT_E2_GEO=1 | grep -q 'exit=0' || fail "proof run with Flowline 3 settings failed"
+grep -qE '^PISOT_(SPLIT_BIAS_PCT|INIT_E2_GEO)=' "$STUB_ARGS_LOG.env" && fail "Flowline 3 test settings must not change proof work"
+
+# 11f. PISOT_TEST_FLOWLINE_ENABLED: umbrella flag for non-sweep Flowline defaults; test runs only.
 fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-on PISOT_WORKERS=32 PISOT_TEST_FLOWLINE_ENABLED=1 | grep -q 'exit=0' || fail "PISOT_TEST_FLOWLINE_ENABLED=1 did not exit 0"
 grep -qx 'PISOT_FLOWLINE_ENABLED=1' "$STUB_ARGS_LOG.env" || fail "missing PISOT_FLOWLINE_ENABLED=1"
 grep -qx 'PISOT_SHARE_LONG_SEC=5' "$STUB_ARGS_LOG.env" || fail "missing default PISOT_SHARE_LONG_SEC=5"

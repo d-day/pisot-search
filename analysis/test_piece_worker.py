@@ -113,8 +113,10 @@ def run(table, clock, plan, tmp, *, name='n1', workers=2, s3q=None, pending=None
         shadow=None, done=None, config=None, lease_s=300, client=None, results_name=None,
         share=None, **kw):
     from test_piece_queue_dynamo import FakeBlobs
+    cfg_use = config or cfg()
     pq, _ = make_queue(client or table, owner=f'{name}/aaaa', clock=clock, spill_bytes=3000,
-                       lease_s=lease_s, blob_store=FakeBlobs())
+                       lease_s=lease_s, blob_store=FakeBlobs(),
+                       io_workers=cfg_use.get('io_workers', 1))
     results = os.path.join(tmp, results_name or f'results-{name}.jsonl')
     done = set() if done is None else done
     with mock.patch.object(pw, '_run_piece_isolated', plan), \
@@ -1113,6 +1115,73 @@ class ReviewedFourth(unittest.TestCase):
         self.assertEqual(second['res']['exit_code'], 0, second['res']['error'])
         b_rows = [r for r in rows(res['results']) + rows(second['res']['results']) if r['case'] == 'B']
         self.assertEqual(len(b_rows), 1)
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class PipelinedDispatch(unittest.TestCase):
+    """Flowline 4/4: concurrent I/O workers for commits, claims and fan-out."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_pipelined_io_workers_matches_serial_and_emits_diagnostics(self):
+        roots = [[[i, i], [1, 8], [1, None]] for i in range(1, 9)]
+
+        class TimedPlan(Plan):
+            def __call__(self, case, t, delta, L, spec, eff, trace_k):
+                res = super().__call__(case, t, delta, L, spec, eff, trace_k)
+                res['phases'] = {'enum_sec': 0.25, 'filter_sec': 0.05}
+                return res
+
+        sh2 = Shadow()
+        with mock.patch.object(sys.modules[__name__], 'ROOTS', roots):
+            t1, c1 = FakeTable(), Clock()
+            r1 = run(t1, c1, TimedPlan(), self.tmp, s3q=FakeS3Q(), workers=4,
+                     config=cfg(io_workers=1), results_name='serial.jsonl')
+            t2, c2 = FakeTable(), Clock()
+            r2 = run(t2, c2, TimedPlan(), self.tmp, s3q=FakeS3Q(), workers=4,
+                     shadow=sh2, config=cfg(io_workers=4), results_name='pipe.jsonl')
+        self.assertEqual(r1['exit_code'], 0, r1['error'])
+        self.assertEqual(r2['exit_code'], 0, r2['error'])
+        self.assertEqual(rows(r1['results'])[0]['Q_count'], rows(r2['results'])[0]['Q_count'])
+        self.assertNotIn('io_workers', r1['counters'])
+        self.assertEqual(r2['counters']['io_workers'], 4)
+        self.assertEqual(r2['counters']['commits_pipelined'], 8)
+        att = [kw for n, kw in sh2.events if n == 'subtask_attempt']
+        self.assertEqual(len(att), 8)
+        self.assertTrue(all(a.get('compute_sec') == 0.3 for a in att))
+
+    def test_pipelined_commit_survives_transient_error_and_fanout(self):
+        roots = [[[1, 16], [1, None], [1, None]]]
+        pid0 = ps.pid_of(roots[0])
+        first_out = {'n': 0}
+
+        def flake_once(op, pk, sk):
+            if op == 'put_item' and sk.startswith('out/'):
+                first_out['n'] += 1
+                return first_out['n'] == 1
+            return False
+
+        class StopOnce(Plan):
+            stopped = False
+
+            def __call__(self, case, t, delta, L, spec, eff, trace_k):
+                res = super().__call__(case, t, delta, L, spec, eff, trace_k)
+                if ps.pid_of(spec) == pid0 and not self.stopped:
+                    self.stopped = True
+                    res['status'] = 'resumed'
+                    res['resume_cursor'] = [3, 2, 1]
+                return res
+
+        with mock.patch.object(sys.modules[__name__], 'ROOTS', roots):
+            t, clock = FakeTable(), Clock()
+            t.fail_when = flake_once
+            res = run_bounded(t, clock, StopOnce(), self.tmp, s3q=FakeS3Q(), workers=4,
+                              config=cfg(io_workers=4, fanout=2), results_name='fan.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(len(rows(res['results'])), 1)
+        self.assertGreater(res['counters']['commits_pipelined'], 0)
+        self.assertGreater(res['counters'].get('fanout_splits', 0), 0)
 
 
 if __name__ == '__main__':
