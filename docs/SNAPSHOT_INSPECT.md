@@ -109,11 +109,13 @@ The first line of `report.md` is the answer.
 
 `COVERED` needs everything read and everything matching: each row's cell, counts and a hash of its survivors.
 
-Root-only folders:
+Folders the `pisot` user cannot enter are sorted by who owns them and where they are:
 
-* **Listed, not blocking:** `/root`, `/lost+found`, `/etc/ssl/private` and `/var/lib/private` appear in the report, and the `COVERED` line says they were not read.
-* **Blocking:** any other folder that needs root, such as `/etc/polkit-1/rules.d` or `/var/spool/cron/crontabs`, counts as unreadable.
-* **So expect `UNDECIDED`** on most real root disks.
+* **Set aside, not blocking:** a folder owned by root in system space (`/etc`, `/var/lib`, `/var/cache`, `/var/log`, `/var/spool`, `/var/backups`, `/var/crash`, `/tmp`, `/usr`, `/boot`, `/run`), and the fixed names `/root`, `/lost+found`, `/etc/ssl/private` and `/var/lib/private`. The report counts and lists them, and the `COVERED` line says how many were skipped.
+* **Blocking:** everything else it cannot enter. That includes any folder owned by another user, anything under `/home`, `/opt`, `/srv`, `/mnt`, `/media`, `/data` or `/var/lib/pisot`, a path in an unknown place, and one the tool could not look at.
+* **Why:** search output lives in the places on the blocking side, and a person's own folder is the place most likely to hold an old copy. A root-owned cache folder is not.
+* **In the report:** each blocking folder is shown with its owner and mode, so you can see at a glance that `/home/ubuntu` is `ubuntu`'s own folder.
+* **Expect `UNDECIDED`** on a disk with a home folder the job cannot enter, even when everything it did read matches.
 
 Any of these makes it `UNDECIDED` instead, and a `UNDECIDED` snapshot must never be deleted on the strength of the report:
 

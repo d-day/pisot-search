@@ -52,6 +52,12 @@ CELL_RE = re.compile(r'(?:split|qparts|surv|ckpt)_([AB])_t(\d+)_d(\d+)_L(\d+)')
 OTHER_RESULTS_RE = re.compile(r'q_search_results|recert_results|results\.jsonl|unwind.*\.tar\.gz', re.I)   # anywhere in a name: listed, never read
 OTHER_CKPT_RE = re.compile(r'q_search_checkpoint', re.I)                       # q_search_checkpoint_tr3, a backup_ copy and the like: listed, never read
 ROOT_ONLY = ('/lost+found', '/root', '/etc/ssl/private', '/var/lib/private')   # folders only root can enter on any Linux disk: listed, not blocking
+# A folder the pisot user cannot enter is also set aside (listed, not blocking) when root owns it and it sits in
+# system space. Anything else it cannot enter blocks the verdict: a home folder, /opt, /srv, /mnt, the pisot data
+# folder, or a folder owned by another user, because those are where someone's search output would be.
+SYSTEM_PREFIXES = ('/etc', '/var/lib', '/var/cache', '/var/log', '/var/spool', '/var/backups', '/var/crash',
+                   '/tmp', '/usr', '/boot', '/run')
+NEVER_SYSTEM = ('/var/lib/pisot', '/opt', '/home', '/srv', '/mnt', '/media', '/data')
 BENIGN_CKPT_RE = re.compile(r'^(q_t\d+_L\d+_.*\.txt|\.tmp.*|.*\.part)$')      # piece files and temporary files of a running cell
 SKIP_LISTING = ('.ssh', '.aws', '.config', '.gnupg')                           # folders by these names are never listed in the report
 MAX_KEYS_SHOWN = 40
@@ -179,6 +185,33 @@ def resolves_inside(root, link, known):
         return False
 
 
+def under(path, prefixes):
+    return any(path == x or path.startswith(x + '/') for x in prefixes)
+
+
+def owner_uid(path):
+    """The numeric owner of a path on the snapshot (the folder itself can be looked at when it cannot be entered)."""
+    try:
+        return os.lstat(path).st_uid
+    except OSError:
+        return None
+
+
+def system_folder(rel_path, uid):
+    """True for an unreadable path that is root's own system space, not a place search output would be."""
+    if under(rel_path, ROOT_ONLY):
+        return True
+    return uid == 0 and under(rel_path, SYSTEM_PREFIXES) and not under(rel_path, NEVER_SYSTEM)
+
+
+def describe_owner(path):
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return 'could not be looked at'
+    return f'owner uid {st.st_uid}, mode {stat.S_IMODE(st.st_mode):o}'
+
+
 def is_regular(path):
     try:
         return stat.S_ISREG(os.lstat(path).st_mode)
@@ -243,9 +276,16 @@ def inspect_tree(root, ledger, max_seconds=1800, clock=time.monotonic):
     ckpts = []
     for p in found['checkpoint_dirs']:
         ckpts.append(dict(path=rel(p), **checkpoint_cells(p, ledger, unreadable)))
-    shown = [rel(p) if p.startswith(root) else p for p in unreadable]
-    expected = [p for p in shown if p in ROOT_ONLY or any(p.startswith(r + '/') for r in ROOT_ONLY)]
-    shown = [p for p in shown if p not in expected]
+    shown, expected, info = [], [], {}
+    for p in unreadable:
+        inside = p.startswith(root)
+        r = rel(p) if inside else p
+        if system_folder(r, owner_uid(p) if inside else None):
+            expected.append(r)
+        else:
+            shown.append(r)
+            if inside and len(info) < MAX_PATHS_SHOWN:
+                info[r] = describe_owner(p)
     return {
         'complete': found['complete'], 'files_seen': found['files_seen'], 'walk_seconds': found['seconds'],
         'total_bytes': sum(found['sizes'].values()),
@@ -255,7 +295,8 @@ def inspect_tree(root, ledger, max_seconds=1800, clock=time.monotonic):
         'other_files_count': len(found['other_files']),
         'links_skipped': [rel(p) for p in found['links'][:MAX_PATHS_SHOWN]], 'links_skipped_count': len(found['links']),
         'unreadable_count': len(shown), 'unreadable': shown[:MAX_PATHS_SHOWN],
-        'root_only_skipped': sorted(set(expected))[:MAX_PATHS_SHOWN],
+        'root_only_skipped': sorted(set(expected))[:MAX_PATHS_SHOWN], 'root_only_skipped_count': len(set(expected)),
+        'unreadable_info': info,
         'ledger_cells': len(ledger),
     }
 
@@ -292,7 +333,9 @@ def verdict(rep):
     evidence = sum(f['in_ledger_same'] for f in rf) + sum(1 for d in cd for c in d['cells'] if c['in_ledger'])
     if not evidence:
         return 'UNDECIDED: nothing recognisable was found (no matching result row, no finished checkpoint cell); wrong disk, an empty one, or an unknown layout'
-    tail = ' (folders only root can enter, such as /root, were not read; they are listed below)' if rep.get('root_only_skipped') else ''
+    n_sys = rep.get('root_only_skipped_count', len(rep.get('root_only_skipped', [])))
+    tail = (f' ({n_sys} root-owned system folders the pisot user cannot enter were skipped; they are listed below)'
+            if n_sys else '')
     return 'COVERED: every result row matches the ledger (cell, counts and survivors) and every checkpoint cell is finished there' + tail
 
 
@@ -322,13 +365,16 @@ def markdown(rep, alias):
     if not rep.get('checkpoint_dirs'):
         L += ['* none found']
     if rep.get('root_only_skipped'):
-        L += ['', '## Root-only folders (expected on any Linux disk, not read)', ''] + [f'* `{x}`' for x in rep['root_only_skipped']]
+        L += ['', f'## Root-owned system folders (not read: {rep.get("root_only_skipped_count", len(rep["root_only_skipped"]))} in all)', '']
+        L += [f'* `{x}`' for x in rep['root_only_skipped']]
     for title, key, count in (('Other results-like files (listed, not read)', 'other_files', 'other_files_count'),
                               ('Links not followed', 'links_skipped', 'links_skipped_count'),
                               ('Could not be read', 'unreadable', 'unreadable_count')):
         if rep.get(count):
             L += ['', f'## {title}', '', f'{rep[count]} in all; the first ones:']
-            L += [f'* `{x["path"] if isinstance(x, dict) else x}`' for x in rep.get(key, [])]
+            L += [f'* `{x["path"] if isinstance(x, dict) else x}`'
+                  + (f' ({rep["unreadable_info"][x]})' if key == 'unreadable' and x in rep.get('unreadable_info', {}) else '')
+                  for x in rep.get(key, [])]
     L += ['', '## Biggest folders', '', '| Folder | GB |', '|---|---|']
     L += [f'| `{b["path"]}` | {gb(b["bytes"])} |' for b in rep.get('biggest_folders', [])]
     return '\n'.join(L) + '\n'

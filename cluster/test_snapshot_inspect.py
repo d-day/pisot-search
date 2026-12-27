@@ -255,7 +255,7 @@ class CloseVariants(Base):
         self.assertEqual(rep['unreadable_count'], 0)
         self.assertEqual(rep['root_only_skipped'], ['/lost+found', '/root'])
         self.assertTrue(si.verdict(rep).startswith('COVERED'))
-        self.assertIn('Root-only folders', si.markdown(rep, 'x'))
+        self.assertIn('Root-owned system folders', si.markdown(rep, 'x'))
 
     @unittest.skipIf(sys.platform == 'win32' or (hasattr(os, 'geteuid') and os.geteuid() == 0), 'needs a real folder only another user can enter')
     def test_a_real_unreadable_folder_makes_it_undecided(self):
@@ -266,6 +266,74 @@ class CloseVariants(Base):
         self.addCleanup(os.chmod, locked, 0o755)
         v = self.verdict()
         self.assertTrue(v.startswith('UNDECIDED'), v)
+
+
+class SystemFolders(Base):
+    """Which folders the pisot user could not enter are set aside as root's system space, and which block the verdict."""
+    E1_UNREADABLE = ['/tmp/snap-private-tmp', '/home/ubuntu', '/var/log/private', '/var/log/chrony', '/var/log/unattended-upgrades',
+                     '/var/log/amazon', '/var/spool/rsyslog', '/var/spool/cron/crontabs', '/var/lib/apt/lists/partial',
+                     '/var/lib/polkit-1', '/var/lib/chrony', '/var/lib/udisks2', '/var/lib/snapd/void', '/var/lib/snapd/cookie',
+                     '/var/lib/update-notifier/package-data-downloads/partial', '/var/lib/amazon', '/var/cache/apt/archives/partial',
+                     '/var/cache/ldconfig', '/var/cache/pollinate', '/var/cache/private', '/var/cache/apparmor/f6da0254.0',
+                     '/etc/credstore.encrypted', '/etc/credstore']
+
+    def denied_run(self, denied, owners=None):
+        """Inspect a disk with a good results file where the walk is denied entry to `denied`; owners maps path to uid (default root)."""
+        write_jsonl(self.results, [row('A', 12, 0, 2)])
+        real_walk = os.walk
+        owners = owners or {}
+
+        def walk(top, followlinks=False, onerror=None):
+            for d in denied:
+                onerror(PermissionError(13, 'denied', os.path.join(self.disk, d.lstrip('/'))))
+            return real_walk(top, followlinks=followlinks, onerror=onerror)
+        uid_of = lambda path: owners.get('/' + os.path.relpath(path, self.disk).replace(os.sep, '/'), 0)
+        with mock.patch.object(si.os, 'walk', walk), mock.patch.object(si, 'owner_uid', uid_of):
+            return self.inspect()
+
+    def test_root_owned_system_folders_are_set_aside_and_counted(self):
+        rep = self.denied_run(['/var/lib/polkit-1', '/var/log/private', '/etc/credstore', '/tmp/snap-private-tmp', '/var/cache/pollinate'])
+        self.assertEqual((rep['unreadable_count'], rep['root_only_skipped_count']), (0, 5))
+        v = si.verdict(rep)
+        self.assertTrue(v.startswith('COVERED'), v)
+        self.assertIn('5 root-owned system folders', v)
+
+    def test_the_same_folder_owned_by_another_user_blocks(self):
+        rep = self.denied_run(['/var/lib/polkit-1'], owners={'/var/lib/polkit-1': 1000})
+        self.assertEqual((rep['unreadable_count'], rep['root_only_skipped_count']), (1, 0))
+        self.assertTrue(si.verdict(rep).startswith('UNDECIDED'))
+
+    def test_places_where_search_output_lives_always_block_even_when_root_owns_them(self):
+        for path in ('/home/ubuntu', '/home/ubuntu/pisot-search', '/opt/pisot/src/x', '/var/lib/pisot/data/old', '/srv/data', '/mnt/x', '/data'):
+            rep = self.denied_run([path])
+            self.assertEqual(rep['unreadable_count'], 1, path)
+            self.assertTrue(si.verdict(rep).startswith('UNDECIDED'), path)
+
+    def test_an_unknown_place_or_one_that_cannot_be_looked_at_blocks(self):
+        self.assertEqual(self.denied_run(['/weird/place'])['unreadable_count'], 1)
+        write_jsonl(self.results, [row('A', 12, 0, 2)])
+        with mock.patch.object(si, 'owner_uid', lambda p: None), mock.patch.object(
+                si.os, 'walk', lambda top, followlinks=False, onerror=None: (onerror(PermissionError(13, 'denied', os.path.join(self.disk, 'var', 'lib', 'x'))), iter(()))[1]):
+            self.assertEqual(self.inspect()['unreadable_count'], 1)
+
+    def test_the_e1_archive_folder_list_leaves_only_the_home_folder_blocking(self):
+        rep = self.denied_run(self.E1_UNREADABLE, owners={'/home/ubuntu': 1000})
+        self.assertEqual(rep['unreadable'], ['/home/ubuntu'])
+        self.assertEqual(rep['root_only_skipped_count'], len(self.E1_UNREADABLE) - 1)
+        self.assertTrue(si.verdict(rep).startswith('UNDECIDED: 1 folders or files could not be read'))
+
+    def test_a_blocking_folder_is_reported_with_its_owner_and_mode(self):
+        d = os.path.join(self.disk, 'home', 'ubuntu')
+        os.makedirs(d)
+        self.assertRegex(si.describe_owner(d), r'^owner uid \d+, mode [0-7]+$')
+        self.assertEqual(si.describe_owner(os.path.join(d, 'nope')), 'could not be looked at')
+        rep = dict(self.denied_run(['/home/ubuntu'], owners={'/home/ubuntu': 1000}))
+        self.assertIn('/home/ubuntu', rep['unreadable_info'])
+        self.assertIn('owner uid', si.markdown(rep, 'x'))
+
+    def test_the_old_named_folders_are_still_set_aside_without_an_owner(self):
+        rep = self.denied_run(['/root', '/lost+found', '/etc/ssl/private', '/var/lib/private'], owners={'/root': 1000})
+        self.assertEqual((rep['unreadable_count'], rep['root_only_skipped_count']), (0, 4))
 
 
 class Links(Base):
@@ -362,8 +430,8 @@ class OddNames(Base):
         with mock.patch.object(si.os, 'walk', denied):
             v = si.verdict(self.inspect())
         self.assertTrue(v.startswith('COVERED'), v)
-        self.assertIn('/root', v)
-        self.assertIn('not read', v)
+        self.assertIn('1 root-owned system folders', v)
+        self.assertIn('skipped', v)
 
     def test_names_that_hold_a_results_name_anywhere_or_in_any_case_are_listed(self):
         write_jsonl(os.path.join(self.disk, 'home', 'x', 'q_search_results.jsonl'), [row('A', 12, 0, 2)])
