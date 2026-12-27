@@ -115,6 +115,25 @@ class Format(unittest.TestCase):
         self.assertEqual((env['PISOT_MODE'], env['PISOT_TEST_QUEUE'], env['ENUM_Q_CUBE_PAIR']),
                          ('speculative', 's3://bucket/queue/test-runs/a', '1'))
 
+    def test_a_bundle_is_named_by_its_hash_and_only_a_program_job_has_one(self):
+        sha = 'ab' * 32
+        prog = dict(program=['run.sh', '{bundle}'], code='main', shared=False, t_min=None, t_max=None)
+        good = J.check(job(bundle=sha, **prog))
+        env = J.job_env({}, 'n1', URI, dict(good, id='a'))
+        self.assertEqual((env['PISOT_TEST_BUNDLE'], env['PISOT_TEST_BUNDLE_SHA']),
+                         (f's3://bucket/queue/test-runs/a/in/{sha}.tgz', sha))
+        plain = dict(prog, program=['run.sh', 'x'])
+        self.assertNotIn('PISOT_TEST_BUNDLE', J.job_env({}, 'n1', URI, dict(J.check(job(**plain)), id='a')))
+        self.assertNotIn('bundle', J.stored(J.check(job(**plain))))     # older nodes read it as before
+        with self.assertRaises(J.BadJob):
+            J.check(job(**prog))                # {bundle} with no bundle
+        self.assertEqual(J.stored(good)['bundle'], sha)
+        for bad in ('x', 'AB' * 32, 'ab' * 31, 'ab' * 33, 7, ['ab' * 32]):
+            with self.subTest(bad), self.assertRaises(J.BadJob):
+                J.check(job(bundle=bad, **prog))
+        with self.assertRaises(J.BadJob):
+            J.check(job(bundle=sha))            # a search has no private input
+
     def test_a_program_job(self):
         prog = dict(program=['gen/drive.py', '{out}/root', '{workers}'], code='runs/roots-1', shared=False,
                     pip=['numpy==2.5.5'], workdir='analysis/t14', t_min=None, t_max=None)
@@ -239,6 +258,77 @@ class Format(unittest.TestCase):
         prog = J.stored(J.check(job(program=['x.py'], code='main', shared=False, t_min=None, t_max=None)))
         self.assertEqual((prog['program'], prog['code']), (['x.py'], 'main'))
         self.assertNotIn('pip', prog)
+
+    @unittest.skipUnless(os.name == 'posix', 'needs symlinks and chmod')
+    def test_a_bundle_is_checked_and_unpacked_safely(self):
+        import hashlib
+        import io
+        import tarfile
+        import program_job
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, ignore_errors=True)
+
+        def make(name, members):
+            path = os.path.join(t, name)
+            with tarfile.open(path, 'w:gz') as tar:
+                for kind, member, data in members:
+                    ti = tarfile.TarInfo(member)
+                    if kind == 'file':
+                        ti.size, ti.mode = len(data), 0o4755       # a set-id bit, which must not survive
+                        tar.addfile(ti, io.BytesIO(data))
+                    elif kind == 'dir':
+                        ti.type, ti.mode = tarfile.DIRTYPE, 0o755
+                        tar.addfile(ti)
+                    elif kind == 'link':
+                        ti.type, ti.linkname = tarfile.SYMTYPE, data
+                        tar.addfile(ti)
+            with open(path, 'rb') as f:
+                return path, hashlib.sha256(f.read()).hexdigest()
+
+        # A plain bundle is unpacked once per hash; the copy command is only run the first time.
+        path, sha = make('ok.tgz', [('dir', 'proj', None), ('file', 'proj/a.txt', b'hello')])
+        calls = os.path.join(t, 'calls')
+        aws = os.path.join(t, 'aws')
+        with open(aws, 'w') as f:
+            f.write(f'#!/bin/sh\necho "$@" >> "{calls}"\ncp "$3" "$4"\n')
+        os.chmod(aws, 0o755)
+        run = os.path.join(t, 'run')
+        os.makedirs(run)
+        uri = f'{os.path.dirname(path)}/in/{sha}.tgz'
+        os.makedirs(os.path.dirname(uri))
+        shutil.copy(path, uri)
+        dest = program_job.fetch_bundle(aws, uri, sha, run)
+        self.assertEqual(dest, os.path.join(run, 'bundle'))
+        with open(os.path.join(dest, 'proj', 'a.txt')) as f:
+            self.assertEqual(f.read(), 'hello')
+        self.assertFalse(os.stat(os.path.join(dest, 'proj', 'a.txt')).st_mode & 0o6000)
+        self.assertFalse(os.path.exists(os.path.join(run, 'bundle.tgz')))    # the download is not kept
+        program_job.fetch_bundle(aws, uri, sha, run)
+        with open(calls) as f:
+            self.assertEqual(len(f.read().splitlines()), 1)
+
+        # Refused, because trying again would change nothing: the bytes are not the ones named,
+        # the address is not this hash's, or the archive could write outside its folder.
+        with self.assertRaises(program_job.Refused):
+            program_job.fetch_bundle(aws, uri, 'cd' * 32, os.path.join(t, 'run2'))
+        with self.assertRaises(program_job.Refused):
+            program_job.fetch_bundle(aws, uri, sha.replace(sha[0], 'f' if sha[0] != 'f' else 'e'), os.path.join(t, 'run3'))
+        for name, members in (('up', [('file', '../evil', b'x')]),
+                              ('abs', [('file', '/tmp/evil', b'x')]),
+                              ('link', [('link', 'proj', '/etc')])):
+            bad_path, bad_sha = make(name + '.tgz', members)
+            bad_uri = f'{os.path.dirname(bad_path)}/in/{bad_sha}.tgz'
+            os.makedirs(os.path.dirname(bad_uri), exist_ok=True)
+            shutil.copy(bad_path, bad_uri)
+            bad_run = os.path.join(t, 'run-' + name)
+            os.makedirs(bad_run)
+            with self.subTest(name), self.assertRaises(program_job.Refused):
+                program_job.fetch_bundle(aws, bad_uri, bad_sha, bad_run)
+            self.assertFalse(os.path.exists(os.path.join(bad_run, 'bundle.tgz')))
+            self.assertFalse(os.path.exists(os.path.join(t, 'evil')))
+        # A copy that fails is not a reason to give up: the job loop tries again.
+        with self.assertRaises(program_job.Failed):
+            program_job.fetch_bundle('false', uri.replace('ok', 'gone'), sha, os.path.join(t, 'run4'))
 
     @unittest.skipUnless(os.name == 'posix', 'needs a shell script as python')
     def test_packages_are_installed_once_and_must_be_pinned(self):
@@ -762,6 +852,42 @@ class Nodes(unittest.TestCase):
         self.assertEqual((info['sha'], info['starts'], info['last_rc']), (sha, 2, 0))
         with open(os.path.join(top, 'program.log')) as f:
             self.assertIn('--- start 2', f.read())
+
+    def test_a_program_job_gets_its_private_bundle_and_never_copies_it_out(self):
+        import hashlib
+        import tarfile
+        sha = self.commit_program()
+        tgz = os.path.join(self.t, 'kit.tar.gz')
+        with open(os.path.join(self.t, 'secret.txt'), 'w') as f:
+            f.write('private kit\n')
+        with tarfile.open(tgz, 'w:gz') as tar:
+            tar.add(os.path.join(self.t, 'secret.txt'), arcname='proj/secret.txt')
+        with open(tgz, 'rb') as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        # Without the bundle the program cannot use {bundle}: refused at once, nothing is written.
+        self.assertNotEqual(self.program_job('nob-1', sha, 'gen/prog.py {out}/roots {bundle}', '--dry-run').returncode, 0)
+        p = self.program_job('bund-1', sha, 'gen/prog.py {out}/roots {bundle}', '--bundle', tgz)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        kept = os.path.join(self.t, 's3', 'bucket', 'queue', 'test-runs', 'bund-1', 'in', f'{digest}.tgz')
+        self.assertTrue(os.path.exists(kept), 'the bundle was not uploaded before the job was written')
+        self.node()
+        self.until('prog started resume=0')
+        run_dir = os.path.join(self.t, 'data', 'n1', 'speculative', 'bund-1')
+        with open(os.path.join(self.t, 'prog_env.json')) as f:
+            seen = json.load(f)
+        self.assertEqual(seen['argv'][1], os.path.join(run_dir, 'bundle'))
+        self.assertEqual(seen['env']['PISOT_BUNDLE'], os.path.join(run_dir, 'bundle'))
+        with open(os.path.join(run_dir, 'bundle', 'proj', 'secret.txt')) as f:
+            self.assertEqual(f.read(), 'private kit\n')
+        self.write('prog_end', '0')
+        self.until('prog exit-0')
+        self.state('bund-1', 'done')
+        with open(os.path.join(self.t, 's3', 'bucket', 'queue', 'test-runs', 'bund-1', 'program.json')) as f:
+            self.assertEqual(json.load(f)['bundle'], digest)
+        # What a node sends to S3 holds the program's output and logs, not the private input.
+        sent = [os.path.join(d, n) for d, _, names in os.walk(os.path.join(self.t, 's3'))
+                for n in names if n.endswith('secret.txt')]
+        self.assertEqual(sent, [])
 
     def test_a_program_job_that_fails_or_cannot_run(self):
         sha = self.commit_program()
@@ -1435,7 +1561,7 @@ class OneWay(unittest.TestCase):
         import re
         own = {'ABOUT', 'BY', 'CELLS', 'CERTS', 'CODE', 'FOREIGN', 'FOREIGN_LOG', 'KIND', 'PER_CELL', 'PIP', 'PROGRAM',
                'QUEUE', 'RECHECK', 'SEARCHER', 'SHARED', 'SURVIVORS', 'UPLOAD', 'VERIFIER', 'WORKDIR',
-               'ITEMS', 'LEASE_S', 'ITEM_CONCURRENCY'}      # fields of a job
+               'ITEMS', 'LEASE_S', 'ITEM_CONCURRENCY', 'BUNDLE', 'BUNDLE_SHA'}      # fields of a job
         made = {'DIR', 'RUN_ID', 'GIT_SHA', 'SEARCHER_LABEL', 'VERIFIER_LABEL', 'OVERLAY'}      # made on the node
         used = set()
         for folder in ('cluster/node', 'muse-resume/pipeline'):

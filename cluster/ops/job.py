@@ -57,7 +57,7 @@ FRESH_SEC = 900     # nodes report every 5 minutes
 # Settings of a job. Changing them halfway would mix two kinds of work in one run.
 FIXED = ('t_min', 't_max', 'proof', 'queue', 'caps_mode', 'sub_timeout', 'shared',
          'kind', 'by', 'searcher', 'verifier', 'survivors', 'per_cell', 'enum_q', 'cells',
-         'program', 'code', 'workdir', 'pip', 'items', 'lease_s', 'item_concurrency', 'same_node_as', 'certs', 'recheck', 'watch', 'watch_log',
+         'program', 'code', 'workdir', 'pip', 'bundle', 'items', 'lease_s', 'item_concurrency', 'same_node_as', 'certs', 'recheck', 'watch', 'watch_log',
          'workers', 'settings')
 
 
@@ -154,6 +154,8 @@ def wanted(a):
         out['item_concurrency'] = a.item_concurrency
     if a.pip:
         out['pip'] = sorted(set(a.pip))
+    if a.bundle:
+        out['bundle'] = bundle_sha(a.bundle)
     if a.proof:
         out['proof'] = True
     if a.copy_results:
@@ -170,6 +172,43 @@ def wanted(a):
     if a.enum_q:
         out['enum_q'] = dict(a.enum_q)
     return out
+
+
+def bundle_sha(path):
+    """The SHA-256 of a bundle file, after checking it is a gzip tar of a size a node will take."""
+    import hashlib
+    import tarfile
+    try:
+        size = os.path.getsize(path)
+    except OSError as e:
+        raise J.BadJob(f'--bundle {path}: {e.strerror or e}')
+    if size > J.MAX_BUNDLE_BYTES:
+        raise J.BadJob(f'--bundle: {size // 1024 ** 2} MB is over the limit of {J.MAX_BUNDLE_BYTES // 1024 ** 2} MB')
+    try:
+        with open(path, 'rb') as f:
+            if f.read(2) != b'\x1f\x8b' or not tarfile.is_tarfile(path):
+                raise J.BadJob('--bundle must be a .tar.gz file')
+    except OSError as e:
+        raise J.BadJob(f'--bundle {path}: {e.strerror or e}')
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def upload_bundle(store, job, path):
+    """Put the bundle where the job's nodes read it, before the job exists, so no node can see a job
+    whose input is missing. The copy is by hash, so doing it twice is harmless."""
+    aws = shutil.which('aws')
+    if not aws:
+        raise J.BadJob('the aws command is needed to upload --bundle; it was not found')
+    dest = J.program_bundle(store.uri, job['id'], job['bundle'])
+    p = subprocess.run([aws, 's3', 'cp', path, dest, '--only-show-errors', '--no-progress'],
+                       capture_output=True, text=True, check=False)
+    if p.returncode != 0:
+        raise J.S3Transient(f'could not upload the bundle: {(p.stderr or p.stdout).strip()[-300:]}')
+    print(f'{job["id"]}: bundle uploaded ({job["bundle"][:12]}), private to the job, not in the output folder')
 
 
 def preflight_program(want, repo=REPO, say=print):
@@ -302,9 +341,11 @@ def start(store, a, now):
         kind = 'PROOF' if job['proof'] else 'test'
         if dry:
             print(f'{a.id}: dry run, nothing written; it would be added as a {kind} job')
-        elif not store.add(job):
-            sys.exit(f'error: could not add {a.id}: S3 refused the write, or the id was just taken')
         else:
+            if job['bundle']:
+                upload_bundle(store, job, a.bundle)
+            if not store.add(job):
+                sys.exit(f'error: could not add {a.id}: S3 refused the write, or the id was just taken')
             print(f'{a.id}: added as a {kind} job')
     else:
         clash = [k for k in FIXED if k in want and want[k] != old[k]]
@@ -711,6 +752,9 @@ def parser():
     p.add_argument('--workdir', help='a program job: the folder in the commit to run it from')
     p.add_argument('--pip', nargs='+', metavar='NAME==VERSION',
                    help='a program job: packages to install for it, every one pinned (no others are pulled in)')
+    p.add_argument('--bundle', metavar='FILE.tar.gz',
+                   help='a program job: private input, a tar.gz uploaded for this job only and unpacked on the node '
+                        'as {bundle} (for code that must not be in this public repository)')
     p.add_argument('--disk-gb', type=int, metavar='GB',
                    help='roughly how many GB of disk the job adds on a node (output, checkpoints, scratch). '
                         'Nodes with less free space (plus 20% room) skip it; can be corrected later')

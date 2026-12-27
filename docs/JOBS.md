@@ -78,6 +78,7 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
 * **`--set PISOT_TEST_...=value`** passes a test setting (see "Test settings").
 * **`--copy-results`** makes each node send its run folder to S3 (see "Follow a job and read its results").
 * **`--program` with `--code`** makes a program job: a program from a commit, no search (see "Program jobs").
+* **`--bundle FILE.tar.gz`** gives a program job private input that must not be in this public repository (see "Bundles and Lean projects").
 * **Settings are fixed once a job exists.**\
   To search something else, use a new id.\
   Priority,
@@ -380,6 +381,64 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
     A program that writes none of it still shows its
     description, with an empty grid.\
     Read `program.log` in S3 (`job.py show` prints the address).
+
+## Bundles and Lean projects
+
+A bundle is a private input to a program job: a `.tar.gz` that is not in the repository.\
+It exists because a program job's code comes from this public repository, and some work, such as a private Lean proof, cannot be published.\
+The program itself stays public and holds nothing private.
+
+```
+tar -czf kit.tar.gz lean tools                         # on your machine: the files the job needs
+python3 cluster/ops/job.py start p1-b18 --pick-only --program "run_lean_bundle.sh {bundle}/lean {out} {workers} P1Kit.Cover" \
+    --code runs/p1-b18 --workdir analysis --bundle kit.tar.gz --disk-gb 30 --what ... --learn ... --series ...
+```
+
+* **What `start` does:** it hashes the file and uploads it to `<bucket>/queue/test-runs/<id>/in/<sha256>.tgz`, then writes the job.\
+  The upload comes first, so no node can see a job whose input is missing.\
+  `--dry-run` and `--pick-only` upload nothing.
+* **What the node does:** the node's own runner downloads it with the node's access, which the program never gets.\
+  It checks the SHA-256 and unpacks it to `bundle/` in the run folder, once per hash.\
+  A restart on the same node reuses the folder, so a build goes on from where it stopped.
+* **What the program gets:** `{bundle}` in its arguments, and `PISOT_BUNDLE` in its environment.\
+  `{bundle}` without `--bundle` is refused when the job is written.
+* **Limits:** at most 500 MB as a `.tar.gz`, 4 GB unpacked and 200,000 files.\
+  Only plain files and folders are accepted.\
+  A path outside the folder, a link, or a device is refused, and so is a hash that does not match.\
+  A refused bundle is not tried again, because trying again would change nothing.
+* **Never copied out:** the unpacked bundle and the download are left out of every copy of the run folder.\
+  `program.json` records the hash, so a result says which bundle made it.
+* **Fixed once the job exists:** a different bundle needs a new id.
+* **Bucket access:** whoever starts the job needs write access to `queue/test-runs/*`, as for any job.\
+  Treat the bucket as private: the bundle is only as private as it is.
+* **Update the nodes first.**\
+  A node on older code does not know the field and refuses the job.
+
+### Lean projects
+
+`analysis/run_lean_bundle.sh PROJECT_DIR OUT WORKERS [TARGET ...]` builds a Lean project from a bundle with `lake build --log-level=error`.
+
+* **Lean:** if the node has no `lake`, the script installs `elan` from a pinned release and checks its SHA-256 first.\
+  `lake` then fetches the Lean version named in `lean-toolchain`.\
+  The Mathlib cache is fetched when the project depends on Mathlib: building it from source takes hours, so a failed download fails the job.
+* **Memory and disk:** there is no memory field yet, so nothing stops a job that needs more memory than a node has.\
+  Compare the largest step with the node's memory in `job.py fleet` before you start, and say `--disk-gb` for the build output.
+* **Output:** `OUT` gets `build.log` (errors only), `progress.log` (a line a minute), `result.json` and `cache.log`.\
+  The build products stay in `PROJECT_DIR/.lake`, which is not copied.
+* **The proof's own checks** go in the bundle as `PROJECT_DIR/job_check.sh`, which runs after a good build with `OUT` as its argument.\
+  The script itself checks nothing about any particular proof.
+* **Exit statuses,** as in "Program jobs":
+
+| Status | Meaning | The job |
+|---|---|---|
+| `0` | built, and `job_check.sh` passed | done |
+| `3` | a Lean error, or `job_check.sh` said `3` | left alone, `GIVEN UP` |
+| `4` | `job_check.sh` said the result is incomplete | left alone, `GIVEN UP` |
+| `1` | no Lean, no cache, killed (often out of memory) | tried again, 3 times at most |
+
+* **Tests:** `python3 -m unittest analysis.test_run_lean_bundle -v` (a stand-in `lake`) and the bundle tests in `cluster.node.test_jobs`.
+* **Not run on a node yet.**\
+  The first real run is a test run with its own proposal, as for any work-list job.
 
 ## Work-list jobs
 

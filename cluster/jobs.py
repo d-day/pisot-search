@@ -42,6 +42,9 @@ ENUM_Q_RE = re.compile(r'ENUM_Q_[A-Z0-9_]{1,40}')
 CELL_RE = re.compile(r'([AB])([1-9][0-9]?)\.([01])\.([1-9][0-9]?)')
 MAX_CELLS = 400
 T_LIMIT = 20
+# A program job's private input: a gzip tar named by the SHA-256 of its bytes (docs/JOBS.md, "Bundles").
+BUNDLE_RE = re.compile(r'[0-9a-f]{64}')
+MAX_BUNDLE_BYTES = 500 * 1024 * 1024
 PIP_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,60}==[A-Za-z0-9][A-Za-z0-9.+!_-]{0,30}')
 MAX_ARGS = 64
 CERTS_RE = re.compile(r'(/|~/)[A-Za-z0-9._/-]{1,300}')      # a folder on the node
@@ -104,6 +107,10 @@ DEFAULTS = {
     # A program job: the program (a path in the commit) and its arguments, the commit
     # or branch it comes from, the folder to run it in and pinned packages.
     'program': [], 'code': '', 'workdir': '', 'pip': [],
+    # A program job's private input: the SHA-256 of a tar.gz kept in S3 under the job's own test-runs folder.
+    # The node's runner fetches it with the node's own access, checks the hash and hands the program the
+    # unpacked folder as {bundle}. For code that must not be in this public repository.
+    'bundle': '',
     # A work-list job: a program job that many nodes do together, one item at a time
     # (docs/WORK_LIST_JOBS.md). `items` is a JSON-lines file in the work folder of the commit,
     # `lease_s` how long a node may hold an item without renewing it, `item_concurrency` how many
@@ -179,7 +186,7 @@ def check(raw):
     if not isinstance(job['items'], str):
         raise BadJob('items must be text')
     if work != 'program':
-        for name in ('code', 'workdir', 'pip', 'items'):
+        for name in ('code', 'workdir', 'pip', 'items', 'bundle'):
             if job[name]:
                 raise BadJob(f'{name} belongs to a program job: give the program too')
         if job['lease_s'] != DEFAULTS['lease_s']:
@@ -336,6 +343,10 @@ def _check_program(job):
     pip = job['pip']
     if not isinstance(pip, list) or len(pip) > 40 or not all(isinstance(p, str) and PIP_RE.fullmatch(p) for p in pip):
         raise BadJob('pip must list at most 40 packages, each pinned as name==version')
+    if not isinstance(job['bundle'], str) or (job['bundle'] and not BUNDLE_RE.fullmatch(job['bundle'])):
+        raise BadJob('bundle must be the SHA-256 of the tar.gz: 64 lowercase hex digits')
+    if not job['bundle'] and any('{bundle}' in x for x in prog):
+        raise BadJob('the program uses {bundle}, but the job has no --bundle')
     if job['t_min'] is not None or job['t_max'] is not None:
         raise BadJob('a program job searches no lines: leave out --t')
     if job['proof']:
@@ -367,7 +378,7 @@ def _check_program(job):
 
 # Fields newer than some nodes' code. Left out of a job that does not use them, so a
 # node that has not updated yet still reads every other job, and then updates.
-NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'items', 'lease_s', 'item_concurrency', 'disk_gb', 'same_node_as', 'certs', 'recheck',
+NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'bundle', 'items', 'lease_s', 'item_concurrency', 'disk_gb', 'same_node_as', 'certs', 'recheck',
                 'watch', 'watch_log', 'workers', 'settings', 'budget_usd', 'copy')
 
 
@@ -439,6 +450,11 @@ def disk_growth(job_id, nodes):
 
 def test_queue(jobs_uri, job_id):
     return f'{jobs_uri.rstrip("/").rsplit("/", 1)[0]}/test-runs/{job_id}'
+
+
+def program_bundle(jobs_uri, job_id, sha):
+    """Where a program job's private input is kept: next to its output, never inside it."""
+    return f'{test_queue(jobs_uri, job_id)}/in/{sha}.tgz'
 
 
 def program_output(jobs_uri, job_id):
@@ -514,6 +530,9 @@ def job_env(env, node, jobs_uri, job):
                    PISOT_TEST_WORKDIR=job['workdir'], PISOT_TEST_PIP=' '.join(job['pip']),
                    PISOT_TEST_UPLOAD=program_output(jobs_uri, job['id']),
                    PISOT_T_MIN='1', PISOT_T_MAX='0', PISOT_STARTUP_BENCH='0')
+        if job['bundle']:
+            out.update(PISOT_TEST_BUNDLE=program_bundle(jobs_uri, job['id'], job['bundle']),
+                       PISOT_TEST_BUNDLE_SHA=job['bundle'])
         if job['items']:
             out.update(PISOT_TEST_ITEMS=job['items'], PISOT_TEST_LEASE_S=str(job['lease_s']))
             if job['item_concurrency'] > 1:
