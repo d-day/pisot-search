@@ -197,6 +197,8 @@ def stage(folder, out):
                 except OSError:
                     shutil.copyfile(f, part)
                 os.replace(part, target)
+                if os.path.lexists(part):               # on Linux, replacing a link with another link to the same file does nothing
+                    os.remove(part)
                 sha = recheck_run.sha256_of(target)
                 if f in hashes and hashes[f][1] != sha:          # claims files made for the group are not in the folder
                     raise SystemExit(f'ERROR: {os.path.basename(f)} changed while it was being staged; stage again')
