@@ -329,6 +329,23 @@ class Format(unittest.TestCase):
         alone = cli.wanted(cli.parser().parse_args(['start', 'x', '--survivors', 'a/s.jsonl']))      # without --batch: as before
         self.assertEqual((alone['shared'], alone['survivors'], 'items_gen' in alone), (False, 'a/s.jsonl', False))
 
+    def test_the_two_jobs_of_a_recheck_on_many_nodes_are_ordinary_jobs(self):
+        """docs/WORK_LIST_JOBS.md, "Rechecking on many nodes": a staging job, then a work-list job, no new flag."""
+        common = ['--code', 'b2' * 20, '--workdir', 'muse-resume/pipeline', '--what', 'x', '--learn', 'y', '--series', 'z']
+        stage = cli.wanted(cli.parser().parse_args(
+            ['start', 'stage-1', '--program', 'recheck_item.py stage /var/lib/pisot/data/recheck_inputs/t14/out/root {out}',
+             '--node', 'n1'] + common))
+        J.check(job(**dict(stage, t_min=None, t_max=None, about={})))
+        self.assertEqual((stage['shared'], stage['nodes']), (False, ['n1']))
+        sha = 'ab' * 32
+        check = cli.wanted(cli.parser().parse_args(
+            ['start', 'recheck-1', '--program', 'recheck_item.py {item} {item_out} {workers}',
+             '--items-from', f'recheck_item.py make-items --stage stage-1 --expect-sha256 {sha}'] + common))
+        done = J.check(job(**dict(check, t_min=None, t_max=None, about={})))
+        self.assertEqual((J.work_of(done), done['shared'], done['proof']), ('program', True, False))
+        self.assertEqual(done['items_gen'][:4], ['recheck_item.py', 'make-items', '--stage', 'stage-1'])
+        self.assertEqual(done['items_gen'][-1], sha)
+
     def test_items_from_makes_a_work_list_job_from_a_script(self):
         args = ['start', 'x', '--code', 'b2' * 20, '--program', 'run.py {item} {item_out}',
                 '--items-from', 'mk.py 3 --flag', '--what', 'x', '--learn', 'y', '--series', 'z']
