@@ -1487,6 +1487,7 @@ function renderServiceCard(prefix, d) {
     ? `Total Cost is modelled. ${billedNow.text(billedHere)}, billed through ${shortDay(billedHere.through)}, before credits` +
       (p === 'aws' ? ' (whole AWS account)' : billedKey === 'oci' ? ' (whole Oracle tenancy, shown on both Oracle boxes)' : '')
     : '';
+  // No cap is invented here: only render when feed carries a real budget_cap_usd.
   const cap = d.budget_cap_usd > 0 ? d.budget_cap_usd : null;
   const capBar = $(p + 'CapBar');
   if (cap) {
@@ -2843,6 +2844,7 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
   const detailHtml = (mode, t, L) =>
     `<b style="color:#e7edf9">${viewOf(mode).tag}t=${t} (d=${2*t+3}) · L=${L}</b> · ` +
     quads.map(q => `${qLabel(q)} ${statusHtml(viewOf(mode), t, L, q)}${rcNote(mode, t, L, q)}`).join(' · ');
+  // Frontier default: pick initial selection before building grid HTML so we never render twice.
   if (!heatSelected) {
     let pick = null;
     outer: for (let t = 8; t <= 17; t++) for (let L = 2; L <= 15; L++) {
