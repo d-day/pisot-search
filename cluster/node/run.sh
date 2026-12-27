@@ -209,7 +209,15 @@ fi
 # Individual PISOT_TEST_* settings still override any single default left unset here.
 if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_FLOWLINE_ENABLED:-}" ]; then
   case "$PISOT_TEST_FLOWLINE_ENABLED" in
-    0) export PISOT_FLOWLINE_ENABLED=0 ;;
+    0)
+      export PISOT_FLOWLINE_ENABLED=0
+      [ -z "${PISOT_TEST_SHARE_LONG_SEC:-}" ] && export PISOT_SHARE_LONG_SEC=0
+      [ -z "${PISOT_TEST_SHARE_FANOUT:-}" ] && export PISOT_SHARE_FANOUT=0
+      [ -z "${PISOT_TEST_SHARE_LOW_WATER:-}" ] && export PISOT_SHARE_LOW_WATER=0
+      [ -z "${PISOT_TEST_DECOUPLE_CHECK:-}" ] && export PISOT_DECOUPLE_CHECK=0
+      [ -z "${PISOT_TEST_INIT_E2_GEO:-}" ] && export PISOT_INIT_E2_GEO=0
+      [ -z "${PISOT_TEST_SPLIT_BIAS_PCT:-}" ] && export PISOT_SPLIT_BIAS_PCT=50
+      ;;
     1)
       export PISOT_FLOWLINE_ENABLED=1
       _fl_lw=$((WORKERS / 2))
@@ -280,6 +288,36 @@ if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_CHECK_CHUNK_LINES:-}" ]; then
 fi
 # Flowline 3/4: biased _split_spec cut point (10..90, default 50) and geometric initial E2 chunks (0|1).
 # Test runs only; proof work never reads them.
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_CLAIM_ORDER:-}" ]; then
+  case "$PISOT_TEST_CLAIM_ORDER" in
+    list|longest|balanced|random) ;;
+    *) log "bad PISOT_TEST_CLAIM_ORDER=$PISOT_TEST_CLAIM_ORDER (expected list, longest, balanced or random)"; exit 2 ;;
+  esac
+  export PISOT_CLAIM_ORDER="$PISOT_TEST_CLAIM_ORDER"
+fi
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SPLIT_DEPTH:-}" ]; then
+  case "$PISOT_TEST_SPLIT_DEPTH" in
+    ''|*[!0-9]*) log "bad PISOT_TEST_SPLIT_DEPTH=$PISOT_TEST_SPLIT_DEPTH (expected 0 to 99)"; exit 2 ;;
+  esac
+  if [ "$PISOT_TEST_SPLIT_DEPTH" -gt 99 ]; then
+    log "bad PISOT_TEST_SPLIT_DEPTH=$PISOT_TEST_SPLIT_DEPTH (expected 0 to 99)"; exit 2
+  fi
+  export PISOT_SPLIT_DEPTH="$PISOT_TEST_SPLIT_DEPTH"
+fi
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_LAZY_CLAIM:-}" ]; then
+  case "$PISOT_TEST_LAZY_CLAIM" in
+    0|1) ;;
+    *) log "bad PISOT_TEST_LAZY_CLAIM=$PISOT_TEST_LAZY_CLAIM (expected 0 or 1)"; exit 2 ;;
+  esac
+  export PISOT_LAZY_CLAIM="$PISOT_TEST_LAZY_CLAIM"
+fi
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_WALK:-}" ]; then
+  case "$PISOT_TEST_WALK" in
+    python|fast) ;;
+    *) log "bad PISOT_TEST_WALK=$PISOT_TEST_WALK (expected python or fast)"; exit 2 ;;
+  esac
+  export PISOT_WALK_ENGINE="$PISOT_TEST_WALK"
+fi
 if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SPLIT_BIAS_PCT:-}" ]; then
   case "$PISOT_TEST_SPLIT_BIAS_PCT" in
     ''|*[!0-9]*) log "bad PISOT_TEST_SPLIT_BIAS_PCT=$PISOT_TEST_SPLIT_BIAS_PCT (expected 10 to 90)"; exit 2 ;;
