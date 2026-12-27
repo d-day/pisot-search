@@ -49,19 +49,26 @@ MOUNT_POINT = '/mnt/pisot-snapshot'
 RESULTS_NAME = 'q_search_results.jsonl'
 CKPT_NAME = 'q_search_checkpoint'
 CELL_RE = re.compile(r'(?:split|qparts|surv|ckpt)_([AB])_t(\d+)_d(\d+)_L(\d+)')
-OTHER_RESULTS_RE = re.compile(r'q_search_results|recert_results|results\.jsonl|unwind.*\.tar\.gz', re.I)   # anywhere in a name: listed, never read
+OTHER_RESULTS_RE = re.compile(r'q_search_results|recert_results|results\.jsonl|unwind.*\.tar\.gz|-\d{8}T\d{6}Z\.tgz', re.I)   # anywhere in a name: listed, never read
 OTHER_CKPT_RE = re.compile(r'q_search_checkpoint', re.I)                       # q_search_checkpoint_tr3, a backup_ copy and the like: listed, never read
 ROOT_ONLY = ('/lost+found', '/root', '/etc/ssl/private', '/var/lib/private')   # folders only root can enter on any Linux disk: listed, not blocking
-# A folder the pisot user cannot enter is also set aside (listed, not blocking) when root owns it and it sits in
-# system space. Anything else it cannot enter blocks the verdict: a home folder, /opt, /srv, /mnt, the pisot data
-# folder, or a folder owned by another user, because those are where someone's search output would be.
-SYSTEM_PREFIXES = ('/etc', '/var/lib', '/var/cache', '/var/log', '/var/spool', '/var/backups', '/var/crash',
-                   '/tmp', '/usr', '/boot', '/run')
-NEVER_SYSTEM = ('/var/lib/pisot', '/opt', '/home', '/srv', '/mnt', '/media', '/data')
+# A folder the pisot user was refused entry to (a permission error, nothing else) is also set aside (listed, not
+# blocking) when root owns it and it sits in system space. Everything else blocks: another user's folder, /home, /opt,
+# /srv, /mnt, /media, /data, a place that holds other programs' data (docker, databases), a path with a name like
+# pisot, q_search or a results file in it, a path that could not be looked at, and any file or folder that failed
+# to open inside a results file or a checkpoint folder. Search output lives in those places, and root owns anything
+# that was run with sudo, so root ownership alone proves nothing: the report always lists what was set aside.
+SYSTEM_PREFIXES = ('/etc', '/var/lib', '/var/cache', '/var/log', '/var/spool', '/tmp/snap-private-tmp')
+SYSTEM_NAME_PREFIXES = ('/tmp/systemd-private-', '/var/tmp/systemd-private-')
+NEVER_SYSTEM = ('/var/lib/docker', '/var/lib/containerd', '/var/lib/containers', '/var/lib/lxc', '/var/lib/lxd',
+                '/var/lib/libvirt', '/var/lib/machines', '/var/lib/mysql', '/var/lib/postgresql', '/home', '/opt',
+                '/srv', '/mnt', '/media', '/data')
+ALWAYS_BLOCK_RE = re.compile(r'pisot|q_search|recert|results\.jsonl|unwind|checkpoint', re.I)   # in any part of the path
 BENIGN_CKPT_RE = re.compile(r'^(q_t\d+_L\d+_.*\.txt|\.tmp.*|.*\.part)$')      # piece files and temporary files of a running cell
 SKIP_LISTING = ('.ssh', '.aws', '.config', '.gnupg')                           # folders by these names are never listed in the report
 MAX_KEYS_SHOWN = 40
 MAX_PATHS_SHOWN = 25
+MAX_SYSTEM_SHOWN = 500      # the set-aside list is shown in full up to here: "listed below" has to be true
 
 
 class Stopped(Exception):
@@ -198,10 +205,14 @@ def owner_uid(path):
 
 
 def system_folder(rel_path, uid):
-    """True for an unreadable path that is root's own system space, not a place search output would be."""
+    """True for a refused-entry path that is root's own system space, not a place search output would be."""
+    if any(ALWAYS_BLOCK_RE.search(part) or OTHER_RESULTS_RE.search(part) for part in rel_path.split('/')):
+        return False
     if under(rel_path, ROOT_ONLY):
         return True
-    return uid == 0 and under(rel_path, SYSTEM_PREFIXES) and not under(rel_path, NEVER_SYSTEM)
+    if uid != 0 or under(rel_path, NEVER_SYSTEM):
+        return False
+    return under(rel_path, SYSTEM_PREFIXES) or rel_path.startswith(SYSTEM_NAME_PREFIXES)
 
 
 def describe_owner(path):
@@ -225,8 +236,11 @@ def walk(root, max_seconds, clock=time.monotonic):
     sizes, results, ckpts, others, links, unreadable, files = {}, [], [], [], [], [], 0
     complete = True
 
+    denied = []
+
     def onerror(e):
-        unreadable.append(str(getattr(e, 'filename', '') or root))
+        # Only a refusal of entry can be a system folder; any other error (a damaged disk, a bad name) always blocks.
+        (denied if isinstance(e, PermissionError) else unreadable).append(str(getattr(e, 'filename', '') or root))
     for dirpath, dirnames, names in os.walk(root, followlinks=False, onerror=onerror):
         if clock() - start > max_seconds:
             complete = False
@@ -258,7 +272,7 @@ def walk(root, max_seconds, clock=time.monotonic):
             sizes[top] = sizes.get(top, 0) + (blocks * 512 if blocks is not None else st.st_size)
     links = [p for p in links if not resolves_inside(root, p, set(results) | set(ckpts))]
     return {'complete': complete, 'files_seen': files, 'seconds': round(clock() - start, 1), 'sizes': sizes,
-            'results_files': results, 'checkpoint_dirs': ckpts, 'other_files': others, 'links': links, 'unreadable': unreadable}
+            'results_files': results, 'checkpoint_dirs': ckpts, 'other_files': others, 'links': links, 'unreadable': unreadable, 'denied': denied}
 
 
 def inspect_tree(root, ledger, max_seconds=1800, clock=time.monotonic):
@@ -277,12 +291,17 @@ def inspect_tree(root, ledger, max_seconds=1800, clock=time.monotonic):
     for p in found['checkpoint_dirs']:
         ckpts.append(dict(path=rel(p), **checkpoint_cells(p, ledger, unreadable)))
     shown, expected, info = [], [], {}
-    for p in unreadable:
+    for p in dict.fromkeys(unreadable):                # blocks: results files and checkpoints that failed, and non-permission errors
+        r = rel(p) if p.startswith(root) else p
+        shown.append(r)
+        if p.startswith(root) and len(info) < MAX_PATHS_SHOWN:
+            info[r] = describe_owner(p)
+    for p in dict.fromkeys(found['denied']):           # refused entry: system space owned by root is set aside, the rest blocks
         inside = p.startswith(root)
         r = rel(p) if inside else p
         if system_folder(r, owner_uid(p) if inside else None):
             expected.append(r)
-        else:
+        elif r not in shown:
             shown.append(r)
             if inside and len(info) < MAX_PATHS_SHOWN:
                 info[r] = describe_owner(p)
@@ -295,7 +314,7 @@ def inspect_tree(root, ledger, max_seconds=1800, clock=time.monotonic):
         'other_files_count': len(found['other_files']),
         'links_skipped': [rel(p) for p in found['links'][:MAX_PATHS_SHOWN]], 'links_skipped_count': len(found['links']),
         'unreadable_count': len(shown), 'unreadable': shown[:MAX_PATHS_SHOWN],
-        'root_only_skipped': sorted(set(expected))[:MAX_PATHS_SHOWN], 'root_only_skipped_count': len(set(expected)),
+        'root_only_skipped': sorted(set(expected))[:MAX_SYSTEM_SHOWN], 'root_only_skipped_count': len(set(expected)),
         'unreadable_info': info,
         'ledger_cells': len(ledger),
     }
@@ -334,7 +353,7 @@ def verdict(rep):
     if not evidence:
         return 'UNDECIDED: nothing recognisable was found (no matching result row, no finished checkpoint cell); wrong disk, an empty one, or an unknown layout'
     n_sys = rep.get('root_only_skipped_count', len(rep.get('root_only_skipped', [])))
-    tail = (f' ({n_sys} root-owned system folders the pisot user cannot enter were skipped; they are listed below)'
+    tail = (f' ({n_sys} system paths the pisot user is not allowed to enter were skipped; they are listed below)'
             if n_sys else '')
     return 'COVERED: every result row matches the ledger (cell, counts and survivors) and every checkpoint cell is finished there' + tail
 
@@ -365,8 +384,10 @@ def markdown(rep, alias):
     if not rep.get('checkpoint_dirs'):
         L += ['* none found']
     if rep.get('root_only_skipped'):
-        L += ['', f'## Root-owned system folders (not read: {rep.get("root_only_skipped_count", len(rep["root_only_skipped"]))} in all)', '']
+        L += ['', f'## System paths the job may not enter (set aside, not read: {rep.get("root_only_skipped_count", len(rep["root_only_skipped"]))} in all)', '']
         L += [f'* `{x}`' for x in rep['root_only_skipped']]
+        if rep.get('root_only_skipped_count', 0) > len(rep['root_only_skipped']):
+            L += [f'* ... and {rep["root_only_skipped_count"] - len(rep["root_only_skipped"])} more (the report keeps the first {len(rep["root_only_skipped"])})']
     for title, key, count in (('Other results-like files (listed, not read)', 'other_files', 'other_files_count'),
                               ('Links not followed', 'links_skipped', 'links_skipped_count'),
                               ('Could not be read', 'unreadable', 'unreadable_count')):

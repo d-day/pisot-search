@@ -111,9 +111,10 @@ The first line of `report.md` is the answer.
 
 Folders the `pisot` user cannot enter are sorted by who owns them and where they are:
 
-* **Set aside, not blocking:** a folder owned by root in system space (`/etc`, `/var/lib`, `/var/cache`, `/var/log`, `/var/spool`, `/var/backups`, `/var/crash`, `/tmp`, `/usr`, `/boot`, `/run`), and the fixed names `/root`, `/lost+found`, `/etc/ssl/private` and `/var/lib/private`. The report counts and lists them, and the `COVERED` line says how many were skipped.
-* **Blocking:** everything else it cannot enter. That includes any folder owned by another user, anything under `/home`, `/opt`, `/srv`, `/mnt`, `/media`, `/data` or `/var/lib/pisot`, a path in an unknown place, and one the tool could not look at.
-* **Why:** search output lives in the places on the blocking side, and a person's own folder is the place most likely to hold an old copy. A root-owned cache folder is not.
+* **Set aside, not blocking:** a folder the job was refused entry to (a permission error and nothing else), owned by root, in `/etc`, `/var/lib`, `/var/cache`, `/var/log` or `/var/spool`, or a `systemd-private-*` or `snap-private-tmp` folder in `/tmp` or `/var/tmp`. The fixed names `/root`, `/lost+found`, `/etc/ssl/private` and `/var/lib/private` are also set aside. The report lists every one and the `COVERED` line says how many were skipped.
+* **Blocking:** everything else it could not read. That includes a folder owned by another user, anything under `/home`, `/opt`, `/srv`, `/mnt`, `/media` or `/data`, other programs' data (`docker`, `containerd`, `mysql`, `postgresql`, `libvirt` and the like), the rest of `/tmp`, `/var/tmp`, `/usr`, `/var/backups`, `/boot` and `/run`, a path in an unknown place, one the tool could not look at, and any error that was not a refusal of entry.
+* **Names that always block:** a path with `pisot`, `q_search`, `recert`, `checkpoint`, `unwind` or a results file in any part of it, even in system space and even for the fixed names. A results file or checkpoint that failed to open always blocks too.
+* **Why:** search output lives in the places on the blocking side, and root owns anything that was run with `sudo`, so root ownership alone proves nothing.
 * **In the report:** each blocking folder is shown with its owner and mode, so you can see at a glance that `/home/ubuntu` is `ubuntu`'s own folder.
 * **Expect `UNDECIDED`** on a disk with a home folder the job cannot enter, even when everything it did read matches.
 
@@ -133,7 +134,7 @@ It is not recorded in this repository, so repeat it before relying on it.
 
 * **Links:** never followed, because an absolute link on a mounted snapshot points at the running node. One that ends at a folder already read inside the snapshot is accepted.
 * **Odd files:** other links, and results-like files the tool lists but does not read, make the verdict `READ BY A PERSON`.
-* **Root-only folders:** `/root`, `/lost+found`, `/etc/ssl/private` and `/var/lib/private` cannot be entered on any Linux disk. They are listed in the report and do not block `COVERED`.
+* **Root-only folders:** `/root`, `/lost+found`, `/etc/ssl/private` and `/var/lib/private` cannot be entered on any Linux disk. They are listed in the report and do not block `COVERED`, unless a part of the path matches a name that always blocks.
 * **Unfinished cells:** a checkpoint for a cell the ledger lacks is half-done search state, not a result.
 * **Never count undecided as covered:** `HONEST-REPORT` in `AGENTS.md` applies. A timeout or a failed mount is not an all-clear.
 * **Exit status:** `0` the report is written, `1` could not mount or read, `75` stopped on request.

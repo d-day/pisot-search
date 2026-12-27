@@ -255,7 +255,7 @@ class CloseVariants(Base):
         self.assertEqual(rep['unreadable_count'], 0)
         self.assertEqual(rep['root_only_skipped'], ['/lost+found', '/root'])
         self.assertTrue(si.verdict(rep).startswith('COVERED'))
-        self.assertIn('Root-owned system folders', si.markdown(rep, 'x'))
+        self.assertIn('System paths the job may not enter', si.markdown(rep, 'x'))
 
     @unittest.skipIf(sys.platform == 'win32' or (hasattr(os, 'geteuid') and os.geteuid() == 0), 'needs a real folder only another user can enter')
     def test_a_real_unreadable_folder_makes_it_undecided(self):
@@ -296,7 +296,7 @@ class SystemFolders(Base):
         self.assertEqual((rep['unreadable_count'], rep['root_only_skipped_count']), (0, 5))
         v = si.verdict(rep)
         self.assertTrue(v.startswith('COVERED'), v)
-        self.assertIn('5 root-owned system folders', v)
+        self.assertIn('5 system paths the pisot user is not allowed to enter were skipped', v)
 
     def test_the_same_folder_owned_by_another_user_blocks(self):
         rep = self.denied_run(['/var/lib/polkit-1'], owners={'/var/lib/polkit-1': 1000})
@@ -335,6 +335,89 @@ class SystemFolders(Base):
         rep = self.denied_run(['/root', '/lost+found', '/etc/ssl/private', '/var/lib/private'], owners={'/root': 1000})
         self.assertEqual((rep['unreadable_count'], rep['root_only_skipped_count']), (0, 4))
 
+
+    def test_only_a_refusal_of_entry_sets_a_folder_aside(self):
+        # An input/output error on a root-owned system folder is a damaged disk, not a locked door.
+        write_jsonl(self.results, [row('A', 12, 0, 2)])
+        real_walk = os.walk
+
+        def walk(top, followlinks=False, onerror=None):
+            onerror(OSError(5, 'input/output error', os.path.join(self.disk, 'var', 'lib', 'polkit-1')))
+            return real_walk(top, followlinks=followlinks, onerror=onerror)
+        with mock.patch.object(si.os, 'walk', walk), mock.patch.object(si, 'owner_uid', lambda p: 0):
+            rep = self.inspect()
+        self.assertEqual((rep['unreadable_count'], rep['root_only_skipped_count']), (1, 0))
+        self.assertTrue(si.verdict(rep).startswith('UNDECIDED'))
+
+    def test_names_that_could_hold_search_output_block_even_inside_system_space(self):
+        for path in ('/var/lib/pisot-old', '/var/lib/pisotx', '/var/log/pisot', '/etc/pisot', '/var/lib/foo/q_search_results.jsonl',
+                     '/var/lib/foo/q_search_checkpoint', '/var/lib/foo/q_search_checkpoint_tr3/x', '/var/cache/recert_results',
+                     '/var/lib/foo/unwind-1.tar.gz', '/var/lib/foo/checkpoints', '/root/q_search_results.jsonl',
+                     '/var/lib/foo/clusterx-20261201T101010Z.tgz'):
+            rep = self.denied_run([path])
+            self.assertEqual((rep['unreadable_count'], rep['root_only_skipped_count']), (1, 0), path)
+            self.assertTrue(si.verdict(rep).startswith('UNDECIDED'), path)
+
+    def test_places_that_hold_other_programs_data_or_are_not_system_space_block(self):
+        for path in ('/var/lib/docker', '/var/lib/docker/overlay2', '/var/lib/containerd', '/var/lib/mysql', '/var/lib/postgresql/14',
+                     '/var/lib/libvirt', '/tmp/run1', '/tmp', '/usr/local/pisot', '/usr/local/bin', '/usr/src', '/var/backups',
+                     '/var/backups/old', '/var/tmp/x', '/var', '/boot', '/run/x', '/var/crash', '/var/library', '/etc2', '/var/logs'):
+            rep = self.denied_run([path])
+            self.assertEqual((rep['unreadable_count'], rep['root_only_skipped_count']), (1, 0), path)
+
+    def test_systemd_private_temp_folders_are_system_space(self):
+        rep = self.denied_run(['/tmp/systemd-private-0123abcd-chronyd.service-xyz', '/var/tmp/systemd-private-0123abcd-x.service-y'])
+        self.assertEqual((rep['unreadable_count'], rep['root_only_skipped_count']), (0, 2))
+
+    def test_a_results_file_or_checkpoint_that_cannot_be_opened_is_never_set_aside(self):
+        # The same unreadable paths found while comparing a results file or reading a checkpoint always block.
+        write_jsonl(self.results, [row('A', 12, 0, 2)])
+        bad = os.path.join(self.disk, 'var', 'lib', 'foo')
+        ck = os.path.join(self.disk, 'var', 'cache', 'foo', 'q_search_checkpoint')
+        touch(os.path.join(bad, 'q_search_results.jsonl'), json.dumps(row('B', 13, 1, 4)) + '\n')
+        touch(os.path.join(ck, 'split_B_t13_d1_L8.json'), 'x')
+        real_open = open
+
+        def refuse(path, *a, **k):
+            if 'foo' in str(path):
+                raise PermissionError(13, 'denied', str(path))
+            return real_open(path, *a, **k)
+        with mock.patch.object(si, 'owner_uid', lambda p: 0), mock.patch('builtins.open', refuse):
+            rep = self.inspect()
+        self.assertGreaterEqual(rep['unreadable_count'], 1)
+        self.assertEqual(rep['root_only_skipped_count'], 0)
+        self.assertTrue(si.verdict(rep).startswith('UNDECIDED'))
+
+    def test_every_set_aside_path_is_listed_even_past_the_blocking_cap(self):
+        many = [f'/var/lib/svc{i}/state' for i in range(si.MAX_PATHS_SHOWN + 15)]
+        rep = self.denied_run(many)
+        self.assertEqual(rep['root_only_skipped_count'], len(many))
+        self.assertEqual(len(rep['root_only_skipped']), len(many))
+        md = si.markdown(rep, 'x')
+        self.assertTrue(all(f'`{p}`' in md for p in many))
+
+    @unittest.skipIf(sys.platform == 'win32', 'ownership is a Linux idea')
+    def test_the_real_owner_lookup_reads_the_folders_owner(self):
+        d = os.path.join(self.disk, 'var', 'lib', 'x')
+        os.makedirs(d)
+        self.assertEqual(si.owner_uid(d), os.lstat(d).st_uid)
+        self.assertIsNone(si.owner_uid(os.path.join(d, 'nope')))
+
+    def test_the_owner_lookup_does_not_follow_a_link(self):
+        # A link to nowhere can still be looked at itself; following it would fail.
+        link = os.path.join(self.disk, 'var', 'lib', 'y')
+        os.makedirs(os.path.dirname(link))
+        try:
+            os.symlink(os.path.join(self.tmp, 'missing-target'), link)
+        except (OSError, NotImplementedError):
+            self.skipTest('this platform cannot make symbolic links')
+        self.assertIsNotNone(si.owner_uid(link))
+
+    def test_a_list_longer_than_the_cap_says_how_many_are_left_out(self):
+        many = [f'/var/lib/svc{i}/state' for i in range(si.MAX_SYSTEM_SHOWN + 3)]
+        rep = self.denied_run(many)
+        self.assertEqual(rep['root_only_skipped_count'], len(many))
+        self.assertIn('and 3 more', si.markdown(rep, 'x'))
 
 class Links(Base):
     def make_link(self, target, link):
@@ -430,7 +513,7 @@ class OddNames(Base):
         with mock.patch.object(si.os, 'walk', denied):
             v = si.verdict(self.inspect())
         self.assertTrue(v.startswith('COVERED'), v)
-        self.assertIn('1 root-owned system folders', v)
+        self.assertIn('1 system paths the pisot user is not allowed to enter were skipped', v)
         self.assertIn('skipped', v)
 
     def test_names_that_hold_a_results_name_anywhere_or_in_any_case_are_listed(self):
