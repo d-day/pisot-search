@@ -23,6 +23,7 @@ from fractions import Fraction
 from math import comb, exp, gcd, log
 import mpmath as mp
 from sympy import Poly, symbols, ZZ
+import walk_selection
 
 z, y = symbols('z y')
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -324,11 +325,13 @@ def _filter_from(case, t, delta, L, lines, trace_k=2, timing=None, start=0,
                        'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
                        'F0': F0, 'LB': lb}
                 if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
+                    walk = walk_selection.selected()   # outside the try: never an ERROR row
                     try:
                         import pisot_solver
                         c_l = time.perf_counter()
                         lres = pisot_solver.certify_Q_simplex(
-                            case, delta, Qc, trace_k=trace_k, max_nodes=INLINE_LLL_NODES
+                            case, delta, Qc, trace_k=trace_k, max_nodes=INLINE_LLL_NODES,
+                            **walk_selection.solver_kwargs(pisot_solver.certify_Q_simplex, walk)
                         )
                         rec['lll_status'] = lres['status']
                         # How hard the check was, so budgets can be tuned from data.
@@ -624,11 +627,13 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
                        'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
                        'F0': F0, 'LB': lb}
                 if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
+                    walk = walk_selection.selected()   # outside the try: never an ERROR row
                     try:
                         import pisot_solver
                         c_l = time.perf_counter()
                         lres = pisot_solver.certify_Q_simplex(
-                            case, delta, Qc, trace_k=trace_k, max_nodes=INLINE_LLL_NODES
+                            case, delta, Qc, trace_k=trace_k, max_nodes=INLINE_LLL_NODES,
+                            **walk_selection.solver_kwargs(pisot_solver.certify_Q_simplex, walk)
                         )
                         rec['lll_status'] = lres['status']
                         # How hard the check was, so budgets can be tuned from data.

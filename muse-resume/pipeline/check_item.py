@@ -85,6 +85,10 @@ def make_items(path, per_item=DEFAULT_PER_ITEM, t_min=1, t_max=99, per_cell=0, r
 def settings_from(env):
     """The verifier's settings, from the same names and checks as check_run.py."""
     import recertify
+    import walk_selection
+    refusal = walk_selection.test_run_refusal(True, env)
+    if refusal:
+        raise SystemExit('ERROR: ' + refusal)
     return {'walk_caps': check_run.walk_caps_from(env),
             'first_hit': check_run.first_hit_from(env),
             'bb': check_run.bb_engine_from(env),

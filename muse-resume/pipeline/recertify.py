@@ -21,6 +21,10 @@ Runs at low priority (nice 19) so it can share a host with the search.
 import argparse, concurrent.futures, datetime, json, os, socket, sys, time
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+if BASE not in sys.path:
+    sys.path.insert(0, BASE)
+import walk_selection  # noqa: E402
+
 UNDECIDED = ('BUDGET_EXCEEDED', 'ERROR')
 # One pass: a budget is only a ceiling, so survivors that settle stop early,
 # and a 2M step only added a wasted attempt for the hard ones (2026-12-22
@@ -96,11 +100,13 @@ def undecided_survivors(results_path, task=None):
 def _work(args):
     case, t, delta, L, Q, max_nodes, trace_k, late_cap = args
     import pisot_solver
+    walk = walk_selection.selected()    # outside the try: never an ERROR record
     t0 = time.time()
     try:
         res = pisot_solver.certify_Q_simplex(
             case, delta, Q, trace_k=trace_k, max_nodes=max_nodes,
-            astra_cap=ASTRA_CAP_A if case == 'A' else ASTRA_CAP_B, astra_late_cap=late_cap)
+            astra_cap=ASTRA_CAP_A if case == 'A' else ASTRA_CAP_B, astra_late_cap=late_cap,
+            **walk_selection.solver_kwargs(pisot_solver.certify_Q_simplex, walk))
         return {'status': res['status'], 'method': res.get('method'),
                 'astra_prefixes': res.get('astra_prefixes'),
                 'lll_nodes_spent': res.get('lll_nodes_spent'),
@@ -147,6 +153,7 @@ def main(argv=None):
     ap.add_argument('--summary', action='store_true')
     ap.add_argument('--no-nice', action='store_true')
     a = ap.parse_args(argv)
+    walk_selection.start()
 
     out_path = a.out or os.path.join(os.path.dirname(os.path.abspath(a.results)),
                                      'recert_results.jsonl')

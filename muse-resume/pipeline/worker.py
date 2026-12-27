@@ -22,6 +22,7 @@ import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, o
 import q_search
 import piece_mirror
 import piece_worker
+import walk_selection
 from reconcile import Exclusions, Results, Poll, label, remote_done
 from stage1 import A_poly, write_progress
 from q_search import (run_case, amgm_filter, ceiling, degree_d,
@@ -724,10 +725,12 @@ def main():
     refusal = check_test_run_args(args.test_run, args.s3_queue,
                                   args.results_file, args.ckpt_dir) \
         or check_research_env(args.test_run) \
+        or walk_selection.test_run_refusal(args.test_run) \
         or piece_mirror.check_args(args.test_run, args.s3_queue) \
         or piece_worker.check_args(args.test_run, args.s3_queue)
     if refusal:
         raise SystemExit('ERROR: ' + refusal)
+    walk_engine = walk_selection.start()
     if args.ckpt_dir:
         ckpt_dir = os.path.abspath(args.ckpt_dir)
         live_ckpt = os.path.abspath(os.path.join(BASE, 'q_search_checkpoint'))
@@ -983,6 +986,7 @@ def main():
                 max_subtasks=args.max_subtasks or None,
                 inline_lll=os.environ.get('STAGE2_INLINE_LLL', '1') != '0',
                 lazy_claim=lazy_claim,
+                **({'astra_walk': walk_engine} if walk_engine != 'python' else {}),
                 init_phases=init_phases)
     submit_info = {}   # Future -> (submit wall time, eff_timeout, atomic_round)
     submit_since_start = {}  # Future -> perf_counter offset from worker start

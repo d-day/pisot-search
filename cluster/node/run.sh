@@ -103,6 +103,9 @@ case "$MODE" in
     export PISOT_RUN_MODE=speculative PISOT_TEST_RUN_ID="$RUN_ID" PISOT_TEST_DIR="$SPEC_DIR" PISOT_TEST_QUEUE="$TEST_QUEUE"
     export PISOT_SHADOW_LEDGER_PATH="$SPEC_DIR/shadow_ledger.jsonl"
     unset PISOT_ACTION_FEED_STATE
+    # Which Astra walk proof work uses. Test work never gets it: a checker run has PISOT_TEST_WALK.
+    [ -z "${PISOT_ASTRA_WALK:-}" ] || log "PISOT_ASTRA_WALK=$PISOT_ASTRA_WALK is for proof work; this test run does not get it"
+    unset PISOT_ASTRA_WALK
     # The node's spend when the run began, for its report (a resumed run keeps the first).
     [ -f "$SPEC_DIR/cost_start.json" ] || cp "$DATA/cost_state.json" "$SPEC_DIR/cost_start.json" 2>/dev/null
     # Another searcher or verifier for this run only, in its own copy of the code.

@@ -465,6 +465,7 @@ def _write(path, data):
 def main(argv=None):
     import recertify
     import signal
+    import walk_selection
     import worker
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--test-run', required=True)
@@ -484,6 +485,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     refusal = worker.check_test_run_args(a.test_run, '', os.path.join(a.run_dir, 'results.jsonl'),
                                          os.path.join(a.run_dir, 'ckpt')) \
+        or walk_selection.test_run_refusal(a.test_run) \
         or worker._run_about().refusal(os.path.join(a.run_dir, 'run.json'), a.test_run)
     if refusal:
         raise SystemExit('ERROR: ' + refusal)
