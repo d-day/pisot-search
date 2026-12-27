@@ -255,7 +255,9 @@ class LeaseKeeper(threading.Thread):
                 self._last_beat, self._last_idle = now, idle
                 self.beats += 1
                 self.demand = self.pq.fleet_demand()
-                self.pq.set_fleet_nodes(max(1, self.demand.get('nodes', 1)))
+                self.pq.set_fleet_nodes(max(1, self.demand.get('nodes', 1)),
+                                        local_cores=self.workers,
+                                        total_cores=self.demand.get('total_cores'))
             except Exception as exc:
                 self._last_beat = now          # try again in one interval, not every second
                 self.failed += 1
@@ -1481,7 +1483,13 @@ def run_piece_queue(
                         local_idle = max(0, workers - len(in_flight))
                         remote_idle = last_demand.get('other_idle_cores', 0)
                         busy = max(1, last_demand.get('busy_nodes', 0))
-                        my_share = -(-remote_idle // busy)
+                        total_cores = last_demand.get('total_cores', 0)
+                        idle_cores = last_demand.get('idle_cores', 0)
+                        busy_cores = total_cores - idle_cores if total_cores > 0 else 0
+                        if busy_cores > workers:
+                            my_share = -(-(remote_idle * workers) // busy_cores)
+                        else:
+                            my_share = -(-remote_idle // busy)
                         need_splits = local_idle + my_share
                         if need_splits > 0:
                             # What is free to claim now, from the local view: not what it was the last

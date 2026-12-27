@@ -217,18 +217,27 @@ if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_FLOWLINE_ENABLED:-}" ]; then
       ;;
     1)
       export PISOT_FLOWLINE_ENABLED=1
-      _fl_lw=$((WORKERS / 2))
-      [ "$_fl_lw" -lt 1 ] && _fl_lw=1
-      [ "$_fl_lw" -gt 128 ] && _fl_lw=128
       [ -z "${PISOT_TEST_SHARE_LONG_SEC:-}" ] && export PISOT_SHARE_LONG_SEC=5
       [ -z "${PISOT_TEST_SHARE_FANOUT:-}" ] && export PISOT_SHARE_FANOUT=4
-      [ -z "${PISOT_TEST_SHARE_LOW_WATER:-}" ] && export PISOT_SHARE_LOW_WATER="$_fl_lw"
+      [ -z "${PISOT_TEST_SHARE_LOW_WATER:-}" ] && export PISOT_SHARE_LOW_WATER=0
       [ -z "${PISOT_TEST_DECOUPLE_CHECK:-}" ] && export PISOT_DECOUPLE_CHECK=1
       [ -z "${PISOT_TEST_INIT_E2_GEO:-}" ] && export PISOT_INIT_E2_GEO=1
-      if [ "${PISOT_TEST_PIECE_QUEUE:-}" = dynamo ] && [ -z "${PISOT_TEST_PIECE_QUEUE_IO_WORKERS:-}" ]; then
-        export PISOT_TEST_PIECE_QUEUE_IO_WORKERS=8
+      if [ "${PISOT_TEST_PIECE_QUEUE:-}" = dynamo ]; then
+        [ -z "${PISOT_TEST_PIECE_QUEUE_SHARE_SEC:-}" ] && export PISOT_TEST_PIECE_QUEUE_SHARE_SEC=5
+        [ -z "${PISOT_TEST_PIECE_QUEUE_FANOUT:-}" ] && export PISOT_TEST_PIECE_QUEUE_FANOUT=4
+        if [ -z "${PISOT_TEST_PIECE_QUEUE_IO_WORKERS:-}" ]; then
+          _fl_units="${PISOT_TEST_PIECE_QUEUE_TABLE_UNITS:-25}"
+          case "$_fl_units" in
+            ''|*[!0-9]*) export PISOT_TEST_PIECE_QUEUE_IO_WORKERS=1 ;;
+            *) if [ "$_fl_units" -ge 100 ]; then
+                 export PISOT_TEST_PIECE_QUEUE_IO_WORKERS=4
+               else
+                 export PISOT_TEST_PIECE_QUEUE_IO_WORKERS=1
+               fi ;;
+          esac
+        fi
       fi
-      log "flowline enabled: share_long_sec=${PISOT_SHARE_LONG_SEC:-override} fanout=${PISOT_SHARE_FANOUT:-override} low_water=${PISOT_SHARE_LOW_WATER:-override} decouple_check=${PISOT_DECOUPLE_CHECK:-override} init_e2_geo=${PISOT_INIT_E2_GEO:-override} io_workers=${PISOT_TEST_PIECE_QUEUE_IO_WORKERS:-n/a}"
+      log "flowline enabled: share_long_sec=${PISOT_SHARE_LONG_SEC:-override} fanout=${PISOT_SHARE_FANOUT:-override} low_water=${PISOT_SHARE_LOW_WATER:-override} decouple_check=${PISOT_DECOUPLE_CHECK:-override} init_e2_geo=${PISOT_INIT_E2_GEO:-override} pq_share_sec=${PISOT_TEST_PIECE_QUEUE_SHARE_SEC:-n/a} pq_fanout=${PISOT_TEST_PIECE_QUEUE_FANOUT:-n/a} io_workers=${PISOT_TEST_PIECE_QUEUE_IO_WORKERS:-n/a}"
       ;;
     *) log "bad PISOT_TEST_FLOWLINE_ENABLED=$PISOT_TEST_FLOWLINE_ENABLED (expected 0 or 1)"; exit 2 ;;
   esac
