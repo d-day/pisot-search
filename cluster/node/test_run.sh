@@ -387,6 +387,15 @@ done
 fresh; run_node PISOT_POST=off PISOT_TEST_SHARE_LONG_SEC=10 | grep -q 'exit=0' || fail "proof run with PISOT_TEST_SHARE_LONG_SEC failed"
 grep -q '^PISOT_SHARE_LONG_SEC=' "$STUB_ARGS_LOG.env" && fail "PISOT_TEST_SHARE_LONG_SEC must not change proof work"
 
+# 11c. Flowline 2/4: PISOT_TEST_DECOUPLE_CHECK and PISOT_TEST_CHECK_CHUNK_LINES (test runs only).
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl2-a PISOT_TEST_DECOUPLE_CHECK=1 PISOT_TEST_CHECK_CHUNK_LINES=128 | grep -q 'exit=0' || fail "Flowline 2 settings did not exit 0"
+grep -qx 'PISOT_DECOUPLE_CHECK=1' "$STUB_ARGS_LOG.env" || fail "worker did not receive PISOT_DECOUPLE_CHECK=1"
+grep -qx 'PISOT_CHECK_CHUNK_LINES=128' "$STUB_ARGS_LOG.env" || fail "worker did not receive PISOT_CHECK_CHUNK_LINES=128"
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl2-bad1 PISOT_TEST_DECOUPLE_CHECK=2 | grep -q 'exit=2' || fail "PISOT_TEST_DECOUPLE_CHECK=2 must exit 2"
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl2-bad2 PISOT_TEST_CHECK_CHUNK_LINES=0 | grep -q 'exit=2' || fail "PISOT_TEST_CHECK_CHUNK_LINES=0 must exit 2"
+fresh; run_node PISOT_POST=off PISOT_TEST_DECOUPLE_CHECK=1 PISOT_TEST_CHECK_CHUNK_LINES=128 | grep -q 'exit=0' || fail "proof run with Flowline 2 settings failed"
+grep -qE '^PISOT_(DECOUPLE_CHECK|CHECK_CHUNK_LINES)=' "$STUB_ARGS_LOG.env" && fail "Flowline 2 test settings must not change proof work"
+
 # 12. Up marker: with a status bucket, one tiny object per boot tells the laptop (ops/start.sh,
 #     START_WAIT=node) that this boot is up. Written in the background; PISOT_UP_MARKER=0 turns it off.
 printf '#!/bin/sh\necho "$*" >> "$STUB_ARGS_LOG.aws"\ncat >> "$STUB_ARGS_LOG.awsbody"\n' > "$TMP/bin/aws"; chmod +x "$TMP/bin/aws"

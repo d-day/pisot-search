@@ -1087,7 +1087,7 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
         _save_split(state)
         return 'resumed', state
     state['subtasks_done'] += 1
-    if not state['queue'] and not state['pending_atomic']:
+    if not state['queue'] and not state['pending_atomic'] and not state.get('pending_checks'):
         state['complete'] = True
         _assemble_qcache(case, t, delta, L, trace_k=trace_k)
     _save_split(state)
@@ -1168,6 +1168,185 @@ def run_spec_isolated(case, t, delta, L, spec, eff_timeout, trace_k=2):
     }
 
 
+def run_enum_only(case, t, delta, L, spec, eff_timeout, trace_k=2):
+    """Run only the enum_q search phase for one spec (Flowline 2/4).
+
+    Persists the Q lines to <pdir>/<tag>.txt and returns immediately with the
+    resume_cursor so the worker can publish leftover children without waiting
+    for filter_lines, and distribute candidate lines across cores in chunks."""
+    ceil = ceiling(case, t, delta, L, trace_k=trace_k)
+    mode = _enum_q_mode(case, delta)
+    t0 = time.time()
+    c0 = time.perf_counter()
+    pdir = _parts_dir(case, t, delta, L)
+    tag = _spec_tag(spec)
+    ident = dict(_check_settings(trace_k), spec=spec, mode=mode, ceil=str(ceil),
+                 enum_q_version=ENUM_Q_VERSION)
+    saved = _saved_enum(pdir, tag, ident)
+    if saved is not None:
+        lines, stderr, nodes, resume_cursor = saved
+        c1 = c2 = time.perf_counter()
+    else:
+        try:
+            lines, stderr, nodes, resume_cursor = _run_enum_q(
+                t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k)
+        except EnumTimeout:
+            return {'status': 'timeout', 'spec': spec, 'tag': tag,
+                    'elapsed': time.time() - t0,
+                    'phases': {'enum_sec': time.perf_counter() - c0,
+                               't_end': time.time()}}
+        except EnumError as e:
+            return {'status': 'error', 'spec': spec, 'tag': tag,
+                    'elapsed': time.time() - t0, 'error': repr(e),
+                    'phases': {'enum_sec': time.perf_counter() - c0,
+                               't_end': time.time()}}
+        c1 = time.perf_counter()
+        os.makedirs(pdir, exist_ok=True)
+        _atomic_write(os.path.join(pdir, tag + '.txt'),
+                      '\n'.join(lines) + ('\n' if lines else ''))
+        _atomic_write(_enum_meta_path(pdir, tag), json.dumps(
+            {'ident': ident, 'Q_count': len(lines), 'nodes': nodes,
+             'resume_cursor': resume_cursor, 'stderr': stderr[-4000:]}))
+        c2 = time.perf_counter()
+    phases = {'enum_sec': c1 - c0, 'qparts_sec': c2 - c1, 't_end': time.time()}
+    cp = re.search(r'cube_pair_mode=(\d+) cube_pair_cuts=(\d+)', stderr)
+    extra = ({'cube_pair': {'mode': int(cp.group(1)), 'cuts': int(cp.group(2))}}
+             if cp else {})
+    resumed = {'enum_reused': True} if saved is not None else {}
+    return {
+        **extra,
+        **resumed,
+        'status': 'resumed' if resume_cursor else 'done',
+        'resume_cursor': resume_cursor,
+        'spec': spec,
+        'tag': tag,
+        'Q_count': len(lines),
+        'nodes': nodes,
+        'elapsed': time.time() - t0,
+        'phases': phases,
+    }
+
+
+def run_check_chunk_isolated(case, t, delta, L, tag, start, end, trace_k=2):
+    """Filter slice [start:end] of saved Q lines <pdir>/<tag>.txt (Flowline 2/4)."""
+    t0 = time.time()
+    c0 = time.perf_counter()
+    pdir = _parts_dir(case, t, delta, L)
+    qpath = os.path.join(pdir, tag + '.txt')
+    with open(qpath) as f:
+        all_lines = [ln for ln in f.read().splitlines() if ln.strip()]
+    chunk_lines = all_lines[start:end]
+    phases = {}
+    surv, stats, nxt = _filter_from(
+        case, t, delta, L, chunk_lines, trace_k=trace_k,
+        timing=phases, should_stop=_stop_requested)
+    phases['filter_sec'] = time.perf_counter() - c0
+    phases['t_end'] = time.time()
+    if nxt < len(chunk_lines):
+        return {
+            'status': 'paused',
+            'tag': tag, 'start': start, 'end': end,
+            'Q_count': len(chunk_lines),
+            'elapsed': time.time() - t0,
+            'phases': phases,
+        }
+    return {
+        'status': 'done',
+        'tag': tag, 'start': start, 'end': end,
+        'Q_count': len(chunk_lines),
+        'survivors': surv,
+        'stats': stats,
+        'elapsed': time.time() - t0,
+        'phases': phases,
+    }
+
+
+def apply_enum_outcome(state, outcome, trace_k=2, chunk_lines=256):
+    """Merge a completed run_enum_only outcome into `state` and checkpoint atomically.
+
+    Publishes _continue_specs children immediately on 'resumed' (Cause 2 fix) and
+    queues candidate Q lines into state['pending_checks'] in slices of chunk_lines
+    (Cause 3 fix).  Marks state['complete'] only when queue, pending_atomic and
+    pending_checks are all empty."""
+    case, t, delta, L = state['case'], state['t'], state['delta'], state['L']
+    ceil = ceiling(case, t, delta, L, trace_k=trace_k)
+    spec = outcome['spec']
+    try:
+        state['queue'].remove(spec)
+    except ValueError:
+        pass
+    state['elapsed'] += outcome['elapsed']
+    if outcome['status'] in ('timeout', 'error'):
+        if outcome['status'] == 'error':
+            state['enum_errors'] = state.get('enum_errors', 0) + 1
+        state['timeouts'] += 1
+        children = None if _spec_resume(spec) else _split_spec(_spec_ranges(spec), t, L, ceil)
+        if children is None:
+            state['pending_atomic'].append(spec)
+            _save_split(state)
+            return 'pending_atomic', state
+        state['splits'] += 1
+        state['queue'] = children + state['queue']
+        _save_split(state)
+        return 'split', state
+    state['nodes_total'] += outcome['nodes']
+    q_count = int(outcome.get('Q_count', 0))
+    tag = outcome['tag']
+    chunk_lines = max(1, int(chunk_lines or 256))
+    new_chunks = []
+    if q_count > 0:
+        for i in range(0, q_count, chunk_lines):
+            new_chunks.append({'tag': tag, 'start': i, 'end': min(i + chunk_lines, q_count)})
+        state.setdefault('pending_checks', []).extend(new_chunks)
+    if outcome['status'] == 'resumed':
+        state['queue'][0:0] = _continue_specs(spec, outcome['resume_cursor'],
+                                              t, L, ceil)
+        _save_split(state)
+        if not new_chunks:
+            clear_saved_check(case, t, delta, L, spec)
+        return 'resumed', state
+    state['subtasks_done'] += 1
+    if not state['queue'] and not state['pending_atomic'] and not state.get('pending_checks'):
+        state['complete'] = True
+        _assemble_qcache(case, t, delta, L, trace_k=trace_k)
+    _save_split(state)
+    if not new_chunks:
+        clear_saved_check(case, t, delta, L, spec)
+    return ('complete' if state['complete'] else 'subtask_done'), state
+
+
+def apply_check_chunk_outcome(state, chunk, outcome, trace_k=2):
+    """Merge a completed run_check_chunk_isolated outcome into `state` atomically."""
+    case, t, delta, L = state['case'], state['t'], state['delta'], state['L']
+    state['elapsed'] += outcome['elapsed']
+    if outcome['status'] == 'paused':
+        _save_split(state)
+        return 'paused', state
+    pending = state.setdefault('pending_checks', [])
+    try:
+        pending.remove(chunk)
+    except ValueError:
+        pass
+    _append_survivors(state, outcome['survivors'])
+    for k in outcome['stats']:
+        state['stats'][k] += outcome['stats'][k]
+    state['Q_count'] += outcome['Q_count']
+    tag = chunk['tag']
+    still_has_tag = any(c.get('tag') == tag for c in pending)
+    if not state['queue'] and not state['pending_atomic'] and not pending:
+        state['complete'] = True
+        _assemble_qcache(case, t, delta, L, trace_k=trace_k)
+    _save_split(state)
+    if not still_has_tag:
+        pdir = _parts_dir(case, t, delta, L)
+        for p in (_enum_meta_path(pdir, tag), _filter_progress_path(pdir, tag)):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+    return ('complete' if state['complete'] else 'chunk_done'), state
+
+
 def apply_spec_outcome(state, outcome, trace_k=2):
     """Merge a completed run_spec_isolated outcome into `state` and checkpoint atomically.
     Crash-safe: specs stay in state['queue'] on disk until completed or split."""
@@ -1217,7 +1396,7 @@ def apply_spec_outcome(state, outcome, trace_k=2):
         clear_saved_check(case, t, delta, L, spec)
         return 'resumed', state
     state['subtasks_done'] += 1
-    if not state['queue'] and not state['pending_atomic']:
+    if not state['queue'] and not state['pending_atomic'] and not state.get('pending_checks'):
         state['complete'] = True
         _assemble_qcache(case, t, delta, L, trace_k=trace_k)
     _save_split(state)
