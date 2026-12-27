@@ -416,6 +416,8 @@ class Rules(unittest.TestCase):
     def test_the_rules_point_at_the_pick_and_the_flags_exist(self):
         agents, runs, jobs = self.text('AGENTS.md'), self.text('docs/TEST_RUNS.md'), self.text('docs/JOBS.md')
         self.assertIn('NODE-PLACEMENT', agents)
+        for name, body in (('AGENTS.md', agents), ('docs/TEST_RUNS.md', runs), ('docs/JOBS.md', jobs)):
+            self.assertIn('job.py where', body, f'{name} does not say how to find the node that holds a job\'s data')
         for flag in ('--pick-only', '--wake auto'):
             for name, body in (('AGENTS.md', agents), ('docs/TEST_RUNS.md', runs), ('docs/JOBS.md', jobs)):
                 self.assertIn(flag, body, f'{name} does not mention {flag}')
