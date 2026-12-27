@@ -120,6 +120,9 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
     for t in t_range:
         expected = ws._expected_keys(t, capped)
         missing = sorted(k for k in expected if k not in by_key)
+        # cells_sha256 is written only for a certified row, and a row with a missing cell never is,
+        # so for such a row skip the sort and the hash (about a third of the work on the t=14 archive).
+        want_digest = bool(expected) and not missing
         conflicts, undecided, found = [], 0, 0
         undecided_cells = {}
         empty_inline = empty_recert = 0
@@ -147,7 +150,7 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
                     shapes.add((r.get('Q_count'), tuple(sorted(qs))))
             if in_universe and len(shapes) > 1:
                 conflicts.append('%s_%d_d%d_L%d' % key)
-            ordered = sorted(status.items())
+            ordered = sorted(status.items()) if want_digest else status.items()
             for q, sts in ordered:
                 rc = cell_recert.get(q) if cell_recert else None
                 if 'FOUND' in sts or rc == 'FOUND':
@@ -165,7 +168,7 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
                     cell[0] += 1
                     if 'BUDGET_EXCEEDED' in sts:
                         cell[1] += 1
-            if in_universe:
+            if in_universe and want_digest:
                 q_count = recs[0].get('Q_count')
                 digest.update(json.dumps([list(key), q_count, [q for q, _ in ordered]],
                                          separators=(',', ':')).encode())
