@@ -1,13 +1,18 @@
 # Inspecting a frozen snapshot
 
-A frozen disk is a saved copy of a machine's disk that keeps billing while nobody uses it ([FLEET.md](FLEET.md), "Frozen disks").\
-Before deleting one, we want to know whether it holds anything the ledger on `main` lacks.\
-This page is the harness route for looking inside an AWS snapshot, without a hand-typed command on a node.
+A frozen disk is a saved copy of a machine's disk.\
+It keeps billing while nobody uses it ([FLEET.md](FLEET.md), "Frozen disks").\
+Before deleting one, we want to know if it holds anything the ledger on `main` lacks.
+
+This page is the harness route for looking inside an AWS snapshot, with no hand-typed command on a node.
 
 The look runs as a program job, so the dashboard shows it with a description ([JOBS.md](JOBS.md), "Program jobs").\
 The volume is attached from the laptop, and the node mounts it read-only through one narrow root helper.
 
 ## The pieces
+
+Four small files do the work, two on the laptop and two on the node.\
+Each one has a single job.
 
 * `cluster/ops/snapshot_volume.py`: laptop tool. `attach` makes a volume from the snapshot and attaches it to a node. `detach` deletes it again.
 * `cluster/ops/snapshot_mount_setup.sh`: laptop tool. Installs or removes the mount helper on one running node.
@@ -67,17 +72,20 @@ A volume left behind bills about `$0.08` per GB-month, so `status` is worth runn
 
 The first line of `report.md` is the answer.
 
-| Verdict | Meaning | What to do |
+| Verdict | Meaning | Action |
 |---|---|---|
-| `COVERED` | Every row and finished cell is in the ledger | The snapshot adds nothing |
-| `READ BY A PERSON` | Rows or checkpoint cells the ledger lacks | Look before deleting |
-| `UNDECIDED` | The walk timed out or failed | Not a "no"; run it again |
+| `COVERED` | All rows are in the ledger | None needed |
+| `READ BY A PERSON` | The ledger lacks some rows | Look first |
+| `UNDECIDED` | The walk timed out | Run it again |
 
 * **Unfinished cells:** a checkpoint for a cell the ledger lacks is half-done search state, not a result.
 * **Never count undecided as covered:** `HONEST-REPORT` in `AGENTS.md` applies. A timeout or a failed mount is not an all-clear.
 * **Exit status:** `0` the report is written, `1` could not mount or read, `75` stopped on request.
 
 ## Tests
+
+Three suites cover the pieces, and none of them needs a cloud or a disk.\
+Run them with `python3 -m unittest`.
 
 * `python3 -m unittest cluster.node.test_snapshot_mount`: device choice, refusals, the installer and its sudoers text.
 * `python3 -m unittest cluster.ops.test_snapshot_volume`: attach and detach against a fake AWS; no id is ever printed.
