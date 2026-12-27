@@ -74,6 +74,9 @@ SETTINGS = {
     'PISOT_TEST_STARTUP_BENCH': ('[01]', 'search'),
     # Pieces running this many seconds are split for idle cores of the same node; 0 is off (worker.py share_long_sec).
     'PISOT_TEST_SHARE_LONG_SEC': ('(([0-9]|[1-9][0-9]|[1-5][0-9]{2})(\\.[0-9]{1,3})?|600)', 'search'),
+    # Flowline 1/4: in-memory fan-out of a stopped piece's last child (0..16) and low-water look-ahead split (0..128).
+    'PISOT_TEST_SHARE_FANOUT': ('[0-9]|1[0-6]', 'search'),
+    'PISOT_TEST_SHARE_LOW_WATER': ('([0-9]|[1-9][0-9]|1[01][0-9]|12[0-8])', 'search'),
     # Flowline 2/4: decouple enum_q from filter_lines and check Q lines in parallel chunks.
     'PISOT_TEST_DECOUPLE_CHECK': ('[01]', 'search'),
     'PISOT_TEST_CHECK_CHUNK_LINES': ('([1-9][0-9]{0,4}|100000)', 'search'),
@@ -94,6 +97,7 @@ SETTINGS = {
     'PISOT_TEST_PIECE_QUEUE_FANOUT': ('[0-9]|1[0-6]', 'search'),
     'PISOT_TEST_PIECE_QUEUE_TABLE2': ('[01]', 'search'),
     'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': ('([1-9][0-9]{0,2}|1000)', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_IO_WORKERS': ('([1-9]|1[0-6])', 'search'),
     # Which rows of the survivor file to check: easy or hard ones of a .csv.gz file, and part i of n (check_run.py).
     'PISOT_TEST_SURVIVORS_TIER': ('all|easy|hard', 'survivors'),
     'PISOT_TEST_SURVIVORS_PART': ('[1-9][0-9]?/[1-9][0-9]?', 'survivors'),

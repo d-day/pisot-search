@@ -387,7 +387,16 @@ done
 fresh; run_node PISOT_POST=off PISOT_TEST_SHARE_LONG_SEC=10 | grep -q 'exit=0' || fail "proof run with PISOT_TEST_SHARE_LONG_SEC failed"
 grep -q '^PISOT_SHARE_LONG_SEC=' "$STUB_ARGS_LOG.env" && fail "PISOT_TEST_SHARE_LONG_SEC must not change proof work"
 
-# 11c. Flowline 2/4: PISOT_TEST_DECOUPLE_CHECK and PISOT_TEST_CHECK_CHUNK_LINES (test runs only).
+# 11c. Flowline 1/4: PISOT_TEST_SHARE_FANOUT and PISOT_TEST_SHARE_LOW_WATER (test runs only).
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl1-a PISOT_TEST_SHARE_FANOUT=4 PISOT_TEST_SHARE_LOW_WATER=16 | grep -q 'exit=0' || fail "Flowline 1 settings did not exit 0"
+grep -qx 'PISOT_SHARE_FANOUT=4' "$STUB_ARGS_LOG.env" || fail "worker did not receive PISOT_SHARE_FANOUT=4"
+grep -qx 'PISOT_SHARE_LOW_WATER=16' "$STUB_ARGS_LOG.env" || fail "worker did not receive PISOT_SHARE_LOW_WATER=16"
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl1-bad1 PISOT_TEST_SHARE_FANOUT=17 | grep -q 'exit=2' || fail "PISOT_TEST_SHARE_FANOUT=17 must exit 2"
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl1-bad2 PISOT_TEST_SHARE_LOW_WATER=129 | grep -q 'exit=2' || fail "PISOT_TEST_SHARE_LOW_WATER=129 must exit 2"
+fresh; run_node PISOT_POST=off PISOT_TEST_SHARE_FANOUT=4 PISOT_TEST_SHARE_LOW_WATER=16 | grep -q 'exit=0' || fail "proof run with Flowline 1 settings failed"
+grep -qE '^PISOT_SHARE_(FANOUT|LOW_WATER)=' "$STUB_ARGS_LOG.env" && fail "Flowline 1 test settings must not change proof work"
+
+# 11d. Flowline 2/4: PISOT_TEST_DECOUPLE_CHECK and PISOT_TEST_CHECK_CHUNK_LINES (test runs only).
 fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl2-a PISOT_TEST_DECOUPLE_CHECK=1 PISOT_TEST_CHECK_CHUNK_LINES=128 | grep -q 'exit=0' || fail "Flowline 2 settings did not exit 0"
 grep -qx 'PISOT_DECOUPLE_CHECK=1' "$STUB_ARGS_LOG.env" || fail "worker did not receive PISOT_DECOUPLE_CHECK=1"
 grep -qx 'PISOT_CHECK_CHUNK_LINES=128' "$STUB_ARGS_LOG.env" || fail "worker did not receive PISOT_CHECK_CHUNK_LINES=128"

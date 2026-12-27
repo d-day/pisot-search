@@ -1347,7 +1347,39 @@ def apply_check_chunk_outcome(state, chunk, outcome, trace_k=2):
     return ('complete' if state['complete'] else 'chunk_done'), state
 
 
-def apply_spec_outcome(state, outcome, trace_k=2):
+
+def fan_out_children(children, t, L, ceil, budget, depth=None):
+    """Halve the last plain range child of _continue_specs breadth-first up to
+    `budget` times in memory, returning (new_children, splits_made).
+
+    Preserves exact disjoint coverage: each _split_spec call replaces one plain
+    range spec with two disjoint halves whose union equals it.  The resume spec
+    and nearer sibling ranges are left untouched.  budget <= 0 is a no-op."""
+    budget = int(budget or 0)
+    out = list(children)
+    if budget <= 0 or not out:
+        return out, 0
+    plain_idx = [i for i, c in enumerate(out) if not _spec_resume(c)]
+    if not plain_idx:
+        return out, 0
+    idx = plain_idx[-1]
+    queue = [out[idx]]
+    atomic = []
+    made = 0
+    while queue and made < budget:
+        spec = queue.pop(0)
+        halves = _split_spec(_spec_ranges(spec), t, L, ceil, depth=depth)
+        if not halves:
+            atomic.append(spec)
+            continue
+        made += 1
+        queue.extend(halves)
+    if made == 0:
+        return out, 0
+    return out[:idx] + atomic + queue + out[idx + 1:], made
+
+
+def apply_spec_outcome(state, outcome, trace_k=2, fanout=0):
     """Merge a completed run_spec_isolated outcome into `state` and checkpoint atomically.
     Crash-safe: specs stay in state['queue'] on disk until completed or split."""
     case, t, delta, L = state['case'], state['t'], state['delta'], state['L']
@@ -1388,8 +1420,12 @@ def apply_spec_outcome(state, outcome, trace_k=2):
         # at the front of the queue.  The remainder is fanned out into
         # disjoint specs (one resume spec + sibling ranges) so idle workers
         # can take part of it instead of waiting for a serial resume chain.
-        state['queue'][0:0] = _continue_specs(spec, outcome['resume_cursor'],
-                                              t, L, ceil)
+        kids = _continue_specs(spec, outcome['resume_cursor'], t, L, ceil)
+        if fanout > 0:
+            kids, made = fan_out_children(kids, t, L, ceil, fanout)
+            if made:
+                outcome['fanout_splits'] = made
+        state['queue'][0:0] = kids
         _save_split(state)
         # Only after the merge is saved: a crash before this line reruns
         # nothing, as the spec has already left the saved queue.
