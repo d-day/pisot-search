@@ -467,6 +467,9 @@ PISOT_T_MAX=0
   The leaf checks stay in Python.
 * `PISOT_TEST_FIRST_HIT=1` stops LLL at a survivor's first Pisot solution, for hunting runs.\
   The answer is still FOUND or not; the list of solutions may be incomplete.
+* `PISOT_TEST_PROFILE=1` profiles the short and long walk with `cProfile` and writes `profile/`
+  (`report.txt`, `total.pstats`, one `.pstats` per cell).\
+  The seconds are inflated, so read the shares; the run is slower and its timings do not count as a benchmark.
 * The box shows how many survivors each stage settled: short walk, LLL, long walk. "Over budget"
   counts those that used up the LLL budget.\
   A verifier without these stages shows one, "Check".

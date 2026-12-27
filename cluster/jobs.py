@@ -84,6 +84,7 @@ SETTINGS = {
     'PISOT_TEST_BB': ('python|c', 'survivors'),
     'PISOT_TEST_BB_THREADS': ('[1-9][0-9]{0,3}', 'survivors'),
     'PISOT_TEST_FIRST_HIT': ('[01]', 'survivors'),
+    'PISOT_TEST_PROFILE': ('[01]', 'survivors'),
     'PISOT_TEST_MAX_NODES': (_WHOLE_1, 'survivors'),
     'PISOT_TEST_LATE_CAP': (_WHOLE_1, 'survivors'),
     'PISOT_TEST_WALK_CAP_A': (_WHOLE, 'survivors'),
