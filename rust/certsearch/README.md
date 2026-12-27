@@ -297,7 +297,7 @@ Tests: `python3 -m unittest analysis.test_certsearch_parity` (stand-in binary, n
 
 ### The fin run (`--suites fin`)
 
-This is what the retired `ops/fin.sh` (#494) did for t=14 after a root search, now as a program job with a time limit and dashboard cells.\
+The retired `ops/fin.sh` did this for t=14 after a root search; now it is a program job with a time limit and dashboard cells.\
 It retries what the search could not close and then runs the exact check over everything.\
 It is not in the default suites, so start it on its own:
 
