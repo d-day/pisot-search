@@ -57,6 +57,7 @@ SHARE_ENV = ENV + '_SHARE_SEC'
 DEPTH_ENV = ENV + '_SPLIT_DEPTH'
 PROACTIVE_ENV = ENV + '_PROACTIVE_SPLIT'
 FANOUT_ENV = ENV + '_FANOUT'
+TABLE2_ENV = ENV + '_TABLE2'
 
 DEFAULT_LEASE_SEC = 300
 DEFAULT_SPILL_BYTES = 3_000
@@ -113,6 +114,7 @@ def settings(env=None):
         'split_depth': _parse_int(env, DEPTH_ENV, DEFAULT_SPLIT_DEPTH, 0, 99),
         'proactive_split': env.get(PROACTIVE_ENV, '1').strip() != '0',
         'fanout': _parse_int(env, FANOUT_ENV, 0, 0, MAX_FANOUT),
+        'table2': _parse_int(env, TABLE2_ENV, 0, 0, 1) == 1,
     }
 
 
@@ -383,7 +385,8 @@ def _filter_b0_from_qcache(ex, key, lines, workers, trace_k, stop_state, on_tick
 
 
 def build_queue(s3q, test_run, host, *, env=None, client=None, blob_store=None,
-                clock=None, mono=None, rng=None, skew_limit_s=30, units_per_s=DEFAULT_UNITS_PER_S):
+                clock=None, mono=None, rng=None, skew_limit_s=30, units_per_s=DEFAULT_UNITS_PER_S,
+                client2=None):
     """Construct DynamoPieceQueue for a shared test run."""
     _ensure_cluster_path()
     from piece_queue_dynamo import DynamoPieceQueue
@@ -409,10 +412,20 @@ def build_queue(s3q, test_run, host, *, env=None, client=None, blob_store=None,
         max_pool_connections=16, blob_store=blob_store,
     )
     owner = f'{host}/{uuid.uuid4().hex[:8]}'
+    second = None
+    if cfg['table2']:
+        # A second always-free table in another region: twice the units (cluster/piece_table_split.py).
+        from piece_store_dynamo import make_client
+        from piece_table_split import SECOND_REGION, SECOND_TABLE
+        env_ = os.environ if env is None else env
+        table2 = env_.get('PISOT_PIECES_TABLE_2') or SECOND_TABLE
+        region2 = env_.get('PISOT_PIECES_REGION_2') or SECOND_REGION
+        second = (client2 if client2 is not None else make_client(region2, max_pool_connections=16),
+                  table2)
     pq = DynamoPieceQueue(
         store, owner, lease_s=cfg['lease_s'], spill_bytes=cfg['spill_bytes'],
         blob_store=blob_store, skew_limit_s=skew_limit_s,
-        clock=clock, mono=mono, rng=rng, units_per_s=units_per_s,
+        clock=clock, mono=mono, rng=rng, units_per_s=units_per_s, second=second,
     )
     return pq, cfg
 
@@ -1542,6 +1555,12 @@ def run_piece_queue(
         counters.update(units_read=round(pq.budget.used['r'], 1),
                         units_written=round(pq.budget.used['w'], 1),
                         paced_sec=round(pq.budget.waited_s, 1))
+        if cfg.get('table2'):
+            t1, t2 = pq.budget.tables
+            counters.update(table2=1,
+                            units_read_t1=round(t1.used['r'], 1), units_written_t1=round(t1.used['w'], 1),
+                            units_read_t2=round(t2.used['r'], 1), units_written_t2=round(t2.used['w'], 1),
+                            paced_sec_t1=round(t1.waited_s, 1), paced_sec_t2=round(t2.waited_s, 1))
     for name in sorted(dsec):
         counters[f'dispatch_{name}_sec'] = round(dsec[name], 1)
         counters[f'dispatch_{name}_n'] = dcnt[name]
