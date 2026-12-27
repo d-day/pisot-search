@@ -125,6 +125,47 @@ def share_long_sec(env=None):
     return sec
 
 
+def share_fanout(env=None):
+    """PISOT_SHARE_FANOUT: after a stopped piece returns its remainder, halve its
+    last plain range child up to this many times in memory (0 to 16; 0 = off)."""
+    raw = (os.environ if env is None else env).get('PISOT_SHARE_FANOUT', '').strip()
+    if raw == '':
+        return 0
+    try:
+        n = int(raw)
+    except ValueError:
+        n = -1
+    if not 0 <= n <= 16:
+        print(f'PISOT_SHARE_FANOUT={raw!r} ignored: use 0 to 16, 0 = off', flush=True)
+        return 0
+    return n
+
+
+def share_low_water(env=None):
+    """PISOT_SHARE_LOW_WATER: trigger PISOT_SHARE_LONG_SEC proactively when fewer
+    than this many open pieces remain queued across active cells (0 to 128; 0 = off)."""
+    raw = (os.environ if env is None else env).get('PISOT_SHARE_LOW_WATER', '').strip()
+    if raw == '':
+        return 0
+    try:
+        n = int(raw)
+    except ValueError:
+        n = -1
+    if not 0 <= n <= 128:
+        print(f'PISOT_SHARE_LOW_WATER={raw!r} ignored: use 0 to 128, 0 = off', flush=True)
+        return 0
+    return n
+
+
+def share_request_count(workers, in_flight_n, open_queued, low_water=0):
+    """How many running pieces to ask to stop now: idle cores, or enough to refill
+    the local queue up to low_water when low_water > 0."""
+    idle_now = max(0, workers - in_flight_n)
+    if low_water > 0:
+        return max(idle_now, max(0, low_water - open_queued))
+    return idle_now
+
+
 def _running_enum_q():
     """[(age in seconds, pid, start tick)] of this worker's enum_q, oldest first."""
     found = []
@@ -1446,9 +1487,19 @@ def main():
     abandoned = False
     paused_at = 0.0
     share_sec = share_long_sec()
+    fanout_n = share_fanout()
+    low_water = share_low_water()
     share_asked, share_at, pieces_shared = set(), 0.0, 0
-    if share_sec:
-        print(f'sharing pieces older than {share_sec:g}s when cores are idle', flush=True)
+    plain_fanout_splits, plain_fanout_partials = 0, 0
+    if share_sec or fanout_n:
+        bits = []
+        if share_sec:
+            bits.append(f'sharing pieces older than {share_sec:g}s when cores are idle')
+        if low_water:
+            bits.append(f'low-water {low_water}')
+        if fanout_n:
+            bits.append(f'in-memory fan-out {fanout_n}')
+        print(', '.join(bits), flush=True)
     filter_stop = multiprocessing.Event()
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as io, \
             concurrent.futures.ProcessPoolExecutor(
@@ -1521,14 +1572,22 @@ def main():
                         submit_info[fut_new] = (time.time(), eff_timeout,
                                                 st.get('atomic_round', 0))
                         submit_since_start[fut_new] = round(time.perf_counter() - t_proc_start, 4)
-            if share_sec and not stop_requested and 0 < len(in_flight) < workers \
+            if share_sec and not stop_requested and in_flight \
                     and time.time() - share_at >= min(1.0, share_sec):
-                share_at = time.time()
-                n = _share_long_pieces(workers - len(in_flight), share_sec, share_asked)
-                if n:
-                    pieces_shared += n
-                    shadow.emit('pieces_shared', asked=n, idle=workers - len(in_flight),
-                                total=pieces_shared)
+                idle_now = max(0, workers - len(in_flight))
+                open_queued = sum(
+                    max(0, len(states[k]['queue']) - len(in_flight_specs[k]))
+                    for k in active if k in states)
+                want = share_request_count(workers, len(in_flight), open_queued, low_water)
+                if want > 0:
+                    share_at = time.time()
+                    n = _share_long_pieces(want, share_sec, share_asked)
+                    if n:
+                        pieces_shared += n
+                        extra_ev = ({'low_water': low_water, 'open_queued': open_queued}
+                                    if low_water > 0 else {})
+                        shadow.emit('pieces_shared', asked=n, idle=idle_now,
+                                    total=pieces_shared, **extra_ev)
             if not in_flight:
                 # B0 cells whose A1 twin is leased elsewhere cannot start either,
                 # so they count as held, not as work this node could do.
@@ -1627,9 +1686,16 @@ def main():
                             watch_split = False
                     mirror_pre = mirror.before(st, res) if mirror is not None else None
                     c_apply = time.perf_counter()
-                    status, st = apply_spec_outcome(st, res, trace_k=trace_k)
+                    status, st = apply_spec_outcome(st, res, trace_k=trace_k,
+                                                    fanout=fanout_n)
                     ckpt_sec = time.perf_counter() - c_apply
                     states[key] = st
+                    if res.get('fanout_splits'):
+                        plain_fanout_splits += res['fanout_splits']
+                        plain_fanout_partials += 1
+                        shadow.emit('plain_fanout', **_task_fields(key),
+                                    splits=res['fanout_splits'],
+                                    total=plain_fanout_splits)
                     if mirror is not None:
                         # Before _finish_task below can clean up the parts folder.
                         mirror.after(key, st, res, status, mirror_pre)
@@ -1739,6 +1805,9 @@ def main():
                    total_candidates, '')
     shadow.emit('run_end', reason='done', subtasks_run=subtasks_run,
                 pieces_shared=pieces_shared,
+                **({'plain_fanout_splits': plain_fanout_splits,
+                    'plain_fanout_partials': plain_fanout_partials}
+                   if fanout_n else {}),
                 tasks_done=tasks_done, wall_sec=round(time.time() - t0, 3))
     shadow.close()
 

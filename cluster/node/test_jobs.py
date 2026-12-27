@@ -1975,6 +1975,16 @@ class OneWay(unittest.TestCase):
         for v in ('601', '600.5', '-1', '1e3', '.5', '5.', 'abc', '10 ', '', 10):
             with self.subTest(bad_share_long_sec=v), self.assertRaises(J.BadJob):
                 J.check(job(settings={'PISOT_TEST_SHARE_LONG_SEC': v}))
+        for name, good, bad in (
+                ('PISOT_TEST_SHARE_FANOUT', ('0', '1', '4', '16'), ('17', '-1', '04', 'abc')),
+                ('PISOT_TEST_SHARE_LOW_WATER', ('0', '8', '32', '128'), ('129', '-1', '08', 'abc'))):
+            for v in good:
+                with self.subTest(name=name, good=v):
+                    j = J.check(job(settings={name: v}))
+                    self.assertEqual(J.job_env({}, 'n1', URI, j)[name], v)
+            for v in bad:
+                with self.subTest(name=name, bad=v), self.assertRaises(J.BadJob):
+                    J.check(job(settings={name: v}))
         for name, v in (('PISOT_TEST_PIECE_MIRROR', 'dynamo'), ('PISOT_TEST_PIECE_MIRROR', '0'),
                         ('PISOT_TEST_PIECE_MIRROR_DRAIN_SEC', '900'), ('PISOT_TEST_PIECE_MIRROR_WRITERS', '16')):
             with self.subTest(name=name, value=v):      # the piece mirror's settings reach a search job
