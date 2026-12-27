@@ -11,8 +11,8 @@
 import collections
 import json
 import os
-import subprocess
 import sys
+import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -29,46 +29,41 @@ def read():
         return [json.loads(line) for line in f if line.strip()]
 
 
-def test_reproduces():
-    text, cells, n = make_easy_sample.build()
-    with open(SAMPLE, newline='') as f:
-        assert f.read() == text, 'run make_easy_sample.py to rebuild the sample'
-    assert (cells, n) == (35, 2472), (cells, n)
-    r = subprocess.run([sys.executable, os.path.join(BUDGETS, 'make_easy_sample.py'), '--check'],
-                       capture_output=True, text=True)
-    assert r.returncode == 0, r.stdout + r.stderr
-    print('[ok] the file is what make_easy_sample.py builds (35 cells, 2,472 survivors)')
+class EasySampleTest(unittest.TestCase):
 
+    def test_reproduces(self):
+        text, cells, n = make_easy_sample.build()
+        with open(SAMPLE, newline='') as f:
+            self.assertEqual(f.read(), text, 'run make_easy_sample.py to rebuild the sample')
+        self.assertEqual((cells, n), (35, 2472))
 
-def test_lines_are_checkable():
-    seen = set()
-    per_cell = collections.Counter()
-    for r in read():
-        cell = (r['case'], r['t'], r['delta'], r['L'])
-        assert r['case'] in 'AB' and r['t'] in (12, 13) and r['delta'] in (0, 1), r
-        assert len(r['Q']) == r['t'] + 1 and r['Q'][0] == r['L'], r
-        assert r['status'] == 'EMPTY', r
-        key = cell + (tuple(r['Q']),)
-        assert key not in seen, f'listed twice: {key}'
-        seen.add(key)
-        per_cell[cell] += 1
-        assert per_cell[cell] <= min(r['cell_total'], make_easy_sample.PER_CELL), cell
-    for r in read():
-        cell = (r['case'], r['t'], r['delta'], r['L'])
-        assert per_cell[cell] == min(r['cell_total'], make_easy_sample.PER_CELL), cell
-    print(f'[ok] {len(seen)} distinct survivors, each readable, none over the cap')
+    def test_lines_are_checkable(self):
+        seen = set()
+        per_cell = collections.Counter()
+        rows = read()
+        for r in rows:
+            cell = (r['case'], r['t'], r['delta'], r['L'])
+            self.assertIn(r['case'], 'AB', r)
+            self.assertIn(r['t'], (12, 13), r)
+            self.assertIn(r['delta'], (0, 1), r)
+            self.assertEqual(len(r['Q']), r['t'] + 1, r)
+            self.assertEqual(r['Q'][0], r['L'], r)
+            self.assertEqual(r['status'], 'EMPTY', r)
+            key = cell + (tuple(r['Q']),)
+            self.assertNotIn(key, seen, f'listed twice: {key}')
+            seen.add(key)
+            per_cell[cell] += 1
+        for r in rows:
+            cell = (r['case'], r['t'], r['delta'], r['L'])
+            self.assertEqual(per_cell[cell], min(r['cell_total'], make_easy_sample.PER_CELL), cell)
 
-
-def test_check_run_reads_it():
-    import check_run
-    items = check_run.load_survivors(SAMPLE)
-    assert len(items) == 2472, len(items)
-    assert all(it['known'] == 'EMPTY' for it in items)
-    assert len(check_run.load_survivors(SAMPLE, per_cell=4)) <= 4 * 35
-    print('[ok] check_run.load_survivors reads all 2,472, with known answer EMPTY')
+    def test_check_run_reads_it(self):
+        import check_run
+        items = check_run.load_survivors(SAMPLE)
+        self.assertEqual(len(items), 2472)
+        self.assertTrue(all(it['known'] == 'EMPTY' for it in items))
+        self.assertLessEqual(len(check_run.load_survivors(SAMPLE, per_cell=4)), 4 * 35)
 
 
 if __name__ == '__main__':
-    test_reproduces()
-    test_lines_are_checkable()
-    test_check_run_reads_it()
+    unittest.main()
