@@ -432,6 +432,10 @@ PISOT_T_MAX=0
 ```
 
 * That file has 1,167 survivors in 14 cells of t=11-13, with the answers known so far.
+* `analysis/survivor_budgets/easy_sample_2026-12-26.jsonl` has easy ones: 2,472 that the search's own
+  check settled as EMPTY, up to 100 random per cell, from 35 cells of t=12-13.\
+  Each line has `cell_total`, the easy survivors in its cell, so a time per cell can be scaled up.\
+  `make_easy_sample.py` in that folder rebuilds it, and `--check` says whether it still matches.
 * `PISOT_TEST_PER_CELL=4` takes only the first four of each cell.
 * `PISOT_TEST_WALK_CAP_A` and `PISOT_TEST_WALK_CAP_B` change the short walk's cap for that
   case; 0 skips the walk, so LLL goes first.\
