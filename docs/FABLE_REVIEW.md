@@ -242,10 +242,17 @@ This is the main check that rules out candidates the search could not discard qu
 
 ### 14. Base derivative chain and v0.2/v0.3 exact prunes — commits `72b0c07`, `6cda40a`, `c0ec25f`
 
-- **Claim:** the derivative-chain enumeration, exact `__int128` `y`/`w`/`u` bounds, Schur–Hermite and Schur `[0, 4]` discriminant caps, `F0`-coupled `Q(0)`/`Q(4)` integer floors, and v0.6.2 lifted pre-loop bounds never drop a valid `Q`.
+- **Claim:** the derivative-chain enumeration, exact `__int128` `y`/`w`/`u` bounds, Schur–Hermite and Schur `[0, 4]` discriminant caps, `F0`-coupled `Q(0)`/`Q(4)` integer floors, and v0.6.2 lifted pre-loop bounds never drop a valid `Q`.\
+  The exact `__int128` part is the `w` and `u` integers and the `Q(0)`/`Q(4)` floors; the `y` bound and the root, interval and sign tests are in double precision.
 - **Used:** every mode in `muse-resume/pipeline/enum_q.c` (`rec()`, `mode_whole_lb()`, `cur_q0_floor`, `cur_q4_floor`).
 - **Open:** root finding and sign checks in `rec()` use double precision with fixed guards (`rr[i]-rr[i-1] < 1e-8`, `rr[n-1] >= 4 - 1e-10`, leaf `|hv[i]+c| <= 1e-13`, `ceil(high*L - 1e-7)`), which are not proved.
-- **Status:** not reviewed (added 2026-12-26 during the comprehensive cuts audit).
+- **Author:** MUSE base chain; v0.1 to v0.3 prunes from the original session `05b6c72d` (model not named); v0.6.2 lifted bounds MUSE design with Gemini C integration. Not Fable.
+- **Status:** reviewed 2026-12-26 by Fable (not the author), no gap found in the mathematics: [reviews/A14_derivative_chain_prunes_review.md](reviews/A14_derivative_chain_prunes_review.md).\
+  The chain, the exact `w` and `u` integers, the Newton-type guards, both Schur caps, the `F0` floors and the lifted bounds are proved by hand.\
+  **Open:** the double-precision sign, interval and root guards are measured, not proved.\
+  Their error reaches `2.3e-5` at t = 14 and `3.0e-4` at t = 15, against a `1e-7` allowance, and grows 6 to 10 times per t.\
+  No real polynomial was lost in 1,424 tested (t = 11 to 17, trace ≥ 0, `L ≤ 4`).\
+  A second reviewer is wanted.
 
 ### 15. Leaf factored AM–GM test — `PR` [#1](https://github.com/d-day/pisot-search/pull/1), commit `743bec8`
 
@@ -361,3 +368,4 @@ This records each review and what it found.
 | 2026-12-23 | `A.12` Leaf test discriminant | Fable (design), Claude Sonnet 5.5 (code), Claude Opus (review) | Fix merged in `PR #173` and reviewed by Opus (long checks not rerun).<br>`0` `t ≥ 14` search results exist to rerun; `t = 13` measured, not proved | [reviews/A12_leaf_exact_discriminant.md](reviews/A12_leaf_exact_discriminant.md) |
 | 2026-12-23 | `B.` Root-coordinate cuts (`PR #184`) | `hard-opus` (same vendor) | Sound as far as checked; `3` should-fix items addressed (`recheck.py` checker hash, window check, `out/hard` relabelled).<br>Independent non-Anthropic review (ASTRA) still needed (`#215`) | [`PR #184` comment](https://github.com/d-day/pisot-search/pull/184#issuecomment-8003477684) |
 | 2026-12-25 | `A.11` ASTRA endpoint-first integer cut | Fable | No gap found in the argument or the C code.<br>Floating-point margins measured, not proved; on/off outputs identical on `27` cells.<br>Second reviewer still wanted | [reviews/A11_endpoint_first.md](reviews/A11_endpoint_first.md) |
+| 2026-12-26 | `A.14` Base derivative chain and v0.2/v0.3 prunes | Fable (not the author) | No gap found in the mathematics.<br>Double-precision root and sign guards measured, not proved: error `3.0e-4` at `t = 15`, growing 6 to 10 times per `t`; 0 of 1,424 real polynomials lost.<br>Second reviewer still wanted | [reviews/A14_derivative_chain_prunes_review.md](reviews/A14_derivative_chain_prunes_review.md) |
