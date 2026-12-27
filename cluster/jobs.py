@@ -74,6 +74,9 @@ SETTINGS = {
     'PISOT_TEST_STARTUP_BENCH': ('[01]', 'search'),
     # Pieces running this many seconds are split for idle cores of the same node; 0 is off (worker.py share_long_sec).
     'PISOT_TEST_SHARE_LONG_SEC': ('(([0-9]|[1-9][0-9]|[1-5][0-9]{2})(\\.[0-9]{1,3})?|600)', 'search'),
+    # Flowline 1/4: in-memory fan-out of a stopped piece's last child (0..16) and low-water look-ahead split (0..128).
+    'PISOT_TEST_SHARE_FANOUT': ('[0-9]|1[0-6]', 'search'),
+    'PISOT_TEST_SHARE_LOW_WATER': ('([0-9]|[1-9][0-9]|1[01][0-9]|12[0-8])', 'search'),
     # The piece mirror (muse-resume/pipeline/piece_mirror.py). The worker refuses the mirror outside a
     # shared test run and checks the ranges (drain 1..7200, writers 1..16) before anything starts.
     'PISOT_TEST_PIECE_MIRROR': ('dynamo|0', 'search'),
