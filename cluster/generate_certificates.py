@@ -111,7 +111,8 @@ def _run_tr1_task(task):
 
 def saved_evidence(rows, ckpts):
     """{survivor key: [(where, record), ...]} from everything saved: the ledger, its archive, the committed
-    rechecks and those beside the ledger, and the checkpoints with their sidecars and kept evidence."""
+    rechecks and those beside the ledger, the checkpoints with their sidecars, and what this machine kept
+    for any cell in `rows` or `ckpts`, also one without a split file."""
     out = {}
 
     def add(where, cell, recs):
@@ -128,7 +129,9 @@ def saved_evidence(rows, ckpts):
                         r = json.loads(ln)
                         add('a recheck', (r['case'], r['t'], r['delta'], r['L']), [r])
     for cell, ck in ckpts.items():
-        add('a checkpoint', cell, q_search._load_all_survivors(ck) + q_search.saved_evidence(*cell))
+        add('a checkpoint', cell, q_search._load_all_survivors(ck))
+    for cell in {(r['case'], r['t'], r['delta'], r['L']) for r in rows} | set(ckpts):
+        add('evidence kept on this machine', cell, q_search.saved_evidence(*cell))
     return out
 
 
@@ -362,7 +365,7 @@ def build_trace2_partial_certificate(workers, cert_max_t=11):
     precached_results = []
     for r in rows:
         for s in r.get('survivors', []):
-            if s.get('lll_status') == 'EMPTY' and not s.get('pisot_solutions'):
+            if evidence.proof_decision(s) == evidence.EMPTY:      # not one with bad provenance: check it again
                 precached_results.append({
                     'source': 'completed',
                     'case': r['case'], 't': r['t'], 'delta': r['delta'],
@@ -389,8 +392,10 @@ def build_trace2_partial_certificate(workers, cert_max_t=11):
             })
     settle_from_evidence(precached_results + amgm_items, saved_evidence(rows, ckpts),
                          set(done_map) | {k for k in ckpts if k[1] <= cert_max_t})
-    for r in precached_results:         # the certificate's own fields only
-        r.pop('saved_empty', None), r.pop('prior_solutions', None)
+    for r in precached_results:         # they are not checked again, so nothing saved may say otherwise
+        if r.pop('saved_empty', None) is not True or 'prior_solutions' in r:
+            raise RuntimeError(f"{r['case']}{r['t']} d{r['delta']} L{r['L']} Q={r['Q']} was taken as EMPTY from the "
+                               'ledger, but the saved answers do not settle it as EMPTY')
 
     print(f'[trace -2] {len(precached_results)} pre-certified EMPTY + {len(amgm_items)} to certify via pisot_solver on {workers} workers...', flush=True)
     cert_results = list(precached_results)
