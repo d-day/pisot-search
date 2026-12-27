@@ -208,8 +208,8 @@ def test_a_stopped_node_shows_no_live_facts_beside_its_parked_reason():
     assert 'parked: stop.sh' in east1, east1
     for gone in ('orch-cpu', '/h</span>', '>idle<', 'unmanaged'):
         assert gone not in east1, (gone, east1)
-    assert 'feed ' in east1 and ' old' in east1, east1
-    print('[ok] a stopped node with a fresh feed shows its feed age, not idle/CPU/cost, beside "parked"')
+    assert 'silent ' in east1 and ' old' not in east1, east1
+    print('[ok] a stopped node with a fresh feed shows how long it has been silent, not idle/CPU/cost, beside "parked"')
 
 
 def test_states():
@@ -225,7 +225,7 @@ def test_states():
     assert unset['orch']['cls'] == [] and not unset['orch']['nodesShown']
     assert unset['orch']['expandDisabled'], 'nothing to expand without a feed'
 
-    assert stale['orch']['cls'] == ['stale'] and 'feed 1.00h old' in stale['orch']['html'], stale['orch']
+    assert stale['orch']['cls'] == ['stale'] and 'silent 1.00h' in stale['orch']['html'], stale['orch']
     assert alert['orch']['cls'] == ['alert'] and '1 alert' in alert['orch']['html'], alert['orch']
     assert 'aws-east1: 3 failed starts' in alert['orch']['html'], 'alert text is in the tooltip'
     # A watchdog that is not running is said on the bar itself: nothing restarts preempted nodes.
