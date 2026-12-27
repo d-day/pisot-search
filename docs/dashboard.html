@@ -4328,8 +4328,9 @@ document.getElementById('pageBuilt').textContent = 'page published ' + new Date(
 uiTick();
 setInterval(uiTick, POLL_MS);
 // Layout-jump log (docs/dashboard_debug.js): a small pill at the bottom right. Temporary, on by default so no address
-// has to be typed; its Off button (or ?debug=0) switches it off. It only watches, and the page does not need it.
-if (typeof PisotDebug !== 'undefined') PisotDebug.mount({ getLastRender: () => lastRender });
+// has to be typed; its Off button (or ?debug=0) switches it off. It only watches (it times render() by wrapping it),
+// and the page does not need it.
+if (typeof PisotDebug !== 'undefined') PisotDebug.mount({ getLastRender: () => lastRender, hookRender: wrap => { render = wrap(render); } });
 </script>
 </body>
 </html>

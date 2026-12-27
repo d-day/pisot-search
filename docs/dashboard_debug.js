@@ -6,13 +6,19 @@
 // once the cause is found.
 //
 // What it does: a small pill sits at the bottom right. Tap it for the log. It records
-//   SCROLL    every change of scroll position, with whether a finger was down (touching), had just lifted
-//             (after touch: momentum) or nothing had touched the page for 3 s (UNPROMPTED);
+//   SCROLL    one line per run of scrolling (events less than a quarter of a second apart): from and to, how many
+//             events, the biggest step in one frame, whether a finger was down (touching), had just lifted (after
+//             touch: momentum) or nothing had touched the page for 3 s (UNPROMPTED), and what the page did inside it:
+//             redraws (how many, how long), slow frames, jerks;
+//   JERK      inside a run, a frame whose movement suddenly changed (reversed, or three times the one before) while
+//             nothing touched the page: the last steps in pixels per frame, and how long ago the page last redrew;
+//   JANK      a frame during a scroll that took over 60 ms, and whether a redraw ran in it;
+//   RENDER    a redraw of the page that took 30 ms or more;
 //   BLOCK     every section whose height changes, how much, and whether it lies above, across or below the
 //             top of the screen (a block above the screen that changes height moves everything under it);
 //   DOC       the whole page's height changes;
 //   PAGE      hidden, shown, frozen, resumed, and restored from the back/forward cache;
-//   VIEWPORT  window and visual viewport changes (the iPad's toolbar, rotation, zoom);
+//   VIEWPORT  window and visual viewport size changes (the iPad's toolbar, rotation, zoom);
 //   STALL     the page's timers stopping for more than 2 s (Safari suspending the tab);
 //   ERROR     script errors;
 //   LOAD      each time the page starts, with its number and how it was reached (a reload shows as reload),
@@ -23,7 +29,8 @@
 // ?debug=0 does the same, and ?debug turns it back on.
 //
 //   PisotDebug.mount(opts) -> {log, stop, jumps} or null when switched off or the page has no DOM to watch
-//   opts (all optional; the page passes only getLastRender): win, doc, storage, now, getLastRender
+//   opts (all optional; the page passes getLastRender and hookRender): win, doc, storage, now, getLastRender,
+//   hookRender(wrap): called once with a function that wraps the page's render(), so redraws can be timed
 //   PisotDebug.wanted(search, storage), makeLog(now, entries), format(entry): exported for the test.
 //
 // It never throws into the page, writes nothing into the page's own layout (the panel is position: fixed) and
@@ -33,7 +40,11 @@
 
 const KEY_OFF = 'pisotDebugOff', KEY_LOG = 'pisotDebugLog', KEY_LOADS = 'pisotDebugLoads';
 const MAX_ENTRIES = 300;
-const MERGE_MS = 300;       // scroll and viewport events closer together than this make one line
+const MERGE_MS = 300;       // viewport events closer together than this make one line
+const RUN_QUIET_MS = 250;   // scroll events closer together than this are one run of scrolling
+const JANK_MS = 60;         // a frame this slow, during a scroll, is a JANK line
+const RENDER_LOG_MS = 30;   // a redraw this slow is a RENDER line
+const STEPS_KEPT = 8;       // pixels per frame shown in a JERK line
 const QUIET_MS = 3000;      // no input for this long: a scroll was not asked for (iOS momentum is shorter)
 const STALL_MS = 2000;      // timers late by more than this: the page was suspended or throttled
 const SHOW_LINES = 80;
@@ -67,9 +78,14 @@ function format(e) {
         : e.unprompted ? 'UNPROMPTED'
         : `after touch ${secs(e.ago)}`;
       const dy = e.to - e.from;
-      return `${at}SCROLL y ${e.from}→${e.to} (${signed(dy)}) h=${e.h} vh=${e.vh} · ${how}` +
-        (e.render == null ? '' : ` · render ${secs(e.render)} ago`) + more;
+      return `${at}SCROLL y ${e.from}→${e.to} (${signed(dy)}) · ${e.events} events in ${e.dur} ms · peak ${e.peak} px/frame · ${how}` +
+        ` · redraws ${e.renders}${e.renders ? ` (${e.renderMs} ms)` : ''} · jank ${e.jank} · jerks ${e.jerks} · h=${e.h} vh=${e.vh}`;
     }
+    case 'jerk':
+      return `${at}JERK y=${e.y} steps [${e.steps.map(signed).join(' ')}] px/frame · ${e.dt} ms since the last frame` +
+        ` · redraw ${e.redraw == null ? '?' : e.redraw + ' ms ago'}`;
+    case 'jank': return `${at}JANK frame took ${e.gap} ms during a scroll · ${e.redraw ? 'a redraw ran in it' : 'no redraw in it'}`;
+    case 'render': return `${at}RENDER took ${e.ms} ms${e.scrolling ? ' (during a scroll)' : ''}`;
     case 'block':
       return `${at}BLOCK ${e.label} ${e.from}→${e.to}px (${signed(e.to - e.from)}) · ${e.where} the top of the screen`;
     case 'doc': return `${at}DOC height ${e.from}→${e.to} (${signed(e.to - e.from)})`;
@@ -85,16 +101,14 @@ function format(e) {
   }
 }
 
-// The entries, newest last. Scroll and viewport lines that follow each other closely are one line with a count.
+// The entries, newest last. Viewport lines that follow each other closely are one line with a count.
 function makeLog(now, entries) {
   const log = { entries: entries || [], onChange: null };
   log.add = (kind, f) => {
     const t = now(), list = log.entries, last = list[list.length - 1];
     let entry;
-    if ((kind === 'scroll' || kind === 'viewport') && last && last.kind === kind && t - last.t2 < MERGE_MS) {
-      const first = last.from;
+    if (kind === 'viewport' && last && last.kind === kind && t - last.t2 < MERGE_MS) {
       Object.assign(last, f, { t2: t, n: last.n + 1 });
-      if (kind === 'scroll') { last.from = first; last.unprompted = last.unprompted || f.unprompted; }
       entry = last;
     } else {
       entry = Object.assign({ t, t2: t, kind, n: 1 }, f);
@@ -106,6 +120,7 @@ function makeLog(now, entries) {
   };
   log.text = () => log.entries.map(format).join('\n');
   log.jumps = () => log.entries.filter(e => e.kind === 'scroll' && e.unprompted).length;
+  log.jerks = () => log.entries.filter(e => e.kind === 'jerk').length;
   return log;
 }
 
@@ -120,13 +135,13 @@ function mount(opts) {
     if (storage === undefined) { try { storage = win.localStorage; } catch (e) { storage = null; } }
     const st = storage || { getItem: () => null, setItem() {}, removeItem() {} };
     if (!wanted(win.location ? win.location.search : '', st)) return null;
-    return start(win, doc, now, st, opts.getLastRender);
+    return start(win, doc, now, st, opts.getLastRender, opts.hookRender);
   } catch (e) {
     return null;   // a diagnostic must never take the page down
   }
 }
 
-function start(win, doc, now, st, getLastRender) {
+function start(win, doc, now, st, getLastRender, hookRender) {
   let prior = [];
   try { const p = JSON.parse(st.getItem(KEY_LOG) || '[]'); if (Array.isArray(p)) prior = p.slice(-MAX_ENTRIES); } catch (e) { /* start empty */ }
   const log = makeLog(now, prior);
@@ -177,15 +192,86 @@ function start(win, doc, now, st, getLastRender) {
   on(win, 'touchend', lifted, { passive: true, capture: true });
   on(win, 'touchcancel', lifted, { passive: true, capture: true });
 
-  // ---- scroll
+  // ---- scroll: one line per run of scrolling, with what the page did inside it
+  let run = null, runTimer = null, jankRaf = 0, lastFrameAt = 0, lastRunEnd = 0;
+  const renders = [];   // the page's own redraws: {t, ms}, newest last
+  const redrawAgo = t => {
+    const r = renders[renders.length - 1];
+    if (r) return t - r.t;
+    const g = typeof getLastRender === 'function' ? getLastRender() : 0;
+    return g ? t - g : null;
+  };
+  const inBounds = y => y >= 0 && y <= docH() - win.innerHeight;   // outside is the rubber band, which is not a jerk
+  const raf = typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame.bind(win) : null;
+  function startJank() {
+    if (!raf || jankRaf) return;
+    lastFrameAt = now();
+    const frame = () => {
+      if (!active) { jankRaf = 0; return; }
+      const t = now(), gap = t - lastFrameAt;
+      if (run && gap > JANK_MS) { run.jank++; log.add('jank', { gap: Math.round(gap), redraw: renders.some(r => r.t >= lastFrameAt) }); }
+      lastFrameAt = t;
+      jankRaf = run || t - lastRunEnd < 300 ? raf(frame) : 0;
+    };
+    jankRaf = raf(frame);
+  }
+  function endRun() {
+    runTimer = null;
+    if (!run) return;
+    const r = run;
+    run = null;
+    lastRunEnd = now();
+    log.add('scroll', { t: r.last, from: r.from, to: r.to, events: r.n, dur: r.last - r.t0, peak: r.peak, h: docH(), vh: win.innerHeight,
+      touching: r.touching, ago: r.ago, unprompted: r.unprompted, renders: r.renders, renderMs: Math.round(r.renderMs),
+      jank: r.jank, jerks: r.jerks });
+  }
   on(win, 'scroll', () => {
-    const y = scrollY();
+    const y = scrollY(), t = now();
     if (y === lastY) return;
-    const ago = lastInput == null ? null : now() - lastInput;
-    log.add('scroll', { from: lastY, to: y, h: docH(), vh: win.innerHeight, touching, ago,
-      unprompted: !touching && (ago == null || ago > QUIET_MS), render: renderAgo() });
+    const ago = lastInput == null ? null : t - lastInput;
+    const prompted = touching || (ago != null && ago <= QUIET_MS);
+    if (!run) {
+      run = { from: lastY, to: y, t0: t, last: t, n: 0, peak: 0, touching: false, ago, unprompted: false,
+        renders: 0, renderMs: 0, jank: 0, jerks: 0, steps: [] };
+      startJank();
+    }
+    const step = y - lastY;
+    // A frame whose movement suddenly changed, while nothing touched the page and not at the page's ends.
+    if (run.n >= 4 && !touching && t - run.last <= 50 && inBounds(y) && inBounds(lastY)) {
+      const prev = run.steps[run.steps.length - 1];
+      const flip = prev * step < 0 && Math.abs(step) >= 6 && Math.abs(prev) >= 6;
+      const jump = Math.abs(step) >= Math.max(12, 3 * Math.abs(prev));
+      if (flip || jump) {
+        run.jerks++;
+        log.add('jerk', { y, steps: run.steps.slice(-(STEPS_KEPT - 1)).concat(step), dt: t - run.last, redraw: redrawAgo(t) });
+      }
+    }
+    run.steps.push(step);
+    if (run.steps.length > 64) run.steps.shift();
+    run.n++; run.to = y; run.last = t; run.peak = Math.max(run.peak, Math.abs(step));
+    run.touching = run.touching || touching;
+    run.unprompted = run.unprompted || !prompted;
     lastY = y;
+    win.clearTimeout(runTimer);
+    runTimer = win.setTimeout(endRun, RUN_QUIET_MS);
   }, { passive: true });
+
+  // The page's own redraws, timed: how often and how long, and whether one ran during a scroll.
+  if (typeof hookRender === 'function') {
+    hookRender(fn => function () {
+      const perf = win.performance && typeof win.performance.now === 'function' ? win.performance : null;
+      const t0 = perf ? perf.now() : now();
+      try { return fn.apply(this, arguments); } finally {
+        try {
+          const ms = (perf ? perf.now() : now()) - t0;
+          renders.push({ t: now(), ms });
+          if (renders.length > 20) renders.shift();
+          if (run) { run.renders++; run.renderMs += ms; }
+          if (active && ms >= RENDER_LOG_MS) log.add('render', { ms: Math.round(ms), scrolling: !!run });
+        } catch (e) { /* never into the page */ }
+      }
+    });
+  }
 
   // ---- sizes
   let ro = null;
@@ -210,11 +296,11 @@ function start(win, doc, now, st, getLastRender) {
   }
 
   // ---- the page's life
-  on(doc, 'visibilitychange', () => log.add('page', { what: 'visibilitychange → ' + doc.visibilityState }));
+  on(doc, 'visibilitychange', () => { if (doc.visibilityState === 'hidden') endRun(); log.add('page', { what: 'visibilitychange → ' + doc.visibilityState }); });
   on(doc, 'freeze', () => log.add('page', { what: 'frozen by the browser' }));
   on(doc, 'resume', () => log.add('page', { what: 'resumed' }));
   on(win, 'pageshow', e => log.add('page', { what: 'pageshow persisted=' + !!(e && e.persisted) }));
-  on(win, 'pagehide', e => { log.add('page', { what: 'pagehide persisted=' + !!(e && e.persisted) }); save(); });
+  on(win, 'pagehide', e => { endRun(); log.add('page', { what: 'pagehide persisted=' + !!(e && e.persisted) }); save(); });
   on(win, 'error', e => log.add('error', { msg: String((e && e.message) || 'script error').slice(0, 160) }));
   on(win, 'unhandledrejection', e => log.add('error', { msg: 'unhandled rejection: ' + String((e && e.reason && e.reason.message) || (e && e.reason) || '').slice(0, 140) }));
 
@@ -224,7 +310,7 @@ function start(win, doc, now, st, getLastRender) {
     (vv ? ` · visual ${Math.round(vv.width)}x${Math.round(vv.height)} top=${Math.round(vv.offsetTop)} scale=${(+vv.scale).toFixed(2)}` : '');
   on(win, 'resize', () => log.add('viewport', { what: vvText('resize') }));
   on(win, 'orientationchange', () => log.add('viewport', { what: vvText('orientationchange') }));
-  if (vv) { on(vv, 'resize', () => log.add('viewport', { what: vvText('visualViewport resize') })); on(vv, 'scroll', () => log.add('viewport', { what: vvText('visualViewport scroll') })); }
+  if (vv) on(vv, 'resize', () => log.add('viewport', { what: vvText('visualViewport resize') }));
 
   // ---- stalls
   let tickAt = now();
@@ -296,8 +382,9 @@ function start(win, doc, now, st, getLastRender) {
     refreshing = null;
     if (!active) return;
     const j = log.jumps();
-    pill.textContent = `🐞 ${j} unprompted · ${log.entries.length} lines`;
-    pill.style.borderColor = j ? '#fbbf24' : '#2a3a66';
+    const k = log.jerks();
+    pill.textContent = `🐞 ${j} unprompted · ${k} jerks · ${log.entries.length} lines`;
+    pill.style.borderColor = j || k ? '#fbbf24' : '#2a3a66';
     if (!open) return;
     const text = log.entries.slice(-SHOW_LINES).map(format).join('\n');
     if (text === shown) return;
@@ -307,8 +394,8 @@ function start(win, doc, now, st, getLastRender) {
     for (const e of log.entries.slice(-SHOW_LINES)) {
       const d = doc.createElement('div');
       d.textContent = format(e);
-      if (e.kind === 'scroll' && e.unprompted) d.style.color = '#fbbf24';
-      else if (e.kind === 'error' || e.kind === 'stall') d.style.color = '#fb7185';
+      if ((e.kind === 'scroll' && e.unprompted) || e.kind === 'jerk') d.style.color = '#fbbf24';
+      else if (e.kind === 'error' || e.kind === 'stall' || e.kind === 'jank') d.style.color = '#fb7185';
       lines.appendChild(d);
     }
     if (atEnd) lines.scrollTop = lines.scrollHeight;
@@ -319,6 +406,7 @@ function start(win, doc, now, st, getLastRender) {
   paint();
 
   function stop() {
+    endRun();
     active = false;
     save();
     if (ro) { try { ro.disconnect(); } catch (e) { /* gone */ } }
