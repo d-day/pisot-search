@@ -150,17 +150,22 @@ These bound the series however you configure the nodes.
 
 - Test mode only. Nothing in this series counts toward the proof,
   and no proof job settings change.
-- Budget caps are per service, not per node and not fleet-wide:
-  Oracle trial (one pot, expires soonest, spend it first),
-  Google, then AWS.
-  State the series cost cap in the proposal Drew approves.
+- Getting the correct answer outranks spending order.
+  Do not prefer a node because its credit expires sooner,
+  and do not shrink the series to fit a cap.
+  Budget caps are per service, not per node and not fleet-wide,
+  but Drew will raise them if the series needs it.
+  State the series cost in the proposal Drew approves,
+  and say plainly if a cap has to move.
   All seven nodes up is about $2.31/hour at current rates;
   an 8-hour night with everything up is roughly $18 to $22 modelled,
   and modelled cost has run about 1.5x under billed on AWS.
   Say which is which.
 - Oracle is 3 small nodes (24 vCPU total) or 1 big node (24 vCPU),
   never both, and switching means deleting one group.
-  Do not switch shape mid-series without Drew.
+  No shape switch mid-series, full stop.
+  Pick the shape before the series starts and hold it,
+  so arms stay comparable.
   The 96-core pay-as-you-go upgrade is blocked on payment setup;
   do not plan on it.
 - `oci-free-micro` is the orchestrator host, never compute.
