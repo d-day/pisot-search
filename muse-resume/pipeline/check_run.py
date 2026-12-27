@@ -23,6 +23,9 @@ run.json (the cells), ckpt/split_*.json (cells in progress), results.jsonl (fini
 cells) and shadow_ledger.jsonl (events). New: survivors.jsonl, one line per survivor
 with its answer and the seconds of each stage, and stages.json, the totals.
 PISOT_TEST_PROFILE=1 also profiles the walk stages (check_profile.py) into profile/.
+PISOT_TEST_WALK=fast runs the walk in verify_fast.py; each survivor's line then has "walk",
+that walk's counters. PISOT_TEST_WALK_TRACE=1 adds "walk_trace", one record per walk call
+(analysis/astra/walk_trace.py), with either walk, so two runs can be compared.
 Nothing here counts toward the proof. Exit codes are the worker's: 0 done, 75 stopped.
 """
 import argparse
@@ -132,7 +135,26 @@ def bb_engine_from(env):
     return eng, int(th)
 
 
-def solver_kwargs(case, max_nodes, late_cap, walk_caps, first_hit=False, bb=('python', 1)):
+def walk_engine_from(env):
+    """PISOT_TEST_WALK (a test run's --set): which implementation of Astra's walk runs,
+    python (verify.check, the default) or fast (verify_fast.check, the same answers with
+    integers instead of Fractions). For comparing the two in a test run only."""
+    v = env.get('PISOT_TEST_WALK', '').strip() or 'python'
+    if v not in ('python', 'fast'):
+        raise SystemExit(f'ERROR: PISOT_TEST_WALK must be python or fast, not {v!r}')
+    return v
+
+
+def walk_trace_from(env):
+    """PISOT_TEST_WALK_TRACE=1 (a test run's --set): record each walk call of a survivor in its
+    line (walk_trace), with either walk engine, to compare two runs. Default off."""
+    v = env.get('PISOT_TEST_WALK_TRACE', '').strip()
+    if v not in ('', '0', '1'):
+        raise SystemExit(f'ERROR: PISOT_TEST_WALK_TRACE must be 0 or 1, not {v!r}')
+    return v == '1'
+
+
+def solver_kwargs(case, max_nodes, late_cap, walk_caps, first_hit=False, bb=('python', 1), walk='python'):
     """certify_Q_simplex's settings for one survivor. walk_caps[case] is the short
     walk's cap; 0 skips the walk, so LLL comes first."""
     cap = walk_caps[case]
@@ -141,6 +163,8 @@ def solver_kwargs(case, max_nodes, late_cap, walk_caps, first_hit=False, bb=('py
         kw['first_hit'] = True
     if bb != ('python', 1):
         kw['bb_engine'], kw['bb_threads'] = bb
+    if walk != 'python':
+        kw['walk_engine'] = walk
     if cap == 0:
         kw.update(use_astra=False, astra_cap=None)
     return kw
@@ -170,22 +194,44 @@ def budget_from(env, name, default):
     return int(v)
 
 
-def _check(index, it, max_nodes, late_cap, walk_caps, first_hit=False, bb=('python', 1)):
+def _walk_stats(walk):
+    """verify_fast's counters (calls, fallbacks, prefixes, sec) when the fast walk is on, else None."""
+    if walk == 'python':
+        return None
+    import verify_fast      # pisot_solver put analysis/astra on the path
+    return verify_fast.stats()
+
+
+def _check(index, it, max_nodes, late_cap, walk_caps, first_hit=False, bb=('python', 1), walk='python',
+           trace=False):
     _child.update(index=index, secs={})
     _child['rec'] = check_profile.Recorder() if _child.get('profile') else None
     t0 = time.time()
     if not _child['staged']:
         _child['queue'].put((index, 'check'))
     fn = _child['solver'].certify_Q_simplex
-    kw = solver_kwargs(it['case'], max_nodes, late_cap, walk_caps, first_hit, bb)
+    kw = solver_kwargs(it['case'], max_nodes, late_cap, walk_caps, first_hit, bb, walk)
     known = inspect.signature(fn).parameters
+    calls = None
+    if trace:                               # this survivor's own list: nothing shared, nothing to mix up
+        calls = kw['walk_trace'] = []
     try:
+        if 'walk_engine' in kw and 'walk_engine' not in known:
+            raise RuntimeError('PISOT_TEST_WALK is set but this verifier has no walk_engine')
+        if 'walk_trace' in kw and 'walk_trace' not in known:
+            raise RuntimeError('PISOT_TEST_WALK_TRACE is set but this verifier has no walk_trace')
+        before = _walk_stats(walk)
         r = fn(it['case'], it['delta'], it['Q'], **{k: v for k, v in kw.items() if k in known})
         out = {'status': r['status'], 'method': r.get('method'), 'bb_nodes': r.get('bb_nodes'),
                'leaves': r.get('leaves_checked'), 'search_complete': r.get('search_complete'),
                'prefixes': r.get('astra_prefixes'), 'pisot_solutions': r.get('pisot_solutions') or []}
+        if before is not None:              # which walk ran, and what it did for this survivor
+            after = _walk_stats(walk)
+            out['walk'] = {'engine': walk, **{k: round(after[k] - before[k], 3) for k in after}}
     except Exception as e:                  # stays undecided; the others go on
         out = {'status': 'ERROR', 'error': repr(e)[:300]}
+    if calls is not None:
+        out['walk_trace'] = calls
     out['sec'] = round(time.time() - t0, 3)
     out['stage_sec'] = {k: round(v, 3) for k, v in _child['secs'].items()} or {'check': out['sec']}
     if _child['rec']:
@@ -363,6 +409,8 @@ def main(argv=None):
     walk_caps = walk_caps_from(os.environ, a.walk_cap_a, a.walk_cap_b)
     first_hit = first_hit_from(os.environ)
     bb = bb_engine_from(os.environ)
+    walk = walk_engine_from(os.environ)
+    trace = walk_trace_from(os.environ)
     profile = profile_from(os.environ)
     if a.max_nodes is None:
         a.max_nodes = budget_from(os.environ, 'MAX_NODES', recertify.DEFAULT_BUDGETS[-1])
@@ -386,12 +434,12 @@ def main(argv=None):
     worker.write_run_file(run_file, {
         'v': 1, 'run_id': a.test_run, 'work': 'survivors', **details,
         't_min': min(i['t'] for i in items), 't_max': max(i['t'] for i in items),
-        'workers': a.workers, 'git_sha': git_sha, 'shared': False, 'max_nodes': a.max_nodes, 'first_hit': first_hit, 'bb': list(bb),
+        'workers': a.workers, 'git_sha': git_sha, 'shared': False, 'max_nodes': a.max_nodes, 'first_hit': first_hit, 'bb': list(bb), 'walk': walk, 'walk_trace': trace,
         'profile': profile, 'late_cap': a.late_cap, 'walk_caps': walk_caps, 'survivors': a.survivors, 'cells': [list(c) for c in run.cells]})
     shadow.emit('run_start', cpu_model=worker._cpu_model(), vcpus=os.cpu_count(), git_sha=git_sha,
                 workers=a.workers, work='survivors', survivors=len(items), cells=len(run.cells))
     print(f'checker run {a.test_run}: {len(items)} survivors in {len(run.cells)} cells, '
-          f'{len(run.answer)} already done, {a.workers} workers, short walk caps {walk_caps}', flush=True)
+          f'{len(run.answer)} already done, {a.workers} workers, short walk caps {walk_caps}, walk {walk}, walk trace {trace}', flush=True)
     for cell in run.cells:
         run.close_if_done(cell)
 
@@ -409,7 +457,7 @@ def main(argv=None):
         while todo and len(live) < a.workers and not stopping:
             i = todo.popleft()
             run.open_cell(cell_of(items[i]))
-            live[ex.submit(_check, i, items[i], a.max_nodes, a.late_cap, walk_caps, first_hit, bb)] = i
+            live[ex.submit(_check, i, items[i], a.max_nodes, a.late_cap, walk_caps, first_hit, bb, walk, trace)] = i
         done, _ = concurrent.futures.wait(live, timeout=0.5,
                                           return_when=concurrent.futures.FIRST_COMPLETED)
         while not queue.empty():

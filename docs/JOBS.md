@@ -184,6 +184,8 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_PIECE_QUEUE_FANOUT` | searches | after a piece stops early, halve its range children this many times in all, 0 to 16; `0`: off (default) |
 | `PISOT_TEST_BB` | `--survivors` | `python` or `c` |
 | `PISOT_TEST_BB_THREADS` | `--survivors` | threads per survivor |
+| `PISOT_TEST_WALK` | `--survivors` | `python` or `fast` |
+| `PISOT_TEST_WALK_TRACE` | `--survivors` | `0` or `1` |
 | `PISOT_TEST_FIRST_HIT` | `--survivors` | `0` or `1` |
 | `PISOT_TEST_PROFILE` | `--survivors` | `0` or `1` |
 | `PISOT_TEST_MAX_NODES` | `--survivors` | the LLL budget |
