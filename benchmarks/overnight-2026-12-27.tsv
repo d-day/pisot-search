@@ -48,3 +48,17 @@ n6-03	aws-west2	piece queue, one table, cap 25	fan-out 2, stop signal 3 s, worke
 n6-04	aws-west2	piece queue, one table, cap 25	fan-out 4, stop signal 10 s, workers 32	setting z	255	3781.0	739.5	9.0	0		
 n6-05	aws-west2	piece queue, two tables, cap 25	fan-out 2, stop signal 3 s, workers 32	setting a	264	4176.0	927.5	3.4	0	2028.0	2148.0
 n6-06	aws-west2	piece queue, two tables, cap 25	fan-out 8, stop signal 3 s, workers 32	setting b	293	4484.0	859.0	4.5	0	2296.0	2188.0
+n7-01	aws-east1	piece queue, one table, cap 25	fan-out 8, stop signal 3 s, workers 32	setting b, one node aws-east1	239	4388.0	729.0	201.0	0		
+n7-02	aws-east1	piece queue, one table, cap 100	fan-out 4, stop signal 10 s, workers 32	setting z, one node aws-east1	124	4737.0	658.0	16.5	0		
+n7-03	aws-east1	piece queue, one table, cap 100	fan-out 4, stop signal 10 s, workers 32	setting z, one node aws-east1	124	4807.0	644.0	15.0	0		
+n7-04	aws-east1	piece queue, one table, cap 100	fan-out 8, stop signal 3 s, workers 32	setting b, one node aws-east1	135	6751.0	859.5	31.8	0		
+n7-05	aws-east1	piece queue, two tables, cap 100	fan-out 4, stop signal 10 s, workers 32	setting z, one node aws-east1	129	4192.0	645.5	0.0	0	2017.0	2175.0
+n7-06	aws-east1	piece queue, two tables, cap 100	fan-out 4, stop signal 10 s, workers 32	setting z, one node aws-east1	124	4386.0	620.5	0.0	0	2224.0	2162.0
+n7-07	aws-east1	piece queue, two tables, cap 100	fan-out 8, stop signal 3 s, workers 32	setting b, one node aws-east1	125	6121.0	903.0	0.0	0	3182.0	2939.0
+n7-08	aws-east1	piece queue, one table, cap 100	fan-out 8, stop signal 3 s, workers 32	setting b, one node aws-east1	131	5665.0	717.0	24.1	0		
+n7-09	aws-east1	piece queue, two tables, cap 100	fan-out 8, stop signal 3 s, workers 32	setting b, one node aws-east1	127	5961.0	773.0	0.0	0	2925.0	3036.0
+n7-10	oci-e3-ad2,oci-e5-ad1,oci-s3-ad1	piece queue, one table, cap 25	no fan-out	three Oracle nodes, cell B12.1.4	671	6335.0	5302.0	864.6	0		
+n7-11	oci-e3-ad2,oci-e5-ad1,oci-s3-ad1	piece queue, one table, cap 25	fan-out 4, stop signal 10 s	three Oracle nodes, cell B12.1.4	506	6248.0	4418.0	900.7	0		
+n7-12	oci-e3-ad2,oci-e5-ad1,oci-s3-ad1	piece queue, one table, cap 25	fan-out 4, stop signal 10 s	three Oracle nodes, cell B12.1.4	505	6070.0	4165.5	872.8	0		
+n7-13	oci-e3-ad2,oci-e5-ad1,oci-s3-ad1	piece queue, one table, cap 100	fan-out 4, stop signal 10 s	three Oracle nodes, cell B12.1.4	408	7006.0	3127.5	42.5	0		
+n7-14	oci-e3-ad2,oci-e5-ad1,oci-s3-ad1	piece queue, one table, cap 100	fan-out 4, stop signal 10 s	three Oracle nodes, cell B12.1.4	455	7317.0	3881.5	67.4	0		
