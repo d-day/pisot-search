@@ -1651,7 +1651,10 @@ def main():
                     and time.time() - share_at >= min(1.0, share_sec):
                 idle_now = max(0, workers - len(in_flight))
                 open_queued = sum(
-                    max(0, len(states[k]['queue']) - len(in_flight_specs[k]))
+                    max(0, len(states[k]['queue']) - sum(
+                        1 for s in in_flight_specs[k] if not s.startswith('__chk__')))
+                    + max(0, len(states[k].get('pending_checks') or ()) - sum(
+                        1 for s in in_flight_specs[k] if s.startswith('__chk__')))
                     for k in active if k in states)
                 want = share_request_count(workers, len(in_flight), open_queued, low_water)
                 if want > 0:
@@ -1781,9 +1784,16 @@ def main():
                     chunks_before = len(st.get('pending_checks') or ())
                     c_apply = time.perf_counter()
                     status, st = apply_enum_outcome(st, res, trace_k=trace_k,
-                                                    chunk_lines=chunk_lines)
+                                                    chunk_lines=chunk_lines,
+                                                    fanout=fanout_n)
                     ckpt_sec = time.perf_counter() - c_apply
                     states[key] = st
+                    if res.get('fanout_splits'):
+                        plain_fanout_splits += res['fanout_splits']
+                        plain_fanout_partials += 1
+                        shadow.emit('plain_fanout', **_task_fields(key),
+                                    splits=res['fanout_splits'],
+                                    total=plain_fanout_splits)
                     new_chunks_n = len(st.get('pending_checks') or ()) - chunks_before
                     if new_chunks_n > 0:
                         shadow.emit('check_chunks_queued', **_task_fields(key),

@@ -1988,7 +1988,10 @@ class OneWay(unittest.TestCase):
                 ('PISOT_TEST_DECOUPLE_CHECK', ('0', '1'), ('2', '-1', 'yes', '')),
                 ('PISOT_TEST_CHECK_CHUNK_LINES', ('1', '256', '100000'), ('0', '100001', '-1', 'abc')),
                 ('PISOT_TEST_SPLIT_BIAS_PCT', ('10', '25', '50', '90'), ('9', '91', '0', '-1', 'abc')),
-                ('PISOT_TEST_INIT_E2_GEO', ('0', '1'), ('2', '-1', 'yes', ''))):
+                ('PISOT_TEST_INIT_E2_GEO', ('0', '1'), ('2', '-1', 'yes', '')),
+                ('PISOT_TEST_CLAIM_ORDER', ('list', 'longest', 'balanced', 'random'), ('bogus', 'LIST', '')),
+                ('PISOT_TEST_SPLIT_DEPTH', ('0', '6', '99'), ('100', '-1', 'abc', '')),
+                ('PISOT_TEST_LAZY_CLAIM', ('0', '1'), ('2', '-1', 'yes', ''))):
             for v in good:
                 with self.subTest(name=name, good=v):
                     j = J.check(job(settings={name: v}))

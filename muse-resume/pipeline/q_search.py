@@ -1312,7 +1312,7 @@ def run_check_chunk_isolated(case, t, delta, L, tag, start, end, trace_k=2):
     }
 
 
-def apply_enum_outcome(state, outcome, trace_k=2, chunk_lines=256):
+def apply_enum_outcome(state, outcome, trace_k=2, chunk_lines=256, fanout=0):
     """Merge a completed run_enum_only outcome into `state` and checkpoint atomically.
 
     Publishes _continue_specs children immediately on 'resumed' (Cause 2 fix) and
@@ -1350,8 +1350,12 @@ def apply_enum_outcome(state, outcome, trace_k=2, chunk_lines=256):
             new_chunks.append({'tag': tag, 'start': i, 'end': min(i + chunk_lines, q_count)})
         state.setdefault('pending_checks', []).extend(new_chunks)
     if outcome['status'] == 'resumed':
-        state['queue'][0:0] = _continue_specs(spec, outcome['resume_cursor'],
-                                              t, L, ceil)
+        kids = _continue_specs(spec, outcome['resume_cursor'], t, L, ceil)
+        if fanout:
+            kids, made = fan_out_children(kids, t, L, ceil, fanout)
+            if made:
+                outcome['fanout_splits'] = made
+        state['queue'][0:0] = kids
         _save_split(state)
         if not new_chunks:
             clear_saved_check(case, t, delta, L, spec)

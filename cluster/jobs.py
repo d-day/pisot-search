@@ -85,6 +85,10 @@ SETTINGS = {
     'PISOT_TEST_INIT_E2_GEO': ('[01]', 'search'),
     # Umbrella flag: enables the binary / non-sweep Flowline defaults (cluster/node/run.sh); 0 is off.
     'PISOT_TEST_FLOWLINE_ENABLED': ('[01]', 'search'),
+    # Scheduling and splitting test settings (worker.py / q_search.py / claim_order.py).
+    'PISOT_TEST_CLAIM_ORDER': ('list|longest|balanced|random', 'search'),
+    'PISOT_TEST_SPLIT_DEPTH': ('[0-9]{1,2}', 'search'),
+    'PISOT_TEST_LAZY_CLAIM': ('[01]', 'search'),
     # The piece mirror (muse-resume/pipeline/piece_mirror.py). The worker refuses the mirror outside a
     # shared test run and checks the ranges (drain 1..7200, writers 1..16) before anything starts.
     'PISOT_TEST_PIECE_MIRROR': ('dynamo|0', 'search'),
