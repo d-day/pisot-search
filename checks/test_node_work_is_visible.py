@@ -2,16 +2,19 @@
 
 Drew follows all work on the dashboard (AGENTS.md, DASHBOARD-TESTS; docs/TEST_RUNS.md, "Rules for
 agents"). A program that runs on a node with no box and no description cannot be followed, stopped
-or compared. This file turns that rule into tests, in four classes.
+or compared. This file turns that rule into tests, in five classes.
 
   NodeRefusesUndescribedJobs       a job with no description is not run, whatever kind of work it is
   RunnersRefuseUndescribedRuns     the runners ask again, so a run started another way is refused too
   NoUnlistedWayToRunOnANode        every script that can run a command on a node is on a list
+  NoOpenDoorsAreLeft               the list of open doors is empty and stays empty
+  OnlyTheOpsFolderLoadsTheLibrary  nothing outside cluster/ops/ loads lib.sh (which defines node_ssh), bar two
   Wiring                           the pieces the first three lean on are still connected
 
 What this cannot do: a person with an SSH key can always type a command on a node, and a person who
 can write a node's own settings can copy the shape of its power-on self-test. The tests close the
-doors that this repository builds, and the third class keeps a list of the ones still open. The
+doors that this repository builds, and the third and fourth classes keep a list of the ones still open
+(none now) and of the places that load the library that holds the last one (node_ssh). The
 dashboard's "unmanaged activity" mark (muse-resume/pipeline/unmanaged_activity.py) is the backstop
 for a command typed by hand: it shows the node is busy, but it cannot say with what.
 
@@ -197,6 +200,56 @@ class RunnersRefuseUndescribedRuns(unittest.TestCase):
                                        '(run_about.refusal, as check_run.py does)')
 
 
+class NoOpenDoorsAreLeft(unittest.TestCase):
+    def test_the_list_of_open_doors_is_empty(self):
+        self.assertEqual(OUTSIDE_THE_HARNESS, {}, (
+            'OUTSIDE_THE_HARNESS stays empty. A script that runs a command on a node is a job '
+            '(job.py start ... --program or --watch-unit, docs/JOBS.md); one that only starts, stops or '
+            'copies joins HARNESS with its reason, in a pull request that Drew reads.'))
+
+
+class OnlyTheOpsFolderLoadsTheLibrary(unittest.TestCase):
+    """cluster/ops/lib.sh defines node_ssh. Two lines in a shell (load the library, call node_ssh) do
+    what a deleted door script did, so the files that load it are kept to cluster/ops/ and a short list."""
+
+    def loaders(self):
+        found = set()
+        for rel in scripts(tests=True):
+            if rel == THIS_FILE or rel.startswith('cluster/ops/'):
+                continue
+            if any(LOADS_LIB.search(text) for _, text in code_lines(rel)):
+                found.add(rel)
+        return found
+
+    def test_nothing_outside_the_ops_folder_loads_the_library_but_the_listed_files(self):
+        new = sorted(self.loaders() - set(LIBRARY_USERS))
+        self.assertEqual(new, [], (
+            'These files load cluster/ops/lib.sh from outside cluster/ops/: ' + ', '.join(new) + '.\n'
+            'It defines node_ssh, which sends any text to a node. Put the step in a script under cluster/ops/ '
+            'or run it as a job (docs/JOBS.md). A file that passes only text it writes itself may join '
+            'LIBRARY_USERS, with its reason, in a pull request that Drew reads.'))
+
+    def test_a_file_that_stopped_loading_the_library_leaves_the_list(self):
+        stale = sorted(set(LIBRARY_USERS) - self.loaders())
+        self.assertEqual(stale, [], 'no longer loads lib.sh, or gone: take it off LIBRARY_USERS: ' + ', '.join(stale))
+
+    def test_every_entry_says_why(self):
+        for rel, why in LIBRARY_USERS.items():
+            self.assertGreater(len(why.split()), 4, rel)
+
+    def test_the_scan_sees_the_forms_it_claims_to(self):
+        for text in ('. ./lib.sh', 'source cluster/ops/lib.sh', 'cd x && . ./lib.sh && load_cluster a',
+                     "cmd = ['bash', '-c', f'. \"$1/lib.sh\"; load_cluster \"$2\"']", 'x; source "$OPS/lib.sh"',
+                     '(. lib.sh; node_state)', '. "$here/lib.sh"'):
+            with self.subTest(text):
+                self.assertTrue(LOADS_LIB.search(text), text)
+        for text in ('shutil.copy(os.path.join(REPO, "cluster", "ops", "lib.sh"), d)', 'see cluster/ops/lib.sh for node_state',
+                     'hashlib.sha256(x).hexdigest()', 'import lib', 'echo "run . ./other.sh"', 'cluster/ops/lib.sh',
+                     'x = "cluster/ops/lib.sh"'):
+            with self.subTest(text):
+                self.assertIsNone(LOADS_LIB.search(text), text)
+
+
 class Wiring(unittest.TestCase):
     """Pieces the classes above lean on, which a quiet edit could disconnect."""
 
@@ -255,21 +308,26 @@ HARNESS = {
     'cluster/ops/teardown.sh': 'drains a node, copies its data off, then deletes it',
     'cluster/ops/test.sh': 'test runs: needs --what, --learn and --series before it writes anything',
     'cluster/ops/update.sh': 'drains a node and restarts it on newer code',
+    'cluster/ops/snapshot_mount_setup.sh': 'installs, checks or removes one root-owned mount helper and its sudoers rule on a running node; runs no search and no job',
     'cluster/ops/readiness.py': 'drives test.sh; reads progress and simulates a crash for a readiness run',
 }
 
 # The doors the audit of 2026-12-26 found open: scripts that run a command, or a whole script, on a
-# node over plain SSH, outside the queue, the worker and the dashboard. Their README says so
-# ("Not dashboard-visible", analysis/root_coordinate_cuts/ops/README.md). This list may only
-# shrink. Moving one of them onto `job.py start --program` or `--watch-unit` (docs/JOBS.md) is how
-# an entry leaves it; the test fails when an entry is stale, so it cannot be forgotten.
-OUTSIDE_THE_HARNESS = {
-    'analysis/root_coordinate_cuts/ops/node_do.sh': 'up and cmd run any script on a node in ~/t14run',
-    'analysis/root_coordinate_cuts/ops/q.sh': 'runs any local script on a node ("bash -s")',
-    'analysis/root_coordinate_cuts/ops/put.sh': 'copies code to a node and unpacks it (no compute)',
-    'analysis/root_coordinate_cuts/ops/getfile.sh': 'copies one file back from a node (no compute)',
-    'analysis/root_coordinate_cuts/ops/finish_node.sh': 'through q.sh: packs the results on a node and clears its stay-up mark',
+# node over plain SSH, outside the queue, the worker and the dashboard. They were all removed or
+# moved onto `job.py start --program` (docs/JOBS.md), and NoOpenDoorsAreLeft keeps this empty: a new
+# script that runs a command on a node is a job, or joins HARNESS with its reason.
+OUTSIDE_THE_HARNESS = {}
+
+# The only places outside cluster/ops/ that load cluster/ops/lib.sh, the library that defines
+# `node_ssh` (it sends any text to a node). Each one passes only text that it writes itself, so none
+# is a way for a person to run their own command. This list may only shrink.
+LIBRARY_USERS = {
+    'cluster/orchestrator/watchdog.py': 'the orchestrator reads a cluster\'s settings and node state and starts a node, with three fixed snippets',
+    'checks/check_fleet.py': 'check_fleet --refresh reads a node\'s power state with one fixed snippet (node_state)',
 }
+# Loading the library in a shell: `. lib.sh`, `. ./lib.sh`, `. "$1/lib.sh"`, `source ops/lib.sh`,
+# alone on a line, after `;`, `&&`, `|`, `(`, or inside a quoted string handed to `bash -c`.
+LOADS_LIB = re.compile(r'(?:^|[\s;&|(\'"`])(?:\.|source)\s+["\']?[^\s"\';&|)]*\blib\.sh\b')
 
 THIS_FILE = os.path.relpath(os.path.abspath(__file__), REPO).replace(os.sep, '/')
 
@@ -298,9 +356,9 @@ def remote_lines(rel):
     return out
 
 
-def scripts():
-    """Every script in the repository that could run on a laptop or PC, except tests. The files git
-    knows (tracked, or new and not ignored); the folder walk when git is not there."""
+def scripts(tests=False):
+    """Every script in the repository that could run on a laptop or PC, except tests unless asked.
+    The files git knows (tracked, or new and not ignored); the folder walk when git is not there."""
     try:
         out = subprocess.run(['git', 'ls-files', '--cached', '--others', '--exclude-standard'], cwd=REPO,
                              capture_output=True, text=True, check=True, timeout=60).stdout
@@ -312,7 +370,7 @@ def scripts():
             names += [os.path.relpath(os.path.join(top, f), REPO).replace(os.sep, '/') for f in files]
     for rel in names:
         base = os.path.basename(rel)
-        if (base.endswith(SCRIPT_END) or base == 'Makefile') and not base.startswith('test_') \
+        if (base.endswith(SCRIPT_END) or base == 'Makefile') and (tests or not base.startswith('test_')) \
                 and not SKIP_DIRS & set(rel.split('/')) and os.path.isfile(os.path.join(REPO, rel)):
             yield rel
 

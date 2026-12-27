@@ -68,7 +68,9 @@ The proposal has four parts:
 
 1. **Where it will run.** Add `--pick-only` to the job's own command (`job.py start ... --pick-only`).\
    It writes and starts nothing, and prints each node's verdict and one `placement:` line.\
-   Quote that line with the node's state, cores and cost per hour. Read it now; do not list from memory.
+   Quote that line with the node's state, cores and cost per hour. Read it now; do not list from memory.\
+   Read node state with `python3 cluster/ops/job.py status` (the orchestrator's feed) and quote its source and age, for example "orchestrator feed, checked 87 s ago".\
+   Never take node state from memory, from `docs/FLEET.md`, or from `job.py fleet` in an old ops clone: `status` prints its source and age, and an old checkout may not have it.
 2. **Time estimates.** The expected wall time and what the estimate is based on (a measured run, the benchmark history, or a guess, said as such).
 3. **Cost and what it shows.** The cost in dollars, which includes powering a machine on if the pick needs it, and what the result can and cannot show.
 4. **A recommendation.** Say whether to go and why, from the three parts above. Offer another way to do the test only if it shows something different, not merely because it runs elsewhere.
@@ -467,6 +469,9 @@ PISOT_T_MAX=0
   The leaf checks stay in Python.
 * `PISOT_TEST_FIRST_HIT=1` stops LLL at a survivor's first Pisot solution, for hunting runs.\
   The answer is still FOUND or not; the list of solutions may be incomplete.
+* `PISOT_TEST_PROFILE=1` profiles the short and long walk with `cProfile` and writes `profile/`
+  (`report.txt`, `total.pstats`, one `.pstats` per cell).\
+  The seconds are inflated, so read the shares; the run is slower and its timings do not count as a benchmark.
 * The box shows how many survivors each stage settled: short walk, LLL, long walk. "Over budget"
   counts those that used up the LLL budget.\
   A verifier without these stages shows one, "Check".

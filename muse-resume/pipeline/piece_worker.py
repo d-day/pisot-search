@@ -28,6 +28,7 @@ Aggressive splitting across cores AND across nodes:
     the A1 qcache for any node to filter B0 in parallel across its cores, and
     seals the cell done.
 """
+import collections
 import concurrent.futures
 import gzip
 import hashlib
@@ -54,6 +55,7 @@ SPILL_ENV = ENV + '_SPILL_BYTES'
 SHARE_ENV = ENV + '_SHARE_SEC'
 DEPTH_ENV = ENV + '_SPLIT_DEPTH'
 PROACTIVE_ENV = ENV + '_PROACTIVE_SPLIT'
+FANOUT_ENV = ENV + '_FANOUT'
 
 DEFAULT_LEASE_SEC = 300
 DEFAULT_SPILL_BYTES = 3_000
@@ -66,6 +68,7 @@ SOFT_ASSEMBLY_FAILS = 12       # failed assembly attempts that are not a check f
 REFRESH_EVERY_SEC = 10.0       # how often the list of finished cells is read
 IDLE_POLL_SEC = 4.0
 MAX_PROACTIVE_ROUNDS = 8       # splits a new cell gets before its search starts; more come while it runs
+MAX_FANOUT = 16                # most splits one stopped piece's children get (setting FANOUT)
 MAX_SHARE_ASK = 8              # pieces one node asks to have split in one go
 DEFAULT_UNITS_PER_S = 3.0      # read and write units a second until the fleet size is known
 PAUSE_EVERY_SEC = 0.5
@@ -107,6 +110,7 @@ def settings(env=None):
         'share_sec': _parse_float(env, SHARE_ENV, DEFAULT_SHARE_SEC, 0.0, 600.0),
         'split_depth': _parse_int(env, DEPTH_ENV, DEFAULT_SPLIT_DEPTH, 0, 99),
         'proactive_split': env.get(PROACTIVE_ENV, '1').strip() != '0',
+        'fanout': _parse_int(env, FANOUT_ENV, 0, 0, MAX_FANOUT),
     }
 
 
@@ -457,12 +461,33 @@ def run_piece_queue(
     fatal = []
 
     keeper = LeaseKeeper(pq, workers, every=1.0, log=log, mono=mono)
+    fan_stats = {'splits': 0, 'partials': 0}
 
     def _note(event, **fields):
         try:
             shadow.emit(event, **fields)
         except Exception:
             pass
+
+    # Timing counters (diagnostics only; nothing here changes what the worker does).  `dsec` holds
+    # the seconds the single dispatch thread spent in each call.  The names do not nest, except
+    # that the three assembly_* parts are included in `assemble`.  They are logged in the
+    # summary as `dispatch_<name>_sec` and `dispatch_<name>_n`.
+    dsec = collections.Counter()
+    dcnt = collections.Counter()
+
+    def _timed(name, fn, *args, **kwargs):
+        t_in = time.time()
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            dsec[name] += time.time() - t_in
+            dcnt[name] += 1
+
+    def _timer(name, fn):
+        def inner(*args, **kwargs):
+            return _timed(name, fn, *args, **kwargs)
+        return inner
 
     def _b0_waits_pq(k):
         if not (k[0] == 'B' and k[2] == 0):
@@ -547,6 +572,52 @@ def run_piece_queue(
                 lease, kind='split', identity=ident,
                 split_depth=split_depth, children=kids, nodes=0,
             )
+
+    def _fan_out(k, kids):
+        """FANOUT (off by default): right after a piece that stopped early has committed its
+        children, halve the LAST plain range child (the rest of the outermost level, E_1 above
+        the cursor) and then the halves, at most `fanout` times in all.  A one-node run showed
+        that child carries almost all the work and every long chain (the first three children
+        did 33 s in all, that child 2,813 s), and that without this it runs alone until it
+        times out.  Each halving is a `split` record made by `_split_spec`, exactly what a
+        timed-out piece or the proactive split commits, so the audit sees nothing new.  The
+        resume child and the nearer siblings are never split.  Returns the splits made."""
+        budget = cfg.get('fanout', 0)
+        if budget <= 0:
+            return 0
+        cell_str = label(k)
+        case, t, delta, L = k
+        ceil = q_search.ceiling(case, t, delta, L, trace_k=trace_k)
+        split_depth = q_search._split_depth(t) or 3
+        ident = _ensure_identity(k)
+        plain = [c for c in kids if not q_search._spec_resume(c)]
+        queue = plain[-1:]
+        made = 0
+        while queue and made < budget and stop_state.get('sig') is None:
+            spec = queue.pop(0)
+            halves = q_search._split_spec(q_search._spec_ranges(spec), t, L, ceil, depth=split_depth)
+            if not halves:
+                continue
+            lease, _why = pq.try_claim_piece(cell_str, ps.pid_of(spec), spec)
+            if lease is None:           # another node took it: it is being worked, leave it
+                continue
+            keeper.add(lease)
+            try:
+                pq.commit_piece(lease, kind='split', identity=ident, split_depth=split_depth,
+                                children=halves, nodes=0)
+            except (PieceRefused, ValueError) as exc:
+                log(f'piece queue: fan-out of {cell_str}/{lease.pid} refused ({exc}); stopping '
+                    'the fan-out here', flush=True)
+                _release_quietly(lease)
+                break
+            keeper.drop(lease)
+            made += 1
+            queue.extend(halves)
+        if made:
+            fan_stats['splits'] += made
+            fan_stats['partials'] += 1
+            _note('pieces_fanned', cell=cell_str, splits=made, total=fan_stats['splits'])
+        return made
 
     def _seed_next_cell(ex, target_open):
         """Seed the next unseeded cell (lowest t first).  For a B0 cell whose A1
@@ -726,8 +797,9 @@ def run_piece_queue(
                 continue
             if asm_next_at.get(cell_str, 0.0) > mono():
                 continue
+            t_a = time.time()
             try:
-                status, info = pq.try_assemble(cell_str)
+                status, info = _timed('assembly_try', pq.try_assemble, cell_str)
             except DynamoPermanent:
                 raise
             except S3Transient as exc:
@@ -748,8 +820,12 @@ def run_piece_queue(
                 asm_next_at[cell_str] = mono() + 5.0 * (0.75 + 0.5 * rng.random())
                 continue
             asm_lease, roots, outs, cov = info['lease'], info['roots'], info['outs'], info['cov']
+            try_sec = time.time() - t_a
+            t_b = time.time()
             try:
-                data = pq.assemble_data(cell_str, cov, outs, keep=_asm_keeper(asm_lease))
+                data = _timed('assembly_data', pq.assemble_data, cell_str, cov, outs,
+                              keep=_asm_keeper(asm_lease))
+                data_sec = time.time() - t_b
                 case, t, delta, L = k
                 q_lines = data['q_lines']
                 surv = data['survivors']
@@ -779,7 +855,15 @@ def run_piece_queue(
                         q_search._qcache_path(t, L, ceil, mode='A1B0', trace_k=trace_k),
                         qtext.decode('utf-8'),
                     )
-                _record_finished_cell(k, row, asm_lease, qcache_blob=qcache_gz, cov=cov)
+                t_c = time.time()
+                try:
+                    _record_finished_cell(k, row, asm_lease, qcache_blob=qcache_gz, cov=cov)
+                finally:
+                    dsec['assembly_finish'] += time.time() - t_c
+                    dcnt['assembly_finish'] += 1
+                _note('cell_assembled', cell=cell_str, leaves=data['leaves'],
+                      splits=data['splits'], try_sec=round(try_sec, 4),
+                      data_sec=round(data_sec, 4), finish_sec=round(time.time() - t_c, 4))
             except DynamoPermanent:
                 raise
             except ResultStoreError:
@@ -822,6 +906,16 @@ def run_piece_queue(
                     pass
 
     def _commit_now(entry):
+        t_in = time.time()
+        try:
+            return _commit_now_raw(entry)
+        finally:
+            d = time.time() - t_in
+            entry['commit_sec'] = entry.get('commit_sec', 0.0) + d
+            dsec['commit'] += d
+            dcnt['commit'] += 1
+
+    def _commit_now_raw(entry):
         """Commit one finished piece.  True when it is settled (committed, refused or given up),
         False when a transient error means try again later."""
         k, lease = entry['k'], entry['lease']
@@ -879,6 +973,31 @@ def run_piece_queue(
         end = mono() + seconds
         while mono() < end and stop_state.get('sig') is None:
             sleep(min(0.5, max(0.0, end - mono())))
+
+    def _attempt_timing(res, t_collect, entry, kwargs):
+        """Extra fields for a finished piece's note: where its time went, how long the result
+        waited for the dispatch thread, how long the commit took, and (for a piece that stopped
+        early) the children that now carry the rest of its range."""
+        out = {}
+        try:
+            phases = res.get('phases') or {}
+            t_end = phases.get('t_end')
+            out['phases'] = {name: round(v, 4) for name, v in phases.items()
+                             if name != 't_end' and isinstance(v, (int, float))}
+            if isinstance(t_end, (int, float)):
+                out['collect_wait_sec'] = round(max(0.0, t_collect - t_end), 4)
+            out['commit_sec'] = round(entry.get('commit_sec', 0.0), 4)
+            kids = kwargs.get('children') or ()
+            out['n_children'] = len(kids)
+            out['children'] = [ps.pid_of(c) for c in list(kids)[:12]]
+        except Exception:
+            pass
+        return out
+
+    _refresh_done_cells = _timer('refresh', _refresh_done_cells)
+    _seed_next_cell = _timer('seed', _seed_next_cell)
+    _try_assemble_cells = _timer('assemble', _try_assemble_cells)
+    _nap = _timer('nap', _nap)
 
     # ---- main loop --------------------------------------------------------
     filter_stop = multiprocessing.Event()
@@ -961,8 +1080,9 @@ def run_piece_queue(
                                 _seed_next_cell(ex, target_open)
                                 _refresh_done_cells(force=True)
                             active_cells = [label(k) for k in seeded if label(k) not in blocked]
-                            claimed, claim_stats = pq.claim_next(active_cells, max_claims=slots,
-                                                                 skip=quarantined, on_claim=keeper.add)
+                            claimed, claim_stats = _timed(
+                                'claim', pq.claim_next, active_cells, max_claims=slots,
+                                skip=quarantined, on_claim=keeper.add)
                             open_hint = claim_stats['open_left']
                             if claim_stats['ready_to_assemble']:
                                 _try_assemble_cells(claim_stats['ready_to_assemble'])
@@ -970,8 +1090,10 @@ def run_piece_queue(
                             while len(claimed) < slots and _seed_next_cell(ex, target_open):
                                 _refresh_done_cells(force=True)
                                 active_cells = [label(k) for k in seeded if label(k) not in blocked]
-                                more, claim_stats = pq.claim_next(active_cells, max_claims=slots - len(claimed),
-                                                                  skip=quarantined, on_claim=keeper.add)
+                                more, claim_stats = _timed(
+                                    'claim', pq.claim_next, active_cells,
+                                    max_claims=slots - len(claimed), skip=quarantined,
+                                    on_claim=keeper.add)
                                 claimed.extend(more)
                                 open_hint = claim_stats['open_left']
                                 if claim_stats['ready_to_assemble']:
@@ -1048,11 +1170,13 @@ def run_piece_queue(
                         time.time() - t0, len(done), 0, 0,
                         f'workers={workers} in_flight={[v[0] for v in in_flight.values()]}\n',
                     )
-                    done_futs, _ = concurrent.futures.wait(
+                    done_futs, _ = _timed(
+                        'wait', concurrent.futures.wait,
                         in_flight.keys(),
                         timeout=PAUSE_EVERY_SEC if stop_requested else 1.0,
                         return_when=concurrent.futures.FIRST_COMPLETED,
                     )
+                    t_collect = time.time()
                     for fut in done_futs:
                         k, lease, eff_timeout, sub_ts = in_flight.pop(fut)
                         case, t, delta, L = k
@@ -1127,11 +1251,15 @@ def run_piece_queue(
                                  'cleanup': (case, t, delta, L, lease.spec)}
                         if not _commit_now(entry):
                             to_commit.append(entry)
+                        elif kwargs['kind'] == 'partial':
+                            _fan_out(k, kwargs['children'])
                         subtasks_run += 1
                         _note('subtask_attempt', case=case, t=t, delta=delta, L=L,
                               kind='piece', spec_hash=lease.pid, status=st_kind,
+                              **q_search.spec_prefix_fields(lease.spec),
                               Q_count=q_count, survivors=len(surv), nodes=nodes,
-                              attempt_wall_sec=round(time.time() - sub_ts, 4))
+                              attempt_wall_sec=round(time.time() - sub_ts, 4),
+                              **_attempt_timing(res, t_collect, entry, kwargs))
                 except DynamoPermanent:
                     raise
                 except (S3Transient, wl.ClockSkew) as exc:
@@ -1177,10 +1305,15 @@ def run_piece_queue(
     counters = dict(pq.counters)
     counters.update(keeper_renewed=keeper.renewed, keeper_failed=keeper.failed,
                     quarantined=len(quarantined), blocked_cells=len(blocked))
+    if cfg.get('fanout', 0):
+        counters.update(fanout_splits=fan_stats['splits'], fanout_partials=fan_stats['partials'])
     if pq.budget is not None:
         counters.update(units_read=round(pq.budget.used['r'], 1),
                         units_written=round(pq.budget.used['w'], 1),
                         paced_sec=round(pq.budget.waited_s, 1))
+    for name in sorted(dsec):
+        counters[f'dispatch_{name}_sec'] = round(dsec[name], 1)
+        counters[f'dispatch_{name}_n'] = dcnt[name]
     log(f'piece queue summary: {json.dumps(counters, sort_keys=True)}', flush=True)
     return {
         'exit_code': 1 if error else (75 if stop_requested else 0),
