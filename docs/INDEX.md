@@ -113,4 +113,4 @@ Absence from this page does not mean a document is archived; only the archive li
 
 Archived documents are historical record, not current truth.
 They stay at their old paths with an archive banner.
-The full list, with reasons, is in `docs/archive/README.md`.
+The full list, with reasons, is in `docs/ARCHIVED_DOCS.md`.

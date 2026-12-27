@@ -601,6 +601,7 @@ cd muse-resume/pipeline && python3 bench_trace1.py
 ## Documentation
 
 This is where to read more.
+The map of all document groups, and which are archived, is [`docs/INDEX.md`](docs/INDEX.md).
 
 ### Research
 
