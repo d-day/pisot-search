@@ -98,11 +98,11 @@ This section reads each setting from the code, because several names promise mor
 
 | Setting | Default | Tested |
 |---|---|---|
-| `--sub-timeout` | 120 s | no |
+| `--sub-timeout` | 120 s | 30 s, once |
 | `PISOT_TEST_WINDOW` | 5 | 5 against 1, once |
-| `PISOT_TEST_SHARE_LONG_SEC` | off | wrong cell |
+| `PISOT_TEST_SHARE_LONG_SEC` | off | 10 s, once |
 | `PISOT_TEST_PIECE_QUEUE_SHARE_SEC` | 10 s | 2 against 10, once |
-| `PISOT_TEST_PIECE_QUEUE_FANOUT` | off | 4 against off |
+| `PISOT_TEST_PIECE_QUEUE_FANOUT` | off | 4, one cell |
 | `PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT` | on | no |
 | `PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH` | 99 | no |
 | `PISOT_SPLIT_DEPTH` | 6 | no |
@@ -118,6 +118,7 @@ This section reads each setting from the code, because several names promise mor
 - **`PISOT_TEST_SHARE_LONG_SEC`.** With idle cores and nothing to pick, the longest-running `enum_q` older than this is asked to stop at its cursor.\
   It cannot touch a piece that is in its check, and the leftover still waits for that check (cause 2).\
   `sharelong-*` ran it on `B12.1.3` and `A12.1.3`, where the tail is the check, so "no gain" says nothing about search-bound cells.
+- **Share-long, profile result.** On a search-bound cell it took 348 s down to 193 s (step 2 below).
 - **`PISOT_TEST_PIECE_QUEUE_SHARE_SEC`.** The same stop signal, also answering other nodes' idle cores, at most 8 pieces at a time.
 - **`PISOT_TEST_PIECE_QUEUE_FANOUT`.** After a stopped piece commits, its last child is halved up to this many times.\
   Each halving is a claim and a commit on the dispatch thread, so it adds to cause 4.
@@ -187,30 +188,60 @@ Each needs output identical to today's on whole cells before any other use.
 
 The faster walk shrinks the check but leaves the chains: a walk 3 times faster turns the 337 s piece of `B12.1.3` into about 110 s, and dividing the check turns it into about 20 s.
 
-## Step 2 and step 3, as I now see them
+## Step 2: what the profile runs showed
 
-The ledgers already answer most of step 2, so the profile can be short and test predictions instead.
+I ran the profile on two nodes (`aws-west2`, `gcs-cent1`, 32 cores each), one run per setting per node.\
+All answers match the committed ledger.\
+These are test runs and count for nothing toward the proof. They are recorded in `benchmarks/history.jsonl` (#531).
 
-- **Where the 428 s goes.** Answered above: 16% computing, the rest waiting for the dispatch thread, then 49 s of assembly.\
-  The Oracle nodes also joined 117 s late.
-- **Whether the tail is still the walk.** No: with fan-out the last 60 s were dispatch and assembly.
-- **Whether pacing binds.** Yes, on the dispatch thread, at three nodes.
-- **Profile proposal.** Five short runs on one 32-core node with settings that exist today: `A12.0.5` with the timer and share-long varied, and a same-code whole-cell `B12.1.4`.\
-  They test cause 1 directly and give the missing baseline.
-- **Sweep.** I advise against sweeping every setting tonight.\
-  Most arms would measure the same chains, on cells where the setting cannot show.\
-  A smaller series on the cause 1 group, with repeats and two cell shapes, would give real verdicts.
+| Run | Setting | Wall |
+|---|---|---|
+| 1 `A12.0.5` | today | 348 s, 308 s |
+| 2 `A12.0.5` | `SHARE_LONG_SEC=10` | 193 s, 195 s |
+| 3 `A12.0.5` | `--sub-timeout 30` | 276 s, 256 s |
+| 4 `B12.1.4` | today | 560 s, 536 s |
+| 5 `B12.1.4` | both changes | 463 s, 430 s |
+| 6 `A12.0.5` | piece queue, fan-out 4, one node | 210 s |
+| 7 `A12.0.5` | the same on two nodes | 210 s |
+
+- **Chain equals wall.** In all ten plain runs the longest chain of dependent pieces matched the wall time to within 2 s.\
+  Run 4 reproduced `win-1b` (559.7 s chain against 559.2 s).
+- **Share-long helps search-bound cells.** On `A12.0.5` it gave about 1.6 to 1.8 times.\
+  On `B12.1.4` it gave about 1.2 times, because the checks hide the gain.
+- **Why not more.** In run 2 the tail is 18 pieces of about 10.6 s each, walking `E_2` from 589 to 656 at `E_1=87`.\
+  They are range siblings, not one subtree resumed again and again. That is cause 1 with a shorter slice.
+- **A second node gave nothing on run 7.** `gcs-cent1` joined about 2 minutes late and did 135 M of 647 M nodes.\
+  `aws-west2` ran 209.7 s in both runs 6 and 7, which is a real coincidence (ledger times 07:12:44 to 07:16:14 and 07:20:05 to 07:23:35).
+- **Fan-out at one node** beat today's setting (210 s against 308 to 348 s) but not share-long (193 s). The runs used different code, so this is a hint, not a verdict.
+
+**Predictions that missed.**
+- **Run 2:** predicted 100 to 170 s, got 193 to 195 s.
+- **Run 3:** predicted 120 to 200 s, got 256 to 276 s.
+- **Run 5:** predicted "300 s or more", got 430 to 463 s, which held.
+- **Cause of the misses:** the leftover walks as a serial chain of slices.
+
+**Not shown.**
+- **Plain worker with fan-out.** Inferred to fix the chain, never run.
+- **Other values.** One value per setting, so no curve and no best value.
+- **Code.** Runs 1 to 3 used `13d4228`, runs 4 and 5 `1b1249a`, runs 6 and 7 `9b5f579`; compare within a group.
+
+## Step 3, as I now see it
+
+I advise against sweeping every setting tonight.\
+Most arms would measure the same chains, on cells where the setting cannot show.\
+A smaller series on the cause 1 group, with several values each, repeats and two cell shapes, would give real verdicts.\
+Its design needs Drew's agreement first.
 
 ## Not done
 
 This lists what the review did not do, so it is not read as more than it is.
 
-- **No new run.** Every number is from saved ledgers; the replays and the 100 to 150 s figure are models.
-- **Single runs.** Each run above happened once, on mixed commits.
+- **Models.** The replays and the 100 to 150 s figure are models. The five causes come from saved ledgers; the profile runs in step 2 are new.
+- **Single runs.** Each run above happened once, on mixed commits; the profile runs once per node.
 - **`pq-fan-4` chain.** Fan-out halvings are not in the ledger, so its dependent chain was not rebuilt; only totals and timelines were read.
 - **Code not read in full.** `s3_queue.py`, `piece_store.py`, `work_list.py`, `claim_order.py`.
 - **`t=14`.** No cell sizes, configuration, Oracle shape or ETA method yet; those wait for measurements.
-- **Stale docs.** `SHARING_DEAD_END.md` and `TIMEOUT_MEASUREMENTS.md` are not corrected here; see the pull request for the list.
+- **Stale docs.** `SHARING_DEAD_END.md` (share-long \"no gain\" was measured on check-bound cells only) and `TIMEOUT_MEASUREMENTS.md` (120 s untested) are not corrected here.
 
 ## Reproduce
 
@@ -219,5 +250,5 @@ This is how to get the numbers above again.
 - **Inputs.** `~/pisot-test-runs/<job>/<node>/shadow_ledger.jsonl` for `win-1b`, `win-5`, `win-5-pq`, `pq-fan-4`, `pq-count-1`, `pq-fan-1`.
 - **Phase totals.** Sum `phases.enum_sec`, `phases.filter_sec`, `collect_wait_sec` and `commit_sec` over `subtask_attempt` events.
 - **Chains.** `split_at_cursor` events give each stopped piece's children; a piece starts at its event time minus `attempt_wall_sec`.
-- **Replay.** A first-come list scheduler over those pieces; the two scripts are scratch files and are not committed.
+- **Replay.** `analysis/piece_chain.py replay <node folder> CASE,T,DELTA,L [cores]` (#523); `phases <run folder>` gives the phase totals.
 - **Per-survivor seconds.** `lll_sec` of each survivor in the `B12.1.4` row of `win-1b`'s `results.jsonl`.
