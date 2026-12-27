@@ -1993,6 +1993,30 @@ class OneWay(unittest.TestCase):
             with self.subTest(name=name, value=value), self.assertRaises(J.BadJob):
                 J.check(job(settings={name: value}))
 
+    def test_which_survivors_to_check_is_a_setting_of_a_survivors_test_job_only(self):
+        tier, part = 'PISOT_TEST_SURVIVORS_TIER', 'PISOT_TEST_SURVIVORS_PART'
+        chk = dict(survivors='a/s.csv.gz', shared=False, t_min=None, t_max=None)
+        self.assertFalse({tier, part} & set(J.job_env({}, 'n1', URI, J.check(job(**chk)))))        # off unless asked
+        env = J.job_env({}, 'n1', URI, J.check(job(settings={tier: 'easy', part: '1/4'}, **chk)))
+        self.assertEqual((env[tier], env[part], env['PISOT_TEST_SURVIVORS']), ('easy', '1/4', 'a/s.csv.gz'))
+        batch = dict(program=['check_item.py', '{item}', '{item_out}'], code='b2' * 20, workdir='muse-resume/pipeline',
+                     shared=True, t_min=None, t_max=None, items_gen=['check_item.py', 'make-items', 'a/s.csv.gz'])
+        J.check(job(settings={tier: 'hard', part: '99/99'}, **batch))
+        J.check(job(settings={part: '2/3'}, **dict(chk, survivors='a/s.jsonl')))
+        for name, value in ((tier, 'medium'), (tier, ''), (part, '5/4'), (part, '0/4'), (part, '1/0'), (part, '1/100'),
+                            (part, '1'), (part, '1/4 '), (part, 14)):
+            with self.subTest(name=name, value=value), self.assertRaises(J.BadJob):
+                J.check(job(settings={name: value}, **chk))
+        for what, kw in (('a search', {}), ('a proof job', dict(proof=True, queue=PROOF_Q)),
+                         ('proof with a survivor file', dict(chk, shared=True, proof=True, queue=PROOF_Q))):
+            for on in ({tier: 'easy'}, {part: '1/4'}):
+                with self.subTest(what=what, on=on), self.assertRaises(J.BadJob):
+                    J.check(job(settings=on, **kw))
+        for kw in (dict(chk, survivors='a/s.jsonl'),
+                   dict(batch, items_gen=['check_item.py', 'make-items', 'a/s.jsonl'])):
+            with self.subTest(kw=kw), self.assertRaisesRegex(J.BadJob, 'csv.gz'):       # nothing there says which are easy
+                J.check(job(settings={tier: 'easy'}, **kw))
+
     def test_every_setting_test_sh_can_pass_has_a_place_in_a_job(self):
         """A new PISOT_TEST_ setting somewhere in the node's code must be given to jobs too."""
         import re

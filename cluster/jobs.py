@@ -89,6 +89,9 @@ SETTINGS = {
     'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': ('[0-9]{1,2}', 'search'),
     'PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT': ('[01]', 'search'),
     'PISOT_TEST_PIECE_QUEUE_FANOUT': ('[0-9]|1[0-6]', 'search'),
+    # Which rows of the survivor file to check: easy or hard ones of a .csv.gz file, and part i of n (check_run.py).
+    'PISOT_TEST_SURVIVORS_TIER': ('all|easy|hard', 'survivors'),
+    'PISOT_TEST_SURVIVORS_PART': ('[1-9][0-9]?/[1-9][0-9]?', 'survivors'),
     'PISOT_TEST_BB': ('python|c', 'survivors'),
     'PISOT_TEST_BB_THREADS': ('[1-9][0-9]{0,3}', 'survivors'),
     # Astra's walk in analysis/astra/verify_fast.py (integers, the same answers) instead of verify.py; check_run.py.
@@ -316,7 +319,18 @@ def _check_settings(job, work):
             raise BadJob(f'{name} has no effect here: it belongs to a job of the kind "{kind}", this one is "{work}"')
         if not isinstance(value, str) or not re.fullmatch(pattern, value):
             raise BadJob(f'{name}: {value!r} is not allowed (it must match {pattern})')
+    _check_survivor_choice(job, settings)
     _check_piece_queue(job, settings)
+
+
+def _check_survivor_choice(job, settings):
+    """What check_run.py would refuse on the node, said here when the job is made."""
+    i, _, n = settings.get('PISOT_TEST_SURVIVORS_PART', '1/1').partition('/')
+    if int(i) > int(n):
+        raise BadJob(f'PISOT_TEST_SURVIVORS_PART: there is no part {i} of {n}')
+    source = job['survivors'] or next((x for x in job['items_gen'][2:3]), '')
+    if settings.get('PISOT_TEST_SURVIVORS_TIER', 'all') != 'all' and not str(source).endswith('.csv.gz'):
+        raise BadJob('PISOT_TEST_SURVIVORS_TIER needs a .csv.gz survivor file: a .jsonl file does not say which rows are easy')
 
 
 def _check_piece_queue(job, settings):

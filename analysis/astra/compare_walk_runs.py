@@ -5,7 +5,8 @@
 
 REF and FAST are run folders that hold survivors.jsonl (as job.py wait copies them, for example
 ~/pisot-test-runs/<run>/<node>/) or survivors.jsonl files. REF ran with PISOT_TEST_WALK=python, FAST with
-PISOT_TEST_WALK=fast, both with PISOT_TEST_WALK_TRACE=1. Lines are keyed by (case, t, delta, L, Q).
+PISOT_TEST_WALK=fast, both with PISOT_TEST_WALK_TRACE=1. Lines are keyed by (case, t, delta, L, Q),
+and also by "k" (trace -k) on a line that has one other than the search's 2: the known-answer controls.
 
 The comparison is STRICT by default: a missing record is a failure, never a pass. Exit code 0 means
 zero differences AND every check below passed. Any one of these gives exit code 1:
@@ -66,11 +67,14 @@ def survivors_path(path):
 
 
 def key_of(r):
-    return (r['case'], r['t'], r['delta'], r['L'], tuple(int(c) for c in r['Q']))
+    k = r.get('k', 2)           # as check_run.trace_k_of: no k, or 2, is the search's own trace
+    if not _is_int(k):
+        raise ValueError(f'k is not a whole number: {k!r}')
+    return (r['case'], r['t'], r['delta'], r['L'], tuple(int(c) for c in r['Q'])) + ((k,) if k != 2 else ())
 
 
 def kjson(k):
-    return list(k[:4]) + [list(k[4])]
+    return list(k[:4]) + [list(k[4])] + list(k[5:])
 
 
 def read_lines(path):
