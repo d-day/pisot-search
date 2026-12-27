@@ -49,8 +49,8 @@ MOUNT_POINT = '/mnt/pisot-snapshot'
 RESULTS_NAME = 'q_search_results.jsonl'
 CKPT_NAME = 'q_search_checkpoint'
 CELL_RE = re.compile(r'(?:split|qparts|surv|ckpt)_([AB])_t(\d+)_d(\d+)_L(\d+)')
-OTHER_RESULTS_RE = re.compile(r'^(q_search_results.+|recert_results.*|results\.jsonl|.*unwind.*\.tar\.gz)$')   # kept, never read: listed
-OTHER_CKPT_RE = re.compile(r'^q_search_checkpoint.+')                         # q_search_checkpoint_tr3 and the like: listed, never read
+OTHER_RESULTS_RE = re.compile(r'q_search_results|recert_results|results\.jsonl|unwind.*\.tar\.gz', re.I)   # anywhere in a name: listed, never read
+OTHER_CKPT_RE = re.compile(r'q_search_checkpoint', re.I)                       # q_search_checkpoint_tr3, a backup_ copy and the like: listed, never read
 ROOT_ONLY = ('/lost+found', '/root', '/etc/ssl/private', '/var/lib/private')   # folders only root can enter on any Linux disk: listed, not blocking
 BENIGN_CKPT_RE = re.compile(r'^(q_t\d+_L\d+_.*\.txt|\.tmp.*|.*\.part)$')      # piece files and temporary files of a running cell
 SKIP_LISTING = ('.ssh', '.aws', '.config', '.gnupg')                           # folders by these names are never listed in the report
@@ -203,7 +203,7 @@ def walk(root, max_seconds, clock=time.monotonic):
         for n in dirnames + names:
             # A name like a results file or checkpoint folder is never passed over, whatever it turns out to be:
             # os.walk lists a link to a missing target under files and a link to a folder under folders.
-            if n in (RESULTS_NAME, CKPT_NAME) or OTHER_RESULTS_RE.match(n) or OTHER_CKPT_RE.match(n):
+            if n in (RESULTS_NAME, CKPT_NAME) or OTHER_RESULTS_RE.search(n) or OTHER_CKPT_RE.search(n):
                 p = os.path.join(dirpath, n)
                 if os.path.islink(p):
                     (links if n in (RESULTS_NAME, CKPT_NAME) else others).append(p)
@@ -251,7 +251,7 @@ def inspect_tree(root, ledger, max_seconds=1800, clock=time.monotonic):
         'total_bytes': sum(found['sizes'].values()),
         'biggest_folders': [{'path': p, 'bytes': b} for p, b in listed[:15]],
         'results_files': results, 'checkpoint_dirs': ckpts,
-        'other_files': [{'path': rel(p), 'size': os.path.getsize(p) if os.path.isfile(p) else 0} for p in found['other_files'][:MAX_PATHS_SHOWN]],
+        'other_files': [{'path': rel(p), 'size': os.lstat(p).st_size if is_regular(p) else 0} for p in found['other_files'][:MAX_PATHS_SHOWN]],
         'other_files_count': len(found['other_files']),
         'links_skipped': [rel(p) for p in found['links'][:MAX_PATHS_SHOWN]], 'links_skipped_count': len(found['links']),
         'unreadable_count': len(shown), 'unreadable': shown[:MAX_PATHS_SHOWN],
@@ -344,7 +344,7 @@ def write_report(out, rep, alias):
     os.makedirs(out, exist_ok=True)
     for name, text in (('report.json', json.dumps(rep, indent=1) + '\n'), ('report.md', markdown(rep, alias))):
         tmp = os.path.join(out, '.' + name + '.tmp')
-        with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
+        with open(tmp, 'w', encoding='utf-8', errors='backslashreplace', newline='\n') as f:      # an odd file name must not lose the report
             f.write(text)
         os.replace(tmp, os.path.join(out, name))
 

@@ -365,6 +365,39 @@ class OddNames(Base):
         self.assertIn('/root', v)
         self.assertIn('not read', v)
 
+    def test_names_that_hold_a_results_name_anywhere_or_in_any_case_are_listed(self):
+        write_jsonl(os.path.join(self.disk, 'home', 'x', 'q_search_results.jsonl'), [row('A', 12, 0, 2)])
+        odd = ('old_q_search_results.jsonl', '.q_search_results.jsonl.swp', 'backup_q_search_checkpoint.tar.gz',
+               'results.jsonl.gz', 'q_search_results', 'Q_search_results.jsonl')
+        for i, name in enumerate(odd, 1):
+            touch(os.path.join(self.disk, 'home', 'y', name), 'x')
+            rep = self.inspect()
+            self.assertEqual(rep['other_files_count'], i, name)
+            self.assertTrue(si.verdict(rep).startswith('READ BY A PERSON'), name)
+
+    def test_a_listed_link_reports_no_size_of_its_target(self):
+        target = os.path.join(self.tmp, 'outside.jsonl')
+        touch(target, 'x' * 777)
+        link = os.path.join(self.disk, 'home', 'x', 'q_search_results_tr3.jsonl')
+        os.makedirs(os.path.dirname(link))
+        try:
+            os.symlink(target, link)
+        except (OSError, NotImplementedError):
+            self.skipTest('this platform cannot make symbolic links')
+        rep = self.inspect()
+        self.assertEqual([f['size'] for f in rep['other_files']], [0])
+
+    @unittest.skipIf(sys.platform == 'win32', 'needs a file name that is not valid UTF-8')
+    def test_a_file_name_that_is_not_utf8_does_not_lose_the_report(self):
+        write_jsonl(os.path.join(self.disk, 'home', 'x', 'q_search_results.jsonl'), [row('A', 12, 0, 2)])
+        with open(os.path.join(os.fsencode(self.disk), b'home', b'x', b'q_search_results_\xff'), 'wb') as f:
+            f.write(b'x')
+        out = os.path.join(self.tmp, 'out')
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = si.main(['--out', out, '--code', self.code, '--mount-root', self.disk])
+        self.assertEqual(rc, 0)
+        self.assertTrue(read(os.path.join(out, 'report.md')).startswith('# Snapshot inspection'))
+
     def test_a_missing_disk_size_is_undecided_not_a_crash(self):
         write_jsonl(self.results, [row('A', 12, 0, 2)])
         fake = lambda verb: (0, [json.dumps({'mount': self.disk, 'device': '/dev/x', 'disk_bytes': None, 'recovery': 'no'})], '')
