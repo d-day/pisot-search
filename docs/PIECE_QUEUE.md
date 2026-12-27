@@ -29,6 +29,11 @@ A run cannot also use `PISOT_TEST_PIECE_MIRROR`, which writes the same records.
 Any test run needs a proposal first (`docs/TEST_RUNS.md`).
 No run with this setting has been done yet.
 
+A piece that stops early commits the rest of its range as children.
+The last child, the rest of the outermost level, is one piece that carries most of the work, so it can run alone for a long time (in the one-node run `pq-count-1` the longest chain of such pieces took 810 s of an 834 s run).
+With `PISOT_TEST_PIECE_QUEUE_FANOUT=n` (off by default) the node halves that child at once, then its halves, at most `n` times in all, so other cores can start on them.
+The halvings are ordinary `split` records, the same kind a timed-out piece commits.
+
 ## What keeps it safe
 
 - **Write once.** A piece's result and a cell's summary are written once and never replaced.
