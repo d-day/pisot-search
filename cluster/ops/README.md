@@ -47,7 +47,6 @@ A node that ran out of work stays up for `PISOT_IDLE_GRACE_MIN` minutes so its d
 - **Override:** `--skip-grace`. Use it for a budget cap or an abandon rule, and say so in the report.
 - **Unreachable node:** not refused. A stop must still work when SSH is down.
 - **Dry run:** never refused.
-- **Readiness runs:** `readiness.py` does not skip it. A node still in its grace period is left to power itself off after its `--keep`, and the run goes on. Lower `--keep` to make that shorter.
 
 ## Providers
 
