@@ -1549,6 +1549,7 @@ def test_piece_counts_reach_the_feed_and_the_page_only_while_fresh():
             with open(os.path.join(node.dir, 'pieces.json'), 'w') as f:
                 json.dump(doc, f)
         assert node.state()['test_run']['pieces'] is None             # a run without the queue
+        without = node.feed(NOW)
         write()
         old_time = time.time
         time.time = lambda: t0 + 30
@@ -1564,10 +1565,11 @@ def test_piece_counts_reach_the_feed_and_the_page_only_while_fresh():
             assert node.state()['test_run']['pieces'] is None
         finally:
             time.time = old_time
-        pages = render({'now': NOW, 'gcp': feed})
+        pages = render({'now': NOW, 'gcp': feed}, {'now': NOW, 'gcp': without})
         if pages is None:
             return
-        (page,) = pages
+        page, plain = pages
+        assert len(plain['boxes']) == 1 and 'pieces' not in plain['boxes'][0]['info'], plain['boxes']
         assert 'pieces 20/40 done in 2 open cells · 6 leased · 14 open · 2/12 cores idle on 3 nodes' \
             in page['boxes'][0]['info'], page['boxes'][0]['info']
     print('[ok] piece counts reach the feed and the run box while fresh, and vanish when stale or torn')
