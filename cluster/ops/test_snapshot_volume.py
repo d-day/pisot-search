@@ -194,7 +194,7 @@ class Attach(unittest.TestCase):
 
 class Detach(unittest.TestCase):
     def vol(self, **kw):
-        return dict({'id': VOL, 'state': 'in-use', 'snap': SNAP, 'az': 'us-east-1a', 'gb': 100, 'att': INST}, **kw)
+        return dict({'id': VOL, 'state': 'in-use', 'snap': SNAP, 'az': 'us-east-1a', 'gb': 100, 'att': INST, 'attstate': 'attached'}, **kw)
 
     def test_detach_detaches_waits_and_deletes_its_own_volume(self):
         aws = FakeAws(volumes=[self.vol()])
@@ -223,11 +223,17 @@ class Detach(unittest.TestCase):
         self.assertEqual(set(aws.verbs()), {'describe-volumes'})
 
     def test_a_volume_already_detaching_is_waited_for_not_detached_again(self):
-        aws = FakeAws(volumes=[self.vol(state='detaching')])
+        aws = FakeAws(volumes=[self.vol(state='in-use', attstate='detaching')])     # EC2: the volume stays in-use
         rc, _, err = go(['detach', 'aws-x-archive', '--yes'], aws)
         self.assertEqual(rc, 0, err)
         self.assertNotIn('detach-volume', aws.verbs())
         self.assertIn('delete-volume', aws.verbs())
+
+    def test_the_query_asks_for_the_attachment_state(self):
+        aws = FakeAws(volumes=[self.vol()])
+        go(['detach', 'aws-x-archive', '--yes'], aws)
+        find = ' '.join(next(c for c in aws.calls if 'describe-volumes' in c))
+        self.assertIn('Attachments[0].State', find)
 
     def test_a_volume_already_being_deleted_is_left_alone(self):
         aws = FakeAws(volumes=[self.vol(state='deleting', att=None)])
@@ -271,6 +277,20 @@ class Scrub(unittest.TestCase):
     def test_scrub_hides_every_kind_of_id(self):
         s = sv.scrub(f'{SNAP} {VOL} {INST} ami-0123456789abcdef0 eni-0123456789abcdef0 vpc-0123456789abcdef0 plain-word')
         self.assertEqual(s, 'snap-<id> vol-<id> i-<id> ami-<id> eni-<id> vpc-<id> plain-word')
+
+    def test_scrub_hides_a_bare_uuid_such_as_a_key_id(self):
+        s = sv.scrub('key 1234abcd-12ab-34cd-56ef-1234567890ab denied')
+        self.assertNotIn('1234abcd', s)
+
+    def test_a_ctrl_c_during_create_still_says_how_to_clean_up(self):
+        class Interrupted(FakeAws):
+            def __call__(self, cmd, timeout=0):
+                if 'create-volume' in cmd:
+                    raise KeyboardInterrupt()
+                return super().__call__(cmd, timeout)
+        rc, _, err = go(['attach', 'aws-x-archive', '--node', 'aws-east1', '--yes'], Interrupted())
+        self.assertEqual(rc, 1)
+        self.assertIn('run `status`', err)
 
     def test_scrub_hides_arns_and_account_numbers(self):
         acct = '1' * 12

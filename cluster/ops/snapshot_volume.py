@@ -39,6 +39,7 @@ HOURS_PER_MONTH = 730
 ID_RE = re.compile(r'\b([a-z]{1,8})-[0-9a-f]{8,17}\b')          # snap-, vol-, i-, ami-, eni-, vpc-, sg-, ...
 ARN_RE = re.compile(r'arn:aws[\w-]*:[^\s\'",;]+')               # an ARN holds the account number and user names
 ACCOUNT_RE = re.compile(r'\b\d{12}\b')
+UUID_RE = re.compile(r'\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b')   # e.g. a KMS key id outside an ARN
 STATES = 'pending,running,stopping,stopped'
 
 
@@ -48,7 +49,7 @@ class Stop(Exception):
 
 def scrub(text):
     text = ARN_RE.sub('arn:<hidden>', str(text))
-    text = ACCOUNT_RE.sub('<account>', text)
+    text = ACCOUNT_RE.sub('<account>', UUID_RE.sub('<uuid>', text))
     return ID_RE.sub(lambda m: m.group(1) + '-<id>', text)
 
 
@@ -98,7 +99,7 @@ def node_of(fleet, name):
 def tagged_volumes(run, region, alias):
     out = aws(run, region, 'ec2', 'describe-volumes', '--filters', f'Name=tag:{TAG},Values={alias}',
               '--query', 'Volumes[].{id:VolumeId,state:State,snap:SnapshotId,az:AvailabilityZone,'
-                         'gb:Size,att:Attachments[0].InstanceId}', timeout=120) or []
+                         'gb:Size,att:Attachments[0].InstanceId,attstate:Attachments[0].State}', timeout=120) or []
     return out
 
 
@@ -143,8 +144,8 @@ def attach(fleet, ids, alias, node, run, yes, dry, say=print, ask=input):
         aws(run, region, 'ec2', 'wait', 'volume-available', '--volume-ids', vol)
         aws(run, region, 'ec2', 'attach-volume', '--volume-id', vol, '--instance-id', inst['id'], '--device', DEVICE)
         aws(run, region, 'ec2', 'wait', 'volume-in-use', '--volume-ids', vol)
-    except (Stop, KeyError, TypeError) as e:
-        raise Stop(f'{e or "an answer this tool could not read"}\na volume for `{alias}` may have been created and half attached: run `status`, then `detach {alias}`')
+    except (Stop, KeyError, TypeError, KeyboardInterrupt) as e:
+        raise Stop(f'{str(e) or "interrupted, or an answer this tool could not read"}\na volume for `{alias}` may have been created and half attached: run `status`, then `detach {alias}`')
     say(f'attached. When the inspection is over, run: snapshot_volume.py detach {alias}')
     return 0
 
@@ -175,7 +176,8 @@ def detach(fleet, ids, alias, run, yes, dry, say=print, ask=input):
     for v in vols:
         if v['state'] in ('deleting', 'deleted'):
             continue
-        if v.get('att') and v['state'] == 'in-use':          # one already detaching is only waited for
+        # In EC2 "detaching" is the state of the attachment; the volume itself stays in-use until it is done.
+        if v.get('att') and v.get('attstate') != 'detaching':
             aws(run, region, 'ec2', 'detach-volume', '--volume-id', v['id'])
         aws(run, region, 'ec2', 'wait', 'volume-available', '--volume-ids', v['id'])
         aws(run, region, 'ec2', 'delete-volume', '--volume-id', v['id'])

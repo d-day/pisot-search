@@ -217,7 +217,15 @@ class Installer(unittest.TestCase):
         self.assertFalse(os.path.exists(self.helper))
 
     def test_removing_what_is_not_installed_needs_no_unmount(self):
-        self.assertEqual(self.run_installer('--remove', UNMOUNT='false').returncode, 0)
+        self.assertEqual(self.run_installer('--remove', UNMOUNT='false', MOUNTED='false').returncode, 0)
+
+    def test_remove_refuses_when_a_disk_is_mounted_and_the_helper_is_gone(self):
+        self.run_installer()
+        os.remove(self.helper)
+        p = self.run_installer('--remove', MOUNTED='true')
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('helper is gone', p.stderr)
+        self.assertTrue(os.path.exists(self.rule), 'the rule stays until the disk is unmounted')
 
     def test_an_unknown_option_is_refused(self):
         self.assertEqual(self.run_installer('--everything').returncode, 2)

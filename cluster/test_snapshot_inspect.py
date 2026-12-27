@@ -152,9 +152,10 @@ class Undecided(Base):
         write_jsonl(self.results, [row('A', 12, 0, 2)])
         for state in ('yes', 'unknown'):
             with self.subTest(state):
-                rep = dict(self.inspect(), journal_recovery=state)
+                rep = dict(self.inspect(), device='/dev/x', journal_recovery=state)
                 self.assertTrue(si.verdict(rep).startswith('UNDECIDED: the disk\'s journal'), si.verdict(rep))
-        self.assertTrue(si.verdict(dict(self.inspect(), journal_recovery='no')).startswith('COVERED'))
+        self.assertTrue(si.verdict(dict(self.inspect(), device='/dev/x', journal_recovery='no')).startswith('COVERED'))
+        self.assertTrue(si.verdict(dict(self.inspect(), device='/dev/x')).startswith('UNDECIDED'), 'a missing answer is unknown, not no')
 
 
 class Checkpoints(Base):
@@ -188,6 +189,85 @@ class Checkpoints(Base):
         self.assertTrue(self.verdict().startswith('READ BY A PERSON'))
 
 
+class CloseVariants(Base):
+    """Disks that hold nothing usable, or hold it where this tool does not look, must never be COVERED."""
+
+    def test_only_an_empty_checkpoint_folder(self):
+        os.makedirs(os.path.join(self.pipe_on_disk, 'q_search_checkpoint'))
+        self.assertTrue(self.verdict().startswith('UNDECIDED: nothing recognisable'), self.verdict())
+
+    def test_only_a_zero_byte_results_file(self):
+        touch(self.results, '')
+        self.assertTrue(self.verdict().startswith('UNDECIDED: nothing recognisable'), self.verdict())
+
+    def test_a_checkpoint_folder_of_only_links_is_not_covered(self):
+        ck = os.path.join(self.pipe_on_disk, 'q_search_checkpoint')
+        touch(os.path.join(self.tmp, 'elsewhere', 'split_A_t12_d0_L2.json'), 'x')
+        os.makedirs(ck)
+        try:
+            os.symlink(os.path.join(self.tmp, 'elsewhere', 'split_A_t12_d0_L2.json'), os.path.join(ck, 'split_A_t12_d0_L2.json'))
+            os.symlink(os.path.join(self.tmp, 'elsewhere'), os.path.join(ck, 'qparts_A_t12_d0_L2'), target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest('this platform cannot make symbolic links')
+        write_jsonl(self.results, [row('A', 12, 0, 2)])
+        v = self.verdict()
+        self.assertTrue(v.startswith('READ BY A PERSON'), v)
+
+    def test_other_named_checkpoint_folders_and_results_files_are_listed(self):
+        write_jsonl(self.results, [row('A', 12, 0, 2)])
+        os.makedirs(os.path.join(self.pipe_on_disk, 'q_search_checkpoint_tr3'))
+        touch(os.path.join(self.pipe_on_disk, 'q_search_results.jsonl.bak'), '{}')
+        touch(os.path.join(self.disk, 'home', 'x', 'recert_results.jsonl'), '{}')
+        rep = self.inspect()
+        self.assertEqual(rep['other_files_count'], 3)
+        self.assertTrue(si.verdict(rep).startswith('READ BY A PERSON'))
+
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'needs a named pipe')
+    def test_a_named_pipe_called_results_is_never_opened(self):
+        os.makedirs(self.pipe_on_disk)
+        os.mkfifo(self.results)
+        rep = self.inspect()                          # would hang forever if it were opened
+        self.assertEqual(rep['results_files'], [])
+        self.assertEqual(rep['other_files_count'], 1)
+
+    def test_the_undecided_line_still_says_what_was_found(self):
+        write_jsonl(self.results, [row('A', 12, 0, 2), row('B', 13, 1, 4)])
+        real_walk = os.walk
+
+        def denied(top, followlinks=False, onerror=None):
+            onerror(PermissionError(13, 'denied', os.path.join(self.disk, 'home', 'ubuntu')))
+            return real_walk(top, followlinks=followlinks, onerror=onerror)
+        with mock.patch.object(si.os, 'walk', denied):
+            v = si.verdict(self.inspect())
+        self.assertTrue(v.startswith('UNDECIDED'))
+        self.assertIn('1 result rows not in the ledger', v)
+
+    def test_root_only_folders_are_listed_but_do_not_block(self):
+        write_jsonl(self.results, [row('A', 12, 0, 2)])
+        real_walk = os.walk
+
+        def denied(top, followlinks=False, onerror=None):
+            for d in ('root', 'lost+found'):
+                onerror(PermissionError(13, 'denied', os.path.join(self.disk, d)))
+            return real_walk(top, followlinks=followlinks, onerror=onerror)
+        with mock.patch.object(si.os, 'walk', denied):
+            rep = self.inspect()
+        self.assertEqual(rep['unreadable_count'], 0)
+        self.assertEqual(rep['root_only_skipped'], ['/lost+found', '/root'])
+        self.assertTrue(si.verdict(rep).startswith('COVERED'))
+        self.assertIn('Root-only folders', si.markdown(rep, 'x'))
+
+    @unittest.skipIf(sys.platform == 'win32' or (hasattr(os, 'geteuid') and os.geteuid() == 0), 'needs a real folder only another user can enter')
+    def test_a_real_unreadable_folder_makes_it_undecided(self):
+        write_jsonl(self.results, [row('A', 12, 0, 2)])
+        locked = os.path.join(self.disk, 'home', 'ubuntu')
+        touch(os.path.join(locked, 'pisot-search', 'q_search_results.jsonl'), json.dumps(row('B', 13, 1, 4)) + '\n')
+        os.chmod(locked, 0)
+        self.addCleanup(os.chmod, locked, 0o755)
+        v = self.verdict()
+        self.assertTrue(v.startswith('UNDECIDED'), v)
+
+
 class Links(Base):
     def make_link(self, target, link):
         os.makedirs(os.path.dirname(link), exist_ok=True)
@@ -195,6 +275,17 @@ class Links(Base):
             os.symlink(target, link, target_is_directory=os.path.isdir(target))
         except (OSError, NotImplementedError):
             self.skipTest('this platform cannot make symbolic links')
+
+    def test_the_usual_absolute_link_into_the_snapshots_own_data_folder_is_accepted(self):
+        # run.sh makes <src>/.../q_search_checkpoint a link to /var/lib/pisot/data/q_search_checkpoint.
+        real = os.path.join(self.disk, 'var', 'lib', 'pisot', 'data', 'q_search_checkpoint')
+        touch(os.path.join(real, 'split_A_t12_d0_L2.json'), 'x')
+        pipe_link = os.path.join(self.disk, 'opt', 'pisot', 'src', 'muse-resume', 'pipeline', 'q_search_checkpoint')
+        self.make_link('/var/lib/pisot/data/q_search_checkpoint', pipe_link)
+        rep = self.inspect()
+        self.assertEqual(rep['links_skipped_count'], 0)
+        self.assertEqual(len(rep['checkpoint_dirs']), 1)
+        self.assertTrue(self.verdict().startswith('COVERED'), self.verdict())
 
     def test_a_link_to_the_running_node_is_not_followed_and_is_listed(self):
         outside = os.path.join(self.tmp, 'running-node', 'q_search_checkpoint')
@@ -315,11 +406,37 @@ class Mounting(Base):
     def test_a_disk_that_will_not_unmount_fails_the_job_and_says_so(self):
         write_jsonl(self.results, [row('A', 12, 0, 2)])
         fake, _ = self.helper(umount_rc=1)
-        rc, out = self.run_main(fake)
+        with mock.patch.object(si.os.path, 'ismount', return_value=True):
+            rc, out = self.run_main(fake)
         self.assertEqual(rc, 1)
         text = read(os.path.join(out, 'report.md'))
         self.assertIn('STILL MOUNTED', text)
         self.assertIn('**UNDECIDED', text)
+
+    def test_a_failed_umount_with_nothing_mounted_is_not_a_false_alarm(self):
+        write_jsonl(self.results, [row('A', 12, 0, 2)])
+        fake, _ = self.helper(umount_rc=1)           # e.g. the helper is not installed: sudo fails
+        with mock.patch.object(si.os.path, 'ismount', return_value=False):
+            rc, out = self.run_main(fake)
+        self.assertEqual(rc, 0)
+        self.assertNotIn('STILL MOUNTED', read(os.path.join(out, 'report.md')))
+
+    @unittest.skipIf(sys.platform == 'win32', 'needs a real SIGTERM')
+    def test_a_real_sigterm_during_the_final_umount_still_writes_the_report(self):
+        import signal as sg
+        write_jsonl(self.results, [row('A', 12, 0, 2)])
+        base, calls = self.helper()
+
+        def fake(verb):
+            if verb == 'umount' and calls.count('umount') == 1:       # the second umount is the one in `finally`
+                calls.append(verb)
+                os.kill(os.getpid(), sg.SIGTERM)
+                return 0, [], ''
+            return base(verb)
+        old = sg.getsignal(sg.SIGTERM)
+        self.addCleanup(sg.signal, sg.SIGTERM, old)
+        rc, out = self.run_main(fake)
+        self.assertTrue(os.path.exists(os.path.join(out, 'report.md')), 'a stop during the unmount must not lose the report')
 
     def test_the_helpers_journal_answer_reaches_the_verdict(self):
         write_jsonl(self.results, [row('A', 12, 0, 2)])

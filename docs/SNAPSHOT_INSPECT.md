@@ -42,11 +42,16 @@ Two risks remain, and you should know them.
 Each step that costs money or changes a machine needs Drew's go first ([AGENTS.md](../AGENTS.md), `CLOUD-DEPLOY` and `SPENDING`).\
 Do steps 2 and 3 close together, with the node already running.
 
-Why the node must be running:
+Why the node must be running, and why this is a real risk:
 
 * A copy of a root disk carries the same label as the disk the node boots from.
 * A node that stops and starts with the copy attached may boot from the old copy.
-* So `attach` refuses a node that is not running, and the volume must be detached before any stop or restart.
+* A job node powers itself off about 5 minutes after it runs out of work, so the copy can easily be attached when that happens.
+* So `attach` refuses a node that is not running, and you detach right after the job ends, before reading the report.
+
+**There is no automatic guard.**\
+Nothing in `start.sh`, `job.py --wake` or the orchestrator's watchdog checks for an attached snapshot volume.\
+Until a guard exists (a proposed follow-up, its own small pull request), `snapshot_volume.py status` is the check: run it before waking or starting any node.
 
 1. **Allow the mount on the node.** The node must be running.
    ```
@@ -65,12 +70,12 @@ Why the node must be running:
        --program "snapshot_inspect.py --out {out} --code {code} --alias aws-e1-archive --expect-gb 100" \
        --what ... --learn ... --series ...
    ```
-4. **Read the report** (`job.py show inspect-e1-archive` prints where it is in S3).
-5. **Clean up.** Delete the volume, then remove the mount rule.
+4. **Clean up first.** As soon as the job ends, delete the volume, then remove the mount rule. The report is in S3, so it can be read afterwards.
    ```
    python3 cluster/ops/snapshot_volume.py detach aws-e1-archive
    cluster/ops/snapshot_mount_setup.sh aws-east1 --remove
    ```
+5. **Read the report.** `job.py show inspect-e1-archive` prints where it is in S3.
 
 Run `python3 cluster/ops/snapshot_volume.py status` at any time to see which volumes exist.\
 A volume left behind bills about `$0.08` per GB-month, so `status` is worth running after a session.
@@ -92,10 +97,17 @@ Any of these makes it `UNDECIDED` instead, and a `UNDECIDED` snapshot must never
 * **Journal not replayed:** the disk is mounted with `noload`, so a snapshot taken from a running machine may lack its newest changes. The report says so.
 * **Out of time, wrong size, or nothing found:** the walk timed out, the disk is not the `--expect-gb` size, or no results file and no checkpoint folder was found.
 
-Reading those folders would need more privilege than this route gives (a root-owned reader, or an ID-mapped mount), so it is a separate decision for Drew.\
-For the four old `*-unwind` snapshots it is not needed: their results are already in the `unwind-*.tar.gz` archives, checked against the ledger on 2026-12-26.
+Reading those folders would need more privilege than this route gives (a root-owned reader, or an ID-mapped mount).\
+That is a separate decision for Drew.
 
-* **Links and odd files:** links are never followed, because an absolute link on a mounted snapshot points at the running node. They, and results-like files the tool lists but does not read, make the verdict `READ BY A PERSON`.
+The four old `*-unwind` snapshots may not need it, because their results were also saved as `unwind-*.tar.gz` archives.\
+A comparison of those archives with the ledger was made by hand on 2026-12-26 (480 and 470 rows, none missing).
+
+It is not recorded in this repository, so repeat it before relying on it.
+
+* **Links:** never followed, because an absolute link on a mounted snapshot points at the running node. One that ends at a folder already read inside the snapshot is accepted.
+* **Odd files:** other links, and results-like files the tool lists but does not read, make the verdict `READ BY A PERSON`.
+* **Root-only folders:** `/root`, `/lost+found`, `/etc/ssl/private` and `/var/lib/private` cannot be entered on any Linux disk. They are listed in the report and do not block `COVERED`.
 * **Unfinished cells:** a checkpoint for a cell the ledger lacks is half-done search state, not a result.
 * **Never count undecided as covered:** `HONEST-REPORT` in `AGENTS.md` applies. A timeout or a failed mount is not an all-clear.
 * **Exit status:** `0` the report is written, `1` could not mount or read, `75` stopped on request.
