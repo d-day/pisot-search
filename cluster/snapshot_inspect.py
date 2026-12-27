@@ -179,6 +179,13 @@ def resolves_inside(root, link, known):
         return False
 
 
+def is_regular(path):
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
 def walk(root, max_seconds, clock=time.monotonic):
     """One pass over the mounted tree. Returns the findings and whether the pass finished."""
     start = clock()
@@ -193,10 +200,19 @@ def walk(root, max_seconds, clock=time.monotonic):
             break
         rel = os.path.relpath(dirpath, root)
         top = '/' if rel == '.' else '/' + '/'.join(rel.split(os.sep)[:3])
-        if CKPT_NAME in dirnames:
-            p = os.path.join(dirpath, CKPT_NAME)
-            (links if os.path.islink(p) else ckpts).append(p)
-        others += [os.path.join(dirpath, d) for d in dirnames if OTHER_CKPT_RE.match(d) and not os.path.islink(os.path.join(dirpath, d))]
+        for n in dirnames + names:
+            # A name like a results file or checkpoint folder is never passed over, whatever it turns out to be:
+            # os.walk lists a link to a missing target under files and a link to a folder under folders.
+            if n in (RESULTS_NAME, CKPT_NAME) or OTHER_RESULTS_RE.match(n) or OTHER_CKPT_RE.match(n):
+                p = os.path.join(dirpath, n)
+                if os.path.islink(p):
+                    (links if n in (RESULTS_NAME, CKPT_NAME) else others).append(p)
+                elif n == CKPT_NAME and os.path.isdir(p):
+                    ckpts.append(p)
+                elif n == RESULTS_NAME and is_regular(p):
+                    results.append(p)
+                else:
+                    others.append(p)                     # another name, a folder, a pipe, a device or an archive: listed, never opened
         for n in names:
             files += 1
             fp = os.path.join(dirpath, n)
@@ -207,15 +223,6 @@ def walk(root, max_seconds, clock=time.monotonic):
                 continue
             blocks = getattr(st, 'st_blocks', None)      # disk use; Windows has none, and uses the file size
             sizes[top] = sizes.get(top, 0) + (blocks * 512 if blocks is not None else st.st_size)
-            if n == RESULTS_NAME:
-                if os.path.islink(fp):
-                    links.append(fp)
-                elif stat.S_ISREG(st.st_mode):
-                    results.append(fp)
-                else:
-                    others.append(fp)                    # a pipe or device by that name is never opened
-            elif OTHER_RESULTS_RE.match(n) and not os.path.islink(fp):
-                others.append(fp)
     links = [p for p in links if not resolves_inside(root, p, set(results) | set(ckpts))]
     return {'complete': complete, 'files_seen': files, 'seconds': round(clock() - start, 1), 'sizes': sizes,
             'results_files': results, 'checkpoint_dirs': ckpts, 'other_files': others, 'links': links, 'unreadable': unreadable}
@@ -254,6 +261,8 @@ def inspect_tree(root, ledger, max_seconds=1800, clock=time.monotonic):
 
 
 def gb(n):
+    if isinstance(n, bool) or not isinstance(n, (int, float)):
+        return 'unknown'
     return f'{n / 2 ** 30:.2f}'
 
 
@@ -283,7 +292,8 @@ def verdict(rep):
     evidence = sum(f['in_ledger_same'] for f in rf) + sum(1 for d in cd for c in d['cells'] if c['in_ledger'])
     if not evidence:
         return 'UNDECIDED: nothing recognisable was found (no matching result row, no finished checkpoint cell); wrong disk, an empty one, or an unknown layout'
-    return 'COVERED: every result row matches the ledger (cell, counts and survivors) and every checkpoint cell is finished there'
+    tail = ' (folders only root can enter, such as /root, were not read; they are listed below)' if rep.get('root_only_skipped') else ''
+    return 'COVERED: every result row matches the ledger (cell, counts and survivors) and every checkpoint cell is finished there' + tail
 
 
 def markdown(rep, alias):
@@ -374,9 +384,11 @@ def main(argv=None):
         rep = inspect_tree(root, ledger, a.max_seconds)
         if info:
             rep.update(device=info.get('device'), disk_bytes=info.get('disk_bytes'), journal_recovery=info.get('recovery', 'unknown'))
-            if a.expect_gb and abs(info.get('disk_bytes', 0) / 2 ** 30 - a.expect_gb) > 0.02 * a.expect_gb:
-                rep['error'] = (f'the disk is {gb(info.get("disk_bytes", 0))} GB but {a.expect_gb:g} GB was expected: '
-                                f'not the snapshot asked for')
+            size = info.get('disk_bytes')
+            if a.expect_gb and (isinstance(size, bool) or not isinstance(size, (int, float))):
+                rep['error'] = 'the mount helper did not say how big the disk is, so it cannot be matched to the snapshot asked for'
+            elif a.expect_gb and abs(size / 2 ** 30 - a.expect_gb) > 0.02 * a.expect_gb:
+                rep['error'] = f'the disk is {gb(size)} GB but {a.expect_gb:g} GB was expected: not the snapshot asked for'
     except Stopped:
         rep, rc = {'error': 'stopped on request', 'complete': False}, 75
     except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError) as e:

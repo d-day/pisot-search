@@ -304,6 +304,78 @@ class Links(Base):
         self.assertEqual(rep['results_files'], [])
         self.assertEqual(rep['links_skipped_count'], 1)
 
+    def good_results_elsewhere(self):
+        write_jsonl(os.path.join(self.disk, 'home', 'x', 'q_search_results.jsonl'), [row('A', 12, 0, 2)])
+
+    def test_a_checkpoint_link_to_a_target_that_is_missing_is_not_covered(self):
+        # os.walk lists a link to a missing target as a file; it must still be noticed by its name.
+        self.good_results_elsewhere()
+        self.make_link(os.path.join(self.tmp, 'a-second-disk', 'q_search_checkpoint'), os.path.join(self.pipe_on_disk, 'q_search_checkpoint'))
+        rep = self.inspect()
+        self.assertEqual(rep['links_skipped_count'], 1)
+        self.assertTrue(si.verdict(rep).startswith('READ BY A PERSON'), si.verdict(rep))
+
+    def test_an_absolute_link_to_a_path_that_is_not_in_the_snapshot_is_not_covered(self):
+        self.good_results_elsewhere()
+        self.make_link('/var/lib/pisot/data/not-on-this-disk', os.path.join(self.pipe_on_disk, 'q_search_checkpoint'))
+        self.assertTrue(self.verdict().startswith('READ BY A PERSON'), self.verdict())
+
+    def test_linked_other_checkpoint_and_results_names_are_listed(self):
+        self.good_results_elsewhere()
+        elsewhere = os.path.join(self.tmp, 'elsewhere')
+        os.makedirs(elsewhere)
+        touch(os.path.join(elsewhere, 'r.jsonl'), '{}')
+        self.make_link(elsewhere, os.path.join(self.pipe_on_disk, 'q_search_checkpoint_tr3'))
+        self.make_link(os.path.join(elsewhere, 'r.jsonl'), os.path.join(self.pipe_on_disk, 'q_search_results_tr3.jsonl'))
+        rep = self.inspect()
+        self.assertEqual(rep['other_files_count'], 2)
+        self.assertTrue(si.verdict(rep).startswith('READ BY A PERSON'))
+
+
+class OddNames(Base):
+    def test_an_archive_of_a_checkpoint_folder_is_listed(self):
+        write_jsonl(os.path.join(self.disk, 'home', 'x', 'q_search_results.jsonl'), [row('A', 12, 0, 2)])
+        touch(os.path.join(self.disk, 'home', 'x', 'q_search_checkpoint.tar.gz'), 'x')
+        rep = self.inspect()
+        self.assertEqual(rep['other_files_count'], 1)
+        self.assertTrue(si.verdict(rep).startswith('READ BY A PERSON'))
+
+    def test_a_plain_file_called_checkpoint_is_listed_not_read(self):
+        write_jsonl(os.path.join(self.disk, 'home', 'x', 'q_search_results.jsonl'), [row('A', 12, 0, 2)])
+        touch(os.path.join(self.disk, 'home', 'x', 'q_search_checkpoint'), 'x')
+        rep = self.inspect()
+        self.assertEqual((rep['checkpoint_dirs'], rep['other_files_count']), ([], 1))
+
+    def test_a_results_name_that_is_a_folder_is_listed(self):
+        write_jsonl(os.path.join(self.disk, 'home', 'x', 'q_search_results.jsonl'), [row('A', 12, 0, 2)])
+        os.makedirs(os.path.join(self.disk, 'home', 'y', 'q_search_results.jsonl'))
+        rep = self.inspect()
+        self.assertEqual((len(rep['results_files']), rep['other_files_count']), (1, 1))
+
+    def test_covered_says_when_root_only_folders_were_not_read(self):
+        write_jsonl(self.results, [row('A', 12, 0, 2)])
+        real_walk = os.walk
+
+        def denied(top, followlinks=False, onerror=None):
+            onerror(PermissionError(13, 'denied', os.path.join(self.disk, 'root')))
+            return real_walk(top, followlinks=followlinks, onerror=onerror)
+        with mock.patch.object(si.os, 'walk', denied):
+            v = si.verdict(self.inspect())
+        self.assertTrue(v.startswith('COVERED'), v)
+        self.assertIn('/root', v)
+        self.assertIn('not read', v)
+
+    def test_a_missing_disk_size_is_undecided_not_a_crash(self):
+        write_jsonl(self.results, [row('A', 12, 0, 2)])
+        fake = lambda verb: (0, [json.dumps({'mount': self.disk, 'device': '/dev/x', 'disk_bytes': None, 'recovery': 'no'})], '')
+        out = os.path.join(self.tmp, 'out')
+        with mock.patch.object(si, 'sudo_helper', fake), contextlib.redirect_stdout(io.StringIO()):
+            rc = si.main(['--out', out, '--code', self.code, '--expect-gb', '100'])
+        text = read(os.path.join(out, 'report.md'))
+        self.assertEqual(rc, 0)
+        self.assertIn('UNDECIDED: the mount helper did not say how big the disk is', text)
+        self.assertIn('unknown GB', text)
+
 
 class Walk(Base):
     def test_folder_sizes_group_three_levels_deep_and_hide_secret_folders(self):

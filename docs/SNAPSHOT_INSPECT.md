@@ -53,6 +53,10 @@ Why the node must be running, and why this is a real risk:
 Nothing in `start.sh`, `job.py --wake` or the orchestrator's watchdog checks for an attached snapshot volume.\
 Until a guard exists (a proposed follow-up, its own small pull request), `snapshot_volume.py status` is the check: run it before waking or starting any node.
 
+A guard would not cover every case.\
+Spot nodes run on persistent requests that stop when AWS interrupts them, and AWS restarts them itself ([ORCHESTRATOR.md](ORCHESTRATOR.md)).\
+So the volume should exist for as short a time as possible, and `detach` is the first thing to do when the job ends.
+
 1. **Allow the mount on the node.** The node must be running.
    ```
    cluster/ops/snapshot_mount_setup.sh aws-east1 --check
@@ -90,7 +94,14 @@ The first line of `report.md` is the answer.
 | `READ BY A PERSON` | Something differs or is odd | Look first |
 | `UNDECIDED` | Not everything was read | See below |
 
-`COVERED` needs everything read and everything matching: each row's cell, counts and a hash of its survivors.\
+`COVERED` needs everything read and everything matching: each row's cell, counts and a hash of its survivors.
+
+Root-only folders:
+
+* **Listed, not blocking:** `/root`, `/lost+found`, `/etc/ssl/private` and `/var/lib/private` appear in the report, and the `COVERED` line says they were not read.
+* **Blocking:** any other folder that needs root, such as `/etc/polkit-1/rules.d` or `/var/spool/cron/crontabs`, counts as unreadable.
+* **So expect `UNDECIDED`** on most real root disks.
+
 Any of these makes it `UNDECIDED` instead, and a `UNDECIDED` snapshot must never be deleted on the strength of the report:
 
 * **Unreadable paths:** the job runs as `pisot`, which cannot enter another user's home folder. Snapshots of the old machines kept their results in `/home/ubuntu`, so they will usually come out `UNDECIDED`.
