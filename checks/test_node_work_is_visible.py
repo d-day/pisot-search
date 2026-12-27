@@ -255,6 +255,7 @@ HARNESS = {
     'cluster/ops/teardown.sh': 'drains a node, copies its data off, then deletes it',
     'cluster/ops/test.sh': 'test runs: needs --what, --learn and --series before it writes anything',
     'cluster/ops/update.sh': 'drains a node and restarts it on newer code',
+    'cluster/ops/snapshot_mount_setup.sh': 'installs, checks or removes one root-owned mount helper and its sudoers rule on a running node; runs no search and no job',
     'cluster/ops/readiness.py': 'drives test.sh; reads progress and simulates a crash for a readiness run',
 }
 

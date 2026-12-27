@@ -143,6 +143,9 @@ CLUSTER_REST_2 = \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_fable_observatory -v" \
 	"$(PYTHON) -m unittest cluster.test_run_about -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_disk_sizes -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_snapshot_volume -v" \
+	"$(PYTHON) -m unittest cluster.node.test_snapshot_mount -v" \
+	"$(PYTHON) -m unittest cluster.test_snapshot_inspect -v" \
 	"$(PYTHON) -m unittest cluster.test_s3_queue -v" \
 	"$(PYTHON) -m unittest cluster.test_gcp_budget_guard -v" \
 	"$(PYTHON) -m unittest discover -s checks -p test_*.py -v"

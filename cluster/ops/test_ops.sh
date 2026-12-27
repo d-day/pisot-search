@@ -232,6 +232,28 @@ reset; ops stop.sh t-aws --now >/dev/null
 check "stop --now skips the patient drain"      not_logged 'USR1'
 check "stop --now still stops the service"      logged 'systemctl stop pisot-node'
 
+# --- snapshot_mount_setup.sh: off by default; installs, checks or removes the mount helper on a running node ---
+reset; out="$(ops snapshot_mount_setup.sh t-aws --yes)"
+check "mount setup refuses a stopped node"       grep -q 'must be running' <<<"$out"
+check "...and runs nothing on it"                not_logged 'install_snapshot_mount'
+ops start.sh t-aws >/dev/null
+reset; out="$(ops snapshot_mount_setup.sh t-aws --check)"
+check "mount setup --check only checks"          logged 'sudo bash /opt/pisot/src/cluster/node/install_snapshot_mount.sh --check'
+reset; ops snapshot_mount_setup.sh t-aws --yes >/dev/null
+check "mount setup installs as root on the node" logged 'sudo bash /opt/pisot/src/cluster/node/install_snapshot_mount.sh $'
+reset; ops snapshot_mount_setup.sh t-aws --remove >/dev/null
+check "mount setup --remove takes it away"       logged 'install_snapshot_mount.sh --remove'
+reset; out="$(ops snapshot_mount_setup.sh t-aws --dry-run)"
+check "mount setup --dry-run touches no node"    not_logged 'install_snapshot_mount'
+check "...and says what it would run"            grep -q 'dry-run' <<<"$out"
+reset; out="$(ops snapshot_mount_setup.sh t-aws --check --remove)"
+check "mount setup refuses --check with --remove" grep -q 'not both' <<<"$out"
+check "...and runs nothing"                      not_logged 'install_snapshot_mount'
+reset; out="$(ops snapshot_mount_setup.sh t-aws)"
+check "mount setup asks before it installs"      grep -q 'confirmation needed' <<<"$out"
+check "...and installs nothing without it"       not_logged 'install_snapshot_mount'
+echo stopped > "$T/state"
+
 # --- the grace period: a node that ran out of work stays up so its data can be collected ---
 echo running > "$T/state"; echo 125 > "$T/in_grace"; reset; out="$(ops stop.sh t-aws)"
 check "stop refuses a node in its grace period"  grep -q 'in its grace period (waiting for 2 min 5 s)' <<<"$out"
