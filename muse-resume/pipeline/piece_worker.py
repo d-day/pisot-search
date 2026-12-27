@@ -554,11 +554,13 @@ def run_piece_queue(
 
     def _fan_out(k, kids):
         """FANOUT (off by default): right after a piece that stopped early has committed its
-        children, halve the plain range children, nearest the cursor first and then their halves,
-        at most `fanout` times in all.  Without this the rest of the stopped level is ONE piece
-        that runs alone until it times out.  Each halving is a `split` record made by
-        `_split_spec`, exactly what a timed-out piece or the proactive split commits, so the audit
-        sees nothing new.  The resume child is never split.  Returns the splits made."""
+        children, halve the LAST plain range child (the rest of the outermost level, E_1 above
+        the cursor) and then the halves, at most `fanout` times in all.  A one-node run showed
+        that child carries almost all the work and every long chain (the first three children
+        did 33 s in all, that child 2,813 s), and that without this it runs alone until it
+        times out.  Each halving is a `split` record made by `_split_spec`, exactly what a
+        timed-out piece or the proactive split commits, so the audit sees nothing new.  The
+        resume child and the nearer siblings are never split.  Returns the splits made."""
         budget = cfg.get('fanout', 0)
         if budget <= 0:
             return 0
@@ -567,7 +569,8 @@ def run_piece_queue(
         ceil = q_search.ceiling(case, t, delta, L, trace_k=trace_k)
         split_depth = q_search._split_depth(t) or 3
         ident = _ensure_identity(k)
-        queue = [c for c in kids if not q_search._spec_resume(c)]
+        plain = [c for c in kids if not q_search._spec_resume(c)]
+        queue = plain[-1:]
         made = 0
         while queue and made < budget and stop_state.get('sig') is None:
             spec = queue.pop(0)

@@ -194,7 +194,7 @@ class Loop(unittest.TestCase):
         for kid in kids:
             self.assertIn(ps.pid_of(kid), searched)
 
-    def test_fanout_halves_the_children_nearest_the_cursor_and_the_cell_still_completes(self):
+    def test_fanout_halves_the_last_child_then_its_halves_and_the_cell_still_completes(self):
         plan, kids = self.stopped_early()
         shadow = Shadow()
         res = self.run_one(plan, shadow=shadow, config=cfg(fanout=2))
@@ -204,7 +204,7 @@ class Loop(unittest.TestCase):
         self.assertEqual((c['fanout_splits'], c['fanout_partials']), (2, 1))
         self.assertEqual(res['pq'].counters['pieces_committed_split'], 2)
         ceil = q_search.ceiling('A', 6, 1, 4, trace_k=2)
-        queue = [k for k in kids if not q_search._spec_resume(k)]
+        queue = [k for k in kids if not q_search._spec_resume(k)][-1:]
         split, made = [], 0
         while queue and made < 2:
             spec = queue.pop(0)
@@ -216,8 +216,11 @@ class Loop(unittest.TestCase):
                 queue.extend(halves)
         searched = {pid for pid, _ in plan.calls}
         self.assertEqual(len(split), 2)
+        self.assertEqual(split[0], ps.pid_of(kids[-1]))        # the last child goes first
         for pid in split:                       # halved pieces are never searched whole
             self.assertNotIn(pid, searched)
+        for kid in kids[:-1]:                   # the resume child and the nearer siblings run whole
+            self.assertIn(ps.pid_of(kid), searched)
         self.assertIn(ps.pid_of([k for k in kids if q_search._spec_resume(k)][0]), searched)
         fanned = [kw for name, kw in shadow.events if name == 'pieces_fanned']
         self.assertEqual([kw['splits'] for kw in fanned], [2])
