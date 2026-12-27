@@ -55,19 +55,6 @@
         "stored_on": "2026-12-25"
       },
       {
-        "alias": "aws-e1-archive",
-        "kind": "snapshot",
-        "provider": "aws",
-        "place": "us-east-1",
-        "size_gb": 100,
-        "made_on": "2026-12-21",
-        "source_node": "aws-east1",
-        "purpose": "Copy of the E1 disk kept for a read-only check of its checkpoints.",
-        "keep_until": "undecided",
-        "stored_gb": 10.99,
-        "stored_on": "2026-12-25"
-      },
-      {
         "alias": "aws-e2-copy-of-e1-unwind",
         "kind": "snapshot",
         "provider": "aws",
@@ -117,19 +104,6 @@
         "purpose": "Copy of the W2 disk taken when the old W2 machine was unwound.",
         "keep_until": "The redeployed W2 is verified (docs/CONTROL_SUMMARY.md).",
         "stored_gb": 8.75,
-        "stored_on": "2026-12-25"
-      },
-      {
-        "alias": "aws-w2-archive",
-        "kind": "snapshot",
-        "provider": "aws",
-        "place": "us-west-2",
-        "size_gb": 100,
-        "made_on": "2026-12-21",
-        "source_node": "aws-west2",
-        "purpose": "Copy of the W2 disk taken before its Spot request was cancelled.",
-        "keep_until": "undecided",
-        "stored_gb": 10.97,
         "stored_on": "2026-12-25"
       },
       {
