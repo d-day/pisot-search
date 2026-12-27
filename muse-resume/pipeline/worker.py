@@ -384,6 +384,24 @@ def pick_order(active, start, interleave_t=False):
     return sorted(offsets, key=lambda o: active[(start + o) % n][1])
 
 
+def pick_next_work(st, busy, spec_key_fn):
+    """Pick the next ready unit for one active cell: pending check chunks first,
+    then queued enum specs. Keeping checks inside the per-cell round-robin loop
+    prevents other cells' enum queues from starving check chunks and blocking
+    cell completion / A1B0 qcache publication."""
+    if '__qcache__' in busy:
+        return None   # being finished from the A1 qcache: its own work is redundant
+    for ch in st.get('pending_checks') or ():
+        chk_key = _check_chunk_key(ch)
+        if chk_key not in busy:
+            return 'check', (ch, chk_key)
+    for sp in st['queue']:
+        sp_key = spec_key_fn(sp)
+        if sp_key not in busy:
+            return 'spec', (sp, sp_key)
+    return None
+
+
 def claim_order_for(pending, name, interleave_t=False, env=None):
     """PISOT_CLAIM_ORDER: the order this node tries to claim its cells in
     (claim_order.py). Only called when the setting is not the default `list`."""
@@ -1428,27 +1446,13 @@ def main():
                     _save_split(st)
                     rr_idx = (rr_idx + offset + 1) % max(len(active), 1)
                     return k, 'finish', None
-            # Find first spec in st['queue'] not already in flight
-            busy = in_flight_specs[k]
-            if '__qcache__' in busy:
-                continue   # being finished from the A1 qcache: its own specs are redundant
-            for sp in st['queue']:
-                sp_key = _spec_key(sp)
-                if sp_key not in busy:
-                    rr_idx = (rr_idx + offset + 1) % n
-                    return k, 'spec', (sp, sp_key)
-        # Second pass: dispatch any pending parallel survivor-check chunks across idle cores.
-        for offset in pick_order(active, rr_idx, args.interleave_t):
-            k = active[(rr_idx + offset) % n]
-            st = states[k]
-            busy = in_flight_specs[k]
-            if '__qcache__' in busy:
-                continue
-            for ch in st.get('pending_checks') or ():
-                chk_key = _check_chunk_key(ch)
-                if chk_key not in busy:
-                    rr_idx = (rr_idx + offset + 1) % n
-                    return k, 'check', (ch, chk_key)
+            # Dispatch ready check chunks or enum specs within the same round-robin
+            # pass so other cells' enum queues cannot starve pending checks.
+            work = pick_next_work(st, in_flight_specs[k], _spec_key)
+            if work is not None:
+                kind, payload = work
+                rr_idx = (rr_idx + offset + 1) % n
+                return k, kind, payload
         return None
 
     def _release_leases():
