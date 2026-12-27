@@ -365,6 +365,26 @@ class SystemFolders(Base):
             rep = self.denied_run([path])
             self.assertEqual((rep['unreadable_count'], rep['root_only_skipped_count']), (1, 0), path)
 
+    def test_names_the_tool_itself_uses_for_search_output_block(self):
+        for path in ('/var/lib/foo/split_A_t12_d0_L9', '/var/cache/surv_B_t13_d1_L8', '/var/lib/foo/qparts_A_t12_d0_L2',
+                     '/var/lib/foo/muse-resume', '/var/lib/certs-t15', '/var/lib/t14run', '/var/lib/ckpt_A_t12_d0_L2'):
+            rep = self.denied_run([path])
+            self.assertEqual((rep['unreadable_count'], rep['root_only_skipped_count']), (1, 0), path)
+            self.assertTrue(si.verdict(rep).startswith('UNDECIDED'), path)
+
+    def test_a_read_error_is_not_described_as_a_home_folder_and_shows_its_error(self):
+        write_jsonl(self.results, [row('A', 12, 0, 2)])
+        real_walk = os.walk
+
+        def walk(top, followlinks=False, onerror=None):
+            onerror(OSError(5, 'Input/output error', os.path.join(self.disk, 'var', 'lib', 'apt')))
+            return real_walk(top, followlinks=followlinks, onerror=onerror)
+        with mock.patch.object(si.os, 'walk', walk), mock.patch.object(si, 'owner_uid', lambda p: 0):
+            rep = self.inspect()
+        v = si.verdict(rep)
+        self.assertNotIn('home folder', v)
+        self.assertIn('Input/output error', si.markdown(rep, 'x'))
+
     def test_systemd_private_temp_folders_are_system_space(self):
         rep = self.denied_run(['/tmp/systemd-private-0123abcd-chronyd.service-xyz', '/var/tmp/systemd-private-0123abcd-x.service-y'])
         self.assertEqual((rep['unreadable_count'], rep['root_only_skipped_count']), (0, 2))

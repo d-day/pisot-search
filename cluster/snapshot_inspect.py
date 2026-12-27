@@ -63,7 +63,7 @@ SYSTEM_NAME_PREFIXES = ('/tmp/systemd-private-', '/var/tmp/systemd-private-')
 NEVER_SYSTEM = ('/var/lib/docker', '/var/lib/containerd', '/var/lib/containers', '/var/lib/lxc', '/var/lib/lxd',
                 '/var/lib/libvirt', '/var/lib/machines', '/var/lib/mysql', '/var/lib/postgresql', '/home', '/opt',
                 '/srv', '/mnt', '/media', '/data')
-ALWAYS_BLOCK_RE = re.compile(r'pisot|q_search|recert|results\.jsonl|unwind|checkpoint', re.I)   # in any part of the path
+ALWAYS_BLOCK_RE = re.compile(r'pisot|q_search|recert|results\.jsonl|unwind|checkpoint|muse-resume|certs-t\d|t\d+run', re.I)   # in any part of the path
 BENIGN_CKPT_RE = re.compile(r'^(q_t\d+_L\d+_.*\.txt|\.tmp.*|.*\.part)$')      # piece files and temporary files of a running cell
 SKIP_LISTING = ('.ssh', '.aws', '.config', '.gnupg')                           # folders by these names are never listed in the report
 MAX_KEYS_SHOWN = 40
@@ -206,7 +206,7 @@ def owner_uid(path):
 
 def system_folder(rel_path, uid):
     """True for a refused-entry path that is root's own system space, not a place search output would be."""
-    if any(ALWAYS_BLOCK_RE.search(part) or OTHER_RESULTS_RE.search(part) for part in rel_path.split('/')):
+    if any(ALWAYS_BLOCK_RE.search(part) or OTHER_RESULTS_RE.search(part) or CELL_RE.search(part) for part in rel_path.split('/')):
         return False
     if under(rel_path, ROOT_ONLY):
         return True
@@ -237,10 +237,16 @@ def walk(root, max_seconds, clock=time.monotonic):
     complete = True
 
     denied = []
+    errors = {}
 
     def onerror(e):
         # Only a refusal of entry can be a system folder; any other error (a damaged disk, a bad name) always blocks.
-        (denied if isinstance(e, PermissionError) else unreadable).append(str(getattr(e, 'filename', '') or root))
+        path = str(getattr(e, 'filename', '') or root)
+        if isinstance(e, PermissionError):
+            denied.append(path)
+        else:
+            unreadable.append(path)
+            errors[path] = str(getattr(e, 'strerror', '') or type(e).__name__)
     for dirpath, dirnames, names in os.walk(root, followlinks=False, onerror=onerror):
         if clock() - start > max_seconds:
             complete = False
@@ -272,7 +278,7 @@ def walk(root, max_seconds, clock=time.monotonic):
             sizes[top] = sizes.get(top, 0) + (blocks * 512 if blocks is not None else st.st_size)
     links = [p for p in links if not resolves_inside(root, p, set(results) | set(ckpts))]
     return {'complete': complete, 'files_seen': files, 'seconds': round(clock() - start, 1), 'sizes': sizes,
-            'results_files': results, 'checkpoint_dirs': ckpts, 'other_files': others, 'links': links, 'unreadable': unreadable, 'denied': denied}
+            'results_files': results, 'checkpoint_dirs': ckpts, 'other_files': others, 'links': links, 'unreadable': unreadable, 'denied': denied, 'errors': errors}
 
 
 def inspect_tree(root, ledger, max_seconds=1800, clock=time.monotonic):
@@ -295,7 +301,7 @@ def inspect_tree(root, ledger, max_seconds=1800, clock=time.monotonic):
         r = rel(p) if p.startswith(root) else p
         shown.append(r)
         if p.startswith(root) and len(info) < MAX_PATHS_SHOWN:
-            info[r] = describe_owner(p)
+            info[r] = describe_owner(p) + (f'; error: {found["errors"][p]}' if p in found['errors'] else '')
     for p in dict.fromkeys(found['denied']):           # refused entry: system space owned by root is set aside, the rest blocks
         inside = p.startswith(root)
         r = rel(p) if inside else p
@@ -342,8 +348,8 @@ def verdict(rep):
     found = (f'{missing} result rows not in the ledger, {differ} that differ, {unread} unreadable rows, '
              f'{ckpt} checkpoint cells the ledger lacks, {odd} files or links of a kind this tool lists but does not read')
     if rep.get('unreadable_count'):
-        return (f'UNDECIDED: {rep["unreadable_count"]} folders or files could not be read (the pisot user may not enter another '
-                f'user\'s home folder), so what is in them is unknown. What was read: {found}')
+        return (f'UNDECIDED: {rep["unreadable_count"]} folders or files could not be read (not allowed to enter, or a read error; '
+                f'each is listed with its owner and error below), so what is in them is unknown. What was read: {found}')
     if rep.get('journal_recovery', 'unknown') in ('yes', 'unknown') and 'device' in rep:
         return ('UNDECIDED: the disk\'s journal ' + ('still needed replaying, so the newest changes may be missing'
                 if rep.get('journal_recovery') == 'yes' else 'could not be checked') + f'. What was read: {found}')

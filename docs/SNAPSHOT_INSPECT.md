@@ -111,16 +111,16 @@ The first line of `report.md` is the answer.
 
 Folders the `pisot` user cannot enter are sorted by who owns them and where they are:
 
-* **Set aside, not blocking:** a folder the job was refused entry to (a permission error and nothing else), owned by root, in `/etc`, `/var/lib`, `/var/cache`, `/var/log` or `/var/spool`, or a `systemd-private-*` or `snap-private-tmp` folder in `/tmp` or `/var/tmp`. The fixed names `/root`, `/lost+found`, `/etc/ssl/private` and `/var/lib/private` are also set aside. The report lists every one and the `COVERED` line says how many were skipped.
+* **Set aside, not blocking:** a folder the job was refused entry to (a permission error and nothing else), owned by root, in `/etc`, `/var/lib`, `/var/cache`, `/var/log` or `/var/spool`, or a `snap-private-tmp` folder or a `systemd-private-*` folder in `/tmp` (`systemd-private-*` also in `/var/tmp`). The fixed names `/root`, `/lost+found`, `/etc/ssl/private` and `/var/lib/private` are also set aside. The report lists every one and the `COVERED` line says how many were skipped.
 * **Blocking:** everything else it could not read. That includes a folder owned by another user, anything under `/home`, `/opt`, `/srv`, `/mnt`, `/media` or `/data`, other programs' data (`docker`, `containerd`, `mysql`, `postgresql`, `libvirt` and the like), the rest of `/tmp`, `/var/tmp`, `/usr`, `/var/backups`, `/boot` and `/run`, a path in an unknown place, one the tool could not look at, and any error that was not a refusal of entry.
-* **Names that always block:** a path with `pisot`, `q_search`, `recert`, `checkpoint`, `unwind` or a results file in any part of it, even in system space and even for the fixed names. A results file or checkpoint that failed to open always blocks too.
+* **Names that always block:** a path with `pisot`, `q_search`, `recert`, `checkpoint`, `unwind`, `muse-resume`, a results file or a cell folder name (`split_A_t12_d0_L2` and the like) in any part of it, even in system space and even for the fixed names. A results file or checkpoint that failed to open always blocks too.
 * **Why:** search output lives in the places on the blocking side, and root owns anything that was run with `sudo`, so root ownership alone proves nothing.
 * **In the report:** each blocking folder is shown with its owner and mode, so you can see at a glance that `/home/ubuntu` is `ubuntu`'s own folder.
 * **Expect `UNDECIDED`** on a disk with a home folder the job cannot enter, even when everything it did read matches.
 
 Any of these makes it `UNDECIDED` instead, and a `UNDECIDED` snapshot must never be deleted on the strength of the report:
 
-* **Unreadable paths:** the job runs as `pisot`, which cannot enter another user's home folder. Snapshots of the old machines kept their results in `/home/ubuntu`, so they will usually come out `UNDECIDED`.
+* **Unreadable paths:** the job runs as `pisot`, which cannot enter another user's home folder; a read error also counts, and the report shows its error text. Snapshots of the old machines kept their results in `/home/ubuntu`, so they will usually come out `UNDECIDED`.
 * **Journal not replayed:** the disk is mounted with `noload`, so a snapshot taken from a running machine may lack its newest changes. The report says so.
 * **Out of time, wrong size, or nothing found:** the walk timed out, the disk is not the `--expect-gb` size, or no results file and no checkpoint folder was found.
 
