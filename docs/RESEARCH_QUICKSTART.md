@@ -25,7 +25,7 @@ Dated summaries in `docs/` can lag behind the ledger, so read the files below as
 * **Live proof frontier:** `muse-resume/pipeline/q_search_results.jsonl`, `muse-resume/pipeline/ledger/`, `docs/certified_rows.json`, and `docs/exclusion_library.json`.
 * **Active cuts and review status:** [`CUTS_AND_EXCLUSIONS.md`](CUTS_AND_EXCLUSIONS.md) and [`FABLE_REVIEW.md`](FABLE_REVIEW.md).
 * **Live machines and budgets:** [`FLEET.md`](FLEET.md) (generated from `docs/fleet.json`).
-* **Shell and Windows/WSL traps:** [`DEV_ENVIRONMENT.md`](DEV_ENVIRONMENT.md).
+* **Git, test and cloud-node traps:** [`DEV_ENVIRONMENT.md`](DEV_ENVIRONMENT.md).
 
 ## Fast local checks (no proposal needed)
 

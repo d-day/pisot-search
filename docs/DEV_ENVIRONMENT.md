@@ -2,131 +2,22 @@
 
 Things that have bitten agents (and people) working on this project, with the
 fix that works.\
-Read this before running commands on the operator's laptop or
-on cloud nodes.\
+Read this before running commands on cloud nodes or changing the test setup.\
 When you hit a new trap, add it here in the same form:
 **symptom**, **cause**, **do this**.
 
-The operator's laptop is Windows 10 with WSL2 (Ubuntu).\
-An agent there usually
-has three shells: Git Bash (the default "Bash" tool), PowerShell, and WSL
-reached through `wsl.exe`.\
-They do not share PATH, Python, credentials or
-path syntax.
+Traps that belong to the operator's own computer (its shells, WSL, paths and installs) are not kept in this repository.
 
-## Which shell has what
+## Git and pull requests
 
-Different tools only work in certain command windows.
-
-| Need | Where it lives |
-|---|---|
-| `git`, `gh` | Git Bash / Windows.<br>Works on Windows paths. |
-| `aws` CLI, AWS credentials | WSL only (`~/.local/bin/aws`), and only on a **login** shell. |
-| `gcloud` | WSL, at `~/google-cloud-sdk/bin/gcloud`.<br>It may not be on PATH; call it by full path in scripts. |
-| `unzip` | Not in Git Bash.<br>Use Windows `tar -xf file.zip` (bsdtar reads zip), PowerShell `Expand-Archive`, or WSL. |
-| Public status feeds | Plain HTTPS: `curl` from Git Bash works without the AWS CLI. |
-| SSH keys for cloud nodes | WSL `~/.ssh/`.<br>Which key file belongs to which AWS key pair is in the local operational secrets file, not in the repo. |
-| Python | Use WSL (currently 3.14, with mpmath and sympy).<br>On Windows, `python`/`python3` is either the Microsoft Store stub (fails with exit 49) or, in some agent workspaces, a bare install without numpy/scipy/matplotlib.<br>Since 2026-12-22 the Git Bash `python` is 3.15 and runs the repo checks and `cluster/certify_rows.py`; check before relying on it elsewhere. |
-| `pip`, `venv`, `boto3` | System Python in WSL has no `pip` and no `boto3`; `venv` works.<br>The nodes' pinned `boto3` is in the venv `~/.venvs/pisot-aws` (installed 2026-12-27).<br>See "Testing with boto3". |
-| C compiler for `enum_q` | WSL `gcc`. |
-
-## Running WSL commands from an agent
-
-Commands sent from Windows into Linux often break in these ways.
-
-**Symptom:** `aws: command not found` inside `wsl -d Ubuntu -- bash script.sh`.\
-**Cause:** a non-login shell does not read the profile that puts `~/.local/bin` on PATH.\
-**Do this:** `wsl -d Ubuntu -- bash -l script.sh` (or `bash -lc '...'`).
-
-**Symptom:** loop variables come out empty inside `wsl -d Ubuntu -- bash -lc '... for r in a b; do aws ... --region $r; done'`
-(errors like `argument --region: expected one argument`, `Invalid length for parameter Key, value: 0`).\
-**Cause:** the command line goes Git Bash → `wsl.exe` (Windows argument parsing) → bash, and quoting and `$var` do not survive the trip reliably.\
-**Do this:** anything with variables, loops, pipes into Python, or nested quotes goes in a script file.\
-Write it to the scratchpad, then run it with `wsl -d Ubuntu -- bash -l /mnt/c/.../script.sh`.\
-Single simple commands without `$` are fine inline.
-
-**Symptom:** `bash: C:/Program Files/Git/mnt/c/Users/.../script.sh: No such file or directory`, or exit 127.\
-**Cause:** Git Bash rewrites arguments that look like POSIX paths (`/mnt/c/...`, `/tmp/...`) when it calls a Windows program such as `wsl.exe`.\
-**Do this:** call `wsl.exe` from the PowerShell tool, which leaves paths alone, or set `MSYS_NO_PATHCONV=1` for that one command in Git Bash.
-
-**Symptom:** `unexpected EOF while looking for matching '` from `wsl ... bash -lc "python3 -c '...\"...\"...'"` sent from PowerShell.\
-**Cause:** three quoting layers (PowerShell, `wsl.exe`, bash) plus Python's own quotes.\
-**Do this:** script file.\
-A PowerShell single-quoted here-string written with `Set-Content -NoNewline` works well for short ones.
-
-**Symptom:** from the PowerShell tool, `wsl -d Ubuntu -- bash -c "a; b" | head` fails with
-`head: The term 'head' is not recognized`, or `systemctl`/`pgrep` "not recognized as a cmdlet".\
-**Cause:** PowerShell parses the line first.\
-The pipe after `wsl ...` and any `;` that is not protected by quotes it understands run in PowerShell, not in WSL.\
-**Do this:** keep every Unix tool inside the WSL script (`... | tail -15` goes in the script file).\
-In PowerShell, use `Select-Object -First N` on WSL output if needed.
-
-**Symptom:** `wsl ... bash -c "pkill -f test_ops.sh; ..."` exits with code 15 or 143 and the rest never runs.\
-**Cause:** `pkill -f` matches the `bash -c` process itself, whose command line contains the pattern, and kills it.\
-**Do this:** use the bracket trick, `pkill -f '[t]est_ops.sh'` (and `pgrep -f '[a]stra_flat'`), which matches the target but not its own command line.
-
-**Symptom:** `syntax error near unexpected token '('` from a WSL command that mentions `$PATH`.\
-**Cause:** WSL appends Windows directories to PATH (`/mnt/c/Program Files (x86)/...`), so an expanded `$PATH` contains spaces and parentheses.\
-**Do this:** quote it (`export PATH="$HOME/.local/bin:$PATH"`), inside a script file.
-
-**Symptom:** Git Bash command reads `/home/<user>/...` and gets `C:/Program Files/Git/home/...: No such file`.\
-**Cause:** Git Bash has its own `/home`.\
-WSL home paths mean nothing there.\
-**Do this:** run the command inside WSL, or open the file from Windows tools (Read tool, PowerShell) as `\\wsl.localhost\Ubuntu\home\<user>\...`.
-
-**Symptom:** a commit message or nested heredoc inside `wsl ... bash -c '...'` gives `here-document delimited by end-of-file` and runs half the lines as commands.\
-**Cause:** heredoc delimiters and quotes do not survive being passed as one `-c` string.\
-**Do this:** write the message to a file and use `git commit -F file`, and put any heredoc in a script file.
-
-**Symptom:** `/tmp/...` paths given to the Read/Write tools or to Windows programs point at the wrong place.\
-**Cause:** WSL `/tmp`, Git Bash `/tmp` and Windows temp are three different directories.\
-**Do this:** exchange files through `/mnt/c/...` (WSL view) = `C:\...` (Windows view), for example the session scratchpad.
-
-**Symptom:** Python cannot find a file that `gh` just wrote to `/tmp`, yet `gh pr edit --body-file /tmp/b.md` succeeds and changes nothing.\
-**Cause:** Git Bash's `/tmp` is its own folder; Windows Python reads `/tmp` as `C:\tmp`.\
-**Do this:**
-
-- Give both programs a drive path, such as the scratchpad `C:/Users/<user>/.../b.md`.
-- Read the result back with `gh pr view N --json body`.
-
-**Symptom:** `wsl -e bash ...` fails with `CreateProcessCommon: execvpe(bash) failed: No such file or directory`.\
-**Cause:** installing Docker Desktop made `docker-desktop` the default WSL distro (`wsl -l -v` shows the `*`), and it has no bash.\
-**Do this:** always name the distro: `wsl -d Ubuntu -e bash -l script.sh`.
-
-## Git and worktrees
-
-These are the git problems met when working from both Windows and Linux.
-
-**Symptom:** inside WSL, `git` in a worktree fails with
-`fatal: not a git repository: /mnt/c/.../C:/Users/.../.git/worktrees/<name>`.\
-**Cause:** a worktree created by Windows git records its `.git` pointer as a Windows path, which WSL git cannot follow.\
-**Do this:** run all git commands from Git Bash.\
-If WSL needs a copy of the tracked tree (to build or test), list files in Git Bash
-(`git ls-files > files.txt`) and copy in WSL with `tr -d '\r' < files.txt | tar -cf - -T - | tar -xf - -C /tmp/copy`.
-
-**Symptom:** WSL keeps warning that git on Windows drives is slow and suggests moving the project to Linux.\
-**Cause:** a Linux program is using files under `/mnt/c`, reached through a slow bridge.\
-**Do this:** ignore it; it is a performance tip, not an error.\
-Do not move the working copies:
-
-- They stay at `C:\Users\<user>\pisot-*`, and git runs from Git Bash, which is fast on C:.
-- Moving them would slow the Windows-side tools (agent file tools, Git Bash, `gh`, editors), which would reach the files through `\\wsl.localhost\...`.\
-  It would also break the paths in scripts and notes.
-- For a heavy WSL job, such as building `enum_q` or a full test suite, use the clone in WSL's home directory (`~/pisot-search`).\
-  Fetch the branch there and run at native speed.\
-  It is an ordinary clone of GitHub, so it never conflicts with the Windows copies.
+These are the git problems met by agents working on this project.
 
 **Symptom:** `warning: in the working copy of 'X', LF will be replaced by CRLF`.\
 **Cause:** Windows git converts line endings.\
-A shell script with CRLF fails in WSL or on a node (`$'\r': command not found`).\
+A shell script with CRLF fails on a node (`$'\r': command not found`).\
 **Do this:** commit scripts with LF (the warning alone is harmless), and strip `\r` (`tr -d '\r'`) from any file list or script that Windows produced before WSL reads it.
 
-**Symptom:** `git show HEAD:f | grep -c $'\r'` in Git Bash reports CRs on every line of a file that has none.\
-**Cause:** in that pipeline the `$'\r'` pattern effectively matches every line, so you get the line count.\
-**Do this:** count bytes: `git cat-file -p HEAD:f | tr -cd '\r' | wc -c` (0 means LF only).\
-With `core.autocrlf=true` the working copy may show CRLF even though the commit is LF.
-
-**Symptom:** `cluster/certify_rows.py --check` passes on the laptop but fails in CI on the ledger's `sha256`.\
+**Symptom:** `cluster/certify_rows.py --check` passes on a Windows checkout but fails in CI on the ledger's `sha256`.\
 **Cause:** a working copy checked out before the `eol=lf` rule keeps CRLF, so hashing it on disk hashes the wrong bytes.\
 **Do this:**
 
@@ -141,11 +32,7 @@ With `core.autocrlf=true` the working copy may show CRLF even though the commit 
 **Cause:** `reset --soft` keeps everything staged.\
 **Do this:** follow it with `git reset` (unstage), or check `git status` before committing.
 
-**Symptom:** `git push` from WSL hangs with no output.\
-**Cause:** it waits on the Windows credential manager.\
-**Do this:** push from a Windows clone with Git Bash.
-
-**Opening pull requests:** use `gh` (installed in `C:\Program Files\GitHub CLI\`, already authenticated).\
+**Opening pull requests:** use `gh` (already authenticated).\
 Driving github.com through the browser extension fails on the PR form with `Cannot access a chrome-extension:// URL of different extension`.
 
 **Symptom:** a cancelled or rejected tool call, such as a job restart, turns out to have run anyway.\
@@ -177,86 +64,29 @@ These are quirks of the AI agents' own tools.
   Use `tail`, `grep`, or Read with `offset`/`limit`.
 - **`t3_background_wait` returns `task_not_found`** when the task has already finished.\
   Read its output file instead of waiting.
-- **Changing the priority of the WSL VM** (`vmmem`) from PowerShell fails with "Access is denied" without admin rights.\
-  To keep the laptop responsive, run heavy WSL jobs under `nice -n 10` instead.
 - **Redacting output:** the private ntfy topic appears as `PISOT_NTFY_TOPIC=<topic>` in `node.env` files and diffs, not only in `ntfy.sh/<topic>` URLs.\
   A filter for the URL alone misses it.\
   Filter env lines too, or do not print those files.
 
 ## Testing
 
-These are reasons tests can fail or be skipped on the laptop.
-
-**Symptom:** in WSL the dashboard tests print `[skip] node unavailable`.\
-**Cause:** Node is installed on Windows only.\
-**Do this:** put a one-line wrapper named `node` on the WSL PATH: `exec "/mnt/c/Program Files/nodejs/node.exe" "$@"`. The dashboard tests then run in full.
-
-**Symptom:** `wsl ... bash /mnt/c/x.sh` from Git Bash fails with `C:/Program Files/Git/mnt/c/x.sh: No such file`.\
-**Cause:** Git Bash rewrites arguments that look like Unix paths.\
-**Do this:** call `wsl` from PowerShell.
+These are reasons tests can fail or be skipped.
 
 **Testing with boto3.**\
 `cluster/s3_queue.py` falls back to `ClientError = Exception` when boto3 is missing, which changes which errors count as "absent" and which count as "transient".\
-Run queue tests both ways.\
-`cluster/test_aws_lib.py` runs the queue through the nodes' pinned `boto3`; its first lines give the command.
-
-Plain `python3` has no `boto3` on purpose, so it is the "without boto3" case.
-`~/.venvs/pisot-aws/bin/python` is the "with boto3" case; it holds exactly the hashed list in `cluster/node/aws_lib.txt`.
-
-```sh
-python3 -m unittest cluster/test_s3_queue.py
-~/.venvs/pisot-aws/bin/python -m unittest cluster/test_s3_queue.py
-```
-
-To rebuild the venv (for example after `aws_lib.txt` changes), without `sudo` and without touching system Python:
-
-```sh
-python3 -m venv --without-pip ~/.venvs/pisot-aws
-curl -sS -o /tmp/get-pip.py https://bootstrap.pypa.io/get-pip.py
-~/.venvs/pisot-aws/bin/python /tmp/get-pip.py -q
-~/.venvs/pisot-aws/bin/python -m pip install -q --require-hashes -r cluster/node/aws_lib.txt
-```
-
-The venv exists on the laptop only; nodes install their own copy when `PISOT_AWS_LIB=1`.
-Only the import was checked after the 2026-12-27 install; the queue tests were not run with it.
+Run queue tests both ways: with boto3 importable, and with it hidden so the `aws` command path runs.\
+`cluster/test_aws_lib.py` runs the queue through the nodes' pinned `boto3`; its first lines give the command.\
+The pinned list is `cluster/node/aws_lib.txt`, and a node installs it when `PISOT_AWS_LIB=1`.\
+Checked 2026-12-27: `cluster/test_s3_queue.py` passes both ways (14 tests, on `origin/main` at `242123f`).\
+`cluster/node/test_jobs.py` forces the `aws` command path on purpose, with a fake `aws` program, so its "boto3 could not be imported" log line is normal.
 
 **End-to-end worker checks** are skipped unless `muse-resume/pipeline/enum_q` is built:
-`gcc -O2 -o enum_q enum_q.c -lm` in a WSL copy of the tree (see Git and worktrees).\
+`gcc -O2 -o enum_q enum_q.c -lm` in a Linux copy of the tree.\
 For queue behaviour, point `--s3-queue` at a throwaway prefix under `test/` in the status bucket, never at a live queue prefix, and delete the prefix afterwards.
 
 **Symptom:** a PR's `test` job fails in a test the PR never touched (for example `test_jobs`).\
 **Cause:** the test was flaky on main when the branch was made, and main may have fixed it since.\
 **Do this:** merge `origin/main` into the branch and push before debugging.
-
-## Long-running jobs on the laptop
-
-Long jobs can be cut off without warning, and this is how to prevent it.
-
-**Symptom:** a long WSL job dies after about an hour, or when the agent's turn ends.\
-**Cause:** background tasks started through the agent have a time limit, and WSL processes die when the `wsl.exe` client that started them exits (and WSL itself idles out).\
-**Do this:** run persistent local jobs as a **user-level Windows Scheduled Task** (`ExecutionTimeLimit = PT0S`, `MultipleInstances = IgnoreNew`, 5-minute repeat trigger) that keeps a hidden `wsl.exe` client attached.\
-That is how `PisotCloudWatchdog` and `PisotPipelineWatchdog` survive server restarts and sleep.\
-A bare `setsid nohup` inside WSL is not enough.\
-Or run the job on a cloud node.\
-Either way, write progress to a log and partial results as you go, so the job can resume.
-
-**Symptom:** `git clone` over HTTPS from WSL hangs forever.\
-**Do this:** `export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=20` and wrap it in `timeout` with a retry, so a stalled clone fails fast.
-
-**Symptom:** a `nice 19` laptop job, such as `recertify.py`, runs many times slower than measured.\
-**Cause:** other threads' test runs and self-tests (`enum_q_w`, `worker.py`) share the laptop at normal priority.\
-**Do this:**
-
-- Before starting a job or promising an ETA, run `ps -eo ni,etime,args | grep -E 'enum_q|worker.py'`.
-- Say so when other work is competing.
-
-**PowerShell versions:** the agent's PowerShell tool is PowerShell 7 (`&&` and `||` work).\
-Scripts or people using Windows PowerShell 5.1 have no `&&`, `||` or `<`, and break on nested `\"`.\
-Use script files for both.
-
-**First-time WSL setup** needed `build-essential` (gcc failed with `stdio.h: No such file or directory` until `libc6-dev` was installed), plus `python3-sympy`/`python3-mpmath`.\
-`gcloud auth login` in WSL cannot open a browser (`xdg-open: Operation not supported`); use `gcloud auth login --no-launch-browser`.\
-`gh` is installed on Windows only, not in WSL.
 
 ## Cloud nodes
 
