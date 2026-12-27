@@ -20,7 +20,8 @@ A stopped job is started again with `job.py start ID`, which sets `PISOT_RESUME=
 **Which search runs.**
 The search steps go through `engine.py run NAME.py ARGS`, which picks the engine from `T14CUTS_ENGINE`.
 `rust` is the default: the `certsearch` binary and the `rs_*.py` drivers.\
-A suite run builds the binary on the node, and the old by-hand route copied it with `rust/certsearch/deploy.sh` to `~/t14port/drivers`.
+A suite run builds the binary on the node.\
+The old by-hand route copied one built on the laptop to `~/t14port/drivers`, with a script that is now removed.
 `T14CUTS_ENGINE=python` runs the Python drivers of `gen/` instead.
 If the engine asked for cannot be used (no binary, no pin or a binary that does not match its pinned sha256, a failed selftest, a driver missing), the step stops with an error.
 Keep one engine per output folder: `fin.sh` and `fin2.sh` use whichever engine is set, so set `T14CUTS_ENGINE=python` for a folder the Python search started.

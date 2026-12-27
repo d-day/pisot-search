@@ -51,7 +51,7 @@ class Base(unittest.TestCase):
         self.env = {'T14CUTS_RS_DIR': self.rs}
 
     def pin(self, binary=None):
-        """The pin file deploy.sh writes next to the binary."""
+        """The pin file next to the binary."""
         binary = binary or self.binary
         with open(binary, 'rb') as f:
             write(binary + '.sha256', hashlib.sha256(f.read()).hexdigest() + '\n')
@@ -100,6 +100,15 @@ class Choice(Base):
 class FailsClosed(Base):
     def test_no_driver_folder(self):
         self.refused({'T14CUTS_RS_DIR': os.path.join(self.tmp, 'nowhere')}, 'no driver folder')
+
+    def test_the_refusals_name_the_way_to_fix_them_and_no_script_that_is_gone(self):
+        os.remove(self.binary + '.sha256')
+        for env, want in (({'T14CUTS_RS_DIR': os.path.join(self.tmp, 'nowhere')}, 'T14CUTS_ENGINE=python'),
+                          (self.env, 'T14CUTS_RS_SHA256')):
+            with self.assertRaises(engine.EngineError) as c:
+                engine.resolve(env)
+            self.assertIn(want, str(c.exception))
+            self.assertNotIn('deploy.sh', str(c.exception))
 
     def test_a_driver_missing(self):
         os.remove(os.path.join(self.rs, 'rs_push.py'))
@@ -261,21 +270,6 @@ class OpsScripts(unittest.TestCase):
         for step in ('clean_partial.py', 'collect.py', 'recheck.py'):      # the ending does not
             line = [l for l in text.splitlines() if step in l][0]
             self.assertNotIn('ENGINE_OK', line)
-
-    def test_deploy_checks_the_copy_before_it_replaces_the_binary(self):
-        text = self.read(os.path.join(CUTS, '..', '..', 'rust', 'certsearch', 'deploy.sh'))
-        self.assertLess(text.index('SHA256 MISMATCH after copy'), text.index('mv ~/t14port/drivers/certsearch.new'))
-        self.assertIn('SELFTEST FAILED', text)
-        self.assertIn('certsearch.sha256', text)
-        self.assertIn("|| exit 1", text.split('gzip -c "$BIN"')[1].splitlines()[0])
-
-    def test_deploy_finds_the_ops_folder_where_q_sh_caches_the_address(self):
-        text = self.read(os.path.join(REPO, 'rust', 'certsearch', 'deploy.sh'))
-        m = re.search(r'OPSDIR="\$\(dirname "\$\(dirname "\$here"\)"\)/([^"]+)"', text)
-        self.assertIsNotNone(m, 'deploy.sh does not set OPSDIR from the repo root')
-        ops = os.path.join(REPO, *m.group(1).split('/'))
-        self.assertTrue(os.path.isfile(os.path.join(ops, 'q.sh')), ops)       # the folder q.sh lives in, which writes .addr_*
-        self.assertEqual(os.path.realpath(ops), os.path.realpath(OPS))
 
     def test_the_node_address_cache_is_ignored_by_git(self):
         p = subprocess.run(['git', 'check-ignore', '-q', os.path.join(OPS, '.addr_some-cluster')], cwd=REPO)
