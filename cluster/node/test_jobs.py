@@ -230,6 +230,86 @@ class Format(unittest.TestCase):
             with self.subTest(search=kw), self.assertRaises(J.BadJob):
                 J.check(job(**kw))
 
+    def test_a_list_made_by_a_script_is_a_work_list_job_and_nothing_else_may_carry_it(self):
+        sha = 'b2' * 20
+        gen = dict(program=['check_item.py', '{item}', '{item_out}'], code=sha, workdir='muse-resume/pipeline',
+                   shared=True, t_min=None, t_max=None, items_gen=['check_item.py', 'make-items', 'a/s.jsonl'])
+        checked = J.check(job(**gen))
+        env = J.job_env({}, 'n1', URI, checked)
+        self.assertEqual(env['PISOT_TEST_ITEMS'], '@generated')
+        self.assertEqual(json.loads(env['PISOT_TEST_ITEMS_GEN']), ['check_item.py', 'make-items', 'a/s.jsonl'])
+        self.assertIn('items_gen', J.stored(checked))
+        plain = J.check(job(**dict(gen, items_gen=[], items='items.jsonl')))
+        self.assertNotIn('items_gen', J.stored(plain))                     # older nodes still read every other job
+        self.assertNotIn('PISOT_TEST_ITEMS_GEN', J.job_env({}, 'n1', URI, plain))
+        for bad in (dict(items='items.jsonl'),                              # both
+                    dict(items_gen=['check_item.py'] * (J.MAX_ARGS + 1)), dict(items_gen=['run.sh']), dict(items_gen=['../x.py']),
+                    dict(items_gen=[1]), dict(items_gen='check_item.py'), dict(items_gen=['a.py', 'b\nc']),
+                    dict(shared=False), dict(code='main'), dict(t_min=12, t_max=12)):
+            with self.subTest(bad=bad), self.assertRaises(J.BadJob):
+                J.check(job(**dict(gen, **bad)))
+        for kw in (dict(program=[], code='', workdir='', shared=False), dict()):
+            with self.subTest(other=kw), self.assertRaises(J.BadJob):       # a search or an unrelated job cannot carry it
+                J.check(job(**dict(kw, items_gen=['check_item.py'])))
+
+    def test_the_verifiers_settings_are_allowed_for_a_survivors_batch_job_only(self):
+        sha = 'b2' * 20
+        gen = dict(program=['check_item.py', '{item}', '{item_out}'], code=sha, workdir='muse-resume/pipeline',
+                   shared=True, t_min=None, t_max=None, items_gen=['check_item.py', 'make-items', 'a/s.jsonl'])
+        ok = J.check(job(**dict(gen, settings={'PISOT_TEST_BB': 'c', 'PISOT_TEST_MAX_NODES': '1000'})))
+        env = J.job_env({}, 'n1', URI, ok)
+        self.assertEqual((env['PISOT_TEST_BB'], env['PISOT_TEST_MAX_NODES']), ('c', '1000'))
+        with self.assertRaises(J.BadJob):
+            J.check(job(**dict(gen, settings={'PISOT_TEST_BB': 'rust'})))   # still checked against its pattern
+        listed = dict(gen, items_gen=[], items='items.jsonl')
+        with self.assertRaises(J.BadJob):                                   # an ordinary list job has no use for them
+            J.check(job(**dict(listed, settings={'PISOT_TEST_BB': 'c'})))
+
+    def test_job_py_start_with_survivors_and_batch_makes_the_work_list_job_of_check_item(self):
+        base = ['start', 'surv-1', '--survivors', 'analysis/survivor_budgets/hard.jsonl', '--batch', '50',
+                '--code', 'b2' * 20, '--what', 'x', '--learn', 'y', '--series', 'z']
+        w = cli.wanted(cli.parser().parse_args(base + ['--t', '12-14', '--per-cell', '3', '--set', 'PISOT_TEST_BB=c']))
+        self.assertEqual((w['shared'], w['program'][0], w['workdir']), (True, 'check_item.py', 'muse-resume/pipeline'))
+        self.assertEqual(w['items_gen'], ['check_item.py', 'make-items', 'analysis/survivor_budgets/hard.jsonl',
+                                          '--per-item', '50', '--t-min', '12', '--t-max', '14', '--per-cell', '3'])
+        for gone in ('survivors', 't_min', 't_max', 'per_cell'):
+            self.assertNotIn(gone, w)                                       # the job is a plain work-list job now
+        checked = J.check(job(**dict(w, t_min=None, t_max=None, about={})))
+        self.assertEqual(J.work_of(checked), 'program')
+        plain = cli.wanted(cli.parser().parse_args(base))
+        self.assertEqual(plain['items_gen'][-2:], ['--per-item', '50'])
+        for bad in (['--program', 'x.py'], ['--items', 'i.jsonl'], ['--items-from', 'g.py'], ['--alone'],
+                    ['--node', 'n1'], ['--cells', 'A12,1,3'], ['--workdir', 'rust']):
+            with self.subTest(bad=bad), self.assertRaises(J.BadJob):
+                cli.wanted(cli.parser().parse_args(base + bad))
+        with self.assertRaises(J.BadJob):                                   # no commit: nodes could not agree on the file
+            cli.wanted(cli.parser().parse_args([x for x in base if x not in ('--code', 'b2' * 20)]))
+        with self.assertRaises(J.BadJob):
+            cli.wanted(cli.parser().parse_args(['start', 'x', '--batch', '5', '--code', 'b2' * 20]))   # needs --survivors
+        with self.assertRaises(J.BadJob):
+            cli.wanted(cli.parser().parse_args([a if a != '50' else '0' for a in base]))
+        for bad in (['--batch', '501'], ['--t', '14-12'], ['--split-depth', '1']):
+            with self.subTest(bad=bad), self.assertRaises(J.BadJob):
+                cli.wanted(cli.parser().parse_args(base + bad))
+        for path in ('/etc/passwd', '../../x', 'a/../b.jsonl'):
+            with self.subTest(path=path), self.assertRaises(J.BadJob):
+                cli.wanted(cli.parser().parse_args([path if a == 'analysis/survivor_budgets/hard.jsonl' else a for a in base]))
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            'check_item_for_limit', os.path.join(os.path.dirname(J.__file__), '..', 'muse-resume', 'pipeline', 'check_item.py'))
+        item_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(item_mod)
+        self.assertEqual(cli.BATCH_MAX, item_mod.MAX_PER_ITEM)               # the largest item the program itself accepts
+        alone = cli.wanted(cli.parser().parse_args(['start', 'x', '--survivors', 'a/s.jsonl']))      # without --batch: as before
+        self.assertEqual((alone['shared'], alone['survivors'], 'items_gen' in alone), (False, 'a/s.jsonl', False))
+
+    def test_items_from_makes_a_work_list_job_from_a_script(self):
+        args = ['start', 'x', '--code', 'b2' * 20, '--program', 'run.py {item} {item_out}',
+                '--items-from', 'mk.py 3 --flag', '--what', 'x', '--learn', 'y', '--series', 'z']
+        w = cli.wanted(cli.parser().parse_args(args))
+        self.assertEqual((w['items_gen'], w['shared']), (['mk.py', '3', '--flag'], True))
+        J.check(job(**dict(w, t_min=None, t_max=None, about={})))
+
     def test_retry_starts_a_work_list_job_again_like_any_other_job(self):
         # After a crash or an outage it is the right command. It does not reset item failures (the docs say so).
         class Store:
@@ -1451,7 +1531,7 @@ class OneWay(unittest.TestCase):
         import re
         own = {'ABOUT', 'BY', 'CELLS', 'CERTS', 'CODE', 'FOREIGN', 'FOREIGN_LOG', 'KIND', 'PER_CELL', 'PIP', 'PROGRAM',
                'QUEUE', 'RECHECK', 'SEARCHER', 'SHARED', 'SURVIVORS', 'UPLOAD', 'VERIFIER', 'WORKDIR',
-               'ITEMS', 'LEASE_S', 'ITEM_CONCURRENCY', 'ITEM_SPLIT_DEPTH', 'LIST_RESULTS'}      # fields of a job
+               'ITEMS', 'ITEMS_GEN', 'LEASE_S', 'ITEM_CONCURRENCY', 'ITEM_SPLIT_DEPTH', 'LIST_RESULTS'}      # fields of a job
         made = {'DIR', 'RUN_ID', 'GIT_SHA', 'SEARCHER_LABEL', 'VERIFIER_LABEL', 'OVERLAY'}      # made on the node
         used = set()
         for folder in ('cluster/node', 'muse-resume/pipeline'):
@@ -1897,7 +1977,7 @@ class LocalDataAffinity(unittest.TestCase):
         repo = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
         os.makedirs(os.path.join(repo, 'smoke'))
-        for name in ('run_item.py', 'items1.jsonl'):
+        for name in ('run_item.py', 'items1.jsonl', 'check_item.py'):
             with open(os.path.join(repo, 'smoke', name), 'w') as f:
                 f.write('x\n')
         git = ['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t']
@@ -1925,6 +2005,12 @@ class LocalDataAffinity(unittest.TestCase):
         self.assertIn('no smoke/nope.py', str(cm.exception))
         self.assertIn('not in this clone', check(code='a' * 40))             # cannot be told: say so, do not refuse
         self.assertEqual(check(items=None), '')                              # no items file named
+        gen = ['check_item.py', 'make-items', 'smoke/items1.jsonl']        # --survivors F --batch N: F is named from the top
+        self.assertEqual(check(items=None, items_gen=gen), '')
+        with self.assertRaises(SystemExit) as cm:
+            check(items=None, items_gen=gen[:2] + ['smoke/typo.jsonl'])
+        self.assertIn('no smoke/typo.jsonl', str(cm.exception))
+        self.assertIn('the survivor file', str(cm.exception))
         self.assertEqual(cli.commit_has(repo, sha, 'smoke/run_item.py'), True)
         self.assertEqual(cli.commit_has('/no/such/repo', sha, 'x'), None)
 
