@@ -172,7 +172,7 @@ Last listed from the clouds: `2026-12-25`.
 
 | Cloud | Frozen disks | Their size (GB) | Nodes that exist | Their disks (GB) |
 |---|---|---|---|---|
-| AWS | 5 | 150 | 3 | 300 |
+| AWS | 4 | 120 | 3 | 300 |
 | Google | 0 | 0 | 1 | 100 |
 | Oracle | 0 | 0 | 4 | 200 |
 
@@ -181,13 +181,11 @@ Last listed from the clouds: `2026-12-25`.
 | `aws-e1-unwind` | snapshot | AWS | us-east-1 | 30 | 2026-12-20 | `aws-east1` |
 | `aws-e2-copy-of-e1-unwind` | snapshot | AWS | us-east-2 | 30 | 2026-12-20 | `aws-east1` |
 | `aws-e2-copy-of-w2-unwind` | snapshot | AWS | us-east-2 | 30 | 2026-12-20 | `aws-west2` |
-| `aws-e2-old-final` | snapshot | AWS | us-east-2 | 30 | 2026-12-21 | `aws-east2` |
 | `aws-w2-unwind` | snapshot | AWS | us-west-2 | 30 | 2026-12-20 | `aws-west2` |
 
 * **`aws-e1-unwind`:** Copy of the E1 disk taken when the old E1 machine was unwound. It holds 8.83 GB of data (read 2026-12-25), at most $0.44 a month. Keep until: The redeployed E1 is verified (docs/CONTROL_SUMMARY.md).
 * **`aws-e2-copy-of-e1-unwind`:** The E1 unwind snapshot copied to us-east-2, so it can be read next to the E2 machine. It holds 8.83 GB of data (read 2026-12-25), at most $0.44 a month. Keep until: The redeployed E1 is verified (docs/CONTROL_SUMMARY.md).
 * **`aws-e2-copy-of-w2-unwind`:** The W2 unwind snapshot copied to us-east-2, so it can be read next to the E2 machine. It holds 8.75 GB of data (read 2026-12-25), at most $0.44 a month. Keep until: The redeployed W2 is verified (docs/CONTROL_SUMMARY.md).
-* **`aws-e2-old-final`:** Final copy of the old E2 disk, taken just before that machine was retired. It holds 8.8 GB of data (read 2026-12-25), at most $0.44 a month. Keep until: undecided.
 * **`aws-w2-unwind`:** Copy of the W2 disk taken when the old W2 machine was unwound. It holds 8.75 GB of data (read 2026-12-25), at most $0.44 a month. Keep until: The redeployed W2 is verified (docs/CONTROL_SUMMARY.md).
 
 What a stored GB costs a month, used for the figures above and on the dashboard.
