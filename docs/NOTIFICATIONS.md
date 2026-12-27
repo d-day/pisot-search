@@ -132,7 +132,7 @@ So the tools that change a node send a notice of their own, right after the chan
 - **Topic:** `PISOT_NTFY_TOPIC` in the cluster file (`cluster/ops/clusters/<name>.env`).\
   `job.py` takes it from its environment, else from the first cluster file that sets one.\
   With no topic nothing is sent.
-- **Not sent:** on `--dry-run`, when the action fails, and when the script has nothing to do (a node that is already running is not "started" again).
+- **Not sent:** on `--dry-run`, on `job.py start --pick-only` (a preview writes nothing), when the action fails, and when the script has nothing to do (a node that is already running is not "started" again).
 - **Off switch:** `OPS_NOTIFY=0`, for the ops scripts, the orchestrator and `job.py` alike.
 - **A failed send never fails the action.**
 

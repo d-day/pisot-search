@@ -1125,7 +1125,9 @@ def main(argv=None):
             print(listing(good, bad, store.nodes(), now, a.all))
         elif a.cmd == 'start':
             job, reports = start(store, a, now)
-            if job.get('state') == 'on' and not (a.dry_run and not a.wake):     # --dry-run writes nothing
+            # No notice when nothing was written: --dry-run alone, and --pick-only (main() sets dry_run and
+            # wake for it, so the first test alone would let it through).
+            if job.get('state') == 'on' and not (a.dry_run and not a.wake) and not a.pick_only:
                 tell('start', a.id, what_it_runs(job), by=a.by)
             if a.wake:
                 if prefetch and not a.pick_only:
