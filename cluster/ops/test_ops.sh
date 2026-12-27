@@ -6,7 +6,7 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/ops/clusters" "$T/bin" "$T/home"
-cp "$HERE"/*.sh "$T/ops/"; cp "$HERE/../run_about.py" "$T/"; mkdir -p "$T/cluster"; ln -s "$T/ops" "$T/cluster/ops" 2>/dev/null
+cp "$HERE"/*.sh "$T/ops/"; cp "$HERE/../run_about.py" "$T/"; mkdir -p "$T/node"; cp "$HERE/../node/snapshot_mount.py" "$HERE/../node/install_snapshot_mount.sh" "$T/node/"; mkdir -p "$T/cluster"; ln -s "$T/ops" "$T/cluster/ops" 2>/dev/null
 LOG="$T/calls.log"; : > "$LOG"; echo none > "$T/state"
 DATA_SUM="$(printf data | sha256sum | awk '{print $1}')"
 
@@ -231,6 +231,31 @@ check "update --force passes --force"           logged 'update.sh --force'
 reset; ops stop.sh t-aws --now >/dev/null
 check "stop --now skips the patient drain"      not_logged 'USR1'
 check "stop --now still stops the service"      logged 'systemctl stop pisot-node'
+
+# --- snapshot_mount_setup.sh: off by default; sends the helper from this checkout and runs it as root on a running node ---
+reset; out="$(ops snapshot_mount_setup.sh t-aws --yes)"
+check "mount setup refuses a stopped node"       grep -q 'must be running' <<<"$out"
+check "...and runs nothing on it"                not_logged 'sudo bash -s'
+ops start.sh t-aws >/dev/null
+: > "$T/remote.log"; reset; out="$(ops snapshot_mount_setup.sh t-aws --check)"
+check "mount setup --check only checks"          grep -q 'install_snapshot_mount.sh" --check' "$T/remote.log"
+check "...and sends the checkout's helper"       grep -q 'base64 -d > "$d/snapshot_mount.py"' "$T/remote.log"
+check "...never running anything from /opt/pisot" not grep -q '/opt/pisot' "$T/remote.log"
+: > "$T/remote.log"; reset; ops snapshot_mount_setup.sh t-aws --yes >/dev/null
+check "mount setup installs as root on the node" grep -q 'install_snapshot_mount.sh" $' "$T/remote.log"
+check "...from a root-owned temporary folder"    grep -q 'mktemp -d' "$T/remote.log"
+: > "$T/remote.log"; reset; ops snapshot_mount_setup.sh t-aws --remove >/dev/null
+check "mount setup --remove takes it away"       grep -q 'install_snapshot_mount.sh" --remove' "$T/remote.log"
+: > "$T/remote.log"; reset; out="$(ops snapshot_mount_setup.sh t-aws --dry-run)"
+check "mount setup --dry-run touches no node"    not_logged 'sudo bash -s'
+check "...and says what it would send"           grep -q 'dry-run.*sha256' <<<"$out"
+reset; out="$(ops snapshot_mount_setup.sh t-aws --check --remove)"
+check "mount setup refuses --check with --remove" grep -q 'not both' <<<"$out"
+check "...and runs nothing"                      not_logged 'sudo bash -s'
+reset; out="$(ops snapshot_mount_setup.sh t-aws)"
+check "mount setup asks before it installs"      grep -q 'confirmation needed' <<<"$out"
+check "...and installs nothing without it"       not_logged 'sudo bash -s'
+echo stopped > "$T/state"
 
 # --- the grace period: a node that ran out of work stays up so its data can be collected ---
 echo running > "$T/state"; echo 125 > "$T/in_grace"; reset; out="$(ops stop.sh t-aws)"
@@ -831,5 +856,69 @@ reset; lib "load_cluster t-aws; DRY_RUN=1; node_stop_cloud" >/dev/null
 check "dry-run closes nothing"                        not_logged '-O exit'
 check "a long HOME falls back to a short path in /tmp"   bash -c "LIBHOME=\"$T/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"; mkdir -p \"\$LIBHOME\"; PATH=\"$T/bin:\$PATH\" HOME=\"\$LIBHOME\" bash -c \". $T/ops/lib.sh; load_cluster t-aws; _ssh_mux_dir\" | grep -q \"^/tmp/pisot-ssh-\""
 rm -rf "$MUXDIR" "$SH"
+
+# --- phone notices for changes made from outside the node (docs/NOTIFICATIONS.md) ---
+# The sender is replaced by a stub that logs its arguments, so nothing is sent.
+NTFY_LOG="$T/ntfy.log"
+cat > "$T/ntfy_stub.py" <<'PYEOF'
+import os, sys
+with open(os.environ['NTFY_LOG'], 'a') as f:
+    f.write(' '.join(sys.argv[1:]) + '\n')
+PYEOF
+# NT= (empty) means no topic; OPS_NOTIFY=0 and DRY_RUN=1 are set per check.
+NT_DEFAULT=probe-topic
+nlib() { NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="${NPY:-$T/ntfy_stub.py}" OPS_ACTION_BY=probe PISOT_NTFY_TOPIC="${NT-$NT_DEFAULT}" lib "$1"; }
+sent() { grep -qx -- "$1" "$NTFY_LOG"; }
+silent() { [ ! -s "$NTFY_LOG" ]; }
+
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+nlib "load_cluster t-aws; node_start" >/dev/null
+check "node_start sends a start notice"            sent 'node_action action=start by=probe'
+echo running > "$T/state"; : > "$NTFY_LOG"
+nlib "load_cluster t-aws; node_stop_cloud" >/dev/null
+check "node_stop_cloud sends a stop notice"        sent 'node_action action=stop by=probe'
+echo running > "$T/state"; : > "$NTFY_LOG"
+nlib "load_cluster t-aws; node_terminate" >/dev/null
+check "node_terminate sends a delete notice"       sent 'node_action action=delete by=probe'
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+nlib "load_cluster t-aws; OPS_ACTION_BY=orchestrator node_start" >/dev/null
+check "the orchestrator is named as the one who asked" sent 'node_action action=start by=orchestrator'
+
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+NT= nlib "load_cluster t-aws; node_start" >/dev/null
+check "no topic: no notice, and the start still happens" silent
+check "...and the node did start"                  bash -c "[ \"\$(cat '$T/state')\" = running ]"
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+OPS_NOTIFY=0 nlib "load_cluster t-aws; node_start" >/dev/null
+check "OPS_NOTIFY=0: no notice"                    silent
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+nlib "load_cluster t-aws; DRY_RUN=1; node_start" >/dev/null
+check "dry run: no notice"                         silent
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+nlib "load_cluster t-aws; run() { return 1; }; node_start; echo rc=\$?" > "$T/rc.out"
+check "a failed start sends no notice"             silent
+check "...and still fails"                         grep -q 'rc=1' "$T/rc.out"
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+NPY=/nonexistent/sender.py nlib "load_cluster t-aws; node_start; echo rc=\$?" > "$T/rc.out"
+check "a sender that fails never fails the action" grep -q 'rc=0' "$T/rc.out"
+
+# The scripts: each names itself as the one who asked.
+echo none > "$T/state"; : > "$NTFY_LOG"
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops deploy.sh t-aws --yes >/dev/null
+check "deploy.sh sends a created notice"           sent 'node_action action=deploy by=deploy.sh'
+: > "$NTFY_LOG"
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops update.sh t-aws >/dev/null
+check "update.sh sends a restart notice"           sent 'node_action action=restart by=update.sh detail=update to the latest code'
+: > "$NTFY_LOG"
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops stop.sh t-aws >/dev/null
+check "stop.sh sends a stop notice"                sent 'node_action action=stop by=stop.sh'
+: > "$NTFY_LOG"
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops start.sh t-aws >/dev/null
+check "start.sh sends a start notice"              sent 'node_action action=start by=start.sh'
+: > "$NTFY_LOG"
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops start.sh t-aws >/dev/null
+check "start.sh on a running node sends nothing"   silent
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops teardown.sh t-aws --yes --no-archive >/dev/null
+check "teardown.sh sends a delete notice"          sent 'node_action action=delete by=teardown.sh'
 
 echo; echo "passed $PASS, failed $FAIL"; [ "$FAIL" = 0 ]

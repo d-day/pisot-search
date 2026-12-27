@@ -54,5 +54,5 @@ rust/*/target/
 cluster/ops/oci-burst.conf
 cluster/ops/oci-burst.*.conf
 
-# Node address cache that analysis/root_coordinate_cuts/ops/q.sh writes (login name and IP): never commit
+# Node address cache that the removed analysis/root_coordinate_cuts/ops/q.sh wrote (login name and IP): never commit
 .addr_*

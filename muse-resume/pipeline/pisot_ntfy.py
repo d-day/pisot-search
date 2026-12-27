@@ -40,7 +40,9 @@ EMOJI = {'rocket': '\U0001F680', 'heavy_dollar_sign': '\U0001F4B2', 'money_with_
          'hourglass': '\u231B', 'pause_button': '\u23F8\uFE0F', 'zzz': '\U0001F4A4',
          'white_check_mark': '\u2705', 'tada': '\U0001F389', 'warning': '\u26A0\uFE0F',
          'floppy_disk': '\U0001F4BE', 'arrows_counterclockwise': '\U0001F504',
-         'rotating_light': '\U0001F6A8', 'x': '\u274C'}
+         'rotating_light': '\U0001F6A8', 'x': '\u274C', 'arrow_forward': '\u25B6\uFE0F',
+         'stop_button': '\u23F9\uFE0F', 'package': '\U0001F4E6', 'wastebasket': '\U0001F5D1\uFE0F',
+         'repeat': '\U0001F501', 'clipboard': '\U0001F4CB'}
 
 
 # ---- sending ----------------------------------------------------------------
@@ -48,6 +50,21 @@ EMOJI = {'rocket': '\U0001F680', 'heavy_dollar_sign': '\U0001F4B2', 'money_with_
 def topic(env=None):
     env = os.environ if env is None else env
     return (env.get('PISOT_NTFY_TOPIC') or env.get('NTFY_TOPIC') or '').strip()
+
+
+def topic_from_files(folder):
+    """The topic in the first cluster file (*.env) of `folder` that sets one. The laptop tools
+    (job.py) have no node.env, so they read it where ops/lib.sh does."""
+    import glob
+    for path in sorted(glob.glob(os.path.join(folder or '', '*.env'))):
+        try:
+            with open(path, encoding='utf-8') as f:
+                m = re.search(r'(?m)^\s*(?:export\s+)?PISOT_NTFY_TOPIC=["\']?([^\s"\'#]+)', f.read())
+        except OSError:
+            continue
+        if m:
+            return m.group(1)
+    return ''
 
 
 def node_name(env=None):
@@ -344,11 +361,44 @@ def pisot_found_recheck(task, q, solutions=()):
     return Notice('Pisot found', body(lines), 'urgent', 'rotating_light')
 
 
+NODE_ACTIONS = {
+    'start': ('node starting', 'default', 'arrow_forward', 'the machine is being powered on'),
+    'stop': ('node stopping', 'default', 'stop_button', 'the machine is being powered off'),
+    'deploy': ('node created', 'default', 'package', 'a new machine was launched'),
+    'delete': ('node deleted', 'high', 'wastebasket', 'the machine and its disk are gone'),
+    'restart': ('node service restarting', 'default', 'repeat', 'the machine stays on'),
+}
+
+
+def node_action(action, by, detail=''):
+    """A script or the orchestrator changed a node from outside (ops/lib.sh sends it)."""
+    if action not in NODE_ACTIONS:
+        raise ValueError(f'unknown node action {action!r}: {", ".join(NODE_ACTIONS)}')
+    text, priority, tag, what = NODE_ACTIONS[action]
+    return Notice(text, body(what, f'{by} asked for it', detail or None), priority, tag)
+
+
+JOB_ACTIONS = {
+    'start': ('job started', 'clipboard'),
+    'stop': ('job stopped', 'stop_button'),
+    'release': ('job released', 'clipboard'),
+}
+
+
+def job_action(action, job, detail='', by=''):
+    """The job list changed (cluster/ops/job.py sends it). Nodes pick the change up on their own."""
+    if action not in JOB_ACTIONS:
+        raise ValueError(f'unknown job action {action!r}: {", ".join(JOB_ACTIONS)}')
+    text, tag = JOB_ACTIONS[action]
+    return Notice(text, body(f'{job} job', detail or None, f'{by} asked for it' if by else None),
+                  'default', tag)
+
+
 KINDS = {f.__name__: f for f in (
     started, budget_warning, budget_cap, countdown, staying_up, powered_off, job_done,
     worker_crashed, idle_backstop, spot_interruption, disk_nearly_full, code_updated,
     update_held, update_failed, task_quarantined, pisot_found, pisot_found_test,
-    pisot_found_recheck, self_test_failed)}
+    pisot_found_recheck, self_test_failed, node_action, job_action)}
 
 
 def spent_so_far(data_dir, now=None):
@@ -412,6 +462,13 @@ EXAMPLES = [
     ('code updated', code_updated('14c0979', 'a09135f', 'Merge pull request #85 from d-day/feat/dashboard-speed')),
     ('update held', update_held('14c0979', 'a09135f', 'version', 3)),
     ('update failed', update_failed('14c0979', 'a09135f', '/tmp/pisot-build.log')),
+    ('node started from outside', node_action('start', 'start.sh')),
+    ('node stopped from outside', node_action('stop', 'stop.sh')),
+    ('node created', node_action('deploy', 'deploy.sh')),
+    ('node deleted', node_action('delete', 'teardown.sh')),
+    ('node service restarted', node_action('restart', 'release.sh', 'the hold was lifted')),
+    ('job started', job_action('start', 'bench-1', 'test job, t=9', 'job.py')),
+    ('job stopped', job_action('stop', 'bench-1', by='job.py')),
 ]
 
 

@@ -22,6 +22,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, 'cluster'))
 sys.path.insert(0, HERE)
 import program_job as PJ  # noqa: E402
+import run_about  # noqa: E402
 import work_list as wl  # noqa: E402
 import work_list_runner as R  # noqa: E402
 import work_list_s3 as WS3  # noqa: E402
@@ -37,6 +38,11 @@ NO_MARK = 'import json,sys; json.dump({"complete": False}, open(sys.argv[2]+"/re
 SLOW = ('import json,sys,time; time.sleep(0.6); '
         'json.dump({"complete": True}, open(sys.argv[2]+"/result.json","w"))')
 HANG = 'import time; time.sleep(60)'
+# The description every job needs before a node runs it (cluster/run_about.py).
+ABOUT = run_about.encode({
+    'what': 'A test of the runner itself: it starts a few tiny programs and checks that their files are copied.',
+    'learn': 'Whether the runner does its work when a description is given, so that nothing here is skipped.',
+    'series': 'This test stands alone, as part of the unit tests.'})
 ACCOUNT = '4321' * 3                    # made up, and built here so no real-looking id sits in the source
 ARN = 'arn:aws:sts::' + ACCOUNT + ':assumed-role/r/i-1'
 
@@ -840,7 +846,8 @@ class RunList(unittest.TestCase):
                            'tick': 0.05, 'aws': aws})()
         env = {'PISOT_TEST_PROGRAM': json.dumps(['run_item.py', '{item}', '{item_out}']), 'PISOT_TEST_CODE': sha,
                'PISOT_TEST_WORKDIR': 'work', 'PISOT_TEST_ITEMS': 'items.jsonl', 'PISOT_TEST_LEASE_S': '600',
-               'PISOT_TEST_UPLOAD': 's3://bkt/test-runs/x/out', 'PISOT_JOB_ID': LIST, 'PISOT_NODE_NAME': node}
+               'PISOT_TEST_UPLOAD': 's3://bkt/test-runs/x/out', 'PISOT_JOB_ID': LIST, 'PISOT_NODE_NAME': node,
+               run_about.ENV: ABOUT}
         with mock.patch.object(R, 'make_list', return_value=self.w):
             rc = PJ.Run(a, env).main()
         with open(calls) as f:
@@ -990,7 +997,7 @@ class Concurrency(unittest.TestCase):
             'PISOT_TEST_PROGRAM': json.dumps(['prog.py', '{item}', '{item_out}', '{workers}']),
             'PISOT_TEST_CODE': sha, 'PISOT_TEST_WORKDIR': '',
             'PISOT_TEST_ITEMS': 'items.jsonl', 'PISOT_TEST_LEASE_S': '600',
-            'PISOT_TEST_ITEM_CONCURRENCY': '4',
+            'PISOT_TEST_ITEM_CONCURRENCY': '4', run_about.ENV: ABOUT,
         }
         with mock.patch.object(R, 'make_list', return_value=w):
             rc = PJ.Run(PJ.argparse.Namespace(run_dir=run_dir, src=repo, workers=16, sync_sec=300,

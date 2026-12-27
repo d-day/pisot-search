@@ -1844,6 +1844,9 @@ def read_disk(path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--once', action='store_true')
+    ap.add_argument('--powering-off', action='store_true',
+                    help='mark this upload as the last one before the machine powers itself off '
+                         '(payload field powering_off), so the dashboard need not wait for the cloud to say so')
     ap.add_argument('-i', '--interval', type=float,
                     default=float(os.environ.get('PISOT_STATUS_INTERVAL', '1')),
                     help='seconds between ticks, measured from tick start: the '
@@ -2143,6 +2146,9 @@ def main():
             'cpu_pct': cpu_pct,
             # CPU used outside the node's own service: busy, none or unknown, no names.
             'unmanaged': unmanaged,
+            # True only on the last upload before the node powers itself off (run.sh final_status powering-off);
+            # absent otherwise, so the next boot's first upload clears it. Display only.
+            'powering_off': True if args.powering_off else None,
             # Measured use of the node's disk (used_gb, total_gb, free_gb), or None when it could not be read.
             'disk': disk_seen['v'],
             'completed_tasks': st['completed_tasks'],

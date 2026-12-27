@@ -325,7 +325,26 @@ node_state() {
 }
 node_exists() { case "$(node_state)" in none|terminated) return 1 ;; *) return 0 ;; esac; }
 
+# A phone notice from the catalog (muse-resume/pipeline/pisot_ntfy.py) for a change an ops script, or
+# the orchestrator, makes to a node, so that no change is silent (docs/NOTIFICATIONS.md). It needs the
+# cluster file's PISOT_NTFY_TOPIC and is skipped on --dry-run. OPS_NOTIFY=0 turns it off. A failed send
+# never fails the action. OPS_NTFY_PY is the sender (the tests replace it).
+notify() {  # notify KIND key=value ...
+  [ "$DRY_RUN" != 1 ] && [ "${OPS_NOTIFY:-1}" != 0 ] && [ -n "${PISOT_NTFY_TOPIC:-}" ] || return 0
+  python3 "${OPS_NTFY_PY:-$REPO_ROOT/muse-resume/pipeline/pisot_ntfy.py}" "$@" </dev/null >/dev/null 2>&1 || true
+}
+# Who asked: OPS_ACTION_BY (the orchestrator sets it), else the script that is running.
+ops_by() {
+  local b="${OPS_ACTION_BY:-$(basename "${0:-ops}")}"
+  case "$b" in _|bash|sh|-*|'') b=ops ;; esac
+  echo "$b"
+}
+
 node_start() {
+  _node_start_machine "$@" || return $?
+  notify node_action action=start by="$(ops_by)"
+}
+_node_start_machine() {
   ssh_close_master
   _CACHED_NODE_IP=""
   case "$PROVIDER" in
@@ -361,6 +380,10 @@ node_start() {
   esac
 }
 node_stop_cloud() {
+  _node_stop_machine "$@" || return $?
+  notify node_action action=stop by="$(ops_by)"
+}
+_node_stop_machine() {
   ssh_close_master
   _CACHED_NODE_IP=""
   case "$PROVIDER" in
@@ -372,6 +395,10 @@ node_stop_cloud() {
   esac
 }
 node_terminate() {
+  _node_terminate_machine "$@" || return $?
+  notify node_action action=delete by="$(ops_by)"
+}
+_node_terminate_machine() {
   ssh_close_master
   case "$PROVIDER" in
     aws) cache_node_id; local id sir; id="$(aws_id)"

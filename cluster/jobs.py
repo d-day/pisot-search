@@ -42,6 +42,9 @@ ENUM_Q_RE = re.compile(r'ENUM_Q_[A-Z0-9_]{1,40}')
 CELL_RE = re.compile(r'([AB])([1-9][0-9]?)\.([01])\.([1-9][0-9]?)')
 MAX_CELLS = 400
 T_LIMIT = 20
+# A program job's private input: a gzip tar named by the SHA-256 of its bytes (docs/JOBS.md, "Bundles").
+BUNDLE_RE = re.compile(r'[0-9a-f]{64}')
+MAX_BUNDLE_BYTES = 500 * 1024 * 1024
 PIP_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,60}==[A-Za-z0-9][A-Za-z0-9.+!_-]{0,30}')
 MAX_ARGS = 64
 CERTS_RE = re.compile(r'(/|~/)[A-Za-z0-9._/-]{1,300}')      # a folder on the node
@@ -86,6 +89,7 @@ SETTINGS = {
     'PISOT_TEST_BB': ('python|c', 'survivors'),
     'PISOT_TEST_BB_THREADS': ('[1-9][0-9]{0,3}', 'survivors'),
     'PISOT_TEST_FIRST_HIT': ('[01]', 'survivors'),
+    'PISOT_TEST_PROFILE': ('[01]', 'survivors'),
     'PISOT_TEST_MAX_NODES': (_WHOLE_1, 'survivors'),
     'PISOT_TEST_LATE_CAP': (_WHOLE_1, 'survivors'),
     'PISOT_TEST_WALK_CAP_A': (_WHOLE, 'survivors'),
@@ -106,6 +110,10 @@ DEFAULTS = {
     # A program job: the program (a path in the commit) and its arguments, the commit
     # or branch it comes from, the folder to run it in and pinned packages.
     'program': [], 'code': '', 'workdir': '', 'pip': [],
+    # A program job's private input: the SHA-256 of a tar.gz kept in S3 under the job's own test-runs folder.
+    # The node's runner fetches it with the node's own access, checks the hash and hands the program the
+    # unpacked folder as {bundle}. For code that must not be in this public repository.
+    'bundle': '',
     # A work-list job: a program job that many nodes do together, one item at a time
     # (docs/WORK_LIST_JOBS.md). `items` is a JSON-lines file in the work folder of the commit,
     # `lease_s` how long a node may hold an item without renewing it, `item_concurrency` how many
@@ -188,7 +196,7 @@ def check(raw):
     if not isinstance(job['items_gen'], list):
         raise BadJob('items_gen must be a list of words')
     if work != 'program':
-        for name in ('code', 'workdir', 'pip', 'items', 'items_gen'):
+        for name in ('code', 'workdir', 'pip', 'items', 'items_gen', 'bundle'):
             if job[name]:
                 raise BadJob(f'{name} belongs to a program job: give the program too')
         if job['lease_s'] != DEFAULTS['lease_s']:
@@ -349,6 +357,10 @@ def _check_program(job):
     pip = job['pip']
     if not isinstance(pip, list) or len(pip) > 40 or not all(isinstance(p, str) and PIP_RE.fullmatch(p) for p in pip):
         raise BadJob('pip must list at most 40 packages, each pinned as name==version')
+    if not isinstance(job['bundle'], str) or (job['bundle'] and not BUNDLE_RE.fullmatch(job['bundle'])):
+        raise BadJob('bundle must be the SHA-256 of the tar.gz: 64 lowercase hex digits')
+    if not job['bundle'] and any('{bundle}' in x for x in prog):
+        raise BadJob('the program uses {bundle}, but the job has no --bundle')
     if job['t_min'] is not None or job['t_max'] is not None:
         raise BadJob('a program job searches no lines: leave out --t')
     if job['proof']:
@@ -396,13 +408,33 @@ def _check_program(job):
 
 # Fields newer than some nodes' code. Left out of a job that does not use them, so a
 # node that has not updated yet still reads every other job, and then updates.
-NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'items', 'items_gen', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'disk_gb', 'same_node_as', 'certs', 'recheck',
+NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'bundle', 'items', 'items_gen', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'disk_gb', 'same_node_as', 'certs', 'recheck',
                 'watch', 'watch_log', 'workers', 'settings', 'budget_usd', 'copy')
 
 
 def stored(job):
     """The job as written to S3: newer fields only when they are used."""
     return {k: v for k, v in job.items() if not (k in NEWER_FIELDS and v == DEFAULTS[k])}
+
+
+def require_description(job):
+    """The job, or BadJob when a node could run it with nothing on the dashboard to say what it is.
+
+    `job.py start` already asks for --what, --learn and --series, but a job file written some
+    other way (straight into the list, or by older code) would skip that. So the node asks again,
+    where it reads the list (JobStore.jobs): a test job that is on needs all three answers, or the
+    node leaves it alone and `job.py list` says why. Only a job that is on can be started, so a
+    stopped or finished one is not asked: it stays readable, and `job.py stop` and `show` still
+    work on it. Starting it again changes it to on, and it is asked then. Proof jobs are the
+    search itself and have their own rows. cluster/run_about.py judges the wording; this only
+    asks that it is there."""
+    if job['proof'] or job['state'] != 'on':
+        return job
+    gone = run_about.missing(job['about'])
+    if gone:
+        raise BadJob('no plain-English description for the dashboard (missing: ' + ', '.join(gone)
+                     + '). Give --what, --learn and --series (docs/TEST_RUNS.md, "Say what the test is for")')
+    return job
 
 
 def disk_ok(job, free_gb, grown_gb=0):
@@ -448,6 +480,11 @@ def disk_growth(job_id, nodes):
 
 def test_queue(jobs_uri, job_id):
     return f'{jobs_uri.rstrip("/").rsplit("/", 1)[0]}/test-runs/{job_id}'
+
+
+def program_bundle(jobs_uri, job_id, sha):
+    """Where a program job's private input is kept: next to its output, never inside it."""
+    return f'{test_queue(jobs_uri, job_id)}/in/{sha}.tgz'
 
 
 def program_output(jobs_uri, job_id):
@@ -523,6 +560,9 @@ def job_env(env, node, jobs_uri, job):
                    PISOT_TEST_WORKDIR=job['workdir'], PISOT_TEST_PIP=' '.join(job['pip']),
                    PISOT_TEST_UPLOAD=program_output(jobs_uri, job['id']),
                    PISOT_T_MIN='1', PISOT_T_MAX='0', PISOT_STARTUP_BENCH='0', **job['settings'])
+        if job['bundle']:
+            out.update(PISOT_TEST_BUNDLE=program_bundle(jobs_uri, job['id'], job['bundle']),
+                       PISOT_TEST_BUNDLE_SHA=job['bundle'])
         if job['items'] or job['items_gen']:
             out.update(PISOT_TEST_ITEMS=job['items'] or GENERATED, PISOT_TEST_LEASE_S=str(job['lease_s']))
             if job['items_gen']:
@@ -644,10 +684,11 @@ class JobStore:
         except OSError:
             pass
 
-    def _list(self, sub):
+    def _list(self, sub, stem=''):
         """{name: etag}. Raises S3Transient when S3 cannot be read: an outage must
-        never look like an empty list, which would stop every running job."""
-        prefix, out, token = f'{self.q.prefix}/{sub}/', {}, None
+        never look like an empty list, which would stop every running job.
+        stem: only the names that start with it (the names come back without it)."""
+        prefix, out, token = f'{self.q.prefix}/{sub}/{stem}', {}, None
         while True:
             try:
                 if self.q.s3 is not None:
@@ -709,7 +750,7 @@ class JobStore:
                 raw = raws[name]
                 if raw is not None:
                     try:
-                        job = check(raw)
+                        job = require_description(check(raw))
                         if job['id'] != name:
                             raise BadJob(f'the file is named {name}, the job {job["id"]}')
                     except BadJob as e:
@@ -778,11 +819,30 @@ class JobStore:
         got = read_many(lambda n: self._read_json('nodes', n), self._list('nodes'))
         return {name: raw for name, raw in got.items() if isinstance(raw, dict)}
 
+    # Where a job's data lives: one small record per job and node, written by the node when it starts and
+    # when it stops working on the job, and kept for good. The node reports keep only the last jobs.
+    DATA_FIELDS = ('dir', 'gb', 'first_ts', 'last_ts', 'state', 'exists')
+
+    def record_data(self, job_id, node, info):
+        """Note that `node` holds data for `job_id`. info: the DATA_FIELDS that are known."""
+        body = {k: info[k] for k in self.DATA_FIELDS if k in info}
+        return self._write('where', f'{job_id}@{node}', dict(body, job=job_id, node=node))
+
+    def data_of(self, job_id):
+        """{node: record} for every node that noted data of `job_id`. Raises S3Transient when S3 cannot be read."""
+        names = list(self._list('where', stem=f'{job_id}@'))      # the node names
+        got = read_many(lambda n: self._read_json('where', f'{job_id}@{n}'), names)
+        return {n: r for n, r in sorted(got.items()) if isinstance(r, dict)}
+
     def job_nodes(self, job_id, reports=None):
         """Which node(s) own or have run `job_id`, sorted. Empty if it has not run anywhere yet."""
         owner = self.owner(job_id)
         if owner:
             return [owner]
+        finder = getattr(self, 'data_of', None)         # a stand-in store in a test may not have it
+        noted = sorted(finder(job_id)) if finder else []
+        if noted:
+            return noted
         reps = self.nodes() if reports is None else reports
         found = sorted(
             name for name, r in reps.items()
