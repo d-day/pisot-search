@@ -349,6 +349,18 @@ class SystemFolders(Base):
         self.assertEqual((rep['unreadable_count'], rep['root_only_skipped_count']), (1, 0))
         self.assertTrue(si.verdict(rep).startswith('UNDECIDED'))
 
+    def test_a_system_folder_not_on_the_list_blocks(self):
+        for path in ('/var/lib/foo', '/var/lib/kubelet', '/var/lib/rancher', '/var/lib/mongodb', '/var/lib/redis', '/var/lib/mariadb',
+                     '/etc/foo', '/var/log/foo', '/var/cache/foo', '/var/spool/foo', '/var/lib/polkit-2', '/var/lib/chronyx',
+                     '/var/lib/apt', '/var/log', '/var/lib'):
+            rep = self.denied_run([path])
+            self.assertEqual((rep['unreadable_count'], rep['root_only_skipped_count']), (1, 0), path)
+            self.assertTrue(si.verdict(rep).startswith('UNDECIDED'), path)
+
+    def test_something_inside_a_listed_system_folder_is_set_aside(self):
+        rep = self.denied_run(['/var/lib/polkit-1/localauthority', '/var/cache/apparmor/f6da0254.0'])
+        self.assertEqual((rep['unreadable_count'], rep['root_only_skipped_count']), (0, 2))
+
     def test_names_that_could_hold_search_output_block_even_inside_system_space(self):
         for path in ('/var/lib/pisot-old', '/var/lib/pisotx', '/var/log/pisot', '/etc/pisot', '/var/lib/foo/q_search_results.jsonl',
                      '/var/lib/foo/q_search_checkpoint', '/var/lib/foo/q_search_checkpoint_tr3/x', '/var/cache/recert_results',
@@ -367,7 +379,8 @@ class SystemFolders(Base):
 
     def test_names_the_tool_itself_uses_for_search_output_block(self):
         for path in ('/var/lib/foo/split_A_t12_d0_L9', '/var/cache/surv_B_t13_d1_L8', '/var/lib/foo/qparts_A_t12_d0_L2',
-                     '/var/lib/foo/muse-resume', '/var/lib/certs-t15', '/var/lib/t14run', '/var/lib/ckpt_A_t12_d0_L2'):
+                     '/var/lib/foo/muse-resume', '/var/lib/certs-t15', '/var/lib/t14run', '/var/lib/ckpt_A_t12_d0_L2',
+                     '/var/lib/polkit-1/split_A_t12_d0_L9', '/var/cache/apparmor/muse-resume', '/etc/credstore/t14run'):
             rep = self.denied_run([path])
             self.assertEqual((rep['unreadable_count'], rep['root_only_skipped_count']), (1, 0), path)
             self.assertTrue(si.verdict(rep).startswith('UNDECIDED'), path)
@@ -409,7 +422,7 @@ class SystemFolders(Base):
         self.assertTrue(si.verdict(rep).startswith('UNDECIDED'))
 
     def test_every_set_aside_path_is_listed_even_past_the_blocking_cap(self):
-        many = [f'/var/lib/svc{i}/state' for i in range(si.MAX_PATHS_SHOWN + 15)]
+        many = [f'/var/lib/polkit-1/svc{i}' for i in range(si.MAX_PATHS_SHOWN + 15)]
         rep = self.denied_run(many)
         self.assertEqual(rep['root_only_skipped_count'], len(many))
         self.assertEqual(len(rep['root_only_skipped']), len(many))
@@ -434,7 +447,7 @@ class SystemFolders(Base):
         self.assertIsNotNone(si.owner_uid(link))
 
     def test_a_list_longer_than_the_cap_says_how_many_are_left_out(self):
-        many = [f'/var/lib/svc{i}/state' for i in range(si.MAX_SYSTEM_SHOWN + 3)]
+        many = [f'/var/lib/polkit-1/svc{i}' for i in range(si.MAX_SYSTEM_SHOWN + 3)]
         rep = self.denied_run(many)
         self.assertEqual(rep['root_only_skipped_count'], len(many))
         self.assertIn('and 3 more', si.markdown(rep, 'x'))

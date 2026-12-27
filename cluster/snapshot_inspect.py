@@ -53,16 +53,20 @@ OTHER_RESULTS_RE = re.compile(r'q_search_results|recert_results|results\.jsonl|u
 OTHER_CKPT_RE = re.compile(r'q_search_checkpoint', re.I)                       # q_search_checkpoint_tr3, a backup_ copy and the like: listed, never read
 ROOT_ONLY = ('/lost+found', '/root', '/etc/ssl/private', '/var/lib/private')   # folders only root can enter on any Linux disk: listed, not blocking
 # A folder the pisot user was refused entry to (a permission error, nothing else) is also set aside (listed, not
-# blocking) when root owns it and it sits in system space. Everything else blocks: another user's folder, /home, /opt,
-# /srv, /mnt, /media, /data, a place that holds other programs' data (docker, databases), a path with a name like
-# pisot, q_search or a results file in it, a path that could not be looked at, and any file or folder that failed
-# to open inside a results file or a checkpoint folder. Search output lives in those places, and root owns anything
-# that was run with sudo, so root ownership alone proves nothing: the report always lists what was set aside.
-SYSTEM_PREFIXES = ('/etc', '/var/lib', '/var/cache', '/var/log', '/var/spool', '/tmp/snap-private-tmp')
+# blocking) when root owns it and it is one of these system folders, or inside one: the ones seen on real disks
+# (`aws-e1-archive`) that hold logs, caches and service state. Any other folder blocks, known place or not: another
+# user's folder, /home, /opt, /srv, /mnt, /media, /data, docker or database data, a path with a name like pisot or
+# q_search, a path that could not be looked at, and any file or folder that failed to open inside a results file
+# or a checkpoint folder. Search output lives in those places, and root owns anything that was run with sudo, so root
+# ownership alone proves nothing. A new system folder on another disk blocks until it is added here, which is the
+# safe direction; the report always lists what was set aside.
+SYSTEM_FOLDERS = ('/tmp/snap-private-tmp', '/var/log/private', '/var/log/chrony', '/var/log/unattended-upgrades',
+                  '/var/log/amazon', '/var/spool/rsyslog', '/var/spool/cron/crontabs', '/var/lib/apt/lists/partial',
+                  '/var/lib/polkit-1', '/var/lib/chrony', '/var/lib/udisks2', '/var/lib/snapd/void',
+                  '/var/lib/snapd/cookie', '/var/lib/update-notifier/package-data-downloads/partial',
+                  '/var/lib/amazon', '/var/cache/apt/archives/partial', '/var/cache/ldconfig', '/var/cache/pollinate',
+                  '/var/cache/private', '/var/cache/apparmor', '/etc/credstore.encrypted', '/etc/credstore')
 SYSTEM_NAME_PREFIXES = ('/tmp/systemd-private-', '/var/tmp/systemd-private-')
-NEVER_SYSTEM = ('/var/lib/docker', '/var/lib/containerd', '/var/lib/containers', '/var/lib/lxc', '/var/lib/lxd',
-                '/var/lib/libvirt', '/var/lib/machines', '/var/lib/mysql', '/var/lib/postgresql', '/home', '/opt',
-                '/srv', '/mnt', '/media', '/data')
 ALWAYS_BLOCK_RE = re.compile(r'pisot|q_search|recert|results\.jsonl|unwind|checkpoint|muse-resume|certs-t\d|t\d+run', re.I)   # in any part of the path
 BENIGN_CKPT_RE = re.compile(r'^(q_t\d+_L\d+_.*\.txt|\.tmp.*|.*\.part)$')      # piece files and temporary files of a running cell
 SKIP_LISTING = ('.ssh', '.aws', '.config', '.gnupg')                           # folders by these names are never listed in the report
@@ -210,9 +214,9 @@ def system_folder(rel_path, uid):
         return False
     if under(rel_path, ROOT_ONLY):
         return True
-    if uid != 0 or under(rel_path, NEVER_SYSTEM):
+    if uid != 0:
         return False
-    return under(rel_path, SYSTEM_PREFIXES) or rel_path.startswith(SYSTEM_NAME_PREFIXES)
+    return under(rel_path, SYSTEM_FOLDERS) or rel_path.startswith(SYSTEM_NAME_PREFIXES)
 
 
 def describe_owner(path):
