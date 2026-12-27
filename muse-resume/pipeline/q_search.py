@@ -412,7 +412,7 @@ def _load_filter_progress(path, ident):
     try:
         with open(path) as f:
             raw = f.read().split('\n')
-    except OSError:
+    except FileNotFoundError:
         return None
     try:
         head = json.loads(raw[0])
@@ -447,7 +447,8 @@ def _kept_path(case, t, delta, L):
 
 def _strong_rows(path):
     """The FOUND and unresolved survivor rows anywhere in a saved file: a sidecar, a check's progress, a
-    split state or a checkpoint. Lines that do not parse are skipped, so a torn file gives what it has."""
+    split state or a checkpoint. Lines that do not parse are skipped, so a torn file gives what it has.
+    No file means no rows. A file that is there and cannot be read raises: a solution may be in it."""
     out = []
     try:
         with open(path) as f:
@@ -462,7 +463,7 @@ def _strong_rows(path):
                     continue
                 rows = [rec] if 'Q' in rec else (rec.get('surv') or []) + (rec.get('survivors') or [])
                 out += [s for s in rows if evidence.strong(s)]
-    except OSError:
+    except FileNotFoundError:
         pass
     return out
 
@@ -486,8 +487,10 @@ def saved_evidence(case, t, delta, L):
     """Every FOUND or unresolved row this node has saved for the cell, once per survivor."""
     cell, pdir = (case, t, delta, L), _parts_dir(case, t, delta, L)
     paths = [_kept_path(*cell), _surv_path(*cell), _split_state_path(*cell), _ckpt_path(*cell)]
-    if os.path.isdir(pdir):
+    try:
         paths += [os.path.join(pdir, n) for n in sorted(os.listdir(pdir)) if n.endswith('.filter.jsonl')]
+    except FileNotFoundError:
+        pass
     return [s for _, s in evidence.by_q([s for p in paths for s in _strong_rows(p)]).values()]
 
 
@@ -585,9 +588,14 @@ def clear_saved_check(case, t, delta, L, spec):
 
 def _clear_saved_tag(case, t, delta, L, tag):
     """clear_saved_check by tag. The progress may be from before a restart that did not read it (the
-    chunked check never does), so its FOUND and unresolved rows are kept first."""
+    chunked check never does), so its FOUND and unresolved rows are kept first. If that fails nothing is
+    removed: the merge is already saved, and split_result reads the file again before the cell is stored."""
     pdir = _parts_dir(case, t, delta, L)
-    keep_evidence(case, t, delta, L, _strong_rows(_filter_progress_path(pdir, tag)))
+    try:
+        keep_evidence(case, t, delta, L, _strong_rows(_filter_progress_path(pdir, tag)))
+    except (OSError, UnicodeError) as e:
+        print(f'saved check of {case}{t} d{delta} L{L} left in place: {e!r}', flush=True)
+        return
     for p in (_enum_meta_path(pdir, tag), _filter_progress_path(pdir, tag)):
         try:
             os.remove(p)
@@ -1602,7 +1610,8 @@ def split_result(state, trace_k=2):
     """Result row in the legacy run_case format + split diagnostics.
 
     Every FOUND or unresolved row saved for the cell is in it, also from the progress of a piece that
-    was split after a restart: its children never open the parent's file."""
+    was split after a restart: its children never open the parent's file. Raises OSError if a saved file
+    cannot be read; the cell must then not be stored or cleaned up."""
     case, t, delta, L = state['case'], state['t'], state['delta'], state['L']
     survivors, saved = _load_all_survivors(state), saved_evidence(case, t, delta, L)
     if saved:

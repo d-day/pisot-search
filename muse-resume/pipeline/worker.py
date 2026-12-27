@@ -1086,7 +1086,12 @@ def main():
             return
         case, t, delta, L = key
         c_fin = time.perf_counter()
-        r = split_result(state, trace_k=trace_k)
+        try:
+            r = split_result(state, trace_k=trace_k)
+        except (OSError, UnicodeError) as e:
+            # A saved file of the cell cannot be read, and a solution may be in it: store and delete nothing.
+            _quarantine_task(key, f'saved progress cannot be read: {e!r}')
+            return
         total_candidates += len(r['survivors'])
         with open(results_path, 'a') as f:
             f.write(json.dumps(r) + '\n'); f.flush()
@@ -1157,7 +1162,10 @@ def main():
             # resumable state and go through the normal claim gate again.
             pending.append(key)
         else:
-            _archive(key, reason)
+            try:
+                _archive(key, reason)
+            except (OSError, UnicodeError) as exc:          # left where it is
+                _report('archive_error', **_task_fields(key), error=str(exc))
         states.pop(key, None)
         in_flight_specs.pop(key, None)
         if s3q and s3q.owns(label(key)):
@@ -1398,7 +1406,11 @@ def main():
                         ckpt_pull_sec = round(time.perf_counter() - _tpull, 4)
                     last_push[nxt] = time.time()
             c_load = time.perf_counter()
-            st = load_or_init_split(case, t, delta, L, trace_k=trace_k)
+            try:
+                st = load_or_init_split(case, t, delta, L, trace_k=trace_k)
+            except (OSError, UnicodeError) as e:
+                _quarantine_task(nxt, f'saved progress cannot be read: {e!r}')
+                continue
             if mirror is not None:
                 mirror.cell_loaded(nxt, st)
             shadow.emit('task_claim', **_task_fields(nxt),
