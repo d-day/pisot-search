@@ -175,6 +175,16 @@ class Budgets(unittest.TestCase):
         self.assertAlmostEqual(q.budget.used['w'], a.used['w'] + b.used['w'])
         self.assertAlmostEqual(t1.units['w'] + t2.units['w'], q.budget.used['w'], delta=1e-6)
 
+    def test_the_unit_rate_follows_the_table_size(self):
+        q, _ = make_queue(FakeTable(), units_per_s=5, table_units=100)
+        self.assertAlmostEqual(q.set_fleet_nodes(2), 100 * 0.8 / 2)
+        q2, _ = split_queue(FakeTable(), FakeTable(), units_per_s=5, table_units=50)
+        self.assertAlmostEqual(q2.set_fleet_nodes(1), 50 * 0.8)
+        for b in q2.budget.tables:
+            self.assertAlmostEqual(b.rate['w'], 40.0)
+        with self.assertRaises(ValueError):
+            make_queue(FakeTable(), table_units=0)
+
     def test_no_second_table_keeps_the_single_budget(self):
         q, _ = make_queue(FakeTable(), units_per_s=5)
         self.assertFalse(isinstance(q.budget, MultiBudget))
@@ -196,6 +206,13 @@ class Worker(unittest.TestCase):
         self.assertFalse(self.pw.settings({})['table2'])
         self.assertFalse(self.pw.settings({'PISOT_TEST_PIECE_QUEUE_TABLE2': '0'})['table2'])
         self.assertTrue(self.pw.settings({'PISOT_TEST_PIECE_QUEUE_TABLE2': '1'})['table2'])
+
+    def test_the_table_size_setting(self):
+        self.assertEqual(self.pw.settings({})['table_units'], 25)
+        self.assertEqual(self.pw.settings({'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': '200'})['table_units'], 200)
+        for bad in ('0', '1001', 'x', '-5'):
+            with self.assertRaises(ValueError):
+                self.pw.settings({'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': bad})
 
     def test_anything_but_0_or_1_is_refused(self):
         for bad in ('2', 'yes', '-1'):
