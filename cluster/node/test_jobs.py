@@ -228,6 +228,34 @@ class Format(unittest.TestCase):
         with self.assertRaises(J.BadJob):
             J.check(job(item_concurrency=2))
 
+    def test_split_depth_and_big_results_are_off_by_default_and_belong_to_a_work_list_job(self):
+        base = ['start', 'sweep-1', '--code', 'b2' * 20, '--workdir', 'rust', '--program', 'run_item.py {item} {item_out}',
+                '--what', 'x', '--learn', 'y', '--series', 'z']
+        blank = dict(t_min=None, t_max=None, about={})
+        plain = cli.wanted(cli.parser().parse_args(base + ['--items', 'items.jsonl']))
+        self.assertNotIn('split_depth', plain)
+        self.assertNotIn('list_results', plain)
+        env = J.job_env({}, 'n1', URI, J.check(job(**dict(plain, **blank))))
+        self.assertNotIn('PISOT_TEST_ITEM_SPLIT_DEPTH', env)
+        self.assertNotIn('PISOT_TEST_LIST_RESULTS', env)
+        on = cli.wanted(cli.parser().parse_args(base + ['--items', 'items.jsonl', '--split-depth', '2',
+                                                        '--big-results', 's3']))
+        checked = J.check(job(**dict(on, **blank)))
+        env = J.job_env({}, 'n1', URI, checked)
+        self.assertEqual((env['PISOT_TEST_ITEM_SPLIT_DEPTH'], env['PISOT_TEST_LIST_RESULTS']), ('2', 's3'))
+        self.assertEqual((J.stored(checked)['split_depth'], J.stored(checked)['list_results']), (2, 's3'))
+        for bad in (-1, 5, True, '2'):
+            with self.subTest(depth=bad), self.assertRaises(J.BadJob):
+                J.check(job(**dict(plain, **blank, split_depth=bad)))
+        with self.assertRaises(J.BadJob):
+            J.check(job(**dict(plain, **blank, list_results='gcs')))
+        one = cli.wanted(cli.parser().parse_args(base))                          # a program job with no items
+        for kw in (dict(split_depth=1), dict(list_results='s3')):
+            with self.subTest(kw=kw), self.assertRaises(J.BadJob):
+                J.check(job(**dict(one, **blank, **kw)))
+            with self.subTest(search=kw), self.assertRaises(J.BadJob):
+                J.check(job(**kw))
+
     def test_retry_starts_a_work_list_job_again_like_any_other_job(self):
         # After a crash or an outage it is the right command. It does not reset item failures (the docs say so).
         class Store:
@@ -1611,7 +1639,7 @@ class OneWay(unittest.TestCase):
         import re
         own = {'ABOUT', 'BY', 'CELLS', 'CERTS', 'CODE', 'FOREIGN', 'FOREIGN_LOG', 'KIND', 'PER_CELL', 'PIP', 'PROGRAM',
                'QUEUE', 'RECHECK', 'SEARCHER', 'SHARED', 'SURVIVORS', 'UPLOAD', 'VERIFIER', 'WORKDIR',
-               'ITEMS', 'LEASE_S', 'ITEM_CONCURRENCY', 'BUNDLE', 'BUNDLE_SHA'}      # fields of a job
+               'ITEMS', 'LEASE_S', 'ITEM_CONCURRENCY', 'BUNDLE', 'BUNDLE_SHA', 'ITEM_SPLIT_DEPTH', 'LIST_RESULTS'}      # fields of a job
         made = {'DIR', 'RUN_ID', 'GIT_SHA', 'SEARCHER_LABEL', 'VERIFIER_LABEL', 'OVERLAY'}      # made on the node
         used = set()
         for folder in ('cluster/node', 'muse-resume/pipeline'):
