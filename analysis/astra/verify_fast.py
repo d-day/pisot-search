@@ -64,6 +64,19 @@ from math import comb, gcd
 import time
 
 import verify as _ref
+# Refuse a look-alike: the repository has another verify.py (muse-resume/handoff_verify/herglotz), and
+# "import verify" takes whichever comes first on sys.path. Every equality check against the reference
+# would be meaningless if this were the wrong one, so the reference must sit next to this file.
+import os as _os
+_ref_file = getattr(_ref, '__file__', None) or ''
+_here_dir = _os.path.dirname(_os.path.abspath(__file__))
+if not (_ref_file and _os.path.isfile(_ref_file)
+        and _os.path.samefile(_os.path.dirname(_os.path.abspath(_ref_file)), _here_dir)):
+    raise ImportError(
+        'verify_fast (%s) found a different verify.py on sys.path: %s. The reference must be %s. '
+        'Put analysis/astra ahead of every other folder that holds a verify.py.'
+        % (_os.path.abspath(__file__), _ref_file or '(no file)', _os.path.join(_here_dir, 'verify.py')))
+
 from verify import det, resultant, mul, lift, divlin  # noqa: F401  (det for tests and readers)
 
 # Counters for a run's log (DIAGNOSTICS): calls of check, how many fell back to
