@@ -16,6 +16,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 from unittest import mock
@@ -163,6 +164,52 @@ class Loop(unittest.TestCase):
         # A1's summary names the qcache it uploaded, byte for byte.
         blob = self.s3q.blobs[pw._qcache_blob_name(6, 4, 2)]
         self.assertTrue(pw.qcache_matches_a1(summary, blob))
+
+    def test_each_piece_note_says_where_its_time_went_and_how_long_it_waited(self):
+        class Timed(Plan):
+            def __call__(self, *a):
+                res = super().__call__(*a)
+                res['phases'] = {'enum_sec': 1.25, 'qparts_sec': 0.5, 'filter_sec': 2.0,
+                                 't_end': time.time() - 3.0}
+                return res
+
+        shadow = Shadow()
+        res = self.run_one(Timed(), shadow=shadow)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        notes = [kw for name, kw in shadow.events if name == 'subtask_attempt']
+        self.assertEqual(len(notes), 2)
+        for n in notes:
+            self.assertEqual(n['phases'], {'enum_sec': 1.25, 'qparts_sec': 0.5, 'filter_sec': 2.0})
+            self.assertGreaterEqual(n['collect_wait_sec'], 3.0)      # t_end was 3 s ago
+            self.assertGreaterEqual(n['commit_sec'], 0.0)
+            self.assertEqual((n['n_children'], n['children']), (0, []))
+
+    def test_a_piece_with_no_timings_still_gets_a_note_without_them(self):
+        shadow = Shadow()
+        self.run_one(shadow=shadow)
+        notes = [kw for name, kw in shadow.events if name == 'subtask_attempt']
+        self.assertEqual(len(notes), 2)
+        for n in notes:
+            self.assertEqual(n['phases'], {})
+            self.assertNotIn('collect_wait_sec', n)
+            self.assertIn('commit_sec', n)
+
+    def test_the_summary_counts_the_dispatch_thread_time_and_each_cell_notes_its_assembly(self):
+        shadow = Shadow()
+        res = self.run_one(shadow=shadow)
+        c = res['counters']
+        for name in ('claim', 'commit', 'assemble', 'assembly_try', 'assembly_data',
+                     'assembly_finish', 'refresh', 'wait'):
+            self.assertIn(f'dispatch_{name}_sec', c, name)
+            self.assertIn(f'dispatch_{name}_n', c, name)
+        self.assertEqual(c['dispatch_commit_n'], 2)             # one commit per piece
+        self.assertEqual(c['dispatch_assembly_data_n'], 1)
+        self.assertEqual(c['dispatch_assembly_finish_n'], 1)
+        asm = [kw for name, kw in shadow.events if name == 'cell_assembled']
+        self.assertEqual(len(asm), 1)
+        self.assertEqual(asm[0]['cell'], CELL)
+        for f in ('try_sec', 'data_sec', 'finish_sec', 'leaves', 'splits'):
+            self.assertIn(f, asm[0])
 
     def test_a_piece_that_times_out_is_split_and_the_cell_still_completes(self):
         pid = ps.pid_of(ROOTS[0])
