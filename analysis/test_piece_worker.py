@@ -164,6 +164,91 @@ class Loop(unittest.TestCase):
         blob = self.s3q.blobs[pw._qcache_blob_name(6, 4, 2)]
         self.assertTrue(pw.qcache_matches_a1(summary, blob))
 
+    # ---- FANOUT: the children of a piece that stopped early are halved at once ----
+
+    CURSOR = [3, 2, 1]
+
+    def stopped_early(self):
+        """A plan whose first root piece stops once at CURSOR (status 'resumed'); the rest is done."""
+        pid0 = ps.pid_of(ROOTS[0])
+        outer = self
+
+        class Stops(Plan):
+            def __call__(self, case, t, delta, L, spec, eff, trace_k):
+                res = super().__call__(case, t, delta, L, spec, eff, trace_k)
+                if ps.pid_of(spec) == pid0 and res['status'] == 'done':
+                    res['status'], res['resume_cursor'] = 'resumed', list(outer.CURSOR)
+                return res
+        kids = q_search._continue_specs(ROOTS[0], self.CURSOR, 6, 4,
+                                        q_search.ceiling('A', 6, 1, 4, trace_k=2),
+                                        depth=q_search._split_depth(6))
+        return Stops(), kids
+
+    def test_fanout_is_off_by_default_and_a_stopped_piece_commits_its_children_whole(self):
+        plan, kids = self.stopped_early()
+        res = self.run_one(plan)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(res['pq'].counters['pieces_committed_split'], 0)
+        self.assertNotIn('fanout_splits', res['counters'])
+        searched = {pid for pid, _ in plan.calls}
+        for kid in kids:
+            self.assertIn(ps.pid_of(kid), searched)
+
+    def test_fanout_halves_the_children_nearest_the_cursor_and_the_cell_still_completes(self):
+        plan, kids = self.stopped_early()
+        shadow = Shadow()
+        res = self.run_one(plan, shadow=shadow, config=cfg(fanout=2))
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(len(rows(res['results'])), 1)
+        c = res['counters']
+        self.assertEqual((c['fanout_splits'], c['fanout_partials']), (2, 1))
+        self.assertEqual(res['pq'].counters['pieces_committed_split'], 2)
+        ceil = q_search.ceiling('A', 6, 1, 4, trace_k=2)
+        queue = [k for k in kids if not q_search._spec_resume(k)]
+        split, made = [], 0
+        while queue and made < 2:
+            spec = queue.pop(0)
+            halves = q_search._split_spec(q_search._spec_ranges(spec), 6, 4, ceil,
+                                          depth=q_search._split_depth(6))
+            if halves:
+                split.append(ps.pid_of(spec))
+                made += 1
+                queue.extend(halves)
+        searched = {pid for pid, _ in plan.calls}
+        self.assertEqual(len(split), 2)
+        for pid in split:                       # halved pieces are never searched whole
+            self.assertNotIn(pid, searched)
+        self.assertIn(ps.pid_of([k for k in kids if q_search._spec_resume(k)][0]), searched)
+        fanned = [kw for name, kw in shadow.events if name == 'pieces_fanned']
+        self.assertEqual([kw['splits'] for kw in fanned], [2])
+
+    def test_the_audit_accepts_a_cell_whose_stopped_piece_was_fanned_out(self):
+        import audit_cell
+        plan, _kids = self.stopped_early()
+        res = self.run_one(plan, config=cfg(fanout=3))
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        rep = audit_cell.audit(res['pq'].store, CELL_KEY, rows(res['results'])[0], None)
+        # This harness seeds two made-up first pieces, so the audit's "roots.json is what
+        # load_or_init_split makes" check cannot pass here; every other check must.
+        others = [m for m in rep.failed if not m.startswith('roots.json has')]
+        self.assertEqual(others, [], rep.text(CELL))
+        self.assertTrue(any('lists exactly the children' in m for m in rep.passed), rep.text(CELL))
+
+    def test_fanout_stops_at_its_budget_and_never_splits_the_resume_child(self):
+        plan, kids = self.stopped_early()
+        res = self.run_one(plan, config=cfg(fanout=1))
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(res['counters']['fanout_splits'], 1)
+        resume_pid = ps.pid_of([k for k in kids if q_search._spec_resume(k)][0])
+        self.assertIn(resume_pid, {pid for pid, _ in plan.calls})
+
+    def test_the_fanout_setting_is_a_whole_number_from_0_to_16(self):
+        self.assertEqual(pw.settings({})['fanout'], 0)
+        self.assertEqual(pw.settings({pw.FANOUT_ENV: '16'})['fanout'], 16)
+        for bad in ('17', '-1', 'x', '1.5'):
+            with self.assertRaises(ValueError):
+                pw.settings({pw.FANOUT_ENV: bad})
+
     def test_a_piece_that_times_out_is_split_and_the_cell_still_completes(self):
         pid = ps.pid_of(ROOTS[0])
         res = self.run_one(Plan({pid: ['timeout']}))
