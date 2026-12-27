@@ -636,10 +636,11 @@ node_up_uri() {
   u="${u#s3://}"; echo "s3://${u%%/*}/queue/up/${PISOT_NODE_NAME:-$CLUSTER}.json"
 }
 wait_node_signal() {  # wait_node_signal START_EPOCH [secs]
+  NODE_UP_COMMIT=""; NODE_UP_BOOT=""      # set before the dry-run return: start.sh prints them under `set -u`
   [ "$DRY_RUN" = 1 ] && return 0
   local t0="$1" secs="${2:-$START_NODE_WAIT}" u body ts end _t0 _polls=0 _stale=0
   u="$(node_up_uri)" || return 2
-  _t0="$(_trace_now_ms)"; end=$(( SECONDS + secs )); NODE_UP_COMMIT=""; NODE_UP_BOOT=""
+  _t0="$(_trace_now_ms)"; end=$(( SECONDS + secs ))
   while [ "$SECONDS" -lt "$end" ]; do
     _polls=$((_polls + 1))
     body="$(aws s3 cp "$u" - --only-show-errors 2>/dev/null)" || body=""
