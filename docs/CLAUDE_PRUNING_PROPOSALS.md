@@ -1,9 +1,5 @@
 # Pisot search: class-level pruning proposals (trace −2)
 
-> **Archived 2026-12-26.**
-> Historical record, not current truth.
-> See `docs/INDEX.md` for the current map.
-
 Claude · 20 December 2026 · requested by Drew (d-day)
 
 ## Summary
