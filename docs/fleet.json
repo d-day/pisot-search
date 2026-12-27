@@ -81,19 +81,6 @@
         "stored_on": "2026-12-25"
       },
       {
-        "alias": "aws-e2-old-final",
-        "kind": "snapshot",
-        "provider": "aws",
-        "place": "us-east-2",
-        "size_gb": 30,
-        "made_on": "2026-12-21",
-        "source_node": "aws-east2",
-        "purpose": "Final copy of the old E2 disk, taken just before that machine was retired.",
-        "keep_until": "undecided",
-        "stored_gb": 8.8,
-        "stored_on": "2026-12-25"
-      },
-      {
         "alias": "aws-w2-unwind",
         "kind": "snapshot",
         "provider": "aws",
