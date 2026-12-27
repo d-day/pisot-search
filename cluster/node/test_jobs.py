@@ -261,6 +261,8 @@ class Format(unittest.TestCase):
 
     @unittest.skipUnless(os.name == 'posix', 'needs symlinks and chmod')
     def test_a_bundle_is_checked_and_unpacked_safely(self):
+        import errno
+        import fnmatch
         import hashlib
         import io
         import tarfile
@@ -282,8 +284,23 @@ class Format(unittest.TestCase):
                     elif kind == 'link':
                         ti.type, ti.linkname = tarfile.SYMTYPE, data
                         tar.addfile(ti)
+                    elif kind == 'sparse':          # the old GNU kind, whose declared size can be false
+                        ti.type, ti.size = tarfile.GNUTYPE_SPARSE, data
+                        tar.addfile(ti)
             with open(path, 'rb') as f:
                 return path, hashlib.sha256(f.read()).hexdigest()
+
+        def put(path, sha):
+            """The archive where a job's node would find it, named by its hash; returns the address."""
+            uri = os.path.join(t, 'store', sha, 'in', f'{sha}.tgz')
+            os.makedirs(os.path.dirname(uri), exist_ok=True)
+            shutil.copy(path, uri)
+            return uri
+
+        def fresh(name):
+            d = os.path.join(t, name)
+            os.makedirs(d)
+            return d
 
         # A plain bundle is unpacked once per hash; the copy command is only run the first time.
         path, sha = make('ok.tgz', [('dir', 'proj', None), ('file', 'proj/a.txt', b'hello')])
@@ -292,43 +309,76 @@ class Format(unittest.TestCase):
         with open(aws, 'w') as f:
             f.write(f'#!/bin/sh\necho "$@" >> "{calls}"\ncp "$3" "$4"\n')
         os.chmod(aws, 0o755)
-        run = os.path.join(t, 'run')
-        os.makedirs(run)
-        uri = f'{os.path.dirname(path)}/in/{sha}.tgz'
-        os.makedirs(os.path.dirname(uri))
-        shutil.copy(path, uri)
+        run = fresh('run')
+        uri = put(path, sha)
+        # The half of an earlier download that was killed is not left lying about.
+        stale = os.path.join(run, 'bundle.tgz.0900006B')
+        with open(stale, 'w') as f:
+            f.write('partial')
         dest = program_job.fetch_bundle(aws, uri, sha, run)
         self.assertEqual(dest, os.path.join(run, 'bundle'))
         with open(os.path.join(dest, 'proj', 'a.txt')) as f:
             self.assertEqual(f.read(), 'hello')
         self.assertFalse(os.stat(os.path.join(dest, 'proj', 'a.txt')).st_mode & 0o6000)
-        self.assertFalse(os.path.exists(os.path.join(run, 'bundle.tgz')))    # the download is not kept
+        self.assertEqual([n for n in os.listdir(run) if n.startswith('bundle.tgz')], [])
+        # Started again with the same hash: nothing is fetched, and what a build left in the folder stays.
+        built = os.path.join(dest, 'proj', 'built.olean')
+        with open(built, 'w') as f:
+            f.write('product')
         program_job.fetch_bundle(aws, uri, sha, run)
+        self.assertTrue(os.path.exists(built))
         with open(calls) as f:
             self.assertEqual(len(f.read().splitlines()), 1)
+        # What a node sends out with a run folder never includes the bundle or a half-fetched one.
+        for name in ('bundle/proj/a.txt', 'bundle.tgz', 'bundle.tgz.0900006B'):
+            self.assertTrue(any(fnmatch.fnmatch(name, pat) for pat in job_loop.NOT_COPIED), name)
 
-        # Refused, because trying again would change nothing: the bytes are not the ones named,
-        # the address is not this hash's, or the archive could write outside its folder.
-        with self.assertRaises(program_job.Refused):
-            program_job.fetch_bundle(aws, uri, 'cd' * 32, os.path.join(t, 'run2'))
-        with self.assertRaises(program_job.Refused):
-            program_job.fetch_bundle(aws, uri, sha.replace(sha[0], 'f' if sha[0] != 'f' else 'e'), os.path.join(t, 'run3'))
-        for name, members in (('up', [('file', '../evil', b'x')]),
-                              ('abs', [('file', '/tmp/evil', b'x')]),
-                              ('link', [('link', 'proj', '/etc')])):
+        # Refused, because trying again would change nothing: the bytes are not the ones named
+        # (at an address that is right for the hash, so it is the contents that are checked) ...
+        other, _ = make('other.tgz', [('file', 'x', b'different bytes')])
+        wrong = put(other, 'cd' * 32)
+        with self.assertRaisesRegex(program_job.Refused, 'does not match its SHA-256'):
+            program_job.fetch_bundle(aws, wrong, 'cd' * 32, fresh('run-wrong'))
+        # ... or the address is not this hash's.
+        with self.assertRaisesRegex(program_job.Refused, 'address'):
+            program_job.fetch_bundle(aws, uri, 'cd' * 32, fresh('run-addr'))
+        # ... or the archive could write outside its folder, or is not made of plain files and folders.
+        escape = os.path.join(t, 'evil-abs')
+        for name, members, where in (('up', [('file', '../evil', b'x')], 'run-up/evil'),
+                                     ('abs', [('file', escape, b'x')], 'evil-abs'),
+                                     ('link', [('link', 'proj', '/etc')], 'run-link/bundle/proj'),
+                                     ('sparse', [('sparse', 'big', 0)], 'run-sparse/bundle/big')):
             bad_path, bad_sha = make(name + '.tgz', members)
-            bad_uri = f'{os.path.dirname(bad_path)}/in/{bad_sha}.tgz'
-            os.makedirs(os.path.dirname(bad_uri), exist_ok=True)
-            shutil.copy(bad_path, bad_uri)
-            bad_run = os.path.join(t, 'run-' + name)
-            os.makedirs(bad_run)
+            bad_run = fresh('run-' + name)
             with self.subTest(name), self.assertRaises(program_job.Refused):
-                program_job.fetch_bundle(aws, bad_uri, bad_sha, bad_run)
-            self.assertFalse(os.path.exists(os.path.join(bad_run, 'bundle.tgz')))
-            self.assertFalse(os.path.exists(os.path.join(t, 'evil')))
-        # A copy that fails is not a reason to give up: the job loop tries again.
+                program_job.fetch_bundle(aws, put(bad_path, bad_sha), bad_sha, bad_run)
+            self.assertFalse(os.path.lexists(os.path.join(t, where)), where)
+            # The check does not rest on tarfile's own filter, which older Pythons do not have.
+            with tarfile.open(bad_path) as tf, self.assertRaises(program_job.Refused):
+                program_job.scan_bundle(tf)
+            self.assertEqual([n for n in os.listdir(bad_run) if n.startswith('bundle.tgz')], [])
+        # The limits stop it early, before it is all read or written.
+        big_path, big_sha = make('many.tgz', [('file', f'f{i}', b'12345') for i in range(5)])
+        for limit, value in (('MAX_BUNDLE_FILES', 3), ('MAX_UNPACKED_BYTES', 12)):
+            with self.subTest(limit), mock.patch.object(program_job, limit, value), \
+                    self.assertRaisesRegex(program_job.Refused, 'too big'):
+                program_job.fetch_bundle(aws, put(big_path, big_sha), big_sha, fresh('run-' + limit))
+        # A fault of this machine is not the bundle's fault: tried again, and nothing is marked done.
+        full = fresh('run-full')
+        with mock.patch.object(tarfile.TarFile, 'extractall', side_effect=OSError(errno.ENOSPC, 'No space left')), \
+                self.assertRaises(program_job.Failed):
+            program_job.fetch_bundle(aws, uri, sha, full)
+        self.assertFalse(os.path.exists(os.path.join(full, 'bundle', '.pisot_bundle')))
+        self.assertEqual(program_job.fetch_bundle(aws, uri, sha, full), os.path.join(full, 'bundle'))
+        # A copy that fails is not a reason to give up either.
         with self.assertRaises(program_job.Failed):
-            program_job.fetch_bundle('false', uri.replace('ok', 'gone'), sha, os.path.join(t, 'run4'))
+            program_job.fetch_bundle('false', uri, sha, fresh('run-nocopy'))
+        # `job.py start` applies the same rules, so a bundle the node would refuse never becomes a job.
+        with self.assertRaises(J.BadJob):
+            cli.bundle_sha(make('link2.tgz', [('link', 'proj', '/etc')])[0])
+        with self.assertRaises(J.BadJob):
+            cli.bundle_sha(os.path.join(t, 'calls'))                # not a tar.gz at all
+        self.assertEqual(cli.bundle_sha(path), sha)
 
     @unittest.skipUnless(os.name == 'posix', 'needs a shell script as python')
     def test_packages_are_installed_once_and_must_be_pinned(self):

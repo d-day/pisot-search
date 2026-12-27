@@ -51,7 +51,7 @@ COPY_SEC = 600              # how long one copy of a run folder may take ...
 COPY_STOP_SEC = 25          # ... and once the node itself was asked to stop
 # Not copied with a run folder: code, builds and checkpoints are large and are not results.
 # The bundle is a job's private input: never copied out again.
-NOT_COPIED = ('code/*', 'bin/*', 'ckpt/*', 'pylib/*', 'bundle/*', 'bundle.tgz', 'out/*', '*.tmp')
+NOT_COPIED = ('code/*', 'bin/*', 'ckpt/*', 'pylib/*', 'bundle/*', 'bundle.tgz*', 'out/*', '*.tmp')
 LOG_EXCERPT = 'worker_excerpt.log'   # what worker.log gained while this node ran the job
 LOG_EXCERPT_BYTES = 4_000_000       # the end of it, when it is longer
 # What a job's copy also holds about the node, so nothing has to be read from the machine by hand

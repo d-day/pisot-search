@@ -51,6 +51,7 @@ import wake  # noqa: E402
 import run_about  # noqa: E402
 import work_list as WL  # noqa: E402
 import work_list_runner as WLR  # noqa: E402
+import program_job  # noqa: E402  (the node's rules for a bundle)
 
 URI_FILE = '~/.config/pisot/jobs_uri'
 FRESH_SEC = 900     # nodes report every 5 minutes
@@ -178,6 +179,7 @@ def bundle_sha(path):
     """The SHA-256 of a bundle file, after checking it is a gzip tar of a size a node will take."""
     import hashlib
     import tarfile
+    import zlib
     try:
         size = os.path.getsize(path)
     except OSError as e:
@@ -190,6 +192,13 @@ def bundle_sha(path):
                 raise J.BadJob('--bundle must be a .tar.gz file')
     except OSError as e:
         raise J.BadJob(f'--bundle {path}: {e.strerror or e}')
+    try:        # the node's own rules, so a bundle it would refuse is refused here, before the job exists
+        with tarfile.open(path, 'r:gz') as t:
+            program_job.scan_bundle(t)
+    except program_job.Refused as e:
+        raise J.BadJob(f'--bundle: {e}')
+    except (tarfile.TarError, EOFError, OSError, zlib.error) as e:
+        raise J.BadJob(f'--bundle {path} is not a readable tar.gz: {e}')
     h = hashlib.sha256()
     with open(path, 'rb') as f:
         for chunk in iter(lambda: f.read(1 << 20), b''):
@@ -345,7 +354,8 @@ def start(store, a, now):
             if job['bundle']:
                 upload_bundle(store, job, a.bundle)
             if not store.add(job):
-                sys.exit(f'error: could not add {a.id}: S3 refused the write, or the id was just taken')
+                sys.exit(f'error: could not add {a.id}: S3 refused the write, or the id was just taken'
+                         + (f'. The bundle stays at {J.program_bundle(store.uri, a.id, job["bundle"])}' if job['bundle'] else ''))
             print(f'{a.id}: added as a {kind} job')
     else:
         clash = [k for k in FIXED if k in want and want[k] != old[k]]

@@ -34,7 +34,8 @@ moves later does not change a job that has begun, on this node or on one that ta
 over (which first fetches the output so far). This script does the uploads. Cloud keys
 are left out of the program's environment, but that is not a wall: the program runs as
 the node's own user, so it can reach whatever that user can. Only people who can push
-to the repository can make a node run a program.
+to the repository can make a node run a program; a bundle widens that to anyone who can write
+the job list and the test-runs folder in the bucket (docs/JOBS.md, "Bundles and Lean projects").
 
 Exit status, read by run.sh and the job loop:
   0   the program finished (exit 0); the output is uploaded
@@ -50,6 +51,8 @@ Exit status, read by run.sh and the job loop:
       The job loop tries again and leaves the job alone after 3 failures in a row.
 """
 import argparse
+import glob
+import gzip
 import hashlib
 import json
 import os
@@ -61,6 +64,7 @@ import sys
 import tarfile
 import threading
 import time
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import run_about  # noqa: E402  (cluster/run_about.py: the plain-English description of a run)
@@ -162,29 +166,41 @@ def install(pip, dest, python=sys.executable):
         f.write(want + '\n')
 
 
+def scan_bundle(t):
+    """The members of an open tar.gz that may be unpacked, or Refused. Only plain files (not the old
+    sparse kind, whose declared size can be false) and folders, with paths inside the target folder,
+    within the limits. It stops at the first member over a limit, so a hostile archive is not read to
+    the end first. Also used by `job.py start`, so a bad bundle is refused before the job exists."""
+    members, total = [], 0
+    for m in t:
+        parts = m.name.split('/')
+        if os.path.isabs(m.name) or '..' in parts:
+            raise Refused(f'the bundle holds {m.name!r}, a path outside its folder')
+        if m.type not in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE) or m.issparse():
+            raise Refused(f'the bundle holds {m.name!r}: only plain files and folders are allowed')
+        total += max(m.size, 0)
+        m.mode &= 0o777         # no set-id bits
+        members.append(m)
+        if len(members) > MAX_BUNDLE_FILES or total > MAX_UNPACKED_BYTES:
+            raise Refused(f'the bundle is too big to unpack (limits: {MAX_BUNDLE_FILES} files, '
+                          f'{MAX_UNPACKED_BYTES // 1024 ** 3} GB)')
+    return members
+
+
 def unpack(tgz, dest):
-    """The files of a tar.gz in dest. Only plain files and folders, inside dest, within size limits:
-    a bundle is trusted input from the person who started the job, but a mistake must not write
-    elsewhere or fill the disk."""
+    """The files of a tar.gz in dest. A damaged or unsafe archive is Refused (starting again would change
+    nothing); a fault of this machine, such as a full disk, is Failed, so the job loop tries again."""
     try:
         with tarfile.open(tgz, 'r:gz') as t:
-            members, total = [], 0
-            for m in t.getmembers():
-                total += max(m.size, 0)
-                parts = m.name.split('/')
-                if os.path.isabs(m.name) or '..' in parts:
-                    raise Refused(f'the bundle holds {m.name!r}, a path outside its folder')
-                if not (m.isreg() or m.isdir()):
-                    raise Refused(f'the bundle holds {m.name!r}: only plain files and folders are allowed')
-                m.mode &= 0o777         # no set-id bits
-                members.append(m)
-                if len(members) > MAX_BUNDLE_FILES or total > MAX_UNPACKED_BYTES:
-                    raise Refused(f'the bundle is too big to unpack (limits: {MAX_BUNDLE_FILES} files, '
-                                  f'{MAX_UNPACKED_BYTES // 1024 ** 3} GB)')
+            members = scan_bundle(t)
             kw = {'filter': 'data'} if hasattr(tarfile, 'data_filter') else {}
             t.extractall(dest, members=members, **kw)
-    except (tarfile.TarError, EOFError, OSError) as e:
+    except Refused:
+        raise
+    except (tarfile.TarError, EOFError, zlib.error, gzip.BadGzipFile) as e:     # BadGzipFile is an OSError too
         raise Refused(f'the bundle is not a readable tar.gz: {e}')
+    except OSError as e:
+        raise Failed(f'could not unpack the bundle on this machine: {e}')
 
 
 def fetch_bundle(aws, uri, sha, run_dir):
@@ -202,6 +218,11 @@ def fetch_bundle(aws, uri, sha, run_dir):
     if not BUNDLE_RE.fullmatch(sha) or not uri.endswith(f'/in/{sha}.tgz'):
         raise Refused('the bundle address does not match its hash')
     tgz = os.path.join(run_dir, 'bundle.tgz')
+    for old in glob.glob(tgz + '*'):        # the half of a download that was killed
+        try:
+            os.remove(old)
+        except OSError:
+            pass
     ok, err = aws_run(aws, 's3', 'cp', uri, tgz, '--only-show-errors', '--no-progress', timeout=1800)
     if not ok:
         raise Failed(f'could not fetch the bundle: {err}')
@@ -220,10 +241,11 @@ def fetch_bundle(aws, uri, sha, run_dir):
         with open(mark, 'w') as f:
             f.write(sha + '\n')
     finally:
-        try:
-            os.remove(tgz)
-        except OSError:
-            pass
+        for old in glob.glob(tgz + '*'):
+            try:
+                os.remove(old)
+            except OSError:
+                pass
     return dest
 
 

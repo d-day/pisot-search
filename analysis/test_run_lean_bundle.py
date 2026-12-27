@@ -16,12 +16,17 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, 'run_lean_bundle.sh')
 
+# Plays Lake as the real one behaves: step lines look like "✔ [3/7] Built T", and when Lean itself is killed
+# Lake reports it in its output and exits 1, not with the signal's status.
 FAKE_LAKE = '''#!/bin/sh
 echo "$@" >> "$FAKE_LOG"
+if [ "$1" = --version ]; then exit "${FAKE_VERSION_RC:-0}"; fi
 if [ "$1" = exe ]; then exit "${FAKE_CACHE_RC:-0}"; fi
-echo "[1/2] Built A"
+echo $$ > "$FAKE_LOG.pid"
+echo "✔ [1/2] Built A"
 sleep "${FAKE_SLEEP:-0}"
-echo "[2/2] Built B"
+echo "✔ [2/2] Built B"
+[ -n "$FAKE_LAKE_MSG" ] && echo "$FAKE_LAKE_MSG"
 exit "${FAKE_LAKE_RC:-0}"
 '''
 
@@ -66,7 +71,7 @@ class RunLeanBundle(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.result()['build_rc'], 0)
         with open(self.log) as f:
-            self.assertEqual(f.read().splitlines(), ['build --log-level=error P1Kit.Cover P1Kit.Other'])
+            self.assertEqual(f.read().splitlines(), ['--version', 'build --log-level=error P1Kit.Cover P1Kit.Other'])
         with open(os.path.join(self.out, 'progress.log')) as f:
             self.assertIn('the build finished', f.read())
 
@@ -74,11 +79,41 @@ class RunLeanBundle(unittest.TestCase):
         p = self.run_script(FAKE_SLEEP='3')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         with open(os.path.join(self.out, 'progress.log')) as f:
-            self.assertIn('running for', f.read())
+            text = f.read()
+        self.assertIn('running for', text)
+        self.assertIn('[1/2] Built A', text)       # the step Lake had reached, read from its real format
 
-    def test_a_lean_error_is_a_failed_check_and_a_kill_is_tried_again(self):
-        self.assertEqual(self.run_script(FAKE_LAKE_RC='1').returncode, 3)         # not retried by the job loop
-        self.assertEqual(self.run_script(FAKE_LAKE_RC='137').returncode, 1)       # out of memory: retried
+    def test_a_lean_error_is_a_failed_check_but_a_kill_or_a_download_is_tried_again(self):
+        self.assertEqual(self.run_script(FAKE_LAKE_RC='1', FAKE_LAKE_MSG='error: type mismatch').returncode, 3)
+        # Lake exits 1 when it is Lean that was killed, so the status alone would look like a Lean error.
+        self.assertEqual(self.run_script(FAKE_LAKE_RC='1', FAKE_LAKE_MSG='error: Lean exited with code 137').returncode, 1)
+        self.assertEqual(self.run_script(FAKE_LAKE_RC='137').returncode, 1)
+        self.assertEqual(self.run_script(FAKE_LAKE_RC='1',
+                                         FAKE_LAKE_MSG="fatal: unable to access 'https://x/': Could not resolve host").returncode, 1)
+
+    def test_a_toolchain_that_cannot_be_fetched_is_tried_again(self):
+        p = self.run_script(FAKE_VERSION_RC='1')
+        self.assertEqual(p.returncode, 1)
+        with open(self.log) as f:
+            self.assertNotIn('build', f.read())             # it never got as far as building
+
+    def test_it_stops_when_asked_and_leaves_no_build_running(self):
+        import signal
+        import time
+        e = dict(os.environ, HOME=os.path.join(self.t, 'home'), PATH=os.path.join(self.t, 'bin') + os.pathsep + os.environ['PATH'],
+                 FAKE_LOG=self.log, FAKE_SLEEP='60', LEAN_BUNDLE_PROGRESS_SEC='1')
+        proc = subprocess.Popen(['bash', SCRIPT, self.proj, self.out, '3'], env=e, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True)
+        self.addCleanup(lambda: os.killpg(proc.pid, signal.SIGKILL) if proc.poll() is None else None)
+        end = time.time() + 20
+        while not os.path.exists(self.log + '.pid') and time.time() < end:
+            time.sleep(0.1)
+        with open(self.log + '.pid') as f:
+            lake_pid = int(f.read())
+        proc.send_signal(signal.SIGTERM)
+        self.assertEqual(proc.wait(timeout=20), 143)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(lake_pid, 0)
 
     def test_the_bundles_own_check_decides_the_end(self):
         for rc, want in ((0, 0), (3, 3), (4, 4), (7, 1)):
@@ -96,7 +131,7 @@ class RunLeanBundle(unittest.TestCase):
         os.remove(self.log)
         self.assertEqual(self.run_script().returncode, 0)
         with open(self.log) as f:
-            self.assertEqual(f.read().splitlines()[0], 'exe cache get')
+            self.assertEqual(f.read().splitlines()[:2], ['--version', 'exe cache get'])
         self.assertEqual(self.run_script(FAKE_CACHE_RC='1').returncode, 1)        # not compiled from source instead
 
     def test_it_refuses_a_bundle_that_is_not_a_lean_project(self):

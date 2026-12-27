@@ -9,12 +9,13 @@
 #
 # Exit status, as the job system reads it:
 #   0  built, and job_check.sh (if there is one) passed
-#   3  the build failed (a Lean error), or job_check.sh exited 3
+#   3  the build failed with a Lean error, or job_check.sh exited 3
 #   4  job_check.sh says the result is incomplete (it exited 4)
-#   1  anything else: Lean could not be installed, the build was killed (often out of memory),
-#      or job_check.sh exited with another status. The job system tries these again.
+#   1  anything else: Lean or a package could not be downloaded, the build was killed (often out of
+#      memory), or job_check.sh exited with another status. The job system tries these again.
 #
-# Writes to OUT: build.log (errors only), progress.log (one line a minute), result.json.
+# Writes to OUT: build.log (Lake's output at its error level: step lines and errors), progress.log
+# (one line a minute), result.json, and cache.log when the Mathlib cache is fetched.
 # The build products stay inside PROJECT_DIR/.lake, which is not copied out and is kept for a restart.
 set -uo pipefail
 
@@ -36,6 +37,10 @@ say() { echo "[lean $(date -u +%H:%M:%S)] $*" | tee -a "$OUT/progress.log"; }
 export PATH="$HOME/.elan/bin:$PATH"
 
 if ! command -v lake >/dev/null 2>&1; then
+  if [ "$(uname -m)" != x86_64 ]; then
+    say "no Lean on this node, and the pinned installer is for x86_64 (this is $(uname -m)): pick an x86_64 node"
+    exit 1
+  fi
   say "no Lean on this node: installing elan from the pinned release"
   tmp="$(mktemp -d)"
   curl -fsSL "$ELAN_URL" -o "$tmp/elan.tgz" || { say "could not download elan"; rm -rf "$tmp"; exit 1; }
@@ -51,6 +56,9 @@ fi
 
 cd "$PROJ" || exit 1
 start=$(date +%s)
+# The first lake call in the folder downloads the Lean version named in lean-toolchain. Doing it on its own
+# means a failed download is a failure to try again, not mistaken for a Lean error in the build.
+lake --version >"$OUT/toolchain.log" 2>&1 || { say "the Lean toolchain could not be installed (see toolchain.log)"; exit 1; }
 export LEAN_NUM_THREADS="$WORKERS"
 
 # Mathlib's prebuilt files, when the project uses it. Compiling Mathlib from source takes hours, so a
@@ -68,7 +76,7 @@ n=0
 while kill -0 "$pid" 2>/dev/null; do
   sleep 1; n=$((n + 1))
   if [ $((n % ${LEAN_BUNDLE_PROGRESS_SEC:-60})) -eq 0 ]; then
-    last="$(grep -a '^\[[0-9]*/[0-9]*\]' "$OUT/build.log" 2>/dev/null | tail -n 1 | cut -c1-120)"
+    last="$(grep -aE '\[[0-9]+/[0-9]+\]' "$OUT/build.log" 2>/dev/null | tail -n 1 | cut -c1-120)"
     say "running for $(( $(date +%s) - start )) s; ${last:-no step reported yet}"
   fi
 done
@@ -76,10 +84,16 @@ wait "$pid"; rc=$?
 secs=$(( $(date +%s) - start ))
 
 printf '{"build_rc": %s, "seconds": %s, "workers": %s}\n' "$rc" "$secs" "$WORKERS" >"$OUT/result.json"
-if [ "$rc" -ge 128 ]; then
-  say "the build was killed by signal $((rc - 128)) after $secs s, often out of memory; it can be tried again"
-  exit 1
-elif [ "$rc" -ne 0 ]; then
+if [ "$rc" -ne 0 ]; then
+  # Lake usually exits 1 when the Lean process it started was killed, so the log says more than the status.
+  if [ "$rc" -ge 128 ] || grep -aqE 'exited with code (1[2-9][0-9]|2[0-5][0-9])|Killed|std::bad_alloc|out of memory' "$OUT/build.log"; then
+    say "the build was killed after $secs s, often out of memory; it can be tried again"
+    exit 1
+  fi
+  if grep -aqiE 'could not resolve host|failed to connect|unable to access|connection (timed out|refused|reset)|network is unreachable|curl: \([0-9]+\)|failed to fetch|download failed' "$OUT/build.log"; then
+    say "the build could not download something after $secs s (see build.log); it can be tried again"
+    exit 1
+  fi
   say "the build failed (status $rc) after $secs s; the errors are in build.log"
   exit 3
 fi
