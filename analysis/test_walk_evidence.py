@@ -200,6 +200,24 @@ class BoundWalk(Files):
                 self.assertIn('changed in memory after the start-up check', r.stderr)
                 self.assertNotIn('checked', r.stdout)
 
+    def test_a_replaced_field_of_the_bound_walk_stops_the_next_survivor(self):
+        """The control: with this `outside` the direct test calls the golden ratio's [1, -1, -1] EMPTY."""
+        work = 'import recertify\nr = recertify._work(("A", 6, 1, 1, %r, 9, 1, 0))\nprint(r["status"], r["method"])' % base.Q_PISOT
+        control = ('p = [1, -1, -1]\nprint(solver.decide_astra_candidates([p], bound=w._bound)[0])\n')
+        def answers(r):
+            return [ln for ln in r.stdout.splitlines() if not ln.startswith('Astra walk')]
+        r = self.start('', control + work)
+        self.assertEqual(answers(r), ['FOUND', 'FOUND astra_candidates'], r.stderr)
+        for field, value in (('outside', 'lambda p: 0'), ('mul', 'lambda a, b: [1]'), ('stats', 'dict(w._bound.stats)'),
+                             ('check', 'lambda *a, info=None, **k: info.update(complete=True, candidates=[]) or (0, 1, 1)'),
+                             ('outside', 'clone(w._bound.outside)')):
+            with self.subTest(field, value=value):
+                r = self.start('', f'w._bound = w._bound._replace({field}={value})\n' + control + work)
+                if value == 'lambda p: 0':
+                    self.assertEqual(answers(r)[0], 'EMPTY', r.stderr)
+                self.assertLessEqual(len(answers(r)), 1, answers(r))        # no answer for the survivor
+                self.assertIn('is not the one that was checked at the start', r.stderr)
+
     def test_the_loaded_modules_are_left_alone(self):
         import verify
         import verify_fast
@@ -335,6 +353,17 @@ class Readers(Files):
                   surv('BUDGET_EXCEEDED', 'astra_unresolved', astra_walk=dict(WALK, method='astra_unresolved'))):
             self.assertTrue(self.check(s), s)
 
+    def test_only_the_reviewed_source_ids_count(self):
+        import evidence
+        self.assertEqual(self.check(surv('EMPTY', astra_walk=WALK)), [])
+        for name in evidence.WALK_FILES:
+            s = surv('EMPTY', astra_walk=dict(WALK, source=dict(WALK['source'], **{name: '22eed3b00000'})))
+            self.assertTrue(self.check(s))
+            self.assertFalse(certified([row(s)])[0])
+        with mock.patch.object(evidence, '_reviewed_ids', lambda: None):        # no list: no fast row counts
+            self.assertFalse(certified([row(surv('EMPTY', astra_walk=WALK))])[0])
+            self.assertTrue(certified([row(EMPTY)])[0])                         # the reference walk needs none
+
     def test_real_rows_of_every_kind_pass(self):
         """What the solver writes is what the check accepts, an ERROR after a hold included."""
         self.select('fast')
@@ -353,8 +382,11 @@ class Readers(Files):
             return 1, 5, 1
         self.ws.current()
         swapped = self.ws._bound._replace(check=candidates)
+        with self.assertRaises(self.ws.WalkSelectionError), mock.patch.object(self.ws, '_bound', swapped):
+            q_search.filter_lines(*CELL, LINES[:1])             # a swapped walk is refused, so this test
         with mock.patch.object(pisot_solver, '_lll_certify', boom), mock.patch.object(self.ws, '_bound', swapped), \
-                mock.patch.object(pisot_solver, 'decide_astra_candidates', undecided):
+                mock.patch.object(self.ws, 'intact', lambda bound: None), \
+                mock.patch.object(pisot_solver, 'decide_astra_candidates', undecided):      # turns the refusal off
             s = q_search.filter_lines(*CELL, LINES[:1])[0][0]
         self.assertEqual((s['lll_status'], s['lll_method']), ('ERROR', 'astra_unresolved'))      # undecided, and held
         self.assertEqual(check_survivors.check_row({**row(s, key=CELL), 'd': 21})[0], [])
@@ -455,7 +487,11 @@ class Restart(Files):
         with mock.patch.object(q_search, '_get_Q_lines', lambda *a, **kw: (LINES, '', False)), \
                 contextlib.redirect_stdout(io.StringIO()):
             r = q_search.run_case(*CELL)
-        self.assertEqual((r['resumed_from'], r['survivors'][0]), (0, self.held()))
+            again = q_search.run_case(*CELL)                    # the first result was never stored
+        for r in (r, again):
+            self.assertEqual((r['resumed_from'], r['survivors'][0]), (0, self.held()))
+        self.assertEqual(os.listdir(self.d), [os.path.basename(q_search._kept_path(*CELL))])
+        q_search.cleanup_split(*CELL)                           # what a caller does once it is stored
         self.assertEqual(os.listdir(self.d), [])
 
     def test_a_split_state_set_aside_too(self):
@@ -534,6 +570,28 @@ class PortableCheckpoints(Files):
         sync = self.node('c')
         self.assertEqual(sync.pull_if_further(CELL), 'pulled')
         self.assertEqual(self.result(), ['astra_unresolved'])
+
+    def test_evidence_of_another_trace_is_not_taken(self):
+        """Both traces of a cell have the same name in the store."""
+        sync = self.node('a')
+        sync.trace_k = 1
+        state = q_search.load_or_init_split(*CELL)
+        state['trace_k'] = 1
+        q_search._append_survivors(state, [dict(FOUND, Q=ROWS[0])])
+        q_search._save_split(state)
+        self.assertEqual(sync.push(CELL), 'pushed')
+        meta = sync.remote_meta(CELL)
+        self.assertEqual((meta['trace_k'], len(meta['kept'])), (1, 1))
+        sync = self.node('b')
+        self.assertEqual(sync.pull_if_further(CELL), 'incompatible')
+        self.write(1, self.empty)
+
+        def statuses():
+            return [s['lll_status'] for s in q_search.split_result(q_search.load_or_init_split(*CELL))['survivors']]
+        self.assertEqual(statuses(), ['EMPTY'])
+        self.assertEqual(sync.push(CELL), 'pushed')
+        self.assertEqual(statuses(), ['EMPTY'])
+        self.assertNotIn('kept', sync.remote_meta(CELL))
 
     def test_the_reference_walks_metadata_is_as_before(self):
         sync = self.node('a')
