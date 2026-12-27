@@ -59,6 +59,9 @@ def encode_compact(cr):
     held = doc.pop('held', None)
     if held:                           # survivors whose direct test is unresolved (evidence.py)
         doc['held'] = sorted(held)
+    found_q = doc.pop('found_q', None)
+    if found_q:                        # Q of each solution; a summary from before this has none
+        doc['found_q'] = found_q
     raw = cr.get('raw')
     if raw is None:
         doc['raw'] = None
@@ -85,6 +88,7 @@ def decode_compact(doc):
     cr['und'] = [tuple(x) for x in cr.get('und', [])]
     cr['found'] = [tuple(x) for x in cr.get('found', [])]
     cr['held'] = set(cr.get('held', ()))
+    cr.setdefault('found_q', None if cr['found'] else [])      # None: it has solutions and does not name them
     return cr
 
 

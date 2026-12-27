@@ -420,7 +420,8 @@ def _compact_row(r):
     unresolved direct test. `_qh` has a hash of every survivor's Q, so a FOUND
     or unresolved recheck of an inline EMPTY is seen too, and `_qz` has the Qs
     themselves, compressed, to settle a hash match (hash(-1) == hash(-2)).
-    The summary file of an archived cell has neither (see _overruled).
+    The summary file of an archived cell has neither, only `found_q`, the Q
+    of each solution (see _overruled).
     `split.nodes_total` is kept for callers that read it.
     """
     surv = r.get('survivors') or []
@@ -428,7 +429,7 @@ def _compact_row(r):
     key = (r.get('case'), r.get('t'), r.get('delta'), r.get('L'))
     und = []
     und_beta = []
-    found = []
+    found, found_q = [], []
     held = set()
     qh, qs = array('q'), []
     for i, s in enumerate(surv):
@@ -441,6 +442,7 @@ def _compact_row(r):
         qs.append(q)
         if d == 'FOUND':
             found.append((i, s.get('beta')))
+            found_q.append(q)
         elif d != 'EMPTY':
             if d == 'UNRESOLVED':
                 held.add(i)
@@ -454,7 +456,7 @@ def _compact_row(r):
            'nodes': _row_nodes(r), 'raw': raw, 'und': und,
            'und_beta': und_beta, 'found': found, 'd': r.get('d'),
            'n_empty': len(surv) - len(und) - len(found),
-           'n_found': len(found), 'held': held, '_qh': qh,
+           'n_found': len(found), 'held': held, 'found_q': found_q, '_qh': qh,
            '_qz': zlib.compress('\n'.join(qs).encode(), 1)}
     sp = r.get('split')
     if isinstance(sp, dict) and 'nodes_total' in sp:
@@ -486,10 +488,13 @@ def _overruled(cr, strong):
     if not here:
         return []
     if '_qh' not in cr:
-        # An archived cell's summary names only its undecided survivors. Any other strong recheck is of an
-        # inline EMPTY, or of a FOUND, and a cell with a FOUND already shows one.
-        named = {k.split('|')[-1] for _, k in cr['und'] if k}
-        return [] if cr['n_found'] else [(-1, v) for q, v in sorted(here.items()) if q not in named]
+        # An archived cell's summary names its undecided survivors and its solutions, so any other strong
+        # recheck is of an inline EMPTY. One from before solutions were named (found_q None) cannot tell a
+        # repeat of its solution from a new answer: it shows only the solution it has.
+        if cr['found_q'] is None:
+            return []
+        named = {k.split('|')[-1] for _, k in cr['und'] if k} | set(cr['found_q'])
+        return [(-1, v) for q, v in sorted(here.items()) if q not in named]
     other = {i for i, _ in cr['und']} | {i for i, _ in cr['found']}
     hashes = {hash(tuple(map(int, q.split(',')))) for q in here}
     maybe = [i for i, h in enumerate(cr['_qh']) if h in hashes and i not in other]
