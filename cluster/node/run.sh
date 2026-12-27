@@ -338,7 +338,7 @@ self_test() {
   id="post-$kind-$(printf %s "$NAME" | tr -c 'A-Za-z0-9._-' - | cut -c1-32)-$t0"
   dir="$DATA/speculative/$id"
   log "self-test ($kind): t=8..$tmax, run $id"
-  env PISOT_JOBS= PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID="$id" PISOT_TEST_SHARED=0 \
+  env PISOT_JOBS= PISOT_JOB_ID= PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID="$id" PISOT_TEST_SHARED=0 \
     PISOT_TEST_KIND="post-$kind" PISOT_TEST_BY="$(printf %s "$NAME" | cut -c1-24)" \
     PISOT_T_MIN=8 PISOT_T_MAX="$tmax" PISOT_CAPS_MODE="$caps" PISOT_SUB_TIMEOUT="$timer" \
     PISOT_HOLD=0 PISOT_POWEROFF_WHEN_DONE=0 PISOT_NTFY_TOPIC= PISOT_TEST_SEARCHER= PISOT_TEST_VERIFIER= \

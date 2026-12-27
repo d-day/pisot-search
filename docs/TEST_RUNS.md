@@ -36,6 +36,19 @@ Run these as a test run (this page) or a job ([JOBS.md](JOBS.md)), on the PC's o
 - **Pictures for the repository:** the dashboard is also where the project's screenshots and GIFs come from. Record notable runs into `docs/assets/`, as `checker-run.gif` was.
 - **Start every test run with `cluster/ops/test.sh`** (jobs: `cluster/ops/job.py`). Never put a node in test mode yourself, by writing its `test.env` or a systemd drop-in or by running your own driver script. A node in test mode does show on the dashboard, but that route skips the harness's answer check, `report.md` and result copy.
 - **Re-read this section before every new test,** also when continuing earlier work. A driver script left over from an earlier run is not a reason to skip the harness.
+- **No description, no run:** a node refuses every test job that is on and lacks `--what`, `--learn` and `--series`, whatever it runs.\
+  That covers program jobs and watches, and a job that only calls itself `post-...`.\
+  The node's own power-on self-test is the one run without a description: a run named `post-...` with no program and no job.\
+  The rule reaches a node when it updates its code.
+- **Wrap it before you start it:** `--watch-unit PATTERN` follows a program that already runs as a systemd unit.\
+  A command typed into a shell is not one, so it cannot be wrapped that way, and no one-off wrapper exists yet.\
+  Propose one before running anything by hand: a hand-typed command shows only as `unmanaged activity`, with no words.\
+  `job.py start <id> --watch-unit PATTERN --node <node> --what ... --learn ... --series ...` gives a running unit its box.
+- **Side doors that are still open:** `analysis/root_coordinate_cuts/ops/` and the two `rust/*/deploy.sh` scripts run commands on a node over plain SSH.\
+  Do not use them for new work.\
+  `checks/test_node_work_is_visible.py` lists them.\
+  It fails for a new script that uses `ssh`, `scp`, `rsync`, `node_ssh`, `gcloud compute ssh` or `--user-data`.\
+  A person typing on a node is outside what it can stop.
 - **Grace before power-off:** a node stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 5) after it runs out of work, test or not. `test.sh start` warns when a node's own `node.env` sets a different value, because a run's `--keep` applies only while it runs and the `node.env` value is what the node falls back to.\
   This is a firm commitment ([`cluster/node/README.md`](../cluster/node/README.md), "Running out of work").\
   `--keep` and `PISOT_IDLE_GRACE_MIN` already do this and stay at 5 or more.\

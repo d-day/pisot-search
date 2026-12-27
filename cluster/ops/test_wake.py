@@ -10,7 +10,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import wake  # noqa: E402
 
-JOB = {'id': 'cut-1', 'nodes': [], 'shared': True, 'state': 'on'}
+# A job as a node reads it: a test job that is on carries its description (jobs.require_description).
+JOB = {'id': 'cut-1', 'nodes': [], 'shared': True, 'state': 'on', 'proof': False,
+       'about': {'what': 'A short search is run on a woken node to try out the wake command.',
+                 'learn': 'Whether the wake command starts the node for a job that is described.',
+                 'series': 'This test stands alone, as part of the unit tests.'}}
 GOOD_REPORT = {'idle_poweroff': True, 'grace_min': 30}
 
 

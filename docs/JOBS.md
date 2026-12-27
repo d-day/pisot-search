@@ -41,6 +41,11 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
 * **A new test job needs `--what`, `--learn` and `--series`,** in plain English for the dashboard
   (`docs/TEST_RUNS.md`).\
   The examples here leave them out.
+* **A node asks again.**\
+  `job.py start` asks for the three answers.\
+  The node asks again when it reads the list, so a job file written some other way is left alone.\
+  `job.py list` shows why, and `job.py wake` will not power a node for it.\
+  Proof, stopped and finished jobs are not asked.
 * **`--alone`** gives the whole job to one node, for benchmarks.\
   Otherwise nodes share the cells.
 * **`--cells B13.1.7 B13.1.8`** searches only those cells.\
