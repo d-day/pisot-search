@@ -10,8 +10,11 @@ A row t is CERTIFIED when all four hold:
      by an EMPTY record in the committed recheck evidence
      (certificates/recert_results.jsonl, written by recertify.py);
   4. no survivor anywhere in row t is FOUND (that would be a valid Pisot).
-A survivor with an unresolved direct test on record (method astra_unresolved, only written
-with the fast Astra walk: docs/ASTRA_WALK_FAST.md) is undecided, whatever other records say EMPTY.
+A survivor with an unresolved direct test on record (method astra_unresolved or its mark in
+astra_walk, only written with the fast Astra walk: docs/ASTRA_WALK_FAST.md) is undecided, whatever
+other records say EMPTY. So is an EMPTY whose astra_walk is not that of a valid proof run
+(muse-resume/pipeline/evidence.py has both rules). A recheck record for a cell of the row whose
+survivor the ledger does not list blocks the row too: one of the two is wrong.
 
 The universe is the one the workers and dashboard use (watch_status
 ._expected_keys): d <= 37, 2 <= L <= 60, positive ceiling, L at most the
@@ -35,6 +38,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PIPE = os.path.join(REPO, 'muse-resume', 'pipeline')
 sys.path.insert(0, PIPE)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import evidence  # noqa: E402
 import ledger_archive  # noqa: E402
 import watch_status as ws  # noqa: E402
 
@@ -42,7 +46,7 @@ LEDGER = os.path.join(PIPE, 'q_search_results.jsonl')
 RECERT = os.path.join(REPO, 'certificates', 'recert_results.jsonl')
 OUT = os.path.join(REPO, 'docs', 'certified_rows.json')
 T_RANGE = range(2, 18)
-UNRESOLVED = 'astra_unresolved'     # pisot_solver.ASTRA_UNRESOLVED
+UNRESOLVED = evidence.HELD_METHOD    # pisot_solver.ASTRA_UNRESOLVED
 
 SCOPE = ('trace -2, units (|c0| = 1), d <= 37, caps_mode=certified '
          '(claimed L-cap table + ASTRA exclusions + root-bound exclusions at '
@@ -89,18 +93,31 @@ def _jsonl(path):
 
 
 def load_recert(rows):
-    """surv_key -> 'EMPTY' | 'FOUND' | 'UNRESOLVED' from recheck records (others ignored)."""
+    """surv_key -> 'EMPTY' | 'FOUND' | 'UNRESOLVED' from recheck records (others ignored),
+    in any order: FOUND wins over UNRESOLVED, and that over EMPTY."""
     out = {}
     for r in rows:
-        st = r.get('status')
-        if st != 'FOUND' and r.get('method') == UNRESOLVED:
-            st = 'UNRESOLVED'
-        if st not in ('EMPTY', 'FOUND', 'UNRESOLVED'):
+        st = evidence.proof_decision(r)
+        if st == evidence.OPEN:
             continue
         k = surv_key(r['case'], r['t'], r['delta'], r['L'], r['Q'])
         if r.get('key') not in (None, k):
             raise SystemExit(f'recheck record key does not match its Q: {r.get("key")}')
-        out[k] = next(s for s in ('FOUND', 'UNRESOLVED', 'EMPTY') if s in (st, out.get(k)))
+        out[k] = evidence.combine([st, out.get(k, evidence.OPEN)])
+    return out
+
+
+def _orphans(by_key, recert):
+    """{cell: n}: recheck answers for a survivor that no record of its cell lists."""
+    cells = {}
+    for k in recert:
+        case, t, delta, L, _ = k.split('|')
+        cells.setdefault((case, int(t), int(delta), int(L)), set()).add(k)
+    out = {}
+    for key, ks in cells.items():
+        n = len(ks - {surv_key(*key, s['Q']) for r in by_key.get(key, ()) for s in r.get('survivors') or []})
+        if n:
+            out[key] = n
     return out
 
 
@@ -108,6 +125,7 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
     by_key = {}
     for r in ledger_rows:
         by_key.setdefault((r['case'], r['t'], r['delta'], r['L']), []).append(r)
+    orphans = _orphans(by_key, recert)
     rows, not_certified = [], []
     for t in t_range:
         expected = ws._expected_keys(t, capped)
@@ -124,9 +142,8 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
                 qs = []
                 for s in r.get('survivors') or []:
                     q = tuple(int(c) for c in s['Q'])
-                    status.setdefault(q, set()).add(s.get('lll_status') or 'MISSING')
-                    if s.get('lll_method') == UNRESOLVED:
-                        status[q].add('UNRESOLVED')
+                    d = evidence.proof_decision(s)
+                    status.setdefault(q, set()).update((d, s.get('lll_status') or 'MISSING') if d != 'EMPTY' else (d,))
                     qs.append(q)
                 shapes.add((r.get('Q_count'), tuple(sorted(qs))))
             if key in expected and len(shapes) > 1:
@@ -153,6 +170,9 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
                 q_count = recs[0].get('Q_count')
                 digest.update(json.dumps([list(key), q_count, [list(q) for q in sorted(status)]],
                                          separators=(',', ':')).encode())
+        # A recheck answer outside the universe matters only when it is FOUND, like a ledger row there.
+        unmatched = {k: n for k, n in orphans.items() if k[1] == t and (k in expected or any(
+            v == 'FOUND' and q.startswith('%s|%d|%d|%d|' % k) for q, v in recert.items()))}
         entry = {'t': t, 'degrees': f'{2 * t + 2}-{2 * t + 4}', 'cells': len(expected),
                  'cells_with_records': len(expected) - len(missing),
                  'survivors': empty_inline + empty_recert + undecided,
@@ -164,7 +184,9 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
                      for (case, _t, delta, L), (n, b)
                      in sorted(undecided_cells.items())],
                  'conflicting_cells': conflicts}
-        if expected and not missing and not conflicts and not undecided and not found:
+        if unmatched:       # only then: the committed file stays as it is
+            entry['unmatched_recheck_cells'] = ['%s_%d_d%d_L%d' % k for k in sorted(unmatched)]
+        if expected and not missing and not conflicts and not undecided and not found and not unmatched:
             entry['cells_sha256'] = digest.hexdigest()
             rows.append(entry)
         else:
@@ -177,6 +199,9 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
                 reasons.append(f'{undecided} survivors undecided')
             if found:
                 reasons.append(f'{found} survivors FOUND (valid Pisot: check by hand)')
+            if unmatched:
+                reasons.append(f'{sum(unmatched.values())} recheck answers for survivors the ledger does not list '
+                               '(settle by hand)')
             entry['reason'] = '; '.join(reasons) or 'empty universe'
             not_certified.append(entry)
     return rows, not_certified

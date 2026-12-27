@@ -26,6 +26,9 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEDGER = os.path.join(REPO, 'muse-resume', 'pipeline', 'q_search_results.jsonl')
 ARCHIVE = os.path.join(REPO, 'muse-resume', 'pipeline', 'ledger')
+sys.path.insert(0, os.path.join(REPO, 'muse-resume', 'pipeline'))
+import evidence  # noqa: E402
+
 REQUIRED = ('case', 't', 'delta', 'L', 'survivors')
 
 
@@ -62,31 +65,52 @@ def encode(record):
     return gzip.compress((json.dumps(record) + '\n').encode('utf-8'), compresslevel=9, mtime=0)
 
 
-def ledger_keys(ledger=LEDGER):
-    keys = set()
-    if os.path.exists(ledger):
+def ledger_rows(keys, ledger=LEDGER):
+    """{cell key: [its ledger records]} for the given cells."""
+    out = {}
+    if keys and os.path.exists(ledger):
         with open(ledger, encoding='utf-8') as f:
             for ln in f:
                 if ln.strip():
                     r = json.loads(ln)
-                    keys.add((r['case'], r['t'], r['delta'], r['L']))
-    return keys
+                    key = (r['case'], r['t'], r['delta'], r['L'])
+                    if key in keys:
+                        out.setdefault(key, []).append(r)
+    return out
+
+
+def lost_evidence(have, new):
+    """What would be lost by keeping only the committed records `have` of a cell and not `new`:
+    another survivor list, or a solution or unresolved direct test they do not have."""
+    ours = evidence.by_q([s for r in have for s in r.get('survivors') or []])
+    theirs = evidence.by_q(new.get('survivors'))
+    out = [] if set(ours) == set(theirs) else ['the survivor lists differ']
+    out += [f'{d} for Q={list(q)}, committed as {ours[q][0]}' for q, (d, s) in sorted(theirs.items())
+            if q in ours and evidence.strong(s) and evidence.combine([d, ours[q][0]]) != ours[q][0]]
+    return out
 
 
 def add(paths, ledger=LEDGER, archive=ARCHIVE):
     """Archive done records not already committed. Returns the number of problems."""
-    in_ledger = ledger_keys(ledger)
-    problems = 0
+    problems, incoming = 0, []
     for p in paths:
         with open(p, encoding='utf-8') as f:
-            r = json.load(f)
+            incoming.append((p, json.load(f)))
+    in_ledger = ledger_rows({tuple(r.get(k) for k in REQUIRED[:4]) for _, r in incoming if isinstance(r, dict)}, ledger)
+    for p, r in incoming:
         if not isinstance(r, dict) or any(k not in r for k in REQUIRED):
             print(f'{p}: not a ledger record'); problems += 1
             continue
         key = (r['case'], r['t'], r['delta'], r['L'])
         name = cell_name(*key)
         if key in in_ledger:
-            print(f'{name}: already in {os.path.basename(ledger)}, skipped')
+            lost = lost_evidence(in_ledger[key], r)
+            if lost:
+                print(f'{name}: already in {os.path.basename(ledger)}, but {p} disagrees and must be settled '
+                      f'by hand: ' + '; '.join(lost[:5]))
+                problems += 1
+            else:
+                print(f'{name}: already in {os.path.basename(ledger)}, skipped')
             continue
         out = archive_path(key, archive)
         if os.path.exists(out):

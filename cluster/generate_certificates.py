@@ -35,8 +35,14 @@ PIPE_DIR = os.path.join(ROOT, 'muse-resume', 'pipeline')
 CERT_DIR = os.path.join(ROOT, 'certificates')
 sys.path.insert(0, PIPE_DIR)
 
+sys.path.insert(0, os.path.join(ROOT, 'cluster'))
+
+import evidence
+import ledger_archive
 import q_search
 import pisot_solver
+import recertify
+
 
 
 def sha256_file(path):
@@ -103,6 +109,56 @@ def _run_tr1_task(task):
     }
 
 
+def saved_evidence(rows, ckpts):
+    """{survivor key: [(where, record), ...]} from everything saved: the ledger, its archive, the committed
+    rechecks and those beside the ledger, and the checkpoints with their sidecars and kept evidence."""
+    out = {}
+
+    def add(where, cell, recs):
+        for s in recs:
+            out.setdefault(recertify.surv_key(*cell, s['Q']), []).append((where, s))
+    for where, some in (('the ledger', rows), ('the ledger archive', ledger_archive.records(os.path.join(PIPE_DIR, 'ledger')))):
+        for r in some:
+            add(where, (r['case'], r['t'], r['delta'], r['L']), r.get('survivors') or [])
+    for path in (os.path.join(CERT_DIR, 'recert_results.jsonl'), os.path.join(PIPE_DIR, 'recert_results.jsonl')):
+        if os.path.exists(path):
+            with open(path) as f:
+                for ln in f:
+                    if ln.strip():
+                        r = json.loads(ln)
+                        add('a recheck', (r['case'], r['t'], r['delta'], r['L']), [r])
+    for cell, ck in ckpts.items():
+        add('a checkpoint', cell, q_search._load_all_survivors(ck) + q_search.saved_evidence(*cell))
+    return out
+
+
+def settle_from_evidence(items, saved, cells):
+    """Give each survivor what is on record for it, and stop where the records leave no single answer:
+    an unresolved direct test, FOUND in one record and EMPTY in another, or a solution or unresolved
+    test for a survivor of these cells that the certificate would not list."""
+    stop, listed = [], set()
+    for it in items:
+        key = recertify.surv_key(it['case'], it['t'], it['delta'], it['L'], it['Q'])
+        listed.add(key)
+        recs = saved.get(key, [])
+        have = {evidence.proof_decision(s): where for where, s in recs}
+        if evidence.FOUND in have:
+            it['prior_solutions'] = [p for _, s in recs for p in s.get('pisot_solutions') or []]
+            if evidence.EMPTY in have:
+                stop.append(f'{key}: FOUND in {have["FOUND"]}, EMPTY in {have["EMPTY"]}')
+        elif evidence.UNRESOLVED in have:
+            stop.append(f'{key}: unresolved direct test in {have["UNRESOLVED"]}')
+        it['saved_empty'] = evidence.combine(have) == evidence.EMPTY
+    for key, recs in saved.items():
+        case, t, delta, L, _ = key.split('|')
+        if key not in listed and (case, int(t), int(delta), int(L)) in cells:
+            stop += [f'{key}: {evidence.decision(s)} in {where}, not a survivor of this certificate'
+                     for where, s in recs if evidence.strong(s)]
+    if stop:
+        raise RuntimeError(f'{len(stop)} saved answers must be settled by hand before making a certificate: '
+                           + '; '.join(stop[:10]))
+
+
 def _certify_one_survivor(item):
     if item.get('unresolved'):      # a new check must not clear it (docs/ASTRA_WALK_FAST.md)
         raise RuntimeError(f"{item['case']}{item['t']} d{item['delta']} L{item['L']} Q={item['Q']} has an "
@@ -115,6 +171,16 @@ def _certify_one_survivor(item):
     if res['status'] == 'FOUND' and res.get('search_complete') is False:
         raise RuntimeError(f"the check of {item['case']}{item['t']} d{item['delta']} L{item['L']} "
                            f"Q={item['Q']} found a solution but ran out of budget before finishing")
+    prior = item.get('prior_solutions')
+    if (prior is not None and res['status'] != 'FOUND') or (item.get('saved_empty') and res['status'] == 'FOUND'):
+        raise RuntimeError(f"{item['case']}{item['t']} d{item['delta']} L{item['L']} Q={item['Q']}: the saved answer "
+                           f"was {'EMPTY' if prior is None else 'FOUND'}, a new check says {res['status']}")
+    seen = {tuple(p['P_desc']) for p in res['pisot_solutions']}
+    solutions = list(res['pisot_solutions'])
+    for p in prior or []:               # a saved solution the new check did not list is not dropped
+        if tuple(p['P_desc']) not in seen:
+            seen.add(tuple(p['P_desc']))
+            solutions.append(p)
     return {
         'case': item['case'], 't': item['t'], 'delta': item['delta'],
         'L': item['L'], 'd': item['d'], 'Q': item['Q'],
@@ -122,7 +188,7 @@ def _certify_one_survivor(item):
         'status': res['status'],
         'bb_nodes': res['bb_nodes'],
         'simplex_points': res['simplex_points'],
-        'pisot_solutions': res['pisot_solutions'],
+        'pisot_solutions': solutions,
         'elapsed_sec': round(res['elapsed'], 4),
     }
 
@@ -313,7 +379,6 @@ def build_trace2_partial_certificate(workers, cert_max_t=11):
                     'case': r['case'], 't': r['t'], 'delta': r['delta'],
                     'L': r['L'], 'd': degree_d(r['case'], r['t'], r['delta']),
                     'Q': s['Q'], 'F0': s['F0'], 'LB': s['LB'], 'trace_k': 2,
-                    'unresolved': s.get('lll_method') == 'astra_unresolved',
                 })
     for k, ck in sorted(ckpts.items()):
         if k[1] > cert_max_t:
@@ -324,8 +389,11 @@ def build_trace2_partial_certificate(workers, cert_max_t=11):
                 'case': k[0], 't': k[1], 'delta': k[2],
                 'L': k[3], 'd': degree_d(k[0], k[1], k[2]),
                 'Q': s['Q'], 'F0': s['F0'], 'LB': s['LB'], 'trace_k': 2,
-                'unresolved': s.get('lll_method') == 'astra_unresolved',
             })
+    settle_from_evidence(precached_results + amgm_items, saved_evidence(rows, ckpts),
+                         set(done_map) | {k for k in ckpts if k[1] <= cert_max_t})
+    for r in precached_results:         # the certificate's own fields only
+        r.pop('saved_empty', None), r.pop('prior_solutions', None)
 
     print(f'[trace -2] {len(precached_results)} pre-certified EMPTY + {len(amgm_items)} to certify via pisot_solver on {workers} workers...', flush=True)
     cert_results = list(precached_results)
