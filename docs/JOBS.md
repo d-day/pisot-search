@@ -641,7 +641,6 @@ Each is its own pull request or its own decision.
    Its cluster file sets `PISOT_JOBS`, the work queue and the status feed, and the job list shows it reporting and taking `certsearch-stage2b-3` (read on 2026-12-25).\
    Whether its S3 credentials work from the node was not tested, so check that one first.
 2. **Move the scripts that need the older ways.**\
-   `cluster/ops/readiness.py` drives `test.sh --shared`.\
    `deploy.sh`, `oci_burst.sh` and `release.sh` use `PISOT_HOLD`.
 3. **Make `test.sh` a short front for `job.py`,** so its commands keep working.
 4. **Remove the rest:** the test settings file, `PISOT_MODE` and `PISOT_HOLD` as things a person sets.\
