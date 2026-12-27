@@ -580,8 +580,14 @@ def _saved_enum(pdir, tag, ident):
 def clear_saved_check(case, t, delta, L, spec):
     """Remove a merged piece's saved search results and check progress.  Its Q
     lines (<tag>.txt) stay: the A1 qcache is built from them."""
+    _clear_saved_tag(case, t, delta, L, _spec_tag(spec))
+
+
+def _clear_saved_tag(case, t, delta, L, tag):
+    """clear_saved_check by tag. The progress may be from before a restart that did not read it (the
+    chunked check never does), so its FOUND and unresolved rows are kept first."""
     pdir = _parts_dir(case, t, delta, L)
-    tag = _spec_tag(spec)
+    keep_evidence(case, t, delta, L, _strong_rows(_filter_progress_path(pdir, tag)))
     for p in (_enum_meta_path(pdir, tag), _filter_progress_path(pdir, tag)):
         try:
             os.remove(p)
@@ -1481,12 +1487,7 @@ def apply_check_chunk_outcome(state, chunk, outcome, trace_k=2):
         _assemble_qcache(case, t, delta, L, trace_k=trace_k)
     _save_split(state)
     if not still_has_tag:
-        pdir = _parts_dir(case, t, delta, L)
-        for p in (_enum_meta_path(pdir, tag), _filter_progress_path(pdir, tag)):
-            try:
-                os.remove(p)
-            except OSError:
-                pass
+        _clear_saved_tag(case, t, delta, L, tag)
     return ('complete' if state['complete'] else 'chunk_done'), state
 
 
@@ -1598,13 +1599,19 @@ def _assemble_qcache(case, t, delta, L, trace_k=2):
                   '\n'.join(lines) + ('\n' if lines else ''))
 
 def split_result(state, trace_k=2):
-    """Result row in the legacy run_case format + split diagnostics."""
+    """Result row in the legacy run_case format + split diagnostics.
+
+    Every FOUND or unresolved row saved for the cell is in it, also from the progress of a piece that
+    was split after a restart: its children never open the parent's file."""
     case, t, delta, L = state['case'], state['t'], state['delta'], state['L']
+    survivors, saved = _load_all_survivors(state), saved_evidence(case, t, delta, L)
+    if saved:
+        survivors = evidence.reconcile(survivors, saved, append=True)
     return {'case': case, 't': t, 'delta': delta, 'L': L,
             'd': degree_d(case, t, delta),
             'ceiling': float(ceiling(case, t, delta, L, trace_k=trace_k)),
             'Q_count': state['Q_count'],
-            'survivors': _with_kept(case, t, delta, L, _load_all_survivors(state), append=True),
+            'survivors': survivors,
             'stderr': (f"split subtasks_done={state['subtasks_done']} "
                        f"splits={state['splits']} "
                        f"timeouts={state['timeouts']} "
@@ -1618,7 +1625,7 @@ def split_result(state, trace_k=2):
                       'nodes_total': state['nodes_total']}}
 
 def cleanup_split(case, t, delta, L):
-    # Called once the cell's result is recorded, so the kept evidence is in it.
+    # Called once the cell's result is recorded, so all saved evidence is in it (split_result).
     for p in [_split_state_path(case, t, delta, L), _surv_path(case, t, delta, L), _kept_path(case, t, delta, L)]:
         try: os.remove(p)
         except OSError: pass
