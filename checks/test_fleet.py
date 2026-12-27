@@ -179,6 +179,9 @@ class Disks(unittest.TestCase):
             self.frozen(f)[0]['stored_gb'] = 999            # more than the disk's size
             self.frozen(f)[1]['stored_gb'] = -1             # not positive
             del self.frozen(f)[2]['stored_on']              # no day it was read
+            google = dict(self.frozen(f)[3], alias='made-up-google-disk', provider='gcp', place='us',
+                          source_node='gcs-cent1', size_gb=30, stored_gb=1.0, kind='snapshot')
+            self.frozen(f).append(google)                   # the real file may list no Google disk
             del f['disks']['rates']['gcp']                  # a stored Google disk with no rate
             f['disks']['rates']['aws']['usd_per_gb_month'] = 0
             del f['disks']['rates']['aws']['basis']
@@ -229,9 +232,10 @@ class Disks(unittest.TestCase):
         self.assertEqual(err, [])
         self.assertTrue(warn == [] or all('does not list' in w or 'days old' in w for w in warn), warn)
         gone = dict(ids)
-        gone.pop('gcp-t12-final')
+        victim = fleet['disks']['frozen'][0]['alias']       # any listed disk; none is special
+        gone.pop(victim)
         err, _ = cf.problems(fleet, ids=gone)
-        self.assertTrue(any('gcp-t12-final' in e and 'no id' in e for e in err), err)
+        self.assertTrue(any(victim in e and 'no id' in e for e in err), err)
         extra = dict(ids, **{'mystery-disk': 'x', 'disk:aws-east1': 'x'})
         _, warn = cf.problems(fleet, ids=extra)
         self.assertTrue(any('mystery-disk' in w for w in warn), warn)
