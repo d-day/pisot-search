@@ -1,0 +1,113 @@
+# Sharing work across nodes: a dead end for wall time
+
+We built several ways for more machines to share one search row, and measured them.
+They work, and their answers match the committed ledger.
+They do not make a row finish meaningfully sooner, so do not spend more time or money on them for speed.
+
+The code stays in the repository, off by default, in test runs only.
+Nothing here counts toward the proof.
+
+## Why it did not help
+
+A row ends when its slowest cell ends, and the slow part of a cell is not the part sharing can split.
+The search itself (`enum_q`) is cheap to split.
+The tail is the Python survivor check that runs after it.\
+That check is mostly the short Astra walk (`analysis/astra/verify.py`), which no piece split reaches.
+
+- **Tail is the walk, not the search.** In the three pieces that ended the `sharelong-*` runs (526, 256 and 209 s), only 61 to 77 s was `enum_q`.
+- **`lll_sec` is mislabelled.** It times the whole `certify_Q_simplex` call, which runs the walk first, so "442 s of LLL" was mostly the walk.
+- **One chain per cell.** At one node, 810 s of an 834 s run was a chain of dependent leftover pieces through the last child of a partial piece.
+- **More nodes sit idle.** Core use fell from 69% to 20% as the run went from 1 to 4 nodes.
+
+## What was tried
+
+Each item below was built, run on real nodes, and found not to shorten wall time.
+
+- **Cell sharing between nodes** (claim windows, work taking). `share-t12-1` was the baseline.
+- **Splitting a running piece** (`PISOT_TEST_SHARE_LONG_SEC`, PR #466).
+- **The shared piece queue** (`PISOT_TEST_PIECE_QUEUE=dynamo`, [PIECE_QUEUE.md](PIECE_QUEUE.md)), with counters (PR #497) and fan-out of the last child (PR #499).
+- **Splitting a piece sooner** (`PISOT_TEST_PIECE_QUEUE_SHARE_SEC=2`).
+- **Work lists for survivor checks** (`--survivors`, `--recheck`, `--certs`; PRs #479, #485, #496, draft #506).
+
+## What was measured
+
+All runs below got answers matching the committed ledger.
+Raw results are in WSL under `~/pisot-test-runs/<job>/<node>`.
+Each run cost cents.
+
+### Piece queue on `B12.1.4`, 1 to 4 nodes
+
+| Job | Nodes | Wall |
+|---|---|---|
+| `pq-scale-1` | 1 (10 cores) | 14m21s |
+| `pq-scale-2` | 2 (16 cores) | 12m26s |
+| `pq-scale-3b` | 3 (24 cores) | 12m43s |
+| `pq-scale-4` | 4 (56 cores) | 11m40s |
+
+- **Result.** Wall fell 1.23x with 5.6 times the cores.
+- **Cores.** Busy cores stayed near 9 to 13 from minute 3, whatever the node count.
+- **Tail.** Each run ended 17 to 106 s after its last piece attempt, which looks like serial assembly (inferred).
+
+### Other runs
+
+| Job | Setup | Wall |
+|---|---|---|
+| `pq-steal-1` | 2 nodes, second joined 2.5 min late | 11m39s |
+| `pq-count-1` | 1 node, with counters | 13m54s |
+| `pq-share-1` | 4 nodes, split after 2 s | 776 s |
+| `sharelong-*` | off or on, 4 runs | 8:42 to 8:49 |
+| `win-5` | claim window 5, 2 nodes | 9:59 |
+| `win-1b` | claim window 1, 2 nodes | 9:52 |
+| `win-5-pq` | window 5, piece queue, 1 node | 10:34 |
+
+- **`pq-share-1`.** Busy core-seconds rose 49% (11,652 against 7,816) for the same search nodes, and one 244 s piece still ended the run.
+- **`sharelong-*`.** Sharing fired but never touched the three pieces that end the run.
+- **`win-*`.** `B12.1.4` alone takes about 9.3 to 10 min on one 32-core node, which is the floor for that slice.
+- **`win-5-pq`.** Busy core-seconds rose 57% (10,823 against 6,904) for no gain.
+- **`pq-steal-1`.** Both nodes claimed pieces, and search nodes added up to 455,450,356 against 455,446,357 in the Dec 22 whole-cell run.
+
+### Where the time is
+
+- **Easy survivors.** The walk is 99.3% of checker time: 280 core-s of walk against 6 of LLL on 2,472 survivors, about 50,000 core-s for all 504,607 (scaled, so rough).
+- **Inside the walk.** `det` is 34% and `Fraction` arithmetic called from `check` is 45% (`profile-walk-2`, PR #488, profiler inflates times about 1.4x).
+- **Hard survivors.** The C loop (`PISOT_TEST_BB=c`) used 5.4x less core time on the 1,167 hard survivors, with identical answers, but it does nothing for easy ones.
+- **Biggest cell.** `A12.1.6` is about 45% of the `t=12` row, so a row ends when one node finishes it.
+
+## What this does not show
+
+- **Single runs.** Every row above is one run, with no repeats.
+- **Mixed code.** `win-5-pq` ran newer code than `win-5`, and the fan-out fix may not have been in it.
+- **No fan-out result.** The `pq-fan-1` run (fan-out on, one node) is not recorded here, so the fan-out fix is unmeasured.
+- **No whole-cell baseline.** `B12.1.4` was never run whole on the same code as the piece-queue runs, so "no speed-up" compares against the 9.3 to 10 min single-node figure and the Dec 22 run.
+- **Work lists never ran.** The survivors, recheck and certs work lists were tested only in unit tests, so there is no measured gain or loss.
+- **Stealing is inferred.** The ledger has no piece ids, so "node B ran children of node A" is inferred from idle-core counts and seeding.
+
+## What is still unreviewed
+
+A `math-fable` review of the piece queue found two conditions that are not closed, so no piece-queue row may count toward the proof.
+
+- **B0 from A1's Q lines.** It cannot lose a candidate if A1 ran in mode `A1B0` and was assembled completely.
+  The code checks only the blob's hash, line count and `Q_count`, not A1's mode, research switches or commit.
+- **Assembly coverage.** `piece_store.walk()` proves only that the recorded tree is closed.
+  Assembly never recomputes roots or children, `cluster/audit_cell.py` is circular in queue mode, and a piece row has `elapsed` 0 and no marker.
+- **Proposed fixes.** Recompute children at assembly, make B0 read A1's mode, version and research list, and mark piece rows in the ledger.
+- **Edge case.** One at `t=2` was read, not run.
+
+## What to do instead
+
+- **Speed up the Astra walk.** It is the largest measured cost and the tail of every `t=12` B cell.
+  Any change there is on the `VERIFIERS` list, so it needs `math-fable` or ASTRA review.
+- **Start with a profile.** Per-function walk time on a fixed sample, then output identical on every row.
+- **Split the biggest cell, not the claims.** Claim windows and node count do not move a row bound by one cell.
+
+## Rule for agents
+
+Do not propose more nodes, a smaller claim window, an earlier split or a new work-sharing layer to shorten a row.
+Propose it only if a profile shows a cell tail that is `enum_q`, not the survivor check.
+Any run of this code still needs a proposal first ([TEST_RUNS.md](TEST_RUNS.md)).
+
+## Reproduce
+
+- **Piece queue.** `cluster/ops/job.py start <id> --t 12 --cells B12.1.4 --set PISOT_TEST_PIECE_QUEUE=dynamo`, one node at a time.
+- **Compare.** Wall is the first `run_start` to the last `run_end` in each node's `shadow_ledger.jsonl`.
+- **Walk profile.** `PISOT_TEST_PROFILE=1` on the easy sample `analysis/survivor_budgets/easy_sample_2026-12-26.jsonl`.
