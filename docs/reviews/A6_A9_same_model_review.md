@@ -1,7 +1,8 @@
 # Review of items A.6 and A.9 (same-model review)
 
 *Reviewer: `math-fable`, 2026-12-26.\
-Reviewed: `docs/FABLE_REVIEW.md` items 6 and 9, `docs/FABLE_OPTIMIZATION_RESULTS.md`, `docs/SURVIVOR_BUDGETS.md` §5, `muse-resume/pipeline/enum_q.c`, `muse-resume/pipeline/pisot_solver.py` and `analysis/astra/verify.py`, all at `origin/main` commit `15050ea`.*
+Reviewed: `docs/FABLE_REVIEW.md` items 6 and 9, `docs/FABLE_OPTIMIZATION_RESULTS.md`, `docs/SURVIVOR_BUDGETS.md` §5, `muse-resume/pipeline/enum_q.c`, `muse-resume/pipeline/pisot_solver.py` and `analysis/astra/verify.py`, as read in the local checkout of `C:\Dev\pisot-search` on 2026-12-26.\
+`enum_q.c`, `pisot_solver.py` and `analysis/astra/verify.py` are identical on `origin/main` at `15050ea` and at `a334aa9`.*
 
 **Verdict: no gap found in the mathematics of either item.**\
 One floating-point test in `A.6` rests on a thin measured margin.\
