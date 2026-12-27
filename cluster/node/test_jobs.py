@@ -1394,6 +1394,76 @@ class Nodes(unittest.TestCase):
             time.sleep(0.2)
         self.assertIn('could not copy the results of crt', self.ok('list'))
 
+    def crash_with_a_folder(self, jid, *args):
+        """Start a copied search job on n1, leave a finished row in its run folder, and cut the node
+        dead: no drain, no copy. Returns the folder's path on the node."""
+        self.ok('start', jid, '--t', '9', '--copy-results', *args)
+        p = self.node()
+        self.until(f'n1 {jid} started')
+        run = os.path.join(self.t, 'data', 'n1', 'speculative', jid)
+        self.write(f'data/n1/speculative/{jid}/rows.txt', 'a finished cell\n')
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+        self.assertFalse(os.path.exists(self.results(jid)))
+        return run
+
+    def until_file(self, path, timeout=20):
+        end = time.time() + timeout
+        while time.time() < end and not os.path.exists(path):
+            time.sleep(0.1)
+        self.assertTrue(os.path.exists(path), f'{path} never appeared\n{self.node_logs()}')
+
+    def uncopied(self):
+        try:
+            with open(os.path.join(self.t, 'data', 'n1', 'jobs_uncopied.json')) as f:
+                return json.load(f)
+        except OSError:
+            return None
+
+    def until_uncopied(self, want, timeout=20):
+        """The marker is cleared just after the copy lands, so it is waited for."""
+        end = time.time() + timeout
+        while time.time() < end and self.uncopied() != want:
+            time.sleep(0.1)
+        self.assertEqual(self.uncopied(), want)
+
+    def test_a_node_that_crashed_copies_the_folder_it_left_once_the_job_is_over(self):
+        self.crash_with_a_folder('cr')
+        self.assertEqual(self.uncopied(), ['cr'])               # written down while the job ran
+        self.ok('stop', 'cr')
+        self.node()
+        self.until_file(os.path.join(self.results('cr'), 'rows.txt'))
+        self.until_uncopied([])
+
+    def test_a_node_that_crashed_on_a_job_still_its_own_copies_when_it_ends_and_not_before(self):
+        self.crash_with_a_folder('cr2')
+        self.node()
+        self.until('n1 cr2 started', count=2)                   # it took the job up again by itself
+        self.assertFalse(os.path.exists(self.results('cr2')))   # nothing is copied while the job is its own
+        self.assertEqual(self.uncopied(), ['cr2'])
+        self.write('end.cr2', '0')
+        self.state('cr2', 'done')
+        self.until_file(os.path.join(self.results('cr2'), 'rows.txt'))
+        self.until_uncopied([])
+
+    def test_a_node_taken_off_the_job_copies_what_it_left_and_a_failed_copy_is_tried_at_the_next_start(self):
+        self.crash_with_a_folder('cr3')
+        self.ok('start', 'cr3', '--node', 'n2')                 # the job goes on without n1
+        self.node(FAKE_AWS_FAIL='s3 sync')
+        end = time.time() + 20
+        while time.time() < end and 'could not copy the results of cr3' not in self.ok('list'):
+            time.sleep(0.2)
+        self.assertIn('could not copy the results of cr3', self.ok('list'))
+        self.assertEqual(self.uncopied(), ['cr3'])              # kept, so the next start tries again
+        self.assertFalse(os.path.exists(self.results('cr3')))
+        for p in self.procs:
+            if p.poll() is None:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.wait()
+        self.node()
+        self.until_file(os.path.join(self.results('cr3'), 'rows.txt'))
+        self.until_uncopied([])
+
     def test_a_watch_job_ends_with_its_program_and_the_node_stays_up_until_then(self):
         self.write('home/.local/bin/systemctl', self.SYSTEMCTL, 0o755)
         self.write('src/analysis/test_run_report.py', 'print("REPORT OF THE RUN")\n')

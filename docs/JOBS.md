@@ -123,6 +123,8 @@ python3 cluster/ops/job.py results recheck-1     # copy what the nodes have sent
 * **Nodes that cannot read the journal:** the unit needs `SupplementaryGroups=systemd-journal`, which `bootstrap.sh` installs.\
   A node set up earlier writes `not available` in the file until its unit file is replaced once, as root. Nothing else is held up.
 * **When:** each time the job ends or stops on a node, and before the job is marked done.
+* **After a crash:** a node that lost power or crashed before the job ended copies the folder at its next start, if the job is then done, stopped or no longer its own.\
+  A job still on for that node runs again and copies when it ends.
 * **For which jobs:** certificate checks, rechecks and watches always, because their results are on one machine's disk.\
   Searches and checker runs send theirs only with `--copy-results`.\
   A program job copies its own output, and `results` fetches that.

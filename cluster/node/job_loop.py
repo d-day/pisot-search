@@ -18,7 +18,9 @@ How a job's run.sh ended decides what happens to the job:
 
 A job with a budget is stopped when this node has spent it, and left alone. The run folder
 of a certificate check, a recheck, a watch or a job that asks for it is copied to S3 when
-the job ends or stops. While a program this node was asked to watch still runs, the node
+the job ends or stops. A folder left behind because the node lost power or crashed first is
+copied at the node's next start, if the job is no longer this node's to run (done, stopped,
+or taken off its node list). While a program this node was asked to watch still runs, the node
 does not power itself off for having no job.
 
 This process never stops a job because S3 cannot be read. SIGTERM, SIGINT and
@@ -185,6 +187,14 @@ class Loop:
         except (OSError, ValueError, AttributeError, TypeError, KeyError):
             self.spent = {}         # job id -> {"started_ts", "usd"}, jobs with a budget only
         self.not_copied = set()     # jobs whose run folder could not be copied to S3
+        self.uncopied_path = os.path.join(data, 'jobs_uncopied.json')
+        try:
+            with open(self.uncopied_path) as f:
+                raw_uncopied = json.load(f)
+            self.uncopied = [str(k) for k in raw_uncopied] if isinstance(raw_uncopied, list) else []
+        except (OSError, ValueError, AttributeError, TypeError):
+            self.uncopied = []      # ids of jobs this node started whose run folder is not in S3 yet (kept on disk)
+        self.late_tried = set()     # ids of those that this process has already tried to copy late
         self.log_from = {}          # job id -> size of worker.log when this process first started it
         self.log_mark = {}          # the same, but 0 when there was no worker.log yet: for last_refusal
         self.started_path = os.path.join(data, 'jobs_started.json')
@@ -559,7 +569,10 @@ class Loop:
         """Copy the job's run folder to S3, so its report can be read with this machine off.
         A copy that fails is reported (`job.py list`) and never holds up the job."""
         src = self.run_dir(job)
-        if job['proof'] or not J.copies_results(job) or not os.path.isdir(src):
+        if job['proof'] or not J.copies_results(job):
+            return
+        if not os.path.isdir(src):
+            self.mark_uncopied(job['id'], False)         # nothing here to copy
             return
         self.write_log_excerpt(job, src)
         self.write_settings(src)
@@ -591,7 +604,37 @@ class Loop:
             log(f'{jid}: the run folder was not copied to S3: {why}; it is in {src} on this node')
         else:
             self.not_copied.discard(jid)
+            self.mark_uncopied(jid, False)
             log(f'{jid}: run folder copied to {dest}')
+
+    def mark_uncopied(self, jid, yes):
+        """Keep on disk which jobs have started here and not yet had their folder copied, so a node that
+        lost power before the job ended can copy it when it starts again (see copy_left_behind)."""
+        if yes == (jid in self.uncopied):
+            return
+        if yes:
+            self.uncopied.append(jid)
+            del self.uncopied[:-RAN_KEEP]
+        else:
+            self.uncopied.remove(jid)
+        self.save(self.uncopied_path, self.uncopied)
+
+    def copy_left_behind(self):
+        """Copy the run folder of a job this node started and never copied, because it lost power or
+        crashed before the job ended here, and that this node will not run again: the job is done or
+        stopped, or the node was taken off its list. A job that is still on for this node is left:
+        it runs again and copies when it ends. Tried once for each job in each run of this process."""
+        if not self.uncopied or self.readable is not True:
+            return
+        for jid in list(self.uncopied):
+            job = self.jobs.get(jid)
+            if job is None or jid in self.late_tried:
+                continue
+            if job['state'] == 'on' and (not job['nodes'] or self.node in job['nodes']):
+                continue
+            self.late_tried.add(jid)
+            log(f'{jid}: its run folder was left on this node; copying it now')
+            self.copy_results(job)
 
     # ---- children --------------------------------------------------------
     def start(self, job):
@@ -629,6 +672,8 @@ class Loop:
             del self.ran_jobs[:-RAN_KEEP]
             self.save(self.ran_path, self.ran_jobs)
             self.note_data(job, 'running')
+            if not job['proof'] and J.copies_results(job):
+                self.mark_uncopied(jid, True)
         self.spent_at = self.clock()
         self.disk_base = None
         self.look_at_disk(force=True)           # the disk as the job finds it
@@ -835,6 +880,7 @@ class Loop:
         if self.child is None:
             if self.stop is not None:
                 return EXIT_STOPPED
+            self.copy_left_behind()
             job = self.best()
             if job is not None and self.update():
                 return 'restart'
